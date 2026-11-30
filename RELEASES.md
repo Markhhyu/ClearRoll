@@ -42,6 +42,26 @@ link. Both installer names on that release contain the same bytes.
 
 ## History
 
+### v2.1.0 — 拍立得全系、相纸相框与底边手写 / The full instant family, print cards and handwritten feet
+
+<h4 id="cn-2.1.0">即时成像</h4>
+
+- **全系拍立得/Instax**：在 600、SX-70、Instax mini 三个估算 profile 之外，新增 i-Type、Spectra、Instax SQUARE、Instax WIDE 四个同乳液格式别名（`derived_from`，数据读基片），目录 40 → 44 个 stock。它们仍是按公开层结构、ISO、Dmax/Dmin 与染料峰位构造的估算，不是厂商 sensitometry。
+- **相纸相框**：画布、导出成片与导出软打样用同一套真实卡片比例（600 4.5/4.5/23.5 mm，Spectra 5/14.5/14.5，Instax mini 12/4/4，SQUARE 12/5/5，WIDE 4.5/12/12，按画面短边缩放）。画布 fit 时按卡片居中，缩放/平移跟随画面；导出页与右栏各有开关（默认开），胶片旁路、前后对比、半格拼接、片边模式不画。
+- **底边手写**：可自动写 EXIF 日期 + 胶片 + 快门/光圈/ISO 两行，也可自定义一行 ASCII。画布用 Patrick Hand（SIL OFL 1.1），宿主用同一 TTF 经 `stb_truetype` 写进导出与 proof；批量导出在捕获时冻结文字。
+- **目录生成**：`gen-catalog.py` 解析别名时现在同时搜索 `resources/` 与 `resources_product/`，产品 profile 作为别名基片不会再 `FileNotFoundError`。
+
+**验证**：前端 `tsc`（node/web/agent）、ESLint、Vitest **595 passed / 2 skipped**；C++ `main.cpp` 在 MinGW GCC 16.2 下 `-fsyntax-only -Wall -Wextra` 零输出；新增 `spk_host_instant_frame` 与 `spk_host_instant_caption` 两个独立编译运行的测试（卡片几何、8/16 位写入、纸脚范围、空文字/缺字体）。安装包由 `Desktop (Linux, Windows)` 工作流在本提交上构建并验证。已知限制：即时成像参数为估算；单程透射近似反射；颗粒未按 ISO 标定；手写仅 ASCII；Qt 原生前端未接卡片。
+
+<h4 id="en-2.1.0">Instant film</h4>
+
+- **The full Polaroid / Instax family**: alongside the estimated 600, SX-70 and Instax mini profiles, i-Type, Spectra, Instax SQUARE and Instax WIDE are added as same-emulsion format aliases (`derived_from`; the data comes from the base stock). The catalogue grows from 40 to 44 stocks. They remain estimates built from public layer order, ISO, Dmax/Dmin and dye peaks, not manufacturer sensitometry.
+- **Print cards**: the canvas, the exported file and the export proof share one set of physical card proportions (600 4.5/4.5/23.5 mm, Spectra 5/14.5/14.5, Instax mini 12/4/4, SQUARE 12/5/5, WIDE 4.5/12/12, scaled by the image's short side). Fit centres the card; zoom and pan follow the picture. The export page and the right rail each have a switch (on by default); film bypass, before/after, half-frame pairs and Film Edge do not draw it.
+- **Handwritten foot**: the card can print the EXIF date plus film and shutter/aperture/ISO on two lines, or one custom ASCII line. The canvas uses Patrick Hand (SIL OFL 1.1); the host writes the same TTF into the export and proof through `stb_truetype`. A batch freezes the text when the frames are captured.
+- **Catalogue**: `gen-catalog.py` now resolves alias bases in both `resources/` and `resources_product/`, so a product profile can be an alias base without `FileNotFoundError`.
+
+**Validation**: frontend `tsc` (node/web/agent), ESLint and Vitest **595 passed / 2 skipped**; `main.cpp` passes `-fsyntax-only -Wall -Wextra` under MinGW GCC 16.2 with no output; new `spk_host_instant_frame` and `spk_host_instant_caption` tests compile and run (card geometry, 8/16-bit writes, foot bounds, empty text/missing font). The installer is built and verified by the `Desktop (Linux, Windows)` workflow on this commit. Known limits: the instant parameters are estimates; single-pass transmission approximates reflection; grain is not ISO-calibrated; handwriting is ASCII-only; the Qt native frontend does not draw the card yet.
+
 ### v2.0.0 — 大版本：AI 蒙版、可完成的裁剪、富士负片与即时成像 / AI masks, finishable crop, Fujifilm negatives and instant film
 
 <h4 id="cn-2.0.0">大版本内容</h4>
