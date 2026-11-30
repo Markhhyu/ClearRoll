@@ -5,6 +5,13 @@
 #include <windows.h>
 #endif
 
+// ONNX Runtime's header spells the calling convention `_stdcall`, which only
+// MSVC defines. MinGW builds the same Windows host (the CI cross job), so map
+// it to GCC's `__stdcall` rather than dropping the ONNX probe there.
+#if defined(_WIN32) && defined(__GNUC__) && !defined(_stdcall)
+#define _stdcall __stdcall
+#endif
+
 #include "onnxruntime_c_api.h"
 
 #include <algorithm>
@@ -147,7 +154,12 @@ bool load_locked(Segmenter& s, std::string& error) {
     if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
     s.api->SetIntraOpNumThreads(options, 8);
     s.api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL);
-    st = s.api->CreateSession(s.env, model.wstring().c_str(), options, &s.session);
+#ifdef _WIN32
+    const std::wstring model_path = model.wstring();
+    st = s.api->CreateSession(s.env, model_path.c_str(), options, &s.session);
+#else
+    st = s.api->CreateSession(s.env, model.string().c_str(), options, &s.session);
+#endif
     s.api->ReleaseSessionOptions(options);
     if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
     OrtAllocator* allocator = nullptr;
