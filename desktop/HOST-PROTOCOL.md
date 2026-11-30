@@ -207,6 +207,41 @@ The new desktop requires `export_frame` to save an edited frame; it must show an
 incompatibility message rather than silently use an incomplete legacy export.
 The old `render`, `export_image` and `write_image` contracts remain available.
 
+#### Instant-print card (`instant_frame`, 2026-11-30)
+
+`hello.frame_options` includes `"instant-card"` when the host can draw an
+integral-instant card around the finished pixels. `export_frame` and
+`render_proof` accept an optional `instant_frame: { "family": <id> }`; absent
+or null writes the plain frame. An unknown family, a non-object value, or
+`instant_frame` on `export_cineon` (or a proof with `format: "di"`) is a
+`bad_request`.
+
+Families and their physical cards (image -> card, with left / top / foot
+margins in millimetres; the host scales them by the image's short side):
+
+| id | image | card | margins |
+|---|---|---|---|
+| `polaroid600` | 79 x 79 | 88 x 107 | 4.5 / 4.5 / 23.5 |
+| `polaroid_spectra` | 92 x 73 | 102 x 102 | 5 / 14.5 / 14.5 |
+| `instax_mini` | 62 x 46 | 86 x 54 | 12 / 4 / 4 |
+| `instax_square` | 62 x 62 | 86 x 72 | 12 / 5 / 5 |
+| `instax_wide` | 99 x 62 | 108 x 86 | 4.5 / 12 / 12 |
+
+The card is composed after the engine render, Layer 2 adjustments and local
+adjustments, in the output space, at the exported bit depth (RGB8 or RGB16
+little-endian; the proof's RGBA8 keeps alpha 255). The image itself is not
+resampled or cropped. A successful reply reports the card's dimensions in
+`width`/`height` (and in the proof's `image`); `file_width`/`file_height` stay
+the photograph's own. The engine has no instant format: `overscan` draws film
+strips only, so this is a host-side card, not a film-edge mode.
+
+`instant_frame.caption` is an optional ASCII line (at most 200 bytes, `\n`
+between at most four lines). The host draws it in the foot with the bundled
+**Patrick Hand** face (`resources/engine/fonts/PatrickHand-Regular.ttf`) and
+composites it after the card, so the proof carries the same handwriting as the
+file. Bytes outside printable ASCII are skipped; a missing font or empty text
+draws nothing rather than failing the export.
+
 `hello.view_formats:["rgba8","rgba16"]` advertises the additive high-precision
 view transport. `render_view.format` defaults to `rgba8` for older clients;
 `rgba16` is little-endian display-encoded RGBA UNORM16, eight bytes per pixel,

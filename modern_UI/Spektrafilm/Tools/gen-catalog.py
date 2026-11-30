@@ -95,8 +95,15 @@ def main() -> None:
         info = doc["info"]
         if "derived_from" in doc:
             # An alias (CineStill 800T): the base's info with the alias's own
-            # keys over it, as the engine's `load_profile` reads it.
-            info = {**json.loads((PROFILES / f"{doc['derived_from']}.json").read_text())["info"], **info}
+            # keys over it, as the engine's `load_profile` reads it. The base
+            # may be a product profile (the instant-film format aliases derive
+            # from `polaroid_600` / `fujifilm_instax_mini`), so search both
+            # directories, exactly as the engine does.
+            base = next((p for p in (PROFILES / f"{doc['derived_from']}.json",
+                                     PRODUCT_PROFILES / f"{doc['derived_from']}.json") if p.exists()), None)
+            if base is None:
+                raise SystemExit(f"{path.name}: derived_from {doc['derived_from']!r} has no base profile")
+            info = {**json.loads(base.read_text())["info"], **info}
         sid = path.stem
         cover = None
         if sid in COVERS:

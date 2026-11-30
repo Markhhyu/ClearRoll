@@ -204,6 +204,12 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/paper_grades.json" "${vulkan_resource_dir}/paper_grades.json"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/neutral_print_filters.json" "${vulkan_resource_dir}/product-neutral-print-filters.json"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory
+                    "${vulkan_resource_dir}/fonts"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/fonts/PatrickHand-Regular.ttf" "${vulkan_resource_dir}/fonts/PatrickHand-Regular.ttf"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/fonts/PatrickHand-OFL.txt" "${vulkan_resource_dir}/PatrickHand-OFL.txt"
             COMMAND "${CMAKE_COMMAND}" -E copy_directory
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/segmentation" "${vulkan_resource_dir}/segmentation"
             COMMAND "${CMAKE_COMMAND}" -E copy_directory

@@ -11,7 +11,7 @@ import { t, tz } from '../i18n';
 import { platform, baseName } from '../platform';
 import { sessionStore, setPages, useSession } from '../state/session';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { settingsStore } from '../state/settings';
+import { settingsStore, useSettings } from '../state/settings';
 import { host, type ProofReply } from '../host/client';
 import { hostMessage } from '../host/messages';
 import { Thumb } from '../windows/Filmstrip';
@@ -74,6 +74,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const [notice, setNotice] = useState<{ message: string; path?: string } | null>(null);
   const fromEditor = useRef(false);
   const open = useSession((s) => s.exportOpen);
+  const instantCaptionOn = useSettings((s) => s.instantCaption);
+  const instantCaptionText = useSettings((s) => s.instantCaptionText);
   const picked = useSession((s) => s.picked);
   const selection = useSession((s) => s.selection);
   const batch = useSession((s) => s.batchExporting);
@@ -137,8 +139,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   // collision policy and lossless packing cannot change its pixels; JPEG
   // compression is deliberately not simulated by the proof service.
   const proofRecipe = useMemo<ExportRecipe>(() => ({ ...DEFAULT_RECIPES[0]!,
-    format: r.format, bitDepth: r.bitDepth, colorSpace: r.colorSpace, longEdge: r.longEdge,
-  }), [r.format, r.bitDepth, r.colorSpace, r.longEdge]);
+    format: r.format, bitDepth: r.bitDepth, colorSpace: r.colorSpace, longEdge: r.longEdge, instantFrame: r.instantFrame,
+  }), [r.format, r.bitDepth, r.colorSpace, r.longEdge, r.instantFrame]);
   const proofNoFilm = proofRecipe.format !== 'di' && sidecar.noFilm === true;
   const bypassRefusal = sidecar.noFilm && proofRecipe.format === 'di' ? tz('Enable film simulation before exporting a Digital Intermediate.', '请启用胶片模拟后再导出数字中间片。') : !proofNoFilm ? null
     : pair || (selection && isPairPath(selection)) || params.filmEdge.pair
@@ -209,7 +211,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       void (async () => {
         try {
           const [item] = await captureExportFrames([selection], selected, catalog, gate,
-            settingsStore.getState().recalculateEffectsAfterCrop, () => obsolete, settingsStore.getState());
+            settingsStore.getState().recalculateEffectsAfterCrop, () => obsolete, settingsStore.getState(),
+            { enabled: settingsStore.getState().instantCaption, custom: settingsStore.getState().instantCaptionText });
           if (obsolete || !item) return;
           if ('error' in item) throw new Error(item.error);
           const result = await renderProof(recipe, item.frame, catalog, hello.methods, display ?? 'srgb', proofEdge, generation,
@@ -227,7 +230,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       obsolete = true; clearTimeout(timer);
       if (job) void host().cancel(job.session, job.progressId).catch(() => {});
     };
-  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, bypassRefusal, hello, catalog, gate, display, proofEdge]);
+  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, bypassRefusal, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText]);
 
   const frames = scope === 'selected' && picked.length ? picked : selection ? [selection] : [];
   const writesEdits = hostWrites(hello?.methods as string[] | undefined);
@@ -276,7 +279,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       // each host call, so an external editor cannot change this batch's inputs.
       lease = await platform().workspaceBegin();
       const prepared = await captureExportFrames(paths, selected, state.catalog, state.gate,
-        settingsStore.getState().recalculateEffectsAfterCrop, () => stop.current, settingsStore.getState());
+        settingsStore.getState().recalculateEffectsAfterCrop, () => stop.current, settingsStore.getState(),
+        { enabled: settingsStore.getState().instantCaption, custom: settingsStore.getState().instantCaptionText });
       // Batch parallelism: one background host per lane. A pool that cannot
       // start is not a failed export — the interactive host still works.
       laneCount.current = 0;
@@ -591,6 +595,23 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                 {r.longEdge > 0 && <NumberField value={r.longEdge} decimals={0} onCommit={(v) => edit({ longEdge: Math.max(16, Math.round(v)) })} />}
                 <span className="caption num">{size ? `${size.width} × ${size.height}` : ''}</span>
               </div>
+              <div className="row">
+                <span className="row-label">{tz('Card', '相纸边框')}</span>
+                <Checkbox
+                  label={tz('Instant print frame', '拍立得相框')}
+                  on={r.format !== 'di' && !!r.instantFrame}
+                  disabled={r.format === 'di' || !hello?.frame_options?.includes('instant-card')}
+                  onChange={(v) => edit({ instantFrame: v })}
+                />
+              </div>
+              <div className="caption">
+                {!hello?.frame_options?.includes('instant-card')
+                  ? tz('Update the engine to write instant-print cards.', '请更新引擎以写入拍立得相框。')
+                  : tz(
+                    'A Polaroid or Instax film gets its white card at the film’s own proportions; other films and the Digital Intermediate ignore it.',
+                    '拍立得/Instax 胶片会按该相纸的真实比例加上白边；其它胶片与数字中间片不使用。',
+                  )}
+              </div>
             </Section>
             <Section id="exp-summary" title={tz('Summary', '摘要')}>
               {!spaceSupported && <div className="caption">{tz('Update the engine to export this colour space.', '请更新引擎以导出此色彩空间。')}</div>}
@@ -627,7 +648,10 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           <canvas ref={proof} data-testid="export-proof" style={{ display: proofImage ? undefined : 'none' }} />
           {proofMessage && <div className="caption" role="status">{proofMessage}</div>}
           {proofImage && <div className="caption" data-testid="proof-stats">
-            {tz('Export proof', '导出软打样')} · {proofImage.proof.file_width} × {proofImage.proof.file_height} · {proofImage.proof.color_space} · {proofImage.proof.bit_depth} bit<br />
+            {tz('Export proof', '导出软打样')} · {proofImage.proof.file_width} × {proofImage.proof.file_height}
+            {proofImage.proof.image && (proofImage.proof.image.width !== proofImage.proof.file_width || proofImage.proof.image.height !== proofImage.proof.file_height)
+              ? <> → {tz('card', '相框')} {proofImage.proof.image.width} × {proofImage.proof.image.height}</> : null}
+            {' '}· {proofImage.proof.color_space} · {proofImage.proof.bit_depth} bit<br />
             {proofImage.proof.encoding === 'cineon'
               ? tz('Cineon shown through the supplied DI view LUT; the file retains its untagged log codes.', '使用配套 DI 视图 LUT 显示；文件保留未标记色彩空间的对数码值。')
               : <>{tz('Outside target gamut', '超出目标色域')} {(100 * proofImage.proof.stats.outside_fraction).toFixed(2)}% · {tz('Gamut mapping applied', '色域映射作用')} {(100 * proofImage.proof.stats.moved_fraction).toFixed(2)}% · {tz('Clipped', '夹限')} {(100 * proofImage.proof.stats.clipped_fraction).toFixed(2)}%</>}

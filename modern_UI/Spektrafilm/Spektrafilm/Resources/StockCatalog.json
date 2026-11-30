@@ -53,6 +53,28 @@
    "cover": null
   },
   {
+   "id": "fujifilm_instax_square",
+   "name": "Fujifilm Instax SQUARE (mini emulsion)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "cover": null
+  },
+  {
+   "id": "fujifilm_instax_wide",
+   "name": "Fujifilm Instax WIDE (mini emulsion)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "cover": null
+  },
+  {
    "id": "fujifilm_neopan_acros_100_ii",
    "name": "Fujifilm Neopan 100 Acros II",
    "stage": "filming",
@@ -542,6 +564,28 @@
   {
    "id": "polaroid_600",
    "name": "Polaroid 600 (estimated)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "cover": null
+  },
+  {
+   "id": "polaroid_itype",
+   "name": "Polaroid i-Type (600 emulsion)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "cover": null
+  },
+  {
+   "id": "polaroid_spectra",
+   "name": "Polaroid Spectra (600 emulsion, wide)",
    "stage": "filming",
    "use": "still",
    "type": "positive",

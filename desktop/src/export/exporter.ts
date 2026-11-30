@@ -12,6 +12,7 @@ import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import type { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
 import { latitudeRequest } from '@shared/latitude';
+import { buildInstantCaption, instantFrameRequest } from '@shared/instantFrame';
 import { tz } from '../i18n';
 import { host } from '../host/client';
 import type { Transport } from '../host/transport';
@@ -33,6 +34,8 @@ export interface FrameToExport {
   gate: FeatureGate;
   native?: { width: number; height: number };
   dateTaken?: string;
+  /** The instant card's foot, built at capture time so a batch is consistent. */
+  caption?: string;
   scenePlacement?: Record<string, unknown>;
   scenePlacementSide?: 'right';
   sourceGeometry?: Geometry;
@@ -94,12 +97,23 @@ export async function captureExportFrames(
   paths: readonly string[], selected: SelectedExportFrame | null, catalog: StockCatalog,
   gate: FeatureGate, recalculateEffectsAfterCrop: boolean, cancelled: () => boolean = () => false,
   newPhotoDefaults: NewPhotoDefaults = NEW_PHOTO_DEFAULTS,
+  caption: { enabled: boolean; custom: string } = { enabled: false, custom: '' },
 ): Promise<PreparedExportFrame[]> {
   const current = selected ? structuredClone(selected) : null;
   const frozenGate = structuredClone(gate);
   // Capture preferences before the first sidecar read: changing settings
   // while metadata loads must not give untouched frames different defaults.
   const defaults = { ...newPhotoDefaults };
+  const captionFor = (meta: FileMetadata | null | undefined, filmStock: string) => caption.enabled
+    ? buildInstantCaption({
+      date: meta?.datetime_original,
+      film: catalog.stock(filmStock)?.name ?? filmStock,
+      shutterS: meta?.shutter_s,
+      aperture: meta?.aperture,
+      iso: meta?.iso,
+      custom: caption.custom,
+    })
+    : '';
   const result: PreparedExportFrame[] = [];
   for (const path of [...paths]) {
     if (cancelled()) break;
@@ -123,10 +137,12 @@ export async function captureExportFrames(
         const native = sourcePairLayout(pair, { left: shots.left, right: shots.right }).size;
         const params = resolvePairParams(normalizeStockPair(sidecar.params, catalog), pair,
           shots.left?.metadata ?? null, shots.right?.metadata ?? null, catalog);
+        const captionMeta = shots.left?.metadata ?? shots.right?.metadata ?? null;
         result.push({ path, frame: structuredClone({ path, session: active?.session, params,
           adjustments: sidecar.adjustments, ...snapshotGeometry(sidecar, params, frozenGate),
           decode: sidecar.decode, gate: frozenGate, native, pair: pairSnapshotFor(pair, params),
           dateTaken: shots.left?.metadata?.datetime_original ?? shots.right?.metadata?.datetime_original,
+          caption: captionFor(captionMeta, params.filmStock),
           scenePlacement: sidecar.placementNeedsFit ? { ...latitudeRequest(params.sceneLatitude), region: pairFitRegion(pair, params.placementIsRight) } : undefined,
           scenePlacementSide: sidecar.placementNeedsFit && params.placementIsRight ? 'right' : undefined,
         }) });
@@ -142,11 +158,13 @@ export async function captureExportFrames(
       const cropScale = recalculateEffectsAfterCrop ? 1 / Math.max(crop.width, crop.height, 1e-3) : 1;
       params.filmFormatMM = filmFormatMM(params.filmSide, params.sideLengthMM, aspect, cropScale);
       params = resolveFilmEdgeParams(params, sidecar.geometry, active?.metadata ?? info?.metadata ?? null, catalog, native);
+      const captionMeta = active?.metadata ?? info?.metadata ?? null;
       result.push({ path, frame: structuredClone({
         path, session: active?.session, params, adjustments: sidecar.adjustments,
         ...snapshotGeometry(sidecar, params, frozenGate),
         decode: sidecar.decode, gate: frozenGate, native,
         dateTaken: active?.dateTaken ?? info?.metadata.datetime_original,
+        caption: captionFor(captionMeta, params.filmStock),
         scenePlacement: sidecar.placementNeedsFit ? latitudeRequest(params.placementIsRight ? params.sceneLatitudeOther : params.sceneLatitude) : undefined,
       }) });
     } catch (e) {
@@ -288,6 +306,7 @@ export async function exportFrame(
       session: f.session, source_path: f.path, params, decode: decode ?? undefined,
       adjustments: wireAdjustments(f.adjustments), ...view,
       pair: f.pair,
+      instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption),
       path: target.path, format: hostFormat(r), quality: r.format === 'jpeg' ? r.quality : undefined,
       tiff_compression: r.format === 'tiff' || r.format === 'di' ? r.tiffCompression ?? 'none' : undefined,
       embed_preview: r.format === 'tiff' ? r.embedsPreview ?? false : undefined,
@@ -326,6 +345,7 @@ export async function renderProof(
       decode: decodeWire(f.decode, isRawPath(f.path)) ?? undefined,
       adjustments: wireAdjustments(f.adjustments), ...view, format: r.format === 'di' ? 'di' : hostFormat(r),
       pair: f.pair,
+      instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption),
       color_space: r.colorSpace, long_edge: r.format === 'di' ? 0 : r.longEdge,
       display, proof_long_edge: Math.max(1, Math.min(4096, Math.ceil(edge))), generation, progress_id: job.progressId,
     });

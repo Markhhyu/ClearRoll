@@ -48,6 +48,12 @@ export interface Settings extends NewPhotoDefaults {
   libraryThumbSize: number;
   /** The canvas histogram can be folded away so it never covers the picture. */
   histogramVisible: boolean;
+  /** Draw the instant-print card around a Polaroid/Instax picture on the canvas. */
+  instantCardVisible: boolean;
+  /** Write the date / film / exposure on the card's foot. */
+  instantCaption: boolean;
+  /** A custom foot line; empty keeps the automatic date + film + exposure. */
+  instantCaptionText: string;
   filmEdgeBodySeed: number;
   collapsedSections: Record<string, boolean>;
   lastFolder: string | null;
@@ -74,6 +80,9 @@ export const SETTINGS_DEFAULT: Settings = {
   renderPoolWorkers: 2,
   libraryThumbSize: 156,
   histogramVisible: true,
+  instantCardVisible: true,
+  instantCaption: true,
+  instantCaptionText: '',
   filmEdgeBodySeed: 0,
   collapsedSections: {},
   lastFolder: null,
