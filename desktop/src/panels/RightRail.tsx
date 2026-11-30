@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, SegmentedSwitch, ToggleRow, signed } from '../controls/controls';
+import { instantFrameFamily } from '@shared/instantFrame';
 import { isChinese, t, tz } from '../i18n';
 import { hostMessage } from '../host/messages';
 import { editRadialMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFilmFrame, setFilmSide, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
@@ -372,17 +373,28 @@ function useWhiteBalance() {
 function FilmFormatSection() {
   const p = useSession((s) => s.sidecar.params);
   const gate = useSession((s) => s.gate);
+  const noFilm = useSession((s) => s.sidecar.noFilm);
   const monochrome = useSession((s) => s.catalog.isMonochrome(s.sidecar.params.filmStock));
   // CineStill 800T: no layer to put back, and the engine reads its own tag whatever the switch says.
   const noLayer = useSession((s) => s.catalog.hasNoAntihalationLayer(s.sidecar.params.filmStock));
   const unit = useSettings((s) => s.sideUnit);
   const decouple = useSettings((s) => s.decoupleEffects);
+  const cardVisible = useSettings((s) => s.instantCardVisible);
+  const captionOn = useSettings((s) => s.instantCaption);
+  const captionText = useSettings((s) => s.instantCaptionText);
+  const instant = instantFrameFamily(p.filmStock);
   const isCustom = p.filmFrame === FILM_FRAME_CUSTOM.id;
   const heldFrame = edgeEffective(p.filmEdge, gate) ? edgeFormat(p.filmEdge.format) : undefined;
   const heldReason = heldFrame ? tz(
     `Set by Film Edge: ${heldFrame.label} (${heldFrame.long} × ${heldFrame.short} mm). Switch Film Edge off to choose a frame here.`,
     `由片边设定：${heldFrame.label}（${heldFrame.long} × ${heldFrame.short} mm）。关闭片边后可在此选择画幅。`,
   ) : undefined;
+  const cardHeldReason = noFilm
+    ? tz('Film simulation is bypassed.', '当前不应用胶片模拟。')
+    : heldFrame ? tz('Film Edge replaces the card.', '片边模式会替代相纸卡片。') : undefined;
+  const captionHeldReason = !cardVisible
+    ? tz('Turn the print card on first.', '请先打开相纸卡片。')
+    : cardHeldReason;
   const lengthDisabled = !!heldFrame || !isCustom;
   const e = p.effects;
   const setE = (patch: Partial<typeof e>) => setParams((q) => ({ ...q, effects: { ...q.effects, ...patch } }));
@@ -455,6 +467,42 @@ function FilmFormatSection() {
           testId="film-format-unit"
         />
       </div>
+      {instant && (
+        <>
+          <ToggleRow
+            label={tz('Instant print card', '拍立得相纸卡片')}
+            on={cardVisible}
+            disabled={!!cardHeldReason}
+            reason={cardHeldReason}
+            onChange={(v) => settingsStore.getState().set('instantCardVisible', v)}
+            testId="instant-card-toggle"
+          />
+          <ToggleRow
+            label={tz('Handwritten foot', '底边手写')}
+            on={captionOn}
+            disabled={!!captionHeldReason}
+            reason={captionHeldReason}
+            onChange={(v) => settingsStore.getState().set('instantCaption', v)}
+            testId="instant-caption-toggle"
+          />
+          {captionOn && !captionHeldReason && (
+            <input
+              className="instant-caption-input"
+              data-testid="instant-caption-text"
+              value={captionText}
+              maxLength={80}
+              placeholder={tz('Auto: date + film + exposure', '留空自动：日期 + 胶片 + 参数')}
+              onChange={(e) => settingsStore.getState().set('instantCaptionText', e.target.value.replace(/[^\x20-\x7e]/g, ''))}
+            />
+          )}
+          <div className="caption">
+            {tz(
+              'Shows the paper card around the picture while editing; the export switch decides whether the file carries it.',
+              '编辑时在画面外显示相纸卡片；导出文件是否带卡由导出页开关决定。',
+            )}
+          </div>
+        </>
+      )}
       <ToggleRow label={t('filmGrain')} on={p.grainActive} onChange={(v) => setParams((q) => ({ ...q, grainActive: v }))} testId="grain-toggle" />
       <button className="btn" onClick={() => zoomTo(1)}>{tz('Inspect grain at 100%', '100% 查看颗粒')}</button>
       {decouple && strength(t('filmGrainStrength'), 'grain', p.grainActive)}

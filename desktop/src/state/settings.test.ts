@@ -7,6 +7,7 @@ describe('new photo defaults', () => {
     const loaded = loadSettings({ getItem: () => JSON.stringify({ language: 'simplifiedChinese', previewLongEdge: 1920 }) });
     expect(loaded).toMatchObject({ language: 'simplifiedChinese', previewLongEdge: 1920,
       newPhotoFilmStock: SETTINGS_DEFAULT.newPhotoFilmStock, newPhotoPrintStock: SETTINGS_DEFAULT.newPhotoPrintStock });
+    expect(loaded.instantCardVisible).toBe(true);
     expect(loadSettings({ getItem: () => '{"newPhotoFilmStock":null,"newPhotoPrintStock":42}' })).toMatchObject({
       newPhotoFilmStock: SETTINGS_DEFAULT.newPhotoFilmStock, newPhotoPrintStock: SETTINGS_DEFAULT.newPhotoPrintStock,
     });
@@ -20,6 +21,15 @@ describe('new photo defaults', () => {
     store.getState().set('newPhotoPrintStock', 'kodak_2383');
     await Promise.resolve();
     expect(createSettingsStore(storage).getState()).toMatchObject({ newPhotoFilmStock: 'kodak_gold_200', newPhotoPrintStock: 'kodak_2383' });
+  });
+
+  it('remembers a hidden instant card across a reload', async () => {
+    const documents = new Map<string, string>();
+    const storage = { getItem: (key: string) => documents.get(key) ?? null, setItem: (key: string, value: string) => { documents.set(key, value); } };
+    const store = createSettingsStore(storage);
+    store.getState().set('instantCardVisible', false);
+    await Promise.resolve();
+    expect(createSettingsStore(storage).getState().instantCardVisible).toBe(false);
   });
 });
 

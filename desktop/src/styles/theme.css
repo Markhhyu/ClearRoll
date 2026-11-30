@@ -3,6 +3,13 @@
    could have come from here. Sizes multiply by --ui-scale (the interface
    scale, 100 / 115 / 130 %). */
 
+/* The instant print's foot: the same Patrick Hand the host embeds for files. */
+@font-face {
+  font-family: 'Patrick Hand';
+  src: url('/fonts/PatrickHand-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   --ui-scale: 1.15;
@@ -1468,6 +1475,7 @@ input {
 /* ------------------------------------------------------------- presets list */
 .preset-save { display: flex; align-items: center; gap: 6px; margin: 2px 0 8px; }
 .preset-name-input { flex: 1; min-width: 0; height: 22px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 4px; background: var(--field); color: var(--text); font-size: var(--fs-small); }
+.instant-caption-input { flex: 1; min-width: 0; height: 22px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 4px; background: var(--field); color: var(--text); font-size: var(--fs-small); }
 .preset-save .btn { flex: none; }
 .preset-list { display: flex; flex-direction: column; gap: 1px; margin: 0 0 8px; padding: 0; list-style: none; }
 .preset-row { display: flex; align-items: center; gap: 2px; border-radius: 4px; }

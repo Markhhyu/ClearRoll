@@ -55,3 +55,22 @@ condensed horizontally by 0.82 (outlines and advances). Liberation Sans
 Narrow is not part of the 2.1.5 release and is not embedded. Stroke weights
 of a condensed regular are thinner across than Arial Narrow's own; this is a
 declared typeface difference like the Helvetica Neue one above.
+
+## Instant-print foot: Patrick Hand Regular
+
+The Polaroid / Instax card's handwritten date and exposure are set in the
+unmodified **Patrick Hand Regular** (SIL Open Font License 1.1). The Windows
+host loads the TTF from `resources/engine/fonts/` at export time and rasterises
+it with the vendored `stb_truetype`; the desktop's canvas uses the same file
+through `@font-face`. Only printable ASCII is drawn: the face has no CJK
+glyphs, and the frontend drops characters it cannot set rather than exporting
+boxes.
+
+Source: [Google Fonts — Patrick Hand](https://github.com/google/fonts/tree/main/ofl/patrickhand),
+`PatrickHand-Regular.ttf` (Apache-2.0 metadata, font under OFL 1.1). Full
+licence: `PatrickHand-OFL.txt`.
+
+SHA-256:
+
+- `PatrickHand-Regular.ttf`: `0f173b3e6cb6d1af25babf7f0057c5ac4ee11f9992b0469bb817e967ef4ad0fc`
+- `PatrickHand-OFL.txt`: `377f4f9c19e935228552478eb68cc2ed82910988a60ba60e2ac73b09f32d02d1`

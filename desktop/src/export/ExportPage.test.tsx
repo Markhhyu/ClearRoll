@@ -23,7 +23,13 @@ vi.mock('../state/session', async () => {
   return { sessionStore, select: fake.select, setPages: vi.fn(),
     useSession: <T,>(selector: (s: SessionState) => T) => useStore(sessionStore, selector) };
 });
-vi.mock('../state/settings', () => ({ settingsStore: { getState: () => ({ recalculateEffectsAfterCrop: false }) } }));
+vi.mock('../state/settings', () => {
+  const state = { recalculateEffectsAfterCrop: false, instantCaption: false, instantCaptionText: '' };
+  return {
+    settingsStore: { getState: () => state },
+    useSettings: <T,>(selector: (s: typeof state) => T) => selector(state),
+  };
+});
 vi.mock('../host/client', () => ({ host: () => ({ transport: { request: fake.request }, renderProof: fake.renderProof, cancel: fake.cancel, probe: fake.probe, onEvent: fake.onEvent }) }));
 vi.mock('../platform', async (original) => ({ ...await original<typeof PlatformModule>(), platform: () => fake }));
 vi.mock('../canvas/output', () => ({ useOutput: () => fake.output }));

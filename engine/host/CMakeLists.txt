@@ -6,6 +6,7 @@ add_executable(spektralab-host
     main.cpp
     pair_source.cpp
     image_io.cpp
+    instant_caption.cpp
     input_formats.cpp
     lens_correction.cpp
     local_adjust.cpp
@@ -52,6 +53,18 @@ if(BUILD_TESTING)
         target_link_options(spk_host_lens PRIVATE -static)
     endif()
     add_test(NAME spk_host_lens COMMAND spk_host_lens "${CMAKE_CURRENT_BINARY_DIR}/lens-tests")
+    # The instant-print card is header-only so its geometry and pixel copy can
+    # be exercised without the engine, LibRaw, Vulkan or ONNX.
+    add_executable(spk_host_instant_frame ../tests/host_instant_frame.cpp)
+    target_compile_features(spk_host_instant_frame PRIVATE cxx_std_20)
+    target_include_directories(spk_host_instant_frame PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME spk_host_instant_frame COMMAND spk_host_instant_frame)
+    add_executable(spk_host_instant_caption ../tests/host_instant_caption.cpp instant_caption.cpp)
+    target_compile_features(spk_host_instant_caption PRIVATE cxx_std_20)
+    target_include_directories(spk_host_instant_caption PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
+    add_test(NAME spk_host_instant_caption COMMAND spk_host_instant_caption
+        "${CMAKE_CURRENT_SOURCE_DIR}/../resources_product/fonts/PatrickHand-Regular.ttf")
     add_executable(spk_host_inputs ../tests/host_inputs.cpp image_io.cpp input_formats.cpp lens_correction.cpp platform.cpp
         stb_impl.cpp tiff_ifd.cpp white_balance.cpp)
     target_compile_features(spk_host_inputs PRIVATE cxx_std_20)

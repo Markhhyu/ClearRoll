@@ -30,7 +30,8 @@ import {
 } from '@shared/geometry';
 import { clamp } from '@shared/params';
 import { detectLevelAngle } from '@shared/autoLevel';
-import { canvasGeometryFor, geometryInNegative, sourceGeometryFor } from '@shared/filmEdge';
+import { canvasGeometryFor, edgeEffective, geometryInNegative, sourceGeometryFor } from '@shared/filmEdge';
+import { buildInstantCaption, instantFrameFamily } from '@shared/instantFrame';
 import { draggedPlacement, pairAspect, pairRects, PAIR_SIDES, PLACEMENT_DEFAULT, zoomedPlacement, type PairPlacement, type PairRect, type PairSide } from '@shared/pair';
 import { GLRenderer, type DrawState } from './glRenderer';
 import { frameImages } from '../state/frames';
@@ -73,6 +74,7 @@ import { inTauri } from '../host/transport';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
 import { clampZoom } from './zoom';
+import { cardStrips, computeLayout, type Layout } from './layout';
 
 // The surround is the colour the GL viewport is cleared to, so it is the empty
 // area around the picture and what an unselected canvas shows. It used to match
@@ -81,44 +83,6 @@ import { clampZoom } from './zoom';
 const SURROUND = 0x17 / 255;
 /** How long a Crop ▸ Auto level request waits for an uncropped print. */
 const AUTO_LEVEL_WAIT_MS = 4000;
-
-export interface Layout {
-  viewport: { width: number; height: number };
-  offset: { x: number; y: number };
-  outSize: { width: number; height: number };
-  out: { width: number; height: number };
-  zoom: number;
-  fitZoom: number;
-  display: Geometry;
-  native: { width: number; height: number };
-}
-
-export function displayGeometry(g: Geometry, cropping: boolean): Geometry {
-  return cropping ? { ...GEOMETRY_DEFAULT, quarterTurns: g.quarterTurns, flipH: g.flipH, flipV: g.flipV } : g;
-}
-
-export function computeLayout(
-  viewport: { width: number; height: number },
-  native: { width: number; height: number },
-  g: Geometry,
-  cropping: boolean,
-  view: { fit: boolean; zoom: number; cx: number; cy: number },
-  margin: number,
-): Layout {
-  const display = displayGeometry(g, cropping);
-  const out = outputSize(display, native);
-  const fitZoom = Math.min((viewport.width - 2 * margin) / out.width, (viewport.height - 2 * margin) / out.height);
-  const zoom = view.fit || cropping ? fitZoom : view.zoom;
-  const outSize = { width: out.width * zoom, height: out.height * zoom };
-  const cx = view.fit || cropping ? 0.5 : view.cx;
-  const cy = view.fit || cropping ? 0.5 : view.cy;
-  let ox = viewport.width / 2 - cx * outSize.width;
-  let oy = viewport.height / 2 - cy * outSize.height;
-  // Smaller than the canvas: centred on that axis.
-  if (outSize.width <= viewport.width) ox = (viewport.width - outSize.width) / 2;
-  if (outSize.height <= viewport.height) oy = (viewport.height - outSize.height) / 2;
-  return { viewport, offset: { x: ox, y: oy }, outSize, out, zoom, fitZoom, display, native };
-}
 
 export function Canvas() {
   const { tz } = useI18n();
@@ -137,6 +101,8 @@ export function Canvas() {
   const imageVersion = useSession((s) => s.imageVersion);
   const geometry = useSession((s) => s.sidecar.geometry);
   const params = useSession((s) => s.sidecar.params);
+  const metadata = useSession((s) => s.metadata);
+  const catalog = useSession((s) => s.catalog);
   const noFilm = useSession((s) => s.sidecar.noFilm);
   const gate = useSession((s) => s.gate);
   const adjustments = useSession((s) => s.sidecar.adjustments);
@@ -154,6 +120,9 @@ export function Canvas() {
   const developing = useSession((s) => s.developing);
   const lastError = useSession((s) => s.lastError);
   const histogramVisible = useSettings((s) => s.histogramVisible);
+  const instantCardVisible = useSettings((s) => s.instantCardVisible);
+  const instantCaptionOn = useSettings((s) => s.instantCaption);
+  const instantCaptionText = useSettings((s) => s.instantCaptionText);
   const selection = useSession((s) => s.selection);
   const engineSession = useSession((s) => s.engineSession);
   const redecoding = useSession((s) => s.redecoding);
@@ -169,6 +138,24 @@ export function Canvas() {
   const framing = cropping && geometryInNegative(params, gate, noFilm);
   const filmCanvas = !originalFallback && !cropping && !showingOriginal && !!sourceGeometryFor(params, geometry, gate, noFilm);
   const canvasGeometry = originalFallback ? GEOMETRY_DEFAULT : filmCanvas ? canvasGeometryFor(params, geometry, gate, noFilm) : geometry;
+  // An instant film is a print on a card: show that card while editing. The
+  // export's own switch still decides whether the file carries it; the film
+  // bypass, the before/after original, a half-frame pair and Film Edge each
+  // show something that is not this card, so they suppress it.
+  const instantFamily = instantFrameFamily(params.filmStock);
+  const instantCard = instantCardVisible && instantFamily && !noFilm && !showingOriginal && !comparing && !originalFallback
+    && !batch && !exportOpen && !pair && !edgeEffective(params.filmEdge, gate, noFilm)
+    ? instantFamily : null;
+  const instantCaption = instantCard && instantCaptionOn
+    ? buildInstantCaption({
+      date: metadata?.datetime_original,
+      film: catalog.stock(params.filmStock)?.name ?? params.filmStock,
+      shutterS: metadata?.shutter_s,
+      aperture: metadata?.aperture,
+      iso: metadata?.iso,
+      custom: instantCaptionText,
+    })
+    : '';
 
   useEffect(() => {
     if (!canvas.current) return;
@@ -242,6 +229,7 @@ export function Canvas() {
           cropping,
           view,
           cropping ? 24 * size.dpr : 0,
+          instantCard,
         )
       : null;
   useEffect(() => {
@@ -614,6 +602,44 @@ export function Canvas() {
       data-testid="canvas"
     >
       <canvas ref={canvas} className="canvas-gl" />
+      {layout?.card && (() => {
+        const card = layout.card;
+        const image = { x: layout.offset.x, y: layout.offset.y, width: layout.outSize.width, height: layout.outSize.height };
+        return (
+          <div data-testid="instant-card" aria-hidden="true"
+            style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+            {cardStrips(card, image).map((s) => (
+              <div key={s.key} style={{
+                position: 'absolute', left: css(s.x), top: css(s.y), width: css(s.width), height: css(s.height),
+                background: card.paper,
+              }} />
+            ))}
+            <div data-testid="instant-card-edge" style={{
+              position: 'absolute', left: css(image.x), top: css(image.y),
+              width: css(image.width), height: css(image.height),
+              boxShadow: 'inset 0 0 0 1px rgba(0, 0, 0, 0.10)',
+            }} />
+            {instantCaption && (() => {
+              const foot = cardStrips(card, image).find((s) => s.key === 'bottom');
+              if (!foot) return null;
+              const lines = instantCaption.split('\n').length;
+              const longest = Math.max(...instantCaption.split('\n').map((line) => line.length));
+              const fit = Math.min(1, 26 / Math.max(26, longest));
+              return (
+                <div data-testid="instant-caption" style={{
+                  position: 'absolute', left: css(foot.x), top: css(foot.y),
+                  width: css(foot.width), height: css(foot.height),
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center',
+                  fontFamily: '"Patrick Hand", "Segoe Script", cursive',
+                  fontSize: Math.max(9, css(foot.height) * (lines > 1 ? 0.24 : 0.30) * fit),
+                  lineHeight: 1.02, color: '#4a443c', whiteSpace: 'pre',
+                  transform: 'rotate(-1.1deg)', overflow: 'hidden',
+                }}>{instantCaption}</div>
+              );
+            })()}
+          </div>
+        );
+      })()}
       {layout && radialMask && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
         && tool === 'select' && (!pair || pairLayer === 'film') && (
           <RadialMaskOverlay key={selection + radialMask.id} layer={radialMask}

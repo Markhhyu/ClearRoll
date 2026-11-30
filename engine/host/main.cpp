@@ -39,6 +39,7 @@
 #endif
 
 #include "image_io.hpp"
+#include "instant_caption.hpp"
 #include "lens_correction.hpp"
 #include "pair_source.hpp"
 #include "white_balance.hpp"
@@ -483,6 +484,7 @@ Json m_hello(const Request&) {
     Json view_options = Json::array(); view_options.push(str("no_film"));
     r.set("view_options", std::move(view_options));
     Json frame_options = Json::array(); frame_options.push(str("no-film"));
+    frame_options.push(str("instant-card"));
     r.set("frame_options", std::move(frame_options));
     Json spaces = Json::array();
     for (const char* space : {"sRGB", "display-p3", "prophoto", "adobe-rgb", "rec2020"}) spaces.push(str(space));
@@ -1495,6 +1497,29 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     const TiffOptions tiff_options{compression == "lzw", q.params.at("embed_preview").as_bool(false), compression == "deflate"};
     if (!cineon && format != "tiff8" && format != "tiff16" && (tiff_options.lzw || tiff_options.embed_preview))
         throw HostError{"bad_request", "TIFF options require a TIFF format"};
+    // Optional white instant-print card drawn around the finished pixels.
+    // Absent/null keeps the plain frame; the family names the physical card.
+    spkhost::InstantFrameFamily instant_frame;
+    bool instant_frame_active = false;
+    std::string instant_caption;
+    {
+        const Json& spec = q.params.at("instant_frame");
+        if (!spec.is_null()) {
+            if (!spec.is_object()) throw HostError{"bad_request", "instant_frame must be an object"};
+            if (!spkhost::instant_frame_family(require_string(spec, "family"), instant_frame))
+                throw HostError{"bad_request", "unknown instant_frame family"};
+            const Json& caption = spec.at("caption");
+            if (!caption.is_null()) {
+                if (!caption.is_string()) throw HostError{"bad_request", "instant_frame.caption must be a string"};
+                instant_caption = caption.as_string();
+                if (instant_caption.size() > 200)
+                    throw HostError{"bad_request", "instant_frame.caption is too long"};
+            }
+            instant_frame_active = true;
+        }
+    }
+    if (cineon && instant_frame_active)
+        throw HostError{"bad_request", "instant_frame cannot be written into a Digital Intermediate"};
     Json view_params = q.params;
     if (cineon) { view_params.set("color_space", str("prophoto")); view_params.set("long_edge", number(0)); }
     auto req = view_request(view_params, true);
@@ -1642,6 +1667,20 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     log_node_timings(s->handle);
     check_cancelled();
     if (proof_payload) {
+        *proof_payload = std::move(v.pixels);
+        if (!local_layers.empty())
+            grade_rgba_pixels(transform(req.proof_display, req.proof_display), local_layers, v.width, v.height,
+                              false, *proof_payload, subject_mask_cache_key(*s, req.geometry),
+                              subject_source.rgb ? &subject_source : nullptr);
+        // The proof is the export's own pixels, so the card shown here is the
+        // card the file gets.
+        if (instant_frame_active) {
+            const uint32_t foot = spkhost::instant_frame_foot(v.width, v.height, instant_frame);
+            spkhost::compose_instant_frame(*proof_payload, v.width, v.height, 4, instant_frame);
+            if (!instant_caption.empty())
+                spkhost::draw_instant_caption(*proof_payload, v.width, v.height, 4, foot, instant_caption,
+                                              g.resources / "fonts" / "PatrickHand-Regular.ttf");
+        }
         Json image = Json::object();
         image.set("width", number(v.width)); image.set("height", number(v.height));
         image.set("row_bytes", number(double(v.width) * 4)); image.set("format", str("rgba8"));
@@ -1659,24 +1698,25 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         if (cineon) r.set("encoding", str("cineon"));
         r.set("generation", q.params.at("generation"));
         r.set("timings_ms", view_timings(v, ms_since(started)));
-        *proof_payload = std::move(v.pixels);
-        if (!local_layers.empty())
-            grade_rgba_pixels(transform(req.proof_display, req.proof_display), local_layers, v.width, v.height,
-                              false, *proof_payload, subject_mask_cache_key(*s, req.geometry),
-                              subject_source.rgb ? &subject_source : nullptr);
         return r;
     }
     std::vector<uint8_t> icc;
     if (!icc_for(cineon ? "sRGB" : req.target_space, g.resources, icc, error)) throw HostError{"io_error", error};
     const auto exif = exif_of(s->metadata);
     const auto encode_start = Clock::now();
-    const size_t n = size_t(v.width) * v.height;
-    if (v.pixels.size() != n * (req.rgba16 ? 6 : 3))
+    if (v.pixels.size() != size_t(v.width) * v.height * (req.rgba16 ? 6 : 3))
         throw HostError{"internal", "GPU export returned invalid RGB size"};
     if (!local_layers.empty())
         grade_rgb_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
                          req.rgba16, v.pixels, subject_mask_cache_key(*s, req.geometry),
                          subject_source.rgb ? &subject_source : nullptr);
+    if (instant_frame_active) {
+        const uint32_t foot = spkhost::instant_frame_foot(v.width, v.height, instant_frame);
+        spkhost::compose_instant_frame(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_frame);
+        if (!instant_caption.empty())
+            spkhost::draw_instant_caption(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, foot, instant_caption,
+                                          g.resources / "fonts" / "PatrickHand-Regular.ttf");
+    }
     Json lut_paths = Json::array();
     if (cineon) {
         if (v.preview_rgb.size() != size_t(v.preview_width) * v.preview_height * 3)

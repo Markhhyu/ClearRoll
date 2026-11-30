@@ -17,6 +17,7 @@
 #include <vector>
 #include <optional>
 #include "exif_fields.hpp"
+#include "instant_frame.hpp"
 
 #include "spektrafilm/spk_engine.h"
 
