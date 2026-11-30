@@ -147,6 +147,13 @@ function stage() {
   cpSync(join(t.hostDir, 'engine'), join(staging, 'engine'), { recursive: true });
   if (existsSync(join(t.hostDir, 'licenses'))) cpSync(join(t.hostDir, 'licenses'), join(staging, 'licenses'), { recursive: true });
   else mkdirSync(join(staging, 'licenses'), { recursive: true });
+  // Optional semantic matte runtime and the MSVC runtime it links against.
+  // The host loads onnxruntime.dll by absolute path from host/; the VC DLLs
+  // live at the app root so the loader resolves them for that DLL.
+  const runtimeDlls = ['onnxruntime.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
+  for (const dll of runtimeDlls) {
+    if (existsSync(join(t.hostDir, dll))) cpSync(join(t.hostDir, dll), join(staging, dll));
+  }
   // The user command needs no separately installed Node/npm. The same native
   // app provides the locked sidecar service used by the GUI and by the CLI.
   // A Windows installer built elsewhere carries Windows' node.exe, not this machine's node.
@@ -157,6 +164,10 @@ function stage() {
   }
   execFileSync(process.execPath, agentArgs, { stdio: 'inherit', windowsHide: true, env });
   const resources = { 'host-staging/engine': 'host/engine', 'host-staging/licenses': 'host/licenses', 'host-staging/agents': 'agents' };
+  if (existsSync(join(staging, 'onnxruntime.dll'))) resources['host-staging/onnxruntime.dll'] = 'host/onnxruntime.dll';
+  for (const dll of runtimeDlls) {
+    if (dll !== 'onnxruntime.dll' && existsSync(join(staging, dll))) resources[`host-staging/${dll}`] = dll;
+  }
   const conf = { bundle: { externalBin: ['binaries/spektralab-host'], resources } };
   const confPath = join(tauriDir, 'tauri.bundle.json');
   writeFileSync(confPath, JSON.stringify(conf, null, 2));

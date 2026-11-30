@@ -42,6 +42,118 @@ link. Both installer names on that release contain the same bytes.
 
 ## History
 
+### v2.0.0 — 大版本：AI 蒙版、可完成的裁剪、富士负片与即时成像 / AI masks, finishable crop, Fujifilm negatives and instant film
+
+<h4 id="cn-2.0.0">大版本内容</h4>
+
+- **主体/背景蒙版重做**：宿主通过 ONNX Runtime 运行 ISNet 语义分割，在裁切/旋转后的显示编码源图上推理；树干、岩石、天空不再被颜色蒙版误当主体。主体/背景可分别调曝光、对比度、高光、阴影、饱和度、色温和色调；滑块复用缓存，预览/软打样/导出共用同一份蒙版。模型缺失时回退旧颜色蒙版。
+- **裁剪可完成**：画布底部提供“完成裁剪 / 取消 / 复原为原图”，`Enter` 完成、`Esc` 取消；完成或取消后回到正常编辑，不再一直停在裁剪框。原生菜单的裁剪子菜单改为“画幅”，不再和左侧裁剪面板形成两个同名入口。三分线加亮到 1.25 px / 60%，自动水平继续保留。
+- **新增富士负片**：Fujifilm Pro 160S、Pro 800Z、Reala Ace（135/120）。基于富士公开数据表，经公共 agx-emulsion/spektrafilm creator 重建，并按本应用 raw-midgrey 约定校正；3 款片 × 8 种打印纸的中性包全部求解。
+- **新增即时成像（估算）**：Polaroid 600、Polaroid SX-70、Fujifilm Instax mini。它们是按公开层结构、ISO、Dmax/Dmin 和染料峰位构造的**估算** profile，不是厂商 sensitometry；用于在现有正片路径中预览即时成像风格。
+- **Sony RAW 加速**：兼容 16 位路径直接在 LibRaw 解码平面做 fused float RGB 装箱，跳过 dcraw_mem_image 全幅拷贝；真实 RAW 与旧路径逐像素一致，解码/转换明显更快。
+
+**验证**：前端 typecheck/lint 通过，Vitest 580 passed / 2 skipped；宿主三款富士负片在 DSC06767.tif 与 IMG_0450.cr3 上完成 open/preview/export；`catalog_profile_checks.py` 通过。即时成像为估算，不能宣称实测复刻。
+
+<h4 id="en-2.0.0">Major release</h4>
+
+- **Subject/background masks rebuilt**: the host runs ISNet through ONNX Runtime on a display-encoded source view in the finished crop/rotation. Tree trunks, rocks and sky are no longer selected as the subject by colour. Subject and background keep independent exposure, contrast, highlights, shadows, saturation, temperature and tint; slider moves reuse the cached matte, and preview, proof and export share it. A missing model falls back to the old colour matte.
+- **Crop can be finished**: the canvas now has Done / Cancel / Restore original; Enter commits and Esc cancels. Leaving crop returns to the normal editor instead of keeping the crop frame. The native Crop submenu is now Frame geometry, so it no longer duplicates the left Crop panel. The thirds grid is brighter (1.25 px, 60%); auto level remains.
+- **Fujifilm negatives**: Pro 160S, Pro 800Z and Reala Ace (135/120), built from Fujifilm publications with the public agx-emulsion/spektrafilm creator and renormalised to this app's raw-midgrey convention; all three films × eight print stocks have solved neutral packs.
+- **Instant film (estimated)**: Polaroid 600, Polaroid SX-70 and Fujifilm Instax mini, constructed from published layer order, ISO, Dmax/Dmin and dye peaks. These are **estimates**, not manufacturer sensitometry, and are offered through the existing positive-stock path.
+- **Sony RAW acceleration**: the compatible 16-bit path packs fused float RGB directly from LibRaw's plane, skipping the full dcraw_mem_image copy; real RAW output is pixel-identical to the legacy path and decode/convert are faster.
+
+**Verification**: typecheck/lint pass; 580 frontend tests pass (2 skipped); the host opens, previews and exports all three Fujifilm negatives from DSC06767.tif and IMG_0450.cr3; `catalog_profile_checks.py` passes. Instant film is explicitly estimated, not a measured reproduction.
+
+[Full changelog](https://github.com/Markhhyu/SpektraLab-Windows/compare/v1.13.3...v2.0.0)
+
+### v1.13.3 — 富士 Pro 160S / Pro 800Z / Reala Ace / Three Fujifilm colour negatives
+
+<h4 id="cn-1.13.3">新增胶片</h4>
+
+- 新增 **Fujifilm Pro 160S**、**Fujifilm Pro 800Z**、**Fujifilm Reala Ace** 三款 135/120 彩色负片。三款都使用富士公开数据表中的光谱感光度、特性曲线和 Dmin/Dmid，经公共 agx-emulsion/spektrafilm 方法生成 SpektraLab profile，并按本应用的 raw-midgrey 约定逐通道归一化。
+- 三款片 × 8 种打印纸的中性滤色包全部写入数据库；18% 灰在 Crystal Archive II 上的 C*ab 为 0.16–0.41，Pro 400H 参考为 0.05–0.09。
+- 颗粒按富士数据表 diffuse RMS 校准：Pro 160S=3、Pro 800Z=5、Reala Ace=4（相对 5.63 锚点）；不再回落到 50D 的颗粒。
+- 固定支持 135 与 120；没有 220。
+
+**数据与限制**：曲线由 Negs 从 Fujifilm Professional Film Data Guide AF3-207U (2005) 和 Reala Ace 013Ai158A (1996) 的 PDF 矢量路径抽取；PFDG 原件未取得，商业分发前需自行复核许可。片边文字没有实物证据，本版不添加猜测的 EDGE_WORDS，界面使用显示名。2383/2393 电影打印纸有滤色包但没有真实图视觉验收；主要用途仍是 Crystal Archive II / Portra Endura。
+
+<h4 id="en-1.13.3">New films</h4>
+
+- Added **Fujifilm Pro 160S**, **Fujifilm Pro 800Z** and **Fujifilm Reala Ace** as 135/120 colour negatives. Spectral sensitivity, characteristic curves and Dmin/Dmid come from Fujifilm publications; profiles were built with the public agx-emulsion/spektrafilm method and renormalised per channel to this app's raw-midgrey convention.
+- Neutral print packs now exist for all three films on all eight print stocks. At 18% grey on Crystal Archive II the measured C*ab is 0.16–0.41 (Pro 400H reference 0.05–0.09).
+- Grain follows the Fujifilm diffuse RMS figures: Pro 160S 3, Pro 800Z 5, Reala Ace 4, against the 5.63 anchor; no 50D fallback.
+- Fixed 135 and 120 support; no 220.
+
+**Data and limits**: curves were extracted by Negs from the vector paths of Fujifilm Professional Film Data Guide AF3-207U (2005) and Reala Ace 013Ai158A (1996). The PFDG original was not obtained; re-check the licence before commercial distribution. No physical edge-print evidence was available, so this release deliberately adds no guessed EDGE_WORDS and falls back to the display name. The 2383/2393 cinema papers have solved neutral packs but no real-image visual sign-off; the primary papers are Crystal Archive II and Portra Endura.
+
+[Full changelog](https://github.com/Markhhyu/SpektraLab-Windows/compare/v1.13.2...v1.13.3)
+
+### v1.13.2 — 裁剪的完成、取消与复原 / A clear way out of Crop
+
+<h4 id="cn-1.13.2">裁剪</h4>
+
+- 裁剪模式现在有明确的浮动操作栏：**完成裁剪**、**取消**、**复原为原图**。完成保留当前裁剪并回到正常画布；取消恢复进入裁剪前的画幅；复原为原图重置裁剪、拉直、旋转和翻转。
+- `Enter` 完成裁剪，`Esc` 取消裁剪（无改动时直接退出）。
+- 原生菜单的裁剪子菜单改名为**画幅**，并加入完成/取消/复原，不再和左侧「裁剪」面板形成两个同名入口。
+- 工具栏裁剪按钮或 `C` 键仍然进入裁剪；退出后画布恢复为裁切后的普通编辑状态，不再一直显示裁剪框。
+
+<h4 id="en-1.13.2">Crop</h4>
+
+- Crop mode now has an explicit floating action bar: **Done cropping**, **Cancel**, and **Restore original**. Done keeps the current crop and returns to the normal canvas; Cancel restores the geometry from before Crop was entered; Restore original resets crop, straighten, rotation and flips.
+- `Enter` commits the crop and `Esc` cancels it (or simply leaves when nothing changed).
+- The native Crop submenu is now **Frame geometry**, with Done/Cancel/Restore items, so it no longer duplicates the left rail's Crop panel as a second same-named entry point.
+- The toolbar crop button and `C` still enter Crop; leaving restores the normal, cropped editing view instead of keeping the crop frame on screen.
+
+### v1.13.1 — 可用的主体蒙版 / Usable subject masks
+
+<h4 id="cn-1.13.1">蒙版</h4>
+
+- 主体/背景蒙版改用 ISNet 语义分割模型（经 ONNX Runtime 在宿主内运行），不再靠背景与主体的颜色差异。人像场景里树干、岩石、天空等背景不会再被当成主体，主体与背景可分别调整曝光、对比度、高光、阴影、饱和度、色温和色调。
+- 模型在成片的裁切/旋转坐标系上，对一张小的显示编码源图推理；预览、软打样和导出共用同一份蒙版。滑块拖动会复用缓存，不会每帧重跑模型。
+- 模型或 `onnxruntime.dll` 缺失时自动回退到旧的颜色蒙版；任何失败都会继续显示画面，不会让编辑不可用。
+
+<h4 id="cn-1.13.1-grid">裁切</h4>
+
+- 裁切三分线改为更亮的白色线（1.25 px，60% 不透明度），裁剪框边框也略微加粗。
+
+<h4 id="en-1.13.1">Masks</h4>
+
+- Subject and background masks now use an ISNet semantic model (run in the host through ONNX Runtime) instead of colour separation. On portraits, tree trunks, rocks and sky are no longer treated as foreground; subject and background keep independent exposure, contrast, highlights, shadows, saturation, temperature and tint.
+- The model runs on a small display-encoded source view in the same crop and rotation as the finished frame. Preview, soft proof and export share one matted result, and slider moves reuse the cached matte instead of running the model again.
+- If the model or `onnxruntime.dll` is missing, the host falls back to the old colour matte; a failed mask never blocks the editor.
+
+<h4 id="en-1.13.1-grid">Crop</h4>
+
+- The crop thirds grid is now a brighter 1.25 px white line at 60% opacity, and the crop border is slightly heavier.
+
+[Full changelog](https://github.com/Markhhyu/SpektraLab-Windows/compare/v1.13.0...v1.13.1)
+
+### v1.13.0 — 自动水平、主体/背景蒙版与 Sony RAW 加速 / Auto level, subject masks and faster Sony RAW
+
+<h4 id="cn-1.13.0">裁切与蒙版</h4>
+
+- 裁剪工具新增「自动水平」：从画面自动寻找地平线或垂直线并求平，显示角度与置信度；没有可信线条时明确提示，不会胡乱旋转；裁切框外区域压暗，裁切状态下双击画面可退出。
+- 「局部调整 · 蒙版」新增「＋主体蒙版」和「＋背景蒙版」：宿主从成片自动分离主体，主体与背景可以分别调整曝光、对比度、高光、阴影、饱和度、色温和色调；羽化按画面短边计算，预览与导出使用同一份蒙版。
+- 蒙版仍以成片坐标定位（裁剪、旋转之后），16 层上限和既有线性/径向蒙版行为不变。
+
+<h4 id="cn-1.13.0-raw">Sony RAW</h4>
+
+- Sony ARW 的 compatible16 解码新增融合装箱路径：跳过 `dcraw_make_mem_image` 的全幅 16 位中间拷贝，直接从 LibRaw 图像按方向生成 float RGB；同一样本逐像素与旧路径一致。
+- A7 IV 7028×4688 ARW 实测：convert 135.0 → 75.1 ms（−44%），整段 decode 645.1 → 609.0 ms（−5.6%）；产品级峰值内存不增加。half_size、非恒等输出曲线、Foveon/浮点 RAW 等自动回退旧路径。
+
+<h4 id="en-1.13.0">Crop and masks</h4>
+
+- The Crop tool gains **Auto level**: it finds the frame's horizon or a strong vertical, applies the straighten angle and reports its confidence; a frame without a trustworthy line is refused rather than rotated. The area outside the crop is dimmed, and a double-click leaves the crop tool.
+- Local Adjustments · Masks gains **+ Subject mask** and **+ Background mask**. The host separates the subject from the finished frame, so subject and background can be graded independently for exposure, contrast, highlights, shadows, saturation, temperature and tint. Feather is measured on the frame's short edge, and preview and export share the same matte.
+- Masks keep the finished-frame coordinate convention (after crop and rotation); the 16-layer limit and the existing linear/radial masks are unchanged.
+
+<h4 id="en-1.13.0-raw">Sony RAW</h4>
+
+- The compatible16 Sony ARW decode gains a fused packing path: it skips `dcraw_make_mem_image`'s full 16-bit intermediate and writes float RGB straight from LibRaw's image with the output orientation. Pixels match the old path on the same sample.
+- Measured on an A7 IV 7028×4688 ARW: convert 135.0 → 75.1 ms (−44%) and whole decode 645.1 → 609.0 ms (−5.6%), with no increase in product peak memory. half_size, a non-identity output curve, Foveon and floating-point RAW keep the old path.
+
+[Full changelog](https://github.com/Markhhyu/SpektraLab-Windows/compare/v1.12.1...v1.13.0)
+
 ### v1.12.1 — 显影前与显影后调整 / Pre- and post-development controls
 
 <h4 id="cn-1.12.1">编辑面板</h4>

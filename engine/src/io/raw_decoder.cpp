@@ -136,6 +136,14 @@ void configure_compatible(libraw_output_params_t& params, bool half_size = false
     params.camera_profile = nullptr;
 }
 
+// SPEKTRAFILM_RAW_LEGACY_PACK=1 restores the pre-fusion pack for A/B checks
+// and measurements; any other value (or none) keeps the fused path whenever
+// the source qualifies.
+bool legacy_pack_requested() {
+    const char* value = std::getenv("SPEKTRAFILM_RAW_LEGACY_PACK");
+    return value && value[0] == '1' && value[1] == '\0';
+}
+
 bool capture_source_metadata(const LibRaw& raw, RawMetadata& metadata,
                              std::string& error) {
     const auto& data = raw.imgdata;
@@ -279,6 +287,73 @@ public:
     CompatibleLibRaw() = default;
     std::array<float, 12> matrix{};
     bool calibrated = false;
+
+    // True when compatible16 can produce dcraw_make_mem_image's RGB16 result
+    // directly from imgdata.image: a three-colour non-Foveon image, an
+    // orientation copy_mem_image supports, geometry that needs no Fuji or
+    // pixel-aspect resampling, full resolution, and an identity 16-bit output
+    // curve. The table copy_mem_image would install is rebuilt here and all
+    // 65536 entries are checked, so a future policy change falls back instead
+    // of changing pixels.
+    bool fused_pack_ready() {
+        const auto& data = imgdata;
+        const auto& s = data.sizes;
+        if (!calibrated || !data.image || data.idata.colors != 3 ||
+            data.idata.is_foveon || is_floating_point())
+            return false;
+        // Keep the fused pack on CFA sources. Legacy four-channel decoders
+        // can hand their image buffer in as raw_alloc, and demosaiced DNG
+        // inputs do not need this compatible16 fast path.
+        if (data.idata.filters == 0) return false;
+        if (s.flip < 0 || s.flip > 7 || s.width == 0 || s.height == 0)
+            return false;
+        // A shrink from half size, aberrations or the threshold would make
+        // the demosaiced image smaller than sizes.width/height, which only
+        // the legacy resampling path handles.
+        if (s.iwidth != s.width || s.iheight != s.height) return false;
+        if (s.pixel_aspect != 1.0f || is_fuji_rotated()) return false;
+        if (data.params.output_bps != 16 || data.params.half_size != 0)
+            return false;
+        // copy_mem_image rebuilds the lookup table only while dcraw_process's
+        // histogram is allocated; without it the legacy pack applies no curve,
+        // which the fused path does not model.
+        if (!libraw_internal_data.output_data.histogram) return false;
+        // The auto-bright branch would make the table image-dependent; the
+        // compatible policy disables it, leaving the fixed 0x2000 reference
+        // level that copy_mem_image passes to gamma_curve with bright = 1.
+        if (!((data.params.highlight & ~2) || data.params.no_auto_bright) ||
+            data.params.bright != 1.0f)
+            return false;
+        const int imax = int((0x2000 << 3) / data.params.bright);
+        gamma_curve(data.params.gamm[0], data.params.gamm[1], 2, imax);
+        const auto& curve = data.color.curve;
+        for (int value = 0; value < 0x10000; ++value)
+            if (curve[value] != value) return false;
+        return true;
+    }
+
+    // imgdata.image is the demosaiced plane and every metadata field has
+    // already been copied out; the packed sensor copy is never read again
+    // once dcraw_process() returns. Releasing it keeps that full-size buffer
+    // out of the fused pack's peak. Several legacy/Foveon decoders hand their
+    // four-channel image in as raw_alloc, so that alias is left alone.
+    void release_raw_sensor() noexcept {
+        if (!imgdata.rawdata.raw_alloc ||
+            imgdata.rawdata.raw_alloc == imgdata.image)
+            return;
+        // LibRaw allocates this through its own memory manager, which also
+        // tracks it for teardown. Return it through LibRaw::free rather than
+        // std::free so the manager forgets it; a plain free leaves the
+        // pointer tracked and ~libraw_memmgr frees it a second time.
+        free(imgdata.rawdata.raw_alloc);
+        imgdata.rawdata.raw_alloc = nullptr;
+        imgdata.rawdata.raw_image = nullptr;
+        imgdata.rawdata.color3_image = nullptr;
+        imgdata.rawdata.color4_image = nullptr;
+        imgdata.rawdata.float_image = nullptr;
+        imgdata.rawdata.float3_image = nullptr;
+        imgdata.rawdata.float4_image = nullptr;
+    }
 protected:
     void convert_to_rgb_loop(float out_cam[3][4]) override {
         calibrated = !libraw_internal_data.internal_output_params.raw_color && imgdata.idata.colors == 3 && imgdata.image;
@@ -333,6 +408,89 @@ protected:
 };
 
 }  // namespace
+
+namespace detail {
+
+namespace {
+
+// LibRaw::copy_mem_image's flip_index, which is protected. It transposes
+// first and then mirrors in the source orientation, so the fused pack walks
+// the plane in exactly the order dcraw uses.
+int rgb16_source_index(unsigned width, unsigned height, int flip, int row, int col) {
+    if (flip & 4) std::swap(row, col);
+    if (flip & 2) row = static_cast<int>(height) - 1 - row;
+    if (flip & 1) col = static_cast<int>(width) - 1 - col;
+    return row * static_cast<int>(width) + col;
+}
+
+}  // namespace
+
+bool pack_identity_curve_rgb16(const std::uint16_t* image,
+                               std::uint32_t width,
+                               std::uint32_t height,
+                               int flip,
+                               unsigned workers,
+                               std::vector<float>& rgb,
+                               std::uint32_t& output_width,
+                               std::uint32_t& output_height,
+                               std::string& error) {
+    error.clear();
+    if (!image || width == 0 || height == 0 || flip < 0 || flip > 7) {
+        error = "unsupported fused RGB16 pack geometry";
+        return false;
+    }
+    const std::uint64_t pixels = std::uint64_t(width) * height;
+    if (pixels > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+        error = "fused RGB16 pack exceeds LibRaw's index range";
+        return false;
+    }
+    const std::uint32_t out_w = (flip & 4) ? height : width;
+    const std::uint32_t out_h = (flip & 4) ? width : height;
+    if (pixels * 3 > std::numeric_limits<std::size_t>::max() / sizeof(float)) {
+        error = "fused RGB16 pack dimensions overflow";
+        return false;
+    }
+    const int first = rgb16_source_index(width, height, flip, 0, 0);
+    const int column_step = rgb16_source_index(width, height, flip, 0, 1) - first;
+    // The same compensation copy_mem_image uses: the inner loop already
+    // advanced by column_step * out_w, so the row step adds only the rest.
+    const int row_step = rgb16_source_index(width, height, flip, 1, 0) -
+                         rgb16_source_index(width, height, flip, 0, out_w);
+    // copy_mem_image carries one running offset: a completed row already
+    // moved by column_step * out_w, and the remainder is the row step.
+    const std::int64_t row_stride =
+        std::int64_t(out_w) * column_step + row_step;
+
+    // The legacy path divides every sample by 65535.0 in double and rounds
+    // once to float. Precomputing those exact values keeps the fused loop
+    // free of per-sample division while staying bit-identical.
+    std::vector<float> value_table(0x10000);
+    for (std::size_t value = 0; value < value_table.size(); ++value)
+        value_table[value] = static_cast<float>(static_cast<double>(value) / 65535.0);
+
+    rgb.resize(static_cast<std::size_t>(pixels) * 3);
+    const unsigned thread_count = std::max(1u, workers);
+#if SPEKTRALAB_RAW_OPENMP
+#pragma omp parallel for schedule(static) num_threads(int(thread_count))
+#endif
+    for (std::int64_t row = 0; row < static_cast<std::int64_t>(out_h); ++row) {
+        float* target = rgb.data() + static_cast<std::size_t>(row) * out_w * 3;
+        std::int64_t sample =
+            static_cast<std::int64_t>(first) + row * row_stride;
+        sample *= 4;
+        for (std::uint32_t col = 0; col < out_w; ++col, sample += column_step * 4) {
+            target[0] = value_table[static_cast<std::size_t>(image[sample])];
+            target[1] = value_table[static_cast<std::size_t>(image[sample + 1])];
+            target[2] = value_table[static_cast<std::size_t>(image[sample + 2])];
+            target += 3;
+        }
+    }
+    output_width = out_w;
+    output_height = out_h;
+    return true;
+}
+
+}  // namespace detail
 
 bool decode_raw_compatible(const std::filesystem::path& source,
                            DecodedRaw& out, std::string& error, bool half_size) {
@@ -421,67 +579,94 @@ bool decode_raw_compatible(const std::filesystem::path& source, const std::array
         decoded.metadata.postprocess_maximum = color.maximum;
         decoded.metadata.camera_to_output = raw->matrix;
 
-        // This also performs LibRaw's final orientation and identity gamma
-        // lookup. Reading imgdata.image directly would omit those semantics.
+
+        // dcraw_make_mem_image also applies LibRaw's final orientation and
+        // gamma lookup. fused_pack_ready() proves that lookup is the identity
+        // for this source, which lets the pack read the oriented RGB16 samples
+        // straight out of imgdata.image; every other source keeps the legacy
+        // 16-bit intermediate and its curve.
+        bool fused = false;
+        double make_mem_ms = 0.0;
+        std::uint32_t output_width = 0, output_height = 0;
+        const bool fused_ready = !legacy_pack_requested() && raw->fused_pack_ready();
         start = Clock::now();
-        int image_status = LIBRAW_SUCCESS;
-        using ImagePtr = std::unique_ptr<libraw_processed_image_t,
-                                         decltype(&LibRaw::dcraw_clear_mem)>;
-        ImagePtr image(raw->dcraw_make_mem_image(&image_status), &LibRaw::dcraw_clear_mem);
-        if (!libraw_ok(image_status, "RAW output", error)) return false;
-        if (!image || image->type != LIBRAW_IMAGE_BITMAP || image->bits != 16 ||
-            image->colors != 3 || image->width == 0 || image->height == 0) {
-            error = "RAW output: expected a non-empty 16-bit three-channel bitmap";
-            return false;
+        if (fused_ready) {
+            // All metadata and clipped-pixel data have been copied out and
+            // the packed sensor plane is never read again; release it before
+            // the float frame is allocated so the two do not overlap.
+            raw->release_raw_sensor();
+            const auto& sizes = raw->imgdata.sizes;
+            std::string pack_error;
+            fused = detail::pack_identity_curve_rgb16(
+                &raw->imgdata.image[0][0], sizes.width, sizes.height, sizes.flip,
+                thread_scope.workers(), decoded.rgb, output_width, output_height,
+                pack_error);
+            if (fused) decoded.timings.convert_ms = elapsed_ms(start);
         }
-        const std::uint64_t samples = std::uint64_t(image->width) * image->height * 3;
-        const double make_mem_ms = elapsed_ms(start);
-        if (samples > std::numeric_limits<std::size_t>::max() / sizeof(float) ||
-            samples * sizeof(std::uint16_t) != image->data_size) {
-            error = "RAW output: inconsistent image byte count or unsupported dimensions";
-            return false;
-        }
-        if (decoded.width != image->width || decoded.height != image->height)
-            decoded.clipped_pixels.clear();
-        decoded.width = image->width;
-        decoded.height = image->height;
-        // The oriented RGB16 output owns its allocation independently of
-        // LibRaw, and all source metadata has been captured above. Release
-        // LibRaw's sensor and four-channel image before allocating float RGB
-        // so those full-size buffers do not overlap unnecessarily.
-        raw.reset();
-        decoded.rgb.resize(static_cast<std::size_t>(samples));
-        // 99 M scalar samples at 32.95 MP: this copy is the one decode stage
-        // that is pure elementwise work, and it is the stage that fits the
-        // frame's OpenMP scope (P1-10). Each element keeps the exact double
-        // division it had serially, so the converted values are unchanged.
-        const auto* source_bytes = image->data;
-        auto convert_range = [&](std::size_t begin, std::size_t end) {
-            for (std::size_t i = begin; i < end; ++i) {
-                std::uint16_t value;
-                // LibRaw returns native-endian 16-bit samples. memcpy avoids
-                // imposing alignment or aliasing assumptions on its byte array.
-                std::memcpy(&value, source_bytes + i * sizeof(value), sizeof(value));
-                decoded.rgb[i] = static_cast<float>(static_cast<double>(value) / 65535.0);
+        if (!fused) {
+            int image_status = LIBRAW_SUCCESS;
+            using ImagePtr = std::unique_ptr<libraw_processed_image_t,
+                                             decltype(&LibRaw::dcraw_clear_mem)>;
+            ImagePtr image(raw->dcraw_make_mem_image(&image_status), &LibRaw::dcraw_clear_mem);
+            if (!libraw_ok(image_status, "RAW output", error)) return false;
+            if (!image || image->type != LIBRAW_IMAGE_BITMAP || image->bits != 16 ||
+                image->colors != 3 || image->width == 0 || image->height == 0) {
+                error = "RAW output: expected a non-empty 16-bit three-channel bitmap";
+                return false;
             }
-        };
+            const std::uint64_t samples = std::uint64_t(image->width) * image->height * 3;
+            make_mem_ms = elapsed_ms(start);
+            if (samples > std::numeric_limits<std::size_t>::max() / sizeof(float) ||
+                samples * sizeof(std::uint16_t) != image->data_size) {
+                error = "RAW output: inconsistent image byte count or unsupported dimensions";
+                return false;
+            }
+            output_width = image->width;
+            output_height = image->height;
+            // The oriented RGB16 output owns its allocation independently of
+            // LibRaw, and all source metadata has been captured above. Release
+            // LibRaw's sensor and four-channel image before allocating float RGB
+            // so those full-size buffers do not overlap unnecessarily.
+            raw.reset();
+            decoded.rgb.resize(static_cast<std::size_t>(samples));
+            // 99 M scalar samples at 32.95 MP: this copy is the one decode stage
+            // that is pure elementwise work, and it is the stage that fits the
+            // frame's OpenMP scope (P1-10). Each element keeps the exact double
+            // division it had serially, so the converted values are unchanged.
+            const auto* source_bytes = image->data;
+            auto convert_range = [&](std::size_t begin, std::size_t end) {
+                for (std::size_t i = begin; i < end; ++i) {
+                    std::uint16_t value;
+                    // LibRaw returns native-endian 16-bit samples. memcpy avoids
+                    // imposing alignment or aliasing assumptions on its byte array.
+                    std::memcpy(&value, source_bytes + i * sizeof(value), sizeof(value));
+                    decoded.rgb[i] = static_cast<float>(static_cast<double>(value) / 65535.0);
+                }
+            };
 #if SPEKTRALAB_RAW_OPENMP
-        const std::size_t chunk = 1u << 16;
-        const std::size_t chunks = (decoded.rgb.size() + chunk - 1) / chunk;
+            const std::size_t chunk = 1u << 16;
+            const std::size_t chunks = (decoded.rgb.size() + chunk - 1) / chunk;
 #pragma omp parallel for schedule(static) num_threads(thread_scope.workers())
-        for (std::int64_t job = 0; job < static_cast<std::int64_t>(chunks); ++job) {
-            const std::size_t begin = static_cast<std::size_t>(job) * chunk;
-            const std::size_t end = std::min(begin + chunk, decoded.rgb.size());
-            convert_range(begin, end);
-        }
+            for (std::int64_t job = 0; job < static_cast<std::int64_t>(chunks); ++job) {
+                const std::size_t begin = static_cast<std::size_t>(job) * chunk;
+                const std::size_t end = std::min(begin + chunk, decoded.rgb.size());
+                convert_range(begin, end);
+            }
 #else
-        convert_range(0, decoded.rgb.size());
+            convert_range(0, decoded.rgb.size());
 #endif
-        decoded.timings.convert_ms = elapsed_ms(start);
+            decoded.timings.convert_ms = elapsed_ms(start);
+        }
+        decoded.timings.fused_pack = fused;
+        if (decoded.width != output_width || decoded.height != output_height)
+            decoded.clipped_pixels.clear();
+        decoded.width = output_width;
+        decoded.height = output_height;
         if (std::getenv("SPEKTRAFILM_DECODE_TIMINGS")) {
             std::fprintf(stderr, "{\"decode_stage\":\"make_mem\",\"ms\":%.1f}\n"
-                                 "{\"decode_stage\":\"pack_float\",\"ms\":%.1f}\n",
-                         make_mem_ms, elapsed_ms(start) - make_mem_ms);
+                                 "{\"decode_stage\":\"pack_float\",\"ms\":%.1f,\"fused\":%s}\n",
+                         make_mem_ms, decoded.timings.convert_ms - make_mem_ms,
+                         fused ? "true" : "false");
         }
         decoded.timings.total_ms = elapsed_ms(total_start);
         out = std::move(decoded);

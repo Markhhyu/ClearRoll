@@ -5,6 +5,7 @@
 // the wording is testable without a store.
 
 import { tz } from '../i18n';
+import { localAdjustmentLabel, type LocalAdjustment } from '../shared/localAdjust';
 import type { UndoEntry } from '../state/session';
 
 type Snapshot = Pick<UndoEntry, 'noFilm' | 'params' | 'adjustments' | 'geometry' | 'decode'>;
@@ -43,6 +44,14 @@ const ADJUSTMENT_FIELDS: { key: keyof Snapshot['adjustments']; en: string; zh: s
 
 function changed(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) !== JSON.stringify(b);
+}
+
+/** A local layer's own name: a subject mask reads as Background when inverted. */
+function localLayerLabel(layer: LocalAdjustment, index: number): string {
+  if (layer.kind === 'subject') {
+    return `${layer.invert ? tz('Background', '背景') : tz('Subject', '主体')} ${index + 1}`;
+  }
+  return tz(localAdjustmentLabel(layer, index), `${layer.kind === 'radial' ? '径向' : '线性'} ${index + 1}`);
 }
 
 /** A short, human line for the step that moved `before` to `after`. */
@@ -92,6 +101,17 @@ export function describeChange(before: Snapshot | null, after: Snapshot, stockNa
   }
   if (changed(before.adjustments.curves, after.adjustments.curves)) return tz('Curve', '曲线');
   if (changed(before.adjustments.colorBalance, after.adjustments.colorBalance)) return tz('Color balance', '色彩平衡');
+  const oldLayers = before.adjustments.local ?? [];
+  const newLayers = after.adjustments.local ?? [];
+  if (changed(oldLayers, newLayers)) {
+    const oldById = new Map(oldLayers.map((layer) => [layer.id, layer]));
+    const layer = newLayers.find((next) => {
+      const old = oldById.get(next.id);
+      return !old || changed(old, next);
+    });
+    // A removal leaves no layer to name; the generic label still beats `Edit`.
+    return layer ? localLayerLabel(layer, newLayers.indexOf(layer)) : tz('Local adjustments', '局部调整');
+  }
   if (changed(before.geometry.crop, after.geometry.crop)) return tz('Crop', '裁剪');
   if (changed(before.geometry, after.geometry)) return tz('Geometry', '几何');
   if (before.decode.whiteBalance !== after.decode.whiteBalance) {

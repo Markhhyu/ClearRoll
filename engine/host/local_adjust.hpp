@@ -17,16 +17,19 @@
 #include <vector>
 
 #include "json.hpp"
+#include "subject_mask.hpp"
 
 namespace spkhost {
 
 struct LocalLayer {
-    int kind = 0;  // 0 = linear gradient, 1 = radial
+    int kind = 0;  // 0 = linear gradient, 1 = radial, 2 = subject (invert = background)
     // Linear gradient: the mask ramps from 0 at (x0,y0) to 1 at (x1,y1).
     double x0 = 0.5, y0 = 0.0, x1 = 0.5, y1 = 1.0;
     // Normalised centre and horizontal radius. A missing vertical radius uses the legacy aspect rule.
     double cx = 0.5, cy = 0.5, radius = 0.5, radius_y = 0.0;
-    // Feather softens the mask edge; 0 is a hard edge.
+    // Feather softens the mask edge; 0 is a hard edge. For a subject layer it
+    // is the transition width as a fraction of the short side: the weight
+    // ramps over +/- feather/4 around the segmentation's edge.
     double feather = 0.35;
     bool invert = false;
     // Grades. Exposure is in EV; the rest are -100..100 UI units.
@@ -43,7 +46,10 @@ struct LocalLayer {
 // list (the caller then skips the pass). Malformed layers are a bad request.
 bool parse_local_layers(const spk::Json& adjustments, std::vector<LocalLayer>& out, std::string& error);
 
-// Applies the layers to a w*h*3 linear-light RGB buffer in place.
-void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers);
+// Applies the layers to a w*h*3 linear-light RGB buffer in place.  A non-empty
+// `mask_key` lets the subject matte be reused across renders of the same frame
+// and crop instead of rerunning the segmentation model for every slider move.
+void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
+                        const std::string& mask_key = {}, const SubjectSource* source = nullptr);
 
 }  // namespace spkhost

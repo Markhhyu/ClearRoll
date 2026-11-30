@@ -44,6 +44,7 @@
 #include "white_balance.hpp"
 #include "json.hpp"
 #include "local_adjust.hpp"
+#include "segmentation_model.hpp"
 #include "output.hpp"
 #include "platform.hpp"
 #include "spektrafilm/spk_engine.h"
@@ -159,6 +160,13 @@ struct Session {
     std::string pair_signature;
     std::array<std::optional<spk::io::RawMetadata>, 2> pair_raw_metadata;
     std::array<double, 2> pair_gains{1., 1.};
+    // A display-encoded source view in the output crop/rotation, used by the
+    // optional subject model.  It is cached per geometry: sliders reuse it.
+    std::mutex subject_source_mutex;
+    std::string subject_source_key;
+    std::vector<float> subject_source_rgb;
+    uint32_t subject_source_width = 0, subject_source_height = 0;
+    uint64_t source_revision = 0;
     // P0-3: LRU stamp for the host's resident-editor budget. Bumped by
     // find_session, i.e. every request that actually touches this editor.
     uint64_t last_used = 0;
@@ -711,6 +719,7 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
         Json raw = Json::object();
         raw.set("open", number(t.open_ms)); raw.set("unpack", number(t.unpack_ms));
         raw.set("process", number(t.process_ms)); raw.set("convert", number(t.convert_ms));
+        raw.set("fused_pack", Json(t.fused_pack));
         raw.set("total", number(t.total_ms));
         raw.set("openmp_enabled", Json(t.openmp_enabled)); raw.set("workers", number(t.workers));
         timings.set("raw", std::move(raw));
@@ -892,6 +901,13 @@ Json m_redecode(const Request& q) {
     s->raw_metadata = std::move(d.frame.raw_metadata);
     s->decode = options;
     s->output_space = output_space_of(opened.at("params"));
+    ++s->source_revision;
+    {
+        std::lock_guard<std::mutex> lock(s->subject_source_mutex);
+        s->subject_source_key.clear();
+        s->subject_source_rgb.clear();
+        s->subject_source_width = s->subject_source_height = 0;
+    }
     return open_reply(*s, d, opened, open_ms);
 }
 
@@ -956,8 +972,69 @@ std::vector<spkhost::LocalLayer> local_layers_or_throw(const Json& params) {
 }
 
 // Render-view frames are RGBA (8- or 16-bit) in the target space.
+// A subject matte depends on the frame and the crop, not on the local grade
+// being dragged.  Keying it on both lets the host reuse the model result across
+// previews while a slider moves, and recompute when the crop changes.
+std::string subject_mask_cache_key(const Session& session, const Json& geometry) {
+    return session.id + "|" + std::to_string(session.source_revision) + "|" + geometry.dump();
+}
+
+// Render a small, display-encoded source view in the same crop/rotation as the
+// finished frame.  The semantic model was trained on ordinary sRGB pictures;
+// handing it the film print's colour cast loses the subject.  Cached per
+// geometry so moving a local-grade slider does not re-render the source.
+bool ensure_subject_source(Session& session, const spk::view::Request& req, std::string& error) {
+    if (session.pair_source || !session.handle) return false;
+    const std::string key = std::to_string(session.source_revision) + "|" + req.geometry.dump();
+    {
+        std::lock_guard<std::mutex> lock(session.subject_source_mutex);
+        if (session.subject_source_key == key && !session.subject_source_rgb.empty())
+            return true;
+    }
+    spk::view::Request source;
+    source.tier = "preview";
+    source.adjustments = Json::object();
+    source.geometry = req.geometry;
+    source.long_edge = 1024;
+    source.target_space = "sRGB";
+    source.export_intent = false;
+    source.rgba16 = false;
+    source.output_channels = 4;
+    source.no_film = true;
+    spk::view::Result view;
+    if (!spk::view::render(session.handle, source, view, error)) return false;
+    if (view.width == 0 || view.height == 0 || view.pixels.size() != size_t(view.width) * view.height * 4) {
+        error = "subject source returned an invalid image";
+        return false;
+    }
+    std::vector<float> rgb(size_t(view.width) * view.height * 3);
+    for (size_t i = 0, n = size_t(view.width) * view.height; i < n; ++i) {
+        rgb[i * 3 + 0] = float(view.pixels[i * 4 + 0]) / 255.0f;
+        rgb[i * 3 + 1] = float(view.pixels[i * 4 + 1]) / 255.0f;
+        rgb[i * 3 + 2] = float(view.pixels[i * 4 + 2]) / 255.0f;
+    }
+    {
+        std::lock_guard<std::mutex> lock(session.subject_source_mutex);
+        session.subject_source_key = key;
+        session.subject_source_rgb = std::move(rgb);
+        session.subject_source_width = view.width;
+        session.subject_source_height = view.height;
+    }
+    return true;
+}
+
+spkhost::SubjectSource subject_source_of(Session& session) {
+    std::lock_guard<std::mutex> lock(session.subject_source_mutex);
+    spkhost::SubjectSource source;
+    source.rgb = session.subject_source_rgb.data();
+    source.width = session.subject_source_width;
+    source.height = session.subject_source_height;
+    return source;
+}
+
 void grade_rgba_pixels(const OutputTransform& t, const std::vector<spkhost::LocalLayer>& layers,
-                       uint32_t w, uint32_t h, bool rgba16, std::vector<uint8_t>& payload) {
+                       uint32_t w, uint32_t h, bool rgba16, std::vector<uint8_t>& payload,
+                       const std::string& mask_key, const spkhost::SubjectSource* source) {
     const size_t count = size_t(w) * h;
     if (layers.empty()) return;
     std::vector<uint16_t> rgba(count * 4);
@@ -970,7 +1047,7 @@ void grade_rgba_pixels(const OutputTransform& t, const std::vector<spkhost::Loca
     }
     std::vector<float> lin;
     t.to_linear(rgba.data(), w, h, w, lin);
-    spkhost::apply_local_layers(lin.data(), w, h, layers);
+    spkhost::apply_local_layers(lin.data(), w, h, layers, mask_key, source);
     if (rgba16) {
         std::vector<uint16_t> out;
         t.encode_rgba16(lin, out);
@@ -987,7 +1064,8 @@ void grade_rgba_pixels(const OutputTransform& t, const std::vector<spkhost::Loca
 
 // Export frames are RGB (3 or 6 bytes per pixel) in the target space.
 void grade_rgb_pixels(const OutputTransform& t, const std::vector<spkhost::LocalLayer>& layers,
-                      uint32_t w, uint32_t h, bool rgba16, std::vector<uint8_t>& pixels) {
+                      uint32_t w, uint32_t h, bool rgba16, std::vector<uint8_t>& pixels,
+                      const std::string& mask_key, const spkhost::SubjectSource* source) {
     if (layers.empty()) return;
     const size_t count = size_t(w) * h;
     std::vector<uint16_t> rgba(count * 4);
@@ -1004,7 +1082,7 @@ void grade_rgb_pixels(const OutputTransform& t, const std::vector<spkhost::Local
     for (size_t p = 0; p < count; ++p) rgba[p * 4 + 3] = 65535;
     std::vector<float> lin;
     t.to_linear(rgba.data(), w, h, w, lin);
-    spkhost::apply_local_layers(lin.data(), w, h, layers);
+    spkhost::apply_local_layers(lin.data(), w, h, layers, mask_key, source);
     if (rgba16) {
         std::vector<uint16_t> out;
         t.encode_rgba16(lin, out);
@@ -1157,9 +1235,17 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload) {
     if (s->pair_source) r.set("pair_info", pair_display_info(*s));
     r.set("timings_ms", view_timings(v, ms_since(started)));
     payload = std::move(v.pixels);
+    spkhost::SubjectSource subject_source;
+    bool want_subject_source = false;
+    for (const auto& layer : local_layers) if (layer.kind == 2) want_subject_source = true;
+    if (want_subject_source) {
+        std::string source_error;
+        if (ensure_subject_source(*s, req, source_error)) subject_source = subject_source_of(*s);
+    }
     if (!local_layers.empty())
         grade_rgba_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
-                          req.rgba16, payload);
+                          req.rgba16, payload, subject_mask_cache_key(*s, req.geometry),
+                          subject_source.rgb ? &subject_source : nullptr);
     return r;
 }
 
@@ -1506,6 +1592,13 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     check_cancelled();
     // Bypass exports must not apply dormant film params to a resident editor.
     if (!req.no_film) apply_snapshot(s, q.params);
+    spkhost::SubjectSource subject_source;
+    bool want_subject_source = false;
+    for (const auto& layer : local_layers) if (layer.kind == 2) want_subject_source = true;
+    if (want_subject_source) {
+        std::string source_error;
+        if (ensure_subject_source(*s, req, source_error)) subject_source = subject_source_of(*s);
+    }
     if (s->pair_source) {
         if (!s->pair_info.at("left").at("available").as_bool() || !s->pair_info.at("right").at("available").as_bool())
             throw HostError{"bad_request", "fill both half-frame holes with readable photographs before exporting"};
@@ -1569,7 +1662,8 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         *proof_payload = std::move(v.pixels);
         if (!local_layers.empty())
             grade_rgba_pixels(transform(req.proof_display, req.proof_display), local_layers, v.width, v.height,
-                              false, *proof_payload);
+                              false, *proof_payload, subject_mask_cache_key(*s, req.geometry),
+                              subject_source.rgb ? &subject_source : nullptr);
         return r;
     }
     std::vector<uint8_t> icc;
@@ -1581,7 +1675,8 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         throw HostError{"internal", "GPU export returned invalid RGB size"};
     if (!local_layers.empty())
         grade_rgb_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
-                         req.rgba16, v.pixels);
+                         req.rgba16, v.pixels, subject_mask_cache_key(*s, req.geometry),
+                         subject_source.rgb ? &subject_source : nullptr);
     Json lut_paths = Json::array();
     if (cineon) {
         if (v.preview_rgb.size() != size_t(v.preview_width) * v.preview_height * 3)
@@ -1966,6 +2061,7 @@ int main(int argc, char** argv) {
     // Default: beside the executable, as build/host-<os>-x64/ stages it.
     if (resources.empty()) resources = path_utf8(executable_dir(argv[0]) / "engine");
     g.resources = utf8_path(resources);
+    spkhost::configure_subject_segmenter(path_utf8(g.resources));
     lens_database(g.resources / "lensfun" / "version_2");
     const auto t0 = Clock::now();
     g.engine = spk_engine_create(resources.c_str(), nullptr);

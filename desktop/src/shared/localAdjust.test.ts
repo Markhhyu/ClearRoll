@@ -5,6 +5,7 @@ import {
   createLocalAdjustment,
   decodeLocalAdjustments,
   LOCAL_GRADE_DEFAULT,
+  localAdjustmentLabel,
   maskWeight,
 } from '../shared/localAdjust';
 
@@ -56,6 +57,41 @@ describe('local adjustments', () => {
     const a = createLocalAdjustment('radial');
     expect(maskWeight({ ...a, invert: true }, 0.5, 0.5)).toBe(0);
     expect(maskWeight({ ...a, invert: true }, 0.99, 0.99)).toBe(1);
+  });
+
+  it('creates subject layers with neutral geometry and an invert-aware label', () => {
+    const subject = createLocalAdjustment('subject');
+    const linear = createLocalAdjustment('linear');
+    expect(subject.kind).toBe('subject');
+    expect(subject.invert).toBe(false);
+    expect(subject).toMatchObject({ x0: linear.x0, y0: linear.y0, x1: linear.x1, y1: linear.y1 });
+    expect(subject.exposure).toBe(0);
+    expect(localAdjustmentLabel(subject, 0)).toBe('Subject 1');
+    expect(localAdjustmentLabel({ ...subject, invert: true }, 2)).toBe('Background 3');
+    expect(localAdjustmentLabel(linear, 1)).toBe('Linear 2');
+  });
+
+  it('decodes and clamps subject masks, including the background inversion', () => {
+    const decoded = decodeLocalAdjustments([
+      { kind: 'subject', invert: true },
+      { kind: 'subject', feather: 9, exposure: -9, cx: 99 },
+    ]);
+    expect(decoded).toHaveLength(2);
+    expect(decoded[0]!.kind).toBe('subject');
+    expect(decoded[0]!.invert).toBe(true);
+    expect(decoded[1]!.feather).toBe(2);
+    expect(decoded[1]!.exposure).toBe(-4);
+    expect(decoded[1]!.cx).toBe(2);
+  });
+
+  it('leaves subject and background weights to the host and never crashes', () => {
+    for (const invert of [false, true]) {
+      const a = { ...createLocalAdjustment('subject'), invert, feather: 2 };
+      for (const [x, y] of [[0, 0], [0.5, 0.5], [1, 1], [2, -1]] as const) {
+        expect(maskWeight(a, x, y)).toBe(1);
+        expect(maskWeight(a, x, y, 2)).toBe(1);
+      }
+    }
   });
 
   it('decodes sidecars tolerantly and clamps out-of-range values', () => {

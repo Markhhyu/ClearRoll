@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ADJUSTMENTS_DEFAULT } from '../shared/adjustments';
 import { FILM_PARAMS_DEFAULT } from '../shared/params';
 import { GEOMETRY_DEFAULT } from '../shared/geometry';
+import { createLocalAdjustment } from '../shared/localAdjust';
 import { DECODE_DEFAULT } from '../shared/sidecar';
 import { describeChange } from './history';
 
@@ -40,6 +41,19 @@ describe('describeChange', () => {
     expect(describeChange(before, crop, stockName)).toMatch(/Crop|裁剪/);
     const wb = snap({ decode: { ...DECODE_DEFAULT, whiteBalance: 'Daylight', temperature: 5500 } });
     expect(describeChange(before, wb, stockName)).toMatch(/White balance|白平衡/);
+  });
+
+  it('names a changed subject or background local mask', () => {
+    const subject = { ...createLocalAdjustment('subject'), exposure: 1 };
+    const added = snap({ adjustments: { ...ADJUSTMENTS_DEFAULT, local: [subject] } });
+    expect(describeChange(snap(), added, stockName)).toMatch(/Subject 1|主体 1/);
+
+    const background = { ...subject, invert: true };
+    const addedBackground = snap({ adjustments: { ...ADJUSTMENTS_DEFAULT, local: [background] } });
+    expect(describeChange(snap(), addedBackground, stockName)).toMatch(/Background 1|背景 1/);
+
+    const edited = snap({ adjustments: { ...ADJUSTMENTS_DEFAULT, local: [{ ...subject, exposure: 2 }] } });
+    expect(describeChange(added, edited, stockName)).toMatch(/Subject 1|主体 1/);
   });
 
   it('falls back to a generic edit label', () => {

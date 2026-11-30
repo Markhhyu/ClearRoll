@@ -37,6 +37,10 @@ struct RawDecodeTimings {
     bool openmp_enabled = false;
     // Configured upper bound, not a claim every LibRaw stage uses this many.
     unsigned workers = 1;
+    // compatible16 only: decoded.rgb was packed straight from LibRaw's
+    // four-channel image under an identity output curve, so the legacy
+    // dcraw_make_mem_image 16-bit round trip did not run.
+    bool fused_pack = false;
 };
 
 struct RawSourceSizes {
@@ -98,6 +102,29 @@ struct DecodedRaw {
     RawMetadata metadata;
     RawDecodeTimings timings;
 };
+
+namespace detail {
+
+// Fused compatible16 pack: read LibRaw's four-channel uint16 camera-RGB
+// plane at the oriented coordinates of sizes.flip (0..7, the same mapping
+// as LibRaw::copy_mem_image) and write packed top-down float RGB. The caller
+// must have installed the exact 16-bit curve dcraw_make_mem_image would
+// install and proved every one of its 65536 entries is an identity; the
+// sample conversion is then the legacy path's double division by 65535.0.
+// image holds width * height interleaved RGBA samples; the fourth channel
+// is ignored. Returns false with error set for an unsupported flip or a
+// geometry that cannot be indexed, leaving rgb and the output sizes alone.
+bool pack_identity_curve_rgb16(const std::uint16_t* image,
+                               std::uint32_t width,
+                               std::uint32_t height,
+                               int flip,
+                               unsigned workers,
+                               std::vector<float>& rgb,
+                               std::uint32_t& output_width,
+                               std::uint32_t& output_height,
+                               std::string& error);
+
+}  // namespace detail
 
 // Fixed compatibility policy matching tools/rawpy_to_f32.py: full-size AHD,
 // valid camera/as-shot WB, ProPhoto, gamma=(1,1), output_bps=16, bright=1,

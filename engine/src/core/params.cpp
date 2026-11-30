@@ -961,6 +961,12 @@ constexpr StockGrainRatio kStockGrainRatios[] = {
     {"fujifilm_c200", 0.7105, 0.7105, 0.7105},       // RMS 4, weak
     {"fujifilm_pro_400h", 0.7105, 0.7105, 0.7105},   // RMS 4, weak
     {"fujifilm_xtra_400", 0.7105, 0.7105, 0.7105},   // RMS 4, weak
+    // Pro 160S / 800Z / Reala Ace: Fujifilm diffuse RMS 3 / 5 / 4 at 48 um,
+    // +1.0 above minimum density (PFDG AF3-207U 2005 and Reala Ace 013Ai158A).
+    // Same anchor as the three Fuji rows above: RMS / 5.63.
+    {"fujifilm_pro_160s", 0.5329, 0.5329, 0.5329},   // RMS 3
+    {"fujifilm_pro_800z", 0.8881, 0.8881, 0.8881},   // RMS 5
+    {"fujifilm_reala_ace", 0.7105, 0.7105, 0.7105},  // RMS 4
 };
 
 }  // namespace

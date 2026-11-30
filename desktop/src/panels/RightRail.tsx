@@ -49,7 +49,7 @@ import {
   aeMethodOf,
 } from '@shared/params';
 import { type ColorZone, type CurveChannel, CURVE_CHANNELS, curveTables, isNeutral } from '@shared/adjustments';
-import { createLocalAdjustment, localAdjustmentLabel, LOCAL_GRADE_RANGE, type LocalAdjustment } from '@shared/localAdjust';
+import { createLocalAdjustment, LOCAL_GRADE_RANGE, type LocalAdjustment, type LocalMaskKind } from '@shared/localAdjust';
 import {
   type AsShot,
   TEMPERATURE_RANGE,
@@ -1234,10 +1234,24 @@ function PresetsSection() {
 
 // ------------------------------------------------------- Local adjustments
 
+/** The list chip names a subject mask Background once it is inverted. */
+function localLayerLabel(layer: LocalAdjustment, index: number): string {
+  const name =
+    layer.kind === 'radial'
+      ? tz('Radial', '径向')
+      : layer.kind === 'subject'
+        ? layer.invert
+          ? tz('Background', '背景')
+          : tz('Subject', '主体')
+        : tz('Linear', '线性');
+  return `${name} ${index + 1}`;
+}
+
 function LocalAdjustmentsSection() {
   const adjustments = useSession((s) => shownAdjustments(s));
   const layers = adjustments.local ?? [];
   const activeMask = useSession((s) => s.radialMaskId);
+  const pair = useSession((s) => !!s.pair);
   const canPlace = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && (!s.pair || s.pairLayer === 'film'));
   const collapsed = useSettings((s) => !!s.collapsedSections.local);
   useEffect(() => () => editRadialMask(null), [collapsed, canPlace]);
@@ -1251,10 +1265,18 @@ function LocalAdjustmentsSection() {
       local: (a.local ?? []).map((l) => (l.id === selected.id ? { ...l, ...patch } : l)),
     }));
   };
-  const add = (kind: 'linear' | 'radial') => {
+  // Subject/background masks are separated by the host from the finished
+  // frame: they carry no client-side geometry and never drive the canvas
+  // radial handle (`radialMaskId`).
+  const add = (kind: LocalMaskKind, invert = false) => {
     if (layers.length >= 16) return;
     const layer = createLocalAdjustment(kind);
     if (kind === 'radial') Object.assign(layer, { radius: 0.13, radiusY: 0.2, feather: 0.9 });
+    // The host's subject edge is a short-side distance, so the radial default
+    // (0.35 -> a 17.5 % soft band) would halo a cut-out. 0.12 is a crisp edge
+    // that still hides the segmentation's stair-stepping.
+    if (kind === 'subject') Object.assign(layer, { feather: 0.05 });
+    if (invert) layer.invert = true;
     setAdjustments((a) => ({ ...a, local: [...(a.local ?? []), layer] }));
     setSelectedId(layer.id);
     editRadialMask(kind === 'radial' && canPlace ? layer.id : null);
@@ -1279,6 +1301,11 @@ function LocalAdjustmentsSection() {
         <button className="btn" disabled={layers.length >= 16} data-testid="local-add-linear" onClick={() => add('linear')}>{tz('+ Linear gradient', '＋线性渐变')}</button>
         <button className="btn" disabled={layers.length >= 16} data-testid="local-add-radial" onClick={() => add('radial')}>{tz('+ Radial mask', '＋径向蒙版')}</button>
       </div>
+      <div className="local-add-row">
+        <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-subject" title={pair ? tz('Unavailable for a half-frame pair', '半格拼接不适用') : undefined} onClick={() => add('subject')}>{tz('+ Subject mask', '＋主体蒙版')}</button>
+        <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-background" title={pair ? tz('Unavailable for a half-frame pair', '半格拼接不适用') : undefined} onClick={() => add('subject', true)}>{tz('+ Background mask', '＋背景蒙版')}</button>
+      </div>
+      {pair && <p className="caption">{tz('Subject and background masks are unavailable for a half-frame pair; use linear or radial masks instead.', '半格拼接不使用主体/背景蒙版，请改用线性或径向蒙版。')}</p>}
       {layers.length === 0 ? (
         <p className="caption">
           {tz(
@@ -1296,7 +1323,7 @@ function LocalAdjustmentsSection() {
                 data-testid={'local-layer-' + index}
                 onClick={() => { setSelectedId(layer.id); editRadialMask(layer.kind === 'radial' && canPlace ? layer.id : null); }}
               >
-                <span className="local-chip-label">{isChinese() ? `${layer.kind === 'radial' ? '径向' : '线性'} ${index + 1}` : localAdjustmentLabel(layer, index)}</span>
+                <span className="local-chip-label">{localLayerLabel(layer, index)}</span>
                 <span
                   className="local-chip-remove"
                   title={tz('Remove', '移除')}
@@ -1316,8 +1343,12 @@ function LocalAdjustmentsSection() {
               <p className="caption">
                 {selected.kind === 'linear'
                   ? tz('Linear gradient: the grade ramps in from one point to another.', '线性渐变：调色沿两点之间的方向渐入。')
-                  : activeMask === selected.id ? tz('Drag outwards from the centre of the area. Drag the centre dot to move the mask.', '从要调整的位置向外拖出椭圆，拖动中心圆点可以移动蒙版。')
-                  : tz('Radial: the grade is strongest at the centre and fades out.', '径向：中心最强，向外淡出。')}
+                  : selected.kind === 'subject'
+                    ? selected.invert
+                      ? tz('Background mask: everything outside the separated subject.', '背景蒙版：主体分离之外的区域。')
+                      : tz('The subject is separated from the finished frame automatically; use a background mask for the background.', '主体由当前成片自动分离，背景请用背景蒙版。')
+                    : activeMask === selected.id ? tz('Drag outwards from the centre of the area. Drag the centre dot to move the mask.', '从要调整的位置向外拖出椭圆，拖动中心圆点可以移动蒙版。')
+                    : tz('Radial: the grade is strongest at the centre and fades out.', '径向：中心最强，向外淡出。')}
               </p>
               <ScrubSlider
                 label={tz('Exposure', '曝光')}
@@ -1344,14 +1375,15 @@ function LocalAdjustmentsSection() {
                 testId="local-feather"
               />
               <ToggleRow label={tz('Invert mask', '反转蒙版')} on={selected.invert} onChange={(v) => update({ invert: v })} testId="local-invert" />
-              {selected.kind === 'linear' ? (
+              {selected.kind === 'linear' && (
                 <>
                   <ScrubSlider label={tz('Start X', '起点 X')} value={selected.x0} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ x0: v })} testId="local-x0" />
                   <ScrubSlider label={tz('Start Y', '起点 Y')} value={selected.y0} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ y0: v })} testId="local-y0" />
                   <ScrubSlider label={tz('End X', '终点 X')} value={selected.x1} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ x1: v })} testId="local-x1" />
                   <ScrubSlider label={tz('End Y', '终点 Y')} value={selected.y1} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ y1: v })} testId="local-y1" />
                 </>
-              ) : (
+              )}
+              {selected.kind === 'radial' && (
                 <>
                   <ScrubSlider label={tz('Centre X', '中心 X')} value={selected.cx} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ cx: v })} testId="local-cx" />
                   <ScrubSlider label={tz('Centre Y', '中心 Y')} value={selected.cy} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ cy: v })} testId="local-cy" />

@@ -1,6 +1,7 @@
 // local_adjust.cpp -- masked local grades (see local_adjust.hpp).
 
 #include "local_adjust.hpp"
+#include "subject_mask.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -65,6 +66,18 @@ double radial_weight(const LocalLayer& layer, double x, double y, double aspect)
     const double d = std::sqrt(dx * dx + dy * dy) / std::max(layer.radius, 1e-3);
     const double edge = std::max(layer.feather * 0.5, 1e-3);
     return smooth01((1.0 - d) / edge);
+}
+
+// Samples the pre-built segmentation. Its signed distance is in short-side
+// fractions, so the same normalised point gets the same weight whether the
+// host is grading a 192 px preview or a 24 MP export -- the working grid is
+// fixed by the frame, not by the output size. `feather/4` is the transition
+// half-width: the default 0.35 spans 0.175 of the short side from 0 to 1.
+double subject_weight(const LocalLayer& layer, const SubjectMask& mask, double nx, double ny) {
+    const double edge = std::max(layer.feather, 1e-3) * 0.25;
+    const double sdf = double(mask.sample(nx, ny));
+    const double weight = smooth01(0.5 + sdf / (2.0 * edge));
+    return layer.invert ? 1.0 - weight : weight;
 }
 
 double mask_weight(const LocalLayer& layer, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
@@ -143,14 +156,20 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
             const std::string& text = kind.as_string();
             if (text == "linear") layer.kind = 0;
             else if (text == "radial") layer.kind = 1;
+            else if (text == "subject") layer.kind = 2;
             else {
-                error = name + ".kind must be 'linear' or 'radial'";
+                error = name + ".kind must be 'linear', 'radial' or 'subject'";
                 return false;
             }
         } else if (kind.is_number()) {
-            layer.kind = kind.as_int() == 1 ? 1 : 0;
+            const int number = kind.as_int();
+            if (number < 0 || number > 2) {
+                error = name + ".kind must be 'linear', 'radial' or 'subject'";
+                return false;
+            }
+            layer.kind = number;
         } else {
-            error = name + ".kind must be 'linear' or 'radial'";
+            error = name + ".kind must be 'linear', 'radial' or 'subject'";
             return false;
         }
         layer.x0 = number_field(raw, "x0", 0.5, -1.0, 2.0, error, name.c_str());
@@ -176,13 +195,32 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
     return true;
 }
 
-void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers) {
+void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
+                        const std::string& mask_key, const SubjectSource* source) {
     if (layers.empty() || w == 0 || h == 0) return;
+    bool has_subject = false;
+    for (const LocalLayer& layer : layers)
+        if (layer.kind == 2) has_subject = true;
+    // A subject mask must see the ungraded frame, so it is built once, before
+    // the first layer touches a pixel. Building it inside the loop would make
+    // one layer's weight depend on the layers before it.
+    SubjectMask subject;
+    if (has_subject) subject = build_subject_mask(rgb, w, h, mask_key, source);
     for (uint32_t y = 0; y < h; ++y) {
         float* row = rgb + size_t(y) * w * 3;
         for (uint32_t x = 0; x < w; ++x) {
             float* pixel = row + size_t(x) * 3;
-            for (const LocalLayer& layer : layers) grade_pixel(pixel, layer, mask_weight(layer, x, y, w, h));
+            for (const LocalLayer& layer : layers) {
+                double weight;
+                if (layer.kind == 2) {
+                    const double nx = (double(x) + 0.5) / double(w);
+                    const double ny = (double(y) + 0.5) / double(h);
+                    weight = subject_weight(layer, subject, nx, ny);
+                } else {
+                    weight = mask_weight(layer, x, y, w, h);
+                }
+                grade_pixel(pixel, layer, weight);
+            }
         }
     }
 }

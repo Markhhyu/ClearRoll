@@ -8,10 +8,12 @@
 
 import { clamp } from './params.ts';
 
-export type LocalMaskKind = 'linear' | 'radial';
+export type LocalMaskKind = 'linear' | 'radial' | 'subject';
 
 export interface LocalAdjustment {
   id: string;
+  /** `subject` is separated by the host from the rendered frame; `invert`
+   *  selects the background. Its x0/../radius fields are unused. */
   kind: LocalMaskKind;
   /** Linear gradient: the mask ramps from 0 at (x0, y0) to 1 at (x1, y1). */
   x0: number;
@@ -69,6 +71,9 @@ export const LOCAL_GRADE_RANGE = {
 const KIND_GEOMETRY: Record<LocalMaskKind, Pick<LocalAdjustment, 'x0' | 'y0' | 'x1' | 'y1' | 'cx' | 'cy' | 'radius'>> = {
   linear: { x0: 0.5, y0: 0.0, x1: 0.5, y1: 1.0, cx: 0.5, cy: 0.5, radius: 0.5 },
   radial: { x0: 0.5, y0: 0.0, x1: 0.5, y1: 1.0, cx: 0.5, cy: 0.5, radius: 0.5 },
+  // Subject/background masks have no user geometry; keep neutral values so
+  // the wire shape stays identical to the other kinds.
+  subject: { x0: 0.5, y0: 0.0, x1: 0.5, y1: 1.0, cx: 0.5, cy: 0.5, radius: 0.5 },
 };
 
 let nextId = 1;
@@ -85,7 +90,8 @@ export function createLocalAdjustment(kind: LocalMaskKind): LocalAdjustment {
 }
 
 export function localAdjustmentLabel(a: LocalAdjustment, index: number): string {
-  const kind = a.kind === 'radial' ? 'Radial' : 'Linear';
+  const kind =
+    a.kind === 'radial' ? 'Radial' : a.kind === 'subject' ? (a.invert ? 'Background' : 'Subject') : 'Linear';
   return `${kind} ${index + 1}`;
 }
 
@@ -126,7 +132,8 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
   const out: LocalAdjustment[] = [];
   for (const entry of raw) {
     const o = obj(entry);
-    const kind = o.kind === 'radial' ? 'radial' : o.kind === 'linear' ? 'linear' : null;
+    const kind: LocalMaskKind | null =
+      o.kind === 'radial' ? 'radial' : o.kind === 'linear' ? 'linear' : o.kind === 'subject' ? 'subject' : null;
     if (!kind) continue;
     const id = typeof o.id === 'string' && o.id ? o.id : `local-${nextId++}`;
     const base = createLocalAdjustment(kind);
@@ -175,6 +182,11 @@ function smooth01(v: number): number {
 // Client-side mask weight, mirroring engine/host/local_adjust.cpp. Used by the
 // tests and by the panel's position readout; the host stays authoritative.
 export function maskWeight(a: LocalAdjustment, x: number, y: number, aspect = 1): number {
+  // The host owns the subject/background segmentation (engine/host/subject_mask.cpp);
+  // there is no client-side shape to evaluate, and guessing one would make the
+  // panel disagree with the rendered frame. Report full weight — `invert` is the
+  // host's to apply — so this never crashes or invents a mask.
+  if (a.kind === 'subject') return 1;
   let weight: number;
   if (a.kind === 'radial') {
     const dx = (x - a.cx) / a.radius;

@@ -1,0 +1,345 @@
+// host_local_adjust.cpp -- local-adjust parsing and mask tests.
+//
+// Covers the linear/radial wire shape that shipped in v1.8.0 and the subject
+// layer added on top: string/numeric kind parsing, clamping, the segmented
+// matte's centre/corner weights, invert, determinism, resolution independence
+// and the degenerate-input fallback. Self-contained: local_adjust.cpp,
+// subject_mask.cpp and core/json.cpp are the only objects it needs, so the
+// test runs without a Vulkan device or the engine.
+
+#include "local_adjust.hpp"
+#include "subject_mask.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+struct Image {
+    uint32_t w = 0, h = 0;
+    std::vector<float> rgb;
+};
+
+// A synthetic portrait: a cool graded background, a warm centred head and
+// shoulders, and a vignette. It is analytic in normalised coordinates, so the
+// same scene can be rendered at any output size for the resolution test.
+Image make_scene(uint32_t w, uint32_t h) {
+    Image img;
+    img.w = w;
+    img.h = h;
+    img.rgb.resize(size_t(w) * h * 3);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const double nx = (double(x) + 0.5) / double(w);
+            const double ny = (double(y) + 0.5) / double(h);
+            double r = 0.02 + 0.05 * nx + 0.03 * ny;
+            double g = 0.04 + 0.06 * nx + 0.05 * ny;
+            double b = 0.09 + 0.08 * (1.0 - nx) + 0.04 * ny;
+            const double ex = (nx - 0.5) / 0.16;
+            const double ey = (ny - 0.46) / 0.21;
+            bool subject = ex * ex + ey * ey <= 1.0;
+            if (ny > 0.64 && ny < 0.99 && std::abs(nx - 0.5) < 0.20 + 0.25 * (ny - 0.64)) subject = true;
+            if (subject) {
+                const double shade = 1.0 - 0.25 * std::max(0.0, ny - 0.35);
+                r = 0.52 * shade;
+                g = 0.31 * shade;
+                b = 0.20 * shade;
+                const double cheek = std::exp(-((nx - 0.46) * (nx - 0.46) + (ny - 0.42) * (ny - 0.42)) / 0.0025);
+                r += 0.08 * cheek;
+                g += 0.02 * cheek;
+            }
+            const double vignette = 1.0 - 0.25 * ((nx - 0.5) * (nx - 0.5) + (ny - 0.5) * (ny - 0.5));
+            const size_t i = (size_t(y) * w + x) * 3;
+            img.rgb[i + 0] = float(r * vignette);
+            img.rgb[i + 1] = float(g * vignette);
+            img.rgb[i + 2] = float(b * vignette);
+        }
+    }
+    return img;
+}
+
+spk::Json make_layer(const std::string& kind, bool invert, double feather, double exposure) {
+    spk::Json layer = spk::Json::object();
+    layer.set("kind", spk::Json(kind));
+    layer.set("invert", spk::Json(invert));
+    layer.set("feather", spk::Json(feather));
+    layer.set("exposure", spk::Json(exposure));
+    return layer;
+}
+
+spk::Json make_adjustments(spk::Json layer) {
+    spk::Json layers = spk::Json::array();
+    layers.push(std::move(layer));
+    spk::Json adjustments = spk::Json::object();
+    adjustments.set("localAdjustments", std::move(layers));
+    return adjustments;
+}
+
+std::vector<spkhost::LocalLayer> parse_layers(const spk::Json& adjustments) {
+    std::vector<spkhost::LocalLayer> layers;
+    std::string error;
+    require(spkhost::parse_local_layers(adjustments, layers, error), error.c_str());
+    return layers;
+}
+
+std::vector<float> graded(const Image& img, const std::vector<spkhost::LocalLayer>& layers) {
+    std::vector<float> out = img.rgb;
+    spkhost::apply_local_layers(out.data(), img.w, img.h, layers);
+    return out;
+}
+
+// A single +1 EV subject/background layer multiplies by 2^weight, so the
+// weight can be read back out of the graded frame at any pixel.
+double recovered_weight(const Image& img, const std::vector<float>& out, uint32_t x, uint32_t y, double ev) {
+    const size_t i = (size_t(y) * img.w + x) * 3;
+    require(img.rgb[i] > 1e-6f, "test pixel must be lit");
+    return std::log2(double(out[i]) / double(img.rgb[i])) / ev;
+}
+
+double time_mask_build(const Image& img, int repetitions) {
+    double sink = 0.0;
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < repetitions; ++i) {
+        const spkhost::SubjectMask mask = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h);
+        sink += mask.sdf.empty() ? 0.0 : double(mask.sdf.front());
+    }
+    const auto end = std::chrono::steady_clock::now();
+    if (sink == 123456789.0) std::fprintf(stderr, "unreachable\n");
+    return std::chrono::duration<double, std::milli>(end - start).count() / double(repetitions);
+}
+
+void test_parse() {
+    std::vector<spkhost::LocalLayer> layers;
+    std::string error;
+
+    const char* kinds[3] = {"linear", "radial", "subject"};
+    for (int k = 0; k < 3; ++k) {
+        error.clear();
+        layers.clear();
+        require(spkhost::parse_local_layers(make_adjustments(make_layer(kinds[k], false, 0.35, 0.0)), layers, error),
+                "string kind parses");
+        require(layers.size() == 1 && layers[0].kind == k, "string kind maps to the enum");
+    }
+    for (int k = 0; k < 3; ++k) {
+        spk::Json layer = spk::Json::object();
+        layer.set("kind", spk::Json(double(k)));
+        layers.clear();
+        require(spkhost::parse_local_layers(make_adjustments(layer), layers, error), "numeric kind parses");
+        require(layers.size() == 1 && layers[0].kind == k, "numeric kind maps to the enum");
+    }
+
+    spk::Json unknown = spk::Json::object();
+    unknown.set("kind", spk::Json(std::string("luminance")));
+    error.clear();
+    require(!spkhost::parse_local_layers(make_adjustments(unknown), layers, error),
+            "unknown string kind is rejected");
+    require(error.find("kind") != std::string::npos, "unknown-kind error names the field");
+    spk::Json unknown_number = spk::Json::object();
+    unknown_number.set("kind", spk::Json(7.0));
+    error.clear();
+    require(!spkhost::parse_local_layers(make_adjustments(unknown_number), layers, error),
+            "unknown numeric kind is rejected");
+
+    spk::Json clamped = spk::Json::object();
+    clamped.set("kind", spk::Json(std::string("subject")));
+    clamped.set("x0", spk::Json(-2.0));
+    clamped.set("y1", spk::Json(3.0));
+    clamped.set("cx", spk::Json(5.0));
+    clamped.set("cy", spk::Json(-9.0));
+    clamped.set("radius", spk::Json(0.0));
+    clamped.set("radiusY", spk::Json(0.0));
+    clamped.set("feather", spk::Json(9.0));
+    clamped.set("exposure", spk::Json(-10.0));
+    clamped.set("contrast", spk::Json(1000.0));
+    clamped.set("invert", spk::Json(true));
+    layers.clear();
+    error.clear();
+    require(spkhost::parse_local_layers(make_adjustments(clamped), layers, error), "clamped layer parses");
+    const spkhost::LocalLayer& layer = layers.at(0);
+    require(layer.kind == 2, "clamped layer stays a subject layer");
+    require(layer.x0 == -1.0 && layer.y1 == 2.0, "normalised coordinates clamp");
+    require(layer.cx == 2.0 && layer.cy == -1.0, "centre clamps");
+    require(layer.radius == 0.01 && layer.radius_y == 0.02, "radii clamp");
+    require(layer.feather == 2.0, "feather clamps");
+    require(layer.exposure_ev == -4.0 && layer.contrast == 100.0, "grades clamp");
+    require(layer.invert, "invert survives");
+
+    spk::Json defaults = spk::Json::object();
+    defaults.set("kind", spk::Json(std::string("linear")));
+    layers.clear();
+    error.clear();
+    require(spkhost::parse_local_layers(make_adjustments(defaults), layers, error), "default layer parses");
+    require(layers.at(0).x0 == 0.5 && layers.at(0).y0 == 0.0 && layers.at(0).x1 == 0.5 && layers.at(0).y1 == 1.0,
+            "linear defaults unchanged");
+    require(layers.at(0).radius == 0.5 && layers.at(0).radius_y == 0.0 && layers.at(0).feather == 0.35,
+            "geometry defaults unchanged");
+
+    spk::Json bad_invert = spk::Json::object();
+    bad_invert.set("kind", spk::Json(std::string("subject")));
+    bad_invert.set("invert", spk::Json(1.0));
+    error.clear();
+    require(!spkhost::parse_local_layers(make_adjustments(bad_invert), layers, error),
+            "non-boolean invert is rejected");
+}
+
+void test_subject_scene() {
+    const Image img = make_scene(512, 384);
+    const spkhost::SubjectMask mask = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h);
+    require(mask.w > 0 && mask.h > 0, "subject mask has a working grid");
+    require(mask.sdf.size() == size_t(mask.w) * size_t(mask.h), "subject mask covers the grid");
+    require(std::max(mask.w, mask.h) <= 384u, "working long edge is at most 384");
+    for (float value : mask.sdf) require(std::isfinite(value), "subject mask is finite");
+    size_t covered = 0;
+    for (float value : mask.sdf) covered += value >= 0.0f ? 1 : 0;
+    std::cout << "subject mask grid " << mask.w << "x" << mask.h << ": centre sdf "
+              << mask.sample(0.5, 0.5) << ", corner sdf " << mask.sample(0.02, 0.02) << ", coverage "
+              << (100.0 * double(covered) / double(mask.sdf.size())) << "%\n";
+    require(mask.sample(0.5, 0.5) > 0.08, "subject centre lies inside the matte");
+    require(mask.sample(0.02, 0.02) < -0.15, "top-left corner lies outside the matte");
+    require(mask.sample(0.05, 0.5) < 0.0 && mask.sample(0.5, 0.10) < 0.0, "background is outside the matte");
+
+    const std::vector<spkhost::LocalLayer> layers =
+        parse_layers(make_adjustments(make_layer("subject", false, 0.35, 1.0)));
+    const std::vector<float> out = graded(img, layers);
+    const double centre = recovered_weight(img, out, 256, 192, 1.0);
+    const double corner = recovered_weight(img, out, 2, 2, 1.0);
+    const uint32_t corners[3][2] = {{510, 2}, {2, 381}, {510, 381}};
+    for (const auto& c : corners)
+        require(recovered_weight(img, out, c[0], c[1], 1.0) < 0.2, "every corner is background");
+    std::cout << "subject mask: centre weight " << centre << ", corner weight " << corner << "\n";
+    require(centre > 0.8, "centre weight is above 0.8");
+    require(corner < 0.2, "corner weight is below 0.2");
+    // A portrait's shoulders reach the bottom border. If the border band were
+    // allowed to teach them as background, the matte would end at the chest.
+    const double shoulder = recovered_weight(img, out, 256, 326, 1.0);
+    std::cout << "subject mask: shoulder weight " << shoulder << "\n";
+    require(shoulder > 0.8, "subject touching the bottom edge stays in the matte");
+
+    const std::vector<spkhost::LocalLayer> inverted =
+        parse_layers(make_adjustments(make_layer("subject", true, 0.35, 1.0)));
+    const std::vector<float> inverted_out = graded(img, inverted);
+    const double inverted_centre = recovered_weight(img, inverted_out, 256, 192, 1.0);
+    const double inverted_corner = recovered_weight(img, inverted_out, 2, 2, 1.0);
+    std::cout << "subject mask inverted: centre weight " << inverted_centre << ", corner weight "
+              << inverted_corner << "\n";
+    require(inverted_centre < 0.2, "invert turns the centre into background");
+    require(inverted_corner > 0.8, "invert turns the corner into subject");
+}
+
+void test_determinism() {
+    const Image img = make_scene(512, 384);
+    const spkhost::SubjectMask first = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h);
+    const spkhost::SubjectMask second = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h);
+    require(first.w == second.w && first.h == second.h, "repeat grid matches");
+    require(first.sdf == second.sdf, "mask repeat is bit-exact");
+    const std::vector<spkhost::LocalLayer> layers =
+        parse_layers(make_adjustments(make_layer("subject", false, 0.35, 0.5)));
+    const std::vector<float> out_a = graded(img, layers);
+    const std::vector<float> out_b = graded(img, layers);
+    require(out_a.size() == out_b.size() &&
+                std::memcmp(out_a.data(), out_b.data(), out_a.size() * sizeof(float)) == 0,
+            "grade repeat is bit-exact");
+}
+
+void test_resolution_independence() {
+    const uint32_t sizes[3][2] = {{256, 192}, {512, 384}, {1024, 768}};
+    double centres[3] = {0.0, 0.0, 0.0};
+    double corners[3] = {0.0, 0.0, 0.0};
+    for (int i = 0; i < 3; ++i) {
+        const Image img = make_scene(sizes[i][0], sizes[i][1]);
+        const std::vector<spkhost::LocalLayer> layers =
+            parse_layers(make_adjustments(make_layer("subject", false, 0.35, 1.0)));
+        const std::vector<float> out = graded(img, layers);
+        centres[i] = recovered_weight(img, out, sizes[i][0] / 2, sizes[i][1] / 2, 1.0);
+        corners[i] = recovered_weight(img, out, 2, 2, 1.0);
+    }
+    std::cout << "subject mask by output size: 256x192 centre " << centres[0] << ", corner " << corners[0]
+              << "; 512x384 centre " << centres[1] << ", corner " << corners[1]
+              << "; 1024x768 centre " << centres[2] << ", corner " << corners[2] << "\n";
+    for (int i = 0; i < 3; ++i) {
+        for (int j = i + 1; j < 3; ++j) {
+            require(std::abs(centres[i] - centres[j]) < 0.05, "centre weight is resolution independent");
+            require(std::abs(corners[i] - corners[j]) < 0.05, "corner weight is resolution independent");
+        }
+    }
+}
+
+void test_fallbacks() {
+    Image flat;
+    flat.w = 512;
+    flat.h = 384;
+    flat.rgb.assign(size_t(flat.w) * flat.h * 3, 0.18f);
+    const spkhost::SubjectMask fallback = spkhost::build_subject_mask(flat.rgb.data(), flat.w, flat.h);
+    require(fallback.w > 0 && fallback.h > 0, "flat frame still has a mask");
+    require(fallback.sample(0.5, 0.5) > 0.2, "flat frame falls back to the centre ellipse");
+    require(fallback.sample(0.02, 0.02) < -0.1, "fallback ellipse has background corners");
+    const std::vector<spkhost::LocalLayer> layers =
+        parse_layers(make_adjustments(make_layer("subject", false, 0.35, 1.0)));
+    const std::vector<float> out = graded(flat, layers);
+    require(recovered_weight(flat, out, 256, 192, 1.0) > 0.8, "fallback centre is weighted");
+    require(recovered_weight(flat, out, 2, 2, 1.0) < 0.2, "fallback corner is not weighted");
+
+    const spkhost::SubjectMask null_mask = spkhost::build_subject_mask(nullptr, 512, 384);
+    require(null_mask.sample(0.5, 0.5) > 0.2 && null_mask.sample(0.02, 0.02) < -0.1,
+            "null frame falls back to the centre ellipse");
+
+    Image noisy = make_scene(192, 144);
+    for (size_t i = 0; i < noisy.rgb.size(); i += 17) noisy.rgb[i] = std::numeric_limits<float>::quiet_NaN();
+    for (size_t i = 3; i < noisy.rgb.size(); i += 29) noisy.rgb[i] = -1.0f;
+    for (size_t i = 5; i < noisy.rgb.size(); i += 31) noisy.rgb[i] = std::numeric_limits<float>::infinity();
+    const spkhost::SubjectMask masked = spkhost::build_subject_mask(noisy.rgb.data(), noisy.w, noisy.h);
+    require(masked.w > 0 && masked.h > 0, "NaN frame still has a mask");
+    for (float value : masked.sdf) require(std::isfinite(value), "NaN frame produces a finite mask");
+
+    Image tiny;
+    tiny.w = 4;
+    tiny.h = 3;
+    tiny.rgb.assign(size_t(tiny.w) * tiny.h * 3, 0.1f);
+    const spkhost::SubjectMask small = spkhost::build_subject_mask(tiny.rgb.data(), tiny.w, tiny.h);
+    require(small.w == 4 && small.h == 3, "tiny frame keeps its grid");
+    require(std::isfinite(small.sample(0.5, 0.5)), "tiny frame mask is finite");
+
+    const spkhost::SubjectMask empty = spkhost::build_subject_mask(nullptr, 0, 0);
+    require(empty.w == 0 && empty.h == 0 && empty.sample(0.5, 0.5) == 0.0f, "zero frame is empty");
+}
+
+void test_timing() {
+    const Image small = make_scene(512, 384);
+    const Image large = make_scene(1024, 768);
+    const double small_ms = time_mask_build(small, 5);
+    const double large_ms = time_mask_build(large, 3);
+    std::cout << "subject mask build: " << small_ms << " ms at 512x384, " << large_ms
+              << " ms at 1024x768\n";
+    require(small_ms >= 0.0 && large_ms >= 0.0, "timing is finite");
+}
+
+}  // namespace
+
+int main() {
+    try {
+        test_parse();
+        test_subject_scene();
+        test_determinism();
+        test_resolution_independence();
+        test_fallbacks();
+        test_timing();
+        std::cout << "host local adjust: subject mask, parsing and clamping passed\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "host local adjust: " << e.what() << "\n";
+        return 1;
+    }
+}

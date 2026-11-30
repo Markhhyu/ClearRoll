@@ -228,6 +228,7 @@ int run(int argc,wchar_t** argv) {
     decode.set("black_pattern_cols",Json(double(decoded.metadata.black_pattern_cols)));
     decode.set("open_ms",Json(decoded.timings.open_ms));decode.set("unpack_ms",Json(decoded.timings.unpack_ms));
     decode.set("process_ms",Json(decoded.timings.process_ms));decode.set("convert_ms",Json(decoded.timings.convert_ms));
+    decode.set("fused_pack",Json(decoded.timings.fused_pack));
     report.set("decode",decode);
     out.set("path",Json(utf8(args[L"--output"])));out.set("width",Json(double(result.value.width)));out.set("height",Json(double(result.value.height)));
     out.set("color_space",Json(std::string("sRGB")));out.set("output_cctf_encoding",Json(true));out.set("format",Json(std::string("RGB16 TIFF with ICC")));

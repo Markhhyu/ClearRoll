@@ -79,6 +79,7 @@ vi.mock('../state/session', () => ({
   sessionStore: { getState: () => ({ batchExporting: false }) },
   setAdjustments: vi.fn(), makePair: vi.fn(), openFolder: vi.fn(), copySettings: vi.fn(), currentFitZoom: vi.fn(),
   pasteSettings: vi.fn(), redo: vi.fn(), resetAdjustments: vi.fn(), resetCrop: vi.fn(), resetParams: vi.fn(),
+  applyCrop: vi.fn(), cancelCrop: vi.fn(), resetCropToOriginal: vi.fn(),
   selectAllFrames: vi.fn(), selectRelative: vi.fn(), setGeometry: vi.fn(), setPages: vi.fn(), setTool: vi.fn(),
   syncSettings: vi.fn(), toggleCompare: vi.fn(), undo: vi.fn(), zoomStep: vi.fn(), zoomTo: vi.fn(), zoomToFit: vi.fn(),
 }));

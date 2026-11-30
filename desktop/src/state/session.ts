@@ -58,6 +58,20 @@ import { clampZoom, steppedZoom } from '../canvas/zoom';
 
 export type Tool = 'select' | 'hand' | 'crop' | 'neutral';
 
+/** Crop ▸ Auto level. The canvas owns the pixels and only has the uncropped
+ * frame while the crop tool's view is up, so the panel files a request and the
+ * canvas answers it. Transient UI state: never written to the sidecar. */
+export type AutoLevelStatus =
+  | { phase: 'idle' }
+  | { phase: 'pending'; request: number }
+  | { phase: 'done'; request: number; angle: number; confidence: number; kind: 'horizontal' | 'vertical' | null }
+  | { phase: 'level'; request: number; angle: number; confidence: number; kind: 'horizontal' | 'vertical' | null }
+  | { phase: 'failed'; request: number; reason: string };
+
+/** Under this the frame is left alone: straightening a tenth of a degree only
+ * shrinks the crop. */
+export const AUTO_LEVEL_LEVEL_DEG = 0.15;
+
 export interface ViewState {
   /** Fit the output to the canvas; when false, `zoom` is native px → device px. */
   fit: boolean;
@@ -130,6 +144,11 @@ export interface SessionState {
   exposureReadings: { key: string; ev: number }[];
   // view
   tool: Tool;
+  /** Geometry when Crop was entered; Cancel restores it. */
+  cropSnapshot: Geometry | null;
+  /** Crop ▸ Auto level requests, answered by the canvas (see AutoLevelStatus). */
+  autoLevelRequest: number;
+  autoLevelStatus: AutoLevelStatus;
   view: ViewState;
   fitZoom: number;
   /** The canvas in device px (the navigator draws the visible part from it). */
@@ -191,6 +210,9 @@ const INITIAL: SessionState = {
   exposureReadings: [],
   radialMaskId: null,
   tool: 'select',
+  cropSnapshot: null,
+  autoLevelRequest: 0,
+  autoLevelStatus: { phase: 'idle' },
   fitZoom: 1,
   canvasPx: { width: 1, height: 1 },
   view: { fit: true, zoom: 1, cx: 0.5, cy: 0.5 },
@@ -213,6 +235,8 @@ const INITIAL: SessionState = {
 
 export const sessionStore = createStore<SessionState>(() => INITIAL);
 export const useSession = <T>(sel: (s: SessionState) => T): T => useStore(sessionStore, sel);
+/** The crop panel's auto-level caption. */
+export const useAutoLevelStatus = (): AutoLevelStatus => useSession((s) => s.autoLevelStatus);
 const get = () => sessionStore.getState();
 const set = (p: Partial<SessionState>) => sessionStore.setState(p);
 
@@ -251,7 +275,7 @@ export const importPreviews = new PreviewQueue(async ({ path }, signal) => {
     const raw = path === get().selection ? null : await platform().sidecarLoad(path).catch(() => null);
     const sidecar = path === get().selection ? get().sidecar : raw ? filmStageSidecar(decodeSidecar(raw)) : null;
     if (sidecar?.params.filmEdge.seeded && !signal.aborted) {
-      const snapshot = { ...get(), selection: path, pair: null, sidecar, tool: 'select' as const, view: { ...get().view, fit: true } };
+      const snapshot = { ...get(), selection: path, pair: null, sidecar, tool: 'select' as const, cropSnapshot: null, view: { ...get().view, fit: true } };
       const desc = cachedDisplayDescriptor('print', snapshot);
       if (desc) {
         const printKey = await displayCacheKey(desc);
@@ -954,6 +978,33 @@ export function setGeometry(fn: (g: Geometry) => Geometry, opts: { coalesce?: bo
 }
 
 /**
+ * Crop ▸ Auto level (the Mac's "Straighten on the horizon"). The canvas owns
+ * the pixels, and only the *uncropped* print is worth measuring, so this files
+ * a request and the canvas answers it with resolveAutoLevel /
+ * rejectAutoLevel once that image is the one on screen.
+ */
+export function requestAutoLevel() {
+  setTool('crop');
+  const request = get().autoLevelRequest + 1;
+  set({ autoLevelRequest: request, autoLevelStatus: { phase: 'pending', request } });
+}
+
+/** The canvas's answer. A hair off level changes nothing: the crop stays put. */
+export function resolveAutoLevel(angle: number, confidence: number, kind?: 'horizontal' | 'vertical') {
+  const s = get();
+  if (s.autoLevelStatus.phase !== 'pending') return;
+  const found = { request: s.autoLevelStatus.request, angle, confidence, kind: kind ?? null };
+  set({ autoLevelStatus: Math.abs(angle) < AUTO_LEVEL_LEVEL_DEG ? { phase: 'level', ...found } : { phase: 'done', ...found } });
+}
+
+/** The canvas could not measure this frame (no clear line, or no uncropped print). */
+export function rejectAutoLevel(reason: string) {
+  const s = get();
+  if (s.autoLevelStatus.phase !== 'pending') return;
+  set({ autoLevelStatus: { phase: 'failed', request: s.autoLevelStatus.request, reason } });
+}
+
+/**
  * A decode edit (camera white balance): the host decodes the file again
  * (`redecode`, R2) and the frame re-renders with the same params. Debounced:
  * a decode is the slow part of an open, so a drag decodes once it settles.
@@ -1574,7 +1625,8 @@ export async function removePair() {
     if (get().externalEditConflict) return;
     await platform().pairDelete(s.selection); await closeEngineSession();
     const frames = get().frames.filter((f) => f.path !== s.selection);
-    set({ frames, selection: null, picked: [], pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false });
+    set({ frames, selection: null, picked: [], pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false,
+      autoLevelStatus: { phase: 'idle' } });
     if (frames[0]) await select(frames[0].path);
   } catch (e) { noteError(tz('Removing pair', '移除半格拼接'), e); }
 }
@@ -1620,7 +1672,7 @@ export async function removeFrames(paths: readonly string[]) {
     set({
       frames, picked, selection: null, pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false,
       nativeSize: null, metadata: null, frameKind: null, badge: null, developing: false, redecoding: false,
-      undo: [], redo: [], showingOriginal: false, tool: 'select',
+      undo: [], redo: [], showingOriginal: false, tool: 'select', cropSnapshot: null,
       imageVersion: get().imageVersion + 1, thumbVersion: get().thumbVersion + 1,
       status: next ? get().status : tz('The roll is empty.', '工作台已清空。'),
     });
@@ -1770,7 +1822,8 @@ async function setLibrary(folder: string, files: FileEntry[]) {
   if (!sameSet) thumbs.reset();
   frameImages.print = null;
   frameImages.original = null;
-  set({ folder, frames: files, selection: null, picked: [], savedGeometry: {}, thumbVersion: get().thumbVersion + 1, imageVersion: get().imageVersion + 1, badge: null });
+  set({ folder, frames: files, selection: null, picked: [], savedGeometry: {}, thumbVersion: get().thumbVersion + 1, imageVersion: get().imageVersion + 1, badge: null,
+    autoLevelStatus: { phase: 'idle' } });
   queueImportPreviews();
   void platform().setTitle(`SpektraLab — ${baseName(folder)}`);
   // The thumbnails' crop masks come from each frame's saved geometry.
@@ -1972,6 +2025,9 @@ export async function select(path: string, options: { externalReload?: boolean; 
     view: { fit: true, zoom: 1, cx: 0.5, cy: 0.5 },
     showingOriginal: false,
     tool: 'select',
+    cropSnapshot: null,
+    // A measured horizon belongs to the frame that was open, not the next one.
+    autoLevelStatus: { phase: 'idle' },
     status: tz(`Opening ${baseName(path)}…`, `正在打开 ${baseName(path)}…`),
   });
   if (sidecar !== loaded) scheduleSave();
@@ -2272,6 +2328,42 @@ export function resetCrop() {
   setGeometry(() => GEOMETRY_DEFAULT);
 }
 
+/** Commit the draft crop and return to normal editing. */
+export function applyCrop() {
+  if (get().tool === 'crop') {
+    set({ autoLevelStatus: { phase: 'idle' } });
+    setTool('select');
+  }
+}
+
+/** Leave crop mode without keeping any of this session's crop/rotate edits. */
+export function cancelCrop() {
+  const s = get();
+  if (s.tool !== 'crop') return;
+  const snapshot = s.cropSnapshot;
+  if (!snapshot) {
+    setTool('select');
+    return;
+  }
+  set({
+    sidecar: { ...s.sidecar, geometry: snapshot },
+    savedGeometry: s.selection ? { ...s.savedGeometry, [s.selection]: snapshot } : s.savedGeometry,
+    cropSnapshot: null,
+    autoLevelStatus: { phase: 'idle' },
+  });
+  resolveCurrentFilmEdge();
+  if (settingsStore.getState().recalculateEffectsAfterCrop) recomputeFilmFormat();
+  scheduleSave();
+  setTool('select');
+}
+
+/** Restore the frame's original geometry (full frame, no rotation/flips). */
+export function resetCropToOriginal() {
+  setGeometry(() => GEOMETRY_DEFAULT);
+  set({ autoLevelStatus: { phase: 'idle' } });
+  setTool('select');
+}
+
 // ---------------------------------------------------------------- clipboard
 
 export function copySettings() {
@@ -2382,6 +2474,8 @@ export function setTool(tool: Tool) {
   if (tool === 'crop' && get().pair) { togglePairPlacing(); return; }
   if (tool === 'select' && get().pairPlacing) { togglePairPlacing(); return; }
   const previous = get().tool;
+  if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: structuredClone(get().sidecar.geometry) });
+  if (previous === 'crop' && tool !== 'crop') set({ cropSnapshot: null });
   if (previous === 'neutral' && tool !== 'neutral') {
     neutralPickGeneration++;
     neutralPairSide = null;
