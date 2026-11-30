@@ -144,7 +144,7 @@
    "targetPrint": null,
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "fujifilm_provia_100f.jpg",
    "formats": [
     "135",
     "120"
@@ -174,7 +174,7 @@
    "targetPrint": null,
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "fujifilm_velvia_100.jpg",
    "formats": [
     "135",
     "120"
@@ -189,7 +189,7 @@
    "targetPrint": "fujifilm_crystal_archive_typeii",
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "fujifilm_xtra_400.jpg",
    "formats": [
     "135",
     "120"
@@ -254,7 +254,7 @@
    "targetPrint": null,
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "kodak_ektachrome_100.jpg",
    "formats": [
     "135",
     "120",
@@ -308,7 +308,7 @@
    "targetPrint": "kodak_portra_endura",
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "kodak_gold_200.jpg",
    "formats": [
     "135",
     "120"
@@ -338,7 +338,7 @@
    "targetPrint": "kodak_portra_endura",
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "kodak_portra_160.jpg",
    "formats": [
     "135",
     "120"
@@ -353,7 +353,7 @@
    "targetPrint": "kodak_portra_endura",
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "kodak_portra_400.jpg",
    "formats": [
     "135",
     "120"
@@ -368,7 +368,7 @@
    "targetPrint": "kodak_portra_endura",
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "kodak_portra_800.jpg",
    "formats": [
     "135",
     "120"
@@ -383,7 +383,7 @@
    "targetPrint": "kodak_portra_endura",
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "kodak_portra_800_push1.jpg",
    "formats": [
     "135",
     "120"
@@ -398,7 +398,7 @@
    "targetPrint": "kodak_portra_endura",
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "kodak_portra_800_push2.jpg",
    "formats": [
     "135",
     "120"
@@ -478,7 +478,7 @@
    "targetPrint": "kodak_portra_endura",
    "hasPreviewLUT": false,
    "pairedFilm": null,
-   "cover": null,
+   "cover": "kodak_ultramax_400.jpg",
    "formats": [
     "135"
    ]
