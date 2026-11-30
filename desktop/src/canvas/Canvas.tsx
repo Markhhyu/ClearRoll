@@ -29,11 +29,13 @@ import {
   straightenAngle,
 } from '@shared/geometry';
 import { clamp } from '@shared/params';
+import { detectLevelAngle } from '@shared/autoLevel';
 import { canvasGeometryFor, geometryInNegative, sourceGeometryFor } from '@shared/filmEdge';
 import { draggedPlacement, pairAspect, pairRects, PAIR_SIDES, PLACEMENT_DEFAULT, zoomedPlacement, type PairPlacement, type PairRect, type PairSide } from '@shared/pair';
 import { GLRenderer, type DrawState } from './glRenderer';
 import { frameImages } from '../state/frames';
 import {
+  AUTO_LEVEL_LEVEL_DEG,
   beginGesture,
   choosePairHole,
   click,
@@ -49,12 +51,18 @@ import {
   noteTextureLimit,
   notePreviewDrawn,
   pickNeutralAt,
+  rejectAutoLevel,
+  resolveAutoLevel,
   sessionStore,
+  applyCrop,
+  cancelCrop,
   setComparePosition,
   setGeometry,
   setOriginal,
+  setTool,
   setView,
   useSession,
+  resetCropToOriginal,
 } from '../state/session';
 import { HistogramOverlay, histogramOf, type Histogram } from './histogram';
 import { publishOutput } from './output';
@@ -71,6 +79,8 @@ import { clampZoom } from './zoom';
 // the old #5f5f5f ground; the dark theme clears to the rail ground instead, which
 // keeps a picture read as a print on a dark table rather than on grey card.
 const SURROUND = 0x17 / 255;
+/** How long a Crop ▸ Auto level request waits for an uncropped print. */
+const AUTO_LEVEL_WAIT_MS = 4000;
 
 export interface Layout {
   viewport: { width: number; height: number };
@@ -121,6 +131,8 @@ export function Canvas() {
   const [straightenLine, setStraightenLine] = useState<{ from: Point; to: Point } | null>(null);
   const [pairMenu, setPairMenu] = useState<{ x: number; y: number; side: PairSide } | null>(null);
   const uploaded = useRef({ print: null as unknown, original: null as unknown });
+  /** The last Crop ▸ Auto level request this canvas answered. */
+  const autoLevelSeen = useRef(0);
 
   const imageVersion = useSession((s) => s.imageVersion);
   const geometry = useSession((s) => s.sidecar.geometry);
@@ -133,6 +145,8 @@ export function Canvas() {
   const nativeSize = useSession((s) => s.nativeSize);
   const view = useSession((s) => s.view);
   const tool = useSession((s) => s.tool);
+  const autoLevelRequest = useSession((s) => s.autoLevelRequest);
+  const autoLevelStatus = useSession((s) => s.autoLevelStatus);
   const comparing = useSession((s) => s.comparing);
   const comparePosition = useSession((s) => s.comparePosition);
   const showingOriginal = useSession((s) => s.showingOriginal);
@@ -340,6 +354,64 @@ export function Canvas() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageVersion, displaySpace, geometry, adjustments, native?.width, native?.height, exportOpen, framing, filmCanvas]);
 
+  // ---- auto level (Crop ▸ Auto level)
+  //
+  // The crop tool renders the *uncropped* frame (session.ts passes
+  // GEOMETRY_DEFAULT to render_view while `tool === 'crop'`), which is the
+  // picture the detector needs. Until that image lands the canvas may still
+  // hold the previous, cropped or rotated print: wait for imageVersion and
+  // measure again rather than measure the wrong frame.
+  useEffect(() => {
+    if (autoLevelStatus.phase !== 'pending' || autoLevelRequest !== autoLevelStatus.request) return;
+    if (autoLevelSeen.current >= autoLevelRequest) return;
+    if (tool !== 'crop' || originalFallback || framing || !nativeSize) return;
+    const image = frameImages.print;
+    if (!image || image.width <= 0 || image.height <= 0 || !image.data.length) return;
+    const processed = image.processedGeometry;
+    const uncropped = !processed
+      || (processed.crop.x === 0 && processed.crop.y === 0 && processed.crop.width === 1 && processed.crop.height === 1
+        && processed.angle === 0 && ((processed.quarterTurns % 4) + 4) % 4 === 0 && !processed.flipH && !processed.flipV);
+    const nativeAspect = nativeSize.width / Math.max(nativeSize.height, 1);
+    const sameFrame = Math.abs(image.width / Math.max(image.height, 1) - nativeAspect) <= nativeAspect * 0.01 + 1e-6;
+    if (!uncropped || !sameFrame) return;
+    autoLevelSeen.current = autoLevelRequest;
+    let result: ReturnType<typeof detectLevelAngle> = null;
+    try {
+      result = detectLevelAngle({ width: image.width, height: image.height, data: image.data, format: image.format });
+    } catch {
+      result = null;
+    }
+    if (!result) {
+      rejectAutoLevel('no-lines');
+      return;
+    }
+    const { angle, confidence, kind } = result;
+    // A hair off level is left alone: straightening it only shrinks the crop.
+    if (Math.abs(angle) >= AUTO_LEVEL_LEVEL_DEG) {
+      beginGesture();
+      setGeometry((q) => straightened(q, angle, nativeSize), { coalesce: true });
+    }
+    resolveAutoLevel(angle, confidence, kind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoLevelRequest, autoLevelStatus, imageVersion, tool, originalFallback, framing, nativeSize?.width, nativeSize?.height]);
+
+  // A frame that never becomes measurable still answers the request, so the
+  // caption does not sit on "finding…" forever.
+  useEffect(() => {
+    if (autoLevelStatus.phase !== 'pending') return;
+    const timer = setTimeout(() => {
+      autoLevelSeen.current = Math.max(autoLevelSeen.current, autoLevelStatus.request);
+      rejectAutoLevel('no-frame');
+    }, AUTO_LEVEL_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [autoLevelStatus]);
+
+  // Leaving the crop tool answers a pending request rather than measuring a
+  // frame the tool no longer shows.
+  useEffect(() => {
+    if (autoLevelStatus.phase === 'pending' && tool !== 'crop') rejectAutoLevel('cancelled');
+  }, [autoLevelStatus, tool]);
+
   // ---- pointer
   const drag = useRef<
     | null
@@ -525,6 +597,13 @@ export function Canvas() {
       onPointerUp={onPointerUp}
       onPointerCancel={() => { drag.current = null; setStraightenLine(null); }}
       onWheel={onWheel}
+      onDoubleClick={(e) => {
+        // Crop's way out: a double-click on the picture. Outside the crop tool
+        // the gesture is left alone (fit / 100 % keep their own handlers).
+        if (!cropping) return;
+        e.preventDefault();
+        setTool('select');
+      }}
       onContextMenu={(e) => {
         if (!pair || !pairGates || batch) return;
         const point = toSource(e.clientX, e.clientY), r = wrap.current?.getBoundingClientRect();
@@ -584,6 +663,20 @@ export function Canvas() {
         <span>{tz('You can also drag photographs or a folder here.', '也可以将图片或文件夹拖到这里。')}</span>
       </div>}
       {layout && cropping && <CropOverlay layout={layout} geometry={geometry} dpr={size.dpr} line={straightenLine} />}
+      {cropping && (
+        <div className="crop-actions" role="toolbar" aria-label={tz('Crop actions', '裁剪操作')} onPointerDown={(e) => e.stopPropagation()}>
+          <button className="btn primary" onClick={applyCrop} data-testid="crop-done">
+            {tz('Done cropping', '完成裁剪')}
+          </button>
+          <button className="btn" onClick={cancelCrop} data-testid="crop-cancel">
+            {tz('Cancel', '取消')}
+          </button>
+          <button className="btn" onClick={resetCropToOriginal} data-testid="crop-original">
+            {tz('Restore original', '复原为原图')}
+          </button>
+          <span className="caption">{tz('Enter to keep · Esc to cancel', 'Enter 完成 · Esc 取消')}</span>
+        </div>
+      )}
       {layout && comparing && !cropping && (
         <div
           className="compare-line"
@@ -643,6 +736,11 @@ function CropOverlay({ layout, geometry, dpr, line }: { layout: Layout; geometry
   const g = geometry;
   const at = (fx: number, fy: number) => toView(rotated(g, { x: g.crop.x + g.crop.width * fx, y: g.crop.y + g.crop.height * fy }, layout.native));
   const corners = [at(0, 0), at(1, 0), at(1, 1), at(0, 1)];
+  // Everything outside the frame falls back: an even-odd path fills the canvas
+  // minus the (possibly rotated) crop quad, so the eye keeps the picture inside
+  // it. The grid, handles and straighten line stay on top.
+  const hole = corners.map((p, i) => (i === 0 ? 'M' : 'L') + p.x + ' ' + p.y).join('') + 'Z';
+  const dim = 'M0 0H' + layout.viewport.width / dpr + 'V' + layout.viewport.height / dpr + 'H0Z' + hole;
   const lines: [Point, Point][] = [];
   for (const t of [1 / 3, 2 / 3]) {
     lines.push([at(t, 0), at(t, 1)], [at(0, t), at(1, t)]);
@@ -651,9 +749,10 @@ function CropOverlay({ layout, geometry, dpr, line }: { layout: Layout; geometry
   const guide = line ? [toView(line.from), toView(line.to)] as const : null;
   return (
     <svg className="crop-overlay" width="100%" height="100%">
-      <polygon points={corners.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="var(--selection-frame)" strokeWidth={1} />
+      <path d={dim} fillRule="evenodd" fill="#000" fillOpacity={0.55} />
+      <polygon points={corners.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="var(--selection-frame)" strokeWidth={1.5} />
       {lines.map(([a, b], i) => (
-        <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--selection-frame)" strokeOpacity={0.35} strokeWidth={0.5} />
+        <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#ffffff" strokeOpacity={0.6} strokeWidth={1.25} />
       ))}
       {CROP_HANDLES.map((h) => {
         const pos = handlePosition(h);

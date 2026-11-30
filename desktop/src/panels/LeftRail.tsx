@@ -32,6 +32,8 @@ import {
   updatePair,
   canMakePair,
   makePair,
+  requestAutoLevel,
+  type AutoLevelStatus,
 } from '../state/session';
 import { EDGE_FORMATS, dateCamera, dateEffective, datePrints, edgeEffective, stockSupportsEdge } from '@shared/filmEdge';
 import { CLIPBOARD_GROUPS, type ClipboardGroup } from '@shared/clipboard';
@@ -417,6 +419,8 @@ function CropSection() {
   const gateHeld = useSession((s) => edgeEffective(s.sidecar.params.filmEdge, s.gate));
   const pair = useSession((s) => s.pair);
   const native = useSession((s) => s.nativeSize);
+  // Undefined until a request is filed (and in the panel tests' empty store).
+  const autoLevel: AutoLevelStatus | undefined = useSession((s) => s.autoLevelStatus);
   const size = native ?? { width: 3000, height: 2000 };
   const out = native ? outputSize(g, native) : null;
   const portrait = aspectIsPortrait(g.aspect);
@@ -460,6 +464,33 @@ function CropSection() {
         onChange={(v) => setGeometry((q) => straightened(q, v, size), { coalesce: true })}
         testId="straighten"
       />
+      <button
+        className="btn"
+        data-testid="auto-level"
+        disabled={!native || gateHeld}
+        title={gateHeld ? tz('Auto level needs the full-frame crop view; Film Edge holds this frame to its own gates.', '自动水平需要全幅裁切视图；片边会按自身片窗约束这张画面。') : undefined}
+        onClick={() => requestAutoLevel()}
+      >
+        {tz('Auto level', '自动水平')}
+      </button>
+      {autoLevel?.phase === 'pending' && (
+        <div className="caption" data-testid="auto-level-status">{tz('Finding a horizon…', '正在寻找水平线…')}</div>
+      )}
+      {autoLevel?.phase === 'level' && (
+        <div className="caption num" data-testid="auto-level-status">
+          {tz('Already level', '画面已经水平') + ' · ' + Math.round(autoLevel.confidence * 100) + ' %'}
+        </div>
+      )}
+      {autoLevel?.phase === 'done' && (
+        <div className="caption num" data-testid="auto-level-status">
+          {signed(1)(autoLevel.angle) + '° · ' + Math.round(autoLevel.confidence * 100) + ' %'}
+        </div>
+      )}
+      {autoLevel?.phase === 'failed' && autoLevel.reason !== 'cancelled' && (
+        <div className="caption caption-error" data-testid="auto-level-status">
+          {tz('No clear horizon found', '未找到清晰的水平线')}
+        </div>
+      )}
       <div className="row">
         <span className="row-label">{t('cropRotate')}</span>
         <button className="icon-btn" title={tz('Rotate Left (Ctrl+Alt+[)', '向左旋转（Ctrl+Alt+[）')} onClick={() => setGeometry((q) => turned(q, -1))}>

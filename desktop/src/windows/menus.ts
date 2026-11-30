@@ -18,7 +18,6 @@ import {
   redo,
   removeSelectedFrames,
   resetAdjustments,
-  resetCrop,
   resetParams,
   selectAllFrames,
   selectRelative,
@@ -32,6 +31,9 @@ import {
   zoomStep,
   zoomTo,
   zoomToFit,
+  applyCrop,
+  cancelCrop,
+  resetCropToOriginal,
 } from '../state/session';
 import { forgetRecentFolders, settingsStore } from '../state/settings';
 import { setLibraryOpen } from '../state/library';
@@ -214,13 +216,16 @@ async function rebuild(): Promise<void> {
     await item(tz('Reset Adjustments', '重置调整'), resetAdjustments),
     await item(tz('Reveal Settings in File Manager', '在文件管理器中显示设置'), () => void revealSettings()),
   ]);
-  const crop = await submenu(tz('&Crop', '裁剪(&C)'), [
+  const crop = await submenu(tz('&Frame geometry', '画幅(&C)'), [
+    await item(tz('Done cropping  (Enter)', '完成裁剪  (Enter)'), applyCrop),
+    await item(tz('Cancel cropping  (Esc)', '取消裁剪  (Esc)'), cancelCrop),
+    await sep(),
     await item(tz('Rotate Left', '向左旋转'), () => setGeometry((g) => turned(g, -1)), 'CmdOrCtrl+Alt+['),
     await item(tz('Rotate Right', '向右旋转'), () => setGeometry((g) => turned(g, 1)), 'CmdOrCtrl+Alt+]'),
     await item(tz('Flip Horizontally', '水平翻转'), () => setGeometry((g) => ({ ...g, flipH: !g.flipH }))),
     await item(tz('Flip Vertically', '垂直翻转'), () => setGeometry((g) => ({ ...g, flipV: !g.flipV }))),
     await sep(),
-    await item(tz('Reset Crop', '重置裁剪'), resetCrop),
+    await item(tz('Restore Original Frame', '复原为原图'), resetCropToOriginal),
   ]);
   const tool = await submenu(tz('&Tool', '工具(&T)'), [
     await item(tz('Select  (V)', '选择  (V)'), () => setTool('select')),

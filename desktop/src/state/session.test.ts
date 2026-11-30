@@ -30,7 +30,7 @@ vi.mock('../platform', () => ({
   dirName: (p: string) => p,
 }));
 
-import { recomputeFilmFormat, sessionStore, setDecode, setGeometry, setParams, undo } from './session';
+import { applyCrop, cancelCrop, recomputeFilmFormat, resetCropToOriginal, sessionStore, setDecode, setGeometry, setParams, setTool, undo } from './session';
 import type { HelloResult } from '@shared/protocol';
 import { settingsStore } from './settings';
 import { newSidecar } from '@shared/sidecar';
@@ -48,6 +48,8 @@ beforeEach(() => {
     sidecar: newSidecar(),
     undo: [],
     redo: [],
+    tool: 'select',
+    cropSnapshot: null,
     batchExporting: false,
   });
   settingsStore.getState().set('recalculateEffectsAfterCrop', true);
@@ -79,6 +81,38 @@ describe('the derived film format', () => {
   it('a real edit still makes an undo step', () => {
     setParams((p) => ({ ...p, exposureCompensationEV: 1 }));
     expect(sessionStore.getState().undo).toHaveLength(1);
+  });
+});
+
+describe('the crop tool leaves a clear way out', () => {
+  it('cancel restores the geometry that was open when Crop was entered', () => {
+    setTool('crop');
+    setGeometry((g) => ({ ...g, crop: { x: 0.2, y: 0.2, width: 0.5, height: 0.6 } }));
+    cancelCrop();
+    const s = sessionStore.getState();
+    expect(s.tool).toBe('select');
+    expect(s.sidecar.geometry.crop).toEqual({ x: 0, y: 0, width: 1, height: 1 });
+    expect(s.cropSnapshot).toBeNull();
+  });
+
+  it('done keeps the draft crop and returns to normal editing', () => {
+    setTool('crop');
+    setGeometry((g) => ({ ...g, crop: { x: 0.2, y: 0.2, width: 0.5, height: 0.6 } }));
+    applyCrop();
+    const s = sessionStore.getState();
+    expect(s.tool).toBe('select');
+    expect(s.sidecar.geometry.crop.width).toBeCloseTo(0.5, 6);
+  });
+
+  it('restore original resets crop, straighten and rotation, then leaves the tool', () => {
+    setGeometry((g) => ({ ...g, crop: { x: 0.1, y: 0.1, width: 0.5, height: 0.5 }, angle: 3, quarterTurns: 1 }));
+    setTool('crop');
+    resetCropToOriginal();
+    const s = sessionStore.getState();
+    expect(s.tool).toBe('select');
+    expect(s.sidecar.geometry.crop).toEqual({ x: 0, y: 0, width: 1, height: 1 });
+    expect(s.sidecar.geometry.angle).toBe(0);
+    expect(s.sidecar.geometry.quarterTurns).toBe(0);
   });
 });
 

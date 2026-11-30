@@ -262,6 +262,19 @@ semi-axis in frame widths. The optional `radiusY` is the vertical semi-axis
 in frame heights. Omitting it preserves the original radial falloff. View,
 proof and standard photo export use the same ellipse and feather weights.
 
+Local layers also accept `kind: "subject"` (the wire's numeric kind `2`). The
+host separates the rendered frame into a subject matte and applies the grade
+inside it; `invert: true` applies it outside instead, i.e. on the background.
+The host prefers its optional ISNet ONNX model (run through
+`onnxruntime.dll`) on a small, display-encoded source view in the same crop and
+rotation. Without the model it falls back to the older colour matte (a
+border-ring background model, a centred foreground seed and morphological
+cleanup), and a failed or implausible mask falls back to a centred ellipse.
+`feather` is the transition width in fractions of the frame's short edge; the
+geometry fields (`x0`/`cx`/`radius`...) are ignored for these layers. The matte
+is built once per frame and crop and cached across local-grade renders, so a
+slider move does not rerun the network.
+
 `render_view` uses ordinary display conversion. `long_edge`
 limits the final cropped result; zero keeps its native dimensions. The print
 cache depends on session, source size and film/print parameters. Grade,
@@ -350,7 +363,8 @@ exif_copied,timings_ms}` and **zero binary payload bytes**. `timings_ms` contain
 `print`, `post`, `readback`, `encode_write`, and whole-call `total`; private opens
 also include `source:{decode,open,raw?}`. Open/redecode's optional `raw` diagnostics
 contain `open`, `unpack`, `process`, `convert`, `total` (milliseconds),
-`openmp_enabled`, and `workers`. Engine upload is included in `open`, separate
+`openmp_enabled`, `workers`, and (for a supported compatible16 source)
+`fused_pack: true` when the fused packing path ran. Engine upload is included in `open`, separate
 from decode. UI logs separately measure request and first-display latency.
 
 Batch clients freeze snapshots before starting and submit them in order; they

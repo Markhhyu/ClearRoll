@@ -9,6 +9,8 @@ add_executable(spektralab-host
     input_formats.cpp
     lens_correction.cpp
     local_adjust.cpp
+    subject_mask.cpp
+    segmentation_model.cpp
     output.cpp
     output_codecs.cpp
     platform.cpp
@@ -21,6 +23,7 @@ target_include_directories(spektralab-host PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
 target_link_libraries(spektralab-host PRIVATE spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_input_codecs spk_lens)
 if(DEFINED SPEKTRALAB_HOST_VERSION)
@@ -71,6 +74,18 @@ if(BUILD_TESTING)
         target_link_options(spk_host_neutral PRIVATE -static)
     endif()
     add_test(NAME spk_host_neutral COMMAND spk_host_neutral)
+    # local_adjust.cpp and subject_mask.cpp have no engine or Vulkan dependency:
+    # the test is the masked grade and its matte, with core/json.cpp for the wire.
+    add_executable(spk_host_local_adjust ../tests/host_local_adjust.cpp
+        local_adjust.cpp subject_mask.cpp segmentation_model.cpp ../src/core/json.cpp)
+    target_compile_features(spk_host_local_adjust PRIVATE cxx_std_20)
+    target_include_directories(spk_host_local_adjust PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include")
+    if(MINGW AND SPEKTRALAB_STATIC_RUNTIME)
+        target_link_options(spk_host_local_adjust PRIVATE -static)
+    endif()
+    add_test(NAME spk_host_local_adjust COMMAND spk_host_local_adjust)
     add_executable(spk_host_pair_source ../tests/host_pair_source.cpp pair_source.cpp platform.cpp)
     target_compile_features(spk_host_pair_source PRIVATE cxx_std_20)
     target_include_directories(spk_host_pair_source PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../src")

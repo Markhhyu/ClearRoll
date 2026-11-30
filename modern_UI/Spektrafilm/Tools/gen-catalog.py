@@ -54,6 +54,10 @@ COVERS = {
 FORMATS = {
     "fujifilm_c200": ["135"],
     "fujifilm_pro_400h": ["135", "120"],
+    # Fujifilm Pro 160S / Pro 800Z / Reala Ace: 135 and 120; 220 is not a gauge this app models.
+    "fujifilm_pro_160s": ["135", "120"],
+    "fujifilm_pro_800z": ["135", "120"],
+    "fujifilm_reala_ace": ["135", "120"],
     "fujifilm_provia_100f": ["135", "120"],
     "fujifilm_velvia_100": ["135", "120"],
     "fujifilm_xtra_400": ["135", "120"],
