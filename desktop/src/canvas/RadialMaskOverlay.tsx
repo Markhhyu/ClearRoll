@@ -9,21 +9,27 @@ type Action = 'draw' | 'move' | 'width' | 'height';
 export function RadialMaskOverlay({ layer, left, top, width, height }: {
   layer: LocalAdjustment; left: number; top: number; width: number; height: number;
 }) {
-  const drag = useRef<{ id: number; x: number; y: number; action: Action; original: Shape } | null>(null);
+  // A drag keeps the rectangle it started in. The overlay is re-laid out when
+  // the canvas fits or resizes (a preview arrives, the window changes size);
+  // re-reading the rect on every pointer move would turn that resize into a
+  // change of the mask's shape. It also keeps the gesture stable when CI's
+  // software renderer lays out more slowly than the mouse.
+  const drag = useRef<{ id: number; x: number; y: number; action: Action; original: Shape;
+    rect: { left: number; top: number; width: number; height: number } } | null>(null);
   const [draft, setDraft] = useState<Shape | null>(null);
   const shape = draft ?? layer;
   const cx = shape.cx * width, cy = shape.cy * height;
   const rx = shape.radius * width, ry = (shape.radiusY ?? shape.radius * height / width) * height;
   const inner = 1 - layer.feather / 2;
 
-  const point = (event: PointerEvent<SVGSVGElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
+  const point = (event: PointerEvent<SVGSVGElement>,
+    rect: { left: number; top: number; width: number; height: number }) => {
     return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
   };
   const geometry = (event: PointerEvent<SVGSVGElement>): Shape | null => {
     const gesture = drag.current;
     if (!gesture || gesture.id !== event.pointerId) return null;
-    const { x, y } = point(event);
+    const { x, y } = point(event, gesture.rect);
     const { original, action } = gesture;
     if (action === 'move') return { ...original, cx: clamp(original.cx + x - gesture.x, -1, 2), cy: clamp(original.cy + y - gesture.y, -1, 2) };
     if (action === 'width') return { ...original, radius: clamp(Math.abs(x - original.cx), .02, 2),
@@ -40,10 +46,11 @@ export function RadialMaskOverlay({ layer, left, top, width, height }: {
       if (event.button !== 0 || drag.current) return;
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
-      const { x, y } = point(event);
+      const rect = event.currentTarget.getBoundingClientRect();
+      const { x, y } = point(event, rect);
       const action = (event.target as SVGElement).getAttribute('data-action') as Action | null;
       drag.current = { id: event.pointerId, x, y, action: action ?? 'draw',
-        original: { cx: layer.cx, cy: layer.cy, radius: layer.radius, radiusY: layer.radiusY } };
+        original: { cx: layer.cx, cy: layer.cy, radius: layer.radius, radiusY: layer.radiusY }, rect };
     }}
     onPointerMove={(event) => { if (drag.current) { event.stopPropagation(); setDraft(geometry(event)); } }}
     onPointerUp={(event) => {
