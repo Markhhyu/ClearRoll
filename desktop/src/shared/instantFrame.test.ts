@@ -80,5 +80,12 @@ describe('instant print cards', () => {
     expect(instantFrameRequest('polaroid_600', true, '2026 11 30')).toEqual({
       family: 'polaroid600', caption: '2026 11 30',
     });
+    expect(instantFrameRequest('polaroid_600', true, '', { development: 0.4, gloss: 0.3 })).toEqual({
+      family: 'polaroid600', development: 0.4, gloss: 0.3,
+    });
+    // Finished and unglossed is the plain card, not two no-op keys.
+    expect(instantFrameRequest('polaroid_600', true, '', { development: 1, gloss: 0 })).toEqual({
+      family: 'polaroid600',
+    });
   });
 });

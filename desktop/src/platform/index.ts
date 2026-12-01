@@ -54,6 +54,8 @@ export interface Platform {
   pickFolder(title: string): Promise<string | null>;
   pickFiles(title: string, format?: ImportFormat): Promise<string[]>;
   pickSave(title: string, defaultPath: string, ext: string): Promise<string | null>;
+  /** Write encoded image bytes to a path returned by pickSave. */
+  saveImage(path: string, data: Uint8Array): Promise<void>;
   reveal(path: string): Promise<void>;
   openUrl(url: string): Promise<void>;
   message(title: string, text: string, kind?: 'info' | 'warning' | 'error'): Promise<void>;

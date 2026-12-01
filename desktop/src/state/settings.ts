@@ -54,6 +54,12 @@ export interface Settings extends NewPhotoDefaults {
   instantCaption: boolean;
   /** A custom foot line; empty keeps the automatic date + film + exposure. */
   instantCaptionText: string;
+  /** How far an instant print has developed: 0 = blank paper, 1 = finished. */
+  instantDevelopment: number;
+  /** Surface sheen on the instant card, 0..1. */
+  instantGloss: number;
+  /** Bumped by "develop again"; the canvas animates 0 -> 1 on a change. */
+  instantDevelopmentRun: number;
   filmEdgeBodySeed: number;
   collapsedSections: Record<string, boolean>;
   lastFolder: string | null;
@@ -83,6 +89,9 @@ export const SETTINGS_DEFAULT: Settings = {
   instantCardVisible: true,
   instantCaption: true,
   instantCaptionText: '',
+  instantDevelopment: 1,
+  instantGloss: 0.35,
+  instantDevelopmentRun: 0,
   filmEdgeBodySeed: 0,
   collapsedSections: {},
   lastFolder: null,
@@ -112,6 +121,11 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     s.rightWidth = boundedPanelWidth('rightWidth', s.rightWidth);
     if (!Number.isInteger(s.filmEdgeBodySeed) || s.filmEdgeBodySeed < 0 || s.filmEdgeBodySeed > 2147483647) s.filmEdgeBodySeed = 0;
     if (!Number.isInteger(s.renderPoolWorkers) || s.renderPoolWorkers < 0 || s.renderPoolWorkers > 4) s.renderPoolWorkers = SETTINGS_DEFAULT.renderPoolWorkers;
+    if (!Number.isFinite(s.instantDevelopment) || s.instantDevelopment < 0 || s.instantDevelopment > 1)
+      s.instantDevelopment = SETTINGS_DEFAULT.instantDevelopment;
+    if (!Number.isFinite(s.instantGloss) || s.instantGloss < 0 || s.instantGloss > 1)
+      s.instantGloss = SETTINGS_DEFAULT.instantGloss;
+    if (!Number.isInteger(s.instantDevelopmentRun) || s.instantDevelopmentRun < 0) s.instantDevelopmentRun = 0;
     if (!Number.isInteger(s.libraryThumbSize) || s.libraryThumbSize < 96 || s.libraryThumbSize > 240) s.libraryThumbSize = SETTINGS_DEFAULT.libraryThumbSize;
     if (!['general', 'rendering', 'memory', 'diagnostics', 'agents'].includes(s.settingsPage)) s.settingsPage = 'general';
     s.recentFolders = (Array.isArray(s.recentFolders) ? s.recentFolders : [])
