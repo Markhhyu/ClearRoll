@@ -792,6 +792,12 @@ namespace {
 
 void apply_film_specifics(Params& p) {
     DirCouplersParams& dc = p.film_render.dir_couplers;
+    // ECN-2 cinema negatives get their own push/pull coefficients.  The C-41
+    // fit is calibrated on Portra 800; using it on 50D made red the fastest
+    // layer (+0.88 stop at push+1) and left green almost unpushed, the
+    // opposite of Kodak's published ECN-2 response.
+    p.film_render.development.process =
+        p.film.info.stock.rfind("kodak_vision3", 0) == 0 ? 1 : 0;
     if (p.film.info.is_positive()) {
         set3(dc.gamma_samelayer_rgb, 0.12, 0.08, 0.06);
         set2(dc.gamma_interlayer_r_to_gb, 0.12, 0.06);
@@ -1073,10 +1079,14 @@ constexpr StockGrainStructure kStockGrainStructures[] = {
 }  // namespace
 
 void apply_stock_grain_structure(Params& p) {
-    if (const char* off = std::getenv("SPK_GRAIN_STRUCTURE_OFF"); off && std::string(off) != "0")
-        return;
+    const char* off = std::getenv("SPK_GRAIN_STRUCTURE_OFF");
+    const bool structure_off = off && std::string(off) != "0";
     for (const auto& row : kStockGrainStructures) {
         if (p.film.info.stock == row.stock || p.film.info.base_stock == row.stock) {
+            if (structure_off) {
+                p.film_render.grain.legacy_continuous = 1.0;
+                return;
+            }
             p.film_render.grain.folded_poisson = row.folded_poisson ? 1.0 : 0.0;
             for (int c = 0; c < 3; ++c) {
                 p.film_render.grain.clump_sigma_um[c] = row.clump_sigma_um[c];

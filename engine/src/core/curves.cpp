@@ -130,14 +130,35 @@ void development_morph(const DevelopmentParams& p, DevelopmentMorph& out) {
     static const double kScaleC[3] = {0.0052, 0.0203, -0.0593};
     static const double kShiftB[3] = {-0.3416, -0.2683, -0.1460};
     static const double kShiftC[3] = {0.0856, 0.0838, 0.0115};
+    // ECN-2 push: Kodak publishes less than a third of a stop of speed per
+    // push stop for the cinema negatives, and the cyan/magenta (green/blue)
+    // layers gain the most contrast while yellow (red) gains the least.  The
+    // C-41 fit above does the opposite on 50D (red +0.88 stop at push+1, green
+    // +7 % contrast, push+3 non-monotonic), so the cinema stocks take this
+    // separate linear family.  It is constrained by the published response
+    // and fitted to 50D's print response (push+1 measures +0.29 stop, with
+    // green/blue contrast ahead of red); it is not a measured ECN-2 push
+    // curve (none is public), and the other VISION3 stocks share it until
+    // per-stock push data exists.  The form is linear so push stays monotonic
+    // over the whole -3..+3 wire range.
+    static const double kEcn2Amp[3] = {0.06, 0.13, 0.11};
+    static const double kEcn2Scale[3] = {0.002, 0.005, 0.004};
+    static const double kEcn2Shift[3] = {-0.0922, 0.0259, -0.0257};
+    const bool ecn2 = p.process == 1;
     out.active = true;
     out.effective_push_stops = push;
     for (int c = 0; c < 3; ++c) {
         const double x = e;
-        out.amplitude[c] = std::min(2.0, std::max(0.5, 1.0 + kAmpB[c] * x + kAmpC[c] * x * x));
-        out.exposure_scale[c] =
-            std::min(1.4, std::max(0.7, 1.0 + kScaleB[c] * x + kScaleC[c] * x * x));
-        out.shift[c] = std::min(0.3, std::max(-0.9, kShiftB[c] * x + kShiftC[c] * x * x));
+        if (ecn2) {
+            out.amplitude[c] = std::min(2.0, std::max(0.5, 1.0 + kEcn2Amp[c] * x));
+            out.exposure_scale[c] = std::min(1.4, std::max(0.7, 1.0 + kEcn2Scale[c] * x));
+            out.shift[c] = std::min(0.3, std::max(-0.9, kEcn2Shift[c] * x));
+        } else {
+            out.amplitude[c] = std::min(2.0, std::max(0.5, 1.0 + kAmpB[c] * x + kAmpC[c] * x * x));
+            out.exposure_scale[c] =
+                std::min(1.4, std::max(0.7, 1.0 + kScaleB[c] * x + kScaleC[c] * x * x));
+            out.shift[c] = std::min(0.3, std::max(-0.9, kShiftB[c] * x + kShiftC[c] * x * x));
+        }
     }
     // Push processing coarsens the grain (more development of the same
     // particles); a pull smooths it. **One coupling, and temperature is
