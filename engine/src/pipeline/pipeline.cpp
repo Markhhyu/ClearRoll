@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <thread>
@@ -446,6 +447,23 @@ bool Pipeline::build(const Params& params, std::string& error) {
         baked_.grain_streams = gpu_->upload_persistent_u32(streams, 9, error);
         if (!baked_.grain_xa || !baked_.grain_inv || !baked_.grain_ylay || !baked_.grain_streams)
             return false;
+        if (params_.film_render.grain.shape_active) {
+            constexpr size_t kn = 27;
+            Vec sx(kn * 3), sy(kn * 3), sinv((kn - 1) * 3);
+            for (size_t i = 0; i < kn; ++i)
+                for (size_t c = 0; c < 3; ++c) {
+                    sx[3 * i + c] = 0.1 * double(i);
+                    sy[3 * i + c] = params_.film_render.grain.shape_lut[c][i];
+                }
+            for (size_t i = 0; i + 1 < kn; ++i)
+                for (size_t c = 0; c < 3; ++c) sinv[3 * i + c] = 10.0;
+            baked_.grain_shape_x = gpu_->upload_persistent_f32(sx.data(), sx.size(), error);
+            baked_.grain_shape_inv = gpu_->upload_persistent_f32(sinv.data(), sinv.size(), error);
+            baked_.grain_shape_y = gpu_->upload_persistent_f32(sy.data(), sy.size(), error);
+            baked_.grain_shape_k = kn;
+            if (!baked_.grain_shape_x || !baked_.grain_shape_inv || !baked_.grain_shape_y)
+                return false;
+        }
     }
 
     // --- RFC-028: the Digital Intermediate --------------------------------
@@ -1955,6 +1973,32 @@ bool Pipeline::grain_spatial_scale(const Image& in, const Image& dens, Image& ou
     if (!blur_.lincomb(dens, in, one, neg, delta, error)) return false;
     Image blurred;
     if (!blur_.gaussian(delta, sigma, blurred, error)) return false;
+    if (const char* dbg = std::getenv("SPK_DEBUG_DENSITY"); dbg && std::string(dbg) != "0") {
+        const size_t idx = (size_t(in.h / 2) * in.w + in.w / 2) * 3;
+        float v[3] = {0.0f, 0.0f, 0.0f};
+        std::string read_error;
+        const bool flushed = gpu_->flush(read_error);
+        const bool read = flushed && gpu_->read(in.buf.get(), idx * sizeof(float), v,
+                                                3 * sizeof(float), read_error);
+        if (read)
+            std::fprintf(stderr, "density_in %.6f %.6f %.6f\n", v[0], v[1], v[2]);
+    }
+    if (g.shape_active && baked_.grain_shape_x) {
+        Image shape;
+        if (!curve_interp(in, baked_.grain_shape_x, baked_.grain_shape_inv,
+                          baked_.grain_shape_y, baked_.grain_shape_k, shape, error))
+            return false;
+        Image multiplied;
+        if (!alloc_like(blurred, multiplied, error)) return false;
+        const uint32_t n[1] = {uint32_t(blurred.elements())};
+        if (!gpu_->dispatch("spk_mul",
+                            {gpu::Arg::buf(blurred.buf), gpu::Arg::buf(shape.buf),
+                             gpu::Arg::inline_bytes(n, 1), gpu::Arg::buf(multiplied.buf)},
+                            blurred.elements(), error)) return false;
+        blurred.buf.reset();
+        if (!gpu_->flush(error)) return false;
+        blurred = multiplied;
+    }
     // Put back the variance the clump takes out of the **48 um aperture** --
     // the quantity the datasheet states and every per-stock sigma ratio was
     // calibrated against. A bigger clump is then the same granularity with

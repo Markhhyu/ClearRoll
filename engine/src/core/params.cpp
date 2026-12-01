@@ -1076,11 +1076,48 @@ constexpr StockGrainStructure kStockGrainStructures[] = {
     {"fujifilm_pro_400h", {5.9, 5.8, 5.25}, 1.0, false},
 };
 
+// P0-2: the density-dependent shape multiplier.  The table is the smoothed
+// ratio (target vector sigma-D / the model's sigma-D) on a 0.1-density grid,
+// normalised at D=1.0 and tapered to 1.0 over 0.3 density outside the
+// datasheet's coverage.  Only the 50D entry is populated; everything else
+// keeps the old shape.
+struct StockGrainShape {
+    const char* stock;
+    double lut[3][27];
+};
+
+constexpr StockGrainShape kStockGrainShapes[] = {
+    {"kodak_vision3_50d",
+     {{0.86, 0.72, 0.59, 0.67, 0.76, 0.87, 0.86, 0.86, 0.90,
+       0.95, 0.98, 1.01, 1.02, 1.00, 0.97, 0.94, 0.88, 0.82,
+       0.76, 0.69, 0.63, 0.72, 0.85, 1.00, 1.00, 1.00, 1.00},
+      {1.00, 1.00, 1.00, 1.00, 1.00, 0.99, 0.98, 0.98, 0.99,
+       1.01, 1.05, 1.07, 1.09, 1.15, 1.21, 1.23, 1.33, 1.42,
+       1.50, 1.56, 1.60, 1.60, 1.57, 1.50, 1.40, 1.31, 1.16},
+      {1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.99,
+       0.98, 0.97, 0.97, 0.86, 0.88, 0.92, 0.99, 1.04, 1.08,
+       1.09, 1.10, 1.11, 1.12, 1.12, 1.10, 1.07, 1.04, 1.02}}},
+};
+
 }  // namespace
 
 void apply_stock_grain_structure(Params& p) {
     const char* off = std::getenv("SPK_GRAIN_STRUCTURE_OFF");
     const bool structure_off = off && std::string(off) != "0";
+    const char* shape_off_env = std::getenv("SPK_GRAIN_SHAPE_OFF");
+    const bool shape_off = shape_off_env && std::string(shape_off_env) != "0";
+    p.film_render.grain.shape_active = false;
+    for (const auto& shape : kStockGrainShapes) {
+        if (p.film.info.stock == shape.stock || p.film.info.base_stock == shape.stock) {
+            if (!shape_off) {
+                p.film_render.grain.shape_active = true;
+                for (int c = 0; c < 3; ++c)
+                    for (int i = 0; i < 27; ++i)
+                        p.film_render.grain.shape_lut[c][i] = shape.lut[c][i];
+            }
+            break;
+        }
+    }
     for (const auto& row : kStockGrainStructures) {
         if (p.film.info.stock == row.stock || p.film.info.base_stock == row.stock) {
             if (structure_off) {

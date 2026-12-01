@@ -94,6 +94,12 @@ struct GrainParams {
     /// HP5 A/B hook and the folded-Poisson path); colour stocks use the
     /// pitch-discrete kernel.  Not on the wire.
     double legacy_continuous = 0.0;
+    /// P0-2: optional density-dependent grain shape.  The table is 27 samples
+    /// on a 0.1-density grid (0.0 .. 2.6), per channel, and multiplies the
+    /// grain's deviation only (mean untouched).  false disables it; 50D sets
+    /// it from kStockGrainShapes.  Not on the wire.
+    bool shape_active = false;
+    double shape_lut[3][27] = {};
 };
 
 struct HalationParams {
