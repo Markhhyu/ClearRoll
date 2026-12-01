@@ -19,6 +19,8 @@ add_executable(spektralab-host
     stb_impl.cpp
     tiff_ifd.cpp
     white_balance.cpp
+    watermark.cpp
+    stb_truetype_impl.cpp
 )
 target_compile_features(spektralab-host PRIVATE cxx_std_20)
 target_include_directories(spektralab-host PRIVATE
@@ -60,12 +62,18 @@ if(BUILD_TESTING)
     target_compile_features(spk_host_instant_frame PRIVATE cxx_std_20)
     target_include_directories(spk_host_instant_frame PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME spk_host_instant_frame COMMAND spk_host_instant_frame)
-    add_executable(spk_host_instant_caption ../tests/host_instant_caption.cpp instant_caption.cpp)
+    add_executable(spk_host_instant_caption ../tests/host_instant_caption.cpp instant_caption.cpp stb_truetype_impl.cpp)
     target_compile_features(spk_host_instant_caption PRIVATE cxx_std_20)
     target_include_directories(spk_host_instant_caption PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
     add_test(NAME spk_host_instant_caption COMMAND spk_host_instant_caption
         "${CMAKE_CURRENT_SOURCE_DIR}/../resources_product/fonts/PatrickHand-Regular.ttf")
+    add_executable(spk_host_watermark ../tests/host_watermark.cpp watermark.cpp stb_truetype_impl.cpp)
+    target_compile_features(spk_host_watermark PRIVATE cxx_std_20)
+    target_include_directories(spk_host_watermark PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
+    add_test(NAME spk_host_watermark COMMAND spk_host_watermark
+        "${CMAKE_CURRENT_SOURCE_DIR}/../resources_product/fonts/LiberationSans-Bold.ttf")
     add_executable(spk_host_instant_finish ../tests/host_instant_finish.cpp instant_finish.cpp)
     target_compile_features(spk_host_instant_finish PRIVATE cxx_std_20)
     target_include_directories(spk_host_instant_finish PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

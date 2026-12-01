@@ -40,6 +40,13 @@ describe('export recipes', () => {
     expect(hostFormat(di)).toBe('tiff16');
   });
 
+  it('keeps a watermark in the recipe', () => {
+    const watermark = { text: 'SPK', position: 'bottom-right' as const, opacity: 0.6, size: 0.035 };
+    const recipes = decodeRecipes([{ ...DEFAULT_RECIPES[0], watermark }]);
+    const r = recipes.find((recipe) => recipe.watermark);
+    expect(r?.watermark).toEqual(watermark);
+  });
+
   it('reads a hand-edited file leniently', () => {
     expect(decodeRecipes('nonsense')).toBe(DEFAULT_RECIPES);
     const r = decodeRecipes([{ name: 'Mine', format: 'png', naming: { tokens: ['bogus'] } }]);

@@ -41,6 +41,7 @@
 #include "image_io.hpp"
 #include "instant_caption.hpp"
 #include "instant_finish.hpp"
+#include "watermark.hpp"
 #include "lens_correction.hpp"
 #include "pair_source.hpp"
 #include "white_balance.hpp"
@@ -1535,6 +1536,41 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     }
     if (cineon && instant_frame_active)
         throw HostError{"bad_request", "instant_frame cannot be written into a Digital Intermediate"};
+    spkhost::WatermarkSpec watermark;
+    bool watermark_active = false;
+    {
+        const Json& spec = q.params.at("watermark");
+        if (!spec.is_null()) {
+            if (!spec.is_object()) throw HostError{"bad_request", "watermark must be an object"};
+            if (!spec.at("text").is_string()) throw HostError{"bad_request", "watermark.text must be a string"};
+            watermark.text = spec.at("text").as_string();
+            if (watermark.text.empty() || watermark.text.size() > 200)
+                throw HostError{"bad_request", "watermark.text must be 1..200 characters"};
+            if (spec.has("position")) {
+                if (!spec.at("position").is_string()) throw HostError{"bad_request", "watermark.position must be a string"};
+                watermark.position = spec.at("position").as_string();
+                if (watermark.position != "bottom-right" && watermark.position != "bottom-left" &&
+                    watermark.position != "top-right" && watermark.position != "top-left" &&
+                    watermark.position != "center")
+                    throw HostError{"bad_request", "unknown watermark.position"};
+            }
+            if (!spec.at("opacity").is_null()) {
+                if (!spec.at("opacity").is_number()) throw HostError{"bad_request", "watermark.opacity must be a number"};
+                watermark.opacity = spec.at("opacity").as_double();
+                if (watermark.opacity < 0.05 || watermark.opacity > 1.0)
+                    throw HostError{"bad_request", "watermark.opacity must be 0.05..1"};
+            }
+            if (!spec.at("size").is_null()) {
+                if (!spec.at("size").is_number()) throw HostError{"bad_request", "watermark.size must be a number"};
+                watermark.size = spec.at("size").as_double();
+                if (watermark.size < 0.01 || watermark.size > 0.20)
+                    throw HostError{"bad_request", "watermark.size must be 0.01..0.20"};
+            }
+            watermark_active = true;
+        }
+    }
+    if (cineon && watermark_active)
+        throw HostError{"bad_request", "watermark cannot be written into a Digital Intermediate"};
     Json view_params = q.params;
     if (cineon) { view_params.set("color_space", str("prophoto")); view_params.set("long_edge", number(0)); }
     auto req = view_request(view_params, true);
@@ -1698,6 +1734,9 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
                                               g.resources / "fonts" / "PatrickHand-Regular.ttf");
             spkhost::apply_instant_gloss(*proof_payload, v.width, v.height, 4, instant_gloss);
         }
+        if (watermark_active)
+            spkhost::draw_watermark(*proof_payload, v.width, v.height, 4, watermark,
+                                    g.resources / "fonts" / "LiberationSans-Bold.ttf");
         Json image = Json::object();
         image.set("width", number(v.width)); image.set("height", number(v.height));
         image.set("row_bytes", number(double(v.width) * 4)); image.set("format", str("rgba8"));
@@ -1736,6 +1775,9 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
                                           g.resources / "fonts" / "PatrickHand-Regular.ttf");
         spkhost::apply_instant_gloss(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_gloss);
     }
+    if (watermark_active)
+        spkhost::draw_watermark(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, watermark,
+                                g.resources / "fonts" / "LiberationSans-Bold.ttf");
     Json lut_paths = Json::array();
     if (cineon) {
         if (v.preview_rgb.size() != size_t(v.preview_width) * v.preview_height * 3)

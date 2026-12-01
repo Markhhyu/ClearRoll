@@ -619,6 +619,34 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                   )}
               </div>
             </Section>
+            <Section id="exp-watermark" title={tz('Watermark', '水印')}>
+              <div className="row">
+                <span className="row-label">{tz('Text', '文字')}</span>
+                <input
+                  className="unit-field"
+                  style={{ flex: 1, textAlign: 'left', padding: '0 6px' }}
+                  value={r.watermark?.text ?? ''}
+                  maxLength={200}
+                  placeholder={tz('None', '无')}
+                  onChange={(e) => edit({ watermark: { ...(r.watermark ?? { position: 'bottom-right' as const, opacity: 0.75, size: 0.045 }), text: e.target.value } })}
+                />
+              </div>
+              <PillMenu
+                label={tz('Position', '位置')}
+                value={r.watermark?.position ?? 'bottom-right'}
+                options={[
+                  { value: 'bottom-right', label: tz('Bottom right', '右下') },
+                  { value: 'bottom-left', label: tz('Bottom left', '左下') },
+                  { value: 'top-right', label: tz('Top right', '右上') },
+                  { value: 'top-left', label: tz('Top left', '左上') },
+                  { value: 'center', label: tz('Center', '居中') },
+                ]}
+                onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', opacity: 0.75, size: 0.045 }), position: v as never } })}
+              />
+              <ScrubSlider label={tz('Opacity', '不透明度')} value={r.watermark?.opacity ?? 0.75} range={[0.05, 1]} zero={0.75} snap={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right' as const, size: 0.045 }), opacity: v } })} />
+              <ScrubSlider label={tz('Size', '字号')} value={r.watermark?.size ?? 0.045} range={[0.01, 0.2]} zero={0.045} snap={0.005} format={(v) => `${(v * 100).toFixed(1)}%`} onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right' as const, opacity: 0.75 }), size: v } })} />
+              <div className="caption">{tz('The watermark is drawn into the exported file; it is not shown on the canvas.', '水印写入导出文件，画布上不显示。')}</div>
+            </Section>
             <Section id="exp-summary" title={tz('Summary', '摘要')}>
               {!spaceSupported && <div className="caption">{tz('Update the engine to export this colour space.', '请更新引擎以导出此色彩空间。')}</div>}
               {bypassRefusal && <div className="caption">{bypassRefusal}</div>}
