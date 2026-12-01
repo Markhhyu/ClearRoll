@@ -35,9 +35,9 @@ def main() -> int:
             info = json.loads(path.read_text(encoding="utf-8")).get("info", {})
             gs = info.get("grain_structure", {})
             status = gs.get("status") or ("measured" if "clump_sigma_um" in gs else "missing")
-            if status == "blue_neg_pending":
+            if status == "blue_neg_class":
                 assert "not this exact stock" in gs.get("source", ""), (path, gs)
-                assert gs.get("confidence") == "pending", (path, gs)
+                assert gs.get("confidence") == "low", (path, gs)
             statuses[status] = statuses.get(status, 0) + 1
             if info.get("stage") == "printing":
                 assert info.get("iso", 0) == 0, (path, "paper carries an ISO")
@@ -47,7 +47,7 @@ def main() -> int:
                     iso_count += 1
     assert iso_count >= 29, f"only {iso_count} film profiles declare an ISO"
     assert statuses.get("measured") == 3, statuses
-    assert statuses.get("blue_neg_pending") == 4, statuses
+    assert statuses.get("blue_neg_class") == 4, statuses
     assert statuses.get("no_public_data") == 28, statuses
     assert statuses.get("not_applicable") == 9, statuses
     print(f"  ok    {iso_count} film profiles declare an ISO; papers stay 0")
