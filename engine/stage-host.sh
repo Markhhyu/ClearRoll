@@ -46,6 +46,20 @@ cp "$deps/Vulkan-Headers/LICENSE.md" "$lic/Vulkan-Headers-LICENSE.txt"
 cp "$build/engine/host/third-party/codecs/"* "$lic/"
 cp "$build/engine/host/third-party/input-codecs/"* "$lic/"
 cp "$build/engine/host/third-party/lens/"* "$lic/"
+
+# The subject mask needs onnxruntime.dll beside the host on Windows. It is not
+# tracked (a 11 MB binary under .gitignore), so a build that never ran
+# engine/setup-onnxruntime.sh would stage a host that cannot load it — and the
+# installer would ship without AI masks while every check above stayed green.
+case "$binary" in
+  *.exe)
+    ort="$deps/onnxruntime/win-x64/onnxruntime.dll"
+    [[ -f "$ort" ]] || { echo "no $ort; run engine/setup-onnxruntime.sh $deps first" >&2; exit 1; }
+    cp "$ort" "$stage.partial/onnxruntime.dll"
+    cp "$ort" "$stage.partial/engine/onnxruntime.dll"
+    ;;
+esac
+
 cat > "$lic/README.txt" <<'EOF'
 spektralab-host is free software under the GNU General Public License,
 version 3 or (at your option) any later version (SpektraLab-GPL-3.0.txt).

@@ -33,7 +33,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectWindowsInstaller } from './windows-package.mjs';
@@ -133,10 +133,49 @@ function prepareWindowsCross() {
   }
 }
 
+/** True when a file holds a Git LFS pointer rather than its content. */
+function isLfsPointer(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const buffer = Buffer.alloc(128);
+    const read = readSync(fd, buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, read).toString('latin1').startsWith('version https://git-lfs.github.com/spec/v1');
+  }
+  finally {
+    closeSync(fd);
+  }
+}
+
+// v2.1.0 shipped 44.7 MB against v2.0.0's 210.9 MB: the ISNet model is tracked
+// through Git LFS, the CI checkout did not pull it, and stage-host.sh copied the
+// 134-byte pointer into the bundle. Nothing failed — the app installs, opens a
+// frame, and the subject mask quietly falls back to a colour matte. The host also
+// needs onnxruntime.dll, which nothing in this repository used to fetch.
+// Both are checked here, where "the installer is complete" is the claim.
+function verifyWindowsSubjectMask() {
+  const model = join(t.hostDir, 'engine', 'segmentation', 'isnet-general-use.onnx');
+  if (!existsSync(model)) {
+    die(`no subject model at ${model}. It is tracked through Git LFS: run \`git lfs pull\` (CI: actions/checkout with lfs: true).`);
+  }
+  if (isLfsPointer(model)) {
+    die(`${model} is a Git LFS pointer, not the model. Run \`git lfs pull\` (CI: actions/checkout with lfs: true); this installer would ship without AI masks.`);
+  }
+  const megabytes = statSync(model).size / 1e6;
+  if (megabytes < 32) {
+    die(`the subject model at ${model} is ${megabytes.toFixed(1)} MB and ISNet is about 170 MB; refusing to package a truncated model.`);
+  }
+  const runtime = join(t.hostDir, 'onnxruntime.dll');
+  if (!existsSync(runtime)) {
+    die(`no onnxruntime.dll at ${runtime}. The host loads it for subject masks; run engine/setup-onnxruntime.ps1 (or .sh) and stage the host again.`);
+  }
+  console.log(`package: subject model ${megabytes.toFixed(1)} MB, onnxruntime.dll ${(statSync(runtime).size / 1e6).toFixed(1)} MB`);
+}
+
 function stage() {
   const exe = join(t.hostDir, t.exe);
   if (!existsSync(exe)) die(`no engine host at ${exe}. Build it first (engine/build-windows-cross.sh / engine/build-linux.sh) or pass --host-dir; refusing to package an app without its engine.`);
   if (!existsSync(join(t.hostDir, 'engine'))) die(`no engine resources at ${join(t.hostDir, 'engine')}`);
+  if (which === 'windows') verifyWindowsSubjectMask();
   const bin = join(tauriDir, 'binaries');
   const staging = join(tauriDir, 'host-staging');
   rmSync(bin, { recursive: true, force: true });

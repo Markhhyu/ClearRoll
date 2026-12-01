@@ -40,6 +40,9 @@ input_prefix="${SPEKTRALAB_INPUT_CODEC_PREFIX:-$deps/input-codecs/install-win-cr
 lens_prefix="${SPEKTRALAB_LENS_PREFIX:-$deps/lens-codecs/install-win-cross}"
 if [[ $fetch == 1 ]]; then
   "$here/setup-deps.sh" "$deps" >/dev/null
+  # The subject mask loads this beside the host; stage-host.sh refuses to stage
+  # without it, so fetch it here rather than discovering it at package time.
+  "$here/setup-onnxruntime.sh" "$deps"
   python3 "$here/setup-input-codecs.py" --sources "$deps/input-codecs" \
     --build "$build/input-codecs" --install "$input_prefix" --generator Ninja \
     --toolchain "$here/cmake/toolchain-mingw-w64.cmake"

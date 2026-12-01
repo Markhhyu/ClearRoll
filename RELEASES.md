@@ -42,6 +42,22 @@ link. Both installer names on that release contain the same bytes.
 
 ## History
 
+### v2.1.1 — 安装包补回主体蒙版所需的运行库与模型 / The subject-mask runtime and model are back in the installer
+
+<h4 id="cn-2.1.1">这个版本只修安装包</h4>
+
+- **v2.1.0 的安装包缺少两样运行时文件**：ISNet 主体分割模型 `isnet-general-use.onnx`（170.4 MB）与 `onnxruntime.dll`（11.0 MB）。缺了它们，宿主的主体/背景蒙版会静默退回颜色蒙版——应用能装、能开图，只是 AI 蒙版不工作。安装包因此从 2.0.0 的 210.9 MB 掉到 44.7 MB，而当时所有 CI 作业都是绿的。
+- **原因**：模型由 Git LFS 管理，`actions/checkout` 没有 `lfs: true`，CI 检出的是 134 字节指针；`onnxruntime.dll` 不在版本库里，仓库中也没有任何步骤负责获取它，`package.mjs` 只在"宿主目录里恰好有"时才复制。
+- **修复**：`engine-windows-cross` 作业改为 `lfs: true`；新增 `engine/setup-onnxruntime.{sh,ps1}`，从 NuGet 固定 1.20.1（对应头文件 `ORT_API_VERSION 20`）并校验 SHA-256；`stage-host.sh` 在没有该 DLL 时拒绝生成 Windows 宿主；`package.mjs` 在出包前拒绝缺失、截断或仍是 LFS 指针的模型，并打印实际体积。
+- **验证**：三种残缺形态（模型缺失 / 模型是指针 / 有模型无 DLL）都被打包脚本拦下并给出修复命令；本地 MinGW GCC 16.2 构建后 `ctest` 46/46；前端 `npm run check` 595 通过 / 2 跳过。安装包回到约 210 MB。
+
+<h4 id="en-2.1.1">This release only fixes the installer</h4>
+
+- **v2.1.0 shipped without two runtime files**: the ISNet subject model `isnet-general-use.onnx` (170.4 MB) and `onnxruntime.dll` (11.0 MB). Without them the host's subject/background mask silently falls back to the colour matte: the app installs and opens frames, the AI mask simply never runs. The installer fell from 2.0.0's 210.9 MB to 44.7 MB while every CI job stayed green.
+- **Cause**: the model is tracked through Git LFS and `actions/checkout` had no `lfs: true`, so CI checked out the 134-byte pointer; `onnxruntime.dll` is untracked and no step in this repository fetched it — `package.mjs` copied it only if the host directory happened to contain it.
+- **Fix**: `engine-windows-cross` now checks out with `lfs: true`; the new `engine/setup-onnxruntime.{sh,ps1}` fetch 1.20.1 from NuGet (matching `ORT_API_VERSION 20`) and verify its SHA-256; `stage-host.sh` refuses to stage a Windows host without that DLL; `package.mjs` refuses to package a missing, truncated or still-pointer model, and prints the sizes it saw.
+- **Verification**: all three incomplete shapes (model absent, model is a pointer, model without the DLL) are rejected with the command that fixes them; the engine builds under MinGW GCC 16.2 and `ctest` passes 46/46; `npm run check` passes 595 tests with 2 skipped. The installer is back to about 210 MB.
+
 ### v2.1.0 — 拍立得全系、相纸相框与底边手写 / The full instant family, print cards and handwritten feet
 
 <h4 id="cn-2.1.0">即时成像</h4>
