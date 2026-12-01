@@ -42,6 +42,18 @@ link. Both installer names on that release contain the same bytes.
 
 ## History
 
+### v2.2.1 — 颗粒重标定：HP5 Plus 与 VISION3 / Grain recalibration for HP5 Plus and the VISION3 stocks
+
+<h4 id="cn-2.2.1">画质</h4>
+
+- **HP5 Plus 颗粒**：按公开扫描数据重标定团簇与幅度，暗部和高光的颗粒不再是同一种。
+- **VISION3 250D / 200T / 500T**：三款电影负片各自按厂商 MTF 曲线设定细节扩散，不再共用 50D 的一套参数。
+
+<h4 id="en-2.2.1">Image quality</h4>
+
+- **HP5 Plus grain**: clumping and amplitude recalibrated from public scan statistics, so shadows and highlights no longer share one grain.
+- **VISION3 250D / 200T / 500T**: each cinema negative takes its own detail spread from the published MTF curves instead of 50D's.
+
 ### v2.2.0 — 显影与光泽、拼贴导出 / Instant development, gloss and a collage of the prints
 
 <h4 id="cn-2.2.0">新增</h4>
