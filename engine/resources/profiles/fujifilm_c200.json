@@ -7,7 +7,7 @@
         "citation": "If you use this profile in your work, please cite the spektrafilm project: https://github.com/andreavolpato/spektrafilm, see CITATION.cff for details.",
         "datasource": "This profile was created by processing raw measurement data from data-sheets and/or scientific papers. Original data are property of the respective holders.\n    Film/photo-paper: Kodak and Fujifilm data-sheets, scientific publications, and technical material.\n    Reflectance: Otsu (https://github.com/enneract/otsu2018), Munsell (https://zenodo.org/records/3269912), human skin (https://www.nist.gov/programs-projects/reflectance-measurements-human-skin), forest colors (https://zenodo.org/records/3269920), Japan colors (https://zenodo.org/records/5217752).\n    All data publicly available."
     },
-    "info": {"grain_structure": {"status":"blue_neg_pending","source":"BlueNeg 7200 dpi scans (planned; ICCV 2025)","confidence":"planned"}, "iso": 200, 
+    "info": {"grain_structure": {"status":"blue_neg_pending","source":"BlueNeg covers Gold400/Fuji400, not this exact stock; waiting for exact scans","confidence":"pending"}, "iso": 200, 
         "stock": "fujifilm_c200",
         "name": "Fujifilm C200",
         "type": "negative",
