@@ -12,6 +12,69 @@ surface.
 
 ---
 
+## Sources first — the owner is not a film engineer
+
+> **模型不能凭直觉编。**
+>
+> The owner of SpektraLab shoots film and knows how it should look, but he is
+> not a film engineer: he cannot referee a physical claim by looking at the
+> picture, and "it looks like film" is not a review comment he can give. That
+> is what makes rigor the contract rather than a preference — **a curve, a
+> density, an RMS granularity, a coupler amount, a halation PSF or a scan step
+> is either backed by a source or it does not land.**
+
+This holds for the macOS tree and for the Windows tree (`windows_UI/`,
+`desktop/`, `engine/build-windows.ps1`) alike.
+
+**Sources, in the order to try them.**
+
+1. **The manufacturer's own publication.** Kodak / HARMAN / Fujifilm technical
+   publications and data sheets: characteristic curves, spectral sensitivity,
+   RMS granularity, MTF, Dmax/Dmin, rated speed.
+   `engine/resources_product/NOTICE.md` is the standard to copy — every baked
+   profile carries a *Built from* cell naming the publication, the page and
+   how the chart was digitised, and a profile that is modelled rather than
+   measured says **estimated** in that same table.
+2. **The published model.** The papers the engine implements, and what has
+   already been measured here: the traps in this file, `ARCHITECTURE.md` §8,
+   `WINDOWS-PORT.md` "Verification summary". Cite the trap instead of
+   re-deriving it.
+3. **The standards.** ISO 6 / ISO 5800 (speed), ISO 6846 (paper tone range),
+   SMPTE/Cineon for the DI path. A claim about "how film works" is usually one
+   of these, and it is checkable.
+4. **The oracle.** The upstream `spektrafilm` Python reference and its baked
+   profiles — `engine/tests/parity_*.py` compares against it. A divergence is
+   either a recorded known one (named, with its reason, failing if the two
+   ever agree again) or a bug.
+5. **The neighbours that already solved it.** darktable's spektrafilm port,
+   vkdt's `filmsim`, Ansel's crystal grain. Read one before inventing a kernel.
+
+**Then measure, here, in the tools this tree has.**
+
+- `engine/build-windows.ps1` builds the engine on Windows and `ctest` runs the
+  engine driver suite. `engine/tests/parity_upstream.py` and
+  `calibration_sweep.py` are the harnesses that run against the *public*
+  package; `parity_render.py`, `parity_schema.py` and the rest need the
+  private macOS-side reference (`WINDOWS-PORT.md`, "Known limits").
+- Feature evidence has a script of its own: `bw_checks.py`,
+  `catalog_profile_checks.py`, `grain_stock_checks.py`,
+  `halation_stock_checks.py`, `cinestill_checks.py`, and the
+  `GRAIN-COLOR-*.md` + `.json` pairs beside them, which record what was fitted
+  against which sheet.
+- A change is finished when a check **measures** it. Say, in the same message,
+  which source the numbers came from, which check ran, and what is still
+  assumed rather than measured. "It renders and it looks plausible" is exactly
+  the failure mode traps 11 and 23 are made of.
+
+**When there is no source, say so — and keep the behaviour that was measured.**
+Do not invent a curve, a density, an RMS, a coupler amount or a filter pack to
+make a test green or a picture nicer. An estimate is allowed: `polaroid_600`
+and the three instant formats are estimates by construction. It just has to be
+labelled as one, with what it was modelled from, in the profile's `metadata`
+and in `NOTICE.md`.
+
+---
+
 ## What this repo is, in one screen
 
 > 不要为了修 rendering problem 去污染 material model。
@@ -1044,6 +1107,9 @@ into `Session.savedGeometry` — one read per frame, shared with `frameStates`.
 
 ## Do not
 
+- Do not ship a physical number — curve, density, RMS, coupler amount, PSF,
+  filter pack — with no source named in the profile's metadata and in the
+  commit message. An estimate is labelled as one; see "Sources first".
 - Do not commit or push unless asked.
 - Do not edit `AGENTS.md`, `ARCHITECTURE.md`, `API-SPEC-*` or `CONTRACT-*`
   without saying so first — they belong to nobody in particular, and a peer
