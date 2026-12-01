@@ -144,6 +144,8 @@ bool Profile::from_json(const Json& root, std::string& error) {
     const Json& edr = d.at("edr_tone_map");
     if (edr.is_object()) {
         data.edr_tone_map.version = int(edr.at("version").as_double(0));
+        if (edr.has("calibration_film"))
+            data.edr_tone_map.calibration_film = edr.at("calibration_film").as_string();
         Vec domain;
         if (!want_vec(edr, "domain_log2_y", domain, 2, error)) return false;
         data.edr_tone_map.domain_log2_y[0] = domain[0];

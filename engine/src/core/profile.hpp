@@ -25,6 +25,9 @@ struct DensityCurvesModel {
 
 struct EdrToneMap {
     int version = 0;
+    /// The film the table was measured against (the profile JSON's
+    /// calibration_film).  Empty on a profile that predates the field.
+    std::string calibration_film;
     double domain_log2_y[2] = {0.0, 0.0};
     double toe_y = 0.0, shoulder_y = 1.0;
     Vec target_log2_y;

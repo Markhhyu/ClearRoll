@@ -667,6 +667,14 @@ bool Pipeline::build(const Params& params, std::string& error) {
             error = "print profile '" + params_.print.info.stock + "' has no calibrated EDR tone map";
             return false;
         }
+        if (!edr.calibration_film.empty() &&
+            params_.film.info.stock != edr.calibration_film &&
+            params_.film.info.base_stock != edr.calibration_film) {
+            error = "EDR tone map in print profile '" + params_.print.info.stock +
+                    "' is calibrated for film '" + edr.calibration_film + "', not '" +
+                    params_.film.info.stock + "'; disable EDR or use a calibrated pair";
+            return false;
+        }
         Mat3 m;
         if (!colour_->matrix_RGB_to_XYZ(params_.io.output_color_space, nullptr, "CAT02", m, error))
             return false;
