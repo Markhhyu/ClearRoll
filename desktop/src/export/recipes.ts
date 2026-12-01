@@ -13,6 +13,16 @@ export type NameToken = 'originalName' | 'filmStock' | 'printStock' | 'date';
 export const NAME_TOKENS: NameToken[] = ['originalName', 'filmStock', 'printStock', 'date'];
 export type ExistingPolicy = 'addSuffix' | 'overwrite' | 'skip';
 
+export type WatermarkPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'center';
+export interface WatermarkSettings {
+  text: string;
+  position: WatermarkPosition;
+  /** 0.05..1 */
+  opacity: number;
+  /** fraction of the short edge, 0.01..0.20 */
+  size: number;
+}
+
 export interface ExportRecipe {
   id: string;
   name: string;
@@ -30,6 +40,7 @@ export interface ExportRecipe {
   folder: { kind: 'besideOriginal' } | { kind: 'fixed'; path: string };
   subfolder: string;
   existing: ExistingPolicy;
+  watermark?: WatermarkSettings;
   naming: { order: NameToken[]; tokens: NameToken[]; separator: string };
 }
 
