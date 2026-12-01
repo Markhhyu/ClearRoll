@@ -73,6 +73,7 @@ import { resolveDisplaySpace } from './colorSpace';
 import { inTauri } from '../host/transport';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
+import { BrushMaskOverlay } from './BrushMaskOverlay';
 import { clampZoom } from './zoom';
 import { cardStrips, computeLayout, type Layout } from './layout';
 
@@ -108,6 +109,8 @@ export function Canvas() {
   const adjustments = useSession((s) => s.sidecar.adjustments);
   const radialMaskId = useSession((s) => s.radialMaskId);
   const radialMask = radialMaskId ? adjustments.local?.find((l) => l.id === radialMaskId && l.kind === 'radial') : null;
+  const brushMaskId = useSession((s) => s.brushMaskId);
+  const brushMask = brushMaskId ? adjustments.local?.find((l) => l.id === brushMaskId && l.kind === 'brush') : null;
   const nativeSize = useSession((s) => s.nativeSize);
   const view = useSession((s) => s.view);
   const tool = useSession((s) => s.tool);
@@ -689,6 +692,11 @@ export function Canvas() {
       {layout && radialMask && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
         && tool === 'select' && (!pair || pairLayer === 'film') && (
           <RadialMaskOverlay key={selection + radialMask.id} layer={radialMask}
+            left={css(layout.offset.x)} top={css(layout.offset.y)} width={css(layout.outSize.width)} height={css(layout.outSize.height)} />
+        )}
+      {layout && brushMask && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
+        && tool === 'select' && (!pair || pairLayer === 'film') && (
+          <BrushMaskOverlay key={selection + brushMask.id} layer={brushMask}
             left={css(layout.offset.x)} top={css(layout.offset.y)} width={css(layout.outSize.width)} height={css(layout.outSize.height)} />
         )}
       {pair && pairGates && layout && <svg className="crop-overlay" width="100%" height="100%" data-testid="pair-overlay">

@@ -154,6 +154,7 @@ export interface SessionState {
   /** The canvas in device px (the navigator draws the visible part from it). */
   canvasPx: { width: number; height: number };
   radialMaskId: string | null;
+  brushMaskId?: string | null;
   showingOriginal: boolean;
   comparing: boolean;
   comparePosition: number;
@@ -209,6 +210,7 @@ const INITIAL: SessionState = {
   latitude: EMPTY_LATITUDE,
   exposureReadings: [],
   radialMaskId: null,
+  brushMaskId: null,
   tool: 'select',
   cropSnapshot: null,
   autoLevelRequest: 0,
@@ -948,7 +950,7 @@ export function selectPrintStock(printStock: string) {
 }
 
 /** A Layer 2 edit: reuse the GPU print cache and update the display output. */
-export function setAdjustments(fn: (a: Adjustments) => Adjustments) {
+export function setAdjustments(fn: (a: Adjustments) => Adjustments, opts: { coalesce?: boolean } = {}) {
   const s = get();
   if (s.pair && s.pairLayer !== 'film' && s.pair[s.pairLayer]) {
     const side = s.pairLayer, next = fn(shownAdjustments(s));
@@ -956,7 +958,7 @@ export function setAdjustments(fn: (a: Adjustments) => Adjustments) {
   }
   const next = fn(s.sidecar.adjustments);
   if (jsonEqual(next, s.sidecar.adjustments)) return;
-  pushUndo();
+  if (!opts.coalesce) pushUndo();
   set({ sidecar: { ...s.sidecar, adjustments: next } });
   scheduleSave();
   if (hostViews() && !s.batchExporting) void requestPrint();
@@ -2009,6 +2011,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
   set({
     selection: path,
     radialMaskId: null,
+    brushMaskId: null,
     picked: get().picked.includes(path) ? get().picked : [path],
     sidecar,
     externalEditConflict: false, lastError: null,
@@ -2465,12 +2468,20 @@ export function noteFitZoom(z: number) {
 export function editRadialMask(id: string | null) {
   if (id) {
     setTool('select');
-    set({ radialMaskId: id, showingOriginal: false, comparing: false });
+    set({ radialMaskId: id, brushMaskId: null, showingOriginal: false, comparing: false });
   } else if (get().radialMaskId) set({ radialMaskId: null });
+}
+
+export function editBrushMask(id: string | null) {
+  if (id) {
+    setTool('select');
+    set({ brushMaskId: id, radialMaskId: null, showingOriginal: false, comparing: false });
+  } else if (get().brushMaskId) set({ brushMaskId: null });
 }
 
 export function setTool(tool: Tool) {
   if (get().radialMaskId) set({ radialMaskId: null });
+  if (get().brushMaskId) set({ brushMaskId: null });
   if (tool === 'crop' && get().pair) { togglePairPlacing(); return; }
   if (tool === 'select' && get().pairPlacing) { togglePairPlacing(); return; }
   const previous = get().tool;
