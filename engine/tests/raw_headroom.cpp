@@ -153,12 +153,65 @@ void rejection() {
             "failed decoder changed previous result");
 }
 
+void highlight_reconstruction() {
+    // 3x3 camera planes, identity matrix.  A clipped R at the centre has a
+    // neighbour whose R/ref ratio is 1, so it reconstructs to the reference
+    // 30000; a clipped G below uses the neighbour's G/R ratio of 4.
+    {
+        std::array<std::uint16_t, 36> camera{};
+        for (unsigned i = 0; i < 9; ++i) {
+            camera[i * 4] = 30000;
+            camera[i * 4 + 1] = 30000;
+            camera[i * 4 + 2] = 20000;
+        }
+        camera[(1 * 3 + 1) * 4] = 65535;
+        std::vector<float> out;
+        std::uint32_t width = 0, height = 0;
+        std::string error;
+        require(spk::io::detail::convert_camera_rgb_headroom(camera.data(), 9, 3, 3, 0,
+                identity, 1.0, out, width, height, error), "R reconstruction failed");
+        near(out[(1 * 3 + 1) * 3], 30000.0 / 65535.0, "clipped R was not reconstructed");
+    }
+    {
+        std::array<std::uint16_t, 36> camera{};
+        for (unsigned i = 0; i < 9; ++i) {
+            camera[i * 4] = 10000;
+            camera[i * 4 + 1] = 40000;
+            camera[i * 4 + 2] = 8000;
+        }
+        camera[(1 * 3 + 1) * 4 + 1] = 65535;
+        std::vector<float> out;
+        std::uint32_t width = 0, height = 0;
+        std::string error;
+        require(spk::io::detail::convert_camera_rgb_headroom(camera.data(), 9, 3, 3, 0,
+                identity, 1.0, out, width, height, error), "G reconstruction failed");
+        near(out[(1 * 3 + 1) * 3 + 1], 40000.0 / 65535.0, "clipped G was not reconstructed");
+    }
+    {
+        // No unclipped reference: leave the pixel alone rather than invent one.
+        std::array<std::uint16_t, 36> camera{};
+        for (unsigned i = 0; i < 9; ++i) {
+            camera[i * 4] = 0;
+            camera[i * 4 + 1] = 30000;
+            camera[i * 4 + 2] = 0;
+        }
+        camera[(1 * 3 + 1) * 4 + 1] = 65535;
+        std::vector<float> out;
+        std::uint32_t width = 0, height = 0;
+        std::string error;
+        require(spk::io::detail::convert_camera_rgb_headroom(camera.data(), 9, 3, 3, 0,
+                identity, 1.0, out, width, height, error), "no-reference case failed");
+        near(out[(1 * 3 + 1) * 3 + 1], 1.0, "no-reference pixel was changed");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
         orientations();
         colour_and_scale();
+        highlight_reconstruction();
         rejection();
         if (argc == 2) {
             // The fixture is 128x96, displayed 90 degrees clockwise. Only
