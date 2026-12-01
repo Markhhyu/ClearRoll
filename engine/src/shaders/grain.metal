@@ -42,7 +42,7 @@ kernel void spk_grain_layers(device const float* cmy [[buffer(0)]],
             else { float y0 = ylay[low * 9u + col], y1 = ylay[(low + 1u) * 9u + col]; d = y0 + t * (y1 - y0); }
             d += lp[4u * col];                       // density_min_layers[sl, ch]
             Rng rng(i, streams[col], seed);
-            acc += layer_draw(rng, d, lp[4u * col + 1u], lp[4u * col + 2u], lp[4u * col + 3u], lp[36u]);
+            acc += layer_draw(rng, d, lp[4u * col + 1u], lp[4u * col + 2u], lp[4u * col + 3u]);
         }
         out[3u * i + ch] = acc;
     }
@@ -63,7 +63,7 @@ kernel void spk_grain_simple(device const float* cmy [[buffer(0)]],
         float acc = 0.0f;
         for (uint sl = 0u; sl < nsub; ++sl) {
             Rng rng(i, streams[ch] + sl * 10u, seed);
-            acc += layer_draw(rng, d, lp[4u * ch + 1u], lp[4u * ch + 2u], lp[4u * ch + 3u], lp[12u]);
+            acc += layer_draw(rng, d, lp[4u * ch + 1u], lp[4u * ch + 2u], lp[4u * ch + 3u]);
         }
         out[3u * i + ch] = acc;
     }
@@ -134,6 +134,6 @@ kernel void spk_grain_layer_one(device const float* cmy [[buffer(0)]],
         else { float y0 = ylay[low * 9u + col], y1 = ylay[(low + 1u) * 9u + col]; d = y0 + t * (y1 - y0); }
         d += lp[4u * col];
         Rng rng(i, streams[col], seed);
-        out[3u * i + ch] = layer_draw(rng, d, lp[4u * col + 1u], lp[4u * col + 2u], lp[4u * col + 3u], lp[36u]);
+        out[3u * i + ch] = layer_draw(rng, d, lp[4u * col + 1u], lp[4u * col + 2u], lp[4u * col + 3u]);
     }
 }
