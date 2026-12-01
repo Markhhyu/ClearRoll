@@ -216,7 +216,7 @@ float interpolate(const std::vector<float>& xa, const std::vector<float>& y, uin
 bool check_grain(Gpu* gpu, std::string& error) {
     constexpr uint32_t K = 4, count = 1031;
     const float axis[4] = {0, 0.4f, 1, 2};
-    std::vector<float> xa(K * 3), inv((K - 1) * 3), y(K * 9), lp(36), cmy(count * 3);
+    std::vector<float> xa(K * 3), inv((K - 1) * 3), y(K * 9), lp(37), cmy(count * 3);
     uint32_t streams[9];
     for (uint32_t ch = 0; ch < 3; ++ch) {
         for (uint32_t k = 0; k < K; ++k) xa[k * 3 + ch] = axis[k] + 0.125f * ch;
@@ -231,6 +231,11 @@ bool check_grain(Gpu* gpu, std::string& error) {
             for (uint32_t k = 0; k < K; ++k) y[k * 9 + col] = 0.02f + 0.07f * col + 0.08f * k;
         }
     }
+    // The shaders read a folded-Poisson flag past the per-layer block (index 36
+    // for spk_grain_layers, 12 for spk_grain_simple), and this gate compares
+    // against the unfolded variance model. A 36-float buffer left that read out
+    // of range, so each driver saw whatever followed the allocation.
+    lp[36] = 0.0f;
     const float queries[] = {-2, 0, 0.2f, 0.4f, 0.6f, 1, 1.5f, 2, 5};
     for (uint32_t i = 0; i < count; ++i) for (uint32_t ch = 0; ch < 3; ++ch)
         cmy[i * 3 + ch] = queries[i % 9] + 0.125f * ch;
@@ -251,7 +256,8 @@ bool check_grain(Gpu* gpu, std::string& error) {
     if (fused != repeat) { error = "fused grain is not reproducible"; return false; }
     for (uint32_t sl = 0; sl < 3; ++sl) {
         meta[4] = sl;
-        std::vector<float> one, simple_input(cmy.size()), slp(12);
+        std::vector<float> one, simple_input(cmy.size()), slp(13);
+        slp[12] = lp[36];
         uint32_t sstreams[3];
         for (uint32_t ch = 0; ch < 3; ++ch) {
             std::copy_n(lp.data() + (ch * 3 + sl) * 4, 4, slp.data() + ch * 4);
@@ -284,7 +290,7 @@ bool check_grain(Gpu* gpu, std::string& error) {
     // Multiple simple sublayers must use streams[ch]+sl*10. Pin this by
     // summing independent nsub=1 dispatches rather than a duplicate sampler.
     const uint32_t nsub = 4;
-    std::vector<float> slp(lp.begin(), lp.begin() + 12);
+    std::vector<float> slp(lp.begin(), lp.begin() + 13);
     auto sp = gpu->upload(slp.data(), slp.size() * sizeof(float), error);
     uint32_t base_streams[3] = {7, 31, 89};
     auto ss = gpu->upload_u32(base_streams, 3, error);
