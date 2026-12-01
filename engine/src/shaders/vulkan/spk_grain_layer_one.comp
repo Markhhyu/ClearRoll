@@ -41,6 +41,6 @@ void main() {
         else { float y0 = ylay[low * 9u + col], y1 = ylay[(low + 1u) * 9u + col]; d = y0 + t * (y1 - y0); }
         d += lp[4u * col];
         Rng rng = rng_init(i, streams[col], seed);
-        dst[3u * i + ch] = layer_draw(rng, d, lp[4u * col + 1u], lp[4u * col + 2u], lp[4u * col + 3u]);
+        dst[3u * i + ch] = layer_draw(rng, d, lp[4u * col + 1u], lp[4u * col + 2u], lp[4u * col + 3u], lp[36u]);
     }
 }

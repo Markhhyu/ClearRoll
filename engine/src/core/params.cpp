@@ -810,6 +810,24 @@ void apply_film_specifics(Params& p) {
         set3(p.film_render.halation.scatter_core_um, 5.27, 3.99, 2.00);
         set3(p.film_render.halation.scatter_tail_weight, 0.301, 0.497, 0.760);
     }
+    // P1b: the three other VISION3 cinema negatives get their own fitted
+    // scatter pair.  Targets are the 10/20/30/40 cy/mm points of each stock's
+    // published Modulation-Transfer chart: 250D 5207 SS page 2, 200T 5213 SS
+    // page 2, 500T 5219 TI-2647 page 3.  The charts are raster at 10-15 px per
+    // decade, so the target carries roughly +-0.05; the fit's worst residuals
+    // are R/G 0.02-0.08 and B up to 0.095 against a 0.10 gate.  DIR and the halation
+    // back-reflection stay global (the sheet's MTF is a total, not a split);
+    // this is the same limitation recorded for the 50D fit.
+    if (p.film.info.stock == "kodak_vision3_250d") {
+        set3(p.film_render.halation.scatter_core_um, 5.22, 3.44, 1.57);
+        set3(p.film_render.halation.scatter_tail_weight, 0.448, 0.488, 0.569);
+    } else if (p.film.info.stock == "kodak_vision3_200t") {
+        set3(p.film_render.halation.scatter_core_um, 4.21, 3.17, 0.83);
+        set3(p.film_render.halation.scatter_tail_weight, 0.391, 0.441, 0.510);
+    } else if (p.film.info.stock == "kodak_vision3_500t") {
+        set3(p.film_render.halation.scatter_core_um, 3.22, 3.10, 3.16);
+        set3(p.film_render.halation.scatter_tail_weight, 0.363, 0.498, 0.701);
+    }
     if (p.film.info.stock == "fujifilm_velvia_100") {
         set3(dc.gamma_samelayer_rgb, 0.108, 0.072, 0.054);
         set2(dc.gamma_interlayer_r_to_gb, 0.108, 0.054);
@@ -984,6 +1002,88 @@ void apply_stock_grain_calibration(Params& p) {
     const double ratio[3] = {row->r, row->g, row->b};
     for (int c = 0; c < 3; ++c) {
         p.film_render.grain.particle_scale[c] *= ratio[c] * ratio[c];
+    }
+}
+
+namespace {
+
+// Per-stock grain **spatial** structure, in film micrometres.  This is the
+// companion of `kStockGrainRatios`: that table calibrates how strong a stock's
+// grain is, this one calibrates how large its visible agglomerate is.  The two
+// are independent -- a fine-grained stock and a coarse one can carry the same
+// 48 um aperture sigma at different correlation lengths, which is exactly what
+// the global clump cannot express.
+//
+// **Source (measured, not assumed):** grainifier's HP5+ EI 1600 profile,
+// grainifier frame statistics dataset 2026.08, CC BY 4.0, DOI
+// 10.5281/zenodo.22170495.  The profile is 494 frames / 4000 dpi (6.35 um/px),
+// Nikon Coolscan V ED, linear transmittance DNG.  Its plane-detrended
+// autocorrelation is 0.62 at lag 1 in x and 0.45 in y; the 1/e length the
+// project report derives is 0.70 px = 4.4 um.  A Gaussian clump of 5.5 um
+// reproduces the measured shape after the engine's own white particle noise is
+// added (lag-1 0.674, 1/e 0.80 px at that pitch, against 0.62/0.45 and 0.70);
+// the engine is isotropic, so one value per channel is the honest
+// representation of an x/y measurement the model cannot resolve below one
+// pixel.  At the product's coarser tiers (13-18 um/px) this sigma is sub-pixel
+// and the blur is skipped, so the grain is white at the pixel scale -- which is
+// what a real 4000-dpi scan of sub-pixel silver grain also shows, and the
+// opposite of the old 36-41 um clump.
+//
+// **Scope:** HP5 Plus, plus (P1a) Fujifilm Pro 400H from the BlueNeg NPH400
+// scans.  The other B&W profiles have no public measured autocorrelation yet,
+// and the other colour stocks' clump is anchored to the 50D scan audit
+// (9-19 um), not to this table.  Adding a row without a measured
+// source would repeat the 'all stocks share one texture' bug this fixes.
+//
+// `SPK_GRAIN_STRUCTURE_OFF=1` is the test calibration hook: it restores the
+// global clump exactly, so a before/after 48 um aperture sigma can be measured
+// on one binary.  It is not on the wire and has no product meaning.
+struct StockGrainStructure {
+    const char* stock;
+    double clump_sigma_um[3];
+    // Model compensation, not a film RMS: makes the 48 um aperture sigma
+    // (the quantity every existing per-stock ratio is stated in) land where it
+    // was before the clump changed.  The structure-only change made the
+    // aperture sigma 3.8-4.7x too strong at the three pitches measured
+    // (6.35/9.0/13.85 um/px) because the continuous `aperture_variance_retention`
+    // no longer describes a sub-pixel clump; 0.31 with the 5.5 um clump brings
+    // the measured points back to 0.94x at 6.35 um/px and 1.12x at 13.85 um/px
+    // (the 9.0 um/px point was not re-measured after the final fit).  It is deliberately
+    // not folded into `kStockGrainRatios`: that table is measured stock
+    // amplitude, this is the price of moving the same measured structure into a
+    // pixel grid.
+    double amplitude_scale;
+    // P0.1: HP5 uses the folded-Poisson particle draw; every other stock keeps
+    // the original Poisson path (folded = 0), so 50D and the colour stocks are
+    // bit-identical.
+    bool folded_poisson;
+};
+
+constexpr StockGrainStructure kStockGrainStructures[] = {
+    {"ilford_hp5_plus_400", {5.5, 5.5, 5.5}, 0.31, true},
+    // P1a: Fujifilm Pro 400H (NPH400), from 10 BlueNeg blue-intact 7200 dpi
+    // scans across four rolls (3.53 um/px): per-image medians 3.44/3.35/3.15 px
+    // = 12.1/11.8/11.1 um; R/G/B clump 5.9/5.8/5.25 um reproduces that at the
+    // engine's 3.55 um/px test pitch.  One 08B-07 R/G outlier (6.96/6.26 px) is
+    // low-frequency mottle and is excluded by the median.  Amplitude stays T2
+    // (0.7105 from the Fujifilm sheet), so no amplitude compensation here.
+    {"fujifilm_pro_400h", {5.9, 5.8, 5.25}, 1.0, false},
+};
+
+}  // namespace
+
+void apply_stock_grain_structure(Params& p) {
+    if (const char* off = std::getenv("SPK_GRAIN_STRUCTURE_OFF"); off && std::string(off) != "0")
+        return;
+    for (const auto& row : kStockGrainStructures) {
+        if (p.film.info.stock == row.stock || p.film.info.base_stock == row.stock) {
+            p.film_render.grain.folded_poisson = row.folded_poisson ? 1.0 : 0.0;
+            for (int c = 0; c < 3; ++c) {
+                p.film_render.grain.clump_sigma_um[c] = row.clump_sigma_um[c];
+                p.film_render.grain.particle_scale[c] *= row.amplitude_scale * row.amplitude_scale;
+            }
+            return;
+        }
     }
 }
 
