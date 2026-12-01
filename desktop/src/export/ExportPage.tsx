@@ -21,6 +21,7 @@ import { paintOutput } from '../canvas/colorSpace';
 import { type ExportRecipe, editRecipe, recipeSummary, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES, type NameToken, decodeRecipes, extensionOf } from './recipes';
 import { captureExportFrames, exportCube, exportFrame, renderProof, hostWrites, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
 import { runPooled } from './poolBatch';
+import { CollageDialog } from './CollageDialog';
 import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
 
 const TOKEN_LABEL: Record<NameToken, () => string> = {
@@ -76,6 +77,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const open = useSession((s) => s.exportOpen);
   const instantCaptionOn = useSettings((s) => s.instantCaption);
   const instantCaptionText = useSettings((s) => s.instantCaptionText);
+  const instantDevelopment = useSettings((s) => s.instantDevelopment);
+  const instantGloss = useSettings((s) => s.instantGloss);
   const picked = useSession((s) => s.picked);
   const selection = useSession((s) => s.selection);
   const batch = useSession((s) => s.batchExporting);
@@ -102,6 +105,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const [current, setCurrent] = useState(0);
   const [log, setLog] = useState<{ name: string; outcome: ExportOutcome }[]>([]);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
+  const [collageOpen, setCollageOpen] = useState(false);
   const [sample, setSample] = useState('');
   const stop = useRef(false);
   const active = useRef<ExportJob | null>(null);
@@ -212,7 +216,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         try {
           const [item] = await captureExportFrames([selection], selected, catalog, gate,
             settingsStore.getState().recalculateEffectsAfterCrop, () => obsolete, settingsStore.getState(),
-            { enabled: settingsStore.getState().instantCaption, custom: settingsStore.getState().instantCaptionText });
+            { enabled: settingsStore.getState().instantCaption, custom: settingsStore.getState().instantCaptionText },
+            { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss });
           if (obsolete || !item) return;
           if ('error' in item) throw new Error(item.error);
           const result = await renderProof(recipe, item.frame, catalog, hello.methods, display ?? 'srgb', proofEdge, generation,
@@ -230,7 +235,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       obsolete = true; clearTimeout(timer);
       if (job) void host().cancel(job.session, job.progressId).catch(() => {});
     };
-  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, bypassRefusal, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText]);
+  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, bypassRefusal, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantDevelopment, instantGloss]);
 
   const frames = scope === 'selected' && picked.length ? picked : selection ? [selection] : [];
   const writesEdits = hostWrites(hello?.methods as string[] | undefined);
@@ -280,7 +285,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       lease = await platform().workspaceBegin();
       const prepared = await captureExportFrames(paths, selected, state.catalog, state.gate,
         settingsStore.getState().recalculateEffectsAfterCrop, () => stop.current, settingsStore.getState(),
-        { enabled: settingsStore.getState().instantCaption, custom: settingsStore.getState().instantCaptionText });
+        { enabled: settingsStore.getState().instantCaption, custom: settingsStore.getState().instantCaptionText },
+        { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss });
       // Batch parallelism: one background host per lane. A pool that cannot
       // start is not a failed export — the interactive host still works.
       laneCount.current = 0;
@@ -659,6 +665,20 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           </div>}
         </main>
         <aside className="export-strip">
+          <div className="export-strip-head">
+            <span>{tz('Batch', '批次')}</span>
+            <button
+              className="chip"
+              data-testid="open-collage"
+              disabled={frames.length < 2 || batch}
+              title={frames.length < 2
+                ? tz('Pick at least two frames in the Library first.', '请先在 Library 中挑选至少两张照片。')
+                : tz('Lay the picked frames out as instant prints.', '把已选照片排成拍立得拼贴。')}
+              onClick={() => setCollageOpen(true)}
+            >
+              {tz('Instant collage…', '拍立得拼图…')}
+            </button>
+          </div>
           {frames.map((p) => (
             <div key={p} className={'export-cell' + (p === selection ? ' open' : '')}>
               {/* The whole photograph, turned, the crop under a mask — as the filmstrip (§7.7). */}
@@ -668,6 +688,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           ))}
         </aside>
       </div>
+      {collageOpen && <CollageDialog frames={frames} onClose={() => setCollageOpen(false)} />}
     </div>
   );
 }

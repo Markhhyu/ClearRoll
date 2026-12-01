@@ -382,6 +382,9 @@ function FilmFormatSection() {
   const cardVisible = useSettings((s) => s.instantCardVisible);
   const captionOn = useSettings((s) => s.instantCaption);
   const captionText = useSettings((s) => s.instantCaptionText);
+  const development = useSettings((s) => s.instantDevelopment);
+  const gloss = useSettings((s) => s.instantGloss);
+  const developmentRun = useSettings((s) => s.instantDevelopmentRun);
   const instant = instantFrameFamily(p.filmStock);
   const isCustom = p.filmFrame === FILM_FRAME_CUSTOM.id;
   const heldFrame = edgeEffective(p.filmEdge, gate) ? edgeFormat(p.filmEdge.format) : undefined;
@@ -495,6 +498,33 @@ function FilmFormatSection() {
               onChange={(e) => settingsStore.getState().set('instantCaptionText', e.target.value.replace(/[^\x20-\x7e]/g, ''))}
             />
           )}
+          <ScrubSlider
+            label={tz('Development', '显影')}
+            value={Math.round(development * 100)}
+            range={[0, 100]}
+            zero={100}
+            snap={1}
+            format={(v) => `${Math.round(v)}%`}
+            onChange={(v) => settingsStore.getState().set('instantDevelopment', Math.max(0, Math.min(1, v / 100)))}
+            testId="instant-development"
+          />
+          <button
+            className="btn"
+            data-testid="instant-develop-again"
+            onClick={() => settingsStore.getState().set('instantDevelopmentRun', developmentRun + 1)}
+          >
+            {tz('Develop again', '重新显影')}
+          </button>
+          <ScrubSlider
+            label={tz('Surface gloss', '表面光泽')}
+            value={Math.round(gloss * 100)}
+            range={[0, 100]}
+            zero={35}
+            snap={1}
+            format={(v) => `${Math.round(v)}%`}
+            onChange={(v) => settingsStore.getState().set('instantGloss', Math.max(0, Math.min(1, v / 100)))}
+            testId="instant-gloss"
+          />
           <div className="caption">
             {tz(
               'Shows the paper card around the picture while editing; the export switch decides whether the file carries it.',

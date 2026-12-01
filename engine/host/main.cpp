@@ -40,6 +40,7 @@
 
 #include "image_io.hpp"
 #include "instant_caption.hpp"
+#include "instant_finish.hpp"
 #include "lens_correction.hpp"
 #include "pair_source.hpp"
 #include "white_balance.hpp"
@@ -1502,6 +1503,8 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     spkhost::InstantFrameFamily instant_frame;
     bool instant_frame_active = false;
     std::string instant_caption;
+    double instant_development = 1.0;
+    double instant_gloss = 0.0;
     {
         const Json& spec = q.params.at("instant_frame");
         if (!spec.is_null()) {
@@ -1514,6 +1517,18 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
                 instant_caption = caption.as_string();
                 if (instant_caption.size() > 200)
                     throw HostError{"bad_request", "instant_frame.caption is too long"};
+            }
+            const Json& development = spec.at("development");
+            if (!development.is_null()) {
+                if (!development.is_number() || development.as_double() < 0 || development.as_double() > 1)
+                    throw HostError{"bad_request", "instant_frame.development must be a number in 0..1"};
+                instant_development = development.as_double();
+            }
+            const Json& gloss = spec.at("gloss");
+            if (!gloss.is_null()) {
+                if (!gloss.is_number() || gloss.as_double() < 0 || gloss.as_double() > 1)
+                    throw HostError{"bad_request", "instant_frame.gloss must be a number in 0..1"};
+                instant_gloss = gloss.as_double();
             }
             instant_frame_active = true;
         }
@@ -1676,10 +1691,12 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         // card the file gets.
         if (instant_frame_active) {
             const uint32_t foot = spkhost::instant_frame_foot(v.width, v.height, instant_frame);
+            spkhost::apply_instant_development(*proof_payload, v.width, v.height, 4, instant_frame.paper, instant_development);
             spkhost::compose_instant_frame(*proof_payload, v.width, v.height, 4, instant_frame);
             if (!instant_caption.empty())
                 spkhost::draw_instant_caption(*proof_payload, v.width, v.height, 4, foot, instant_caption,
                                               g.resources / "fonts" / "PatrickHand-Regular.ttf");
+            spkhost::apply_instant_gloss(*proof_payload, v.width, v.height, 4, instant_gloss);
         }
         Json image = Json::object();
         image.set("width", number(v.width)); image.set("height", number(v.height));
@@ -1712,10 +1729,12 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
                          subject_source.rgb ? &subject_source : nullptr);
     if (instant_frame_active) {
         const uint32_t foot = spkhost::instant_frame_foot(v.width, v.height, instant_frame);
+        spkhost::apply_instant_development(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_frame.paper, instant_development);
         spkhost::compose_instant_frame(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_frame);
         if (!instant_caption.empty())
             spkhost::draw_instant_caption(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, foot, instant_caption,
                                           g.resources / "fonts" / "PatrickHand-Regular.ttf");
+        spkhost::apply_instant_gloss(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_gloss);
     }
     Json lut_paths = Json::array();
     if (cineon) {

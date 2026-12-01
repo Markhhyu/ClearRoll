@@ -12,6 +12,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -210,6 +211,22 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = target.with_extension(format!("partial-{}", std::process::id()));
     fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     fs::rename(&tmp, target).map_err(|e| format!("{}: {e}", target.display()))
+}
+
+/// The collage is composed in the webview, so the chosen save path needs one
+/// narrow writer. Only the image extensions the composer emits are accepted.
+#[tauri::command]
+pub fn save_image(path: String, data: String) -> Result<(), String> {
+    let bytes = STANDARD.decode(data).map_err(|e| format!("collage PNG is not valid base64: {e}"))?;
+    if bytes.is_empty() || bytes.len() > 128 * 1024 * 1024 {
+        return Err("collage data is empty or too large".into());
+    }
+    let target = PathBuf::from(&path);
+    let extension = target.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg") {
+        return Err("collage must be saved as PNG or JPEG".into());
+    }
+    write_atomic(&target, &bytes)
 }
 
 pub struct SidecarStore {
