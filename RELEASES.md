@@ -42,6 +42,30 @@ link. Both installer names on that release contain the same bytes.
 
 ## History
 
+### v2.2.0 — 显影与光泽、拼贴导出、颗粒重标定 / Instant development and gloss, collage export, grain recalibration
+
+<h4 id="cn-2.2.0">新增</h4>
+
+- **即时成像显影**：卡片多了一个「显影」滑块，可以从空白相纸一直调到成片，右侧还有「重新显影」。
+- **表面光泽**：卡片表面多了一层可调的光泽，默认 35%，预览和导出跟随。
+- **拼贴导出**：把选中的即时成像照片排成一张海报——网格、条带、手账三种版式，每张可以拖动、缩放、旋转，最后存成 JPEG。
+
+<h4 id="cn-2.2.0-quality">画质</h4>
+
+- **HP5 Plus 颗粒**：按公开扫描数据重标定团簇与幅度，暗部和高光的颗粒不再是同一种。
+- **VISION3 250D / 200T / 500T**：三款电影负片各自按厂商 MTF 曲线设定细节扩散，不再共用 50D 的一套参数。
+
+<h4 id="en-2.2.0">New</h4>
+
+- **Instant development**: cards gain a Development slider from blank paper to the finished print, plus Develop again.
+- **Surface gloss**: a soft, adjustable sheen on the card face, 35% by default, carried through preview and export.
+- **Collage export**: arrange picked instant prints into one poster — grid, strip or scrapbook — drag, scale and rotate each print, then save a JPEG.
+
+<h4 id="en-2.2.0-quality">Image quality</h4>
+
+- **HP5 Plus grain**: clumping and amplitude recalibrated from public scan statistics, so shadows and highlights no longer share one grain.
+- **VISION3 250D / 200T / 500T**: each cinema negative takes its own detail spread from the published MTF curves instead of 50D's.
+
 ### v2.1.1 — 安装包补回主体蒙版所需的运行库与模型 / The subject-mask runtime and model are back in the installer
 
 <h4 id="cn-2.1.1">这个版本只修安装包</h4>

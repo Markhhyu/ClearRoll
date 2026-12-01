@@ -13,7 +13,7 @@ Develop a camera RAW as a film exposure, then decide how to print it. Switch the
 | **Develop** | 35 films on 9 papers: colour negative and reversal, four black-and-white films printed on Ilford Multigrade IV RC, and the Polaroid / Instax family. Each stock carries its own characteristic curves, grain, halation and film edge. |
 | **Print** | Kodak, Fujifilm and Ilford papers with print exposure, balance and tone controls, and a 3D LUT of the finished print. |
 | **Local work** | Subject and background masks from an ISNet segmentation model, plus linear-gradient and radial masks — up to 16 layers of exposure, contrast, highlights, shadows, saturation, temperature, tint, feather and invert. |
-| **Compose** | A crop you can finish (Enter commits, Esc cancels), auto level, before-and-after, half-frame pairs, and instant print cards with a handwritten date-and-settings foot. |
+| **Compose** | A crop you can finish (Enter commits, Esc cancels), auto level, before-and-after, half-frame pairs, instant print cards with a handwritten date-and-settings foot, and a collage of the picked prints. |
 | **Library** | Import, rate, flag, label, sort by capture time, rename, browse the filmstrip, and batch-export through up to four render hosts. |
 | **Export** | JPEG and PNG at 8 bits, TIFF at 8 or 16 bits with optional deflate, Cineon DI, and a `.cube` LUT of the print stock. |
 
