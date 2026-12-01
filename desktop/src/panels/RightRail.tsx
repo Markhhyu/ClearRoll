@@ -7,7 +7,7 @@ import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, SegmentedSwitch,
 import { instantFrameFamily } from '@shared/instantFrame';
 import { isChinese, t, tz } from '../i18n';
 import { hostMessage } from '../host/messages';
-import { editRadialMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFilmFrame, setFilmSide, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
+import { editRadialMask, editBrushMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFilmFrame, setFilmSide, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
 import { settingsStore, useSettings } from '../state/settings';
 import {
   type AEMethod,
@@ -1339,7 +1339,9 @@ function localLayerLabel(layer: LocalAdjustment, index: number): string {
         ? layer.invert
           ? tz('Background', '背景')
           : tz('Subject', '主体')
-        : tz('Linear', '线性');
+        : layer.kind === 'brush'
+          ? tz('Brush', '笔刷')
+          : tz('Linear', '线性');
   return `${name} ${index + 1}`;
 }
 
@@ -1347,10 +1349,11 @@ function LocalAdjustmentsSection() {
   const adjustments = useSession((s) => shownAdjustments(s));
   const layers = adjustments.local ?? [];
   const activeMask = useSession((s) => s.radialMaskId);
+  const activeBrush = useSession((s) => s.brushMaskId);
   const pair = useSession((s) => !!s.pair);
   const canPlace = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && (!s.pair || s.pairLayer === 'film'));
   const collapsed = useSettings((s) => !!s.collapsedSections.local);
-  useEffect(() => () => editRadialMask(null), [collapsed, canPlace]);
+  useEffect(() => () => { editRadialMask(null); editBrushMask(null); }, [collapsed, canPlace]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = layers.find((l) => l.id === selectedId) ?? layers[0];
 
@@ -1372,14 +1375,17 @@ function LocalAdjustmentsSection() {
     // (0.35 -> a 17.5 % soft band) would halo a cut-out. 0.12 is a crisp edge
     // that still hides the segmentation's stair-stepping.
     if (kind === 'subject') Object.assign(layer, { feather: 0.05 });
+    if (kind === 'brush') Object.assign(layer, { radius: 0.05, feather: 0.5, strokes: [] });
     if (invert) layer.invert = true;
     setAdjustments((a) => ({ ...a, local: [...(a.local ?? []), layer] }));
     setSelectedId(layer.id);
     editRadialMask(kind === 'radial' && canPlace ? layer.id : null);
+    editBrushMask(kind === 'brush' && canPlace ? layer.id : null);
   };
   const remove = (id: string) => {
     setAdjustments((a) => ({ ...a, local: (a.local ?? []).filter((l) => l.id !== id) }));
     if (activeMask === id) editRadialMask(null);
+    if (activeBrush === id) editBrushMask(null);
     if (selectedId === id) setSelectedId(null);
   };
 
@@ -1389,13 +1395,14 @@ function LocalAdjustmentsSection() {
     <Section
       id="local"
       title={tz('Local Adjustments · Masks', '局部调整 · 蒙版')}
-      onReset={() => { editRadialMask(null); setAdjustments((a) => ({ ...a, local: [] })); }}
+      onReset={() => { editRadialMask(null); editBrushMask(null); setAdjustments((a) => ({ ...a, local: [] })); }}
       resetHelp={tz('Remove all local adjustments', '移除全部局部调整')}
       resetEnabled={layers.length > 0}
     >
       <div className="local-add-row">
         <button className="btn" disabled={layers.length >= 16} data-testid="local-add-linear" onClick={() => add('linear')}>{tz('+ Linear gradient', '＋线性渐变')}</button>
         <button className="btn" disabled={layers.length >= 16} data-testid="local-add-radial" onClick={() => add('radial')}>{tz('+ Radial mask', '＋径向蒙版')}</button>
+        <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-brush" onClick={() => add('brush')}>{tz('+ Brush', '＋笔刷')}</button>
       </div>
       <div className="local-add-row">
         <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-subject" title={pair ? tz('Unavailable for a half-frame pair', '半格拼接不适用') : undefined} onClick={() => add('subject')}>{tz('+ Subject mask', '＋主体蒙版')}</button>
@@ -1417,7 +1424,11 @@ function LocalAdjustmentsSection() {
                 key={layer.id}
                 className={'local-chip' + (layer.id === selected?.id ? ' is-active' : '')}
                 data-testid={'local-layer-' + index}
-                onClick={() => { setSelectedId(layer.id); editRadialMask(layer.kind === 'radial' && canPlace ? layer.id : null); }}
+                onClick={() => {
+                  setSelectedId(layer.id);
+                  editRadialMask(layer.kind === 'radial' && canPlace ? layer.id : null);
+                  editBrushMask(layer.kind === 'brush' && canPlace ? layer.id : null);
+                }}
               >
                 <span className="local-chip-label">{localLayerLabel(layer, index)}</span>
                 <span
@@ -1435,6 +1446,18 @@ function LocalAdjustmentsSection() {
                   onClick={() => editRadialMask(activeMask === selected.id ? null : selected.id)}>
                   {activeMask === selected.id ? tz('Done placing', '完成定位') : tz('Place on photo', '在照片上定位')}
                 </button>
+              )}
+              {selected.kind === 'brush' && (
+                <>
+                  <button type="button" className="btn" data-testid="local-brush-place" aria-pressed={activeBrush === selected.id}
+                    disabled={!canPlace}
+                    onClick={() => editBrushMask(activeBrush === selected.id ? null : selected.id)}>
+                    {activeBrush === selected.id ? tz('Done painting', '完成绘制') : tz('Paint on photo', '在照片上绘制')}
+                  </button>
+                  <ScrubSlider label={tz('Brush size', '笔刷大小')} value={selected.radius} range={[0.005, 0.3]} snap={0.005} format={pct} onChange={(v) => update({ radius: v })} />
+                  <ScrubSlider label={tz('Brush softness', '笔刷柔度')} value={selected.feather} range={[0.05, 1]} snap={0.05} format={pct} onChange={(v) => update({ feather: v })} />
+                  <p className="caption">{tz('Paint on the canvas while this layer is selected. Each drag is one stroke.', '选中此层后在画布上拖动绘制，每一笔是一条 stroke。')}</p>
+                </>
               )}
               <p className="caption">
                 {selected.kind === 'linear'

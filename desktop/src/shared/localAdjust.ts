@@ -235,7 +235,6 @@ export function maskWeight(a: LocalAdjustment, x: number, y: number, aspect = 1)
   if (a.kind === 'subject') return 1;
   if (a.kind === 'brush') {
     let weight = 0;
-    const radius = Math.max(a.strokes?.[0]?.radius ?? 0.04, 0.002);
     for (const stroke of a.strokes ?? []) {
       let covered = 0;
       const r = Math.max(stroke.radius, 0.002);
