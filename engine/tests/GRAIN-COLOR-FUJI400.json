@@ -1,0 +1,225 @@
+{
+ "stock": "GRAIN-COLOR-FUJI400",
+ "blue_neg_label": "Fuji 400",
+ "pitch_um": 3.5277777777777777,
+ "samples": 8,
+ "source": {
+  "dataset": "BlueNeg (ICCV 2025)",
+  "url": "https://huggingface.co/datasets/ttgroup/blueneg-release",
+  "partition": "blue-intact",
+  "license": "custom academic/commercial; credit “Copyrighted by Tien-Tsin Wong” and cite the ICCV paper"
+ },
+ "metric": {
+  "domain": "D=-log10(T), T=uint16/65535",
+  "patch_px": 64,
+  "patch_step_px": 64,
+  "selection": "green gradient <=0.020, D 0.3-1.5, 8x8 block-mean variance fraction <0.45",
+  "patches_per_image": 150,
+  "integral": "positive autocorrelation lags +1, x/y averaged"
+ },
+ "per_image": [
+  {
+   "file": "199807A-06-hk.dng",
+   "patches": 150,
+   "d_mean": 0.9816,
+   "integral_px": {
+    "R": 5.739,
+    "G": 6.331,
+    "B": 3.464
+   },
+   "sigma_d": {
+    "R": 0.01845,
+    "G": 0.01697,
+    "B": 0.0089
+   },
+   "skew": {
+    "R": 0.117,
+    "G": 0.184,
+    "B": 0.487
+   }
+  },
+  {
+   "file": "199807A-17-orlando-universal-studio.dng",
+   "patches": 150,
+   "d_mean": 1.0301,
+   "integral_px": {
+    "R": 3.046,
+    "G": 3.064,
+    "B": 3.111
+   },
+   "sigma_d": {
+    "R": 0.01727,
+    "G": 0.01723,
+    "B": 0.00886
+   },
+   "skew": {
+    "R": 0.13,
+    "G": 0.252,
+    "B": 0.68
+   }
+  },
+  {
+   "file": "199807A-29-orlando-disney.dng",
+   "patches": 150,
+   "d_mean": 0.9365,
+   "integral_px": {
+    "R": 3.666,
+    "G": 3.228,
+    "B": 3.331
+   },
+   "sigma_d": {
+    "R": 0.0186,
+    "G": 0.01889,
+    "B": 0.00969
+   },
+   "skew": {
+    "R": 0.007,
+    "G": 0.207,
+    "B": 0.582
+   }
+  },
+  {
+   "file": "199807A-37-orlando-disney.dng",
+   "patches": 150,
+   "d_mean": 0.9648,
+   "integral_px": {
+    "R": 4.664,
+    "G": 4.036,
+    "B": 4.287
+   },
+   "sigma_d": {
+    "R": 0.02205,
+    "G": 0.0211,
+    "B": 0.01058
+   },
+   "skew": {
+    "R": 0.029,
+    "G": 0.156,
+    "B": 0.43
+   }
+  },
+  {
+   "file": "199807B-01-orlando-seaworld.dng",
+   "patches": 150,
+   "d_mean": 1.0086,
+   "integral_px": {
+    "R": 3.289,
+    "G": 3.771,
+    "B": 3.499
+   },
+   "sigma_d": {
+    "R": 0.01806,
+    "G": 0.01605,
+    "B": 0.00898
+   },
+   "skew": {
+    "R": 0.106,
+    "G": 0.165,
+    "B": 0.568
+   }
+  },
+  {
+   "file": "199807B-07-orlando-seaworld.dng",
+   "patches": 150,
+   "d_mean": 0.9817,
+   "integral_px": {
+    "R": 4.539,
+    "G": 4.152,
+    "B": 4.331
+   },
+   "sigma_d": {
+    "R": 0.02148,
+    "G": 0.0235,
+    "B": 0.01095
+   },
+   "skew": {
+    "R": 0.082,
+    "G": 0.043,
+    "B": 0.346
+   }
+  },
+  {
+   "file": "199807B-14-orlando-seaworld.dng",
+   "patches": 150,
+   "d_mean": 0.9786,
+   "integral_px": {
+    "R": 3.359,
+    "G": 3.263,
+    "B": 3.421
+   },
+   "sigma_d": {
+    "R": 0.01866,
+    "G": 0.01786,
+    "B": 0.00889
+   },
+   "skew": {
+    "R": 0.167,
+    "G": 0.211,
+    "B": 0.526
+   }
+  },
+  {
+   "file": "199807B-20-seattle.dng",
+   "patches": 150,
+   "d_mean": 0.9907,
+   "integral_px": {
+    "R": 6.565,
+    "G": 6.462,
+    "B": 6.635
+   },
+   "sigma_d": {
+    "R": 0.01814,
+    "G": 0.01821,
+    "B": 0.00892
+   },
+   "skew": {
+    "R": 0.119,
+    "G": 0.196,
+    "B": 0.403
+   }
+  }
+ ],
+ "aggregate": {
+  "R": {
+   "median_px": 4.102,
+   "median_um": 14.47,
+   "mean_px": 4.358,
+   "std_px": 1.267,
+   "min_px": 3.046,
+   "max_px": 6.565,
+   "sigma_d_mean": 0.01909,
+   "skew_mean": 0.094
+  },
+  "G": {
+   "median_px": 3.903,
+   "median_um": 13.77,
+   "mean_px": 4.288,
+   "std_px": 1.359,
+   "min_px": 3.064,
+   "max_px": 6.462,
+   "sigma_d_mean": 0.01873,
+   "skew_mean": 0.177
+  },
+  "B": {
+   "median_px": 3.481,
+   "median_um": 12.28,
+   "mean_px": 4.01,
+   "std_px": 1.149,
+   "min_px": 3.111,
+   "max_px": 6.635,
+   "sigma_d_mean": 0.00947,
+   "skew_mean": 0.503
+  }
+ },
+ "engine": {
+  "app_stock": null,
+  "clump_um": null,
+  "note": "Identity unverified; the X-TRA 400 proxy was removed.  If the film is identified as Superia/X-TRA 400, clump 6.9/6.7/6.0 um can be re-enabled."
+ },
+ "gate": "data asset only; no engine gate",
+ "notes": [
+  "BlueNeg label is generic “Fuji 400”; neither the paper, supplement, metadata nor frame-only scans identify the product.",
+  "July 1998 could be Superia 400 or remaining Super G Plus 400; see GRAIN-COLOR-FUJI400-IDENTITY.md.",
+  "Data are kept as an asset; not mapped to any product stock."
+ ]
+}

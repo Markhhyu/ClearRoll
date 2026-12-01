@@ -939,6 +939,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
     if (!digest(session->params, engine->neutral_filters, error)) { g_error = error; return nullptr; }
     session->params.film.apply_trix_d76(session->params.film_render.development.trix_d76_minutes);
     apply_stock_grain_calibration(session->params);
+    apply_stock_grain_structure(session->params);
 
     // Uploaded as handed over, alpha and all; `spk_take_rgb` drops the fourth
     // channel on device below. Stripping it on the host would be a full-frame
@@ -2566,6 +2567,7 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         apply_product_defaults(fresh, session->product_defaults);
         if (!digest(fresh, engine->neutral_filters, error)) { g_error = error; return SPK_ERR_USER; }
         apply_stock_grain_calibration(fresh);
+        apply_stock_grain_structure(fresh);
     } else if (process_change) {
         // Keep all current edits; read the original emulsion so switching time
         // or restoring the stock curve never compounds a previous process.

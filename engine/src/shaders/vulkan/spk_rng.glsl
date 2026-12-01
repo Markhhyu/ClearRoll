@@ -66,9 +66,20 @@ float poisson(inout Rng rng, float mu) {
     }
     return X;
 }
-float layer_draw(inout Rng rng, float d, float dmax, float n, float u) {
+float layer_draw(inout Rng rng, float d, float dmax, float n, float u, float folded) {
     precise float p = d / dmax;
     p = clamp(p, 1e-6, 1.0 - 1e-6);
+    if (folded > 0.5) {
+        precise float ne = max(1.0, n);
+        precise float mean = ne * p;
+        precise float dev;
+        if (p <= 0.5) {
+            dev = (poisson(rng, mean) - mean) * sqrt(1.0 - p);
+        } else {
+            dev = ((ne - poisson(rng, ne * (1.0 - p))) - mean) * sqrt(p);
+        }
+        return (mean + dev) * (dmax / ne);
+    }
     precise float sat = 1.0 - p * u * (1.0 - 1e-6);
     precise float rate = (n / sat) * p;
     precise float od = dmax / n;
