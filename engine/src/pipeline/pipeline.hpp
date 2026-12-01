@@ -814,6 +814,8 @@ private:
 
         gpu::BufferRef grain_xa, grain_inv, grain_ylay;
         gpu::BufferRef grain_streams;
+        gpu::BufferRef grain_shape_x, grain_shape_inv, grain_shape_y;
+        size_t grain_shape_k = 0;
 
         gpu::BufferRef print_curve_x, print_curve_inv, print_curve_y;
         size_t print_curve_k = 0;
