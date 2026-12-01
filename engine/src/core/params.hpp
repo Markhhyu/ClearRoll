@@ -90,6 +90,10 @@ struct GrainParams {
     /// third moment, negative above half density).  0 is the original Poisson
     /// path, bit for bit.  Set by `apply_stock_grain_structure`, not on the wire.
     double folded_poisson = 0.0;
+    /// 1 keeps the continuous aperture renormalisation for this stock (the
+    /// HP5 A/B hook and the folded-Poisson path); colour stocks use the
+    /// pitch-discrete kernel.  Not on the wire.
+    double legacy_continuous = 0.0;
 };
 
 struct HalationParams {
@@ -289,6 +293,9 @@ struct DateImprintParams {
 struct DevelopmentParams {
     int trix_d76_minutes = 0;      // F-4017 large tank, 135; 0 keeps the stock profile
     bool active = false;
+    // 0 = C-41 (the Portra 800 fit), 1 = ECN-2 (the cinema negatives).
+    // Native-only: set by `apply_film_specifics`; not on the wire.
+    int process = 0;
     double push_stops = 0.0;       // -3..+3, 1/3-stop steps are the UI's
     double temperature_c = 20.0;   // 18..24; 20 °C is the process's own
 };

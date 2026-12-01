@@ -77,7 +77,13 @@ constexpr double kMicroAmplitude = 0.10;
 // particle sampler's per-pixel density sigma is pixel-anchored, unlike the
 // reference's); that residual is measured and listed as an open item in
 // `film-validation/realism/VISION3-50D-VALIDATION.md`.
-constexpr double kGrainAmplitudeCalibration = 483.0 / 1204.0;
+// Calibrated after the aperture retention became pitch-discrete: the same
+// 50D field that read 433 counts at 2600 px with the continuous integral read
+// 2020 counts with the discrete kernel, so the anchor is divided by that
+// ratio.  Per-stock ratios are unchanged (they are relative to this anchor).
+constexpr double kGrainAmplitudeCalibrationContinuous = 483.0 / 1204.0;
+constexpr double kGrainAmplitudeCalibrationDiscrete =
+    (483.0 / 1204.0) * (433.0 / 2020.0);
 
 void fill3(double dst[3], double v) { dst[0] = dst[1] = dst[2] = v; }
 
@@ -1827,7 +1833,7 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
 // calibration) is stated in. It must be a film length, not a pixel length:
 // a per-pixel normalisation would make the grain's amplitude depend on the
 // export resolution again, which is the bug G-1 removed.
-double aperture_variance_retention(double sigma_um) {
+double continuous_aperture_retention(double sigma_um) {
     if (!(sigma_um > 1e-6)) return 1.0;
     constexpr double kPi = 3.14159265358979323846;
     constexpr double kApertureUm = 24.0;   // 48 um disc, Kodak E-58
@@ -1844,6 +1850,63 @@ double aperture_variance_retention(double sigma_um) {
                std::exp(-u * u / (4.0 * sigma_um * sigma_um)) * step;
     }
     return std::clamp(sum / (area * area), 1e-6, 1.0);
+}
+
+// The continuous formula above is what every per-stock grain ratio was
+// calibrated against, but it does not describe a sub-pixel clump: the field
+// lives on the pixel grid, and a narrower Gaussian leaves a different fraction
+// of its variance inside the 48 um aperture than the integral says (the
+// 2026-11-24 audit measured 0.283 on the grid against 0.685 from the integral
+// at 13.46 um/px).  Compute the retention the way the measurement does: the
+// normalised Gaussian kernel convolved with the 48 um disc, then the sum of
+// squares of that normalised kernel.  At pitches where the disc is smaller
+// than one pixel the discrete kernel is degenerate; fall back to the
+// continuous value there, which is also where the aperture cannot be measured.
+double aperture_variance_retention(double sigma_um, double pixel_um) {
+    if (!(sigma_um > 1e-6) || !(pixel_um > 1e-6)) return 1.0;
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kApertureUm = 24.0;
+    const double aperture_radius_px = kApertureUm / pixel_um;
+    if (aperture_radius_px < 1.0) return continuous_aperture_retention(sigma_um);
+    const double sigma_px = sigma_um / pixel_um;
+    const int gaussian_radius = std::max(1, int(std::ceil(4.0 * sigma_px)));
+    const int aperture_radius = int(std::ceil(aperture_radius_px));
+    const int radius = gaussian_radius + aperture_radius;
+
+    std::vector<double> gaussian((2 * gaussian_radius + 1) * (2 * gaussian_radius + 1), 0.0);
+    std::vector<double> aperture((2 * aperture_radius + 1) * (2 * aperture_radius + 1), 0.0);
+    double gaussian_sum = 0.0, aperture_sum = 0.0;
+    for (int y = -gaussian_radius; y <= gaussian_radius; ++y)
+        for (int x = -gaussian_radius; x <= gaussian_radius; ++x) {
+            const double v = std::exp(-double(x * x + y * y) / (2.0 * sigma_px * sigma_px));
+            gaussian[size_t(y + gaussian_radius) * (2 * gaussian_radius + 1) +
+                     size_t(x + gaussian_radius)] = v;
+            gaussian_sum += v;
+        }
+    for (int y = -aperture_radius; y <= aperture_radius; ++y)
+        for (int x = -aperture_radius; x <= aperture_radius; ++x) {
+            const double v = double(x * x + y * y) <= aperture_radius_px * aperture_radius_px ? 1.0 : 0.0;
+            aperture[size_t(y + aperture_radius) * (2 * aperture_radius + 1) +
+                     size_t(x + aperture_radius)] = v;
+            aperture_sum += v;
+        }
+    if (!(gaussian_sum > 0.0) || !(aperture_sum > 0.0)) return 1.0;
+
+    std::vector<double> kernel((2 * radius + 1) * (2 * radius + 1), 0.0);
+    for (int gy = -gaussian_radius; gy <= gaussian_radius; ++gy)
+        for (int gx = -gaussian_radius; gx <= gaussian_radius; ++gx) {
+            const double g = gaussian[size_t(gy + gaussian_radius) * (2 * gaussian_radius + 1) +
+                                      size_t(gx + gaussian_radius)] / gaussian_sum;
+            for (int ay = -aperture_radius; ay <= aperture_radius; ++ay)
+                for (int ax = -aperture_radius; ax <= aperture_radius; ++ax) {
+                    const double a = aperture[size_t(ay + aperture_radius) * (2 * aperture_radius + 1) +
+                                              size_t(ax + aperture_radius)] / aperture_sum;
+                    kernel[size_t(gy + ay + radius) * (2 * radius + 1) + size_t(gx + ax + radius)] += g * a;
+                }
+        }
+    double sum_squares = 0.0;
+    for (double v : kernel) sum_squares += v * v;
+    return std::clamp(sum_squares, 1e-6, 1.0);
 }
 
 bool Pipeline::grain_spatial_scale(const Image& in, const Image& dens, Image& out,
@@ -1873,7 +1936,7 @@ bool Pipeline::grain_spatial_scale(const Image& in, const Image& dens, Image& ou
             Image blurred;
             if (!blur_.gaussian(dens, legacy, blurred, error)) return false;
             double amp[3], zero[3];
-            fill3(amp, kGrainAmplitudeCalibration);
+            fill3(amp, kGrainAmplitudeCalibrationContinuous);
             fill3(zero, 0.0);
             Image scaled;
             if (!blur_.affine(blurred, amp, zero, scaled, error)) return false;
@@ -1899,8 +1962,20 @@ bool Pipeline::grain_spatial_scale(const Image& in, const Image& dens, Image& ou
     // sigma-D does not move with the tier or the export size.
     double add[3];
     for (int c = 0; c < 3; ++c) {
-        const double retention = aperture_variance_retention(g.clump_sigma_um[c]);
-        add[c] = kGrainAmplitudeCalibration / std::sqrt(retention);
+        // The folded-Poisson stock (HP5 Plus) keeps the continuous retention
+        // until its third-moment calibration is re-derived on the discrete
+        // grid: its 0.31 amplitude was fitted against the integral and its
+        // skew gates are print-space proxies, so moving both in one step
+        // would confound a structure change with a distribution change.  The
+        // colour stocks take the pitch-discrete kernel.
+        const bool continuous = g.legacy_continuous > 0.5 || g.folded_poisson > 0.5;
+        const double retention = continuous
+            ? continuous_aperture_retention(g.clump_sigma_um[c])
+            : aperture_variance_retention(g.clump_sigma_um[c], px);
+        const double calibration = continuous
+            ? kGrainAmplitudeCalibrationContinuous
+            : kGrainAmplitudeCalibrationDiscrete;
+        add[c] = calibration / std::sqrt(retention);
     }
     // out = in + add * blurred, on the grain's own variation only.
     return blur_.lincomb(in, blurred, one, add, out, error);
