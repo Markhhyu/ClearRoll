@@ -1035,10 +1035,9 @@ namespace {
 // what a real 4000-dpi scan of sub-pixel silver grain also shows, and the
 // opposite of the old 36-41 um clump.
 //
-// **Scope:** HP5 Plus, plus (P1a) Fujifilm Pro 400H from the BlueNeg NPH400
-// scans.  The other B&W profiles have no public measured autocorrelation yet,
-// and the other colour stocks' clump is anchored to the 50D scan audit
-// (9-19 um), not to this table.  Adding a row without a measured
+// **Scope:** HP5 Plus, Fujifilm Pro 400H (P1a), and VISION3 50D (P0-1b).  The
+// other B&W profiles have no public measured autocorrelation yet; the other
+// colour stocks keep the global clump.  Adding a row without a measured
 // source would repeat the 'all stocks share one texture' bug this fixes.
 //
 // `SPK_GRAIN_STRUCTURE_OFF=1` is the test calibration hook: it restores the
@@ -1066,6 +1065,11 @@ struct StockGrainStructure {
 };
 
 constexpr StockGrainStructure kStockGrainStructures[] = {
+    // P0-1b: the 2026-11-24 50D scan audit measured 9-19 um correlation; the
+    // 7.8/6.7/5.7 um row measures 15.3 um at 13.46 um/px (was 36.7 um with
+    // the global clump).  0.90 keeps the 48 um aperture sigma at 421 counts
+    // and the VISION3 500T/50D blue T1 ratio above 1.6.
+    {"kodak_vision3_50d", {7.8, 6.7, 5.7}, 0.90, false},
     {"ilford_hp5_plus_400", {5.5, 5.5, 5.5}, 0.31, true},
     // P1a: Fujifilm Pro 400H (NPH400), from 10 BlueNeg blue-intact 7200 dpi
     // scans across four rolls (3.53 um/px): per-image medians 3.44/3.35/3.15 px
