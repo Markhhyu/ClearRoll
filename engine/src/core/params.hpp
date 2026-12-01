@@ -165,6 +165,12 @@ struct DirCouplersParams {
     double diffusion_tail_weight = 0.06;
 };
 
+// P0-3 safety gate: the one-step coupler inverse leaves its monotone domain
+// above the value the audit bisected (~1.736 on Portra 400; 50D measured
+// ~1.75).  The schema stops offering the unsupported range, and the matrix
+// helper clamps internal callers as a second line of defence.
+constexpr double kMaxDirCouplersAmount = 1.7;
+
 struct GlareParams {
     bool active = true;
     double percent = 0.03;

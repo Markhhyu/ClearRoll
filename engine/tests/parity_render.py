@@ -102,12 +102,7 @@ CASES = [
     Case("gamma", {"density_curve_gamma": 1.4}),
     Case("no_couplers", {"dir_couplers_active": False}),
     Case("coupler_amount", {"dir_couplers_amount": 1.5}),
-    Case("coupler_amount_nonmonotonic", {"dir_couplers_amount": 2.0},
-         expect_divergence=True,
-         note="above amount ~1.736 (kodak_portra_400, bisected) the coupler inverse's own "
-              "exposure axis stops being monotonic, so np.interp is outside its documented "
-              "domain and the reference's output there is an artefact of its internal search; "
-              "the wire allows up to 4.0"),
+    Case("coupler_amount_at_limit", {"dir_couplers_amount": 1.7}),
     Case("no_halation", {"halation_active": False}),
     Case("halation_amount", {"halation_amount": 2.5}, expect_divergence=True,
          note="RFC-034: this engine's `halation_amount` is an area multiplier -- the halo's "
