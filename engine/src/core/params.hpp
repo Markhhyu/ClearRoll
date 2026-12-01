@@ -431,6 +431,10 @@ struct LensAberrationParams {
 struct CameraParams {
     double exposure_compensation_ev = 0.0;
     double exposure_baseline_ev = 0.0; // Frozen meter, applied before scene placement when AE is off.
+    /// Shutter time in seconds, 0 = unknown.  A profile's reciprocity table is
+    /// consulted only when this is positive; the default therefore changes
+    /// nothing.
+    double exposure_time_s = 0.0;
     bool auto_exposure = true;
     /// Which exposure intent the meter follows (RFC-015 §2.3). The default is
     /// the reference's own, and it stays: three of the seven names are the

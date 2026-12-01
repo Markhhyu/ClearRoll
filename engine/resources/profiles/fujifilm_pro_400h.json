@@ -7,7 +7,7 @@
         "citation": "If you use this profile in your work, please cite the spektrafilm project: https://github.com/andreavolpato/spektrafilm, see CITATION.cff for details.",
         "datasource": "This profile was created by processing raw measurement data from data-sheets and/or scientific papers. Original data are property of the respective holders.\n    Film/photo-paper: Kodak and Fujifilm data-sheets, scientific publications, and technical material.\n    Reflectance: Otsu (https://github.com/enneract/otsu2018), Munsell (https://zenodo.org/records/3269912), human skin (https://www.nist.gov/programs-projects/reflectance-measurements-human-skin), forest colors (https://zenodo.org/records/3269920), Japan colors (https://zenodo.org/records/5217752).\n    All data publicly available."
     },
-    "info": {"iso": 400, "grain_structure": {"clump_sigma_um":[5.9,5.8,5.25],"amplitude_scale":1.0,"folded_poisson":false,"legacy_continuous":false,"status": "measured", "confidence": "high", "source":"BlueNeg NPH400 7200 dpi scans"}, 
+    "info": {"iso": 400, "reciprocity": {"points":[[1,0.0],[4,0.5],[16,1.0]],"source":"Fujifilm Pro 400H datasheet p6, long exposure"}, "grain_structure": {"clump_sigma_um":[5.9,5.8,5.25],"amplitude_scale":1.0,"folded_poisson":false,"legacy_continuous":false,"status": "measured", "confidence": "high", "source":"BlueNeg NPH400 7200 dpi scans"}, 
         "stock": "fujifilm_pro_400h",
         "name": "Fujifilm Pro 400H",
         "type": "negative",
