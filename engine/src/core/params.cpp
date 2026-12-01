@@ -42,6 +42,7 @@ const SchemaField kFields[] = {
     {"film_stock",               "film.info.stock",                       S, SHOOT, false, 0, 0, false},
     {"print_stock",              "print.info.stock",                      S, PRINT, false, 0, 0, false},
     {"exposure_compensation_ev", "camera.exposure_compensation_ev",       F, SHOOT, true, -8.0, 8.0, false},
+    {"exposure_time_s",          "camera.exposure_time_s",                F, SHOOT, true, 0.0, 3600.0, false},
     {"auto_exposure",            "camera.auto_exposure",                  B, SHOOT, false, 0, 0, false},
     // RFC-015 §3. Immediately after `auto_exposure`, which is where the Python
     // schema declares it too — `parity_schema.py` compares the two tables in
@@ -297,6 +298,7 @@ const SchemaField* find_field(const std::string& name) {
 
 double* float_slot(Params& p, const std::string& path) {
     if (path == "camera.exposure_compensation_ev") return &p.camera.exposure_compensation_ev;
+    if (path == "camera.exposure_time_s") return &p.camera.exposure_time_s;
     if (path == "camera.exposure_baseline_ev") return &p.camera.exposure_baseline_ev;
     if (path == "camera.film_format_mm") return &p.camera.film_format_mm;
     if (path == "camera.lens_blur_um") return &p.camera.lens_blur_um;

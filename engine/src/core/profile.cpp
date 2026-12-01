@@ -97,6 +97,32 @@ bool Profile::from_json(const Json& root, std::string& error) {
             return false;
         }
     }
+    const Json& rec = in.at("reciprocity");
+    if (rec.is_object()) {
+        for (const Json& point : rec.at("points").items()) {
+            if (point.items().size() != 2) {
+                error = "profile '" + info.stock + "': reciprocity point needs [time_s, stops]";
+                return false;
+            }
+            const double t = point.items()[0].as_double(-1.0);
+            const double s = point.items()[1].as_double(-1.0);
+            if (!(t > 0.0) || !(s >= 0.0) || !std::isfinite(t) || !std::isfinite(s)) {
+                error = "profile '" + info.stock + "': invalid reciprocity point";
+                return false;
+            }
+            if (!info.reciprocity.time_s.empty() && t <= info.reciprocity.time_s.back()) {
+                error = "profile '" + info.stock + "': reciprocity times must increase";
+                return false;
+            }
+            info.reciprocity.time_s.push_back(t);
+            info.reciprocity.stops.push_back(s);
+        }
+        info.reciprocity.source = str_or(rec, "source", "");
+        if (info.reciprocity.time_s.size() < 2) {
+            error = "profile '" + info.stock + "': reciprocity needs at least two points";
+            return false;
+        }
+    }
     if (info.type != "negative" && info.type != "positive") {
         error = "profile '" + info.stock + "': type is '" + info.type + "', expected negative or positive";
         return false;

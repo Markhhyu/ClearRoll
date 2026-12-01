@@ -1260,7 +1260,8 @@ bool Pipeline::node_upsample(const Image& in, Image& out, std::string& error) {
 bool Pipeline::node_exposure(const Image& in, Image& out, std::string& error) {
     Timer t(this, "filming.expose.exposure");
     double s[3], t0[3];
-    fill3(s, std::pow(2.0, params_.camera.exposure_compensation_ev));
+    const double reciprocity = params_.film.info.reciprocity.stops_at(params_.camera.exposure_time_s);
+    fill3(s, std::pow(2.0, params_.camera.exposure_compensation_ev + reciprocity));
     fill3(t0, 0.0);
     return blur_.affine(in, s, t0, out, error);
 }

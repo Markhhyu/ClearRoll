@@ -50,6 +50,26 @@ struct ProfileGrainStructure {
     std::string confidence;
 };
 
+/// Long-exposure reciprocity correction from a manufacturer's table.  Times
+/// are seconds and stops are the extra lens opening the sheet asks for.
+struct ReciprocityTable {
+    Vec time_s, stops;
+    std::string source;
+    bool available() const { return time_s.size() >= 2 && time_s.size() == stops.size(); }
+    double stops_at(double t) const {
+        if (!available() || !(t > time_s.front())) return 0.0;
+        if (t >= time_s.back()) return stops.back();
+        const double x = std::log2(t);
+        for (size_t i = 1; i < time_s.size(); ++i) {
+            if (t > time_s[i]) continue;
+            const double x0 = std::log2(time_s[i - 1]), x1 = std::log2(time_s[i]);
+            const double f = x1 > x0 ? (x - x0) / (x1 - x0) : 0.0;
+            return stops[i - 1] + f * (stops[i] - stops[i - 1]);
+        }
+        return stops.back();
+    }
+};
+
 struct ProfileInfo {
     std::string stock, name, type = "negative", support = "film", stage = "filming";
     std::string use = "still", antihalation = "weak", target_print;
@@ -59,6 +79,7 @@ struct ProfileInfo {
     /// The stock's nominal ISO/EI; 0 means the profile does not declare one.
     int iso = 0;
     ProfileGrainStructure grain_structure;
+    ReciprocityTable reciprocity;
     /// The stock whose data this profile reads when it is a `derived_from`
     /// alias (`load_profile`); empty for a profile that carries its own data.
     std::string base_stock;
