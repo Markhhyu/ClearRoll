@@ -100,7 +100,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      # The ISNet subject model is tracked through Git LFS. A checkout without
+      # it stages the 134-byte pointer into the host bundle, and v2.1.0 shipped
+      # that way: 44.7 MB against v2.0.0's 210.9 MB, with AI masks dead and every
+      # job green. package.mjs now refuses such a bundle, but it can only refuse
+      # what the checkout gave it.
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - name: MinGW-w64, wine and Mesa's CPU Vulkan
         run: |

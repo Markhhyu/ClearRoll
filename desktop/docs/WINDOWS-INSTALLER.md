@@ -35,6 +35,20 @@ resources. It also refuses if any tool is missing (`makensis`,
 `x86_64-w64-mingw32-gcc`, `x86_64-w64-mingw32-windres`, or the rustup target)
 and names the command that installs it.
 
+It refuses, too, when the subject-mask payload is incomplete, because both
+halves of it used to go missing without failing anything:
+
+- `engine/segmentation/isnet-general-use.onnx` is tracked through **Git LFS**.
+  A checkout that never ran `git lfs pull` carries a 134-byte pointer, and the
+  installer then ships without AI masks. `actions/checkout` needs `lfs: true`.
+- `onnxruntime.dll` is not tracked (it is under the `*.dll` rule) and no build
+  step fetched it. Run `engine/setup-onnxruntime.ps1` (or the `.sh` twin CI
+  uses) before `build-windows-cross.sh`; `stage-host.sh` copies it beside the
+  host and refuses to stage a Windows host without it.
+
+v2.1.0 shipped with both missing: 44.7 MB against v2.0.0's 210.9 MB, every job
+green, and the mask control silently falling back to its colour matte.
+
 The first run downloads three things:
 - crates;
 - Tauri's NSIS plugin `nsis_tauri_utils.dll` (hash-checked by Tauri);
