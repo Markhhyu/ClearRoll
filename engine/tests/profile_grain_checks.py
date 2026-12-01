@@ -29,16 +29,26 @@ def main() -> int:
         assert gs["source"], path
         print(f"  ok    {stock}: ISO {iso}, clump {clump}, amplitude {amp}")
     iso_count = 0
+    statuses = {}
     for directory in (ROOT / "resources/profiles", ROOT / "resources_product/profiles"):
         for path in sorted(directory.glob("*.json")):
             info = json.loads(path.read_text(encoding="utf-8")).get("info", {})
+            gs = info.get("grain_structure", {})
+            status = gs.get("status") or ("measured" if "clump_sigma_um" in gs else "missing")
+            statuses[status] = statuses.get(status, 0) + 1
             if info.get("stage") == "printing":
                 assert info.get("iso", 0) == 0, (path, "paper carries an ISO")
+                assert status == "not_applicable", (path, status)
             elif info.get("support") == "film":
                 if info.get("iso", 0) > 0:
                     iso_count += 1
     assert iso_count >= 29, f"only {iso_count} film profiles declare an ISO"
+    assert statuses.get("measured") == 3, statuses
+    assert statuses.get("blue_neg_pending") == 4, statuses
+    assert statuses.get("no_public_data") == 28, statuses
+    assert statuses.get("not_applicable") == 9, statuses
     print(f"  ok    {iso_count} film profiles declare an ISO; papers stay 0")
+    print(f"  ok    structure provenance {statuses}")
     engine = spk.Engine(library=args.library, resources=args.resources)
     image = np.full((64, 96, 3), 0.18, np.float32)
     for _, stock, *_ in PROFILES:
