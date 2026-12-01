@@ -35,6 +35,7 @@ command -v curl >/dev/null || { echo "curl is required" >&2; exit 1; }
 command -v unzip >/dev/null || { echo "unzip is required" >&2; exit 1; }
 curl -fsSL --retry 3 -o "$work/ort.nupkg" "$url"
 unzip -q -o "$work/ort.nupkg" 'runtimes/win-x64/native/onnxruntime.dll' -d "$work"
+mkdir -p "$(dirname "$target")"
 cp "$work/runtimes/win-x64/native/onnxruntime.dll" "$target"
 actual="$(sha256sum "$target" | cut -d' ' -f1)"
 if [[ "$actual" != "$dll_sha256" ]]; then
