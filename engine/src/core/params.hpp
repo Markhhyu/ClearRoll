@@ -86,6 +86,10 @@ struct GrainParams {
     /// and skips the mix, so a frame that never sets it is byte for byte what
     /// it was; 0 skips the node's work entirely.
     double amount = 1.0;
+    /// P0.1: 1 selects the HP5 Plus folded-Poisson distribution (binomial
+    /// third moment, negative above half density).  0 is the original Poisson
+    /// path, bit for bit.  Set by `apply_stock_grain_structure`, not on the wire.
+    double folded_poisson = 0.0;
 };
 
 struct HalationParams {
@@ -673,6 +677,11 @@ bool digest(Params& params, const Json& neutral_filters, std::string& error);
 // tree from a profile (`open` and a stock change) and never on a plain delta,
 // so the ratios are applied exactly once per profile load.
 void apply_stock_grain_calibration(Params& params);
+
+// Sets the stock's measured grain **spatial** structure (the visible
+// agglomerate's physical correlation length).  Companion of the amplitude
+// calibration above; only stocks with a measured autocorrelation have a row.
+void apply_stock_grain_structure(Params& params);
 
 // The halation preset `digest` applies, keyed by the film's `use` and its
 // `antihalation` tag (or `no`, under `antihalation_removed`). Exposed because
