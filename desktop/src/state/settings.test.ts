@@ -8,9 +8,17 @@ describe('new photo defaults', () => {
     expect(loaded).toMatchObject({ language: 'simplifiedChinese', previewLongEdge: 1920,
       newPhotoFilmStock: SETTINGS_DEFAULT.newPhotoFilmStock, newPhotoPrintStock: SETTINGS_DEFAULT.newPhotoPrintStock });
     expect(loaded.instantCardVisible).toBe(true);
+    expect(loaded.instantDevelopment).toBe(1);
+    expect(loaded.instantGloss).toBe(0.35);
     expect(loadSettings({ getItem: () => '{"newPhotoFilmStock":null,"newPhotoPrintStock":42}' })).toMatchObject({
       newPhotoFilmStock: SETTINGS_DEFAULT.newPhotoFilmStock, newPhotoPrintStock: SETTINGS_DEFAULT.newPhotoPrintStock,
     });
+  });
+
+  it('clamps a broken development or gloss value instead of exporting it', () => {
+    const loaded = loadSettings(memory({ 'ui2.settings': JSON.stringify({ instantDevelopment: 1.4, instantGloss: -0.2 }) }));
+    expect(loaded.instantDevelopment).toBe(SETTINGS_DEFAULT.instantDevelopment);
+    expect(loaded.instantGloss).toBe(SETTINGS_DEFAULT.instantGloss);
   });
 
   it('persists and reloads a preferred stock pair using an isolated settings store', async () => {

@@ -8,6 +8,16 @@ import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import type { AppPaths, FileEntry, Platform } from './index';
 import { matchesImportFormat, PHOTO_PICKER_EXTENSIONS } from '@shared/fileTypes';
 
+/** Tauri's IPC carries JSON; base64 keeps a multi-megabyte PNG reasonable. */
+function base64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 export function tauriPlatform(): Platform {
   return {
     kind: 'tauri',
@@ -57,6 +67,7 @@ export function tauriPlatform(): Platform {
       const r = await save({ title, defaultPath, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
       return r ?? null;
     },
+    saveImage: (path, data) => invoke<void>('save_image', { path, data: base64(data) }),
     reveal: (path) => revealItemInDir(path),
     openUrl: (url) => openUrl(url),
     async message(title, text, kind = 'info') {

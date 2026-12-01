@@ -37,10 +37,19 @@ export function instantFrameRequest(
   filmStock: string | undefined | null,
   enabled: boolean | undefined,
   caption?: string,
+  finish?: { development?: number; gloss?: number },
 ) {
   const family = instantFrameFamily(filmStock);
   if (!enabled || !family) return undefined;
-  return caption ? { family, caption } : { family };
+  const request: { family: string; caption?: string; development?: number; gloss?: number } = { family };
+  if (caption) request.caption = caption;
+  const development = finish?.development;
+  if (development !== undefined && Number.isFinite(development) && development < 1) {
+    request.development = Math.max(0, Math.min(1, development));
+  }
+  const gloss = finish?.gloss;
+  if (gloss && Number.isFinite(gloss)) request.gloss = Math.max(0, Math.min(1, gloss));
+  return request;
 }
 
 /** Card proportions, mirroring `kFrameFamilies` in `engine/host/output.cpp`.

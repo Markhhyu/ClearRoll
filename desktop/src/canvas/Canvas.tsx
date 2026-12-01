@@ -123,6 +123,11 @@ export function Canvas() {
   const instantCardVisible = useSettings((s) => s.instantCardVisible);
   const instantCaptionOn = useSettings((s) => s.instantCaption);
   const instantCaptionText = useSettings((s) => s.instantCaptionText);
+  const instantDevelopment = useSettings((s) => s.instantDevelopment);
+  const instantGloss = useSettings((s) => s.instantGloss);
+  const developmentRun = useSettings((s) => s.instantDevelopmentRun);
+  const [developPreview, setDevelopPreview] = useState(instantDevelopment);
+  const developingPlayback = useRef(false);
   const selection = useSession((s) => s.selection);
   const engineSession = useSession((s) => s.engineSession);
   const redecoding = useSession((s) => s.redecoding);
@@ -156,6 +161,32 @@ export function Canvas() {
       custom: instantCaptionText,
     })
     : '';
+
+  // The slider sets a resting stage; "Develop again" plays it from blank
+  // paper. The animation is a canvas preview only until it lands on 1, where
+  // the setting is committed for the next export.
+  useEffect(() => {
+    if (!developingPlayback.current) setDevelopPreview(instantDevelopment);
+  }, [instantDevelopment]);
+  useEffect(() => {
+    if (!developmentRun) return;
+    developingPlayback.current = true;
+    const started = performance.now();
+    const duration = 4500;
+    let raf = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - started) / duration);
+      setDevelopPreview(t);
+      if (t < 1) {
+        raf = requestAnimationFrame(tick);
+      } else {
+        developingPlayback.current = false;
+        settingsStore.getState().set('instantDevelopment', 1);
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(raf); developingPlayback.current = false; };
+  }, [developmentRun]);
 
   useEffect(() => {
     if (!canvas.current) return;
@@ -614,6 +645,13 @@ export function Canvas() {
                 background: card.paper,
               }} />
             ))}
+            {developPreview < 0.999 && (
+              <div data-testid="instant-development" style={{
+                position: 'absolute', left: css(image.x), top: css(image.y),
+                width: css(image.width), height: css(image.height),
+                background: card.paper, opacity: 1 - developPreview,
+              }} />
+            )}
             <div data-testid="instant-card-edge" style={{
               position: 'absolute', left: css(image.x), top: css(image.y),
               width: css(image.width), height: css(image.height),
@@ -637,6 +675,14 @@ export function Canvas() {
                 }}>{instantCaption}</div>
               );
             })()}
+            {instantGloss > 0.001 && (
+              <div data-testid="instant-gloss" style={{
+                position: 'absolute', left: css(card.x), top: css(card.y),
+                width: css(card.width), height: css(card.height),
+                opacity: instantGloss, mixBlendMode: 'screen',
+                background: 'linear-gradient(118deg, rgba(255,255,255,0.30) 0%, rgba(255,255,255,0.05) 30%, rgba(255,255,255,0) 52%, rgba(255,255,255,0.08) 76%, rgba(255,255,255,0.22) 100%)',
+              }} />
+            )}
           </div>
         );
       })()}
