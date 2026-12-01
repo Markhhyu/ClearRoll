@@ -35,12 +35,27 @@ struct EdrToneMap {
     bool available() const { return version == 1 && target_log2_y.size() >= 2; }
 };
 
+/// Optional per-profile grain structure (P1 #7).  A profile that carries one
+/// replaces the hard-coded row in params.cpp; a profile without one keeps the
+/// old fallback.
+struct ProfileGrainStructure {
+    bool present = false;
+    double clump_sigma_um[3] = {0.0, 0.0, 0.0};
+    double amplitude_scale = 1.0;
+    bool folded_poisson = false;
+    bool legacy_continuous = false;
+    std::string source;
+};
+
 struct ProfileInfo {
     std::string stock, name, type = "negative", support = "film", stage = "filming";
     std::string use = "still", antihalation = "weak", target_print;
     std::string channel_model = "color", densitometer = "status_M";
     double log_sensitivity_density_over_min = 0.2;
     std::string reference_illuminant = "D55", viewing_illuminant = "D50";
+    /// The stock's nominal ISO/EI; 0 means the profile does not declare one.
+    int iso = 0;
+    ProfileGrainStructure grain_structure;
     /// The stock whose data this profile reads when it is a `derived_from`
     /// alias (`load_profile`); empty for a profile that carries its own data.
     std::string base_stock;
