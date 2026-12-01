@@ -1122,6 +1122,21 @@ void apply_stock_grain_structure(Params& p) {
             break;
         }
     }
+    const auto& profile_structure = p.film.info.grain_structure;
+    if (profile_structure.present) {
+        if (structure_off) {
+            p.film_render.grain.legacy_continuous = 1.0;
+            return;
+        }
+        p.film_render.grain.folded_poisson = profile_structure.folded_poisson ? 1.0 : 0.0;
+        p.film_render.grain.legacy_continuous = profile_structure.legacy_continuous ? 1.0 : 0.0;
+        for (int c = 0; c < 3; ++c) {
+            p.film_render.grain.clump_sigma_um[c] = profile_structure.clump_sigma_um[c];
+            p.film_render.grain.particle_scale[c] *=
+                profile_structure.amplitude_scale * profile_structure.amplitude_scale;
+        }
+        return;
+    }
     for (const auto& row : kStockGrainStructures) {
         if (p.film.info.stock == row.stock || p.film.info.base_stock == row.stock) {
             if (structure_off) {

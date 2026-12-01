@@ -65,6 +65,29 @@ bool Profile::from_json(const Json& root, std::string& error) {
     info.log_sensitivity_density_over_min = in.at("log_sensitivity_density_over_min").as_double(0.2);
     info.reference_illuminant = str_or(in, "reference_illuminant", "D55");
     info.viewing_illuminant = str_or(in, "viewing_illuminant", "D50");
+    info.iso = in.at("iso").as_int(0);
+    const Json& gs = in.at("grain_structure");
+    if (gs.is_object()) {
+        Vec clump;
+        if (!want_vec(gs, "clump_sigma_um", clump, 3, error)) return false;
+        info.grain_structure.present = true;
+        for (int c = 0; c < 3; ++c) {
+            info.grain_structure.clump_sigma_um[c] = clump[size_t(c)];
+            if (!(clump[size_t(c)] > 0.0) || !std::isfinite(clump[size_t(c)])) {
+                error = "profile '" + info.stock + "': grain_structure.clump_sigma_um must be positive";
+                return false;
+            }
+        }
+        info.grain_structure.amplitude_scale = gs.at("amplitude_scale").as_double(1.0);
+        if (!(info.grain_structure.amplitude_scale > 0.0) ||
+            !std::isfinite(info.grain_structure.amplitude_scale)) {
+            error = "profile '" + info.stock + "': grain_structure.amplitude_scale must be positive";
+            return false;
+        }
+        info.grain_structure.folded_poisson = gs.at("folded_poisson").as_bool(false);
+        info.grain_structure.legacy_continuous = gs.at("legacy_continuous").as_bool(false);
+        info.grain_structure.source = str_or(gs, "source", "");
+    }
     if (info.type != "negative" && info.type != "positive") {
         error = "profile '" + info.stock + "': type is '" + info.type + "', expected negative or positive";
         return false;
