@@ -80,11 +80,36 @@ double subject_weight(const LocalLayer& layer, const SubjectMask& mask, double n
     return layer.invert ? 1.0 - weight : weight;
 }
 
+double brush_weight(const LocalLayer& layer, double x, double y) {
+    double weight = 0.0;
+    for (const BrushStroke& stroke : layer.strokes) {
+        const double radius = std::max(stroke.radius, 0.002);
+        const double feather = std::max(stroke.feather * radius, 1e-4);
+        double covered = 0.0;
+        for (size_t i = 0; i < stroke.points.size(); ++i) {
+            const auto [px, py] = stroke.points[i];
+            covered = std::max(covered, smooth01((radius - std::hypot(x - px, y - py)) / feather));
+            if (i == 0) continue;
+            const auto [qx, qy] = stroke.points[i - 1];
+            const double vx = px - qx, vy = py - qy;
+            const double len2 = vx * vx + vy * vy;
+            const double t = len2 < 1e-12 ? 0.0 : clamp01(((x - qx) * vx + (y - qy) * vy) / len2);
+            const double dx = x - (qx + t * vx), dy = y - (qy + t * vy);
+            covered = std::max(covered, smooth01((radius - std::hypot(dx, dy)) / feather));
+        }
+        if (stroke.erase) weight *= 1.0 - covered;
+        else weight = std::max(weight, covered);
+    }
+    return weight;
+}
+
 double mask_weight(const LocalLayer& layer, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     const double nx = (double(x) + 0.5) / double(w);
     const double ny = (double(y) + 0.5) / double(h);
     const double aspect = double(w) / double(h);
-    double weight = layer.kind == 1 ? radial_weight(layer, nx, ny, aspect) : linear_weight(layer, nx, ny);
+    double weight = layer.kind == 1 ? radial_weight(layer, nx, ny, aspect)
+                                   : layer.kind == 3 ? brush_weight(layer, nx, ny)
+                                                     : linear_weight(layer, nx, ny);
     return layer.invert ? 1.0 - weight : weight;
 }
 
@@ -157,19 +182,20 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
             if (text == "linear") layer.kind = 0;
             else if (text == "radial") layer.kind = 1;
             else if (text == "subject") layer.kind = 2;
+            else if (text == "brush") layer.kind = 3;
             else {
-                error = name + ".kind must be 'linear', 'radial' or 'subject'";
+                error = name + ".kind must be 'linear', 'radial', 'subject' or 'brush'";
                 return false;
             }
         } else if (kind.is_number()) {
             const int number = kind.as_int();
-            if (number < 0 || number > 2) {
-                error = name + ".kind must be 'linear', 'radial' or 'subject'";
+            if (number < 0 || number > 3) {
+                error = name + ".kind must be 'linear', 'radial', 'subject' or 'brush'";
                 return false;
             }
             layer.kind = number;
         } else {
-            error = name + ".kind must be 'linear', 'radial' or 'subject'";
+            error = name + ".kind must be 'linear', 'radial', 'subject' or 'brush'";
             return false;
         }
         layer.x0 = number_field(raw, "x0", 0.5, -1.0, 2.0, error, name.c_str());
@@ -189,6 +215,44 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
         layer.tint = number_field(raw, "tint", 0.0, -100.0, 100.0, error, name.c_str());
         layer.highlights = number_field(raw, "highlights", 0.0, -100.0, 100.0, error, name.c_str());
         layer.shadows = number_field(raw, "shadows", 0.0, -100.0, 100.0, error, name.c_str());
+        if (layer.kind == 3) {
+            const Json& strokes = raw.at("strokes");
+            if (!strokes.is_array() || strokes.items().empty() || strokes.items().size() > 128) {
+                error = name + ".strokes must be a non-empty array of at most 128 strokes";
+                return false;
+            }
+            for (size_t s = 0; s < strokes.items().size(); ++s) {
+                const Json& source = strokes.items()[s];
+                if (!source.is_object()) {
+                    error = name + ".strokes must contain objects";
+                    return false;
+                }
+                BrushStroke stroke;
+                const Json& points = source.at("points");
+                if (!points.is_array() || points.items().empty() || points.items().size() > 4096) {
+                    error = name + ".strokes[].points must be a non-empty array of at most 4096 points";
+                    return false;
+                }
+                for (const Json& point : points.items()) {
+                    if (!point.is_array() || point.items().size() != 2) {
+                        error = name + ".strokes[].points must contain [x, y]";
+                        return false;
+                    }
+                    const double x = point.items()[0].as_double(-1.0);
+                    const double y = point.items()[1].as_double(-1.0);
+                    if (x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 ||
+                        !std::isfinite(x) || !std::isfinite(y)) {
+                        error = name + ".strokes[].points must be normalised to 0..1";
+                        return false;
+                    }
+                    stroke.points.emplace_back(x, y);
+                }
+                stroke.radius = number_field(source, "radius", 0.04, 0.002, 0.5, error, name.c_str());
+                stroke.feather = number_field(source, "feather", 0.5, 0.01, 1.0, error, name.c_str());
+                stroke.erase = bool_field(source, "erase", false, error, name.c_str());
+                layer.strokes.push_back(std::move(stroke));
+            }
+        }
         if (!error.empty()) return false;
         out.push_back(layer);
     }
