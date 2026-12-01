@@ -6,7 +6,7 @@
   "license": "CC BY-SA 4.0. See SpektraLab-work/engine/resources/Product-profiles-NOTICE.md and SPEKTRAFILM_LICENSE.txt.",
   "datasource": "FUJIFILM Professional Film Data Guide AF3-207U (2005) p.31; curves extracted by Negs (noahhaasis/negs) profile-sources; built with agx-emulsion @ b2c7fe6."
  },
- "info": {
+ "info": {"grain_structure": {"status":"no_public_data","source":"no public per-stock NPS/autocorrelation; 48 um RMS only","confidence":"none"}, 
   "stock": "fujifilm_reala_ace",
   "name": "Fujifilm Reala Ace",
   "type": "negative",

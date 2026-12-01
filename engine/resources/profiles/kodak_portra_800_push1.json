@@ -7,7 +7,7 @@
         "citation": "If you use this profile in your work, please cite the spektrafilm project: https://github.com/andreavolpato/spektrafilm, see CITATION.cff for details.",
         "datasource": "This profile was created by processing raw measurement data from data-sheets and/or scientific papers. Original data are property of the respective holders.\n    Film/photo-paper: Kodak and Fujifilm data-sheets, scientific publications, and technical material.\n    Reflectance: Otsu (https://github.com/enneract/otsu2018), Munsell (https://zenodo.org/records/3269912), human skin (https://www.nist.gov/programs-projects/reflectance-measurements-human-skin), forest colors (https://zenodo.org/records/3269920), Japan colors (https://zenodo.org/records/5217752).\n    All data publicly available."
     },
-    "info": {"iso": 800, 
+    "info": {"grain_structure": {"status":"no_public_data","source":"no public per-stock NPS/autocorrelation; 48 um RMS only","confidence":"none"}, "iso": 800, 
         "stock": "kodak_portra_800_push1",
         "name": "Kodak Portra 800 (Push 1)",
         "type": "negative",

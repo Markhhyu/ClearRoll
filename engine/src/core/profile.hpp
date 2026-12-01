@@ -44,7 +44,10 @@ struct ProfileGrainStructure {
     double amplitude_scale = 1.0;
     bool folded_poisson = false;
     bool legacy_continuous = false;
+    /// measured | blue_neg_pending | no_public_data | not_applicable
+    std::string status;
     std::string source;
+    std::string confidence;
 };
 
 struct ProfileInfo {
