@@ -1663,7 +1663,7 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
                 dmin_layers[sl][ch] = fractions[sl][ch] * g.density_min[ch];
                 dmax_layers[sl][ch] += dmin_layers[sl][ch];
             }
-        float lp[37];
+        float lp[36];
         double sigma_particle[3][3];
         bool dye_clouds = false;
         for (size_t ch = 0; ch < 3; ++ch)
@@ -1680,7 +1680,6 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
                 lp[4 * col + 2] = float(n_particles);
                 lp[4 * col + 3] = float(g.uniformity[ch]);
             }
-        lp[36] = float(g.folded_poisson);
         gpu::BufferRef lp_buf = gpu_->upload(lp, sizeof lp, error);
         if (!lp_buf) return false;
         if (!dye_clouds) {
@@ -1727,7 +1726,7 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
     } else {
         double density_max[3], n_particles[3];
         const int nsub = std::max(1, g.n_sub_layers);
-        float lp[13];
+        float lp[12];
         for (int ch = 0; ch < 3; ++ch) {
             density_max[ch] = params_.film.density_max[ch] + g.density_min[ch];
             n_particles[ch] = px * px / (g.particle_area_um2 * g.particle_scale[ch]);
@@ -1737,7 +1736,6 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
             lp[4 * ch + 2] = float(n_particles[ch]);
             lp[4 * ch + 3] = float(g.uniformity[ch]);
         }
-        lp[12] = float(g.folded_poisson);
         gpu::BufferRef lp_buf = gpu_->upload(lp, sizeof lp, error);
         const uint32_t streams[3] = {0, 1, 2};
         gpu::BufferRef streams_buf = gpu_->upload_u32(streams, 3, error);

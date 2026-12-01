@@ -181,25 +181,9 @@ inline float poisson(thread Rng &rng, float mu) {
 }
 
 // One sub-layer draw: density d, saturation density dmax, particles n, uniformity u.
-// `folded` = 1 selects the HP5 Plus binomial-shape path: draw the *minority*
-// side of the pixel's particles as a Poisson and mirror it when p > 0.5, so the
-// third moment changes sign at mid-density instead of staying positive.  The
-// variance is rescaled to the binomial's n p (1-p); the mean stays d.  With
-// folded = 0 this is the original expression, unchanged.
-inline float layer_draw(thread Rng &rng, float d, float dmax, float n, float u, float folded) {
+inline float layer_draw(thread Rng &rng, float d, float dmax, float n, float u) {
     float p = d / dmax;
     p = clamp(p, 1e-6f, 1.0f - 1e-6f);
-    if (folded > 0.5f) {
-        float ne = max(1.0f, n);
-        float mean = ne * p;
-        float dev;
-        if (p <= 0.5f) {
-            dev = (poisson(rng, mean) - mean) * sqrt(1.0f - p);
-        } else {
-            dev = ((ne - poisson(rng, ne * (1.0f - p))) - mean) * sqrt(p);
-        }
-        return (mean + dev) * (dmax / ne);
-    }
     float sat = 1.0f - p * u * (1.0f - 1e-6f);
     float rate = (n / sat) * p;
     float od = dmax / n;
