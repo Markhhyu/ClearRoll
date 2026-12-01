@@ -104,6 +104,15 @@ export function browserPlatform(): Platform {
     pickFolder: async () => ROLL,
     pickFiles: async (_title, format = 'all') => entries(ROLL).filter((e) => matchesImportFormat(e.path, format)).slice(0, 3).map((e) => e.path),
     pickSave: async (_t, defaultPath) => defaultPath,
+    async saveImage(path, data) {
+      const type = /\.jpe?g$/i.test(path) ? 'image/jpeg' : 'image/png';
+      const blob = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer], { type });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = path.split(/[\\/]/).pop() || 'instant-collage.png';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    },
     reveal: async (p) => console.info('reveal', p),
     openUrl: async (u) => void window.open(u, '_blank'),
     message: async (title, text) => window.alert(`${title}\n\n${text}`),

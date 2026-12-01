@@ -242,6 +242,14 @@ composites it after the card, so the proof carries the same handwriting as the
 file. Bytes outside printable ASCII are skipped; a missing font or empty text
 draws nothing rather than failing the export.
 
+`instant_frame.development` (0..1, default 1) blends the picture towards the
+card's paper before composition: 0 is blank paper, 1 is the finished print.
+`instant_frame.gloss` (0..1, default 0) adds the print's broad diagonal surface
+sheen after the card and its caption. Both are output-space finishing passes,
+not film parameters; a non-number or a value outside 0..1 is a `bad_request`.
+The proof runs both passes, so it shows the development stage and the gloss
+that the file will carry.
+
 `hello.view_formats:["rgba8","rgba16"]` advertises the additive high-precision
 view transport. `render_view.format` defaults to `rgba8` for older clients;
 `rgba16` is little-endian display-encoded RGBA UNORM16, eight bytes per pixel,

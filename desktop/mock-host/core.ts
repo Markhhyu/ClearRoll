@@ -221,6 +221,23 @@ export class MockHost {
     return s;
   }
 
+  // Proofs and exports may carry only `source_path`: the real host opens a
+  // private session for them. Mirror that here so a collage can prove frames
+  // that are not the open editor.
+  private sourceSession(params: Record<string, unknown>): Session {
+    if (params.session) return this.session(params);
+    const path = String(params.source_path ?? '');
+    if (!path) throw new HostError('bad_request', 'a proof needs session or source_path');
+    if (this.opts.missing?.(path)) throw new HostError('not_found', `${path}: no such file`);
+    const values: Record<string, Value> = {};
+    for (const f of FIELDS) values[f.name] = defaultFor(f);
+    const incoming = (params.params ?? {}) as Record<string, unknown>;
+    this.validate(incoming);
+    Object.assign(values, incoming);
+    const { width, height } = this.dims(path);
+    return { id: 'private', path, width, height, params: values, seed: hash(path), decodeKey: '', viewPrints: new Map() };
+  }
+
   private capabilities() {
     return {
       version: 'mock-1.3.1',
@@ -529,7 +546,7 @@ export class MockHost {
       }
       case 'render_proof': {
         // Synthetic protocol fixture only; not a colour or gamut-stat oracle.
-        const s = this.session(p);
+        const s = this.sourceSession(p);
         const cineon = p.format === 'di';
         const noFilm = this.noFilm(p, s, cineon);
         if (p.params) this.snapshot(s, p.params as Record<string, Value>);

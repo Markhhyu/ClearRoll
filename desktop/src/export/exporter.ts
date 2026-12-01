@@ -36,6 +36,8 @@ export interface FrameToExport {
   dateTaken?: string;
   /** The instant card's foot, built at capture time so a batch is consistent. */
   caption?: string;
+  development?: number;
+  gloss?: number;
   scenePlacement?: Record<string, unknown>;
   scenePlacementSide?: 'right';
   sourceGeometry?: Geometry;
@@ -98,6 +100,7 @@ export async function captureExportFrames(
   gate: FeatureGate, recalculateEffectsAfterCrop: boolean, cancelled: () => boolean = () => false,
   newPhotoDefaults: NewPhotoDefaults = NEW_PHOTO_DEFAULTS,
   caption: { enabled: boolean; custom: string } = { enabled: false, custom: '' },
+  finish: { development: number; gloss: number } = { development: 1, gloss: 0 },
 ): Promise<PreparedExportFrame[]> {
   const current = selected ? structuredClone(selected) : null;
   const frozenGate = structuredClone(gate);
@@ -143,6 +146,8 @@ export async function captureExportFrames(
           decode: sidecar.decode, gate: frozenGate, native, pair: pairSnapshotFor(pair, params),
           dateTaken: shots.left?.metadata?.datetime_original ?? shots.right?.metadata?.datetime_original,
           caption: captionFor(captionMeta, params.filmStock),
+          development: finish.development,
+          gloss: finish.gloss,
           scenePlacement: sidecar.placementNeedsFit ? { ...latitudeRequest(params.sceneLatitude), region: pairFitRegion(pair, params.placementIsRight) } : undefined,
           scenePlacementSide: sidecar.placementNeedsFit && params.placementIsRight ? 'right' : undefined,
         }) });
@@ -165,6 +170,8 @@ export async function captureExportFrames(
         decode: sidecar.decode, gate: frozenGate, native,
         dateTaken: active?.dateTaken ?? info?.metadata.datetime_original,
         caption: captionFor(captionMeta, params.filmStock),
+        development: finish.development,
+        gloss: finish.gloss,
         scenePlacement: sidecar.placementNeedsFit ? latitudeRequest(params.placementIsRight ? params.sceneLatitudeOther : params.sceneLatitude) : undefined,
       }) });
     } catch (e) {
@@ -306,7 +313,8 @@ export async function exportFrame(
       session: f.session, source_path: f.path, params, decode: decode ?? undefined,
       adjustments: wireAdjustments(f.adjustments), ...view,
       pair: f.pair,
-      instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption),
+      instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption,
+        { development: f.development, gloss: f.gloss }),
       path: target.path, format: hostFormat(r), quality: r.format === 'jpeg' ? r.quality : undefined,
       tiff_compression: r.format === 'tiff' || r.format === 'di' ? r.tiffCompression ?? 'none' : undefined,
       embed_preview: r.format === 'tiff' ? r.embedsPreview ?? false : undefined,
@@ -345,7 +353,8 @@ export async function renderProof(
       decode: decodeWire(f.decode, isRawPath(f.path)) ?? undefined,
       adjustments: wireAdjustments(f.adjustments), ...view, format: r.format === 'di' ? 'di' : hostFormat(r),
       pair: f.pair,
-      instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption),
+      instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption,
+        { development: f.development, gloss: f.gloss }),
       color_space: r.colorSpace, long_edge: r.format === 'di' ? 0 : r.longEdge,
       display, proof_long_edge: Math.max(1, Math.min(4096, Math.ceil(edge))), generation, progress_id: job.progressId,
     });

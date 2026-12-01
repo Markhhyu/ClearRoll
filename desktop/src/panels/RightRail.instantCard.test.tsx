@@ -27,7 +27,8 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('React', React);
   setLanguage('english');
-  settingsStore.setState({ collapsedSections: {}, parametersTab: 'preDev', sideUnit: 'mm', instantCardVisible: true });
+  settingsStore.setState({ collapsedSections: {}, parametersTab: 'preDev', sideUnit: 'mm', instantCardVisible: true,
+    instantDevelopmentRun: 0, instantDevelopment: 1, instantGloss: 0.35 });
   const sidecar = structuredClone(newSidecar());
   sidecar.params.filmStock = 'polaroid_600';
   sessionStore.setState({
@@ -64,6 +65,11 @@ it('offers the card switch only for instant stocks, and remembers the choice', a
   const captionText = () => div.querySelector('[data-testid=instant-caption-text]') as HTMLInputElement | null;
   expect(caption()!.getAttribute('aria-checked')).toBe('true');
   expect(captionText()).not.toBeNull();
+  expect(div.querySelector('[data-testid=instant-development]')).not.toBeNull();
+  expect(div.querySelector('[data-testid=instant-gloss]')).not.toBeNull();
+  await act(async () => (div.querySelector('[data-testid=instant-develop-again]') as HTMLButtonElement)
+    .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  expect(settingsStore.getState().instantDevelopmentRun).toBe(1);
   await act(async () => caption()!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
   expect(settingsStore.getState().instantCaption).toBe(false);
   expect(captionText()).toBeNull();
