@@ -39,7 +39,7 @@ export const DEFAULT_RECIPES: ExportRecipe[] = [
   { id: 'jpeg-p3', name: 'JPEG — Display P3', format: 'jpeg', bitDepth: 8, colorSpace: 'display-p3', quality: 92, longEdge: 0, instantFrame: true, folder: { kind: 'besideOriginal' }, subfolder: 'SpektraLab', existing: 'addSuffix', naming: naming() },
   { id: 'tiff-prophoto', name: 'TIFF 16-bit — ProPhoto', format: 'tiff', bitDepth: 16, colorSpace: 'prophoto', quality: 100, longEdge: 0, instantFrame: true, folder: { kind: 'besideOriginal' }, subfolder: 'SpektraLab', existing: 'addSuffix', naming: naming() },
   { id: 'png-srgb', name: 'PNG 8-bit — sRGB', format: 'png', bitDepth: 8, colorSpace: 'sRGB', quality: 100, longEdge: 0, instantFrame: true, folder: { kind: 'besideOriginal' }, subfolder: 'SpektraLab', existing: 'addSuffix', naming: naming() },
-  { id: 'di', name: 'Digital Intermediate', format: 'di', bitDepth: 16, colorSpace: 'display-p3', quality: 100, longEdge: 0, instantFrame: false, folder: { kind: 'besideOriginal' }, subfolder: '_prints', existing: 'addSuffix', naming: naming() },
+  { id: 'di', name: 'HDR — Cineon DI (wide latitude)', format: 'di', bitDepth: 16, colorSpace: 'display-p3', quality: 100, longEdge: 0, instantFrame: false, folder: { kind: 'besideOriginal' }, subfolder: '_prints', existing: 'addSuffix', naming: naming() },
 ];
 
 export const extensionOf = (r: ExportRecipe) => (r.format === 'jpeg' ? 'jpg' : r.format === 'png' ? 'png' : 'tif');
@@ -156,7 +156,7 @@ export function editRecipe(recipes: ExportRecipe[], current: number, patch: Part
 }
 
 export function recipeSummary(r: ExportRecipe): string {
-  if (r.format === 'di') return 'Digital Intermediate';
+  if (r.format === 'di') return 'HDR — Cineon Digital Intermediate (wide latitude)';
   const space = EXPORT_SPACES.find((space) => space.value === r.colorSpace)?.label ?? r.colorSpace;
   return `${r.format.toUpperCase()} · ${r.bitDepth} bit · ${space}`;
 }

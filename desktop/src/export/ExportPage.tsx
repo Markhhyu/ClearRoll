@@ -561,7 +561,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                     { value: 'jpeg', label: 'JPEG' },
                     { value: 'png', label: 'PNG' },
                     { value: 'tiff', label: 'TIFF' },
-                    { value: 'di', label: tz('Digital Intermediate', '数字中间片'), disabled: !sessionStore.getState().gate.digitalIntermediate },
+                    { value: 'di', label: tz('Cineon DI / HDR', 'Cineon DI / HDR'), disabled: !sessionStore.getState().gate.digitalIntermediate },
                   ]}
                   onChange={(v) => edit({ format: v, bitDepth: v === 'jpeg' || v === 'png' ? 8 : r.bitDepth })}
                 />
@@ -624,7 +624,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               {bypassRefusal && <div className="caption">{bypassRefusal}</div>}
               <div className="caption">
                 {r.format === 'di'
-                  ? tz('Cineon log, 16-bit, untagged. Includes crop and rotation; Post-Dev is excluded. A view preview and both view LUTs accompany the file.', 'Cineon 对数、16 位、不嵌入 ICC。保留裁剪和旋转，不包含显影后调整；文件附带视图预览和两个显示 LUT。')
+                  ? tz('Cineon log, 16-bit, untagged, wide latitude: this is the negative, not the print, so 50D keeps about +9.5 EV beyond print white. Includes crop and rotation; Post-Dev is excluded. A view preview and both view LUTs accompany the file.', 'Cineon 对数、16 位、不嵌入 ICC，宽宽容度：这是负片而不是印片，50D 在印片白点之外仍保留约 +9.5 EV。保留裁剪和旋转，不包含显影后调整；文件附带视图预览和两个显示 LUT。')
                   : sidecar.noFilm
                   ? tz('The decoded photograph is exported with Post-Dev, crop and output colour conversion. Film simulation, Film Edge and Date Back do not apply.', '导出解码后的照片，保留显影后调整、裁剪和输出色彩转换，不应用胶片模拟、片边和日期后背。')
                   : writesEdits
