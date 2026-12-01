@@ -59,6 +59,13 @@ it('explains that colour latitude is narrower than the tonal plot', () => {
   expect(note.textContent).toContain('colour');
   expect(note.textContent).toContain('−3.5');
 });
+
+it('offers a shutter-time field for long-exposure reciprocity', () => {
+  const row = div.querySelector('[data-testid=exposure-time]')!;
+  const input = row.querySelector('input') as HTMLInputElement;
+  expect(input.value).toBe('0.000');
+  expect(row.textContent).toContain('0 = unknown');
+});
 it('enables lens correction only for a matched profile and preserves the per-photo preference', async () => {
   const lensRow = () => div.querySelector('[data-testid=lens-correction]')!;
   expect(lensRow().getAttribute('aria-disabled')).toBe('true');
