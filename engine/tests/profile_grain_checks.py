@@ -35,6 +35,9 @@ def main() -> int:
             info = json.loads(path.read_text(encoding="utf-8")).get("info", {})
             gs = info.get("grain_structure", {})
             status = gs.get("status") or ("measured" if "clump_sigma_um" in gs else "missing")
+            if status == "blue_neg_pending":
+                assert "not this exact stock" in gs.get("source", ""), (path, gs)
+                assert gs.get("confidence") == "pending", (path, gs)
             statuses[status] = statuses.get(status, 0) + 1
             if info.get("stage") == "printing":
                 assert info.get("iso", 0) == 0, (path, "paper carries an ISO")
