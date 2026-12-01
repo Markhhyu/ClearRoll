@@ -1456,6 +1456,8 @@ function LocalAdjustmentsSection() {
                   </button>
                   <ScrubSlider label={tz('Brush size', '笔刷大小')} value={selected.radius} range={[0.005, 0.3]} snap={0.005} format={pct} onChange={(v) => update({ radius: v })} />
                   <ScrubSlider label={tz('Brush softness', '笔刷柔度')} value={selected.feather} range={[0.05, 1]} snap={0.05} format={pct} onChange={(v) => update({ feather: v })} />
+                  <Checkbox on={selected.brushErase === true} label={tz('Erase', '擦除')}
+                    onChange={(on) => update({ brushErase: on })} />
                   <p className="caption">{tz('Paint on the canvas while this layer is selected. Each drag is one stroke.', '选中此层后在画布上拖动绘制，每一笔是一条 stroke。')}</p>
                 </>
               )}

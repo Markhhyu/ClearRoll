@@ -43,7 +43,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
           points: [p],
           radius: Math.min(0.5, Math.max(0.002, layer.radius ?? 0.04)),
           feather: Math.min(1, Math.max(0.01, layer.feather ?? 0.5)),
-          ...(layer.invert ? { erase: true } : {}),
+          ...(layer.brushErase ? { erase: true } : {}),
         };
         drawing.current = true;
         strokeIndex.current = (layer.strokes ?? []).length;

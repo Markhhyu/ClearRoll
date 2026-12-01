@@ -77,6 +77,10 @@ it('adds a brush layer and opens its paint mode', async () => {
   expect(brush.strokes).toEqual([]);
   expect(sessionStore.getState().brushMaskId).toBe(brush.id);
   expect(div.querySelector('[data-testid=local-brush-place]')).not.toBeNull();
+  const erase = div.querySelector('[role=checkbox][aria-label=Erase]')!;
+  await act(async () => { erase.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  const updated = (sessionStore.getState().sidecar.adjustments.local ?? []).find((l) => l.id === brush.id)!;
+  expect(updated.brushErase).toBe(true);
 });
 it('enables lens correction only for a matched profile and preserves the per-photo preference', async () => {
   const lensRow = () => div.querySelector('[data-testid=lens-correction]')!;

@@ -49,6 +49,8 @@ export interface LocalAdjustment {
   shadows: number;
   /** Brush only; absent on the other kinds and on old sidecars. */
   strokes?: BrushStroke[];
+  /** Brush UI mode: new strokes subtract coverage. */
+  brushErase?: boolean;
 }
 
 export interface LocalGrade {
@@ -164,6 +166,7 @@ export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
     highlights: clamp(a.highlights, -100, 100),
     shadows: clamp(a.shadows, -100, 100),
     ...(a.kind === 'brush' && { strokes: clampBrush(a.strokes) }),
+    ...(a.kind === 'brush' && a.brushErase === true ? { brushErase: true } : {}),
   };
 }
 
@@ -204,6 +207,7 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
         highlights: num(o.highlights, 0),
         shadows: num(o.shadows, 0),
         ...(kind === 'brush' && { strokes: clampBrush(o.strokes) }),
+        ...(kind === 'brush' && o.brushErase === true ? { brushErase: true } : {}),
       }),
     );
     if (out.length >= 16) break;
