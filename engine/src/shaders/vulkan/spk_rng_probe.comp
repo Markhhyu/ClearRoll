@@ -26,7 +26,7 @@ void main() {
         float v;
         if (meta[3] == 1u) v = rng_next(rng);
         else if (meta[3] == 2u) v = poisson(rng, p[0]);
-        else if (meta[3] == 3u) v = layer_draw(rng, p[0], p[1], p[2], p[3]);
+        else if (meta[3] == 3u) v = layer_draw(rng, p[0], p[1], p[2], p[3], 0.0);
         else v = rng_normal(rng);
         dst[i] = floatBitsToUint(v);
     }
