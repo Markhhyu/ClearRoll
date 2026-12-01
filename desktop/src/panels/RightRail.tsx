@@ -225,6 +225,10 @@ function LatitudePlot({ reply }: { reply: LatitudeReply | null }) {
         <span className="latitude-stat latitude-stat-in">{t('latitudeWithin')} {pct(total - below - above)} %</span>
         <span className="latitude-stat">{t('latitudeAbove')} {pct(above)} %</span>
       </div>
+      <div className="caption latitude-color-note" data-testid="latitude-color-note">
+        {tz('The bars are tonal latitude. Colour is narrower: about 4.2–4.4 stops, and below about −3.5 EV the film keeps no usable colour, so shadows recover as grey.',
+            '上面的条是色调宽容度。色彩更窄：约 4.2–4.4 档；低于约 −3.5 EV 时负片已没有可用色彩，提亮后仍是灰的。')}
+      </div>
     </>
   );
 }
