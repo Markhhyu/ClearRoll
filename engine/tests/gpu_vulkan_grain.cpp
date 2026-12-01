@@ -335,7 +335,12 @@ bool check_grain_realistic(Gpu* gpu, std::string& error) {
     static const double kUniformity[3] = {0.97, 0.99, 0.97};
     const double query = 0.7250;
 
-    std::vector<float> xa(K * 3), inv((K - 1) * 3), y(K * 9), lp(36);
+    // Same folded-Poisson slot as above: the layer shader reads past the
+    // per-layer block, and this buffer used to end before it. llvmpipe (Mesa
+    // 25/LLVM 20) read a neighbour that switched the folded path on, which
+    // collapsed channel 0's variance to a seventh of the model; Mesa 26 and the
+    // NVIDIA driver read zero and passed.
+    std::vector<float> xa(K * 3), inv((K - 1) * 3), y(K * 9), lp(37);
     std::vector<float> cmy(count * 3);
     uint32_t streams[9];
     for (uint32_t ch = 0; ch < 3; ++ch) {
@@ -353,6 +358,7 @@ bool check_grain_realistic(Gpu* gpu, std::string& error) {
                 y[k * 9 + col] = float(kTarget[sl][ch] * (double(xa[k * 3 + ch]) / query));
         }
     }
+    lp[36] = 0.0f;
     for (uint32_t i = 0; i < count; ++i)
         for (uint32_t ch = 0; ch < 3; ++ch) cmy[i * 3 + ch] = float(query);
 
