@@ -62,7 +62,7 @@ const SchemaField kFields[] = {
     {"grain_active",             "film_render.grain.active",              B, SHOOT, false, 0, 0, false},
     {"grain_sublayers_active",   "film_render.grain.sublayers_active",    B, SHOOT, false, 0, 0, false},
     {"dir_couplers_active",      "film_render.dir_couplers.active",       B, SHOOT, false, 0, 0, false},
-    {"dir_couplers_amount",      "film_render.dir_couplers.amount",       F, SHOOT, true, 0.0, 4.0, false},
+{"dir_couplers_amount",      "film_render.dir_couplers.amount",       F, SHOOT, true, 0.0, kMaxDirCouplersAmount, false},
     {"density_curve_gamma",      "film_render.density_curve_gamma",       F, SHOOT, true, 0.2, 4.0, false},
     {"input_color_space",        "io.input_color_space",                  S, SHOOT, false, 0, 0, false},
     {"input_cctf_decoding",      "io.input_cctf_decoding",                B, SHOOT, false, 0, 0, false},
