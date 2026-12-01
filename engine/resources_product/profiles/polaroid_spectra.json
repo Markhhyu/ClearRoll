@@ -7,7 +7,7 @@
   "citation": "Format alias of a modelled emulsion; see notes.",
   "datasource": "Published product facts only (format, ISO, layer count). Sensitometry is the base stock's."
  },
- "info": {
+ "info": {"iso": 600, 
   "stock": "polaroid_spectra",
   "name": "Polaroid Spectra (600 emulsion, wide)",
   "type": "positive",

@@ -7,7 +7,7 @@
   "citation": "Parametric estimate; see notes.provenance.",
   "datasource": "Published facts only: integral dye-diffusion-transfer layer order, nominal film speeds, measured print Dmax/Dmin, layer band centres. Spectral shapes and curve widths are modelled."
  },
- "info": {
+ "info": {"iso": 600, 
   "stock": "polaroid_600",
   "name": "Polaroid 600 (estimated)",
   "type": "positive",
