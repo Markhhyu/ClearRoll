@@ -25,6 +25,17 @@
     ]
   },
   {
+    "name": "exposure_time_s",
+    "path": "camera.exposure_time_s",
+    "type": "float",
+    "layer": "shoot",
+    "live": false,
+    "range": [
+      0.0,
+      3600.0
+    ]
+  },
+  {
     "name": "auto_exposure",
     "path": "camera.auto_exposure",
     "type": "bool",

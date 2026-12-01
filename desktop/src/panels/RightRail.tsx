@@ -306,6 +306,20 @@ function CameraSection() {
       {p.autoExposure && <div className="caption num" data-testid="automatic-exposure">
         {baseline === null ? tz('Metering…', '正在测光…') : tz(`Auto ${signed(2)(baseline)} EV · slider shows total`, `自动补偿 ${signed(2)(baseline)} EV · 滑条显示总曝光`)}
       </div>}
+      <div className="row" data-testid="exposure-time">
+        <span className="row-label">{tz('Shutter (s)', '快门（秒）')}</span>
+        <NumberField
+          value={p.exposureTimeS}
+          decimals={3}
+          disabled={!!state.pair}
+          onCommit={(v) => setParams((q) => ({ ...q, exposureTimeS: Math.min(3600, Math.max(0, v)) }))}
+        />
+        <span className="caption">
+          {p.exposureTimeS > 0
+            ? tz('Reciprocity applies where the film profile has a table.', '片种有互易律表时会自动补偿。')
+            : tz('0 = unknown', '0 = 未知')}
+        </span>
+      </div>
       <ScrubSlider
         label={t('cameraTemperature')}
         sublabel={<AsShotLine on={wb.boxes.temp} enabled={!!wb.asShot && !wb.reason} onChange={(v) => setDecode((d) => applyBoxes(d, wb.asShot, { temp: v }))} />}
