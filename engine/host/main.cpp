@@ -1928,6 +1928,8 @@ Json m_export_cube(const Request& q) {
     // the minilab catalog uses; do not invent an OCIO interpretation here.
     fs::path manifest_path = path;
     manifest_path.replace_extension(".manifest.json");
+    fs::path ocio_path = path;
+    ocio_path.replace_extension(".ocio");
     std::vector<char> profile_bytes;
     const fs::path profile_path = g.resources / "profiles" / (stock + ".json");
     {
@@ -1948,15 +1950,69 @@ Json m_export_cube(const Request& q) {
     manifest.set("profile", str(path_utf8(profile_path.lexically_relative(g.resources))));
     manifest.set("profile_fnv1a64", str(profile_bytes.empty()
         ? "unavailable" : fnv1a_hex(profile_bytes.data(), profile_bytes.size())));
+    std::string output_space = "Display P3";
+    bool output_cctf = true;
+    {
+        const char* catalog_text = spk_print_lut_catalog(g.engine);
+        Json catalog;
+        std::string parse_error;
+        if (catalog_text && Json::parse(catalog_text, catalog, parse_error)) {
+            const Json& entry = catalog.at(stock);
+            if (entry.is_object()) {
+                if (entry.at("output_color_space").is_string())
+                    output_space = entry.at("output_color_space").as_string();
+                if (entry.at("output_cctf_encoding").is_bool())
+                    output_cctf = entry.at("output_cctf_encoding").as_bool();
+            }
+        }
+    }
+    manifest.set("output_color_space", str(output_space));
+    manifest.set("output_cctf_encoding", Json(output_cctf));
+    manifest.set("ocio", str(path_utf8(ocio_path.filename())));
     manifest.set("input_domain", str("normalised negative density 0..1"));
-    manifest.set("note", str("FNV-1a 64-bit identity; no OCIO colour-space claim"));
+    manifest.set("note", str("FNV-1a 64-bit identity; OCIO is a NamedTransform over normalised density, not a scene-linear RGB space"));
     const std::string manifest_text = manifest.dump();
     if (!write_file_atomic(manifest_path, std::vector<uint8_t>(manifest_text.begin(), manifest_text.end()),
+                           q.params.at("overwrite").as_bool(false), error))
+        throw HostError{"io_error", error};
+    // P1-11b: a utility OCIO named transform, not a scene-linear colour space.
+    // The LUT's input is normalised negative density; its output is the
+    // catalog's encoded display space.  Keep this a NamedTransform so OCIO
+    // never claims the density axes are RGB.
+    const std::string output_name = output_space + (output_cctf ? " (encoded)" : " (linear)");
+    const std::string cube_name = path_utf8(path.filename());
+    const std::string transform_name = "SpektraLab Print " + stock;
+    std::string ocio =
+        "ocio_profile_version: 2\n"
+        "name: SpektraLab Print LUT " + stock + "\n"
+        "description: Normalised negative density to " + output_name + "; see the sibling manifest.\n"
+        "roles:\n"
+        "  default: SpektraLab Negative Density\n"
+        "  data: SpektraLab Negative Density\n"
+        "colorspaces:\n"
+        "  - !<ColorSpace>\n"
+        "    name: SpektraLab Negative Density\n"
+        "    family: SpektraLab\n"
+        "    isdata: true\n"
+        "    bitdepth: 32f\n"
+        "  - !<ColorSpace>\n"
+        "    name: " + output_name + "\n"
+        "    family: SpektraLab\n"
+        "    isdata: false\n"
+        "    bitdepth: 10\n"
+        "named_transforms:\n"
+        "  - !<NamedTransform>\n"
+        "    name: " + transform_name + "\n"
+        "    family: SpektraLab\n"
+        "    description: Normalised negative density to " + output_name + ".\n"
+        "    transform: !<FileTransform> {src: \"" + cube_name + "\", interpolation: tetrahedral}\n";
+    if (!write_file_atomic(ocio_path, std::vector<uint8_t>(ocio.begin(), ocio.end()),
                            q.params.at("overwrite").as_bool(false), error))
         throw HostError{"io_error", error};
     Json r = Json::object();
     r.set("path", str(path_utf8(path)));
     r.set("manifest_path", str(path_utf8(manifest_path)));
+    r.set("ocio_path", str(path_utf8(ocio_path)));
     r.set("size", number(size));
     return r;
 }
