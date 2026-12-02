@@ -57,6 +57,12 @@ import { PreviewQueue } from './previewQueue';
 import { tz } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
 import { clampZoom, steppedZoom } from '@shared/zoom';
+import {
+  VIEW_INITIAL, applyFitZoom, currentFitZoom, mergeView, resizeCanvas,
+  setComparePosition as setComparePositionState, setComparing as setComparingState,
+  setDisplaySpace as setDisplaySpaceState, showOriginal,
+  type ViewSliceState, type ViewState,
+} from './view';
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
 
@@ -75,15 +81,6 @@ export type AutoLevelStatus =
 /** Under this the frame is left alone: straightening a tenth of a degree only
  * shrinks the crop. */
 export const AUTO_LEVEL_LEVEL_DEG = 0.15;
-
-export interface ViewState {
-  /** Fit the output to the canvas; when false, `zoom` is native px → device px. */
-  fit: boolean;
-  zoom: number;
-  /** Pan: the output point (0…1) at the canvas centre. */
-  cx: number;
-  cy: number;
-}
 
 export interface UndoEntry {
   noFilm?: boolean;
@@ -106,7 +103,7 @@ export interface LatitudeState {
 }
 const EMPTY_LATITUDE: LatitudeState = { reply: null, session: null, frame: null, stamp: null, failure: null, refusal: null };
 
-export interface SessionState {
+export interface SessionState extends ViewSliceState {
   // host
   hostState: HostState;
   hello: HelloResult | null;
@@ -153,16 +150,8 @@ export interface SessionState {
   /** Crop ▸ Auto level requests, answered by the canvas (see AutoLevelStatus). */
   autoLevelRequest: number;
   autoLevelStatus: AutoLevelStatus;
-  view: ViewState;
-  fitZoom: number;
-  /** The canvas in device px (the navigator draws the visible part from it). */
-  canvasPx: { width: number; height: number };
   radialMaskId: string | null;
   brushMaskId?: string | null;
-  showingOriginal: boolean;
-  comparing: boolean;
-  comparePosition: number;
-  displaySpace: 'srgb' | 'display-p3';
   /** Actual WebGL limit; null until the canvas has created its context. */
   maxTextureSize: number | null;
   // edits
@@ -219,13 +208,7 @@ const INITIAL: SessionState = {
   cropSnapshot: null,
   autoLevelRequest: 0,
   autoLevelStatus: { phase: 'idle' },
-  fitZoom: 1,
-  canvasPx: { width: 1, height: 1 },
-  view: { fit: true, zoom: 1, cx: 0.5, cy: 0.5 },
-  showingOriginal: false,
-  comparing: false,
-  comparePosition: 0.5,
-  displaySpace: 'srgb',
+  ...VIEW_INITIAL,
   maxTextureSize: null,
   undo: [],
   redo: [],
@@ -500,7 +483,7 @@ export function noteTextureLimit(maxTextureSize: number) {
 
 export function noteDisplaySpace(displaySpace: 'srgb' | 'display-p3') {
   if (get().displaySpace === displaySpace) return;
-  set({ displaySpace });
+  setDisplaySpaceState(set, get, displaySpace);
   if (hostViews() && !get().batchExporting) void requestPrint();
   void refreshOriginal();
 }
@@ -2499,7 +2482,7 @@ export { ZOOM_STEPS } from '@shared/zoom';
 
 export function setView(v: Partial<ViewState>) {
   const before = viewLongEdge(get());
-  set({ view: { ...get().view, ...v } });
+  mergeView(set, get, v);
   // Pan never changes detail; crossing a zoom/detail threshold requests a
   // fresh cached view, and the existing generation scheduler coalesces it.
   if (hostViews() && before !== viewLongEdge(get()) && !get().batchExporting) void requestPrint();
@@ -2517,19 +2500,17 @@ export function zoomStep(dir: 1 | -1, fitZoom: number) {
   const next = steppedZoom(cur, dir, fitZoom);
   if (next !== cur) setView({ fit: false, zoom: next });
 }
-export let currentFitZoom = 1;
+export { currentFitZoom };
 export function noteCanvasPx(width: number, height: number) {
   const c = get().canvasPx;
-  if (c.width !== width || c.height !== height) {
-    const before = viewLongEdge(get());
-    set({ canvasPx: { width, height } });
-    if (hostViews() && before !== viewLongEdge(get()) && !get().batchExporting) void requestPrint();
-    void refreshOriginal();
-  }
+  if (c.width === width && c.height === height) return;
+  const before = viewLongEdge(get());
+  resizeCanvas(set, get, width, height);
+  if (hostViews() && before !== viewLongEdge(get()) && !get().batchExporting) void requestPrint();
+  void refreshOriginal();
 }
 export function noteFitZoom(z: number) {
-  currentFitZoom = z;
-  if (Math.abs(get().fitZoom - z) > 1e-4) set({ fitZoom: z });
+  applyFitZoom(set, get, z);
 }
 
 export function editRadialMask(id: string | null) {
@@ -2566,17 +2547,16 @@ export function setTool(tool: Tool) {
 }
 export function setOriginal(on: boolean) {
   if (on && sourceGeometryFor(get().sidecar.params, get().sidecar.geometry, get().gate, get().sidecar.noFilm)) return;
-  set({ showingOriginal: on });
+  showOriginal(set, on);
   if (on) void refreshOriginal();
 }
 export function toggleCompare() {
   if (sourceGeometryFor(get().sidecar.params, get().sidecar.geometry, get().gate, get().sidecar.noFilm)) return;
-  set({ comparing: !get().comparing });
+  setComparingState(set, !get().comparing);
   if (get().comparing) void refreshOriginal();
 }
 export function setComparePosition(p: number) {
-  const v = clamp(p, 0, 1);
-  if (v !== get().comparePosition) set({ comparePosition: v });
+  setComparePositionState(set, get, p);
 }
 
 export function setPages(p: Partial<Pick<SessionState, 'exportOpen' | 'settingsOpen' | 'aboutOpen' | 'shortcutsOpen' | 'historyOpen' | 'batchExporting' | 'clipboardGroups'>>) {
