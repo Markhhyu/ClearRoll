@@ -304,7 +304,7 @@ function foregroundWork() {
   if (previewIdleTimer) clearTimeout(previewIdleTimer);
   previewIdleTimer = null;
   importPreviews.setForegroundBusy(true);
-  thumbs.setPaused(true);
+  thumbs.setPaused?.(true);
 }
 function resumePreviewsWhenIdle() {
   if (previewIdleTimer) clearTimeout(previewIdleTimer);
@@ -319,7 +319,7 @@ function resumePreviewsWhenIdle() {
       // where previews are useful; the editor gets the host.
       && !s.selection) {
         importPreviews.setForegroundBusy(false);
-        thumbs.setPaused(false);
+        thumbs.setPaused?.(false);
       }
   }, 1200);
 }

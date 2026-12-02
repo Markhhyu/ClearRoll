@@ -52,16 +52,24 @@ beforeEach(async () => {
 afterEach(() => { session.importPreviews.dispose(); vi.clearAllTimers(); vi.useRealTimers(); });
 
 describe('background import preview integration', () => {
+  // Opening a frame deliberately pauses import previews now; these cases are
+  // about the library queue, so return to the library after openFolder.
+  const openLibrary = async () => {
+    await session.openFolder('/owned');
+    session.sessionStore.setState({ selection: null });
+    session.importPreviews.setForegroundBusy(false);
+    session.importPreviews.setPaused(false);
+  };
   it('does not count an extracted camera preview whose cache write was rejected as prepared', async () => {
     fake.write.mockResolvedValue(false);
-    await session.openFolder('/owned');
+    await openLibrary();
     await vi.advanceTimersByTimeAsync(2500);
     expect(session.importPreviews.getSnapshot()).toMatchObject({ total: 2, completed: 0, skipped: 2, failed: 0 });
     expect(session.sessionStore.getState().lastError).toBeNull();
   });
 
   it('queues only RAW camera previews with explicit host support and never opens a background RAW session', async () => {
-    await session.openFolder('/owned');
+    await openLibrary();
     fake.thumbnail.mockClear();
     await vi.advanceTimersByTimeAsync(2500);
     expect(fake.thumbnail.mock.calls.map(([path, edge, embedded]) => [path, edge, embedded])).toEqual([
@@ -73,7 +81,7 @@ describe('background import preview integration', () => {
 
   it('does not prebuild by falling back to a legacy host RAW decode', async () => {
     ready(false);
-    await session.openFolder('/owned');
+    await openLibrary();
     fake.thumbnail.mockClear();
     await vi.advanceTimersByTimeAsync(2500);
     expect(fake.thumbnail).not.toHaveBeenCalled();
@@ -83,7 +91,7 @@ describe('background import preview integration', () => {
 
   it('reuses camera previews already on disk without extracting them again', async () => {
     fake.read.mockImplementation(async (key: string) => cameraKey(key).embeddedCameraPreview ? image('cached-camera') : null);
-    await session.openFolder('/owned');
+    await openLibrary();
     fake.thumbnail.mockClear();
     await vi.advanceTimersByTimeAsync(2500);
     expect(fake.thumbnail).not.toHaveBeenCalled();
@@ -138,8 +146,10 @@ describe('background import preview integration', () => {
     fake.forget.mockImplementation((key: string) => { events.push({ operation: 'forget', key }); });
     await session.openFolder('/owned');
     events.length = 0;
+    session.importPreviews.setForegroundBusy(false);
+    session.importPreviews.setPaused(false);
     await vi.advanceTimersByTimeAsync(2500);
-    const next = events.filter((event) => JSON.parse(event.key).sources[0] === '/owned/next.ARW');
+    const next = events.filter((event) => typeof event.key === 'string' && JSON.parse(event.key).sources[0] === '/owned/next.ARW');
     const full = next.findIndex((event) => event.operation === 'read' && JSON.parse(event.key).kind === 'print');
     const camera = next.findIndex((event) => event.operation === 'read' && cameraKey(event.key).embeddedCameraPreview);
     expect(full).toBeGreaterThanOrEqual(0);
@@ -154,7 +164,7 @@ describe('background import preview integration', () => {
       if (path === '/owned/next.ARW') return new Promise((resolve) => { finish = resolve; });
       return image();
     });
-    await session.openFolder('/owned');
+    await openLibrary();
     await vi.advanceTimersByTimeAsync(2000);
     expect(session.importPreviews.getSnapshot().current?.path).toBe('/owned/next.ARW');
     fake.write.mockClear();
@@ -172,7 +182,7 @@ describe('background import preview integration', () => {
       if (path === '/owned/next.ARW') throw new Error('embedded preview unavailable');
       return image();
     });
-    await session.openFolder('/owned');
+    await openLibrary();
     await vi.advanceTimersByTimeAsync(2500);
     expect(session.importPreviews.getSnapshot()).toMatchObject({ total: 2, completed: 1, failed: 1, pending: 0 });
     expect(session.sessionStore.getState().lastError).toBeNull();

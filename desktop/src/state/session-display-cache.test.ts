@@ -108,7 +108,7 @@ describe('persistent display warmup', () => {
     fake.render.mockImplementation(async (_sid: string, tier: string) => { events.push(`render:${tier}`); return { ...picture('full'), tier, ms: 1 }; });
     await vi.advanceTimersByTimeAsync(450);
     expect(events.indexOf('key:print')).toBeLessThan(events.indexOf('render:full'));
-    expect(fake.write).toHaveBeenCalledWith('snapshot:print', expect.objectContaining({ colorSpace: 'full' }), { retain: true });
+    expect(fake.write).toHaveBeenCalledWith('snapshot:print', expect.objectContaining({ colorSpace: 'full' }), { retain: true, category: 'print' });
     fake.write.mockClear(); session.setView({ fit: false, zoom: 1 }); await vi.advanceTimersByTimeAsync(450);
     expect(fake.write).not.toHaveBeenCalled();
   });
@@ -121,14 +121,14 @@ describe('persistent display warmup', () => {
     })![0];
     fake.peek.mockImplementation((key: string) => key === fullKey ? picture('resident-full') : null);
     fake.write.mockClear(); await session.requestPrint();
-    expect(fake.write.mock.calls.find(([, image]) => 'tier' in image && image.tier === 'live')?.[2]).toEqual({ retain: false });
+    expect(fake.write.mock.calls.find(([, image]) => 'tier' in image && image.tier === 'live')?.[2]).toEqual({ retain: false, category: 'print' });
 
     // The screen may still show a full image, but an exposure edit needs its
     // own exact-key live preview until that new full snapshot exists.
     session.sessionStore.setState({ sidecar: { ...state().sidecar,
       adjustments: { ...state().sidecar.adjustments, exposure: 0.75 } } });
     fake.write.mockClear(); await session.requestPrint();
-    expect(fake.write.mock.calls.find(([, image]) => 'tier' in image && image.tier === 'live')?.[2]).toEqual({ retain: true });
+    expect(fake.write.mock.calls.find(([, image]) => 'tier' in image && image.tier === 'live')?.[2]).toEqual({ retain: true, category: 'print' });
   });
 
   it('drops live and same-source camera RAM before retaining the full picture', async () => {
