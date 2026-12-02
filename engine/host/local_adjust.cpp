@@ -103,6 +103,43 @@ double brush_weight(const LocalLayer& layer, double x, double y) {
     return weight;
 }
 
+struct BrushMask {
+    uint32_t w = 0, h = 0;
+    std::vector<float> data;
+    float sample(double nx, double ny) const {
+        if (w == 0 || h == 0 || data.empty()) return 0.0f;
+        const double x = nx * double(w) - 0.5, y = ny * double(h) - 0.5;
+        const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
+        const double fx = x - x0, fy = y - y0;
+        const auto at = [&](int px, int py) {
+            px = std::clamp(px, 0, int(w) - 1);
+            py = std::clamp(py, 0, int(h) - 1);
+            return double(data[size_t(py) * w + size_t(px)]);
+        };
+        return float((at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) +
+                     (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy);
+    }
+};
+
+// A brush layer can contain hundreds of points. Evaluating that list for every
+// output pixel is O(width * height * points) and turns a 2560 px local edit
+// into a multi-second CPU pass. Rasterise once into a coarse mask (long edge
+// capped at 512) and bilinearly sample it for the grade.
+BrushMask build_brush_mask(const LocalLayer& layer, uint32_t w, uint32_t h) {
+    BrushMask mask;
+    if (layer.strokes.empty() || w == 0 || h == 0) return mask;
+    const double scale = std::min(1.0, 512.0 / double(std::max(w, h)));
+    mask.w = std::max(1u, uint32_t(std::ceil(double(w) * scale)));
+    mask.h = std::max(1u, uint32_t(std::ceil(double(h) * scale)));
+    mask.data.resize(size_t(mask.w) * mask.h);
+    for (uint32_t y = 0; y < mask.h; ++y)
+        for (uint32_t x = 0; x < mask.w; ++x)
+            mask.data[size_t(y) * mask.w + x] =
+                float(brush_weight(layer, (double(x) + 0.5) / double(mask.w),
+                                   (double(y) + 0.5) / double(mask.h)));
+    return mask;
+}
+
 double mask_weight(const LocalLayer& layer, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     const double nx = (double(x) + 0.5) / double(w);
     const double ny = (double(y) + 0.5) / double(h);
@@ -270,16 +307,25 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
     // one layer's weight depend on the layers before it.
     SubjectMask subject;
     if (has_subject) subject = build_subject_mask(rgb, w, h, mask_key, source);
+    std::vector<BrushMask> brush_masks(layers.size());
+    for (size_t li = 0; li < layers.size(); ++li)
+        if (layers[li].kind == 3) brush_masks[li] = build_brush_mask(layers[li], w, h);
     for (uint32_t y = 0; y < h; ++y) {
         float* row = rgb + size_t(y) * w * 3;
         for (uint32_t x = 0; x < w; ++x) {
             float* pixel = row + size_t(x) * 3;
-            for (const LocalLayer& layer : layers) {
+            for (size_t li = 0; li < layers.size(); ++li) {
+                const LocalLayer& layer = layers[li];
                 double weight;
                 if (layer.kind == 2) {
                     const double nx = (double(x) + 0.5) / double(w);
                     const double ny = (double(y) + 0.5) / double(h);
                     weight = subject_weight(layer, subject, nx, ny);
+                } else if (layer.kind == 3) {
+                    const double nx = (double(x) + 0.5) / double(w);
+                    const double ny = (double(y) + 0.5) / double(h);
+                    weight = brush_masks[li].sample(nx, ny);
+                    if (layer.invert) weight = 1.0 - weight;
                 } else {
                     weight = mask_weight(layer, x, y, w, h);
                 }
