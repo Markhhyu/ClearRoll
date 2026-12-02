@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "json.hpp"
@@ -21,8 +22,15 @@
 
 namespace spkhost {
 
+struct BrushStroke {
+    std::vector<std::pair<double, double>> points;  // normalised frame coordinates
+    double radius = 0.04;                            // fraction of frame width
+    double feather = 0.5;                            // fraction of the radius
+    bool erase = false;
+};
+
 struct LocalLayer {
-    int kind = 0;  // 0 = linear gradient, 1 = radial, 2 = subject (invert = background)
+    int kind = 0;  // 0 = linear, 1 = radial, 2 = subject, 3 = brush
     // Linear gradient: the mask ramps from 0 at (x0,y0) to 1 at (x1,y1).
     double x0 = 0.5, y0 = 0.0, x1 = 0.5, y1 = 1.0;
     // Normalised centre and horizontal radius. A missing vertical radius uses the legacy aspect rule.
@@ -40,6 +48,7 @@ struct LocalLayer {
     double tint = 0.0;         // positive = magenta
     double highlights = 0.0;
     double shadows = 0.0;
+    std::vector<BrushStroke> strokes;  // brush only
 };
 
 // Parses `adjustments.localAdjustments`. An absent/empty array yields an empty

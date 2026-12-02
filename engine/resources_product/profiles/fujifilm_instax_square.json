@@ -7,7 +7,7 @@
   "citation": "Format alias of a modelled emulsion; see notes.",
   "datasource": "Published product facts only (format, ISO, layer count). Sensitometry is the base stock's."
  },
- "info": {
+ "info": {"grain_structure": {"status":"no_public_data","source":"no public grain structure; estimated emulsion","confidence":"none"}, 
   "stock": "fujifilm_instax_square",
   "name": "Fujifilm Instax SQUARE (mini emulsion)",
   "type": "positive",

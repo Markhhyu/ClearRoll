@@ -319,6 +319,7 @@ export async function exportFrame(
       pair: f.pair,
       instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption,
         { development: f.development, gloss: f.gloss, paper: f.paper }),
+      watermark: r.format === 'di' || !r.watermark?.text ? undefined : r.watermark,
       path: target.path, format: hostFormat(r), quality: r.format === 'jpeg' ? r.quality : undefined,
       tiff_compression: r.format === 'tiff' || r.format === 'di' ? r.tiffCompression ?? 'none' : undefined,
       embed_preview: r.format === 'tiff' ? r.embedsPreview ?? false : undefined,
@@ -359,6 +360,7 @@ export async function renderProof(
       pair: f.pair,
       instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption,
         { development: f.development, gloss: f.gloss, paper: f.paper }),
+      watermark: r.format === 'di' || !r.watermark?.text ? undefined : r.watermark,
       color_space: r.colorSpace, long_edge: r.format === 'di' ? 0 : r.longEdge,
       display, proof_long_edge: Math.max(1, Math.min(4096, Math.ceil(edge))), generation, progress_id: job.progressId,
     });

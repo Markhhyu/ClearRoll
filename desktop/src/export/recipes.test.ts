@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RECIPES, editRecipe, decodeRecipes, hostFormat, resolveTarget, stem, stockToken } from './recipes';
+import { DEFAULT_RECIPES, editRecipe, decodeRecipes, hostFormat, recipeSummary, resolveTarget, stem, stockToken } from './recipes';
 
 const ctx = { originalName: 'image_1', filmStock: 'Portra_400', printStock: 'Vision_2383', date: new Date(2026, 9, 6) };
 
@@ -30,6 +30,21 @@ describe('export recipes', () => {
 
   it('host formats', () => {
     expect(DEFAULT_RECIPES.map(hostFormat)).toEqual(['jpeg', 'tiff16', 'png', 'tiff16']);
+  });
+
+  it('offers the HDR Cineon DI as a wide-latitude entry', () => {
+    const di = DEFAULT_RECIPES.find((r) => r.format === 'di')!;
+    expect(di.name).toContain('HDR');
+    expect(di.name).toContain('wide latitude');
+    expect(recipeSummary(di)).toContain('Cineon');
+    expect(hostFormat(di)).toBe('tiff16');
+  });
+
+  it('keeps a watermark in the recipe', () => {
+    const watermark = { text: 'SPK', position: 'bottom-right' as const, opacity: 0.6, size: 0.035 };
+    const recipes = decodeRecipes([{ ...DEFAULT_RECIPES[0], watermark }]);
+    const r = recipes.find((recipe) => recipe.watermark);
+    expect(r?.watermark).toEqual(watermark);
   });
 
   it('reads a hand-edited file leniently', () => {

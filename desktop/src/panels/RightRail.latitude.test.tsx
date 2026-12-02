@@ -53,6 +53,35 @@ it('keeps unsupported controls visibly disabled and exposes the RAW neutral pick
   expect((div.querySelector('[data-testid=placement-highlight] input') as HTMLInputElement).disabled).toBe(true);
   expect(div.querySelector('[data-section=scenePlacement]')?.textContent).toContain('not available with this engine');
 });
+it('explains that colour latitude is narrower than the tonal plot', () => {
+  const note = div.querySelector('[data-testid=latitude-color-note]')!;
+  expect(note.textContent).toContain('4.2');
+  expect(note.textContent).toContain('colour');
+  expect(note.textContent).toContain('−3.5');
+});
+
+it('offers a shutter-time field for long-exposure reciprocity', () => {
+  const row = div.querySelector('[data-testid=exposure-time]')!;
+  const input = row.querySelector('input') as HTMLInputElement;
+  expect(input.value).toBe('0.000');
+  expect(row.textContent).toContain('0 = unknown');
+});
+
+it('adds a brush layer and opens its paint mode', async () => {
+  await act(async () => { settingsStore.setState({ parametersTab: 'postDev' }); });
+  const add = div.querySelector('[data-testid=local-add-brush]')!;
+  await act(async () => { add.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  const local = sessionStore.getState().sidecar.adjustments.local ?? [];
+  const brush = local[local.length - 1]!;
+  expect(brush.kind).toBe('brush');
+  expect(brush.strokes).toEqual([]);
+  expect(sessionStore.getState().brushMaskId).toBe(brush.id);
+  expect(div.querySelector('[data-testid=local-brush-place]')).not.toBeNull();
+  const erase = div.querySelector('[role=checkbox][aria-label=Erase]')!;
+  await act(async () => { erase.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  const updated = (sessionStore.getState().sidecar.adjustments.local ?? []).find((l) => l.id === brush.id)!;
+  expect(updated.brushErase).toBe(true);
+});
 it('enables lens correction only for a matched profile and preserves the per-photo preference', async () => {
   const lensRow = () => div.querySelector('[data-testid=lens-correction]')!;
   expect(lensRow().getAttribute('aria-disabled')).toBe('true');

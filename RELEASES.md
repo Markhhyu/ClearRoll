@@ -42,6 +42,37 @@ link. Both installer names on that release contain the same bytes.
 
 ## History
 
+### v2.3.0 — 局部笔刷、拍立得相纸与长曝 / Brush masks, instant paper and long exposures
+
+<h4 id="cn-2.3.0">新增</h4>
+
+- **局部笔刷蒙版**：在局部调整里可以直接在照片上涂改，支持擦除、笔刷大小和柔度；局部调整的反馈改为画布实时的预览层。
+- **导出水印**：导出配方可设置文字、位置、透明度和字号，水印写进文件，不进入胶片或相纸模型。
+- **打印 LUT 交付**：导出 `.cube` 时同时生成身份清单和 OCIO NamedTransform，记录相纸、尺寸与 profile 哈希。
+- **长曝光互易律**：相机面板新增快门时间；Pro 400H 与 Superia X-Tra 400 按厂商表自动补偿。
+- **高光重建**：RAW 高光裁切时按邻域比值恢复单通道，减少高光偏色。
+- **颗粒与 ISO 数据**：50D 使用测得的团簇结构，消费级彩色采用 Gold 400 / Fuji 400 的类锚点，29 款片种补上 ISO。
+- **色彩纬度提示**：局部调整面板标出约 4.2–4.4 档的彩色可用范围，和更宽的影调范围区分。
+- **拍立得工作台**：胶片与拍立得分成独立标签页；拍立得包含 31 款相纸边框，可按经典、彩色、图案、金属筛选。
+- **可自定义底边**：日期、胶片、快门、光圈、ISO 可单独开关，支持日期样式、自定义模板与中文手写字体。
+- **真实画幅与相纸质感**：按 600/SX-70/i-Type、Spectra、Instax mini/SQUARE/WIDE 的真实像区比例裁切；纸面加入低频纹理与边角衰减，画布和软打样显示圆角。
+- **圆角导出与分辨率限制**：PNG 写入透明圆角切口，JPEG/TIFF 保持直角不再出现白角；拍立得按 7–10 lp/mm 的公开分辨率带加入轻 MTF 限制。
+
+<h4 id="en-2.3.0">New</h4>
+
+- **Local brush masks**: paint directly on the photo in Local Adjustments, with erase, size and softness; local feedback now uses a live canvas preview.
+- **Export watermark**: recipe text, position, opacity and size are written into the exported file, outside the film and paper model.
+- **Print LUT delivery**: exporting a `.cube` also writes an identity manifest and an OCIO NamedTransform with the paper, size and profile hashes.
+- **Long-exposure reciprocity**: the camera panel gains a shutter time; Pro 400H and Superia X-Tra 400 apply the manufacturer's correction.
+- **Highlight reconstruction**: clipped RAW channels are recovered from neighbouring ratios to reduce coloured highlight fringes.
+- **Grain and ISO data**: 50D uses its measured clump structure, consumer colour stocks take the Gold 400 / Fuji 400 class anchor, and 29 films declare an ISO.
+- **Colour-latitude note**: Local Adjustments shows the roughly 4.2–4.4 stop colour window separately from the wider tonal range.
+- **Instant workbench**: film and instant stocks now live in separate tabs; instant film includes 31 paper borders, filterable as classic, colour, pattern and metallic.
+- **Custom foot**: date, film, shutter, aperture and ISO each toggle independently, with date styles, a custom template and a Chinese handwritten face.
+- **Real frame and paper**: crop to the real 600/SX-70/i-Type, Spectra and Instax mini/SQUARE/WIDE image window; the paper gains low-frequency texture and corner falloff, with rounded corners in the canvas and proof.
+- **Rounded export and resolution**: PNG writes a transparent rounded cut-out while JPEG/TIFF stay square instead of showing white corners; instant prints take a light 7–10 lp/mm MTF limit.
+
+
 ### v2.2.1 — 颗粒重标定：HP5 Plus 与 VISION3 / Grain recalibration for HP5 Plus and the VISION3 stocks
 
 <h4 id="cn-2.2.1">画质</h4>

@@ -42,6 +42,7 @@
 #include "instant_caption.hpp"
 #include "instant_finish.hpp"
 #include "instant_mtf.hpp"
+#include "watermark.hpp"
 #include "lens_correction.hpp"
 #include "pair_source.hpp"
 #include "white_balance.hpp"
@@ -1545,6 +1546,41 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     }
     if (cineon && instant_frame_active)
         throw HostError{"bad_request", "instant_frame cannot be written into a Digital Intermediate"};
+    spkhost::WatermarkSpec watermark;
+    bool watermark_active = false;
+    {
+        const Json& spec = q.params.at("watermark");
+        if (!spec.is_null()) {
+            if (!spec.is_object()) throw HostError{"bad_request", "watermark must be an object"};
+            if (!spec.at("text").is_string()) throw HostError{"bad_request", "watermark.text must be a string"};
+            watermark.text = spec.at("text").as_string();
+            if (watermark.text.empty() || watermark.text.size() > 200)
+                throw HostError{"bad_request", "watermark.text must be 1..200 characters"};
+            if (spec.has("position")) {
+                if (!spec.at("position").is_string()) throw HostError{"bad_request", "watermark.position must be a string"};
+                watermark.position = spec.at("position").as_string();
+                if (watermark.position != "bottom-right" && watermark.position != "bottom-left" &&
+                    watermark.position != "top-right" && watermark.position != "top-left" &&
+                    watermark.position != "center")
+                    throw HostError{"bad_request", "unknown watermark.position"};
+            }
+            if (!spec.at("opacity").is_null()) {
+                if (!spec.at("opacity").is_number()) throw HostError{"bad_request", "watermark.opacity must be a number"};
+                watermark.opacity = spec.at("opacity").as_double();
+                if (watermark.opacity < 0.05 || watermark.opacity > 1.0)
+                    throw HostError{"bad_request", "watermark.opacity must be 0.05..1"};
+            }
+            if (!spec.at("size").is_null()) {
+                if (!spec.at("size").is_number()) throw HostError{"bad_request", "watermark.size must be a number"};
+                watermark.size = spec.at("size").as_double();
+                if (watermark.size < 0.01 || watermark.size > 0.20)
+                    throw HostError{"bad_request", "watermark.size must be 0.01..0.20"};
+            }
+            watermark_active = true;
+        }
+    }
+    if (cineon && watermark_active)
+        throw HostError{"bad_request", "watermark cannot be written into a Digital Intermediate"};
     Json view_params = q.params;
     if (cineon) { view_params.set("color_space", str("prophoto")); view_params.set("long_edge", number(0)); }
     auto req = view_request(view_params, true);
@@ -1714,6 +1750,9 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
             spkhost::apply_instant_gloss(*proof_payload, v.width, v.height, 4, instant_gloss);
             spkhost::round_instant_corners(*proof_payload, v.width, v.height, 4);
         }
+        if (watermark_active)
+            spkhost::draw_watermark(*proof_payload, v.width, v.height, 4, watermark,
+                                    g.resources / "fonts" / "LiberationSans-Bold.ttf");
         Json image = Json::object();
         image.set("width", number(v.width)); image.set("height", number(v.height));
         image.set("row_bytes", number(double(v.width) * 4)); image.set("format", str("rgba8"));
@@ -1763,6 +1802,9 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     std::vector<uint8_t> corner_alpha;
     if (instant_frame_active && format == "png")
         corner_alpha = spkhost::instant_corner_alpha(v.width, v.height);
+    if (watermark_active)
+        spkhost::draw_watermark(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, watermark,
+                                g.resources / "fonts" / "LiberationSans-Bold.ttf");
     Json lut_paths = Json::array();
     if (cineon) {
         if (v.preview_rgb.size() != size_t(v.preview_width) * v.preview_height * 3)
@@ -1888,6 +1930,15 @@ Json m_write_image(const Request& q) {
     return r;
 }
 
+std::string fnv1a_hex(const void* data, size_t count) {
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < count; ++i) h = (h ^ bytes[i]) * 1099511628211ULL;
+    char out[17];
+    std::snprintf(out, sizeof(out), "%016llx", static_cast<unsigned long long>(h));
+    return out;
+}
+
 Json m_export_cube(const Request& q) {
     need_engine();
     const std::string stock = require_string(q.params, "print_stock");
@@ -1900,8 +1951,96 @@ Json m_export_cube(const Request& q) {
     std::string error;
     if (!write_file_atomic(path, std::vector<uint8_t>(text.begin(), text.end()), q.params.at("overwrite").as_bool(false), error))
         throw HostError{"io_error", error};
+    // P1-11a: a cube without its identity is not deliverable data.  Record the
+    // print profile bytes and the exact LUT payload with the same FNV-1a 64
+    // the minilab catalog uses; do not invent an OCIO interpretation here.
+    fs::path manifest_path = path;
+    manifest_path.replace_extension(".manifest.json");
+    fs::path ocio_path = path;
+    ocio_path.replace_extension(".ocio");
+    std::vector<char> profile_bytes;
+    const fs::path profile_path = g.resources / "profiles" / (stock + ".json");
+    {
+        std::ifstream profile(profile_path, std::ios::binary | std::ios::ate);
+        if (profile && profile.tellg() >= 0) {
+            profile_bytes.resize(size_t(profile.tellg()));
+            profile.seekg(0);
+            profile.read(profile_bytes.data(), std::streamsize(profile_bytes.size()));
+        }
+    }
+    Json manifest = Json::object();
+    manifest.set("schema", number(1));
+    manifest.set("host_version", str(SPEKTRALAB_HOST_VERSION));
+    manifest.set("print_stock", str(stock));
+    manifest.set("lut_size", number(size));
+    manifest.set("lut_format", str("cube"));
+    manifest.set("lut_fnv1a64", str(fnv1a_hex(text.data(), text.size())));
+    manifest.set("profile", str(path_utf8(profile_path.lexically_relative(g.resources))));
+    manifest.set("profile_fnv1a64", str(profile_bytes.empty()
+        ? "unavailable" : fnv1a_hex(profile_bytes.data(), profile_bytes.size())));
+    std::string output_space = "Display P3";
+    bool output_cctf = true;
+    {
+        const char* catalog_text = spk_print_lut_catalog(g.engine);
+        Json catalog;
+        std::string parse_error;
+        if (catalog_text && Json::parse(catalog_text, catalog, parse_error)) {
+            const Json& entry = catalog.at(stock);
+            if (entry.is_object()) {
+                if (entry.at("output_color_space").is_string())
+                    output_space = entry.at("output_color_space").as_string();
+                if (entry.at("output_cctf_encoding").is_bool())
+                    output_cctf = entry.at("output_cctf_encoding").as_bool();
+            }
+        }
+    }
+    manifest.set("output_color_space", str(output_space));
+    manifest.set("output_cctf_encoding", Json(output_cctf));
+    manifest.set("ocio", str(path_utf8(ocio_path.filename())));
+    manifest.set("input_domain", str("normalised negative density 0..1"));
+    manifest.set("note", str("FNV-1a 64-bit identity; OCIO is a NamedTransform over normalised density, not a scene-linear RGB space"));
+    const std::string manifest_text = manifest.dump();
+    if (!write_file_atomic(manifest_path, std::vector<uint8_t>(manifest_text.begin(), manifest_text.end()),
+                           q.params.at("overwrite").as_bool(false), error))
+        throw HostError{"io_error", error};
+    // P1-11b: a utility OCIO named transform, not a scene-linear colour space.
+    // The LUT's input is normalised negative density; its output is the
+    // catalog's encoded display space.  Keep this a NamedTransform so OCIO
+    // never claims the density axes are RGB.
+    const std::string output_name = output_space + (output_cctf ? " (encoded)" : " (linear)");
+    const std::string cube_name = path_utf8(path.filename());
+    const std::string transform_name = "SpektraLab Print " + stock;
+    std::string ocio =
+        "ocio_profile_version: 2\n"
+        "name: SpektraLab Print LUT " + stock + "\n"
+        "description: Normalised negative density to " + output_name + "; see the sibling manifest.\n"
+        "roles:\n"
+        "  default: SpektraLab Negative Density\n"
+        "  data: SpektraLab Negative Density\n"
+        "colorspaces:\n"
+        "  - !<ColorSpace>\n"
+        "    name: SpektraLab Negative Density\n"
+        "    family: SpektraLab\n"
+        "    isdata: true\n"
+        "    bitdepth: 32f\n"
+        "  - !<ColorSpace>\n"
+        "    name: " + output_name + "\n"
+        "    family: SpektraLab\n"
+        "    isdata: false\n"
+        "    bitdepth: 10\n"
+        "named_transforms:\n"
+        "  - !<NamedTransform>\n"
+        "    name: " + transform_name + "\n"
+        "    family: SpektraLab\n"
+        "    description: Normalised negative density to " + output_name + ".\n"
+        "    transform: !<FileTransform> {src: \"" + cube_name + "\", interpolation: tetrahedral}\n";
+    if (!write_file_atomic(ocio_path, std::vector<uint8_t>(ocio.begin(), ocio.end()),
+                           q.params.at("overwrite").as_bool(false), error))
+        throw HostError{"io_error", error};
     Json r = Json::object();
     r.set("path", str(path_utf8(path)));
+    r.set("manifest_path", str(path_utf8(manifest_path)));
+    r.set("ocio_path", str(path_utf8(ocio_path)));
     r.set("size", number(size));
     return r;
 }
@@ -1934,6 +2073,8 @@ void dispatch(const Request& q) {
     std::vector<uint8_t> payload;
     Json result;
     const std::string& m = q.method;
+    const auto dispatch_started = Clock::now();
+    log_line(1, "request " + m + " start");
     if (m == "hello") result = m_hello(q);
     else if (m == "params_schema") result = m_params_schema(q);
     else if (m == "print_lut_catalog") result = m_print_lut_catalog(q);
@@ -1966,6 +2107,7 @@ void dispatch(const Request& q) {
     else if (m == "export_di") result = m_export_di(q);
     else throw HostError{"unsupported", "unknown method '" + m + "'"};
     respond_ok(q.id, std::move(result), payload.data(), payload.size());
+    log_line(1, "request " + m + " " + std::to_string(ms_since(dispatch_started)) + " ms");
 }
 
 // --- threads ---------------------------------------------------------------------

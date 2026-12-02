@@ -90,6 +90,16 @@ struct GrainParams {
     /// third moment, negative above half density).  0 is the original Poisson
     /// path, bit for bit.  Set by `apply_stock_grain_structure`, not on the wire.
     double folded_poisson = 0.0;
+    /// 1 keeps the continuous aperture renormalisation for this stock (the
+    /// HP5 A/B hook and the folded-Poisson path); colour stocks use the
+    /// pitch-discrete kernel.  Not on the wire.
+    double legacy_continuous = 0.0;
+    /// P0-2: optional density-dependent grain shape.  The table is 27 samples
+    /// on a 0.1-density grid (0.0 .. 2.6), per channel, and multiplies the
+    /// grain's deviation only (mean untouched).  false disables it; 50D sets
+    /// it from kStockGrainShapes.  Not on the wire.
+    bool shape_active = false;
+    double shape_lut[3][27] = {};
 };
 
 struct HalationParams {
@@ -154,6 +164,12 @@ struct DirCouplersParams {
     double diffusion_tail_um = 200.0;
     double diffusion_tail_weight = 0.06;
 };
+
+// P0-3 safety gate: the one-step coupler inverse leaves its monotone domain
+// above the value the audit bisected (~1.736 on Portra 400; 50D measured
+// ~1.75).  The schema stops offering the unsupported range, and the matrix
+// helper clamps internal callers as a second line of defence.
+constexpr double kMaxDirCouplersAmount = 1.7;
 
 struct GlareParams {
     bool active = true;
@@ -289,6 +305,9 @@ struct DateImprintParams {
 struct DevelopmentParams {
     int trix_d76_minutes = 0;      // F-4017 large tank, 135; 0 keeps the stock profile
     bool active = false;
+    // 0 = C-41 (the Portra 800 fit), 1 = ECN-2 (the cinema negatives).
+    // Native-only: set by `apply_film_specifics`; not on the wire.
+    int process = 0;
     double push_stops = 0.0;       // -3..+3, 1/3-stop steps are the UI's
     double temperature_c = 20.0;   // 18..24; 20 °C is the process's own
 };
@@ -412,6 +431,10 @@ struct LensAberrationParams {
 struct CameraParams {
     double exposure_compensation_ev = 0.0;
     double exposure_baseline_ev = 0.0; // Frozen meter, applied before scene placement when AE is off.
+    /// Shutter time in seconds, 0 = unknown.  A profile's reciprocity table is
+    /// consulted only when this is positive; the default therefore changes
+    /// nothing.
+    double exposure_time_s = 0.0;
     bool auto_exposure = true;
     /// Which exposure intent the meter follows (RFC-015 §2.3). The default is
     /// the reference's own, and it stays: three of the seven names are the

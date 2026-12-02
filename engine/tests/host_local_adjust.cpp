@@ -326,6 +326,46 @@ void test_timing() {
     require(small_ms >= 0.0 && large_ms >= 0.0, "timing is finite");
 }
 
+void test_brush() {
+    const Image img = make_scene(256, 192);
+    spk::Json stroke = spk::Json::object();
+    spk::Json points = spk::Json::array();
+    spk::Json point = spk::Json::array();
+    point.push(spk::Json(0.5));
+    point.push(spk::Json(0.5));
+    points.push(std::move(point));
+    stroke.set("points", std::move(points));
+    stroke.set("radius", spk::Json(0.2));
+    stroke.set("feather", spk::Json(0.5));
+    spk::Json strokes = spk::Json::array();
+    strokes.push(std::move(stroke));
+    spk::Json layer = spk::Json::object();
+    layer.set("kind", spk::Json(std::string("brush")));
+    layer.set("exposure", spk::Json(1.0));
+    layer.set("strokes", std::move(strokes));
+    const std::vector<spkhost::LocalLayer> layers = parse_layers(make_adjustments(std::move(layer)));
+    require(layers.size() == 1 && layers[0].kind == 3, "brush parses as kind 3");
+    require(layers[0].strokes.size() == 1, "brush stroke parses");
+    const std::vector<float> out = graded(img, layers);
+    const double centre = recovered_weight(img, out, 128, 96, 1.0);
+    const double corner = recovered_weight(img, out, 2, 2, 1.0);
+    std::cout << "brush mask: centre weight " << centre << ", corner weight " << corner << "\n";
+    require(centre > 0.8, "brush centre is graded");
+    require(corner < 0.2, "brush corner is untouched");
+
+    // A just-created brush layer has no stroke yet. It must parse as a no-op,
+    // not reject the whole local-adjustment delta.
+    spk::Json empty = spk::Json::object();
+    empty.set("kind", spk::Json(std::string("brush")));
+    empty.set("exposure", spk::Json(1.0));
+    empty.set("strokes", spk::Json::array());
+    const std::vector<spkhost::LocalLayer> empty_layers = parse_layers(make_adjustments(std::move(empty)));
+    require(empty_layers.size() == 1 && empty_layers[0].strokes.empty(), "empty brush parses");
+    const std::vector<float> untouched = graded(img, empty_layers);
+    require(std::memcmp(untouched.data(), img.rgb.data(), img.rgb.size() * sizeof(float)) == 0,
+            "empty brush is a no-op");
+}
+
 }  // namespace
 
 int main() {
@@ -335,6 +375,7 @@ int main() {
         test_determinism();
         test_resolution_independence();
         test_fallbacks();
+        test_brush();
         test_timing();
         std::cout << "host local adjust: subject mask, parsing and clamping passed\n";
         return 0;

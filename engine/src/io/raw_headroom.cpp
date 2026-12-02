@@ -60,6 +60,58 @@ bool convert_camera_rgb_headroom(
 
     const std::uint32_t out_width = (flip & 4) ? height : width;
     const std::uint32_t out_height = (flip & 4) ? width : height;
+    // P1-9a: a clipped camera channel is reconstructed from the nearest
+    // unclipped pixels of the same colour.  The reference is the brightest
+    // unclipped channel in the target pixel; neighbours must have both that
+    // reference and the clipped channel unclipped, and their median ratio is
+    // propagated back.  All-clipped or reference-less pixels are left alone.
+    std::vector<float> camera_f(static_cast<std::size_t>(pixels) * 4);
+    for (std::size_t i = 0; i < pixels; ++i)
+        for (unsigned c = 0; c < 4; ++c) camera_f[i * 4 + c] = camera[i * 4 + c];
+    constexpr float kClip = 65535.0f;
+    constexpr int kRadius = 2;
+    for (std::uint32_t row = 0; row < height; ++row) {
+        for (std::uint32_t col = 0; col < width; ++col) {
+            const auto* source = camera + (std::size_t(row) * width + col) * 4;
+            float* target = camera_f.data() + (std::size_t(row) * width + col) * 4;
+            int clipped = 0;
+            int reference = -1;
+            float reference_value = 0.0f;
+            for (int c = 0; c < 3; ++c) {
+                if (source[size_t(c)] >= kClip) {
+                    ++clipped;
+                } else if (source[size_t(c)] > reference_value) {
+                    reference_value = source[size_t(c)];
+                    reference = c;
+                }
+            }
+            if (clipped == 0 || clipped == 3 || reference < 0 || !(reference_value > 0.0f)) continue;
+            for (int c = 0; c < 3; ++c) {
+                if (source[size_t(c)] < kClip) continue;
+                std::vector<float> ratios;
+                for (int dy = -kRadius; dy <= kRadius; ++dy) {
+                    const int y = int(row) + dy;
+                    if (y < 0 || y >= int(height)) continue;
+                    for (int dx = -kRadius; dx <= kRadius; ++dx) {
+                        if (dx == 0 && dy == 0) continue;
+                        const int x = int(col) + dx;
+                        if (x < 0 || x >= int(width)) continue;
+                        const std::uint16_t* neighbour =
+                            camera + (std::size_t(y) * width + std::size_t(x)) * 4;
+                        if (neighbour[size_t(c)] >= kClip ||
+                            !(neighbour[size_t(reference)] > 0.0f) ||
+                            neighbour[size_t(reference)] >= kClip) continue;
+                        ratios.push_back(neighbour[size_t(c)] / neighbour[size_t(reference)]);
+                    }
+                }
+                if (ratios.empty()) continue;
+                const auto middle = ratios.begin() + ratios.size() / 2;
+                std::nth_element(ratios.begin(), middle, ratios.end());
+                target[size_t(c)] = reference_value * *middle;
+            }
+        }
+    }
+
     std::vector<float> converted(static_cast<std::size_t>(pixels) * 3);
     const double output_scale = exposure_restore / 65535.0;
     for (std::uint32_t row = 0; row < out_height; ++row) {
@@ -68,7 +120,7 @@ bool convert_camera_rgb_headroom(
             std::uint32_t source_col = (flip & 4) ? row : col;
             if (flip & 2) source_row = height - 1 - source_row;
             if (flip & 1) source_col = width - 1 - source_col;
-            const auto* pixel = camera + (std::size_t(source_row) * width + source_col) * 4;
+            const auto* pixel = camera_f.data() + (std::size_t(source_row) * width + source_col) * 4;
             auto* destination = converted.data() + (std::size_t(row) * out_width + col) * 3;
             for (unsigned channel = 0; channel < 3; ++channel) {
                 const auto* coefficients = matrix.data() + channel * 4;
