@@ -6,7 +6,7 @@ import { addImportedFiles, emptyCatalog, type CatalogEntry } from '@shared/catal
 
 const { openCollection } = vi.hoisted(() => ({ openCollection: vi.fn(async (_folder: string, _files: unknown[], _focus?: string) => {}) }));
 
-vi.mock('./session', () => ({ openCollection }));
+vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: openCollection }));
 vi.mock('../platform', () => ({
   platform: () => ({ pathExists: async () => true }),
   baseName: (path: string) => path.split(/[\\/]/).pop() ?? path,

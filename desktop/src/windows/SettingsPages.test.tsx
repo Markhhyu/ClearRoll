@@ -7,7 +7,13 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('../host/transport', () => ({ inTauri: () => true }));
 vi.mock('../host/client', () => ({ host: () => ({ memoryReport: mocks.report }) }));
 vi.mock('../state/displayCache', () => ({ displayCacheStatus: mocks.cache, clearDisplayCache: mocks.clear, configureDisplayCache: mocks.configure, setDisplayCacheDirectory: mocks.directory }));
-vi.mock('../platform', () => ({ platform: () => ({ reveal: vi.fn(), openUrl: vi.fn(), pickFolder: mocks.pickFolder }) }));
+vi.mock('../platform', () => ({ platform: () => ({
+  reveal: vi.fn(), openUrl: vi.fn(), pickFolder: mocks.pickFolder,
+  agentAccessGet: () => mocks.invoke('agent_access_get'),
+  agentAccessSet: (enabled: boolean) => mocks.invoke('agent_access_set', { enabled }),
+  agentCliInstall: () => mocks.invoke('agent_cli_install'),
+  agentCliUninstall: () => mocks.invoke('agent_cli_uninstall'),
+}) }));
 vi.mock('../i18n', () => ({ tz: (s: string) => s }));
 vi.mock('../controls/controls', () => ({ ToggleRow: (p: { label: string; disabled: boolean; on: boolean; onChange: (v: boolean) => void }) =>
   <button disabled={p.disabled} aria-pressed={p.on} onClick={() => p.onChange(!p.on)}>{p.label}</button> }));

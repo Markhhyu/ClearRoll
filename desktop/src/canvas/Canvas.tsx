@@ -71,7 +71,7 @@ import { HistogramOverlay, histogramOf, type Histogram } from './histogram';
 import { publishOutput } from './output';
 import { useI18n } from '../i18n';
 import { settingsStore, useSettings } from '../state/settings';
-import { resolveDisplaySpace } from './colorSpace';
+import { resolveDisplaySpace } from '../image/colorSpace';
 import { inTauri } from '../host/transport';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';

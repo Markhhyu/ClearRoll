@@ -3,7 +3,7 @@
 // Uncropped on purpose (ARCHITECTURE §7.7): each surface applies geometry.
 
 import { hostPort } from '../ports/host';
-import { rgbaToURL } from './frames';
+import { rgbaToURL } from '../image/thumbnail';
 
 interface Entry {
   url: string;

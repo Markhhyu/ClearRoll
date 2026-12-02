@@ -61,19 +61,13 @@ implementations; W2/W3 move the call sites.
 
 A warning is a promise, not a permission: new code must not add one.
 
-## Known debt (baseline 2026-12-02)
+## Layer debts (cleared 2026-12-02)
 
-`npm run arch` currently reports **0 errors and 5 known-debt warnings**
-(2026-12-02, after five slices: every host call in `state/` now goes through
-`HostPort`, and the error class + message table live in `ports/` and `i18n/`):
-
-- `state-uses-ui` (1): `frames.ts` → `canvas/colorSpace` (the DOM thumbnail
-  encoder; it moves with that encoder, not with the pixel slots).
-- `library-uses-session` (2): `library.ts` imports `openCollection` from
-  `session.ts`; it becomes an app command in W2.
-- `ui-invokes-tauri` (2): `windows/DiagnosticSettings.tsx` and
-  `windows/SettingsPages.tsx` call `invoke` for settings/diagnostics; they
-  move behind `platform/` in W2.
+`npm run arch` reports **0 errors and 0 warnings** and runs with `--strict`:
+every host call in `state/` goes through `HostPort`, the display cache through
+`FrameCachePort`, the library's hand-off through `app/openCollection` +
+`app/selection`, and the settings windows through `platform/`. The gate now
+fails on any new violation; the list is empty on purpose.
 
 ## Target layers (W2 and later)
 
@@ -97,8 +91,8 @@ the L1 content-pack side of the same plan.
    must not go up between W1 and W2.
 2. W2 removes `state-uses-ui` and `library-uses-session`; W3 removes
    `state-uses-host` and `ui-invokes-tauri`.
-3. When the counter reaches zero, add `--strict` to `npm run arch` and the
-   rules become errors by default.
+3. The counter reached zero on 2026-12-02, so `npm run arch` runs with
+   `--strict`: a warning now fails the gate.
 4. Add a rule only when it can fail on a real violation; a rule nobody can
    violate is decoration.
 

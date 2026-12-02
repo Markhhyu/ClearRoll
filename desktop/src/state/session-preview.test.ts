@@ -10,7 +10,8 @@ const fake = vi.hoisted(() => ({
   frames: { print: null as RenderReply | null, original: null as RenderReply | null },
 }));
 vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => fake }));
-vi.mock('./frames', () => ({ frameImages: fake.frames, makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
+vi.mock('./frames', () => ({ frameImages: fake.frames }));
+vi.mock('../image/thumbnail', () => ({ makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
 vi.mock('../platform', () => ({
   platform: () => ({ log: (_level: string, message: string) => fake.logs.push(message), sidecarSave: async () => '', sidecarLoad: async () => null }),
   baseName: (path: string) => path.split('/').pop(), dirName: () => '/owned',

@@ -21,6 +21,14 @@ function base64(bytes: Uint8Array): string {
 export function tauriPlatform(): Platform {
   return {
     kind: 'tauri',
+    diagnosticsGet: () => invoke<unknown>('diagnostics_get'),
+    diagnosticsSet: (settings) => invoke<unknown>('diagnostics_set', { settings }),
+    diagnosticsSaveBundle: (path, summary, includePaths) => invoke<string>('diagnostics_save_bundle', { path, summary, includePaths }),
+    diagnosticsClearLogs: () => invoke<number>('diagnostics_clear_logs'),
+    agentAccessGet: () => invoke<unknown>('agent_access_get'),
+    agentAccessSet: (enabled) => invoke<unknown>('agent_access_set', { enabled }),
+    agentCliInstall: () => invoke<string>('agent_cli_install'),
+    agentCliUninstall: () => invoke<void>('agent_cli_uninstall'),
     listImages: (dir) => invoke<FileEntry[]>('list_images', { dir }),
     expandPaths: (paths) => invoke<FileEntry[]>('expand_paths', { paths }),
     renameImage: (from, to) => invoke<void>('rename_image', { from, to }),

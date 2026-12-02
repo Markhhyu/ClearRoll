@@ -23,7 +23,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "check": "npm run typecheck && npm run lint && npm run arch && npm run test",
-    "arch": "node scripts/arch-check.mjs",
+    "arch": "node scripts/arch-check.mjs --strict",
     "gen:strings": "node scripts/extract-strings.mjs",
     "gen:icons": "node scripts/gen-icons.mjs",
     "gen:assets": "node scripts/copy-assets.mjs",

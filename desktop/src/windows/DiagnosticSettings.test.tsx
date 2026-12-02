@@ -6,7 +6,13 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn(), pickSave: vi.fn(), pickFolder
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('../host/transport', () => ({ inTauri: () => true }));
 vi.mock('../host/client', () => ({ host: () => ({ memoryReport: async () => ({ total_bytes: 10 }), diagnostics: async () => ({ launch: { program: 'D:/private/host.exe' }, stderr_tail: ['private.NEF'] }) }) }));
-vi.mock('../platform', () => ({ platform: () => ({ pickSave: mocks.pickSave, pickFolder: mocks.pickFolder }) }));
+vi.mock('../platform', () => ({ platform: () => ({
+  pickSave: mocks.pickSave, pickFolder: mocks.pickFolder,
+  diagnosticsGet: () => mocks.invoke('diagnostics_get'),
+  diagnosticsSet: (settings: unknown) => mocks.invoke('diagnostics_set', { settings }),
+  diagnosticsSaveBundle: (path: string, summary: unknown, includePaths: boolean) => mocks.invoke('diagnostics_save_bundle', { path, summary, includePaths }),
+  diagnosticsClearLogs: () => mocks.invoke('diagnostics_clear_logs'),
+}) }));
 vi.mock('../i18n', () => ({ tz: (s: string) => s }));
 vi.mock('../controls/controls', () => ({
   ToggleRow: (p: { label: string; disabled: boolean; on: boolean; onChange: (v: boolean) => void }) => <button disabled={p.disabled} onClick={() => p.onChange(!p.on)}>{p.label}</button>,
