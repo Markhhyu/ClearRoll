@@ -206,8 +206,8 @@ export class Host {
   }): Promise<{ path: string; width: number; height: number; bytes: number }> {
     return (await this.call<{ path: string; width: number; height: number; bytes: number }>('export_image', params, 1_800_000)).result;
   }
-  async exportCube(printStock: string, path: string, size?: number): Promise<{ path: string }> {
-    return (await this.call<{ path: string }>('export_cube', { print_stock: printStock, path, size }, 600_000)).result;
+  async exportCube(printStock: string, path: string, size?: number): Promise<{ path: string; manifest_path?: string; size?: number }> {
+    return (await this.call<{ path: string; manifest_path?: string; size?: number }>('export_cube', { print_stock: printStock, path, size }, 600_000)).result;
   }
   async exportDi(session: string, printStock: string, path: string): Promise<{ path: string }> {
     return (await this.call<{ path: string }>('export_di', { session, print_stock: printStock, path }, 1_800_000)).result;
