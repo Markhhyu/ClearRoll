@@ -1462,7 +1462,10 @@ function LocalAdjustmentsSection() {
                 </>
               )}
               <p className="caption">
-                {selected.kind === 'linear'
+                {selected.kind === 'brush'
+                  ? tz('Only the painted area is graded. If the change looks subtle, increase Brush size or paint more; Erase subtracts coverage.',
+                       '只有涂过的区域参与调色。觉得变化小就加大笔刷或多涂一些；擦除会减掉覆盖。')
+                  : selected.kind === 'linear'
                   ? tz('Linear gradient: the grade ramps in from one point to another.', '线性渐变：调色沿两点之间的方向渐入。')
                   : selected.kind === 'subject'
                     ? selected.invert
