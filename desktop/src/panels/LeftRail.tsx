@@ -3,7 +3,7 @@
 // · Enlarger. Everything here runs in the engine except Crop (geometry, one
 // draw).
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrubSlider, Section, ToggleRow, PillMenu, Checkbox, signed } from '../controls/controls';
 import { FlipH, FlipV, RotateLeft, RotateRight } from '../controls/icons';
 import { t, tz, useI18n } from '../i18n';
@@ -55,10 +55,22 @@ import { useOutput } from '../canvas/output';
 import { paintOutput } from '../canvas/colorSpace';
 import { FilmTrials } from './FilmTrials';
 import { StockList } from './StockList';
-import { settingsStore } from '../state/settings';
+import { settingsStore, useSettings } from '../state/settings';
 import { supportsTriXD76 } from '@shared/params';
 import { unsupportedReason } from './gate';
 import { PairSection } from './PairSection';
+import {
+  INSTANT_PAPER_GROUPS,
+  INSTANT_PAPER_STYLES,
+  instantFrameFamily,
+  instantPaperPaint,
+  instantPaperStyle,
+  type InstantFrameFamily,
+  type InstantPaperGroup,
+} from '@shared/instantFrame';
+import { CollageDialog } from '../export/CollageDialog';
+import { InstantCaptionEditor } from './InstantCaptionEditor';
+import { InstantPrintFit } from './InstantPrintFit';
 
 export function LeftRail() {
   const { t: tr } = useI18n();
@@ -213,16 +225,51 @@ function showFilmControl(section: string) {
 function FilmSection() {
   const others = useSession((s) => s.picked.filter((path) => path !== s.selection).length);
   const trialPath = useSession((s) => s.selection);
+  const picked = useSession((s) => s.picked);
   const d76 = useSession((s) => supportsTriXD76(s.sidecar.params, s.gate));
   const catalog = useSession((s) => s.catalog);
   const film = useSession((s) => s.sidecar.params.filmStock);
   const noFilm = useSession((s) => s.sidecar.noFilm);
+  const hello = useSession((s) => s.hello);
   const canBypass = useSession((s) => s.gate.noFilm && !s.pair && !!s.selection && !s.batchExporting);
   const supportsBypass = useSession((s) => s.gate.noFilm);
-  const rows = catalog.filmGroups().flatMap((g) => [
-    { id: '__g' + g.title, name: g.title === 'Positive' ? t('filmGroupPositive') : g.title === 'Black & White' ? tz('Black & White', '黑白') : t('filmGroupNegative'), header: true },
-    ...g.films.map((f) => ({ id: f.id, name: f.name, cine: f.use === 'cine', cover: catalog.coverURL(f.id) })),
-  ]);
+  const instant = instantFrameFamily(film);
+  const [tab, setTab] = useState<'film' | 'instant'>(() => (instant ? 'instant' : 'film'));
+  const previousFilm = useRef(film);
+  const [collageOpen, setCollageOpen] = useState(false);
+  useEffect(() => {
+    // A frame that opens on an instant stock should show that tab; browsing
+    // away from it stays put until the stock itself changes.
+    if (previousFilm.current === film) return;
+    previousFilm.current = film;
+    setTab(instant ? 'instant' : 'film');
+  }, [film, instant]);
+  const filmRows = catalog.filmGroups()
+    .map((g) => ({ ...g, films: g.films.filter((f) => !instantFrameFamily(f.id)) }))
+    .filter((g) => g.films.length > 0)
+    .flatMap((g) => [
+      { id: '__g' + g.title, name: g.title === 'Positive' ? t('filmGroupPositive') : g.title === 'Black & White' ? tz('Black & White', '黑白') : t('filmGroupNegative'), header: true },
+      ...g.films.map((f) => ({ id: f.id, name: f.name, cine: f.use === 'cine', cover: catalog.coverURL(f.id) })),
+    ]);
+  const instantRows = (() => {
+    const stocks = catalog.films.filter((f) => instantFrameFamily(f.id));
+    const group = (title: string, test: (id: string) => boolean) => {
+      const rows = stocks.filter((f) => test(f.id)).map((f) => ({
+        id: f.id, name: f.name, cine: f.use === 'cine', cover: catalog.coverURL(f.id),
+      }));
+      return rows.length ? [{ id: `__g${title}`, name: title, header: true }, ...rows] : [];
+    };
+    return [
+      ...group(tz('Polaroid', '宝丽来'), (id) => id.startsWith('polaroid_')),
+      ...group('Instax', (id) => id.startsWith('fujifilm_instax_')),
+    ];
+  })();
+  const collageFrames = useMemo(() => {
+    const list = [...picked];
+    if (trialPath && !list.includes(trialPath)) list.push(trialPath);
+    return list.slice(0, 9);
+  }, [picked, trialPath]);
+  const paperSupported = !hello || !hello.frame_options || hello.frame_options.includes('instant-paper');
   // The header's arrow and the menu item say the same thing in words (FilmSection.swift, §8.3).
   const resetHelp = tz('Reset the film stock to Portra 400', '将胶片重置为 Portra 400');
   return (
@@ -246,18 +293,127 @@ function FilmSection() {
       ]}
     >
       <FilmTrials key={trialPath} />
-      <StockList rows={rows} selected={film} onSelect={selectFilmStock} testId="film-list" searchPlaceholder={tz('Search films…', '搜索胶片…')} />
-      {!noFilm && <div className="film-actions">
-        <button className="btn" onClick={() => showFilmControl('camera')}>{tz('Film exposure (EV)', '胶片曝光（EV）')}</button>
-        {others > 0 && <button className="btn" onClick={() => void syncSettings(['filmAndPaper', 'development'])}>
-          {tz(`Sync film, paper and development to ${others}`, `将胶片、相纸和显影同步到其余 ${others} 张`)}
-        </button>}
-        {d76 && <button className="btn" onClick={() => showFilmControl('development')}>{tz('D-76 development', 'D-76 显影')}</button>}
-      </div>}
+      <div className="film-tabs" role="tablist" aria-label={tz('Film and instant', '胶片与拍立得')}>
+        <button
+          role="tab"
+          aria-selected={tab === 'film'}
+          className={'film-tab' + (tab === 'film' ? ' on' : '')}
+          data-testid="film-tab-film"
+          onClick={() => setTab('film')}
+        >
+          {tz('Film', '胶片')}
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === 'instant'}
+          className={'film-tab' + (tab === 'instant' ? ' on' : '')}
+          data-testid="film-tab-instant"
+          onClick={() => setTab('instant')}
+        >
+          {tz('Instant', '拍立得')}
+          {instantRows.some((row) => !('header' in row)) && <span className="film-tab-count">{instantRows.filter((row) => !('header' in row)).length}</span>}
+        </button>
+      </div>
+      {tab === 'film' ? (
+        <>
+          <StockList rows={filmRows} selected={film} onSelect={selectFilmStock} testId="film-list" searchPlaceholder={tz('Search films…', '搜索胶片…')} />
+          {!noFilm && <div className="film-actions">
+            <button className="btn" onClick={() => showFilmControl('camera')}>{tz('Film exposure (EV)', '胶片曝光（EV）')}</button>
+            {others > 0 && <button className="btn" onClick={() => void syncSettings(['filmAndPaper', 'development'])}>
+              {tz(`Sync film, paper and development to ${others}`, `将胶片、相纸和显影同步到其余 ${others} 张`)}
+            </button>}
+            {d76 && <button className="btn" onClick={() => showFilmControl('development')}>{tz('D-76 development', 'D-76 显影')}</button>}
+          </div>}
+        </>
+      ) : (
+        <>
+          <StockList rows={instantRows} selected={film} onSelect={selectFilmStock} testId="instant-film-list" searchPlaceholder={tz('Search instant film…', '搜索拍立得胶片…')} />
+          <InstantPrintFit testIdPrefix="tab-" />
+          <InstantCaptionEditor testIdPrefix="tab-" />
+          <PaperPicker family={instant} paperSupported={paperSupported} />
+          {!noFilm && <div className="film-actions">
+            <button className="btn" onClick={() => showFilmControl('camera')}>{tz('Film exposure (EV)', '胶片曝光（EV）')}</button>
+            <button
+              className="btn"
+              data-testid="open-instant-collage"
+              disabled={collageFrames.length < 2}
+              title={collageFrames.length < 2 ? tz('Pick at least two frames in the Library first.', '请先在 Library 中挑选至少两张照片。') : undefined}
+              onClick={() => setCollageOpen(true)}
+            >
+              {tz('Instant collage…', '拍立得拼图…')}
+            </button>
+          </div>}
+          <p className="caption">
+            {collageFrames.length < 2
+              ? tz('To make a collage, multi-select two or more frames in the Library, then come back here.', '做拼图前，先在 Library 中多选两张以上照片，再回到这里。')
+              : tz(`${collageFrames.length} frames ready for a collage.`, `已就绪 ${collageFrames.length} 张，可以拼图。`)}
+          </p>
+          {!paperSupported && <p className="caption">{tz('Update the engine to write the chosen paper border into the file.', '请更新引擎，才能把所选相纸边框写进文件。')}</p>}
+        </>
+      )}
+      {collageOpen && <CollageDialog frames={collageFrames} onClose={() => setCollageOpen(false)} />}
       {noFilm && <p className="caption" data-testid="no-film-state">{supportsBypass
         ? tz('Film simulation is off. Post-processing and crop still apply.', '已关闭胶片模拟，后期调整与裁剪仍然生效。')
         : tz('This engine cannot show this saved source view. Choose a film to restore simulation.', '当前引擎无法显示保存的无胶片视图，请选择胶片以恢复模拟。')}</p>}
     </Section>
+  );
+}
+
+// ------------------------------------------------------------- Paper borders
+
+/**
+ * The paper borders, grouped and shown as little cards rather than a list:
+ * the point of a border is what it looks like.
+ */
+function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | null; paperSupported: boolean }) {
+  const paper = useSettings((s) => s.instantPaper);
+  const current = instantPaperStyle(paper);
+  const [group, setGroup] = useState<InstantPaperGroup>(current.group);
+  const swatchFamily: InstantFrameFamily = family ?? 'polaroid600';
+  const styles = INSTANT_PAPER_STYLES.filter((style) => style.group === group);
+  return (
+    <div className="paper-picker" data-testid="instant-paper-picker">
+      <div className="paper-picker-head">
+        <span className="paper-picker-title">{tz('Paper border', '相纸边框')}</span>
+        <span className="caption">{tz(`${INSTANT_PAPER_STYLES.length} styles`, `${INSTANT_PAPER_STYLES.length} 款`)}</span>
+      </div>
+      <div className="paper-groups">
+        {INSTANT_PAPER_GROUPS.map((g) => (
+          <button
+            key={g.id}
+            className={'chip' + (g.id === group ? ' on' : '')}
+            aria-pressed={g.id === group}
+            onClick={() => setGroup(g.id)}
+          >
+            {tz(g.name.en, g.name.zh)}
+          </button>
+        ))}
+      </div>
+      <div className="paper-grid" role="listbox" aria-label={tz('Paper border', '相纸边框')}>
+        {styles.map((style) => {
+          const paint = instantPaperPaint(style, swatchFamily);
+          const name = tz(style.name.en, style.name.zh);
+          return (
+            <button
+              key={style.id}
+              role="option"
+              aria-selected={style.id === current.id}
+              className={'paper-swatch' + (style.id === current.id ? ' on' : '')}
+              title={name}
+              data-paper={style.id}
+              onClick={() => settingsStore.getState().set('instantPaper', style.id)}
+            >
+              <span className="paper-card" style={paint}>
+                <span className="paper-window" />
+              </span>
+              <span className="paper-swatch-name">{name}</span>
+            </button>
+          );
+        })}
+      </div>
+      {current.auto && <p className="caption">{tz('Stock White uses the paper that belongs to the selected film.', '原厂白会使用当前拍立得胶片自带的相纸颜色。')}</p>}
+      {!paperSupported && <p className="caption">{tz('Preview only: this engine cannot export a custom border yet.', '仅预览：当前引擎还不能导出自定义边框。')}</p>}
+    </div>
   );
 }
 

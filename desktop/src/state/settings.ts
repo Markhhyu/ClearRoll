@@ -12,6 +12,7 @@ import type { SideUnit } from '@shared/params';
 import type { PreviewGamut } from '../canvas/colorSpace';
 import { RENDER_PREFERENCES_DEFAULT, renderPreferences } from '@shared/renderPreferences';
 import { NEW_PHOTO_DEFAULTS, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
+import { DEFAULT_INSTANT_PAPER, INSTANT_DATE_STYLES, INSTANT_PAPER_STYLES, type InstantDateStyle } from '@shared/instantFrame';
 
 export type InterfaceScale = 100 | 115 | 130;
 export const INTERFACE_SCALES: InterfaceScale[] = [100, 115, 130];
@@ -52,12 +53,22 @@ export interface Settings extends NewPhotoDefaults {
   instantCardVisible: boolean;
   /** Write the date / film / exposure on the card's foot. */
   instantCaption: boolean;
+  /** Which parts the automatic foot includes. */
+  instantCaptionDate: boolean;
+  instantCaptionFilm: boolean;
+  instantCaptionShutter: boolean;
+  instantCaptionAperture: boolean;
+  instantCaptionIso: boolean;
+  /** `2026 11 28`, `2026-11-28` or `2026.11.28`. */
+  instantCaptionDateStyle: InstantDateStyle;
   /** A custom foot line; empty keeps the automatic date + film + exposure. */
   instantCaptionText: string;
   /** How far an instant print has developed: 0 = blank paper, 1 = finished. */
   instantDevelopment: number;
   /** Surface sheen on the instant card, 0..1. */
   instantGloss: number;
+  /** The instant card's paper border (`auto` = the stock's own paper). */
+  instantPaper: string;
   /** Bumped by "develop again"; the canvas animates 0 -> 1 on a change. */
   instantDevelopmentRun: number;
   filmEdgeBodySeed: number;
@@ -88,9 +99,16 @@ export const SETTINGS_DEFAULT: Settings = {
   histogramVisible: true,
   instantCardVisible: true,
   instantCaption: true,
+  instantCaptionDate: true,
+  instantCaptionFilm: true,
+  instantCaptionShutter: true,
+  instantCaptionAperture: true,
+  instantCaptionIso: true,
+  instantCaptionDateStyle: 'space',
   instantCaptionText: '',
   instantDevelopment: 1,
   instantGloss: 0.35,
+  instantPaper: DEFAULT_INSTANT_PAPER,
   instantDevelopmentRun: 0,
   filmEdgeBodySeed: 0,
   collapsedSections: {},
@@ -125,6 +143,10 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
       s.instantDevelopment = SETTINGS_DEFAULT.instantDevelopment;
     if (!Number.isFinite(s.instantGloss) || s.instantGloss < 0 || s.instantGloss > 1)
       s.instantGloss = SETTINGS_DEFAULT.instantGloss;
+    if (!INSTANT_PAPER_STYLES.some((style) => style.id === s.instantPaper)) s.instantPaper = DEFAULT_INSTANT_PAPER;
+    if (!INSTANT_DATE_STYLES.some((style) => style.id === s.instantCaptionDateStyle)) s.instantCaptionDateStyle = 'space';
+    if (typeof s.instantCaptionText !== 'string') s.instantCaptionText = '';
+    else s.instantCaptionText = s.instantCaptionText.slice(0, 200);
     if (!Number.isInteger(s.instantDevelopmentRun) || s.instantDevelopmentRun < 0) s.instantDevelopmentRun = 0;
     if (!Number.isInteger(s.libraryThumbSize) || s.libraryThumbSize < 96 || s.libraryThumbSize > 240) s.libraryThumbSize = SETTINGS_DEFAULT.libraryThumbSize;
     if (!['general', 'rendering', 'memory', 'diagnostics', 'agents'].includes(s.settingsPage)) s.settingsPage = 'general';

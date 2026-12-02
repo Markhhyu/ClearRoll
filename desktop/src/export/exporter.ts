@@ -12,7 +12,7 @@ import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import type { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
 import { latitudeRequest } from '@shared/latitude';
-import { buildInstantCaption, instantFrameRequest } from '@shared/instantFrame';
+import { buildInstantCaption, instantFrameRequest, type InstantCaptionOptions } from '@shared/instantFrame';
 import { tz } from '../i18n';
 import { host } from '../host/client';
 import type { Transport } from '../host/transport';
@@ -38,6 +38,8 @@ export interface FrameToExport {
   caption?: string;
   development?: number;
   gloss?: number;
+  /** The instant card's paper border (`auto` is the stock's own paper). */
+  paper?: string;
   scenePlacement?: Record<string, unknown>;
   scenePlacementSide?: 'right';
   sourceGeometry?: Geometry;
@@ -99,8 +101,8 @@ export async function captureExportFrames(
   paths: readonly string[], selected: SelectedExportFrame | null, catalog: StockCatalog,
   gate: FeatureGate, recalculateEffectsAfterCrop: boolean, cancelled: () => boolean = () => false,
   newPhotoDefaults: NewPhotoDefaults = NEW_PHOTO_DEFAULTS,
-  caption: { enabled: boolean; custom: string } = { enabled: false, custom: '' },
-  finish: { development: number; gloss: number } = { development: 1, gloss: 0 },
+  caption: { enabled: boolean; custom: string } & InstantCaptionOptions = { enabled: false, custom: '' },
+  finish: { development: number; gloss: number; paper?: string } = { development: 1, gloss: 0 },
 ): Promise<PreparedExportFrame[]> {
   const current = selected ? structuredClone(selected) : null;
   const frozenGate = structuredClone(gate);
@@ -115,7 +117,7 @@ export async function captureExportFrames(
       aperture: meta?.aperture,
       iso: meta?.iso,
       custom: caption.custom,
-    })
+    }, caption)
     : '';
   const result: PreparedExportFrame[] = [];
   for (const path of [...paths]) {
@@ -148,6 +150,7 @@ export async function captureExportFrames(
           caption: captionFor(captionMeta, params.filmStock),
           development: finish.development,
           gloss: finish.gloss,
+          paper: finish.paper,
           scenePlacement: sidecar.placementNeedsFit ? { ...latitudeRequest(params.sceneLatitude), region: pairFitRegion(pair, params.placementIsRight) } : undefined,
           scenePlacementSide: sidecar.placementNeedsFit && params.placementIsRight ? 'right' : undefined,
         }) });
@@ -172,6 +175,7 @@ export async function captureExportFrames(
         caption: captionFor(captionMeta, params.filmStock),
         development: finish.development,
         gloss: finish.gloss,
+        paper: finish.paper,
         scenePlacement: sidecar.placementNeedsFit ? latitudeRequest(params.placementIsRight ? params.sceneLatitudeOther : params.sceneLatitude) : undefined,
       }) });
     } catch (e) {
@@ -314,7 +318,7 @@ export async function exportFrame(
       adjustments: wireAdjustments(f.adjustments), ...view,
       pair: f.pair,
       instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption,
-        { development: f.development, gloss: f.gloss }),
+        { development: f.development, gloss: f.gloss, paper: f.paper }),
       path: target.path, format: hostFormat(r), quality: r.format === 'jpeg' ? r.quality : undefined,
       tiff_compression: r.format === 'tiff' || r.format === 'di' ? r.tiffCompression ?? 'none' : undefined,
       embed_preview: r.format === 'tiff' ? r.embedsPreview ?? false : undefined,
@@ -354,7 +358,7 @@ export async function renderProof(
       adjustments: wireAdjustments(f.adjustments), ...view, format: r.format === 'di' ? 'di' : hostFormat(r),
       pair: f.pair,
       instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption,
-        { development: f.development, gloss: f.gloss }),
+        { development: f.development, gloss: f.gloss, paper: f.paper }),
       color_space: r.colorSpace, long_edge: r.format === 'di' ? 0 : r.longEdge,
       display, proof_long_edge: Math.max(1, Math.min(4096, Math.ceil(edge))), generation, progress_id: job.progressId,
     });

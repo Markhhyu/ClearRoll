@@ -75,7 +75,8 @@ bool encode_tiff(const void* rgb, uint32_t width, uint32_t height, uint32_t bits
                  const std::vector<uint8_t>& icc, std::vector<uint8_t>& out, std::string& error,
                  const Exif* exif = nullptr);
 bool encode_png8(const uint8_t* rgb, uint32_t width, uint32_t height, const std::vector<uint8_t>& icc,
-                 std::vector<uint8_t>& out, std::string& error, const Exif* exif = nullptr);
+                 std::vector<uint8_t>& out, std::string& error, const Exif* exif = nullptr,
+                 const uint8_t* alpha = nullptr);
 bool encode_jpeg(const uint8_t* rgb, uint32_t width, uint32_t height, int quality,
                  const std::vector<uint8_t>& icc, std::vector<uint8_t>& out, std::string& error,
                  const Exif* exif = nullptr);
@@ -94,7 +95,8 @@ bool encode_cineon_file(std::FILE* file, const void* rgb16, uint32_t width, uint
                         const std::vector<uint8_t>& preview_icc, std::string& error,
                         const Exif* exif = nullptr, bool lzw = false, bool deflate = false);
 bool encode_png8_file(std::FILE* file, const uint8_t* rgb, uint32_t width, uint32_t height,
-                      const std::vector<uint8_t>& icc, std::string& error, const Exif* exif = nullptr);
+                      const std::vector<uint8_t>& icc, std::string& error, const Exif* exif = nullptr,
+                      const uint8_t* alpha = nullptr);
 bool encode_jpeg_file(std::FILE* file, const uint8_t* rgb, uint32_t width, uint32_t height, int quality,
                       const std::vector<uint8_t>& icc, std::string& error, const Exif* exif = nullptr);
 // A complete little-endian TIFF-structured EXIF block (JPEG APP1 after

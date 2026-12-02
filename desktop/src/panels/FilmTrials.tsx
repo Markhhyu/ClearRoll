@@ -5,6 +5,7 @@ import { pairSnapshotFor } from '@shared/pair';
 import { fullDelta, pickedFilmParams } from '@shared/params';
 import { paintOutput } from '../canvas/colorSpace';
 import { captureExportFrames, renderProof, type ExportJob } from '../export/exporter';
+import { instantCaptionSettings } from '../export/captionSettings';
 import { DEFAULT_RECIPES } from '../export/recipes';
 import { host, type RgbaImage } from '../host/client';
 import { tz } from '../i18n';
@@ -71,7 +72,9 @@ function TrialSheet({ close }: { close: () => void }) {
       const [item] = await captureExportFrames([selection!], {
         path: selection!, session: trialSession, sidecar: trial,
         native: nativeSize ?? undefined, metadata, pair, pairInfo,
-      }, catalog, gate, recalculate, () => obsolete);
+      }, catalog, gate, recalculate, () => obsolete, settingsStore.getState(),
+      instantCaptionSettings(),
+      { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper: settingsStore.getState().instantPaper });
       if (!item || 'error' in item) throw Error(item?.error ?? tz('Cancelled', '已取消'));
       const frame = item.frame;
       const display = source.displaySpace ?? 'srgb';

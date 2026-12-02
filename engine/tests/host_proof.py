@@ -108,8 +108,46 @@ def exercise(host, directory):
     for bad in ({"tiff_compression": "zip"}, {"embed_preview": 1}, {"format": "jpeg", "embed_preview": True}):
         result, payload = host.call("export_frame", {**base, "format": "tiff16", "path": str(directory / "invalid.tif"), **bad})
         assert not result.get("ok") and result["error"]["code"] == "bad_request" and not payload
+
+    # The instant card's paper border is composed around the finished pixels,
+    # at the card's own resolution, and reaches both the proof and the file.
+    card_base = {"session": sid, "params": params, "source_path": str(source), "format": "png",
+                 "color_space": "sRGB", "long_edge": 0, "proof_long_edge": 256,
+                 "display": "srgb", "generation": 77}
+    card, card_px = good(host, "render_proof", {**card_base,
+        "instant_frame": {"family": "polaroid600", "paper": "black", "caption": "2026 12 01\n中文"}})
+    assert card["file_width"] == 96 and card["file_height"] == 64, card
+    assert card["image"]["width"] == 104 and card["image"]["height"] == 87, card
+    assert card_px[0] <= 26 and card_px[1] <= 26 and card_px[2] <= 28, card_px[:4]
+    assert card_px[3] < 64, "proof rounded corner is transparent"
+    # A dark card needs light handwriting, or the caption disappears.
+    foot_top = 87 - 19
+    assert any(card_px[(y * 104 + x) * 4] > 100
+               for y in range(foot_top, 87) for x in range(104)), "light ink on black paper"
+    bad_card, bad_payload = host.call("render_proof", {**card_base,
+        "instant_frame": {"family": "polaroid600", "paper": "not-a-border"}})
+    assert not bad_card.get("ok") and bad_card["error"]["code"] == "bad_request" and not bad_payload
+    card_path = directory / "card-checker.tif"
+    written, payload = good(host, "export_frame", {**card_base, "format": "tiff8", "path": str(card_path),
+        "instant_frame": {"family": "polaroid600", "paper": "checker"}})
+    assert not payload and written["width"] == 104 and written["height"] == 87, written
+    raw = tiff_pixels(card_path)
+    # The extreme corner is the white rounded-corner fill; sample two cells
+    # just inside it instead.
+    base_px = raw[(2 * 104 + 2) * 3]
+    accent_px = raw[(2 * 104 + 10) * 3]
+    assert 238 <= base_px <= 248 and 33 <= accent_px <= 43, (base_px, accent_px)
+    card_png = directory / "card-rounded.png"
+    written, payload = good(host, "export_frame", {**card_base, "format": "png", "path": str(card_png),
+        "instant_frame": {"family": "polaroid600", "paper": "classic"}})
+    assert not payload and written["width"] == 104 and written["height"] == 87, written
+    png = card_png.read_bytes()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR", "PNG header"
+    assert png[24] == 8 and png[25] == 6, "PNG is 8-bit RGBA for rounded corners"
+
     good(host, "close", {"session": sid})
-    print("proof host: five output spaces, 8/16-bit saved-file equality, full-file stats, bounded display payload, cancellation, validation and private-session cleanup passed", flush=True)
+    print("proof host: five output spaces, 8/16-bit saved-file equality, full-file stats, bounded display payload, "
+          "instant card borders, cancellation, validation and private-session cleanup passed", flush=True)
 
 
 def main():

@@ -370,7 +370,11 @@ export class MockHost {
             tiff_options: ['lzw', 'preview-page'],
             thumbnail_options: ['embedded-only'],
             view_options: this.opts.supportsNoFilm ? ['no_film'] : [],
-            frame_options: this.opts.supportsNoFilm ? ['no-film'] : [],
+            frame_options: [
+              ...(this.opts.supportsNoFilm ? ['no-film'] : []),
+              'instant-card',
+              'instant-paper',
+            ],
           },
         };
       case 'ping':

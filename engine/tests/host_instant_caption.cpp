@@ -49,17 +49,19 @@ std::vector<uint8_t> card(uint32_t w, uint32_t h, uint32_t bpp, uint32_t foot) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) {
-        std::printf("usage: host_instant_caption <font.ttf>\n");
+    if (argc < 3) {
+        std::printf("usage: host_instant_caption <latin-font.ttf> <cjk-font.ttf>\n");
         return EXIT_FAILURE;
     }
     const std::filesystem::path font = argv[1];
+    const std::filesystem::path cjk = argv[2];
+    const uint8_t ink[3] = {74, 68, 58};
 
     // 8-bit RGB.
     {
         const uint32_t w = 400, h = 400, foot = 120;
         auto px = card(w, h, 3, foot);
-        check(spkhost::draw_instant_caption(px, w, h, 3, foot, "2026 11 30\nPolaroid 600  1/125  f/2.8", font),
+        check(spkhost::draw_instant_caption(px, w, h, 3, foot, "2026 11 30\nPolaroid 600  1/125  f/2.8", ink, font, cjk),
               "draws 8-bit caption");
         bool ink_in_foot = false, ink_over_picture = false;
         for (uint32_t y = 0; y < h; ++y)
@@ -77,7 +79,7 @@ int main(int argc, char** argv) {
     {
         const uint32_t w = 300, h = 300, foot = 90;
         auto px = card(w, h, 6, foot);
-        check(spkhost::draw_instant_caption(px, w, h, 6, foot, "26 11 30", font), "draws 16-bit caption");
+        check(spkhost::draw_instant_caption(px, w, h, 6, foot, "26 11 30", ink, font, cjk), "draws 16-bit caption");
         bool changed = false;
         for (size_t i = 0; i < px.size(); i += 6) {
             const uint16_t r = uint16_t(px[i] | (px[i + 1] << 8));
@@ -90,9 +92,24 @@ int main(int argc, char** argv) {
     {
         const uint32_t w = 100, h = 100, foot = 30;
         auto px = card(w, h, 4, foot);
-        check(!spkhost::draw_instant_caption(px, w, h, 4, foot, "", font), "empty text draws nothing");
-        check(!spkhost::draw_instant_caption(px, w, h, 4, foot, "2026", "/nonexistent/font.ttf"),
+        check(!spkhost::draw_instant_caption(px, w, h, 4, foot, "", ink, font, cjk), "empty text draws nothing");
+        check(!spkhost::draw_instant_caption(px, w, h, 4, foot, "2026", ink, "/nonexistent/font.ttf", "/nonexistent/cjk.ttf"),
               "missing font is refused, not fatal");
+    }
+
+    // Chinese text selects the bundled CJK face and lands in the foot.
+    {
+        const uint32_t w = 480, h = 400, foot = 120;
+        auto px = card(w, h, 3, foot);
+        check(spkhost::draw_instant_caption(px, w, h, 3, foot, "2026 11 30\n中文备注", ink, font, cjk),
+              "draws a Chinese caption");
+        bool ink_in_foot = false;
+        for (uint32_t y = h - foot; y < h && !ink_in_foot; ++y)
+            for (uint32_t x = 0; x < w; ++x) {
+                const uint8_t* p = px.data() + (size_t(y) * w + x) * 3;
+                if (p[0] < 200 || p[1] < 200 || p[2] < 190) { ink_in_foot = true; break; }
+            }
+        check(ink_in_foot, "Chinese ink lands in the foot");
     }
 
     if (failures) {

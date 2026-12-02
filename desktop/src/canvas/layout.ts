@@ -6,9 +6,13 @@
 import { GEOMETRY_DEFAULT, outputSize, type Geometry } from '@shared/geometry';
 import {
   cardMargins,
-  INSTANT_FRAME_PAPER,
+  DEFAULT_INSTANT_PAPER,
+  instantPaperBase,
+  instantPaperStyle,
+  rgbCss,
   type CardMargins,
   type InstantFrameFamily,
+  type InstantPaperStyle,
 } from '@shared/instantFrame';
 
 export interface Layout {
@@ -26,6 +30,9 @@ export interface Layout {
 
 export interface CardLayout {
   family: InstantFrameFamily;
+  /** The border the card wears; `auto` is the stock's own paper. */
+  style: InstantPaperStyle;
+  /** The unpainted paper colour, for the development veil. */
   paper: string;
   /** The whole card, in the same device pixels as `offset`. */
   x: number;
@@ -49,6 +56,7 @@ export function computeLayout(
   view: { fit: boolean; zoom: number; cx: number; cy: number },
   margin: number,
   cardFamily: InstantFrameFamily | null = null,
+  paperStyle: InstantPaperStyle = instantPaperStyle(DEFAULT_INSTANT_PAPER),
 ): Layout {
   const display = displayGeometry(g, cropping);
   const out = outputSize(display, native);
@@ -89,7 +97,8 @@ export function computeLayout(
   const card: CardLayout | null = cardFamily
     ? {
       family: cardFamily,
-      paper: INSTANT_FRAME_PAPER[cardFamily],
+      style: paperStyle,
+      paper: rgbCss(instantPaperBase(paperStyle, cardFamily)),
       x: ox - margins.left,
       y: oy - margins.top,
       width: outSize.width + margins.left + margins.right,

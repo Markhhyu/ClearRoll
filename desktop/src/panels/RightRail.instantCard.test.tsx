@@ -28,7 +28,7 @@ beforeEach(async () => {
   vi.stubGlobal('React', React);
   setLanguage('english');
   settingsStore.setState({ collapsedSections: {}, parametersTab: 'preDev', sideUnit: 'mm', instantCardVisible: true,
-    instantDevelopmentRun: 0, instantDevelopment: 1, instantGloss: 0.35 });
+    instantDevelopmentRun: 0, instantDevelopment: 1, instantGloss: 0.35, instantPaper: 'auto' });
   const sidecar = structuredClone(newSidecar());
   sidecar.params.filmStock = 'polaroid_600';
   sessionStore.setState({
@@ -67,6 +67,7 @@ it('offers the card switch only for instant stocks, and remembers the choice', a
   expect(captionText()).not.toBeNull();
   expect(div.querySelector('[data-testid=instant-development]')).not.toBeNull();
   expect(div.querySelector('[data-testid=instant-gloss]')).not.toBeNull();
+  expect(div.querySelector('[data-testid=instant-paper]')?.textContent).toContain('Stock White');
   await act(async () => (div.querySelector('[data-testid=instant-develop-again]') as HTMLButtonElement)
     .dispatchEvent(new MouseEvent('click', { bubbles: true })));
   expect(settingsStore.getState().instantDevelopmentRun).toBe(1);

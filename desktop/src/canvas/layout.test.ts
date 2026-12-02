@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
+import { instantPaperStyle } from '@shared/instantFrame';
 import { cardStrips, computeLayout } from './layout';
 
 const VIEW = { fit: true, zoom: 1, cx: 0.5, cy: 0.5 };
@@ -57,5 +58,15 @@ describe('canvas layout with an instant card', () => {
     expect(l.card!.margins.left).toBeCloseTo(0.5 * 1000 * (12 / 46), 6);
     expect(l.offset.x).toBeCloseTo(250, 6);
     expect(l.offset.y).toBeCloseTo(150, 6);
+  });
+
+  it('carries the chosen paper border and its base colour', () => {
+    const l = computeLayout({ width: 1000, height: 800 }, { width: 1000, height: 1000 }, GEOMETRY_DEFAULT, false, VIEW, 0,
+      'polaroid600', instantPaperStyle('black'));
+    expect(l.card!.style.id).toBe('black');
+    expect(l.card!.paper).toBe('rgb(24, 24, 26)');
+    const auto = computeLayout({ width: 1000, height: 800 }, { width: 1000, height: 1000 }, GEOMETRY_DEFAULT, false, VIEW, 0,
+      'instax_mini', instantPaperStyle('auto'));
+    expect(auto.card!.paper).toBe('rgb(250, 250, 249)');
   });
 });

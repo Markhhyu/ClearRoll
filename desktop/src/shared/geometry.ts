@@ -447,6 +447,14 @@ export function withAspect(g: Geometry, aspect: CropAspect, image: Size): Geomet
   return constrained({ ...g, aspect, lockedRatio: null }, image);
 }
 
+/** Lock to an arbitrary print ratio (an instant card's image window is not one
+ *  of the picker's named ratios). Keeps the crop's area and centre. */
+export function withLockedRatio(
+  g: Geometry, ratio: number, image: Size, anchor: Point = { x: 0.5, y: 0.5 },
+): Geometry {
+  return constrained({ ...g, aspect: 'free', lockedRatio: ratio }, image, anchor);
+}
+
 export type CropHandle = 'topLeft' | 'top' | 'topRight' | 'right' | 'bottomRight' | 'bottom' | 'bottomLeft' | 'left' | 'body';
 export const CROP_HANDLES: CropHandle[] = ['topLeft', 'top', 'topRight', 'right', 'bottomRight', 'bottom', 'bottomLeft', 'left'];
 const movesLeading = (h: CropHandle) => h === 'topLeft' || h === 'left' || h === 'bottomLeft';

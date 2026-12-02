@@ -15,6 +15,7 @@ import { ScrubSlider } from '../controls/controls';
 import { instantFrameFamily } from '@shared/instantFrame';
 import { DEFAULT_RECIPES, type ExportRecipe } from './recipes';
 import { captureExportFrames, renderProof } from './exporter';
+import { instantCaptionSettings } from './captionSettings';
 import {
   COLLAGE_HEIGHT, COLLAGE_STYLES, COLLAGE_WIDTH, collageHitTest, defaultTransforms, drawCollage,
   type CollageImage, type CollageStyle, type CollageTransform,
@@ -95,8 +96,12 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
         sidecar: structuredClone(state.sidecar),
         native: state.nativeSize ?? undefined, metadata: state.metadata, pair: state.pair, pairInfo: state.pairInfo,
       } : null;
-      const caption = { enabled: settingsStore.getState().instantCaption, custom: settingsStore.getState().instantCaptionText };
-      const finish = { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss };
+      const caption = instantCaptionSettings();
+      const finish = {
+        development: settingsStore.getState().instantDevelopment,
+        gloss: settingsStore.getState().instantGloss,
+        paper: settingsStore.getState().instantPaper,
+      };
       const prepared = await captureExportFrames(paths, selectedFrame, catalog, gate,
         settingsStore.getState().recalculateEffectsAfterCrop, () => cancelled.current, settingsStore.getState(), caption, finish);
       if (cancelled.current || gen !== generation.current) return;

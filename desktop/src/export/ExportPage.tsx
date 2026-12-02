@@ -22,6 +22,7 @@ import { type ExportRecipe, editRecipe, recipeSummary, DEFAULT_RECIPES, NAME_TOK
 import { captureExportFrames, exportCube, exportFrame, renderProof, hostWrites, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
 import { runPooled } from './poolBatch';
 import { CollageDialog } from './CollageDialog';
+import { instantCaptionSettings } from './captionSettings';
 import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
 
 const TOKEN_LABEL: Record<NameToken, () => string> = {
@@ -77,13 +78,23 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const open = useSession((s) => s.exportOpen);
   const instantCaptionOn = useSettings((s) => s.instantCaption);
   const instantCaptionText = useSettings((s) => s.instantCaptionText);
+  const instantCaptionDate = useSettings((s) => s.instantCaptionDate);
+  const instantCaptionFilm = useSettings((s) => s.instantCaptionFilm);
+  const instantCaptionShutter = useSettings((s) => s.instantCaptionShutter);
+  const instantCaptionAperture = useSettings((s) => s.instantCaptionAperture);
+  const instantCaptionIso = useSettings((s) => s.instantCaptionIso);
+  const instantCaptionDateStyle = useSettings((s) => s.instantCaptionDateStyle);
   const instantDevelopment = useSettings((s) => s.instantDevelopment);
   const instantGloss = useSettings((s) => s.instantGloss);
+  const instantPaper = useSettings((s) => s.instantPaper);
   const picked = useSession((s) => s.picked);
   const selection = useSession((s) => s.selection);
   const batch = useSession((s) => s.batchExporting);
   const catalog = useSession((s) => s.catalog);
   const hello = useSession((s) => s.hello);
+  // An older host ignores `paper`; send the stock paper rather than pretending
+  // the chosen border reached the file.
+  const paper = hello?.frame_options?.includes('instant-paper') ? instantPaper : 'auto';
   const sidecar = useSession((s) => s.sidecar);
   const { params, geometry } = sidecar;
   const engineSession = useSession((s) => s.engineSession);
@@ -216,8 +227,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         try {
           const [item] = await captureExportFrames([selection], selected, catalog, gate,
             settingsStore.getState().recalculateEffectsAfterCrop, () => obsolete, settingsStore.getState(),
-            { enabled: settingsStore.getState().instantCaption, custom: settingsStore.getState().instantCaptionText },
-            { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss });
+            instantCaptionSettings(),
+            { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper });
           if (obsolete || !item) return;
           if ('error' in item) throw new Error(item.error);
           const result = await renderProof(recipe, item.frame, catalog, hello.methods, display ?? 'srgb', proofEdge, generation,
@@ -235,7 +246,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       obsolete = true; clearTimeout(timer);
       if (job) void host().cancel(job.session, job.progressId).catch(() => {});
     };
-  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, bypassRefusal, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantDevelopment, instantGloss]);
+  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, bypassRefusal, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantCaptionDate, instantCaptionFilm, instantCaptionShutter, instantCaptionAperture, instantCaptionIso, instantCaptionDateStyle, instantDevelopment, instantGloss, paper]);
 
   const frames = scope === 'selected' && picked.length ? picked : selection ? [selection] : [];
   const writesEdits = hostWrites(hello?.methods as string[] | undefined);
@@ -285,8 +296,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       lease = await platform().workspaceBegin();
       const prepared = await captureExportFrames(paths, selected, state.catalog, state.gate,
         settingsStore.getState().recalculateEffectsAfterCrop, () => stop.current, settingsStore.getState(),
-        { enabled: settingsStore.getState().instantCaption, custom: settingsStore.getState().instantCaptionText },
-        { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss });
+        instantCaptionSettings(),
+        { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper });
       // Batch parallelism: one background host per lane. A pool that cannot
       // start is not a failed export — the interactive host still works.
       laneCount.current = 0;
@@ -613,11 +624,21 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               <div className="caption">
                 {!hello?.frame_options?.includes('instant-card')
                   ? tz('Update the engine to write instant-print cards.', '请更新引擎以写入拍立得相框。')
+                  : !hello?.frame_options?.includes('instant-paper')
+                  ? tz('Update the engine to write a chosen paper border; this host writes the stock paper.', '请更新引擎以写入所选相纸边框；当前引擎只会写原厂相纸。')
                   : tz(
-                    'A Polaroid or Instax film gets its white card at the film’s own proportions; other films and the Digital Intermediate ignore it.',
-                    '拍立得/Instax 胶片会按该相纸的真实比例加上白边；其它胶片与数字中间片不使用。',
-                  )}
+                    'A Polaroid or Instax film gets its card at the film’s own proportions, wearing the border chosen in the Polaroid tab; other films and the Digital Intermediate ignore it.',
+                    '拍立得/Instax 胶片会按该相纸的真实比例加上相纸卡片，并使用「拍立得」标签页里选好的边框；其它胶片与数字中间片不使用。',
+                )}
               </div>
+              {hello?.frame_options?.includes('instant-card') && r.format !== 'di' && r.instantFrame && (
+                <div className="caption">
+                  {tz(
+                    'The proof shows the physical card’s rounded cut-out. PNG writes it as 8-bit RGBA, so its file keeps the transparent corners. JPEG and TIFF cannot carry this cut-out yet, so those formats stay square rather than showing a white fake corner.',
+                    '软打样会显示相纸的圆角切口；PNG 以 8 位 RGBA 写出，文件保留透明圆角。JPEG 与 TIFF 暂不能带这个切口，因此这两种格式保持直角，不伪造白角。',
+                  )}
+                </div>
+              )}
             </Section>
             <Section id="exp-summary" title={tz('Summary', '摘要')}>
               {!spaceSupported && <div className="caption">{tz('Update the engine to export this colour space.', '请更新引擎以导出此色彩空间。')}</div>}
