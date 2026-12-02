@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const calls: string[] = [];
-vi.mock('../host/client', () => {
+vi.mock('../ports/host', () => {
   class HostCallError extends Error {
     code = 'internal';
   }
@@ -22,7 +22,7 @@ vi.mock('../host/client', () => {
       return { session: 's1', width: 6000, height: 4000, kind: 'raw', metadata: { orientation: 1 }, params: {} };
     }),
   };
-  return { HostCallError, host: () => h };
+  return { HostCallError, hostPort: () => h };
 });
 vi.mock('../platform', () => ({
   platform: () => ({ log: () => {}, sidecarSave: async () => '' }),

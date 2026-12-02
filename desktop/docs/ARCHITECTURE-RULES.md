@@ -63,12 +63,10 @@ A warning is a promise, not a permission: new code must not add one.
 
 ## Known debt (baseline 2026-12-02)
 
-`npm run arch` currently reports **0 errors and 6 known-debt warnings**
-(2026-12-02, after four slices: the ports above, `zoom` + `PreviewGamut` in
-`shared/`, and the host's error class + message table in `ports/` and `i18n/`):
+`npm run arch` currently reports **0 errors and 5 known-debt warnings**
+(2026-12-02, after five slices: every host call in `state/` now goes through
+`HostPort`, and the error class + message table live in `ports/` and `i18n/`):
 
-- `state-uses-host` (1): `session.ts` → the host client — the last call site,
-  which moves when the session itself is sliced.
 - `state-uses-ui` (1): `frames.ts` → `canvas/colorSpace` (the DOM thumbnail
   encoder; it moves with that encoder, not with the pixel slots).
 - `library-uses-session` (2): `library.ts` imports `openCollection` from

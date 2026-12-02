@@ -11,7 +11,7 @@ import stockData from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/Stoc
 
 const fake = vi.hoisted(() => ({ render: vi.fn(), load: vi.fn(), save: vi.fn(), key: vi.fn(),
   thumbnail: vi.fn(), invalidate: vi.fn(), thumb: vi.fn(), legacy: vi.fn() }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({
   renderView: fake.render, render: fake.legacy, setParams: async () => ({}), close: async () => {},
   renderSource: async () => ({ width: 6, height: 4, data: new Uint8Array(96), colorSpace: 'srgb' }),
   thumbnail: async () => { throw new Error('No embedded fixture'); },

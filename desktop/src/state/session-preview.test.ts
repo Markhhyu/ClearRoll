@@ -9,7 +9,7 @@ const fake = vi.hoisted(() => ({
   open: vi.fn(), close: vi.fn(async () => {}), thumbnail: vi.fn(), logs: [] as string[],
   frames: { print: null as RenderReply | null, original: null as RenderReply | null },
 }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => fake }));
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => fake }));
 vi.mock('./frames', () => ({ frameImages: fake.frames, makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
 vi.mock('../platform', () => ({
   platform: () => ({ log: (_level: string, message: string) => fake.logs.push(message), sidecarSave: async () => '', sidecarLoad: async () => null }),

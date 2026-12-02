@@ -44,7 +44,7 @@ import { type ClipboardGroup, type SettingsClip, CLIPBOARD_GROUPS, applyClip, cl
 import { EMPTY_CATALOG, type StockCatalog, loadCatalog } from '@shared/stocks';
 import { type LatitudeReply, type PlacementIssue, type PlacementSide, type PlacementWindow,
   applyLatitudeFit, fitPlacement, latitudeRequest, measuredFromReply, placementIntent, placementLanding, placementWindow } from '@shared/latitude';
-import { HostCallError, host } from '../host/client';
+import { HostCallError, hostPort } from '../ports/host';
 import { type FileEntry, baseName, dirName, platform } from '../platform';
 import { forgetRecentFolder, rememberFolder, settingsStore } from './settings';
 import { newPhotoSidecar } from '@shared/newPhotoDefaults';
@@ -294,7 +294,7 @@ export const importPreviews = new PreviewQueue(async ({ path }, signal) => {
   const found = await readDisplayCache(key, { retain });
   if (signal.aborted) return;
   if (!found) {
-    const image = await host().thumbnail(path, 2048, true);
+    const image = await hostPort().thumbnail(path, 2048, true);
     if (signal.aborted) return;
     if (!await writeDisplayCache(key, image, { retain, category: 'camera' })) return 'skipped';
   }
@@ -507,7 +507,7 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
   const s = get();
   if (s.sidecar.noFilm && (s.pair || !s.gate.noFilm || !hostViews()))
     throw new Error(tz('This engine or half-frame pair cannot bypass film simulation.', '此引擎或半格拼接不支持不应用胶片模拟。'));
-  if (!hostViews()) return host().render(sid, tier, { reprint });
+  if (!hostViews()) return hostPort().render(sid, tier, { reprint });
   if (tier === 'full' && s.pair) await flushSave();
   const descriptor = cachedDisplayDescriptor('print', s, tier);
   const keyTask = descriptor ? displayCacheKey(descriptor) : Promise.resolve(null);
@@ -517,7 +517,7 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
     tier === 'full' && !s.pair && s.selection ? displayCacheKey(cameraDescriptor(s.selection)) : null]);
   if (gen !== wantedGen || get().engineSession !== sid) throw new Error('Superseded display request');
   const renderStarted = performance.now();
-  const image = await host().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
+  const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
     ...(s.sidecar.noFilm ? { no_film: true } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm),
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
@@ -570,7 +570,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       const want = s.sidecar.params;
       if (s.pair && JSON.stringify(pairSnapshotFor(s.pair, want)) !== sentPair) {
         const snapshot = pairSnapshotFor(s.pair, want);
-        const result = await host().updatePair(sid, snapshot, wireParams(want));
+        const result = await hostPort().updatePair(sid, snapshot, wireParams(want));
         if (get().engineSession !== sid) return;
         sentPair = JSON.stringify(pairWithMeterReadings(snapshot, snapshot, result.pair_info, want.autoExposureMethod));
         adoptPairMeterReadings(snapshot, result.pair_info, want.autoExposureMethod);
@@ -582,7 +582,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       }
       const d = sentParams ? paramsDelta(want, sentParams, s.gate, s.catalog) : { delta: wireParams(want), layers: new Set(['shoot']) };
       if (Object.keys(d.delta).length) {
-        await host().setParams(sid, d.delta);
+        await hostPort().setParams(sid, d.delta);
         sentParams = want;
       }
       const reprint = d.layers.size === 1 && d.layers.has('print');
@@ -684,7 +684,7 @@ async function refreshThumb() {
   // and the crop mask once. A displayed render_view has already baked them.
   // Request a small uncropped view from the same GPU print cache instead of
   // copying/encoding a full-resolution image in the browser.
-  const img = hostViews() && s.engineSession ? await host().renderView(s.engineSession, frameImages.print.tier, {
+  const img = hostViews() && s.engineSession ? await hostPort().renderView(s.engineSession, frameImages.print.tier, {
     ...(s.sidecar.noFilm ? { no_film: true } : {}),
     adjustments: s.sidecar.adjustments, geometry: GEOMETRY_DEFAULT,
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
@@ -1129,7 +1129,7 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   });
   clearLatitude();
   try {
-    const r = await host().redecode(sid, wire);
+    const r = await hostPort().redecode(sid, wire);
     if (get().engineSession !== sid) return;
     sentDecode = key;
     set({ nativeSize: { width: r.width, height: r.height }, metadata: r.metadata ?? get().metadata, status: '' });
@@ -1257,7 +1257,7 @@ export async function refreshLatitude(): Promise<LatitudeReply | null> {
   const current = () => gen === latitudeGeneration && get().engineSession === sid && get().selection === frame
     && JSON.stringify(get().sidecar.params) === params && latitudeStamp(get().sidecar.params) === stamp;
   try {
-    const reply = await host().sceneLatitude(sid, { ...latitudeRequest(s.sidecar.params.sceneLatitude),
+    const reply = await hostPort().sceneLatitude(sid, { ...latitudeRequest(s.sidecar.params.sceneLatitude),
       ...(s.pair ? { region: pairFitRegion(s.pair, s.sidecar.params.placementIsRight) } : {}),
     }, {
       params: wireParams(s.sidecar.params),
@@ -1407,7 +1407,7 @@ export async function makePair(enter = false) {
     };
     const ownRaw = anchor === s.selection ? encodeSidecar(s.sidecar) : await platform().sidecarLoad(anchor);
     const own = ownRaw ? decodeSidecar(ownRaw) : newEditorSidecar(anchor);
-    const size = anchor === s.selection ? s.nativeSize : await host().probe(anchor).then((r) => ({ width: r.width, height: r.height })).catch(() => null);
+    const size = anchor === s.selection ? s.nativeSize : await hostPort().probe(anchor).then((r) => ({ width: r.width, height: r.height })).catch(() => null);
     const pair = { ...newPair(dirName(anchor)), left: picked[0] ? await hole(picked[0]) : null, right: picked[1] ? await hole(picked[1]) : null,
       turned: size ? outputSize(own.geometry, size).width > outputSize(own.geometry, size).height : false,
       onStrip: enter && edgeEffective(own.params.filmEdge, s.gate) };
@@ -1512,7 +1512,7 @@ async function refreshExposureReading(gen: number) {
   if (!s.engineSession || !s.sidecar.params.autoExposure || s.sidecar.noFilm || s.pair
     || !s.hello?.methods?.includes('solve') || s.exposureReadings.some((r) => r.key === key)) return;
   try {
-    const result = await host().solve(s.engineSession, 'exposure');
+    const result = await hostPort().solve(s.engineSession, 'exposure');
     if (gen !== wantedGen || exposureKey(get()) !== key || get().redecoding) return;
     const solved = result.solved_params as Record<string, unknown> | undefined;
     rememberExposure(key, solved?.exposure_compensation_ev);
@@ -1960,7 +1960,7 @@ async function closeEngineSession() {
   if (fullTimer) clearTimeout(fullTimer);
   if (decodeTimer) clearTimeout(decodeTimer);
   decodeTimer = null;
-  if (sid) await host().close(sid).catch(() => {});
+  if (sid) await hostPort().close(sid).catch(() => {});
 }
 
 /** A plain click: picks exactly this frame and opens it (`Session.click`). */
@@ -2151,7 +2151,7 @@ async function paintCameraPreview(path: string, gen: number) {
     /* fall through to the host thumbnail */
   }
   try {
-    const img = await host().thumbnail(path, 512, true);
+    const img = await hostPort().thumbnail(path, 512, true);
     if (gen !== openGen || frameImages.original || frameImages.print) return;
     frameImages.original = img;
     noteVisible('camera-preview');
@@ -2175,7 +2175,7 @@ async function loadOriginal(path: string, gen: number) {
     const img = await readDisplayCache(key, { retain: false });
     if (gen !== openGen || lastOriginalKey !== null || frameImages.original || frameImages.print) return;
     if (img) publish(img);
-    else void host().thumbnail(path, 2048, isRawPath(path) && !!get().hello?.thumbnail_options?.includes('embedded-only'))
+    else void hostPort().thumbnail(path, 2048, isRawPath(path) && !!get().hello?.thumbnail_options?.includes('embedded-only'))
       .then((image) => { if (gen === openGen) { void writeDisplayCache(key, image, { retain: false }); publish(image); } }).catch(() => {});
   } catch {
     if (openTrace?.generation === gen) openTrace.originalMs = elapsed(started);
@@ -2205,7 +2205,7 @@ export async function refreshOriginal(): Promise<void> {
         const descriptor = cachedDisplayDescriptor('original', s);
         const cacheKey = descriptor ? await displayCacheKey(descriptor) : null;
         if (gen !== originalGeneration || !current()) continue;
-        const image = await host().renderSource(sid, { long_edge: edge, display: s.displaySpace, generation: gen });
+        const image = await hostPort().renderSource(sid, { long_edge: edge, display: s.displaySpace, generation: gen });
         if (gen === originalGeneration && current()) {
           frameImages.original = image;
           lastOriginalKey = key;
@@ -2257,7 +2257,7 @@ export async function pickNeutralAt(x: number, y: number): Promise<void> {
     && get().tool === 'neutral' && JSON.stringify(get().sidecar.decode) === decode && JSON.stringify(get().pair) === pair && neutralPairSide === side;
   set({ status: tz('Measuring neutral white balance…', '正在测量中性白平衡…') });
   try {
-    const wb = side ? await host().pickNeutral(sid, x, y, side) : await host().pickNeutral(sid, x, y);
+    const wb = side ? await hostPort().pickNeutral(sid, x, y, side) : await hostPort().pickNeutral(sid, x, y);
     if (!current()) return;
     if (!Number.isFinite(wb.temperature_k) || !Number.isFinite(wb.tint)
       || wb.temperature_k < 2000 || wb.temperature_k > 50000 || Math.abs(wb.tint) > 150)
@@ -2303,21 +2303,21 @@ async function develop(path: string, gen: number) {
     try {
       if (openingPair) {
         if (!get().hello?.methods?.includes('open_pair')) throw new Error(tz('This engine does not support half-frame pairs.', '此引擎不支持半格拼接。'));
-        r = await host().openPair(path, wireParams(params), openingPair);
-      } else r = await host().open(path, wireParams(params), halfDecode ?? decode);
+        r = await hostPort().openPair(path, wireParams(params), openingPair);
+      } else r = await hostPort().open(path, wireParams(params), halfDecode ?? decode);
     } catch (e) {
       if (staged) {
         // No half-size decode in this host: open the usual way.
         staged = false;
-        r = await host().open(path, wireParams(params), decode);
+        r = await hostPort().open(path, wireParams(params), decode);
       } else {
         // A host without R2 refuses the decode key: open with the camera's own.
         if (!(decode && e instanceof HostCallError && e.code === 'unsupported')) throw e;
-        r = await host().open(path, wireParams(params));
+        r = await hostPort().open(path, wireParams(params));
       }
     }
     if (gen !== openGen) {
-      await host().close(r.session).catch(() => {});
+      await hostPort().close(r.session).catch(() => {});
       return;
     }
     sentParams = params;
@@ -2365,7 +2365,7 @@ export async function solveNow() {
   if (!s.engineSession || s.developing) return;
   set({ developing: true, status: tz('Solving…', '正在配光…') });
   try {
-    await host().solve(s.engineSession, 'both');
+    await hostPort().solve(s.engineSession, 'both');
     // The pack is the engine's now; the user's shifts return to neutral.
     sentParams = null;
     setParams((p) => ({ ...p, yFilterShift: 0, mFilterShift: 0 }));
@@ -2634,12 +2634,12 @@ export async function boot() {
   // An empty, still-loading catalog is not evidence that a film is negative.
   set({ catalog: await loadCatalog() });
   let stateEvents = 0;
-  host().onState((st) => {
+  hostPort().onState((st) => {
     stateEvents++;
     takeHostState(st);
   });
   try {
-    const initial = await host().state();
+    const initial = await hostPort().state();
     // Events delivered while this request was in flight are newer than its
     // snapshot. A late "starting" reply must never undo a ready notification.
     if (stateEvents === 0) takeHostState(initial);
