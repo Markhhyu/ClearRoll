@@ -17,9 +17,9 @@ const fake = vi.hoisted(() => ({
   open: vi.fn(async () => ({ session: 's1', width: 6, height: 4, kind: 'raw', metadata: { orientation: 1 } })),
 }));
 vi.mock('@shared/stocks', async (original) => ({ ...(await original<typeof StocksModule>()), loadCatalog: fake.loadCatalog }));
-vi.mock('../host/client', () => ({
+vi.mock('../ports/host', () => ({
   HostCallError: class extends Error {},
-  host: () => ({
+  hostPort: () => ({
     open: fake.open, close: async () => {}, setParams: async () => ({}),
     render: async () => ({ width: 6, height: 4, data: new Uint8Array(96), colorSpace: 'sRGB', tier: 'preview', reprinted: false, ms: 1 }),
     thumbnail: async () => { throw new Error('No fixture thumbnail'); },

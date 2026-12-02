@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { newSidecar } from '@shared/sidecar';
 import { ALL_FEATURES } from '@shared/params';
 import type { HelloResult } from '@shared/protocol';
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({
   sceneLatitude: async () => ({ medium: { shadow_ev: -5, highlight_ev: 4, latitude_stops: 9 },
     scene: { histogram: { lo_ev: -16, hi_ev: 16, fractions: [.1, .8, .1] } }, fit: {
       highlight: { scene_extreme_ev: 7, medium_boundary_ev: 4, minimum_pull_back: 3 },
