@@ -391,10 +391,8 @@ const pendingExternalPaths = new Set<string>();
 let savedDocument: { path: string; content: string } | null = null;
 const pairSourceSidecars = new Map<string, Sidecar>();
 let openGen = 0;
-let originalGeneration = 0;
 let originalInFlight = false;
 let lastOriginalKey: string | null = null;
-let neutralPickGeneration = 0;
 let neutralPairSide: PairSide | null = null;
 let neutralPreviousOriginal: boolean | null = null;
 interface OpenTrace {
@@ -851,7 +849,7 @@ export async function pollAgentChanges(): Promise<void> {
     if (s.externalEditConflict) return;
     if (savePending || saveTask) { markExternalConflict(); return; }
     if (!s.selection || s.batchExporting || s.developing || s.redecoding || s.exportOpen || s.tool !== 'select'
-      || s.pairPlacing || renderScheduler.inFlight || originalInFlight || decodeTimer || renderScheduler.pairPending() || placementTask !== null) return;
+      || s.pairPlacing || renderScheduler.inFlight || originalInFlight || renderScheduler.decodePending() || renderScheduler.pairPending() || placementTask !== null) return;
     await select(s.selection, { externalReload: true });
   } catch (e) {
     platform().log('warn', `external edits: ${String(e)}`);
@@ -1056,7 +1054,6 @@ export function hostRedecodes(methods: readonly string[] | undefined): boolean {
   return !!methods?.includes('redecode');
 }
 
-let decodeTimer: ReturnType<typeof setTimeout> | null = null;
 /** The wire decode the engine session was last decoded with. */
 let sentDecode: string | null = null;
 /**
@@ -1064,21 +1061,20 @@ let sentDecode: string | null = null;
  * still needs its full-resolution re-decode once the first live frame lands.
  */
 let pendingFullDecode: string | null = null;
-const REDECODE_DELAY_MS = 350;
 
 function scheduleRedecode() {
   foregroundWork();
-  if (decodeTimer) clearTimeout(decodeTimer);
+  renderScheduler.clearDecode();
   // Whatever full render was coming would show the old decode.
   renderScheduler.clearFull();
   renderScheduler.invalidate();
-  originalGeneration++;
-  neutralPickGeneration++;
-  decodeTimer = setTimeout(() => void redecodeNow(), REDECODE_DELAY_MS);
+  renderScheduler.bumpOriginal();
+  renderScheduler.bumpNeutral();
+  renderScheduler.scheduleDecode(() => void redecodeNow());
 }
 
 async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-balance') {
-  decodeTimer = null;
+  renderScheduler.decodeStarted();
   const s = get();
   const sid = s.engineSession;
   if (!sid || !s.selection) { resumePreviewsWhenIdle(); return; }
@@ -1186,7 +1182,7 @@ function clearLatitude() {
 
 function canMeasureLatitude(): boolean {
   const s = get();
-  return !s.sidecar.noFilm && !!s.engineSession && !!s.selection && !s.batchExporting && !s.redecoding && !decodeTimer && !renderScheduler.pairPending() && !renderScheduler.inFlight
+  return !s.sidecar.noFilm && !!s.engineSession && !!s.selection && !s.batchExporting && !s.redecoding && !renderScheduler.decodePending() && !renderScheduler.pairPending() && !renderScheduler.inFlight
     && !(s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate))
     && !!s.hello?.methods?.includes('scene_latitude');
 }
@@ -1233,7 +1229,7 @@ function scheduleLatitudeRefresh() {
 
 export function placementReady(): boolean {
   const s = get(), l = s.latitude;
-  return !s.sidecar.noFilm && !!s.gate.sceneLatitude && !s.batchExporting && !s.redecoding && !decodeTimer
+  return !s.sidecar.noFilm && !!s.gate.sceneLatitude && !s.batchExporting && !s.redecoding && !renderScheduler.decodePending()
     && !(s.sidecar.params.digitalIntermediate && !s.sidecar.params.scanFilm)
     && l.session === s.engineSession && l.frame === s.selection && l.stamp === latitudeStamp(s.sidecar.params)
     && measuredFromReply(l.reply) !== null;
@@ -1431,7 +1427,7 @@ async function refreshExposureReading(gen: number) {
 export function cameraExposureBaseline(s = get()): number | null {
   const p = cameraParams(s);
   if (!p.autoExposure) return p.exposureBaselineEV;
-  if (!s.engineSession || s.redecoding || decodeTimer) return null;
+  if (!s.engineSession || s.redecoding || renderScheduler.decodePending()) return null;
   return s.exposureReadings.find((r) => r.key === exposureKey(s))?.ev ?? null;
 }
 export function cameraExposureTotal(s = get()): number | null {
@@ -1810,15 +1806,15 @@ async function closeEngineSession() {
   pairHoleGeneration.left++; pairHoleGeneration.right++;
   renderScheduler.clearPair();
   clearLatitude();
-  originalGeneration++;
+  renderScheduler.bumpOriginal();
   lastOriginalKey = null;
-  neutralPickGeneration++;
+  renderScheduler.bumpNeutral();
   neutralPreviousOriginal = null;
   sentDecode = null;
   renderScheduler.invalidate();
   renderScheduler.clearFull();
-  if (decodeTimer) clearTimeout(decodeTimer);
-  decodeTimer = null;
+  renderScheduler.clearDecode();
+  renderScheduler.decodeStarted();
   if (sid) await hostPort().close(sid).catch(() => {});
 }
 
@@ -2045,37 +2041,37 @@ async function loadOriginal(path: string, gen: number) {
 /** Current decode before film/post/crop. One bounded readback at a time; old
  * photo, decode, zoom and display requests never replace the latest result. */
 export async function refreshOriginal(): Promise<void> {
-  originalGeneration++;
+  renderScheduler.bumpOriginal();
   if (originalInFlight) return;
   foregroundWork();
   originalInFlight = true;
   try {
     for (;;) {
       const s = get(), sid = s.engineSession, frame = s.selection;
-      if (!sid || !frame || s.batchExporting || s.redecoding || decodeTimer || !s.hello?.methods?.includes('render_source')) return;
-      const gen = originalGeneration, decode = JSON.stringify(s.sidecar.decode);
+      if (!sid || !frame || s.batchExporting || s.redecoding || renderScheduler.decodePending() || !s.hello?.methods?.includes('render_source')) return;
+      const gen = renderScheduler.currentOriginal, decode = JSON.stringify(s.sidecar.decode);
       const edge = viewLongEdge({ ...s, sidecar: { ...s.sidecar, geometry: GEOMETRY_DEFAULT } });
       const key = JSON.stringify([sid, decode, edge, s.displaySpace]);
       if (lastOriginalKey === key) return;
       const current = () => get().engineSession === sid && get().selection === frame
         && JSON.stringify(get().sidecar.decode) === decode && get().displaySpace === s.displaySpace
-        && !get().redecoding && !decodeTimer;
+        && !get().redecoding && !renderScheduler.decodePending();
       try {
         const descriptor = cachedDisplayDescriptor('original', s);
         const cacheKey = descriptor ? await displayCacheKey(descriptor) : null;
-        if (gen !== originalGeneration || !current()) continue;
+        if (gen !== renderScheduler.currentOriginal || !current()) continue;
         const image = await hostPort().renderSource(sid, { long_edge: edge, display: s.displaySpace, generation: gen });
-        if (gen === originalGeneration && current()) {
+        if (gen === renderScheduler.currentOriginal && current()) {
           frameImages.original = image;
           lastOriginalKey = key;
           set({ imageVersion: get().imageVersion + 1 });
           cacheDisplay(cacheKey, image, s.nativeSize, false);
         }
       } catch (e) {
-        if (gen === originalGeneration && current())
+        if (gen === renderScheduler.currentOriginal && current())
           platform().log('warn', `session: decoded source preview unavailable: ${e instanceof Error ? e.message : String(e)}`);
       }
-      if (gen === originalGeneration) return;
+      if (gen === renderScheduler.currentOriginal) return;
     }
   } finally { originalInFlight = false; resumePreviewsWhenIdle(); }
 }
@@ -2086,7 +2082,7 @@ export function canPickNeutral(): boolean {
   const sourceReady = s.pair ? !renderScheduler.pairPending() && JSON.stringify(pairSnapshotFor(s.pair, s.sidecar.params)) === sentPair
     : !sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm);
   return sourceReady && !!s.engineSession && !!s.selection && raw && !s.batchExporting && !s.developing
-    && !s.redecoding && !decodeTimer && !!s.hello?.methods?.includes('pick_neutral') && hostRedecodes(s.hello.methods);
+    && !s.redecoding && !renderScheduler.decodePending() && !!s.hello?.methods?.includes('pick_neutral') && hostRedecodes(s.hello.methods);
 }
 
 export function startNeutralPick() {
@@ -2111,8 +2107,8 @@ export async function pickNeutralAt(x: number, y: number): Promise<void> {
       set({ status: tz('Pick a neutral area inside the selected frame.', '请在当前选中的半格内吸取中性灰。') }); return;
     }
   }
-  const gen = ++neutralPickGeneration;
-  const current = () => gen === neutralPickGeneration && get().engineSession === sid && get().selection === frame
+  const gen = renderScheduler.bumpNeutral();
+  const current = () => gen === renderScheduler.currentNeutral && get().engineSession === sid && get().selection === frame
     && get().tool === 'neutral' && JSON.stringify(get().sidecar.decode) === decode && JSON.stringify(get().pair) === pair && neutralPairSide === side;
   set({ status: tz('Measuring neutral white balance…', '正在测量中性白平衡…') });
   try {
@@ -2388,7 +2384,7 @@ export function setTool(tool: Tool) {
   if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: structuredClone(get().sidecar.geometry) });
   if (previous === 'crop' && tool !== 'crop') set({ cropSnapshot: null });
   if (previous === 'neutral' && tool !== 'neutral') {
-    neutralPickGeneration++;
+    renderScheduler.bumpNeutral();
     neutralPairSide = null;
     if (neutralPreviousOriginal !== null) set({ showingOriginal: neutralPreviousOriginal });
     neutralPreviousOriginal = null;

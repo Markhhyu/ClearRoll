@@ -11,9 +11,13 @@ type Timer = ReturnType<typeof setTimeout>;
 export const FULL_DELAY_MS = 400;
 export const PAIR_DELAY_MS = 280;
 export const LOCAL_FULL_DELAY_MS = 5000;
+export const REDECODE_DELAY_MS = 350;
 
 export class RenderScheduler {
   private generation = 0;
+  private originalGen = 0;
+  private neutralGen = 0;
+  private decodeTimer: Timer | null = null;
   private fullTimer: Timer | null = null;
   private pairTimer: Timer | null = null;
   private localFullTimer: Timer | null = null;
@@ -29,6 +33,32 @@ export class RenderScheduler {
     return gen === this.generation;
   }
 
+  /** The decoded-source preview has its own generation. */
+  get currentOriginal(): number {
+    return this.originalGen;
+  }
+
+  bumpOriginal(): number {
+    return ++this.originalGen;
+  }
+
+  isCurrentOriginal(gen: number): boolean {
+    return gen === this.originalGen;
+  }
+
+  /** The neutral picker has its own generation. */
+  get currentNeutral(): number {
+    return this.neutralGen;
+  }
+
+  bumpNeutral(): number {
+    return ++this.neutralGen;
+  }
+
+  isCurrentNeutral(gen: number): boolean {
+    return gen === this.neutralGen;
+  }
+
 /** Every fresh edit invalidates whatever is already on the wire. */
   invalidate(): number {
     return ++this.generation;
@@ -42,6 +72,29 @@ export class RenderScheduler {
   clearPair(): void {
     if (this.pairTimer) clearTimeout(this.pairTimer);
     this.pairTimer = null;
+  }
+
+  /** The re-decode debounce: one decode queued, replaced by a newer edit. */
+  scheduleDecode(run: () => void): void {
+    this.clearDecode();
+    this.decodeTimer = setTimeout(() => {
+      this.decodeTimer = null;
+      run();
+    }, REDECODE_DELAY_MS);
+  }
+
+  clearDecode(): void {
+    if (this.decodeTimer) clearTimeout(this.decodeTimer);
+    this.decodeTimer = null;
+  }
+
+  /** The timer fired; the decode is running now. */
+  decodeStarted(): void {
+    this.decodeTimer = null;
+  }
+
+  decodePending(): boolean {
+    return this.decodeTimer !== null;
   }
 
   /** A newer edit: drop every queued print, then invalidate the wire. */

@@ -50,4 +50,33 @@ describe('render scheduler', () => {
     expect(runs).toEqual(['full']);
     expect(s.localEditActive).toBe(false);
   });
+
+  it('keeps independent generations for the source preview and the neutral pick', () => {
+    const s = new RenderScheduler();
+    const original = s.bumpOriginal();
+    const neutral = s.bumpNeutral();
+    expect(s.isCurrentOriginal(original)).toBe(true);
+    expect(s.isCurrentNeutral(neutral)).toBe(true);
+    s.bumpOriginal();
+    expect(s.isCurrentOriginal(original)).toBe(false);
+    expect(s.isCurrentNeutral(neutral)).toBe(true);
+  });
+
+  it('debounces a re-decode and marks it started', () => {
+    vi.useFakeTimers();
+    const s = new RenderScheduler();
+    const runs: string[] = [];
+    s.scheduleDecode(() => runs.push('old'));
+    s.scheduleDecode(() => runs.push('new'));
+    vi.advanceTimersByTime(349);
+    expect(runs).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(runs).toEqual(['new']);
+    expect(s.decodePending()).toBe(false);
+    s.scheduleDecode(() => { runs.push('running'); s.decodeStarted(); });
+    expect(s.decodePending()).toBe(true);
+    vi.advanceTimersByTime(350);
+    expect(runs).toEqual(['new', 'running']);
+    expect(s.decodePending()).toBe(false);
+  });
 });
