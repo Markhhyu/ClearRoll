@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_FEATURES } from '@shared/params';
+import type { HalfFramePair } from '@shared/pair';
 import { newSidecar } from '@shared/sidecar';
 import type { StockCatalog } from '@shared/stocks';
 import type { FilmActionState } from './filmActions';
@@ -13,6 +14,7 @@ function harness(over: Partial<FilmActionState> = {}) {
     ...over,
   };
   const calls = { undo: 0, save: 0, print: 0, discard: 0, reset: 0 };
+  const updates: unknown[] = [];
   const actions = createFilmActions({
     get: () => state,
     set: (partial) => { state = { ...state, ...partial }; },
@@ -24,8 +26,14 @@ function harness(over: Partial<FilmActionState> = {}) {
     resolveCurrentFilmEdge: () => {},
     discardModePreview: () => { calls.discard++; },
     resetUndoCoalescing: () => { calls.reset++; },
+    updatePair: (fn, opts) => {
+      state = { ...state, pair: fn(state.pair!),
+        ...(opts?.params ? { sidecar: { ...state.sidecar, params: opts.params } } : {}) };
+      updates.push(opts);
+    },
+    cameraExposureBaseline: () => null,
   });
-  return { actions, calls, state: () => state };
+  return { actions, calls, updates, state: () => state };
 }
 
 describe('film actions', () => {
@@ -56,5 +64,15 @@ describe('film actions', () => {
     h.actions.selectPrintStock('kodak_portra_endura');
     expect(h.state().sidecar.params.printStock).toBe(newSidecar().params.printStock);
     expect(h.calls.undo).toBe(0);
+  });
+
+  it('writes the focused hole exposure through the pair update', () => {
+    const sidecar = newSidecar();
+    const hole = { path: '/pair/a.ARW', decode: sidecar.decode, adjustments: sidecar.adjustments, exposureEV: 0, exposureBaselineEV: 0, autoExposure: false };
+    const pair = { left: hole, right: null, onStrip: true } as unknown as HalfFramePair;
+    const h = harness({ sidecar, pair, pairLayer: 'left' });
+    h.actions.setCamera((p) => ({ ...p, exposureCompensationEV: 2 }), true);
+    expect((h.state().pair as unknown as { left: { exposureEV: number } }).left.exposureEV).toBe(2);
+    expect(h.updates).toHaveLength(1);
   });
 });

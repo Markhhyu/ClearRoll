@@ -17,7 +17,6 @@ import {
   type FeatureGate,
   type FilmParams,
   type AEMethod,
-  applyAEMethod,
   type FilmSide,
   ALL_FEATURES,
   FILM_FRAME_CUSTOM,
@@ -37,7 +36,7 @@ import { type Geometry, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@s
 import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
 import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import { type HalfFramePair, type PairHole, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
-  decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairFitRegion, pairSnapshotFor, pairWithMeterReadings, printTrim, resolvePairParams } from '@shared/pair';
+  decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairFitRegion, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
 import { type DecodeSettings, type Sidecar, decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
 import { type ClipboardGroup, type SettingsClip, CLIPBOARD_GROUPS, applyClip, clipChanges } from '@shared/clipboard';
@@ -239,6 +238,7 @@ function filmActions(): FilmActions {
     requestPrint: () => { void requestPrint(); },
     filmStageParams, edgeTransition, resolveCurrentFilmEdge, discardModePreview,
     resetUndoCoalescing: () => { lastUndoAt = -Infinity; },
+    updatePair, cameraExposureBaseline,
   });
   return filmActionsCache;
 }
@@ -1433,17 +1433,7 @@ export function pairFocus(s = get()): PairSide | null {
   return filmPairFocus(s);
 }
 export function setCamera(fn: (p: FilmParams) => FilmParams, exposureOnly = false) {
-  const s = get(), side = pairFocus(s);
-  if (!s.pair || !side) { setParams(fn); return; }
-  const before = cameraParams(s), next = fn(before), hole = s.pair[side]!;
-  let params = s.sidecar.params; let pair = s.pair;
-  if (!exposureOnly && next.exposureCompensationEV !== hole.exposureEV && hole.exposureScope === 'film') {
-    const print = printTrim(params);
-    for (const other of PAIR_SIDES) if (pair[other] && !pair[other]!.print) pair = { ...pair, [other]: { ...pair[other]!, print } };
-    params = { ...params, printBrightnessStops: clamp(params.printBrightnessStops + next.exposureCompensationEV - hole.exposureEV, -3, 3) };
-  }
-  pair = { ...pair, [side]: { ...pair[side]!, exposureEV: clamp(next.exposureCompensationEV, -5, 5), exposureBaselineEV: next.exposureBaselineEV, autoExposure: next.autoExposure, meterMethod: next.autoExposureMethod } };
-  updatePair(() => pair, { params, defer: true });
+  filmActions().setCamera(fn, exposureOnly);
 }
 // Meter readings are tied to source/decode/geometry/method snapshots. Read
 // the native cached meter after the matching render, never after a newer edit.
@@ -1487,68 +1477,22 @@ export function cameraExposureTotal(s = get()): number | null {
   return baseline === null ? null : baseline + cameraParams(s).exposureCompensationEV;
 }
 export function setCameraMetering(method: AEMethod) {
-  const p = cameraParams(get());
-  if (method === 'custom') {
-    const baseline = cameraExposureBaseline();
-    if (baseline === null) return;
-    setCamera((q) => ({ ...q, autoExposure: false, exposureBaselineEV: baseline }), true);
-  } else {
-    if (p.autoExposure && (p.autoExposureMethod ?? 'legacy') === method) return;
-    setCamera((q) => ({ ...applyAEMethod(q, method), exposureBaselineEV: 0, exposureCompensationEV: 0 }), true);
-  }
+  filmActions().setCameraMetering(method);
 }
 export function setCameraExposureTotal(total: number) {
-  const baseline = cameraExposureBaseline();
-  if (baseline === null || !Number.isFinite(total)) return;
-  // The slider owns pre-scene exposure, just like the automatic meter.
-  // Moving the legacy post-scene compensation instead would also change
-  // print normalization. Preserve that legacy term when opening old recipes.
-  setCamera((q) => ({ ...q, autoExposure: false,
-    exposureBaselineEV: clamp(total - q.exposureCompensationEV, -64, 64) }), true);
+  filmActions().setCameraExposureTotal(total);
 }
 export function resetCameraExposure() {
-  setCamera((q) => ({ ...q, autoExposure: false, exposureBaselineEV: 0, exposureCompensationEV: 0 }), true);
+  filmActions().resetCameraExposure();
 }
 export function enlargerParams(s: SessionState): FilmParams {
   return filmEnlargerParams(s);
 }
 export function setEnlarger(fn: (p: FilmParams) => FilmParams) {
-  const s = get(); if (!s.pair) { setParams(fn); return; }
-  const before = enlargerParams(s), next = fn(before), film = printTrim(s.sidecar.params);
-  const changes = (['printBrightnessStops', 'yFilterShift', 'mFilterShift', 'preflashExposure'] as const).filter((k) => next[k] !== before[k]);
-  if (!changes.length) return;
-  const ownKey = { printBrightnessStops: 'brightnessStops', yFilterShift: 'yFilterShift', mFilterShift: 'mFilterShift', preflashExposure: 'preflashExposure' } as const;
-  const bounded = (key: typeof changes[number], value: number) => key === 'printBrightnessStops' ? clamp(value, -3, 3) : key === 'preflashExposure' ? clamp(value, 0, .03) : clamp(value, -1, 1);
-  let pair = s.pair, params = s.sidecar.params;
-  const side = s.pairLayer !== 'film' && pair[s.pairLayer] ? s.pairLayer : null;
-  if (side) {
-    for (const other of PAIR_SIDES) if (pair[other] && !pair[other]!.print) pair = { ...pair, [other]: { ...pair[other]!, print: film } };
-    let print = { ...pair[side]!.print! };
-    for (const key of changes) {
-      print = { ...print, [ownKey[key]]: bounded(key, next[key]) };
-      if (pair[side]!.printScope === 'film') params = { ...params, [key]: bounded(key, params[key] + next[key] - before[key]) };
-    }
-    pair = { ...pair, [side]: { ...pair[side]!, print } };
-  } else {
-    for (const key of changes) {
-      const moved = next[key] - before[key]; params = { ...params, [key]: bounded(key, next[key]) };
-      for (const other of PAIR_SIDES) if (pair[other]?.print) pair = { ...pair, [other]: { ...pair[other]!, print: { ...pair[other]!.print!, [ownKey[key]]: bounded(key, pair[other]!.print![ownKey[key]] + moved) } } };
-    }
-  }
-  updatePair(() => pair, { params });
+  filmActions().setEnlarger(fn);
 }
 export function resetEnlarger() {
-  const s = get(), neutral = { brightnessStops: 0, yFilterShift: 0, mFilterShift: 0, preflashExposure: 0 };
-  if (!s.pair) { setEnlarger((p) => ({ ...p, printBrightnessStops: 0, yFilterShift: 0, mFilterShift: 0, preflashExposure: 0 })); return; }
-  let pair = s.pair;
-  if (s.pairLayer !== 'film' && pair[s.pairLayer]) {
-    for (const side of PAIR_SIDES) if (pair[side] && !pair[side]!.print) pair = { ...pair, [side]: { ...pair[side]!, print: printTrim(s.sidecar.params) } };
-    pair = { ...pair, [s.pairLayer]: { ...pair[s.pairLayer]!, print: neutral } };
-    updatePair(() => pair, { step: true });
-  } else {
-    for (const side of PAIR_SIDES) if (pair[side]) pair = { ...pair, [side]: { ...pair[side]!, print: null } };
-    updatePair(() => pair, { step: true, params: { ...s.sidecar.params, printBrightnessStops: 0, yFilterShift: 0, mFilterShift: 0, preflashExposure: 0 } });
-  }
+  filmActions().resetEnlarger();
 }
 function savePairDecode(path: string, decode: DecodeSettings): Promise<void> {
   // One queue preserves edit/undo order even if sidecar I/O resolves slowly.
