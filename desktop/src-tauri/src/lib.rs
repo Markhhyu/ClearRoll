@@ -3,6 +3,7 @@
 //! the session, the menus — is the TypeScript app in `desktop/src`.
 
 pub mod catalog;
+pub mod catalog_db;
 pub mod files;
 pub mod framing;
 pub mod host;
@@ -452,6 +453,8 @@ pub fn run() {
             catalog::catalog_thumb_read,
             catalog::catalog_thumb_remove,
             catalog::catalog_thumb_clear,
+            catalog_db::catalog_db_load,
+            catalog_db::catalog_db_save,
             frame_cache_key,
             frame_cache_read,
             frame_cache_write,
