@@ -64,6 +64,7 @@ import {
 } from './view';
 import { cameraParams, enlargerParams as filmEnlargerParams, pairFocus as filmPairFocus, shownAdjustments, shownDecode } from './film';
 import { createFilmActions, type FilmActions } from './filmActions';
+import { createGeometryActions, type GeometryActions } from './geometry';
 export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
@@ -241,6 +242,16 @@ function filmActions(): FilmActions {
     updatePair, cameraExposureBaseline,
   });
   return filmActionsCache;
+}
+
+let geometryActionsCache: GeometryActions | null = null;
+function geometryActions(): GeometryActions {
+  geometryActionsCache ??= createGeometryActions({
+    get, set, pushUndo, scheduleSave,
+    requestPrint: () => { void requestPrint(); },
+    recomputeFilmFormat, resolveCurrentFilmEdge, hostViews,
+  });
+  return geometryActionsCache;
 }
 
 // ------------------------------------------------------------ the scheduler
@@ -979,17 +990,7 @@ export function setAdjustments(fn: (a: Adjustments) => Adjustments,
 
 /** Draft crop edits draw locally; committed geometry refreshes the GPU view. */
 export function setGeometry(fn: (g: Geometry) => Geometry, opts: { coalesce?: boolean } = {}) {
-  const s = get();
-  if (s.pair) return; // a pair's holes are placed independently
-  let next = fn(s.sidecar.geometry);
-  if (s.nativeSize && edgeEffective(s.sidecar.params.filmEdge, s.gate)) next = gateFramed(next, s.sidecar.params.filmEdge, s.nativeSize, (next.lockedRatio ?? 1) >= 1);
-  if (jsonEqual(next, s.sidecar.geometry)) return;
-  if (!opts.coalesce) pushUndo();
-  set({ sidecar: { ...s.sidecar, geometry: next }, savedGeometry: s.selection ? { ...s.savedGeometry, [s.selection]: next } : s.savedGeometry });
-  scheduleSave();
-  resolveCurrentFilmEdge();
-  if (settingsStore.getState().recalculateEffectsAfterCrop) recomputeFilmFormat();
-  if (hostViews() && get().tool !== 'crop' && !get().batchExporting) void requestPrint();
+  geometryActions().setGeometry(fn, opts);
 }
 
 /** Crop the open frame to the instant card's own image window. Explicit: this
