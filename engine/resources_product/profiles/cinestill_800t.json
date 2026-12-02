@@ -5,7 +5,7 @@
     "data": "None of its own. The engine loads kodak_vision3_500t whole and overrides only the info keys below (load_profile, derived_from), so no array of the CC BY-SA profile is copied or derived here.",
     "physics": "The one physical difference is the missing rem-jet: light the emulsion scatters into the base is reflected at the base's back face (Fresnel, and total internal reflection past the critical angle) and re-exposes the emulsion from behind. antihalation 'no' selects that halation model."
   },
-  "info": {
+  "info": {"grain_structure": {"status":"no_public_data","source":"no public per-stock NPS/autocorrelation; 48 um RMS only","confidence":"none"}, 
     "name": "CineStill 800T",
     "use": "still",
     "antihalation": "no"

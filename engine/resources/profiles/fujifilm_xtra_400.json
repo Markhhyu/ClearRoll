@@ -7,7 +7,7 @@
         "citation": "If you use this profile in your work, please cite the spektrafilm project: https://github.com/andreavolpato/spektrafilm, see CITATION.cff for details.",
         "datasource": "This profile was created by processing raw measurement data from data-sheets and/or scientific papers. Original data are property of the respective holders.\n    Film/photo-paper: Kodak and Fujifilm data-sheets, scientific publications, and technical material.\n    Reflectance: Otsu (https://github.com/enneract/otsu2018), Munsell (https://zenodo.org/records/3269912), human skin (https://www.nist.gov/programs-projects/reflectance-measurements-human-skin), forest colors (https://zenodo.org/records/3269920), Japan colors (https://zenodo.org/records/5217752).\n    All data publicly available."
     },
-    "info": {
+    "info": {"reciprocity": {"points":[[2,0.0],[4,0.3333333333333333],[16,0.6666666666666666],[64,1.0]],"source":"Fujifilm Superia X-Tra 400 datasheet p3, long exposure"}, "grain_structure": {"clump_sigma_um":[6.1,5.8,5.3],"amplitude_scale":1.0,"folded_poisson":false,"legacy_continuous":false,"status":"blue_neg_class","source":"BlueNeg Gold400/Fuji400 class anchor (7200 dpi; not this exact stock)","confidence":"low"}, "iso": 400, 
         "stock": "fujifilm_xtra_400",
         "name": "Fujifilm X-Tra 400",
         "type": "negative",

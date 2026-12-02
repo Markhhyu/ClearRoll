@@ -182,6 +182,11 @@ fn pair_delete(state: State<'_, AppState>, path: String) -> Result<(), String> {
 async fn frame_cache_key(app: AppHandle, state: State<'_, AppState>, descriptor: Value) -> Result<String,String> {
     let launch=host::resolve_launch(&app)?;
     if launch.mock { return Err("Persistent native image cache is unavailable for a mock host".into()); }
+    if descriptor["configuration"]["embeddedCameraPreview"].as_bool() == Some(true) {
+        // Camera previews are the RAW's own JPEG; they do not need the engine
+        // fingerprint walk at all.
+        return frame_cache::key(&descriptor, "embedded-camera-preview-v1");
+    }
     let i=launch.args.iter().position(|a|a=="--resources").ok_or("Host resource path is missing")?;
     let resources=PathBuf::from(launch.args.get(i+1).ok_or("Host resource path is missing")?);
     let fingerprint=Arc::clone(&state.cache_fingerprint);
@@ -206,8 +211,10 @@ async fn frame_cache_write(state: State<'_, AppState>, request: Request<'_>) -> 
     let InvokeBody::Raw(bytes)=request.body()else{return Err("Frame cache requires a raw body".into())};
     let (header,payload)=framing::decode_one(bytes)?;
     let key=header["key"].as_str().ok_or("Cache key missing")?.to_string();
-    let metadata=header["metadata"].clone();let payload=payload.to_vec();let cache=Arc::clone(&state.frames);
-    tauri::async_runtime::spawn_blocking(move || cache.store(&key,&metadata,&payload)).await.map_err(|e|e.to_string())?
+    let metadata=header["metadata"].clone();
+    let category=header["category"].as_str().unwrap_or("print").to_string();
+    let payload=payload.to_vec();let cache=Arc::clone(&state.frames);
+    tauri::async_runtime::spawn_blocking(move || cache.store(&key,&metadata,&payload,&category)).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]

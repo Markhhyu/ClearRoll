@@ -7,7 +7,7 @@ import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, SegmentedSwitch,
 import { INSTANT_PAPER_GROUPS, INSTANT_PAPER_STYLES, instantFrameFamily } from '@shared/instantFrame';
 import { isChinese, t, tz } from '../i18n';
 import { hostMessage } from '../host/messages';
-import { editRadialMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFilmFrame, setFilmSide, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
+import { editRadialMask, editBrushMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFilmFrame, setFilmSide, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
 import { settingsStore, useSettings } from '../state/settings';
 import { InstantCaptionEditor } from './InstantCaptionEditor';
 import { InstantPrintFit } from './InstantPrintFit';
@@ -227,6 +227,10 @@ function LatitudePlot({ reply }: { reply: LatitudeReply | null }) {
         <span className="latitude-stat latitude-stat-in">{t('latitudeWithin')} {pct(total - below - above)} %</span>
         <span className="latitude-stat">{t('latitudeAbove')} {pct(above)} %</span>
       </div>
+      <div className="caption latitude-color-note" data-testid="latitude-color-note">
+        {tz('The bars are tonal latitude. Colour is narrower: about 4.2–4.4 stops, and below about −3.5 EV the film keeps no usable colour, so shadows recover as grey.',
+            '上面的条是色调宽容度。色彩更窄：约 4.2–4.4 档；低于约 −3.5 EV 时负片已没有可用色彩，提亮后仍是灰的。')}
+      </div>
     </>
   );
 }
@@ -304,6 +308,20 @@ function CameraSection() {
       {p.autoExposure && <div className="caption num" data-testid="automatic-exposure">
         {baseline === null ? tz('Metering…', '正在测光…') : tz(`Auto ${signed(2)(baseline)} EV · slider shows total`, `自动补偿 ${signed(2)(baseline)} EV · 滑条显示总曝光`)}
       </div>}
+      <div className="row" data-testid="exposure-time">
+        <span className="row-label">{tz('Shutter (s)', '快门（秒）')}</span>
+        <NumberField
+          value={p.exposureTimeS}
+          decimals={3}
+          disabled={!!state.pair}
+          onCommit={(v) => setParams((q) => ({ ...q, exposureTimeS: Math.min(3600, Math.max(0, v)) }))}
+        />
+        <span className="caption">
+          {p.exposureTimeS > 0
+            ? tz('Reciprocity applies where the film profile has a table.', '片种有互易律表时会自动补偿。')
+            : tz('0 = unknown', '0 = 未知')}
+        </span>
+      </div>
       <ScrubSlider
         label={t('cameraTemperature')}
         sublabel={<AsShotLine on={wb.boxes.temp} enabled={!!wb.asShot && !wb.reason} onChange={(v) => setDecode((d) => applyBoxes(d, wb.asShot, { temp: v }))} />}
@@ -1321,7 +1339,9 @@ function localLayerLabel(layer: LocalAdjustment, index: number): string {
         ? layer.invert
           ? tz('Background', '背景')
           : tz('Subject', '主体')
-        : tz('Linear', '线性');
+        : layer.kind === 'brush'
+          ? tz('Brush', '笔刷')
+          : tz('Linear', '线性');
   return `${name} ${index + 1}`;
 }
 
@@ -1329,10 +1349,11 @@ function LocalAdjustmentsSection() {
   const adjustments = useSession((s) => shownAdjustments(s));
   const layers = adjustments.local ?? [];
   const activeMask = useSession((s) => s.radialMaskId);
+  const activeBrush = useSession((s) => s.brushMaskId);
   const pair = useSession((s) => !!s.pair);
   const canPlace = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && (!s.pair || s.pairLayer === 'film'));
   const collapsed = useSettings((s) => !!s.collapsedSections.local);
-  useEffect(() => () => editRadialMask(null), [collapsed, canPlace]);
+  useEffect(() => () => { editRadialMask(null); editBrushMask(null); }, [collapsed, canPlace]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = layers.find((l) => l.id === selectedId) ?? layers[0];
 
@@ -1341,7 +1362,7 @@ function LocalAdjustmentsSection() {
     setAdjustments((a) => ({
       ...a,
       local: (a.local ?? []).map((l) => (l.id === selected.id ? { ...l, ...patch } : l)),
-    }));
+    }), { full: false });
   };
   // Subject/background masks are separated by the host from the finished
   // frame: they carry no client-side geometry and never drive the canvas
@@ -1354,14 +1375,17 @@ function LocalAdjustmentsSection() {
     // (0.35 -> a 17.5 % soft band) would halo a cut-out. 0.12 is a crisp edge
     // that still hides the segmentation's stair-stepping.
     if (kind === 'subject') Object.assign(layer, { feather: 0.05 });
+    if (kind === 'brush') Object.assign(layer, { radius: 0.05, feather: 0.5, strokes: [] });
     if (invert) layer.invert = true;
     setAdjustments((a) => ({ ...a, local: [...(a.local ?? []), layer] }));
     setSelectedId(layer.id);
     editRadialMask(kind === 'radial' && canPlace ? layer.id : null);
+    editBrushMask(kind === 'brush' && canPlace ? layer.id : null);
   };
   const remove = (id: string) => {
     setAdjustments((a) => ({ ...a, local: (a.local ?? []).filter((l) => l.id !== id) }));
     if (activeMask === id) editRadialMask(null);
+    if (activeBrush === id) editBrushMask(null);
     if (selectedId === id) setSelectedId(null);
   };
 
@@ -1371,13 +1395,14 @@ function LocalAdjustmentsSection() {
     <Section
       id="local"
       title={tz('Local Adjustments · Masks', '局部调整 · 蒙版')}
-      onReset={() => { editRadialMask(null); setAdjustments((a) => ({ ...a, local: [] })); }}
+      onReset={() => { editRadialMask(null); editBrushMask(null); setAdjustments((a) => ({ ...a, local: [] })); }}
       resetHelp={tz('Remove all local adjustments', '移除全部局部调整')}
       resetEnabled={layers.length > 0}
     >
       <div className="local-add-row">
         <button className="btn" disabled={layers.length >= 16} data-testid="local-add-linear" onClick={() => add('linear')}>{tz('+ Linear gradient', '＋线性渐变')}</button>
         <button className="btn" disabled={layers.length >= 16} data-testid="local-add-radial" onClick={() => add('radial')}>{tz('+ Radial mask', '＋径向蒙版')}</button>
+        <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-brush" onClick={() => add('brush')}>{tz('+ Brush', '＋笔刷')}</button>
       </div>
       <div className="local-add-row">
         <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-subject" title={pair ? tz('Unavailable for a half-frame pair', '半格拼接不适用') : undefined} onClick={() => add('subject')}>{tz('+ Subject mask', '＋主体蒙版')}</button>
@@ -1399,7 +1424,11 @@ function LocalAdjustmentsSection() {
                 key={layer.id}
                 className={'local-chip' + (layer.id === selected?.id ? ' is-active' : '')}
                 data-testid={'local-layer-' + index}
-                onClick={() => { setSelectedId(layer.id); editRadialMask(layer.kind === 'radial' && canPlace ? layer.id : null); }}
+                onClick={() => {
+                  setSelectedId(layer.id);
+                  editRadialMask(layer.kind === 'radial' && canPlace ? layer.id : null);
+                  editBrushMask(layer.kind === 'brush' && canPlace ? layer.id : null);
+                }}
               >
                 <span className="local-chip-label">{localLayerLabel(layer, index)}</span>
                 <span
@@ -1418,8 +1447,25 @@ function LocalAdjustmentsSection() {
                   {activeMask === selected.id ? tz('Done placing', '完成定位') : tz('Place on photo', '在照片上定位')}
                 </button>
               )}
+              {selected.kind === 'brush' && (
+                <>
+                  <button type="button" className="btn" data-testid="local-brush-place" aria-pressed={activeBrush === selected.id}
+                    disabled={!canPlace}
+                    onClick={() => editBrushMask(activeBrush === selected.id ? null : selected.id)}>
+                    {activeBrush === selected.id ? tz('Done painting', '完成绘制') : tz('Paint on photo', '在照片上绘制')}
+                  </button>
+                  <ScrubSlider label={tz('Brush size', '笔刷大小')} value={selected.radius} range={[0.005, 0.3]} snap={0.005} format={pct} onChange={(v) => update({ radius: v })} />
+                  <ScrubSlider label={tz('Brush softness', '笔刷柔度')} value={selected.feather} range={[0.05, 1]} snap={0.05} format={pct} onChange={(v) => update({ feather: v })} />
+                  <Checkbox on={selected.brushErase === true} label={tz('Erase', '擦除')}
+                    onChange={(on) => update({ brushErase: on })} />
+                  <p className="caption">{tz('Paint on the canvas while this layer is selected. Each drag is one stroke.', '选中此层后在画布上拖动绘制，每一笔是一条 stroke。')}</p>
+                </>
+              )}
               <p className="caption">
-                {selected.kind === 'linear'
+                {selected.kind === 'brush'
+                  ? tz('Only the painted area is graded. If the change looks subtle, increase Brush size or paint more; Erase subtracts coverage.',
+                       '只有涂过的区域参与调色。觉得变化小就加大笔刷或多涂一些；擦除会减掉覆盖。')
+                  : selected.kind === 'linear'
                   ? tz('Linear gradient: the grade ramps in from one point to another.', '线性渐变：调色沿两点之间的方向渐入。')
                   : selected.kind === 'subject'
                     ? selected.invert

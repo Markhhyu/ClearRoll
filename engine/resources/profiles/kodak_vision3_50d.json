@@ -7,7 +7,7 @@
         "citation": "If you use this profile in your work, please cite the spektrafilm project: https://github.com/andreavolpato/spektrafilm, see CITATION.cff for details.",
         "datasource": "This profile was created by processing raw measurement data from data-sheets and/or scientific papers. Original data are property of the respective holders.\n    Film/photo-paper: Kodak and Fujifilm data-sheets, scientific publications, and technical material.\n    Reflectance: Otsu (https://github.com/enneract/otsu2018), Munsell (https://zenodo.org/records/3269912), human skin (https://www.nist.gov/programs-projects/reflectance-measurements-human-skin), forest colors (https://zenodo.org/records/3269920), Japan colors (https://zenodo.org/records/5217752).\n    All data publicly available."
     },
-    "info": {
+    "info": {"iso": 50, "grain_structure": {"clump_sigma_um":[7.8,6.7,5.7],"amplitude_scale":0.9,"folded_poisson":false,"legacy_continuous":false,"status": "measured", "confidence": "high", "source":"2026-11-24 50D scan audit"}, 
         "stock": "kodak_vision3_50d",
         "name": "Kodak Vision3 50D",
         "type": "negative",

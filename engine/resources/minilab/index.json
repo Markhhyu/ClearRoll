@@ -6,8 +6,8 @@
         "file": "kodak_portra_400__kodak_portra_endura.lut3d",
         "side": 65,
         "hash": "9e88d77f58e59738",
-        "film_hash": "ac618e6ae5faa4f9",
-        "paper_hash": "7fe2a5ebb294fdb3",
+        "film_hash": "fe7fb4d2e64283be",
+        "paper_hash": "5f40c28c007fbde7",
         "look_retention": 1,
         "calibration_space": "sRGB"
       },
@@ -15,8 +15,8 @@
         "file": "kodak_portra_400__kodak_portra_endura_pp.lut3d",
         "side": 65,
         "hash": "1265306b2f2d821e",
-        "film_hash": "ac618e6ae5faa4f9",
-        "paper_hash": "7fe2a5ebb294fdb3",
+        "film_hash": "fe7fb4d2e64283be",
+        "paper_hash": "5f40c28c007fbde7",
         "look_retention": 1,
         "calibration_space": "ProPhoto RGB"
       }

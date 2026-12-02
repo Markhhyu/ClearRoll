@@ -8,7 +8,6 @@
 #include <fstream>
 #include <iterator>
 
-#define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
 
 namespace spkhost {

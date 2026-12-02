@@ -167,6 +167,10 @@ def main() -> int:
     report["grain_aperture_48um_green"] = aperture
     check(0.85 * 483.0 < aperture < 1.15 * 483.0,
           f"48 um aperture grain sigma {aperture:.0f} counts (reference 483, sheet-calibrated)")
+    correlation_um = correlation_px(delta) * pitch
+    report["grain_correlation_um_green"] = correlation_um
+    check(9.0 <= correlation_um <= 19.0,
+          f"50D grain correlation length {correlation_um:.1f} um (audit 9-19 um)")
 
     print("generic development: a 1/6-stop push per degree")
     img = np.full((341, 512, 3), 0.18, np.float32)
@@ -209,14 +213,13 @@ def main() -> int:
         session.close()
     check(not np.array_equal(f1, f2), "seed 0 keeps the fresh grain per render")
 
-    print("50D is the least grainy stock (T1/T3 amplitude, the sheet's ordering)")
-    # Grain *structure* is the same physical clump for every stock; what the
-    # sheet says differs is amplitude (sigma-D), and that is what the per-stock
-    # calibration reproduces. 50D (the anchor row) must sit below every faster
-    # stock at a common print level.
+    print("50D is the least grainy VISION3 stock (T1 amplitude)")
+    # T1 is the sheet's diffuse-rms ordering among the VISION3 negatives.
+    # Still stocks use PGI, a different perceptual scale (and their own T3
+    # gate in grain_stock_checks), so they are not mixed into this comparison.
     sig = {}
     levels = {}
-    for stock in ("kodak_vision3_50d", "kodak_vision3_250d", "kodak_vision3_500t", "kodak_portra_800"):
+    for stock in ("kodak_vision3_50d", "kodak_vision3_250d", "kodak_vision3_500t"):
         sigma, levels[stock] = grain_at_level(engine, stock, BASE["print_stock"])
         sig[stock] = float(sigma[1])
     report["grain_print_levels"] = levels
@@ -225,7 +228,7 @@ def main() -> int:
     report["grain_sigma_print"] = {k: float(v) for k, v in sig.items()}
     check(all(sig[st] > sig["kodak_vision3_50d"] * 1.10 for st in sig
               if st != "kodak_vision3_50d"),
-          "every faster stock is grainier than 50D")
+          "every faster VISION3 stock is grainier than 50D")
 
     report["failures"] = failures
     if args.json:
