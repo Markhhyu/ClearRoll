@@ -1,23 +1,11 @@
 // Persist display pictures only. Cached pixels never replace an engine source,
 // neutral-picker sample or export render. Native key generation stats sources
 // and fingerprints the actual engine/resources; no mutable version label.
+import type { DisplayImage } from '@shared/displayImage';
 import { decodeFrame, encodeFrame } from '@shared/framing';
-import type { Geometry } from '@shared/geometry';
-import type { PairInfo } from '@shared/protocol';
 import { frameCache } from '../ports/frameCache';
 
-/** What the cache stores: the display picture the host returned, minus live
- * render metadata. Structurally the host's `DisplayImage` without importing it. */
-export interface DisplayImage {
-  width: number;
-  height: number;
-  data: Uint8Array;
-  format?: 'rgba8' | 'rgba16';
-  colorSpace: string;
-  processedGeometry?: Geometry;
-  nativeSize?: { width: number; height: number };
-  pairInfo?: PairInfo;
-}
+export type { DisplayImage };
 
 export interface DisplayCacheDescriptor {
   kind: 'print' | 'original';

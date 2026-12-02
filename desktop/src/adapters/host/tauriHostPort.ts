@@ -35,6 +35,7 @@ export function createTauriHostPort(): HostPort {
     async thumbnail(path, longEdge, embeddedOnly) {
       return image(await host().thumbnail(path, longEdge, embeddedOnly));
     },
+    probe: (path) => host().probe(path),
   };
 }
 
