@@ -15,18 +15,14 @@ import {
   type LibraryFilters,
   type Rating,
   type SortSetting,
-  CATALOG_STORE_AREA,
-  CATALOG_STORE_NAME,
   FILTERS_DEFAULT,
   SORT_DEFAULT,
   addImportedFiles,
   createCollection,
   createSmartCollection,
-  decodeCatalog,
   deleteCollection,
   deleteSmartCollection,
   emptyCatalog,
-  encodeCatalog,
   filterEntries,
   folderContains,
   removeEntries,
@@ -41,6 +37,7 @@ import {
 import { type FileEntry, baseName, joinPath, platform } from '../platform';
 import { hostPort } from '../ports/host';
 import { poolPort } from '../ports/pool';
+import { catalogPort } from '../ports/catalog';
 import type { DisplayImage } from '@shared/displayImage';
 import type { ProbeResult } from '@shared/protocol';
 import { openCollectionFromLibrary } from '../app/openCollection';
@@ -119,7 +116,7 @@ let saveQueue: Promise<void> = Promise.resolve();
 function persist() {
   const catalog = store().catalog;
   saveQueue = saveQueue
-    .then(() => platform().storeWrite(CATALOG_STORE_AREA, CATALOG_STORE_NAME, encodeCatalog(catalog)))
+    .then(() => catalogPort().save(catalog))
     .catch((e: unknown) => set({ error: `Could not save the catalog: ${String(e)}` }));
   return saveQueue;
 }
@@ -158,7 +155,7 @@ async function readThumb(entry: CatalogEntry, worker: number | null = null): Pro
     : await hostPort().thumbnail(entry.path, THUMB_EDGE, embeddedOnly);
   const jpeg = await toJpeg(preview);
   if (!jpeg) return null;
-  await platform().catalogThumbSave(entry.path, jpeg).catch(() => '');
+  await catalogPort().thumbSave(entry.path, jpeg).catch(() => '');
   return bytesToDataUrl(jpeg);
 }
 
@@ -230,10 +227,10 @@ export function hydrateThumbs(skip?: ReadonlySet<string>): void {
 
 /** Load the catalog and whatever thumbnails were cached last session. */
 export async function bootLibrary(): Promise<void> {
-  const decoded = decodeCatalog(await platform().storeRead(CATALOG_STORE_AREA, CATALOG_STORE_NAME).catch(() => null));
+  const decoded = await catalogPort().load();
   const thumbs: Record<string, string> = {};
   await Promise.all(decoded.entries.filter((e) => e.thumb).map(async (entry) => {
-    const base64 = await platform().catalogThumbRead(entry.path).catch(() => null);
+    const base64 = await catalogPort().thumbRead(entry.path).catch(() => null);
     if (base64) thumbs[entry.path] = base64ToDataUrl(base64);
   }));
   set({ catalog: decoded, thumbs, ready: true, open: decoded.entries.length > 0 });
@@ -334,7 +331,7 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
 export async function removeFromCatalog(paths: string[] = store().selection): Promise<void> {
   if (paths.length === 0) return;
   for (const path of paths) {
-    await platform().catalogThumbRemove(path).catch(() => undefined);
+    await catalogPort().thumbRemove(path).catch(() => undefined);
   }
   const thumbs = { ...store().thumbs };
   for (const path of paths) delete thumbs[path];
@@ -378,8 +375,8 @@ export async function renameEntryFile(path: string, newName: string): Promise<vo
     try {
       const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
       const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-      await platform().catalogThumbSave(target, bytes);
-      await platform().catalogThumbRemove(path).catch(() => undefined);
+      await catalogPort().thumbSave(target, bytes);
+      await catalogPort().thumbRemove(path).catch(() => undefined);
     } catch {
       // A missing preview is recoverable: hydration regenerates it.
     }
