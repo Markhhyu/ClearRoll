@@ -67,6 +67,10 @@ import { createFilmActions, type FilmActions } from './filmActions';
 import { createGeometryActions, type GeometryActions } from './geometry';
 import { createPairActions, type PairActions } from './pair';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
+import {
+  createHistoryActions, markUndoBoundary, resetUndoCoalescing,
+  type HistoryActions, type UndoEntry,
+} from './history';
 export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
@@ -87,16 +91,7 @@ export type AutoLevelStatus =
  * shrinks the crop. */
 export const AUTO_LEVEL_LEVEL_DEG = 0.15;
 
-export interface UndoEntry {
-  noFilm?: boolean;
-  params: FilmParams;
-  adjustments: Adjustments;
-  geometry: Geometry;
-  heldCrop?: Geometry | null;
-  pair?: HalfFramePair | null;
-  decode: DecodeSettings;
-  placementNeedsFit?: boolean;
-}
+export type { UndoEntry } from './history';
 
 export interface LatitudeState {
   reply: LatitudeReply | null;
@@ -240,7 +235,7 @@ function filmActions(): FilmActions {
     get, set, pushUndo, scheduleSave,
     requestPrint: () => { void requestPrint(); },
     filmStageParams, edgeTransition, resolveCurrentFilmEdge, discardModePreview,
-    resetUndoCoalescing: () => { lastUndoAt = -Infinity; },
+    resetUndoCoalescing: () => resetUndoCoalescing(-Infinity),
     updatePair, cameraExposureBaseline,
   });
   return filmActionsCache;
@@ -261,7 +256,7 @@ let pairActionsCache: PairActions | null = null;
 function pairActions(): PairActions {
   pairActionsCache ??= createPairActions({
     get, set, pushUndo, scheduleSave, resolveCurrentFilmEdge,
-    resetUndoCoalescing: () => { lastUndoAt = 0; },
+    resetUndoCoalescing: () => resetUndoCoalescing(0),
     markStale: () => {
       wantedGen++;
       if (fullTimer) clearTimeout(fullTimer);
@@ -283,6 +278,15 @@ function adjustments(): AdjustmentActions {
     updatePair,
   });
   return adjustmentActionsCache;
+}
+
+let historyActionsCache: HistoryActions | null = null;
+function historyActions(): HistoryActions {
+  historyActionsCache ??= createHistoryActions({
+    get, set, restore, snapshot: historySnapshot,
+    status: (text) => set({ status: text }),
+  });
+  return historyActionsCache;
 }
 
 // ------------------------------------------------------------ the scheduler
@@ -389,7 +393,6 @@ const pendingExternalPaths = new Set<string>();
 let savedDocument: { path: string; content: string } | null = null;
 const pairSourceSidecars = new Map<string, Sidecar>();
 let pairTimer: ReturnType<typeof setTimeout> | null = null;
-let lastUndoAt = 0;
 let openGen = 0;
 let originalGeneration = 0;
 let originalInFlight = false;
@@ -878,12 +881,7 @@ export async function reloadExternalEdits(): Promise<void> {
 }
 
 function pushUndo() {
-  const now = performance.now();
-  if (now - lastUndoAt < 500) return;
-  lastUndoAt = now;
-  const sc = get().sidecar;
-  const undo = [...get().undo, { noFilm: sc.noFilm, params: sc.params, adjustments: sc.adjustments, geometry: sc.geometry, heldCrop: sc.heldCrop, pair: get().pair, decode: sc.decode, placementNeedsFit: sc.placementNeedsFit }].slice(-60);
-  set({ undo, redo: [] });
+  historyActions().pushUndo();
 }
 
 /**
@@ -1134,9 +1132,9 @@ function isRawFrame(): boolean {
 export function beginGesture() {
   // A new drag/key action is an undo boundary even when it follows a prior
   // gesture quickly; updates within this gesture still coalesce normally.
-  lastUndoAt = -Infinity;
+  resetUndoCoalescing(-Infinity);
   pushUndo();
-  lastUndoAt = performance.now();
+  markUndoBoundary();
 }
 
 function restore(e: UndoEntry) {
@@ -1163,42 +1161,18 @@ function historySnapshot(): UndoEntry {
 }
 
 export function undo() {
-  const s = get();
-  if (s.batchExporting || !s.selection) return;
-  const prev = s.undo[s.undo.length - 1];
-  if (!prev) return;
-  const cur = historySnapshot();
-  set({ undo: s.undo.slice(0, -1), redo: [...s.redo, cur] });
-  lastUndoAt = 0;
-  restore(prev);
-  set({ status: tz(`Undo — ${get().undo.length} steps left.`, `撤销 — 还剩 ${get().undo.length} 步。`) });
+  historyActions().undo();
 }
 
 export function redo() {
-  const s = get();
-  if (s.batchExporting || !s.selection) return;
-  const next = s.redo[s.redo.length - 1];
-  if (!next) return;
-  const cur = historySnapshot();
-  set({ redo: s.redo.slice(0, -1), undo: [...s.undo, cur] });
-  lastUndoAt = 0;
-  restore(next);
+  historyActions().redo();
 }
 
 /** Jump the history stack to a snapshot (0 = oldest edit; `undo.length` is
  * the present). Forward states move onto the redo stack in order, so a jump
  * and later Redo walk back through exactly the states this stack held. */
 export function historyJump(index: number) {
-  const s = get();
-  if (s.batchExporting || !s.selection) return;
-  if (!Number.isInteger(index) || index < 0 || index >= s.undo.length) return;
-  const target = s.undo[index];
-  if (!target) return;
-  const cur = historySnapshot();
-  set({ undo: s.undo.slice(0, index), redo: [...s.redo, cur, ...s.undo.slice(index + 1).reverse()] });
-  lastUndoAt = 0;
-  restore(target);
-  set({ status: tz(`History — ${index + 1} of ${index + 1} steps applied.`, `历史 — 已应用第 ${index + 1} 步。`) });
+  historyActions().historyJump(index);
 }
 
 // -------------------------------------------------------- scene placement
@@ -2160,7 +2134,7 @@ export async function pickNeutralAt(x: number, y: number): Promise<void> {
       || wb.temperature_k < 2000 || wb.temperature_k > 50000 || Math.abs(wb.tint) > 150)
       throw new Error(tz('The neutral measurement is outside the supported white balance range.', '中性区域测量超出了白平衡支持范围。'));
     setTool('select');
-    lastUndoAt = 0;
+    resetUndoCoalescing(0);
     setDecode((d) => ({ ...d, whiteBalance: 'Custom', temperature: wb.temperature_k, tint: wb.tint }));
   } catch (e) {
     if (current()) noteError(tz('Neutral white balance', '中性白平衡'), e);
@@ -2279,7 +2253,7 @@ export function resetParams() {
   const s = get();
   if (s.batchExporting || !s.selection) return;
   const defaults = newSidecar();
-  lastUndoAt = 0;
+  resetUndoCoalescing(0);
   pushUndo();
   // One undo entry for the full capture setup; crop and Post-Dev stay put.
   restore({ ...s.sidecar, pair: s.pair, params: defaults.params, decode: defaults.decode, placementNeedsFit: false });
@@ -2340,7 +2314,7 @@ export async function pasteSettings() {
   if (targets.includes(s.selection) && (clipChanges(clip, get().sidecar) || next !== applied)) {
     // Commit the target's intent and decode atomically before any render/probe.
     // Copying only white balance or a pending fit must still save and undo.
-    lastUndoAt = 0;
+    resetUndoCoalescing(0);
     pushUndo();
     const decodeMoved = !jsonEqual(next.decode, get().sidecar.decode);
     set({ sidecar: { ...next, state: next.state === 'processed' ? 'stale' : next.state } });
@@ -2545,7 +2519,7 @@ export const noFilmShown = (s: Pick<SessionState, 'sidecar' | 'pair'>) => s.side
 export function setNoFilm(on: boolean) { if (get().sidecar.noFilm !== on) toggleNoFilm(); }
 export function resetFilmStock() {
   if (get().batchExporting) return;
-  lastUndoAt = 0;
+  resetUndoCoalescing(0);
   setParams((p) => ({ ...p, filmStock: 'kodak_portra_400' }));
 }
 
