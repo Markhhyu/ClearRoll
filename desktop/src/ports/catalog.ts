@@ -17,15 +17,17 @@ export interface CatalogPort {
   thumbRemove(image: string): Promise<void>;
 }
 
-const platformCatalog: CatalogPort = {
-  async load() {
-    return decodeCatalog(await platform().storeRead(CATALOG_STORE_AREA, CATALOG_STORE_NAME).catch(() => null));
-  },
-  save: (catalog) => platform().storeWrite(CATALOG_STORE_AREA, CATALOG_STORE_NAME, encodeCatalog(catalog)),
-  thumbSave: (image, data) => platform().catalogThumbSave(image, data),
-  thumbRead: (image) => platform().catalogThumbRead(image),
-  thumbRemove: (image) => platform().catalogThumbRemove(image),
-};
+export function createPlatformCatalogPort(): CatalogPort {
+  return {
+    async load() {
+      return decodeCatalog(await platform().storeRead(CATALOG_STORE_AREA, CATALOG_STORE_NAME).catch(() => null));
+    },
+    save: (catalog) => platform().storeWrite(CATALOG_STORE_AREA, CATALOG_STORE_NAME, encodeCatalog(catalog)),
+    thumbSave: (image, data) => platform().catalogThumbSave(image, data),
+    thumbRead: (image) => platform().catalogThumbRead(image),
+    thumbRemove: (image) => platform().catalogThumbRemove(image),
+  };
+}
 
 let installed: CatalogPort | null = null;
 
@@ -34,5 +36,5 @@ export function installCatalogPort(port: CatalogPort): void {
 }
 
 export function catalogPort(): CatalogPort {
-  return installed ?? platformCatalog;
+  return installed ?? createPlatformCatalogPort();
 }
