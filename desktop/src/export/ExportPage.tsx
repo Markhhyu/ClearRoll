@@ -20,7 +20,7 @@ import { isPairPath } from '@shared/pair';
 import { paintOutput } from '../image/colorSpace';
 import { type ExportRecipe, editRecipe, recipeSummary, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES, type NameToken, decodeRecipes, extensionOf } from './recipes';
 import { captureExportFrames, exportCube, exportFrame, renderProof, hostWrites, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
-import { runPooled } from './poolBatch';
+import { runBatch } from './batchRunner';
 import { CollageDialog } from './CollageDialog';
 import { instantCaptionSettings } from './captionSettings';
 import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
@@ -276,7 +276,6 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     setProgress({ done: 0, total: paths.length, fraction: 0, stage: null });
     sessionStore.setState({ batchExporting: true });
     let done = 0;
-    let lease: number | null = null;
     const outcomes: ExportOutcome[] = [];
     // The host reports a private job's progress under its progress id
     // (HOST-PROTOCOL.md, Events). Only the active job moves the bar.
@@ -291,48 +290,52 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       });
     });
     try {
-      // Keep the native workspace lease between frames as well as during
-      // each host call, so an external editor cannot change this batch's inputs.
-      lease = await platform().workspaceBegin();
       const prepared = await captureExportFrames(paths, selected, state.catalog, state.gate,
         settingsStore.getState().recalculateEffectsAfterCrop, () => stop.current, settingsStore.getState(),
         instantCaptionSettings(),
         { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper });
-      // Batch parallelism: one background host per lane. A pool that cannot
-      // start is not a failed export — the interactive host still works.
       laneCount.current = 0;
       laneJobs.current.clear();
-      const wanted = Math.min(POOL_MAX_WORKERS,
-        Math.max(1, Math.floor(settingsStore.getState().renderPoolWorkers || 1)));
-      let workers = 1;
-      if (wanted > 1 && prepared.length > 1 && poolAvailable()) {
-        try {
-          const summary = await poolEnsure(wanted);
-          workers = Math.max(1, summary.workers);
+      // One lane per background host; the runner takes the workspace lease,
+      // starts the pool, and releases both before it returns.
+      const { results } = await runBatch({
+        items: prepared,
+        wantedWorkers: settingsStore.getState().renderPoolWorkers || 1,
+        pool: {
+          maxWorkers: POOL_MAX_WORKERS,
+          available: () => poolAvailable(),
+          ensure: (count) => poolEnsure(count),
+          shutdown: () => poolShutdown(),
+          transport: (lane) => poolTransport(lane),
+        },
+        beginLease: () => platform().workspaceBegin(),
+        endLease: (lease) => lease === null ? Promise.resolve() : platform().workspaceEnd(lease),
+        onWorkers: (workers) => {
           laneCount.current = workers;
           platform().log('info', `render pool: ${workers} worker(s) for ${prepared.length} frame(s)`);
-        } catch (e) {
-          platform().log('warn', `render pool unavailable, exporting on the interactive host: ${String(e)}`);
-        }
-      }
-      const results = await runPooled(prepared, workers, async (item, _index, lane) => {
-        if (stop.current) return null;
-        if ('error' in item) return { kind: 'failed', message: item.error } as ExportOutcome;
-        const transport = workers > 1 ? poolTransport(lane % workers) : undefined;
-        return await exportFrame(recipe, item.frame, state.catalog, methods, {
-          tiffOptions: state.hello?.tiff_options,
-          frameOptions: state.hello?.frame_options,
-          cancelled: () => stop.current,
-          active: (job) => {
-            if (transport) {
-              if (job) laneJobs.current.set(lane, job);
-              else laneJobs.current.delete(lane);
-            } else {
-              active.current = job;
-            }
-          },
-          transport,
-        });
+        },
+        onPoolError: (e) => platform().log('warn', `render pool unavailable, exporting on the interactive host: ${String(e)}`),
+        onShutdownError: (e) => platform().log('error', `render pool shutdown: ${String(e)}`),
+        onLeaseError: (e) => platform().log('error', `export lease: ${String(e)}`),
+        runOne: async (item, lane, transport) => {
+          if (stop.current) return null;
+          if ('error' in item) return { kind: 'failed', message: item.error } as ExportOutcome;
+          const laneTransport = transport as ReturnType<typeof poolTransport> | undefined;
+          return await exportFrame(recipe, item.frame, state.catalog, methods, {
+            tiffOptions: state.hello?.tiff_options,
+            frameOptions: state.hello?.frame_options,
+            cancelled: () => stop.current,
+            active: (job) => {
+              if (laneTransport) {
+                if (job) laneJobs.current.set(lane, job);
+                else laneJobs.current.delete(lane);
+              } else {
+                active.current = job;
+              }
+            },
+            transport: laneTransport,
+          });
+        },
       });
       for (let index = 0; index < prepared.length; index++) {
         const item = prepared[index]!;
@@ -353,13 +356,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       unsubscribe();
       active.current = null;
       laneJobs.current.clear();
-      // The pool exists for this batch only: its hosts hold full engine
-      // allocations, and the editor needs that memory back.
-      if (laneCount.current > 1) {
-        await poolShutdown().catch((e) => platform().log('error', `render pool shutdown: ${String(e)}`));
-      }
       laneCount.current = 0;
-      if (lease !== null) await platform().workspaceEnd(lease).catch((e) => platform().log('error', `export lease: ${String(e)}`));
       sessionStore.setState({ batchExporting: false });
       // No stage outlives the batch, whether it finished, failed or was
       // stopped: the bar rests on the frames that were processed.
