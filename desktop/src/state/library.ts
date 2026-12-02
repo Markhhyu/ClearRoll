@@ -43,7 +43,8 @@ import { hostPort } from '../ports/host';
 import { poolPort } from '../ports/pool';
 import type { DisplayImage } from '@shared/displayImage';
 import type { ProbeResult } from '@shared/protocol';
-import { openCollection } from './session';
+import { openCollectionFromLibrary } from '../app/openCollection';
+import { currentSelection } from '../app/selection';
 import { thumbs } from './thumbs';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
@@ -356,8 +357,7 @@ export async function renameEntryFile(path: string, newName: string): Promise<vo
     return;
   }
   // Renaming the open frame would leave the editor writing to the old path.
-  const session = await import('./session');
-  if (session.sessionStore.getState().selection === path) {
+  if (currentSelection() === path) {
     set({ error: 'Close the photograph in Develop before renaming it.' });
     return;
   }
@@ -638,7 +638,7 @@ export async function openSelection(paths: string[] = store().selection, focusPa
   const active = picked.includes(focus) ? focus : picked[picked.length - 1];
   if (!active) return;
   set({ open: false, selection: picked, anchor: active });
-  await openCollection(folder, files, active, picked);
+  await openCollectionFromLibrary(folder, files, active, picked);
 }
 
 export function clearError() {

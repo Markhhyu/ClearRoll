@@ -65,6 +65,16 @@ export interface Platform {
   setTitle(title: string): Promise<void>;
   log(level: 'info' | 'warn' | 'error', message: string): void;
   toggleFullscreen(): Promise<void>;
+  /** Diagnostics settings and the support bundle (Settings › Diagnostics). */
+  diagnosticsGet(): Promise<unknown>;
+  diagnosticsSet(settings: unknown): Promise<unknown>;
+  diagnosticsSaveBundle(path: string, summary: unknown, includePaths: boolean): Promise<string>;
+  diagnosticsClearLogs(): Promise<number>;
+  /** The local command-line/agent switch (Settings › Agents). */
+  agentAccessGet(): Promise<unknown>;
+  agentAccessSet(enabled: boolean): Promise<unknown>;
+  agentCliInstall(): Promise<string>;
+  agentCliUninstall(): Promise<void>;
 }
 
 let instance: Platform | null = null;

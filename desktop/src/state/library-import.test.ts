@@ -20,7 +20,7 @@ vi.mock('../ports/host', () => ({ hostPort: () => ({ thumbnail: m.hostThumb, pro
 vi.mock('../ports/pool', () => ({
   poolPort: () => ({ maxWorkers: 4, available: () => true, ensure: m.poolEnsure, shutdown: m.poolShutdown, thumbnail: m.poolThumb, probe: m.poolProbe }),
 }));
-vi.mock('./session', () => ({ openCollection: vi.fn(async () => {}) }));
+vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: vi.fn(async () => {}) }));
 
 let expanded: { path: string; name: string; size: number; mtime_ms: number }[] = [];
 

@@ -48,7 +48,8 @@ import { HostCallError, hostPort } from '../ports/host';
 import { type FileEntry, baseName, dirName, platform } from '../platform';
 import { forgetRecentFolder, rememberFolder, settingsStore } from './settings';
 import { newPhotoSidecar } from '@shared/newPhotoDefaults';
-import { frameImages, makeThumbFromPrint, THUMB_EDGE } from './frames';
+import { frameImages } from './frames';
+import { makeThumbFromPrint, THUMB_EDGE } from '../image/thumbnail';
 import { thumbs } from './thumbs';
 import { frameOrder } from './frameOrder';
 import { displayCacheKey, forgetDisplayMemoryCache, peekDisplayCache, readDisplayCache, writeDisplayCache, type DisplayCacheDescriptor } from './displayCache';
@@ -56,6 +57,8 @@ import { PreviewQueue } from './previewQueue';
 import { tz } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
 import { clampZoom, steppedZoom } from '@shared/zoom';
+import { registerOpenCollectionHandler } from '../app/openCollection';
+import { registerSelectionReader } from '../app/selection';
 
 export type Tool = 'select' | 'hand' | 'crop' | 'neutral';
 
@@ -2675,3 +2678,8 @@ export function resetFilmStock() {
   lastUndoAt = 0;
   setParams((p) => ({ ...p, filmStock: 'kodak_portra_400' }));
 }
+
+// The library hands a page to the editor through app/openCollection, never by
+// importing this module: that dependency direction is what the arch gate checks.
+registerOpenCollectionHandler(openCollection);
+registerSelectionReader(() => get().selection);
