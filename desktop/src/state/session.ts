@@ -511,11 +511,13 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
     fullDescriptor ? displayCacheKey(fullDescriptor) : keyTask,
     tier === 'full' && !s.pair && s.selection ? displayCacheKey(cameraDescriptor(s.selection)) : null]);
   if (gen !== wantedGen || get().engineSession !== sid) throw new Error('Superseded display request');
+  const renderStarted = performance.now();
   const image = await host().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
     ...(s.sidecar.noFilm ? { no_film: true } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm),
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
     display: s.displaySpace, generation: gen, long_edge: longEdgeOverride ?? viewLongEdge(s) });
+  platform().log('info', 'session: render_view ' + tier + ' ' + image.width + 'x' + image.height + ' request ' + Math.round(performance.now() - renderStarted) + ' ms');
   if (gen === wantedGen && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
   if (gen === wantedGen && get().engineSession === sid) {
     if (tier === 'full' && liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }

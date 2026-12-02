@@ -294,7 +294,18 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
         for e in fs::read_dir(root).map_err(|e|e.to_string())?{
             let e=e.map_err(|e|e.to_string())?;let md=fs::symlink_metadata(e.path()).map_err(|e|e.to_string())?;
             if !plain(&md){return Err("Reparse resources cannot be fingerprinted".into());}
-            if md.is_dir(){walk(&e.path(),files)?;}else if md.is_file(){files.push(e.path());}
+            // Only render-affecting data belongs in the display-cache key. The
+            // 178 MB segmentation model, lens database and fonts are loaded
+            // by the host but never change a developed pixel; hashing them
+            // made the first cache key take seconds on every launch.
+            let name=e.file_name();
+            if md.is_dir(){
+                if matches!(name.to_str(),Some("segmentation"|"lensfun"|"fonts")){continue;}
+                walk(&e.path(),files)?;
+            }else if md.is_file(){
+                if name=="onnxruntime.dll"{continue;}
+                files.push(e.path());
+            }
         }Ok(())
     }
     let mut files=vec![program.to_path_buf()];walk(resources,&mut files)?;files.sort();
