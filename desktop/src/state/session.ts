@@ -536,7 +536,7 @@ function noteAsShot() {
   scheduleSave();
 }
 
-export async function requestPrint(): Promise<void> {
+export async function requestPrint(opts: { full?: boolean } = {}): Promise<void> {
   wantedGen++;
   if (fullTimer) clearTimeout(fullTimer);
   if (get().tool === 'crop' && geometryInNegative(get().sidecar.params, get().gate, get().sidecar.noFilm)) return;
@@ -596,10 +596,19 @@ export async function requestPrint(): Promise<void> {
     // An obsolete failure must neither overwrite the new frame's status nor
     // lose an edit which arrived while that failed request was in flight.
     if ((attemptedGen !== wantedGen || get().engineSession !== sid) && get().engineSession && !get().batchExporting)
-      void requestPrint();
+      void requestPrint({ full: opts.full });
   }
   if (await resolvePendingPlacement()) return;
-  scheduleFull();
+  if (opts.full !== false) scheduleFull();
+}
+
+let localFullTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleLocalFull() {
+  if (localFullTimer) clearTimeout(localFullTimer);
+  localFullTimer = setTimeout(() => {
+    localFullTimer = null;
+    if (!inFlight && !get().batchExporting) scheduleFull();
+  }, 1400);
 }
 
 function scheduleFull() {
@@ -950,7 +959,8 @@ export function selectPrintStock(printStock: string) {
 }
 
 /** A Layer 2 edit: reuse the GPU print cache and update the display output. */
-export function setAdjustments(fn: (a: Adjustments) => Adjustments, opts: { coalesce?: boolean } = {}) {
+export function setAdjustments(fn: (a: Adjustments) => Adjustments,
+                               opts: { coalesce?: boolean; full?: boolean } = {}) {
   const s = get();
   if (s.pair && s.pairLayer !== 'film' && s.pair[s.pairLayer]) {
     const side = s.pairLayer, next = fn(shownAdjustments(s));
@@ -961,7 +971,11 @@ export function setAdjustments(fn: (a: Adjustments) => Adjustments, opts: { coal
   if (!opts.coalesce) pushUndo();
   set({ sidecar: { ...s.sidecar, adjustments: next } });
   scheduleSave();
-  if (hostViews() && !s.batchExporting) void requestPrint();
+  if (hostViews() && !s.batchExporting) {
+    const full = opts.full !== false;
+    void requestPrint({ full });
+    if (!full) scheduleLocalFull();
+  }
 }
 
 /** Draft crop edits draw locally; committed geometry refreshes the GPU view. */

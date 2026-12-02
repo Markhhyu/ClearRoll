@@ -1362,7 +1362,7 @@ function LocalAdjustmentsSection() {
     setAdjustments((a) => ({
       ...a,
       local: (a.local ?? []).map((l) => (l.id === selected.id ? { ...l, ...patch } : l)),
-    }));
+    }), { full: false });
   };
   // Subject/background masks are separated by the host from the finished
   // frame: they carry no client-side geometry and never drive the canvas
