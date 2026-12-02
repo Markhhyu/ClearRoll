@@ -2,7 +2,7 @@
 // preview) until the frame has been printed in this session, then the print.
 // Uncropped on purpose (ARCHITECTURE §7.7): each surface applies geometry.
 
-import { host } from '../host/client';
+import { hostPort } from '../ports/host';
 import { rgbaToURL } from './frames';
 
 interface Entry {
@@ -123,7 +123,7 @@ class ThumbCache {
       this.running++;
       void (async () => {
         try {
-          const img = await host().thumbnail(path, 320);
+          const img = await hostPort().thumbnail(path, 320);
           const url = await rgbaToURL(img);
           if (url && current() && !this.map.get(path)?.print) this.map.set(path, { url, print: false });
           else if (url) URL.revokeObjectURL(url);

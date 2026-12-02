@@ -51,4 +51,28 @@ export interface HostPort {
   renderView(session: string, request: RenderViewRequest): Promise<RenderViewReply>;
   /** True when the request carrying `progressId` was still running. */
   cancel(session: string, progressId: string): Promise<boolean>;
+  /** An embedded or rendered thumbnail; the filmstrip's 320 px pictures. */
+  thumbnail(path: string, longEdge: number, embeddedOnly?: boolean): Promise<HostImage>;
+}
+
+let installed: HostPort | null = null;
+
+/** Before the composition root runs the app has no engine; every call fails loudly. */
+const missing: HostPort = {
+  state: async () => { throw new Error('host port is not installed'); },
+  hello: async () => { throw new Error('host port is not installed'); },
+  open: async () => { throw new Error('host port is not installed'); },
+  close: async () => { throw new Error('host port is not installed'); },
+  renderView: async () => { throw new Error('host port is not installed'); },
+  cancel: async () => { throw new Error('host port is not installed'); },
+  thumbnail: async () => { throw new Error('host port is not installed'); },
+};
+
+/** Called once by the composition root (main.tsx) before `boot()`. */
+export function installHostPort(port: HostPort): void {
+  installed = port;
+}
+
+export function hostPort(): HostPort {
+  return installed ?? missing;
 }
