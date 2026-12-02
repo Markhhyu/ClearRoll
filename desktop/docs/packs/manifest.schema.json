@@ -1,0 +1,425 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spektralab:packs:manifest:1",
+  "title": "SpektraLab L1 pack manifest",
+  "description": "The manifest at the root of an L1 content pack (desktop/docs/PACKS.md). Unknown properties are allowed on purpose and ignored: a newer pack must install on an older app as long as schemaVersion is 1 and app is satisfied. What this schema cannot express - the file set matching the archive exactly, case-insensitive path collisions, the extension matching the kind, requires acyclicity, and the executable-extension denylist in both letter cases - is re-checked by the installer (PACKS.md 7.3).",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "version",
+    "kind",
+    "app",
+    "license",
+    "author",
+    "description",
+    "provenance",
+    "files"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "schemaVersion": {
+      "const": 1,
+      "description": "Read before this schema runs: a value above 1 means the pack needs a newer SpektraLab, not that the pack is broken."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)+$",
+      "description": "Reverse-domain identifier, also the installed directory name and the local index key. app.spektralab.* is reserved for first-party packs."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "Shown in the UI without qualification; no version number in it."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+      "description": "Semver 2.0.0; build metadata is allowed and ignored for ordering."
+    },
+    "kind": {
+      "enum": [
+        "profile",
+        "lut",
+        "preset",
+        "border",
+        "watermark-template"
+      ],
+      "description": "One pack, one kind."
+    },
+    "app": {
+      "type": "string",
+      "maxLength": 120,
+      "pattern": "^(?:(?:>=|<=|>|<|=)?\\d+(?:\\.\\d+){0,2})(?: (?:(?:>=|<=|>|<|=)?\\d+(?:\\.\\d+){0,2}))*(?: \\|\\| (?:(?:>=|<=|>|<|=)?\\d+(?:\\.\\d+){0,2})(?: (?:(?:>=|<=|>|<|=)?\\d+(?:\\.\\d+){0,2}))*)*$",
+      "description": "Comparator range over the app version: >=2.4 <3, >=2.4 <3 || >=3.1 <4. No ^, ~, * or prerelease ranges."
+    },
+    "license": {
+      "oneOf": [
+        {
+          "enum": [
+            "CC-BY-SA-4.0",
+            "CC-BY-4.0",
+            "CC0-1.0",
+            "MIT",
+            "Apache-2.0",
+            "GPL-3.0-or-later",
+            "GPL-3.0-only"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^LicenseRef-[A-Za-z0-9][A-Za-z0-9.-]*$"
+        }
+      ],
+      "description": "One licence for the whole pack: an id from the allowlist, or LicenseRef-<name> with a licenseFile. A compound A OR B expression is not accepted in v1, and `proprietary` is not a licence."
+    },
+    "licenseFile": {
+      "$ref": "#/$defs/filePath",
+      "description": "Licence text inside files/. Required for a LicenseRef-* licence."
+    },
+    "author": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://[^\\s]+$"
+        },
+        "email": {
+          "type": "string",
+          "pattern": "^[^@\\s]+@[^@\\s]+$"
+        }
+      }
+    },
+    "homepage": {
+      "type": "string",
+      "maxLength": 300,
+      "pattern": "^https://[^\\s]+$",
+      "description": "Where the pack and its source live."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "Plain text, no HTML. Shown in the pack list and in the missing-pack banner."
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "source",
+        "status",
+        "method"
+      ],
+      "description": "Where the numbers came from. Required for every pack, including a preset: absence is a bug report, not a claim.",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Publication, table or figure and page, or a URL. The literal string none only with status unsourced."
+        },
+        "status": {
+          "enum": [
+            "measured",
+            "estimated",
+            "community",
+            "unsourced"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "How the numbers got from the source into this file; for unsourced, why there is no source."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "What the badge cannot say in one word: known divergence, extrapolated range, a disagreeing second source."
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "description": "Every payload file in the archive, and nothing else. sha256 is lowercase hex; size is bytes.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "path",
+          "sha256",
+          "size"
+        ],
+        "properties": {
+          "path": {
+            "$ref": "#/$defs/filePath"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 33554432
+          }
+        }
+      }
+    },
+    "requires": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "description": "Other packs this one needs. v1 does not auto-install them; the app shows the edge and refuses to activate the dependent pack until they resolve.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)+$"
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 120,
+            "pattern": "^(?:(?:>=|<=|>|<|=)?\\d+(?:\\.\\d+){0,2})(?: (?:(?:>=|<=|>|<|=)?\\d+(?:\\.\\d+){0,2}))*(?: \\|\\| (?:(?:>=|<=|>|<|=)?\\d+(?:\\.\\d+){0,2})(?: (?:(?:>=|<=|>|<|=)?\\d+(?:\\.\\d+){0,2}))*)*$"
+          }
+        }
+      }
+    },
+    "keywords": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32
+      }
+    }
+  },
+  "allOf": [
+    {
+      "description": "status unsourced means source is exactly none, and any other status means it is not.",
+      "if": {
+        "properties": {
+          "provenance": {
+            "properties": {
+              "status": {
+                "const": "unsourced"
+              }
+            }
+          }
+        },
+        "required": [
+          "provenance"
+        ]
+      },
+      "then": {
+        "properties": {
+          "provenance": {
+            "properties": {
+              "source": {
+                "const": "none"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "provenance": {
+            "properties": {
+              "source": {
+                "not": {
+                  "const": "none"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "A pack that changes pixels cannot be unsourced: a curve, a density or a LUT with no source does not land.",
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "profile",
+              "lut"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "provenance": {
+            "properties": {
+              "status": {
+                "not": {
+                  "const": "unsourced"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "profile: exactly one JSON file, at most 4 MiB, the engine's own read cap.",
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "profile"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "maxItems": 1,
+            "items": {
+              "properties": {
+                "path": {
+                  "pattern": "\\.json$"
+                },
+                "size": {
+                  "maximum": 4194304
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "lut: one .cube and at least one .json descriptor, nothing else but an optional preview.",
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "lut"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "minItems": 2,
+            "maxItems": 8,
+            "allOf": [
+              {
+                "contains": {
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "pattern": "\\.cube$"
+                    }
+                  }
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "pattern": "\\.json$"
+                    }
+                  }
+                },
+                "minContains": 1
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "description": "preset, border and watermark-template: exactly one JSON document plus an optional preview.",
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "preset",
+              "border",
+              "watermark-template"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "minItems": 1,
+            "maxItems": 2,
+            "allOf": [
+              {
+                "contains": {
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "pattern": "\\.json$"
+                    }
+                  }
+                },
+                "minContains": 1,
+                "maxContains": 1
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "filePath": {
+      "type": "string",
+      "minLength": 7,
+      "maxLength": 180,
+      "pattern": "^files/(?:[A-Za-z0-9][A-Za-z0-9._-]*/)*[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?$",
+      "not": {
+        "pattern": "\\.(exe|dll|msi|bat|cmd|ps1|psm1|vbs|wsf|wsh|js|mjs|cjs|wasm|so|dylib|sys|lnk|url|scr|com|pif|jar|py|rb|sh|ttf|otf|woff|woff2|eot)$"
+      },
+      "description": "Relative to the pack root, always under files/, ASCII, no .. segment (each segment starts with a letter or digit), no trailing dot, and no executable or font extension in lowercase - the installer checks both letter cases."
+    }
+  }
+}
