@@ -1,37 +1,51 @@
 // host.ts - the port the application layer sees for the engine host.
 //
-// W2 draft: this is the shape, not the wiring. `host/client.ts` keeps serving
-// the app until the session is sliced; the point of the port is that `app/`
-// and `state/` import this file, never `../host/client`, so a mock (or a
-// second host process) can stand in.
+// The shape mirrors the client's methods, minus the transport: a caller can
+// open a frame, render a view, solve, export or ask for a thumbnail, and it
+// never knows whether the answer came from the C++ host, the browser mock or
+// (later) another process. `state/session.ts` is the last big caller still on
+// `host/client`; it moves here next.
 
 import type { Adjustments } from '@shared/adjustments';
+import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
+import type { HalfFramePair } from '@shared/pair';
 import type { DisplaySpace, HelloResult, HostState, OpenResult, ProbeResult, Tier, WireParams } from '@shared/protocol';
 
-/** Display pixels, already encoded and top row first (HOST-PROTOCOL.md §2). */
-export interface HostImage {
-  readonly width: number;
-  readonly height: number;
-  readonly data: Uint8Array;
-  readonly format: 'rgba8' | 'rgba16';
-  readonly colorSpace: string;
+/** The one error a port call throws: the host's code, for callers to branch on. */
+export class HostCallError extends Error {
+  readonly code: string;
+  readonly method: string;
+  constructor(method: string, code: string, message: string) {
+    super(message);
+    this.name = 'HostCallError';
+    this.code = code;
+    this.method = method;
+  }
 }
 
-export interface RenderViewRequest {
-  readonly tier: Tier;
+/** Display pixels, already encoded and top row first (HOST-PROTOCOL.md §2). */
+export type HostImage = DisplayImage & { format: 'rgba8' | 'rgba16' };
+
+export interface RenderOptions {
+  readonly reprint?: boolean;
+  readonly progressId?: string;
+}
+
+export interface RenderViewOptions {
   readonly adjustments: Adjustments;
   readonly geometry: Geometry;
   readonly display: DisplaySpace;
   /** Bumped by the caller; a reply with another generation is dropped. */
   readonly generation: number;
-  readonly longEdge?: number;
-  readonly noFilm?: boolean;
-  readonly progressId?: string;
+  readonly long_edge?: number;
+  readonly source_geometry?: Geometry;
+  readonly params?: WireParams;
+  readonly progress_id?: string;
+  readonly no_film?: boolean;
 }
 
-export interface RenderViewReply {
-  readonly image: HostImage;
+export interface RenderReply extends HostImage {
   readonly tier: Tier;
   /** The print was reused from the cache; the film was not redeveloped. */
   readonly reprinted: boolean;
@@ -39,36 +53,57 @@ export interface RenderViewReply {
 }
 
 /**
- * The calls the application layer may make. Deliberately narrow: adding one
- * is a contract change for every host implementation (Tauri, browser mock,
- * future out-of-process plugin host), so it stays the minimum the app uses.
+ * The calls the application layer may make. Adding one is a contract change
+ * for every host implementation (Tauri, browser mock, future plugin host), so
+ * it stays the set the app actually uses.
  */
 export interface HostPort {
   state(): Promise<HostState>;
   hello(): Promise<HelloResult>;
-  open(path: string, params: WireParams, decode?: Readonly<Record<string, unknown>> | null): Promise<OpenResult>;
+  onState(cb: (state: HostState) => void): () => void;
+  open(path: string, params: WireParams, decode?: object | null): Promise<OpenResult>;
+  openPair(path: string, params: WireParams, pair: HalfFramePair): Promise<OpenResult>;
   close(session: string): Promise<void>;
-  renderView(session: string, request: RenderViewRequest): Promise<RenderViewReply>;
-  /** True when the request carrying `progressId` was still running. */
-  cancel(session: string, progressId: string): Promise<boolean>;
-  /** An embedded or rendered thumbnail; the filmstrip's 320 px pictures. */
+  render(session: string, tier: Tier, opts?: RenderOptions): Promise<RenderReply>;
+  renderView(session: string, tier: Tier, opts: RenderViewOptions): Promise<RenderReply>;
+  renderSource(session: string, opts: { long_edge: number; display: DisplaySpace; generation: number }): Promise<HostImage>;
+  updatePair(session: string, pair: HalfFramePair, params: WireParams): Promise<OpenResult>;
+  setParams(session: string, delta: WireParams): Promise<WireParams>;
+  redecode(session: string, decode: object): Promise<OpenResult>;
+  sceneLatitude(session: string, request: Record<string, unknown>, snapshot?: { params?: WireParams; source_geometry?: Geometry }): Promise<Record<string, unknown>>;
+  solve(session: string, target?: string): Promise<Record<string, unknown>>;
+  pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }>;
   thumbnail(path: string, longEdge: number, embeddedOnly?: boolean): Promise<HostImage>;
-  /** Metadata-only read, for the library's capture time. */
   probe(path: string): Promise<ProbeResult>;
+  cancel(session: string, progressId: string): Promise<boolean>;
 }
 
 let installed: HostPort | null = null;
 
 /** Before the composition root runs the app has no engine; every call fails loudly. */
-const missing: HostPort = {
-  state: async () => { throw new Error('host port is not installed'); },
-  hello: async () => { throw new Error('host port is not installed'); },
-  open: async () => { throw new Error('host port is not installed'); },
-  close: async () => { throw new Error('host port is not installed'); },
-  renderView: async () => { throw new Error('host port is not installed'); },
-  cancel: async () => { throw new Error('host port is not installed'); },
-  thumbnail: async () => { throw new Error('host port is not installed'); },
-  probe: async () => { throw new Error('host port is not installed'); },
+function missing(): never {
+  throw new Error('host port is not installed');
+}
+
+const uninstalled: HostPort = {
+  state: async () => missing(),
+  hello: async () => missing(),
+  onState: () => missing(),
+  open: async () => missing(),
+  openPair: async () => missing(),
+  close: async () => missing(),
+  render: async () => missing(),
+  renderView: async () => missing(),
+  renderSource: async () => missing(),
+  updatePair: async () => missing(),
+  setParams: async () => missing(),
+  redecode: async () => missing(),
+  sceneLatitude: async () => missing(),
+  solve: async () => missing(),
+  pickNeutral: async () => missing(),
+  thumbnail: async () => missing(),
+  probe: async () => missing(),
+  cancel: async () => missing(),
 };
 
 /** Called once by the composition root (main.tsx) before `boot()`. */
@@ -77,5 +112,5 @@ export function installHostPort(port: HostPort): void {
 }
 
 export function hostPort(): HostPort {
-  return installed ?? missing;
+  return installed ?? uninstalled;
 }

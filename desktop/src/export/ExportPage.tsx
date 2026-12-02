@@ -13,7 +13,7 @@ import { sessionStore, setPages, useSession } from '../state/session';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { settingsStore, useSettings } from '../state/settings';
 import { host, type ProofReply } from '../host/client';
-import { hostMessage } from '../host/messages';
+import { hostMessage } from '../i18n/hostMessages';
 import { Thumb } from '../windows/Filmstrip';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { isPairPath } from '@shared/pair';

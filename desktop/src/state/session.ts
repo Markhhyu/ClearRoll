@@ -54,7 +54,7 @@ import { frameOrder } from './frameOrder';
 import { displayCacheKey, forgetDisplayMemoryCache, peekDisplayCache, readDisplayCache, writeDisplayCache, type DisplayCacheDescriptor } from './displayCache';
 import { PreviewQueue } from './previewQueue';
 import { tz } from '../i18n';
-import { hostMessage } from '../host/messages';
+import { hostMessage } from '../i18n/hostMessages';
 import { clampZoom, steppedZoom } from '@shared/zoom';
 
 export type Tool = 'select' | 'hand' | 'crop' | 'neutral';

@@ -5,38 +5,42 @@
 // narrows it to the port the application sees.
 
 import { host } from '../../host/client';
-import type { HostImage, HostPort, RenderViewRequest } from '../../ports/host';
+import type { DisplayImage } from '@shared/displayImage';
+import type { HostImage, HostPort, RenderOptions, RenderViewOptions } from '../../ports/host';
 
-type Pixels = { width: number; height: number; data: Uint8Array; format?: 'rgba8' | 'rgba16'; colorSpace: string };
-
-function image(reply: Pixels): HostImage {
-  return { width: reply.width, height: reply.height, data: reply.data, format: reply.format ?? 'rgba8', colorSpace: reply.colorSpace };
+function image(pixels: DisplayImage): HostImage {
+  return { ...pixels, format: pixels.format ?? 'rgba8' };
 }
 
 export function createTauriHostPort(): HostPort {
   return {
     state: () => host().state(),
     hello: () => host().hello(),
+    onState: (cb) => host().onState(cb),
     open: (path, params, decode) => host().open(path, params, decode),
+    openPair: (path, params, pair) => host().openPair(path, params, pair),
     close: (session) => host().close(session),
-    async renderView(session: string, request: RenderViewRequest) {
-      const reply = await host().renderView(session, request.tier, {
-        adjustments: request.adjustments,
-        geometry: request.geometry,
-        display: request.display,
-        generation: request.generation,
-        long_edge: request.longEdge,
-        no_film: request.noFilm,
-        progress_id: request.progressId,
-      });
-      return { image: image(reply), tier: reply.tier, reprinted: reply.reprinted, ms: reply.ms };
+    async render(session, tier, opts: RenderOptions = {}) {
+      const reply = await host().render(session, tier, opts);
+      return { ...reply, format: reply.format ?? 'rgba8' };
     },
-    cancel: (session, progressId) => host().cancel(session, progressId),
+    async renderView(session, tier, opts: RenderViewOptions) {
+      const reply = await host().renderView(session, tier, opts);
+      return { ...reply, format: reply.format ?? 'rgba8' };
+    },
+    async renderSource(session, opts) {
+      return image(await host().renderSource(session, opts));
+    },
+    updatePair: (session, pair, params) => host().updatePair(session, pair, params),
+    setParams: (session, delta) => host().setParams(session, delta),
+    redecode: (session, decode) => host().redecode(session, decode),
+    sceneLatitude: (session, request, snapshot) => host().sceneLatitude(session, request, snapshot),
+    solve: (session, target) => host().solve(session, target),
+    pickNeutral: (session, x, y, side) => host().pickNeutral(session, x, y, side),
     async thumbnail(path, longEdge, embeddedOnly) {
       return image(await host().thumbnail(path, longEdge, embeddedOnly));
     },
     probe: (path) => host().probe(path),
+    cancel: (session, progressId) => host().cancel(session, progressId),
   };
 }
-
-export type { HostImage };
