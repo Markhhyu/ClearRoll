@@ -31,7 +31,7 @@ import {
   jsonEqual,
   clamp,
 } from '@shared/params';
-import { type Adjustments, ADJUSTMENTS_DEFAULT } from '@shared/adjustments';
+import { type Adjustments } from '@shared/adjustments';
 import { type Geometry, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@shared/geometry';
 import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
 import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
@@ -66,6 +66,7 @@ import { cameraParams, enlargerParams as filmEnlargerParams, pairFocus as filmPa
 import { createFilmActions, type FilmActions } from './filmActions';
 import { createGeometryActions, type GeometryActions } from './geometry';
 import { createPairActions, type PairActions } from './pair';
+import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
@@ -272,6 +273,16 @@ function pairActions(): PairActions {
     },
   });
   return pairActionsCache;
+}
+
+let adjustmentActionsCache: AdjustmentActions | null = null;
+function adjustments(): AdjustmentActions {
+  adjustmentActionsCache ??= createAdjustmentActions({
+    get, set, pushUndo, scheduleSave, hostViews, scheduleLocalFull,
+    requestPrint: (opts) => { void requestPrint(opts); },
+    updatePair,
+  });
+  return adjustmentActionsCache;
 }
 
 // ------------------------------------------------------------ the scheduler
@@ -985,27 +996,7 @@ export function selectPrintStock(printStock: string) {
 /** A Layer 2 edit: reuse the GPU print cache and update the display output. */
 export function setAdjustments(fn: (a: Adjustments) => Adjustments,
                                opts: { coalesce?: boolean; full?: boolean; longEdge?: number } = {}) {
-  const s = get();
-  if (s.pair && s.pairLayer !== 'film' && s.pair[s.pairLayer]) {
-    const side = s.pairLayer, next = fn(shownAdjustments(s));
-    updatePair((p) => ({ ...p, [side]: { ...p[side]!, adjustments: next } })); return;
-  }
-  const next = fn(s.sidecar.adjustments);
-  if (jsonEqual(next, s.sidecar.adjustments)) return;
-  if (!opts.coalesce) pushUndo();
-  set({ sidecar: { ...s.sidecar, adjustments: next } });
-  scheduleSave();
-  if (hostViews() && !s.batchExporting) {
-    const full = opts.full !== false;
-    // A local slider must not render the 4096 px preview tier while the fitted
-    // canvas is much smaller: the wait would be seen as "nothing happens until
-    // I release". Cap the interaction frame to the visible canvas; the full
-    // frame still lands after the quiet window.
-    const longEdge = full ? opts.longEdge
-      : Math.max(640, Math.min(2048, Math.max(s.canvasPx.width, s.canvasPx.height) || 1280));
-    void requestPrint({ full, longEdge });
-    if (!full) scheduleLocalFull();
-  }
+  adjustments().setAdjustments(fn, opts);
 }
 
 /** Draft crop edits draw locally; committed geometry refreshes the GPU view. */
@@ -2295,7 +2286,7 @@ export function resetParams() {
   recomputeFilmFormat();
 }
 export function resetAdjustments() {
-  setAdjustments(() => ({ ...ADJUSTMENTS_DEFAULT }));
+  adjustments().resetAdjustments();
 }
 export function resetCrop() {
   geometryActions().resetCrop();
