@@ -251,6 +251,7 @@ function geometryActions(): GeometryActions {
     get, set, pushUndo, scheduleSave,
     requestPrint: () => { void requestPrint(); },
     recomputeFilmFormat, resolveCurrentFilmEdge, hostViews,
+    setTool,
   });
   return geometryActionsCache;
 }
@@ -2297,43 +2298,22 @@ export function resetAdjustments() {
   setAdjustments(() => ({ ...ADJUSTMENTS_DEFAULT }));
 }
 export function resetCrop() {
-  setGeometry(() => GEOMETRY_DEFAULT);
+  geometryActions().resetCrop();
 }
 
 /** Commit the draft crop and return to normal editing. */
 export function applyCrop() {
-  if (get().tool === 'crop') {
-    set({ autoLevelStatus: { phase: 'idle' } });
-    setTool('select');
-  }
+  geometryActions().applyCrop();
 }
 
 /** Leave crop mode without keeping any of this session's crop/rotate edits. */
 export function cancelCrop() {
-  const s = get();
-  if (s.tool !== 'crop') return;
-  const snapshot = s.cropSnapshot;
-  if (!snapshot) {
-    setTool('select');
-    return;
-  }
-  set({
-    sidecar: { ...s.sidecar, geometry: snapshot },
-    savedGeometry: s.selection ? { ...s.savedGeometry, [s.selection]: snapshot } : s.savedGeometry,
-    cropSnapshot: null,
-    autoLevelStatus: { phase: 'idle' },
-  });
-  resolveCurrentFilmEdge();
-  if (settingsStore.getState().recalculateEffectsAfterCrop) recomputeFilmFormat();
-  scheduleSave();
-  setTool('select');
+  geometryActions().cancelCrop();
 }
 
 /** Restore the frame's original geometry (full frame, no rotation/flips). */
 export function resetCropToOriginal() {
-  setGeometry(() => GEOMETRY_DEFAULT);
-  set({ autoLevelStatus: { phase: 'idle' } });
-  setTool('select');
+  geometryActions().resetCropToOriginal();
 }
 
 // ---------------------------------------------------------------- clipboard

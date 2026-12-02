@@ -7,7 +7,7 @@
 
 import { edgeEffective, gateFramed } from '@shared/filmEdge';
 import { jsonEqual, type FeatureGate } from '@shared/params';
-import type { Geometry } from '@shared/geometry';
+import { GEOMETRY_DEFAULT, type Geometry } from '@shared/geometry';
 import type { HalfFramePair } from '@shared/pair';
 import type { Sidecar } from '@shared/sidecar';
 import { settingsStore } from './settings';
@@ -21,6 +21,8 @@ export interface GeometryActionState {
   savedGeometry: Record<string, Geometry>;
   tool: string;
   batchExporting: boolean;
+  cropSnapshot: Geometry | null;
+  autoLevelStatus: { phase: string };
 }
 
 export interface GeometryActionDeps<S extends GeometryActionState> {
@@ -32,10 +34,15 @@ export interface GeometryActionDeps<S extends GeometryActionState> {
   recomputeFilmFormat(): void;
   resolveCurrentFilmEdge(): void;
   hostViews(): boolean;
+  setTool(tool: string): void;
 }
 
 export interface GeometryActions {
   setGeometry(fn: (g: Geometry) => Geometry, opts?: { coalesce?: boolean }): void;
+  resetCrop(): void;
+  applyCrop(): void;
+  cancelCrop(): void;
+  resetCropToOriginal(): void;
 }
 
 export function createGeometryActions<S extends GeometryActionState>(deps: GeometryActionDeps<S>): GeometryActions {
@@ -54,5 +61,43 @@ export function createGeometryActions<S extends GeometryActionState>(deps: Geome
     if (settingsStore.getState().recalculateEffectsAfterCrop) deps.recomputeFilmFormat();
     if (deps.hostViews() && deps.get().tool !== 'crop' && !deps.get().batchExporting) deps.requestPrint();
   }
-  return { setGeometry };
+
+  function resetCrop() {
+    setGeometry(() => GEOMETRY_DEFAULT);
+  }
+
+  /** Commit the draft crop and return to normal editing. */
+  function applyCrop() {
+    if (deps.get().tool === 'crop') {
+      deps.set({ autoLevelStatus: { phase: 'idle' } } as Partial<S>);
+      deps.setTool('select');
+    }
+  }
+
+  /** Leave crop mode without keeping any of this session's crop/rotate edits. */
+  function cancelCrop() {
+    const s = deps.get();
+    if (s.tool !== 'crop') return;
+    const snapshot = s.cropSnapshot;
+    if (!snapshot) { deps.setTool('select'); return; }
+    deps.set({
+      sidecar: { ...s.sidecar, geometry: snapshot },
+      savedGeometry: s.selection ? { ...s.savedGeometry, [s.selection]: snapshot } : s.savedGeometry,
+      cropSnapshot: null,
+      autoLevelStatus: { phase: 'idle' },
+    } as Partial<S>);
+    deps.resolveCurrentFilmEdge();
+    if (settingsStore.getState().recalculateEffectsAfterCrop) deps.recomputeFilmFormat();
+    deps.scheduleSave();
+    deps.setTool('select');
+  }
+
+  /** Restore the frame's original geometry (full frame, no rotation/flips). */
+  function resetCropToOriginal() {
+    setGeometry(() => GEOMETRY_DEFAULT);
+    deps.set({ autoLevelStatus: { phase: 'idle' } } as Partial<S>);
+    deps.setTool('select');
+  }
+
+  return { setGeometry, resetCrop, applyCrop, cancelCrop, resetCropToOriginal };
 }
