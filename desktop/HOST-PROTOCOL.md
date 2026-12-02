@@ -147,7 +147,7 @@ falls back to `spk_render` and reports `reprinted: false` when the engine refuse
 |---|---|---|
 | `export_image` | `{session, path, format: "tiff16"\|"tiff8"\|"jpeg"\|"png", quality?: 92, color_space?: "sRGB"\|"display-p3"\|"prophoto", long_edge?, overwrite?: false, progress_id?}` | `{path, width, height, bytes, color_space}` |
 | `write_image` | `{path, format, quality?, color_space, width, height, source_path?, overwrite?: false}` + rgba16 LE payload (top row first, encoded in `color_space`) | `{path, width, height, bytes, color_space, exif_copied}` (R1) |
-| `export_cube` | `{print_stock, path, overwrite?}` | `{path, size}` — the baked print LUT (`spk_print_lut_table`), domain 0..1 of normalised negative density |
+| `export_cube` | `{print_stock, path, overwrite?}` | `{path, manifest_path, size}` — the baked print LUT (`spk_print_lut_table`), domain 0..1 of normalised negative density; a sibling `.manifest.json` records the LUT/profile FNV-1a 64 and host version |
 | `export_di` | `{session, print_stock?, path, overwrite?}` | `{path, width, height, bytes, di: <spk_export_di JSON>}` — 16-bit TIFF of normalised negative density, no ICC (it is not a colour space) |
 
 Files carry EXIF (TIFF Exif IFD, JPEG APP1, PNG eXIf): Make, Model,

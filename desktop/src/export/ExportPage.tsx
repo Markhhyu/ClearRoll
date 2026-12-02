@@ -461,7 +461,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               menu={[
                 { label: tz('Restore the built-in recipes', '恢复内置配方'), onSelect: () => { save(DEFAULT_RECIPES); setCurrent(0); } },
                 {
-                  label: tz('Export the print as a .cube LUT…', '将相纸导出为 .cube LUT…'),
+                label: tz('Export the print as a .cube LUT + manifest…', '将相纸导出为 .cube LUT + manifest…'),
                   onSelect: () => void exportCube(params.printStock, `${params.printStock}.cube`).catch((e) => platform().message('SpektraLab', String(e), 'error')),
                 },
               ]}

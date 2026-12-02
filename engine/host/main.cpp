@@ -1902,6 +1902,15 @@ Json m_write_image(const Request& q) {
     return r;
 }
 
+std::string fnv1a_hex(const void* data, size_t count) {
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < count; ++i) h = (h ^ bytes[i]) * 1099511628211ULL;
+    char out[17];
+    std::snprintf(out, sizeof(out), "%016llx", static_cast<unsigned long long>(h));
+    return out;
+}
+
 Json m_export_cube(const Request& q) {
     need_engine();
     const std::string stock = require_string(q.params, "print_stock");
@@ -1914,8 +1923,40 @@ Json m_export_cube(const Request& q) {
     std::string error;
     if (!write_file_atomic(path, std::vector<uint8_t>(text.begin(), text.end()), q.params.at("overwrite").as_bool(false), error))
         throw HostError{"io_error", error};
+    // P1-11a: a cube without its identity is not deliverable data.  Record the
+    // print profile bytes and the exact LUT payload with the same FNV-1a 64
+    // the minilab catalog uses; do not invent an OCIO interpretation here.
+    fs::path manifest_path = path;
+    manifest_path.replace_extension(".manifest.json");
+    std::vector<char> profile_bytes;
+    const fs::path profile_path = g.resources / "profiles" / (stock + ".json");
+    {
+        std::ifstream profile(profile_path, std::ios::binary | std::ios::ate);
+        if (profile && profile.tellg() >= 0) {
+            profile_bytes.resize(size_t(profile.tellg()));
+            profile.seekg(0);
+            profile.read(profile_bytes.data(), std::streamsize(profile_bytes.size()));
+        }
+    }
+    Json manifest = Json::object();
+    manifest.set("schema", number(1));
+    manifest.set("host_version", str(SPEKTRALAB_HOST_VERSION));
+    manifest.set("print_stock", str(stock));
+    manifest.set("lut_size", number(size));
+    manifest.set("lut_format", str("cube"));
+    manifest.set("lut_fnv1a64", str(fnv1a_hex(text.data(), text.size())));
+    manifest.set("profile", str(path_utf8(profile_path.lexically_relative(g.resources))));
+    manifest.set("profile_fnv1a64", str(profile_bytes.empty()
+        ? "unavailable" : fnv1a_hex(profile_bytes.data(), profile_bytes.size())));
+    manifest.set("input_domain", str("normalised negative density 0..1"));
+    manifest.set("note", str("FNV-1a 64-bit identity; no OCIO colour-space claim"));
+    const std::string manifest_text = manifest.dump();
+    if (!write_file_atomic(manifest_path, std::vector<uint8_t>(manifest_text.begin(), manifest_text.end()),
+                           q.params.at("overwrite").as_bool(false), error))
+        throw HostError{"io_error", error};
     Json r = Json::object();
     r.set("path", str(path_utf8(path)));
+    r.set("manifest_path", str(path_utf8(manifest_path)));
     r.set("size", number(size));
     return r;
 }
