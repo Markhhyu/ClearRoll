@@ -31,7 +31,9 @@ import {
 import { clamp } from '@shared/params';
 import { detectLevelAngle } from '@shared/autoLevel';
 import { canvasGeometryFor, edgeEffective, geometryInNegative, sourceGeometryFor } from '@shared/filmEdge';
-import { buildInstantCaption, instantFrameFamily } from '@shared/instantFrame';
+import {
+  buildInstantCaption, instantCaptionFontCss, instantFrameFamily, instantMtfSigmaPx, instantPaperInk, instantPaperPaint, instantPaperStyle, rgbCss,
+} from '@shared/instantFrame';
 import { draggedPlacement, pairAspect, pairRects, PAIR_SIDES, PLACEMENT_DEFAULT, zoomedPlacement, type PairPlacement, type PairRect, type PairSide } from '@shared/pair';
 import { GLRenderer, type DrawState } from './glRenderer';
 import { frameImages } from '../state/frames';
@@ -123,8 +125,15 @@ export function Canvas() {
   const instantCardVisible = useSettings((s) => s.instantCardVisible);
   const instantCaptionOn = useSettings((s) => s.instantCaption);
   const instantCaptionText = useSettings((s) => s.instantCaptionText);
+  const instantCaptionDate = useSettings((s) => s.instantCaptionDate);
+  const instantCaptionFilm = useSettings((s) => s.instantCaptionFilm);
+  const instantCaptionShutter = useSettings((s) => s.instantCaptionShutter);
+  const instantCaptionAperture = useSettings((s) => s.instantCaptionAperture);
+  const instantCaptionIso = useSettings((s) => s.instantCaptionIso);
+  const instantCaptionDateStyle = useSettings((s) => s.instantCaptionDateStyle);
   const instantDevelopment = useSettings((s) => s.instantDevelopment);
   const instantGloss = useSettings((s) => s.instantGloss);
+  const instantPaper = useSettings((s) => s.instantPaper);
   const developmentRun = useSettings((s) => s.instantDevelopmentRun);
   const [developPreview, setDevelopPreview] = useState(instantDevelopment);
   const developingPlayback = useRef(false);
@@ -159,6 +168,13 @@ export function Canvas() {
       aperture: metadata?.aperture,
       iso: metadata?.iso,
       custom: instantCaptionText,
+    }, {
+      date: instantCaptionDate,
+      film: instantCaptionFilm,
+      shutter: instantCaptionShutter,
+      aperture: instantCaptionAperture,
+      iso: instantCaptionIso,
+      dateStyle: instantCaptionDateStyle,
     })
     : '';
 
@@ -261,8 +277,17 @@ export function Canvas() {
           view,
           cropping ? 24 * size.dpr : 0,
           instantCard,
+          instantPaperStyle(instantPaper),
         )
       : null;
+  // The host applies the 7-10 lp/mm print MTF to the proof/export. The canvas
+  // is a GL texture scaled by the view, so the same physical sigma becomes a
+  // CSS blur at the displayed picture scale. It is an approximation of the
+  // pixel pass, but the same frequency and the same family.
+  const mtfBlurCss = instantCard && native && layout
+    ? instantMtfSigmaPx(instantCard, layout.out.width, layout.out.height) *
+      (layout.outSize.width / Math.max(1, layout.out.width)) / size.dpr
+    : 0;
   useEffect(() => {
     if (layout) {
       noteFitZoom(layout.fitZoom);
@@ -632,19 +657,40 @@ export function Canvas() {
       }}
       data-testid="canvas"
     >
-      <canvas ref={canvas} className="canvas-gl" />
+      <canvas
+        ref={canvas}
+        className="canvas-gl"
+        style={mtfBlurCss > 0.01 ? { filter: `blur(${mtfBlurCss.toFixed(3)}px)` } : undefined}
+      />
       {layout?.card && (() => {
         const card = layout.card;
         const image = { x: layout.offset.x, y: layout.offset.y, width: layout.outSize.width, height: layout.outSize.height };
+        const radius = Math.min(card.width, card.height) * 0.03;
         return (
           <div data-testid="instant-card" aria-hidden="true"
             style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-            {cardStrips(card, image).map((s) => (
-              <div key={s.key} style={{
-                position: 'absolute', left: css(s.x), top: css(s.y), width: css(s.width), height: css(s.height),
-                background: card.paper,
-              }} />
-            ))}
+            <div data-testid="instant-card-paper" style={{
+              position: 'absolute', left: css(card.x), top: css(card.y),
+              width: css(card.width), height: css(card.height),
+              borderRadius: css(radius), overflow: 'hidden',
+              boxShadow: '0 14px 36px rgba(0, 0, 0, 0.30), 0 2px 6px rgba(0, 0, 0, 0.22)',
+            }}>
+              {cardStrips(card, image).map((s) => {
+                const paint = instantPaperPaint(card.style, card.family, {
+                  // The layout is in device pixels; CSS backgrounds are laid out
+                  // in CSS pixels, so a 150 % display would otherwise scale the
+                  // paper pattern by 1.5 as well.
+                  width: css(card.width), height: css(card.height),
+                  offsetX: css(s.x - card.x), offsetY: css(s.y - card.y),
+                });
+                return (
+                  <div key={s.key} style={{
+                    position: 'absolute', left: css(s.x - card.x), top: css(s.y - card.y),
+                    width: css(s.width), height: css(s.height), ...paint,
+                  }} className="instant-paper-strip" />
+                );
+              })}
+            </div>
             {developPreview < 0.999 && (
               <div data-testid="instant-development" style={{
                 position: 'absolute', left: css(image.x), top: css(image.y),
@@ -668,9 +714,9 @@ export function Canvas() {
                   position: 'absolute', left: css(foot.x), top: css(foot.y),
                   width: css(foot.width), height: css(foot.height),
                   display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center',
-                  fontFamily: '"Patrick Hand", "Segoe Script", cursive',
+                  fontFamily: instantCaptionFontCss(instantCaption),
                   fontSize: Math.max(9, css(foot.height) * (lines > 1 ? 0.24 : 0.30) * fit),
-                  lineHeight: 1.02, color: '#4a443c', whiteSpace: 'pre',
+                  lineHeight: 1.02, color: rgbCss(instantPaperInk(card.style, card.family)), whiteSpace: 'pre',
                   transform: 'rotate(-1.1deg)', overflow: 'hidden',
                 }}>{instantCaption}</div>
               );
@@ -680,6 +726,7 @@ export function Canvas() {
                 position: 'absolute', left: css(card.x), top: css(card.y),
                 width: css(card.width), height: css(card.height),
                 opacity: instantGloss, mixBlendMode: 'screen',
+                borderRadius: css(radius),
                 background: 'linear-gradient(118deg, rgba(255,255,255,0.30) 0%, rgba(255,255,255,0.05) 30%, rgba(255,255,255,0) 52%, rgba(255,255,255,0.08) 76%, rgba(255,255,255,0.22) 100%)',
               }} />
             )}

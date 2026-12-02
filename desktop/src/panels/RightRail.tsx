@@ -4,11 +4,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, SegmentedSwitch, ToggleRow, signed } from '../controls/controls';
-import { instantFrameFamily } from '@shared/instantFrame';
+import { INSTANT_PAPER_GROUPS, INSTANT_PAPER_STYLES, instantFrameFamily } from '@shared/instantFrame';
 import { isChinese, t, tz } from '../i18n';
 import { hostMessage } from '../host/messages';
 import { editRadialMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFilmFrame, setFilmSide, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
 import { settingsStore, useSettings } from '../state/settings';
+import { InstantCaptionEditor } from './InstantCaptionEditor';
+import { InstantPrintFit } from './InstantPrintFit';
 import {
   type AEMethod,
   CONTRAST_MASK_DEFAULT,
@@ -380,10 +382,9 @@ function FilmFormatSection() {
   const unit = useSettings((s) => s.sideUnit);
   const decouple = useSettings((s) => s.decoupleEffects);
   const cardVisible = useSettings((s) => s.instantCardVisible);
-  const captionOn = useSettings((s) => s.instantCaption);
-  const captionText = useSettings((s) => s.instantCaptionText);
   const development = useSettings((s) => s.instantDevelopment);
   const gloss = useSettings((s) => s.instantGloss);
+  const paper = useSettings((s) => s.instantPaper);
   const developmentRun = useSettings((s) => s.instantDevelopmentRun);
   const instant = instantFrameFamily(p.filmStock);
   const isCustom = p.filmFrame === FILM_FRAME_CUSTOM.id;
@@ -480,24 +481,23 @@ function FilmFormatSection() {
             onChange={(v) => settingsStore.getState().set('instantCardVisible', v)}
             testId="instant-card-toggle"
           />
-          <ToggleRow
-            label={tz('Handwritten foot', '底边手写')}
-            on={captionOn}
-            disabled={!!captionHeldReason}
-            reason={captionHeldReason}
-            onChange={(v) => settingsStore.getState().set('instantCaption', v)}
-            testId="instant-caption-toggle"
+          <InstantPrintFit compact />
+          <InstantCaptionEditor compact disabled={!!captionHeldReason} reason={captionHeldReason} />
+          <PillMenu
+            label={tz('Paper border', '相纸边框')}
+            value={paper}
+            scrollable
+            options={INSTANT_PAPER_STYLES.map((style) => ({
+              value: style.id,
+              label: tz(style.name.en, style.name.zh),
+              group: tz(INSTANT_PAPER_GROUPS.find((g) => g.id === style.group)?.name.en ?? 'Classic',
+                INSTANT_PAPER_GROUPS.find((g) => g.id === style.group)?.name.zh ?? '经典'),
+            }))}
+            onChange={(v) => settingsStore.getState().set('instantPaper', v)}
+            testId="instant-paper"
+            disabled={!!cardHeldReason}
+            reason={cardHeldReason}
           />
-          {captionOn && !captionHeldReason && (
-            <input
-              className="instant-caption-input"
-              data-testid="instant-caption-text"
-              value={captionText}
-              maxLength={80}
-              placeholder={tz('Auto: date + film + exposure', '留空自动：日期 + 胶片 + 参数')}
-              onChange={(e) => settingsStore.getState().set('instantCaptionText', e.target.value.replace(/[^\x20-\x7e]/g, ''))}
-            />
-          )}
           <ScrubSlider
             label={tz('Development', '显影')}
             value={Math.round(development * 100)}

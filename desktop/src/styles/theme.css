@@ -9,6 +9,12 @@
   src: url('/fonts/PatrickHand-Regular.ttf') format('truetype');
   font-display: swap;
 }
+/* Chinese foot: the host's CJK face, so the canvas and the file agree. */
+@font-face {
+  font-family: 'Ma Shan Zheng';
+  src: url('/fonts/MaShanZheng-Regular.ttf') format('truetype');
+  font-display: swap;
+}
 
 :root {
   color-scheme: dark;
@@ -982,6 +988,124 @@ input {
   height: calc(18px * var(--ui-scale));
   object-fit: contain;
 }
+
+/* film / instant tabs in the film picker */
+.film-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 1px 0 4px;
+  padding: 2px;
+  background: var(--well);
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+}
+.film-tab {
+  flex: 1;
+  min-width: 0;
+  height: calc(20px * var(--ui-scale));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+.film-tab:hover {
+  color: var(--text);
+}
+.film-tab.on {
+  background: var(--selection);
+  color: var(--on-selection);
+}
+.film-tab-count {
+  font-size: 9px;
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+/* instant paper borders: a small card says more than a menu label */
+.paper-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+.paper-picker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.paper-picker-title {
+  color: var(--secondary-text);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+.paper-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.paper-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px 4px;
+}
+.paper-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.paper-swatch:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.paper-swatch.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.paper-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 88 / 107;
+  overflow: hidden;
+  border-radius: 1.5px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+.paper-window {
+  position: absolute;
+  left: 5.1%;
+  top: 4.2%;
+  width: 89.8%;
+  height: 74.5%;
+  background: linear-gradient(135deg, #84949e 0%, #46545e 48%, #23292e 100%);
+}
+.paper-swatch-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+  font-size: max(9px, calc(10px * var(--ui-scale)));
+}
+.paper-swatch.on .paper-swatch-name {
+  color: var(--text);
+}
+
 .cine-pill {
   font-size: 6px;
   color: var(--accent);
@@ -1568,6 +1692,72 @@ input {
 .preset-save { display: flex; align-items: center; gap: 6px; margin: 2px 0 8px; }
 .preset-name-input { flex: 1; min-width: 0; height: 22px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 4px; background: var(--field); color: var(--text); font-size: var(--fs-small); }
 .instant-caption-input { flex: 1; min-width: 0; height: 22px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 4px; background: var(--field); color: var(--text); font-size: var(--fs-small); }
+.caption-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--rule);
+}
+.instant-fit {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 4px 0;
+}
+.instant-fit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.instant-fit-title {
+  color: var(--secondary-text);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+.instant-fit-row .caption {
+  margin-left: auto;
+}
+.instant-fit .btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.instant-fit.compact .caption {
+  font-size: 10px;
+}
+.caption-editor.compact {
+  margin-top: 2px;
+  padding-top: 4px;
+}
+.caption-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.caption-preview {
+  min-height: 24px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--well);
+  color: var(--dim);
+  font-family: 'Patrick Hand', 'Ma Shan Zheng', 'Segoe Script', cursive;
+  font-size: calc(12px * var(--ui-scale));
+  line-height: 1.2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+textarea.instant-caption-input {
+  flex: none;
+  width: 100%;
+  height: auto;
+  min-height: calc(38px * var(--ui-scale));
+  padding: 4px 6px;
+  resize: vertical;
+  line-height: 1.35;
+  font-family: inherit;
+}
 .preset-save .btn { flex: none; }
 .preset-list { display: flex; flex-direction: column; gap: 1px; margin: 0 0 8px; padding: 0; list-style: none; }
 .preset-row { display: flex; align-items: center; gap: 2px; border-radius: 4px; }

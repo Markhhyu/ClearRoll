@@ -2,11 +2,22 @@ import { describe, expect, it } from 'vitest';
 import {
   buildInstantCaption,
   cardMargins,
+  DEFAULT_INSTANT_PAPER,
   formatInstantDate,
+  INSTANT_DATE_STYLES,
   INSTANT_FRAME_PAPER,
+  INSTANT_PAPER_STYLES,
   instantCardSize,
   instantFrameFamily,
   instantFrameRequest,
+  instantMtfSigmaPx,
+  instantTargetRatio,
+  instantCaptionBytes,
+  instantCaptionFontCss,
+  instantPaperBase,
+  instantPaperInk,
+  instantPaperPaint,
+  instantPaperStyle,
 } from './instantFrame';
 
 describe('instant print cards', () => {
@@ -54,6 +65,33 @@ describe('instant print cards', () => {
     expect(b.width).toBe(1500 + 2 * a.side);
   });
 
+  it('rotates the card margins for a portrait image', () => {
+    const portrait = instantCardSize(460, 620, 'instax_mini');
+    expect(portrait).toEqual({ width: 540, height: 860, side: 40, top: 120, bottom: 120 });
+    const margins = cardMargins(460, 620, 'instax_mini');
+    expect(margins.left).toBeCloseTo(40, 4);
+    expect(margins.top).toBeCloseTo(120, 4);
+    // Spectra's card is square, but its window margins swap too.
+    expect(instantCardSize(730, 920, 'polaroid_spectra')).toEqual({ width: 1020, height: 1020, side: 145, top: 50, bottom: 50 });
+    // 600 is square, so orientation cannot change it.
+    expect(instantCardSize(620, 620, 'polaroid600')).toEqual({ width: 690, height: 839, side: 35, top: 35, bottom: 184 });
+  });
+
+  it('names the image ratio each card needs', () => {
+    expect(instantTargetRatio('polaroid600', 1500, 1000)).toBe(1);
+    expect(instantTargetRatio('instax_mini', 1500, 1000)).toBeCloseTo(62 / 46, 6);
+    expect(instantTargetRatio('instax_mini', 1000, 1500)).toBeCloseTo(46 / 62, 6);
+    expect(instantTargetRatio('instax_wide', 1500, 1000)).toBeCloseTo(99 / 62, 6);
+    expect(instantTargetRatio('polaroid_spectra', 730, 920)).toBeCloseTo(73 / 92, 6);
+  });
+
+  it('sizes the print MTF for 50 % contrast at 8 lp/mm', () => {
+    // 790 px across 79 mm; 8 line pairs/mm is 0.8 cycles/px.
+    expect(instantMtfSigmaPx('polaroid600', 790, 790)).toBeCloseTo(0.2343, 3);
+    expect(instantMtfSigmaPx('polaroid600', 1580, 1580)).toBeCloseTo(0.4686, 3);
+    expect(instantMtfSigmaPx('instax_mini', 620, 460)).toBeCloseTo(0.2343, 3);
+  });
+
   it('gives the canvas unrounded margins and the paper colour', () => {
     const m = cardMargins(790, 790, 'polaroid600');
     expect(m.left).toBeCloseTo((4.5 / 79) * 790, 6);
@@ -62,21 +100,77 @@ describe('instant print cards', () => {
     expect(INSTANT_FRAME_PAPER.instax_wide).toBe('rgb(250, 250, 249)');
   });
 
+  it('offers a rich border table whose default is the stock paper', () => {
+    expect(DEFAULT_INSTANT_PAPER).toBe('auto');
+    expect(INSTANT_PAPER_STYLES.length).toBeGreaterThanOrEqual(24);
+    expect(new Set(INSTANT_PAPER_STYLES.map((style) => style.id)).size).toBe(INSTANT_PAPER_STYLES.length);
+    expect(instantPaperStyle('nope').id).toBe('auto');
+    expect(instantPaperStyle('black').name.zh).toBe('曜石黑');
+    expect(instantPaperBase(instantPaperStyle('auto'), 'instax_mini')).toEqual([250, 250, 249]);
+    expect(instantPaperBase(instantPaperStyle('auto'), 'polaroid600')).toEqual([247, 243, 235]);
+    expect(instantPaperInk(instantPaperStyle('auto'), 'instax_mini')).toEqual([74, 68, 58]);
+    expect(instantPaperInk(instantPaperStyle('black'), 'polaroid600')).toEqual([214, 210, 202]);
+  });
+
+  it('paints the same border the host composes', () => {
+    const card = { width: 880, height: 1070, offsetX: 45, offsetY: 45 };
+    const classic = instantPaperPaint(instantPaperStyle('classic'), 'polaroid600', card);
+    expect(classic.backgroundColor).toBe('rgb(247, 243, 235)');
+    expect(classic.backgroundImage).toContain('radial-gradient');
+
+    const stripes = instantPaperPaint(instantPaperStyle('candy'), 'polaroid600', card);
+    expect(stripes.backgroundImage).toContain('repeating-linear-gradient');
+    expect(stripes.backgroundSize).toContain('880px 1070px');
+    expect(stripes.backgroundPosition).toContain('-45px -45px');
+
+    const dots = instantPaperPaint(instantPaperStyle('polka'), 'polaroid600', card);
+    expect(dots.backgroundImage).toContain('radial-gradient');
+    expect(dots.backgroundRepeat).toBe('no-repeat, repeat');
+
+    const gradient = instantPaperPaint(instantPaperStyle('gold'), 'polaroid600', card);
+    expect(gradient.backgroundImage).toContain('linear-gradient');
+  });
+
   it('writes the date, film and exposure on the card foot', () => {
     expect(formatInstantDate('2026:11:30 12:34:56')).toBe('2026 11 30');
     expect(formatInstantDate('2026-11-30T12:34:56')).toBe('2026 11 30');
+    expect(formatInstantDate('2026:11:30 12:34:56', 'dash')).toBe('2026-11-30');
+    expect(formatInstantDate('2026:11:30 12:34:56', 'dot')).toBe('2026.11.30');
     expect(buildInstantCaption({
       date: '2026:11:30 12:34:56',
       film: 'Polaroid 600 (estimated)',
       shutterS: 1 / 125,
       aperture: 2.8,
       iso: 400,
-    })).toBe('2026 11 30\nPolaroid 600  1/125  f/2.8  ISO 400');
+    })).toBe('2026 11 30\nPolaroid 600 1/125 f/2.8 ISO 400');
+    // The catalogue's parenthetical is not something a photographer writes.
+    expect(buildInstantCaption({ film: 'Fujifilm Instax WIDE (mini emulsion)' })).toBe('Fujifilm Instax WIDE');
   });
 
-  it('uses a custom line, in printable ASCII only, and keeps it out of the request otherwise', () => {
-    expect(buildInstantCaption({ custom: '  hello\nworld  ' })).toBe('hello world');
-    expect(buildInstantCaption({ custom: '拍立得' })).toBe('');
+  it('lets every automatic part be switched off', () => {
+    const src = { date: '2026:11:30 12:34:56', film: 'Polaroid 600', shutterS: 1 / 125, aperture: 2.8, iso: 400 };
+    expect(buildInstantCaption(src, { date: false })).toBe('Polaroid 600 1/125 f/2.8 ISO 400');
+    expect(buildInstantCaption(src, { film: false })).toBe('2026 11 30\n1/125 f/2.8 ISO 400');
+    expect(buildInstantCaption(src, { shutter: false, aperture: false, iso: false })).toBe('2026 11 30\nPolaroid 600');
+    expect(buildInstantCaption(src, { date: false, film: false, shutter: false, aperture: false, iso: false })).toBe('');
+    expect(buildInstantCaption(src, { dateStyle: 'dot' })).toBe('2026.11.30\nPolaroid 600 1/125 f/2.8 ISO 400');
+    expect(INSTANT_DATE_STYLES.map((style) => style.id)).toEqual(['space', 'dash', 'dot']);
+  });
+
+  it('uses a custom template, supports Chinese, and keeps it out of the request otherwise', () => {
+    expect(instantCaptionBytes('中文')).toBe(6);
+    expect(instantCaptionFontCss('2026 11 28')).toContain('Patrick Hand');
+    expect(instantCaptionFontCss('2026 11 28 中文')).toContain('Ma Shan Zheng');
+    expect(buildInstantCaption({ custom: '  hello\nworld  ' })).toBe('hello\nworld');
+    expect(buildInstantCaption({ custom: '拍立得' })).toBe('拍立得');
+    const src = { date: '2026:11:30 12:34:56', film: 'Polaroid 600 (estimated)', shutterS: 1 / 125, aperture: 2.8, iso: 400 };
+    expect(buildInstantCaption({ ...src, custom: '{date} / {film}' }, { dateStyle: 'dash' })).toBe('2026-11-30 / Polaroid 600');
+    expect(buildInstantCaption({ ...src, custom: '{shutter} {aperture} {iso}' })).toBe('1/125 f/2.8 ISO 400');
+    expect(buildInstantCaption({ ...src, custom: '{date}\n中文备注' })).toBe('2026 11 30\n中文备注');
+    // Four lines are the host's limit; a fifth is dropped rather than cut mid-way.
+    expect(buildInstantCaption({ custom: 'one\ntwo\nthree\nfour\nfive' })).toBe('one\ntwo\nthree\nfour');
+    // 200 UTF-8 bytes, not 200 UTF-16 units: 66 Chinese characters fit.
+    expect(Array.from(buildInstantCaption({ custom: '中'.repeat(70) })).length).toBe(66);
     expect(instantFrameRequest('polaroid_600', true, '2026 11 30')).toEqual({
       family: 'polaroid600', caption: '2026 11 30',
     });
@@ -85,6 +179,13 @@ describe('instant print cards', () => {
     });
     // Finished and unglossed is the plain card, not two no-op keys.
     expect(instantFrameRequest('polaroid_600', true, '', { development: 1, gloss: 0 })).toEqual({
+      family: 'polaroid600',
+    });
+    expect(instantFrameRequest('polaroid_600', true, '', { paper: 'black' })).toEqual({
+      family: 'polaroid600', paper: 'black',
+    });
+    // The default is the stock paper; it does not need a wire field.
+    expect(instantFrameRequest('polaroid_600', true, '', { paper: 'auto' })).toEqual({
       family: 'polaroid600',
     });
   });

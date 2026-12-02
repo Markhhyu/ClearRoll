@@ -166,7 +166,7 @@ describe("Don't Apply Film Simulation in the mock protocol (PROTOCOL-REQUESTS R4
     const { host, p } = await opened();
     const hello = result(await request(host, 'hello', {}));
     expect(hello.methods).toContain('render_source');
-    expect(hello.frame_options).toEqual(['no-film']);
+    expect(hello.frame_options).toEqual(['no-film', 'instant-card', 'instant-paper']);
     const source = await request(host, 'render_source', { session: p.session, display: 'srgb', long_edge: 20, generation: 3 });
     expect(result(source)).toMatchObject({ generation: 3, source: 'decoded', image: { width: 20, height: 12 } });
     await request(host, 'set_params', { session: p.session, delta: { exposure_compensation_ev: 2 } });

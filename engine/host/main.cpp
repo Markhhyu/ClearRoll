@@ -41,6 +41,7 @@
 #include "image_io.hpp"
 #include "instant_caption.hpp"
 #include "instant_finish.hpp"
+#include "instant_mtf.hpp"
 #include "lens_correction.hpp"
 #include "pair_source.hpp"
 #include "white_balance.hpp"
@@ -486,6 +487,7 @@ Json m_hello(const Request&) {
     r.set("view_options", std::move(view_options));
     Json frame_options = Json::array(); frame_options.push(str("no-film"));
     frame_options.push(str("instant-card"));
+    frame_options.push(str("instant-paper"));
     r.set("frame_options", std::move(frame_options));
     Json spaces = Json::array();
     for (const char* space : {"sRGB", "display-p3", "prophoto", "adobe-rgb", "rec2020"}) spaces.push(str(space));
@@ -1502,6 +1504,8 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     // Absent/null keeps the plain frame; the family names the physical card.
     spkhost::InstantFrameFamily instant_frame;
     bool instant_frame_active = false;
+    spkhost::InstantPaperStyle instant_paper;
+    instant_paper.auto_paper = true;
     std::string instant_caption;
     double instant_development = 1.0;
     double instant_gloss = 0.0;
@@ -1511,6 +1515,12 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
             if (!spec.is_object()) throw HostError{"bad_request", "instant_frame must be an object"};
             if (!spkhost::instant_frame_family(require_string(spec, "family"), instant_frame))
                 throw HostError{"bad_request", "unknown instant_frame family"};
+            const Json& paper = spec.at("paper");
+            if (!paper.is_null()) {
+                if (!paper.is_string()) throw HostError{"bad_request", "instant_frame.paper must be a string"};
+                if (!spkhost::instant_paper_style(paper.as_string(), instant_paper))
+                    throw HostError{"bad_request", "unknown instant_frame paper"};
+            }
             const Json& caption = spec.at("caption");
             if (!caption.is_null()) {
                 if (!caption.is_string()) throw HostError{"bad_request", "instant_frame.caption must be a string"};
@@ -1691,12 +1701,18 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         // card the file gets.
         if (instant_frame_active) {
             const uint32_t foot = spkhost::instant_frame_foot(v.width, v.height, instant_frame);
-            spkhost::apply_instant_development(*proof_payload, v.width, v.height, 4, instant_frame.paper, instant_development);
-            spkhost::compose_instant_frame(*proof_payload, v.width, v.height, 4, instant_frame);
+            uint8_t paper_rgb[3], ink[3];
+            spkhost::apply_instant_mtf(*proof_payload, v.width, v.height, 4, instant_frame.short_mm);
+            spkhost::instant_paper_base(instant_paper, instant_frame, paper_rgb);
+            spkhost::instant_paper_ink(instant_paper, instant_frame, ink);
+            spkhost::apply_instant_development(*proof_payload, v.width, v.height, 4, paper_rgb, instant_development);
+            spkhost::compose_instant_frame(*proof_payload, v.width, v.height, 4, instant_frame, instant_paper);
             if (!instant_caption.empty())
                 spkhost::draw_instant_caption(*proof_payload, v.width, v.height, 4, foot, instant_caption,
-                                              g.resources / "fonts" / "PatrickHand-Regular.ttf");
+                                              ink, g.resources / "fonts" / "PatrickHand-Regular.ttf",
+                                              g.resources / "fonts" / "MaShanZheng-Regular.ttf");
             spkhost::apply_instant_gloss(*proof_payload, v.width, v.height, 4, instant_gloss);
+            spkhost::round_instant_corners(*proof_payload, v.width, v.height, 4);
         }
         Json image = Json::object();
         image.set("width", number(v.width)); image.set("height", number(v.height));
@@ -1729,13 +1745,24 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
                          subject_source.rgb ? &subject_source : nullptr);
     if (instant_frame_active) {
         const uint32_t foot = spkhost::instant_frame_foot(v.width, v.height, instant_frame);
-        spkhost::apply_instant_development(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_frame.paper, instant_development);
-        spkhost::compose_instant_frame(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_frame);
+        uint8_t paper_rgb[3], ink[3];
+        spkhost::apply_instant_mtf(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_frame.short_mm);
+        spkhost::instant_paper_base(instant_paper, instant_frame, paper_rgb);
+        spkhost::instant_paper_ink(instant_paper, instant_frame, ink);
+        spkhost::apply_instant_development(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, paper_rgb, instant_development);
+        spkhost::compose_instant_frame(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_frame, instant_paper);
         if (!instant_caption.empty())
             spkhost::draw_instant_caption(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, foot, instant_caption,
-                                          g.resources / "fonts" / "PatrickHand-Regular.ttf");
+                                          ink, g.resources / "fonts" / "PatrickHand-Regular.ttf",
+                                          g.resources / "fonts" / "MaShanZheng-Regular.ttf");
         spkhost::apply_instant_gloss(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_gloss);
     }
+    // PNG is the one lossless RGB format here that also carries an alpha
+    // channel through libpng; JPEG and TIFF stay square rather than showing a
+    // white fake corner.
+    std::vector<uint8_t> corner_alpha;
+    if (instant_frame_active && format == "png")
+        corner_alpha = spkhost::instant_corner_alpha(v.width, v.height);
     Json lut_paths = Json::array();
     if (cineon) {
         if (v.preview_rgb.size() != size_t(v.preview_width) * v.preview_height * 3)
@@ -1763,7 +1790,8 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
             v.preview_rgb.data(), v.preview_width, v.preview_height, icc, why, &exif, tiff_options.lzw, tiff_options.deflate);
         else if (format == "jpeg") encoded = encode_jpeg_file(file, v.pixels.data(), v.width, v.height,
             q.params.at("quality").as_int(92), icc, why, &exif);
-        else if (format == "png") encoded = encode_png8_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif);
+        else if (format == "png") encoded = encode_png8_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
+            corner_alpha.empty() ? nullptr : corner_alpha.data());
         else encoded = encode_tiff_file(file, v.pixels.data(),
             v.width, v.height, format == "tiff16" ? 16 : 8, icc, tiff_options, why, &exif);
         check_cancelled(); // cancellation during compression never commits a partial file

@@ -10,15 +10,24 @@ describe('new photo defaults', () => {
     expect(loaded.instantCardVisible).toBe(true);
     expect(loaded.instantDevelopment).toBe(1);
     expect(loaded.instantGloss).toBe(0.35);
+    expect(loaded.instantPaper).toBe('auto');
+    expect(loaded.instantCaptionDate).toBe(true);
+    expect(loaded.instantCaptionFilm).toBe(true);
+    expect(loaded.instantCaptionShutter).toBe(true);
+    expect(loaded.instantCaptionAperture).toBe(true);
+    expect(loaded.instantCaptionIso).toBe(true);
+    expect(loaded.instantCaptionDateStyle).toBe('space');
     expect(loadSettings({ getItem: () => '{"newPhotoFilmStock":null,"newPhotoPrintStock":42}' })).toMatchObject({
       newPhotoFilmStock: SETTINGS_DEFAULT.newPhotoFilmStock, newPhotoPrintStock: SETTINGS_DEFAULT.newPhotoPrintStock,
     });
   });
 
   it('clamps a broken development or gloss value instead of exporting it', () => {
-    const loaded = loadSettings(memory({ 'ui2.settings': JSON.stringify({ instantDevelopment: 1.4, instantGloss: -0.2 }) }));
+    const loaded = loadSettings(memory({ 'ui2.settings': JSON.stringify({ instantDevelopment: 1.4, instantGloss: -0.2, instantPaper: 'no-such-border', instantCaptionDateStyle: 'no-such-style' }) }));
     expect(loaded.instantDevelopment).toBe(SETTINGS_DEFAULT.instantDevelopment);
     expect(loaded.instantGloss).toBe(SETTINGS_DEFAULT.instantGloss);
+    expect(loaded.instantPaper).toBe(SETTINGS_DEFAULT.instantPaper);
+    expect(loaded.instantCaptionDateStyle).toBe(SETTINGS_DEFAULT.instantCaptionDateStyle);
   });
 
   it('persists and reloads a preferred stock pair using an isolated settings store', async () => {
@@ -38,6 +47,27 @@ describe('new photo defaults', () => {
     store.getState().set('instantCardVisible', false);
     await Promise.resolve();
     expect(createSettingsStore(storage).getState().instantCardVisible).toBe(false);
+  });
+
+  it('remembers a paper border across a reload', async () => {
+    const documents = new Map<string, string>();
+    const storage = { getItem: (key: string) => documents.get(key) ?? null, setItem: (key: string, value: string) => { documents.set(key, value); } };
+    const store = createSettingsStore(storage);
+    store.getState().set('instantPaper', 'black');
+    await Promise.resolve();
+    expect(createSettingsStore(storage).getState().instantPaper).toBe('black');
+  });
+
+  it('remembers which foot fields are on and the date style', async () => {
+    const documents = new Map<string, string>();
+    const storage = { getItem: (key: string) => documents.get(key) ?? null, setItem: (key: string, value: string) => { documents.set(key, value); } };
+    const store = createSettingsStore(storage);
+    store.getState().set('instantCaptionFilm', false);
+    store.getState().set('instantCaptionDateStyle', 'dot');
+    await Promise.resolve();
+    const reloaded = createSettingsStore(storage).getState();
+    expect(reloaded.instantCaptionFilm).toBe(false);
+    expect(reloaded.instantCaptionDateStyle).toBe('dot');
   });
 });
 

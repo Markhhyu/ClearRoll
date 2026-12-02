@@ -33,7 +33,8 @@ import {
   clamp,
 } from '@shared/params';
 import { type Adjustments, ADJUSTMENTS_DEFAULT } from '@shared/adjustments';
-import { type Geometry, GEOMETRY_DEFAULT, outputSize } from '@shared/geometry';
+import { type Geometry, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@shared/geometry';
+import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
 import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import { type HalfFramePair, type PairHole, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairFitRegion, pairSnapshotFor, pairWithMeterReadings, printTrim, resolvePairParams } from '@shared/pair';
@@ -975,6 +976,22 @@ export function setGeometry(fn: (g: Geometry) => Geometry, opts: { coalesce?: bo
   resolveCurrentFilmEdge();
   if (settingsStore.getState().recalculateEffectsAfterCrop) recomputeFilmFormat();
   if (hostViews() && get().tool !== 'crop' && !get().batchExporting) void requestPrint();
+}
+
+/** Crop the open frame to the instant card's own image window. Explicit: this
+ *  is an undoable composition edit, never something a stock pick does behind
+ *  the photographer's back. */
+export function fitInstantPrint() {
+  const s = get();
+  if (!s.selection || !s.nativeSize || s.batchExporting || s.pair) return;
+  const family = instantFrameFamily(s.sidecar.params.filmStock);
+  if (!family) return;
+  const out = outputSize(s.sidecar.geometry, s.nativeSize);
+  const target = instantTargetRatio(family, out.width, out.height);
+  const turns = ((s.sidecar.geometry.quarterTurns % 4) + 4) % 4;
+  // lockedRatio is the crop's pixel ratio; a quarter turn swaps the output.
+  const sourceRatio = turns % 2 === 1 ? 1 / target : target;
+  setGeometry((g) => withLockedRatio(g, sourceRatio, s.nativeSize!));
 }
 
 /**

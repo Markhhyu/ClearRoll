@@ -16,6 +16,7 @@ import {
   straightenAngle,
   turned,
   uniform,
+  withLockedRatio,
 } from './geometry';
 
 const image = { width: 3000, height: 2000 };
@@ -113,6 +114,15 @@ describe('geometry', () => {
     const h = resized(g, 'bottomRight', { x: 1.2, y: 1.2 }, image);
     expect(fits(h, image)).toBe(true);
     expect((h.crop.width * image.width) / (h.crop.height * image.height)).toBeCloseTo(1, 4);
+  });
+
+  it('locks an arbitrary print ratio and keeps the crop inside the frame', () => {
+    const square = withLockedRatio(GEOMETRY_DEFAULT, 1, { width: 1500, height: 1000 });
+    expect(fits(square, { width: 1500, height: 1000 })).toBe(true);
+    expect(square.crop.width * 1500 / (square.crop.height * 1000)).toBeCloseTo(1, 4);
+    const wide = withLockedRatio(square, 99 / 62, { width: 1500, height: 1000 });
+    expect(fits(wide, { width: 1500, height: 1000 })).toBe(true);
+    expect(wide.crop.width * 1500 / (wide.crop.height * 1000)).toBeCloseTo(99 / 62, 4);
   });
 
   it('round-trips the Swift sidecar shape (CGSize as [w, h])', () => {

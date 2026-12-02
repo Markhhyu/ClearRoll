@@ -210,7 +210,8 @@ The old `render`, `export_image` and `write_image` contracts remain available.
 #### Instant-print card (`instant_frame`, 2026-11-30)
 
 `hello.frame_options` includes `"instant-card"` when the host can draw an
-integral-instant card around the finished pixels. `export_frame` and
+integral-instant card around the finished pixels, and `"instant-paper"` when
+that card can wear one of the paper borders below. `export_frame` and
 `render_proof` accept an optional `instant_frame: { "family": <id> }`; absent
 or null writes the plain frame. An unknown family, a non-object value, or
 `instant_frame` on `export_cineon` (or a proof with `format: "di"`) is a
@@ -227,6 +228,32 @@ margins in millimetres; the host scales them by the image's short side):
 | `instax_square` | 62 x 62 | 86 x 72 | 12 / 5 / 5 |
 | `instax_wide` | 99 x 62 | 108 x 86 | 4.5 / 12 / 12 |
 
+The table is the card's landscape orientation. A portrait image is the same
+physical card rotated 90°: the short-side margins become top/bottom and the
+long-side margins become left/right (`polaroid600` and `instax_square` are
+square, so their card never rotates). The client should crop the image to the
+family's own window ratio; the host does not silently crop the photograph.
+
+`instant_frame.paper` is an optional border id from the shared table
+(`desktop/src/shared/instantFrame.ts::INSTANT_PAPER_STYLES` and
+`engine/host/instant_frame.hpp::kPapers`). Absent, null, or `"auto"` uses the
+family's own paper (the pre-existing behaviour), so an older client's request is
+unchanged. A non-string or an unknown id is a `bad_request`. The host paints
+the same sRGB code values the canvas previews:
+
+| group | ids |
+|---|---|
+| classic | `auto`, `classic`, `pure`, `ivory`, `cream` |
+| colour | `black`, `charcoal`, `blush`, `rose`, `peach`, `butter`, `mint`, `sage`, `sky`, `ice`, `lilac`, `lavender`, `coral`, `navy`, `emerald`, `wine` |
+| pattern | `sunset`, `aurora`, `rainbow`, `candy`, `pinstripe`, `polka`, `checker` |
+| metallic | `gold`, `silver`, `copper` |
+
+`sunset` and `aurora` are vertical gradients, `rainbow` is five fixed bands,
+`candy` and `pinstripe` are hard-edged vertical stripes, `polka` is a dot grid,
+and `checker` is a 16-cell checkerboard. Patterns are evaluated at the card's
+own pixel resolution, so the exported file and the canvas agree about which
+cell a pixel belongs to.
+
 The card is composed after the engine render, Layer 2 adjustments and local
 adjustments, in the output space, at the exported bit depth (RGB8 or RGB16
 little-endian; the proof's RGBA8 keeps alpha 255). The image itself is not
@@ -235,15 +262,34 @@ resampled or cropped. A successful reply reports the card's dimensions in
 the photograph's own. The engine has no instant format: `overscan` draws film
 strips only, so this is a host-side card, not a film-edge mode.
 
-`instant_frame.caption` is an optional ASCII line (at most 200 bytes, `\n`
+Before the card is drawn the host applies the print's resolution limit from
+the published 7–10 lp/mm band: a separable Gaussian sized for 50 % contrast at
+8 lp/mm on the image window's short side (`engine/host/instant_mtf.hpp`, the
+same formula as the canvas preview). It is a one-parameter approximation of
+the real MTF, not a measured print MTF.
+
+The physical card's four corners are rounded at 3 % of the short side, with a
+4×4 coverage edge. The RGBA proof keeps the paper RGB but makes the outside
+transparent, so the proof shows the cut-out. A PNG export is written as 8-bit
+RGBA and keeps that transparent cut-out. JPEG and TIFF are written as RGB, so
+those two formats stay square rather than showing a white fake corner. That is
+a format limitation, not a different card shape.
+
+`instant_frame.caption` is an optional UTF-8 line (at most 200 bytes, `\n`
 between at most four lines). The host draws it in the foot with the bundled
-**Patrick Hand** face (`resources/engine/fonts/PatrickHand-Regular.ttf`) and
-composites it after the card, so the proof carries the same handwriting as the
-file. Bytes outside printable ASCII are skipped; a missing font or empty text
-draws nothing rather than failing the export.
+**Patrick Hand** face (`resources/engine/fonts/PatrickHand-Regular.ttf`); a
+caption containing any non-ASCII character uses the bundled **Ma Shan Zheng**
+face (`resources/engine/fonts/MaShanZheng-Regular.ttf`, OFL) instead, which
+covers Chinese as well as Latin and digits. The caption is composited after
+the card, so the proof carries the same handwriting as the file. The ink
+follows the paper: dark cards get a light warm grey. Control characters and
+invalid UTF-8 are skipped; a missing font or empty text draws nothing rather
+than failing the export.
 
 `instant_frame.development` (0..1, default 1) blends the picture towards the
-card's paper before composition: 0 is blank paper, 1 is the finished print.
+card's base paper before composition: 0 is blank paper, 1 is the finished
+print. The border's pattern is composed after that veil, so a half-developed
+print keeps its border.
 `instant_frame.gloss` (0..1, default 0) adds the print's broad diagonal surface
 sheen after the card and its caption. Both are output-space finishing passes,
 not film parameters; a non-number or a value outside 0..1 is a `bad_request`.
