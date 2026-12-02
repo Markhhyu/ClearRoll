@@ -73,7 +73,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
           const d = pts.map(([x, y], j) => `${j ? 'L' : 'M'}${x * width} ${y * height}`).join(' ');
           const sw = Math.max(1, stroke.radius * width * 2);
           return <path key={i} d={d} fill="none" stroke={stroke.erase ? 'white' : 'var(--accent)'}
-            strokeOpacity={stroke.erase ? 0.6 : 0.35} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round"
+            strokeOpacity={stroke.erase ? 0.8 : 0.6} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round"
             strokeDasharray={stroke.erase ? '6 4' : undefined} />;
         })}
       </svg>
