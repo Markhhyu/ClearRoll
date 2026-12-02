@@ -26,7 +26,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
         ...l,
         strokes: (l.strokes ?? []).map((s, i) => i === index ? { ...s, points: [...s.points, p] } : s),
       }),
-    }), coalesce ? { coalesce: true } : undefined);
+    }), coalesce ? { coalesce: true, full: false } : { full: false });
   };
 
   return (
@@ -50,7 +50,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
         setAdjustments((a) => ({
           ...a,
           local: (a.local ?? []).map((l) => l.id !== layer.id ? l : { ...l, strokes: [...(l.strokes ?? []), stroke] }),
-        }));
+        }), { full: false });
       }}
       onPointerMove={(event) => {
         if (!drawing.current) return;
