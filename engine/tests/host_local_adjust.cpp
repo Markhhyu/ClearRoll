@@ -352,6 +352,18 @@ void test_brush() {
     std::cout << "brush mask: centre weight " << centre << ", corner weight " << corner << "\n";
     require(centre > 0.8, "brush centre is graded");
     require(corner < 0.2, "brush corner is untouched");
+
+    // A just-created brush layer has no stroke yet. It must parse as a no-op,
+    // not reject the whole local-adjustment delta.
+    spk::Json empty = spk::Json::object();
+    empty.set("kind", spk::Json(std::string("brush")));
+    empty.set("exposure", spk::Json(1.0));
+    empty.set("strokes", spk::Json::array());
+    const std::vector<spkhost::LocalLayer> empty_layers = parse_layers(make_adjustments(std::move(empty)));
+    require(empty_layers.size() == 1 && empty_layers[0].strokes.empty(), "empty brush parses");
+    const std::vector<float> untouched = graded(img, empty_layers);
+    require(std::memcmp(untouched.data(), img.rgb.data(), img.rgb.size() * sizeof(float)) == 0,
+            "empty brush is a no-op");
 }
 
 }  // namespace
