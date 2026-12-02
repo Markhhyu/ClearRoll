@@ -91,11 +91,9 @@ fn delete_missing(conn: &Connection, table: &str, key: &str, keep: &HashSet<Stri
     Ok(())
 }
 
-#[tauri::command]
-pub fn catalog_db_load(app: AppHandle) -> Result<Option<Value>, String> {
-    let conn = open(&app)?;
-    if !schema_ready(&conn)? { return Ok(None); }
-    create_schema(&conn)?;
+fn load_from(conn: &Connection) -> Result<Option<Value>, String> {
+    if !schema_ready(conn)? { return Ok(None); }
+    create_schema(conn)?;
     let meta = |key: &str| -> Result<Option<String>, String> {
         conn.query_row("SELECT value FROM meta WHERE key=?1", params![key], |row| row.get(0)).optional().map_err(|e| e.to_string())
     };
@@ -105,10 +103,10 @@ pub fn catalog_db_load(app: AppHandle) -> Result<Option<Value>, String> {
     let updated = meta("updatedAt")?.and_then(|v| serde_json::from_str::<Value>(&v).ok()).unwrap_or_else(|| json!(0));
     Ok(Some(json!({
         "version": version,
-        "folders": column_json(&conn, "folders")?,
-        "entries": column_json(&conn, "entries")?,
-        "collections": column_json(&conn, "collections")?,
-        "smartCollections": column_json(&conn, "smart_collections")?,
+        "folders": column_json(conn, "folders")?,
+        "entries": column_json(conn, "entries")?,
+        "collections": column_json(conn, "collections")?,
+        "smartCollections": column_json(conn, "smart_collections")?,
         "lastView": last_view,
         "lastSelection": last_selection,
         "updatedAt": updated,
@@ -139,18 +137,16 @@ fn upsert_rows(conn: &Connection, table: &str, key: &str, rows: &[Value]) -> Res
     Ok(keep)
 }
 
-#[tauri::command]
-pub fn catalog_db_save(app: AppHandle, catalog: Value) -> Result<(), String> {
-    let mut conn = open(&app)?;
-    create_schema(&conn)?;
+fn save_into(conn: &mut Connection, catalog: &Value) -> Result<(), String> {
+    create_schema(conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    let keep = upsert_rows(&tx, "entries", "path", array(&catalog, "entries"))?;
+    let keep = upsert_rows(&tx, "entries", "path", array(catalog, "entries"))?;
     delete_missing(&tx, "entries", "path", &keep)?;
-    let keep = upsert_rows(&tx, "folders", "path", array(&catalog, "folders"))?;
+    let keep = upsert_rows(&tx, "folders", "path", array(catalog, "folders"))?;
     delete_missing(&tx, "folders", "path", &keep)?;
-    let keep = upsert_rows(&tx, "collections", "id", array(&catalog, "collections"))?;
+    let keep = upsert_rows(&tx, "collections", "id", array(catalog, "collections"))?;
     delete_missing(&tx, "collections", "id", &keep)?;
-    let keep = upsert_rows(&tx, "smart_collections", "id", array(&catalog, "smartCollections"))?;
+    let keep = upsert_rows(&tx, "smart_collections", "id", array(catalog, "smartCollections"))?;
     delete_missing(&tx, "smart_collections", "id", &keep)?;
     let put = |key: &str, value: Value| -> Result<(), String> {
         tx.execute("INSERT INTO meta(key, value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -162,4 +158,73 @@ pub fn catalog_db_save(app: AppHandle, catalog: Value) -> Result<(), String> {
     put("lastSelection", catalog.get("lastSelection").cloned().unwrap_or(Value::Null))?;
     put("updatedAt", catalog.get("updatedAt").cloned().unwrap_or_else(|| json!(0)))?;
     tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn catalog_db_load(app: AppHandle) -> Result<Option<Value>, String> {
+    let conn = open(&app)?;
+    load_from(&conn)
+}
+
+#[tauri::command]
+pub fn catalog_db_save(app: AppHandle, catalog: Value) -> Result<(), String> {
+    let mut conn = open(&app)?;
+    save_into(&mut conn, &catalog)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(count: usize) -> Value {
+        let entries: Vec<Value> = (0..count).map(|i| json!({
+            "path": format!("/photos/{i}.ARW"),
+            "name": format!("{i}.ARW"),
+            "folder": "/photos",
+            "size": 10 + i,
+            "mtimeMs": i,
+            "importedAt": i,
+            "rating": 0,
+            "flag": "none",
+            "keywords": [],
+            "edited": false,
+            "thumb": false,
+        })).collect();
+        json!({
+            "version": 1, "folders": [{ "path": "/photos", "addedAt": 1 }],
+            "entries": entries, "collections": [], "smartCollections": [],
+            "lastView": "library", "lastSelection": null, "updatedAt": 1,
+        })
+    }
+
+    #[test]
+    fn an_empty_database_is_not_ready() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert!(load_from(&conn).unwrap().is_none());
+    }
+
+    #[test]
+    fn round_trips_ten_thousand_entries() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let catalog = sample(10_000);
+        save_into(&mut conn, &catalog).unwrap();
+        let back = load_from(&conn).unwrap().unwrap();
+        let entries = back["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 10_000);
+        assert_eq!(entries[0]["path"], "/photos/0.ARW");
+        assert_eq!(entries[9_999]["path"], "/photos/9999.ARW");
+        assert_eq!(back["folders"].as_array().unwrap().len(), 1);
+        assert_eq!(back["lastView"], "library");
+    }
+
+    #[test]
+    fn a_later_save_drops_rows_the_document_no_longer_names() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        save_into(&mut conn, &sample(3)).unwrap();
+        let mut smaller = sample(1);
+        smaller["entries"] = json!([sample(1)["entries"][0].clone()]);
+        save_into(&mut conn, &smaller).unwrap();
+        let back = load_from(&conn).unwrap().unwrap();
+        assert_eq!(back["entries"].as_array().unwrap().len(), 1);
+    }
 }

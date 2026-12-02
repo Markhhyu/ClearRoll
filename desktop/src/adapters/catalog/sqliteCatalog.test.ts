@@ -43,6 +43,16 @@ describe('sqlite catalogue port', () => {
     expect(m.invoke).toHaveBeenCalledWith('catalog_db_save', expect.anything());
   });
 
+  it('migrates a ten-thousand entry catalogue in one call', async () => {
+    const files = Array.from({ length: 10_000 }, (_, i) => ({
+      path: `/photos/${i}.ARW`, name: `${i}.ARW`, size: 10 + i, mtime_ms: i,
+    }));
+    m.storeRead.mockResolvedValue(addImportedFiles(emptyCatalog(), '/photos', files, 1000).catalog);
+    const catalog = await createSqliteCatalogPort().load();
+    expect(catalog.entries).toHaveLength(10_000);
+    expect(m.invoke).toHaveBeenCalledWith('catalog_db_save', expect.anything());
+  });
+
   it('uses the JSON store in the browser', async () => {
     m.native = false;
     await createSqliteCatalogPort().save(emptyCatalog());
