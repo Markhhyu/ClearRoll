@@ -78,7 +78,7 @@ describe('agent saved display mode', () => {
 
   it('refuses DI while bypass is saved', async () => {
     supportsNoFilm = false;
-    await expect(workspace().call('export_image', { path, recipe: 'Digital Intermediate' })).rejects.toThrow('Digital Intermediate');
+    await expect(workspace().call('export_image', { path, recipe: 'HDR — Cineon DI (wide latitude)' })).rejects.toThrow('Digital Intermediate');
     expect(fake.request).not.toHaveBeenCalled();
   });
 
