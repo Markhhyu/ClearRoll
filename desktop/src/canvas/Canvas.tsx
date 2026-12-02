@@ -76,7 +76,7 @@ import { inTauri } from '../host/transport';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
-import { clampZoom } from './zoom';
+import { clampZoom } from '@shared/zoom';
 import { cardStrips, computeLayout, type Layout } from './layout';
 
 // The surround is the colour the GL viewport is cleared to, so it is the empty
