@@ -603,15 +603,26 @@ export async function requestPrint(opts: { full?: boolean } = {}): Promise<void>
 }
 
 let localFullTimer: ReturnType<typeof setTimeout> | null = null;
+let localEditUntil = 0;
 function scheduleLocalFull() {
+  localEditUntil = Date.now() + 5000;
   if (localFullTimer) clearTimeout(localFullTimer);
   localFullTimer = setTimeout(() => {
     localFullTimer = null;
+    localEditUntil = 0;
     if (!inFlight && !get().batchExporting) scheduleFull();
-  }, 1400);
+  }, 5000);
 }
 
 function scheduleFull() {
+  // A local mask edit is a live-tier interaction. Starting the full frame
+  // while the user is still dragging makes the next slider step wait for that
+  // render; keep full off until the edit window has been quiet for five
+  // seconds.
+  if (Date.now() < localEditUntil) {
+    scheduleLocalFull();
+    return;
+  }
   if (fullTimer) clearTimeout(fullTimer);
   // An export run renders the frame itself, at the file's own resolution.
   if (get().batchExporting) return;
