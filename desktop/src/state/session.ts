@@ -492,7 +492,8 @@ export function noteDisplaySpace(displaySpace: 'srgb' | 'display-p3') {
   void refreshOriginal();
 }
 
-async function renderForView(sid: string, tier: 'live' | 'full', gen: number, reprint = false) {
+async function renderForView(sid: string, tier: 'live' | 'full', gen: number, reprint = false,
+                             longEdgeOverride?: number) {
   const s = get();
   if (s.sidecar.noFilm && (s.pair || !s.gate.noFilm || !hostViews()))
     throw new Error(tz('This engine or half-frame pair cannot bypass film simulation.', '此引擎或半格拼接不支持不应用胶片模拟。'));
@@ -509,7 +510,7 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
     ...(s.sidecar.noFilm ? { no_film: true } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm),
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
-    display: s.displaySpace, generation: gen, long_edge: viewLongEdge(s) });
+    display: s.displaySpace, generation: gen, long_edge: longEdgeOverride ?? viewLongEdge(s) });
   if (gen === wantedGen && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
   if (gen === wantedGen && get().engineSession === sid) {
     if (tier === 'full' && liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
@@ -536,7 +537,7 @@ function noteAsShot() {
   scheduleSave();
 }
 
-export async function requestPrint(opts: { full?: boolean } = {}): Promise<void> {
+export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}): Promise<void> {
   wantedGen++;
   if (fullTimer) clearTimeout(fullTimer);
   if (get().tool === 'crop' && geometryInNegative(get().sidecar.params, get().gate, get().sidecar.noFilm)) return;
@@ -573,7 +574,7 @@ export async function requestPrint(opts: { full?: boolean } = {}): Promise<void>
         sentParams = want;
       }
       const reprint = d.layers.size === 1 && d.layers.has('print');
-      const r = await renderForView(sid, 'live', gen, reprint);
+      const r = await renderForView(sid, 'live', gen, reprint, opts.longEdge);
       if (get().engineSession !== sid) return;
       if (gen === wantedGen) {
         frameImages.print = r;
@@ -971,7 +972,7 @@ export function selectPrintStock(printStock: string) {
 
 /** A Layer 2 edit: reuse the GPU print cache and update the display output. */
 export function setAdjustments(fn: (a: Adjustments) => Adjustments,
-                               opts: { coalesce?: boolean; full?: boolean } = {}) {
+                               opts: { coalesce?: boolean; full?: boolean; longEdge?: number } = {}) {
   const s = get();
   if (s.pair && s.pairLayer !== 'film' && s.pair[s.pairLayer]) {
     const side = s.pairLayer, next = fn(shownAdjustments(s));
@@ -984,7 +985,13 @@ export function setAdjustments(fn: (a: Adjustments) => Adjustments,
   scheduleSave();
   if (hostViews() && !s.batchExporting) {
     const full = opts.full !== false;
-    void requestPrint({ full });
+    // A local slider must not render the 4096 px preview tier while the fitted
+    // canvas is much smaller: the wait would be seen as "nothing happens until
+    // I release". Cap the interaction frame to the visible canvas; the full
+    // frame still lands after the quiet window.
+    const longEdge = full ? opts.longEdge
+      : Math.max(640, Math.min(2048, Math.max(s.canvasPx.width, s.canvasPx.height) || 1280));
+    void requestPrint({ full, longEdge });
     if (!full) scheduleLocalFull();
   }
 }
