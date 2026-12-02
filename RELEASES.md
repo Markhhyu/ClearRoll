@@ -33,7 +33,7 @@ Markhhyu maintains the stable Windows line in this repository. Stable tags use
    notes=$(mktemp)
    python scripts/release_notes.py "$version" > "$notes" || exit 1
    gh release create "v$version" --target "$(git rev-parse HEAD)" \
-       --title "SpektraLab Windows (Markhhyu) v$version" --notes-file "$notes" \
+       --title "v$version" --notes-file "$notes" \
        "$dist/$name" "$dist/$name.sha256"
    ```
 
