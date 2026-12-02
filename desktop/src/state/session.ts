@@ -295,7 +295,7 @@ export const importPreviews = new PreviewQueue(async ({ path }, signal) => {
   if (!found) {
     const image = await host().thumbnail(path, 2048, true);
     if (signal.aborted) return;
-    if (!await writeDisplayCache(key, image, { retain })) return 'skipped';
+    if (!await writeDisplayCache(key, image, { retain, category: 'camera' })) return 'skipped';
   }
 });
 importPreviews.setForegroundBusy(true);
@@ -436,7 +436,7 @@ function cacheDisplay(key: string | null, image: Parameters<typeof writeDisplayC
   // The film canvas may include an edge or an upstream source cut. Retain the
   // decoded source dimensions separately for editing before native open lands.
   const cachedImage = { ...image, cachedSourceSize: sourceSize };
-  void writeDisplayCache(key, cachedImage, { retain }).catch(() => {});
+  void writeDisplayCache(key, cachedImage, { retain, category: 'print' }).catch(() => {});
 }
 async function warmDisplayFromCache(path: string, generation: number) {
   const s = get();

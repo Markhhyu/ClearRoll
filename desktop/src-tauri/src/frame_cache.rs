@@ -120,9 +120,9 @@ impl FrameCache {
         self.directory(&preferences).trim(0)
     }
 
-    pub fn store(&self, key: &str, metadata: &Value, payload: &[u8]) -> Result<bool, String> {
+    pub fn store(&self, key: &str, metadata: &Value, payload: &[u8], category: &str) -> Result<bool, String> {
         let preferences = self.preferences.lock().map_err(|e| e.to_string())?;
-        self.directory(&preferences).store(key, metadata, payload, preferences.cap_bytes)
+        self.directory(&preferences).store(key, metadata, payload, category, preferences.cap_bytes)
     }
 
     pub fn load(&self, key: &str) -> Result<Option<(Value, Vec<u8>)>, String> {
@@ -172,7 +172,14 @@ pub fn key(descriptor: &Value, engine: &str) -> Result<String,String> {
             "modified":ticks(md.modified().map_err(|e|e.to_string())?),
             "created":md.created().ok().map(ticks),"identity":crate::files::identity(&path)}));
     }
-    let bytes=serde_json::to_vec(&json!({"schema":1,"engine":engine,"sources":identities,
+    // An embedded camera preview is decoded from the RAW's own JPEG/thumbnail;
+    // it does not depend on the film engine. Hashing the engine fingerprint
+    // here made every host/resource update invalidate the whole library
+    // preview cache.
+    let engine_identity = if descriptor["configuration"]["embeddedCameraPreview"].as_bool() == Some(true) {
+        "embedded-camera-preview-v1"
+    } else { engine };
+    let bytes=serde_json::to_vec(&json!({"schema":1,"engine":engine_identity,"sources":identities,
         "kind":descriptor["kind"],"configuration":descriptor["configuration"]})).map_err(|e|e.to_string())?;
     if bytes.len()>MAX_HEADER { return Err("Cache key exceeds limit".into()); }
     Ok(digest(&bytes))
@@ -185,6 +192,19 @@ fn valid_image(header: &Value, bytes: usize) -> bool {
     let bpp=match image["format"].as_str(){Some("rgba8")=>4,Some("rgba16")=>8,_=>return false};
     w>0&&h>0&&w<=16384&&h<=16384&&w*h*bpp==bytes as u64&&bytes<=MAX_IMAGE
         &&matches!(image["colorSpace"].as_str(),Some("sRGB"|"Display P3"))
+}
+
+fn category(path: &Path) -> String {
+    let Ok(mut file) = File::open(path) else { return "print".into() };
+    let mut head = [0u8; 12];
+    if file.read_exact(&mut head).is_err() || &head[..4] != b"SPFC" { return "print".into(); }
+    let len = u32::from_le_bytes(head[4..8].try_into().unwrap_or([0; 4])) as usize;
+    if len == 0 || len > MAX_HEADER { return "print".into(); }
+    let mut header = vec![0u8; len];
+    if file.read_exact(&mut header).is_err() { return "print".into(); }
+    serde_json::from_slice::<Value>(&header).ok()
+        .and_then(|v| v["category"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "print".into())
 }
 
 impl CacheDirectory {
@@ -216,14 +236,25 @@ impl CacheDirectory {
     fn trim(&self,cap:u64)->Result<(),String>{
         let mut items=self.entries()?;items.sort_by_key(|i|i.2);
         let mut bytes: u64=items.iter().map(|i|i.1).sum();
-        for (path,size,_) in items { if bytes<=cap {break;} fs::remove_file(path).map_err(|e|e.to_string())?;bytes=bytes.saturating_sub(size); }
+        if bytes<=cap {return Ok(());}
+        // Camera previews are cheap to keep and expensive to rebuild after a
+        // library open; evict rendered print frames first. Only if the camera
+        // entries alone exceed the cap do they become eviction candidates.
+        for pass in ["print","camera"] {
+            for (path,size,_) in &items {
+                if bytes<=cap {return Ok(());}
+                if !path.exists() || category(path)!=pass {continue;}
+                fs::remove_file(path).map_err(|e|e.to_string())?;
+                bytes=bytes.saturating_sub(*size);
+            }
+        }
         Ok(())
     }
-    fn store(&self,key:&str,metadata:&Value,payload:&[u8],cap:u64)->Result<bool,String>{
+    fn store(&self,key:&str,metadata:&Value,payload:&[u8],category:&str,cap:u64)->Result<bool,String>{
         if key.len()!=64||!key.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid cache key".into());}
         if cap == 0 || !valid_image(metadata,payload.len()){return Ok(false);}
         self.prepare()?;
-        let h=serde_json::to_vec(&json!({"version":1,"key":key,"checksum":digest(payload),"metadata":metadata})).map_err(|e|e.to_string())?;
+        let h=serde_json::to_vec(&json!({"version":1,"key":key,"category":category,"checksum":digest(payload),"metadata":metadata})).map_err(|e|e.to_string())?;
         if h.len()>MAX_HEADER || payload.len()as u64+h.len()as u64+12>cap{return Ok(false);}
         let mut head=Vec::with_capacity(h.len()+12);head.extend_from_slice(b"SPFC");head.extend_from_slice(&(h.len()as u32).to_le_bytes());
         head.extend_from_slice(&(payload.len()as u32).to_le_bytes());head.extend_from_slice(&h);
@@ -284,8 +315,10 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
         let source=root.join("source.raw");fs::write(&source,b"source").unwrap();
         let d=json!({"kind":"print","sources":[source],"configuration":{"film":"a","display":"srgb"}});
         let a=key(&d,"engine-a").unwrap();assert_ne!(a,key(&d,"engine-b").unwrap());
+        let camera=json!({"kind":"original","sources":[source],"configuration":{"embeddedCameraPreview":true,"longEdge":2048}});
+        assert_eq!(key(&camera,"engine-a").unwrap(),key(&camera,"engine-b").unwrap());
         let metadata=json!({"image":{"width":2,"height":2,"format":"rgba16","colorSpace":"sRGB"},"geometry":{"rotation":0}});
-        assert!(cache.store(&a,&metadata,&[17;32]).unwrap());
+        assert!(cache.store(&a,&metadata,&[17;32],"print").unwrap());
         let reopened = FrameCache::new(dir.clone(), settings);
         assert_eq!(reopened.load(&a).unwrap().unwrap(),(metadata.clone(),vec![17;32]));
         fs::write(dir.join("unrelated.txt"),b"keep").unwrap();
@@ -293,11 +326,11 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
         fs::write(dir.join(format!("{a}.spfc")),b"SPFC\xff\xff\xff\xff\xff\xff\xff\xff").unwrap();
         assert!(cache.load(&a).unwrap().is_none());assert!(!dir.join(format!("{a}.spfc")).exists());
         cache.configure(600).unwrap();
-        for i in 0..8{let k=digest(&[i]);cache.store(&k,&metadata,&[i;32]).unwrap();}
+        for i in 0..8{let k=digest(&[i]);cache.store(&k,&metadata,&[i;32],"print").unwrap();}
         assert!(cache.status().unwrap()["bytes"].as_u64().unwrap()<=600);
         cache.clear().unwrap();assert_eq!(cache.status().unwrap()["entries"],0);
         assert_eq!(fs::read(dir.join("unrelated.txt")).unwrap(),b"keep");
-        cache.configure(0).unwrap();assert!(!cache.store(&a,&metadata,&[1;32]).unwrap());
+        cache.configure(0).unwrap();assert!(!cache.store(&a,&metadata,&[1;32],"print").unwrap());
         assert!(cache.load("../escape").is_err());
         fs::remove_dir_all(root).unwrap();
     }
@@ -318,7 +351,7 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
         let cache = FrameCache::new(default_dir.clone(), settings.clone());
         let key = digest(b"frame");
         let image = json!({"image":{"width":2,"height":2,"format":"rgba8","colorSpace":"sRGB"}});
-        assert!(cache.store(&key, &image, &[1; 16]).unwrap());
+        assert!(cache.store(&key, &image, &[1; 16], "print").unwrap());
         assert!(cache.set_directory(Some(root.join("missing"))).is_err());
         assert!(cache.set_directory(Some(PathBuf::from("relative"))).is_err());
         assert!(!settings.exists());
@@ -326,7 +359,7 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
 
         cache.set_directory(Some(custom_folder.clone())).unwrap();
         assert!(cache.load(&key).unwrap().is_none());
-        assert!(cache.store(&key, &image, &[2; 16]).unwrap());
+        assert!(cache.store(&key, &image, &[2; 16], "print").unwrap());
         let reopened = FrameCache::new(default_dir.clone(), settings.clone());
         let status = reopened.status().unwrap();
         assert_eq!(status["path"], json!(custom_folder.join(CUSTOM_SUBDIR)));
@@ -341,7 +374,7 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
         let status = reopened.status().unwrap();
         assert_eq!(status["path"], json!(custom_folder.join(CUSTOM_SUBDIR)));
         assert!(status["error"].is_string());
-        assert!(reopened.store(&key, &image, &[3; 16]).is_err());
+        assert!(reopened.store(&key, &image, &[3; 16], "print").is_err());
         assert!(!custom_folder.exists());
         reopened.set_directory(None).unwrap();
         assert_eq!(reopened.load(&key).unwrap().unwrap().1, vec![1; 16]);
