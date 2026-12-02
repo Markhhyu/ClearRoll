@@ -217,8 +217,8 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
         layer.shadows = number_field(raw, "shadows", 0.0, -100.0, 100.0, error, name.c_str());
         if (layer.kind == 3) {
             const Json& strokes = raw.at("strokes");
-            if (!strokes.is_array() || strokes.items().empty() || strokes.items().size() > 128) {
-                error = name + ".strokes must be a non-empty array of at most 128 strokes";
+            if (!strokes.is_array() || strokes.items().size() > 128) {
+                error = name + ".strokes must be an array of at most 128 strokes";
                 return false;
             }
             for (size_t s = 0; s < strokes.items().size(); ++s) {
