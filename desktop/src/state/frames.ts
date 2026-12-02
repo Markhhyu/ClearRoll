@@ -1,20 +1,20 @@
 // frames.ts — the pixels on the canvas, outside the reactive store (a 45 MP
 // frame is 180 MB; the store carries a version number instead).
 
-import type { RenderReply, RgbaImage } from '../host/client';
+import type { DisplayImage, DisplayRender } from '@shared/displayImage';
 import { imageData, preview8 } from '../canvas/colorSpace';
 
 export const frameImages: {
   /** Display-tagged rgba8/rgba16; render_view already applied the grade and geometry. */
-  print: RenderReply | null;
+  print: DisplayRender | null;
   /** Current decoded source, display-tagged; embedded preview only while loading. */
-  original: RgbaImage | null;
+  original: DisplayImage | null;
 } = { print: null, original: null };
 
 export const THUMB_EDGE = 320;
 
 /** rgba8 → a small JPEG object URL (for an <img>). */
-export async function rgbaToURL(img: RgbaImage, longEdge = THUMB_EDGE): Promise<string | null> {
+export async function rgbaToURL(img: DisplayImage, longEdge = THUMB_EDGE): Promise<string | null> {
   try {
     const s = Math.min(1, longEdge / Math.max(img.width, img.height));
     const w = Math.max(1, Math.round(img.width * s));
@@ -33,4 +33,4 @@ export async function rgbaToURL(img: RgbaImage, longEdge = THUMB_EDGE): Promise<
   }
 }
 
-export const makeThumbFromPrint = (img: RgbaImage) => rgbaToURL(img);
+export const makeThumbFromPrint = (img: DisplayImage) => rgbaToURL(img);

@@ -7,7 +7,7 @@
 
 import type { Adjustments } from '@shared/adjustments';
 import type { Geometry } from '@shared/geometry';
-import type { DisplaySpace, HelloResult, HostState, OpenResult, Tier, WireParams } from '@shared/protocol';
+import type { DisplaySpace, HelloResult, HostState, OpenResult, ProbeResult, Tier, WireParams } from '@shared/protocol';
 
 /** Display pixels, already encoded and top row first (HOST-PROTOCOL.md §2). */
 export interface HostImage {
@@ -53,6 +53,8 @@ export interface HostPort {
   cancel(session: string, progressId: string): Promise<boolean>;
   /** An embedded or rendered thumbnail; the filmstrip's 320 px pictures. */
   thumbnail(path: string, longEdge: number, embeddedOnly?: boolean): Promise<HostImage>;
+  /** Metadata-only read, for the library's capture time. */
+  probe(path: string): Promise<ProbeResult>;
 }
 
 let installed: HostPort | null = null;
@@ -66,6 +68,7 @@ const missing: HostPort = {
   renderView: async () => { throw new Error('host port is not installed'); },
   cancel: async () => { throw new Error('host port is not installed'); },
   thumbnail: async () => { throw new Error('host port is not installed'); },
+  probe: async () => { throw new Error('host port is not installed'); },
 };
 
 /** Called once by the composition root (main.tsx) before `boot()`. */

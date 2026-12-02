@@ -15,12 +15,18 @@ import { inTauri } from './host/transport';
 import { useSettings } from './state/settings';
 import { installHostPort } from './ports/host';
 import { installFrameCachePort } from './ports/frameCache';
+import { installPoolPort } from './ports/pool';
+import { installSettingsPort } from './ports/settings';
 import { createTauriHostPort } from './adapters/host/tauriHostPort';
 import { createTauriFrameCachePort } from './adapters/frameCache/tauriFrameCache';
+import { createTauriPoolPort } from './adapters/pool/tauriPool';
+import { createTauriSettingsPort } from './adapters/settings/tauriSettings';
 
 // The composition root: the one place that knows which adapter is in use.
 installHostPort(createTauriHostPort());
 installFrameCachePort(createTauriFrameCachePort());
+installPoolPort(createTauriPoolPort());
+installSettingsPort(createTauriSettingsPort());
 
 function applySettings() {
   const s = settingsStore.getState();

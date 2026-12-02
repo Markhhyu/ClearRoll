@@ -63,13 +63,12 @@ A warning is a promise, not a permission: new code must not add one.
 
 ## Known debt (baseline 2026-12-02)
 
-`npm run arch` currently reports **0 errors and 17 known-debt warnings**
-(2026-12-02, after the first port slice: `thumbs.ts` and `displayCache.ts`
-now read through `ports/`):
+`npm run arch` currently reports **0 errors and 10 known-debt warnings**
+(2026-12-02, after two port slices: `thumbs.ts`, `displayCache.ts`,
+`library.ts` and `settings.ts` now read through `ports/`):
 
-- `state-uses-host` (9): `session.ts` (host client and messages), `library.ts`
-  (client, transport, pool), `frames.ts` (the image type) and `settings.ts`
-  (`invoke`) — these move behind ports in W2.
+- `state-uses-host` (2): `session.ts` (host client and messages) — the last
+  call sites, which move when the session itself is sliced.
 - `state-uses-ui` (4): `session.ts` → `canvas/zoom` (twice), `frames.ts` and
   `settings.ts` → `canvas/colorSpace`. The maths moves to `shared/` or
   `domain/` in W2.
