@@ -182,6 +182,11 @@ fn pair_delete(state: State<'_, AppState>, path: String) -> Result<(), String> {
 async fn frame_cache_key(app: AppHandle, state: State<'_, AppState>, descriptor: Value) -> Result<String,String> {
     let launch=host::resolve_launch(&app)?;
     if launch.mock { return Err("Persistent native image cache is unavailable for a mock host".into()); }
+    if descriptor["configuration"]["embeddedCameraPreview"].as_bool() == Some(true) {
+        // Camera previews are the RAW's own JPEG; they do not need the engine
+        // fingerprint walk at all.
+        return frame_cache::key(&descriptor, "embedded-camera-preview-v1");
+    }
     let i=launch.args.iter().position(|a|a=="--resources").ok_or("Host resource path is missing")?;
     let resources=PathBuf::from(launch.args.get(i+1).ok_or("Host resource path is missing")?);
     let fingerprint=Arc::clone(&state.cache_fingerprint);
