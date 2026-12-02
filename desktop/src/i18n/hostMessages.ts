@@ -8,7 +8,7 @@
 // the texts people meet; anything else passes through unchanged, so an
 // unknown host message is never hidden.
 
-import { isChinese } from '../i18n';
+import { isChinese } from './index';
 
 // A Map, not an object: the host's text is looked up as it is, and a file
 // named `constructor` or `toString` must not meet `Object.prototype`.
