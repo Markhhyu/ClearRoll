@@ -65,6 +65,7 @@ import {
 import { cameraParams, enlargerParams as filmEnlargerParams, pairFocus as filmPairFocus, shownAdjustments, shownDecode } from './film';
 import { createFilmActions, type FilmActions } from './filmActions';
 import { createGeometryActions, type GeometryActions } from './geometry';
+import { createPairActions, type PairActions } from './pair';
 export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
@@ -252,6 +253,24 @@ function geometryActions(): GeometryActions {
     recomputeFilmFormat, resolveCurrentFilmEdge, hostViews,
   });
   return geometryActionsCache;
+}
+
+let pairActionsCache: PairActions | null = null;
+function pairActions(): PairActions {
+  pairActionsCache ??= createPairActions({
+    get, set, pushUndo, scheduleSave, resolveCurrentFilmEdge,
+    resetUndoCoalescing: () => { lastUndoAt = 0; },
+    markStale: () => {
+      wantedGen++;
+      if (fullTimer) clearTimeout(fullTimer);
+      if (pairTimer) clearTimeout(pairTimer);
+    },
+    requestPrint: (defer) => {
+      if (defer) pairTimer = setTimeout(() => { pairTimer = null; void requestPrint(); }, 280);
+      else void requestPrint();
+    },
+  });
+  return pairActionsCache;
 }
 
 // ------------------------------------------------------------ the scheduler
@@ -1405,20 +1424,7 @@ function adoptPairMeterReadings(requested: HalfFramePair, info: PairInfo | undef
 }
 
 export function updatePair(fn: (pair: HalfFramePair) => HalfFramePair, opts: { step?: boolean; defer?: boolean; params?: FilmParams; coalesce?: boolean } = {}) {
-  const s = get(); if (!s.pair || s.batchExporting) return;
-  const next = decodePair(encodePair(fn(s.pair)));
-  if (!next || (jsonEqual(next, s.pair) && (!opts.params || jsonEqual(opts.params, s.sidecar.params)))) return;
-  if (opts.step) lastUndoAt = 0;
-  // Canvas pointer-down owns the undo boundary for the whole gesture, even
-  // when its moves span more than the ordinary 500 ms edit debounce.
-  if (!opts.coalesce) pushUndo();
-  set({ pair: next, sidecar: { ...s.sidecar, params: opts.params ?? s.sidecar.params, state: 'stale' } });
-  resolveCurrentFilmEdge(); scheduleSave();
-  wantedGen++; // any older render is obsolete, including during the debounce
-  if (fullTimer) clearTimeout(fullTimer);
-  if (pairTimer) clearTimeout(pairTimer);
-  if (opts.defer) pairTimer = setTimeout(() => { pairTimer = null; void requestPrint(); }, 280);
-  else void requestPrint();
+  pairActions().updatePair(fn, opts);
 }
 export function setPairLayer(pairLayer: PairLayer) {
   const s = get(); if (!s.pair || s.pairLayer === pairLayer) return;
