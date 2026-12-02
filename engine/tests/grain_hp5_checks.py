@@ -203,7 +203,9 @@ def main() -> int:
     check(skew_rows["folded"][0.02] > skew_rows["folded"][0.18] > skew_rows["folded"][0.65],
           "the folded skew falls monotonically with exposure")
 
-    # Isolation: the table is keyed by stock, so 50D must not move at all.
+    # P0-1b: 50D now has its own structure row.  The structure hook must move
+    # it (it is no longer a stock with no row), while the HP5 row above still
+    # only moves HP5.
     le3 = 2600
     h3 = int(round(le3 * 2 / 3))
     os.environ["SPK_GRAIN_STRUCTURE_OFF"] = "1"
@@ -212,7 +214,7 @@ def main() -> int:
     ref_on = render(engine, h3, le3, REF)
     diff = float(np.abs(ref_on - ref_off).max())
     report["50d_max_abs_diff"] = diff
-    check(diff == 0.0, f"VISION3 50D is byte-identical with the HP5 structure on/off (max |diff| {diff:g})")
+    check(diff > 0.0, f"VISION3 50D takes its own structure row (max |diff| {diff:g})")
 
     report["failures"] = failures
     if args.json:

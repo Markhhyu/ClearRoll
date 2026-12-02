@@ -463,6 +463,8 @@ export interface FilmParams {
   printStock: string;
   exposureCompensationEV: number;
   exposureBaselineEV: number;
+  /** Shutter time in seconds; 0 = unknown. */
+  exposureTimeS: number;
   /** `null` = a legacy sidecar: send no method, the engine keeps its own. */
   autoExposureMethod: string | null;
   autoExposure: boolean;
@@ -534,6 +536,7 @@ export const FILM_PARAMS_DEFAULT: FilmParams = {
   printStock: 'kodak_supra_endura',
   exposureCompensationEV: 0,
   exposureBaselineEV: 0,
+  exposureTimeS: 0,
   autoExposureMethod: 'balanced',
   autoExposure: true,
   filmFormatMM: 36,
@@ -671,6 +674,7 @@ export function decodeFilmParams(raw: unknown): FilmParams {
   }
   base.decodeCurveText = sanitizeSceneCurveText(base.decodeCurveText);
   base.filmSeed = Math.min(2147483647, Math.max(0, Math.round(Number(base.filmSeed) || 0)));
+  base.exposureTimeS = Math.min(3600, Math.max(0, Number(base.exposureTimeS) || 0));
   base.scanUnsharpSigma = Math.min(5, Math.max(0, Number(base.scanUnsharpSigma) || 0));
   base.scanUnsharpAmount = Math.min(2, Math.max(0, Number(base.scanUnsharpAmount) || 0));
   base.overscanCarrier = (OVERSCAN_CARRIERS as readonly string[]).includes(base.overscanCarrier) ? base.overscanCarrier : 'none';
@@ -784,6 +788,7 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
     { name: 'print_stock', value: p.printStock, layer: 'print' },
     { name: 'exposure_compensation_ev', value: p.exposureCompensationEV, layer: 'shoot' },
     { name: 'exposure_baseline_ev', value: p.exposureBaselineEV, layer: 'shoot' },
+    { name: 'exposure_time_s', value: p.exposureTimeS, layer: 'shoot' },
   ];
   if (p.autoExposureMethod != null) f.push({ name: 'auto_exposure_method', value: p.autoExposureMethod, layer: 'shoot' });
   f.push(

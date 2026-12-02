@@ -25,11 +25,49 @@ struct DensityCurvesModel {
 
 struct EdrToneMap {
     int version = 0;
+    /// The film the table was measured against (the profile JSON's
+    /// calibration_film).  Empty on a profile that predates the field.
+    std::string calibration_film;
     double domain_log2_y[2] = {0.0, 0.0};
     double toe_y = 0.0, shoulder_y = 1.0;
     Vec target_log2_y;
 
     bool available() const { return version == 1 && target_log2_y.size() >= 2; }
+};
+
+/// Optional per-profile grain structure (P1 #7).  A profile that carries one
+/// replaces the hard-coded row in params.cpp; a profile without one keeps the
+/// old fallback.
+struct ProfileGrainStructure {
+    bool present = false;
+    double clump_sigma_um[3] = {0.0, 0.0, 0.0};
+    double amplitude_scale = 1.0;
+    bool folded_poisson = false;
+    bool legacy_continuous = false;
+    /// measured | blue_neg_pending | no_public_data | not_applicable
+    std::string status;
+    std::string source;
+    std::string confidence;
+};
+
+/// Long-exposure reciprocity correction from a manufacturer's table.  Times
+/// are seconds and stops are the extra lens opening the sheet asks for.
+struct ReciprocityTable {
+    Vec time_s, stops;
+    std::string source;
+    bool available() const { return time_s.size() >= 2 && time_s.size() == stops.size(); }
+    double stops_at(double t) const {
+        if (!available() || !(t > time_s.front())) return 0.0;
+        if (t >= time_s.back()) return stops.back();
+        const double x = std::log2(t);
+        for (size_t i = 1; i < time_s.size(); ++i) {
+            if (t > time_s[i]) continue;
+            const double x0 = std::log2(time_s[i - 1]), x1 = std::log2(time_s[i]);
+            const double f = x1 > x0 ? (x - x0) / (x1 - x0) : 0.0;
+            return stops[i - 1] + f * (stops[i] - stops[i - 1]);
+        }
+        return stops.back();
+    }
 };
 
 struct ProfileInfo {
@@ -38,6 +76,10 @@ struct ProfileInfo {
     std::string channel_model = "color", densitometer = "status_M";
     double log_sensitivity_density_over_min = 0.2;
     std::string reference_illuminant = "D55", viewing_illuminant = "D50";
+    /// The stock's nominal ISO/EI; 0 means the profile does not declare one.
+    int iso = 0;
+    ProfileGrainStructure grain_structure;
+    ReciprocityTable reciprocity;
     /// The stock whose data this profile reads when it is a `derived_from`
     /// alias (`load_profile`); empty for a profile that carries its own data.
     std::string base_stock;

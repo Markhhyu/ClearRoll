@@ -42,6 +42,7 @@ const SchemaField kFields[] = {
     {"film_stock",               "film.info.stock",                       S, SHOOT, false, 0, 0, false},
     {"print_stock",              "print.info.stock",                      S, PRINT, false, 0, 0, false},
     {"exposure_compensation_ev", "camera.exposure_compensation_ev",       F, SHOOT, true, -8.0, 8.0, false},
+    {"exposure_time_s",          "camera.exposure_time_s",                F, SHOOT, true, 0.0, 3600.0, false},
     {"auto_exposure",            "camera.auto_exposure",                  B, SHOOT, false, 0, 0, false},
     // RFC-015 §3. Immediately after `auto_exposure`, which is where the Python
     // schema declares it too — `parity_schema.py` compares the two tables in
@@ -62,7 +63,7 @@ const SchemaField kFields[] = {
     {"grain_active",             "film_render.grain.active",              B, SHOOT, false, 0, 0, false},
     {"grain_sublayers_active",   "film_render.grain.sublayers_active",    B, SHOOT, false, 0, 0, false},
     {"dir_couplers_active",      "film_render.dir_couplers.active",       B, SHOOT, false, 0, 0, false},
-    {"dir_couplers_amount",      "film_render.dir_couplers.amount",       F, SHOOT, true, 0.0, 4.0, false},
+{"dir_couplers_amount",      "film_render.dir_couplers.amount",       F, SHOOT, true, 0.0, kMaxDirCouplersAmount, false},
     {"density_curve_gamma",      "film_render.density_curve_gamma",       F, SHOOT, true, 0.2, 4.0, false},
     {"input_color_space",        "io.input_color_space",                  S, SHOOT, false, 0, 0, false},
     {"input_cctf_decoding",      "io.input_cctf_decoding",                B, SHOOT, false, 0, 0, false},
@@ -297,6 +298,7 @@ const SchemaField* find_field(const std::string& name) {
 
 double* float_slot(Params& p, const std::string& path) {
     if (path == "camera.exposure_compensation_ev") return &p.camera.exposure_compensation_ev;
+    if (path == "camera.exposure_time_s") return &p.camera.exposure_time_s;
     if (path == "camera.exposure_baseline_ev") return &p.camera.exposure_baseline_ev;
     if (path == "camera.film_format_mm") return &p.camera.film_format_mm;
     if (path == "camera.lens_blur_um") return &p.camera.lens_blur_um;
@@ -792,6 +794,12 @@ namespace {
 
 void apply_film_specifics(Params& p) {
     DirCouplersParams& dc = p.film_render.dir_couplers;
+    // ECN-2 cinema negatives get their own push/pull coefficients.  The C-41
+    // fit is calibrated on Portra 800; using it on 50D made red the fastest
+    // layer (+0.88 stop at push+1) and left green almost unpushed, the
+    // opposite of Kodak's published ECN-2 response.
+    p.film_render.development.process =
+        p.film.info.stock.rfind("kodak_vision3", 0) == 0 ? 1 : 0;
     if (p.film.info.is_positive()) {
         set3(dc.gamma_samelayer_rgb, 0.12, 0.08, 0.06);
         set2(dc.gamma_interlayer_r_to_gb, 0.12, 0.06);
@@ -1029,10 +1037,9 @@ namespace {
 // what a real 4000-dpi scan of sub-pixel silver grain also shows, and the
 // opposite of the old 36-41 um clump.
 //
-// **Scope:** HP5 Plus, plus (P1a) Fujifilm Pro 400H from the BlueNeg NPH400
-// scans.  The other B&W profiles have no public measured autocorrelation yet,
-// and the other colour stocks' clump is anchored to the 50D scan audit
-// (9-19 um), not to this table.  Adding a row without a measured
+// **Scope:** HP5 Plus, Fujifilm Pro 400H (P1a), and VISION3 50D (P0-1b).  The
+// other B&W profiles have no public measured autocorrelation yet; the other
+// colour stocks keep the global clump.  Adding a row without a measured
 // source would repeat the 'all stocks share one texture' bug this fixes.
 //
 // `SPK_GRAIN_STRUCTURE_OFF=1` is the test calibration hook: it restores the
@@ -1060,6 +1067,11 @@ struct StockGrainStructure {
 };
 
 constexpr StockGrainStructure kStockGrainStructures[] = {
+    // P0-1b: the 2026-11-24 50D scan audit measured 9-19 um correlation; the
+    // 7.8/6.7/5.7 um row measures 15.3 um at 13.46 um/px (was 36.7 um with
+    // the global clump).  0.90 keeps the 48 um aperture sigma at 421 counts
+    // and the VISION3 500T/50D blue T1 ratio above 1.6.
+    {"kodak_vision3_50d", {7.8, 6.7, 5.7}, 0.90, false},
     {"ilford_hp5_plus_400", {5.5, 5.5, 5.5}, 0.31, true},
     // P1a: Fujifilm Pro 400H (NPH400), from 10 BlueNeg blue-intact 7200 dpi
     // scans across four rolls (3.53 um/px): per-image medians 3.44/3.35/3.15 px
@@ -1070,13 +1082,69 @@ constexpr StockGrainStructure kStockGrainStructures[] = {
     {"fujifilm_pro_400h", {5.9, 5.8, 5.25}, 1.0, false},
 };
 
+// P0-2: the density-dependent shape multiplier.  The table is the smoothed
+// ratio (target vector sigma-D / the model's sigma-D) on a 0.1-density grid,
+// normalised at D=1.0 and tapered to 1.0 over 0.3 density outside the
+// datasheet's coverage.  Only the 50D entry is populated; everything else
+// keeps the old shape.
+struct StockGrainShape {
+    const char* stock;
+    double lut[3][27];
+};
+
+constexpr StockGrainShape kStockGrainShapes[] = {
+    {"kodak_vision3_50d",
+     {{0.86, 0.72, 0.59, 0.67, 0.76, 0.87, 0.86, 0.86, 0.90,
+       0.95, 0.98, 1.01, 1.02, 1.00, 0.97, 0.94, 0.88, 0.82,
+       0.76, 0.69, 0.63, 0.72, 0.85, 1.00, 1.00, 1.00, 1.00},
+      {1.00, 1.00, 1.00, 1.00, 1.00, 0.99, 0.98, 0.98, 0.99,
+       1.01, 1.05, 1.07, 1.09, 1.15, 1.21, 1.23, 1.33, 1.42,
+       1.50, 1.56, 1.60, 1.60, 1.57, 1.50, 1.40, 1.31, 1.16},
+      {1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.99,
+       0.98, 0.97, 0.97, 0.86, 0.88, 0.92, 0.99, 1.04, 1.08,
+       1.09, 1.10, 1.11, 1.12, 1.12, 1.10, 1.07, 1.04, 1.02}}},
+};
+
 }  // namespace
 
 void apply_stock_grain_structure(Params& p) {
-    if (const char* off = std::getenv("SPK_GRAIN_STRUCTURE_OFF"); off && std::string(off) != "0")
+    const char* off = std::getenv("SPK_GRAIN_STRUCTURE_OFF");
+    const bool structure_off = off && std::string(off) != "0";
+    const char* shape_off_env = std::getenv("SPK_GRAIN_SHAPE_OFF");
+    const bool shape_off = shape_off_env && std::string(shape_off_env) != "0";
+    p.film_render.grain.shape_active = false;
+    for (const auto& shape : kStockGrainShapes) {
+        if (p.film.info.stock == shape.stock || p.film.info.base_stock == shape.stock) {
+            if (!shape_off) {
+                p.film_render.grain.shape_active = true;
+                for (int c = 0; c < 3; ++c)
+                    for (int i = 0; i < 27; ++i)
+                        p.film_render.grain.shape_lut[c][i] = shape.lut[c][i];
+            }
+            break;
+        }
+    }
+    const auto& profile_structure = p.film.info.grain_structure;
+    if (profile_structure.present) {
+        if (structure_off) {
+            p.film_render.grain.legacy_continuous = 1.0;
+            return;
+        }
+        p.film_render.grain.folded_poisson = profile_structure.folded_poisson ? 1.0 : 0.0;
+        p.film_render.grain.legacy_continuous = profile_structure.legacy_continuous ? 1.0 : 0.0;
+        for (int c = 0; c < 3; ++c) {
+            p.film_render.grain.clump_sigma_um[c] = profile_structure.clump_sigma_um[c];
+            p.film_render.grain.particle_scale[c] *=
+                profile_structure.amplitude_scale * profile_structure.amplitude_scale;
+        }
         return;
+    }
     for (const auto& row : kStockGrainStructures) {
         if (p.film.info.stock == row.stock || p.film.info.base_stock == row.stock) {
+            if (structure_off) {
+                p.film_render.grain.legacy_continuous = 1.0;
+                return;
+            }
             p.film_render.grain.folded_poisson = row.folded_poisson ? 1.0 : 0.0;
             for (int c = 0; c < 3; ++c) {
                 p.film_render.grain.clump_sigma_um[c] = row.clump_sigma_um[c];

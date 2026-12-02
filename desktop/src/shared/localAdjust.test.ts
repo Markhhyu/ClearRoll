@@ -110,4 +110,21 @@ describe('local adjustments', () => {
     expect(decodeLocalAdjustments(undefined)).toEqual([]);
     expect(decodeLocalAdjustments('nope')).toEqual([]);
   });
+
+  it('paints a brush stroke and subtracts an erase stroke', () => {
+    const brush = {
+      ...createLocalAdjustment('brush'),
+      strokes: [
+        { points: [[0.2, 0.5], [0.8, 0.5]] as [number, number][], radius: 0.1, feather: 0.5 },
+        { points: [[0.5, 0.5]] as [number, number][], radius: 0.05, feather: 0.5, erase: true },
+      ],
+    };
+    expect(maskWeight(brush, 0.2, 0.5)).toBe(1);
+    expect(maskWeight(brush, 0.5, 0.5)).toBeLessThan(0.2);
+    expect(maskWeight(brush, 0.2, 0.9)).toBe(0);
+    const [decoded] = decodeLocalAdjustments([brush]);
+    expect(decoded!.kind).toBe('brush');
+    expect(decoded!.strokes).toHaveLength(2);
+    expect(localAdjustmentLabel(decoded!, 0)).toBe('Brush 1');
+  });
 });
