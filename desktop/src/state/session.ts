@@ -63,6 +63,7 @@ import {
   type ViewSliceState, type ViewState,
 } from './view';
 import { cameraParams, enlargerParams as filmEnlargerParams, pairFocus as filmPairFocus, shownAdjustments, shownDecode } from './film';
+import { renderScheduler } from './renderScheduler';
 import { createFilmActions, type FilmActions } from './filmActions';
 import { createGeometryActions, type GeometryActions } from './geometry';
 import { createPairActions, type PairActions } from './pair';
@@ -258,12 +259,12 @@ function pairActions(): PairActions {
     get, set, pushUndo, scheduleSave, resolveCurrentFilmEdge,
     resetUndoCoalescing: () => resetUndoCoalescing(0),
     markStale: () => {
-      wantedGen++;
-      if (fullTimer) clearTimeout(fullTimer);
-      if (pairTimer) clearTimeout(pairTimer);
+      renderScheduler.invalidate();
+      renderScheduler.clearFull();
+      renderScheduler.clearPair();
     },
     requestPrint: (defer) => {
-      if (defer) pairTimer = setTimeout(() => { pairTimer = null; void requestPrint(); }, 280);
+      if (defer) renderScheduler.schedulePair(() => void requestPrint());
       else void requestPrint();
     },
   });
@@ -358,7 +359,7 @@ function resumePreviewsWhenIdle() {
   previewIdleTimer = setTimeout(() => {
     previewIdleTimer = null;
     const s = get();
-    if (!s.developing && !s.redecoding && !s.batchExporting && !s.exportOpen && !inFlight && !originalInFlight
+    if (!s.developing && !s.redecoding && !s.batchExporting && !s.exportOpen && !renderScheduler.inFlight && !originalInFlight
       && s.hostState.phase === 'ready'
       // Import previews share the single host worker with render_view. While
       // an editor frame is open, a RAW thumbnail can hold that worker for
@@ -375,9 +376,6 @@ function queueImportPreviews() {
   importPreviews.replace(s.hello?.thumbnail_options?.includes('embedded-only')
     ? s.frames.filter((f) => isRawPath(f.path)).map((f) => ({ path: f.path, key: JSON.stringify([f.path, f.size, f.mtime_ms]) })) : [], s.selection ?? undefined);
 }
-let wantedGen = 0;
-let inFlight = false;
-let fullTimer: ReturnType<typeof setTimeout> | null = null;
 let latitudeTimer: ReturnType<typeof setTimeout> | null = null;
 let latitudeGeneration = 0;
 let placementTask: number | null = null;
@@ -392,7 +390,6 @@ let agentPollTimer: ReturnType<typeof setInterval> | null = null;
 const pendingExternalPaths = new Set<string>();
 let savedDocument: { path: string; content: string } | null = null;
 const pairSourceSidecars = new Map<string, Sidecar>();
-let pairTimer: ReturnType<typeof setTimeout> | null = null;
 let openGen = 0;
 let originalGeneration = 0;
 let originalInFlight = false;
@@ -400,7 +397,6 @@ let lastOriginalKey: string | null = null;
 let neutralPickGeneration = 0;
 let neutralPairSide: PairSide | null = null;
 let neutralPreviousOriginal: boolean | null = null;
-const FULL_DELAY_MS = 400;
 interface OpenTrace {
   generation: number; path: string; origin: 'select' | 'develop'; started: number;
   developStarted?: number; openCallMs?: number; originalMs?: number;
@@ -560,7 +556,7 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
   const [cacheKey, fullKey, cameraKey] = await Promise.all([keyTask,
     fullDescriptor ? displayCacheKey(fullDescriptor) : keyTask,
     tier === 'full' && !s.pair && s.selection ? displayCacheKey(cameraDescriptor(s.selection)) : null]);
-  if (gen !== wantedGen || get().engineSession !== sid) throw new Error('Superseded display request');
+  if (gen !== renderScheduler.current || get().engineSession !== sid) throw new Error('Superseded display request');
   const renderStarted = performance.now();
   const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
     ...(s.sidecar.noFilm ? { no_film: true } : {}),
@@ -568,8 +564,8 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
     display: s.displaySpace, generation: gen, long_edge: longEdgeOverride ?? viewLongEdge(s) });
   platform().log('info', 'session: render_view ' + tier + ' ' + image.width + 'x' + image.height + ' request ' + Math.round(performance.now() - renderStarted) + ' ms');
-  if (gen === wantedGen && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
-  if (gen === wantedGen && get().engineSession === sid) {
+  if (gen === renderScheduler.current && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
+  if (gen === renderScheduler.current && get().engineSession === sid) {
     if (tier === 'full' && liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
     if (tier === 'full') forgetDisplayMemoryCache(cameraKey);
     if (tier === 'live' && cacheKey) liveDisplayKey = { session: sid, key: cacheKey };
@@ -595,18 +591,18 @@ function noteAsShot() {
 }
 
 export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}): Promise<void> {
-  wantedGen++;
-  if (fullTimer) clearTimeout(fullTimer);
+  renderScheduler.invalidate();
+  renderScheduler.clearFull();
   if (get().tool === 'crop' && geometryInNegative(get().sidecar.params, get().gate, get().sidecar.noFilm)) return;
-  if (inFlight) return;
+  if (renderScheduler.inFlight) return;
   const sid = get().engineSession;
   if (!sid) return;
   foregroundWork();
-  inFlight = true;
-  let attemptedGen = wantedGen;
+  renderScheduler.inFlight = true;
+  let attemptedGen = renderScheduler.current;
   try {
     for (;;) {
-      const gen = wantedGen;
+      const gen = renderScheduler.current;
       attemptedGen = gen;
       resolveCurrentFilmEdge();
       const s = get();
@@ -620,7 +616,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
         sentPair = JSON.stringify(pairWithMeterReadings(snapshot, snapshot, result.pair_info, want.autoExposureMethod));
         adoptPairMeterReadings(snapshot, result.pair_info, want.autoExposureMethod);
         sentParams = want;
-        if (gen !== wantedGen) continue;
+        if (gen !== renderScheduler.current) continue;
         set({ nativeSize: { width: result.width, height: result.height }, pairInfo: result.pair_info ?? null, metadata: result.metadata });
         lastOriginalKey = null;
         void refreshOriginal();
@@ -633,7 +629,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       const reprint = d.layers.size === 1 && d.layers.has('print');
       const r = await renderForView(sid, 'live', gen, reprint, opts.longEdge);
       if (get().engineSession !== sid) return;
-      if (gen === wantedGen) {
+      if (gen === renderScheduler.current) {
         frameImages.print = r;
         set({ imageVersion: get().imageVersion + 1, badge: 'preview', status: '' });
         noteFirstViewCommitted(sid, r.width, r.height, r.ms);
@@ -644,32 +640,26 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
         if (s.pair) notePairExposure(get());
         else await refreshExposureReading(gen);
       }
-      if (gen === wantedGen) break;
+      if (gen === renderScheduler.current) break;
     }
   } catch (e) {
-    if (get().engineSession === sid && attemptedGen === wantedGen) noteError(tz('Render', '渲染'), e);
+    if (get().engineSession === sid && attemptedGen === renderScheduler.current) noteError(tz('Render', '渲染'), e);
   } finally {
-    inFlight = false;
+    renderScheduler.inFlight = false;
     resumePreviewsWhenIdle();
     // An obsolete failure must neither overwrite the new frame's status nor
     // lose an edit which arrived while that failed request was in flight.
-    if ((attemptedGen !== wantedGen || get().engineSession !== sid) && get().engineSession && !get().batchExporting)
+    if ((attemptedGen !== renderScheduler.current || get().engineSession !== sid) && get().engineSession && !get().batchExporting)
       void requestPrint({ full: opts.full });
   }
   if (await resolvePendingPlacement()) return;
   if (opts.full !== false) scheduleFull();
 }
 
-let localFullTimer: ReturnType<typeof setTimeout> | null = null;
-let localEditUntil = 0;
 function scheduleLocalFull() {
-  localEditUntil = Date.now() + 5000;
-  if (localFullTimer) clearTimeout(localFullTimer);
-  localFullTimer = setTimeout(() => {
-    localFullTimer = null;
-    localEditUntil = 0;
-    if (!inFlight && !get().batchExporting) scheduleFull();
-  }, 5000);
+  renderScheduler.scheduleLocalFull(() => {
+    if (!renderScheduler.inFlight && !get().batchExporting) scheduleFull();
+  });
 }
 
 function scheduleFull() {
@@ -677,21 +667,20 @@ function scheduleFull() {
   // while the user is still dragging makes the next slider step wait for that
   // render; keep full off until the edit window has been quiet for five
   // seconds.
-  if (Date.now() < localEditUntil) {
+  if (renderScheduler.localEditActive) {
     scheduleLocalFull();
     return;
   }
-  if (fullTimer) clearTimeout(fullTimer);
+  renderScheduler.clearFull();
   // An export run renders the frame itself, at the file's own resolution.
   if (get().batchExporting) return;
-  const gen = wantedGen;
-  fullTimer = setTimeout(() => void renderFull(gen), FULL_DELAY_MS);
+  renderScheduler.scheduleFull((gen) => void renderFull(gen));
 }
 
 async function renderFull(gen: number) {
   const s = get();
   const sid = s.engineSession;
-  if (!sid || inFlight || gen !== wantedGen || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
+  if (!sid || renderScheduler.inFlight || gen !== renderScheduler.current || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
   const native = s.nativeSize;
   // A frame no larger than the preview edge is already at its own size.
   if (native && Math.max(native.width, native.height) <= previewEdge()) {
@@ -700,31 +689,31 @@ async function renderFull(gen: number) {
     scheduleLatitudeRefresh();
     return;
   }
-  inFlight = true;
+  renderScheduler.inFlight = true;
   foregroundWork();
   try {
     const t0 = performance.now();
     const r = await renderForView(sid, 'full', gen);
     // Dropped when the generation, selection or session moved (ARCHITECTURE §7.3).
-    if (gen !== wantedGen || get().engineSession !== sid) return;
+    if (gen !== renderScheduler.current || get().engineSession !== sid) return;
     frameImages.print = r;
     platform().log('info', `session: full render ${r.width}x${r.height} landed in ${Math.round(performance.now() - t0)} ms`);
     set({ imageVersion: get().imageVersion + 1, badge: 'full' });
     await refreshThumb();
     scheduleLatitudeRefresh();
   } catch (e) {
-    if (gen === wantedGen && get().engineSession === sid) noteError(tz('Full render', '全尺寸渲染'), e);
+    if (gen === renderScheduler.current && get().engineSession === sid) noteError(tz('Full render', '全尺寸渲染'), e);
   } finally {
-    inFlight = false;
+    renderScheduler.inFlight = false;
     resumePreviewsWhenIdle();
-    if (gen !== wantedGen) void requestPrint();
+    if (gen !== renderScheduler.current) void requestPrint();
   }
 }
 
 async function refreshThumb() {
   const s = get();
   if (!s.selection || !frameImages.print) return;
-  const gen = wantedGen;
+  const gen = renderScheduler.current;
   // The filmstrip expects the WHOLE photograph so it can apply orientation
   // and the crop mask once. A displayed render_view has already baked them.
   // Request a small uncropped view from the same GPU print cache instead of
@@ -735,9 +724,9 @@ async function refreshThumb() {
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
     display: 'srgb', generation: gen, long_edge: THUMB_EDGE,
   }) : frameImages.print;
-  if (gen !== wantedGen || get().selection !== s.selection) return;
+  if (gen !== renderScheduler.current || get().selection !== s.selection) return;
   const url = await makeThumbFromPrint(img);
-  if (url && gen === wantedGen && get().selection === s.selection) {
+  if (url && gen === renderScheduler.current && get().selection === s.selection) {
     thumbs.setPrint(s.selection, url, !!sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm));
     set({ thumbVersion: get().thumbVersion + 1 });
   } else if (url) URL.revokeObjectURL(url);
@@ -862,7 +851,7 @@ export async function pollAgentChanges(): Promise<void> {
     if (s.externalEditConflict) return;
     if (savePending || saveTask) { markExternalConflict(); return; }
     if (!s.selection || s.batchExporting || s.developing || s.redecoding || s.exportOpen || s.tool !== 'select'
-      || s.pairPlacing || inFlight || originalInFlight || decodeTimer || pairTimer || placementTask !== null) return;
+      || s.pairPlacing || renderScheduler.inFlight || originalInFlight || decodeTimer || renderScheduler.pairPending() || placementTask !== null) return;
     await select(s.selection, { externalReload: true });
   } catch (e) {
     platform().log('warn', `external edits: ${String(e)}`);
@@ -1081,8 +1070,8 @@ function scheduleRedecode() {
   foregroundWork();
   if (decodeTimer) clearTimeout(decodeTimer);
   // Whatever full render was coming would show the old decode.
-  if (fullTimer) clearTimeout(fullTimer);
-  wantedGen++;
+  renderScheduler.clearFull();
+  renderScheduler.invalidate();
   originalGeneration++;
   neutralPickGeneration++;
   decodeTimer = setTimeout(() => void redecodeNow(), REDECODE_DELAY_MS);
@@ -1197,7 +1186,7 @@ function clearLatitude() {
 
 function canMeasureLatitude(): boolean {
   const s = get();
-  return !s.sidecar.noFilm && !!s.engineSession && !!s.selection && !s.batchExporting && !s.redecoding && !decodeTimer && !pairTimer && !inFlight
+  return !s.sidecar.noFilm && !!s.engineSession && !!s.selection && !s.batchExporting && !s.redecoding && !decodeTimer && !renderScheduler.pairPending() && !renderScheduler.inFlight
     && !(s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate))
     && !!s.hello?.methods?.includes('scene_latitude');
 }
@@ -1432,11 +1421,11 @@ async function refreshExposureReading(gen: number) {
     || !s.hello?.methods?.includes('solve') || s.exposureReadings.some((r) => r.key === key)) return;
   try {
     const result = await hostPort().solve(s.engineSession, 'exposure');
-    if (gen !== wantedGen || exposureKey(get()) !== key || get().redecoding) return;
+    if (gen !== renderScheduler.current || exposureKey(get()) !== key || get().redecoding) return;
     const solved = result.solved_params as Record<string, unknown> | undefined;
     rememberExposure(key, solved?.exposure_compensation_ev);
   } catch (e) {
-    if (gen === wantedGen && exposureKey(get()) === key) noteError(tz('Exposure meter', '曝光测光'), e);
+    if (gen === renderScheduler.current && exposureKey(get()) === key) noteError(tz('Exposure meter', '曝光测光'), e);
   }
 }
 export function cameraExposureBaseline(s = get()): number | null {
@@ -1498,7 +1487,7 @@ export function setPairPlacement(side: PairSide, fn: (p: PairPlacement) => PairP
   updatePair((p) => p[side] ? { ...p, [side]: { ...p[side], placement: fn(p[side]!.placement) } } : p, { defer, coalesce });
 }
 export function commitPairPlacement() {
-  if (pairTimer) { clearTimeout(pairTimer); pairTimer = null; void requestPrint(); }
+  if (renderScheduler.pairPending()) { renderScheduler.clearPair(); void requestPrint(); }
 }
 export async function choosePairHole(side: PairSide) {
   const path = (await platform().pickFiles(tz('Choose a half-frame photograph', '选择半格照片')))[0];
@@ -1508,7 +1497,7 @@ export function togglePairPlacing() {
   const s = get(); if (!s.pair || s.batchExporting) return;
   if (s.pairPlacing) {
     set({ pairPlacing: false });
-    if (pairTimer) { clearTimeout(pairTimer); pairTimer = null; void requestPrint(); }
+    if (renderScheduler.pairPending()) { renderScheduler.clearPair(); void requestPrint(); }
     return;
   }
   const side = pairFocus(); if (!side || s.pairInfo?.[side]?.available === false) return;
@@ -1819,16 +1808,15 @@ async function closeEngineSession() {
   sentPair = null;
   savedPair = null;
   pairHoleGeneration.left++; pairHoleGeneration.right++;
-  if (pairTimer) clearTimeout(pairTimer);
-  pairTimer = null;
+  renderScheduler.clearPair();
   clearLatitude();
   originalGeneration++;
   lastOriginalKey = null;
   neutralPickGeneration++;
   neutralPreviousOriginal = null;
   sentDecode = null;
-  wantedGen++;
-  if (fullTimer) clearTimeout(fullTimer);
+  renderScheduler.invalidate();
+  renderScheduler.clearFull();
   if (decodeTimer) clearTimeout(decodeTimer);
   decodeTimer = null;
   if (sid) await hostPort().close(sid).catch(() => {});
@@ -2095,7 +2083,7 @@ export async function refreshOriginal(): Promise<void> {
 export function canPickNeutral(): boolean {
   const s = get();
   const side = pairFocus(s), raw = s.pair ? !!side && s.pairInfo?.[side]?.kind === 'raw' && s.pairInfo[side]?.available === true : isRawFrame();
-  const sourceReady = s.pair ? !pairTimer && JSON.stringify(pairSnapshotFor(s.pair, s.sidecar.params)) === sentPair
+  const sourceReady = s.pair ? !renderScheduler.pairPending() && JSON.stringify(pairSnapshotFor(s.pair, s.sidecar.params)) === sentPair
     : !sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm);
   return sourceReady && !!s.engineSession && !!s.selection && raw && !s.batchExporting && !s.developing
     && !s.redecoding && !decodeTimer && !!s.hello?.methods?.includes('pick_neutral') && hostRedecodes(s.hello.methods);
@@ -2215,7 +2203,7 @@ async function develop(path: string, gen: number) {
     );
     recomputeFilmFormat();
     // `recomputeFilmFormat` may have queued a render already.
-    if (!inFlight) await requestPrint();
+    if (!renderScheduler.inFlight) await requestPrint();
     if (gen !== openGen) return;
     void refreshOriginal();
     const sc = get().sidecar;
