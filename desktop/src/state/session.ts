@@ -63,6 +63,8 @@ import {
   setDisplaySpace as setDisplaySpaceState, showOriginal,
   type ViewSliceState, type ViewState,
 } from './view';
+import { cameraParams, enlargerParams as filmEnlargerParams, pairFocus as filmPairFocus, shownAdjustments, shownDecode } from './film';
+export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
 
@@ -1447,20 +1449,7 @@ export function setPairLayer(pairLayer: PairLayer) {
   }
 }
 export function pairFocus(s = get()): PairSide | null {
-  if (!s.pair) return null;
-  const preferred = s.pairLayer === 'film' ? s.sidecar.params.placementIsRight ? 'right' : 'left' : s.pairLayer;
-  return s.pair[preferred] ? preferred : PAIR_SIDES.find((side) => s.pair![side]) ?? null;
-}
-export function shownAdjustments(s: SessionState): Adjustments {
-  return s.pair && s.pairLayer !== 'film' ? s.pair[s.pairLayer]?.adjustments ?? s.sidecar.adjustments : s.sidecar.adjustments;
-}
-export function shownDecode(s: SessionState): DecodeSettings {
-  const side = pairFocus(s); return side ? s.pair![side]!.decode : s.sidecar.decode;
-}
-export function cameraParams(s: SessionState): FilmParams {
-  const side = pairFocus(s), hole = side ? s.pair![side] : null;
-  return hole ? { ...s.sidecar.params, exposureCompensationEV: hole.exposureEV, exposureBaselineEV: hole.exposureBaselineEV ?? 0, autoExposure: hole.autoExposure,
-    autoExposureMethod: hole.meterMethod ?? s.sidecar.params.autoExposureMethod } : s.sidecar.params;
+  return filmPairFocus(s);
 }
 export function setCamera(fn: (p: FilmParams) => FilmParams, exposureOnly = false) {
   const s = get(), side = pairFocus(s);
@@ -1540,9 +1529,7 @@ export function resetCameraExposure() {
   setCamera((q) => ({ ...q, autoExposure: false, exposureBaselineEV: 0, exposureCompensationEV: 0 }), true);
 }
 export function enlargerParams(s: SessionState): FilmParams {
-  const own = s.pair && s.pairLayer !== 'film' ? s.pair[s.pairLayer]?.print : null;
-  return own ? { ...s.sidecar.params, printBrightnessStops: own.brightnessStops, yFilterShift: own.yFilterShift,
-    mFilterShift: own.mFilterShift, preflashExposure: own.preflashExposure } : s.sidecar.params;
+  return filmEnlargerParams(s);
 }
 export function setEnlarger(fn: (p: FilmParams) => FilmParams) {
   const s = get(); if (!s.pair) { setParams(fn); return; }
