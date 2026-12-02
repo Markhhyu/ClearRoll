@@ -1,8 +1,8 @@
 // Preview encodings are independent of the linear ProPhoto working space.
 // Never attach an sRGB label to unconverted P3 byte values.
 import type { DisplaySpace } from '@shared/protocol';
+import type { PreviewGamut } from '@shared/displayImage';
 
-export type PreviewGamut = 'auto' | 'srgb' | 'display-p3';
 export interface PreviewPixels {
   width: number;
   height: number;

@@ -55,7 +55,7 @@ import { displayCacheKey, forgetDisplayMemoryCache, peekDisplayCache, readDispla
 import { PreviewQueue } from './previewQueue';
 import { tz } from '../i18n';
 import { hostMessage } from '../host/messages';
-import { clampZoom, steppedZoom } from '../canvas/zoom';
+import { clampZoom, steppedZoom } from '@shared/zoom';
 
 export type Tool = 'select' | 'hand' | 'crop' | 'neutral';
 
@@ -2492,7 +2492,7 @@ export async function syncSettings(groups = get().clipboardGroups) {
 
 // --------------------------------------------------------------------- view
 
-export { ZOOM_STEPS } from '../canvas/zoom';
+export { ZOOM_STEPS } from '@shared/zoom';
 
 export function setView(v: Partial<ViewState>) {
   const before = viewLongEdge(get());

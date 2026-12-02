@@ -8,6 +8,9 @@
 import type { Geometry } from './geometry';
 import type { PairInfo } from './protocol';
 
+/** The user's preview gamut preference; 'auto' follows the display. */
+export type PreviewGamut = 'auto' | 'srgb' | 'display-p3';
+
 export interface DisplayImage {
   width: number;
   height: number;
