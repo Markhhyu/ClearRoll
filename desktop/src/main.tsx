@@ -13,6 +13,14 @@ import { installKeys, webviewOwnsMenuKeys } from './windows/keys';
 import { MENU_CHORDS, installMenu, refreshRecentMenu } from './windows/menus';
 import { inTauri } from './host/transport';
 import { useSettings } from './state/settings';
+import { installHostPort } from './ports/host';
+import { installFrameCachePort } from './ports/frameCache';
+import { createTauriHostPort } from './adapters/host/tauriHostPort';
+import { createTauriFrameCachePort } from './adapters/frameCache/tauriFrameCache';
+
+// The composition root: the one place that knows which adapter is in use.
+installHostPort(createTauriHostPort());
+installFrameCachePort(createTauriFrameCachePort());
 
 function applySettings() {
   const s = settingsStore.getState();

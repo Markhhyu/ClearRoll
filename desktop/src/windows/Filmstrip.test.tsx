@@ -6,6 +6,7 @@ import { GEOMETRY_DEFAULT } from '@shared/geometry';
 
 const fake = vi.hoisted(() => ({ thumbnail: vi.fn(), url: vi.fn(), removeFrames: vi.fn(), reveal: vi.fn(), state: {} as Record<string, unknown> }));
 vi.mock('../host/client', () => ({ host: () => ({ thumbnail: fake.thumbnail }) }));
+vi.mock('../ports/host', () => ({ hostPort: () => ({ thumbnail: fake.thumbnail }) }));
 vi.mock('../state/frames', () => ({ rgbaToURL: fake.url }));
 vi.mock('../state/session', () => ({
   click: vi.fn(), moveFrame: vi.fn(), saveFrameOrder: vi.fn(), selectRelative: vi.fn(), removeFrames: fake.removeFrames,

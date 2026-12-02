@@ -108,6 +108,20 @@ const RULES = [
     from: /^src\/(panels|canvas|windows)\//,
     to: [/^@tauri-apps\/api\/core$/],
   },
+  {
+    id: 'state-uses-adapter',
+    level: 'error',
+    why: 'state/ may import ports, never adapters: the composition root (main.tsx) is the only place that picks an implementation.',
+    from: /^src\/state\//,
+    to: [/^src\/adapters\//],
+  },
+  {
+    id: 'ui-uses-adapter',
+    level: 'error',
+    why: 'Views go through state/commands and ports; adapters are chosen once, at the composition root.',
+    from: /^src\/(panels|canvas|windows|export)\//,
+    to: [/^src\/adapters\//],
+  },
 ];
 
 const violations = [];

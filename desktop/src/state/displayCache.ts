@@ -1,10 +1,23 @@
 // Persist display pictures only. Cached pixels never replace an engine source,
 // neutral-picker sample or export render. Native key generation stats sources
 // and fingerprints the actual engine/resources; no mutable version label.
-import { invoke } from '@tauri-apps/api/core';
-import { inTauri } from '../host/transport';
-import type { RgbaImage } from '../host/client';
 import { decodeFrame, encodeFrame } from '@shared/framing';
+import type { Geometry } from '@shared/geometry';
+import type { PairInfo } from '@shared/protocol';
+import { frameCache } from '../ports/frameCache';
+
+/** What the cache stores: the display picture the host returned, minus live
+ * render metadata. Structurally the host's `DisplayImage` without importing it. */
+export interface DisplayImage {
+  width: number;
+  height: number;
+  data: Uint8Array;
+  format?: 'rgba8' | 'rgba16';
+  colorSpace: string;
+  processedGeometry?: Geometry;
+  nativeSize?: { width: number; height: number };
+  pairInfo?: PairInfo;
+}
 
 export interface DisplayCacheDescriptor {
   kind: 'print' | 'original';
@@ -27,15 +40,15 @@ const DEFAULT_MEMORY_BYTES = 128 * 1024 * 1024;
 let memoryCap = DEFAULT_MEMORY_BYTES;
 let memoryBytes = 0;
 let memoryGeneration = 0;
-const recent = new Map<string, { image: RgbaImage; bytes: number }>();
-const reading = new Map<string, Promise<RgbaImage | null>>();
-type Writeback = { key: string; image: RgbaImage; category: 'camera' | 'print'; done: (stored: boolean) => void };
+const recent = new Map<string, { image: DisplayImage; bytes: number }>();
+const reading = new Map<string, Promise<DisplayImage | null>>();
+type Writeback = { key: string; image: DisplayImage; category: 'camera' | 'print'; done: (stored: boolean) => void };
 let pendingWrite: Writeback | null = null;
 let writer: Promise<void> | null = null;
 let clearing: Promise<void> | null = null;
 
 const validKey = (key: string | null): key is string => !!key && /^[0-9a-f]{64}$/i.test(key);
-function validImage(image: RgbaImage): boolean {
+function validImage(image: DisplayImage): boolean {
   const bpp = image?.format === 'rgba16' ? 8 : image?.format === 'rgba8' ? 4 : 0;
   return !!bpp && image.data instanceof Uint8Array
     && Number.isInteger(image.width) && image.width > 0 && image.width <= 16384
@@ -49,7 +62,7 @@ function trimMemory() {
     recent.delete(key); memoryBytes -= entry.bytes;
   }
 }
-function remember(key: string, image: RgbaImage) {
+function remember(key: string, image: DisplayImage) {
   // A small subarray can retain a much larger transport buffer. Charge the
   // actual retained allocation, including its framing bytes, not just pixels.
   const bytes = image.data.buffer.byteLength;
@@ -61,7 +74,7 @@ function remember(key: string, image: RgbaImage) {
 }
 
 /** Display buffers are immutable after publication; no pixel copy on a hit. */
-export function peekDisplayCache(key: string | null): RgbaImage | null {
+export function peekDisplayCache(key: string | null): DisplayImage | null {
   if (!key) return null;
   const entry = recent.get(key);
   if (!entry) return null;
@@ -93,14 +106,16 @@ export function displayMemoryCacheStatus(): { cap_bytes: number; bytes: number; 
 }
 
 export async function displayCacheKey(descriptor: DisplayCacheDescriptor): Promise<string | null> {
-  if (!inTauri()) return null;
-  try { return await invoke<string>('frame_cache_key', { descriptor }); } catch { return null; }
+  const port = frameCache();
+  if (!port.available()) return null;
+  try { return await port.key(descriptor); } catch { return null; }
 }
-export async function readDisplayCache(key: string | null, options: DisplayCacheOptions = {}): Promise<RgbaImage | null> {
+export async function readDisplayCache(key: string | null, options: DisplayCacheOptions = {}): Promise<DisplayImage | null> {
   if (!validKey(key) || clearing) return null;
   const cached = peekDisplayCache(key);
   if (cached) return cached;
-  if (!inTauri()) return null;
+  const port = frameCache();
+  if (!port.available()) return null;
   const generation = memoryGeneration;
   const pending = reading.get(key);
   if (pending) {
@@ -110,13 +125,13 @@ export async function readDisplayCache(key: string | null, options: DisplayCache
   }
   const task = (async () => {
     try {
-      const bytes = await invoke<ArrayBuffer>('frame_cache_read', { key });
+      const bytes = await port.read(key);
       if (generation !== memoryGeneration || clearing) return null;
       // A fresh render may have arrived while disk I/O was pending.
       const newer = peekDisplayCache(key);
       if (newer) return newer;
       const { header, payload } = decodeFrame(new Uint8Array(bytes));
-      const h = header as { hit: boolean; metadata?: { image: Omit<RgbaImage, 'data'> } };
+      const h = header as { hit: boolean; metadata?: { image: Omit<DisplayImage, 'data'> } };
       if (!h.hit || !h.metadata?.image) return null;
       const image = { ...h.metadata.image, data: payload };
       if (!validImage(image)) return null;
@@ -136,7 +151,7 @@ function pumpWrites() {
       let stored = false;
       try {
         const { data, ...metadata } = job.image;
-        stored = await invoke<boolean>('frame_cache_write', encodeFrame({
+        stored = await frameCache().write(encodeFrame({
           key: job.key, category: job.category, metadata: { image: metadata },
         }, data)) === true;
       } catch { /* A full/unwritable cache must not make a successful render fail. */ }
@@ -145,11 +160,12 @@ function pumpWrites() {
   })().finally(() => { writer = null; pumpWrites(); });
 }
 /** True means this write finished with a RAM entry or a confirmed disk copy. */
-export function writeDisplayCache(key: string | null, image: RgbaImage, options: DisplayCacheOptions = {}): Promise<boolean> {
+export function writeDisplayCache(key: string | null, image: DisplayImage, options: DisplayCacheOptions = {}): Promise<boolean> {
   const picture = { ...image, format: image.format ?? 'rgba8' };
   if (!validKey(key) || !validImage(picture) || clearing) return Promise.resolve(false);
   if (options.retain !== false) remember(key, picture);
-  if (!inTauri()) return Promise.resolve(peekDisplayCache(key) !== null);
+  const port = frameCache();
+  if (!port.available()) return Promise.resolve(peekDisplayCache(key) !== null);
   // One active and one latest pending write, with no encoded copy until the
   // write begins. Reject views retaining a huge unrelated backing allocation.
   if (picture.data.buffer.byteLength > MAX_IMAGE_BYTES + 1024 * 1024) return Promise.resolve(peekDisplayCache(key) !== null);
@@ -165,14 +181,17 @@ export function writeDisplayCache(key: string | null, image: RgbaImage, options:
   });
 }
 export async function displayCacheStatus(): Promise<DisplayCacheStatus | null> {
-  if (!inTauri()) return null;
-  return invoke('frame_cache_status');
+  const port = frameCache();
+  if (!port.available()) return null;
+  return (await port.status()) as DisplayCacheStatus;
 }
 export async function configureDisplayCache(capBytes: number): Promise<void> {
-  if (inTauri()) await invoke('frame_cache_configure', { capBytes });
+  const port = frameCache();
+  if (port.available()) await port.configure(capBytes);
 }
 export async function setDisplayCacheDirectory(folder: string | null): Promise<void> {
-  if (inTauri()) await invoke('frame_cache_set_directory', { folder });
+  const port = frameCache();
+  if (port.available()) await port.setDirectory(folder);
 }
 export async function clearDisplayCache(): Promise<void> {
   clearDisplayMemoryCache();
@@ -181,7 +200,8 @@ export async function clearDisplayCache(): Promise<void> {
   const task = (async () => {
     await previous;
     await active;
-    if (inTauri()) await invoke('frame_cache_clear');
+    const port = frameCache();
+    if (port.available()) await port.clear();
   })();
   clearing = task;
   try { await task; }
