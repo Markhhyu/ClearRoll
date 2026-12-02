@@ -27,7 +27,7 @@ import {
   filmFrameNamed,
   fullDelta,
   normalizeStockPair,
-  pickedFilmParams,
+
   SCENE_LATITUDE_DEFAULT,
   jsonEqual,
   clamp,
@@ -64,6 +64,7 @@ import {
   type ViewSliceState, type ViewState,
 } from './view';
 import { cameraParams, enlargerParams as filmEnlargerParams, pairFocus as filmPairFocus, shownAdjustments, shownDecode } from './film';
+import { createFilmActions, type FilmActions } from './filmActions';
 export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
@@ -230,6 +231,17 @@ export const useSession = <T>(sel: (s: SessionState) => T): T => useStore(sessio
 export const useAutoLevelStatus = (): AutoLevelStatus => useSession((s) => s.autoLevelStatus);
 const get = () => sessionStore.getState();
 const set = (p: Partial<SessionState>) => sessionStore.setState(p);
+
+let filmActionsCache: FilmActions | null = null;
+function filmActions(): FilmActions {
+  filmActionsCache ??= createFilmActions({
+    get, set, pushUndo, scheduleSave,
+    requestPrint: () => { void requestPrint(); },
+    filmStageParams, edgeTransition, resolveCurrentFilmEdge, discardModePreview,
+    resetUndoCoalescing: () => { lastUndoAt = -Infinity; },
+  });
+  return filmActionsCache;
+}
 
 // ------------------------------------------------------------ the scheduler
 //
@@ -873,8 +885,8 @@ function edgeTransition(sc: Sidecar, next: FilmParams): Sidecar {
 }
 
 function randomSeed(max = 2147483647) { return (crypto.getRandomValues(new Uint32Array(1))[0]! % max) + 1; }
-export function changeFilmBody() { setParams((p) => ({ ...p, filmEdge: { ...p.filmEdge, cameraSeed: randomSeed(999) } })); }
-export function advanceFilm() { setParams((p) => ({ ...p, filmEdge: { ...p.filmEdge, frameSeed: randomSeed() } })); }
+export function changeFilmBody() { filmActions().changeFilmBody(); }
+export function advanceFilm() { filmActions().advanceFilm(); }
 export function flipFilmGate() {
   const s = get();
   if (s.nativeSize && edgeEffective(s.sidecar.params.filmEdge, s.gate))
@@ -905,16 +917,7 @@ function filmStageSidecar(sc: Sidecar): Sidecar {
 
 /** The single door for a Layer 1 edit. */
 export function setParams(fn: (p: FilmParams) => FilmParams) {
-  const s = get();
-  if (s.batchExporting) return;
-  const next = filmStageParams(fn(s.sidecar.params));
-  if (jsonEqual(next, s.sidecar.params)) return;
-  pushUndo();
-  set({ sidecar: edgeTransition(get().sidecar, next) });
-  resolveCurrentFilmEdge();
-  if (sourceGeometryFor(get().sidecar.params, get().sidecar.geometry, s.gate, get().sidecar.noFilm)) set({ showingOriginal: false, comparing: false });
-  scheduleSave();
-  void requestPrint();
+  filmActions().setParams(fn);
 }
 
 /** A stock pick starts its normal viewing stage: slides scan, negatives print.
@@ -923,31 +926,12 @@ export function setParams(fn: (p: FilmParams) => FilmParams) {
  * Manual no-paper selection remains available until the next stock pick.
  */
 export function selectFilmStock(filmStock: string, keepPaper = false) {
-  const s = get();
-  if (s.batchExporting) return;
-  // Stock picks are discrete edits, not a slider gesture to coalesce.
-  lastUndoAt = -Infinity;
-  if (s.sidecar.noFilm) {
-    pushUndo();
-    set({ sidecar: { ...s.sidecar, noFilm: false } });
-    discardModePreview();
-  }
-  const catalog = get().catalog;
-  setParams((p) => pickedFilmParams(p, filmStock, catalog, keepPaper));
-  // Re-picking the same film still exits bypass, even if its params match.
-  if (s.sidecar.noFilm) { scheduleSave(); void requestPrint(); }
+  filmActions().selectFilmStock(filmStock, keepPaper);
 }
 
 /** The source choice is a frame edit, never a copied film parameter. */
 export function toggleNoFilm() {
-  const s = get();
-  if (!s.selection || s.batchExporting || s.pair || (!s.sidecar.noFilm && !s.gate.noFilm)) return;
-  lastUndoAt = -Infinity;
-  pushUndo();
-  set({ sidecar: { ...s.sidecar, noFilm: !s.sidecar.noFilm } });
-  discardModePreview();
-  scheduleSave();
-  void requestPrint();
+  filmActions().toggleNoFilm();
 }
 
 function discardModePreview() {
@@ -964,10 +948,7 @@ function discardModePreview() {
 /** Guard the action as well as the paper row: shortcuts and future callers
  * cannot send a silver/colour mismatch around the disabled picker. */
 export function selectPrintStock(printStock: string) {
-  const { catalog, sidecar } = get();
-  if (catalog.isPositive(sidecar.params.filmStock) || !catalog.canPrint(sidecar.params.filmStock, printStock)) return;
-  lastUndoAt = 0;
-  setParams((p) => ({ ...p, printStock, scanFilm: false, digitalIntermediate: false }));
+  filmActions().selectPrintStock(printStock);
 }
 
 /** A Layer 2 edit: reuse the GPU print cache and update the display output. */
