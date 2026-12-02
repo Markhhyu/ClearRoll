@@ -304,6 +304,7 @@ function foregroundWork() {
   if (previewIdleTimer) clearTimeout(previewIdleTimer);
   previewIdleTimer = null;
   importPreviews.setForegroundBusy(true);
+  thumbs.setPaused(true);
 }
 function resumePreviewsWhenIdle() {
   if (previewIdleTimer) clearTimeout(previewIdleTimer);
@@ -316,7 +317,10 @@ function resumePreviewsWhenIdle() {
       // an editor frame is open, a RAW thumbnail can hold that worker for
       // seconds and every local slider edit waits behind it. The library is
       // where previews are useful; the editor gets the host.
-      && !s.selection) importPreviews.setForegroundBusy(false);
+      && !s.selection) {
+        importPreviews.setForegroundBusy(false);
+        thumbs.setPaused(false);
+      }
   }, 1200);
 }
 function queueImportPreviews() {
@@ -2094,7 +2098,11 @@ export async function select(path: string, options: { externalReload?: boolean; 
   openingTask = task;
   await task;
   } finally {
-    if (gen === openGen) { thumbs.setPaused?.(false); set({ developing: false }); resumePreviewsWhenIdle(); }
+    // Do not unpause the filmstrip thumbnails here: that lets them start
+    // host decodes while the first render_view is still on the wire, which is
+    // exactly the multi-second first-paint delay. resumePreviewsWhenIdle owns
+    // the unpause once the editor is idle (or back in the library).
+    if (gen === openGen) { set({ developing: false }); resumePreviewsWhenIdle(); }
   }
 }
 
