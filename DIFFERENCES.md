@@ -110,9 +110,11 @@ one-stop overview of what differs; the per-release history lives in
 - Grain is now deliberately calibrated to datasheets instead of the upstream
   defaults, so `engine/tests/parity_grain.py` records a documented divergence;
   the 22 whole-image parity cases run with grain off and stay green.
-- `halation_amount` is an area multiplier here and `dir_couplers_amount` above
-  about 1.736 leaves the reference's interpolation domain; both are asserted as
-  expected divergences rather than failures.
+- `halation_amount` is an area multiplier here. `dir_couplers_amount` stops at
+  1.7 (the reference's one-step inverse leaves its monotone domain at about
+  1.736 on Portra 400); the schema rejects larger values and the matrix helper
+  clamps internal callers. The upstream harness's amount-2.0 case therefore no
+  longer renders.
 - A Cineon DI export carrying local-adjustment layers now fails with a clear
   error instead of silently dropping them.
 - `enlarger.illuminant` is not exposed in the UI: the neutral-filter data only

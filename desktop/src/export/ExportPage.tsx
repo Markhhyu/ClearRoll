@@ -461,7 +461,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               menu={[
                 { label: tz('Restore the built-in recipes', '恢复内置配方'), onSelect: () => { save(DEFAULT_RECIPES); setCurrent(0); } },
                 {
-                  label: tz('Export the print as a .cube LUT…', '将相纸导出为 .cube LUT…'),
+                label: tz('Export the print as a .cube LUT + manifest + OCIO…', '将相纸导出为 .cube LUT + manifest + OCIO…'),
                   onSelect: () => void exportCube(params.printStock, `${params.printStock}.cube`).catch((e) => platform().message('SpektraLab', String(e), 'error')),
                 },
               ]}
@@ -561,7 +561,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                     { value: 'jpeg', label: 'JPEG' },
                     { value: 'png', label: 'PNG' },
                     { value: 'tiff', label: 'TIFF' },
-                    { value: 'di', label: tz('Digital Intermediate', '数字中间片'), disabled: !sessionStore.getState().gate.digitalIntermediate },
+                    { value: 'di', label: tz('Cineon DI / HDR', 'Cineon DI / HDR'), disabled: !sessionStore.getState().gate.digitalIntermediate },
                   ]}
                   onChange={(v) => edit({ format: v, bitDepth: v === 'jpeg' || v === 'png' ? 8 : r.bitDepth })}
                 />
@@ -619,12 +619,40 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                   )}
               </div>
             </Section>
+            <Section id="exp-watermark" title={tz('Watermark', '水印')}>
+              <div className="row">
+                <span className="row-label">{tz('Text', '文字')}</span>
+                <input
+                  className="unit-field"
+                  style={{ flex: 1, textAlign: 'left', padding: '0 6px' }}
+                  value={r.watermark?.text ?? ''}
+                  maxLength={200}
+                  placeholder={tz('None', '无')}
+                  onChange={(e) => edit({ watermark: { ...(r.watermark ?? { position: 'bottom-right' as const, opacity: 0.75, size: 0.045 }), text: e.target.value } })}
+                />
+              </div>
+              <PillMenu
+                label={tz('Position', '位置')}
+                value={r.watermark?.position ?? 'bottom-right'}
+                options={[
+                  { value: 'bottom-right', label: tz('Bottom right', '右下') },
+                  { value: 'bottom-left', label: tz('Bottom left', '左下') },
+                  { value: 'top-right', label: tz('Top right', '右上') },
+                  { value: 'top-left', label: tz('Top left', '左上') },
+                  { value: 'center', label: tz('Center', '居中') },
+                ]}
+                onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', opacity: 0.75, size: 0.045 }), position: v as never } })}
+              />
+              <ScrubSlider label={tz('Opacity', '不透明度')} value={r.watermark?.opacity ?? 0.75} range={[0.05, 1]} zero={0.75} snap={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right' as const, size: 0.045 }), opacity: v } })} />
+              <ScrubSlider label={tz('Size', '字号')} value={r.watermark?.size ?? 0.045} range={[0.01, 0.2]} zero={0.045} snap={0.005} format={(v) => `${(v * 100).toFixed(1)}%`} onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right' as const, opacity: 0.75 }), size: v } })} />
+              <div className="caption">{tz('The watermark is drawn into the exported file; it is not shown on the canvas.', '水印写入导出文件，画布上不显示。')}</div>
+            </Section>
             <Section id="exp-summary" title={tz('Summary', '摘要')}>
               {!spaceSupported && <div className="caption">{tz('Update the engine to export this colour space.', '请更新引擎以导出此色彩空间。')}</div>}
               {bypassRefusal && <div className="caption">{bypassRefusal}</div>}
               <div className="caption">
                 {r.format === 'di'
-                  ? tz('Cineon log, 16-bit, untagged. Includes crop and rotation; Post-Dev is excluded. A view preview and both view LUTs accompany the file.', 'Cineon 对数、16 位、不嵌入 ICC。保留裁剪和旋转，不包含显影后调整；文件附带视图预览和两个显示 LUT。')
+                  ? tz('Cineon log, 16-bit, untagged, wide latitude: this is the negative, not the print, so 50D keeps about +9.5 EV beyond print white. Includes crop and rotation; Post-Dev is excluded. A view preview and both view LUTs accompany the file.', 'Cineon 对数、16 位、不嵌入 ICC，宽宽容度：这是负片而不是印片，50D 在印片白点之外仍保留约 +9.5 EV。保留裁剪和旋转，不包含显影后调整；文件附带视图预览和两个显示 LUT。')
                   : sidecar.noFilm
                   ? tz('The decoded photograph is exported with Post-Dev, crop and output colour conversion. Film simulation, Film Edge and Date Back do not apply.', '导出解码后的照片，保留显影后调整、裁剪和输出色彩转换，不应用胶片模拟、片边和日期后背。')
                   : writesEdits

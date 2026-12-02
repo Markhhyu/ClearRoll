@@ -154,6 +154,7 @@ export interface SessionState {
   /** The canvas in device px (the navigator draws the visible part from it). */
   canvasPx: { width: number; height: number };
   radialMaskId: string | null;
+  brushMaskId?: string | null;
   showingOriginal: boolean;
   comparing: boolean;
   comparePosition: number;
@@ -209,6 +210,7 @@ const INITIAL: SessionState = {
   latitude: EMPTY_LATITUDE,
   exposureReadings: [],
   radialMaskId: null,
+  brushMaskId: null,
   tool: 'select',
   cropSnapshot: null,
   autoLevelRequest: 0,
@@ -293,7 +295,7 @@ export const importPreviews = new PreviewQueue(async ({ path }, signal) => {
   if (!found) {
     const image = await host().thumbnail(path, 2048, true);
     if (signal.aborted) return;
-    if (!await writeDisplayCache(key, image, { retain })) return 'skipped';
+    if (!await writeDisplayCache(key, image, { retain, category: 'camera' })) return 'skipped';
   }
 });
 importPreviews.setForegroundBusy(true);
@@ -302,6 +304,7 @@ function foregroundWork() {
   if (previewIdleTimer) clearTimeout(previewIdleTimer);
   previewIdleTimer = null;
   importPreviews.setForegroundBusy(true);
+  thumbs.setPaused(true);
 }
 function resumePreviewsWhenIdle() {
   if (previewIdleTimer) clearTimeout(previewIdleTimer);
@@ -309,7 +312,15 @@ function resumePreviewsWhenIdle() {
     previewIdleTimer = null;
     const s = get();
     if (!s.developing && !s.redecoding && !s.batchExporting && !s.exportOpen && !inFlight && !originalInFlight
-      && s.hostState.phase === 'ready') importPreviews.setForegroundBusy(false);
+      && s.hostState.phase === 'ready'
+      // Import previews share the single host worker with render_view. While
+      // an editor frame is open, a RAW thumbnail can hold that worker for
+      // seconds and every local slider edit waits behind it. The library is
+      // where previews are useful; the editor gets the host.
+      && !s.selection) {
+        importPreviews.setForegroundBusy(false);
+        thumbs.setPaused(false);
+      }
   }, 1200);
 }
 function queueImportPreviews() {
@@ -429,7 +440,7 @@ function cacheDisplay(key: string | null, image: Parameters<typeof writeDisplayC
   // The film canvas may include an edge or an upstream source cut. Retain the
   // decoded source dimensions separately for editing before native open lands.
   const cachedImage = { ...image, cachedSourceSize: sourceSize };
-  void writeDisplayCache(key, cachedImage, { retain }).catch(() => {});
+  void writeDisplayCache(key, cachedImage, { retain, category: 'print' }).catch(() => {});
 }
 async function warmDisplayFromCache(path: string, generation: number) {
   const s = get();
@@ -490,7 +501,8 @@ export function noteDisplaySpace(displaySpace: 'srgb' | 'display-p3') {
   void refreshOriginal();
 }
 
-async function renderForView(sid: string, tier: 'live' | 'full', gen: number, reprint = false) {
+async function renderForView(sid: string, tier: 'live' | 'full', gen: number, reprint = false,
+                             longEdgeOverride?: number) {
   const s = get();
   if (s.sidecar.noFilm && (s.pair || !s.gate.noFilm || !hostViews()))
     throw new Error(tz('This engine or half-frame pair cannot bypass film simulation.', '此引擎或半格拼接不支持不应用胶片模拟。'));
@@ -503,11 +515,13 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
     fullDescriptor ? displayCacheKey(fullDescriptor) : keyTask,
     tier === 'full' && !s.pair && s.selection ? displayCacheKey(cameraDescriptor(s.selection)) : null]);
   if (gen !== wantedGen || get().engineSession !== sid) throw new Error('Superseded display request');
+  const renderStarted = performance.now();
   const image = await host().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
     ...(s.sidecar.noFilm ? { no_film: true } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm),
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
-    display: s.displaySpace, generation: gen, long_edge: viewLongEdge(s) });
+    display: s.displaySpace, generation: gen, long_edge: longEdgeOverride ?? viewLongEdge(s) });
+  platform().log('info', 'session: render_view ' + tier + ' ' + image.width + 'x' + image.height + ' request ' + Math.round(performance.now() - renderStarted) + ' ms');
   if (gen === wantedGen && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
   if (gen === wantedGen && get().engineSession === sid) {
     if (tier === 'full' && liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
@@ -534,7 +548,7 @@ function noteAsShot() {
   scheduleSave();
 }
 
-export async function requestPrint(): Promise<void> {
+export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}): Promise<void> {
   wantedGen++;
   if (fullTimer) clearTimeout(fullTimer);
   if (get().tool === 'crop' && geometryInNegative(get().sidecar.params, get().gate, get().sidecar.noFilm)) return;
@@ -571,7 +585,7 @@ export async function requestPrint(): Promise<void> {
         sentParams = want;
       }
       const reprint = d.layers.size === 1 && d.layers.has('print');
-      const r = await renderForView(sid, 'live', gen, reprint);
+      const r = await renderForView(sid, 'live', gen, reprint, opts.longEdge);
       if (get().engineSession !== sid) return;
       if (gen === wantedGen) {
         frameImages.print = r;
@@ -594,13 +608,33 @@ export async function requestPrint(): Promise<void> {
     // An obsolete failure must neither overwrite the new frame's status nor
     // lose an edit which arrived while that failed request was in flight.
     if ((attemptedGen !== wantedGen || get().engineSession !== sid) && get().engineSession && !get().batchExporting)
-      void requestPrint();
+      void requestPrint({ full: opts.full });
   }
   if (await resolvePendingPlacement()) return;
-  scheduleFull();
+  if (opts.full !== false) scheduleFull();
+}
+
+let localFullTimer: ReturnType<typeof setTimeout> | null = null;
+let localEditUntil = 0;
+function scheduleLocalFull() {
+  localEditUntil = Date.now() + 5000;
+  if (localFullTimer) clearTimeout(localFullTimer);
+  localFullTimer = setTimeout(() => {
+    localFullTimer = null;
+    localEditUntil = 0;
+    if (!inFlight && !get().batchExporting) scheduleFull();
+  }, 5000);
 }
 
 function scheduleFull() {
+  // A local mask edit is a live-tier interaction. Starting the full frame
+  // while the user is still dragging makes the next slider step wait for that
+  // render; keep full off until the edit window has been quiet for five
+  // seconds.
+  if (Date.now() < localEditUntil) {
+    scheduleLocalFull();
+    return;
+  }
   if (fullTimer) clearTimeout(fullTimer);
   // An export run renders the frame itself, at the file's own resolution.
   if (get().batchExporting) return;
@@ -948,7 +982,8 @@ export function selectPrintStock(printStock: string) {
 }
 
 /** A Layer 2 edit: reuse the GPU print cache and update the display output. */
-export function setAdjustments(fn: (a: Adjustments) => Adjustments) {
+export function setAdjustments(fn: (a: Adjustments) => Adjustments,
+                               opts: { coalesce?: boolean; full?: boolean; longEdge?: number } = {}) {
   const s = get();
   if (s.pair && s.pairLayer !== 'film' && s.pair[s.pairLayer]) {
     const side = s.pairLayer, next = fn(shownAdjustments(s));
@@ -956,10 +991,20 @@ export function setAdjustments(fn: (a: Adjustments) => Adjustments) {
   }
   const next = fn(s.sidecar.adjustments);
   if (jsonEqual(next, s.sidecar.adjustments)) return;
-  pushUndo();
+  if (!opts.coalesce) pushUndo();
   set({ sidecar: { ...s.sidecar, adjustments: next } });
   scheduleSave();
-  if (hostViews() && !s.batchExporting) void requestPrint();
+  if (hostViews() && !s.batchExporting) {
+    const full = opts.full !== false;
+    // A local slider must not render the 4096 px preview tier while the fitted
+    // canvas is much smaller: the wait would be seen as "nothing happens until
+    // I release". Cap the interaction frame to the visible canvas; the full
+    // frame still lands after the quiet window.
+    const longEdge = full ? opts.longEdge
+      : Math.max(640, Math.min(2048, Math.max(s.canvasPx.width, s.canvasPx.height) || 1280));
+    void requestPrint({ full, longEdge });
+    if (!full) scheduleLocalFull();
+  }
 }
 
 /** Draft crop edits draw locally; committed geometry refreshes the GPU view. */
@@ -2009,6 +2054,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
   set({
     selection: path,
     radialMaskId: null,
+    brushMaskId: null,
     picked: get().picked.includes(path) ? get().picked : [path],
     sidecar,
     externalEditConflict: false, lastError: null,
@@ -2052,7 +2098,11 @@ export async function select(path: string, options: { externalReload?: boolean; 
   openingTask = task;
   await task;
   } finally {
-    if (gen === openGen) { thumbs.setPaused?.(false); set({ developing: false }); resumePreviewsWhenIdle(); }
+    // Do not unpause the filmstrip thumbnails here: that lets them start
+    // host decodes while the first render_view is still on the wire, which is
+    // exactly the multi-second first-paint delay. resumePreviewsWhenIdle owns
+    // the unpause once the editor is idle (or back in the library).
+    if (gen === openGen) { set({ developing: false }); resumePreviewsWhenIdle(); }
   }
 }
 
@@ -2465,12 +2515,20 @@ export function noteFitZoom(z: number) {
 export function editRadialMask(id: string | null) {
   if (id) {
     setTool('select');
-    set({ radialMaskId: id, showingOriginal: false, comparing: false });
+    set({ radialMaskId: id, brushMaskId: null, showingOriginal: false, comparing: false });
   } else if (get().radialMaskId) set({ radialMaskId: null });
+}
+
+export function editBrushMask(id: string | null) {
+  if (id) {
+    setTool('select');
+    set({ brushMaskId: id, radialMaskId: null, showingOriginal: false, comparing: false });
+  } else if (get().brushMaskId) set({ brushMaskId: null });
 }
 
 export function setTool(tool: Tool) {
   if (get().radialMaskId) set({ radialMaskId: null });
+  if (get().brushMaskId) set({ brushMaskId: null });
   if (tool === 'crop' && get().pair) { togglePairPlacing(); return; }
   if (tool === 'select' && get().pairPlacing) { togglePairPlacing(); return; }
   const previous = get().tool;

@@ -7,7 +7,7 @@
   "citation": "Parametric estimate; see notes.provenance.",
   "datasource": "Published facts only: integral dye-diffusion-transfer layer order, nominal film speeds, measured print Dmax/Dmin, layer band centres. Spectral shapes and curve widths are modelled."
  },
- "info": {
+ "info": {"grain_structure": {"status":"no_public_data","source":"no public grain structure; estimated emulsion","confidence":"none"}, 
   "stock": "polaroid_sx70",
   "name": "Polaroid SX-70 (estimated)",
   "type": "positive",

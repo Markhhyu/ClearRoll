@@ -8,7 +8,18 @@
 
 import { clamp } from './params.ts';
 
-export type LocalMaskKind = 'linear' | 'radial' | 'subject';
+export type LocalMaskKind = 'linear' | 'radial' | 'subject' | 'brush';
+
+export interface BrushStroke {
+  /** Normalised frame coordinates in stroke order. */
+  points: [number, number][];
+  /** Radius as a fraction of the short side. */
+  radius: number;
+  /** Edge softness as a fraction of the radius. */
+  feather: number;
+  /** An erase stroke subtracts coverage. */
+  erase?: boolean;
+}
 
 export interface LocalAdjustment {
   id: string;
@@ -36,6 +47,10 @@ export interface LocalAdjustment {
   tint: number;
   highlights: number;
   shadows: number;
+  /** Brush only; absent on the other kinds and on old sidecars. */
+  strokes?: BrushStroke[];
+  /** Brush UI mode: new strokes subtract coverage. */
+  brushErase?: boolean;
 }
 
 export interface LocalGrade {
@@ -74,6 +89,7 @@ const KIND_GEOMETRY: Record<LocalMaskKind, Pick<LocalAdjustment, 'x0' | 'y0' | '
   // Subject/background masks have no user geometry; keep neutral values so
   // the wire shape stays identical to the other kinds.
   subject: { x0: 0.5, y0: 0.0, x1: 0.5, y1: 1.0, cx: 0.5, cy: 0.5, radius: 0.5 },
+  brush: { x0: 0.5, y0: 0.0, x1: 0.5, y1: 1.0, cx: 0.5, cy: 0.5, radius: 0.5 },
 };
 
 let nextId = 1;
@@ -91,7 +107,9 @@ export function createLocalAdjustment(kind: LocalMaskKind): LocalAdjustment {
 
 export function localAdjustmentLabel(a: LocalAdjustment, index: number): string {
   const kind =
-    a.kind === 'radial' ? 'Radial' : a.kind === 'subject' ? (a.invert ? 'Background' : 'Subject') : 'Linear';
+    a.kind === 'radial' ? 'Radial'
+    : a.kind === 'subject' ? (a.invert ? 'Background' : 'Subject')
+    : a.kind === 'brush' ? 'Brush' : 'Linear';
   return `${kind} ${index + 1}`;
 }
 
@@ -101,6 +119,31 @@ function num(v: unknown, fallback: number): number {
 
 function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function clampBrush(raw: unknown): BrushStroke[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BrushStroke[] = [];
+  for (const entry of raw.slice(0, 128)) {
+    const o = obj(entry);
+    const points: [number, number][] = [];
+    if (Array.isArray(o.points)) {
+      for (const point of o.points.slice(0, 4096)) {
+        if (!Array.isArray(point) || point.length < 2) continue;
+        const x = Number(point[0]), y = Number(point[1]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        points.push([clamp(x, 0, 1), clamp(y, 0, 1)]);
+      }
+    }
+    if (!points.length) continue;
+    out.push({
+      points,
+      radius: clamp(num(o.radius, 0.04), 0.002, 0.5),
+      feather: clamp(num(o.feather, 0.5), 0.01, 1),
+      ...(o.erase === true && { erase: true }),
+    });
+  }
+  return out;
 }
 
 export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
@@ -122,6 +165,8 @@ export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
     tint: clamp(a.tint, -100, 100),
     highlights: clamp(a.highlights, -100, 100),
     shadows: clamp(a.shadows, -100, 100),
+    ...(a.kind === 'brush' && { strokes: clampBrush(a.strokes) }),
+    ...(a.kind === 'brush' && a.brushErase === true ? { brushErase: true } : {}),
   };
 }
 
@@ -133,7 +178,10 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
   for (const entry of raw) {
     const o = obj(entry);
     const kind: LocalMaskKind | null =
-      o.kind === 'radial' ? 'radial' : o.kind === 'linear' ? 'linear' : o.kind === 'subject' ? 'subject' : null;
+      o.kind === 'radial' ? 'radial'
+      : o.kind === 'linear' ? 'linear'
+      : o.kind === 'subject' ? 'subject'
+      : o.kind === 'brush' ? 'brush' : null;
     if (!kind) continue;
     const id = typeof o.id === 'string' && o.id ? o.id : `local-${nextId++}`;
     const base = createLocalAdjustment(kind);
@@ -158,6 +206,8 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
         tint: num(o.tint, 0),
         highlights: num(o.highlights, 0),
         shadows: num(o.shadows, 0),
+        ...(kind === 'brush' && { strokes: clampBrush(o.strokes) }),
+        ...(kind === 'brush' && o.brushErase === true ? { brushErase: true } : {}),
       }),
     );
     if (out.length >= 16) break;
@@ -187,6 +237,28 @@ export function maskWeight(a: LocalAdjustment, x: number, y: number, aspect = 1)
   // panel disagree with the rendered frame. Report full weight — `invert` is the
   // host's to apply — so this never crashes or invents a mask.
   if (a.kind === 'subject') return 1;
+  if (a.kind === 'brush') {
+    let weight = 0;
+    for (const stroke of a.strokes ?? []) {
+      let covered = 0;
+      const r = Math.max(stroke.radius, 0.002);
+      const feather = Math.max(stroke.feather, 0.01) * r;
+      for (let i = 0; i < stroke.points.length; ++i) {
+        const [px, py] = stroke.points[i]!;
+        covered = Math.max(covered, smooth01((r - Math.hypot(x - px, (y - py) * aspect)) / feather));
+        if (i === 0) continue;
+        const [qx, qy] = stroke.points[i - 1]!;
+        const vx = px - qx, vy = (py - qy) * aspect;
+        const len2 = vx * vx + vy * vy;
+        const t = len2 < 1e-12 ? 0 : clamp(((x - qx) * vx + ((y - qy) * aspect) * vy) / len2, 0, 1);
+        const dx = x - (qx + t * vx), dy = (y - qy) * aspect - t * vy;
+        covered = Math.max(covered, smooth01((r - Math.hypot(dx, dy)) / feather));
+      }
+      if (stroke.erase) weight *= 1 - covered;
+      else weight = Math.max(weight, covered);
+    }
+    return a.invert ? 1 - weight : weight;
+  }
   let weight: number;
   if (a.kind === 'radial') {
     const dx = (x - a.cx) / a.radius;

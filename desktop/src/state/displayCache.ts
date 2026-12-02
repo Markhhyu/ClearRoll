@@ -18,6 +18,8 @@ export interface DisplayCacheStatus {
 export interface DisplayCacheOptions {
   /** Background whole-folder previews must not evict recently viewed frames. */
   retain?: boolean;
+  /** Camera JPEG previews are kept ahead of rendered print frames under pressure. */
+  category?: 'camera' | 'print';
 }
 
 const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
@@ -27,7 +29,7 @@ let memoryBytes = 0;
 let memoryGeneration = 0;
 const recent = new Map<string, { image: RgbaImage; bytes: number }>();
 const reading = new Map<string, Promise<RgbaImage | null>>();
-type Writeback = { key: string; image: RgbaImage; done: (stored: boolean) => void };
+type Writeback = { key: string; image: RgbaImage; category: 'camera' | 'print'; done: (stored: boolean) => void };
 let pendingWrite: Writeback | null = null;
 let writer: Promise<void> | null = null;
 let clearing: Promise<void> | null = null;
@@ -134,7 +136,9 @@ function pumpWrites() {
       let stored = false;
       try {
         const { data, ...metadata } = job.image;
-        stored = await invoke<boolean>('frame_cache_write', encodeFrame({ key: job.key, metadata: { image: metadata } }, data)) === true;
+        stored = await invoke<boolean>('frame_cache_write', encodeFrame({
+          key: job.key, category: job.category, metadata: { image: metadata },
+        }, data)) === true;
       } catch { /* A full/unwritable cache must not make a successful render fail. */ }
       finally { job.done(stored); }
     }
@@ -156,7 +160,7 @@ export function writeDisplayCache(key: string | null, image: RgbaImage, options:
     const done = (stored: boolean) => resolve(generation === memoryGeneration && !clearing
       && (stored || peekDisplayCache(key) !== null));
     pendingWrite?.done(false);
-    pendingWrite = { key, image: picture, done };
+    pendingWrite = { key, image: picture, category: options.category ?? 'print', done };
     pumpWrites();
   });
 }

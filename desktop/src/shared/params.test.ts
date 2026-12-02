@@ -59,6 +59,13 @@ describe('the wire', () => {
     expect(names.has('film_stock')).toBe(true);
   });
 
+  it('clamps and sends the shutter time for reciprocity', () => {
+    expect(decodeFilmParams({ exposureTimeS: 9999 }).exposureTimeS).toBe(3600);
+    expect(decodeFilmParams({ exposureTimeS: -1 }).exposureTimeS).toBe(0);
+    const row = wire({ ...FILM_PARAMS_DEFAULT, exposureTimeS: 16 }).find((f) => f.name === 'exposure_time_s');
+    expect(row).toMatchObject({ value: 16, layer: 'shoot' });
+  });
+
   it('sends the Decode curve as one five-row table, and nothing when it is the identity', () => {
     const rows = new Map(wire(FILM_PARAMS_DEFAULT).map((f) => [f.name, f]));
     expect(rows.get('scene_curve')?.value).toBe('');

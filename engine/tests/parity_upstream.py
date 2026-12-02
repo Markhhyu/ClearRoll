@@ -126,12 +126,11 @@ CASES = [
     ("paper_premier", {"print_stock": "kodak_endura_premier"}),
     ("lens_blur", {"lens_blur_um": 50.0}),
     ("halation_amount", {"halation_amount": 2.5}),
-    ("coupler_amount_nonmonotonic", {"dir_couplers_amount": 2.0}),
+    ("coupler_amount_at_limit", {"dir_couplers_amount": 1.7}),
 ]
 
 EXPECT_DIVERGENCE = {
     "halation_amount": "RFC-034 area-multiplier vs the reference's light-only scaling",
-    "coupler_amount_nonmonotonic": "reference np.interp outside its monotonic domain",
 }
 
 

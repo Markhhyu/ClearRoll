@@ -65,6 +65,64 @@ bool Profile::from_json(const Json& root, std::string& error) {
     info.log_sensitivity_density_over_min = in.at("log_sensitivity_density_over_min").as_double(0.2);
     info.reference_illuminant = str_or(in, "reference_illuminant", "D55");
     info.viewing_illuminant = str_or(in, "viewing_illuminant", "D50");
+    info.iso = in.at("iso").as_int(0);
+    const Json& gs = in.at("grain_structure");
+    if (gs.is_object()) {
+        info.grain_structure.status = str_or(gs, "status", "");
+        info.grain_structure.source = str_or(gs, "source", "");
+        info.grain_structure.confidence = str_or(gs, "confidence", "");
+        if (gs.has("clump_sigma_um")) {
+            Vec clump;
+            if (!want_vec(gs, "clump_sigma_um", clump, 3, error)) return false;
+            info.grain_structure.present = true;
+            for (int c = 0; c < 3; ++c) {
+                info.grain_structure.clump_sigma_um[c] = clump[size_t(c)];
+                if (!(clump[size_t(c)] > 0.0) || !std::isfinite(clump[size_t(c)])) {
+                    error = "profile '" + info.stock + "': grain_structure.clump_sigma_um must be positive";
+                    return false;
+                }
+            }
+            info.grain_structure.amplitude_scale = gs.at("amplitude_scale").as_double(1.0);
+            if (!(info.grain_structure.amplitude_scale > 0.0) ||
+                !std::isfinite(info.grain_structure.amplitude_scale)) {
+                error = "profile '" + info.stock + "': grain_structure.amplitude_scale must be positive";
+                return false;
+            }
+            info.grain_structure.folded_poisson = gs.at("folded_poisson").as_bool(false);
+            info.grain_structure.legacy_continuous = gs.at("legacy_continuous").as_bool(false);
+            if (info.grain_structure.status.empty()) info.grain_structure.status = "measured";
+        } else if (info.grain_structure.status.empty()) {
+            error = "profile '" + info.stock +
+                    "': grain_structure has no clump_sigma_um and no status";
+            return false;
+        }
+    }
+    const Json& rec = in.at("reciprocity");
+    if (rec.is_object()) {
+        for (const Json& point : rec.at("points").items()) {
+            if (point.items().size() != 2) {
+                error = "profile '" + info.stock + "': reciprocity point needs [time_s, stops]";
+                return false;
+            }
+            const double t = point.items()[0].as_double(-1.0);
+            const double s = point.items()[1].as_double(-1.0);
+            if (!(t > 0.0) || !(s >= 0.0) || !std::isfinite(t) || !std::isfinite(s)) {
+                error = "profile '" + info.stock + "': invalid reciprocity point";
+                return false;
+            }
+            if (!info.reciprocity.time_s.empty() && t <= info.reciprocity.time_s.back()) {
+                error = "profile '" + info.stock + "': reciprocity times must increase";
+                return false;
+            }
+            info.reciprocity.time_s.push_back(t);
+            info.reciprocity.stops.push_back(s);
+        }
+        info.reciprocity.source = str_or(rec, "source", "");
+        if (info.reciprocity.time_s.size() < 2) {
+            error = "profile '" + info.stock + "': reciprocity needs at least two points";
+            return false;
+        }
+    }
     if (info.type != "negative" && info.type != "positive") {
         error = "profile '" + info.stock + "': type is '" + info.type + "', expected negative or positive";
         return false;
@@ -144,6 +202,8 @@ bool Profile::from_json(const Json& root, std::string& error) {
     const Json& edr = d.at("edr_tone_map");
     if (edr.is_object()) {
         data.edr_tone_map.version = int(edr.at("version").as_double(0));
+        if (edr.has("calibration_film"))
+            data.edr_tone_map.calibration_film = edr.at("calibration_film").as_string();
         Vec domain;
         if (!want_vec(edr, "domain_log2_y", domain, 2, error)) return false;
         data.edr_tone_map.domain_log2_y[0] = domain[0];
