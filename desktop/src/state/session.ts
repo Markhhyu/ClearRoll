@@ -311,7 +311,12 @@ function resumePreviewsWhenIdle() {
     previewIdleTimer = null;
     const s = get();
     if (!s.developing && !s.redecoding && !s.batchExporting && !s.exportOpen && !inFlight && !originalInFlight
-      && s.hostState.phase === 'ready') importPreviews.setForegroundBusy(false);
+      && s.hostState.phase === 'ready'
+      // Import previews share the single host worker with render_view. While
+      // an editor frame is open, a RAW thumbnail can hold that worker for
+      // seconds and every local slider edit waits behind it. The library is
+      // where previews are useful; the editor gets the host.
+      && !s.selection) importPreviews.setForegroundBusy(false);
   }, 1200);
 }
 function queueImportPreviews() {
