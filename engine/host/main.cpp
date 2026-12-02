@@ -2045,6 +2045,8 @@ void dispatch(const Request& q) {
     std::vector<uint8_t> payload;
     Json result;
     const std::string& m = q.method;
+    const auto dispatch_started = Clock::now();
+    log_line(1, "request " + m + " start");
     if (m == "hello") result = m_hello(q);
     else if (m == "params_schema") result = m_params_schema(q);
     else if (m == "print_lut_catalog") result = m_print_lut_catalog(q);
@@ -2077,6 +2079,7 @@ void dispatch(const Request& q) {
     else if (m == "export_di") result = m_export_di(q);
     else throw HostError{"unsupported", "unknown method '" + m + "'"};
     respond_ok(q.id, std::move(result), payload.data(), payload.size());
+    log_line(1, "request " + m + " " + std::to_string(ms_since(dispatch_started)) + " ms");
 }
 
 // --- threads ---------------------------------------------------------------------
