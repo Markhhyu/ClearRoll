@@ -27,6 +27,11 @@ export interface InstalledPack {
   readonly stocks?: PackStock[];
 }
 
+export interface PackBorder {
+  readonly pack: { id: string; version: string; name?: string | null };
+  readonly style: unknown;
+}
+
 export interface PackPreset {
   readonly pack: { id: string; version: string; name?: string | null };
   readonly payload: unknown;
@@ -47,6 +52,8 @@ export interface PackPort {
   profileRoots(refs: readonly { id: string; version: string }[]): Promise<string[]>;
   /** Edit presets from every installed preset pack's active version. */
   presets(): Promise<PackPreset[]>;
+  /** Border styles from every installed border pack's active version. */
+  borders(): Promise<PackBorder[]>;
 }
 
 const disabled: PackPort = {
@@ -55,6 +62,7 @@ const disabled: PackPort = {
   uninstall: async () => { throw new Error('content packs require the desktop app'); },
   profileRoots: async () => [],
   presets: async () => [],
+  borders: async () => [],
 };
 
 let installed: PackPort | null = null;

@@ -18,9 +18,23 @@ import {
   instantPaperInk,
   instantPaperPaint,
   instantPaperStyle,
+  registerPackPaperStyles,
 } from './instantFrame';
 
 describe('instant print cards', () => {
+  it('registers a pack paper style and sends its numbers to the host', () => {
+    registerPackPaperStyles([{
+      id: 'pack-paper', name: { en: 'Pack paper', zh: '包相纸' }, group: 'classic',
+      base: [240, 230, 220], accent: [230, 220, 210], ink: [70, 60, 50],
+      pattern: 'solid', frequency: 0, duty: 0, pack: { id: 'org.example.papers', version: '1.0.0' },
+    }]);
+    expect(instantPaperStyle('pack-paper').name.en).toBe('Pack paper');
+    const request = instantFrameRequest('polaroid_600', true, undefined, { paper: 'pack-paper' });
+    expect(request?.paper).toBe('pack-paper');
+    expect(request?.paper_style).toMatchObject({ base: [240, 230, 220], pattern: 'solid' });
+    registerPackPaperStyles([]);
+  });
+
   it('maps every instant stock, including the format aliases', () => {
     expect(instantFrameFamily('polaroid_600')).toBe('polaroid600');
     expect(instantFrameFamily('polaroid_sx70')).toBe('polaroid600');

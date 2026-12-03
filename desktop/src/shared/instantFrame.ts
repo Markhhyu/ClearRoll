@@ -19,6 +19,8 @@ export type InstantFrameFamily =
   | 'instax_square'
   | 'instax_wide';
 
+import type { PackRef } from './sidecar';
+
 export type InstantPaperGroup = 'classic' | 'color' | 'pattern' | 'metal';
 export type InstantPaperPattern = 'solid' | 'gradient' | 'stripes' | 'rainbow' | 'dots' | 'checker' | 'pinstripe';
 export type Rgb = readonly [number, number, number];
@@ -37,6 +39,8 @@ export interface InstantPaperStyle {
   duty: number;
   /** The stock's own paper: the host falls back to `family.paper`. */
   auto?: boolean;
+  /** Present on a style that ships in a content pack. */
+  pack?: PackRef;
 }
 
 /** The border picker's order; groups are the filter chips. */
@@ -129,8 +133,20 @@ export const INSTANT_PAPER_STYLES: InstantPaperStyle[] = [
 
 export const DEFAULT_INSTANT_PAPER = 'auto';
 
+const packPaperStyles: InstantPaperStyle[] = [];
+
+/** Register the installed border packs' styles (replaces the previous set). */
+export function registerPackPaperStyles(styles: InstantPaperStyle[]): void {
+  packPaperStyles.length = 0;
+  packPaperStyles.push(...styles);
+}
+
+export function allPaperStyles(): InstantPaperStyle[] {
+  return [...INSTANT_PAPER_STYLES, ...packPaperStyles];
+}
+
 export function instantPaperStyle(id: string | undefined | null): InstantPaperStyle {
-  const found = id ? INSTANT_PAPER_STYLES.find((s) => s.id === id) : undefined;
+  const found = id ? allPaperStyles().find((s) => s.id === id) : undefined;
   return found ?? INSTANT_PAPER_STYLES[0]!;
 }
 
@@ -268,11 +284,24 @@ export function instantFrameRequest(
 ) {
   const family = instantFrameFamily(filmStock);
   if (!enabled || !family) return undefined;
-  const request: { family: string; caption?: string; development?: number; gloss?: number; paper?: string } = { family };
+  const request: {
+    family: string; caption?: string; development?: number; gloss?: number; paper?: string;
+    paper_style?: { base: readonly number[]; accent: readonly number[]; ink: readonly number[]; pattern: string; frequency: number; duty: number };
+  } = { family };
   if (caption) request.caption = caption;
   // `auto` means the stock's own paper, which is what an absent `paper` has
   // always meant. Only a real choice goes on the wire.
   if (finish?.paper && finish.paper !== DEFAULT_INSTANT_PAPER) request.paper = finish.paper;
+  if (request.paper) {
+    const style = instantPaperStyle(request.paper);
+    // Built-in ids are in the host's table; a pack style travels as numbers.
+    if (style.pack) {
+      request.paper_style = {
+        base: style.base, accent: style.accent, ink: style.ink,
+        pattern: style.pattern, frequency: style.frequency, duty: style.duty,
+      };
+    }
+  }
   const development = finish?.development;
   if (development !== undefined && Number.isFinite(development) && development < 1) {
     request.development = Math.max(0, Math.min(1, development));
