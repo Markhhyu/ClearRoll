@@ -262,7 +262,10 @@ jobs:
               "-DSPEKTRALAB_GLSLANG=$deps/glslang-16.6.0/bin/glslang.exe",
               "-DSPEKTRALAB_LIBRAW_SOURCE=$deps/LibRaw-0.22.2",
               '-DSPEKTRALAB_REQUIRE_VULKAN=ON',
-              '-DSPEKTRALAB_LIBRAW_OPENMP=OFF',
+              # MSVC's OpenMP is /openmp plus vcomp140, which this image has.
+              # Leaving it off made the only Windows test job skip the parallel
+              # RAW path that the MinGW release build actually ships.
+              '-DSPEKTRALAB_LIBRAW_OPENMP=ON',
               '-DSPEKTRALAB_BUILD_NATIVE_RAW=ON',
               '-DSPEKTRALAB_BUILD_HOST=OFF',
               '-DBUILD_TESTING=ON',

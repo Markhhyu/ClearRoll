@@ -378,8 +378,12 @@ CI notes.
 - `.github/workflows/parity.yml` runs the whole-image parity harness in CI.
 - `.github/workflows/windows-build.yml` is a clean-checkout MinGW compile gate
   (MSYS2 MINGW64; engine only, tests skipped because hosted runners have no
-  Vulkan device). LibRaw OpenMP is disabled there: the hosted toolchain could
-  not detect OpenMP reliably, and the gate only needs a clean compile.
+  Vulkan device). LibRaw OpenMP is on for that gate and for the MSVC CTest
+  job. It used to be forced off on the gate because FindOpenMP's try-run
+  could not load libgomp; the compiler bin directory is on PATH now, and
+  `SPEKTRALAB_CI_NO_OPENMP=1` is still the escape hatch. The MinGW release
+  cross build keeps OpenMP when `libgomp.a` exists and drops it, serial, when
+  it does not (Homebrew's MinGW).
 
 
 

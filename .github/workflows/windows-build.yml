@@ -44,6 +44,7 @@ jobs:
           update: false
           install: >-
             mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-libgomp
             mingw-w64-x86_64-make
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-glslang
@@ -55,8 +56,10 @@ jobs:
         run: engine/setup-libraw.ps1 -DependencyDirectory ..\deps
 
       - name: Configure and build the engine
-        env:
-          SPEKTRALAB_CI_NO_OPENMP: '1'
+        # LibRaw OpenMP stays at its default (ON). g++ and libgomp-1.dll are
+        # both in /mingw64/bin, and build-windows.ps1 puts that directory on
+        # PATH before CMake's FindOpenMP try-run. SPEKTRALAB_CI_NO_OPENMP=1
+        # remains the escape hatch when a toolchain cannot see OpenMP.
         # The build script is PowerShell, but the MinGW prefix is only on PATH
         # inside an msys2 shell step. Resolve Windows paths there and hand them
         # to pwsh explicitly (cygpath -m keeps forward slashes, which
