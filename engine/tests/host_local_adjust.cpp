@@ -336,8 +336,60 @@ void set_local_threads(const char* value) {
 #endif
 }
 
+void setenv_grade(const char* value) {
+#ifdef _WIN32
+    _putenv_s("SPEKTRALAB_LOCAL_GRADE", value ? value : "");
+#else
+    if (value) setenv("SPEKTRALAB_LOCAL_GRADE", value, 1);
+    else unsetenv("SPEKTRALAB_LOCAL_GRADE");
+#endif
+}
+
 // Every grade branch, on every mask kind, must match the one-thread result
-// bit for bit. The parallel path is a row split of the same double arithmetic.
+// bit for bit. The parallel path is a row split of the same arithmetic.
+int srgb8(float linear) {
+    if (!(linear > 0.0f)) return 0;
+    if (linear >= 1.0f) return 255;
+    const float e = linear <= 0.0031308f ? 12.92f * linear : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+    return int(std::lround(std::clamp(e, 0.0f, 1.0f) * 255.0f));
+}
+
+// Float colour math is the default. It has to stay within one 8-bit code of
+// the double path on a grade that exercises every knob, and the two thread
+// counts of one precision stay bit-exact.
+void test_float_grade_tolerance() {
+    const Image img = make_scene(256, 192);
+    spk::Json layers = spk::Json::array();
+    spk::Json radial = make_layer("radial", false, 0.4, 0.8);
+    radial.set("contrast", spk::Json(40.0));
+    radial.set("saturation", spk::Json(-30.0));
+    radial.set("temperature", spk::Json(25.0));
+    radial.set("tint", spk::Json(-15.0));
+    radial.set("highlights", spk::Json(20.0));
+    radial.set("shadows", spk::Json(-25.0));
+    layers.push(std::move(radial));
+    layers.push(make_layer("linear", true, 0.5, -0.6));
+    spk::Json adjustments = spk::Json::object();
+    adjustments.set("localAdjustments", std::move(layers));
+    const std::vector<spkhost::LocalLayer> parsed = parse_layers(adjustments);
+    set_local_threads("1");
+    setenv_grade("double");
+    const std::vector<float> precise = graded(img, parsed);
+    setenv_grade("float");
+    const std::vector<float> narrow = graded(img, parsed);
+    setenv_grade(nullptr);
+    int max_code = 0;
+    double max_linear = 0.0;
+    for (size_t i = 0; i < precise.size(); ++i) {
+        max_linear = std::max(max_linear, std::abs(double(precise[i]) - double(narrow[i])));
+        max_code = std::max(max_code, std::abs(srgb8(precise[i]) - srgb8(narrow[i])));
+    }
+    std::cout << "local grade float vs double: max linear " << max_linear << ", max 8-bit code " << max_code
+              << "\n";
+    require(max_code <= 1, "float local grade moves an 8-bit code by more than 1");
+    set_local_threads(nullptr);
+}
+
 void test_threads_bit_exact() {
     const Image img = make_scene(512, 384);
     spk::Json layers = spk::Json::array();
@@ -449,6 +501,7 @@ int main() {
         test_fallbacks();
         test_brush();
         test_threads_bit_exact();
+        test_float_grade_tolerance();
         test_timing();
         std::cout << "host local adjust: subject mask, parsing and clamping passed\n";
         return 0;

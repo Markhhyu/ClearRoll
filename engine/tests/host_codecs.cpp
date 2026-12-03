@@ -380,6 +380,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        require(spkhost::output_encode_lut_self_check(), "encode LUT disagrees with lround(cctf_encode)");
         cineon_tiff(dir);
         jpeg_thumbnail_scale(dir);
         constexpr int w = 513, h = 259;
