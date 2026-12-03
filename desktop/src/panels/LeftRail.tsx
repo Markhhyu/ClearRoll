@@ -54,6 +54,7 @@ import { clamp } from '@shared/params';
 import { useOutput } from '../canvas/output';
 import { paintOutput } from '../image/colorSpace';
 import { FilmTrials } from './FilmTrials';
+import { applyPreset, usePresets } from '../state/presets';
 import { StockList } from './StockList';
 import { settingsStore, useSettings } from '../state/settings';
 import { supportsTriXD76 } from '@shared/params';
@@ -72,6 +73,36 @@ import { CollageDialog } from '../export/CollageDialog';
 import { InstantCaptionEditor } from './InstantCaptionEditor';
 import { InstantPrintFit } from './InstantPrintFit';
 
+function PresetSection() {
+  const presets = usePresets((s) => s.presets);
+  const ready = usePresets((s) => s.ready);
+  const error = usePresets((s) => s.error);
+  if (!ready) return null;
+  return (
+    <Section id="presets" title={tz('Presets', '预设')}>
+      {presets.length === 0 ? (
+        <p className="caption">{tz('No presets installed.', '尚未安装预设。')}</p>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'calc(4px * var(--ui-scale))' }}>
+          {presets.map((preset) => (
+            <button
+              key={preset.id}
+              className="pill-menu"
+              data-testid="preset-apply"
+              title={preset.pack ? `${preset.pack.id} ${preset.pack.version}` : undefined}
+              onClick={() => applyPreset(preset.id)}
+            >
+              {preset.name}
+              {preset.pack && <span className="caption"> · {tz('pack', '包')}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && <p className="caption" role="alert">{error}</p>}
+    </Section>
+  );
+}
+
 export function LeftRail() {
   const { t: tr } = useI18n();
   return (
@@ -82,6 +113,7 @@ export function LeftRail() {
         <NavigatorSection />
         <PairSection />
         <FilmSection />
+        <PresetSection />
         <PrintSection />
         <EnlargerSection />
         <CropSection />

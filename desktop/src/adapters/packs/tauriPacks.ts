@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { inTauri } from '../../host/transport';
-import type { PackInstallResult, PackPort, InstalledPack } from '../../ports/packs';
+import type { PackInstallResult, PackPort, PackPreset, InstalledPack } from '../../ports/packs';
 
 export function createTauriPackPort(): PackPort {
   return {
@@ -21,6 +21,10 @@ export function createTauriPackPort(): PackPort {
     async profileRoots(refs) {
       if (!inTauri()) return [];
       return invoke<string[]>('pack_profile_roots', { refs });
+    },
+    async presets() {
+      if (!inTauri()) return [];
+      return invoke<PackPreset[]>('pack_presets');
     },
   };
 }

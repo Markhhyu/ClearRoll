@@ -18,7 +18,10 @@ import {
   encodePresets,
   patchFromPreset,
 } from '@shared/presets';
+import { decodeFilmParams } from '@shared/params';
+import { decodeAdjustments } from '@shared/adjustments';
 import { platform } from '../platform';
+import { packPort, type PackPreset } from '../ports/packs';
 import { sessionStore, setAdjustments, setParams } from './session';
 
 interface PresetsState {
@@ -39,19 +42,41 @@ const set = store.setState;
 let saveQueue: Promise<void> = Promise.resolve();
 
 function persist(): Promise<void> {
-  const presets = get().presets;
+  // Pack presets live in their archives; only user presets are saved here.
+  const presets = get().presets.filter((preset) => !preset.pack);
   saveQueue = saveQueue
     .then(() => platform().storeWrite(PRESETS_STORE_AREA, PRESETS_STORE_NAME, encodePresets({ schemaVersion: PRESETS_SCHEMA_VERSION, presets })))
     .catch((e: unknown) => set({ error: `Could not save presets: ${String(e)}` }));
   return saveQueue;
 }
 
-/** Load the saved presets once at startup. */
+function packPresets(entries: readonly PackPreset[]): Preset[] {
+  const out: Preset[] = [];
+  for (const [index, entry] of entries.entries()) {
+    const payload = entry.payload as Record<string, unknown> | null;
+    if (!payload || typeof payload !== 'object' || payload.kind !== 'edit') continue;
+    if (!payload.params || typeof payload.params !== 'object') continue;
+    out.push({
+      id: `pack:${entry.pack.id}@${entry.pack.version}:${index}`,
+      name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : entry.pack.name ?? entry.pack.id,
+      createdAt: 0,
+      params: decodeFilmParams(payload.params),
+      adjustments: decodeAdjustments(payload.adjustments),
+      pack: { id: entry.pack.id, version: entry.pack.version },
+    });
+  }
+  return out;
+}
+
+/** Load the saved presets and the installed preset packs once at startup. */
 export async function bootPresets(): Promise<void> {
   try {
-    const raw = await platform().storeRead(PRESETS_STORE_AREA, PRESETS_STORE_NAME).catch(() => null);
+    const [raw, packed] = await Promise.all([
+      platform().storeRead(PRESETS_STORE_AREA, PRESETS_STORE_NAME).catch(() => null),
+      packPort().presets().catch(() => [] as PackPreset[]),
+    ]);
     const file: PresetsFile = decodePresets(raw);
-    set({ presets: file.presets, ready: true });
+    set({ presets: [...packPresets(packed), ...file.presets], ready: true });
   } catch (e) {
     set({ ready: true, error: `Could not load presets: ${String(e)}` });
   }
@@ -81,15 +106,23 @@ export function applyPreset(id: string): boolean {
   const patch = patchFromPreset(preset);
   setParams(() => patch.params);
   setAdjustments(() => patch.adjustments);
+  if (preset.pack) {
+    const s = sessionStore.getState();
+    if (s.sidecar) sessionStore.setState({
+      sidecar: { ...s.sidecar, packs: { ...(s.sidecar.packs ?? {}), preset: preset.pack } },
+    });
+  }
   return true;
 }
 
 export async function deletePreset(id: string): Promise<void> {
+  if (get().presets.find((p) => p.id === id)?.pack) return;
   set({ presets: get().presets.filter((p) => p.id !== id), error: null });
   await persist();
 }
 
 export async function renamePreset(id: string, name: string): Promise<void> {
+  if (get().presets.find((p) => p.id === id)?.pack) return;
   const trimmed = name.trim();
   if (!trimmed) return;
   set({ presets: get().presets.map((p) => (p.id === id ? { ...p, name: trimmed } : p)), error: null });

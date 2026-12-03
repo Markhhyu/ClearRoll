@@ -469,6 +469,7 @@ pub fn run() {
             packs::pack_list,
             packs::pack_uninstall,
             packs::pack_profile_roots,
+            packs::pack_presets,
             frame_cache_key,
             frame_cache_read,
             frame_cache_write,

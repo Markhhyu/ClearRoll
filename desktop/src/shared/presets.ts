@@ -6,6 +6,7 @@
 
 import type { Adjustments } from './adjustments';
 import type { FilmParams } from './params';
+import type { PackRef } from './sidecar';
 
 export const PRESETS_STORE_AREA = 'Presets';
 export const PRESETS_STORE_NAME = 'presets.json';
@@ -17,6 +18,8 @@ export interface Preset {
   createdAt: number;
   params: FilmParams;
   adjustments: Adjustments;
+  /** Present on a preset that ships in a content pack; those are read-only. */
+  pack?: PackRef;
 }
 
 export interface PresetsFile {
@@ -59,12 +62,15 @@ export function decodePresets(raw: unknown): PresetsFile {
     if (typeof p.name !== 'string') continue;
     if (!p.params || typeof p.params !== 'object' || !p.adjustments || typeof p.adjustments !== 'object') continue;
     seen.add(p.id);
+    const pack = p.pack && typeof p.pack === 'object' && typeof p.pack.id === 'string' && typeof p.pack.version === 'string'
+      ? { id: p.pack.id, version: p.pack.version } : undefined;
     presets.push({
       id: p.id,
       name: p.name,
       createdAt: typeof p.createdAt === 'number' ? p.createdAt : 0,
       params: clone(p.params as FilmParams),
       adjustments: clone(p.adjustments as Adjustments),
+      ...(pack ? { pack } : {}),
     });
   }
   return { schemaVersion: PRESETS_SCHEMA_VERSION, presets };
