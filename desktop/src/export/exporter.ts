@@ -8,7 +8,7 @@ import type { FileMetadata, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
 import { type FilmParams, type FeatureGate, filmFormatMM, fullDelta, normalizeStockPair } from '@shared/params';
 import { type DecodeSettings, type PackRefs, type Sidecar, decodeSidecar, newSidecar } from '@shared/sidecar';
-import { missingPackRefsFor, packLabel } from '@shared/packRefs';
+import { outdatedLabel, packLabel, packStatusFor } from '@shared/packRefs';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import type { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
@@ -294,10 +294,14 @@ export async function exportFrame(
   const cancelled = () => control.cancelled?.() ?? false;
   try {
     if (cancelled()) return { kind: 'cancelled' };
-    const missing = missingPackRefsFor(f.packs, f.params, catalog);
-    if (missing.length) {
-      throw new Error(tz(`Install content pack ${packLabel(missing)} before exporting this frame.`,
-        `请先安装内容包 ${packLabel(missing)} 再导出这张照片。`));
+    const packs = packStatusFor(f.packs, f.params, catalog);
+    if (packs.missing.length) {
+      throw new Error(tz(`Install content pack ${packLabel(packs.missing)} before exporting this frame.`,
+        `请先安装内容包 ${packLabel(packs.missing)} 再导出这张照片。`));
+    }
+    if (packs.outdated.length) {
+      throw new Error(tz(`Re-link content pack ${outdatedLabel(packs.outdated)} before exporting this frame.`,
+        `请先重新链接内容包 ${outdatedLabel(packs.outdated)} 再导出这张照片。`));
     }
     const view = recipeView(r, f, control);
     if (f.pair && !methods?.includes('open_pair')) throw new Error(tz('This engine cannot export half-frame pairs. Update the engine.', '此引擎无法导出半格拼接，请更新引擎。'));
