@@ -13,9 +13,10 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock('./displayCache', () => ({ displayCacheKey: fake.key, readDisplayCache: fake.read, writeDisplayCache: fake.write,
   forgetDisplayMemoryCache: fake.forget, peekDisplayCache: vi.fn(() => null) }));
-vi.mock('./frames', () => ({ frameImages: fake.frames, makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
+vi.mock('./frames', () => ({ frameImages: fake.frames }));
+vi.mock('../image/thumbnail', () => ({ makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
 vi.mock('./thumbs', () => ({ thumbs: { reset: vi.fn(), setPaused: fake.pauseThumbs, setPrint: vi.fn() } }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({
   open: fake.open, close: fake.close, renderView: fake.renderView, renderSource: fake.renderSource,
   thumbnail: fake.thumbnail, setParams: async () => ({}),
 }) }));

@@ -9,7 +9,7 @@ const fake = vi.hoisted(() => ({ source: vi.fn(), pick: vi.fn(), redecode: vi.fn
   render: vi.fn(async () => ({ width: 6, height: 4, data: new Uint8Array(96), colorSpace: 'sRGB', ms: 1, tier: 'preview' })),
   save: vi.fn(async () => ''), thumbnail: vi.fn(),
 }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({
   renderSource: fake.source, pickNeutral: fake.pick, redecode: fake.redecode, render: fake.render,
   setParams: async () => ({}), close: async () => {}, thumbnail: fake.thumbnail,
   open: async () => ({ session: 's2', width: 6, height: 4, kind: 'raw' }),

@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { PillMenu, ToggleRow } from '../controls/controls';
 import { host } from '../host/client';
 import { inTauri } from '../host/transport';
@@ -23,21 +22,24 @@ export function DiagnosticSettings({ paths, hello, includePaths }: { paths: AppP
   const [error, setError] = useState('');
   useEffect(() => {
     let alive = true;
-    if (inTauri()) void invoke<DiagnosticStatus>('diagnostics_get').then((s) => { if (alive) { setStatus(s); setDraft(s.settings); } }).catch((e) => { if (alive) setError(String(e)); });
+    if (inTauri()) void platform().diagnosticsGet().then((v) => {
+      const s = v as DiagnosticStatus;
+      if (alive) { setStatus(s); setDraft(s.settings); }
+    }).catch((e) => { if (alive) setError(String(e)); });
     return () => { alive = false; };
   }, []);
   const action = async (fn: () => Promise<void>) => {
     setBusy(true); setError(''); setNotice(''); try { await fn(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
   const save = async (settings: DiagnosticConfig) => {
-    const s = await invoke<DiagnosticStatus>('diagnostics_set', { settings }); setStatus(s); setDraft(s.settings);
+    const s = await platform().diagnosticsSet(settings) as DiagnosticStatus; setStatus(s); setDraft(s.settings);
     setNotice(tz('Saved. Host verbosity and node timings apply on the next engine restart; a new log directory applies on the next app launch.', '已保存。宿主日志和逐节点计时在下次重启引擎时生效；日志目录在下次启动应用时生效。'));
   };
   const bundle = () => void action(async () => {
     const path = await platform().pickSave(tz('Save diagnostic bundle', '保存诊断包'), 'SpektraLab-diagnostics.zip', 'zip');
     if (!path) return;
     const [d, memory] = await Promise.all([host().diagnostics(), host().memoryReport().catch(() => null)]);
-    const result = await invoke<string>('diagnostics_save_bundle', { path, summary: diagnosticReport(paths, hello, d, includePaths, memory), includePaths });
+    const result = await platform().diagnosticsSaveBundle(path, diagnosticReport(paths, hello, d, includePaths, memory), includePaths);
     setNotice(`${tz('Saved', '已保存')}: ${result}`);
   });
   return <>
@@ -67,7 +69,7 @@ export function DiagnosticSettings({ paths, hello, includePaths }: { paths: AppP
       <p className="caption">{tz('Oldest owned log files are removed at launch, after changing limits and periodically while the engine is idle. The active log is kept; older rotations can be removed.', '启动时、修改上限后及引擎空闲时定期清理最旧的本应用日志。保留当前正在写入的日志，之前轮换的日志可以清理。')}</p>
       <div className="row" style={{ gap: 8 }}>
         <button className="btn" disabled={busy} onClick={() => void action(() => save(draft))}>{tz('Apply retention', '应用保留设置')}</button>
-        <button className="btn" disabled={busy} onClick={() => void action(async () => { const count = await invoke<number>('diagnostics_clear_logs'); setNotice(`${tz('Logs removed', '已清理日志')}: ${count}`); })}>{tz('Clear old logs', '清空旧日志')}</button>
+        <button className="btn" disabled={busy} onClick={() => void action(async () => { const count = await platform().diagnosticsClearLogs(); setNotice(`${tz('Logs removed', '已清理日志')}: ${count}`); })}>{tz('Clear old logs', '清空旧日志')}</button>
       </div>
       <p className="caption mono" style={{ overflowWrap: 'anywhere' }}>{status.directory}</p>
       {draft.directory && draft.directory !== status.directory && <p className="caption mono">{tz('Next launch', '下次启动')}: {draft.directory}</p>}

@@ -71,12 +71,12 @@ import { HistogramOverlay, histogramOf, type Histogram } from './histogram';
 import { publishOutput } from './output';
 import { useI18n } from '../i18n';
 import { settingsStore, useSettings } from '../state/settings';
-import { resolveDisplaySpace } from './colorSpace';
+import { resolveDisplaySpace } from '../image/colorSpace';
 import { inTauri } from '../host/transport';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
-import { clampZoom } from './zoom';
+import { clampZoom } from '@shared/zoom';
 import { cardStrips, computeLayout, type Layout } from './layout';
 
 // The surround is the colour the GL viewport is cleared to, so it is the empty

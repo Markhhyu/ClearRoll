@@ -19,7 +19,7 @@ import { type Adjustments, CURVE_TABLE_SIZE, SRGB_MID_GREY, curveTables, layer2U
 import { type Geometry, type GeometryUniform, GEOMETRY_DEFAULT, outputPoint, uniform } from '@shared/geometry';
 import type { DisplaySpace } from '@shared/protocol';
 import type { RgbaImage } from '../host/client';
-import { previewSpace } from './colorSpace';
+import { previewSpace } from '../image/colorSpace';
 
 /** Source UV → the geometry already baked into a host frame, column-major. */
 export function processedImageMap(g: Geometry | undefined, native: { width: number; height: number }): Float32Array {

@@ -13,7 +13,7 @@ const fake = vi.hoisted(() => ({ sidecars: new Map<string, unknown>(), pairs: ne
   params: vi.fn(async () => ({})), close: vi.fn(async () => {}), pick: vi.fn(),
 }));
 const entry = (path: string) => ({ path, name: path.split('/').pop()!, size: 1, mtime_ms: 1 });
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({
   openPair: fake.open, updatePair: fake.update, renderView: fake.render, setParams: fake.params, close: fake.close,
   sceneLatitude: fake.latitude, pickNeutral: fake.pick, thumbnail: async () => { throw new Error('No fixture thumbnail'); },
 }) }));

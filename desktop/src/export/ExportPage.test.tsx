@@ -33,7 +33,7 @@ vi.mock('../state/settings', () => {
 vi.mock('../host/client', () => ({ host: () => ({ transport: { request: fake.request }, renderProof: fake.renderProof, cancel: fake.cancel, probe: fake.probe, onEvent: fake.onEvent }) }));
 vi.mock('../platform', async (original) => ({ ...await original<typeof PlatformModule>(), platform: () => fake }));
 vi.mock('../canvas/output', () => ({ useOutput: () => fake.output }));
-vi.mock('../canvas/colorSpace', () => ({ paintOutput: fake.paint }));
+vi.mock('../image/colorSpace', () => ({ paintOutput: fake.paint }));
 vi.mock('../state/library', () => {
   const lib = libState;
   return {

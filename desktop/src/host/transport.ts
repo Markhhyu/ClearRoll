@@ -5,21 +5,14 @@
 // (`browserShim.ts`) that the Playwright layout harness and `vite` alone use.
 
 import type { HostState } from '@shared/protocol';
+import { HostCallError } from '../ports/host';
 
 export interface Reply {
   result: Record<string, unknown>;
   payload: Uint8Array;
 }
 
-export class HostCallError extends Error {
-  code: string;
-  method: string;
-  constructor(method: string, code: string, message: string) {
-    super(message);
-    this.code = code;
-    this.method = method;
-  }
-}
+export { HostCallError };
 
 export interface RequestOptions {
   timeoutMs?: number;

@@ -20,23 +20,14 @@ import { browserTransport } from './browserShim';
 import { tauriTransport } from './tauriTransport';
 import { HostCallError, inTauri, type Transport } from './transport';
 import { wireAdjustments, type Adjustments } from '@shared/adjustments';
+import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { HalfFramePair } from '@shared/pair';
 
 export { HostCallError };
 
 /** Display-encoded top-first pixels. RGBA16 is little-endian UNORM16. */
-export interface RgbaImage {
-  width: number;
-  height: number;
-  data: Uint8Array;
-  format?: 'rgba8' | 'rgba16';
-  colorSpace: string;
-  /** Geometry already committed by render_view; undefined for legacy/raw previews. */
-  processedGeometry?: Geometry;
-  nativeSize?: { width: number; height: number };
-  pairInfo?: PairInfo;
-}
+export type RgbaImage = DisplayImage;
 
 export interface RenderReply extends RgbaImage {
   tier: Tier;

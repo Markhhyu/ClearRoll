@@ -15,18 +15,14 @@ import {
   type LibraryFilters,
   type Rating,
   type SortSetting,
-  CATALOG_STORE_AREA,
-  CATALOG_STORE_NAME,
   FILTERS_DEFAULT,
   SORT_DEFAULT,
   addImportedFiles,
   createCollection,
   createSmartCollection,
-  decodeCatalog,
   deleteCollection,
   deleteSmartCollection,
   emptyCatalog,
-  encodeCatalog,
   filterEntries,
   folderContains,
   removeEntries,
@@ -39,12 +35,13 @@ import {
   updateEntries,
 } from '@shared/catalog';
 import { type FileEntry, baseName, joinPath, platform } from '../platform';
-import { displayImage, host } from '../host/client';
-import type { RgbaImage } from '../host/client';
-import type { ImageInfo, ProbeResult } from '@shared/protocol';
-import type { Transport } from '../host/transport';
-import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
-import { openCollection } from './session';
+import { hostPort } from '../ports/host';
+import { poolPort } from '../ports/pool';
+import { catalogPort } from '../ports/catalog';
+import type { DisplayImage } from '@shared/displayImage';
+import type { ProbeResult } from '@shared/protocol';
+import { openCollectionFromLibrary } from '../app/openCollection';
+import { currentSelection } from '../app/selection';
 import { thumbs } from './thumbs';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
@@ -119,7 +116,7 @@ let saveQueue: Promise<void> = Promise.resolve();
 function persist() {
   const catalog = store().catalog;
   saveQueue = saveQueue
-    .then(() => platform().storeWrite(CATALOG_STORE_AREA, CATALOG_STORE_NAME, encodeCatalog(catalog)))
+    .then(() => catalogPort().save(catalog))
     .catch((e: unknown) => set({ error: `Could not save the catalog: ${String(e)}` }));
   return saveQueue;
 }
@@ -150,33 +147,26 @@ async function toJpeg(image: { width: number; height: number; data: Uint8Array }
 }
 
 /** Read the embedded preview for RAW or a resized image for raster files. */
-async function readThumb(
-  entry: CatalogEntry, transport: Pick<Transport, 'request'> | null = null,
-): Promise<string | null> {
+async function readThumb(entry: CatalogEntry, worker: number | null = null): Promise<string | null> {
   const embeddedOnly = isRawPath(entry.path);
-  let preview: RgbaImage;
-  if (transport) {
-    // A pool worker answers `thumbnail` without owning a session.
-    const reply = await transport.request('thumbnail',
-      { path: entry.path, long_edge: THUMB_EDGE, ...(embeddedOnly ? { embedded_only: true } : {}) }, { timeoutMs: 60_000 });
-    preview = displayImage((reply.result as { image: ImageInfo }).image, reply.payload);
-  } else {
-    preview = await host().thumbnail(entry.path, THUMB_EDGE, embeddedOnly);
-  }
+  // A pool worker answers `thumbnail` without owning a session.
+  const preview: DisplayImage = worker !== null
+    ? await poolPort().thumbnail(worker, entry.path, THUMB_EDGE, embeddedOnly)
+    : await hostPort().thumbnail(entry.path, THUMB_EDGE, embeddedOnly);
   const jpeg = await toJpeg(preview);
   if (!jpeg) return null;
-  await platform().catalogThumbSave(entry.path, jpeg).catch(() => '');
+  await catalogPort().thumbSave(entry.path, jpeg).catch(() => '');
   return bytesToDataUrl(jpeg);
 }
 
 /** Read one file's EXIF capture time through the same transport as its preview.
  *  A file the host cannot probe keeps no `capturedAt`; sorting falls back to mtime. */
-async function readCapturedAt(transport: Pick<Transport, 'request'> | null, path: string): Promise<string | null> {
+async function readCapturedAt(worker: number | null, path: string): Promise<string | null> {
   try {
-    const reply = transport
-      ? await transport.request('probe', { path }, { timeoutMs: 30_000 })
-      : await host().transport.request('probe', { path }, { timeoutMs: 30_000 });
-    const metadata = (reply.result as unknown as ProbeResult).metadata;
+    const reply: ProbeResult = worker !== null
+      ? await poolPort().probe(worker, path)
+      : await hostPort().probe(path);
+    const metadata = reply.metadata;
     const raw = metadata?.datetime_original;
     return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
   } catch {
@@ -237,10 +227,10 @@ export function hydrateThumbs(skip?: ReadonlySet<string>): void {
 
 /** Load the catalog and whatever thumbnails were cached last session. */
 export async function bootLibrary(): Promise<void> {
-  const decoded = decodeCatalog(await platform().storeRead(CATALOG_STORE_AREA, CATALOG_STORE_NAME).catch(() => null));
+  const decoded = await catalogPort().load();
   const thumbs: Record<string, string> = {};
   await Promise.all(decoded.entries.filter((e) => e.thumb).map(async (entry) => {
-    const base64 = await platform().catalogThumbRead(entry.path).catch(() => null);
+    const base64 = await catalogPort().thumbRead(entry.path).catch(() => null);
     if (base64) thumbs[entry.path] = base64ToDataUrl(base64);
   }));
   set({ catalog: decoded, thumbs, ready: true, open: decoded.entries.length > 0 });
@@ -278,10 +268,10 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
     const total = pending.length;
     const progressText = (done: number) => tz(`Reading previews (${done}/${total})…`, `正在读取预览（${done}/${total}）…`);
     set({ catalog, busy: progressText(0), progress: { done: 0, total } });
-    const wantPool = total >= IMPORT_POOL_MIN && poolAvailable();
+    const wantPool = total >= IMPORT_POOL_MIN && poolPort().available();
     if (wantPool) {
       try {
-        poolWorkers = (await poolEnsure(Math.min(POOL_MAX_WORKERS, Math.max(2, Math.ceil(total / 40))))).workers;
+        poolWorkers = (await poolPort().ensure(Math.min(poolPort().maxWorkers, Math.max(2, Math.ceil(total / 40))))).workers;
         platform().log('info', `thumbnail pool: ${poolWorkers} worker(s) for ${total} preview(s)`);
       } catch (e) {
         platform().log('warn', `thumbnail pool unavailable: ${String(e)}`);
@@ -293,7 +283,7 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
     let next = 0;
     const failures: string[] = [];
     const worker = async (lane: number) => {
-      const transport = poolWorkers > 1 ? poolTransport(lane % poolWorkers) : null;
+      const laneWorker = poolWorkers > 1 ? lane % poolWorkers : null;
       for (;;) {
         if (importCancelled) return;
         const index = next++;
@@ -302,8 +292,8 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
         if (!entry) return;
         attempted.add(entry.path);
         try {
-          const url = await readThumb(entry, transport);
-          const capturedAt = await readCapturedAt(transport, entry.path);
+          const url = await readThumb(entry, laneWorker);
+          const capturedAt = await readCapturedAt(laneWorker, entry.path);
           recordPreview(entry.path, url, capturedAt);
           if (!url) failures.push(entry.path);
         } catch {
@@ -328,7 +318,7 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
     set({ error: `Import failed: ${String(e)}` });
   } finally {
     if (poolWorkers > 1) {
-      await poolShutdown().catch((e) => platform().log('error', `thumbnail pool shutdown: ${String(e)}`));
+      await poolPort().shutdown().catch((e) => platform().log('error', `thumbnail pool shutdown: ${String(e)}`));
     }
     importing = false;
     set({ busy: null, progress: null });
@@ -341,7 +331,7 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
 export async function removeFromCatalog(paths: string[] = store().selection): Promise<void> {
   if (paths.length === 0) return;
   for (const path of paths) {
-    await platform().catalogThumbRemove(path).catch(() => undefined);
+    await catalogPort().thumbRemove(path).catch(() => undefined);
   }
   const thumbs = { ...store().thumbs };
   for (const path of paths) delete thumbs[path];
@@ -364,8 +354,7 @@ export async function renameEntryFile(path: string, newName: string): Promise<vo
     return;
   }
   // Renaming the open frame would leave the editor writing to the old path.
-  const session = await import('./session');
-  if (session.sessionStore.getState().selection === path) {
+  if (currentSelection() === path) {
     set({ error: 'Close the photograph in Develop before renaming it.' });
     return;
   }
@@ -386,8 +375,8 @@ export async function renameEntryFile(path: string, newName: string): Promise<vo
     try {
       const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
       const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-      await platform().catalogThumbSave(target, bytes);
-      await platform().catalogThumbRemove(path).catch(() => undefined);
+      await catalogPort().thumbSave(target, bytes);
+      await catalogPort().thumbRemove(path).catch(() => undefined);
     } catch {
       // A missing preview is recoverable: hydration regenerates it.
     }
@@ -646,7 +635,7 @@ export async function openSelection(paths: string[] = store().selection, focusPa
   const active = picked.includes(focus) ? focus : picked[picked.length - 1];
   if (!active) return;
   set({ open: false, selection: picked, anchor: active });
-  await openCollection(folder, files, active, picked);
+  await openCollectionFromLibrary(folder, files, active, picked);
 }
 
 export function clearError() {

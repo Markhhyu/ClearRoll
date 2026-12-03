@@ -9,7 +9,7 @@ const writes: { area: string; name: string; value: unknown }[] = [];
 
 const { openCollection } = vi.hoisted(() => ({ openCollection: vi.fn(async () => {}) }));
 
-vi.mock('./session', () => ({ openCollection }));
+vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: openCollection }));
 vi.mock('../host/client', () => ({ host: () => ({}) }));
 vi.mock('../platform', () => ({
   baseName: (path: string) => path.split(/[\\\\/]/).pop() ?? path,
