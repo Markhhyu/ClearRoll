@@ -7,7 +7,7 @@ import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, SegmentedSwitch,
 import { INSTANT_PAPER_GROUPS, INSTANT_PAPER_STYLES, instantFrameFamily } from '@shared/instantFrame';
 import { isChinese, t, tz } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
-import { editRadialMask, editBrushMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFilmFrame, setFilmSide, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
+import { editRadialMask, editBrushMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFrameBorder, setFilmFrame, setFilmSide, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
 import { settingsStore, useSettings } from '../state/settings';
 import { InstantCaptionEditor } from './InstantCaptionEditor';
 import { InstantPrintFit } from './InstantPrintFit';
@@ -402,7 +402,9 @@ function FilmFormatSection() {
   const cardVisible = useSettings((s) => s.instantCardVisible);
   const development = useSettings((s) => s.instantDevelopment);
   const gloss = useSettings((s) => s.instantGloss);
-  const paper = useSettings((s) => s.instantPaper);
+  const setting = useSettings((s) => s.instantPaper);
+  const frameBorder = useSession((s) => s.sidecar.border);
+  const paper = frameBorder ?? setting;
   const developmentRun = useSettings((s) => s.instantDevelopmentRun);
   const instant = instantFrameFamily(p.filmStock);
   const isCustom = p.filmFrame === FILM_FRAME_CUSTOM.id;
@@ -511,7 +513,7 @@ function FilmFormatSection() {
               group: tz(INSTANT_PAPER_GROUPS.find((g) => g.id === style.group)?.name.en ?? 'Classic',
                 INSTANT_PAPER_GROUPS.find((g) => g.id === style.group)?.name.zh ?? '经典'),
             }))}
-            onChange={(v) => settingsStore.getState().set('instantPaper', v)}
+            onChange={(v) => { setFrameBorder(v); settingsStore.getState().set('instantPaper', v); }}
             testId="instant-paper"
             disabled={!!cardHeldReason}
             reason={cardHeldReason}

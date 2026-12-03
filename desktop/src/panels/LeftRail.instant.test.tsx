@@ -25,7 +25,7 @@ vi.mock('../state/session', async () => {
     canMakePair: () => false, makePair: vi.fn(),
     copySettings: vi.fn(), pasteSettings: vi.fn(), setGeometry: vi.fn(), setPages: vi.fn(), syncSettings: vi.fn(),
     zoomToFit: vi.fn(), setView: vi.fn(), setTool: vi.fn(), changeFilmBody: vi.fn(), advanceFilm: vi.fn(), flipFilmGate: vi.fn(),
-    requestAutoLevel: vi.fn(),
+    requestAutoLevel: vi.fn(), setFrameBorder: vi.fn(),
   };
 });
 vi.mock('../state/settings', () => {

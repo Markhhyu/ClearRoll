@@ -30,6 +30,7 @@ import {
   setEnlarger,
   resetEnlarger,
   updatePair,
+  setFrameBorder,
   canMakePair,
   makePair,
   requestAutoLevel,
@@ -398,7 +399,9 @@ function FilmSection() {
  * the point of a border is what it looks like.
  */
 function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | null; paperSupported: boolean }) {
-  const paper = useSettings((s) => s.instantPaper);
+  const setting = useSettings((s) => s.instantPaper);
+  const frameBorder = useSession((s) => s.sidecar.border);
+  const paper = frameBorder ?? setting;
   const current = instantPaperStyle(paper);
   const [group, setGroup] = useState<InstantPaperGroup>(current.group);
   const swatchFamily: InstantFrameFamily = family ?? 'polaroid600';
@@ -433,7 +436,7 @@ function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | 
               className={'paper-swatch' + (style.id === current.id ? ' on' : '')}
               title={name}
               data-paper={style.id}
-              onClick={() => settingsStore.getState().set('instantPaper', style.id)}
+              onClick={() => { setFrameBorder(style.id); settingsStore.getState().set('instantPaper', style.id); }}
             >
               <span className="paper-card" style={paint}>
                 <span className="paper-window" />

@@ -74,7 +74,7 @@ function TrialSheet({ close }: { close: () => void }) {
         native: nativeSize ?? undefined, metadata, pair, pairInfo,
       }, catalog, gate, recalculate, () => obsolete, settingsStore.getState(),
       instantCaptionSettings(),
-      { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper: settingsStore.getState().instantPaper });
+      { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper: sidecar.border ?? settingsStore.getState().instantPaper });
       if (!item || 'error' in item) throw Error(item?.error ?? tz('Cancelled', '已取消'));
       const frame = item.frame;
       const display = source.displaySpace ?? 'srgb';

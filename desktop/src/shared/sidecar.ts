@@ -48,6 +48,8 @@ export interface Sidecar {
   solvedEV?: number | null;
   placementNeedsFit: boolean;
   packs?: PackRefs;
+  /** The instant card's paper border; absent uses the app's default style. */
+  border?: string;
   state: FrameState;
   /** Everything as read, for the keys the port carries but does not model. */
   raw: Record<string, unknown>;
@@ -115,6 +117,7 @@ export function decodeSidecar(raw: unknown): Sidecar {
     solvedEV: typeof o.solvedEV === 'number' ? o.solvedEV : null,
     placementNeedsFit: o.placementNeedsFit === true,
     packs: decodePackRefs(o.packs),
+    border: typeof o.border === 'string' && o.border ? o.border : undefined,
     state: decodeState(o.state),
     raw: o,
   };
@@ -151,6 +154,8 @@ export function encodeSidecar(s: Sidecar): Record<string, unknown> {
   else delete out.placementNeedsFit;
   if (s.packs && Object.keys(s.packs).length) out.packs = s.packs;
   else delete out.packs;
+  if (s.border) out.border = s.border;
+  else delete out.border;
   out.state = { [s.state]: {} };
   // `source` is written by the core from the file itself.
   return out;

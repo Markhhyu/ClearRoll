@@ -166,7 +166,7 @@ export async function captureExportFrames(
           caption: captionFor(captionMeta, params.filmStock),
           development: finish.development,
           gloss: finish.gloss,
-          paper: finish.paper,
+          paper: sidecar.border ?? finish.paper,
           scenePlacement: sidecar.placementNeedsFit ? { ...latitudeRequest(params.sceneLatitude), region: pairFitRegion(pair, params.placementIsRight) } : undefined,
           scenePlacementSide: sidecar.placementNeedsFit && params.placementIsRight ? 'right' : undefined,
         }) });
@@ -191,7 +191,7 @@ export async function captureExportFrames(
         caption: captionFor(captionMeta, params.filmStock),
         development: finish.development,
         gloss: finish.gloss,
-        paper: finish.paper,
+        paper: sidecar.border ?? finish.paper,
         scenePlacement: sidecar.placementNeedsFit ? latitudeRequest(params.placementIsRight ? params.sceneLatitudeOther : params.sceneLatitude) : undefined,
       }) });
     } catch (e) {

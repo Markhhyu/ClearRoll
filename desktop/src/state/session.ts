@@ -666,6 +666,14 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
 }
 
 /** PACKS.md §10.3: moving a frame to the active version is a click, not a fallback. */
+/** PACKS.md §10.4: the instant card's border belongs to the frame. */
+export function setFrameBorder(border: string): void {
+  const s = get();
+  if (!s.sidecar || s.batchExporting) return;
+  set({ sidecar: { ...s.sidecar, border } });
+  scheduleSave();
+}
+
 export async function relinkPacks(): Promise<void> {
   const s = get();
   const stale = s.stalePacks;
