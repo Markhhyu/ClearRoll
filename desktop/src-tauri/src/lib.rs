@@ -403,7 +403,7 @@ pub fn run() {
                 cache_fingerprint: Arc::new(Mutex::new(None)),
                 workspace: workspace::Workspace::new(app.path().app_data_dir()?),
             });
-            log::info!("SpektraLab {} starting on {}", app.package_info().version, std::env::consts::OS);
+            log::info!("ClearRoll {} starting on {}", app.package_info().version, std::env::consts::OS);
             tauri::async_runtime::spawn(async move { host.start().await });
             Ok(())
         })
@@ -478,5 +478,5 @@ pub fn run() {
             app_paths,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running SpektraLab");
+        .expect("error while running ClearRoll");
 }

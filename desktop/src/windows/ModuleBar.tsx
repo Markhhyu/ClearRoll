@@ -64,7 +64,7 @@ export function ModuleBar() {
   const canExport = libraryOpen ? pickedInLibrary > 0 || !!selection : !!selection;
   return (
     <nav className="module-bar" data-testid="module-bar" aria-label={tz('Modules', '模块')}>
-      <span className="module-bar-title">{tz('SpektraLab', 'SpektraLab')}</span>
+      <span className="module-bar-title">{tz('ClearRoll', 'ClearRoll')}</span>
       <div className="module-bar-tabs">
         {MODULES.map((m) => (
           <button

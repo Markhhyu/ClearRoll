@@ -67,7 +67,7 @@ function main() {
   cpSync(join(artifacts, installer), join(out, installer));
   cpSync(join(artifacts, portables[0]), join(out, portables[0]));
   const source = stem + '-source.zip';
-  execFileSync('git', ['archive', '--format=zip', '--prefix=SpektraLab/', '--output=' + join(out, source), commit], { cwd: root });
+  execFileSync('git', ['archive', '--format=zip', '--prefix=ClearRoll/', '--output=' + join(out, source), commit], { cwd: root });
   const hashes = new Map();
   for (const name of [installer, portables[0], source]) hashes.set(name, createHash('sha256').update(readFileSync(join(out, name))).digest('hex'));
   const run = 'https://github.com/' + repository + '/actions/runs/' + process.env.GITHUB_RUN_ID;

@@ -101,7 +101,7 @@ export function MemorySettings() {
         </div>
         <p className="caption mono" style={{ overflowWrap: 'anywhere' }}>{cache.path}</p>
         <p className="caption">{tz('Only rendered previews are cached; originals, edits and exports are kept separately. Entries are checked and evicted by least recent use. Clearing does not delete photographs or edits.', '这里只缓存渲染预览，原片、编辑参数和导出文件独立保存。缓存按校验及最近使用情况管理；清空不会删除照片或编辑参数。')}</p>
-        <p className="caption">{tz('New previews go into a SpektraLab subfolder. To free space in the current folder, clear its previews before switching.', '新预览会写入所选目录下的 SpektraLab 子目录。如需释放当前目录的空间，请先清空显示缓存再切换。')}</p>
+        <p className="caption">{tz('New previews go into a ClearRoll subfolder. To free space in the current folder, clear its previews before switching.', '新预览会写入所选目录下的 SpektraLab 子目录。如需释放当前目录的空间，请先清空显示缓存再切换。')}</p>
       </> : <p className="caption">{!inTauri()
         ? tz('Available in the desktop application.', '此功能在桌面应用中可用。')
         : cacheLoading ? tz('Loading display cache…', '正在加载显示缓存…')

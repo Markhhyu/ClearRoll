@@ -1596,7 +1596,7 @@ export async function removeFrames(paths: readonly string[]) {
     });
     saveFrameOrder();
     if (next) await select(next.path);
-    else if (get().folder) void platform().setTitle(`SpektraLab — ${baseName(get().folder!)}`);
+    else if (get().folder) void platform().setTitle(`ClearRoll — ${baseName(get().folder!)}`);
   } catch (e) { noteError(tz('Removing from the roll', '从工作台移除'), e); }
 }
 
@@ -1675,7 +1675,7 @@ export async function openPaths(paths: string[]) {
   try {
     let entries = await platform().expandPaths(paths);
     if (!entries.length) {
-      set({ status: tz('Nothing there SpektraLab can open.', '没有 SpektraLab 能打开的文件。') });
+      set({ status: tz('Nothing there ClearRoll can open.', '没有 ClearRoll 能打开的文件。') });
       return;
     }
     // expandPaths expands only explicitly supplied directories. Opening a
@@ -1743,7 +1743,7 @@ async function setLibrary(folder: string, files: FileEntry[]) {
   set({ folder, frames: files, selection: null, picked: [], savedGeometry: {}, thumbVersion: get().thumbVersion + 1, imageVersion: get().imageVersion + 1, badge: null,
     autoLevelStatus: { phase: 'idle' } });
   queueImportPreviews();
-  void platform().setTitle(`SpektraLab — ${baseName(folder)}`);
+  void platform().setTitle(`ClearRoll — ${baseName(folder)}`);
   // The thumbnails' crop masks come from each frame's saved geometry.
   void Promise.all(
     files.map(async (f) => {

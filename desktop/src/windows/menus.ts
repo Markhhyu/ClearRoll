@@ -234,7 +234,7 @@ async function rebuild(): Promise<void> {
   ]);
   const help = await submenu(tz('&Help', '帮助(&H)'), [
     await item(tz('Keyboard Shortcuts…', '键盘快捷键…'), () => setPages({ shortcutsOpen: true }), 'CmdOrCtrl+/'),
-    await item(tz('About SpektraLab', '关于 SpektraLab'), () => setPages({ aboutOpen: true })),
+    await item(tz('About ClearRoll', '关于 ClearRoll'), () => setPages({ aboutOpen: true })),
     await item(tz('Show Logs', '显示日志'), () => void platform().appPaths().then((p) => platform().reveal(p.logs))),
   ]);
   const menu = await Menu.new({ items: [file, edit, view, frame, crop, tool, help] });

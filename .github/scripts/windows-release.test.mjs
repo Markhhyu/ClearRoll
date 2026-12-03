@@ -13,13 +13,13 @@ test('collects only the current NSIS installer and writes a checksum naming the 
     const bundle = join(root, 'bundle'), output = join(root, 'release');
     mkdirSync(join(bundle, 'nsis'), { recursive: true });
     mkdirSync(output);
-    const config = { productName: 'SpektraLab', version: '1.9.5' };
-    writeFileSync(join(bundle, 'nsis/SpektraLab_1.9.4_x64-setup.exe'), 'older');
+    const config = { productName: 'ClearRoll', version: '1.9.5' };
+    writeFileSync(join(bundle, 'nsis/ClearRoll_1.9.4_x64-setup.exe'), 'older');
     assert.throws(() => collectWindowsInstaller(bundle, output, config), { code: 'ENOENT' });
     const bytes = Buffer.from([0x4d, 0x5a, 0xff, 0x00]);
-    writeFileSync(join(bundle, 'nsis/SpektraLab_1.9.5_x64-setup.exe'), bytes);
+    writeFileSync(join(bundle, 'nsis/ClearRoll_1.9.5_x64-setup.exe'), bytes);
     const name = collectWindowsInstaller(bundle, output, config);
-    assert.equal(name, 'SpektraLab-Windows-Markhhyu-1.9.5-x64-setup.exe');
+    assert.equal(name, 'ClearRoll-1.9.5-x64-setup.exe');
     assert.deepEqual(readdirSync(output).sort(), [name, name + '.sha256']);
     assert.deepEqual(readFileSync(join(output, name)), bytes);
     const digest = createHash('sha256').update(bytes).digest('hex');

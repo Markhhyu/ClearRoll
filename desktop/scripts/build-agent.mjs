@@ -41,7 +41,7 @@ if(process.argv.includes('--runtime')){
   if(sha(readFileSync(license,'utf8').replaceAll('\r\n','\n'))!=='148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5')throw new Error('Node license checksum mismatch.');
   cpSync(executable,join(out,targetPlatform==='win32'?'node.exe':'node'));cpSync(license,join(out,'NODE-LICENSE.txt'));
   writeFileSync(join(out,'runtime.json'),JSON.stringify({node:version,platform:targetPlatform,arch:targetArch,binary_sha256:sha(readFileSync(executable)),license_sha256:sha(readFileSync(license)),license_source:'https://raw.githubusercontent.com/nodejs/node/v24.19.0/LICENSE'},null,2));
-  const win='@echo off\r\nrem SpektraLab portable CLI\r\n"%~dp0agents\\node.exe" "%~dp0agents\\agent.mjs" %*\r\n';
+  const win='@echo off\r\nrem ClearRoll portable CLI\r\n"%~dp0agents\\node.exe" "%~dp0agents\\agent.mjs" %*\r\n';
   const unix='#!/bin/sh\nexec "$(dirname "$0")/agents/node" "$(dirname "$0")/agents/agent.mjs" "$@"\n';
   writeFileSync(join(app,targetPlatform==='win32'?'spektralab-cli.cmd':'spektralab-cli'),targetPlatform==='win32'?win:unix,{mode:0o755});
 }

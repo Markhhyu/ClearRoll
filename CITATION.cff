@@ -1,53 +1,48 @@
 cff-version: 1.2.0
 message: |
-  SpektraLab is a native macOS application and C++ Metal render engine built on
-  Andrea Volpato's `spektrafilm`, which is where the film simulation, the
-  measured profiles and the print+scan model come from.
+  ClearRoll is a Windows and Linux desktop application built on Andrea Volpato's
+  `spektrafilm`, through Hanze Qiu's `SpektraLab` macOS app. The film simulation,
+  the measured profiles and the print+scan model come from spektrafilm.
 
   **If you are citing the science, cite spektrafilm, not this.** The physical
   modelling, the profile measurements and the RA-4 print simulation are that
-  project's contribution; see the `references` section below and
-  https://github.com/andreavolpato/spektrafilm. Cite this repository only when
-  you mean the application, the C++ port of the engine, or the GPU pipeline.
+  project's contribution. Cite this repository only when you mean the
+  application, the Vulkan port of the engine, or the GPU pipeline.
 
-  SpektraLab is GPL-3.0-or-later; the profiles and the LUTs baked from them are
-  CC BY-SA 4.0 and remain Andrea Volpato's work. SpektraLab is not affiliated
-  with or endorsed by the spektrafilm project.
-
-title: "SpektraLab: a macOS application for spectral film and print simulation"
+  ClearRoll is GPL-3.0-or-later; the profiles and the LUTs baked from them are
+  CC BY-SA 4.0 and remain Andrea Volpato's work. ClearRoll is not affiliated with
+  or endorsed by the spektrafilm project.
+title: "ClearRoll: spectral film and print simulation for Windows and Linux"
 abstract: |
-  SpektraLab develops a scene-linear photograph through a virtual film
-  negative and a print, on the GPU, interactively. It is a SwiftUI application
-  with a C++/Metal port of the spektrafilm render engine compiled into it, held
-  to the Python reference at float32 storage epsilon by a set of parity
-  harnesses. It contributes the application and the engine port; the spectral
-  modelling it renders is spektrafilm's.
-
+  ClearRoll develops a scene-linear photograph through a virtual film negative and
+  a print, on the GPU, interactively. It is a Tauri/React desktop application
+  with a C++20/Vulkan port of the spektrafilm render engine in a separate host
+  process, held to the Python reference by a set of parity harnesses. It
+  contributes the Windows and Linux application and the Vulkan port; the
+  spectral modelling it renders is spektrafilm's, reached through SpektraLab's
+  C++/Metal engine.
 authors:
   - family-names: "Qiu"
     given-names: "Hanze"
-
-version: "0.3"
+  - name: "Markhhyu (Windows and Linux maintainer)"
+version: "2.3.0"
 license: "GPL-3.0-or-later"
-repository-code: "https://github.com/JamesQiu2005/SpektraLab"
-url: "https://github.com/JamesQiu2005/SpektraLab"
-
+repository-code: "https://github.com/Markhhyu/ClearRoll"
 keywords:
   - "film emulation"
   - "spectral imaging"
   - "color science"
   - "RA-4 print simulation"
-  - "Metal"
-  - "macOS"
+  - "Vulkan"
+  - "Windows"
   - "GPU rendering"
-
 references:
   - type: "software"
     title: "spektrafilm: spectral simulation of analog photography"
     abstract: |
-      The spectral film and print simulation SpektraLab renders. Source of the
-      28 film and paper profiles, the characteristic curves, the DIR-coupler
-      and halation models, and the RA-4 print and scan chain.
+      The spectral film and print simulation ClearRoll renders. Source of the 28
+      film and paper profiles, the characteristic curves, the DIR-coupler and
+      halation models, and the RA-4 print and scan chain.
     authors:
       - family-names: "Volpato"
         given-names: "Andrea"
@@ -55,5 +50,18 @@ references:
         affiliation: "KTH Royal Institute of Technology, Sweden"
     repository-code: "https://github.com/andreavolpato/spektrafilm"
     url: "https://github.com/andreavolpato/spektrafilm"
+    license: "GPL-3.0-or-later"
+    year: 2025
+  - type: "software"
+    title: "SpektraLab: a macOS application for spectral film and print simulation"
+    abstract: |
+      The macOS application and C++/Metal engine this work started from (tag
+      9ceca33, v1.3.4-beta.3). The Metal node graph, the parameter surface, the
+      panel layout and the C ABI descend from it.
+    authors:
+      - family-names: "Qiu"
+        given-names: "Hanze"
+    repository-code: "https://github.com/JamesQiu2005/SpektraLab"
+    url: "https://github.com/JamesQiu2005/SpektraLab"
     license: "GPL-3.0-or-later"
     year: 2025

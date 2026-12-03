@@ -186,6 +186,10 @@ function stage() {
   cpSync(join(t.hostDir, 'engine'), join(staging, 'engine'), { recursive: true });
   if (existsSync(join(t.hostDir, 'licenses'))) cpSync(join(t.hostDir, 'licenses'), join(staging, 'licenses'), { recursive: true });
   else mkdirSync(join(staging, 'licenses'), { recursive: true });
+  // Codec and lens-correction licences travel with every Windows package, whatever
+  // staged the host: these libraries are statically linked into spektralab-host.exe.
+  const thirdParty = join(repo, 'license', 'third-party');
+  if (existsSync(thirdParty)) cpSync(thirdParty, join(staging, 'licenses'), { recursive: true });
   // Optional semantic matte runtime and the MSVC runtime it links against.
   // The host loads onnxruntime.dll by absolute path from host/; the VC DLLs
   // live at the app root so the loader resolves them for that DLL.

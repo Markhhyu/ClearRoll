@@ -13,7 +13,7 @@ export function createTauriSettingsPort(): SettingsPort {
     },
     async showError(text) {
       if (!inTauri()) { console.error(text); return; }
-      await message(text, { title: 'SpektraLab', kind: 'error' });
+      await message(text, { title: 'ClearRoll', kind: 'error' });
     },
   };
 }
