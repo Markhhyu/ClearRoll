@@ -9,6 +9,7 @@
 import { sourceGeometryFor } from '@shared/filmEdge';
 import { jsonEqual, pickedFilmParams, applyAEMethod, clamp, type AEMethod, type FeatureGate, type FilmParams } from '@shared/params';
 import { PAIR_SIDES, printTrim, type HalfFramePair } from '@shared/pair';
+import { packRefsFor } from '@shared/packRefs';
 import type { StockCatalog } from '@shared/stocks';
 import type { Sidecar } from '@shared/sidecar';
 import { cameraParams, enlargerParams, pairFocus, type FilmState } from './film';
@@ -70,7 +71,8 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
     const next = deps.filmStageParams(fn(s.sidecar.params));
     if (jsonEqual(next, s.sidecar.params)) return;
     deps.pushUndo();
-    set({ sidecar: deps.edgeTransition(get().sidecar, next) } as Partial<S>);
+    const edge = deps.edgeTransition(get().sidecar, next);
+    set({ sidecar: { ...edge, packs: packRefsFor(edge.params, get().catalog) } } as Partial<S>);
     deps.resolveCurrentFilmEdge();
     if (sourceGeometryFor(get().sidecar.params, get().sidecar.geometry, s.gate, get().sidecar.noFilm))
       set({ showingOriginal: false, comparing: false } as Partial<S>);

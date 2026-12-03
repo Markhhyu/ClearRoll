@@ -40,7 +40,9 @@ import { type HalfFramePair, type PairHole, type PairLayer, type PairPlacement, 
 import { type DecodeSettings, type Sidecar, decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
 import { type ClipboardGroup, type SettingsClip, CLIPBOARD_GROUPS, applyClip, clipChanges } from '@shared/clipboard';
-import { EMPTY_CATALOG, type StockCatalog, loadCatalog } from '@shared/stocks';
+import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shared/stocks';
+import { missingPackRefs, packLabel } from '@shared/packRefs';
+import { packPort } from '../ports/packs';
 import { type LatitudeReply, type PlacementIssue, type PlacementSide, type PlacementWindow,
   applyLatitudeFit, fitPlacement, latitudeRequest, measuredFromReply, placementIntent, placementLanding, placementWindow } from '@shared/latitude';
 import { HostCallError, hostPort } from '../ports/host';
@@ -590,6 +592,12 @@ function noteAsShot() {
 
 export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}): Promise<void> {
   renderScheduler.invalidate();
+  const missing = missingPackRefs(get().sidecar, get().catalog);
+  if (missing.length) {
+    set({ status: tz(`Install content pack ${packLabel(missing)} to develop this frame.`,
+      `请安装内容包 ${packLabel(missing)} 后再显影这张照片。`) });
+    return;
+  }
   renderScheduler.clearFull();
   if (get().tool === 'crop' && geometryInNegative(get().sidecar.params, get().gate, get().sidecar.noFilm)) return;
   if (renderScheduler.inFlight) return;
@@ -2130,6 +2138,12 @@ async function develop(path: string, gen: number) {
     set({ status: tz('Waiting for the engine…', '正在等待引擎…') });
     return;
   }
+  const missing = missingPackRefs(get().sidecar, get().catalog);
+  if (missing.length) {
+    set({ status: tz(`Install content pack ${packLabel(missing)} to develop this frame.`,
+      `请安装内容包 ${packLabel(missing)} 后再显影这张照片。`) });
+    return;
+  }
   set({ developing: true, lastError: null });
   try {
     const t0 = performance.now();
@@ -2463,7 +2477,19 @@ function takeHostState(st: HostState) {
 export async function boot() {
   // Polarity must be known before a ready notification opens a sidecar.
   // An empty, still-loading catalog is not evidence that a film is negative.
-  set({ catalog: await loadCatalog() });
+  const packList = await packPort().list().catch(() => null);
+  const packStocks: Stock[] = (packList?.packs ?? []).flatMap((pack) => (pack.stocks ?? []).map((stock): Stock => ({
+    id: stock.id,
+    name: stock.name ?? stock.id,
+    stage: stock.stage ?? 'filming',
+    use: stock.use ?? 'still',
+    type: stock.type ?? null,
+    targetPrint: stock.targetPrint ?? null,
+    monochrome: stock.monochrome === true,
+    hasPreviewLUT: false,
+    pack: { id: pack.id, version: pack.version },
+  })));
+  set({ catalog: await loadCatalog(packStocks) });
   let stateEvents = 0;
   hostPort().onState((st) => {
     stateEvents++;

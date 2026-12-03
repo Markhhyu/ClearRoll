@@ -316,6 +316,35 @@ pub fn install_archive(
     Ok(json!({ "id": id, "version": version, "kind": kind, "name": manifest["name"], "record": record }))
 }
 
+/** The stocks a profile pack's payloads declare, read from their `info`. */
+fn stocks_of(dir: &Path, manifest: &Value, id: &str, version: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    for file in manifest.get("files").and_then(Value::as_array).into_iter().flatten() {
+        let rel = match file.get("path").and_then(Value::as_str) { Some(p) => p, None => continue };
+        if !rel.starts_with("files/") || !rel.ends_with(".json") { continue; }
+        let payload: Value = match fs::read(dir.join(rel)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            Some(v) => v,
+            None => continue,
+        };
+        let info = match payload.get("info") { Some(i) if i.is_object() => i, _ => continue };
+        let stock = info.get("stock").and_then(Value::as_str)
+            .or_else(|| rel.strip_prefix("files/").and_then(|s| s.strip_suffix(".json")))
+            .unwrap_or_default();
+        if stock.is_empty() { continue; }
+        out.push(json!({
+            "id": stock,
+            "name": info.get("name").cloned().unwrap_or(Value::Null),
+            "stage": info.get("stage").cloned().unwrap_or(Value::Null),
+            "use": info.get("use").cloned().unwrap_or(Value::Null),
+            "type": info.get("type").cloned().unwrap_or(Value::Null),
+            "targetPrint": info.get("target_print").cloned().unwrap_or(Value::Null),
+            "monochrome": info.get("channel_model").and_then(Value::as_str) == Some("bw"),
+            "pack": { "id": id, "version": version, "name": manifest.get("name").cloned().unwrap_or(Value::Null) },
+        }));
+    }
+    out
+}
+
 pub fn list(root: &Path) -> Result<Value, String> {
     let index = read_index(root)?;
     let empty = serde_json::Map::new();
@@ -331,6 +360,7 @@ pub fn list(root: &Path) -> Result<Value, String> {
         out.push(json!({
             "id": id,
             "version": active,
+            "stocks": stocks_of(&root.join(id).join(active), &manifest, id, active),
             "name": manifest.get("name").cloned().unwrap_or(Value::Null),
             "kind": manifest.get("kind").cloned().unwrap_or(Value::Null),
             "license": manifest.get("license").cloned().unwrap_or(Value::Null),
@@ -467,6 +497,19 @@ mod tests {
         let zip = pack_zip(b"hello", Some("0".repeat(64)));
         assert!(install_archive(&root, &zip, "x", &HashSet::new()).is_err());
         assert!(!root.join("org.example.test-pack/1.0.0").exists());
+    }
+
+    #[test]
+    fn lists_the_stock_a_profile_pack_provides() {
+        let root = temp_root("stocks");
+        let payload = br#"{"info":{"stock":"portra_pack","name":"Portra pack","stage":"filming","use":"still","type":"negative","channel_model":"color"}}"#;
+        let zip = profile_zip("org.example.portra", "files/portra_pack.json", payload);
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        let listed = list(&root).unwrap();
+        let stocks = listed["packs"][0]["stocks"].as_array().unwrap();
+        assert_eq!(stocks.len(), 1);
+        assert_eq!(stocks[0]["id"], "portra_pack");
+        assert_eq!(stocks[0]["pack"]["id"], "org.example.portra");
     }
 
     #[test]

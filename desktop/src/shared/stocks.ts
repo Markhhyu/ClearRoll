@@ -1,6 +1,8 @@
 // stocks.ts — the film and paper catalogue (`Model/StockCatalog.swift`),
 // read from the Mac app's `StockCatalog.json` (copied to public/assets).
 
+import type { PackRef } from './sidecar';
+
 export interface Stock {
   id: string;
   name: string;
@@ -14,6 +16,8 @@ export interface Stock {
   formats?: string[] | null;
   /** A silver-emulsion film or paper; absent on colour profiles. */
   monochrome?: boolean;
+  /** The pack this stock came from; absent on built-ins. */
+  pack?: PackRef;
   /** A film made with no anti-halation layer (its profile tags `antihalation: no`: CineStill 800T). */
   noAntihalationLayer?: boolean;
 }
@@ -72,12 +76,14 @@ export class StockCatalog {
 
 export const EMPTY_CATALOG = new StockCatalog([]);
 
-export async function loadCatalog(): Promise<StockCatalog> {
+export async function loadCatalog(packStocks: Stock[] = []): Promise<StockCatalog> {
   try {
     const r = await fetch('assets/StockCatalog.json');
     const j = (await r.json()) as { stocks: Stock[] };
-    return new StockCatalog(j.stocks ?? []);
+    const builtin = j.stocks ?? [];
+    const known = new Set(builtin.map((s) => s.id));
+    return new StockCatalog([...builtin, ...packStocks.filter((s) => !known.has(s.id))]);
   } catch {
-    return EMPTY_CATALOG;
+    return new StockCatalog(packStocks);
   }
 }

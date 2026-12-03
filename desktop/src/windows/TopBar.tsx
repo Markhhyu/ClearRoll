@@ -3,6 +3,7 @@
 // before/after · [zoom %] · zoom out · zoom in · ◨
 // Selection is orange, not grey (Capture One's convention).
 
+import { useMemo } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { BeforeAfter, Crop, Cursor, Export, Import, SidebarLeft, SidebarRight, ZoomIn, ZoomOut } from '../controls/icons';
 import { t, tz } from '../i18n';
@@ -13,6 +14,7 @@ import { baseName } from '../platform';
 import { showModule } from './ModuleBar';
 import type { PreviewGamut } from '@shared/displayImage';
 import { sourceGeometryFor } from '@shared/filmEdge';
+import { missingPackRefs, packLabel } from '@shared/packRefs';
 
 export function TopBar() {
   const leftCollapsed = useSettings((s) => s.leftCollapsed);
@@ -31,6 +33,9 @@ export function TopBar() {
   const exportReady = useSession((s) => pairComplete(s));
   const pairReady = useSession(() => canMakePair());
   const status = useSession((s) => s.status);
+  const sidecar = useSession((s) => s.sidecar);
+  const catalog = useSession((s) => s.catalog);
+  const missing = useMemo(() => missingPackRefs(sidecar, catalog), [sidecar, catalog]);
   const savingEdits = useSession((s) => s.savingEdits);
   const lastSavedAt = useSession((s) => s.lastSavedAt);
   const externalConflict = useSession((s) => s.externalEditConflict);
@@ -191,6 +196,14 @@ export function TopBar() {
           {developing ? '⏳ ' : ''}
           {status || info}
         </span>
+        {missing.length > 0 && (
+          <span className="bar-status" data-testid="missing-pack" title={tz(
+            'A content pack this frame needs is not installed. Install it to develop or export this frame.',
+            '这张照片需要的内容包尚未安装。安装后才能显影或导出。',
+          )}>
+            {tz('Missing pack', '缺失内容包')}: {packLabel(missing)}
+          </span>
+        )}
         {externalConflict && <button className="pill-menu" data-testid="reload-external" onClick={() => void reloadExternalEdits()}>
           {tz('Reload external edits…', '重新加载外部编辑…')}
         </button>}
