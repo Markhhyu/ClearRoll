@@ -347,16 +347,24 @@ function foregroundWork() {
   renderScheduler.foregroundWork();
   thumbs.setPaused?.(true);
 }
+let previewLibraryVisible = false;
+
+/** The Library keeps the selected editor frame alive. Visibility, not an
+ * empty selection, is what makes the shared host available for this queue. */
+export function setPreviewLibraryVisible(visible: boolean) {
+  if (visible === previewLibraryVisible) return;
+  previewLibraryVisible = visible;
+  if (visible) resumePreviewsWhenIdle();
+  else foregroundWork();
+}
+
 function resumePreviewsWhenIdle() {
+  if (!previewLibraryVisible) return;
   renderScheduler.resumePreviewsWhenIdle(() => {
     const s = get();
-    return !s.developing && !s.redecoding && !s.batchExporting && !s.exportOpen && !originalInFlight
-      && s.hostState.phase === 'ready'
-      // Import previews share the single host worker with render_view. While
-      // an editor frame is open, a RAW thumbnail can hold that worker for
-      // seconds and every local slider edit waits behind it. The library is
-      // where previews are useful; the editor gets the host.
-      && !s.selection;
+    // Keep the shared worker clear of camera thumbnails when editing.
+    return previewLibraryVisible && !s.developing && !s.redecoding && !s.batchExporting
+      && !s.exportOpen && !originalInFlight && s.hostState.phase === 'ready';
   }, () => thumbs.setPaused?.(false));
 }
 function queueImportPreviews() {
@@ -2164,7 +2172,7 @@ async function develop(path: string, gen: number) {
   } catch (e) {
     if (gen === frameOpen.current) noteError(tz(`Opening ${baseName(path)}`, `打开 ${baseName(path)}`), e);
   } finally {
-    if (gen === frameOpen.current) set({ developing: false });
+    if (gen === frameOpen.current) { set({ developing: false }); resumePreviewsWhenIdle(); }
   }
 }
 
@@ -2330,6 +2338,7 @@ export function setStatus(status: string) {
 let lastReadyHello: unknown = null;
 
 function takeHostState(st: HostState) {
+  if (st.phase !== 'ready' || st.hello.backend?.available === false) foregroundWork();
   // The host answers but its engine could not start (no Vulkan device): the
   // files still list and thumbnail, nothing develops. Shown as a failure with
   // the host's own words.
@@ -2349,6 +2358,7 @@ function takeHostState(st: HostState) {
       gate: featureGate(unsupported, settingsStore.getState().diBlueCompensation, st.hello.view_options?.includes('no_film') ?? false),
     });
     queueImportPreviews();
+    resumePreviewsWhenIdle();
     // A new host (first start or a restart): re-open the frame from its sidecar.
     if (lastReadyHello !== st.hello) {
       lastReadyHello = st.hello;

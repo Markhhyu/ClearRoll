@@ -5,8 +5,8 @@ import { createRoot } from 'react-dom/client';
 import './styles/theme.css';
 import { setLanguage } from './i18n';
 import { settingsStore } from './state/settings';
-import { boot } from './state/session';
-import { bootLibrary } from './state/library';
+import { boot, setPreviewLibraryVisible } from './state/session';
+import { bootLibrary, libraryStore } from './state/library';
 import { bootPresets } from './state/presets';
 import { bootPackBorders } from './state/borders';
 import { EditorWindow } from './windows/EditorWindow';
@@ -64,6 +64,13 @@ settingsStore.subscribe((s) => {
 
 installKeys(inTauri() && !webviewOwnsMenuKeys() ? MENU_CHORDS : new Set());
 if (inTauri()) void installMenu();
+
+// All ways into the Library (tab, native menu, import and keyboard) share
+// the same visibility state; keep the editor's selection independent of it.
+setPreviewLibraryVisible(libraryStore.getState().open);
+libraryStore.subscribe((state, previous) => {
+  if (state.open !== previous.open) setPreviewLibraryVisible(state.open);
+});
 
 // The webview's own context menu (Reload / Inspect) is not the app's.
 if (import.meta.env.PROD) window.addEventListener('contextmenu', (e) => e.preventDefault());

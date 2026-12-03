@@ -57,10 +57,26 @@ describe('background import preview integration', () => {
   // about the library queue, so return to the library after openFolder.
   const openLibrary = async () => {
     await session.openFolder('/owned');
-    session.sessionStore.setState({ selection: null });
-    session.importPreviews.setForegroundBusy(false);
-    session.importPreviews.setPaused(false);
+    session.setPreviewLibraryVisible(true);
   };
+  it('waits in Edit and resumes in Library without dropping the current frame', async () => {
+    await session.openFolder('/owned');
+    const saved = session.sessionStore.getState().selection;
+    expect(saved).toBe('/owned/first.jpg');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(session.importPreviews.getSnapshot()).toMatchObject({ completed: 0, foregroundBusy: true });
+
+    session.setPreviewLibraryVisible(true);
+    await vi.advanceTimersByTimeAsync(1199);
+    expect(session.importPreviews.getSnapshot().completed).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(session.importPreviews.getSnapshot()).toMatchObject({ completed: 2, foregroundBusy: false });
+    expect(session.sessionStore.getState().selection).toBe(saved);
+
+    session.setPreviewLibraryVisible(false);
+    expect(session.importPreviews.getSnapshot().foregroundBusy).toBe(true);
+  });
+
   it('does not count an extracted camera preview whose cache write was rejected as prepared', async () => {
     fake.write.mockResolvedValue(false);
     await openLibrary();
@@ -156,8 +172,7 @@ describe('background import preview integration', () => {
     fake.forget.mockImplementation((key: string) => { events.push({ operation: 'forget', key }); });
     await session.openFolder('/owned');
     events.length = 0;
-    session.importPreviews.setForegroundBusy(false);
-    session.importPreviews.setPaused(false);
+    session.setPreviewLibraryVisible(true);
     await vi.advanceTimersByTimeAsync(2500);
     const next = events.filter((event) => typeof event.key === 'string' && JSON.parse(event.key).sources[0] === '/owned/next.ARW');
     const full = next.findIndex((event) => event.operation === 'read' && JSON.parse(event.key).kind === 'print');
@@ -178,6 +193,7 @@ describe('background import preview integration', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(session.importPreviews.getSnapshot().current?.path).toBe('/owned/next.ARW');
     fake.write.mockClear();
+    session.setPreviewLibraryVisible(false);
     await session.select('/owned/selected.jpg');
     expect(session.importPreviews.getSnapshot().foregroundBusy).toBe(true);
     finish(image('obsolete-background'));

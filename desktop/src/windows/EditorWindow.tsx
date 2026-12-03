@@ -21,6 +21,7 @@ export function EditorWindow() {
   const right = useSettings((s) => s.rightCollapsed);
   const strip = useSettings((s) => s.filmstripCollapsed);
   const batch = useSession((s) => s.batchExporting);
+  const exportOpen = useSession((s) => s.exportOpen);
   const dialogOpen = useSession((s) => s.settingsOpen || s.aboutOpen || s.historyOpen || s.shortcutsOpen);
   const libraryOpen = useLibrary((s) => s.open);
   return (
@@ -37,7 +38,7 @@ export function EditorWindow() {
           {!right && <PanelResize side="right" />}
           <TopBar />
           <Canvas />
-          <PreviewBuildStatus queue={importPreviews} />
+          {!libraryOpen && !exportOpen && <PreviewBuildStatus queue={importPreviews} />}
           {!strip && <Filmstrip />}
           <HostFailure />
         </main>

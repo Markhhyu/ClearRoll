@@ -110,6 +110,27 @@ export function computeLayout(
   return { viewport, offset: { x: ox, y: oy }, outSize, out, zoom, fitZoom, display, native, card };
 }
 
+/** A host-sized print already has one texel per device pixel. A fractional
+ * placement would bilinearly filter it again at the same size. Keep the
+ * picture, hit targets and optional card on the same device-pixel anchor. */
+export function alignLayoutToTexture(
+  layout: Layout,
+  texture: { width: number; height: number; processedGeometry?: Geometry } | null,
+): Layout {
+  const g = texture?.processedGeometry;
+  if (!texture || !g || Math.abs(layout.outSize.width - texture.width) > 1e-6
+    || Math.abs(layout.outSize.height - texture.height) > 1e-6) return layout;
+  const d = layout.display;
+  if (g.angle !== d.angle || g.quarterTurns !== d.quarterTurns || g.flipH !== d.flipH || g.flipV !== d.flipV
+    || g.crop.x !== d.crop.x || g.crop.y !== d.crop.y || g.crop.width !== d.crop.width || g.crop.height !== d.crop.height)
+    return layout;
+  const x = Math.round(layout.offset.x), y = Math.round(layout.offset.y);
+  const dx = x - layout.offset.x, dy = y - layout.offset.y;
+  if (!dx && !dy) return layout;
+  const card = layout.card ? { ...layout.card, x: layout.card.x + dx, y: layout.card.y + dy } : null;
+  return { ...layout, offset: { x, y }, card };
+}
+
 export interface CardStrip {
   key: 'top' | 'right' | 'bottom' | 'left';
   x: number;
