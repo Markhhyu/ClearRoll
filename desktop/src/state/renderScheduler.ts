@@ -55,12 +55,12 @@ export class RenderScheduler {
 
   /** Current editor/host state is checked at the end of the quiet window,
    * not captured when the timer is armed. */
-  resumePreviewsWhenIdle(canResume: () => boolean, onResume?: () => void): void {
+  resumePreviewsWhenIdle(canResume: () => boolean, onResume?: () => void, canPrebuild = () => true): void {
     this.clearPreviewIdleTimer();
     this.previewIdleTimer = setTimeout(() => {
       this.previewIdleTimer = null;
       if (this.inFlight || this.decodePending() || !canResume()) return;
-      this.importPreviews?.setForegroundBusy(false);
+      if (canPrebuild()) this.importPreviews?.setForegroundBusy(false);
       onResume?.();
     }, PREVIEW_IDLE_DELAY_MS);
   }
