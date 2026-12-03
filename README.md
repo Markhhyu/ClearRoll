@@ -12,7 +12,8 @@ A desktop darkroom: spectral film, paper and scan rendering on the GPU, for Wind
   <a href="../../releases/latest">Download</a> ·
   <a href="RELEASES.md">Release notes</a> ·
   <a href="ARCHITECTURE.md">How it is built</a> ·
-  <a href="../../issues">Issues</a>
+  <a href="../../issues">Issues</a> ·
+  <a href="#community">Community</a>
 </p>
 
 <p align="center">
@@ -307,3 +308,11 @@ published data a profile was built from, not an endorsement.
 
 Bugs and feature requests: [open an issue](../../issues). For a rendering problem, include the app
 version, GPU, input format, film stock and settings so someone else can reproduce the frame.
+
+## Community
+
+A WeChat photography group, 「独爱小清新」:
+
+<p align="center"><img src="screenshots/wechat-group.png" width="260" alt="WeChat group QR code for 独爱小清新"></p>
+
+The QR code is a seven-day invite; [open an issue](../../issues) if it has expired.

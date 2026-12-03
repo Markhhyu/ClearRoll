@@ -12,7 +12,8 @@
   <a href="../../releases/latest">下载</a> ·
   <a href="RELEASES.md">版本记录</a> ·
   <a href="ARCHITECTURE.md">实现架构</a> ·
-  <a href="../../issues">问题反馈</a>
+  <a href="../../issues">问题反馈</a> ·
+  <a href="#交流">交流</a>
 </p>
 
 <p align="center">
@@ -279,4 +280,12 @@ Imath、Little CMS、Lensfun、GLib 及其自带依赖——许可原文逐字�
 
 缺陷与需求请[提交 Issue](../../issues)。反馈成像问题时，请附上软件版本、显卡、输入格式、片种和
 关键参数，方便复现同一帧。
+
+## 交流
+
+摄影交流群「独爱小清新」，扫码加入：
+
+<p align="center"><img src="screenshots/wechat-group.png" width="260" alt="「独爱小清新」微信群二维码"></p>
+
+二维码 7 天有效，过期了在 [Issue](../../issues) 里说一声。
 
