@@ -230,6 +230,9 @@ public:
     static Gpu* create_vulkan(const std::string& shader_dir, std::string& error);
 
     virtual std::string device_name() const = 0;
+    // Capacity of the discrete device-local heap, not free VRAM or a
+    // per-process driver budget. Zero means unavailable/shared memory.
+    virtual uint64_t device_heap_capacity_bytes() const { return 0; }
 
     // The fast-math probe. Returns false, with a message, when the kernels in
     // the loaded library were compiled with fast math -- which drifts `exp`

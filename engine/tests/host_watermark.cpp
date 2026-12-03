@@ -14,6 +14,17 @@ void run(const std::filesystem::path& font) {
     spec.text = "SPK";
     spec.position = "bottom-right";
     {
+        require(std::string(spkhost::watermark_font_file("sans")) == "LiberationSans-Bold.ttf", "default font changed");
+        require(std::string(spkhost::watermark_font_file("hand")) == "PatrickHand-Regular.ttf", "hand font not mapped");
+        require(std::string(spkhost::watermark_font_file("cjk")) == "MaShanZheng-Regular.ttf", "CJK font not mapped");
+        require(!spkhost::watermark_font_file("arbitrary.ttf"), "unregistered font was accepted");
+        std::vector<std::uint8_t> sans(64 * 32 * 3, 64), hand = sans;
+        require(spkhost::draw_watermark(sans, 64, 32, 3, spec, font), "sans font did not draw");
+        require(spkhost::draw_watermark(hand, 64, 32, 3, spec, font.parent_path() / "PatrickHand-Regular.ttf"),
+                "hand font did not draw");
+        require(sans != hand, "selecting hand did not change pixels");
+    }
+    {
         std::vector<std::uint8_t> pixels(64 * 32 * 3, 255);
         require(spkhost::draw_watermark(pixels, 64, 32, 3, spec, font), "RGB draw failed");
         bool changed = false;
@@ -38,7 +49,21 @@ void run(const std::filesystem::path& font) {
         std::vector<std::uint8_t> pixels(9, 0);
         require(!spkhost::draw_watermark(pixels, 1, 1, 3, empty, font), "empty text accepted");
     }
-    std::cout << "watermark: RGB/RGBA/RGB16, bounds, alpha and empty text passed\n";
+    {
+        spec.text = "\xe6\xb0\xb4\xe5\x8d\xb0";  // 水印
+        spec.position = "center";
+        spec.size = .15;
+        std::vector<std::uint8_t> pixels(128 * 64 * 3, 64);
+        const auto clean = pixels;
+        const auto cjk = font.parent_path() / "MaShanZheng-Regular.ttf";
+        require(spkhost::draw_watermark(pixels, 128, 64, 3, spec, cjk) && pixels != clean,
+                "Chinese text did not draw with CJK font");
+        pixels = clean;
+        spec.text = "\xc1\x81";  // An invalid overlong encoding of 'A'.
+        require(!spkhost::draw_watermark(pixels, 128, 64, 3, spec, cjk) && pixels == clean,
+                "invalid UTF-8 drew pixels");
+    }
+    std::cout << "watermark: RGB/RGBA/RGB16, bounds, alpha, font selection and UTF-8 passed\n";
 }
 }  // namespace
 

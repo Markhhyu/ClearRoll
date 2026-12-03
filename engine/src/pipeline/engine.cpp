@@ -43,6 +43,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <psapi.h>
 #include <fcntl.h>
 #include <io.h>
 #endif
@@ -73,6 +74,43 @@ constexpr const char* kRenderCore = "native-vulkan";
 #else
 constexpr const char* kRenderCore = "native-metal";
 #endif
+
+void append_host_memory_observations(Json& report) {
+#if defined(_WIN32)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) {
+        report.set("system_physical_available_bytes", Json(double(status.ullAvailPhys)));
+        report.set("system_commit_available_bytes", Json(double(status.ullAvailPageFile)));
+    }
+    // Resolve the Win7+ kernel32 entry directly, adding no PSAPI link/runtime
+    // dependency to either the MSVC or the MinGW host.
+    using GetWorkingSet = BOOL (WINAPI*)(HANDLE, PPROCESS_MEMORY_COUNTERS, DWORD);
+    const auto kernel = GetModuleHandleW(L"kernel32.dll");
+    const auto query = kernel ? reinterpret_cast<GetWorkingSet>(GetProcAddress(kernel, "K32GetProcessMemoryInfo")) : nullptr;
+    PROCESS_MEMORY_COUNTERS counters{};
+    if (query && query(GetCurrentProcess(), &counters, sizeof(counters)))
+        report.set("process_rss_bytes", Json(double(counters.WorkingSetSize)));
+#elif defined(__linux__)
+    auto proc_field = [&](const char* path, const char* prefix, const char* result) {
+        std::ifstream file(path);
+        std::string line;
+        while (std::getline(file, line)) {
+            if (line.rfind(prefix, 0) != 0) continue;
+            std::istringstream field(line.substr(std::strlen(prefix)));
+            uint64_t kib = 0;
+            std::string unit;
+            if ((field >> kib >> unit) && unit == "kB")
+                report.set(result, Json(double(kib) * 1024.0));
+            return;
+        }
+    };
+    proc_field("/proc/self/status", "VmRSS:", "process_rss_bytes");
+    proc_field("/proc/meminfo", "MemAvailable:", "system_physical_available_bytes");
+#else
+    (void)report;
+#endif
+}
 
 // API-SPEC §6's three tiers, by long edge in pixels. `live` targets the
 // interaction budget for a print-side slider drag; `preview` is deliberately
@@ -517,6 +555,9 @@ struct spk_engine {
 
         Json out = Json::object();
         out.set("total_bytes", Json(double(pool.total_bytes + pool.persistent_bytes)));
+        const auto capacity = gpu ? gpu->device_heap_capacity_bytes() : 0;
+        if (capacity) out.set("device_heap_capacity_bytes", Json(double(capacity)));
+        append_host_memory_observations(out);
         // Temporary-file bytes, not GPU allocations and not additive to total.
         out.set("suspended_bytes", Json(double(suspended_bytes)));
         out.set("pool", std::move(pool_json));

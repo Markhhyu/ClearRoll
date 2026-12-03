@@ -111,6 +111,7 @@ export function browserPlatform(): Platform {
     }),
     pickFolder: async () => ROLL,
     pickFiles: async (_title, format = 'all') => entries(ROLL).filter((e) => matchesImportFormat(e.path, format)).slice(0, 3).map((e) => e.path),
+    pickPackArchive: async () => null,
     pickSave: async (_t, defaultPath) => defaultPath,
     async saveImage(path, data) {
       const type = /\.jpe?g$/i.test(path) ? 'image/jpeg' : 'image/png';

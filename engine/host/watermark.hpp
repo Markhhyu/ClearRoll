@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spkhost {
@@ -14,6 +15,9 @@ struct WatermarkSpec {
     // Fraction of the short edge, 0.01..0.20.
     double size = 0.045;
 };
+
+// The wire selects one of the bundled fonts, never a path.
+const char* watermark_font_file(std::string_view id);
 
 // Draw a text watermark into packed RGB/RGBA pixels.  bpp is 3 (8-bit RGB),
 // 4 (RGBA8), or 6 (RGBA16 little-endian).  Returns false if the text is empty,

@@ -8,17 +8,23 @@
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::{json, Value};
+use semver::Version;
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::{ipc::Channel, AppHandle, Manager};
 use zip::ZipArchive;
+use crate::pack_install_job::{self, CancelStatus, InstallControl, InstallJob, InstallProgress, ProgressStage};
 
 const MAX_FILES: usize = 64;
 const MAX_FILE: u64 = 32 * 1024 * 1024;
+const MAX_PROFILE: u64 = 4 * 1024 * 1024; // minilab.cpp's read_bytes limit
+const MAX_MANIFEST: u64 = 256 * 1024;
+const MAX_PREVIEW: u64 = 1024 * 1024;
+const MAX_ENTRIES: usize = 128;
 const MAX_TOTAL: u64 = 64 * 1024 * 1024;
 const MAX_PATH: usize = 180;
 
@@ -26,7 +32,7 @@ const KINDS: [&str; 5] = ["profile", "lut", "preset", "border", "watermark-templ
 const LICENSES: [&str; 7] = ["CC-BY-SA-4.0", "CC-BY-4.0", "CC0-1.0", "MIT", "Apache-2.0", "GPL-3.0-or-later", "GPL-3.0-only"];
 const PROVENANCE: [&str; 4] = ["measured", "estimated", "community", "unsourced"];
 
-fn packs_root(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn packs_root(app: &AppHandle) -> Result<PathBuf, String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("Packs");
     fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     Ok(root)
@@ -60,7 +66,7 @@ fn iso_now() -> String {
     format!("{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     let len = id.len();
     if !(3..=128).contains(&len) || !id.is_ascii() { return false; }
     id.split('.').all(|label| {
@@ -73,9 +79,71 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn valid_version(version: &str) -> bool {
-    let core = version.split(['-', '+']).next().unwrap_or("");
-    let parts: Vec<&str> = core.split('.').collect();
-    parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    version.len() <= 128 && Version::parse(version).is_ok()
+}
+
+pub(crate) fn version_matches(version: &Version, range: &str) -> Result<bool, String> {
+    let invalid = || format!("invalid version range '{range}'");
+    if range.is_empty() || range.len() > 120 { return Err(invalid()); }
+    let current = [version.major, version.minor, version.patch];
+    let mut any = false;
+    for clause in range.split(" || ") {
+        let mut all = true;
+        for token in clause.split(' ') {
+            let (operator, operand) = [">=", "<=", ">", "<", "="].into_iter()
+                .find_map(|op| token.strip_prefix(op).map(|value| (op, value))).unwrap_or(("=", token));
+            let mut target = [0u64; 3];
+            let mut width = 0;
+            for part in operand.split('.') {
+                if width == 3 || part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit())
+                    || part.len() > 1 && part.starts_with('0')
+                {
+                    return Err(invalid());
+                }
+                target[width] = part.parse().map_err(|_| invalid())?;
+                width += 1;
+            }
+            use std::cmp::Ordering::{Equal, Greater, Less};
+            all &= match (operator, current[..width].cmp(&target[..width])) {
+                ("=", Equal) | (">", Greater) | ("<", Less)
+                | (">=", Equal | Greater) | ("<=", Equal | Less) => true,
+                _ => false,
+            };
+        }
+        // Parse every alternative even if a previous clause matched.
+        any |= all;
+    }
+    Ok(any)
+}
+
+fn app_compatible(manifest: &Value) -> Result<(), String> {
+    let app = Version::parse(env!("CARGO_PKG_VERSION")).expect("application version is SemVer");
+    let range = required_text(manifest, "app", "manifest")?;
+    // The range evaluator compares the numeric core, allowing app betas.
+    if !version_matches(&app, range)? {
+        return Err(format!("pack requires app {range}; running app is {app}"));
+    }
+    Ok(())
+}
+
+fn requirements(manifest: &Value) -> Result<Vec<(&str, Option<&str>)>, String> {
+    let Some(raw) = manifest.get("requires") else { return Ok(Vec::new()); };
+    let list = raw.as_array().filter(|a| a.len() <= 16).ok_or("manifest.requires must have at most 16 entries")?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(list.len());
+    for requirement in list {
+        let id = required_text(requirement, "id", "manifest.requires")?;
+        if !valid_id(id) || text(manifest, "id") == Some(id) || !seen.insert(id) {
+            return Err(format!("manifest.requires: invalid, self or duplicate dependency '{id}'"));
+        }
+        let range = requirement.get("version").map(|r| {
+            let range = r.as_str().ok_or("manifest.requires.version must be a range string")?;
+            version_matches(&Version::new(0, 0, 0), range)?;
+            Ok::<_, String>(range)
+        }).transpose()?;
+        out.push((id, range));
+    }
+    Ok(out)
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> { v.get(key).and_then(Value::as_str) }
@@ -84,14 +152,31 @@ fn required_text<'a>(v: &'a Value, key: &str, what: &str) -> Result<&'a str, Str
     text(v, key).filter(|s| !s.trim().is_empty()).ok_or_else(|| format!("{what}: missing {key}"))
 }
 
+fn safe_segment(segment: &str) -> bool {
+    if segment.is_empty() || segment.ends_with('.')
+        || !segment.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+    {
+        return false;
+    }
+    let stem = segment.split('.').next().unwrap_or("").to_ascii_uppercase();
+    !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        && !["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|n| n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9'))
+        })
+}
+
 fn safe_rel_path(path: &str) -> bool {
-    !path.is_empty()
-        && path.len() <= MAX_PATH
-        && !path.starts_with('/')
-        && !path.contains('\\')
-        && !path.contains(':')
-        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
-        && path.starts_with("files/")
+    path.len() <= MAX_PATH && path.strip_prefix("files/").is_some_and(|rest| {
+        rest.split('/').count() <= 4 && rest.split('/').all(safe_segment)
+    })
+}
+
+fn payload_limit(kind: &str, path: &str) -> (u64, &'static str) {
+    match (kind, path) {
+        ("profile", _) if stock_id_of(path).is_some() => (MAX_PROFILE, "4 MiB"),
+        ("border", "files/preview.png") => (MAX_PREVIEW, "1 MiB"),
+        _ => (MAX_FILE, "32 MiB"),
+    }
 }
 
 fn validate_manifest(manifest: &Value) -> Result<(), String> {
@@ -106,7 +191,8 @@ fn validate_manifest(manifest: &Value) -> Result<(), String> {
     if !valid_version(version) { return Err(format!("manifest: invalid version '{version}'")); }
     let kind = required_text(manifest, "kind", "manifest")?;
     if !KINDS.contains(&kind) { return Err(format!("manifest: unknown kind '{kind}'")); }
-    required_text(manifest, "app", "manifest")?;
+    app_compatible(manifest)?;
+    requirements(manifest)?;
     let license = required_text(manifest, "license", "manifest")?;
     let licence_ok = LICENSES.contains(&license) || license.starts_with("LicenseRef-");
     if !licence_ok { return Err(format!("manifest: licence '{license}' is not accepted")); }
@@ -133,13 +219,24 @@ fn validate_manifest(manifest: &Value) -> Result<(), String> {
     for file in files {
         let path = required_text(file, "path", "manifest.files")?;
         if !safe_rel_path(path) { return Err(format!("manifest.files: unsafe path '{path}'")); }
-        if !seen.insert(path.to_string()) { return Err(format!("manifest.files: duplicate '{path}'")); }
+        if !seen.insert(path.to_ascii_lowercase()) { return Err(format!("manifest.files: duplicate '{path}'")); }
         let sha = required_text(file, "sha256", "manifest.files")?;
         if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
             return Err(format!("manifest.files: bad sha256 for '{path}'"));
         }
         let size = file.get("size").and_then(Value::as_u64).ok_or_else(|| format!("manifest.files: missing size for '{path}'"))?;
-        if size > MAX_FILE { return Err(format!("manifest.files: '{path}' is larger than 32 MiB")); }
+        let (limit, label) = payload_limit(kind, path);
+        if size > limit { return Err(format!("manifest.files: '{path}' is larger than {label}")); }
+    }
+    if let Some(license_file) = manifest.get("licenseFile") {
+        let path = license_file.as_str().ok_or("manifest: invalid licenseFile")?;
+        if !files.iter().any(|file| text(file, "path") == Some(path)) {
+            return Err("manifest: licenseFile must name a listed payload".into());
+        }
+        let name = path.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+        if name.contains('.') && !name.ends_with(".txt") && !name.ends_with(".md") {
+            return Err("manifest: licenseFile must be a plain text file".into());
+        }
     }
     Ok(())
 }
@@ -151,8 +248,13 @@ impl Drop for LockFile {
 }
 
 fn acquire_lock(root: &Path) -> Result<LockFile, String> {
+    fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let path = root.join(".lock");
-    OpenOptions::new().write(true).create_new(true).open(&path).map_err(|_| "another pack install is running".to_string())?;
+    OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            "another pack operation is running".to_string()
+        } else { format!("{}: {e}", path.display()) }
+    })?;
     Ok(LockFile { path })
 }
 
@@ -165,51 +267,465 @@ fn read_index(root: &Path) -> Result<Value, String> {
     }
 }
 
+fn read_installed_manifest(root: &Path, id: &str, version: &str) -> Result<Value, String> {
+    if !valid_id(id) || !valid_version(version) { return Err("invalid installed pack reference".into()); }
+    let path = root.join(id).join(version).join("manifest.json");
+    let mut bytes = Vec::new();
+    fs::File::open(&path).map_err(|e| format!("{id} {version}: {e}"))?.take(MAX_MANIFEST + 1)
+        .read_to_end(&mut bytes).map_err(|e| format!("{id} {version}: {e}"))?;
+    if bytes.len() as u64 > MAX_MANIFEST { return Err(format!("{id} {version}: manifest too large")); }
+    let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| format!("{id} {version}: {e}"))?;
+    if text(&manifest, "id") != Some(id) || text(&manifest, "version") != Some(version) {
+        return Err(format!("{id} {version}: manifest identity does not match installed pack"));
+    }
+    Ok(manifest)
+}
+
+fn check_activation(
+    root: &Path, packs: &Map<String, Value>, id: &str, manifest: &Value,
+    visiting: &mut HashSet<String>, checked: &mut HashSet<String>,
+) -> Result<(), String> {
+    if checked.contains(id) { return Ok(()); }
+    if visiting.len() >= 64 || !visiting.insert(id.to_string()) {
+        return Err(format!("pack dependency cycle or depth limit at '{id}'"));
+    }
+    app_compatible(manifest)?;
+    for (required, range) in requirements(manifest)? {
+        let active = packs.get(required).and_then(|entry| text(entry, "active"))
+            .ok_or_else(|| format!("pack '{id}' needs active dependency '{required}'"))?;
+        if let Some(range) = range {
+            let version = Version::parse(active).map_err(|_| format!("invalid installed version '{active}'"))?;
+            if !version.pre.is_empty() || !version_matches(&version, range)? {
+                return Err(format!("pack '{id}' needs '{required}' {range}; active version is {active}"));
+            }
+        }
+        let dep = read_installed_manifest(root, required, active)?;
+        check_activation(root, packs, required, &dep, visiting, checked)?;
+    }
+    visiting.remove(id);
+    checked.insert(id.to_string());
+    Ok(())
+}
+
+fn is_disabled(entry: &Value) -> bool { entry["disabled"].as_bool() == Some(true) }
+
+fn known_version(entry: &Value, version: &str) -> bool {
+    entry["installed"].as_array().is_some_and(|versions| versions.iter().any(|v| text(v, "version") == Some(version)))
+}
+
+fn precedence(left: &str, right: &str) -> std::cmp::Ordering {
+    match (Version::parse(left), Version::parse(right)) {
+        (Ok(left), Ok(right)) => left.cmp_precedence(&right),
+        _ => left.cmp(right),
+    }
+}
+
+fn newest_first(versions: &mut [Value]) {
+    versions.sort_by(|a, b| precedence(text(b, "version").unwrap_or_default(), text(a, "version").unwrap_or_default()));
+}
+
+pub(crate) fn installed_manifest_if_usable(
+    root: &Path, packs: &Map<String, Value>, id: &str, version: &str,
+) -> Result<Value, String> {
+    let entry = packs.get(id).ok_or_else(|| format!("pack '{id}' is not installed"))?;
+    if is_disabled(entry) { return Err(format!("pack '{id}' is disabled")); }
+    if text(entry, "active") != Some(version) && !known_version(entry, version) {
+        return Err(format!("pack '{id}' {version} is not installed"));
+    }
+    let manifest = read_installed_manifest(root, id, version)?;
+    check_activation(root, packs, id, &manifest, &mut HashSet::new(), &mut HashSet::new())?;
+    Ok(manifest)
+}
+
 fn write_index(root: &Path, index: &Value) -> Result<(), String> {
     let path = root.join("index.json");
     let temp = root.join(".index.json.tmp");
     let bytes = serde_json::to_vec_pretty(index).map_err(|e| e.to_string())?;
-    fs::write(&temp, bytes).map_err(|e| format!("{}: {e}", temp.display()))?;
-    // Windows rename does not replace an existing file; the window is one call.
-    if path.exists() { fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?; }
-    fs::rename(&temp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    let mut writer = OpenOptions::new().create_new(true).write(true).open(&temp)
+        .map_err(|e| format!("{}: {e}", temp.display()))?;
+    let written = writer.write_all(&bytes).and_then(|_| writer.sync_all());
+    drop(writer);
+    // A same-volume replacement leaves the previous index intact on error.
+    let result = written.and_then(|_| fs::rename(&temp, &path));
+    if result.is_err() { let _ = fs::remove_file(&temp); }
+    result.map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn stock_id_of(path: &str) -> Option<String> {
     let rest = path.strip_prefix("files/")?;
     let stem = rest.strip_suffix(".json")?;
-    if stem.is_empty() || stem.contains('/') { return None; }
+    if stem.is_empty() || stem.len() > 96 ||
+        !stem.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) { return None; }
     Some(stem.to_string())
 }
 
 /** Profile ids another installed pack already provides. */
-fn installed_profile_stocks(root: &Path) -> Result<HashSet<String>, String> {
+fn installed_profile_stocks(root: &Path, candidate: &str) -> Result<HashSet<String>, String> {
     let mut out = HashSet::new();
     let index = read_index(root)?;
     let empty = serde_json::Map::new();
     let packs = index.get("packs").and_then(Value::as_object).unwrap_or(&empty);
     for (id, entry) in packs {
-        let active = entry.get("active").and_then(Value::as_str).unwrap_or_default();
-        if active.is_empty() { continue; }
-        let path = root.join(id).join(active).join("manifest.json");
-        let manifest: Value = match fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-            Some(m) => m,
-            None => continue,
-        };
-        if manifest.get("kind").and_then(Value::as_str) != Some("profile") { continue; }
-        for file in manifest.get("files").and_then(Value::as_array).into_iter().flatten() {
-            if let Some(stem) = file.get("path").and_then(Value::as_str).and_then(stock_id_of) { out.insert(stem); }
+        if id == candidate { continue; } // An update is allowed to retain its own stock id.
+        let versions = text(entry, "active").into_iter().chain(entry["installed"].as_array()
+            .into_iter().flatten().filter_map(|record| text(record, "version")));
+        let mut seen = HashSet::new();
+        for version in versions.filter(|v| seen.insert(*v)) {
+            let Ok(manifest) = read_installed_manifest(root, id, version) else { continue; };
+            if text(&manifest, "kind") != Some("profile") { continue; }
+            for file in manifest["files"].as_array().into_iter().flatten() {
+                let path = text(file, "path");
+                if path == text(&manifest, "licenseFile") { continue; }
+                if let Some(stem) = path.and_then(stock_id_of) { out.insert(stem.to_ascii_lowercase()); }
+            }
         }
     }
     Ok(out)
 }
 
-fn extract_file(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>, String> {
-    let mut entry = archive.by_name(name).map_err(|_| format!("archive: missing {name}"))?;
-    if entry.size() > MAX_FILE { return Err(format!("archive: {name} is larger than 32 MiB")); }
-    let mut data = Vec::with_capacity(entry.size() as usize);
-    entry.read_to_end(&mut data).map_err(|e| format!("archive: {name}: {e}"))?;
+fn archived_entry_kind(mode: Option<u32>, is_dir: bool) -> bool {
+    // ZIP writers are allowed to omit Unix type bits. If they supply them,
+    // accept only the file type that agrees with the entry name.
+    matches!((mode.unwrap_or_default() & 0o170000, is_dir),
+        (0, _) | (0o040000, true) | (0o100000, false))
+}
+
+fn inspect_container(archive: &mut ZipArchive<Cursor<&[u8]>>, names: &HashSet<&str>) -> Result<(), String> {
+    if archive.len() > MAX_ENTRIES { return Err("archive: more than 128 entries".into()); }
+    if !archive.comment().is_empty() { return Err("archive: ZIP comments are not allowed".into()); }
+    let mut seen = HashSet::new();
+    for i in 0..archive.len() {
+        let entry = archive.by_index_raw(i).map_err(|e| format!("archive: {e}"))?;
+        let name = entry.name();
+        let is_dir = entry.is_dir();
+        if !archived_entry_kind(entry.unix_mode(), is_dir) {
+            return Err(format!("archive: '{name}' is not a regular file or directory"));
+        }
+        if entry.encrypted() || !matches!(entry.compression(), zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated) {
+            return Err(format!("archive: '{name}' must be stored or deflated and unencrypted"));
+        }
+        if !seen.insert(name.trim_end_matches('/').to_ascii_lowercase()) {
+            return Err(format!("archive: duplicate entry '{name}'"));
+        }
+        if entry.size() > entry.compressed_size().saturating_mul(100) {
+            return Err(format!("archive: compression ratio exceeds 100:1 for '{name}'"));
+        }
+        if is_dir {
+            let directory = name.strip_suffix('/').unwrap_or_default();
+            if entry.size() != 0 || name != "files/" && !safe_rel_path(directory) {
+                return Err(format!("archive: invalid directory '{name}'"));
+            }
+        } else if name != "manifest.json" && !names.contains(name) {
+            return Err(format!("archive contains an unlisted file '{name}'"));
+        }
+    }
+    Ok(())
+}
+
+fn extract_file(
+    archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str, limit: u64, label: &str,
+) -> Result<Vec<u8>, String> {
+    let entry = archive.by_name(name).map_err(|e| format!("archive: {name}: {e}"))?;
+    if entry.is_dir() || !archived_entry_kind(entry.unix_mode(), false) {
+        return Err(format!("archive: '{name}' is not a regular file"));
+    }
+    if entry.encrypted() || !matches!(entry.compression(), zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated) {
+        return Err(format!("archive: '{name}' must be stored or deflated and unencrypted"));
+    }
+    let size = entry.size();
+    if size > limit { return Err(format!("archive: {name} is larger than {label}")); }
+    if size > entry.compressed_size().saturating_mul(100) {
+        return Err(format!("archive: compression ratio exceeds 100:1 for '{name}'"));
+    }
+    let mut data = Vec::with_capacity(size as usize);
+    entry.take(limit + 1).read_to_end(&mut data).map_err(|e| format!("archive: {name}: {e}"))?;
+    if data.len() as u64 > limit { return Err(format!("archive: {name} is larger than {label}")); }
     Ok(data)
+}
+
+fn numeric_array(value: &Value, expected: usize) -> bool {
+    value.as_array().is_some_and(|a| a.len() == expected && a.iter().all(|v| v.is_number() || v.is_null()))
+}
+
+fn matrix(value: &Value, rows: usize, cols: usize) -> bool {
+    value.as_array().is_some_and(|a| a.len() == rows && a.iter().all(|row| numeric_array(row, cols)))
+}
+
+fn validate_profile(value: &Value, stem: &str) -> Result<(), String> {
+    if !value["metadata"].is_object() { return Err("metadata must be an object".into()); }
+    let info = &value["info"];
+    if text(info, "stock") != Some(stem) { return Err("info.stock must match the filename".into()); }
+    if let Some(v) = info.get("type") {
+        if !matches!(v.as_str(), Some("negative" | "positive")) { return Err("invalid info.type".into()); }
+    }
+    let data = &value["data"];
+    // The engine uses JSON null as missing spectral data (NaN); the axes,
+    // unlike spectral samples, must consist of finite ordered coordinates.
+    if !data["wavelengths"].as_array().is_some_and(|a| a.len() == 81 && a.iter().enumerate().all(|(i, v)| {
+        v.as_f64() == Some((380 + 5 * i) as f64)
+    })) {
+        return Err("data.wavelengths must be 380 through 780 nm at 5 nm intervals".into());
+    }
+    for field in ["log_sensitivity", "channel_density"] {
+        if !matrix(&data[field], 81, 3) { return Err(format!("data.{field} must be 81 × 3")); }
+    }
+    if !numeric_array(&data["base_density"], 81) { return Err("data.base_density must have 81 values".into()); }
+    if data.get("midscale_neutral_density").is_some_and(|v| !numeric_array(v, 81)) {
+        return Err("data.midscale_neutral_density must have 81 values".into());
+    }
+    let axis = data["log_exposure"].as_array().filter(|a| a.len() >= 2 && a.iter().all(Value::is_number)
+        && a.windows(2).all(|p| p[0].as_f64() < p[1].as_f64()))
+        .ok_or("data.log_exposure must be an increasing numeric array")?;
+    if !matrix(&data["density_curves"], axis.len(), 3) { return Err("data.density_curves must match log_exposure × 3".into()); }
+    if data.get("density_curves_layers").is_some_and(|v| {
+        !v.as_array().is_some_and(|layers| layers.len() == axis.len() && layers.iter().all(|layer| matrix(layer, 3, 3)))
+    }) {
+        return Err("data.density_curves_layers must match log_exposure × 3 × 3".into());
+    }
+    if let Some(grain) = info.get("grain_structure") {
+        if !grain.is_object() { return Err("info.grain_structure must be an object".into()); }
+        if let Some(clump) = grain.get("clump_sigma_um") {
+            if !clump.as_array().is_some_and(|a| a.len() == 3 && a.iter().all(|v| v.as_f64().is_some_and(|n| n > 0.0)))
+                || grain.get("amplitude_scale").is_some_and(|v| !v.as_f64().is_some_and(|n| n > 0.0))
+            {
+                return Err("info.grain_structure values must be positive".into());
+            }
+        } else {
+            required_text(grain, "status", "info.grain_structure")?;
+        }
+    }
+    if let Some(reciprocity) = info.get("reciprocity") {
+        let points = reciprocity["points"].as_array().filter(|a| a.len() >= 2)
+            .ok_or("info.reciprocity needs at least two points")?;
+        let mut previous = 0.0;
+        for point in points {
+            let pair = point.as_array().filter(|v| v.len() == 2).ok_or("invalid reciprocity point")?;
+            let time = pair[0].as_f64().filter(|n| *n > previous).ok_or("reciprocity times must increase")?;
+            if !pair[1].as_f64().is_some_and(|n| n >= 0.0) { return Err("invalid reciprocity stops".into()); }
+            previous = time;
+        }
+    }
+    if let Some(bandpass) = data.get("hanatos2025_adaptation_window_params") {
+        if ![0, 4, 8].iter().any(|n| numeric_array(bandpass, *n)) {
+            return Err("invalid data.hanatos2025_adaptation_window_params".into());
+        }
+    }
+    if let Some(model) = data.get("density_curves_model") {
+        let centers = model["centers"].as_array().filter(|v| !v.is_empty())
+            .ok_or("data.density_curves_model requires centers")?;
+        let cols = centers[0].as_array().filter(|v| !v.is_empty())
+            .ok_or("data.density_curves_model centers must be a matrix")?.len();
+        for key in ["centers", "amplitudes", "sigmas"] {
+            if !matrix(&model[key], centers.len(), cols) {
+                return Err(format!("data.density_curves_model.{key} does not match centers"));
+            }
+        }
+    }
+    if let Some(edr) = data.get("edr_tone_map") {
+        let domain = edr["domain_log2_y"].as_array().filter(|v| v.len() == 2 && v.iter().all(Value::is_number));
+        let target = edr["target_log2_y"].as_array().filter(|v| v.len() >= 2 && v.iter().all(Value::is_number));
+        let toe = edr["toe_y"].as_f64().filter(|v| *v > 0.0);
+        let shoulder = edr.get("shoulder_y").map_or(Some(1.0), Value::as_f64);
+        if edr["version"].as_u64() != Some(1) || target.is_none()
+            || !domain.is_some_and(|v| v[0].as_f64() < v[1].as_f64())
+            || !toe.zip(shoulder).is_some_and(|(toe, shoulder)| toe < shoulder)
+        {
+            return Err("invalid data.edr_tone_map".into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_watermark(value: &Value) -> Result<(), String> {
+    if !value["text"].as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 200 && !s.chars().any(char::is_control)) {
+        return Err("watermark text must be 1..200 bytes of printable UTF-8".into());
+    }
+    if value.get("font").is_some() && !matches!(text(value, "font"), Some("sans" | "hand" | "cjk")) {
+        return Err("watermark font must name a bundled font: sans, hand or cjk".into());
+    }
+    if !matches!(text(value, "position"), Some("bottom-right" | "bottom-left" | "top-right" | "top-left" | "center")) {
+        return Err("invalid watermark position".into());
+    }
+    if !in_range(&value["opacity"], 0.05, 1.0) || !in_range(&value["size"], 0.01, 0.20) {
+        return Err("watermark opacity or size is outside the allowed range".into());
+    }
+    Ok(())
+}
+
+fn in_range(value: &Value, low: f64, high: f64) -> bool {
+    value.as_f64().is_some_and(|n| (low..=high).contains(&n))
+}
+
+fn validate_preset(value: &Value) -> Result<(), String> {
+    if value["schemaVersion"].as_u64() != Some(1) { return Err("preset schemaVersion must be 1".into()); }
+    required_text(value, "name", "preset")?;
+    match text(value, "kind") {
+        Some("edit") => {
+            if !value["params"].is_object() { return Err("edit preset params must be an object".into()); }
+            if value.get("adjustments").is_some_and(|v| !v.is_object()) {
+                return Err("edit preset adjustments must be an object".into());
+            }
+            for field in ["filmStock", "printStock"] {
+                if value["params"].get(field).is_some_and(|v| !v.as_str().is_some_and(|s| !s.trim().is_empty())) {
+                    return Err(format!("edit preset params.{field} must be a stock id"));
+                }
+            }
+            if ["geometry", "crop", "masks"].iter().any(|k| value.get(k).is_some()) {
+                return Err("edit presets cannot contain frame geometry or masks".into());
+            }
+        }
+        Some("export") => {
+            let recipe = &value["recipe"];
+            if !recipe.is_object() || ["id", "name", "folder"].iter().any(|k| recipe.get(k).is_some()) {
+                return Err("export preset recipe must omit id, name and folder".into());
+            }
+            if !matches!(text(recipe, "format"), Some("jpeg" | "png" | "tiff" | "di"))
+                || !matches!(recipe["bitDepth"].as_u64(), Some(8 | 16))
+                || !matches!(text(recipe, "colorSpace"), Some("sRGB" | "display-p3" | "prophoto" | "adobe-rgb" | "rec2020"))
+                || !in_range(&recipe["quality"], 1.0, 100.0) || recipe["longEdge"].as_u64().is_none()
+                || !matches!(text(recipe, "existing"), Some("addSuffix" | "overwrite" | "skip"))
+                || !recipe["subfolder"].as_str().is_some_and(|s| s.is_empty() || (
+                    !s.contains(['/', '\\', ':']) && s != "." && s != ".."))
+                || !recipe["naming"]["separator"].is_string()
+            {
+                return Err("invalid export preset recipe".into());
+            }
+            for field in ["order", "tokens"] {
+                if !recipe["naming"][field].as_array().is_some_and(|v| v.iter().all(|t|
+                    matches!(t.as_str(), Some("originalName" | "filmStock" | "printStock" | "date"))))
+                {
+                    return Err(format!("invalid export preset naming.{field}"));
+                }
+            }
+            if recipe.get("tiffCompression").is_some_and(|v| !matches!(v.as_str(), Some("none" | "lzw" | "deflate")))
+                || ["embedsPreview", "instantFrame"].iter().any(|k| recipe.get(k).is_some_and(|v| !v.is_boolean()))
+            {
+                return Err("invalid export preset TIFF or instant-frame options".into());
+            }
+            if let Some(watermark) = recipe.get("watermark") { validate_watermark(watermark)?; }
+        }
+        _ => return Err("preset kind must be edit or export".into()),
+    }
+    Ok(())
+}
+
+fn validate_border(value: &Value) -> Result<(), String> {
+    required_text(value, "id", "border")?;
+    required_text(&value["name"], "en", "border.name")?;
+    required_text(&value["name"], "zh", "border.name")?;
+    if value.get("auto").is_some() || value.get("pack").is_some() {
+        return Err("border must not contain built-in or runtime markers".into());
+    }
+    if !matches!(text(value, "group"), Some("classic" | "color" | "pattern" | "metal")) {
+        return Err("unknown border group".into());
+    }
+    if !matches!(text(value, "pattern"), Some("solid" | "gradient" | "stripes" | "rainbow" | "dots" | "checker" | "pinstripe")) {
+        return Err("unknown border pattern".into());
+    }
+    for color in ["base", "accent", "ink"] {
+        if !value[color].as_array().is_some_and(|arr| arr.len() == 3 &&
+            arr.iter().all(|v| v.as_u64().is_some_and(|n| n <= 255)))
+        {
+            return Err(format!("border {color} must be three integers from 0 to 255"));
+        }
+    }
+    if !value["frequency"].as_u64().is_some_and(|n| n <= 255) || !in_range(&value["duty"], 0.0, 1.0) {
+        return Err("border frequency or duty is outside the host range".into());
+    }
+    Ok(())
+}
+
+fn lut_triple(mut values: std::str::SplitAsciiWhitespace<'_>) -> Option<[f64; 3]> {
+    let mut out = [0.0_f64; 3];
+    for value in &mut out { *value = values.next()?.parse().ok()?; }
+    (values.next().is_none() && out.iter().all(|v| v.is_finite())).then_some(out)
+}
+
+fn validate_cube(bytes: &[u8]) -> Result<(), String> {
+    let source = std::str::from_utf8(bytes).map_err(|e| format!("invalid cube text: {e}"))?;
+    let mut size: Option<usize> = None;
+    let mut samples = 0;
+    for raw in source.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        let mut words = line.split_ascii_whitespace();
+        let Some(first) = words.next() else { continue; };
+        match first {
+            "TITLE" if samples == 0 && words.next().is_some() => {}
+            "DOMAIN_MIN" | "DOMAIN_MAX" if samples == 0 && lut_triple(words.clone()).is_some() => {}
+            "LUT_3D_SIZE" if samples == 0 && size.is_none() => {
+                size = words.next().and_then(|n| n.parse().ok()).filter(|n| matches!(n, 17 | 33 | 65));
+                if size.is_none() || words.next().is_some() { return Err("LUT_3D_SIZE must be 17, 33 or 65".into()); }
+            }
+            _ => {
+                let side = size.ok_or("cube needs LUT_3D_SIZE before any samples")?;
+                if lut_triple(line.split_ascii_whitespace()).is_none() {
+                    return Err("cube sample must be three finite numbers".into());
+                }
+                samples += 1;
+                if samples > side.pow(3) { return Err(format!("cube must contain exactly {} samples", side.pow(3))); }
+            }
+        }
+    }
+    let expected = size.ok_or("cube is missing LUT_3D_SIZE")?.pow(3);
+    if samples != expected { return Err(format!("cube contains {samples} samples; expected {expected}")); }
+    Ok(())
+}
+
+fn validate_lut_descriptor(value: &Value) -> Result<(), String> {
+    if text(value, "kind") != Some("lut") || value["schemaVersion"].as_u64() != Some(1) {
+        return Err("LUT descriptor must have kind 'lut' and schemaVersion 1".into());
+    }
+    required_text(value, "title", "LUT descriptor")?;
+    for key in ["input", "output"] {
+        if !matches!(text(value, key), Some("srgb" | "display-p3" | "prophoto" | "linear" | "cineon" | "log3")) {
+            return Err(format!("unknown LUT descriptor {key} encoding"));
+        }
+    }
+    let triple = |key: &str| value[key].as_array().filter(|a| a.len() == 3 && a.iter().all(Value::is_number));
+    if !triple("domainMin").zip(triple("domainMax")).is_some_and(|(lo, hi)| {
+        lo.iter().zip(hi).all(|(lo, hi)| lo.as_f64() < hi.as_f64())
+    }) {
+        return Err("LUT descriptor domains must be increasing numeric triples".into());
+    }
+    Ok(())
+}
+
+fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+    if kind == "lut" && path != "files/lut.json" { return validate_cube(bytes); }
+    if kind == "border" && path == "files/preview.png" {
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR")
+            || !bytes.get(16..24).is_some_and(|dims| dims.chunks_exact(4).all(|dim| {
+                (1..=1024).contains(&u32::from_be_bytes(dim.try_into().unwrap()))
+            }))
+        {
+            return Err("preview.png must have PNG dimensions at most 1024 × 1024".into());
+        }
+        return Ok(());
+    }
+    let value: Value = serde_json::from_slice(bytes).map_err(|err| format!("invalid JSON: {err}"))?;
+    match kind {
+        "profile" => validate_profile(&value, &stock_id_of(path).ok_or("invalid profile filename")?),
+        "preset" => validate_preset(&value),
+        "border" => validate_border(&value),
+        "watermark-template" => validate_watermark(&value),
+        "lut" => validate_lut_descriptor(&value),
+        _ => unreachable!(),
+    }
+}
+
+fn validate_payload_names(kind: &str, files: &[Value], license: Option<&str>) -> Result<(), String> {
+    let payload: Vec<_> = files.iter().filter_map(|f| text(f, "path")).filter(|p| Some(*p) != license).collect();
+    let valid = match kind {
+        "profile" => payload.len() == 1 && stock_id_of(payload[0]).is_some(),
+        "preset" => payload == ["files/preset.json"],
+        "border" => payload.contains(&"files/border.json") && payload.iter().all(|p| matches!(*p, "files/border.json" | "files/preview.png")),
+        "watermark-template" => payload == ["files/watermark.json"],
+        "lut" => payload.len() == 2 && payload.contains(&"files/lut.json")
+            && payload.iter().any(|p| p.to_ascii_lowercase().ends_with(".cube")),
+        _ => false,
+    };
+    if !valid { return Err(format!("invalid {kind} payload file set")); }
+    Ok(())
 }
 
 /** One install, against a Packs directory. Returns the installed record. */
@@ -219,88 +735,127 @@ pub fn install_archive(
     source_path: &str,
     builtin_stocks: &HashSet<String>,
 ) -> Result<Value, String> {
+    install_archive_as(root, bytes, json!({ "kind": "file", "path": source_path }), builtin_stocks, None, &InstallControl::default())
+}
+
+pub(crate) fn install_repository_archive(
+    root: &Path, bytes: &[u8], index_url: &str, builtin_stocks: &HashSet<String>,
+    expected: (&str, &str, &str), control: &InstallControl,
+) -> Result<Value, String> {
+    install_archive_as(root, bytes, json!({ "kind": "repository", "url": index_url }), builtin_stocks, Some(expected), control)
+}
+
+/// Cleans up only the directory created by this install, never earlier
+/// versions. After rename, ownership switches from staging to destination.
+struct InstallDirectory(Option<PathBuf>);
+
+impl Drop for InstallDirectory {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 { let _ = fs::remove_dir_all(path); }
+    }
+}
+
+fn install_archive_as(
+    root: &Path, bytes: &[u8], source: Value, builtin_stocks: &HashSet<String>,
+    expected: Option<(&str, &str, &str)>, control: &InstallControl,
+) -> Result<Value, String> {
+    control.progress(ProgressStage::Verifying, None, None)?;
+    if bytes.len() as u64 > MAX_TOTAL { return Err("archive is larger than 64 MiB".into()); }
     let _lock = acquire_lock(root)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("not a zip: {e}"))?;
-    let manifest_bytes = extract_file(&mut archive, "manifest.json")?;
+    let manifest_bytes = extract_file(&mut archive, "manifest.json", MAX_MANIFEST, "256 KiB")?;
     let manifest: Value = serde_json::from_slice(&manifest_bytes).map_err(|e| format!("manifest.json: {e}"))?;
     validate_manifest(&manifest)?;
     let id = text(&manifest, "id").unwrap().to_string();
     let version = text(&manifest, "version").unwrap().to_string();
     let kind = text(&manifest, "kind").unwrap().to_string();
+    if expected.is_some_and(|expected| expected != (id.as_str(), version.as_str(), kind.as_str())) {
+        return Err("pack manifest identity does not match the signed repository index".into());
+    }
     let files = manifest.get("files").and_then(Value::as_array).unwrap();
+    let license = text(&manifest, "licenseFile");
+    validate_payload_names(&kind, files, license)?;
+    let listed = files.iter().filter_map(|f| text(f, "path")).collect();
+    inspect_container(&mut archive, &listed)?;
+    let mut index = read_index(root)?;
+    let packs = index.get("packs").and_then(Value::as_object).ok_or("index.json: packs is not an object")?;
+    let existing = packs.get(&id);
+    if expected.is_some() && existing.and_then(|e| e["ignoredVersions"].as_array()).is_some_and(|versions| {
+        versions.iter().any(|v| v.as_str().is_some_and(|old| precedence(old, &version).is_eq()))
+    }) {
+        return Err(format!("{id} {version} is ignored"));
+    }
+    let previous = existing.and_then(|entry| text(entry, "active"));
+    let activate = existing.is_none() || (!existing.is_some_and(is_disabled) &&
+        previous.is_some_and(|v| precedence(v, &version).is_lt()));
+    if activate { check_activation(root, packs, &id, &manifest, &mut HashSet::new(), &mut HashSet::new())?; }
+    control.check()?;
+    let sha = sha256_hex(bytes);
+    if let Some(old) = existing.and_then(|entry| entry["installed"].as_array())
+        .and_then(|versions| versions.iter().find(|record| {
+            text(record, "version").is_some_and(|old_version| precedence(old_version, &version).is_eq())
+        }))
+    {
+        if text(old, "sha256") != Some(&sha) {
+            return Err(format!("{id} {version} is already installed with different bytes"));
+        }
+        control.check()?;
+        return Ok(json!({ "id": id, "version": old["version"], "kind": kind, "name": manifest["name"], "record": old }));
+    }
+    if existing.is_some_and(|entry| !entry["installed"].is_array()) {
+        return Err("index.json: installed is not an array".into());
+    }
     if kind == "profile" {
-        let installed = installed_profile_stocks(root)?;
+        let installed = installed_profile_stocks(root, &id)?;
         let mut seen = HashSet::new();
         for file in files {
             let path = text(file, "path").unwrap();
+            if Some(path) == license { continue; }
             let Some(stem) = stock_id_of(path) else {
                 return Err(format!("profile payload '{path}' must be files/<stock>.json"));
             };
             if !seen.insert(stem.clone()) { return Err(format!("two payloads claim the stock '{stem}'")); }
-            if builtin_stocks.contains(&stem) {
+            if builtin_stocks.iter().any(|s| s.eq_ignore_ascii_case(&stem)) {
                 return Err(format!("profile '{stem}' is built in; a pack cannot replace it"));
             }
-            if installed.contains(&stem) {
+            if installed.contains(&stem.to_ascii_lowercase()) {
                 return Err(format!("profile '{stem}' is already provided by an installed pack"));
             }
         }
     }
     let mut total: u64 = manifest_bytes.len() as u64;
     let mut payload: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut listed = std::collections::HashSet::new();
-    for file in files {
+    control.progress(ProgressStage::Verifying, Some(0), Some(files.len() as u64))?;
+    for (position, file) in files.iter().enumerate() {
+        control.check()?;
         let path = text(file, "path").unwrap();
         let sha = text(file, "sha256").unwrap();
         let size = file.get("size").and_then(Value::as_u64).unwrap();
-        listed.insert(path.to_string());
-        let data = extract_file(&mut archive, path)?;
+        total += size;
+        if total > MAX_TOTAL { return Err("pack is larger than 64 MiB".into()); }
+        let (limit, label) = payload_limit(&kind, path);
+        let data = extract_file(&mut archive, path, limit, label)?;
         if data.len() as u64 != size { return Err(format!("'{}' is {} bytes, manifest says {size}", path, data.len())); }
         let actual = sha256_hex(&data);
         if actual != sha { return Err(format!("'{}' hash does not match the manifest", path)); }
-        total += size;
-        if total > MAX_TOTAL { return Err("pack is larger than 64 MiB".into()); }
-        payload.push((path.to_string(), data));
-    }
-    for i in 0..archive.len() {
-        let entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.name().to_string();
-        if entry.is_dir() || name == "manifest.json" { continue; }
-        if !listed.contains(&name) { return Err(format!("archive contains an unlisted file '{name}'")); }
-    }
-    let staging_root = root.join(".staging");
-    fs::create_dir_all(&staging_root).map_err(|e| e.to_string())?;
-    let staging = staging_root.join(format!("{id}-{version}-{}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
-    fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
-    let staged = (|| -> Result<(), String> {
-        fs::write(staging.join("manifest.json"), &manifest_bytes).map_err(|e| e.to_string())?;
-        for (path, data) in &payload {
-            let target = staging.join(path);
-            if let Some(parent) = target.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
-            fs::write(&target, data).map_err(|e| e.to_string())?;
+        if Some(path) == license {
+            if !std::str::from_utf8(&data).ok().is_some_and(|s| !s.trim().is_empty() && !s.contains('\0')) {
+                return Err(format!("{path}: licenseFile must contain UTF-8 text"));
+            }
+        } else {
+            validate_payload(&kind, path, &data).map_err(|err| format!("{path}: {err}"))?;
         }
-        Ok(())
-    })();
-    if let Err(e) = staged { let _ = fs::remove_dir_all(&staging); return Err(e); }
-    let id_dir = root.join(&id);
-    let destination = id_dir.join(&version);
-    if destination.exists() {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!("{id} {version} is already installed"));
+        payload.push((path.to_string(), data));
+        control.progress(ProgressStage::Verifying, Some(position as u64 + 1), Some(files.len() as u64))?;
     }
-    fs::create_dir_all(&id_dir).map_err(|e| e.to_string())?;
-    if let Err(e) = fs::rename(&staging, &destination) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!("cannot move the pack into place: {e}"));
-    }
-    let mut index = read_index(root)?;
     let packs = index.get_mut("packs").and_then(Value::as_object_mut).ok_or("index.json: packs is not an object")?;
     let entry = packs.entry(id.clone()).or_insert_with(|| json!({ "active": null, "installed": [], "ignoredVersions": [] }));
-    entry["active"] = json!(version);
+    if activate { entry["active"] = json!(version); }
     let record = json!({
         "version": version,
         "installedAt": iso_now(),
-        "source": { "kind": "file", "path": source_path },
-        "sha256": sha256_hex(bytes),
+        "source": source,
+        "sha256": sha,
         "manifestSha256": sha256_hex(&manifest_bytes),
         "size": bytes.len(),
         "provenance": manifest["provenance"]["status"],
@@ -310,9 +865,48 @@ pub fn install_archive(
         "stocks": [],
     });
     let installed = entry["installed"].as_array_mut().ok_or("index.json: installed is not an array")?;
-    installed.retain(|v| v.get("version").and_then(Value::as_str) != Some(version.as_str()));
     installed.push(record.clone());
+    newest_first(installed);
+    let staging_root = root.join(".staging");
+    let staged_files = payload.len() as u64 + 1;
+    control.progress(ProgressStage::Staging, Some(0), Some(staged_files))?;
+    fs::create_dir_all(&staging_root).map_err(|e| e.to_string())?;
+    let staging = staging_root.join(format!("{id}-{version}-{}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    fs::create_dir(&staging).map_err(|e| e.to_string())?;
+    let mut remove = InstallDirectory(Some(staging.clone()));
+    fs::write(staging.join("manifest.json"), &manifest_bytes).map_err(|e| e.to_string())?;
+    control.progress(ProgressStage::Staging, Some(1), Some(staged_files))?;
+    for (position, (path, data)) in payload.iter().enumerate() {
+        control.check()?;
+        let target = staging.join(path);
+        if let Some(parent) = target.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+        fs::write(&target, data).map_err(|e| e.to_string())?;
+        control.progress(ProgressStage::Staging, Some(position as u64 + 2), Some(staged_files))?;
+    }
+    let id_dir = root.join(&id);
+    let destination = id_dir.join(&version);
+    control.begin_commit()?;
+    fs::create_dir_all(&id_dir).map_err(|e| e.to_string())?;
+    // There was no matching index record under the lock. A directory here
+    // is a leftover from an interrupted commit or an uninstall whose file
+    // cleanup failed. Move it out of the live pack paths before retrying.
+    match fs::symlink_metadata(&destination) {
+        Ok(_) => {
+            let orphan = staging_root.join(format!(".orphan-{}", staging.file_name().unwrap().to_string_lossy()));
+            fs::rename(&destination, &orphan).map_err(|e| {
+                format!("could not move pack files left by a previous operation at {}: {e}", destination.display())
+            })?;
+            if let Err(e) = fs::remove_dir_all(&orphan) {
+                log::warn!("Retained unindexed pack files at {}: {e}", orphan.display());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", destination.display())),
+    }
+    fs::rename(&staging, &destination).map_err(|e| format!("cannot move the pack into place: {e}"))?;
+    remove.0 = Some(destination);
     write_index(root, &index)?;
+    remove.0 = None;
     Ok(json!({ "id": id, "version": version, "kind": kind, "name": manifest["name"], "record": record }))
 }
 
@@ -345,64 +939,67 @@ fn stocks_of(dir: &Path, manifest: &Value, id: &str, version: &str) -> Vec<Value
     out
 }
 
-/** Edit presets from the active version of every installed preset pack. */
-fn preset_payloads(root: &Path) -> Result<Vec<Value>, String> {
+/** Active JSON payloads use the same pack identity envelope across kinds. */
+fn active_json_payloads(root: &Path, kind: &str, filename: &str) -> Result<Vec<Value>, String> {
     let index = read_index(root)?;
-    let empty = serde_json::Map::new();
-    let packs = index.get("packs").and_then(Value::as_object).unwrap_or(&empty);
+    let packs = index["packs"].as_object().ok_or("index.json: packs is not an object")?;
     let mut out = Vec::new();
     for (id, entry) in packs {
-        let active = entry.get("active").and_then(Value::as_str).unwrap_or_default();
-        if active.is_empty() { continue; }
-        let dir = root.join(id).join(active);
-        let manifest: Value = match fs::read(dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-            Some(m) => m,
-            None => continue,
+        let Some(active) = text(entry, "active") else { continue; };
+        let Ok(manifest) = installed_manifest_if_usable(root, packs, id, active) else { continue; };
+        if text(&manifest, "kind") != Some(kind) { continue; }
+        let path = root.join(id).join(active).join(filename);
+        let Some(payload) = fs::read(&path).ok().filter(|bytes| bytes.len() as u64 <= MAX_FILE)
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else { continue; };
+        let valid = match kind {
+            "preset" => validate_preset(&payload),
+            "watermark-template" => validate_watermark(&payload),
+            _ => continue,
         };
-        if manifest.get("kind").and_then(Value::as_str) != Some("preset") { continue; }
-        for file in manifest.get("files").and_then(Value::as_array).into_iter().flatten() {
-            let rel = match file.get("path").and_then(Value::as_str) { Some(p) => p, None => continue };
-            if !rel.starts_with("files/") || !rel.ends_with(".json") { continue; }
-            let payload: Value = match fs::read(dir.join(rel)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-                Some(v) => v,
-                None => continue,
-            };
-            if payload.get("kind").and_then(Value::as_str) != Some("edit") { continue; }
-            out.push(json!({
-                "pack": { "id": id, "version": active, "name": manifest.get("name").cloned().unwrap_or(Value::Null) },
-                "payload": payload,
-            }));
-        }
+        if valid.is_err() { continue; }
+        out.push(json!({
+            "pack": { "id": id, "version": active, "name": manifest["name"] },
+            "payload": payload,
+        }));
     }
     Ok(out)
 }
 
-/** Border styles from the active version of every installed border pack. */
+fn preset_payloads(root: &Path) -> Result<Vec<Value>, String> {
+    active_json_payloads(root, "preset", "files/preset.json")
+}
+
+/** Active border options and retained style payloads for pinned frames. */
 fn border_payloads(root: &Path) -> Result<Vec<Value>, String> {
     let index = read_index(root)?;
     let empty = serde_json::Map::new();
     let packs = index.get("packs").and_then(Value::as_object).unwrap_or(&empty);
     let mut out = Vec::new();
     for (id, entry) in packs {
-        let active = entry.get("active").and_then(Value::as_str).unwrap_or_default();
-        if active.is_empty() { continue; }
-        let dir = root.join(id).join(active);
-        let manifest: Value = match fs::read(dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-            Some(m) => m,
-            None => continue,
-        };
-        if manifest.get("kind").and_then(Value::as_str) != Some("border") { continue; }
-        for file in manifest.get("files").and_then(Value::as_array).into_iter().flatten() {
-            let rel = match file.get("path").and_then(Value::as_str) { Some(p) => p, None => continue };
-            if !rel.starts_with("files/") || !rel.ends_with(".json") { continue; }
-            let payload: Value = match fs::read(dir.join(rel)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-                Some(v) => v,
-                None => continue,
-            };
-            out.push(json!({
-                "pack": { "id": id, "version": active, "name": manifest.get("name").cloned().unwrap_or(Value::Null) },
-                "style": payload,
-            }));
+        if !valid_id(id) { continue; }
+        let active = entry.get("active").and_then(Value::as_str);
+        let versions = active.into_iter().chain(entry.get("installed").and_then(Value::as_array)
+            .into_iter().flatten().filter_map(|record| record.get("version").and_then(Value::as_str)));
+        let mut seen = HashSet::new();
+        for version in versions {
+            if !valid_version(version) || !seen.insert(version) { continue; }
+            let dir = root.join(id).join(version);
+            let Ok(manifest) = installed_manifest_if_usable(root, packs, id, version) else { continue; };
+            if manifest.get("kind").and_then(Value::as_str) != Some("border") { continue; }
+            for file in manifest.get("files").and_then(Value::as_array).into_iter().flatten() {
+                let rel = match file.get("path").and_then(Value::as_str) { Some(p) => p, None => continue };
+                if rel != "files/border.json" { continue; }
+                let payload: Value = match fs::read(dir.join(rel)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                    Some(v) => v,
+                    None => continue,
+                };
+                if validate_border(&payload).is_err() { continue; }
+                out.push(json!({
+                    "pack": { "id": id, "version": version, "name": manifest.get("name").cloned().unwrap_or(Value::Null) },
+                    "active": active == Some(version),
+                    "style": payload,
+                }));
+            }
         }
     }
     Ok(out)
@@ -414,43 +1011,139 @@ pub fn list(root: &Path) -> Result<Value, String> {
     let packs = index.get("packs").and_then(Value::as_object).unwrap_or(&empty);
     let mut out = Vec::new();
     for (id, entry) in packs {
-        let active = entry.get("active").and_then(Value::as_str).unwrap_or_default();
-        if active.is_empty() { continue; }
-        let manifest_path = root.join(id).join(active).join("manifest.json");
-        let manifest: Value = fs::read(&manifest_path).ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or(Value::Null);
+        let active = text(entry, "active");
+        let mut installed = entry["installed"].as_array().cloned().unwrap_or_default();
+        newest_first(&mut installed);
+        let Some(version) = active.or_else(|| installed.first().and_then(|v| text(v, "version"))) else { continue; };
+        if !valid_id(id) || !valid_version(version) { continue; }
+        let manifest_path = root.join(id).join(version).join("manifest.json");
+        let manifest = read_installed_manifest(root, id, version).unwrap_or(Value::Null);
+        let out_of_range = app_compatible(&manifest).is_err();
+        let activation = check_activation(root, packs, id, &manifest, &mut HashSet::new(), &mut HashSet::new());
+        let usable = !is_disabled(entry) && active.is_some() && activation.is_ok();
+        let stocks = if usable && text(&manifest, "kind") == Some("profile") {
+            stocks_of(&root.join(id).join(version), &manifest, id, version)
+        } else { Vec::new() };
         out.push(json!({
             "id": id,
-            "version": active,
-            "stocks": stocks_of(&root.join(id).join(active), &manifest, id, active),
+            "version": version,
+            "active": if usable { active } else { None },
+            "stocks": stocks,
+            "disabled": is_disabled(entry),
+            "outOfRange": out_of_range,
+            "blocked": !is_disabled(entry) && !out_of_range && activation.is_err(),
+            "activationError": activation.err(),
             "name": manifest.get("name").cloned().unwrap_or(Value::Null),
             "kind": manifest.get("kind").cloned().unwrap_or(Value::Null),
             "license": manifest.get("license").cloned().unwrap_or(Value::Null),
             "provenance": manifest.get("provenance").and_then(|p| p.get("status")).cloned().unwrap_or(Value::Null),
             "description": manifest.get("description").cloned().unwrap_or(Value::Null),
             "path": manifest_path.to_string_lossy(),
-            "installed": entry.get("installed").cloned().unwrap_or(json!([])),
+            "installed": installed,
+            "ignoredVersions": entry["ignoredVersions"].as_array().cloned().unwrap_or_default(),
         }));
     }
     out.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
     Ok(json!({ "root": root.to_string_lossy(), "packs": out }))
 }
 
-pub fn uninstall(root: &Path, id: &str) -> Result<(), String> {
+fn set_active(root: &Path, id: &str, version: Option<&str>) -> Result<(), String> {
     if !valid_id(id) { return Err("invalid pack id".into()); }
+    let _lock = acquire_lock(root)?;
     let mut index = read_index(root)?;
-    if let Some(packs) = index.get_mut("packs").and_then(Value::as_object_mut) {
-        if packs.remove(id).is_none() { return Err(format!("{id} is not installed")); }
+    let packs = index["packs"].as_object().ok_or("index.json: packs is not an object")?;
+    let entry = packs.get(id).ok_or_else(|| format!("{id} is not installed"))?;
+    if let Some(version) = version {
+        if !valid_version(version) || !known_version(entry, version) {
+            return Err(format!("{id} {version} is not installed"));
+        }
+        let manifest = read_installed_manifest(root, id, version)?;
+        check_activation(root, packs, id, &manifest, &mut HashSet::new(), &mut HashSet::new())?;
     }
+    index["packs"][id]["active"] = json!(version);
+    index["packs"][id]["disabled"] = json!(version.is_none());
+    write_index(root, &index)
+}
+
+fn set_ignored(root: &Path, id: &str, version: &str, ignored: bool) -> Result<(), String> {
+    if !valid_id(id) || !valid_version(version) { return Err("invalid pack version reference".into()); }
+    let _lock = acquire_lock(root)?;
+    let mut index = read_index(root)?;
+    let entry = index["packs"].as_object_mut().and_then(|packs| packs.get_mut(id))
+        .ok_or_else(|| format!("{id} is not installed"))?;
+    let mut versions = entry["ignoredVersions"].as_array().cloned().unwrap_or_default();
+    versions.retain(|v| !v.as_str().is_some_and(|v| precedence(v, version).is_eq()));
+    if ignored { versions.push(json!(version)); }
+    entry["ignoredVersions"] = json!(versions);
+    write_index(root, &index)
+}
+
+// Change only the in-memory index. Both confirmation preview and commit use
+// this function so their definition of "remove one version" cannot diverge.
+fn remove_from_index(index: &mut Value, id: &str, version: Option<&str>) -> Result<bool, String> {
+    if !valid_id(id) { return Err("invalid pack id".into()); }
+    let packs = index["packs"].as_object_mut().ok_or("index.json: packs is not an object")?;
+    let entry = packs.get_mut(id).ok_or_else(|| format!("{id} is not installed"))?;
+    if let Some(version) = version {
+        if !valid_version(version) || !known_version(entry, version) {
+            return Err(format!("{id} {version} is not installed"));
+        }
+        let remaining = entry["installed"].as_array_mut().ok_or("index.json: installed is not an array")?;
+        remaining.retain(|record| text(record, "version") != Some(version));
+        if !remaining.is_empty() {
+            // A deliberate selection can be made later; do not implicitly
+            // change the look of unpinned frames or block retained exact pins.
+            if text(entry, "active") == Some(version) { entry["active"] = Value::Null; }
+            return Ok(false);
+        }
+    }
+    packs.remove(id);
+    Ok(true)
+}
+
+fn uninstall_impact(root: &Path, id: &str, version: Option<&str>) -> Result<Vec<String>, String> {
+    let before = read_index(root)?;
+    let mut after = before.clone();
+    remove_from_index(&mut after, id, version)?;
+    let old_packs = before["packs"].as_object().ok_or("index.json: packs is not an object")?;
+    let new_packs = after["packs"].as_object().ok_or("index.json: packs is not an object")?;
+    let mut blocked = Vec::new();
+    for (other, entry) in old_packs {
+        if other == id { continue; }
+        let Some(active) = text(entry, "active") else { continue; };
+        if installed_manifest_if_usable(root, old_packs, other, active).is_ok() &&
+            installed_manifest_if_usable(root, new_packs, other, active).is_err()
+        {
+            blocked.push(other.clone());
+        }
+    }
+    blocked.sort_unstable();
+    Ok(blocked)
+}
+
+fn uninstall_target(root: &Path, id: &str, version: Option<&str>) -> Result<(), String> {
+    let _lock = acquire_lock(root)?;
+    let mut index = read_index(root)?;
+    let whole_pack = remove_from_index(&mut index, id, version)?;
     write_index(root, &index)?;
-    let dir = root.join(id);
-    if dir.exists() { fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?; }
-    Ok(())
+    let dir = if whole_pack { root.join(id) } else { root.join(id).join(version.unwrap()) };
+    match fs::remove_dir_all(&dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Removed from the pack index, but could not clean up {}: {e}", dir.display())),
+    }
+}
+
+pub fn uninstall(root: &Path, id: &str) -> Result<(), String> {
+    uninstall_target(root, id, None)
+}
+
+fn uninstall_version(root: &Path, id: &str, version: &str) -> Result<(), String> {
+    uninstall_target(root, id, Some(version))
 }
 
 /** The profile ids the bundled engine already knows. */
-fn builtin_profile_stocks(app: &AppHandle) -> HashSet<String> {
+pub(crate) fn builtin_profile_stocks(app: &AppHandle) -> HashSet<String> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Ok(dir) = std::env::var("SPEKTRAFILAB_HOST_DIR") {
         dirs.push(Path::new(&dir).join("engine").join("profiles"));
@@ -471,12 +1164,61 @@ fn builtin_profile_stocks(app: &AppHandle) -> HashSet<String> {
     out
 }
 
+fn read_local_archive(path: &str, control: &InstallControl) -> Result<Vec<u8>, String> {
+    control.check()?;
+    let file = fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let total = file.metadata().ok().map(|m| m.len());
+    if total.is_some_and(|size| size > MAX_TOTAL) { return Err("archive is larger than 64 MiB".into()); }
+    control.progress(ProgressStage::Reading, Some(0), total)?;
+    let mut file = file.take(MAX_TOTAL + 1);
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut reported = 0;
+    loop {
+        control.check()?;
+        let count = file.read(&mut buffer).map_err(|e| format!("{path}: {e}"))?;
+        if count == 0 { break; }
+        bytes.extend_from_slice(&buffer[..count]);
+        if bytes.len() as u64 > MAX_TOTAL { return Err("archive is larger than 64 MiB".into()); }
+        if bytes.len() - reported >= 1024 * 1024 {
+            reported = bytes.len();
+            control.progress(ProgressStage::Reading, Some(reported as u64), total.filter(|t| *t >= reported as u64))?;
+        }
+    }
+    control.progress(ProgressStage::Reading, Some(bytes.len() as u64), Some(bytes.len() as u64))?;
+    Ok(bytes)
+}
+
 #[tauri::command]
-pub fn pack_install(app: AppHandle, path: String) -> Result<Value, String> {
-    let root = packs_root(&app)?;
-    let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-    let builtins = builtin_profile_stocks(&app);
-    install_archive(&root, &bytes, &path, &builtins)
+pub async fn pack_install(app: AppHandle, path: String) -> Result<Value, String> {
+    pack_install_with_progress(app, path, None, None).await
+}
+
+#[tauri::command]
+pub async fn pack_install_tracked(
+    app: AppHandle, path: String, operation_id: String, progress: Channel<InstallProgress>,
+) -> Result<Value, String> {
+    pack_install_with_progress(app, path, Some(operation_id), Some(progress)).await
+}
+
+async fn pack_install_with_progress(
+    app: AppHandle, path: String, operation_id: Option<String>, progress: Option<Channel<InstallProgress>>,
+) -> Result<Value, String> {
+    let job = InstallJob::register(operation_id)?;
+    if let Some(progress) = progress { job.control.set_reporter(move |update| { let _ = progress.send(update); }); }
+    let control = job.control.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let root = packs_root(&app)?;
+        let bytes = read_local_archive(&path, &control)?;
+        let builtins = builtin_profile_stocks(&app);
+        install_archive_as(&root, &bytes, json!({ "kind": "file", "path": path }), &builtins, None, &control)
+    }).await.map_err(|e| e.to_string()).and_then(|result| result);
+    job.control.finish(result)
+}
+
+#[tauri::command]
+pub fn pack_cancel_install(operation_id: String) -> Result<CancelStatus, String> {
+    pack_install_job::cancel_install(&operation_id)
 }
 
 #[tauri::command]
@@ -497,6 +1239,11 @@ pub fn pack_presets(app: AppHandle) -> Result<Vec<Value>, String> {
 }
 
 #[tauri::command]
+pub fn pack_watermarks(app: AppHandle) -> Result<Vec<Value>, String> {
+    active_json_payloads(&packs_root(&app)?, "watermark-template", "files/watermark.json")
+}
+
+#[tauri::command]
 pub fn pack_borders(app: AppHandle) -> Result<Vec<Value>, String> {
     border_payloads(&packs_root(&app)?)
 }
@@ -504,9 +1251,12 @@ pub fn pack_borders(app: AppHandle) -> Result<Vec<Value>, String> {
 #[tauri::command]
 pub fn pack_profile_roots(app: AppHandle, refs: Vec<PackRefInput>) -> Result<Vec<String>, String> {
     let root = packs_root(&app)?;
+    let index = read_index(&root)?;
+    let packs = index["packs"].as_object().ok_or("index.json: packs is not an object")?;
     let mut out = Vec::new();
     for r in refs {
-        if !valid_id(&r.id) || !valid_version(&r.version) { continue; }
+        let Ok(manifest) = installed_manifest_if_usable(&root, packs, &r.id, &r.version) else { continue; };
+        if text(&manifest, "kind") != Some("profile") { continue; }
         let files = root.join(&r.id).join(&r.version).join("files");
         let dir = if files.join("profiles").is_dir() { files.join("profiles") } else { files };
         if dir.is_dir() { out.push(dir.to_string_lossy().into_owned()); }
@@ -515,8 +1265,27 @@ pub fn pack_profile_roots(app: AppHandle, refs: Vec<PackRefInput>) -> Result<Vec
 }
 
 #[tauri::command]
-pub fn pack_uninstall(app: AppHandle, id: String) -> Result<(), String> {
-    uninstall(&packs_root(&app)?, &id)
+pub fn pack_set_active(app: AppHandle, id: String, version: Option<String>) -> Result<(), String> {
+    set_active(&packs_root(&app)?, &id, version.as_deref())
+}
+
+#[tauri::command]
+pub fn pack_set_ignored(app: AppHandle, id: String, version: String, ignored: bool) -> Result<(), String> {
+    set_ignored(&packs_root(&app)?, &id, &version, ignored)
+}
+
+#[tauri::command]
+pub fn pack_uninstall(app: AppHandle, id: String, version: Option<String>) -> Result<(), String> {
+    let root = packs_root(&app)?;
+    match version {
+        Some(version) => uninstall_version(&root, &id, &version),
+        None => uninstall(&root, &id),
+    }
+}
+
+#[tauri::command]
+pub fn pack_uninstall_impact(app: AppHandle, id: String, version: Option<String>) -> Result<Vec<String>, String> {
+    uninstall_impact(&packs_root(&app)?, &id, version.as_deref())
 }
 
 #[cfg(test)]
@@ -525,6 +1294,28 @@ mod tests {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 
+    const VALID_PRESET: &[u8] =
+        br#"{"schemaVersion":1,"kind":"edit","name":"Valid look","params":{}}"#;
+
+    fn valid_profile(stock: &str) -> Vec<u8> {
+        let mut value: Value = serde_json::from_slice(include_bytes!(
+            "../../../engine/resources/profiles/kodak_gold_200.json"
+        )).unwrap();
+        value["info"]["stock"] = json!(stock);
+        serde_json::to_vec(&value).unwrap()
+    }
+
+    #[test]
+    fn accepts_only_regular_zip_entry_kinds() {
+        assert!(archived_entry_kind(None, false));
+        assert!(archived_entry_kind(Some(0o100644), false));
+        assert!(archived_entry_kind(Some(0o040755), true));
+        for special_type in [0o010000, 0o020000, 0o060000, 0o120000, 0o140000] {
+            assert!(!archived_entry_kind(Some(special_type), false));
+            assert!(!archived_entry_kind(Some(special_type), true));
+        }
+    }
+
     fn pack_zip(payload: &[u8], declared_hash: Option<String>) -> Vec<u8> {
         let manifest = json!({
             "schemaVersion": 1,
@@ -532,7 +1323,7 @@ mod tests {
             "name": "Test pack",
             "version": "1.0.0",
             "kind": "preset",
-            "app": ">=2.4 <3",
+            "app": ">=3 <4",
             "license": "CC0-1.0",
             "author": { "name": "Tests" },
             "description": "A fixture.",
@@ -551,7 +1342,7 @@ mod tests {
     fn profile_zip(id: &str, rel: &str, payload: &[u8]) -> Vec<u8> {
         let manifest = json!({
             "schemaVersion": 1, "id": id, "name": "Profile pack", "version": "1.0.0",
-            "kind": "profile", "app": ">=2.4 <3", "license": "CC0-1.0",
+            "kind": "profile", "app": ">=3 <4", "license": "CC0-1.0",
             "author": { "name": "Tests" }, "description": "A profile fixture.",
             "provenance": { "source": "fixture", "status": "estimated", "method": "fixture" },
             "files": [{ "path": rel, "sha256": sha256_hex(payload), "size": payload.len() }],
@@ -568,7 +1359,7 @@ mod tests {
     fn border_zip(id: &str, payload: &[u8]) -> Vec<u8> {
         let manifest = json!({
             "schemaVersion": 1, "id": id, "name": "Border pack", "version": "1.0.0",
-            "kind": "border", "app": ">=2.4 <3", "license": "CC0-1.0",
+            "kind": "border", "app": ">=3 <4", "license": "CC0-1.0",
             "author": { "name": "Tests" }, "description": "A border fixture.",
             "provenance": { "source": "none", "status": "unsourced", "method": "fixture" },
             "files": [{ "path": "files/border.json", "sha256": sha256_hex(payload), "size": payload.len() }],
@@ -585,7 +1376,7 @@ mod tests {
     fn preset_zip(id: &str, payload: &[u8]) -> Vec<u8> {
         let manifest = json!({
             "schemaVersion": 1, "id": id, "name": "Preset pack", "version": "1.0.0",
-            "kind": "preset", "app": ">=2.4 <3", "license": "CC0-1.0",
+            "kind": "preset", "app": ">=3 <4", "license": "CC0-1.0",
             "author": { "name": "Tests" }, "description": "A preset fixture.",
             "provenance": { "source": "none", "status": "unsourced", "method": "fixture" },
             "files": [{ "path": "files/preset.json", "sha256": sha256_hex(payload), "size": payload.len() }],
@@ -607,9 +1398,323 @@ mod tests {
     }
 
     #[test]
+    fn repository_install_requires_the_signed_manifest_identity_before_commit() {
+        let root = temp_root("repository-identity");
+        let payload = br#"{"schemaVersion":1,"kind":"edit","name":"Example","params":{}}"#;
+        let id = "org.example.repository-fixture";
+        let bytes = preset_zip(id, payload);
+        let origin = "https://packs.example.invalid/index.json";
+        for expected in [(id, "2.0.0", "preset"), ("org.example.wrong", "1.0.0", "preset"), (id, "1.0.0", "border")] {
+            let error = install_repository_archive(&root, &bytes, origin, &HashSet::new(), expected, &InstallControl::default()).unwrap_err();
+            assert!(error.contains("manifest identity"));
+            assert!(!root.join("index.json").exists());
+        }
+        let installed = install_repository_archive(&root, &bytes, origin, &HashSet::new(), (id, "1.0.0", "preset"), &InstallControl::default()).unwrap();
+        assert_eq!(installed["record"]["source"], json!({"kind":"repository","url":origin}));
+    }
+
+    #[test]
+    fn rejects_an_invalid_preset_before_installing() {
+        let root = temp_root("invalid-preset");
+        let zip = pack_zip(br#"{"schemaVersion":1,"kind":"edit","name":"Not a recipe","params":[]}"#, None);
+        let err = install_archive(&root, &zip, "x", &HashSet::new()).unwrap_err();
+        assert!(err.contains("params"), "{err}");
+        assert!(!root.join("index.json").exists());
+    }
+
+    #[test]
+    fn rejects_invalid_border_colors_before_installing() {
+        let root = temp_root("invalid-border");
+        let payload = br#"{"id":"paper","name":{"en":"Paper","zh":"Paper"},"group":"classic","base":[240,230,256],"accent":[230,220,210],"ink":[70,60,50],"pattern":"solid","frequency":0,"duty":0}"#;
+        let err = install_archive(&root, &border_zip("org.example.papers", payload), "x", &HashSet::new()).unwrap_err();
+        assert!(err.contains("base"), "{err}");
+        assert!(!root.join("index.json").exists());
+    }
+
+    #[test]
+    fn rejects_a_profile_without_render_data_before_installing() {
+        let root = temp_root("invalid-profile");
+        let payload = br#"{"metadata":{},"info":{"stock":"custom_stock"},"data":{}}"#;
+        let zip = profile_zip("org.example.test", "files/custom_stock.json", payload);
+        let err = install_archive(&root, &zip, "x", &HashSet::new()).unwrap_err();
+        assert!(err.contains("wavelengths"), "{err}");
+        assert!(!root.join("index.json").exists());
+    }
+
+    #[test]
+    fn rejects_an_oversized_profile_before_reading_it() {
+        let root = temp_root("oversized-profile");
+        let payload = vec![b' '; (4 * 1024 * 1024) + 1];
+        let zip = profile_zip("org.example.test", "files/custom_stock.json", &payload);
+        let err = install_archive(&root, &zip, "x", &HashSet::new()).unwrap_err();
+        assert!(err.contains("4 MiB"), "{err}");
+        assert!(!root.join("index.json").exists());
+    }
+
+    fn test_pack(id: &str, version: &str, app: &str, kind: &str, requires: Value, file: &str, payload: &[u8]) -> Vec<u8> {
+        let manifest = json!({
+            "schemaVersion": 1, "id": id, "name": "Compatibility fixture", "version": version,
+            "kind": kind, "app": app, "license": "CC0-1.0", "requires": requires,
+            "author": { "name": "Tests" }, "description": "A fixture.",
+            "provenance": { "source": "none", "status": "unsourced", "method": "fixture" },
+            "files": [{ "path": file, "sha256": sha256_hex(payload), "size": payload.len() }],
+        });
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("manifest.json", SimpleFileOptions::default()).unwrap();
+        writer.write_all(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+        writer.start_file(file, SimpleFileOptions::default()).unwrap();
+        writer.write_all(payload).unwrap();
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn rejects_out_of_range_app_before_activating() {
+        let root = temp_root("incompatible-app");
+        for range in [">=2.4 <3", ">=99 <100"] {
+            let zip = test_pack("org.example.incompatible", "1.0.0", range, "preset", json!([]), "files/preset.json", VALID_PRESET);
+            let err = install_archive(&root, &zip, "x", &HashSet::new()).unwrap_err();
+            assert!(err.contains(range) && err.contains(env!("CARGO_PKG_VERSION")), "{err}");
+            assert!(!root.join("index.json").exists());
+        }
+    }
+
+    #[test]
+    fn rejects_missing_dependency_and_rechecks_after_uninstall() {
+        let root = temp_root("dependencies");
+        let keys = test_pack("org.example.keys", "1.0.0", ">=1 <99", "preset", json!([]), "files/preset.json", VALID_PRESET);
+        let dependent = test_pack("org.example.dependent", "1.0.0", ">=1 <99", "preset",
+            json!([{"id":"org.example.keys","version":">=1 <2"}]), "files/preset.json", VALID_PRESET);
+        let err = install_archive(&root, &dependent, "x", &HashSet::new()).unwrap_err();
+        assert!(err.contains("org.example.keys"), "{err}");
+        install_archive(&root, &keys, "x", &HashSet::new()).unwrap();
+        install_archive(&root, &dependent, "x", &HashSet::new()).unwrap();
+        assert_eq!(preset_payloads(&root).unwrap().len(), 2);
+        uninstall(&root, "org.example.keys").unwrap();
+        assert!(preset_payloads(&root).unwrap().is_empty());
+        assert_eq!(list(&root).unwrap()["packs"][0]["blocked"], true);
+        assert!(root.join("org.example.dependent/1.0.0").exists());
+    }
+
+    #[test]
+    fn lists_export_presets_with_the_same_envelope_as_edit_presets() {
+        let root = temp_root("export-preset");
+        let payload = br#"{"schemaVersion":1,"kind":"export","name":"Delivery",
+          "recipe":{"format":"jpeg","bitDepth":8,"colorSpace":"sRGB","quality":92,"longEdge":0,
+            "subfolder":"Delivery","existing":"skip",
+            "naming":{"order":["originalName"],"tokens":["originalName"],"separator":"_"}}}"#;
+        let zip = test_pack("org.example.delivery", "1.0.0", ">=1 <99", "preset", json!([]), "files/preset.json", payload);
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        assert_eq!(preset_payloads(&root).unwrap()[0]["payload"]["kind"], "export");
+    }
+
+    #[test]
+    fn rejects_malformed_optional_profile_data() {
+        let root = temp_root("invalid-model");
+        let mut profile: Value = serde_json::from_slice(&valid_profile("test_stock")).unwrap();
+        profile["data"]["density_curves_model"]["sigmas"] = json!([[1]]);
+        let zip = profile_zip("org.example.bad-model", "files/test_stock.json", &serde_json::to_vec(&profile).unwrap());
+        let err = install_archive(&root, &zip, "x", &HashSet::new()).unwrap_err();
+        assert!(err.contains("density_curves_model"), "{err}");
+    }
+
+    #[test]
+    fn lists_validated_watermark_templates() {
+        let root = temp_root("watermark");
+        let payload = br#"{"text":"Credit","position":"bottom-right","opacity":0.5,"size":0.03}"#;
+        let zip = test_pack("org.example.credit", "1.0.0", ">=1 <99", "watermark-template", json!([]), "files/watermark.json", payload);
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        let rows = active_json_payloads(&root, "watermark-template", "files/watermark.json").unwrap();
+        assert_eq!(rows[0]["payload"]["text"], "Credit");
+    }
+
+    #[test]
+    fn roll_back_disable_and_ignore_without_deleting_pinned_versions() {
+        let root = temp_root("version-controls");
+        let id = "org.example.versioned";
+        for version in ["1.0.0", "2.0.0"] {
+            let zip = test_pack(id, version, ">=1 <99", "preset", json!([]), "files/preset.json", VALID_PRESET);
+            install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        }
+        set_ignored(&root, id, "2.0.0", true).unwrap();
+        set_active(&root, id, Some("1.0.0")).unwrap();
+        let row = &list(&root).unwrap()["packs"][0];
+        assert_eq!(row["active"], "1.0.0");
+        assert_eq!(row["ignoredVersions"], json!(["2.0.0"]));
+        assert_eq!(row["installed"][0]["version"], "2.0.0");
+        let index = read_index(&root).unwrap();
+        let packs = index["packs"].as_object().unwrap();
+        assert!(installed_manifest_if_usable(&root, packs, id, "2.0.0").is_ok());
+
+        set_active(&root, id, None).unwrap();
+        let zip = test_pack(id, "3.0.0", ">=1 <99", "preset", json!([]), "files/preset.json", VALID_PRESET);
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        let row = &list(&root).unwrap()["packs"][0];
+        assert_eq!(row["active"], Value::Null);
+        assert_eq!(row["disabled"], true);
+        assert_eq!(row["installed"].as_array().unwrap().len(), 3);
+        assert!(root.join(id).join("2.0.0").is_dir());
+        assert!(preset_payloads(&root).unwrap().is_empty());
+
+        set_active(&root, id, Some("2.0.0")).unwrap();
+        assert_eq!(list(&root).unwrap()["packs"][0]["active"], "2.0.0");
+        set_ignored(&root, id, "2.0.0", false).unwrap();
+        assert_eq!(list(&root).unwrap()["packs"][0]["ignoredVersions"], json!([]));
+    }
+
+    #[test]
+    fn reinstall_same_pack_is_idempotent_but_different_bytes_conflict() {
+        let root = temp_root("same-version");
+        let zip = pack_zip(VALID_PRESET, None);
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        let other = pack_zip(br#"{"schemaVersion":1,"kind":"edit","name":"Other","params":{}}"#, None);
+        let err = install_archive(&root, &other, "x", &HashSet::new()).unwrap_err();
+        assert!(err.contains("different bytes"), "{err}");
+    }
+
+    #[test]
+    fn range_grammar_is_strict_and_compares_the_app_numeric_core() {
+        let app = Version::parse("2.4.0-beta.3").unwrap();
+        for matched in ["2.4", ">=2.4 <3", ">=1 <2 || >=2.4 <3", "<=2.4"] {
+            assert_eq!(version_matches(&app, matched), Ok(true), "{matched}");
+        }
+        for unmatched in ["=2.4.1", ">2.4", "<2.4", ">=3"] {
+            assert_eq!(version_matches(&app, unmatched), Ok(false), "{unmatched}");
+        }
+        for invalid in [">=2.3 || ^3", ">= 2", "2.x", "2.4.0-rc.1", "2.4 || ", "2.4.0.1", "2..4"] {
+            assert!(version_matches(&app, invalid).is_err(), "{invalid}");
+        }
+    }
+
+    fn lut_zip(cube: &[u8], descriptor: &[u8]) -> Vec<u8> {
+        let files: [(&str, &[u8]); 2] = [("files/sample.cube", cube), ("files/lut.json", descriptor)];
+        let manifest = json!({
+            "schemaVersion": 1, "id": "org.example.lut", "name": "LUT fixture", "version": "1.0.0",
+            "kind": "lut", "app": ">=3 <4", "license": "CC0-1.0",
+            "author": {"name": "Tests"}, "description": "Format-only LUT fixture.",
+            "provenance": {"source": "fixture", "status": "estimated", "method": "fixture"},
+            "files": files.iter().map(|(path, bytes)| json!({
+                "path": path, "sha256": sha256_hex(bytes), "size": bytes.len(),
+            })).collect::<Vec<_>>(),
+        });
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("manifest.json", options).unwrap();
+        writer.write_all(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+        for (path, data) in files {
+            writer.start_file(path, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    const LUT_DESCRIPTOR: &[u8] = br#"{"schemaVersion":1,"kind":"lut","title":"Example","input":"srgb","output":"srgb","domainMin":[0,0,0],"domainMax":[1,1,1]}"#;
+
+    #[test]
+    fn rejects_lut_with_incomplete_3d_table() {
+        let root = temp_root("lut-incomplete");
+        let zip = lut_zip(b"LUT_3D_SIZE 17\n0 0 0\n", LUT_DESCRIPTOR);
+        let err = install_archive(&root, &zip, "x", &HashSet::new()).unwrap_err();
+        assert!(err.contains("4913"), "{err}");
+    }
+
+    #[test]
+    fn installs_3d_lut_with_matching_size_and_descriptor() {
+        let root = temp_root("lut-complete");
+        let payload = format!("LUT_3D_SIZE 17\n{}", "0 0 0\n".repeat(17usize.pow(3)));
+        let zip = lut_zip(payload.as_bytes(), LUT_DESCRIPTOR);
+        let info = install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        assert_eq!(info["kind"], "lut");
+    }
+
+    #[test]
+    fn cancelling_at_local_read_has_no_install_side_effects() {
+        use crate::pack_install_job::{CancelStatus, ProgressStage, INSTALL_CANCELLED};
+        use std::sync::Arc;
+        let root = temp_root("read-cancellation");
+        let path = root.join("sample.zip");
+        fs::write(&path, pack_zip(VALID_PRESET, None)).unwrap();
+        let job = Arc::new(InstallControl::default());
+        let control = Arc::downgrade(&job);
+        job.set_reporter(move |progress| {
+            if progress.stage == ProgressStage::Reading && progress.completed == Some(0) {
+                assert_eq!(control.upgrade().unwrap().cancel(), CancelStatus::Accepted);
+            }
+        });
+        assert_eq!(read_local_archive(&path.to_string_lossy(), &job).unwrap_err(), INSTALL_CANCELLED);
+        assert!(!root.join(".staging").exists());
+        assert!(!root.join("index.json").exists());
+    }
+
+    #[test]
+    fn cancelling_after_staged_write_leaves_previous_install_unchanged() {
+        use crate::pack_install_job::{CancelStatus, ProgressStage, INSTALL_CANCELLED};
+        use std::sync::Arc;
+        let root = temp_root("stage-cancellation");
+        let id = "org.example.cancel";
+        let pack = |version| test_pack(id, version, ">=1 <99", "preset", json!([]), "files/preset.json", VALID_PRESET);
+        install_archive(&root, &pack("1.0.0"), "x", &HashSet::new()).unwrap();
+        let before = fs::read(root.join("index.json")).unwrap();
+        let job = Arc::new(InstallControl::default());
+        let control = Arc::downgrade(&job);
+        job.set_reporter(move |progress| {
+            if progress.stage == ProgressStage::Staging && progress.completed == Some(1) {
+                assert_eq!(control.upgrade().unwrap().cancel(), CancelStatus::Accepted);
+            }
+        });
+        let failure = install_archive_as(&root, &pack("2.0.0"), json!({}), &HashSet::new(), None, &job).unwrap_err();
+        assert_eq!(failure, INSTALL_CANCELLED);
+        assert_eq!(fs::read(root.join("index.json")).unwrap(), before);
+        assert!(root.join(id).join("1.0.0/files/preset.json").exists());
+        assert!(!root.join(id).join("2.0.0").exists());
+        assert_eq!(fs::read_dir(root.join(".staging")).unwrap().count(), 0);
+        assert!(!root.join(".lock").exists());
+    }
+
+    #[test]
+    fn cancellation_at_commit_is_too_late_and_does_not_falsely_cancel_success() {
+        use crate::pack_install_job::{CancelStatus, ProgressStage};
+        use std::sync::Arc;
+        let root = temp_root("late-cancellation");
+        let zip = pack_zip(VALID_PRESET, None);
+        let job = Arc::new(InstallControl::default());
+        let control = Arc::downgrade(&job);
+        job.set_reporter(move |progress| {
+            if progress.stage == ProgressStage::Committing {
+                assert!(!progress.cancellable);
+                assert_eq!(control.upgrade().unwrap().cancel(), CancelStatus::TooLate);
+            }
+        });
+        let installed = install_archive_as(&root, &zip, json!({}), &HashSet::new(), None, &job).unwrap();
+        assert_eq!(list(&root).unwrap()["packs"][0]["active"], installed["version"]);
+    }
+
+    #[test]
+    fn failed_index_write_rolls_back_new_payload_without_touching_active_version() {
+        use crate::pack_install_job::ProgressStage;
+        let root = temp_root("commit-failure");
+        let id = "org.example.install-recovery";
+        let pack = |version| test_pack(id, version, ">=1 <99", "preset", json!([]), "files/preset.json", VALID_PRESET);
+        install_archive(&root, &pack("1.0.0"), "x", &HashSet::new()).unwrap();
+        let before = fs::read(root.join("index.json")).unwrap();
+        let job = InstallControl::default();
+        let fake_failure = root.join(".index.json.tmp");
+        job.set_reporter(move |progress| {
+            if progress.stage == ProgressStage::Committing {
+                fs::create_dir(&fake_failure).unwrap();
+            }
+        });
+        assert!(install_archive_as(&root, &pack("2.0.0"), json!({}), &HashSet::new(), None, &job).is_err());
+        assert_eq!(fs::read(root.join("index.json")).unwrap(), before);
+        assert!(root.join(id).join("1.0.0").exists());
+        assert!(!root.join(id).join("2.0.0").exists());
+        assert_eq!(fs::read_dir(root.join(".staging")).unwrap().count(), 0);
+    }
+
+    #[test]
     fn installs_a_valid_pack_and_lists_it() {
         let root = temp_root("ok");
-        let zip = pack_zip(b"hello", None);
+        let zip = pack_zip(VALID_PRESET, None);
         let record = install_archive(&root, &zip, "C:/tmp/pack.zip", &HashSet::new()).unwrap();
         assert_eq!(record["id"], "org.example.test-pack");
         assert!(root.join("org.example.test-pack/1.0.0/files/preset.json").exists());
@@ -621,7 +1726,7 @@ mod tests {
     #[test]
     fn refuses_a_bad_hash() {
         let root = temp_root("hash");
-        let zip = pack_zip(b"hello", Some("0".repeat(64)));
+        let zip = pack_zip(VALID_PRESET, Some("0".repeat(64)));
         assert!(install_archive(&root, &zip, "x", &HashSet::new()).is_err());
         assert!(!root.join("org.example.test-pack/1.0.0").exists());
     }
@@ -653,8 +1758,7 @@ mod tests {
     #[test]
     fn lists_the_stock_a_profile_pack_provides() {
         let root = temp_root("stocks");
-        let payload = br#"{"info":{"stock":"portra_pack","name":"Portra pack","stage":"filming","use":"still","type":"negative","channel_model":"color"}}"#;
-        let zip = profile_zip("org.example.portra", "files/portra_pack.json", payload);
+        let zip = profile_zip("org.example.portra", "files/portra_pack.json", &valid_profile("portra_pack"));
         install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
         let listed = list(&root).unwrap();
         let stocks = listed["packs"][0]["stocks"].as_array().unwrap();
@@ -677,7 +1781,7 @@ mod tests {
     #[test]
     fn refuses_a_second_pack_claiming_the_same_profile() {
         let root = temp_root("dupe");
-        let first = profile_zip("org.example.one", "files/shared.json", b"{}");
+        let first = profile_zip("org.example.one", "files/shared.json", &valid_profile("shared"));
         install_archive(&root, &first, "x", &HashSet::new()).unwrap();
         let second = profile_zip("org.example.two", "files/shared.json", b"{}");
         let error = install_archive(&root, &second, "x", &HashSet::new()).unwrap_err();
@@ -685,9 +1789,83 @@ mod tests {
     }
 
     #[test]
+    fn install_initializes_root_and_reports_lock_failures_distinctly() {
+        let parent = temp_root("first-install-root");
+        let root = parent.join("Packs");
+        let zip = pack_zip(VALID_PRESET, None);
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        let _lock = acquire_lock(&root).unwrap();
+        let busy = install_archive(&root, &zip, "x", &HashSet::new()).unwrap_err();
+        assert!(busy.contains("another pack operation"), "{busy}");
+
+        let not_a_directory = parent.join("file");
+        fs::write(&not_a_directory, b"not a directory").unwrap();
+        let error = install_archive(&not_a_directory.join("Packs"), &zip, "x", &HashSet::new()).unwrap_err();
+        assert!(error.contains("Packs") && !error.contains("another pack operation"), "{error}");
+    }
+
+    #[test]
+    fn uninstalling_active_version_preserves_exact_pins_and_never_selects_a_replacement() {
+        let root = temp_root("remove-version");
+        let id = "org.example.remove-version";
+        let dependent = "org.example.dependent";
+        let pack = |version| test_pack(id, version, ">=1 <99", "preset", json!([]), "files/preset.json", VALID_PRESET);
+        let needs_pack = test_pack(dependent, "1.0.0", ">=1 <99", "preset", json!([{ "id": id }]), "files/preset.json", VALID_PRESET);
+        for version in ["1.0.0", "2.0.0", "3.0.0"] {
+            install_archive(&root, &pack(version), "x", &HashSet::new()).unwrap();
+        }
+        install_archive(&root, &needs_pack, "x", &HashSet::new()).unwrap();
+        assert_eq!(uninstall_impact(&root, id, Some("3.0.0")).unwrap(), vec![dependent.to_string()]);
+        assert!(uninstall_impact(&root, id, Some("2.0.0")).unwrap().is_empty());
+
+        fs::write(root.join(".index.json.tmp"), b"simulate failed commit").unwrap();
+        assert!(uninstall_version(&root, id, "3.0.0").is_err());
+        assert!(root.join(id).join("3.0.0").is_dir());
+        assert_eq!(read_index(&root).unwrap()["packs"][id]["active"], "3.0.0");
+        fs::remove_file(root.join(".index.json.tmp")).unwrap();
+        uninstall_version(&root, id, "3.0.0").unwrap();
+        let index = read_index(&root).unwrap();
+        let packs = index["packs"].as_object().unwrap();
+        assert!(packs[id]["active"].is_null());
+        assert!(!root.join(id).join("3.0.0").exists());
+        assert!(installed_manifest_if_usable(&root, packs, id, "1.0.0").is_ok());
+        assert!(installed_manifest_if_usable(&root, packs, id, "2.0.0").is_ok());
+        assert!(installed_manifest_if_usable(&root, packs, id, "3.0.0").is_err());
+        assert!(installed_manifest_if_usable(&root, packs, dependent, "1.0.0").is_err());
+
+        install_archive(&root, &pack("4.0.0"), "x", &HashSet::new()).unwrap();
+        assert!(read_index(&root).unwrap()["packs"][id]["active"].is_null());
+        set_active(&root, id, Some("2.0.0")).unwrap();
+        let index = read_index(&root).unwrap();
+        assert!(installed_manifest_if_usable(&root, index["packs"].as_object().unwrap(), dependent, "1.0.0").is_ok());
+    }
+
+    #[test]
+    fn reinstall_recovers_an_unindexed_directory_left_by_uninstall_cleanup() {
+        let root = temp_root("reinstall-orphan");
+        let id = "org.example.orphan";
+        let pack = |version| test_pack(id, version, ">=1 <99", "preset", json!([]), "files/preset.json", VALID_PRESET);
+        for version in ["1.0.0", "2.0.0"] {
+            install_archive(&root, &pack(version), "x", &HashSet::new()).unwrap();
+        }
+        // Model a committed uninstall whose directory cleanup did not run.
+        let mut index = read_index(&root).unwrap();
+        assert!(!remove_from_index(&mut index, id, Some("2.0.0")).unwrap());
+        write_index(&root, &index).unwrap();
+        let old_file = root.join(id).join("2.0.0/files/preset.json");
+        fs::write(&old_file, b"leftover bytes").unwrap();
+
+        install_archive(&root, &pack("2.0.0"), "x", &HashSet::new()).unwrap();
+        assert_eq!(fs::read(old_file).unwrap(), VALID_PRESET);
+        assert!(root.join(id).join("1.0.0/files/preset.json").is_file());
+        assert!(read_index(&root).unwrap()["packs"][id]["active"].is_null());
+        assert_eq!(fs::read_dir(root.join(".staging")).unwrap().count(), 0);
+    }
+
+    #[test]
     fn uninstall_removes_the_pack_and_the_index_entry() {
         let root = temp_root("remove");
-        let zip = pack_zip(b"hello", None);
+        let zip = pack_zip(VALID_PRESET, None);
         install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
         uninstall(&root, "org.example.test-pack").unwrap();
         assert!(!root.join("org.example.test-pack").exists());

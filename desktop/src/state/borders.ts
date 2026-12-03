@@ -4,6 +4,8 @@ import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import {
   allPaperStyles,
+  activeReplacementBorder,
+  framePaperStyle,
   INSTANT_PAPER_GROUPS,
   INSTANT_PAPER_STYLES,
   registerPackPaperStyles,
@@ -11,6 +13,7 @@ import {
   type InstantPaperPattern,
   type InstantPaperStyle,
 } from '@shared/instantFrame';
+import type { PackRef } from '@shared/sidecar';
 import { packPort, type PackBorder } from '../ports/packs';
 
 const GROUPS = new Set<string>(INSTANT_PAPER_GROUPS.map((group) => group.id));
@@ -44,16 +47,34 @@ const store = createStore<{ styles: InstantPaperStyle[] }>(() => ({ styles: allP
 
 export const usePaperStyles = <T,>(selector: (s: { styles: InstantPaperStyle[] }) => T): T => useStore(store, selector);
 
+/** Subscribe to the catalogue, including when a retained version is reinstalled. */
+export function useFramePaperStyle(id: string | undefined, ref?: PackRef): InstantPaperStyle | undefined {
+  return useStore(store, () => framePaperStyle(id, ref));
+}
+
+export function useReplacementBorder(id: string | undefined, ref?: PackRef): PackRef | undefined {
+  return useStore(store, () => activeReplacementBorder(id, ref));
+}
+
+let revision = 0;
+
 export async function bootPackBorders(): Promise<void> {
+  const generation = ++revision;
   const entries = await packPort().borders().catch(() => [] as PackBorder[]);
+  if (generation !== revision) return;
   const styles: InstantPaperStyle[] = [];
+  const retained: InstantPaperStyle[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
     const style = styleOf(entry);
-    if (!style || seen.has(style.id)) continue;
+    if (!style) continue;
+    if (entry.active === false || seen.has(style.id)) {
+      retained.push(style);
+      continue;
+    }
     seen.add(style.id);
     styles.push(style);
   }
-  registerPackPaperStyles(styles);
+  registerPackPaperStyles(styles, retained);
   store.setState({ styles: allPaperStyles() });
 }

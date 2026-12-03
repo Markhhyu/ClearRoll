@@ -3,6 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { createSettingsStore, loadSettings, RECENT_FOLDERS_MAX, SETTINGS_DEFAULT, withRecentFolder } from './settings';
 
 describe('new photo defaults', () => {
+  it('restores the export memory defaults when saved budgets are unsafe or malformed', () => {
+    const loaded = loadSettings(memory({ 'ui2.settings': JSON.stringify({ renderGpuBudgetGiB: -1, renderHostBudgetGiB: 32.5 }) }));
+    expect(loaded).toMatchObject({ renderGpuBudgetGiB: 4, renderHostBudgetGiB: 6 });
+    const configured = loadSettings(memory({ 'ui2.settings': JSON.stringify({ renderGpuBudgetGiB: 8, renderHostBudgetGiB: 12 }) }));
+    expect(configured).toMatchObject({ renderGpuBudgetGiB: 8, renderHostBudgetGiB: 12 });
+  });
+
   it('migrates older settings without changing their existing preferences', () => {
     const loaded = loadSettings({ getItem: () => JSON.stringify({ language: 'simplifiedChinese', previewLongEdge: 1920 }) });
     expect(loaded).toMatchObject({ language: 'simplifiedChinese', previewLongEdge: 1920,

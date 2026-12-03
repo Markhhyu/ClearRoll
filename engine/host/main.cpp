@@ -489,6 +489,7 @@ Json m_hello(const Request&) {
     Json frame_options = Json::array(); frame_options.push(str("no-film"));
     frame_options.push(str("instant-card"));
     frame_options.push(str("instant-paper"));
+    frame_options.push(str("watermark-font"));
     r.set("frame_options", std::move(frame_options));
     Json spaces = Json::array();
     for (const char* space : {"sRGB", "display-p3", "prophoto", "adobe-rgb", "rec2020"}) spaces.push(str(space));
@@ -1588,6 +1589,7 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     if (cineon && instant_frame_active)
         throw HostError{"bad_request", "instant_frame cannot be written into a Digital Intermediate"};
     spkhost::WatermarkSpec watermark;
+    const char* watermark_font = spkhost::watermark_font_file("sans");
     bool watermark_active = false;
     {
         const Json& spec = q.params.at("watermark");
@@ -1595,8 +1597,13 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
             if (!spec.is_object()) throw HostError{"bad_request", "watermark must be an object"};
             if (!spec.at("text").is_string()) throw HostError{"bad_request", "watermark.text must be a string"};
             watermark.text = spec.at("text").as_string();
-            if (watermark.text.empty() || watermark.text.size() > 200)
-                throw HostError{"bad_request", "watermark.text must be 1..200 characters"};
+            if (watermark.text.empty() || watermark.text.size() > 800)
+                throw HostError{"bad_request", "watermark.text must be nonempty UTF-8 (up to 200 characters)"};
+            if (spec.has("font")) {
+                if (!spec.at("font").is_string()) throw HostError{"bad_request", "watermark.font must be a string"};
+                watermark_font = spkhost::watermark_font_file(spec.at("font").as_string());
+                if (!watermark_font) throw HostError{"bad_request", "unknown watermark.font"};
+            }
             if (spec.has("position")) {
                 if (!spec.at("position").is_string()) throw HostError{"bad_request", "watermark.position must be a string"};
                 watermark.position = spec.at("position").as_string();
@@ -1791,9 +1798,9 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
             spkhost::apply_instant_gloss(*proof_payload, v.width, v.height, 4, instant_gloss);
             spkhost::round_instant_corners(*proof_payload, v.width, v.height, 4);
         }
-        if (watermark_active)
-            spkhost::draw_watermark(*proof_payload, v.width, v.height, 4, watermark,
-                                    g.resources / "fonts" / "LiberationSans-Bold.ttf");
+        if (watermark_active && !spkhost::draw_watermark(*proof_payload, v.width, v.height, 4, watermark,
+                                                        g.resources / "fonts" / watermark_font))
+            throw HostError{"watermark_error", "watermark text cannot be drawn with the selected font"};
         Json image = Json::object();
         image.set("width", number(v.width)); image.set("height", number(v.height));
         image.set("row_bytes", number(double(v.width) * 4)); image.set("format", str("rgba8"));
@@ -1843,9 +1850,9 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     std::vector<uint8_t> corner_alpha;
     if (instant_frame_active && format == "png")
         corner_alpha = spkhost::instant_corner_alpha(v.width, v.height);
-    if (watermark_active)
-        spkhost::draw_watermark(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, watermark,
-                                g.resources / "fonts" / "LiberationSans-Bold.ttf");
+    if (watermark_active && !spkhost::draw_watermark(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, watermark,
+                                                    g.resources / "fonts" / watermark_font))
+        throw HostError{"watermark_error", "watermark text cannot be drawn with the selected font"};
     Json lut_paths = Json::array();
     if (cineon) {
         if (v.preview_rgb.size() != size_t(v.preview_width) * v.preview_height * 3)
@@ -2171,6 +2178,20 @@ bool memory_pressure() {
 #endif
 }
 
+// Profile roots are part of a render request, not the reader thread's
+// shared state. Missing or empty roots mean bundled profiles only.
+void apply_profile_roots(const Json& params) {
+    if (!g.engine) return;
+    std::vector<std::string> owned;
+    for (const auto& item : params.at("profile_roots").items()) {
+        if (item.is_string()) owned.push_back(item.as_string());
+    }
+    std::vector<const char*> raw;
+    raw.reserve(owned.size());
+    for (const auto& s : owned) raw.push_back(s.c_str());
+    spk_engine_set_profile_roots(g.engine, raw.data(), raw.size());
+}
+
 void worker() {
     auto last_active = Clock::now();
     bool idle_trimmed = false;
@@ -2199,6 +2220,7 @@ void worker() {
         try {
             trim_if_idle();
             if (memory_pressure()) spk::view::trim_idle_memory(g.engine);
+            apply_profile_roots(q.params);
             dispatch(q);
         } catch (const HostError& e) {
             respond_error(q.id, e.code, e.message);
@@ -2254,8 +2276,6 @@ void handle_cancel(const Request& q) {
     std::_Exit(code);
 }
 
-void apply_profile_roots(const Json& params);
-
 void reader() {
     for (;;) {
         uint8_t prefix[8];
@@ -2279,7 +2299,6 @@ void reader() {
         q.id = uint32_t(header.at("id").as_double(0));
         q.method = header.at("method").as_string();
         if (header.at("params").is_object()) q.params = header.at("params");
-        apply_profile_roots(q.params);
         if (q.method.empty()) { respond_error(q.id, "bad_request", "missing method"); continue; }
         if (q.method == "ping") { respond_ok(q.id, Json::object()); continue; }
         if (q.method == "cancel") {
@@ -2299,20 +2318,6 @@ void reader() {
     }
 }
 
-// A request may carry the frame's pack roots; the engine copies them, and an
-// empty list clears the previous frame's. This runs before the method dispatch
-// so `open`/`set_params` see them.
-void apply_profile_roots(const Json& params) {
-    if (!g.engine || !params.has("profile_roots")) return;
-    std::vector<std::string> owned;
-    for (const auto& item : params.at("profile_roots").items()) {
-        if (item.is_string()) owned.push_back(item.as_string());
-    }
-    std::vector<const char*> raw;
-    raw.reserve(owned.size());
-    for (const auto& s : owned) raw.push_back(s.c_str());
-    spk_engine_set_profile_roots(g.engine, raw.data(), raw.size());
-}
 
 void usage() {
     std::fprintf(stderr,

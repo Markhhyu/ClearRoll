@@ -409,6 +409,42 @@ def extras(host, sid, path, tmp, label, raw, probe):
         check(not h["ok"] and h["error"]["code"] == "unsupported", f"{label}: white balance on a raster unsupported")
 
 
+def profile_roots_smoke(host, resources, temp):
+    """Exact roots stay attached to their request; ping cannot mutate them."""
+    stock = "l1_wire_fixture"
+    root = os.path.join(temp, "old-pack-version")
+    os.makedirs(root)
+    # Copy a bundled stock and change only its identity. This is a routing
+    # fixture, not a new film model or a measurement.
+    source = os.path.join(resources, "profiles", "kodak_portra_400.json")
+    with open(source, encoding="utf-8") as f:
+        profile = json.load(f)
+    profile["info"]["stock"] = stock
+    with open(os.path.join(root, stock + ".json"), "w", encoding="utf-8") as f:
+        json.dump(profile, f, allow_nan=False)
+
+    def profiles_loaded(reply):
+        steps = reply.get("result", {}).get("steps", [])
+        return next((step.get("ok") for step in steps if step.get("name") == "profiles"), None)
+
+    positive, _ = host.call("warm_up", {"film_stock": stock, "profile_roots": [root]})
+    check(profiles_loaded(positive) is True, "exact older pack profile loads", positive.get("result"))
+
+    clear, _ = host.call("warm_up", {"film_stock": stock, "profile_roots": []})
+    check(profiles_loaded(clear) is False, "empty root list excludes the uninstalled stock", clear.get("result"))
+
+    host.call("ping", {"profile_roots": [root]})
+    bypass, _ = host.call("warm_up", {"film_stock": stock})
+    check(profiles_loaded(bypass) is False, "reader-only ping does not configure engine roots", bypass.get("result"))
+
+    first = host.send("warm_up", {"film_stock": stock, "profile_roots": [root]})
+    second = host.send("warm_up", {"film_stock": stock, "profile_roots": []})
+    first_reply, _ = host.wait(first)
+    second_reply, _ = host.wait(second)
+    check(profiles_loaded(first_reply) is True and profiles_loaded(second_reply) is False,
+          "queued requests retain independent profile roots")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", required=True)
@@ -433,6 +469,8 @@ def main():
         return 1
     h, _ = host.call("ping")
     check(h["ok"], "ping")
+    if a.resources:
+        profile_roots_smoke(host, a.resources, tmp)
     h, _ = host.call("params_schema")
     check(h["ok"] and len(json.dumps(h["result"])) > 1000, "params_schema")
     h, _ = host.call("print_lut_catalog")

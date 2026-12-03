@@ -14,7 +14,10 @@ export const NAME_TOKENS: NameToken[] = ['originalName', 'filmStock', 'printStoc
 export type ExistingPolicy = 'addSuffix' | 'overwrite' | 'skip';
 
 export type WatermarkPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'center';
+export type WatermarkFont = 'sans' | 'hand' | 'cjk';
 export interface WatermarkSettings {
+  /** Native built-in font only. Absent means sans. */
+  font?: WatermarkFont;
   text: string;
   position: WatermarkPosition;
   /** 0.05..1 */

@@ -133,12 +133,13 @@ export const INSTANT_PAPER_STYLES: InstantPaperStyle[] = [
 
 export const DEFAULT_INSTANT_PAPER = 'auto';
 
-const packPaperStyles: InstantPaperStyle[] = [];
+let packPaperStyles: InstantPaperStyle[] = [];
+let retainedPaperStyles: InstantPaperStyle[] = [];
 
 /** Register the installed border packs' styles (replaces the previous set). */
-export function registerPackPaperStyles(styles: InstantPaperStyle[]): void {
-  packPaperStyles.length = 0;
-  packPaperStyles.push(...styles);
+export function registerPackPaperStyles(styles: InstantPaperStyle[], retained: InstantPaperStyle[] = []): void {
+  packPaperStyles = styles;
+  retainedPaperStyles = retained;
 }
 
 export function allPaperStyles(): InstantPaperStyle[] {
@@ -148,6 +149,20 @@ export function allPaperStyles(): InstantPaperStyle[] {
 export function instantPaperStyle(id: string | undefined | null): InstantPaperStyle {
   const found = id ? allPaperStyles().find((s) => s.id === id) : undefined;
   return found ?? INSTANT_PAPER_STYLES[0]!;
+}
+
+/** Resolve a pinned border by its exact provider, version and style id.
+ * Built-in defaults apply only to unpinned frames. */
+export function framePaperStyle(id: string | undefined, ref?: PackRef): InstantPaperStyle | undefined {
+  if (!ref) return instantPaperStyle(id);
+  const matches = (style: InstantPaperStyle) =>
+    style.id === id && style.pack?.id === ref.id && style.pack.version === ref.version;
+  return packPaperStyles.find(matches) ?? retainedPaperStyles.find(matches);
+}
+
+export function activeReplacementBorder(id: string | undefined, ref: PackRef | undefined): PackRef | undefined {
+  if (!ref || framePaperStyle(id, ref)) return undefined;
+  return packPaperStyles.find((style) => style.id === id && style.pack?.id === ref.id)?.pack;
 }
 
 /** The paper a style paints for a card, before any pattern. `auto` asks the
@@ -280,7 +295,7 @@ export function instantFrameRequest(
   filmStock: string | undefined | null,
   enabled: boolean | undefined,
   caption?: string,
-  finish?: { development?: number; gloss?: number; paper?: string },
+  finish?: { development?: number; gloss?: number; paper?: string; paperStyle?: InstantPaperStyle },
 ) {
   const family = instantFrameFamily(filmStock);
   if (!enabled || !family) return undefined;
@@ -291,16 +306,16 @@ export function instantFrameRequest(
   if (caption) request.caption = caption;
   // `auto` means the stock's own paper, which is what an absent `paper` has
   // always meant. Only a real choice goes on the wire.
-  if (finish?.paper && finish.paper !== DEFAULT_INSTANT_PAPER) request.paper = finish.paper;
-  if (request.paper) {
-    const style = instantPaperStyle(request.paper);
-    // Built-in ids are in the host's table; a pack style travels as numbers.
-    if (style.pack) {
-      request.paper_style = {
-        base: style.base, accent: style.accent, ink: style.ink,
-        pattern: style.pattern, frequency: style.frequency, duty: style.duty,
-      };
-    }
+  const style = finish?.paperStyle ?? instantPaperStyle(finish?.paper);
+  if (style.pack) {
+    // The host validates `paper` against its built-in table before reading
+    // `paper_style`. A pack's id must not go through that gate.
+    request.paper_style = {
+      base: style.base, accent: style.accent, ink: style.ink,
+      pattern: style.pattern, frequency: style.frequency, duty: style.duty,
+    };
+  } else if (style.id !== DEFAULT_INSTANT_PAPER) {
+    request.paper = style.id;
   }
   const development = finish?.development;
   if (development !== undefined && Number.isFinite(development) && development < 1) {

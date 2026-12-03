@@ -71,6 +71,10 @@ export function tauriPlatform(): Platform {
       if (Array.isArray(r)) return r;
       return typeof r === 'string' ? [r] : [];
     },
+    async pickPackArchive(title) {
+      const path = await open({ multiple: false, title, filters: [{ name: 'ZIP', extensions: ['zip', 'ZIP'] }] });
+      return typeof path === 'string' ? path : null;
+    },
     async pickSave(title, defaultPath, ext) {
       const r = await save({ title, defaultPath, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
       return r ?? null;

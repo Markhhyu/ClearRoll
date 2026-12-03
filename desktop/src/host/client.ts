@@ -85,8 +85,8 @@ export class Host {
   diagnostics() {
     return this.transport.diagnostics();
   }
-  async memoryReport(): Promise<Record<string, unknown>> {
-    return (await this.call<Record<string, unknown>>('memory_report', {}, 30_000)).result;
+  async memoryReport(timeoutMs = 30_000): Promise<Record<string, unknown>> {
+    return (await this.call<Record<string, unknown>>('memory_report', {}, timeoutMs)).result;
   }
 
   async hello(): Promise<HelloResult> {

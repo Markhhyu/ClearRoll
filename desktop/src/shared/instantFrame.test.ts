@@ -30,7 +30,7 @@ describe('instant print cards', () => {
     }]);
     expect(instantPaperStyle('pack-paper').name.en).toBe('Pack paper');
     const request = instantFrameRequest('polaroid_600', true, undefined, { paper: 'pack-paper' });
-    expect(request?.paper).toBe('pack-paper');
+    expect(request).not.toHaveProperty('paper');
     expect(request?.paper_style).toMatchObject({ base: [240, 230, 220], pattern: 'solid' });
     registerPackPaperStyles([]);
   });

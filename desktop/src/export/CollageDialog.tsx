@@ -11,8 +11,8 @@ import { platform } from '../platform';
 import { type ProofReply } from '../host/client';
 import { sessionStore, useSession } from '../state/session';
 import { settingsStore } from '../state/settings';
-import { ScrubSlider } from '../controls/controls';
 import { instantFrameFamily } from '@shared/instantFrame';
+import { ScrubSlider } from '../controls/controls';
 import { DEFAULT_RECIPES, type ExportRecipe } from './recipes';
 import { captureExportFrames, renderProof } from './exporter';
 import { instantCaptionSettings } from './captionSettings';
@@ -83,6 +83,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
     if (!force && proofs.current) { compose(nextStyle); return; }
     if (busy) return;
     cancelled.current = false;
+    proofs.current = null;
     setBusy(true);
     setReady(false);
     setStatus(tz('Rendering the proofs…', '正在渲染软打样…'));
@@ -97,13 +98,13 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
         native: state.nativeSize ?? undefined, metadata: state.metadata, pair: state.pair, pairInfo: state.pairInfo,
       } : null;
       const caption = instantCaptionSettings();
-      const finish = {
-        development: settingsStore.getState().instantDevelopment,
-        gloss: settingsStore.getState().instantGloss,
-        paper: settingsStore.getState().instantPaper,
-      };
+      const settings = settingsStore.getState();
+      const frameOptions = hello?.frame_options;
+      const finish = { development: settings.instantDevelopment, gloss: settings.instantGloss, paper: settings.instantPaper };
+      // The shared snapshot takes the saved border and exact pack pin from
+      // each frame separately (including the editor's unsaved selection).
       const prepared = await captureExportFrames(paths, selectedFrame, catalog, gate,
-        settingsStore.getState().recalculateEffectsAfterCrop, () => cancelled.current, settingsStore.getState(), caption, finish);
+        settings.recalculateEffectsAfterCrop, () => cancelled.current || gen !== generation.current, settings, caption, finish);
       if (cancelled.current || gen !== generation.current) return;
       const recipe: ExportRecipe = { ...DEFAULT_RECIPES[0]!, format: 'jpeg', longEdge: 1600, instantFrame: true };
       const images: CollageImage[] = [];
@@ -112,11 +113,12 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
         if (cancelled.current || gen !== generation.current) return;
         if ('error' in item) { skipped += 1; continue; }
         setStatus(tz(`Rendering ${index + 1} of ${prepared.length}…`, `正在渲染 ${index + 1} / ${prepared.length}…`));
-        const proof = await renderProof(recipe, item.frame, catalog, hello?.methods, 'srgb', 1600, gen, {});
+        const proof = await renderProof(recipe, item.frame, catalog, hello?.methods, 'srgb', 1600, gen,
+          { frameOptions, cancelled: () => cancelled.current || gen !== generation.current });
         if (!proof) continue;
         images.push({
           width: proof.width, height: proof.height, source: proofCanvas(proof),
-          instant: !!instantFrameFamily(item.frame.params.filmStock),
+          instant: !item.frame.noFilm && !!instantFrameFamily(item.frame.params.filmStock),
         });
       }
       if (cancelled.current || gen !== generation.current) return;

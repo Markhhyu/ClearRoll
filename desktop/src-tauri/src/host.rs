@@ -578,19 +578,12 @@ fn platform_dir() -> &'static str {
     }
 }
 
-fn resources_with_overlay(app_data: Option<&Path>, resources: PathBuf) -> PathBuf {
-    match app_data {
-        Some(data) => crate::packs_overlay::prepare(data, &resources).unwrap_or(resources),
-        None => resources,
-    }
-}
-
-fn launch_in_dir(dir: &Path, origin: &str, app_data: Option<&Path>) -> Option<Launch> {
+fn launch_in_dir(dir: &Path, origin: &str) -> Option<Launch> {
     let program = dir.join(exe_name());
     if !program.is_file() {
         return None;
     }
-    let resources = resources_with_overlay(app_data, dir.join("engine"));
+    let resources = dir.join("engine");
     let mut args = vec!["--resources".to_string(), resources.display().to_string()];
     if let Ok(device) = std::env::var("SPEKTRALAB_HOST_DEVICE") {
         args.push("--device".into());
@@ -607,8 +600,10 @@ fn launch_in_dir(dir: &Path, origin: &str, app_data: Option<&Path>) -> Option<La
 /// 3. The bundled sidecar: `spektralab-host[.exe]` beside the app's own
 ///    executable (Tauri `externalBin`), resources at `<resource_dir>/host/engine`.
 /// 4. A checkout's `build/host-<os>-x64/` above the executable (a dev build).
+///
+/// Only bundled resources are passed at launch. Content-pack versions are
+/// per-request inputs, so an active version cannot shadow a frame's pin.
 pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> {
-    let app_data = app.path().app_data_dir().ok();
     if std::env::var("SPEKTRALAB_MOCK_HOST").map(|v| v == "1").unwrap_or(false) {
         let script = std::env::var("SPEKTRALAB_MOCK_HOST_SCRIPT").map(PathBuf::from).unwrap_or_else(|_| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("mock-host").join("main.ts")
@@ -622,7 +617,7 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
         });
     }
     if let Ok(dir) = std::env::var("SPEKTRALAB_HOST_DIR") {
-        return launch_in_dir(Path::new(&dir), "SPEKTRALAB_HOST_DIR", app_data.as_deref())
+        return launch_in_dir(Path::new(&dir), "SPEKTRALAB_HOST_DIR")
             .ok_or_else(|| format!("SPEKTRALAB_HOST_DIR={dir} has no {}", exe_name()));
     }
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
@@ -634,7 +629,6 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
                 .resource_dir()
                 .map(|r| r.join("host").join("engine"))
                 .unwrap_or_else(|_| dir.join("engine"));
-            let resources = resources_with_overlay(app_data.as_deref(), resources);
             let mut args = vec!["--resources".to_string(), resources.display().to_string()];
             if let Ok(device) = std::env::var("SPEKTRALAB_HOST_DEVICE") {
                 args.push("--device".into());
@@ -645,7 +639,7 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
         // Development: walk up to a checkout that has staged the host.
         let mut cur = Some(dir.as_path());
         while let Some(d) = cur {
-            if let Some(l) = launch_in_dir(&d.join("build").join(platform_dir()), "checkout build/", app_data.as_deref()) {
+            if let Some(l) = launch_in_dir(&d.join("build").join(platform_dir()), "checkout build/") {
                 return Ok(l);
             }
             cur = d.parent();

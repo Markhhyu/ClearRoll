@@ -207,6 +207,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             COMMAND "${CMAKE_COMMAND}" -E make_directory
                     "${vulkan_resource_dir}/fonts"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/fonts/LiberationSans-Bold.ttf" "${vulkan_resource_dir}/fonts/LiberationSans-Bold.ttf"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/fonts/PatrickHand-Regular.ttf" "${vulkan_resource_dir}/fonts/PatrickHand-Regular.ttf"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/fonts/PatrickHand-OFL.txt" "${vulkan_resource_dir}/PatrickHand-OFL.txt"
