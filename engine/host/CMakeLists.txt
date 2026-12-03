@@ -88,7 +88,7 @@ if(BUILD_TESTING)
     target_compile_features(spk_host_inputs PRIVATE cxx_std_20)
     target_include_directories(spk_host_inputs PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../src"
         "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
-    target_link_libraries(spk_host_inputs PRIVATE spk_image_io spk_libraw spk_input_codecs spk_lens)
+    target_link_libraries(spk_host_inputs PRIVATE spk_image_io spk_libraw spk_codec_jpeg spk_input_codecs spk_lens)
     if(WIN32)
         target_link_libraries(spk_host_inputs PRIVATE shell32)
     endif()
