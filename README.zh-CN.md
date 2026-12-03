@@ -264,7 +264,8 @@ spektrafilm 移植、[vkdt](https://github.com/hanatos/vkdt) 的 `filmsim` 与
 | OpenEXR 3.5.2、Imath 3.2.3 | BSD-3-Clause |
 | LittleCMS 2.19.1 | MIT |
 | Lensfun 及其标定数据库、GLib 2.86.5 | LGPL-3.0 与数据库的 CC BY-SA 3.0；LGPL-2.1-or-later |
-| ONNX Runtime 1.20.1 | MIT |
+| ONNX Runtime 1.20.1 DirectML（Windows 主体蒙版；仍包含 CPU 提供程序） | MIT |
+| DirectML 1.15.2 | Microsoft DirectML 再分发条款 |
 | ISNet 通用主体模型（由 rembg 分发，源自 IS-Net / DIS） | Apache-2.0 |
 | stb_image、stb_image_write、stb_truetype | public domain 或 MIT |
 | Patrick Hand、马善政毛笔体、Liberation Sans、DejaVu Sans Mono | SIL OFL 1.1；SIL OFL 1.1；SIL OFL 1.1；Bitstream Vera |

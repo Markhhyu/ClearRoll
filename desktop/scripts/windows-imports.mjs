@@ -13,12 +13,14 @@
 //   node.exe v24.19.0 win-x64 (sha256 3602f2bb…) imports ADVAPI32, CRYPT32,
 //   dbghelp, IPHLPAPI, KERNEL32, ole32, SHELL32, USER32, USERENV, WINMM, WS2_32
 //   and no VC++ runtime.
-//   onnxruntime.dll 1.20.1 (sha256 4cb41e89…) imports KERNEL32, ADVAPI32,
-//   api-ms-win-crt-*, api-ms-win-core-path-l1-1-0.dll, MSVCP140.dll,
-//   MSVCP140_1.dll, VCRUNTIME140.dll and VCRUNTIME140_1.dll.
+//   onnxruntime.dll from Microsoft.ML.OnnxRuntime.DirectML 1.20.1
+//   (sha256 903c92c5…) imports the CPU build's set plus ole32, OLEAUT32,
+//   d3d12, dxgi, dxcore and DirectML.dll.
+//   DirectML.dll 1.15.2 (sha256 18c82a9c…) imports d3d12 and api-ms-win-core-*.
 // api-ms-win-core-* is a Windows API set, not a CRT forwarder, so the host
 // expression (api-ms-win-crt-* only) is too narrow for the payload. The VC++
-// DLLs are not system DLLs: they have to be in the payload.
+// DLLs and DirectML.dll are not system DLLs: they have to be in the payload.
+// d3d12, dxgi and dxcore ship with Windows.
 
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -34,8 +36,8 @@ export const HOST_SYSTEM_DLL =
 const SYSTEM_DLLS = new Set([
   'advapi32.dll', 'authz.dll', 'avrt.dll', 'bcrypt.dll', 'cabinet.dll',
   'cfgmgr32.dll', 'clbcatq.dll', 'combase.dll', 'comctl32.dll', 'comdlg32.dll',
-  'credui.dll', 'crypt32.dll', 'cryptbase.dll', 'dbghelp.dll', 'dhcpcsvc.dll',
-  'dhcpcsvc6.dll', 'dnsapi.dll', 'dwmapi.dll', 'gdi32.dll', 'gdiplus.dll',
+  'credui.dll', 'crypt32.dll', 'cryptbase.dll', 'd3d12.dll', 'dbghelp.dll', 'dhcpcsvc.dll',
+  'dhcpcsvc6.dll', 'dnsapi.dll', 'dwmapi.dll', 'dxcore.dll', 'dxgi.dll', 'gdi32.dll', 'gdiplus.dll',
   'hid.dll', 'imagehlp.dll', 'imm32.dll', 'iphlpapi.dll', 'kernel32.dll',
   'kernelbase.dll', 'mpr.dll', 'msvcrt.dll', 'mswsock.dll', 'ncrypt.dll',
   'netapi32.dll', 'normaliz.dll', 'nsi.dll', 'ntdll.dll', 'ole32.dll',

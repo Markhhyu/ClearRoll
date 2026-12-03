@@ -110,20 +110,53 @@ using Module = void*;
 
 constexpr int kModelEdge = 1024;
 
-struct Segmenter {
-    std::mutex mutex;
-    bool configured = false;
+struct Session {
     bool attempted = false;
     bool available = false;
+    bool allow_fallback = true;
     std::string status = "not configured";
     std::string resources;
-    Module module = nullptr;
+    std::string runtime_dir;
+    std::string provider = "CPU";
+    std::string want = "auto";
+    std::string dll_path;
+    std::string input_name;
+    std::string output_name;
     const OrtApi* api = nullptr;
     OrtEnv* env = nullptr;
     OrtSession* session = nullptr;
     OrtMemoryInfo* memory = nullptr;
-    std::string input_name;
-    std::string output_name;
+    int threads = 1;
+    std::string model_utf8;
+#ifdef _WIN32
+    std::wstring model_wide;
+#endif
+};
+
+struct OrtDll {
+    Module module = nullptr;
+    const OrtApi* api = nullptr;
+    bool tried = false;
+    std::string path;
+};
+
+#ifdef _WIN32
+OrtDll& ort_dll() {
+    static OrtDll state;
+    return state;
+}
+
+std::mutex& ort_dll_mu() {
+    static std::mutex mu;
+    return mu;
+}
+#endif
+
+struct Segmenter {
+    std::mutex mutex;
+    bool configured = false;
+    std::string resources;
+    Session session;
 };
 
 Segmenter& segmenter() {
@@ -131,38 +164,39 @@ Segmenter& segmenter() {
     return state;
 }
 
-std::wstring widen(const std::string& text) {
 #ifdef _WIN32
-    if (text.empty()) return {};
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
-    if (size <= 0) return {};
-    std::wstring out(size_t(size - 1), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, out.data(), size);
-    return out;
-#else
-    return std::wstring(text.begin(), text.end());
-#endif
-}
-
 std::string narrow(const std::wstring& text) {
-#ifdef _WIN32
     if (text.empty()) return {};
     const int size = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr);
     if (size <= 0) return {};
     std::string out(size_t(size - 1), '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, out.data(), size, nullptr, nullptr);
     return out;
-#else
-    return std::string(text.begin(), text.end());
-#endif
 }
 
+// GetProcAddress returns FARPROC. A direct cast to a typed function pointer
+// is the call we want, and MinGW's -Wcast-function-type rejects the cast.
+template <typename Fn>
+Fn dll_proc(HMODULE module, const char* name) {
+    FARPROC raw = GetProcAddress(module, name);
+    Fn fn = nullptr;
+    static_assert(sizeof(fn) == sizeof(raw), "function pointer size");
+    std::memcpy(&fn, &raw, sizeof(fn));
+    return fn;
+}
+#endif
+
+#ifdef _WIN32
 std::filesystem::path utf8_fs(const std::string& text) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
 }
 
-std::filesystem::path find_dll(const std::string& resources) {
+std::filesystem::path find_dll(const std::string& resources, const std::string& runtime_dir) {
     namespace fs = std::filesystem;
+    if (!runtime_dir.empty()) {
+        const fs::path direct = utf8_fs(runtime_dir) / "onnxruntime.dll";
+        if (fs::is_regular_file(direct)) return direct;
+    }
     const fs::path root = utf8_fs(resources);
     const fs::path candidates[] = {
         root.parent_path() / "onnxruntime.dll",
@@ -194,12 +228,19 @@ std::filesystem::path find_model(const std::string& resources) {
         if (fs::is_regular_file(candidate)) return candidate;
     return {};
 }
+#endif
 
 std::string ort_error(const OrtApi* api, OrtStatus* status) {
     if (!status) return "unknown onnxruntime error";
     std::string message = api->GetErrorMessage(status);
     api->ReleaseStatus(status);
     return message;
+}
+
+std::string normalize_ep(std::string text) {
+    for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (text == "cpu" || text == "dml" || text == "cuda" || text == "auto") return text;
+    return "auto";
 }
 
 // Logical CPUs, unless SPEKTRALAB_ORT_THREADS names a count in 1..256.
@@ -219,12 +260,10 @@ int ort_intra_threads() {
 std::string ort_ep_request() {
     const char* env = std::getenv("SPEKTRALAB_ORT_EP");
     if (!env || !*env) return "auto";
-    std::string text = env;
-    for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
-    if (text == "cpu" || text == "dml" || text == "cuda" || text == "auto") return text;
-    return "auto";
+    return normalize_ep(env);
 }
 
+#ifdef _WIN32
 int ort_device_id() {
     const char* env = std::getenv("SPEKTRALAB_ORT_DEVICE");
     if (!env || !*env) return 0;
@@ -233,27 +272,163 @@ int ort_device_id() {
     if (end == env || *end != '\0' || parsed < 0 || parsed > 15) return 0;
     return int(parsed);
 }
+#endif
+
+void release_session(Session& s) {
+    if (s.api) {
+        if (s.session) s.api->ReleaseSession(s.session);
+        if (s.memory) s.api->ReleaseMemoryInfo(s.memory);
+        if (s.env) s.api->ReleaseEnv(s.env);
+    }
+    s.session = nullptr;
+    s.memory = nullptr;
+    s.env = nullptr;
+}
+
+bool fail_session(Session& s, const std::string& status, std::string& error) {
+    s.status = status;
+    s.available = false;
+    error = status;
+    release_session(s);
+    return false;
+}
+
+#ifdef _WIN32
+#ifndef LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
+#define LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR 0x00000100
+#endif
+#ifndef LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+#define LOAD_LIBRARY_SEARCH_DEFAULT_DIRS 0x00001000
+#endif
+
+std::string win32_error() {
+    const DWORD code = GetLastError();
+    wchar_t* buf = nullptr;
+    const DWORD n = FormatMessageW(
+        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        nullptr, code, 0, reinterpret_cast<wchar_t*>(&buf), 0, nullptr);
+    std::string text;
+    if (n && buf) text = narrow(std::wstring(buf, buf + n));
+    if (buf) LocalFree(buf);
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) text.pop_back();
+    return "win32 " + std::to_string(code) + (text.empty() ? "" : ": " + text);
+}
+
+// DirectML.dll is an import of the DirectML onnxruntime.dll, so it has to be
+// found in that DLL's directory. The VC++ runtime is beside the host exe, and
+// d3d12/dxgi/dxcore are in System32. LOAD_WITH_ALTERED_SEARCH_PATH would skip
+// the exe directory and then fail to load msvcp140.
+bool ensure_dll(const std::string& resources, const std::string& runtime_dir, std::string& error) {
+    std::lock_guard<std::mutex> lock(ort_dll_mu());
+    OrtDll& dll = ort_dll();
+    if (dll.tried) {
+        if (!dll.api) error = dll.path.empty() ? "onnxruntime.dll did not load" : dll.path;
+        return dll.api != nullptr;
+    }
+    dll.tried = true;
+    const auto found = find_dll(resources, runtime_dir);
+    if (found.empty()) {
+        dll.path = "onnxruntime.dll not found beside the host resources";
+        error = dll.path;
+        return false;
+    }
+    std::error_code ec;
+    const std::filesystem::path full = std::filesystem::absolute(found, ec);
+    const std::filesystem::path& use = ec ? found : full;
+    const DWORD flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+    if (use.is_absolute())
+        dll.module = LoadLibraryExW(use.c_str(), nullptr, flags);
+    if (!dll.module) dll.module = LoadLibraryW(use.c_str());
+    if (!dll.module) {
+        dll.path = "could not load " + narrow(use.wstring()) + " (" + win32_error() +
+                   "). DirectML.dll has to sit in the same directory as onnxruntime.dll.";
+        error = dll.path;
+        return false;
+    }
+    using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
+    auto get_base = dll_proc<GetApiBase>(dll.module, "OrtGetApiBase");
+    if (!get_base) {
+        dll.path = "OrtGetApiBase missing from onnxruntime.dll";
+        error = dll.path;
+        return false;
+    }
+    const OrtApiBase* base = get_base();
+    dll.api = base ? base->GetApi(ORT_API_VERSION) : nullptr;
+    if (!dll.api) {
+        dll.path = "onnxruntime API version mismatch";
+        error = dll.path;
+        return false;
+    }
+    dll.path = narrow(use.wstring());
+    return true;
+}
+#endif
+
+bool make_options(Session& s, OrtSessionOptions*& options, std::string& error) {
+    options = nullptr;
+    OrtStatus* st = s.api->CreateSessionOptions(&options);
+    if (st) { error = ort_error(s.api, st); options = nullptr; return false; }
+    auto ignore = [&](OrtStatus* opt) { if (opt) s.api->ReleaseStatus(opt); };
+    ignore(s.api->SetIntraOpNumThreads(options, s.threads));
+    ignore(s.api->SetInterOpNumThreads(options, 1));
+    ignore(s.api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL));
+    return true;
+}
+
+bool bind_io(Session& s, std::string& error) {
+    OrtAllocator* allocator = nullptr;
+    OrtStatus* st = s.api->GetAllocatorWithDefaultOptions(&allocator);
+    if (st) { error = ort_error(s.api, st); return false; }
+    char* name = nullptr;
+    st = s.api->SessionGetInputName(s.session, 0, allocator, &name);
+    if (st) { error = ort_error(s.api, st); return false; }
+    s.input_name = name ? name : "";
+    if (name) allocator->Free(allocator, name);
+    name = nullptr;
+    st = s.api->SessionGetOutputName(s.session, 0, allocator, &name);
+    if (st) { error = ort_error(s.api, st); return false; }
+    s.output_name = name ? name : "";
+    if (name) allocator->Free(allocator, name);
+    if (!s.memory) {
+        st = s.api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &s.memory);
+        if (st) { error = ort_error(s.api, st); return false; }
+    }
+    return true;
+}
+
+OrtStatus* create_model_session(Session& s, OrtSessionOptions* options) {
+    s.session = nullptr;
+#ifdef _WIN32
+    return s.api->CreateSession(s.env, s.model_wide.c_str(), options, &s.session);
+#else
+    return s.api->CreateSession(s.env, s.model_utf8.c_str(), options, &s.session);
+#endif
+}
 
 #ifdef _WIN32
 using AppendDmlFn = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
 
 // True when `options` now prefers `which` ("dml" or "cuda"). On failure the
-// options may have been modified; the caller discards them. `explain` is set
-// for an explicit SPEKTRALAB_ORT_EP request so a missing entry point is visible.
-bool append_one_provider(Segmenter& s, OrtSessionOptions* options, const char* which, bool explain,
-                         std::string& provider, std::string& note) {
+// options may have been modified; the caller discards them. DirectML does not
+// implement the memory-pattern planner or parallel execution, and a session
+// created without those two calls fails or falls off the GPU at the first run.
+bool append_provider(Session& s, OrtSessionOptions* options, const char* which, bool explain,
+                     std::string& got, std::string& note) {
     const int device = ort_device_id();
     if (std::strcmp(which, "dml") == 0) {
-        auto append = reinterpret_cast<AppendDmlFn>(
-            GetProcAddress(s.module, "OrtSessionOptionsAppendExecutionProvider_DML"));
+        OrtStatus* st = s.api->DisableMemPattern(options);
+        if (st) { note = ort_error(s.api, st); return false; }
+        st = s.api->SetSessionExecutionMode(options, ORT_SEQUENTIAL);
+        if (st) { note = ort_error(s.api, st); return false; }
+        auto append = dll_proc<AppendDmlFn>(ort_dll().module, "OrtSessionOptionsAppendExecutionProvider_DML");
         if (!append) {
             if (explain)
                 note = "OrtSessionOptionsAppendExecutionProvider_DML is not exported by this onnxruntime.dll";
             return false;
         }
-        OrtStatus* st = append(options, device);
+        st = append(options, device);
         if (st) { note = ort_error(s.api, st); return false; }
-        provider = "DirectML";
+        got = "DirectML";
         return true;
     }
     if (std::strcmp(which, "cuda") == 0) {
@@ -261,122 +436,230 @@ bool append_one_provider(Segmenter& s, OrtSessionOptions* options, const char* w
         cuda.device_id = device;
         OrtStatus* st = s.api->SessionOptionsAppendExecutionProvider_CUDA(options, &cuda);
         if (st) { note = ort_error(s.api, st); return false; }
-        provider = "CUDA";
+        got = "CUDA";
         return true;
     }
     return false;
 }
 #endif
 
-bool load_locked(Segmenter& s, std::string& error) {
-    if (s.attempted) {
-        if (!s.available) error = s.status;
-        return s.available;
+bool rebuild_cpu(Session& s, std::string& error) {
+    if (s.session) {
+        s.api->ReleaseSession(s.session);
+        s.session = nullptr;
     }
-    s.attempted = true;
-#ifdef _WIN32
-    const auto dll = find_dll(s.resources);
-    if (dll.empty()) { s.status = "onnxruntime.dll not found beside the host resources"; error = s.status; return false; }
-    // Search the DLL's own directory first so a DirectML build can find
-    // DirectML.dll beside onnxruntime.dll. The CPU build has no such dependency.
-    s.module = dll.is_absolute()
-        ? LoadLibraryExW(dll.wstring().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)
-        : LoadLibraryW(dll.wstring().c_str());
-    if (!s.module) { s.status = "could not load " + narrow(dll.wstring()); error = s.status; return false; }
-    using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
-    auto get_base = reinterpret_cast<GetApiBase>(GetProcAddress(s.module, "OrtGetApiBase"));
-    if (!get_base) { s.status = "OrtGetApiBase missing from onnxruntime.dll"; error = s.status; return false; }
-    const OrtApiBase* base = get_base();
-    s.api = base ? base->GetApi(ORT_API_VERSION) : nullptr;
-#else
-    s.status = "the subject model is only enabled on Windows";
-    error = s.status;
-    return false;
-#endif
-    if (!s.api) { s.status = "onnxruntime API version mismatch"; error = s.status; return false; }
-    const auto model = find_model(s.resources);
-    if (model.empty()) { s.status = "segmentation/isnet-general-use.onnx not found"; error = s.status; return false; }
-    OrtStatus* st = nullptr;
-    st = s.api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "spektralab-subject", &s.env);
-    if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
-    const int threads = ort_intra_threads();
-    const std::string want = ort_ep_request();
-    auto make_options = [&](OrtSessionOptions*& options) -> bool {
-        st = s.api->CreateSessionOptions(&options);
-        if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
-        OrtStatus* opt = s.api->SetIntraOpNumThreads(options, threads);
-        if (opt) s.api->ReleaseStatus(opt);
-        opt = s.api->SetInterOpNumThreads(options, 1);
-        if (opt) s.api->ReleaseStatus(opt);
-        opt = s.api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL);
-        if (opt) s.api->ReleaseStatus(opt);
-        return true;
-    };
     OrtSessionOptions* options = nullptr;
-    if (!make_options(options)) return false;
+    if (!make_options(s, options, error)) return false;
+    OrtStatus* st = create_model_session(s, options);
+    s.api->ReleaseSessionOptions(options);
+    if (st) { error = ort_error(s.api, st); s.session = nullptr; return false; }
+    if (!bind_io(s, error)) return false;
+    s.provider = "CPU";
+    return true;
+}
+
+bool open_session(Session& s, std::string& error) {
+    s.attempted = true;
+    s.threads = ort_intra_threads();
+    if (s.want.empty()) s.want = "auto";
+#ifndef _WIN32
+    return fail_session(s, "the subject model is only enabled on Windows", error);
+#else
+    std::string runtime_dir = s.runtime_dir;
+    if (runtime_dir.empty()) {
+        if (const char* env = std::getenv("SPEKTRALAB_ORT_DIR"))
+            if (*env) runtime_dir = env;
+    }
+    if (!ensure_dll(s.resources, runtime_dir, error)) {
+        s.status = error;
+        s.available = false;
+        return false;
+    }
+    s.api = ort_dll().api;
+    s.dll_path = ort_dll().path;
+    const auto model = find_model(s.resources);
+    if (model.empty()) return fail_session(s, "segmentation/isnet-general-use.onnx not found", error);
+    s.model_wide = model.wstring();
+    OrtStatus* st = s.api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "spektralab-subject", &s.env);
+    if (st) return fail_session(s, ort_error(s.api, st), error);
+
+    const std::string want = s.want;
+    OrtSessionOptions* options = nullptr;
+    if (!make_options(s, options, error)) return fail_session(s, error, error);
     std::string provider = "CPU";
     std::string provider_note;
-#ifdef _WIN32
-    // auto: DirectML when this DLL exports it (the DirectML package), else CUDA
-    // when this DLL has that provider, else the CPU provider in the stock
-    // Microsoft.ML.OnnxRuntime package. SPEKTRALAB_ORT_EP is cpu, dml, cuda or
-    // auto. Each attempt gets a fresh options object, and a GPU session that
-    // fails to load is retried on CPU so a missing driver never disables the mask.
+    // auto: DirectML when this DLL exports it, else CUDA when this DLL has that
+    // provider, else the CPU provider. Each attempt gets a fresh options object.
+    // A named provider with fallback disabled does not continue to CPU: the
+    // benchmark needs a failed DirectML run to stay a failure.
     const char* tries[2] = {};
     int ntries = 0;
     if (want == "dml" || want == "auto") tries[ntries++] = "dml";
     if (want == "cuda" || want == "auto") tries[ntries++] = "cuda";
-    const std::wstring model_path = model.wstring();
     for (int i = 0; i < ntries && !s.session; ++i) {
         std::string got, why;
         const bool explain = want != "auto";
-        if (!append_one_provider(s, options, tries[i], explain, got, why)) {
+        if (!append_provider(s, options, tries[i], explain, got, why)) {
             if (!why.empty()) provider_note = why;
             s.api->ReleaseSessionOptions(options);
             options = nullptr;
-            if (!make_options(options)) return false;
+            if (!s.allow_fallback && want != "auto" && want != "cpu") {
+                const std::string message = provider_note.empty()
+                    ? std::string("the requested execution provider did not load")
+                    : provider_note;
+                return fail_session(s, message, error);
+            }
+            if (!make_options(s, options, error)) return fail_session(s, error, error);
             continue;
         }
-        st = s.api->CreateSession(s.env, model_path.c_str(), options, &s.session);
+        st = create_model_session(s, options);
         if (!st) { provider = got; break; }
         provider_note = got + " session failed (" + ort_error(s.api, st) + ")";
         st = nullptr;
+        s.session = nullptr;
         provider = "CPU";
         s.api->ReleaseSessionOptions(options);
         options = nullptr;
-        if (!make_options(options)) return false;
+        if (!s.allow_fallback) break;
+        if (!make_options(s, options, error)) return fail_session(s, error, error);
     }
-    if (!s.session)
-        st = s.api->CreateSession(s.env, model_path.c_str(), options, &s.session);
-#else
-    st = s.api->CreateSession(s.env, model.string().c_str(), options, &s.session);
-#endif
+    if (!s.session) {
+        const bool stop = !s.allow_fallback && want != "cpu" && want != "auto";
+        if (stop || !options) {
+            if (options) s.api->ReleaseSessionOptions(options);
+            const std::string message = provider_note.empty()
+                ? std::string("the requested execution provider did not load")
+                : provider_note;
+            return fail_session(s, message, error);
+        }
+        st = create_model_session(s, options);
+        if (st) {
+            const std::string message = ort_error(s.api, st);
+            s.api->ReleaseSessionOptions(options);
+            return fail_session(s, message, error);
+        }
+        provider = "CPU";
+    }
     s.api->ReleaseSessionOptions(options);
-    if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
-    OrtAllocator* allocator = nullptr;
-    st = s.api->GetAllocatorWithDefaultOptions(&allocator);
-    if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
-    char* name = nullptr;
-    st = s.api->SessionGetInputName(s.session, 0, allocator, &name);
-    if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
-    s.input_name = name ? name : "";
-    if (name) allocator->Free(allocator, name);
-    st = s.api->SessionGetOutputName(s.session, 0, allocator, &name);
-    if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
-    s.output_name = name ? name : "";
-    if (name) allocator->Free(allocator, name);
-    st = s.api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &s.memory);
-    if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
+    if (!bind_io(s, error)) return fail_session(s, error, error);
+    s.provider = provider;
     s.available = true;
-    s.status = "isnet-general-use ready (" + provider + ", " + std::to_string(threads) + " intra-op threads)";
+    s.status = "isnet-general-use ready (" + provider + ", " + std::to_string(s.threads) + " intra-op threads)";
     // An explicit dml/cuda request that fell back names the reason. auto stays
     // quiet when the DLL simply has no GPU provider, and speaks up when a
     // provider was present but its session did not load.
-    if (!provider_note.empty() && provider == "CPU" && (want != "auto" || provider_note.find("session failed") != std::string::npos))
+    if (!provider_note.empty() && provider == "CPU" &&
+        (want != "auto" || provider_note.find("session failed") != std::string::npos))
         s.status += "; " + provider_note;
     std::fprintf(stderr, "subject segmenter: %s\n", s.status.c_str());
+    std::fflush(stderr);
+    return true;
+#endif
+}
+
+bool load_locked(Segmenter& host, std::string& error) {
+    Session& s = host.session;
+    if (s.attempted) {
+        if (!s.available) error = s.status;
+        return s.available;
+    }
+    s.resources = host.resources;
+    s.want = ort_ep_request();
+    s.allow_fallback = true;
+    return open_session(s, error);
+}
+
+bool run_once(Session& s, std::vector<float>& input, std::vector<float>& probability, std::string& why) {
+    if (input.size() != size_t(kModelEdge) * kModelEdge * 3) {
+        why = "subject model input has the wrong size";
+        return false;
+    }
+    const int64_t dims[4] = {1, 3, kModelEdge, kModelEdge};
+    OrtValue* input_value = nullptr;
+    OrtStatus* st = s.api->CreateTensorWithDataAsOrtValue(
+        s.memory, input.data(), input.size() * sizeof(float), dims, 4,
+        ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &input_value);
+    if (st) { why = ort_error(s.api, st); return false; }
+    const char* input_names[1] = {s.input_name.c_str()};
+    const char* output_names[1] = {s.output_name.c_str()};
+    OrtValue* output_value = nullptr;
+    st = s.api->Run(s.session, nullptr, input_names, &input_value, 1, output_names, 1, &output_value);
+    s.api->ReleaseValue(input_value);
+    if (st) {
+        why = ort_error(s.api, st);
+        if (output_value) s.api->ReleaseValue(output_value);
+        return false;
+    }
+    OrtTensorTypeAndShapeInfo* info = nullptr;
+    st = s.api->GetTensorTypeAndShape(output_value, &info);
+    if (st) { s.api->ReleaseValue(output_value); why = ort_error(s.api, st); return false; }
+    size_t count = 0;
+    st = s.api->GetTensorShapeElementCount(info, &count);
+    if (st) {
+        s.api->ReleaseTensorTypeAndShapeInfo(info);
+        s.api->ReleaseValue(output_value);
+        why = ort_error(s.api, st);
+        return false;
+    }
+    s.api->ReleaseTensorTypeAndShapeInfo(info);
+    if (count < size_t(kModelEdge) * kModelEdge) {
+        s.api->ReleaseValue(output_value);
+        why = "subject model returned an unexpected tensor size";
+        return false;
+    }
+    float* values = nullptr;
+    st = s.api->GetTensorMutableData(output_value, reinterpret_cast<void**>(&values));
+    if (st) { s.api->ReleaseValue(output_value); why = ort_error(s.api, st); return false; }
+    for (size_t i = 0; i < count; ++i) {
+        if (!std::isfinite(values[i])) {
+            s.api->ReleaseValue(output_value);
+            why = "non-finite output";
+            return false;
+        }
+    }
+    const size_t pixels = count;
+    float low = values[0], high = values[0];
+    for (size_t i = 1; i < pixels; ++i) { low = std::min(low, values[i]); high = std::max(high, values[i]); }
+    const float span = high - low;
+    probability.resize(pixels);
+    if (span > 1e-6f) {
+        const float inv = 1.0f / span;
+        for (size_t i = 0; i < pixels; ++i) probability[i] = std::clamp((values[i] - low) * inv, 0.0f, 1.0f);
+    } else {
+        std::fill(probability.begin(), probability.end(), 0.0f);
+    }
+    s.api->ReleaseValue(output_value);
     return true;
 }
+
+bool execute_session(Session& s, std::vector<float>& input, std::vector<float>& probability, std::string& error) {
+    std::string why;
+    if (run_once(s, input, probability, why)) return true;
+    if (s.provider == "CPU" || !s.allow_fallback) {
+        error = why;
+        return false;
+    }
+    const std::string failed = s.provider;
+    std::fprintf(stderr, "subject segmenter: %s inference failed (%s); retrying on CPU\n", failed.c_str(), why.c_str());
+    std::fflush(stderr);
+    std::string rebuild_error;
+    if (!rebuild_cpu(s, rebuild_error)) {
+        error = rebuild_error.empty() ? why : rebuild_error;
+        s.available = false;
+        s.status = error;
+        std::fprintf(stderr, "subject segmenter: CPU fallback failed (%s)\n", error.c_str());
+        std::fflush(stderr);
+        return false;
+    }
+    s.status = "isnet-general-use ready (CPU, " + std::to_string(s.threads) + " intra-op threads); " +
+               failed + " inference failed (" + why + ")";
+    std::fprintf(stderr, "subject segmenter: %s\n", s.status.c_str());
+    std::fflush(stderr);
+    if (run_once(s, input, probability, why)) return true;
+    error = why;
+    return false;
+}
+
 
 float srgb(float linear) {
     if (!(linear > 0.0f)) return 0.0f;
@@ -441,78 +724,103 @@ bool to_square_input(const float* rgb, uint32_t width, uint32_t height, bool enc
 
 }  // namespace
 
+struct SubjectEpSession {
+    Session session;
+};
+
 void configure_subject_segmenter(const std::string& resources_dir) {
-    Segmenter& s = segmenter();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    if (!s.configured) {
-        s.resources = resources_dir;
-        s.configured = true;
+    Segmenter& host = segmenter();
+    std::lock_guard<std::mutex> lock(host.mutex);
+    if (!host.configured) {
+        host.resources = resources_dir;
+        host.configured = true;
     }
 }
 
 bool subject_segmenter_available() {
-    Segmenter& s = segmenter();
-    std::lock_guard<std::mutex> lock(s.mutex);
+    Segmenter& host = segmenter();
+    std::lock_guard<std::mutex> lock(host.mutex);
     std::string error;
-    return load_locked(s, error);
+    return load_locked(host, error);
 }
 
 const std::string& subject_segmenter_status() {
-    return segmenter().status;
+    return segmenter().session.status;
 }
 
 bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32_t height,
                                  std::vector<float>& probability, uint32_t& pw, uint32_t& ph,
                                  std::string& error, bool encoded_srgb) {
-    Segmenter& s = segmenter();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    if (!load_locked(s, error)) return false;
+    Segmenter& host = segmenter();
+    std::lock_guard<std::mutex> lock(host.mutex);
+    if (!load_locked(host, error)) return false;
     std::vector<float> input;
     if (!to_square_input(linear_rgb, width, height, encoded_srgb, input)) {
         error = "invalid frame for subject segmentation";
         return false;
     }
-    const int64_t dims[4] = {1, 3, kModelEdge, kModelEdge};
-    OrtValue* input_value = nullptr;
-    OrtStatus* st = s.api->CreateTensorWithDataAsOrtValue(
-        s.memory, input.data(), input.size() * sizeof(float), dims, 4,
-        ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &input_value);
-    if (st) { error = ort_error(s.api, st); return false; }
-    const char* input_names[1] = {s.input_name.c_str()};
-    const char* output_names[1] = {s.output_name.c_str()};
-    OrtValue* output_value = nullptr;
-    st = s.api->Run(s.session, nullptr, input_names, &input_value, 1, output_names, 1, &output_value);
-    s.api->ReleaseValue(input_value);
-    if (st) { error = ort_error(s.api, st); return false; }
-    OrtTensorTypeAndShapeInfo* info = nullptr;
-    st = s.api->GetTensorTypeAndShape(output_value, &info);
-    if (st) { s.api->ReleaseValue(output_value); error = ort_error(s.api, st); return false; }
-    size_t count = 0;
-    st = s.api->GetTensorShapeElementCount(info, &count);
-    if (st) { s.api->ReleaseTensorTypeAndShapeInfo(info); s.api->ReleaseValue(output_value); error = ort_error(s.api, st); return false; }
-    s.api->ReleaseTensorTypeAndShapeInfo(info);
-    if (count < size_t(kModelEdge) * kModelEdge) {
-        s.api->ReleaseValue(output_value);
-        error = "subject model returned an unexpected tensor size";
+    if (!execute_session(host.session, input, probability, error)) return false;
+    pw = kModelEdge;
+    ph = kModelEdge;
+    return true;
+}
+
+bool subject_ep_open(SubjectEpSession** session, const std::string& resources_dir,
+                     const std::string& runtime_dir, const std::string& ep, bool fallback,
+                     std::string& error) {
+    if (!session) {
+        error = "no session";
         return false;
     }
-    float* values = nullptr;
-    st = s.api->GetTensorMutableData(output_value, reinterpret_cast<void**>(&values));
-    if (st) { s.api->ReleaseValue(output_value); error = ort_error(s.api, st); return false; }
-    const size_t pixels = count;
-    float low = values[0], high = values[0];
-    for (size_t i = 1; i < pixels; ++i) { low = std::min(low, values[i]); high = std::max(high, values[i]); }
-    const float span = high - low;
-    probability.resize(pixels);
-    if (span > 1e-6f) {
-        const float inv = 1.0f / span;
-        for (size_t i = 0; i < pixels; ++i) probability[i] = std::clamp((values[i] - low) * inv, 0.0f, 1.0f);
-    } else {
-        std::fill(probability.begin(), probability.end(), 0.0f);
+    *session = nullptr;
+    auto* box = new SubjectEpSession();
+    box->session.resources = resources_dir;
+    box->session.runtime_dir = runtime_dir;
+    box->session.want = normalize_ep(ep.empty() ? std::string("auto") : ep);
+    box->session.allow_fallback = fallback;
+    if (!open_session(box->session, error)) {
+        if (error.empty()) error = box->session.status;
+        delete box;
+        return false;
     }
-    s.api->ReleaseValue(output_value);
-    pw = kModelEdge; ph = kModelEdge;
+    *session = box;
     return true;
+}
+
+void subject_ep_close(SubjectEpSession* session) {
+    if (!session) return;
+    release_session(session->session);
+    delete session;
+}
+
+const char* subject_ep_provider(const SubjectEpSession* session) {
+    return session ? session->session.provider.c_str() : "";
+}
+
+const char* subject_ep_status(const SubjectEpSession* session) {
+    return session ? session->session.status.c_str() : "";
+}
+
+const char* subject_ep_runtime(const SubjectEpSession* session) {
+    return session ? session->session.dll_path.c_str() : "";
+}
+
+bool subject_ep_prepare(const float* rgb, uint32_t width, uint32_t height, bool encoded_srgb,
+                        std::vector<float>& prepared, std::string& error) {
+    if (!to_square_input(rgb, width, height, encoded_srgb, prepared)) {
+        error = "invalid frame for subject segmentation";
+        return false;
+    }
+    return true;
+}
+
+bool subject_ep_execute(SubjectEpSession* session, std::vector<float>& prepared,
+                        std::vector<float>& probability, std::string& error) {
+    if (!session || !session->session.available) {
+        error = session ? session->session.status : "no session";
+        return false;
+    }
+    return execute_session(session->session, prepared, probability, error);
 }
 
 }  // namespace spkhost
