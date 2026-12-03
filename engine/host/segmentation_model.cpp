@@ -1,5 +1,6 @@
 // segmentation_model.cpp -- optional ISNet subject segmentation (see the header).
 #include "segmentation_model.hpp"
+#include "local_adjust.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -156,9 +157,13 @@ std::string narrow(const std::wstring& text) {
 #endif
 }
 
+std::filesystem::path utf8_fs(const std::string& text) {
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
+
 std::filesystem::path find_dll(const std::string& resources) {
     namespace fs = std::filesystem;
-    const fs::path root = fs::u8path(resources);
+    const fs::path root = utf8_fs(resources);
     const fs::path candidates[] = {
         root.parent_path() / "onnxruntime.dll",
         root / "onnxruntime.dll",
@@ -179,7 +184,7 @@ std::filesystem::path find_dll(const std::string& resources) {
 
 std::filesystem::path find_model(const std::string& resources) {
     namespace fs = std::filesystem;
-    const fs::path root = fs::u8path(resources);
+    const fs::path root = utf8_fs(resources);
     const fs::path candidates[] = {
         root / "segmentation" / "isnet-general-use.onnx",
         root.parent_path() / "segmentation" / "isnet-general-use.onnx",
@@ -385,7 +390,12 @@ bool to_square_input(const float* rgb, uint32_t width, uint32_t height, bool enc
     input.resize(size_t(edge) * edge * 3);
     const double sx = double(width) / edge;
     const double sy = double(height) / edge;
-    for (uint32_t y = 0; y < edge; ++y) {
+    // Each output pixel samples the source independently, so a row split
+    // matches the single-threaded resample bit for bit. SPEKTRALAB_LOCAL_THREADS
+    // still forces one thread, which is the serial baseline.
+    const unsigned threads = local_worker_count(edge, edge);
+    auto fill = [&](uint32_t y_begin, uint32_t y_end) {
+    for (uint32_t y = y_begin; y < y_end; ++y) {
         double fy = (double(y) + 0.5) * sy - 0.5;
         int y0 = int(std::floor(fy));
         const double wy = fy - double(y0);
@@ -413,6 +423,18 @@ bool to_square_input(const float* rgb, uint32_t width, uint32_t height, bool enc
             input[size_t(edge) * edge + at] = channels[1] - 0.5f;
             input[size_t(edge) * edge * 2 + at] = channels[2] - 0.5f;
         }
+    }
+    };
+    if (threads <= 1) fill(0, edge);
+    else {
+        std::vector<std::thread> pool;
+        const uint32_t step = (edge + threads - 1) / threads;
+        for (unsigned t = 0; t < threads; ++t) {
+            const uint32_t y0 = t * step, y1 = std::min(edge, y0 + step);
+            if (y0 >= y1) break;
+            pool.emplace_back(fill, y0, y1);
+        }
+        for (std::thread& th : pool) th.join();
     }
     return true;
 }
@@ -466,7 +488,8 @@ bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32
     st = s.api->GetTensorTypeAndShape(output_value, &info);
     if (st) { s.api->ReleaseValue(output_value); error = ort_error(s.api, st); return false; }
     size_t count = 0;
-    s.api->GetTensorShapeElementCount(info, &count);
+    st = s.api->GetTensorShapeElementCount(info, &count);
+    if (st) { s.api->ReleaseTensorTypeAndShapeInfo(info); s.api->ReleaseValue(output_value); error = ort_error(s.api, st); return false; }
     s.api->ReleaseTensorTypeAndShapeInfo(info);
     if (count < size_t(kModelEdge) * kModelEdge) {
         s.api->ReleaseValue(output_value);

@@ -59,12 +59,24 @@ bool parse_local_layers(const spk::Json& adjustments, std::vector<LocalLayer>& o
 // `mask_key` lets the subject matte be reused across renders of the same frame
 // and crop instead of rerunning the segmentation model for every slider move.
 //
-// Rows are independent, so the grade runs on several threads. The per-pixel
-// arithmetic stays double precision and in the same order, so a parallel run
+// Rows are independent, so the grade runs on several threads. A parallel run
 // matches a one-thread run bit for bit. `SPEKTRALAB_LOCAL_THREADS` forces the
 // count (1 is the serial path); unset uses the hardware count on frames of
-// 32 rows and 65536 pixels or more, and one thread below that.
+// 32 rows and 65536 pixels or more, and one thread below that. Colour math is
+// float; `SPEKTRALAB_LOCAL_GRADE=double` keeps the previous double path. Mask
+// weights stay double either way.
+struct LocalGradeTiming {
+    double mask_ms = 0;
+    double grade_ms = 0;
+};
+
 void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
-                        const std::string& mask_key = {}, const SubjectSource* source = nullptr);
+                        const std::string& mask_key = {}, const SubjectSource* source = nullptr,
+                        LocalGradeTiming* timing = nullptr);
+
+// Worker count for a row-parallel pass over `rows`*`cols` pixels.
+// SPEKTRALAB_LOCAL_THREADS=1 forces the serial path; unset uses one thread
+// below 32 rows or 65536 pixels and the hardware count above that.
+unsigned local_worker_count(uint32_t rows, uint32_t cols);
 
 }  // namespace spkhost

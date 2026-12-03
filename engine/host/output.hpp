@@ -104,5 +104,8 @@ bool encode_jpeg_file(std::FILE* file, const uint8_t* rgb, uint32_t width, uint3
 std::vector<uint8_t> exif_block(const Exif& exif, uint32_t width, uint32_t height);
 // A .cube from spk_print_lut_table's (S,S,S,3) [r][g][b] table, domain 0..1.
 std::string cube_text(const float* table, uint32_t size, const std::string& title);
+// The quantised transfer LUT matches lround(cctf_encode * (levels-1)) on a
+// fixed grid and on 20k random samples per curve. Host tests call it.
+bool output_encode_lut_self_check();
 
 }  // namespace spkhost

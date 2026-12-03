@@ -4,8 +4,10 @@
 #include "subject_mask.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <thread>
 
 namespace spkhost {
@@ -198,44 +200,56 @@ double mask_weight(const LocalLayer& layer, uint32_t x, uint32_t y, uint32_t w, 
     return layer.invert ? 1.0 - weight : weight;
 }
 
-void grade_pixel(float* rgb, const LocalLayer& layer, double weight) {
-    if (weight <= 1e-6) return;
-    const double w = weight;
+// T is double for the previous path and float for the default. The formulas
+// are the same; only the colour arithmetic narrows. Mask weights stay double
+// and are converted once, at the call.
+template <typename T>
+void grade_pixel(float* rgb, const LocalLayer& layer, T weight) {
+    if (weight <= T(1e-6)) return;
+    const T w = weight;
 
     if (layer.exposure_ev != 0.0) {
-        const float gain = float(std::exp2(layer.exposure_ev * w));
+        const float gain = float(std::exp2(T(layer.exposure_ev) * w));
         rgb[0] *= gain; rgb[1] *= gain; rgb[2] *= gain;
     }
     if (layer.temperature != 0.0 || layer.tint != 0.0) {
-        const double t = layer.temperature / 100.0 * w;
-        const double g = layer.tint / 100.0 * w;
-        rgb[0] = float(double(rgb[0]) * (1.0 + 0.25 * t) * (1.0 + 0.05 * g));
-        rgb[1] = float(double(rgb[1]) * (1.0 - 0.20 * g));
-        rgb[2] = float(double(rgb[2]) * (1.0 - 0.25 * t) * (1.0 + 0.05 * g));
+        const T t = T(layer.temperature / 100.0) * w;
+        const T g = T(layer.tint / 100.0) * w;
+        rgb[0] = float(T(rgb[0]) * (T(1) + T(0.25) * t) * (T(1) + T(0.05) * g));
+        rgb[1] = float(T(rgb[1]) * (T(1) - T(0.20) * g));
+        rgb[2] = float(T(rgb[2]) * (T(1) - T(0.25) * t) * (T(1) + T(0.05) * g));
     }
     if (layer.contrast != 0.0) {
-        const double factor = 1.0 + layer.contrast / 100.0 * w;
-        for (int c = 0; c < 3; ++c) rgb[c] = float(kMidGrey + (double(rgb[c]) - kMidGrey) * factor);
+        const T factor = T(1) + T(layer.contrast / 100.0) * w;
+        for (int c = 0; c < 3; ++c) rgb[c] = float(T(kMidGrey) + (T(rgb[c]) - T(kMidGrey)) * factor);
     }
     if (layer.highlights != 0.0 || layer.shadows != 0.0) {
-        const double luma = luminance(rgb);
-        const double highlight = clamp01((luma - kMidGrey) / (1.0 - kMidGrey));
-        const double shadow = 1.0 - clamp01(luma / kMidGrey);
-        const double factor = (1.0 + layer.highlights / 100.0 * w * highlight) *
-                              (1.0 + layer.shadows / 100.0 * w * shadow);
-        for (int c = 0; c < 3; ++c) rgb[c] = float(double(rgb[c]) * factor);
+        const T luma = T(luminance(rgb));
+        const T highlight = T(clamp01((double(luma) - kMidGrey) / (1.0 - kMidGrey)));
+        const T shadow = T(1.0 - clamp01(double(luma) / kMidGrey));
+        const T factor = (T(1) + T(layer.highlights / 100.0) * w * highlight) *
+                         (T(1) + T(layer.shadows / 100.0) * w * shadow);
+        for (int c = 0; c < 3; ++c) rgb[c] = float(T(rgb[c]) * factor);
     }
     if (layer.saturation != 0.0) {
-        const double luma = luminance(rgb);
-        const double factor = 1.0 + layer.saturation / 100.0 * w;
-        for (int c = 0; c < 3; ++c) rgb[c] = float(luma + (double(rgb[c]) - luma) * factor);
+        const T luma = T(luminance(rgb));
+        const T factor = T(1) + T(layer.saturation / 100.0) * w;
+        for (int c = 0; c < 3; ++c) rgb[c] = float(luma + (T(rgb[c]) - luma) * factor);
     }
-    // Linear light tolerates small overshoot; clamp only outright negatives.
     for (int c = 0; c < 3; ++c)
         if (rgb[c] < 0.0f) rgb[c] = 0.0f;
 }
 
+bool local_grade_is_double() {
+    const char* env = std::getenv("SPEKTRALAB_LOCAL_GRADE");
+    return env && std::strcmp(env, "double") == 0;
+}
+
 }  // namespace
+
+unsigned local_worker_count(uint32_t rows, uint32_t cols) {
+    return local_thread_count(rows, cols);
+}
 
 bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, std::string& error) {
     out.clear();
@@ -345,8 +359,9 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
 }
 
 void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
-                        const std::string& mask_key, const SubjectSource* source) {
+                        const std::string& mask_key, const SubjectSource* source, LocalGradeTiming* timing) {
     if (layers.empty() || w == 0 || h == 0) return;
+    const auto started = std::chrono::steady_clock::now();
     bool has_subject = false;
     for (const LocalLayer& layer : layers)
         if (layer.kind == 2) has_subject = true;
@@ -358,6 +373,9 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
     std::vector<BrushMask> brush_masks(layers.size());
     for (size_t li = 0; li < layers.size(); ++li)
         if (layers[li].kind == 3) brush_masks[li] = build_brush_mask(layers[li], w, h);
+    const auto graded = std::chrono::steady_clock::now();
+    if (timing) timing->mask_ms = std::chrono::duration<double, std::milli>(graded - started).count();
+    const bool precise = local_grade_is_double();
     // One row range per thread. Pixels do not read their neighbours, and each
     // layer still runs in order on its own pixel, so the bytes match the
     // single-threaded loop. The mask grids above are finished before any grade
@@ -383,11 +401,15 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
                     } else {
                         weight = mask_weight(layer, x, y, w, h);
                     }
-                    grade_pixel(pixel, layer, weight);
+                    if (precise) grade_pixel<double>(pixel, layer, weight);
+                    else grade_pixel<float>(pixel, layer, float(weight));
                 }
             }
         }
     });
+    if (timing)
+        timing->grade_ms = std::chrono::duration<double, std::milli>(
+                               std::chrono::steady_clock::now() - graded).count();
 }
 
 }  // namespace spkhost
