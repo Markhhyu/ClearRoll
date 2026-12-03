@@ -11,7 +11,7 @@ import stockData from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/Stoc
 
 const fake = vi.hoisted(() => ({ render: vi.fn(), load: vi.fn(), save: vi.fn(), key: vi.fn(),
   thumbnail: vi.fn(), invalidate: vi.fn(), thumb: vi.fn(), legacy: vi.fn() }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({
   renderView: fake.render, render: fake.legacy, setParams: async () => ({}), close: async () => {},
   renderSource: async () => ({ width: 6, height: 4, data: new Uint8Array(96), colorSpace: 'srgb' }),
   thumbnail: async () => { throw new Error('No embedded fixture'); },
@@ -21,7 +21,8 @@ vi.mock('../platform', () => ({ platform: () => ({ log: vi.fn(), sidecarLoad: fa
   baseName: (p: string) => p.split('/').pop()!, dirName: (p: string) => p.slice(0, p.lastIndexOf('/')) }));
 vi.mock('./displayCache', () => ({ displayCacheKey: fake.key, readDisplayCache: async () => null,
   writeDisplayCache: async () => true, forgetDisplayMemoryCache: vi.fn(), peekDisplayCache: () => null }));
-vi.mock('./frames', () => ({ frameImages: { print: null, original: null }, THUMB_EDGE: 320, makeThumbFromPrint: fake.thumb }));
+vi.mock('./frames', () => ({ frameImages: { print: null, original: null } }));
+vi.mock('../image/thumbnail', () => ({ THUMB_EDGE: 320, makeThumbFromPrint: fake.thumb }));
 vi.mock('./thumbs', () => ({ thumbs: { invalidate: fake.invalidate, setPrint: fake.thumbnail, setPaused: vi.fn() } }));
 let session: typeof SessionModule, frames: typeof FramesModule;
 const state = () => session.sessionStore.getState();

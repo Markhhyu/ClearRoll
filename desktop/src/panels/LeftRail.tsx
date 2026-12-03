@@ -52,7 +52,7 @@ import {
 } from '@shared/geometry';
 import { clamp } from '@shared/params';
 import { useOutput } from '../canvas/output';
-import { paintOutput } from '../canvas/colorSpace';
+import { paintOutput } from '../image/colorSpace';
 import { FilmTrials } from './FilmTrials';
 import { StockList } from './StockList';
 import { settingsStore, useSettings } from '../state/settings';

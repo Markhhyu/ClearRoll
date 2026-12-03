@@ -5,7 +5,7 @@ import type { HelloResult } from '@shared/protocol';
 import type * as Session from './session';
 
 const fake = vi.hoisted(() => ({ solve: vi.fn(), params: vi.fn(async () => ({})), save: vi.fn(async () => '') }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({
   solve: fake.solve, setParams: fake.params,
   render: async () => ({ width: 6, height: 4, data: new Uint8Array(96), colorSpace: 'sRGB', tier: 'live', ms: 1 }),
 }) }));

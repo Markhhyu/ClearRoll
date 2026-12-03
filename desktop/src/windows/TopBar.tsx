@@ -11,7 +11,7 @@ import { forgetRecentFolders, settingsStore, useSettings } from '../state/settin
 import { openDialog } from './actions';
 import { baseName } from '../platform';
 import { showModule } from './ModuleBar';
-import type { PreviewGamut } from '../canvas/colorSpace';
+import type { PreviewGamut } from '@shared/displayImage';
 import { sourceGeometryFor } from '@shared/filmEdge';
 
 export function TopBar() {

@@ -9,7 +9,8 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import type { LanguageSetting } from '../i18n';
 import type { SideUnit } from '@shared/params';
-import type { PreviewGamut } from '../canvas/colorSpace';
+import type { PreviewGamut } from '@shared/displayImage';
+import { settingsPort } from '../ports/settings';
 import { RENDER_PREFERENCES_DEFAULT, renderPreferences } from '@shared/renderPreferences';
 import { NEW_PHOTO_DEFAULTS, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
 import { DEFAULT_INSTANT_PAPER, INSTANT_DATE_STYLES, INSTANT_PAPER_STYLES, type InstantDateStyle } from '@shared/instantFrame';
@@ -243,17 +244,15 @@ export function syncAgentRenderingPreferences(): Promise<void> {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return Promise.resolve();
   const preferences = renderPreferences(settingsStore.getState());
   renderingSave = renderingSave.catch(() => undefined).then(async () => {
-    const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('agent_rendering_set', { preferences });
+    await settingsPort().setAgentRendering(preferences);
   });
   return renderingSave;
 }
 function mirrorRenderingPreferences() {
   void syncAgentRenderingPreferences().catch(async (error: unknown) => {
     console.error('Could not save shared rendering preferences:', error);
-    const { message } = await import('@tauri-apps/plugin-dialog');
-    await message(`Could not save rendering preferences for command-line tools. Retry changing the setting before using agent export.\n${String(error)}`,
-      { title: 'SpektraLab', kind: 'error' }).catch((dialogError: unknown) => console.error(dialogError));
+    await settingsPort().showError(`Could not save rendering preferences for command-line tools. Retry changing the setting before using agent export.\n${String(error)}`)
+      .catch((dialogError: unknown) => console.error(dialogError));
   });
 }
 mirrorRenderingPreferences();

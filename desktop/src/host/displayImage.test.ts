@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { displayImage } from './client';
-import { preview8 } from '../canvas/colorSpace';
+import { preview8 } from '../image/colorSpace';
 
 describe('high precision display transport', () => {
   it('retains every little-endian UNORM16 code and removes row padding', () => {

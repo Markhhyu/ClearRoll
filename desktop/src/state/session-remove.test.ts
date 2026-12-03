@@ -19,9 +19,9 @@ const fake = vi.hoisted(() => ({
   render: vi.fn(async () => ({ width: 6, height: 4, data: new Uint8Array(96), colorSpace: 'sRGB', tier: 'preview', reprinted: false, ms: 1 })),
 }));
 vi.mock('@shared/stocks', async (original) => ({ ...(await original<typeof StocksModule>()), loadCatalog: fake.loadCatalog }));
-vi.mock('../host/client', () => ({
+vi.mock('../ports/host', () => ({
   HostCallError: class extends Error {},
-  host: () => ({
+  hostPort: () => ({
     setParams: fake.setParams, render: fake.render, open: fake.open, close: fake.close,
     thumbnail: async () => { throw new Error('No fixture thumbnail'); },
     onState: () => {}, state: fake.state,

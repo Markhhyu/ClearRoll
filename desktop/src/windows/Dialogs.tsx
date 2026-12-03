@@ -6,7 +6,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useState } from 'react';
 import { PillMenu, ToggleRow } from '../controls/controls';
 import { t, tz } from '../i18n';
-import { hostMessage } from '../host/messages';
+import { hostMessage } from '../i18n/hostMessages';
 import { host } from '../host/client';
 import { platform, type AppPaths } from '../platform';
 import { historyJump, recomputeFilmFormat, requestPrint, setPages, useSession, sessionStore } from '../state/session';
