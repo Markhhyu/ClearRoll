@@ -68,3 +68,17 @@ test('JPEG import, small card marks and recovery of an older catalog preview', a
   await expect(cell.locator('.library-dot')).toHaveAttribute('data-label', 'red');
   await expect(cell.locator('.library-flag-pick')).toBeVisible();
 });
+
+test('library thumbnail progress never occupies the edit canvas', async ({ page }) => {
+  await page.goto('/?open=');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  await page.evaluate(async () => {
+    const path = '/src/state/session.ts';
+    const { importPreviews } = await import(path);
+    importPreviews.setPaused(true);
+    importPreviews.replace([{ path: '/sample/unprocessed.ARW', key: 'test:v1' }]);
+  });
+  await expect(page.getByTestId('preview-build-status')).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Library' }).click();
+  await expect(page.getByTestId('preview-build-status')).toContainText('Library thumbnails paused');
+});

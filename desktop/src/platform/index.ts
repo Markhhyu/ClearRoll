@@ -53,6 +53,7 @@ export interface Platform {
   appPaths(): Promise<AppPaths>;
   pickFolder(title: string): Promise<string | null>;
   pickFiles(title: string, format?: ImportFormat): Promise<string[]>;
+  pickPackArchive(title: string): Promise<string | null>;
   pickSave(title: string, defaultPath: string, ext: string): Promise<string | null>;
   /** Write encoded image bytes to a path returned by pickSave. */
   saveImage(path: string, data: Uint8Array): Promise<void>;
@@ -65,6 +66,16 @@ export interface Platform {
   setTitle(title: string): Promise<void>;
   log(level: 'info' | 'warn' | 'error', message: string): void;
   toggleFullscreen(): Promise<void>;
+  /** Diagnostics settings and the support bundle (Settings › Diagnostics). */
+  diagnosticsGet(): Promise<unknown>;
+  diagnosticsSet(settings: unknown): Promise<unknown>;
+  diagnosticsSaveBundle(path: string, summary: unknown, includePaths: boolean): Promise<string>;
+  diagnosticsClearLogs(): Promise<number>;
+  /** The local command-line/agent switch (Settings › Agents). */
+  agentAccessGet(): Promise<unknown>;
+  agentAccessSet(enabled: boolean): Promise<unknown>;
+  agentCliInstall(): Promise<string>;
+  agentCliUninstall(): Promise<void>;
 }
 
 let instance: Platform | null = null;

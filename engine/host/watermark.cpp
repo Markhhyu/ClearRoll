@@ -11,20 +11,35 @@
 namespace spkhost {
 namespace {
 
-std::string clean_text(const std::string& text) {
-    std::string out;
-    for (unsigned char c : text) {
-        if (c < 32 || c > 126) continue;
-        if (out.size() >= 160) break;
-        out.push_back(char(c));
+std::vector<int> clean_text(const std::string& text) {
+    std::vector<int> out;
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i++]);
+        int cp = lead;
+        unsigned tails = 0;
+        int minimum = 0;
+        if (lead >= 0xf0 && lead <= 0xf4) { cp &= 7; tails = 3; minimum = 0x10000; }
+        else if (lead >= 0xe0 && lead <= 0xef) { cp &= 15; tails = 2; minimum = 0x800; }
+        else if (lead >= 0xc2 && lead <= 0xdf) { cp &= 31; tails = 1; minimum = 0x80; }
+        else if (lead >= 0x80) return {};
+        if (tails > text.size() - i) return {};
+        for (unsigned j = 0; j < tails; ++j) {
+            const auto tail = static_cast<unsigned char>(text[i++]);
+            if ((tail & 0xc0) != 0x80) return {};
+            cp = (cp << 6) | (tail & 63);
+        }
+        if (cp < minimum || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return {};
+        if (cp < 32 || (cp >= 127 && cp <= 159)) continue;
+        if (out.size() >= 200) return {};
+        out.push_back(cp);
     }
     while (!out.empty() && out.back() == ' ') out.pop_back();
     return out;
 }
 
-double text_width(const stbtt_fontinfo& font, const std::string& text, float scale) {
+double text_width(const stbtt_fontinfo& font, const std::vector<int>& text, float scale) {
     double width = 0.0;
-    for (unsigned char c : text) {
+    for (int c : text) {
         int advance = 0, lsb = 0;
         stbtt_GetCodepointHMetrics(&font, c, &advance, &lsb);
         width += advance * scale;
@@ -57,13 +72,20 @@ void blend(std::vector<std::uint8_t>& pixels, std::uint32_t width, std::uint32_t
 
 }  // namespace
 
+const char* watermark_font_file(std::string_view id) {
+    if (id == "sans") return "LiberationSans-Bold.ttf";
+    if (id == "hand") return "PatrickHand-Regular.ttf";
+    if (id == "cjk") return "MaShanZheng-Regular.ttf";
+    return nullptr;
+}
+
 bool draw_watermark(std::vector<std::uint8_t>& pixels, std::uint32_t width, std::uint32_t height,
                     std::uint32_t bytes_per_pixel, const WatermarkSpec& spec,
                     const std::filesystem::path& font_path) {
     if (width == 0 || height == 0 ||
         (bytes_per_pixel != 3 && bytes_per_pixel != 4 && bytes_per_pixel != 6) ||
         pixels.size() != std::size_t(width) * height * bytes_per_pixel) return false;
-    const std::string text = clean_text(spec.text);
+    const auto text = clean_text(spec.text);
     if (text.empty()) return false;
     std::ifstream file(font_path, std::ios::binary);
     if (!file) return false;
@@ -71,6 +93,8 @@ bool draw_watermark(std::vector<std::uint8_t>& pixels, std::uint32_t width, std:
     if (font_data.empty()) return false;
     stbtt_fontinfo font{};
     if (!stbtt_InitFont(&font, font_data.data(), stbtt_GetFontOffsetForIndex(font_data.data(), 0))) return false;
+    for (int c : text)
+        if (!stbtt_FindGlyphIndex(&font, c)) return false;
     int ascent = 0, descent = 0, line_gap = 0;
     stbtt_GetFontVMetrics(&font, &ascent, &descent, &line_gap);
     if (ascent <= 0) return false;
@@ -92,7 +116,7 @@ bool draw_watermark(std::vector<std::uint8_t>& pixels, std::uint32_t width, std:
     const double baseline = y + double(ascent) * scale;
     bool drew = false;
     double pen = x;
-    for (unsigned char c : text) {
+    for (int c : text) {
         int advance = 0, lsb = 0;
         stbtt_GetCodepointHMetrics(&font, c, &advance, &lsb);
         int bx = 0, by = 0, bw = 0, bh = 0;

@@ -3,7 +3,7 @@
   "version": "0.1.0-product",
   "created": "2026-11-30",
   "copyright": "SpektraLab product data. Not derived from spektrafilm's CC BY-SA profile arrays.",
-  "license": "GPL-3.0-or-later (this file is part of SpektraLab-Windows)",
+  "license": "CC BY-SA 4.0 (estimated profile). See engine/resources_product/NOTICE.md.",
   "citation": "Parametric estimate; see notes.provenance.",
   "datasource": "Published facts only: integral dye-diffusion-transfer layer order, nominal film speeds, measured print Dmax/Dmin, layer band centres. Spectral shapes and curve widths are modelled."
  },

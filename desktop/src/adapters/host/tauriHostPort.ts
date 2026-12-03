@@ -1,0 +1,49 @@
+// tauriHostPort.ts - the HostPort adapter over the existing host client.
+//
+// This is the composition root's choice, not the state layer's: `host()`
+// already picks the Tauri transport or the browser shim, and the adapter only
+// narrows it to the port the application sees.
+
+import { invoke } from '@tauri-apps/api/core';
+import { host } from '../../host/client';
+import { inTauri } from '../../host/transport';
+import type { DisplayImage } from '@shared/displayImage';
+import type { HostImage, HostPort, RenderOptions, RenderViewOptions } from '../../ports/host';
+
+function image(pixels: DisplayImage): HostImage {
+  return { ...pixels, format: pixels.format ?? 'rgba8' };
+}
+
+export function createTauriHostPort(): HostPort {
+  return {
+    state: () => host().state(),
+    hello: () => host().hello(),
+    onState: (cb) => host().onState(cb),
+    async setProfileRoots(roots) { if (inTauri()) await invoke('host_set_profile_roots', { roots }); },
+    open: (path, params, decode) => host().open(path, params, decode),
+    openPair: (path, params, pair) => host().openPair(path, params, pair),
+    close: (session) => host().close(session),
+    async render(session, tier, opts: RenderOptions = {}) {
+      const reply = await host().render(session, tier, opts);
+      return { ...reply, format: reply.format ?? 'rgba8' };
+    },
+    async renderView(session, tier, opts: RenderViewOptions) {
+      const reply = await host().renderView(session, tier, opts);
+      return { ...reply, format: reply.format ?? 'rgba8' };
+    },
+    async renderSource(session, opts) {
+      return image(await host().renderSource(session, opts));
+    },
+    updatePair: (session, pair, params) => host().updatePair(session, pair, params),
+    setParams: (session, delta) => host().setParams(session, delta),
+    redecode: (session, decode) => host().redecode(session, decode),
+    sceneLatitude: (session, request, snapshot) => host().sceneLatitude(session, request, snapshot),
+    solve: (session, target) => host().solve(session, target),
+    pickNeutral: (session, x, y, side) => host().pickNeutral(session, x, y, side),
+    async thumbnail(path, longEdge, embeddedOnly) {
+      return image(await host().thumbnail(path, longEdge, embeddedOnly));
+    },
+    probe: (path) => host().probe(path),
+    cancel: (session, progressId) => host().cancel(session, progressId),
+  };
+}

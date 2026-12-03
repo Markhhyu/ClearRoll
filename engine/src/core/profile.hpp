@@ -126,6 +126,7 @@ struct Profile {
 // `<resources>/profiles/<stock>.json`, with the stock name validated as a
 // path component so a stock string off the wire cannot walk the filesystem.
 bool load_profile(const std::string& resources_dir, const std::string& stock,
-                  Profile& out, std::string& error);
+                  Profile& out, std::string& error,
+                  const std::vector<std::string>* extra_roots = nullptr);
 
 }  // namespace spk

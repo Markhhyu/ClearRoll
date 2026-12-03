@@ -1,0 +1,355 @@
+//! Explicit downloads from the release's pinned pack repository. A successful
+//! HTTPS request is not proof of who signed the index: verify its exact bytes
+//! with the out-of-band publisher key before interpreting anything it says.
+
+use std::collections::HashSet;
+use std::{sync::Arc, time::Duration};
+
+use ed25519_dalek::{Signature, VerifyingKey};
+use reqwest::{redirect::Policy, Client, Url};
+use semver::Version;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use tauri::{ipc::Channel, AppHandle};
+
+use crate::packs::{self, valid_id, version_matches};
+use crate::pack_install_job::{InstallControl, InstallJob, InstallProgress, ProgressStage, INSTALL_CANCELLED};
+
+const MAX_INDEX: u64 = 4 << 20;
+const MAX_PACK: u64 = 64 << 20;
+const MAX_RECORDS: usize = 4096;
+
+struct Repository {
+    index_url: Url,
+    signature_url: Url,
+    key: VerifyingKey,
+}
+
+fn allowed_url(origin: &Url, target: &Url) -> bool {
+    target.scheme() == "https" && target.host().is_some()
+        && target.origin() == origin.origin() && target.username().is_empty()
+        && target.password().is_none() && target.fragment().is_none()
+}
+
+fn hex32(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()) { return None; }
+    let mut bytes = [0; 32];
+    for (slot, pair) in bytes.iter_mut().zip(s.as_bytes().chunks_exact(2)) {
+        *slot = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(bytes)
+}
+
+fn repository_from(url: Option<&str>, public_key: Option<&str>) -> Result<Option<Repository>, String> {
+    match (url, public_key) {
+        (None, None) => Ok(None),
+        (Some(url), Some(public_key)) => {
+            let index_url = Url::parse(url).map_err(|_| "invalid configured pack index URL")?;
+            if !allowed_url(&index_url, &index_url) || index_url.query().is_some()
+                || index_url.path_segments().and_then(|mut segments| segments.next_back()) != Some("index.json")
+            {
+                return Err("pack repository must be a credential-free HTTPS index.json URL".into());
+            }
+            let signature_url = index_url.join("index.json.sig").map_err(|_| "invalid signature URL")?;
+            let key = hex32(public_key).and_then(|bytes| VerifyingKey::from_bytes(&bytes).ok())
+                .filter(|key| !key.is_weak()).ok_or("invalid pinned Ed25519 public key")?;
+            Ok(Some(Repository { index_url, signature_url, key }))
+        }
+        _ => Err("pack repository needs both a URL and a pinned signing key".into()),
+    }
+}
+
+fn configured_repository() -> Result<Option<Repository>, String> {
+    repository_from(option_env!("CLEARROLL_PACK_INDEX_URL"), option_env!("CLEARROLL_PACK_INDEX_PUBLIC_KEY"))
+}
+
+impl Repository {
+    fn client(&self) -> Result<Client, String> {
+        let origin = self.index_url.clone();
+        Client::builder().https_only(true).referer(false)
+            .timeout(Duration::from_secs(60)).connect_timeout(Duration::from_secs(10))
+            .no_gzip().no_deflate().no_brotli().no_zstd()
+            .redirect(Policy::custom(move |attempt| {
+                if attempt.previous().len() >= 5 || !allowed_url(&origin, attempt.url()) {
+                    attempt.error("pack repository redirect is off-origin or exceeds the redirect limit")
+                } else { attempt.follow() }
+            }))
+            .build().map_err(|e| e.to_string())
+    }
+
+    async fn get(&self, client: &Client, url: Url, cap: u64, control: Option<&InstallControl>) -> Result<Vec<u8>, String> {
+        if !allowed_url(&self.index_url, &url) { return Err("pack download URL is off-origin".into()); }
+        let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
+        if !response.status().is_success() { return Err(format!("pack repository returned HTTP {}", response.status())); }
+        if !allowed_url(&self.index_url, response.url()) { return Err("pack download left the configured origin".into()); }
+        if response.content_length().is_some_and(|length| length > cap) {
+            return Err("pack repository response exceeds its byte limit".into());
+        }
+        let mut bytes = Vec::new();
+        let mut reported = 0;
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            if bytes.len() as u64 + chunk.len() as u64 > cap {
+                return Err("pack repository response exceeds its byte limit".into());
+            }
+            bytes.extend_from_slice(&chunk);
+            if let Some(control) = control {
+                control.check()?;
+                if bytes.len() - reported >= 1024 * 1024 || bytes.len() as u64 == cap {
+                    reported = bytes.len();
+                    control.progress(ProgressStage::Downloading, Some(reported as u64), Some(cap))?;
+                }
+            }
+        }
+        Ok(bytes)
+    }
+
+    async fn get_index(&self, client: &Client) -> Result<RepositoryIndex, String> {
+        let index = self.get(client, self.index_url.clone(), MAX_INDEX, None).await?;
+        let signature = self.get(client, self.signature_url.clone(), 64, None).await?;
+        verified_index(&index, &signature, &self.key)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RepositoryIndex {
+    schema_version: u32,
+    packs: Vec<RepositoryPack>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryPack {
+    id: String,
+    name: String,
+    version: String,
+    kind: String,
+    app: String,
+    license: String,
+    author: String,
+    provenance: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    published_at: Option<String>,
+    #[serde(skip_serializing)]
+    status: String,
+    #[serde(default, skip_serializing)]
+    yanked: bool,
+    #[serde(skip_serializing)]
+    sha256: String,
+    #[serde(skip_serializing)]
+    size: u64,
+    #[serde(skip_serializing)]
+    url: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct RepositoryPacks {
+    configured: bool,
+    packs: Vec<RepositoryPack>,
+}
+
+fn verified_index(bytes: &[u8], signature: &[u8], key: &VerifyingKey) -> Result<RepositoryIndex, String> {
+    if bytes.len() as u64 > MAX_INDEX { return Err("pack repository index is too large".into()); }
+    let signature = Signature::from_slice(signature).map_err(|_| "pack repository signature must be exactly 64 bytes")?;
+    key.verify_strict(bytes, &signature).map_err(|_| "pack repository signature verification failed")?;
+    let index: RepositoryIndex = serde_json::from_slice(bytes).map_err(|e| format!("signed pack repository index: {e}"))?;
+    if index.schema_version != 1 || index.packs.len() > MAX_RECORDS {
+        return Err("unsupported or oversized pack repository index".into());
+    }
+    Ok(index)
+}
+
+fn digest(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
+
+fn verify_archive(bytes: &[u8], size: u64, sha256: &str) -> Result<(), String> {
+    if size > MAX_PACK || bytes.len() as u64 != size {
+        return Err("pack download size does not match the signed repository index".into());
+    }
+    if !digest(bytes).eq_ignore_ascii_case(sha256) {
+        return Err("pack download SHA-256 does not match the signed repository index".into());
+    }
+    Ok(())
+}
+
+fn local_has_version(local: &Value, pack: &RepositoryPack, version: &Version) -> bool {
+    let Some(row) = local["packs"].as_array().and_then(|rows| {
+        rows.iter().find(|row| row["id"].as_str() == Some(pack.id.as_str()))
+    }) else { return false; };
+    let same_version = |v: &Value| v.as_str().and_then(|s| Version::parse(s).ok())
+        .is_some_and(|installed| version.cmp_precedence(&installed).is_eq());
+    row["ignoredVersions"].as_array().is_some_and(|versions| versions.iter().any(same_version))
+        || row["installed"].as_array().is_some_and(|versions| versions.iter().any(|r| same_version(&r["version"])))
+}
+
+fn eligible_packs(index: RepositoryIndex, origin: &Url, local: &Value) -> Result<Vec<RepositoryPack>, String> {
+    let app = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    let mut identities = HashSet::new();
+    for pack in index.packs {
+        let Ok(mut version) = Version::parse(&pack.version) else { continue; };
+        if !valid_id(&pack.id) || pack.version.len() > 128 || !version.pre.is_empty() { continue; }
+        version.build = semver::BuildMetadata::EMPTY;
+        if !identities.insert((pack.id.clone(), version.clone())) {
+            return Err("signed pack repository has duplicate pack versions".into());
+        }
+        if pack.status != "active" || pack.yanked || !version_matches(&app, &pack.app).unwrap_or(false)
+            || pack.size == 0 || pack.size > MAX_PACK || hex32(&pack.sha256).is_none()
+            || !matches!(pack.kind.as_str(), "profile" | "preset" | "border" | "watermark-template" | "lut")
+            || !pack.url.as_ref().and_then(|url| origin.join(url).ok()).is_some_and(|url| allowed_url(origin, &url))
+            || local_has_version(local, &pack, &version)
+        { continue; }
+        out.push((version, pack));
+    }
+    out.sort_unstable_by(|(a, pa), (b, pb)| pa.id.cmp(&pb.id).then_with(|| b.cmp_precedence(a)));
+    Ok(out.into_iter().map(|(_, pack)| pack).collect())
+}
+
+#[tauri::command]
+pub async fn pack_repository_list(app: AppHandle) -> Result<RepositoryPacks, String> {
+    let Some(repo) = configured_repository()? else { return Ok(RepositoryPacks { configured: false, packs: vec![] }); };
+    let root = packs::packs_root(&app)?;
+    let client = repo.client()?;
+    let index = repo.get_index(&client).await?;
+    let packs = tauri::async_runtime::spawn_blocking(move || eligible_packs(index, &repo.index_url, &packs::list(&root)?))
+        .await.map_err(|e| e.to_string())??;
+    Ok(RepositoryPacks { configured: true, packs })
+}
+
+#[tauri::command]
+pub async fn pack_repository_install(app: AppHandle, id: String, version: String) -> Result<Value, String> {
+    pack_repository_install_with_progress(app, id, version, None, None).await
+}
+
+#[tauri::command]
+pub async fn pack_repository_install_tracked(
+    app: AppHandle, id: String, version: String, operation_id: String, progress: Channel<InstallProgress>,
+) -> Result<Value, String> {
+    pack_repository_install_with_progress(app, id, version, Some(operation_id), Some(progress)).await
+}
+
+async fn pack_repository_install_with_progress(
+    app: AppHandle, id: String, version: String, operation_id: Option<String>, progress: Option<Channel<InstallProgress>>,
+) -> Result<Value, String> {
+    let job = InstallJob::register(operation_id)?;
+    if let Some(progress) = progress { job.control.set_reporter(move |update| { let _ = progress.send(update); }); }
+    let result = install_from_repository(app, id, version, job.control.clone()).await;
+    job.control.finish(result)
+}
+
+async fn install_from_repository(
+    app: AppHandle, id: String, version: String, control: Arc<InstallControl>,
+) -> Result<Value, String> {
+    control.progress(ProgressStage::FetchingIndex, None, None)?;
+    let repo = configured_repository()?.ok_or("no signed pack repository is configured for this build")?;
+    let root = packs::packs_root(&app)?;
+    let client = repo.client()?;
+    let index = tokio::select! {
+        biased;
+        _ = control.cancelled() => return Err(INSTALL_CANCELLED.into()),
+        result = repo.get_index(&client) => result?,
+    };
+    let origin = repo.index_url.clone();
+    let check_root = root.clone();
+    let pack = tauri::async_runtime::spawn_blocking(move || {
+        eligible_packs(index, &origin, &packs::list(&check_root)?)?.into_iter()
+            .find(|pack| pack.id == id && pack.version == version)
+            .ok_or_else(|| "that pack version is not installable from the signed repository".to_string())
+    }).await.map_err(|e| e.to_string())??;
+    let url = repo.index_url.join(pack.url.as_deref().ok_or("signed pack has no download URL")?).map_err(|e| e.to_string())?;
+    control.progress(ProgressStage::Downloading, Some(0), Some(pack.size))?;
+    let bytes = tokio::select! {
+        biased;
+        _ = control.cancelled() => return Err(INSTALL_CANCELLED.into()),
+        result = repo.get(&client, url, pack.size, Some(&control)) => result?,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        control.progress(ProgressStage::Verifying, None, None)?;
+        verify_archive(&bytes, pack.size, &pack.sha256)?;
+        let builtins = packs::builtin_profile_stocks(&app);
+        packs::install_repository_archive(&root, &bytes, repo.index_url.as_str(), &builtins,
+            (&pack.id, &pack.version, &pack.kind), &control)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn origin() -> Url { Url::parse("https://packs.example.invalid/index.json").unwrap() }
+
+    #[test]
+    fn configuration_requires_a_separately_pinned_public_key() {
+        let correct = "https://packs.example.invalid/catalog/index.json";
+        let key = SigningKey::from_bytes(&[42; 32]).verifying_key();
+        let hex = key.as_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert!(repository_from(None, None).unwrap().is_none());
+        assert!(repository_from(Some(correct), None).is_err());
+        assert!(repository_from(Some(correct), Some("bad-key")).is_err());
+        assert!(repository_from(Some("file:///tmp/index.json"), Some(&hex)).is_err());
+        let repo = repository_from(Some(correct), Some(&hex)).unwrap().unwrap();
+        assert_eq!(repo.signature_url.as_str(), "https://packs.example.invalid/catalog/index.json.sig");
+        assert_eq!(repo.key, key);
+    }
+
+    #[test]
+    fn rejects_tampered_or_wrong_key_index_before_reading_json() {
+        let key = SigningKey::from_bytes(&[22; 32]);
+        let other = SigningKey::from_bytes(&[33; 32]);
+        let data = br#"{"schemaVersion":1,"packs":[]}"#;
+        let sig = key.sign(data).to_bytes();
+        assert!(verified_index(data, &sig, &key.verifying_key()).unwrap().packs.is_empty());
+        assert!(verified_index(br#"{"schemaVersion":1,"packs":[{}]}"#, &sig, &key.verifying_key()).is_err());
+        assert!(verified_index(data, &sig, &other.verifying_key()).is_err());
+        assert!(verified_index(data, &sig[..63], &key.verifying_key()).is_err());
+    }
+
+    #[test]
+    fn restricts_remote_downloads_to_configured_origin() {
+        let original = origin();
+        for url in [
+            "http://packs.example.invalid/file.zip",
+            "https://elsewhere.example.invalid/file.zip",
+            "https://packs.example.invalid:8080/file.zip",
+            "https://someone@packs.example.invalid/file.zip",
+        ] {
+            assert!(!allowed_url(&original, &Url::parse(url).unwrap()));
+        }
+        assert!(allowed_url(&original, &original.join("packs/file.zip").unwrap()));
+    }
+
+    #[test]
+    fn verifies_both_archive_size_and_digest() {
+        let data = b"fixture zip bytes";
+        let sha256 = digest(data);
+        assert!(verify_archive(data, data.len() as u64, &sha256).is_ok());
+        assert!(verify_archive(data, data.len() as u64 + 1, &sha256).unwrap_err().contains("size"));
+        assert!(verify_archive(b"other archive!!!!", data.len() as u64, &sha256).unwrap_err().contains("SHA-256"));
+    }
+
+    #[test]
+    fn index_never_offers_unsafe_or_unavailable_versions() {
+        let pack = |version: &str| serde_json::json!({
+            "id":"org.clearroll.smoke","name":"Test","version":version,"kind":"preset","app":">=3 <4",
+            "license":"MIT","author":"Test","provenance":"community","status":"active",
+            "sha256":"00".repeat(32),"size":100,"url":"packs/preset.zip"
+        });
+        let mut yanked = pack("8.0.0");
+        yanked["yanked"] = true.into();
+        let mut incompatible = pack("9.0.0");
+        incompatible["app"] = ">=2.4 <3".into();
+        let mut withdrawn = pack("10.0.0");
+        withdrawn["status"] = "withdrawn".into();
+        withdrawn["url"] = serde_json::Value::Null;
+        let index = serde_json::from_value::<RepositoryIndex>(serde_json::json!({
+            "schemaVersion":1,"packs":[pack("1.0.0"),pack("2.0.0-rc.1"),pack("3.0.0"),
+                pack("4.0.0"),pack("5.0.0"),yanked,incompatible,withdrawn]
+        })).unwrap();
+        let local = serde_json::json!({"packs":[{"id":"org.clearroll.smoke",
+            "installed":[{"version":"3.0.0+local"}],"ignoredVersions":["4.0.0"]}
+        ]});
+        let packs = eligible_packs(index, &origin(), &local).unwrap();
+        assert_eq!(packs.iter().map(|p| p.version.as_str()).collect::<Vec<_>>(), ["5.0.0","1.0.0"]);
+    }
+}

@@ -20,16 +20,16 @@ afterEach(async () => {
 });
 const button = (text: string) => [...div.querySelectorAll('button')].find((b) => b.textContent === text)!;
 
-it('labels the preview type and offers pause, resume, and cancellation without blocking editing', async () => {
+it('labels the preview type and offers pause, resume, and cancellation in the Library', async () => {
   const queue = new PreviewQueue(async () => {}); queues.push(queue);
   queue.setForegroundBusy(true);
   queue.replace([{ path: 'a', key: 'a:v1' }]);
   await act(async () => root.render(<PreviewBuildStatus queue={queue} />));
-  expect(div.textContent).toContain('Camera previews waiting for editing · Prepared 0/1');
+  expect(div.textContent).toContain('Library thumbnails will resume when the engine is idle · Prepared 0/1');
   await act(async () => button('Pause').click());
-  expect(div.textContent).toContain('Camera previews paused');
+  expect(div.textContent).toContain('Library thumbnails paused');
   await act(async () => button('Resume').click());
-  expect(div.textContent).toContain('Camera previews waiting for editing');
+  expect(div.textContent).toContain('Library thumbnails will resume when the engine is idle');
   await act(async () => button('Cancel').click());
   expect(div.querySelector('[data-testid="preview-build-status"]')).toBeNull();
 });
@@ -40,7 +40,7 @@ it('reports successful completion briefly and does not claim missing previews ar
     root.render(<PreviewBuildStatus queue={queue} />);
     queue.replace([{ path: 'a', key: 'a:v1' }]);
   });
-  expect(div.textContent).toContain('Camera preview preparation complete · Prepared 1/1');
+  expect(div.textContent).toContain('Library thumbnail preparation complete · Prepared 1/1');
   expect(div.querySelector('button')).toBeNull();
   const failed = new PreviewQueue(async () => { throw new Error('no embedded preview'); }); queues.push(failed);
   await act(async () => {

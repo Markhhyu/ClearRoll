@@ -12,9 +12,9 @@ const fake = vi.hoisted(() => ({
   render: vi.fn(async () => ({ width: 6, height: 4, data: new Uint8Array(96), colorSpace: 'sRGB', tier: 'preview', reprinted: false, ms: 1 })),
   save: vi.fn(async (_path: string, _sidecar: unknown) => ''),
 }));
-vi.mock('../host/client', () => ({
+vi.mock('../ports/host', () => ({
   HostCallError: class extends Error {},
-  host: () => ({ setParams: fake.setParams, render: fake.render, close: async () => {}, state: async () => ({ phase: 'ready' }),
+  hostPort: () => ({ setParams: fake.setParams, render: fake.render, close: async () => {}, state: async () => ({ phase: 'ready' }),
     onState: () => {}, thumbnail: async () => { throw new Error('no thumbnail'); } }),
 }));
 vi.mock('../platform', () => ({

@@ -33,6 +33,14 @@ export function browserPlatform(): Platform {
   (window as unknown as Record<string, unknown>).__spkOpenPaths = (paths: string[]) => openListeners.forEach((l) => l(paths));
   return {
     kind: 'browser',
+    diagnosticsGet: async () => { throw new Error('Diagnostics require the desktop app'); },
+    diagnosticsSet: async () => { throw new Error('Diagnostics require the desktop app'); },
+    diagnosticsSaveBundle: async () => { throw new Error('Diagnostics require the desktop app'); },
+    diagnosticsClearLogs: async () => 0,
+    agentAccessGet: async () => { throw new Error('Local tool access requires the desktop app'); },
+    agentAccessSet: async () => { throw new Error('Local tool access requires the desktop app'); },
+    agentCliInstall: async () => { throw new Error('Local tool access requires the desktop app'); },
+    agentCliUninstall: async () => {},
     listImages: async (dir) => entries(dir),
     expandPaths: async (paths) =>
       paths.flatMap((p) => (/\.[a-z0-9]+$/i.test(p) ? [{ path: p, name: p.split('/').pop()!, size: 1, mtime_ms: 0 }] : entries(p))),
@@ -103,6 +111,7 @@ export function browserPlatform(): Platform {
     }),
     pickFolder: async () => ROLL,
     pickFiles: async (_title, format = 'all') => entries(ROLL).filter((e) => matchesImportFormat(e.path, format)).slice(0, 3).map((e) => e.path),
+    pickPackArchive: async () => null,
     pickSave: async (_t, defaultPath) => defaultPath,
     async saveImage(path, data) {
       const type = /\.jpe?g$/i.test(path) ? 'image/jpeg' : 'image/png';

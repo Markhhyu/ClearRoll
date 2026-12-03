@@ -152,6 +152,9 @@ pub struct HostManager {
     restarts: Mutex<Vec<Instant>>,
     state_tx: watch::Sender<Value>,
     launch: Mutex<Option<Launch>>,
+    /// Per-frame pack profile roots, sent with every request so the host's
+    /// engine always reads the stock version the sidecar names.
+    profile_roots: Mutex<Vec<String>>,
 }
 
 impl HostManager {
@@ -179,6 +182,7 @@ impl HostManager {
             restarts: Mutex::new(Vec::new()),
             state_tx,
             launch: Mutex::new(None),
+            profile_roots: Mutex::new(Vec::new()),
         })
     }
 
@@ -186,6 +190,10 @@ impl HostManager {
         self.state_tx.borrow().clone()
     }
     pub fn is_busy(&self) -> bool { !self.pending.lock().unwrap().0.is_empty() }
+
+    pub fn set_profile_roots(&self, roots: Vec<String>) {
+        *self.profile_roots.lock().unwrap() = roots;
+    }
 
     fn set_state(&self, v: Value) {
         log::info!(target: "host", "{} state -> {}", self.label, v["phase"]);
@@ -510,6 +518,14 @@ impl HostManager {
         let write_deadline = started + timeout.min(WRITE_TIMEOUT);
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
+        let mut params = params;
+        if let Some(object) = params.as_object_mut() {
+            // An explicit per-request list wins: batch exports go through pool
+            // workers, whose own state is not the frame's.
+            if !object.contains_key("profile_roots") {
+                object.insert("profile_roots".into(), json!(self.profile_roots.lock().unwrap().clone()));
+            }
+        }
         let frame = framing::encode(&json!({"id": id, "method": method, "params": params}), &payload);
         let generation;
         let write_error = {
@@ -584,6 +600,9 @@ fn launch_in_dir(dir: &Path, origin: &str) -> Option<Launch> {
 /// 3. The bundled sidecar: `spektralab-host[.exe]` beside the app's own
 ///    executable (Tauri `externalBin`), resources at `<resource_dir>/host/engine`.
 /// 4. A checkout's `build/host-<os>-x64/` above the executable (a dev build).
+///
+/// Only bundled resources are passed at launch. Content-pack versions are
+/// per-request inputs, so an active version cannot shadow a frame's pin.
 pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> {
     if std::env::var("SPEKTRALAB_MOCK_HOST").map(|v| v == "1").unwrap_or(false) {
         let script = std::env::var("SPEKTRALAB_MOCK_HOST_SCRIPT").map(PathBuf::from).unwrap_or_else(|_| {
@@ -627,7 +646,7 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
         }
     }
     Err(format!(
-        "SpektraLab could not find its engine host ({}). Reinstall the app, or set SPEKTRALAB_HOST_DIR.",
+        "ClearRoll could not find its engine host ({}). Reinstall the app, or set SPEKTRALAB_HOST_DIR.",
         exe_name()
     ))
 }

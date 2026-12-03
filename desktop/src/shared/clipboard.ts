@@ -65,6 +65,16 @@ export function applyClip(clip: SettingsClip, target: Sidecar): Sidecar {
       if (path === 'placementNeedsFit') continue;
       out = setPath(out, path, structuredClone(getPath(src, path)));
     }
+    if (g === 'filmAndPaper') {
+      // Stock IDs and their exact pack versions are one setting. A missing
+      // source pin means built-in, not that the target's older pin wins.
+      const packs = { ...target.packs };
+      for (const kind of ['film', 'print'] as const) {
+        const ref = clip.settings.packs?.[kind];
+        if (ref) packs[kind] = structuredClone(ref); else delete packs[kind];
+      }
+      out = setPath(out, 'packs', Object.keys(packs).length ? packs : undefined);
+    }
     if (g === 'scenePlacement') {
       // The pull-backs travel; the fitted curve is the source photograph's own
       // and is re-fitted on the target.
@@ -80,7 +90,7 @@ export function applyClip(clip: SettingsClip, target: Sidecar): Sidecar {
 export function clipChanges(clip: SettingsClip, target: Sidecar): boolean {
   const next = applyClip(clip, target);
   return !jsonEqual(
-    { p: next.params, d: next.decode, f: next.placementNeedsFit },
-    { p: target.params, d: target.decode, f: target.placementNeedsFit },
+    { p: next.params, d: next.decode, f: next.placementNeedsFit, film: next.packs?.film, print: next.packs?.print },
+    { p: target.params, d: target.decode, f: target.placementNeedsFit, film: target.packs?.film, print: target.packs?.print },
   );
 }

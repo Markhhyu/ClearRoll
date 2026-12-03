@@ -3,6 +3,10 @@
 //! the session, the menus — is the TypeScript app in `desktop/src`.
 
 pub mod catalog;
+pub mod catalog_db;
+pub mod packs;
+pub mod pack_repository;
+pub mod pack_install_job;
 pub mod files;
 pub mod framing;
 pub mod host;
@@ -63,7 +67,7 @@ async fn host_request(
     params: Value,
     timeout_ms: Option<u64>,
 ) -> Result<Response, String> {
-    let lease=if matches!(method.as_str(),"cancel"|"ping"|"shutdown"){None}else{Some(state.workspace.enter()?)};
+    let lease=if matches!(method.as_str(),"cancel"|"ping"|"shutdown"|"memory_report"){None}else{Some(state.workspace.enter()?)};
     let reply = state.host.request(&method, params, Vec::new(), timeout_of(timeout_ms), lease).await;
     Ok(reply_bytes(reply))
 }
@@ -99,6 +103,13 @@ async fn host_restart(state: State<'_, AppState>) -> Result<(), String> {
     let lease=state.workspace.enter()?;
     let host = Arc::clone(&state.host);
     tauri::async_runtime::spawn(async move { let _lease=lease;host.restart().await });
+    Ok(())
+}
+
+/// The editor's current frame's pack roots; every request carries them.
+#[tauri::command]
+fn host_set_profile_roots(state: State<'_, AppState>, roots: Vec<String>) -> Result<(), String> {
+    state.host.set_profile_roots(roots);
     Ok(())
 }
 
@@ -402,7 +413,7 @@ pub fn run() {
                 cache_fingerprint: Arc::new(Mutex::new(None)),
                 workspace: workspace::Workspace::new(app.path().app_data_dir()?),
             });
-            log::info!("SpektraLab {} starting on {}", app.package_info().version, std::env::consts::OS);
+            log::info!("ClearRoll {} starting on {}", app.package_info().version, std::env::consts::OS);
             tauri::async_runtime::spawn(async move { host.start().await });
             Ok(())
         })
@@ -426,6 +437,7 @@ pub fn run() {
             host_state,
             host_diagnostics,
             host_restart,
+            host_set_profile_roots,
             pool_ensure,
             pool_state,
             pool_restart,
@@ -452,6 +464,24 @@ pub fn run() {
             catalog::catalog_thumb_read,
             catalog::catalog_thumb_remove,
             catalog::catalog_thumb_clear,
+            catalog_db::catalog_db_load,
+            catalog_db::catalog_db_save,
+            catalog_db::catalog_db_query,
+            packs::pack_install,
+            packs::pack_install_tracked,
+            packs::pack_cancel_install,
+            packs::pack_list,
+            pack_repository::pack_repository_list,
+            pack_repository::pack_repository_install,
+            pack_repository::pack_repository_install_tracked,
+            packs::pack_uninstall,
+            packs::pack_uninstall_impact,
+            packs::pack_profile_roots,
+            packs::pack_presets,
+            packs::pack_watermarks,
+            packs::pack_set_active,
+            packs::pack_set_ignored,
+            packs::pack_borders,
             frame_cache_key,
             frame_cache_read,
             frame_cache_write,
@@ -475,5 +505,5 @@ pub fn run() {
             app_paths,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running SpektraLab");
+        .expect("error while running ClearRoll");
 }

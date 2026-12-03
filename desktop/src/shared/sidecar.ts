@@ -26,6 +26,14 @@ export const DECODE_DEFAULT: DecodeSettings = {
   lensCorrection: false,
 };
 
+export interface PackRef {
+  id: string;
+  version: string;
+}
+
+/** The content packs a frame's choices came from; absent means built-ins. */
+export type PackRefs = Partial<Record<'film' | 'print' | 'preset' | 'lut' | 'border' | 'watermark', PackRef>>;
+
 export interface Sidecar {
   schemaVersion: number;
   decoder: string;
@@ -39,6 +47,9 @@ export interface Sidecar {
   heldCrop?: Geometry | null;
   solvedEV?: number | null;
   placementNeedsFit: boolean;
+  packs?: PackRefs;
+  /** The instant card's paper border; absent uses the app's default style. */
+  border?: string;
   state: FrameState;
   /** Everything as read, for the keys the port carries but does not model. */
   raw: Record<string, unknown>;
@@ -58,6 +69,19 @@ export function newSidecar(): Sidecar {
     state: 'unprocessed',
     raw: {},
   };
+}
+
+function decodePackRefs(value: unknown): PackRefs | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const o = value as Record<string, unknown>;
+  const out: PackRefs = {};
+  for (const key of ['film', 'print', 'preset', 'lut', 'border', 'watermark'] as const) {
+    const ref = o[key];
+    if (!ref || typeof ref !== 'object') continue;
+    const r = ref as Record<string, unknown>;
+    if (typeof r.id === 'string' && r.id && typeof r.version === 'string' && r.version) out[key] = { id: r.id, version: r.version };
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** Swift encodes a payload-less enum case as `{"processed": {}}`. */
@@ -92,6 +116,8 @@ export function decodeSidecar(raw: unknown): Sidecar {
     heldCrop: o.heldCrop ? decodeGeometry(o.heldCrop) : null,
     solvedEV: typeof o.solvedEV === 'number' ? o.solvedEV : null,
     placementNeedsFit: o.placementNeedsFit === true,
+    packs: decodePackRefs(o.packs),
+    border: typeof o.border === 'string' && o.border ? o.border : undefined,
     state: decodeState(o.state),
     raw: o,
   };
@@ -126,6 +152,10 @@ export function encodeSidecar(s: Sidecar): Record<string, unknown> {
   else delete out.solvedEV;
   if (s.placementNeedsFit) out.placementNeedsFit = true;
   else delete out.placementNeedsFit;
+  if (s.packs && Object.keys(s.packs).length) out.packs = s.packs;
+  else delete out.packs;
+  if (s.border) out.border = s.border;
+  else delete out.border;
   out.state = { [s.state]: {} };
   // `source` is written by the core from the file itself.
   return out;

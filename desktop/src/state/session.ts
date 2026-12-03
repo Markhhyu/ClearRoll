@@ -17,7 +17,6 @@ import {
   type FeatureGate,
   type FilmParams,
   type AEMethod,
-  applyAEMethod,
   type FilmSide,
   ALL_FEATURES,
   FILM_FRAME_CUSTOM,
@@ -27,35 +26,60 @@ import {
   filmFrameNamed,
   fullDelta,
   normalizeStockPair,
-  pickedFilmParams,
+
   SCENE_LATITUDE_DEFAULT,
   jsonEqual,
   clamp,
 } from '@shared/params';
-import { type Adjustments, ADJUSTMENTS_DEFAULT } from '@shared/adjustments';
+import { type Adjustments } from '@shared/adjustments';
 import { type Geometry, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@shared/geometry';
 import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
 import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
-import { type HalfFramePair, type PairHole, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
-  decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairFitRegion, pairSnapshotFor, pairWithMeterReadings, printTrim, resolvePairParams } from '@shared/pair';
-import { type DecodeSettings, type Sidecar, decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
+import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
+  decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
+import { type DecodeSettings, type PackRef, type Sidecar, decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
-import { type ClipboardGroup, type SettingsClip, CLIPBOARD_GROUPS, applyClip, clipChanges } from '@shared/clipboard';
-import { EMPTY_CATALOG, type StockCatalog, loadCatalog } from '@shared/stocks';
-import { type LatitudeReply, type PlacementIssue, type PlacementSide, type PlacementWindow,
-  applyLatitudeFit, fitPlacement, latitudeRequest, measuredFromReply, placementIntent, placementLanding, placementWindow } from '@shared/latitude';
-import { HostCallError, host } from '../host/client';
+import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shared/stocks';
+import { activeReplacementBorder, instantPaperStyle } from '@shared/instantFrame';
+import { packLabel } from '@shared/packRefs';
+import { packPort } from '../ports/packs';
+import { placementIntent } from '@shared/latitude';
+import { HostCallError, hostPort } from '../ports/host';
 import { type FileEntry, baseName, dirName, platform } from '../platform';
 import { forgetRecentFolder, rememberFolder, settingsStore } from './settings';
 import { newPhotoSidecar } from '@shared/newPhotoDefaults';
-import { frameImages, makeThumbFromPrint, THUMB_EDGE } from './frames';
+import { frameImages } from './frames';
+import { makeThumbFromPrint, THUMB_EDGE } from '../image/thumbnail';
 import { thumbs } from './thumbs';
 import { frameOrder } from './frameOrder';
 import { displayCacheKey, forgetDisplayMemoryCache, peekDisplayCache, readDisplayCache, writeDisplayCache, type DisplayCacheDescriptor } from './displayCache';
-import { PreviewQueue } from './previewQueue';
 import { tz } from '../i18n';
-import { hostMessage } from '../host/messages';
-import { clampZoom, steppedZoom } from '../canvas/zoom';
+import { hostMessage } from '../i18n/hostMessages';
+import { clampZoom, steppedZoom } from '@shared/zoom';
+import {
+  VIEW_INITIAL, applyFitZoom, currentFitZoom, mergeView, resizeCanvas,
+  setComparePosition as setComparePositionState, setComparing as setComparingState,
+  setDisplaySpace as setDisplaySpaceState, showOriginal,
+  type ViewSliceState, type ViewState,
+} from './view';
+import { cameraParams, enlargerParams as filmEnlargerParams, pairFocus as filmPairFocus, shownAdjustments, shownDecode } from './film';
+import { IMPORT_PREVIEW_LONG_EDGE, IMPORT_PREVIEW_MAX_BYTES, renderScheduler } from './renderScheduler';
+import { createFilmActions, type FilmActions } from './filmActions';
+import { CLIPBOARD_INITIAL, createClipboardActions, type ClipboardActions, type ClipboardState } from './clipboard';
+import { applyPagePatch, PAGES_INITIAL, type PagePatch, type PagesState } from './pages';
+import { createGeometryActions, type GeometryActions } from './geometry';
+import { createPairActions, type PairActions } from './pair';
+import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
+import { createMaskActions, MASK_INITIAL, type MaskState } from './masks';
+import { createFrameOpenLifecycle, readFrameDraft } from './frameOpen';
+import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
+import {
+  createHistoryActions, markUndoBoundary, resetUndoCoalescing,
+  type HistoryActions, type UndoEntry,
+} from './history';
+export { cameraParams, shownAdjustments, shownDecode };
+import { registerOpenCollectionHandler } from '../app/openCollection';
+import { registerSelectionReader } from '../app/selection';
 
 export type Tool = 'select' | 'hand' | 'crop' | 'neutral';
 
@@ -73,37 +97,11 @@ export type AutoLevelStatus =
  * shrinks the crop. */
 export const AUTO_LEVEL_LEVEL_DEG = 0.15;
 
-export interface ViewState {
-  /** Fit the output to the canvas; when false, `zoom` is native px → device px. */
-  fit: boolean;
-  zoom: number;
-  /** Pan: the output point (0…1) at the canvas centre. */
-  cx: number;
-  cy: number;
-}
+export type { UndoEntry } from './history';
 
-export interface UndoEntry {
-  noFilm?: boolean;
-  params: FilmParams;
-  adjustments: Adjustments;
-  geometry: Geometry;
-  heldCrop?: Geometry | null;
-  pair?: HalfFramePair | null;
-  decode: DecodeSettings;
-  placementNeedsFit?: boolean;
-}
+export type { LatitudeState } from './latitude';
 
-export interface LatitudeState {
-  reply: LatitudeReply | null;
-  session: string | null;
-  frame: string | null;
-  stamp: string | null;
-  failure: string | null;
-  refusal: PlacementIssue | null;
-}
-const EMPTY_LATITUDE: LatitudeState = { reply: null, session: null, frame: null, stamp: null, failure: null, refusal: null };
-
-export interface SessionState {
+export interface SessionState extends ViewSliceState, ClipboardState, PagesState, MaskState {
   // host
   hostState: HostState;
   hello: HelloResult | null;
@@ -132,6 +130,8 @@ export interface SessionState {
   redecoding: boolean;
   imageVersion: number;
   badge: Tier | null;
+  /** Pinned pack versions this frame names but the disk no longer has. */
+  stalePacks: PackRef[];
   developing: boolean;
   status: string;
   lastError: string | null;
@@ -150,32 +150,11 @@ export interface SessionState {
   /** Crop ▸ Auto level requests, answered by the canvas (see AutoLevelStatus). */
   autoLevelRequest: number;
   autoLevelStatus: AutoLevelStatus;
-  view: ViewState;
-  fitZoom: number;
-  /** The canvas in device px (the navigator draws the visible part from it). */
-  canvasPx: { width: number; height: number };
-  radialMaskId: string | null;
-  brushMaskId?: string | null;
-  showingOriginal: boolean;
-  comparing: boolean;
-  comparePosition: number;
-  displaySpace: 'srgb' | 'display-p3';
   /** Actual WebGL limit; null until the canvas has created its context. */
   maxTextureSize: number | null;
   // edits
   undo: UndoEntry[];
   redo: UndoEntry[];
-  clipboard: SettingsClip | null;
-  clipboardGroups: ClipboardGroup[];
-  // pages
-  exportOpen: boolean;
-  settingsOpen: boolean;
-  aboutOpen: boolean;
-  /** The `?` shortcut reference page. */
-  shortcutsOpen: boolean;
-  /** The history list page (Ctrl+H): every undo step for this frame. */
-  historyOpen: boolean;
-  batchExporting: boolean;
 }
 
 const INITIAL: SessionState = {
@@ -202,38 +181,26 @@ const INITIAL: SessionState = {
   redecoding: false,
   imageVersion: 0,
   badge: null,
+  stalePacks: [],
   developing: false,
   status: '',
   lastError: null,
   savingEdits: false,
   lastSavedAt: null,
   externalEditConflict: false,
-  latitude: EMPTY_LATITUDE,
+  ...LATITUDE_INITIAL,
   exposureReadings: [],
-  radialMaskId: null,
-  brushMaskId: null,
+  ...MASK_INITIAL,
   tool: 'select',
   cropSnapshot: null,
   autoLevelRequest: 0,
   autoLevelStatus: { phase: 'idle' },
-  fitZoom: 1,
-  canvasPx: { width: 1, height: 1 },
-  view: { fit: true, zoom: 1, cx: 0.5, cy: 0.5 },
-  showingOriginal: false,
-  comparing: false,
-  comparePosition: 0.5,
-  displaySpace: 'srgb',
+  ...VIEW_INITIAL,
   maxTextureSize: null,
   undo: [],
   redo: [],
-  clipboard: null,
-  clipboardGroups: [...CLIPBOARD_GROUPS],
-  exportOpen: false,
-  settingsOpen: false,
-  aboutOpen: false,
-  shortcutsOpen: false,
-  historyOpen: false,
-  batchExporting: false,
+  ...CLIPBOARD_INITIAL,
+  ...PAGES_INITIAL,
 };
 
 export const sessionStore = createStore<SessionState>(() => INITIAL);
@@ -242,6 +209,82 @@ export const useSession = <T>(sel: (s: SessionState) => T): T => useStore(sessio
 export const useAutoLevelStatus = (): AutoLevelStatus => useSession((s) => s.autoLevelStatus);
 const get = () => sessionStore.getState();
 const set = (p: Partial<SessionState>) => sessionStore.setState(p);
+
+const {
+  clearLatitude, refreshLatitude, scheduleLatitudeRefresh, placementReady, currentPlacementWindow,
+  resetScenePlacement, placeScene, resolvePendingPlacement, placementPending,
+} = createLatitudeActions({
+  get, set, wireParams, pushUndo, setParams, scheduleSave, requestPrint,
+  decodePending: () => renderScheduler.decodePending(),
+  pairPending: () => renderScheduler.pairPending(),
+  renderInFlight: () => renderScheduler.inFlight,
+});
+export { refreshLatitude, placementReady, currentPlacementWindow, resetScenePlacement, placeScene };
+
+const { editRadialMask, editBrushMask, clearMaskEditing } = createMaskActions({
+  get, set, selectTool: () => setTool('select'),
+});
+export { editRadialMask, editBrushMask };
+
+let filmActionsCache: FilmActions | null = null;
+function filmActions(): FilmActions {
+  filmActionsCache ??= createFilmActions({
+    get, set, pushUndo, scheduleSave,
+    requestPrint: () => { void requestPrint(); },
+    filmStageParams, edgeTransition, resolveCurrentFilmEdge, discardModePreview,
+    resetUndoCoalescing: () => resetUndoCoalescing(-Infinity),
+    updatePair, cameraExposureBaseline,
+  });
+  return filmActionsCache;
+}
+
+let geometryActionsCache: GeometryActions | null = null;
+function geometryActions(): GeometryActions {
+  geometryActionsCache ??= createGeometryActions({
+    get, set, pushUndo, scheduleSave,
+    requestPrint: () => { void requestPrint(); },
+    recomputeFilmFormat, resolveCurrentFilmEdge, hostViews,
+    setTool,
+  });
+  return geometryActionsCache;
+}
+
+let pairActionsCache: PairActions | null = null;
+function pairActions(): PairActions {
+  pairActionsCache ??= createPairActions({
+    get, set, pushUndo, scheduleSave, resolveCurrentFilmEdge,
+    resetUndoCoalescing: () => resetUndoCoalescing(0),
+    markStale: () => {
+      renderScheduler.invalidate();
+      renderScheduler.clearFull();
+      renderScheduler.clearPair();
+    },
+    requestPrint: (defer) => {
+      if (defer) renderScheduler.schedulePair(() => void requestPrint());
+      else void requestPrint();
+    },
+  });
+  return pairActionsCache;
+}
+
+let adjustmentActionsCache: AdjustmentActions | null = null;
+function adjustments(): AdjustmentActions {
+  adjustmentActionsCache ??= createAdjustmentActions({
+    get, set, pushUndo, scheduleSave, hostViews, scheduleLocalFull,
+    requestPrint: (opts) => { void requestPrint(opts); },
+    updatePair,
+  });
+  return adjustmentActionsCache;
+}
+
+let historyActionsCache: HistoryActions | null = null;
+function historyActions(): HistoryActions {
+  historyActionsCache ??= createHistoryActions({
+    get, set, restore, snapshot: historySnapshot,
+    status: (text) => set({ status: text }),
+  });
+  return historyActionsCache;
+}
 
 // ------------------------------------------------------------ the scheduler
 //
@@ -255,15 +298,13 @@ let sentPair: string | null = null;
 let savedPair: { path: string; value: string } | null = null;
 const pairHoleGeneration = { left: 0, right: 0 };
 let pairDecodeSave: Promise<void> = Promise.resolve();
-let openingTask: Promise<void> = Promise.resolve();
+const frameOpen = createFrameOpenLifecycle();
 let liveDisplayKey: { session: string; key: string } | null = null;
-let previewIdleTimer: ReturnType<typeof setTimeout> | null = null;
-
 const cameraDescriptor = (path: string): DisplayCacheDescriptor => ({ kind: 'original', sources: [path],
-  configuration: { version: 1, embeddedCameraPreview: true, longEdge: 2048, display: 'srgb', format: 'rgba8' } });
+  configuration: { version: 1, embeddedCameraPreview: true, longEdge: IMPORT_PREVIEW_LONG_EDGE, display: 'srgb', format: 'rgba8' } });
 
 /** Import previews never open an engine session or fall back to RAW decode. */
-export const importPreviews = new PreviewQueue(async ({ path }, signal) => {
+export const importPreviews = renderScheduler.createImportPreviewQueue(async ({ path }, signal) => {
   if (!get().hello?.thumbnail_options?.includes('embedded-only')) return 'skipped';
   const key = await displayCacheKey(cameraDescriptor(path));
   if (signal.aborted) return;
@@ -294,48 +335,43 @@ export const importPreviews = new PreviewQueue(async ({ path }, signal) => {
   const found = await readDisplayCache(key, { retain });
   if (signal.aborted) return;
   if (!found) {
-    const image = await host().thumbnail(path, 2048, true);
+    const image = await hostPort().thumbnail(path, IMPORT_PREVIEW_LONG_EDGE, true);
     if (signal.aborted) return;
+    // Do not retain or write a result outside the requested output budget.
+    if (image.format !== 'rgba8' || image.width > IMPORT_PREVIEW_LONG_EDGE || image.height > IMPORT_PREVIEW_LONG_EDGE
+      || image.data.byteLength > IMPORT_PREVIEW_MAX_BYTES) return 'skipped';
     if (!await writeDisplayCache(key, image, { retain, category: 'camera' })) return 'skipped';
   }
 });
-importPreviews.setForegroundBusy(true);
-
 function foregroundWork() {
-  if (previewIdleTimer) clearTimeout(previewIdleTimer);
-  previewIdleTimer = null;
-  importPreviews.setForegroundBusy(true);
+  renderScheduler.foregroundWork();
   thumbs.setPaused?.(true);
 }
+let previewLibraryVisible = false;
+
+/** The Library keeps the selected editor frame alive. Visibility, not an
+ * empty selection, is what makes the shared host available for this queue. */
+export function setPreviewLibraryVisible(visible: boolean) {
+  if (visible === previewLibraryVisible) return;
+  previewLibraryVisible = visible;
+  if (!visible) foregroundWork();
+  resumePreviewsWhenIdle();
+}
+
 function resumePreviewsWhenIdle() {
-  if (previewIdleTimer) clearTimeout(previewIdleTimer);
-  previewIdleTimer = setTimeout(() => {
-    previewIdleTimer = null;
+  // The visible filmstrip can resume after an edit settles. Only the bulk
+  // camera-preview prebuild must wait for the Library.
+  renderScheduler.resumePreviewsWhenIdle(() => {
     const s = get();
-    if (!s.developing && !s.redecoding && !s.batchExporting && !s.exportOpen && !inFlight && !originalInFlight
-      && s.hostState.phase === 'ready'
-      // Import previews share the single host worker with render_view. While
-      // an editor frame is open, a RAW thumbnail can hold that worker for
-      // seconds and every local slider edit waits behind it. The library is
-      // where previews are useful; the editor gets the host.
-      && !s.selection) {
-        importPreviews.setForegroundBusy(false);
-        thumbs.setPaused?.(false);
-      }
-  }, 1200);
+    return !s.developing && !s.redecoding && !s.batchExporting
+      && !s.exportOpen && !originalInFlight && s.hostState.phase === 'ready';
+  }, () => thumbs.setPaused?.(false), () => previewLibraryVisible);
 }
 function queueImportPreviews() {
   const s = get();
   importPreviews.replace(s.hello?.thumbnail_options?.includes('embedded-only')
     ? s.frames.filter((f) => isRawPath(f.path)).map((f) => ({ path: f.path, key: JSON.stringify([f.path, f.size, f.mtime_ms]) })) : [], s.selection ?? undefined);
 }
-let wantedGen = 0;
-let inFlight = false;
-let fullTimer: ReturnType<typeof setTimeout> | null = null;
-let latitudeTimer: ReturnType<typeof setTimeout> | null = null;
-let latitudeGeneration = 0;
-let placementTask: number | null = null;
-let placementTaskGeneration = 0;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let savePending = false;
 let saveRevision = 0;
@@ -346,16 +382,10 @@ let agentPollTimer: ReturnType<typeof setInterval> | null = null;
 const pendingExternalPaths = new Set<string>();
 let savedDocument: { path: string; content: string } | null = null;
 const pairSourceSidecars = new Map<string, Sidecar>();
-let pairTimer: ReturnType<typeof setTimeout> | null = null;
-let lastUndoAt = 0;
-let openGen = 0;
-let originalGeneration = 0;
 let originalInFlight = false;
 let lastOriginalKey: string | null = null;
-let neutralPickGeneration = 0;
 let neutralPairSide: PairSide | null = null;
 let neutralPreviousOriginal: boolean | null = null;
-const FULL_DELAY_MS = 400;
 interface OpenTrace {
   generation: number; path: string; origin: 'select' | 'develop'; started: number;
   developStarted?: number; openCallMs?: number; originalMs?: number;
@@ -367,7 +397,7 @@ const elapsed = (start: number) => Math.round((performance.now() - start) * 10) 
 
 function noteVisible(source: string) {
   const trace = openTrace;
-  if (!trace || trace.generation !== openGen || trace.visibleAt !== undefined) return;
+  if (!trace || trace.generation !== frameOpen.current || trace.visibleAt !== undefined) return;
   trace.visibleAt = performance.now(); trace.visibleSource = source;
   platform().log('info', `session: preview_visible ${JSON.stringify({ event: 'committed', source, total_ms: elapsed(trace.started) })}`);
 }
@@ -375,7 +405,7 @@ function noteVisible(source: string) {
 function noteFirstViewCommitted(sid: string, width: number, height: number, renderMs: number) {
   noteVisible('engine');
   const trace = openTrace;
-  if (!trace || trace.generation !== openGen || trace.session !== sid || trace.committedAt !== undefined) return;
+  if (!trace || trace.generation !== frameOpen.current || trace.session !== sid || trace.committedAt !== undefined) return;
   trace.committedAt = performance.now();
   platform().log('info', `session: first_view ${JSON.stringify({ event: 'committed', origin: trace.origin,
     total_ms: elapsed(trace.started), develop_ms: trace.developStarted === undefined ? null : elapsed(trace.developStarted),
@@ -389,12 +419,12 @@ function noteFirstViewCommitted(sid: string, width: number, height: number, rend
  */
 export function notePreviewDrawn() {
   const trace = openTrace;
-  if (trace && trace.generation === openGen && trace.visibleAt !== undefined && !trace.visibleDrawn) {
+  if (trace && trace.generation === frameOpen.current && trace.visibleAt !== undefined && !trace.visibleDrawn) {
     trace.visibleDrawn = true;
     platform().log('info', `session: preview_visible ${JSON.stringify({ event: 'draw_submitted', source: trace.visibleSource,
       total_ms: elapsed(trace.started), commit_to_draw_ms: elapsed(trace.visibleAt) })}`);
   }
-  if (!frameImages.print || !trace || trace.generation !== openGen || trace.session !== get().engineSession
+  if (!frameImages.print || !trace || trace.generation !== frameOpen.current || trace.session !== get().engineSession
     || trace.committedAt === undefined || trace.drawn) return;
   trace.drawn = true;
   platform().log('info', `session: first_view ${JSON.stringify({ event: 'draw_submitted', origin: trace.origin,
@@ -427,10 +457,12 @@ function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, ti
     left: s.pair.left ? { ...s.pair.left, decode: canonicalDecode(s.pair.left.decode) } : null,
     right: s.pair.right ? { ...s.pair.right, decode: canonicalDecode(s.pair.right.decode) } : null } : null;
   const longEdge = Math.min(Math.max(previewEdge(), s.canvasPx.width, s.canvasPx.height), s.maxTextureSize ?? 16384);
+  const profilePacks = kind === 'print' && !s.sidecar.noFilm ? profileRefs(s.sidecar) : [];
   return { kind, sources: [s.selection, ...(s.pair ? PAIR_SIDES.flatMap((side) => s.pair![side] ? [s.pair![side]!.path] : []) : [])],
     configuration: { version: 3, decode: canonicalDecode(s.sidecar.decode), pair, display: s.displaySpace,
       format: s.hello?.view_formats?.includes('rgba16') && kind === 'print' ? 'rgba16' : 'rgba8', longEdge,
       ...(kind === 'print' || pair ? { params: wireParams(s.sidecar.params) } : {}),
+      ...(profilePacks.length ? { profilePacks } : {}),
       ...(kind === 'print' ? { tier, noFilm: s.sidecar.noFilm, adjustments: s.sidecar.adjustments,
         geometry: canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm),
         sourceGeometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT } : {}),
@@ -457,7 +489,7 @@ async function warmDisplayFromCache(path: string, generation: number) {
     }
     if (!image && kind === 'original' && !s.pair)
       image = await readDisplayCache(await displayCacheKey(cameraDescriptor(path)), { retain: false });
-    if (!image || generation !== openGen || get().selection !== path || JSON.stringify(cachedDisplayDescriptor(kind, get())) !== stamp) return;
+    if (!image || generation !== frameOpen.current || get().selection !== path || JSON.stringify(cachedDisplayDescriptor(kind, get())) !== stamp) return;
     if (kind === 'print') {
       if (frameImages.print) return;
       frameImages.print = { ...image, tier, reprinted: false, ms: 0 };
@@ -497,7 +529,7 @@ export function noteTextureLimit(maxTextureSize: number) {
 
 export function noteDisplaySpace(displaySpace: 'srgb' | 'display-p3') {
   if (get().displaySpace === displaySpace) return;
-  set({ displaySpace });
+  setDisplaySpaceState(set, get, displaySpace);
   if (hostViews() && !get().batchExporting) void requestPrint();
   void refreshOriginal();
 }
@@ -507,7 +539,7 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
   const s = get();
   if (s.sidecar.noFilm && (s.pair || !s.gate.noFilm || !hostViews()))
     throw new Error(tz('This engine or half-frame pair cannot bypass film simulation.', '此引擎或半格拼接不支持不应用胶片模拟。'));
-  if (!hostViews()) return host().render(sid, tier, { reprint });
+  if (!hostViews()) return hostPort().render(sid, tier, { reprint });
   if (tier === 'full' && s.pair) await flushSave();
   const descriptor = cachedDisplayDescriptor('print', s, tier);
   const keyTask = descriptor ? displayCacheKey(descriptor) : Promise.resolve(null);
@@ -515,16 +547,16 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
   const [cacheKey, fullKey, cameraKey] = await Promise.all([keyTask,
     fullDescriptor ? displayCacheKey(fullDescriptor) : keyTask,
     tier === 'full' && !s.pair && s.selection ? displayCacheKey(cameraDescriptor(s.selection)) : null]);
-  if (gen !== wantedGen || get().engineSession !== sid) throw new Error('Superseded display request');
+  if (gen !== renderScheduler.current || get().engineSession !== sid) throw new Error('Superseded display request');
   const renderStarted = performance.now();
-  const image = await host().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
+  const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
     ...(s.sidecar.noFilm ? { no_film: true } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm),
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
     display: s.displaySpace, generation: gen, long_edge: longEdgeOverride ?? viewLongEdge(s) });
   platform().log('info', 'session: render_view ' + tier + ' ' + image.width + 'x' + image.height + ' request ' + Math.round(performance.now() - renderStarted) + ' ms');
-  if (gen === wantedGen && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
-  if (gen === wantedGen && get().engineSession === sid) {
+  if (gen === renderScheduler.current && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
+  if (gen === renderScheduler.current && get().engineSession === sid) {
     if (tier === 'full' && liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
     if (tier === 'full') forgetDisplayMemoryCache(cameraKey);
     if (tier === 'live' && cacheKey) liveDisplayKey = { session: sid, key: cacheKey };
@@ -549,48 +581,108 @@ function noteAsShot() {
   scheduleSave();
 }
 
+const profileRefs = (sidecar: Sidecar) => [sidecar.packs?.film, sidecar.packs?.print]
+  .filter((ref): ref is PackRef => !!ref);
+const profileRefKey = (refs: PackRef[]) => refs.map(({ id, version }) => `${id}@${version}`).join('|');
+let configuredProfileRefKey: string | null = '';
+
+async function resolveProfileRoots(refs: PackRef[]) {
+  const roots: string[] = [];
+  const missing: PackRef[] = [];
+  for (const ref of refs) {
+    const [root] = await packPort().profileRoots([ref]);
+    if (root) roots.push(root);
+    else missing.push(ref);
+  }
+  return { roots, missing };
+}
+
+function reportStaleProfiles(stale: PackRef[]) {
+  set({ stalePacks: stale, status: tz(`The pinned content pack version ${packLabel(stale)} is unavailable. Install a compatible version or re-link if offered.`,
+    `这张照片锁定的内容包版本 ${packLabel(stale)} 不可用。请安装兼容版本，或在可用时重新链接。`) });
+}
+
+let detailedGeneration = -1;
+
 export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}): Promise<void> {
-  wantedGen++;
-  if (fullTimer) clearTimeout(fullTimer);
+  renderScheduler.invalidate();
+  renderScheduler.clearFull();
   if (get().tool === 'crop' && geometryInNegative(get().sidecar.params, get().gate, get().sidecar.noFilm)) return;
-  if (inFlight) return;
+  if (renderScheduler.inFlight) return;
   const sid = get().engineSession;
   if (!sid) return;
   foregroundWork();
-  inFlight = true;
-  let attemptedGen = wantedGen;
+  renderScheduler.inFlight = true;
+  let attemptedGen = renderScheduler.current;
   try {
     for (;;) {
-      const gen = wantedGen;
+      const gen = renderScheduler.current;
       attemptedGen = gen;
+      const current = get();
+      if (current.engineSession !== sid) return;
+      if (current.tool === 'crop' && geometryInNegative(current.sidecar.params, current.gate, current.sidecar.noFilm)) return;
+      const refs = profileRefs(current.sidecar);
+      const key = profileRefKey(refs);
+      const reloadProfiles = key !== configuredProfileRefKey;
+      if (reloadProfiles) {
+        const { roots, missing } = await resolveProfileRoots(refs);
+        if (get().engineSession !== sid) return;
+        if (gen !== renderScheduler.current) continue;
+        if (missing.length) { reportStaleProfiles(missing); return; }
+        // Any subsequent stock load must reinstall the right roots if this
+        // transaction loses its generation or the native rebuild fails.
+        configuredProfileRefKey = null;
+        await hostPort().setProfileRoots?.(roots);
+        if (get().engineSession !== sid) return;
+        if (gen !== renderScheduler.current) continue;
+      }
+      // A blocked profile must not cause unrelated render-time sidecar edits.
       resolveCurrentFilmEdge();
       const s = get();
-      if (s.engineSession !== sid) return;
-      if (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm)) return;
       const want = s.sidecar.params;
       if (s.pair && JSON.stringify(pairSnapshotFor(s.pair, want)) !== sentPair) {
         const snapshot = pairSnapshotFor(s.pair, want);
-        const result = await host().updatePair(sid, snapshot, wireParams(want));
+        const result = await hostPort().updatePair(sid, snapshot, wireParams(want));
         if (get().engineSession !== sid) return;
         sentPair = JSON.stringify(pairWithMeterReadings(snapshot, snapshot, result.pair_info, want.autoExposureMethod));
         adoptPairMeterReadings(snapshot, result.pair_info, want.autoExposureMethod);
         sentParams = want;
-        if (gen !== wantedGen) continue;
+        if (gen !== renderScheduler.current) continue;
         set({ nativeSize: { width: result.width, height: result.height }, pairInfo: result.pair_info ?? null, metadata: result.metadata });
         lastOriginalKey = null;
         void refreshOriginal();
       }
       const d = sentParams ? paramsDelta(want, sentParams, s.gate, s.catalog) : { delta: wireParams(want), layers: new Set(['shoot']) };
+      if (reloadProfiles) {
+        // The native set_params checks for the presence of stock keys (not
+        // a different ID) to reload roots. film_stock also drops cached
+        // negatives, so a same-name version pin can't take the reprint path.
+        Object.assign(d.delta, { film_stock: want.filmStock, print_stock: want.printStock });
+        d.layers.add('shoot');
+      }
       if (Object.keys(d.delta).length) {
-        await host().setParams(sid, d.delta);
+        await hostPort().setParams(sid, d.delta);
+        if (get().engineSession !== sid) return;
         sentParams = want;
+        if (reloadProfiles) {
+          // A failed or superseded roots write is not a rebuilt pipeline.
+          configuredProfileRefKey = key;
+          if (get().stalePacks.length) set({ stalePacks: [] });
+        }
       }
       const reprint = d.layers.size === 1 && d.layers.has('print');
-      const r = await renderForView(sid, 'live', gen, reprint, opts.longEdge);
+      const edge = viewLongEdge(s);
+      // Once an image is visible, a detail view must not replace it with the
+      // host's bounded live raster. Keep it visible until the new detail arrives.
+      const detail = hostViews() && !!frameImages.print && pendingFullDecode !== sid
+        && !s.view.fit && s.tool !== 'crop' && !!s.nativeSize
+        && (edge === 0 ? Math.max(s.nativeSize.width, s.nativeSize.height) > previewEdge() : edge > previewEdge());
+      const r = await renderForView(sid, detail ? 'full' : 'live', gen, reprint, detail ? edge : opts.longEdge);
       if (get().engineSession !== sid) return;
-      if (gen === wantedGen) {
+      if (gen === renderScheduler.current) {
         frameImages.print = r;
-        set({ imageVersion: get().imageVersion + 1, badge: 'preview', status: '' });
+        if (detail) detailedGeneration = gen;
+        set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '' });
         noteFirstViewCommitted(sid, r.width, r.height, r.ms);
         if (pendingFullDecode === sid) {
           pendingFullDecode = null;
@@ -599,32 +691,76 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
         if (s.pair) notePairExposure(get());
         else await refreshExposureReading(gen);
       }
-      if (gen === wantedGen) break;
+      if (gen === renderScheduler.current) break;
     }
   } catch (e) {
-    if (get().engineSession === sid && attemptedGen === wantedGen) noteError(tz('Render', '渲染'), e);
+    if (get().engineSession === sid && attemptedGen === renderScheduler.current) noteError(tz('Render', '渲染'), e);
   } finally {
-    inFlight = false;
+    renderScheduler.inFlight = false;
     resumePreviewsWhenIdle();
     // An obsolete failure must neither overwrite the new frame's status nor
     // lose an edit which arrived while that failed request was in flight.
-    if ((attemptedGen !== wantedGen || get().engineSession !== sid) && get().engineSession && !get().batchExporting)
+    if ((attemptedGen !== renderScheduler.current || get().engineSession !== sid) && get().engineSession && !get().batchExporting)
       void requestPrint({ full: opts.full });
   }
   if (await resolvePendingPlacement()) return;
-  if (opts.full !== false) scheduleFull();
+  if (opts.full !== false || detailedGeneration === renderScheduler.current) scheduleFull();
 }
 
-let localFullTimer: ReturnType<typeof setTimeout> | null = null;
-let localEditUntil = 0;
+/** PACKS.md §10.4: the instant card's border belongs to the frame. */
+export function setFrameBorder(border: string): void {
+  const s = get();
+  if (!s.selection || s.batchExporting) return;
+  const style = instantPaperStyle(border);
+  if (style.id !== border) return;
+  const packs = { ...(s.sidecar.packs ?? {}) };
+  if (style.pack) packs.border = style.pack;
+  else delete packs.border;
+  set({ sidecar: { ...s.sidecar, border, packs } });
+  scheduleSave();
+}
+
+/** Persist which packaged edit was applied, even if its values were identical. */
+export function setPresetPackRef(ref: PackRef): void {
+  const s = get();
+  if (!s.selection || s.batchExporting || jsonEqual(s.sidecar.packs?.preset, ref)) return;
+  set({ sidecar: { ...s.sidecar, packs: { ...(s.sidecar.packs ?? {}), preset: ref } } });
+  scheduleSave();
+}
+
+/** PACKS.md §10.3: moving a frame to the active version is a click, not a fallback. */
+export async function relinkPacks(): Promise<void> {
+  const s = get();
+  if (!s.selection || s.batchExporting) return;
+  const stale = s.stalePacks;
+  const packs = { ...(s.sidecar.packs ?? {}) };
+  const replacement = activeReplacementBorder(s.sidecar.border, packs.border);
+  if (replacement) packs.border = replacement;
+  let profileRelinked = false;
+  for (const ref of stale) {
+    for (const kind of ['film', 'print'] as const) {
+      if (packs[kind]?.id !== ref.id || packs[kind].version !== ref.version) continue;
+      const stockId = kind === 'film' ? s.sidecar.params.filmStock : s.sidecar.params.printStock;
+      const active = s.catalog.stock(stockId)?.pack;
+      if (active?.id === ref.id) {
+        packs[kind] = active;
+        profileRelinked = true;
+      }
+    }
+  }
+  if (JSON.stringify(packs) === JSON.stringify(s.sidecar.packs)) return;
+  set({ sidecar: { ...s.sidecar, packs } });
+  scheduleSave();
+  await flushSave();
+  // A profile might have blocked Develop. A border-only relink just changes
+  // the card and must not throw away the developed photograph.
+  if (profileRelinked && get().selection === s.selection) await select(s.selection, { externalReload: true });
+}
+
 function scheduleLocalFull() {
-  localEditUntil = Date.now() + 5000;
-  if (localFullTimer) clearTimeout(localFullTimer);
-  localFullTimer = setTimeout(() => {
-    localFullTimer = null;
-    localEditUntil = 0;
-    if (!inFlight && !get().batchExporting) scheduleFull();
-  }, 5000);
+  renderScheduler.scheduleLocalFull(() => {
+    if (!renderScheduler.inFlight && !get().batchExporting) scheduleFull();
+  });
 }
 
 function scheduleFull() {
@@ -632,21 +768,27 @@ function scheduleFull() {
   // while the user is still dragging makes the next slider step wait for that
   // render; keep full off until the edit window has been quiet for five
   // seconds.
-  if (Date.now() < localEditUntil) {
+  if (renderScheduler.localEditActive) {
     scheduleLocalFull();
     return;
   }
-  if (fullTimer) clearTimeout(fullTimer);
+  renderScheduler.clearFull();
   // An export run renders the frame itself, at the file's own resolution.
   if (get().batchExporting) return;
-  const gen = wantedGen;
-  fullTimer = setTimeout(() => void renderFull(gen), FULL_DELAY_MS);
+  renderScheduler.scheduleFull((gen) => void renderFull(gen));
 }
 
 async function renderFull(gen: number) {
   const s = get();
   const sid = s.engineSession;
-  if (!sid || inFlight || gen !== wantedGen || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
+  if (!sid || renderScheduler.inFlight || gen !== renderScheduler.current || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
+  const refs = profileRefs(s.sidecar);
+  if (s.stalePacks.length || (refs.length && configuredProfileRefKey !== profileRefKey(refs))) return;
+  if (detailedGeneration === gen) {
+    await refreshThumb();
+    if (gen === renderScheduler.current) scheduleLatitudeRefresh();
+    return;
+  }
   const native = s.nativeSize;
   // A frame no larger than the preview edge is already at its own size.
   if (native && Math.max(native.width, native.height) <= previewEdge()) {
@@ -655,44 +797,44 @@ async function renderFull(gen: number) {
     scheduleLatitudeRefresh();
     return;
   }
-  inFlight = true;
+  renderScheduler.inFlight = true;
   foregroundWork();
   try {
     const t0 = performance.now();
     const r = await renderForView(sid, 'full', gen);
     // Dropped when the generation, selection or session moved (ARCHITECTURE §7.3).
-    if (gen !== wantedGen || get().engineSession !== sid) return;
+    if (gen !== renderScheduler.current || get().engineSession !== sid) return;
     frameImages.print = r;
     platform().log('info', `session: full render ${r.width}x${r.height} landed in ${Math.round(performance.now() - t0)} ms`);
     set({ imageVersion: get().imageVersion + 1, badge: 'full' });
     await refreshThumb();
     scheduleLatitudeRefresh();
   } catch (e) {
-    if (gen === wantedGen && get().engineSession === sid) noteError(tz('Full render', '全尺寸渲染'), e);
+    if (gen === renderScheduler.current && get().engineSession === sid) noteError(tz('Full render', '全尺寸渲染'), e);
   } finally {
-    inFlight = false;
+    renderScheduler.inFlight = false;
     resumePreviewsWhenIdle();
-    if (gen !== wantedGen) void requestPrint();
+    if (gen !== renderScheduler.current) void requestPrint();
   }
 }
 
 async function refreshThumb() {
   const s = get();
   if (!s.selection || !frameImages.print) return;
-  const gen = wantedGen;
+  const gen = renderScheduler.current;
   // The filmstrip expects the WHOLE photograph so it can apply orientation
   // and the crop mask once. A displayed render_view has already baked them.
   // Request a small uncropped view from the same GPU print cache instead of
   // copying/encoding a full-resolution image in the browser.
-  const img = hostViews() && s.engineSession ? await host().renderView(s.engineSession, frameImages.print.tier, {
+  const img = hostViews() && s.engineSession ? await hostPort().renderView(s.engineSession, frameImages.print.tier, {
     ...(s.sidecar.noFilm ? { no_film: true } : {}),
     adjustments: s.sidecar.adjustments, geometry: GEOMETRY_DEFAULT,
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
     display: 'srgb', generation: gen, long_edge: THUMB_EDGE,
   }) : frameImages.print;
-  if (gen !== wantedGen || get().selection !== s.selection) return;
+  if (gen !== renderScheduler.current || get().selection !== s.selection) return;
   const url = await makeThumbFromPrint(img);
-  if (url && gen === wantedGen && get().selection === s.selection) {
+  if (url && gen === renderScheduler.current && get().selection === s.selection) {
     thumbs.setPrint(s.selection, url, !!sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm));
     set({ thumbVersion: get().thumbVersion + 1 });
   } else if (url) URL.revokeObjectURL(url);
@@ -817,7 +959,7 @@ export async function pollAgentChanges(): Promise<void> {
     if (s.externalEditConflict) return;
     if (savePending || saveTask) { markExternalConflict(); return; }
     if (!s.selection || s.batchExporting || s.developing || s.redecoding || s.exportOpen || s.tool !== 'select'
-      || s.pairPlacing || inFlight || originalInFlight || decodeTimer || pairTimer || placementTask !== null) return;
+      || s.pairPlacing || renderScheduler.inFlight || originalInFlight || renderScheduler.decodePending() || renderScheduler.pairPending() || placementPending()) return;
     await select(s.selection, { externalReload: true });
   } catch (e) {
     platform().log('warn', `external edits: ${String(e)}`);
@@ -836,12 +978,7 @@ export async function reloadExternalEdits(): Promise<void> {
 }
 
 function pushUndo() {
-  const now = performance.now();
-  if (now - lastUndoAt < 500) return;
-  lastUndoAt = now;
-  const sc = get().sidecar;
-  const undo = [...get().undo, { noFilm: sc.noFilm, params: sc.params, adjustments: sc.adjustments, geometry: sc.geometry, heldCrop: sc.heldCrop, pair: get().pair, decode: sc.decode, placementNeedsFit: sc.placementNeedsFit }].slice(-60);
-  set({ undo, redo: [] });
+  historyActions().pushUndo();
 }
 
 /**
@@ -885,8 +1022,8 @@ function edgeTransition(sc: Sidecar, next: FilmParams): Sidecar {
 }
 
 function randomSeed(max = 2147483647) { return (crypto.getRandomValues(new Uint32Array(1))[0]! % max) + 1; }
-export function changeFilmBody() { setParams((p) => ({ ...p, filmEdge: { ...p.filmEdge, cameraSeed: randomSeed(999) } })); }
-export function advanceFilm() { setParams((p) => ({ ...p, filmEdge: { ...p.filmEdge, frameSeed: randomSeed() } })); }
+export function changeFilmBody() { filmActions().changeFilmBody(); }
+export function advanceFilm() { filmActions().advanceFilm(); }
 export function flipFilmGate() {
   const s = get();
   if (s.nativeSize && edgeEffective(s.sidecar.params.filmEdge, s.gate))
@@ -895,7 +1032,7 @@ export function flipFilmGate() {
 async function seedFilmEdge(path: string, gen: number) {
   if (get().sidecar.params.filmEdge.seeded) return;
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path.replaceAll('\\', '/'))));
-  if (gen !== openGen || get().selection !== path) return;
+  if (gen !== frameOpen.current || get().selection !== path) return;
   const s = get(), f = s.sidecar.params.filmEdge;
   if (f.seeded) return;
   let body = settingsStore.getState().filmEdgeBodySeed;
@@ -907,7 +1044,18 @@ async function seedFilmEdge(path: string, gen: number) {
 }
 
 function filmStageSidecar(sc: Sidecar): Sidecar {
-  let params = filmStageParams(sc.params);
+  let params = sc.params;
+  if (sc.packs?.film || sc.packs?.print) {
+    // A saved pack recipe names exact profiles. The active catalogue may
+    // describe a different version; neither opening nor clipboard paste
+    // should substitute a paper and still leave the original pin attached.
+    const catalog = get().catalog;
+    const stock = catalog.stock(params.filmStock);
+    if (!params.scanFilm && (!sc.packs.film || jsonEqual(stock?.pack, sc.packs.film)) && catalog.isPositive(params.filmStock))
+      params = { ...params, scanFilm: true };
+  } else {
+    params = filmStageParams(params);
+  }
   if (sc.placementNeedsFit) {
     const intent = placementIntent(params.sceneLatitude);
     if (!jsonEqual(intent, params.sceneLatitude)) params = { ...params, sceneLatitude: intent };
@@ -917,16 +1065,7 @@ function filmStageSidecar(sc: Sidecar): Sidecar {
 
 /** The single door for a Layer 1 edit. */
 export function setParams(fn: (p: FilmParams) => FilmParams) {
-  const s = get();
-  if (s.batchExporting) return;
-  const next = filmStageParams(fn(s.sidecar.params));
-  if (jsonEqual(next, s.sidecar.params)) return;
-  pushUndo();
-  set({ sidecar: edgeTransition(get().sidecar, next) });
-  resolveCurrentFilmEdge();
-  if (sourceGeometryFor(get().sidecar.params, get().sidecar.geometry, s.gate, get().sidecar.noFilm)) set({ showingOriginal: false, comparing: false });
-  scheduleSave();
-  void requestPrint();
+  filmActions().setParams(fn);
 }
 
 /** A stock pick starts its normal viewing stage: slides scan, negatives print.
@@ -935,31 +1074,12 @@ export function setParams(fn: (p: FilmParams) => FilmParams) {
  * Manual no-paper selection remains available until the next stock pick.
  */
 export function selectFilmStock(filmStock: string, keepPaper = false) {
-  const s = get();
-  if (s.batchExporting) return;
-  // Stock picks are discrete edits, not a slider gesture to coalesce.
-  lastUndoAt = -Infinity;
-  if (s.sidecar.noFilm) {
-    pushUndo();
-    set({ sidecar: { ...s.sidecar, noFilm: false } });
-    discardModePreview();
-  }
-  const catalog = get().catalog;
-  setParams((p) => pickedFilmParams(p, filmStock, catalog, keepPaper));
-  // Re-picking the same film still exits bypass, even if its params match.
-  if (s.sidecar.noFilm) { scheduleSave(); void requestPrint(); }
+  filmActions().selectFilmStock(filmStock, keepPaper);
 }
 
 /** The source choice is a frame edit, never a copied film parameter. */
 export function toggleNoFilm() {
-  const s = get();
-  if (!s.selection || s.batchExporting || s.pair || (!s.sidecar.noFilm && !s.gate.noFilm)) return;
-  lastUndoAt = -Infinity;
-  pushUndo();
-  set({ sidecar: { ...s.sidecar, noFilm: !s.sidecar.noFilm } });
-  discardModePreview();
-  scheduleSave();
-  void requestPrint();
+  filmActions().toggleNoFilm();
 }
 
 function discardModePreview() {
@@ -976,51 +1096,18 @@ function discardModePreview() {
 /** Guard the action as well as the paper row: shortcuts and future callers
  * cannot send a silver/colour mismatch around the disabled picker. */
 export function selectPrintStock(printStock: string) {
-  const { catalog, sidecar } = get();
-  if (catalog.isPositive(sidecar.params.filmStock) || !catalog.canPrint(sidecar.params.filmStock, printStock)) return;
-  lastUndoAt = 0;
-  setParams((p) => ({ ...p, printStock, scanFilm: false, digitalIntermediate: false }));
+  filmActions().selectPrintStock(printStock);
 }
 
 /** A Layer 2 edit: reuse the GPU print cache and update the display output. */
 export function setAdjustments(fn: (a: Adjustments) => Adjustments,
                                opts: { coalesce?: boolean; full?: boolean; longEdge?: number } = {}) {
-  const s = get();
-  if (s.pair && s.pairLayer !== 'film' && s.pair[s.pairLayer]) {
-    const side = s.pairLayer, next = fn(shownAdjustments(s));
-    updatePair((p) => ({ ...p, [side]: { ...p[side]!, adjustments: next } })); return;
-  }
-  const next = fn(s.sidecar.adjustments);
-  if (jsonEqual(next, s.sidecar.adjustments)) return;
-  if (!opts.coalesce) pushUndo();
-  set({ sidecar: { ...s.sidecar, adjustments: next } });
-  scheduleSave();
-  if (hostViews() && !s.batchExporting) {
-    const full = opts.full !== false;
-    // A local slider must not render the 4096 px preview tier while the fitted
-    // canvas is much smaller: the wait would be seen as "nothing happens until
-    // I release". Cap the interaction frame to the visible canvas; the full
-    // frame still lands after the quiet window.
-    const longEdge = full ? opts.longEdge
-      : Math.max(640, Math.min(2048, Math.max(s.canvasPx.width, s.canvasPx.height) || 1280));
-    void requestPrint({ full, longEdge });
-    if (!full) scheduleLocalFull();
-  }
+  adjustments().setAdjustments(fn, opts);
 }
 
 /** Draft crop edits draw locally; committed geometry refreshes the GPU view. */
 export function setGeometry(fn: (g: Geometry) => Geometry, opts: { coalesce?: boolean } = {}) {
-  const s = get();
-  if (s.pair) return; // a pair's holes are placed independently
-  let next = fn(s.sidecar.geometry);
-  if (s.nativeSize && edgeEffective(s.sidecar.params.filmEdge, s.gate)) next = gateFramed(next, s.sidecar.params.filmEdge, s.nativeSize, (next.lockedRatio ?? 1) >= 1);
-  if (jsonEqual(next, s.sidecar.geometry)) return;
-  if (!opts.coalesce) pushUndo();
-  set({ sidecar: { ...s.sidecar, geometry: next }, savedGeometry: s.selection ? { ...s.savedGeometry, [s.selection]: next } : s.savedGeometry });
-  scheduleSave();
-  resolveCurrentFilmEdge();
-  if (settingsStore.getState().recalculateEffectsAfterCrop) recomputeFilmFormat();
-  if (hostViews() && get().tool !== 'crop' && !get().batchExporting) void requestPrint();
+  geometryActions().setGeometry(fn, opts);
 }
 
 /** Crop the open frame to the instant card's own image window. Explicit: this
@@ -1088,7 +1175,6 @@ export function hostRedecodes(methods: readonly string[] | undefined): boolean {
   return !!methods?.includes('redecode');
 }
 
-let decodeTimer: ReturnType<typeof setTimeout> | null = null;
 /** The wire decode the engine session was last decoded with. */
 let sentDecode: string | null = null;
 /**
@@ -1096,21 +1182,20 @@ let sentDecode: string | null = null;
  * still needs its full-resolution re-decode once the first live frame lands.
  */
 let pendingFullDecode: string | null = null;
-const REDECODE_DELAY_MS = 350;
 
 function scheduleRedecode() {
   foregroundWork();
-  if (decodeTimer) clearTimeout(decodeTimer);
+  renderScheduler.clearDecode();
   // Whatever full render was coming would show the old decode.
-  if (fullTimer) clearTimeout(fullTimer);
-  wantedGen++;
-  originalGeneration++;
-  neutralPickGeneration++;
-  decodeTimer = setTimeout(() => void redecodeNow(), REDECODE_DELAY_MS);
+  renderScheduler.clearFull();
+  renderScheduler.invalidate();
+  renderScheduler.bumpOriginal();
+  renderScheduler.bumpNeutral();
+  renderScheduler.scheduleDecode(() => void redecodeNow());
 }
 
 async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-balance') {
-  decodeTimer = null;
+  renderScheduler.decodeStarted();
   const s = get();
   const sid = s.engineSession;
   if (!sid || !s.selection) { resumePreviewsWhenIdle(); return; }
@@ -1129,7 +1214,7 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   });
   clearLatitude();
   try {
-    const r = await host().redecode(sid, wire);
+    const r = await hostPort().redecode(sid, wire);
     if (get().engineSession !== sid) return;
     sentDecode = key;
     set({ nativeSize: { width: r.width, height: r.height }, metadata: r.metadata ?? get().metadata, status: '' });
@@ -1153,16 +1238,21 @@ function isRawFrame(): boolean {
 export function beginGesture() {
   // A new drag/key action is an undo boundary even when it follows a prior
   // gesture quickly; updates within this gesture still coalesce normally.
-  lastUndoAt = -Infinity;
+  resetUndoCoalescing(-Infinity);
   pushUndo();
-  lastUndoAt = performance.now();
+  markUndoBoundary();
 }
 
 function restore(e: UndoEntry) {
   const s = get();
   const decodeMoved = !jsonEqual(e.decode, s.sidecar.decode);
   const noFilm = e.noFilm ?? false;
-  set({ pair: e.pair ?? null, sidecar: filmStageSidecar({ ...s.sidecar, noFilm, params: e.params, adjustments: e.adjustments, geometry: e.geometry, heldCrop: e.heldCrop ?? null, decode: e.decode, placementNeedsFit: e.placementNeedsFit ?? false }) });
+  const packs = { ...s.sidecar.packs };
+  for (const kind of ['film', 'print', 'preset'] as const) {
+    const ref = e.packPins?.[kind];
+    if (ref) packs[kind] = ref; else delete packs[kind];
+  }
+  set({ pair: e.pair ?? null, sidecar: filmStageSidecar({ ...s.sidecar, packs: Object.keys(packs).length ? packs : undefined, noFilm, params: e.params, adjustments: e.adjustments, geometry: e.geometry, heldCrop: e.heldCrop ?? null, decode: e.decode, placementNeedsFit: e.placementNeedsFit ?? false }) });
   if (noFilm !== s.sidecar.noFilm) discardModePreview();
   for (const side of PAIR_SIDES) {
     const hole = e.pair?.[side];
@@ -1178,187 +1268,23 @@ function historySnapshot(): UndoEntry {
   const s = get();
   return { noFilm: s.sidecar.noFilm, params: s.sidecar.params, adjustments: s.sidecar.adjustments,
     geometry: s.sidecar.geometry, heldCrop: s.sidecar.heldCrop, pair: s.pair, decode: s.sidecar.decode,
-    placementNeedsFit: s.sidecar.placementNeedsFit };
+    placementNeedsFit: s.sidecar.placementNeedsFit,
+    packPins: { film: s.sidecar.packs?.film, print: s.sidecar.packs?.print, preset: s.sidecar.packs?.preset } };
 }
 
 export function undo() {
-  const s = get();
-  if (s.batchExporting || !s.selection) return;
-  const prev = s.undo[s.undo.length - 1];
-  if (!prev) return;
-  const cur = historySnapshot();
-  set({ undo: s.undo.slice(0, -1), redo: [...s.redo, cur] });
-  lastUndoAt = 0;
-  restore(prev);
-  set({ status: tz(`Undo — ${get().undo.length} steps left.`, `撤销 — 还剩 ${get().undo.length} 步。`) });
+  historyActions().undo();
 }
 
 export function redo() {
-  const s = get();
-  if (s.batchExporting || !s.selection) return;
-  const next = s.redo[s.redo.length - 1];
-  if (!next) return;
-  const cur = historySnapshot();
-  set({ redo: s.redo.slice(0, -1), undo: [...s.undo, cur] });
-  lastUndoAt = 0;
-  restore(next);
+  historyActions().redo();
 }
 
 /** Jump the history stack to a snapshot (0 = oldest edit; `undo.length` is
  * the present). Forward states move onto the redo stack in order, so a jump
  * and later Redo walk back through exactly the states this stack held. */
 export function historyJump(index: number) {
-  const s = get();
-  if (s.batchExporting || !s.selection) return;
-  if (!Number.isInteger(index) || index < 0 || index >= s.undo.length) return;
-  const target = s.undo[index];
-  if (!target) return;
-  const cur = historySnapshot();
-  set({ undo: s.undo.slice(0, index), redo: [...s.redo, cur, ...s.undo.slice(index + 1).reverse()] });
-  lastUndoAt = 0;
-  restore(target);
-  set({ status: tz(`History — ${index + 1} of ${index + 1} steps applied.`, `历史 — 已应用第 ${index + 1} 步。`) });
-}
-
-// -------------------------------------------------------- scene placement
-
-/** The measured scene is independent of its applied placement. Keep it while
- * a knob moves, but never fit a new stock/exposure/decode against old data. */
-function latitudeStamp(p: FilmParams): string {
-  const { sceneLatitude, ...rest } = p;
-  return JSON.stringify({ ...rest, norm: sceneLatitude.norm, shadowPercentile: sceneLatitude.shadowPercentile,
-    highlightPercentile: sceneLatitude.highlightPercentile, decode: get().sidecar.decode,
-    sourceGeometry: sourceGeometryFor(p, get().sidecar.geometry, get().gate), pair: get().pair });
-}
-
-function clearLatitude() {
-  if (latitudeTimer) clearTimeout(latitudeTimer);
-  latitudeTimer = null;
-  latitudeGeneration++;
-  placementTaskGeneration++;
-  placementTask = null;
-  set({ latitude: EMPTY_LATITUDE });
-}
-
-function canMeasureLatitude(): boolean {
-  const s = get();
-  return !s.sidecar.noFilm && !!s.engineSession && !!s.selection && !s.batchExporting && !s.redecoding && !decodeTimer && !pairTimer && !inFlight
-    && !(s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate))
-    && !!s.hello?.methods?.includes('scene_latitude');
-}
-
-/** Exposed for diagnostics/tests too; refuses to let a stale RPC replace a
- * newer frame, decode or edit. A probe never commits a parameter. */
-export async function refreshLatitude(): Promise<LatitudeReply | null> {
-  if (!canMeasureLatitude()) return null;
-  const s = get(), sid = s.engineSession!, frame = s.selection!;
-  const params = JSON.stringify(s.sidecar.params), stamp = latitudeStamp(s.sidecar.params);
-  const gen = ++latitudeGeneration;
-  const current = () => gen === latitudeGeneration && get().engineSession === sid && get().selection === frame
-    && JSON.stringify(get().sidecar.params) === params && latitudeStamp(get().sidecar.params) === stamp;
-  try {
-    const reply = await host().sceneLatitude(sid, { ...latitudeRequest(s.sidecar.params.sceneLatitude),
-      ...(s.pair ? { region: pairFitRegion(s.pair, s.sidecar.params.placementIsRight) } : {}),
-    }, {
-      params: wireParams(s.sidecar.params),
-      source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate) ?? GEOMETRY_DEFAULT,
-    }) as unknown as LatitudeReply;
-    if (!current()) return null;
-    if (!measuredFromReply(reply) || !reply.medium || !Array.isArray(reply.scene?.histogram?.fractions))
-      throw new Error(tz('The engine returned an incomplete latitude measurement.', '引擎返回的宽容度测量不完整。'));
-    set({ latitude: { ...get().latitude, reply, session: sid, frame, stamp, failure: null } });
-    return reply;
-  } catch (e) {
-    if (!current()) return null;
-    const text = e instanceof Error ? e.message : String(e);
-    const failure = text.includes('boundaries do not lie inside')
-      ? tz('This film/paper pair has no measurable latitude inside the probe range.', '此胶片与相纸组合的宽容度超出测量范围。')
-      : text.includes('no positive pixels') ? tz('This frame contains no positive light to measure.', '此照片没有可测量的正光照像素。') : hostMessage(text);
-    set({ latitude: { ...get().latitude, reply: null, session: sid, frame, stamp, failure } });
-    return null;
-  }
-}
-
-function scheduleLatitudeRefresh() {
-  if (latitudeTimer) clearTimeout(latitudeTimer);
-  latitudeTimer = setTimeout(() => {
-    latitudeTimer = null;
-    void (async () => { if (!await resolvePendingPlacement()) await refreshLatitude(); })();
-  }, 250);
-}
-
-export function placementReady(): boolean {
-  const s = get(), l = s.latitude;
-  return !s.sidecar.noFilm && !!s.gate.sceneLatitude && !s.batchExporting && !s.redecoding && !decodeTimer
-    && !(s.sidecar.params.digitalIntermediate && !s.sidecar.params.scanFilm)
-    && l.session === s.engineSession && l.frame === s.selection && l.stamp === latitudeStamp(s.sidecar.params)
-    && measuredFromReply(l.reply) !== null;
-}
-
-export function currentPlacementWindow(side: PlacementSide): PlacementWindow | null {
-  if (!placementReady()) return null;
-  const s = get(), base = s.sidecar.params.sceneLatitude;
-  return placementWindow(measuredFromReply(s.latitude.reply)!, side,
-    side === 'highlight' ? base.shadowPullBack : base.highlightPullBack, base);
-}
-
-export function resetScenePlacement() {
-  const s = get();
-  if (s.batchExporting || !s.gate.sceneLatitude) return;
-  if (s.sidecar.placementNeedsFit) pushUndo();
-  set({ sidecar: { ...s.sidecar, placementNeedsFit: false }, latitude: { ...s.latitude, refusal: null } });
-  setParams((p) => ({ ...p, sceneLatitude: { ...SCENE_LATITUDE_DEFAULT } }));
-  scheduleSave();
-}
-
-export function placeScene(side: PlacementSide, value: number) {
-  if (!Number.isFinite(value) || !placementReady()) return;
-  const s = get(), base = s.sidecar.params.sceneLatitude;
-  const landed = placementLanding(currentPlacementWindow(side)!, Math.max(0, value));
-  const h = side === 'highlight' ? landed.value : base.highlightPullBack;
-  const sh = side === 'shadow' ? landed.value : base.shadowPullBack;
-  if (h === 0 && sh === 0) {
-    resetScenePlacement();
-    set({ latitude: { ...get().latitude, refusal: landed.issue } });
-    return;
-  }
-  const result = fitPlacement(measuredFromReply(s.latitude.reply)!, h, sh, base);
-  if (result.issue) { set({ latitude: { ...s.latitude, refusal: result.issue } }); return; }
-  if (s.sidecar.placementNeedsFit) pushUndo();
-  set({ sidecar: { ...s.sidecar, placementNeedsFit: false }, latitude: { ...s.latitude, refusal: landed.issue } });
-  setParams((p) => ({ ...p, sceneLatitude: result.placed }));
-}
-
-async function resolvePendingPlacement(): Promise<boolean> {
-  const s = get();
-  if (!s.sidecar.placementNeedsFit || !s.gate.sceneLatitude || placementTask !== null || !canMeasureLatitude()
-    || (s.sidecar.params.digitalIntermediate && !s.sidecar.params.scanFilm)) return false;
-  const token = ++placementTaskGeneration;
-  placementTask = token;
-  const sid = s.engineSession, frame = s.selection, want = s.sidecar.params.sceneLatitude;
-  const params = JSON.stringify(s.sidecar.params), stamp = latitudeStamp(s.sidecar.params);
-  try {
-    const reply = await refreshLatitude();
-    const now = get();
-    if (token !== placementTaskGeneration || now.engineSession !== sid || now.selection !== frame
-      || !now.sidecar.placementNeedsFit || JSON.stringify(now.sidecar.params) !== params
-      || latitudeStamp(now.sidecar.params) !== stamp) return false;
-    // An obsolete probe is neither a refusal nor permission to discard intent.
-    if (!reply && !now.latitude.failure) return false;
-    const placed = reply ? applyLatitudeFit(want, reply.fit) : null;
-    const resolved = placed ?? { ...placementIntent(want), highlightPullBack: 0, shadowPullBack: 0 };
-    const refusal = placed ? null : reply?.fit.issues[0] ?? { code: 'measurement_failed', side: 'both',
-      message: now.latitude.failure ?? tz('The placement could not be fitted.', '场景置位无法拟合。') };
-    // This is the second half of Paste, not a new undo step. The existing undo
-    // snapshot and the target's sidecar stay authoritative throughout the RPC.
-    set({ sidecar: { ...now.sidecar, params: { ...now.sidecar.params, sceneLatitude: resolved }, placementNeedsFit: false },
-      latitude: { ...now.latitude, refusal } });
-    scheduleSave();
-    void requestPrint();
-    return true;
-  } finally {
-    if (placementTask === token) placementTask = null;
-  }
+  historyActions().historyJump(index);
 }
 
 // ------------------------------------------------------------ film format
@@ -1407,7 +1333,7 @@ export async function makePair(enter = false) {
     };
     const ownRaw = anchor === s.selection ? encodeSidecar(s.sidecar) : await platform().sidecarLoad(anchor);
     const own = ownRaw ? decodeSidecar(ownRaw) : newEditorSidecar(anchor);
-    const size = anchor === s.selection ? s.nativeSize : await host().probe(anchor).then((r) => ({ width: r.width, height: r.height })).catch(() => null);
+    const size = anchor === s.selection ? s.nativeSize : await hostPort().probe(anchor).then((r) => ({ width: r.width, height: r.height })).catch(() => null);
     const pair = { ...newPair(dirName(anchor)), left: picked[0] ? await hole(picked[0]) : null, right: picked[1] ? await hole(picked[1]) : null,
       turned: size ? outputSize(own.geometry, size).width > outputSize(own.geometry, size).height : false,
       onStrip: enter && edgeEffective(own.params.filmEdge, s.gate) };
@@ -1435,20 +1361,7 @@ function adoptPairMeterReadings(requested: HalfFramePair, info: PairInfo | undef
 }
 
 export function updatePair(fn: (pair: HalfFramePair) => HalfFramePair, opts: { step?: boolean; defer?: boolean; params?: FilmParams; coalesce?: boolean } = {}) {
-  const s = get(); if (!s.pair || s.batchExporting) return;
-  const next = decodePair(encodePair(fn(s.pair)));
-  if (!next || (jsonEqual(next, s.pair) && (!opts.params || jsonEqual(opts.params, s.sidecar.params)))) return;
-  if (opts.step) lastUndoAt = 0;
-  // Canvas pointer-down owns the undo boundary for the whole gesture, even
-  // when its moves span more than the ordinary 500 ms edit debounce.
-  if (!opts.coalesce) pushUndo();
-  set({ pair: next, sidecar: { ...s.sidecar, params: opts.params ?? s.sidecar.params, state: 'stale' } });
-  resolveCurrentFilmEdge(); scheduleSave();
-  wantedGen++; // any older render is obsolete, including during the debounce
-  if (fullTimer) clearTimeout(fullTimer);
-  if (pairTimer) clearTimeout(pairTimer);
-  if (opts.defer) pairTimer = setTimeout(() => { pairTimer = null; void requestPrint(); }, 280);
-  else void requestPrint();
+  pairActions().updatePair(fn, opts);
 }
 export function setPairLayer(pairLayer: PairLayer) {
   const s = get(); if (!s.pair || s.pairLayer === pairLayer) return;
@@ -1461,33 +1374,10 @@ export function setPairLayer(pairLayer: PairLayer) {
   }
 }
 export function pairFocus(s = get()): PairSide | null {
-  if (!s.pair) return null;
-  const preferred = s.pairLayer === 'film' ? s.sidecar.params.placementIsRight ? 'right' : 'left' : s.pairLayer;
-  return s.pair[preferred] ? preferred : PAIR_SIDES.find((side) => s.pair![side]) ?? null;
-}
-export function shownAdjustments(s: SessionState): Adjustments {
-  return s.pair && s.pairLayer !== 'film' ? s.pair[s.pairLayer]?.adjustments ?? s.sidecar.adjustments : s.sidecar.adjustments;
-}
-export function shownDecode(s: SessionState): DecodeSettings {
-  const side = pairFocus(s); return side ? s.pair![side]!.decode : s.sidecar.decode;
-}
-export function cameraParams(s: SessionState): FilmParams {
-  const side = pairFocus(s), hole = side ? s.pair![side] : null;
-  return hole ? { ...s.sidecar.params, exposureCompensationEV: hole.exposureEV, exposureBaselineEV: hole.exposureBaselineEV ?? 0, autoExposure: hole.autoExposure,
-    autoExposureMethod: hole.meterMethod ?? s.sidecar.params.autoExposureMethod } : s.sidecar.params;
+  return filmPairFocus(s);
 }
 export function setCamera(fn: (p: FilmParams) => FilmParams, exposureOnly = false) {
-  const s = get(), side = pairFocus(s);
-  if (!s.pair || !side) { setParams(fn); return; }
-  const before = cameraParams(s), next = fn(before), hole = s.pair[side]!;
-  let params = s.sidecar.params; let pair = s.pair;
-  if (!exposureOnly && next.exposureCompensationEV !== hole.exposureEV && hole.exposureScope === 'film') {
-    const print = printTrim(params);
-    for (const other of PAIR_SIDES) if (pair[other] && !pair[other]!.print) pair = { ...pair, [other]: { ...pair[other]!, print } };
-    params = { ...params, printBrightnessStops: clamp(params.printBrightnessStops + next.exposureCompensationEV - hole.exposureEV, -3, 3) };
-  }
-  pair = { ...pair, [side]: { ...pair[side]!, exposureEV: clamp(next.exposureCompensationEV, -5, 5), exposureBaselineEV: next.exposureBaselineEV, autoExposure: next.autoExposure, meterMethod: next.autoExposureMethod } };
-  updatePair(() => pair, { params, defer: true });
+  filmActions().setCamera(fn, exposureOnly);
 }
 // Meter readings are tied to source/decode/geometry/method snapshots. Read
 // the native cached meter after the matching render, never after a newer edit.
@@ -1512,18 +1402,18 @@ async function refreshExposureReading(gen: number) {
   if (!s.engineSession || !s.sidecar.params.autoExposure || s.sidecar.noFilm || s.pair
     || !s.hello?.methods?.includes('solve') || s.exposureReadings.some((r) => r.key === key)) return;
   try {
-    const result = await host().solve(s.engineSession, 'exposure');
-    if (gen !== wantedGen || exposureKey(get()) !== key || get().redecoding) return;
+    const result = await hostPort().solve(s.engineSession, 'exposure');
+    if (gen !== renderScheduler.current || exposureKey(get()) !== key || get().redecoding) return;
     const solved = result.solved_params as Record<string, unknown> | undefined;
     rememberExposure(key, solved?.exposure_compensation_ev);
   } catch (e) {
-    if (gen === wantedGen && exposureKey(get()) === key) noteError(tz('Exposure meter', '曝光测光'), e);
+    if (gen === renderScheduler.current && exposureKey(get()) === key) noteError(tz('Exposure meter', '曝光测光'), e);
   }
 }
 export function cameraExposureBaseline(s = get()): number | null {
   const p = cameraParams(s);
   if (!p.autoExposure) return p.exposureBaselineEV;
-  if (!s.engineSession || s.redecoding || decodeTimer) return null;
+  if (!s.engineSession || s.redecoding || renderScheduler.decodePending()) return null;
   return s.exposureReadings.find((r) => r.key === exposureKey(s))?.ev ?? null;
 }
 export function cameraExposureTotal(s = get()): number | null {
@@ -1531,70 +1421,22 @@ export function cameraExposureTotal(s = get()): number | null {
   return baseline === null ? null : baseline + cameraParams(s).exposureCompensationEV;
 }
 export function setCameraMetering(method: AEMethod) {
-  const p = cameraParams(get());
-  if (method === 'custom') {
-    const baseline = cameraExposureBaseline();
-    if (baseline === null) return;
-    setCamera((q) => ({ ...q, autoExposure: false, exposureBaselineEV: baseline }), true);
-  } else {
-    if (p.autoExposure && (p.autoExposureMethod ?? 'legacy') === method) return;
-    setCamera((q) => ({ ...applyAEMethod(q, method), exposureBaselineEV: 0, exposureCompensationEV: 0 }), true);
-  }
+  filmActions().setCameraMetering(method);
 }
 export function setCameraExposureTotal(total: number) {
-  const baseline = cameraExposureBaseline();
-  if (baseline === null || !Number.isFinite(total)) return;
-  // The slider owns pre-scene exposure, just like the automatic meter.
-  // Moving the legacy post-scene compensation instead would also change
-  // print normalization. Preserve that legacy term when opening old recipes.
-  setCamera((q) => ({ ...q, autoExposure: false,
-    exposureBaselineEV: clamp(total - q.exposureCompensationEV, -64, 64) }), true);
+  filmActions().setCameraExposureTotal(total);
 }
 export function resetCameraExposure() {
-  setCamera((q) => ({ ...q, autoExposure: false, exposureBaselineEV: 0, exposureCompensationEV: 0 }), true);
+  filmActions().resetCameraExposure();
 }
 export function enlargerParams(s: SessionState): FilmParams {
-  const own = s.pair && s.pairLayer !== 'film' ? s.pair[s.pairLayer]?.print : null;
-  return own ? { ...s.sidecar.params, printBrightnessStops: own.brightnessStops, yFilterShift: own.yFilterShift,
-    mFilterShift: own.mFilterShift, preflashExposure: own.preflashExposure } : s.sidecar.params;
+  return filmEnlargerParams(s);
 }
 export function setEnlarger(fn: (p: FilmParams) => FilmParams) {
-  const s = get(); if (!s.pair) { setParams(fn); return; }
-  const before = enlargerParams(s), next = fn(before), film = printTrim(s.sidecar.params);
-  const changes = (['printBrightnessStops', 'yFilterShift', 'mFilterShift', 'preflashExposure'] as const).filter((k) => next[k] !== before[k]);
-  if (!changes.length) return;
-  const ownKey = { printBrightnessStops: 'brightnessStops', yFilterShift: 'yFilterShift', mFilterShift: 'mFilterShift', preflashExposure: 'preflashExposure' } as const;
-  const bounded = (key: typeof changes[number], value: number) => key === 'printBrightnessStops' ? clamp(value, -3, 3) : key === 'preflashExposure' ? clamp(value, 0, .03) : clamp(value, -1, 1);
-  let pair = s.pair, params = s.sidecar.params;
-  const side = s.pairLayer !== 'film' && pair[s.pairLayer] ? s.pairLayer : null;
-  if (side) {
-    for (const other of PAIR_SIDES) if (pair[other] && !pair[other]!.print) pair = { ...pair, [other]: { ...pair[other]!, print: film } };
-    let print = { ...pair[side]!.print! };
-    for (const key of changes) {
-      print = { ...print, [ownKey[key]]: bounded(key, next[key]) };
-      if (pair[side]!.printScope === 'film') params = { ...params, [key]: bounded(key, params[key] + next[key] - before[key]) };
-    }
-    pair = { ...pair, [side]: { ...pair[side]!, print } };
-  } else {
-    for (const key of changes) {
-      const moved = next[key] - before[key]; params = { ...params, [key]: bounded(key, next[key]) };
-      for (const other of PAIR_SIDES) if (pair[other]?.print) pair = { ...pair, [other]: { ...pair[other]!, print: { ...pair[other]!.print!, [ownKey[key]]: bounded(key, pair[other]!.print![ownKey[key]] + moved) } } };
-    }
-  }
-  updatePair(() => pair, { params });
+  filmActions().setEnlarger(fn);
 }
 export function resetEnlarger() {
-  const s = get(), neutral = { brightnessStops: 0, yFilterShift: 0, mFilterShift: 0, preflashExposure: 0 };
-  if (!s.pair) { setEnlarger((p) => ({ ...p, printBrightnessStops: 0, yFilterShift: 0, mFilterShift: 0, preflashExposure: 0 })); return; }
-  let pair = s.pair;
-  if (s.pairLayer !== 'film' && pair[s.pairLayer]) {
-    for (const side of PAIR_SIDES) if (pair[side] && !pair[side]!.print) pair = { ...pair, [side]: { ...pair[side]!, print: printTrim(s.sidecar.params) } };
-    pair = { ...pair, [s.pairLayer]: { ...pair[s.pairLayer]!, print: neutral } };
-    updatePair(() => pair, { step: true });
-  } else {
-    for (const side of PAIR_SIDES) if (pair[side]) pair = { ...pair, [side]: { ...pair[side]!, print: null } };
-    updatePair(() => pair, { step: true, params: { ...s.sidecar.params, printBrightnessStops: 0, yFilterShift: 0, mFilterShift: 0, preflashExposure: 0 } });
-  }
+  filmActions().resetEnlarger();
 }
 function savePairDecode(path: string, decode: DecodeSettings): Promise<void> {
   // One queue preserves edit/undo order even if sidecar I/O resolves slowly.
@@ -1627,7 +1469,7 @@ export function setPairPlacement(side: PairSide, fn: (p: PairPlacement) => PairP
   updatePair((p) => p[side] ? { ...p, [side]: { ...p[side], placement: fn(p[side]!.placement) } } : p, { defer, coalesce });
 }
 export function commitPairPlacement() {
-  if (pairTimer) { clearTimeout(pairTimer); pairTimer = null; void requestPrint(); }
+  if (renderScheduler.pairPending()) { renderScheduler.clearPair(); void requestPrint(); }
 }
 export async function choosePairHole(side: PairSide) {
   const path = (await platform().pickFiles(tz('Choose a half-frame photograph', '选择半格照片')))[0];
@@ -1637,7 +1479,7 @@ export function togglePairPlacing() {
   const s = get(); if (!s.pair || s.batchExporting) return;
   if (s.pairPlacing) {
     set({ pairPlacing: false });
-    if (pairTimer) { clearTimeout(pairTimer); pairTimer = null; void requestPrint(); }
+    if (renderScheduler.pairPending()) { renderScheduler.clearPair(); void requestPrint(); }
     return;
   }
   const side = pairFocus(); if (!side || s.pairInfo?.[side]?.available === false) return;
@@ -1740,7 +1582,7 @@ export async function removeFrames(paths: readonly string[]) {
     });
     saveFrameOrder();
     if (next) await select(next.path);
-    else if (get().folder) void platform().setTitle(`SpektraLab — ${baseName(get().folder!)}`);
+    else if (get().folder) void platform().setTitle(`ClearRoll — ${baseName(get().folder!)}`);
   } catch (e) { noteError(tz('Removing from the roll', '从工作台移除'), e); }
 }
 
@@ -1819,7 +1661,7 @@ export async function openPaths(paths: string[]) {
   try {
     let entries = await platform().expandPaths(paths);
     if (!entries.length) {
-      set({ status: tz('Nothing there SpektraLab can open.', '没有 SpektraLab 能打开的文件。') });
+      set({ status: tz('Nothing there ClearRoll can open.', '没有 ClearRoll 能打开的文件。') });
       return;
     }
     // expandPaths expands only explicitly supplied directories. Opening a
@@ -1887,7 +1729,7 @@ async function setLibrary(folder: string, files: FileEntry[]) {
   set({ folder, frames: files, selection: null, picked: [], savedGeometry: {}, thumbVersion: get().thumbVersion + 1, imageVersion: get().imageVersion + 1, badge: null,
     autoLevelStatus: { phase: 'idle' } });
   queueImportPreviews();
-  void platform().setTitle(`SpektraLab — ${baseName(folder)}`);
+  void platform().setTitle(`ClearRoll — ${baseName(folder)}`);
   // The thumbnails' crop masks come from each frame's saved geometry.
   void Promise.all(
     files.map(async (f) => {
@@ -1948,19 +1790,18 @@ async function closeEngineSession() {
   sentPair = null;
   savedPair = null;
   pairHoleGeneration.left++; pairHoleGeneration.right++;
-  if (pairTimer) clearTimeout(pairTimer);
-  pairTimer = null;
+  renderScheduler.clearPair();
   clearLatitude();
-  originalGeneration++;
+  renderScheduler.bumpOriginal();
   lastOriginalKey = null;
-  neutralPickGeneration++;
+  renderScheduler.bumpNeutral();
   neutralPreviousOriginal = null;
   sentDecode = null;
-  wantedGen++;
-  if (fullTimer) clearTimeout(fullTimer);
-  if (decodeTimer) clearTimeout(decodeTimer);
-  decodeTimer = null;
-  if (sid) await host().close(sid).catch(() => {});
+  renderScheduler.invalidate();
+  renderScheduler.clearFull();
+  renderScheduler.clearDecode();
+  renderScheduler.decodeStarted();
+  if (sid) await hostPort().close(sid).catch(() => {});
 }
 
 /** A plain click: picks exactly this frame and opens it (`Session.click`). */
@@ -2011,7 +1852,7 @@ function newEditorSidecar(path: string): Sidecar {
 export async function select(path: string, options: { externalReload?: boolean; deferDecode?: boolean } = {}): Promise<void> {
   const prior = get();
   if (!options.externalReload && path === prior.selection && prior.engineSession) return;
-  const gen = ++openGen;
+  const gen = frameOpen.begin();
   foregroundWork();
   importPreviews.setCurrent(path);
   thumbs.setPaused?.(true);
@@ -2020,41 +1861,24 @@ export async function select(path: string, options: { externalReload?: boolean; 
   try {
   if (!options.externalReload) {
     await flushSave();
-    if (gen !== openGen) return;
+    if (gen !== frameOpen.current) return;
     if (get().externalEditConflict) { thumbs.setPaused?.(false); return; }
     closing = closeEngineSession();
     frameImages.print = null;
     frameImages.original = null;
   }
-  const raw = await platform().sidecarLoad(path).catch(() => null);
-  if (gen !== openGen) return;
-  const loaded = raw ? decodeSidecar(raw) : newEditorSidecar(path);
-  let sidecar = filmStageSidecar(loaded);
-  let pair: HalfFramePair | null = null;
-  const sources = new Map<string, Sidecar>();
-  let pairDocument: string | null = null;
-  if (isPairPath(path)) {
-    pair = decodePair(await platform().pairLoad(path));
-    if (!pair) { noteError(tz('Opening pair', '打开半格拼接'), new Error(tz('The pair recipe is missing or invalid.', '半格拼接文件不存在或格式无效。'))); return; }
-    pairDocument = JSON.stringify(encodePair(pair));
-    for (const side of PAIR_SIDES) {
-      const hole: PairHole | null = pair[side]; if (!hole) continue;
-      const ownRaw: unknown = await platform().sidecarLoad(hole.path).catch(() => null);
-      const own: Sidecar = ownRaw ? decodeSidecar(ownRaw) : newEditorSidecar(hole.path);
-      sources.set(hole.path, own);
-      pair = { ...pair, [side]: { ...hole, decode: own.decode, geometry: own.geometry } };
-    }
-    if (gen !== openGen) return;
-    pair = { ...pair, onStrip: edgeEffective(sidecar.params.filmEdge, get().gate) };
-    const defaults = newSidecar().params;
-    if (sidecar.params.filmFrame === defaults.filmFrame && sidecar.params.filmSide === defaults.filmSide && sidecar.params.sideLengthMM === defaults.sideLengthMM)
-      sidecar = { ...sidecar, params: { ...sidecar.params, filmFrame: FILM_FRAME_CUSTOM.id, filmSide: 'long', sideLengthMM: 24 } };
-    sidecar = { ...sidecar, geometry: GEOMETRY_DEFAULT, heldCrop: null,
-      params: { ...sidecar.params, autoExposure: false, filmEdge: { ...sidecar.params.filmEdge, pair: true, format: '135_half' } } };
-  } else if (sidecar.params.filmEdge.pair) {
-    sidecar = { ...sidecar, params: { ...sidecar.params, pairSplit: 0, filmEdge: { ...sidecar.params.filmEdge, pair: false } } };
+  const draft = await readFrameDraft(path, {
+    readSidecar: (file) => platform().sidecarLoad(file),
+    readPair: (file) => platform().pairLoad(file),
+    newEditorSidecar, filmStageSidecar, gate: () => get().gate,
+    current: () => gen === frameOpen.current,
+  });
+  if (gen !== frameOpen.current || draft.kind === 'obsolete') return;
+  if (draft.kind === 'invalid-pair') {
+    noteError(tz('Opening pair', '打开半格拼接'), new Error(tz('The pair recipe is missing or invalid.', '半格拼接文件不存在或格式无效。')));
+    return;
   }
-  if (gen !== openGen) return;
+  const { raw, loaded, sidecar, pair, sources, pairDocument } = draft;
   // Read first while the old editor stays usable. An edit made during that
   // I/O wins; never close its engine or replace its snapshot with disk data.
   if (options.externalReload && (get().selection !== prior.selection || get().sidecar !== prior.sidecar || get().pair !== prior.pair || savePending)) {
@@ -2070,10 +1894,9 @@ export async function select(path: string, options: { externalReload?: boolean; 
   pendingExternalPaths.clear();
   set({
     selection: path,
-    radialMaskId: null,
-    brushMaskId: null,
+    ...MASK_INITIAL,
     picked: get().picked.includes(path) ? get().picked : [path],
-    sidecar,
+    sidecar, stalePacks: [],
     externalEditConflict: false, lastError: null,
     lastSavedAt: null, savingEdits: savesInFlight > 0,
     pair, pairInfo: null, pairLayer: 'film', pairPlacing: false,
@@ -2095,31 +1918,29 @@ export async function select(path: string, options: { externalReload?: boolean; 
   });
   if (sidecar !== loaded) scheduleSave();
   await seedFilmEdge(path, gen);
-  if (gen !== openGen) return;
+  if (gen !== frameOpen.current) return;
   void paintCameraPreview(path, gen);
   const warming = warmDisplayFromCache(path, gen).catch(() => {});
   // Display cache I/O is independent of the old host job. Engine opens remain
   // serialized so a stale decode is closed before another RAW allocates.
   const dwell = options.deferDecode && !get().batchExporting
     ? new Promise<void>((r) => setTimeout(r, 120)) : Promise.resolve();
-  const task = openingTask.catch(() => {}).then(async () => {
+  await frameOpen.enqueue(async () => {
     await closing; await dwell;
-    if (gen !== openGen) return;
+    if (gen !== frameOpen.current) return;
     // Do not hold engine work hostage to a slow disk cache. Cache warmup may
     // finish later; its generation/descriptor guards still protect the view.
     void warming;
     if (!frameImages.original && !frameImages.print) void loadOriginal(path, gen);
-    if (gen !== openGen) return;
+    if (gen !== frameOpen.current) return;
     await develop(path, gen);
   });
-  openingTask = task;
-  await task;
   } finally {
     // Do not unpause the filmstrip thumbnails here: that lets them start
     // host decodes while the first render_view is still on the wire, which is
     // exactly the multi-second first-paint delay. resumePreviewsWhenIdle owns
     // the unpause once the editor is idle (or back in the library).
-    if (gen === openGen) { set({ developing: false }); resumePreviewsWhenIdle(); }
+    if (gen === frameOpen.current) { set({ developing: false }); resumePreviewsWhenIdle(); }
   }
 }
 
@@ -2140,19 +1961,19 @@ async function paintCameraPreview(path: string, gen: number) {
   // host before the engine open is queued).
   try {
     const cached = await readDisplayCache(await displayCacheKey(cameraDescriptor(path)), { retain: false });
-    if (gen === openGen && cached && !frameImages.original && !frameImages.print) {
+    if (gen === frameOpen.current && cached && !frameImages.original && !frameImages.print) {
       frameImages.original = cached;
       noteVisible('camera-preview');
       set({ imageVersion: get().imageVersion + 1 });
       return;
     }
-    if (gen !== openGen) return;
+    if (gen !== frameOpen.current) return;
   } catch {
     /* fall through to the host thumbnail */
   }
   try {
-    const img = await host().thumbnail(path, 512, true);
-    if (gen !== openGen || frameImages.original || frameImages.print) return;
+    const img = await hostPort().thumbnail(path, 512, true);
+    if (gen !== frameOpen.current || frameImages.original || frameImages.print) return;
     frameImages.original = img;
     noteVisible('camera-preview');
     set({ imageVersion: get().imageVersion + 1 });
@@ -2164,7 +1985,7 @@ async function paintCameraPreview(path: string, gen: number) {
 async function loadOriginal(path: string, gen: number) {
   const started = performance.now();
   const publish = (img: Parameters<typeof writeDisplayCache>[1]) => {
-    if (gen !== openGen || lastOriginalKey !== null || frameImages.original) return;
+    if (gen !== frameOpen.current || lastOriginalKey !== null || frameImages.original) return;
     if (openTrace?.generation === gen) openTrace.originalMs = elapsed(started);
     frameImages.original = img;
     if (!frameImages.print) noteVisible('camera-preview');
@@ -2173,10 +1994,10 @@ async function loadOriginal(path: string, gen: number) {
   try {
     const key = await displayCacheKey(cameraDescriptor(path));
     const img = await readDisplayCache(key, { retain: false });
-    if (gen !== openGen || lastOriginalKey !== null || frameImages.original || frameImages.print) return;
+    if (gen !== frameOpen.current || lastOriginalKey !== null || frameImages.original || frameImages.print) return;
     if (img) publish(img);
-    else void host().thumbnail(path, 2048, isRawPath(path) && !!get().hello?.thumbnail_options?.includes('embedded-only'))
-      .then((image) => { if (gen === openGen) { void writeDisplayCache(key, image, { retain: false }); publish(image); } }).catch(() => {});
+    else void hostPort().thumbnail(path, 2048, isRawPath(path) && !!get().hello?.thumbnail_options?.includes('embedded-only'))
+      .then((image) => { if (gen === frameOpen.current) { void writeDisplayCache(key, image, { retain: false }); publish(image); } }).catch(() => {});
   } catch {
     if (openTrace?.generation === gen) openTrace.originalMs = elapsed(started);
     /* no original to compare against; the print still shows */
@@ -2186,37 +2007,37 @@ async function loadOriginal(path: string, gen: number) {
 /** Current decode before film/post/crop. One bounded readback at a time; old
  * photo, decode, zoom and display requests never replace the latest result. */
 export async function refreshOriginal(): Promise<void> {
-  originalGeneration++;
+  renderScheduler.bumpOriginal();
   if (originalInFlight) return;
   foregroundWork();
   originalInFlight = true;
   try {
     for (;;) {
       const s = get(), sid = s.engineSession, frame = s.selection;
-      if (!sid || !frame || s.batchExporting || s.redecoding || decodeTimer || !s.hello?.methods?.includes('render_source')) return;
-      const gen = originalGeneration, decode = JSON.stringify(s.sidecar.decode);
+      if (!sid || !frame || s.batchExporting || s.redecoding || renderScheduler.decodePending() || !s.hello?.methods?.includes('render_source')) return;
+      const gen = renderScheduler.currentOriginal, decode = JSON.stringify(s.sidecar.decode);
       const edge = viewLongEdge({ ...s, sidecar: { ...s.sidecar, geometry: GEOMETRY_DEFAULT } });
       const key = JSON.stringify([sid, decode, edge, s.displaySpace]);
       if (lastOriginalKey === key) return;
       const current = () => get().engineSession === sid && get().selection === frame
         && JSON.stringify(get().sidecar.decode) === decode && get().displaySpace === s.displaySpace
-        && !get().redecoding && !decodeTimer;
+        && !get().redecoding && !renderScheduler.decodePending();
       try {
         const descriptor = cachedDisplayDescriptor('original', s);
         const cacheKey = descriptor ? await displayCacheKey(descriptor) : null;
-        if (gen !== originalGeneration || !current()) continue;
-        const image = await host().renderSource(sid, { long_edge: edge, display: s.displaySpace, generation: gen });
-        if (gen === originalGeneration && current()) {
+        if (gen !== renderScheduler.currentOriginal || !current()) continue;
+        const image = await hostPort().renderSource(sid, { long_edge: edge, display: s.displaySpace, generation: gen });
+        if (gen === renderScheduler.currentOriginal && current()) {
           frameImages.original = image;
           lastOriginalKey = key;
           set({ imageVersion: get().imageVersion + 1 });
           cacheDisplay(cacheKey, image, s.nativeSize, false);
         }
       } catch (e) {
-        if (gen === originalGeneration && current())
+        if (gen === renderScheduler.currentOriginal && current())
           platform().log('warn', `session: decoded source preview unavailable: ${e instanceof Error ? e.message : String(e)}`);
       }
-      if (gen === originalGeneration) return;
+      if (gen === renderScheduler.currentOriginal) return;
     }
   } finally { originalInFlight = false; resumePreviewsWhenIdle(); }
 }
@@ -2224,10 +2045,10 @@ export async function refreshOriginal(): Promise<void> {
 export function canPickNeutral(): boolean {
   const s = get();
   const side = pairFocus(s), raw = s.pair ? !!side && s.pairInfo?.[side]?.kind === 'raw' && s.pairInfo[side]?.available === true : isRawFrame();
-  const sourceReady = s.pair ? !pairTimer && JSON.stringify(pairSnapshotFor(s.pair, s.sidecar.params)) === sentPair
+  const sourceReady = s.pair ? !renderScheduler.pairPending() && JSON.stringify(pairSnapshotFor(s.pair, s.sidecar.params)) === sentPair
     : !sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm);
   return sourceReady && !!s.engineSession && !!s.selection && raw && !s.batchExporting && !s.developing
-    && !s.redecoding && !decodeTimer && !!s.hello?.methods?.includes('pick_neutral') && hostRedecodes(s.hello.methods);
+    && !s.redecoding && !renderScheduler.decodePending() && !!s.hello?.methods?.includes('pick_neutral') && hostRedecodes(s.hello.methods);
 }
 
 export function startNeutralPick() {
@@ -2252,18 +2073,18 @@ export async function pickNeutralAt(x: number, y: number): Promise<void> {
       set({ status: tz('Pick a neutral area inside the selected frame.', '请在当前选中的半格内吸取中性灰。') }); return;
     }
   }
-  const gen = ++neutralPickGeneration;
-  const current = () => gen === neutralPickGeneration && get().engineSession === sid && get().selection === frame
+  const gen = renderScheduler.bumpNeutral();
+  const current = () => gen === renderScheduler.currentNeutral && get().engineSession === sid && get().selection === frame
     && get().tool === 'neutral' && JSON.stringify(get().sidecar.decode) === decode && JSON.stringify(get().pair) === pair && neutralPairSide === side;
   set({ status: tz('Measuring neutral white balance…', '正在测量中性白平衡…') });
   try {
-    const wb = side ? await host().pickNeutral(sid, x, y, side) : await host().pickNeutral(sid, x, y);
+    const wb = side ? await hostPort().pickNeutral(sid, x, y, side) : await hostPort().pickNeutral(sid, x, y);
     if (!current()) return;
     if (!Number.isFinite(wb.temperature_k) || !Number.isFinite(wb.tint)
       || wb.temperature_k < 2000 || wb.temperature_k > 50000 || Math.abs(wb.tint) > 150)
       throw new Error(tz('The neutral measurement is outside the supported white balance range.', '中性区域测量超出了白平衡支持范围。'));
     setTool('select');
-    lastUndoAt = 0;
+    resetUndoCoalescing(0);
     setDecode((d) => ({ ...d, whiteBalance: 'Custom', temperature: wb.temperature_k, tint: wb.tint }));
   } catch (e) {
     if (current()) noteError(tz('Neutral white balance', '中性白平衡'), e);
@@ -2275,6 +2096,16 @@ async function develop(path: string, gen: number) {
     set({ status: tz('Waiting for the engine…', '正在等待引擎…') });
     return;
   }
+  // §10.3: the sidecar's exact native version renders, even if the active
+  // catalogue has no compatible version of that stock to offer.
+  const refs = profileRefs(get().sidecar);
+  const { roots, missing } = await resolveProfileRoots(refs);
+  if (gen !== frameOpen.current) return;
+  if (missing.length) { reportStaleProfiles(missing); return; }
+  if (get().stalePacks.length) set({ stalePacks: [] });
+  await hostPort().setProfileRoots?.(roots);
+  configuredProfileRefKey = profileRefKey(refs);
+  if (gen !== frameOpen.current) return;
   set({ developing: true, lastError: null });
   try {
     const t0 = performance.now();
@@ -2303,21 +2134,21 @@ async function develop(path: string, gen: number) {
     try {
       if (openingPair) {
         if (!get().hello?.methods?.includes('open_pair')) throw new Error(tz('This engine does not support half-frame pairs.', '此引擎不支持半格拼接。'));
-        r = await host().openPair(path, wireParams(params), openingPair);
-      } else r = await host().open(path, wireParams(params), halfDecode ?? decode);
+        r = await hostPort().openPair(path, wireParams(params), openingPair);
+      } else r = await hostPort().open(path, wireParams(params), halfDecode ?? decode);
     } catch (e) {
       if (staged) {
         // No half-size decode in this host: open the usual way.
         staged = false;
-        r = await host().open(path, wireParams(params), decode);
+        r = await hostPort().open(path, wireParams(params), decode);
       } else {
         // A host without R2 refuses the decode key: open with the camera's own.
         if (!(decode && e instanceof HostCallError && e.code === 'unsupported')) throw e;
-        r = await host().open(path, wireParams(params));
+        r = await hostPort().open(path, wireParams(params));
       }
     }
-    if (gen !== openGen) {
-      await host().close(r.session).catch(() => {});
+    if (gen !== frameOpen.current) {
+      await hostPort().close(r.session).catch(() => {});
       return;
     }
     sentParams = params;
@@ -2344,8 +2175,8 @@ async function develop(path: string, gen: number) {
     );
     recomputeFilmFormat();
     // `recomputeFilmFormat` may have queued a render already.
-    if (!inFlight) await requestPrint();
-    if (gen !== openGen) return;
+    if (!renderScheduler.inFlight) await requestPrint();
+    if (gen !== frameOpen.current) return;
     void refreshOriginal();
     const sc = get().sidecar;
     if (sc.state === 'unprocessed') {
@@ -2353,19 +2184,25 @@ async function develop(path: string, gen: number) {
       scheduleSave();
     }
   } catch (e) {
-    if (gen === openGen) noteError(tz(`Opening ${baseName(path)}`, `打开 ${baseName(path)}`), e);
+    if (gen === frameOpen.current) noteError(tz(`Opening ${baseName(path)}`, `打开 ${baseName(path)}`), e);
   } finally {
-    if (gen === openGen) set({ developing: false });
+    if (gen === frameOpen.current) { set({ developing: false }); resumePreviewsWhenIdle(); }
   }
 }
 
 /** Process: auto-exposure and the enlarger's filter pack for this paper. */
 export async function solveNow() {
   const s = get();
-  if (!s.engineSession || s.developing) return;
+  if (!s.engineSession || s.developing || s.stalePacks.length) return;
+  const refs = profileRefs(s.sidecar);
+  if (refs.length && configuredProfileRefKey !== profileRefKey(refs)) {
+    await requestPrint();
+    if (get().engineSession !== s.engineSession || profileRefKey(profileRefs(get().sidecar)) !== profileRefKey(refs) ||
+        configuredProfileRefKey !== profileRefKey(refs)) return;
+  }
   set({ developing: true, status: tz('Solving…', '正在配光…') });
   try {
-    await host().solve(s.engineSession, 'both');
+    await hostPort().solve(s.engineSession, 'both');
     // The pack is the engine's now; the user's shifts return to neutral.
     sentParams = null;
     setParams((p) => ({ ...p, yFilterShift: 0, mFilterShift: 0 }));
@@ -2382,121 +2219,66 @@ export function resetParams() {
   const s = get();
   if (s.batchExporting || !s.selection) return;
   const defaults = newSidecar();
-  lastUndoAt = 0;
+  resetUndoCoalescing(0);
   pushUndo();
   // One undo entry for the full capture setup; crop and Post-Dev stay put.
   restore({ ...s.sidecar, pair: s.pair, params: defaults.params, decode: defaults.decode, placementNeedsFit: false });
   recomputeFilmFormat();
 }
 export function resetAdjustments() {
-  setAdjustments(() => ({ ...ADJUSTMENTS_DEFAULT }));
+  adjustments().resetAdjustments();
 }
 export function resetCrop() {
-  setGeometry(() => GEOMETRY_DEFAULT);
+  geometryActions().resetCrop();
 }
 
 /** Commit the draft crop and return to normal editing. */
 export function applyCrop() {
-  if (get().tool === 'crop') {
-    set({ autoLevelStatus: { phase: 'idle' } });
-    setTool('select');
-  }
+  geometryActions().applyCrop();
 }
 
 /** Leave crop mode without keeping any of this session's crop/rotate edits. */
 export function cancelCrop() {
-  const s = get();
-  if (s.tool !== 'crop') return;
-  const snapshot = s.cropSnapshot;
-  if (!snapshot) {
-    setTool('select');
-    return;
-  }
-  set({
-    sidecar: { ...s.sidecar, geometry: snapshot },
-    savedGeometry: s.selection ? { ...s.savedGeometry, [s.selection]: snapshot } : s.savedGeometry,
-    cropSnapshot: null,
-    autoLevelStatus: { phase: 'idle' },
-  });
-  resolveCurrentFilmEdge();
-  if (settingsStore.getState().recalculateEffectsAfterCrop) recomputeFilmFormat();
-  scheduleSave();
-  setTool('select');
+  geometryActions().cancelCrop();
 }
 
 /** Restore the frame's original geometry (full frame, no rotation/flips). */
 export function resetCropToOriginal() {
-  setGeometry(() => GEOMETRY_DEFAULT);
-  set({ autoLevelStatus: { phase: 'idle' } });
-  setTool('select');
+  geometryActions().resetCropToOriginal();
 }
 
 // ---------------------------------------------------------------- clipboard
 
+let clipboardActionsCache: ClipboardActions | null = null;
+function clipboardActions(): ClipboardActions {
+  clipboardActionsCache ??= createClipboardActions({
+    get, set, newEditorSidecar, filmStageSidecar,
+    resetUndoCoalescing: () => resetUndoCoalescing(0),
+    pushUndo, scheduleSave, scheduleRedecode,
+    requestPrint: () => { void requestPrint(); },
+  });
+  return clipboardActionsCache;
+}
+
 export function copySettings() {
-  const s = get();
-  if (!s.selection || !s.clipboardGroups.length) return;
-  set({
-    clipboard: { groups: s.clipboardGroups, settings: s.sidecar, sourceName: baseName(s.selection) },
-    status: tz(`Copied ${s.clipboardGroups.length} groups from ${baseName(s.selection)}.`, `已从 ${baseName(s.selection)} 拷贝 ${s.clipboardGroups.length} 组设置。`),
-  });
+  clipboardActions().copySettings();
 }
 
-async function pasteOffline(clip: SettingsClip, path: string): Promise<boolean> {
-  const raw = await platform().sidecarLoad(path).catch(() => null);
-  const target = raw ? decodeSidecar(raw) : newEditorSidecar(path);
-  const applied = applyClip(clip, target);
-  const next = filmStageSidecar(applied);
-  if (!clipChanges(clip, target) && next === applied) return false;
-  await platform().sidecarSave(path, encodeSidecar({ ...next, state: next.state === 'processed' ? 'stale' : next.state }));
-  return true;
+export function pasteSettings(): Promise<void> {
+  return clipboardActions().pasteSettings();
 }
 
-export async function pasteSettings() {
-  const s = get();
-  const clip = s.clipboard;
-  if (!clip || !s.selection || s.batchExporting) return;
-  const targets = s.picked.length ? s.picked : [s.selection];
-  let written = 0;
-  for (const p of targets) if (p !== s.selection && (await pasteOffline(clip, p))) written++;
-  const applied = applyClip(clip, get().sidecar);
-  const next = filmStageSidecar(applied);
-  if (targets.includes(s.selection) && (clipChanges(clip, get().sidecar) || next !== applied)) {
-    // Commit the target's intent and decode atomically before any render/probe.
-    // Copying only white balance or a pending fit must still save and undo.
-    lastUndoAt = 0;
-    pushUndo();
-    const decodeMoved = !jsonEqual(next.decode, get().sidecar.decode);
-    set({ sidecar: { ...next, state: next.state === 'processed' ? 'stale' : next.state } });
-    scheduleSave();
-    if (decodeMoved && !get().pair) scheduleRedecode();
-    else void requestPrint();
-    written++;
-  }
-  set({
-    status:
-      written === 0
-        ? tz('Nothing to paste — the frames already have these settings.', '无需粘贴——这些照片已经是这些设置。')
-        : tz(`Pasted ${clip.groups.length} groups onto ${written} frames.`, `已将 ${clip.groups.length} 组设置粘贴到 ${written} 张照片。`),
-  });
-}
-
-export async function syncSettings(groups = get().clipboardGroups) {
-  const s = get();
-  if (s.batchExporting || !s.selection) return;
-  const clip = { groups, settings: s.sidecar, sourceName: baseName(s.selection) };
-  let written = 0;
-  for (const p of s.picked) if (p !== s.selection && (await pasteOffline(clip, p))) written++;
-  set({ status: tz(`Synced to ${written} frames.`, `已同步到 ${written} 张照片。`) });
+export function syncSettings(groups = get().clipboardGroups): Promise<void> {
+  return clipboardActions().syncSettings(groups);
 }
 
 // --------------------------------------------------------------------- view
 
-export { ZOOM_STEPS } from '../canvas/zoom';
+export { ZOOM_STEPS } from '@shared/zoom';
 
 export function setView(v: Partial<ViewState>) {
   const before = viewLongEdge(get());
-  set({ view: { ...get().view, ...v } });
+  mergeView(set, get, v);
   // Pan never changes detail; crossing a zoom/detail threshold requests a
   // fresh cached view, and the existing generation scheduler coalesces it.
   if (hostViews() && before !== viewLongEdge(get()) && !get().batchExporting) void requestPrint();
@@ -2514,45 +2296,28 @@ export function zoomStep(dir: 1 | -1, fitZoom: number) {
   const next = steppedZoom(cur, dir, fitZoom);
   if (next !== cur) setView({ fit: false, zoom: next });
 }
-export let currentFitZoom = 1;
+export { currentFitZoom };
 export function noteCanvasPx(width: number, height: number) {
   const c = get().canvasPx;
-  if (c.width !== width || c.height !== height) {
-    const before = viewLongEdge(get());
-    set({ canvasPx: { width, height } });
-    if (hostViews() && before !== viewLongEdge(get()) && !get().batchExporting) void requestPrint();
-    void refreshOriginal();
-  }
+  if (c.width === width && c.height === height) return;
+  const before = viewLongEdge(get());
+  resizeCanvas(set, get, width, height);
+  if (hostViews() && before !== viewLongEdge(get()) && !get().batchExporting) void requestPrint();
+  void refreshOriginal();
 }
 export function noteFitZoom(z: number) {
-  currentFitZoom = z;
-  if (Math.abs(get().fitZoom - z) > 1e-4) set({ fitZoom: z });
-}
-
-export function editRadialMask(id: string | null) {
-  if (id) {
-    setTool('select');
-    set({ radialMaskId: id, brushMaskId: null, showingOriginal: false, comparing: false });
-  } else if (get().radialMaskId) set({ radialMaskId: null });
-}
-
-export function editBrushMask(id: string | null) {
-  if (id) {
-    setTool('select');
-    set({ brushMaskId: id, radialMaskId: null, showingOriginal: false, comparing: false });
-  } else if (get().brushMaskId) set({ brushMaskId: null });
+  applyFitZoom(set, get, z);
 }
 
 export function setTool(tool: Tool) {
-  if (get().radialMaskId) set({ radialMaskId: null });
-  if (get().brushMaskId) set({ brushMaskId: null });
+  clearMaskEditing();
   if (tool === 'crop' && get().pair) { togglePairPlacing(); return; }
   if (tool === 'select' && get().pairPlacing) { togglePairPlacing(); return; }
   const previous = get().tool;
   if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: structuredClone(get().sidecar.geometry) });
   if (previous === 'crop' && tool !== 'crop') set({ cropSnapshot: null });
   if (previous === 'neutral' && tool !== 'neutral') {
-    neutralPickGeneration++;
+    renderScheduler.bumpNeutral();
     neutralPairSide = null;
     if (neutralPreviousOriginal !== null) set({ showingOriginal: neutralPreviousOriginal });
     neutralPreviousOriginal = null;
@@ -2563,23 +2328,20 @@ export function setTool(tool: Tool) {
 }
 export function setOriginal(on: boolean) {
   if (on && sourceGeometryFor(get().sidecar.params, get().sidecar.geometry, get().gate, get().sidecar.noFilm)) return;
-  set({ showingOriginal: on });
+  showOriginal(set, on);
   if (on) void refreshOriginal();
 }
 export function toggleCompare() {
   if (sourceGeometryFor(get().sidecar.params, get().sidecar.geometry, get().gate, get().sidecar.noFilm)) return;
-  set({ comparing: !get().comparing });
+  setComparingState(set, !get().comparing);
   if (get().comparing) void refreshOriginal();
 }
 export function setComparePosition(p: number) {
-  const v = clamp(p, 0, 1);
-  if (v !== get().comparePosition) set({ comparePosition: v });
+  setComparePositionState(set, get, p);
 }
 
-export function setPages(p: Partial<Pick<SessionState, 'exportOpen' | 'settingsOpen' | 'aboutOpen' | 'shortcutsOpen' | 'historyOpen' | 'batchExporting' | 'clipboardGroups'>>) {
-  if (p.exportOpen && !pairComplete()) { set({ status: tz('Fill both frames before exporting this pair.', '请先在两格中都放入照片，再导出拼接。') }); return; }
-  set(p);
-  if (get().batchExporting || get().exportOpen) foregroundWork(); else resumePreviewsWhenIdle();
+export function setPages(p: PagePatch) {
+  applyPagePatch(p, { get, set, pairComplete, foregroundWork, resumePreviewsWhenIdle });
 }
 export function setStatus(status: string) {
   set({ status });
@@ -2590,6 +2352,7 @@ export function setStatus(status: string) {
 let lastReadyHello: unknown = null;
 
 function takeHostState(st: HostState) {
+  if (st.phase !== 'ready' || st.hello.backend?.available === false) foregroundWork();
   // The host answers but its engine could not start (no Vulkan device): the
   // files still list and thumbnail, nothing develops. Shown as a failure with
   // the host's own words.
@@ -2609,17 +2372,18 @@ function takeHostState(st: HostState) {
       gate: featureGate(unsupported, settingsStore.getState().diBlueCompensation, st.hello.view_options?.includes('no_film') ?? false),
     });
     queueImportPreviews();
+    resumePreviewsWhenIdle();
     // A new host (first start or a restart): re-open the frame from its sidecar.
     if (lastReadyHello !== st.hello) {
       lastReadyHello = st.hello;
       const sel = get().selection;
       if (sel && !get().engineSession) {
-        const gen = ++openGen;
+        const gen = frameOpen.begin();
         void develop(sel, gen);
       } else if (sel) {
         set({ engineSession: null });
         sentParams = null;
-        const gen = ++openGen;
+        const gen = frameOpen.begin();
         void develop(sel, gen);
       }
     }
@@ -2629,17 +2393,50 @@ function takeHostState(st: HostState) {
   }
 }
 
+export async function refreshPackCatalog() {
+  const packList = await packPort().list().catch(() => null);
+  const packStocks: Stock[] = (packList?.packs ?? []).flatMap((pack) => (pack.stocks ?? []).map((stock): Stock => ({
+    id: stock.id,
+    name: stock.name ?? stock.id,
+    stage: stock.stage ?? 'filming',
+    use: stock.use ?? 'still',
+    type: stock.type ?? null,
+    targetPrint: stock.targetPrint ?? null,
+    monochrome: stock.monochrome === true,
+    hasPreviewLUT: false,
+    pack: { id: pack.id, version: pack.version },
+  })));
+  set({ catalog: await loadCatalog(packStocks) });
+  const s = get();
+  const refs = profileRefs(s.sidecar);
+  if (!s.selection || !refs.length) return;
+  // Installing, disabling or removing a version may invalidate the native
+  // roots without changing the pinned sidecar ids. Preserve the last pixels,
+  // but force subsequent engine work to revalidate that exact selection.
+  configuredProfileRefKey = null;
+  renderScheduler.invalidate();
+  try {
+    const { missing } = await resolveProfileRoots(refs);
+    if (get().selection !== s.selection || profileRefKey(profileRefs(get().sidecar)) !== profileRefKey(refs)) return;
+    if (missing.length) reportStaleProfiles(missing);
+    else if (get().stalePacks.length) set({ stalePacks: [] });
+  } catch (e) {
+    if (get().selection === s.selection && profileRefKey(profileRefs(get().sidecar)) === profileRefKey(refs))
+      noteError(tz('Checking pinned profiles', '正在检查锁定的胶片 / 相纸配置'), e);
+  }
+}
+
 export async function boot() {
   // Polarity must be known before a ready notification opens a sidecar.
   // An empty, still-loading catalog is not evidence that a film is negative.
-  set({ catalog: await loadCatalog() });
+  await refreshPackCatalog();
   let stateEvents = 0;
-  host().onState((st) => {
+  hostPort().onState((st) => {
     stateEvents++;
     takeHostState(st);
   });
   try {
-    const initial = await host().state();
+    const initial = await hostPort().state();
     // Events delivered while this request was in flight are newer than its
     // snapshot. A late "starting" reply must never undo a ready notification.
     if (stateEvents === 0) takeHostState(initial);
@@ -2672,6 +2469,11 @@ export const noFilmShown = (s: Pick<SessionState, 'sidecar' | 'pair'>) => s.side
 export function setNoFilm(on: boolean) { if (get().sidecar.noFilm !== on) toggleNoFilm(); }
 export function resetFilmStock() {
   if (get().batchExporting) return;
-  lastUndoAt = 0;
+  resetUndoCoalescing(0);
   setParams((p) => ({ ...p, filmStock: 'kodak_portra_400' }));
 }
+
+// The library hands a page to the editor through app/openCollection, never by
+// importing this module: that dependency direction is what the arch gate checks.
+registerOpenCollectionHandler(openCollection);
+registerSelectionReader(() => get().selection);

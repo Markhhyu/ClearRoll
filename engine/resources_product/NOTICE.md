@@ -1,8 +1,15 @@
 # `engine/resources_product/` — the product's own data
 
-These files are SpektraLab's, not spektrafilm's. `engine/resources/` is spektrafilm's baked output
-(28 profiles, CC BY-SA 4.0, unmodified) and stays that way; nothing here is copied or derived from
-an array in it. Keeping the two directories apart is what keeps that statement true.
+These files are ClearRoll's, not spektrafilm's. `engine/resources/` is spektrafilm's baked output
+(28 profiles, CC BY-SA 4.0, measured arrays unmodified) and stays that way; nothing here is copied
+or derived from an array in it. Keeping the two directories apart is what keeps that statement true.
+
+**Licence.** Every profile in this directory is released under **CC BY-SA 4.0**, like the upstream
+profiles they sit beside: the numbers describe published film and paper behaviour, and anyone may
+reuse or refit them with the same attribution the upstream licence asks for. Each file's
+`metadata.license` says so, and its `metadata.datasource` names what it was built from. The
+manufacturers' publications and trade names remain theirs; see the trademark paragraph at the end.
+The full text is `license/SPEKTRAFILM_LICENSE.txt`.
 
 | File | What it is | Built from |
 |---|---|---|
@@ -42,7 +49,7 @@ The three Fujifilm colour profiles above are **not** upstream spektrafilm profil
 byte-identical to the CC BY-SA profiles in `engine/resources/profiles/`. Their measured curves
 come from Fujifilm publications; the per-dye spectra use the public generic_a donor because
 Fujifilm does not publish per-dye spectra. The published data are the property of Fujifilm;
-the profile preparation is SpektraLab's, released under CC BY-SA 4.0 with attribution to
+the profile preparation is ClearRoll's, released under CC BY-SA 4.0 with attribution to
 Fujifilm, Andrea Volpato (spektrafilm method) and Noah Haasis (Negs extraction).
 
 **In the macOS app, every build since 1.3.3** (2026-10-09; Debug only before that). The engine loads a profile from

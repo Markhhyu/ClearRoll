@@ -5,33 +5,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => {
-  const poolThumb = vi.fn(async () => ({
-    result: { image: { width: 2, height: 1, format: 'rgba8' as const, row_bytes: 8 } },
-    payload: new Uint8Array(8),
-  }));
+  const picture = () => ({ width: 2, height: 1, data: new Uint8Array(8), format: 'rgba8' as const, colorSpace: 'sRGB' });
   return {
-    poolThumb,
-    hostThumb: vi.fn(async () => ({ width: 2, height: 1, data: new Uint8Array(8), colorSpace: 'sRGB' })),
-    poolEnsure: vi.fn(async () => ({ workers: 3, max: 4, states: [] })),
+    poolThumb: vi.fn(async () => picture()),
+    poolProbe: vi.fn(async () => ({ metadata: {} })),
+    hostThumb: vi.fn(async () => picture()),
+    hostProbe: vi.fn(async () => ({ metadata: {} })),
+    poolEnsure: vi.fn(async () => ({ workers: 3 })),
     poolShutdown: vi.fn(async () => {}),
-    poolTransport: vi.fn((_lane: number) => ({ kind: 'tauri' as const, request: poolThumb, restart: vi.fn(async () => {}) })),
   };
 });
 
-vi.mock('../host/client', () => ({
-  host: () => ({ thumbnail: m.hostThumb }),
-  displayImage: (info: { width: number; height: number }, payload: Uint8Array) => ({
-    width: info.width, height: info.height, data: payload, colorSpace: 'sRGB',
-  }),
+vi.mock('../ports/host', () => ({ hostPort: () => ({ thumbnail: m.hostThumb, probe: m.hostProbe }) }));
+vi.mock('../ports/pool', () => ({
+  poolPort: () => ({ maxWorkers: 4, available: () => true, ensure: m.poolEnsure, shutdown: m.poolShutdown, thumbnail: m.poolThumb, probe: m.poolProbe }),
 }));
-vi.mock('../host/pool', () => ({
-  POOL_MAX_WORKERS: 4,
-  poolAvailable: () => true,
-  poolEnsure: m.poolEnsure,
-  poolShutdown: m.poolShutdown,
-  poolTransport: m.poolTransport,
-}));
-vi.mock('./session', () => ({ openCollection: vi.fn(async () => {}) }));
+vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: vi.fn(async () => {}) }));
 
 let expanded: { path: string; name: string; size: number; mtime_ms: number }[] = [];
 
@@ -63,7 +52,6 @@ describe('importPaths previews', () => {
     m.poolThumb.mockClear();
     m.poolEnsure.mockClear();
     m.poolShutdown.mockClear();
-    m.poolTransport.mockClear();
   });
 
   it('keeps small imports on the interactive host', async () => {
@@ -106,9 +94,8 @@ describe('importPaths previews', () => {
     await importPaths(['D:\\Batch']);
     expect(m.poolEnsure).toHaveBeenCalledTimes(1);
     expect((m.poolEnsure.mock.calls[0] as unknown as [number] | undefined)?.[0]).toBeGreaterThanOrEqual(2);
-    expect(m.poolTransport.mock.calls.length).toBeGreaterThan(0);
-    expect(m.poolThumb).toHaveBeenCalledWith('thumbnail', { path: 'D:\\Batch\\scan.JPG', long_edge: 512 }, expect.anything());
-    expect(m.poolThumb).toHaveBeenCalledWith('thumbnail', { path: 'D:\\Batch\\p0.ARW', long_edge: 512, embedded_only: true }, expect.anything());
+    expect(m.poolThumb).toHaveBeenCalledWith(expect.any(Number), 'D:\\Batch\\scan.JPG', 512, false);
+    expect(m.poolThumb).toHaveBeenCalledWith(expect.any(Number), 'D:\\Batch\\p0.ARW', 512, true);
     expect(m.hostThumb).not.toHaveBeenCalled();
     expect(m.poolShutdown).toHaveBeenCalledTimes(1);
   });

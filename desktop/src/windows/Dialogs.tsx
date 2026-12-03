@@ -6,13 +6,14 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useState } from 'react';
 import { PillMenu, ToggleRow } from '../controls/controls';
 import { t, tz } from '../i18n';
-import { hostMessage } from '../host/messages';
+import { hostMessage } from '../i18n/hostMessages';
 import { host } from '../host/client';
 import { platform, type AppPaths } from '../platform';
 import { historyJump, recomputeFilmFormat, requestPrint, setPages, useSession, sessionStore } from '../state/session';
 import { INTERFACE_SCALES, PREVIEW_EDGES, settingsStore, useSettings, SETTINGS_DEFAULT } from '../state/settings';
 import { featureGate } from '@shared/params';
 import { AgentsSettings, MemorySettings, UpdateSettings } from './SettingsPages';
+import { PacksSettings } from './PacksSettings';
 import { SHORTCUT_GROUPS } from './shortcuts';
 import { describeChange } from './history';
 import { diagnosticReport } from './diagnosticReport';
@@ -65,9 +66,9 @@ export function SettingsDialog() {
   return (
     <Frame open={open} onClose={() => setPages({ settingsOpen: false })} title={tz('Settings', '设置')} testId="settings">
       <div className="tabs">
-        {(['general', 'rendering', 'memory', 'diagnostics', 'agents'] as const).map((p) => (
+        {(['general', 'rendering', 'memory', 'diagnostics', 'agents', 'packs'] as const).map((p) => (
           <button key={p} className={page === p ? 'on' : ''} onClick={() => set('settingsPage', p)}>
-            {p === 'general' ? t('setTabGeneral') : p === 'rendering' ? t('setTabRendering') : p === 'memory' ? tz('Memory', '内存') : p === 'agents' ? tz('Agents', '智能体') : t('setTabDiagnostics')}
+            {p === 'general' ? t('setTabGeneral') : p === 'rendering' ? t('setTabRendering') : p === 'memory' ? tz('Memory', '内存') : p === 'agents' ? tz('Agents', '智能体') : p === 'packs' ? tz('Packs', '内容包') : t('setTabDiagnostics')}
           </button>
         ))}
       </div>
@@ -138,10 +139,24 @@ export function SettingsDialog() {
                 onChange={(v) => set('renderPoolWorkers', v)}
                 testId="render-pool-workers"
               />
+              <PillMenu
+                label={tz('GPU memory budget', '显存预算')}
+                value={st.renderGpuBudgetGiB}
+                options={Array.from({ length: 15 }, (_, i) => i + 2).map((n) => ({ value: n, label: `${n} GiB` }))}
+                onChange={(v) => set('renderGpuBudgetGiB', v)}
+                testId="render-pool-vram-budget"
+              />
+              <PillMenu
+                label={tz('Render-host RAM budget', '渲染宿主内存预算')}
+                value={st.renderHostBudgetGiB}
+                options={Array.from({ length: 31 }, (_, i) => i + 2).map((n) => ({ value: n, label: `${n} GiB` }))}
+                onChange={(v) => set('renderHostBudgetGiB', v)}
+                testId="render-pool-rss-budget"
+              />
               <div className="caption">
                 {tz(
-                  'Extra host processes a batch may render in parallel. They start when an export begins and stop when it ends; each one holds a full engine allocation (roughly 0.5–1 GB of graphics memory), so lower this on a small GPU. A single image, editing and the interactive preview always use the main host.',
-                  '批量导出时可并行使用的额外宿主进程数。导出开始时启动、结束时关闭；每个进程都有完整的引擎分配（约 0.5–1 GB 显存），显卡内存较小时请调低。单张编辑与交互预览始终使用主宿主。',
+                  'The app may use fewer background hosts than requested. It estimates demand from the largest photo and reserves room for the editor. If sizing data is missing, export uses the main host only.',
+                  '应用可能会少启动几个后台宿主。它按最大照片估算开销，并为编辑器预留空间。缺少估算所需信息时，只用主宿主导出。',
                 )}
               </div>
             </div>
@@ -235,7 +250,8 @@ export function SettingsDialog() {
           </>
         )}
         {open && page === 'memory' && <MemorySettings />}
-        {open && page === 'agents' && <AgentsSettings />}
+            {open && page === 'agents' && <AgentsSettings />}
+            {open && page === 'packs' && <PacksSettings />}
       </div>
     </Frame>
   );
@@ -253,7 +269,7 @@ export function AboutDialog() {
     if (!open) return;
     void platform().appPaths().then(setPaths);
     void Promise.all(
-      ['SpektraLab-GPL-3.0.txt', 'Profiles-and-LUTs-CC-BY-SA-4.0.txt', 'README.txt'].map(async (name) => {
+      ['ClearRoll-GPL-3.0.txt', 'Profiles-and-LUTs-CC-BY-SA-4.0.txt', 'README.txt'].map(async (name) => {
         try {
           const r = await fetch('assets/licenses/' + name);
           return { name, body: r.ok ? await r.text() : '' };
@@ -264,15 +280,15 @@ export function AboutDialog() {
     ).then(setTexts);
   }, [open]);
   return (
-    <Frame open={open} onClose={() => setPages({ aboutOpen: false })} title="SpektraLab" testId="about">
+    <Frame open={open} onClose={() => setPages({ aboutOpen: false })} title="ClearRoll" testId="about">
       <div className="dialog-body">
         <p>
           {tz('Version', '版本')} {paths?.version ?? '1.10.0'} — {tz('film and print emulation built on the spektrafilm engine.', '基于 spektrafilm 引擎的胶片与相纸模拟。')}
         </p>
         <p className="caption">
           {tz(
-            'SpektraLab is free software under the GNU GPL, version 3 or later. The film and paper profiles are licensed CC BY-SA 4.0; their attribution follows.',
-            'SpektraLab 是依据 GNU GPL 第 3 版或更新版本发布的自由软件。胶片与相纸的特性数据依据 CC BY-SA 4.0 授权，署名如下。',
+            'ClearRoll is free software under the GNU GPL, version 3 or later. The film and paper profiles are licensed CC BY-SA 4.0; their attribution follows.',
+            'ClearRoll 是依据 GNU GPL 第 3 版或更新版本发布的自由软件。胶片与相纸的特性数据依据 CC BY-SA 4.0 授权，署名如下。',
           )}
         </p>
         {texts.map((x) => (
@@ -324,8 +340,8 @@ export function HostFailure() {
             {vulkan && (
               <p className="caption">
                 {tz(
-                  'SpektraLab renders on the GPU through Vulkan. Make sure a Vulkan driver is installed for your graphics card (on Linux: mesa-vulkan-drivers or your vendor’s driver; on Windows: the latest driver from your GPU vendor), then restart the engine.',
-                  'SpektraLab 通过 Vulkan 在 GPU 上渲染。请确认已为显卡安装 Vulkan 驱动（Linux：mesa-vulkan-drivers 或厂商驱动；Windows：显卡厂商的最新驱动），然后重启引擎。',
+                  'ClearRoll renders on the GPU through Vulkan. Make sure a Vulkan driver is installed for your graphics card (on Linux: mesa-vulkan-drivers or your vendor’s driver; on Windows: the latest driver from your GPU vendor), then restart the engine.',
+                  'ClearRoll 通过 Vulkan 在 GPU 上渲染。请确认已为显卡安装 Vulkan 驱动（Linux：mesa-vulkan-drivers 或厂商驱动；Windows：显卡厂商的最新驱动），然后重启引擎。',
                 )}
               </p>
             )}

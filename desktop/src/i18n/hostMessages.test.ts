@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { setLanguage } from '../i18n';
-import { hostMessage } from './messages';
+import { setLanguage } from './index';
+import { hostMessage } from './hostMessages';
 
 afterEach(() => setLanguage('english'));
 

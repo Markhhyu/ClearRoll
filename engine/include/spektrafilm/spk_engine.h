@@ -141,6 +141,11 @@ typedef struct {
 spk_engine* spk_engine_create(const char* resources_dir, void* device);
 void        spk_engine_destroy(spk_engine* engine);
 
+/* Per-frame pack roots, tried after the bundle's `profiles/`. Replaces any
+ * previous list; pass count 0 to return to the bundle alone. The engine copies
+ * the strings, so the caller may free them after the call. */
+void        spk_engine_set_profile_roots(spk_engine* engine, const char* const* roots, size_t count);
+
 /* JSON, engine-owned, valid until the next call on this engine:
  *   capabilities  -> the `capabilities` reply, verbatim
  *   params_schema -> the `params_schema` reply, verbatim

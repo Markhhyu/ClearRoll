@@ -19,8 +19,9 @@ Markhhyu maintains the stable Windows line in this repository. Stable tags use
    in `desktop/`. See the [installer guide](desktop/docs/WINDOWS-INSTALLER.md).
 3. Download the `spektralab-windows-x64` Actions artifact from that commit, or
    use the verified files in `desktop/release/windows/`. Publish the installer
-   and its matching checksum together. Both names include the maintainer so
-   files from the fork and upstream can be identified in a Downloads folder.
+   and its matching checksum together. The installer is named
+   `ClearRoll-<version>-x64-setup.exe`; releases up to v2.3.0 shipped as
+   `SpektraLab-Windows-Markhhyu-<version>-x64-setup.exe`.
 4. From the repository root in Bash, set `version` to the app version and
    `dist` to the directory containing the verified files. With a clean checkout
    of the tested commit, verify the checksum and publish the bilingual notes:
@@ -28,7 +29,7 @@ Markhhyu maintains the stable Windows line in this repository. Stable tags use
    ```bash
    version=$(node -p "require('./desktop/package.json').version")
    dist=desktop/release/windows
-   name="SpektraLab-Windows-Markhhyu-${version}-x64-setup.exe"
+   name="ClearRoll-${version}-x64-setup.exe"
    (cd "$dist" && sha256sum --check "$name.sha256") || exit 1
    notes=$(mktemp)
    python scripts/release_notes.py "$version" > "$notes" || exit 1
@@ -36,6 +37,11 @@ Markhhyu maintains the stable Windows line in this repository. Stable tags use
        --title "v$version" --notes-file "$notes" \
        "$dist/$name" "$dist/$name.sha256"
    ```
+
+The first ClearRoll release installs *beside* an existing SpektraLab installation rather than
+upgrading it: NSIS keys the install directory and the uninstall entry on the product name. Ask
+users to uninstall the old build first; the app's own data (library, edits, sidecars) lives under
+the unchanged identifier `app.spektralab.desktop`, so it carries over.
 
 The v1.9.5 release also keeps the earlier `SpektraLab_1.9.5_x64-setup.exe`
 link. Both installer names on that release contain the same bytes.

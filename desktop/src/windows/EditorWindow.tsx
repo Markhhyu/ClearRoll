@@ -5,8 +5,7 @@ import { Canvas } from '../canvas/Canvas';
 import { LeftRail } from '../panels/LeftRail';
 import { RightRail } from '../panels/RightRail';
 import { useSettings } from '../state/settings';
-import { importPreviews, useSession } from '../state/session';
-import { PreviewBuildStatus } from './PreviewBuildStatus';
+import { useSession } from '../state/session';
 import { Filmstrip } from './Filmstrip';
 import { TopBar } from './TopBar';
 import { AboutDialog, HostFailure, SettingsDialog, HistoryDialog, ShortcutsDialog } from './Dialogs';
@@ -37,7 +36,6 @@ export function EditorWindow() {
           {!right && <PanelResize side="right" />}
           <TopBar />
           <Canvas />
-          <PreviewBuildStatus queue={importPreviews} />
           {!strip && <Filmstrip />}
           <HostFailure />
         </main>

@@ -43,6 +43,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <psapi.h>
 #include <fcntl.h>
 #include <io.h>
 #endif
@@ -73,6 +74,43 @@ constexpr const char* kRenderCore = "native-vulkan";
 #else
 constexpr const char* kRenderCore = "native-metal";
 #endif
+
+void append_host_memory_observations(Json& report) {
+#if defined(_WIN32)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) {
+        report.set("system_physical_available_bytes", Json(double(status.ullAvailPhys)));
+        report.set("system_commit_available_bytes", Json(double(status.ullAvailPageFile)));
+    }
+    // Resolve the Win7+ kernel32 entry directly, adding no PSAPI link/runtime
+    // dependency to either the MSVC or the MinGW host.
+    using GetWorkingSet = BOOL (WINAPI*)(HANDLE, PPROCESS_MEMORY_COUNTERS, DWORD);
+    const auto kernel = GetModuleHandleW(L"kernel32.dll");
+    const auto query = kernel ? reinterpret_cast<GetWorkingSet>(GetProcAddress(kernel, "K32GetProcessMemoryInfo")) : nullptr;
+    PROCESS_MEMORY_COUNTERS counters{};
+    if (query && query(GetCurrentProcess(), &counters, sizeof(counters)))
+        report.set("process_rss_bytes", Json(double(counters.WorkingSetSize)));
+#elif defined(__linux__)
+    auto proc_field = [&](const char* path, const char* prefix, const char* result) {
+        std::ifstream file(path);
+        std::string line;
+        while (std::getline(file, line)) {
+            if (line.rfind(prefix, 0) != 0) continue;
+            std::istringstream field(line.substr(std::strlen(prefix)));
+            uint64_t kib = 0;
+            std::string unit;
+            if ((field >> kib >> unit) && unit == "kB")
+                report.set(result, Json(double(kib) * 1024.0));
+            return;
+        }
+    };
+    proc_field("/proc/self/status", "VmRSS:", "process_rss_bytes");
+    proc_field("/proc/meminfo", "MemAvailable:", "system_physical_available_bytes");
+#else
+    (void)report;
+#endif
+}
 
 // API-SPEC §6's three tiers, by long edge in pixels. `live` targets the
 // interaction budget for a print-side slider drag; `preview` is deliberately
@@ -292,6 +330,8 @@ struct spk_session {
 
 struct spk_engine {
     std::string resources_dir;
+    // Per-frame pack roots, newest open wins; replaced by spk_engine_set_profile_roots.
+    std::vector<std::string> profile_roots;
     Blob blob;
     Colour colour;
     gpu::Gpu* gpu = nullptr;
@@ -515,6 +555,9 @@ struct spk_engine {
 
         Json out = Json::object();
         out.set("total_bytes", Json(double(pool.total_bytes + pool.persistent_bytes)));
+        const auto capacity = gpu ? gpu->device_heap_capacity_bytes() : 0;
+        if (capacity) out.set("device_heap_capacity_bytes", Json(double(capacity)));
+        append_host_memory_observations(out);
         // Temporary-file bytes, not GPU allocations and not additive to total.
         out.set("suspended_bytes", Json(double(suspended_bytes)));
         out.set("pool", std::move(pool_json));
@@ -653,6 +696,15 @@ spk_engine* spk_engine_create(const char* resources_dir, void* device) {
     return engine.release();
 }
 
+void spk_engine_set_profile_roots(spk_engine* engine, const char* const* roots, size_t count) {
+    if (!engine) return;
+    std::lock_guard<std::mutex> guard(engine->lock);
+    engine->profile_roots.clear();
+    for (size_t i = 0; i < count; ++i) {
+        if (roots && roots[i]) engine->profile_roots.emplace_back(roots[i]);
+    }
+}
+
 void spk_engine_destroy(spk_engine* engine) {
     if (!engine) return;
     {
@@ -714,7 +766,7 @@ spk_status spk_warm_up(spk_engine* engine, const char* film_stock, const char* p
     Params params;
     std::string error;
     auto t0 = std::chrono::steady_clock::now();
-    bool ok = init_params(engine->resources_dir, film, print, engine->neutral_filters, params, error);
+    bool ok = init_params(engine->resources_dir, film, print, engine->neutral_filters, params, error, &engine->profile_roots);
     step("profiles", ok, std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - t0).count(), ok ? "" : error);
 
@@ -912,7 +964,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
 
     std::string error;
     if (!init_params(engine->resources_dir, film, print, engine->neutral_filters,
-                     session->params, error)) { g_error = error; return nullptr; }
+                     session->params, error, &engine->profile_roots)) { g_error = error; return nullptr; }
     session->product_defaults = product_defaults;
     // The project convention, applied before the delta so an explicit
     // `output_color_space` still wins: ProPhoto RGB in, **ProPhoto RGB out**.
@@ -2551,7 +2603,7 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         if (!init_params(engine->resources_dir,
                          current.at("film_stock").as_string(),
                          current.at("print_stock").as_string(),
-                         engine->neutral_filters, fresh, error)) {
+                         engine->neutral_filters, fresh, error, &engine->profile_roots)) {
             g_error = error;
             return SPK_ERR_USER;
         }
@@ -2573,7 +2625,7 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         // or restoring the stock curve never compounds a previous process.
         fresh = session->params;
         std::string error;
-        if (!load_profile(engine->resources_dir, fresh.film_stock, fresh.film, error)) {
+        if (!load_profile(engine->resources_dir, fresh.film_stock, fresh.film, error, &engine->profile_roots)) {
             g_error = error; return SPK_ERR_USER;
         }
         apply_delta(fresh, delta);

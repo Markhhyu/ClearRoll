@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { instantPaperStyle } from '@shared/instantFrame';
-import { cardStrips, computeLayout } from './layout';
+import { alignLayoutToTexture, cardStrips, computeLayout } from './layout';
 
 const VIEW = { fit: true, zoom: 1, cx: 0.5, cy: 0.5 };
 
@@ -68,5 +68,66 @@ describe('canvas layout with an instant card', () => {
     const auto = computeLayout({ width: 1000, height: 800 }, { width: 1000, height: 1000 }, GEOMETRY_DEFAULT, false, VIEW, 0,
       'instax_mini', instantPaperStyle('auto'));
     expect(auto.card!.paper).toBe('rgb(250, 250, 249)');
+  });
+});
+
+describe('one texture pixel per canvas device pixel', () => {
+  const native = { width: 7028, height: 4688 };
+  const viewport = { width: 1501, height: 901 };
+  const view = { fit: false, zoom: 0.5, cx: 0.5, cy: 0.5 };
+  const texture = { width: 3514, height: 2344, processedGeometry: GEOMETRY_DEFAULT };
+  // Mirrors the two pixel-center equations in spk_view_geometry and sample16.
+  const lerpAt = (texel: number, sample: (i: number) => number) => {
+    const lo = Math.floor(texel);
+    const fraction = texel - lo;
+    return sample(lo) * (1 - fraction) + sample(lo + 1) * fraction;
+  };
+  const nativeBars = (i: number) => Math.floor(i / 2) % 2;
+  const halfTexture = (i: number) => lerpAt((i + 0.5) * 2 - 0.5, nativeBars);
+  const canvasLinePair = (layout: ReturnType<typeof computeLayout>) => [111, 112].map((x) => {
+    const uv = (x + 0.5 - layout.offset.x) / layout.outSize.width;
+    return lerpAt(uv * texture.width - 0.5, halfTexture);
+  });
+
+  it('preserves full contrast at 50% on an odd-sized viewport', () => {
+    const layout = computeLayout(viewport, native, GEOMETRY_DEFAULT, false, view, 0);
+    expect(layout.offset).toEqual({ x: -1006.5, y: -721.5 });
+    expect(canvasLinePair(layout)).toEqual([0.5, 0.5]);
+    const aligned = alignLayoutToTexture(layout, texture);
+    expect(aligned.outSize).toEqual({ width: 3514, height: 2344 });
+    expect(aligned.offset).toEqual({ x: -1006, y: -721 });
+    expect(canvasLinePair(aligned)).toEqual([1, 0]);
+  });
+
+  it('maps a host-sized fractional-zoom result one-to-one instead of filtering it again', () => {
+    const layout = computeLayout(viewport, native, GEOMETRY_DEFAULT, false, { ...view, zoom: 0.7632 }, 0, 'instax_mini');
+    const host = { ...texture, width: 5364, height: 3578 };
+    const aligned = alignLayoutToTexture(layout, host);
+    expect(layout.outSize.width).not.toBe(host.width);
+    expect(aligned.outSize).toEqual({ width: host.width, height: host.height });
+    expect(aligned.offset.x % 1 || 0).toBe(0);
+    expect(aligned.offset.y % 1 || 0).toBe(0);
+    expect(aligned.card!.width - aligned.card!.margins.left - aligned.card!.margins.right).toBeCloseTo(host.width);
+  });
+
+  it('leaves a scaled preview or stale geometry untouched', () => {
+    const layout = computeLayout(viewport, native, GEOMETRY_DEFAULT, false, view, 0);
+    const scaled = { ...texture, width: 2560, height: 1708 };
+    const stale = { ...texture, processedGeometry: { ...GEOMETRY_DEFAULT, quarterTurns: 1 } };
+    expect(alignLayoutToTexture(layout, scaled)).toBe(layout);
+    expect(alignLayoutToTexture(layout, stale)).toBe(layout);
+    expect(alignLayoutToTexture(layout, null)).toBe(layout);
+  });
+
+  it('moves an instant card and its strips together with the panned picture', () => {
+    const layout = computeLayout(viewport, native, GEOMETRY_DEFAULT, false, { ...view, cx: 0.44, cy: 0.62 }, 0, 'instax_mini');
+    const aligned = alignLayoutToTexture(layout, texture);
+    const image = { ...aligned.offset, ...aligned.outSize };
+    const strips = cardStrips(aligned.card!, image);
+    expect(aligned.offset.x).toBe(Math.round(layout.offset.x));
+    expect(aligned.offset.y).toBe(Math.round(layout.offset.y));
+    expect(aligned.offset.x).toBeCloseTo(aligned.card!.x + aligned.card!.margins.left, 8);
+    expect(aligned.offset.y).toBeCloseTo(aligned.card!.y + aligned.card!.margins.top, 8);
+    expect(strips.find((s) => s.key === 'top')!.y + strips.find((s) => s.key === 'top')!.height).toBeCloseTo(aligned.offset.y, 8);
   });
 });

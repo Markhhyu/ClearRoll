@@ -7,17 +7,50 @@ import { canvasGeometryFor, resolveFilmEdgeParams, sourceGeometryFor } from '@sh
 import type { FileMetadata, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
 import { type FilmParams, type FeatureGate, filmFormatMM, fullDelta, normalizeStockPair } from '@shared/params';
-import { type DecodeSettings, type Sidecar, decodeSidecar, newSidecar } from '@shared/sidecar';
+import { type DecodeSettings, type PackRef, type PackRefs, type Sidecar, decodeSidecar, newSidecar } from '@shared/sidecar';
+import { packLabel } from '@shared/packRefs';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
-import type { StockCatalog } from '@shared/stocks';
+import { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
 import { latitudeRequest } from '@shared/latitude';
-import { buildInstantCaption, instantFrameRequest, type InstantCaptionOptions } from '@shared/instantFrame';
+import { buildInstantCaption, framePaperStyle, instantFrameFamily, instantFrameRequest, type InstantCaptionOptions } from '@shared/instantFrame';
 import { tz } from '../i18n';
 import { host } from '../host/client';
 import type { Transport } from '../host/transport';
 import { baseName, dirName, joinPath, platform } from '../platform';
+import { packPort } from '../ports/packs';
 import { type ExportRecipe, extensionOf, hostFormat, resolveTarget, stem, stockToken } from './recipes';
+
+/** The active picker does not describe a retained version of the same stock.
+ * Use no inferred metadata rather than sending a different version's mode,
+ * grain or paper choice with the frame's correct native profile roots. */
+function catalogForFrame(catalog: StockCatalog, params: FilmParams, packs?: PackRefs): StockCatalog {
+  if (!packs?.film && !packs?.print) return catalog;
+  const incompatible = (stock: StockCatalog['stocks'][number], id: string, pin?: PackRef) =>
+    !!pin && stock.id === id && (stock.pack?.id !== pin.id || stock.pack?.version !== pin.version);
+  const usable = catalog.stocks.filter((stock) => !incompatible(stock, params.filmStock, packs.film) &&
+    !incompatible(stock, params.printStock, packs.print));
+  return usable.length === catalog.stocks.length ? catalog : new StockCatalog(usable);
+}
+
+function normalizeFrameStocks(sidecar: Sidecar, catalog: StockCatalog): FilmParams {
+  const p = sidecar.params;
+  if (!sidecar.packs?.film && !sidecar.packs?.print) return normalizeStockPair(p, catalog);
+  // The stored paper is part of the pinned recipe, not a recommendation.
+  return !p.scanFilm && catalog.isPositive(p.filmStock) ? { ...p, scanFilm: true } : p;
+}
+
+/** The exact pack versions a frame names, resolved to host profile roots. */
+async function profileRootsFor(packs: PackRefs | undefined): Promise<string[]> {
+  const refs: PackRef[] = [packs?.film, packs?.print].filter((ref): ref is PackRef => !!ref);
+  if (!refs.length) return [];
+  const roots = await packPort().profileRoots(refs);
+  if (roots.length < refs.length) {
+    throw new Error(tz(`Pinned content pack unavailable: ${packLabel(refs)}. Install a compatible version or re-link before exporting.`,
+      `锁定的内容包不可用：${packLabel(refs)}。请先安装兼容版本，或重新链接这张照片后再导出。`));
+  }
+  return roots;
+}
 
 export interface FrameToExport {
   path: string;
@@ -43,6 +76,8 @@ export interface FrameToExport {
   scenePlacement?: Record<string, unknown>;
   scenePlacementSide?: 'right';
   sourceGeometry?: Geometry;
+  /** The content packs this frame's film/paper came from. */
+  packs?: PackRefs;
   pair?: HalfFramePair & { printEffects?: boolean };
 }
 
@@ -128,6 +163,7 @@ export async function captureExportFrames(
       const sidecar = active?.sidecar ?? structuredClone(saved == null
         ? isPairPath(path) ? newSidecar() : newPhotoSidecar(catalog, defaults)
         : decodeSidecar(saved));
+      const frameCatalog = catalogForFrame(catalog, sidecar.params, sidecar.packs);
       if (isPairPath(path)) {
         const pair = active?.pair ?? decodePair(await platform().pairLoad(path));
         if (!pair) throw new Error(tz('The half-frame pair recipe cannot be read.', '无法读取半格拼接配方。'));
@@ -140,17 +176,17 @@ export async function captureExportFrames(
           if (!shots[side]?.available) throw new Error(shots[side]?.error ?? tz('A half-frame photograph cannot be read.', '无法读取半格中的照片。'));
         }
         const native = sourcePairLayout(pair, { left: shots.left, right: shots.right }).size;
-        const params = resolvePairParams(normalizeStockPair(sidecar.params, catalog), pair,
-          shots.left?.metadata ?? null, shots.right?.metadata ?? null, catalog);
+        const params = resolvePairParams(normalizeFrameStocks(sidecar, frameCatalog), pair,
+          shots.left?.metadata ?? null, shots.right?.metadata ?? null, frameCatalog);
         const captionMeta = shots.left?.metadata ?? shots.right?.metadata ?? null;
         result.push({ path, frame: structuredClone({ path, session: active?.session, params,
-          adjustments: sidecar.adjustments, ...snapshotGeometry(sidecar, params, frozenGate),
+          adjustments: sidecar.adjustments, ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
           decode: sidecar.decode, gate: frozenGate, native, pair: pairSnapshotFor(pair, params),
           dateTaken: shots.left?.metadata?.datetime_original ?? shots.right?.metadata?.datetime_original,
           caption: captionFor(captionMeta, params.filmStock),
           development: finish.development,
           gloss: finish.gloss,
-          paper: finish.paper,
+          paper: sidecar.border ?? finish.paper,
           scenePlacement: sidecar.placementNeedsFit ? { ...latitudeRequest(params.sceneLatitude), region: pairFitRegion(pair, params.placementIsRight) } : undefined,
           scenePlacementSide: sidecar.placementNeedsFit && params.placementIsRight ? 'right' : undefined,
         }) });
@@ -159,23 +195,23 @@ export async function captureExportFrames(
       const info = active?.native && active.metadata !== undefined ? null : await host().probe(path);
       const native = active?.native ?? (info ? { width: info.width, height: info.height } : undefined);
       if (!native || native.width <= 0 || native.height <= 0) throw new Error(tz('The photograph has no usable dimensions.', '这张照片没有可用的尺寸。'));
-      let params = { ...normalizeStockPair(sidecar.params, catalog) };
+      let params = { ...normalizeFrameStocks(sidecar, frameCatalog) };
       const size = recalculateEffectsAfterCrop ? outputSize(sidecar.geometry, native) : native;
       const aspect = Math.max(size.width, size.height) / Math.max(1, Math.min(size.width, size.height));
       const crop = sidecar.geometry.crop;
       const cropScale = recalculateEffectsAfterCrop ? 1 / Math.max(crop.width, crop.height, 1e-3) : 1;
       params.filmFormatMM = filmFormatMM(params.filmSide, params.sideLengthMM, aspect, cropScale);
-      params = resolveFilmEdgeParams(params, sidecar.geometry, active?.metadata ?? info?.metadata ?? null, catalog, native);
+      params = resolveFilmEdgeParams(params, sidecar.geometry, active?.metadata ?? info?.metadata ?? null, frameCatalog, native);
       const captionMeta = active?.metadata ?? info?.metadata ?? null;
       result.push({ path, frame: structuredClone({
         path, session: active?.session, params, adjustments: sidecar.adjustments,
-        ...snapshotGeometry(sidecar, params, frozenGate),
+        ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
         decode: sidecar.decode, gate: frozenGate, native,
         dateTaken: active?.dateTaken ?? info?.metadata.datetime_original,
         caption: captionFor(captionMeta, params.filmStock),
         development: finish.development,
         gloss: finish.gloss,
-        paper: finish.paper,
+        paper: sidecar.border ?? finish.paper,
         scenePlacement: sidecar.placementNeedsFit ? latitudeRequest(params.placementIsRight ? params.sceneLatitudeOther : params.sceneLatitude) : undefined,
       }) });
     } catch (e) {
@@ -280,6 +316,39 @@ function recipeView(r: ExportRecipe, f: FrameToExport, control: ExportControl) {
   };
 }
 
+export function missingBorderMessage(ref: PackRef): string {
+  const label = packLabel([ref]);
+  return tz(
+    `Missing border pack ${label}. Install it, re-link the frame, or turn off the instant card to export without it.`,
+    `缺少边框包 ${label}。请安装或重新链接，或关闭拍立得卡片后导出。`,
+  );
+}
+
+function instantRequest(recipe: ExportRecipe, frame: FrameToExport, control: ExportControl) {
+  if (recipe.format === 'di' || frame.noFilm || !recipe.instantFrame || !instantFrameFamily(frame.params.filmStock)) return undefined;
+  const ref = frame.packs?.border;
+  const style = framePaperStyle(frame.paper, ref);
+  if (!style && ref) throw new Error(missingBorderMessage(ref));
+  const supportsPaper = !control.frameOptions || control.frameOptions.includes('instant-paper');
+  if (ref && !supportsPaper) {
+    throw new Error(tz('This engine cannot export the pinned border. Update the engine or turn off the instant card.',
+      '当前引擎无法导出锁定边框。请更新引擎，或关闭拍立得卡片后导出。'));
+  }
+  return instantFrameRequest(frame.params.filmStock, true, frame.caption, {
+    development: frame.development, gloss: frame.gloss, paperStyle: supportsPaper ? style : undefined,
+  });
+}
+
+function watermarkRequest(recipe: ExportRecipe, options: readonly string[] | undefined) {
+  if (recipe.format === 'di' || !recipe.watermark?.text) return undefined;
+  const font = recipe.watermark.font;
+  if (font && font !== 'sans' && !options?.includes('watermark-font')) {
+    throw new Error(tz('This engine cannot use the selected watermark font. Update the engine or use Sans.',
+      '当前引擎不支持所选水印字体。请更新引擎，或改用无衬线字体。'));
+  }
+  return recipe.watermark;
+}
+
 export async function exportFrame(
   recipe: ExportRecipe, frame: FrameToExport, catalog: StockCatalog,
   methods: readonly string[] | undefined, control: ExportControl = {},
@@ -291,6 +360,9 @@ export async function exportFrame(
   const cancelled = () => control.cancelled?.() ?? false;
   try {
     if (cancelled()) return { kind: 'cancelled' };
+    const instant = instantRequest(r, f, control);
+    const watermark = watermarkRequest(r, control.frameOptions);
+    const roots = await profileRootsFor(f.packs);
     const view = recipeView(r, f, control);
     if (f.pair && !methods?.includes('open_pair')) throw new Error(tz('This engine cannot export half-frame pairs. Update the engine.', '此引擎无法导出半格拼接，请更新引擎。'));
     if ((r.format === 'tiff' || r.format === 'di') &&
@@ -308,18 +380,21 @@ export async function exportFrame(
     const target = await resolveTarget(dir, base, extensionOf(r), r.existing, (p) => platform().pathExists(p), joinPath);
     if (cancelled()) return { kind: 'cancelled' };
     if (!target) return { kind: 'skipped', path: joinPath(dir, `${base}.${extensionOf(r)}`) };
-    const params = fullDelta(f.params, f.gate, catalog);
+    const params = fullDelta(f.params, f.gate, catalogForFrame(catalog, f.params, f.packs));
     const decode = decodeWire(f.decode, isRawPath(f.path));
-    const job = { session: f.session ?? '', progressId: `export-${Date.now()}-${++exportSerial}` };
+    // Session IDs are local to the interactive host, not portable to a pool
+    // worker. A worker must decode this job's source using the frozen recipe.
+    const session = control.transport ? undefined : f.session;
+    const job = { session: session ?? '', progressId: `export-${Date.now()}-${++exportSerial}` };
     control.active?.(job);
     const transport = control.transport ?? host().transport;
     const res = await transport.request(r.format === 'di' ? 'export_cineon' : 'export_frame', {
-      session: f.session, source_path: f.path, params, decode: decode ?? undefined,
+      session, source_path: f.path, params, decode: decode ?? undefined,
+      profile_roots: roots,
       adjustments: wireAdjustments(f.adjustments), ...view,
       pair: f.pair,
-      instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption,
-        { development: f.development, gloss: f.gloss, paper: f.paper }),
-      watermark: r.format === 'di' || !r.watermark?.text ? undefined : r.watermark,
+      instant_frame: instant,
+      watermark,
       path: target.path, format: hostFormat(r), quality: r.format === 'jpeg' ? r.quality : undefined,
       tiff_compression: r.format === 'tiff' || r.format === 'di' ? r.tiffCompression ?? 'none' : undefined,
       embed_preview: r.format === 'tiff' ? r.embedsPreview ?? false : undefined,
@@ -347,6 +422,9 @@ export async function renderProof(
   if (!methods?.includes('render_proof')) throw new Error(tz('This engine does not support export soft proofing. Update the engine.', '此引擎不支持导出软打样，请更新引擎。'));
   if (recipe.format === 'di' && !methods.includes('export_cineon')) throw new Error(tz('Cineon Digital Intermediate proofing is not available on this engine.', '此引擎不支持 Cineon 数字中间片软打样。'));
   const r = structuredClone(recipe), f = structuredClone(frame);
+  const instant = instantRequest(r, f, control);
+  const watermark = watermarkRequest(r, control.frameOptions);
+  const roots = await profileRootsFor(f.packs);
   const view = recipeView(r, f, control);
   if (f.pair && !methods.includes('open_pair')) throw new Error(tz('This engine cannot soft-proof half-frame pairs. Update the engine.', '此引擎无法对半格拼接进行软打样，请更新引擎。'));
   const job = { session: f.session ?? '', progressId: `proof-${Date.now()}-${++exportSerial}` };
@@ -354,13 +432,13 @@ export async function renderProof(
   control.active?.(job);
   try {
     const proof = await host().renderProof({
-      session: f.session, source_path: f.path, params: fullDelta(f.params, f.gate, catalog),
+      session: f.session, source_path: f.path, params: fullDelta(f.params, f.gate, catalogForFrame(catalog, f.params, f.packs)),
+      profile_roots: roots,
       decode: decodeWire(f.decode, isRawPath(f.path)) ?? undefined,
       adjustments: wireAdjustments(f.adjustments), ...view, format: r.format === 'di' ? 'di' : hostFormat(r),
       pair: f.pair,
-      instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption,
-        { development: f.development, gloss: f.gloss, paper: f.paper }),
-      watermark: r.format === 'di' || !r.watermark?.text ? undefined : r.watermark,
+      instant_frame: instant,
+      watermark,
       color_space: r.colorSpace, long_edge: r.format === 'di' ? 0 : r.longEdge,
       display, proof_long_edge: Math.max(1, Math.min(4096, Math.ceil(edge))), generation, progress_id: job.progressId,
     });

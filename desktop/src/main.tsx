@@ -5,14 +5,35 @@ import { createRoot } from 'react-dom/client';
 import './styles/theme.css';
 import { setLanguage } from './i18n';
 import { settingsStore } from './state/settings';
-import { boot } from './state/session';
-import { bootLibrary } from './state/library';
+import { boot, setPreviewLibraryVisible } from './state/session';
+import { bootLibrary, libraryStore } from './state/library';
 import { bootPresets } from './state/presets';
+import { bootPackBorders } from './state/borders';
 import { EditorWindow } from './windows/EditorWindow';
 import { installKeys, webviewOwnsMenuKeys } from './windows/keys';
 import { MENU_CHORDS, installMenu, refreshRecentMenu } from './windows/menus';
 import { inTauri } from './host/transport';
 import { useSettings } from './state/settings';
+import { installHostPort } from './ports/host';
+import { installFrameCachePort } from './ports/frameCache';
+import { installPoolPort } from './ports/pool';
+import { installSettingsPort } from './ports/settings';
+import { installCatalogPort } from './ports/catalog';
+import { installPackPort } from './ports/packs';
+import { createTauriHostPort } from './adapters/host/tauriHostPort';
+import { createTauriFrameCachePort } from './adapters/frameCache/tauriFrameCache';
+import { createTauriPoolPort } from './adapters/pool/tauriPool';
+import { createTauriSettingsPort } from './adapters/settings/tauriSettings';
+import { createSqliteCatalogPort } from './adapters/catalog/sqliteCatalog';
+import { createTauriPackPort } from './adapters/packs/tauriPacks';
+
+// The composition root: the one place that knows which adapter is in use.
+installHostPort(createTauriHostPort());
+installFrameCachePort(createTauriFrameCachePort());
+installPoolPort(createTauriPoolPort());
+installSettingsPort(createTauriSettingsPort());
+installCatalogPort(createSqliteCatalogPort());
+installPackPort(createTauriPackPort());
 
 function applySettings() {
   const s = settingsStore.getState();
@@ -44,6 +65,13 @@ settingsStore.subscribe((s) => {
 installKeys(inTauri() && !webviewOwnsMenuKeys() ? MENU_CHORDS : new Set());
 if (inTauri()) void installMenu();
 
+// All ways into the Library (tab, native menu, import and keyboard) share
+// the same visibility state; keep the editor's selection independent of it.
+setPreviewLibraryVisible(libraryStore.getState().open);
+libraryStore.subscribe((state, previous) => {
+  if (state.open !== previous.open) setPreviewLibraryVisible(state.open);
+});
+
 // The webview's own context menu (Reload / Inspect) is not the app's.
 if (import.meta.env.PROD) window.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -62,6 +90,7 @@ createRoot(document.getElementById('root')!).render(
 void boot();
 void bootLibrary();
   void bootPresets();
+  void bootPackBorders();
 
 // For the layout harness and for debugging from the webview inspector.
 import { sessionStore } from './state/session';

@@ -6,13 +6,14 @@ import { newSidecar } from '@shared/sidecar';
 
 const fake = vi.hoisted(() => ({
   setParams: vi.fn(async () => ({})), renderView: vi.fn(), render: vi.fn(),
-  open: vi.fn(), close: vi.fn(async () => {}), thumbnail: vi.fn(), logs: [] as string[],
+  open: vi.fn(), close: vi.fn(async () => {}), thumbnail: vi.fn(), sidecarLoad: vi.fn<() => Promise<unknown>>(), logs: [] as string[],
   frames: { print: null as RenderReply | null, original: null as RenderReply | null },
 }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => fake }));
-vi.mock('./frames', () => ({ frameImages: fake.frames, makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => fake }));
+vi.mock('./frames', () => ({ frameImages: fake.frames }));
+vi.mock('../image/thumbnail', () => ({ makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
 vi.mock('../platform', () => ({
-  platform: () => ({ log: (_level: string, message: string) => fake.logs.push(message), sidecarSave: async () => '', sidecarLoad: async () => null }),
+  platform: () => ({ log: (_level: string, message: string) => fake.logs.push(message), sidecarSave: async () => '', sidecarLoad: fake.sidecarLoad }),
   baseName: (path: string) => path.split('/').pop(), dirName: () => '/owned',
 }));
 
@@ -26,6 +27,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   vi.stubGlobal('window', { addEventListener: vi.fn() });
   fake.frames.print = null;
+  fake.frames.original = null;
+  fake.sidecarLoad.mockReset().mockResolvedValue(null);
   fake.logs.length = 0;
   fake.renderView.mockReset().mockResolvedValue(frame(200));
   session = await import('./session');
@@ -123,6 +126,29 @@ describe('processed preview scheduling', () => {
     expect(fake.renderView).toHaveBeenCalledOnce();
   });
 
+  it('keeps the current picture until a fractional zoom or local edit has a detailed replacement', async () => {
+    session.sessionStore.setState({ nativeSize: { width: 7028, height: 4688 }, maxTextureSize: 8192 });
+    await session.requestPrint();
+    const old = fake.frames.print;
+    fake.renderView.mockClear();
+    let release!: (reply: RenderReply) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    session.setView({ fit: false, zoom: 0.7632 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.frames.print).toBe(old);
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ long_edge: 5364 }));
+    release({ ...frame(201), width: 5364, height: 3578, tier: 'full' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.sessionStore.getState().badge).toBe('full');
+    expect(fake.frames.print?.width).toBe(5364);
+    fake.renderView.mockClear();
+    session.setAdjustments((a) => ({ ...a, exposure: 0.2 }), { full: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ long_edge: 5364,
+      adjustments: expect.objectContaining({ exposure: 0.2 }) }));
+    expect(fake.renderView.mock.calls.some((c) => c[1] === 'live')).toBe(false);
+  });
+
   it('bounds high-DPI Fit and native zoom to the actual texture limit', () => {
     session.sessionStore.setState({ nativeSize: { width: 10000, height: 7000 }, maxTextureSize: 4096,
       canvasPx: { width: 5500, height: 3600 } });
@@ -166,23 +192,23 @@ describe('processed preview scheduling', () => {
     expect(session.sessionStore.getState().imageVersion).toBe(2);
   });
 
-  // TODO(P0-4): the mocked host here cannot reach paintCameraPreview's host() call
-  // (it throws before recording); cover this path in the e2e probe instead.
-  it.skip('paints the embedded camera preview before the engine open is sent', async () => {
+  it('paints the embedded camera preview before the engine open is sent', async () => {
     let resolveOpen!: (value: unknown) => void;
     fake.thumbnail.mockResolvedValue(frame(50));
-    const frames = fake.frames as unknown as { original: RenderReply | null; print: RenderReply | null };
-    fake.frames.original = null;
+    // A saved film-edge seed keeps real WebCrypto off this fake-timer path.
+    const saved = newSidecar();
+    saved.params.filmEdge.seeded = true;
+    fake.sidecarLoad.mockResolvedValue(saved);
     fake.open.mockImplementation(() => new Promise((resolve) => { resolveOpen = resolve; }));
-    session.sessionStore.setState({ selection: null, engineSession: null,
-      hello: { methods: ['render_view'], thumbnail_options: ['embedded-only'] } as HelloResult });
+    const hello = { methods: ['render_view'], thumbnail_options: ['embedded-only'] } as HelloResult;
+    session.sessionStore.setState({ selection: null, engineSession: null, hello, hostState: { phase: 'ready', hello } });
     const opening = session.select('/owned/new.ARW');
     await vi.advanceTimersByTimeAsync(0);
     expect(fake.thumbnail).toHaveBeenCalledWith('/owned/new.ARW', 512, true);
     const thumbnailOrder = fake.thumbnail.mock.invocationCallOrder[0]!;
     const openOrder = fake.open.mock.invocationCallOrder[0]!;
     expect(thumbnailOrder).toBeLessThan(openOrder);
-    expect(frames.original?.data[0]).toBe(50);
+    expect(fake.frames.original?.data[0]).toBe(50);
     expect(fake.logs.some((message) => message.includes('"source":"camera-preview"'))).toBe(true);
     resolveOpen({ session: 'new', width: 1, height: 1, kind: 'raw', metadata: {}, params: {}, timings_ms: {} });
     await opening;

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import { pairSnapshotFor } from '@shared/pair';
 import { fullDelta, pickedFilmParams } from '@shared/params';
-import { paintOutput } from '../canvas/colorSpace';
+import { paintOutput } from '../image/colorSpace';
 import { captureExportFrames, renderProof, type ExportJob } from '../export/exporter';
 import { instantCaptionSettings } from '../export/captionSettings';
 import { DEFAULT_RECIPES } from '../export/recipes';
@@ -74,7 +74,7 @@ function TrialSheet({ close }: { close: () => void }) {
         native: nativeSize ?? undefined, metadata, pair, pairInfo,
       }, catalog, gate, recalculate, () => obsolete, settingsStore.getState(),
       instantCaptionSettings(),
-      { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper: settingsStore.getState().instantPaper });
+      { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper: sidecar.border ?? settingsStore.getState().instantPaper });
       if (!item || 'error' in item) throw Error(item?.error ?? tz('Cancelled', '已取消'));
       const frame = item.frame;
       const display = source.displaySpace ?? 'srgb';

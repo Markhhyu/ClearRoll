@@ -14,7 +14,7 @@ const MAX_IMAGE: usize = 64 * 1024 * 1024;
 const MAX_HEADER: usize = 1024 * 1024;
 const DEFAULT_CAP: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_CAP: u64 = 64 * 1024 * 1024 * 1024;
-const CUSTOM_SUBDIR: &str = "SpektraLab-Frames-v1";
+const CUSTOM_SUBDIR: &str = "ClearRoll-Frames-v1";
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Serialize, Deserialize)]

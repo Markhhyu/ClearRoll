@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { host } from '../host/client';
 import { inTauri } from '../host/transport';
 import { platform } from '../platform';
@@ -102,7 +101,7 @@ export function MemorySettings() {
         </div>
         <p className="caption mono" style={{ overflowWrap: 'anywhere' }}>{cache.path}</p>
         <p className="caption">{tz('Only rendered previews are cached; originals, edits and exports are kept separately. Entries are checked and evicted by least recent use. Clearing does not delete photographs or edits.', '这里只缓存渲染预览，原片、编辑参数和导出文件独立保存。缓存按校验及最近使用情况管理；清空不会删除照片或编辑参数。')}</p>
-        <p className="caption">{tz('New previews go into a SpektraLab subfolder. To free space in the current folder, clear its previews before switching.', '新预览会写入所选目录下的 SpektraLab 子目录。如需释放当前目录的空间，请先清空显示缓存再切换。')}</p>
+        <p className="caption">{tz('New previews go into a ClearRoll subfolder. To free space in the current folder, clear its previews before switching.', '新预览会写入所选目录下的 SpektraLab 子目录。如需释放当前目录的空间，请先清空显示缓存再切换。')}</p>
       </> : <p className="caption">{!inTauri()
         ? tz('Available in the desktop application.', '此功能在桌面应用中可用。')
         : cacheLoading ? tz('Loading display cache…', '正在加载显示缓存…')
@@ -143,14 +142,17 @@ export function AgentsSettings() {
   const [notice, setNotice] = useState('');
   useEffect(() => {
     let alive = true;
-    if (inTauri()) void invoke<AgentAccess>('agent_access_get').then((v) => { if (alive) setAccess(v); }).catch((e) => { if (alive) setError(String(e)); });
+    if (inTauri()) void platform().agentAccessGet().then((v) => {
+      const access = v as AgentAccess;
+      if (alive) setAccess(access);
+    }).catch((e) => { if (alive) setError(String(e)); });
     return () => { alive = false; };
   }, []);
   const action = async (fn: () => Promise<void>) => { setBusy(true); setError(''); setNotice(''); try { await fn(); } catch (e) { setError(String(e)); } finally { setBusy(false); } };
   return <div className="settings-group">
     <h3>{tz('Command line and agents', '命令行与智能体')}</h3>
     <ToggleRow label={tz('Allow local command line and agent access', '允许本地命令行及智能体访问')} on={access?.enabled ?? false} disabled={!access || busy}
-      onChange={(enabled) => void action(async () => setAccess(await invoke<AgentAccess>('agent_access_set', { enabled })))} />
+      onChange={(enabled) => void action(async () => setAccess(await platform().agentAccessSet(enabled) as AgentAccess))} />
     <p className="caption">{tz('Off by default. When enabled, local tools can read images and saved edits, change edits, and export through the same engine. No network listener is opened. App and agent batch operations share an exclusive workspace lock.', '默认关闭。开启后，本地工具可读取照片及编辑参数、修改参数，并通过同一引擎导出。不会打开网络监听；应用和智能体批量操作共用独占工作区锁。')}</p>
     {!access ? <p className="caption">{!inTauri()
       ? tz('Available in the desktop application.', '此功能在桌面应用中可用。')
@@ -158,8 +160,8 @@ export function AgentsSettings() {
         : tz('Loading local tool settings…', '正在加载本地工具设置…')}</p> : <>
       {!access.runtime_available && <p className="caption" role="status">{tz('This build does not include the agent runtime.', '此构建尚未包含智能体运行环境。')}</p>}
       <div className="row" style={{ gap: 8 }}>
-        <button className="btn" disabled={busy || !access.runtime_available} onClick={() => void action(async () => { const p = await invoke<string>('agent_cli_install'); setNotice(`${tz('Command installed', '已安装命令')}: ${p}`); })}>{tz('Install command', '安装命令')}</button>
-        <button className="btn" disabled={busy} onClick={() => void action(async () => { await invoke('agent_cli_uninstall'); setNotice(tz('Managed command removed.', '已移除本应用安装的命令。')); })}>{tz('Remove command', '移除命令')}</button>
+        <button className="btn" disabled={busy || !access.runtime_available} onClick={() => void action(async () => { const p = await platform().agentCliInstall(); setNotice(`${tz('Command installed', '已安装命令')}: ${p}`); })}>{tz('Install command', '安装命令')}</button>
+        <button className="btn" disabled={busy} onClick={() => void action(async () => { await platform().agentCliUninstall(); setNotice(tz('Managed command removed.', '已移除本应用安装的命令。')); })}>{tz('Remove command', '移除命令')}</button>
       </div>
       <p className="caption mono" style={{ overflowWrap: 'anywhere' }}>{access.executable}</p>
       <p className="caption">{tz('The command wrapper points to this copy of the app; reinstall it after moving the app. Your PATH is not modified.', '命令指向当前这份应用，移动应用后请重新安装命令。此操作不会修改 PATH。')}</p>

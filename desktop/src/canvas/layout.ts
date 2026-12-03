@@ -110,6 +110,31 @@ export function computeLayout(
   return { viewport, offset: { x: ox, y: oy }, outSize, out, zoom, fitZoom, display, native, card };
 }
 
+/** A host-sized print already has one texel per device pixel. A fractional
+ * placement would bilinearly filter it again at the same size. Keep the
+ * picture, hit targets and optional card on the same device-pixel anchor. */
+export function alignLayoutToTexture(
+  layout: Layout,
+  texture: { width: number; height: number; processedGeometry?: Geometry } | null,
+): Layout {
+  const g = texture?.processedGeometry;
+  if (!texture || !g) return layout;
+  const dw = texture.width - layout.outSize.width, dh = texture.height - layout.outSize.height;
+  // The native readback rounds both dimensions, so a fractional zoom usually
+  // leaves a subpixel discrepancy even when the host sized the image for us.
+  if (Math.abs(dw) > 1.5 || Math.abs(dh) > 1.5) return layout;
+  const d = layout.display;
+  if (g.angle !== d.angle || g.quarterTurns !== d.quarterTurns || g.flipH !== d.flipH || g.flipV !== d.flipV
+    || g.crop.x !== d.crop.x || g.crop.y !== d.crop.y || g.crop.width !== d.crop.width || g.crop.height !== d.crop.height)
+    return layout;
+  const x = Math.round(layout.offset.x), y = Math.round(layout.offset.y);
+  const dx = x - layout.offset.x, dy = y - layout.offset.y;
+  if (!dx && !dy && !dw && !dh) return layout;
+  const card = layout.card ? { ...layout.card, x: layout.card.x + dx, y: layout.card.y + dy,
+    width: layout.card.width + dw, height: layout.card.height + dh } : null;
+  return { ...layout, offset: { x, y }, outSize: { width: texture.width, height: texture.height }, card };
+}
+
 export interface CardStrip {
   key: 'top' | 'right' | 'bottom' | 'left';
   x: number;

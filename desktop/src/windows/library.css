@@ -122,6 +122,8 @@
   overflow-y: auto;
 }
 
+.library-more-photos { grid-column: 1 / -1; justify-self: center; }
+
 .library-cell {
   display: flex;
   flex-direction: column;

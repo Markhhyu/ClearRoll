@@ -3,9 +3,10 @@ import { ALL_FEATURES, featureGate, fullDelta } from '@shared/params';
 import { wireAdjustments } from '@shared/adjustments';
 import { createLocalAdjustment } from '@shared/localAdjust';
 import { encodeSidecar, newSidecar } from '@shared/sidecar';
-import { StockCatalog } from '@shared/stocks';
+import { StockCatalog, type Stock } from '@shared/stocks';
 import { captureExportFrames, exportFrame, renderProof, hostWrites, type FrameToExport } from './exporter';
 import { DEFAULT_RECIPES } from './recipes';
+import { registerPackPaperStyles, type InstantPaperStyle } from '@shared/instantFrame';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { newHole, newPair, pairFitRegion } from '@shared/pair';
 import type * as PlatformModule from '../platform';
@@ -19,6 +20,8 @@ const fake = vi.hoisted(() => ({
 vi.mock('../host/client', () => ({ host: () => ({
   transport: { request: fake.request }, renderProof: fake.renderProof, open: fake.open, close: fake.close, probe: fake.probe,
 }) }));
+const packFake = vi.hoisted(() => ({ profileRoots: vi.fn() }));
+vi.mock('../ports/packs', () => ({ packPort: () => packFake }));
 vi.mock('../platform', async (original) => ({
   ...await original<typeof PlatformModule>(), platform: () => fake,
 }));
@@ -39,6 +42,8 @@ function deferred<T>() {
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  registerPackPaperStyles([]);
+  packFake.profileRoots.mockResolvedValue([]);
   fake.ensureDir.mockResolvedValue(undefined);
   fake.pathExists.mockResolvedValue(false);
   fake.sidecarLoad.mockResolvedValue(null);
@@ -47,6 +52,120 @@ beforeEach(() => {
   fake.close.mockResolvedValue(undefined);
   fake.request.mockResolvedValue({ result: { path: 'D:/out/image.jpg', width: 3000, height: 2000,
     bytes: 123, timings_ms: { total: 123 } }, payload: new Uint8Array() });
+});
+
+describe('export with content packs', () => {
+  it('sends the pinned version roots with the export request', async () => {
+    const film: Stock = { id: 'portra_pack', name: 'Portra pack', stage: 'filming', use: 'still',
+      type: 'negative', hasPreviewLUT: false, pack: { id: 'org.example.p', version: '1.0.0' } };
+    const local = new StockCatalog([film]);
+    const f = frame();
+    f.params = { ...f.params, filmStock: 'portra_pack' };
+    f.packs = { film: { id: 'org.example.p', version: '0.9.0' } };
+    packFake.profileRoots.mockResolvedValue(['C:/Packs/org.example.p/0.9.0/files']);
+    await exportFrame(recipe(), f, local, ['export_frame']);
+    expect(packFake.profileRoots).toHaveBeenCalledWith([{ id: 'org.example.p', version: '0.9.0' }]);
+    expect(fake.request.mock.calls[0]![1]).toMatchObject({ profile_roots: ['C:/Packs/org.example.p/0.9.0/files'] });
+  });
+
+  it('does not use active profile metadata to rewrite a retained offline version', async () => {
+    const retained = { id: 'org.example.retained', version: '1.0.0' };
+    const active = { ...retained, version: '2.0.0' };
+    const local = new StockCatalog([
+      { id: 'versioned_stock', name: 'Version 2', stage: 'filming', use: 'still',
+        type: 'positive', monochrome: true, hasPreviewLUT: false, targetPrint: 'silver', pack: active },
+      { id: 'silver', name: 'Silver', stage: 'printing', use: 'still', monochrome: true, hasPreviewLUT: false },
+      { id: 'my-paper', name: 'Old colour paper', stage: 'printing', use: 'still', hasPreviewLUT: false },
+    ]);
+    const sidecar = newSidecar();
+    sidecar.params = { ...sidecar.params, filmStock: 'versioned_stock', printStock: 'my-paper', scanFilm: false,
+      grainActive: true, effects: { ...sidecar.params.effects, grainLayered: true } };
+    sidecar.packs = { film: retained };
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(sidecar));
+    packFake.profileRoots.mockResolvedValue(['C:/Packs/org.example.retained/1.0.0/files']);
+    const [result] = await captureExportFrames(['D:/photos/retained.NEF'], null, local, ALL_FEATURES, false);
+    if (!result || 'error' in result) throw new Error('expected an immutable export frame');
+    expect(result.frame.params).toMatchObject({ scanFilm: false, printStock: 'my-paper' });
+    await exportFrame(recipe(), result.frame, local, ['export_frame']);
+    expect(fake.request.mock.calls[0]?.[1]).toMatchObject({
+      profile_roots: ['C:/Packs/org.example.retained/1.0.0/files'],
+      params: { scan_film: false, print_stock: 'my-paper', grain_sublayers_active: true },
+    });
+  });
+
+  it('gives built-in frames an explicit empty roots list rather than inheriting the editor’s paths', async () => {
+    const f = frame();
+    await exportFrame(recipe(), f, catalog, ['export_frame']);
+    expect(fake.request.mock.calls[0]![1]).toHaveProperty('profile_roots', []);
+    fake.renderProof.mockResolvedValue({ proof: { generation: 1 } });
+    await renderProof(recipe(), f, catalog, ['render_proof'], 'srgb', 512, 1);
+    expect(fake.renderProof.mock.calls[0]![0]).toHaveProperty('profile_roots', []);
+    expect(packFake.profileRoots).not.toHaveBeenCalled();
+  });
+
+  it('exports a retained exact pin even when the compatible stock picker has no row', async () => {
+    const pin = { id: 'org.example.profile', version: '1.0.0' };
+    const f = frame();
+    f.params = { ...f.params, filmStock: 'retained_profile' };
+    f.packs = { film: pin };
+    packFake.profileRoots.mockResolvedValue(['C:/Packs/profile/1.0.0/files']);
+    expect(await exportFrame(recipe(), f, catalog, ['export_frame'])).toMatchObject({ kind: 'written' });
+    expect(packFake.profileRoots).toHaveBeenCalledWith([pin]);
+    expect(fake.request.mock.calls[0]?.[1]).toMatchObject({
+      profile_roots: ['C:/Packs/profile/1.0.0/files'], params: { film_stock: 'retained_profile' },
+    });
+  });
+
+  it('fails the frame when the pinned version is gone', async () => {
+    const film: Stock = { id: 'portra_pack', name: 'Portra pack', stage: 'filming', use: 'still',
+      type: 'negative', hasPreviewLUT: false, pack: { id: 'org.example.p', version: '1.0.0' } };
+    const local = new StockCatalog([film]);
+    const f = frame();
+    f.params = { ...f.params, filmStock: 'portra_pack' };
+    f.packs = { film: { id: 'org.example.p', version: '0.9.0' } };
+    packFake.profileRoots.mockResolvedValue([]);
+    const outcome = await exportFrame(recipe(), f, local, ['export_frame']);
+    expect(outcome).toMatchObject({ kind: 'failed' });
+    expect(fake.request).not.toHaveBeenCalled();
+  });
+});
+
+describe('an instant border pinned to a content pack', () => {
+  const pinned = { id: 'org.example.border', version: '1.0.0' };
+  const active = { ...pinned, version: '2.0.0' };
+  const bias = (pack: typeof pinned, red: number): InstantPaperStyle => ({
+    id: 'custom-card', name: { en: 'Card', zh: '卡片' }, group: 'classic',
+    base: [red, 70, 80], accent: [1, 2, 3], ink: [4, 5, 6],
+    pattern: 'solid', frequency: 0, duty: 0, pack,
+  });
+  const f = (pack = pinned) => {
+    const photo = frame();
+    photo.params.filmStock = 'polaroid_600';
+    photo.paper = 'custom-card';
+    photo.packs = { border: pack };
+    return photo;
+  };
+  const r = () => ({ ...recipe(), instantFrame: true });
+
+  it('refuses a missing pinned border, but allows explicit export without the card', async () => {
+    registerPackPaperStyles([bias(active, 222)]);
+    const result = await exportFrame(r(), f(), catalog, ['export_frame']);
+    expect(result).toMatchObject({ kind: 'failed', message: expect.stringContaining('org.example.border') });
+    expect(fake.request).not.toHaveBeenCalled();
+    await expect(renderProof(r(), f(), catalog, ['render_proof'], 'srgb', 512, 1)).rejects.toThrow('1.0.0');
+    expect(fake.renderProof).not.toHaveBeenCalled();
+    expect(await exportFrame({ ...r(), instantFrame: false }, f(), catalog, ['export_frame'])).toMatchObject({ kind: 'written' });
+    expect(fake.request.mock.calls[0]?.[1].instant_frame).toBeUndefined();
+  });
+
+  it('sends each frame’s exact retained style as numbers, never an unknown built-in id', async () => {
+    registerPackPaperStyles([bias(active, 222)], [bias(pinned, 111)]);
+    await exportFrame(r(), f(), catalog, ['export_frame']);
+    await exportFrame(r(), f(active), catalog, ['export_frame']);
+    const requests = fake.request.mock.calls.map(([, payload]) => payload.instant_frame);
+    expect(requests.map((request) => request.paper_style.base)).toEqual([[111, 70, 80], [222, 70, 80]]);
+    expect(requests.every((request) => !('paper' in request))).toBe(true);
+  });
 });
 
 describe('export without film simulation', () => {
@@ -206,6 +325,22 @@ describe('host frame export', () => {
     expect(proof.adjustments.localAdjustments).toEqual(f.adjustments.local);
     expect(proof.adjustments).not.toHaveProperty('local');
   });
+  it('does not send an editor-owned session to another host during a two-frame batch', async () => {
+    const editorFrame = frame();
+    const otherFrame = { ...frame(), path: 'D:/photos/b.NEF', session: undefined };
+    const laneRequest = vi.fn<typeof fake.request>().mockImplementation(async (_method, args) => {
+      if (args.session !== undefined) throw new Error(`no session '${args.session}'`);
+      return { result: { path: args.path, width: 3000, height: 2000 }, payload: new Uint8Array() };
+    });
+    const active = vi.fn();
+    const outcomes = await Promise.all([editorFrame, otherFrame].map((item) =>
+      exportFrame(recipe(), item, catalog, ['export_frame'], { active, transport: { request: laneRequest } })));
+    expect(outcomes.map((outcome) => outcome.kind)).toEqual(['written', 'written']);
+    expect(laneRequest.mock.calls.map(([, args]) => args.source_path)).toEqual([editorFrame.path, otherFrame.path]);
+    expect(active).toHaveBeenCalledWith({ session: '', progressId: expect.any(String) });
+    expect(editorFrame.session).toBe('editor');
+  });
+
   it('uses source_path for a private job and exposes an empty session cancellation key', async () => {
     const f = frame(); delete f.session;
     const active = vi.fn();

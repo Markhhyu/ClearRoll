@@ -1,65 +1,293 @@
-# SpektraLab Windows
+<p align="center">
+  <a href="screenshots/Screenshot_ZH_HANS.webp"><img src="screenshots/Screenshot_ZH_HANS.webp" width="100%" alt="ClearRoll 正在处理一张 4500 万像素的夜景：柯达 Portra 160 负片、Vision 2383 相纸，颗粒与光晕都由引擎渲染"></a>
+</p>
 
-[English](README.md) · [下载 Windows x64 安装包](https://github.com/Markhhyu/SpektraLab-Windows/releases/latest) · [版本记录](RELEASES.md) · [实现架构](ARCHITECTURE.md)
+<h1 align="center">ClearRoll</h1>
 
-用数码相机的 RAW 体验从胶片曝光到相纸放大的过程。你可以换卷、增感、换相纸、给主体刷蒙版，再把选好的设置用在一组照片上。
+<p align="center"><b>把一张相机 RAW 当作胶片曝光来冲洗，再决定怎么放大成照片。</b><br>
+一个桌面暗房：胶片、相纸与扫描的光谱模拟，跑在 GPU 上，支持 Windows 与 Linux。</p>
 
-这是由 [Markhhyu](https://github.com/Markhhyu) 独立维护的 Windows 版本，起点是上游的 [SpektraLab Windows v1.3.4-beta.3](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v1.3.4-beta.3)。本仓库独立发布，持续改进不同胶片的曝光响应、RAW 高光处理和 Windows 下的选片修图体验。
+<p align="center">
+  <a href="README.md">English</a> ·
+  <a href="../../releases/latest">下载</a> ·
+  <a href="../../releases">版本记录</a> ·
+  <a href="ARCHITECTURE.md">实现架构</a> ·
+  <a href="../../issues">问题反馈</a> ·
+  <a href="#交流">交流</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/github/v/release/Markhhyu/ClearRoll?style=flat-square&label=release" alt="最新版本">
+  <img src="https://img.shields.io/github/downloads/Markhhyu/ClearRoll/total?style=flat-square" alt="下载次数">
+  <img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square" alt="GPL-3.0-or-later">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey?style=flat-square" alt="Windows 与 Linux">
+</p>
+
+## 这是什么
+
+ClearRoll 把传感器记录下来的光送进一层虚拟胶片和一次虚拟放大。你挑一款片种——Portra、Ektar、
+Tri-X、Ektachrome、VISION3、CineStill、拍立得——再挑它放大到哪种相纸，然后像在暗房里一样工作：
+曝光、配光、显影、局部蒙版、裁切，最后得到一个文件。
+
+**胶片的响应是算出来的，不是查表查出来的。** 市面上多数「胶片预设」是把画面乘上一条曲线；
+ClearRoll 让场景光穿过该胶片实测的光谱感光度（81 个波长），积分成染料密度，显影成负片，
+再经过建模的放大机在 RA-4 相纸上曝光，最后扫描成片。颗粒来自片种公开的 RMS 颗粒度，
+光晕来自背反射模型；导出的 `.cube` 是**放相的结果**，而不是拿来套在画面上的 LUT。
+正因如此，高光的肩部是数据表画的那条肩部，而不是一条通用的软裁切。
+
+ClearRoll 是一个独立项目。它的起点是 Hanze Qiu（JamesQiu2005）的 macOS 应用
+[SpektraLab](https://github.com/JamesQiu2005/SpektraLab) 的 Windows beta，而那套引擎又是
+Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm) 的 C++ 移植。
+成像科学是他们的，署名也留在这里；Vulkan 移植、桌面应用，以及
+[这个仓库做了什么](#这个仓库做了什么) 里列的那些，是本仓库的。
+[来源与致谢](#来源与致谢) 逐项写清了每一份贡献。
+
+## 3.0 有哪些变化
+
+- **编辑预览：** 放大后调参数，画布保留当前细节，等新的高质量预览就绪再更新。胶片条会在编辑空闲时加载附近照片的缩略图；批量准备缩略图的进度只在图库里显示。
+- **图库管理：** 可以按文件夹、星级、旗标、色标和集合浏览。选中的照片可以存为集合，常用筛选可以保存成智能集合。
+- **内容包：** 无需重装应用，就能添加胶片或相纸配置、编辑或导出预设、拍立得边框和水印模板。安装时检查包内容、版本兼容性和依赖；已安装的版本可以切换、回滚或移除。
+- **导出：** 可以复用导出预设、使用水印模板，拼接时各张照片保留自己的相纸边框。
+
+从**设置 → 内容包 → 从 ZIP 安装或更新…**选择本地 ZIP。编辑预设在左栏，导出预设和水印模板在导出页。如果照片引用的包版本缺失，可以重新安装对应版本，或在有替代版本时用「重新链接」。配置可信索引后才可使用签名仓库；本地 ZIP 安装不需要仓库。3.0 可以安装和查看 LUT 包，但暂不支持把它作为调色效果应用到照片。详见[内容包指南](desktop/docs/PACKS.md)。
+
+## 关于
+
+我是摄影师，拍胶片，也喜欢小清新那一类干净、透亮的照片：Portra 的肤色、亮窗边的光晕、
+相纸的白、带真实纸边的拍立得。ClearRoll 是自己用着顺手才一点点做出来的——与其给照片套一个滤镜，
+我更想把它当成一次真正的冲洗和放大。
+
+这是个人项目，免费开源。如果你也拍胶片，欢迎来聊聊：哪里好用、哪里看着不对、想加哪款片种。
+贴一张原图带上参数，比一句「不好看」有用得多，[Issue](../../issues) 里说就行。
+
+RAW 处理和图库数据都留在本机。应用会检查 GitHub 上的新版本；只有主动使用已配置的签名仓库，才会请求内容包索引或下载包。
+
+## 安装（Windows）
+
+1. 打开[最新版本](../../releases/latest)，下载 `*-x64-setup.exe` 和同名的 `.sha256`。
+   v2.3.0 及更早的发布仍沿用旧名打包：`SpektraLab-Windows-Markhhyu-<版本号>-x64-setup.exe`。
+2. 运行前先核对校验值：
+
+   ```powershell
+   certutil -hashfile .\ClearRoll-<版本号>-x64-setup.exe SHA256
+   ```
+
+3. 核对来源和校验值后再运行安装程序。安装包**没有代码签名**，Windows 可能弹出 SmartScreen 提示；缺少 Microsoft Edge WebView2 时，安装程序会补装。
+4. 从开始菜单启动 ClearRoll。升级已有的 ClearRoll 时，先退出旧程序，再安装到原位置；旧名 SpektraLab 可能仍是一套单独安装。图库和编辑记录保存在应用数据里，不在程序安装目录。3.0 安装包不会把 RAW 或 TIFF 的默认打开方式改成 ClearRoll。
+
+上面的发布下载适用于 Windows x64。Linux 可以[从源码构建](#从源码构建)，CI 可构建 `.deb` 和 AppImage。
+
+| | |
+| --- | --- |
+| 系统 | Windows 10 / 11，x64 |
+| 显卡 | 支持 Vulkan 1.1 的驱动；在 NVIDIA 上做过验收，Intel 与 AMD 走同一条路径但测试较少 |
+| WebView2 | 缺失时由安装程序补装 |
+| RAW | [LibRaw 支持的机型](RAW-SUPPORT-20261029.md) |
+
+预览、编辑与导出都在 GPU 上完成；4500 万像素的画面没有 CPU 回退路径，所以它不存在。
+
+## 第一张照片
+
+1. **打开**图库里的 RAW 或 TIFF。RAW 完整解码和渲染前，可能先看到一张快速预览。
+2. **选胶片**；负片还要选相纸。想试干净、透亮的色调，可以从 Portra 400 + Portra Endura 开始。
+3. **放置曝光**：右上角的纬度显示会告诉你这张画面在该片种上还剩多少档高光与暗部，
+   然后在「放相」里调相纸曝光与配光。
+4. **放大到 100%** 看颗粒和明暗交界。到「导出」页选择文件格式，也可以套用导出预设或加水印。
+
+编辑不会写进你的 RAW。每张照片的设置都保存在应用自己的目录里，按文件路径对应，下次打开一起读回来。
 
 ## 能做什么
 
-| 环节 | 这个应用提供的 |
+| 环节 | 应用里提供的 |
 | --- | --- |
-| **选片种** | 35 款胶片配 9 款相纸：彩色负片、彩色反转片、四款黑白片（放大到 Ilford Multigrade IV RC）、拍立得与 Instax 全系。每个 stock 都带自己的特性曲线、颗粒、光晕与片边。 |
-| **放相** | 柯达、富士、依尔福相纸，配相纸曝光、配光与影调控制，并可导出成片的 3D LUT。 |
-| **局部** | 由 ISNet 分割模型生成主体/背景蒙版，另有线性渐变与径向蒙版——最多 16 层，每层可调曝光、对比、高光、阴影、饱和、色温、色调、羽化与反转。 |
-| **构图** | 可完成的裁剪（Enter 确认、Esc 取消）、自动水平、前后对比、半格拼接、按真实像区裁切、圆角相纸（PNG 保留透明切口；JPEG/TIFF 保持直角）并限制在 7–10 lp/mm 分辨率带的 31 款拍立得相纸卡片（底边文字可选日期 / 胶片 / 快门 / 光圈 / ISO，支持中文，也可自定义模板），以及把选中的成片拼成一张海报。 |
+| **冲洗** | 35 款胶片配 9 款相纸：彩色负片、彩色反转片、四款黑白片（放大到 Ilford Multigrade IV RC），以及拍立得与 Instax 全系。支持 ⅓ 档增减感、显影温度、扫描光与观看光。 |
+| **放相** | 柯达、富士、依尔福相纸，配相纸曝光、配光与影调、预闪、影调蒙版，以及成片的 3D LUT。 |
+| **局部** | 用 ISNet 分割模型生成主体 / 背景蒙版，另有线性渐变、径向与画笔蒙版——最多 16 层，每层可调曝光、对比、高光、阴影、饱和、色温、色调、羽化与反转。 |
+| **构图** | 可以「完成」的裁剪（Enter 确认、Esc 取消）、自动水平、前后对比、半格拼接；拍立得按真实像区裁切、按相纸圆角，31 款相纸边框、可自定义的手写底边，以及把选中的成片拼成一张。 |
 | **图库** | 导入、评星、标旗、色标、按拍摄时间排序、就地重命名、胶片条浏览，并通过最多 4 个渲染宿主批量导出。 |
-| **导出** | 8 位 JPEG 与 PNG，8 / 16 位 TIFF（可选 deflate 压缩），Cineon 数字中间片，以及相纸的 `.cube` LUT。 |
-
-编辑记录不写进你的 RAW 文件，而是存在应用自己的目录里、按文件路径对应，重新打开照片时会一起读回来。
-
-## 安装并处理第一张照片
-
-1. 打开[最新 Windows 版](https://github.com/Markhhyu/SpektraLab-Windows/releases/latest)，下载 `SpektraLab-Windows-Markhhyu-<版本号>-x64-setup.exe`。同名的 `.sha256` 文件用于校验下载内容。
-2. 运行安装程序。需要 Windows 10 或 11 x64，以及支持 Vulkan 1.1 的显卡驱动。安装程序尚未签名，缺少 Microsoft Edge WebView2 时会提示或尝试联网安装。
-3. 从图库打开一张 RAW，先选胶片。使用负片时，再挑相纸并调整曝光。放大到 100% 查看颗粒和明暗交界处，最后导出 JPEG 或 16 位 TIFF。[RAW 格式与相机支持情况](RAW-SUPPORT-20261029.md)
-
-安装包里带着主体蒙版要用的 ONNX Runtime 和 ISNet 模型。两者缺失时，主体蒙版会退回颜色蒙版，其余功能不受影响。
+| **导出** | 8 位 JPEG / PNG，8 / 16 位 TIFF（可选 deflate），Cineon 数字中间片，以及带清单与 OCIO NamedTransform 的相纸 `.cube` LUT。 |
 
 ## 胶片与相纸
 
-**彩色负片**：柯达 Portra 160 / 400 / 800（含 push 1、push 2）、Gold 200、Ektar 100、UltraMax 400、Verita 200D 和四款 VISION3 电影负片；富士 C200、Pro 160S、Pro 400H、Pro 800Z、Reala Ace、X-TRA 400；CineStill 800T。
+**彩色负片**：柯达 Portra 160 / 400 / 800（含 push 1、push 2）、Gold 200、Ektar 100、UltraMax 400、
+Verita 200D 与四款 VISION3 电影负片；富士 C200、Pro 160S、Pro 400H、Pro 800Z、Reala Ace、X-TRA 400；
+CineStill 800T。
 
 **彩色反转片**：Ektachrome 100、Kodachrome 64、Provia 100F、Velvia 100。
 
-**黑白片**：Tri-X 400、T-Max 100、Neopan 100 Acros II、HP5 Plus 400，放大到 Ilford Multigrade IV RC。
+**黑白片**：Tri-X 400、T-Max 100、Neopan 100 Acros II、HP5 Plus 400，放大到 Ilford Multigrade IV RC，
+连同它的分号表。
 
-**相纸**：柯达 Portra / Supra / Ultra Endura、Endura Premier、Ektacolor Edge，以及 Vision 2383 / 2393 印刷片；富士 Crystal Archive Type II。
+**相纸**：柯达 Portra / Supra / Ultra Endura、Endura Premier、Ektacolor Edge，以及 Vision 2383 / 2393
+印刷片；富士 Crystal Archive Type II。
 
-拍立得 600、SX-70、i-Type、Spectra 与 Instax mini、SQUARE、WIDE 是按公开层结构、ISO、Dmax/Dmin 和染料峰位构造的**估算** profile，不是厂商 sensitometry。
+拍立得 600、SX-70、i-Type、Spectra 与 Instax mini、SQUARE、WIDE 是按公开层结构、ISO、Dmax/Dmin
+和染料峰位构造的**估算**，不是厂商实测的感光测定数据。每份 profile 的元数据都标了这一点，
+[`engine/resources_product/NOTICE.md`](engine/resources_product/NOTICE.md) 记录了每一份「Built from」。
+[RAW 格式与相机支持](RAW-SUPPORT-20261029.md)。
 
-## 这个版本改进了什么
+## 这个仓库做了什么
 
-| 修图时遇到的场景 | 本项目的处理方式 |
+| 你在做什么 | 这个仓库的处理 |
 | --- | --- |
-| 给 50D 或 E100 确定曝光 | 自动曝光保护采用各自的胶片特性曲线。E100 还用日光灰阶的分层密度检查曝光响应。 |
-| 用 CineStill 800T 处理路灯或霓虹灯 | 对支持的 Bayer RAW，先检查白平衡之前哪些传感器通道已经饱和，再决定哪些灯芯需要补偿，减少对仍有细节的亮部的干预。 |
-| 放大观察颗粒和细节 | 各款 VISION3 分别校准颗粒。50D 的细节扩散还参考柯达公布的红、绿、蓝三通道调制传递函数（MTF）。 |
-| 把主体抠出来 | 蒙版由分割模型在裁切、旋转后的画面上推理得出，树干、岩石和天空不再被颜色判断当成主体。 |
-| 处理一整组照片 | 在图库中评星、标旗，用蒙版分层调整，再批量导出。编辑记录单独保存，可以重新打开继续修改。 |
+| 给 50D 或 E100 定曝光 | 自动曝光保护采用所选片种的特性曲线；E100 还用日光灰阶的分层密度校验曝光响应 |
+| 用 CineStill 800T 处理路灯与霓虹 | 对支持的 Bayer RAW，先看白平衡之前哪些传感器通道已经饱和，再决定恢复哪一块灯芯 |
+| 放大看细节 | VISION3 各款分别校准颗粒；50D 的细节扩散还参考柯达公开的红、绿、蓝 MTF 曲线 |
+| 把主体抠出来 | 蒙版由分割模型在裁切、旋转后的画面上推理，树干、岩石、天空不再被颜色判断当成主体 |
+| 处理一整组照片 | 评星标旗、蒙版分层、批量导出；编辑记录与 RAW 分开保存 |
+| 做拍立得相纸 | 真实像区、圆角相纸、31 款边框与手写底边，并按 7–10 lp/mm 的物理分辨率带限制成片 |
 
-目前的校准依据是厂商资料和合成测试图。例如，在未参与 E100 拟合的日光灰阶上，蓝通道密度的均方根误差从 0.170 D 降至 0.041 D。它衡量的是这一组灰阶上的密度响应，整张照片的胶片质感仍待同场景实拍对照。[测量结果与适用条件](RELEASES.md) · [与上游的差异](DIFFERENCES.md)
+校准依据是厂商资料与合成测试图。在未参与 E100 拟合的日光灰阶上，蓝通道密度的均方根误差从
+0.170 D 降到 0.041 D；与实拍胶片的同场景对照仍在待办——见[测了什么](RELEASES.md)与
+[和 macOS 版的差异](DIFFERENCES.md)。
 
-## 构建与反馈
+## 颗粒与光晕，1:1
 
-桌面界面使用 Tauri 和 React，渲染由 C++20/Vulkan 引擎完成。构建时可以依次查阅 [Windows 引擎指南](engine/WINDOWS.md)、[桌面安装包指南](desktop/docs/WINDOWS-INSTALLER.md)和[版本发布说明](RELEASES.md)。
+<p align="center"><img src="screenshots/natural_halation.webp" width="620" alt="亮窗边缘：光晕溢进周围暗部，和真实乳剂的背反射一样"></p>
 
-Windows 版的问题和建议请提交到[本仓库的 Issues](https://github.com/Markhhyu/SpektraLab-Windows/issues)。反馈成像问题时，请附上软件版本、显卡、输入格式、片种和关键参数，方便复现同一帧。
+<p align="center"><i>光晕是穿过片基的背反射，不是泛光滤镜：它被片种自己的防光晕层染色，CineStill 少了 rem-jet，所以晕出来是红的。</i></p>
 
-## 来源与许可
+颗粒是同一件事的 1:1 证据——[打开 `physically_accurate_grain.png`](screenshots/physically_accurate_grain.png)
+（1246 × 1278，4.4 MB）。每个片种的颗粒都按它公开的漫射 RMS 颗粒度校准，所以红、绿、蓝三层
+的颗粒大小并不相同。
 
-- 胶片与相纸模拟桌面应用源自 [JamesQiu2005/SpektraLab](https://github.com/JamesQiu2005/SpektraLab)。项目代码使用 [GPL-3.0-or-later](license/LICENSE)。
-- 摄影过程模型及胶片、相纸配置来自 Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm)。其中的配置、LUT 及其直接衍生数据使用 [CC BY-SA 4.0](license/SPEKTRAFILM_LICENSE.txt)。黑白胶片配置由 Hanze Qiu 贡献。
-- 主体蒙版模型为 ISNet，经 ONNX Runtime 运行；手写字体为 Patrick Hand，使用 SIL OFL 许可。
-- 随安装包分发的 Windows 依赖见[第三方许可清单](license/windows-runtime-notices.json)。
+## 它是怎么工作的
+
+```
+RAW ──► 场景线性光 ──► 胶片：81 个波段的光谱曝光 ──► 染料密度
+    ──► 显影（时间、温度、增减感）──► 放大机 ──► RA-4 相纸
+    ──► 相纸密度 ──► 扫描 / 显示 ──► JPEG · TIFF · Cineon · .cube
+```
+
+每一段都是 GPU 上的 Vulkan compute pass；整幅画面由 22 个整图对照用例压在 Python 参考实现的
+3 × 10⁻⁵ 之内。[ARCHITECTURE.md](ARCHITECTURE.md) 是地图，
+[WINDOWS-PORT.md](WINDOWS-PORT.md) 记录了这次移植改了什么。
+
+以下是开发机上的历史实测（RTX 5070 Ti，32.95 MP RAW），不是 3.0 的性能承诺：
+
+| | |
+| --- | --- |
+| 首帧实时预览 | 约 180 ms |
+| 打开到可见画面 | 约 0.45 s（先半幅解码，再补全幅） |
+| 16 位 TIFF 导出 | 217 ms |
+| 三张 32.95 MP TIFF 批量导出 | 18.1 s → 5.8 s（3.1×，渲染池） |
+
+## 从源码构建
+
+引擎是 C++20 + Vulkan，桌面端是 Tauri 2、React 19 加一个 Rust 外壳；Python 不是运行时依赖。
+
+```powershell
+# 引擎（Windows）：MinGW GCC、CMake >= 3.20、Vulkan SDK，LibRaw 从源码构建
+$build = Join-Path (Get-Location) 'build/windows'
+& .\engine\build-windows.ps1 -BuildDirectory $build
+```
+
+```bash
+# 桌面外壳与安装包
+cd desktop && npm ci
+npm run dev          # tauri dev
+npm run package:win  # NSIS 安装包，附同名 .sha256
+```
+
+细节见 [engine/WINDOWS.md](engine/WINDOWS.md)（宿主与依赖）、
+[engine/LINUX_WINDOWS.md](engine/LINUX_WINDOWS.md)（Linux 与交叉编译）、
+[desktop/docs/WINDOWS-INSTALLER.md](desktop/docs/WINDOWS-INSTALLER.md)（打包）。
+`npm run check` 运行类型检查、代码规范、架构检查和单元测试；`npm run test:e2e` 跑浏览器回归。引擎的 CTest 与对照脚本在 `engine/tests/` 下。
+
+## 已知限制
+
+- **彩色纬度比影调纬度窄。** 低于约 −3.5 EV，画面会渲染成深灰：彩色可用范围约 4.2–4.4 档，
+  影调范围约 5.7 档。局部调整面板会标出这一点，而不是假装能把乳剂没记录下的颜色找回来。
+- **拍立得是估算。** Polaroid 与 Instax 的 profile 是按公开层结构、ISO、Dmax/Dmin 与染料峰位构造的，
+  不是实测的感光测定数据，元数据里都标成估算。
+- **还没有实拍对照。** 校准依据是数据表、公开测量与合成图；与真实冲洗胶片的同场景对照是下一步，
+  在它完成之前，这里的任何说法都不建立在这上面。
+- **安装包没有签名。** 没有代码签名证书，SmartScreen 会拦；`.sha256` 是唯一的完整性校验。
+- **只有 Windows 与 Linux。** macOS 应用在上游；本仓库只发布另外两个平台的桌面版。
+
+## 来源与致谢
+
+这是一个衍生作品，写清这一点是许可的一部分。下面每一条都能在仓库里找到对应文件；
+更完整的记录在 [CITATION.cff](CITATION.cff)、
+[engine/resources_product/NOTICE.md](engine/resources_product/NOTICE.md)、
+[engine/third_party/README.md](engine/third_party/README.md) 与 [license/](license/)。
+
+### 血缘
+
+- **[spektrafilm](https://github.com/andreavolpato/spektrafilm)**——Andrea Volpato（瑞典皇家理工
+  学院 KTH）。光谱胶片 / 相纸模型、RA-4 放相链路与实测 profile：这个应用里「胶片如何响应光」
+  的全部内容都是这个项目的贡献。代码 GPL-3.0-or-later；profile 与 LUT 是 CC BY-SA 4.0。
+  **引用科学工作请引 spektrafilm，不要引这个应用。**
+- **[SpektraLab](https://github.com/JamesQiu2005/SpektraLab)**——Hanze Qiu（JamesQiu2005）。本仓库的起点是
+  这个 macOS 应用及其 C++/Metal 引擎（tag `9ceca33`，v1.3.4-beta.3）。Metal 节点图、参数面、
+  面板布局与 C ABI 都源自它，他贡献的黑白片 profile 也是。代码 GPL-3.0-or-later。
+- **本仓库**——Vulkan 移植、Tauri/React 桌面外壳、Windows/Linux 宿主、RAW 处理流程，以及
+[这个仓库做了什么](#这个仓库做了什么) 里列出的功能。
+
+### 配置与实测数据
+
+| 数据 | 来源 | 许可 |
+| --- | --- | --- |
+| `engine/resources/` 里 28 份胶片与相纸 profile（20 片、8 纸） | spektrafilm 的实测数据集 | CC BY-SA 4.0，实测数组未改 |
+| Tri-X 400、T-Max 100 | 柯达 F-4017（2016）、F-4016（2018），曲线从 PDF 矢量路径提取 | CC BY-SA 4.0 |
+| Neopan 100 Acros II | 富士数据表 AF3-0258E | CC BY-SA 4.0 |
+| HP5 Plus 400、Multigrade IV RC | HARMAN 技术资料（2018、2019），按 600 dpi 描图 | CC BY-SA 4.0 |
+| Pro 160S、Pro 800Z、Reala Ace | 富士 AF3-207U（2005）与 013Ai158A（1996），曲线由 [Negs](https://github.com/noahhaasis/negs) 提取，用公开的 agx-emulsion / spektrafilm 方法建 profile | CC BY-SA 4.0 |
+| Polaroid 600 / SX-70 / i-Type / Spectra、Instax mini / SQUARE / WIDE | 按公开层结构、ISO、Dmax/Dmin、染料峰位与 Land 的 US 3,415,644 建模——**估算，不是实测** | CC BY-SA 4.0 |
+| 部分片种的颗粒团簇统计 | [BlueNeg](https://huggingface.co/datasets/ttgroup/blueneg-release)（ICCV 2025，Tien-Tsin Wong 团队）：只取统计量，不重分发 DNG | 自定义学术许可——必须署名并引用论文 |
+
+28 份上游 profile 的实测数组没有改动；本仓库新增的内容都在每份 profile 的 `info` 块里
+（ISO、颗粒结构、互易律），产品自己的 profile 放在 `engine/resources_product/`，两组数据保持可区分。
+
+### 标准与论文
+
+- **ISO 6** 给四款黑白片定 log 曝光轴的锚点；**ISO 6846** 是纬度显示判断相纸影调范围的依据。
+- **Kodak Cineon** 对数编码（685 / 95 / 300 codes per decade、负片 gamma 0.6）是 DI 路径。
+- **Hanatos 2025** 的光谱上采样用于构建 RGB→光谱表；CIE 1931 观察者、CAT02 色适应与 Mallett
+  基来自公开的色度学数据。
+
+### 参考过的邻近项目
+
+实现内核之前读过——没有拷贝代码——[darktable](https://github.com/darktable-org/darktable) 的
+spektrafilm 移植、[vkdt](https://github.com/hanatos/vkdt) 的 `filmsim` 与
+[Ansel](https://ansel.photos) 的 crystal grain。有两个相机的矩阵沿用了
+[RawSpeed](https://github.com/darktable-org/rawspeed) `cameras.xml` 里的数据。
+
+### 随包软件
+
+| 组件 | 许可 |
+| --- | --- |
+| Tauri 2、React 19、Radix UI、zustand、d3-zoom、i18next、Vite | MIT / Apache-2.0；d3 为 ISC |
+| LibRaw 0.22.2，附本仓库跟踪的 ARW 6 overlay | LGPL-2.1（LGPL-2.1 / CDDL-1.0 中选前者） |
+| Vulkan-Headers 1.4.341.0、volk | Apache-2.0 / MIT；MIT |
+| libheif 1.23.6、libde265 1.1.3 | LGPL-3.0 |
+| OpenEXR 3.5.2、Imath 3.2.3 | BSD-3-Clause |
+| LittleCMS 2.19.1 | MIT |
+| Lensfun 及其标定数据库、GLib 2.86.5 | LGPL-3.0 与数据库的 CC BY-SA 3.0；LGPL-2.1-or-later |
+| ONNX Runtime 1.20.1 | MIT |
+| ISNet 通用主体模型（由 rembg 分发，源自 IS-Net / DIS） | Apache-2.0 |
+| stb_image、stb_image_write、stb_truetype | public domain 或 MIT |
+| Patrick Hand、马善政毛笔体、Liberation Sans、DejaVu Sans Mono | SIL OFL 1.1；SIL OFL 1.1；SIL OFL 1.1；Bitstream Vera |
+| Node.js 24.19.0（内置 agent 运行时）、WebView2 loader | MIT；Microsoft WebView2 条款 |
+
+`license/` 里是 GPL 全文、profile 与 LUT 的 CC BY-SA 全文，以及 v1.3.4-beta.2 Windows beta
+时点审计的运行时通知包。静态链接进宿主的编解码与镜头校正库——libheif、libde265、OpenEXR、
+Imath、Little CMS、Lensfun、GLib 及其自带依赖——许可原文逐字放在
+[license/third-party/](license/third-party/README.txt)，并随安装包的 `host/licenses/` 一起分发。那个包早于当前的 npm 与 Cargo 锁文件，只能算快照，不能代表当前版本；
+把随包通知补齐到当前依赖，记录在 [license/](license/) 里，README 不替它下结论。
+
+## 许可
+
+代码是 **GPL-3.0-or-later**——见 [license/LICENSE](license/LICENSE)。胶片与相纸 profile、
+放相 LUT 及其衍生数据是 **CC BY-SA 4.0**——见 [license/SPEKTRAFILM_LICENSE.txt](license/SPEKTRAFILM_LICENSE.txt)。
+柯达、Portra、Ektar、Tri-X、富士、依尔福、Polaroid、Instax 是各自所有者的商标；这里的名字
+只说明某份 profile 是按哪份公开数据建的，不代表任何背书。
+
+## 反馈
+
+缺陷与需求请[提交 Issue](../../issues)。反馈成像问题时，请附上软件版本、显卡、输入格式、片种和
+关键参数，方便复现同一帧。
+
+## 交流
+
+想加入摄影交流群「独爱小清新」，请在 [Issue](../../issues) 里索要最新的邀请。

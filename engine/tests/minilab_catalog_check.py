@@ -34,6 +34,17 @@ def fnv1a64(data):
     return "%016x" % h
 
 
+def profile_hash_matches(data, pin):
+    if fnv1a64(data) == pin:
+        return True
+    newlines, windows_newlines = data.count(b"\n"), data.count(b"\r\n")
+    if not newlines or (windows_newlines and windows_newlines != newlines):
+        return False
+    alternate = (data.replace(b"\r\n", b"\n") if windows_newlines
+                 else data.replace(b"\n", b"\r\n"))
+    return fnv1a64(alternate) == pin
+
+
 def profile_path(resources, stock):
     """The bundle merges the product overlay into `profiles/`; a checkout keeps
     it beside `resources/` in `resources_product/profiles/`. Both are valid
@@ -90,7 +101,7 @@ def check(resources):
                 if profile is None:
                     problems.append("%s %s: no profile %s" % (pair, space, stock))
                     continue
-                if fnv1a64(profile.read_bytes()) != entry.get(role + "_hash"):
+                if not profile_hash_matches(profile.read_bytes(), entry.get(role + "_hash")):
                     problems.append("%s %s: %s identity" % (pair, space, role))
                 data = json.loads(profile.read_text())
                 base = data.get("derived_from")
@@ -99,7 +110,7 @@ def check(resources):
                     if role + "_base_hash" not in entry:
                         problems.append("%s %s: %s alias without base hash"
                                         % (pair, space, role))
-                    elif base_path is None or fnv1a64(base_path.read_bytes()) != entry[role + "_base_hash"]:
+                    elif base_path is None or not profile_hash_matches(base_path.read_bytes(), entry[role + "_base_hash"]):
                         problems.append("%s %s: %s base identity" % (pair, space, role))
     return problems, entries, len(files)
 

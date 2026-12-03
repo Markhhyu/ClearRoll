@@ -4,8 +4,18 @@ import type { RgbaImage } from '../host/client';
 import type * as Cache from './displayCache';
 
 const fake = vi.hoisted(() => ({ invoke: vi.fn(), native: true }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: fake.invoke }));
-vi.mock('../host/transport', () => ({ inTauri: () => fake.native }));
+vi.mock('../ports/frameCache', () => ({
+  frameCache: () => ({
+    available: () => fake.native,
+    key: (descriptor: unknown) => fake.invoke('frame_cache_key', { descriptor }),
+    read: (key: string) => fake.invoke('frame_cache_read', { key }),
+    write: (frame: Uint8Array) => fake.invoke('frame_cache_write', frame),
+    status: () => fake.invoke('frame_cache_status'),
+    configure: (capBytes: number) => fake.invoke('frame_cache_configure', { capBytes }),
+    setDirectory: (folder: string | null) => fake.invoke('frame_cache_set_directory', { folder }),
+    clear: () => fake.invoke('frame_cache_clear'),
+  }),
+}));
 let cache: typeof Cache;
 const key = (n: number) => n.toString(16).padStart(64, '0');
 const image = (value = 1, format: RgbaImage['format'] = 'rgba8'): RgbaImage => ({

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newSidecar, encodeSidecar } from '@shared/sidecar';
+import { StockCatalog } from '@shared/stocks';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import type { HelloResult } from '@shared/protocol';
 import type { RgbaImage } from '../host/client';
@@ -8,11 +9,12 @@ import type * as FramesModule from './frames';
 import type { DisplayCacheDescriptor } from './displayCache';
 const fake = vi.hoisted(() => ({ key: vi.fn(), read: vi.fn(), peek: vi.fn(), forget: vi.fn(),
   write: vi.fn(async (_key: string, _image: RgbaImage, _options: { retain: boolean }) => true),
-  open: vi.fn(), close: vi.fn(), render: vi.fn(), source: vi.fn(), load: vi.fn() }));
+  open: vi.fn(), close: vi.fn(), render: vi.fn(), source: vi.fn(), load: vi.fn(), profileRoots: vi.fn() }));
 vi.mock('./displayCache', () => ({ displayCacheKey: fake.key, readDisplayCache: fake.read, writeDisplayCache: fake.write,
   forgetDisplayMemoryCache: fake.forget, peekDisplayCache: fake.peek }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({ open: fake.open, renderView: fake.render, renderSource: fake.source,
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({ open: fake.open, renderView: fake.render, renderSource: fake.source,
   setParams: async () => ({}), close: fake.close, thumbnail: async () => { throw new Error('No embedded fixture'); } }) }));
+vi.mock('../ports/packs', () => ({ packPort: () => ({ profileRoots: fake.profileRoots }) }));
 vi.mock('../platform', () => ({ platform: () => ({ log: vi.fn(), sidecarLoad: fake.load, sidecarSave: async () => '', setTitle: async () => {} }),
   baseName: (p: string) => p.split('/').pop()!, dirName: (p: string) => p.slice(0, p.lastIndexOf('/')) }));
 let session: typeof SessionModule, frames: typeof FramesModule;
@@ -100,6 +102,25 @@ describe('persistent display warmup', () => {
     expect(before.configuration).toMatchObject({ decode: { whiteBalance: 'As Shot', temperature: 0, tint: 0 }, display: 'srgb', longEdge: 2560 });
     expect(descriptors.find((d) => d.kind === 'print')).toMatchObject({ sources: ['/owned/a.ARW'], configuration: { format: 'rgba16', tier: 'full',
       adjustments: expect.any(Object), params: expect.any(Object), sourceGeometry: GEOMETRY_DEFAULT, geometry: GEOMETRY_DEFAULT } });
+  });
+  it('keeps different versions of the same stock out of one cached print', async () => {
+    const first = { id: 'org.example.stock', version: '1.0.0' };
+    const second = { ...first, version: '2.0.0' };
+    const packed = { id: 'packed_stock', name: 'Packed stock', stage: 'filming', use: 'still', type: 'negative',
+      hasPreviewLUT: false, pack: second };
+    fake.profileRoots.mockImplementation(async ([ref]: [typeof first]) => [`C:/Packs/${ref.id}/${ref.version}/files`]);
+    session.sessionStore.setState({ catalog: new StockCatalog([packed]) });
+    const saved = newSidecar(); saved.params.filmEdge.seeded = true; saved.params.filmStock = packed.id;
+    fake.load.mockResolvedValue(encodeSidecar({ ...saved, packs: { film: first } }));
+    await session.select('/owned/a.ARW'); await settle();
+    await session.flushSave();
+    fake.load.mockResolvedValue(encodeSidecar({ ...saved, packs: { film: second } }));
+    await session.select('/owned/a.ARW', { externalReload: true }); await settle();
+    const printVersions = fake.key.mock.calls
+      .map(([descriptor]) => descriptor as DisplayCacheDescriptor)
+      .filter((descriptor) => descriptor.kind === 'print')
+      .map((descriptor) => (descriptor.configuration as { profilePacks?: (typeof first)[] }).profilePacks?.[0]?.version);
+    expect(new Set(printVersions)).toEqual(new Set(['1.0.0', '2.0.0']));
   });
   it('writes only a completed full fit view under the key acquired before its native request', async () => {
     await session.select('/owned/a.ARW'); await settle(); fake.write.mockClear();

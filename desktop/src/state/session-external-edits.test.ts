@@ -8,7 +8,7 @@ vi.mock('../platform', () => ({ platform: () => ({ agentChanges: fake.changes, s
 vi.mock('./thumbs', () => ({ thumbs: { invalidate: fake.invalidate, setPrint: vi.fn() } }));
 vi.mock('./displayCache', () => ({ displayCacheKey: async () => null, readDisplayCache: async () => null, writeDisplayCache: async () => true,
   forgetDisplayMemoryCache: vi.fn(), peekDisplayCache: vi.fn(() => null) }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({ open: fake.open, close: fake.close,
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({ open: fake.open, close: fake.close,
   setParams: async () => ({}), renderView: async (_sid: string, tier: string) => ({ width: 2, height: 1, data: new Uint8Array(8), tier, ms: 1 }),
   thumbnail: async () => { throw new Error('No embedded preview'); } }) }));
 let session: typeof SessionModule;

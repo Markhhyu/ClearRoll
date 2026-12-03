@@ -3,7 +3,7 @@ import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export function windowsPackageStem(version) {
-  return `SpektraLab-Windows-Markhhyu-${version}`;
+  return `ClearRoll-${version}`;
 }
 
 // Read the exact NSIS output for this build. A shared Cargo target directory

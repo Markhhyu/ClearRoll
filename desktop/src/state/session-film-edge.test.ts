@@ -10,7 +10,7 @@ const fake = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(async (_path: string
   render: vi.fn(async () => ({ width: 600, height: 420, nativeSize: { width: 6100, height: 4200 }, data: new Uint8Array(0), colorSpace: 'sRGB', ms: 1, tier: 'preview' })),
   source: vi.fn(async () => ({ width: 600, height: 400, data: new Uint8Array(0), colorSpace: 'sRGB' })),
 }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({
   renderView: fake.render, renderSource: fake.source, setParams: fake.params, close: async () => {},
   thumbnail: async () => { throw new Error('No fixture thumbnail'); },
   open: async () => ({ session: 's2', width: 6000, height: 4000, kind: 'raw', metadata: { datetime_original: '2026-10-01T00:00:00', aperture: 2.8 } }),

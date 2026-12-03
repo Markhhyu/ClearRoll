@@ -38,7 +38,8 @@ their own paths. More pairs require independently qualified r=1 bakes.
 
 A hash is FNV-1a 64-bit, offset `14695981039346656037`, prime
 `1099511628211`, modulo 2⁶⁴, 16 lowercase hex digits — the engine's own
-(`engine/src/core/minilab.cpp`). The named-profile hash alone cannot pin an
+(`engine/src/core/minilab.cpp`). Uniform Git LF/CRLF conversion is accepted for JSON profile pins only; the
+binary LUT must match byte for byte. The named-profile hash alone cannot pin an
 alias: an alias file is a name change and an anti-halation switch and carries no
 measured data, so `*_base_hash` pins the material it inherits. Entries without
 those keys keep the older, narrower check; an entry that declares one on a

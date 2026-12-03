@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const fake = vi.hoisted(() => ({ thumbnail: vi.fn(), url: vi.fn(), revoke: vi.fn() }));
-vi.mock('../host/client', () => ({ host: () => ({ thumbnail: fake.thumbnail }) }));
-vi.mock('./frames', () => ({ rgbaToURL: fake.url }));
+vi.mock('../ports/host', () => ({ hostPort: () => ({ thumbnail: fake.thumbnail }) }));
+vi.mock('../image/thumbnail', () => ({ rgbaToURL: fake.url }));
 beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); vi.spyOn(URL, 'revokeObjectURL').mockImplementation(fake.revoke); });
 afterEach(() => vi.restoreAllMocks());
 describe('thumbnail invalidation', () => {

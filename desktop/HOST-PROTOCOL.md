@@ -337,6 +337,14 @@ snapshot, the host privately reopens its source so a pending white-balance edit
 cannot be omitted. The editor session is preserved. A matching session reuses
 its full print or negative cache.
 
+Hosts advertising `"watermark-font"` in `hello.frame_options` accept an
+optional `watermark.font` on `export_frame` and `render_proof`: `"sans"`
+(default), `"hand"` or `"cjk"`. These select bundled fonts, not arbitrary
+files. `watermark.text` is UTF-8, up to 200 characters. The selected font
+must support the supplied text: if drawing fails, the request returns
+`watermark_error` instead of exporting an unmarked image. Only omit the
+font field for an older host if the default face was requested.
+
 Processing order for both new methods is: encoded ProPhoto RGBA16 print on GPU
 -> float32 ProPhoto encoded-domain post adjustments (middle grey 0.3857)
 -> geometry and 16-bit quantization -> resize and 16-bit quantization
@@ -556,6 +564,15 @@ VRAM or an operating-system memory limit. No duplicate sampler is presented as
 the engine's ledger. Windows currently uses serial GPU/RAW work, bounded transfer
 buffers and idle reclamation; Mac's unified-memory reserve/working-set override
 is not exposed as a fictitious Windows cap.
+
+Native hosts may also report `device_heap_capacity_bytes` (largest Vulkan
+discrete device-local heap; not current free driver VRAM),
+`process_rss_bytes` (this host's working set), and
+`system_physical_available_bytes`. Windows may additionally report
+`system_commit_available_bytes`. These optional fields are separate
+observations, not additive to `total_bytes`. The batch lane policy uses
+them only for prospective admission; hosts without enough telemetry use
+the interactive lane.
 
 The Tauri `frame_cache_status`, `frame_cache_configure({capBytes})` and
 `frame_cache_clear` commands control only checked display-cache entries. The UI

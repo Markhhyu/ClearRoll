@@ -8,6 +8,7 @@ export async function runPooled<T, R>(
   items: readonly T[],
   workers: number,
   run: (item: T, index: number, lane: number) => Promise<R>,
+  signal?: AbortSignal,
 ): Promise<R[]> {
   const results = new Array<R>(items.length);
   const lanes = Math.max(1, Math.min(Math.max(1, workers), items.length));
@@ -15,7 +16,7 @@ export async function runPooled<T, R>(
   let failed: unknown = null;
   const laneLoop = async (lane: number): Promise<void> => {
     for (;;) {
-      if (failed) return;
+      if (failed || signal?.aborted) return;
       const index = next++;
       if (index >= items.length) return;
       try {

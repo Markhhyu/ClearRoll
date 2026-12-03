@@ -6,13 +6,15 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { BeforeAfter, Crop, Cursor, Export, Import, SidebarLeft, SidebarRight, ZoomIn, ZoomOut } from '../controls/icons';
 import { t, tz } from '../i18n';
-import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, reloadExternalEdits, setOriginal, setPages, setTool, solveNow, toggleCompare, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
+import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setTool, solveNow, toggleCompare, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
 import { forgetRecentFolders, settingsStore, useSettings } from '../state/settings';
 import { openDialog } from './actions';
 import { baseName } from '../platform';
 import { showModule } from './ModuleBar';
-import type { PreviewGamut } from '../canvas/colorSpace';
+import type { PreviewGamut } from '@shared/displayImage';
 import { sourceGeometryFor } from '@shared/filmEdge';
+import { useFramePaperStyle, useReplacementBorder } from '../state/borders';
+import { packLabel } from '@shared/packRefs';
 
 export function TopBar() {
   const leftCollapsed = useSettings((s) => s.leftCollapsed);
@@ -31,6 +33,20 @@ export function TopBar() {
   const exportReady = useSession((s) => pairComplete(s));
   const pairReady = useSession(() => canMakePair());
   const status = useSession((s) => s.status);
+  const sidecar = useSession((s) => s.sidecar);
+  const catalog = useSession((s) => s.catalog);
+  const blockedProfiles = useSession((s) => s.stalePacks);
+  const profileReplacements = (['film', 'print'] as const).flatMap((kind) => {
+    const pin = sidecar.packs?.[kind];
+    const stock = kind === 'film' ? sidecar.params.filmStock : sidecar.params.printStock;
+    const active = catalog.stock(stock)?.pack;
+    return pin && active?.id === pin.id && active.version !== pin.version &&
+      blockedProfiles.some((missing) => missing.id === pin.id && missing.version === pin.version) ? [active] : [];
+  });
+  const blockedProfileLabel = packLabel(blockedProfiles);
+  const border = sidecar.packs?.border;
+  const borderStyle = useFramePaperStyle(sidecar.border, border);
+  const borderReplacement = useReplacementBorder(sidecar.border, border);
   const savingEdits = useSession((s) => s.savingEdits);
   const lastSavedAt = useSession((s) => s.lastSavedAt);
   const externalConflict = useSession((s) => s.externalEditConflict);
@@ -103,10 +119,12 @@ export function TopBar() {
         </div>
         <div className="topbar-group topbar-process-group">
           <button
-            className={'action-pill' + (engine && !developing ? ' active' : '')}
-            disabled={!engine || developing}
+            className={'action-pill' + (engine && !developing && !blockedProfiles.length ? ' active' : '')}
+            disabled={!engine || developing || !!blockedProfiles.length}
             onClick={() => void solveNow()}
-            title={tz('Auto-exposure and the enlarger filter pack for this paper — print this frame.', '自动曝光并为这张相纸求解放大机滤色——印放这张照片。')}
+            title={blockedProfileLabel
+              ? tz(`Install content pack ${blockedProfileLabel} to develop this frame.`, `请安装内容包 ${blockedProfileLabel} 后再显影这张照片。`)
+              : tz('Auto-exposure and the enlarger filter pack for this paper — print this frame.', '自动曝光并为这张相纸求解放大机滤色——印放这张照片。')}
             data-testid="process"
           >
             {t('actionSolve')}
@@ -191,6 +209,31 @@ export function TopBar() {
           {developing ? '⏳ ' : ''}
           {status || info}
         </span>
+        {blockedProfiles.length > 0 && (
+          <span className="bar-status" data-testid="missing-pack" title={tz(
+            'A pinned content pack is unavailable. It may be missing, disabled or incompatible.',
+            '锁定的内容包不可用，可能未安装、已禁用或不兼容。',
+          )}>
+            {tz('Pack unavailable', '内容包不可用')}: {blockedProfileLabel}
+          </span>
+        )}
+
+        {selection && border && !borderStyle && (
+          <span className="bar-status" data-testid="missing-border-pack" title={tz(
+            'This frame is shown without its card. Install the named border pack or explicitly choose another border.',
+            '这张照片暂不显示卡片。请安装指定的边框包，或手动选择其他边框。',
+          )}>
+            {tz('Missing border pack', '缺失边框包')}: {packLabel([border])}
+          </span>
+        )}
+        {(profileReplacements.length > 0 || borderReplacement) && (
+          <button className="pill-menu" data-testid="relink-pack" title={tz(
+            'The pinned pack version is unavailable. Re-linking uses the active version; the picture may change.',
+            '锁定的内容包版本不可用。重新链接将使用当前版本，画面可能改变。',
+          )} onClick={() => void relinkPacks()}>
+            {tz('Re-link pack', '重新链接内容包')}: {packLabel(borderReplacement ? [...profileReplacements, borderReplacement] : profileReplacements)}
+          </button>
+        )}
         {externalConflict && <button className="pill-menu" data-testid="reload-external" onClick={() => void reloadExternalEdits()}>
           {tz('Reload external edits…', '重新加载外部编辑…')}
         </button>}

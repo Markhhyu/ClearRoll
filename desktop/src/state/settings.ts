@@ -9,7 +9,8 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import type { LanguageSetting } from '../i18n';
 import type { SideUnit } from '@shared/params';
-import type { PreviewGamut } from '../canvas/colorSpace';
+import type { PreviewGamut } from '@shared/displayImage';
+import { settingsPort } from '../ports/settings';
 import { RENDER_PREFERENCES_DEFAULT, renderPreferences } from '@shared/renderPreferences';
 import { NEW_PHOTO_DEFAULTS, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
 import { DEFAULT_INSTANT_PAPER, INSTANT_DATE_STYLES, INSTANT_PAPER_STYLES, type InstantDateStyle } from '@shared/instantFrame';
@@ -45,6 +46,9 @@ export interface Settings extends NewPhotoDefaults {
   /** Background host processes a batch may use. 0/1 keeps the interactive
    * host only, which is what a machine with little free VRAM wants. */
   renderPoolWorkers: number;
+  /** Admission budget for tracked device buffers and native render-host RSS estimates. */
+  renderGpuBudgetGiB: number;
+  renderHostBudgetGiB: number;
   /** Library grid thumbnail size in CSS pixels (before interface scale). */
   libraryThumbSize: number;
   /** The canvas histogram can be folded away so it never covers the picture. */
@@ -76,7 +80,7 @@ export interface Settings extends NewPhotoDefaults {
   lastFolder: string | null;
   /** Folders opened most recently, newest first (File › Open Recent). */
   recentFolders: string[];
-  settingsPage: 'general' | 'rendering' | 'memory' | 'diagnostics' | 'agents';
+  settingsPage: 'general' | 'rendering' | 'memory' | 'diagnostics' | 'agents' | 'packs';
 }
 
 export const SETTINGS_DEFAULT: Settings = {
@@ -95,6 +99,8 @@ export const SETTINGS_DEFAULT: Settings = {
   leftWidth: 254,
   rightWidth: 288,
   renderPoolWorkers: 2,
+  renderGpuBudgetGiB: 4,
+  renderHostBudgetGiB: 6,
   libraryThumbSize: 156,
   histogramVisible: true,
   instantCardVisible: true,
@@ -139,6 +145,8 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     s.rightWidth = boundedPanelWidth('rightWidth', s.rightWidth);
     if (!Number.isInteger(s.filmEdgeBodySeed) || s.filmEdgeBodySeed < 0 || s.filmEdgeBodySeed > 2147483647) s.filmEdgeBodySeed = 0;
     if (!Number.isInteger(s.renderPoolWorkers) || s.renderPoolWorkers < 0 || s.renderPoolWorkers > 4) s.renderPoolWorkers = SETTINGS_DEFAULT.renderPoolWorkers;
+    if (!Number.isInteger(s.renderGpuBudgetGiB) || s.renderGpuBudgetGiB < 2 || s.renderGpuBudgetGiB > 16) s.renderGpuBudgetGiB = SETTINGS_DEFAULT.renderGpuBudgetGiB;
+    if (!Number.isInteger(s.renderHostBudgetGiB) || s.renderHostBudgetGiB < 2 || s.renderHostBudgetGiB > 32) s.renderHostBudgetGiB = SETTINGS_DEFAULT.renderHostBudgetGiB;
     if (!Number.isFinite(s.instantDevelopment) || s.instantDevelopment < 0 || s.instantDevelopment > 1)
       s.instantDevelopment = SETTINGS_DEFAULT.instantDevelopment;
     if (!Number.isFinite(s.instantGloss) || s.instantGloss < 0 || s.instantGloss > 1)
@@ -149,7 +157,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     else s.instantCaptionText = s.instantCaptionText.slice(0, 200);
     if (!Number.isInteger(s.instantDevelopmentRun) || s.instantDevelopmentRun < 0) s.instantDevelopmentRun = 0;
     if (!Number.isInteger(s.libraryThumbSize) || s.libraryThumbSize < 96 || s.libraryThumbSize > 240) s.libraryThumbSize = SETTINGS_DEFAULT.libraryThumbSize;
-    if (!['general', 'rendering', 'memory', 'diagnostics', 'agents'].includes(s.settingsPage)) s.settingsPage = 'general';
+  if (!['general', 'rendering', 'memory', 'diagnostics', 'agents', 'packs'].includes(s.settingsPage)) s.settingsPage = 'general';
     s.recentFolders = (Array.isArray(s.recentFolders) ? s.recentFolders : [])
       .filter((p): p is string => typeof p === 'string' && p.length > 0).slice(0, RECENT_FOLDERS_MAX);
     return s;
@@ -243,17 +251,15 @@ export function syncAgentRenderingPreferences(): Promise<void> {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return Promise.resolve();
   const preferences = renderPreferences(settingsStore.getState());
   renderingSave = renderingSave.catch(() => undefined).then(async () => {
-    const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('agent_rendering_set', { preferences });
+    await settingsPort().setAgentRendering(preferences);
   });
   return renderingSave;
 }
 function mirrorRenderingPreferences() {
   void syncAgentRenderingPreferences().catch(async (error: unknown) => {
     console.error('Could not save shared rendering preferences:', error);
-    const { message } = await import('@tauri-apps/plugin-dialog');
-    await message(`Could not save rendering preferences for command-line tools. Retry changing the setting before using agent export.\n${String(error)}`,
-      { title: 'SpektraLab', kind: 'error' }).catch((dialogError: unknown) => console.error(dialogError));
+    await settingsPort().showError(`Could not save rendering preferences for command-line tools. Retry changing the setting before using agent export.\n${String(error)}`)
+      .catch((dialogError: unknown) => console.error(dialogError));
   });
 }
 mirrorRenderingPreferences();

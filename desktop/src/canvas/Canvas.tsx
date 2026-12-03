@@ -32,10 +32,11 @@ import { clamp } from '@shared/params';
 import { detectLevelAngle } from '@shared/autoLevel';
 import { canvasGeometryFor, edgeEffective, geometryInNegative, sourceGeometryFor } from '@shared/filmEdge';
 import {
-  buildInstantCaption, instantCaptionFontCss, instantFrameFamily, instantMtfSigmaPx, instantPaperInk, instantPaperPaint, instantPaperStyle, rgbCss,
+  buildInstantCaption, instantCaptionFontCss, instantFrameFamily, instantMtfSigmaPx, instantPaperInk, instantPaperPaint, rgbCss,
 } from '@shared/instantFrame';
 import { draggedPlacement, pairAspect, pairRects, PAIR_SIDES, PLACEMENT_DEFAULT, zoomedPlacement, type PairPlacement, type PairRect, type PairSide } from '@shared/pair';
 import { GLRenderer, type DrawState } from './glRenderer';
+import { useFramePaperStyle } from '../state/borders';
 import { frameImages } from '../state/frames';
 import {
   AUTO_LEVEL_LEVEL_DEG,
@@ -71,13 +72,13 @@ import { HistogramOverlay, histogramOf, type Histogram } from './histogram';
 import { publishOutput } from './output';
 import { useI18n } from '../i18n';
 import { settingsStore, useSettings } from '../state/settings';
-import { resolveDisplaySpace } from './colorSpace';
+import { resolveDisplaySpace } from '../image/colorSpace';
 import { inTauri } from '../host/transport';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
-import { clampZoom } from './zoom';
-import { cardStrips, computeLayout, type Layout } from './layout';
+import { clampZoom } from '@shared/zoom';
+import { alignLayoutToTexture, cardStrips, computeLayout, type Layout } from './layout';
 
 // The surround is the colour the GL viewport is cleared to, so it is the empty
 // area around the picture and what an unselected canvas shows. It used to match
@@ -137,6 +138,9 @@ export function Canvas() {
   const instantDevelopment = useSettings((s) => s.instantDevelopment);
   const instantGloss = useSettings((s) => s.instantGloss);
   const instantPaper = useSettings((s) => s.instantPaper);
+  const frameBorder = useSession((s) => s.sidecar.border);
+  const borderPack = useSession((s) => s.sidecar.packs?.border);
+  const cardPaper = useFramePaperStyle(frameBorder ?? (borderPack ? undefined : instantPaper), borderPack);
   const developmentRun = useSettings((s) => s.instantDevelopmentRun);
   const [developPreview, setDevelopPreview] = useState(instantDevelopment);
   const developingPlayback = useRef(false);
@@ -160,7 +164,7 @@ export function Canvas() {
   // bypass, the before/after original, a half-frame pair and Film Edge each
   // show something that is not this card, so they suppress it.
   const instantFamily = instantFrameFamily(params.filmStock);
-  const instantCard = instantCardVisible && instantFamily && !noFilm && !showingOriginal && !comparing && !originalFallback
+  const instantCard = instantCardVisible && cardPaper && instantFamily && !noFilm && !showingOriginal && !comparing && !originalFallback
     && !batch && !exportOpen && !pair && !edgeEffective(params.filmEdge, gate, noFilm)
     ? instantFamily : null;
   const instantCaption = instantCard && instantCaptionOn
@@ -270,7 +274,7 @@ export function Canvas() {
 
   const native = originalFallback ? (frameImages.original!.nativeSize ?? { width: frameImages.original!.width, height: frameImages.original!.height })
     : (filmCanvas ? frameImages.print?.nativeSize : nativeSize) ?? (frameImages.print ? { width: frameImages.print.width, height: frameImages.print.height } : null);
-  const layout =
+  const measuredLayout =
     native && size.width > 0
       ? computeLayout(
           { width: Math.round(size.width * size.dpr), height: Math.round(size.height * size.dpr) },
@@ -280,9 +284,11 @@ export function Canvas() {
           view,
           cropping ? 24 * size.dpr : 0,
           instantCard,
-          instantPaperStyle(instantPaper),
+          cardPaper,
         )
       : null;
+  const layout = measuredLayout && !cropping && !originalFallback && !framing && !comparing && !showingOriginal
+    ? alignLayoutToTexture(measuredLayout, frameImages.print) : measuredLayout;
   // The host applies the 7-10 lp/mm print MTF to the proof/export. The canvas
   // is a GL texture scaled by the view, so the same physical sigma becomes a
   // CSS blur at the displayed picture scale. It is an approximation of the

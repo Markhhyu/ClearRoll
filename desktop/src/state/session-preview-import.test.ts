@@ -13,9 +13,10 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock('./displayCache', () => ({ displayCacheKey: fake.key, readDisplayCache: fake.read, writeDisplayCache: fake.write,
   forgetDisplayMemoryCache: fake.forget, peekDisplayCache: vi.fn(() => null) }));
-vi.mock('./frames', () => ({ frameImages: fake.frames, makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
+vi.mock('./frames', () => ({ frameImages: fake.frames }));
+vi.mock('../image/thumbnail', () => ({ makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
 vi.mock('./thumbs', () => ({ thumbs: { reset: vi.fn(), setPaused: fake.pauseThumbs, setPrint: vi.fn() } }));
-vi.mock('../host/client', () => ({ HostCallError: class extends Error {}, host: () => ({
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({
   open: fake.open, close: fake.close, renderView: fake.renderView, renderSource: fake.renderSource,
   thumbnail: fake.thumbnail, setParams: async () => ({}),
 }) }));
@@ -56,10 +57,27 @@ describe('background import preview integration', () => {
   // about the library queue, so return to the library after openFolder.
   const openLibrary = async () => {
     await session.openFolder('/owned');
-    session.sessionStore.setState({ selection: null });
-    session.importPreviews.setForegroundBusy(false);
-    session.importPreviews.setPaused(false);
+    session.setPreviewLibraryVisible(true);
   };
+  it('resumes visible filmstrip thumbnails in Edit while bulk preparation waits for the Library', async () => {
+    await session.openFolder('/owned');
+    const saved = session.sessionStore.getState().selection;
+    expect(saved).toBe('/owned/first.jpg');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fake.pauseThumbs).toHaveBeenLastCalledWith(false);
+    expect(session.importPreviews.getSnapshot()).toMatchObject({ completed: 0, foregroundBusy: true });
+
+    session.setPreviewLibraryVisible(true);
+    await vi.advanceTimersByTimeAsync(1199);
+    expect(session.importPreviews.getSnapshot().completed).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(session.importPreviews.getSnapshot()).toMatchObject({ completed: 2, foregroundBusy: false });
+    expect(session.sessionStore.getState().selection).toBe(saved);
+
+    session.setPreviewLibraryVisible(false);
+    expect(session.importPreviews.getSnapshot().foregroundBusy).toBe(true);
+  });
+
   it('does not count an extracted camera preview whose cache write was rejected as prepared', async () => {
     fake.write.mockResolvedValue(false);
     await openLibrary();
@@ -77,6 +95,15 @@ describe('background import preview integration', () => {
     ]);
     expect(fake.open.mock.calls.map(([path]) => path)).toEqual(['/owned/first.jpg']);
     expect(session.importPreviews.getSnapshot()).toMatchObject({ total: 2, completed: 2, failed: 0 });
+  });
+
+  it('does not cache an import preview larger than the admitted output edge', async () => {
+    fake.thumbnail.mockImplementation(async (path: string) =>
+      path === '/owned/next.ARW' ? { ...image('oversized'), width: 2049 } : image());
+    await openLibrary();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(fake.write.mock.calls.some(([, result]) => result.colorSpace === 'oversized')).toBe(false);
+    expect(session.importPreviews.getSnapshot()).toMatchObject({ completed: 1, skipped: 1, failed: 0 });
   });
 
   it('does not prebuild by falling back to a legacy host RAW decode', async () => {
@@ -146,8 +173,7 @@ describe('background import preview integration', () => {
     fake.forget.mockImplementation((key: string) => { events.push({ operation: 'forget', key }); });
     await session.openFolder('/owned');
     events.length = 0;
-    session.importPreviews.setForegroundBusy(false);
-    session.importPreviews.setPaused(false);
+    session.setPreviewLibraryVisible(true);
     await vi.advanceTimersByTimeAsync(2500);
     const next = events.filter((event) => typeof event.key === 'string' && JSON.parse(event.key).sources[0] === '/owned/next.ARW');
     const full = next.findIndex((event) => event.operation === 'read' && JSON.parse(event.key).kind === 'print');
@@ -168,6 +194,7 @@ describe('background import preview integration', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(session.importPreviews.getSnapshot().current?.path).toBe('/owned/next.ARW');
     fake.write.mockClear();
+    session.setPreviewLibraryVisible(false);
     await session.select('/owned/selected.jpg');
     expect(session.importPreviews.getSnapshot().foregroundBusy).toBe(true);
     finish(image('obsolete-background'));

@@ -1,13 +1,13 @@
 {
   "name": "spektralab",
-  "productName": "SpektraLab",
-  "version": "2.3.0",
-  "description": "SpektraLab \u2014 film and print emulation for Linux and Windows",
+  "productName": "ClearRoll",
+  "version": "3.0.0",
+  "description": "ClearRoll \u2014 film and print emulation for Linux and Windows",
   "license": "GPL-3.0-or-later",
   "author": {
-    "name": "SpektraLab contributors"
+    "name": "ClearRoll contributors"
   },
-  "homepage": "https://github.com/Markhhyu/SpektraLab-Windows",
+  "homepage": "https://github.com/Markhhyu/ClearRoll",
   "private": true,
   "scripts": {
     "dev:web": "vite",
@@ -22,7 +22,8 @@
     "lint": "eslint --max-warnings 0 .",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "check": "npm run typecheck && npm run lint && npm run test",
+    "check": "npm run typecheck && npm run lint && npm run arch && npm run test",
+    "arch": "node scripts/arch-check.mjs --strict",
     "gen:strings": "node scripts/extract-strings.mjs",
     "gen:icons": "node scripts/gen-icons.mjs",
     "gen:assets": "node scripts/copy-assets.mjs",

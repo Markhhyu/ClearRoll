@@ -337,6 +337,16 @@ public:
     }
 
     std::string device_name() const override { return properties_.deviceName; }
+    uint64_t device_heap_capacity_bytes() const override {
+        if (properties_.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) return 0;
+        uint64_t capacity = 0;
+        for (uint32_t i = 0; i < memory_properties_.memoryHeapCount; ++i) {
+            const auto& heap = memory_properties_.memoryHeaps[i];
+            if (heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+                capacity = std::max<uint64_t>(capacity, heap.size);
+        }
+        return capacity;
+    }
 
     bool check_math_mode(std::string& detail) override {
         if (!math_checked_) {

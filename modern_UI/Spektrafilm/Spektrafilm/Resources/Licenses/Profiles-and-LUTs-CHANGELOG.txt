@@ -9,13 +9,32 @@ Canonical source: https://github.com/andreavolpato/spektrafilm
 Licence:          CC BY-SA 4.0
 
 
-The 28 film and paper profiles  --  UNMODIFIED
-----------------------------------------------
+The 28 film and paper profiles  --  ARRAYS UNMODIFIED, info KEYS ADDED
+---------------------------------------------------------------------
 
-`Resources/engine/profiles/*.json` are byte-for-byte copies of
-`src/spektrafilm/data/profiles/*.json` from the upstream project. Nothing in
-this application edits them; `engine/tools/bake_resources.py` copies them and
+`Resources/engine/profiles/*.json` are copies of
+`src/spektrafilm/data/profiles/*.json` from the upstream project. Every
+measured array in them -- spectral sensitivity, characteristic curves, dye
+densities, Dmin/Dmax, inter-layer coefficients -- is unchanged.
+`engine/tools/bake_resources.py` copies them, and
 `engine/src/core/profile.cpp` reads them.
+
+This application adds keys to each file's `info` block. The upstream schema
+already treats `info` as descriptive metadata, and no measured array depends
+on it:
+
+  - `iso` -- the named film speed, so the exposure anchor and the latitude
+    readout do not need a table elsewhere in the application.
+  - `grain_structure` -- per-stock grain clump statistics where a public
+    source exists (BlueNeg, ICCV 2025), and `status: "no_public_data"` where
+    it does not, so a stock never silently borrows another one's grain.
+  - `reciprocity` -- long-exposure correction points transcribed from the
+    manufacturer's data sheet, where one is published (Fujifilm Pro 400H and
+    X-TRA 400).
+
+These additions are released under CC BY-SA 4.0 as well. The commits that
+made them are in the source repository's history under
+`engine/resources/profiles/`.
 
 
 The 8 baked print-preview LUTs  --  DERIVED

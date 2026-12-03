@@ -1,8 +1,120 @@
-# Building the Windows installer on a Mac
+# Building and verifying the Windows installer
 
-The NSIS installer (`SpektraLab-Windows-Markhhyu-<version>-x64-setup.exe`) cross-builds on macOS.
-CI still builds it natively on `windows-latest` (MSVC) and installs it there;
-this document covers the Mac path.
+The NSIS installer (`ClearRoll-<version>-x64-setup.exe`) cross-builds on macOS.
+CI builds it natively on `windows-latest` (MSVC) and installs it there. The
+hosted runner does not verify rendering on a real Windows GPU.
+
+New Windows installers do not assign default applications for RAW or TIFF.
+Open images from inside ClearRoll. Linux file associations are unchanged.
+This does not repair registry values left by older installers, and running
+an older uninstaller (including during an upgrade) can still affect them.
+
+## L1 acceptance without publishing
+
+Use the requested branch locally. Save its commit and workspace status before
+building, and record the installer digest against that source. If the
+checkout has uncommitted changes, record that fact; the commit alone does not
+identify the tested build. This procedure does not need a push, tag or release.
+
+1. Stage the Windows host and resources from this checkout (not a release
+   download). Follow [the Windows build instructions](../../engine/WINDOWS.md)
+   or run `engine/build-windows-cross.sh` in the existing Linux/MinGW setup.
+   Pull the LFS model in the build checkout and use the project's ONNX
+   Runtime setup before staging. An already-staged host is suitable only if
+   it was built from the same source being checked.
+2. In an x64 MSVC Developer PowerShell with Rust stable and Node 24.19.0,
+   run the following from the repository root. The GNU-only workstation
+   can build the installer using the MinGW instructions below, but must not
+   substitute a compile-only check for the MSVC test result.
+
+   ```powershell
+   rustup target add x86_64-pc-windows-msvc
+   Push-Location desktop
+   npm ci
+   npm run build:web
+   Push-Location src-tauri
+   cargo test --locked --lib --target x86_64-pc-windows-msvc
+   Pop-Location
+   node scripts/package.mjs win --host-dir ..\build\host-win-x64
+   Pop-Location
+   ```
+
+   Stop and investigate any nonzero exit. In particular,
+   `STATUS_ENTRYPOINT_NOT_FOUND` or a missing test summary means **not
+   executed**, even if compilation succeeded.
+3. Check the SHA-256 of the exact installer against its adjacent
+   `.exe.sha256`, then install on a Windows user account reserved for
+   acceptance. The app shares its data identifier with older builds; do not
+   run the uninstall scenarios on a production pack library. Launch the
+   installed app with a Vulkan 1.1-capable driver and WebView2.
+4. From the repository root, run
+   `python desktop/scripts/make-pack-smoke-fixtures.py <dir>` (replace
+   `<dir>` with a writable directory). It writes the installable archives
+   `l1-smoke-profile.zip`, `l1-smoke-preset.zip`, `l1-smoke-border.zip`,
+   `l1-smoke-border-2.0.0.zip`, `l1-smoke-preset-export.zip`, and
+   `l1-smoke-watermark-template.zip`, and a separate `l1-smoke-source.tif`.
+   Open two differently named copies of the TIFF as independent frames.
+   The profile stock is `l1_smoke_gold_200` and the edit preset selects
+   built-in stocks. The border's original version is blue and the second
+   version is rose. Both deliberately share the same pack and style IDs.
+   For other packs,
+   verify the manifest hashes and that the `app` range includes the build's
+   version (see [PACKS.md](PACKS.md)). The
+   [example manifest](packs/example/README.md) is not installable.
+   Record each tested pack id and version.
+
+| Case | What to verify in the installed app |
+| --- | --- |
+| Profile | Install the pack in Settings, select its stock in Develop, render and export. Reopen the frame: the sidecar still pins the exact profile pack/version. Uninstall it: frame edits survive, the missing id/version is shown, the app does not substitute another stock, and the affected export is refused. |
+| Edit preset | Install and apply it in the film panel, then reopen and confirm `packs.preset` in the sidecar. Uninstalling removes it from the picker but preserves the applied settings and the export. |
+| Border | Select the pack style on one instant card and a different border on the second. Reopen both; export individual cards and a two-frame collage. Confirm each card still has the style of its own frame. Uninstall the pack: the affected frame names the missing pack, never falls back silently, and cannot export as if it still had the card. The other frame must still export. |
+| Update, rollback and Re-link | Pin a frame to the blue 1.0.0 border. Install rose 2.0.0; new picks can select rose, but the old frame and its export must remain blue. Switch the active version back to 1.0.0 in settings; check the picker without rewriting either frame. When testing single-version removal, confirm the retained version still renders an exact pin, and that removing the active version does not activate another version. Then uninstall both versions, install only rose 2.0.0, and reopen the original frame. Export must not silently succeed. Explicitly Re-link and verify that the sidecar pin becomes 2.0.0 and the exported border turns rose. |
+| Export preset | Copy L1 Smoke Export into a local recipe. Confirm PNG, 320-pixel long edge and local destination; export, uninstall the pack, then export again with the copied recipe. |
+| Watermark | Apply the L1 template with Chinese brush font. Confirm the proof and exported PNG both show 验收 near the top left. Keep an unwatermarked export to compare; the watermark must change actual file pixels. |
+| Install cancellation and recovery | On a verified fixture large enough to show progress, cancel before commit. Confirm no new version or files become active, the prior pack and its pinned export still work, and a retry can install successfully. After the commit stage the UI must not show a cancelled outcome. |
+
+Record the Windows and GPU/driver versions, build and digest, pack ids,
+test-log pass/fail counts, exported files, and the observed result for each
+row. Hosted Windows CI only runs the MSVC Rust suite and packaging/host
+startup checks; it does not replace the real-window steps above. There is no
+new result until those checks run. When remote CI is authorized, the
+existing `Desktop (Linux, Windows)` workflow can build a
+`spektralab-windows-x64` Actions artifact with `publish_windows` left off.
+
+### Recorded v4 installed-app run (2026-12-03)
+
+The installed v4 candidate opened synthetic TIFFs. Profile install, selection,
+render/export, missing-profile refusal, reinstall recovery, edit-preset
+sidecar pin, border update and rollback were observed in the real window.
+A 2400 × 3000 collage JPEG retained a factory-white card on the left and a
+version-pinned blue card on the right; activating the newer border did not
+change the blue card in a reopened collage. An imported export formula
+produced PNG with a 320 px image long edge (before the instant border); a
+single-frame export also included the Chinese watermark from a pack.
+
+Two issues were observed on that build: the pack picker showed the
+photograph filter, and a two-frame pool export wrote one image while
+reporting `no session` for the other. The source changes add a ZIP-only
+picker and keep interactive session IDs out of background-host requests.
+The two fixes have automated regression coverage, but need a fresh Windows
+installer retest. Explicit border Re-link, interactive install cancellation,
+and the installed-app performance budget remain separate checks.
+
+## Building on Windows itself (MinGW)
+
+The same script runs natively on Windows when the toolchain is MinGW rather than MSVC:
+
+```powershell
+$env:PATH = "$env:USERPROFILE\.cargo\bin;C:\Program Files (x86)\NSIS;" + $env:PATH
+$env:SPEKTRALAB_WIN_TOOLCHAIN = 'gnu'                                    # otherwise it asks for MSVC
+$env:SPEKTRALAB_NODE_RUNTIME = '...\node-v24.19.0-win-x64\node.exe'      # build-agent verifies this exact version
+npm run package:win -- --host-dir ..\build\host-win-x64
+```
+
+`--host-dir` must hold `spektralab-host.exe`, `engine/`, `licenses/` and the runtime DLLs
+(`onnxruntime.dll`, `msvcp140*.dll`, `vcruntime140*.dll`). If esbuild stops with
+`remove ...\Temp\esbuild-...: Access is denied` on Windows, point `TEMP` at a workspace
+directory before running; the temporary esbuild binary can still be locked by a scanner.
 
 ## One-time setup
 
@@ -27,9 +139,11 @@ node scripts/package.mjs windows --host-dir <dir with spektralab-host.exe + engi
 # with no host argument it reads ../build/host-win-x64 (engine/build-windows-cross.sh output)
 ```
 
-The output is `desktop/release/windows/SpektraLab-Windows-Markhhyu-<version>-x64-setup.exe`
-with a matching `.exe.sha256` file. The public filename identifies the maintainer.
-The installed product and its application identifier stay the same across upgrades.
+The output is `desktop/release/windows/ClearRoll-<version>-x64-setup.exe`
+with a matching `.exe.sha256` file. The product name is `ClearRoll`, while the application identifier
+stays `app.spektralab.desktop` so that user data carries over. Because NSIS keys the install
+directory and the uninstall entry on the product name, the first ClearRoll installer installs beside
+an older SpektraLab build instead of upgrading it; uninstall the old build first.
 The script refuses to run without `spektralab-host.exe` and its `engine/`
 resources. It also refuses if any tool is missing (`makensis`,
 `x86_64-w64-mingw32-gcc`, `x86_64-w64-mingw32-windres`, or the rustup target)
@@ -93,11 +207,11 @@ larger).
 ## Checking the result without Windows
 
 ```bash
-I=release/windows/SpektraLab-Windows-Markhhyu-*-x64-setup.exe
-file $I                                  # PE32 ... Nullsoft Installer self-extracting archive
-7zz l $I                                 # Type = Nsis; spektralab.exe, spektralab-host.exe,
+I=release/windows/ClearRoll-2.3.0-x64-setup.exe  # replace 2.3.0 with the tested version
+file "$I"                                # PE32 ... Nullsoft Installer self-extracting archive
+7zz l "$I"                               # Type = Nsis; spektralab.exe, spektralab-host.exe,
                                          # WebView2Loader.dll, host/engine/**, agents/node.exe
-7zz x -oout $I && file out/spektralab.exe            # PE32+ executable (GUI) x86-64
+7zz x -oout "$I" && file out/spektralab.exe          # PE32+ executable (GUI) x86-64
 x86_64-w64-mingw32-objdump -p out/spektralab.exe | grep 'DLL Name'   # system DLLs + WebView2Loader.dll
 ```
 
@@ -105,3 +219,24 @@ This only checks the installer's contents. Neither the installer nor the app
 has been run here: there is no Windows machine and no wine. CI's
 `package-windows` job is what installs it silently on Windows. The installer
 is unsigned (`bundle.windows.signCommand` is unset).
+
+## Record an evidence-only performance report
+
+Use the installed-app timings in [PERFORMANCE.md](PERFORMANCE.md). If
+`spk_audit` is unavailable, run the offline comparator:
+
+```powershell
+python engine/tools/desktop_acceptance_audit.py measurements.json acceptance-perf.json
+```
+
+The input JSON has a `source` object with full Git `commit` and
+`patch_sha256` for an uncommitted candidate, a `system` object with `os`,
+`gpu`, `driver`, frame `width`, `height` and `source_format`, and a
+`measurements` map. Each recorded number needs a `value`, the relevant log
+or binary reference in `evidence`, and its exact `scope`. Use
+`installed-ui` for the interaction timings, `installer-file` for the
+installer byte count, `installed-ui-device-peak` for measured peak device
+memory, and `installed-ui-idle` for the idle render count. Metric names and
+units are declared in the script. Do not substitute host-only timings,
+scheduler estimates or a synthetic fixture for reference-device UI evidence;
+they are useful diagnostics, not a passing acceptance result.

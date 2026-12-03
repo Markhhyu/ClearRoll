@@ -30,6 +30,7 @@ import {
   setEnlarger,
   resetEnlarger,
   updatePair,
+  setFrameBorder,
   canMakePair,
   makePair,
   requestAutoLevel,
@@ -52,8 +53,10 @@ import {
 } from '@shared/geometry';
 import { clamp } from '@shared/params';
 import { useOutput } from '../canvas/output';
-import { paintOutput } from '../canvas/colorSpace';
+import { paintOutput } from '../image/colorSpace';
 import { FilmTrials } from './FilmTrials';
+import { PresetSection } from './PresetSection';
+import { useFramePaperStyle, usePaperStyles } from '../state/borders';
 import { StockList } from './StockList';
 import { settingsStore, useSettings } from '../state/settings';
 import { supportsTriXD76 } from '@shared/params';
@@ -61,10 +64,8 @@ import { unsupportedReason } from './gate';
 import { PairSection } from './PairSection';
 import {
   INSTANT_PAPER_GROUPS,
-  INSTANT_PAPER_STYLES,
   instantFrameFamily,
   instantPaperPaint,
-  instantPaperStyle,
   type InstantFrameFamily,
   type InstantPaperGroup,
 } from '@shared/instantFrame';
@@ -82,6 +83,7 @@ export function LeftRail() {
         <NavigatorSection />
         <PairSection />
         <FilmSection />
+        <PresetSection />
         <PrintSection />
         <EnlargerSection />
         <CropSection />
@@ -366,16 +368,20 @@ function FilmSection() {
  * the point of a border is what it looks like.
  */
 function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | null; paperSupported: boolean }) {
-  const paper = useSettings((s) => s.instantPaper);
-  const current = instantPaperStyle(paper);
-  const [group, setGroup] = useState<InstantPaperGroup>(current.group);
+  const setting = useSettings((s) => s.instantPaper);
+  const frameBorder = useSession((s) => s.sidecar.border);
+  const paper = frameBorder ?? setting;
+  const ref = useSession((s) => s.sidecar.packs?.border);
+  const current = useFramePaperStyle(paper, ref);
+  const [group, setGroup] = useState<InstantPaperGroup>(current?.group ?? 'classic');
   const swatchFamily: InstantFrameFamily = family ?? 'polaroid600';
-  const styles = INSTANT_PAPER_STYLES.filter((style) => style.group === group);
+  const allStyles = usePaperStyles((s) => s.styles);
+  const styles = allStyles.filter((style) => style.group === group);
   return (
     <div className="paper-picker" data-testid="instant-paper-picker">
       <div className="paper-picker-head">
         <span className="paper-picker-title">{tz('Paper border', '相纸边框')}</span>
-        <span className="caption">{tz(`${INSTANT_PAPER_STYLES.length} styles`, `${INSTANT_PAPER_STYLES.length} 款`)}</span>
+        <span className="caption">{tz(`${allStyles.length} styles`, `${allStyles.length} 款`)}</span>
       </div>
       <div className="paper-groups">
         {INSTANT_PAPER_GROUPS.map((g) => (
@@ -393,15 +399,17 @@ function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | 
         {styles.map((style) => {
           const paint = instantPaperPaint(style, swatchFamily);
           const name = tz(style.name.en, style.name.zh);
+          const selected = current?.id === style.id && current.pack?.id === style.pack?.id
+            && current.pack?.version === style.pack?.version;
           return (
             <button
               key={style.id}
               role="option"
-              aria-selected={style.id === current.id}
-              className={'paper-swatch' + (style.id === current.id ? ' on' : '')}
+              aria-selected={selected}
+              className={'paper-swatch' + (selected ? ' on' : '')}
               title={name}
               data-paper={style.id}
-              onClick={() => settingsStore.getState().set('instantPaper', style.id)}
+              onClick={() => { setFrameBorder(style.id); if (!style.pack) settingsStore.getState().set('instantPaper', style.id); }}
             >
               <span className="paper-card" style={paint}>
                 <span className="paper-window" />
@@ -411,7 +419,7 @@ function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | 
           );
         })}
       </div>
-      {current.auto && <p className="caption">{tz('Stock White uses the paper that belongs to the selected film.', '原厂白会使用当前拍立得胶片自带的相纸颜色。')}</p>}
+      {current?.auto && <p className="caption">{tz('Stock White uses the paper that belongs to the selected film.', '原厂白会使用当前拍立得胶片自带的相纸颜色。')}</p>}
       {!paperSupported && <p className="caption">{tz('Preview only: this engine cannot export a custom border yet.', '仅预览：当前引擎还不能导出自定义边框。')}</p>}
     </div>
   );

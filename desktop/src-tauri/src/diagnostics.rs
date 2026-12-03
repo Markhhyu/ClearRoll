@@ -210,7 +210,7 @@ pub async fn diagnostics_save_bundle(app: AppHandle, path: PathBuf, summary: Val
         reject_link_directory(&dir)?;
         let mut entries=vec![("summary.json".into(),summary_bytes),("settings.json".into(),serde_json::to_vec_pretty(&settings).unwrap()),
             ("previous-session.json".into(),serde_json::to_vec_pretty(&previous).unwrap()),
-            ("README.txt".into(),b"SpektraLab Windows diagnostics. Saved locally at the user's request; nothing uploaded. Logs: newest five owned files, last 4 MiB each. With names disabled, whole records containing paths/image names are omitted. No image pixels are included.\n".to_vec())];
+            ("README.txt".into(),b"ClearRoll Windows diagnostics. Saved locally at the user's request; nothing uploaded. Logs: newest five owned files, last 4 MiB each. With names disabled, whole records containing paths/image names are omitted. No image pixels are included.\n".to_vec())];
         for (i,(p,md)) in log_files(&dir).into_iter().take(5).enumerate() {
             let mut f=File::open(&p).map_err(|e|e.to_string())?; let limit=4*1024*1024u64;
             if md.len()>limit {f.seek(SeekFrom::End(-(limit as i64))).map_err(|e|e.to_string())?;}
