@@ -1,8 +1,8 @@
 // A user-initiated release check, never an installer. The Windows build follows
 // its own semantic version line, so the check reads this repository's releases
 // rather than the upstream macOS ones.
-const REPO = 'https://github.com/Markhhyu/SpektraLab-Windows';
-export const RELEASE_API = 'https://api.github.com/repos/Markhhyu/SpektraLab-Windows/releases?per_page=30';
+const REPO = 'https://github.com/Markhhyu/ClearRoll';
+export const RELEASE_API = 'https://api.github.com/repos/Markhhyu/ClearRoll/releases?per_page=30';
 export type UpdateStatus = { kind: 'available' | 'current'; version: string; url: string; asset: string }
   | { kind: 'unavailable' | 'failed'; reason: string };
 
@@ -53,7 +53,7 @@ export function selectWindowsRelease(body: unknown, currentVersion: string): Upd
     const asset = r.assets.find((a: { name?: unknown; browser_download_url?: unknown; size?: unknown; state?: unknown }) => {
       if (typeof a?.name !== 'string' || typeof a.size !== 'number' || a.size <= 0 || a.state !== 'uploaded') return false;
       const n = a.name.toLowerCase();
-      return n.includes('spektralab')
+      return (n.includes('clearroll') || n.includes('spektralab'))
         && /(?:^|[-_. ])(?:x64|amd64|win64)(?:[-_. ]|$)/.test(n)
         && !/(?:darwin|macos|arm64|aarch64|source|symbols|debug)/.test(n)
         && /\.(?:exe|msi)$/.test(n)

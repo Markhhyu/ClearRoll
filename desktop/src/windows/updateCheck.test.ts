@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { checkWindowsUpdate, RELEASE_API, selectWindowsRelease } from './updateCheck';
-const root = 'https://github.com/Markhhyu/SpektraLab-Windows/releases';
+const root = 'https://github.com/Markhhyu/ClearRoll/releases';
 const release = (tag = 'v1.0.0', name = 'SpektraLab_1.0.0_x64-setup.exe') => ({ tag_name: tag,
   html_url: `${root}/tag/${tag}`, draft: false, prerelease: false,
   assets: [{ name, browser_download_url: `${root}/download/${tag}/${name}`, size: 1234, state: 'uploaded' }] });
@@ -25,6 +25,11 @@ describe('Windows release identification', () => {
     const next = release('v1.9.5', name);
     next.assets.unshift(release('v1.9.5', name + '.sha256').assets[0]!);
     expect(selectWindowsRelease([next], '1.9.4')).toMatchObject({ kind: 'available', version: '1.9.5', asset: name });
+  });
+  it('recognizes the ClearRoll installer name as well as the older one', () => {
+    const name = 'ClearRoll-3.0.0-x64-setup.exe';
+    expect(selectWindowsRelease([release('v3.0.0', name)], '2.3.0'))
+      .toMatchObject({ kind: 'available', version: '3.0.0', asset: name });
   });
   it('keeps prereleases out of stable clients and rejects invalid version syntax', () => {
     expect(selectWindowsRelease([windows('1.1.0-beta.1')], '1.0.0').kind).toBe('unavailable');

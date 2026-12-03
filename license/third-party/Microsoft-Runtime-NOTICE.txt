@@ -1,0 +1,21 @@
+Microsoft redistributables
+==========================
+
+The Windows installer ships these Microsoft components beside the application:
+
+  msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll
+      Microsoft Visual C++ 2015-2022 runtime. Redistribution is permitted under
+      the Microsoft Visual Studio licence terms:
+      https://learn.microsoft.com/visualstudio/releases/2022/redist
+
+  WebView2Loader.dll
+      The WebView2 SDK loader, redistributed under the Microsoft Edge WebView2
+      SDK terms: https://learn.microsoft.com/microsoft-edge/webview2/
+
+  Microsoft Edge WebView2 Runtime (installed by setup when absent)
+      Installed from Microsoft, under the Microsoft Edge terms.
+
+None of these are part of ClearRoll and none are covered by this project's
+GPL-3.0-or-later licence.
+
+Copyright (c) Microsoft Corporation. All rights reserved.

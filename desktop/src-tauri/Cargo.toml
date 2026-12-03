@@ -1,8 +1,8 @@
 [package]
 name = "spektralab"
 version = "2.3.0"
-description = "SpektraLab — film and print emulation (Linux / Windows)"
-authors = ["SpektraLab contributors"]
+description = "ClearRoll — film and print emulation (Linux / Windows)"
+authors = ["ClearRoll contributors"]
 license = "GPL-3.0-or-later"
 edition = "2021"
 rust-version = "1.80"

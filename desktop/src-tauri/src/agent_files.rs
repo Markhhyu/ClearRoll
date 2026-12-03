@@ -95,7 +95,7 @@ pub fn agent_cli_install() -> Result<String,String> {
 #[tauri::command]
 pub fn agent_cli_uninstall() -> Result<(),String> {
     let p=installed_path()?;if !p.exists(){return Ok(())}
-    if !fs::read_to_string(&p).map_err(|e|e.to_string())?.contains(MARKER){return Err("The command is not SpektraLab's; it was left unchanged.".into())}
+    if !fs::read_to_string(&p).map_err(|e|e.to_string())?.contains(MARKER){return Err("The command is not ClearRoll's; it was left unchanged.".into())}
     fs::remove_file(p).map_err(|e|e.to_string())
 }
 pub fn serve() -> i32 {

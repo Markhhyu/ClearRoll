@@ -1,8 +1,24 @@
 # Building the Windows installer on a Mac
 
-The NSIS installer (`SpektraLab-Windows-Markhhyu-<version>-x64-setup.exe`) cross-builds on macOS.
+The NSIS installer (`ClearRoll-<version>-x64-setup.exe`) cross-builds on macOS.
 CI still builds it natively on `windows-latest` (MSVC) and installs it there;
 this document covers the Mac path.
+
+## Building on Windows itself (MinGW)
+
+The same script runs natively on Windows when the toolchain is MinGW rather than MSVC:
+
+```powershell
+$env:PATH = "$env:USERPROFILE\.cargo\bin;C:\Program Files (x86)\NSIS;" + $env:PATH
+$env:SPEKTRALAB_WIN_TOOLCHAIN = 'gnu'                                    # otherwise it asks for MSVC
+$env:SPEKTRALAB_NODE_RUNTIME = '...\node-v24.19.0-win-x64\node.exe'      # build-agent verifies this exact version
+npm run package:win -- --host-dir ..\build\host-win-x64
+```
+
+`--host-dir` must hold `spektralab-host.exe`, `engine/`, `licenses/` and the runtime DLLs
+(`onnxruntime.dll`, `msvcp140*.dll`, `vcruntime140*.dll`). If esbuild stops with
+`remove ...\Temp\esbuild-...: Access is denied` on Windows, point `TEMP` at a workspace
+directory before running; the temporary esbuild binary can still be locked by a scanner.
 
 ## One-time setup
 
@@ -27,9 +43,11 @@ node scripts/package.mjs windows --host-dir <dir with spektralab-host.exe + engi
 # with no host argument it reads ../build/host-win-x64 (engine/build-windows-cross.sh output)
 ```
 
-The output is `desktop/release/windows/SpektraLab-Windows-Markhhyu-<version>-x64-setup.exe`
-with a matching `.exe.sha256` file. The public filename identifies the maintainer.
-The installed product and its application identifier stay the same across upgrades.
+The output is `desktop/release/windows/ClearRoll-<version>-x64-setup.exe`
+with a matching `.exe.sha256` file. The product name is `ClearRoll`, while the application identifier
+stays `app.spektralab.desktop` so that user data carries over. Because NSIS keys the install
+directory and the uninstall entry on the product name, the first ClearRoll installer installs beside
+an older SpektraLab build instead of upgrading it; uninstall the old build first.
 The script refuses to run without `spektralab-host.exe` and its `engine/`
 resources. It also refuses if any tool is missing (`makensis`,
 `x86_64-w64-mingw32-gcc`, `x86_64-w64-mingw32-windres`, or the rustup target)

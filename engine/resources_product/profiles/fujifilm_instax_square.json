@@ -3,7 +3,7 @@
   "version": "0.1.0-product",
   "created": "2026-11-30",
   "copyright": "SpektraLab product data. Not derived from spektrafilm's CC BY-SA profile arrays.",
-  "license": "GPL-3.0-or-later (this file is part of SpektraLab-Windows)",
+  "license": "CC BY-SA 4.0 (estimated profile). See engine/resources_product/NOTICE.md.",
   "citation": "Format alias of a modelled emulsion; see notes.",
   "datasource": "Published product facts only (format, ISO, layer count). Sensitometry is the base stock's."
  },

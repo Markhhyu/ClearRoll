@@ -3,7 +3,7 @@
   "version": "0.3.2",
   "copyright": "Copyright (c) 2026 SpektraLab contributors. Profile data from FUJIFILM Professional Film Data Guide AF3-207U (2005), CC BY-SA 4.0; method after Andrea Volpato/spektrafilm and the Negs profile creator.",
   "created": "2026-11-30",
-  "license": "CC BY-SA 4.0. See SpektraLab-work/engine/resources/Product-profiles-NOTICE.md and SPEKTRAFILM_LICENSE.txt.",
+  "license": "CC BY-SA 4.0. See engine/resources_product/NOTICE.md and license/SPEKTRAFILM_LICENSE.txt.",
   "datasource": "FUJIFILM Professional Film Data Guide AF3-207U (2005) p.31; curves extracted by Negs (noahhaasis/negs) profile-sources; built with agx-emulsion @ b2c7fe6."
  },
  "info": {"grain_structure": {"status":"no_public_data","source":"no public per-stock NPS/autocorrelation; 48 um RMS only","confidence":"none"}, 

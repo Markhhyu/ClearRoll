@@ -1,13 +1,13 @@
 {
   "name": "spektralab",
-  "productName": "SpektraLab",
+  "productName": "ClearRoll",
   "version": "2.3.0",
-  "description": "SpektraLab \u2014 film and print emulation for Linux and Windows",
+  "description": "ClearRoll \u2014 film and print emulation for Linux and Windows",
   "license": "GPL-3.0-or-later",
   "author": {
-    "name": "SpektraLab contributors"
+    "name": "ClearRoll contributors"
   },
-  "homepage": "https://github.com/Markhhyu/SpektraLab-Windows",
+  "homepage": "https://github.com/Markhhyu/ClearRoll",
   "private": true,
   "scripts": {
     "dev:web": "vite",
