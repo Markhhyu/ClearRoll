@@ -12,7 +12,8 @@ import { tz } from '../i18n';
 import { importFolderDialog, openFilesDialog } from './actions';
 import { Import } from '../controls/icons';
 import { baseName, platform } from '../platform';
-import { useSession } from '../state/session';
+import { importPreviews, useSession } from '../state/session';
+import { PreviewBuildStatus } from './PreviewBuildStatus';
 import { settingsStore, useSettings } from '../state/settings';
 import {
   addSelectionToCollection,
@@ -606,6 +607,7 @@ export function LibraryView() {
         </label>
         <span className="library-count" data-testid="library-count">{entries.length} / {total}</span>
       </div>
+      <PreviewBuildStatus queue={importPreviews} inLibrary />
       <div className="library-body">
         <aside className="library-side">
           <button className={`library-side-row${!currentFolder && !currentCollection && !currentSmart ? ' is-active' : ''}`} onClick={showAllPhotographs} data-testid="library-all">

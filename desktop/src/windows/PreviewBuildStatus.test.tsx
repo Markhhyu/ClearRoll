@@ -25,11 +25,13 @@ it('labels the preview type and offers pause, resume, and cancellation without b
   queue.setForegroundBusy(true);
   queue.replace([{ path: 'a', key: 'a:v1' }]);
   await act(async () => root.render(<PreviewBuildStatus queue={queue} />));
-  expect(div.textContent).toContain('Camera previews waiting for editing · Prepared 0/1');
+  expect(div.textContent).toContain('Open Library to prepare camera previews · Prepared 0/1');
   await act(async () => button('Pause').click());
   expect(div.textContent).toContain('Camera previews paused');
   await act(async () => button('Resume').click());
-  expect(div.textContent).toContain('Camera previews waiting for editing');
+  expect(div.textContent).toContain('Open Library to prepare camera previews');
+  await act(async () => root.render(<PreviewBuildStatus queue={queue} inLibrary />));
+  expect(div.textContent).toContain('Camera previews will start when the engine is idle');
   await act(async () => button('Cancel').click());
   expect(div.querySelector('[data-testid="preview-build-status"]')).toBeNull();
 });

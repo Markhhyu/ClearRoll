@@ -4,7 +4,7 @@ import type { PreviewQueue } from '../state/previewQueue';
 import './previewBuildStatus.css';
 
 /** Camera previews are a browsing aid, never the processed film or export. */
-export function PreviewBuildStatus({ queue }: { queue: PreviewQueue }) {
+export function PreviewBuildStatus({ queue, inLibrary = false }: { queue: PreviewQueue; inLibrary?: boolean }) {
   const state = useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
   const { tz } = useI18n();
   if (state.total === 0) return null;
@@ -14,7 +14,8 @@ export function PreviewBuildStatus({ queue }: { queue: PreviewQueue }) {
     : state.paused
       ? tz('Camera previews paused', '相机预览已暂停')
       : state.foregroundBusy
-        ? tz('Camera previews waiting for editing', '相机预览等待编辑完成')
+        ? (inLibrary ? tz('Camera previews will start when the engine is idle', '引擎空闲后将准备相机预览')
+          : tz('Open Library to prepare camera previews', '切换到图库后准备相机预览'))
         : tz('Preparing camera previews', '正在准备相机预览');
   return (
     <div

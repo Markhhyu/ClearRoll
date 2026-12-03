@@ -6,6 +6,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { host } from '../../host/client';
+import { inTauri } from '../../host/transport';
 import type { DisplayImage } from '@shared/displayImage';
 import type { HostImage, HostPort, RenderOptions, RenderViewOptions } from '../../ports/host';
 
@@ -18,7 +19,7 @@ export function createTauriHostPort(): HostPort {
     state: () => host().state(),
     hello: () => host().hello(),
     onState: (cb) => host().onState(cb),
-    async setProfileRoots(roots) { await invoke('host_set_profile_roots', { roots }); },
+    async setProfileRoots(roots) { if (inTauri()) await invoke('host_set_profile_roots', { roots }); },
     open: (path, params, decode) => host().open(path, params, decode),
     openPair: (path, params, pair) => host().openPair(path, params, pair),
     close: (session) => host().close(session),
