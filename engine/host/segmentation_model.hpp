@@ -6,6 +6,11 @@
 // loaded from the application's host resource directory, so the host still
 // starts (and falls back to the colour matte) when the optional model is not
 // installed.
+//
+// On Windows the session prefers DirectML when that entry point is exported
+// (the DirectML build of ONNX Runtime), then CUDA, and otherwise the CPU
+// provider. SPEKTRALAB_ORT_EP=cpu|dml|cuda|auto selects one. Intra-op threads
+// follow the logical CPU count, or SPEKTRALAB_ORT_THREADS.
 #pragma once
 
 #include <cstdint>
