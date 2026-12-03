@@ -37,6 +37,15 @@ target_include_directories(spk_libraw PUBLIC "${SPEKTRALAB_LIBRAW_SOURCE}")
 target_compile_definitions(spk_libraw PUBLIC LIBRAW_NODLL)
 # Keep per-instance decoder state even in the serial comparison build. The
 # LIBRAW_NOTHREADS variant uses shared static state in several decoders.
+# Default ON. LibRaw 0.22 only parallelises when the compiler defines
+# _OPENMP, and on non-MSVC Windows it also needs LIBRAW_FORCE_OPENMP (set
+# below for MinGW). The MSVC test job and the MSYS2 compile gate both leave
+# this ON: their compilers ship OpenMP (vcomp / libgomp) and the compiler's
+# bin directory is on PATH, so FindOpenMP's try-run can load the runtime.
+# build-windows-cross.sh turns it OFF only when the cross compiler has no
+# static libgomp.a (Homebrew's MinGW). SPEKTRALAB_CI_NO_OPENMP=1 is the
+# escape hatch in engine/build-windows.ps1 for a toolchain that cannot see
+# OpenMP at all.
 option(SPEKTRALAB_LIBRAW_OPENMP "Enable bounded parallel LibRaw processing" ON)
 if(SPEKTRALAB_LIBRAW_OPENMP)
     if(MINGW AND SPEKTRALAB_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -72,8 +81,10 @@ if(SPEKTRALAB_LIBRAW_OPENMP)
         target_compile_definitions(spk_libraw PUBLIC LIBRAW_FORCE_OPENMP)
     endif()
     target_compile_definitions(spk_libraw PUBLIC SPEKTRALAB_RAW_OPENMP=1)
+    message(STATUS "LibRaw OpenMP: ON")
 else()
     target_compile_definitions(spk_libraw PUBLIC SPEKTRALAB_RAW_OPENMP=0)
+    message(STATUS "LibRaw OpenMP: OFF (serial RAW decode)")
 endif()
 target_compile_features(spk_libraw PUBLIC cxx_std_11)
 set_target_properties(spk_libraw PROPERTIES POSITION_INDEPENDENT_CODE ON)
