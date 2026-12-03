@@ -421,6 +421,26 @@ pub fn pack_list(app: AppHandle) -> Result<Value, String> {
     list(&packs_root(&app)?)
 }
 
+#[derive(serde::Deserialize)]
+pub struct PackRefInput {
+    pub id: String,
+    pub version: String,
+}
+
+/** The `files` directory of each referenced pack version, oldest first. */
+#[tauri::command]
+pub fn pack_profile_roots(app: AppHandle, refs: Vec<PackRefInput>) -> Result<Vec<String>, String> {
+    let root = packs_root(&app)?;
+    let mut out = Vec::new();
+    for r in refs {
+        if !valid_id(&r.id) || !valid_version(&r.version) { continue; }
+        let files = root.join(&r.id).join(&r.version).join("files");
+        let dir = if files.join("profiles").is_dir() { files.join("profiles") } else { files };
+        if dir.is_dir() { out.push(dir.to_string_lossy().into_owned()); }
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 pub fn pack_uninstall(app: AppHandle, id: String) -> Result<(), String> {
     uninstall(&packs_root(&app)?, &id)

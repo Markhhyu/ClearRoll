@@ -714,6 +714,7 @@ void apply_halation_preset(Params& params);
 // `init_params` + `digest`, with the profiles loaded from `resources_dir`.
 bool init_params(const std::string& resources_dir, const std::string& film_stock,
                  const std::string& print_stock, const Json& neutral_filters,
-                 Params& out, std::string& error);
+                 Params& out, std::string& error,
+                 const std::vector<std::string>* extra_profile_roots = nullptr);
 
 }  // namespace spk

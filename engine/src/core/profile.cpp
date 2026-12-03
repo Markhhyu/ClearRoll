@@ -329,14 +329,33 @@ void override_info(const Json& in, ProfileInfo& info) {
 
 }  // namespace
 
+namespace {
+
+// The bundled resources first, then each pack version's files directory. A pack
+// payload is `files/<stock>.json`; accepting `files/profiles/<stock>.json` too
+// costs one stat and matches what the overlay has always written.
+bool read_profile_json(const std::string& resources_dir, const std::string& stock,
+                       const std::vector<std::string>* extra_roots, Json& root, std::string& error) {
+    if (read_json(resources_dir + "/profiles/" + stock + ".json", root, error)) return true;
+    if (extra_roots) {
+        for (const auto& dir : *extra_roots) {
+            std::string ignored;
+            if (read_json(dir + "/profiles/" + stock + ".json", root, ignored)) return true;
+            if (read_json(dir + "/" + stock + ".json", root, ignored)) return true;
+        }
+    }
+    error = "no profile '" + stock + "' (" + error + ")";
+    return false;
+}
+
+}  // namespace
+
 bool load_profile(const std::string& resources_dir, const std::string& stock,
-                  Profile& out, std::string& error) {
+                  Profile& out, std::string& error,
+                  const std::vector<std::string>* extra_roots) {
     if (!valid_stock_name(stock, error)) return false;
     Json root;
-    if (!read_json(resources_dir + "/profiles/" + stock + ".json", root, error)) {
-        error = "no profile '" + stock + "' (" + error + ")";
-        return false;
-    }
+    if (!read_profile_json(resources_dir, stock, extra_roots, root, error)) return false;
     if (!root.at("derived_from").is_string()) {
         if (!out.from_json(root, error)) {
             error = "no profile '" + stock + "' (" + error + ")";
@@ -352,7 +371,7 @@ bool load_profile(const std::string& resources_dir, const std::string& stock,
         return false;
     }
     Json base_root;
-    if (!read_json(resources_dir + "/profiles/" + base_stock + ".json", base_root, error)) {
+    if (!read_profile_json(resources_dir, base_stock, extra_roots, base_root, error)) {
         error = "profile '" + stock + "' is derived from '" + base_stock + "', which does not load (" + error + ")";
         return false;
     }

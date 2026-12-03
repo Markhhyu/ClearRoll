@@ -18,5 +18,9 @@ export function createTauriPackPort(): PackPort {
       if (!inTauri()) throw new Error('content packs require the desktop app');
       await invoke('pack_uninstall', { id });
     },
+    async profileRoots(refs) {
+      if (!inTauri()) return [];
+      return invoke<string[]>('pack_profile_roots', { refs });
+    },
   };
 }

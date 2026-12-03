@@ -38,12 +38,15 @@ export interface PackPort {
   install(path: string): Promise<PackInstallResult>;
   list(): Promise<{ root: string; packs: InstalledPack[] }>;
   uninstall(id: string): Promise<void>;
+  /** The `files` directories for these exact pack versions, if on disk. */
+  profileRoots(refs: readonly { id: string; version: string }[]): Promise<string[]>;
 }
 
 const disabled: PackPort = {
   install: async () => { throw new Error('content packs require the desktop app'); },
   list: async () => ({ root: '', packs: [] }),
   uninstall: async () => { throw new Error('content packs require the desktop app'); },
+  profileRoots: async () => [],
 };
 
 let installed: PackPort | null = null;

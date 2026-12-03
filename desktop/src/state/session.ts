@@ -37,7 +37,7 @@ import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
 import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import { type HalfFramePair, type PairHole, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairFitRegion, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
-import { type DecodeSettings, type Sidecar, decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
+import { type DecodeSettings, type PackRef, type Sidecar, decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
 import { type ClipboardGroup, type SettingsClip, CLIPBOARD_GROUPS, applyClip, clipChanges } from '@shared/clipboard';
 import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shared/stocks';
@@ -593,12 +593,9 @@ function noteAsShot() {
 export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}): Promise<void> {
   renderScheduler.invalidate();
   const packs = packStatus(get().sidecar, get().catalog);
-  if (packs.missing.length || packs.outdated.length) {
-    set({ status: packs.missing.length
-      ? tz(`Install content pack ${packLabel(packs.missing)} to develop this frame.`,
-        `请安装内容包 ${packLabel(packs.missing)} 后再显影这张照片。`)
-      : tz(`This frame needs another pack version (${outdatedLabel(packs.outdated)}). Re-link it from the top bar.`,
-        `这张照片需要另一版本的内容包（${outdatedLabel(packs.outdated)}），请在顶栏重新链接。`) });
+  if (packs.missing.length) {
+    set({ status: tz(`Install content pack ${packLabel(packs.missing)} to develop this frame.`,
+      `请安装内容包 ${packLabel(packs.missing)} 后再显影这张照片。`) });
     return;
   }
   renderScheduler.clearFull();
@@ -2158,14 +2155,21 @@ async function develop(path: string, gen: number) {
     return;
   }
   const packs = packStatus(get().sidecar, get().catalog);
-  if (packs.missing.length || packs.outdated.length) {
-    set({ status: packs.missing.length
-      ? tz(`Install content pack ${packLabel(packs.missing)} to develop this frame.`,
-        `请安装内容包 ${packLabel(packs.missing)} 后再显影这张照片。`)
-      : tz(`This frame needs another pack version (${outdatedLabel(packs.outdated)}). Re-link it from the top bar.`,
-        `这张照片需要另一版本的内容包（${outdatedLabel(packs.outdated)}），请在顶栏重新链接。`) });
+  if (packs.missing.length) {
+    set({ status: tz(`Install content pack ${packLabel(packs.missing)} to develop this frame.`,
+      `请安装内容包 ${packLabel(packs.missing)} 后再显影这张照片。`) });
     return;
   }
+  // §10.3: the sidecar's exact version renders, not whatever is active.
+  const refs = [get().sidecar.packs?.film, get().sidecar.packs?.print]
+    .filter((ref): ref is PackRef => !!ref);
+  const roots = refs.length ? await packPort().profileRoots(refs) : [];
+  if (roots.length < refs.length) {
+    set({ status: tz(`Install the pinned content pack version (${outdatedLabel(packs.outdated)}) or re-link this frame.`,
+      `请安装这张照片锁定的内容包版本（${outdatedLabel(packs.outdated)}），或重新链接。`) });
+    return;
+  }
+  await hostPort().setProfileRoots?.(roots);
   set({ developing: true, lastError: null });
   try {
     const t0 = performance.now();

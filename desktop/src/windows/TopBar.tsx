@@ -7,14 +7,14 @@ import { useMemo } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { BeforeAfter, Crop, Cursor, Export, Import, SidebarLeft, SidebarRight, ZoomIn, ZoomOut } from '../controls/icons';
 import { t, tz } from '../i18n';
-import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setTool, solveNow, toggleCompare, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
+import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, reloadExternalEdits, setOriginal, setPages, setTool, solveNow, toggleCompare, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
 import { forgetRecentFolders, settingsStore, useSettings } from '../state/settings';
 import { openDialog } from './actions';
 import { baseName } from '../platform';
 import { showModule } from './ModuleBar';
 import type { PreviewGamut } from '@shared/displayImage';
 import { sourceGeometryFor } from '@shared/filmEdge';
-import { outdatedLabel, packLabel, packStatus } from '@shared/packRefs';
+import { packLabel, packStatus } from '@shared/packRefs';
 
 export function TopBar() {
   const leftCollapsed = useSettings((s) => s.leftCollapsed);
@@ -204,14 +204,7 @@ export function TopBar() {
             {tz('Missing pack', '缺失内容包')}: {packLabel(packs.missing)}
           </span>
         )}
-        {packs.outdated.length > 0 && (
-          <button className="pill-menu" data-testid="relink-pack" title={tz(
-            'This frame names another pack version. Re-linking changes the picture; it is a click.',
-            '这张照片引用了另一版本的内容包。重新链接会改变画面，所以需要你点一下。',
-          )} onClick={() => relinkPacks()}>
-            {tz('Re-link pack', '重新链接内容包')}: {outdatedLabel(packs.outdated)}
-          </button>
-        )}
+
         {externalConflict && <button className="pill-menu" data-testid="reload-external" onClick={() => void reloadExternalEdits()}>
           {tz('Reload external edits…', '重新加载外部编辑…')}
         </button>}

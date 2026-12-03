@@ -61,6 +61,8 @@ export interface HostPort {
   state(): Promise<HostState>;
   hello(): Promise<HelloResult>;
   onState(cb: (state: HostState) => void): () => void;
+  /** The current frame's pack profile roots; the host clears them per request. */
+  setProfileRoots?(roots: string[]): Promise<void>;
   open(path: string, params: WireParams, decode?: object | null): Promise<OpenResult>;
   openPair(path: string, params: WireParams, pair: HalfFramePair): Promise<OpenResult>;
   close(session: string): Promise<void>;
