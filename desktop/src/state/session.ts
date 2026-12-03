@@ -41,7 +41,7 @@ import { type DecodeSettings, type PackRef, type Sidecar, decodeSidecar, encodeS
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
 import { type ClipboardGroup, type SettingsClip, CLIPBOARD_GROUPS, applyClip, clipChanges } from '@shared/clipboard';
 import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shared/stocks';
-import { outdatedLabel, packLabel, packStatus } from '@shared/packRefs';
+import { packLabel, packStatus } from '@shared/packRefs';
 import { packPort } from '../ports/packs';
 import { type LatitudeReply, type PlacementIssue, type PlacementSide, type PlacementWindow,
   applyLatitudeFit, fitPlacement, latitudeRequest, measuredFromReply, placementIntent, placementLanding, placementWindow } from '@shared/latitude';
@@ -135,6 +135,8 @@ export interface SessionState extends ViewSliceState {
   redecoding: boolean;
   imageVersion: number;
   badge: Tier | null;
+  /** Pinned pack versions this frame names but the disk no longer has. */
+  stalePacks: PackRef[];
   developing: boolean;
   status: string;
   lastError: string | null;
@@ -197,6 +199,7 @@ const INITIAL: SessionState = {
   redecoding: false,
   imageVersion: 0,
   badge: null,
+  stalePacks: [],
   developing: false,
   status: '',
   lastError: null,
@@ -663,19 +666,25 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
 }
 
 /** PACKS.md §10.3: moving a frame to the active version is a click, not a fallback. */
-export function relinkPacks(): void {
+export async function relinkPacks(): Promise<void> {
   const s = get();
-  const status = packStatus(s.sidecar, s.catalog);
-  if (!status.outdated.length) return;
+  const stale = s.stalePacks;
+  if (!stale.length) return;
   const packs = { ...(s.sidecar.packs ?? {}) };
-  for (const { available } of status.outdated) {
+  for (const ref of stale) {
     for (const kind of ['film', 'print'] as const) {
-      if (packs[kind]?.id === available.id) packs[kind] = available;
+      if (packs[kind]?.id !== ref.id) continue;
+      const stockId = kind === 'film' ? s.sidecar.params.filmStock : s.sidecar.params.printStock;
+      const active = s.catalog.stock(stockId)?.pack;
+      if (active) packs[kind] = active;
     }
   }
-  set({ sidecar: { ...s.sidecar, packs } });
-  scheduleSave();
-  void requestPrint();
+  if (JSON.stringify(packs) === JSON.stringify(s.sidecar.packs)) return;
+  set({ sidecar: { ...s.sidecar, packs }, stalePacks: [] });
+  // The frame may never have opened (develop refused), so save and re-open it.
+  await flushSave();
+  const selection = get().selection;
+  if (selection) await select(selection, { externalReload: true });
 }
 
 function scheduleLocalFull() {
@@ -2163,12 +2172,19 @@ async function develop(path: string, gen: number) {
   // §10.3: the sidecar's exact version renders, not whatever is active.
   const refs = [get().sidecar.packs?.film, get().sidecar.packs?.print]
     .filter((ref): ref is PackRef => !!ref);
-  const roots = refs.length ? await packPort().profileRoots(refs) : [];
-  if (roots.length < refs.length) {
-    set({ status: tz(`Install the pinned content pack version (${outdatedLabel(packs.outdated)}) or re-link this frame.`,
-      `请安装这张照片锁定的内容包版本（${outdatedLabel(packs.outdated)}），或重新链接。`) });
+  const roots: string[] = [];
+  const stale: PackRef[] = [];
+  for (const ref of refs) {
+    const [root] = await packPort().profileRoots([ref]);
+    if (root) roots.push(root);
+    else stale.push(ref);
+  }
+  if (stale.length) {
+    set({ stalePacks: stale, status: tz(`The pinned content pack version ${packLabel(stale)} is not installed. Install it, or re-link this frame from the top bar.`,
+      `这张照片锁定的内容包版本 ${packLabel(stale)} 未安装。请安装它，或在顶栏重新链接。`) });
     return;
   }
+  if (get().stalePacks.length) set({ stalePacks: [] });
   await hostPort().setProfileRoots?.(roots);
   set({ developing: true, lastError: null });
   try {
