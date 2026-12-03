@@ -1,9 +1,13 @@
-// vulkan_gpu.cpp -- synchronous Vulkan compute with explicit host transfers.
+// vulkan_gpu.cpp -- Vulkan compute with explicit host transfers.
 //
 // Compute planes remain device-local; independent reusable host buffers stage
-// uploads and readbacks in bounded chunks. Every submission completes before returning, so no
-// pooled or staging buffer can be reused while the device still reads it.
-// Command batching and native texture export are subsequent steps.
+// uploads and readbacks in bounded chunks. `dispatch` records into one
+// command buffer. `flush`, a host readback, a synchronous copy or upload, and
+// pool trim submit that buffer and wait on a fence. A buffer named by the
+// open buffer stays out of the reuse set until that wait, which is the same
+// rule the Metal backend keeps with `pending_`. SPEKTRAFILM_VULKAN_SYNC_DISPATCH=1
+// submits every dispatch on its own, for an A/B against the batched path.
+// Native texture export is still a later step.
 //
 // Built everywhere but Apple (Windows and Linux), and on macOS only for parity
 // tests (SPEKTRALAB_VULKAN_ON_APPLE, MoltenVK). The Vulkan loader is not
@@ -51,6 +55,9 @@ struct Buffer {
     VkMemoryPropertyFlags memory_flags = 0;
     int refs = 1;
     bool persistent = false;
+    // Named by the open command buffer. refs == 0 is not enough to reuse or
+    // free it: the GPU read has not been submitted, or has not finished.
+    bool queued = false;
 };
 
 // Test-only entry point, defined at the end of this file: forces the latch so
@@ -161,10 +168,17 @@ public:
     explicit VulkanGpu(std::string shader_dir) : shader_dir_(std::move(shader_dir)) {
         const char* timing = std::getenv("SPEKTRAFILM_TRANSFER_TIMINGS");
         transfer_timings_ = timing && *timing && std::strcmp(timing, "0") != 0;
+        const char* sync = std::getenv("SPEKTRAFILM_VULKAN_SYNC_DISPATCH");
+        sync_dispatch_ = sync && std::strcmp(sync, "1") == 0;
     }
 
     ~VulkanGpu() override {
+        // Drop recorded work without submitting it. The device is going away,
+        // and a half-recorded buffer must not be left in the recording state
+        // when its pool is destroyed.
+        batch_inflight_.clear();
         if (device_) {
+            if (batch_recording_ && batch_cb_) vkResetCommandBuffer(batch_cb_, 0);
             vkDeviceWaitIdle(device_);
             destroy_buffer(&upload_staging_);
             destroy_buffer(&read_staging_);
@@ -175,6 +189,8 @@ public:
                 if (p.layout) vkDestroyPipelineLayout(device_, p.layout, nullptr);
                 if (p.descriptors) vkDestroyDescriptorSetLayout(device_, p.descriptors, nullptr);
             }
+            if (descriptor_pool_) vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
+            if (batch_fence_) vkDestroyFence(device_, batch_fence_, nullptr);
             if (command_pool_) vkDestroyCommandPool(device_, command_pool_, nullptr);
             vkDestroyDevice(device_, nullptr);
         }
@@ -333,6 +349,31 @@ public:
         pool_create.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         result = vkCreateCommandPool(device_, &pool_create, nullptr, &command_pool_);
         if (result != VK_SUCCESS) { error = vk_error("vkCreateCommandPool", result); return false; }
+
+        VkCommandBufferAllocateInfo commands{};
+        commands.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        commands.commandPool = command_pool_;
+        commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        commands.commandBufferCount = 1;
+        result = vkAllocateCommandBuffers(device_, &commands, &batch_cb_);
+        if (result != VK_SUCCESS) { error = vk_error("vkAllocateCommandBuffers", result); return false; }
+        VkFenceCreateInfo fence{};
+        fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        result = vkCreateFence(device_, &fence, nullptr, &batch_fence_);
+        if (result != VK_SUCCESS) { error = vk_error("vkCreateFence", result); return false; }
+        // One pool for the whole batch, reset after the fence. 16 bindings
+        // covers the widest kernel (spk_minilab has 13); 64 sets covers a
+        // node that dispatches more than once before flush. Past that the
+        // batch is submitted and the pool reset, which is a sync point, not
+        // a failed render.
+        VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBatchBindings};
+        VkDescriptorPoolCreateInfo descriptors{};
+        descriptors.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        descriptors.maxSets = kBatchSets;
+        descriptors.poolSizeCount = 1;
+        descriptors.pPoolSizes = &pool_size;
+        result = vkCreateDescriptorPool(device_, &descriptors, nullptr, &descriptor_pool_);
+        if (result != VK_SUCCESS) { error = vk_error("vkCreateDescriptorPool", result); return false; }
         return true;
     }
 
@@ -549,10 +590,12 @@ public:
         return upload_persistent(data, count * sizeof(uint32_t), error);
     }
     bool try_promote_persistent(Buffer* b, size_t bytes) override {
-        // Same order as trim_pool: finish any synchronous queue submission
-        // before changing how the buffer is reclaimed. Membership is checked
-        // before dereferencing a pointer that might belong to another backend.
+        // Same order as trim_pool: the open batch is submitted before the
+        // reclamation policy changes. Membership is checked before
+        // dereferencing a pointer that might belong to another backend.
         std::lock_guard<std::mutex> dispatch_lock(dispatch_mutex_);
+        std::string submit_error;
+        finish_batch(submit_error);
         std::lock_guard<std::mutex> lock(buffers_mutex_);
         if (!b || std::find(buffers_.begin(), buffers_.end(), b) == buffers_.end()) return false;
         if (b->persistent || b->refs != 1 || b->bytes != bytes || b->requested_bytes != bytes)
@@ -585,6 +628,10 @@ public:
         std::lock_guard<std::mutex> lock(buffers_mutex_);
         if (b->refs <= 0) { ++audit_.over_releases; return; }
         if (--b->refs == 0 && b->persistent) {
+            // The open command buffer may still name this allocation. Destroying
+            // it here is a use-after-free on the next submit; flush retires it
+            // once the fence has signaled.
+            if (b->queued) return;
             buffers_.erase(std::remove(buffers_.begin(), buffers_.end(), b), buffers_.end());
             destroy_buffer(b);
             delete b;
@@ -636,7 +683,7 @@ public:
                 barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
                 barrier.buffer = read_staging_.handle;
                 barrier.offset = 0;
-                barrier.size = VkDeviceSize(chunk);
+                barrier.size = VK_WHOLE_SIZE;
                 vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT,
                                      VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &barrier, 0, nullptr);
             }, "Vulkan host readback", error) ||
@@ -677,54 +724,45 @@ public:
             error = "Vulkan dispatch exceeds maxComputeWorkGroupCount";
             return false;
         }
-        // Inline uploads submit transfers too. Resolve them before taking the
-        // non-recursive queue/command-pool lock; their BufferRefs stay live
-        // through completion of the dispatch below.
+        std::lock_guard<std::mutex> lock(dispatch_mutex_);
+        // Re-checked once the queue is ours: the check above ran before any
+        // wait, and the loss may have been recorded by whoever held this lock.
+        if (!device_usable(error)) return false;
+        // Inline constants are copied into this batch. Hold the references in a
+        // local vector until the dispatch that reads them is recorded:
+        // allocate_set may submit the batch (and drop batch_inflight_) when the
+        // descriptor pool is full, and that submit must not free a constant
+        // the dispatch below still names.
         std::vector<BufferRef> inline_buffers;
-        std::vector<VkDescriptorBufferInfo> infos(args.size());
+        std::vector<Buffer*> bound(args.size(), nullptr);
         for (size_t i = 0; i < args.size(); ++i) {
             Buffer* b = args[i].buffer;
             if (!b && args[i].bytes && args[i].size) {
-                inline_buffers.push_back(upload(args[i].bytes, args[i].size, error));
-                if (!inline_buffers.back()) return false;
-                b = inline_buffers.back().get();
+                BufferRef uploaded = record_upload_locked(args[i].bytes, nullptr, args[i].size, false, error);
+                if (!uploaded) return false;
+                b = uploaded.get();
+                inline_buffers.push_back(std::move(uploaded));
             }
             if (!b) { error = std::string(kernel) + ": empty argument " + std::to_string(i); return false; }
             if (b->bytes > storage_range_limit_) {
                 error = std::string(kernel) + ": buffer exceeds maxStorageBufferRange";
                 return false;
             }
-            infos[i] = {b->handle, 0, VkDeviceSize(b->bytes)};
+            bound[i] = b;
         }
-
-        std::lock_guard<std::mutex> lock(dispatch_mutex_);
-        // Re-checked once the queue is ours: the check above ran before any
-        // wait, and the loss may have been recorded by whoever held this lock.
-        if (!device_usable(error)) return false;
         ComputePipeline* pipeline = get_pipeline(*spec, error);
         if (!pipeline) return false;
-
-        VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, spec->bindings};
-        VkDescriptorPoolCreateInfo pool_create{};
-        pool_create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        pool_create.maxSets = 1;
-        pool_create.poolSizeCount = 1;
-        pool_create.pPoolSizes = &pool_size;
-        VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
-        VkResult result = vkCreateDescriptorPool(device_, &pool_create, nullptr, &descriptor_pool);
-        if (result != VK_SUCCESS) { error = vk_error("vkCreateDescriptorPool", result); return false; }
-        VkDescriptorSetAllocateInfo set_alloc{};
-        set_alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        set_alloc.descriptorPool = descriptor_pool;
-        set_alloc.descriptorSetCount = 1;
-        set_alloc.pSetLayouts = &pipeline->descriptors;
+        if (!begin_batch(error)) return false;
         VkDescriptorSet set = VK_NULL_HANDLE;
-        result = vkAllocateDescriptorSets(device_, &set_alloc, &set);
-        if (result != VK_SUCCESS) {
-            error = vk_error("vkAllocateDescriptorSets", result);
-            vkDestroyDescriptorPool(device_, descriptor_pool, nullptr);
-            return false;
-        }
+        if (!allocate_set(*pipeline, spec->bindings, set, error)) return false;
+        // allocate_set submits and restarts the batch when the pool is full.
+        // The inline copies above were in the batch it submitted, and this
+        // dispatch has to land in the buffer that is recording now.
+        if (!batch_recording_ && !begin_batch(error)) return false;
+
+        std::vector<VkDescriptorBufferInfo> infos(args.size());
+        for (size_t i = 0; i < args.size(); ++i)
+            infos[i] = {bound[i]->handle, 0, VkDeviceSize(bound[i]->bytes)};
         std::vector<VkWriteDescriptorSet> writes(args.size());
         for (uint32_t i = 0; i < args.size(); ++i) {
             writes[i] = {};
@@ -736,23 +774,29 @@ public:
             writes[i].pBufferInfo = &infos[i];
         }
         vkUpdateDescriptorSets(device_, uint32_t(writes.size()), writes.data(), 0, nullptr);
-
-        const bool submitted = submit_sync([&](VkCommandBuffer command) {
-                device_barrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                               VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-                vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline);
-                vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout,
-                                        0, 1, &set, 0, nullptr);
-                vkCmdDispatch(command, uint32_t(groups_x), uint32_t(groups_y), 1);
-            }, "Vulkan compute dispatch", error);
-        vkDestroyDescriptorPool(device_, descriptor_pool, nullptr);
-        return submitted;
+        barrier_for(batch_cb_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        vkCmdBindPipeline(batch_cb_, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline);
+        vkCmdBindDescriptorSets(batch_cb_, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout,
+                                0, 1, &set, 0, nullptr);
+        vkCmdDispatch(batch_cb_, uint32_t(groups_x), uint32_t(groups_y), 1);
+        note_batch_write(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+        ++batch_dispatches_;
+        for (Buffer* b : bound) mark_queued(b);
+        for (BufferRef& held : inline_buffers) batch_inflight_.push_back(std::move(held));
+        // The toggle submits this dispatch before returning, so a benchmark
+        // can compare one-submit-per-dispatch with the batched path without
+        // rebuilding. Reads and flushes still wait either way.
+        if (sync_dispatch_) return finish_batch(error);
+        return true;
     }
 
-    // Dispatch is synchronous for this milestone, so there is never work to
-    // queue -- but a lost device has to keep failing here too, or a caller
-    // that only flushes would believe the frame still landed.
-    bool flush(std::string& error) override { return device_usable(error); }
+    // Submit anything dispatch has recorded. A lost device keeps failing here,
+    // so a caller that only flushes does not believe the frame landed.
+    bool flush(std::string& error) override {
+        std::lock_guard<std::mutex> lock(dispatch_mutex_);
+        return finish_batch(error);
+    }
     void* texture(Buffer* buffer, uint32_t width, uint32_t height,
                   uint32_t row_stride_px, std::string& error) override {
         if (!buffer || width == 0 || height == 0 || row_stride_px < width ||
@@ -805,20 +849,23 @@ public:
                 out.total_bytes += b->bytes;
                 ++out.buffers;
                 if (b->refs) { out.live_bytes += b->bytes; ++out.live_buffers; }
+                else if (b->queued) { out.pending_bytes += b->bytes; ++out.pending_buffers; }
                 else { out.free_bytes += b->bytes; ++out.free_buffers; }
             }
         }
         return out;
     }
     size_t trim_pool(size_t keep_bytes) override {
-        // Match transfer/dispatch lock order. Every queue submission is
-        // synchronous, so owning this lock also makes staging safe to destroy.
+        // Match transfer/dispatch lock order. Submit the open batch first so a
+        // buffer named by it is not freed, and so staging is idle.
         std::lock_guard<std::mutex> dispatch_lock(dispatch_mutex_);
+        std::string submit_error;
+        finish_batch(submit_error);
         std::lock_guard<std::mutex> lock(buffers_mutex_);
         size_t total = 0, freed = 0;
         for (const Buffer* b : buffers_) if (!b->persistent) total += b->bytes;
         std::vector<Buffer*> free;
-        for (Buffer* b : buffers_) if (!b->persistent && b->refs == 0) free.push_back(b);
+        for (Buffer* b : buffers_) if (!b->persistent && b->refs == 0 && !b->queued) free.push_back(b);
         std::sort(free.begin(), free.end(), [](Buffer* a, Buffer* b) { return a->bytes > b->bytes; });
         for (Buffer* b : free) {
             if (total <= keep_bytes) break;
@@ -841,14 +888,17 @@ public:
     }
     size_t trim_pool_incompatible(size_t bytes, size_t min_bytes) override {
         if (bytes <= min_bytes) return 0;
-        // Match trim_pool's lock order; every submission completes before the
-        // dispatch lock is released. Staging and persistent storage stay put.
+        // Match trim_pool's lock order. The open batch is submitted first;
+        // a buffer it still names is not a candidate. Staging and persistent
+        // storage stay put.
         std::lock_guard<std::mutex> dispatch_lock(dispatch_mutex_);
+        std::string submit_error;
+        finish_batch(submit_error);
         std::lock_guard<std::mutex> lock(buffers_mutex_);
         size_t freed = 0;
         for (auto it = buffers_.begin(); it != buffers_.end();) {
             Buffer* b = *it;
-            if (!b->persistent && b->refs == 0 && b->bytes >= min_bytes && b->bytes < bytes) {
+            if (!b->persistent && b->refs == 0 && !b->queued && b->bytes >= min_bytes && b->bytes < bytes) {
                 freed += b->bytes;
                 destroy_buffer(b);
                 delete b;
@@ -904,40 +954,169 @@ private:
             device_lost_error_ = vk_error(operation, result);
     }
 
-    // Caller holds dispatch_mutex_: one queue and command pool, and synchronous
-    // completion before any staging allocation or pooled buffer can be reused.
-    template <typename Record>
-    bool submit_sync(Record&& record, const char* operation, std::string& error) {
+    // Caller holds dispatch_mutex_. Opens the reused command buffer on the
+    // first recorded command and leaves it open until finish_batch.
+    bool begin_batch(std::string& error) {
+        if (batch_recording_) return device_usable(error);
         if (!device_usable(error)) return false;
-        VkCommandBufferAllocateInfo allocate_info{};
-        allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocate_info.commandPool = command_pool_;
-        allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocate_info.commandBufferCount = 1;
-        VkCommandBuffer command = VK_NULL_HANDLE;
-        VkResult result = vkAllocateCommandBuffers(device_, &allocate_info, &command);
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        const VkResult result = vkBeginCommandBuffer(batch_cb_, &begin);
+        if (result != VK_SUCCESS) {
+            latch_device_lost(result, "vkBeginCommandBuffer");
+            error = vk_error("vkBeginCommandBuffer", result);
+            return false;
+        }
+        batch_recording_ = true;
+        batch_has_work_ = false;
+        batch_src_stage_ = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        batch_src_access_ = 0;
+        batch_dispatches_ = 0;
+        batch_started_ = diagnostic_start();
+        return true;
+    }
+
+    // Orders this command after whatever the open buffer has already recorded.
+    // The first command in a fresh buffer needs nothing: the previous submit
+    // was waited on before begin.
+    void barrier_for(VkCommandBuffer command, VkPipelineStageFlags dst_stage, VkAccessFlags dst_access) {
+        if (!batch_has_work_) return;
+        VkMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        barrier.srcAccessMask = batch_src_access_;
+        barrier.dstAccessMask = dst_access;
+        vkCmdPipelineBarrier(command, batch_src_stage_, dst_stage, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+    }
+
+    void note_batch_write(VkPipelineStageFlags stage, VkAccessFlags access) {
+        batch_has_work_ = true;
+        batch_src_stage_ = stage;
+        batch_src_access_ = access;
+    }
+
+    void mark_queued(Buffer* b) {
+        if (!b) return;
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        b->queued = true;
+    }
+
+    // Submits the open buffer and waits on its fence. After this returns,
+    // queued buffers may be reused and the descriptor pool has been reset.
+    // Caller holds dispatch_mutex_ and must not hold buffers_mutex_.
+    bool finish_batch(std::string& error) {
+        if (!batch_recording_) return device_usable(error);
+        auto abandon = [&]() {
+            vkResetCommandBuffer(batch_cb_, 0);
+            batch_recording_ = false;
+            batch_has_work_ = false;
+            upload_bump_ = 0;
+            batch_sets_ = 0;
+            batch_bindings_ = 0;
+        };
+        if (!device_usable(error)) {
+            abandon();
+            return false;
+        }
+        if (!batch_has_work_) {
+            const VkResult ended = vkEndCommandBuffer(batch_cb_);
+            abandon();
+            if (ended != VK_SUCCESS) {
+                error = vk_error("vkEndCommandBuffer", ended);
+                return false;
+            }
+            return true;
+        }
+        if (upload_bump_ > 0 && !mapped_range(upload_staging_, upload_bump_, true, error)) {
+            abandon();
+            return false;
+        }
+        const uint32_t dispatches = batch_dispatches_;
+        const auto started = batch_started_;
+        VkResult result = vkEndCommandBuffer(batch_cb_);
         if (result == VK_SUCCESS) {
-            VkCommandBufferBeginInfo begin{};
-            begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-            result = vkBeginCommandBuffer(command, &begin);
-            if (result == VK_SUCCESS) {
-                record(command);
-                result = vkEndCommandBuffer(command);
+            VkSubmitInfo submit{};
+            submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+            submit.commandBufferCount = 1;
+            submit.pCommandBuffers = &batch_cb_;
+            result = vkQueueSubmit(queue_, 1, &submit, batch_fence_);
+            if (result == VK_SUCCESS)
+                result = vkWaitForFences(device_, 1, &batch_fence_, VK_TRUE, UINT64_MAX);
+            if (result == VK_SUCCESS) result = vkResetFences(device_, 1, &batch_fence_);
+        }
+        abandon();
+        if (descriptor_pool_) vkResetDescriptorPool(device_, descriptor_pool_, 0);
+        if (result != VK_SUCCESS) {
+            latch_device_lost(result, "Vulkan batch submit");
+            error = vk_error("Vulkan batch submit", result);
+            // Keep `queued` set so a failed wait cannot hand the buffer to the
+            // next alloc. Dropping the inflight refs is still safe: release
+            // refuses to destroy a queued persistent allocation.
+            batch_inflight_.clear();
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex_);
+            std::vector<Buffer*> retire;
+            for (Buffer* b : buffers_) {
+                if (!b->queued) continue;
+                b->queued = false;
+                if (b->persistent && b->refs == 0) retire.push_back(b);
             }
-            if (result == VK_SUCCESS) {
-                VkSubmitInfo submit{};
-                submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-                submit.commandBufferCount = 1;
-                submit.pCommandBuffers = &command;
-                result = vkQueueSubmit(queue_, 1, &submit, VK_NULL_HANDLE);
-                if (result == VK_SUCCESS) result = vkQueueWaitIdle(queue_);
+            for (Buffer* b : retire) {
+                buffers_.erase(std::remove(buffers_.begin(), buffers_.end(), b), buffers_.end());
+                destroy_buffer(b);
+                delete b;
             }
-            vkFreeCommandBuffers(device_, command_pool_, 1, &command);
+        }
+        batch_inflight_.clear();
+        if (transfer_timings_ && started != Clock::time_point{}) {
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+            std::fprintf(stderr,
+                         "{\"vulkan_batch\":\"submit\",\"dispatches\":%u,\"elapsed_ms\":%.3f}\n",
+                         dispatches, ms);
+        }
+        return true;
+    }
+
+    bool allocate_set(ComputePipeline& pipeline, uint32_t bindings, VkDescriptorSet& set, std::string& error) {
+        auto allocate_once = [&]() -> VkResult {
+            VkDescriptorSetAllocateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            info.descriptorPool = descriptor_pool_;
+            info.descriptorSetCount = 1;
+            info.pSetLayouts = &pipeline.descriptors;
+            return vkAllocateDescriptorSets(device_, &info, &set);
+        };
+        if (batch_sets_ >= kBatchSets || batch_bindings_ + bindings > kBatchBindings) {
+            if (!finish_batch(error) || !begin_batch(error)) return false;
+        }
+        VkResult result = allocate_once();
+        if (result == VK_ERROR_OUT_OF_POOL_MEMORY || result == VK_ERROR_FRAGMENTED_POOL) {
+            if (!finish_batch(error) || !begin_batch(error)) return false;
+            result = allocate_once();
         }
         if (result != VK_SUCCESS) {
-            latch_device_lost(result, operation);
-            error = vk_error(operation, result);
+            latch_device_lost(result, "vkAllocateDescriptorSets");
+            error = vk_error("vkAllocateDescriptorSets", result);
+            return false;
+        }
+        ++batch_sets_;
+        batch_bindings_ += bindings;
+        return true;
+    }
+
+    // Appends one command the caller needs completed before return: a copy,
+    // a fill, or one readback chunk. An open compute batch is part of the
+    // same submit, so the transfer sees those writes, and the fence wait
+    // replaces vkQueueWaitIdle.
+    template <typename Record>
+    bool submit_sync(Record&& record, const char* operation, std::string& error) {
+        if (!begin_batch(error)) return false;
+        record(batch_cb_);
+        batch_has_work_ = true;
+        if (!finish_batch(error)) {
+            if (!error.empty()) error = std::string(operation) + ": " + error;
             return false;
         }
         return true;
@@ -964,8 +1143,13 @@ private:
 
     bool ensure_staging(Buffer& staging, size_t bytes, bool readback, std::string& error) {
         if (staging.handle && staging.bytes >= bytes) return true;
-        // The preceding synchronous transfer is complete. Free the previous
-        // block before growing, so growth does not temporarily double staging.
+        // Recorded uploads name upload_staging_ until the fence. Submit them
+        // before replacing the allocation they copy from.
+        if (&staging == &upload_staging_ && upload_bump_ > 0) {
+            if (!finish_batch(error)) return false;
+        }
+        // Free the previous block before growing, so growth does not
+        // temporarily double staging.
         destroy_buffer(&staging);
         Buffer replacement;
         replacement.bytes = bytes;
@@ -1011,46 +1195,102 @@ private:
         return upload_data(nullptr, data, count * sizeof(float), persistent, error);
     }
 
+    // Caller holds dispatch_mutex_. A payload that fits in the bump arena is
+    // recorded and left unsubmitted so the next dispatch shares the submit.
+    // The public upload path finishes the batch itself; dispatch's inline
+    // constants do not. Anything larger is copied in completed chunks because
+    // the staging allocation is reused.
+    BufferRef record_upload_locked(const void* raw, const double* narrow, size_t bytes, bool persistent,
+                                   std::string& error) {
+        BufferRef out = allocate(bytes, persistent, error);
+        if (!out || !device_usable(error)) return {};
+        constexpr size_t bump_bytes = size_t(1) << 20;
+        if (bytes > bump_bytes || bytes > staging_chunk_bytes_) {
+            if (!finish_batch(error)) return {};
+            if (!ensure_staging(upload_staging_, std::min(bytes, staging_chunk_bytes_), false, error)) return {};
+            for (size_t offset = 0; offset < bytes;) {
+                const size_t chunk = std::min(bytes - offset, staging_chunk_bytes_);
+                if (narrow) {
+                    float* dst = static_cast<float*>(upload_staging_.mapped);
+                    for (size_t i = 0; i < chunk / sizeof(float); ++i)
+                        dst[i] = float(narrow[offset / sizeof(float) + i]);
+                } else {
+                    std::memcpy(upload_staging_.mapped, static_cast<const unsigned char*>(raw) + offset, chunk);
+                }
+                if (!mapped_range(upload_staging_, chunk, true, error)) return {};
+                if (!submit_sync([&](VkCommandBuffer command) {
+                        device_barrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                        VkBufferMemoryBarrier host{};
+                        host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                        host.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+                        host.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                        host.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                        host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                        host.buffer = upload_staging_.handle;
+                        host.offset = 0;
+                        host.size = VK_WHOLE_SIZE;
+                        vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                             0, 0, nullptr, 1, &host, 0, nullptr);
+                        VkBufferCopy range{0, VkDeviceSize(offset), VkDeviceSize(chunk)};
+                        vkCmdCopyBuffer(command, upload_staging_.handle, out.get()->handle, 1, &range);
+                        transfer_written(command);
+                    }, "Vulkan upload", error)) return {};
+                offset += chunk;
+            }
+            return out;
+        }
+        const size_t atom = std::max<size_t>(size_t(properties_.limits.nonCoherentAtomSize), 4);
+        auto align_up = [atom](size_t value) { return (value + atom - 1) & ~(atom - 1); };
+        if (upload_bump_ > 0 && align_up(upload_bump_) + bytes > upload_staging_.bytes) {
+            if (!finish_batch(error)) return {};
+        }
+        const size_t want = std::max(bytes, std::min(staging_chunk_bytes_, bump_bytes));
+        if (!ensure_staging(upload_staging_, want, false, error)) return {};
+        size_t offset = align_up(upload_bump_);
+        if (offset + bytes > upload_staging_.bytes) {
+            if (!finish_batch(error)) return {};
+            if (!ensure_staging(upload_staging_, want, false, error)) return {};
+            offset = 0;
+        }
+        if (narrow) {
+            float* dst = reinterpret_cast<float*>(static_cast<unsigned char*>(upload_staging_.mapped) + offset);
+            for (size_t i = 0; i < bytes / sizeof(float); ++i) dst[i] = float(narrow[i]);
+        } else {
+            std::memcpy(static_cast<unsigned char*>(upload_staging_.mapped) + offset, raw, bytes);
+        }
+        if (!begin_batch(error)) return {};
+        barrier_for(batch_cb_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkBufferMemoryBarrier host{};
+        host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        host.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+        host.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        host.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        host.buffer = upload_staging_.handle;
+        // The whole staging allocation: a partial host barrier has to be
+        // aligned to nonCoherentAtomSize, and the copy range below is the
+        // part this upload actually reads.
+        host.offset = 0;
+        host.size = VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(batch_cb_, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 0, nullptr, 1, &host, 0, nullptr);
+        VkBufferCopy range{VkDeviceSize(offset), 0, VkDeviceSize(bytes)};
+        vkCmdCopyBuffer(batch_cb_, upload_staging_.handle, out.get()->handle, 1, &range);
+        note_batch_write(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        upload_bump_ = offset + bytes;
+        mark_queued(out.get());
+        return out;
+    }
+
     BufferRef upload_data(const void* raw, const double* narrow, size_t bytes,
                           bool persistent, std::string& error) {
         if (bytes % 4) { error = "Vulkan upload size must be 4-byte aligned"; return {}; }
         const auto start = diagnostic_start();
-        BufferRef out = allocate(bytes, persistent, error);
-        if (!out) return {};
         std::lock_guard<std::mutex> lock(dispatch_mutex_);
-        // No staging growth, no host copy and no transfer once the device is
-        // gone. The allocation above is handed back by returning an empty ref.
-        if (!device_usable(error)) return {};
-        if (!ensure_staging(upload_staging_, std::min(bytes, staging_chunk_bytes_), false, error)) return {};
-        for (size_t offset = 0; offset < bytes;) {
-            const size_t chunk = std::min(bytes - offset, staging_chunk_bytes_);
-            if (narrow) {
-                float* dst = static_cast<float*>(upload_staging_.mapped);
-                for (size_t i = 0; i < chunk / sizeof(float); ++i)
-                    dst[i] = float(narrow[offset / sizeof(float) + i]);
-            } else {
-                std::memcpy(upload_staging_.mapped, static_cast<const unsigned char*>(raw) + offset, chunk);
-            }
-            if (!mapped_range(upload_staging_, chunk, true, error)) return {};
-            if (!submit_sync([&](VkCommandBuffer command) {
-                device_barrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-                VkBufferMemoryBarrier host{};
-                host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-                host.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-                host.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-                host.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                host.buffer = upload_staging_.handle;
-                host.offset = 0;
-                host.size = VkDeviceSize(chunk);
-                vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_HOST_BIT,
-                                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, &host, 0, nullptr);
-                VkBufferCopy range{0, VkDeviceSize(offset), VkDeviceSize(chunk)};
-                vkCmdCopyBuffer(command, upload_staging_.handle, out.get()->handle, 1, &range);
-                transfer_written(command);
-            }, "Vulkan upload", error)) return {};
-            offset += chunk;
-        }
+        // The copy is finished before return. Callers reuse the host pointer
+        // and, once they drop the handle, the device allocation.
+        BufferRef out = record_upload_locked(raw, narrow, bytes, persistent, error);
+        if (!out || !finish_batch(error)) return {};
         transfer_timing("upload", bytes, start);
         return out;
     }
@@ -1067,17 +1307,18 @@ private:
         if (!device_usable(error)) return {};
         if (!persistent) {
             // Do not retain a full-resolution plane for a small preview or
-            // constant request. Dispatch completion makes zero-ref blocks idle.
+            // constant request. A zero-ref block is idle only once the command
+            // buffer that named it has been waited on. `queued` is that bit.
             for (auto it = buffers_.begin(); it != buffers_.end();) {
                 Buffer* b = *it;
-                if (bytes >= (size_t(1) << 20) && !b->persistent && b->refs == 0 && b->bytes > bytes &&
-                    b->bytes - bytes > std::max(bytes, size_t(64) << 20)) {
+                if (bytes >= (size_t(1) << 20) && !b->persistent && b->refs == 0 && !b->queued &&
+                    b->bytes > bytes && b->bytes - bytes > std::max(bytes, size_t(64) << 20)) {
                     destroy_buffer(b); delete b; it = buffers_.erase(it);
                 } else ++it;
             }
             Buffer* best = nullptr;
             for (Buffer* b : buffers_)
-                if (!b->persistent && b->refs == 0 && b->bytes >= bytes &&
+                if (!b->persistent && b->refs == 0 && !b->queued && b->bytes >= bytes &&
                     b->bytes - bytes <= std::max(bytes, size_t(64) << 20) &&
                     (!best || b->bytes < best->bytes)) best = b;
             if (best) {
@@ -1107,7 +1348,7 @@ private:
             size_t freed = 0;
             for (auto it = buffers_.begin(); it != buffers_.end();) {
                 Buffer* idle = *it;
-                if (!idle->persistent && idle->refs == 0) {
+                if (!idle->persistent && idle->refs == 0 && !idle->queued) {
                     freed += idle->allocation_bytes;
                     destroy_buffer(idle);
                     delete idle;
@@ -1360,6 +1601,22 @@ private:
     VkQueue queue_ = VK_NULL_HANDLE;
     uint32_t queue_family_ = 0;
     VkCommandPool command_pool_ = VK_NULL_HANDLE;
+    VkCommandBuffer batch_cb_ = VK_NULL_HANDLE;
+    VkFence batch_fence_ = VK_NULL_HANDLE;
+    VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
+    bool batch_recording_ = false;
+    bool batch_has_work_ = false;
+    bool sync_dispatch_ = false;
+    VkPipelineStageFlags batch_src_stage_ = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    VkAccessFlags batch_src_access_ = 0;
+    uint32_t batch_sets_ = 0;
+    uint32_t batch_bindings_ = 0;
+    uint32_t batch_dispatches_ = 0;
+    size_t upload_bump_ = 0;
+    Clock::time_point batch_started_{};
+    std::vector<BufferRef> batch_inflight_;
+    static constexpr uint32_t kBatchSets = 64;
+    static constexpr uint32_t kBatchBindings = 64 * 16;
     std::unordered_map<std::string, ComputePipeline> pipelines_;
     mutable std::mutex buffers_mutex_;
     std::mutex dispatch_mutex_;
@@ -1369,7 +1626,7 @@ private:
     bool transfer_timings_ = false;
     // First VK_ERROR_DEVICE_LOST seen, latched: rendering work is refused from
     // here until the device is recreated. Mutable state guarded by its own
-    // mutex, because flush() reads it without the dispatch lock.
+    // mutex, so a check outside the dispatch lock still sees the diagnosis.
     std::atomic<bool> device_lost_{false};
     mutable std::mutex device_lost_mutex_;
     std::string device_lost_error_;
