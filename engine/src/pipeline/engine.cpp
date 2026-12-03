@@ -292,6 +292,8 @@ struct spk_session {
 
 struct spk_engine {
     std::string resources_dir;
+    // Per-frame pack roots, newest open wins; replaced by spk_engine_set_profile_roots.
+    std::vector<std::string> profile_roots;
     Blob blob;
     Colour colour;
     gpu::Gpu* gpu = nullptr;
@@ -653,6 +655,15 @@ spk_engine* spk_engine_create(const char* resources_dir, void* device) {
     return engine.release();
 }
 
+void spk_engine_set_profile_roots(spk_engine* engine, const char* const* roots, size_t count) {
+    if (!engine) return;
+    std::lock_guard<std::mutex> guard(engine->lock);
+    engine->profile_roots.clear();
+    for (size_t i = 0; i < count; ++i) {
+        if (roots && roots[i]) engine->profile_roots.emplace_back(roots[i]);
+    }
+}
+
 void spk_engine_destroy(spk_engine* engine) {
     if (!engine) return;
     {
@@ -714,7 +725,7 @@ spk_status spk_warm_up(spk_engine* engine, const char* film_stock, const char* p
     Params params;
     std::string error;
     auto t0 = std::chrono::steady_clock::now();
-    bool ok = init_params(engine->resources_dir, film, print, engine->neutral_filters, params, error);
+    bool ok = init_params(engine->resources_dir, film, print, engine->neutral_filters, params, error, &engine->profile_roots);
     step("profiles", ok, std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - t0).count(), ok ? "" : error);
 
@@ -912,7 +923,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
 
     std::string error;
     if (!init_params(engine->resources_dir, film, print, engine->neutral_filters,
-                     session->params, error)) { g_error = error; return nullptr; }
+                     session->params, error, &engine->profile_roots)) { g_error = error; return nullptr; }
     session->product_defaults = product_defaults;
     // The project convention, applied before the delta so an explicit
     // `output_color_space` still wins: ProPhoto RGB in, **ProPhoto RGB out**.
@@ -2551,7 +2562,7 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         if (!init_params(engine->resources_dir,
                          current.at("film_stock").as_string(),
                          current.at("print_stock").as_string(),
-                         engine->neutral_filters, fresh, error)) {
+                         engine->neutral_filters, fresh, error, &engine->profile_roots)) {
             g_error = error;
             return SPK_ERR_USER;
         }
@@ -2573,7 +2584,7 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         // or restoring the stock curve never compounds a previous process.
         fresh = session->params;
         std::string error;
-        if (!load_profile(engine->resources_dir, fresh.film_stock, fresh.film, error)) {
+        if (!load_profile(engine->resources_dir, fresh.film_stock, fresh.film, error, &engine->profile_roots)) {
             g_error = error; return SPK_ERR_USER;
         }
         apply_delta(fresh, delta);

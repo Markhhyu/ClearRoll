@@ -152,6 +152,9 @@ pub struct HostManager {
     restarts: Mutex<Vec<Instant>>,
     state_tx: watch::Sender<Value>,
     launch: Mutex<Option<Launch>>,
+    /// Per-frame pack profile roots, sent with every request so the host's
+    /// engine always reads the stock version the sidecar names.
+    profile_roots: Mutex<Vec<String>>,
 }
 
 impl HostManager {
@@ -179,6 +182,7 @@ impl HostManager {
             restarts: Mutex::new(Vec::new()),
             state_tx,
             launch: Mutex::new(None),
+            profile_roots: Mutex::new(Vec::new()),
         })
     }
 
@@ -186,6 +190,10 @@ impl HostManager {
         self.state_tx.borrow().clone()
     }
     pub fn is_busy(&self) -> bool { !self.pending.lock().unwrap().0.is_empty() }
+
+    pub fn set_profile_roots(&self, roots: Vec<String>) {
+        *self.profile_roots.lock().unwrap() = roots;
+    }
 
     fn set_state(&self, v: Value) {
         log::info!(target: "host", "{} state -> {}", self.label, v["phase"]);
@@ -510,6 +518,10 @@ impl HostManager {
         let write_deadline = started + timeout.min(WRITE_TIMEOUT);
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
+        let mut params = params;
+        if let Some(object) = params.as_object_mut() {
+            object.insert("profile_roots".into(), json!(self.profile_roots.lock().unwrap().clone()));
+        }
         let frame = framing::encode(&json!({"id": id, "method": method, "params": params}), &payload);
         let generation;
         let write_error = {

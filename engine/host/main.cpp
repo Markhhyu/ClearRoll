@@ -2213,6 +2213,8 @@ void handle_cancel(const Request& q) {
     std::_Exit(code);
 }
 
+void apply_profile_roots(const Json& params);
+
 void reader() {
     for (;;) {
         uint8_t prefix[8];
@@ -2236,6 +2238,7 @@ void reader() {
         q.id = uint32_t(header.at("id").as_double(0));
         q.method = header.at("method").as_string();
         if (header.at("params").is_object()) q.params = header.at("params");
+        apply_profile_roots(q.params);
         if (q.method.empty()) { respond_error(q.id, "bad_request", "missing method"); continue; }
         if (q.method == "ping") { respond_ok(q.id, Json::object()); continue; }
         if (q.method == "cancel") {
@@ -2253,6 +2256,21 @@ void reader() {
         }
         g_queue_cv.notify_one();
     }
+}
+
+// A request may carry the frame's pack roots; the engine copies them, and an
+// empty list clears the previous frame's. This runs before the method dispatch
+// so `open`/`set_params` see them.
+void apply_profile_roots(const Json& params) {
+    if (!g.engine || !params.has("profile_roots")) return;
+    std::vector<std::string> owned;
+    for (const auto& item : params.at("profile_roots").items()) {
+        if (item.is_string()) owned.push_back(item.as_string());
+    }
+    std::vector<const char*> raw;
+    raw.reserve(owned.size());
+    for (const auto& s : owned) raw.push_back(s.c_str());
+    spk_engine_set_profile_roots(g.engine, raw.data(), raw.size());
 }
 
 void usage() {

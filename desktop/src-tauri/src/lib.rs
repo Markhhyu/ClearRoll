@@ -105,6 +105,13 @@ async fn host_restart(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+/// The editor's current frame's pack roots; every request carries them.
+#[tauri::command]
+fn host_set_profile_roots(state: State<'_, AppState>, roots: Vec<String>) -> Result<(), String> {
+    state.host.set_profile_roots(roots);
+    Ok(())
+}
+
 
 /// Rename one photograph on disk. The sidecar store follows a moved file by
 /// its fingerprint, so the edit history and the catalog entry are migrated by
@@ -429,6 +436,7 @@ pub fn run() {
             host_state,
             host_diagnostics,
             host_restart,
+            host_set_profile_roots,
             pool_ensure,
             pool_state,
             pool_restart,
@@ -460,6 +468,7 @@ pub fn run() {
             packs::pack_install,
             packs::pack_list,
             packs::pack_uninstall,
+            packs::pack_profile_roots,
             frame_cache_key,
             frame_cache_read,
             frame_cache_write,

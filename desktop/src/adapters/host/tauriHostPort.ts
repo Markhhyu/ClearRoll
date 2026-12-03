@@ -4,6 +4,7 @@
 // already picks the Tauri transport or the browser shim, and the adapter only
 // narrows it to the port the application sees.
 
+import { invoke } from '@tauri-apps/api/core';
 import { host } from '../../host/client';
 import type { DisplayImage } from '@shared/displayImage';
 import type { HostImage, HostPort, RenderOptions, RenderViewOptions } from '../../ports/host';
@@ -17,6 +18,7 @@ export function createTauriHostPort(): HostPort {
     state: () => host().state(),
     hello: () => host().hello(),
     onState: (cb) => host().onState(cb),
+    async setProfileRoots(roots) { await invoke('host_set_profile_roots', { roots }); },
     open: (path, params, decode) => host().open(path, params, decode),
     openPair: (path, params, pair) => host().openPair(path, params, pair),
     close: (session) => host().close(session),
