@@ -520,7 +520,11 @@ impl HostManager {
         let (tx, rx) = oneshot::channel();
         let mut params = params;
         if let Some(object) = params.as_object_mut() {
-            object.insert("profile_roots".into(), json!(self.profile_roots.lock().unwrap().clone()));
+            // An explicit per-request list wins: batch exports go through pool
+            // workers, whose own state is not the frame's.
+            if !object.contains_key("profile_roots") {
+                object.insert("profile_roots".into(), json!(self.profile_roots.lock().unwrap().clone()));
+            }
         }
         let frame = framing::encode(&json!({"id": id, "method": method, "params": params}), &payload);
         let generation;

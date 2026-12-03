@@ -7,8 +7,8 @@ import { canvasGeometryFor, resolveFilmEdgeParams, sourceGeometryFor } from '@sh
 import type { FileMetadata, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
 import { type FilmParams, type FeatureGate, filmFormatMM, fullDelta, normalizeStockPair } from '@shared/params';
-import { type DecodeSettings, type PackRefs, type Sidecar, decodeSidecar, newSidecar } from '@shared/sidecar';
-import { outdatedLabel, packLabel, packStatusFor } from '@shared/packRefs';
+import { type DecodeSettings, type PackRef, type PackRefs, type Sidecar, decodeSidecar, newSidecar } from '@shared/sidecar';
+import { packLabel, packStatusFor } from '@shared/packRefs';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import type { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
@@ -18,7 +18,20 @@ import { tz } from '../i18n';
 import { host } from '../host/client';
 import type { Transport } from '../host/transport';
 import { baseName, dirName, joinPath, platform } from '../platform';
+import { packPort } from '../ports/packs';
 import { type ExportRecipe, extensionOf, hostFormat, resolveTarget, stem, stockToken } from './recipes';
+
+/** The exact pack versions a frame names, resolved to host profile roots. */
+async function profileRootsFor(packs: PackRefs | undefined): Promise<string[]> {
+  const refs: PackRef[] = [packs?.film, packs?.print].filter((ref): ref is PackRef => !!ref);
+  if (!refs.length) return [];
+  const roots = await packPort().profileRoots(refs);
+  if (roots.length < refs.length) {
+    throw new Error(tz(`Install the pinned content pack version ${packLabel(refs)} or re-link this frame before exporting.`,
+      `请先安装锁定的内容包版本 ${packLabel(refs)}，或重新链接这张照片后再导出。`));
+  }
+  return roots;
+}
 
 export interface FrameToExport {
   path: string;
@@ -299,10 +312,7 @@ export async function exportFrame(
       throw new Error(tz(`Install content pack ${packLabel(packs.missing)} before exporting this frame.`,
         `请先安装内容包 ${packLabel(packs.missing)} 再导出这张照片。`));
     }
-    if (packs.outdated.length) {
-      throw new Error(tz(`Re-link content pack ${outdatedLabel(packs.outdated)} before exporting this frame.`,
-        `请先重新链接内容包 ${outdatedLabel(packs.outdated)} 再导出这张照片。`));
-    }
+    const roots = await profileRootsFor(f.packs);
     const view = recipeView(r, f, control);
     if (f.pair && !methods?.includes('open_pair')) throw new Error(tz('This engine cannot export half-frame pairs. Update the engine.', '此引擎无法导出半格拼接，请更新引擎。'));
     if ((r.format === 'tiff' || r.format === 'di') &&
@@ -327,6 +337,7 @@ export async function exportFrame(
     const transport = control.transport ?? host().transport;
     const res = await transport.request(r.format === 'di' ? 'export_cineon' : 'export_frame', {
       session: f.session, source_path: f.path, params, decode: decode ?? undefined,
+      ...(roots.length ? { profile_roots: roots } : {}),
       adjustments: wireAdjustments(f.adjustments), ...view,
       pair: f.pair,
       instant_frame: r.format === 'di' ? undefined : instantFrameRequest(f.params.filmStock, r.instantFrame, f.caption,
@@ -359,6 +370,7 @@ export async function renderProof(
   if (!methods?.includes('render_proof')) throw new Error(tz('This engine does not support export soft proofing. Update the engine.', '此引擎不支持导出软打样，请更新引擎。'));
   if (recipe.format === 'di' && !methods.includes('export_cineon')) throw new Error(tz('Cineon Digital Intermediate proofing is not available on this engine.', '此引擎不支持 Cineon 数字中间片软打样。'));
   const r = structuredClone(recipe), f = structuredClone(frame);
+  const roots = await profileRootsFor(f.packs);
   const view = recipeView(r, f, control);
   if (f.pair && !methods.includes('open_pair')) throw new Error(tz('This engine cannot soft-proof half-frame pairs. Update the engine.', '此引擎无法对半格拼接进行软打样，请更新引擎。'));
   const job = { session: f.session ?? '', progressId: `proof-${Date.now()}-${++exportSerial}` };
@@ -367,6 +379,7 @@ export async function renderProof(
   try {
     const proof = await host().renderProof({
       session: f.session, source_path: f.path, params: fullDelta(f.params, f.gate, catalog),
+      ...(roots.length ? { profile_roots: roots } : {}),
       decode: decodeWire(f.decode, isRawPath(f.path)) ?? undefined,
       adjustments: wireAdjustments(f.adjustments), ...view, format: r.format === 'di' ? 'di' : hostFormat(r),
       pair: f.pair,
