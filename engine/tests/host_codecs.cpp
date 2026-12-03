@@ -12,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -303,6 +304,47 @@ static void cineon_tiff(const std::filesystem::path& dir) {
     require(!spkhost::encode_cineon_file(nullptr,raw,3,2,preview,2,1,icc,error),"Cineon null file accepted");
 }
 
+static void jpeg_thumbnail_scale(const std::filesystem::path& dir) {
+    require(spkhost::jpeg_thumbnail_scale_denom(7008, 4672, 320) == 8, "embedded preview uses 1/8");
+    require(spkhost::jpeg_thumbnail_scale_denom(7008, 4672, 900) == 4, "1/8 is too small, so 1/4");
+    require(spkhost::jpeg_thumbnail_scale_denom(7008, 4672, 2000) == 2, "half scale");
+    require(spkhost::jpeg_thumbnail_scale_denom(7008, 4672, 4000) == 1, "half would undershoot");
+    require(spkhost::jpeg_thumbnail_scale_denom(640, 480, 0) == 1, "no target keeps full resolution");
+
+    constexpr int w = 640, h = 480;
+    std::vector<uint8_t> rgb(size_t(w) * h * 3);
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) for (int c = 0; c < 3; ++c)
+        rgb[(size_t(y) * w + x) * 3 + c] = uint8_t(std::clamp(int(30 + 180.0 * x / (w - 1) + 20.0 * y / (h - 1) + 8 * c), 0, 255));
+    std::string error;
+    std::vector<uint8_t> encoded;
+    require(spkhost::encode_jpeg(rgb.data(), w, h, 90, {}, encoded, error), error.c_str());
+    const auto path = dir / "thumb-scale.jpg";
+    require(spkhost::write_file_atomic(path, encoded, true, error), error.c_str());
+    auto draw = [&](const char* mode) {
+        spkhost::set_env("SPEKTRALAB_THUMB_JPEG", mode);
+        spkhost::Rgba8 out;
+        std::string source;
+        require(spkhost::thumbnail(path, 40, out, source, error), error.c_str());
+        require(out.width == 40 && out.height == 30, "thumbnail is fitted to the long edge");
+        require(source == "decode", "jpeg thumbnail source");
+        return out;
+    };
+    const auto scaled = draw("scaled");
+    const auto full = draw("full");
+    const auto stb = draw("stb");
+    spkhost::set_env("SPEKTRALAB_THUMB_JPEG", "scaled");
+    double scaled_full = 0, scaled_stb = 0;
+    for (size_t i = 0; i < scaled.rgba.size(); ++i) {
+        scaled_full += std::abs(int(scaled.rgba[i]) - int(full.rgba[i]));
+        scaled_stb += std::abs(int(scaled.rgba[i]) - int(stb.rgba[i]));
+    }
+    scaled_full /= double(scaled.rgba.size());
+    scaled_stb /= double(stb.rgba.size());
+    std::printf("jpeg thumbnail MAD scaled-vs-full %.3f, scaled-vs-stb %.3f\n", scaled_full, scaled_stb);
+    require(scaled_full < 6.0, "scaled libjpeg thumbnail diverged from a full libjpeg decode");
+    require(scaled_stb < 12.0, "scaled libjpeg thumbnail diverged from stb");
+}
+
 int main(int argc, char** argv) {
     try {
         require(argc >= 3 && argc <= 5, "usage: spk_host_codecs resources output-directory [benchmark PNG [quality|0=PNG]]");
@@ -338,7 +380,9 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        require(spkhost::output_encode_lut_self_check(), "encode LUT disagrees with lround(cctf_encode)");
         cineon_tiff(dir);
+        jpeg_thumbnail_scale(dir);
         constexpr int w = 513, h = 259;
         std::vector<uint8_t> rgb(size_t(w) * h * 3);
         uint32_t rng = 71;

@@ -664,9 +664,12 @@ bool decode_raw_compatible(const std::filesystem::path& source, const std::array
         decoded.height = output_height;
         if (std::getenv("SPEKTRAFILM_DECODE_TIMINGS")) {
             std::fprintf(stderr, "{\"decode_stage\":\"make_mem\",\"ms\":%.1f}\n"
-                                 "{\"decode_stage\":\"pack_float\",\"ms\":%.1f,\"fused\":%s}\n",
+                                 "{\"decode_stage\":\"pack_float\",\"ms\":%.1f,\"fused\":%s}\n"
+                                 "{\"decode_stage\":\"threads\",\"openmp\":%s,\"workers\":%u}\n",
                          make_mem_ms, decoded.timings.convert_ms - make_mem_ms,
-                         fused ? "true" : "false");
+                         fused ? "true" : "false",
+                         decoded.timings.openmp_enabled ? "true" : "false",
+                         decoded.timings.workers);
         }
         decoded.timings.total_ms = elapsed_ms(total_start);
         out = std::move(decoded);
@@ -768,6 +771,10 @@ bool decode_raw_headroom(const std::filesystem::path& source, const std::array<f
         decoded.width = raw->converted_width;
         decoded.height = raw->converted_height;
         decoded.rgb = std::move(raw->converted);
+        if (std::getenv("SPEKTRAFILM_DECODE_TIMINGS")) {
+            std::fprintf(stderr, "{\"decode_stage\":\"threads\",\"openmp\":%s,\"workers\":%u}\n",
+                         decoded.timings.openmp_enabled ? "true" : "false", decoded.timings.workers);
+        }
         decoded.timings.total_ms = elapsed_ms(total_start);
         out = std::move(decoded);
         return true;

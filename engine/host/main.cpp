@@ -787,9 +787,13 @@ Json m_open(const Request& q) {
         s->id = "s" + std::to_string(g.next_session++);
         g.sessions[s->id] = s;
     }
+    std::string raw_threads;
+    if (d.frame.raw_timings)
+        raw_threads = " openmp " + std::string(d.frame.raw_timings->openmp_enabled ? "on" : "off") +
+                      " workers " + std::to_string(d.frame.raw_timings->workers);
     log_line(1, "open " + s->id + " " + s->path + " " + std::to_string(d.frame.width) + "x" +
                     std::to_string(d.frame.height) + " decode " + std::to_string(int(d.decode_ms)) + " ms, open " +
-                    std::to_string(int(open_ms)) + " ms");
+                    std::to_string(int(open_ms)) + " ms" + raw_threads);
     return open_reply(*s, d, opened, open_ms);
 }
 
@@ -1039,32 +1043,90 @@ spkhost::SubjectSource subject_source_of(Session& session) {
     return source;
 }
 
+struct LocalPassTiming {
+    double unpack_ms = 0, linear_ms = 0, mask_ms = 0, grade_ms = 0, encode_ms = 0, pack_ms = 0;
+};
+
+// Same worker rule as the grade itself, so SPEKTRALAB_LOCAL_THREADS=1 is a
+// serial baseline for the whole host pass and not only the per-pixel math.
+template <typename Fn>
+void parallel_span(size_t n, Fn&& fn) {
+    const unsigned workers = n == 0 ? 1u
+        : spkhost::local_worker_count(uint32_t(std::min<size_t>(n, 0xffffffffu)), 1);
+    if (workers <= 1) {
+        fn(size_t(0), n);
+        return;
+    }
+    std::vector<std::thread> pool;
+    pool.reserve(workers);
+    for (unsigned t = 0; t < workers; ++t) {
+        const size_t a = n * t / workers;
+        const size_t b = n * (t + 1) / workers;
+        if (a >= b) continue;
+        pool.emplace_back([&fn, a, b] { fn(a, b); });
+    }
+    for (std::thread& th : pool) th.join();
+}
+
+void note_local_timings(Json& timings, const LocalPassTiming& p) {
+    const double local = p.unpack_ms + p.linear_ms + p.mask_ms + p.grade_ms + p.encode_ms + p.pack_ms;
+    if (!(local > 0.0)) return;
+    timings.set("local_unpack", number(p.unpack_ms));
+    timings.set("local_linear", number(p.linear_ms));
+    timings.set("local_mask", number(p.mask_ms));
+    timings.set("local_grade", number(p.grade_ms));
+    timings.set("local_encode", number(p.encode_ms));
+    timings.set("local_pack", number(p.pack_ms));
+    timings.set("local", number(local));
+}
+
 void grade_rgba_pixels(const OutputTransform& t, const std::vector<spkhost::LocalLayer>& layers,
                        uint32_t w, uint32_t h, bool rgba16, std::vector<uint8_t>& payload,
-                       const std::string& mask_key, const spkhost::SubjectSource* source) {
+                       const std::string& mask_key, const spkhost::SubjectSource* source,
+                       LocalPassTiming* timing = nullptr) {
     const size_t count = size_t(w) * h;
     if (layers.empty()) return;
+    auto stamp = Clock::now();
     std::vector<uint16_t> rgba(count * 4);
     if (rgba16) {
         if (payload.size() != count * 8) throw HostError{"internal", "invalid rgba16 frame buffer"};
-        for (size_t i = 0; i < rgba.size(); ++i) rgba[i] = uint16_t(payload[2 * i] | (payload[2 * i + 1] << 8));
+        parallel_span(count, [&](size_t a, size_t b) {
+            for (size_t p = a; p < b; ++p)
+                for (int c = 0; c < 4; ++c)
+                    rgba[p * 4 + c] = uint16_t(payload[p * 8 + 2 * c] | (payload[p * 8 + 2 * c + 1] << 8));
+        });
     } else {
         if (payload.size() != count * 4) throw HostError{"internal", "invalid rgba8 frame buffer"};
-        for (size_t i = 0; i < rgba.size(); ++i) rgba[i] = uint16_t(uint16_t(payload[i]) * 257);
+        parallel_span(count, [&](size_t a, size_t b) {
+            for (size_t i = a * 4; i < b * 4; ++i) rgba[i] = uint16_t(uint16_t(payload[i]) * 257);
+        });
     }
+    if (timing) timing->unpack_ms = ms_since(stamp);
+    stamp = Clock::now();
     std::vector<float> lin;
     t.to_linear(rgba.data(), w, h, w, lin);
-    spkhost::apply_local_layers(lin.data(), w, h, layers, mask_key, source);
+    if (timing) timing->linear_ms = ms_since(stamp);
+    spkhost::LocalGradeTiming grade;
+    spkhost::apply_local_layers(lin.data(), w, h, layers, mask_key, source, &grade);
+    if (timing) { timing->mask_ms = grade.mask_ms; timing->grade_ms = grade.grade_ms; }
+    stamp = Clock::now();
     if (rgba16) {
         std::vector<uint16_t> out;
         t.encode_rgba16(lin, out);
+        if (timing) timing->encode_ms = ms_since(stamp);
+        stamp = Clock::now();
         payload.resize(out.size() * 2);
-        for (size_t i = 0; i < out.size(); ++i) {
-            payload[2 * i] = uint8_t(out[i]); payload[2 * i + 1] = uint8_t(out[i] >> 8);
-        }
+        parallel_span(out.size(), [&](size_t a, size_t b) {
+            for (size_t i = a; i < b; ++i) {
+                payload[2 * i] = uint8_t(out[i]);
+                payload[2 * i + 1] = uint8_t(out[i] >> 8);
+            }
+        });
+        if (timing) timing->pack_ms = ms_since(stamp);
     } else {
         std::vector<uint8_t> out;
         t.encode_rgba8(lin, out);
+        if (timing) timing->encode_ms = ms_since(stamp);
         payload = std::move(out);
     }
 }
@@ -1072,39 +1134,63 @@ void grade_rgba_pixels(const OutputTransform& t, const std::vector<spkhost::Loca
 // Export frames are RGB (3 or 6 bytes per pixel) in the target space.
 void grade_rgb_pixels(const OutputTransform& t, const std::vector<spkhost::LocalLayer>& layers,
                       uint32_t w, uint32_t h, bool rgba16, std::vector<uint8_t>& pixels,
-                      const std::string& mask_key, const spkhost::SubjectSource* source) {
+                      const std::string& mask_key, const spkhost::SubjectSource* source,
+                      LocalPassTiming* timing = nullptr) {
     if (layers.empty()) return;
+    auto stamp = Clock::now();
     const size_t count = size_t(w) * h;
     std::vector<uint16_t> rgba(count * 4);
     if (rgba16) {
         if (pixels.size() != count * 6) throw HostError{"internal", "invalid rgba16 export buffer"};
-        for (size_t p = 0; p < count; ++p)
-            for (int c = 0; c < 3; ++c)
-                rgba[p * 4 + c] = uint16_t(pixels[p * 6 + 2 * c] | (pixels[p * 6 + 2 * c + 1] << 8));
+        parallel_span(count, [&](size_t a, size_t b) {
+            for (size_t p = a; p < b; ++p)
+                for (int c = 0; c < 3; ++c)
+                    rgba[p * 4 + c] = uint16_t(pixels[p * 6 + 2 * c] | (pixels[p * 6 + 2 * c + 1] << 8));
+        });
     } else {
         if (pixels.size() != count * 3) throw HostError{"internal", "invalid rgba8 export buffer"};
-        for (size_t p = 0; p < count; ++p)
-            for (int c = 0; c < 3; ++c) rgba[p * 4 + c] = uint16_t(uint16_t(pixels[p * 3 + c]) * 257);
+        parallel_span(count, [&](size_t a, size_t b) {
+            for (size_t p = a; p < b; ++p)
+                for (int c = 0; c < 3; ++c) rgba[p * 4 + c] = uint16_t(uint16_t(pixels[p * 3 + c]) * 257);
+        });
     }
-    for (size_t p = 0; p < count; ++p) rgba[p * 4 + 3] = 65535;
+    parallel_span(count, [&](size_t a, size_t b) {
+        for (size_t p = a; p < b; ++p) rgba[p * 4 + 3] = 65535;
+    });
+    if (timing) timing->unpack_ms = ms_since(stamp);
+    stamp = Clock::now();
     std::vector<float> lin;
     t.to_linear(rgba.data(), w, h, w, lin);
-    spkhost::apply_local_layers(lin.data(), w, h, layers, mask_key, source);
+    if (timing) timing->linear_ms = ms_since(stamp);
+    spkhost::LocalGradeTiming grade;
+    spkhost::apply_local_layers(lin.data(), w, h, layers, mask_key, source, &grade);
+    if (timing) { timing->mask_ms = grade.mask_ms; timing->grade_ms = grade.grade_ms; }
+    stamp = Clock::now();
     if (rgba16) {
         std::vector<uint16_t> out;
         t.encode_rgba16(lin, out);
+        if (timing) timing->encode_ms = ms_since(stamp);
+        stamp = Clock::now();
         pixels.resize(count * 6);
-        for (size_t p = 0; p < count; ++p)
-            for (int c = 0; c < 3; ++c) {
-                pixels[p * 6 + 2 * c] = uint8_t(out[p * 4 + c]);
-                pixels[p * 6 + 2 * c + 1] = uint8_t(out[p * 4 + c] >> 8);
-            }
+        parallel_span(count, [&](size_t a, size_t b) {
+            for (size_t p = a; p < b; ++p)
+                for (int c = 0; c < 3; ++c) {
+                    pixels[p * 6 + 2 * c] = uint8_t(out[p * 4 + c]);
+                    pixels[p * 6 + 2 * c + 1] = uint8_t(out[p * 4 + c] >> 8);
+                }
+        });
+        if (timing) timing->pack_ms = ms_since(stamp);
     } else {
         std::vector<uint8_t> out;
         t.encode_rgba8(lin, out);
+        if (timing) timing->encode_ms = ms_since(stamp);
+        stamp = Clock::now();
         pixels.resize(count * 3);
-        for (size_t p = 0; p < count; ++p)
-            for (int c = 0; c < 3; ++c) pixels[p * 3 + c] = out[p * 4 + c];
+        parallel_span(count, [&](size_t a, size_t b) {
+            for (size_t p = a; p < b; ++p)
+                for (int c = 0; c < 3; ++c) pixels[p * 3 + c] = out[p * 4 + c];
+        });
+        if (timing) timing->pack_ms = ms_since(stamp);
     }
 }
 
@@ -1240,7 +1326,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload) {
     r.set("tier", str(req.tier)); r.set("print_cached", Json(v.print_cached));
     r.set("generation", q.params.at("generation"));
     if (s->pair_source) r.set("pair_info", pair_display_info(*s));
-    r.set("timings_ms", view_timings(v, ms_since(started)));
+    const double render_ms = ms_since(started);
     payload = std::move(v.pixels);
     spkhost::SubjectSource subject_source;
     bool want_subject_source = false;
@@ -1249,10 +1335,15 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload) {
         std::string source_error;
         if (ensure_subject_source(*s, req, source_error)) subject_source = subject_source_of(*s);
     }
+    LocalPassTiming local;
     if (!local_layers.empty())
         grade_rgba_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
                           req.rgba16, payload, subject_mask_cache_key(*s, req.geometry),
-                          subject_source.rgb ? &subject_source : nullptr);
+                          subject_source.rgb ? &subject_source : nullptr, &local);
+    Json timings = view_timings(v, ms_since(started));
+    timings.set("render", number(render_ms));
+    note_local_timings(timings, local);
+    r.set("timings_ms", std::move(timings));
     return r;
 }
 
@@ -1777,10 +1868,11 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     check_cancelled();
     if (proof_payload) {
         *proof_payload = std::move(v.pixels);
+        LocalPassTiming proof_local;
         if (!local_layers.empty())
             grade_rgba_pixels(transform(req.proof_display, req.proof_display), local_layers, v.width, v.height,
                               false, *proof_payload, subject_mask_cache_key(*s, req.geometry),
-                              subject_source.rgb ? &subject_source : nullptr);
+                              subject_source.rgb ? &subject_source : nullptr, &proof_local);
         // The proof is the export's own pixels, so the card shown here is the
         // card the file gets.
         if (instant_frame_active) {
@@ -1817,19 +1909,21 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         r.set("compression_simulated", Json(false)); r.set("print_cached", Json(v.print_cached));
         if (cineon) r.set("encoding", str("cineon"));
         r.set("generation", q.params.at("generation"));
-        r.set("timings_ms", view_timings(v, ms_since(started)));
+        Json proof_timings = view_timings(v, ms_since(started));
+        note_local_timings(proof_timings, proof_local);
+        r.set("timings_ms", std::move(proof_timings));
         return r;
     }
     std::vector<uint8_t> icc;
     if (!icc_for(cineon ? "sRGB" : req.target_space, g.resources, icc, error)) throw HostError{"io_error", error};
     const auto exif = exif_of(s->metadata);
-    const auto encode_start = Clock::now();
     if (v.pixels.size() != size_t(v.width) * v.height * (req.rgba16 ? 6 : 3))
         throw HostError{"internal", "GPU export returned invalid RGB size"};
+    LocalPassTiming export_local;
     if (!local_layers.empty())
         grade_rgb_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
                          req.rgba16, v.pixels, subject_mask_cache_key(*s, req.geometry),
-                         subject_source.rgb ? &subject_source : nullptr);
+                         subject_source.rgb ? &subject_source : nullptr, &export_local);
     if (instant_frame_active) {
         const uint32_t foot = spkhost::instant_frame_foot(v.width, v.height, instant_frame);
         uint8_t paper_rgb[3], ink[3];
@@ -1872,6 +1966,7 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
             lut_paths.push(str(path_utf8(target)));
         }
     }
+    const auto encode_start = Clock::now();
     progress_event(*s, progress, 0.8, "encode");
     const bool ok = write_file_atomic(path, [&](std::FILE* file, std::string& why) {
         check_cancelled();
@@ -1892,6 +1987,7 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     if (ec) throw HostError{"io_error", "cannot stat written file: " + path_utf8(path)};
     Json r = written(path, v.width, v.height, size_t(bytes), req.target_space);
     auto timings = view_timings(v, ms_since(started));
+    note_local_timings(timings, export_local);
     timings.set("encode_write", number(ms_since(encode_start)));
     if (private_session) timings.set("source", std::move(open_timings));
     r.set("timings_ms", std::move(timings)); r.set("print_cached", Json(v.print_cached));

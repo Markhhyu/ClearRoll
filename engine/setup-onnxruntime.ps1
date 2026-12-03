@@ -9,6 +9,13 @@
 #
 # engine/build-windows-cross.sh runs the .sh twin of this script; this one exists
 # so a Windows build does not have to be the only path that can produce a host.
+#
+# This NuGet package is the CPU provider. The host tries DirectML
+# (OrtSessionOptionsAppendExecutionProvider_DML) and then CUDA when the loaded
+# DLL exports them, and falls back to this CPU session. To use the GPU, place a
+# 1.20.1 Microsoft.ML.OnnxRuntime.DirectML build's onnxruntime.dll and
+# DirectML.dll beside the host instead, or set SPEKTRALAB_ORT_EP=cpu to skip
+# the probe. auto is the default.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$DependencyDirectory

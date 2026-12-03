@@ -1,5 +1,6 @@
 // segmentation_model.cpp -- optional ISNet subject segmentation (see the header).
 #include "segmentation_model.hpp"
+#include "local_adjust.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -87,12 +88,15 @@
 #include "onnxruntime_c_api.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace spkhost {
@@ -153,9 +157,13 @@ std::string narrow(const std::wstring& text) {
 #endif
 }
 
+std::filesystem::path utf8_fs(const std::string& text) {
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
+
 std::filesystem::path find_dll(const std::string& resources) {
     namespace fs = std::filesystem;
-    const fs::path root = fs::u8path(resources);
+    const fs::path root = utf8_fs(resources);
     const fs::path candidates[] = {
         root.parent_path() / "onnxruntime.dll",
         root / "onnxruntime.dll",
@@ -176,7 +184,7 @@ std::filesystem::path find_dll(const std::string& resources) {
 
 std::filesystem::path find_model(const std::string& resources) {
     namespace fs = std::filesystem;
-    const fs::path root = fs::u8path(resources);
+    const fs::path root = utf8_fs(resources);
     const fs::path candidates[] = {
         root / "segmentation" / "isnet-general-use.onnx",
         root.parent_path() / "segmentation" / "isnet-general-use.onnx",
@@ -194,6 +202,72 @@ std::string ort_error(const OrtApi* api, OrtStatus* status) {
     return message;
 }
 
+// Logical CPUs, unless SPEKTRALAB_ORT_THREADS names a count in 1..256.
+// The Windows CPU package honours SetIntraOpNumThreads. A build that uses
+// OpenMP ignores it and follows OMP_NUM_THREADS instead; setting it is still
+// the right request for the package this host ships.
+int ort_intra_threads() {
+    if (const char* env = std::getenv("SPEKTRALAB_ORT_THREADS")) {
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(env, &end, 10);
+        if (end != env && *end == '\0' && parsed >= 1 && parsed <= 256) return int(parsed);
+    }
+    const unsigned hardware = std::thread::hardware_concurrency();
+    return int(hardware == 0 ? 4u : hardware);
+}
+
+std::string ort_ep_request() {
+    const char* env = std::getenv("SPEKTRALAB_ORT_EP");
+    if (!env || !*env) return "auto";
+    std::string text = env;
+    for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (text == "cpu" || text == "dml" || text == "cuda" || text == "auto") return text;
+    return "auto";
+}
+
+int ort_device_id() {
+    const char* env = std::getenv("SPEKTRALAB_ORT_DEVICE");
+    if (!env || !*env) return 0;
+    char* end = nullptr;
+    const long parsed = std::strtol(env, &end, 10);
+    if (end == env || *end != '\0' || parsed < 0 || parsed > 15) return 0;
+    return int(parsed);
+}
+
+#ifdef _WIN32
+using AppendDmlFn = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
+
+// True when `options` now prefers `which` ("dml" or "cuda"). On failure the
+// options may have been modified; the caller discards them. `explain` is set
+// for an explicit SPEKTRALAB_ORT_EP request so a missing entry point is visible.
+bool append_one_provider(Segmenter& s, OrtSessionOptions* options, const char* which, bool explain,
+                         std::string& provider, std::string& note) {
+    const int device = ort_device_id();
+    if (std::strcmp(which, "dml") == 0) {
+        auto append = reinterpret_cast<AppendDmlFn>(
+            GetProcAddress(s.module, "OrtSessionOptionsAppendExecutionProvider_DML"));
+        if (!append) {
+            if (explain)
+                note = "OrtSessionOptionsAppendExecutionProvider_DML is not exported by this onnxruntime.dll";
+            return false;
+        }
+        OrtStatus* st = append(options, device);
+        if (st) { note = ort_error(s.api, st); return false; }
+        provider = "DirectML";
+        return true;
+    }
+    if (std::strcmp(which, "cuda") == 0) {
+        OrtCUDAProviderOptions cuda;
+        cuda.device_id = device;
+        OrtStatus* st = s.api->SessionOptionsAppendExecutionProvider_CUDA(options, &cuda);
+        if (st) { note = ort_error(s.api, st); return false; }
+        provider = "CUDA";
+        return true;
+    }
+    return false;
+}
+#endif
+
 bool load_locked(Segmenter& s, std::string& error) {
     if (s.attempted) {
         if (!s.available) error = s.status;
@@ -203,7 +277,11 @@ bool load_locked(Segmenter& s, std::string& error) {
 #ifdef _WIN32
     const auto dll = find_dll(s.resources);
     if (dll.empty()) { s.status = "onnxruntime.dll not found beside the host resources"; error = s.status; return false; }
-    s.module = LoadLibraryW(dll.wstring().c_str());
+    // Search the DLL's own directory first so a DirectML build can find
+    // DirectML.dll beside onnxruntime.dll. The CPU build has no such dependency.
+    s.module = dll.is_absolute()
+        ? LoadLibraryExW(dll.wstring().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)
+        : LoadLibraryW(dll.wstring().c_str());
     if (!s.module) { s.status = "could not load " + narrow(dll.wstring()); error = s.status; return false; }
     using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
     auto get_base = reinterpret_cast<GetApiBase>(GetProcAddress(s.module, "OrtGetApiBase"));
@@ -221,14 +299,55 @@ bool load_locked(Segmenter& s, std::string& error) {
     OrtStatus* st = nullptr;
     st = s.api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "spektralab-subject", &s.env);
     if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
+    const int threads = ort_intra_threads();
+    const std::string want = ort_ep_request();
+    auto make_options = [&](OrtSessionOptions*& options) -> bool {
+        st = s.api->CreateSessionOptions(&options);
+        if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
+        OrtStatus* opt = s.api->SetIntraOpNumThreads(options, threads);
+        if (opt) s.api->ReleaseStatus(opt);
+        opt = s.api->SetInterOpNumThreads(options, 1);
+        if (opt) s.api->ReleaseStatus(opt);
+        opt = s.api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL);
+        if (opt) s.api->ReleaseStatus(opt);
+        return true;
+    };
     OrtSessionOptions* options = nullptr;
-    st = s.api->CreateSessionOptions(&options);
-    if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
-    s.api->SetIntraOpNumThreads(options, 8);
-    s.api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL);
+    if (!make_options(options)) return false;
+    std::string provider = "CPU";
+    std::string provider_note;
 #ifdef _WIN32
+    // auto: DirectML when this DLL exports it (the DirectML package), else CUDA
+    // when this DLL has that provider, else the CPU provider in the stock
+    // Microsoft.ML.OnnxRuntime package. SPEKTRALAB_ORT_EP is cpu, dml, cuda or
+    // auto. Each attempt gets a fresh options object, and a GPU session that
+    // fails to load is retried on CPU so a missing driver never disables the mask.
+    const char* tries[2] = {};
+    int ntries = 0;
+    if (want == "dml" || want == "auto") tries[ntries++] = "dml";
+    if (want == "cuda" || want == "auto") tries[ntries++] = "cuda";
     const std::wstring model_path = model.wstring();
-    st = s.api->CreateSession(s.env, model_path.c_str(), options, &s.session);
+    for (int i = 0; i < ntries && !s.session; ++i) {
+        std::string got, why;
+        const bool explain = want != "auto";
+        if (!append_one_provider(s, options, tries[i], explain, got, why)) {
+            if (!why.empty()) provider_note = why;
+            s.api->ReleaseSessionOptions(options);
+            options = nullptr;
+            if (!make_options(options)) return false;
+            continue;
+        }
+        st = s.api->CreateSession(s.env, model_path.c_str(), options, &s.session);
+        if (!st) { provider = got; break; }
+        provider_note = got + " session failed (" + ort_error(s.api, st) + ")";
+        st = nullptr;
+        provider = "CPU";
+        s.api->ReleaseSessionOptions(options);
+        options = nullptr;
+        if (!make_options(options)) return false;
+    }
+    if (!s.session)
+        st = s.api->CreateSession(s.env, model_path.c_str(), options, &s.session);
 #else
     st = s.api->CreateSession(s.env, model.string().c_str(), options, &s.session);
 #endif
@@ -249,7 +368,13 @@ bool load_locked(Segmenter& s, std::string& error) {
     st = s.api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &s.memory);
     if (st) { s.status = ort_error(s.api, st); error = s.status; return false; }
     s.available = true;
-    s.status = "isnet-general-use ready";
+    s.status = "isnet-general-use ready (" + provider + ", " + std::to_string(threads) + " intra-op threads)";
+    // An explicit dml/cuda request that fell back names the reason. auto stays
+    // quiet when the DLL simply has no GPU provider, and speaks up when a
+    // provider was present but its session did not load.
+    if (!provider_note.empty() && provider == "CPU" && (want != "auto" || provider_note.find("session failed") != std::string::npos))
+        s.status += "; " + provider_note;
+    std::fprintf(stderr, "subject segmenter: %s\n", s.status.c_str());
     return true;
 }
 
@@ -265,7 +390,12 @@ bool to_square_input(const float* rgb, uint32_t width, uint32_t height, bool enc
     input.resize(size_t(edge) * edge * 3);
     const double sx = double(width) / edge;
     const double sy = double(height) / edge;
-    for (uint32_t y = 0; y < edge; ++y) {
+    // Each output pixel samples the source independently, so a row split
+    // matches the single-threaded resample bit for bit. SPEKTRALAB_LOCAL_THREADS
+    // still forces one thread, which is the serial baseline.
+    const unsigned threads = local_worker_count(edge, edge);
+    auto fill = [&](uint32_t y_begin, uint32_t y_end) {
+    for (uint32_t y = y_begin; y < y_end; ++y) {
         double fy = (double(y) + 0.5) * sy - 0.5;
         int y0 = int(std::floor(fy));
         const double wy = fy - double(y0);
@@ -293,6 +423,18 @@ bool to_square_input(const float* rgb, uint32_t width, uint32_t height, bool enc
             input[size_t(edge) * edge + at] = channels[1] - 0.5f;
             input[size_t(edge) * edge * 2 + at] = channels[2] - 0.5f;
         }
+    }
+    };
+    if (threads <= 1) fill(0, edge);
+    else {
+        std::vector<std::thread> pool;
+        const uint32_t step = (edge + threads - 1) / threads;
+        for (unsigned t = 0; t < threads; ++t) {
+            const uint32_t y0 = t * step, y1 = std::min(edge, y0 + step);
+            if (y0 >= y1) break;
+            pool.emplace_back(fill, y0, y1);
+        }
+        for (std::thread& th : pool) th.join();
     }
     return true;
 }
@@ -346,7 +488,8 @@ bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32
     st = s.api->GetTensorTypeAndShape(output_value, &info);
     if (st) { s.api->ReleaseValue(output_value); error = ort_error(s.api, st); return false; }
     size_t count = 0;
-    s.api->GetTensorShapeElementCount(info, &count);
+    st = s.api->GetTensorShapeElementCount(info, &count);
+    if (st) { s.api->ReleaseTensorTypeAndShapeInfo(info); s.api->ReleaseValue(output_value); error = ort_error(s.api, st); return false; }
     s.api->ReleaseTensorTypeAndShapeInfo(info);
     if (count < size_t(kModelEdge) * kModelEdge) {
         s.api->ReleaseValue(output_value);

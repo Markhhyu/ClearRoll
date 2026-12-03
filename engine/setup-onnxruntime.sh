@@ -9,6 +9,14 @@
 # engine/third_party/onnxruntime declare ORT_API_VERSION 20, i.e. version 1.20.x,
 # so the package is pinned to 1.20.1 and the extracted DLL is checked by SHA-256.
 #
+# This package is the CPU provider. The host also looks for
+# OrtSessionOptionsAppendExecutionProvider_DML and, failing that, the CUDA
+# execution provider, then keeps this CPU session if neither can be created.
+# A DirectML build is Microsoft.ML.OnnxRuntime.DirectML at the same version,
+# with DirectML.dll beside onnxruntime.dll; SPEKTRALAB_ORT_EP=dml|cuda|cpu|auto
+# selects the attempt (auto is the default). The pinned CPU DLL stays the
+# default download so a machine without a GPU provider still segments.
+#
 # NuGet is the source because Microsoft publishes no per-file download; the
 # package is 103 MB, so the caller should cache this directory (CI does).
 set -euo pipefail
