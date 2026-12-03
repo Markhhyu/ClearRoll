@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
@@ -326,6 +327,77 @@ void test_timing() {
     require(small_ms >= 0.0 && large_ms >= 0.0, "timing is finite");
 }
 
+void set_local_threads(const char* value) {
+#ifdef _WIN32
+    _putenv_s("SPEKTRALAB_LOCAL_THREADS", value ? value : "");
+#else
+    if (value) setenv("SPEKTRALAB_LOCAL_THREADS", value, 1);
+    else unsetenv("SPEKTRALAB_LOCAL_THREADS");
+#endif
+}
+
+// Every grade branch, on every mask kind, must match the one-thread result
+// bit for bit. The parallel path is a row split of the same double arithmetic.
+void test_threads_bit_exact() {
+    const Image img = make_scene(512, 384);
+    spk::Json layers = spk::Json::array();
+    layers.push(make_layer("linear", false, 0.35, 0.7));
+    spk::Json radial = make_layer("radial", true, 0.2, -0.4);
+    radial.set("contrast", spk::Json(25.0));
+    radial.set("saturation", spk::Json(-15.0));
+    radial.set("temperature", spk::Json(20.0));
+    radial.set("tint", spk::Json(-10.0));
+    radial.set("highlights", spk::Json(30.0));
+    radial.set("shadows", spk::Json(-20.0));
+    radial.set("cx", spk::Json(0.4));
+    radial.set("cy", spk::Json(0.45));
+    radial.set("radius", spk::Json(0.35));
+    layers.push(std::move(radial));
+    spk::Json stroke = spk::Json::object();
+    spk::Json points = spk::Json::array();
+    for (int i = 0; i < 8; ++i) {
+        spk::Json point = spk::Json::array();
+        point.push(spk::Json(0.2 + 0.08 * i));
+        point.push(spk::Json(0.3 + 0.05 * (i % 3)));
+        points.push(std::move(point));
+    }
+    stroke.set("points", std::move(points));
+    stroke.set("radius", spk::Json(0.08));
+    stroke.set("feather", spk::Json(0.4));
+    spk::Json strokes = spk::Json::array();
+    strokes.push(std::move(stroke));
+    spk::Json brush = spk::Json::object();
+    brush.set("kind", spk::Json(std::string("brush")));
+    brush.set("exposure", spk::Json(0.6));
+    brush.set("contrast", spk::Json(-12.0));
+    brush.set("strokes", std::move(strokes));
+    layers.push(std::move(brush));
+    layers.push(make_layer("subject", false, 0.5, 0.35));
+    spk::Json adjustments = spk::Json::object();
+    adjustments.set("localAdjustments", std::move(layers));
+    const std::vector<spkhost::LocalLayer> parsed = parse_layers(adjustments);
+
+    set_local_threads("1");
+    const auto serial_start = std::chrono::steady_clock::now();
+    const std::vector<float> serial = graded(img, parsed);
+    const double serial_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - serial_start).count();
+    set_local_threads("4");
+    const auto parallel_start = std::chrono::steady_clock::now();
+    const std::vector<float> parallel = graded(img, parsed);
+    const double parallel_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - parallel_start).count();
+    const std::vector<float> again = graded(img, parsed);
+    set_local_threads(nullptr);
+    std::cout << "local grade threads: serial " << serial_ms << " ms, 4 workers " << parallel_ms
+              << " ms at 512x384\n";
+    require(serial.size() == parallel.size() &&
+                std::memcmp(serial.data(), parallel.data(), serial.size() * sizeof(float)) == 0,
+            "parallel local grade differs from the one-thread result");
+    require(std::memcmp(parallel.data(), again.data(), parallel.size() * sizeof(float)) == 0,
+            "parallel local grade is not repeatable");
+}
+
 void test_brush() {
     const Image img = make_scene(256, 192);
     spk::Json stroke = spk::Json::object();
@@ -376,6 +448,7 @@ int main() {
         test_resolution_independence();
         test_fallbacks();
         test_brush();
+        test_threads_bit_exact();
         test_timing();
         std::cout << "host local adjust: subject mask, parsing and clamping passed\n";
         return 0;

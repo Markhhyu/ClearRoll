@@ -58,6 +58,12 @@ bool parse_local_layers(const spk::Json& adjustments, std::vector<LocalLayer>& o
 // Applies the layers to a w*h*3 linear-light RGB buffer in place.  A non-empty
 // `mask_key` lets the subject matte be reused across renders of the same frame
 // and crop instead of rerunning the segmentation model for every slider move.
+//
+// Rows are independent, so the grade runs on several threads. The per-pixel
+// arithmetic stays double precision and in the same order, so a parallel run
+// matches a one-thread run bit for bit. `SPEKTRALAB_LOCAL_THREADS` forces the
+// count (1 is the serial path); unset uses the hardware count on frames of
+// 32 rows and 65536 pixels or more, and one thread below that.
 void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
                         const std::string& mask_key = {}, const SubjectSource* source = nullptr);
 
