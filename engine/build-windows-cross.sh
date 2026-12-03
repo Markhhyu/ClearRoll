@@ -89,10 +89,14 @@ if true; then
     echo "spektralab-host.exe imports a non-system DLL" >&2
     exit 1
   fi
-  # And an allowlist, so a DLL nobody thought to forbid fails too. The C
-  # runtime is msvcrt (Ubuntu's MinGW) or the Universal CRT's api-ms-win-crt-*
-  # forwarders (Homebrew's MinGW 14 defaults to UCRT; part of Windows 10+).
-  # vulkan-1.dll is never imported: volk opens it at run time.
+  # And an allowlist, so a DLL nobody thought to forbid fails too. The same
+  # expression is in build-windows.ps1. Packaging
+  # (desktop/scripts/windows-imports.mjs) applies it to the host and, for
+  # every other staged exe and dll, also accepts a DLL that is present in
+  # the payload. The C runtime is msvcrt (Ubuntu's MinGW) or the Universal
+  # CRT's api-ms-win-crt-* forwarders (Homebrew's MinGW 14 defaults to UCRT;
+  # part of Windows 10+). vulkan-1.dll is never imported: volk opens it at
+  # run time.
   unexpected="$(echo "$imports" | grep -viE '^(kernel32|shell32|shlwapi|winmm|ws2_32|msvcrt|ucrtbase|advapi32|user32|ole32|bcrypt|api-ms-win-crt-[a-z0-9-]+)\.dll$' || true)"
   if [[ -n "$unexpected" ]]; then
     echo "spektralab-host.exe imports DLLs outside the system allowlist: $(echo $unexpected)" >&2

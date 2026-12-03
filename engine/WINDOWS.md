@@ -115,18 +115,44 @@ CMake finds the installations through their default paths
 `<deps>/lens-codecs/install`); override with `SPEKTRALAB_CODECS_DIR`,
 `SPEKTRALAB_INPUT_CODEC_PREFIX` and `SPEKTRALAB_LENS_PREFIX`.
 
-MinGW GCC 16.2's `libgomp.a` references `dlopen`/`dlsym`, so a host link fails
-with `undefined reference to 'dlopen'` unless libdl is linked **after** the
-libraries. Configure the build directory once with:
+`build-windows.ps1` passes `-DSPEKTRALAB_STATIC_RUNTIME=ON`. That links
+libstdc++, libgcc and winpthread into `spektralab-host.exe`, and it makes
+LibRaw use this compiler's `libgomp.a` instead of `libgomp.dll.a`. WinLibs
+GCC 16.2's static `libgomp.a` references `dlopen`/`dlsym`;
+`engine/cmake/LibRaw.cmake` links `libdl.a` after libgomp when the compiler
+ships that archive. A final `-static` cannot undo an explicit
+`libgomp.dll.a`, which is why the static archive is selected first. v3.0.0
+did not pass the flag, so the host imported `libgcc_s_seh-1.dll`,
+`libstdc++-6.dll`, `libwinpthread-1.dll`, `libgomp-1.dll` and `libdl.dll`,
+and the installer did not ship them.
+
+If this compiler has no `libgomp.a`, the script builds LibRaw without OpenMP
+(serial RAW decode, the same choice as `build-windows-cross.sh`) rather than
+importing `libgomp-1.dll`. After the host links, the script runs `objdump -p`
+and fails if the exe imports anything outside the system allow-list shared
+with `build-windows-cross.sh`.
+
+The MinGW DLLs copied into `build/windows/engine/` are for the test DLL and
+the tools that are not the shipped host. `stage-host.sh` does not package
+that directory. Python 3.8+ does not search `PATH` for those test binaries.
+
+A hand-configured directory that does not go through the script needs the
+same `-DSPEKTRALAB_STATIC_RUNTIME=ON`. Passing only
+`-DCMAKE_CXX_STANDARD_LIBRARIES=-ldl` resolves `dlopen` when libgomp was
+already the static archive; it does not stop CMake from picking
+`libgomp.dll.a`. Putting `-ldl` in `CMAKE_EXE_LINKER_FLAGS` is not enough
+either: CMake emits it before the archives, where it resolves nothing.
+
+To inspect the host after a build:
 
 ```powershell
-cmake -S . -B build/windows -DCMAKE_CXX_STANDARD_LIBRARIES=-ldl
+objdump -p build\windows\engine\host\spektralab-host.exe | findstr "DLL Name"
 ```
 
-The same flag is needed for the host-only directory used for packaging
-(`SPEKTRALAB_BUILD_DESKTOP=OFF`). Putting `-ldl` in
-`CMAKE_EXE_LINKER_FLAGS` is not enough: CMake emits it before the archives,
-where it resolves nothing.
+Every name there is a Windows system DLL (`kernel32`, `user32`, the
+`api-ms-win-crt-*` forwarders, and the rest of the allow-list). The
+packaging script repeats the check for every staged exe and dll and fails
+if one imports a DLL that is neither a system DLL nor a file in the payload.
 
 ### Packaging the desktop installer
 
@@ -168,11 +194,11 @@ cannot indefinitely block the restart command or release a still-running job.
 
 Build outputs are in `build/windows/engine`. The native CLI is
 `spk_raw_render.exe`, the minimal viewer is `SpektraLab.exe`, and regression
-tools use `spektrafilm_engine.dll`. Keep each executable's adjacent runtime
-DLLs, complete `resources` directory and licence notices when moving it.
-The native hosts statically link the engine and LibRaw; the shared engine DLL
-is still needed by tools that explicitly load it. Vulkan comes from the GPU
-driver.
+tools use `spektrafilm_engine.dll`. Keep each of those tools' adjacent MinGW
+runtime DLLs, complete `resources` directory and licence notices when moving
+it. `spektralab-host.exe` does not need them: it is linked with the static
+runtime. The shared engine DLL is still needed by tools that explicitly load
+it. Vulkan comes from the GPU driver.
 
 On Windows, `spk_result.rgba16` points to an independently owned CPU RGBA16
 result. `texture` is its opaque ownership handle, **not a drawable Vulkan

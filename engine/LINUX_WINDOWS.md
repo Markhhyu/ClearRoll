@@ -146,6 +146,9 @@ the build when `x86_64-w64-mingw32-objdump` is missing rather than skipping.
 macOS has no wine, so `--test` refuses there; the host smoke runs against a
 native MoltenVK host instead (§7). Imports of the macOS-built exe:
 ADVAPI32, KERNEL32, ole32, SHELL32, USER32, WS2_32 and the UCRT forwarders.
+The native WinLibs script `engine/build-windows.ps1` passes the same
+`-DSPEKTRALAB_STATIC_RUNTIME=ON` and refuses a host whose imports fall
+outside this allow-list.
 
 **Testing under wine.** winevulkan loads only through wine's X11 driver, so a
 headless machine needs a display: `xvfb-run -a`. wine then forwards Vulkan to

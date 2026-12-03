@@ -111,8 +111,18 @@ $env:SPEKTRALAB_NODE_RUNTIME = '...\node-v24.19.0-win-x64\node.exe'      # build
 npm run package:win -- --host-dir ..\build\host-win-x64
 ```
 
-`--host-dir` must hold `spektralab-host.exe`, `engine/`, `licenses/` and the runtime DLLs
-(`onnxruntime.dll`, `msvcp140*.dll`, `vcruntime140*.dll`). If esbuild stops with
+`--host-dir` must hold `spektralab-host.exe`, `engine/`, `licenses/` and
+`onnxruntime.dll`. `onnxruntime.dll` 1.20.1 imports `msvcp140.dll`,
+`msvcp140_1.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`. Put those next
+to the host as well, or package on Windows where Visual Studio's x64 CRT
+redist is installed: the packager copies the missing names from there. It
+does not copy a MinGW runtime. `spektralab-host.exe` is linked with
+`-DSPEKTRALAB_STATIC_RUNTIME=ON` and imports only Windows system DLLs; v3.0.0's
+host imported `libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`,
+`libgomp-1.dll` and `libdl.dll`, and the installer did not contain them.
+Packaging reads every staged exe and dll and stops if one of them imports a
+DLL that is neither a Windows system DLL nor a file already in the payload.
+If esbuild stops with
 `remove ...\Temp\esbuild-...: Access is denied` on Windows, point `TEMP` at a workspace
 directory before running; the temporary esbuild binary can still be locked by a scanner.
 
@@ -181,9 +191,14 @@ This build uses MinGW-w64 rather than cargo-xwin/MSVC, for four reasons:
 - **No Microsoft SDK download or licence step.** cargo-xwin fetches the MSVC
   CRT and the Windows SDK (about 1 GB) and accepts Microsoft's licence on your
   behalf at build time. The GNU path needs nothing beyond Homebrew and rustup.
-- **No CRT redistributable.** The app imports only Windows system DLLs: the
-  Universal CRT `api-ms-win-crt-*` sets, kernel32/user32 and friends. Nothing
-  needs installing besides WebView2.
+- **No CRT redistributable for the shell or the host.** `spektralab.exe` on
+  the GNU toolchain, and `spektralab-host.exe` from either build, import only
+  Windows system DLLs: the Universal CRT `api-ms-win-crt-*` sets,
+  kernel32/user32 and friends. `onnxruntime.dll` is the exception. It is the
+  official MSVC build and imports the VC++ 2015–2022 runtime, which the
+  installer ships beside the app. Nothing else needs installing besides
+  WebView2. Packaging refuses a payload that would leave one of those imports
+  unresolved.
 - **Cost.** WebView2's static loader is MSVC-only, so on GNU
   `webview2-com-sys` links `WebView2Loader.dll` dynamically. Tauri's NSIS
   bundler installs that DLL beside `spektralab.exe` for `-gnu` targets
@@ -213,7 +228,15 @@ file "$I"                                # PE32 ... Nullsoft Installer self-extr
                                          # WebView2Loader.dll, host/engine/**, agents/node.exe
 7zz x -oout "$I" && file out/spektralab.exe          # PE32+ executable (GUI) x86-64
 x86_64-w64-mingw32-objdump -p out/spektralab.exe | grep 'DLL Name'   # system DLLs + WebView2Loader.dll
+x86_64-w64-mingw32-objdump -p out/spektralab-host.exe | grep 'DLL Name'  # system DLLs only
 ```
+
+`scripts/package.mjs` already refused to build if `spektralab-host.exe`, or
+any other staged exe or dll, imported a DLL that was neither a Windows system
+DLL nor present in the payload. The objdump lines are the same check on the
+installer that was produced. A host that lists `libstdc++-6.dll`,
+`libgcc_s_seh-1.dll`, `libwinpthread-1.dll`, `libgomp-1.dll` or `libdl.dll`
+is the v3.0.0 failure.
 
 This only checks the installer's contents. Neither the installer nor the app
 has been run here: there is no Windows machine and no wine. CI's

@@ -37,6 +37,7 @@ import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readd
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectWindowsInstaller } from './windows-package.mjs';
+import { findVcCrtDirectory, satisfyPayloadImports } from './windows-imports.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = resolve(here, '..');
@@ -190,12 +191,15 @@ function stage() {
   // staged the host: these libraries are statically linked into spektralab-host.exe.
   const thirdParty = join(repo, 'license', 'third-party');
   if (existsSync(thirdParty)) cpSync(thirdParty, join(staging, 'licenses'), { recursive: true });
-  // Optional semantic matte runtime and the MSVC runtime it links against.
-  // The host loads onnxruntime.dll by absolute path from host/; the VC DLLs
-  // live at the app root so the loader resolves them for that DLL.
-  const runtimeDlls = ['onnxruntime.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
-  for (const dll of runtimeDlls) {
-    if (existsSync(join(t.hostDir, dll))) cpSync(join(t.hostDir, dll), join(staging, dll));
+  // Every DLL beside the host. onnxruntime.dll is loaded by absolute path
+  // from host/; the VC++ runtime it imports has to sit at the app root,
+  // which is the host executable's directory, so the loader finds it.
+  // A statically linked host has no MinGW DLLs here. A host that still
+  // imports libstdc++-6.dll (and libgcc, libwinpthread, libgomp, libdl)
+  // is refused below unless those exact files were placed in the host dir.
+  for (const name of readdirSync(t.hostDir)) {
+    const src = join(t.hostDir, name);
+    if (name.toLowerCase().endsWith('.dll') && statSync(src).isFile()) cpSync(src, join(staging, name));
   }
   // The user command needs no separately installed Node/npm. The same native
   // app provides the locked sidecar service used by the GUI and by the CLI.
@@ -206,10 +210,28 @@ function stage() {
     agentArgs.push('--target=win32');
   }
   execFileSync(process.execPath, agentArgs, { stdio: 'inherit', windowsHide: true, env });
+  if (which === 'windows') {
+    // onnxruntime.dll 1.20.1 imports MSVCP140, MSVCP140_1, VCRUNTIME140 and
+    // VCRUNTIME140_1. On Windows those come from the Visual Studio redist
+    // when the host directory did not already have them. A MinGW DLL is not
+    // in that directory, so a dynamically linked host still fails here.
+    const crt = findVcCrtDirectory();
+    const problems = satisfyPayloadImports([bin, staging], {
+      sourceDir: crt,
+      destDir: staging,
+      log: (copied, dir) => console.log(`package: staged ${copied.join(', ')} from ${dir}`),
+    });
+    if (problems.length) {
+      const lines = problems.map((problem) => `${problem.file} imports ${problem.importName}`);
+      die(`a staged executable imports a DLL that is not a Windows system DLL and is not in the payload:\n  ${lines.join('\n  ')}\nThe host is built with -DSPEKTRALAB_STATIC_RUNTIME=ON (engine/build-windows.ps1, engine/build-windows-cross.sh) so it imports only system DLLs. onnxruntime.dll needs the matching VC++ redistributable DLLs (msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll, and whatever those themselves import) in the host directory; on Windows the packager also looks in the Visual Studio redist.`);
+    }
+    console.log('package: Windows import check passed');
+  }
   const resources = { 'host-staging/engine': 'host/engine', 'host-staging/licenses': 'host/licenses', 'host-staging/agents': 'agents' };
-  if (existsSync(join(staging, 'onnxruntime.dll'))) resources['host-staging/onnxruntime.dll'] = 'host/onnxruntime.dll';
-  for (const dll of runtimeDlls) {
-    if (dll !== 'onnxruntime.dll' && existsSync(join(staging, dll))) resources[`host-staging/${dll}`] = dll;
+  for (const name of readdirSync(staging)) {
+    const path = join(staging, name);
+    if (!name.toLowerCase().endsWith('.dll') || !statSync(path).isFile()) continue;
+    resources[`host-staging/${name}`] = name.toLowerCase() === 'onnxruntime.dll' ? 'host/onnxruntime.dll' : name;
   }
   const conf = { bundle: { externalBin: ['binaries/spektralab-host'], resources } };
   const confPath = join(tauriDir, 'tauri.bundle.json');
