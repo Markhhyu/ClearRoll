@@ -5,6 +5,7 @@
 pub mod catalog;
 pub mod catalog_db;
 pub mod packs;
+pub mod packs_overlay;
 pub mod files;
 pub mod framing;
 pub mod host;

@@ -529,6 +529,14 @@ never a half-written one.
         +-- 0.9.0\              previous version, kept so rollback is free
 ```
 
+The Windows app never writes into the bundled `Resources/engine`. When an
+active `profile` pack exists it builds `%AppData%\app.spektralab.desktop\EngineOverlay\`:
+the bundled resources copied once, plus that pack's profile JSON in
+`EngineOverlay/profiles/`, with a built-in profile winning any name collision.
+The host is launched against the overlay and the copy is rebuilt only when the
+active pack set or the bundled resources change. With no profile pack the
+bundled path is used unchanged.
+
 Nothing else in `%AppData%` moves. `Catalog/` (`catalog.json`, `thumbs/`) and
 `Sidecars/` are untouched by an install, an update or an uninstall.
 
