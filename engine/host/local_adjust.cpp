@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <thread>
 
 namespace spkhost {
 using spk::Json;
@@ -121,10 +123,53 @@ struct BrushMask {
     }
 };
 
+// Rows do not share writes. `requested` is already clamped to at least 1.
+template <typename F>
+void parallel_rows(uint32_t rows, unsigned threads, F&& body) {
+    if (threads <= 1 || rows <= 1) {
+        body(0u, rows);
+        return;
+    }
+    threads = std::min<unsigned>(threads, rows);
+    std::vector<std::thread> pool;
+    pool.reserve(threads);
+    const uint32_t step = (rows + threads - 1) / threads;
+    for (unsigned t = 0; t < threads; ++t) {
+        const uint32_t y0 = t * step;
+        const uint32_t y1 = std::min(rows, y0 + step);
+        if (y0 >= y1) break;
+        pool.emplace_back([&body, y0, y1] { body(y0, y1); });
+    }
+    for (std::thread& th : pool) th.join();
+}
+
+// Unset: one thread on a small preview, otherwise the machine's logical CPUs.
+// SPEKTRALAB_LOCAL_THREADS=1 is the serial path a benchmark or a diff can force;
+// any other positive integer is that many workers. A zero or a non-integer
+// falls back to one thread rather than failing the grade.
+unsigned local_thread_count(uint32_t rows, uint32_t cols) {
+    unsigned requested = 0;
+    if (const char* env = std::getenv("SPEKTRALAB_LOCAL_THREADS")) {
+        if (*env) {
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(env, &end, 10);
+            if (end != env && *end == '\0' && parsed <= 1024ul) requested = unsigned(parsed);
+            if (requested == 0) return 1;
+        }
+    }
+    const uint64_t pixels = uint64_t(rows) * uint64_t(cols);
+    if (requested == 0) {
+        if (rows < 32 || pixels < 65536ull) return 1;
+        requested = std::max(1u, std::thread::hardware_concurrency());
+    }
+    return std::max(1u, std::min<unsigned>(requested, rows));
+}
+
 // A brush layer can contain hundreds of points. Evaluating that list for every
 // output pixel is O(width * height * points) and turns a 2560 px local edit
 // into a multi-second CPU pass. Rasterise once into a coarse mask (long edge
-// capped at 512) and bilinearly sample it for the grade.
+// capped at 512) and bilinearly sample it for the grade. Each mask pixel is
+// independent, so the raster uses the same row split as the grade.
 BrushMask build_brush_mask(const LocalLayer& layer, uint32_t w, uint32_t h) {
     BrushMask mask;
     if (layer.strokes.empty() || w == 0 || h == 0) return mask;
@@ -132,11 +177,14 @@ BrushMask build_brush_mask(const LocalLayer& layer, uint32_t w, uint32_t h) {
     mask.w = std::max(1u, uint32_t(std::ceil(double(w) * scale)));
     mask.h = std::max(1u, uint32_t(std::ceil(double(h) * scale)));
     mask.data.resize(size_t(mask.w) * mask.h);
-    for (uint32_t y = 0; y < mask.h; ++y)
-        for (uint32_t x = 0; x < mask.w; ++x)
-            mask.data[size_t(y) * mask.w + x] =
-                float(brush_weight(layer, (double(x) + 0.5) / double(mask.w),
-                                   (double(y) + 0.5) / double(mask.h)));
+    const unsigned threads = local_thread_count(mask.h, mask.w);
+    parallel_rows(mask.h, threads, [&](uint32_t y0, uint32_t y1) {
+        for (uint32_t y = y0; y < y1; ++y)
+            for (uint32_t x = 0; x < mask.w; ++x)
+                mask.data[size_t(y) * mask.w + x] =
+                    float(brush_weight(layer, (double(x) + 0.5) / double(mask.w),
+                                       (double(y) + 0.5) / double(mask.h)));
+    });
     return mask;
 }
 
@@ -310,29 +358,36 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
     std::vector<BrushMask> brush_masks(layers.size());
     for (size_t li = 0; li < layers.size(); ++li)
         if (layers[li].kind == 3) brush_masks[li] = build_brush_mask(layers[li], w, h);
-    for (uint32_t y = 0; y < h; ++y) {
-        float* row = rgb + size_t(y) * w * 3;
-        for (uint32_t x = 0; x < w; ++x) {
-            float* pixel = row + size_t(x) * 3;
-            for (size_t li = 0; li < layers.size(); ++li) {
-                const LocalLayer& layer = layers[li];
-                double weight;
-                if (layer.kind == 2) {
-                    const double nx = (double(x) + 0.5) / double(w);
-                    const double ny = (double(y) + 0.5) / double(h);
-                    weight = subject_weight(layer, subject, nx, ny);
-                } else if (layer.kind == 3) {
-                    const double nx = (double(x) + 0.5) / double(w);
-                    const double ny = (double(y) + 0.5) / double(h);
-                    weight = brush_masks[li].sample(nx, ny);
-                    if (layer.invert) weight = 1.0 - weight;
-                } else {
-                    weight = mask_weight(layer, x, y, w, h);
+    // One row range per thread. Pixels do not read their neighbours, and each
+    // layer still runs in order on its own pixel, so the bytes match the
+    // single-threaded loop. The mask grids above are finished before any grade
+    // thread starts.
+    const unsigned threads = local_thread_count(h, w);
+    parallel_rows(h, threads, [&](uint32_t y0, uint32_t y1) {
+        for (uint32_t y = y0; y < y1; ++y) {
+            float* row = rgb + size_t(y) * w * 3;
+            for (uint32_t x = 0; x < w; ++x) {
+                float* pixel = row + size_t(x) * 3;
+                for (size_t li = 0; li < layers.size(); ++li) {
+                    const LocalLayer& layer = layers[li];
+                    double weight;
+                    if (layer.kind == 2) {
+                        const double nx = (double(x) + 0.5) / double(w);
+                        const double ny = (double(y) + 0.5) / double(h);
+                        weight = subject_weight(layer, subject, nx, ny);
+                    } else if (layer.kind == 3) {
+                        const double nx = (double(x) + 0.5) / double(w);
+                        const double ny = (double(y) + 0.5) / double(h);
+                        weight = brush_masks[li].sample(nx, ny);
+                        if (layer.invert) weight = 1.0 - weight;
+                    } else {
+                        weight = mask_weight(layer, x, y, w, h);
+                    }
+                    grade_pixel(pixel, layer, weight);
                 }
-                grade_pixel(pixel, layer, weight);
             }
         }
-    }
+    });
 }
 
 }  // namespace spkhost
