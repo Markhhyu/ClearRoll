@@ -10,7 +10,7 @@ A desktop darkroom: spectral film, paper and scan rendering on the GPU, for Wind
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="../../releases/latest">Download</a> ·
-  <a href="RELEASES.md">Release notes</a> ·
+  <a href="../../releases">Release notes</a> ·
   <a href="ARCHITECTURE.md">How it is built</a> ·
   <a href="../../issues">Issues</a> ·
   <a href="#community">Community</a>
@@ -45,6 +45,15 @@ science is theirs and stays credited; the Vulkan port, the desktop application a
 under [what this build adds](#what-this-build-adds) are this repository's.
 [Sourcing and credits](#credits-and-origins) names every contribution.
 
+## What's new in 3.0
+
+- **Editing:** zoomed previews hold their detail while adjustments render. The filmstrip loads nearby thumbnails when the editor is idle; the Library handles bulk thumbnail preparation separately.
+- **Library:** browse by folder, rating, flag, colour label or collection. Keep a selection as a collection or save a filter as a smart collection.
+- **Content packs:** add film or paper profiles, edit or export presets, instant-print borders, and watermark templates without reinstalling the app. Installation checks file contents, app compatibility and dependencies. Installed versions can be selected, rolled back or removed.
+- **Export:** save and reuse export settings, add a watermark template, and keep each photo's own paper border in a collage.
+
+To install a pack, go to **Settings → Content packs → Install or update from ZIP…**. Edit presets appear in the left panel; export presets and watermark templates appear on the Export page. If a photo's pinned pack version is missing, reinstall it or use **Re-link** when offered. A signed repository can be used when a trusted index is configured; local ZIP installation does not require one. LUT packs can be installed and listed, but cannot be applied as looks in 3.0. See the [content pack guide](desktop/docs/PACKS.md).
+
 ## About
 
 I'm a photographer. I shoot film, and I like the light, airy side of it: clean skin on Portra, the
@@ -55,8 +64,7 @@ It is a personal project, free and open source. If you shoot film too, I would l
 you: what works, what looks wrong, which stock you want next. A frame with its settings says more
 than a verdict, so [Issues](../../issues) is the place to start.
 
-Everything runs on your machine; the only request the app makes is the update check against GitHub
-releases.
+RAW processing and the photo library stay on your machine. The app checks GitHub for updates; content-pack requests are made only when you choose to use a configured signed repository.
 
 ## Install (Windows)
 
@@ -69,13 +77,10 @@ releases.
    certutil -hashfile .\ClearRoll-<version>-x64-setup.exe SHA256
    ```
 
-3. Run the installer. It is **unsigned**, so SmartScreen shows "Windows protected your PC" —
-   *More info → Run anyway*. Setup installs Microsoft Edge WebView2 if it is missing.
-4. Launch from the Start menu and open a RAW. The first ClearRoll installer installs *beside* an
-   older SpektraLab build rather than upgrading it — uninstall the old one first; your library and
-   edits live under the unchanged app identifier and carry over.
+3. Run the installer after checking its source and checksum. It is **unsigned**, so Windows may show a SmartScreen warning. Setup installs Microsoft Edge WebView2 if needed.
+4. Launch ClearRoll from the Start menu. For an existing ClearRoll installation, close the app and use the same install location. Older SpektraLab-branded builds may appear as separate installations. Your library and edits live in app data, not in the program folder. The 3.0 installer does not make ClearRoll the default app for RAW or TIFF.
 
-Linux builds from source (see [below](#build-from-source)); CI packages a `.deb` and an AppImage.
+The release download above is for Windows x64. Linux users can [build from source](#build-from-source); CI can build a `.deb` and an AppImage.
 
 | | |
 | --- | --- |
@@ -89,14 +94,12 @@ there is none.
 
 ## Your first frame
 
-1. **Open** a RAW or TIFF from the library. The first frame appears at half resolution in about half
-   a second while the full decode finishes.
-2. **Choose the film**, and for a negative choose the paper. The default pair — Portra 400 on Portra
-   Endura — is where the light, clean look starts.
+1. **Open** a RAW or TIFF from the Library. A quick preview can appear while full RAW decoding and rendering finish.
+2. **Choose the film**, and for a negative choose the paper. Portra 400 on Portra Endura is one starting point for a light, clean look.
 3. **Place the exposure** with the latitude display at the top right: it shows how many stops above
    and below mid-grey the frame currently holds on that stock. Then set print exposure and balance
    in *Print*.
-4. **Inspect at 100 %** for grain and the highlight edge, then export a JPEG or a 16-bit TIFF.
+4. **Inspect at 100%** for grain and highlight edges. On the Export page, pick a file format and optionally apply an export preset or watermark.
 
 Edits are never written into the RAW. A frame's settings live in the app's own store, keyed to the
 file's path and reopened with it.
@@ -170,7 +173,7 @@ Every stage is a Vulkan compute pass on the GPU, and the whole image is held to 
 reference at a 3 × 10⁻⁵ bar by 22 whole-image parity cases. [ARCHITECTURE.md](ARCHITECTURE.md) is
 the map; [WINDOWS-PORT.md](WINDOWS-PORT.md) records what the port had to change.
 
-Measured on the development machine (RTX 5070 Ti, 32.95 MP RAW):
+Earlier measurements on the development machine (RTX 5070 Ti, 32.95 MP RAW); these are not 3.0 performance guarantees:
 
 | | |
 | --- | --- |
@@ -200,8 +203,7 @@ npm run package:win  # NSIS installer with a matching .sha256
 Details: [engine/WINDOWS.md](engine/WINDOWS.md) for the host and its dependencies,
 [engine/LINUX_WINDOWS.md](engine/LINUX_WINDOWS.md) for the Linux and cross build,
 [desktop/docs/WINDOWS-INSTALLER.md](desktop/docs/WINDOWS-INSTALLER.md) for packaging.
-`npm run check` runs typecheck, eslint and vitest; the engine's `ctest` and the parity harnesses
-live under `engine/tests/`.
+`npm run check` runs type checking, lint, architecture checks and unit tests. `npm run test:e2e` runs the browser regressions. The engine's CTest and parity harnesses live under `engine/tests/`.
 
 ## Known limits
 
