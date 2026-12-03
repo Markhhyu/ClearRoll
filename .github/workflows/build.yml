@@ -8,10 +8,29 @@
 
 name: Build
 
+# The Mac app compiles modern_UI and the engine. A desktop-only or docs
+# change does not. v* tags ignore path filters and still build: a release
+# tag is the clean-checkout check for that commit. Markdown under those
+# trees is excluded so a prose edit does not take a macOS runner.
 on:
   push:
     branches: [main]
+    tags: ['v*']
+    paths:
+      - 'modern_UI/**'
+      - 'engine/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/build.yml'
+      - '!engine/**/*.md'
+      - '!modern_UI/**/*.md'
   pull_request:
+    paths:
+      - 'modern_UI/**'
+      - 'engine/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/build.yml'
+      - '!engine/**/*.md'
+      - '!modern_UI/**/*.md'
   workflow_dispatch:
 
 concurrency:
