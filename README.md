@@ -313,4 +313,8 @@ version, GPU, input format, film stock and settings so someone else can reproduc
 
 ## Community
 
-For the WeChat photography group 「独爱小清新」, [open an issue](../../issues) to request a current invite.
+Scan the WeChat QR code to join the photography group 「独爱小清新」.
+
+<p align="center">
+  <img src="screenshots/wechat-group-qr.jpg" width="240" alt="WeChat group QR code for 独爱小清新">
+</p>
