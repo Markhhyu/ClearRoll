@@ -10,7 +10,7 @@
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="../../releases/latest">下载</a> ·
-  <a href="RELEASES.md">版本记录</a> ·
+  <a href="../../releases">版本记录</a> ·
   <a href="ARCHITECTURE.md">实现架构</a> ·
   <a href="../../issues">问题反馈</a> ·
   <a href="#交流">交流</a>
@@ -42,6 +42,15 @@ Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm) �
 [这个仓库做了什么](#这个仓库做了什么) 里列的那些，是本仓库的。
 [来源与致谢](#来源与致谢) 逐项写清了每一份贡献。
 
+## 3.0 有哪些变化
+
+- **编辑预览：** 放大后调参数，画布保留当前细节，等新的高质量预览就绪再更新。胶片条会在编辑空闲时加载附近照片的缩略图；批量准备缩略图的进度只在图库里显示。
+- **图库管理：** 可以按文件夹、星级、旗标、色标和集合浏览。选中的照片可以存为集合，常用筛选可以保存成智能集合。
+- **内容包：** 无需重装应用，就能添加胶片或相纸配置、编辑或导出预设、拍立得边框和水印模板。安装时检查包内容、版本兼容性和依赖；已安装的版本可以切换、回滚或移除。
+- **导出：** 可以复用导出预设、使用水印模板，拼接时各张照片保留自己的相纸边框。
+
+从**设置 → 内容包 → 从 ZIP 安装或更新…**选择本地 ZIP。编辑预设在左栏，导出预设和水印模板在导出页。如果照片引用的包版本缺失，可以重新安装对应版本，或在有替代版本时用「重新链接」。配置可信索引后才可使用签名仓库；本地 ZIP 安装不需要仓库。3.0 可以安装和查看 LUT 包，但暂不支持把它作为调色效果应用到照片。详见[内容包指南](desktop/docs/PACKS.md)。
+
 ## 关于
 
 我是摄影师，拍胶片，也喜欢小清新那一类干净、透亮的照片：Portra 的肤色、亮窗边的光晕、
@@ -51,7 +60,7 @@ Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm) �
 这是个人项目，免费开源。如果你也拍胶片，欢迎来聊聊：哪里好用、哪里看着不对、想加哪款片种。
 贴一张原图带上参数，比一句「不好看」有用得多，[Issue](../../issues) 里说就行。
 
-所有处理都在本机完成；应用唯一发出的网络请求，是查一下有没有新版本。
+RAW 处理和图库数据都留在本机。应用会检查 GitHub 上的新版本；只有主动使用已配置的签名仓库，才会请求内容包索引或下载包。
 
 ## 安装（Windows）
 
@@ -63,12 +72,10 @@ Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm) �
    certutil -hashfile .\ClearRoll-<版本号>-x64-setup.exe SHA256
    ```
 
-3. 运行安装程序。安装包**没有代码签名**，SmartScreen 会提示「Windows 已保护你的电脑」，
-   点「更多信息 → 仍要运行」。缺少 Microsoft Edge WebView2 时，安装程序会一并装上。
-4. 从开始菜单启动，打开一张 RAW。第一个 ClearRoll 安装包会**并排**装在一个旧的 SpektraLab 旁边，
-   而不是覆盖升级——请先卸载旧版；图库与编辑记录挂在没变的 app 标识下，会一起带过来。
+3. 核对来源和校验值后再运行安装程序。安装包**没有代码签名**，Windows 可能弹出 SmartScreen 提示；缺少 Microsoft Edge WebView2 时，安装程序会补装。
+4. 从开始菜单启动 ClearRoll。升级已有的 ClearRoll 时，先退出旧程序，再安装到原位置；旧名 SpektraLab 可能仍是一套单独安装。图库和编辑记录保存在应用数据里，不在程序安装目录。3.0 安装包不会把 RAW 或 TIFF 的默认打开方式改成 ClearRoll。
 
-Linux 需要从源码构建（见[下文](#从源码构建)）；CI 会打出 `.deb` 与 AppImage。
+上面的发布下载适用于 Windows x64。Linux 可以[从源码构建](#从源码构建)，CI 可构建 `.deb` 和 AppImage。
 
 | | |
 | --- | --- |
@@ -81,11 +88,11 @@ Linux 需要从源码构建（见[下文](#从源码构建)）；CI 会打出 `.
 
 ## 第一张照片
 
-1. **打开**图库里的 RAW 或 TIFF。第一帧先以半分辨率出现（半秒左右），完整解码随后补上。
-2. **选胶片**；负片还要选相纸。默认的 Portra 400 + Portra Endura 就是那种干净、透亮的起点。
+1. **打开**图库里的 RAW 或 TIFF。RAW 完整解码和渲染前，可能先看到一张快速预览。
+2. **选胶片**；负片还要选相纸。想试干净、透亮的色调，可以从 Portra 400 + Portra Endura 开始。
 3. **放置曝光**：右上角的纬度显示会告诉你这张画面在该片种上还剩多少档高光与暗部，
    然后在「放相」里调相纸曝光与配光。
-4. **放大到 100%** 看颗粒和明暗交界，再导出 JPEG 或 16 位 TIFF。
+4. **放大到 100%** 看颗粒和明暗交界。到「导出」页选择文件格式，也可以套用导出预设或加水印。
 
 编辑不会写进你的 RAW。每张照片的设置都保存在应用自己的目录里，按文件路径对应，下次打开一起读回来。
 
@@ -156,7 +163,7 @@ RAW ──► 场景线性光 ──► 胶片：81 个波段的光谱曝光 ─
 3 × 10⁻⁵ 之内。[ARCHITECTURE.md](ARCHITECTURE.md) 是地图，
 [WINDOWS-PORT.md](WINDOWS-PORT.md) 记录了这次移植改了什么。
 
-在开发机上实测（RTX 5070 Ti，32.95 MP RAW）：
+以下是开发机上的历史实测（RTX 5070 Ti，32.95 MP RAW），不是 3.0 的性能承诺：
 
 | | |
 | --- | --- |
@@ -185,7 +192,7 @@ npm run package:win  # NSIS 安装包，附同名 .sha256
 细节见 [engine/WINDOWS.md](engine/WINDOWS.md)（宿主与依赖）、
 [engine/LINUX_WINDOWS.md](engine/LINUX_WINDOWS.md)（Linux 与交叉编译）、
 [desktop/docs/WINDOWS-INSTALLER.md](desktop/docs/WINDOWS-INSTALLER.md)（打包）。
-`npm run check` 跑 typecheck、eslint 与 vitest；引擎的 `ctest` 与对照脚本在 `engine/tests/` 下。
+`npm run check` 运行类型检查、代码规范、架构检查和单元测试；`npm run test:e2e` 跑浏览器回归。引擎的 CTest 与对照脚本在 `engine/tests/` 下。
 
 ## 已知限制
 
