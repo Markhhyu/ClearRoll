@@ -7,7 +7,7 @@ import { useMemo } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { BeforeAfter, Crop, Cursor, Export, Import, SidebarLeft, SidebarRight, ZoomIn, ZoomOut } from '../controls/icons';
 import { t, tz } from '../i18n';
-import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, reloadExternalEdits, setOriginal, setPages, setTool, solveNow, toggleCompare, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
+import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setTool, solveNow, toggleCompare, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
 import { forgetRecentFolders, settingsStore, useSettings } from '../state/settings';
 import { openDialog } from './actions';
 import { baseName } from '../platform';
@@ -36,6 +36,7 @@ export function TopBar() {
   const sidecar = useSession((s) => s.sidecar);
   const catalog = useSession((s) => s.catalog);
   const packs = useMemo(() => packStatus(sidecar, catalog), [sidecar, catalog]);
+  const stalePacks = useSession((s) => s.stalePacks);
   const savingEdits = useSession((s) => s.savingEdits);
   const lastSavedAt = useSession((s) => s.lastSavedAt);
   const externalConflict = useSession((s) => s.externalEditConflict);
@@ -205,6 +206,14 @@ export function TopBar() {
           </span>
         )}
 
+        {stalePacks.length > 0 && (
+          <button className="pill-menu" data-testid="relink-pack" title={tz(
+            'The pinned pack version is gone. Re-linking uses the active version; the picture may change.',
+            '锁定的内容包版本已不在磁盘上。重新链接将使用当前版本，画面可能改变。',
+          )} onClick={() => void relinkPacks()}>
+            {tz('Re-link pack', '重新链接内容包')}: {packLabel(stalePacks)}
+          </button>
+        )}
         {externalConflict && <button className="pill-menu" data-testid="reload-external" onClick={() => void reloadExternalEdits()}>
           {tz('Reload external edits…', '重新加载外部编辑…')}
         </button>}
