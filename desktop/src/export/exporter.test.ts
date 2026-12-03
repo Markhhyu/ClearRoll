@@ -3,7 +3,7 @@ import { ALL_FEATURES, featureGate, fullDelta } from '@shared/params';
 import { wireAdjustments } from '@shared/adjustments';
 import { createLocalAdjustment } from '@shared/localAdjust';
 import { encodeSidecar, newSidecar } from '@shared/sidecar';
-import { StockCatalog } from '@shared/stocks';
+import { StockCatalog, type Stock } from '@shared/stocks';
 import { captureExportFrames, exportFrame, renderProof, hostWrites, type FrameToExport } from './exporter';
 import { DEFAULT_RECIPES } from './recipes';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
@@ -19,6 +19,8 @@ const fake = vi.hoisted(() => ({
 vi.mock('../host/client', () => ({ host: () => ({
   transport: { request: fake.request }, renderProof: fake.renderProof, open: fake.open, close: fake.close, probe: fake.probe,
 }) }));
+const packFake = vi.hoisted(() => ({ profileRoots: vi.fn() }));
+vi.mock('../ports/packs', () => ({ packPort: () => packFake }));
 vi.mock('../platform', async (original) => ({
   ...await original<typeof PlatformModule>(), platform: () => fake,
 }));
@@ -39,6 +41,7 @@ function deferred<T>() {
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  packFake.profileRoots.mockResolvedValue([]);
   fake.ensureDir.mockResolvedValue(undefined);
   fake.pathExists.mockResolvedValue(false);
   fake.sidecarLoad.mockResolvedValue(null);
@@ -47,6 +50,34 @@ beforeEach(() => {
   fake.close.mockResolvedValue(undefined);
   fake.request.mockResolvedValue({ result: { path: 'D:/out/image.jpg', width: 3000, height: 2000,
     bytes: 123, timings_ms: { total: 123 } }, payload: new Uint8Array() });
+});
+
+describe('export with content packs', () => {
+  it('sends the pinned version roots with the export request', async () => {
+    const film: Stock = { id: 'portra_pack', name: 'Portra pack', stage: 'filming', use: 'still',
+      type: 'negative', hasPreviewLUT: false, pack: { id: 'org.example.p', version: '1.0.0' } };
+    const local = new StockCatalog([film]);
+    const f = frame();
+    f.params = { ...f.params, filmStock: 'portra_pack' };
+    f.packs = { film: { id: 'org.example.p', version: '0.9.0' } };
+    packFake.profileRoots.mockResolvedValue(['C:/Packs/org.example.p/0.9.0/files']);
+    await exportFrame(recipe(), f, local, ['export_frame']);
+    expect(packFake.profileRoots).toHaveBeenCalledWith([{ id: 'org.example.p', version: '0.9.0' }]);
+    expect(fake.request.mock.calls[0]![1]).toMatchObject({ profile_roots: ['C:/Packs/org.example.p/0.9.0/files'] });
+  });
+
+  it('fails the frame when the pinned version is gone', async () => {
+    const film: Stock = { id: 'portra_pack', name: 'Portra pack', stage: 'filming', use: 'still',
+      type: 'negative', hasPreviewLUT: false, pack: { id: 'org.example.p', version: '1.0.0' } };
+    const local = new StockCatalog([film]);
+    const f = frame();
+    f.params = { ...f.params, filmStock: 'portra_pack' };
+    f.packs = { film: { id: 'org.example.p', version: '0.9.0' } };
+    packFake.profileRoots.mockResolvedValue([]);
+    const outcome = await exportFrame(recipe(), f, local, ['export_frame']);
+    expect(outcome).toMatchObject({ kind: 'failed' });
+    expect(fake.request).not.toHaveBeenCalled();
+  });
 });
 
 describe('export without film simulation', () => {
