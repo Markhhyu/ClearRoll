@@ -48,6 +48,24 @@ link. Both installer names on that release contain the same bytes.
 
 ## History
 
+### v3.0.1 — Windows 宿主不再依赖 MinGW 运行库 / The Windows host no longer needs the MinGW runtime
+
+<h4 id="cn-3.0.1">这个版本只修安装包</h4>
+
+- **v3.0.0 的 `spektralab-host.exe` 在干净的 Windows 上启动即退出。** 它用 WinLibs GCC 16.2.0（ucrt-posix-seh r3）动态链接了 `libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll` 和 `libgomp-1.dll`，而这份 `libgomp` 还导入 `libdl.dll`。安装包只带了 onnxruntime 的 MSVC 运行库（`msvcp140.dll`、`msvcp140_1.dll`、`vcruntime140.dll`、`vcruntime140_1.dll`）。进程在进入 CRT 之前以 `0xC0000135`（`STATUS_DLL_NOT_FOUND`）结束，界面只显示引擎启动失败。
+- **原因：** 交叉构建 `engine/build-windows-cross.sh` 传了 `-DSPEKTRALAB_STATIC_RUNTIME=ON`，静态链接 libstdc++、libgcc、winpthread，并用 `libgomp.a`（再挂上 MinGW 的 `libdl.a`）。本机的 `engine/build-windows.ps1` 没有这个开关，也没有导入检查。它只把 MinGW DLL 复制到 `build/windows/engine/` 给测试用，`stage-host.sh` 不会把它们打进安装包。`package.mjs` 按固定名单复制 DLL，不读宿主的导入表。v2.3.0 的宿主（WinLibs GCC 15.2.0）是静态链接的，所以没有这个问题。
+- **修复：** 本机构建同样打开静态运行库，OpenMP 使用 `libgomp.a`。编译器没有静态 `libgomp.a` 时改为关闭 OpenMP（串行 RAW 解码），而不是导入 `libgomp-1.dll`，与交叉构建一致。链接之后用 `objdump -p` 核对宿主，导入超出系统允许列表即失败。打包时解析每个已暂存的 exe 和 dll 的导入表：既不是 Windows 系统 DLL、载荷里也没有的导入会让构建失败。onnxruntime 1.20.1 导入的四个 VC++ 运行库，在 Windows 上若宿主目录里没有，会从 Visual Studio 的 x64 CRT 目录补进安装包。
+- **这里能做的验证：** `node --test desktop/scripts/windows-imports.test.mjs` 覆盖导入表解析、v3.0.0 那种缺 DLL 的载荷，以及允许列表与两条构建脚本一致。这个环境不能跑 Windows 链接器。
+- **维护者在 Windows 上确认：** 跑 `engine/build-windows.ps1 -HostBuild`，然后 `objdump -p build\windows\engine\host\spektralab-host.exe`，`DLL Name` 只应有系统 DLL。再跑 `node desktop/scripts/package.mjs win`，打包脚本在出包前做同样的检查。
+
+<h4 id="en-3.0.1">This release only fixes the installer</h4>
+
+- **v3.0.0's `spektralab-host.exe` exits as it starts on a clean Windows machine.** Built with WinLibs GCC 16.2.0 (ucrt-posix-seh r3), it dynamically imports `libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll` and `libgomp-1.dll`, and that `libgomp` also imports `libdl.dll`. The installer shipped only the MSVC runtime onnxruntime needs (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`). The process ends with `0xC0000135` (`STATUS_DLL_NOT_FOUND`) before the CRT can print anything, and the window only reports that the engine failed to start.
+- **Cause:** the cross build `engine/build-windows-cross.sh` passes `-DSPEKTRALAB_STATIC_RUNTIME=ON`, which links libstdc++, libgcc and winpthread statically and uses `libgomp.a` (plus MinGW's `libdl.a` where the static archive needs it). The native `engine/build-windows.ps1` did not pass the flag and did not check imports. It copied the MinGW DLLs into `build/windows/engine/` for the tests; `stage-host.sh` does not put that directory in the installer. `package.mjs` copied a fixed DLL list and never read the host's import table. v2.3.0's host (WinLibs GCC 15.2.0) was linked statically, so it did not have this failure.
+- **Fix:** the native build passes the same static-runtime flag, and OpenMP uses `libgomp.a`. A compiler with no static `libgomp.a` builds LibRaw without OpenMP (serial RAW decode) instead of importing `libgomp-1.dll`, matching the cross build. After the link, `objdump -p` fails the build if the host imports anything outside the system allow-list. Packaging parses the import table of every staged exe and dll and fails when an import is neither a Windows system DLL nor a file in the payload. On Windows, if the host directory does not already contain the four VC++ runtime DLLs that onnxruntime 1.20.1 imports, they are copied from Visual Studio's x64 CRT redist.
+- **What was checked here:** `node --test desktop/scripts/windows-imports.test.mjs` covers PE import parsing, a payload shaped like v3.0.0, and the allow-list staying identical in both build scripts. This environment cannot run the Windows linker.
+- **What to confirm on Windows:** run `engine/build-windows.ps1 -HostBuild`, then `objdump -p build\windows\engine\host\spektralab-host.exe`. `DLL Name` should list only system DLLs. Then run `node desktop/scripts/package.mjs win`; the packager repeats the check before it builds the installer.
+
 ### v2.3.0 — 局部笔刷、拍立得相纸与长曝 / Brush masks, instant paper and long exposures
 
 <h4 id="cn-2.3.0">新增</h4>
