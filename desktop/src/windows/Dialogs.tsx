@@ -139,10 +139,24 @@ export function SettingsDialog() {
                 onChange={(v) => set('renderPoolWorkers', v)}
                 testId="render-pool-workers"
               />
+              <PillMenu
+                label={tz('GPU memory budget', '显存预算')}
+                value={st.renderGpuBudgetGiB}
+                options={Array.from({ length: 15 }, (_, i) => i + 2).map((n) => ({ value: n, label: `${n} GiB` }))}
+                onChange={(v) => set('renderGpuBudgetGiB', v)}
+                testId="render-pool-vram-budget"
+              />
+              <PillMenu
+                label={tz('Render-host RAM budget', '渲染宿主内存预算')}
+                value={st.renderHostBudgetGiB}
+                options={Array.from({ length: 31 }, (_, i) => i + 2).map((n) => ({ value: n, label: `${n} GiB` }))}
+                onChange={(v) => set('renderHostBudgetGiB', v)}
+                testId="render-pool-rss-budget"
+              />
               <div className="caption">
                 {tz(
-                  'Extra host processes a batch may render in parallel. They start when an export begins and stop when it ends; each one holds a full engine allocation (roughly 0.5–1 GB of graphics memory), so lower this on a small GPU. A single image, editing and the interactive preview always use the main host.',
-                  '批量导出时可并行使用的额外宿主进程数。导出开始时启动、结束时关闭；每个进程都有完整的引擎分配（约 0.5–1 GB 显存），显卡内存较小时请调低。单张编辑与交互预览始终使用主宿主。',
+                  'The app may use fewer background hosts than requested. It estimates demand from the largest photo and reserves room for the editor. If sizing data is missing, export uses the main host only.',
+                  '应用可能会少启动几个后台宿主。它按最大照片估算开销，并为编辑器预留空间。缺少估算所需信息时，只用主宿主导出。',
                 )}
               </div>
             </div>

@@ -1,10 +1,10 @@
 // renderScheduler.ts — the render queue's clock, out of the session store.
 //
-// Four things decide whether a frame is still wanted: a generation counter,
-// the quiet-window timer for the full frame, the pair's deferred print, and
-// the local-edit window that holds the full frame back while a mask slider
-// moves. They live here together so a new edit can invalidate all of them
-// with one call instead of three timers scattered through session.ts.
+// Owns deferred foreground renders and admission of the single background
+// embedded-preview worker. A new edit invalidates obsolete frames and
+// preempts import work before more thumbnails can reach the host.
+
+import { PreviewQueue, type PreviewRunner } from './previewQueue';
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -12,6 +12,9 @@ export const FULL_DELAY_MS = 400;
 export const PAIR_DELAY_MS = 280;
 export const LOCAL_FULL_DELAY_MS = 5000;
 export const REDECODE_DELAY_MS = 350;
+const PREVIEW_IDLE_DELAY_MS = 1200;
+export const IMPORT_PREVIEW_LONG_EDGE = 2048;
+export const IMPORT_PREVIEW_MAX_BYTES = IMPORT_PREVIEW_LONG_EDGE ** 2 * 4; // RGBA8, 16 MiB of output pixels
 
 export class RenderScheduler {
   private generation = 0;
@@ -22,11 +25,44 @@ export class RenderScheduler {
   private pairTimer: Timer | null = null;
   private localFullTimer: Timer | null = null;
   private localEditUntil = 0;
+  private previewIdleTimer: Timer | null = null;
+  private importPreviews: PreviewQueue | null = null;
   /** A render request is on the wire; a second one would queue behind it. */
   inFlight = false;
 
   get current(): number {
     return this.generation;
+  }
+
+  /** Exactly one background import lane. The queue owns its active slot
+   * until the host request settles, including after abort. */
+  createImportPreviewQueue(run: PreviewRunner): PreviewQueue {
+    if (this.importPreviews) throw new Error('Import preview queue is already configured');
+    this.importPreviews = new PreviewQueue(run);
+    this.importPreviews.setForegroundBusy(true);
+    return this.importPreviews;
+  }
+
+  private clearPreviewIdleTimer(): void {
+    if (this.previewIdleTimer !== null) clearTimeout(this.previewIdleTimer);
+    this.previewIdleTimer = null;
+  }
+
+  foregroundWork(): void {
+    this.clearPreviewIdleTimer();
+    this.importPreviews?.setForegroundBusy(true);
+  }
+
+  /** Current editor/host state is checked at the end of the quiet window,
+   * not captured when the timer is armed. */
+  resumePreviewsWhenIdle(canResume: () => boolean, onResume?: () => void): void {
+    this.clearPreviewIdleTimer();
+    this.previewIdleTimer = setTimeout(() => {
+      this.previewIdleTimer = null;
+      if (this.inFlight || this.decodePending() || !canResume()) return;
+      this.importPreviews?.setForegroundBusy(false);
+      onResume?.();
+    }, PREVIEW_IDLE_DELAY_MS);
   }
 
   isCurrent(gen: number): boolean {

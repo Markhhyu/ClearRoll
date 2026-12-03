@@ -35,6 +35,36 @@ are useful context, not the budget.
 | peak VRAM | ≤ 4 GB | leaves room for the desktop on an 8 GB card |
 | idle | no render queued | the scheduler cancels and coalesces; an idle app must not re-render |
 
+### Import-preview admission
+
+`RenderScheduler` admits one background embedded-preview job after 1.2 seconds
+of library idle, with no active print render or pending re-decode. Foreground
+work aborts publication and prevents the next thumbnail; an in-flight native
+job occupies its slot until the host responds. The importer requests at most
+2048 px on a side (16 MiB of RGBA8 output pixels) and does not create a GPU
+session. The output ceiling is not a measurement or limit of native decoder
+scratch memory, WebView RSS, render-pool memory or GPU VRAM; record those
+separately on the reference Windows build.
+
+### Batch-export lane admission
+
+Settings → Rendering configures a maximum of four lanes, plus GPU and native
+render-host memory budgets (defaults: 4 GiB and 6 GiB). A batch estimates
+each lane from the largest source, including full-resolution work even when
+the delivery image is smaller. The policy reserves eight float RGB planes
+plus 256 MiB for device memory, and four float RGB planes plus 256 MiB for
+host memory. It subtracts the interactive engine's tracked buffers and
+native process RSS, leaves part of the device heap and system RAM free, and
+reserves at least 3 GiB of Windows system commit when reported.
+
+The admission log distinguishes a measured baseline from an estimated
+baseline (RSS missing: only two background lanes may be considered) and
+missing sizing data (main host only). Sizing times out after 1.5 s; pressing
+Stop while sizing releases the batch lease without starting background
+workers. Reported heap capacity is not
+free driver VRAM; the estimates are not a memory reservation or a per-process
+OS limit. The measured Windows GPU/RSS and throughput gates above still apply.
+
 ## How to measure
 
 1. `spk_gate action=engine` says what this machine can build; it cannot
@@ -46,6 +76,25 @@ are useful context, not the budget.
 4. Record the result with `spk_audit write`, naming the commit, the GPU and
    the input file. A failing budget is a claim with verdict `diverges`, not a
    note that disappears.
+
+### L1 candidate evidence (2026-12-03, v3 on `ca07642`)
+
+On the reference laptop, the native Vulkan host opened a 7028 × 4688 Sony
+ARW, drew a 1600 px live frame and exported a full-resolution TIFF16. The
+open and first live requests totalled **1,873 ms** (1,489 ms + 385 ms);
+the subsequent 3400 px view request took **475 ms**, and TIFF16 encoding and
+writing took **276 ms** after the full render. These are host timings, taken
+during other build activity. They are **not comparable** with the installed
+UI budgets, which include the shell, display and, for export, rendering.
+No slider, batch, peak VRAM/RSS or idle-queue result was obtained in the
+installed app.
+
+The v3 installer itself measured **218,565,549 bytes** and met its 220 MB
+budget. Do not carry this gate forward to a later build without remeasuring.
+For the offline report, run
+`python engine/tools/desktop_acceptance_audit.py measurements.json audit.json`.
+Its scopes explicitly separate `native-host` from `installed-ui`, and omit no
+missing budgets. A native run can provide evidence without passing a UI gate.
 
 ## When a budget fails
 

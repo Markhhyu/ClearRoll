@@ -1,3 +1,5 @@
+import { instantFrameFamily } from '@shared/instantFrame';
+import { useFramePaperStyle } from '../state/borders';
 // ExportPage.tsx — the export page (`Export/ExportPage.swift`, drawn to
 // `reference_layout/Export_Page`): recipes on the left, the frame in the
 // middle, the batch (the picked frames) on the right.
@@ -18,9 +20,11 @@ import { Thumb } from '../windows/Filmstrip';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { isPairPath } from '@shared/pair';
 import { paintOutput } from '../image/colorSpace';
-import { type ExportRecipe, editRecipe, recipeSummary, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES, type NameToken, decodeRecipes, extensionOf } from './recipes';
-import { captureExportFrames, exportCube, exportFrame, renderProof, hostWrites, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
+import { type ExportRecipe, editRecipe, recipeSummary, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES, type NameToken, decodeRecipes, extensionOf, type WatermarkFont } from './recipes';
+import { captureExportFrames, exportCube, exportFrame, renderProof, hostWrites, missingBorderMessage, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
 import { runBatch } from './batchRunner';
+import { packPort, type PackPreset } from '../ports/packs';
+import { packedExportRecipe, packedWatermark } from './packRecipes';
 import { CollageDialog } from './CollageDialog';
 import { instantCaptionSettings } from './captionSettings';
 import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
@@ -97,6 +101,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const paper = hello?.frame_options?.includes('instant-paper') ? instantPaper : 'auto';
   const sidecar = useSession((s) => s.sidecar);
   const { params, geometry } = sidecar;
+  const pinnedBorder = sidecar.packs?.border;
+  const cardPaper = useFramePaperStyle(sidecar.border ?? (pinnedBorder ? undefined : paper), pinnedBorder);
   const engineSession = useSession((s) => s.engineSession);
   const developing = useSession((s) => s.developing || s.redecoding);
   const display = useSession((s) => s.displaySpace);
@@ -113,12 +119,15 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const proofGeneration = useRef(0);
   const [recipes, setRecipes] = useState<ExportRecipe[]>(DEFAULT_RECIPES);
   const [recipesReady, setRecipesReady] = useState(false);
+  const [packRecipes, setPackRecipes] = useState<PackPreset[]>([]);
+  const [packWatermarks, setPackWatermarks] = useState<PackPreset[]>([]);
   const [current, setCurrent] = useState(0);
   const [log, setLog] = useState<{ name: string; outcome: ExportOutcome }[]>([]);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [collageOpen, setCollageOpen] = useState(false);
   const [sample, setSample] = useState('');
   const stop = useRef(false);
+  const batchAbort = useRef<AbortController | null>(null);
   const active = useRef<ExportJob | null>(null);
   /** One job per pool lane so Stop reaches every worker, not only the
    * interactive host's current job. */
@@ -142,6 +151,16 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     return () => { live = false; };
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    void packPort().presets().then((items) => { if (live) setPackRecipes(items); })
+      .catch(() => { if (live) setPackRecipes([]); });
+    void packPort().watermarks().then((items) => { if (live) setPackWatermarks(items); })
+      .catch(() => { if (live) setPackWatermarks([]); });
+    return () => { live = false; };
+  }, [open]);
+
   // A page opened anew starts clean: the previous batch's bar text and log
   // belong to that batch. (The page cannot be closed while one runs.)
   useEffect(() => {
@@ -155,7 +174,11 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   // compression is deliberately not simulated by the proof service.
   const proofRecipe = useMemo<ExportRecipe>(() => ({ ...DEFAULT_RECIPES[0]!,
     format: r.format, bitDepth: r.bitDepth, colorSpace: r.colorSpace, longEdge: r.longEdge, instantFrame: r.instantFrame,
-  }), [r.format, r.bitDepth, r.colorSpace, r.longEdge, r.instantFrame]);
+    watermark: r.watermark,
+  }), [r.format, r.bitDepth, r.colorSpace, r.longEdge, r.instantFrame, r.watermark]);
+  const supportsWatermarkFont = hello?.frame_options?.includes('watermark-font') ?? false;
+  const missingBorder = pinnedBorder && !cardPaper && proofRecipe.instantFrame && proofRecipe.format !== 'di'
+    && !sidecar.noFilm && instantFrameFamily(params.filmStock) ? missingBorderMessage(pinnedBorder) : '';
   const proofNoFilm = proofRecipe.format !== 'di' && sidecar.noFilm === true;
   const bypassRefusal = sidecar.noFilm && proofRecipe.format === 'di' ? tz('Enable film simulation before exporting a Digital Intermediate.', '请启用胶片模拟后再导出数字中间片。') : !proofNoFilm ? null
     : pair || (selection && isPairPath(selection)) || params.filmEdge.pair
@@ -166,6 +189,14 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   // A pending recipe may keep the same photograph and film mode's last
   // proof. Neither a new photograph nor a bypass toggle inherits old pixels.
   const proofImage = proofResult?.path === selection && proofResult.noFilm === proofNoFilm ? proofResult.image : null;
+  const importedRecipes = packRecipes.flatMap((entry) => {
+    const recipe = packedExportRecipe(entry);
+    return recipe ? [{ key: `${entry.pack.id}@${entry.pack.version}`, recipe }] : [];
+  });
+  const watermarkTemplates = packWatermarks.flatMap((entry) => {
+    const settings = packedWatermark(entry);
+    return settings ? [{ key: `${entry.pack.id}@${entry.pack.version}`, name: entry.pack.name || entry.pack.id, settings }] : [];
+  });
   const save = (next: ExportRecipe[]) => {
     setRecipes(next);
     void platform().storeWrite('Export', 'recipes.json', next).catch(() => {});
@@ -202,8 +233,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const generation = ++proofGeneration.current;
     setProofResult((previous) => open && previous?.path === selection && previous.noFilm === proofNoFilm ? previous : null);
     setProofBusy(false);
-    if (bypassRefusal) {
-      setProofResult(null); setProofStatus(bypassRefusal); return;
+    if (bypassRefusal || missingBorder) {
+      setProofResult(null); setProofStatus(bypassRefusal ?? missingBorder); return;
     }
     if (!open || !selection || batch || developing || !engineSession) {
       setProofStatus(open && selection ? tz('Waiting for the image…', '正在等待照片…') : '');
@@ -246,7 +277,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       obsolete = true; clearTimeout(timer);
       if (job) void host().cancel(job.session, job.progressId).catch(() => {});
     };
-  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, bypassRefusal, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantCaptionDate, instantCaptionFilm, instantCaptionShutter, instantCaptionAperture, instantCaptionIso, instantCaptionDateStyle, instantDevelopment, instantGloss, paper]);
+  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, bypassRefusal, missingBorder, cardPaper, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantCaptionDate, instantCaptionFilm, instantCaptionShutter, instantCaptionAperture, instantCaptionIso, instantCaptionDateStyle, instantDevelopment, instantGloss, paper]);
 
   const frames = scope === 'selected' && picked.length ? picked : selection ? [selection] : [];
   const writesEdits = hostWrites(hello?.methods as string[] | undefined);
@@ -272,6 +303,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       pair: state.pair, pairInfo: state.pairInfo,
     } : null;
     stop.current = false;
+    const controller = new AbortController();
+    batchAbort.current = controller;
     setLog([]);
     setProgress({ done: 0, total: paths.length, fraction: 0, stage: null });
     sessionStore.setState({ batchExporting: true });
@@ -298,9 +331,17 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       laneJobs.current.clear();
       // One lane per background host; the runner takes the workspace lease,
       // starts the pool, and releases both before it returns.
+      const budget = settingsStore.getState();
       const { results } = await runBatch({
         items: prepared,
-        wantedWorkers: settingsStore.getState().renderPoolWorkers || 1,
+        wantedWorkers: budget.renderPoolWorkers || 1,
+        signal: controller.signal,
+        budget: {
+          gpuBudgetGiB: budget.renderGpuBudgetGiB,
+          hostBudgetGiB: budget.renderHostBudgetGiB,
+          dimensions: (item) => 'error' in item ? 'skip' : item.frame.native ?? null,
+          sample: () => methods?.includes('memory_report') ? host().memoryReport(1500) : Promise.resolve({}),
+        },
         pool: {
           maxWorkers: POOL_MAX_WORKERS,
           available: () => poolAvailable(),
@@ -314,6 +355,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           laneCount.current = workers;
           platform().log('info', `render pool: ${workers} worker(s) for ${prepared.length} frame(s)`);
         },
+        onAdmission: (decision) => platform().log('info', `render pool admission: ${JSON.stringify(decision)}`),
         onPoolError: (e) => platform().log('warn', `render pool unavailable, exporting on the interactive host: ${String(e)}`),
         onShutdownError: (e) => platform().log('error', `render pool shutdown: ${String(e)}`),
         onLeaseError: (e) => platform().log('error', `export lease: ${String(e)}`),
@@ -355,6 +397,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     } finally {
       unsubscribe();
       active.current = null;
+      batchAbort.current = null;
       laneJobs.current.clear();
       laneCount.current = 0;
       sessionStore.setState({ batchExporting: false });
@@ -382,6 +425,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
 
   const cancel = () => {
     stop.current = true;
+    batchAbort.current?.abort();
     const job = active.current;
     if (job) void host().cancel(job.session, job.progressId).catch((e) => platform().log('error', `export cancel: ${String(e)}`));
     // Each pool worker owns its own private frame; the interactive cancel
@@ -474,6 +518,16 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                 },
               ]}
             >
+              {importedRecipes.length > 0 && (
+                <PillMenu label={tz('Pack presets', '包预设')} value=""
+                  options={[{ value: '', label: tz('Copy a preset…', '复制预设…') }, ...importedRecipes.map(({ key, recipe }) => ({ value: key, label: recipe.name }))]}
+                  onChange={(key) => {
+                    const choice = importedRecipes.find((entry) => entry.key === key);
+                    if (!choice) return;
+                    save([...recipes, { ...choice.recipe, id: `custom-${crypto.randomUUID()}` }]);
+                    setCurrent(recipes.length);
+                  }} />
+              )}
               <div className="recipe-list">
                 {recipes.map((x, i) => (
                   <div key={x.id} className={'stock-row' + (i === current ? ' selected' : '')} onClick={() => setCurrent(i)}>
@@ -638,6 +692,16 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               )}
             </Section>
             <Section id="exp-watermark" title={tz('Watermark', '水印')}>
+              {watermarkTemplates.length > 0 && (
+                <PillMenu label={tz('Template', '模板')} value=""
+                  options={[{ value: '', label: tz('Apply a template…', '应用模板…') }, ...watermarkTemplates.map(({ key, name, settings }) => ({
+                    value: key, label: name, disabled: !!settings.font && settings.font !== 'sans' && !supportsWatermarkFont,
+                  }))]}
+                  onChange={(key) => {
+                    const choice = watermarkTemplates.find((entry) => entry.key === key);
+                    if (choice) edit({ watermark: choice.settings });
+                  }} />
+              )}
               <div className="row">
                 <span className="row-label">{tz('Text', '文字')}</span>
                 <input
@@ -649,6 +713,16 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                   onChange={(e) => edit({ watermark: { ...(r.watermark ?? { position: 'bottom-right' as const, opacity: 0.75, size: 0.045 }), text: e.target.value } })}
                 />
               </div>
+              <PillMenu<WatermarkFont>
+                label={tz('Font', '字体')}
+                value={r.watermark?.font ?? 'sans'}
+                options={[
+                  { value: 'sans', label: tz('Sans', '无衬线') },
+                  { value: 'hand', label: tz('Handwritten', '手写体'), disabled: !supportsWatermarkFont },
+                  { value: 'cjk', label: tz('Chinese brush', '中文毛笔体'), disabled: !supportsWatermarkFont },
+                ]}
+                onChange={(font) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right', opacity: 0.75, size: 0.045 }), font } })}
+              />
               <PillMenu
                 label={tz('Position', '位置')}
                 value={r.watermark?.position ?? 'bottom-right'}

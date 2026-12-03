@@ -37,7 +37,7 @@ import {
 import { type FileEntry, baseName, joinPath, platform } from '../platform';
 import { hostPort } from '../ports/host';
 import { poolPort } from '../ports/pool';
-import { catalogPort } from '../ports/catalog';
+import { catalogPort, type CatalogQuery } from '../ports/catalog';
 import type { DisplayImage } from '@shared/displayImage';
 import type { ProbeResult } from '@shared/protocol';
 import { openCollectionFromLibrary } from '../app/openCollection';
@@ -56,6 +56,9 @@ const IMPORT_POOL_MIN = 8;
 
 export interface LibraryState {
   catalog: Catalog;
+  /** Ref equality distinguishes the saved snapshot from optimistic edits. */
+  persistedCatalog: Catalog | null;
+  browseResult: { catalog: Catalog; filters: LibraryFilters; paths: Set<string> } | null;
   /** Entry path → data URL of the cached preview. */
   thumbs: Record<string, string>;
   filters: LibraryFilters;
@@ -79,6 +82,8 @@ export interface LibraryState {
 
 const initial = (): LibraryState => ({
   catalog: emptyCatalog(),
+  persistedCatalog: null,
+  browseResult: null,
   thumbs: {},
   filters: FILTERS_DEFAULT,
   sort: SORT_DEFAULT,
@@ -116,7 +121,10 @@ let saveQueue: Promise<void> = Promise.resolve();
 function persist() {
   const catalog = store().catalog;
   saveQueue = saveQueue
-    .then(() => catalogPort().save(catalog))
+    .then(async () => {
+      await catalogPort().save(catalog);
+      set({ persistedCatalog: catalog });
+    })
     .catch((e: unknown) => set({ error: `Could not save the catalog: ${String(e)}` }));
   return saveQueue;
 }
@@ -233,7 +241,7 @@ export async function bootLibrary(): Promise<void> {
     const base64 = await catalogPort().thumbRead(entry.path).catch(() => null);
     if (base64) thumbs[entry.path] = base64ToDataUrl(base64);
   }));
-  set({ catalog: decoded, thumbs, ready: true, open: decoded.entries.length > 0 });
+  set({ catalog: decoded, persistedCatalog: decoded, browseResult: null, thumbs, ready: true, open: decoded.entries.length > 0 });
   if (decoded.entries.length > 0) hydrateThumbs();
 }
 
@@ -471,10 +479,72 @@ export function setSort(sort: SortSetting) {
   set({ sort });
 }
 
-/** Entries after filtering + sorting; the grid, ranges and Select All use it. */
-export function visibleEntries(): CatalogEntry[] {
-  const s = store();
-  return sortEntries(filterEntries(sourceEntries(s.catalog, s.filters), s.filters), s.sort);
+let browseGeneration = 0;
+
+/** A saved native view can query candidates from SQLite; custom and smart
+ * filters still use the catalogue model. Local results are immediately
+ * available while IPC is in flight or when there are unsaved changes. */
+export async function refreshCatalogBrowse(): Promise<void> {
+  const generation = ++browseGeneration;
+  const { catalog, filters, open, persistedCatalog, browseResult } = store();
+  if (browseResult && (browseResult.catalog !== catalog || browseResult.filters !== filters || !open)) {
+    set({ browseResult: null });
+  }
+  const port = catalogPort();
+  if (!open || catalog !== persistedCatalog || !port.supportsNativeQuery?.()) return;
+  if (filters.smartId || filters.flag !== 'all' || filters.label !== 'all' || filters.keyword ||
+      filters.editedOnly || filters.search.trim()) return;
+  const { folder, ratingMin, collectionId } = filters;
+  if (!folder && !ratingMin && !collectionId) return;
+  if (collectionId && !catalog.collections.some((collection) => collection.id === collectionId)) return;
+  const query: CatalogQuery = { limit: 500,
+    ...(folder ? { folder } : {}),
+    ...(ratingMin ? { ratingMin } : {}),
+    ...(collectionId ? { collectionId } : {}),
+  };
+  const current = () => {
+    const live = store();
+    return generation === browseGeneration && live.open && live.catalog === catalog &&
+      live.persistedCatalog === catalog && live.filters === filters;
+  };
+  const paths = new Set<string>();
+  const cursors = new Set<string>();
+  try {
+    let after: string | null = null;
+    do {
+      const page = await port.query(after === null ? query : { ...query, after });
+      if (!current()) return;
+      for (const entry of page.entries) paths.add(entry.path);
+      after = page.nextCursor;
+      if (after !== null) {
+        if (cursors.has(after)) return; // Old/damaged IPC replies cannot loop.
+        cursors.add(after);
+      }
+    } while (after !== null);
+    set({ browseResult: { catalog, filters, paths } });
+  } catch {
+    // An older shell, failed DB or inconsistent page leaves the same local view.
+  }
+}
+
+let visibleCache: {
+  catalog: Catalog; filters: LibraryFilters; sort: SortSetting;
+  paths: Set<string> | null; entries: CatalogEntry[];
+} | undefined;
+
+/** Canonical ordering shared by the grid, ranges, keyboard and editor/export. */
+export function visibleEntries(state = store()): CatalogEntry[] {
+  const { catalog, filters, sort, browseResult } = state;
+  const paths = browseResult?.catalog === catalog && browseResult.filters === filters ? browseResult.paths : null;
+  if (visibleCache?.catalog === catalog && visibleCache.filters === filters && visibleCache.sort === sort &&
+      visibleCache.paths === paths) return visibleCache.entries;
+  // Use the exact same entry objects/insertion order as the in-memory view:
+  // sort ties and optimistic metadata must not depend on SQLite path order.
+  const candidates = paths ? catalog.entries.filter((entry) => paths.has(entry.path))
+    : filterEntries(sourceEntries(catalog, filters), filters);
+  const entries = sortEntries(candidates, sort);
+  visibleCache = { catalog, filters, sort, paths, entries };
+  return entries;
 }
 
 /** Show the whole catalog (clears folder, collection and smart-collection scopes). */

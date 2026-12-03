@@ -19,6 +19,8 @@ const fake = vi.hoisted(() => ({
   save: vi.fn(async (_path: string, _sidecar: unknown) => ''),
   open: vi.fn(async () => ({ session: 's1', width: 6, height: 4, kind: 'raw', metadata: { orientation: 1 } })),
   setParams: vi.fn(async () => ({})),
+  setProfileRoots: vi.fn(async (_roots: string[]) => {}),
+  profileRoots: vi.fn(),
   render: vi.fn(async () => ({ width: 6, height: 4, data: new Uint8Array(96), colorSpace: 'sRGB', tier: 'preview', reprinted: false, ms: 1 })),
 }));
 vi.mock('@shared/stocks', async (original) => ({ ...(await original<typeof StocksModule>()), loadCatalog: fake.loadCatalog }));
@@ -26,6 +28,7 @@ vi.mock('../ports/host', () => ({
   HostCallError: class extends Error {},
   hostPort: () => ({
     setParams: fake.setParams,
+    setProfileRoots: fake.setProfileRoots,
     render: fake.render,
     open: fake.open,
     close: async () => {},
@@ -34,6 +37,7 @@ vi.mock('../ports/host', () => ({
     state: fake.state,
   }),
 }));
+vi.mock('../ports/packs', () => ({ packPort: () => ({ list: async () => ({ packs: [] }), profileRoots: fake.profileRoots }) }));
 vi.mock('../platform', () => ({
   platform: () => ({
     log: () => {}, sidecarLoad: fake.load, sidecarSave: fake.save,
@@ -59,6 +63,7 @@ beforeEach(async () => {
   fake.onState = null;
   fake.state.mockResolvedValue(ready);
   fake.load.mockResolvedValue(null);
+  fake.profileRoots.mockResolvedValue([]);
   fake.loadCatalog.mockResolvedValue(catalog);
   session = await import('./session');
   session.sessionStore.setState({
@@ -292,6 +297,65 @@ describe('positive film uses direct scanning at every session door', () => {
     expect(fake.save).toHaveBeenCalledWith('/owned/b.ARW', expect.objectContaining({ params: expect.objectContaining({ scanFilm: true }) }));
   });
 
+  it('keeps the exact pinned film and paper with Copy/Paste and Sync, including an offline frame', async () => {
+    const film = { id: 'org.example.film', version: '1.0.0' };
+    const print = { id: 'org.example.print', version: '1.0.0' };
+    const border = { id: 'org.example.border', version: '1.0.0' };
+    const preset = { id: 'org.example.preset', version: '1.0.0' };
+    const params = { ...newSidecar().params, filmStock: 'packed_film', printStock: 'packed_paper' };
+    const source = { ...newSidecar(), params, packs: { film, print } };
+    const old = { ...film, version: '0.9.0' };
+    const target = { ...newSidecar(), params, border: 'target-card', packs: { film: old, border, preset } };
+    // Neither pack is active. Pasting must keep the source pins and IDs,
+    // never look up an unpinned stock or replace either one with a built-in.
+    session.sessionStore.setState({ sidecar: source, clipboardGroups: ['filmAndPaper'] });
+    session.copySettings();
+    session.sessionStore.setState({ sidecar: target, stalePacks: [old], picked: ['/owned/a.ARW', '/owned/b.ARW'] });
+    fake.load.mockResolvedValue(encodeSidecar(target));
+    await session.pasteSettings(); await session.flushSave();
+    const saved = (path: string) => decodeSidecar(fake.save.mock.calls.find(([name]) => path === name)?.[1]);
+    for (const path of ['/owned/a.ARW', '/owned/b.ARW']) {
+      expect(saved(path)).toMatchObject({ params, border: 'target-card', packs: { film, print, border, preset } });
+    }
+    expect(fake.setParams).not.toHaveBeenCalled();
+    expect(session.sessionStore.getState().stalePacks).not.toContain(old);
+    fake.save.mockClear();
+    await session.syncSettings(['filmAndPaper']);
+    expect(saved('/owned/b.ARW').packs).toEqual({ film, print, border, preset });
+  });
+
+  it('does not repair an old packed stock using the active version’s different polarity or paper pairing', async () => {
+    const film = { id: 'org.example.film', version: '1.0.0' };
+    const activeFilm = { ...film, version: '2.0.0' };
+    const print = { id: 'org.example.print', version: '1.0.0' };
+    const packedFilm = { id: 'packed_film', name: 'Packed film', stage: 'filming', use: 'still', type: 'positive',
+      hasPreviewLUT: false, monochrome: true, pack: activeFilm };
+    const packedPaper = { id: 'packed_paper', name: 'Packed paper', stage: 'printing', use: 'still', type: 'positive',
+      hasPreviewLUT: false, pack: print };
+    const params = { ...newSidecar().params, filmStock: packedFilm.id, printStock: packedPaper.id, scanFilm: false };
+    const source = { ...newSidecar(), params, packs: { film, print } };
+    session.sessionStore.setState({
+      catalog: new StockCatalog([...stockData.stocks, packedFilm, packedPaper]),
+      clipboard: { groups: ['filmAndPaper'], settings: source, sourceName: 'old version' },
+    });
+    await session.pasteSettings(); await session.flushSave();
+    expect(decodeSidecar(fake.save.mock.calls.at(-1)?.[1])).toMatchObject({
+      params: { filmStock: packedFilm.id, printStock: packedPaper.id, scanFilm: false }, packs: { film, print },
+    });
+  });
+
+  it('clears stale live profile references when pasting built-in stocks', async () => {
+    const unavailable = { id: 'org.example.unavailable', version: '1.0.0' };
+    const builtIn = newSidecar();
+    session.sessionStore.setState({
+      sidecar: { ...builtIn, packs: { film: unavailable } }, stalePacks: [unavailable],
+      clipboard: { groups: ['filmAndPaper'], settings: builtIn, sourceName: 'studio' },
+    });
+    await session.pasteSettings(); await session.flushSave();
+    expect(session.sessionStore.getState().stalePacks).toEqual([]);
+    expect(decodeSidecar(fake.save.mock.calls.at(-1)?.[1]).packs).toBeUndefined();
+  });
+
   it('waits for the catalog before opening restored settings on startup', async () => {
     let resolveCatalog!: (value: StockCatalog) => void;
     fake.loadCatalog.mockReturnValue(new Promise<StockCatalog>((resolve) => { resolveCatalog = resolve; }));
@@ -408,5 +472,145 @@ describe('explicit import scope', () => {
     fake.expandPaths.mockResolvedValue([]);
     await session.openPaths(['/owned/readme.txt']);
     expect(session.sessionStore.getState().frames).toEqual(old);
+  });
+});
+
+
+describe('content-pack refs in editor edits', () => {
+  it('keeps a pinned border and the history of the applied preset through a film edit', () => {
+    const border = { id: 'org.example.border', version: '1.0.0' };
+    const preset = { id: 'org.example.preset', version: '1.0.0' };
+    const sidecar = { ...newSidecar(), border: 'custom-card', packs: { border, preset } };
+    session.sessionStore.setState({ sidecar });
+    session.setParams((p) => ({ ...p, exposureCompensationEV: p.exposureCompensationEV + 1 }));
+    expect(session.sessionStore.getState().sidecar.packs).toEqual({ border, preset });
+  });
+
+  it('persists a preset pack ref even when the applied values did not change', async () => {
+    const preset = { id: 'org.example.preset', version: '1.0.0' };
+    session.setPresetPackRef(preset);
+    await session.flushSave();
+    expect(decodeSidecar(fake.save.mock.calls.at(-1)?.[1]).packs).toEqual({ preset });
+  });
+
+  it('re-links an absent border version explicitly and leaves the rendered photograph open', async () => {
+    const { registerPackPaperStyles } = await import('@shared/instantFrame');
+    const border = { id: 'org.example.border', version: '1.0.0' };
+    const next = { ...border, version: '2.0.0' };
+    session.sessionStore.setState({ sidecar: { ...newSidecar(), border: 'custom-card', packs: { border } } });
+    registerPackPaperStyles([{ id: 'custom-card', name: { en: 'Card', zh: '卡片' }, group: 'classic',
+      base: [1, 2, 3], accent: [4, 5, 6], ink: [7, 8, 9], pattern: 'solid', frequency: 0, duty: 0, pack: next }]);
+    expect(session.sessionStore.getState().sidecar.packs?.border).toEqual(border);
+    await session.relinkPacks();
+    expect(decodeSidecar(fake.save.mock.calls.at(-1)?.[1]).packs).toEqual({ border: next });
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(session.sessionStore.getState().engineSession).toBe('s1');
+  });
+
+  it('undoes and redoes a packed stock together with its exact pin', () => {
+    const film = { id: 'org.example.film', version: '1.0.0' };
+    const packed = { id: 'pack-film-stock', name: 'Pack film', stage: 'filming', use: 'still',
+      type: 'negative', hasPreviewLUT: false, pack: film };
+    const before = session.sessionStore.getState().sidecar.params.filmStock;
+    session.sessionStore.setState({ catalog: new StockCatalog([packed]) });
+    session.selectFilmStock(packed.id);
+    session.undo();
+    expect(session.sessionStore.getState().sidecar.params.filmStock).toBe(before);
+    expect(session.sessionStore.getState().sidecar.packs?.film).toBeUndefined();
+    session.redo();
+    expect(session.sessionStore.getState().sidecar.params.filmStock).toBe(packed.id);
+    expect(session.sessionStore.getState().sidecar.packs?.film).toEqual(film);
+  });
+
+  it('rebuilds live film and print from new roots when a profile version changes without changing the stock id', async () => {
+    const old = { id: 'org.example.film', version: '1.0.0' };
+    const current = { ...old, version: '2.0.0' };
+    const packed = { id: 'pack-film-stock', name: 'Pack film', stage: 'filming', use: 'still',
+      type: 'negative', hasPreviewLUT: false, pack: current };
+    session.sessionStore.setState({ catalog: new StockCatalog([packed]) });
+    const initial = session.sessionStore.getState().sidecar;
+    const sidecar = { ...initial, params: { ...initial.params, filmStock: packed.id }, packs: { film: old } };
+    session.sessionStore.setState({ sidecar });
+    fake.profileRoots.mockResolvedValueOnce(['C:/Packs/org.example.film/1.0.0/files']);
+    await session.requestPrint({ full: false });
+    fake.setParams.mockClear();
+    fake.render.mockClear();
+    session.sessionStore.setState({ sidecar: { ...sidecar, packs: { film: current } } });
+    fake.profileRoots.mockResolvedValueOnce(['C:/Packs/org.example.film/2.0.0/files']);
+    await session.requestPrint({ full: false });
+    expect(fake.setProfileRoots).toHaveBeenLastCalledWith(['C:/Packs/org.example.film/2.0.0/files']);
+    expect(fake.setParams).toHaveBeenCalledWith('s1', expect.objectContaining({
+      film_stock: packed.id, print_stock: sidecar.params.printStock,
+    }));
+    const setRoots = fake.setProfileRoots.mock.invocationCallOrder.at(-1)!;
+    expect(setRoots).toBeLessThan(fake.setParams.mock.invocationCallOrder[0]!);
+    expect(fake.setParams.mock.invocationCallOrder[0]).toBeLessThan(fake.render.mock.invocationCallOrder[0]!);
+  });
+
+  it('develops an available exact profile pin without an active catalogue row', async () => {
+    const pin = { id: 'org.example.profile', version: '1.0.0' };
+    const saved = newSidecar();
+    saved.params.filmStock = 'retained_profile';
+    saved.packs = { film: pin };
+    fake.load.mockResolvedValue(encodeSidecar(saved));
+    fake.profileRoots.mockResolvedValue(['C:/Packs/profile/1.0.0/files']);
+    await session.select('/owned/retained.ARW');
+    expect(fake.profileRoots).toHaveBeenCalledWith([pin]);
+    expect(fake.setProfileRoots).toHaveBeenCalledWith(['C:/Packs/profile/1.0.0/files']);
+    expect(fake.open).toHaveBeenCalledWith('/owned/retained.ARW', expect.objectContaining({ film_stock: 'retained_profile' }), expect.anything());
+    expect(session.sessionStore.getState().sidecar.packs).toEqual({ film: pin });
+    expect(session.sessionStore.getState().stalePacks).toEqual([]);
+  });
+
+  it('does not develop an unavailable exact profile pin or replace it', async () => {
+    const pin = { id: 'org.example.profile', version: '1.0.0' };
+    const saved = newSidecar();
+    saved.params.filmStock = 'retained_profile';
+    saved.packs = { film: pin };
+    fake.load.mockResolvedValue(encodeSidecar(saved));
+    await session.select('/owned/incompatible.ARW');
+    expect(fake.profileRoots).toHaveBeenCalledWith([pin]);
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(session.sessionStore.getState()).toMatchObject({
+      sidecar: { packs: { film: pin }, params: { filmStock: 'retained_profile' } }, stalePacks: [pin],
+    });
+  });
+
+  it('revalidates an already running profile after installed packs change', async () => {
+    const pin = { id: 'org.example.profile', version: '1.0.0' };
+    const saved = newSidecar();
+    saved.params.filmStock = 'retained_profile';
+    saved.packs = { film: pin };
+    fake.load.mockResolvedValue(encodeSidecar(saved));
+    fake.profileRoots.mockResolvedValue(['C:/Packs/profile/1.0.0/files']);
+    await session.select('/owned/retained.ARW');
+
+    fake.setParams.mockClear();
+    fake.render.mockClear();
+    fake.profileRoots.mockResolvedValue([]);
+    await session.refreshPackCatalog();
+    await session.requestPrint();
+    expect(fake.setParams).not.toHaveBeenCalled();
+    expect(fake.render).not.toHaveBeenCalled();
+    expect(session.sessionStore.getState().stalePacks).toEqual([pin]);
+
+    fake.profileRoots.mockResolvedValue(['C:/Packs/profile/1.0.0/files']);
+    await session.refreshPackCatalog();
+    await session.requestPrint();
+    expect(fake.setParams).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ film_stock: 'retained_profile' }));
+    expect(session.sessionStore.getState().stalePacks).toEqual([]);
+  });
+
+  it('uses newly selected pack roots before sending the stock to the live host', async () => {
+    const film = { id: 'org.example.film', version: '1.0.0' };
+    const packed = { id: 'pack-film-stock', name: 'Pack film', stage: 'filming', use: 'still',
+      type: 'negative', hasPreviewLUT: false, pack: film };
+    session.sessionStore.setState({ catalog: new StockCatalog([packed]) });
+    fake.profileRoots.mockResolvedValueOnce(['C:/Packs/org.example.film/1.0.0/files']);
+    session.selectFilmStock(packed.id);
+    await vi.waitFor(() => expect(fake.setParams).toHaveBeenCalledWith('s1', expect.objectContaining({ film_stock: packed.id })));
+    expect(fake.profileRoots).toHaveBeenCalledWith([film]);
+    expect(fake.setProfileRoots).toHaveBeenCalledWith(['C:/Packs/org.example.film/1.0.0/files']);
+    expect(fake.setProfileRoots.mock.invocationCallOrder[0]).toBeLessThan(fake.setParams.mock.invocationCallOrder[0]!);
   });
 });

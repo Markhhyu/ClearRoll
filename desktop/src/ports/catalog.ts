@@ -1,14 +1,32 @@
 // catalog.ts — the catalogue's storage port.
 //
 // The library model lives in @shared/catalog; this port is only persistence:
-// one JSON document plus one cached JPEG per photograph. The platform-backed
-// default is what ships today; W4 swaps in a SQLite adapter behind the same
-// five methods without touching state/library.ts.
+// an entry query, the catalogue document, and one cached JPEG per photograph.
+// The desktop adapter uses SQLite; the browser preserves its JSON fallback.
 
-import { CATALOG_STORE_AREA, CATALOG_STORE_NAME, decodeCatalog, encodeCatalog, type Catalog } from '@shared/catalog';
+import { CATALOG_STORE_AREA, CATALOG_STORE_NAME, decodeCatalog, encodeCatalog, folderContains, type Catalog, type CatalogEntry, type Rating } from '@shared/catalog';
 import { platform } from '../platform';
 
+export interface CatalogQuery {
+  folder?: string;
+  ratingMin?: Rating;
+  collectionId?: string;
+  /** The preceding page's cursor, with the same filters. */
+  after?: string;
+  /** Default 200; range 1–1000. */
+  limit?: number;
+}
+
+export interface CatalogPage {
+  entries: CatalogEntry[];
+  nextCursor: string | null;
+}
+
 export interface CatalogPort {
+  /** True only after a native SQLite catalogue was successfully loaded/saved. */
+  supportsNativeQuery?(): boolean;
+  /** Page through saved entries in stable path order without loading the library state. */
+  query(query: CatalogQuery): Promise<CatalogPage>;
   /** A saved catalogue, or the empty one when nothing was stored yet. */
   load(): Promise<Catalog>;
   save(catalog: Catalog): Promise<void>;
@@ -18,9 +36,23 @@ export interface CatalogPort {
 }
 
 export function createPlatformCatalogPort(): CatalogPort {
+  const load = async () => decodeCatalog(await platform().storeRead(CATALOG_STORE_AREA, CATALOG_STORE_NAME).catch(() => null));
   return {
-    async load() {
-      return decodeCatalog(await platform().storeRead(CATALOG_STORE_AREA, CATALOG_STORE_NAME).catch(() => null));
+    load,
+    async query(q) {
+      const limit = q.limit ?? 200;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('catalog query limit must be 1–1000');
+      if (q.ratingMin !== undefined && (!Number.isInteger(q.ratingMin) || q.ratingMin < 0 || q.ratingMin > 5))
+        throw new RangeError('catalog rating must be 0–5');
+      const catalog = await load();
+      const collection = q.collectionId === undefined ? null
+        : new Set(catalog.collections.find((item) => item.id === q.collectionId)?.paths);
+      const rows = catalog.entries
+        .filter((entry) => entry.path > (q.after ?? '') && (q.folder === undefined || folderContains(q.folder, entry.folder))
+          && entry.rating >= (q.ratingMin ?? 0) && (!collection || collection.has(entry.path.toLowerCase())))
+        .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+      const entries = rows.slice(0, limit);
+      return { entries, nextCursor: rows.length > limit ? entries[limit - 1]!.path : null };
     },
     save: (catalog) => platform().storeWrite(CATALOG_STORE_AREA, CATALOG_STORE_NAME, encodeCatalog(catalog)),
     thumbSave: (image, data) => platform().catalogThumbSave(image, data),

@@ -311,8 +311,4 @@ version, GPU, input format, film stock and settings so someone else can reproduc
 
 ## Community
 
-A WeChat photography group, 「独爱小清新」:
-
-<p align="center"><img src="screenshots/wechat-group.png" width="260" alt="WeChat group QR code for 独爱小清新"></p>
-
-The QR code is a seven-day invite; [open an issue](../../issues) if it has expired.
+For the WeChat photography group 「独爱小清新」, [open an issue](../../issues) to request a current invite.

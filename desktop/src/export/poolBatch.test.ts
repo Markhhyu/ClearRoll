@@ -55,4 +55,20 @@ describe('runPooled', () => {
     await runPooled([0, 1], 99, async (_i, index, lane) => { seen.add(lane); return index; });
     expect(seen.size).toBe(2);
   });
+
+  it('does not pull another frame after cancellation while the current one settles', async () => {
+    const controller = new AbortController();
+    const started: number[] = [];
+    let release!: () => void;
+    const waiting = new Promise<void>((finish) => { release = finish; });
+    const run = runPooled([1, 2, 3], 1, async (item) => {
+      started.push(item);
+      await waiting;
+      return item;
+    }, controller.signal);
+    controller.abort();
+    release();
+    expect((await run)[0]).toBe(1);
+    expect(started).toEqual([1]);
+  });
 });

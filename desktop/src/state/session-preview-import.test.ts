@@ -80,6 +80,15 @@ describe('background import preview integration', () => {
     expect(session.importPreviews.getSnapshot()).toMatchObject({ total: 2, completed: 2, failed: 0 });
   });
 
+  it('does not cache an import preview larger than the admitted output edge', async () => {
+    fake.thumbnail.mockImplementation(async (path: string) =>
+      path === '/owned/next.ARW' ? { ...image('oversized'), width: 2049 } : image());
+    await openLibrary();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(fake.write.mock.calls.some(([, result]) => result.colorSpace === 'oversized')).toBe(false);
+    expect(session.importPreviews.getSnapshot()).toMatchObject({ completed: 1, skipped: 1, failed: 0 });
+  });
+
   it('does not prebuild by falling back to a legacy host RAW decode', async () => {
     ready(false);
     await openLibrary();

@@ -20,6 +20,33 @@ describe('settings clipboard', () => {
     expect(out.params.grainActive).toBe(true);
     expect(out.geometry.quarterTurns).toBe(0);
   });
+  const film = { id: 'org.example.film', version: '1.0.0' };
+  const paper = { id: 'org.example.paper', version: '2.0.0' };
+  const border = { id: 'org.example.border', version: '1.0.0' };
+  const preset = { id: 'org.example.preset', version: '1.0.0' };
+  it('copies exact film and paper pins even when stock ids are unchanged', () => {
+    const source = { ...newSidecar(), packs: { film, print: paper } };
+    const target = { ...newSidecar(), packs: { film: { ...film, version: '2.0.0' }, border, preset } };
+    const clip = { groups: ['filmAndPaper'] as const, settings: source, sourceName: 'packed' };
+    const typedClip = { ...clip, groups: [...clip.groups] };
+    expect(clipChanges(typedClip, target)).toBe(true);
+    const out = applyClip(typedClip, target);
+    expect(out.packs).toEqual({ film, print: paper, border, preset });
+    expect(out.packs?.film).not.toBe(film);
+    expect(clipChanges(typedClip, out)).toBe(false);
+  });
+  it('clears each absent pin instead of applying a built-in through old pack roots', () => {
+    const source = { ...newSidecar(), packs: { print: paper } };
+    const target = { ...newSidecar(), packs: { film, print: { ...paper, version: '1.0.0' }, border, preset } };
+    expect(applyClip({ groups: ['filmAndPaper'], settings: source, sourceName: 'one pin' }, target).packs)
+      .toEqual({ print: paper, border, preset });
+    expect(applyClip({ groups: ['filmAndPaper'], settings: newSidecar(), sourceName: 'built-in' }, target).packs)
+      .toEqual({ border, preset });
+    expect(applyClip({ groups: ['filmAndPaper'], settings: newSidecar(), sourceName: 'built-in' },
+      { ...newSidecar(), packs: { film, print: paper } }).packs).toBeUndefined();
+    expect(applyClip({ groups: ['development', 'exposure'], settings: newSidecar(), sourceName: 'development' }, target).packs)
+      .toBe(target.packs);
+  });
   it('reports a no-op', () => {
     expect(clipChanges({ groups: ['printEffects'], settings: src, sourceName: 'a' }, newSidecar())).toBe(false);
     expect(clipChanges({ groups: ['exposure'], settings: src, sourceName: 'a' }, newSidecar())).toBe(true);

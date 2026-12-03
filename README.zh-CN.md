@@ -283,9 +283,4 @@ Imath、Little CMS、Lensfun、GLib 及其自带依赖——许可原文逐字�
 
 ## 交流
 
-摄影交流群「独爱小清新」，扫码加入：
-
-<p align="center"><img src="screenshots/wechat-group.png" width="260" alt="「独爱小清新」微信群二维码"></p>
-
-二维码 7 天有效，过期了在 [Issue](../../issues) 里说一声。
-
+想加入摄影交流群「独爱小清新」，请在 [Issue](../../issues) 里索要最新的邀请。

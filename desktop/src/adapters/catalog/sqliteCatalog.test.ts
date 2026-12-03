@@ -38,6 +38,51 @@ describe('sqlite catalogue port', () => {
     expect(m.invoke).toHaveBeenCalledWith('catalog_db_save', expect.objectContaining({ catalog: expect.anything() }));
   });
 
+  it('offers native browsing only once this catalog exists in SQLite', async () => {
+    const port = createSqliteCatalogPort();
+    expect(port.supportsNativeQuery?.()).toBe(false);
+    m.storeRead.mockResolvedValue(withEntry());
+    m.invoke.mockRejectedValueOnce(new Error('load command unavailable'))
+      .mockRejectedValueOnce(new Error('save command unavailable'));
+    await port.load();
+    expect(port.supportsNativeQuery?.()).toBe(false);
+    await port.save(withEntry());
+    expect(port.supportsNativeQuery?.()).toBe(true);
+    m.native = false;
+    expect(port.supportsNativeQuery?.()).toBe(false);
+  });
+
+  it('queries a page directly without loading the full catalog', async () => {
+    const query = { folder: '/photos', ratingMin: 3 as const, collectionId: 'favorites', after: '/photos/A.ARW', limit: 50 };
+    const entry = { ...withEntry().entries[0]!, rating: 3 };
+    m.invoke.mockResolvedValue({ entries: [entry], nextCursor: entry.path });
+    await expect(createSqliteCatalogPort().query(query)).resolves.toEqual({ entries: [entry], nextCursor: entry.path });
+    expect(m.invoke).toHaveBeenCalledWith('catalog_db_query', { query });
+    expect(m.invoke).toHaveBeenCalledTimes(1);
+    expect(m.storeRead).not.toHaveBeenCalled();
+  });
+
+  it('queries and bounds the JSON catalog in the browser', async () => {
+    m.native = false;
+    const catalog = addImportedFiles(emptyCatalog(), '/Photos/Trip', ['b', 'c', 'a'].map((name) => ({
+      path: `/Photos/Trip/${name}.ARW`, name: `${name}.ARW`, size: 1, mtime_ms: 1,
+    })), 1000).catalog;
+    catalog.entries = catalog.entries.map((entry) => ({ ...entry, rating: entry.name[0] === 'c' ? 0 : 3 }));
+    catalog.collections.push({ id: 'favorites', name: 'Favorites', createdAt: 1000,
+      paths: catalog.entries.map((entry) => entry.path.toLowerCase()) });
+    m.storeRead.mockResolvedValue(catalog);
+    const port = createSqliteCatalogPort();
+    const query = { folder: '/PHOTOS', ratingMin: 3 as const, collectionId: 'favorites', limit: 1 };
+    const first = await port.query(query);
+    expect(first.entries.map((x) => x.name)).toEqual(['a.ARW']);
+    expect(first.nextCursor).toBe('/Photos/Trip/a.ARW');
+    const last = await port.query({ ...query, after: first.nextCursor! });
+    expect(last.entries.map((x) => x.name)).toEqual(['b.ARW']);
+    expect(last.nextCursor).toBeNull();
+    await expect(port.query({ limit: 1001 })).rejects.toThrow(/limit/);
+    expect(m.invoke).not.toHaveBeenCalled();
+  });
+
   it('saves through the database command', async () => {
     await createSqliteCatalogPort().save(withEntry());
     expect(m.invoke).toHaveBeenCalledWith('catalog_db_save', expect.anything());

@@ -13,7 +13,7 @@ const sidecar = {
 
 const setParams = vi.fn();
 const setAdjustments = vi.fn();
-const sessionFake = vi.hoisted(() => ({ setState: vi.fn() }));
+const sessionFake = vi.hoisted(() => ({ setPresetPackRef: vi.fn() }));
 const packFake = vi.hoisted(() => ({ presets: vi.fn() }));
 vi.mock('../ports/packs', () => ({ packPort: () => packFake }));
 
@@ -27,7 +27,8 @@ vi.mock('../platform', () => ({
 }));
 
 vi.mock('./session', () => ({
-  sessionStore: { getState: () => ({ sidecar }), setState: sessionFake.setState },
+  sessionStore: { getState: () => ({ sidecar }) },
+  setPresetPackRef: sessionFake.setPresetPackRef,
   setParams: (fn: (p: typeof sidecar.params) => typeof sidecar.params) => {
     const next = fn(sidecar.params);
     setParams(next);
@@ -45,7 +46,7 @@ describe('presets state', () => {
     writes.length = 0;
     setParams.mockClear();
     setAdjustments.mockClear();
-    sessionFake.setState.mockClear();
+    sessionFake.setPresetPackRef.mockClear();
     packFake.presets.mockResolvedValue([]);
     presetsStore.setState({ presets: [], ready: false, error: null });
   });
@@ -87,9 +88,7 @@ describe('presets state', () => {
     expect(preset.name).toBe('Warm negative');
     expect(preset.params.filmStock).toBe('kodak_portra_400');
     expect(applyPreset(preset.id)).toBe(true);
-    expect(sessionFake.setState).toHaveBeenCalledWith({
-      sidecar: expect.objectContaining({ packs: { preset: { id: 'org.example.looks', version: '1.0.0' } } }),
-    });
+    expect(sessionFake.setPresetPackRef).toHaveBeenCalledWith({ id: 'org.example.looks', version: '1.0.0' });
     await deletePreset(preset.id);
     expect(presetsStore.getState().presets.some((p) => p.id === preset.id)).toBe(true);
   });

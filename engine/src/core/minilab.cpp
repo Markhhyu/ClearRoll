@@ -19,6 +19,29 @@ std::string digest(const void* data, size_t count) {
     std::snprintf(result, sizeof(result), "%016llx", static_cast<unsigned long long>(hash(data, count)));
     return result;
 }
+bool profile_digest_matches(const std::vector<char>& bytes, const std::string& pin) {
+    if (digest(bytes.data(), bytes.size()) == pin) return true;
+
+    // Git can stage the same JSON with CRLF on Windows and LF in a Linux
+    // cross-build. Allow only that reversible, uniform byte conversion;
+    // do not parse/re-serialize or change the strict binary LUT hash.
+    size_t newlines = 0, windows_newlines = 0;
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        if (bytes[i] != '\n') continue;
+        ++newlines;
+        if (i != 0 && bytes[i - 1] == '\r') ++windows_newlines;
+    }
+    if (!newlines || (windows_newlines != 0 && windows_newlines != newlines)) return false;
+
+    std::string alternate;
+    alternate.reserve(bytes.size() + (windows_newlines ? 0 : newlines));
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        if (windows_newlines && bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
+        if (!windows_newlines && bytes[i] == '\n') alternate.push_back('\r');
+        alternate.push_back(bytes[i]);
+    }
+    return digest(alternate.data(), alternate.size()) == pin;
+}
 bool read_bytes(const std::string& path, std::vector<char>& bytes, size_t limit) {
     std::ifstream file(file_path(path), std::ios::binary | std::ios::ate);
     if (!file || file.tellg() < 0 || uint64_t(file.tellg()) > limit) return false;
@@ -76,7 +99,7 @@ bool MinilabCatalog::load(const std::string& film, const std::string& paper, con
     for (const Pin& pin : pins) {
         std::vector<char> bytes;
         if (!read_bytes(resources_dir_ + "/profiles/" + pin.stock + ".json", bytes, 4 << 20) ||
-            digest(bytes.data(), bytes.size()) != entry.at(pin.hash_key).as_string()) {
+            !profile_digest_matches(bytes, entry.at(pin.hash_key).as_string())) {
             error = "minilab: profile identity changed for " + pin.stock;
             return false;
         }
@@ -95,7 +118,7 @@ bool MinilabCatalog::load(const std::string& film, const std::string& paper, con
         }
         std::vector<char> base_bytes;
         if (!read_bytes(resources_dir_ + "/profiles/" + base + ".json", base_bytes, 4 << 20) ||
-            digest(base_bytes.data(), base_bytes.size()) != want_base.as_string()) {
+            !profile_digest_matches(base_bytes, want_base.as_string())) {
             error = "minilab: inherited profile identity changed for " + pin.stock + " (" + base + ")";
             return false;
         }

@@ -5,7 +5,8 @@
 pub mod catalog;
 pub mod catalog_db;
 pub mod packs;
-pub mod packs_overlay;
+pub mod pack_repository;
+pub mod pack_install_job;
 pub mod files;
 pub mod framing;
 pub mod host;
@@ -66,7 +67,7 @@ async fn host_request(
     params: Value,
     timeout_ms: Option<u64>,
 ) -> Result<Response, String> {
-    let lease=if matches!(method.as_str(),"cancel"|"ping"|"shutdown"){None}else{Some(state.workspace.enter()?)};
+    let lease=if matches!(method.as_str(),"cancel"|"ping"|"shutdown"|"memory_report"){None}else{Some(state.workspace.enter()?)};
     let reply = state.host.request(&method, params, Vec::new(), timeout_of(timeout_ms), lease).await;
     Ok(reply_bytes(reply))
 }
@@ -465,11 +466,21 @@ pub fn run() {
             catalog::catalog_thumb_clear,
             catalog_db::catalog_db_load,
             catalog_db::catalog_db_save,
+            catalog_db::catalog_db_query,
             packs::pack_install,
+            packs::pack_install_tracked,
+            packs::pack_cancel_install,
             packs::pack_list,
+            pack_repository::pack_repository_list,
+            pack_repository::pack_repository_install,
+            pack_repository::pack_repository_install_tracked,
             packs::pack_uninstall,
+            packs::pack_uninstall_impact,
             packs::pack_profile_roots,
             packs::pack_presets,
+            packs::pack_watermarks,
+            packs::pack_set_active,
+            packs::pack_set_ignored,
             packs::pack_borders,
             frame_cache_key,
             frame_cache_read,

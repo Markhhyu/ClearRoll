@@ -46,6 +46,9 @@ export interface Settings extends NewPhotoDefaults {
   /** Background host processes a batch may use. 0/1 keeps the interactive
    * host only, which is what a machine with little free VRAM wants. */
   renderPoolWorkers: number;
+  /** Admission budget for tracked device buffers and native render-host RSS estimates. */
+  renderGpuBudgetGiB: number;
+  renderHostBudgetGiB: number;
   /** Library grid thumbnail size in CSS pixels (before interface scale). */
   libraryThumbSize: number;
   /** The canvas histogram can be folded away so it never covers the picture. */
@@ -96,6 +99,8 @@ export const SETTINGS_DEFAULT: Settings = {
   leftWidth: 254,
   rightWidth: 288,
   renderPoolWorkers: 2,
+  renderGpuBudgetGiB: 4,
+  renderHostBudgetGiB: 6,
   libraryThumbSize: 156,
   histogramVisible: true,
   instantCardVisible: true,
@@ -140,6 +145,8 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     s.rightWidth = boundedPanelWidth('rightWidth', s.rightWidth);
     if (!Number.isInteger(s.filmEdgeBodySeed) || s.filmEdgeBodySeed < 0 || s.filmEdgeBodySeed > 2147483647) s.filmEdgeBodySeed = 0;
     if (!Number.isInteger(s.renderPoolWorkers) || s.renderPoolWorkers < 0 || s.renderPoolWorkers > 4) s.renderPoolWorkers = SETTINGS_DEFAULT.renderPoolWorkers;
+    if (!Number.isInteger(s.renderGpuBudgetGiB) || s.renderGpuBudgetGiB < 2 || s.renderGpuBudgetGiB > 16) s.renderGpuBudgetGiB = SETTINGS_DEFAULT.renderGpuBudgetGiB;
+    if (!Number.isInteger(s.renderHostBudgetGiB) || s.renderHostBudgetGiB < 2 || s.renderHostBudgetGiB > 32) s.renderHostBudgetGiB = SETTINGS_DEFAULT.renderHostBudgetGiB;
     if (!Number.isFinite(s.instantDevelopment) || s.instantDevelopment < 0 || s.instantDevelopment > 1)
       s.instantDevelopment = SETTINGS_DEFAULT.instantDevelopment;
     if (!Number.isFinite(s.instantGloss) || s.instantGloss < 0 || s.instantGloss > 1)

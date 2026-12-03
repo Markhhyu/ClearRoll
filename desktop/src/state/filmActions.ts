@@ -72,7 +72,15 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
     if (jsonEqual(next, s.sidecar.params)) return;
     deps.pushUndo();
     const edge = deps.edgeTransition(get().sidecar, next);
-    set({ sidecar: { ...edge, packs: packRefsFor(edge.params, get().catalog) } } as Partial<S>);
+    const derived = packRefsFor(edge.params, get().catalog);
+    const packs = { ...edge.packs };
+    if (derived?.film) packs.film = derived.film; else delete packs.film;
+    if (derived?.print) packs.print = derived.print; else delete packs.print;
+    // A slider edit must not drop a pinned border/preset or silently move
+    // an unchanged stock forward to the active version.
+    if (edge.params.filmStock === s.sidecar.params.filmStock && edge.packs?.film) packs.film = edge.packs.film;
+    if (edge.params.printStock === s.sidecar.params.printStock && edge.packs?.print) packs.print = edge.packs.print;
+    set({ sidecar: { ...edge, packs: Object.values(packs).some(Boolean) ? packs : undefined } } as Partial<S>);
     deps.resolveCurrentFilmEdge();
     if (sourceGeometryFor(get().sidecar.params, get().sidecar.geometry, s.gate, get().sidecar.noFilm))
       set({ showingOriginal: false, comparing: false } as Partial<S>);

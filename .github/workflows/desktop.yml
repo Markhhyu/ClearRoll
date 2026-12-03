@@ -3,11 +3,13 @@
 # build.yml stays the macOS gate. This one covers what the port added:
 #
 #   engine-linux          CMake + CTest on lavapipe (Mesa's CPU Vulkan), then
-#                         the host smoke test against the staged host.
+#                         host smoke and TypeScript export against the staged host.
 #   engine-windows-cross  spektralab-host.exe cross-built with MinGW-w64, and
 #                         the same smoke test under wine (winevulkan -> lavapipe).
 #   desktop-checks        typecheck, eslint, vitest, cargo test, Playwright
 #                         (Chromium against the in-page mock host).
+#   desktop-windows-msvc  Rust library tests actually executed on Windows
+#                         (including the catalog and pack installer).
 #   package-linux         .deb + AppImage with the Linux host inside.
 #   package-windows       the NSIS installer, built natively on Windows around
 #                         the cross-built host; then installed silently and
@@ -17,22 +19,21 @@
 #
 # What a hosted runner cannot tell us: anything about a real GPU (no Vulkan
 # driver on the Windows runner, lavapipe on Linux), whole-image parity with
-# Metal (needs a Mac and the Python oracle), or camera RAWs (the fixtures are
-# not in this repository; the smoke test synthesises its own PNG and TIFF).
+# Metal (needs a Mac and the Python oracle), or named camera RAWs (the tests
+# synthesise Bayer DNG, PNG and TIFF inputs instead).
 # engine/LINUX_WINDOWS.md and engine/PORT_COVERAGE.md say what was verified
 # by hand beyond this.
 
 name: Desktop (Linux, Windows)
 
-# Windows_Linux only. main is the macOS product and build.yml is its gate; a
-# change there reaches this port when it is merged into Windows_Linux, and that
-# push runs this. A pull_request run reads the workflow from its base branch's
-# merge, so the filter below keeps PRs into main off the Windows runners too.
+# 3.0.0 consolidates the desktop port on main; continue checking its legacy
+# branch and run the release feature branch gates before merging. The separate
+# Windows pre-release publish job keeps its existing explicit dispatch guard.
 on:
   push:
-    branches: [Windows_Linux]
+    branches: [main, Windows_Linux, feat/arch-and-l1-packs]
   pull_request:
-    branches: [Windows_Linux]
+    branches: [main, Windows_Linux]
   workflow_dispatch:
     inputs:
       publish_windows:
@@ -84,6 +85,20 @@ jobs:
 
       - name: Build, CTest, host smoke
         run: engine/build-linux.sh --test
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Frontend export against the staged host (TIFF and Bayer DNG)
+        working-directory: desktop
+        env:
+          SPEKTRALAB_HOST_DIR: ../build/host-linux-x64
+        run: |
+          npm ci
+          npm exec -- vitest run src/export/realhost.test.ts
 
       # Artifacts drop the executable bit; carry the staged host as a tarball.
       - name: Pack the staged host
@@ -397,6 +412,44 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  desktop-windows-msvc:
+    name: Rust library tests (Windows x64, MSVC)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - run: npm ci
+
+      # tauri::generate_context! embeds ../dist; use the actual frontend.
+      - run: npm run build:web
+
+      - name: Execute Rust library tests (not just compile)
+        working-directory: desktop/src-tauri
+        run: cargo test --locked --lib --target x86_64-pc-windows-msvc
+
   package-windows:
     name: Package (Windows NSIS installer)
     needs: [engine-windows-cross]
@@ -444,15 +497,19 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
-          $setup = Get-Item -LiteralPath "desktop/release/windows/SpektraLab-Windows-Markhhyu-$version-x64-setup.exe" -ErrorAction Stop
+          $config = Get-Content desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $setup = Get-Item -LiteralPath "desktop/release/windows/ClearRoll-$version-x64-setup.exe" -ErrorAction Stop
           $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ((Get-Content -LiteralPath ($setup.FullName + '.sha256') -Raw).TrimEnd() -cne "$hash  $($setup.Name)") { throw "installer checksum mismatch" }
           "installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB, 1)) MB)"
           $p = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
           if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
-          $roots = @("$env:LOCALAPPDATA\SpektraLab", "$env:ProgramFiles\SpektraLab") | Where-Object { Test-Path $_ }
+          $roots = @(
+            (Join-Path $env:LOCALAPPDATA $config.productName),
+            (Join-Path $env:ProgramFiles $config.productName)
+          ) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
           if (-not $roots) { throw "no install directory under LOCALAPPDATA or Program Files" }
-          $app = Get-ChildItem -Path $roots -Recurse -Filter '*.exe' | Where-Object { $_.Name -match '^(SpektraLab|spektralab)\.exe$' } | Select-Object -First 1
+          $app = Get-ChildItem -LiteralPath $roots -Recurse -File -Filter "$($config.mainBinaryName).exe" | Select-Object -First 1
           $hostExe = Get-ChildItem -Path $roots -Recurse -Filter 'spektralab-host*.exe' | Select-Object -First 1
           $engine = Get-ChildItem -Path $roots -Recurse -Directory -Filter engine | Where-Object { Test-Path (Join-Path $_.FullName 'vulkan') } | Select-Object -First 1
           if (-not $app) { throw "the app exe is not installed" }
@@ -489,7 +546,7 @@ jobs:
   # never overwrite an asset under an old Mac release.
   release-windows:
     name: Publish the Windows pre-release
-    needs: [engine-linux, engine-windows-cross, engine-windows-msvc, desktop-checks, package-linux, package-windows]
+    needs: [engine-linux, engine-windows-cross, engine-windows-msvc, desktop-checks, desktop-windows-msvc, package-linux, package-windows]
     if: github.ref == 'refs/heads/Windows_Linux' && github.event_name == 'workflow_dispatch' && inputs.publish_windows
     runs-on: ubuntu-24.04
     timeout-minutes: 15

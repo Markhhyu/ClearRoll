@@ -26,6 +26,7 @@ import {
   importPaths,
   openSelection,
   refreshEditedBadges,
+  refreshCatalogBrowse,
   removeFromCatalog,
   removeSelectionFromCollection,
   renameEntryFile,
@@ -62,6 +63,8 @@ import {
   type Rating,
 } from '@shared/catalog';
 import './library.css';
+
+const LIBRARY_GRID_PAGE = 240;
 
 const RATING_OPTIONS: Rating[] = [0, 1, 2, 3, 4, 5];
 const LABELS: { value: ColorLabel; en: string; zh: string }[] = [
@@ -429,6 +432,8 @@ export function LibraryView() {
   const thumbs = useLibrary((s) => s.thumbs);
   const filters = useLibrary((s) => s.filters);
   const sort = useLibrary((s) => s.sort);
+  const persistedCatalog = useLibrary((s) => s.persistedCatalog);
+  const entries = useLibrary(visibleEntries);
   const selection = useLibrary((s) => s.selection);
   const busy = useLibrary((s) => s.busy);
   const progress = useLibrary((s) => s.progress);
@@ -441,13 +446,18 @@ export function LibraryView() {
   const [smartDraft, setSmartDraft] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState<{ kind: 'collection' | 'smart'; id: string; name: string } | null>(null);
 
-  // Filtering/sorting live in the store; every render recomputes the visible page.
-  const entries = visibleEntries();
+  // Browsing, range selection and export retain the whole filtered result.
+  // Mount more cards only when the user asks or moves past the page with the keyboard.
+  const [page, setPage] = useState<{ filters: typeof filters; sort: typeof sort; count: number } | null>(null);
+  const shown = page?.filters === filters && page.sort === sort ? page.count : LIBRARY_GRID_PAGE;
   const selected = useMemo(() => new Set(selection), [selection]);
   const folders = useMemo(() => folderGroups(catalog.entries), [catalog.entries]);
   const keywords = useMemo(() => keywordGroups(catalog.entries), [catalog.entries]);
   const collections = useMemo(
-    () => catalog.collections.map((c) => ({ ...c, count: catalog.entries.filter((e) => c.paths.includes(e.path.toLowerCase())).length })),
+    () => {
+      const paths = new Set(catalog.entries.map((entry) => entry.path.toLowerCase()));
+      return catalog.collections.map((c) => ({ ...c, count: c.paths.filter((path) => paths.has(path)).length }));
+    },
     [catalog.collections, catalog.entries],
   );
   const smartCollections = catalog.smartCollections;
@@ -459,6 +469,10 @@ export function LibraryView() {
   useEffect(() => {
     void refreshEditedBadges();
   }, []);
+
+  useEffect(() => {
+    void refreshCatalogBrowse();
+  }, [catalog, filters, persistedCatalog]);
 
   // Keyboard: arrows move the selection, 1–5 rate, P/X/U flag, Delete removes
   // from the catalog, Enter opens, Esc returns to the editor.
@@ -476,7 +490,11 @@ export function LibraryView() {
         const nextEntry = list[next];
         if (!nextEntry) return;
         selectOnly(nextEntry.path);
-        gridRef.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(nextEntry.path)}"]`)?.scrollIntoView({ block: 'nearest' });
+        const reveal = () => gridRef.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(nextEntry.path)}"]`)?.scrollIntoView({ block: 'nearest' });
+        if (next >= shown) {
+          setPage({ filters, sort, count: Math.ceil((next + 1) / LIBRARY_GRID_PAGE) * LIBRARY_GRID_PAGE });
+          requestAnimationFrame(reveal);
+        } else reveal();
       };
       if (event.key === 'Escape') {
         clearSelection();
@@ -495,7 +513,7 @@ export function LibraryView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selection, editorHasPhoto, importOpen]);
+  }, [selection, editorHasPhoto, importOpen, shown, filters, sort]);
 
   const doubleClickSet = useRef<string[]>([]);
   const onCellClick = (event: ReactMouseEvent, path: string) => {
@@ -719,7 +737,7 @@ export function LibraryView() {
               </button>
             </div>
           )}
-          {entries.map((entry) => (
+          {entries.slice(0, shown).map((entry) => (
             <div
               key={entry.path}
               className={`library-cell${selected.has(entry.path) ? ' is-selected' : ''}`}
@@ -748,6 +766,17 @@ export function LibraryView() {
               </div>
             </div>
           ))}
+          {shown < entries.length && (
+            <button
+              type="button"
+              className="library-btn library-more-photos"
+              onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
+              onClick={() => setPage({ filters, sort, count: shown + LIBRARY_GRID_PAGE })}
+              data-testid="library-show-more"
+            >
+              {tz(`Show more photos (${shown} of ${entries.length})`, `显示更多照片（${shown} / ${entries.length}）`)}
+            </button>
+          )}
           {entries.length === 0 && (
             <div className="library-empty">
               <div className="library-empty-title">{tz('No photographs', '没有照片')}</div>

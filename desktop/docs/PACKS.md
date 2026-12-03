@@ -7,27 +7,30 @@
 > 5. 安装是事务：校验 → 暂存 → 原子切换 → 写索引；失败回滚，旧版本继续可用，索引是唯一的提交点。
 > 6. 安装位置 `%AppData%\app.spektralab.desktop\Packs\<id>\<version>\`，本地索引是同目录的 index.json。
 > 7. 缺包时提示并保留原编辑，绝不静默换成别的 profile；sidecar 记录 pack id + version。
-> 8. 仍是开放问题：签名、索引托管、内置 profile 冲突、LUT 色彩空间、GPL 边界（需法务）。
+> 8. 未配置可信仓库的构建仍可从本地 ZIP 安装。LUT 只安装和列出，尚未进入渲染链。
 
 ## 0. Status
 
-Draft v1 for the Windows desktop product (`desktop/`). This is the contract for
-the installer, the schema beside it (`manifest.schema.json`) and the review of
-the pack repository. **Nothing in it is implemented yet**; the implementation
-task is `l1-packs`.
+Windows desktop v1 contract and implementation notes. Local ZIP validation,
+version selection and pinning, the film/paper and border pickers, and the
+edit/export preset consumers are wired. The Windows acceptance checklist is
+in [Windows installer](WINDOWS-INSTALLER.md); this document does not certify
+a build. Items explicitly described as proposals or follow-ups are not
+shipped behavior.
 
 Two properties decide most of what follows.
 
 - **A pack is data.** v1 has no field that names an executable, no script, no
-  font and no network call at install time. The installer reads a zip, checks
-  hashes and writes files under `%AppData%`.
+  embedded font and no unsolicited network access. The local ZIP installer
+  checks hashes and writes files under `%AppData%`; a repository download
+  happens only after the user requests it.
 - **The app's own data stays authoritative.** A pack is appended beside the
   built-in profiles, never over them, and a missing pack never turns into a
   different one.
 
-The app is 2.3.0 (`desktop/package.json`). Packs are planned for 2.4, so the
-examples declare `>=2.4 <3`: a build that cannot read a pack refuses it by
-range instead of by symptom, and no example installs on today's build.
+ClearRoll 3.0.0 rejects packs declaring an app range that excludes 3.0.0,
+for example ">=2.4 <3". The offline acceptance fixtures use ">=3 <4"
+and separate test IDs so they do not conflict with the 2.x fixtures.
 
 ## 1. Terms
 
@@ -66,8 +69,8 @@ range instead of by symptom, and no example installs on today's build.
 | N2 | network access at install | a pack never phones home. The only request is the one the user starts: fetching a zip by URL or checking the repository index. |
 | N3 | writing the user's originals | packs touch `%AppData%` only; the app already writes nothing into a photo folder except the export the user chose. |
 | N4 | choosing for the user | a pack never selects a film for a frame and is never applied implicitly. |
-| N5 | signatures | v1 authenticates against the repository index's `sha256` only. Signing is Q1. |
-| N6 | new rendering | this document installs and validates a LUT; applying one is an implementation follow-up (Q4). Same for raster borders (Q6) and token watermarks (Q7). |
+| N5 | per-pack keys or PKI | a configured repository signs the index as a whole; each ZIP is pinned to the size and SHA-256 covered by that signature. An unsigned catalogue is not a trusted repository. |
+| N6 | new rendering stages | a LUT is installed, validated and listed, but not applied (Q4). Raster borders, token expansion and shipping new fonts in a watermark pack are out of scope. |
 | N7 | composition | one pack never patches another's files. A preset that needs a profile declares `requires`, and the app shows the edge. |
 | N8 | sync or accounts | no cloud, no pack telemetry, no per-user catalogue. |
 
@@ -100,28 +103,25 @@ installer and then refused by the engine.
 `Resources/engine/profiles`, which lives under Program Files, is replaced by
 an update, and carries the CC BY-SA attribution of the profiles already in it.
 
-**How it reaches the engine.** Today a stock is a file name:
-`<resources>/profiles/<stock>.json` (`load_profile` in
-`engine/src/pipeline/engine.cpp`; `engine/src/core/minilab.cpp` builds the
-same path for the print LUTs).
-
-**How it reaches the engine (decided 2026-12-02).** A stock resolves through
-an ordered root list: the bundled `profiles/` first, then
-`%AppData%\app.spektralab.desktop\Packs\<id>\<version>\profiles\`, and the
-host reports which root answered. `film_stock` stays a bare id on the wire and
-in the sidecar, so a project opened on another machine names the same stock.
-`load_profile` already takes a `resources_dir`, so the host walks the roots and
-the first hit wins: a call-site change, not a new engine ABI. The pack root is
-read-only and is never written back into the bundle.
+**How it reaches the engine.** Engine stock identifiers stay bare:
+`load_profile` in `engine/src/pipeline/engine.cpp` and the print LUT loader
+in `engine/src/core/minilab.cpp` resolve them from profile roots. The host
+starts with the immutable bundled
+resources. A frame sends its exact installed `Packs/<id>/<version>/files`
+paths as `profile_roots`; the host applies those roots when it executes the
+request. The engine resolves the bundled stock first, then those roots. No
+startup overlay copies an active version over a frame's pinned version.
+`film_stock` and `print_stock` stay bare ids, and a missing pinned profile
+blocks its render instead of selecting an active replacement.
 
 **Relationship to the catalog.** Pack stocks are appended to the in-memory
 `StockCatalog` (`desktop/src/shared/stocks.ts`) from the profile's `info`
 block: `id` <- `stock`, `name`, `stage`, `type`, `monochrome` <-
-`channel_model == "bw"`, `targetPrint` <- `target_print`. That file needs no
-change: `newPhotoStocks` and `normalizeStockPair` already resolve an unknown
-id to a built-in default rather than to another stock, which is exactly the
-behaviour `10.3` asks for. The on-disk `StockCatalog.json` is never rewritten;
-pack rows are built at startup from the local index (`9.2`).
+`channel_model == "bw"`, `targetPrint` <- `target_print`. A new frame
+can choose from active pack stocks. A frame that already pins a pack version
+is resolved separately and never silently moves to a built-in stock. The
+on-disk `StockCatalog.json` is never rewritten; pack rows are refreshed
+from the local index (`9.2`).
 
 **Conflict.** A pack stock id equal to a built-in stock id is refused at
 install. Renaming a stock is a sidecar migration, not an install-time merge
@@ -168,11 +168,13 @@ applied. Saying otherwise here would make the spec the source of a bug.
   (`desktop/src/export/recipes.ts`) **minus** `id`, `name` and `folder`. A
   preset cannot name a folder on someone else's machine.
 
-**Placement and consumer.** `files/`; the film panel (edit) and the export
-dialog (export), both of which already decode these shapes, gain a user list
-beside the built-ins. A preset naming a stock that is not installed still
-installs and is listed as blocked; selecting it does nothing until the stock
-resolves (`10.3`).
+**Placement and consumer.** Edit presets appear in the film rail; applying
+one copies its parameters and records `packs.preset` on the frame. Personal
+edit presets can be saved, renamed and deleted; installed pack presets are
+read-only. Export presets appear in Export Formula and are copied into a
+local recipe with a new id. They cannot set a fixed directory or silently
+enable overwrite. The resulting local recipe remains usable without the
+source pack.
 
 ### 3.4 `border`
 
@@ -192,17 +194,19 @@ pre-composed card; that is an export, not a border.
 
 ### 3.5 `watermark-template`
 
-**Payload.** `files/watermark.json` — exactly `WatermarkSettings`
-(`desktop/src/export/recipes.ts`): `{ "text", "position", "opacity", "size" }`,
+**Payload.** `files/watermark.json` — `WatermarkSettings`
+(`desktop/src/export/recipes.ts`): `{ "text", "position", "opacity", "size", "font"? }`,
 with `position` one of `bottom-right`, `bottom-left`, `top-right`, `top-left`,
-`center`, `opacity` 0.05–1 and `size` 0.01–0.20 of the short edge.
+`center`, `opacity` 0.05–1 and `size` 0.01–0.20 of the short edge. `font` designates a
+bundled font only: `sans` (default), `hand`, or `cjk`.
 
 **No placeholders in v1.** `text` is literal. `{filmStock}`-style substitution
 needs a token pass in the exporter, and the exporter writes what the host
 drew; Q7.
 
-**Consumer.** The export dialog's watermark section; applying a template
-writes the four fields into the recipe.
+**Consumer.** The export dialog's watermark section copies the literal settings into the recipe, which the existing host text-watermark renderer
+consumes. The copied recipe does not require the pack at export time. The
+host uses a bundled font; this path does not accept font files or paths.
 
 ## 4. Archive layout
 
@@ -453,13 +457,22 @@ The primitives already exist: `write_atomic` and the `store_read`/`store_write`
 pattern in `desktop/src-tauri/src/files.rs` and `catalog.rs`. The installer
 belongs beside them as `desktop/src-tauri/src/packs.rs`.
 
+The Settings action displays the current stage. A repository download also
+reports bytes transferred where the length is known. Cancellation is accepted
+before commit, including during download, verification and staging; an
+accepted cancellation leaves the previous index active and discards staging.
+Once commit starts, a late Cancel cannot turn the actual result into a
+cancelled status. Errors remain visible and the existing installed version
+does not need to be reinstalled to recover.
+
 ### 8.2 Update
 
 Same steps. The new version lands as its own directory, and step 7 flips
 `active` from the old version to the new one in a single write. The old
 directory stays, which makes rollback a second flip rather than a reinstall:
-`Packs/index.json` keeps the two newest versions per id and the app offers
-**Go back to 1.0.0** for as long as the directory exists.
+`Packs/index.json` retains installed versions. **Switch to this version**
+restores a retained version without extraction. **Disable** keeps every file
+but blocks its use until a version is enabled again.
 
 An update never touches user state: sidecars name a pack by `id` + `version`
 and keep working after a newer version is active, because the frame still
@@ -467,14 +480,17 @@ finds the version it was edited with.
 
 ### 8.3 Uninstall
 
-1. write the index without the entry (this is the commit point),
-2. delete `Packs/<id>/`,
-3. if another installed pack `requires` this one, the dependents are marked
-   `blocked` and the dialog says which ones before the user confirms.
+Choose **Uninstall this version** to remove one version, or **Uninstall all
+versions** to remove the pack. Before confirmation, the app lists active
+installed packs that would become blocked by the removal. The index update is
+the commit point; only the selected directory, or the whole pack directory
+for a full removal, is then deleted.
 
-A sidecar that references the removed pack is not rewritten. It keeps naming
-`id` + `version` and the frame degrades exactly as it does for a pack that was
-never installed (10.3).
+If the active version was removed but other versions remain, none is selected
+automatically (including on a later update). Choose a retained version in
+Settings to make it active again. Exact pins to retained usable versions still
+work. A sidecar that pins a removed version is not rewritten and degrades
+exactly as it does for a pack that was never installed (10.3).
 
 ### 8.4 Reinstall, duplicates, idempotence
 
@@ -494,8 +510,7 @@ never installed (10.3).
 
 At start, and after every install/uninstall: a `Packs/<id>/<version>/` that
 the index does not name is deleted; so is a `.staging` directory older than
-one hour. Two versions per id are kept (active + previous); older ones are
-deleted. Nothing is collected while an install holds the lock.
+one hour. Previous versions remain indexed and available to frames until a deliberate uninstall. Automatic age-based pruning is not implemented. Nothing may be collected while an install holds the lock.
 
 ### 8.6 Concurrency
 
@@ -529,13 +544,10 @@ never a half-written one.
         +-- 0.9.0\              previous version, kept so rollback is free
 ```
 
-The Windows app never writes into the bundled `Resources/engine`. When an
-active `profile` pack exists it builds `%AppData%\app.spektralab.desktop\EngineOverlay\`:
-the bundled resources copied once, plus that pack's profile JSON in
-`EngineOverlay/profiles/`, with a built-in profile winning any name collision.
-The host is launched against the overlay and the copy is rebuilt only when the
-active pack set or the bundled resources change. With no profile pack the
-bundled path is used unchanged.
+The Windows app never writes into the bundled `Resources/engine`. The host
+uses that directory for built-ins and passes read-only, exact per-frame roots
+separately. Old `EngineOverlay` directories are not used or removed by this
+flow.
 
 Nothing else in `%AppData%` moves. `Catalog/` (`catalog.json`, `thumbs/`) and
 `Sidecars/` are untouched by an install, an update or an uninstall.
@@ -654,7 +666,7 @@ profile pack from the local index cache: `id` <- `info.stock`, `name` <-
 `info.name`, `stage` <- `info.stage`, `use` <- `info.use`, `type` <-
 `info.type`, `monochrome` <- `info.channel_model == "bw"`, `targetPrint` <-
 `info.target_print`. Built-ins sort first; a pack id that collides with a
-built-in is refused at install, so the overlay can never shadow one.
+built-in is refused at install, and lookup searches the bundled directory first.
 
 ### 10.3 When a pack is missing
 
@@ -666,14 +678,16 @@ silently becomes a different one.**
 | film or paper profile | opens, all edits intact, the stored stock id stays in the sidecar | the last successful render stays on screen, marked stale; Develop is disabled with the reason | refused, with *install \<name\> \<version\>* in the message |
 | LUT | opens, the LUT slot shows *missing* | unchanged (v1 does not apply LUTs, 3.2) | unaffected |
 | preset | opens; the look it applied is already in the frame's parameters, so the picture is unchanged | unchanged | unaffected |
-| border | opens; the card is absent and a chip names the pack | unchanged | asks before exporting without the card; silent omission is exactly the failure this rule forbids |
-| watermark template | opens; the watermark is absent and a chip names the pack | unchanged | same as border |
+| border | opens; the card is absent and a chip names the exact pack version | unchanged | card output (including collage) is refused until the version is restored, explicitly re-linked, or the user explicitly turns the card off for a normal export |
+| watermark template | settings are copied into the recipe when applied | unchanged | the saved recipe remains usable after uninstall |
 
 Two things the app must **not** do: map a missing stock to a built-in by name
 or by `targetPrint` (a plausible picture of the wrong film is the exact failure
 the source discipline in `AGENTS.md` exists to prevent), and rewrite the
 sidecar to the substitute. The sidecar keeps `id` + `version`; installing the
 pack makes the frame whole again with no edit.
+
+A collage resolves each constituent frame’s own border, not the global default.
 
 A version mismatch is not a missing pack: the previous version is still on
 disk (8.2), so a frame edited with 0.9.0 keeps using 0.9.0. When that version
@@ -822,7 +836,35 @@ takedown removes the files and leaves a tombstone entry (`status: withdrawn`,
 |---|---|---|
 | local file | file picker; validated like any other zip | the user's choice; the hash comes from the zip itself |
 | URL | `https` only; the host is shown before the download; redirects only within the same host; no credentials in the URL; 64 MiB cap | the bytes at that URL; the index is not consulted |
-| repository id | the index names the newest compatible, non-withdrawn version | the index (Q1) |
+| repository id | the signed index lists compatible stable versions; a chosen archive must match its signed size, SHA-256 and manifest identity | an independently pinned Ed25519 public key (Q1) |
+
+A build may set `CLEARROLL_PACK_INDEX_URL` (HTTPS) and
+`CLEARROLL_PACK_INDEX_PUBLIC_KEY` (32-byte Ed25519 public key in hex). The
+signature at `index.json.sig` is detached, raw 64-byte Ed25519 over the exact
+index file bytes. Keep the signing private key outside the app and the
+distribution server. Use one trusted HTTPS origin for the signed index,
+signature and ZIP URLs. With no configured trusted source, the repository
+controls make no request and local ZIP installation remains available. A withdrawn
+or yanked entry is not offered for new installation. Installed copies are not
+remotely disabled or removed; there is no persistent anti-rollback state yet.
+
+To prepare a repository without publishing anything, stage the reviewed ZIPs
+under `<site>/packs/` and run from this checkout:
+
+```sh
+python desktop/scripts/build-pack-index.py build <site> --signing-key /private/publisher.pem
+python desktop/scripts/build-pack-index.py verify <site> --public-key /private/publisher-public.pem
+```
+
+Use OpenSSL with Ed25519 support. Keep the private PEM outside the site
+directory. The builder checks archive paths, manifest identities, sizes and
+hashes; signs the exact deterministic index bytes; and prints the public-key
+hex for the app build. It refuses to drop or change records in an existing
+signed index. This does not replace application-level semantic payload
+validation or review of provenance. Publish the index, signature and ZIPs
+together to an approved origin only after local verification. These commands
+do not provision a server, upload files or put an unsigned catalogue into
+service.
 
 ### 12.6 Checking for updates
 
@@ -830,9 +872,9 @@ User-initiated, one `GET` of the index, on demand. V1 does not poll in the
 background: a pack install that phones home on its own would contradict N2,
 and a check the user started is a check whose failure they can see.
 
-The result is cached with the time it was fetched and shown as *not checked*
-until the first check. A version the user ignored is stored in
-`ignoredVersions`, and the row says *ignored* rather than disappearing.
+The current result is shown in Settings. A version the user ignored is stored
+in `ignoredVersions` and not offered again by the repository checker;
+ignoring it does not remove an installed version or change an existing pin.
 
 ## 13. Licensing
 
@@ -917,7 +959,7 @@ test beside `packs.rs`.
 
 | # | question | why it blocks | a recommendation |
 |---|---|---|---|
-| Q1 | Signing | v1 trusts a hash that came from the index, so a compromised index or account is undefended, and every claim about provenance rests on review that a signature cannot replace but can at least localise | sign `index.json` with an ed25519 key shipped in the binary; no PKI, no per-pack key, one signature over the whole document |
+| Q1 | Signing | a ZIP hash has value only if the index itself is authentic | a configured build pins one Ed25519 public key for a detached index signature; key rotation and production deployment are separate operations |
 | Q2 | How a pack profile reaches the engine | the engine resolves `<resources>/profiles/<stock>.json`; a pack has to arrive some other way | **Decided 2026-12-02:** ordered root list (bundled first, pack second); `film_stock` stays a bare id and the host reports the root. |
 | Q3 | Built-in vs pack id conflict | v1 refuses a pack that shadows a built-in, but an app *update* can add a built-in with an id a pack already uses | the update wins, the pack is displaced to `blocked`, and the pack list says *superseded by the app*, never silent |
 | Q4 | LUT colour space | a `.cube` carries no encodings, so a look LUT cannot be applied safely | **Decided 2026-12-02:** `input`/`output` required from the enum (`srgb`, `display-p3`, `prophoto`, `linear`, `cineon`, `log3`); pipeline placement deferred until a consumer exists. |
@@ -926,7 +968,7 @@ test beside `packs.rs`.
 | Q7 | watermark tokens and colour | `{filmStock}` needs a token pass in the exporter, and `WatermarkSettings` has no colour | defer; v1 templates are literal text and placement |
 | Q8 | pack naming and trademarks | a pack named *Kodak Portra 160* is nominative use; a name that implies endorsement is not, and the repository's review is the only gate | a reviewer checklist item, not a schema rule |
 | Q9 | GPL boundary for data packs | whether a proprietary data pack next to a GPL app is aggregated or combined | **Decided 2026-12-02:** v1 packs are data and are aggregated, not linked; keep the whitelist and show each pack's licence. Code packs (L2+) run out of process under GPL-compatible licences. No legal opinion is claimed. |
-| Q10 | Where the index lives | a hard-coded URL is the one network dependency a no-unsolicited-network v1 still has, and mirrors/offline need a story | host on GitHub Releases + Pages for v1, ship no default URL until the user adds one |
+| Q10 | Where the index lives | a hard-coded URL is the one network dependency a no-unsolicited-network v1 still has, and mirrors/offline need a story | serve index, signature and archives on one HTTPS origin; ship no default URL or signing key in this branch |
 | Q11 | Windows long paths | `%AppData%` can be redirected deep enough to pass 260 characters even with the 180-character cap | handle `\\?\` prefixes in the installer, and keep the cap as the first defence |
 
 ## Appendix A — a worked install

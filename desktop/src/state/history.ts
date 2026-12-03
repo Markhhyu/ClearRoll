@@ -8,7 +8,7 @@ import type { Adjustments } from '@shared/adjustments';
 import type { Geometry } from '@shared/geometry';
 import type { FilmParams } from '@shared/params';
 import type { HalfFramePair } from '@shared/pair';
-import type { DecodeSettings, Sidecar } from '@shared/sidecar';
+import type { DecodeSettings, PackRefs, Sidecar } from '@shared/sidecar';
 import { tz } from '../i18n';
 
 export interface UndoEntry {
@@ -20,6 +20,8 @@ export interface UndoEntry {
   pair?: HalfFramePair | null;
   decode: DecodeSettings;
   placementNeedsFit?: boolean;
+  /** Film/paper/preset history travels with the corresponding values. */
+  packPins?: Pick<PackRefs, 'film' | 'print' | 'preset'>;
 }
 
 export interface HistoryState {
@@ -63,10 +65,7 @@ export function createHistoryActions<S extends HistoryState>(deps: HistoryAction
     if (now - lastUndoAt < 500) return;
     lastUndoAt = now;
     const s = deps.get();
-    const sc = s.sidecar;
-    const entry: UndoEntry = { noFilm: sc.noFilm, params: sc.params, adjustments: sc.adjustments,
-      geometry: sc.geometry, heldCrop: sc.heldCrop, pair: s.pair, decode: sc.decode,
-      placementNeedsFit: sc.placementNeedsFit };
+    const entry = deps.snapshot();
     deps.set({ undo: [...s.undo, entry].slice(-60), redo: [] as UndoEntry[] } as Partial<S>);
   }
 

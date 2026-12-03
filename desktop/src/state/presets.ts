@@ -22,7 +22,7 @@ import { decodeFilmParams } from '@shared/params';
 import { decodeAdjustments } from '@shared/adjustments';
 import { platform } from '../platform';
 import { packPort, type PackPreset } from '../ports/packs';
-import { sessionStore, setAdjustments, setParams } from './session';
+import { sessionStore, setAdjustments, setParams, setPresetPackRef } from './session';
 
 interface PresetsState {
   presets: Preset[];
@@ -82,6 +82,12 @@ export async function bootPresets(): Promise<void> {
   }
 }
 
+/** Reload just the pack catalogue; never race a pending user-preset save. */
+export async function refreshPackPresets(): Promise<void> {
+  const entries = await packPort().presets();
+  set({ presets: [...packPresets(entries), ...get().presets.filter((preset) => !preset.pack)] });
+}
+
 /** Save the open photograph's settings as a new preset and return its id. */
 export async function saveCurrentPreset(name: string): Promise<string | null> {
   const sidecar = sessionStore.getState().sidecar;
@@ -106,12 +112,7 @@ export function applyPreset(id: string): boolean {
   const patch = patchFromPreset(preset);
   setParams(() => patch.params);
   setAdjustments(() => patch.adjustments);
-  if (preset.pack) {
-    const s = sessionStore.getState();
-    if (s.sidecar) sessionStore.setState({
-      sidecar: { ...s.sidecar, packs: { ...(s.sidecar.packs ?? {}), preset: preset.pack } },
-    });
-  }
+  if (preset.pack) setPresetPackRef(preset.pack);
   return true;
 }
 

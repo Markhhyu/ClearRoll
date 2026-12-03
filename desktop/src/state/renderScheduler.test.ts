@@ -79,4 +79,48 @@ describe('render scheduler', () => {
     expect(runs).toEqual(['new', 'running']);
     expect(s.decodePending()).toBe(false);
   });
+
+  it('admits import previews only after the quiet window, with no render on the wire', async () => {
+    vi.useFakeTimers();
+    const s = new RenderScheduler();
+    const run = vi.fn(async () => {});
+    const queue = s.createImportPreviewQueue(run);
+    queue.replace([{ path: 'a.ARW', key: 'a-v1' }]);
+    s.inFlight = true;
+    s.resumePreviewsWhenIdle(() => true);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(run).not.toHaveBeenCalled();
+
+    s.inFlight = false;
+    s.resumePreviewsWhenIdle(() => true);
+    await vi.advanceTimersByTimeAsync(1199);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('aborts foreground-obsolete import output without opening a second worker slot', async () => {
+    vi.useFakeTimers();
+    const s = new RenderScheduler();
+    let release!: () => void;
+    const run = vi.fn((_job: { path: string }, _signal: AbortSignal) => new Promise<void>((done) => { release = done; }));
+    const queue = s.createImportPreviewQueue(run);
+    queue.replace([{ path: 'a.ARW', key: 'a-v1' }, { path: 'b.ARW', key: 'b-v1' }]);
+    s.resumePreviewsWhenIdle(() => true);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(run).toHaveBeenCalledOnce();
+
+    s.foregroundWork();
+    expect(run.mock.calls[0]![1].aborted).toBe(true);
+    queue.setCurrent('b.ARW');
+    s.resumePreviewsWhenIdle(() => true);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(run).toHaveBeenCalledOnce();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.mock.calls.map(([job]) => job.path)).toEqual(['a.ARW', 'b.ARW']);
+    expect(queue.getSnapshot()).toMatchObject({ completed: 0, pending: 1 });
+    release();
+    await queue.whenIdle();
+  });
 });

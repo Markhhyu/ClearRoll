@@ -9,7 +9,7 @@ import type * as SessionModule from './session';
 import stocks from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json';
 
 const fake = vi.hoisted(() => ({ sidecars: new Map<string, unknown>(), pairs: new Map<string, unknown>(),
-  load: vi.fn(), save: vi.fn(), pairSave: vi.fn(), create: vi.fn(), list: vi.fn(), open: vi.fn(), update: vi.fn(), render: vi.fn(), latitude: vi.fn(),
+  pairLoad: vi.fn(), load: vi.fn(), save: vi.fn(), pairSave: vi.fn(), create: vi.fn(), list: vi.fn(), open: vi.fn(), update: vi.fn(), render: vi.fn(), latitude: vi.fn(),
   params: vi.fn(async () => ({})), close: vi.fn(async () => {}), pick: vi.fn(),
 }));
 const entry = (path: string) => ({ path, name: path.split('/').pop()!, size: 1, mtime_ms: 1 });
@@ -18,7 +18,7 @@ vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPor
   sceneLatitude: fake.latitude, pickNeutral: fake.pick, thumbnail: async () => { throw new Error('No fixture thumbnail'); },
 }) }));
 vi.mock('../platform', () => ({ platform: () => ({ log: vi.fn(), sidecarLoad: fake.load, sidecarSave: fake.save,
-  pairLoad: async (path: string) => fake.pairs.get(path) ?? null, pairSave: fake.pairSave, pairCreate: fake.create,
+  pairLoad: fake.pairLoad, pairSave: fake.pairSave, pairCreate: fake.create,
   pairList: fake.list, pairDelete: async (path: string) => { fake.pairs.delete(path); }, setTitle: async () => {},
   expandPaths: async (paths: string[]) => paths.map((path) => ({ path, name: path.split('/').pop()!, size: 1, mtime_ms: 1 })),
 }), baseName: (p: string) => p.split('/').pop()!, dirName: (p: string) => p.slice(0, p.lastIndexOf('/')) }));
@@ -37,6 +37,7 @@ beforeEach(async () => {
   clock = 10000; vi.spyOn(performance, 'now').mockImplementation(() => clock);
   recipe = { ...newPair('/roll'), left: newHole('/roll/a.ARW'), right: newHole('/roll/b.ARW') };
   fake.pairs.set(path, encodePair(recipe));
+  fake.pairLoad.mockImplementation(async (p: string) => fake.pairs.get(p) ?? null);
   fake.load.mockImplementation(async (p: string) => fake.sidecars.get(p) ?? null);
   fake.save.mockImplementation(async (p: string, v: unknown) => { fake.sidecars.set(p, v); return p; });
   fake.pairSave.mockImplementation(async (p: string, v: unknown) => { fake.pairs.set(p, v); });
@@ -55,6 +56,19 @@ beforeEach(async () => {
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('half-frame pair editing lifecycle', () => {
+  it('ignores a missing pair recipe returned after another frame was selected', async () => {
+    let finish!: (recipe: unknown) => void;
+    fake.pairLoad.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const obsolete = session.select('/store/obsolete.spektrapair');
+    await vi.waitFor(() => expect(fake.pairLoad).toHaveBeenCalledWith('/store/obsolete.spektrapair'));
+    await session.select(path);
+    expect(state().lastError).toBeNull();
+    finish(null);
+    await obsolete;
+    expect(state().selection).toBe(path);
+    expect(state().lastError).toBeNull();
+  });
+
   it('freezes only the selected hole and edits total exposure without changing print settings', async () => {
     fake.open.mockResolvedValue({ ...opened(), pair_info: { ...info, left: { ...info.left!, metered_ev: 1.25, metered_for: 'owned' } } });
     await session.select(path); session.setPairLayer('left');
@@ -189,7 +203,8 @@ describe('half-frame pair editing lifecycle', () => {
     expect(fake.update).not.toHaveBeenCalled(); await vi.advanceTimersByTimeAsync(281);
     expect(fake.update).toHaveBeenCalledTimes(1); expect(fake.update.mock.calls[0]![1].left.placement.scale).toBe(1.2);
     let release!: (v: unknown) => void;
-    fake.load.mockImplementation(async (p: string) => p === '/roll/slow.ARW' ? await new Promise((r) => { release = r; }) : null);
+    fake.pairLoad.mockImplementation(async (p: string) => fake.pairs.get(p) ?? null);
+  fake.load.mockImplementation(async (p: string) => p === '/roll/slow.ARW' ? await new Promise((r) => { release = r; }) : null);
     const old = session.setPairHole('left', '/roll/slow.ARW');
     await session.setPairHole('left', '/roll/new.ARW'); release(null); await old;
     expect(state().pair!.left!.path).toBe('/roll/new.ARW');
