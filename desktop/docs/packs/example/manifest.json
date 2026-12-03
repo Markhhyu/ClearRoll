@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "org.example.portra-warm",
+  "name": "Example: warm negative preset",
+  "version": "1.0.0",
+  "kind": "preset",
+  "app": ">=2.4 <3",
+  "license": "CC-BY-SA-4.0",
+  "author": {
+    "name": "SpektraLab documentation",
+    "url": "https://github.com/Markhhyu/SpektraLab-Windows"
+  },
+  "homepage": "https://github.com/Markhhyu/SpektraLab-Windows",
+  "description": "Example only. A demonstration preset pack for the L1 format; it ships no payload and cannot be installed. It is not a film measurement and claims nothing about how any stock renders.",
+  "provenance": {
+    "status": "unsourced",
+    "source": "none",
+    "method": "Example only: the values are placeholders written for this document. No publication was measured, digitised or modelled.",
+    "notes": "Documentation fixture. Its files entry is a placeholder, so the installer stops at the hash check by design."
+  },
+  "keywords": [
+    "example",
+    "preset"
+  ],
+  "files": [
+    {
+      "path": "files/preset.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size": 0
+    }
+  ]
+}
