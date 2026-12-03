@@ -187,7 +187,14 @@ export interface RenderViewResult {
   tier: Tier;
   generation: number;
   print_cached: boolean;
-  timings_ms: { print: number; post: number; readback: number; total: number };
+  timings_ms: {
+    print: number; post: number; readback: number; total: number;
+    /** GPU view, before the host local grade. `total` includes the grade. */
+    render?: number;
+    local?: number;
+    local_unpack?: number; local_linear?: number; local_mask?: number;
+    local_grade?: number; local_encode?: number; local_pack?: number;
+  };
 }
 
 /** File-resolution processing and selected-depth quantisation precede the
@@ -209,6 +216,8 @@ export interface ExportFrameResult {
   path: string; width: number; height: number; bytes: number; color_space: string;
   print_cached: boolean;
   timings_ms: { print: number; post: number; readback: number; encode_write: number; total: number;
+    local?: number; local_unpack?: number; local_linear?: number; local_mask?: number;
+    local_grade?: number; local_encode?: number; local_pack?: number;
     source?: { decode: number; open: number; raw?: RawTimings } };
 }
 

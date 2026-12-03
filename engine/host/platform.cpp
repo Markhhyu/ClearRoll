@@ -1,7 +1,13 @@
 #include "platform.hpp"
 
 #include <atomic>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <thread>
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -16,6 +22,95 @@
 #endif
 
 namespace spkhost {
+
+namespace {
+// 32-byte alignment: libjpeg-turbo's SIMD kernels fault on a 16-byte-aligned
+// row (MOVAPS). malloc is only 16-byte aligned, so a fixed-size header in
+// front of the block would hand back a 16-byte pointer. Over-allocate, then
+// place the header so the user pointer is 32-byte aligned, and remember the
+// real block for free.
+struct alignas(32) HostAllocHdr {
+    uint32_t magic;
+    uint32_t huge;
+    size_t payload;
+    size_t map_bytes;
+    void* block;
+};
+static_assert(sizeof(HostAllocHdr) == 32, "host image header must be 32 bytes");
+constexpr uint32_t kHostAllocMagic = 0xA11CB10Cu;
+constexpr size_t kHostAllocHuge = size_t(1) << 20;
+
+HostAllocHdr* host_alloc_header(void* ptr) {
+    if (!ptr) return nullptr;
+    auto* header = reinterpret_cast<HostAllocHdr*>(ptr) - 1;
+    return header->magic == kHostAllocMagic ? header : nullptr;
+}
+
+void* host_place(void* block, size_t payload, bool huge, size_t map_bytes) {
+    const auto base = reinterpret_cast<uintptr_t>(block);
+    const auto user = (base + sizeof(HostAllocHdr) + 31u) & ~uintptr_t(31);
+    auto* header = reinterpret_cast<HostAllocHdr*>(user) - 1;
+    header->magic = kHostAllocMagic;
+    header->huge = huge ? 1u : 0u;
+    header->payload = payload;
+    header->map_bytes = map_bytes;
+    header->block = block;
+    return reinterpret_cast<void*>(user);
+}
+}
+
+void* host_image_alloc(size_t bytes) {
+    if (bytes == 0) bytes = 1;
+    // 31 extra bytes so the user pointer can be rounded up to 32.
+    const size_t total = bytes + sizeof(HostAllocHdr) + 31;
+    if (bytes >= kHostAllocHuge) {
+#ifdef _WIN32
+        void* block = VirtualAlloc(nullptr, total, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+#else
+        void* block = mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (block == MAP_FAILED) block = nullptr;
+#endif
+        if (!block) return nullptr;
+        return host_place(block, bytes, true, total);
+    }
+    void* block = std::malloc(total);
+    if (!block) return nullptr;
+    return host_place(block, bytes, false, 0);
+}
+
+void host_image_free(void* ptr) {
+    HostAllocHdr* header = host_alloc_header(ptr);
+    if (!header) return;
+    void* block = header->block;
+    const bool huge = header->huge != 0;
+    const size_t map_bytes = header->map_bytes;
+    header->magic = 0;
+    if (huge) {
+#ifdef _WIN32
+        VirtualFree(block, 0, MEM_RELEASE);
+#else
+        munmap(block, map_bytes);
+#endif
+    } else {
+        std::free(block);
+    }
+}
+
+void* host_image_realloc(void* ptr, size_t bytes) {
+    if (!ptr) return host_image_alloc(bytes);
+    HostAllocHdr* header = host_alloc_header(ptr);
+    if (!header) return nullptr;
+    if (bytes <= header->payload && !header->huge) {
+        header->payload = bytes;
+        return ptr;
+    }
+    void* next = host_image_alloc(bytes);
+    if (!next) return nullptr;
+    const size_t have = header->payload;
+    std::memcpy(next, ptr, have < bytes ? have : bytes);
+    host_image_free(ptr);
+    return next;
+}
 
 std::filesystem::path utf8_path(const std::string& utf8) {
     std::u8string u(utf8.begin(), utf8.end());

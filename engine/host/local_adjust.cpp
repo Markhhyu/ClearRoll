@@ -4,7 +4,11 @@
 #include "subject_mask.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
 
 namespace spkhost {
 using spk::Json;
@@ -121,10 +125,53 @@ struct BrushMask {
     }
 };
 
+// Rows do not share writes. `requested` is already clamped to at least 1.
+template <typename F>
+void parallel_rows(uint32_t rows, unsigned threads, F&& body) {
+    if (threads <= 1 || rows <= 1) {
+        body(0u, rows);
+        return;
+    }
+    threads = std::min<unsigned>(threads, rows);
+    std::vector<std::thread> pool;
+    pool.reserve(threads);
+    const uint32_t step = (rows + threads - 1) / threads;
+    for (unsigned t = 0; t < threads; ++t) {
+        const uint32_t y0 = t * step;
+        const uint32_t y1 = std::min(rows, y0 + step);
+        if (y0 >= y1) break;
+        pool.emplace_back([&body, y0, y1] { body(y0, y1); });
+    }
+    for (std::thread& th : pool) th.join();
+}
+
+// Unset: one thread on a small preview, otherwise the machine's logical CPUs.
+// SPEKTRALAB_LOCAL_THREADS=1 is the serial path a benchmark or a diff can force;
+// any other positive integer is that many workers. A zero or a non-integer
+// falls back to one thread rather than failing the grade.
+unsigned local_thread_count(uint32_t rows, uint32_t cols) {
+    unsigned requested = 0;
+    if (const char* env = std::getenv("SPEKTRALAB_LOCAL_THREADS")) {
+        if (*env) {
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(env, &end, 10);
+            if (end != env && *end == '\0' && parsed <= 1024ul) requested = unsigned(parsed);
+            if (requested == 0) return 1;
+        }
+    }
+    const uint64_t pixels = uint64_t(rows) * uint64_t(cols);
+    if (requested == 0) {
+        if (rows < 32 || pixels < 65536ull) return 1;
+        requested = std::max(1u, std::thread::hardware_concurrency());
+    }
+    return std::max(1u, std::min<unsigned>(requested, rows));
+}
+
 // A brush layer can contain hundreds of points. Evaluating that list for every
 // output pixel is O(width * height * points) and turns a 2560 px local edit
 // into a multi-second CPU pass. Rasterise once into a coarse mask (long edge
-// capped at 512) and bilinearly sample it for the grade.
+// capped at 512) and bilinearly sample it for the grade. Each mask pixel is
+// independent, so the raster uses the same row split as the grade.
 BrushMask build_brush_mask(const LocalLayer& layer, uint32_t w, uint32_t h) {
     BrushMask mask;
     if (layer.strokes.empty() || w == 0 || h == 0) return mask;
@@ -132,11 +179,14 @@ BrushMask build_brush_mask(const LocalLayer& layer, uint32_t w, uint32_t h) {
     mask.w = std::max(1u, uint32_t(std::ceil(double(w) * scale)));
     mask.h = std::max(1u, uint32_t(std::ceil(double(h) * scale)));
     mask.data.resize(size_t(mask.w) * mask.h);
-    for (uint32_t y = 0; y < mask.h; ++y)
-        for (uint32_t x = 0; x < mask.w; ++x)
-            mask.data[size_t(y) * mask.w + x] =
-                float(brush_weight(layer, (double(x) + 0.5) / double(mask.w),
-                                   (double(y) + 0.5) / double(mask.h)));
+    const unsigned threads = local_thread_count(mask.h, mask.w);
+    parallel_rows(mask.h, threads, [&](uint32_t y0, uint32_t y1) {
+        for (uint32_t y = y0; y < y1; ++y)
+            for (uint32_t x = 0; x < mask.w; ++x)
+                mask.data[size_t(y) * mask.w + x] =
+                    float(brush_weight(layer, (double(x) + 0.5) / double(mask.w),
+                                       (double(y) + 0.5) / double(mask.h)));
+    });
     return mask;
 }
 
@@ -150,44 +200,56 @@ double mask_weight(const LocalLayer& layer, uint32_t x, uint32_t y, uint32_t w, 
     return layer.invert ? 1.0 - weight : weight;
 }
 
-void grade_pixel(float* rgb, const LocalLayer& layer, double weight) {
-    if (weight <= 1e-6) return;
-    const double w = weight;
+// T is double for the previous path and float for the default. The formulas
+// are the same; only the colour arithmetic narrows. Mask weights stay double
+// and are converted once, at the call.
+template <typename T>
+void grade_pixel(float* rgb, const LocalLayer& layer, T weight) {
+    if (weight <= T(1e-6)) return;
+    const T w = weight;
 
     if (layer.exposure_ev != 0.0) {
-        const float gain = float(std::exp2(layer.exposure_ev * w));
+        const float gain = float(std::exp2(T(layer.exposure_ev) * w));
         rgb[0] *= gain; rgb[1] *= gain; rgb[2] *= gain;
     }
     if (layer.temperature != 0.0 || layer.tint != 0.0) {
-        const double t = layer.temperature / 100.0 * w;
-        const double g = layer.tint / 100.0 * w;
-        rgb[0] = float(double(rgb[0]) * (1.0 + 0.25 * t) * (1.0 + 0.05 * g));
-        rgb[1] = float(double(rgb[1]) * (1.0 - 0.20 * g));
-        rgb[2] = float(double(rgb[2]) * (1.0 - 0.25 * t) * (1.0 + 0.05 * g));
+        const T t = T(layer.temperature / 100.0) * w;
+        const T g = T(layer.tint / 100.0) * w;
+        rgb[0] = float(T(rgb[0]) * (T(1) + T(0.25) * t) * (T(1) + T(0.05) * g));
+        rgb[1] = float(T(rgb[1]) * (T(1) - T(0.20) * g));
+        rgb[2] = float(T(rgb[2]) * (T(1) - T(0.25) * t) * (T(1) + T(0.05) * g));
     }
     if (layer.contrast != 0.0) {
-        const double factor = 1.0 + layer.contrast / 100.0 * w;
-        for (int c = 0; c < 3; ++c) rgb[c] = float(kMidGrey + (double(rgb[c]) - kMidGrey) * factor);
+        const T factor = T(1) + T(layer.contrast / 100.0) * w;
+        for (int c = 0; c < 3; ++c) rgb[c] = float(T(kMidGrey) + (T(rgb[c]) - T(kMidGrey)) * factor);
     }
     if (layer.highlights != 0.0 || layer.shadows != 0.0) {
-        const double luma = luminance(rgb);
-        const double highlight = clamp01((luma - kMidGrey) / (1.0 - kMidGrey));
-        const double shadow = 1.0 - clamp01(luma / kMidGrey);
-        const double factor = (1.0 + layer.highlights / 100.0 * w * highlight) *
-                              (1.0 + layer.shadows / 100.0 * w * shadow);
-        for (int c = 0; c < 3; ++c) rgb[c] = float(double(rgb[c]) * factor);
+        const T luma = T(luminance(rgb));
+        const T highlight = T(clamp01((double(luma) - kMidGrey) / (1.0 - kMidGrey)));
+        const T shadow = T(1.0 - clamp01(double(luma) / kMidGrey));
+        const T factor = (T(1) + T(layer.highlights / 100.0) * w * highlight) *
+                         (T(1) + T(layer.shadows / 100.0) * w * shadow);
+        for (int c = 0; c < 3; ++c) rgb[c] = float(T(rgb[c]) * factor);
     }
     if (layer.saturation != 0.0) {
-        const double luma = luminance(rgb);
-        const double factor = 1.0 + layer.saturation / 100.0 * w;
-        for (int c = 0; c < 3; ++c) rgb[c] = float(luma + (double(rgb[c]) - luma) * factor);
+        const T luma = T(luminance(rgb));
+        const T factor = T(1) + T(layer.saturation / 100.0) * w;
+        for (int c = 0; c < 3; ++c) rgb[c] = float(luma + (T(rgb[c]) - luma) * factor);
     }
-    // Linear light tolerates small overshoot; clamp only outright negatives.
     for (int c = 0; c < 3; ++c)
         if (rgb[c] < 0.0f) rgb[c] = 0.0f;
 }
 
+bool local_grade_is_double() {
+    const char* env = std::getenv("SPEKTRALAB_LOCAL_GRADE");
+    return env && std::strcmp(env, "double") == 0;
+}
+
 }  // namespace
+
+unsigned local_worker_count(uint32_t rows, uint32_t cols) {
+    return local_thread_count(rows, cols);
+}
 
 bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, std::string& error) {
     out.clear();
@@ -297,8 +359,9 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
 }
 
 void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
-                        const std::string& mask_key, const SubjectSource* source) {
+                        const std::string& mask_key, const SubjectSource* source, LocalGradeTiming* timing) {
     if (layers.empty() || w == 0 || h == 0) return;
+    const auto started = std::chrono::steady_clock::now();
     bool has_subject = false;
     for (const LocalLayer& layer : layers)
         if (layer.kind == 2) has_subject = true;
@@ -310,29 +373,43 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
     std::vector<BrushMask> brush_masks(layers.size());
     for (size_t li = 0; li < layers.size(); ++li)
         if (layers[li].kind == 3) brush_masks[li] = build_brush_mask(layers[li], w, h);
-    for (uint32_t y = 0; y < h; ++y) {
-        float* row = rgb + size_t(y) * w * 3;
-        for (uint32_t x = 0; x < w; ++x) {
-            float* pixel = row + size_t(x) * 3;
-            for (size_t li = 0; li < layers.size(); ++li) {
-                const LocalLayer& layer = layers[li];
-                double weight;
-                if (layer.kind == 2) {
-                    const double nx = (double(x) + 0.5) / double(w);
-                    const double ny = (double(y) + 0.5) / double(h);
-                    weight = subject_weight(layer, subject, nx, ny);
-                } else if (layer.kind == 3) {
-                    const double nx = (double(x) + 0.5) / double(w);
-                    const double ny = (double(y) + 0.5) / double(h);
-                    weight = brush_masks[li].sample(nx, ny);
-                    if (layer.invert) weight = 1.0 - weight;
-                } else {
-                    weight = mask_weight(layer, x, y, w, h);
+    const auto graded = std::chrono::steady_clock::now();
+    if (timing) timing->mask_ms = std::chrono::duration<double, std::milli>(graded - started).count();
+    const bool precise = local_grade_is_double();
+    // One row range per thread. Pixels do not read their neighbours, and each
+    // layer still runs in order on its own pixel, so the bytes match the
+    // single-threaded loop. The mask grids above are finished before any grade
+    // thread starts.
+    const unsigned threads = local_thread_count(h, w);
+    parallel_rows(h, threads, [&](uint32_t y0, uint32_t y1) {
+        for (uint32_t y = y0; y < y1; ++y) {
+            float* row = rgb + size_t(y) * w * 3;
+            for (uint32_t x = 0; x < w; ++x) {
+                float* pixel = row + size_t(x) * 3;
+                for (size_t li = 0; li < layers.size(); ++li) {
+                    const LocalLayer& layer = layers[li];
+                    double weight;
+                    if (layer.kind == 2) {
+                        const double nx = (double(x) + 0.5) / double(w);
+                        const double ny = (double(y) + 0.5) / double(h);
+                        weight = subject_weight(layer, subject, nx, ny);
+                    } else if (layer.kind == 3) {
+                        const double nx = (double(x) + 0.5) / double(w);
+                        const double ny = (double(y) + 0.5) / double(h);
+                        weight = brush_masks[li].sample(nx, ny);
+                        if (layer.invert) weight = 1.0 - weight;
+                    } else {
+                        weight = mask_weight(layer, x, y, w, h);
+                    }
+                    if (precise) grade_pixel<double>(pixel, layer, weight);
+                    else grade_pixel<float>(pixel, layer, float(weight));
                 }
-                grade_pixel(pixel, layer, weight);
             }
         }
-    }
+    });
+    if (timing)
+        timing->grade_ms = std::chrono::duration<double, std::milli>(
+                               std::chrono::steady_clock::now() - graded).count();
 }
 
 }  // namespace spkhost

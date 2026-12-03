@@ -14,6 +14,7 @@
 
 #include "subject_mask.hpp"
 
+#include "local_adjust.hpp"
 #include "segmentation_model.hpp"
 
 #include <algorithm>
@@ -23,6 +24,7 @@
 #include <limits>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 
 namespace spkhost {
@@ -439,7 +441,11 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
     // dropped: upstream conversions can leave those in a linear buffer and
     // they are not a colour.
     std::vector<float> small(n * 3);
-    for (uint32_t y = 0; y < mh; ++y) {
+    // Each output row reads a disjoint source band and writes its own pixels,
+    // in the same order as the single-threaded loop.
+    const unsigned threads = local_worker_count(mh, mw);
+    auto fill_rows = [&](uint32_t y_begin, uint32_t y_end) {
+    for (uint32_t y = y_begin; y < y_end; ++y) {
         const uint32_t y0 = uint32_t((uint64_t(y) * h) / mh);
         uint32_t y1 = uint32_t((uint64_t(y + 1) * h) / mh);
         if (y1 <= y0) y1 = std::min(h, y0 + 1);
@@ -463,6 +469,18 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
             dst[1] = float(sum[1] * inv);
             dst[2] = float(sum[2] * inv);
         }
+    }
+    };
+    if (threads <= 1) fill_rows(0, mh);
+    else {
+        std::vector<std::thread> pool;
+        const uint32_t step = (mh + threads - 1) / threads;
+        for (unsigned t = 0; t < threads; ++t) {
+            const uint32_t y0 = t * step, y1 = std::min(mh, y0 + step);
+            if (y0 >= y1) break;
+            pool.emplace_back(fill_rows, y0, y1);
+        }
+        for (std::thread& th : pool) th.join();
     }
 
     std::vector<Lab> lab(n);

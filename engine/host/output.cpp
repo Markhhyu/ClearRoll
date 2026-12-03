@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <zlib.h>
 #include <ctime>
 #include <thread>
@@ -276,16 +277,89 @@ void OutputTransform::to_linear(const uint16_t* rgba16, uint32_t w, uint32_t h, 
     });
 }
 
+// sRGB (and the other transfer curves) are monotonic. A table of the exact
+// quantised code at i/N and (i+1)/N answers every sample whose two neighbours
+// agree without calling pow; a bin that straddles a code boundary falls back
+// to cctf_encode_mode, so the code matches lround of the precise curve.
+struct EncodeLut {
+    uint32_t mode = 0;
+    int levels = 0;
+    int n = 0;
+    std::vector<uint16_t> code;
+};
+
+int exact_encoded_code(float v, uint32_t mode, int levels) {
+    // The same expression encode_rgba8 / encode_rgba16 used per pixel: lround
+    // of the float product, not a double product, so a bin that agrees with
+    // both endpoints is the code that expression would have returned.
+    if (!(v > 0.0f)) return 0;
+    if (v >= 1.0f) return levels - 1;
+    const float e = std::clamp(cctf_encode_mode(v, mode), 0.0f, 1.0f);
+    const int code = int(std::lround(e * float(levels - 1)));
+    if (code < 0) return 0;
+    if (code >= levels) return levels - 1;
+    return code;
+}
+
+const EncodeLut& encode_lut(uint32_t mode, int levels) {
+    static std::mutex mu;
+    static EncodeLut cache[8];
+    const int slot = int(mode > 4 ? 4 : mode) + (levels > 256 ? 4 : 0);
+    std::lock_guard<std::mutex> lock(mu);
+    EncodeLut& lut = cache[slot];
+    if (lut.levels == levels && lut.mode == mode && !lut.code.empty()) return lut;
+    lut.mode = mode;
+    lut.levels = levels;
+    // 8-bit output has 256 codes, so 2^16 bins almost never straddle one.
+    // 16-bit output needs a finer table or nearly every bin would straddle.
+    lut.n = levels > 256 ? (1 << 20) : (1 << 16);
+    lut.code.resize(size_t(lut.n) + 1);
+    for (int i = 0; i <= lut.n; ++i)
+        lut.code[size_t(i)] = uint16_t(exact_encoded_code(float(i) / float(lut.n), mode, levels));
+    return lut;
+}
+
+uint16_t encoded_code(float v, const EncodeLut& lut) {
+    if (!(v > 0.0f)) return 0;
+    if (v >= 1.0f) return uint16_t(lut.levels - 1);
+    const float x = v * float(lut.n);
+    int i = int(x);
+    if (i < 0) i = 0;
+    if (i >= lut.n) i = lut.n - 1;
+    const uint16_t a = lut.code[size_t(i)];
+    const uint16_t b = lut.code[size_t(i) + 1];
+    if (a == b) return a;
+    return uint16_t(exact_encoded_code(v, lut.mode, lut.levels));
+}
+
+bool output_encode_lut_self_check() {
+    for (uint32_t mode : {0u, 1u, 2u, 3u}) {
+        for (int levels : {256, 65536}) {
+            const EncodeLut& lut = encode_lut(mode, levels);
+            for (int i = 0; i <= 4096; ++i) {
+                const float v = float(i) / 4096.0f;
+                if (encoded_code(v, lut) != uint16_t(exact_encoded_code(v, mode, levels))) return false;
+            }
+            uint32_t rng = 1;
+            for (int n = 0; n < 20000; ++n) {
+                rng = rng * 1664525u + 1013904223u;
+                const float v = float(rng >> 8) / float(1 << 24);
+                if (encoded_code(v, lut) != uint16_t(exact_encoded_code(v, mode, levels))) return false;
+            }
+        }
+    }
+    return true;
+}
+
 void OutputTransform::encode_rgba8(const std::vector<float>& rgb, std::vector<uint8_t>& rgba) const {
     const size_t n = rgb.size() / 3;
     rgba.resize(n * 4);
     const uint32_t rows = uint32_t((n + 4095) / 4096);
     parallel(rows, [&](uint32_t r0, uint32_t r1) {
+        const EncodeLut& lut = encode_lut(dst_mode_, 256);
         for (size_t p = size_t(r0) * 4096; p < std::min(n, size_t(r1) * 4096); ++p) {
-            for (int c = 0; c < 3; ++c) {
-                const float e = cctf_encode_mode(rgb[p * 3 + c], dst_mode_);
-                rgba[p * 4 + c] = uint8_t(std::lround(std::clamp(e, 0.0f, 1.0f) * 255.0f));
-            }
+            for (int c = 0; c < 3; ++c)
+                rgba[p * 4 + c] = uint8_t(encoded_code(rgb[p * 3 + c], lut));
             rgba[p * 4 + 3] = 255;
         }
     });
@@ -296,11 +370,10 @@ void OutputTransform::encode_rgba16(const std::vector<float>& rgb, std::vector<u
     rgba.resize(n * 4);
     const uint32_t rows = uint32_t((n + 4095) / 4096);
     parallel(rows, [&](uint32_t r0, uint32_t r1) {
+        const EncodeLut& lut = encode_lut(dst_mode_, 65536);
         for (size_t p = size_t(r0) * 4096; p < std::min(n, size_t(r1) * 4096); ++p) {
-            for (int c = 0; c < 3; ++c) {
-                const float e = cctf_encode_mode(rgb[p * 3 + c], dst_mode_);
-                rgba[p * 4 + c] = uint16_t(std::lround(std::clamp(e, 0.0f, 1.0f) * 65535.0f));
-            }
+            for (int c = 0; c < 3; ++c)
+                rgba[p * 4 + c] = encoded_code(rgb[p * 3 + c], lut);
             rgba[p * 4 + 3] = 65535;
         }
     });

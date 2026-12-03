@@ -6,17 +6,24 @@
 #include <bit>
 #include <cctype>
 #include <cmath>
+#include <csetjmp>
+#include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <limits>
 #include <memory>
 #include <thread>
+
+#include <jpeglib.h>
 
 #include <libraw/libraw.h>
 
 #include "io/raw_camera.hpp"
 #include "io/raw_decoder.hpp"
 #include "platform.hpp"
+#include "jpeg_offheap.hpp"
 #include "stb_image.h"
 #include "tiff_ifd.hpp"
 #include "white_balance.hpp"
@@ -906,6 +913,148 @@ static void shrink_rgb(std::vector<float>& rgb, uint32_t& w, uint32_t& h, uint32
     w = dw; h = dh;
 }
 
+int jpeg_thumbnail_scale_denom(uint32_t width, uint32_t height, uint32_t long_edge) {
+    if (long_edge == 0 || width == 0 || height == 0) return 1;
+    const uint32_t side = std::max(width, height);
+    int denom = 1;
+    for (int candidate : {2, 4, 8}) {
+        if (side / uint32_t(candidate) >= long_edge) denom = candidate;
+        else break;
+    }
+    return denom;
+}
+
+namespace {
+
+struct JpegJump {
+    jpeg_error_mgr pub;
+    jmp_buf jump;
+};
+
+void jpeg_throw(j_common_ptr cinfo) {
+    std::longjmp(reinterpret_cast<JpegJump*>(cinfo->err)->jump, 1);
+}
+
+const char* thumb_jpeg_mode() {
+    const char* env = std::getenv("SPEKTRALAB_THUMB_JPEG");
+    if (!env || !*env || std::strcmp(env, "scaled") == 0) return "scaled";
+    if (std::strcmp(env, "full") == 0 || std::strcmp(env, "stb") == 0) return env;
+    return "scaled";
+}
+
+// RGB8 via libjpeg-turbo. `long_edge` 0 decodes the full image. A failure
+// leaves the caller's buffers alone so the stb path can still try.
+bool decode_jpeg_turbo(const uint8_t* data, size_t size, uint32_t long_edge,
+                       std::vector<uint8_t>& rgb, uint32_t& w, uint32_t& h, std::string& error,
+                       uint8_t** adopted = nullptr) {
+    if (!data || size == 0 || size > std::numeric_limits<unsigned long>::max()) {
+        error = "jpeg: empty buffer";
+        return false;
+    }
+    jpeg_decompress_struct info{};
+    JpegJump err{};
+    info.err = jpeg_std_error(&err.pub);
+    err.pub.error_exit = jpeg_throw;
+    // malloc, not a std::vector: longjmp does not run destructors.
+    uint8_t* volatile raw = nullptr;
+    if (setjmp(err.jump)) {
+        host_image_free(raw);
+        jpeg_destroy_decompress(&info);
+        error = "jpeg decode failed";
+        return false;
+    }
+    jpeg_create_decompress(&info);
+    // The stock manager mallocs the coefficient and sample buffers. A full-frame
+    // thumbnail then leaves a few hundred MB on the CRT free list, and the next
+    // RAW decode in this process gets slower (measured 624 ms -> 1447 / 3814).
+    if (!install_jpeg_offheap(&info)) {
+        jpeg_destroy_decompress(&info);
+        error = "jpeg: out of memory";
+        return false;
+    }
+    jpeg_mem_src(&info, data, static_cast<unsigned long>(size));
+    jpeg_read_header(&info, TRUE);
+    const char* mode = thumb_jpeg_mode();
+    const int denom = std::strcmp(mode, "full") == 0
+        ? 1
+        : jpeg_thumbnail_scale_denom(info.image_width, info.image_height, long_edge);
+    info.scale_num = 1;
+    info.scale_denom = denom;
+    info.out_color_space = JCS_RGB;
+    info.dct_method = JDCT_ISLOW;
+    jpeg_start_decompress(&info);
+    w = info.output_width;
+    h = info.output_height;
+    if (info.output_components != 3 || w == 0 || h == 0 ||
+        size_t(w) > (std::numeric_limits<size_t>::max() / 3) / h) {
+        jpeg_abort_decompress(&info);
+        jpeg_destroy_decompress(&info);
+        error = "jpeg: unexpected output";
+        return false;
+    }
+    const size_t bytes = size_t(w) * h * 3;
+    raw = static_cast<uint8_t*>(host_image_alloc(bytes));
+    if (!raw) {
+        jpeg_abort_decompress(&info);
+        jpeg_destroy_decompress(&info);
+        error = "jpeg: out of memory";
+        return false;
+    }
+    while (info.output_scanline < info.output_height) {
+        JSAMPROW row = raw + size_t(info.output_scanline) * w * 3;
+        if (jpeg_read_scanlines(&info, &row, 1) != 1) {
+            jpeg_abort_decompress(&info);
+            jpeg_destroy_decompress(&info);
+            host_image_free(raw);
+            error = "jpeg: short read";
+            return false;
+        }
+    }
+    jpeg_finish_decompress(&info);
+    jpeg_destroy_decompress(&info);
+    if (adopted) {
+        *adopted = raw;
+        raw = nullptr;
+        return true;
+    }
+    rgb.assign(raw, raw + bytes);
+    host_image_free(raw);
+    raw = nullptr;
+    return true;
+}
+
+// Area-shrink 8-bit codes to the thumbnail edge without parking the full
+// float image on the process heap. resize_area is unchanged, so the small
+// result matches a float promotion followed by shrink_rgb.
+void shrink_codes(const uint8_t* pix, uint32_t w, uint32_t h, uint32_t long_edge,
+                  std::vector<float>& dst, uint32_t& dw, uint32_t& dh) {
+    fit_long_edge(w, h, long_edge, dw, dh);
+    const size_t n = size_t(w) * h * 3;
+    const bool huge = n >= (size_t(1) << 20);
+    float* big = huge ? static_cast<float*>(host_image_alloc(n * sizeof(float))) : nullptr;
+    std::vector<float> local;
+    float* src = big;
+    if (!src) {
+        local.resize(n);
+        src = local.data();
+    }
+    for (size_t i = 0; i < n; ++i) src[i] = float(pix[i]);
+    if (dw == w && dh == h) {
+        dst.assign(src, src + n);
+    } else {
+        resize_area(src, w, h, 3, dw, dh, dst);
+    }
+    host_image_free(big);
+}
+
+void codes_from_jpeg(const std::vector<uint8_t>& pix, Raster& out) {
+    out.codes = 256;
+    out.rgb.resize(pix.size());
+    for (size_t i = 0; i < pix.size(); ++i) out.rgb[i] = float(pix[i]);
+}
+
+}  // namespace
+
 bool thumbnail(const fs::path& path, uint32_t long_edge, Rgba8& out, std::string& source, std::string& error, bool embedded_only) {
     if (embedded_only && sniff_kind(path) != FileKind::Raw) {
         error = std::string(kUnsupportedPrefix) + "embedded_only thumbnails require a RAW file";
@@ -959,13 +1108,25 @@ bool thumbnail(const fs::path& path, uint32_t long_edge, Rgba8& out, std::string
         if (raw->unpack_thumb_ex(pick) == LIBRAW_SUCCESS) {
             const auto& th = raw->imgdata.thumbnail;
             if (th.tformat == LIBRAW_THUMBNAIL_JPEG && th.thumb) {
-                int iw, ih, comp;
-                std::unique_ptr<stbi_uc, void (*)(void*)> px(
-                    stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(th.thumb), int(th.tlength), &iw, &ih, &comp, 3),
-                    stbi_image_free);
-                if (px) {
-                    w = uint32_t(iw); h = uint32_t(ih);
-                    rgb.assign(px.get(), px.get() + size_t(w) * h * 3);
+                std::vector<uint8_t> pix;
+                uint32_t iw = 0, ih = 0;
+                std::string jerr;
+                const uint8_t* bytes = reinterpret_cast<const uint8_t*>(th.thumb);
+                uint8_t* adopted = nullptr;
+                if (std::strcmp(thumb_jpeg_mode(), "stb") != 0 &&
+                    decode_jpeg_turbo(bytes, th.tlength, long_edge, pix, iw, ih, jerr, &adopted)) {
+                    shrink_codes(adopted, iw, ih, long_edge, rgb, w, h);
+                    host_image_free(adopted);
+                } else {
+                    host_image_free(adopted);
+                    int sw = 0, sh = 0, comp = 0;
+                    stbi_uc* px = stbi_load_from_memory(bytes, int(th.tlength), &sw, &sh, &comp, 3);
+                    if (px && sw > 0 && sh > 0) {
+                        shrink_codes(px, uint32_t(sw), uint32_t(sh), long_edge, rgb, w, h);
+                        stbi_image_free(px);
+                    } else if (px) {
+                        stbi_image_free(px);
+                    }
                 }
             } else if (th.tformat == LIBRAW_THUMBNAIL_BITMAP && th.thumb && th.tcolors == 3 &&
                        th.tlength >= unsigned(th.twidth) * th.theight * 3) {
@@ -1028,7 +1189,51 @@ bool thumbnail(const fs::path& path, uint32_t long_edge, Rgba8& out, std::string
         return true;
     }
     Raster r;
-    if (!read_raster(path, probe.kind, r, false, error)) return false;
+    bool jpeg_ready = false;
+    if (probe.kind == FileKind::Jpeg && std::strcmp(thumb_jpeg_mode(), "stb") != 0) {
+        std::vector<uint8_t> file;
+        std::vector<uint8_t> pix;
+        uint32_t jw = 0, jh = 0;
+        std::string jerr;
+        uint8_t* adopted = nullptr;
+        if (read_file(path, file, error) &&
+            decode_jpeg_turbo(file.data(), file.size(), long_edge, pix, jw, jh, jerr, &adopted)) {
+            jpeg_segments(file, r.icc, r.meta);
+            uint32_t dw = 0, dh = 0;
+            shrink_codes(adopted, jw, jh, long_edge, r.rgb, dw, dh);
+            host_image_free(adopted);
+            r.width = dw;
+            r.height = dh;
+            r.codes = 256;
+            jpeg_ready = true;
+            error.clear();
+        } else {
+            host_image_free(adopted);
+            error.clear();
+        }
+    } else if (probe.kind == FileKind::Jpeg) {
+        // stb keeps the old decoder, but the full-frame uint8 and the float
+        // promotion still have to stay off the process heap. See host_image_alloc.
+        std::vector<uint8_t> file;
+        if (read_file(path, file, error)) {
+            int iw = 0, ih = 0, comp = 0;
+            stbi_uc* px = stbi_load_from_memory(file.data(), int(file.size()), &iw, &ih, &comp, 3);
+            if (px && iw > 0 && ih > 0) {
+                jpeg_segments(file, r.icc, r.meta);
+                uint32_t dw = 0, dh = 0;
+                shrink_codes(px, uint32_t(iw), uint32_t(ih), long_edge, r.rgb, dw, dh);
+                stbi_image_free(px);
+                r.width = dw;
+                r.height = dh;
+                r.codes = 256;
+                jpeg_ready = true;
+                error.clear();
+            } else if (px) {
+                stbi_image_free(px);
+            }
+        }
+    }
+    if (!jpeg_ready && !read_raster(path, probe.kind, r, false, error)) return false;
     std::string note;
     RgbSpace space = raster_space(r, &note);
     if (!note.empty()) {

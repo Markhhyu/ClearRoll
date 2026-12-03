@@ -109,6 +109,13 @@ bool decode_linear_prophoto(const std::filesystem::path& path, const DecodeOptio
 bool thumbnail(const std::filesystem::path& path, uint32_t long_edge, Rgba8& out,
                std::string& source, std::string& error, bool embedded_only = false);
 
+// libjpeg's DCT scale is 1, 1/2, 1/4 or 1/8. This is the coarsest of those
+// whose long side is still at least `long_edge` (1 when the request is larger
+// than half the image, or when `long_edge` is 0). The thumbnail then area-shrinks
+// the rest of the way. SPEKTRALAB_THUMB_JPEG=stb keeps the stb decoder;
+// `full` uses libjpeg without this scale.
+int jpeg_thumbnail_scale_denom(uint32_t width, uint32_t height, uint32_t long_edge);
+
 // --- helpers shared with the writers ---------------------------------------
 
 // Area-average resize of an interleaved float image.
