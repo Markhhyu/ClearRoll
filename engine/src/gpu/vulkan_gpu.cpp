@@ -5,8 +5,11 @@
 // command buffer. `flush`, a host readback, a synchronous copy or upload, and
 // pool trim submit that buffer and wait on a fence. A buffer named by the
 // open buffer stays out of the reuse set until that wait, which is the same
-// rule the Metal backend keeps with `pending_`. SPEKTRAFILM_VULKAN_SYNC_DISPATCH=1
-// submits every dispatch on its own, for an A/B against the batched path.
+// rule the Metal backend keeps with `pending_`. The default submits every
+// dispatch on its own. SPEKTRAFILM_VULKAN_SYNC_DISPATCH=0 opts into batching.
+// On an RTX the film graph already flushes at every node, and holding the
+// submits made the first 2048 px preview bimodal (about 270 ms or about
+// 850 ms) and never faster than the sync path.
 // Native texture export is still a later step.
 //
 // Built everywhere but Apple (Windows and Linux), and on macOS only for parity
@@ -168,8 +171,17 @@ public:
     explicit VulkanGpu(std::string shader_dir) : shader_dir_(std::move(shader_dir)) {
         const char* timing = std::getenv("SPEKTRAFILM_TRANSFER_TIMINGS");
         transfer_timings_ = timing && *timing && std::strcmp(timing, "0") != 0;
+        // Sync is the default. Recording every kernel into one command buffer
+        // until flush was slower on an RTX 4070 laptop: a 2048 px first preview
+        // was bimodal at 292 / 841 / 848 ms against a steady 266 ms with one
+        // submit per dispatch, and the full frame and the cached re-render
+        // were slower too. The film graph already flushes every node so planes
+        // can be reused; a batch on top of that holds each inline constant's
+        // device allocation and compiles the next pipeline while that command
+        // buffer is still open. SPEKTRAFILM_VULKAN_SYNC_DISPATCH=0 opts into
+        // the batched path for another measurement.
         const char* sync = std::getenv("SPEKTRAFILM_VULKAN_SYNC_DISPATCH");
-        sync_dispatch_ = sync && std::strcmp(sync, "1") == 0;
+        sync_dispatch_ = !(sync && std::strcmp(sync, "0") == 0);
     }
 
     ~VulkanGpu() override {
@@ -374,6 +386,7 @@ public:
         descriptors.pPoolSizes = &pool_size;
         result = vkCreateDescriptorPool(device_, &descriptors, nullptr, &descriptor_pool_);
         if (result != VK_SUCCESS) { error = vk_error("vkCreateDescriptorPool", result); return false; }
+        std::fprintf(stderr, "vulkan dispatch: %s\n", sync_dispatch_ ? "sync" : "batched");
         return true;
     }
 
@@ -728,6 +741,15 @@ public:
         // Re-checked once the queue is ours: the check above ran before any
         // wait, and the loss may have been recorded by whoever held this lock.
         if (!device_usable(error)) return false;
+        // A pipeline that has not been built yet is compiled here, on the CPU.
+        // Doing that while a command buffer is still recording stalled the
+        // first preview (the batched runs that landed near 850 ms). Submit
+        // what is already recorded, then compile.
+        if (batch_recording_ && pipelines_.find(spec->name) == pipelines_.end()) {
+            if (!finish_batch(error)) return false;
+        }
+        ComputePipeline* pipeline = get_pipeline(*spec, error);
+        if (!pipeline) return false;
         // Inline constants are copied into this batch. Hold the references in a
         // local vector until the dispatch that reads them is recorded:
         // allocate_set may submit the batch (and drop batch_inflight_) when the
@@ -754,8 +776,6 @@ public:
             }
             bound[i] = b;
         }
-        ComputePipeline* pipeline = get_pipeline(*spec, error);
-        if (!pipeline) return false;
         if (!begin_batch(error)) return false;
         VkDescriptorSet set = VK_NULL_HANDLE;
         if (!allocate_set(*pipeline, spec->bindings, set, error)) return false;
