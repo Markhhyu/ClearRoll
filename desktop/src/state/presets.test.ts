@@ -13,6 +13,9 @@ const sidecar = {
 
 const setParams = vi.fn();
 const setAdjustments = vi.fn();
+const sessionFake = vi.hoisted(() => ({ setState: vi.fn() }));
+const packFake = vi.hoisted(() => ({ presets: vi.fn() }));
+vi.mock('../ports/packs', () => ({ packPort: () => packFake }));
 
 vi.mock('../platform', () => ({
   platform: () => ({
@@ -24,7 +27,7 @@ vi.mock('../platform', () => ({
 }));
 
 vi.mock('./session', () => ({
-  sessionStore: { getState: () => ({ sidecar }) },
+  sessionStore: { getState: () => ({ sidecar }), setState: sessionFake.setState },
   setParams: (fn: (p: typeof sidecar.params) => typeof sidecar.params) => {
     const next = fn(sidecar.params);
     setParams(next);
@@ -42,6 +45,8 @@ describe('presets state', () => {
     writes.length = 0;
     setParams.mockClear();
     setAdjustments.mockClear();
+    sessionFake.setState.mockClear();
+    packFake.presets.mockResolvedValue([]);
     presetsStore.setState({ presets: [], ready: false, error: null });
   });
 
@@ -69,6 +74,24 @@ describe('presets state', () => {
     expect(setParams).toHaveBeenCalledWith(expect.objectContaining({ filmStock: 'kodak_portra_800' }));
     expect(setAdjustments).toHaveBeenCalledWith(expect.objectContaining({ contrast: 12 }));
     expect(applyPreset('missing')).toBe(false);
+  });
+
+  it('lists a pack preset and records its ref when applied', async () => {
+    packFake.presets.mockResolvedValue([{
+      pack: { id: 'org.example.looks', version: '1.0.0', name: 'Looks' },
+      payload: { schemaVersion: 1, kind: 'edit', name: 'Warm negative', params: { filmStock: 'kodak_portra_400' }, adjustments: {} },
+    }]);
+    await bootPresets();
+    const preset = presetsStore.getState().presets[0]!;
+    expect(preset.pack).toEqual({ id: 'org.example.looks', version: '1.0.0' });
+    expect(preset.name).toBe('Warm negative');
+    expect(preset.params.filmStock).toBe('kodak_portra_400');
+    expect(applyPreset(preset.id)).toBe(true);
+    expect(sessionFake.setState).toHaveBeenCalledWith({
+      sidecar: expect.objectContaining({ packs: { preset: { id: 'org.example.looks', version: '1.0.0' } } }),
+    });
+    await deletePreset(preset.id);
+    expect(presetsStore.getState().presets.some((p) => p.id === preset.id)).toBe(true);
   });
 
   it('deletes a preset and persists the removal', async () => {

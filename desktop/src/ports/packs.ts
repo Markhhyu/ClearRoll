@@ -27,6 +27,11 @@ export interface InstalledPack {
   readonly stocks?: PackStock[];
 }
 
+export interface PackPreset {
+  readonly pack: { id: string; version: string; name?: string | null };
+  readonly payload: unknown;
+}
+
 export interface PackInstallResult {
   readonly id: string;
   readonly version: string;
@@ -40,6 +45,8 @@ export interface PackPort {
   uninstall(id: string): Promise<void>;
   /** The `files` directories for these exact pack versions, if on disk. */
   profileRoots(refs: readonly { id: string; version: string }[]): Promise<string[]>;
+  /** Edit presets from every installed preset pack's active version. */
+  presets(): Promise<PackPreset[]>;
 }
 
 const disabled: PackPort = {
@@ -47,6 +54,7 @@ const disabled: PackPort = {
   list: async () => ({ root: '', packs: [] }),
   uninstall: async () => { throw new Error('content packs require the desktop app'); },
   profileRoots: async () => [],
+  presets: async () => [],
 };
 
 let installed: PackPort | null = null;

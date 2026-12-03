@@ -345,6 +345,38 @@ fn stocks_of(dir: &Path, manifest: &Value, id: &str, version: &str) -> Vec<Value
     out
 }
 
+/** Edit presets from the active version of every installed preset pack. */
+fn preset_payloads(root: &Path) -> Result<Vec<Value>, String> {
+    let index = read_index(root)?;
+    let empty = serde_json::Map::new();
+    let packs = index.get("packs").and_then(Value::as_object).unwrap_or(&empty);
+    let mut out = Vec::new();
+    for (id, entry) in packs {
+        let active = entry.get("active").and_then(Value::as_str).unwrap_or_default();
+        if active.is_empty() { continue; }
+        let dir = root.join(id).join(active);
+        let manifest: Value = match fs::read(dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            Some(m) => m,
+            None => continue,
+        };
+        if manifest.get("kind").and_then(Value::as_str) != Some("preset") { continue; }
+        for file in manifest.get("files").and_then(Value::as_array).into_iter().flatten() {
+            let rel = match file.get("path").and_then(Value::as_str) { Some(p) => p, None => continue };
+            if !rel.starts_with("files/") || !rel.ends_with(".json") { continue; }
+            let payload: Value = match fs::read(dir.join(rel)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                Some(v) => v,
+                None => continue,
+            };
+            if payload.get("kind").and_then(Value::as_str) != Some("edit") { continue; }
+            out.push(json!({
+                "pack": { "id": id, "version": active, "name": manifest.get("name").cloned().unwrap_or(Value::Null) },
+                "payload": payload,
+            }));
+        }
+    }
+    Ok(out)
+}
+
 pub fn list(root: &Path) -> Result<Value, String> {
     let index = read_index(root)?;
     let empty = serde_json::Map::new();
@@ -429,6 +461,11 @@ pub struct PackRefInput {
 
 /** The `files` directory of each referenced pack version, oldest first. */
 #[tauri::command]
+pub fn pack_presets(app: AppHandle) -> Result<Vec<Value>, String> {
+    preset_payloads(&packs_root(&app)?)
+}
+
+#[tauri::command]
 pub fn pack_profile_roots(app: AppHandle, refs: Vec<PackRefInput>) -> Result<Vec<String>, String> {
     let root = packs_root(&app)?;
     let mut out = Vec::new();
@@ -492,6 +529,23 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
+    fn preset_zip(id: &str, payload: &[u8]) -> Vec<u8> {
+        let manifest = json!({
+            "schemaVersion": 1, "id": id, "name": "Preset pack", "version": "1.0.0",
+            "kind": "preset", "app": ">=2.4 <3", "license": "CC0-1.0",
+            "author": { "name": "Tests" }, "description": "A preset fixture.",
+            "provenance": { "source": "none", "status": "unsourced", "method": "fixture" },
+            "files": [{ "path": "files/preset.json", "sha256": sha256_hex(payload), "size": payload.len() }],
+        });
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default();
+        writer.start_file("manifest.json", options).unwrap();
+        writer.write_all(serde_json::to_string(&manifest).unwrap().as_bytes()).unwrap();
+        writer.start_file("files/preset.json", options).unwrap();
+        writer.write_all(payload).unwrap();
+        writer.finish().unwrap().into_inner()
+    }
+
     fn temp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("spk-packs-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -517,6 +571,18 @@ mod tests {
         let zip = pack_zip(b"hello", Some("0".repeat(64)));
         assert!(install_archive(&root, &zip, "x", &HashSet::new()).is_err());
         assert!(!root.join("org.example.test-pack/1.0.0").exists());
+    }
+
+    #[test]
+    fn lists_edit_presets_from_a_preset_pack() {
+        let root = temp_root("presets");
+        let payload = br#"{"schemaVersion":1,"kind":"edit","name":"Warm negative","params":{"filmStock":"portra"},"adjustments":{}}"#;
+        let zip = preset_zip("org.example.looks", payload);
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        let presets = preset_payloads(&root).unwrap();
+        assert_eq!(presets.len(), 1);
+        assert_eq!(presets[0]["payload"]["name"], "Warm negative");
+        assert_eq!(presets[0]["pack"]["id"], "org.example.looks");
     }
 
     #[test]
