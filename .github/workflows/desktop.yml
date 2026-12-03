@@ -17,6 +17,15 @@
 #   release-windows       explicit workflow_dispatch only, all jobs green:
 #                         a frozen Windows-only pre-release, never a macOS tag.
 #
+# What runs when. A selector looks at the changed files. The engine builds,
+# the installers, the host DLL import check (inside the cross build) and the
+# silent install plus host hello run when the host or the package can change:
+# engine/**, the root CMakeLists.txt, desktop/src-tauri/**, desktop/scripts/**,
+# desktop/package.json and its lockfile, license/**, .github/scripts/**, or
+# this workflow. They also run on a v* tag and on workflow_dispatch. Frontend
+# checks run when desktop/** changes, apart from markdown and desktop/docs/**.
+# A docs-only push runs the selector and nothing else here.
+#
 # What a hosted runner cannot tell us: anything about a real GPU (no Vulkan
 # driver on the Windows runner, lavapipe on Linux), whole-image parity with
 # Metal (needs a Mac and the Python oracle), or named camera RAWs (the tests
@@ -29,9 +38,12 @@ name: Desktop (Linux, Windows)
 # 3.0.0 consolidates the desktop port on main; continue checking its legacy
 # branch and run the release feature branch gates before merging. The separate
 # Windows pre-release publish job keeps its existing explicit dispatch guard.
+# v* tags run the full safety net; path filters are not applied to tag pushes,
+# and the selector forces every job anyway.
 on:
   push:
     branches: [main, Windows_Linux, feat/arch-and-l1-packs]
+    tags: ['v*']
   pull_request:
     branches: [main, Windows_Linux]
   workflow_dispatch:
@@ -42,9 +54,12 @@ on:
         required: false
         default: false
 
+# Push and pull_request for the same branch share a group, so a second push
+# cancels the run already in progress. A manual dispatch has its own group:
+# a publish must not be cancelled by a push to that branch.
 concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: read
@@ -57,10 +72,44 @@ env:
     libxdo-dev libssl-dev patchelf file build-essential
 
 jobs:
+  changes:
+    name: Select jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      safety_net: ${{ steps.filter.outputs.safety_net }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Classifier cases
+        run: bash .github/scripts/ci-changed-paths.test.sh
+
+      - name: Classify the change
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BEFORE_SHA: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/ci-changed-paths.sh
+
   engine-linux:
     name: Engine + host (Linux, lavapipe)
+    needs: changes
+    if: needs.changes.outputs.safety_net == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 800M
+      CCACHE_COMPRESS: "1"
+      CCACHE_COMPILERCHECK: content
+      CCACHE_BASEDIR: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v4
 
@@ -69,7 +118,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build nasm glslang-tools \
-            libvulkan1 mesa-vulkan-drivers vulkan-tools python3 python3-venv pkg-config
+            libvulkan1 mesa-vulkan-drivers vulkan-tools python3 python3-venv pkg-config \
+            ccache
+          # /usr/lib/ccache holds compiler names symlinked to ccache, so cmake
+          # and the meson codec builds both go through it. Configure still
+          # runs from an empty tree; only unchanged objects are replayed.
+          if [[ -d /usr/lib/ccache ]]; then
+            echo "/usr/lib/ccache" >> "$GITHUB_PATH"
+          fi
           python3 -m venv "$RUNNER_TEMP/spk-build-python"
           "$RUNNER_TEMP/spk-build-python/bin/pip" install meson==1.9.2
           echo "$RUNNER_TEMP/spk-build-python/bin" >> "$GITHUB_PATH"
@@ -83,8 +139,20 @@ jobs:
           path: build/deps
           key: engine-deps-${{ runner.os }}-native-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
 
+      # The primary key includes the commit so the updated objects are saved.
+      # restore-keys picks up the previous run's cache.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-linux-native-${{ github.sha }}
+          restore-keys: |
+            ccache-linux-native-
+
       - name: Build, CTest, host smoke
-        run: engine/build-linux.sh --test
+        run: |
+          ccache -z
+          engine/build-linux.sh --test
+          ccache -s
 
       - uses: actions/setup-node@v4
         with:
@@ -112,8 +180,16 @@ jobs:
 
   engine-windows-cross:
     name: Engine + host (Windows x64, cross-built)
+    needs: changes
+    if: needs.changes.outputs.safety_net == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 800M
+      CCACHE_COMPRESS: "1"
+      CCACHE_COMPILERCHECK: content
+      CCACHE_BASEDIR: ${{ github.workspace }}
     steps:
       # The ISNet subject model is tracked through Git LFS. A checkout without
       # it stages the 134-byte pointer into the host bundle, and v2.1.0 shipped
@@ -130,7 +206,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build nasm glslang-tools python3 python3-venv pkg-config \
             g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 \
-            wine wine64 xvfb xauth libvulkan1 mesa-vulkan-drivers   # `wine` is the command; wine64 alone does not provide it
+            wine wine64 xvfb xauth libvulkan1 mesa-vulkan-drivers ccache   # `wine` is the command; wine64 alone does not provide it
+          # The Ubuntu ccache package symlinks the host compilers only. The
+          # cross toolchain file finds the MinGW compilers on PATH, so those
+          # names have to be symlinks too or the 5 minute compile is missed.
+          sudo mkdir -p /usr/lib/ccache
+          for c in x86_64-w64-mingw32-gcc-posix x86_64-w64-mingw32-g++-posix \
+                   x86_64-w64-mingw32-gcc x86_64-w64-mingw32-g++; do
+            if [[ -x "/usr/bin/$c" && ! -e "/usr/lib/ccache/$c" ]]; then
+              sudo ln -s /usr/bin/ccache "/usr/lib/ccache/$c"
+            fi
+          done
+          echo "/usr/lib/ccache" >> "$GITHUB_PATH"
           python3 -m venv "$RUNNER_TEMP/spk-build-python"
           "$RUNNER_TEMP/spk-build-python/bin/pip" install meson==1.9.2
           echo "$RUNNER_TEMP/spk-build-python/bin" >> "$GITHUB_PATH"
@@ -140,12 +227,24 @@ jobs:
           path: build/deps
           key: engine-deps-${{ runner.os }}-cross-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
 
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-linux-mingw-${{ github.sha }}
+          restore-keys: |
+            ccache-linux-mingw-
+
       - name: Dependency setup regression tests
         run: python3 -m unittest discover -s engine/tests -p 'test_*codec*.py' -v
 
-      # Also fails if the exe imports anything but system DLLs.
+      # Also fails if the exe imports anything but system DLLs. That check
+      # stays in engine/build-windows-cross.sh; ccache does not change the
+      # link or the import table.
       - name: Cross-build spektralab-host.exe
-        run: engine/build-windows-cross.sh
+        run: |
+          ccache -z
+          engine/build-windows-cross.sh
+          ccache -s
 
       # winevulkan loads only through wine's X11 driver, hence xvfb-run; it
       # then forwards to the Linux loader, i.e. lavapipe.
@@ -168,6 +267,8 @@ jobs:
 
   engine-windows-msvc:
     name: Engine (Windows x64, MSVC, CTest)
+    needs: changes
+    if: needs.changes.outputs.safety_net == 'true'
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -300,6 +401,8 @@ jobs:
 
   desktop-checks:
     name: Frontend checks
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -325,6 +428,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+          cache-on-failure: true
 
       - run: npm ci
 
@@ -345,10 +449,26 @@ jobs:
         working-directory: desktop/src-tauri
         run: cargo test --locked
 
-      - name: Playwright (layout harness, in-page mock host)
+      # Every runner is a fresh VM, so Chromium was downloaded on every
+      # frontend run (the 6–9 minute step). The browser cache removes the
+      # download; the system libraries still have to be installed.
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+
+      - name: Playwright browsers
         run: |
-          npx playwright install --with-deps chromium
-          npm run test:e2e -- --workers=2 --reporter=line
+          if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" == "true" ]]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+
+      - name: Playwright (layout harness, in-page mock host)
+        run: npm run test:e2e -- --workers=2 --reporter=line
 
       - name: Keep the visible UI state for failed browser checks
         if: failure()
@@ -361,7 +481,14 @@ jobs:
 
   package-linux:
     name: Package (Linux .deb + AppImage)
-    needs: [engine-linux, desktop-checks]
+    needs: [changes, engine-linux, desktop-checks]
+    # An engine-only change skips the frontend job. Packaging still runs:
+    # the installer is the safety net around the new host. A frontend
+    # failure still stops the package.
+    if: >-
+      needs.changes.outputs.safety_net == 'true' &&
+      needs.engine-linux.result == 'success' &&
+      (needs.desktop-checks.result == 'success' || needs.desktop-checks.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -384,6 +511,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+          cache-on-failure: true
 
       - uses: actions/download-artifact@v4
         with:
@@ -414,6 +542,8 @@ jobs:
 
   desktop-windows-msvc:
     name: Rust library tests (Windows x64, MSVC)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: windows-2022
     timeout-minutes: 45
     defaults:
@@ -440,6 +570,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+          cache-on-failure: true
 
       - run: npm ci
 
@@ -452,7 +583,13 @@ jobs:
 
   package-windows:
     name: Package (Windows NSIS installer)
-    needs: [engine-windows-cross]
+    needs: [changes, engine-windows-cross]
+    # Reuses the cross-built host artifact. The silent install and the
+    # installed host's hello stay in this job; they run whenever the
+    # safety net does.
+    if: >-
+      needs.changes.outputs.safety_net == 'true' &&
+      needs.engine-windows-cross.result == 'success'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -469,6 +606,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+          cache-on-failure: true
 
       - uses: actions/download-artifact@v4
         with:
@@ -547,7 +685,19 @@ jobs:
   release-windows:
     name: Publish the Windows pre-release
     needs: [engine-linux, engine-windows-cross, engine-windows-msvc, desktop-checks, desktop-windows-msvc, package-linux, package-windows]
-    if: github.ref == 'refs/heads/Windows_Linux' && github.event_name == 'workflow_dispatch' && inputs.publish_windows
+    # A manual publish forces every job above. Require each of them to have
+    # succeeded; a custom if otherwise replaces the default success check.
+    if: >-
+      github.ref == 'refs/heads/Windows_Linux' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.publish_windows &&
+      needs.engine-linux.result == 'success' &&
+      needs.engine-windows-cross.result == 'success' &&
+      needs.engine-windows-msvc.result == 'success' &&
+      needs.desktop-checks.result == 'success' &&
+      needs.desktop-windows-msvc.result == 'success' &&
+      needs.package-linux.result == 'success' &&
+      needs.package-windows.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

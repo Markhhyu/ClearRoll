@@ -14,16 +14,24 @@
 
 name: Windows build
 
+# Path filters skip prose. A v* tag ignores paths and still compiles: the
+# release tag is the clean-machine MinGW check. -Fresh still drops the
+# CMake cache on every run; ccache only replays unchanged objects.
 on:
   push:
     branches: [main]
+    tags: ['v*']
     paths:
       - 'engine/**'
+      - 'CMakeLists.txt'
       - '.github/workflows/windows-build.yml'
+      - '!engine/**/*.md'
   pull_request:
     paths:
       - 'engine/**'
+      - 'CMakeLists.txt'
       - '.github/workflows/windows-build.yml'
+      - '!engine/**/*.md'
   workflow_dispatch:
 
 concurrency:
@@ -37,6 +45,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache-mingw
+          key: ccache-windows-mingw-${{ github.sha }}
+          restore-keys: |
+            ccache-windows-mingw-
+
       - name: MinGW toolchain and Vulkan build inputs
         uses: msys2/setup-msys2@v2
         with:
@@ -49,6 +65,7 @@ jobs:
             mingw-w64-x86_64-glslang
             mingw-w64-x86_64-vulkan-headers
             mingw-w64-x86_64-vulkan-loader
+            mingw-w64-x86_64-ccache
 
       - name: LibRaw 0.22.2 (official release + ARW6 overlay)
         shell: pwsh
@@ -77,6 +94,28 @@ jobs:
           if [ ! -f "$glslang" ]; then glslang=/mingw64/bin/glslang.exe; fi
           echo "vulkan loader: $vulkan"
           echo "glslang: $glslang"
+          # CMake reads CMAKE_<LANG>_COMPILER_LAUNCHER from the environment
+          # on a fresh configure, which -Fresh forces. The real g++ stays the
+          # compiler; ccache only wraps it.
+          # A missing or unhappy ccache must not fail the compile gate.
+          ccache_exe="$(command -v ccache || true)"
+          if [[ -n "$ccache_exe" ]]; then
+            export CMAKE_C_COMPILER_LAUNCHER="$(cygpath -m "$ccache_exe")"
+            export CMAKE_CXX_COMPILER_LAUNCHER="$CMAKE_C_COMPILER_LAUNCHER"
+            mkdir -p .ccache-mingw
+            export CCACHE_DIR="$(cygpath -m "$PWD/.ccache-mingw")"
+            export CCACHE_MAXSIZE=500M
+            export CCACHE_COMPRESS=1
+            export CCACHE_COMPILERCHECK=content
+            echo "ccache: $CMAKE_CXX_COMPILER_LAUNCHER"
+            echo "ccache dir: $CCACHE_DIR"
+            if ! ccache -z; then
+              echo "ccache did not start; compiling without it" >&2
+              unset CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
+            fi
+          else
+            echo "ccache is not installed; compiling without it" >&2
+          fi
           PS="/c/Program Files/PowerShell/7/pwsh.exe"
           if [ ! -x "$PS" ]; then PS=powershell.exe; fi
           "$PS" -NoProfile -File engine/build-windows.ps1 \
@@ -87,6 +126,7 @@ jobs:
             -VulkanIncludeDirectory "$(cygpath -m /mingw64/include)" \
             -VulkanLibrary "$(cygpath -m "$vulkan")" \
             -GlslangExecutable "$(cygpath -m "$glslang")"
+          if [[ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ]]; then ccache -s || true; fi
 
       - name: Upload the build manifest
         uses: actions/upload-artifact@v4

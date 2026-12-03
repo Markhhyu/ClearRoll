@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Classifier cases for ci-changed-paths.sh. The git/API half is the Actions
+# step; this checks the decision the jobs actually branch on.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script="$here/ci-changed-paths.sh"
+fail=0
+
+check() {
+  local name="$1" input="$2" want="$3" got
+  got="$(printf '%s\n' "$input" | bash "$script" --classify)"
+  if [[ "$got" != "$want" ]]; then
+    echo "FAIL $name"
+    printf 'want:\n%s\ngot:\n%s\n' "$want" "$got"
+    fail=1
+  else
+    echo "ok $name"
+  fi
+}
+
+check "readme only" "README.md" $'frontend=false\nsafety_net=false'
+check "engine prose" "engine/WINDOWS.md" $'frontend=false\nsafety_net=false'
+check "desktop prose" "desktop/docs/WINDOWS-INSTALLER.md" $'frontend=false\nsafety_net=false'
+check "ui source" "desktop/src/App.tsx" $'frontend=true\nsafety_net=false'
+check "ui plus readme" $'README.md\ndesktop/src/App.tsx' $'frontend=true\nsafety_net=false'
+check "engine source" "engine/src/pipeline.cpp" $'frontend=false\nsafety_net=true'
+check "root cmake" "CMakeLists.txt" $'frontend=false\nsafety_net=true'
+check "tauri" "desktop/src-tauri/src/lib.rs" $'frontend=true\nsafety_net=true'
+check "package script" "desktop/scripts/package.mjs" $'frontend=true\nsafety_net=true'
+check "package json" "desktop/package.json" $'frontend=true\nsafety_net=true'
+check "workflow" ".github/workflows/desktop.yml" $'frontend=true\nsafety_net=true'
+check "hello script" ".github/scripts/host_hello.py" $'frontend=true\nsafety_net=true'
+check "shipped licence markdown" "license/third-party/openexr-3.5.2-LICENSE.md" $'frontend=false\nsafety_net=true'
+check "windows ui only" "windows_UI/CMakeLists.txt" $'frontend=false\nsafety_net=false'
+check "empty" "" $'frontend=false\nsafety_net=false'
+
+if [[ "$fail" -ne 0 ]]; then
+  exit 1
+fi
+echo "ci-changed-paths: all cases passed"

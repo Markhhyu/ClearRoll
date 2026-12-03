@@ -36,11 +36,13 @@ on:
     paths:
       - "engine/**"
       - ".github/workflows/parity.yml"
+      - "!engine/**/*.md"
   pull_request:
     branches: [Windows_Linux]
     paths:
       - "engine/**"
       - ".github/workflows/parity.yml"
+      - "!engine/**/*.md"
   workflow_dispatch:
 
 concurrency:
@@ -62,6 +64,14 @@ jobs:
     name: Whole image vs numba (Linux, lavapipe)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      # Same prefix as desktop.yml's native engine job, so a main-branch
+      # engine build warms this one.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 800M
+      CCACHE_COMPRESS: "1"
+      CCACHE_COMPILERCHECK: content
+      CCACHE_BASEDIR: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v4
 
@@ -70,7 +80,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build nasm glslang-tools \
-            libvulkan1 mesa-vulkan-drivers vulkan-tools python3 python3-venv pkg-config
+            libvulkan1 mesa-vulkan-drivers vulkan-tools python3 python3-venv pkg-config \
+            ccache
+          if [[ -d /usr/lib/ccache ]]; then
+            echo "/usr/lib/ccache" >> "$GITHUB_PATH"
+          fi
 
       - name: Vulkan device
         run: vulkaninfo --summary
@@ -99,8 +113,18 @@ jobs:
           path: build/deps
           key: engine-deps-${{ runner.os }}-native-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
 
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-linux-native-${{ github.sha }}
+          restore-keys: |
+            ccache-linux-native-
+
       - name: Build the engine and its test shared library
-        run: engine/build-linux.sh
+        run: |
+          ccache -z
+          engine/build-linux.sh
+          ccache -s
 
       - name: Fetch the pinned reference
         run: |
