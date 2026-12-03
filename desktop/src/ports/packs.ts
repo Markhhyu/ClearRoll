@@ -1,0 +1,46 @@
+// packs.ts — the L1 content-pack installer port.
+//
+// The format is desktop/docs/PACKS.md; the Rust side validates the zip,
+// hashes every file and commits the local index. This port is what the Packs
+// settings page calls, and a disabled implementation keeps the browser build
+// honest instead of pretending a pack was installed.
+
+export interface InstalledPack {
+  readonly id: string;
+  readonly version: string;
+  readonly name: string | null;
+  readonly kind: string | null;
+  readonly license: string | null;
+  readonly provenance: string | null;
+  readonly description: string | null;
+  readonly path: string;
+}
+
+export interface PackInstallResult {
+  readonly id: string;
+  readonly version: string;
+  readonly kind: string;
+  readonly name: string;
+}
+
+export interface PackPort {
+  install(path: string): Promise<PackInstallResult>;
+  list(): Promise<{ root: string; packs: InstalledPack[] }>;
+  uninstall(id: string): Promise<void>;
+}
+
+const disabled: PackPort = {
+  install: async () => { throw new Error('content packs require the desktop app'); },
+  list: async () => ({ root: '', packs: [] }),
+  uninstall: async () => { throw new Error('content packs require the desktop app'); },
+};
+
+let installed: PackPort | null = null;
+
+export function installPackPort(port: PackPort): void {
+  installed = port;
+}
+
+export function packPort(): PackPort {
+  return installed ?? disabled;
+}

@@ -77,7 +77,7 @@ export interface Settings extends NewPhotoDefaults {
   lastFolder: string | null;
   /** Folders opened most recently, newest first (File › Open Recent). */
   recentFolders: string[];
-  settingsPage: 'general' | 'rendering' | 'memory' | 'diagnostics' | 'agents';
+  settingsPage: 'general' | 'rendering' | 'memory' | 'diagnostics' | 'agents' | 'packs';
 }
 
 export const SETTINGS_DEFAULT: Settings = {
@@ -150,7 +150,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     else s.instantCaptionText = s.instantCaptionText.slice(0, 200);
     if (!Number.isInteger(s.instantDevelopmentRun) || s.instantDevelopmentRun < 0) s.instantDevelopmentRun = 0;
     if (!Number.isInteger(s.libraryThumbSize) || s.libraryThumbSize < 96 || s.libraryThumbSize > 240) s.libraryThumbSize = SETTINGS_DEFAULT.libraryThumbSize;
-    if (!['general', 'rendering', 'memory', 'diagnostics', 'agents'].includes(s.settingsPage)) s.settingsPage = 'general';
+  if (!['general', 'rendering', 'memory', 'diagnostics', 'agents', 'packs'].includes(s.settingsPage)) s.settingsPage = 'general';
     s.recentFolders = (Array.isArray(s.recentFolders) ? s.recentFolders : [])
       .filter((p): p is string => typeof p === 'string' && p.length > 0).slice(0, RECENT_FOLDERS_MAX);
     return s;
