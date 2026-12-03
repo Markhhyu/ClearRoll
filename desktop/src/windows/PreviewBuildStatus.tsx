@@ -4,24 +4,23 @@ import type { PreviewQueue } from '../state/previewQueue';
 import './previewBuildStatus.css';
 
 /** Camera previews are a browsing aid, never the processed film or export. */
-export function PreviewBuildStatus({ queue, inLibrary = false }: { queue: PreviewQueue; inLibrary?: boolean }) {
+export function PreviewBuildStatus({ queue }: { queue: PreviewQueue }) {
   const state = useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
   const { tz } = useI18n();
   if (state.total === 0) return null;
   const finished = !state.current && state.completed + state.failed + state.skipped === state.total;
   const heading = finished
-    ? tz('Camera preview preparation complete', '相机预览准备完成')
+    ? tz('Library thumbnail preparation complete', '图库缩略图准备完成')
     : state.paused
-      ? tz('Camera previews paused', '相机预览已暂停')
+      ? tz('Library thumbnails paused', '图库缩略图已暂停')
       : state.foregroundBusy
-        ? (inLibrary ? tz('Camera previews will start when the engine is idle', '引擎空闲后将准备相机预览')
-          : tz('Open Library to prepare camera previews', '切换到图库后准备相机预览'))
-        : tz('Preparing camera previews', '正在准备相机预览');
+        ? tz('Library thumbnails will resume when the engine is idle', '引擎空闲后继续准备图库缩略图')
+        : tz('Preparing library thumbnails', '正在准备图库缩略图');
   return (
     <div
       className="preview-build-status"
       data-testid="preview-build-status"
-      title={tz('Camera previews appear while film effects load. Finished previews keep their film effects.', '加载胶片效果期间先显示相机预览，已有胶片预览会保留其效果。')}
+      title={tz('These thumbnails are for browsing; they do not affect the editor image or export.', '这些缩略图只用于浏览，不影响当前照片的编辑画面或导出。')}
     >
       <span className="preview-build-summary" role="status" aria-live="polite">
         {heading} · {tz('Prepared', '已准备')} {state.completed}/{state.total}

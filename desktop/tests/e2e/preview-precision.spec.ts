@@ -70,3 +70,44 @@ test('keeps exact 16-bit source interpolation when float canvas storage is unava
   });
   expect(result).toEqual({ precision: 'unorm8', sample: 0, error: 0 });
 });
+
+test('keeps fine lines at fractional zoom with rounded native readback', async ({ page }) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const rendererPath = '/src/canvas/glRenderer.ts', layoutPath = '/src/canvas/layout.ts',
+      geometryPath = '/src/shared/geometry.ts', adjustmentsPath = '/src/shared/adjustments.ts';
+    const { GLRenderer } = await import(rendererPath);
+    const { computeLayout, alignLayoutToTexture } = await import(layoutPath);
+    const { GEOMETRY_DEFAULT } = await import(geometryPath);
+    const { ADJUSTMENTS_DEFAULT } = await import(adjustmentsPath);
+    const viewport = { width: 101, height: 31 }, native = { width: 160, height: 80 };
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    const gl = canvas.getContext('webgl2')!;
+    Object.defineProperty(gl, 'drawingBufferStorage', { value: undefined });
+    const renderer = new GLRenderer(canvas);
+    const width = 122, height = 61, data = new Uint16Array(width * height * 4);
+    for (let i = 0; i < width * height; i++) {
+      data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = (i % 2) * 65535;
+      data[i * 4 + 3] = 65535;
+    }
+    const image = { width, height, data: new Uint8Array(data.buffer), format: 'rgba16',
+      colorSpace: 'sRGB', processedGeometry: GEOMETRY_DEFAULT };
+    renderer.setImage(image);
+    const layout = computeLayout(viewport, native, GEOMETRY_DEFAULT, false,
+      { fit: false, zoom: 0.76, cx: 61 / 121.6, cy: 0.5 }, 0);
+    const contrast = ({ offset, outSize }: typeof layout) => {
+      renderer.draw({ viewport, offset, outSize, sourceSize: native, display: GEOMETRY_DEFAULT,
+        editingCrop: null, adjustments: ADJUSTMENTS_DEFAULT, compare: 0, split: 0.5, surround: 0.18 });
+      const px = new Uint8Array(8);
+      gl.readPixels(46, 15, 2, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return Math.abs(px[0]! - px[4]!);
+    };
+    const raw = contrast(layout), aligned = contrast(alignLayoutToTexture(layout, image));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return { raw, aligned };
+  });
+  expect(result.raw).toBeLessThan(100);
+  expect(result.aligned).toBeGreaterThan(240);
+});

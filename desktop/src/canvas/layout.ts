@@ -118,17 +118,21 @@ export function alignLayoutToTexture(
   texture: { width: number; height: number; processedGeometry?: Geometry } | null,
 ): Layout {
   const g = texture?.processedGeometry;
-  if (!texture || !g || Math.abs(layout.outSize.width - texture.width) > 1e-6
-    || Math.abs(layout.outSize.height - texture.height) > 1e-6) return layout;
+  if (!texture || !g) return layout;
+  const dw = texture.width - layout.outSize.width, dh = texture.height - layout.outSize.height;
+  // The native readback rounds both dimensions, so a fractional zoom usually
+  // leaves a subpixel discrepancy even when the host sized the image for us.
+  if (Math.abs(dw) > 1.5 || Math.abs(dh) > 1.5) return layout;
   const d = layout.display;
   if (g.angle !== d.angle || g.quarterTurns !== d.quarterTurns || g.flipH !== d.flipH || g.flipV !== d.flipV
     || g.crop.x !== d.crop.x || g.crop.y !== d.crop.y || g.crop.width !== d.crop.width || g.crop.height !== d.crop.height)
     return layout;
   const x = Math.round(layout.offset.x), y = Math.round(layout.offset.y);
   const dx = x - layout.offset.x, dy = y - layout.offset.y;
-  if (!dx && !dy) return layout;
-  const card = layout.card ? { ...layout.card, x: layout.card.x + dx, y: layout.card.y + dy } : null;
-  return { ...layout, offset: { x, y }, card };
+  if (!dx && !dy && !dw && !dh) return layout;
+  const card = layout.card ? { ...layout.card, x: layout.card.x + dx, y: layout.card.y + dy,
+    width: layout.card.width + dw, height: layout.card.height + dh } : null;
+  return { ...layout, offset: { x, y }, outSize: { width: texture.width, height: texture.height }, card };
 }
 
 export interface CardStrip {

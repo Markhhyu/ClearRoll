@@ -126,6 +126,29 @@ describe('processed preview scheduling', () => {
     expect(fake.renderView).toHaveBeenCalledOnce();
   });
 
+  it('keeps the current picture until a fractional zoom or local edit has a detailed replacement', async () => {
+    session.sessionStore.setState({ nativeSize: { width: 7028, height: 4688 }, maxTextureSize: 8192 });
+    await session.requestPrint();
+    const old = fake.frames.print;
+    fake.renderView.mockClear();
+    let release!: (reply: RenderReply) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    session.setView({ fit: false, zoom: 0.7632 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.frames.print).toBe(old);
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ long_edge: 5364 }));
+    release({ ...frame(201), width: 5364, height: 3578, tier: 'full' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.sessionStore.getState().badge).toBe('full');
+    expect(fake.frames.print?.width).toBe(5364);
+    fake.renderView.mockClear();
+    session.setAdjustments((a) => ({ ...a, exposure: 0.2 }), { full: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ long_edge: 5364,
+      adjustments: expect.objectContaining({ exposure: 0.2 }) }));
+    expect(fake.renderView.mock.calls.some((c) => c[1] === 'live')).toBe(false);
+  });
+
   it('bounds high-DPI Fit and native zoom to the actual texture limit', () => {
     session.sessionStore.setState({ nativeSize: { width: 10000, height: 7000 }, maxTextureSize: 4096,
       canvasPx: { width: 5500, height: 3600 } });
