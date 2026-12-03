@@ -6,6 +6,7 @@
 //! `<id>/<version>/`, and only then named by `index.json`. A pack is never read
 //! before the index names it.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -174,6 +175,35 @@ fn write_index(root: &Path, index: &Value) -> Result<(), String> {
     fs::rename(&temp, &path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+fn stock_id_of(path: &str) -> Option<String> {
+    let rest = path.strip_prefix("files/")?;
+    let stem = rest.strip_suffix(".json")?;
+    if stem.is_empty() || stem.contains('/') { return None; }
+    Some(stem.to_string())
+}
+
+/** Profile ids another installed pack already provides. */
+fn installed_profile_stocks(root: &Path) -> Result<HashSet<String>, String> {
+    let mut out = HashSet::new();
+    let index = read_index(root)?;
+    let empty = serde_json::Map::new();
+    let packs = index.get("packs").and_then(Value::as_object).unwrap_or(&empty);
+    for (id, entry) in packs {
+        let active = entry.get("active").and_then(Value::as_str).unwrap_or_default();
+        if active.is_empty() { continue; }
+        let path = root.join(id).join(active).join("manifest.json");
+        let manifest: Value = match fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            Some(m) => m,
+            None => continue,
+        };
+        if manifest.get("kind").and_then(Value::as_str) != Some("profile") { continue; }
+        for file in manifest.get("files").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(stem) = file.get("path").and_then(Value::as_str).and_then(stock_id_of) { out.insert(stem); }
+        }
+    }
+    Ok(out)
+}
+
 fn extract_file(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>, String> {
     let mut entry = archive.by_name(name).map_err(|_| format!("archive: missing {name}"))?;
     if entry.size() > MAX_FILE { return Err(format!("archive: {name} is larger than 32 MiB")); }
@@ -183,7 +213,12 @@ fn extract_file(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<V
 }
 
 /** One install, against a Packs directory. Returns the installed record. */
-pub fn install_archive(root: &Path, bytes: &[u8], source_path: &str) -> Result<Value, String> {
+pub fn install_archive(
+    root: &Path,
+    bytes: &[u8],
+    source_path: &str,
+    builtin_stocks: &HashSet<String>,
+) -> Result<Value, String> {
     let _lock = acquire_lock(root)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("not a zip: {e}"))?;
     let manifest_bytes = extract_file(&mut archive, "manifest.json")?;
@@ -193,6 +228,23 @@ pub fn install_archive(root: &Path, bytes: &[u8], source_path: &str) -> Result<V
     let version = text(&manifest, "version").unwrap().to_string();
     let kind = text(&manifest, "kind").unwrap().to_string();
     let files = manifest.get("files").and_then(Value::as_array).unwrap();
+    if kind == "profile" {
+        let installed = installed_profile_stocks(root)?;
+        let mut seen = HashSet::new();
+        for file in files {
+            let path = text(file, "path").unwrap();
+            let Some(stem) = stock_id_of(path) else {
+                return Err(format!("profile payload '{path}' must be files/<stock>.json"));
+            };
+            if !seen.insert(stem.clone()) { return Err(format!("two payloads claim the stock '{stem}'")); }
+            if builtin_stocks.contains(&stem) {
+                return Err(format!("profile '{stem}' is built in; a pack cannot replace it"));
+            }
+            if installed.contains(&stem) {
+                return Err(format!("profile '{stem}' is already provided by an installed pack"));
+            }
+        }
+    }
     let mut total: u64 = manifest_bytes.len() as u64;
     let mut payload: Vec<(String, Vec<u8>)> = Vec::new();
     let mut listed = std::collections::HashSet::new();
@@ -304,11 +356,34 @@ pub fn uninstall(root: &Path, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/** The profile ids the bundled engine already knows. */
+fn builtin_profile_stocks(app: &AppHandle) -> HashSet<String> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(dir) = std::env::var("SPEKTRAFILAB_HOST_DIR") {
+        dirs.push(Path::new(&dir).join("engine").join("profiles"));
+    }
+    if let Ok(res) = app.path().resource_dir() {
+        dirs.push(res.join("host").join("engine").join("profiles"));
+    }
+    // A development build stages the host under the checkout's build/.
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("build").join("host-win-x64").join("engine").join("profiles"));
+    let mut out = HashSet::new();
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(stem) = name.strip_suffix(".json") { out.insert(stem.to_string()); }
+        }
+    }
+    out
+}
+
 #[tauri::command]
 pub fn pack_install(app: AppHandle, path: String) -> Result<Value, String> {
     let root = packs_root(&app)?;
     let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-    install_archive(&root, &bytes, &path)
+    let builtins = builtin_profile_stocks(&app);
+    install_archive(&root, &bytes, &path, &builtins)
 }
 
 #[tauri::command]
@@ -350,6 +425,23 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
+    fn profile_zip(id: &str, rel: &str, payload: &[u8]) -> Vec<u8> {
+        let manifest = json!({
+            "schemaVersion": 1, "id": id, "name": "Profile pack", "version": "1.0.0",
+            "kind": "profile", "app": ">=2.4 <3", "license": "CC0-1.0",
+            "author": { "name": "Tests" }, "description": "A profile fixture.",
+            "provenance": { "source": "fixture", "status": "estimated", "method": "fixture" },
+            "files": [{ "path": rel, "sha256": sha256_hex(payload), "size": payload.len() }],
+        });
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default();
+        writer.start_file("manifest.json", options).unwrap();
+        writer.write_all(serde_json::to_string(&manifest).unwrap().as_bytes()).unwrap();
+        writer.start_file(rel, options).unwrap();
+        writer.write_all(payload).unwrap();
+        writer.finish().unwrap().into_inner()
+    }
+
     fn temp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("spk-packs-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -361,7 +453,7 @@ mod tests {
     fn installs_a_valid_pack_and_lists_it() {
         let root = temp_root("ok");
         let zip = pack_zip(b"hello", None);
-        let record = install_archive(&root, &zip, "C:/tmp/pack.zip").unwrap();
+        let record = install_archive(&root, &zip, "C:/tmp/pack.zip", &HashSet::new()).unwrap();
         assert_eq!(record["id"], "org.example.test-pack");
         assert!(root.join("org.example.test-pack/1.0.0/files/preset.json").exists());
         let listed = list(&root).unwrap();
@@ -373,15 +465,36 @@ mod tests {
     fn refuses_a_bad_hash() {
         let root = temp_root("hash");
         let zip = pack_zip(b"hello", Some("0".repeat(64)));
-        assert!(install_archive(&root, &zip, "x").is_err());
+        assert!(install_archive(&root, &zip, "x", &HashSet::new()).is_err());
         assert!(!root.join("org.example.test-pack/1.0.0").exists());
+    }
+
+    #[test]
+    fn refuses_a_profile_that_shadows_a_builtin() {
+        let root = temp_root("builtin");
+        let mut builtins = HashSet::new();
+        builtins.insert("portra".to_string());
+        let zip = profile_zip("org.example.portra", "files/portra.json", b"{}");
+        let error = install_archive(&root, &zip, "x", &builtins).unwrap_err();
+        assert!(error.contains("built in"), "{error}");
+        assert!(!root.join("org.example.portra/1.0.0").exists());
+    }
+
+    #[test]
+    fn refuses_a_second_pack_claiming_the_same_profile() {
+        let root = temp_root("dupe");
+        let first = profile_zip("org.example.one", "files/shared.json", b"{}");
+        install_archive(&root, &first, "x", &HashSet::new()).unwrap();
+        let second = profile_zip("org.example.two", "files/shared.json", b"{}");
+        let error = install_archive(&root, &second, "x", &HashSet::new()).unwrap_err();
+        assert!(error.contains("already provided"), "{error}");
     }
 
     #[test]
     fn uninstall_removes_the_pack_and_the_index_entry() {
         let root = temp_root("remove");
         let zip = pack_zip(b"hello", None);
-        install_archive(&root, &zip, "x").unwrap();
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
         uninstall(&root, "org.example.test-pack").unwrap();
         assert!(!root.join("org.example.test-pack").exists());
         assert!(list(&root).unwrap()["packs"].as_array().unwrap().is_empty());
