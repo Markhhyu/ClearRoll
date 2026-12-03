@@ -4,6 +4,7 @@
 
 pub mod catalog;
 pub mod catalog_db;
+pub mod packs;
 pub mod files;
 pub mod framing;
 pub mod host;
@@ -455,6 +456,9 @@ pub fn run() {
             catalog::catalog_thumb_clear,
             catalog_db::catalog_db_load,
             catalog_db::catalog_db_save,
+            packs::pack_install,
+            packs::pack_list,
+            packs::pack_uninstall,
             frame_cache_key,
             frame_cache_read,
             frame_cache_write,

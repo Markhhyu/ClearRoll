@@ -18,11 +18,13 @@ import { installFrameCachePort } from './ports/frameCache';
 import { installPoolPort } from './ports/pool';
 import { installSettingsPort } from './ports/settings';
 import { installCatalogPort } from './ports/catalog';
+import { installPackPort } from './ports/packs';
 import { createTauriHostPort } from './adapters/host/tauriHostPort';
 import { createTauriFrameCachePort } from './adapters/frameCache/tauriFrameCache';
 import { createTauriPoolPort } from './adapters/pool/tauriPool';
 import { createTauriSettingsPort } from './adapters/settings/tauriSettings';
 import { createSqliteCatalogPort } from './adapters/catalog/sqliteCatalog';
+import { createTauriPackPort } from './adapters/packs/tauriPacks';
 
 // The composition root: the one place that knows which adapter is in use.
 installHostPort(createTauriHostPort());
@@ -30,6 +32,7 @@ installFrameCachePort(createTauriFrameCachePort());
 installPoolPort(createTauriPoolPort());
 installSettingsPort(createTauriSettingsPort());
 installCatalogPort(createSqliteCatalogPort());
+installPackPort(createTauriPackPort());
 
 function applySettings() {
   const s = settingsStore.getState();

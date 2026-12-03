@@ -13,6 +13,7 @@ import { historyJump, recomputeFilmFormat, requestPrint, setPages, useSession, s
 import { INTERFACE_SCALES, PREVIEW_EDGES, settingsStore, useSettings, SETTINGS_DEFAULT } from '../state/settings';
 import { featureGate } from '@shared/params';
 import { AgentsSettings, MemorySettings, UpdateSettings } from './SettingsPages';
+import { PacksSettings } from './PacksSettings';
 import { SHORTCUT_GROUPS } from './shortcuts';
 import { describeChange } from './history';
 import { diagnosticReport } from './diagnosticReport';
@@ -65,9 +66,9 @@ export function SettingsDialog() {
   return (
     <Frame open={open} onClose={() => setPages({ settingsOpen: false })} title={tz('Settings', '设置')} testId="settings">
       <div className="tabs">
-        {(['general', 'rendering', 'memory', 'diagnostics', 'agents'] as const).map((p) => (
+        {(['general', 'rendering', 'memory', 'diagnostics', 'agents', 'packs'] as const).map((p) => (
           <button key={p} className={page === p ? 'on' : ''} onClick={() => set('settingsPage', p)}>
-            {p === 'general' ? t('setTabGeneral') : p === 'rendering' ? t('setTabRendering') : p === 'memory' ? tz('Memory', '内存') : p === 'agents' ? tz('Agents', '智能体') : t('setTabDiagnostics')}
+            {p === 'general' ? t('setTabGeneral') : p === 'rendering' ? t('setTabRendering') : p === 'memory' ? tz('Memory', '内存') : p === 'agents' ? tz('Agents', '智能体') : p === 'packs' ? tz('Packs', '内容包') : t('setTabDiagnostics')}
           </button>
         ))}
       </div>
@@ -235,7 +236,8 @@ export function SettingsDialog() {
           </>
         )}
         {open && page === 'memory' && <MemorySettings />}
-        {open && page === 'agents' && <AgentsSettings />}
+            {open && page === 'agents' && <AgentsSettings />}
+            {open && page === 'packs' && <PacksSettings />}
       </div>
     </Frame>
   );
