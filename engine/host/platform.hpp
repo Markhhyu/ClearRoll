@@ -38,6 +38,16 @@ bool write_file_atomic(const std::filesystem::path& path,
 
 unsigned hardware_threads();
 
+// Image decodes of a multi-megabyte JPEG must not sit in the process heap.
+// A 49 MB file expanded to float left the CRT heap fragmented on Windows and
+// the next RAW decode in the same process slowed from ~0.6 s to several
+// seconds. Allocations of 1 MiB or more come from the OS (VirtualAlloc /
+// mmap) and are released all the way back; smaller ones stay on malloc.
+// Every pointer from host_image_alloc is freed with host_image_free.
+void* host_image_alloc(size_t bytes);
+void* host_image_realloc(void* ptr, size_t bytes);
+void host_image_free(void* ptr);
+
 // The command line as UTF-8 (on Windows from GetCommandLineW, since argv is
 // in the ANSI code page there).
 std::vector<std::string> utf8_args(int argc, char** argv);
