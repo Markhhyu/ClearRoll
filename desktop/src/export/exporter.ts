@@ -7,7 +7,8 @@ import { canvasGeometryFor, resolveFilmEdgeParams, sourceGeometryFor } from '@sh
 import type { FileMetadata, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
 import { type FilmParams, type FeatureGate, filmFormatMM, fullDelta, normalizeStockPair } from '@shared/params';
-import { type DecodeSettings, type Sidecar, decodeSidecar, newSidecar } from '@shared/sidecar';
+import { type DecodeSettings, type PackRefs, type Sidecar, decodeSidecar, newSidecar } from '@shared/sidecar';
+import { missingPackRefsFor, packLabel } from '@shared/packRefs';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import type { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
@@ -43,6 +44,8 @@ export interface FrameToExport {
   scenePlacement?: Record<string, unknown>;
   scenePlacementSide?: 'right';
   sourceGeometry?: Geometry;
+  /** The content packs this frame's film/paper came from. */
+  packs?: PackRefs;
   pair?: HalfFramePair & { printEffects?: boolean };
 }
 
@@ -144,7 +147,7 @@ export async function captureExportFrames(
           shots.left?.metadata ?? null, shots.right?.metadata ?? null, catalog);
         const captionMeta = shots.left?.metadata ?? shots.right?.metadata ?? null;
         result.push({ path, frame: structuredClone({ path, session: active?.session, params,
-          adjustments: sidecar.adjustments, ...snapshotGeometry(sidecar, params, frozenGate),
+          adjustments: sidecar.adjustments, ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
           decode: sidecar.decode, gate: frozenGate, native, pair: pairSnapshotFor(pair, params),
           dateTaken: shots.left?.metadata?.datetime_original ?? shots.right?.metadata?.datetime_original,
           caption: captionFor(captionMeta, params.filmStock),
@@ -169,7 +172,7 @@ export async function captureExportFrames(
       const captionMeta = active?.metadata ?? info?.metadata ?? null;
       result.push({ path, frame: structuredClone({
         path, session: active?.session, params, adjustments: sidecar.adjustments,
-        ...snapshotGeometry(sidecar, params, frozenGate),
+        ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
         decode: sidecar.decode, gate: frozenGate, native,
         dateTaken: active?.dateTaken ?? info?.metadata.datetime_original,
         caption: captionFor(captionMeta, params.filmStock),
@@ -291,6 +294,11 @@ export async function exportFrame(
   const cancelled = () => control.cancelled?.() ?? false;
   try {
     if (cancelled()) return { kind: 'cancelled' };
+    const missing = missingPackRefsFor(f.packs, f.params, catalog);
+    if (missing.length) {
+      throw new Error(tz(`Install content pack ${packLabel(missing)} before exporting this frame.`,
+        `请先安装内容包 ${packLabel(missing)} 再导出这张照片。`));
+    }
     const view = recipeView(r, f, control);
     if (f.pair && !methods?.includes('open_pair')) throw new Error(tz('This engine cannot export half-frame pairs. Update the engine.', '此引擎无法导出半格拼接，请更新引擎。'));
     if ((r.format === 'tiff' || r.format === 'di') &&

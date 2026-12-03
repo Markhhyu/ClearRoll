@@ -5,6 +5,16 @@
 // settings page calls, and a disabled implementation keeps the browser build
 // honest instead of pretending a pack was installed.
 
+export interface PackStock {
+  readonly id: string;
+  readonly name?: string | null;
+  readonly stage?: string | null;
+  readonly use?: string | null;
+  readonly type?: string | null;
+  readonly targetPrint?: string | null;
+  readonly monochrome?: boolean;
+}
+
 export interface InstalledPack {
   readonly id: string;
   readonly version: string;
@@ -14,6 +24,7 @@ export interface InstalledPack {
   readonly provenance: string | null;
   readonly description: string | null;
   readonly path: string;
+  readonly stocks?: PackStock[];
 }
 
 export interface PackInstallResult {
