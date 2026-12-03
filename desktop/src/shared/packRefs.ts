@@ -45,6 +45,39 @@ export function missingPackRefs(sidecar: Sidecar, catalog: StockCatalog): PackRe
   return missingPackRefsFor(sidecar.packs, sidecar.params, catalog);
 }
 
+export interface OutdatedPack {
+  readonly ref: PackRef;
+  readonly available: PackRef;
+}
+
+export interface PackStatus {
+  readonly missing: PackRef[];
+  readonly outdated: OutdatedPack[];
+}
+
+/** What a frame names vs what the catalogue can render: absent, or a newer version. */
+export function packStatusFor(packs: PackRefs | undefined, params: FilmParams, catalog: StockCatalog): PackStatus {
+  const missing: PackRef[] = [];
+  const outdated: OutdatedPack[] = [];
+  for (const kind of ['film', 'print'] as const) {
+    const ref = packs?.[kind];
+    if (!ref) continue;
+    const here = refOf(kind, params, catalog);
+    if (here && here.id === ref.id && here.version === ref.version) continue;
+    if (here) outdated.push({ ref, available: here });
+    else missing.push(ref);
+  }
+  return { missing, outdated };
+}
+
+export function packStatus(sidecar: Sidecar, catalog: StockCatalog): PackStatus {
+  return packStatusFor(sidecar.packs, sidecar.params, catalog);
+}
+
 export function packLabel(refs: PackRef[]): string {
   return refs.map((r) => `${r.id} ${r.version}`).join(', ');
+}
+
+export function outdatedLabel(outdated: readonly OutdatedPack[]): string {
+  return outdated.map((o) => `${o.ref.id} ${o.ref.version} -> ${o.available.version}`).join(', ');
 }

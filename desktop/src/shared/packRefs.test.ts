@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { StockCatalog, type Stock } from './stocks';
 import { FILM_PARAMS_DEFAULT } from './params';
-import { packRefsFor, missingPackRefs, missingPackRefsFor } from './packRefs';
+import { packRefsFor, missingPackRefs, missingPackRefsFor, packStatus } from './packRefs';
 import { decodeSidecar, encodeSidecar, newSidecar, type PackRef } from './sidecar';
 
 const ref: PackRef = { id: 'org.example.portra', version: '1.0.0' };
@@ -22,6 +22,17 @@ describe('pack references', () => {
     const older = { ...packed, pack: { id: ref.id, version: '0.9.0' } };
     expect(missingPackRefsFor({ film: ref }, params, new StockCatalog([older, paper]))).toEqual([ref]);
     expect(missingPackRefsFor({ film: ref }, params, new StockCatalog([packed, paper]))).toEqual([]);
+  });
+
+  it('reports a different active version as outdated, not missing', () => {
+    const older = { ...packed, pack: { id: ref.id, version: '0.9.0' } };
+    const sidecar = { ...newSidecar(), params, packs: { film: ref } };
+    expect(packStatus(sidecar, new StockCatalog([older, paper]))).toEqual({
+      missing: [],
+      outdated: [{ ref, available: { id: ref.id, version: '0.9.0' } }],
+    });
+    expect(packStatus(sidecar, new StockCatalog([packed, paper]))).toEqual({ missing: [], outdated: [] });
+    expect(packStatus(sidecar, new StockCatalog([paper])).missing).toEqual([ref]);
   });
 
   it('keeps the packs object through a sidecar round trip', () => {
