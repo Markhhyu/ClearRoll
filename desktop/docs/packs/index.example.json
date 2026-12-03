@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "comment": "Example of the repository index (desktop/docs/PACKS.md section 12). Every id is org.example.*, every hash and size is a placeholder, and no pack described here exists: this file documents the record shape, not a catalogue. Unknown top-level fields are ignored by the app, which is why `comment` is safe to keep.",
+  "generatedAt": "2026-12-02T09:00:00Z",
+  "repository": "https://github.com/Markhhyu/SpektraLab-Windows",
+  "packs": [
+    {
+      "id": "org.example.portra-warm",
+      "name": "Example: warm negative preset",
+      "version": "1.0.0",
+      "kind": "preset",
+      "app": ">=2.4 <3",
+      "license": "CC-BY-SA-4.0",
+      "author": "SpektraLab documentation",
+      "provenance": "unsourced",
+      "status": "active",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size": 0,
+      "url": "https://example.invalid/packs/org.example.portra-warm-1.0.0.zip",
+      "publishedAt": "2026-12-02"
+    },
+    {
+      "id": "org.example.instant-border",
+      "name": "Example: paper border",
+      "version": "1.2.0",
+      "kind": "border",
+      "app": ">=2.4 <3",
+      "license": "CC0-1.0",
+      "author": "SpektraLab documentation",
+      "provenance": "unsourced",
+      "status": "active",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size": 0,
+      "url": "https://example.invalid/packs/org.example.instant-border-1.2.0.zip",
+      "publishedAt": "2026-12-02"
+    },
+    {
+      "id": "org.example.old-preset",
+      "name": "Example: superseded preset",
+      "version": "0.9.0",
+      "kind": "preset",
+      "app": ">=2.4 <3",
+      "license": "MIT",
+      "author": "SpektraLab documentation",
+      "provenance": "unsourced",
+      "status": "withdrawn",
+      "withdrawn": {
+        "reason": "Example only: replaced by 1.0.0.",
+        "date": "2026-12-02",
+        "replacement": "1.0.0"
+      },
+      "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "size": 0,
+      "url": "https://example.invalid/packs/org.example.old-preset-0.9.0.zip",
+      "publishedAt": "2026-11-20"
+    }
+  ]
+}
