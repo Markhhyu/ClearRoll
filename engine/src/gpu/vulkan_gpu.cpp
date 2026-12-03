@@ -738,7 +738,11 @@ public:
         for (size_t i = 0; i < args.size(); ++i) {
             Buffer* b = args[i].buffer;
             if (!b && args[i].bytes && args[i].size) {
-                BufferRef uploaded = record_upload_locked(args[i].bytes, nullptr, args[i].size, false, error);
+                // Inline constants are command-buffer scratch. Their pool bytes
+                // still exist, but requested_bytes stays 0 so a caller's
+                // requested-live peak remains the planes it asked for. Counting
+                // them moved spk_vulkan_smoke's FIR peak by one 24-byte meta.
+                BufferRef uploaded = record_upload_locked(args[i].bytes, nullptr, args[i].size, false, error, false);
                 if (!uploaded) return false;
                 b = uploaded.get();
                 inline_buffers.push_back(std::move(uploaded));
@@ -1201,8 +1205,8 @@ private:
     // constants do not. Anything larger is copied in completed chunks because
     // the staging allocation is reused.
     BufferRef record_upload_locked(const void* raw, const double* narrow, size_t bytes, bool persistent,
-                                   std::string& error) {
-        BufferRef out = allocate(bytes, persistent, error);
+                                   std::string& error, bool count_requested = true) {
+        BufferRef out = allocate(bytes, persistent, error, count_requested);
         if (!out || !device_usable(error)) return {};
         constexpr size_t bump_bytes = size_t(1) << 20;
         if (bytes > bump_bytes || bytes > staging_chunk_bytes_) {
@@ -1295,7 +1299,7 @@ private:
         return out;
     }
 
-    BufferRef allocate(size_t bytes, bool persistent, std::string& error) {
+    BufferRef allocate(size_t bytes, bool persistent, std::string& error, bool count_requested = true) {
         if (bytes == 0 || bytes > std::numeric_limits<VkDeviceSize>::max()) {
             error = "invalid Vulkan buffer size";
             return {};
@@ -1323,7 +1327,9 @@ private:
                     (!best || b->bytes < best->bytes)) best = b;
             if (best) {
                 best->refs = 1;
-                best->requested_bytes = bytes;
+                // Scratch for an inline kernel argument is not a plane the
+                // caller asked for. Pool capacity (`bytes`) is unchanged.
+                best->requested_bytes = count_requested ? bytes : 0;
                 ++audit_.reuses;
                 audit_.reuse_bytes_requested += bytes;
                 audit_.reuse_bytes_taken += best->bytes;
@@ -1337,7 +1343,7 @@ private:
         }
         auto b = std::make_unique<Buffer>();
         b->bytes = bytes;
-        b->requested_bytes = bytes;
+        b->requested_bytes = count_requested ? bytes : 0;
         b->persistent = persistent;
         bool memory_pressure = false;
         if (!create_buffer(*b, error, false, false, &memory_pressure)) {
