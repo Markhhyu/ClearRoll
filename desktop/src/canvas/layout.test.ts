@@ -99,6 +99,17 @@ describe('one texture pixel per canvas device pixel', () => {
     expect(canvasLinePair(aligned)).toEqual([1, 0]);
   });
 
+  it('maps a host-sized fractional-zoom result one-to-one instead of filtering it again', () => {
+    const layout = computeLayout(viewport, native, GEOMETRY_DEFAULT, false, { ...view, zoom: 0.7632 }, 0, 'instax_mini');
+    const host = { ...texture, width: 5364, height: 3578 };
+    const aligned = alignLayoutToTexture(layout, host);
+    expect(layout.outSize.width).not.toBe(host.width);
+    expect(aligned.outSize).toEqual({ width: host.width, height: host.height });
+    expect(aligned.offset.x % 1 || 0).toBe(0);
+    expect(aligned.offset.y % 1 || 0).toBe(0);
+    expect(aligned.card!.width - aligned.card!.margins.left - aligned.card!.margins.right).toBeCloseTo(host.width);
+  });
+
   it('leaves a scaled preview or stale geometry untouched', () => {
     const layout = computeLayout(viewport, native, GEOMETRY_DEFAULT, false, view, 0);
     const scaled = { ...texture, width: 2560, height: 1708 };

@@ -607,7 +607,7 @@ export function LibraryView() {
         </label>
         <span className="library-count" data-testid="library-count">{entries.length} / {total}</span>
       </div>
-      <PreviewBuildStatus queue={importPreviews} inLibrary />
+      <PreviewBuildStatus queue={importPreviews} />
       <div className="library-body">
         <aside className="library-side">
           <button className={`library-side-row${!currentFolder && !currentCollection && !currentSmart ? ' is-active' : ''}`} onClick={showAllPhotographs} data-testid="library-all">

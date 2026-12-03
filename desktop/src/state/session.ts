@@ -602,6 +602,8 @@ function reportStaleProfiles(stale: PackRef[]) {
     `这张照片锁定的内容包版本 ${packLabel(stale)} 不可用。请安装兼容版本，或在可用时重新链接。`) });
 }
 
+let detailedGeneration = -1;
+
 export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}): Promise<void> {
   renderScheduler.invalidate();
   renderScheduler.clearFull();
@@ -669,11 +671,18 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
         }
       }
       const reprint = d.layers.size === 1 && d.layers.has('print');
-      const r = await renderForView(sid, 'live', gen, reprint, opts.longEdge);
+      const edge = viewLongEdge(s);
+      // Once an image is visible, a detail view must not replace it with the
+      // host's bounded live raster. Keep it visible until the new detail arrives.
+      const detail = hostViews() && !!frameImages.print && pendingFullDecode !== sid
+        && !s.view.fit && s.tool !== 'crop' && !!s.nativeSize
+        && (edge === 0 ? Math.max(s.nativeSize.width, s.nativeSize.height) > previewEdge() : edge > previewEdge());
+      const r = await renderForView(sid, detail ? 'full' : 'live', gen, reprint, detail ? edge : opts.longEdge);
       if (get().engineSession !== sid) return;
       if (gen === renderScheduler.current) {
         frameImages.print = r;
-        set({ imageVersion: get().imageVersion + 1, badge: 'preview', status: '' });
+        if (detail) detailedGeneration = gen;
+        set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '' });
         noteFirstViewCommitted(sid, r.width, r.height, r.ms);
         if (pendingFullDecode === sid) {
           pendingFullDecode = null;
@@ -695,7 +704,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       void requestPrint({ full: opts.full });
   }
   if (await resolvePendingPlacement()) return;
-  if (opts.full !== false) scheduleFull();
+  if (opts.full !== false || detailedGeneration === renderScheduler.current) scheduleFull();
 }
 
 /** PACKS.md §10.4: the instant card's border belongs to the frame. */
@@ -775,6 +784,11 @@ async function renderFull(gen: number) {
   if (!sid || renderScheduler.inFlight || gen !== renderScheduler.current || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
   const refs = profileRefs(s.sidecar);
   if (s.stalePacks.length || (refs.length && configuredProfileRefKey !== profileRefKey(refs))) return;
+  if (detailedGeneration === gen) {
+    await refreshThumb();
+    if (gen === renderScheduler.current) scheduleLatitudeRefresh();
+    return;
+  }
   const native = s.nativeSize;
   // A frame no larger than the preview edge is already at its own size.
   if (native && Math.max(native.width, native.height) <= previewEdge()) {

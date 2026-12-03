@@ -5,8 +5,7 @@ import { Canvas } from '../canvas/Canvas';
 import { LeftRail } from '../panels/LeftRail';
 import { RightRail } from '../panels/RightRail';
 import { useSettings } from '../state/settings';
-import { importPreviews, useSession } from '../state/session';
-import { PreviewBuildStatus } from './PreviewBuildStatus';
+import { useSession } from '../state/session';
 import { Filmstrip } from './Filmstrip';
 import { TopBar } from './TopBar';
 import { AboutDialog, HostFailure, SettingsDialog, HistoryDialog, ShortcutsDialog } from './Dialogs';
@@ -21,7 +20,6 @@ export function EditorWindow() {
   const right = useSettings((s) => s.rightCollapsed);
   const strip = useSettings((s) => s.filmstripCollapsed);
   const batch = useSession((s) => s.batchExporting);
-  const exportOpen = useSession((s) => s.exportOpen);
   const dialogOpen = useSession((s) => s.settingsOpen || s.aboutOpen || s.historyOpen || s.shortcutsOpen);
   const libraryOpen = useLibrary((s) => s.open);
   return (
@@ -38,7 +36,6 @@ export function EditorWindow() {
           {!right && <PanelResize side="right" />}
           <TopBar />
           <Canvas />
-          {!libraryOpen && !exportOpen && <PreviewBuildStatus queue={importPreviews} />}
           {!strip && <Filmstrip />}
           <HostFailure />
         </main>
