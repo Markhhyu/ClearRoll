@@ -470,6 +470,7 @@ pub fn run() {
             packs::pack_uninstall,
             packs::pack_profile_roots,
             packs::pack_presets,
+            packs::pack_borders,
             frame_cache_key,
             frame_cache_read,
             frame_cache_write,

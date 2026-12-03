@@ -56,6 +56,7 @@ import { useOutput } from '../canvas/output';
 import { paintOutput } from '../image/colorSpace';
 import { FilmTrials } from './FilmTrials';
 import { applyPreset, usePresets } from '../state/presets';
+import { usePaperStyles } from '../state/borders';
 import { StockList } from './StockList';
 import { settingsStore, useSettings } from '../state/settings';
 import { supportsTriXD76 } from '@shared/params';
@@ -63,7 +64,6 @@ import { unsupportedReason } from './gate';
 import { PairSection } from './PairSection';
 import {
   INSTANT_PAPER_GROUPS,
-  INSTANT_PAPER_STYLES,
   instantFrameFamily,
   instantPaperPaint,
   instantPaperStyle,
@@ -405,12 +405,13 @@ function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | 
   const current = instantPaperStyle(paper);
   const [group, setGroup] = useState<InstantPaperGroup>(current.group);
   const swatchFamily: InstantFrameFamily = family ?? 'polaroid600';
-  const styles = INSTANT_PAPER_STYLES.filter((style) => style.group === group);
+  const allStyles = usePaperStyles((s) => s.styles);
+  const styles = allStyles.filter((style) => style.group === group);
   return (
     <div className="paper-picker" data-testid="instant-paper-picker">
       <div className="paper-picker-head">
         <span className="paper-picker-title">{tz('Paper border', '相纸边框')}</span>
-        <span className="caption">{tz(`${INSTANT_PAPER_STYLES.length} styles`, `${INSTANT_PAPER_STYLES.length} 款`)}</span>
+        <span className="caption">{tz(`${allStyles.length} styles`, `${allStyles.length} 款`)}</span>
       </div>
       <div className="paper-groups">
         {INSTANT_PAPER_GROUPS.map((g) => (
@@ -436,7 +437,7 @@ function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | 
               className={'paper-swatch' + (style.id === current.id ? ' on' : '')}
               title={name}
               data-paper={style.id}
-              onClick={() => { setFrameBorder(style.id); settingsStore.getState().set('instantPaper', style.id); }}
+              onClick={() => { setFrameBorder(style.id); if (!style.pack) settingsStore.getState().set('instantPaper', style.id); }}
             >
               <span className="paper-card" style={paint}>
                 <span className="paper-window" />

@@ -377,6 +377,37 @@ fn preset_payloads(root: &Path) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
+/** Border styles from the active version of every installed border pack. */
+fn border_payloads(root: &Path) -> Result<Vec<Value>, String> {
+    let index = read_index(root)?;
+    let empty = serde_json::Map::new();
+    let packs = index.get("packs").and_then(Value::as_object).unwrap_or(&empty);
+    let mut out = Vec::new();
+    for (id, entry) in packs {
+        let active = entry.get("active").and_then(Value::as_str).unwrap_or_default();
+        if active.is_empty() { continue; }
+        let dir = root.join(id).join(active);
+        let manifest: Value = match fs::read(dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            Some(m) => m,
+            None => continue,
+        };
+        if manifest.get("kind").and_then(Value::as_str) != Some("border") { continue; }
+        for file in manifest.get("files").and_then(Value::as_array).into_iter().flatten() {
+            let rel = match file.get("path").and_then(Value::as_str) { Some(p) => p, None => continue };
+            if !rel.starts_with("files/") || !rel.ends_with(".json") { continue; }
+            let payload: Value = match fs::read(dir.join(rel)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                Some(v) => v,
+                None => continue,
+            };
+            out.push(json!({
+                "pack": { "id": id, "version": active, "name": manifest.get("name").cloned().unwrap_or(Value::Null) },
+                "style": payload,
+            }));
+        }
+    }
+    Ok(out)
+}
+
 pub fn list(root: &Path) -> Result<Value, String> {
     let index = read_index(root)?;
     let empty = serde_json::Map::new();
@@ -466,6 +497,11 @@ pub fn pack_presets(app: AppHandle) -> Result<Vec<Value>, String> {
 }
 
 #[tauri::command]
+pub fn pack_borders(app: AppHandle) -> Result<Vec<Value>, String> {
+    border_payloads(&packs_root(&app)?)
+}
+
+#[tauri::command]
 pub fn pack_profile_roots(app: AppHandle, refs: Vec<PackRefInput>) -> Result<Vec<String>, String> {
     let root = packs_root(&app)?;
     let mut out = Vec::new();
@@ -529,6 +565,23 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
+    fn border_zip(id: &str, payload: &[u8]) -> Vec<u8> {
+        let manifest = json!({
+            "schemaVersion": 1, "id": id, "name": "Border pack", "version": "1.0.0",
+            "kind": "border", "app": ">=2.4 <3", "license": "CC0-1.0",
+            "author": { "name": "Tests" }, "description": "A border fixture.",
+            "provenance": { "source": "none", "status": "unsourced", "method": "fixture" },
+            "files": [{ "path": "files/border.json", "sha256": sha256_hex(payload), "size": payload.len() }],
+        });
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default();
+        writer.start_file("manifest.json", options).unwrap();
+        writer.write_all(serde_json::to_string(&manifest).unwrap().as_bytes()).unwrap();
+        writer.start_file("files/border.json", options).unwrap();
+        writer.write_all(payload).unwrap();
+        writer.finish().unwrap().into_inner()
+    }
+
     fn preset_zip(id: &str, payload: &[u8]) -> Vec<u8> {
         let manifest = json!({
             "schemaVersion": 1, "id": id, "name": "Preset pack", "version": "1.0.0",
@@ -571,6 +624,18 @@ mod tests {
         let zip = pack_zip(b"hello", Some("0".repeat(64)));
         assert!(install_archive(&root, &zip, "x", &HashSet::new()).is_err());
         assert!(!root.join("org.example.test-pack/1.0.0").exists());
+    }
+
+    #[test]
+    fn lists_a_style_from_a_border_pack() {
+        let root = temp_root("borders");
+        let payload = r#"{"id":"pack-paper","name":{"en":"Pack paper","zh":"包相纸"},"group":"classic","base":[240,230,220],"accent":[230,220,210],"ink":[70,60,50],"pattern":"solid","frequency":0,"duty":0}"#.as_bytes();
+        let zip = border_zip("org.example.papers", payload);
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        let borders = border_payloads(&root).unwrap();
+        assert_eq!(borders.len(), 1);
+        assert_eq!(borders[0]["style"]["id"], "pack-paper");
+        assert_eq!(borders[0]["pack"]["id"], "org.example.papers");
     }
 
     #[test]

@@ -41,6 +41,7 @@ import { type DecodeSettings, type PackRef, type Sidecar, decodeSidecar, encodeS
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
 import { type ClipboardGroup, type SettingsClip, CLIPBOARD_GROUPS, applyClip, clipChanges } from '@shared/clipboard';
 import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shared/stocks';
+import { instantPaperStyle } from '@shared/instantFrame';
 import { packLabel, packStatus } from '@shared/packRefs';
 import { packPort } from '../ports/packs';
 import { type LatitudeReply, type PlacementIssue, type PlacementSide, type PlacementWindow,
@@ -670,7 +671,11 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
 export function setFrameBorder(border: string): void {
   const s = get();
   if (!s.sidecar || s.batchExporting) return;
-  set({ sidecar: { ...s.sidecar, border } });
+  const style = instantPaperStyle(border);
+  const packs = { ...(s.sidecar.packs ?? {}) };
+  if (style.pack) packs.border = style.pack;
+  else delete packs.border;
+  set({ sidecar: { ...s.sidecar, border, packs } });
   scheduleSave();
 }
 

@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { inTauri } from '../../host/transport';
-import type { PackInstallResult, PackPort, PackPreset, InstalledPack } from '../../ports/packs';
+import type { PackBorder, PackInstallResult, PackPort, PackPreset, InstalledPack } from '../../ports/packs';
 
 export function createTauriPackPort(): PackPort {
   return {
@@ -25,6 +25,10 @@ export function createTauriPackPort(): PackPort {
     async presets() {
       if (!inTauri()) return [];
       return invoke<PackPreset[]>('pack_presets');
+    },
+    async borders() {
+      if (!inTauri()) return [];
+      return invoke<PackBorder[]>('pack_borders');
     },
   };
 }

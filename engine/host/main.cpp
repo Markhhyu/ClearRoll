@@ -1522,6 +1522,47 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
                 if (!spkhost::instant_paper_style(paper.as_string(), instant_paper))
                     throw HostError{"bad_request", "unknown instant_frame paper"};
             }
+            // A border pack ships numbers, not an id the host can know.
+            const Json& custom = spec.at("paper_style");
+            if (!custom.is_null()) {
+                if (!custom.is_object()) throw HostError{"bad_request", "instant_frame.paper_style must be an object"};
+                const auto colour = [&](const char* key, uint8_t out[3]) {
+                    const Json& a = custom.at(key);
+                    if (!a.is_array() || a.items().size() != 3)
+                        throw HostError{"bad_request", std::string("instant_frame.paper_style.") + key + " must be three numbers"};
+                    const auto items = a.items();
+                    for (int c = 0; c < 3; ++c) {
+                        const Json& n = items.at(size_t(c));
+                        if (!n.is_number()) throw HostError{"bad_request", "instant_frame.paper_style colours must be numbers"};
+                        out[c] = static_cast<uint8_t>(std::clamp(n.as_double(), 0.0, 255.0));
+                    }
+                };
+                colour("base", instant_paper.base);
+                colour("accent", instant_paper.accent);
+                colour("ink", instant_paper.ink);
+                const std::string pattern = require_string(custom, "pattern");
+                static const char* const kPatterns[] = {"solid", "gradient", "stripes", "rainbow", "dots", "checker", "pinstripe"};
+                bool known = false;
+                for (size_t i = 0; i < sizeof(kPatterns) / sizeof(kPatterns[0]); ++i) {
+                    if (pattern == kPatterns[i]) {
+                        instant_paper.pattern = static_cast<spkhost::InstantPaperPattern>(i);
+                        known = true;
+                        break;
+                    }
+                }
+                if (!known) throw HostError{"bad_request", "instant_frame.paper_style.pattern is unknown"};
+                const Json& frequency = custom.at("frequency");
+                const Json& duty = custom.at("duty");
+                if (!frequency.is_null()) {
+                    if (!frequency.is_number()) throw HostError{"bad_request", "instant_frame.paper_style.frequency must be a number"};
+                    instant_paper.frequency = frequency.as_double();
+                }
+                if (!duty.is_null()) {
+                    if (!duty.is_number()) throw HostError{"bad_request", "instant_frame.paper_style.duty must be a number"};
+                    instant_paper.duty = duty.as_double();
+                }
+                instant_paper.auto_paper = false;
+            }
             const Json& caption = spec.at("caption");
             if (!caption.is_null()) {
                 if (!caption.is_string()) throw HostError{"bad_request", "instant_frame.caption must be a string"};
