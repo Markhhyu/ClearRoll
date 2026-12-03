@@ -59,11 +59,12 @@ describe('background import preview integration', () => {
     await session.openFolder('/owned');
     session.setPreviewLibraryVisible(true);
   };
-  it('waits in Edit and resumes in Library without dropping the current frame', async () => {
+  it('resumes visible filmstrip thumbnails in Edit while bulk preparation waits for the Library', async () => {
     await session.openFolder('/owned');
     const saved = session.sessionStore.getState().selection;
     expect(saved).toBe('/owned/first.jpg');
     await vi.advanceTimersByTimeAsync(3000);
+    expect(fake.pauseThumbs).toHaveBeenLastCalledWith(false);
     expect(session.importPreviews.getSnapshot()).toMatchObject({ completed: 0, foregroundBusy: true });
 
     session.setPreviewLibraryVisible(true);

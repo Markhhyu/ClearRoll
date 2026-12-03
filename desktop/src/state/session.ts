@@ -354,18 +354,18 @@ let previewLibraryVisible = false;
 export function setPreviewLibraryVisible(visible: boolean) {
   if (visible === previewLibraryVisible) return;
   previewLibraryVisible = visible;
-  if (visible) resumePreviewsWhenIdle();
-  else foregroundWork();
+  if (!visible) foregroundWork();
+  resumePreviewsWhenIdle();
 }
 
 function resumePreviewsWhenIdle() {
-  if (!previewLibraryVisible) return;
+  // The visible filmstrip can resume after an edit settles. Only the bulk
+  // camera-preview prebuild must wait for the Library.
   renderScheduler.resumePreviewsWhenIdle(() => {
     const s = get();
-    // Keep the shared worker clear of camera thumbnails when editing.
-    return previewLibraryVisible && !s.developing && !s.redecoding && !s.batchExporting
+    return !s.developing && !s.redecoding && !s.batchExporting
       && !s.exportOpen && !originalInFlight && s.hostState.phase === 'ready';
-  }, () => thumbs.setPaused?.(false));
+  }, () => thumbs.setPaused?.(false), () => previewLibraryVisible);
 }
 function queueImportPreviews() {
   const s = get();
