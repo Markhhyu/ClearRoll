@@ -21,7 +21,7 @@
 // DLLs are not system DLLs: they have to be in the payload.
 
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 /** Same expression as engine/build-windows-cross.sh and engine/build-windows.ps1. */
