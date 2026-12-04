@@ -1,6 +1,6 @@
-# setup-onnxruntime.ps1 — fetch the ONNX Runtime the Windows host loads.
+﻿# setup-onnxruntime.ps1 — fetch the ONNX Runtime the Windows host loads.
 #
-#   pwsh engine/setup-onnxruntime.ps1 -DependencyDirectory E:\deepseekHerness\deps
+#   pwsh engine/setup-onnxruntime.ps1 -DependencyDirectory <deps>
 #
 # Writes both of these, which engine/stage-host.sh copies beside spektralab-host.exe:
 #   <DependencyDirectory>\onnxruntime\win-x64\onnxruntime.dll

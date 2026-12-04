@@ -1,0 +1,27 @@
+name: Repo Hygiene & Guardrails
+
+on:
+  push:
+    branches: [main, Windows_Linux]
+  pull_request:
+    branches: [main, Windows_Linux]
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: Version sync & privacy hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Guardrail script unit tests
+        run: node --test scripts/guardrails.test.mjs
+      - name: Check version sync across all 6 manifests
+        run: node scripts/check-versions.mjs
+      - name: Check repository privacy & path hygiene
+        run: node scripts/check-hygiene.mjs

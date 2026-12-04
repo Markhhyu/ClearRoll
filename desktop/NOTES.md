@@ -259,7 +259,7 @@ pixels out of JS, then profile the encoders. Do not equate the historical
 780–870 ms film-render figure with end-to-end export. Full-size/default
 quality and colour transforms were not disabled to reach these numbers.
 
-Local evidence: D:/SpektraLab-win/validation/feedback-20261012 (red/green logs,
+Local evidence: <workspace>/validation/feedback-20261012 (red/green logs,
 RAW phase timings, interleaved exact-byte comparison, browser captures and
 release build logs). User workbook/photos are not distributed in the package.
 

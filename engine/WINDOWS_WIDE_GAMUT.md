@@ -76,7 +76,7 @@ system DLLs. Codecs' licenses are staged under `engine/host/third-party/codecs`.
 
 ## Validation records
 
-Workspace records are under `D:/SpektraLab-win/validation/widegamut-20261012`;
+Workspace records are under `<workspace>/validation/widegamut-20261012`;
 RAW equivalence is under `validation/raw-openmp-20261012`; fixed-source codec
 tests are under `build-codecs-20261012`. The local app is
 `validation/widegamut-20261012/app/spektralab.exe`. Validation initially produced

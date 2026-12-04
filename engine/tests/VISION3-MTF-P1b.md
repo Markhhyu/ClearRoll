@@ -1,7 +1,7 @@
 # VISION3 250D / 200T / 500T — MTF P1b
 
 - Base: commit `6eb7e40` (SpektraLab 2.1.0 + instant-film commits), branch `feat/hp5-grain-structure`
-- Worktree: `E:/deepseekHerness/wt/p0-hp5-grain`; the shared `SpektraLab-work` tree is clean and was not modified
+- Worktree: isolated `p0-hp5-grain` worktree; the main checkout is clean and was not modified
 - Scope: per-stock scatter (`scatter_core_um`, `scatter_tail_weight`) for the three non-50D VISION3 cinema negatives
 
 ## Sources

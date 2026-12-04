@@ -1,0 +1,55 @@
+name: 缺陷反馈 / Bug Report
+description: 反馈崩溃、解码失败、显色异常或界面问题 / Report a crash, decode error, rendering issue, or UI bug
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量提供准确的环境和参数信息，方便复现同一帧。
+        请勿上传包含个人敏感信息的完整日志或未脱敏的私人路径。
+  - type: input
+    id: version
+    attributes:
+      label: ClearRoll 版本 / Version
+      placeholder: 例如 3.0.1（可在「设置 → 关于」查看）
+    validations:
+      required: true
+  - type: input
+    id: os_gpu
+    attributes:
+      label: 系统与显卡驱动 / OS & GPU Driver
+      placeholder: 例如 Windows 11 24H2 / RTX 4070 Laptop 驱动 572.xx
+    validations:
+      required: true
+  - type: input
+    id: input_format
+    attributes:
+      label: 输入文件与机型 / Input Format & Camera
+      placeholder: 例如 Sony A7C II (.ARW)、Fujifilm GFX100RF (.RAF)、16-bit TIFF
+    validations:
+      required: false
+  - type: input
+    id: stock
+    attributes:
+      label: 胶片 / 相纸与关键参数 / Film, Paper & Key Settings
+      placeholder: 例如 Kodak Portra 400 + Portra Endura，是否开启主体蒙版/镜头校正/片边
+    validations:
+      required: false
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤与预期表现 / Steps to Reproduce & Expected Behavior
+      placeholder: |
+        1. 导入 xxx
+        2. 调整 xxx
+        3. 实际发生了 xxx，预期应为 xxx
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错信息或诊断日志片段 / Error Message or Diagnostic Excerpt
+      description: 可在「设置 → 诊断 → 保存诊断包」中查看相关报错行，粘贴关键段落即可。
+      render: text
+    validations:
+      required: false

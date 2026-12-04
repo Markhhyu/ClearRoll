@@ -3,7 +3,7 @@
 
 基准日期：2026-10-28  
 macOS：本地参考 `main / fd891c6`  
-Windows：个人仓库 `evanfan005-bit/SpektraLab-Windows`，`Windows_Linux / aed5fd9` + 本轮未提交改动  
+Windows：历史开发分支 `Windows_Linux / aed5fd9` + 本轮未提交改动  
 原清单：旧目录 `SpektraLab-Windows-Linux-20261006/desktop/MACOS-MAIN-ALIGNMENT-CHECKLIST-20261028.md`，保留原稿。
 
 本版已按新仓库重新审查。原稿的 Windows 基线 `751ca6b` 已过时；例如 Esc 修复 `7e1403c` 已在当前分支历史中，本轮应复验，不重复移植。Windows 的片边、日期、半格、场景置位、Cineon、镜头矫正和预览色域已有实现，不能继续按早期“stub／skipped”描述。

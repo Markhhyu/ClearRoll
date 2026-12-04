@@ -1,0 +1,93 @@
+# ClearRoll 验证清单与 CI / 环境对照（Verify Checklist）
+
+每次改动按涉及范围勾选对应验证项，并按 `AGENTS.md` 中的三段式（**做了什么 / 没做什么 / 维护者怎么自己核对**）汇报结果。
+
+---
+
+## 一、依赖版本与本机 / CI 差异对照
+
+### 1. 已验证通过的依赖目录布局（`<deps>`）
+- `Vulkan-Headers`：标签 `vulkan-sdk-1.4.341.0`，commit `b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2`（与 CI 锁定一致）
+- `glslang-16.6.0`
+- `LibRaw-0.22.2`
+- `export-codecs`：`libjpeg-turbo 3.2.0`、`libpng 1.6.59`、`zlib-ng 2.3.3`、`nasm-2.16.03`（构建显式指定此 NASM，不用 `PATH` 上的新版）
+- `input-codecs/install`：OpenEXR、Imath、libheif、libde265、lcms2 等
+- `lens-codecs/install`：lensfun
+- `onnxruntime/win-x64`：`engine/setup-onnxruntime.ps1` 拉取的 DirectML 版 ONNX Runtime 1.20.1 + `DirectML.dll` 1.15.2
+
+### 2. 本机 Windows 与 CI 的关键差异（以 `.github/workflows/desktop.yml` 为准）
+
+| 项目 | 典型本地 Windows 开发环境 | GitHub Actions CI |
+| --- | --- | --- |
+| **CMake** | 可能为 4.x（如 WinLibs 4.4.4） | `engine-windows-msvc` 固定下载 **3.31.6**（CMake 4.x 会拒绝无版本范围的 `cmake_minimum_required`，根目录为 `VERSION 3.20`） |
+| **引擎与宿主** | MinGW Makefiles + GCC（带静态 `libgomp.a` 与 `-DSPEKTRALAB_STATIC_RUNTIME=ON`），同时编宿主 | MSVC 作业用 Ninja + MSVC 且 `-DSPEKTRALAB_BUILD_HOST=OFF`；安装包里的 `spektralab-host.exe` 由 Linux MinGW-w64 posix 交叉编译（`engine-windows-cross`） |
+| **Rust 工具链** | 可能默认 `stable-x86_64-pc-windows-gnu` | `desktop-windows-msvc` 显式 `--target x86_64-pc-windows-msvc`；`package-windows` 默认 msvc |
+| **Node.js** | 常见 24.x / 22.x | 打包与 Windows Rust 测试固定 **24.19.0**；`desktop-checks` 使用 **Node 22**（mock host 需要 ≥ 22.18 type stripping） |
+| **Vulkan 头文件** | `vulkan-sdk-1.4.341.0` + `glslang 16.6.0` | 完全一致；不链接 Vulkan 加载器，由 `volk` 运行时加载 `vulkan-1.dll` |
+| **Python** | 建议用 `py -3`（避开 WindowsApps 占位 `python`） | `.github/workflows/parity.yml` 固定 **3.13** |
+
+---
+
+## 二、PR 上的 CI 工作流触发规则（防 Trap 26 假绿）
+
+检查 PR 状态时，必须核对**这次改动实际触发了哪些作业**，不要只看总状态是绿的：
+
+1. **Desktop (Linux, Windows)**（`.github/workflows/desktop.yml`）：目标分支为 `main` 或 `Windows_Linux` 时必跑 `Select jobs`。
+   - **仅改 `.md` 文档**：`frontend` 和 `safety_net` 均为 `false`，仅跑 `Select jobs`（1 通过、8 跳过），**未测试应用**。
+   - **改动 `engine/**`、`CMakeLists.txt`、`license/**`、`desktop/src-tauri/**`、`desktop/scripts/**`、`desktop/package.json` 或 lockfile**：`safety_net = true`，会跑 Linux/lavapipe 引擎、Windows MinGW 交叉构建、Windows MSVC CTest（注册测试少于 30 会失败）、Linux/Windows 安装包。
+   - **改动 `desktop/**`（不含 `desktop/docs/**` 与纯 markdown）**：`frontend = true`，跑 `Frontend checks` 和 `Rust library tests (Windows x64, MSVC)`；只改 UI 不动上述 safety 路径时不会打安装包。
+2. **Windows build**：仅改动 `engine/**`、`CMakeLists.txt` 或该工作流时跑（MSYS2 MinGW 干净编译，`-SkipTests`，无 Vulkan 设备）。
+3. **Build**（`.github/workflows/build.yml`）：旧 macOS 构建，不作为 Windows 改动判定依据。
+4. **Engine parity (public Python reference)**：仅在目标分支为 `Windows_Linux` 的 PR 上跑（Linux lavapipe，`--size 256`），不在合入 `main` 的 PR 上跑。
+
+---
+
+## 三、分模块验证步骤
+
+### 1. 改动引擎或渲染（`engine/`）
+1. **本机编译与 CTest**：用 `AGENTS.md` 中的 `engine/build-windows.ps1` 编译并在 `build\windows` 跑 `ctest`，**汇报具体通过数**（如 `67/67`）。
+2. **Parity（胶片成像未偏移）**：
+   - **公开可跑**（无需私有上游 fork）：`engine/tests/parity_upstream.py`、`engine/tests/parity_product_stocks.py`、`engine/tests/calibration_sweep.py`（以及仅需 dylib 的 `engine/tests/bw_checks.py`）。
+   - **需私有上游 Python 参考（`PYTHONPATH=<fork>/src`）**：`parity_render.py`、`parity_schema.py`、`parity_session.py`、`parity_grain.py`、`parity_lut.py`、`parity_setup.py`、`parity_exposure.py`。
+   - **需 Mac**：`parity_metal_vulkan.py`。本机没跑的项必须如实写进“没做什么”，不可把公开几项说成“全部 parity”。
+   - **硬门槛**（`parity_upstream.py`，关颗粒和光晕；本机建议 `--size 512`，CI 用 `--size 256`）：最大绝对差 `<= 3e-5`（`FLOAT_TOLERANCE`），超过 1 个 16-bit 码值的像素占比 `<= 1e-5`（`COUNT_OUTLIER_FRACTION`）。汇报中写出实测最大值与占比。
+3. **默认实验固定参数**：默认对比片种 `kodak_portra_400` + `kodak_portra_endura`，工作精度 `float32`，颗粒采样 `exact`。
+4. **性能测量（Trap 17）**：同一机器、同一会话内**改前改后交替跑**，注明 GPU 型号和后台占用。使用环境变量：
+   - 节点耗时：`SPEKTRAFILM_NODE_TIMINGS=1`
+   - RAW 解码：`SPEKTRAFILM_DECODE_TIMINGS=1`（对照旧装箱加 `SPEKTRAFILM_RAW_LEGACY_PACK=1`）
+   - Vulkan 传输：`SPEKTRAFILM_TRANSFER_TIMINGS=1`
+
+### 2. 改动界面或桌面壳（`desktop/`）
+1. **静态检查与单元测试**：
+   ```powershell
+   cd desktop
+   npm run check
+   cd src-tauri
+   cargo test --locked
+   ```
+2. **真机端到端走查（不可只用 `SPEKTRALAB_MOCK_HOST=1`）**：
+   ```powershell
+   $env:SPEKTRALAB_HOST_DIR = '<含 spektralab-host.exe 与 engine 子目录的目录>'
+   cd desktop
+   npm run dev
+   ```
+   窗口标题应为 `ClearRoll`。完整走通并截图放进汇报：**图库导入 RAW（出现缩略图）→ 进编辑改片种/曝光（画面随滑块实时变化）→ 导出得到文件 → 回到图库仍能正常选中该照片**。
+
+### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
+按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
+
+### 4. 改动 GPU、ONNX Runtime 或主体分割模型
+1. **应用内 DirectML 与 CPU 回退双路径实测**（主体模型在首次使用主体图层时懒加载）：
+   - 默认（`SPEKTRALAB_ORT_EP=auto`）添加一次主体蒙版，检查应用日志（默认 `%APPDATA%\app.spektralab.desktop\logs\spektralab-*.log`），确认出现：
+     ```text
+     subject segmenter: isnet-general-use ready (DirectML, <N> intra-op threads)
+     ```
+   - 再设置 `$env:SPEKTRALAB_ORT_EP = 'cpu'` 添加一次主体蒙版，确认日志打印 `CPU`（不要只测 `auto` 成功就当回退路径没问题）。
+2. **运行独立基准与防静默回退探针**（模型若为 Git LFS 指针先 `git lfs pull`）：
+   ```powershell
+   build\windows\engine\host\spk_segment_bench.exe `
+     --synthetic `
+     --resources engine\resources_product `
+     --runtime <deps>\onnxruntime\win-x64
+   ```
+   - **通过标准**：退出码为 `0`，输出包含 `dml provider=DirectML` 且**不包含** `dml_fallback=1`（退出码 `2` 表示 DirectML 静默失败）。

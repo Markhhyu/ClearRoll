@@ -42,11 +42,11 @@ Logs below are local ignored build artifacts, not files committed into the repos
 
 ### Toolchain notes
 
-CTest needs the Qt MinGW runtime directory first on `PATH`: `D:\SpektraLab-win\deps\qt-6.11.3\Tools\mingw1310_64\bin`. An earlier run with a different runtime failed before affected tests started; the final 43-test run uses the correct runtime.
+CTest needs the Qt MinGW runtime directory first on `PATH`: `<deps>\qt-6.11.3\Tools\mingw1310_64\bin`. An earlier run with a different runtime failed before affected tests started; the final 43-test run uses the correct runtime.
 
-Rust used the cached offline toolchain under `D:\SpektraLab-win\deps\rust-gnu`. The old external binutils produced an invalid import; the final build selected the toolchain's bundled `dlltool.exe` and `self-contained/x86_64-w64-mingw32-gcc.exe` through `RUSTFLAGS`. The GNU library test executable also needs a manifest requesting `Microsoft.Windows.Common-Controls` version `6.0.0.0` for `TaskDialogIndirect`, and the matching `WebView2Loader.dll` beside it. These are test-build/runtime requirements, not changes to application behavior.
+Rust used the cached offline toolchain under `<deps>\rust-gnu`. The old external binutils produced an invalid import; the final build selected the toolchain's bundled `dlltool.exe` and `self-contained/x86_64-w64-mingw32-gcc.exe` through `RUSTFLAGS`. The GNU library test executable also needs a manifest requesting `Microsoft.Windows.Common-Controls` version `6.0.0.0` for `TaskDialogIndirect`, and the matching `WebView2Loader.dll` beside it. These are test-build/runtime requirements, not changes to application behavior.
 
-The final test was built with `cargo rustc --offline --manifest-path desktop/src-tauri/Cargo.toml --lib --profile test -- -C link-arg=D:/SpektraLab-win/SpektraLab-personal/build/pr23-test-manifest.o` after compiling the test manifest resource with `windres`; then the resulting test executable ran with `--test-threads=1`. See `build/pr23-rust-manifest.log` and `build/pr23-rust-execution.log`. The unadjusted `cargo test` startup failure is not counted as a passing run.
+The final test was built with `cargo rustc --offline --manifest-path desktop/src-tauri/Cargo.toml --lib --profile test -- -C link-arg=<repo>/build/pr23-test-manifest.o` after compiling the test manifest resource with `windres`; then the resulting test executable ran with `--test-threads=1`. See `build/pr23-rust-manifest.log` and `build/pr23-rust-execution.log`. The unadjusted `cargo test` startup failure is not counted as a passing run.
 
 ### 102 MP memory and output regression
 
@@ -56,7 +56,7 @@ The decoded full-film RGB16 pixel payload (611,975,112 bytes) is identical to th
 
 `5a3dde9cd729e7145900defb7effe83118dfe3ae1c7b22cb1fd679892de1b8a4`
 
-Evidence: `build/pr23-102mp.log`, `build/pr23-memory-compare.log`; fixture/output directory: `D:\SpektraLab-win\validation\fuji-102mp-20261028\pr23-102mp`.
+Evidence: `build/pr23-102mp.log`, `build/pr23-memory-compare.log`; fixture/output directory: `<workspace>\validation\fuji-102mp-20261028\pr23-102mp`.
 
 ## Validation boundaries
 
