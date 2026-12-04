@@ -158,3 +158,26 @@ if(SPEKTRALAB_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(spektralab-host PRIVATE -static)
     endif()
 endif()
+# Windows only. Compares ISNet on the CPU provider and DirectML for one image.
+# It is a developer tool, not an installer file and not a ctest: DirectML needs
+# a GPU, and the model is the LFS file under resources_product/segmentation.
+# A host build compiles it (the cross CI builds the host) so a broken include
+# fails there rather than on the owner's machine.
+if(WIN32)
+    add_executable(spk_segment_bench ../tools/segment_bench.cpp
+        segmentation_model.cpp local_adjust.cpp subject_mask.cpp ../src/core/json.cpp)
+    target_compile_features(spk_segment_bench PRIVATE cxx_std_20)
+    target_include_directories(spk_segment_bench PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
+    target_link_libraries(spk_segment_bench PRIVATE shell32)
+    if(SPEKTRALAB_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_link_options(spk_segment_bench PRIVATE -static-libstdc++ -static-libgcc)
+        if(MINGW)
+            target_link_options(spk_segment_bench PRIVATE -static)
+        endif()
+    endif()
+    add_dependencies(spektralab-host spk_segment_bench)
+endif()

@@ -48,16 +48,23 @@ cp "$build/engine/host/third-party/codecs/"* "$lic/"
 cp "$build/engine/host/third-party/input-codecs/"* "$lic/"
 cp "$build/engine/host/third-party/lens/"* "$lic/"
 
-# The subject mask needs onnxruntime.dll beside the host on Windows. It is not
-# tracked (a 11 MB binary under .gitignore), so a build that never ran
-# engine/setup-onnxruntime.sh would stage a host that cannot load it — and the
-# installer would ship without AI masks while every check above stayed green.
+# The subject mask needs the DirectML ONNX Runtime beside the host on Windows.
+# onnxruntime.dll imports DirectML.dll from its own directory, so the two files
+# stay together. They are not tracked (binaries under .gitignore). A build that
+# never ran engine/setup-onnxruntime.sh would stage a host that cannot load the
+# model. find_dll's first candidate is the parent of the resources directory,
+# which is this stage root (and, once packaged, host/ next to host/engine).
+# A second copy inside engine/ is not staged: the DirectML build cannot load
+# from there unless DirectML.dll is copied again, and the parent copy is the
+# one the host opens.
 case "$binary" in
   *.exe)
-    ort="$deps/onnxruntime/win-x64/onnxruntime.dll"
-    [[ -f "$ort" ]] || { echo "no $ort; run engine/setup-onnxruntime.sh $deps first" >&2; exit 1; }
+    ort_dir="$deps/onnxruntime/win-x64"
+    ort="$ort_dir/onnxruntime.dll"
+    dml="$ort_dir/DirectML.dll"
+    [[ -f "$ort" && -f "$dml" ]] || { echo "no DirectML runtime in $ort_dir; run engine/setup-onnxruntime.sh $deps first" >&2; exit 1; }
     cp "$ort" "$stage.partial/onnxruntime.dll"
-    cp "$ort" "$stage.partial/engine/onnxruntime.dll"
+    cp "$dml" "$stage.partial/DirectML.dll"
     ;;
 esac
 
@@ -73,6 +80,9 @@ Bundled third-party components:
   stb_image, stb_image_write, stb_truetype   public domain / MIT (stb-LICENSE.txt)
   volk                 MIT (volk-LICENSE.txt)
   Vulkan-Headers       Apache-2.0 OR MIT, compile time only
+  ONNX Runtime 1.20.1  MIT, Windows only (Microsoft.ML.OnnxRuntime.DirectML)
+  DirectML 1.15.2      Microsoft DirectML redistribution terms, Windows only
+                       (DirectML.dll beside onnxruntime.dll)
   libjpeg-turbo 3.2.0   IJG and BSD-3-Clause, statically linked
   libpng 1.6.59        PNG Reference Library License v2, statically linked
   zlib-ng 2.3.3        zlib license, statically linked

@@ -27,9 +27,12 @@ lens correction (Lensfun + GLib, statically linked)
   libffi-LICENSE.txt, proxy-libintl-COPYING.txt, PCRE2-LICENCE.txt,
   zlib-LICENSE.txt                             GLib's bundled dependencies
 
-Microsoft Visual C++ runtime
-  Microsoft-Runtime-NOTICE.txt          msvcp140*.dll, vcruntime140*.dll and
-                                        WebView2Loader.dll are Microsoft
-                                        redistributables, not open-source code.
+Microsoft Visual C++ runtime and DirectML
+  Microsoft-Runtime-NOTICE.txt          msvcp140*.dll, vcruntime140*.dll,
+                                        WebView2Loader.dll and DirectML.dll
+                                        are Microsoft redistributables, not
+                                        covered by this project's GPL.
+  DirectML-1.15.2-LICENSE.txt           DirectML redistribution terms
+  DirectML-1.15.2-ThirdPartyNotices.txt notices shipped in the DirectML package
 
 Every text here is unmodified. The versions match the pins in engine/cmake/.

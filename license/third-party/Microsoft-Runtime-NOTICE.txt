@@ -12,6 +12,12 @@ The Windows installer ships these Microsoft components beside the application:
       The WebView2 SDK loader, redistributed under the Microsoft Edge WebView2
       SDK terms: https://learn.microsoft.com/microsoft-edge/webview2/
 
+  DirectML.dll
+      Microsoft DirectX Machine Learning 1.15.2, the runtime imported by the
+      DirectML build of ONNX Runtime. Redistribution in an application is
+      permitted under DirectML-1.15.2-LICENSE.txt. Third-party notices:
+      DirectML-1.15.2-ThirdPartyNotices.txt.
+
   Microsoft Edge WebView2 Runtime (installed by setup when absent)
       Installed from Microsoft, under the Microsoft Edge terms.
 

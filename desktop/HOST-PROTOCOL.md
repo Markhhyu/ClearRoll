@@ -363,8 +363,9 @@ Local layers also accept `kind: "subject"` (the wire's numeric kind `2`). The
 host separates the rendered frame into a subject matte and applies the grade
 inside it; `invert: true` applies it outside instead, i.e. on the background.
 The host prefers its optional ISNet ONNX model (run through
-`onnxruntime.dll`) on a small, display-encoded source view in the same crop and
-rotation. Without the model it falls back to the older colour matte (a
+`onnxruntime.dll`, on the DirectML execution provider when that DLL exports it)
+on a small, display-encoded source view in the same crop and rotation.
+Without the model it falls back to the older colour matte (a
 border-ring background model, a centred foreground seed and morphological
 cleanup), and a failed or implausible mask falls back to a centred ellipse.
 `feather` is the transition width in fractions of the frame's short edge; the

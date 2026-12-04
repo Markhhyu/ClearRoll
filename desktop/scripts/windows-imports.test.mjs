@@ -101,10 +101,15 @@ test('system DLLs cover the host allow-list, node.exe and onnxruntime API sets',
   }
   // onnxruntime.dll 1.20.1 imports this API set; the host expression does not name it.
   assert.equal(isWindowsSystemDll('api-ms-win-core-path-l1-1-0.dll'), true);
+  // DirectML.dll 1.15.2 and the DirectML onnxruntime.dll import these. They
+  // ship with Windows, so they are not payload files.
+  for (const name of ['d3d12.dll', 'dxgi.dll', 'dxcore.dll', 'ole32.dll', 'OLEAUT32.dll']) {
+    assert.equal(isWindowsSystemDll(name), true, name);
+  }
   for (const name of [
     'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll', 'libgomp-1.dll',
     'libdl.dll', 'vulkan-1.dll', 'MSVCP140.dll', 'MSVCP140_1.dll', 'VCRUNTIME140.dll',
-    'VCRUNTIME140_1.dll', 'WebView2Loader.dll', 'onnxruntime.dll',
+    'VCRUNTIME140_1.dll', 'WebView2Loader.dll', 'onnxruntime.dll', 'DirectML.dll',
   ]) {
     assert.equal(isWindowsSystemDll(name), false, name);
   }
@@ -169,6 +174,33 @@ test('a static host and an onnxruntime that has its VC DLLs in the payload pass'
     // A DLL buried in the engine tree still counts as payload, and is scanned.
     writeFileSync(join(staging, 'engine', 'vcruntime140.dll'), buildPe({ imports: ['KERNEL32.dll'] }));
     for (const name of ['msvcp140.dll', 'MSVCP140_1.dll', 'vcruntime140_1.dll']) {
+      writeFileSync(join(staging, name), buildPe({ imports: ['KERNEL32.dll'] }));
+    }
+    assert.deepEqual(auditWindowsPayload([bin, staging]), []);
+  });
+});
+
+test('the DirectML runtime passes when DirectML.dll is in the payload', () => {
+  withTree((root) => {
+    const bin = join(root, 'bin');
+    const staging = join(root, 'staging');
+    mkdirSync(bin);
+    mkdirSync(staging);
+    writeFileSync(join(bin, 'spektralab-host.exe'), buildPe({
+      imports: ['KERNEL32.dll', 'USER32.dll'],
+    }));
+    writeFileSync(join(staging, 'onnxruntime.dll'), buildPe({
+      imports: [
+        'KERNEL32.dll', 'ADVAPI32.dll', 'ole32.dll', 'OLEAUT32.dll',
+        'd3d12.dll', 'dxgi.dll', 'dxcore.dll', 'DirectML.dll',
+        'MSVCP140.dll', 'MSVCP140_1.dll', 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll',
+        'api-ms-win-crt-runtime-l1-1-0.dll', 'api-ms-win-core-path-l1-1-0.dll',
+      ],
+    }));
+    writeFileSync(join(staging, 'DirectML.dll'), buildPe({
+      imports: ['d3d12.dll', 'api-ms-win-core-libraryloader-l1-2-0.dll'],
+    }));
+    for (const name of ['msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']) {
       writeFileSync(join(staging, name), buildPe({ imports: ['KERNEL32.dll'] }));
     }
     assert.deepEqual(auditWindowsPayload([bin, staging]), []);

@@ -303,7 +303,7 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
                 if matches!(name.to_str(),Some("segmentation"|"lensfun"|"fonts")){continue;}
                 walk(&e.path(),files)?;
             }else if md.is_file(){
-                if name=="onnxruntime.dll"{continue;}
+                if name=="onnxruntime.dll"||name=="DirectML.dll"{continue;}
                 files.push(e.path());
             }
         }Ok(())
