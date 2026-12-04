@@ -11,7 +11,12 @@
 - **有用户可见的新功能**：加次版本号（`Y`），补丁号归零
 - **大改、旧用户需要重新学习**：加主版本号（`X`）
 
-发版改版本号时，**以下 6 处必须一次改齐、完全一致**（日常非发版修复不要动它们）：
+发版改版本号时，**以下 6 处必须一次改齐、完全一致**（日常非发版修复不要动它们）。可直接用脚本一键同步并校验：
+```powershell
+node scripts/bump-version.mjs <X.Y.Z> --dry-run   # 预演
+node scripts/bump-version.mjs <X.Y.Z>             # 同步更新 6 处
+node scripts/check-versions.mjs                   # 校验一致性（CI 也会自动跑）
+```
 1. `desktop/src-tauri/tauri.conf.json` 的 `version`
 2. `desktop/package.json` 的 `version`
 3. `desktop/package-lock.json` 顶部的 `version` 及 `packages[""].version`

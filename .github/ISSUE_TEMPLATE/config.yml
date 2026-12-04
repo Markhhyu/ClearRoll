@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 文档与架构指南 / Architecture & Docs
+    url: https://github.com/Markhhyu/ClearRoll/blob/main/README.zh-CN.md
+    about: 先查看安装说明、已知限制与支持机型清单 / Read installation guide, known limits, and RAW support

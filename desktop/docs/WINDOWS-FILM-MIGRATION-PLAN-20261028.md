@@ -5,7 +5,7 @@ Date: 2026-10-28. This document records the source audit, implementation progres
 
 ## Baselines and scope
 
-- Windows checkout: `evanfan005-bit/SpektraLab-Windows`, `Windows_Linux`, baseline `aed5fd9a286bdcbdedde6aaa162a49a92f6c096d` plus the current uncommitted frontend, Agent and native noFilm changes. The baseline hash is not an implementation commit.
+- Windows checkout: historical `Windows_Linux` fork, baseline `aed5fd9a286bdcbdedde6aaa162a49a92f6c096d` plus the current uncommitted frontend, Agent and native noFilm changes. The baseline hash is not an implementation commit.
 - macOS reference retained in this checkout: `main`, `fd891c6bc5eb350387602deb5c1ef9b6dcdab948`.
 - Input checklist: `MACOS-MAIN-ALIGNMENT-CHECKLIST-20261028.md` in the previous checkout's `desktop/` directory. Its Windows baseline `751ca6b` predates this personal fork; assess each item against the current code.
 - Scope here: the checklist's P1 **Don't Apply Film Simulation** and **CineStill 800T** items. They are two independent end-to-end milestones after parameter preservation and numeric-input correctness.

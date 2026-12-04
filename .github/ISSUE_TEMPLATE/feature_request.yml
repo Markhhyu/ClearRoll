@@ -1,0 +1,22 @@
+name: 功能建议或新增胶片 / Feature or Stock Request
+description: 提议新功能、工作流改进或希望支持的胶片/相纸 / Propose a feature, workflow improvement, or film/paper stock
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        如果你希望新增某款胶片或相纸，请尽量附上厂商官方技术手册（datasheet）或公开感光测定资料链接——ClearRoll 的材质模型基于实测数据或显式标注的估算，不凭空手调曲线。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么使用场景 / Use Case
+      placeholder: 描述你在暗房修图/整理/导出时的具体需求。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案或参考资料 / Proposal or Datasheets
+      placeholder: 如有厂商 PDF 链接、行业标准或参考软件行为，请贴在这里。
+    validations:
+      required: false
