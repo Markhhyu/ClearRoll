@@ -45,7 +45,7 @@ pub fn acquire(root: &Path) -> Result<File, String> {
     let file = options.open(root.join("Agents/workspace.lock")).map_err(|_| "An application batch or agent operation is running. Try again when it finishes.".to_string())?;
     #[cfg(unix)] {
         use std::os::fd::AsRawFd;
-        extern "C" { fn flock(fd: i32, operation: i32) -> i32; }
+        unsafe extern "C" { fn flock(fd: i32, operation: i32) -> i32; }
         if unsafe { flock(file.as_raw_fd(), 2 | 4) } != 0 { return Err("An application batch or agent operation is running.".into()); }
     }
     Ok(file)

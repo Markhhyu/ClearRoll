@@ -154,7 +154,9 @@ fn plain(md: &fs::Metadata) -> bool {
 fn owned(name: &str) -> bool {
     name.len()==69 && name.ends_with(".spfc") && name[..64].bytes().all(|b| b.is_ascii_hexdigit())
 }
-fn digest(data: &[u8]) -> String { format!("{:x}", Sha256::digest(data)) }
+fn digest(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
 fn ticks(time: SystemTime) -> String { time.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_string() }
 
 /// Keys include current filesystem identity, never a stale frontend stat.
@@ -312,7 +314,7 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
     let mut hash=Sha256::new();let mut chunk=[0u8;65536];
     for path in files {hash.update(path.to_string_lossy().as_bytes());let mut f=File::open(path).map_err(|e|e.to_string())?;
         loop{let n=f.read(&mut chunk).map_err(|e|e.to_string())?;if n==0{break;}hash.update(&chunk[..n]);}}
-    Ok(format!("{:x}",hash.finalize()))
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(test)]mod tests{

@@ -189,7 +189,7 @@ fn create_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let result=(||->std::io::Result<()>{ let mut f=OpenOptions::new().write(true).create_new(true).open(&tmp)?;created=true; f.write_all(bytes)?;f.sync_all()?; drop(f);
         #[cfg(windows)] {
             use std::os::windows::ffi::OsStrExt;
-            #[link(name="kernel32")] extern "system" { fn MoveFileW(from: *const u16, to: *const u16) -> i32; }
+            #[link(name="kernel32")] unsafe extern "system" { fn MoveFileW(from: *const u16, to: *const u16) -> i32; }
             let from:Vec<u16>=tmp.as_os_str().encode_wide().chain(Some(0)).collect();
             let to:Vec<u16>=path.as_os_str().encode_wide().chain(Some(0)).collect();
             if unsafe {MoveFileW(from.as_ptr(),to.as_ptr())}==0 {return Err(std::io::Error::last_os_error());}

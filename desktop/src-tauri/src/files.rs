@@ -167,7 +167,7 @@ fn windows_file_identity(image: &Path) -> Option<(String, String)> {
         file_id: [u8; 16],
     }
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn GetFileInformationByHandleEx(
             handle: *mut std::ffi::c_void,
             class: i32,
