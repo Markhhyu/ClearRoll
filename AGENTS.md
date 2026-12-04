@@ -14,8 +14,7 @@ trap 26 before trusting any green run, trap 33 before trusting any green
 surface.
 
 **给维护者的中文约定：** `## Environment` 是这台 Windows 电脑。文末三节是
-`## 发布说明`、`## 验证`、`## 大需求`。其余英文章节这次不动；改旧的 macOS
-应用时，那些笔记仍然适用。
+`## 发布说明`、`## 验证`、`## 大需求`。已删的陷阱只留一行编号，引用还对得上。
 
 ---
 
@@ -23,7 +22,7 @@ surface.
 
 > **模型不能凭直觉编。**
 >
-> The owner of SpektraLab shoots film and knows how it should look, but he is
+> The owner of ClearRoll shoots film and knows how it should look, but he is
 > not a film engineer: he cannot referee a physical claim by looking at the
 > picture, and "it looks like film" is not a review comment he can give. That
 > is what makes rigor the contract rather than a preference — **a curve, a
@@ -92,25 +91,27 @@ and in `NOTICE.md`.
 > and the final look belongs in Layer 2. Fix the stage that owns the decision;
 > never rewrite a measured response to hide a limitation in another stage.
 
-**One binary.** The macOS app under `modern_UI/` has a C++ render engine
-(`engine/`) compiled into it and reached through a hand-written `extern "C"`
-surface; it renders into an `MTLTexture` the canvas draws. There is no Python
-in this repository — no `src/`, no `.venv`, no subprocess, at build time or at
-run time. `ARCHITECTURE.md` §0 is the map and §8 is the engine. RFC-014 §8 is
-the after-the-fact record: what parity measures, why each bar is where it is,
-and the bugs already found.
+**The picture is a second process.** The app is Tauri 2 under `desktop/`. It
+does not render the film. It starts `spektralab-host` and talks to it on a
+pipe; that process is the C++20 Vulkan engine. There is no Python in the
+running app. `ARCHITECTURE.md` §0 is the map and §8 is the engine. RFC-014 §8
+is the after-the-fact record: what parity measures, why each bar is where it
+is, and the bugs already found.
+
+**`modern_UI/` 先留着。** Windows 构建还从这棵树里拷共用资源，删掉或挪走会让
+桌面编不过。已核对的引用：`desktop/scripts/copy-assets.mjs`（`StockCatalog.json`、
+`FilmCovers`、`Resources/Licenses`）、`desktop/scripts/build-agent.mjs`
+（`StockCatalog.json`）、`desktop/scripts/extract-strings.mjs`
+（`Localization/Strings.swift`）、`desktop/scripts/gen-icons.mjs`
+（`SpektraLab.icon/Assets`）、`engine/stage-host.sh`（两份 CC BY-SA 许可证文本）、
+`engine/CMakeLists.txt`（`Resources/DI` 拷进 Vulkan 资源目录）。等这些文件有了
+新的位置，再动 `modern_UI/`。
 
 **Half of this product is an interface, and it now has a picture.**
 `screenshots/` is the app as it renders — the editor window, the before/after
-split, grain at 1:1 — captured from the *running app*, not from the snapshot
-harness. Look at it before changing anything on the canvas or the rails.
-`ARCHITECTURE.md` §7 says what each row of each rail costs (four different
-things on the left rail alone), `modern_UI/Spektrafilm/README.md` is the
-detail, and `modern_UI/reference_layout/Main/` is the drawing the layout is
-measured against. A capture earns its place by settling arguments: this one is
-what caught §7.3 still describing a tier ladder five days after the ladder was
-deleted — a `full` badge at a 33 % fit is a thing a document cannot talk its
-way out of.
+split, grain at 1:1 — captured from the *running app*. Look at it before
+changing the canvas or the rails. `ARCHITECTURE.md` §7 says what each row of
+each rail costs.
 
 **The Python reference is not here, and two things need it.** The upstream
 fork's `src/` package is the oracle `engine/tests/parity_*.py` compare against,
@@ -119,10 +120,14 @@ explicit `PYTHONPATH` — see README, "Parity harnesses" and "Rebaking the engin
 resources". Nothing else in this repository does. `engine/resources/` is
 tracked precisely so that building the app never needs it.
 
-**There is no CPU fallback and no Python at run time.** If something is slow,
-it is not "falling back" — there is nothing to fall back to. A 45 MP full
-render is 0.87 s; a number near the old numba figures means something else is
-wrong, and three such causes are already recorded (trap 18).
+**胶片渲染没有第二条 CPU 实现。** 管线是 Vulkan compute
+（`engine/src/pipeline/pipeline.cpp`）。一帧很慢，不是退到了另一个渲染器，见
+trap 18。CI 的 Linux 作业在没有 GPU 时可以用 lavapipe（Mesa 的软件 Vulkan
+设备）跑同一条管线；`vulkan_gpu.cpp` 在找不到加载器时提到它。那仍是这条 Vulkan
+管线，不是另一套 CPU 胶片渲染。主体分割是另一件事：ONNX Runtime 先试
+DirectML，会话建不起来就退到 CPU provider。`SPEKTRALAB_ORT_EP=cpu` 强制走
+CPU；`auto` 是默认。日志一行是
+`subject segmenter: isnet-general-use ready (DirectML|CPU, N intra-op threads)`。
 
 **The frontend/backend split is historical.** `CONTRACT-frontend-backend.md` §4
 divided this work between two concurrent sessions — frontend on `modern_UI/**`,
@@ -134,8 +139,9 @@ The contract is still worth reading for **§1, the wire**, which has not changed
 owned by whoever changes what they describe** (owner's decision, 2026-10-03;
 the "say so before editing" rule was the split's and is gone). In particular
 `API-SPEC-callable-render-service.md` is the live wire contract — cited by
-`params.cpp`, `engine.cpp`, `parity_schema.py`, `Params.swift` and the tests —
-so **a wire change edits its section in the same commit**.
+`params.cpp`, `engine.cpp`, `parity_schema.py`, and on the desktop by
+`desktop/src/shared/protocol.ts`. `Params.swift` is the old Mac client of the
+same wire. **A wire change edits its section in the same commit**.
 
 **`native/` is gone.** It was the stdio proxy host, from before the engine
 existed and superseded by it (RFC-014 §6 step 6). It was deliberately not
@@ -145,12 +151,16 @@ carried across, and nothing references it.
 `export_di` and `preview_stock_lut` were the last three refused by name; they
 are now `spk_reprint` at the full tier, `spk_export_di` +
 `spk_print_lut_table`, and `spk_preview_stock_lut`. **The engine gained no
-file writer**: it returns pixels and the baked table, and `Exporter.swift`
-writes the TIFF, the `.cube` and the print preview through ImageIO. See
-`ARCHITECTURE.md` §8.8 for where the boundary falls and why.
+file writer**: it returns pixels and the baked table. The Windows host writes
+the JPEG, PNG, TIFF and Cineon from those pixels. `Exporter.swift` was the Mac
+writer (ImageIO). See `ARCHITECTURE.md` §8.8 for where the boundary falls.
 
-**The engine's data comes from the app bundle**, not from a checkout above it.
-See trap 14.
+**The host renders whatever `engine` directory it was pointed at.**
+`desktop/src-tauri/src/host.rs` looks, in order, at `SPEKTRALAB_HOST_DIR`,
+then the bundled sidecar (`engine` under the app resource dir), then
+`build/host-win-x64/` above the executable. The exe from
+`build\windows\engine\host\` is not that third path. Trap 14's old bundle-walk
+text is the stub below.
 
 ---
 
@@ -159,11 +169,10 @@ See trap 14.
 日常开发在维护者的 Windows 电脑上（`DESKTOP-K4T5FH6`）。下面是在这台机器上量过的，
 不是从 macOS 文档推出来的。
 
-**macOS 应用是遗留的。** `modern_UI/`、`engine/build.sh`，以及
-`.github/workflows/build.yml` 里 `macos-26` 上的 Xcode 26.6 门禁，只在改旧的
-macOS 应用时才用。它的构建步骤还在下文 `### The app`。Python 参考实现不在本仓库；
-需要它的 parity 见 `WINDOWS-PORT.md` 的 Known limits，以及下文的 parity 段。
-Trap 14 说的是参考仓库里的 venv 把代码钉错目录，不是这台 Windows 机器。
+**`modern_UI/` 先留着。** 原因在上面「What this repo is」：Windows 构建还从那里
+拷 `StockCatalog.json`、封面、字符串、图标、许可证和 `Resources/DI`。不要删这棵树。
+Python 参考实现不在本仓库；需要它的 parity 见 `WINDOWS-PORT.md` 的 Known limits，
+以及文末 `## 验证`。
 
 ### 这台电脑
 
@@ -240,7 +249,7 @@ Do not change these without a reason; every recorded number assumes them.
 | print profile | `kodak_portra_endura` |
 | smoke image | `tests/Test_image/_smoke_1mp.tif` (1 MP, for fast iteration) |
 | 45 MP frame | `tests/Test_image/Nikon Z7ii/_DSC2439.NEF` (5504×8256) |
-| device precision | float32 on macOS (see Traps) |
+| device precision | float32 (`engine.cpp` sets `working_precision` to `float32`; `image.hpp` packs every buffer as float32) |
 | grain sampler | `exact` (RFC-002); `--sampler scipy` for the old stream |
 | working precision | `float32` (the default since RFC-006; `float64` is the validation baseline) |
 
@@ -254,217 +263,42 @@ The Python-era measurement kit (`scripts/gpu_native/`, `compare.py`,
 for good — **do not restore it**. Numbers in this file measured against it
 stay as history; they cannot be reproduced as written.
 
-Whole-app timings come from the app's own instrument (`Session.LoadClock`,
-`SPEKTRAFILM_CANVAS_LOG=1`, "The app" below): it measures what the user
-experiences rather than what a script measures.
-
 ---
 
 ## Building and testing
 
-### The engine
-
-```bash
-engine/build.sh all          # metallib + static lib + dylib + test drivers + bundle
-engine/build.sh metallib     # just the kernels (after editing a .metal)
-engine/build.sh bundle       # sync resources into the app's Resources/engine
-engine/build.sh dylib        # what the ctypes parity harnesses load
-```
+日常构建命令在上面 `## Environment`。引擎测试是 `build\windows` 里的 `ctest`。
+桌面检查在 `## 验证`。这里只留下不在那两节里的事实。
 
 `engine/resources/` is **tracked here** (15 MB of baked output), so a fresh
 clone can build without baking anything. Re-baking needs the Python reference
-tree and is rare — see README, "Rebaking the engine resources".
+tree and is rare — see README, "Rebaking the engine resources". CMake copies
+`engine/resources` and overlays `engine/resources_product/profiles` into the
+Vulkan resource directory (`engine/CMakeLists.txt`).
 
-**Run the parity harnesses before believing any engine change.** They take
-under a minute together and each one catches a different class of mistake.
-
-⚠️ **The `parity_*.py` commands below run from a checkout that has the Python
-reference** — the fork, not this repository — with `REF` set to that checkout's
-root. They drive this repository's dylib through ctypes, so they must also be
-pointed at *this* `engine/`; the simplest form is to run them from here with
-`PYTHONPATH` naming the fork's `src`. The two that are pure C++ run here.
-
-```bash
-export REF=~/Documents/Summer\ 2026/spektrafilm          # the Python reference
-export PYTHONPATH="$REF/src:engine/tests"
-"$REF/.venv/bin/python" engine/tests/parity_setup.py     # constants
-"$REF/.venv/bin/python" engine/tests/parity_schema.py    # the wire
-"$REF/.venv/bin/python" engine/tests/parity_render.py    # the picture
-"$REF/.venv/bin/python" engine/tests/parity_session.py   # every field, live
-"$REF/.venv/bin/python" engine/tests/parity_grain.py     # distributions
-"$REF/.venv/bin/python" engine/tests/parity_lut.py       # the print tables, bit-exact
-# and these two need nothing but this repository:
-engine/build/gpu_smoke engine/resources/spektrafilm.metallib   # the boundary
-engine/tests/check_math_guard.sh                               # that the guard fires
-```
-
-`parity_render.py --size 180` uses a small synthetic frame and runs in
-seconds; with no `--size` it uses the 1 MP frame RFC-014 §3 prescribes.
-`ARCHITECTURE.md` §8.6 says what each holds and why the bars are where they
-are. There are **six** now; `parity_lut.py` is the newest and holds the print
-tables bit-exact, plus the LUT apply and the DI normalisation at
-`parity_render`'s bars.
-
-To run a harness against the resources **inside a built `.app`** rather than
-the checkout's — the only way to check that what shipped is what was tested,
-since `engine/build.sh bundle` is an rsync that leaves a *stale* bundle rather
-than an empty one when it does not run:
-
-```bash
-SPEKTRAFILM_ENGINE_RESOURCES=/path/to/SpektraLab.app/Contents/Resources/Resources/engine \
-    PYTHONPATH="$REF/src" "$REF/.venv/bin/python" engine/tests/parity_lut.py
-```
-
-### The app
-
-```bash
-cd modern_UI/Spektrafilm
-python3 Tools/gen-project.py        # REGENERATE after adding/removing any source file
-xcodebuild -project Spektrafilm.xcodeproj -scheme Spektrafilm \
-    -configuration Debug -derivedDataPath build/DerivedData build
-xcodebuild -project Spektrafilm.xcodeproj -scheme SpektrafilmTests \
-    -configuration Debug -derivedDataPath build/DerivedData test   # full suite; ~430 tests, ~420 s with fixtures
-```
-
-**Test gates.** Do not run the full `SpektrafilmTests` target after every small
-commit. Use the smallest gate that can catch the change, and widen only at a
-real integration boundary:
-
-- While implementing, build the affected target and run only the test classes
-  or cases that cover the change (`-only-testing:SpektrafilmTests/...`). A new
-  regression test should be shown red on the old or deliberately broken
-  behavior before it is shown green.
-- After a coherent group of commits, or before merging/pushing a branch, run
-  the full `SpektrafilmTests` target once. A real run with fixtures is ~420 s (it was ~390 at 277 tests);
-  anything under a minute means the fixture-dependent cases were skipped
-  (trap 26), not that the suite became fast.
-- Run the engine parity harnesses only when engine inputs, kernels, resources,
-  or the render boundary changed. Do not pay for them on a UI-only commit.
-- A commit records the narrow gate that ran. The full gate belongs to the
-  integration boundary, not to every worker handoff.
-
-Two more scripts the app target depends on, both idempotent:
-
-```bash
-Tools/bundle-licenses.sh          # the GPL / CC BY-SA / Apache texts into Resources/Licenses
-Tools/check-bundle-resources.sh   # the app's own pre-build phase, runnable alone
-Tools/package.sh [--dry-run]      # archive -> export -> DMG -> notarise -> spctl
-```
-
-`check-bundle-resources.sh` fails the build when either the engine's baked
-resources or the licence texts are missing. The licences are **not optional
-decoration**: the bundle carries CC BY-SA profiles and GPL binaries, and
-`LicensingTests` asserts the texts are present *and readable through the same
-accessor the About panel uses*.
-
-`project.pbxproj` is **generated from the filesystem** by `Tools/gen-project.py`
-(ids are sha1s of the file's path *relative to the project*, so two checkouts
-of the same tree generate the same bytes). The "relative" is load-bearing and
-was not always true: the ids used to hash the absolute path, so a git worktree
-and the main checkout produced files identical in every byte except all 1,400
-ids, and any merge between them conflicted over a change neither side had
-made. It also lists the engine's C++
-translation units, so **a new `engine/src/**/*.cpp` needs the generator too** —
-without it the file simply is not compiled, and the failure is a link error
-about a missing symbol rather than anything pointing at the file. A new
-`.swift` that is not in the project fails with `cannot find X in scope`, which
-reads like a missing import.
-
-The test target is standalone (no TEST_HOST) and compiles the app's sources
-plus the engine's. `EngineClientTests` covers the C ABI boundary from Swift;
-`ParamsTests.testWireNamesMatchTheServiceSchema` still pins the field names
-against `service/schema.py`, which is what catches a rename before it becomes
-a runtime rejection.
-
-**A stale test binary reports a stale result.** `xcodebuild test` piped
-straight into `grep` can report a failure from the previous build; if a
-failure looks impossible, run it once more before investigating it.
-
-Capturing the interface:
-
-```bash
-Tools/snapshot.sh [image.NEF]        # offscreen, three window sizes
-Tools/capture-live.sh [image.NEF]    # the REAL window, via the window server
-SPEKTRAFILM_CANVAS_LOG=1 …           # one line per draw, plus the open-path timings
-```
-
-`snapshot.sh` renders through `cacheDisplay`, which **cannot see a
-`CAMetalLayer`** and substitutes an offscreen render of the canvas. That blind
-spot hid a drawable pixel format `CAMetalLayer` rejects (the app crashed on
-launch) and a redraw that never reached the view (blank canvas, correct
-numbers). `capture-live.sh` is the only capture that proves the canvas draws,
-and it needs a live GUI session — if `CGWindowListCopyWindowInfo` reports
-almost no on-screen windows, the failure is environmental, not a regression.
-
-**An in-process test is a third harness with a third blind spot: it cannot see
-a stall.** Measured 2026-09-12 — a collapse animation that takes 113 ms of dead
-time in the real window finishes in 174–181 ms inside the test process, because
-there is no display link and therefore nothing to starve. Pass counts, layout
-passes, travel and CPU time are what an in-process harness measures honestly;
-"does it stutter for the user" is not, and needs the real window. The reverse
-also holds and is easier to forget: a starved main thread shows up in the *log*
-as a gap in the draw lines, so `SPEKTRAFILM_CANVAS_LOG=1` through a real
-gesture is the cheap way to tell "the layout pass is expensive" from "the
-layout pass asked the canvas to do more" — a burst with no draws in it is the
-first, a burst with draws still ticking is the second.
-
-The app's own timing instrument, which you should not delete:
-
-```
-$ SPEKTRAFILM_CANVAS_LOG=1 …/Spektrafilm --snapshot 1600x900 /tmp/o.png \
-      --open "tests/Test_image/A7m3/DSC03710.ARW" --wait 90 2>&1 >/dev/null \
-  | grep -E "open path|full render"
-session: open path (ms): decode 76 · preview-texture 195 · linear-tiff 51
-         · service.open 1613 · solve 30 · reprint 44 · TOTAL 2011
-         · core=native-metal
-session: full render requested for DSC03710.ARW
-session: full render <w>x<h> landed in <n> ms
-```
-
-**`core=native-metal` is the first thing to check**, and it is now the *only*
-value it can take — if it says anything else the app is not running this
-engine. `service.open` keeps its name for continuity; there is no service, and
-what it measures is Core Image rendering the linear TIFF to a float bitmap plus
-the upload. On a 24 MP RAW that read is most of it.
-
-The `full render … landed` line is the one that says the frame reached the
-canvas at its **own** resolution. It used to read `detail preview 3400x2266
-landed`, from the tier ladder deleted on 2026-09-12 (`ARCHITECTURE.md` §7.3);
-grepping for `detail` finds nothing now. `renderFullRender` drops a result
-whose generation, selection or *session* has moved, so when the render is slow
-the line never appears and the app looks like it never showed full resolution
-— which is what a 13.6 s render did before trap 18 was fixed. The `full` badge
-in the canvas's top-right corner is the same fact, on screen
-(`Session.canvasBadges`).
-
-Snapshot flags for canvas features a test cannot see: `--zoom`, `--geometry`,
-`--mask`, `--compare`.
-
----
+**Parity before believing an engine change.** Against the public package, no
+private fork: `engine/tests/parity_upstream.py`, `parity_product_stocks.py`,
+`calibration_sweep.py`. The rest (`parity_render.py`, `parity_schema.py`,
+`parity_session.py`, `parity_grain.py`, `parity_lut.py`, `parity_setup.py`,
+`parity_exposure.py`) need the private fork's `src` on `PYTHONPATH`.
+`parity_metal_vulkan.py` needs a Mac. Bars and the Windows library path are
+in `## 验证`. `engine/tests/bw_checks.py` needs a built dylib and no Python
+reference.
 
 ### Black and white (2026-10-09; in every build since 1.3.3)
 
 `engine/resources_product/` holds the product's own data: four film profiles (Tri-X 400, and since
 2026-10-09 T-Max 100, Neopan 100 Acros II and HP5 Plus 400), an Ilford Multigrade IV RC paper profile, the paper's grade table and its filter-pack row (`NOTICE.md` there
-says what each is built from). `engine/build.sh bundle` lays its profiles into the app's
-`Resources/engine/profiles/` beside spektrafilm's, `Tools/gen-catalog.py` lists them with
-`monochrome`, and the app offers them only where `FeatureFlags.blackAndWhite` is on -- **every build
-since 1.3.3** (Debug only before that). There: a third film group, the film and the silver paper as a pair
-(`StockCatalog.canPrint`), `grain_sublayers_active` false on a B&W film, Multigrade filter 2 sent
-as the wire's neutral pack, no EDR. No lens-filter or grade control yet, and no per-film grain
-amount. `engine/tests/bw_checks.py` still overlays the directory on `engine/resources/` in a
-scratch folder; it needs only `build.sh dylib` and no Python reference:
+says what each is built from). CMake overlays those profiles onto the staged
+`profiles/` directory. The desktop catalog reads `monochrome` (`desktop/src/shared/stocks.ts`)
+and keeps a film with the silver paper as a pair. `grain_sublayers_active` is false on a
+B&W film; Multigrade filter 2 is the wire's neutral pack; no EDR.
 
-```sh
-python3 engine/tests/bw_checks.py
-```
-
-The one engine change for black and white is the wire field `camera_filter` (API-SPEC §15), which
-shapes the picture and not the film's edge. Grain, sharpness and halation for Tri-X are still the
-colour defaults (it renders RMS ~7 against the sheet's 17). The research, with what is measured and
+Grain, sharpness and halation for Tri-X are still the colour defaults (it renders RMS ~7 against the sheet's 17). The research, with what is measured and
 what is assumed: `research/black-and-white-tri-x.md`, `research/black-and-white-three-more-films.md`,
 `research/colour-film-granularity.md` (`/research` is ignored; these were added by hand).
 Each of the four has its `kEdgeLooks` row; HP5 Plus has a 135 layout of its own (`Edge135::Ilford`).
+The wire field is `camera_filter` (API-SPEC §15).
 
 ## Traps
 
@@ -504,59 +338,23 @@ them at build time by zeroing the affected `illum_x_sens` rows.
 
 ### 3. `fastmath=True` deletes NaN checks
 
-Numba's `fastmath` asserts no-NaN, so an `if np.isnan(x)` guard inside a
-`fastmath` kernel is not reliably preserved. Handle NaN by sanitising
-constants outside the loop, never with an in-loop branch.
+（已删：仅适用于旧 macOS/Python）
 
 ### 4. Chunks must outnumber workers
 
-For `parallel_pointwise`: one chunk per worker puts every chunk in flight
-simultaneously, so concurrency re-multiplies exactly what chunking divided.
-12 chunks / 12 workers → 6.86 GB. 64 chunks / 12 workers → 1.64 GB, same wall
-time. Also: write into a preallocated output; `np.concatenate` at the end
-holds a full-size copy and discards the win.
+（已删：仅适用于旧 macOS/Python）
 
 ### 5. MLX is lazily evaluated
 
-An unevaluated graph retains every intermediate — precisely the failure this
-port exists to fix. Place explicit `mx.eval()` barriers at node boundaries.
-Treat as a correctness requirement, not tuning.
-
-Also: expressing a stage in stock MLX ops allocates an array per operation.
-`compress_rgb` in stock MLX would be ~3.8 GB of intermediates at 16 MP. Only a
-**fused** kernel gets memory to input+output. Putting something on the GPU
-fixes speed; only fusion fixes memory.
+（已删：仅适用于旧 macOS/Python）
 
 ### 6. float16 is not free
 
-fp16's smallest subnormal is ≈5.96e-8, so the `1e-10` epsilon in
-`np.log10(np.fmax(raw, 0.0) + 1e-10)` underflows to exactly 0 and `log10(0)`
-gives `-inf`. Measured fp16 storage error on the spectral kernel is 2.7e-3
-relative. fp16 is also **not faster** here (6.9 ms vs 6.8 ms) — the kernels
-are compute-bound, not bandwidth-bound. Use float32 on macOS.
+（已删：仅适用于旧 macOS/Python）
 
 ### 7. colour-science silently promotes to float64
 
-`colour.RGB_to_RGB`, `RGB_to_XYZ` etc. return float64 regardless of input
-dtype. The RAW loader's docstring claims float32 output; it returns float64
-once a colourspace conversion runs.
-
-Also: `colour.RGB_to_RGB(x, 'sRGB', 'sRGB', apply_cctf_encoding=True)` runs a
-full colourspace conversion with an identity matrix just to apply a transfer
-function. `colour.cctf_encoding` is 2.5× faster — but gives a 3.0e-4
-difference, so verify which curve variant is wanted before swapping.
-
-**This used to defeat float32 entirely** — casting at the door did nothing,
-because the first colourspace conversion upcast straight back (measured 5.61
-vs 5.57 GB at 16 MP). **Fixed in RFC-006**: the kernels are dtype-preserving
-now and `working_precision` is enforced on node *inputs* as well as outputs.
-The two colour-science call sites in `scanning.py` are the pattern to copy —
-`_scan_xyz_to_rgb` became a matmul against the identity-trick matrix (exact
-to 1.3e-15), and `_scan_cctf` keeps `colour.RGB_to_RGB` verbatim but runs it
-through `parallel_pointwise(..., out_dtype=...)` so the float64 it insists on
-returning exists one chunk at a time. Do not swap `RGB_to_RGB` for the bare
-`cctf_encoding`: for a same-space call the former also applies a
-near-identity CAT02 round-trip matrix, and dropping it moves output by 3.8e-4.
+（已删：仅适用于旧 macOS/Python）
 
 ### 8. Approximating a distribution can preserve RMS and still change the look
 
@@ -579,14 +377,7 @@ without halos.
 
 ### 10. `skimage.transform.rescale` is a hidden 7 s at 45 MP
 
-`auto_exposure` builds a 256px preview with `rescale(..., order=0)`; for a
-45 MP frame that full-resolution pass measured **7.1 s** — it was the single
-biggest line in the decoupled profile (more than the actual multiply, 0.02 s,
-or the meter, 0.003 s). The preview only needs a sparse sample of the frame,
-so `small_preview` now uses a nearest stride-slice (`image[::step, ::step]`),
-which is O(1) and collapses auto_exposure to ~0.1 s. GPU wouldn't have fixed
-this — it was a CPU downscale, not a pointwise multiply. Profile before
-concluding a stage is GPU-bound: isolate the sub-steps.
+（已删：仅适用于旧 macOS/Python）
 
 ### 11. Colour bugs are silent, and a uniformly-biased suite reports full confidence
 
@@ -639,32 +430,7 @@ bounds without looking at colours.
 
 ### 14. The engine that renders is whichever *data* the app resolved
 
-The old form of this trap was about `PYTHONPATH` and editable installs, and it
-is gone with the service: the engine is compiled into the binary, so the *code*
-that renders is now unambiguous. The same failure mode moved one level down, to
-the data.
-
-`EngineClient.defaultResources()` looks in the **app bundle** first
-(`Resources/engine`), then honours `SPEKTRAFILM_ENGINE_RESOURCES`, then walks
-up to a checkout's `engine/resources`. That last fallback is for a build run
-out of the tree and it is the one that can lie: a build whose resources were
-never synced will happily render from whatever checkout is above it.
-
-- `engine/build.sh bundle` is what syncs them. The app target has a pre-build
-  phase (`Tools/check-bundle-resources.sh`) that fails the build if they are
-  missing, so the silent case is *stale*, not absent.
-- `EngineResourceOriginTests` asserts the resources resolve inside the bundle.
-  It replaced `ServiceLaunchEnvironmentTests`, which guarded the `PYTHONPATH`
-  version of exactly this.
-- The two-worktree half of the old trap still applies to **Python**: an
-  editable install pins a `.pth` to one `src`, so a worktree A/B under `pytest`
-  can execute the same code in both arms. Set `PYTHONPATH=<worktree>/src` and
-  check `spektrafilm.__file__` before believing any A/B. The parity harnesses
-  take `PYTHONPATH=src:engine/tests` for this reason.
-
-The original version of this bug cost a whole session — the GPU core lived on a
-branch the app's checkout did not have, every render ran on numba, and the only
-symptom was that things felt slow.
+（已删：仅适用于旧 macOS/Python）
 
 ### 15. A refactor that only moves code can still move the wire
 
@@ -677,8 +443,10 @@ Neither field is optional on the Swift side, so the result would have been a
 refusal to start (contract §2), not a warning.
 
 Before landing anything that touches `_m_capabilities` or a response shape,
-print the block and diff it against what the Swift type requires. The full key
-set is pinned by a test on each side.
+print the block and diff it against what the client requires. The full key
+set is pinned by a test on each side. On the desktop the client type is
+`Capabilities` in `desktop/src/shared/protocol.ts` (`transport_version` is
+optional there only in the type; the host still sends it).
 
 ### 16. A check that exists on paper, in a configuration where it can never fire
 
@@ -704,46 +472,41 @@ common — the same question trap 11 asks about colour.
 
 ### 17. This machine is not a benchmark
 
-Timings here are contaminated routinely and by large factors. On 2026-09-10 a
-warm `service.open` read 1.86–2.81 s against 922 ms measured hours earlier;
-the cause was **Civilization VI holding the GPU at 125 % CPU**, load average
-6.2. The same unchanged commit has measured 23.3 s and 18.9 s hours apart.
+这台机器是维护者的 RTX 4070 Laptop（8 GB，驱动 616.56），不是一条干净的基准线。
+同一份代码隔几个小时，墙钟可以差一截，因为 GPU 上还跑着别的程序。
 
-- Check `ps -Ao %cpu,comm -r | head` and `uptime` before trusting a number,
-  and say so in any message that quotes one.
-- Measure **interleaved**, never sequentially: alternate arms within one
-  session using `_FORCE_REFERENCE_*` or stash/pop.
-- Prefer CPU time over wall clock when the question is about imports or
-  allocation rather than the GPU.
-- `core=metal` and correctness results are not timing-dependent; report those
-  separately from speed, which is what makes a contaminated session still
-  useful.
+- 引用一个耗时之前，看这台机器上当时还有谁占着 GPU，并在同一条消息里写明。
+- **交错着量，不要先跑完旧的再跑新的。** 同一次会话里交替两个版本。
+- 问的是分配或导入时，看 CPU 时间，不要只看墙钟。
+- 正确性（`ctest`、parity 的最大差）不随机器负载变。速度和正确性分开写。
+- 节点耗时：`SPEKTRAFILM_NODE_TIMINGS=1`。解码：`SPEKTRAFILM_DECODE_TIMINGS`。
+  传输：`SPEKTRAFILM_TRANSFER_TIMINGS`。`vulkan_gpu.cpp` 里记过一次：在这张
+  4070 Laptop 上，把每个 kernel 攒进同一个 command buffer，2048 px 首帧预览是
+  292 / 841 / 848 ms 的双峰，而每个 dispatch 提交一次是稳定的 266 ms。
 
----
+### 18. A slow render is not a CPU film renderer
 
-### 18. A slow render is not a fallback — three causes, all measured
+胶片管线只有 Vulkan 这一条。一帧慢，不是退回到 CPU 胶片渲染。主体蒙版的
+DirectML → CPU 是另一条路，见上面「What this repo is」。
 
-A 45 MP full render taking ~13 s matched the numba number exactly, and read as
-"Metal was never enabled". **There is no CPU path in the engine to fall back
-to.** Three separate causes, and any of them can come back:
+旧的 45 MP 全幅曾经要大约 13 s，数字和当年的 numba 一样，看起来像「没走到 GPU」。
+量过的三个原因，每一个都可能再出现：
 
-1. **The frame arena did not reuse within a render.** Buffers were reclaimed
-   only at the end of a frame, so the footprint became the sum of every
-   intermediate instead of the two or three live at once: ~11 buffers of
-   288 MB at 24 MP, one command buffer making all 3.2 GB resident, **6.4 s
-   instead of 0.4**. Buffers are reference-counted now (`gpu::BufferRef`).
-2. **The setup caches were not ported.** Python has three
-   (`_SETUP_CACHE`, `_OUTPUT_CMAX_CACHE`, `filming_tc_lut_memory`) and the port
-   had none, so every parameter outside `LIVE_MUTABLE` re-derived the
-   46,080-cell C_max table and the 192×192×81 tc_lut: 160–250 ms per slider.
-   `core/setup_cache.hpp`.
-3. **Full-frame copies on the open path.** The alpha strip ran per pixel in
-   Swift at `-Onone`; the source was kept on the host *and* uploaded per tier.
-   5.9 s to open a 24 MP RAW, now 2.0 s.
+1. **一帧里面的缓冲没有复用。** 缓冲要到帧结束才收回，占用量变成所有中间结果的和，
+   而不是同时活着的两三块：24 MP 上大约 11 块 288 MB，一个 command buffer 让
+   3.2 GB 同时常驻，**6.4 s 而不是 0.4 s**。缓冲现在按引用计数（`gpu::BufferRef`）。
+   `SPK_NODE` 每个节点之后的 `flush` 就是为了让刚放开的缓冲能被下一个节点再用。
+2. **设置缓存当初没搬过来。** Python 有三份（`_SETUP_CACHE`、`_OUTPUT_CMAX_CACHE`、
+   `filming_tc_lut_memory`），移植时没有，所以 `LIVE_MUTABLE` 以外的每次改动都重算
+   46,080 格的 C_max 表和 192×192×81 的 tc_lut：每个滑块 160–250 ms。
+   `core/setup_cache.hpp`。
+3. **打开路径上的整幅拷贝。** 这一条当时是 Mac 上 Swift 的逐像素 alpha。Windows
+   上对应的检查是：RAW 是否走了融合装箱（旧路径用 `SPEKTRAFILM_RAW_LEGACY_PACK=1`
+   做对照），以及宿主有没有把同一帧上传两次。
 
-Before theorising: check `core=native-metal`, then time the tiers
-(`live`/`preview`/`full` separately), then watch peak RSS across *repeated*
-renders — a pool that grows is the tell.
+下结论之前：`hello` 的 `backend.api` 应是 `vulkan`，`backend.render_core` 应是
+`native-vulkan`（`engine/host/main.cpp`、`engine.cpp` 里非 Apple 的 `kRenderCore`）。
+再把 live / preview / full 分开计时，看重复渲染时峰值有没有一直涨。池子在涨，就是缓冲没还回去。
 
 ### 19. Free is not idle
 
@@ -754,8 +517,12 @@ one had not read: **25 of 27 render-parity cases wrong, no crash, no error
 message.**
 
 A freed buffer becomes reusable at `flush`, which is why the pipeline flushes
-at node boundaries — the same place the reference evaluates (trap 5). If you
+at node boundaries — the same place the reference evaluates (trap 5; that
+trap's MLX text is the stub). If you
 find yourself removing those flushes for speed, this is what you are removing.
+On Vulkan the flush is `gpu_->flush` inside `SPK_NODE` (`pipeline.cpp`) and
+between components of `Blur::mixture` (`blur.cpp`). `vulkan_gpu.cpp` keeps one
+submit per dispatch on top of that; batching was slower on the RTX 4070 Laptop.
 
 ### 20. The transferred kernels disagree about matrix orientation
 
@@ -810,136 +577,36 @@ app's own file reader:
 `testTheFrameIsReadTopRowFirst` and `testEachTierRendersAtItsOwnResolution` pin
 both. **Look at a snapshot.** `--snapshot` is cheap and it is the only check
 that sees the thing the user sees.
+Windows: the host decodes the RAW (`engine/src/io/raw_decoder.cpp`); a green
+`ctest` still has not opened the file the way the app does. The desktop surface
+check is `desktop/src/shared/surfaces.test.ts`.
 
 ### 24. A test does not own `UserDefaults.standard`, and the class before it does
 
-The app's persisted settings are one object for the whole test process, so a
-value one test class writes is the value the next class reads. Measured
-2026-09-12: `DiagnosticsTests.testADevelopEmitsTheExpectedRecords` asserts
-"exactly one render record" for the 1 MP smoke frame, which holds only while
-the preview resolution is above that frame's 1200 px long edge. Run the class
-alone — green. Run the whole suite behind a class that had set the edge lower
-— two render records, and the second one is a *correct* native render of a
-frame that is now larger than the preview. The test was never wrong about the
-code; it was wrong about its inputs.
-
-`Session.previewEdgeKey` (`ui2.previewLongEdge`) is the instance that bit,
-because it is read at session start and changes what the app renders. Anything
-under `Session.uiKey` or `diag.*` behaves the same way.
-
-The rule is therefore: **a test that depends on a persisted setting sets it and
-restores it**, with the previous value captured before the write and put back
-in a teardown block — `DiagnosticsTests.configure()` is the pattern. Do not
-assume the default, and do not "fix" the other class by restoring harder.
-
-A second instance, found within the hour of the first and worse in kind: a
-collapse-animation test read `ui2.leftCollapsed` out of `UserDefaults`, which
-someone's own `defaults write` experiments had left set. The panel was already
-folded, so the collapse was a no-op — and the test **measured zero of
-everything and reported success**. A wrong count fails loudly; a test whose
-subject did not happen passes quietly, and it is the same family as trap 16.
-Handlers that write `Session.uiKey` keys outside the app (a `defaults write`, a
-capture tool, another test) are enough to do it.
-
-This is worse than an ordinary flake, and it is why it is a trap rather than a
-footnote: it cannot fail in isolation, so it never shows up while you are
-working on the thing it is about. It lands later, on someone else's change,
-looking exactly like a regression in the code under test — the same shape as
-trap 16 (a check that runs in a configuration where it cannot fire) and trap 11
-(every input shares a property nobody named).
-
-**Two more instances, 2026-09-14, and both named the wrong file.** A test that
-set `UserDefaults.argumentDomain` to prove the launch argument reaches the
-session could not clear it again — `removeVolatileDomain(forName:)` does not
-take — so `ui2.previewLongEdge` stayed at 8192 for the rest of the process and
-`testTheZoomLabelIsMeasuredAgainstTheNativeFrame` failed three classes later
-with "the canvas is holding the frame itself". And
-`FrontendPolicyTests.testThePreviewResolutionDefaultsAndClamps` asserted
-`Session().previewLongEdge == Session.defaultPreviewEdge`, which is an
-assertion about *the machine*: it failed on 1200, a value no code in the suite
-computes, left in the store by another class's run that was killed mid-flight.
-
-So the rule above has a stronger form: **a test that depends on a persisted
-setting should not read the shared store at all.** Take a `UserDefaults` and
-inject a throwaway suite — `Session.previewEdge(in:)` and `PanelWidthStore`
-both do. Set-and-restore works until a run is interrupted; injection cannot be
-interrupted into leaking, because there is nothing shared to leak.
-
-The reason this keeps costing hours rather than minutes is the diagnostic: the
-failure names the wrong file. Nothing in the failing test's name, body or class
-mentions the setting that broke it.
+（已删：仅适用于旧 macOS/Python）
 
 ### 25. An `@Observable` `didSet` that writes to itself recurses
 
-Measured 2026-09-12 in `Diagnostics`, and it cost the test process rather than
-an assertion. The clamp below is the obvious way to write a bounded setting:
-
-```swift
-var days: Int {
-    didSet {
-        days = days.clamped(to: 0...365)      // ← unbounded recursion
-        defaults.set(days, forKey: key)
-    }
-}
-```
-
-Under `@Observable` the macro rewrites a stored property into a computed one,
-and the compiler's rule that assigning inside a property's own observer does
-not re-enter it does not survive that rewriting. The result is
-`setter → didSet → setter → …` until the stack ends: xctest dies with SIGSEGV
-and "Could not determine thread index for stack guard region", and the stack in
-the crash report is the same three frames repeated. In the app the same
-property would have taken the Settings page down on the first edit.
-
-A self-assigning observer is safe **only if it reaches a fixed point**:
-`Session.comparePosition` writes to itself and is fine, because the second pass
-finds the value already in range and stops. If you are about to write one, ask
-what makes the second pass a no-op — if the answer is "nothing", write it as a
-computed property over a private stored one instead, with the clamp in the
-setter, which is what `Diagnostics`' four numbers do now.
-
-**One near miss is already in the tree.** `Canvas/Renderer.swift` has the same
-unconditional self-assignment for `comparePosition`, and it is *safe* — but
-only because `Renderer` is a plain `NSObject` subclass rather than
-`@Observable`, so the compiler's stored-property rule still applies. If anyone
-ever makes `Renderer` observable (it is a candidate: it is the one model the
-views currently read through hand-written mirrors), that line takes the process
-down. Change it to a computed property in the same commit.
-
-Two things follow. A settings property that is only ever exercised at its
-default is not exercised at all — the crash above was found by a test that
-assigned an out-of-range value, which no earlier test did. And a stack overflow
-is a *crash*, not a failure: it restarts the test run ("Restarting after
-unexpected exit, crash, or test timeout"), so a suite that reports it must be
-read as "a test did not finish", not as "a test failed".
+（已删：仅适用于旧 macOS/Python）
 
 ### 26. A skipping suite and a full suite both report `0 failures`
 
-The camera fixtures are not in this repository — they are in the `spektrafilm`
-fork, and `tests/Test_image/` is gitignored here with a rule that says why.
-Each checkout reaches them through a `tests` symlink **whose correct target is
-different in each checkout**: a git worktree points at the main checkout, the
-main checkout points at `../spektrafilm`. A checkout without one skips the
-fixture-dependent cases and says so in a line nobody reads.
+绿的测试数不等于这件事被测过。2026-09-14 那次是 Mac 套件：18 秒、25 个跳过，
+和 375 秒、0 个跳过，两边都报 `0 failures`。
 
-Measured 2026-09-14: **18 s with 25 skipped against 375 s with 0**, and *both*
-report `0 failures`. The 25 included the cases carrying RFC-018 §7.2 and §7.6 —
-the two measurements the whole colour round rested on — so "landed as a test"
-was hollow for a round without anyone noticing.
+Windows 上同一形状：
 
-**Read the duration, not the failure count.** A real run of `SpektrafilmTests`
-on this machine is ~390 s. Anything under a minute means the fixtures are not
-there. `git check-ignore -v tests` should print `.gitignore:/tests`, and
-`ls tests/Test_image/A7m3` should list the ARWs.
+- **只改了 Markdown 的 PR**，`Desktop (Linux, Windows)` 里只有 Select jobs 会跑，
+  引擎、前端、Rust 测试和安装包作业被跳过。检查页是绿的，应用没有被编译。
+  PR #8 就是这样：1 项通过，8 项跳过。
+- **`ctest` 注册到 0 个测试也会被看成通过**，所以 `engine-windows-msvc` 先数
+  `Total Tests`，少于 30 就失败。本机在 `build\windows` 里看通过数，不要只看退出码。
+  PR #6 的记录是 67/67。
+- **`npm run check` 和 `cargo test --locked` 没跑**，不能写成桌面已验证。
+  假宿主 `SPEKTRALAB_MOCK_HOST=1` 不渲染胶片。
+- 相机样张不在这个仓库里。没有样张的检查被跳过时，失败数仍是 0。看跳过数和耗时。
 
-The symlink is ignored rather than merely untracked, and that is the point: a
-file with three different correct contents cannot be committed carefully, only
-not committed. It *was* committed once, by a `git add -A` that could not tell a
-local convenience from a change; in the main checkout it then resolved to this
-repository and `tests` became a link to itself.
-
-Same family as trap 16 and the second half of trap 24: a check that reports
-success while measuring nothing.
+和 trap 16 是一家：检查跑在一个够不到它要守的东西的配置里，然后报成功。
 
 ### 27. Every UI literal that reaches the drawable is in the working space
 
@@ -964,6 +631,10 @@ Note also that `--snapshot` cannot referee this: `cacheDisplay` applies a
 window-level conversion that follows the layer's tag, so an offscreen A/B
 compares two conversions rather than two renderings and *everything* differs,
 including regions nothing touched.
+Windows: the 95-versus-113 measurement is the old Mac canvas. The same rule
+applies to any colour the desktop canvas paints into the frame's working
+space — the literal has to be in that space. Do not reuse the Mac code values
+without re-encoding them.
 
 ### 28. A harness that keeps its own copy of a convention goes red for a change no node made
 
@@ -987,24 +658,7 @@ its reason, and **failing if the two ever agree again**.
 
 ### 29. `kCGImageDestinationEmbedThumbnail` does nothing for TIFF
 
-Measured 2026-09-14: a TIFF written with and without that option is
-**byte-identical** (2,883,534 bytes either way, `CGImageSourceGetCount` = 1).
-The mechanism TIFF actually has is a second page — a second
-`CGImageDestinationAddImage`.
-
-The reading half is the part that bites, because it fails *plausibly*:
-`CGImageSourceCreateThumbnailAtIndex` does **not** find the second page. It
-returns a 2048 px downscale of page 0 instead, at the same cost as if no
-preview existed — so a thumbnail call appears to work while showing the wrong
-picture, and a size assertion cannot tell the two apart because they are the
-same size. The preview must be read by index:
-`CGImageSourceCreateImageAtIndex(src, 1, nil)`.
-
-`ExportPreviewTests` writes a two-page TIFF whose pages are deliberately
-*different colours*, because that is the only way a test can tell a real page 1
-from a downscale of page 0. `ExportPreviewChainTests` drives the real export,
-where both pages necessarily carry the same picture — so there the long edge is
-what discriminates, and neither test is sufficient alone. Both say so.
+（已删：仅适用于旧 macOS/Python）
 
 ### 30. `exposure_compensation_ev` moves the negative and not the print
 
@@ -1062,44 +716,21 @@ The measurement is cheap and reusable: `rfc/probes/rfc023-slm-probe.py`
 
 ### 32. AppKit offers a key to the menu before the focused text field
 
-Measured 2026-09-26 with a bare `NSMenu` and an `NSTextField`: a menu item
-whose key equivalent is a modifier-free **←** fires while the field has focus,
-and the caret never moves. The app's Capture One shortcuts are exactly that —
-←/→ step frames — so renaming a recipe and pressing ← switched photographs. A
-plain letter happened to reach the field in the same experiment; nothing
-promises it, and SwiftUI builds its own menu items.
-
-`Windows/TypingKeyGuard.swift` is the fix: a local key monitor that hands
-typing keys (characters, arrows, delete) straight to a focused editable
-`NSTextView` before the menu is asked, and leaves ⌘/⌃ combinations and
-Return/Enter/Esc/Tab to the menu. **Adding a single-key shortcut needs no
-extra work**; removing the monitor brings the bug back, and
-`TypingKeyGuardTests` has a control that shows it.
-
-The canvas's own `keyDown` (`MetalCanvasView`) was already guarded; the menu
-was not. Two key paths, one checked — the same shape as trap 16.
+（已删：仅适用于旧 macOS/Python）
 
 ### 33. A green unit is not a correct surface
 
-The navigator shipped (1.1.0) showing the **uncropped** photograph after a
-crop, with every suite green. Nothing was wrong with any unit: the thumbnail
-was a correct thumbnail, the geometry correct geometry. The surface read its
-picture from a different source than the canvas does, and no component test
-can see that.
+图库或导航里的一张图，可以是正确的缩略图，几何也可以是正确的几何，但读的不是
+画布正在画的那一帧。1.1.0 的导航就是这样：裁切之后仍显示未裁切的照片，套件全绿。
 
-The audit that followed found a second one immediately: the canvas
-**histogram** counts the uncropped print, because `Renderer.encodeHistogram`
-reads the Layer 2 texture and geometry is applied only when the canvas
-samples. It is pinned, not fixed (`XCTExpectFailure(strict: true)` — the test
-goes red the day it is fixed, so remove the marker then).
+规则没变：**每一个显示这张照片的地方，都要显示画布上的那一帧。** 测法是给一帧
+加上裁切再加四分之一圈，然后读那个表面，和画布比。桌面这边在
+`desktop/src/shared/surfaces.ts` 和 `surfaces.test.ts`：画布、导航、直方图走
+同一张输出映射；胶片条是整幅旋转后的照片加上裁切轮廓。导出像素走
+`resampleOutput`。新的面板、读数、文件或代理工具只要显示这一帧，就在那里加一条。
+`ARCHITECTURE.md` §7.7 是表。胶片条故意和导航不一样，表里写了原因。
 
-The rule: **every surface that shows the frame must show the canvas's frame**,
-and it is tested by giving the frame a crop *and* a quarter turn, reading the
-surface, and comparing with the canvas — `SpektrafilmTests/
-SurfaceAgreementTests.swift`. A new panel, readout, file or agent tool that
-shows the frame gets a case there. `ARCHITECTURE.md` §7.7 is the table of
-which surface shows what, and why the filmstrip deliberately differs from the
-navigator.
+`ctest` 和 `npm run check` 都绿，仍然看不见这个。它们不打开窗口。
 
 ### 34. The exporter writes whatever frame is open
 
@@ -1112,6 +743,9 @@ write, which put one frame's render under another's file name. Now
 touch a frame are refused. **Anything new that changes the open frame on a
 person's behalf must check `batchExporting`**; `select` itself must not, since
 it is the run's own door.
+Windows: the same flag is `batchExporting` on the desktop store
+(`desktop/src/state/filmActions.ts`, `geometry.ts`, `history.ts`, `clipboard.ts`,
+`session.ts`).
 
 ### 35. Sidecars are not beside the photograph
 
@@ -1123,42 +757,45 @@ writes nothing into the user's folder but exports" is true, and a
 `find … -name '*.spektra.json'` in a photo folder finds only leftovers. The
 per-frame geometry the thumbnails need is read from these at `open(urls:)`
 into `Session.savedGeometry` — one read per frame, shared with `frameStates`.
+Windows: `desktop/src-tauri/src/files.rs` uses the same key under
+`<app data>/Sidecars/` for identifier `app.spektralab.desktop`, and still
+migrates a neighbour `<image>.spektra.json` on first read.
 
 ---
 
 ## Conventions
 
 - **Match the file you are in.** Comments here explain *why* and record what
-  was measured; keep that density. Swift is `@Observable` + `@MainActor` for
-  model state, actors for anything shared across threads (`EngineClient`,
-  `DiskCacheStore`, `PrintWriteback`). C++ is C++20, `noexcept` at the ABI.
-- **Run `Tools/gen-project.py` after adding or removing any file**, Swift or
-  engine `.cpp`. A missing Swift file reads as `cannot find X in scope`; a
-  missing `.cpp` as a link error.
-- **Test gates** (see "The app"): the narrowest classes while working, the full
-  `SpektrafilmTests` (~430 tests, ~420 s) before a push. Record the gate in the
-  commit message. Show a new regression test red before green.
-- **Anything that shows the frame gets a `SurfaceAgreementTests` case** (trap
+  was measured; keep that density. The desktop UI is React and TypeScript.
+  State shared across threads lives in the Rust shell (`desktop/src-tauri`).
+  C++ is C++20, `noexcept` at the ABI.
+- **Test gates** (see `## 验证`): while working, the narrowest check that can
+  catch the change — `ctest` in `build\windows` for the engine, `npm run check`
+  and `cargo test --locked` for the desktop. Record the gate in the commit
+  message. Show a new regression test red before green. A docs-only PR runs
+  only Select jobs (trap 26).
+- **Anything that shows the frame gets a case in `surfaces.test.ts`** (trap
   33). Anything that changes the open frame checks `batchExporting` (trap 34).
-- **A test owns its inputs**: inject a `UserDefaults` suite (trap 24), copy
-  fixtures before opening them (a develop writes a sidecar), never read the
-  shared store for a persisted setting.
+- **A test owns its inputs.** Copy fixtures before opening them (a develop
+  writes a sidecar). Settings tests take a throwaway `Storage`
+  (`desktop/src/state/settings.ts`); they do not read the machine's store.
 - **Measure, then claim.** A speed or memory claim comes with its measurement
-  in the same message; memory is `footprint -p <pid>`, not RSS, which cannot
-  see the Metal pool (`rfc020-measurement-traps`). This machine drifts —
-  measure interleaved, never sequentially.
-- **Releases are ad-hoc zips** by the user's decision (no Developer ID; do not
-  re-propose). A fix that is not a release does not bump `MARKETING_VERSION`.
+  in the same message. This machine drifts — measure interleaved, never
+  sequentially (trap 17).
+- **Releases are the GitHub release plus the NSIS installer**, as in
+  `## 发布说明` and `RELEASES.md`. The tag is `vX.Y.Z`, the title is
+  `ClearRoll X.Y.Z`, the file is `ClearRoll-<version>-x64-setup.exe` with its
+  `.sha256`. Do not publish unless the owner explicitly asks. A fix that is
+  not a release does not bump the version files listed there.
 - **`screenshots/` must match the interface**; when it moves, say so in the
-  commit. Captures are of the running app, not the snapshot harness; never
-  resample the 1:1 grain capture. The main captures are the user's own
+  commit. Captures are of the running app; never resample the 1:1 grain
+  capture. The main captures are the owner's own
   (`Screenshot_English.png`, `Screenshot_ZH_HANS.png`, one per README) —
   ask before replacing them.
-  `Tools/capture-live.sh` force-quits every running SpektraLab — if the user
-  has one open, launch a second copy by hand instead.
-- **Do not delete the history, but do not follow it.** RFC-001…RFC-012 and
-  traps 1–13 describe the Python/MLX engine that stayed upstream. They are why
-  the port looks the way it does; their commands do not run here.
+- **Do not delete the history, but do not follow it.** RFC-001…RFC-012
+  describe the Python/MLX engine that stayed upstream. Traps 3, 4, 5, 6, 7
+  and 10 are stubs for that era. The traps that still have a body are why the
+  port looks the way it does; the old commands do not run here.
 
 ## Do not
 
@@ -1167,27 +804,23 @@ into `Session.savedGeometry` — one read per frame, shared with `frameStates`.
   commit message. An estimate is labelled as one; see "Sources first".
 - Do not commit or push unless asked.
 - Do not restore `tests/baseline/`. See "Fixed experimental setup".
-- Do not delete `Session.LoadClock` (the open-path instrument) or the
-  `core=native-metal` line it prints.
 - Do not remove the per-node `flush` in the pipeline's `SPK_NODE` macro, or the
   one between `Blur::mixture` components, as a batching optimisation — trap 19.
-  They are what makes a freed buffer safe to reuse.
-- Do not drop `-fmetal-math-mode=safe` / `-fmetal-math-fp32-functions=precise`
-  from `engine/build.sh`, and do not move the kernels into the Xcode target
-  (which compiles `MTL_FAST_MATH = YES`). `spk_math_probe` will refuse to start
-  the engine, which is the intended outcome, not a bug to work around.
+  They are what makes a freed buffer safe to reuse. This is the Vulkan path
+  (`pipeline.cpp`, `blur.cpp`), not a Metal-only rule.
 - Do not "fix" `kMidgrayProbeColourSpace` to use the input colour space without
   reading trap 21 first.
 - Do not tighten the render-parity bar to float32 epsilon. It is 3e-5 because
-  that is what the *validated* Metal core measures on the same frame; no GPU
-  path over 21 nodes meets epsilon (`ARCHITECTURE.md` §8.6).
+  that is what the validated core measures on the same frame; no GPU path over
+  21 nodes meets epsilon (`ARCHITECTURE.md` §8.6). `parity_upstream.py` uses
+  the same `FLOAT_TOLERANCE = 3e-5` and `COUNT_OUTLIER_FRACTION = 1e-5`.
 - Do not add GPL-incompatible dependencies. The code is GPL-3.0-or-later; the
   profiles under `engine/resources/profiles/` are CC BY-SA 4.0 with separate attribution
   obligations.
 - Do not change the spectral shape (81 × 5 nm), the profile data, or the
   log-exposure axis — every parity bar assumes them.
-- Do not remove the `XCTExpectFailure(strict: true)` marker on the histogram
-  case except in the commit that fixes the histogram (trap 33).
+- Do not delete `modern_UI/` until the shared resources listed under
+  "What this repo is" have another home. The Windows build still copies them.
 
 ---
 
@@ -1289,8 +922,9 @@ issue 号。技术过程写在 `RELEASES.md` 的 History 里这两节后面，�
     Publish the Windows pre-release 不会在 PR 上跑。
   - 工作流 **Windows build**：只在改了 `engine/**`、`CMakeLists.txt` 或这个工作流时跑。
     它用 MSYS2 MinGW 做干净检出后的配置和编译，`-SkipTests`，没有 Vulkan 设备。
-  - 工作流 **Build**：macOS 遗留门禁，`macos-26`，Xcode 26.6。同样只在改了
-    `modern_UI/**`、`engine/**`、`CMakeLists.txt` 或这个工作流时跑。
+  - 工作流 **Build**（`.github/workflows/build.yml`）只在改了 `modern_UI/**`、
+    `engine/**`、`CMakeLists.txt` 或这个工作流时出现。它编的是旧 macOS 应用，
+    不拿来判断这次 Windows 改动。
   - 工作流 **Engine parity (public Python reference)**：只在目标分支是
     `Windows_Linux` 的 PR 上跑，不在合进 `main` 的 PR 上跑。作业是
     Whole image vs numba (Linux, lavapipe)，尺寸 `--size 256`。
