@@ -172,7 +172,7 @@ jobs:
       - name: Pack the staged host
         run: tar -C build -czf host-linux-x64.tgz host-linux-x64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: host-linux-x64
           path: host-linux-x64.tgz
@@ -259,7 +259,7 @@ jobs:
       - name: Pack the staged host
         run: tar -C build -czf host-win-x64.tgz host-win-x64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: host-win-x64
           path: host-win-x64.tgz
@@ -475,7 +475,7 @@ jobs:
 
       - name: Keep the visible UI state for failed browser checks
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-ui-failures
           path: desktop/test-results/**/error-context.md
@@ -534,7 +534,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: node scripts/package.mjs linux
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: spektralab-linux-x64
           path: |
@@ -672,7 +672,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "portable host failed hello" }
           Compress-Archive -LiteralPath $portable.FullName -DestinationPath ($portable.FullName + '.zip')
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: spektralab-windows-x64
           path: |
