@@ -409,6 +409,7 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
     const double scale = std::min(1.0, double(kWorkingLongEdge) / double(std::max(w, h)));
     const uint32_t mw = std::max(1u, uint32_t(std::lround(double(w) * scale)));
     const uint32_t mh = std::max(1u, uint32_t(std::lround(double(h) * scale)));
+    const bool source_ready = source && source->rgb && source->width >= 8 && source->height >= 8;
     // Prefer the optional semantic model.  It is the difference between a
     // person and a tree trunk, and it keeps working when subject and
     // background share colours.  A missing runtime/model falls through to the
@@ -417,7 +418,6 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
         std::vector<float> probability;
         uint32_t pw = 0, ph = 0;
         std::string model_error;
-        const bool source_ready = source && source->rgb && source->width >= 8 && source->height >= 8;
         const float* model_rgb = source_ready ? source->rgb : rgb;
         const uint32_t model_w = source_ready ? source->width : w;
         const uint32_t model_h = source_ready ? source->height : h;
@@ -431,12 +431,11 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
         }
     }
 
-    // A handful of pixels (or a source-only pre-render query without ONNX)
-    // cannot run the classical colour fallback here: return empty when rgb is
-    // absent so GPU pre-pass falls back to CPU segmentation on the rendered
-    // frame, and ellipse fallback for tiny frames.
-    if (rgb == nullptr) return SubjectMask{};
-    if (mw < 8 || mh < 8) return ellipse_mask(mw, mh);
+    // A source-only pre-render query without ONNX returns empty so the GPU
+    // pre-pass falls back to CPU segmentation on the rendered frame. Degenerate
+    // callers with no rendered frame and no source keep the ellipse fallback.
+    if (rgb == nullptr && source_ready) return SubjectMask{};
+    if (rgb == nullptr || mw < 8 || mh < 8) return ellipse_mask(mw, mh);
 
     const size_t n = size_t(mw) * size_t(mh);
     // Box downscale in linear light. Each working pixel is the mean of the
@@ -780,7 +779,7 @@ SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,
         if (found != g_mask_cache.end()) return found->second;
     }
     SubjectMask mask = build_subject_mask_uncached(rgb, w, h, source);
-    {
+    if (!mask.sdf.empty()) {
         std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
         if (g_mask_cache.size() >= kMaskCacheEntries) g_mask_cache.clear();
         g_mask_cache.emplace(cache_key, mask);
