@@ -4,7 +4,7 @@
 // catalog and the preview thumbnails. Double-clicking a photograph opens it in
 // the editor exactly like File › Open, with the visible page in the filmstrip.
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import type { ImportFormat } from '@shared/fileTypes';
 import type { MouseEvent as ReactMouseEvent } from 'react';
@@ -64,8 +64,12 @@ import {
   type Rating,
 } from '@shared/catalog';
 import './library.css';
-
-const LIBRARY_GRID_PAGE = 240;
+import {
+  computeGridColumns,
+  computeVirtualGridWindow,
+  estimateRowHeight,
+  scrollTopForIndex,
+} from './virtualGrid';
 
 const RATING_OPTIONS: Rating[] = [0, 1, 2, 3, 4, 5];
 const LABELS: { value: ColorLabel; en: string; zh: string }[] = [
@@ -447,10 +451,92 @@ export function LibraryView() {
   const [smartDraft, setSmartDraft] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState<{ kind: 'collection' | 'smart'; id: string; name: string } | null>(null);
 
-  // Browsing, range selection and export retain the whole filtered result.
-  // Mount more cards only when the user asks or moves past the page with the keyboard.
-  const [page, setPage] = useState<{ filters: typeof filters; sort: typeof sort; count: number } | null>(null);
-  const shown = page?.filters === filters && page.sort === sort ? page.count : LIBRARY_GRID_PAGE;
+  // Virtual grid layout metrics: only visible rows + overscan stay mounted in the DOM.
+  const [gridMetrics, setGridMetrics] = useState({
+    width: 1024,
+    height: 768,
+    paddingX: 28,
+    paddingTop: 14,
+    gap: 12,
+    uiScale: 1,
+  });
+  const [measuredRowHeight, setMeasuredRowHeight] = useState<number | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const scrollRafRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const measure = () => {
+      const cs = getComputedStyle(el);
+      const padL = parseFloat(cs.paddingLeft) || 14;
+      const padR = parseFloat(cs.paddingRight) || 14;
+      const padT = parseFloat(cs.paddingTop) || 14;
+      const gap = parseFloat(cs.rowGap || cs.gap) || 12;
+      const uiScale = parseFloat(cs.getPropertyValue('--ui-scale')) || 1;
+      setGridMetrics({
+        width: el.clientWidth || 1024,
+        height: el.clientHeight || 768,
+        paddingX: padL + padR,
+        paddingTop: padT,
+        gap,
+        uiScale,
+      });
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const innerWidth = Math.max(120, gridMetrics.width - gridMetrics.paddingX);
+  const minCardWidth = thumbSize * gridMetrics.uiScale;
+  const columns = computeGridColumns(innerWidth, minCardWidth, gridMetrics.gap);
+  const rowHeight = measuredRowHeight ?? estimateRowHeight(innerWidth, columns, gridMetrics.gap, gridMetrics.uiScale);
+  const virtualWindow = useMemo(
+    () => computeVirtualGridWindow({
+      totalCount: entries.length,
+      columns,
+      rowHeight,
+      gap: gridMetrics.gap,
+      scrollTop,
+      viewportHeight: gridMetrics.height,
+      overscanRows: 3,
+    }),
+    [entries.length, columns, rowHeight, gridMetrics.gap, scrollTop, gridMetrics.height],
+  );
+  const visibleSlice = useMemo(
+    () => entries.slice(virtualWindow.startIndex, virtualWindow.endIndex),
+    [entries, virtualWindow.startIndex, virtualWindow.endIndex],
+  );
+
+  useLayoutEffect(() => {
+    const el = gridRef.current;
+    if (!el || visibleSlice.length === 0) return;
+    const cell = el.querySelector<HTMLElement>('.library-cell');
+    if (!cell) return;
+    const h = Math.round(cell.getBoundingClientRect().height);
+    if (h > 0 && Math.abs(h - (measuredRowHeight ?? 0)) > 1) setMeasuredRowHeight(h);
+  }, [visibleSlice.length, columns, thumbSize, innerWidth, measuredRowHeight]);
+
+  useEffect(() => {
+    if (gridRef.current) gridRef.current.scrollTop = 0;
+    setScrollTop(0);
+  }, [filters, sort]);
+
+  useEffect(() => () => {
+    if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+  }, []);
+
+  const onGridScroll = () => {
+    const el = gridRef.current;
+    if (!el || scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      if (gridRef.current) setScrollTop(gridRef.current.scrollTop);
+    });
+  };
   const selected = useMemo(() => new Set(selection), [selection]);
   const folders = useMemo(() => folderGroups(catalog.entries), [catalog.entries]);
   const keywords = useMemo(() => keywordGroups(catalog.entries), [catalog.entries]);
@@ -491,17 +577,30 @@ export function LibraryView() {
         const nextEntry = list[next];
         if (!nextEntry) return;
         selectOnly(nextEntry.path);
-        const reveal = () => gridRef.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(nextEntry.path)}"]`)?.scrollIntoView({ block: 'nearest' });
-        if (next >= shown) {
-          setPage({ filters, sort, count: Math.ceil((next + 1) / LIBRARY_GRID_PAGE) * LIBRARY_GRID_PAGE });
-          requestAnimationFrame(reveal);
-        } else reveal();
+        const el = gridRef.current;
+        if (el) {
+          const targetTop = scrollTopForIndex(
+            next,
+            columns,
+            rowHeight,
+            gridMetrics.gap,
+            gridMetrics.paddingTop,
+            el.scrollTop,
+            gridMetrics.height,
+          );
+          if (targetTop !== null) {
+            el.scrollTop = targetTop;
+            setScrollTop(targetTop);
+          }
+        }
       };
       if (event.key === 'Escape') {
         clearSelection();
         if (editorHasPhoto) setLibraryOpen(false);
-      } else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') move(1);
-      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') move(-1);
+      } else if (event.key === 'ArrowRight') move(1);
+      else if (event.key === 'ArrowLeft') move(-1);
+      else if (event.key === 'ArrowDown') move(columns);
+      else if (event.key === 'ArrowUp') move(-columns);
       else if (event.key === 'Enter') void openSelection(undefined, selection[selection.length - 1]);
       else if (/^[0-5]$/.test(event.key)) void setRating(Number(event.key) as Rating);
       else if (event.key === 'p' || event.key === 'P') void setFlag('pick');
@@ -514,7 +613,7 @@ export function LibraryView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selection, editorHasPhoto, importOpen, shown, filters, sort]);
+  }, [selection, editorHasPhoto, importOpen, columns, rowHeight, gridMetrics.gap, gridMetrics.paddingTop, gridMetrics.height]);
 
   const doubleClickSet = useRef<string[]>([]);
   const onCellClick = (event: ReactMouseEvent, path: string) => {
@@ -727,7 +826,16 @@ export function LibraryView() {
           </button>
         </aside>
 
-        <div className="library-grid" ref={gridRef} data-testid="library-grid" style={{ ["--library-thumb" as string]: `${thumbSize}px` }}>
+        <div
+          className="library-grid"
+          ref={gridRef}
+          onScroll={onGridScroll}
+          data-testid="library-grid"
+          style={{
+            ['--library-thumb' as string]: `${thumbSize}px`,
+            gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+          }}
+        >
           {inCollection && selection.length > 0 && (
             <div className="library-collection-bar">
               {tz('Collection', '集合')}: {inCollection.name}
@@ -739,7 +847,10 @@ export function LibraryView() {
               </button>
             </div>
           )}
-          {entries.slice(0, shown).map((entry) => (
+          {virtualWindow.topSpacerPx > 0 && (
+            <div className="library-virtual-spacer" aria-hidden="true" style={{ height: `${virtualWindow.topSpacerPx}px` }} />
+          )}
+          {visibleSlice.map((entry) => (
             <div
               key={entry.path}
               className={`library-cell${selected.has(entry.path) ? ' is-selected' : ''}`}
@@ -768,16 +879,8 @@ export function LibraryView() {
               </div>
             </div>
           ))}
-          {shown < entries.length && (
-            <button
-              type="button"
-              className="library-btn library-more-photos"
-              onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
-              onClick={() => setPage({ filters, sort, count: shown + LIBRARY_GRID_PAGE })}
-              data-testid="library-show-more"
-            >
-              {tz(`Show more photos (${shown} of ${entries.length})`, `显示更多照片（${shown} / ${entries.length}）`)}
-            </button>
+          {virtualWindow.bottomSpacerPx > 0 && (
+            <div className="library-virtual-spacer" aria-hidden="true" style={{ height: `${virtualWindow.bottomSpacerPx}px` }} />
           )}
           {entries.length === 0 && (
             <div className="library-empty">

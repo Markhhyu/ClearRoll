@@ -43,6 +43,14 @@ export function createSqliteCatalogPort(): CatalogPort {
       await invoke('catalog_db_save', { catalog: encodeCatalog(catalog) });
       sqliteReady = true;
     },
+    async upsertEntries(entries, updatedAt) {
+      if (!inTauri() || !sqliteReady) throw new Error('SQLite catalog is not initialized');
+      await invoke('catalog_db_upsert_entries', { entries, updatedAt: Math.trunc(updatedAt) });
+    },
+    async deleteEntries(paths, updatedAt) {
+      if (!inTauri() || !sqliteReady) throw new Error('SQLite catalog is not initialized');
+      await invoke('catalog_db_delete_entries', { paths, updatedAt: Math.trunc(updatedAt) });
+    },
     thumbSave: legacy.thumbSave,
     thumbRead: legacy.thumbRead,
     thumbRemove: legacy.thumbRemove,

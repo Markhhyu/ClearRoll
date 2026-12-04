@@ -9,12 +9,15 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use rusqlite::{functions::FunctionFlags, params, Connection, OptionalExtension};
+use rusqlite::{
+    functions::FunctionFlags, params, params_from_iter, types::Value as SqlValue, Connection,
+    OptionalExtension,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
-const SCHEMA_VERSION: &str = "1";
+const SCHEMA_VERSION: &str = "2";
 
 fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("Catalog");
@@ -34,15 +37,89 @@ fn create_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS entries (
-           path TEXT PRIMARY KEY, folder TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL);
-         CREATE INDEX IF NOT EXISTS entries_folder ON entries(folder);
+           path TEXT PRIMARY KEY,
+           folder TEXT NOT NULL,
+           name TEXT NOT NULL,
+           rating INTEGER NOT NULL DEFAULT 0,
+           flag TEXT NOT NULL DEFAULT 'none',
+           label TEXT NOT NULL DEFAULT 'none',
+           captured_at TEXT NOT NULL DEFAULT '',
+           edited INTEGER NOT NULL DEFAULT 0,
+           json TEXT NOT NULL
+         );
          CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY, json TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY, json TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS smart_collections (id TEXT PRIMARY KEY, json TEXT NOT NULL);",
     )
     .map_err(|e| e.to_string())?;
+
+    let mut existing_cols = HashSet::new();
+    {
+        let mut stmt = conn.prepare("PRAGMA table_info(entries)").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1)).map_err(|e| e.to_string())?;
+        for col in rows {
+            existing_cols.insert(col.map_err(|e| e.to_string())?);
+        }
+    }
+    let mut migrated = false;
+    for (col, ddl) in [
+        ("rating", "INTEGER NOT NULL DEFAULT 0"),
+        ("flag", "TEXT NOT NULL DEFAULT 'none'"),
+        ("label", "TEXT NOT NULL DEFAULT 'none'"),
+        ("captured_at", "TEXT NOT NULL DEFAULT ''"),
+        ("edited", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        if !existing_cols.contains(col) {
+            conn.execute(&format!("ALTER TABLE entries ADD COLUMN {col} {ddl}"), [])
+                .map_err(|e| e.to_string())?;
+            migrated = true;
+        }
+    }
+    if migrated {
+        conn.execute_batch(
+            "UPDATE entries SET
+               rating = CASE
+                 WHEN typeof(json_extract(json, '$.rating')) IN ('integer', 'real')
+                      AND CAST(ROUND(json_extract(json, '$.rating')) AS INTEGER) BETWEEN 0 AND 5
+                 THEN CAST(ROUND(json_extract(json, '$.rating')) AS INTEGER)
+                 ELSE 0
+               END,
+               flag = CASE
+                 WHEN json_extract(json, '$.flag') IN ('pick', 'reject', 'none')
+                 THEN json_extract(json, '$.flag')
+                 ELSE 'none'
+               END,
+               label = CASE
+                 WHEN json_extract(json, '$.label') IN ('red', 'yellow', 'green', 'blue', 'purple', 'none')
+                 THEN json_extract(json, '$.label')
+                 ELSE 'none'
+               END,
+               captured_at = CASE
+                 WHEN typeof(json_extract(json, '$.capturedAt')) = 'text'
+                 THEN json_extract(json, '$.capturedAt')
+                 ELSE ''
+               END,
+               edited = CASE
+                 WHEN json_extract(json, '$.edited') = 1 THEN 1
+                 ELSE 0
+               END
+             WHERE json_valid(json);",
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS entries_folder ON entries(folder);
+         CREATE INDEX IF NOT EXISTS entries_rating ON entries(rating);
+         CREATE INDEX IF NOT EXISTS entries_flag ON entries(flag);
+         CREATE INDEX IF NOT EXISTS entries_label ON entries(label);
+         CREATE INDEX IF NOT EXISTS entries_edited ON entries(edited);
+         CREATE INDEX IF NOT EXISTS entries_captured_at ON entries(captured_at);",
+    )
+    .map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?1)",
+        "INSERT INTO meta(key, value) VALUES ('schema_version', ?1)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         params![SCHEMA_VERSION],
     )
     .map_err(|e| e.to_string())?;
@@ -114,28 +191,92 @@ fn load_from(conn: &Connection) -> Result<Option<Value>, String> {
     })))
 }
 
+fn normalize_flag(value: Option<&str>) -> Option<&'static str> {
+    match value {
+        Some("none") => Some("none"),
+        Some("pick") => Some("pick"),
+        Some("reject") => Some("reject"),
+        _ => None,
+    }
+}
+
+fn normalize_label(value: Option<&str>) -> Option<&'static str> {
+    match value {
+        Some("none") => Some("none"),
+        Some("red") => Some("red"),
+        Some("yellow") => Some("yellow"),
+        Some("green") => Some("green"),
+        Some("blue") => Some("blue"),
+        Some("purple") => Some("purple"),
+        _ => None,
+    }
+}
+
+fn entry_columns(
+    row: &Value,
+) -> Result<(String, String, String, i64, &'static str, &'static str, String, i64, String), String> {
+    let id = string(row, "path");
+    let folder = string(row, "folder");
+    let name = string(row, "name");
+    let rating = row
+        .get("rating")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
+        .map(|v| v.round() as i64)
+        .filter(|v| (0..=5).contains(v))
+        .unwrap_or(0);
+    let flag = normalize_flag(row.get("flag").and_then(Value::as_str)).unwrap_or("none");
+    let label = normalize_label(row.get("label").and_then(Value::as_str)).unwrap_or("none");
+    let captured_at = string(row, "capturedAt");
+    let edited = if row.get("edited").and_then(Value::as_bool) == Some(true) { 1 } else { 0 };
+    let text = serde_json::to_string(row).map_err(|e| e.to_string())?;
+    Ok((id, folder, name, rating, flag, label, captured_at, edited, text))
+}
+
 fn upsert_rows(conn: &Connection, table: &str, key: &str, rows: &[Value]) -> Result<HashSet<String>, String> {
     let mut keep = HashSet::new();
-    for row in rows {
-        let id = string(row, key);
-        if id.is_empty() { continue; }
-        keep.insert(id.clone());
-        let (folder, name) = if table == "entries" { (string(row, "folder"), string(row, "name")) } else { (String::new(), String::new()) };
-        let text = serde_json::to_string(row).map_err(|e| e.to_string())?;
-        if table == "entries" {
-            conn.execute(
-                "INSERT INTO entries(path, folder, name, json) VALUES (?1,?2,?3,?4)
-                 ON CONFLICT(path) DO UPDATE SET folder=excluded.folder, name=excluded.name, json=excluded.json",
-                params![id, folder, name, text],
-            ).map_err(|e| e.to_string())?;
-        } else {
-            conn.execute(
-                &format!("INSERT INTO {table}({key}, json) VALUES (?1,?2) ON CONFLICT({key}) DO UPDATE SET json=excluded.json"),
-                params![id, text],
-            ).map_err(|e| e.to_string())?;
+    if table == "entries" {
+        let mut stmt = conn
+            .prepare(
+                "INSERT INTO entries(path, folder, name, rating, flag, label, captured_at, edited, json)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+                 ON CONFLICT(path) DO UPDATE SET
+                   folder=excluded.folder, name=excluded.name, rating=excluded.rating,
+                   flag=excluded.flag, label=excluded.label, captured_at=excluded.captured_at,
+                   edited=excluded.edited, json=excluded.json",
+            )
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (id, folder, name, rating, flag, label, captured_at, edited, text) = entry_columns(row)?;
+            if id.is_empty() { continue; }
+            keep.insert(id.clone());
+            stmt.execute(params![id, folder, name, rating, flag, label, captured_at, edited, text])
+                .map_err(|e| e.to_string())?;
+        }
+    } else {
+        let mut stmt = conn
+            .prepare(&format!(
+                "INSERT INTO {table}({key}, json) VALUES (?1,?2) ON CONFLICT({key}) DO UPDATE SET json=excluded.json"
+            ))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let id = string(row, key);
+            if id.is_empty() { continue; }
+            keep.insert(id.clone());
+            let text = serde_json::to_string(row).map_err(|e| e.to_string())?;
+            stmt.execute(params![id, text]).map_err(|e| e.to_string())?;
         }
     }
     Ok(keep)
+}
+
+fn put_meta(conn: &Connection, key: &str, value: Value) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![key, value.to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn save_into(conn: &mut Connection, catalog: &Value) -> Result<(), String> {
@@ -149,15 +290,38 @@ fn save_into(conn: &mut Connection, catalog: &Value) -> Result<(), String> {
     delete_missing(&tx, "collections", "id", &keep)?;
     let keep = upsert_rows(&tx, "smart_collections", "id", array(catalog, "smartCollections"))?;
     delete_missing(&tx, "smart_collections", "id", &keep)?;
-    let put = |key: &str, value: Value| -> Result<(), String> {
-        tx.execute("INSERT INTO meta(key, value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            params![key, value.to_string()]).map_err(|e| e.to_string())?;
-        Ok(())
-    };
-    put("version", catalog.get("version").cloned().unwrap_or_else(|| json!(1)))?;
-    put("lastView", catalog.get("lastView").cloned().unwrap_or_else(|| json!("library")))?;
-    put("lastSelection", catalog.get("lastSelection").cloned().unwrap_or(Value::Null))?;
-    put("updatedAt", catalog.get("updatedAt").cloned().unwrap_or_else(|| json!(0)))?;
+    put_meta(&tx, "version", catalog.get("version").cloned().unwrap_or_else(|| json!(1)))?;
+    put_meta(&tx, "lastView", catalog.get("lastView").cloned().unwrap_or_else(|| json!("library")))?;
+    put_meta(&tx, "lastSelection", catalog.get("lastSelection").cloned().unwrap_or(Value::Null))?;
+    put_meta(&tx, "updatedAt", catalog.get("updatedAt").cloned().unwrap_or_else(|| json!(0)))?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn upsert_entries_into(conn: &mut Connection, entries: &[Value], updated_at: i64) -> Result<(), String> {
+    if !schema_ready(conn)? {
+        return Err("catalog database is not initialized".into());
+    }
+    create_schema(conn)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    upsert_rows(&tx, "entries", "path", entries)?;
+    put_meta(&tx, "updatedAt", json!(updated_at))?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn delete_entries_from(conn: &mut Connection, paths: &[String], updated_at: i64) -> Result<(), String> {
+    if !schema_ready(conn)? {
+        return Err("catalog database is not initialized".into());
+    }
+    create_schema(conn)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    {
+        let mut stmt = tx.prepare("DELETE FROM entries WHERE path = ?1").map_err(|e| e.to_string())?;
+        for path in paths {
+            if path.is_empty() { continue; }
+            stmt.execute(params![path]).map_err(|e| e.to_string())?;
+        }
+    }
+    put_meta(&tx, "updatedAt", json!(updated_at))?;
     tx.commit().map_err(|e| e.to_string())
 }
 
@@ -168,6 +332,9 @@ fn save_into(conn: &mut Connection, catalog: &Value) -> Result<(), String> {
 pub struct CatalogQuery {
     folder: Option<String>,
     rating_min: Option<u32>,
+    flag: Option<String>,
+    label: Option<String>,
+    edited_only: Option<bool>,
     collection_id: Option<String>,
     after: Option<String>,
     limit: Option<u32>,
@@ -184,10 +351,19 @@ fn query_entries(conn: &Connection, q: &CatalogQuery) -> Result<CatalogPage, Str
     let limit = q.limit.unwrap_or(200);
     if !(1..=1000).contains(&limit) { return Err("catalog query limit must be 1–1000".into()); }
     if q.rating_min.is_some_and(|rating| rating > 5) { return Err("catalog rating must be 0–5".into()); }
+    let flag_filter = match q.flag.as_deref() {
+        Some(raw) => Some(normalize_flag(Some(raw)).ok_or_else(|| "invalid catalog flag filter".to_string())?),
+        None => None,
+    };
+    let label_filter = match q.label.as_deref() {
+        Some(raw) => Some(normalize_label(Some(raw)).ok_or_else(|| "invalid catalog label filter".to_string())?),
+        None => None,
+    };
     if !schema_ready(conn)? { return Ok(CatalogPage::default()); }
+    create_schema(conn)?;
 
     // SQLite's lower() only folds ASCII. Match the catalogue model for
-    // Windows paths without altering the existing database schema.
+    // Windows paths without altering case-sensitive storage.
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
     conn.create_scalar_function("catalog_key", 1, flags, |ctx| {
         Ok(ctx.get::<String>(0)?.to_lowercase())
@@ -201,29 +377,49 @@ fn query_entries(conn: &Connection, q: &CatalogQuery) -> Result<CatalogPage, Str
             || (!folder.ends_with('/') && descendant('/')))
     }).map_err(|e| e.to_string())?;
 
-    // Page on the indexed original path, not OFFSET. Folder/rating and the
-    // optional set of paths from one collection are filtered in SQLite, so
-    // the command does not load/deserialize the whole catalogue document.
+    // Page on the indexed original path, not OFFSET. Folder, rating, flag,
+    // label, edited and collection filters evaluate on indexed SQL columns.
     let mut sql = String::from("SELECT e.path, e.json FROM entries e WHERE e.path > ?1 AND json_valid(e.json)");
-    if q.folder.is_some() {
-        sql.push_str(" AND catalog_folder_contains(?2, e.folder)");
+    let mut args: Vec<SqlValue> = vec![SqlValue::Text(q.after.clone().unwrap_or_default())];
+    let mut push_arg = |v: SqlValue| -> usize {
+        args.push(v);
+        args.len()
+    };
+
+    if let Some(folder) = &q.folder {
+        let idx = push_arg(SqlValue::Text(folder.clone()));
+        sql.push_str(&format!(" AND catalog_folder_contains(?{idx}, e.folder)"));
     }
-    if q.rating_min.is_some_and(|rating| rating > 0) {
-        sql.push_str(" AND CASE WHEN json_valid(e.json) THEN json_extract(e.json, '$.rating') END BETWEEN ?3 AND 5
-                     AND typeof(CASE WHEN json_valid(e.json) THEN json_extract(e.json, '$.rating') END) IN ('integer', 'real')");
+    if let Some(rating) = q.rating_min.filter(|r| *r > 0) {
+        let idx = push_arg(SqlValue::Integer(i64::from(rating)));
+        sql.push_str(&format!(" AND e.rating >= ?{idx}"));
     }
-    if q.collection_id.is_some() {
-        sql.push_str(" AND catalog_key(e.path) IN (
-                       SELECT catalog_key(member.value) FROM collections c,
-                         json_each(CASE WHEN json_valid(c.json) THEN c.json ELSE '{}' END, '$.paths') AS member
-                       WHERE c.id = ?4 AND member.type = 'text')");
+    if let Some(flag) = flag_filter {
+        let idx = push_arg(SqlValue::Text(flag.to_string()));
+        sql.push_str(&format!(" AND e.flag = ?{idx}"));
     }
-    sql.push_str(" ORDER BY e.path LIMIT ?5");
+    if let Some(label) = label_filter {
+        let idx = push_arg(SqlValue::Text(label.to_string()));
+        sql.push_str(&format!(" AND e.label = ?{idx}"));
+    }
+    if q.edited_only == Some(true) {
+        sql.push_str(" AND e.edited = 1");
+    }
+    if let Some(collection_id) = &q.collection_id {
+        let idx = push_arg(SqlValue::Text(collection_id.clone()));
+        sql.push_str(&format!(
+            " AND catalog_key(e.path) IN (
+                SELECT catalog_key(member.value) FROM collections c,
+                  json_each(CASE WHEN json_valid(c.json) THEN c.json ELSE '{{}}' END, '$.paths') AS member
+                WHERE c.id = ?{idx} AND member.type = 'text')"
+        ));
+    }
+    let limit_idx = push_arg(SqlValue::Integer(i64::from(limit + 1)));
+    sql.push_str(&format!(" ORDER BY e.path LIMIT ?{limit_idx}"));
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let rows = stmt.query_map(
-        params![q.after.as_deref().unwrap_or(""), q.folder, q.rating_min, q.collection_id, limit + 1],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-    ).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params_from_iter(args.iter()), |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
     let mut page = CatalogPage::default();
     let mut last_path = None;
     for row in rows {
@@ -245,6 +441,18 @@ pub fn catalog_db_load(app: AppHandle) -> Result<Option<Value>, String> {
 pub fn catalog_db_save(app: AppHandle, catalog: Value) -> Result<(), String> {
     let mut conn = open(&app)?;
     save_into(&mut conn, &catalog)
+}
+
+#[tauri::command]
+pub fn catalog_db_upsert_entries(app: AppHandle, entries: Vec<Value>, updated_at: i64) -> Result<(), String> {
+    let mut conn = open(&app)?;
+    upsert_entries_into(&mut conn, &entries, updated_at)
+}
+
+#[tauri::command]
+pub fn catalog_db_delete_entries(app: AppHandle, paths: Vec<String>, updated_at: i64) -> Result<(), String> {
+    let mut conn = open(&app)?;
+    delete_entries_from(&mut conn, &paths, updated_at)
 }
 
 #[tauri::command]
@@ -331,7 +539,7 @@ mod tests {
         assert_eq!(page.entries[1]["path"], "/Älbum/b.ARW");
         let page = query_entries(&conn, &CatalogQuery {
             folder: Some("/Älbum".into()), rating_min: Some(3), collection_id: Some("keep".into()),
-            limit: Some(2), after: page.next_cursor,
+            limit: Some(2), after: page.next_cursor, ..Default::default()
         }).unwrap();
         assert_eq!(page.entries.len(), 1);
         assert_eq!(page.entries[0]["path"], "/Älbum/day/c.ARW");
@@ -369,5 +577,101 @@ mod tests {
         save_into(&mut conn, &smaller).unwrap();
         let back = load_from(&conn).unwrap().unwrap();
         assert_eq!(back["entries"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn migrates_v1_table_and_backfills_relational_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta(key, value) VALUES ('schema_version', '1');
+             CREATE TABLE entries (path TEXT PRIMARY KEY, folder TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL);
+             CREATE TABLE folders (path TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE collections (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE smart_collections (id TEXT PRIMARY KEY, json TEXT NOT NULL);",
+        )
+        .unwrap();
+        let legacy_entry = json!({
+            "path": "/photos/1.ARW",
+            "name": "1.ARW",
+            "folder": "/photos",
+            "rating": 4,
+            "flag": "pick",
+            "label": "red",
+            "capturedAt": "2026:12:04 10:00:00",
+            "edited": true,
+        });
+        conn.execute(
+            "INSERT INTO entries(path, folder, name, json) VALUES (?1, ?2, ?3, ?4)",
+            params!["/photos/1.ARW", "/photos", "1.ARW", legacy_entry.to_string()],
+        )
+        .unwrap();
+
+        let loaded = load_from(&conn).unwrap().unwrap();
+        assert_eq!(loaded["entries"].as_array().unwrap().len(), 1);
+        let page = query_entries(
+            &conn,
+            &CatalogQuery {
+                rating_min: Some(4),
+                flag: Some("pick".into()),
+                label: Some("red".into()),
+                edited_only: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0]["path"], "/photos/1.ARW");
+        let version: String = conn
+            .query_row("SELECT value FROM meta WHERE key='schema_version'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, "2");
+    }
+
+    #[test]
+    fn upserts_and_deletes_entries_incrementally_and_filters_by_indexed_columns() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        assert!(upsert_entries_into(&mut conn, &[], 10).is_err());
+
+        save_into(&mut conn, &sample(1000)).unwrap();
+        let updated = json!({
+            "path": "/photos/42.ARW",
+            "name": "42.ARW",
+            "folder": "/photos",
+            "size": 52,
+            "mtimeMs": 42,
+            "importedAt": 42,
+            "rating": 5,
+            "flag": "pick",
+            "label": "blue",
+            "keywords": ["street"],
+            "edited": true,
+            "thumb": true,
+            "capturedAt": "2026:12:04 12:00:00",
+            "title": "",
+            "caption": ""
+        });
+        upsert_entries_into(&mut conn, &[updated], 9999).unwrap();
+
+        let page = query_entries(
+            &conn,
+            &CatalogQuery {
+                rating_min: Some(5),
+                flag: Some("pick".into()),
+                label: Some("blue".into()),
+                edited_only: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0]["path"], "/photos/42.ARW");
+        assert!(query_entries(&conn, &CatalogQuery { flag: Some("bogus".into()), ..Default::default() }).is_err());
+        assert!(query_entries(&conn, &CatalogQuery { label: Some("bogus".into()), ..Default::default() }).is_err());
+
+        delete_entries_from(&mut conn, &["/photos/42.ARW".into()], 10000).unwrap();
+        let back = load_from(&conn).unwrap().unwrap();
+        assert_eq!(back["entries"].as_array().unwrap().len(), 999);
+        assert_eq!(back["updatedAt"], 10000);
     }
 }

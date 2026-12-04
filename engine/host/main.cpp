@@ -97,8 +97,8 @@ void write_frame(Json header, const void* payload = nullptr, size_t payload_len 
     if (payload && payload_len >= spkhost::ShmWriter::kMinPayloadBytes &&
         g_shm.try_write(payload, payload_len, shm_slot)) {
         Json shm = Json::object();
-        shm.set("slot", number(shm_slot));
-        shm.set("len", number(double(payload_len)));
+        shm.set("slot", Json(double(shm_slot)));
+        shm.set("len", Json(double(payload_len)));
         header.set("_shm", std::move(shm));
         payload = nullptr;
         payload_len = 0;
