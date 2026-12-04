@@ -134,14 +134,14 @@ jobs:
         run: vulkaninfo --summary
 
       # LibRaw 0.22.2 + Vulkan-Headers, pinned and checksum-verified by the script.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/deps
           key: engine-deps-${{ runner.os }}-native-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
 
       # The primary key includes the commit so the updated objects are saved.
       # restore-keys picks up the previous run's cache.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.ccache
           key: ccache-linux-native-${{ github.sha }}
@@ -222,12 +222,12 @@ jobs:
           "$RUNNER_TEMP/spk-build-python/bin/pip" install meson==1.9.2
           echo "$RUNNER_TEMP/spk-build-python/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/deps
           key: engine-deps-${{ runner.os }}-cross-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.ccache
           key: ccache-linux-mingw-${{ github.sha }}
@@ -279,7 +279,7 @@ jobs:
         with:
           arch: x64
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/deps
           key: engine-deps-windows-msvc-${{ hashFiles('engine/setup-libraw.ps1', 'engine/setup-libraw.sh', 'engine/third_party/libraw-arw6/**') }}
@@ -457,7 +457,7 @@ jobs:
       # download; the system libraries still have to be installed.
       - name: Cache Playwright Chromium
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
