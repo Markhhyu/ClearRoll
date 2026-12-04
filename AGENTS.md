@@ -1,14 +1,21 @@
-# AGENTS.md — working notes for AI sessions on SpektraLab
+# AGENTS.md — working notes for AI sessions on ClearRoll
 
-The macOS desktop product built on the **spektrafilm** engine. Extracted from
-the `spektrafilm` fork into its own repository on 2026-09-11; current as of
-1.1.1 + main, 2026-09-26. This file records conventions and, more importantly,
-the traps that cost real debugging time.
+ClearRoll 是 Windows 桌面冲印应用，胶片和相纸模型来自 **spektrafilm**。界面是
+Tauri 2 和 React 19。渲染在单独的 `spektralab-host` 进程里，那是一套 C++20
+Vulkan 引擎。RAW 由 LibRaw 解码。主体蒙版用 ONNX Runtime 跑 ISNet，Windows
+上优先用 DirectML。2026-09-11 从 `spektrafilm` 的 fork 拆成这个仓库。日常开发
+已经在 Windows 上。版本以 `desktop/package.json` 为准，写这段时是 3.0.1。
+本文件记约定，更重要的是那些真正耗过调试时间的陷阱。CI 也会打 Linux 包，
+但下面这份环境是维护者的 Windows 机器，不是 Linux。
 
 **Read first:** `ARCHITECTURE.md` §0 (the map), §7 (the app, including §7.7
 *surfaces that show the frame* and §7.8 *export*), then the traps below —
 trap 26 before trusting any green run, trap 33 before trusting any green
 surface.
+
+**给维护者的中文约定：** `## Environment` 是这台 Windows 电脑。文末三节是
+`## 发布说明`、`## 验证`、`## 大需求`。其余英文章节这次不动；改旧的 macOS
+应用时，那些笔记仍然适用。
 
 ---
 
@@ -149,29 +156,77 @@ See trap 14.
 
 ## Environment
 
-**No virtualenv, and no Python, for anything this repository builds.** Xcode
-26.6, macOS 15+, Apple silicon:
+日常开发在维护者的 Windows 电脑上（`DESKTOP-K4T5FH6`）。下面是在这台机器上量过的，
+不是从 macOS 文档推出来的。
 
-```bash
-engine/build.sh bundle       # C++ engine + MSL kernels + sync baked resources
-xcodebuild -project modern_UI/Spektrafilm/Spektrafilm.xcodeproj \
-           -scheme Spektrafilm -derivedDataPath build/DerivedData build
+**macOS 应用是遗留的。** `modern_UI/`、`engine/build.sh`，以及
+`.github/workflows/build.yml` 里 `macos-26` 上的 Xcode 26.6 门禁，只在改旧的
+macOS 应用时才用。它的构建步骤还在下文 `### The app`。Python 参考实现不在本仓库；
+需要它的 parity 见 `WINDOWS-PORT.md` 的 Known limits，以及下文的 parity 段。
+Trap 14 说的是参考仓库里的 venv 把代码钉错目录，不是这台 Windows 机器。
+
+### 这台电脑
+
+| | |
+|---|---|
+| 系统 | Windows 11 Pro 25H2，构建 26200 |
+| CPU / 内存 | Intel i7-14650HX，16 核 24 线程；64 GB |
+| 显卡 | NVIDIA RTX 4070 Laptop，8 GB，驱动 616.56 |
+| Vulkan | 加载器 1.4.341，来自 `System32`。没有 LunarG SDK：`VULKAN_SDK` 是空的，`glslc` 不在 `PATH` 上 |
+| 仓库 | `E:\deepseekHerness\SpektraLab-work`。`origin` 是 GitHub 上的 ClearRoll，分支 `main` |
+| Visual Studio | Build Tools 2022 17.14（MSVC 14.44，`cl` 19.44），Windows SDK 10.0.26100。自带的 CMake 3.31.6 和 Ninja 1.12.1 在，但不在 `PATH` 上。下面能编过的命令不用它们 |
+| `PATH` 上的编译器 | WinGet 包 `BrechtSanders.WinLibs`，POSIX UCRT。`g++` 16.2.0，CMake 4.4.4，Ninja 1.13.2，NASM 3.01，`mingw32-make` 4.4.1。没有 MSYS2，没有 Strawberry Perl |
+| 其他工具 | Git 2.55，git-lfs 3.7.1，`gh` 2.96。Rust 1.100.1（rustup），默认工具链 `stable-x86_64-pc-windows-gnu`，msvc 目标也装了。Node 用 nvm：当前 24.22.3，另有 22；npm 11，pnpm 12。Python 3.14 用 `py` 启动；`PATH` 上的 `python` 是 WindowsApps 占位，不要用它。`pwsh` 7.6。WebView2 运行库已装 |
+
+**网络。** 全局 git 配置把 `https://github.com` 指到 `127.0.0.1:17890` 的代理。
+这个代理经常没开，那时 git 到不了 GitHub。NuGet 用 `Invoke-WebRequest` 下载
+（`engine/setup-onnxruntime.ps1`）是通的。代理关着时，用 `git bundle` 搬提交。
+
+### 依赖目录
+
+能编过的布局（下面命令里的 `<deps>`）是：
+
+- `Vulkan-Headers`，标签 `vulkan-sdk-1.4.341.0`，提交 `b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2`（与 CI 的 pin 相同）
+- `glslang-16.6.0`
+- `LibRaw-0.22.2`
+- `export-codecs`：libjpeg-turbo 3.2.0，libpng 1.6.59，zlib-ng 2.3.3，`nasm-2.16.03`（构建用这份 NASM，不用 `PATH` 上的 3.01）
+- `input-codecs/install`：OpenEXR、Imath、libheif、libde265、lcms2 等
+- `lens-codecs/install`：lensfun
+- `onnxruntime/win-x64`：`engine/setup-onnxruntime.ps1` 拿来的 DirectML 版 ONNX Runtime 1.20.1，加上 `DirectML.dll` 1.15.2
+
+### 本机上编过的命令
+
+PR #6 / #7 用的就是这条。它走 MinGW Makefiles 和 WinLibs GCC 16.2.0。
+`engine/build-windows.ps1` 自己会加上 OpenMP（编译器有静态 `libgomp.a` 时）
+和 `-DSPEKTRALAB_STATIC_RUNTIME=ON`。要在当前 `pwsh` 进程里调用：
+`pwsh -File` 传不了 `-ExtraConfigureArguments` 这个数组。
+
+```powershell
+$d='<deps>'
+$env:PATH="<WinLibs mingw64\bin>;$env:PATH"
+$extra=@("-DSPEKTRALAB_CODECS_DIR=$d/export-codecs","-DSPEKTRALAB_NASM=$d/export-codecs/nasm-2.16.03/nasm.exe")
+& .\engine\build-windows.ps1 -HostBuild -Jobs 8 -VulkanIncludeDirectory "$d\Vulkan-Headers\include" -GlslangExecutable "$d\glslang-16.6.0\bin\glslang.exe" -LibRawSourceDirectory "$d\LibRaw-0.22.2" -InputCodecPrefix "$d\input-codecs\install" -LensPrefix "$d\lens-codecs\install" -ExtraConfigureArguments $extra
 ```
 
-A `python3` is used only by the `Tools/*.py` generators (`gen-project.py`,
-`gen-catalog.py`), which are standard-library-only.
+产物：`build\windows\engine\host\spektralab-host.exe` 和同目录的
+`spk_segment_bench.exe`。测试在 `build\windows` 里跑 `ctest`。PR #6 上是
+67/67 通过。桌面应用不会自动找到这个目录；它找的是 `build\host-win-x64\`
+（`engine/stage-host.sh` 或 `engine/build-windows-cross.sh` 放的），或者环境变量
+`SPEKTRALAB_HOST_DIR`。那个目录里要有 `spektralab-host.exe` 和子目录 `engine`。
+见 `desktop/src-tauri/src/host.rs`。
 
-**The Python reference lives in the fork**, at
-`~/Documents/Summer 2026/spektrafilm`. The parity harnesses and
-`engine/tools/bake_resources.py` reach it through `PYTHONPATH=<fork>/src` and
-that fork's `.venv` — see README. That fork's Environment notes (its venv, its
-two checkouts, `-W ignore`) apply to work done *there*, not here.
+### 本机和 CI 对不上的地方
 
-**Trap 14 no longer bites here.** It was about a venv's editable install
-pinning `spektrafilm` to whichever checkout created it, so that two checkouts
-silently ran each other's code. There is no venv in this repository to be
-confused; if you are chasing that class of bug you are in the reference
-checkout, not this one.
+以 `.github/workflows/desktop.yml` 为准。不要为了“和 CI 一致”改掉上面这条能编过的命令。
+
+| | 本机 | CI |
+|---|---|---|
+| CMake | `PATH` 上是 4.4.4。VS 自带的 3.31.6 不在 `PATH` 上。4.4.4 在 PR #6 / #7 能配过 | `engine-windows-msvc` 固定下载 CMake 3.31.6。注释写明原因：CMake 4.x 会拒绝没有版本范围的 `cmake_minimum_required`。根目录 `CMakeLists.txt` 是 `cmake_minimum_required(VERSION 3.20)`，没有范围 |
+| 引擎怎么编 | MinGW Makefiles + WinLibs GCC 16.2.0，并编出宿主 | MSVC 作业用 Ninja + MSVC（`windows-2022`），而且 `-DSPEKTRALAB_BUILD_HOST=OFF`，不编宿主。打进安装包的 `spektralab-host.exe` 是 Linux 上的 MinGW-w64 posix 交叉构建（作业 `engine-windows-cross`，`engine/build-windows-cross.sh`） |
+| Rust | 默认 `stable-x86_64-pc-windows-gnu` | Windows 作业用 `dtolnay/rust-toolchain@stable`。`desktop-windows-msvc` 显式 `--target x86_64-pc-windows-msvc`。`package-windows` 在 `windows-latest` 上不改目标，宿主三元组是 msvc |
+| Node | nvm 当前 24.22.3，另有 22 | 打包和 Windows 上的 Rust 测试固定 **24.19.0**（`package-linux`、`package-windows`、`desktop-windows-msvc`、`release-windows`）。前端检查 `desktop-checks` 用 **Node 22**（假宿主要 Node 的 type stripping，需要 ≥ 22.18） |
+| Vulkan 头文件 | `vulkan-sdk-1.4.341.0`，提交 `b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2` | 同一个标签，同一个提交。MSVC 作业的注释写明不链接加载器，volk 运行时打开 `vulkan-1.dll`。glslang 都是 16.6.0 |
+| Python | 3.14，用 `py`。`PATH` 上的 `python` 是 WindowsApps 占位 | `.github/workflows/parity.yml` 固定 3.13，与上游 `requires-python` 一致 |
 
 ---
 
@@ -1111,9 +1166,6 @@ into `Session.savedGeometry` — one read per frame, shared with `frameStates`.
   filter pack — with no source named in the profile's metadata and in the
   commit message. An estimate is labelled as one; see "Sources first".
 - Do not commit or push unless asked.
-- Do not edit `AGENTS.md`, `ARCHITECTURE.md`, `API-SPEC-*` or `CONTRACT-*`
-  without saying so first — they belong to nobody in particular, and a peer
-  session may be reading them.
 - Do not restore `tests/baseline/`. See "Fixed experimental setup".
 - Do not delete `Session.LoadClock` (the open-path instrument) or the
   `core=native-metal` line it prints.
@@ -1136,3 +1188,250 @@ into `Session.savedGeometry` — one read per frame, shared with `frameStates`.
   log-exposure axis — every parity bar assumes them.
 - Do not remove the `XCTExpectFailure(strict: true)` marker on the histogram
   case except in the commit that fixes the histogram (trap 33).
+
+---
+
+## 发布说明
+
+**维护者没有明确说「发布」，就不要发布。** 不要跑 `gh release create`，也不要去
+GitHub 上手动触发 `publish_windows`。修一个 bug、合一个 PR，都不是发布。
+
+版本号是 SemVer，形式 `X.Y.Z`：
+
+- 只修问题：加补丁号（`Z`）
+- 有用户能看到的新功能：加次版本号（`Y`），补丁号归零
+- 大改、用旧版的人需要重新学：加主版本号（`X`）
+
+要改的地方，一次改齐，数字必须相同：
+
+- `desktop/src-tauri/tauri.conf.json` 的 `version`
+- `desktop/package.json` 的 `version`
+- `desktop/package-lock.json` 顶部的 `version`，以及 `packages[""].version`
+- `desktop/src-tauri/Cargo.toml` 里 `name = "spektralab"` 下面的 `version`
+- `desktop/src-tauri/Cargo.lock` 里同名包的 `version`
+- `CITATION.cff` 的 `version`（写这段时它还停在 2.3.0，已经改成与应用一致的 3.0.1）
+
+Git 标签仍是 `vX.Y.Z`。GitHub 发布页的标题是 `ClearRoll X.Y.Z`，和 v3.0.0 一样，
+不是 `vX.Y.Z`。
+
+发布页正文只要用户能看懂的话。先 `### 中文`，再 `### English`。每边 3 到 6 条短句，
+写用户能注意到的变化。不要写编译器、DLL、提交号；实在避不开时，一条修复可以带
+issue 号。技术过程写在 `RELEASES.md` 的 History 里这两节后面，或者写在 PR 里，
+不要写上发布页。v3.0.0 的正文就是例子，原文如下：
+
+```
+### 中文
+- 编辑时放大预览保留细节，缩略图进度只在图库显示。
+- 内容包支持版本管理、更新和回滚，安装时检查文件、兼容性和依赖。缺少照片引用的包时会提示，可重新链接。
+- 新增导出预设和水印模板，支持保存与管理自己的编辑预设。拼接导出保留每张照片的独立边框。
+- 改进图库按文件夹、星级和集合浏览的体验。
+
+### English
+- Zoomed editing retains fine detail, and thumbnail progress appears only in the Library.
+- Manage, update, and roll back content packs. Installation checks files, compatibility, and dependencies; missing packs are reported and can be relinked.
+- Use export presets and watermark templates, save and manage your own edit presets, and keep per-photo borders in collage exports.
+- Improved Library browsing by folder, rating, and collection.
+```
+
+`scripts/release_notes.py` 从 `RELEASES.md` 的 History 里取出这一块，当作
+`gh release create --notes-file` 的正文。条目里如果有 `### 中文` 和后面的
+`### English`，脚本只输出这两节；更早的条目没有这两级标题，脚本仍输出原来的全文。
+这台电脑上用 `py -3 scripts/release_notes.py <version>`，不要用 `PATH` 上的 `python`。
+
+正式版走 `RELEASES.md` 里的 `gh release create`。标题参数是
+`--title "ClearRoll $version"`，标签是 `v$version`。那一节的命令是稳定版的完整步骤
+（校验安装包、附上 `.sha256`）。
+
+另一条路不是稳定版。`.github/workflows/desktop.yml` 的作业 `release-windows`
+（页面上叫 Publish the Windows pre-release）同时满足下面几条才会跑：
+
+- 手动 `workflow_dispatch`
+- 分支是 `Windows_Linux`（`github.ref == refs/heads/Windows_Linux`）
+- 输入 `publish_windows` 为 true
+- 它依赖的作业全部成功：`engine-linux`、`engine-windows-cross`、`engine-windows-msvc`、`desktop-checks`、`desktop-windows-msvc`、`package-linux`、`package-windows`
+
+`.github/scripts/windows-release.mjs` 还要求版本号匹配
+`X.Y.Z-alpha.N`、`X.Y.Z-beta.N` 或 `X.Y.Z-rc.N`。纯 `X.Y.Z` 会被它拒绝。
+标签是 `spektralab-windows-v` 加版本号，不是 `vX.Y.Z`。发布时带 `--prerelease`，
+并且 `--latest=false`。说明文字来自 `desktop/docs/releases/<通道>.md`
+（例如 `beta.3.md`），不来自 `release_notes.py`。PR 和往 `main` 的推送不会跑这个作业。
+
+---
+
+## 验证
+
+维护者拍摄照片，不靠看界面判断桌面程序对不对。代理自己能做的检查都要做，
+并且把证据写出来。没有跑过的，就写「没做」，再写下维护者可以照着做的步骤。
+不要把「应该没问题」写成「已验证」。
+
+汇报就用这三块：
+
+1. **做了什么。** 命令或操作，结果里的数字（通过几项、最大差、耗时）。
+2. **没做什么。** 缺的机器、缺的文件、CI 没触发，都写在这里。
+3. **没做的每一项，维护者怎么自己看。** 点哪里或跑哪条命令，对了长什么样。
+
+### 每次都要
+
+- **PR 头上的 CI 是绿的。** 打开该提交的检查，看这次改动真正会触发的作业，
+  而不是仓库里每一个工作流。只改了 `.md` 时，`desktop.yml` 的 Select jobs
+  会把 `frontend` 和 `safety_net` 都判成 false，别的作业不跑；这是绿的，
+  但它没有测应用。和改动相关的作业：
+  - 工作流 **Desktop (Linux, Windows)**（`.github/workflows/desktop.yml`），
+    PR 目标是 `main` 或 `Windows_Linux` 时必有 Select jobs。
+    改了 `engine/**`、`CMakeLists.txt`、`license/**`、`desktop/src-tauri/**`、
+    `desktop/scripts/**`、`desktop/package.json` 或 lockfile 时，`safety_net` 为 true，
+    还会跑 Engine + host (Linux, lavapipe)、Engine + host (Windows x64, cross-built)、
+    Engine (Windows x64, MSVC, CTest)、Package (Linux .deb + AppImage)、
+    Package (Windows NSIS installer)。
+    改了 `desktop/**`（`desktop/docs/**` 除外）时，`frontend` 为 true，还会跑
+    Frontend checks 和 Rust library tests (Windows x64, MSVC)。
+    只改界面、不改上面的 safety 路径时，安装包作业不会跑。
+    Publish the Windows pre-release 不会在 PR 上跑。
+  - 工作流 **Windows build**：只在改了 `engine/**`、`CMakeLists.txt` 或这个工作流时跑。
+    它用 MSYS2 MinGW 做干净检出后的配置和编译，`-SkipTests`，没有 Vulkan 设备。
+  - 工作流 **Build**：macOS 遗留门禁，`macos-26`，Xcode 26.6。同样只在改了
+    `modern_UI/**`、`engine/**`、`CMakeLists.txt` 或这个工作流时跑。
+  - 工作流 **Engine parity (public Python reference)**：只在目标分支是
+    `Windows_Linux` 的 PR 上跑，不在合进 `main` 的 PR 上跑。作业是
+    Whole image vs numba (Linux, lavapipe)，尺寸 `--size 256`。
+- **在维护者这台电脑上编一遍**，用上面 `## Environment` 里那条命令。
+- **`ctest`**，目录 `build\windows`。把通过数写出来（PR #6 的记录是 67/67）。
+
+### 改了引擎或渲染
+
+- **Parity。** 对着公开包、不需要私有参考就能跑的：`engine/tests/parity_upstream.py`、
+  `engine/tests/parity_product_stocks.py`、`engine/tests/calibration_sweep.py`。
+  CI 里的公开对照是 parity 工作流，Python 3.13，参考提交写在该工作流的
+  `SPEKTRAFILM_REF_COMMIT`。需要私有 fork（macOS 那边的 Python 参考，
+  `PYTHONPATH` 指到它的 `src`）的：`parity_render.py`、`parity_schema.py`、
+  `parity_session.py`、`parity_grain.py`、`parity_lut.py`、`parity_setup.py`、
+  `parity_exposure.py`。`parity_metal_vulkan.py` 还要一台 Mac，因为两边分别是
+  Metal 和经 MoltenVK 的 Vulkan。这台 Windows 机器上没有那个 fork 时，
+  写明哪些没跑，不要把公开的几项说成「全部 parity」。
+- **胶片样子没变。** 用上面的整图对照，不要另造一个肉眼比较。门槛写在
+  `parity_upstream.py`：绝对差最大 `3e-5`，并且超过 1 个 16 位码值的样本占比
+  不超过 `1e-5`（`FLOAT_TOLERANCE`、`COUNT_TOLERANCE`、`COUNT_OUTLIER_FRACTION`）。
+  颗粒和光晕在这些对照里是关的。固定画面用 harness 自己的合成图；本机用
+  `--size 512`，CI 的公开对照用 `--size 256`。报告里写最大绝对差和超过 1 个码值的比例。
+- **快慢要交错着量。** 同一台机器、同一次会话里，改前和改后交替跑，不要先跑完旧的
+  再跑新的（trap 17）。引擎节点耗时用 `SPEKTRAFILM_NODE_TIMINGS=1`。
+  RAW 解码用 `SPEKTRAFILM_DECODE_TIMINGS`。传输用 `SPEKTRAFILM_TRANSFER_TIMINGS`。
+  融合 RAW 装箱和旧路径对比时，旧路径是 `SPEKTRAFILM_RAW_LEGACY_PACK=1`。
+  两个数字都写上，并写机器（这台是 RTX 4070 Laptop）。
+
+### 改了界面或桌面壳
+
+在 `desktop/` 里：
+
+```powershell
+npm run check
+cd src-tauri
+cargo test --locked
+```
+
+`npm run check` 是 typecheck、lint、`arch` 和 Vitest，与 CI 的 Frontend checks 相同。
+Rust 测试与 `desktop-checks` 里的 `cargo test --locked` 相同。本机默认工具链是 gnu；
+CI 的 Windows Rust 测试额外指定 `--target x86_64-pc-windows-msvc`。
+
+然后真正打开应用，不要只跑测试。开发时：
+
+```powershell
+$env:SPEKTRALAB_HOST_DIR = '<放着 spektralab-host.exe 和 engine 子目录的目录>'
+cd desktop
+npm run dev
+```
+
+`SPEKTRALAB_MOCK_HOST=1` 用的是 TypeScript 假宿主，不能拿来证明胶片渲染。
+窗口标题是 ClearRoll。要走完并截图：图库里导入一张 RAW、改一张（换胶片或曝光）、
+导出一张、回到图库能看到这张。截图放进汇报。对了的样子：导入后图库有缩略图，
+编辑时画面跟着滑块变，导出得到文件，图库里还能选中这张。
+
+### 改了安装包
+
+```powershell
+cd desktop
+npm run package:windows
+```
+
+产物是 `desktop/release/windows/ClearRoll-<version>-x64-setup.exe` 和旁边的
+`.sha256`。打包前宿主目录里要有 `spektralab-host.exe`、`engine\`、
+`onnxruntime.dll` 和 `DirectML.dll`（`desktop/docs/WINDOWS-INSTALLER.md`）。
+本机若走 gnu 的 Rust，打包前按那份文档设 `SPEKTRALAB_WIN_TOOLCHAIN=gnu`。
+
+静默安装和 CI 一样：
+
+```powershell
+$setup = Get-Item .\desktop\release\windows\ClearRoll-<version>-x64-setup.exe
+$p = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+# $p.ExitCode 应为 0
+```
+
+安装目录在 `%LOCALAPPDATA%\ClearRoll` 或 `%ProgramFiles%\ClearRoll`
+（`tauri.conf.json` 的 `productName`，`installMode` 是 `both`）。里面要有
+`spektralab.exe`、`spektralab-host.exe`，以及带 `vulkan` 子目录的 `engine`。
+宿主旁边要有 `onnxruntime.dll` 和 `DirectML.dll`。然后：
+
+```powershell
+objdump -p <安装目录>\spektralab-host.exe
+```
+
+`DLL Name` 只应有 Windows 系统 DLL，不能出现 `libgcc_s_seh-1.dll`、
+`libstdc++-6.dll`、`libwinpthread-1.dll`、`libgomp-1.dll`、`libdl.dll`
+（这是 v3.0.0 启动即退出的原因，见 `RELEASES.md` 的 v3.0.1）。
+再用 CI 同一条探针问宿主：
+
+```powershell
+py -3 .github/scripts/host_hello.py --host <安装目录里的 spektralab-host.exe> --resources <安装目录里的 engine>
+```
+
+对了：进程退出码 0，并且能回答 hello。然后双击或从开始菜单打开 ClearRoll，窗口出现。
+卸载用安装目录里的 `uninstall.exe /S`。对了：安装目录没了，开始菜单里的 ClearRoll 也没了。
+
+### 改了 GPU 或运行库
+
+主体蒙版不是一启动就加载的，要第一次用到主体图层才行
+（`engine/host/segmentation_model.hpp`）。加载成功时，宿主 stderr 有一行：
+
+```text
+subject segmenter: isnet-general-use ready (DirectML, <N> intra-op threads)
+```
+
+应用把它记进日志：默认目录是 `%APPDATA%\app.spektralab.desktop\logs\`，
+文件名前缀 `spektralab-`（`diagnostics.rs` 用 Tauri 的 `app_log_dir`；
+若 `diagnostics.json` 改过目录，以那个目录为准）。要看到的是 `DirectML`，不是 `CPU`。
+
+强制走退路并单独检查：环境变量 `SPEKTRALAB_ORT_EP=cpu`（还可取 `dml`、`cuda`、`auto`，
+`auto` 是默认）。设成 `cpu` 再加一次主体蒙版，同一行日志里的提供者应是 `CPU`。
+不要只看默认的 `auto` 成功，就当成退路也试过。
+
+`spk_segment_bench.exe` 把 CPU 和 DirectML 都打开，而且不允许失败后偷偷改用 CPU
+（`segment_bench.cpp` 里 `fallback` 为 false）。退出码 0 表示两边都出了蒙版，
+并且 DirectML 仍然是 DirectML。退出码 2 会打印 `dml_fallback=1`，这是失败。
+
+```powershell
+build\windows\engine\host\spk_segment_bench.exe --synthetic --resources engine\resources_product --runtime <deps>\onnxruntime\win-x64
+```
+
+模型若还是 Git LFS 指针，先在仓库里 `git lfs pull`。对了的输出里有
+`dml provider=DirectML`，并且没有 `dml_fallback=1`。
+
+---
+
+## 大需求
+
+一件事如果要动很多模块，或者一个人看不完，就按这个顺序做。不要先改代码。
+
+1. **先写分析。** 目标是什么（用用户能看到的话说）、会碰到哪些目录、哪里容易改坏。
+   胶片曲线、密度、颗粒这类数字仍然要有出处，见文首 Sources first。
+   分析用中文写给维护者，不要只丢文件列表。
+2. **拆成小条，彼此尽量独立。** 每一条写清楚怎样算做完（能跑的检查，或用户能看到的结果）。
+3. **看依赖和会改到的文件。** 不改同一批文件的，可以并行：各自一个分支、一个 PR，
+   或各自一个代理，一条需求一个。会改到同一文件的，不要并行。
+   共用的约定先做，例如 `API-SPEC-*` 的字段；后面的分支从它上面拉。
+4. **并行做那些互不重叠的。** 做之前把计划写在一个 PR 或一条 issue 里，并告诉维护者：
+   有哪些小条、哪几条并行、按什么顺序合并。计划没写下来就不要开始改。
+5. **按写好的顺序合并到一条集成分支。** 不要直接各合进 `main`。
+6. **在集成分支上做上面 `## 验证` 的全套**，对着合在一起之后的结果，不是对着每一条自己的结果。
+   这一步过了，才合进 `main`。
+
+维护者要能从那份计划里看出：每一条做完后他能看到什么，以及哪一条在等哪一条。
