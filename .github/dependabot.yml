@@ -4,7 +4,7 @@ updates:
     directory: "/desktop"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
     groups:
       dev-dependencies:
         dependency-type: "development"
@@ -12,18 +12,36 @@ updates:
       prod-patch:
         dependency-type: "production"
         update-types: ["patch"]
+    ignore:
+      # Tauri JS packages and Rust crates must upgrade on the same major.minor together.
+      - dependency-name: "@tauri-apps/*"
+      # Keep @types/node aligned with the Node 22 CI / Node 24 bundled runtime.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # Handle breaking major upgrades intentionally instead of via automated PRs.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "cargo"
     directory: "/desktop/src-tauri"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
     groups:
       rust-minor-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # Tauri Rust crates and npm @tauri-apps/* packages must upgrade in lockstep.
+      - dependency-name: "tauri*"
+      # Handle breaking Rust major bumps (e.g. zip, sha2 0.x -> 0.y) intentionally.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        patterns: ["*"]
