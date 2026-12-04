@@ -83,6 +83,22 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v3.1.0 — 全链路 GPU 加速、WebGPU 高精度画布与性能全面升级 / End-to-end GPU acceleration, WebGPU HDR canvas, and major performance upgrades
+
+### 中文
+- **全链路渲染与编辑提速**：引入显存分配与管线缓存、逐像素计算融合，并将局部调整移至 GPU 执行，拖动滑块、缩放预览与切换照片更跟手。
+- **RAW 解码与镜头校正 GPU 加速**：支持的 Bayer RAW 直接在 GPU 完成去马赛克与实时白平衡，光学镜头畸变、暗角与色差校正也迁移至 GPU 并移除外部镜头库依赖。
+- **WebGPU HDR / 10-bit 画布与共享内存传输**：中央画布优先采用 WebGPU 高精度浮点渲染（不支持时自动回退 WebGL2），预览帧改为共享内存流式传输，大幅降低大图延迟。
+- **更流畅的图库与批量导出**：图库升级为关系型索引、增量持久化与虚拟化网格；批量导出采用单进程三阶段流水线，显著降低内存占用并加快出图速度。
+- **更轻量的安装包与按需 AI 蒙版**：主体分割模型改为按需下载的 FP16 内容包以大幅缩减初始安装包体积，并在 Windows 上通过 GPU 加速主体蒙版推理。
+
+### English
+- **Faster rendering and local editing**: Added GPU memory/pipeline caching, fused pointwise compute passes, and GPU-accelerated local adjustments for snappier slider feedback and photo switching.
+- **GPU-accelerated RAW demosaic and optical lens correction**: Supported Bayer RAW files now demosaic and adjust white balance directly on the GPU; lens distortion, vignetting, and chromatic aberration correction also run on the GPU with no external lens library dependencies.
+- **WebGPU HDR / 10-bit canvas and shared-memory streaming**: The editor canvas now prefers WebGPU floating-point rendering (with automatic WebGL2 fallback) and streams frames over shared memory for lower large-image latency.
+- **Smoother Library and faster batch export**: The Library now uses indexed SQLite queries, incremental persistence, and a virtualized grid; batch export runs on a single-host three-stage pipeline with lower memory use and higher throughput.
+- **Smaller installer and GPU-accelerated AI masks**: The subject segmentation model is now an on-demand FP16 content pack to reduce installer size, with GPU-accelerated inference on Windows.
+
 ### v3.0.1 — Windows 宿主不再依赖 MinGW 运行库 / The Windows host no longer needs the MinGW runtime
 
 <h4 id="cn-3.0.1">这个版本只修安装包</h4>
