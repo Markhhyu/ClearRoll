@@ -516,7 +516,7 @@ jobs:
           workspaces: desktop/src-tauri
           cache-on-failure: true
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: host-linux-x64
 
@@ -611,7 +611,7 @@ jobs:
           workspaces: desktop/src-tauri
           cache-on-failure: true
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: host-win-x64
 
@@ -718,7 +718,7 @@ jobs:
         with:
           node-version: 24.19.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: spektralab-windows-x64
           path: dist
