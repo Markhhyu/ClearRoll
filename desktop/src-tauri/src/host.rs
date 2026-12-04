@@ -155,6 +155,8 @@ pub struct HostManager {
     /// Per-frame pack profile roots, sent with every request so the host's
     /// engine always reads the stock version the sidecar names.
     profile_roots: Mutex<Vec<String>>,
+    /// Active installed L1 model pack ONNX path (if any).
+    segmentation_model: Mutex<Option<String>>,
 }
 
 impl HostManager {
@@ -183,6 +185,7 @@ impl HostManager {
             state_tx,
             launch: Mutex::new(None),
             profile_roots: Mutex::new(Vec::new()),
+            segmentation_model: Mutex::new(None),
         })
     }
 
@@ -193,6 +196,10 @@ impl HostManager {
 
     pub fn set_profile_roots(&self, roots: Vec<String>) {
         *self.profile_roots.lock().unwrap() = roots;
+    }
+
+    pub fn set_segmentation_model(&self, path: Option<String>) {
+        *self.segmentation_model.lock().unwrap() = path;
     }
 
     fn set_state(&self, v: Value) {
@@ -259,6 +266,11 @@ impl HostManager {
             cmd.args(["--log-level", &config.level]);
             if config.per_node { cmd.env("SPEKTRAFILM_NODE_TIMINGS", "1"); }
             else { cmd.env_remove("SPEKTRAFILM_NODE_TIMINGS"); }
+            if let Some(model) = self.segmentation_model.lock().unwrap().clone() {
+                cmd.env("SPEKTRALAB_SEGMENTATION_MODEL", model);
+            } else {
+                cmd.env_remove("SPEKTRALAB_SEGMENTATION_MODEL");
+            }
         }
         #[cfg(windows)]
         {

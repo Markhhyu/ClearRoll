@@ -27,6 +27,10 @@ namespace spkhost {
 /// startup; loading is deferred until the first prediction.
 void configure_subject_segmenter(const std::string& resources_dir);
 
+/// Sets or clears an explicit ONNX model path (for example, from an installed
+/// L1 `model` pack) and resets any cached session so the next prediction loads it.
+void configure_subject_segmenter_model(const std::string& model_path);
+
 /// True after a model has been loaded successfully.
 bool subject_segmenter_available();
 

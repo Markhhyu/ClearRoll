@@ -215,8 +215,10 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/fonts/MaShanZheng-Regular.ttf" "${vulkan_resource_dir}/fonts/MaShanZheng-Regular.ttf"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/fonts/MaShanZheng-OFL.txt" "${vulkan_resource_dir}/MaShanZheng-OFL.txt"
-            COMMAND "${CMAKE_COMMAND}" -E copy_directory
-                    "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/segmentation" "${vulkan_resource_dir}/segmentation"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory
+                    "${vulkan_resource_dir}/segmentation"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/segmentation/NOTICE.md" "${vulkan_resource_dir}/segmentation/NOTICE.md"
             COMMAND "${CMAKE_COMMAND}" -E copy_directory
                     "${CMAKE_CURRENT_SOURCE_DIR}/../modern_UI/Spektrafilm/Spektrafilm/Resources/DI" "${vulkan_resource_dir}/DI"
             DEPENDS ${vulkan_spirv}

@@ -47,7 +47,8 @@
         "lut",
         "preset",
         "border",
-        "watermark-template"
+        "watermark-template",
+        "model"
       ],
       "description": "One pack, one kind."
     },

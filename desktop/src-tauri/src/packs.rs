@@ -21,14 +21,15 @@ use crate::pack_install_job::{self, CancelStatus, InstallControl, InstallJob, In
 
 const MAX_FILES: usize = 64;
 const MAX_FILE: u64 = 32 * 1024 * 1024;
+const MAX_MODEL: u64 = 128 * 1024 * 1024;
 const MAX_PROFILE: u64 = 4 * 1024 * 1024; // minilab.cpp's read_bytes limit
 const MAX_MANIFEST: u64 = 256 * 1024;
 const MAX_PREVIEW: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 128;
-const MAX_TOTAL: u64 = 64 * 1024 * 1024;
+const MAX_TOTAL: u64 = 160 * 1024 * 1024;
 const MAX_PATH: usize = 180;
 
-const KINDS: [&str; 5] = ["profile", "lut", "preset", "border", "watermark-template"];
+const KINDS: [&str; 6] = ["profile", "lut", "preset", "border", "watermark-template", "model"];
 const LICENSES: [&str; 7] = ["CC-BY-SA-4.0", "CC-BY-4.0", "CC0-1.0", "MIT", "Apache-2.0", "GPL-3.0-or-later", "GPL-3.0-only"];
 const PROVENANCE: [&str; 4] = ["measured", "estimated", "community", "unsourced"];
 
@@ -175,6 +176,7 @@ fn payload_limit(kind: &str, path: &str) -> (u64, &'static str) {
     match (kind, path) {
         ("profile", _) if stock_id_of(path).is_some() => (MAX_PROFILE, "4 MiB"),
         ("border", "files/preview.png") => (MAX_PREVIEW, "1 MiB"),
+        ("model", p) if p.to_ascii_lowercase().ends_with(".onnx") => (MAX_MODEL, "128 MiB"),
         _ => (MAX_FILE, "32 MiB"),
     }
 }
@@ -691,8 +693,30 @@ fn validate_lut_descriptor(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_model_descriptor(value: &Value) -> Result<(), String> {
+    if text(value, "task") != Some("subject-segmentation") {
+        return Err("model descriptor must have task 'subject-segmentation'".into());
+    }
+    let file = required_text(value, "file", "model descriptor")?;
+    if !safe_segment(file) || !file.to_ascii_lowercase().ends_with(".onnx") {
+        return Err("model descriptor 'file' must be a single-segment .onnx filename".into());
+    }
+    if let Some(precision) = value.get("precision") {
+        if !matches!(precision.as_str(), Some("fp16" | "fp32")) {
+            return Err("model descriptor 'precision' must be 'fp16' or 'fp32'".into());
+        }
+    }
+    Ok(())
+}
+
 fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
     if kind == "lut" && path != "files/lut.json" { return validate_cube(bytes); }
+    if kind == "model" && path != "files/model.json" {
+        if bytes.len() < 1024 || bytes.starts_with(b"version https://git-lfs.github.com/spec/v1") {
+            return Err("model payload must be a valid ONNX file, not an LFS pointer or stub".into());
+        }
+        return Ok(());
+    }
     if kind == "border" && path == "files/preview.png" {
         if !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR")
             || !bytes.get(16..24).is_some_and(|dims| dims.chunks_exact(4).all(|dim| {
@@ -710,6 +734,7 @@ fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(), String> 
         "border" => validate_border(&value),
         "watermark-template" => validate_watermark(&value),
         "lut" => validate_lut_descriptor(&value),
+        "model" => validate_model_descriptor(&value),
         _ => unreachable!(),
     }
 }
@@ -723,6 +748,8 @@ fn validate_payload_names(kind: &str, files: &[Value], license: Option<&str>) ->
         "watermark-template" => payload == ["files/watermark.json"],
         "lut" => payload.len() == 2 && payload.contains(&"files/lut.json")
             && payload.iter().any(|p| p.to_ascii_lowercase().ends_with(".cube")),
+        "model" => payload.len() == 2 && payload.contains(&"files/model.json")
+            && payload.iter().any(|p| p.to_ascii_lowercase().ends_with(".onnx")),
         _ => false,
     };
     if !valid { return Err(format!("invalid {kind} payload file set")); }
@@ -761,7 +788,7 @@ fn install_archive_as(
     expected: Option<(&str, &str, &str)>, control: &InstallControl,
 ) -> Result<Value, String> {
     control.progress(ProgressStage::Verifying, None, None)?;
-    if bytes.len() as u64 > MAX_TOTAL { return Err("archive is larger than 64 MiB".into()); }
+    if bytes.len() as u64 > MAX_TOTAL { return Err("archive is larger than 160 MiB".into()); }
     let _lock = acquire_lock(root)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("not a zip: {e}"))?;
     let manifest_bytes = extract_file(&mut archive, "manifest.json", MAX_MANIFEST, "256 KiB")?;
@@ -833,7 +860,7 @@ fn install_archive_as(
         let sha = text(file, "sha256").unwrap();
         let size = file.get("size").and_then(Value::as_u64).unwrap();
         total += size;
-        if total > MAX_TOTAL { return Err("pack is larger than 64 MiB".into()); }
+        if total > MAX_TOTAL { return Err("pack is larger than 160 MiB".into()); }
         let (limit, label) = payload_limit(&kind, path);
         let data = extract_file(&mut archive, path, limit, label)?;
         if data.len() as u64 != size { return Err(format!("'{}' is {} bytes, manifest says {size}", path, data.len())); }
@@ -848,6 +875,15 @@ fn install_archive_as(
         }
         payload.push((path.to_string(), data));
         control.progress(ProgressStage::Verifying, Some(position as u64 + 1), Some(files.len() as u64))?;
+    }
+    if kind == "model" {
+        let model_json = payload.iter().find(|(p, _)| p == "files/model.json")
+            .and_then(|(_, bytes)| serde_json::from_slice::<Value>(bytes).ok())
+            .ok_or_else(|| "missing files/model.json".to_string())?;
+        let expected_rel = format!("files/{}", text(&model_json, "file").unwrap_or_default());
+        if !payload.iter().any(|(p, _)| p == &expected_rel) {
+            return Err(format!("files/model.json references missing file '{expected_rel}'"));
+        }
     }
     let packs = index.get_mut("packs").and_then(Value::as_object_mut).ok_or("index.json: packs is not an object")?;
     let entry = packs.entry(id.clone()).or_insert_with(|| json!({ "active": null, "installed": [], "ignoredVersions": [] }));
@@ -968,6 +1004,26 @@ fn active_json_payloads(root: &Path, kind: &str, filename: &str) -> Result<Vec<V
 
 fn preset_payloads(root: &Path) -> Result<Vec<Value>, String> {
     active_json_payloads(root, "preset", "files/preset.json")
+}
+
+/// Returns the active ONNX subject-segmentation model file from an installed `model` pack, if any.
+pub fn active_segmentation_model_path(root: &Path) -> Option<PathBuf> {
+    let index = read_index(root).ok()?;
+    let packs = index.get("packs")?.as_object()?;
+    for (id, entry) in packs {
+        if is_disabled(entry) { continue; }
+        let Some(active) = text(entry, "active") else { continue; };
+        let Ok(manifest) = installed_manifest_if_usable(root, packs, id, active) else { continue; };
+        if text(&manifest, "kind") != Some("model") { continue; }
+        let dir = root.join(id).join(active);
+        let desc: Value = fs::read(dir.join("files/model.json")).ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())?;
+        if validate_model_descriptor(&desc).is_err() { continue; }
+        let file = text(&desc, "file")?;
+        let candidate = dir.join("files").join(file);
+        if candidate.is_file() { return Some(candidate); }
+    }
+    None
 }
 
 /** Active border options and retained style payloads for pinned frames. */
@@ -1180,7 +1236,7 @@ fn read_local_archive(path: &str, control: &InstallControl) -> Result<Vec<u8>, S
         let count = file.read(&mut buffer).map_err(|e| format!("{path}: {e}"))?;
         if count == 0 { break; }
         bytes.extend_from_slice(&buffer[..count]);
-        if bytes.len() as u64 > MAX_TOTAL { return Err("archive is larger than 64 MiB".into()); }
+        if bytes.len() as u64 > MAX_TOTAL { return Err("archive is larger than 160 MiB".into()); }
         if bytes.len() - reported >= 1024 * 1024 {
             reported = bytes.len();
             control.progress(ProgressStage::Reading, Some(reported as u64), total.filter(|t| *t >= reported as u64))?;
@@ -1208,12 +1264,14 @@ async fn pack_install_with_progress(
     let job = InstallJob::register(operation_id)?;
     if let Some(progress) = progress { job.control.set_reporter(move |update| { let _ = progress.send(update); }); }
     let control = job.control.clone();
+    let app_clone = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let root = packs_root(&app)?;
+        let root = packs_root(&app_clone)?;
         let bytes = read_local_archive(&path, &control)?;
-        let builtins = builtin_profile_stocks(&app);
+        let builtins = builtin_profile_stocks(&app_clone);
         install_archive_as(&root, &bytes, json!({ "kind": "file", "path": path }), &builtins, None, &control)
     }).await.map_err(|e| e.to_string()).and_then(|result| result);
+    if result.is_ok() { crate::sync_segmentation_model(&app); }
     job.control.finish(result)
 }
 
@@ -1267,7 +1325,9 @@ pub fn pack_profile_roots(app: AppHandle, refs: Vec<PackRefInput>) -> Result<Vec
 
 #[tauri::command]
 pub fn pack_set_active(app: AppHandle, id: String, version: Option<String>) -> Result<(), String> {
-    set_active(&packs_root(&app)?, &id, version.as_deref())
+    set_active(&packs_root(&app)?, &id, version.as_deref())?;
+    crate::sync_segmentation_model(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1279,9 +1339,11 @@ pub fn pack_set_ignored(app: AppHandle, id: String, version: String, ignored: bo
 pub fn pack_uninstall(app: AppHandle, id: String, version: Option<String>) -> Result<(), String> {
     let root = packs_root(&app)?;
     match version {
-        Some(version) => uninstall_version(&root, &id, &version),
-        None => uninstall(&root, &id),
+        Some(version) => uninstall_version(&root, &id, &version)?,
+        None => uninstall(&root, &id)?,
     }
+    crate::sync_segmentation_model(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1871,5 +1933,54 @@ mod tests {
         uninstall(&root, "org.example.test-pack").unwrap();
         assert!(!root.join("org.example.test-pack").exists());
         assert!(list(&root).unwrap()["packs"].as_array().unwrap().is_empty());
+    }
+
+    fn model_zip(id: &str, onnx_name: &str, onnx_bytes: &[u8], descriptor: &[u8]) -> Vec<u8> {
+        let onnx_path = format!("files/{onnx_name}");
+        let files: [(&str, &[u8]); 2] = [(&onnx_path, onnx_bytes), ("files/model.json", descriptor)];
+        let manifest = json!({
+            "schemaVersion": 1, "id": id, "name": "ISNet FP16", "version": "1.0.0",
+            "kind": "model", "app": ">=3 <4", "license": "Apache-2.0",
+            "author": {"name": "Tests"}, "description": "Subject segmentation model pack.",
+            "provenance": {"source": "fixture", "status": "measured", "method": "fp16"},
+            "files": files.iter().map(|(path, bytes)| json!({
+                "path": path, "sha256": sha256_hex(bytes), "size": bytes.len(),
+            })).collect::<Vec<_>>(),
+        });
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("manifest.json", options).unwrap();
+        writer.write_all(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+        for (path, data) in files {
+            writer.start_file(path, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn model_pack_installs_resolves_active_path_and_rejects_lfs_or_bad_task() {
+        let root = temp_root("model-pack");
+        let desc = br#"{"task":"subject-segmentation","file":"isnet-general-use-fp16.onnx","precision":"fp16"}"#;
+        let payload = vec![0x42u8; 2048];
+        let zip = model_zip("app.spektralab.model.isnet", "isnet-general-use-fp16.onnx", &payload, desc);
+        let info = install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        assert_eq!(info["kind"], "model");
+        let active = active_segmentation_model_path(&root).expect("model pack path");
+        assert!(active.ends_with("isnet-general-use-fp16.onnx") && active.is_file());
+
+        set_active(&root, "app.spektralab.model.isnet", None).unwrap();
+        assert!(active_segmentation_model_path(&root).is_none());
+        set_active(&root, "app.spektralab.model.isnet", Some("1.0.0")).unwrap();
+        assert!(active_segmentation_model_path(&root).is_some());
+
+        let mut lfs = b"version https://git-lfs.github.com/spec/v1\n".to_vec();
+        lfs.resize(2048, b'0');
+        let bad_lfs = model_zip("app.spektralab.model.lfs", "isnet-general-use-fp16.onnx", &lfs, desc);
+        assert!(install_archive(&root, &bad_lfs, "x", &HashSet::new()).unwrap_err().contains("LFS"));
+
+        let bad_task = br#"{"task":"upscale","file":"isnet-general-use-fp16.onnx"}"#;
+        let bad_zip = model_zip("app.spektralab.model.task", "isnet-general-use-fp16.onnx", &payload, bad_task);
+        assert!(install_archive(&root, &bad_zip, "x", &HashSet::new()).unwrap_err().contains("subject-segmentation"));
     }
 }

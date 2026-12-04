@@ -33,7 +33,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectWindowsInstaller } from './windows-package.mjs';
@@ -134,37 +134,10 @@ function prepareWindowsCross() {
   }
 }
 
-/** True when a file holds a Git LFS pointer rather than its content. */
-function isLfsPointer(file) {
-  const fd = openSync(file, 'r');
-  try {
-    const buffer = Buffer.alloc(128);
-    const read = readSync(fd, buffer, 0, buffer.length, 0);
-    return buffer.subarray(0, read).toString('latin1').startsWith('version https://git-lfs.github.com/spec/v1');
-  }
-  finally {
-    closeSync(fd);
-  }
-}
-
-// v2.1.0 shipped 44.7 MB against v2.0.0's 210.9 MB: the ISNet model is tracked
-// through Git LFS, the CI checkout did not pull it, and stage-host.sh copied the
-// 134-byte pointer into the bundle. Nothing failed — the app installs, opens a
-// frame, and the subject mask quietly falls back to a colour matte. The host also
-// needs onnxruntime.dll, which nothing in this repository used to fetch.
-// Both are checked here, where "the installer is complete" is the claim.
+// The host loads onnxruntime.dll + DirectML.dll beside itself when an optional
+// L1 subject-segmentation model pack is installed. Verify the runtime pair is
+// staged intact (while the model itself is installed on demand, not bundled).
 function verifyWindowsSubjectMask() {
-  const model = join(t.hostDir, 'engine', 'segmentation', 'isnet-general-use.onnx');
-  if (!existsSync(model)) {
-    die(`no subject model at ${model}. It is tracked through Git LFS: run \`git lfs pull\` (CI: actions/checkout with lfs: true).`);
-  }
-  if (isLfsPointer(model)) {
-    die(`${model} is a Git LFS pointer, not the model. Run \`git lfs pull\` (CI: actions/checkout with lfs: true); this installer would ship without AI masks.`);
-  }
-  const megabytes = statSync(model).size / 1e6;
-  if (megabytes < 32) {
-    die(`the subject model at ${model} is ${megabytes.toFixed(1)} MB and ISNet is about 170 MB; refusing to package a truncated model.`);
-  }
   const runtime = join(t.hostDir, 'onnxruntime.dll');
   if (!existsSync(runtime)) {
     die(`no onnxruntime.dll at ${runtime}. The host loads it for subject masks; run engine/setup-onnxruntime.ps1 (or .sh) and stage the host again.`);
@@ -178,7 +151,7 @@ function verifyWindowsSubjectMask() {
   if (runtimeMb < 8 || directmlMb < 8) {
     die(`onnxruntime.dll is ${runtimeMb.toFixed(1)} MB and DirectML.dll is ${directmlMb.toFixed(1)} MB. The pinned DirectML runtime is about 14.7 MB plus an 18.5 MB DirectML.dll; refusing a truncated pair.`);
   }
-  console.log(`package: subject model ${megabytes.toFixed(1)} MB, onnxruntime.dll ${runtimeMb.toFixed(1)} MB, DirectML.dll ${directmlMb.toFixed(1)} MB`);
+  console.log(`package: DirectML runtime ready (onnxruntime.dll ${runtimeMb.toFixed(1)} MB, DirectML.dll ${directmlMb.toFixed(1)} MB); segmentation model is installed on demand as an L1 pack.`);
 }
 
 function stage() {
@@ -193,7 +166,10 @@ function stage() {
   mkdirSync(bin, { recursive: true });
   const ext = t.exe.endsWith('.exe') ? '.exe' : '';
   cpSync(exe, join(bin, `spektralab-host-${t.triple}${ext}`));
-  cpSync(join(t.hostDir, 'engine'), join(staging, 'engine'), { recursive: true });
+  cpSync(join(t.hostDir, 'engine'), join(staging, 'engine'), {
+    recursive: true,
+    filter: (src) => !src.replaceAll('\\', '/').toLowerCase().endsWith('.onnx'),
+  });
   if (existsSync(join(t.hostDir, 'licenses'))) cpSync(join(t.hostDir, 'licenses'), join(staging, 'licenses'), { recursive: true });
   else mkdirSync(join(staging, 'licenses'), { recursive: true });
   // Codec and lens-correction licences travel with every Windows package, whatever

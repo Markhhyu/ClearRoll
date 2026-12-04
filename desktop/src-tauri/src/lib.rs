@@ -372,6 +372,23 @@ fn file_args(argv: &[String]) -> Vec<String> {
         .collect()
 }
 
+pub fn sync_segmentation_model(app: &AppHandle) {
+    let Ok(root) = packs::packs_root(app) else { return; };
+    let path = packs::active_segmentation_model_path(&root)
+        .map(|p| p.to_string_lossy().into_owned());
+    let state = app.state::<AppState>();
+    state.host.set_segmentation_model(path.clone());
+    if state.host.state().get("phase").and_then(Value::as_str) == Some("ready") {
+        let host = Arc::clone(&state.host);
+        let value = path.unwrap_or_default();
+        tauri::async_runtime::spawn(async move {
+            let _ = host
+                .request("set_segmentation_model", json!({ "path": value }), Vec::new(), Duration::from_secs(10), None)
+                .await;
+        });
+    }
+}
+
 pub fn run() {
     let mut builder = tauri::Builder::default();
 
@@ -414,6 +431,7 @@ pub fn run() {
                 workspace: workspace::Workspace::new(app.path().app_data_dir()?),
             });
             log::info!("ClearRoll {} starting on {}", app.package_info().version, std::env::consts::OS);
+            sync_segmentation_model(&handle);
             tauri::async_runtime::spawn(async move { host.start().await });
             Ok(())
         })
