@@ -108,12 +108,12 @@ jobs:
 
       # LibRaw 0.22.2 + Vulkan-Headers, pinned and checksum-verified by the
       # script. Key matches desktop.yml's native job so the two share a cache.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/deps
           key: engine-deps-${{ runner.os }}-native-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.ccache
           key: ccache-linux-native-${{ github.sha }}
