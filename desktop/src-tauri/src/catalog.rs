@@ -24,7 +24,7 @@ fn catalog_dir(app: &AppHandle) -> Result<PathBuf, String> {
 pub fn thumb_key(image: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(image.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[tauri::command]
