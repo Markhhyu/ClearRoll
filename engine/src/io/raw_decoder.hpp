@@ -160,4 +160,33 @@ bool decode_raw_headroom(const std::filesystem::path& source,
 bool decode_raw_headroom(const std::filesystem::path& source, const std::array<float, 4>* user_mul,
                          DecodedRaw& out, std::string& error, bool half_size = false);
 
+// P2-2: Unpack-only Bayer RAW path for Vulkan GPU demosaicing and real-time
+// GPU white-balance adjustment. Returns true on success; if the file is an
+// unsupported sensor/layout (e.g. X-Trans, Foveon, floating-point DNG, white
+// patch WB override, or already-demosaiced DNG), sets `supported = false` and
+// returns false so callers fall back to CPU `decode_raw_*`.
+struct UnpackedBayerRaw {
+    std::uint32_t width = 0, height = 0;               // active crop before flip
+    std::uint32_t output_width = 0, output_height = 0; // oriented final dimensions
+    int flip = 0;                                      // LibRaw orientation 0..7
+    std::array<std::uint8_t, 4> cfa{0, 1, 1, 2};       // 0=R, 1=G, 2=B per 2x2 slot
+    std::array<float, 4> black{};                      // per 2x2 slot black level
+    float inv_span = 1.0f;                             // 1 / (maximum - black)
+    std::array<float, 4> scale{};                      // per 2x2 slot: wb_norm * inv_span
+    std::array<float, 4> wb_norm{};                    // normalized R, G, B, G2 multipliers
+    std::array<float, 4> as_shot_wb{};                 // unnormalized R, G, B, G2 cam_mul
+    std::array<float, 9> camera_to_output{};           // row-major 3x3 camera -> linear ProPhoto
+    double exposure_restore = 1.0;
+    bool headroom = false;
+    bool half_size = false;
+    std::vector<std::uint16_t> bayer;                  // tight active crop width * height
+    std::vector<std::uint32_t> clipped_pixels;         // oriented clipping mask
+    RawMetadata metadata;
+    RawDecodeTimings timings;
+};
+bool unpack_bayer_raw(const std::filesystem::path& source,
+                      const std::array<float, 4>* user_mul,
+                      bool headroom, bool half_size,
+                      bool& supported, UnpackedBayerRaw& out, std::string& error);
+
 }  // namespace spk::io

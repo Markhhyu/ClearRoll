@@ -30,6 +30,8 @@ void xy_to_temperature_tint(double x, double y, double& temperature_k, double& t
 bool as_shot_temperature_tint(const LibRaw& raw, double& temperature_k, double& tint);
 bool multipliers_for(const LibRaw& raw, double temperature_k, double tint, std::array<float, 4>& mul,
                      std::string& error);
+bool multipliers_for_matrix(const std::array<float, 9>& camera_from_xyz, double temperature_k, double tint,
+                            std::array<float, 4>& mul, std::string& error);
 
 // Undo only the source decoder's matrix and chosen WB on an unclipped neutral
 // patch. No film/print/postprocess pixels are used. Same single-D65-camera-matrix

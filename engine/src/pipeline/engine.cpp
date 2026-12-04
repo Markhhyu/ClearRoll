@@ -258,6 +258,20 @@ struct spk_session {
     std::unique_ptr<ResidencySnapshot> residency;
 #endif
 
+#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+    struct BayerState {
+        bool valid = false;
+        gpu::BufferRef buf;
+        uint32_t src_w = 0, src_h = 0;
+        uint32_t out_w = 0, out_h = 0;
+        int flip = 0;
+        uint32_t cfa_packed = 0;
+        std::array<float, 4> black{};
+        std::array<float, 9> camera_to_output{};
+        bool half_size = false;
+    } bayer;
+#endif
+
     Params params;
     std::unique_ptr<Pipeline> pipeline;
 
@@ -847,8 +861,48 @@ struct FrameIn {
     uint32_t clip_words = 0;
     const float* host = nullptr;
     void* device = nullptr;
+#ifndef __APPLE__
+    const spk::view::BayerInput* bayer = nullptr;
+#endif
     uint32_t width = 0, height = 0, channels = 0;
 };
+
+#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+bool dispatch_bayer_demosaic(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
+                             const std::array<float, 4>& scale, float exposure_restore,
+                             bool headroom, Image& out_rgb, std::string& error) {
+    if (!bayer.valid || !bayer.buf || bayer.out_w == 0 || bayer.out_h == 0) {
+        error = "GPU Bayer demosaic state is unavailable";
+        return false;
+    }
+    if (!out_rgb.buf || out_rgb.w != bayer.out_w || out_rgb.h != bayer.out_h || out_rgb.c != 3) {
+        out_rgb = Image{};
+        out_rgb.w = bayer.out_w;
+        out_rgb.h = bayer.out_h;
+        out_rgb.c = 3;
+        out_rgb.buf = gpu->alloc_file_backed(out_rgb.bytes(), error);
+        if (!out_rgb.buf) return false;
+    }
+    float p[18];
+    for (int i = 0; i < 4; ++i) p[i] = bayer.black[size_t(i)];
+    for (int i = 0; i < 4; ++i) p[4 + i] = scale[size_t(i)];
+    for (int i = 0; i < 9; ++i) p[8 + i] = bayer.camera_to_output[size_t(i)];
+    p[17] = exposure_restore;
+    gpu::BufferRef p_buf = gpu->upload(p, sizeof p, error);
+    if (!p_buf) return false;
+    const uint32_t flags = (headroom ? 1u : 0u) | (bayer.half_size ? 2u : 0u);
+    const uint32_t meta[8] = {
+        bayer.src_w, bayer.src_h, bayer.out_w, bayer.out_h,
+        uint32_t(bayer.flip), bayer.cfa_packed, flags, 0u
+    };
+    const size_t pixels = size_t(bayer.out_w) * bayer.out_h;
+    return gpu->dispatch("spk_bayer_demosaic",
+                         {gpu::Arg::buf(bayer.buf), gpu::Arg::buf(p_buf),
+                          gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(out_rgb.buf)},
+                         pixels, error) &&
+           gpu->flush(error);
+}
+#endif
 
 // Everything the two entry points share. They differ only in how the frame
 // reaches the device, and that is one branch below -- not two copies of the
@@ -1008,6 +1062,43 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
         uploaded.c = frame.channels;
         const size_t bytes = uploaded.elements() * sizeof(float);
         std::string upload_error;
+#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+        if (frame.bayer) {
+            const spk::view::BayerInput& bi = *frame.bayer;
+            const size_t raw_samples = size_t(bi.width) * bi.height;
+            const size_t raw_bytes = raw_samples * sizeof(uint16_t);
+            const size_t padded_bytes = (raw_bytes + 3u) & ~size_t(3u);
+            gpu::BufferRef bayer_buf;
+            if (padded_bytes == raw_bytes) {
+                bayer_buf = engine->gpu->upload_file_backed(bi.bayer, raw_bytes, upload_error);
+            } else {
+                std::vector<uint16_t> padded(raw_samples + 1u, 0u);
+                std::memcpy(padded.data(), bi.bayer, raw_bytes);
+                bayer_buf = engine->gpu->upload_file_backed(padded.data(), padded_bytes, upload_error);
+            }
+            if (bayer_buf) {
+                auto& bs = session->bayer;
+                bs.valid = true;
+                bs.buf = std::move(bayer_buf);
+                bs.src_w = bi.width;
+                bs.src_h = bi.height;
+                bs.out_w = frame.width;
+                bs.out_h = frame.height;
+                bs.flip = bi.flip;
+                bs.cfa_packed = uint32_t(bi.cfa[0]) | (uint32_t(bi.cfa[1]) << 8u) |
+                                (uint32_t(bi.cfa[2]) << 16u) | (uint32_t(bi.cfa[3]) << 24u);
+                bs.black = bi.black;
+                bs.camera_to_output = bi.camera_to_output;
+                bs.half_size = bi.half_size;
+                if (!dispatch_bayer_demosaic(engine->gpu, bs, bi.scale, bi.exposure_restore,
+                                             bi.headroom, session->source, upload_error)) {
+                    session->source = Image{};
+                    bs.buf.reset();
+                    bs.valid = false;
+                }
+            }
+        } else
+#endif
         if (frame.host && frame.channels == 3) {
             // RFC-020 §4.7: the session's source, in a file rather than in
             // this process's ledger -- 1.362 GB of `phys_footprint` against
@@ -1625,6 +1716,10 @@ bool spk::view::suspend(spk_session* session, std::string& error) {
         // The complete disk snapshot is recoverable before any original
         // handle is dropped. Shapes, cache flags and pipeline state survive.
         session->source.buf.reset();
+#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+        session->bayer.buf.reset();
+        session->bayer.valid = false;
+#endif
         for (auto& [name, tier] : session->tiers) {
             tier.image.buf.reset(); tier.negative.buf.reset(); tier.view_print.buf.reset();
         }
@@ -3236,5 +3331,70 @@ void spk_session_release(spk_session* session) {
 size_t spk::view::trim_idle_memory(spk_engine* engine) {
     if (!engine || !engine->gpu) return 0;
     return engine->gpu->trim_pool(0);
+}
+
+spk_session* spk::view::open_bayer(spk_engine* engine, const BayerInput& input,
+                                   const uint32_t* clipped, uint32_t clipped_words,
+                                   const char* params_delta_json, char** out_json) {
+#if defined(SPK_VULKAN_BACKEND)
+    if (!engine || !input.bayer || input.width == 0 || input.height == 0 ||
+        input.flip < 0 || input.flip > 7) {
+        g_error = "engine or Bayer input is invalid";
+        return nullptr;
+    }
+    const uint32_t bw = input.half_size ? (input.width + 1u) / 2u : input.width;
+    const uint32_t bh = input.half_size ? (input.height + 1u) / 2u : input.height;
+    FrameIn frame;
+    frame.clipped = clipped;
+    frame.clip_words = clipped_words;
+    frame.bayer = &input;
+    frame.width = (input.flip & 4) ? bh : bw;
+    frame.height = (input.flip & 4) ? bw : bh;
+    frame.channels = 3;
+    return open_frame(engine, frame, params_delta_json, out_json);
+#else
+    (void)engine; (void)input; (void)clipped; (void)clipped_words;
+    (void)params_delta_json; (void)out_json;
+    g_error = "GPU Bayer demosaic is only supported on Vulkan";
+    return nullptr;
+#endif
+}
+
+bool spk::view::has_bayer(spk_session* session) {
+#if defined(SPK_VULKAN_BACKEND)
+    if (!session) return false;
+    std::lock_guard<std::mutex> guard(session->lock);
+    return session->bayer.valid && !session->residency;
+#else
+    (void)session;
+    return false;
+#endif
+}
+
+bool spk::view::rebalance_bayer(spk_session* session, const std::array<float, 4>& scale,
+                                float exposure_restore, bool headroom, std::string& error) {
+#if defined(SPK_VULKAN_BACKEND)
+    if (!session) { error = "rebalance: session is null"; return false; }
+    std::lock_guard<std::mutex> guard(session->lock);
+    if (!session->bayer.valid || session->residency) {
+        error = "rebalance: no resident GPU Bayer buffer";
+        return false;
+    }
+    auto* gpu = session->engine->gpu;
+    gpu->begin_frame();
+    const bool ok = dispatch_bayer_demosaic(gpu, session->bayer, scale, exposure_restore,
+                                            headroom, session->source, error);
+    gpu->end_frame();
+    if (!ok) return false;
+    session->tiers.clear();
+    session->meter.valid = false;
+    session->scene_latitude.scene_key.clear();
+    session->mask_field.clear();
+    return true;
+#else
+    (void)session; (void)scale; (void)exposure_restore; (void)headroom;
+    error = "GPU Bayer rebalance is only supported on Vulkan";
+    return false;
+#endif
 }
 #endif

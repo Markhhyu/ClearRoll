@@ -158,10 +158,17 @@ bool as_shot_temperature_tint(const LibRaw& raw, double& temperature, double& ti
     return std::isfinite(temperature) && std::isfinite(tint);
 }
 
-bool multipliers_for(const LibRaw& raw, double temperature, double tint, std::array<float, 4>& mul,
-                     std::string& error) {
-    double m[9];
-    if (!camera_matrix(raw, m)) {
+bool multipliers_for_matrix(const std::array<float, 9>& m, double temperature, double tint,
+                            std::array<float, 4>& mul, std::string& error) {
+    double sum = 0.0;
+    for (float v : m) {
+        if (!std::isfinite(v)) {
+            error = "this camera has no three-colour XYZ matrix in LibRaw; white balance cannot be set";
+            return false;
+        }
+        sum += std::fabs(double(v));
+    }
+    if (!(sum > 0.0)) {
         error = "this camera has no three-colour XYZ matrix in LibRaw; white balance cannot be set";
         return false;
     }
@@ -169,13 +176,25 @@ bool multipliers_for(const LibRaw& raw, double temperature, double tint, std::ar
     temperature_tint_to_xy(temperature, tint, x, y);
     const double xyz[3] = {x / y, 1.0, (1.0 - x - y) / y};
     double n[3];
-    for (int r = 0; r < 3; ++r) n[r] = m[r * 3] * xyz[0] + m[r * 3 + 1] * xyz[1] + m[r * 3 + 2] * xyz[2];
+    for (int r = 0; r < 3; ++r) n[r] = double(m[r * 3]) * xyz[0] + double(m[r * 3 + 1]) * xyz[1] + double(m[r * 3 + 2]) * xyz[2];
     if (!(n[0] > 0 && n[1] > 0 && n[2] > 0)) {
         error = "white balance outside what this camera can neutralise";
         return false;
     }
     mul = {float(n[1] / n[0]), 1.0f, float(n[1] / n[2]), 1.0f};
     return true;
+}
+
+bool multipliers_for(const LibRaw& raw, double temperature, double tint, std::array<float, 4>& mul,
+                     std::string& error) {
+    double m[9];
+    if (!camera_matrix(raw, m)) {
+        error = "this camera has no three-colour XYZ matrix in LibRaw; white balance cannot be set";
+        return false;
+    }
+    std::array<float, 9> mf{};
+    for (int i = 0; i < 9; ++i) mf[i] = float(m[i]);
+    return multipliers_for_matrix(mf, temperature, tint, mul, error);
 }
 
 }  // namespace spkhost

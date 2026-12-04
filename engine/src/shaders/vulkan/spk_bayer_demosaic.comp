@@ -1,0 +1,139 @@
+#version 450
+
+// Vulkan GPU Bayer demosaic (Malvar-He-Cutler 5x5 + 2x2 half-size box),
+// white-balance scaling, black subtraction, camera->ProPhoto 3x3 matrix,
+// exposure restoration, and RAW flip orientation in one compute dispatch.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Bayer { uint words[]; } bayer_data;
+layout(set = 0, binding = 1, std430) readonly buffer Params { float value[]; } params;
+layout(set = 0, binding = 2, std430) readonly buffer Meta { uint value[]; } meta;
+layout(set = 0, binding = 3, std430) writeonly buffer Output { float value[]; } output_data;
+
+// vulkan_gpu.cpp folds a dispatch past maxComputeWorkGroupCount[0] (65535 on
+// lavapipe and Intel) into rows of workgroups; this is the 1D index it means.
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+float sample_bayer(int y, int x, uint src_w, uint src_h, bool headroom) {
+    int cy = clamp(y, 0, int(src_h) - 1);
+    int cx = clamp(x, 0, int(src_w) - 1);
+    uint idx = uint(cy) * src_w + uint(cx);
+    uint word = bayer_data.words[idx >> 1u];
+    uint raw = ((idx & 1u) == 0u) ? (word & 0xFFFFu) : (word >> 16u);
+    uint slot = ((uint(cy) & 1u) << 1u) | (uint(cx) & 1u);
+    float v = max(float(raw) - params.value[slot], 0.0) * params.value[4u + slot];
+    return headroom ? v : min(v, 1.0);
+}
+
+void main() {
+    uint idx = spk_global_index();
+    uint src_w = meta.value[0];
+    uint src_h = meta.value[1];
+    uint out_w = meta.value[2];
+    uint out_h = meta.value[3];
+    if (idx >= out_w * out_h) return;
+
+    uint flip = meta.value[4];
+    uint cfa_packed = meta.value[5];
+    uint flags = meta.value[6];
+    bool headroom = (flags & 1u) != 0u;
+    bool half_size = (flags & 2u) != 0u;
+
+    uint out_y = idx / out_w;
+    uint out_x = idx - out_y * out_w;
+    uint base_w = half_size ? ((src_w + 1u) >> 1u) : src_w;
+    uint base_h = half_size ? ((src_h + 1u) >> 1u) : src_h;
+
+    int sy = ((flip & 4u) != 0u) ? int(out_x) : int(out_y);
+    int sx = ((flip & 4u) != 0u) ? int(out_y) : int(out_x);
+    if ((flip & 2u) != 0u) sy = int(base_h) - 1 - sy;
+    if ((flip & 1u) != 0u) sx = int(base_w) - 1 - sx;
+
+    float R = 0.0;
+    float G = 0.0;
+    float B = 0.0;
+
+    if (half_size) {
+        vec3 sum = vec3(0.0);
+        vec3 cnt = vec3(0.0);
+        int qy0 = 2 * sy;
+        int qx0 = 2 * sx;
+        for (int dy = 0; dy < 2; ++dy) {
+            int yy = qy0 + dy;
+            uint ry = uint(clamp(yy, 0, int(src_h) - 1));
+            for (int dx = 0; dx < 2; ++dx) {
+                int xx = qx0 + dx;
+                uint rx = uint(clamp(xx, 0, int(src_w) - 1));
+                uint slot = ((ry & 1u) << 1u) | (rx & 1u);
+                uint ch = (cfa_packed >> (slot * 8u)) & 0xFFu;
+                float val = sample_bayer(yy, xx, src_w, src_h, headroom);
+                sum[ch] += val;
+                cnt[ch] += 1.0;
+            }
+        }
+        R = cnt.x > 0.0 ? sum.x / cnt.x : 0.0;
+        G = cnt.y > 0.0 ? sum.y / cnt.y : 0.0;
+        B = cnt.z > 0.0 ? sum.z / cnt.z : 0.0;
+    } else {
+        uint slot = ((uint(sy) & 1u) << 1u) | (uint(sx) & 1u);
+        uint ch = (cfa_packed >> (slot * 8u)) & 0xFFu;
+        float c0 = sample_bayer(sy, sx, src_w, src_h, headroom);
+        float N  = sample_bayer(sy - 1, sx,     src_w, src_h, headroom);
+        float S  = sample_bayer(sy + 1, sx,     src_w, src_h, headroom);
+        float W  = sample_bayer(sy,     sx - 1, src_w, src_h, headroom);
+        float E  = sample_bayer(sy,     sx + 1, src_w, src_h, headroom);
+        float NN = sample_bayer(sy - 2, sx,     src_w, src_h, headroom);
+        float SS = sample_bayer(sy + 2, sx,     src_w, src_h, headroom);
+        float WW = sample_bayer(sy,     sx - 2, src_w, src_h, headroom);
+        float EE = sample_bayer(sy,     sx + 2, src_w, src_h, headroom);
+        float NW = sample_bayer(sy - 1, sx - 1, src_w, src_h, headroom);
+        float NE = sample_bayer(sy - 1, sx + 1, src_w, src_h, headroom);
+        float SW = sample_bayer(sy + 1, sx - 1, src_w, src_h, headroom);
+        float SE = sample_bayer(sy + 1, sx + 1, src_w, src_h, headroom);
+
+        float cross4 = NN + SS + WW + EE;
+        float diag4 = NW + NE + SW + SE;
+
+        if (ch == 0u || ch == 2u) {
+            float g_at_rb = (4.0 * c0 + 2.0 * (N + S + W + E) - cross4) * 0.125;
+            float opp_at_rb = (6.0 * c0 + 2.0 * diag4 - 1.5 * cross4) * 0.125;
+            if (ch == 0u) {
+                R = c0;
+                G = g_at_rb;
+                B = opp_at_rb;
+            } else {
+                R = opp_at_rb;
+                G = g_at_rb;
+                B = c0;
+            }
+        } else {
+            uint r_row_parity = (((cfa_packed & 0xFFu) == 0u) || (((cfa_packed >> 8u) & 0xFFu) == 0u)) ? 0u : 1u;
+            bool in_r_row = (uint(sy) & 1u) == r_row_parity;
+            float horiz = (5.0 * c0 + 4.0 * (W + E) - (diag4 + WW + EE) + 0.5 * (NN + SS)) * 0.125;
+            float vert  = (5.0 * c0 + 4.0 * (N + S) - (diag4 + NN + SS) + 0.5 * (WW + EE)) * 0.125;
+            G = c0;
+            R = in_r_row ? horiz : vert;
+            B = in_r_row ? vert : horiz;
+        }
+    }
+
+    R = headroom ? max(R, 0.0) : clamp(R, 0.0, 1.0);
+    G = headroom ? max(G, 0.0) : clamp(G, 0.0, 1.0);
+    B = headroom ? max(B, 0.0) : clamp(B, 0.0, 1.0);
+
+    float restore = params.value[17];
+    float o0 = (params.value[8]  * R + params.value[9]  * G + params.value[10] * B) * restore;
+    float o1 = (params.value[11] * R + params.value[12] * G + params.value[13] * B) * restore;
+    float o2 = (params.value[14] * R + params.value[15] * G + params.value[16] * B) * restore;
+
+    if (!headroom) {
+        o0 = clamp(o0, 0.0, 1.0);
+        o1 = clamp(o1, 0.0, 1.0);
+        o2 = clamp(o2, 0.0, 1.0);
+    }
+
+    output_data.value[3u * idx]      = o0;
+    output_data.value[3u * idx + 1u] = o1;
+    output_data.value[3u * idx + 2u] = o2;
+}
