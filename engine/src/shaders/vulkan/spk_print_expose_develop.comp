@@ -1,0 +1,68 @@
+#version 450
+
+// Fused enlarger spectral integral + print_exposure + print_curves.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Input { float value[]; } input_data;
+layout(set = 0, binding = 1, std430) readonly buffer Characteristic { float value[]; } characteristic;
+layout(set = 0, binding = 2, std430) readonly buffer Base { float value[]; } base_data;
+layout(set = 0, binding = 3, std430) readonly buffer Integral { float value[]; } integral_data;
+layout(set = 0, binding = 4, std430) readonly buffer Epilogue { float value[]; } epilogue;
+layout(set = 0, binding = 5, std430) readonly buffer XAxis { float value[]; } x_axis;
+layout(set = 0, binding = 6, std430) readonly buffer InverseSteps { float value[]; } inverse_steps;
+layout(set = 0, binding = 7, std430) readonly buffer YAxis { float value[]; } y_axis;
+layout(set = 0, binding = 8, std430) readonly buffer Meta { uint value[]; } meta;
+layout(set = 0, binding = 9, std430) writeonly buffer Output { float value[]; } output_data;
+
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+float interpolate(uint count, uint channel, float value) {
+    float x0 = x_axis.value[channel];
+    float x_last = x_axis.value[(count - 1u) * 3u + channel];
+    if (value <= x0) return y_axis.value[channel];
+    if (value >= x_last) return y_axis.value[(count - 1u) * 3u + channel];
+    uint lo = 0u, hi = count;
+    while (lo < hi) {
+        uint mid = lo + ((hi - lo) >> 1u);
+        if (x_axis.value[mid * 3u + channel] <= value) lo = mid + 1u;
+        else hi = mid;
+    }
+    uint low = lo - 1u;
+    float fraction = (value - x_axis.value[low * 3u + channel])
+                     * inverse_steps.value[low * 3u + channel];
+    float y0 = y_axis.value[low * 3u + channel];
+    float y1 = y_axis.value[(low + 1u) * 3u + channel];
+    return y0 + fraction * (y1 - y0);
+}
+
+void main() {
+    uint pixel = spk_global_index();
+    if (pixel >= meta.value[0]) return;
+    uint wavelengths = meta.value[1];
+    uint curve_k = meta.value[2];
+
+    float c0 = input_data.value[3u * pixel];
+    float c1 = input_data.value[3u * pixel + 1u];
+    float c2 = input_data.value[3u * pixel + 2u];
+    vec3 accumulated = vec3(0.0);
+    for (uint wavelength = 0u; wavelength < wavelengths; ++wavelength) {
+        float density = c0 * characteristic.value[3u * wavelength]
+                      + c1 * characteristic.value[3u * wavelength + 1u]
+                      + c2 * characteristic.value[3u * wavelength + 2u]
+                      + base_data.value[wavelength];
+        float transmission = exp2(-density * 3.321928094887362);
+        accumulated.x += transmission * integral_data.value[3u * wavelength];
+        accumulated.y += transmission * integral_data.value[3u * wavelength + 1u];
+        accumulated.z += transmission * integral_data.value[3u * wavelength + 2u];
+    }
+    for (uint channel = 0u; channel < 3u; ++channel) {
+        precise float v0 = max(accumulated[channel] * epilogue.value[channel]
+                               + epilogue.value[3u + channel], 0.0) + 1e-10;
+        precise float log_e = log(v0) * 0.4342944819032518;
+        precise float raw = exp2(log_e * 3.321928094887362) * epilogue.value[6u + channel];
+        precise float safe_v = max(raw, 0.0) + 1e-10;
+        precise float log_exposed = log(safe_v) * 0.4342944819032518;
+        output_data.value[3u * pixel + channel] = interpolate(curve_k, channel, log_exposed);
+    }
+}

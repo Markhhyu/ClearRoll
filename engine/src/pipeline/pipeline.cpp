@@ -88,6 +88,13 @@ constexpr double kGrainAmplitudeCalibrationDiscrete =
 
 void fill3(double dst[3], double v) { dst[0] = dst[1] = dst[2] = v; }
 
+#if defined(SPK_VULKAN_BACKEND)
+bool pointwise_fusion_enabled() {
+    const char* v = std::getenv("SPEKTRAFILM_DISABLE_FUSION");
+    return !v || (std::strcmp(v, "1") != 0 && std::strcmp(v, "true") != 0);
+}
+#endif
+
 // Estimate usable neutral exposure from the same developed characteristic
 // curves as the renderer. The first layer to lose half its mid-grey contrast
 // limits the neutral range. This threshold is a metering policy.
@@ -1257,6 +1264,112 @@ bool Pipeline::node_upsample(const Image& in, Image& out, std::string& error) {
                           in.pixels(), error);
 }
 
+#if defined(SPK_VULKAN_BACKEND)
+bool Pipeline::node_upsample_expose(const Image& in, Image& out, std::string& error) {
+    Timer t(this, "filming.expose.upsample");
+    if (!alloc_like(in, out, error)) return false;
+    const double reciprocity = params_.film.info.reciprocity.stops_at(params_.camera.exposure_time_s);
+    const float gain = float(std::pow(2.0, params_.camera.exposure_compensation_ev + reciprocity));
+    const uint32_t meta[2] = {uint32_t(baked_.tc_lut_side), uint32_t(in.pixels())};
+    if (!gpu_->dispatch("spk_upsample_expose",
+                        {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.tc_b_matrix),
+                         gpu::Arg::buf(baked_.tc_lut), gpu::Arg::inline_bytes(&gain, 1),
+                         gpu::Arg::inline_bytes(meta, 2), gpu::Arg::buf(out.buf)},
+                        in.pixels(), error))
+        return false;
+    if (progress_) progress_->fired += 1;
+    return true;
+}
+
+bool Pipeline::node_log_and_film_curves(const Image& in, bool write_log, Image& out_log,
+                                        Image& out_cur, std::string& error) {
+    Timer t(this, "filming.develop.curves");
+    if (bw_active_ && params_.io.scan_film && params_.film.info.is_positive()) {
+        error = "black/white correction on a directly scanned positive film is not implemented "
+                "by the native engine";
+        return false;
+    }
+    const float k[3] = {1.0f, 1.0f, 1.0f};
+    gpu::BufferRef k_buf = gpu_->upload(k, sizeof k, error);
+    if (!k_buf) return false;
+    if (!alloc_like(in, out_cur, error)) return false;
+    gpu::BufferRef log_buf;
+    if (write_log) {
+        if (!alloc_like(in, out_log, error)) return false;
+        log_buf = out_log.buf;
+    } else {
+        out_log = Image{};
+        log_buf = gpu_->alloc(16, error);
+        if (!log_buf) return false;
+    }
+    const uint32_t meta[3] = {uint32_t(baked_.film_curve_k), uint32_t(in.pixels()),
+                              write_log ? 1u : 0u};
+    if (!gpu_->dispatch("spk_log_curves",
+                        {gpu::Arg::buf(in.buf), gpu::Arg::buf(k_buf),
+                         gpu::Arg::buf(baked_.film_curve_x), gpu::Arg::buf(baked_.film_curve_inv),
+                         gpu::Arg::buf(baked_.film_curve_y), gpu::Arg::inline_bytes(meta, 3),
+                         gpu::Arg::buf(log_buf), gpu::Arg::buf(out_cur.buf)},
+                        in.pixels(), error))
+        return false;
+    if (progress_) progress_->fired += 1;
+    return true;
+}
+
+bool Pipeline::node_print_expose_develop(const Image& in, Image& out, std::string& error) {
+    Timer t(this, "printing.develop.print_curves");
+    if (!alloc_like(in, out, error)) return false;
+    const float ep[9] = {float(print_gain_[0]), float(print_gain_[1]), float(print_gain_[2]),
+                         float(print_offset_[0]), float(print_offset_[1]), float(print_offset_[2]),
+                         float(print_exposure_gain_[0]), float(print_exposure_gain_[1]),
+                         float(print_exposure_gain_[2])};
+    gpu::BufferRef ep_buf = gpu_->upload(ep, sizeof ep, error);
+    if (!ep_buf) return false;
+    const uint32_t meta[3] = {uint32_t(in.pixels()), uint32_t(kNumWavelengths),
+                              uint32_t(baked_.print_curve_k)};
+    if (!gpu_->dispatch("spk_print_expose_develop",
+                        {gpu::Arg::buf(in.buf), gpu::Arg::buf(print_chd_),
+                         gpu::Arg::buf(print_base_), gpu::Arg::buf(print_ixs_),
+                         gpu::Arg::buf(ep_buf), gpu::Arg::buf(baked_.print_curve_x),
+                         gpu::Arg::buf(baked_.print_curve_inv), gpu::Arg::buf(baked_.print_curve_y),
+                         gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(out.buf)},
+                        in.pixels(), error))
+        return false;
+    if (progress_) progress_->fired += 2;
+    return true;
+}
+
+bool Pipeline::node_xyz_to_rgb_gamut(const Image& in, Image& out, std::string& error) {
+    Timer t(this, "scanning.gamut_compress");
+    if (!alloc_like(in, out, error)) return false;
+    const uint32_t meta[4] = {uint32_t(in.pixels()), uint32_t(baked_.cam16_nl),
+                              uint32_t(baked_.cam16_nh), baked_.cam16_lightness ? 1u : 0u};
+    if (!gpu_->dispatch("spk_xyz_to_rgb_cam16",
+                        {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.cam16_m2x),
+                         gpu::Arg::buf(baked_.cam16_m2r), gpu::Arg::buf(baked_.cam16_cmax),
+                         gpu::Arg::buf(baked_.cam16_k), gpu::Arg::inline_bytes(meta, 4),
+                         gpu::Arg::buf(out.buf), gpu::Arg::buf(baked_.xyz_to_rgb)},
+                        in.pixels(), error))
+        return false;
+    if (progress_) progress_->fired += 1;
+    return true;
+}
+
+bool Pipeline::node_edr_cctf(const Image& in, Image& out, std::string& error) {
+    Timer t(this, "scanning.cctf");
+    if (!baked_.edr_params || !baked_.edr_lut) { error = "EDR calibration is not available"; return false; }
+    if (!alloc_like(in, out, error)) return false;
+    const uint32_t meta[2] = {uint32_t(in.pixels()), output_cctf_mode_};
+    if (!gpu_->dispatch("spk_edr_cctf",
+                        {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.edr_params),
+                         gpu::Arg::buf(baked_.edr_lut), gpu::Arg::buf(baked_.output_matrix),
+                         gpu::Arg::inline_bytes(meta, 2), gpu::Arg::buf(out.buf)},
+                        in.pixels(), error))
+        return false;
+    if (progress_) progress_->fired += 1;
+    return true;
+}
+#endif
+
 bool Pipeline::node_exposure(const Image& in, Image& out, std::string& error) {
     Timer t(this, "filming.expose.exposure");
     double s[3], t0[3];
@@ -2186,14 +2299,6 @@ bool Pipeline::node_scan_spectral(const Image& in, Image& out, std::string& erro
 // Cineon-style log encode. The live print controls arrive as log offsets.
 bool Pipeline::node_digital_intermediate(const Image& in, Image& out, std::string& error) {
     Timer t(this, "scanning.digital_intermediate");
-    double gain[3], offset[3];
-    fill3(gain, 1.0);
-    fill3(offset, 0.0);
-    Image log_t, positive;
-    if (!spectral(in, baked_.di_chd, baked_.di_zero_base, baked_.di_ixs, gain, offset,
-                  /*log_out=*/true, kNumWavelengths, log_t, error)) return false;
-    if (!curve_interp(log_t, baked_.di_curve_x, baked_.di_curve_inv, baked_.di_curve_y,
-                      di_.curve.k, positive, error)) return false;
     double live[3];
     di_live_offsets(params_, live);
     const bool comp = params_.io.digital_intermediate_blue_compensation;
@@ -2216,6 +2321,27 @@ bool Pipeline::node_digital_intermediate(const Image& in, Image& out, std::strin
     p[41] = float(di_cineon_black_offset());
     gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
     if (!p_buf) return false;
+#if defined(SPK_VULKAN_BACKEND)
+    if (pointwise_fusion_enabled()) {
+        if (!alloc_like(in, out, error)) return false;
+        const uint32_t meta[3] = {uint32_t(in.pixels()), uint32_t(kNumWavelengths), uint32_t(di_.curve.k)};
+        return gpu_->dispatch("spk_di_fused",
+                              {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.di_chd),
+                               gpu::Arg::buf(baked_.di_zero_base), gpu::Arg::buf(baked_.di_ixs),
+                               gpu::Arg::buf(baked_.di_curve_x), gpu::Arg::buf(baked_.di_curve_inv),
+                               gpu::Arg::buf(baked_.di_curve_y), gpu::Arg::buf(p_buf),
+                               gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(out.buf)},
+                              in.pixels(), error);
+    }
+#endif
+    double gain[3], offset[3];
+    fill3(gain, 1.0);
+    fill3(offset, 0.0);
+    Image log_t, positive;
+    if (!spectral(in, baked_.di_chd, baked_.di_zero_base, baked_.di_ixs, gain, offset,
+                  /*log_out=*/true, kNumWavelengths, log_t, error)) return false;
+    if (!curve_interp(log_t, baked_.di_curve_x, baked_.di_curve_inv, baked_.di_curve_y,
+                      di_.curve.k, positive, error)) return false;
     if (!alloc_like(positive, out, error)) return false;
     const uint32_t n[1] = {uint32_t(positive.pixels())};
     return gpu_->dispatch("spk_di_encode",
@@ -2715,8 +2841,15 @@ bool Pipeline::film_scale_and_expose(Chain in, Chain& out, std::string& error) {
     // The Decode curve (API-SPEC §17, macOS 2.x): after placement, on the axis
     // the film will be exposed to (it reads its table at E + Film Exposure).
     if (scene_curve_wanted()) { SPK_NODE(advance_if_ok(node_scene_curve(cur, next, error), cur, next)); }
-    SPK_NODE(advance_if_ok(node_upsample(cur, next, error), cur, next));
-    SPK_NODE(advance_if_ok(node_exposure(cur, next, error), cur, next));
+#if defined(SPK_VULKAN_BACKEND)
+    if (pointwise_fusion_enabled()) {
+        SPK_NODE(advance_if_ok(node_upsample_expose(cur, next, error), cur, next));
+    } else
+#endif
+    {
+        SPK_NODE(advance_if_ok(node_upsample(cur, next, error), cur, next));
+        SPK_NODE(advance_if_ok(node_exposure(cur, next, error), cur, next));
+    }
     // Spectral reconstruction leaves two- and one-channel scratch planes.
     // They cannot serve the RGB blurs that follow. The last node has already
     // flushed, so discard those idle large blocks before the film's peak;
@@ -2784,6 +2917,17 @@ bool Pipeline::film_blurs(Chain in, Chain& out, std::string& error) {
 bool Pipeline::film_log_and_curves(Chain in, Chain& out, std::string& error) {
     // Produces both of the chain's intermediates: the log-exposed frame and
     // the developed curve output. `log_e_film` is read twice downstream.
+#if defined(SPK_VULKAN_BACKEND)
+    if (pointwise_fusion_enabled()) {
+        Image log_e, cur;
+        SPK_NODE(node_log_and_film_curves(in.cur, params_.film_render.dir_couplers.active,
+                                          log_e, cur, error));
+        out = std::move(in);
+        out.log_e_film = std::move(log_e);
+        out.cur = std::move(cur);
+        return true;
+    }
+#endif
     Image next;
     SPK_NODE(advance_if_ok(node_expose_log(in.cur, next, error), in.cur, next));
     out = std::move(in);
@@ -2838,10 +2982,22 @@ bool Pipeline::print_spectral(Chain in, Chain& out, std::string& error) {
         // to paper CMY, and the ordinary scan follows.
         SPK_NODE(advance_if_ok(node_minilab(cur, next, error), cur, next));
     } else if (!params_.io.scan_film) {
-        if (mask_on_) { SPK_NODE(advance_if_ok(node_contrast_mask_epilogue(cur, next, error), cur, next)); }
-        else { SPK_NODE(advance_if_ok(node_enlarger_spectral(cur, next, error), cur, next)); }
-        SPK_NODE(advance_if_ok(node_print_exposure(cur, next, error), cur, next));
-        SPK_NODE(advance_if_ok(node_print_curves(cur, next, error), cur, next));
+        if (mask_on_) {
+            SPK_NODE(advance_if_ok(node_contrast_mask_epilogue(cur, next, error), cur, next));
+            SPK_NODE(advance_if_ok(node_print_exposure(cur, next, error), cur, next));
+            SPK_NODE(advance_if_ok(node_print_curves(cur, next, error), cur, next));
+        } else {
+#if defined(SPK_VULKAN_BACKEND)
+            if (pointwise_fusion_enabled()) {
+                SPK_NODE(advance_if_ok(node_print_expose_develop(cur, next, error), cur, next));
+            } else
+#endif
+            {
+                SPK_NODE(advance_if_ok(node_enlarger_spectral(cur, next, error), cur, next));
+                SPK_NODE(advance_if_ok(node_print_exposure(cur, next, error), cur, next));
+                SPK_NODE(advance_if_ok(node_print_curves(cur, next, error), cur, next));
+            }
+        }
     }
     SPK_NODE(advance_if_ok(node_scan_spectral(cur, next, error), cur, next));
     if (negative_hue_active_) {
@@ -3037,8 +3193,15 @@ bool Pipeline::print_glare(Chain in, Chain& out, std::string& error) {
 bool Pipeline::print_linear(Chain in, Chain& out, std::string& error) {
     if (di_active_) { out = std::move(in); return true; }   // the DI is already its own encoded output
     Image cur = std::move(in.cur), next;
-    SPK_NODE(advance_if_ok(node_xyz_to_rgb(cur, next, error), cur, next));
-    SPK_NODE(advance_if_ok(node_gamut_compress(cur, next, error), cur, next));
+#if defined(SPK_VULKAN_BACKEND)
+    if (params_.io.output_gamut_compress.algorithm != "off" && pointwise_fusion_enabled()) {
+        SPK_NODE(advance_if_ok(node_xyz_to_rgb_gamut(cur, next, error), cur, next));
+    } else
+#endif
+    {
+        SPK_NODE(advance_if_ok(node_xyz_to_rgb(cur, next, error), cur, next));
+        SPK_NODE(advance_if_ok(node_gamut_compress(cur, next, error), cur, next));
+    }
     out = std::move(in);
     out.cur = std::move(cur);
     return true;
@@ -3066,6 +3229,15 @@ bool Pipeline::print_output(Chain in, Chain& out, std::string& error) {
     // Calibrations observe the completed linear print scan. Apply EDR after
     // spatial scanner corrections so those stages cannot bend its joins or
     // reduce its requested tail separation, and immediately before encoding.
+#if defined(SPK_VULKAN_BACKEND)
+    if (params_.print_render.edr_enabled && !params_.io.scan_film &&
+        params_.io.output_cctf_encoding && pointwise_fusion_enabled()) {
+        out = std::move(in);
+        Image cur = std::move(out.cur);
+        SPK_NODE(node_edr_cctf(cur, out.cur, error));
+        return true;
+    }
+#endif
     Image cur = std::move(in.cur), next;
     SPK_NODE(advance_if_ok(node_edr(cur, next, error), cur, next));
     out = std::move(in);

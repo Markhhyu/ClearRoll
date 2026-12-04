@@ -1,0 +1,50 @@
+#version 450
+
+// Fused log10_guarded + film density curve interpolation.
+// Writes both OutLog (when write_log != 0) and OutCur in one pass.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Input { float value[]; } input_data;
+layout(set = 0, binding = 1, std430) readonly buffer Gain { float value[]; } gain_data;
+layout(set = 0, binding = 2, std430) readonly buffer XAxis { float value[]; } x_axis;
+layout(set = 0, binding = 3, std430) readonly buffer InverseSteps { float value[]; } inverse_steps;
+layout(set = 0, binding = 4, std430) readonly buffer YAxis { float value[]; } y_axis;
+layout(set = 0, binding = 5, std430) readonly buffer Meta { uint value[]; } meta;
+layout(set = 0, binding = 6, std430) writeonly buffer OutLog { float value[]; } out_log;
+layout(set = 0, binding = 7, std430) writeonly buffer OutCur { float value[]; } out_cur;
+
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+float interpolate(uint count, uint channel, float value) {
+    float x0 = x_axis.value[channel];
+    float x_last = x_axis.value[(count - 1u) * 3u + channel];
+    if (value <= x0) return y_axis.value[channel];
+    if (value >= x_last) return y_axis.value[(count - 1u) * 3u + channel];
+    uint lo = 0u, hi = count;
+    while (lo < hi) {
+        uint mid = lo + ((hi - lo) >> 1u);
+        if (x_axis.value[mid * 3u + channel] <= value) lo = mid + 1u;
+        else hi = mid;
+    }
+    uint low = lo - 1u;
+    float fraction = (value - x_axis.value[low * 3u + channel])
+                     * inverse_steps.value[low * 3u + channel];
+    float y0 = y_axis.value[low * 3u + channel];
+    float y1 = y_axis.value[(low + 1u) * 3u + channel];
+    return y0 + fraction * (y1 - y0);
+}
+
+void main() {
+    uint pixel = spk_global_index();
+    uint count = meta.value[0];
+    if (pixel >= meta.value[1]) return;
+    uint write_log = meta.value[2];
+    for (uint c = 0u; c < 3u; ++c) {
+        uint idx = 3u * pixel + c;
+        precise float safe_v = max(input_data.value[idx] * gain_data.value[c], 0.0) + 1e-10;
+        precise float log_v = log(safe_v) * 0.4342944819032518;
+        if (write_log != 0u) out_log.value[idx] = log_v;
+        out_cur.value[idx] = interpolate(count, c, log_v);
+    }
+}

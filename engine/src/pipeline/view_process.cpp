@@ -4,6 +4,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -58,6 +59,12 @@ std::vector<float> floats(const Json& j,size_t n) {
     if(!j.is_array()||j.items().size()!=n)throw std::runtime_error("view: invalid output transform table");
     std::vector<float> v;v.reserve(n);for(const auto& x:j.items())v.push_back(float(x.as_double()));return v;
 }
+#if defined(SPK_VULKAN_BACKEND)
+bool pointwise_fusion_enabled() {
+    const char* v = std::getenv("SPEKTRAFILM_DISABLE_FUSION");
+    return !v || (std::strcmp(v, "1") != 0 && std::strcmp(v, "true") != 0);
+}
+#endif
 }
 
 bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& transform,
@@ -124,15 +131,26 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         const bool identity=transform.at("source_color_space").as_string()==transform.at("target_color_space").as_string();
         encode_mode=4;
         if(!identity||(compress&&transform.at("gamut_compress").at("algorithm").as_string()=="cam16ucs")){
-            Image next=allocate(gpu,w,h,error);if(!next.valid())return false;
-            uint32_t dm[]={uint32_t(current.elements()),uint32_t(transform.at("source_cctf_mode").as_int())};
-            if(!gpu->dispatch("spk_cctf_decode",{Arg::buf(current.buf),Arg::inline_bytes(dm,2),Arg::buf(next.buf)},current.elements(),error)||!gpu->flush(error))return false;
-            current=std::move(next);next=allocate(gpu,w,h,error);if(!next.valid())return false;
             auto row=floats(transform.at("matrix"),9);std::array<float,9> transpose{};
             for(size_t r=0;r<3;++r)for(size_t c=0;c<3;++c)transpose[r*3+c]=row[c*3+r];
             uint32_t count=uint32_t(current.pixels());
-            if(!gpu->dispatch("spk_matmul3",{Arg::buf(current.buf),Arg::inline_bytes(transpose.data(),9),Arg::inline_bytes(&count,1),Arg::buf(next.buf)},count,error)||!gpu->flush(error))return false;
-            current=std::move(next);
+            Image next;
+#if defined(SPK_VULKAN_BACKEND)
+            if(pointwise_fusion_enabled()){
+                next=allocate(gpu,w,h,error);if(!next.valid())return false;
+                uint32_t fm[]={count,uint32_t(transform.at("source_cctf_mode").as_int())};
+                if(!gpu->dispatch("spk_cctf_decode_matmul3",{Arg::buf(current.buf),Arg::inline_bytes(transpose.data(),9),Arg::inline_bytes(fm,2),Arg::buf(next.buf)},count,error)||!gpu->flush(error))return false;
+                current=std::move(next);
+            }else
+#endif
+            {
+                next=allocate(gpu,w,h,error);if(!next.valid())return false;
+                uint32_t dm[]={uint32_t(current.elements()),uint32_t(transform.at("source_cctf_mode").as_int())};
+                if(!gpu->dispatch("spk_cctf_decode",{Arg::buf(current.buf),Arg::inline_bytes(dm,2),Arg::buf(next.buf)},current.elements(),error)||!gpu->flush(error))return false;
+                current=std::move(next);next=allocate(gpu,w,h,error);if(!next.valid())return false;
+                if(!gpu->dispatch("spk_matmul3",{Arg::buf(current.buf),Arg::inline_bytes(transpose.data(),9),Arg::inline_bytes(&count,1),Arg::buf(next.buf)},count,error)||!gpu->flush(error))return false;
+                current=std::move(next);
+            }
             const Json& gc=transform.at("gamut_compress");
             if(compress&&gc.at("algorithm").as_string()=="cam16ucs"){
                 uint32_t rows=uint32_t(gc.at("cmax_rows").as_int()),cols=uint32_t(gc.at("cmax_cols").as_int());

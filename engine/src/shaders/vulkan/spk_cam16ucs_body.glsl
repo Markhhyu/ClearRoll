@@ -13,6 +13,9 @@ layout(set = 0, binding = 6, std430) writeonly buffer Output { float value[]; } 
 #ifdef SPK_VIEW_STATS
 layout(set = 0, binding = 7, std430) buffer Stats { uint value[]; } stats;
 #endif
+#ifdef SPK_PRE_MATMUL3
+layout(set = 0, binding = 7, std430) readonly buffer PreMatrix { float value[]; } pre_matrix;
+#endif
 
 // vulkan_gpu.cpp folds a dispatch past maxComputeWorkGroupCount[0] (65535 on
 // lavapipe and Intel) into rows of workgroups; this is the 1D index it means.
@@ -38,8 +41,15 @@ void main() {
     float e_c = pow(1.64 - pow(0.29, n_value), 0.73);
     float FL4 = pow(F_L, 0.25);
 
+#ifdef SPK_PRE_MATMUL3
+    float in0 = input_data.value[3u * i], in1 = input_data.value[3u * i + 1u], in2 = input_data.value[3u * i + 2u];
+    precise float r = in0 * pre_matrix.value[0] + in1 * pre_matrix.value[3] + in2 * pre_matrix.value[6];
+    precise float g = in0 * pre_matrix.value[1] + in1 * pre_matrix.value[4] + in2 * pre_matrix.value[7];
+    precise float b_input = in0 * pre_matrix.value[2] + in1 * pre_matrix.value[5] + in2 * pre_matrix.value[8];
+#else
     float r = input_data.value[3u * i], g = input_data.value[3u * i + 1u];
     float b_input = input_data.value[3u * i + 2u];
+#endif
     float X = m2x.value[0] * r + m2x.value[1] * g + m2x.value[2] * b_input;
     float Y = m2x.value[3] * r + m2x.value[4] * g + m2x.value[5] * b_input;
     float Z = m2x.value[6] * r + m2x.value[7] * g + m2x.value[8] * b_input;

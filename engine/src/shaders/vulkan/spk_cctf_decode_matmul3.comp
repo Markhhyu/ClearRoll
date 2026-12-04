@@ -1,0 +1,46 @@
+#version 450
+
+// Fused cctf_decode + matmul3 (transposed 3x3 convention matching spk_matmul3).
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Input { float value[]; } input_data;
+layout(set = 0, binding = 1, std430) readonly buffer Matrix { float value[]; } matrix_data;
+layout(set = 0, binding = 2, std430) readonly buffer Meta { uint value[]; } meta;
+layout(set = 0, binding = 3, std430) writeonly buffer Output { float value[]; } output_data;
+
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+float signed_power(float value, float exponent) {
+    float sign_value = value < 0.0 ? -1.0 : (value > 0.0 ? 1.0 : 0.0);
+    return sign_value * pow(abs(value), exponent);
+}
+
+float decode(float value, uint mode) {
+    switch (mode) {
+        case 0u: return 0.040449936 >= value ? value / 12.92
+                      : signed_power((value + 0.055) / 1.055, 2.4);
+        case 1u: return value < 16.0 * (1.0 / 512.0) ? value / 16.0 : pow(value, 1.8);
+        case 2u: return value < 0.0 ? uintBitsToFloat(0x7fc00000u)
+                                  : pow(value, 563.0 / 256.0);
+        case 3u: {
+            float alpha = 1.099;
+            float breakpoint = uintBitsToFloat(0x3da66557u);
+            return breakpoint > value ? value / 4.5
+                      : signed_power((value + (alpha - 1.0)) / alpha, 1.0 / 0.45);
+        }
+        default: return value;
+    }
+}
+
+void main() {
+    uint i = spk_global_index();
+    if (i >= meta.value[0]) return;
+    uint mode = meta.value[1];
+    precise float a = decode(input_data.value[3u * i], mode);
+    precise float b = decode(input_data.value[3u * i + 1u], mode);
+    precise float c = decode(input_data.value[3u * i + 2u], mode);
+    output_data.value[3u * i]      = a * matrix_data.value[0] + b * matrix_data.value[3] + c * matrix_data.value[6];
+    output_data.value[3u * i + 1u] = a * matrix_data.value[1] + b * matrix_data.value[4] + c * matrix_data.value[7];
+    output_data.value[3u * i + 2u] = a * matrix_data.value[2] + b * matrix_data.value[5] + c * matrix_data.value[8];
+}
