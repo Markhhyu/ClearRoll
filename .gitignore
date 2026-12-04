@@ -371,3 +371,6 @@ desktop/src-tauri/host-staging/
 desktop/test-results/
 desktop/playwright-report/
 desktop/src-tauri/tauri.bundle.json
+
+# Machine-local AI session notes (hostname, local paths, proxy ports).
+/AGENTS.local.md

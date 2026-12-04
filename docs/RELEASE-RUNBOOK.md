@@ -1,0 +1,112 @@
+# ClearRoll 发布与安装包操作手册（Release Runbook）
+
+> **硬红线：维护者没有明确说「发布」，就不要发布。** 不要跑 `gh release create`，也不要在 GitHub 上手动触发 `publish_windows`。修一个 bug、合一个 PR，都不是发布。
+
+---
+
+## 一、版本号规则与同步清单
+
+版本号采用 SemVer `X.Y.Z`：
+- **只修问题**：加补丁号（`Z`）
+- **有用户可见的新功能**：加次版本号（`Y`），补丁号归零
+- **大改、旧用户需要重新学习**：加主版本号（`X`）
+
+发版改版本号时，**以下 6 处必须一次改齐、完全一致**（日常非发版修复不要动它们）：
+1. `desktop/src-tauri/tauri.conf.json` 的 `version`
+2. `desktop/package.json` 的 `version`
+3. `desktop/package-lock.json` 顶部的 `version` 及 `packages[""].version`
+4. `desktop/src-tauri/Cargo.toml` 中 `name = "spektralab"` 下的 `version`
+5. `desktop/src-tauri/Cargo.lock` 中同名包的 `version`
+6. `CITATION.cff` 的 `version`
+
+---
+
+## 二、GitHub Release 文案与 `release_notes.py`
+
+- **Git 标签**：`vX.Y.Z`
+- **GitHub 发布页标题**：`ClearRoll X.Y.Z`（**不是** `vX.Y.Z`）
+- **发布页正文要求**：
+  - 只写用户能看懂的话；先 `### 中文`，再 `### English`，每边 3–6 条短句。
+  - **不要写**编译器、DLL、提交号；实在避不开时，单条修复可带 issue 号。
+  - 技术细节写在 `RELEASES.md` 的 History 里这两节之后，或留在 PR 描述里。
+
+标准示例（v3.0.0）：
+```markdown
+### 中文
+- 编辑时放大预览保留细节，缩略图进度只在图库显示。
+- 内容包支持版本管理、更新和回滚，安装时检查文件、兼容性和依赖。缺少照片引用的包时会提示，可重新链接。
+- 新增导出预设和水印模板，支持保存与管理自己的编辑预设。拼接导出保留每张照片的独立边框。
+- 改进图库按文件夹、星级和集合浏览的体验。
+
+### English
+- Zoomed editing retains fine detail, and thumbnail progress appears only in the Library.
+- Manage, update, and roll back content packs. Installation checks files, compatibility, and dependencies; missing packs are reported and can be relinked.
+- Use export presets and watermark templates, save and manage your own edit presets, and keep per-photo borders in collage exports.
+- Improved Library browsing by folder, rating, and collection.
+```
+
+提取发布页正文（Windows 上用 `py -3`，不要用 `PATH` 上的 `python`）：
+```powershell
+py -3 scripts/release_notes.py <version>
+```
+脚本从 `RELEASES.md` 的 History 抽取该版本条目：若包含 `### 中文` 与 `### English` 则仅输出这两节；更早版本无此标题时保留原全文。
+
+---
+
+## 三、稳定版发布 vs 预发布通道
+
+### 1. 稳定版（正式发布）
+按 `RELEASES.md` 中的完整步骤执行 `gh release create`：
+- `--title "ClearRoll $version"`，标签 `v$version`
+- 上传 `ClearRoll-<version>-x64-setup.exe` 与同名 `.sha256` 校验文件。
+
+### 2. Windows 预发布（非稳定版）
+`.github/workflows/desktop.yml` 中的 `release-windows`（界面名 *Publish the Windows pre-release*）**仅当以下全部满足时运行**：
+- 手动 `workflow_dispatch`
+- 分支为 `Windows_Linux`（`refs/heads/Windows_Linux`）
+- 输入 `publish_windows = true`
+- 全部上游作业成功：`engine-linux`、`engine-windows-cross`、`engine-windows-msvc`、`desktop-checks`、`desktop-windows-msvc`、`package-linux`、`package-windows`
+
+额外约束（`.github/scripts/windows-release.mjs`）：
+- 版本号必须匹配 `X.Y.Z-alpha.N`、`X.Y.Z-beta.N` 或 `X.Y.Z-rc.N`（纯 `X.Y.Z` 会被拒绝）；
+- 标签为 `spektralab-windows-v<version>`，带 `--prerelease --latest=false`；
+- 发布说明取自 `desktop/docs/releases/<通道>.md`（如 `beta.3.md`），不走 `release_notes.py`。PR 与推送到 `main` 不会触发此作业。
+
+---
+
+## 四、Windows 安装包本地打包与验收步骤
+
+打包前确保宿主目录齐备：`spektralab-host.exe`、`engine\`、`onnxruntime.dll`、`DirectML.dll`（详见 `desktop/docs/WINDOWS-INSTALLER.md`）。本机若使用 GNU Rust 工具链，先设置 `$env:SPEKTRALAB_WIN_TOOLCHAIN = 'gnu'`。
+
+```powershell
+# 1. 构建安装包 -> desktop/release/windows/ClearRoll-<version>-x64-setup.exe + .sha256
+cd desktop
+npm run package:windows
+
+# 2. 静默安装（与 CI 一致，$p.ExitCode 须为 0）
+$setup = Get-Item .\desktop\release\windows\ClearRoll-<version>-x64-setup.exe
+$p = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+$p.ExitCode
+```
+
+安装目录位于 `%LOCALAPPDATA%\ClearRoll` 或 `%ProgramFiles%\ClearRoll`（由 `tauri.conf.json` 的 `productName` 与 `installMode: "both"` 决定），须包含：
+- `spektralab.exe`、`spektralab-host.exe`
+- `engine\`（含 `vulkan\` 子目录）
+- `onnxruntime.dll` 与 `DirectML.dll`（与宿主同目录）
+
+### 关键交付门禁（必跑）
+```powershell
+# 3. 检查宿主 DLL 导入表（严防 v3.0.0 缺少 MinGW 运行库启动闪退）
+objdump -p <安装目录>\spektralab-host.exe
+```
+- **通过标准**：`DLL Name` 只允许出现 Windows 系统 DLL，**绝对不能出现** `libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll`、`libgomp-1.dll`、`libdl.dll`。
+
+```powershell
+# 4. 用 CI 同一条探针验证已安装宿主
+py -3 .github/scripts/host_hello.py `
+  --host <安装目录>\spektralab-host.exe `
+  --resources <安装目录>\engine
+```
+- **通过标准**：退出码 `0` 且正常返回 `hello`。
+
+5. **实机启停与卸载**：从开始菜单或双击打开 ClearRoll，窗口正常显示；运行 `<安装目录>\uninstall.exe /S`，确认安装目录与开始菜单快捷方式均已彻底移除。
