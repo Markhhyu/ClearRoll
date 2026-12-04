@@ -171,6 +171,14 @@ constexpr KernelSpec kKernels[] = {
     {"spk_lens_line", 9, kWorkgroup},
     // The Decode curve (ported from the macOS 2.x line).
     {"spk_scene_curve", 5, kWorkgroup},
+    // P2-1: fused pointwise kernels.
+    {"spk_upsample_expose", 6, kWorkgroup},
+    {"spk_log_curves", 8, kWorkgroup},
+    {"spk_print_expose_develop", 10, kWorkgroup},
+    {"spk_di_fused", 10, kWorkgroup},
+    {"spk_xyz_to_rgb_cam16", 8, kWorkgroup},
+    {"spk_edr_cctf", 6, kWorkgroup},
+    {"spk_cctf_decode_matmul3", 4, kWorkgroup},
 };
 
 const KernelSpec* find_kernel(const char* name) {

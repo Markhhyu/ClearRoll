@@ -658,6 +658,13 @@ private:
     bool node_auto_exposure(const Image& in, Image& out, std::string& error);
     bool node_upsample(const Image& in, Image& out, std::string& error);
     bool node_exposure(const Image& in, Image& out, std::string& error);
+#if defined(SPK_VULKAN_BACKEND)
+    bool node_upsample_expose(const Image& in, Image& out, std::string& error);
+    bool node_log_and_film_curves(const Image& in, bool write_log, Image& out_log, Image& out_cur, std::string& error);
+    bool node_print_expose_develop(const Image& in, Image& out, std::string& error);
+    bool node_xyz_to_rgb_gamut(const Image& in, Image& out, std::string& error);
+    bool node_edr_cctf(const Image& in, Image& out, std::string& error);
+#endif
     bool node_boost(const Image& in, Image& out, std::string& error);
     // RFC-032 §27 / RFC-031 (`overscan.cpp`): the film canvas, its imprints,
     // and the no-film mask at the start of the print side. Not in the graph
