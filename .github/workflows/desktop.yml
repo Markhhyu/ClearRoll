@@ -127,13 +127,13 @@ jobs:
             echo "/usr/lib/ccache" >> "$GITHUB_PATH"
           fi
           python3 -m venv "$RUNNER_TEMP/spk-build-python"
-          "$RUNNER_TEMP/spk-build-python/bin/pip" install meson==1.9.2
+          "$RUNNER_TEMP/spk-build-python/bin/pip" install meson==1.12.1
           echo "$RUNNER_TEMP/spk-build-python/bin" >> "$GITHUB_PATH"
 
       - name: Vulkan device
         run: vulkaninfo --summary
 
-      # LibRaw 0.22.2 + Vulkan-Headers, pinned and checksum-verified by the script.
+      # LibRaw 0.22.3 + Vulkan-Headers, pinned and checksum-verified by the script.
       - uses: actions/cache@v6
         with:
           path: build/deps
@@ -219,7 +219,7 @@ jobs:
           done
           echo "/usr/lib/ccache" >> "$GITHUB_PATH"
           python3 -m venv "$RUNNER_TEMP/spk-build-python"
-          "$RUNNER_TEMP/spk-build-python/bin/pip" install meson==1.9.2
+          "$RUNNER_TEMP/spk-build-python/bin/pip" install meson==1.12.1
           echo "$RUNNER_TEMP/spk-build-python/bin" >> "$GITHUB_PATH"
 
       - uses: actions/cache@v6
@@ -284,12 +284,10 @@ jobs:
           path: build/deps
           key: engine-deps-windows-msvc-${{ hashFiles('engine/setup-libraw.ps1', 'engine/setup-libraw.sh', 'engine/third_party/libraw-arw6/**') }}
 
-      # CMake 3.31.6 rather than whatever the image defaults to: 4.x refuses a
-      # cmake_minimum_required without a version range, which is what this tree
-      # writes. Vulkan-Headers and glslang are the pins engine/setup-deps.sh
-      # uses, here by commit and by SHA-256; the loader is never linked, volk
-      # opens vulkan-1.dll at run time.
-      - name: Pinned CMake, Vulkan headers, glslang, LibRaw
+      # Vulkan-Headers and glslang are the pins engine/setup-deps.sh uses, here by
+      # commit and by SHA-256; the loader is never linked, volk opens vulkan-1.dll
+      # at run time.
+      - name: Pinned Vulkan headers, glslang, LibRaw
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -310,31 +308,25 @@ jobs:
               return $zip
           }
 
-          $cmakeHome = Join-Path $deps 'cmake-3.31.6-windows-x86_64'
-          if (-not (Test-Path -LiteralPath $cmakeHome)) {
-              $zip = Get-PinnedZip 'https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-windows-x86_64.zip' 'cmake-3.31.6-windows-x86_64.zip' 'd163cd3ab4959b0a53fa8988f2ddbd2e6c501658201e6a154386bad9dbe4f836'
-              Expand-Archive -LiteralPath $zip -DestinationPath $deps -Force
-          }
-
-          $glslangHome = Join-Path $deps 'glslang-16.6.0'
+          $glslangHome = Join-Path $deps 'glslang-16.7.0'
           if (-not (Test-Path -LiteralPath (Join-Path $glslangHome 'bin/glslang.exe'))) {
-              $zip = Get-PinnedZip 'https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-windows-x86_64-release.zip' 'glslang-16.6.0-windows-x86_64-release.zip' '82bf434e69b9bb4829de7e2b4bc2c5e7a7861e53d66cf75e5cc70f5f694a8d9b'
+              $zip = Get-PinnedZip 'https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-windows-x86_64-release.zip' 'glslang-16.7.0-windows-x86_64-release.zip' '33ac52645145fe2f31f4d7bd451d9b5b8843a38d43efb8945aab49cc9fe28ae1'
               Expand-Archive -LiteralPath $zip -DestinationPath $glslangHome -Force
           }
 
           $vkHeaders = Join-Path $deps 'Vulkan-Headers'
           if (-not (Test-Path -LiteralPath $vkHeaders)) {
-              git -c advice.detachedHead=false clone --quiet --depth 1 --branch vulkan-sdk-1.4.341.0 https://github.com/KhronosGroup/Vulkan-Headers.git $vkHeaders
+              git -c advice.detachedHead=false clone --quiet --depth 1 --branch vulkan-sdk-1.4.363.0 https://github.com/KhronosGroup/Vulkan-Headers.git $vkHeaders
               if ($LASTEXITCODE) { throw "Vulkan-Headers clone exited $LASTEXITCODE" }
           }
           $head = (git -C $vkHeaders rev-parse HEAD).Trim()
-          if ($head -ne 'b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2') {
-              throw "Vulkan-Headers is at $head, not the pinned b5c8f996"
+          if ($head -ne '6802bb4733b63ed5efd3adb308a6c885ef180ea1') {
+              throw "Vulkan-Headers is at $head, not the pinned 6802bb47"
           }
 
           & (Join-Path $env:GITHUB_WORKSPACE 'engine/setup-libraw.ps1') -DependencyDirectory $deps
-          if (-not (Test-Path -LiteralPath (Join-Path $deps 'LibRaw-0.22.2/libraw/libraw.h'))) {
-              throw 'LibRaw 0.22.2 did not land in build/deps'
+          if (-not (Test-Path -LiteralPath (Join-Path $deps 'LibRaw-0.22.3/libraw/libraw.h'))) {
+              throw 'LibRaw 0.22.3 did not land in build/deps'
           }
           Get-ChildItem -LiteralPath $deps -Directory | Select-Object -ExpandProperty Name
 
@@ -343,11 +335,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $deps = Join-Path $env:GITHUB_WORKSPACE 'build/deps'
-          $cmake = Join-Path $deps 'cmake-3.31.6-windows-x86_64/bin/cmake.exe'
-          $ctest = Join-Path $deps 'cmake-3.31.6-windows-x86_64/bin/ctest.exe'
+          $cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
+          $ctest = (Get-Command ctest -ErrorAction SilentlyContinue).Source
+          if (-not $cmake -or -not $ctest) { throw 'cmake/ctest is not on PATH' }
           $ninja = (Get-Command ninja -ErrorAction SilentlyContinue).Source
           if (-not $ninja) { throw 'ninja is not on PATH' }
           & $cmake --version | Select-Object -First 1
+          & $ctest --version | Select-Object -First 1
           "ninja: $ninja"
 
           # /utf-8: the tree carries UTF-8 sources and MSVC otherwise reads them
@@ -360,8 +354,8 @@ jobs:
               "-DCMAKE_MAKE_PROGRAM=$ninja",
               '-DCMAKE_BUILD_TYPE=Release',
               "-DSPEKTRALAB_VULKAN_HEADERS=$deps/Vulkan-Headers/include",
-              "-DSPEKTRALAB_GLSLANG=$deps/glslang-16.6.0/bin/glslang.exe",
-              "-DSPEKTRALAB_LIBRAW_SOURCE=$deps/LibRaw-0.22.2",
+              "-DSPEKTRALAB_GLSLANG=$deps/glslang-16.7.0/bin/glslang.exe",
+              "-DSPEKTRALAB_LIBRAW_SOURCE=$deps/LibRaw-0.22.3",
               '-DSPEKTRALAB_REQUIRE_VULKAN=ON',
               # MSVC's OpenMP is /openmp plus vcomp140, which this image has.
               # Leaving it off made the only Windows test job skip the parallel

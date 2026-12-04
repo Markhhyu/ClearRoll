@@ -2,7 +2,7 @@
 # upstream builds isolated: libjpeg-turbo does not support add_subdirectory.
 include(ExternalProject)
 set(SPEKTRALAB_CODECS_DIR "${SPEKTRALAB_DEPS_DIR}/export-codecs" CACHE PATH "Pinned export codec source directory")
-foreach(pair "libjpeg-turbo-3.2.0/CMakeLists.txt" "libpng-1.6.59/CMakeLists.txt" "zlib-ng-2.3.3/CMakeLists.txt")
+foreach(pair "libjpeg-turbo-3.2.1/CMakeLists.txt" "libpng-1.6.59/CMakeLists.txt" "zlib-ng-2.3.3/CMakeLists.txt")
     if(NOT EXISTS "${SPEKTRALAB_CODECS_DIR}/${pair}")
         message(FATAL_ERROR "Export codecs missing: run engine/setup-codecs.ps1 or engine/setup-codecs.sh, then set SPEKTRALAB_CODECS_DIR")
     endif()
@@ -30,7 +30,7 @@ set(jpeg_args -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_TURBOJPEG=OFF
 if(SPEKTRALAB_NASM)
     list(APPEND jpeg_args -DCMAKE_ASM_NASM_COMPILER=${SPEKTRALAB_NASM})
 endif()
-ExternalProject_Add(spk_jpeg_build SOURCE_DIR "${SPEKTRALAB_CODECS_DIR}/libjpeg-turbo-3.2.0"
+ExternalProject_Add(spk_jpeg_build SOURCE_DIR "${SPEKTRALAB_CODECS_DIR}/libjpeg-turbo-3.2.1"
     DOWNLOAD_COMMAND "" UPDATE_COMMAND "" CMAKE_ARGS ${codec_args} ${jpeg_args}
     BUILD_BYPRODUCTS "${codec_jpeg}" LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON)
 ExternalProject_Add(spk_zlib_build SOURCE_DIR "${SPEKTRALAB_CODECS_DIR}/zlib-ng-2.3.3"
@@ -50,7 +50,7 @@ foreach(codec jpeg png zlib)
 endforeach()
 set_property(TARGET spk_codec_png PROPERTY INTERFACE_LINK_LIBRARIES spk_codec_zlib)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/third-party/codecs")
-foreach(notice "libjpeg-turbo-3.2.0/LICENSE.md" "libjpeg-turbo-3.2.0/README.ijg"
+foreach(notice "libjpeg-turbo-3.2.1/LICENSE.md" "libjpeg-turbo-3.2.1/README.ijg"
                "libpng-1.6.59/LICENSE" "zlib-ng-2.3.3/LICENSE.md")
     string(REPLACE "/" "-" destination "${notice}")
     configure_file("${SPEKTRALAB_CODECS_DIR}/${notice}" "third-party/codecs/${destination}" COPYONLY)

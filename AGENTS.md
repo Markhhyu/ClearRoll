@@ -54,8 +54,8 @@ $d = '<deps>'
 $extra = @("-DSPEKTRALAB_CODECS_DIR=$d/export-codecs", "-DSPEKTRALAB_NASM=$d/export-codecs/nasm-2.16.03/nasm.exe")
 & .\engine\build-windows.ps1 -HostBuild -Jobs 8 `
   -VulkanIncludeDirectory "$d\Vulkan-Headers\include" `
-  -GlslangExecutable "$d\glslang-16.6.0\bin\glslang.exe" `
-  -LibRawSourceDirectory "$d\LibRaw-0.22.2" `
+  -GlslangExecutable "$d\glslang-16.7.0\bin\glslang.exe" `
+  -LibRawSourceDirectory "$d\LibRaw-0.22.3" `
   -InputCodecPrefix "$d\input-codecs\install" `
   -LensPrefix "$d\lens-codecs\install" `
   -ExtraConfigureArguments $extra
@@ -76,7 +76,7 @@ cd desktop && npm run dev
 
 **Windows 常见环境坑（速记）：**
 - 使用 `py -3` 启动 Python，**不要用** `PATH` 上的 WindowsApps 占位 `python`。
-- 不要为了“与 CI 一致”改掉本机已验证的 MinGW 构建命令（CI 的 MSVC 作业用 CMake 3.31.6 且 `-DSPEKTRALAB_BUILD_HOST=OFF`，安装包宿主由 Linux MinGW 交叉编出）。
+- 不要为了“与 CI 一致”改掉本机已验证的 MinGW 构建命令（CI 的 MSVC 作业用 CMake 4.x 且 `-DSPEKTRALAB_BUILD_HOST=OFF`，安装包宿主由 Linux MinGW 交叉编出）。
 
 ---
 

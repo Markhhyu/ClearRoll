@@ -1,15 +1,15 @@
-# Download the fixed official LibRaw 0.22.2 release, verify it, and apply the
+# Download the fixed official LibRaw 0.22.3 release, verify it, and apply the
 # tracked Sony ARW 6 / A7 V overlay. No Python needed.
 [CmdletBinding()]
 param([string]$DependencyDirectory = (Join-Path $PSScriptRoot '..\..\deps'))
 $ErrorActionPreference = 'Stop'
 $DependencyDirectory = [IO.Path]::GetFullPath($DependencyDirectory)
 New-Item -ItemType Directory -Path $DependencyDirectory -Force | Out-Null
-$archive = Join-Path $DependencyDirectory 'LibRaw-0.22.2.zip'
-$source = Join-Path $DependencyDirectory 'LibRaw-0.22.2'
+$archive = Join-Path $DependencyDirectory 'LibRaw-0.22.3.zip'
+$source = Join-Path $DependencyDirectory 'LibRaw-0.22.3'
 $overlay = Join-Path $PSScriptRoot 'third_party\libraw-arw6\files'
-$url = 'https://codeload.github.com/LibRaw/LibRaw/zip/refs/tags/0.22.2'
-$expected = '02275a04cf0d1477ab9fd7ee231ddea59e7b14497458da6e3ba957517d6655c7'
+$url = 'https://codeload.github.com/LibRaw/LibRaw/zip/refs/tags/0.22.3'
+$expected = 'ea2f0df6ff1ce7fd4d9a21780385a8ba4b195c95173fcebe7e543d5ad7c0db5e'
 # Exact copies of the previous ARW 6 colour table, with LF or CRLF.
 $previousColorTableHashes = @(
     'db2c5648071a3076d771d6eb7fa7324d5b4399e631858d24d3485635544f90eb',
@@ -144,4 +144,4 @@ try {
     }
 } finally { $zip.Dispose() }
 
-Write-Output "LibRaw 0.22.2 + Sony ARW 6 overlay: $source (archive and source verified)."
+Write-Output "LibRaw 0.22.3 + Sony ARW 6 overlay: $source (archive and source verified)."

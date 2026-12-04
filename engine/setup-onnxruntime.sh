@@ -7,11 +7,11 @@
 #
 # engine/host/segmentation_model.cpp loads onnxruntime.dll beside the host and
 # runs the ISNet subject model through it. The headers under
-# engine/third_party/onnxruntime declare ORT_API_VERSION 20, i.e. version 1.20.x.
-# The Windows package is Microsoft.ML.OnnxRuntime.DirectML 1.20.1, which exports
+# engine/third_party/onnxruntime declare ORT_API_VERSION 24, i.e. version 1.24.x.
+# The Windows package is Microsoft.ML.OnnxRuntime.DirectML 1.24.4, which exports
 # OrtSessionOptionsAppendExecutionProvider_DML and still contains the CPU
 # provider. DirectML.dll comes from that package's dependency,
-# Microsoft.AI.DirectML 1.15.2, and has to sit in the same directory: the
+# Microsoft.AI.DirectML 1.15.4, and has to sit in the same directory: the
 # DirectML build imports it. Both extracted files are checked by SHA-256.
 #
 # Linux and macOS do not load this runtime. SPEKTRALAB_ORT_EP=dml|cuda|cpu|auto
@@ -25,10 +25,10 @@
 set -euo pipefail
 
 destination="${1:?usage: setup-onnxruntime.sh <dependency-directory>}"
-version='1.20.1'
-ort_sha256='903c92c54acc57caa77d44d4c856c829eb82f5cf6755b47367a8153bd3fabeb6'
-dml_version='1.15.2'
-dml_sha256='18c82a9c06141f7e96241adad1a35bebf4780a72d8eeeb107ec12f748391b3f5'
+version='1.24.4'
+ort_sha256='e7eedec6a6f26dc39dc948276a75ef6d2bee3fff944d874ceed0bbd3b97bff40'
+dml_version='1.15.4'
+dml_sha256='9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1'
 directory="$destination/onnxruntime/win-x64"
 ort="$directory/onnxruntime.dll"
 dml="$directory/DirectML.dll"

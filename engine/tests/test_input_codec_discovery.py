@@ -25,8 +25,8 @@ class InputCodecDiscoveryTests(unittest.TestCase):
 
             write(prefix / 'include/lcms2.h', '')
             write(prefix / 'share/spektralab-input-codecs/licenses/LICENSE', 'fixture')
-            for name, version, target in [('OpenEXR', '3.5.2', 'OpenEXR::OpenEXR'),
-                                           ('libheif', '1.23.6', 'heif'),
+            for name, version, target in [('OpenEXR', '3.5.5', 'OpenEXR::OpenEXR'),
+                                           ('libheif', '1.23.7', 'heif'),
                                            ('Imath', '3.2.3', 'Imath::Imath')]:
                 for install in (prefix, host):
                     if missing_target and install == prefix and name == 'OpenEXR':
@@ -53,7 +53,7 @@ set(CMAKE_RC_COMPILER unused)
 set(CMAKE_TOOLCHAIN_FILE "{(ENGINE / 'cmake/toolchain-mingw-w64.cmake').as_posix()}")
 '''
             write(root / 'CMakeLists.txt', f'''
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.20...3.31)
 {cross_setup}
 project(InputCodecLookup NONE)
 set(CMAKE_PREFIX_PATH "{host.as_posix()}")

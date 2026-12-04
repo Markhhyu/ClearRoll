@@ -1,30 +1,30 @@
 # Pinned standalone LibRaw build; no download or Python at configure/runtime.
-set(SPEKTRALAB_LIBRAW_SOURCE "${SPEKTRALAB_DEPS_DIR}/LibRaw-0.22.2" CACHE PATH "Extracted official LibRaw 0.22.2 source")
+set(SPEKTRALAB_LIBRAW_SOURCE "${SPEKTRALAB_DEPS_DIR}/LibRaw-0.22.3" CACHE PATH "Extracted official LibRaw 0.22.3 source")
 if(NOT EXISTS "${SPEKTRALAB_LIBRAW_SOURCE}/libraw/libraw.h")
-    message(FATAL_ERROR "Native RAW requires LibRaw 0.22.2; run engine/setup-libraw.ps1 (Windows) or engine/setup-libraw.sh (POSIX) and set SPEKTRALAB_LIBRAW_SOURCE")
+    message(FATAL_ERROR "Native RAW requires LibRaw 0.22.3; run engine/setup-libraw.ps1 (Windows) or engine/setup-libraw.sh (POSIX) and set SPEKTRALAB_LIBRAW_SOURCE")
 endif()
 file(STRINGS "${SPEKTRALAB_LIBRAW_SOURCE}/libraw/libraw_version.h" libraw_version REGEX "^#define LIBRAW_(MAJOR|MINOR|PATCH)_VERSION")
 list(FIND libraw_version "#define LIBRAW_MAJOR_VERSION 0" libraw_major)
 list(FIND libraw_version "#define LIBRAW_MINOR_VERSION 22" libraw_minor)
-list(FIND libraw_version "#define LIBRAW_PATCH_VERSION 2" libraw_patch)
+list(FIND libraw_version "#define LIBRAW_PATCH_VERSION 3" libraw_patch)
 if(libraw_major EQUAL -1 OR libraw_minor EQUAL -1 OR libraw_patch EQUAL -1)
-    message(FATAL_ERROR "This RAW integration is validated with LibRaw 0.22.2 only")
+    message(FATAL_ERROR "This RAW integration is validated with LibRaw 0.22.3 only")
 endif()
 # The pinned release predates Sony ARW 6; engine/third_party/libraw-arw6 is
-# applied by the setup scripts. Refuse a tree without it so a plain 0.22.2
+# applied by the setup scripts. Refuse a tree without it so a plain 0.22.3
 # checkout cannot silently keep failing on A7 V Compressed (HQ) files.
 file(STRINGS "${SPEKTRALAB_LIBRAW_SOURCE}/internal/libraw_internal_funcs.h" libraw_arw6_decl REGEX "sony_arw6_load_raw")
 file(STRINGS "${SPEKTRALAB_LIBRAW_SOURCE}/internal/libraw_cameraids.h" libraw_a7m5_id REGEX "SonyID_ILCE_7M5")
 if(NOT EXISTS "${SPEKTRALAB_LIBRAW_SOURCE}/src/decoders/sony_arw6.cpp" OR
    NOT libraw_arw6_decl OR NOT libraw_a7m5_id)
-    message(FATAL_ERROR "LibRaw 0.22.2 is missing the tracked Sony ARW 6 overlay; rerun engine/setup-libraw.ps1 (Windows) or engine/setup-libraw.sh (POSIX) with SPEKTRALAB_LIBRAW_SOURCE pointing at the overlaid tree")
+    message(FATAL_ERROR "LibRaw 0.22.3 is missing the tracked Sony ARW 6 overlay; rerun engine/setup-libraw.ps1 (Windows) or engine/setup-libraw.sh (POSIX) with SPEKTRALAB_LIBRAW_SOURCE pointing at the overlaid tree")
 endif()
 set(libraw_overlay "${CMAKE_CURRENT_LIST_DIR}/../third_party/libraw-arw6/files")
 foreach(path IN ITEMS src/metadata/canon.cpp src/tables/colordata.cpp)
     file(SHA256 "${SPEKTRALAB_LIBRAW_SOURCE}/${path}" libraw_staged_hash)
     file(SHA256 "${libraw_overlay}/${path}" libraw_overlay_hash)
     if(NOT libraw_staged_hash STREQUAL libraw_overlay_hash)
-        message(FATAL_ERROR "LibRaw 0.22.2 is missing the Canon CR3 overlay (${path}); rerun engine/setup-libraw.ps1 (Windows) or engine/setup-libraw.sh (POSIX)")
+        message(FATAL_ERROR "LibRaw 0.22.3 is missing the Canon CR3 overlay (${path}); rerun engine/setup-libraw.ps1 (Windows) or engine/setup-libraw.sh (POSIX)")
     endif()
 endforeach()
 file(GLOB_RECURSE libraw_sources CONFIGURE_DEPENDS "${SPEKTRALAB_LIBRAW_SOURCE}/src/*.cpp")

@@ -6,11 +6,11 @@
 #   <DependencyDirectory>\onnxruntime\win-x64\onnxruntime.dll
 #   <DependencyDirectory>\onnxruntime\win-x64\DirectML.dll
 #
-# The headers under engine/third_party/onnxruntime declare ORT_API_VERSION 20,
-# i.e. 1.20.x. The package is Microsoft.ML.OnnxRuntime.DirectML 1.20.1. It
+# The headers under engine/third_party/onnxruntime declare ORT_API_VERSION 24,
+# i.e. 1.24.x. The package is Microsoft.ML.OnnxRuntime.DirectML 1.24.4. It
 # exports OrtSessionOptionsAppendExecutionProvider_DML and still contains the
 # CPU provider, so a machine without a usable GPU keeps subject masks.
-# DirectML.dll is Microsoft.AI.DirectML 1.15.2, the version that package
+# DirectML.dll is Microsoft.AI.DirectML 1.15.4, the version that package
 # depends on, and it has to sit in the same directory as onnxruntime.dll.
 # Both files are checked by SHA-256.
 #
@@ -26,10 +26,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$version = '1.20.1'
-$ortSha = '903c92c54acc57caa77d44d4c856c829eb82f5cf6755b47367a8153bd3fabeb6'
-$dmlVersion = '1.15.2'
-$dmlSha = '18c82a9c06141f7e96241adad1a35bebf4780a72d8eeeb107ec12f748391b3f5'
+$version = '1.24.4'
+$ortSha = 'e7eedec6a6f26dc39dc948276a75ef6d2bee3fff944d874ceed0bbd3b97bff40'
+$dmlVersion = '1.15.4'
+$dmlSha = '9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1'
 $targetDirectory = Join-Path $DependencyDirectory 'onnxruntime\win-x64'
 $ort = Join-Path $targetDirectory 'onnxruntime.dll'
 $dml = Join-Path $targetDirectory 'DirectML.dll'

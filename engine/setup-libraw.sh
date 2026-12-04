@@ -2,13 +2,13 @@
 # setup-libraw.sh -- the POSIX twin of setup-libraw.ps1.
 #
 # Fetches the one LibRaw release the native RAW path is validated against
-# (0.22.2) into a gitignored dependency directory, verifies it, and applies the
+# (0.22.3) into a gitignored dependency directory, verifies it, and applies the
 # tracked Sony ARW 6 / A7 V overlay:
 #
 #   1. the release zip from codeload.github.com, checked against the same
 #      SHA-256 setup-libraw.ps1 pins, before anything is extracted; or, when
 #      that host is unreachable (some egress proxies refuse it),
-#   2. a shallow `git clone` of the 0.22.2 tag, checked against the tag's
+#   2. a shallow `git clone` of the 0.22.3 tag, checked against the tag's
 #      commit id *and* its tree id -- a content hash over every file -- so a
 #      moved tag or a different tree is refused exactly as a bad zip is.
 #
@@ -28,12 +28,12 @@ deps="${1:-$here/../build/deps}"
 mkdir -p "$deps"
 deps="$(cd "$deps" && pwd)"
 
-version=0.22.2
+version=0.22.3
 url="https://codeload.github.com/LibRaw/LibRaw/zip/refs/tags/$version"
-zip_sha256=02275a04cf0d1477ab9fd7ee231ddea59e7b14497458da6e3ba957517d6655c7
+zip_sha256=ea2f0df6ff1ce7fd4d9a21780385a8ba4b195c95173fcebe7e543d5ad7c0db5e
 git_url="https://github.com/LibRaw/LibRaw.git"
-git_commit=b93f6e45c194f5df9b02a43b1af9a54b4f41f33f
-git_tree=0fd7d10c62714db90d9fa922230916a030c2d6d3
+git_commit=cf02d66eb5c19d4e46df7aee0582e47a4918509a
+git_tree=e1ff88e6cc1d03e5e067aaf482893dc61abcc0b6
 archive="$deps/LibRaw-$version.zip"
 source="$deps/LibRaw-$version"
 overlay="$here/third_party/libraw-arw6/files"

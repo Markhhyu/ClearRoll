@@ -113,8 +113,8 @@ npm run package:win -- --host-dir ..\build\host-win-x64
 
 `--host-dir` must hold `spektralab-host.exe`, `engine/`, `licenses/`,
 `onnxruntime.dll` and `DirectML.dll` in the same directory. The Windows runtime
-is Microsoft.ML.OnnxRuntime.DirectML 1.20.1 plus DirectML.dll from
-Microsoft.AI.DirectML 1.15.2 (`engine/setup-onnxruntime.ps1` fetches both).
+is Microsoft.ML.OnnxRuntime.DirectML 1.24.4 plus DirectML.dll from
+Microsoft.AI.DirectML 1.15.4 (`engine/setup-onnxruntime.ps1` fetches both).
 `onnxruntime.dll` imports `DirectML.dll` from its own directory, plus
 `msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`.
 Put the VC++ DLLs next to the host as well, or package on Windows where Visual

@@ -7,23 +7,23 @@
 ## 一、依赖版本与本机 / CI 差异对照
 
 ### 1. 已验证通过的依赖目录布局（`<deps>`）
-- `Vulkan-Headers`：标签 `vulkan-sdk-1.4.341.0`，commit `b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2`（与 CI 锁定一致）
-- `glslang-16.6.0`
-- `LibRaw-0.22.2`
-- `export-codecs`：`libjpeg-turbo 3.2.0`、`libpng 1.6.59`、`zlib-ng 2.3.3`、`nasm-2.16.03`（构建显式指定此 NASM，不用 `PATH` 上的新版）
-- `input-codecs/install`：OpenEXR、Imath、libheif、libde265、lcms2 等
+- `Vulkan-Headers`：标签 `vulkan-sdk-1.4.363.0`，commit `6802bb4733b63ed5efd3adb308a6c885ef180ea1`（与 CI 锁定一致）
+- `glslang-16.7.0`
+- `LibRaw-0.22.3`
+- `export-codecs`：`libjpeg-turbo 3.2.1`、`libpng 1.6.59`、`zlib-ng 2.3.3`、`nasm-2.16.03`（构建显式指定此 NASM，不用 `PATH` 上的新版）
+- `input-codecs/install`：OpenEXR `3.5.5`、Imath `3.2.3`、libheif `1.23.7`、libde265 `1.1.3`、lcms2 `2.20` 等
 - `lens-codecs/install`：lensfun
-- `onnxruntime/win-x64`：`engine/setup-onnxruntime.ps1` 拉取的 DirectML 版 ONNX Runtime 1.20.1 + `DirectML.dll` 1.15.2
+- `onnxruntime/win-x64`：`engine/setup-onnxruntime.ps1` 拉取的 DirectML 版 ONNX Runtime 1.24.4 + `DirectML.dll` 1.15.4
 
 ### 2. 本机 Windows 与 CI 的关键差异（以 `.github/workflows/desktop.yml` 为准）
 
 | 项目 | 典型本地 Windows 开发环境 | GitHub Actions CI |
 | --- | --- | --- |
-| **CMake** | 可能为 4.x（如 WinLibs 4.4.4） | `engine-windows-msvc` 固定下载 **3.31.6**（CMake 4.x 会拒绝无版本范围的 `cmake_minimum_required`，根目录为 `VERSION 3.20`） |
+| **CMake** | 可能为 4.x（如 WinLibs 4.4.4） | 使用 runner 预装 CMake（含 4.x，根与子目录已声明 `VERSION ...3.31` 策略范围） |
 | **引擎与宿主** | MinGW Makefiles + GCC（带静态 `libgomp.a` 与 `-DSPEKTRALAB_STATIC_RUNTIME=ON`），同时编宿主 | MSVC 作业用 Ninja + MSVC 且 `-DSPEKTRALAB_BUILD_HOST=OFF`；安装包里的 `spektralab-host.exe` 由 Linux MinGW-w64 posix 交叉编译（`engine-windows-cross`） |
 | **Rust 工具链** | 可能默认 `stable-x86_64-pc-windows-gnu` | `desktop-windows-msvc` 显式 `--target x86_64-pc-windows-msvc`；`package-windows` 默认 msvc |
 | **Node.js** | 常见 24.x | CI 全作业统一为 **24.23.0** LTS（含打包内置运行时、`desktop-checks` 与 `hygiene`） |
-| **Vulkan 头文件** | `vulkan-sdk-1.4.341.0` + `glslang 16.6.0` | 完全一致；不链接 Vulkan 加载器，由 `volk` 运行时加载 `vulkan-1.dll` |
+| **Vulkan 头文件** | `vulkan-sdk-1.4.363.0` + `glslang 16.7.0` | 完全一致；不链接 Vulkan 加载器，由 `volk` 运行时加载 `vulkan-1.dll` |
 | **Python** | 建议用 `py -3`（避开 WindowsApps 占位 `python`） | `.github/workflows/parity.yml` 固定 **3.13** |
 
 ---
