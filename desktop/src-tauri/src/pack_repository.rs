@@ -17,7 +17,7 @@ use crate::packs::{self, valid_id, version_matches};
 use crate::pack_install_job::{InstallControl, InstallJob, InstallProgress, ProgressStage, INSTALL_CANCELLED};
 
 const MAX_INDEX: u64 = 4 << 20;
-const MAX_PACK: u64 = 64 << 20;
+const MAX_PACK: u64 = 160 << 20;
 const MAX_RECORDS: usize = 4096;
 
 struct Repository {
@@ -197,7 +197,7 @@ fn eligible_packs(index: RepositoryIndex, origin: &Url, local: &Value) -> Result
         }
         if pack.status != "active" || pack.yanked || !version_matches(&app, &pack.app).unwrap_or(false)
             || pack.size == 0 || pack.size > MAX_PACK || hex32(&pack.sha256).is_none()
-            || !matches!(pack.kind.as_str(), "profile" | "preset" | "border" | "watermark-template" | "lut")
+            || !matches!(pack.kind.as_str(), "profile" | "preset" | "border" | "watermark-template" | "lut" | "model")
             || !pack.url.as_ref().and_then(|url| origin.join(url).ok()).is_some_and(|url| allowed_url(origin, &url))
             || local_has_version(local, &pack, &version)
         { continue; }
@@ -265,13 +265,16 @@ async fn install_from_repository(
         _ = control.cancelled() => return Err(INSTALL_CANCELLED.into()),
         result = repo.get(&client, url, pack.size, Some(&control)) => result?,
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    let app_clone = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
         control.progress(ProgressStage::Verifying, None, None)?;
         verify_archive(&bytes, pack.size, &pack.sha256)?;
-        let builtins = packs::builtin_profile_stocks(&app);
+        let builtins = packs::builtin_profile_stocks(&app_clone);
         packs::install_repository_archive(&root, &bytes, repo.index_url.as_str(), &builtins,
             (&pack.id, &pack.version, &pack.kind), &control)
-    }).await.map_err(|e| e.to_string())?
+    }).await.map_err(|e| e.to_string())?;
+    if res.is_ok() { crate::sync_segmentation_model(&app); }
+    res
 }
 
 #[cfg(test)]

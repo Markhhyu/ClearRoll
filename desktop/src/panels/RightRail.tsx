@@ -8,7 +8,7 @@ import { INSTANT_PAPER_GROUPS, instantFrameFamily, instantPaperStyle } from '@sh
 import { usePaperStyles } from '../state/borders';
 import { isChinese, t, tz } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
-import { editRadialMask, editBrushMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFrameBorder, setFilmFrame, setFilmSide, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
+import { editRadialMask, editBrushMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFrameBorder, setFilmFrame, setFilmSide, setPages, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
 import { settingsStore, useSettings } from '../state/settings';
 import { InstantCaptionEditor } from './InstantCaptionEditor';
 import { InstantPrintFit } from './InstantPrintFit';
@@ -1286,6 +1286,7 @@ function LocalAdjustmentsSection() {
   const activeMask = useSession((s) => s.radialMaskId);
   const activeBrush = useSession((s) => s.brushMaskId);
   const pair = useSession((s) => !!s.pair);
+  const modelInstalled = useSession((s) => s.segmentationModelInstalled);
   const canPlace = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && (!s.pair || s.pairLayer === 'film'));
   const collapsed = useSettings((s) => !!s.collapsedSections.local);
   useEffect(() => () => { editRadialMask(null); editBrushMask(null); }, [collapsed, canPlace]);
@@ -1343,6 +1344,26 @@ function LocalAdjustmentsSection() {
         <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-subject" title={pair ? tz('Unavailable for a half-frame pair', '半格拼接不适用') : undefined} onClick={() => add('subject')}>{tz('+ Subject mask', '＋主体蒙版')}</button>
         <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-background" title={pair ? tz('Unavailable for a half-frame pair', '半格拼接不适用') : undefined} onClick={() => add('subject', true)}>{tz('+ Background mask', '＋背景蒙版')}</button>
       </div>
+      {!pair && !modelInstalled && (
+        <div className="local-model-hint" style={{ display: 'flex', flexDirection: 'column', gap: 'calc(4px * var(--ui-scale))' }}>
+          <button
+            className="btn"
+            data-testid="local-install-model-pack"
+            onClick={() => {
+              settingsStore.getState().set('settingsPage', 'packs');
+              setPages({ settingsOpen: true });
+            }}
+          >
+            {tz('Install model pack', '安装模型包')}
+          </button>
+          <p className="caption">
+            {tz(
+              'AI subject segmentation is an optional pack (~88 MB FP16); until installed, subject masks use colour separation.',
+              'AI 主体分割为可选内容包（约 88 MB FP16）；安装前将使用颜色分离回退。',
+            )}
+          </p>
+        </div>
+      )}
       {pair && <p className="caption">{tz('Subject and background masks are unavailable for a half-frame pair; use linear or radial masks instead.', '半格拼接不使用主体/背景蒙版，请改用线性或径向蒙版。')}</p>}
       {layers.length === 0 ? (
         <p className="caption">

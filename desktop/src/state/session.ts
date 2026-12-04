@@ -108,6 +108,7 @@ export interface SessionState extends ViewSliceState, ClipboardState, PagesState
   gate: FeatureGate;
   unsupported: string[];
   catalog: StockCatalog;
+  segmentationModelInstalled: boolean;
   // library
   folder: string | null;
   frames: FileEntry[];
@@ -163,6 +164,7 @@ const INITIAL: SessionState = {
   gate: ALL_FEATURES,
   unsupported: [],
   catalog: EMPTY_CATALOG,
+  segmentationModelInstalled: false,
   folder: null,
   frames: [],
   selection: null,
@@ -2395,7 +2397,11 @@ function takeHostState(st: HostState) {
 
 export async function refreshPackCatalog() {
   const packList = await packPort().list().catch(() => null);
-  const packStocks: Stock[] = (packList?.packs ?? []).flatMap((pack) => (pack.stocks ?? []).map((stock): Stock => ({
+  const packs = packList?.packs ?? [];
+  const segmentationModelInstalled = packs.some((pack) =>
+    pack.kind === 'model' && !pack.disabled && !pack.blocked && Boolean(pack.active ?? pack.version),
+  );
+  const packStocks: Stock[] = packs.flatMap((pack) => (pack.stocks ?? []).map((stock): Stock => ({
     id: stock.id,
     name: stock.name ?? stock.id,
     stage: stock.stage ?? 'filming',
@@ -2406,7 +2412,7 @@ export async function refreshPackCatalog() {
     hasPreviewLUT: false,
     pack: { id: pack.id, version: pack.version },
   })));
-  set({ catalog: await loadCatalog(packStocks) });
+  set({ catalog: await loadCatalog(packStocks), segmentationModelInstalled });
   const s = get();
   const refs = profileRefs(s.sidecar);
   if (!s.selection || !refs.length) return;

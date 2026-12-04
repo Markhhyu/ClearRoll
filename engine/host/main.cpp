@@ -479,7 +479,7 @@ Json m_hello(const Request&) {
     for (const char* m : {"hello", "ping", "shutdown", "params_schema", "print_lut_catalog", "memory_report",
                           "probe", "thumbnail", "open", "redecode", "close", "set_params", "get_params", "solve", "render",
                           "scene_latitude", "overscan_geometry", "preview_stock_lut", "cancel", "progress", "open_pair", "update_pair",
-                          "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up"})
+                          "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model"})
         methods.push(str(m));
     r.set("methods", std::move(methods));
     Json view_formats = Json::array(); view_formats.push(str("rgba8")); view_formats.push(str("rgba16"));
@@ -2282,6 +2282,11 @@ void dispatch(const Request& q) {
     else if (m == "write_image") result = m_write_image(q);
     else if (m == "export_cube") result = m_export_cube(q);
     else if (m == "export_di") result = m_export_di(q);
+    else if (m == "set_segmentation_model") {
+        const std::string model_path = optional_string(q.params, "path", "");
+        spkhost::configure_subject_segmenter_model(model_path);
+        result = Json::object();
+    }
     else throw HostError{"unsupported", "unknown method '" + m + "'"};
     respond_ok(q.id, std::move(result), payload.data(), payload.size());
     log_line(1, "request " + m + " " + std::to_string(ms_since(dispatch_started)) + " ms");

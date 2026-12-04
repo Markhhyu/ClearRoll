@@ -162,8 +162,8 @@ export function PacksSettings() {
     <div className="settings-group">
       <h3>{tz('Content packs', '内容包')}</h3>
       <p className="caption">{tz(
-        'Packs add film and paper profiles, LUTs, presets, borders and watermark templates. v1 packs are data only: they never run code. Every installed pack carries its provenance badge.',
-        '内容包可添加胶片/相纸配置、LUT、预设、边框和水印模板。v1 的内容包只含数据，不执行代码；每个已安装的包都会显示来源徽章。',
+        'Packs add film and paper profiles, LUTs, presets, borders, watermark templates and segmentation models. v1 packs are data only: they never run code. Every installed pack carries its provenance badge.',
+        '内容包可添加胶片/相纸配置、LUT、预设、边框、水印模板和分割模型。v1 的内容包只含数据，不执行代码；每个已安装的包都会显示来源徽章。',
       )}</p>
       <div style={{ display: 'flex', gap: 'calc(8px * var(--ui-scale))', alignItems: 'center' }}>
         <button className="btn" disabled={busy} onClick={install}>{busy ? tz('Working…', '正在处理…') : tz('Install or update from ZIP…', '从 ZIP 安装或更新…')}</button>

@@ -156,6 +156,7 @@ struct Segmenter {
     std::mutex mutex;
     bool configured = false;
     std::string resources;
+    std::string explicit_model_path;
     Session session;
 };
 
@@ -216,12 +217,23 @@ std::filesystem::path find_dll(const std::string& resources, const std::string& 
     return {};
 }
 
-std::filesystem::path find_model(const std::string& resources) {
+std::filesystem::path find_model(const std::string& resources, const std::string& explicit_model) {
     namespace fs = std::filesystem;
+    if (!explicit_model.empty()) {
+        const fs::path direct = utf8_fs(explicit_model);
+        if (fs::is_regular_file(direct)) return direct;
+    }
+    if (const wchar_t* env = _wgetenv(L"SPEKTRALAB_SEGMENTATION_MODEL"); env && *env) {
+        const fs::path from_env(env);
+        if (fs::is_regular_file(from_env)) return from_env;
+    }
     const fs::path root = utf8_fs(resources);
     const fs::path candidates[] = {
+        root / "segmentation" / "isnet-general-use-fp16.onnx",
         root / "segmentation" / "isnet-general-use.onnx",
+        root.parent_path() / "segmentation" / "isnet-general-use-fp16.onnx",
         root.parent_path() / "segmentation" / "isnet-general-use.onnx",
+        root.parent_path().parent_path() / "segmentation" / "isnet-general-use-fp16.onnx",
         root.parent_path().parent_path() / "segmentation" / "isnet-general-use.onnx",
     };
     for (const auto& candidate : candidates)
@@ -477,7 +489,7 @@ bool open_session(Session& s, std::string& error) {
     }
     s.api = ort_dll().api;
     s.dll_path = ort_dll().path;
-    const auto model = find_model(s.resources);
+    const auto model = find_model(s.resources, s.model_utf8);
     if (model.empty()) return fail_session(s, "segmentation/isnet-general-use.onnx not found", error);
     s.model_wide = model.wstring();
     OrtStatus* st = s.api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "spektralab-subject", &s.env);
@@ -564,6 +576,7 @@ bool load_locked(Segmenter& host, std::string& error) {
         return s.available;
     }
     s.resources = host.resources;
+    s.model_utf8 = host.explicit_model_path;
     s.want = ort_ep_request();
     s.allow_fallback = true;
     return open_session(s, error);
@@ -735,6 +748,18 @@ void configure_subject_segmenter(const std::string& resources_dir) {
         host.resources = resources_dir;
         host.configured = true;
     }
+}
+
+void configure_subject_segmenter_model(const std::string& model_path) {
+    Segmenter& host = segmenter();
+    std::lock_guard<std::mutex> lock(host.mutex);
+    if (host.explicit_model_path == model_path && !host.session.attempted) return;
+    host.explicit_model_path = model_path;
+    host.session.attempted = false;
+    host.session.available = false;
+    host.session.status = model_path.empty() ? "segmentation model cleared" : "segmentation model updated";
+    host.session.model_utf8 = model_path;
+    release_session(host.session);
 }
 
 bool subject_segmenter_available() {
