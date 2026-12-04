@@ -104,4 +104,15 @@ describe('sqlite catalogue port', () => {
     expect(m.storeWrite).toHaveBeenCalled();
     expect(m.invoke).not.toHaveBeenCalled();
   });
+
+  it('persists incremental upserts and deletes when SQLite is active', async () => {
+    m.invoke.mockImplementation(async (method: string) => method === 'catalog_db_load' ? withEntry() : undefined);
+    const port = createSqliteCatalogPort();
+    await port.load();
+    const entry = { ...withEntry().entries[0]!, rating: 4 as const, flag: 'pick' as const };
+    await port.upsertEntries?.([entry], 1234.9);
+    expect(m.invoke).toHaveBeenCalledWith('catalog_db_upsert_entries', { entries: [entry], updatedAt: 1234 });
+    await port.deleteEntries?.([entry.path], 5678);
+    expect(m.invoke).toHaveBeenCalledWith('catalog_db_delete_entries', { paths: [entry.path], updatedAt: 5678 });
+  });
 });
