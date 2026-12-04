@@ -20,6 +20,7 @@ import { type Geometry, type GeometryUniform, GEOMETRY_DEFAULT, outputPoint, uni
 import type { DisplaySpace } from '@shared/protocol';
 import type { RgbaImage } from '../host/client';
 import { previewSpace } from '../image/colorSpace';
+import type { CanvasRenderer } from './renderer';
 
 /** Source UV → the geometry already baked into a host frame, column-major. */
 export function processedImageMap(g: Geometry | undefined, native: { width: number; height: number }): Float32Array {
@@ -258,10 +259,13 @@ export interface DrawState {
   surround: number;
 }
 
-export class GLRenderer {
+export class GLRenderer implements CanvasRenderer {
+  readonly backend = 'webgl2' as const;
   readonly gl: WebGL2RenderingContext;
   private program: WebGLProgram;
   private loc = new Map<string, WebGLUniformLocation | null>();
+  private vertexBuf: WebGLBuffer | null = null;
+  private vao: WebGLVertexArrayObject | null = null;
   private image: WebGLTexture;
   private original: WebGLTexture;
   private image16: WebGLTexture;
@@ -271,6 +275,7 @@ export class GLRenderer {
   private floatCanvas: boolean;
   private bufferSize = { width: 0, height: 0 };
   displayPrecision: 'float16' | 'unorm8' = 'unorm8';
+  hdrMode: 'extended' | 'standard' = 'standard';
   private curves: WebGLTexture;
   private hasImage = false;
   private hasOriginal = false;
@@ -291,11 +296,11 @@ export class GLRenderer {
       && !!gl.getExtension('EXT_color_buffer_float');
     this.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     this.program = this.link();
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    this.vertexBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
-    const vao = gl.createVertexArray();
-    gl.bindVertexArray(vao);
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
     const a = gl.getAttribLocation(this.program, 'aPos');
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
@@ -416,6 +421,36 @@ export class GLRenderer {
       this.displaySpace = 'srgb';
     }
     return this.displaySpace;
+  }
+
+  setHdr(enabled: boolean): void {
+    void enabled;
+  }
+
+  clear(width: number, height: number, surround: number): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(surround, surround, surround, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  destroy(): void {
+    const gl = this.gl;
+    if (this.fbo) gl.deleteFramebuffer(this.fbo);
+    if (this.fboTex) gl.deleteTexture(this.fboTex);
+    gl.deleteTexture(this.image);
+    gl.deleteTexture(this.original);
+    gl.deleteTexture(this.image16);
+    gl.deleteTexture(this.original16);
+    gl.deleteTexture(this.curves);
+    if (this.vertexBuf) gl.deleteBuffer(this.vertexBuf);
+    if (this.vao) gl.deleteVertexArray(this.vao);
+    gl.deleteProgram(this.program);
+    this.fbo = null;
+    this.fboTex = null;
+    this.vertexBuf = null;
+    this.vao = null;
   }
 
   private setCurves(a: Adjustments) {

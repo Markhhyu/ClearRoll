@@ -1,0 +1,31 @@
+import type { DisplaySpace } from '@shared/protocol';
+import type { RgbaImage } from '../host/client';
+import { GLRenderer, type DrawState } from './glRenderer';
+import { WebGPURenderer } from './webgpuRenderer';
+
+export interface CanvasRenderer {
+  readonly backend: 'webgpu' | 'webgl2';
+  readonly maxTexture: number;
+  displaySpace: DisplaySpace;
+  displayPrecision: 'float16' | 'unorm8';
+  hdrMode: 'extended' | 'standard';
+  supportsP3(): boolean;
+  setDisplaySpace(space: DisplaySpace): DisplaySpace;
+  setHdr(enabled: boolean): void;
+  setImage(img: RgbaImage | null): void;
+  setOriginal(img: RgbaImage | null): void;
+  clear(width: number, height: number, surround: number): void;
+  draw(s: DrawState): void;
+  renderOutput(s: DrawState, width: number, height: number): Promise<Uint8Array | null> | Uint8Array | null;
+  destroy(): void;
+}
+
+export async function createCanvasRenderer(canvas: HTMLCanvasElement): Promise<CanvasRenderer> {
+  try {
+    const gpuRenderer = await WebGPURenderer.create(canvas);
+    if (gpuRenderer) return gpuRenderer;
+  } catch {
+    // WebGPU initialization or swapchain configuration failed; fall through to WebGL2.
+  }
+  return new GLRenderer(canvas);
+}

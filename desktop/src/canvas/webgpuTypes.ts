@@ -1,0 +1,174 @@
+// Minimal structural TypeScript interfaces for the WebGPU subset used by
+// `WebGPURenderer`, keeping the desktop package free of `@webgpu/types` churn.
+
+export const GPU_BUFFER_USAGE = {
+  MAP_READ: 0x0001,
+  COPY_DST: 0x0008,
+  UNIFORM: 0x0040,
+} as const;
+
+export const GPU_TEXTURE_USAGE = {
+  COPY_SRC: 0x0001,
+  COPY_DST: 0x0002,
+  TEXTURE_BINDING: 0x0004,
+  RENDER_ATTACHMENT: 0x0010,
+} as const;
+
+export const GPU_MAP_MODE = {
+  READ: 0x0001,
+} as const;
+
+export interface GpuTextureViewLike {
+  readonly label?: string;
+}
+
+export interface GpuTextureLike {
+  readonly width: number;
+  readonly height: number;
+  createView(): GpuTextureViewLike;
+  destroy(): void;
+}
+
+export interface GpuBufferLike {
+  mapAsync(mode: number, offset?: number, size?: number): Promise<void>;
+  getMappedRange(offset?: number, size?: number): ArrayBuffer;
+  unmap(): void;
+  destroy(): void;
+}
+
+export interface GpuSamplerLike {
+  readonly label?: string;
+}
+
+export interface GpuBindGroupLayoutLike {
+  readonly label?: string;
+}
+
+export interface GpuBindGroupLike {
+  readonly label?: string;
+}
+
+export interface GpuPipelineLayoutLike {
+  readonly label?: string;
+}
+
+export interface GpuShaderModuleLike {
+  readonly label?: string;
+}
+
+export interface GpuRenderPipelineLike {
+  getBindGroupLayout?(index: number): GpuBindGroupLayoutLike;
+}
+
+export interface GpuCommandBufferLike {
+  readonly label?: string;
+}
+
+export interface GpuRenderPassEncoderLike {
+  setPipeline(pipeline: GpuRenderPipelineLike): void;
+  setBindGroup(index: number, bindGroup: GpuBindGroupLike): void;
+  draw(vertexCount: number, instanceCount?: number, firstVertex?: number, firstInstance?: number): void;
+  end(): void;
+}
+
+export interface GpuCommandEncoderLike {
+  beginRenderPass(descriptor: {
+    colorAttachments: Array<{
+      view: GpuTextureViewLike;
+      loadOp: 'clear' | 'load';
+      storeOp: 'store' | 'discard';
+      clearValue?: { r: number; g: number; b: number; a: number };
+    }>;
+  }): GpuRenderPassEncoderLike;
+  copyTextureToBuffer(
+    source: { texture: GpuTextureLike; origin?: { x: number; y: number; z: number } },
+    destination: { buffer: GpuBufferLike; bytesPerRow: number; rowsPerImage?: number },
+    copySize: { width: number; height: number; depthOrArrayLayers: number },
+  ): void;
+  finish(): GpuCommandBufferLike;
+}
+
+export interface GpuQueueLike {
+  writeBuffer(
+    buffer: GpuBufferLike,
+    bufferOffset: number,
+    data: ArrayBufferView | ArrayBuffer,
+    dataOffset?: number,
+    size?: number,
+  ): void;
+  writeTexture(
+    destination: { texture: GpuTextureLike; origin?: { x: number; y: number; z: number } },
+    data: ArrayBufferView | ArrayBuffer,
+    dataLayout: { offset?: number; bytesPerRow: number; rowsPerImage?: number },
+    size: { width: number; height: number; depthOrArrayLayers: number },
+  ): void;
+  submit(commandBuffers: GpuCommandBufferLike[]): void;
+}
+
+export interface GpuDeviceLike {
+  readonly queue: GpuQueueLike;
+  readonly limits: { readonly maxTextureDimension2D: number };
+  createShaderModule(descriptor: { code: string }): GpuShaderModuleLike;
+  createBuffer(descriptor: { size: number; usage: number }): GpuBufferLike;
+  createTexture(descriptor: {
+    size: { width: number; height: number; depthOrArrayLayers?: number };
+    format: string;
+    usage: number;
+  }): GpuTextureLike;
+  createSampler(descriptor: {
+    magFilter: 'nearest' | 'linear';
+    minFilter: 'nearest' | 'linear';
+    addressModeU?: 'clamp-to-edge';
+    addressModeV?: 'clamp-to-edge';
+  }): GpuSamplerLike;
+  createBindGroupLayout(descriptor: {
+    entries: Array<{
+      binding: number;
+      visibility: number;
+      buffer?: { type: 'uniform' };
+      texture?: { sampleType: 'float' | 'uint' | 'unfilterable-float' };
+      sampler?: { type: 'filtering' | 'non-filtering' };
+    }>;
+  }): GpuBindGroupLayoutLike;
+  createPipelineLayout(descriptor: { bindGroupLayouts: GpuBindGroupLayoutLike[] }): GpuPipelineLayoutLike;
+  createBindGroup(descriptor: {
+    layout: GpuBindGroupLayoutLike;
+    entries: Array<{ binding: number; resource: GpuTextureViewLike | GpuSamplerLike | { buffer: GpuBufferLike } }>;
+  }): GpuBindGroupLike;
+  createRenderPipeline(descriptor: {
+    layout: GpuPipelineLayoutLike | 'auto';
+    vertex: { module: GpuShaderModuleLike; entryPoint: string };
+    fragment: {
+      module: GpuShaderModuleLike;
+      entryPoint: string;
+      targets: Array<{ format: string }>;
+    };
+    primitive?: { topology: 'triangle-list' };
+  }): GpuRenderPipelineLike;
+  createCommandEncoder(): GpuCommandEncoderLike;
+  destroy(): void;
+}
+
+export interface GpuAdapterLike {
+  requestDevice(): Promise<GpuDeviceLike>;
+}
+
+export interface GpuCanvasConfigurationLike {
+  device: GpuDeviceLike;
+  format: string;
+  usage?: number;
+  colorSpace?: 'srgb' | 'display-p3';
+  alphaMode?: 'opaque' | 'premultiplied';
+  toneMapping?: { mode: 'standard' | 'extended' };
+}
+
+export interface GpuCanvasContextLike {
+  configure(config: GpuCanvasConfigurationLike): void;
+  unconfigure?(): void;
+  getCurrentTexture(): GpuTextureLike;
+}
+
+export interface GpuNavigatorLike {
+  requestAdapter(options?: { powerPreference?: 'high-performance' | 'low-power' }): Promise<GpuAdapterLike | null>;
+  getPreferredCanvasFormat(): string;
+}

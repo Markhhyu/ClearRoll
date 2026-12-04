@@ -35,7 +35,8 @@ import {
   buildInstantCaption, instantCaptionFontCss, instantFrameFamily, instantMtfSigmaPx, instantPaperInk, instantPaperPaint, rgbCss,
 } from '@shared/instantFrame';
 import { draggedPlacement, pairAspect, pairRects, PAIR_SIDES, PLACEMENT_DEFAULT, zoomedPlacement, type PairPlacement, type PairRect, type PairSide } from '@shared/pair';
-import { GLRenderer, type DrawState } from './glRenderer';
+import { createCanvasRenderer, type CanvasRenderer } from './renderer';
+import type { DrawState } from './glRenderer';
 import { useFramePaperStyle } from '../state/borders';
 import { frameImages } from '../state/frames';
 import {
@@ -92,7 +93,9 @@ export function Canvas() {
   const { tz } = useI18n();
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const gl = useRef<GLRenderer | null>(null);
+  const rendererRef = useRef<CanvasRenderer | null>(null);
+  const [rendererReady, setRendererReady] = useState(0);
+  const outputSeq = useRef(0);
   const [size, setSize] = useState({ width: 0, height: 0, dpr: 1 });
   const [glError, setGlError] = useState<string | null>(null);
   const [histogram, setHistogram] = useState<Histogram | null>(null);
@@ -212,24 +215,45 @@ export function Canvas() {
   }, [developmentRun]);
 
   useEffect(() => {
-    if (!canvas.current) return;
-    try {
-      gl.current = new GLRenderer(canvas.current);
-      noteTextureLimit(gl.current.maxTexture);
-    } catch (e) {
-      setGlError((e as Error).message);
-    }
+    const c = canvas.current;
+    if (!c) return;
+    let cancelled = false;
+    let instance: CanvasRenderer | null = null;
+    void createCanvasRenderer(c).then(
+      (r) => {
+        if (cancelled) {
+          r.destroy();
+          return;
+        }
+        instance = r;
+        rendererRef.current = r;
+        noteTextureLimit(r.maxTexture);
+        setRendererReady((v) => v + 1);
+      },
+      (e: unknown) => {
+        if (!cancelled) setGlError((e as Error).message);
+      },
+    );
+    return () => {
+      cancelled = true;
+      if (instance) {
+        instance.destroy();
+        if (rendererRef.current === instance) rendererRef.current = null;
+      }
+    };
   }, []);
 
   // The browser owns the final monitor ICC conversion. Re-evaluate when the
   // window moves between displays; a requested P3 mode is used only when the
-  // actual WebGL drawing buffer accepts it. Auto also requires a wide display.
+  // actual drawing buffer accepts it. Auto also requires a wide display.
   useEffect(() => {
-    const renderer = gl.current;
+    const renderer = rendererRef.current;
     if (!renderer) return;
     const gamut = window.matchMedia('(color-gamut: p3)');
+    const hdr = window.matchMedia('(dynamic-range: high)');
     const p3 = renderer.supportsP3();
     const refresh = () => {
+      renderer.setHdr(hdr.matches);
       noteDisplaySpace(renderer.setDisplaySpace(resolveDisplaySpace(previewGamut, p3, gamut.matches)));
       const rect = wrap.current?.getBoundingClientRect();
       if (rect) setSize((old) => {
@@ -240,6 +264,7 @@ export function Canvas() {
     };
     refresh();
     gamut.addEventListener('change', refresh);
+    hdr.addEventListener('change', refresh);
     window.addEventListener('focus', refresh);
     window.addEventListener('resize', refresh);
     let active = true;
@@ -255,11 +280,12 @@ export function Canvas() {
     return () => {
       active = false;
       gamut.removeEventListener('change', refresh);
+      hdr.removeEventListener('change', refresh);
       window.removeEventListener('focus', refresh);
       window.removeEventListener('resize', refresh);
       for (const off of unlisten) off();
     };
-  }, [previewGamut]);
+  }, [previewGamut, rendererReady]);
 
   useEffect(() => {
     const el = wrap.current;
@@ -308,7 +334,7 @@ export function Canvas() {
   // output (navigator, histogram) need them; the output must not depend on the
   // draw having run first, which it has not while the canvas is unmeasured --
   // a histogram computed from no image then never came back.
-  const ensureUploaded = (r: GLRenderer) => {
+  const ensureUploaded = (r: CanvasRenderer) => {
     if (uploaded.current.print !== frameImages.print) {
       r.setImage(frameImages.print);
       uploaded.current.print = frameImages.print;
@@ -321,7 +347,7 @@ export function Canvas() {
 
   // Draw.
   useEffect(() => {
-    const r = gl.current;
+    const r = rendererRef.current;
     const c = canvas.current;
     if (!r || !c || size.width === 0) return;
     const vw = Math.round(size.width * size.dpr);
@@ -332,10 +358,7 @@ export function Canvas() {
     }
     ensureUploaded(r);
     if (!layout) {
-      const g = r.gl;
-      g.viewport(0, 0, vw, vh);
-      g.clearColor(SURROUND, SURROUND, SURROUND, 1);
-      g.clear(g.COLOR_BUFFER_BIT);
+      r.clear(vw, vh, SURROUND);
       return;
     }
     const state: DrawState = {
@@ -352,16 +375,17 @@ export function Canvas() {
     };
     r.draw(state);
     notePreviewDrawn();
-  }, [imageVersion, displaySpace, layout?.zoom, layout?.offset.x, layout?.offset.y, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+  }, [rendererReady, imageVersion, displaySpace, layout?.zoom, layout?.offset.x, layout?.offset.y, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   // The output, small: navigator and histogram (the canvas's frame, trap 33).
   useEffect(() => {
-    const r = gl.current;
+    const r = rendererRef.current;
     if (!r || !native || (!frameImages.print && !originalFallback)) {
       publishOutput(null);
       setHistogram(null);
       return;
     }
+    let cancelled = false;
     const t = setTimeout(() => {
       const outputGeometry = framing ? geometry : canvasGeometry;
       const out = outputSize(outputGeometry, native);
@@ -383,29 +407,34 @@ export function Canvas() {
         surround: SURROUND,
       };
       ensureUploaded(r);
-      const px = r.renderOutput(state, w, h);
-      publishOutput(px ? { width: w, height: h, data: px, colorSpace: r.displaySpace } : null);
-      if (px) void histogramOf(px).then(setHistogram);
-      else setHistogram(null);
-      // `renderOutput` leaves the default framebuffer bound but the canvas
-      // must be redrawn with its own viewport.
-      if (layout)
-        r.draw({
-          viewport: layout.viewport,
-          offset: layout.offset,
-          outSize: layout.outSize,
-          display: layout.display,
-          editingCrop: cropping ? geometry : null,
-          sourceSize: layout.native,
-          adjustments,
-          compare: originalFallback || framing || showingOriginal ? 2 : comparing ? 1 : 0,
-          split: comparePosition,
-          surround: SURROUND,
+      const seq = ++outputSeq.current;
+      void Promise.resolve(r.renderOutput(state, w, h)).then((px) => {
+        if (cancelled || outputSeq.current !== seq) return;
+        publishOutput(px ? { width: w, height: h, data: px, colorSpace: r.displaySpace } : null);
+        if (px) void histogramOf(px).then((hist) => {
+          if (!cancelled && outputSeq.current === seq) setHistogram(hist);
         });
+        else setHistogram(null);
+        // `renderOutput` in WebGL2 leaves its internal FBO state; redraw canvas viewport.
+        if (r.backend === 'webgl2' && layout) {
+          r.draw({
+            viewport: layout.viewport,
+            offset: layout.offset,
+            outSize: layout.outSize,
+            display: layout.display,
+            editingCrop: cropping ? geometry : null,
+            sourceSize: layout.native,
+            adjustments,
+            compare: originalFallback || framing || showingOriginal ? 2 : comparing ? 1 : 0,
+            split: comparePosition,
+            surround: SURROUND,
+          });
+        }
+      });
     }, 60);
-    return () => clearTimeout(t);
+    return () => { cancelled = true; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageVersion, displaySpace, geometry, adjustments, native?.width, native?.height, exportOpen, framing, filmCanvas]);
+  }, [rendererReady, imageVersion, displaySpace, geometry, adjustments, native?.width, native?.height, exportOpen, framing, filmCanvas]);
 
   // ---- auto level (Crop ▸ Auto level)
   //

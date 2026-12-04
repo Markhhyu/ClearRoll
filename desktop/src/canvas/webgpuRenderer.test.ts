@@ -1,0 +1,410 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ADJUSTMENTS_DEFAULT } from '@shared/adjustments';
+import { GEOMETRY_DEFAULT } from '@shared/geometry';
+import { createCanvasRenderer } from './renderer';
+import {
+  P3_TO_SRGB,
+  SRGB_TO_P3,
+  UNIFORM_FLOATS,
+  WGSL_SHADER,
+  WebGPURenderer,
+  packUniforms,
+} from './webgpuRenderer';
+import type {
+  GpuBufferLike,
+  GpuCanvasConfigurationLike,
+  GpuCanvasContextLike,
+  GpuDeviceLike,
+  GpuNavigatorLike,
+  GpuTextureLike,
+} from './webgpuTypes';
+
+interface MockGpuHarness {
+  nav: GpuNavigatorLike;
+  configs: GpuCanvasConfigurationLike[];
+  texturesCreated: Array<{ width: number; height: number; format: string; usage: number }>;
+  writeTextureCalls: Array<{ bytesPerRow: number; width: number; height: number; byteLength: number }>;
+  bufferWrites: Array<{ data: Float32Array }>;
+  drawCounts: number[];
+  destroyed: boolean;
+  canvas: HTMLCanvasElement;
+}
+
+function makeMockGpu(opts?: {
+  rejectToneMapping?: boolean;
+  rejectRgba16Float?: boolean;
+  rejectP3?: boolean;
+  readbackWidth?: number;
+  readbackHeight?: number;
+  readbackFill?: (x: number, y: number) => [number, number, number, number];
+}): MockGpuHarness {
+  const configs: GpuCanvasConfigurationLike[] = [];
+  const texturesCreated: Array<{ width: number; height: number; format: string; usage: number }> = [];
+  const writeTextureCalls: Array<{ bytesPerRow: number; width: number; height: number; byteLength: number }> = [];
+  const bufferWrites: Array<{ data: Float32Array }> = [];
+  const drawCounts: number[] = [];
+  let destroyed = false;
+
+  const rbW = opts?.readbackWidth ?? 3;
+  const rbH = opts?.readbackHeight ?? 2;
+  const bytesPerRow = Math.ceil((rbW * 4) / 256) * 256;
+  const stagingData = new Uint8Array(bytesPerRow * rbH);
+  if (opts?.readbackFill) {
+    for (let y = 0; y < rbH; ++y) {
+      for (let x = 0; x < rbW; ++x) {
+        const [r, g, b, a] = opts.readbackFill(x, y);
+        const off = y * bytesPerRow + x * 4;
+        stagingData[off] = r;
+        stagingData[off + 1] = g;
+        stagingData[off + 2] = b;
+        stagingData[off + 3] = a;
+      }
+    }
+  }
+
+  const makeTex = (w: number, h: number): GpuTextureLike => ({
+    width: w,
+    height: h,
+    createView: () => ({}),
+    destroy: () => {},
+  });
+
+  const makeBuf = (size: number): GpuBufferLike => {
+    const ab = stagingData.buffer.byteLength >= size ? stagingData.buffer : new ArrayBuffer(size);
+    return {
+      mapAsync: async () => {},
+      getMappedRange: (_offset = 0, len = size) => ab.slice(0, len),
+      unmap: () => {},
+      destroy: () => {},
+    };
+  };
+
+  const device: GpuDeviceLike = {
+    limits: { maxTextureDimension2D: 16384 },
+    queue: {
+      writeBuffer: (_buf, _off, data) => {
+        if (data instanceof Float32Array) {
+          bufferWrites.push({ data: new Float32Array(data) });
+        }
+      },
+      writeTexture: (_dst, data, layout, size) => {
+        const view = ArrayBuffer.isView(data) ? data : new Uint8Array(data);
+        writeTextureCalls.push({
+          bytesPerRow: layout.bytesPerRow,
+          width: size.width,
+          height: size.height,
+          byteLength: view.byteLength,
+        });
+      },
+      submit: () => {},
+    },
+    createShaderModule: () => ({}),
+    createBuffer: (desc) => makeBuf(desc.size),
+    createTexture: (desc) => {
+      texturesCreated.push({
+        width: desc.size.width,
+        height: desc.size.height,
+        format: desc.format,
+        usage: desc.usage,
+      });
+      return makeTex(desc.size.width, desc.size.height);
+    },
+    createSampler: () => ({}),
+    createBindGroupLayout: () => ({}),
+    createPipelineLayout: () => ({}),
+    createBindGroup: () => ({}),
+    createRenderPipeline: () => ({}),
+    createCommandEncoder: () => ({
+      beginRenderPass: () => ({
+        setPipeline: () => {},
+        setBindGroup: () => {},
+        draw: (v) => { drawCounts.push(v); },
+        end: () => {},
+      }),
+      copyTextureToBuffer: () => {},
+      finish: () => ({}),
+    }),
+    destroy: () => { destroyed = true; },
+  };
+
+  const ctx: GpuCanvasContextLike = {
+    configure: (cfg) => {
+      if (opts?.rejectP3 && cfg.colorSpace === 'display-p3') {
+        throw new TypeError('display-p3 unsupported');
+      }
+      if (opts?.rejectRgba16Float && cfg.format === 'rgba16float') {
+        throw new TypeError('rgba16float unsupported');
+      }
+      if (opts?.rejectToneMapping && cfg.toneMapping) {
+        throw new TypeError('toneMapping unsupported');
+      }
+      configs.push(cfg);
+    },
+    unconfigure: () => {},
+    getCurrentTexture: () => makeTex(100, 80),
+  };
+
+  const nav: GpuNavigatorLike = {
+    requestAdapter: async () => ({ requestDevice: async () => device }),
+    getPreferredCanvasFormat: () => 'bgra8unorm',
+  };
+
+  const canvas = {
+    width: 100,
+    height: 80,
+    getContext: (kind: string) => (kind === 'webgpu' ? ctx : null),
+  } as unknown as HTMLCanvasElement;
+
+  return {
+    nav,
+    configs,
+    texturesCreated,
+    writeTextureCalls,
+    bufferWrites,
+    drawCounts,
+    get destroyed() { return destroyed; },
+    canvas,
+  };
+}
+
+describe('webgpuRenderer uniform packing and color matrices', () => {
+  it('inverts D65 P3 <-> sRGB color matrices accurately', () => {
+    for (let r = 0; r < 3; ++r) {
+      for (let c = 0; c < 3; ++c) {
+        let sum = 0;
+        for (let k = 0; k < 3; ++k) {
+          sum += P3_TO_SRGB[k * 3 + r]! * SRGB_TO_P3[c * 3 + k]!;
+        }
+        expect(sum).toBeCloseTo(r === c ? 1 : 0, 6);
+      }
+    }
+  });
+
+  it('packs 21 vec4 uniform slots accurately across draw and offscreen states', () => {
+    const out = packUniforms(
+      {
+        viewport: { width: 1920, height: 1080 },
+        offset: { x: 120, y: 40 },
+        outSize: { width: 1680, height: 1000 },
+        display: { ...GEOMETRY_DEFAULT, quarterTurns: 1, flipH: true },
+        editingCrop: { ...GEOMETRY_DEFAULT, crop: { x: 0.1, y: 0.2, width: 0.7, height: 0.6 } },
+        sourceSize: { width: 6000, height: 4000 },
+        adjustments: { ...ADJUSTMENTS_DEFAULT, exposure: 0.5, contrast: 20 },
+        compare: 1,
+        split: 0.35,
+        surround: 0.09,
+      },
+      {
+        offscreen: false,
+        hasImage: true,
+        hasOriginal: false,
+        imageWide: true,
+        originalWide: false,
+        imageProcessed: true,
+        imageMap: new Float32Array([1, 0, 0, 0, 1, 0, 0.25, 0.5, 1]),
+        imageSpace: 'display-p3',
+        originalSpace: 'srgb',
+        outputSpace: 'display-p3',
+        hdrExtended: true,
+      },
+    );
+    expect(out.length).toBe(UNIFORM_FLOATS);
+    expect(out[0]).toBe(1920);
+    expect(out[1]).toBe(1080);
+    expect(out[6]).toBe(0); // offscreen=false
+    expect(out[8]).toBe(1); // hasImage
+    expect(out[10]).toBe(1); // imageWide
+    expect(out[12]).toBe(1); // imageProcessed
+    expect(out[13]).toBe(1); // imageSpace=display-p3
+    expect(out[15]).toBe(1); // outputSpace=display-p3
+    expect(out[16]).toBe(1); // compare=1
+    expect(out[17]).toBeCloseTo(0.35, 6);
+    expect(out[18]).toBe(1); // editingCrop=true
+    expect(out[19]).toBe(1); // hdrExtended=true
+    expect(out[28]).toBeCloseTo(0.25, 6);
+    expect(out[29]).toBeCloseTo(0.5, 6);
+    expect(out[40]).toBe(1); // gTurns
+    expect(out[41]).toBe(1); // gFlips
+
+    // Offscreen clears split compare=1 and disables editingCrop + hdrExtended
+    const offscreen = packUniforms(
+      {
+        viewport: { width: 256, height: 170 },
+        offset: { x: 0, y: 0 },
+        outSize: { width: 256, height: 170 },
+        display: GEOMETRY_DEFAULT,
+        editingCrop: GEOMETRY_DEFAULT,
+        sourceSize: { width: 6000, height: 4000 },
+        adjustments: ADJUSTMENTS_DEFAULT,
+        compare: 1,
+        split: 0.5,
+        surround: 0.09,
+      },
+      {
+        offscreen: true,
+        hasImage: true,
+        hasOriginal: true,
+        imageWide: false,
+        originalWide: false,
+        imageProcessed: false,
+        imageMap: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]),
+        imageSpace: 'srgb',
+        originalSpace: 'srgb',
+        outputSpace: 'srgb',
+        hdrExtended: false,
+      },
+    );
+    expect(offscreen[6]).toBe(1);
+    expect(offscreen[16]).toBe(0);
+    expect(offscreen[18]).toBe(0);
+    expect(offscreen[19]).toBe(0);
+    expect(WGSL_SHADER).toContain('@fragment');
+    expect(WGSL_SHADER).toContain('texture_2d<u32>');
+  });
+});
+
+describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
+  it('configures rgba16float + extended toneMapping and handles HDR & P3 toggles', async () => {
+    const h = makeMockGpu();
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    expect(r).not.toBeNull();
+    expect(r!.backend).toBe('webgpu');
+    expect(r!.displayPrecision).toBe('float16');
+    expect(r!.hdrMode).toBe('standard');
+    expect(r!.supportsP3()).toBe(true);
+
+    r!.setDisplaySpace('display-p3');
+    expect(r!.displaySpace).toBe('display-p3');
+    expect(h.configs.at(-1)).toMatchObject({
+      format: 'rgba16float',
+      colorSpace: 'display-p3',
+      toneMapping: { mode: 'standard' },
+    });
+
+    r!.setHdr(true);
+    expect(r!.hdrMode).toBe('extended');
+    expect(h.configs.at(-1)).toMatchObject({
+      format: 'rgba16float',
+      colorSpace: 'display-p3',
+      toneMapping: { mode: 'extended' },
+    });
+
+    r!.destroy();
+    expect(h.destroyed).toBe(true);
+  });
+
+  it('degrades toneMapping first, then rgba16float to preferred 8-bit format cleanly', async () => {
+    const noTone = makeMockGpu({ rejectToneMapping: true });
+    const r1 = await WebGPURenderer.create(noTone.canvas, noTone.nav);
+    expect(r1!.displayPrecision).toBe('float16');
+    r1!.setHdr(true);
+    expect(r1!.displayPrecision).toBe('float16');
+    expect(r1!.hdrMode).toBe('standard');
+
+    const noFloat = makeMockGpu({ rejectRgba16Float: true, rejectP3: true });
+    const r2 = await WebGPURenderer.create(noFloat.canvas, noFloat.nav);
+    expect(r2!.displayPrecision).toBe('unorm8');
+    expect(r2!.hdrMode).toBe('standard');
+    expect(r2!.supportsP3()).toBe(false);
+    expect(r2!.setDisplaySpace('display-p3')).toBe('srgb');
+  });
+
+  it('uploads rgba16 as rgba16uint with bytesPerRow=width*8 and unpacks padded readback rows', async () => {
+    const h = makeMockGpu({
+      readbackWidth: 3,
+      readbackHeight: 2,
+      readbackFill: (x, y) => [10 + x, 20 + y, 30 + x + y, 255],
+    });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+
+    const w = 4, ht = 3;
+    const data16 = new Uint8Array(w * ht * 8).fill(7);
+    r!.setImage({ width: w, height: ht, data: data16, format: 'rgba16', colorSpace: 'display-p3' });
+    expect(h.texturesCreated.at(-1)).toMatchObject({ width: w, height: ht, format: 'rgba16uint' });
+    expect(h.writeTextureCalls.at(-1)).toMatchObject({ bytesPerRow: w * 8, width: w, height: ht });
+
+    const data8 = new Uint8Array(w * ht * 4).fill(9);
+    r!.setOriginal({ width: w, height: ht, data: data8, format: 'rgba8', colorSpace: 'sRGB' });
+    expect(h.texturesCreated.at(-1)).toMatchObject({ width: w, height: ht, format: 'rgba8unorm' });
+    expect(h.writeTextureCalls.at(-1)).toMatchObject({ bytesPerRow: w * 4, width: w, height: ht });
+
+    const state = {
+      viewport: { width: 100, height: 80 },
+      offset: { x: 0, y: 0 },
+      outSize: { width: 100, height: 80 },
+      display: GEOMETRY_DEFAULT,
+      editingCrop: null,
+      sourceSize: { width: w, height: ht },
+      adjustments: ADJUSTMENTS_DEFAULT,
+      compare: 0 as const,
+      split: 0.5,
+      surround: 0.09,
+    };
+    r!.clear(100, 80, 0.09);
+    r!.draw(state);
+    expect(h.bufferWrites.at(-1)!.data[19]).toBe(0); // hdrExtended=false until setHdr(true)
+
+    const px = await r!.renderOutput(state, 3, 2);
+    expect(px).not.toBeNull();
+    expect(px!.byteLength).toBe(3 * 2 * 4);
+    expect(Array.from(px!.subarray(0, 8))).toEqual([10, 20, 30, 255, 11, 20, 31, 255]);
+    expect(Array.from(px!.subarray(12, 20))).toEqual([10, 21, 31, 255, 11, 21, 32, 255]);
+  });
+
+  it('falls back to WebGL2 cleanly when WebGPU is unavailable without calling getContext(webgpu)', async () => {
+    const fakeGl = {
+      VERTEX_SHADER: 1,
+      FRAGMENT_SHADER: 2,
+      COMPILE_STATUS: 3,
+      LINK_STATUS: 4,
+      ARRAY_BUFFER: 5,
+      STATIC_DRAW: 6,
+      FLOAT: 7,
+      TEXTURE_2D: 8,
+      LINEAR: 9,
+      NEAREST: 10,
+      TEXTURE_MIN_FILTER: 11,
+      TEXTURE_MAG_FILTER: 12,
+      TEXTURE_WRAP_S: 13,
+      TEXTURE_WRAP_T: 14,
+      CLAMP_TO_EDGE: 15,
+      RGBA16UI: 16,
+      RGBA8: 17,
+      RGBA_INTEGER: 18,
+      RGBA: 19,
+      UNSIGNED_SHORT: 20,
+      UNSIGNED_BYTE: 21,
+      MAX_TEXTURE_SIZE: 22,
+      createShader: () => ({}),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getExtension: () => null,
+      getParameter: () => 8192,
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      createVertexArray: () => ({}),
+      bindVertexArray: () => {},
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+      createTexture: () => ({}),
+      bindTexture: () => {},
+      texParameteri: () => {},
+      texImage2D: () => {},
+      getUniformLocation: () => ({}),
+    };
+    const getContext = vi.fn((kind: string) => (kind === 'webgl2' ? fakeGl : null));
+    const canvas = { getContext } as unknown as HTMLCanvasElement;
+
+    const renderer = await createCanvasRenderer(canvas);
+    expect(renderer.backend).toBe('webgl2');
+    expect(getContext).not.toHaveBeenCalledWith('webgpu');
+    expect(getContext).toHaveBeenCalledWith('webgl2', expect.any(Object));
+  });
+});
