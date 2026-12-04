@@ -92,7 +92,7 @@ jobs:
       # The oracle's own requirements (see the harness docstrings): numpy scipy
       # colour-science numba opt-einsum. Python 3.13 is what upstream's
       # `requires-python` names.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
