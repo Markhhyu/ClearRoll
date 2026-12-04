@@ -5,9 +5,14 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -524,6 +529,102 @@ bool check_stage_handoff(spk::gpu::Gpu* gpu, const std::string& resources, std::
     }
     std::printf("stage handoff: raw-float scanner/unsharp oracle, input alias and carried log exposure unchanged; requested-live peak %zu -> %zu (one %zu-byte plane)\n",
                 retained.requested_live_peak, unique.requested_live_peak, plane_bytes);
+    return true;
+}
+
+bool check_pipeline_cache_persistence(const std::string& shader_dir, std::string& error) {
+    struct EnvGuard {
+        std::string saved;
+        bool had = false;
+        explicit EnvGuard(const char* name) {
+            if (const char* v = std::getenv(name)) {
+                had = true;
+                saved = v;
+            }
+        }
+        ~EnvGuard() {
+#ifdef _WIN32
+            _putenv_s("SPEKTRAFILM_VULKAN_PIPELINE_CACHE", had ? saved.c_str() : "");
+#else
+            if (had) setenv("SPEKTRAFILM_VULKAN_PIPELINE_CACHE", saved.c_str(), 1);
+            else unsetenv("SPEKTRAFILM_VULKAN_PIPELINE_CACHE");
+#endif
+        }
+    } guard("SPEKTRAFILM_VULKAN_PIPELINE_CACHE");
+
+    const std::filesystem::path cache_path =
+        std::filesystem::temp_directory_path() / "spk_vulkan_pipeline_cache_test.bin";
+    std::error_code ec;
+    std::filesystem::remove(cache_path, ec);
+    struct FileCleanup {
+        std::filesystem::path path;
+        ~FileCleanup() {
+            std::error_code e;
+            std::filesystem::remove(path, e);
+        }
+    } cleanup{cache_path};
+
+    const auto set_cache_env = [&](const std::string& v) {
+#ifdef _WIN32
+        _putenv_s("SPEKTRAFILM_VULKAN_PIPELINE_CACHE", v.c_str());
+#else
+        setenv("SPEKTRAFILM_VULKAN_PIPELINE_CACHE", v.c_str(), 1);
+#endif
+    };
+    const auto u8 = cache_path.u8string();
+    set_cache_env(std::string(u8.begin(), u8.end()));
+
+    auto run_dispatch = [&](std::vector<float>& out_rgb) -> bool {
+        std::unique_ptr<spk::gpu::Gpu> g(spk::gpu::Gpu::create_vulkan(shader_dir, error));
+        if (!g) return false;
+        std::string math;
+        if (!g->check_math_mode(math)) {
+            error = "math check failed: " + math;
+            return false;
+        }
+        const float rgba[] = {1.0f, 2.0f, 3.0f, 0.5f, 4.0f, 5.0f, 6.0f, 0.25f};
+        const uint32_t meta[] = {2, 4};
+        auto input = g->upload(rgba, sizeof rgba, error);
+        auto rgb = g->alloc(6 * sizeof(float), error);
+        if (!input || !rgb ||
+            !g->dispatch("spk_take_rgb",
+                         {spk::gpu::Arg::buf(input), spk::gpu::Arg::inline_bytes(meta, 2),
+                          spk::gpu::Arg::buf(rgb)},
+                         2, error)) {
+            return false;
+        }
+        return read_test_buffer(g.get(), rgb, out_rgb, error);
+    };
+
+    std::vector<float> first, second, third;
+    if (!run_dispatch(first)) return false;
+    const auto size1 = std::filesystem::file_size(cache_path, ec);
+    if (ec || size1 == 0) {
+        error = "pipeline cache file was not written after cold dispatch";
+        return false;
+    }
+    if (!run_dispatch(second) || second != first) {
+        if (error.empty()) error = "warm pipeline cache dispatch output mismatch";
+        return false;
+    }
+
+    // Corrupt cache file: startup must recover silently and rewrite valid data.
+    {
+        std::ofstream corrupt(cache_path, std::ios::binary | std::ios::trunc);
+        const char junk[] = "not_a_vkcache";
+        corrupt.write(junk, sizeof(junk) - 1);
+    }
+    if (!run_dispatch(third) || third != first) {
+        if (error.empty()) error = "corrupt pipeline cache recovery output mismatch";
+        return false;
+    }
+    const auto size3 = std::filesystem::file_size(cache_path, ec);
+    if (ec || size3 <= 13) {
+        error = "corrupt pipeline cache file was not replaced with valid cache";
+        return false;
+    }
+    std::printf("pipeline cache persistence: cold/warm/corrupt-recovery ok (%llu bytes)\n",
+                static_cast<unsigned long long>(size3));
     return true;
 }
 
@@ -1286,6 +1387,10 @@ int main(int argc, char** argv) {
     spk_result_free(&parity_result);
     if (parity_result.rgba16 || parity_result.texture) {
         std::fprintf(stderr, "result release did not clear ownership\n");
+        return 1;
+    }
+    if (!check_pipeline_cache_persistence(resources + "/vulkan", error)) {
+        std::fprintf(stderr, "pipeline cache persistence: %s\n", error.c_str());
         return 1;
     }
     return 0;
