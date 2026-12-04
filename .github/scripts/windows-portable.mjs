@@ -45,7 +45,7 @@ writeFileSync(join(target, 'README.txt'), [
   'Portable means no installation; settings, caches and logs still use your Windows profile.',
   'Source commit: ' + commit,
   'Corresponding project source, dependency pins and build scripts accompany this release.',
-  'https://github.com/' + (process.env.GITHUB_REPOSITORY || 'Markhhyu/SpektraLab-Windows'),
+  'https://github.com/' + (process.env.GITHUB_REPOSITORY || 'Markhhyu/ClearRoll'),
   ''
 ].join('\r\n'));
 const files = [];

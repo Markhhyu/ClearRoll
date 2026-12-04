@@ -1,4 +1,4 @@
-<!-- Historical milestone record; the 2026-10-29 PR23 integration supersedes pending CineStill and DI bypass descriptions. See desktop/docs/PR23-INTEGRATION-20261029.md. -->
+<!-- Historical milestone record; the 2026-10-29 PR23 integration supersedes pending CineStill and DI bypass descriptions. See PR23-INTEGRATION-20261029.md. -->
 # Windows 前端对齐 macOS 清单
 
 基准日期：2026-10-28  
@@ -8,7 +8,7 @@ Windows：历史开发分支 `Windows_Linux / aed5fd9` + 本轮未提交改动
 
 本版已按新仓库重新审查。原稿的 Windows 基线 `751ca6b` 已过时；例如 Esc 修复 `7e1403c` 已在当前分支历史中，本轮应复验，不重复移植。Windows 的片边、日期、半格、场景置位、Cineon、镜头矫正和预览色域已有实现，不能继续按早期“stub／skipped”描述。
 
-本轮完成参数保存、数值输入、画幅控件等首组修复、软打样刷新，以及 `noFilm` 的前端、Agent 和原生渲染链路；新开发程序已完成下述限定范围的 Windows 实机操作、PNG 导出和退出重开验证。**不代表 Windows 迁移或与 macOS 的视觉对齐已经完成**。noFilm 尚缺部分实机场景、其他 GPU 与双端视觉验收，CineStill 800T 仍待实现。依赖和验收门槛见 [新版胶片功能迁移计划](docs/WINDOWS-FILM-MIGRATION-PLAN-20261028.md)。
+本轮完成参数保存、数值输入、画幅控件等首组修复、软打样刷新，以及 `noFilm` 的前端、Agent 和原生渲染链路；新开发程序已完成下述限定范围的 Windows 实机操作、PNG 导出和退出重开验证。**不代表 Windows 迁移或与 macOS 的视觉对齐已经完成**。noFilm 尚缺部分实机场景、其他 GPU 与双端视觉验收，CineStill 800T 仍待实现。依赖和验收门槛见 [新版胶片功能迁移计划](WINDOWS-FILM-MIGRATION-PLAN-20261028.md)。
 
 **状态与证据规则**
 
@@ -93,7 +93,7 @@ Windows：历史开发分支 `Windows_Linux / aed5fd9` + 本轮未提交改动
 - [ ] **建立对应表**：记录 macOS 来源提交、Windows 对应模块、差异状态、实现提交和验收证据。  
   下方已建立源码对应表，并补入本轮自动测试与原生操作结果；本轮实现未提交，其余实机／双端视觉证据待补。
 - [x] **更新 PARITY 清单**：纠正已实现功能仍被标为缺失的记录。  
-  [PARITY.md](PARITY.md) 已按当前源码刷新，并明确区分源码覆盖与平台／视觉验收；后续功能落地时继续维护。
+  [PARITY.md](../../desktop/PARITY.md) 已按当前源码刷新，并明确区分源码覆盖与平台／视觉验收；后续功能落地时继续维护。
 - [ ] **建立截图基准**：固定照片、参数、窗口尺寸和显示条件，覆盖中英文及 100/115/130% 界面缩放。
 - [ ] **检查画面一致性**：覆盖裁剪、旋转、片边、日期、半格，检查画布、导航图、缩略图及导出。
 - [ ] **复测日期后背裁剪**：仅开日期后背、关闭片边，从未裁剪状态首次切换比例，确认画面不跳变。
@@ -109,8 +109,8 @@ Windows：历史开发分支 `Windows_Linux / aed5fd9` + 本轮未提交改动
 | --- | --- | --- | --- |
 | 参数兼容 | `Model/Sidecar.swift`、`Model/Params.swift` | `src/shared/sidecar.ts`、`params.ts` | 本轮实现；`sidecar.test.ts` 覆盖嵌套未知值和重复保存；真实双端往返待验收 |
 | 负号与 Esc | `Controls/ScrubSlider.swift`；Windows 取消修复 `7e1403c` | `src/controls/controls.tsx`、`tests/e2e/editor.spec.ts`、`tests/e2e/alignment.spec.ts` | 负号本轮修复；Esc 已合入并复验；单测及 E2E 通过，原生负数提交／失焦及保存值通过；原生 Esc 未重复执行 |
-| noFilm | 上游 `fd891c6`，`Model/Session.swift`、`Export/Exporter.swift` | `src/state/session.ts`、`shared/sidecar.ts`、`shared/filmEdge.ts`、`canvas/Canvas.tsx`、`export/*`、`agent/workspace.ts`、`../engine/host/main.cpp`、`../engine/src/pipeline/engine.cpp` | 本轮前后端实现；387 单测／50 E2E 总门禁通过，新包 RTX 5070 Ti 上完成菜单／曝光／撤销／裁剪旋转／proof／PNG／重开限定验收；原生及未测边界见上表，双端视觉待验收；[迁移计划里程碑 A](docs/WINDOWS-FILM-MIGRATION-PLAN-20261028.md) |
-| CineStill 800T | `089e335/389ecc0/94e064d/bdef67d/342c974/7473478` 的最终合成状态 | `../engine/src/core`、`../engine/src/pipeline`、资源、`src/shared/params.ts`、`panels/RightRail.tsx` | 待实现；[迁移计划里程碑 B](docs/WINDOWS-FILM-MIGRATION-PLAN-20261028.md)；参数保留测试不构成渲染验收 |
+| noFilm | 上游 `fd891c6`，`Model/Session.swift`、`Export/Exporter.swift` | `src/state/session.ts`、`shared/sidecar.ts`、`shared/filmEdge.ts`、`canvas/Canvas.tsx`、`export/*`、`agent/workspace.ts`、`../engine/host/main.cpp`、`../engine/src/pipeline/engine.cpp` | 本轮前后端实现；387 单测／50 E2E 总门禁通过，新包 RTX 5070 Ti 上完成菜单／曝光／撤销／裁剪旋转／proof／PNG／重开限定验收；原生及未测边界见上表，双端视觉待验收；[迁移计划里程碑 A](WINDOWS-FILM-MIGRATION-PLAN-20261028.md) |
+| CineStill 800T | `089e335/389ecc0/94e064d/bdef67d/342c974/7473478` 的最终合成状态 | `../engine/src/core`、`../engine/src/pipeline`、资源、`src/shared/params.ts`、`panels/RightRail.tsx` | 待实现；[迁移计划里程碑 B](WINDOWS-FILM-MIGRATION-PLAN-20261028.md)；参数保留测试不构成渲染验收 |
 | 画幅锁定与恢复 | `Panels/Sections/ParameterSections.swift` | `src/panels/RightRail.tsx`、`state/session.ts` | 本轮实现；`RightRail.format.test.tsx`、`session-film-edge.test.ts`、E2E 通过；原生片边锁定与 Custom 42 mm 恢复通过 |
 | 侧栏、默认折叠、分区高度 | `Theme/Theme.swift`、`Controls/SectionHeader.swift`、`SectionLayout.swift` | `src/state/settings.ts`、`controls/PanelResize.tsx`、`controls.tsx`、`styles/theme.css` | 下限 280 本轮实现且测试通过；默认折叠、分区高度及视觉尺寸待对齐 |
 | 宽容度、色轮、曲线 | `Panels/Sections/LatitudeSection.swift`、`RightSections.swift`、曲线控件 | `src/panels/RightRail.tsx`、`CurveEditor.tsx` | 现有功能部分覆盖，图形与交互差异待做；WB 文案及曝光 1/4 EV 本轮实现并测试 |

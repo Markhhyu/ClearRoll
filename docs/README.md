@@ -1,0 +1,73 @@
+# ClearRoll 文档导航 / Documentation Index
+
+本目录集中索引 ClearRoll 的活跃规格文档、开发/发布手册与历史阶段归档，方便维护者、贡献者与 AI 代理快速定位**当前唯一事实来源（SSOT）**。
+
+---
+
+## 一、入门与用户指南
+
+| 文档 | 说明 |
+| --- | --- |
+| [`README.zh-CN.md`](../README.zh-CN.md) / [`README.md`](../README.md) | 项目简介、Windows 安装、快速上手、胶片/相纸清单与许可致谢 |
+| [`RAW-SUPPORT-20261029.md`](../RAW-SUPPORT-20261029.md) | RAW 支持范围、兼容模式 vs 高光扩展模式与已知限制 |
+| [`DIFFERENCES.md`](../DIFFERENCES.md) | Windows / Linux 版与上游 macOS 版的差异说明 |
+| [`RELEASES.md`](../RELEASES.md) | 历史版本变更记录与正式发布流程 |
+
+---
+
+## 二、架构与协议契约（Active Specs）
+
+| 文档 | 说明 |
+| --- | --- |
+| [`desktop/HOST-PROTOCOL.md`](../desktop/HOST-PROTOCOL.md) | Tauri 前端 ↔ `spektralab-host` 子进程二进制帧协议与全部方法契约 |
+| [`desktop/docs/ARCHITECTURE-RULES.md`](../desktop/docs/ARCHITECTURE-RULES.md) | 桌面端六边形分层边界与 `npm run arch --strict` 依赖守卫 |
+| [`API-SPEC-callable-render-service.md`](../API-SPEC-callable-render-service.md) | 渲染服务参数 wire 契约（`params.cpp` / `engine.cpp` / `protocol.ts` 共用） |
+| [`CONTRACT-frontend-backend.md`](../CONTRACT-frontend-backend.md) | §1 wire 兼容与版本协商规则 |
+| [`ARCHITECTURE.md`](../ARCHITECTURE.md) | **仅参考 §1–§3（光谱物理模型与管线）与 §7.7（表面一致性）**；其余 §0/§7 为上游 macOS SwiftUI/Metal 实现 |
+| [`WINDOWS-PORT.md`](../WINDOWS-PORT.md) | Windows 移植架构变更、验收摘要与已知边界 |
+
+---
+
+## 三、功能规格、性能与引擎构建
+
+| 文档 | 说明 |
+| --- | --- |
+| [`desktop/docs/PACKS.md`](../desktop/docs/PACKS.md) | L1 内容包规格（profile / lut / preset / border / watermark-template） |
+| [`desktop/docs/PERFORMANCE.md`](../desktop/docs/PERFORMANCE.md) | 性能预算、参考机实测基线与测量方法 |
+| [`desktop/docs/WINDOWS-INSTALLER.md`](../desktop/docs/WINDOWS-INSTALLER.md) | Windows NSIS 安装包构建、依赖收集与 DLL 检查 |
+| [`desktop/AGENTS-CLI.md`](../desktop/AGENTS-CLI.md) | 用户级 Agent CLI / MCP 接口说明 |
+| [`engine/LINUX_WINDOWS.md`](../engine/LINUX_WINDOWS.md) | Linux 与 Windows 交叉编译、依赖与宿主运行指南 |
+| [`engine/WINDOWS.md`](../engine/WINDOWS.md) | Windows 原生 MinGW 引擎构建说明 |
+| [`engine/PORT_COVERAGE.md`](../engine/PORT_COVERAGE.md) | Vulkan 引擎相对 API Spec 的功能覆盖表 |
+
+---
+
+## 四、维护、发布与协作规范
+
+| 文档 | 说明 |
+| --- | --- |
+| [`AGENTS.md`](../AGENTS.md) | AI 协作主手册：核心成像红线、关键 Traps 索引、构建速查与汇报规范 |
+| [`docs/RELEASE-RUNBOOK.md`](RELEASE-RUNBOOK.md) | 发版步骤、6 处版本号联动脚本（`bump-version.mjs` / `check-versions.mjs`）与安装包验收 |
+| [`docs/VERIFY-CHECKLIST.md`](VERIFY-CHECKLIST.md) | 本机 vs CI 差异、PR 作业触发矩阵、Parity 门槛与 DirectML 验收清单 |
+| [`CONTRIBUTING.md`](../CONTRIBUTING.md) | 贡献指南、许可规范与提交前本地验证命令 |
+| [`SECURITY.md`](../SECURITY.md) | 离线隐私边界与安全漏洞私有披露途径 |
+
+---
+
+## 五、历史阶段归档（`docs/archive/`）
+
+> [!NOTE]
+> 以下文档为历史移植、阶段验收与里程碑快照，**仅供参考历史背景，不代表当前 3.x 主线状态**。
+
+| 归档文档 | 历史内容 |
+| --- | --- |
+| [`archive/RAF-102MP-TEST-20261029.md`](archive/RAF-102MP-TEST-20261029.md) | 2026-10-29 富士 GFX100RF 102MP RAF 实测记录 |
+| [`archive/PR23-INTEGRATION-20261029.md`](archive/PR23-INTEGRATION-20261029.md) | 2026-10-29 上游 PR #23 合入与回归记录 |
+| [`archive/MACOS-MAIN-ALIGNMENT-CHECKLIST-20261028.md`](archive/MACOS-MAIN-ALIGNMENT-CHECKLIST-20261028.md) | 2026-10-28 Windows 前端对齐 macOS 阶段清单 |
+| [`archive/WINDOWS-FILM-MIGRATION-PLAN-20261028.md`](archive/WINDOWS-FILM-MIGRATION-PLAN-20261028.md) | 2026-10-28 noFilm / CineStill 迁移计划 |
+| [`archive/WINDOWS_MIGRATION_VALIDATION_20261018.md`](archive/WINDOWS_MIGRATION_VALIDATION_20261018.md) | 2026-10-18 Windows 完整迁移与预览切换阶段验收 |
+| [`archive/WINDOWS_FULL_MIGRATION_PLAN.md`](archive/WINDOWS_FULL_MIGRATION_PLAN.md) | 2026-10-18 Windows 功能差距评估与阶段路线图 |
+| [`archive/WINDOWS_WIDE_GAMUT.md`](archive/WINDOWS_WIDE_GAMUT.md) | 2026-10-12 广色域预览与并行 RAW 验证记录 |
+| [`archive/WINDOWS_FEATURE_COVERAGE.md`](archive/WINDOWS_FEATURE_COVERAGE.md) | 早期 Windows 移植阶段特性覆盖记录 |
+| [`archive/PORT_PLAN.md`](archive/PORT_PLAN.md) | 早期 Vulkan 移植交接计划 |
+| [`archive/PORT_NOTES.md`](archive/PORT_NOTES.md) | 早期 Vulkan 移植流水日志 |

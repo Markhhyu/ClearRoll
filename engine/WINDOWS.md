@@ -15,8 +15,8 @@ Python film-model reference.
 - [Native RAW and TIFF contracts](WINDOWS_NATIVE_RAW.md)
 - [Minimal Win32 viewer](WINDOWS_DESKTOP.md)
 - [Qt Quick editor and its separate build](../windows_UI/README.md)
-- [Implemented and tested feature coverage](WINDOWS_FEATURE_COVERAGE.md)
-- [ProPhoto preview, parallel RAW and direct-export validation](WINDOWS_WIDE_GAMUT.md)
+- [Implemented and tested feature coverage](../docs/archive/WINDOWS_FEATURE_COVERAGE.md)
+- [ProPhoto preview, parallel RAW and direct-export validation](../docs/archive/WINDOWS_WIDE_GAMUT.md)
 
 ## Requirements and build
 

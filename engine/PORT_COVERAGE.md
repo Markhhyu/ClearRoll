@@ -3,7 +3,7 @@
 The owner's question: *does the engine cover everything in the API spec over
 C++ and Vulkan on the Windows branch?* This table answers it entry point by
 entry point, field group by field group, kernel by kernel. It is kept current
-by whoever changes a row (`engine/PORT_NOTES.md` is the running log).
+by whoever changes a row (`docs/archive/PORT_NOTES.md` is the running log).
 
 Two columns of status:
 
@@ -23,7 +23,7 @@ Status words:
 "Tested on lavapipe" is a CPU Vulkan device (Mesa llvmpipe, unfused `fma`).
 Nothing here was run on a real GPU or on real Windows unless a row says so;
 the Windows_Port branch's own acceptance (RTX 5070 Ti, Windows, MinGW GCC 15.2)
-is recorded in `WINDOWS_FEATURE_COVERAGE.md` and predates main's 36 later
+is recorded in `docs/archive/WINDOWS_FEATURE_COVERAGE.md` and predates main's 36 later
 commits.
 
 ---
@@ -146,7 +146,7 @@ a GPU that already worked):
 | resources and SPIR-V opened through UTF-8 wide paths on Windows | an install folder under a non-ASCII user name would not start | `src/core/file_path.hpp`, four `ifstream` sites |
 
 Not verified: any real GPU on Linux, real Windows (only wine), Intel/AMD
-drivers, whole-image parity against Metal (needs a Mac; see PORT_PLAN §0),
+drivers, whole-image parity against Metal (needs a Mac; see `docs/archive/PORT_PLAN.md` §0),
 cameras beyond one NEF and one CR2 (raw.pixls.us is blocked by this
 environment's proxy).
 

@@ -48,7 +48,7 @@ display or export conversion`.
 
 The legacy host methods remain available. A new frontend connected to a host
 without `export_frame` reports incompatibility instead of dropping edits.
-See [the protocol](../desktop/HOST-PROTOCOL.md) for fields and timing boundaries.
+See [the protocol](../../desktop/HOST-PROTOCOL.md) for fields and timing boundaries.
 
 ## Encoding and build
 

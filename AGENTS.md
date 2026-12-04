@@ -5,7 +5,7 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
 **先读文档：**
 - **Windows / Linux 真实架构**：`desktop/HOST-PROTOCOL.md`（宿主协议）、`desktop/docs/ARCHITECTURE-RULES.md`（前端分层规则）、`WINDOWS-PORT.md`。
 - **物理模型与表面约定**：`ARCHITECTURE.md` 仅参考 **§1–§3（物理模型与管线）** 与 **§7.7（表面一致性）**；该文档其余部分（§0、§7 界面、Swift/Metal）为上游 macOS 旧实现，不代表当前桌面端。
-- **按需查阅**：发版与打包见 `docs/RELEASE-RUNBOOK.md`；完整验证矩阵与 CI/GPU 核对细则见 `docs/VERIFY-CHECKLIST.md`；维护者本机路径/硬件/代理见本地未入库的 `AGENTS.local.md`（若存在）。
+- **按需查阅**：全局文档导航见 `docs/README.md`；发版与打包见 `docs/RELEASE-RUNBOOK.md`；完整验证矩阵与 CI/GPU 核对细则见 `docs/VERIFY-CHECKLIST.md`；维护者本机路径/硬件/代理见本地未入库的 `AGENTS.local.md`（若存在）。
 
 ---
 
@@ -123,7 +123,7 @@ cd desktop && npm run dev
 ### 约定
 - 注释写明 **why** 和**实测数据**；前端为 React + TypeScript，跨线程状态放 Rust（`desktop/src-tauri/`），引擎为 C++20 且 ABI 边界 `noexcept`。
 - 新增回归测试先证明在旧代码上变红，再证明修复后变绿；提交信息里记录实际跑过的最小验证门禁。
-- 涉及界面变化时若与 `screenshots/` 不符需在提交中说明；替换主 README 截图（`Screenshot_English.png` / `Screenshot_ZH_HANS.png`）前先征询维护者，且绝不重采样 1:1 颗粒样图。
+- 涉及界面变化时若与 `screenshots/` 不符需在提交中说明；替换主 README 截图（`Screenshot_English.webp` / `Screenshot_ZH_HANS.webp`）前先征询维护者，且绝不重采样 1:1 颗粒样图。
 
 ### Do not（硬红线）
 - **未经维护者明确说「发布」，绝不发布**（不跑 `gh release create`，不手动触发 `publish_windows`；修 bug 或合 PR 不是发布，也不得随意改动 6 处版本号）。详见 `docs/RELEASE-RUNBOOK.md`。

@@ -11,10 +11,10 @@ Related documents:
 
 - `engine/PORT_COVERAGE.md` -- what of the API spec runs on Vulkan, what is
   refused, what was verified and how.
-- `engine/PORT_PLAN.md` -- the handoff for the five refused features.
-- `engine/PORT_NOTES.md` -- the running log of this port.
+- `docs/archive/PORT_PLAN.md` -- the handoff for the five refused features.
+- `docs/archive/PORT_NOTES.md` -- the running log of this port.
 - `engine/WINDOWS.md`, `WINDOWS_DESKTOP.md`, `WINDOWS_NATIVE_RAW.md`,
-  `WINDOWS_FEATURE_COVERAGE.md` -- the original Windows port (native MSVC/MinGW
+  `docs/archive/WINDOWS_FEATURE_COVERAGE.md` -- the original Windows port (native MSVC/MinGW
   builds with `build-windows.ps1`, the Win32 viewer, its acceptance on an RTX
   5070 Ti). Still valid for a native Windows build; the cross-build below is
   the path the desktop app packages.
@@ -205,7 +205,7 @@ A minimal client is `engine/tests/host_smoke.py` (`class Host`): write
 
 Scene latitude, Cineon DI, film edge/date back, BW product stocks and per-photo
 Lensfun correction are implemented and have targeted RTX 5070 Ti tests.
-`WINDOWS_FULL_MIGRATION_PLAN.md` tracks broader migration and release validation.
+`docs/archive/WINDOWS_FULL_MIGRATION_PLAN.md` tracks broader migration and release validation.
 Contrast/tone masks and HDR output remain disabled upstream as well. HEIC is
 SDR HEVC input, EXR is flat RGB/Y input; unsupported variants fail explicitly.
 Windows Lensfun calibration is an equivalent feature, not a claim of numerical

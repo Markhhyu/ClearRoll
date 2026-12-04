@@ -293,9 +293,9 @@ document nobody can check:
   "license": "CC-BY-SA-4.0",
   "author": {
     "name": "SpektraLab documentation",
-    "url": "https://github.com/Markhhyu/SpektraLab-Windows"
+    "url": "https://github.com/Markhhyu/ClearRoll"
   },
-  "homepage": "https://github.com/Markhhyu/SpektraLab-Windows",
+  "homepage": "https://github.com/Markhhyu/ClearRoll",
   "description": "Example only. A demonstration preset pack for the L1 format; it ships no payload and cannot be installed. It is not a film measurement and claims nothing about how any stock renders.",
   "provenance": {
     "status": "unsourced",
