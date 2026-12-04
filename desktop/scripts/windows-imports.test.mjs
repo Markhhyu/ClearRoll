@@ -95,7 +95,7 @@ test('system DLLs cover the host allow-list, node.exe and onnxruntime API sets',
   for (const name of ['kernel32.dll', 'SHELL32.dll', 'bcrypt.dll', 'api-ms-win-crt-runtime-l1-1-0.dll']) {
     assert.equal(isWindowsSystemDll(name), true, name);
   }
-  // node.exe v24.19.0 win-x64, beyond the host allow-list.
+  // node.exe v24.23.0 win-x64, beyond the host allow-list.
   for (const name of ['CRYPT32.dll', 'dbghelp.dll', 'IPHLPAPI.DLL', 'USERENV.dll']) {
     assert.equal(isWindowsSystemDll(name), true, name);
   }

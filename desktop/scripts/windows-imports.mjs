@@ -10,7 +10,7 @@
 //
 // The host allow-list is the same expression as build-windows-cross.sh.
 // The payload check is wider on purpose. Measured 2026-12-03:
-//   node.exe v24.19.0 win-x64 (sha256 3602f2bb…) imports ADVAPI32, CRYPT32,
+//   node.exe v24.23.0 win-x64 (sha256 1a86b01b…) imports ADVAPI32, CRYPT32,
 //   dbghelp, IPHLPAPI, KERNEL32, ole32, SHELL32, USER32, USERENV, WINMM, WS2_32
 //   and no VC++ runtime.
 //   onnxruntime.dll from Microsoft.ML.OnnxRuntime.DirectML 1.20.1

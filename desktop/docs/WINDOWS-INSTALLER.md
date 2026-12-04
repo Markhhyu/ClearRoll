@@ -22,7 +22,7 @@ identify the tested build. This procedure does not need a push, tag or release.
    Pull the LFS model in the build checkout and use the project's ONNX
    Runtime setup before staging. An already-staged host is suitable only if
    it was built from the same source being checked.
-2. In an x64 MSVC Developer PowerShell with Rust stable and Node 24.19.0,
+2. In an x64 MSVC Developer PowerShell with Rust stable and Node 24.23.0,
    run the following from the repository root. The GNU-only workstation
    can build the installer using the MinGW instructions below, but must not
    substitute a compile-only check for the MSVC test result.
@@ -107,7 +107,7 @@ The same script runs natively on Windows when the toolchain is MinGW rather than
 ```powershell
 $env:PATH = "$env:USERPROFILE\.cargo\bin;C:\Program Files (x86)\NSIS;" + $env:PATH
 $env:SPEKTRALAB_WIN_TOOLCHAIN = 'gnu'                                    # otherwise it asks for MSVC
-$env:SPEKTRALAB_NODE_RUNTIME = '...\node-v24.19.0-win-x64\node.exe'      # build-agent verifies this exact version
+$env:SPEKTRALAB_NODE_RUNTIME = '...\node-v24.23.0-win-x64\node.exe'      # build-agent verifies this exact version
 npm run package:win -- --host-dir ..\build\host-win-x64
 ```
 
@@ -187,7 +187,7 @@ green, and the mask control silently falling back to its colour matte.
 The first run downloads three things:
 - crates;
 - Tauri's NSIS plugin `nsis_tauri_utils.dll` (hash-checked by Tauri);
-- Node v24.19.0's `win-x64/node.exe` for the bundled CLI, cached in
+- Node v24.23.0's `win-x64/node.exe` for the bundled CLI, cached in
   `desktop/.cache/` and checked against the SHA-256 that nodejs.org publishes.
   A cross build cannot ship the Mac's own `node`, which the script used to do
   implicitly (`build-agent.mjs --target=win32`).
