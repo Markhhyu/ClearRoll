@@ -1309,6 +1309,22 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload) {
     }
     Running running(s->id, optional_string(q.params, "progress_id"));
     apply_snapshot(s, q.params, req.no_film);
+    spkhost::SubjectSource subject_source;
+    bool want_subject_source = false;
+    for (const auto& layer : local_layers) if (layer.kind == 2) want_subject_source = true;
+    if (want_subject_source) {
+        std::string source_error;
+        if (ensure_subject_source(*s, req, source_error)) subject_source = subject_source_of(*s);
+    }
+    LocalPassTiming local;
+    bool gpu_local = false;
+    if (!local_layers.empty()) {
+        const uint32_t approx = req.long_edge ? req.long_edge : 2048u;
+        gpu_local = spkhost::prepare_gpu_local_layers(
+            local_layers, approx, approx, subject_mask_cache_key(*s, req.geometry),
+            subject_source.rgb ? &subject_source : nullptr, req.local_layers, &local.mask_ms);
+        if (gpu_local) local.mask_ms += 0.0;
+    }
     spk::view::Result v;
     std::string error;
     if (!spk::view::render(s->handle, req, v, error)) {
@@ -1328,18 +1344,15 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload) {
     if (s->pair_source) r.set("pair_info", pair_display_info(*s));
     const double render_ms = ms_since(started);
     payload = std::move(v.pixels);
-    spkhost::SubjectSource subject_source;
-    bool want_subject_source = false;
-    for (const auto& layer : local_layers) if (layer.kind == 2) want_subject_source = true;
-    if (want_subject_source) {
-        std::string source_error;
-        if (ensure_subject_source(*s, req, source_error)) subject_source = subject_source_of(*s);
+    if (!local_layers.empty()) {
+        if (gpu_local) {
+            local.grade_ms = v.local_ms;
+        } else {
+            grade_rgba_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
+                              req.rgba16, payload, subject_mask_cache_key(*s, req.geometry),
+                              subject_source.rgb ? &subject_source : nullptr, &local);
+        }
     }
-    LocalPassTiming local;
-    if (!local_layers.empty())
-        grade_rgba_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
-                          req.rgba16, payload, subject_mask_cache_key(*s, req.geometry),
-                          subject_source.rgb ? &subject_source : nullptr, &local);
     Json timings = view_timings(v, ms_since(started));
     timings.set("render", number(render_ms));
     note_local_timings(timings, local);
@@ -1860,6 +1873,14 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         }
         Json snapshot = Json::object(); snapshot.set("params", fitted); apply_snapshot(s, snapshot);
     }
+    LocalPassTiming pre_local;
+    bool gpu_local = false;
+    if (!local_layers.empty() && !cineon) {
+        const uint32_t approx = req.proof_long_edge ? req.proof_long_edge : (req.long_edge ? req.long_edge : 4096u);
+        gpu_local = spkhost::prepare_gpu_local_layers(
+            local_layers, approx, approx, subject_mask_cache_key(*s, req.geometry),
+            subject_source.rgb ? &subject_source : nullptr, req.local_layers, &pre_local.mask_ms);
+    }
     spk::view::Result v;
     if (!spk::view::render(s->handle, req, v, error)) {
         check_cancelled(); throw HostError{"engine_error", error};
@@ -1869,10 +1890,16 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     if (proof_payload) {
         *proof_payload = std::move(v.pixels);
         LocalPassTiming proof_local;
-        if (!local_layers.empty())
-            grade_rgba_pixels(transform(req.proof_display, req.proof_display), local_layers, v.width, v.height,
-                              false, *proof_payload, subject_mask_cache_key(*s, req.geometry),
-                              subject_source.rgb ? &subject_source : nullptr, &proof_local);
+        if (!local_layers.empty()) {
+            if (gpu_local) {
+                proof_local.mask_ms = pre_local.mask_ms;
+                proof_local.grade_ms = v.local_ms;
+            } else {
+                grade_rgba_pixels(transform(req.proof_display, req.proof_display), local_layers, v.width, v.height,
+                                  false, *proof_payload, subject_mask_cache_key(*s, req.geometry),
+                                  subject_source.rgb ? &subject_source : nullptr, &proof_local);
+            }
+        }
         // The proof is the export's own pixels, so the card shown here is the
         // card the file gets.
         if (instant_frame_active) {
@@ -1920,10 +1947,16 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     if (v.pixels.size() != size_t(v.width) * v.height * (req.rgba16 ? 6 : 3))
         throw HostError{"internal", "GPU export returned invalid RGB size"};
     LocalPassTiming export_local;
-    if (!local_layers.empty())
-        grade_rgb_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
-                         req.rgba16, v.pixels, subject_mask_cache_key(*s, req.geometry),
-                         subject_source.rgb ? &subject_source : nullptr, &export_local);
+    if (!local_layers.empty()) {
+        if (gpu_local) {
+            export_local.mask_ms = pre_local.mask_ms;
+            export_local.grade_ms = v.local_ms;
+        } else {
+            grade_rgb_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
+                             req.rgba16, v.pixels, subject_mask_cache_key(*s, req.geometry),
+                             subject_source.rgb ? &subject_source : nullptr, &export_local);
+        }
+    }
     if (instant_frame_active) {
         const uint32_t foot = spkhost::instant_frame_foot(v.width, v.height, instant_frame);
         uint8_t paper_rgb[3], ink[3];

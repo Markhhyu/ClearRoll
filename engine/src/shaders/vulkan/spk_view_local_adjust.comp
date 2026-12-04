@@ -1,0 +1,139 @@
+#version 450
+layout(local_size_x = 256) in;
+
+layout(binding = 0, std430) buffer Pixels { float v[]; } px;
+layout(binding = 1, std430) readonly buffer Meta { uint v[]; } meta;
+layout(binding = 2, std430) readonly buffer Layers { float v[]; } layers;
+layout(binding = 3, std430) readonly buffer Masks { float v[]; } masks;
+
+const uint kLayerStride = 24u;
+const float kMidGrey = 0.18;
+
+float smooth01(float v) {
+    float t = clamp(v, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+float luminance_rec2020(vec3 c) {
+    return 0.2627 * c.r + 0.6780 * c.g + 0.0593 * c.b;
+}
+
+float sample_grid(uint offset, uint mw, uint mh, float nx, float ny) {
+    if (mw == 0u || mh == 0u) return 0.0;
+    float px_coord = clamp(nx * float(mw) - 0.5, 0.0, float(mw - 1u));
+    float py_coord = clamp(ny * float(mh) - 0.5, 0.0, float(mh - 1u));
+    uint x0 = uint(px_coord);
+    uint y0 = uint(py_coord);
+    uint x1 = (x0 + 1u < mw) ? (x0 + 1u) : x0;
+    uint y1 = (y0 + 1u < mh) ? (y0 + 1u) : y0;
+    float fx = px_coord - float(x0);
+    float fy = py_coord - float(y0);
+    float s00 = masks.v[offset + y0 * mw + x0];
+    float s10 = masks.v[offset + y0 * mw + x1];
+    float s01 = masks.v[offset + y1 * mw + x0];
+    float s11 = masks.v[offset + y1 * mw + x1];
+    return mix(mix(s00, s10, fx), mix(s01, s11, fx), fy);
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) +
+             gl_GlobalInvocationID.x;
+    uint w = meta.v[0];
+    uint h = meta.v[1];
+    uint layer_count = meta.v[2];
+    if (i >= w * h || layer_count == 0u) return;
+
+    uint x = i % w;
+    uint y = i / w;
+    float nx = (float(x) + 0.5) / float(w);
+    float ny = (float(y) + 0.5) / float(h);
+    float aspect = float(w) / float(h);
+
+    vec3 rgb = clamp(vec3(px.v[3u * i], px.v[3u * i + 1u], px.v[3u * i + 2u]), vec3(0.0), vec3(1.0));
+
+    for (uint li = 0u; li < layer_count; ++li) {
+        uint base = li * kLayerStride;
+        uint kind = floatBitsToUint(layers.v[base + 0u]);
+        uint invert = floatBitsToUint(layers.v[base + 1u]);
+        uint mask_offset = floatBitsToUint(layers.v[base + 2u]);
+        uint mask_w = floatBitsToUint(layers.v[base + 3u]);
+        uint mask_h = floatBitsToUint(layers.v[base + 4u]);
+
+        float weight = 0.0;
+        if (kind == 0u) {
+            float x0 = layers.v[base + 5u];
+            float y0 = layers.v[base + 6u];
+            float x1 = layers.v[base + 7u];
+            float y1 = layers.v[base + 8u];
+            float feather = layers.v[base + 13u];
+            float dx = x1 - x0;
+            float dy = y1 - y0;
+            float len2 = dx * dx + dy * dy;
+            float t = (len2 < 1e-9) ? (nx >= x0 ? 1.0 : 0.0)
+                                    : ((nx - x0) * dx + (ny - y0) * dy) / len2;
+            float fe = clamp(feather, 0.02, 1.0);
+            weight = smooth01((t - (1.0 - fe) * 0.5) / fe);
+        } else if (kind == 1u) {
+            float cx = layers.v[base + 9u];
+            float cy = layers.v[base + 10u];
+            float radius = layers.v[base + 11u];
+            float radius_y = layers.v[base + 12u];
+            float feather = layers.v[base + 13u];
+            float dx = nx - cx;
+            float dy = (ny - cy) * (radius_y > 0.0 ? (radius / radius_y) : aspect);
+            float d = sqrt(dx * dx + dy * dy) / max(radius, 1e-3);
+            float edge = max(feather * 0.5, 1e-3);
+            weight = smooth01((1.0 - d) / edge);
+        } else if (kind == 2u) {
+            float feather = layers.v[base + 13u];
+            float edge = max(feather, 1e-3) * 0.25;
+            float sdf = sample_grid(mask_offset, mask_w, mask_h, nx, ny);
+            weight = smooth01(0.5 + sdf / (2.0 * edge));
+        } else {
+            weight = sample_grid(mask_offset, mask_w, mask_h, nx, ny);
+        }
+        if (invert != 0u) weight = 1.0 - weight;
+        if (weight <= 1e-6) continue;
+
+        float exposure_ev = layers.v[base + 14u];
+        float contrast = layers.v[base + 15u];
+        float saturation = layers.v[base + 16u];
+        float temperature = layers.v[base + 17u];
+        float tint = layers.v[base + 18u];
+        float highlights = layers.v[base + 19u];
+        float shadows = layers.v[base + 20u];
+
+        if (exposure_ev != 0.0) {
+            rgb *= exp2(exposure_ev * weight);
+        }
+        if (temperature != 0.0 || tint != 0.0) {
+            float t = (temperature / 100.0) * weight;
+            float g = (tint / 100.0) * weight;
+            rgb.r *= (1.0 + 0.25 * t) * (1.0 + 0.05 * g);
+            rgb.g *= (1.0 - 0.20 * g);
+            rgb.b *= (1.0 - 0.25 * t) * (1.0 + 0.05 * g);
+        }
+        if (contrast != 0.0) {
+            float factor = 1.0 + (contrast / 100.0) * weight;
+            rgb = vec3(kMidGrey) + (rgb - vec3(kMidGrey)) * factor;
+        }
+        if (highlights != 0.0 || shadows != 0.0) {
+            float luma = luminance_rec2020(rgb);
+            float hi = clamp((luma - kMidGrey) / (1.0 - kMidGrey), 0.0, 1.0);
+            float sh = 1.0 - clamp(luma / kMidGrey, 0.0, 1.0);
+            float factor = (1.0 + (highlights / 100.0) * weight * hi) *
+                           (1.0 + (shadows / 100.0) * weight * sh);
+            rgb *= factor;
+        }
+        if (saturation != 0.0) {
+            float luma = luminance_rec2020(rgb);
+            float factor = 1.0 + (saturation / 100.0) * weight;
+            rgb = vec3(luma) + (rgb - vec3(luma)) * factor;
+        }
+        rgb = max(rgb, vec3(0.0));
+    }
+
+    px.v[3u * i] = rgb.r;
+    px.v[3u * i + 1u] = rgb.g;
+    px.v[3u * i + 2u] = rgb.b;
+}

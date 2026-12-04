@@ -11,6 +11,22 @@
 #include "spektrafilm/spk_engine.h"
 
 namespace spk::view {
+struct LocalLayer {
+    uint32_t kind = 0; // 0=linear, 1=radial, 2=subject (SDF), 3=brush (weight)
+    float x0 = 0.5f, y0 = 0.0f, x1 = 0.5f, y1 = 1.0f;
+    float cx = 0.5f, cy = 0.5f, radius = 0.5f, radius_y = 0.0f;
+    float feather = 0.35f;
+    bool invert = false;
+    float exposure_ev = 0.0f;
+    float contrast = 0.0f;
+    float saturation = 0.0f;
+    float temperature = 0.0f;
+    float tint = 0.0f;
+    float highlights = 0.0f;
+    float shadows = 0.0f;
+    uint32_t mask_w = 0, mask_h = 0;
+    std::vector<float> mask_data;
+};
 struct Request {
     std::string tier = "full";
     Json adjustments = Json::object();
@@ -30,6 +46,7 @@ struct Request {
     // Per-request source choice, not an engine parameter. Cineon rejects it.
     // The resident decode is graded/cropped normally; film caches stay intact.
     bool no_film = false;
+    std::vector<LocalLayer> local_layers;
 };
 struct Result {
     uint32_t width = 0, height = 0, source_width = 0, source_height = 0;
@@ -37,7 +54,7 @@ struct Result {
     // No row padding or trailing GPU word padding is exposed to the caller.
     std::vector<uint8_t> pixels;
     bool print_cached = false;
-    double print_ms = 0, post_ms = 0, readback_ms = 0;
+    double print_ms = 0, post_ms = 0, readback_ms = 0, local_ms = 0;
     uint32_t file_width = 0, file_height = 0;
     uint32_t moved_pixels = 0, clipped_pixels = 0, outside_pixels = 0;
     std::vector<uint8_t> preview_rgb; // dedicated DI's reduced sRGB second TIFF page

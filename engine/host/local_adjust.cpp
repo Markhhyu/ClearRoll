@@ -245,7 +245,79 @@ bool local_grade_is_double() {
     return env && std::strcmp(env, "double") == 0;
 }
 
+bool local_grade_gpu_enabled() {
+    const char* env = std::getenv("SPEKTRALAB_LOCAL_GPU");
+    return !env || std::strcmp(env, "0") != 0;
+}
+
 }  // namespace
+
+bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
+                              uint32_t approx_w, uint32_t approx_h,
+                              const std::string& mask_key,
+                              const SubjectSource* source,
+                              std::vector<spk::view::LocalLayer>& out,
+                              double* mask_ms) {
+    out.clear();
+    if (mask_ms) *mask_ms = 0.0;
+    if (layers.empty()) return true;
+    if (local_grade_is_double() || !local_grade_gpu_enabled()) return false;
+
+    const auto started = std::chrono::steady_clock::now();
+    bool has_subject = false;
+    for (const LocalLayer& layer : layers)
+        if (layer.kind == 2) has_subject = true;
+
+    SubjectMask subject;
+    if (has_subject) {
+        if (!source || !source->rgb || source->width == 0 || source->height == 0)
+            return false;
+        subject = build_subject_mask(nullptr, source->width, source->height, mask_key, source);
+        if (subject.w == 0 || subject.h == 0 || subject.sdf.empty())
+            return false;
+    }
+
+    out.reserve(layers.size());
+    const uint32_t bw = std::max(1u, approx_w);
+    const uint32_t bh = std::max(1u, approx_h);
+    for (const LocalLayer& src : layers) {
+        spk::view::LocalLayer dst;
+        dst.kind = uint32_t(src.kind);
+        dst.x0 = float(src.x0);
+        dst.y0 = float(src.y0);
+        dst.x1 = float(src.x1);
+        dst.y1 = float(src.y1);
+        dst.cx = float(src.cx);
+        dst.cy = float(src.cy);
+        dst.radius = float(src.radius);
+        dst.radius_y = float(src.radius_y);
+        dst.feather = float(src.feather);
+        dst.invert = src.invert;
+        dst.exposure_ev = float(src.exposure_ev);
+        dst.contrast = float(src.contrast);
+        dst.saturation = float(src.saturation);
+        dst.temperature = float(src.temperature);
+        dst.tint = float(src.tint);
+        dst.highlights = float(src.highlights);
+        dst.shadows = float(src.shadows);
+        if (src.kind == 2) {
+            dst.mask_w = subject.w;
+            dst.mask_h = subject.h;
+            dst.mask_data = subject.sdf;
+        } else if (src.kind == 3) {
+            BrushMask bm = build_brush_mask(src, bw, bh);
+            dst.mask_w = bm.w;
+            dst.mask_h = bm.h;
+            dst.mask_data = std::move(bm.data);
+        }
+        out.push_back(std::move(dst));
+    }
+    if (mask_ms) {
+        *mask_ms = std::chrono::duration<double, std::milli>(
+                       std::chrono::steady_clock::now() - started).count();
+    }
+    return true;
+}
 
 unsigned local_worker_count(uint32_t rows, uint32_t cols) {
     return local_thread_count(rows, cols);

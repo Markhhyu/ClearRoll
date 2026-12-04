@@ -3,6 +3,7 @@
 #include "pipeline/view_process.hpp"
 #include "core/colour.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -345,5 +346,174 @@ void residency_tests(const std::string& resources){
  check(residency_files()==files_before&&ledger().at("suspended_bytes").as_double()==0,"closing suspended session leaked temporary file");
  std::puts("view residency: exact random pixels, aliases, rollback, automatic restore, RNG continuation and suspended-close cleanup passed");
 }
+
+void local_adjust_tests(const std::string& resources){
+ std::string e;std::unique_ptr<gpu::Gpu> gpu(gpu::Gpu::create_vulkan(resources+"/vulkan",e));check(bool(gpu),e);
+ Blob blob;Colour colour;check(blob.open(resources+"/spektrafilm_constants.bin",e)&&colour.init(blob,e),e);
+ const uint32_t W=96,H=64;std::vector<uint16_t> px(size_t(W)*H*4);
+ for(uint32_t y=0;y<H;++y)for(uint32_t x=0;x<W;++x){
+  size_t i=size_t(y)*W+x;
+  px[4*i]=uint16_t(((x*701+y*331)%65535));
+  px[4*i+1]=uint16_t(((x*419+y*887)%65535));
+  px[4*i+2]=uint16_t(((x*173+y*599)%65535));
+  px[4*i+3]=65535;
+ }
+ Image packed;packed.w=W;packed.h=H;packed.c=2;
+ packed.buf=gpu->upload_persistent(px.data(),px.size()*2,e);check(bool(packed.buf),e);
+
+ auto cpu_ref_grade=[&](const std::vector<float>& lin_in,const std::vector<view::LocalLayer>& layers){
+  auto clamp01=[](double v){return v<0.?0.:(v>1.?1.:v);};
+  auto smooth01=[&](double v){double t=clamp01(v);return t*t*(3.-2.*t);};
+  auto sample_grid=[&](const view::LocalLayer& l,double nx,double ny){
+   if(l.mask_w==0||l.mask_h==0||l.mask_data.empty())return 0.0;
+   double px_c=std::clamp(nx*double(l.mask_w)-0.5,0.0,double(l.mask_w-1));
+   double py_c=std::clamp(ny*double(l.mask_h)-0.5,0.0,double(l.mask_h-1));
+   uint32_t x0=uint32_t(px_c),y0=uint32_t(py_c);
+   uint32_t x1=x0+1<l.mask_w?x0+1:x0,y1=y0+1<l.mask_h?y0+1:y0;
+   double fx=px_c-double(x0),fy=py_c-double(y0);
+   auto at=[&](uint32_t xx,uint32_t yy){return double(l.mask_data[size_t(yy)*l.mask_w+xx]);};
+   return (at(x0,y0)*(1.-fx)+at(x1,y0)*fx)*(1.-fy)+(at(x0,y1)*(1.-fx)+at(x1,y1)*fx)*fy;
+  };
+  std::vector<float> out=lin_in;
+  double aspect=double(W)/double(H);
+  for(uint32_t y=0;y<H;++y)for(uint32_t x=0;x<W;++x){
+   float* p=&out[(size_t(y)*W+x)*3];
+   double nx=(double(x)+0.5)/double(W),ny=(double(y)+0.5)/double(H);
+   for(const auto& l:layers){
+    double weight=0.0;
+    if(l.kind==0){
+     double dx=l.x1-l.x0,dy=l.y1-l.y0,len2=dx*dx+dy*dy;
+     double t=len2<1e-9?(nx>=l.x0?1.:0.):((nx-l.x0)*dx+(ny-l.y0)*dy)/len2;
+     double fe=std::min(1.,std::max(double(l.feather),0.02));
+     weight=smooth01((t-(1.-fe)/2.)/fe);
+    }else if(l.kind==1){
+     double dx=nx-l.cx,dy=(ny-l.cy)*(l.radius_y>0.f?double(l.radius)/double(l.radius_y):aspect);
+     double d=std::sqrt(dx*dx+dy*dy)/std::max(double(l.radius),1e-3);
+     double edge=std::max(double(l.feather)*0.5,1e-3);
+     weight=smooth01((1.-d)/edge);
+    }else if(l.kind==2){
+     double edge=std::max(double(l.feather),1e-3)*0.25;
+     weight=smooth01(0.5+sample_grid(l,nx,ny)/(2.*edge));
+    }else{
+     weight=sample_grid(l,nx,ny);
+    }
+    if(l.invert)weight=1.-weight;
+    if(weight<=1e-6)continue;
+    if(l.exposure_ev!=0.f){float g=float(std::exp2(double(l.exposure_ev)*weight));p[0]*=g;p[1]*=g;p[2]*=g;}
+    if(l.temperature!=0.f||l.tint!=0.f){
+     double t=double(l.temperature)/100.*weight,g=double(l.tint)/100.*weight;
+     p[0]=float(double(p[0])*(1.+0.25*t)*(1.+0.05*g));
+     p[1]=float(double(p[1])*(1.-0.20*g));
+     p[2]=float(double(p[2])*(1.-0.25*t)*(1.+0.05*g));
+    }
+    if(l.contrast!=0.f){
+     double f=1.+double(l.contrast)/100.*weight;
+     for(int c=0;c<3;++c)p[c]=float(0.18+(double(p[c])-0.18)*f);
+    }
+    if(l.highlights!=0.f||l.shadows!=0.f){
+     double luma=0.2627*p[0]+0.6780*p[1]+0.0593*p[2];
+     double hi=clamp01((luma-0.18)/(1.-0.18)),sh=1.-clamp01(luma/0.18);
+     double f=(1.+double(l.highlights)/100.*weight*hi)*(1.+double(l.shadows)/100.*weight*sh);
+     for(int c=0;c<3;++c)p[c]=float(double(p[c])*f);
+    }
+    if(l.saturation!=0.f){
+     double luma=0.2627*p[0]+0.6780*p[1]+0.0593*p[2];
+     double f=1.+double(l.saturation)/100.*weight;
+     for(int c=0;c<3;++c)p[c]=float(luma+(double(p[c])-luma)*f);
+    }
+    for(int c=0;c<3;++c)if(p[c]<0.f)p[c]=0.f;
+   }
+  }
+  return out;
+ };
+
+ std::vector<view::LocalLayer> layers(4);
+ layers[0].kind=0;layers[0].x0=0.1f;layers[0].y0=0.15f;layers[0].x1=0.9f;layers[0].y1=0.85f;
+ layers[0].feather=0.4f;layers[0].exposure_ev=0.65f;layers[0].temperature=22.f;layers[0].tint=-14.f;
+ layers[1].kind=1;layers[1].cx=0.45f;layers[1].cy=0.55f;layers[1].radius=0.35f;layers[1].radius_y=0.22f;
+ layers[1].feather=0.5f;layers[1].invert=true;layers[1].contrast=18.f;layers[1].saturation=-25.f;
+ layers[2].kind=2;layers[2].feather=0.35f;layers[2].mask_w=24;layers[2].mask_h=16;
+ layers[2].mask_data.resize(24*16);
+ for(uint32_t y=0;y<16;++y)for(uint32_t x=0;x<24;++x){
+  double dx=(x+0.5)/24.-0.5,dy=(y+0.5)/16.-0.5;
+  layers[2].mask_data[y*24+x]=float(0.18-std::hypot(dx,dy));
+ }
+ layers[2].highlights=-30.f;layers[2].shadows=35.f;
+ layers[3].kind=3;layers[3].invert=false;layers[3].mask_w=32;layers[3].mask_h=24;
+ layers[3].mask_data.resize(32*24);
+ for(uint32_t y=0;y<24;++y)for(uint32_t x=0;x<32;++x)
+  layers[3].mask_data[y*32+x]=float(std::clamp(1.-std::hypot((x+0.5)/32.-0.3,(y+0.5)/24.-0.7)*2.5,0.,1.));
+ layers[3].exposure_ev=-0.4f;layers[3].saturation=30.f;
+
+ // Invalid >16 layers rejected.
+ {
+  view::Request bad;bad.local_layers.resize(17);bad.target_space="sRGB";
+  Json tf=json("{\"source_color_space\":\"ProPhoto RGB\",\"target_color_space\":\"sRGB\",\"source_cctf_mode\":1,\"target_cctf_mode\":0,\"matrix\":[1,0,0,0,1,0,0,0,1]}");
+  view::Result br;
+  check(!view::process(gpu.get(),packed,bad,tf,nullptr,0,br,e),"more than 16 local layers accepted");
+ }
+
+ struct Case{const char* space;const char* tf;bool rgba16;uint32_t ch;};
+ const Case cases[]={
+  {"sRGB","{\"source_color_space\":\"ProPhoto RGB\",\"target_color_space\":\"sRGB\",\"source_cctf_mode\":1,\"target_cctf_mode\":0,\"matrix\":[1,0,0,0,1,0,0,0,1]}",false,4},
+  {"sRGB","{\"source_color_space\":\"ProPhoto RGB\",\"target_color_space\":\"sRGB\",\"source_cctf_mode\":1,\"target_cctf_mode\":0,\"matrix\":[1,0,0,0,1,0,0,0,1]}",true,4},
+  {"Display P3","{\"source_color_space\":\"ProPhoto RGB\",\"target_color_space\":\"Display P3\",\"source_cctf_mode\":1,\"target_cctf_mode\":0,\"matrix\":[0.8225,0.0332,0.0171,0.1774,0.9669,0.0724,0.0001,-0.0001,0.9105]}",true,4},
+  {"ProPhoto RGB","{\"source_color_space\":\"ProPhoto RGB\",\"target_color_space\":\"ProPhoto RGB\",\"source_cctf_mode\":1,\"target_cctf_mode\":1,\"matrix\":[1,0,0,0,1,0,0,0,1]}",true,4},
+  {"ProPhoto RGB","{\"source_color_space\":\"ProPhoto RGB\",\"target_color_space\":\"ProPhoto RGB\",\"source_cctf_mode\":1,\"target_cctf_mode\":1,\"matrix\":[1,0,0,0,1,0,0,0,1]}",true,3},
+ };
+ for(const auto& c:cases){
+  Json tf=json(c.tf);
+  view::Request base_q;base_q.target_space=c.space;base_q.rgba16=c.rgba16;base_q.output_channels=c.ch;
+  view::Request ref_q=base_q;ref_q.rgba16=true;
+  view::Request gpu_q=base_q;gpu_q.local_layers=layers;
+  view::Result base_r,ref_r,gpu_r,bypass_r;
+  check(view::process(gpu.get(),packed,base_q,tf,nullptr,0,base_r,e),e);
+  check(view::process(gpu.get(),packed,ref_q,tf,nullptr,0,ref_r,e),e);
+  check(view::process(gpu.get(),packed,base_q,tf,nullptr,0,bypass_r,e),e);
+  check(base_r.pixels==bypass_r.pixels,"empty local_layers changed output");
+  check(view::process(gpu.get(),packed,gpu_q,tf,nullptr,0,gpu_r,e),e);
+
+  // Build CPU reference from 16-bit pre-pack pixels -> linear -> cpu_ref_grade -> encode.
+  const size_t n=size_t(W)*H;
+  std::vector<float> lin(n*3);
+  for(size_t p=0;p<n;++p)for(uint32_t ch=0;ch<3;++ch){
+   size_t idx=p*c.ch+ch;
+   double enc=double(value(ref_r,idx))/65535.;
+   lin[p*3+ch]=float(colour.cctf_decode(enc,c.space));
+  }
+  std::vector<float> graded=cpu_ref_grade(lin,layers);
+  int maxerr=0;
+  for(size_t p=0;p<n;++p)for(uint32_t ch=0;ch<3;++ch){
+   double enc=colour.cctf_encode(double(graded[p*3+ch]),c.space);
+   if(c.rgba16){
+    int got=int(value(gpu_r,p*c.ch+ch));
+    int want=int(quant(enc));
+    maxerr=std::max(maxerr,std::abs(got-want));
+   }else{
+    int got=int(gpu_r.pixels[p*c.ch+ch]);
+    int want=int(uint8_t((uint32_t(quant(enc))*255u+32767u)/65535u));
+    maxerr=std::max(maxerr,std::abs(got-want));
+   }
+  }
+  std::printf("local_adjust parity [%s %s ch=%u]: maxerr=%d\n",c.space,c.rgba16?"16b":"8b",c.ch,maxerr);
+  const int limit=c.rgba16?3:1;
+  check(maxerr<=limit,std::string("GPU local_adjust parity exceeded ")+std::to_string(limit)+" in "+c.space+": "+std::to_string(maxerr));
+ }
+
+ if(const char* bench=std::getenv("SPEKTRALAB_BENCH_LOCAL");bench&&std::strcmp(bench,"1")==0){
+  const uint32_t BW=7028,BH=4688;
+  std::vector<uint16_t> big(size_t(BW)*BH*4,32768);
+  Image big_img;big_img.w=BW;big_img.h=BH;big_img.c=2;
+  big_img.buf=gpu->upload_persistent(big.data(),big.size()*2,e);check(bool(big_img.buf),e);
+  Json tf=json("{\"source_color_space\":\"ProPhoto RGB\",\"target_color_space\":\"sRGB\",\"source_cctf_mode\":1,\"target_cctf_mode\":0,\"matrix\":[1,0,0,0,1,0,0,0,1]}");
+  view::Request q;q.target_space="sRGB";q.rgba16=true;q.output_channels=3;
+  q.local_layers={layers[0],layers[1]};
+  view::Result warm,timed;
+  check(view::process(gpu.get(),big_img,q,tf,nullptr,0,warm,e),e);
+  check(view::process(gpu.get(),big_img,q,tf,nullptr,0,timed,e),e);
+  std::printf("BENCH 33MP (7028x4688, 2 layers): gpu_local_ms=%.2f ms (post_ms=%.2f ms)\n",timed.local_ms,timed.post_ms);
+ }
+ std::puts("local_adjust GPU shader: 4 layer kinds, sRGB/P3/ProPhoto identity, 8/16-bit RGB/RGBA parity and validation passed");
 }
-int main(int argc,char** argv){try{check(argc==2,"resource directory required");process_tests(argv[1]);cache_tests(argv[1]);proof_tests(argv[1]);cineon_tests(argv[1]);residency_tests(argv[1]);return 0;}catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}}
+}
+int main(int argc,char** argv){try{check(argc==2,"resource directory required");process_tests(argv[1]);cache_tests(argv[1]);proof_tests(argv[1]);cineon_tests(argv[1]);residency_tests(argv[1]);local_adjust_tests(argv[1]);return 0;}catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}}

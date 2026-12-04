@@ -1,8 +1,10 @@
 #include "view_process.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 namespace spk::view {
@@ -68,6 +70,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(req.output_channels!=3&&req.output_channels!=4){error="view: output_channels must be 3 or 4";return false;}
         if(device_output&&(!req.rgba16||req.output_channels!=4||req.proof_long_edge)){error="view: device output requires RGBA16";return false;}
         if(!req.adjustments.is_object()||!req.geometry.is_object()){error="view: adjustments and geometry must be objects";return false;}
+        if(req.local_layers.size()>16){error="view: local_layers supports at most 16 layers";return false;}
         const Json& a=req.adjustments;std::array<float,32> u{};
         u[0]=a.at("enabled").as_bool(true)?1.f:0.f;
         double t=number(a,"temperature",0,-100,100)/100,g=number(a,"tint",0,-100,100)/100;
@@ -166,6 +169,51 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             if(!gpu->read(stats.get(),0,counts,sizeof(counts),error))return false;
             result.moved_pixels=counts[0];result.clipped_pixels=counts[1];result.outside_pixels=counts[2];
             output_channels=4;bits=8;
+        }
+        if(!req.local_layers.empty()&&!device_output){
+            const auto local_started=Clock::now();
+            if(encode_mode==4){
+                const Json& final_tf=req.proof_long_edge?transform.at("proof"):transform;
+                const uint32_t cctf_mode=uint32_t(final_tf.at("target_cctf_mode").as_int());
+                if(cctf_mode>3){error="view: unsupported local-adjust transfer function";return false;}
+                Image next=allocate(gpu,w,h,error);if(!next.valid())return false;
+                uint32_t dm[]={uint32_t(current.elements()),cctf_mode};
+                if(!gpu->dispatch("spk_cctf_decode",{Arg::buf(current.buf),Arg::inline_bytes(dm,2),Arg::buf(next.buf)},current.elements(),error)||!gpu->flush(error))return false;
+                current=std::move(next);
+                encode_mode=cctf_mode;
+            }
+            constexpr size_t kLayerStride=24;
+            std::vector<float> layer_data(req.local_layers.size()*kLayerStride,0.0f);
+            std::vector<float> mask_data;
+            for(size_t li=0;li<req.local_layers.size();++li){
+                const LocalLayer& l=req.local_layers[li];
+                if(l.kind>3){error="view: invalid local layer kind";return false;}
+                if((l.kind==2||l.kind==3)&&l.mask_w>0&&l.mask_h>0&&l.mask_data.size()!=size_t(l.mask_w)*l.mask_h){
+                    error="view: invalid local layer mask dimensions";return false;
+                }
+                const uint32_t mask_offset=uint32_t(mask_data.size());
+                if(!l.mask_data.empty()&&l.mask_w>0&&l.mask_h>0)
+                    mask_data.insert(mask_data.end(),l.mask_data.begin(),l.mask_data.end());
+                float* dst=&layer_data[li*kLayerStride];
+                dst[0]=std::bit_cast<float>(l.kind);
+                dst[1]=std::bit_cast<float>(l.invert?1u:0u);
+                dst[2]=std::bit_cast<float>(mask_offset);
+                dst[3]=std::bit_cast<float>(l.mask_w);
+                dst[4]=std::bit_cast<float>(l.mask_h);
+                dst[5]=l.x0;dst[6]=l.y0;dst[7]=l.x1;dst[8]=l.y1;
+                dst[9]=l.cx;dst[10]=l.cy;dst[11]=l.radius;dst[12]=l.radius_y;
+                dst[13]=l.feather;
+                dst[14]=l.exposure_ev;dst[15]=l.contrast;dst[16]=l.saturation;
+                dst[17]=l.temperature;dst[18]=l.tint;dst[19]=l.highlights;dst[20]=l.shadows;
+            }
+            if(mask_data.empty())mask_data.push_back(0.0f);
+            auto layers_buf=gpu->upload(layer_data.data(),layer_data.size()*sizeof(float),error);
+            if(!layers_buf)return false;
+            auto masks_buf=gpu->upload(mask_data.data(),mask_data.size()*sizeof(float),error);
+            if(!masks_buf)return false;
+            uint32_t lm[]={w,h,uint32_t(req.local_layers.size()),0u};
+            if(!gpu->dispatch("spk_view_local_adjust",{Arg::buf(current.buf),Arg::inline_bytes(lm,4),Arg::buf(layers_buf),Arg::buf(masks_buf)},current.pixels(),error)||!gpu->flush(error))return false;
+            result.local_ms=ms(local_started);
         }
         const size_t bytes=size_t(w)*h*output_channels*(bits/8);
         // Vulkan storage writes and buffer copies operate on complete words.

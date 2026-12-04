@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "json.hpp"
+#include "pipeline/view.hpp"
 #include "subject_mask.hpp"
 
 namespace spkhost {
@@ -73,6 +74,17 @@ struct LocalGradeTiming {
 void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
                         const std::string& mask_key = {}, const SubjectSource* source = nullptr,
                         LocalGradeTiming* timing = nullptr);
+
+// Prepares GPU-side layer uniforms and pre-built subject/brush mask grids for
+// spk::view::Request::local_layers. Returns false when the caller should fall
+// back to apply_local_layers() on the CPU (e.g. SPEKTRALAB_LOCAL_GRADE=double,
+// SPEKTRALAB_LOCAL_GPU=0, or subject mask requires the rendered frame).
+bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
+                              uint32_t approx_w, uint32_t approx_h,
+                              const std::string& mask_key,
+                              const SubjectSource* source,
+                              std::vector<spk::view::LocalLayer>& out,
+                              double* mask_ms = nullptr);
 
 // Worker count for a row-parallel pass over `rows`*`cols` pixels.
 // SPEKTRALAB_LOCAL_THREADS=1 forces the serial path; unset uses one thread
