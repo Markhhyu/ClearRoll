@@ -284,7 +284,6 @@ export function PillMenu<T extends string | number>(p: {
   scrollable?: boolean;
 }) {
   const cur = p.options.find((o) => o.value === p.value);
-  let lastGroup: string | undefined;
   const pill = (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild disabled={p.disabled}>
@@ -298,9 +297,9 @@ export function PillMenu<T extends string | number>(p: {
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="menu" align="start" sideOffset={4}
           style={p.scrollable ? { maxHeight: 'min(360px, var(--radix-dropdown-menu-content-available-height))', overflowY: 'auto' } : undefined}>
-          {p.options.map((o) => {
-            const header = o.group && o.group !== lastGroup ? o.group : null;
-            lastGroup = o.group;
+          {p.options.map((o, i) => {
+            const prevGroup = i > 0 ? p.options[i - 1]?.group : undefined;
+            const header = o.group && o.group !== prevGroup ? o.group : null;
             return (
               <div key={String(o.value)}>
                 {header && <DropdownMenu.Label className="menu-label">{header}</DropdownMenu.Label>}
