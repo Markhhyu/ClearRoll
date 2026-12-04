@@ -1,0 +1,14 @@
+# Incremental C++20 formatting baseline for engine/.
+# Apply only to newly written or modified lines (e.g., `git clang-format`),
+# never mass-reformat untouched files.
+Language: Cpp
+Standard: c++20
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 115
+PointerAlignment: Left
+BreakBeforeBraces: Attach
+SortIncludes: Never
+ReflowComments: false
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortFunctionsOnASingleLine: InlineOnly

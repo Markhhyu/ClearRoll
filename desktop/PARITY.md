@@ -5,7 +5,7 @@ area. **ported** = the behaviour is here; **partial** = present with a stated
 gap; **stub** = the controls are drawn and disabled with the reason;
 **skipped** = deliberately not carried, with why.
 
-Source integration refreshed 2026-10-29: upstream PR #23 (`1e727cd`) merged with local memory milestone `bbf536d` and saved alignment/noFilm work `ec59666`. macOS 1.3.4 sources are included. See `docs/PR23-INTEGRATION-20261029.md` for current validation and intentional differences.
+Source integration refreshed 2026-10-29: upstream PR #23 (`1e727cd`) merged with local memory milestone `bbf536d` and saved alignment/noFilm work `ec59666`. macOS 1.3.4 sources are included. See `../docs/archive/PR23-INTEGRATION-20261029.md` for current validation and intentional differences.
 The 2026-10-06 refusal list is historical: scene placement, Cineon, film
 edge, date back and pairs now have native implementations. Capability gates
 still omit unsupported wire fields when an older host is used. Saved noFilm
@@ -16,8 +16,8 @@ in the UI; its capability gate still applies to current hosts too.
 
 These statuses describe source coverage, not newly passed platform or visual
 acceptance. Historical runtime evidence is in
-`engine/WINDOWS_MIGRATION_VALIDATION_20261018.md`; current gates and remaining
-work are in [the alignment checklist](MACOS-MAIN-ALIGNMENT-CHECKLIST-20261028.md).
+`docs/archive/WINDOWS_MIGRATION_VALIDATION_20261018.md`; current gates and remaining
+work are in [the alignment checklist](../docs/archive/MACOS-MAIN-ALIGNMENT-CHECKLIST-20261028.md).
 
 | Swift area | port | status | notes |
 |---|---|---|---|

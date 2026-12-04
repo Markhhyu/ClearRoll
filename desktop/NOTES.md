@@ -300,7 +300,7 @@ the substitute failed the quality gate. TIFF encoding is unchanged.
 
 Builds, performance boundaries, test evidence, the JPEG exception and the
 decision to retain serial batch export are recorded in
-[Windows wide-gamut validation](../engine/WINDOWS_WIDE_GAMUT.md). This iteration
+[Windows wide-gamut validation](../docs/archive/WINDOWS_WIDE_GAMUT.md). This iteration
 initially created a local validation build only. The user subsequently requested
 Git submission and a portable archive. The release uses the same validated
 app/host/shader binaries, adds matching source archives and dependency notices,

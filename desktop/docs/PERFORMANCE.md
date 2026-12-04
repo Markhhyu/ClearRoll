@@ -20,7 +20,18 @@ are useful context, not the budget.
 | preview warm | 34.6 ms | same |
 | full frame at view resolution | 158 ms | same |
 | TIFF16 export, 32.95 MP | 217 ms | unified export path, `DIFFERENCES.md` |
-| batch: three 32.95 MP TIFFs | 18.1 s → 5.8 s (3 lanes) | render-pool measurement |
+| batch: three 32.95 MP TIFFs | 18.1 s → 5.8 s (3.1×, render-pool measurement) | render-pool measurement |
+
+### Latest main measurements (post-PR #6 / #7, 2026-12-03/04, unbundled host)
+
+Measured on the reference RTX 4070 Laptop before packaging the next release (host/dev timings; full installed-UI budgets still require re-measurement on the packaged build):
+
+| stage | measured | notes |
+| --- | --- | --- |
+| RAW decode (OpenMP + fused pack) | ~0.6 s (vs 1.65 s single-threaded) | `ac6178c` off-heap large JPEG thumbnails eliminate post-JPEG CRT heap slowdown |
+| first live preview | steady ~255 ms | `802f928` one submit per kernel eliminates prior 841 ms bimodal stalls |
+| full-frame local adjustments | ~5.2 s → ~0.62 s | `544ea9a` float grade + LUT encode + multithreaded; now included in `timings_ms.total` (max 1 8-bit code diff vs double) |
+| first ISNet subject mask | ~10.6 s → ~1.1 s | `7557346` DirectML ONNX Runtime 1.20.1 + DirectML 1.15.2 (CPU fallback retained) |
 
 ## Budgets
 

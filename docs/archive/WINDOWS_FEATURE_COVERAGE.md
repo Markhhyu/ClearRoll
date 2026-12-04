@@ -85,10 +85,10 @@ tests are additional acceptance runs, not implied by the default CTest count.
 
 ## Reproduction and limits
 
-See [WINDOWS.md](WINDOWS.md) for build, CTest, synthetic fixture and feature
-commands; [WINDOWS_NATIVE_RAW.md](WINDOWS_NATIVE_RAW.md) for camera decode,
-TIFF and timing tools; and [WINDOWS_DESKTOP.md](WINDOWS_DESKTOP.md) for the
-offscreen window test. The [Qt frontend guide](../windows_UI/README.md) covers
+See [WINDOWS.md](../../engine/WINDOWS.md) for build, CTest, synthetic fixture and feature
+commands; [WINDOWS_NATIVE_RAW.md](../../engine/WINDOWS_NATIVE_RAW.md) for camera decode,
+TIFF and timing tools; and [WINDOWS_DESKTOP.md](../../engine/WINDOWS_DESKTOP.md) for the
+offscreen window test. The [Qt frontend guide](../../windows_UI/README.md) covers
 its independent SDK/build and real-RAW scene test. Camera inputs are supplied by the developer and are
 not bundled. Generated output directories must be fresh.
 
