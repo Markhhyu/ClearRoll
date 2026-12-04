@@ -1,7 +1,7 @@
-// copy-assets.mjs — the macOS app's data the interface reads, copied into
-// `public/assets/` (generated, gitignored) before `vite` runs:
-//   StockCatalog.json, the film covers, the licence texts.
-// One source of truth: edit them under modern_UI/, not here.
+// copy-assets.mjs — shared runtime assets copied into `public/` (generated,
+// gitignored) before `vite` runs:
+//   - StockCatalog.json, FilmCovers, licence texts (from modern_UI/ — SSOT)
+//   - PatrickHand & MaShanZheng fonts (from engine/resources_product/fonts/ — SSOT)
 
 import { cpSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -21,4 +21,19 @@ for (const f of readdirSync(resolve(app, 'Licenses'))) {
   const name = f === 'SpektraLab-GPL-3.0.txt' ? 'ClearRoll-GPL-3.0.txt' : f;
   cpSync(resolve(app, 'Licenses', f), resolve(out, 'licenses', name));
 }
-console.log('assets: copied to public/assets');
+
+// Instant-print caption fonts: single source of truth under engine/resources_product/fonts/.
+const fontsSrc = resolve(here, '../../engine/resources_product/fonts');
+const fontsOut = resolve(here, '../public/fonts');
+rmSync(fontsOut, { recursive: true, force: true });
+mkdirSync(fontsOut, { recursive: true });
+for (const f of [
+  'PatrickHand-Regular.ttf',
+  'PatrickHand-OFL.txt',
+  'MaShanZheng-Regular.ttf',
+  'MaShanZheng-OFL.txt',
+]) {
+  cpSync(resolve(fontsSrc, f), resolve(fontsOut, f));
+}
+
+console.log('assets: copied to public/assets and public/fonts');

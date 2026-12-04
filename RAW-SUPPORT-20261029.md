@@ -53,7 +53,7 @@
 - [后端格式入口](engine/host/image_io.cpp)
 - [解码与压缩限制](engine/src/io/raw_decoder.cpp)
 - [GFX100RF 匹配实现](engine/src/io/raw_camera.hpp)
-- [本轮 102MP 验收](RAF-102MP-TEST-20261029.md)
+- [本轮 102MP 验收](docs/archive/RAF-102MP-TEST-20261029.md)
 - Sony 原生 RAW 历史验收（本机验证存档：`validation/native-raw-phase3/REPORT.md`）
 - 高光扩展及 Nikon HE* 历史验收（本机验证存档：`validation/raw-headroom-phase4/REPORT.md`）
 - [RawSpeed 相机色彩数据](https://github.com/darktable-org/rawspeed/blob/develop/data/cameras.xml)
