@@ -155,6 +155,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_overscan_film_present", 4, kWorkgroup},
     {"spk_overscan_light", 4, kWorkgroup},
     {"spk_view_pair", 6, kWorkgroup},
+    {"spk_view_local_adjust", 4, kWorkgroup},
     // RFC-024's contrast mask (ported from the Metal core).
     {"spk_mask_reduce", 7, kWorkgroup},
     {"spk_mask_epilogue", 8, kWorkgroup},

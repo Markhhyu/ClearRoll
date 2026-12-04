@@ -111,7 +111,10 @@ if(BUILD_TESTING)
         local_adjust.cpp subject_mask.cpp segmentation_model.cpp ../src/core/json.cpp)
     target_compile_features(spk_host_local_adjust PRIVATE cxx_std_20)
     target_include_directories(spk_host_local_adjust PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
         "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include")
     if(MINGW AND SPEKTRALAB_STATIC_RUNTIME)
         target_link_options(spk_host_local_adjust PRIVATE -static)
@@ -169,6 +172,8 @@ if(WIN32)
     target_compile_features(spk_segment_bench PRIVATE cxx_std_20)
     target_include_directories(spk_segment_bench PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
         "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
