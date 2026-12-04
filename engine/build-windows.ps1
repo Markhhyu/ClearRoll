@@ -183,8 +183,8 @@ try {
         }
         $configureArguments += "-DSPEKTRALAB_INPUT_CODEC_PREFIX=$($InputCodecPrefix.Replace('\', '/'))"
         if (-not $LensPrefix) { $LensPrefix = Join-Path $dependencyDirectory 'lens-codecs/install' }
-        if (-not (Test-Path -LiteralPath (Join-Path $LensPrefix 'include/lensfun/lensfun.h'))) {
-            throw 'Lens dependencies are missing; run engine/setup-lens-codecs.py first, then pass -LensPrefix.'
+        if (-not (Test-Path -LiteralPath (Join-Path $LensPrefix 'share/lensfun/version_2'))) {
+            throw 'Lens calibration database is missing; run engine/setup-lens-codecs.py first, then pass -LensPrefix.'
         }
         $configureArguments += "-DSPEKTRALAB_LENS_PREFIX=$($LensPrefix.Replace('\', '/'))"
     }

@@ -39,7 +39,7 @@ if [[ $fetch == 1 ]]; then
   python3 "$here/setup-input-codecs.py" --sources "$deps/input-codecs" \
     --build "$build/input-codecs" --install "$input_prefix" --generator Ninja
   python3 "$here/setup-lens-codecs.py" --sources "$deps/lens-codecs" \
-    --build "$build/lens-codecs" --install "$lens_prefix" --generator Ninja
+    --build "$build/lens-codecs" --install "$lens_prefix"
 fi
 
 version="$(git -C "$repo" describe --always --dirty 2>/dev/null || echo unknown)"
