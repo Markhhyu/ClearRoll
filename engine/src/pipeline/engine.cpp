@@ -258,7 +258,7 @@ struct spk_session {
     std::unique_ptr<ResidencySnapshot> residency;
 #endif
 
-#if defined(SPK_VULKAN_BACKEND)
+#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
     struct BayerState {
         bool valid = false;
         gpu::BufferRef buf;
@@ -861,11 +861,13 @@ struct FrameIn {
     uint32_t clip_words = 0;
     const float* host = nullptr;
     void* device = nullptr;
+#ifndef __APPLE__
     const spk::view::BayerInput* bayer = nullptr;
+#endif
     uint32_t width = 0, height = 0, channels = 0;
 };
 
-#if defined(SPK_VULKAN_BACKEND)
+#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
 bool dispatch_bayer_demosaic(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
                              const std::array<float, 4>& scale, float exposure_restore,
                              bool headroom, Image& out_rgb, std::string& error) {
@@ -1060,8 +1062,8 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
         uploaded.c = frame.channels;
         const size_t bytes = uploaded.elements() * sizeof(float);
         std::string upload_error;
+#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
         if (frame.bayer) {
-#if defined(SPK_VULKAN_BACKEND)
             const spk::view::BayerInput& bi = *frame.bayer;
             const size_t raw_samples = size_t(bi.width) * bi.height;
             const size_t raw_bytes = raw_samples * sizeof(uint16_t);
@@ -1095,10 +1097,9 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
                     bs.valid = false;
                 }
             }
-#else
-            upload_error = "GPU Bayer demosaic is only supported on Vulkan";
+        } else
 #endif
-        } else if (frame.host && frame.channels == 3) {
+        if (frame.host && frame.channels == 3) {
             // RFC-020 §4.7: the session's source, in a file rather than in
             // this process's ledger -- 1.362 GB of `phys_footprint` against
             // 0.137 for the same 1.22 GB plane, measured. See
@@ -1715,7 +1716,7 @@ bool spk::view::suspend(spk_session* session, std::string& error) {
         // The complete disk snapshot is recoverable before any original
         // handle is dropped. Shapes, cache flags and pipeline state survive.
         session->source.buf.reset();
-#if defined(SPK_VULKAN_BACKEND)
+#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
         session->bayer.buf.reset();
         session->bayer.valid = false;
 #endif
@@ -3331,7 +3332,6 @@ size_t spk::view::trim_idle_memory(spk_engine* engine) {
     if (!engine || !engine->gpu) return 0;
     return engine->gpu->trim_pool(0);
 }
-#endif
 
 spk_session* spk::view::open_bayer(spk_engine* engine, const BayerInput& input,
                                    const uint32_t* clipped, uint32_t clipped_words,
@@ -3397,3 +3397,4 @@ bool spk::view::rebalance_bayer(spk_session* session, const std::array<float, 4>
     return false;
 #endif
 }
+#endif
