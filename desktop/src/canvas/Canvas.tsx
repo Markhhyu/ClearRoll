@@ -428,7 +428,7 @@ export function Canvas() {
     const sameFrame = Math.abs(image.width / Math.max(image.height, 1) - nativeAspect) <= nativeAspect * 0.01 + 1e-6;
     if (!uncropped || !sameFrame) return;
     autoLevelSeen.current = autoLevelRequest;
-    let result: ReturnType<typeof detectLevelAngle> = null;
+    let result: ReturnType<typeof detectLevelAngle>;
     try {
       result = detectLevelAngle({ width: image.width, height: image.height, data: image.data, format: image.format });
     } catch {
