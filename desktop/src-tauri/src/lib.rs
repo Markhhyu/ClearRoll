@@ -8,10 +8,12 @@ pub mod packs;
 pub mod pack_repository;
 pub mod pack_install_job;
 pub mod files;
+pub mod frame_transport;
 pub mod framing;
 pub mod host;
 pub mod pairs;
 pub mod pool;
+pub mod shm_ring;
 pub mod frame_cache;
 pub mod agent_files;
 pub mod workspace;
@@ -35,13 +37,19 @@ struct AppState {
     /// Paths from the command line (open-with) not yet taken by the webview.
     launch_paths: Mutex<Vec<String>>,
     frames: Arc<frame_cache::FrameCache>,
+    frame_transport: Arc<frame_transport::FrameTransport>,
     cache_fingerprint: Arc<Mutex<Option<String>>>,
     workspace: Arc<workspace::Workspace>,
 }
 
-fn reply_bytes(reply: host::Reply) -> Response {
+fn reply_bytes(reply: host::Reply, frames: &frame_transport::FrameTransport) -> Response {
     match reply {
         Ok((header, payload)) => {
+            if header["ok"] == json!(true) && payload.len() >= frame_transport::PROTOCOL_THRESHOLD_BYTES {
+                let id = frames.insert(payload);
+                let h = json!({"ok": true, "result": header["result"], "_frame_id": id});
+                return Response::new(framing::encode(&h, &[]));
+            }
             // Keep only what the webview reads: ok + result/error.
             let h = if header["ok"] == json!(true) {
                 json!({"ok": true, "result": header["result"]})
@@ -69,7 +77,7 @@ async fn host_request(
 ) -> Result<Response, String> {
     let lease=if matches!(method.as_str(),"cancel"|"ping"|"shutdown"|"memory_report"){None}else{Some(state.workspace.enter()?)};
     let reply = state.host.request(&method, params, Vec::new(), timeout_of(timeout_ms), lease).await;
-    Ok(reply_bytes(reply))
+    Ok(reply_bytes(reply, &state.frame_transport))
 }
 
 /// A request that carries a binary payload (an image to write). The body is a
@@ -85,7 +93,7 @@ async fn host_request_upload(state: State<'_, AppState>, request: Request<'_>) -
     let params = header.get("params").cloned().unwrap_or(json!({}));
     let timeout = timeout_of(header.get("timeout_ms").and_then(Value::as_u64));
     let reply = state.host.request(&method, params, payload.to_vec(), timeout, Some(lease)).await;
-    Ok(reply_bytes(reply))
+    Ok(reply_bytes(reply, &state.frame_transport))
 }
 
 #[tauri::command]
@@ -354,7 +362,7 @@ async fn pool_request(
         .worker(worker)
         .ok_or_else(|| format!("no render-pool worker {worker} (the pool is stopped)"))?;
     let reply = manager.request(&method, params, Vec::new(), timeout_of(timeout_ms), lease).await;
-    Ok(reply_bytes(reply))
+    Ok(reply_bytes(reply, &state.frame_transport))
 }
 
 #[tauri::command]
@@ -409,6 +417,28 @@ pub fn run() {
     }
 
     builder
+        .register_uri_scheme_protocol("spkframe", |ctx, request| {
+            let id = request.uri().path().trim_start_matches('/').parse::<u64>().ok();
+            let payload = id.and_then(|fid| {
+                ctx.app_handle()
+                    .try_state::<AppState>()
+                    .and_then(|s| s.frame_transport.take(fid))
+            });
+            match payload {
+                Some(bytes) => tauri::http::Response::builder()
+                    .status(200)
+                    .header("Content-Type", "application/octet-stream")
+                    .header("Cache-Control", "no-store")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(bytes)
+                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
+                None => tauri::http::Response::builder()
+                    .status(404)
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(Vec::new())
+                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -427,6 +457,7 @@ pub fn run() {
                     app.path().app_cache_dir()?.join("Frames-v1"),
                     app.path().app_data_dir()?.join("display-cache.json"),
                 )),
+                frame_transport: Arc::new(frame_transport::FrameTransport::new()),
                 cache_fingerprint: Arc::new(Mutex::new(None)),
                 workspace: workspace::Workspace::new(app.path().app_data_dir()?),
             });
@@ -484,6 +515,8 @@ pub fn run() {
             catalog::catalog_thumb_clear,
             catalog_db::catalog_db_load,
             catalog_db::catalog_db_save,
+            catalog_db::catalog_db_upsert_entries,
+            catalog_db::catalog_db_delete_entries,
             catalog_db::catalog_db_query,
             packs::pack_install,
             packs::pack_install_tracked,

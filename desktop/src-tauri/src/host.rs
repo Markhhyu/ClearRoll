@@ -30,7 +30,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, watch};
 
-use crate::framing;
+use crate::{framing, shm_ring::ShmRing};
 
 /// How many restarts inside `RESTART_WINDOW` before the core gives up and
 /// shows the failure instead of looping on a host that cannot start.
@@ -255,12 +255,30 @@ impl HostManager {
         *self.launch.lock().unwrap() = Some(launch.clone());
 
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let shm = if !launch.mock && !self.quiet {
+            match ShmRing::create(&self.label, generation) {
+                Ok(ring) => Some(Arc::new(ring)),
+                Err(e) => {
+                    log::warn!(target: "host", "shared memory ring unavailable, using pipe fallback: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         let mut cmd = Command::new(&launch.program);
         cmd.args(&launch.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .env_remove("SPEKTRALAB_SHM_NAME")
+            .env_remove("SPEKTRALAB_SHM_PATH")
             .kill_on_drop(true);
+        if let Some(ref ring) = shm {
+            let (k, v) = ring.env_var();
+            cmd.env(k, v);
+        }
         if !launch.mock {
             let config = crate::diagnostics::configuration(&self.app);
             cmd.args(["--log-level", &config.level]);
@@ -321,10 +339,37 @@ impl HostManager {
         // stdout: frames. A response settles its waiter; an event is emitted.
         {
             let me = Arc::clone(self);
+            let shm_reader = shm.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
                     match framing::read_frame(&mut stdout).await {
-                        Ok(Some((header, payload))) => me.dispatch(generation, header, payload),
+                        Ok(Some((mut header, mut payload))) => {
+                            if payload.is_empty() {
+                                if let Some(meta) = header.get("_shm").and_then(Value::as_object) {
+                                    let slot = meta.get("slot").and_then(Value::as_u64);
+                                    let len = meta.get("len").and_then(Value::as_u64);
+                                    match (shm_reader.as_ref(), slot, len) {
+                                        (Some(ring), Some(s), Some(l)) => match ring.read_slot(s as usize, l as usize) {
+                                            Ok(bytes) => {
+                                                payload = bytes;
+                                                if let Some(obj) = header.as_object_mut() {
+                                                    obj.remove("_shm");
+                                                }
+                                            }
+                                            Err(e) => {
+                                                log::error!(target: "host", "shared memory read failed: {e}");
+                                                break;
+                                            }
+                                        },
+                                        _ => {
+                                            log::error!(target: "host", "host sent _shm descriptor without an active ring");
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            me.dispatch(generation, header, payload);
+                        }
                         Ok(None) => break,
                         Err(e) => {
                             log::error!(target: "host", "protocol error reading the host: {e}");
@@ -359,6 +404,9 @@ impl HostManager {
         // hello
         match self.request_inner("hello", json!({}), Vec::new(), HELLO_TIMEOUT, None).await {
             Ok((header, _)) if header["ok"] == json!(true) => {
+                if let Some(ref ring) = shm {
+                    ring.unlink_path();
+                }
                 let mut hello = header["result"].clone();
                 if launch.mock {
                     hello["mock"] = json!(true);

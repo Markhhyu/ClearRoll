@@ -7,7 +7,7 @@
 // extra device memory is not held while someone is editing.
 
 import { invoke } from '@tauri-apps/api/core';
-import { decodeFrame } from '@shared/framing';
+import { unpackHostReply } from './frameReply';
 import { HostCallError, inTauri, type Reply, type RequestOptions, type Transport } from './transport';
 
 /** Mirrors `MAX_WORKERS` in `src-tauri/src/pool.rs`. */
@@ -24,13 +24,6 @@ export interface PoolSummary {
   workers: number;
   max: number;
   states: PoolWorker[];
-}
-
-function unpack(method: string, buf: ArrayBuffer): Reply {
-  const { header, payload } = decodeFrame(new Uint8Array(buf));
-  const h = header as { ok: boolean; result?: Record<string, unknown>; error?: { code: string; message: string } };
-  if (!h.ok) throw new HostCallError(method, h.error?.code ?? 'internal', h.error?.message ?? 'unknown error');
-  return { result: h.result ?? {}, payload };
 }
 
 /** Only the Tauri core can spawn hosts; the browser mock has no pool. */
@@ -73,7 +66,7 @@ export function poolTransport(worker: number): Pick<Transport, 'kind' | 'request
       const buf = await invoke<ArrayBuffer>('pool_request', {
         worker, method, params, timeoutMs: opts.timeoutMs,
       });
-      return unpack(method, buf);
+      return unpackHostReply(method, buf);
     },
     async restart(): Promise<void> {
       await poolRestart(worker);
@@ -87,4 +80,4 @@ export async function poolWorkerState(worker: number): Promise<Record<string, un
   return s?.states[worker]?.state ?? null;
 }
 
-export const __poolTest = { unpack };
+export const __poolTest = { unpack: unpackHostReply };
