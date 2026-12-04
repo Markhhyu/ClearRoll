@@ -6,7 +6,7 @@
 # real RTX machine before each release; this job only proves that a clean
 # checkout of the Windows engine builds from the checked-in sources with an
 # independently provisioned MinGW toolchain (MSYS2, not the maintainer's
-# E:\deepseekHerness\SpektraLab-src\deps copy).
+# local `<deps>` copy).
 #
 # The desktop app is deliberately excluded: it needs Rust/cargo, Node/npm and
 # the Tauri bundler, all covered by the local release checklist in

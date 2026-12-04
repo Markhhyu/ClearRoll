@@ -12,7 +12,7 @@ Two independent questions:
         physical invariants with numeric thresholds.
 
 Run with the analysis venv:
-  E:/deepseekHerness/film-validation/ref/venv314/Scripts/python.exe assess_film.py all
+  <venv>/Scripts/python.exe assess_film.py all
 """
 
 from __future__ import annotations
@@ -29,10 +29,12 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-# The host needs the MinGW runtime on PATH and a writable temp dir.
-os.environ["PATH"] = r"E:\deepseekHerness\SpektraLab-src\deps\mingw64\bin;" + os.environ["PATH"]
-os.environ["TEMP"] = r"E:\deepseekHerness\tmp"
-os.environ["TMP"] = os.environ["TEMP"]
+# Optional local overrides for the MinGW runtime on PATH and a writable temp dir.
+if _mingw_bin := os.environ.get("SPEKTRA_MINGW_BIN"):
+    os.environ["PATH"] = _mingw_bin + os.pathsep + os.environ["PATH"]
+if _temp_dir := os.environ.get("SPEKTRA_TEMP"):
+    os.environ["TEMP"] = _temp_dir
+    os.environ["TMP"] = _temp_dir
 
 from hostclient import Engine  # noqa: E402
 
@@ -63,12 +65,13 @@ def load_defaults(host=None):
     return dict(_DEFAULTS)
 
 
+REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 OURS = {
     "name": "ours",
     "host": os.environ.get("SPEKTRA_OURS_HOST")
-    or r"E:\deepseekHerness\SpektraLab-src\build\win-host\host\spektralab-host.exe",
+    or os.path.join(REPO_ROOT, "build", "host-win-x64", "spektralab-host.exe"),
     "res": os.environ.get("SPEKTRA_OURS_RES")
-    or r"E:\deepseekHerness\SpektraLab-src\build\win-host\resources",
+    or os.path.join(REPO_ROOT, "build", "host-win-x64", "engine"),
 }
 OFFICIAL = {
     "name": "official",

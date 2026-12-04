@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """Print the release notes for one version of this repository.
 
-RELEASES.md is the single source of truth for what changed in each release:
-its History section holds the bilingual notes, in the same shape the GitHub
-release page uses. Earlier versions also carried per-release copies such as
-release-notes-1.7.0.md, which drifted from History and added one more file to
-the tree every time we shipped. This helper replaces those files: it slices
-the version out of History and lowers the heading level by one, because the
-release page stands on its own while the changelog nests under "## History".
+RELEASES.md is the single source of truth for what changed in each release.
+The GitHub release title is "ClearRoll X.Y.Z"; the tag stays vX.Y.Z. The page
+body is the short bilingual block, Chinese first:
+
+    ### 中文
+    - ...
+
+    ### English
+    - ...
+
+Three to six bullets a user would notice. Technical detail stays in History
+after that block, or in the pull request; this script does not print it.
+Entries that predate the block have neither heading, and the whole History
+entry is still printed, with heading levels lowered by one so the page is not
+nested under "## History".
 
 Usage:
-    python scripts/release_notes.py 1.9.3 > notes.md
-    gh release create v1.9.3 --notes-file notes.md
+    python scripts/release_notes.py 3.0.0 > notes.md
+    gh release create v3.0.0 --title "ClearRoll 3.0.0" --notes-file notes.md
 """
 
 from __future__ import annotations
@@ -52,7 +60,41 @@ def notes_for(version: str) -> str:
     out = "\n".join(body).strip("\n")
     out = out.replace('<h4 id="', '<h3 id="').replace("</h4>", "</h3>")
     out = re.sub(r"^#### ", "### ", out, flags=re.M)
+    out = release_page(out)
     return out + "\n"
+
+
+def release_page(text: str) -> str:
+    """Keep the bilingual user-facing block when the entry has one.
+
+    History may continue with technical notes after ``### English``. Those
+    stay in RELEASES.md and off the GitHub release page. An entry with only
+    one of the two headings is a mistake. Entries written before this shape
+    have neither heading and are returned unchanged.
+    """
+    chinese = "### 中文"
+    english = "### English"
+    start = _heading_at(text, chinese)
+    if start is None:
+        if _heading_at(text, english) is not None:
+            raise SystemExit("release notes have ### English but no ### 中文 before it")
+        return text
+    english_at = _heading_at(text, english, start)
+    if english_at is None:
+        raise SystemExit("release notes have ### 中文 but no ### English after it")
+    # Drop the next heading after the English bullets. Bullets are not headings.
+    end = len(text)
+    for match in re.finditer(r"(?m)^#{1,6} ", text[english_at + len(english):]):
+        end = english_at + len(english) + match.start()
+        break
+    return text[start:end].strip("\n")
+
+
+def _heading_at(text: str, heading: str, start: int = 0) -> int | None:
+    marker = re.search(rf"(?m)^{re.escape(heading)}[ \t]*$", text[start:])
+    if marker is None:
+        return None
+    return start + marker.start()
 
 
 def main(argv: list[str]) -> int:

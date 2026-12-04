@@ -7,10 +7,23 @@ Markhhyu maintains the stable Windows line in this repository. Stable tags use
 
 ## Publish a stable installer
 
+没有维护者明确要求，不要发布。不要跑下面的 `gh release create`，也不要手动触发
+`publish_windows`。合入 `main` 不是发布。
+
+版本号是 SemVer `X.Y.Z`：只修问题加补丁号，有新功能加次版本号，大改加主版本号。
+一次改齐这些文件，数字必须相同：`desktop/package.json`、`desktop/package-lock.json`
+顶部的两处 version、`desktop/src-tauri/tauri.conf.json`、Tauri `Cargo.toml` 与
+`Cargo.lock` 里 `spektralab` 的 version，以及 `CITATION.cff`。
+
 1. Update the app version in `desktop/package.json`, both root version entries in
-   `desktop/package-lock.json`, `desktop/src-tauri/tauri.conf.json`, and the app
-   entries in the Tauri `Cargo.toml` and `Cargo.lock`. Add a Chinese and English entry
-   under **History** with a link to the full comparison.
+   `desktop/package-lock.json`, `desktop/src-tauri/tauri.conf.json`, the app
+   entries in the Tauri `Cargo.toml` and `Cargo.lock`, and `CITATION.cff`. Add a
+   History entry whose release-page block is `### 中文` then `### English`: 3–6
+   short bullets a user would notice, no compiler, DLL or commit names (a fix
+   may cite an issue number). Technical detail stays after that block, or in the
+   pull request. `scripts/release_notes.py` prints only that block when both
+   headings are present. Older entries have neither heading; the script still
+   prints them in full.
 2. Run the desktop and engine checks on the release commit on `Windows_Linux`, including the
    reference comparisons for changes to film simulation. The Windows package
    job in [desktop.yml](.github/workflows/desktop.yml) builds the installer,
@@ -34,9 +47,13 @@ Markhhyu maintains the stable Windows line in this repository. Stable tags use
    notes=$(mktemp)
    python scripts/release_notes.py "$version" > "$notes" || exit 1
    gh release create "v$version" --target "$(git rev-parse HEAD)" \
-       --title "v$version" --notes-file "$notes" \
+       --title "ClearRoll $version" --notes-file "$notes" \
        "$dist/$name" "$dist/$name.sha256"
    ```
+
+The tag stays `vX.Y.Z`. The GitHub title is `ClearRoll X.Y.Z`, as on v3.0.0,
+not `vX.Y.Z`. On the maintainer's PC, `python` on `PATH` is the WindowsApps
+stub; use `py -3 scripts/release_notes.py` there.
 
 The first ClearRoll release installs *beside* an existing SpektraLab installation rather than
 upgrading it: NSIS keys the install directory and the uninstall entry on the product name. Ask
@@ -45,6 +62,24 @@ the unchanged identifier `app.spektralab.desktop`, so it carries over.
 
 The v1.9.5 release also keeps the earlier `SpektraLab_1.9.5_x64-setup.exe`
 link. Both installer names on that release contain the same bytes.
+
+## The other path is a prerelease, and only when asked
+
+`.github/workflows/desktop.yml` job `release-windows` (Publish the Windows
+pre-release) does not run on a push or a pull request. It runs only when all
+of these are true: `workflow_dispatch`, `github.ref` is
+`refs/heads/Windows_Linux`, the input `publish_windows` is true, and every
+needed job succeeded (`engine-linux`, `engine-windows-cross`,
+`engine-windows-msvc`, `desktop-checks`, `desktop-windows-msvc`,
+`package-linux`, `package-windows`).
+
+`.github/scripts/windows-release.mjs` rejects a plain `X.Y.Z`. The version
+must match `X.Y.Z-alpha.N`, `X.Y.Z-beta.N` or `X.Y.Z-rc.N`. The tag is
+`spektralab-windows-v` plus that version, not `vX.Y.Z`. The release is
+created as a draft prerelease and then published with `--prerelease` and
+`--latest=false`. Notes come from `desktop/docs/releases/<channel>.md`
+(for `1.3.4-beta.3`, `desktop/docs/releases/beta.3.md`), not from
+`scripts/release_notes.py`. This path does not publish a stable release.
 
 ## History
 
@@ -65,6 +100,20 @@ link. Both installer names on that release contain the same bytes.
 - **Fix:** the native build passes the same static-runtime flag, and OpenMP uses `libgomp.a`. A compiler with no static `libgomp.a` builds LibRaw without OpenMP (serial RAW decode) instead of importing `libgomp-1.dll`, matching the cross build. After the link, `objdump -p` fails the build if the host imports anything outside the system allow-list. Packaging parses the import table of every staged exe and dll and fails when an import is neither a Windows system DLL nor a file in the payload. On Windows, if the host directory does not already contain the four VC++ runtime DLLs that onnxruntime 1.20.1 imports, they are copied from Visual Studio's x64 CRT redist.
 - **What was checked here:** `node --test desktop/scripts/windows-imports.test.mjs` covers PE import parsing, a payload shaped like v3.0.0, and the allow-list staying identical in both build scripts. This environment cannot run the Windows linker.
 - **What to confirm on Windows:** run `engine/build-windows.ps1 -HostBuild`, then `objdump -p build\windows\engine\host\spektralab-host.exe`. `DLL Name` should list only system DLLs. Then run `node desktop/scripts/package.mjs win`; the packager repeats the check before it builds the installer.
+
+### v3.0.0 — 放大预览、内容包、导出预设与图库 / Zoomed editing, content packs, export presets and the Library
+
+### 中文
+- 编辑时放大预览保留细节，缩略图进度只在图库显示。
+- 内容包支持版本管理、更新和回滚，安装时检查文件、兼容性和依赖。缺少照片引用的包时会提示，可重新链接。
+- 新增导出预设和水印模板，支持保存与管理自己的编辑预设。拼接导出保留每张照片的独立边框。
+- 改进图库按文件夹、星级和集合浏览的体验。
+
+### English
+- Zoomed editing retains fine detail, and thumbnail progress appears only in the Library.
+- Manage, update, and roll back content packs. Installation checks files, compatibility, and dependencies; missing packs are reported and can be relinked.
+- Use export presets and watermark templates, save and manage your own edit presets, and keep per-photo borders in collage exports.
+- Improved Library browsing by folder, rating, and collection.
 
 ### v2.3.0 — 局部笔刷、拍立得相纸与长曝 / Brush masks, instant paper and long exposures
 
