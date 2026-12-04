@@ -89,6 +89,28 @@ Correction prepare(const Probe& probe) {
     }
     return out;
 }
+struct PreparedTransform {
+    Correction correction;
+    Matrix to_camera = identity;
+    Matrix to_working = identity;
+};
+PreparedTransform setup_correction(const Probe& probe, const spk::io::RawMetadata* raw_meta) {
+    if (probe.width < 2 || probe.height < 2)
+        throw std::runtime_error("invalid lens input dimensions");
+    PreparedTransform pt;
+    pt.correction = prepare(probe);
+    if (!pt.correction.info.available)
+        throw std::runtime_error(pt.correction.info.reason);
+    if (!raw_meta || raw_meta->colour_channels != 3)
+        throw std::runtime_error("lens correction requires a three-colour RAW decode");
+    if (pt.correction.info.tca) {
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                pt.to_working[r * 3 + c] = raw_meta->camera_to_output[r * 4 + c];
+        pt.to_camera = inverse(pt.to_working);
+    }
+    return pt;
+}
 std::array<float,2> displayed(float x,float y,uint32_t w,uint32_t h,int orientation) {
     switch(orientation) {
         case 2:return {float(w-1)-x,y};case 3:return {float(w-1)-x,float(h-1)-y};
@@ -132,17 +154,13 @@ LensCorrectionInfo inspect_lens(const Probe& probe) {
 bool correct_lens(FloatImage& image,Probe& probe,std::string& error) {
     try {
         std::lock_guard lock(database_mutex);
-        if(image.width!=probe.width||image.height!=probe.height||image.width<2||image.height<2||
+        if(image.width!=probe.width||image.height!=probe.height||
            image.rgb.size()!=size_t(image.width)*image.height*3)
             throw std::runtime_error("invalid lens input dimensions");
-        auto correction=prepare(probe);
-        if(!correction.info.available)throw std::runtime_error(correction.info.reason);
-        if(!image.raw_metadata||image.raw_metadata->colour_channels!=3)throw std::runtime_error("lens correction requires a three-colour RAW decode");
-        Matrix to_camera=identity,to_working=identity;
-        if(correction.info.tca) {
-            for(int r=0;r<3;++r)for(int c=0;c<3;++c)to_working[r*3+c]=image.raw_metadata->camera_to_output[r*4+c];
-            to_camera=inverse(to_working);
-        }
+        auto pt=setup_correction(probe,image.raw_metadata?&*image.raw_metadata:nullptr);
+        auto& correction=pt.correction;
+        const Matrix& to_camera=pt.to_camera;
+        const Matrix& to_working=pt.to_working;
         const auto orientation=probe.metadata.orientation;
         const uint32_t w=orientation>=5?image.height:image.width,h=orientation>=5?image.width:image.height;
         auto& modifier=*correction.modifier;
@@ -191,5 +209,37 @@ bool correct_lens(FloatImage& image,Probe& probe,std::string& error) {
         image.clipped_pixels=std::move(clipped);
         image.rgb=std::move(output);correction.info.applied=true;probe.metadata.lens_correction=correction.info;return true;
     } catch(const std::exception& e){error=std::string(kUnsupportedPrefix)+"lens correction: "+e.what();return false;}
+}
+bool prepare_lens_gpu(const Probe& probe, const spk::io::RawMetadata* raw_meta,
+                      GpuLensPlan& out, std::string& error) {
+    try {
+        std::lock_guard lock(database_mutex);
+        auto pt = setup_correction(probe, raw_meta);
+        auto& mod = *pt.correction.modifier;
+        GpuLensParams p;
+        p.orientation = probe.metadata.orientation;
+        p.dist_model = mod.distortion_model();
+        p.tca_model = mod.tca_model();
+        p.vig_model = mod.vignetting_model();
+        p.norm_scale = float(mod.norm_scale());
+        p.norm_unscale = float(1.0 / mod.norm_scale());
+        p.center_x = float(mod.center_x());
+        p.center_y = float(mod.center_y());
+        p.inv_scale = mod.scale_factor();
+        p.dist_terms = mod.distortion_terms();
+        p.tca_terms = mod.tca_terms();
+        p.vig_terms = mod.vignetting_terms();
+        for (size_t i = 0; i < 9; ++i) {
+            p.to_camera[i] = float(pt.to_camera[i]);
+            p.to_working[i] = float(pt.to_working[i]);
+        }
+        pt.correction.info.applied = true;
+        out.params = p;
+        out.info = pt.correction.info;
+        return true;
+    } catch (const std::exception& e) {
+        error = std::string(kUnsupportedPrefix) + "lens correction: " + e.what();
+        return false;
+    }
 }
 }

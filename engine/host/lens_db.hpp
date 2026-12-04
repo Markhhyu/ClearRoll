@@ -178,11 +178,18 @@ public:
     // at x = 0..width-1. `coords6` must have size `width * 6`.
     bool apply_subpixel_geometry_row(float y, int width, float* coords6) const;
 
-    // Expose internals cleanly for direct analytical verification in tests.
+    // Expose internals cleanly for direct analytical verification and GPU upload.
     double norm_scale() const { return norm_scale_; }
     double real_focal() const { return real_focal_; }
     double center_x() const { return center_x_; }
     double center_y() const { return center_y_; }
+    uint32_t distortion_model() const { return has_distortion_ ? static_cast<uint32_t>(dist_.model) : 0u; }
+    const std::array<float, 5>& distortion_terms() const { return dist_.terms; }
+    uint32_t tca_model() const { return has_tca_ ? static_cast<uint32_t>(tca_.model) : 0u; }
+    const std::array<float, 12>& tca_terms() const { return tca_.terms; }
+    uint32_t vignetting_model() const { return has_vignetting_ ? 1u : 0u; }
+    const std::array<float, 3>& vignetting_terms() const { return vig_.terms; }
+    float scale_factor() const { return has_scale_ ? scale_factor_ : 1.0f; }
 
 private:
     double width_ = 1.0;

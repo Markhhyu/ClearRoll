@@ -167,6 +167,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_mask_reduce spk_mask_epilogue
             spk_negative_hue spk_minilab
             spk_lens_tca spk_lens_loca_share spk_lens_loca_mix spk_lens_down2 spk_lens_line
+            spk_lens_vignette spk_lens_warp
             spk_scene_curve spk_bayer_demosaic
             spk_upsample_expose spk_log_curves spk_print_expose_develop
             spk_di_fused spk_xyz_to_rgb_cam16 spk_edr_cctf spk_cctf_decode_matmul3
@@ -351,7 +352,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             add_test(NAME spk_vulkan_smoke
                 COMMAND spk_vulkan_smoke "${vulkan_resource_dir}")
 
-            foreach(probe film_response stock_exposure grain pointwise resample transfer device_lost geometry lut_di view no_film bw scene_latitude overscan pair di_encode headroom mask fused_parity bayer_demosaic)
+            foreach(probe film_response stock_exposure grain pointwise resample transfer device_lost geometry lut_di view no_film bw scene_latitude overscan pair di_encode headroom mask fused_parity bayer_demosaic lens_correct)
                 add_executable(spk_vulkan_${probe} tests/gpu_vulkan_${probe}.cpp)
                 target_include_directories(spk_vulkan_${probe} PRIVATE
                     "${CMAKE_CURRENT_SOURCE_DIR}/include"

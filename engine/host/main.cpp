@@ -768,6 +768,77 @@ Decoded decode_frame(const fs::path& path, const DecodeOptions& options) {
     return decode_frame_cpu(path, options);
 }
 
+bool gpu_lens_enabled() {
+#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+    const char* v = std::getenv("SPEKTRAFILM_GPU_LENS");
+    return !v || (std::strcmp(v, "0") != 0 && std::strcmp(v, "false") != 0);
+#else
+    return false;
+#endif
+}
+
+struct StagedDecode {
+    Decoded decoded;
+    std::optional<spkhost::GpuLensPlan> gpu_lens;
+};
+
+StagedDecode decode_frame_for_lens(const fs::path& path, const DecodeOptions& options, bool trim_gpu) {
+    StagedDecode staged;
+    if (options.lens_correction && gpu_lens_enabled()) {
+        std::error_code ec;
+        if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
+        Probe probe;
+        std::string err;
+        if (probe_file(path, probe, err) && probe.kind == FileKind::Raw) {
+            const auto& info = probe.metadata.lens_correction;
+            if (!info || !info->available) {
+                const std::string reason = info && !info->reason.empty()
+                                               ? info->reason
+                                               : "lens profile unavailable";
+                throw HostError{"unsupported", "lens correction: " + reason};
+            }
+            DecodeOptions cpu_opts = options;
+            cpu_opts.lens_correction = false;
+            staged.decoded = trim_gpu ? decode_frame(path, cpu_opts) : decode_frame_cpu(path, cpu_opts);
+            Probe lens_probe = staged.decoded.probe;
+            lens_probe.width = staged.decoded.frame.width;
+            lens_probe.height = staged.decoded.frame.height;
+            spkhost::GpuLensPlan plan;
+            const auto* raw_meta = staged.decoded.frame.raw_metadata
+                                       ? &*staged.decoded.frame.raw_metadata
+                                       : nullptr;
+            if (!spkhost::prepare_lens_gpu(lens_probe, raw_meta, plan, err)) {
+                const std::string prefix = kUnsupportedPrefix;
+                if (err.rfind(prefix, 0) == 0) throw HostError{"unsupported", err.substr(prefix.size())};
+                throw HostError{"decode_failed", err};
+            }
+            staged.gpu_lens = std::move(plan);
+            return staged;
+        }
+    }
+    staged.decoded = trim_gpu ? decode_frame(path, options) : decode_frame_cpu(path, options);
+    return staged;
+}
+
+bool apply_gpu_lens_if_requested(spk_session* handle, const spkhost::GpuLensParams& p, std::string& error) {
+    spk::view::LensCorrectParams gp;
+    gp.orientation = p.orientation;
+    gp.dist_model = p.dist_model;
+    gp.tca_model = p.tca_model;
+    gp.vig_model = p.vig_model;
+    gp.norm_scale = p.norm_scale;
+    gp.norm_unscale = p.norm_unscale;
+    gp.center_x = p.center_x;
+    gp.center_y = p.center_y;
+    gp.inv_scale = p.inv_scale;
+    gp.dist_terms = p.dist_terms;
+    gp.tca_terms = p.tca_terms;
+    gp.vig_terms = p.vig_terms;
+    gp.to_camera = p.to_camera;
+    gp.to_working = p.to_working;
+    return spk::view::correct_lens_gpu(handle, gp, error);
+}
+
 spk_session* engine_open(const FloatImage& frame, const std::string& delta, Json& opened, double& open_ms) {
     const auto t1 = Clock::now();
     spk_image image{frame.rgb.data(), frame.width, frame.height, 3};
@@ -781,6 +852,22 @@ spk_session* engine_open(const FloatImage& frame, const std::string& delta, Json
     }
     opened = take_json(reply);
     open_ms = ms_since(t1);
+    return handle;
+}
+
+spk_session* engine_open_staged(StagedDecode& staged, const std::string& delta, Json& opened, double& open_ms) {
+    const auto t0 = Clock::now();
+    double raw_open_ms = 0;
+    spk_session* handle = engine_open(staged.decoded.frame, delta, opened, raw_open_ms);
+    if (staged.gpu_lens) {
+        std::string lens_err;
+        if (!apply_gpu_lens_if_requested(handle, staged.gpu_lens->params, lens_err)) {
+            spk_session_release(handle);
+            throw HostError{"engine_error", "gpu lens: " + lens_err};
+        }
+        staged.decoded.probe.metadata.lens_correction = staged.gpu_lens->info;
+    }
+    open_ms = ms_since(t0);
     return handle;
 }
 
@@ -840,7 +927,6 @@ Json m_open(const Request& q) {
             if (reply) spk_string_free(reply);
         }
     });
-
     std::string delta;
     if (params.is_object()) delta = params.dump();
 
@@ -946,12 +1032,13 @@ Json m_open(const Request& q) {
         return open_reply(*s, d, opened, open_ms);
     }
 
-    Decoded d = decode_frame(path, options);
+    StagedDecode staged = decode_frame_for_lens(path, options, true);
     decoded.store(true);
     warmer.join();
     Json opened;
     double open_ms = 0;
-    spk_session* handle = engine_open(d.frame, delta, opened, open_ms);
+    spk_session* handle = engine_open_staged(staged, delta, opened, open_ms);
+    Decoded& d = staged.decoded;
 
     auto s = std::make_shared<Session>();
     s->handle = handle;
@@ -1071,7 +1158,6 @@ Json m_pair(const Request& q, bool updating, bool parent_running = false) {
 Json m_redecode(const Request& q) {
     auto s = find_session(q.params, false);
     const DecodeOptions options = decode_options(q.params.at("decode"));
-
     // P2-2: Real-time GPU white balance / raw_mode switch directly on the
     // resident Bayer buffer without reopening LibRaw or re-running CPU decode.
     if (spk::view::has_bayer(s->handle) && !spk::view::suspended(s->handle) &&
@@ -1139,14 +1225,15 @@ Json m_redecode(const Request& q) {
         return open_reply(*s, d, opened, rebalance_ms);
     }
 
-    Decoded d = decode_frame(utf8_path(s->path), options);
+    StagedDecode staged = decode_frame_for_lens(utf8_path(s->path), options, true);
     char* current = nullptr;
     const spk_status st = spk_get_params(s->handle, &current);
     if (st != SPK_OK) engine_fail(st, "get_params");
     Json params = take_json(current);
     Json opened;
     double open_ms = 0;
-    spk_session* handle = engine_open(d.frame, params.dump(), opened, open_ms);
+    spk_session* handle = engine_open_staged(staged, params.dump(), opened, open_ms);
+    Decoded& d = staged.decoded;
     spk_session* old = nullptr;
     {
         std::lock_guard<std::mutex> lock(g.sessions_mutex);
@@ -2692,7 +2779,7 @@ void dispatch_error(uint32_t id, std::exception_ptr ep) {
 struct ExportStage2Item {
     Request q;
     ExportPrepared prep;
-    Decoded decoded;
+    StagedDecode staged;
     std::chrono::steady_clock::time_point started;
 };
 
@@ -2706,8 +2793,8 @@ ExportStage2Item pipeline_decode_export(Request& q) {
     prep.source_path = require_string(q.params, "source_path");
     check_progress_cancelled(prep.progress);
     const DecodeOptions opts = decode_options(q.params.at("decode"));
-    Decoded decoded = decode_frame_cpu(utf8_path(prep.source_path), opts);
-    return ExportStage2Item{std::move(q), std::move(prep), std::move(decoded), started};
+    StagedDecode staged = decode_frame_for_lens(utf8_path(prep.source_path), opts, false);
+    return ExportStage2Item{std::move(q), std::move(prep), std::move(staged), started};
 }
 
 ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
@@ -2734,16 +2821,17 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     const std::string delta = params.is_object() ? params.dump() : std::string{};
     Json opened;
     double open_ms = 0;
-    spk_session* handle = engine_open(item.decoded.frame, delta, opened, open_ms);
-    std::vector<float>().swap(item.decoded.frame.rgb);
+    spk_session* handle = engine_open_staged(item.staged, delta, opened, open_ms);
+    Decoded& decoded_ref = item.staged.decoded;
+    std::vector<float>().swap(decoded_ref.frame.rgb);
 
     auto s = std::make_shared<Session>();
     s->handle = handle;
     s->path = item.prep.source_path;
-    s->width = item.decoded.frame.width;
-    s->height = item.decoded.frame.height;
-    s->metadata = item.decoded.probe.metadata;
-    s->raw_metadata = std::move(item.decoded.frame.raw_metadata);
+    s->width = decoded_ref.frame.width;
+    s->height = decoded_ref.frame.height;
+    s->metadata = decoded_ref.probe.metadata;
+    s->raw_metadata = std::move(decoded_ref.frame.raw_metadata);
     s->output_space = output_space_of(opened.at("params"));
     {
         std::lock_guard<std::mutex> lock(g.sessions_mutex);
@@ -2799,7 +2887,7 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     rendered.prep = std::move(item.prep);
     rendered.session_id = s->id;
     rendered.private_session = true;
-    rendered.open_timings = open_reply(*s, item.decoded, opened, open_ms).at("timings_ms");
+    rendered.open_timings = open_reply(*s, decoded_ref, opened, open_ms).at("timings_ms");
     rendered.metadata = s->metadata;
 
     if (!rendered.prep.local_layers.empty() && !rendered.prep.cineon) {

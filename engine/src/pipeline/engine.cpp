@@ -3397,4 +3397,146 @@ bool spk::view::rebalance_bayer(spk_session* session, const std::array<float, 4>
     return false;
 #endif
 }
+
+bool spk::view::correct_lens_gpu(spk_session* session, const LensCorrectParams& params,
+                                 std::string& error) {
+#if defined(SPK_VULKAN_BACKEND)
+    if (!session) { error = "lens: session is null"; return false; }
+    std::lock_guard<std::mutex> guard(session->lock);
+    if (session->residency) { error = "lens: session is suspended"; return false; }
+    if (!session->source.buf || session->source.c != 3 ||
+        session->source.w < 2 || session->source.h < 2) {
+        error = "lens: source image is invalid or too small";
+        return false;
+    }
+    if (params.orientation < 1 || params.orientation > 8 ||
+        params.dist_model > 4 || params.tca_model > 3 || params.vig_model > 1 ||
+        !std::isfinite(params.norm_scale) || !std::isfinite(params.norm_unscale) ||
+        !std::isfinite(params.center_x) || !std::isfinite(params.center_y) ||
+        !std::isfinite(params.inv_scale) || !(params.inv_scale > 0.0f)) {
+        error = "lens: invalid GPU lens correction parameters";
+        return false;
+    }
+
+    const bool need_vig = (params.vig_model != 0 || params.tca_model != 0);
+    const bool need_warp = (params.dist_model != 0 || params.tca_model != 0 || params.inv_scale != 1.0f);
+    if (!need_vig && !need_warp) return true;
+
+    const uint32_t src_w = session->source.w;
+    const uint32_t src_h = session->source.h;
+    const uint32_t disp_w = params.orientation >= 5 ? src_h : src_w;
+    const uint32_t disp_h = params.orientation >= 5 ? src_w : src_h;
+    const size_t pixels = size_t(disp_w) * disp_h;
+    const size_t plane_bytes = session->source.bytes();
+    const bool has_clipped = need_warp && !session->clipped_pixels.empty();
+
+    float p[43]{};
+    p[0] = params.norm_scale;
+    p[1] = params.norm_unscale;
+    p[2] = params.center_x;
+    p[3] = params.center_y;
+    p[4] = params.inv_scale;
+    for (size_t i = 0; i < 5; ++i) p[5 + i] = params.dist_terms[i];
+    for (size_t i = 0; i < 12; ++i) p[10 + i] = params.tca_terms[i];
+    for (size_t i = 0; i < 3; ++i) p[22 + i] = params.vig_terms[i];
+    for (size_t i = 0; i < 9; ++i) p[25 + i] = params.to_camera[i];
+    for (size_t i = 0; i < 9; ++i) p[34 + i] = params.to_working[i];
+
+    const uint32_t meta[8] = {
+        src_w, src_h, disp_w, disp_h,
+        uint32_t(params.orientation), params.dist_model, params.tca_model,
+        (params.vig_model != 0 ? 1u : 0u) | (has_clipped ? 2u : 0u)
+    };
+
+    auto* gpu = session->engine->gpu;
+    gpu->begin_frame();
+    bool ok = false;
+    Image next_source;
+    std::vector<uint32_t> next_clipped;
+    do {
+        gpu::BufferRef p_buf = gpu->upload(p, sizeof p, error);
+        if (!p_buf) break;
+
+        Image cur = session->source;
+        Image scratch;
+        if (need_vig) {
+            Image pass1;
+            pass1.w = src_w;
+            pass1.h = src_h;
+            pass1.c = 3;
+            pass1.buf = need_warp ? gpu->alloc(plane_bytes, error)
+                                  : gpu->alloc_file_backed(plane_bytes, error);
+            if (!pass1.buf) break;
+            if (!gpu->dispatch("spk_lens_vignette",
+                               {gpu::Arg::buf(cur.buf), gpu::Arg::buf(p_buf),
+                                gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(pass1.buf)},
+                               pixels, error)) {
+                break;
+            }
+            if (need_warp) {
+                scratch = std::move(pass1);
+                cur = scratch;
+            } else {
+                next_source = std::move(pass1);
+            }
+        }
+
+        if (need_warp) {
+            Image pass2;
+            pass2.w = src_w;
+            pass2.h = src_h;
+            pass2.c = 3;
+            pass2.buf = gpu->alloc_file_backed(plane_bytes, error);
+            if (!pass2.buf) break;
+
+            gpu::BufferRef clip_in, clip_out;
+            const uint32_t zero_word = 0u;
+            if (has_clipped) {
+                clip_in = gpu->upload(session->clipped_pixels.data(),
+                                      session->clipped_pixels.size() * sizeof(uint32_t), error);
+                std::vector<uint32_t> zeros(session->clipped_pixels.size(), 0u);
+                clip_out = gpu->upload(zeros.data(), zeros.size() * sizeof(uint32_t), error);
+            } else {
+                clip_in = gpu->upload(&zero_word, sizeof zero_word, error);
+                clip_out = gpu->upload(&zero_word, sizeof zero_word, error);
+            }
+            if (!clip_in || !clip_out) break;
+
+            if (!gpu->dispatch("spk_lens_warp",
+                               {gpu::Arg::buf(cur.buf), gpu::Arg::buf(p_buf),
+                                gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(clip_in),
+                                gpu::Arg::buf(pass2.buf), gpu::Arg::buf(clip_out)},
+                               pixels, error)) {
+                break;
+            }
+            if (!gpu->flush(error)) break;
+            if (has_clipped) {
+                next_clipped.resize(session->clipped_pixels.size());
+                if (!gpu->read(clip_out.get(), 0, next_clipped.data(),
+                               next_clipped.size() * sizeof(uint32_t), error)) {
+                    break;
+                }
+            }
+            next_source = std::move(pass2);
+        } else {
+            if (!gpu->flush(error)) break;
+        }
+        ok = true;
+    } while (false);
+    gpu->end_frame();
+
+    if (!ok) return false;
+    session->source = std::move(next_source);
+    if (need_warp) session->clipped_pixels = std::move(next_clipped);
+    session->tiers.clear();
+    session->meter.valid = false;
+    session->scene_latitude.scene_key.clear();
+    session->mask_field.clear();
+    return true;
+#else
+    (void)session; (void)params;
+    error = "GPU lens correction is only supported on Vulkan";
+    return false;
+#endif
+}
 #endif
