@@ -189,7 +189,7 @@ try {
         $configureArguments += "-DSPEKTRALAB_LENS_PREFIX=$($LensPrefix.Replace('\', '/'))"
     }
     if ($NativeRaw) {
-        if (-not $LibRawSourceDirectory) { $LibRawSourceDirectory = Join-Path $dependencyDirectory 'LibRaw-0.22.2' }
+        if (-not $LibRawSourceDirectory) { $LibRawSourceDirectory = Join-Path $dependencyDirectory 'LibRaw-0.22.3' }
         if (-not (Test-Path -LiteralPath (Join-Path $LibRawSourceDirectory 'libraw\libraw.h'))) {
             throw 'LibRaw is missing; run engine/setup-libraw.ps1 first.'
         }

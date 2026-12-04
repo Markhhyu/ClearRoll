@@ -258,14 +258,14 @@ spektrafilm 移植、[vkdt](https://github.com/hanatos/vkdt) 的 `filmsim` 与
 | 组件 | 许可 |
 | --- | --- |
 | Tauri 2、React 19、Radix UI、zustand、d3-zoom、i18next、Vite | MIT / Apache-2.0；d3 为 ISC |
-| LibRaw 0.22.2，附本仓库跟踪的 ARW 6 overlay | LGPL-2.1（LGPL-2.1 / CDDL-1.0 中选前者） |
-| Vulkan-Headers 1.4.341.0、volk | Apache-2.0 / MIT；MIT |
-| libheif 1.23.6、libde265 1.1.3 | LGPL-3.0 |
-| OpenEXR 3.5.2、Imath 3.2.3 | BSD-3-Clause |
-| LittleCMS 2.19.1 | MIT |
+| LibRaw 0.22.3，附本仓库跟踪的 ARW 6 overlay | LGPL-2.1（LGPL-2.1 / CDDL-1.0 中选前者） |
+| Vulkan-Headers 1.4.363.0、volk 1.4.350 | Apache-2.0 / MIT；MIT |
+| libheif 1.23.7、libde265 1.1.3 | LGPL-3.0 |
+| OpenEXR 3.5.5、Imath 3.2.3 | BSD-3-Clause |
+| LittleCMS 2.20 | MIT |
 | Lensfun 及其标定数据库、GLib 2.86.5 | LGPL-3.0 与数据库的 CC BY-SA 3.0；LGPL-2.1-or-later |
-| ONNX Runtime 1.20.1 DirectML（Windows 主体蒙版；仍包含 CPU 提供程序） | MIT |
-| DirectML 1.15.2 | Microsoft DirectML 再分发条款 |
+| ONNX Runtime 1.24.4 DirectML（Windows 主体蒙版；仍包含 CPU 提供程序） | MIT |
+| DirectML 1.15.4 | Microsoft DirectML 再分发条款 |
 | ISNet 通用主体模型（由 rembg 分发，源自 IS-Net / DIS） | Apache-2.0 |
 | stb_image、stb_image_write、stb_truetype | public domain 或 MIT |
 | Patrick Hand、马善政毛笔体、Liberation Sans、DejaVu Sans Mono | SIL OFL 1.1；SIL OFL 1.1；SIL OFL 1.1；Bitstream Vera |

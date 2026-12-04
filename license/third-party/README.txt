@@ -9,16 +9,16 @@ share/spektralab-input-codecs/licenses and share/spektralab-lens; this directory
 exists so that a Windows package built from a staged host can still carry them.
 
 codecs (decode-only, statically linked)
-  libheif-1.23.6-COPYING.txt            libheif 1.23.6, LGPL-3.0 (MIT for samples)
+  libheif-1.23.7-COPYING.txt            libheif 1.23.7, LGPL-3.0 (MIT for samples)
   libde265-1.1.3-COPYING.txt            libde265 1.1.3, LGPL-3.0 / MIT
   libde265-1.1.3-libde265-COPYING.txt   the LGPL-3.0 text libheif/libde265 rely on
-  openexr-3.5.2-LICENSE.md              OpenEXR 3.5.2, BSD-3-Clause
-  openexr-3.5.2-PATENTS.txt             OpenEXR patent grant
-  openexr-3.5.2-external-deflate-COPYING.txt   libdeflate, MIT
-  openexr-3.5.2-external-OpenJPH-LICENSE.txt   OpenJPH, BSD-2-Clause
-  openexr-3.5.2-external-zstd-LICENSE.txt      zstd, BSD-3-Clause
+  openexr-3.5.5-LICENSE.md              OpenEXR 3.5.5, BSD-3-Clause
+  openexr-3.5.5-PATENTS.txt             OpenEXR patent grant
+  openexr-3.5.5-external-deflate-COPYING.txt   libdeflate, MIT
+  openexr-3.5.5-external-OpenJPH-LICENSE.txt   OpenJPH, BSD-2-Clause
+  openexr-3.5.5-external-zstd-LICENSE.txt      zstd, BSD-3-Clause
   Imath-3.2.3-LICENSE.md                Imath 3.2.3, BSD-3-Clause
-  Little-CMS-lcms2.19.1-LICENSE.txt     Little CMS 2.19.1, MIT
+  Little-CMS-lcms2.20-LICENSE.txt       Little CMS 2.20, MIT
 
 lens correction (Lensfun + GLib, statically linked)
   Lensfun-GPL-3.0.txt / Lensfun-LGPL-3.0.txt   Lensfun, LGPL-3.0-or-later
@@ -32,7 +32,7 @@ Microsoft Visual C++ runtime and DirectML
                                         WebView2Loader.dll and DirectML.dll
                                         are Microsoft redistributables, not
                                         covered by this project's GPL.
-  DirectML-1.15.2-LICENSE.txt           DirectML redistribution terms
-  DirectML-1.15.2-ThirdPartyNotices.txt notices shipped in the DirectML package
+  DirectML-1.15.4-LICENSE.txt           DirectML redistribution terms
+  DirectML-1.15.4-ThirdPartyNotices.txt notices shipped in the DirectML package
 
 Every text here is unmodified. The versions match the pins in engine/cmake/.

@@ -99,9 +99,9 @@ test('system DLLs cover the host allow-list, node.exe and onnxruntime API sets',
   for (const name of ['CRYPT32.dll', 'dbghelp.dll', 'IPHLPAPI.DLL', 'USERENV.dll']) {
     assert.equal(isWindowsSystemDll(name), true, name);
   }
-  // onnxruntime.dll 1.20.1 imports this API set; the host expression does not name it.
+  // onnxruntime.dll 1.24.4 imports this API set; the host expression does not name it.
   assert.equal(isWindowsSystemDll('api-ms-win-core-path-l1-1-0.dll'), true);
-  // DirectML.dll 1.15.2 and the DirectML onnxruntime.dll import these. They
+  // DirectML.dll 1.15.4 and the DirectML onnxruntime.dll import these. They
   // ship with Windows, so they are not payload files.
   for (const name of ['d3d12.dll', 'dxgi.dll', 'dxcore.dll', 'ole32.dll', 'OLEAUT32.dll']) {
     assert.equal(isWindowsSystemDll(name), true, name);

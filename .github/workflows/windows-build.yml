@@ -68,7 +68,7 @@ jobs:
             mingw-w64-x86_64-vulkan-loader
             mingw-w64-x86_64-ccache
 
-      - name: LibRaw 0.22.2 (official release + ARW6 overlay)
+      - name: LibRaw 0.22.3 (official release + ARW6 overlay)
         shell: pwsh
         run: engine/setup-libraw.ps1 -DependencyDirectory ..\deps
 
@@ -125,7 +125,7 @@ jobs:
             -BuildDirectory build/windows \
             -Fresh -SkipTests -Jobs 4 \
             '-Desktop:$false' \
-            '-LibRawSourceDirectory' '..\deps\LibRaw-0.22.2' \
+            '-LibRawSourceDirectory' '..\deps\LibRaw-0.22.3' \
             -VulkanIncludeDirectory "$(cygpath -m /mingw64/include)" \
             -VulkanLibrary "$(cygpath -m "$vulkan")" \
             -GlslangExecutable "$(cygpath -m "$glslang")"

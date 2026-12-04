@@ -278,14 +278,14 @@ crystal grain. Two camera matrices follow the data in
 | Component | Licence |
 | --- | --- |
 | Tauri 2, React 19, Radix UI, zustand, d3-zoom, i18next, Vite | MIT / Apache-2.0; d3 ISC |
-| LibRaw 0.22.2, with a tracked ARW 6 overlay | LGPL-2.1 (chosen from LGPL-2.1 / CDDL-1.0) |
-| Vulkan-Headers 1.4.341.0, volk | Apache-2.0 / MIT; MIT |
-| libheif 1.23.6, libde265 1.1.3 | LGPL-3.0 |
-| OpenEXR 3.5.2, Imath 3.2.3 | BSD-3-Clause |
-| LittleCMS 2.19.1 | MIT |
+| LibRaw 0.22.3, with a tracked ARW 6 overlay | LGPL-2.1 (chosen from LGPL-2.1 / CDDL-1.0) |
+| Vulkan-Headers 1.4.363.0, volk 1.4.350 | Apache-2.0 / MIT; MIT |
+| libheif 1.23.7, libde265 1.1.3 | LGPL-3.0 |
+| OpenEXR 3.5.5, Imath 3.2.3 | BSD-3-Clause |
+| LittleCMS 2.20 | MIT |
 | Lensfun and its calibration database, GLib 2.86.5 | LGPL-3.0 and CC BY-SA 3.0 for the database; LGPL-2.1-or-later |
-| ONNX Runtime 1.20.1 DirectML (Windows subject masks; CPU provider still included) | MIT |
-| DirectML 1.15.2 | Microsoft DirectML redistribution terms |
+| ONNX Runtime 1.24.4 DirectML (Windows subject masks; CPU provider still included) | MIT |
+| DirectML 1.15.4 | Microsoft DirectML redistribution terms |
 | ISNet general-use subject model (distributed by rembg, derived from IS-Net / DIS) | Apache-2.0 |
 | stb_image, stb_image_write, stb_truetype | public domain or MIT |
 | Patrick Hand, Ma Shan Zheng, Liberation Sans, DejaVu Sans Mono | SIL OFL 1.1; SIL OFL 1.1; SIL OFL 1.1; Bitstream Vera |

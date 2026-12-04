@@ -3,8 +3,8 @@
 #
 #   engine/setup-deps.sh [deps-dir]        (default: <repo>/build/deps)
 #
-# - LibRaw 0.22.2 (engine/setup-libraw.sh: zip SHA-256, or git commit + tree id)
-# - Khronos Vulkan-Headers, tag vulkan-sdk-1.4.341.0 (commit + tree id). Headers
+# - LibRaw 0.22.3 (engine/setup-libraw.sh: zip SHA-256, or git commit + tree id)
+# - Khronos Vulkan-Headers, tag vulkan-sdk-1.4.363.0 (commit + tree id). Headers
 #   only, compile time only; Apache-2.0 OR MIT. The loader itself is not linked:
 #   engine/third_party/volk opens libvulkan.so.1 / vulkan-1.dll at run time.
 #
@@ -36,8 +36,8 @@ pinned_clone() {   # url tag commit tree dest
   mv "$dest.partial" "$dest"
 }
 
-pinned_clone https://github.com/KhronosGroup/Vulkan-Headers.git vulkan-sdk-1.4.341.0 \
-  b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2 5ae5f51f37c6a7f597df2b9ec45b46d3ab573b1d \
+pinned_clone https://github.com/KhronosGroup/Vulkan-Headers.git vulkan-sdk-1.4.363.0 \
+  6802bb4733b63ed5efd3adb308a6c885ef180ea1 a808531b8090c3c1b2d52c2b010c7f9f68bf169d \
   "$deps/Vulkan-Headers"
 
 echo "dependencies verified in $deps" >&2

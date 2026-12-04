@@ -40,13 +40,13 @@ $deps = Join-Path (Split-Path (Get-Location) -Parent) 'deps'
 & .\engine\setup-libraw.ps1 -DependencyDirectory $deps
 & .\engine\build-windows.ps1 `
     -BuildDirectory $build `
-    -LibRawSourceDirectory (Join-Path $deps 'LibRaw-0.22.2')
+    -LibRawSourceDirectory (Join-Path $deps 'LibRaw-0.22.3')
 ```
 
 `setup-libraw.ps1` downloads and verifies a fixed official source archive,
 applies the tracked Sony ARW 6 / A7 V overlay from
 `engine/third_party/libraw-arw6/`, and does not install a system-wide library.
-It also upgrades an existing pristine 0.22.2 tree by applying the overlay;
+It also upgrades an existing pristine 0.22.3 tree by applying the overlay;
 CMake and the setup script reject a plain or locally patched LibRaw tree.
 CMake itself does not download it. The wrapper builds, deploys adjacent MinGW
 runtime DLLs, runs CTest, and writes `toolchain.json` containing source,
@@ -68,7 +68,7 @@ Useful options:
 | `-Compiler`, `-MakeExecutable` | Select the MinGW compiler and make program |
 | `-CMakeExecutable`, `-CTestExecutable` | Select the configure/build and test tools |
 | `-VulkanIncludeDirectory`, `-VulkanLibrary`, `-GlslangExecutable` | Select Vulkan development tools explicitly |
-| `-LibRawSourceDirectory` | Use an already extracted, verified LibRaw 0.22.2 tree |
+| `-LibRawSourceDirectory` | Use an already extracted, verified LibRaw 0.22.3 tree |
 
 Direct CMake configuration supports `SPEKTRALAB_BUILD_NATIVE_RAW`,
 `SPEKTRALAB_BUILD_DESKTOP` and `SPEKTRALAB_LIBRAW_SOURCE`.
@@ -85,17 +85,17 @@ refuses to overwrite a modified source tree. They install under `build/deps`
 by default (`SPEKTRALAB_DEPS_DIR`), which is what the CMake cache uses.
 
 ```powershell
-# Export codecs: libjpeg-turbo 3.2.0, libpng 1.6.59, zlib-ng 2.3.3, nasm 2.16.03
+# Export codecs: libjpeg-turbo 3.2.1, libpng 1.6.59, zlib-ng 2.3.3, nasm 2.16.03
 & .\engine\setup-codecs.ps1 -DependencyDirectory .\build\deps\export-codecs
 
-# Input codecs: OpenEXR 3.5.2, Imath 3.2.3, libheif 1.23.6, libde265 1.1.3, Little CMS 2.19.1
+# Input codecs: OpenEXR 3.5.5, Imath 3.2.3, libheif 1.23.7, libde265 1.1.3, Little CMS 2.20
 python .\engine\setup-input-codecs.py `
     --sources .\build\deps\input-codecs `
     --build .\build\deps\input-codecs-build `
     --install .\build\deps\input-codecs\install `
     --generator "MinGW Makefiles" --cc gcc --cxx g++ --make mingw32-make --jobs 8
 
-# Lens correction: Lensfun on a static GLib 2.86.5 (needs Meson 1.9.2 and Ninja)
+# Lens correction: Lensfun on a static GLib 2.86.5 (needs Meson 1.12.1 and Ninja)
 python .\engine\setup-lens-codecs.py `
     --sources .\build\deps\lens-codecs `
     --build .\build\deps\lens-codecs-build `

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.20...3.31)
 project(SpektraInputDependencies LANGUAGES C CXX)
 include(ExternalProject)
 if(NOT SPEKTRALAB_INPUT_SOURCES)
@@ -14,7 +14,7 @@ endif()
 ExternalProject_Add(input_imath SOURCE_DIR "${SPEKTRALAB_INPUT_SOURCES}/Imath-3.2.3"
     DOWNLOAD_COMMAND "" UPDATE_COMMAND "" CMAKE_ARGS ${common} -DPYTHON=OFF -DPYBIND11=OFF
     LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON)
-ExternalProject_Add(input_exr SOURCE_DIR "${SPEKTRALAB_INPUT_SOURCES}/openexr-3.5.2"
+ExternalProject_Add(input_exr SOURCE_DIR "${SPEKTRALAB_INPUT_SOURCES}/openexr-3.5.5"
     DEPENDS input_imath DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
     CMAKE_ARGS ${common} -DCMAKE_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
         -DOPENEXR_BUILD_TOOLS=OFF -DOPENEXR_BUILD_EXAMPLES=OFF -DOPENEXR_BUILD_PYTHON=OFF
@@ -24,7 +24,7 @@ ExternalProject_Add(input_de265 SOURCE_DIR "${SPEKTRALAB_INPUT_SOURCES}/libde265
     DOWNLOAD_COMMAND "" UPDATE_COMMAND "" CMAKE_ARGS ${common}
         -DENABLE_DECODER=OFF -DENABLE_ENCODER=OFF -DENABLE_SDL=OFF -DENABLE_AVX512=OFF
     LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON)
-ExternalProject_Add(input_heif SOURCE_DIR "${SPEKTRALAB_INPUT_SOURCES}/libheif-1.23.6"
+ExternalProject_Add(input_heif SOURCE_DIR "${SPEKTRALAB_INPUT_SOURCES}/libheif-1.23.7"
     DEPENDS input_de265 DOWNLOAD_COMMAND "" UPDATE_COMMAND "" CMAKE_ARGS ${common}
         -DCMAKE_PREFIX_PATH=${CMAKE_INSTALL_PREFIX} -DCMAKE_CXX_FLAGS=-DLIBDE265_STATIC_BUILD=1
         -DWITH_LIBDE265=ON -DWITH_LIBDE265_PLUGIN=OFF -DENABLE_PLUGIN_LOADING=OFF
@@ -33,20 +33,20 @@ ExternalProject_Add(input_heif SOURCE_DIR "${SPEKTRALAB_INPUT_SOURCES}/libheif-1
         -DWITH_EXAMPLES=OFF -DWITH_GDK_PIXBUF=OFF -DBUILD_DOCUMENTATION=OFF
         -DENABLE_PARALLEL_TILE_DECODING=OFF
     LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON)
-file(GLOB lcms_sources CONFIGURE_DEPENDS "${SPEKTRALAB_INPUT_SOURCES}/Little-CMS-lcms2.19.1/src/*.c")
+file(GLOB lcms_sources CONFIGURE_DEPENDS "${SPEKTRALAB_INPUT_SOURCES}/Little-CMS-lcms2.20/src/*.c")
 add_library(spk_lcms STATIC ${lcms_sources})
-target_include_directories(spk_lcms PUBLIC "${SPEKTRALAB_INPUT_SOURCES}/Little-CMS-lcms2.19.1/include")
+target_include_directories(spk_lcms PUBLIC "${SPEKTRALAB_INPUT_SOURCES}/Little-CMS-lcms2.20/include")
 set_target_properties(spk_lcms PROPERTIES OUTPUT_NAME lcms2 POSITION_INDEPENDENT_CODE ON)
 install(TARGETS spk_lcms ARCHIVE DESTINATION lib)
-install(FILES "${SPEKTRALAB_INPUT_SOURCES}/Little-CMS-lcms2.19.1/include/lcms2.h"
-              "${SPEKTRALAB_INPUT_SOURCES}/Little-CMS-lcms2.19.1/include/lcms2_plugin.h" DESTINATION include)
-foreach(notice "libheif-1.23.6/COPYING" "libde265-1.1.3/COPYING" "libde265-1.1.3/libde265/COPYING"
-    "openexr-3.5.2/LICENSE.md" "openexr-3.5.2/PATENTS" "openexr-3.5.2/external/deflate/COPYING"
-    "openexr-3.5.2/external/OpenJPH/LICENSE" "openexr-3.5.2/external/zstd/LICENSE"
-    "Imath-3.2.3/LICENSE.md" "Little-CMS-lcms2.19.1/LICENSE")
+install(FILES "${SPEKTRALAB_INPUT_SOURCES}/Little-CMS-lcms2.20/include/lcms2.h"
+              "${SPEKTRALAB_INPUT_SOURCES}/Little-CMS-lcms2.20/include/lcms2_plugin.h" DESTINATION include)
+foreach(notice "libheif-1.23.7/COPYING" "libde265-1.1.3/COPYING" "libde265-1.1.3/libde265/COPYING"
+    "openexr-3.5.5/LICENSE.md" "openexr-3.5.5/PATENTS" "openexr-3.5.5/external/deflate/COPYING"
+    "openexr-3.5.5/external/OpenJPH/LICENSE" "openexr-3.5.5/external/zstd/LICENSE"
+    "Imath-3.2.3/LICENSE.md" "Little-CMS-lcms2.20/LICENSE")
     string(REPLACE "/" "-" name "${notice}")
     install(FILES "${SPEKTRALAB_INPUT_SOURCES}/${notice}" DESTINATION share/spektralab-input-codecs/licenses RENAME "${name}")
 endforeach()
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../input-codecs-pins.json" DESTINATION share/spektralab-input-codecs)
-install(FILES "${SPEKTRALAB_INPUT_SOURCES}/libheif-1.23.6/tests/data/with-alpha-512x512.heic"
+install(FILES "${SPEKTRALAB_INPUT_SOURCES}/libheif-1.23.7/tests/data/with-alpha-512x512.heic"
     DESTINATION share/spektralab-input-codecs/tests)

@@ -30,7 +30,7 @@ check "package script" "desktop/scripts/package.mjs" $'frontend=true\nsafety_net
 check "package json" "desktop/package.json" $'frontend=true\nsafety_net=true'
 check "workflow" ".github/workflows/desktop.yml" $'frontend=true\nsafety_net=true'
 check "hello script" ".github/scripts/host_hello.py" $'frontend=true\nsafety_net=true'
-check "shipped licence markdown" "license/third-party/openexr-3.5.2-LICENSE.md" $'frontend=false\nsafety_net=true'
+check "shipped licence markdown" "license/third-party/openexr-3.5.5-LICENSE.md" $'frontend=false\nsafety_net=true'
 check "windows ui only" "windows_UI/CMakeLists.txt" $'frontend=false\nsafety_net=false'
 check "empty" "" $'frontend=false\nsafety_net=false'
 

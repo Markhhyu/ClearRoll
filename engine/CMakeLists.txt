@@ -8,7 +8,7 @@
 #   SPEKTRALAB_VULKAN_HEADERS   Khronos Vulkan-Headers include dir (default:
 #                               build/deps/Vulkan-Headers/include, else the
 #                               system's / $VULKAN_SDK's)
-#   SPEKTRALAB_LIBRAW_SOURCE    LibRaw 0.22.2 source tree (RAW decode)
+#   SPEKTRALAB_LIBRAW_SOURCE    LibRaw 0.22.3 source tree (RAW decode)
 # The Vulkan loader is never linked: engine/third_party/volk opens it at run
 # time. glslangValidator compiles the kernels to SPIR-V at build time.
 # macOS normally builds the engine with build.sh/Xcode (Metal). For parity
@@ -16,12 +16,11 @@
 # through MoltenVK: every source then takes the portable (non-Apple) path,
 # selected by SPK_VULKAN_BACKEND, so the Mac can grade Vulkan against Metal on
 # identical input. Off Apple nothing changes.
-# State the language standard instead of inheriting each compiler's default.
-# GCC, Clang and MinGW default to gnu++17 and so build this tree unchanged, but
-# MSVC defaults to C++14 and rejects C++17 constructs such as the nested
-# namespace definitions in src/io/raw_camera.hpp (error C2429). Extensions stay
-# on, so the MinGW/GCC builds keep gnu++17 exactly as before.
-set(CMAKE_CXX_STANDARD 17)
+# State the language standard instead of inheriting each compiler's default
+# (MSVC defaults to C++14 and rejects C++17+ constructs such as nested
+# namespace definitions in src/io/raw_camera.hpp). Extensions stay on so
+# MinGW/GCC builds keep gnu++20 alongside the cxx_std_20 target features.
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
 

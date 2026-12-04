@@ -13,10 +13,10 @@
 //   node.exe v24.23.0 win-x64 (sha256 1a86b01b…) imports ADVAPI32, CRYPT32,
 //   dbghelp, IPHLPAPI, KERNEL32, ole32, SHELL32, USER32, USERENV, WINMM, WS2_32
 //   and no VC++ runtime.
-//   onnxruntime.dll from Microsoft.ML.OnnxRuntime.DirectML 1.20.1
-//   (sha256 903c92c5…) imports the CPU build's set plus ole32, OLEAUT32,
+//   onnxruntime.dll from Microsoft.ML.OnnxRuntime.DirectML 1.24.4
+//   (sha256 e7eedec6…) imports the CPU build's set plus ole32, OLEAUT32,
 //   d3d12, dxgi, dxcore and DirectML.dll.
-//   DirectML.dll 1.15.2 (sha256 18c82a9c…) imports d3d12 and api-ms-win-core-*.
+//   DirectML.dll 1.15.4 (sha256 9c9e6d82…) imports d3d12 and api-ms-win-core-*.
 // api-ms-win-core-* is a Windows API set, not a CRT forwarder, so the host
 // expression (api-ms-win-crt-* only) is too narrow for the payload. The VC++
 // DLLs and DirectML.dll are not system DLLs: they have to be in the payload.
