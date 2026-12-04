@@ -49,6 +49,7 @@
 #include "json.hpp"
 #include "local_adjust.hpp"
 #include "segmentation_model.hpp"
+#include "shm_ring.hpp"
 #include "output.hpp"
 #include "platform.hpp"
 #include "spektrafilm/spk_engine.h"
@@ -88,13 +89,24 @@ void log_line(int level, const std::string& text) {
 // --- framing -------------------------------------------------------------------
 
 std::mutex g_out_mutex;
+spkhost::ShmWriter g_shm;
 
-void write_frame(const Json& header, const void* payload = nullptr, size_t payload_len = 0) {
+void write_frame(Json header, const void* payload = nullptr, size_t payload_len = 0) {
+    std::lock_guard<std::mutex> lock(g_out_mutex);
+    uint32_t shm_slot = 0;
+    if (payload && payload_len >= spkhost::ShmWriter::kMinPayloadBytes &&
+        g_shm.try_write(payload, payload_len, shm_slot)) {
+        Json shm = Json::object();
+        shm.set("slot", number(shm_slot));
+        shm.set("len", number(double(payload_len)));
+        header.set("_shm", std::move(shm));
+        payload = nullptr;
+        payload_len = 0;
+    }
     const std::string text = header.dump();
     uint8_t prefix[8];
     const uint32_t h = uint32_t(text.size()), p = uint32_t(payload_len);
     for (int i = 0; i < 4; ++i) { prefix[i] = uint8_t(h >> (8 * i)); prefix[4 + i] = uint8_t(p >> (8 * i)); }
-    std::lock_guard<std::mutex> lock(g_out_mutex);
     std::fwrite(prefix, 1, 8, stdout);
     std::fwrite(text.data(), 1, text.size(), stdout);
     if (payload_len) std::fwrite(payload, 1, payload_len, stdout);
@@ -2501,6 +2513,7 @@ int main(int argc, char** argv) {
                         caps.at("backend").at("gpu").as_string() + " (" +
                         caps.at("backend").at("math_mode").as_string() + ")");
     }
+    g_shm.open_from_env();
     std::thread work(worker);
     reader();   // never returns: exits through quit()
     work.join();

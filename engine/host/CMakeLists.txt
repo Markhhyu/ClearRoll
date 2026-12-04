@@ -13,6 +13,7 @@ add_executable(spektralab-host
     local_adjust.cpp
     subject_mask.cpp
     segmentation_model.cpp
+    shm_ring.cpp
     output.cpp
     output_codecs.cpp
     platform.cpp
