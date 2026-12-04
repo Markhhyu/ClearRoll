@@ -36,7 +36,7 @@ execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPoli
 cpSync(join(repo, 'license'), join(target, 'licenses/project'), { recursive: true });
 for (const name of ['Cargo.lock', 'Cargo.toml']) cpSync(join(repo, 'desktop/src-tauri', name), join(target, 'licenses', name));
 cpSync(join(repo, 'desktop/package-lock.json'), join(target, 'licenses/package-lock.json'));
-cpSync(join(repo, 'desktop/agent/licenses/node-v24.19.0-LICENSE.txt'), join(target, 'licenses/Node-LICENSE.txt'));
+cpSync(join(repo, 'desktop/agent/licenses/node-v24.23.0-LICENSE.txt'), join(target, 'licenses/Node-LICENSE.txt'));
 writeFileSync(join(target, 'spektralab-cli.cmd'), '@echo off\r\n"%~dp0agents\\node.exe" "%~dp0agents\\agent.mjs" %*\r\n');
 writeFileSync(join(target, 'README.txt'), [
   'SpektraLab Windows ' + version,

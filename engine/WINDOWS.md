@@ -157,14 +157,14 @@ if one imports a DLL that is neither a system DLL nor a file in the payload.
 ### Packaging the desktop installer
 
 `desktop/scripts/build-agent.mjs` stages the agent CLI and requires the pinned
-Node **v24.19.0** runtime. Point packaging at one before running it:
+Node **v24.23.0** runtime. Point packaging at one before running it:
 
 ```powershell
-$env:SPEKTRALAB_NODE_RUNTIME = 'D:\path\to\node-v24.19.0-win-x64\node.exe'
+$env:SPEKTRALAB_NODE_RUNTIME = 'D:\path\to\node-v24.23.0-win-x64\node.exe'
 npm run package:win   # from desktop/
 ```
 
-Without it packaging stops at `Packaging needs the verified Node v24.19.0
+Without it packaging stops at `Packaging needs the verified Node v24.23.0
 runtime (SPEKTRALAB_NODE_RUNTIME)`. The installer is built from the staged host
 in `build/host-win-x64`, so rebuild and restage that host after engine changes
 (`engine/stage-host.sh` needs Git Bash on Windows and

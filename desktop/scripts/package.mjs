@@ -256,12 +256,12 @@ function stage() {
   return confPath;
 }
 
-/** Node v24.19.0's win-x64 node.exe for the bundled CLI, cached in desktop/.cache/ and checked
+/** Node v24.23.0's win-x64 node.exe for the bundled CLI, cached in desktop/.cache/ and checked
  * against the SHA-256 nodejs.org publishes (build-agent.mjs checks it again). */
 function windowsNode() {
-  const url = 'https://nodejs.org/dist/v24.19.0/win-x64/node.exe';
-  const sha256 = '3602f2bb1a10f2cbab4c36886218a33c1ab3db87290e73b033c46c77147d0237';
-  const file = join(desktop, '.cache', 'node-v24.19.0-win-x64', 'node.exe');
+  const url = 'https://nodejs.org/dist/v24.23.0/win-x64/node.exe';
+  const sha256 = '1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25';
+  const file = join(desktop, '.cache', 'node-v24.23.0-win-x64', 'node.exe');
   const ok = () => existsSync(file) && createHash('sha256').update(readFileSync(file)).digest('hex') === sha256;
   if (!ok()) {
     mkdirSync(dirname(file), { recursive: true });
