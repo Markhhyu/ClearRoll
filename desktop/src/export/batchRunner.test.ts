@@ -90,9 +90,9 @@ describe('batch runner', () => {
     const p = pool({ ensure: async (request) => { called.push(request); return { workers: 9 }; } });
     const { results, workers } = await runBatch({
       items: [1, 2, 3, 4], wantedWorkers: 4, pool: p, beginLease, endLease,
-      budget: { gpuBudgetGiB: 2, hostBudgetGiB: 8, dimensions: () => ({ width: 2500, height: 2500 }),
+      budget: { gpuBudgetGiB: 4, hostBudgetGiB: 2, dimensions: () => ({ width: 2500, height: 2500 }),
         sample: async () => ({ total_bytes: 128 * 1024 ** 2, device_heap_capacity_bytes: 12 * 1024 ** 3,
-          process_rss_bytes: 1024 ** 3, system_physical_available_bytes: 12 * 1024 ** 3 }) },
+          process_rss_bytes: 768 * 1024 ** 2, system_physical_available_bytes: 12 * 1024 ** 3 }) },
       runOne: async (_item, lane) => lane,
     });
     expect(called).toEqual([2]);

@@ -1,11 +1,12 @@
-//! pool.rs — a small render pool of background host processes.
+//! pool.rs — single pipelined background render host serving concurrent lanes.
 //!
-//! The interactive host stays the only session-bearing engine. Pool workers
-//! are additional `spektralab-host` children used for independent batch work
-//! (`export_frame` with a private source, thumbnails, proofs): each request is
-//! self-contained, so every worker can render a different photograph without
-//! any shared session state. The pool is created on demand and shut down when
-//! the batch ends so the extra GPU memory is returned before editing resumes.
+//! Previously, spawning up to 4 separate `spektralab-host` child processes
+//! multiplied Vulkan devices, shader caches, and GPU scratch allocations by
+//! `N`. Instead, the pool now keeps **one** background `spektralab-host`
+//! launched with `--pipeline` (parallel CPU RAW decode -> serialized single-GPU
+//! Vulkan render -> parallel CPU encode/write) and multiplexes all logical
+//! lanes over that single process, retaining 3x+ CPU overlap while cutting batch
+//! VRAM footprint to 1x.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,103 +16,145 @@ use tauri::{AppHandle, Wry};
 
 use crate::host::HostManager;
 
-/// More workers than this are never useful on a workstation GPU and each one
-/// costs a full host process plus engine allocations.
+/// Maximum logical pipeline lanes exposed to `runPooled`. Backed by 1 shared
+/// GPU process.
 pub const MAX_WORKERS: usize = 4;
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 
+struct PoolInner {
+    host: Option<Arc<HostManager>>,
+    lanes: usize,
+}
+
 pub struct HostPool {
-    workers: Mutex<Vec<Arc<HostManager>>>,
-    /// Serialises `ensure` calls; starting two workers for one request would
-    /// duplicate processes and their GPU allocations.
+    inner: Mutex<PoolInner>,
+    /// Serialises `ensure` calls so concurrent callers reuse the same shared
+    /// background host rather than spawning duplicates.
     gate: tokio::sync::Mutex<()>,
 }
 
 impl HostPool {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { workers: Mutex::new(Vec::new()), gate: tokio::sync::Mutex::new(()) })
+        Arc::new(Self {
+            inner: Mutex::new(PoolInner { host: None, lanes: 0 }),
+            gate: tokio::sync::Mutex::new(()),
+        })
     }
 
-    fn snapshot(&self) -> Vec<Arc<HostManager>> {
-        self.workers.lock().unwrap().clone()
+    fn snapshot(&self) -> (Option<Arc<HostManager>>, usize) {
+        let guard = self.inner.lock().unwrap();
+        (guard.host.clone(), guard.lanes)
     }
 
-    fn states_of(workers: &[Arc<HostManager>]) -> Value {
-        let states: Vec<Value> = workers
-            .iter()
-            .enumerate()
-            .map(|(index, w)| {
+    fn states_of(host: Option<&Arc<HostManager>>, lanes: usize) -> Value {
+        let Some(manager) = host else {
+            return json!({ "workers": 0, "max": MAX_WORKERS, "processes": 0, "states": [] });
+        };
+        let busy = manager.is_busy();
+        let state = manager.state();
+        let diagnostics = manager.diagnostics();
+        let states: Vec<Value> = (0..lanes)
+            .map(|index| {
                 json!({
                     "index": index,
-                    "busy": w.is_busy(),
-                    "state": w.state(),
-                    "diagnostics": w.diagnostics(),
+                    "busy": busy,
+                    "state": state,
+                    "diagnostics": diagnostics,
                 })
             })
             .collect();
-        json!({ "workers": workers.len(), "max": MAX_WORKERS, "states": states })
+        json!({
+            "workers": lanes,
+            "max": MAX_WORKERS,
+            "processes": 1,
+            "states": states,
+        })
     }
 
     pub fn states(&self) -> Value {
-        Self::states_of(&self.snapshot())
+        let (host, lanes) = self.snapshot();
+        Self::states_of(host.as_ref(), lanes)
     }
 
     pub fn worker(&self, index: usize) -> Option<Arc<HostManager>> {
-        self.snapshot().get(index).cloned()
+        let (host, lanes) = self.snapshot();
+        if index < lanes { host } else { None }
     }
 
-    /// Make sure `count` workers exist and are ready. Returns the pool state.
+    /// Make sure the shared pipelined background host is running with `count`
+    /// logical lanes.
     pub async fn ensure(&self, app: &AppHandle<Wry>, count: usize) -> Result<Value, String> {
-        let count = count.min(MAX_WORKERS);
+        let count = count.clamp(1, MAX_WORKERS);
         let _gate = self.gate.lock().await;
-        let existing = self.snapshot().len();
-        if count > existing {
-            for index in existing..count {
-                let manager = HostManager::new_named(app.clone(), &format!("pool-{index}"), true);
-                tauri::async_runtime::spawn(manager.start());
-                self.workers.lock().unwrap().push(manager);
-            }
-        } else if count < existing {
-            // Shrinking is done explicitly by `shutdown`; leave the surplus
-            // workers idle rather than tearing a pool down mid-batch.
-        }
-        let workers = self.snapshot();
-        let wanted = &workers[..count];
+        let manager = {
+            let mut guard = self.inner.lock().unwrap();
+            let manager = match guard.host.clone() {
+                Some(existing) => existing,
+                None => {
+                    let created = HostManager::new_named(app.clone(), "pool-0", true);
+                    tauri::async_runtime::spawn(created.start());
+                    guard.host = Some(Arc::clone(&created));
+                    created
+                }
+            };
+            guard.lanes = guard.lanes.max(count);
+            manager
+        };
+
         let deadline = Instant::now() + READY_TIMEOUT;
         loop {
-            let mut pending = 0usize;
-            for w in wanted {
-                match w.state().get("phase").and_then(Value::as_str).unwrap_or("") {
-                    "ready" => {}
-                    "failed" => {
-                        let reason = w.state().get("reason").and_then(Value::as_str).unwrap_or("the engine host failed to start").to_string();
-                        return Err(format!("pool worker failed to start: {reason}"));
-                    }
-                    _ => pending += 1,
+            let phase = manager.state();
+            match phase.get("phase").and_then(Value::as_str).unwrap_or("") {
+                "ready" => return Ok(self.states()),
+                "failed" => {
+                    let reason = phase
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .unwrap_or("the engine host failed to start")
+                        .to_string();
+                    return Err(format!("pool worker failed to start: {reason}"));
                 }
+                _ if Instant::now() >= deadline => {
+                    return Err(format!("pool host did not become ready in {} s", READY_TIMEOUT.as_secs()));
+                }
+                _ => tokio::time::sleep(Duration::from_millis(25)).await,
             }
-            if pending == 0 {
-                return Ok(Self::states_of(wanted));
-            }
-            if Instant::now() >= deadline {
-                return Err(format!("{pending} pool worker(s) did not become ready in {} s", READY_TIMEOUT.as_secs()));
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
         }
     }
 
-    /// Restart one worker after a crash, keeping the pool shape.
+    /// Restart the shared background host after a crash, preserving the logical
+    /// lane shape.
     pub async fn restart(&self, index: usize) -> Result<(), String> {
         let worker = self.worker(index).ok_or_else(|| format!("no pool worker {index}"))?;
         worker.restart().await;
         Ok(())
     }
 
-    /// Stop every worker. `ensure` can build a fresh pool afterwards.
+    /// Stop the shared background host. `ensure` can start a fresh one later.
     pub async fn shutdown(&self) {
-        let workers = { std::mem::take(&mut *self.workers.lock().unwrap()) };
-        for worker in workers {
+        let host = {
+            let mut guard = self.inner.lock().unwrap();
+            guard.lanes = 0;
+            guard.host.take()
+        };
+        if let Some(worker) = host {
             let _ = tokio::time::timeout(Duration::from_secs(5), worker.shutdown()).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_pool_reports_zero_processes_and_no_lanes() {
+        let pool = HostPool::new();
+        assert!(pool.worker(0).is_none());
+        let state = pool.states();
+        assert_eq!(state["workers"], 0);
+        assert_eq!(state["processes"], 0);
+        assert_eq!(state["max"], MAX_WORKERS);
+        assert_eq!(state["states"].as_array().unwrap().len(), 0);
     }
 }
