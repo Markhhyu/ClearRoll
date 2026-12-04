@@ -1,6 +1,6 @@
 #include "lens_correction.hpp"
+#include "lens_db.hpp"
 #include "platform.hpp"
-#include <lensfun/lensfun.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -13,7 +13,7 @@
 namespace spkhost {
 namespace {
 std::mutex database_mutex;
-std::unique_ptr<lfDatabase> database;
+std::unique_ptr<lensdb::Database> database;
 std::string database_error="lens database is not configured";
 using Matrix=std::array<double,9>;
 const Matrix identity={1,0,0,0,1,0,0,0,1};
@@ -37,26 +37,23 @@ Matrix inverse(const Matrix& m) {
         (m[5]*m[6]-m[3]*m[8])/d,(m[0]*m[8]-m[2]*m[6])/d,(m[2]*m[3]-m[0]*m[5])/d,
         (m[3]*m[7]-m[4]*m[6])/d,(m[1]*m[6]-m[0]*m[7])/d,(m[0]*m[4]-m[1]*m[3])/d};
 }
-struct Match {const lfCamera* camera=nullptr;const lfLens* lens=nullptr;std::string reason;};
+struct Match {const lensdb::Camera* camera=nullptr;const lensdb::Lens* lens=nullptr;std::string reason;};
 Match match(const Probe& probe) {
     if(!database)return {nullptr,nullptr,database_error};
     const auto& m=probe.metadata;
     if(m.model.empty()||m.lens.empty()||!m.focal_mm)return {nullptr,nullptr,"camera, lens or focal-length metadata is missing"};
-    const lfCamera** cameras=database->FindCameras(nullptr,m.model.c_str());
-    const lfCamera* camera=nullptr;
-    if(cameras&&cameras[0]&&!cameras[1])camera=cameras[0];
-    lf_free(cameras);
+    const auto cameras=database->find_cameras(nullptr,m.model.c_str());
+    const lensdb::Camera* camera=cameras.size()==1?cameras[0]:nullptr;
     if(!camera)return {nullptr,nullptr,"camera profile was not matched uniquely"};
-    const lfLens** lenses=database->FindLenses(camera,nullptr,m.lens.c_str());
-    const lfLens* lens=nullptr;
-    if(lenses&&lenses[0]&&(!lenses[1]||lenses[0]->Score>lenses[1]->Score))lens=lenses[0];
-    lf_free(lenses);
+    const auto lenses=database->find_lenses(camera,nullptr,m.lens.c_str());
+    const lensdb::Lens* lens=nullptr;
+    if(!lenses.empty()&&(lenses.size()==1||lenses[0].score>lenses[1].score))lens=lenses[0].lens;
     if(!lens)return {camera,nullptr,"lens profile was not matched uniquely"};
     return {camera,lens,{}};
 }
 struct Correction {
     LensCorrectionInfo info;
-    std::unique_ptr<lfModifier> modifier;
+    std::unique_ptr<lensdb::Modifier> modifier;
 };
 Correction prepare(const Probe& probe) {
     Correction out;const auto selected=match(probe);
@@ -64,11 +61,10 @@ Correction prepare(const Probe& probe) {
     int w=int(probe.width),h=int(probe.height);
     if(probe.metadata.orientation>=5)std::swap(w,h);
     if(w<2||h<2){out.info.reason="image is too small for lens correction";return out;}
-    out.modifier=std::make_unique<lfModifier>(selected.lens,float(*probe.metadata.focal_mm),selected.camera->CropFactor,w,h,LF_PF_F32);
+    out.modifier=std::make_unique<lensdb::Modifier>(*selected.lens,float(*probe.metadata.focal_mm),selected.camera->crop_factor,w,h);
     auto& mod=*out.modifier;
-    int flags=mod.EnableDistortionCorrection();
-    out.info.distortion=(flags&LF_MODIFY_DISTORTION)!=0;
-    flags=mod.EnableTCACorrection();out.info.tca=(flags&LF_MODIFY_TCA)!=0;
+    out.info.distortion=mod.enable_distortion();
+    out.info.tca=mod.enable_tca();
     if(const auto it=probe.metadata.extra_exif.find(0x9206);it!=probe.metadata.extra_exif.end()) {
         const auto& v=it->second;
         if(v.type==5&&v.count==1&&v.bytes.size()==8) {
@@ -82,15 +78,14 @@ Correction prepare(const Probe& probe) {
             }
         }
     }
-    if(probe.metadata.aperture)flags=mod.EnableVignettingCorrection(float(*probe.metadata.aperture),float(out.info.focus_distance_m));
-    out.info.vignetting=(flags&LF_MODIFY_VIGNETTING)!=0;
+    if(probe.metadata.aperture)out.info.vignetting=mod.enable_vignetting(float(*probe.metadata.aperture),float(out.info.focus_distance_m));
     out.info.available=out.info.distortion||out.info.tca||out.info.vignetting;
-    out.info.profile=lf_mlstr_get(selected.lens->Model);
+    out.info.profile=selected.lens->model.get();
     if(!out.info.available)out.info.reason="profile has no calibration at this focal length and aperture";
     if(out.info.distortion||out.info.tca) {
-        const float scale=mod.GetAutoScale(false);
+        const float scale=mod.auto_scale();
         if(!std::isfinite(scale)||scale<=0||scale>8)throw std::runtime_error("lens profile returned an invalid automatic crop");
-        mod.EnableScaling(scale);out.info.scale=scale;
+        mod.enable_scaling(scale);out.info.scale=scale;
     }
     return out;
 }
@@ -126,9 +121,8 @@ float sample(const FloatImage& src,float x,float y,int channel) {
 
 void lens_database(const std::filesystem::path& directory) {
     std::lock_guard lock(database_mutex);database.reset();
-    auto next=std::make_unique<lfDatabase>();
-    const auto status=next->Load(path_utf8(directory).c_str());
-    if(status!=LF_NO_ERROR){database_error="bundled lens database cannot be loaded";return;}
+    auto next=std::make_unique<lensdb::Database>();
+    if(!next->load_directory(directory)){database_error="bundled lens database cannot be loaded";return;}
     database=std::move(next);database_error.clear();
 }
 LensCorrectionInfo inspect_lens(const Probe& probe) {
@@ -160,7 +154,7 @@ bool correct_lens(FloatImage& image,Probe& probe,std::string& error) {
             std::vector<float> gains(size_t(w)*3,1.f);
             for(uint32_t y=first;y<last;++y) {
                 std::fill(gains.begin(),gains.end(),1.f);
-                if(correction.info.vignetting)modifier.ApplyColorModification(gains.data(),0,float(y),int(w),1,LF_CR_3(RED,GREEN,BLUE),int(w*3*sizeof(float)));
+                if(correction.info.vignetting)modifier.apply_vignetting_row(float(y),int(w),gains.data());
                 for(uint32_t x=0;x<w;++x) {
                     const auto p=displayed(float(x),float(y),w,h,orientation);
                     float* pixel=image.rgb.data()+(size_t(uint32_t(p[1]))*image.width+uint32_t(p[0]))*3;
@@ -174,7 +168,7 @@ bool correct_lens(FloatImage& image,Probe& probe,std::string& error) {
         parallel_rows(h,[&](uint32_t first,uint32_t last){
             std::vector<float> coordinates(size_t(w)*6);
             for(uint32_t y=first;y<last;++y) {
-                if(!modifier.ApplySubpixelGeometryDistortion(0,float(y),int(w),1,coordinates.data()))
+                if(!modifier.apply_subpixel_geometry_row(float(y),int(w),coordinates.data()))
                     for(uint32_t x=0;x<w;++x)for(int c=0;c<3;++c){coordinates[size_t(x)*6+c*2]=float(x);coordinates[size_t(x)*6+c*2+1]=float(y);}
                 for(uint32_t x=0;x<w;++x) {
                     std::array<float,3> v{};

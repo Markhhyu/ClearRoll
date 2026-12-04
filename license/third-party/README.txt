@@ -20,12 +20,9 @@ codecs (decode-only, statically linked)
   Imath-3.2.3-LICENSE.md                Imath 3.2.3, BSD-3-Clause
   Little-CMS-lcms2.20-LICENSE.txt       Little CMS 2.20, MIT
 
-lens correction (Lensfun + GLib, statically linked)
-  Lensfun-GPL-3.0.txt / Lensfun-LGPL-3.0.txt   Lensfun, LGPL-3.0-or-later
+lens correction (Lensfun XML database; ported native C++20 algorithms)
+  Lensfun-GPL-3.0.txt / Lensfun-LGPL-3.0.txt   Lensfun, LGPL-3.0-or-later (ported algorithms)
   Lensfun-database-CC-BY-SA-3.0.txt            the lens calibration database
-  GLib-*.txt                                   GLib 2.86.5 REUSE licence set
-  libffi-LICENSE.txt, proxy-libintl-COPYING.txt, PCRE2-LICENCE.txt,
-  zlib-LICENSE.txt                             GLib's bundled dependencies
 
 Microsoft Visual C++ runtime and DirectML
   Microsoft-Runtime-NOTICE.txt          msvcp140*.dll, vcruntime140*.dll,

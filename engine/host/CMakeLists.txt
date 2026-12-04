@@ -10,6 +10,7 @@ add_executable(spektralab-host
     instant_finish.cpp
     input_formats.cpp
     lens_correction.cpp
+    lens_db.cpp
     local_adjust.cpp
     subject_mask.cpp
     segmentation_model.cpp
@@ -46,7 +47,7 @@ if(BUILD_TESTING)
                 ENVIRONMENT "PYTHONIOENCODING=utf-8")
         endforeach()
     endif()
-    add_executable(spk_host_lens ../tests/host_lens.cpp lens_correction.cpp platform.cpp)
+    add_executable(spk_host_lens ../tests/host_lens.cpp lens_correction.cpp lens_db.cpp platform.cpp)
     target_compile_features(spk_host_lens PRIVATE cxx_std_20)
     target_include_directories(spk_host_lens PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../src")
     target_link_libraries(spk_host_lens PRIVATE spk_lens)
@@ -91,7 +92,7 @@ if(BUILD_TESTING)
         target_link_options(spk_host_export_pipeline PRIVATE -static)
     endif()
     add_test(NAME spk_host_export_pipeline COMMAND spk_host_export_pipeline)
-    add_executable(spk_host_inputs ../tests/host_inputs.cpp image_io.cpp input_formats.cpp lens_correction.cpp platform.cpp
+    add_executable(spk_host_inputs ../tests/host_inputs.cpp image_io.cpp input_formats.cpp lens_correction.cpp lens_db.cpp platform.cpp
         stb_impl.cpp tiff_ifd.cpp white_balance.cpp)
     target_compile_features(spk_host_inputs PRIVATE cxx_std_20)
     target_include_directories(spk_host_inputs PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../src"
@@ -143,7 +144,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME spk_host_pair_source COMMAND spk_host_pair_source)
     add_executable(spk_host_codecs ../tests/host_codecs.cpp output.cpp output_codecs.cpp platform.cpp stb_impl.cpp
-        image_io.cpp input_formats.cpp lens_correction.cpp tiff_ifd.cpp white_balance.cpp)
+        image_io.cpp input_formats.cpp lens_correction.cpp lens_db.cpp tiff_ifd.cpp white_balance.cpp)
     target_compile_features(spk_host_codecs PRIVATE cxx_std_20)
     target_include_directories(spk_host_codecs PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")

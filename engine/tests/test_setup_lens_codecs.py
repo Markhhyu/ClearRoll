@@ -1,6 +1,5 @@
-"""Keep staged target GLib discoverable without consulting host dependencies."""
+"""Keep staged Lensfun calibration database + notice extraction verifiable offline."""
 import importlib.util
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,60 +15,68 @@ setup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(setup)
 
 
-class StopAtConfigure(Exception):
-    pass
-
-
 class LensDependencyTests(unittest.TestCase):
-    def configure(self, cross):
+    def test_stages_xml_database_and_notices_without_native_build(self):
         with tempfile.TemporaryDirectory(prefix='spk lens setup ') as temporary:
             root = Path(temporary)
-            prefix = root / 'target'
-            argv = ['setup-lens-codecs.py', '--sources', str(root / 'sources'),
-                    '--build', str(root / 'build'), '--install', str(prefix)]
-            if cross:
-                argv += ['--toolchain', str(TOOLCHAIN)]
-            captured = {}
+            lens_src = root / 'fake-lensfun'
+            (lens_src / 'data/db').mkdir(parents=True)
+            (lens_src / 'data/db/slr-test.xml').write_text('<lensdatabase version="2"/>', encoding='utf-8')
+            (lens_src / 'data/db/milc-test.xml').write_text('<lensdatabase version="2"/>', encoding='utf-8')
+            (lens_src / 'COPYING').write_text('GPL', encoding='utf-8')
+            (lens_src / 'COPYING.LESSER').write_text('LGPL', encoding='utf-8')
+            (lens_src / 'data/COPYING.CC_BY-SA_3.0').write_text('CC-BY-SA', encoding='utf-8')
+            (lens_src / 'README.md').write_text('Lensfun', encoding='utf-8')
 
-            def run(command, **kwargs):
-                if str(command[0]) == 'cmake':
-                    captured.update(command=command, env=dict(kwargs['env']))
-                    raise StopAtConfigure
+            prefix = root / 'install'
+            argv = [
+                'setup-lens-codecs.py',
+                '--sources', str(root / 'sources'),
+                '--build', str(root / 'build'),
+                '--install', str(prefix),
+                '--toolchain', str(TOOLCHAIN),
+                '--meson-cross-file', str(ENGINE / 'cmake/dummy.ini'),
+            ]
 
             with mock.patch.object(sys, 'argv', argv), \
-                 mock.patch.dict(os.environ, {'PKG_CONFIG_PATH': '/host/developer',
-                                               'PKG_CONFIG_LIBDIR': '/host/system'}), \
-                 mock.patch.object(setup.json, 'loads', return_value={
-                     'sources': [{}, {}], 'wraps': [], 'git': []}), \
-                 mock.patch.object(setup, 'sources', side_effect=[root / 'lens', root / 'glib']), \
-                 mock.patch.object(setup, 'run', side_effect=run):
-                with self.assertRaises(StopAtConfigure):
+                 mock.patch.object(setup, 'sources', return_value=lens_src):
+                setup.main()
+
+            db_dir = prefix / 'share/lensfun/version_2'
+            self.assertTrue((db_dir / 'slr-test.xml').is_file())
+            self.assertTrue((db_dir / 'milc-test.xml').is_file())
+            notices = prefix / 'share/spektralab-lens'
+            for name in ('Lensfun-GPL.txt', 'Lensfun-LGPL.txt',
+                         'Lensfun-database-CC-BY-SA-3.0.txt', 'Lensfun-README.txt',
+                         'lens-codecs-pins.json', 'README.txt'):
+                self.assertTrue((notices / name).is_file(), f'missing notice {name}')
+
+    def test_rejects_empty_database(self):
+        with tempfile.TemporaryDirectory(prefix='spk lens empty ') as temporary:
+            root = Path(temporary)
+            lens_src = root / 'empty-lensfun'
+            (lens_src / 'data/db').mkdir(parents=True)
+            argv = [
+                'setup-lens-codecs.py',
+                '--sources', str(root / 'sources'),
+                '--build', str(root / 'build'),
+                '--install', str(root / 'install'),
+            ]
+            with mock.patch.object(sys, 'argv', argv), \
+                 mock.patch.object(setup, 'sources', return_value=lens_src):
+                with self.assertRaises(RuntimeError):
                     setup.main()
-                self.assertEqual(os.environ['PKG_CONFIG_PATH'], '/host/developer')
-            return captured, prefix
-
-    def test_cross_build_searches_staged_target_and_isolates_pkg_config(self):
-        captured, prefix = self.configure(cross=True)
-        self.assertIn('-DCMAKE_FIND_ROOT_PATH=' + prefix.as_posix(), captured['command'])
-        self.assertEqual(captured['env']['PKG_CONFIG_LIBDIR'], (prefix / 'lib/pkgconfig').as_posix())
-        self.assertEqual(captured['env']['PKG_CONFIG_PATH'], '')
-
-    def test_native_build_preserves_pkg_config_environment(self):
-        captured, _ = self.configure(cross=False)
-        self.assertFalse(any(str(arg).startswith('-DCMAKE_FIND_ROOT_PATH=') for arg in captured['command']))
-        self.assertEqual(captured['env']['PKG_CONFIG_LIBDIR'], '/host/system')
-        self.assertEqual(captured['env']['PKG_CONFIG_PATH'], '/host/developer')
 
     def test_toolchain_finds_headers_in_caller_target_prefix(self):
-        cmake = os.environ.get('SPEKTRALAB_CMAKE') or shutil.which('cmake')
+        cmake = setup.__dict__.get('SPEKTRALAB_CMAKE') or shutil.which('cmake')
         if not cmake:
             self.skipTest('CMake is required for the toolchain lookup regression')
         with tempfile.TemporaryDirectory(prefix='spk target lookup ') as temporary:
             root = Path(temporary)
             prefix = root / 'target'
-            headers = prefix / 'include/glib-2.0'
+            headers = prefix / 'include/dummy'
             headers.mkdir(parents=True)
-            (headers / 'glib.h').touch()
+            (headers / 'dummy.h').touch()
             script = root / 'lookup.cmake'
             script.write_text(f'''
 set(CMAKE_C_COMPILER unused)
@@ -78,9 +85,9 @@ set(CMAKE_RC_COMPILER unused)
 set(CMAKE_FIND_ROOT_PATH "{prefix.as_posix()}")
 include("{TOOLCHAIN.as_posix()}")
 include("{TOOLCHAIN.as_posix()}")
-find_path(GLIB_HEADER glib.h PATHS "{prefix.as_posix()}/include" PATH_SUFFIXES glib-2.0)
-if(NOT GLIB_HEADER STREQUAL "{headers.as_posix()}")
-  message(FATAL_ERROR "Staged target GLib was hidden: ${{GLIB_HEADER}}")
+find_path(DUMMY_HEADER dummy.h PATHS "{prefix.as_posix()}/include" PATH_SUFFIXES dummy)
+if(NOT DUMMY_HEADER STREQUAL "{headers.as_posix()}")
+  message(FATAL_ERROR "Staged target header was hidden: ${{DUMMY_HEADER}}")
 endif()
 list(LENGTH CMAKE_FIND_ROOT_PATH root_count)
 if(NOT root_count EQUAL 2)

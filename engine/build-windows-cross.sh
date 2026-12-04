@@ -47,8 +47,7 @@ if [[ $fetch == 1 ]]; then
     --build "$build/input-codecs" --install "$input_prefix" --generator Ninja \
     --toolchain "$here/cmake/toolchain-mingw-w64.cmake"
   python3 "$here/setup-lens-codecs.py" --sources "$deps/lens-codecs" \
-    --build "$build/lens-codecs" --install "$lens_prefix" --generator Ninja \
-    --toolchain "$here/cmake/toolchain-mingw-w64.cmake" --meson-cross-file "$here/cmake/meson-mingw-w64.ini"
+    --build "$build/lens-codecs" --install "$lens_prefix"
 fi
 
 version="$(git -C "$repo" describe --always --dirty 2>/dev/null || echo unknown)"

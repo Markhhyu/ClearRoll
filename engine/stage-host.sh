@@ -93,9 +93,8 @@ Bundled third-party components:
                       libdeflate MIT, OpenJPH BSD-2-Clause, zstd BSD-3-Clause)
   Imath 3.2.3        BSD-3-Clause, statically linked
   LittleCMS 2.20     MIT, statically linked
-  Lensfun 0.3.99    LGPL-3.0, static; bundled calibration database CC BY-SA 3.0
-  GLib 2.86.5      LGPL-2.1-or-later, static; libffi, PCRE2, proxy-libintl
-                    notices and source pins included in licenses/.
+  Lensfun DB       CC BY-SA 3.0 bundled calibration database; lens correction
+                   algorithms ported from Lensfun (LGPL-3.0-or-later) under GPL-3.0-or-later.
 Exact codec sources and checksums: engine/setup-codecs.sh / setup-codecs.ps1.
 Input codec sources/checksums: engine/cmake/input-codecs-pins.json;
 engine/setup-input-codecs.py builds them without fetching unpinned subprojects.
