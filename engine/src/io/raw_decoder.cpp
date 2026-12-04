@@ -787,4 +787,195 @@ bool decode_raw_headroom(const std::filesystem::path& source, const std::array<f
     }
 }
 
+bool unpack_bayer_raw(const std::filesystem::path& source,
+                      const std::array<float, 4>* user_mul,
+                      bool headroom, bool half_size,
+                      bool& supported, UnpackedBayerRaw& out, std::string& error) {
+    supported = false;
+    error.clear();
+    const auto total_start = Clock::now();
+    try {
+        RawDecodeThreadScope thread_scope;
+        if (source.empty()) {
+            error = "RAW open: source path is empty";
+            return false;
+        }
+        auto raw = std::make_unique<detail::CameraLibRaw>();
+        configure_compatible(raw->imgdata.params, half_size);
+        if (user_mul) {
+            for (unsigned c = 0; c < 4; ++c) {
+                if (!std::isfinite((*user_mul)[c]) || (*user_mul)[c] <= 0.0f) {
+                    error = "RAW process: invalid user white-balance multiplier";
+                    return false;
+                }
+            }
+        }
+
+        auto start = Clock::now();
+        const int open_status = raw->open_file(source.c_str());
+        const double open_ms = elapsed_ms(start);
+        if (!libraw_ok(open_status, "RAW open", error)) return false;
+        if (!supported_compression(*raw, error)) return false;
+
+        start = Clock::now();
+        const int unpack_status = raw->unpack();
+        const double unpack_ms = elapsed_ms(start);
+        if (!libraw_ok(unpack_status, "RAW unpack", error)) return false;
+        if (raw->error_count() != 0) {
+            error = "RAW unpack: decoder reported corrupt data";
+            return false;
+        }
+
+        const auto& data = raw->imgdata;
+        const auto& sizes = data.sizes;
+        const auto& color = data.rawdata.color;
+        std::string reason;
+        // Require conventional 3-channel Bayer RAW + active raw_image + supported flip/bounds.
+        if (!data.rawdata.raw_image || raw->has_raw_color() ||
+            !supported_headroom_source(*raw, reason) ||
+            sizes.flip < 0 || sizes.flip > 7 ||
+            sizes.width < 4 || sizes.height < 4 ||
+            sizes.raw_pitch % sizeof(std::uint16_t) != 0 ||
+            sizes.left_margin + sizes.width > sizes.raw_width ||
+            sizes.top_margin + sizes.height > sizes.raw_height ||
+            sizes.raw_pitch < std::size_t(sizes.raw_width) * sizeof(std::uint16_t) ||
+            color.cblack[4] > 2 || color.cblack[5] > 2) {
+            return false;
+        }
+
+        // Fall back to LibRaw CPU path when a DNG/camera supplies white-patch WB samples.
+        for (int row = 0; row < 8; ++row)
+            for (int col = 0; col < 8; ++col)
+                if (color.white[row][col] != 0) return false;
+
+        if (color.maximum <= color.black) return false;
+        double mat_sum = 0.0;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c) {
+                const float v = color.rgb_cam[r][c];
+                if (!std::isfinite(v)) return false;
+                mat_sum += std::fabs(double(v));
+            }
+        if (!(mat_sum > 0.0)) return false;
+
+        // Exact LibRaw ProPhoto D65 transform: out_cam = kProphotoRgb * rgb_cam.
+        static constexpr double kProphotoRgb[3][3] = {
+            {0.529317, 0.330092, 0.140588},
+            {0.098368, 0.873465, 0.028169},
+            {0.016879, 0.117663, 0.865457},
+        };
+        std::array<float, 9> cam_to_out{};
+        std::array<float, 12> cam_to_out_12{};
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) {
+                double acc = 0.0;
+                for (int k = 0; k < 3; ++k)
+                    acc += kProphotoRgb[i][k] * double(color.rgb_cam[k][j]);
+                cam_to_out[size_t(i) * 3u + size_t(j)] = float(acc);
+                cam_to_out_12[size_t(i) * 4u + size_t(j)] = float(acc);
+            }
+
+        UnpackedBayerRaw result;
+        result.timings.open_ms = open_ms;
+        result.timings.unpack_ms = unpack_ms;
+        result.timings.openmp_enabled = raw_openmp_enabled();
+        result.timings.workers = thread_scope.workers();
+        if (!capture_source_metadata(*raw, result.metadata, error)) return false;
+        if (const char* name = raw->unpack_function_name()) result.metadata.decoder_name = name;
+
+        for (unsigned c = 0; c < 4; ++c) {
+            result.as_shot_wb[c] = color.cam_mul[c];
+        }
+        if (result.as_shot_wb[3] <= 0.0f) result.as_shot_wb[3] = result.as_shot_wb[1];
+        if (!user_mul && !(result.as_shot_wb[0] > 0.00001f && result.as_shot_wb[1] > 0.0f &&
+                           result.as_shot_wb[2] > 0.00001f)) {
+            error = "RAW process: LibRaw rejected camera/as-shot white balance";
+            return false;
+        }
+        const std::array<float, 4> raw_wb = user_mul ? *user_mul : result.as_shot_wb;
+        double dmin = std::numeric_limits<double>::max();
+        double dmax = 0.0;
+        for (unsigned c = 0; c < 4; ++c) {
+            dmin = std::min(dmin, double(raw_wb[c]));
+            dmax = std::max(dmax, double(raw_wb[c]));
+        }
+        if (!(dmin > 0.0) || !(dmax > 0.0) || !std::isfinite(dmin) || !std::isfinite(dmax)) {
+            error = "RAW process: invalid white-balance multiplier";
+            return false;
+        }
+        const double norm_div = headroom ? dmax : dmin;
+        result.exposure_restore = headroom ? (dmax / dmin) : 1.0;
+        for (unsigned c = 0; c < 4; ++c) {
+            result.wb_norm[c] = float(double(raw_wb[c]) / norm_div);
+            result.metadata.post_scale_pre_mul[c] = result.wb_norm[c];
+        }
+
+        const double max_span = double(color.maximum) - double(color.black);
+        result.inv_span = float(1.0 / max_span);
+        const std::uint32_t pat_r = color.cblack[4];
+        const std::uint32_t pat_c = color.cblack[5];
+        for (int dy = 0; dy < 2; ++dy) {
+            for (int dx = 0; dx < 2; ++dx) {
+                const int fc = raw->FC(dy, dx);
+                const size_t slot = size_t(dy) * 2u + size_t(dx);
+                result.cfa[slot] = (fc == 3) ? 1u : std::uint8_t(fc);
+                double pat_off = 0.0;
+                if (pat_r > 0 && pat_c > 0)
+                    pat_off = double(color.cblack[6 + (size_t(dy) % pat_r) * pat_c + (size_t(dx) % pat_c)]);
+                result.black[slot] = float(double(color.black) + double(color.cblack[fc]) + pat_off);
+                result.scale[slot] = float(double(result.wb_norm[size_t(fc)]) / max_span);
+            }
+        }
+
+        // Reuse collect_clipped_pixels on a temporary DecodedRaw shell so clipping
+        // semantics remain identical across CPU and GPU decode paths.
+        DecodedRaw clip_shell;
+        clip_shell.metadata = result.metadata;
+        collect_clipped_pixels(*raw, clip_shell, half_size);
+        result.clipped_pixels = std::move(clip_shell.clipped_pixels);
+
+        start = Clock::now();
+        result.width = sizes.width;
+        result.height = sizes.height;
+        result.flip = sizes.flip;
+        const std::uint32_t bw = half_size ? (sizes.width + 1u) / 2u : sizes.width;
+        const std::uint32_t bh = half_size ? (sizes.height + 1u) / 2u : sizes.height;
+        result.output_width = (sizes.flip & 4) ? bh : bw;
+        result.output_height = (sizes.flip & 4) ? bw : bh;
+        result.camera_to_output = cam_to_out;
+        result.headroom = headroom;
+        result.half_size = half_size;
+
+        const std::size_t stride = sizes.raw_pitch / sizeof(std::uint16_t);
+        result.bayer.resize(std::size_t(sizes.width) * sizes.height);
+        for (std::uint32_t y = 0; y < sizes.height; ++y) {
+            const std::uint16_t* src_row =
+                data.rawdata.raw_image + std::size_t(y + sizes.top_margin) * stride + sizes.left_margin;
+            std::memcpy(result.bayer.data() + std::size_t(y) * sizes.width,
+                        src_row, std::size_t(sizes.width) * sizeof(std::uint16_t));
+        }
+
+        for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 4; ++col)
+                result.metadata.rgb_cam[size_t(row) * 4u + size_t(col)] = color.rgb_cam[row][col];
+        result.metadata.postprocess_black = color.black;
+        result.metadata.postprocess_maximum = color.maximum;
+        result.metadata.headroom_enabled = headroom;
+        result.metadata.white_balance_exposure_restore = result.exposure_restore;
+        result.metadata.camera_to_output = cam_to_out_12;
+        result.timings.convert_ms = elapsed_ms(start);
+        result.timings.total_ms = elapsed_ms(total_start);
+
+        supported = true;
+        out = std::move(result);
+        return true;
+    } catch (const std::exception& exception) {
+        error = std::string("RAW unpack: ") + exception.what();
+        return false;
+    } catch (...) {
+        error = "RAW unpack: unknown decoder exception";
+        return false;
+    }
+}
+
 }  // namespace spk::io

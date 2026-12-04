@@ -179,6 +179,8 @@ constexpr KernelSpec kKernels[] = {
     {"spk_xyz_to_rgb_cam16", 8, kWorkgroup},
     {"spk_edr_cctf", 6, kWorkgroup},
     {"spk_cctf_decode_matmul3", 4, kWorkgroup},
+    // P2-2: GPU Bayer demosaic + white balance + matrix.
+    {"spk_bayer_demosaic", 4, kWorkgroup},
 };
 
 const KernelSpec* find_kernel(const char* name) {

@@ -8,6 +8,9 @@ namespace spk::io::detail {
 class CameraLibRaw : public LibRaw {
 public:
     CameraLibRaw() : LibRaw(LIBRAW_OPTIONS_NO_DATAERR_CALLBACK) {}
+    bool has_raw_color() const noexcept {
+        return libraw_internal_data.internal_output_params.raw_color != 0;
+    }
 protected:
     int adobe_coeff(unsigned make, const char* model, int internal_only = 0) override {
         if (make != LIBRAW_CAMERAMAKER_Fujifilm || !model ||
