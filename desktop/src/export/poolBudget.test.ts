@@ -17,14 +17,18 @@ describe('render pool budget', () => {
     expect(admitRenderLanes(4, [small, small, small, small], estimate, policy)).toMatchObject({ lanes: 2, basis: 'estimated' });
   });
 
-  it('budgets measured adapter/host baselines and limits both native dimensions and policy', () => {
+  it('admits multi-lane CPU pipelining on one shared GPU and enforces host/commit ceilings', () => {
     const items = [small, small, small, small];
-    expect(admitRenderLanes(4, items, measured, policy)).toMatchObject({ lanes: 3, basis: 'measured' });
-    expect(admitRenderLanes(4, items, measured, { ...policy, gpuBudgetGiB: 2 })).toMatchObject({ lanes: 1, basis: 'measured' });
-    expect(admitRenderLanes(4, items, { ...measured, system_commit_available_bytes: 3 * GIB }, policy)).toMatchObject({ lanes: 1, basis: 'measured' });
-    // Device allocations can also consume Windows commit. Reserving only
-    // the host's CPU buffers would incorrectly admit two lanes here.
-    expect(admitRenderLanes(4, items, { ...measured, system_commit_available_bytes: 5 * GIB }, policy)).toMatchObject({ lanes: 1, basis: 'measured' });
-    expect(admitRenderLanes(4, [...items, { width: 7000, height: 4700 }], measured, policy)).toMatchObject({ lanes: 1, basis: 'measured' });
+    // 4 lanes requested on 6 GiB host headroom admits 4 logical lanes on 1 GPU.
+    expect(admitRenderLanes(4, items, measured, policy)).toMatchObject({ lanes: 4, basis: 'measured' });
+    // GPU headroom must still fit 1x GPU frame allocation.
+    expect(admitRenderLanes(4, items, measured, { ...policy, gpuBudgetGiB: 1 })).toMatchObject({ lanes: 1, basis: 'measured' });
+    // 33 MP frames (~3.25 GiB GPU + ~1.75 GiB Host) still fit 3 pipelined lanes on 1 shared GPU.
+    expect(admitRenderLanes(4, [...items, { width: 7000, height: 4700 }], {
+      ...measured, device_heap_capacity_bytes: 16 * GIB, system_physical_available_bytes: 12 * GIB, system_commit_available_bytes: 16 * GIB,
+    }, { gpuBudgetGiB: 8, hostBudgetGiB: 6 })).toMatchObject({ lanes: 3, basis: 'measured' });
+    // Windows system commit still bounds (1x GPU + N x Host).
+    expect(admitRenderLanes(4, items, { ...measured, system_commit_available_bytes: 4 * GIB }, policy)).toMatchObject({ lanes: 1, basis: 'measured' });
+    expect(admitRenderLanes(4, items, { ...measured, system_commit_available_bytes: 6 * GIB }, policy)).toMatchObject({ lanes: 2, basis: 'measured' });
   });
 });

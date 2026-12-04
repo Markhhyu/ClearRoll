@@ -43,21 +43,25 @@ export function admitRenderLanes(
       || size.width * size.height > MAX_PIXELS) return unavailable;
     pixels = Math.max(pixels, size.width * size.height);
   }
-  // Film stage's trace reserves five float RGB scratch planes; allow three
-  // more for source/negative/result and 256 MiB for fixed/allocator overhead.
-  // The system reservation separately allows four RGB planes for raw decode,
-  // encoder/readback and staging; neither number is a measured peak.
+  // The background pool uses one shared Vulkan process (`--pipeline`) so GPU
+  // scratch is paid once regardless of logical lane depth, while host RAM scales
+  // per in-flight decode/encode lane (capped at 4).
   const estimatedGpuBytesPerLane = 256 * MIB + pixels * 8 * 12;
   const estimatedHostBytesPerLane = 256 * MIB + pixels * 4 * 12;
   const gpuHeadroomBytes = Math.max(0, Math.min(gpuLimit, Math.floor(deviceCapacity * 0.75)) - trackedGpu);
   const hostHeadroomBytes = Math.max(0, Math.min(hostLimit - (rss ?? Math.max(GIB, trackedGpu)), availableRam - GIB));
   const commitHeadroomBytes = availableCommit === null ? undefined : Math.max(0, availableCommit - 3 * GIB);
-  const lanes = Math.max(1, Math.min(
+  const gpuFits = gpuHeadroomBytes >= estimatedGpuBytesPerLane;
+  const commitLanes = commitHeadroomBytes === undefined
+    ? Infinity
+    : commitHeadroomBytes >= estimatedGpuBytesPerLane
+      ? Math.floor((commitHeadroomBytes - estimatedGpuBytesPerLane) / estimatedHostBytesPerLane)
+      : 0;
+  const lanes = !gpuFits ? 1 : Math.max(1, Math.min(
     Number.isFinite(wanted) ? Math.floor(wanted) : 1, dimensions.length, RENDER_LANE_CAP,
     rss === null ? 2 : RENDER_LANE_CAP,
-    Math.floor(gpuHeadroomBytes / estimatedGpuBytesPerLane), Math.floor(hostHeadroomBytes / estimatedHostBytesPerLane),
-    // Windows graphics allocations can also charge system commit.
-    Math.floor((commitHeadroomBytes ?? Infinity) / (estimatedGpuBytesPerLane + estimatedHostBytesPerLane)),
+    Math.floor(hostHeadroomBytes / estimatedHostBytesPerLane),
+    commitLanes,
   ));
   return { lanes, basis: rss === null ? 'estimated' : 'measured', gpuHeadroomBytes, hostHeadroomBytes, commitHeadroomBytes,
     estimatedGpuBytesPerLane, estimatedHostBytesPerLane };

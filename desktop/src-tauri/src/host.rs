@@ -282,6 +282,9 @@ impl HostManager {
         if !launch.mock {
             let config = crate::diagnostics::configuration(&self.app);
             cmd.args(["--log-level", &config.level]);
+            if self.quiet {
+                cmd.arg("--pipeline");
+            }
             if config.per_node { cmd.env("SPEKTRAFILM_NODE_TIMINGS", "1"); }
             else { cmd.env_remove("SPEKTRAFILM_NODE_TIMINGS"); }
             if let Some(model) = self.segmentation_model.lock().unwrap().clone() {

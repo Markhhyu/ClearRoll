@@ -49,6 +49,7 @@
 #include "json.hpp"
 #include "local_adjust.hpp"
 #include "segmentation_model.hpp"
+#include "export_pipeline.hpp"
 #include "shm_ring.hpp"
 #include "output.hpp"
 #include "platform.hpp"
@@ -196,6 +197,7 @@ struct State {
     std::mutex sessions_mutex;   // the reader thread reads `sessions` for cancel
     uint64_t next_session = 1;
     std::map<std::string, OutputTransform> transforms;
+    std::mutex transforms_mutex;
     // P0-3: monotonically increasing recency clock for the editor budget.
     uint64_t use_clock = 0;
 
@@ -206,6 +208,9 @@ struct State {
     std::set<std::pair<std::string, std::string>> cancelled;   // (session, progress_id) not yet started
     bool running_cancelled = false;
 } g;
+
+std::mutex g_gpu_mutex;
+bool g_pipeline_enabled = false;
 
 std::shared_ptr<Session> find_session(const Json& params, bool restore_pixels = true) {
     const std::string id = params.at("session").as_string();
@@ -363,11 +368,15 @@ std::string output_space_of(const Json& params) {
 
 const OutputTransform& transform(const std::string& src, const std::string& dst) {
     const std::string key = src + "->" + dst;
-    auto it = g.transforms.find(key);
-    if (it != g.transforms.end()) return it->second;
+    {
+        std::lock_guard<std::mutex> lock(g.transforms_mutex);
+        auto it = g.transforms.find(key);
+        if (it != g.transforms.end()) return it->second;
+    }
     OutputTransform t;
     std::string error;
     if (!t.fetch(g.engine, src, dst, error)) throw HostError{"engine_error", "output transform " + key + ": " + error};
+    std::lock_guard<std::mutex> lock(g.transforms_mutex);
     return g.transforms.emplace(key, std::move(t)).first->second;
 }
 
@@ -418,15 +427,19 @@ void package_pixels(const spk_result& r, const std::string& source_space, const 
     image.set("color_space", str(target));
 }
 
-void progress_event(const Session& s, const std::string& progress_id, double fraction, const char* stage) {
+void progress_event_id(const std::string& session_id, const std::string& progress_id, double fraction, const char* stage) {
     if (progress_id.empty()) return;
     Json e = Json::object();
     e.set("event", str("progress"));
-    e.set("session", str(s.id));
+    e.set("session", str(session_id));
     e.set("progress_id", str(progress_id));
     e.set("fraction", number(fraction));
     e.set("stage", str(stage));
     emit_event(std::move(e));
+}
+
+void progress_event(const Session& s, const std::string& progress_id, double fraction, const char* stage) {
+    progress_event_id(s.id, progress_id, fraction, stage);
 }
 
 // Marks the session/progress pair as the one in flight; throws if it was
@@ -458,6 +471,12 @@ struct Running {
 void check_cancelled() {
     std::lock_guard<std::mutex> lock(g.cancel_mutex);
     if (g.running_cancelled) throw HostError{"cancelled", "operation cancelled"};
+}
+
+void check_progress_cancelled(const std::string& progress) {
+    if (progress.empty()) return;
+    std::lock_guard<std::mutex> lock(g.cancel_mutex);
+    if (g.cancelled.count({"", progress}) > 0) throw HostError{"cancelled", "operation cancelled"};
 }
 
 // --- methods -------------------------------------------------------------------
@@ -509,6 +528,7 @@ Json m_hello(const Request&) {
     Json tiff_options = Json::array();
     tiff_options.push(str("lzw")); tiff_options.push(str("deflate")); tiff_options.push(str("preview-page"));
     r.set("tiff_options", std::move(tiff_options));
+    r.set("export_pipeline", Json(g_pipeline_enabled));
     return r;
 }
 
@@ -686,12 +706,9 @@ struct Decoded {
     double decode_ms = 0;
 };
 
-Decoded decode_frame(const fs::path& path, const DecodeOptions& options) {
+Decoded decode_frame_cpu(const fs::path& path, const DecodeOptions& options) {
     std::error_code ec;
     if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
-    // Do this before LibRaw allocates, not only later in engine_open. Cached
-    // session planes remain alive; only unused GPU scratch/staging is reclaimed.
-    spk::view::trim_idle_memory(g.engine);
     const auto t0 = Clock::now();
     Decoded d;
     std::string error;
@@ -702,6 +719,13 @@ Decoded decode_frame(const fs::path& path, const DecodeOptions& options) {
     }
     d.decode_ms = ms_since(t0);
     return d;
+}
+
+Decoded decode_frame(const fs::path& path, const DecodeOptions& options) {
+    // Do this before LibRaw allocates, not only later in engine_open. Cached
+    // session planes remain alive; only unused GPU scratch/staging is reclaimed.
+    spk::view::trim_idle_memory(g.engine);
+    return decode_frame_cpu(path, options);
 }
 
 spk_session* engine_open(const FloatImage& frame, const std::string& delta, Json& opened, double& open_ms) {
@@ -1601,45 +1625,78 @@ Json written(const fs::path& path, uint32_t w, uint32_t h, size_t bytes, const s
     return r;
 }
 
-// A batch frame can open a private session without changing the editor's
-// selection or producing a preview. Its immutable snapshot is the export.
-Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = nullptr, bool cineon = false) {
-    const auto started = Clock::now();
+struct ExportPrepared {
+    fs::path path;
+    std::string format;
+    bool cineon = false;
+    TiffOptions tiff_options;
+    spkhost::InstantFrameFamily instant_frame;
+    bool instant_frame_active = false;
+    spkhost::InstantPaperStyle instant_paper;
+    std::string instant_caption;
+    double instant_development = 1.0;
+    double instant_gloss = 0.0;
+    spkhost::WatermarkSpec watermark;
+    const char* watermark_font = nullptr;
+    bool watermark_active = false;
+    spk::view::Request req;
+    std::vector<spkhost::LocalLayer> local_layers;
+    bool overwrite = false;
+    int quality = 92;
+    bool has_generation = false;
+    Json generation;
+    std::string progress;
+    std::string source_path;
+};
+
+struct ExportRendered {
+    uint32_t id = 0;
+    std::string method;
+    std::chrono::steady_clock::time_point started;
+    ExportPrepared prep;
+    std::string session_id;
+    bool private_session = false;
+    Json open_timings;
+    Metadata metadata;
+    spk::view::Result v;
+    bool gpu_local = false;
+    LocalPassTiming pre_local;
+    OutputTransform local_transform;
+    std::string mask_key;
+    std::vector<float> subject_source_rgb;
+    uint32_t subject_source_w = 0;
+    uint32_t subject_source_h = 0;
+};
+
+ExportPrepared parse_export_request(const Request& q, bool has_proof, bool cineon) {
+    ExportPrepared prep;
     if (!q.payload.empty()) throw HostError{"bad_request", "export_frame accepts no image payload"};
-    const auto path = proof_payload ? fs::path{} : utf8_path(require_string(q.params, "path"));
-    const auto format = optional_string(q.params, "format", "tiff16");
-    cineon = cineon || (proof_payload && format == "di");
-    if (!cineon) check_format(format);
+    prep.path = has_proof ? fs::path{} : utf8_path(require_string(q.params, "path"));
+    prep.format = optional_string(q.params, "format", "tiff16");
+    prep.cineon = cineon || (has_proof && prep.format == "di");
+    if (!prep.cineon) check_format(prep.format);
     const auto compression = optional_string(q.params, "tiff_compression", "none");
     if (compression != "none" && compression != "lzw" && compression != "deflate")
         throw HostError{"bad_request", "tiff_compression must be none, lzw or deflate"};
     if (!q.params.at("embed_preview").is_null() && !q.params.at("embed_preview").is_bool())
         throw HostError{"bad_request", "embed_preview must be a boolean"};
-    const TiffOptions tiff_options{compression == "lzw", q.params.at("embed_preview").as_bool(false), compression == "deflate"};
-    if (!cineon && format != "tiff8" && format != "tiff16" && (tiff_options.lzw || tiff_options.embed_preview))
+    prep.tiff_options = TiffOptions{compression == "lzw", q.params.at("embed_preview").as_bool(false), compression == "deflate"};
+    if (!prep.cineon && prep.format != "tiff8" && prep.format != "tiff16" &&
+        (prep.tiff_options.lzw || prep.tiff_options.embed_preview))
         throw HostError{"bad_request", "TIFF options require a TIFF format"};
-    // Optional white instant-print card drawn around the finished pixels.
-    // Absent/null keeps the plain frame; the family names the physical card.
-    spkhost::InstantFrameFamily instant_frame;
-    bool instant_frame_active = false;
-    spkhost::InstantPaperStyle instant_paper;
-    instant_paper.auto_paper = true;
-    std::string instant_caption;
-    double instant_development = 1.0;
-    double instant_gloss = 0.0;
+    prep.instant_paper.auto_paper = true;
     {
         const Json& spec = q.params.at("instant_frame");
         if (!spec.is_null()) {
             if (!spec.is_object()) throw HostError{"bad_request", "instant_frame must be an object"};
-            if (!spkhost::instant_frame_family(require_string(spec, "family"), instant_frame))
+            if (!spkhost::instant_frame_family(require_string(spec, "family"), prep.instant_frame))
                 throw HostError{"bad_request", "unknown instant_frame family"};
             const Json& paper = spec.at("paper");
             if (!paper.is_null()) {
                 if (!paper.is_string()) throw HostError{"bad_request", "instant_frame.paper must be a string"};
-                if (!spkhost::instant_paper_style(paper.as_string(), instant_paper))
+                if (!spkhost::instant_paper_style(paper.as_string(), prep.instant_paper))
                     throw HostError{"bad_request", "unknown instant_frame paper"};
             }
-            // A border pack ships numbers, not an id the host can know.
             const Json& custom = spec.at("paper_style");
             if (!custom.is_null()) {
                 if (!custom.is_object()) throw HostError{"bad_request", "instant_frame.paper_style must be an object"};
@@ -1654,15 +1711,15 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
                         out[c] = static_cast<uint8_t>(std::clamp(n.as_double(), 0.0, 255.0));
                     }
                 };
-                colour("base", instant_paper.base);
-                colour("accent", instant_paper.accent);
-                colour("ink", instant_paper.ink);
+                colour("base", prep.instant_paper.base);
+                colour("accent", prep.instant_paper.accent);
+                colour("ink", prep.instant_paper.ink);
                 const std::string pattern = require_string(custom, "pattern");
                 static const char* const kPatterns[] = {"solid", "gradient", "stripes", "rainbow", "dots", "checker", "pinstripe"};
                 bool known = false;
                 for (size_t i = 0; i < sizeof(kPatterns) / sizeof(kPatterns[0]); ++i) {
                     if (pattern == kPatterns[i]) {
-                        instant_paper.pattern = static_cast<spkhost::InstantPaperPattern>(i);
+                        prep.instant_paper.pattern = static_cast<spkhost::InstantPaperPattern>(i);
                         known = true;
                         break;
                     }
@@ -1672,104 +1729,240 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
                 const Json& duty = custom.at("duty");
                 if (!frequency.is_null()) {
                     if (!frequency.is_number()) throw HostError{"bad_request", "instant_frame.paper_style.frequency must be a number"};
-                    instant_paper.frequency = frequency.as_double();
+                    prep.instant_paper.frequency = frequency.as_double();
                 }
                 if (!duty.is_null()) {
                     if (!duty.is_number()) throw HostError{"bad_request", "instant_frame.paper_style.duty must be a number"};
-                    instant_paper.duty = duty.as_double();
+                    prep.instant_paper.duty = duty.as_double();
                 }
-                instant_paper.auto_paper = false;
+                prep.instant_paper.auto_paper = false;
             }
             const Json& caption = spec.at("caption");
             if (!caption.is_null()) {
                 if (!caption.is_string()) throw HostError{"bad_request", "instant_frame.caption must be a string"};
-                instant_caption = caption.as_string();
-                if (instant_caption.size() > 200)
+                prep.instant_caption = caption.as_string();
+                if (prep.instant_caption.size() > 200)
                     throw HostError{"bad_request", "instant_frame.caption is too long"};
             }
             const Json& development = spec.at("development");
             if (!development.is_null()) {
                 if (!development.is_number() || development.as_double() < 0 || development.as_double() > 1)
                     throw HostError{"bad_request", "instant_frame.development must be a number in 0..1"};
-                instant_development = development.as_double();
+                prep.instant_development = development.as_double();
             }
             const Json& gloss = spec.at("gloss");
             if (!gloss.is_null()) {
                 if (!gloss.is_number() || gloss.as_double() < 0 || gloss.as_double() > 1)
                     throw HostError{"bad_request", "instant_frame.gloss must be a number in 0..1"};
-                instant_gloss = gloss.as_double();
+                prep.instant_gloss = gloss.as_double();
             }
-            instant_frame_active = true;
+            prep.instant_frame_active = true;
         }
     }
-    if (cineon && instant_frame_active)
+    if (prep.cineon && prep.instant_frame_active)
         throw HostError{"bad_request", "instant_frame cannot be written into a Digital Intermediate"};
-    spkhost::WatermarkSpec watermark;
-    const char* watermark_font = spkhost::watermark_font_file("sans");
-    bool watermark_active = false;
+    prep.watermark_font = spkhost::watermark_font_file("sans");
     {
         const Json& spec = q.params.at("watermark");
         if (!spec.is_null()) {
             if (!spec.is_object()) throw HostError{"bad_request", "watermark must be an object"};
             if (!spec.at("text").is_string()) throw HostError{"bad_request", "watermark.text must be a string"};
-            watermark.text = spec.at("text").as_string();
-            if (watermark.text.empty() || watermark.text.size() > 800)
+            prep.watermark.text = spec.at("text").as_string();
+            if (prep.watermark.text.empty() || prep.watermark.text.size() > 800)
                 throw HostError{"bad_request", "watermark.text must be nonempty UTF-8 (up to 200 characters)"};
             if (spec.has("font")) {
                 if (!spec.at("font").is_string()) throw HostError{"bad_request", "watermark.font must be a string"};
-                watermark_font = spkhost::watermark_font_file(spec.at("font").as_string());
-                if (!watermark_font) throw HostError{"bad_request", "unknown watermark.font"};
+                prep.watermark_font = spkhost::watermark_font_file(spec.at("font").as_string());
+                if (!prep.watermark_font) throw HostError{"bad_request", "unknown watermark.font"};
             }
             if (spec.has("position")) {
                 if (!spec.at("position").is_string()) throw HostError{"bad_request", "watermark.position must be a string"};
-                watermark.position = spec.at("position").as_string();
-                if (watermark.position != "bottom-right" && watermark.position != "bottom-left" &&
-                    watermark.position != "top-right" && watermark.position != "top-left" &&
-                    watermark.position != "center")
+                prep.watermark.position = spec.at("position").as_string();
+                if (prep.watermark.position != "bottom-right" && prep.watermark.position != "bottom-left" &&
+                    prep.watermark.position != "top-right" && prep.watermark.position != "top-left" &&
+                    prep.watermark.position != "center")
                     throw HostError{"bad_request", "unknown watermark.position"};
             }
             if (!spec.at("opacity").is_null()) {
                 if (!spec.at("opacity").is_number()) throw HostError{"bad_request", "watermark.opacity must be a number"};
-                watermark.opacity = spec.at("opacity").as_double();
-                if (watermark.opacity < 0.05 || watermark.opacity > 1.0)
+                prep.watermark.opacity = spec.at("opacity").as_double();
+                if (prep.watermark.opacity < 0.05 || prep.watermark.opacity > 1.0)
                     throw HostError{"bad_request", "watermark.opacity must be 0.05..1"};
             }
             if (!spec.at("size").is_null()) {
                 if (!spec.at("size").is_number()) throw HostError{"bad_request", "watermark.size must be a number"};
-                watermark.size = spec.at("size").as_double();
-                if (watermark.size < 0.01 || watermark.size > 0.20)
+                prep.watermark.size = spec.at("size").as_double();
+                if (prep.watermark.size < 0.01 || prep.watermark.size > 0.20)
                     throw HostError{"bad_request", "watermark.size must be 0.01..0.20"};
             }
-            watermark_active = true;
+            prep.watermark_active = true;
         }
     }
-    if (cineon && watermark_active)
+    if (prep.cineon && prep.watermark_active)
         throw HostError{"bad_request", "watermark cannot be written into a Digital Intermediate"};
     Json view_params = q.params;
-    if (cineon) { view_params.set("color_space", str("prophoto")); view_params.set("long_edge", number(0)); }
-    auto req = view_request(view_params, true);
-    req.cineon = cineon;
-    if (cineon && req.no_film) throw HostError{"bad_request", "no_film cannot write a Digital Intermediate"};
-    if (req.no_film && (q.params.has("pair") || q.params.at("params").at("overscan_pair").as_bool()))
+    if (prep.cineon) { view_params.set("color_space", str("prophoto")); view_params.set("long_edge", number(0)); }
+    prep.req = view_request(view_params, true);
+    prep.req.cineon = prep.cineon;
+    if (prep.cineon && prep.req.no_film) throw HostError{"bad_request", "no_film cannot write a Digital Intermediate"};
+    if (prep.req.no_film && (q.params.has("pair") || q.params.at("params").at("overscan_pair").as_bool()))
         throw HostError{"bad_request", "no_film is unavailable for a half-frame pair"};
-    req.output_channels = 3;
-    req.rgba16 = cineon || format == "tiff16";
-    const std::vector<spkhost::LocalLayer> local_layers = local_layers_or_throw(q.params);
-    if (cineon && !local_layers.empty())
+    prep.req.output_channels = 3;
+    prep.req.rgba16 = prep.cineon || prep.format == "tiff16";
+    prep.local_layers = local_layers_or_throw(q.params);
+    if (prep.cineon && !prep.local_layers.empty())
         throw HostError{"bad_request", "local adjustments are unavailable for a Digital Intermediate export"};
-    if (proof_payload) {
+    if (has_proof) {
         const auto& edge = q.params.at("proof_long_edge");
         if (!edge.is_number() || edge.as_double() < 1 || edge.as_double() > 4096 || edge.as_double() != edge.as_int())
             throw HostError{"bad_request", "proof_long_edge must be an integer between 1 and 4096"};
-        req.proof_long_edge = uint32_t(edge.as_int());
-        req.proof_display = engine_space_name(optional_string(q.params, "display", "srgb"));
-        if (req.proof_display != "sRGB" && req.proof_display != "Display P3")
+        prep.req.proof_long_edge = uint32_t(edge.as_int());
+        prep.req.proof_display = engine_space_name(optional_string(q.params, "display", "srgb"));
+        if (prep.req.proof_display != "sRGB" && prep.req.proof_display != "Display P3")
             throw HostError{"bad_request", "proof display must be srgb or display-p3"};
     }
-    const bool overwrite = q.params.at("overwrite").as_bool(false);
+    prep.overwrite = q.params.at("overwrite").as_bool(false);
+    prep.quality = q.params.at("quality").as_int(92);
+    if (q.params.has("generation")) {
+        prep.has_generation = true;
+        prep.generation = q.params.at("generation");
+    }
     std::error_code ec;
-    if (!proof_payload && !overwrite && fs::exists(path, ec)) throw HostError{"io_error", "destination exists: " + path_utf8(path)};
-    const auto progress = optional_string(q.params, "progress_id");
+    if (!has_proof && !prep.overwrite && fs::exists(prep.path, ec))
+        throw HostError{"io_error", "destination exists: " + path_utf8(prep.path)};
+    prep.progress = optional_string(q.params, "progress_id");
+    return prep;
+}
+
+Json finish_export_write(ExportRendered& job, bool pipelined) {
+    auto cancel_check = [&]() {
+        if (pipelined) check_progress_cancelled(job.prep.progress);
+        else check_cancelled();
+    };
+    cancel_check();
+    const auto& prep = job.prep;
+    auto& v = job.v;
+    std::string error;
+    std::vector<uint8_t> icc;
+    if (!icc_for(prep.cineon ? "sRGB" : prep.req.target_space, g.resources, icc, error))
+        throw HostError{"io_error", error};
+    const auto exif = exif_of(job.metadata);
+    if (v.pixels.size() != size_t(v.width) * v.height * (prep.req.rgba16 ? 6 : 3))
+        throw HostError{"internal", "GPU export returned invalid RGB size"};
+    LocalPassTiming export_local;
+    if (!prep.local_layers.empty()) {
+        if (job.gpu_local) {
+            export_local.mask_ms = job.pre_local.mask_ms;
+            export_local.grade_ms = v.local_ms;
+        } else {
+            spkhost::SubjectSource src;
+            if (!job.subject_source_rgb.empty()) {
+                src.rgb = job.subject_source_rgb.data();
+                src.width = job.subject_source_w;
+                src.height = job.subject_source_h;
+            }
+            grade_rgb_pixels(job.local_transform, prep.local_layers, v.width, v.height,
+                             prep.req.rgba16, v.pixels, job.mask_key,
+                             src.rgb ? &src : nullptr, &export_local);
+        }
+    }
+    if (prep.instant_frame_active) {
+        const uint32_t foot = spkhost::instant_frame_foot(v.width, v.height, prep.instant_frame);
+        uint8_t paper_rgb[3], ink[3];
+        spkhost::apply_instant_mtf(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, prep.instant_frame.short_mm);
+        spkhost::instant_paper_base(prep.instant_paper, prep.instant_frame, paper_rgb);
+        spkhost::instant_paper_ink(prep.instant_paper, prep.instant_frame, ink);
+        spkhost::apply_instant_development(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, paper_rgb, prep.instant_development);
+        spkhost::compose_instant_frame(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, prep.instant_frame, prep.instant_paper);
+        if (!prep.instant_caption.empty())
+            spkhost::draw_instant_caption(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, foot, prep.instant_caption,
+                                          ink, g.resources / "fonts" / "PatrickHand-Regular.ttf",
+                                          g.resources / "fonts" / "MaShanZheng-Regular.ttf");
+        spkhost::apply_instant_gloss(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, prep.instant_gloss);
+    }
+    // PNG is the one lossless RGB format here that also carries an alpha
+    // channel through libpng; JPEG and TIFF stay square rather than showing a
+    // white fake corner.
+    std::vector<uint8_t> corner_alpha;
+    if (prep.instant_frame_active && prep.format == "png")
+        corner_alpha = spkhost::instant_corner_alpha(v.width, v.height);
+    if (prep.watermark_active && !spkhost::draw_watermark(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, prep.watermark,
+                                                          g.resources / "fonts" / prep.watermark_font))
+        throw HostError{"watermark_error", "watermark text cannot be drawn with the selected font"};
+    Json lut_paths = Json::array();
+    std::error_code ec;
+    if (prep.cineon) {
+        if (v.preview_rgb.size() != size_t(v.preview_width) * v.preview_height * 3)
+            throw HostError{"internal", "Cineon preview returned invalid RGB size"};
+        for (const char* name : {"SpektraLab DI view, Cineon to ProPhoto RGB.cube", "SpektraLab DI view, Cineon to Rec709.cube"}) {
+            cancel_check();
+            const auto source = g.resources / "DI" / name, target = prep.path.parent_path() / name;
+            std::ifstream input(source, std::ios::binary);
+            if (!input) throw HostError{"io_error", "missing DI view LUT: " + path_utf8(source)};
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
+            if (fs::exists(target, ec)) {
+                std::ifstream existing(target, std::ios::binary);
+                if (fs::file_size(target, ec) != bytes.size() || ec || !existing ||
+                    std::vector<uint8_t>((std::istreambuf_iterator<char>(existing)), {}) != bytes)
+                    throw HostError{"io_error", "existing DI view LUT differs; choose another export folder: " + path_utf8(target)};
+            } else if (!write_file_atomic(target, bytes, false, error)) throw HostError{"io_error", error};
+            lut_paths.push(str(path_utf8(target)));
+        }
+    }
+    const auto encode_start = Clock::now();
+    progress_event_id(job.session_id, prep.progress, 0.8, "encode");
+    const bool ok = write_file_atomic(prep.path, [&](std::FILE* file, std::string& why) {
+        cancel_check();
+        bool encoded = false;
+        if (prep.cineon) encoded = encode_cineon_file(file, v.pixels.data(), v.width, v.height,
+            v.preview_rgb.data(), v.preview_width, v.preview_height, icc, why, &exif, prep.tiff_options.lzw, prep.tiff_options.deflate);
+        else if (prep.format == "jpeg") encoded = encode_jpeg_file(file, v.pixels.data(), v.width, v.height,
+            prep.quality, icc, why, &exif);
+        else if (prep.format == "png") encoded = encode_png8_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
+            corner_alpha.empty() ? nullptr : corner_alpha.data());
+        else encoded = encode_tiff_file(file, v.pixels.data(),
+            v.width, v.height, prep.format == "tiff16" ? 16 : 8, icc, prep.tiff_options, why, &exif);
+        cancel_check(); // cancellation during compression never commits a partial file
+        return encoded;
+    }, prep.overwrite, error);
+    if (!ok) throw HostError{"io_error", error};
+    const auto bytes = fs::file_size(prep.path, ec);
+    if (ec) throw HostError{"io_error", "cannot stat written file: " + path_utf8(prep.path)};
+    Json r = written(prep.path, v.width, v.height, size_t(bytes), prep.req.target_space);
+    auto timings = view_timings(v, ms_since(job.started));
+    note_local_timings(timings, export_local);
+    timings.set("encode_write", number(ms_since(encode_start)));
+    if (job.private_session) timings.set("source", std::move(job.open_timings));
+    r.set("timings_ms", std::move(timings)); r.set("print_cached", Json(v.print_cached));
+    if (prep.has_generation) r.set("generation", prep.generation);
+    r.set("exif_copied", Json(true));
+    if (prep.cineon) {
+        r.set("encoding", str("cineon")); r.set("primaries", str("ProPhoto RGB"));
+        r.set("color_space", str("untagged Cineon")); r.set("view_luts", std::move(lut_paths));
+    }
+    progress_event_id(job.session_id, prep.progress, 1, "done");
+    return r;
+}
+
+// A batch frame can open a private session without changing the editor's
+// selection or producing a preview. Its immutable snapshot is the export.
+Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = nullptr, bool cineon = false) {
+    const auto started = Clock::now();
+    ExportPrepared prep = parse_export_request(q, proof_payload != nullptr, cineon);
+    auto& req = prep.req;
+    const auto& format = prep.format;
+    const auto& local_layers = prep.local_layers;
+    const auto& instant_frame = prep.instant_frame;
+    const bool instant_frame_active = prep.instant_frame_active;
+    const auto& instant_paper = prep.instant_paper;
+    const auto& instant_caption = prep.instant_caption;
+    const double instant_development = prep.instant_development;
+    const double instant_gloss = prep.instant_gloss;
+    const auto& watermark = prep.watermark;
+    const char* watermark_font = prep.watermark_font;
+    const bool watermark_active = prep.watermark_active;
+    const auto& progress = prep.progress;
+    cineon = prep.cineon;
     Running running(optional_string(q.params, "session"), progress);
     std::shared_ptr<Session> s;
     bool private_session = false;
@@ -1953,97 +2146,29 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         r.set("timings_ms", std::move(proof_timings));
         return r;
     }
-    std::vector<uint8_t> icc;
-    if (!icc_for(cineon ? "sRGB" : req.target_space, g.resources, icc, error)) throw HostError{"io_error", error};
-    const auto exif = exif_of(s->metadata);
-    if (v.pixels.size() != size_t(v.width) * v.height * (req.rgba16 ? 6 : 3))
-        throw HostError{"internal", "GPU export returned invalid RGB size"};
-    LocalPassTiming export_local;
-    if (!local_layers.empty()) {
-        if (gpu_local) {
-            export_local.mask_ms = pre_local.mask_ms;
-            export_local.grade_ms = v.local_ms;
-        } else {
-            grade_rgb_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
-                             req.rgba16, v.pixels, subject_mask_cache_key(*s, req.geometry),
-                             subject_source.rgb ? &subject_source : nullptr, &export_local);
+    ExportRendered rendered;
+    rendered.id = q.id;
+    rendered.method = q.method;
+    rendered.started = started;
+    rendered.prep = std::move(prep);
+    rendered.session_id = s->id;
+    rendered.private_session = private_session;
+    rendered.open_timings = std::move(open_timings);
+    rendered.metadata = s->metadata;
+    rendered.v = std::move(v);
+    rendered.gpu_local = gpu_local;
+    rendered.pre_local = pre_local;
+    if (!rendered.prep.local_layers.empty() && !gpu_local) {
+        rendered.local_transform = transform(rendered.prep.req.target_space, rendered.prep.req.target_space);
+        rendered.mask_key = subject_mask_cache_key(*s, rendered.prep.req.geometry);
+        if (subject_source.rgb) {
+            std::lock_guard<std::mutex> lock(s->subject_source_mutex);
+            rendered.subject_source_rgb = s->subject_source_rgb;
+            rendered.subject_source_w = s->subject_source_width;
+            rendered.subject_source_h = s->subject_source_height;
         }
     }
-    if (instant_frame_active) {
-        const uint32_t foot = spkhost::instant_frame_foot(v.width, v.height, instant_frame);
-        uint8_t paper_rgb[3], ink[3];
-        spkhost::apply_instant_mtf(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_frame.short_mm);
-        spkhost::instant_paper_base(instant_paper, instant_frame, paper_rgb);
-        spkhost::instant_paper_ink(instant_paper, instant_frame, ink);
-        spkhost::apply_instant_development(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, paper_rgb, instant_development);
-        spkhost::compose_instant_frame(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_frame, instant_paper);
-        if (!instant_caption.empty())
-            spkhost::draw_instant_caption(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, foot, instant_caption,
-                                          ink, g.resources / "fonts" / "PatrickHand-Regular.ttf",
-                                          g.resources / "fonts" / "MaShanZheng-Regular.ttf");
-        spkhost::apply_instant_gloss(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, instant_gloss);
-    }
-    // PNG is the one lossless RGB format here that also carries an alpha
-    // channel through libpng; JPEG and TIFF stay square rather than showing a
-    // white fake corner.
-    std::vector<uint8_t> corner_alpha;
-    if (instant_frame_active && format == "png")
-        corner_alpha = spkhost::instant_corner_alpha(v.width, v.height);
-    if (watermark_active && !spkhost::draw_watermark(v.pixels, v.width, v.height, req.rgba16 ? 6 : 3, watermark,
-                                                    g.resources / "fonts" / watermark_font))
-        throw HostError{"watermark_error", "watermark text cannot be drawn with the selected font"};
-    Json lut_paths = Json::array();
-    if (cineon) {
-        if (v.preview_rgb.size() != size_t(v.preview_width) * v.preview_height * 3)
-            throw HostError{"internal", "Cineon preview returned invalid RGB size"};
-        for (const char* name : {"SpektraLab DI view, Cineon to ProPhoto RGB.cube", "SpektraLab DI view, Cineon to Rec709.cube"}) {
-            check_cancelled();
-            const auto source = g.resources / "DI" / name, target = path.parent_path() / name;
-            std::ifstream input(source, std::ios::binary);
-            if (!input) throw HostError{"io_error", "missing DI view LUT: " + path_utf8(source)};
-            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
-            if (fs::exists(target, ec)) {
-                std::ifstream existing(target, std::ios::binary);
-                if (fs::file_size(target, ec) != bytes.size() || ec || !existing ||
-                    std::vector<uint8_t>((std::istreambuf_iterator<char>(existing)), {}) != bytes)
-                    throw HostError{"io_error", "existing DI view LUT differs; choose another export folder: " + path_utf8(target)};
-            } else if (!write_file_atomic(target, bytes, false, error)) throw HostError{"io_error", error};
-            lut_paths.push(str(path_utf8(target)));
-        }
-    }
-    const auto encode_start = Clock::now();
-    progress_event(*s, progress, 0.8, "encode");
-    const bool ok = write_file_atomic(path, [&](std::FILE* file, std::string& why) {
-        check_cancelled();
-        bool encoded = false;
-        if (cineon) encoded = encode_cineon_file(file, v.pixels.data(), v.width, v.height,
-            v.preview_rgb.data(), v.preview_width, v.preview_height, icc, why, &exif, tiff_options.lzw, tiff_options.deflate);
-        else if (format == "jpeg") encoded = encode_jpeg_file(file, v.pixels.data(), v.width, v.height,
-            q.params.at("quality").as_int(92), icc, why, &exif);
-        else if (format == "png") encoded = encode_png8_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
-            corner_alpha.empty() ? nullptr : corner_alpha.data());
-        else encoded = encode_tiff_file(file, v.pixels.data(),
-            v.width, v.height, format == "tiff16" ? 16 : 8, icc, tiff_options, why, &exif);
-        check_cancelled(); // cancellation during compression never commits a partial file
-        return encoded;
-    }, overwrite, error);
-    if (!ok) throw HostError{"io_error", error};
-    const auto bytes = fs::file_size(path, ec);
-    if (ec) throw HostError{"io_error", "cannot stat written file: " + path_utf8(path)};
-    Json r = written(path, v.width, v.height, size_t(bytes), req.target_space);
-    auto timings = view_timings(v, ms_since(started));
-    note_local_timings(timings, export_local);
-    timings.set("encode_write", number(ms_since(encode_start)));
-    if (private_session) timings.set("source", std::move(open_timings));
-    r.set("timings_ms", std::move(timings)); r.set("print_cached", Json(v.print_cached));
-    if (q.params.has("generation")) r.set("generation", q.params.at("generation"));
-    r.set("exif_copied", Json(true));
-    if (cineon) {
-        r.set("encoding", str("cineon")); r.set("primaries", str("ProPhoto RGB"));
-        r.set("color_space", str("untagged Cineon")); r.set("view_luts", std::move(lut_paths));
-    }
-    progress_event(*s, progress, 1, "done");
-    return r;
+    return finish_export_write(rendered, false);
 }
 
 // P1-6: export_image now shares the one GPU render+encode path with
@@ -2338,10 +2463,190 @@ void apply_profile_roots(const Json& params) {
     spk_engine_set_profile_roots(g.engine, raw.data(), raw.size());
 }
 
+void dispatch_error(uint32_t id, std::exception_ptr ep) {
+    try {
+        std::rethrow_exception(ep);
+    } catch (const HostError& e) {
+        respond_error(id, e.code, e.message);
+    } catch (const std::invalid_argument& e) {
+        respond_error(id, "bad_request", e.what());
+    } catch (const std::bad_alloc&) {
+        respond_error(id, "internal", "out of memory");
+    } catch (const std::exception& e) {
+        respond_error(id, "internal", e.what());
+    }
+}
+
+struct ExportStage2Item {
+    Request q;
+    ExportPrepared prep;
+    Decoded decoded;
+    std::chrono::steady_clock::time_point started;
+};
+
+using BatchExportPipeline = spkhost::ExportPipeline<Request, ExportStage2Item, ExportRendered>;
+std::unique_ptr<BatchExportPipeline> g_export_pipeline;
+std::unique_ptr<spkhost::CpuWorkPool<Request>> g_cpu_pool;
+
+ExportStage2Item pipeline_decode_export(Request& q) {
+    const auto started = Clock::now();
+    ExportPrepared prep = parse_export_request(q, false, q.method == "export_cineon");
+    prep.source_path = require_string(q.params, "source_path");
+    check_progress_cancelled(prep.progress);
+    const DecodeOptions opts = decode_options(q.params.at("decode"));
+    Decoded decoded = decode_frame_cpu(utf8_path(prep.source_path), opts);
+    return ExportStage2Item{std::move(q), std::move(prep), std::move(decoded), started};
+}
+
+ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
+    std::lock_guard<std::mutex> gpu_lock(g_gpu_mutex);
+    need_engine();
+    apply_profile_roots(item.q.params);
+    Running running("", item.prep.progress);
+
+    std::vector<std::shared_ptr<Session>> editors;
+    {
+        std::lock_guard<std::mutex> lock(g.sessions_mutex);
+        for (const auto& entry : g.sessions) editors.push_back(entry.second);
+    }
+    for (const auto& editor : editors) {
+        check_cancelled();
+        std::string why;
+        if (!spk::view::suspend(editor->handle, why))
+            throw HostError{"io_error", "cannot suspend editor cache: " + why};
+    }
+    spk::view::trim_idle_memory(g.engine);
+    check_cancelled();
+
+    const Json& params = item.q.params.at("params");
+    const std::string delta = params.is_object() ? params.dump() : std::string{};
+    Json opened;
+    double open_ms = 0;
+    spk_session* handle = engine_open(item.decoded.frame, delta, opened, open_ms);
+    std::vector<float>().swap(item.decoded.frame.rgb);
+
+    auto s = std::make_shared<Session>();
+    s->handle = handle;
+    s->path = item.prep.source_path;
+    s->width = item.decoded.frame.width;
+    s->height = item.decoded.frame.height;
+    s->metadata = item.decoded.probe.metadata;
+    s->raw_metadata = std::move(item.decoded.frame.raw_metadata);
+    s->output_space = output_space_of(opened.at("params"));
+    {
+        std::lock_guard<std::mutex> lock(g.sessions_mutex);
+        s->id = "s" + std::to_string(g.next_session++);
+        g.sessions[s->id] = s;
+    }
+    struct ClosePrivate {
+        std::shared_ptr<Session> s;
+        ~ClosePrivate() {
+            std::lock_guard<std::mutex> lock(g.sessions_mutex);
+            if (s->handle) spk_session_release(s->handle);
+            s->handle = nullptr;
+            g.sessions.erase(s->id);
+        }
+    } close{s};
+    running.bind(s->id);
+    check_cancelled();
+
+    if (!item.prep.req.no_film) apply_snapshot(s, item.q.params);
+    spkhost::SubjectSource subject_source;
+    bool want_subject_source = false;
+    for (const auto& layer : item.prep.local_layers) if (layer.kind == 2) want_subject_source = true;
+    if (want_subject_source) {
+        std::string source_error;
+        if (ensure_subject_source(*s, item.prep.req, source_error)) subject_source = subject_source_of(*s);
+    }
+    progress_event(*s, item.prep.progress, 0, "render");
+    if (!item.prep.req.no_film && item.q.params.has("scene_placement")) {
+        const auto& intent = item.q.params.at("scene_placement");
+        if (!intent.is_object()) throw HostError{"bad_request", "scene_placement must be an object"};
+        char* text = nullptr;
+        const auto status = spk_scene_latitude(s->handle, intent.dump().c_str(), &text);
+        if (status != SPK_OK) { if (text) spk_string_free(text); engine_fail(status, "fit export scene placement"); }
+        const Json fit = take_json(text).at("fit");
+        const Json& delta_fit = fit.at("params_delta");
+        if (!fit.at("valid").as_bool() || !delta_fit.is_object())
+            throw HostError{"bad_request", "scene placement cannot be fitted to this photograph: " + fit.at("issues").dump()};
+        if (!delta_fit.at("scene_latitude_active").is_bool() || !delta_fit.at("scene_latitude_norm").is_string())
+            throw HostError{"engine_error", "incomplete scene placement fit"};
+        for (const char* key : {"scene_latitude_highlight_knee", "scene_latitude_highlight_room", "scene_latitude_shadow_knee",
+                               "scene_latitude_shadow_room", "scene_latitude_rolloff", "scene_latitude_max_lift"})
+            if (!delta_fit.at(key).is_number() || !std::isfinite(delta_fit.at(key).as_double()))
+                throw HostError{"engine_error", "incomplete scene placement fit"};
+        Json snapshot = Json::object();
+        snapshot.set("params", delta_fit);
+        apply_snapshot(s, snapshot);
+    }
+
+    ExportRendered rendered;
+    rendered.id = item.q.id;
+    rendered.method = item.q.method;
+    rendered.started = item.started;
+    rendered.prep = std::move(item.prep);
+    rendered.session_id = s->id;
+    rendered.private_session = true;
+    rendered.open_timings = open_reply(*s, item.decoded, opened, open_ms).at("timings_ms");
+    rendered.metadata = s->metadata;
+
+    if (!rendered.prep.local_layers.empty() && !rendered.prep.cineon) {
+        const uint32_t approx = rendered.prep.req.long_edge ? rendered.prep.req.long_edge : 4096u;
+        rendered.gpu_local = spkhost::prepare_gpu_local_layers(
+            rendered.prep.local_layers, approx, approx, subject_mask_cache_key(*s, rendered.prep.req.geometry),
+            subject_source.rgb ? &subject_source : nullptr, rendered.prep.req.local_layers, &rendered.pre_local.mask_ms);
+    }
+    std::string error;
+    if (!spk::view::render(s->handle, rendered.prep.req, rendered.v, error)) {
+        check_cancelled();
+        throw HostError{"engine_error", error};
+    }
+    log_node_timings(s->handle);
+    check_cancelled();
+
+    if (!rendered.prep.local_layers.empty() && !rendered.gpu_local) {
+        rendered.local_transform = transform(rendered.prep.req.target_space, rendered.prep.req.target_space);
+        rendered.mask_key = subject_mask_cache_key(*s, rendered.prep.req.geometry);
+        if (subject_source.rgb) {
+            std::lock_guard<std::mutex> lock(s->subject_source_mutex);
+            rendered.subject_source_rgb = std::move(s->subject_source_rgb);
+            rendered.subject_source_w = s->subject_source_width;
+            rendered.subject_source_h = s->subject_source_height;
+        }
+    }
+    return rendered;
+}
+
+void pipeline_encode_export(ExportRendered& rendered) {
+    Json r = finish_export_write(rendered, true);
+    respond_ok(rendered.id, std::move(r));
+    log_line(1, "request " + rendered.method + " " + std::to_string(ms_since(rendered.started)) + " ms (pipelined)");
+}
+
+bool is_pipelined_export(const Request& q) {
+    if (!g_export_pipeline) return false;
+    if (q.method != "export_frame" && q.method != "export_cineon") return false;
+    if (!optional_string(q.params, "session").empty()) return false;
+    const std::string src = optional_string(q.params, "source_path");
+    if (src.empty() || q.params.has("pair")) return false;
+    return !pair_path(utf8_path(src));
+}
+
+bool is_cpu_pool_request(const Request& q) {
+    if (!g_cpu_pool) return false;
+    if (q.method == "probe") return true;
+    if (q.method == "thumbnail") {
+        const std::string path = optional_string(q.params, "path");
+        return !path.empty() && !pair_path(utf8_path(path));
+    }
+    return false;
+}
+
 void worker() {
     auto last_active = Clock::now();
     bool idle_trimmed = false;
     auto trim_if_idle = [&] {
+        std::lock_guard<std::mutex> gpu_lock(g_gpu_mutex);
         if (!idle_trimmed && (Clock::now() - last_active >= std::chrono::seconds(5) || memory_pressure())) {
             const auto freed = spk::view::trim_idle_memory(g.engine);
             log_line(2, "idle memory trim: " + std::to_string(freed) + " device scratch bytes");
@@ -2364,18 +2669,17 @@ void worker() {
         }
         const auto t0 = Clock::now();
         try {
-            trim_if_idle();
+            std::lock_guard<std::mutex> gpu_lock(g_gpu_mutex);
+            if (!idle_trimmed && (Clock::now() - last_active >= std::chrono::seconds(5) || memory_pressure())) {
+                const auto freed = spk::view::trim_idle_memory(g.engine);
+                log_line(2, "idle memory trim: " + std::to_string(freed) + " device scratch bytes");
+                idle_trimmed = true;
+            }
             if (memory_pressure()) spk::view::trim_idle_memory(g.engine);
             apply_profile_roots(q.params);
             dispatch(q);
-        } catch (const HostError& e) {
-            respond_error(q.id, e.code, e.message);
-        } catch (const std::invalid_argument& e) {
-            respond_error(q.id, "bad_request", e.what());
-        } catch (const std::bad_alloc&) {
-            respond_error(q.id, "internal", "out of memory");
-        } catch (const std::exception& e) {
-            respond_error(q.id, "internal", e.what());
+        } catch (...) {
+            dispatch_error(q.id, std::current_exception());
         }
         // Diagnostics polling must not keep a frame-sized pool alive forever.
         const bool metadata_only = q.method == "memory_report" || q.method == "hello" ||
@@ -2456,6 +2760,16 @@ void reader() {
             log_line(1, "shutdown requested");
             quit(0);
         }
+        if (is_pipelined_export(q)) {
+            const uint32_t id = q.id;
+            g_export_pipeline->submit(id, std::move(q));
+            continue;
+        }
+        if (is_cpu_pool_request(q)) {
+            const uint32_t id = q.id;
+            g_cpu_pool->submit(id, std::move(q));
+            continue;
+        }
         {
             std::lock_guard<std::mutex> lock(g_queue_mutex);
             g_queue.push_back(std::move(q));
@@ -2468,7 +2782,7 @@ void reader() {
 void usage() {
     std::fprintf(stderr,
                  "usage: spektralab-host --resources <engine-resources-dir> [--device <index>] "
-                 "[--log-level error|info|debug]\n"
+                 "[--log-level error|info|debug] [--pipeline]\n"
                  "Speaks desktop/HOST-PROTOCOL.md on stdin/stdout.\n");
 }
 
@@ -2483,6 +2797,7 @@ int main(int argc, char** argv) {
         const bool has_value = i + 1 < args.size();
         if (a == "--resources" && has_value) resources = args[++i];
         else if (a == "--device" && has_value) set_env("SPEKTRAFILM_VULKAN_DEVICE", args[++i]);
+        else if (a == "--pipeline") g_pipeline_enabled = true;
         else if (a == "--log-level" && has_value) {
             const std::string& v = args[++i];
             g_log_level = v == "error" ? 0 : v == "debug" ? 2 : 1;
@@ -2514,6 +2829,23 @@ int main(int argc, char** argv) {
                         caps.at("backend").at("math_mode").as_string() + ")");
     }
     g_shm.open_from_env();
+    if (g_pipeline_enabled) {
+        g_export_pipeline = std::make_unique<BatchExportPipeline>(
+            2, 2, 2,
+            pipeline_decode_export,
+            pipeline_gpu_export,
+            pipeline_encode_export,
+            dispatch_error);
+        g_cpu_pool = std::make_unique<spkhost::CpuWorkPool<Request>>(
+            2,
+            [](Request& req) {
+                std::vector<uint8_t> payload;
+                Json r = req.method == "probe" ? m_probe(req) : m_thumbnail(req, payload);
+                respond_ok(req.id, std::move(r), payload.data(), payload.size());
+            },
+            dispatch_error);
+        log_line(1, "pipelined batch mode enabled (2 decode, 1 GPU, 2 encode)");
+    }
     std::thread work(worker);
     reader();   // never returns: exits through quit()
     work.join();
