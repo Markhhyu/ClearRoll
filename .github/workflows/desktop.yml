@@ -80,7 +80,7 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       safety_net: ${{ steps.filter.outputs.safety_net }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
@@ -111,7 +111,7 @@ jobs:
       CCACHE_COMPILERCHECK: content
       CCACHE_BASEDIR: ${{ github.workspace }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Toolchain and Mesa's CPU Vulkan
         run: |
@@ -154,7 +154,7 @@ jobs:
           engine/build-linux.sh --test
           ccache -s
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -196,7 +196,7 @@ jobs:
       # that way: 44.7 MB against v2.0.0's 210.9 MB, with AI masks dead and every
       # job green. package.mjs now refuses such a bundle, but it can only refuse
       # what the checkout gave it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           lfs: true
 
@@ -272,7 +272,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -412,7 +412,7 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Tauri build dependencies
         run: |
@@ -420,7 +420,7 @@ jobs:
           # shellcheck disable=SC2086 # the list is meant to split into words
           sudo apt-get install -y --no-install-recommends $TAURI_APT
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22          # the dev mock host uses Node's type stripping (>= 22.18)
           cache: npm
@@ -495,7 +495,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Tauri build dependencies
         run: |
@@ -503,7 +503,7 @@ jobs:
           # shellcheck disable=SC2086 # the list is meant to split into words
           sudo apt-get install -y --no-install-recommends $TAURI_APT
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24.19.0
           cache: npm
@@ -553,14 +553,14 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24.19.0
           cache: npm
@@ -596,9 +596,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24.19.0
           cache: npm
@@ -712,9 +712,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24.19.0
 
