@@ -160,7 +160,9 @@ fn verified_index(bytes: &[u8], signature: &[u8], key: &VerifyingKey) -> Result<
     Ok(index)
 }
 
-fn digest(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
 
 fn verify_archive(bytes: &[u8], size: u64, sha256: &str) -> Result<(), String> {
     if size > MAX_PACK || bytes.len() as u64 != size {

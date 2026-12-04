@@ -396,7 +396,8 @@ fn inspect_container(archive: &mut ZipArchive<Cursor<&[u8]>>, names: &HashSet<&s
     let mut seen = HashSet::new();
     for i in 0..archive.len() {
         let entry = archive.by_index_raw(i).map_err(|e| format!("archive: {e}"))?;
-        let name = entry.name();
+        let name = entry.name().map_err(|e| format!("archive: {e}"))?;
+        let name = name.as_ref();
         let is_dir = entry.is_dir();
         if !archived_entry_kind(entry.unix_mode(), is_dir) {
             return Err(format!("archive: '{name}' is not a regular file or directory"));

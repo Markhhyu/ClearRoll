@@ -58,7 +58,7 @@ impl Workspace {
 }
 fn revision(value:&Option<Value>)->String{
     value.as_ref().map(|v|{let mut clean=v.clone();if let Some(o)=clean.as_object_mut(){o.remove("_spkRevision");}
-        format!("{:x}",Sha256::digest(serde_json::to_vec(&clean).unwrap()))}).unwrap_or_else(||"missing".into())
+        Sha256::digest(serde_json::to_vec(&clean).unwrap()).iter().map(|b|format!("{b:02x}")).collect()}).unwrap_or_else(||"missing".into())
 }
 
 #[cfg(test)] mod tests {
