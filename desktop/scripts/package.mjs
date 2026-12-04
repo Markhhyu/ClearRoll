@@ -169,7 +169,16 @@ function verifyWindowsSubjectMask() {
   if (!existsSync(runtime)) {
     die(`no onnxruntime.dll at ${runtime}. The host loads it for subject masks; run engine/setup-onnxruntime.ps1 (or .sh) and stage the host again.`);
   }
-  console.log(`package: subject model ${megabytes.toFixed(1)} MB, onnxruntime.dll ${(statSync(runtime).size / 1e6).toFixed(1)} MB`);
+  const directml = join(t.hostDir, 'DirectML.dll');
+  if (!existsSync(directml)) {
+    die(`no DirectML.dll at ${directml}. The Windows ONNX Runtime imports it from the same directory as onnxruntime.dll; run engine/setup-onnxruntime.ps1 (or .sh) and stage the host again.`);
+  }
+  const runtimeMb = statSync(runtime).size / 1e6;
+  const directmlMb = statSync(directml).size / 1e6;
+  if (runtimeMb < 8 || directmlMb < 8) {
+    die(`onnxruntime.dll is ${runtimeMb.toFixed(1)} MB and DirectML.dll is ${directmlMb.toFixed(1)} MB. The pinned DirectML runtime is about 14.7 MB plus an 18.5 MB DirectML.dll; refusing a truncated pair.`);
+  }
+  console.log(`package: subject model ${megabytes.toFixed(1)} MB, onnxruntime.dll ${runtimeMb.toFixed(1)} MB, DirectML.dll ${directmlMb.toFixed(1)} MB`);
 }
 
 function stage() {
@@ -211,10 +220,12 @@ function stage() {
   }
   execFileSync(process.execPath, agentArgs, { stdio: 'inherit', windowsHide: true, env });
   if (which === 'windows') {
-    // onnxruntime.dll 1.20.1 imports MSVCP140, MSVCP140_1, VCRUNTIME140 and
-    // VCRUNTIME140_1. On Windows those come from the Visual Studio redist
-    // when the host directory did not already have them. A MinGW DLL is not
-    // in that directory, so a dynamically linked host still fails here.
+    // The DirectML onnxruntime.dll imports MSVCP140, MSVCP140_1, VCRUNTIME140,
+    // VCRUNTIME140_1 and DirectML.dll. DirectML.dll is already beside it. On
+    // Windows the VC++ DLLs come from the Visual Studio redist when the host
+    // directory did not already have them. d3d12, dxgi and dxcore are system
+    // DLLs. A MinGW DLL is not in that directory, so a dynamically linked host
+    // still fails here.
     const crt = findVcCrtDirectory();
     const problems = satisfyPayloadImports([bin, staging], {
       sourceDir: crt,
@@ -231,7 +242,13 @@ function stage() {
   for (const name of readdirSync(staging)) {
     const path = join(staging, name);
     if (!name.toLowerCase().endsWith('.dll') || !statSync(path).isFile()) continue;
-    resources[`host-staging/${name}`] = name.toLowerCase() === 'onnxruntime.dll' ? 'host/onnxruntime.dll' : name;
+    const lower = name.toLowerCase();
+    // Both land in host/, beside each other. onnxruntime.dll imports DirectML.dll
+    // from the directory it was loaded from; the VC++ runtime stays at the app root.
+    const dest = lower === 'onnxruntime.dll' ? 'host/onnxruntime.dll'
+      : lower === 'directml.dll' ? 'host/DirectML.dll'
+      : name;
+    resources[`host-staging/${name}`] = dest;
   }
   const conf = { bundle: { externalBin: ['binaries/spektralab-host'], resources } };
   const confPath = join(tauriDir, 'tauri.bundle.json');

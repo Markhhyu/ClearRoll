@@ -284,7 +284,8 @@ crystal grain. Two camera matrices follow the data in
 | OpenEXR 3.5.2, Imath 3.2.3 | BSD-3-Clause |
 | LittleCMS 2.19.1 | MIT |
 | Lensfun and its calibration database, GLib 2.86.5 | LGPL-3.0 and CC BY-SA 3.0 for the database; LGPL-2.1-or-later |
-| ONNX Runtime 1.20.1 | MIT |
+| ONNX Runtime 1.20.1 DirectML (Windows subject masks; CPU provider still included) | MIT |
+| DirectML 1.15.2 | Microsoft DirectML redistribution terms |
 | ISNet general-use subject model (distributed by rembg, derived from IS-Net / DIS) | Apache-2.0 |
 | stb_image, stb_image_write, stb_truetype | public domain or MIT |
 | Patrick Hand, Ma Shan Zheng, Liberation Sans, DejaVu Sans Mono | SIL OFL 1.1; SIL OFL 1.1; SIL OFL 1.1; Bitstream Vera |

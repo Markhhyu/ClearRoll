@@ -111,12 +111,16 @@ $env:SPEKTRALAB_NODE_RUNTIME = '...\node-v24.19.0-win-x64\node.exe'      # build
 npm run package:win -- --host-dir ..\build\host-win-x64
 ```
 
-`--host-dir` must hold `spektralab-host.exe`, `engine/`, `licenses/` and
-`onnxruntime.dll`. `onnxruntime.dll` 1.20.1 imports `msvcp140.dll`,
-`msvcp140_1.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`. Put those next
-to the host as well, or package on Windows where Visual Studio's x64 CRT
-redist is installed: the packager copies the missing names from there. It
-does not copy a MinGW runtime. `spektralab-host.exe` is linked with
+`--host-dir` must hold `spektralab-host.exe`, `engine/`, `licenses/`,
+`onnxruntime.dll` and `DirectML.dll` in the same directory. The Windows runtime
+is Microsoft.ML.OnnxRuntime.DirectML 1.20.1 plus DirectML.dll from
+Microsoft.AI.DirectML 1.15.2 (`engine/setup-onnxruntime.ps1` fetches both).
+`onnxruntime.dll` imports `DirectML.dll` from its own directory, plus
+`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`.
+Put the VC++ DLLs next to the host as well, or package on Windows where Visual
+Studio's x64 CRT redist is installed: the packager copies the missing names
+from there. `d3d12.dll`, `dxgi.dll` and `dxcore.dll` are Windows system DLLs.
+It does not copy a MinGW runtime. `spektralab-host.exe` is linked with
 `-DSPEKTRALAB_STATIC_RUNTIME=ON` and imports only Windows system DLLs; v3.0.0's
 host imported `libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`,
 `libgomp-1.dll` and `libdl.dll`, and the installer did not contain them.
@@ -165,10 +169,17 @@ halves of it used to go missing without failing anything:
 - `engine/segmentation/isnet-general-use.onnx` is tracked through **Git LFS**.
   A checkout that never ran `git lfs pull` carries a 134-byte pointer, and the
   installer then ships without AI masks. `actions/checkout` needs `lfs: true`.
-- `onnxruntime.dll` is not tracked (it is under the `*.dll` rule) and no build
-  step fetched it. Run `engine/setup-onnxruntime.ps1` (or the `.sh` twin CI
-  uses) before `build-windows-cross.sh`; `stage-host.sh` copies it beside the
-  host and refuses to stage a Windows host without it.
+- `onnxruntime.dll` and `DirectML.dll` are not tracked (they are under the
+  `*.dll` rule). Run `engine/setup-onnxruntime.ps1` (or the `.sh` twin CI
+  uses) before `build-windows-cross.sh`; `stage-host.sh` copies the pair
+  beside the host and refuses to stage a Windows host without both. The
+  packaged pair replaces the previous CPU-only `onnxruntime.dll` (11,569,696
+  bytes, and a second copy under `engine/`). On disk the install gains the
+  14,682,160-byte DirectML `onnxruntime.dll` and the 18,527,264-byte
+  `DirectML.dll`, and loses the extra `engine/` copy: about +10.1 MB
+  uncompressed. An LZMA stream of the new pair versus the old duplicated DLL
+  (the compressor NSIS uses) is about +9.4 MB. That is an estimate of the
+  setup exe; the installer was not rebuilt when it was measured.
 
 v2.1.0 shipped with both missing: 44.7 MB against v2.0.0's 210.9 MB, every job
 green, and the mask control silently falling back to its colour matte.
