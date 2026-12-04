@@ -169,6 +169,8 @@ constexpr KernelSpec kKernels[] = {
     {"spk_lens_loca_mix", 5, kWorkgroup},
     {"spk_lens_down2", 3, kWorkgroup},
     {"spk_lens_line", 9, kWorkgroup},
+    {"spk_lens_vignette", 4, kWorkgroup},
+    {"spk_lens_warp", 6, kWorkgroup},
     // The Decode curve (ported from the macOS 2.x line).
     {"spk_scene_curve", 5, kWorkgroup},
     // P2-1: fused pointwise kernels.

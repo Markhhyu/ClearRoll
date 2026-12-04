@@ -103,4 +103,23 @@ spk_session* open_bayer(spk_engine* engine, const BayerInput& input,
 bool has_bayer(spk_session* session);
 bool rebalance_bayer(spk_session* session, const std::array<float, 4>& scale,
                      float exposure_restore, bool headroom, std::string& error);
+
+// P2-4: GPU optical lens correction (PA vignetting, distortion, TCA, auto-scale).
+struct LensCorrectParams {
+    int orientation = 1;
+    uint32_t dist_model = 0; // 0=None, 1=Poly3, 2=Poly5, 3=PtLens, 4=Acm
+    uint32_t tca_model = 0;  // 0=None, 1=Linear, 2=Poly3, 3=Acm
+    uint32_t vig_model = 0;  // 0=None, 1=Pa/Acm
+    float norm_scale = 1.0f;
+    float norm_unscale = 1.0f;
+    float center_x = 0.0f;
+    float center_y = 0.0f;
+    float inv_scale = 1.0f;
+    std::array<float, 5> dist_terms{};
+    std::array<float, 12> tca_terms{};
+    std::array<float, 3> vig_terms{};
+    std::array<float, 9> to_camera{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::array<float, 9> to_working{1, 0, 0, 0, 1, 0, 0, 0, 1};
+};
+bool correct_lens_gpu(spk_session* session, const LensCorrectParams& params, std::string& error);
 }

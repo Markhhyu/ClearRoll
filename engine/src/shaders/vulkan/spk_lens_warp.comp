@@ -1,0 +1,200 @@
+#version 450
+
+// Pass 2 of GPU lens correction: evaluates distortion (poly3/poly5/ptlens/acm)
+// and TCA (linear/poly3/acm) in displayed coordinates, samples each channel
+// with 4x4 Catmull-Rom bicubic interpolation in sensor coordinates, propagates
+// clipped_pixels bitmask via atomicOr, and converts camera -> working RGB.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Input { float value[]; } src;
+layout(set = 0, binding = 1, std430) readonly buffer Params { float v[]; } params;
+layout(set = 0, binding = 2, std430) readonly buffer Meta { uint v[]; } meta;
+layout(set = 0, binding = 3, std430) readonly buffer ClippedIn { uint words[]; } clip_in;
+layout(set = 0, binding = 4, std430) writeonly buffer Output { float value[]; } dst;
+layout(set = 0, binding = 5, std430) buffer ClippedOut { uint words[]; } clip_out;
+
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+vec2 displayed_f(float x, float y, uint w, uint h, uint orientation) {
+    switch (orientation) {
+        case 2u: return vec2(float(w - 1u) - x, y);
+        case 3u: return vec2(float(w - 1u) - x, float(h - 1u) - y);
+        case 4u: return vec2(x, float(h - 1u) - y);
+        case 5u: return vec2(y, x);
+        case 6u: return vec2(float(h - 1u) - y, x);
+        case 7u: return vec2(float(h - 1u) - y, float(w - 1u) - x);
+        case 8u: return vec2(y, float(w - 1u) - x);
+        default: return vec2(x, y);
+    }
+}
+
+uvec2 displayed_u(uint x, uint y, uint w, uint h, uint orientation) {
+    switch (orientation) {
+        case 2u: return uvec2(w - 1u - x, y);
+        case 3u: return uvec2(w - 1u - x, h - 1u - y);
+        case 4u: return uvec2(x, h - 1u - y);
+        case 5u: return uvec2(y, x);
+        case 6u: return uvec2(h - 1u - y, x);
+        case 7u: return uvec2(h - 1u - y, w - 1u - x);
+        case 8u: return uvec2(y, w - 1u - x);
+        default: return uvec2(x, y);
+    }
+}
+
+float cubic(float x) {
+    x = abs(x);
+    if (x < 1.0) return ((1.5 * x - 2.5) * x) * x + 1.0;
+    if (x < 2.0) return ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0;
+    return 0.0;
+}
+
+float sample_bicubic(float px, float py, uint ch, uint src_w, uint src_h) {
+    float cx = clamp(px, 0.0, float(src_w - 1u));
+    float cy = clamp(py, 0.0, float(src_h - 1u));
+    int ix = int(floor(cx));
+    int iy = int(floor(cy));
+    float val = 0.0;
+    for (int j = -1; j <= 2; ++j) {
+        float wy = cubic(cy - float(iy + j));
+        uint yy = uint(clamp(iy + j, 0, int(src_h) - 1));
+        uint row_base = yy * src_w;
+        for (int i = -1; i <= 2; ++i) {
+            uint xx = uint(clamp(ix + i, 0, int(src_w) - 1));
+            val += src.value[3u * (row_base + xx) + ch] * (wy * cubic(cx - float(ix + i)));
+        }
+    }
+    return val;
+}
+
+bool clip_bit(uint xx, uint yy, uint src_w) {
+    uint i = yy * src_w + xx;
+    return (clip_in.words[i >> 5u] & (1u << (i & 31u))) != 0u;
+}
+
+bool clipped_at(float px, float py, uint src_w, uint src_h) {
+    if (!(px >= 0.0 && py >= 0.0 && px <= float(src_w - 1u) && py <= float(src_h - 1u))) {
+        return false;
+    }
+    uint x0 = uint(px);
+    uint y0 = uint(py);
+    uint x1 = uint(ceil(px));
+    uint y1 = uint(ceil(py));
+    return clip_bit(x0, y0, src_w) && clip_bit(x0, y1, src_w) &&
+           clip_bit(x1, y0, src_w) && clip_bit(x1, y1, src_w);
+}
+
+vec2 apply_distortion(vec2 xy, uint dist_model) {
+    if (dist_model == 1u) {
+        float poly2 = params.v[5] * (xy.x * xy.x + xy.y * xy.y) + 1.0;
+        return xy * poly2;
+    } else if (dist_model == 2u) {
+        float ru2 = xy.x * xy.x + xy.y * xy.y;
+        float poly4 = 1.0 + params.v[5] * ru2 + params.v[6] * ru2 * ru2;
+        return xy * poly4;
+    } else if (dist_model == 3u) {
+        float ru2 = xy.x * xy.x + xy.y * xy.y;
+        float r = sqrt(ru2);
+        float poly3 = params.v[5] * ru2 * r + params.v[6] * ru2 + params.v[7] * r + 1.0;
+        return xy * poly3;
+    } else if (dist_model == 4u) {
+        float ru2 = xy.x * xy.x + xy.y * xy.y;
+        float ru4 = ru2 * ru2;
+        float com = 1.0 + params.v[5] * ru2 + params.v[6] * ru4 + params.v[7] * ru4 * ru2 +
+                    2.0 * (params.v[8] * xy.y + params.v[9] * xy.x);
+        return vec2(xy.x * com + params.v[9] * ru2,
+                    xy.y * com + params.v[8] * ru2);
+    }
+    return xy;
+}
+
+void main() {
+    uint idx = spk_global_index();
+    uint src_w = meta.v[0];
+    uint src_h = meta.v[1];
+    uint disp_w = meta.v[2];
+    uint disp_h = meta.v[3];
+    if (idx >= disp_w * disp_h) return;
+
+    uint orientation = meta.v[4];
+    uint dist_model = meta.v[5];
+    uint tca_model = meta.v[6];
+    bool has_clipped = (meta.v[7] & 2u) != 0u;
+
+    uint dx = idx % disp_w;
+    uint dy = idx / disp_w;
+
+    float ns = params.v[0];
+    float nus = params.v[1];
+    float cx = params.v[2];
+    float cy = params.v[3];
+    float inv_scale = params.v[4];
+
+    vec2 gxy = vec2(float(dx) * ns - cx, float(dy) * ns - cy) * inv_scale;
+    gxy = apply_distortion(gxy, dist_model);
+
+    vec2 rxy = gxy;
+    vec2 bxy = gxy;
+
+    if (tca_model == 1u) {
+        rxy = gxy * params.v[10];
+        bxy = gxy * params.v[11];
+    } else if (tca_model == 2u) {
+        float vr = params.v[10], vb = params.v[11];
+        float cr = params.v[12], cb = params.v[13];
+        float br = params.v[14], bb = params.v[15];
+        float ru2 = gxy.x * gxy.x + gxy.y * gxy.y;
+        if (cr == 0.0 && cb == 0.0) {
+            rxy = gxy * (br * ru2 + vr);
+            bxy = gxy * (bb * ru2 + vb);
+        } else {
+            float r = sqrt(ru2);
+            rxy = gxy * (br * ru2 + cr * r + vr);
+            bxy = gxy * (bb * ru2 + cb * r + vb);
+        }
+    } else if (tca_model == 3u) {
+        float ru2 = gxy.x * gxy.x + gxy.y * gxy.y;
+        float ru4 = ru2 * ru2;
+        float comr = 1.0 + params.v[12] * ru2 + params.v[14] * ru4 + params.v[16] * ru4 * ru2 +
+                     2.0 * (params.v[18] * gxy.y + params.v[20] * gxy.x);
+        rxy = vec2(params.v[10] * (gxy.x * comr + params.v[20] * ru2),
+                   params.v[10] * (gxy.y * comr + params.v[18] * ru2));
+        float comb = 1.0 + params.v[13] * ru2 + params.v[15] * ru4 + params.v[17] * ru4 * ru2 +
+                     2.0 * (params.v[19] * gxy.y + params.v[21] * gxy.x);
+        bxy = vec2(params.v[11] * (gxy.x * comb + params.v[21] * ru2),
+                   params.v[11] * (gxy.y * comb + params.v[19] * ru2));
+    }
+
+    vec2 pr = displayed_f((rxy.x + cx) * nus, (rxy.y + cy) * nus, disp_w, disp_h, orientation);
+    vec2 pg = displayed_f((gxy.x + cx) * nus, (gxy.y + cy) * nus, disp_w, disp_h, orientation);
+    vec2 pb = displayed_f((bxy.x + cx) * nus, (bxy.y + cy) * nus, disp_w, disp_h, orientation);
+
+    vec3 sampled = vec3(
+        sample_bicubic(pr.x, pr.y, 0u, src_w, src_h),
+        sample_bicubic(pg.x, pg.y, 1u, src_w, src_h),
+        sample_bicubic(pb.x, pb.y, 2u, src_w, src_h)
+    );
+
+    uvec2 sp = displayed_u(dx, dy, disp_w, disp_h, orientation);
+    uint out_idx = sp.y * src_w + sp.x;
+
+    if (has_clipped) {
+        bool sat = clipped_at(pr.x, pr.y, src_w, src_h) &&
+                   clipped_at(pg.x, pg.y, src_w, src_h) &&
+                   clipped_at(pb.x, pb.y, src_w, src_h);
+        if (sat) {
+            atomicOr(clip_out.words[out_idx >> 5u], 1u << (out_idx & 31u));
+        }
+    }
+
+    vec3 working = vec3(
+        params.v[34] * sampled.r + params.v[35] * sampled.g + params.v[36] * sampled.b,
+        params.v[37] * sampled.r + params.v[38] * sampled.g + params.v[39] * sampled.b,
+        params.v[40] * sampled.r + params.v[41] * sampled.g + params.v[42] * sampled.b
+    );
+
+    uint out_off = 3u * out_idx;
+    dst.value[out_off]      = working.r;
+    dst.value[out_off + 1u] = working.g;
+    dst.value[out_off + 2u] = working.b;
+}

@@ -73,6 +73,17 @@ int main(int argc,char**argv) {
         require(!correct_lens(bad,p,error)&&bad.rgb==original.rgb,"singular camera transform rejected before pixel writes");
         bad=original;bad.rgb.resize(10);require(!correct_lens(bad,p,error),"invalid dimensions rejected");
 
+        // GPU lens parameter planner parity check
+        {
+            GpuLensPlan plan;
+            std::string gerr;
+            require(prepare_lens_gpu(p, original.raw_metadata ? &*original.raw_metadata : nullptr, plan, gerr), gerr.c_str());
+            require(plan.info.applied && plan.info.distortion && plan.info.tca && plan.info.vignetting, "prepare_lens_gpu flags");
+            require(plan.params.dist_model == 1 && plan.params.tca_model == 1 && plan.params.vig_model == 1, "prepare_lens_gpu model ids");
+            require_near(plan.params.to_working[0], 1.2, 1e-6, "prepare_lens_gpu to_working");
+            require(!prepare_lens_gpu(missing, &*original.raw_metadata, plan, gerr), "prepare_lens_gpu rejects unmatched lens");
+        }
+
         // Expanded tests: direct analytical verification of lensdb::Database + Modifier models.
         {
             lensdb::Database db;
