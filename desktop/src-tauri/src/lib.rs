@@ -484,6 +484,8 @@ pub fn run() {
             catalog::catalog_thumb_clear,
             catalog_db::catalog_db_load,
             catalog_db::catalog_db_save,
+            catalog_db::catalog_db_upsert_entries,
+            catalog_db::catalog_db_delete_entries,
             catalog_db::catalog_db_query,
             packs::pack_install,
             packs::pack_install_tracked,

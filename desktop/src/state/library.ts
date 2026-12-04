@@ -129,6 +129,53 @@ function persist() {
   return saveQueue;
 }
 
+function persistEntries(paths: readonly string[]) {
+  if (paths.length === 0) return Promise.resolve();
+  const catalog = store().catalog;
+  const wanted = new Set(paths);
+  const entries = catalog.entries.filter((entry) => wanted.has(entry.path));
+  if (entries.length === 0) return Promise.resolve();
+  saveQueue = saveQueue
+    .then(async () => {
+      const port = catalogPort();
+      if (port.supportsNativeQuery?.() && port.upsertEntries) {
+        try {
+          await port.upsertEntries(entries, catalog.updatedAt || Date.now());
+          set({ persistedCatalog: catalog });
+          return;
+        } catch {
+          // An older shell or non-incremental mock falls back to full document save.
+        }
+      }
+      await port.save(catalog);
+      set({ persistedCatalog: catalog });
+    })
+    .catch((e: unknown) => set({ error: `Could not save the catalog: ${String(e)}` }));
+  return saveQueue;
+}
+
+function persistDeletedEntries(paths: readonly string[]) {
+  if (paths.length === 0) return Promise.resolve();
+  const catalog = store().catalog;
+  saveQueue = saveQueue
+    .then(async () => {
+      const port = catalogPort();
+      if (port.supportsNativeQuery?.() && port.deleteEntries) {
+        try {
+          await port.deleteEntries(paths, catalog.updatedAt || Date.now());
+          set({ persistedCatalog: catalog });
+          return;
+        } catch {
+          // An older shell or non-incremental mock falls back to full document save.
+        }
+      }
+      await port.save(catalog);
+      set({ persistedCatalog: catalog });
+    })
+    .catch((e: unknown) => set({ error: `Could not save the catalog: ${String(e)}` }));
+  return saveQueue;
+}
+
 function bytesToDataUrl(bytes: Uint8Array, mime = 'image/jpeg'): string {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -210,6 +257,7 @@ export function hydrateThumbs(skip?: ReadonlySet<string>): void {
   hydrating = true;
   void (async () => {
     let next = 0;
+    const hydratedPaths: string[] = [];
     const worker = async () => {
       for (;;) {
         const index = next++;
@@ -218,7 +266,10 @@ export function hydrateThumbs(skip?: ReadonlySet<string>): void {
         if (store().thumbs[entry.path]) continue;
         try {
           const url = await readThumb(entry);
-          if (url) recordPreview(entry.path, url);
+          if (url) {
+            recordPreview(entry.path, url);
+            hydratedPaths.push(entry.path);
+          }
         } catch {
           // Files the host cannot preview keep their placeholder.
         }
@@ -226,7 +277,7 @@ export function hydrateThumbs(skip?: ReadonlySet<string>): void {
     };
     try {
       await Promise.all(Array.from({ length: Math.min(2, missing.length) }, () => worker()));
-      await persist();
+      await persistEntries(hydratedPaths);
     } finally {
       hydrating = false;
     }
@@ -344,7 +395,7 @@ export async function removeFromCatalog(paths: string[] = store().selection): Pr
   const thumbs = { ...store().thumbs };
   for (const path of paths) delete thumbs[path];
   set({ catalog: removeEntries(store().catalog, paths), thumbs, selection: [], anchor: null });
-  await persist();
+  await persistDeletedEntries(paths);
 }
 
 
@@ -401,13 +452,13 @@ export async function renameEntryFile(path: string, newName: string): Promise<vo
 export async function setRating(rating: Rating, paths: string[] = store().selection): Promise<void> {
   if (paths.length === 0) return;
   set({ catalog: updateEntries(store().catalog, paths, { rating }) });
-  await persist();
+  await persistEntries(paths);
 }
 
 export async function setFlag(flag: Flag, paths: string[] = store().selection): Promise<void> {
   if (paths.length === 0) return;
   set({ catalog: updateEntries(store().catalog, paths, { flag }) });
-  await persist();
+  await persistEntries(paths);
 }
 
 export async function toggleKeyword(keyword: string, paths: string[] = store().selection): Promise<void> {
@@ -421,13 +472,13 @@ export async function toggleKeyword(keyword: string, paths: string[] = store().s
     return { ...e, keywords: has ? e.keywords.filter((k) => k !== word) : [...e.keywords, word] };
   });
   set({ catalog: { ...catalog, entries } });
-  await persist();
+  await persistEntries(paths);
 }
 
 export async function markEdited(paths: string[] = store().selection): Promise<void> {
   if (paths.length === 0) return;
   set({ catalog: updateEntries(store().catalog, paths, { edited: true }) });
-  await persist();
+  await persistEntries(paths);
 }
 
 /** Refresh the `edited` badge from the sidecar store (cheap, one read per entry). */
@@ -492,14 +543,18 @@ export async function refreshCatalogBrowse(): Promise<void> {
   }
   const port = catalogPort();
   if (!open || catalog !== persistedCatalog || !port.supportsNativeQuery?.()) return;
-  if (filters.smartId || filters.flag !== 'all' || filters.label !== 'all' || filters.keyword ||
-      filters.editedOnly || filters.search.trim()) return;
-  const { folder, ratingMin, collectionId } = filters;
-  if (!folder && !ratingMin && !collectionId) return;
+  if (filters.smartId || filters.keyword || filters.search.trim()) return;
+  const { folder, ratingMin, collectionId, flag, label, editedOnly } = filters;
+  const hasFlag = flag !== 'all';
+  const hasLabel = label !== 'all';
+  if (!folder && !ratingMin && !collectionId && !hasFlag && !hasLabel && !editedOnly) return;
   if (collectionId && !catalog.collections.some((collection) => collection.id === collectionId)) return;
   const query: CatalogQuery = { limit: 500,
     ...(folder ? { folder } : {}),
     ...(ratingMin ? { ratingMin } : {}),
+    ...(hasFlag ? { flag } : {}),
+    ...(hasLabel ? { label } : {}),
+    ...(editedOnly ? { editedOnly: true } : {}),
     ...(collectionId ? { collectionId } : {}),
   };
   const current = () => {
@@ -567,7 +622,7 @@ export function showSmartCollection(id: string) {
 export async function setColorLabel(label: ColorLabel, paths: string[] = store().selection): Promise<void> {
   if (paths.length === 0) return;
   set({ catalog: updateEntries(store().catalog, paths, { label }) });
-  await persist();
+  await persistEntries(paths);
 }
 
 /** Edit title/caption/keywords for one entry (metadata panel). */
@@ -581,7 +636,7 @@ export async function setEntryMetadata(
     ? [...new Set(patch.keywords.map((k) => k.trim()).filter(Boolean))]
     : entry.keywords;
   set({ catalog: updateEntries(store().catalog, [path], { ...patch, keywords }) });
-  await persist();
+  await persistEntries([path]);
 }
 
 export async function createCollectionFromSelection(name: string, paths: string[] = store().selection): Promise<void> {
@@ -658,8 +713,9 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
       // A sidecar that cannot be written leaves the photograph unchanged.
     }
   }
-  set({ busy: null, catalog: updateEntries(store().catalog, paths.slice(0, -1), { edited: true }) });
-  await persist();
+  const syncedPaths = paths.slice(0, -1).filter((path) => path !== source);
+  set({ busy: null, catalog: updateEntries(store().catalog, syncedPaths, { edited: true }) });
+  await persistEntries(syncedPaths);
 }
 
 export function setImportOpen(importOpen: boolean) {

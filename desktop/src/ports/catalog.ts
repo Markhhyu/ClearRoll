@@ -4,12 +4,15 @@
 // an entry query, the catalogue document, and one cached JPEG per photograph.
 // The desktop adapter uses SQLite; the browser preserves its JSON fallback.
 
-import { CATALOG_STORE_AREA, CATALOG_STORE_NAME, decodeCatalog, encodeCatalog, folderContains, type Catalog, type CatalogEntry, type Rating } from '@shared/catalog';
+import { CATALOG_STORE_AREA, CATALOG_STORE_NAME, decodeCatalog, encodeCatalog, folderContains, type Catalog, type CatalogEntry, type ColorLabel, type Flag, type Rating } from '@shared/catalog';
 import { platform } from '../platform';
 
 export interface CatalogQuery {
   folder?: string;
   ratingMin?: Rating;
+  flag?: Flag;
+  label?: ColorLabel;
+  editedOnly?: boolean;
   collectionId?: string;
   /** The preceding page's cursor, with the same filters. */
   after?: string;
@@ -30,6 +33,10 @@ export interface CatalogPort {
   /** A saved catalogue, or the empty one when nothing was stored yet. */
   load(): Promise<Catalog>;
   save(catalog: Catalog): Promise<void>;
+  /** Persist only modified/inserted entries when native SQLite storage is active. */
+  upsertEntries?(entries: readonly CatalogEntry[], updatedAt: number): Promise<void>;
+  /** Delete only removed entry paths when native SQLite storage is active. */
+  deleteEntries?(paths: readonly string[], updatedAt: number): Promise<void>;
   thumbSave(image: string, data: Uint8Array): Promise<string>;
   thumbRead(image: string): Promise<string | null>;
   thumbRemove(image: string): Promise<void>;
@@ -49,7 +56,9 @@ export function createPlatformCatalogPort(): CatalogPort {
         : new Set(catalog.collections.find((item) => item.id === q.collectionId)?.paths);
       const rows = catalog.entries
         .filter((entry) => entry.path > (q.after ?? '') && (q.folder === undefined || folderContains(q.folder, entry.folder))
-          && entry.rating >= (q.ratingMin ?? 0) && (!collection || collection.has(entry.path.toLowerCase())))
+          && entry.rating >= (q.ratingMin ?? 0) && (q.flag === undefined || entry.flag === q.flag)
+          && (q.label === undefined || entry.label === q.label) && (!q.editedOnly || entry.edited)
+          && (!collection || collection.has(entry.path.toLowerCase())))
         .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
       const entries = rows.slice(0, limit);
       return { entries, nextCursor: rows.length > limit ? entries[limit - 1]!.path : null };

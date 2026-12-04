@@ -1,0 +1,100 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { addImportedFiles, emptyCatalog, FILTERS_DEFAULT, type Catalog } from '@shared/catalog';
+
+const fake = vi.hoisted(() => ({
+  load: vi.fn(),
+  save: vi.fn(),
+  query: vi.fn(),
+  upsertEntries: vi.fn(),
+  deleteEntries: vi.fn(),
+  native: true,
+}));
+
+vi.mock('../ports/catalog', () => ({
+  catalogPort: () => ({
+    supportsNativeQuery: () => fake.native,
+    load: fake.load,
+    save: fake.save,
+    query: fake.query,
+    upsertEntries: fake.upsertEntries,
+    deleteEntries: fake.deleteEntries,
+    thumbSave: async () => '',
+    thumbRead: async () => null,
+    thumbRemove: async () => undefined,
+  }),
+}));
+
+import {
+  bootLibrary,
+  libraryStore,
+  markEdited,
+  refreshCatalogBrowse,
+  removeFromCatalog,
+  setColorLabel,
+  setFilters,
+  setFlag,
+  setRating,
+  visibleEntries,
+} from './library';
+
+const entryPath = (name: string) => `/photos/${name}.ARW`;
+let catalog: Catalog;
+
+beforeEach(async () => {
+  fake.native = true;
+  fake.save.mockReset().mockResolvedValue(undefined);
+  fake.query.mockReset().mockResolvedValue({ entries: [], nextCursor: null });
+  fake.upsertEntries.mockReset().mockResolvedValue(undefined);
+  fake.deleteEntries.mockReset().mockResolvedValue(undefined);
+  catalog = addImportedFiles(
+    emptyCatalog(),
+    '/photos',
+    ['a', 'b', 'c'].map((name, i) => ({ path: entryPath(name), name: `${name}.ARW`, size: 10, mtime_ms: i })),
+    1000,
+  ).catalog;
+  libraryStore.setState({ filters: { ...FILTERS_DEFAULT }, selection: [], anchor: null });
+  fake.load.mockResolvedValue(catalog);
+  await bootLibrary();
+});
+
+describe('incremental library persistence', () => {
+  it('writes single-entry mutations through upsertEntries without a full catalog save', async () => {
+    await setRating(4, [entryPath('a')]);
+    await setFlag('pick', [entryPath('a')]);
+    await setColorLabel('red', [entryPath('a')]);
+    await markEdited([entryPath('a')]);
+
+    expect(fake.save).not.toHaveBeenCalled();
+    expect(fake.upsertEntries).toHaveBeenCalledTimes(4);
+    const lastCall = fake.upsertEntries.mock.calls.at(-1)!;
+    expect(lastCall[0]).toEqual([
+      expect.objectContaining({ path: entryPath('a'), rating: 4, flag: 'pick', label: 'red', edited: true }),
+    ]);
+  });
+
+  it('deletes removed entries incrementally via deleteEntries', async () => {
+    await removeFromCatalog([entryPath('b')]);
+    expect(fake.save).not.toHaveBeenCalled();
+    expect(fake.deleteEntries).toHaveBeenCalledWith([entryPath('b')], expect.any(Number));
+  });
+
+  it('falls back to full save when incremental upsert rejects', async () => {
+    fake.upsertEntries.mockRejectedValueOnce(new Error('command missing'));
+    await setRating(5, [entryPath('c')]);
+    expect(fake.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards flag, label, and editedOnly filters to native SQLite queries', async () => {
+    setFilters({ flag: 'pick', label: 'green', editedOnly: true });
+    const target = { ...catalog.entries[0]!, flag: 'pick' as const, label: 'green' as const, edited: true };
+    fake.query.mockResolvedValueOnce({ entries: [target], nextCursor: null });
+    await refreshCatalogBrowse();
+    expect(fake.query).toHaveBeenCalledWith({
+      flag: 'pick',
+      label: 'green',
+      editedOnly: true,
+      limit: 500,
+    });
+    expect(visibleEntries().map((e) => e.path)).toEqual([target.path]);
+  });
+});
