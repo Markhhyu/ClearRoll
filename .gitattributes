@@ -25,3 +25,19 @@
 *.zip binary
 *.exe binary
 *.dll binary
+
+# GitHub Linguist classification:
+# Exclude archived/legacy UI trees and vendored third-party code from
+# repository language stats (modern_UI/ is still kept for shared build assets).
+modern_UI/** linguist-vendored
+windows_UI/** linguist-vendored
+engine/third_party/** linguist-vendored
+docs/archive/** linguist-documentation
+
+# Collapse generated lockfiles and pre-baked spectral datasets in diffs.
+desktop/package-lock.json linguist-generated=true
+desktop/src-tauri/Cargo.lock linguist-generated=true
+engine/resources/** linguist-generated=true
+
+# Classify Vulkan GLSL compute shaders explicitly as GLSL.
+engine/src/shaders/vulkan/*.comp linguist-language=GLSL
