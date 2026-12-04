@@ -23,6 +23,20 @@
 
 #include "volk.h"
 
+#define VMA_IMPLEMENTATION
+#define VMA_STATIC_VULKAN_FUNCTIONS 0
+#define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
+#include "vk_mem_alloc.h"
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -31,11 +45,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 #ifdef _WIN32
@@ -43,13 +59,15 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace spk::gpu {
 
 struct Buffer {
     VkBuffer handle = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
     void* mapped = nullptr;
     size_t bytes = 0;
     size_t requested_bytes = 0; // Current borrower size; bytes is pool capacity.
@@ -192,6 +210,8 @@ public:
         if (device_) {
             if (batch_recording_ && batch_cb_) vkResetCommandBuffer(batch_cb_, 0);
             vkDeviceWaitIdle(device_);
+            save_pipeline_cache();
+            if (pipeline_cache_) vkDestroyPipelineCache(device_, pipeline_cache_, nullptr);
             destroy_buffer(&upload_staging_);
             destroy_buffer(&read_staging_);
             for (Buffer* b : buffers_) { destroy_buffer(b); delete b; }
@@ -204,6 +224,7 @@ public:
             if (descriptor_pool_) vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
             if (batch_fence_) vkDestroyFence(device_, batch_fence_, nullptr);
             if (command_pool_) vkDestroyCommandPool(device_, command_pool_, nullptr);
+            if (allocator_) vmaDestroyAllocator(allocator_);
             vkDestroyDevice(device_, nullptr);
         }
         if (instance_) vkDestroyInstance(instance_, nullptr);
@@ -354,6 +375,21 @@ public:
         result = vkCreateDevice(physical_, &device_create, nullptr, &device_);
         if (result != VK_SUCCESS) { error = vk_error("vkCreateDevice", result); return false; }
         vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+
+        VmaVulkanFunctions vma_funcs{};
+        vma_funcs.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
+        vma_funcs.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+        VmaAllocatorCreateInfo vma_create{};
+        vma_create.vulkanApiVersion = VK_API_VERSION_1_0;
+        vma_create.physicalDevice = physical_;
+        vma_create.device = device_;
+        vma_create.instance = instance_;
+        vma_create.pVulkanFunctions = &vma_funcs;
+        vma_create.preferredLargeHeapBlockSize = 64ull << 20;
+        result = vmaCreateAllocator(&vma_create, &allocator_);
+        if (result != VK_SUCCESS) { error = vk_error("vmaCreateAllocator", result); return false; }
+
+        if (!init_pipeline_cache(error)) return false;
 
         VkCommandPoolCreateInfo pool_create{};
         pool_create.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -1184,23 +1220,11 @@ private:
 
     bool mapped_range(const Buffer& staging, size_t bytes, bool flush, std::string& error) {
         if (staging.memory_flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) return true;
-        // The entire allocation is mapped at offset zero. Extend the range to
-        // nonCoherentAtomSize, or to the allocation end (the allowed exception
-        // to the size multiple). This also covers allocations shorter than one
-        // atom without flushing or invalidating unmapped memory.
-        const VkDeviceSize atom = properties_.limits.nonCoherentAtomSize;
-        VkDeviceSize size = VkDeviceSize(bytes);
-        const VkDeviceSize remainder = size % atom;
-        if (remainder) size += std::min(atom - remainder, staging.allocation_bytes - size);
-        VkMappedMemoryRange range{};
-        range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-        range.memory = staging.memory;
-        range.offset = 0;
-        range.size = size;
-        const VkResult result = flush ? vkFlushMappedMemoryRanges(device_, 1, &range)
-                                      : vkInvalidateMappedMemoryRanges(device_, 1, &range);
+        const VkResult result = flush
+            ? vmaFlushAllocation(allocator_, staging.allocation, 0, VkDeviceSize(bytes))
+            : vmaInvalidateAllocation(allocator_, staging.allocation, 0, VkDeviceSize(bytes));
         if (result != VK_SUCCESS) {
-            error = vk_error(flush ? "vkFlushMappedMemoryRanges" : "vkInvalidateMappedMemoryRanges", result);
+            error = vk_error(flush ? "vmaFlushAllocation" : "vmaInvalidateAllocation", result);
             return false;
         }
         return true;
@@ -1420,48 +1444,6 @@ private:
         // How much of a user-visible first frame is driver allocation rather
         // than compute: SPEKTRAFILM_TRANSFER_TIMINGS prints it per buffer.
         const auto allocate_started = std::chrono::steady_clock::now();
-        VkBufferCreateInfo create{};
-        create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        create.size = VkDeviceSize(b.bytes);
-        create.usage = staging ? (readback ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
-                               : (VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                  VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-        create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        VkResult result = vkCreateBuffer(device_, &create, nullptr, &b.handle);
-        if (result != VK_SUCCESS) {
-            latch_device_lost(result, "vkCreateBuffer");
-            error = vk_error("vkCreateBuffer", result);
-            return false;
-        }
-        VkMemoryRequirements requirements{};
-        vkGetBufferMemoryRequirements(device_, b.handle, &requirements);
-        uint32_t memory_index = UINT32_MAX;
-        int best_score = -1;
-        for (uint32_t i = 0; i < memory_properties_.memoryTypeCount; ++i) {
-            const auto flags = memory_properties_.memoryTypes[i].propertyFlags;
-            const auto required = staging ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-            if (!(requirements.memoryTypeBits & (1u << i)) || !(flags & required)) continue;
-            // Compute planes stay on the device. Staging is chosen separately:
-            // CPU readback needs cached host memory, not a CPU mapping of VRAM.
-            int score = 0;
-            if (staging) {
-                if (readback && (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) score += 8;
-                if (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) score += 4;
-                if (!(flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) score += 2;
-            } else if (!(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
-                score += 1;
-            }
-            if (score > best_score) {
-                memory_index = i;
-                best_score = score;
-            }
-        }
-        if (memory_index == UINT32_MAX) {
-            error = staging ? "no host-visible Vulkan staging memory type" : "no device-local Vulkan compute memory type";
-            destroy_buffer(&b);
-            return false;
-        }
-        VkMemoryAllocateInfo allocate_info{};
 #ifdef _WIN32
         // Device allocations can also consume Windows commit. Leave room for
         // the editor and for error recovery; physical RAM alone is insufficient.
@@ -1478,54 +1460,183 @@ private:
         }
         if (GlobalMemoryStatusEx(&status) &&
             (status.ullAvailPageFile <= reserve ||
-             requirements.size > status.ullAvailPageFile - reserve)) {
+             b.bytes > status.ullAvailPageFile - reserve)) {
             error = "Insufficient system commit budget for Vulkan allocation; retain preview and retry after freeing resources";
             if (memory_pressure) *memory_pressure = true;
             destroy_buffer(&b);
             return false;
         }
 #endif
-        allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocate_info.allocationSize = requirements.size;
-        allocate_info.memoryTypeIndex = memory_index;
-        b.memory_type = memory_index;
-        b.memory_flags = memory_properties_.memoryTypes[memory_index].propertyFlags;
-        b.allocation_bytes = requirements.size;
-        result = vkAllocateMemory(device_, &allocate_info, nullptr, &b.memory);
-        if (result == VK_SUCCESS) result = vkBindBufferMemory(device_, b.handle, b.memory, 0);
-        if (result == VK_SUCCESS && staging)
-            result = vkMapMemory(device_, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped);
+        VkBufferCreateInfo create{};
+        create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        create.size = VkDeviceSize(b.bytes);
+        create.usage = staging ? (readback ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
+                               : (VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                  VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+        VmaAllocationCreateInfo vma_alloc{};
+        if (staging) {
+            vma_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+            vma_alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+                              (readback ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+                                        : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+            vma_alloc.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+            vma_alloc.preferredFlags = readback
+                ? (VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
+                : VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        } else {
+            vma_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+            vma_alloc.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        }
+
+        VmaAllocationInfo alloc_info{};
+        VkResult result = vmaCreateBuffer(allocator_, &create, &vma_alloc, &b.handle, &b.allocation, &alloc_info);
         if (result != VK_SUCCESS) {
+            latch_device_lost(result, "vmaCreateBuffer");
             error = vk_error("Vulkan buffer memory", result);
             if (memory_pressure) *memory_pressure =
                 result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY;
             destroy_buffer(&b);
             return false;
         }
+        b.allocation_bytes = alloc_info.size;
+        b.memory_type = alloc_info.memoryType;
+        b.memory_flags = alloc_info.memoryType < memory_properties_.memoryTypeCount
+            ? memory_properties_.memoryTypes[alloc_info.memoryType].propertyFlags
+            : 0;
+        b.mapped = staging ? alloc_info.pMappedData : nullptr;
         if (transfer_timings_) {
             const double allocate_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - allocate_started).count();
+            const uint32_t heap_index = alloc_info.memoryType < memory_properties_.memoryTypeCount
+                ? memory_properties_.memoryTypes[alloc_info.memoryType].heapIndex
+                : 0;
             std::fprintf(stderr,
                 "{\"vulkan_allocation\":\"%s\",\"bytes\":%zu,\"allocation_bytes\":%llu,"
                 "\"memory_type\":%u,\"memory_flags\":%u,\"heap\":%u,\"allocate_ms\":%.2f}\n",
                 staging ? (readback ? "read_staging" : "upload_staging") : "compute",
                 b.bytes, static_cast<unsigned long long>(b.allocation_bytes), b.memory_type,
-                uint32_t(b.memory_flags), memory_properties_.memoryTypes[memory_index].heapIndex,
-                allocate_ms);
+                uint32_t(b.memory_flags), heap_index, allocate_ms);
         }
         return true;
     }
 
     void destroy_buffer(Buffer* b) {
-        if (b->mapped) vkUnmapMemory(device_, b->memory);
-        if (b->handle) vkDestroyBuffer(device_, b->handle, nullptr);
-        if (b->memory) vkFreeMemory(device_, b->memory, nullptr);
+        if ((b->handle || b->allocation) && allocator_)
+            vmaDestroyBuffer(allocator_, b->handle, b->allocation);
         b->mapped = nullptr;
         b->handle = VK_NULL_HANDLE;
-        b->memory = VK_NULL_HANDLE;
+        b->allocation = VK_NULL_HANDLE;
         b->allocation_bytes = 0;
         b->memory_type = UINT32_MAX;
         b->memory_flags = 0;
+    }
+
+    std::filesystem::path resolve_pipeline_cache_path() const {
+        if (const char* override_path = std::getenv("SPEKTRAFILM_VULKAN_PIPELINE_CACHE")) {
+            if (!*override_path || std::strcmp(override_path, "0") == 0 ||
+                std::strcmp(override_path, "off") == 0 || std::strcmp(override_path, "none") == 0)
+                return {};
+            return std::filesystem::path(spk::file_path(override_path));
+        }
+        std::filesystem::path dir;
+#ifdef _WIN32
+        if (const wchar_t* local = _wgetenv(L"LOCALAPPDATA"); local && *local)
+            dir = std::filesystem::path(local) / L"ClearRoll";
+        else if (const wchar_t* tmp = _wgetenv(L"TEMP"); tmp && *tmp)
+            dir = std::filesystem::path(tmp) / L"ClearRoll";
+#else
+        if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
+            dir = std::filesystem::path(xdg) / "ClearRoll";
+        else if (const char* home = std::getenv("HOME"); home && *home)
+            dir = std::filesystem::path(home) / ".cache" / "ClearRoll";
+#endif
+        if (dir.empty()) return {};
+        char name[96];
+        std::snprintf(name, sizeof(name), "vulkan-pipeline-cache-%04x-%04x-%08x.bin",
+                      properties_.vendorID, properties_.deviceID, properties_.driverVersion);
+        return dir / name;
+    }
+
+    bool init_pipeline_cache(std::string& error) {
+        pipeline_cache_path_ = resolve_pipeline_cache_path();
+        std::vector<uint8_t> initial;
+        if (!pipeline_cache_path_.empty()) {
+            std::error_code ec;
+            const auto file_size = std::filesystem::file_size(pipeline_cache_path_, ec);
+            constexpr uintmax_t kMaxCacheBytes = 64ull << 20;
+            if (!ec && file_size > 0 && file_size <= kMaxCacheBytes) {
+                std::ifstream in(pipeline_cache_path_, std::ios::binary);
+                if (in) {
+                    initial.resize(size_t(file_size));
+                    if (!in.read(reinterpret_cast<char*>(initial.data()), std::streamsize(file_size)))
+                        initial.clear();
+                }
+            }
+        }
+        VkPipelineCacheCreateInfo cache_info{};
+        cache_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+        cache_info.initialDataSize = initial.size();
+        cache_info.pInitialData = initial.empty() ? nullptr : initial.data();
+        VkResult result = vkCreatePipelineCache(device_, &cache_info, nullptr, &pipeline_cache_);
+        if (result != VK_SUCCESS && !initial.empty()) {
+            initial.clear();
+            cache_info.initialDataSize = 0;
+            cache_info.pInitialData = nullptr;
+            result = vkCreatePipelineCache(device_, &cache_info, nullptr, &pipeline_cache_);
+        }
+        if (result != VK_SUCCESS) {
+            error = vk_error("vkCreatePipelineCache", result);
+            return false;
+        }
+        pipeline_cache_loaded_bytes_ = initial.size();
+        return true;
+    }
+
+    void save_pipeline_cache() const {
+        if (!pipeline_cache_ || pipeline_cache_path_.empty() || !pipeline_cache_dirty_ ||
+            device_lost_.load(std::memory_order_acquire))
+            return;
+        size_t size = 0;
+        if (vkGetPipelineCacheData(device_, pipeline_cache_, &size, nullptr) != VK_SUCCESS || size == 0)
+            return;
+        std::vector<uint8_t> data(size);
+        if (vkGetPipelineCacheData(device_, pipeline_cache_, &size, data.data()) != VK_SUCCESS || size == 0)
+            return;
+        data.resize(size);
+        std::error_code ec;
+        if (!pipeline_cache_path_.parent_path().empty())
+            std::filesystem::create_directories(pipeline_cache_path_.parent_path(), ec);
+#ifdef _WIN32
+        const unsigned long pid = GetCurrentProcessId();
+        std::filesystem::path tmp = pipeline_cache_path_;
+        tmp += L".tmp." + std::to_wstring(pid);
+#else
+        const long pid = long(getpid());
+        std::filesystem::path tmp = pipeline_cache_path_;
+        tmp += ".tmp." + std::to_string(pid);
+#endif
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            if (!out || !out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()))) {
+                std::filesystem::remove(tmp, ec);
+                return;
+            }
+            out.flush();
+            if (!out) {
+                std::filesystem::remove(tmp, ec);
+                return;
+            }
+        }
+#ifdef _WIN32
+        if (!MoveFileExW(tmp.c_str(), pipeline_cache_path_.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            std::filesystem::remove(tmp, ec);
+        }
+#else
+        std::filesystem::rename(tmp, pipeline_cache_path_, ec);
+        if (ec) std::filesystem::remove(tmp, ec);
+#endif
     }
 
     ComputePipeline* get_pipeline(const KernelSpec& spec, std::string& error) {
@@ -1591,7 +1702,7 @@ private:
             pipeline_create.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
             pipeline_create.stage = stage;
             pipeline_create.layout = p.layout;
-            result = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &pipeline_create,
+            result = vkCreateComputePipelines(device_, pipeline_cache_, 1, &pipeline_create,
                                               nullptr, &p.pipeline);
         }
         vkDestroyShaderModule(device_, shader, nullptr);
@@ -1602,6 +1713,7 @@ private:
             if (p.descriptors) vkDestroyDescriptorSetLayout(device_, p.descriptors, nullptr);
             return nullptr;
         }
+        pipeline_cache_dirty_ = true;
         if (transfer_timings_ && pipeline_started != Clock::time_point{}) {
             const double create_ms =
                 std::chrono::duration<double, std::milli>(Clock::now() - pipeline_started).count();
@@ -1626,6 +1738,11 @@ private:
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
     uint32_t queue_family_ = 0;
+    VmaAllocator allocator_ = VK_NULL_HANDLE;
+    VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
+    std::filesystem::path pipeline_cache_path_;
+    size_t pipeline_cache_loaded_bytes_ = 0;
+    bool pipeline_cache_dirty_ = false;
     VkCommandPool command_pool_ = VK_NULL_HANDLE;
     VkCommandBuffer batch_cb_ = VK_NULL_HANDLE;
     VkFence batch_fence_ = VK_NULL_HANDLE;

@@ -228,7 +228,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
         target_compile_features(spektralab_engine PUBLIC cxx_std_20)
         target_include_directories(spektralab_engine PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vma")
         target_link_libraries(spektralab_engine PUBLIC spektralab_core spk_volk)
         if(NOT WIN32)
             find_package(Threads REQUIRED)
@@ -327,7 +328,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             target_compile_features(spektralab_engine_shared PUBLIC cxx_std_20)
             target_include_directories(spektralab_engine_shared PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/include"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src")
+                "${CMAKE_CURRENT_SOURCE_DIR}/src"
+                "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vma")
             target_link_libraries(spektralab_engine_shared PRIVATE spektralab_core spk_volk)
             if(NOT WIN32)
                 target_link_libraries(spektralab_engine_shared PRIVATE Threads::Threads)
