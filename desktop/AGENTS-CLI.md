@@ -66,8 +66,8 @@ source holes; pair-hole edits remain in the window.
 `npm run build:agent` produces the bundled script without requiring a separately
 installed runtime. `node scripts/build-agent.mjs APP_DIRECTORY --runtime` stages
 the portable runtime, license, exact version and SHA-256 manifest. Packaging
-requires Node **24.19.0**, with the full version-matched upstream license; the
-source bundle itself targets Node 22. The installer staging script includes
+requires Node **24.23.0**, with the full version-matched upstream license; the
+source bundle itself targets Node 24. The installer staging script includes
 the same `agents` resources. Release builders must retain the runtime manifest
 and `NODE-LICENSE.txt`.
 

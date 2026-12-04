@@ -269,7 +269,7 @@ spektrafilm 移植、[vkdt](https://github.com/hanatos/vkdt) 的 `filmsim` 与
 | ISNet 通用主体模型（由 rembg 分发，源自 IS-Net / DIS） | Apache-2.0 |
 | stb_image、stb_image_write、stb_truetype | public domain 或 MIT |
 | Patrick Hand、马善政毛笔体、Liberation Sans、DejaVu Sans Mono | SIL OFL 1.1；SIL OFL 1.1；SIL OFL 1.1；Bitstream Vera |
-| Node.js 24.19.0（内置 agent 运行时）、WebView2 loader | MIT；Microsoft WebView2 条款 |
+| Node.js 24.23.0（内置 agent 运行时）、WebView2 loader | MIT；Microsoft WebView2 条款 |
 
 `license/` 里是 GPL 全文、profile 与 LUT 的 CC BY-SA 全文，以及 v1.3.4-beta.2 Windows beta
 时点审计的运行时通知包。静态链接进宿主的编解码与镜头校正库——libheif、libde265、OpenEXR、

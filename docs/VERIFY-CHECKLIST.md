@@ -22,7 +22,7 @@
 | **CMake** | 可能为 4.x（如 WinLibs 4.4.4） | `engine-windows-msvc` 固定下载 **3.31.6**（CMake 4.x 会拒绝无版本范围的 `cmake_minimum_required`，根目录为 `VERSION 3.20`） |
 | **引擎与宿主** | MinGW Makefiles + GCC（带静态 `libgomp.a` 与 `-DSPEKTRALAB_STATIC_RUNTIME=ON`），同时编宿主 | MSVC 作业用 Ninja + MSVC 且 `-DSPEKTRALAB_BUILD_HOST=OFF`；安装包里的 `spektralab-host.exe` 由 Linux MinGW-w64 posix 交叉编译（`engine-windows-cross`） |
 | **Rust 工具链** | 可能默认 `stable-x86_64-pc-windows-gnu` | `desktop-windows-msvc` 显式 `--target x86_64-pc-windows-msvc`；`package-windows` 默认 msvc |
-| **Node.js** | 常见 24.x / 22.x | 打包与 Windows Rust 测试固定 **24.19.0**；`desktop-checks` 使用 **Node 22**（mock host 需要 ≥ 22.18 type stripping） |
+| **Node.js** | 常见 24.x | CI 全作业统一为 **24.23.0** LTS（含打包内置运行时、`desktop-checks` 与 `hygiene`） |
 | **Vulkan 头文件** | `vulkan-sdk-1.4.341.0` + `glslang 16.6.0` | 完全一致；不链接 Vulkan 加载器，由 `volk` 运行时加载 `vulkan-1.dll` |
 | **Python** | 建议用 `py -3`（避开 WindowsApps 占位 `python`） | `.github/workflows/parity.yml` 固定 **3.13** |
 

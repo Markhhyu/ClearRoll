@@ -289,7 +289,7 @@ crystal grain. Two camera matrices follow the data in
 | ISNet general-use subject model (distributed by rembg, derived from IS-Net / DIS) | Apache-2.0 |
 | stb_image, stb_image_write, stb_truetype | public domain or MIT |
 | Patrick Hand, Ma Shan Zheng, Liberation Sans, DejaVu Sans Mono | SIL OFL 1.1; SIL OFL 1.1; SIL OFL 1.1; Bitstream Vera |
-| Node.js 24.19.0 (the bundled agent runtime), WebView2 loader | MIT; Microsoft's WebView2 terms |
+| Node.js 24.23.0 (the bundled agent runtime), WebView2 loader | MIT; Microsoft's WebView2 terms |
 
 `license/` holds the GPL text, the CC BY-SA text for the profiles and LUTs, and the runtime notice
 bundle audited at the v1.3.4-beta.2 Windows beta. The codec and lens-correction licences that are

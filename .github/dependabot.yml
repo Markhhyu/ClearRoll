@@ -15,7 +15,7 @@ updates:
     ignore:
       # Tauri JS packages and Rust crates must upgrade on the same major.minor together.
       - dependency-name: "@tauri-apps/*"
-      # Keep @types/node aligned with the Node 22 CI / Node 24 bundled runtime.
+      # Keep @types/node aligned with the Node 24 LTS runtime.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
       # Handle breaking major upgrades intentionally instead of via automated PRs.
