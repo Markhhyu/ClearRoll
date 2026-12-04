@@ -34,7 +34,7 @@ sha2 = "0.10"
 semver = "1"
 log = "0.4"
 rusqlite = { version = "0.43", features = ["bundled", "functions"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 tauri-plugin-single-instance = "2"
