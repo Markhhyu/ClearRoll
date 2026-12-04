@@ -15,7 +15,7 @@
 
 上游主线和远端 Windows 的历史与本地已经分叉，不能把提交数量差异当成功能差异。按文件内容比较，远端 Windows 相对本地已提交版本有 11 个修改文件，主要涉及文档、参数、片边和资源生成；大量删除是设计/研究文档退出版本管理。主线又不包含本地全部 Windows 导出和内存改进。后续应先保全当前改动，再按模块合入，不能直接用主线覆盖 Windows。
 
-可复查材料保存在 `D:/SpektraLab-win/validation/feature-audit-20261018/`：两份完整远端树、内容差异清单、关键上游源码快照。旧 `WINDOWS_FEATURE_COVERAGE.md` 仍含 Qt 阶段描述，`desktop/PARITY.md` 也未纳入全部近期工作；本报告用于当前规划，旧表只作历史记录。
+可复查材料保存在 `<workspace>/validation/feature-audit-20261018/`：两份完整远端树、内容差异清单、关键上游源码快照。旧 `WINDOWS_FEATURE_COVERAGE.md` 仍含 Qt 阶段描述，`desktop/PARITY.md` 也未纳入全部近期工作；本报告用于当前规划，旧表只作历史记录。
 
 “完全迁移”的建议定义：固定上述 Mac 基线，覆盖其公开可用功能、参数保存/恢复、预览、批量和导出。Apple 专用框架用 Windows 等效实现，并单独验收差异。RAW 解码器不同，不能承诺与 Apple 私有解码器逐字节一致。后续 Mac 更新单列增量，不在每阶段中途无限扩大目标。
 
@@ -133,4 +133,4 @@
 - 源码与许可审查已覆盖精确工作树、固定 native 源码、当前 Windows Cargo/npm 声明、MPL 源码和 WebView2 SDK 许可。打包前重新生成源码、应用与许可树哈希，不复用后续修改之前的 inventory。
 - PR #9 的旧 smoke 将会话身份与显存驻留账本一起比较，导致三处假失败。修复将身份/数量与像素恢复分别验证；本地旧版本 smoke 已通过。[PR #11](https://github.com/JamesQiu2005/SpektraLab/pull/11) 已于 2026-10-18 11:38:56（北京时间）合并，提交 `b302e067fa30c3074e3cf9e73e080b5d85fd43fe`。[PR #9](https://github.com/JamesQiu2005/SpektraLab/pull/9) 当前仍打开且可合并，新一轮 Mac Build #73（run `39094365275`）和 Desktop #30（run `39094365309`）均成功。当前未提交的完整迁移尚未运行远端 CI，不能用基线 PR 的结果替代。
 
-实施证据位于 `D:/SpektraLab-win/validation/full-migration-20261018/`。阶段测试通过不替代 Mac/Metal、其他 GPU、真实广色域显示器及最终便携包的验收。
+实施证据位于 `<workspace>/validation/full-migration-20261018/`。阶段测试通过不替代 Mac/Metal、其他 GPU、真实广色域显示器及最终便携包的验收。

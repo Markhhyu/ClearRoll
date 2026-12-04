@@ -22,7 +22,7 @@ RAW 扩展名筛选、首次白平衡识别、目录扫描及原生路由统一�
 ## 本机自动化证据
 
 环境：Windows x64、RTX 5070 Ti；完整 Sony ARW 4688 × 7028。
-原始日志与素材位于 `D:/SpektraLab-win/validation/full-migration-20261018/`，不随软件分享个人照片或日志。
+原始日志与素材位于 `<workspace>/validation/full-migration-20261018/`，不随软件分享个人照片或日志。
 
 | 检查 | 结果 |
 |---|---|
@@ -92,7 +92,7 @@ PR #9 原失败来自旧 smoke 对完整会话显存账本的错误等值断言�
 - 胶片条仅请求可见及邻近项，前台处理时暂停排队缩略图；至多两个已在途缩略图仍需等待结束。导出页独立缩略图保持可用。
 - 磁盘写回限一项执行、一项最新等待；关闭配额、写入失败、待写被替换及清理均不会虚报成功。进度区分“未缓存”和“未能生成”；“准备完成”不承诺所有帧永久驻留。
 
-验证目录：`D:/SpektraLab-win/validation/preview-switch-20261022/`。
+验证目录：`<workspace>/validation/preview-switch-20261022/`。
 本地可执行版本：`app/spektralab.exe`，须保留同目录宿主和资源。
 以上验证完成时尚未制作分享 ZIP、提交或推送 Git。随后用户明确要求提交和制作便携包，发布记录另见下节。
 
@@ -100,7 +100,7 @@ PR #9 原失败来自旧 smoke 对完整会话显存账本的错误等值断言�
 浏览器回归实际读取画布像素，验证相机占位、正式图像、导航图与直方图，以及阻塞旧会话时仍能显示新缓存、旧响应不覆盖新照片。
 原生宿主五项相关工作流（source/proof/cineon/film-edge/pair）通过；完整 Sony ARW 和中文路径的 host smoke 为 0 failures。
 合成无嵌入预览 DNG 验证新模式明确失败，旧缩略图路径仍可半尺寸解码。
-复核命令：`python engine/tests/host_smoke.py --host D:/SpektraLab-win/build-migration-20261018/engine/host/spektralab-host.exe --resources D:/SpektraLab-win/build-migration-20261018/engine/resources --quick D:/SpektraLab-win/test-raw.ARW`。
+复核命令：`python engine/tests/host_smoke.py --host <build>/engine/host/spektralab-host.exe --resources <build>/engine/resources --quick <test-raw>.ARW`。
 
 本轮未重跑 Mac/Metal、Intel/AMD、80MP IIQ 或千张真实图库压力测试；浏览器可见区用例覆盖 100 张列表，尚未虚拟化整个列表 DOM。
 

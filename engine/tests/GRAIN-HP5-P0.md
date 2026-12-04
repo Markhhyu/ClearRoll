@@ -1,7 +1,7 @@
 # HP5 Plus grain — P0 / P0.1
 
 - Base: commit `6eb7e40` (SpektraLab 2.1.0 + the other session's instant-film commits, 2026-11-30), branch `feat/hp5-grain-structure`
-- Worktree: `E:/deepseekHerness/wt/p0-hp5-grain`; the shared `SpektraLab-work` tree is clean at `6eb7e40` and was not modified
+- Worktree: isolated `p0-hp5-grain` worktree; the main checkout is clean at `6eb7e40` and was not modified
 - Scope: HP5 Plus only. P0: clump/amplitude. P0.1: folded-Poisson third moment.
 
 ## Public source

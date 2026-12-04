@@ -1,7 +1,7 @@
 # Colour grain stock data — P1a
 
 - Base: commit `6eb7e40` (SpektraLab 2.1.0 + instant-film commits), branch `feat/hp5-grain-structure`
-- Worktree: `E:/deepseekHerness/wt/p0-hp5-grain`; the shared `SpektraLab-work` tree was not modified
+- Worktree: isolated `p0-hp5-grain` worktree; the main checkout was not modified
 - Scope: BlueNeg colour-negative grain structure.  One engine stock (Pro 400H); two data assets (Fuji 400, Gold 400)
 
 ## Sources and samples

@@ -1,7 +1,7 @@
 # VISION3 DIR / scatter split — P1c diagnostic
 
 - Base: commit `6eb7e40` (SpektraLab 2.1.0 + instant-film commits), branch `feat/hp5-grain-structure`
-- Worktree: `E:/deepseekHerness/wt/p0-hp5-grain`; the shared `SpektraLab-work` tree is clean and was not modified
+- Worktree: isolated `p0-hp5-grain` worktree; the main checkout is clean and was not modified
 - Status: **diagnostic complete; per-stock split not applied** because the public sheets do not contain the information a unique split needs
 
 ## The problem
