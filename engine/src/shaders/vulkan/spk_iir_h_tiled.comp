@@ -1,0 +1,191 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "spk_split_product.glsl"
+
+// Coalesced horizontal Young & van Vliet recurrence with zero extra VRAM planes.
+// Each workgroup processes 32 rows in 16-pixel chunks using a 6.1 KB shared
+// memory tile (32 x 49 floats, padded stride 49), turning 72 KB-strided reads
+// into contiguous cache-line loads/stores while preserving bit-exact df_* order.
+layout(local_size_x = 128) in;
+layout(constant_id = 0) const bool SPK_FUSED_FMA = true;
+layout(set = 0, binding = 0, std430) readonly buffer Input { float value[]; } image_data;
+layout(set = 0, binding = 1, std430) readonly buffer Coefficients { float value[]; } coefficients;
+layout(set = 0, binding = 2, std430) readonly buffer Active { uint value[]; } active_channels;
+layout(set = 0, binding = 3, std430) readonly buffer Accumulator { float value[]; } accumulator;
+layout(set = 0, binding = 4, std430) readonly buffer MixWeights { float value[]; } mix_weights;
+layout(set = 0, binding = 5, std430) readonly buffer Meta { uint value[]; } meta;
+layout(set = 0, binding = 6, std430) buffer Output { float value[]; } output_data;
+
+shared float s_tile[32][49];
+
+vec2 two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float bb = s - a;
+    precise float e = (a - (s - bb)) + (b - bb);
+    return vec2(s, e);
+}
+
+vec2 quick_two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float e = b - (s - a);
+    return vec2(s, e);
+}
+
+vec2 two_prod(float a, float b) {
+    precise float p = a * b;
+    if (SPK_FUSED_FMA) {
+        precise float e = fma(a, b, -p);
+        return vec2(p, e);
+    }
+    return spk_split_product(a, b);
+}
+
+vec2 df_add(vec2 a, vec2 b) {
+    vec2 s = two_sum(a.x, b.x);
+    vec2 t = two_sum(a.y, b.y);
+    precise float lo = s.y + t.x;
+    s = quick_two_sum(s.x, lo);
+    precise float final_lo = s.y + t.y;
+    return quick_two_sum(s.x, final_lo);
+}
+
+vec2 df_mul(vec2 a, vec2 b) {
+    vec2 p = two_prod(a.x, b.x);
+    precise float cross_terms = a.x * b.y + a.y * b.x;
+    precise float lo = p.y + cross_terms;
+    return quick_two_sum(p.x, lo);
+}
+
+vec2 df_mul_f(vec2 a, float b) {
+    vec2 p = two_prod(a.x, b);
+    precise float lo = p.y + a.y * b;
+    return quick_two_sum(p.x, lo);
+}
+
+void main() {
+    uint height = meta.value[0], width = meta.value[1];
+    uint accumulate = meta.value[2];
+    uint wg = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+    uint y_base = wg * 32u;
+    if (y_base >= height || width == 0u) return;
+
+    uint rows_in_wg = min(32u, height - y_base);
+    uint lid = gl_LocalInvocationID.x;
+    uint tx = lid & 31u;
+    uint ty = lid >> 5u;
+
+    uint r_idx = lid / 3u;
+    uint channel = lid % 3u;
+    bool valid_line = (lid < 96u) && (r_idx < rows_in_wg);
+    bool is_active = valid_line && (active_channels.value[channel] != 0u);
+
+    vec2 B = vec2(0.0), B1 = vec2(0.0), B2 = vec2(0.0), B3 = vec2(0.0);
+    if (is_active) {
+        B = vec2(coefficients.value[8u * channel], coefficients.value[8u * channel + 1u]);
+        B1 = vec2(coefficients.value[8u * channel + 2u], coefficients.value[8u * channel + 3u]);
+        B2 = vec2(coefficients.value[8u * channel + 4u], coefficients.value[8u * channel + 5u]);
+        B3 = vec2(coefficients.value[8u * channel + 6u], coefficients.value[8u * channel + 7u]);
+    }
+    float mix_w[3] = float[3](mix_weights.value[0], mix_weights.value[1], mix_weights.value[2]);
+
+    uint num_chunks = (width + 15u) / 16u;
+    vec2 w1 = vec2(0.0), w2 = vec2(0.0), w3 = vec2(0.0);
+
+    // Forward sweep across 16-pixel chunks.
+    for (uint c = 0u; c < num_chunks; ++c) {
+        uint x0 = c * 16u;
+        uint chunk_w = min(16u, width - x0);
+        uint chunk_f = chunk_w * 3u;
+
+        for (uint r = ty; r < rows_in_wg; r += 4u) {
+            uint row_base = (y_base + r) * width * 3u + x0 * 3u;
+            if (tx < chunk_f) s_tile[r][tx] = image_data.value[row_base + tx];
+            if (tx + 32u < chunk_f) s_tile[r][tx + 32u] = image_data.value[row_base + tx + 32u];
+        }
+        barrier();
+
+        if (is_active) {
+            if (c == 0u) {
+                float x0_val = s_tile[r_idx][channel];
+                w1 = vec2(x0_val, 0.0);
+                w2 = w1;
+                w3 = w1;
+            }
+            for (uint px = 0u; px < chunk_w; ++px) {
+                uint col = px * 3u + channel;
+                vec2 v = df_mul_f(B, s_tile[r_idx][col]);
+                v = df_add(v, df_mul(B1, w1));
+                v = df_add(v, df_mul(B2, w2));
+                v = df_add(v, df_mul(B3, w3));
+                s_tile[r_idx][col] = v.x;
+                w3 = w2; w2 = w1; w1 = v;
+            }
+        }
+        barrier();
+
+        for (uint r = ty; r < rows_in_wg; r += 4u) {
+            uint row_base = (y_base + r) * width * 3u + x0 * 3u;
+            if (tx < chunk_f) output_data.value[row_base + tx] = s_tile[r][tx];
+            if (tx + 32u < chunk_f) output_data.value[row_base + tx + 32u] = s_tile[r][tx + 32u];
+        }
+        barrier();
+    }
+
+    // Backward sweep across 16-pixel chunks.
+    vec2 y1 = vec2(0.0), y2 = vec2(0.0), y3 = vec2(0.0);
+    for (int c = int(num_chunks) - 1; c >= 0; --c) {
+        uint x0 = uint(c) * 16u;
+        uint chunk_w = min(16u, width - x0);
+        uint chunk_f = chunk_w * 3u;
+
+        for (uint r = ty; r < rows_in_wg; r += 4u) {
+            uint row_base = (y_base + r) * width * 3u + x0 * 3u;
+            if (tx < chunk_f) s_tile[r][tx] = output_data.value[row_base + tx];
+            if (tx + 32u < chunk_f) s_tile[r][tx + 32u] = output_data.value[row_base + tx + 32u];
+        }
+        barrier();
+
+        if (is_active) {
+            if (c == int(num_chunks) - 1) {
+                float xn = s_tile[r_idx][(chunk_w - 1u) * 3u + channel];
+                y1 = vec2(xn, 0.0);
+                y2 = y1;
+                y3 = y1;
+            }
+            for (int px = int(chunk_w) - 1; px >= 0; --px) {
+                uint col = uint(px) * 3u + channel;
+                vec2 v = df_mul_f(B, s_tile[r_idx][col]);
+                v = df_add(v, df_mul(B1, y1));
+                v = df_add(v, df_mul(B2, y2));
+                v = df_add(v, df_mul(B3, y3));
+                s_tile[r_idx][col] = v.x;
+                y3 = y2; y2 = y1; y1 = v;
+            }
+        }
+        barrier();
+
+        for (uint r = ty; r < rows_in_wg; r += 4u) {
+            uint row_base = (y_base + r) * width * 3u + x0 * 3u;
+            if (tx < chunk_f) {
+                uint idx = row_base + tx;
+                float val = s_tile[r][tx];
+                if (accumulate != 0u) {
+                    precise float mixed = accumulator.value[idx] + mix_w[tx % 3u] * val;
+                    val = mixed;
+                }
+                output_data.value[idx] = val;
+            }
+            if (tx + 32u < chunk_f) {
+                uint col = tx + 32u;
+                uint idx = row_base + col;
+                float val = s_tile[r][col];
+                if (accumulate != 0u) {
+                    precise float mixed = accumulator.value[idx] + mix_w[col % 3u] * val;
+                    val = mixed;
+                }
+                output_data.value[idx] = val;
+            }
+        }
+        barrier();
+    }
+}

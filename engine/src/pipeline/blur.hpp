@@ -131,6 +131,12 @@ public:
     // subtraction, the sub-layer division.
     bool affine(const Image& x, const double s[3], const double t[3], Image& out, std::string& error);
 
+#if defined(SPK_VULKAN_BACKEND)
+    static constexpr size_t kTiledFirMaxRadiusH = 64;
+    static constexpr size_t kTiledFirMaxRadiusV = 24;
+    static bool tiled_blur_enabled();
+#endif
+
 private:
     bool fir(Image img, const double sigmas[3], double truncate, const bool active[3],
              Image& out, std::string& error, const Image* acc, const double* weight,
