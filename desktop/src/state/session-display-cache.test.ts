@@ -100,8 +100,12 @@ describe('persistent display warmup', () => {
     const after = descriptors.filter((d) => d.kind === 'original').at(-1)!;
     expect(before).toEqual(after);
     expect(before.configuration).toMatchObject({ decode: { whiteBalance: 'As Shot', temperature: 0, tint: 0 }, display: 'srgb', longEdge: 2560 });
-    expect(descriptors.find((d) => d.kind === 'print')).toMatchObject({ sources: ['/owned/a.ARW'], configuration: { format: 'rgba16', tier: 'full',
-      adjustments: expect.any(Object), params: expect.any(Object), sourceGeometry: GEOMETRY_DEFAULT, geometry: GEOMETRY_DEFAULT } });
+    expect(descriptors.find((d) => d.kind === 'print' && (d.configuration as { tier?: string }).tier === 'full'))
+      .toMatchObject({ sources: ['/owned/a.ARW'], configuration: { format: 'rgba16', tier: 'full',
+        adjustments: expect.any(Object), params: expect.any(Object), sourceGeometry: GEOMETRY_DEFAULT, geometry: GEOMETRY_DEFAULT } });
+    expect(descriptors.find((d) => d.kind === 'print' && (d.configuration as { tier?: string }).tier === 'live'))
+      .toMatchObject({ sources: ['/owned/a.ARW'], configuration: { format: 'rgba8', tier: 'live' } });
+    expect(fake.render).toHaveBeenCalledWith('s1', 'live', expect.objectContaining({ format: 'rgba8' }));
   });
   it('keeps different versions of the same stock out of one cached print', async () => {
     const first = { id: 'org.example.stock', version: '1.0.0' };

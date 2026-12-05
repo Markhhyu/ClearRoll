@@ -6,11 +6,10 @@
 // curve (Imaging path) reuses the same drawing with its own five curves and no
 // histogram, so both curves are one component and one arithmetic.
 
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { type Curve, type CurveChannel, evaluateCurve, insertPoint, movePoint, removePoint } from '@shared/adjustments';
 import { beginGesture, setAdjustments, shownAdjustments, useSession } from '../state/session';
-import { useOutput } from '../canvas/output';
-import { computeHistogram } from '../canvas/histogram';
+import { useHistogram } from '../canvas/output';
 import { t } from '../i18n';
 
 const S = 200;
@@ -32,7 +31,7 @@ export function CurveEditor({ channel, value, onChange, histogram = true }: {
 }) {
   const sessionCurve = useSession((s) => shownAdjustments(s).curves[channel]);
   const curve = value ?? sessionCurve;
-  const out = useOutput();
+  const sharedHist = useHistogram();
   const ref = useRef<SVGSVGElement>(null);
   const drag = useRef<number | null>(null);
   const [readout, setReadout] = useState<string>('');
@@ -62,13 +61,12 @@ export function CurveEditor({ channel, value, onChange, histogram = true }: {
     return best;
   };
 
-  let hist = '';
-  if (out && histogram) {
-    const h = computeHistogram(out.data);
-    const bins = channel === 'red' ? h.r : channel === 'green' ? h.g : channel === 'blue' ? h.b : h.y;
+  const hist = useMemo(() => {
+    if (!sharedHist || !histogram) return '';
+    const bins = channel === 'red' ? sharedHist.r : channel === 'green' ? sharedHist.g : channel === 'blue' ? sharedHist.b : sharedHist.y;
     const peak = Math.max(1, ...Array.from(bins).sort((a, b) => a - b).slice(-3, -2));
-    hist = `M0 ${S}` + Array.from(bins, (v, i) => ` L${(i / 255) * S} ${S - (Math.min(v, peak) / peak) * S * 0.9}`).join('') + ` L${S} ${S} Z`;
-  }
+    return `M0 ${S}` + Array.from(bins, (v, i) => ` L${(i / 255) * S} ${S - (Math.min(v, peak) / peak) * S * 0.9}`).join('') + ` L${S} ${S} Z`;
+  }, [sharedHist, histogram, channel]);
   const line = Array.from({ length: 101 }, (_, i) => {
     const x = i / 100;
     return `${i ? 'L' : 'M'}${x * S} ${S - evaluateCurve(curve, x) * S}`;

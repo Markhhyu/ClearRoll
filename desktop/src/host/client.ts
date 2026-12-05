@@ -155,12 +155,16 @@ export class Host {
     params?: WireParams;
     progress_id?: string;
     no_film?: boolean;
+    format?: 'rgba8' | 'rgba16';
   }): Promise<RenderReply> {
     const snapshot = structuredClone(opts);
     const state = await this.state();
     if (snapshot.no_film && !(state.phase === 'ready' && state.hello.view_options?.includes('no_film')))
       throw new HostCallError('render_view', 'unsupported', 'This engine does not support no_film viewing.');
-    const format = state.phase === 'ready' && state.hello.view_formats?.includes('rgba16') ? 'rgba16' : 'rgba8';
+    const supports16 = state.phase === 'ready' && !!state.hello.view_formats?.includes('rgba16');
+    const format: 'rgba8' | 'rgba16' = snapshot.format === 'rgba8'
+      ? 'rgba8'
+      : supports16 ? 'rgba16' : 'rgba8';
     const t0 = performance.now();
     const r = await this.call<{ image: ImageInfo; tier: Tier; print_cached: boolean; generation: number; pair_info?: PairInfo }>(
       'render_view', { session, tier, ...snapshot, adjustments: wireAdjustments(snapshot.adjustments), format },

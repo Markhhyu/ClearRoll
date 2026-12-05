@@ -3,8 +3,10 @@
 
 export const GPU_BUFFER_USAGE = {
   MAP_READ: 0x0001,
+  COPY_SRC: 0x0004,
   COPY_DST: 0x0008,
   UNIFORM: 0x0040,
+  STORAGE: 0x0080,
 } as const;
 
 export const GPU_TEXTURE_USAGE = {
@@ -60,6 +62,17 @@ export interface GpuRenderPipelineLike {
   getBindGroupLayout?(index: number): GpuBindGroupLayoutLike;
 }
 
+export interface GpuComputePipelineLike {
+  getBindGroupLayout?(index: number): GpuBindGroupLayoutLike;
+}
+
+export interface GpuComputePassEncoderLike {
+  setPipeline(pipeline: GpuComputePipelineLike): void;
+  setBindGroup(index: number, bindGroup: GpuBindGroupLike): void;
+  dispatchWorkgroups(workgroupCountX: number, workgroupCountY?: number, workgroupCountZ?: number): void;
+  end(): void;
+}
+
 export interface GpuCommandBufferLike {
   readonly label?: string;
 }
@@ -85,6 +98,15 @@ export interface GpuCommandEncoderLike {
     destination: { buffer: GpuBufferLike; bytesPerRow: number; rowsPerImage?: number },
     copySize: { width: number; height: number; depthOrArrayLayers: number },
   ): void;
+  beginComputePass?(): GpuComputePassEncoderLike;
+  copyBufferToBuffer?(
+    source: GpuBufferLike,
+    sourceOffset: number,
+    destination: GpuBufferLike,
+    destinationOffset: number,
+    size: number,
+  ): void;
+  clearBuffer?(buffer: GpuBufferLike, offset?: number, size?: number): void;
   finish(): GpuCommandBufferLike;
 }
 
@@ -125,7 +147,7 @@ export interface GpuDeviceLike {
     entries: Array<{
       binding: number;
       visibility: number;
-      buffer?: { type: 'uniform' };
+      buffer?: { type: 'uniform' | 'storage' };
       texture?: { sampleType: 'float' | 'uint' | 'unfilterable-float' };
       sampler?: { type: 'filtering' | 'non-filtering' };
     }>;
@@ -145,6 +167,10 @@ export interface GpuDeviceLike {
     };
     primitive?: { topology: 'triangle-list' };
   }): GpuRenderPipelineLike;
+  createComputePipeline?(descriptor: {
+    layout: GpuPipelineLayoutLike | 'auto';
+    compute: { module: GpuShaderModuleLike; entryPoint: string };
+  }): GpuComputePipelineLike;
   createCommandEncoder(): GpuCommandEncoderLike;
   destroy(): void;
 }

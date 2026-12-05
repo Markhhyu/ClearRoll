@@ -4,6 +4,7 @@ import type { DisplaySpace } from '@shared/protocol';
 import type { RgbaImage } from '../host/client';
 import { previewSpace } from '../image/colorSpace';
 import { processedImageMap, type DrawState } from './glRenderer';
+import type { Histogram } from './histogram-core';
 import type { CanvasRenderer } from './renderer';
 import {
   GPU_BUFFER_USAGE,
@@ -14,6 +15,7 @@ import {
   type GpuBufferLike,
   type GpuCanvasConfigurationLike,
   type GpuCanvasContextLike,
+  type GpuComputePipelineLike,
   type GpuDeviceLike,
   type GpuNavigatorLike,
   type GpuPipelineLayoutLike,
@@ -24,6 +26,49 @@ import {
 } from './webgpuTypes';
 
 export const UNIFORM_FLOATS = 84; // 21 x vec4<f32> = 336 bytes
+const HISTOGRAM_BINS = 256;
+const HISTOGRAM_U32_COUNT = HISTOGRAM_BINS * 4;
+const HISTOGRAM_BYTES = HISTOGRAM_U32_COUNT * 4;
+const ZERO_HIST_BINS = new Uint32Array(HISTOGRAM_U32_COUNT);
+
+export const WGSL_HISTOGRAM_SHADER = /* wgsl */ `
+@group(0) @binding(0) var srcTex: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> globalBins: array<atomic<u32>, 1024>;
+
+var<workgroup> localBins: array<atomic<u32>, 1024>;
+
+@compute @workgroup_size(16, 16)
+fn cs_main(
+  @builtin(global_invocation_id) gid: vec3<u32>,
+  @builtin(local_invocation_index) lid: u32,
+) {
+  for (var i = lid; i < 1024u; i += 256u) {
+    atomicStore(&localBins[i], 0u);
+  }
+  workgroupBarrier();
+
+  let dims = textureDimensions(srcTex, 0);
+  if (gid.x < dims.x && gid.y < dims.y) {
+    let px = textureLoad(srcTex, vec2<i32>(gid.xy), 0);
+    let r = u32(clamp(round(px.r * 255.0), 0.0, 255.0));
+    let g = u32(clamp(round(px.g * 255.0), 0.0, 255.0));
+    let b = u32(clamp(round(px.b * 255.0), 0.0, 255.0));
+    let y = u32(clamp(round(0.2126 * f32(r) + 0.7152 * f32(g) + 0.0722 * f32(b)), 0.0, 255.0));
+    atomicAdd(&localBins[r], 1u);
+    atomicAdd(&localBins[256u + g], 1u);
+    atomicAdd(&localBins[512u + b], 1u);
+    atomicAdd(&localBins[768u + y], 1u);
+  }
+  workgroupBarrier();
+
+  for (var i = lid; i < 1024u; i += 256u) {
+    let count = atomicLoad(&localBins[i]);
+    if (count > 0u) {
+      atomicAdd(&globalBins[i], count);
+    }
+  }
+}
+`;
 
 // Column-major D65 Display P3 -> linear sRGB matrix (CSS Color 4 / glRenderer.ts).
 export const P3_TO_SRGB = new Float32Array([
@@ -377,6 +422,7 @@ export function packUniforms(s: DrawState, meta: UniformMeta): Float32Array {
 
 const GPU_SHADER_STAGE_VERTEX = 0x1;
 const GPU_SHADER_STAGE_FRAGMENT = 0x2;
+const GPU_SHADER_STAGE_COMPUTE = 0x4;
 
 export class WebGPURenderer implements CanvasRenderer {
   readonly backend = 'webgpu' as const;
@@ -412,6 +458,12 @@ export class WebGPURenderer implements CanvasRenderer {
   private offscreenSize = { width: 0, height: 0 };
   private stagingBuffer: GpuBufferLike | null = null;
   private stagingBytes = 0;
+  private histBindGroupLayout: GpuBindGroupLayoutLike | null = null;
+  private histPipeline: GpuComputePipelineLike | null = null;
+  private histStorageBuffer: GpuBufferLike | null = null;
+  private histReadbackBuffer: GpuBufferLike | null = null;
+  private histBindGroup: GpuBindGroupLike | null = null;
+  private histUnsupported = false;
   private readbackChain: Promise<void> = Promise.resolve();
 
   private hasImage = false;
@@ -825,11 +877,55 @@ export class WebGPURenderer implements CanvasRenderer {
     this.device.queue.submit([enc.finish()]);
   }
 
-  async renderOutput(s: DrawState, width: number, height: number): Promise<Uint8Array | null> {
-    if (this.destroyed) return null;
-    if (!this.hasImage && !(s.compare === 2 && this.hasOriginal)) return null;
+  private ensureHistogramPipeline(): boolean {
+    if (this.histPipeline) return true;
+    if (this.histUnsupported || typeof this.device.createComputePipeline !== 'function') {
+      this.histUnsupported = true;
+      return false;
+    }
+    try {
+      const mod = this.device.createShaderModule({ code: WGSL_HISTOGRAM_SHADER });
+      const bgl = this.device.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: GPU_SHADER_STAGE_COMPUTE, texture: { sampleType: 'float' } },
+          { binding: 1, visibility: GPU_SHADER_STAGE_COMPUTE, buffer: { type: 'storage' } },
+        ],
+      });
+      const layout = this.device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+      const pipeline = this.device.createComputePipeline({
+        layout,
+        compute: { module: mod, entryPoint: 'cs_main' },
+      });
+      const storage = this.device.createBuffer({
+        size: HISTOGRAM_BYTES,
+        usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC | GPU_BUFFER_USAGE.COPY_DST,
+      });
+      const readback = this.device.createBuffer({
+        size: HISTOGRAM_BYTES,
+        usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST,
+      });
+      this.histBindGroupLayout = bgl;
+      this.histPipeline = pipeline;
+      this.histStorageBuffer = storage;
+      this.histReadbackBuffer = readback;
+      return true;
+    } catch {
+      this.histUnsupported = true;
+      return false;
+    }
+  }
 
-    let result: Uint8Array | null = null;
+  async renderOutputWithHistogram(
+    s: DrawState,
+    width: number,
+    height: number,
+    wantPixels: boolean,
+  ): Promise<{ pixels: Uint8Array | null; histogram: Histogram | null }> {
+    if (this.destroyed) return { pixels: null, histogram: null };
+    if (!this.hasImage && !(s.compare === 2 && this.hasOriginal)) return { pixels: null, histogram: null };
+
+    let pixels: Uint8Array | null = null;
+    let histogram: Histogram | null = null;
     const run = async () => {
       if (this.destroyed) return;
       if (!this.offscreenTex || this.offscreenSize.width !== width || this.offscreenSize.height !== height) {
@@ -837,15 +933,18 @@ export class WebGPURenderer implements CanvasRenderer {
         this.offscreenTex = this.device.createTexture({
           size: { width, height, depthOrArrayLayers: 1 },
           format: 'rgba8unorm',
-          usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.COPY_SRC,
+          usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.COPY_SRC | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
         });
         this.offscreenSize = { width, height };
+        this.histBindGroup = null;
       }
 
+      const canComputeHist = this.ensureHistogramPipeline();
+      const copyPixels = wantPixels || !canComputeHist;
       const unpaddedRow = width * 4;
       const bytesPerRow = Math.ceil(unpaddedRow / 256) * 256;
       const neededBytes = bytesPerRow * height;
-      if (!this.stagingBuffer || this.stagingBytes < neededBytes) {
+      if (copyPixels && (!this.stagingBuffer || this.stagingBytes < neededBytes)) {
         this.stagingBuffer?.destroy();
         this.stagingBuffer = this.device.createBuffer({
           size: neededBytes,
@@ -857,6 +956,13 @@ export class WebGPURenderer implements CanvasRenderer {
       this.writeStateUniforms({ ...s, viewport: { width, height } }, true);
       const bg = this.ensureBindGroup();
       const enc = this.device.createCommandEncoder();
+      const useCompute = canComputeHist &&
+        typeof enc.beginComputePass === 'function' &&
+        typeof enc.copyBufferToBuffer === 'function';
+      if (useCompute && this.histStorageBuffer && !enc.clearBuffer) {
+        this.device.queue.writeBuffer(this.histStorageBuffer, 0, ZERO_HIST_BINS);
+      }
+
       const pass = enc.beginRenderPass({
         colorAttachments: [{
           view: this.offscreenTex.createView(),
@@ -870,42 +976,89 @@ export class WebGPURenderer implements CanvasRenderer {
       pass.draw(6, 1, 0, 0);
       pass.end();
 
-      enc.copyTextureToBuffer(
-        { texture: this.offscreenTex, origin: { x: 0, y: 0, z: 0 } },
-        { buffer: this.stagingBuffer, bytesPerRow, rowsPerImage: height },
-        { width, height, depthOrArrayLayers: 1 },
-      );
+      if (useCompute && this.histPipeline && this.histBindGroupLayout && this.histStorageBuffer && this.histReadbackBuffer) {
+        enc.clearBuffer?.(this.histStorageBuffer, 0, HISTOGRAM_BYTES);
+        if (!this.histBindGroup) {
+          this.histBindGroup = this.device.createBindGroup({
+            layout: this.histBindGroupLayout,
+            entries: [
+              { binding: 0, resource: this.offscreenTex.createView() },
+              { binding: 1, resource: { buffer: this.histStorageBuffer } },
+            ],
+          });
+        }
+        const cpass = enc.beginComputePass!();
+        cpass.setPipeline(this.histPipeline);
+        cpass.setBindGroup(0, this.histBindGroup);
+        cpass.dispatchWorkgroups(Math.ceil(width / 16), Math.ceil(height / 16), 1);
+        cpass.end();
+        enc.copyBufferToBuffer!(this.histStorageBuffer, 0, this.histReadbackBuffer, 0, HISTOGRAM_BYTES);
+      }
+
+      if (copyPixels && this.stagingBuffer) {
+        enc.copyTextureToBuffer(
+          { texture: this.offscreenTex, origin: { x: 0, y: 0, z: 0 } },
+          { buffer: this.stagingBuffer, bytesPerRow, rowsPerImage: height },
+          { width, height, depthOrArrayLayers: 1 },
+        );
+      }
       this.device.queue.submit([enc.finish()]);
 
-      await this.stagingBuffer.mapAsync(GPU_MAP_MODE.READ, 0, neededBytes);
-      try {
-        if (this.destroyed) return;
-        const mapped = new Uint8Array(this.stagingBuffer.getMappedRange(0, neededBytes));
-        const tight = new Uint8Array(unpaddedRow * height);
-        for (let y = 0; y < height; ++y) {
-          const srcOff = y * bytesPerRow;
-          tight.set(mapped.subarray(srcOff, srcOff + unpaddedRow), y * unpaddedRow);
-        }
-        result = tight;
-      } finally {
-        try {
-          this.stagingBuffer.unmap();
-        } catch {
-          // Staging buffer may already be destroyed on unmount.
-        }
+      const reads: Promise<void>[] = [];
+      if (useCompute && this.histReadbackBuffer) {
+        const rb = this.histReadbackBuffer;
+        reads.push((async () => {
+          await rb.mapAsync(GPU_MAP_MODE.READ, 0, HISTOGRAM_BYTES);
+          try {
+            if (this.destroyed) return;
+            const bins = new Uint32Array(rb.getMappedRange(0, HISTOGRAM_BYTES).slice(0));
+            histogram = {
+              r: bins.slice(0, 256),
+              g: bins.slice(256, 512),
+              b: bins.slice(512, 768),
+              y: bins.slice(768, 1024),
+            };
+          } finally {
+            try { rb.unmap(); } catch { /* Buffer may already be destroyed on unmount. */ }
+          }
+        })());
       }
+      if (copyPixels && this.stagingBuffer) {
+        const sb = this.stagingBuffer;
+        reads.push((async () => {
+          await sb.mapAsync(GPU_MAP_MODE.READ, 0, neededBytes);
+          try {
+            if (this.destroyed) return;
+            const mapped = new Uint8Array(sb.getMappedRange(0, neededBytes));
+            const tight = new Uint8Array(unpaddedRow * height);
+            for (let y = 0; y < height; ++y) {
+              const srcOff = y * bytesPerRow;
+              tight.set(mapped.subarray(srcOff, srcOff + unpaddedRow), y * unpaddedRow);
+            }
+            pixels = tight;
+          } finally {
+            try { sb.unmap(); } catch { /* Buffer may already be destroyed on unmount. */ }
+          }
+        })());
+      }
+      await Promise.all(reads);
     };
 
     const next = this.readbackChain.then(run, run);
     this.readbackChain = next.catch(() => { /* Keep queue chain healthy on readback errors. */ });
     await next;
-    return result;
+    return { pixels: wantPixels ? pixels : null, histogram };
+  }
+
+  async renderOutput(s: DrawState, width: number, height: number): Promise<Uint8Array | null> {
+    return (await this.renderOutputWithHistogram(s, width, height, true)).pixels;
   }
 
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
     this.bindGroup = null;
+    this.histBindGroup = null;
     this.imageTex?.destroy();
     this.image16Tex?.destroy();
     this.originalTex?.destroy();
@@ -916,6 +1069,8 @@ export class WebGPURenderer implements CanvasRenderer {
     this.offscreenTex?.destroy();
     this.uniformBuffer.destroy();
     this.stagingBuffer?.destroy();
+    this.histStorageBuffer?.destroy();
+    this.histReadbackBuffer?.destroy();
     this.ctx.unconfigure?.();
     this.device.destroy();
   }

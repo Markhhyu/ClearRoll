@@ -3,7 +3,8 @@
 // · Enlarger. Everything here runs in the engine except Crop (geometry, one
 // draw).
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { ScrubSlider, Section, ToggleRow, PillMenu, Checkbox, signed } from '../controls/controls';
 import { FlipH, FlipV, RotateLeft, RotateRight } from '../controls/icons';
 import { t, tz, useI18n } from '../i18n';
@@ -69,7 +70,7 @@ import {
   type InstantFrameFamily,
   type InstantPaperGroup,
 } from '@shared/instantFrame';
-import { CollageDialog } from '../export/CollageDialog';
+const CollageDialog = lazy(() => import('../export/CollageDialog').then((m) => ({ default: m.CollageDialog })));
 import { InstantCaptionEditor } from './InstantCaptionEditor';
 import { InstantPrintFit } from './InstantPrintFit';
 
@@ -353,7 +354,11 @@ function FilmSection() {
           {!paperSupported && <p className="caption">{tz('Update the engine to write the chosen paper border into the file.', '请更新引擎，才能把所选相纸边框写进文件。')}</p>}
         </>
       )}
-      {collageOpen && <CollageDialog frames={collageFrames} onClose={() => setCollageOpen(false)} />}
+      {collageOpen && (
+        <Suspense fallback={null}>
+          <CollageDialog frames={collageFrames} onClose={() => setCollageOpen(false)} />
+        </Suspense>
+      )}
       {noFilm && <p className="caption" data-testid="no-film-state">{supportsBypass
         ? tz('Film simulation is off. Post-processing and crop still apply.', '已关闭胶片模拟，后期调整与裁剪仍然生效。')
         : tz('This engine cannot show this saved source view. Choose a film to restore simulation.', '当前引擎无法显示保存的无胶片视图，请选择胶片以恢复模拟。')}</p>}
@@ -682,9 +687,14 @@ function CropSection() {
 // ----------------------------------------------------------------- Enlarger
 
 function EnlargerSection() {
-  const state = useSession((s) => s), p = enlargerParams(state);
-  const side = state.pair && state.pairLayer !== 'film' ? state.pairLayer : null;
-  const hole = side ? state.pair?.[side] : null;
+  const { pair, pairLayer } = useSession(useShallow((s) => ({
+    pair: s.pair,
+    pairLayer: s.pairLayer,
+    params: s.sidecar.params,
+  })));
+  const p = enlargerParams(sessionStore.getState());
+  const side = pair && pairLayer !== 'film' ? pairLayer : null;
+  const hole = side ? pair?.[side] : null;
   return (
     <Section
       id="enlarger"

@@ -70,7 +70,7 @@ import {
   resetCropToOriginal,
 } from '../state/session';
 import { HistogramOverlay, histogramOf, type Histogram } from './histogram';
-import { publishOutput } from './output';
+import { hasOutputSubscribers, publishHistogram, publishOutput } from './output';
 import { useI18n } from '../i18n';
 import { settingsStore, useSettings } from '../state/settings';
 import { resolveDisplaySpace } from '../image/colorSpace';
@@ -382,16 +382,24 @@ export function Canvas() {
     const r = rendererRef.current;
     if (!r || !native || (!frameImages.print && !originalFallback)) {
       publishOutput(null);
+      publishHistogram(null);
       setHistogram(null);
       return;
     }
     let cancelled = false;
     const t = setTimeout(() => {
+      const wantPixels = exportOpen || hasOutputSubscribers();
+      if (!wantPixels && !histogramVisible) {
+        publishOutput(null);
+        publishHistogram(null);
+        setHistogram(null);
+        return;
+      }
       const outputGeometry = framing ? geometry : canvasGeometry;
       const out = outputSize(outputGeometry, native);
       // Small for the navigator and the histogram; larger while the export
       // page shows it as the proof.
-      const k = (sessionStore.getState().exportOpen ? 1400 : 256) / Math.max(out.width, out.height);
+      const k = (exportOpen ? 1400 : 256) / Math.max(out.width, out.height);
       const w = Math.max(1, Math.round(out.width * k));
       const h = Math.max(1, Math.round(out.height * k));
       const state: DrawState = {
@@ -408,13 +416,23 @@ export function Canvas() {
       };
       ensureUploaded(r);
       const seq = ++outputSeq.current;
-      void Promise.resolve(r.renderOutput(state, w, h)).then((px) => {
+      const finishPixels = (px: Uint8Array | null, precomputedHist: Histogram | null) => {
         if (cancelled || outputSeq.current !== seq) return;
-        publishOutput(px ? { width: w, height: h, data: px, colorSpace: r.displaySpace } : null);
-        if (px) void histogramOf(px).then((hist) => {
-          if (!cancelled && outputSeq.current === seq) setHistogram(hist);
-        });
-        else setHistogram(null);
+        publishOutput(wantPixels && px ? { width: w, height: h, data: px, colorSpace: r.displaySpace } : null);
+        if (precomputedHist) {
+          publishHistogram(precomputedHist);
+          setHistogram(precomputedHist);
+        } else if (px) {
+          void histogramOf(px).then((hist) => {
+            if (!cancelled && outputSeq.current === seq) {
+              publishHistogram(hist);
+              setHistogram(hist);
+            }
+          });
+        } else {
+          publishHistogram(null);
+          setHistogram(null);
+        }
         // `renderOutput` in WebGL2 leaves its internal FBO state; redraw canvas viewport.
         if (r.backend === 'webgl2' && layout) {
           r.draw({
@@ -430,11 +448,16 @@ export function Canvas() {
             surround: SURROUND,
           });
         }
-      });
+      };
+      if (r.renderOutputWithHistogram) {
+        void r.renderOutputWithHistogram(state, w, h, wantPixels).then((res) => finishPixels(res.pixels, res.histogram));
+      } else {
+        void Promise.resolve(r.renderOutput(state, w, h)).then((px) => finishPixels(px, null));
+      }
     }, 60);
     return () => { cancelled = true; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rendererReady, imageVersion, displaySpace, geometry, adjustments, native?.width, native?.height, exportOpen, framing, filmCanvas]);
+  }, [rendererReady, imageVersion, displaySpace, geometry, adjustments, native?.width, native?.height, exportOpen, framing, filmCanvas, histogramVisible]);
 
   // ---- auto level (Crop ▸ Auto level)
   //

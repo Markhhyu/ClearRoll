@@ -17,6 +17,20 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: false,
     chunkSizeWarningLimit: 2000,
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('/react/') || id.includes('\\react\\') || id.includes('react-dom') || id.includes('scheduler')) {
+            return 'vendor-react';
+          }
+          if (id.includes('@radix-ui')) return 'vendor-radix';
+          if (id.includes('d3-')) return 'vendor-d3';
+          if (id.includes('i18next')) return 'vendor-i18n';
+          return undefined;
+        },
+      },
+    },
   },
   worker: { format: 'es' },
 });
