@@ -269,6 +269,7 @@ struct spk_session {
         std::array<float, 4> black{};
         std::array<float, 9> camera_to_output{};
         bool half_size = false;
+        std::vector<uint32_t> clipped_pixels;
     } bayer;
 #endif
 
@@ -1090,10 +1091,12 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
                 bs.black = bi.black;
                 bs.camera_to_output = bi.camera_to_output;
                 bs.half_size = bi.half_size;
+                bs.clipped_pixels = session->clipped_pixels;
                 if (!dispatch_bayer_demosaic(engine->gpu, bs, bi.scale, bi.exposure_restore,
                                              bi.headroom, session->source, upload_error)) {
                     session->source = Image{};
                     bs.buf.reset();
+                    bs.clipped_pixels.clear();
                     bs.valid = false;
                 }
             }
@@ -1718,6 +1721,7 @@ bool spk::view::suspend(spk_session* session, std::string& error) {
         session->source.buf.reset();
 #if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
         session->bayer.buf.reset();
+        session->bayer.clipped_pixels.clear();
         session->bayer.valid = false;
 #endif
         for (auto& [name, tier] : session->tiers) {
@@ -3386,6 +3390,7 @@ bool spk::view::rebalance_bayer(spk_session* session, const std::array<float, 4>
                                             headroom, session->source, error);
     gpu->end_frame();
     if (!ok) return false;
+    session->clipped_pixels = session->bayer.clipped_pixels;
     session->tiers.clear();
     session->meter.valid = false;
     session->scene_latitude.scene_key.clear();

@@ -496,6 +496,117 @@ void test_session_integration(const std::string& resources) {
                 after.width, after.height);
 }
 
+void test_bayer_lens_chain(const std::string& resources) {
+    using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
+    using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
+
+    Engine engine(spk_engine_create(resources.c_str(), nullptr), spk_engine_destroy);
+    check(bool(engine), spk_last_error(nullptr));
+
+    const uint32_t W = 128, H = 96;
+    std::vector<uint16_t> bayer(size_t(W) * H);
+    std::vector<uint32_t> clipped((size_t(W) * H + 31u) / 32u, 0u);
+    for (uint32_t y = 0; y < H; ++y) {
+        for (uint32_t x = 0; x < W; ++x) {
+            const uint32_t c = ((y & 1u) << 1u) | (x & 1u);
+            double v = 0.08 + 0.35 * double(x) / double(W - 1) + 0.25 * double(y) / double(H - 1);
+            if (c == 0u) v *= 1.15;
+            if (c == 3u) v *= 0.88;
+            if (x >= 44 && x < 76 && y >= 28 && y < 60) {
+                v = 1.0;
+                const size_t p = size_t(y) * W + x;
+                clipped[p >> 5u] |= (1u << (p & 31u));
+            }
+            bayer[size_t(y) * W + x] = uint16_t(std::clamp(512.0 + v * 15000.0, 0.0, 65535.0));
+        }
+    }
+
+    const std::array<float, 4> scale_a{1.7f / 15000.f, 1.0f / 15000.f, 1.0f / 15000.f, 1.4f / 15000.f};
+    const std::array<float, 4> scale_b{2.4f / 15000.f, 1.0f / 15000.f, 1.0f / 15000.f, 0.95f / 15000.f};
+    spk::view::BayerInput in{};
+    in.bayer = bayer.data();
+    in.width = W;
+    in.height = H;
+    in.flip = 0;
+    in.cfa = {0, 1, 1, 2};
+    in.black = {512.f, 512.f, 512.f, 512.f};
+    in.scale = scale_a;
+    in.camera_to_output = {
+        0.90f, 0.07f, 0.03f,
+        0.02f, 0.95f, 0.03f,
+        0.01f, 0.07f, 0.92f
+    };
+    in.exposure_restore = 1.1f;
+    in.headroom = true;
+    in.half_size = false;
+
+    spk::view::LensCorrectParams lp{};
+    lp.orientation = 1;
+    lp.dist_model = 1;
+    lp.dist_terms[0] = -0.14f;
+    lp.tca_model = 1;
+    lp.tca_terms[0] = 1.018f;
+    lp.tca_terms[1] = 0.982f;
+    lp.vig_model = 1;
+    lp.vig_terms = {-0.28f, 0.02f, 0.0f};
+    const float ns = float(std::hypot(36.0, 24.0) / std::hypot(double(W), double(H)) / 40.0);
+    lp.norm_scale = ns;
+    lp.norm_unscale = 1.0f / ns;
+    lp.center_x = float(W - 1) * 0.5f * ns;
+    lp.center_y = float(H - 1) * 0.5f * ns;
+    lp.inv_scale = 1.0f / 1.04f;
+
+    const char* delta = "{\"grain_active\":false,\"halation_active\":true,\"glare_active\":false,\"auto_exposure\":false}";
+    spk::view::Request req{};
+    req.target_space = "ProPhoto RGB";
+    req.rgba16 = true;
+    req.output_channels = 4;
+
+    char* reply = nullptr;
+    Session s1(spk::view::open_bayer(engine.get(), in, clipped.data(), uint32_t(clipped.size()),
+                                     delta, &reply),
+               spk_session_release);
+    if (reply) spk_string_free(reply);
+    check(bool(s1), spk_last_error(engine.get()));
+
+    std::string e;
+    spk::view::Result r_chained, r_fresh, r_toggled_off, r_fresh_unwarped;
+    check(spk::view::correct_lens_gpu(s1.get(), lp, e), e);
+    check(spk::view::rebalance_bayer(s1.get(), scale_b, 1.35f, true, e), e);
+    check(spk::view::correct_lens_gpu(s1.get(), lp, e), e);
+    check(spk::view::render(s1.get(), req, r_chained, e), e);
+
+    in.scale = scale_b;
+    in.exposure_restore = 1.35f;
+    reply = nullptr;
+    Session s2(spk::view::open_bayer(engine.get(), in, clipped.data(), uint32_t(clipped.size()),
+                                     delta, &reply),
+               spk_session_release);
+    if (reply) spk_string_free(reply);
+    check(bool(s2), spk_last_error(engine.get()));
+    check(spk::view::correct_lens_gpu(s2.get(), lp, e), e);
+    check(spk::view::render(s2.get(), req, r_fresh, e), e);
+    check(r_chained.pixels == r_fresh.pixels,
+          "chained rebalance_bayer + correct_lens_gpu diverged from fresh open_bayer + correct_lens_gpu");
+
+    // Toggling lens correction OFF via rebalance_bayer must restore both unwarped source and unwarped clip mask.
+    check(spk::view::rebalance_bayer(s1.get(), scale_b, 1.35f, true, e), e);
+    check(spk::view::render(s1.get(), req, r_toggled_off, e), e);
+    reply = nullptr;
+    Session s3(spk::view::open_bayer(engine.get(), in, clipped.data(), uint32_t(clipped.size()),
+                                     delta, &reply),
+               spk_session_release);
+    if (reply) spk_string_free(reply);
+    check(bool(s3), spk_last_error(engine.get()));
+    check(spk::view::render(s3.get(), req, r_fresh_unwarped, e), e);
+    check(r_toggled_off.pixels == r_fresh_unwarped.pixels,
+          "rebalance_bayer without correct_lens_gpu diverged from fresh unwarped session");
+    check(r_toggled_off.pixels != r_chained.pixels,
+          "toggling lens correction off must produce different pixels from lens-corrected session");
+
+    std::printf("lens_correct bayer+lens chain: bit-exact parity across open, rebalance, clip-mask restore, and lens toggle-off\n");
+}
+
 void benchmark_24mp(const std::string& resources) {
     using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
     using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
@@ -543,6 +654,7 @@ int main(int argc, char** argv) {
         const std::string resources = argv[1];
         test_kernel_parity(resources);
         test_session_integration(resources);
+        test_bayer_lens_chain(resources);
         benchmark_24mp(resources);
         return 0;
     } catch (const std::exception& ex) {
