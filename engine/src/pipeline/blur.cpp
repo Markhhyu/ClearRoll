@@ -1,6 +1,7 @@
 #include "blur.hpp"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace spk {
@@ -26,6 +27,13 @@ bool Blur::alloc_like(const Image& img, Image& out, std::string& error) {
     out.buf = gpu_->alloc(img.bytes(), error);
     return static_cast<bool>(out.buf);
 }
+
+#if defined(SPK_VULKAN_BACKEND)
+bool Blur::tiled_blur_enabled() {
+    const char* v = std::getenv("SPEKTRAFILM_DISABLE_TILED_BLUR");
+    return !v || (std::strcmp(v, "1") != 0 && std::strcmp(v, "true") != 0);
+}
+#endif
 
 bool Blur::fir(Image img, const double sigmas[3], double truncate, const bool active[3],
                Image& out, std::string& error, const Image* acc, const double* weight,
@@ -64,10 +72,27 @@ bool Blur::fir(Image img, const double sigmas[3], double truncate, const bool ac
     const uint32_t meta_v[6] = {img.h, img.w, uint32_t(R), 0, 0, 0};
     const uint32_t meta_h[6] = {img.h, img.w, uint32_t(R), 1, acc ? 1u : 0u, 0};
     const size_t n = img.pixels();
-    if (!gpu_->dispatch("spk_sep_fir_acc",
+#if defined(SPK_VULKAN_BACKEND)
+    const bool use_tiled_v = tiled_blur_enabled() && R <= kTiledFirMaxRadiusV;
+    const bool use_tiled_h = tiled_blur_enabled() && R <= kTiledFirMaxRadiusH;
+    const char* kernel_v = use_tiled_v ? "spk_sep_fir_v_tiled" : "spk_sep_fir_acc";
+    const char* kernel_h = use_tiled_h ? "spk_sep_fir_h_tiled" : "spk_sep_fir_acc";
+    const size_t threads_v = use_tiled_v
+        ? size_t((img.w + 15u) / 16u) * size_t((img.h + 15u) / 16u) * 256u
+        : n;
+    const size_t threads_h = use_tiled_h
+        ? size_t((img.w + 255u) / 256u) * size_t(img.h) * 256u
+        : n;
+#else
+    const char* kernel_v = "spk_sep_fir_acc";
+    const char* kernel_h = "spk_sep_fir_acc";
+    const size_t threads_v = n;
+    const size_t threads_h = n;
+#endif
+    if (!gpu_->dispatch(kernel_v,
                         {gpu::Arg::buf(img.buf), gpu::Arg::buf(w), gpu::Arg::buf(acc ? acc->buf : img.buf),
                          gpu::Arg::buf(wt_buf), gpu::Arg::inline_bytes(meta_v, 6), gpu::Arg::buf(tmp.buf)},
-                        n, error)) return false;
+                        threads_v, error)) return false;
     if (consume_input) {
         // Vertical is the layer's last reader. Drop our handle before
         // flushing so Metal can reclaim it, then let the pool choose storage
@@ -76,10 +101,10 @@ bool Blur::fir(Image img, const double sigmas[3], double truncate, const bool ac
         img.buf.reset();
         if (!gpu_->node_barrier(error) || !alloc_like(tmp, out, error)) return false;
     }
-    return gpu_->dispatch("spk_sep_fir_acc",
+    return gpu_->dispatch(kernel_h,
                           {gpu::Arg::buf(tmp.buf), gpu::Arg::buf(w), gpu::Arg::buf(acc ? acc->buf : tmp.buf),
                            gpu::Arg::buf(wt_buf), gpu::Arg::inline_bytes(meta_h, 6), gpu::Arg::buf(out.buf)},
-                          n, error);
+                          threads_h, error);
 }
 
 bool Blur::iir(const Image& img, const double sigmas[3], const bool active[3],
@@ -135,11 +160,21 @@ bool Blur::iir(const Image& img, const double sigmas[3], const bool active[3],
     // which is also where the fused multiply-add landed in the transposed path.
     const uint32_t meta_h[4] = {img.h, img.w, 0u, 1u};
     const uint32_t meta_v[4] = {img.h, img.w, acc ? 1u : 0u, 0u};
-    if (!gpu_->dispatch("spk_iir_df_acc",
+#if defined(SPK_VULKAN_BACKEND)
+    const bool use_tiled_h = tiled_blur_enabled();
+    const char* kernel_h = use_tiled_h ? "spk_iir_h_tiled" : "spk_iir_df_acc";
+    const size_t threads_h = use_tiled_h
+        ? size_t((img.h + 31u) / 32u) * 128u
+        : size_t(img.h) * 3;
+#else
+    const char* kernel_h = "spk_iir_df_acc";
+    const size_t threads_h = size_t(img.h) * 3;
+#endif
+    if (!gpu_->dispatch(kernel_h,
                         {gpu::Arg::buf(img.buf), gpu::Arg::buf(coef_buf), gpu::Arg::buf(act_buf),
                          gpu::Arg::buf(dummy->buf), gpu::Arg::buf(wt_buf),
                          gpu::Arg::inline_bytes(meta_h, 4), gpu::Arg::buf(out.buf)},
-                        size_t(img.h) * 3, error)) return false;
+                        threads_h, error)) return false;
     if (!gpu_->dispatch("spk_iir_df_acc",
                         {gpu::Arg::buf(out.buf), gpu::Arg::buf(coef_buf), gpu::Arg::buf(act_buf),
                          gpu::Arg::buf(dummy->buf), gpu::Arg::buf(wt_buf),

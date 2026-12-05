@@ -52,6 +52,7 @@
 #include "file_path.hpp"
 
 #include "blob.hpp"
+#include "blur.hpp"
 #include "colour.hpp"
 #include "image.hpp"
 #include "json.hpp"
@@ -619,10 +620,23 @@ bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, s
         // `acc + 1 * conv`, which is not what is wanted -- so the prefilter
         // uses accumulate = 0 and runs one axis at a time.
         const uint32_t meta[6] = {cur.h, cur.w, uint32_t(radius), uint32_t(axis), 0u, 1u};
-        if (!gpu->dispatch("spk_sep_fir_acc",
+        const char* fir_kernel = "spk_sep_fir_acc";
+        size_t fir_threads = cur.pixels();
+#if defined(SPK_VULKAN_BACKEND)
+        if (Blur::tiled_blur_enabled()) {
+            if (axis == 0 && radius <= Blur::kTiledFirMaxRadiusV) {
+                fir_kernel = "spk_sep_fir_v_tiled";
+                fir_threads = size_t((cur.w + 15u) / 16u) * size_t((cur.h + 15u) / 16u) * 256u;
+            } else if (axis == 1 && radius <= Blur::kTiledFirMaxRadiusH) {
+                fir_kernel = "spk_sep_fir_h_tiled";
+                fir_threads = size_t((cur.w + 255u) / 256u) * size_t(cur.h) * 256u;
+            }
+        }
+#endif
+        if (!gpu->dispatch(fir_kernel,
                            {gpu::Arg::buf(cur.buf), gpu::Arg::buf(w), gpu::Arg::buf(cur.buf),
                             gpu::Arg::buf(wt), gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(next.buf)},
-                           cur.pixels(), error)) return false;
+                           fir_threads, error)) return false;
         cur = next;
     }
     out.h = oh; out.w = ow; out.c = 3;

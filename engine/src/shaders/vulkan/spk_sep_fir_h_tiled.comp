@@ -1,0 +1,93 @@
+#version 450
+
+// Horizontal separable three-channel FIR with shared-memory row tiling.
+// Matches spk_sep_fir_acc (axis == 1) bit-for-bit for radius <= 64 while
+// keeping shared memory strictly under Vulkan 1.0's 16 KB minimum (6,156 B).
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Input { float value[]; } image_data;
+layout(set = 0, binding = 1, std430) readonly buffer Weights { float value[]; } weights;
+layout(set = 0, binding = 2, std430) readonly buffer Accumulator { float value[]; } accumulator;
+layout(set = 0, binding = 3, std430) readonly buffer MixWeights { float value[]; } mix_weights;
+layout(set = 0, binding = 4, std430) readonly buffer Meta { uint value[]; } meta;
+layout(set = 0, binding = 5, std430) writeonly buffer Output { float value[]; } output_data;
+
+shared float s_r[384];
+shared float s_g[384];
+shared float s_b[384];
+shared float s_wr[129];
+shared float s_wg[129];
+shared float s_wb[129];
+
+int reflect_index(int index, int length) {
+    uint folded = index < 0 ? uint(-(index + 1)) : uint(index);
+    uint period = 2u * uint(length);
+    uint j = folded % period;
+    return int(j >= uint(length) ? period - 1u - j : j);
+}
+
+int mirror_index(int index, int length) {
+    if (length <= 1) return 0;
+    uint folded = index < 0 ? uint(-(index + 1)) + 1u : uint(index);
+    uint period = 2u * uint(length - 1);
+    uint j = folded % period;
+    return int(j >= uint(length) ? period - j : j);
+}
+
+void main() {
+    uint height = meta.value[0], width = meta.value[1];
+    if (height == 0u || width == 0u) return;
+
+    uint wg = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+    uint tiles_x = (width + 255u) / 256u;
+    uint y = wg / tiles_x;
+    uint tile_x = wg % tiles_x;
+    if (y >= height) return;
+
+    uint lid = gl_LocalInvocationID.x;
+    int radius = int(meta.value[2]);
+    uint accumulate = meta.value[4], mirror = meta.value[5];
+    uint taps = uint(2 * radius + 1);
+
+    if (lid < taps) {
+        s_wr[lid] = weights.value[lid];
+        s_wg[lid] = weights.value[taps + lid];
+        s_wb[lid] = weights.value[2u * taps + lid];
+    }
+
+    uint x0 = tile_x * 256u;
+    uint tile_len = min(256u, width - x0);
+    uint total_load = tile_len + 2u * uint(radius);
+    for (uint i = lid; i < total_load; i += 256u) {
+        int gx = int(x0) + int(i) - radius;
+        int j = mirror != 0u ? mirror_index(gx, int(width))
+                             : reflect_index(gx, int(width));
+        uint src = y * width + uint(j);
+        s_r[i] = image_data.value[3u * src];
+        s_g[i] = image_data.value[3u * src + 1u];
+        s_b[i] = image_data.value[3u * src + 2u];
+    }
+    barrier();
+
+    if (lid < tile_len) {
+        uint x = x0 + lid;
+        uint pixel = y * width + x;
+        vec3 sum = vec3(0.0);
+        for (int k = -radius; k <= radius; ++k) {
+            uint tap = uint(k + radius);
+            uint idx = lid + tap;
+            sum += vec3(s_r[idx], s_g[idx], s_b[idx]) *
+                   vec3(s_wr[tap], s_wg[tap], s_wb[tap]);
+        }
+        if (accumulate != 0u) {
+            sum = vec3(accumulator.value[3u * pixel],
+                       accumulator.value[3u * pixel + 1u],
+                       accumulator.value[3u * pixel + 2u])
+                  + sum * vec3(mix_weights.value[0],
+                               mix_weights.value[1],
+                               mix_weights.value[2]);
+        }
+        output_data.value[3u * pixel] = sum.x;
+        output_data.value[3u * pixel + 1u] = sum.y;
+        output_data.value[3u * pixel + 2u] = sum.z;
+    }
+}
