@@ -8,6 +8,8 @@ const fake = vi.hoisted(() => ({
   setPages: vi.fn(),
   libraryOpen: false,
   setLibraryOpen: vi.fn(),
+  theme: 'light' as 'light' | 'paper' | 'dark',
+  setSetting: vi.fn(),
 }));
 
 vi.mock('../state/session', () => ({
@@ -19,6 +21,10 @@ vi.mock('../state/library', () => ({
   setLibraryOpen: fake.setLibraryOpen,
   libraryStore: { getState: () => ({ open: fake.libraryOpen }) },
   useLibrary: <T,>(selector: (state: { open: boolean }) => T) => selector({ open: fake.libraryOpen }),
+}));
+vi.mock('../state/settings', () => ({
+  settingsStore: { getState: () => ({ theme: fake.theme, set: fake.setSetting }) },
+  useSettings: <T,>(selector: (state: { theme: 'light' | 'paper' | 'dark' }) => T) => selector({ theme: fake.theme }),
 }));
 vi.mock('../i18n', () => ({ tz: (english: string) => english }));
 
@@ -38,6 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   fake.session = { exportOpen: false, selection: '/photos/a.ARW' };
   fake.libraryOpen = false;
+  fake.theme = 'light';
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('React', React);
   container = document.createElement('div');
@@ -89,5 +96,21 @@ describe('module bar', () => {
     expect(currentModule()).toBe('develop');
     showModule('export');
     expect(fake.setPages).toHaveBeenLastCalledWith({ exportOpen: true });
+  });
+
+  it('shows the active theme switcher and allows changing themes', () => {
+    render();
+    const trigger = container.querySelector('[data-testid="theme-switcher"]') as HTMLButtonElement;
+    expect(trigger).toBeTruthy();
+    expect(trigger.textContent).toContain('Clean Light');
+    act(() => {
+      trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }));
+    });
+    const paperOption = document.body.querySelector('[data-testid="theme-option-paper"]') as HTMLElement | null;
+    expect(paperOption).toBeTruthy();
+    act(() => {
+      paperOption!.click();
+    });
+    expect(fake.setSetting).toHaveBeenCalledWith('theme', 'paper');
   });
 });

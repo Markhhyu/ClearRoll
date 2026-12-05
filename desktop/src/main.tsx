@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import './styles/theme.css';
 import { setLanguage } from './i18n';
 import { settingsStore } from './state/settings';
+import { themeColorScheme, type ThemeId } from '@shared/theme';
 import { boot, setPreviewLibraryVisible } from './state/session';
 import { bootLibrary, libraryStore } from './state/library';
 import { bootPresets } from './state/presets';
@@ -35,12 +36,26 @@ installSettingsPort(createTauriSettingsPort());
 installCatalogPort(createSqliteCatalogPort());
 installPackPort(createTauriPackPort());
 
+let lastWindowTheme: ThemeId | null = null;
+
+function syncWindowTheme(theme: ThemeId) {
+  if (!inTauri() || lastWindowTheme === theme) return;
+  lastWindowTheme = theme;
+  const scheme = themeColorScheme(theme);
+  void import('@tauri-apps/api/window')
+    .then(({ getCurrentWindow }) => getCurrentWindow().setTheme(scheme))
+    .catch(() => {});
+}
+
 function applySettings() {
   const s = settingsStore.getState();
   setLanguage(s.language);
+  document.documentElement.dataset.theme = s.theme;
+  document.documentElement.style.colorScheme = themeColorScheme(s.theme);
   document.documentElement.style.setProperty('--ui-scale', String(s.interfaceScale / 100));
   document.documentElement.style.setProperty('--left-width', `${s.leftWidth}px`);
   document.documentElement.style.setProperty('--right-width', `${s.rightWidth}px`);
+  syncWindowTheme(s.theme);
 }
 applySettings();
 

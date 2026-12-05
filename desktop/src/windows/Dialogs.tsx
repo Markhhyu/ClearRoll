@@ -11,6 +11,7 @@ import { platform, type AppPaths } from '../platform';
 export { HostFailure } from './HostFailureDialog';
 import { historyJump, recomputeFilmFormat, requestPrint, setPages, useSession, sessionStore } from '../state/session';
 import { INTERFACE_SCALES, PREVIEW_EDGES, settingsStore, useSettings, SETTINGS_DEFAULT } from '../state/settings';
+import { THEME_LIST } from '@shared/theme';
 import { featureGate } from '@shared/params';
 import { AgentsSettings, MemorySettings, UpdateSettings } from './SettingsPages';
 import { PacksSettings } from './PacksSettings';
@@ -95,6 +96,14 @@ function SettingsDialogContent() {
             </div>
             <div className="settings-group">
               <h3>{t('setInterface')}</h3>
+              <PillMenu
+                label={t('setTheme')}
+                value={st.theme}
+                options={THEME_LIST.map((item) => ({ value: item.id, label: tz(item.en, item.zh) }))}
+                onChange={(v) => set('theme', v)}
+                testId="theme"
+              />
+              <div className="caption">{t('setThemeCaption')}</div>
               <PillMenu label={t('setScale')} value={st.interfaceScale} options={INTERFACE_SCALES.map((s) => ({ value: s, label: `${s} %` }))} onChange={(v) => set('interfaceScale', v)} />
               <div className="row">
                 <button

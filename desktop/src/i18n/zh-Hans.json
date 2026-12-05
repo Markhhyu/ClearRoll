@@ -258,6 +258,8 @@
   "setTabGeneral": "常规",
   "setTabMemory": "内存",
   "setTabRendering": "渲染",
+  "setTheme": "界面主题",
+  "setThemeCaption": "选择编辑区与图库的界面配色主题，切换立即生效。",
   "statusEDRScope": "影响渲染结果：画布、软打样和导出文件同步变化。",
   "statusEmptyFilmstrip": "将文件夹或图像拖到此处，或按 Ctrl+O。",
   "statusFull": "全分辨率",
