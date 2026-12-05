@@ -1655,7 +1655,7 @@ bool Pipeline::node_halation(Image raw, Image& out, std::string& error) {
         scattered.buf.reset();
         // Scatter has finished reading the original plane. Retire it before
         // the bounce mixture starts allocating its own intermediates.
-        if (!gpu_->flush(error)) return false;
+        if (!gpu_->node_barrier(error)) return false;
     }
 
     if (!blurs.bounces.empty()) {
@@ -1734,7 +1734,7 @@ bool Pipeline::node_dir_couplers(Image cmy, Image log_raw, Image& out,
     // Correction is CMY's last reader. Metal parks released buffers pending
     // completion; flush after release makes the plane reusable for diffusion.
     cmy.buf.reset();
-    if (!gpu_->flush(error)) return false;
+    if (!gpu_->node_barrier(error)) return false;
 
     const std::vector<Blur::Component> diffusion = dir_coupler_diffusion();
     if (!diffusion.empty()) {
@@ -1750,7 +1750,7 @@ bool Pipeline::node_dir_couplers(Image cmy, Image log_raw, Image& out,
     if (!blur_.lincomb(log_raw, corr, a, b, log_raw_0, error)) return false;
     corr.buf.reset();
     log_raw.buf.reset();
-    if (!gpu_->flush(error)) return false;
+    if (!gpu_->node_barrier(error)) return false;
     return curve_interp(log_raw_0, baked_.coupler_curve_x, baked_.coupler_curve_inv,
                         baked_.coupler_curve_y, baked_.film_curve_k, out, error);
 }
@@ -1900,7 +1900,7 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
         Image scaled;
         if (!blur_.affine(grain, s, t0, scaled, error)) return false;
         grain.buf.reset();
-        if (!gpu_->flush(error)) return false;
+        if (!gpu_->node_barrier(error)) return false;
         return grain_spatial_scale(in, scaled, out, error);
     }
 
@@ -1953,7 +1953,7 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
     Image shifted;
     if (!blur_.affine(grain, s, t0, shifted, error)) return false;
     grain.buf.reset();
-    if (!gpu_->flush(error)) return false;
+    if (!gpu_->node_barrier(error)) return false;
     // --- the grain's spatial scale, **anchored in film micrometres** (the
     // audit's G-1): the variation `shifted - in` is blurred with
     // clump_sigma_um / pixel_size_um_ per channel, so the realised grain has
@@ -2118,7 +2118,7 @@ bool Pipeline::grain_spatial_scale(const Image& in, const Image& dens, Image& ou
                              gpu::Arg::inline_bytes(n, 1), gpu::Arg::buf(multiplied.buf)},
                             blurred.elements(), error)) return false;
         blurred.buf.reset();
-        if (!gpu_->flush(error)) return false;
+        if (!gpu_->node_barrier(error)) return false;
         blurred = multiplied;
     }
     // Put back the variance the clump takes out of the **48 um aperture** --
@@ -2511,7 +2511,7 @@ static size_t incompatible_trim_floor(size_t image_bytes) {
             return false;                                                  \
         }                                                                  \
         if (!(call)) return false;                                         \
-        if (!gpu_->flush(error)) return false;                             \
+        if (!gpu_->node_barrier(error)) return false;                      \
     } while (0)
 
 // The film side, split at the one place RFC-020 §4's strips can cut it: the

@@ -74,7 +74,7 @@ bool Blur::fir(Image img, const double sigmas[3], double truncate, const bool ac
         // for horizontal. A retained alias keeps its buffer out of the pool;
         // consuming a handle never grants permission to overwrite that alias.
         img.buf.reset();
-        if (!gpu_->flush(error) || !alloc_like(tmp, out, error)) return false;
+        if (!gpu_->node_barrier(error) || !alloc_like(tmp, out, error)) return false;
     }
     return gpu_->dispatch("spk_sep_fir_acc",
                           {gpu::Arg::buf(tmp.buf), gpu::Arg::buf(w), gpu::Arg::buf(acc ? acc->buf : tmp.buf),
@@ -289,7 +289,7 @@ bool Blur::mixture(const Image& img, const std::vector<Component>& components, I
         // scatter is four components and each IIR pass needs a transpose, a
         // result, and a transpose back. Evaluating between components lets the
         // previous component's scratch be the next one's.
-        if (!gpu_->flush(error)) return false;
+        if (!gpu_->node_barrier(error)) return false;
     }
     if (!have_acc) { error = "blur mixture with no components"; return false; }
     out = acc;
