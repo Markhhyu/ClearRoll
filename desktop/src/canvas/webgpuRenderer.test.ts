@@ -6,6 +6,7 @@ import {
   P3_TO_SRGB,
   SRGB_TO_P3,
   UNIFORM_FLOATS,
+  WGSL_HISTOGRAM_SHADER,
   WGSL_SHADER,
   WebGPURenderer,
   packUniforms,
@@ -26,6 +27,8 @@ interface MockGpuHarness {
   writeTextureCalls: Array<{ bytesPerRow: number; width: number; height: number; byteLength: number }>;
   bufferWrites: Array<{ data: Float32Array }>;
   drawCounts: number[];
+  textureCopyCalls: Array<{ width: number; height: number }>;
+  computeDispatches: Array<[number, number, number]>;
   destroyed: boolean;
   canvas: HTMLCanvasElement;
 }
@@ -34,6 +37,7 @@ function makeMockGpu(opts?: {
   rejectToneMapping?: boolean;
   rejectRgba16Float?: boolean;
   rejectP3?: boolean;
+  withCompute?: boolean;
   readbackWidth?: number;
   readbackHeight?: number;
   readbackFill?: (x: number, y: number) => [number, number, number, number];
@@ -43,7 +47,14 @@ function makeMockGpu(opts?: {
   const writeTextureCalls: Array<{ bytesPerRow: number; width: number; height: number; byteLength: number }> = [];
   const bufferWrites: Array<{ data: Float32Array }> = [];
   const drawCounts: number[] = [];
-  let destroyed = false;
+  const textureCopyCalls: Array<{ width: number; height: number }> = [];
+  const computeDispatches: Array<[number, number, number]> = [];
+  const destroyed = { value: false };
+  const histBins = new Uint32Array(1024);
+  histBins[10] = 3;
+  histBins[256 + 20] = 3;
+  histBins[512 + 30] = 3;
+  histBins[768 + 19] = 3;
 
   const rbW = opts?.readbackWidth ?? 3;
   const rbH = opts?.readbackHeight ?? 2;
@@ -70,7 +81,9 @@ function makeMockGpu(opts?: {
   });
 
   const makeBuf = (size: number): GpuBufferLike => {
-    const ab = stagingData.buffer.byteLength >= size ? stagingData.buffer : new ArrayBuffer(size);
+    const ab = size === 4096 && opts?.withCompute
+      ? histBins.buffer.slice(0)
+      : (stagingData.buffer.byteLength >= size ? stagingData.buffer : new ArrayBuffer(size));
     return {
       mapAsync: async () => {},
       getMappedRange: (_offset = 0, len = size) => ab.slice(0, len),
@@ -114,6 +127,7 @@ function makeMockGpu(opts?: {
     createPipelineLayout: () => ({}),
     createBindGroup: () => ({}),
     createRenderPipeline: () => ({}),
+    ...(opts?.withCompute ? { createComputePipeline: () => ({}) } : {}),
     createCommandEncoder: () => ({
       beginRenderPass: () => ({
         setPipeline: () => {},
@@ -121,10 +135,22 @@ function makeMockGpu(opts?: {
         draw: (v) => { drawCounts.push(v); },
         end: () => {},
       }),
-      copyTextureToBuffer: () => {},
+      ...(opts?.withCompute ? {
+        beginComputePass: () => ({
+          setPipeline: () => {},
+          setBindGroup: () => {},
+          dispatchWorkgroups: (x: number, y = 1, z = 1) => { computeDispatches.push([x, y, z]); },
+          end: () => {},
+        }),
+        copyBufferToBuffer: () => {},
+        clearBuffer: () => {},
+      } : {}),
+      copyTextureToBuffer: (_src, _dst, size) => {
+        textureCopyCalls.push({ width: size.width, height: size.height });
+      },
       finish: () => ({}),
     }),
-    destroy: () => { destroyed = true; },
+    destroy: () => { destroyed.value = true; },
   };
 
   const ctx: GpuCanvasContextLike = {
@@ -162,7 +188,9 @@ function makeMockGpu(opts?: {
     writeTextureCalls,
     bufferWrites,
     drawCounts,
-    get destroyed() { return destroyed; },
+    textureCopyCalls,
+    computeDispatches,
+    get destroyed() { return destroyed.value; },
     canvas,
   };
 }
@@ -406,5 +434,50 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
     expect(renderer.backend).toBe('webgl2');
     expect(getContext).not.toHaveBeenCalledWith('webgpu');
     expect(getContext).toHaveBeenCalledWith('webgl2', expect.any(Object));
+  });
+
+  it('computes GPU histogram without pixel staging copy when wantPixels is false', async () => {
+    expect(WGSL_HISTOGRAM_SHADER).toContain('@compute @workgroup_size(16, 16)');
+    expect(WGSL_HISTOGRAM_SHADER).toContain('localBins');
+    expect(WGSL_HISTOGRAM_SHADER).toContain('globalBins');
+
+    const h = makeMockGpu({
+      withCompute: true,
+      readbackWidth: 32,
+      readbackHeight: 16,
+      readbackFill: () => [10, 20, 30, 255],
+    });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    expect(r).not.toBeNull();
+    r!.setImage({ width: 4, height: 4, data: new Uint8Array(64).fill(1), format: 'rgba8', colorSpace: 'sRGB' });
+
+    const state = {
+      viewport: { width: 32, height: 16 },
+      offset: { x: 0, y: 0 },
+      outSize: { width: 32, height: 16 },
+      display: GEOMETRY_DEFAULT,
+      editingCrop: null,
+      sourceSize: { width: 4, height: 4 },
+      adjustments: ADJUSTMENTS_DEFAULT,
+      compare: 0 as const,
+      split: 0.5,
+      surround: 0.09,
+    };
+
+    const histOnly = await r!.renderOutputWithHistogram(state, 32, 16, false);
+    expect(histOnly.pixels).toBeNull();
+    expect(histOnly.histogram).not.toBeNull();
+    expect(histOnly.histogram!.r[10]).toBe(3);
+    expect(histOnly.histogram!.g[20]).toBe(3);
+    expect(histOnly.histogram!.b[30]).toBe(3);
+    expect(histOnly.histogram!.y[19]).toBe(3);
+    expect(h.computeDispatches).toEqual([[2, 1, 1]]);
+    expect(h.textureCopyCalls).toEqual([]);
+
+    const both = await r!.renderOutputWithHistogram(state, 32, 16, true);
+    expect(both.pixels).not.toBeNull();
+    expect(both.pixels!.byteLength).toBe(32 * 16 * 4);
+    expect(both.histogram).not.toBeNull();
+    expect(h.textureCopyCalls).toEqual([{ width: 32, height: 16 }]);
   });
 });

@@ -1,6 +1,7 @@
 import type { DisplaySpace } from '@shared/protocol';
 import type { RgbaImage } from '../host/client';
 import { GLRenderer, type DrawState } from './glRenderer';
+import type { Histogram } from './histogram-core';
 import { WebGPURenderer } from './webgpuRenderer';
 
 export interface CanvasRenderer {
@@ -17,6 +18,12 @@ export interface CanvasRenderer {
   clear(width: number, height: number, surround: number): void;
   draw(s: DrawState): void;
   renderOutput(s: DrawState, width: number, height: number): Promise<Uint8Array | null> | Uint8Array | null;
+  renderOutputWithHistogram?(
+    s: DrawState,
+    width: number,
+    height: number,
+    wantPixels: boolean,
+  ): Promise<{ pixels: Uint8Array | null; histogram: Histogram | null }>;
   destroy(): void;
 }
 

@@ -1,6 +1,7 @@
 // EditorWindow.tsx — three regions and a filmstrip (ARCHITECTURE §7.1):
 // Film and Print (left) | top bar + canvas + filmstrip | Parameters (right).
 
+import { Suspense, lazy } from 'react';
 import { Canvas } from '../canvas/Canvas';
 import { LeftRail } from '../panels/LeftRail';
 import { RightRail } from '../panels/RightRail';
@@ -8,19 +9,28 @@ import { useSettings } from '../state/settings';
 import { useSession } from '../state/session';
 import { Filmstrip } from './Filmstrip';
 import { TopBar } from './TopBar';
-import { AboutDialog, HostFailure, SettingsDialog, HistoryDialog, ShortcutsDialog } from './Dialogs';
+import { HostFailure } from './HostFailureDialog';
+import { LibraryView } from './LibraryView';
 import { ExportPage } from '../export/ExportPage';
 import { PanelResize } from '../controls/PanelResize';
-import { LibraryView } from './LibraryView';
 import { ModuleBar } from './ModuleBar';
 import { useLibrary } from '../state/library';
+
+const SettingsDialog = lazy(() => import('./Dialogs').then((m) => ({ default: m.SettingsDialog })));
+const AboutDialog = lazy(() => import('./Dialogs').then((m) => ({ default: m.AboutDialog })));
+const ShortcutsDialog = lazy(() => import('./Dialogs').then((m) => ({ default: m.ShortcutsDialog })));
+const HistoryDialog = lazy(() => import('./Dialogs').then((m) => ({ default: m.HistoryDialog })));
 
 export function EditorWindow() {
   const left = useSettings((s) => s.leftCollapsed);
   const right = useSettings((s) => s.rightCollapsed);
   const strip = useSettings((s) => s.filmstripCollapsed);
   const batch = useSession((s) => s.batchExporting);
-  const dialogOpen = useSession((s) => s.settingsOpen || s.aboutOpen || s.historyOpen || s.shortcutsOpen);
+  const settingsOpen = useSession((s) => s.settingsOpen);
+  const aboutOpen = useSession((s) => s.aboutOpen);
+  const shortcutsOpen = useSession((s) => s.shortcutsOpen);
+  const historyOpen = useSession((s) => s.historyOpen);
+  const dialogOpen = settingsOpen || aboutOpen || shortcutsOpen || historyOpen;
   const libraryOpen = useLibrary((s) => s.open);
   return (
     <>
@@ -41,10 +51,12 @@ export function EditorWindow() {
         </main>
         {right ? <div /> : <RightRail />}
       </div>
-      <SettingsDialog />
-      <AboutDialog />
-      <ShortcutsDialog />
-      <HistoryDialog />
+      <Suspense fallback={null}>
+        {settingsOpen && <SettingsDialog />}
+        {aboutOpen && <AboutDialog />}
+        {shortcutsOpen && <ShortcutsDialog />}
+        {historyOpen && <HistoryDialog />}
+      </Suspense>
       <ExportPage editorVisible={!libraryOpen && !dialogOpen} />
       {libraryOpen && <LibraryView />}
     </>

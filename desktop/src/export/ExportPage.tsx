@@ -7,7 +7,7 @@ import { useFramePaperStyle } from '../state/borders';
 // The batch freezes settings before its first export and leaves the editor
 // on the same photograph. The host opens private frames one at a time.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section } from '../controls/controls';
 import { t, tz } from '../i18n';
 import { platform, baseName } from '../platform';
@@ -25,7 +25,7 @@ import { captureExportFrames, exportCube, exportFrame, renderProof, hostWrites, 
 import { runBatch } from './batchRunner';
 import { packPort, type PackPreset } from '../ports/packs';
 import { packedExportRecipe, packedWatermark } from './packRecipes';
-import { CollageDialog } from './CollageDialog';
+const CollageDialog = lazy(() => import('./CollageDialog').then((m) => ({ default: m.CollageDialog })));
 import { instantCaptionSettings } from './captionSettings';
 import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
 
@@ -808,7 +808,11 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           ))}
         </aside>
       </div>
-      {collageOpen && <CollageDialog frames={frames} onClose={() => setCollageOpen(false)} />}
+      {collageOpen && (
+        <Suspense fallback={null}>
+          <CollageDialog frames={frames} onClose={() => setCollageOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

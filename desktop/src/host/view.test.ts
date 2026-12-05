@@ -74,4 +74,11 @@ describe('Host.renderView', () => {
     expect((await host.renderView('s1', 'live', options())).format).toBe('rgba16');
     expect(request.mock.calls[0]![1].format).toBe('rgba16');
   });
+
+  it('honours an explicit rgba8 format request even when the host supports rgba16', async () => {
+    const request = vi.fn().mockResolvedValue(response(12));
+    const host = new Host({ request, state: async () => ({ phase: 'ready', hello: { view_formats: ['rgba8', 'rgba16'] } }) } as unknown as Transport);
+    expect((await host.renderView('s1', 'live', { ...options(), format: 'rgba8' })).format).toBe('rgba8');
+    expect(request.mock.calls[0]![1].format).toBe('rgba8');
+  });
 });

@@ -43,6 +43,7 @@ export interface RenderViewOptions {
   readonly params?: WireParams;
   readonly progress_id?: string;
   readonly no_film?: boolean;
+  readonly format?: 'rgba8' | 'rgba16';
 }
 
 export interface RenderReply extends HostImage {

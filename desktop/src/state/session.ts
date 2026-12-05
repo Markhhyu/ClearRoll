@@ -449,6 +449,10 @@ function wireParams(p: FilmParams) {
 
 export function hostViews(): boolean { return !!get().hello?.methods?.includes('render_view'); }
 
+function viewFormatFor(s: Pick<SessionState, 'hello'>, tier: 'live' | 'full'): 'rgba8' | 'rgba16' {
+  return tier === 'full' && s.hello?.view_formats?.includes('rgba16') ? 'rgba16' : 'rgba8';
+}
+
 /** Only bounded fit pictures go to disk. Their exact render snapshot is part
  * of the key; they can warm the display but can never satisfy engine work. */
 function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, tier: 'full' | 'live' = 'full'): DisplayCacheDescriptor | null {
@@ -462,7 +466,7 @@ function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, ti
   const profilePacks = kind === 'print' && !s.sidecar.noFilm ? profileRefs(s.sidecar) : [];
   return { kind, sources: [s.selection, ...(s.pair ? PAIR_SIDES.flatMap((side) => s.pair![side] ? [s.pair![side]!.path] : []) : [])],
     configuration: { version: 3, decode: canonicalDecode(s.sidecar.decode), pair, display: s.displaySpace,
-      format: s.hello?.view_formats?.includes('rgba16') && kind === 'print' ? 'rgba16' : 'rgba8', longEdge,
+      format: kind === 'print' ? viewFormatFor(s, tier) : 'rgba8', longEdge,
       ...(kind === 'print' || pair ? { params: wireParams(s.sidecar.params) } : {}),
       ...(profilePacks.length ? { profilePacks } : {}),
       ...(kind === 'print' ? { tier, noFilm: s.sidecar.noFilm, adjustments: s.sidecar.adjustments,
@@ -555,7 +559,8 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
     ...(s.sidecar.noFilm ? { no_film: true } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm),
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
-    display: s.displaySpace, generation: gen, long_edge: longEdgeOverride ?? viewLongEdge(s) });
+    display: s.displaySpace, generation: gen, long_edge: longEdgeOverride ?? viewLongEdge(s),
+    format: viewFormatFor(s, tier) });
   platform().log('info', 'session: render_view ' + tier + ' ' + image.width + 'x' + image.height + ' request ' + Math.round(performance.now() - renderStarted) + ' ms');
   if (gen === renderScheduler.current && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
   if (gen === renderScheduler.current && get().engineSession === sid) {
@@ -832,7 +837,7 @@ async function refreshThumb() {
     ...(s.sidecar.noFilm ? { no_film: true } : {}),
     adjustments: s.sidecar.adjustments, geometry: GEOMETRY_DEFAULT,
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
-    display: 'srgb', generation: gen, long_edge: THUMB_EDGE,
+    display: 'srgb', generation: gen, long_edge: THUMB_EDGE, format: 'rgba8',
   }) : frameImages.print;
   if (gen !== renderScheduler.current || get().selection !== s.selection) return;
   const url = await makeThumbFromPrint(img);

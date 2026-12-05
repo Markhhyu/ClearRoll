@@ -3,12 +3,13 @@
 //   Post-Dev: White Balance · Exposure · Curve · Color Balance (Layer 2)
 
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, SegmentedSwitch, ToggleRow, signed } from '../controls/controls';
 import { INSTANT_PAPER_GROUPS, instantFrameFamily, instantPaperStyle } from '@shared/instantFrame';
 import { usePaperStyles } from '../state/borders';
 import { isChinese, t, tz } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
-import { editRadialMask, editBrushMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, setAdjustments, setDecode, setFrameBorder, setFilmFrame, setFilmSide, setPages, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
+import { editRadialMask, editBrushMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, sessionStore, setAdjustments, setDecode, setFrameBorder, setFilmFrame, setFilmSide, setPages, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
 import { settingsStore, useSettings } from '../state/settings';
 import { InstantCaptionEditor } from './InstantCaptionEditor';
 import { InstantPrintFit } from './InstantPrintFit';
@@ -241,15 +242,32 @@ function LatitudePlot({ reply }: { reply: LatitudeReply | null }) {
 function CameraSection() {
   const tool = useSession((s) => s.tool);
   const pickerReady = useSession(() => canPickNeutral());
-  const state = useSession((s) => s);
-  const p = cameraParams(state), focus = pairFocus(state), hole = focus ? state.pair?.[focus] : null;
+  const slice = useSession(useShallow((s) => ({
+    pair: s.pair,
+    pairLayer: s.pairLayer,
+    pairInfo: s.pairInfo,
+    metadata: s.metadata,
+    params: s.sidecar.params,
+    decode: s.sidecar.decode,
+    geometry: s.sidecar.geometry,
+    noFilm: s.sidecar.noFilm,
+    gate: s.gate,
+    engineSession: s.engineSession,
+    selection: s.selection,
+    redecoding: s.redecoding,
+    exposureReadings: s.exposureReadings,
+    helloMethods: s.hello?.methods,
+    batchExporting: s.batchExporting,
+  })));
+  const state = sessionStore.getState();
+  const p = cameraParams(state), focus = pairFocus(state), hole = focus ? slice.pair?.[focus] : null;
   const ae = aeMethodOf(p);
   const baseline = cameraExposureBaseline(state), total = cameraExposureTotal(state);
   // Keep the track fixed while ordinary values move. Expand only for an
   // existing exposure outside the normal range; the baseline itself moves.
   const span = Math.max(hole ? 5 : 8, Math.ceil(Math.abs(total ?? 0)));
-  const lens = (focus ? state.pairInfo?.[focus]?.metadata : state.metadata)?.lens_correction;
-  const lensReady = lens?.available === true && !!state.hello?.methods?.includes(state.pair ? 'update_pair' : 'redecode') && !state.batchExporting;
+  const lens = (focus ? slice.pairInfo?.[focus]?.metadata : slice.metadata)?.lens_correction;
+  const lensReady = lens?.available === true && !!slice.helloMethods?.includes(slice.pair ? 'update_pair' : 'redecode') && !slice.batchExporting;
   const lensReason = lens?.reason ? hostMessage(lens.reason) : tz('No matching lens profile is available for this photograph.', '此照片没有匹配的镜头配置文件。');
   const lensParts = lens ? [lens.distortion && tz('distortion', '畸变'), lens.tca && tz('colour fringing', '横向色差'), lens.vignetting && tz('vignetting', '暗角')].filter(Boolean).join(' · ') : '';
   const wb = useWhiteBalance();
@@ -920,11 +938,20 @@ function ImagingSection() {
 // ----------------------------------------------------------- Scene Placement
 
 function ScenePlacementSection() {
-  const s = useSession((s) => s);
-  const sl = s.sidecar.params.sceneLatitude, l = s.latitude;
-  const unsupported = unsupportedReason('scene_latitude_mapping', s.gate.sceneLatitude);
+  const s = useSession(useShallow((st) => ({
+    params: st.sidecar.params,
+    noFilm: st.sidecar.noFilm,
+    latitude: st.latitude,
+    gateSceneLatitude: st.gate.sceneLatitude,
+    batchExporting: st.batchExporting,
+    redecoding: st.redecoding,
+    engineSession: st.engineSession,
+    selection: st.selection,
+  })));
+  const sl = s.params.sceneLatitude, l = s.latitude;
+  const unsupported = unsupportedReason('scene_latitude_mapping', s.gateSceneLatitude);
   const ready = placementReady();
-  const reason = unsupported ?? (s.sidecar.noFilm ? tz('Scene placement is unavailable while film simulation is bypassed.', '不应用胶片模拟时不使用场景置位。') : s.sidecar.params.digitalIntermediate && !s.sidecar.params.scanFilm
+  const reason = unsupported ?? (s.noFilm ? tz('Scene placement is unavailable while film simulation is bypassed.', '不应用胶片模拟时不使用场景置位。') : s.params.digitalIntermediate && !s.params.scanFilm
     ? tz('Scene placement is unavailable in Digital Intermediate mode.', '数字中间片模式不使用场景置位。')
     : ready ? null : l.failure ?? tz('Waiting for the scene latitude measurement…', '正在等待场景宽容度测量…'));
   const row = (side: PlacementSide) => {
@@ -939,7 +966,7 @@ function ScenePlacementSection() {
     </div>;
   };
   return (
-    <Section id="scenePlacement" title={t('sectionScenePlacement')} unsupported={unsupported} onReset={resetScenePlacement} resetHelp={t('helpResetPlacement')} resetEnabled={s.gate.sceneLatitude && (sl.active || sl.highlightPullBack > 0 || sl.shadowPullBack > 0)}>
+    <Section id="scenePlacement" title={t('sectionScenePlacement')} unsupported={unsupported} onReset={resetScenePlacement} resetHelp={t('helpResetPlacement')} resetEnabled={s.gateSceneLatitude && (sl.active || sl.highlightPullBack > 0 || sl.shadowPullBack > 0)}>
       {reason && !unsupported && <p className="caption">{reason}</p>}
       {row('highlight')}{row('shadow')}
     </Section>

@@ -6,9 +6,9 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useState } from 'react';
 import { PillMenu, ToggleRow } from '../controls/controls';
 import { t, tz } from '../i18n';
-import { hostMessage } from '../i18n/hostMessages';
 import { host } from '../host/client';
 import { platform, type AppPaths } from '../platform';
+export { HostFailure } from './HostFailureDialog';
 import { historyJump, recomputeFilmFormat, requestPrint, setPages, useSession, sessionStore } from '../state/session';
 import { INTERFACE_SCALES, PREVIEW_EDGES, settingsStore, useSettings, SETTINGS_DEFAULT } from '../state/settings';
 import { featureGate } from '@shared/params';
@@ -44,6 +44,11 @@ function Frame({ open, onClose, title, children, actions, testId }: { open: bool
 
 export function SettingsDialog() {
   const open = useSession((s) => s.settingsOpen);
+  if (!open) return null;
+  return <SettingsDialogContent />;
+}
+
+function SettingsDialogContent() {
   const page = useSettings((s) => s.settingsPage);
   const st = useSettings((s) => s);
   const hello = useSession((s) => s.hello);
@@ -54,17 +59,15 @@ export function SettingsDialog() {
   const [diagnosticPaths, setDiagnosticPaths] = useState(false);
   const [diagnosticNotice, setDiagnosticNotice] = useState('');
   useEffect(() => {
-    if (open) {
-      void platform().appPaths().then(setPaths);
-      void host()
-        .diagnostics()
-        .then((d) => setDiag(JSON.stringify(d, null, 1)))
-        .catch(() => {});
-    }
-  }, [open, page]);
+    void platform().appPaths().then(setPaths);
+    void host()
+      .diagnostics()
+      .then((d) => setDiag(JSON.stringify(d, null, 1)))
+      .catch(() => {});
+  }, [page]);
   const set = settingsStore.getState().set;
   return (
-    <Frame open={open} onClose={() => setPages({ settingsOpen: false })} title={tz('Settings', '设置')} testId="settings">
+    <Frame open onClose={() => setPages({ settingsOpen: false })} title={tz('Settings', '设置')} testId="settings">
       <div className="tabs">
         {(['general', 'rendering', 'memory', 'diagnostics', 'agents', 'packs'] as const).map((p) => (
           <button key={p} className={page === p ? 'on' : ''} onClick={() => set('settingsPage', p)}>
@@ -192,7 +195,7 @@ export function SettingsDialog() {
         )}
         {page === 'diagnostics' && (
           <>
-            {open && <DiagnosticSettings paths={paths} hello={hello} includePaths={diagnosticPaths} />}
+            <DiagnosticSettings paths={paths} hello={hello} includePaths={diagnosticPaths} />
             <div className="settings-group">
               <h3>{tz('This session', '本次会话')}</h3>
               <div className="caption">
@@ -249,9 +252,9 @@ export function SettingsDialog() {
             </div>
           </>
         )}
-        {open && page === 'memory' && <MemorySettings />}
-            {open && page === 'agents' && <AgentsSettings />}
-            {open && page === 'packs' && <PacksSettings />}
+        {page === 'memory' && <MemorySettings />}
+        {page === 'agents' && <AgentsSettings />}
+        {page === 'packs' && <PacksSettings />}
       </div>
     </Frame>
   );
@@ -301,70 +304,6 @@ export function AboutDialog() {
         ))}
       </div>
     </Frame>
-  );
-}
-
-/** The engine failed to start or keeps dying: say so, in words, with the log tail. */
-export function HostFailure() {
-  const st = useSession((s) => s.hostState);
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [tail, setTail] = useState<string>('');
-  const failed = st.phase === 'failed';
-  useEffect(() => {
-    if (!failed) return;
-    // The host's own stderr: where a driver says what it could not do.
-    void host()
-      .diagnostics()
-      .then((d) => setTail(((d as { stderr_tail?: string[] }).stderr_tail ?? []).join('\n')))
-      .catch(() => {});
-  }, [failed]);
-  if (st.phase === 'restarting')
-    return (
-      <div className="host-banner" role="status">
-        {tz('The engine stopped and is being restarted…', '引擎已停止，正在重启…')}
-      </div>
-    );
-  if (st.phase !== 'failed') return null;
-  const detail = tail || st.detail || '';
-  const vulkan = /vulkan|\bvk|no .*device|GPU/i.test(st.reason + ' ' + detail);
-  return (
-    <Dialog.Root open>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog" data-testid="host-failure" aria-describedby={undefined}>
-          <Dialog.Title asChild>
-            <h2>{tz('The render engine could not start', '渲染引擎无法启动')}</h2>
-          </Dialog.Title>
-          <div className="dialog-body">
-            <p>{hostMessage(st.reason)}</p>
-            {vulkan && (
-              <p className="caption">
-                {tz(
-                  'ClearRoll renders on the GPU through Vulkan. Make sure a Vulkan driver is installed for your graphics card (on Linux: mesa-vulkan-drivers or your vendor’s driver; on Windows: the latest driver from your GPU vendor), then restart the engine.',
-                  'ClearRoll 通过 Vulkan 在 GPU 上渲染。请确认已为显卡安装 Vulkan 驱动（Linux：mesa-vulkan-drivers 或厂商驱动；Windows：显卡厂商的最新驱动），然后重启引擎。',
-                )}
-              </p>
-            )}
-            {detail && (
-              <details open={detailOpen} onToggle={(e) => setDetailOpen((e.target as HTMLDetailsElement).open)}>
-                <summary>{tz('Engine log', '引擎日志')}</summary>
-                <div className="mono" style={{ maxHeight: 220, overflow: 'auto' }}>
-                  {detail}
-                </div>
-              </details>
-            )}
-          </div>
-          <div className="dialog-actions">
-            <button className="btn" onClick={() => void platform().appPaths().then((p) => platform().reveal(p.logs))}>
-              {tz('Show logs', '显示日志')}
-            </button>
-            <button className="btn primary" onClick={() => void host().restart()}>
-              {tz('Restart engine', '重启引擎')}
-            </button>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
   );
 }
 
