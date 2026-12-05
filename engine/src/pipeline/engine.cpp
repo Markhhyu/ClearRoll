@@ -1992,6 +1992,7 @@ static bool pair_layers(spk_session* session, const Tier& tier, const Image& sou
         Json identity=Json::object();identity.set("source_color_space",Json(std::string("ProPhoto RGB")));
         identity.set("target_color_space",Json(std::string("ProPhoto RGB")));
         view::Request q; q.rgba16=true; q.target_space="ProPhoto RGB";
+        q.pixel_sink=nullptr; q.pixel_sink_ctx=nullptr;
         auto grade=[&](const Image& input,const Json& adjustments,Image& output) {
             q.adjustments=adjustments; view::Result timing;
             const bool ok=view::process(gpu,input,q,identity,nullptr,0,timing,error,di_lut,di_lut?65:0,&output);
@@ -2163,6 +2164,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         // Post-Dev and display/output RGB transforms never touch its codes.
         Request raw = request; raw.adjustments = Json::object(); raw.adjustments.set("enabled", Json(false));
         raw.export_intent = false; raw.proof_long_edge = 0; raw.rgba16 = true; raw.output_channels = 4;
+        raw.pixel_sink = nullptr; raw.pixel_sink_ctx = nullptr;
         raw.target_space = "ProPhoto RGB";
         Json identity = Json::object(); identity.set("source_color_space", Json("ProPhoto RGB"));
         identity.set("target_color_space", Json("ProPhoto RGB"));
@@ -2224,7 +2226,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         MemoryEstimateTrace trace(session, request.export_intent ? "output-export" : "output-view",
                                   "miss", packed_print, MemoryEstimateTrace::kObserveOnly);
         trace.success = process(gpu, packed_print, final_request, transform, cmax, count, result, error, final_lut, final_lut ? 65 : 0);
-        trace.output_payload_bytes = result.pixels.size();
+        trace.output_payload_bytes = result.pixel_bytes ? result.pixel_bytes : result.pixels.size();
         if (!trace.success) return false;
     }
     result.print_ms += pair_print_ms; result.post_ms += pair_post_ms;

@@ -254,9 +254,17 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         // unused scratch. Small previews retain their normal warm pool.
         if(!gpu->trim_idle_for_phase(finished_float_bytes,0,error))return false;
         result.post_ms=ms(started);
-        auto read=Clock::now();result.pixels.resize(padded_bytes);
-        if(!gpu->read(packed.get(),0,result.pixels.data(),padded_bytes,error))return false;
-        result.pixels.resize(bytes);
+        auto read=Clock::now();
+        uint8_t* sink_dst=req.pixel_sink?req.pixel_sink(req.pixel_sink_ctx,bytes,padded_bytes):nullptr;
+        if(sink_dst){
+            if(!gpu->read(packed.get(),0,sink_dst,padded_bytes,error))return false;
+            result.used_pixel_sink=true;
+        }else{
+            result.pixels.resize(padded_bytes);
+            if(!gpu->read(packed.get(),0,result.pixels.data(),padded_bytes,error))return false;
+            result.pixels.resize(bytes);
+        }
+        result.pixel_bytes=bytes;
         result.readback_ms=ms(read);result.width=w;result.height=h;result.source_width=print.w;result.source_height=print.h;
         return true;
     }catch(const std::exception& e){error=e.what();return false;}

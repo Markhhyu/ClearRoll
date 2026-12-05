@@ -30,6 +30,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, watch};
 
+use crate::frame_transport::FramePayload;
 use crate::{framing, shm_ring::ShmRing};
 
 /// How many restarts inside `RESTART_WINDOW` before the core gives up and
@@ -43,7 +44,7 @@ const STDERR_TAIL: usize = 80;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A reply as the core hands it on: the full response header and the payload.
-pub type Reply = Result<(Value, Vec<u8>), HostError>;
+pub type Reply = Result<(Value, FramePayload), HostError>;
 
 #[derive(Debug, Clone)]
 pub struct HostError {
@@ -343,21 +344,21 @@ impl HostManager {
             tauri::async_runtime::spawn(async move {
                 loop {
                     match framing::read_frame(&mut stdout).await {
-                        Ok(Some((mut header, mut payload))) => {
-                            if payload.is_empty() {
+                        Ok(Some((mut header, payload))) => {
+                            let frame_payload = if payload.is_empty() {
                                 if let Some(meta) = header.get("_shm").and_then(Value::as_object) {
                                     let slot = meta.get("slot").and_then(Value::as_u64);
                                     let len = meta.get("len").and_then(Value::as_u64);
                                     match (shm_reader.as_ref(), slot, len) {
-                                        (Some(ring), Some(s), Some(l)) => match ring.read_slot(s as usize, l as usize) {
-                                            Ok(bytes) => {
-                                                payload = bytes;
+                                        (Some(ring), Some(s), Some(l)) => match ring.take_lease(s as usize, l as usize) {
+                                            Ok(lease) => {
                                                 if let Some(obj) = header.as_object_mut() {
                                                     obj.remove("_shm");
                                                 }
+                                                FramePayload::Shm(lease)
                                             }
                                             Err(e) => {
-                                                log::error!(target: "host", "shared memory read failed: {e}");
+                                                log::error!(target: "host", "shared memory lease failed: {e}");
                                                 break;
                                             }
                                         },
@@ -366,9 +367,13 @@ impl HostManager {
                                             break;
                                         }
                                     }
+                                } else {
+                                    FramePayload::Owned(payload)
                                 }
-                            }
-                            me.dispatch(generation, header, payload);
+                            } else {
+                                FramePayload::Owned(payload)
+                            };
+                            me.dispatch(generation, header, frame_payload);
                         }
                         Ok(None) => break,
                         Err(e) => {
@@ -436,7 +441,7 @@ impl HostManager {
         self.set_state(json!({"phase": "failed", "reason": reason, "detail": detail}));
     }
 
-    fn dispatch(&self, generation: u64, header: Value, payload: Vec<u8>) {
+    fn dispatch(&self, generation: u64, header: Value, payload: FramePayload) {
         if let Some(id) = header.get("id").and_then(Value::as_u64) {
             self.pending.lock().unwrap().complete(generation, id as u32, Ok((header, payload)));
         } else if let Some(ev) = header.get("event").and_then(Value::as_str) {
@@ -735,9 +740,9 @@ mod tests {
         // The GUI has already received its timeout. Its actual native job is
         // still running and a second process must remain excluded.
         assert!(agent_files::acquire(&root).is_err());
-        requests.complete(3, 7, Ok((json!({"ok":true}), vec![])));
+        requests.complete(3, 7, Ok((json!({"ok":true}), vec![].into())));
         assert!(agent_files::acquire(&root).is_err());
-        requests.complete(4, 7, Ok((json!({"ok":true}), vec![])));
+        requests.complete(4, 7, Ok((json!({"ok":true}), vec![].into())));
         drop(agent_files::acquire(&root).unwrap());
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -780,7 +785,7 @@ mod tests {
         assert!(new_rx.try_recv().is_err());
         assert!(agent_files::acquire(&root).is_err());
         // Late output from the old process must not settle the new request.
-        requests.complete(11, 1, Ok((json!({"ok":true}), vec![])));
+        requests.complete(11, 1, Ok((json!({"ok":true}), vec![].into())));
         assert!(new_rx.try_recv().is_err());
         requests.exited(12, "new host was reaped");
         assert_eq!(new_rx.await.unwrap().unwrap_err().code, "host_exited");

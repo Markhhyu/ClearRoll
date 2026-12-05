@@ -94,11 +94,20 @@ void log_line(int level, const std::string& text) {
 std::mutex g_out_mutex;
 spkhost::ShmWriter g_shm;
 
-void write_frame(Json header, const void* payload = nullptr, size_t payload_len = 0) {
+void write_frame(Json header, const void* payload = nullptr, size_t payload_len = 0,
+                 spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
     std::lock_guard<std::mutex> lock(g_out_mutex);
     uint32_t shm_slot = 0;
-    if (payload && payload_len >= spkhost::ShmWriter::kMinPayloadBytes &&
-        g_shm.try_write(payload, payload_len, shm_slot)) {
+    if (prewritten_shm && prewritten_shm->valid()) {
+        Json shm = Json::object();
+        shm.set("slot", Json(double(prewritten_shm->slot())));
+        shm.set("len", Json(double(prewritten_shm->payload_bytes())));
+        header.set("_shm", std::move(shm));
+        prewritten_shm->publish();
+        payload = nullptr;
+        payload_len = 0;
+    } else if (payload && payload_len >= spkhost::ShmWriter::kMinPayloadBytes &&
+               g_shm.try_write(payload, payload_len, shm_slot)) {
         Json shm = Json::object();
         shm.set("slot", Json(double(shm_slot)));
         shm.set("len", Json(double(payload_len)));
@@ -141,12 +150,13 @@ struct HostError {
 Json number(double v) { return Json(v); }
 Json str(const std::string& s) { return Json(s); }
 
-void respond_ok(uint32_t id, Json result, const void* payload = nullptr, size_t n = 0) {
+void respond_ok(uint32_t id, Json result, const void* payload = nullptr, size_t n = 0,
+                spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
     Json h = Json::object();
     h.set("id", number(id));
     h.set("ok", Json(true));
     h.set("result", std::move(result));
-    write_frame(h, payload, n);
+    write_frame(h, payload, n, prewritten_shm);
 }
 
 void respond_error(uint32_t id, const std::string& code, const std::string& message) {
@@ -1675,7 +1685,8 @@ void log_node_timings(spk_session* session) {
     if (reply) spk_string_free(reply);
 }
 
-Json m_render_view(const Request& q, std::vector<uint8_t>& payload) {
+Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
+                   spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
     const auto started = Clock::now();
     auto s = find_session(q.params);
     auto req = view_request(q.params, false);
@@ -1709,6 +1720,12 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload) {
             subject_source.rgb ? &subject_source : nullptr, req.local_layers, &local.mask_ms);
         if (gpu_local) local.mask_ms += 0.0;
     }
+    if (prewritten_shm && (local_layers.empty() || gpu_local)) {
+        req.pixel_sink = [](void* ctx, size_t bytes, size_t padded_bytes) -> uint8_t* {
+            return static_cast<spkhost::ShmSlotGuard*>(ctx)->reserve(bytes, padded_bytes);
+        };
+        req.pixel_sink_ctx = prewritten_shm;
+    }
     spk::view::Result v;
     std::string error;
     if (!spk::view::render(s->handle, req, v, error)) {
@@ -1716,6 +1733,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload) {
     }
     log_node_timings(s->handle);
     check_cancelled();
+    if (!v.used_pixel_sink && prewritten_shm) prewritten_shm->abort();
     Json img = Json::object();
     img.set("width", number(v.width)); img.set("height", number(v.height));
     img.set("source_width", number(v.source_width)); img.set("source_height", number(v.source_height));
@@ -2733,6 +2751,7 @@ Json m_export_di(const Request& q) {
 
 void dispatch(const Request& q) {
     std::vector<uint8_t> payload;
+    spkhost::ShmSlotGuard prewritten_shm(&g_shm);
     Json result;
     const std::string& m = q.method;
     const auto dispatch_started = Clock::now();
@@ -2753,7 +2772,7 @@ void dispatch(const Request& q) {
     else if (m == "get_params") result = m_get_params(q);
     else if (m == "solve") result = m_solve(q);
     else if (m == "render") result = m_render(q, payload);
-    else if (m == "render_view") result = m_render_view(q, payload);
+    else if (m == "render_view") result = m_render_view(q, payload, &prewritten_shm);
     else if (m == "render_source") result = m_render_source(q, payload);
     else if (m == "pick_neutral") result = m_pick_neutral(q);
     else if (m == "export_frame") result = m_export_frame(q);
@@ -2773,7 +2792,7 @@ void dispatch(const Request& q) {
         result = Json::object();
     }
     else throw HostError{"unsupported", "unknown method '" + m + "'"};
-    respond_ok(q.id, std::move(result), payload.data(), payload.size());
+    respond_ok(q.id, std::move(result), payload.data(), payload.size(), &prewritten_shm);
     log_line(1, "request " + m + " " + std::to_string(ms_since(dispatch_started)) + " ms");
 }
 
