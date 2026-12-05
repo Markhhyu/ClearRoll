@@ -48,7 +48,7 @@ const LICENSES: [&str; 7] = ["CC-BY-SA-4.0", "CC-BY-4.0", "CC0-1.0", "MIT", "Apa
 const PROVENANCE: [&str; 4] = ["measured", "estimated", "community", "unsourced"];
 
 pub(crate) fn packs_root(app: &AppHandle) -> Result<PathBuf, String> {
-    let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("Packs");
+    let root = crate::resolve_app_data_dir(app)?.join("Packs");
     fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     Ok(root)
 }

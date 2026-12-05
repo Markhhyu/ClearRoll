@@ -80,6 +80,7 @@ import { RadialMaskOverlay } from './RadialMaskOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
 import { clampZoom } from '@shared/zoom';
 import { alignLayoutToTexture, cardStrips, computeLayout, type Layout } from './layout';
+import { recordCanvasDraw, recordHistogramSource, recordRenderer } from '../state/telemetry';
 
 // The surround is the colour the GL viewport is cleared to, so it is the empty
 // area around the picture and what an unselected canvas shows. It used to match
@@ -228,6 +229,7 @@ export function Canvas() {
         instance = r;
         rendererRef.current = r;
         noteTextureLimit(r.maxTexture);
+        recordRenderer({ backend: r.backend, displayPrecision: r.displayPrecision, hdrMode: r.hdrMode, maxTexture: r.maxTexture });
         setRendererReady((v) => v + 1);
       },
       (e: unknown) => {
@@ -255,6 +257,12 @@ export function Canvas() {
     const refresh = () => {
       renderer.setHdr(hdr.matches);
       noteDisplaySpace(renderer.setDisplaySpace(resolveDisplaySpace(previewGamut, p3, gamut.matches)));
+      recordRenderer({
+        backend: renderer.backend,
+        displayPrecision: renderer.displayPrecision,
+        hdrMode: renderer.hdrMode,
+        maxTexture: renderer.maxTexture,
+      });
       const rect = wrap.current?.getBoundingClientRect();
       if (rect) setSize((old) => {
         const dpr = window.devicePixelRatio || 1;
@@ -374,6 +382,7 @@ export function Canvas() {
       surround: SURROUND,
     };
     r.draw(state);
+    recordCanvasDraw();
     notePreviewDrawn();
   }, [rendererReady, imageVersion, displaySpace, layout?.zoom, layout?.offset.x, layout?.offset.y, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
@@ -420,9 +429,11 @@ export function Canvas() {
         if (cancelled || outputSeq.current !== seq) return;
         publishOutput(wantPixels && px ? { width: w, height: h, data: px, colorSpace: r.displaySpace } : null);
         if (precomputedHist) {
+          recordHistogramSource(true);
           publishHistogram(precomputedHist);
           setHistogram(precomputedHist);
         } else if (px) {
+          recordHistogramSource(false);
           void histogramOf(px).then((hist) => {
             if (!cancelled && outputSeq.current === seq) {
               publishHistogram(hist);

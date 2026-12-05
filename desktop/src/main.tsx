@@ -93,6 +93,8 @@ void bootLibrary();
   void bootPackBorders();
 
 // For the layout harness and for debugging from the webview inspector.
+import { initTestBridge } from './app/testBridge';
 import { sessionStore } from './state/session';
 import { frameImages } from './state/frames';
 (window as unknown as Record<string, unknown>).__spk = { sessionStore, settingsStore, frameImages };
+void initTestBridge();

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 #[derive(Debug, Default, serde::Deserialize, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -23,7 +23,7 @@ fn rendering_preferences(root: &Path) -> Result<RenderPreferences, String> {
 }
 #[tauri::command]
 pub fn agent_rendering_set(app: AppHandle, preferences: RenderPreferences) -> Result<(), String> {
-    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let root = crate::resolve_app_data_dir(&app)?;
     // Only app-wide booleans; no image/sidecar access and no workspace lease.
     files::write_atomic(&root.join("Agents/rendering.json"), &serde_json::to_vec(&preferences).map_err(|e| e.to_string())?)
 }
@@ -73,10 +73,10 @@ pub fn status(root: &Path) -> Result<Value, String> {
         "mcp_config":{"mcpServers":{"spektralab":{"command":node,"args":[script,"mcp"]}}}}))
 }
 #[tauri::command]
-pub fn agent_access_get(app: AppHandle) -> Result<Value, String> { status(&app.path().app_data_dir().map_err(|e|e.to_string())?) }
+pub fn agent_access_get(app: AppHandle) -> Result<Value, String> { status(&crate::resolve_app_data_dir(&app)?) }
 #[tauri::command]
 pub fn agent_access_set(app: AppHandle, enabled: bool) -> Result<Value, String> {
-    let root=app.path().app_data_dir().map_err(|e|e.to_string())?;
+    let root=crate::resolve_app_data_dir(&app)?;
     files::write_atomic(&root.join("Agents/access.json"), &serde_json::to_vec(&json!({"enabled":enabled})).unwrap())?;
     status(&root)
 }

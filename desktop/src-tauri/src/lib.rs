@@ -279,7 +279,7 @@ fn workspace_begin(state: State<'_,AppState>)->Result<u64,String>{state.workspac
 fn workspace_end(state: State<'_,AppState>,token:u64)->Result<(),String>{state.workspace.end(token)}
 #[tauri::command]
 fn agent_changes(app:AppHandle)->Result<Value,String>{
-    let root=app.path().app_data_dir().map_err(|e|e.to_string())?;
+    let root=resolve_app_data_dir(&app)?;
     Ok(std::fs::read(root.join("Agents/changed.json")).ok().filter(|b|b.len()<128*1024).and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or(Value::Null))
 }
 
@@ -288,7 +288,7 @@ fn store_path(app: &AppHandle, area: &str, name: &str) -> Result<PathBuf, String
     if !ok(area) || !ok(name) {
         return Err("bad store name".into());
     }
-    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join(area).join(name))
+    Ok(resolve_app_data_dir(app)?.join(area).join(name))
 }
 
 #[tauri::command]
@@ -314,14 +314,77 @@ fn take_launch_paths(state: State<'_, AppState>) -> Vec<String> {
 #[tauri::command]
 fn app_paths(app: AppHandle, state: State<'_, AppState>) -> Value {
     let p = app.path();
+    let app_data = resolve_app_data_dir(&app)
+        .map(|d| d.display().to_string())
+        .unwrap_or_default();
     json!({
-        "appData": p.app_data_dir().map(|d| d.display().to_string()).unwrap_or_default(),
+        "appData": app_data,
         "sidecars": state.sidecars.dir.display().to_string(),
         "logs": app.try_state::<diagnostics::Diagnostics>().map(|d|d.directory.display().to_string()).unwrap_or_default(),
         "home": p.home_dir().map(|d| d.display().to_string()).unwrap_or_default(),
         "pictures": p.picture_dir().map(|d| d.display().to_string()).unwrap_or_default(),
         "os": std::env::consts::OS,
         "version": app.package_info().version.to_string(),
+    })
+}
+
+fn resolve_test_data_root_from(bridge: Option<&str>, dir: Option<&str>) -> Option<PathBuf> {
+    if bridge != Some("1") {
+        return None;
+    }
+    let raw = dir?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(raw);
+    if path.is_absolute() { Some(path) } else { None }
+}
+
+pub fn test_bridge_enabled() -> bool {
+    std::env::var("CLEARROLL_TEST_BRIDGE").ok().as_deref() == Some("1")
+}
+
+pub fn test_data_root() -> Option<PathBuf> {
+    let bridge = std::env::var("CLEARROLL_TEST_BRIDGE").ok();
+    let dir = std::env::var("CLEARROLL_TEST_DATA_DIR").ok();
+    resolve_test_data_root_from(bridge.as_deref(), dir.as_deref())
+}
+
+fn isolated_subdir(name: &str) -> Result<Option<PathBuf>, String> {
+    let Some(root) = test_data_root() else {
+        return Ok(None);
+    };
+    let dir = root.join(name);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(Some(dir))
+}
+
+pub fn resolve_app_data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    if let Some(dir) = isolated_subdir("data")? {
+        return Ok(dir);
+    }
+    app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
+pub fn resolve_app_cache_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    if let Some(dir) = isolated_subdir("cache")? {
+        return Ok(dir);
+    }
+    app.path().app_cache_dir().map_err(|e| e.to_string())
+}
+
+pub fn resolve_app_log_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    if let Some(dir) = isolated_subdir("logs")? {
+        return Ok(dir);
+    }
+    app.path().app_log_dir().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn test_bridge_config() -> Value {
+    json!({
+        "enabled": test_bridge_enabled(),
+        "dataDir": test_data_root().map(|p| p.display().to_string()),
     })
 }
 
@@ -403,8 +466,9 @@ pub fn run() {
 
     // Single instance first, as the plugin requires: a second launch (a file
     // opened from the file manager) hands its paths to the running window.
+    // Disabled when running an isolated test-bridge instance alongside a user window.
     #[cfg(any(target_os = "linux", windows))]
-    {
+    if !test_bridge_enabled() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let paths = file_args(&argv);
             if let Some(w) = app.get_webview_window("main") {
@@ -417,7 +481,7 @@ pub fn run() {
         }));
     }
 
-    builder
+    builder = builder
         .register_uri_scheme_protocol("spkframe", |ctx, request| {
             let id = request.uri().path().trim_start_matches('/').parse::<u64>().ok();
             let payload = id.and_then(|fid| {
@@ -441,12 +505,19 @@ pub fn run() {
             }
         })
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_opener::init());
+
+    if !test_bridge_enabled() {
+        builder = builder.plugin(tauri_plugin_window_state::Builder::default().build());
+    }
+
+    builder
         .setup(|app| {
             let handle = app.handle().clone();
             diagnostics::initialize(&handle)?;
-            let sidecar_dir = app.path().app_data_dir()?.join("Sidecars");
+            let data_dir = resolve_app_data_dir(&handle).map_err(std::io::Error::other)?;
+            let cache_dir = resolve_app_cache_dir(&handle).map_err(std::io::Error::other)?;
+            let sidecar_dir = data_dir.join("Sidecars");
             let host = HostManager::new(handle.clone());
             let argv: Vec<String> = std::env::args().collect();
             app.manage(AppState {
@@ -455,12 +526,12 @@ pub fn run() {
                 sidecars: files::SidecarStore { dir: sidecar_dir },
                 launch_paths: Mutex::new(file_args(&argv)),
                 frames: Arc::new(frame_cache::FrameCache::new(
-                    app.path().app_cache_dir()?.join("Frames-v1"),
-                    app.path().app_data_dir()?.join("display-cache.json"),
+                    cache_dir.join("Frames-v1"),
+                    data_dir.join("display-cache.json"),
                 )),
                 frame_transport: Arc::new(frame_transport::FrameTransport::new()),
                 cache_fingerprint: Arc::new(Mutex::new(None)),
-                workspace: workspace::Workspace::new(app.path().app_data_dir()?),
+                workspace: workspace::Workspace::new(data_dir),
             });
             log::info!("ClearRoll {} starting on {}", app.package_info().version, std::env::consts::OS);
             sync_segmentation_model(&handle);
@@ -555,7 +626,27 @@ pub fn run() {
             path_exists,
             ensure_dir,
             app_paths,
+            test_bridge_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClearRoll");
+}
+
+#[cfg(test)]
+mod test_bridge_tests {
+    use super::resolve_test_data_root_from;
+
+    #[test]
+    fn requires_bridge_opt_in_and_absolute_data_dir() {
+        let abs = if cfg!(windows) { r"C:\Temp\clearroll-test" } else { "/tmp/clearroll-test" };
+        assert_eq!(resolve_test_data_root_from(None, Some(abs)), None);
+        assert_eq!(resolve_test_data_root_from(Some("0"), Some(abs)), None);
+        assert_eq!(resolve_test_data_root_from(Some("1"), None), None);
+        assert_eq!(resolve_test_data_root_from(Some("1"), Some("relative/path")), None);
+        assert_eq!(resolve_test_data_root_from(Some("1"), Some("  ")), None);
+        assert_eq!(
+            resolve_test_data_root_from(Some("1"), Some(abs)),
+            Some(std::path::PathBuf::from(abs))
+        );
+    }
 }
