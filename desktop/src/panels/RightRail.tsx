@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, SegmentedSwitch, ToggleRow, signed } from '../controls/controls';
+import { HelpTip } from '../controls/HelpTip';
 import { INSTANT_PAPER_GROUPS, instantFrameFamily, instantPaperStyle } from '@shared/instantFrame';
 import { usePaperStyles } from '../state/borders';
 import { isChinese, t, tz } from '../i18n';
@@ -80,7 +81,15 @@ export function RightRail() {
   const edited = useSession((s) => shownAdjustments(s).enabled && !isNeutral(shownAdjustments(s)));
   return (
     <aside className="rail right" data-testid="right-rail">
-      <div className="rail-header">{t('railParameters')}</div>
+      <div className="rail-header">
+        {t('railParameters')}
+        <HelpTip
+          text={tz(
+            'Pre-Dev adjusts exposure, white balance and lens feeding the film simulation.\nPost-Dev adjusts tone, colour, local masks and curves on the finished image.',
+            '显影前：调整送入胶片模拟的曝光、白平衡与镜头。\n显影后：调整成片明暗、色彩、局部蒙版与曲线。',
+          )}
+        />
+      </div>
       <SegmentedSwitch
         value={tab}
         onChange={(v) => settingsStore.getState().set('parametersTab', v)}
@@ -91,9 +100,6 @@ export function RightRail() {
       />
       <div className="hairline" />
       <div className="rail-scroll">
-        <p className="caption stage-help">{tab === 'preDev'
-          ? tz('Set the exposure and white balance that feed the film simulation.', '调整送入胶片模拟的曝光和白平衡。')
-          : tz('Fine-tune brightness, colour and local detail on the finished image.', '调整成片的明暗、色彩和局部细节。')}</p>
         {tab === 'preDev' ? (
           <>
             <LatitudeSection />
@@ -284,6 +290,10 @@ function CameraSection() {
     <Section
       id="camera"
       title={t('sectionCamera')}
+      help={tz(
+        'Solve suggests a metering exposure (EV) and this paper’s neutral filter pack; the slider keeps your own exposure until you drag it.',
+        '配光只给出测光 EV 建议与这张相纸的中性滤色片包；曝光滑块仍按你的设置，拖动后才改变。',
+      )}
       onReset={resetCameraExposure}
       resetHelp={t('helpResetFilmExposure')}
       menu={[
@@ -298,12 +308,6 @@ function CameraSection() {
       ]}
     >
       <PillMenu label={t('cameraMetering')} value={ae} options={options} fill onChange={setCameraMetering} testId="metering" />
-      <p className="caption">
-        {tz(
-          'Solve suggests a metering exposure (EV) and this paper’s neutral filter pack; the slider keeps your own exposure until you drag it.',
-          '配光只给出测光 EV 建议与这张相纸的中性滤色片包；曝光滑块仍按你的设置，拖动后才改变。',
-        )}
-      </p>
       {hole && focus && <PillMenu label={tz('Exposure scope', '曝光范围')} value={hole.exposureScope}
         options={[{ value: 'frame', label: tz('Frame', '这一格') }, { value: 'film', label: tz('+ Film', '+ 胶片') }]}
         onChange={(v) => updatePair((p) => ({ ...p, [focus]: { ...p[focus]!, exposureScope: v } }))} />}
@@ -449,6 +453,12 @@ function FilmFormatSection() {
     <Section
       id="filmFormat"
       title={t('filmFormat')}
+      help={instant
+        ? tz(
+            'Shows the paper card around the picture while editing; the export switch decides whether the file carries it.',
+            '编辑时在画面外显示相纸卡片；导出文件是否带卡由导出页开关决定。',
+          )
+        : undefined}
       onReset={() => {
         // The gate overrides the physical frame without replacing its saved
         // controls. An effects reset must leave that held choice intact too.
@@ -565,12 +575,6 @@ function FilmFormatSection() {
             onChange={(v) => settingsStore.getState().set('instantGloss', Math.max(0, Math.min(1, v / 100)))}
             testId="instant-gloss"
           />
-          <div className="caption">
-            {tz(
-              'Shows the paper card around the picture while editing; the export switch decides whether the file carries it.',
-              '编辑时在画面外显示相纸卡片；导出文件是否带卡由导出页开关决定。',
-            )}
-          </div>
         </>
       )}
       <ToggleRow label={t('filmGrain')} on={p.grainActive} onChange={(v) => setParams((q) => ({ ...q, grainActive: v }))} testId="grain-toggle" />
@@ -755,6 +759,10 @@ function ImagingSection() {
     <Section
       id="imaging"
       title={tz('Imaging path', '成像链细节')}
+      help={tz(
+        'Previews skip both lens blurs; judge them on a full render or an export.',
+        '预览会跳过两处镜头模糊，请在整幅渲染或导出时判断。',
+      )}
       onReset={reset}
       resetHelp={tz('Reset the taking lens, the density curve and the scanner.', '重置镜头、密度曲线与扫描设置。')}
     >
@@ -918,12 +926,6 @@ function ImagingSection() {
         reason={tz('Needs the film edge: the carrier only frames an overscanned border.', '需要启用胶片边缘：片夹只决定多出的边框如何呈现。')}
         testId="overscan-carrier"
       />
-      <p className="caption">
-        {tz(
-          'Previews skip both lens blurs; judge them on a full render or an export.',
-          '预览会跳过两处镜头模糊，请在整幅渲染或导出时判断。',
-        )}
-      </p>
           <ToggleRow
         label={tz('Halation keeps highlights intact', '光晕保留高光')}
         sublabel={tz('Off: the halo adds light without dimming the source.', '关：光晕只加光，不压暗光源。')}
@@ -1018,7 +1020,7 @@ function ScanSection() {
 function WhiteBalanceSection() {
   const a = useSession(shownAdjustments);
   return (
-    <Section id="wb2" title={t('sectionWhiteBalance')} trailing={t('statusRightRailWBScope')} onReset={() => setAdjustments((q) => ({ ...q, temperature: 0, tint: 0 }))} resetHelp={t('helpReset')}>
+    <Section id="wb2" title={t('sectionWhiteBalance')} help={t('statusRightRailWBScope')} onReset={() => setAdjustments((q) => ({ ...q, temperature: 0, tint: 0 }))} resetHelp={t('helpReset')}>
       <ScrubSlider label={tz('Temp.', '色温偏移')} value={a.temperature} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#5d7de8,#bbb,#e8c04e)" onChange={(v) => setAdjustments((q) => ({ ...q, temperature: v }))} />
       <ScrubSlider label={tz('Tint', '色调偏移')} value={a.tint} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#62c462,#bbb,#d05bd0)" onChange={(v) => setAdjustments((q) => ({ ...q, tint: v }))} />
     </Section>
@@ -1092,15 +1094,13 @@ function DecodeCurveSection() {
     <Section
       id="decodecurve"
       title={tz('Decode curve', '解码曲线')}
+      help={tz(
+        "A tone curve on the scene before the film, on the latitude plot's axis (stops about mid-grey).",
+        '胶片之前的场景色调曲线，横轴与宽容度图一致（相对中灰的档位）。',
+      )}
       onReset={() => set(DECODE_CURVE_IDENTITY)}
       resetHelp={tz('Back to the identity: the scene as decoded.', '恢复为恒等：解码后的场景原样。')}
     >
-      <p className="caption">
-        {tz(
-          'A tone curve on the scene before the film, on the latitude plot\'s axis (stops about mid-grey).',
-          '胶片之前的场景色调曲线，横轴与宽容度图一致（相对中灰的档位）。',
-        )}
-      </p>
       <div className="row" style={{ gap: 4 }}>
         {CURVE_CHANNELS.map((c) => (
           <button
@@ -1224,6 +1224,7 @@ function ToneMaskSection() {
     <Section
       id="toneMask"
       title={t('sectionToneMask')}
+      help={t('maskCurveCaption')}
       onReset={() => setM(CONTRAST_MASK_DEFAULT)}
       resetHelp={t('helpResetToneMask')}
       unsupported={reason}
@@ -1236,7 +1237,6 @@ function ToneMaskSection() {
         onChange={(v) => setM({ active: v })}
         testId="mask-toggle"
       />
-      <p className="caption">{t('maskCurveCaption')}</p>
       <ScrubSlider
         label={t('maskHighlights')}
         value={m.highlights}
@@ -1358,6 +1358,10 @@ function LocalAdjustmentsSection() {
     <Section
       id="local"
       title={tz('Local Adjustments · Masks', '局部调整 · 蒙版')}
+      help={tz(
+        'Local adjustments are masked grades applied after printing and never alter film or paper curves. Masks are placed in the cropped frame.',
+        '局部调整在印片完成后施加于蒙版区域，不改变负片与相纸曲线。蒙版基于裁剪后的成片定位，调整裁剪会同步移动蒙版。',
+      )}
       onReset={() => { editRadialMask(null); editBrushMask(null); setAdjustments((a) => ({ ...a, local: [] })); }}
       resetHelp={tz('Remove all local adjustments', '移除全部局部调整')}
       resetEnabled={layers.length > 0}
@@ -1372,7 +1376,7 @@ function LocalAdjustmentsSection() {
         <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-background" title={pair ? tz('Unavailable for a half-frame pair', '半格拼接不适用') : undefined} onClick={() => add('subject', true)}>{tz('+ Background mask', '＋背景蒙版')}</button>
       </div>
       {!pair && !modelInstalled && (
-        <div className="local-model-hint" style={{ display: 'flex', flexDirection: 'column', gap: 'calc(4px * var(--ui-scale))' }}>
+        <div className="inline-action-tip" style={{ marginBottom: 6 }}>
           <button
             className="btn"
             data-testid="local-install-model-pack"
@@ -1383,23 +1387,16 @@ function LocalAdjustmentsSection() {
           >
             {tz('Install model pack', '安装模型包')}
           </button>
-          <p className="caption">
-            {tz(
+          <HelpTip
+            text={tz(
               'AI subject segmentation is an optional pack (~88 MB FP16); until installed, subject masks use colour separation.',
               'AI 主体分割为可选内容包（约 88 MB FP16）；安装前将使用颜色分离回退。',
             )}
-          </p>
+          />
         </div>
       )}
-      {pair && <p className="caption">{tz('Subject and background masks are unavailable for a half-frame pair; use linear or radial masks instead.', '半格拼接不使用主体/背景蒙版，请改用线性或径向蒙版。')}</p>}
-      {layers.length === 0 ? (
-        <p className="caption">
-          {tz(
-            'Local adjustments are masked grades the host applies after the print is rendered. They never change the negative or the paper curve.',
-            '局部调整是带蒙版的调色，由宿主在印片渲染完成后施加；不会改变负片和相纸曲线。',
-          )}
-        </p>
-      ) : (
+      {pair && <p className="caption">{tz('Subject/background masks are unavailable for half-frame pairs.', '半格拼接不支持主体/背景蒙版。')}</p>}
+      {layers.length > 0 && (
         <>
           <div className="local-list" data-testid="local-list">
             {layers.map((layer, index) => (
@@ -1441,22 +1438,8 @@ function LocalAdjustmentsSection() {
                   <ScrubSlider label={tz('Brush softness', '笔刷柔度')} value={selected.feather} range={[0.05, 1]} snap={0.05} format={pct} onChange={(v) => update({ feather: v })} />
                   <Checkbox on={selected.brushErase === true} label={tz('Erase', '擦除')}
                     onChange={(on) => update({ brushErase: on })} />
-                  <p className="caption">{tz('Paint on the canvas while this layer is selected. Each drag is one stroke.', '选中此层后在画布上拖动绘制，每一笔是一条 stroke。')}</p>
                 </>
               )}
-              <p className="caption">
-                {selected.kind === 'brush'
-                  ? tz('Only the painted area is graded. If the change looks subtle, increase Brush size or paint more; Erase subtracts coverage.',
-                       '只有涂过的区域参与调色。觉得变化小就加大笔刷或多涂一些；擦除会减掉覆盖。')
-                  : selected.kind === 'linear'
-                  ? tz('Linear gradient: the grade ramps in from one point to another.', '线性渐变：调色沿两点之间的方向渐入。')
-                  : selected.kind === 'subject'
-                    ? selected.invert
-                      ? tz('Background mask: everything outside the separated subject.', '背景蒙版：主体分离之外的区域。')
-                      : tz('The subject is separated from the finished frame automatically; use a background mask for the background.', '主体由当前成片自动分离，背景请用背景蒙版。')
-                    : activeMask === selected.id ? tz('Drag outwards from the centre of the area. Drag the centre dot to move the mask.', '从要调整的位置向外拖出椭圆，拖动中心圆点可以移动蒙版。')
-                    : tz('Radial: the grade is strongest at the centre and fades out.', '径向：中心最强，向外淡出。')}
-              </p>
               <ScrubSlider
                 label={tz('Exposure', '曝光')}
                 value={selected.exposure}
@@ -1498,12 +1481,6 @@ function LocalAdjustmentsSection() {
                   {selected.radiusY !== undefined && <ScrubSlider label={tz('Vertical radius', '纵向半径')} value={selected.radiusY * 100} range={[2, 200]} snap={1} format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ radiusY: v / 100 })} testId="local-radius-y" />}
                 </>
               )}
-              <p className="caption">
-                {tz(
-                  'Masks are placed in the finished frame (after crop and rotation). Moving the crop moves the mask with it.',
-                  '蒙版定位在成片画面（裁剪与旋转之后）；改变裁剪会一起移动蒙版。',
-                )}
-              </p>
             </>
           )}
         </>

@@ -5,6 +5,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useState } from 'react';
 import { PillMenu, ToggleRow } from '../controls/controls';
+import { HelpTip } from '../controls/HelpTip';
 import { t, tz } from '../i18n';
 import { host } from '../host/client';
 import { platform, type AppPaths } from '../platform';
@@ -80,7 +81,10 @@ function SettingsDialogContent() {
         {page === 'general' && (
           <>
             <div className="settings-group">
-              <h3>{t('setLanguage')}</h3>
+              <div className="settings-heading">
+                <h3>{t('setLanguage')}</h3>
+                <HelpTip text={t('setLanguageCaption')} />
+              </div>
               <PillMenu
                 label={t('setLanguage')}
                 value={st.language}
@@ -92,10 +96,12 @@ function SettingsDialogContent() {
                 onChange={(v) => set('language', v)}
                 testId="language"
               />
-              <div className="caption">{t('setLanguageCaption')}</div>
             </div>
             <div className="settings-group">
-              <h3>{t('setInterface')}</h3>
+              <div className="settings-heading">
+                <h3>{t('setInterface')}</h3>
+                <HelpTip text={`${t('setThemeCaption')}\n${t('setScaleCaption')}`} />
+              </div>
               <PillMenu
                 label={t('setTheme')}
                 value={st.theme}
@@ -103,7 +109,6 @@ function SettingsDialogContent() {
                 onChange={(v) => set('theme', v)}
                 testId="theme"
               />
-              <div className="caption">{t('setThemeCaption')}</div>
               <PillMenu label={t('setScale')} value={st.interfaceScale} options={INTERFACE_SCALES.map((s) => ({ value: s, label: `${s} %` }))} onChange={(v) => set('interfaceScale', v)} />
               <div className="row">
                 <button
@@ -123,7 +128,15 @@ function SettingsDialogContent() {
         {page === 'rendering' && (
           <>
             <div className="settings-group">
-              <h3>{tz('Preview', '预览')}</h3>
+              <div className="settings-heading">
+                <h3>{tz('Preview', '预览')}</h3>
+                <HelpTip
+                  text={tz(
+                    "The resolution every interactive edit renders at. The frame's own resolution is rendered separately once an edit settles, so this trades responsiveness while dragging against nothing in the finished picture.",
+                    '每次交互编辑的渲染分辨率。编辑停下后会另外按照片本身的分辨率渲染，所以这里只是拖动时的流畅度，与最终画面无关。',
+                  )}
+                />
+              </div>
               <PillMenu
                 label={tz('Preview', '预览')}
                 value={st.previewLongEdge}
@@ -135,15 +148,17 @@ function SettingsDialogContent() {
                   if (sid) void host().setParams(sid, { preview_long_edge: v }).then(() => requestPrint());
                 }}
               />
-              <div className="caption">
-                {tz(
-                  "The resolution every interactive edit renders at. The frame's own resolution is rendered separately once an edit settles, so this trades responsiveness while dragging against nothing in the finished picture.",
-                  '每次交互编辑的渲染分辨率。编辑停下后会另外按照片本身的分辨率渲染，所以这里只是拖动时的流畅度，与最终画面无关。',
-                )}
-              </div>
             </div>
             <div className="settings-group">
-              <h3>{tz('Batch rendering', '批量渲染')}</h3>
+              <div className="settings-heading">
+                <h3>{tz('Batch rendering', '批量渲染')}</h3>
+                <HelpTip
+                  text={tz(
+                    'The app may use fewer background hosts than requested. It estimates demand from the largest photo and reserves room for the editor. If sizing data is missing, export uses the main host only.',
+                    '应用可能会少启动几个后台宿主。它按最大照片估算开销，并为编辑器预留空间。缺少估算所需信息时，只用主宿主导出。',
+                  )}
+                />
+              </div>
               <PillMenu
                 label={tz('Render hosts', '渲染进程')}
                 value={st.renderPoolWorkers}
@@ -165,15 +180,17 @@ function SettingsDialogContent() {
                 onChange={(v) => set('renderHostBudgetGiB', v)}
                 testId="render-pool-rss-budget"
               />
-              <div className="caption">
-                {tz(
-                  'The app may use fewer background hosts than requested. It estimates demand from the largest photo and reserves room for the editor. If sizing data is missing, export uses the main host only.',
-                  '应用可能会少启动几个后台宿主。它按最大照片估算开销，并为编辑器预留空间。缺少估算所需信息时，只用主宿主导出。',
-                )}
-              </div>
             </div>
             <div className="settings-group">
-              <h3>{tz('Film effects', '胶片效果')}</h3>
+              <div className="settings-heading">
+                <h3>{tz('Film effects', '胶片效果')}</h3>
+                <HelpTip
+                  text={tz(
+                    'Crop re-maps the frame: whether cropping changes physical scale of grain, halation and glare (off keeps true negative scale).\nDecouple effects: shows strength sliders per effect without changing any picture.',
+                    '裁剪重新映射画幅：裁剪是否改变颗粒、光晕与耀光的物理尺度（默认关闭更符合真实物理）。\n分离效果强度：在开关旁显示独立强度滑块，仅切换显示，不改变任何画面。',
+                  )}
+                />
+              </div>
               <ToggleRow
                 label={tz('Crop re-maps the frame', '裁剪重新映射画幅')}
                 on={st.recalculateEffectsAfterCrop}
@@ -182,9 +199,7 @@ function SettingsDialogContent() {
                   queueMicrotask(recomputeFilmFormat);
                 }}
               />
-              <div className="caption">{tz('Whether cropping changes the physical scale of grain, halation and glare. Off — the default, and the physically true answer — the crop shows less of the same negative.', '裁剪是否改变颗粒、光晕与耀光的物理尺度。关闭（默认，也是物理上正确的做法）时，裁剪只是看到同一张负片的更小部分。')}</div>
               <ToggleRow label={tz('Decouple effects', '分离效果强度')} on={st.decoupleEffects} onChange={(v) => set('decoupleEffects', v)} />
-              <div className="caption">{tz('Show a strength for each film effect beside its switch. The strengths belong to the frame: turning this off hides the sliders and changes no picture.', '在每个胶片效果的开关旁显示强度滑块。强度属于照片本身：关闭此项只会隐藏滑块，不会改变任何画面。')}</div>
             </div>
             <div className="settings-group">
               <h3>{tz('Digital Intermediate', '数字中间片')}</h3>
@@ -237,9 +252,11 @@ function SettingsDialogContent() {
               </div>
             </div>
             <div className="settings-group">
-              <h3>{tz('Share diagnostics', '分享诊断')}</h3>
+              <div className="settings-heading">
+                <h3>{tz('Share diagnostics', '分享诊断')}</h3>
+                <HelpTip text={tz('Off by default. The basic report contains versions, GPU and capability information. Paths and logs may contain file names; nothing is uploaded automatically.', '默认关闭。基本报告包含版本、显卡及能力信息；路径和日志可能包含文件名，不会自动上传任何内容。')} />
+              </div>
               <ToggleRow label={tz('Include local paths and engine logs', '包含本地路径和引擎日志')} on={diagnosticPaths} onChange={setDiagnosticPaths} />
-              <p className="caption">{tz('Off by default. The basic report contains versions, GPU and capability information. Paths and logs may contain file names; nothing is uploaded automatically.', '默认关闭。基本报告包含版本、显卡及能力信息；路径和日志可能包含文件名，不会自动上传任何内容。')}</p>
               <div className="row" style={{ gap: 8 }}>
                 <button className="btn" onClick={() => {
                   void host().diagnostics().then((d) => { setDiag(JSON.stringify(d, null, 1)); setDiagnosticNotice(''); }).catch((e) => setDiagnosticNotice(String(e)));

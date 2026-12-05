@@ -2918,3 +2918,61 @@ body,
 :root[data-theme='paper'] :focus-visible {
   outline-color: var(--accent);
 }
+
+/* =====================================================================
+   Inline HelpTip (hover / focus info icon)
+   ===================================================================== */
+
+.help-tip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--dim);
+  flex: none;
+  cursor: help;
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.help-tip-btn:hover,
+.help-tip-btn:focus-visible {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.help-tip-content {
+  max-width: 260px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  line-height: 1.45;
+  white-space: pre-line;
+  z-index: 120;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-2);
+}
+.rail-header .help-tip-btn {
+  margin-left: 6px;
+}
+.section-header .help-tip-btn {
+  margin-left: -2px;
+}
+.settings-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+.settings-heading h3 {
+  margin: 0;
+}
+.inline-action-tip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.inline-action-tip > .btn,
+.inline-action-tip > .library-btn {
+  flex: 1;
+  min-width: 0;
+}
