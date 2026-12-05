@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build-linux.sh -- build spektralab-host for Linux x64 and stage it.
 #
-#   engine/build-linux.sh [--test] [--no-deps]
+#   engine/build-linux.sh [--test] [--no-deps] [--clang]
 #
 # 1. engine/setup-deps.sh: pinned LibRaw 0.22.3 + Vulkan-Headers into the
 #    gitignored build/deps (verified; skipped with --no-deps).
@@ -23,13 +23,21 @@ build="${SPEKTRALAB_BUILD_DIR:-$repo/build/linux}"
 stage="$repo/build/host-linux-x64"
 run_tests=0
 fetch=1
+use_clang=0
 for arg in "$@"; do
   case "$arg" in
     --test) run_tests=1 ;;
     --no-deps) fetch=0 ;;
-    *) echo "usage: $0 [--test] [--no-deps]" >&2; exit 2 ;;
+    --clang) use_clang=1 ;;
+    *) echo "usage: $0 [--test] [--no-deps] [--clang]" >&2; exit 2 ;;
   esac
 done
+
+if [[ $use_clang == 1 ]]; then
+  command -v clang >/dev/null && command -v clang++ >/dev/null || { echo "--clang requires clang and clang++ on PATH" >&2; exit 2; }
+  export CC=clang
+  export CXX=clang++
+fi
 
 deps="${SPEKTRALAB_DEPS_DIR:-$repo/build/deps}"
 input_prefix="${SPEKTRALAB_INPUT_CODEC_PREFIX:-$deps/input-codecs/install-linux}"

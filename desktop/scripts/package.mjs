@@ -134,17 +134,23 @@ function prepareWindowsCross() {
   }
 }
 
-// The host loads onnxruntime.dll + DirectML.dll beside itself when an optional
-// L1 subject-segmentation model pack is installed. Verify the runtime pair is
-// staged intact (while the model itself is installed on demand, not bundled).
+// The host loads onnxruntime.dll + DirectML.dll either from an installed L1
+// subject-segmentation model pack (default slim installer) or beside itself
+// when bundled via SPEKTRALAB_BUNDLE_ONNXRUNTIME=1.
 function verifyWindowsSubjectMask() {
   const runtime = join(t.hostDir, 'onnxruntime.dll');
-  if (!existsSync(runtime)) {
-    die(`no onnxruntime.dll at ${runtime}. The host loads it for subject masks; run engine/setup-onnxruntime.ps1 (or .sh) and stage the host again.`);
-  }
   const directml = join(t.hostDir, 'DirectML.dll');
-  if (!existsSync(directml)) {
-    die(`no DirectML.dll at ${directml}. The Windows ONNX Runtime imports it from the same directory as onnxruntime.dll; run engine/setup-onnxruntime.ps1 (or .sh) and stage the host again.`);
+  const hasRuntime = existsSync(runtime);
+  const hasDirectml = existsSync(directml);
+  if (!hasRuntime && !hasDirectml) {
+    console.log('package: slim Windows build (ONNX Runtime / DirectML delivered on demand via the L1 model pack)');
+    return;
+  }
+  if (!hasRuntime) {
+    die(`no onnxruntime.dll at ${runtime} (DirectML.dll is present without its runtime pair).`);
+  }
+  if (!hasDirectml) {
+    die(`no DirectML.dll at ${directml}. The Windows ONNX Runtime imports it from the same directory as onnxruntime.dll.`);
   }
   const runtimeMb = statSync(runtime).size / 1e6;
   const directmlMb = statSync(directml).size / 1e6;

@@ -29,6 +29,20 @@ const MAX_ENTRIES: usize = 128;
 const MAX_TOTAL: u64 = 160 * 1024 * 1024;
 const MAX_PATH: usize = 180;
 
+const MODEL_RUNTIME_DLLS: [&str; 6] = [
+    "files/onnxruntime.dll",
+    "files/directml.dll",
+    "files/msvcp140.dll",
+    "files/msvcp140_1.dll",
+    "files/vcruntime140.dll",
+    "files/vcruntime140_1.dll",
+];
+
+fn is_model_runtime_dll(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    MODEL_RUNTIME_DLLS.iter().any(|allowed| *allowed == lower)
+}
+
 const KINDS: [&str; 6] = ["profile", "lut", "preset", "border", "watermark-template", "model"];
 const LICENSES: [&str; 7] = ["CC-BY-SA-4.0", "CC-BY-4.0", "CC0-1.0", "MIT", "Apache-2.0", "GPL-3.0-or-later", "GPL-3.0-only"];
 const PROVENANCE: [&str; 4] = ["measured", "estimated", "community", "unsourced"];
@@ -711,6 +725,12 @@ fn validate_model_descriptor(value: &Value) -> Result<(), String> {
 
 fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
     if kind == "lut" && path != "files/lut.json" { return validate_cube(bytes); }
+    if kind == "model" && is_model_runtime_dll(path) {
+        if bytes.len() < 1024 || !bytes.starts_with(b"MZ") {
+            return Err(format!("model runtime '{path}' must be a valid Windows PE DLL, not an LFS pointer or stub"));
+        }
+        return Ok(());
+    }
     if kind == "model" && path != "files/model.json" {
         if bytes.len() < 1024 || bytes.starts_with(b"version https://git-lfs.github.com/spec/v1") {
             return Err("model payload must be a valid ONNX file, not an LFS pointer or stub".into());
@@ -748,8 +768,14 @@ fn validate_payload_names(kind: &str, files: &[Value], license: Option<&str>) ->
         "watermark-template" => payload == ["files/watermark.json"],
         "lut" => payload.len() == 2 && payload.contains(&"files/lut.json")
             && payload.iter().any(|p| p.to_ascii_lowercase().ends_with(".cube")),
-        "model" => payload.len() == 2 && payload.contains(&"files/model.json")
-            && payload.iter().any(|p| p.to_ascii_lowercase().ends_with(".onnx")),
+        "model" => {
+            let onnx_count = payload.iter().filter(|p| p.to_ascii_lowercase().ends_with(".onnx")).count();
+            payload.contains(&"files/model.json")
+                && onnx_count == 1
+                && payload.iter().all(|p| *p == "files/model.json"
+                    || p.to_ascii_lowercase().ends_with(".onnx")
+                    || is_model_runtime_dll(p))
+        }
         _ => false,
     };
     if !valid { return Err(format!("invalid {kind} payload file set")); }
@@ -1937,7 +1963,12 @@ mod tests {
 
     fn model_zip(id: &str, onnx_name: &str, onnx_bytes: &[u8], descriptor: &[u8]) -> Vec<u8> {
         let onnx_path = format!("files/{onnx_name}");
-        let files: [(&str, &[u8]); 2] = [(&onnx_path, onnx_bytes), ("files/model.json", descriptor)];
+        let mut files: Vec<(&str, &[u8])> = vec![(&onnx_path, onnx_bytes), ("files/model.json", descriptor)];
+        files.extend_from_slice(&[]);
+        model_zip_with_files(id, &files)
+    }
+
+    fn model_zip_with_files(id: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
         let manifest = json!({
             "schemaVersion": 1, "id": id, "name": "ISNet FP16", "version": "1.0.0",
             "kind": "model", "app": ">=3 <4", "license": "Apache-2.0",
@@ -1982,5 +2013,49 @@ mod tests {
         let bad_task = br#"{"task":"upscale","file":"isnet-general-use-fp16.onnx"}"#;
         let bad_zip = model_zip("app.spektralab.model.task", "isnet-general-use-fp16.onnx", &payload, bad_task);
         assert!(install_archive(&root, &bad_zip, "x", &HashSet::new()).unwrap_err().contains("subject-segmentation"));
+    }
+
+    #[test]
+    fn model_pack_allows_whitelisted_runtime_dlls_and_rejects_unlisted_or_stub_dlls() {
+        let root = temp_root("model-pack-dlls");
+        let desc = br#"{"task":"subject-segmentation","file":"isnet-general-use-fp16.onnx","precision":"fp16"}"#;
+        let onnx_payload = vec![0x42u8; 2048];
+        let mut pe_stub = b"MZ\x90\x00".to_vec();
+        pe_stub.resize(2048, 0u8);
+
+        let with_runtime = model_zip_with_files(
+            "app.spektralab.model.with-rt",
+            &[
+                ("files/model.json", desc),
+                ("files/isnet-general-use-fp16.onnx", &onnx_payload),
+                ("files/onnxruntime.dll", &pe_stub),
+                ("files/DirectML.dll", &pe_stub),
+            ],
+        );
+        let info = install_archive(&root, &with_runtime, "x", &HashSet::new()).unwrap();
+        assert_eq!(info["kind"], "model");
+        let active = active_segmentation_model_path(&root).expect("model pack path");
+        assert!(active.parent().unwrap().join("onnxruntime.dll").is_file());
+        assert!(active.parent().unwrap().join("DirectML.dll").is_file());
+
+        let unlisted = model_zip_with_files(
+            "app.spektralab.model.bad-dll",
+            &[
+                ("files/model.json", desc),
+                ("files/isnet-general-use-fp16.onnx", &onnx_payload),
+                ("files/evil.dll", &pe_stub),
+            ],
+        );
+        assert!(install_archive(&root, &unlisted, "x", &HashSet::new()).unwrap_err().contains("payload"));
+
+        let stub_dll = model_zip_with_files(
+            "app.spektralab.model.stub-dll",
+            &[
+                ("files/model.json", desc),
+                ("files/isnet-general-use-fp16.onnx", &onnx_payload),
+                ("files/onnxruntime.dll", &onnx_payload),
+            ],
+        );
+        assert!(install_archive(&root, &stub_dll, "x", &HashSet::new()).unwrap_err().contains("Windows PE DLL"));
     }
 }

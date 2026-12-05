@@ -60,12 +60,14 @@ cp "$build/engine/host/third-party/lens/"* "$lic/"
 # one the host opens.
 case "$binary" in
   *.exe)
-    ort_dir="$deps/onnxruntime/win-x64"
-    ort="$ort_dir/onnxruntime.dll"
-    dml="$ort_dir/DirectML.dll"
-    [[ -f "$ort" && -f "$dml" ]] || { echo "no DirectML runtime in $ort_dir; run engine/setup-onnxruntime.sh $deps first" >&2; exit 1; }
-    cp "$ort" "$stage.partial/onnxruntime.dll"
-    cp "$dml" "$stage.partial/DirectML.dll"
+    if [[ "${SPEKTRALAB_BUNDLE_ONNXRUNTIME:-0}" == "1" ]]; then
+      ort_dir="$deps/onnxruntime/win-x64"
+      ort="$ort_dir/onnxruntime.dll"
+      dml="$ort_dir/DirectML.dll"
+      [[ -f "$ort" && -f "$dml" ]] || { echo "no DirectML runtime in $ort_dir; run engine/setup-onnxruntime.sh $deps first" >&2; exit 1; }
+      cp "$ort" "$stage.partial/onnxruntime.dll"
+      cp "$dml" "$stage.partial/DirectML.dll"
+    fi
     ;;
 esac
 
@@ -81,9 +83,7 @@ Bundled third-party components:
   stb_image, stb_image_write, stb_truetype   public domain / MIT (stb-LICENSE.txt)
   volk                 MIT (volk-LICENSE.txt)
   Vulkan-Headers       Apache-2.0 OR MIT, compile time only
-  ONNX Runtime 1.24.4  MIT, Windows only (Microsoft.ML.OnnxRuntime.DirectML)
-  DirectML 1.15.4      Microsoft DirectML redistribution terms, Windows only
-                       (DirectML.dll beside onnxruntime.dll)
+  ONNX Runtime 1.24.4 / DirectML 1.15.4  Optional Windows L1 subject-segmentation model pack (installed on demand)
   libjpeg-turbo 3.2.1   IJG and BSD-3-Clause, statically linked
   libpng 1.6.59        PNG Reference Library License v2, statically linked
   zlib-ng 2.3.3        zlib license, statically linked
