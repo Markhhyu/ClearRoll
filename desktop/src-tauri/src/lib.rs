@@ -56,7 +56,8 @@ fn reply_bytes(reply: host::Reply, frames: &frame_transport::FrameTransport) -> 
             } else {
                 json!({"ok": false, "error": header["error"]})
             };
-            Response::new(framing::encode(&h, &payload))
+            let owned = payload.into_vec();
+            Response::new(framing::encode(&h, &owned))
         }
         Err(e) => Response::new(framing::encode(&e.to_header(), &[])),
     }

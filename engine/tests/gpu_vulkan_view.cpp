@@ -515,5 +515,59 @@ void local_adjust_tests(const std::string& resources){
  }
  std::puts("local_adjust GPU shader: 4 layer kinds, sRGB/P3/ProPhoto identity, 8/16-bit RGB/RGBA parity and validation passed");
 }
+
+void pixel_sink_tests(const std::string& res){
+ std::string e;
+ std::unique_ptr<gpu::Gpu> gpu(gpu::Gpu::create_vulkan(res+"/vulkan",e));
+ check(bool(gpu),e);
+ const uint32_t W=63,H=47; // odd dimensions -> 3-channel RGB8 payload tests padded_bytes vs bytes!
+ std::vector<uint16_t> px(size_t(W)*H*4);
+ for(uint32_t y=0;y<H;++y)for(uint32_t x=0;x<W;++x){
+  size_t i=size_t(y)*W+x;
+  px[4*i]=uint16_t((x*701+y*331)%65535);
+  px[4*i+1]=uint16_t((x*419+y*887)%65535);
+  px[4*i+2]=uint16_t((x*173+y*599)%65535);
+  px[4*i+3]=65535;
+ }
+ Image packed; packed.w=W; packed.h=H; packed.c=2;
+ packed.buf=gpu->upload_persistent(px.data(),px.size()*2,e); check(bool(packed.buf),e);
+ Json tf=json("{\"source_color_space\":\"ProPhoto RGB\",\"target_color_space\":\"sRGB\",\"source_cctf_mode\":1,\"target_cctf_mode\":0,\"matrix\":[1,0,0,0,1,0,0,0,1]}");
+
+ struct SinkState {
+  size_t bytes=0,padded=0;
+  std::vector<uint8_t> buf;
+  bool allow=true;
+ };
+ view::Request ref_q; ref_q.target_space="sRGB"; ref_q.output_channels=3; ref_q.rgba16=false;
+ view::Result ref_r;
+ check(view::process(gpu.get(),packed,ref_q,tf,nullptr,0,ref_r,e),e);
+
+ SinkState st;
+ view::Request sink_q=ref_q;
+ sink_q.pixel_sink=[](void* ctx,size_t bytes,size_t padded)->uint8_t*{
+  auto* state=static_cast<SinkState*>(ctx);
+  state->bytes=bytes; state->padded=padded;
+  if(!state->allow)return nullptr;
+  state->buf.assign(padded,0xA5u);
+  return state->buf.data();
+ };
+ sink_q.pixel_sink_ctx=&st;
+ view::Result sink_r;
+ check(view::process(gpu.get(),packed,sink_q,tf,nullptr,0,sink_r,e),e);
+ check(sink_r.used_pixel_sink,"pixel_sink should be marked used");
+ check(sink_r.pixels.empty(),"used pixel_sink should avoid Result::pixels allocation");
+ check(st.bytes==ref_r.pixels.size(),"pixel_sink byte count mismatch");
+ check(sink_r.pixel_bytes==ref_r.pixels.size(),"pixel_bytes mismatch");
+ check(st.padded==((st.bytes+3u)&~size_t(3u)),"padded bytes mismatch");
+ check(std::memcmp(st.buf.data(),ref_r.pixels.data(),st.bytes)==0,"pixel_sink bytes differ from CPU vector readback");
+
+ SinkState fallback_st; fallback_st.allow=false;
+ sink_q.pixel_sink_ctx=&fallback_st;
+ view::Result fb_r;
+ check(view::process(gpu.get(),packed,sink_q,tf,nullptr,0,fb_r,e),e);
+ check(!fb_r.used_pixel_sink,"null pixel_sink must fall back cleanly");
+ check(fb_r.pixels==ref_r.pixels,"fallback pixels differ");
+ std::puts("view pixel_sink: direct readback bit parity and null fallback passed");
 }
-int main(int argc,char** argv){try{check(argc==2,"resource directory required");process_tests(argv[1]);cache_tests(argv[1]);proof_tests(argv[1]);cineon_tests(argv[1]);residency_tests(argv[1]);local_adjust_tests(argv[1]);return 0;}catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}}
+}
+int main(int argc,char** argv){try{check(argc==2,"resource directory required");process_tests(argv[1]);cache_tests(argv[1]);proof_tests(argv[1]);cineon_tests(argv[1]);residency_tests(argv[1]);local_adjust_tests(argv[1]);pixel_sink_tests(argv[1]);return 0;}catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}}

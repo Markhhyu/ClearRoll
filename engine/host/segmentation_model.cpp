@@ -126,6 +126,10 @@ struct Session {
     OrtEnv* env = nullptr;
     OrtSession* session = nullptr;
     OrtMemoryInfo* memory = nullptr;
+    OrtValue* output_value = nullptr;
+    std::vector<float> scratch_input;
+    std::vector<float> scratch_output;
+    std::vector<int64_t> output_dims;
     int threads = 1;
     std::string model_utf8;
 #ifdef _WIN32
@@ -293,13 +297,18 @@ int ort_device_id() {
 
 void release_session(Session& s) {
     if (s.api) {
+        if (s.output_value) s.api->ReleaseValue(s.output_value);
         if (s.session) s.api->ReleaseSession(s.session);
         if (s.memory) s.api->ReleaseMemoryInfo(s.memory);
         if (s.env) s.api->ReleaseEnv(s.env);
     }
+    s.output_value = nullptr;
     s.session = nullptr;
     s.memory = nullptr;
     s.env = nullptr;
+    s.output_dims.clear();
+    std::vector<float>().swap(s.scratch_input);
+    std::vector<float>().swap(s.scratch_output);
 }
 
 bool fail_session(Session& s, const std::string& status, std::string& error) {
@@ -463,6 +472,12 @@ bool append_provider(Session& s, OrtSessionOptions* options, const char* which, 
 #endif
 
 bool rebuild_cpu(Session& s, std::string& error) {
+    if (s.output_value && s.api) {
+        s.api->ReleaseValue(s.output_value);
+        s.output_value = nullptr;
+    }
+    s.output_dims.clear();
+    s.scratch_output.clear();
     if (s.session) {
         s.api->ReleaseSession(s.session);
         s.session = nullptr;
@@ -603,37 +618,69 @@ bool run_once(Session& s, std::vector<float>& input, std::vector<float>& probabi
     if (st) { why = ort_error(s.api, st); return false; }
     const char* input_names[1] = {s.input_name.c_str()};
     const char* output_names[1] = {s.output_name.c_str()};
-    OrtValue* output_value = nullptr;
+    const bool reused_output = s.output_value != nullptr;
+    OrtValue* output_value = s.output_value;
     st = s.api->Run(s.session, nullptr, input_names, &input_value, 1, output_names, 1, &output_value);
     s.api->ReleaseValue(input_value);
     if (st) {
         why = ort_error(s.api, st);
-        if (output_value) s.api->ReleaseValue(output_value);
+        if (reused_output) {
+            s.api->ReleaseValue(s.output_value);
+            s.output_value = nullptr;
+            s.output_dims.clear();
+            s.scratch_output.clear();
+        } else if (output_value) {
+            s.api->ReleaseValue(output_value);
+        }
         return false;
     }
-    OrtTensorTypeAndShapeInfo* info = nullptr;
-    st = s.api->GetTensorTypeAndShape(output_value, &info);
-    if (st) { s.api->ReleaseValue(output_value); why = ort_error(s.api, st); return false; }
     size_t count = 0;
-    st = s.api->GetTensorShapeElementCount(info, &count);
-    if (st) {
+    const float* values = nullptr;
+    std::vector<int64_t> queried_dims;
+    if (reused_output) {
+        count = s.scratch_output.size();
+        values = s.scratch_output.data();
+    } else {
+        OrtTensorTypeAndShapeInfo* info = nullptr;
+        st = s.api->GetTensorTypeAndShape(output_value, &info);
+        if (st) { s.api->ReleaseValue(output_value); why = ort_error(s.api, st); return false; }
+        st = s.api->GetTensorShapeElementCount(info, &count);
+        if (st) {
+            s.api->ReleaseTensorTypeAndShapeInfo(info);
+            s.api->ReleaseValue(output_value);
+            why = ort_error(s.api, st);
+            return false;
+        }
+        size_t dim_count = 0;
+        if (s.api->GetDimensionsCount && s.api->GetDimensions &&
+            s.api->GetDimensionsCount(info, &dim_count) == nullptr &&
+            dim_count > 0 && dim_count <= 8) {
+            queried_dims.resize(dim_count);
+            OrtStatus* dim_st = s.api->GetDimensions(info, queried_dims.data(), dim_count);
+            if (dim_st) {
+                s.api->ReleaseStatus(dim_st);
+                queried_dims.clear();
+            }
+        }
         s.api->ReleaseTensorTypeAndShapeInfo(info);
-        s.api->ReleaseValue(output_value);
-        why = ort_error(s.api, st);
-        return false;
+        if (count < size_t(kModelEdge) * kModelEdge) {
+            s.api->ReleaseValue(output_value);
+            why = "subject model returned an unexpected tensor size";
+            return false;
+        }
+        float* mutable_values = nullptr;
+        st = s.api->GetTensorMutableData(output_value, reinterpret_cast<void**>(&mutable_values));
+        if (st) { s.api->ReleaseValue(output_value); why = ort_error(s.api, st); return false; }
+        values = mutable_values;
     }
-    s.api->ReleaseTensorTypeAndShapeInfo(info);
-    if (count < size_t(kModelEdge) * kModelEdge) {
-        s.api->ReleaseValue(output_value);
+    if (count < size_t(kModelEdge) * kModelEdge || !values) {
+        if (!reused_output && output_value) s.api->ReleaseValue(output_value);
         why = "subject model returned an unexpected tensor size";
         return false;
     }
-    float* values = nullptr;
-    st = s.api->GetTensorMutableData(output_value, reinterpret_cast<void**>(&values));
-    if (st) { s.api->ReleaseValue(output_value); why = ort_error(s.api, st); return false; }
     for (size_t i = 0; i < count; ++i) {
         if (!std::isfinite(values[i])) {
-            s.api->ReleaseValue(output_value);
+            if (!reused_output) s.api->ReleaseValue(output_value);
             why = "non-finite output";
             return false;
         }
@@ -649,7 +696,26 @@ bool run_once(Session& s, std::vector<float>& input, std::vector<float>& probabi
     } else {
         std::fill(probability.begin(), probability.end(), 0.0f);
     }
-    s.api->ReleaseValue(output_value);
+    if (!reused_output) {
+        s.api->ReleaseValue(output_value);
+        // Cache a persistent CPU output tensor for subsequent runs to avoid per-run allocations.
+        if (!queried_dims.empty() && s.memory) {
+            s.output_dims = std::move(queried_dims);
+            s.scratch_output.resize(count);
+            OrtValue* persistent = nullptr;
+            OrtStatus* cache_st = s.api->CreateTensorWithDataAsOrtValue(
+                s.memory, s.scratch_output.data(), s.scratch_output.size() * sizeof(float),
+                s.output_dims.data(), s.output_dims.size(),
+                ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &persistent);
+            if (cache_st) {
+                s.api->ReleaseStatus(cache_st);
+                s.output_dims.clear();
+                s.scratch_output.clear();
+            } else {
+                s.output_value = persistent;
+            }
+        }
+    }
     return true;
 }
 
@@ -787,12 +853,11 @@ bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32
     Segmenter& host = segmenter();
     std::lock_guard<std::mutex> lock(host.mutex);
     if (!load_locked(host, error)) return false;
-    std::vector<float> input;
-    if (!to_square_input(linear_rgb, width, height, encoded_srgb, input)) {
+    if (!to_square_input(linear_rgb, width, height, encoded_srgb, host.session.scratch_input)) {
         error = "invalid frame for subject segmentation";
         return false;
     }
-    if (!execute_session(host.session, input, probability, error)) return false;
+    if (!execute_session(host.session, host.session.scratch_input, probability, error)) return false;
     pw = kModelEdge;
     ph = kModelEdge;
     return true;

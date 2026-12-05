@@ -47,12 +47,21 @@ struct Request {
     // The resident decode is graded/cropped normally; film caches stay intact.
     bool no_film = false;
     std::vector<LocalLayer> local_layers;
+    // Optional destination callback for direct GPU readback (e.g. into a
+    // pre-acquired shared memory ring slot). Receives exact payload `bytes` and
+    // 4-byte-padded Vulkan readback `padded_bytes`; return nullptr to fall back
+    // to Result::pixels.
+    using PixelSink = uint8_t* (*)(void* ctx, size_t bytes, size_t padded_bytes);
+    PixelSink pixel_sink = nullptr;
+    void* pixel_sink_ctx = nullptr;
 };
 struct Result {
     uint32_t width = 0, height = 0, source_width = 0, source_height = 0;
     // Tightly packed RGB/RGBA, 8-bit or little-endian 16-bit as requested.
     // No row padding or trailing GPU word padding is exposed to the caller.
     std::vector<uint8_t> pixels;
+    bool used_pixel_sink = false;
+    size_t pixel_bytes = 0;
     bool print_cached = false;
     double print_ms = 0, post_ms = 0, readback_ms = 0, local_ms = 0;
     uint32_t file_width = 0, file_height = 0;
