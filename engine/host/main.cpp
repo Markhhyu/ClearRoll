@@ -779,14 +779,79 @@ bool gpu_lens_enabled() {
 
 struct StagedDecode {
     Decoded decoded;
+    std::optional<spk::io::UnpackedBayerRaw> bayer;
     std::optional<spkhost::GpuLensPlan> gpu_lens;
 };
 
-StagedDecode decode_frame_for_lens(const fs::path& path, const DecodeOptions& options, bool trim_gpu) {
+StagedDecode decode_frame_staged(const fs::path& path, const DecodeOptions& options, bool trim_gpu) {
+    std::error_code ec;
+    if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
+
     StagedDecode staged;
-    if (options.lens_correction && gpu_lens_enabled()) {
-        std::error_code ec;
-        if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
+    const bool want_gpu_lens = options.lens_correction && gpu_lens_enabled();
+    const bool try_gpu_bayer = gpu_demosaic_enabled() && (!options.lens_correction || want_gpu_lens);
+
+    if (try_gpu_bayer) {
+        if (trim_gpu) spk::view::trim_idle_memory(g.engine);
+        Probe probe;
+        std::string probe_err;
+        if (probe_file(path, probe, probe_err) && probe.kind == FileKind::Raw) {
+            if (want_gpu_lens) {
+                const auto& info = probe.metadata.lens_correction;
+                if (!info || !info->available) {
+                    const std::string reason = info && !info->reason.empty()
+                                                   ? info->reason
+                                                   : "lens profile unavailable";
+                    throw HostError{"unsupported", "lens correction: " + reason};
+                }
+            }
+            const auto t_bayer = Clock::now();
+            std::array<float, 4> user_mul{};
+            bool have_mul = true;
+            if (options.temperature_k.has_value()) {
+                auto wb_raw = std::make_unique<spk::io::detail::CameraLibRaw>();
+                std::string wb_err;
+                if (wb_raw->open_file(path.c_str()) != 0 ||
+                    !multipliers_for(*wb_raw, *options.temperature_k, options.tint.value_or(0.0), user_mul, wb_err)) {
+                    throw HostError{"unsupported", wb_err.empty() ? "RAW open failed for white balance" : wb_err};
+                }
+            } else {
+                have_mul = false;
+            }
+            bool supported = false;
+            std::string unpack_err;
+            spk::io::UnpackedBayerRaw bayer_raw;
+            const bool headroom = (options.raw_mode == "headroom");
+            if (spk::io::unpack_bayer_raw(path, have_mul ? &user_mul : nullptr,
+                                          headroom, options.half_size, supported, bayer_raw, unpack_err)) {
+                staged.decoded.frame.width = bayer_raw.output_width;
+                staged.decoded.frame.height = bayer_raw.output_height;
+                staged.decoded.frame.raw_timings = bayer_raw.timings;
+                staged.decoded.frame.raw_metadata = bayer_raw.metadata;
+                staged.decoded.probe = std::move(probe);
+                staged.decoded.decode_ms = ms_since(t_bayer);
+                if (want_gpu_lens) {
+                    Probe lens_probe = staged.decoded.probe;
+                    lens_probe.width = staged.decoded.frame.width;
+                    lens_probe.height = staged.decoded.frame.height;
+                    spkhost::GpuLensPlan plan;
+                    std::string err;
+                    if (!spkhost::prepare_lens_gpu(lens_probe, &*staged.decoded.frame.raw_metadata, plan, err)) {
+                        const std::string prefix = kUnsupportedPrefix;
+                        if (err.rfind(prefix, 0) == 0) throw HostError{"unsupported", err.substr(prefix.size())};
+                        throw HostError{"decode_failed", err};
+                    }
+                    staged.gpu_lens = std::move(plan);
+                }
+                staged.bayer = std::move(bayer_raw);
+                return staged;
+            } else if (!unpack_err.empty()) {
+                throw HostError{"decode_failed", unpack_err};
+            }
+        }
+    }
+
+    if (want_gpu_lens) {
         Probe probe;
         std::string err;
         if (probe_file(path, probe, err) && probe.kind == FileKind::Raw) {
@@ -857,8 +922,36 @@ spk_session* engine_open(const FloatImage& frame, const std::string& delta, Json
 
 spk_session* engine_open_staged(StagedDecode& staged, const std::string& delta, Json& opened, double& open_ms) {
     const auto t0 = Clock::now();
-    double raw_open_ms = 0;
-    spk_session* handle = engine_open(staged.decoded.frame, delta, opened, raw_open_ms);
+    spk_session* handle = nullptr;
+    if (staged.bayer) {
+        const auto& bayer_raw = *staged.bayer;
+        spk::view::BayerInput input;
+        input.bayer = bayer_raw.bayer.data();
+        input.width = bayer_raw.width;
+        input.height = bayer_raw.height;
+        input.flip = bayer_raw.flip;
+        input.cfa = bayer_raw.cfa;
+        input.black = bayer_raw.black;
+        input.scale = bayer_raw.scale;
+        input.camera_to_output = bayer_raw.camera_to_output;
+        input.exposure_restore = float(bayer_raw.exposure_restore);
+        input.headroom = bayer_raw.headroom;
+        input.half_size = bayer_raw.half_size;
+        char* reply = nullptr;
+        handle = spk::view::open_bayer(
+            g.engine, input,
+            bayer_raw.clipped_pixels.empty() ? nullptr : bayer_raw.clipped_pixels.data(),
+            uint32_t(bayer_raw.clipped_pixels.size()),
+            delta.empty() ? nullptr : delta.c_str(), &reply);
+        if (!handle) {
+            if (reply) spk_string_free(reply);
+            throw HostError{"engine_error", std::string("open: ") + spk_last_error(g.engine)};
+        }
+        opened = take_json(reply);
+    } else {
+        double raw_open_ms = 0;
+        handle = engine_open(staged.decoded.frame, delta, opened, raw_open_ms);
+    }
     if (staged.gpu_lens) {
         std::string lens_err;
         if (!apply_gpu_lens_if_requested(handle, staged.gpu_lens->params, lens_err)) {
@@ -927,114 +1020,20 @@ Json m_open(const Request& q) {
             if (reply) spk_string_free(reply);
         }
     });
+    struct JoinWarmer {
+        std::atomic<bool>& flag;
+        std::thread& th;
+        void finish() {
+            flag.store(true);
+            if (th.joinable()) th.join();
+        }
+        ~JoinWarmer() { finish(); }
+    } join_warmer{decoded, warmer};
     std::string delta;
     if (params.is_object()) delta = params.dump();
 
-    // P2-2: Try unpack-only + GPU Bayer demosaic for eligible Bayer RAWs.
-    bool used_gpu_bayer = false;
-    spk::io::UnpackedBayerRaw bayer_raw;
-    Probe bayer_probe;
-    double bayer_unpack_total_ms = 0.0;
-    if (!options.lens_correction && gpu_demosaic_enabled()) {
-        spk::view::trim_idle_memory(g.engine);
-        std::string probe_err;
-        if (probe_file(path, bayer_probe, probe_err) && bayer_probe.kind == FileKind::Raw) {
-            const auto t_bayer = Clock::now();
-            std::array<float, 4> user_mul{};
-            bool have_mul = true;
-            if (options.temperature_k.has_value()) {
-                auto wb_raw = std::make_unique<spk::io::detail::CameraLibRaw>();
-                std::string wb_err;
-                if (wb_raw->open_file(path.c_str()) != 0 ||
-                    !multipliers_for(*wb_raw, *options.temperature_k, options.tint.value_or(0.0), user_mul, wb_err)) {
-                    decoded.store(true);
-                    warmer.join();
-                    throw HostError{"unsupported", wb_err.empty() ? "RAW open failed for white balance" : wb_err};
-                }
-            } else {
-                have_mul = false;
-            }
-            bool supported = false;
-            std::string unpack_err;
-            const bool headroom = (options.raw_mode == "headroom");
-            if (spk::io::unpack_bayer_raw(path, have_mul ? &user_mul : nullptr,
-                                          headroom, options.half_size, supported, bayer_raw, unpack_err)) {
-                bayer_unpack_total_ms = ms_since(t_bayer);
-                used_gpu_bayer = true;
-            } else if (!unpack_err.empty()) {
-                decoded.store(true);
-                warmer.join();
-                throw HostError{"decode_failed", unpack_err};
-            }
-        }
-    }
-
-    if (used_gpu_bayer) {
-        decoded.store(true);
-        warmer.join();
-
-        const auto t1 = Clock::now();
-        spk::view::BayerInput input;
-        input.bayer = bayer_raw.bayer.data();
-        input.width = bayer_raw.width;
-        input.height = bayer_raw.height;
-        input.flip = bayer_raw.flip;
-        input.cfa = bayer_raw.cfa;
-        input.black = bayer_raw.black;
-        input.scale = bayer_raw.scale;
-        input.camera_to_output = bayer_raw.camera_to_output;
-        input.exposure_restore = float(bayer_raw.exposure_restore);
-        input.headroom = bayer_raw.headroom;
-        input.half_size = bayer_raw.half_size;
-        char* reply = nullptr;
-        spk_session* handle = spk::view::open_bayer(
-            g.engine, input,
-            bayer_raw.clipped_pixels.empty() ? nullptr : bayer_raw.clipped_pixels.data(),
-            uint32_t(bayer_raw.clipped_pixels.size()),
-            delta.empty() ? nullptr : delta.c_str(), &reply);
-        if (!handle) {
-            if (reply) spk_string_free(reply);
-            throw HostError{"engine_error", std::string("open: ") + spk_last_error(g.engine)};
-        }
-        Json opened = take_json(reply);
-        const double open_ms = ms_since(t1);
-
-        Decoded d;
-        d.frame.width = bayer_raw.output_width;
-        d.frame.height = bayer_raw.output_height;
-        d.frame.raw_timings = bayer_raw.timings;
-        d.frame.raw_metadata = bayer_raw.metadata;
-        d.probe = std::move(bayer_probe);
-        d.decode_ms = bayer_unpack_total_ms;
-
-        auto s = std::make_shared<Session>();
-        s->handle = handle;
-        s->path = path_utf8(path);
-        s->width = bayer_raw.output_width;
-        s->height = bayer_raw.output_height;
-        s->metadata = d.probe.metadata;
-        s->raw_metadata = std::move(d.frame.raw_metadata);
-        s->decode = options;
-        s->output_space = output_space_of(opened.at("params"));
-        s->bayer_cfa = bayer_raw.cfa;
-        s->bayer_inv_span = bayer_raw.inv_span;
-        s->bayer_half_size = bayer_raw.half_size;
-        s->bayer_as_shot_wb = bayer_raw.as_shot_wb;
-        {
-            std::lock_guard<std::mutex> lock(g.sessions_mutex);
-            s->id = "s" + std::to_string(g.next_session++);
-            g.sessions[s->id] = s;
-        }
-        log_line(1, "open " + s->id + " " + s->path + " " + std::to_string(s->width) + "x" +
-                        std::to_string(s->height) + " gpu-bayer unpack " +
-                        std::to_string(int(d.decode_ms)) + " ms, demosaic+open " +
-                        std::to_string(int(open_ms)) + " ms");
-        return open_reply(*s, d, opened, open_ms);
-    }
-
-    StagedDecode staged = decode_frame_for_lens(path, options, true);
-    decoded.store(true);
-    warmer.join();
+    StagedDecode staged = decode_frame_staged(path, options, true);
+    join_warmer.finish();
     Json opened;
     double open_ms = 0;
     spk_session* handle = engine_open_staged(staged, delta, opened, open_ms);
@@ -1049,18 +1048,27 @@ Json m_open(const Request& q) {
     s->raw_metadata = std::move(d.frame.raw_metadata);
     s->decode = options;
     s->output_space = output_space_of(opened.at("params"));
+    if (staged.bayer) {
+        s->bayer_cfa = staged.bayer->cfa;
+        s->bayer_inv_span = staged.bayer->inv_span;
+        s->bayer_half_size = staged.bayer->half_size;
+        s->bayer_as_shot_wb = staged.bayer->as_shot_wb;
+    }
     {
         std::lock_guard<std::mutex> lock(g.sessions_mutex);
         s->id = "s" + std::to_string(g.next_session++);
         g.sessions[s->id] = s;
     }
     std::string raw_threads;
-    if (d.frame.raw_timings)
+    if (!staged.bayer && d.frame.raw_timings)
         raw_threads = " openmp " + std::string(d.frame.raw_timings->openmp_enabled ? "on" : "off") +
                       " workers " + std::to_string(d.frame.raw_timings->workers);
+    const char* mode_label = staged.bayer
+                                 ? (staged.gpu_lens ? " gpu-bayer+gpu-lens unpack " : " gpu-bayer unpack ")
+                                 : " decode ";
     log_line(1, "open " + s->id + " " + s->path + " " + std::to_string(d.frame.width) + "x" +
-                    std::to_string(d.frame.height) + " decode " + std::to_string(int(d.decode_ms)) + " ms, open " +
-                    std::to_string(int(open_ms)) + " ms" + raw_threads);
+                    std::to_string(d.frame.height) + mode_label + std::to_string(int(d.decode_ms)) +
+                    " ms, open " + std::to_string(int(open_ms)) + " ms" + raw_threads);
     return open_reply(*s, d, opened, open_ms);
 }
 
@@ -1158,14 +1166,39 @@ Json m_pair(const Request& q, bool updating, bool parent_running = false) {
 Json m_redecode(const Request& q) {
     auto s = find_session(q.params, false);
     const DecodeOptions options = decode_options(q.params.at("decode"));
-    // P2-2: Real-time GPU white balance / raw_mode switch directly on the
-    // resident Bayer buffer without reopening LibRaw or re-running CPU decode.
+    // P2-2 + P3-1: Real-time GPU white balance / raw_mode / lens-correction switch
+    // directly on the resident Bayer buffer without reopening LibRaw or CPU decode.
     if (spk::view::has_bayer(s->handle) && !spk::view::suspended(s->handle) &&
-        s->raw_metadata && !options.lens_correction &&
+        s->raw_metadata && (!options.lens_correction || gpu_lens_enabled()) &&
         options.half_size == s->bayer_half_size && gpu_demosaic_enabled()) {
         std::error_code ec;
         if (!fs::exists(utf8_path(s->path), ec))
             throw HostError{"not_found", "not found: " + s->path};
+
+        std::optional<spkhost::GpuLensPlan> lens_plan;
+        if (options.lens_correction) {
+            const auto& info = s->metadata.lens_correction;
+            if (!info || !info->available) {
+                const std::string reason = info && !info->reason.empty()
+                                               ? info->reason
+                                               : "lens profile unavailable";
+                throw HostError{"unsupported", "lens correction: " + reason};
+            }
+            Probe lens_probe;
+            lens_probe.kind = FileKind::Raw;
+            lens_probe.width = s->width;
+            lens_probe.height = s->height;
+            lens_probe.metadata = s->metadata;
+            spkhost::GpuLensPlan plan;
+            std::string lens_err;
+            if (!spkhost::prepare_lens_gpu(lens_probe, &*s->raw_metadata, plan, lens_err)) {
+                const std::string prefix = kUnsupportedPrefix;
+                if (lens_err.rfind(prefix, 0) == 0)
+                    throw HostError{"unsupported", lens_err.substr(prefix.size())};
+                throw HostError{"decode_failed", lens_err};
+            }
+            lens_plan = std::move(plan);
+        }
 
         std::array<float, 4> mul = s->bayer_as_shot_wb;
         if (options.temperature_k.has_value()) {
@@ -1184,6 +1217,15 @@ Json m_redecode(const Request& q) {
         if (!spk::view::rebalance_bayer(s->handle, bs.scale, float(bs.exposure_restore),
                                         headroom, reb_err)) {
             throw HostError{"engine_error", reb_err};
+        }
+        if (lens_plan) {
+            std::string lens_err;
+            if (!apply_gpu_lens_if_requested(s->handle, lens_plan->params, lens_err)) {
+                throw HostError{"engine_error", "gpu lens: " + lens_err};
+            }
+            s->metadata.lens_correction = lens_plan->info;
+        } else if (s->metadata.lens_correction) {
+            s->metadata.lens_correction->applied = false;
         }
         const double rebalance_ms = ms_since(t1);
 
@@ -1220,12 +1262,13 @@ Json m_redecode(const Request& q) {
         d.probe.height = s->height;
         d.probe.metadata = s->metadata;
         d.decode_ms = 0.0;
-        log_line(1, "redecode " + s->id + " gpu-bayer rebalance " +
+        log_line(1, "redecode " + s->id +
+                        (lens_plan ? " gpu-bayer rebalance+gpu-lens " : " gpu-bayer rebalance ") +
                         std::to_string(rebalance_ms) + " ms");
         return open_reply(*s, d, opened, rebalance_ms);
     }
 
-    StagedDecode staged = decode_frame_for_lens(utf8_path(s->path), options, true);
+    StagedDecode staged = decode_frame_staged(utf8_path(s->path), options, true);
     char* current = nullptr;
     const spk_status st = spk_get_params(s->handle, &current);
     if (st != SPK_OK) engine_fail(st, "get_params");
@@ -1247,6 +1290,12 @@ Json m_redecode(const Request& q) {
     s->raw_metadata = std::move(d.frame.raw_metadata);
     s->decode = options;
     s->output_space = output_space_of(opened.at("params"));
+    if (staged.bayer) {
+        s->bayer_cfa = staged.bayer->cfa;
+        s->bayer_inv_span = staged.bayer->inv_span;
+        s->bayer_half_size = staged.bayer->half_size;
+        s->bayer_as_shot_wb = staged.bayer->as_shot_wb;
+    }
     ++s->source_revision;
     {
         std::lock_guard<std::mutex> lock(s->subject_source_mutex);
@@ -2793,7 +2842,7 @@ ExportStage2Item pipeline_decode_export(Request& q) {
     prep.source_path = require_string(q.params, "source_path");
     check_progress_cancelled(prep.progress);
     const DecodeOptions opts = decode_options(q.params.at("decode"));
-    StagedDecode staged = decode_frame_for_lens(utf8_path(prep.source_path), opts, false);
+    StagedDecode staged = decode_frame_staged(utf8_path(prep.source_path), opts, false);
     return ExportStage2Item{std::move(q), std::move(prep), std::move(staged), started};
 }
 
@@ -2824,6 +2873,7 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     spk_session* handle = engine_open_staged(item.staged, delta, opened, open_ms);
     Decoded& decoded_ref = item.staged.decoded;
     std::vector<float>().swap(decoded_ref.frame.rgb);
+    item.staged.bayer.reset();
 
     auto s = std::make_shared<Session>();
     s->handle = handle;
