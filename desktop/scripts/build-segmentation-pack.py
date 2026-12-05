@@ -46,6 +46,7 @@ def build_pack(
     version: str,
     precision: str,
     onnx_filename: str,
+    runtime_dir: pathlib.Path | None = None,
 ) -> pathlib.Path:
     model_sha, model_size = sha256_file(model_path)
     descriptor = json.dumps(
@@ -58,6 +59,24 @@ def build_pack(
         indent=2,
     ).encode("utf-8")
     desc_sha = hashlib.sha256(descriptor).hexdigest()
+
+    extra_files: list[tuple[str, pathlib.Path, str, int]] = []
+    if runtime_dir is not None:
+        if not runtime_dir.is_dir():
+            raise SystemExit(f"runtime directory does not exist: {runtime_dir}")
+        required_dlls = ("onnxruntime.dll", "DirectML.dll")
+        optional_dlls = ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+        for dll_name in required_dlls:
+            dll_path = runtime_dir / dll_name
+            if not dll_path.is_file():
+                raise SystemExit(f"required DirectML runtime DLL missing from {runtime_dir}: {dll_name}")
+            dll_sha, dll_size = sha256_file(dll_path)
+            extra_files.append((f"files/{dll_name}", dll_path, dll_sha, dll_size))
+        for dll_name in optional_dlls:
+            dll_path = runtime_dir / dll_name
+            if dll_path.is_file():
+                dll_sha, dll_size = sha256_file(dll_path)
+                extra_files.append((f"files/{dll_name}", dll_path, dll_sha, dll_size))
 
     manifest = {
         "schemaVersion": 1,
@@ -96,6 +115,10 @@ def build_pack(
                 "sha256": model_sha,
                 "size": model_size,
             },
+            *[
+                {"path": arcname, "sha256": file_sha, "size": file_size}
+                for arcname, _, file_sha, file_size in extra_files
+            ],
         ],
     }
     manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
@@ -105,6 +128,8 @@ def build_pack(
         zf.writestr("manifest.json", manifest_bytes)
         zf.writestr("files/model.json", descriptor)
         zf.write(model_path, arcname=f"files/{onnx_filename}")
+        for arcname, file_path, _, _ in extra_files:
+            zf.write(file_path, arcname=arcname)
     return output_path
 
 
@@ -116,6 +141,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=pathlib.Path, required=True, help="Output .zip pack path")
     parser.add_argument("--id", default="app.spektralab.model.isnet-general-use", help="Pack id")
     parser.add_argument("--version", default="1.0.0", help="Pack semver version")
+    parser.add_argument(
+        "--runtime-dir",
+        type=pathlib.Path,
+        default=None,
+        help="Optional directory with Windows onnxruntime.dll + DirectML.dll to bundle beside the model",
+    )
     args = parser.parse_args(argv)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -136,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
             version=args.version,
             precision="fp16",
             onnx_filename="isnet-general-use-fp16.onnx",
+            runtime_dir=args.runtime_dir,
         )
     return 0
 

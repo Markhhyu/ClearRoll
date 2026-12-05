@@ -68,6 +68,53 @@ class BuildSegmentationPackTests(unittest.TestCase):
                     len(payload),
                 )
 
+    def test_bundles_optional_windows_directml_runtime_dlls(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            model = root / "model.onnx"
+            model.write_bytes(b"ONNX" + bytes(range(256)) * 8)
+            runtime_dir = root / "runtime"
+            runtime_dir.mkdir()
+            ort_bytes = b"MZ" + b"\x01" * 2046
+            dml_bytes = b"MZ" + b"\x02" * 2046
+            (runtime_dir / "onnxruntime.dll").write_bytes(ort_bytes)
+            (runtime_dir / "DirectML.dll").write_bytes(dml_bytes)
+            out_zip = root / "isnet-fp16-win.zip"
+
+            rc = MOD.main(
+                [
+                    "--prebuilt-fp16",
+                    str(model),
+                    "--runtime-dir",
+                    str(runtime_dir),
+                    "--output",
+                    str(out_zip),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            with zipfile.ZipFile(out_zip, "r") as zf:
+                names = set(zf.namelist())
+                self.assertEqual(
+                    names,
+                    {
+                        "manifest.json",
+                        "files/model.json",
+                        "files/isnet-general-use-fp16.onnx",
+                        "files/onnxruntime.dll",
+                        "files/DirectML.dll",
+                    },
+                )
+                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                by_path = {item["path"]: item for item in manifest["files"]}
+                self.assertEqual(
+                    by_path["files/onnxruntime.dll"]["sha256"],
+                    hashlib.sha256(ort_bytes).hexdigest(),
+                )
+                self.assertEqual(
+                    by_path["files/DirectML.dll"]["sha256"],
+                    hashlib.sha256(dml_bytes).hexdigest(),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

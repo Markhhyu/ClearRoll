@@ -192,11 +192,16 @@ std::filesystem::path utf8_fs(const std::string& text) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
 }
 
-std::filesystem::path find_dll(const std::string& resources, const std::string& runtime_dir) {
+std::filesystem::path find_dll(const std::string& resources, const std::string& runtime_dir,
+                               const std::string& model_dir) {
     namespace fs = std::filesystem;
     if (!runtime_dir.empty()) {
         const fs::path direct = utf8_fs(runtime_dir) / "onnxruntime.dll";
         if (fs::is_regular_file(direct)) return direct;
+    }
+    if (!model_dir.empty()) {
+        const fs::path in_pack = utf8_fs(model_dir) / "onnxruntime.dll";
+        if (fs::is_regular_file(in_pack)) return in_pack;
     }
     const fs::path root = utf8_fs(resources);
     const fs::path candidates[] = {
@@ -330,17 +335,15 @@ std::string win32_error() {
 // found in that DLL's directory. The VC++ runtime is beside the host exe, and
 // d3d12/dxgi/dxcore are in System32. LOAD_WITH_ALTERED_SEARCH_PATH would skip
 // the exe directory and then fail to load msvcp140.
-bool ensure_dll(const std::string& resources, const std::string& runtime_dir, std::string& error) {
+bool ensure_dll(const std::string& resources, const std::string& runtime_dir,
+                const std::string& model_dir, std::string& error) {
     std::lock_guard<std::mutex> lock(ort_dll_mu());
     OrtDll& dll = ort_dll();
-    if (dll.tried) {
-        if (!dll.api) error = dll.path.empty() ? "onnxruntime.dll did not load" : dll.path;
-        return dll.api != nullptr;
-    }
+    if (dll.api != nullptr) return true;
     dll.tried = true;
-    const auto found = find_dll(resources, runtime_dir);
+    const auto found = find_dll(resources, runtime_dir, model_dir);
     if (found.empty()) {
-        dll.path = "onnxruntime.dll not found beside the host resources";
+        dll.path = "onnxruntime.dll not found in the L1 model pack or beside the host resources";
         error = dll.path;
         return false;
     }
@@ -360,6 +363,8 @@ bool ensure_dll(const std::string& resources, const std::string& runtime_dir, st
     using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
     auto get_base = dll_proc<GetApiBase>(dll.module, "OrtGetApiBase");
     if (!get_base) {
+        FreeLibrary(dll.module);
+        dll.module = nullptr;
         dll.path = "OrtGetApiBase missing from onnxruntime.dll";
         error = dll.path;
         return false;
@@ -367,6 +372,8 @@ bool ensure_dll(const std::string& resources, const std::string& runtime_dir, st
     const OrtApiBase* base = get_base();
     dll.api = base ? base->GetApi(ORT_API_VERSION) : nullptr;
     if (!dll.api) {
+        FreeLibrary(dll.module);
+        dll.module = nullptr;
         dll.path = "onnxruntime API version mismatch";
         error = dll.path;
         return false;
@@ -477,20 +484,21 @@ bool open_session(Session& s, std::string& error) {
 #ifndef _WIN32
     return fail_session(s, "the subject model is only enabled on Windows", error);
 #else
+    const auto model = find_model(s.resources, s.model_utf8);
+    if (model.empty()) return fail_session(s, "segmentation/isnet-general-use.onnx not found", error);
+    const std::string model_dir = narrow(model.parent_path().wstring());
     std::string runtime_dir = s.runtime_dir;
     if (runtime_dir.empty()) {
         if (const char* env = std::getenv("SPEKTRALAB_ORT_DIR"))
             if (*env) runtime_dir = env;
     }
-    if (!ensure_dll(s.resources, runtime_dir, error)) {
+    if (!ensure_dll(s.resources, runtime_dir, model_dir, error)) {
         s.status = error;
         s.available = false;
         return false;
     }
     s.api = ort_dll().api;
     s.dll_path = ort_dll().path;
-    const auto model = find_model(s.resources, s.model_utf8);
-    if (model.empty()) return fail_session(s, "segmentation/isnet-general-use.onnx not found", error);
     s.model_wide = model.wstring();
     OrtStatus* st = s.api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "spektralab-subject", &s.env);
     if (st) return fail_session(s, ort_error(s.api, st), error);
