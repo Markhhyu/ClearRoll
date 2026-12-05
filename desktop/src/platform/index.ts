@@ -24,6 +24,11 @@ export interface AppPaths {
   version: string;
 }
 
+export interface TestBridgeConfig {
+  enabled: boolean;
+  dataDir: string | null;
+}
+
 export interface Platform {
   readonly kind: 'tauri' | 'browser';
   listImages(dir: string): Promise<FileEntry[]>;
@@ -51,6 +56,7 @@ export interface Platform {
   pathExists(path: string): Promise<boolean>;
   ensureDir(path: string): Promise<void>;
   appPaths(): Promise<AppPaths>;
+  testBridgeConfig(): Promise<TestBridgeConfig>;
   pickFolder(title: string): Promise<string | null>;
   pickFiles(title: string, format?: ImportFormat): Promise<string[]>;
   pickPackArchive(title: string): Promise<string | null>;

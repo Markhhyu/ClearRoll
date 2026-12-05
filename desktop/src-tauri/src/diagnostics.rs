@@ -85,11 +85,11 @@ fn clean(dir: &Path, config: &Config, keeping: &str, clear: bool) -> Result<usiz
     Ok(removed)
 }
 pub fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let data = app.path().app_data_dir()?; fs::create_dir_all(&data)?;
+    let data = crate::resolve_app_data_dir(app).map_err(std::io::Error::other)?; fs::create_dir_all(&data)?;
     let config_path = data.join("diagnostics.json");
     let config: Config = fs::read(&config_path).ok().and_then(|b| serde_json::from_slice(&b).ok())
         .filter(|c: &Config| c.validate().is_ok()).unwrap_or_default();
-    let fallback = app.path().app_log_dir()?;
+    let fallback = crate::resolve_app_log_dir(app).map_err(std::io::Error::other)?;
     let mut directory = config.directory.clone().unwrap_or_else(|| fallback.clone());
     let mut failure = None;
     let writable=(||->std::io::Result<()>{fs::create_dir_all(&directory)?;let p=directory.join(format!(".spk-log-probe-{}-{}",std::process::id(),stamp()));

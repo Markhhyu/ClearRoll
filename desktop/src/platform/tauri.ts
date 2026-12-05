@@ -5,7 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ask, message, open, save } from '@tauri-apps/plugin-dialog';
 import { error as logError, info as logInfo, warn as logWarn } from '@tauri-apps/plugin-log';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
-import type { AppPaths, FileEntry, Platform } from './index';
+import type { AppPaths, FileEntry, Platform, TestBridgeConfig } from './index';
 import { matchesImportFormat, PHOTO_PICKER_EXTENSIONS } from '@shared/fileTypes';
 
 /** Tauri's IPC carries JSON; base64 keeps a multi-megabyte PNG reasonable. */
@@ -52,6 +52,7 @@ export function tauriPlatform(): Platform {
     pathExists: (path) => invoke<boolean>('path_exists', { path }),
     ensureDir: (path) => invoke<void>('ensure_dir', { path }),
     appPaths: () => invoke<AppPaths>('app_paths'),
+    testBridgeConfig: () => invoke<TestBridgeConfig>('test_bridge_config'),
     async pickFolder(title) {
       const r = await open({ directory: true, multiple: false, title });
       return typeof r === 'string' ? r : null;

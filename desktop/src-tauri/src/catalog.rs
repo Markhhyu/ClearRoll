@@ -10,14 +10,10 @@ use std::path::PathBuf;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 fn catalog_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("Catalog"))
+    Ok(crate::resolve_app_data_dir(app)?.join("Catalog"))
 }
 
 /// Stable file name for a photograph's cached preview.

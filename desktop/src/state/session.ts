@@ -73,10 +73,8 @@ import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 import { createMaskActions, MASK_INITIAL, type MaskState } from './masks';
 import { createFrameOpenLifecycle, readFrameDraft } from './frameOpen';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
-import {
-  createHistoryActions, markUndoBoundary, resetUndoCoalescing,
-  type HistoryActions, type UndoEntry,
-} from './history';
+import { createHistoryActions, markUndoBoundary, resetUndoCoalescing, type HistoryActions, type UndoEntry } from './history';
+import { recordRender } from './telemetry';
 export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
@@ -561,7 +559,9 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
     display: s.displaySpace, generation: gen, long_edge: longEdgeOverride ?? viewLongEdge(s),
     format: viewFormatFor(s, tier) });
-  platform().log('info', 'session: render_view ' + tier + ' ' + image.width + 'x' + image.height + ' request ' + Math.round(performance.now() - renderStarted) + ' ms');
+  const requestMs = Math.round(performance.now() - renderStarted);
+  recordRender({ tier, width: image.width, height: image.height, format: image.format, ms: image.ms, reprinted: image.reprinted, requestMs, at: Date.now() });
+  platform().log('info', 'session: render_view ' + tier + ' ' + image.width + 'x' + image.height + ' request ' + requestMs + ' ms');
   if (gen === renderScheduler.current && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
   if (gen === renderScheduler.current && get().engineSession === sid) {
     if (tier === 'full' && liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
