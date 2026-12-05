@@ -10,6 +10,7 @@ import { useSession } from '../state/session';
 import { Filmstrip } from './Filmstrip';
 import { TopBar } from './TopBar';
 import { HostFailure } from './HostFailureDialog';
+import { LibraryView } from './LibraryView';
 import { ExportPage } from '../export/ExportPage';
 import { PanelResize } from '../controls/PanelResize';
 import { ModuleBar } from './ModuleBar';
@@ -19,7 +20,6 @@ const SettingsDialog = lazy(() => import('./Dialogs').then((m) => ({ default: m.
 const AboutDialog = lazy(() => import('./Dialogs').then((m) => ({ default: m.AboutDialog })));
 const ShortcutsDialog = lazy(() => import('./Dialogs').then((m) => ({ default: m.ShortcutsDialog })));
 const HistoryDialog = lazy(() => import('./Dialogs').then((m) => ({ default: m.HistoryDialog })));
-const LibraryView = lazy(() => import('./LibraryView').then((m) => ({ default: m.LibraryView })));
 
 export function EditorWindow() {
   const left = useSettings((s) => s.leftCollapsed);
@@ -56,9 +56,9 @@ export function EditorWindow() {
         {aboutOpen && <AboutDialog />}
         {shortcutsOpen && <ShortcutsDialog />}
         {historyOpen && <HistoryDialog />}
-        {libraryOpen && <LibraryView />}
       </Suspense>
       <ExportPage editorVisible={!libraryOpen && !dialogOpen} />
+      {libraryOpen && <LibraryView />}
     </>
   );
 }
