@@ -613,6 +613,88 @@ bool check_chunked_transfers(const std::string& shader_dir, std::string& error) 
     std::puts("transfer chunks: bounded upload/read, offset guards, narrowed float upload, trim recovery passed");
     return true;
 }
+
+bool check_batched_inline_arena_and_reuse(Gpu* gpu, std::string& error) {
+    if (!gpu->flush(error)) return false;
+    gpu->trim_pool(0);
+    const auto baseline = gpu->pool_stats();
+
+    constexpr uint32_t count = 513;
+    constexpr size_t bytes = count * sizeof(float);
+    std::vector<float> input(count), f_two(count, 2.0f), f_half(count, 0.5f), f_neg(count, -1.0f), expected(count), got;
+    for (uint32_t i = 0; i < count; ++i) {
+        input[i] = float(int(i) - 256) / 16.0f;
+        expected[i] = -input[i];
+    }
+
+    auto cur = gpu->upload(input.data(), bytes, error);
+    auto w_two = gpu->upload(f_two.data(), bytes, error);
+    auto w_half = gpu->upload(f_half.data(), bytes, error);
+    auto w_neg = gpu->upload(f_neg.data(), bytes, error);
+    if (!cur || !w_two || !w_half || !w_neg) return false;
+
+    const uint32_t n[1] = {count};
+    // 160 dispatches cross kBatchSets (128), testing descriptor-pool auto-split,
+    // inline arena offset alignment, and intra-batch buffer reuse + WAR/WAW barriers.
+    for (int step = 0; step < 160; ++step) {
+        BufferRef& weight = (step == 79) ? w_neg : ((step % 2 == 0) ? w_two : w_half);
+        auto next = gpu->alloc(bytes, error);
+        if (!next) return false;
+        if (!gpu->dispatch("spk_mul", {Arg::buf(cur), Arg::buf(weight), Arg::inline_bytes(n, 1), Arg::buf(next)},
+                           count, error) ||
+            !gpu->node_barrier(error)) {
+            return false;
+        }
+        cur = std::move(next);
+        if (step % 15 == 0) {
+            auto zeroed = gpu->alloc_zeroed(bytes, error);
+            if (!zeroed || !gpu->copy(zeroed.get(), 0, cur.get(), 0, bytes, error)) return false;
+            cur = std::move(zeroed);
+        }
+    }
+    // Step 79 replaced one 0.5 factor with -1.0 (80x2.0, 79x0.5 -> net -2.0); restore net -1.0.
+    {
+        auto next = gpu->alloc(bytes, error);
+        if (!next ||
+            !gpu->dispatch("spk_mul", {Arg::buf(cur), Arg::buf(w_half), Arg::inline_bytes(n, 1), Arg::buf(next)},
+                           count, error)) {
+            return false;
+        }
+        cur = std::move(next);
+    }
+
+    if (!read_test_buffer(gpu, cur, got, error)) return false;
+    if (!require(got == expected, "batched inline arena / intra-batch reuse diverged from CPU expected", error)) {
+        return false;
+    }
+
+    // Exercise different inline payload size in the same batch right before trimming.
+    const uint32_t cctf_linear_meta[2] = {count, 4u};
+    auto out2 = gpu->alloc(bytes, error);
+    if (!out2 ||
+        !gpu->dispatch("spk_cctf_decode", {Arg::buf(cur), Arg::inline_bytes(cctf_linear_meta, 2), Arg::buf(out2)},
+                       count, error) ||
+        !read_test_buffer(gpu, out2, got, error) ||
+        !require(got == expected, "batched multi-size inline payload failed", error)) {
+        return false;
+    }
+    out2.reset();
+    cur.reset();
+    w_two.reset();
+    w_half.reset();
+    w_neg.reset();
+    if (!gpu->flush(error)) return false;
+    gpu->trim_pool(0);
+    const auto stats = gpu->pool_stats();
+    if (!require(stats.total_bytes == 0 && stats.audit.reuses > baseline.audit.reuses &&
+                 stats.audit.pending_held == 0 && stats.audit.over_releases == 0 &&
+                 stats.audit.reclaim_while_encoding == 0 && stats.audit.live_underflows == 0,
+                 "batched reuse audit failed", error)) {
+        return false;
+    }
+    std::puts("transfer batching: 160-dispatch pool split, inline arena, intra-batch reuse & audit passed");
+    return true;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -625,7 +707,8 @@ int main(int argc, char** argv) {
         !check_pool_lifetimes(gpu.get(), error) ||
         !check_persistent_promotion(gpu.get(), std::string(argv[1]) + "/vulkan", error) ||
         !check_incompatible_trim(gpu.get(), error) || !check_incompatible_trim_floor(gpu.get(), error) ||
-        !check_phase_trim(gpu.get(), error)) {
+        !check_phase_trim(gpu.get(), error) ||
+        !check_batched_inline_arena_and_reuse(gpu.get(), error)) {
         std::fprintf(stderr, "transfer: %s\n", error.c_str());
         return 1;
     }

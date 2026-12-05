@@ -202,17 +202,15 @@ public:
     explicit VulkanGpu(std::string shader_dir) : shader_dir_(std::move(shader_dir)) {
         const char* timing = std::getenv("SPEKTRAFILM_TRANSFER_TIMINGS");
         transfer_timings_ = timing && *timing && std::strcmp(timing, "0") != 0;
-        // Sync is the default. Recording every kernel into one command buffer
-        // until flush was slower on an RTX 4070 laptop: a 2048 px first preview
-        // was bimodal at 292 / 841 / 848 ms against a steady 266 ms with one
-        // submit per dispatch, and the full frame and the cached re-render
-        // were slower too. The film graph already flushes every node so planes
-        // can be reused; a batch on top of that holds each inline constant's
-        // device allocation and compiles the next pipeline while that command
-        // buffer is still open. SPEKTRAFILM_VULKAN_SYNC_DISPATCH=0 opts into
-        // the batched path for another measurement.
+        // Batched dispatch is the default: inline constants stream through a
+        // persistently mapped arena (`inline_arena_`) and compatible buffers are
+        // reused within the open command buffer behind execution/memory
+        // barriers, so an entire frame submits in a few command buffers instead
+        // of one vkQueueSubmit + vkWaitForFences per kernel.
+        // SPEKTRAFILM_VULKAN_SYNC_DISPATCH=1 restores one-submit-per-dispatch
+        // for A/B diagnostics.
         const char* sync = std::getenv("SPEKTRAFILM_VULKAN_SYNC_DISPATCH");
-        sync_dispatch_ = !(sync && std::strcmp(sync, "0") == 0);
+        sync_dispatch_ = sync && (std::strcmp(sync, "1") == 0 || std::strcmp(sync, "true") == 0);
     }
 
     ~VulkanGpu() override {
@@ -225,6 +223,7 @@ public:
             vkDeviceWaitIdle(device_);
             save_pipeline_cache();
             if (pipeline_cache_) vkDestroyPipelineCache(device_, pipeline_cache_, nullptr);
+            destroy_buffer(&inline_arena_);
             destroy_buffer(&upload_staging_);
             destroy_buffer(&read_staging_);
             for (Buffer* b : buffers_) { destroy_buffer(b); delete b; }
@@ -615,6 +614,15 @@ public:
         std::lock_guard<std::mutex> lock(dispatch_mutex_);
         if (!device_usable(error)) return {};
         const auto start = diagnostic_start();
+        if (!sync_dispatch_) {
+            if (!begin_batch(error)) return {};
+            barrier_for(batch_cb_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            vkCmdFillBuffer(batch_cb_, out.get()->handle, 0, VkDeviceSize(bytes), 0);
+            note_batch_write(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            mark_queued(out.get());
+            transfer_timing("fill", bytes, start);
+            return out;
+        }
         if (!submit_sync([&](VkCommandBuffer command) {
                 device_barrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
                 vkCmdFillBuffer(command, out.get()->handle, 0, VkDeviceSize(bytes), 0);
@@ -772,6 +780,10 @@ public:
             error = std::string(kernel) + ": wrong argument count";
             return false;
         }
+        if (spec->bindings > kMaxBindings) {
+            error = std::string(kernel) + ": binding count exceeds static limit";
+            return false;
+        }
         // One workgroup row while it fits (bit-identical to a plain 1D
         // dispatch); past maxComputeWorkGroupCount[0] -- 65535 on lavapipe and
         // Intel, the spec minimum, i.e. 16.7 M threads, less than a 24 MP
@@ -799,46 +811,59 @@ public:
         }
         ComputePipeline* pipeline = get_pipeline(*spec, error);
         if (!pipeline) return false;
-        // Inline constants are copied into this batch. Hold the references in a
-        // local vector until the dispatch that reads them is recorded:
-        // allocate_set may submit the batch (and drop batch_inflight_) when the
-        // descriptor pool is full, and that submit must not free a constant
-        // the dispatch below still names.
-        std::vector<BufferRef> inline_buffers;
-        std::vector<Buffer*> bound(args.size(), nullptr);
+
+        // Validate arguments and compute total inline-arena bytes needed before
+        // touching the active batch state.
+        const size_t ssbo_align = std::max<size_t>(
+            size_t(properties_.limits.minStorageBufferOffsetAlignment), 4u);
+        auto align_inline = [ssbo_align](size_t v) {
+            return (v + ssbo_align - 1u) & ~(ssbo_align - 1u);
+        };
+        size_t total_inline = 0;
         for (size_t i = 0; i < args.size(); ++i) {
             Buffer* b = args[i].buffer;
-            if (!b && args[i].bytes && args[i].size) {
-                // Inline constants are command-buffer scratch. Their pool bytes
-                // still exist, but requested_bytes stays 0 so a caller's
-                // requested-live peak remains the planes it asked for. Counting
-                // them moved spk_vulkan_smoke's FIR peak by one 24-byte meta.
-                BufferRef uploaded = record_upload_locked(args[i].bytes, nullptr, args[i].size, false, error, false);
-                if (!uploaded) return false;
-                b = uploaded.get();
-                inline_buffers.push_back(std::move(uploaded));
-            }
-            if (!b) { error = std::string(kernel) + ": empty argument " + std::to_string(i); return false; }
-            if (b->bytes > storage_range_limit_) {
-                error = std::string(kernel) + ": buffer exceeds maxStorageBufferRange";
+            if (b) {
+                if (b->bytes > storage_range_limit_) {
+                    error = std::string(kernel) + ": buffer exceeds maxStorageBufferRange";
+                    return false;
+                }
+            } else if (args[i].bytes && args[i].size) {
+                total_inline += align_inline(args[i].size);
+            } else {
+                error = std::string(kernel) + ": empty argument " + std::to_string(i);
                 return false;
             }
-            bound[i] = b;
         }
+        if (total_inline > 0) {
+            if (!ensure_inline_arena(std::max(kInlineArenaBytes, total_inline), error)) return false;
+            if (inline_bump_ > 0 && align_inline(inline_bump_) + total_inline > inline_arena_.bytes) {
+                if (!finish_batch(error)) return false;
+            }
+        }
+
         if (!begin_batch(error)) return false;
         VkDescriptorSet set = VK_NULL_HANDLE;
         if (!allocate_set(*pipeline, spec->bindings, set, error)) return false;
         // allocate_set submits and restarts the batch when the pool is full.
-        // The inline copies above were in the batch it submitted, and this
-        // dispatch has to land in the buffer that is recording now.
+        // Call it BEFORE writing inline constants so any flush resets
+        // inline_bump_ cleanly ahead of writing this dispatch's slice.
         if (!batch_recording_ && !begin_batch(error)) return false;
 
-        std::vector<VkDescriptorBufferInfo> infos(args.size());
-        for (size_t i = 0; i < args.size(); ++i)
-            infos[i] = {bound[i]->handle, 0, VkDeviceSize(bound[i]->bytes)};
-        std::vector<VkWriteDescriptorSet> writes(args.size());
-        for (uint32_t i = 0; i < args.size(); ++i) {
-            writes[i] = {};
+        VkDescriptorBufferInfo infos[kMaxBindings]{};
+        VkWriteDescriptorSet writes[kMaxBindings]{};
+        Buffer* bound[kMaxBindings]{};
+        size_t n_bound = 0;
+        for (uint32_t i = 0; i < uint32_t(args.size()); ++i) {
+            if (Buffer* b = args[i].buffer) {
+                infos[i] = {b->handle, 0, VkDeviceSize(b->bytes)};
+                bound[n_bound++] = b;
+            } else {
+                const size_t offset = align_inline(inline_bump_);
+                std::memcpy(static_cast<unsigned char*>(inline_arena_.mapped) + offset,
+                            args[i].bytes, args[i].size);
+                inline_bump_ = offset + args[i].size;
+                infos[i] = {inline_arena_.handle, VkDeviceSize(offset), VkDeviceSize(args[i].size)};
+            }
             writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[i].dstSet = set;
             writes[i].dstBinding = i;
@@ -846,7 +871,7 @@ public:
             writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             writes[i].pBufferInfo = &infos[i];
         }
-        vkUpdateDescriptorSets(device_, uint32_t(writes.size()), writes.data(), 0, nullptr);
+        vkUpdateDescriptorSets(device_, uint32_t(args.size()), writes, 0, nullptr);
         barrier_for(batch_cb_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         vkCmdBindPipeline(batch_cb_, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline);
@@ -855,13 +880,21 @@ public:
         vkCmdDispatch(batch_cb_, uint32_t(groups_x), uint32_t(groups_y), 1);
         note_batch_write(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
         ++batch_dispatches_;
-        for (Buffer* b : bound) mark_queued(b);
-        for (BufferRef& held : inline_buffers) batch_inflight_.push_back(std::move(held));
-        // The toggle submits this dispatch before returning, so a benchmark
-        // can compare one-submit-per-dispatch with the batched path without
-        // rebuilding. Reads and flushes still wait either way.
+        batch_pixel_work_ += n_threads;
+        for (size_t i = 0; i < n_bound; ++i) mark_queued(bound[i]);
+        // Submit immediately when diagnostic sync mode is requested; otherwise
+        // keep recording until a readback, flush, or batch safety limit.
         if (sync_dispatch_) return finish_batch(error);
         return true;
+    }
+
+    bool node_barrier(std::string& error) override {
+        std::lock_guard<std::mutex> lock(dispatch_mutex_);
+        if (sync_dispatch_ || batch_dispatches_ >= kBatchMaxDispatches ||
+            batch_pixel_work_ >= kBatchMaxPixelWork) {
+            return finish_batch(error);
+        }
+        return device_usable(error);
     }
 
     // Submit anything dispatch has recorded. A lost device keeps failing here,
@@ -949,7 +982,10 @@ public:
             delete b;
         }
         if (keep_bytes == 0) {
-            const VkDeviceSize staging_freed = upload_staging_.allocation_bytes + read_staging_.allocation_bytes;
+            const VkDeviceSize staging_freed = upload_staging_.allocation_bytes +
+                                               read_staging_.allocation_bytes +
+                                               inline_arena_.allocation_bytes;
+            destroy_buffer(&inline_arena_);
             destroy_buffer(&upload_staging_);
             destroy_buffer(&read_staging_);
             if (transfer_timings_ && staging_freed)
@@ -1084,8 +1120,11 @@ private:
             batch_recording_ = false;
             batch_has_work_ = false;
             upload_bump_ = 0;
+            inline_bump_ = 0;
             batch_sets_ = 0;
             batch_bindings_ = 0;
+            batch_dispatches_ = 0;
+            batch_pixel_work_ = 0;
         };
         if (!device_usable(error)) {
             abandon();
@@ -1103,6 +1142,15 @@ private:
         if (upload_bump_ > 0 && !mapped_range(upload_staging_, upload_bump_, true, error)) {
             abandon();
             return false;
+        }
+        if (inline_bump_ > 0 && !(inline_arena_.memory_flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+            const VkResult flush_inline =
+                vmaFlushAllocation(allocator_, inline_arena_.allocation, 0, VK_WHOLE_SIZE);
+            if (flush_inline != VK_SUCCESS) {
+                error = vk_error("vmaFlushAllocation", flush_inline);
+                abandon();
+                return false;
+            }
         }
         const uint32_t dispatches = batch_dispatches_;
         const auto started = batch_started_;
@@ -1212,6 +1260,44 @@ private:
         barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
         vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+    }
+
+    bool ensure_inline_arena(size_t bytes, std::string& error) {
+        if (inline_arena_.handle && inline_arena_.bytes >= bytes) return true;
+        if (inline_bump_ > 0 && !finish_batch(error)) return false;
+        destroy_buffer(&inline_arena_);
+        Buffer arena;
+        arena.bytes = bytes;
+        VkBufferCreateInfo create{};
+        create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        create.size = VkDeviceSize(arena.bytes);
+        create.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VmaAllocationCreateInfo vma_alloc{};
+        vma_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        vma_alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+        vma_alloc.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+        vma_alloc.preferredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                   VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        VmaAllocationInfo info{};
+        const VkResult result = vmaCreateBuffer(allocator_, &create, &vma_alloc,
+                                                &arena.handle, &arena.allocation, &info);
+        if (result != VK_SUCCESS) {
+            latch_device_lost(result, "Vulkan inline arena");
+            error = vk_error("Vulkan inline arena", result);
+            return false;
+        }
+        arena.allocation_bytes = size_t(info.size);
+        arena.mapped = info.pMappedData;
+        if (!arena.mapped) {
+            destroy_buffer(&arena);
+            error = "Vulkan inline arena is not persistently mapped";
+            return false;
+        }
+        vmaGetAllocationMemoryProperties(allocator_, arena.allocation, &arena.memory_flags);
+        inline_arena_ = arena;
+        return true;
     }
 
     bool ensure_staging(Buffer& staging, size_t bytes, bool readback, std::string& error) {
@@ -1348,10 +1434,14 @@ private:
         if (bytes % 4) { error = "Vulkan upload size must be 4-byte aligned"; return {}; }
         const auto start = diagnostic_start();
         std::lock_guard<std::mutex> lock(dispatch_mutex_);
-        // The copy is finished before return. Callers reuse the host pointer
-        // and, once they drop the handle, the device allocation.
+        // When batched, small non-persistent uploads stay in the open command
+        // buffer (`upload_staging_` -> device buffer via vkCmdCopyBuffer); the
+        // host pointer was already copied into upload_staging_ and mark_queued
+        // keeps the destination safe across barriers.
         BufferRef out = record_upload_locked(raw, narrow, bytes, persistent, error);
-        if (!out || !finish_batch(error)) return {};
+        if (!out) return {};
+        const bool need_submit = sync_dispatch_ || persistent || bytes > (size_t(1) << 20);
+        if (need_submit && !finish_batch(error)) return {};
         transfer_timing("upload", bytes, start);
         return out;
     }
@@ -1379,8 +1469,8 @@ private:
             }
             Buffer* best = nullptr;
             for (Buffer* b : buffers_)
-                if (!b->persistent && b->refs == 0 && !b->queued && b->bytes >= bytes &&
-                    b->bytes - bytes <= std::max(bytes, size_t(64) << 20) &&
+                if (!b->persistent && b->refs == 0 && (!b->queued || !sync_dispatch_) &&
+                    b->bytes >= bytes && b->bytes - bytes <= std::max(bytes, size_t(64) << 20) &&
                     (!best || b->bytes < best->bytes)) best = b;
             if (best) {
                 best->refs = 1;
@@ -1768,14 +1858,21 @@ private:
     uint32_t batch_sets_ = 0;
     uint32_t batch_bindings_ = 0;
     uint32_t batch_dispatches_ = 0;
+    uint64_t batch_pixel_work_ = 0;
     size_t upload_bump_ = 0;
+    size_t inline_bump_ = 0;
     Clock::time_point batch_started_{};
     std::vector<BufferRef> batch_inflight_;
-    static constexpr uint32_t kBatchSets = 64;
-    static constexpr uint32_t kBatchBindings = 64 * 16;
+    static constexpr uint32_t kBatchSets = 128;
+    static constexpr uint32_t kBatchBindings = 128 * 16;
+    static constexpr uint32_t kBatchMaxDispatches = 96;
+    static constexpr uint64_t kBatchMaxPixelWork = 96'000'000ull;
+    static constexpr size_t kInlineArenaBytes = size_t(1) << 20;
+    static constexpr size_t kMaxBindings = 16;
     std::unordered_map<std::string, ComputePipeline> pipelines_;
     mutable std::mutex buffers_mutex_;
     std::mutex dispatch_mutex_;
+    Buffer inline_arena_;
     Buffer upload_staging_;
     Buffer read_staging_;
     size_t staging_chunk_bytes_ = kMaxStagingBytes;

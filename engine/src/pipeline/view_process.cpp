@@ -52,7 +52,7 @@ Image allocate(gpu::Gpu* gpu,uint32_t w,uint32_t h,std::string& error) {
 bool resample(gpu::Gpu* gpu,Image& current,uint32_t w,uint32_t h,const float* geo,uint32_t turns,uint32_t flips,std::string& error) {
     Image next=allocate(gpu,w,h,error);if(!next.valid())return false;
     uint32_t meta[]={current.w,current.h,w,h,turns,flips};
-    if(!gpu->dispatch("spk_view_geometry",{Arg::buf(current.buf),Arg::inline_bytes(geo,7),Arg::inline_bytes(meta,6),Arg::buf(next.buf)},next.pixels(),error)||!gpu->flush(error))return false;
+    if(!gpu->dispatch("spk_view_geometry",{Arg::buf(current.buf),Arg::inline_bytes(geo,7),Arg::inline_bytes(meta,6),Arg::buf(next.buf)},next.pixels(),error)||!gpu->node_barrier(error))return false;
     current=std::move(next);return true;
 }
 std::vector<float> floats(const Json& j,size_t n) {
@@ -114,7 +114,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             std::vector<Arg> grade_args={Arg::buf(print.buf),Arg::inline_bytes(u.data(),u.size()),Arg::buf(curves),Arg::inline_bytes(gm,di_lut?4:3),Arg::buf(current.buf)};
             if(di_lut)grade_args.push_back(Arg::buf(di_lut));
             const char* grade_kernel=di_lut?"spk_view_grade_di":print.c==3?"spk_view_grade_float":"spk_view_grade";
-            if(!gpu->dispatch(grade_kernel,grade_args,print.pixels(),error)||!gpu->flush(error))return false;
+            if(!gpu->dispatch(grade_kernel,grade_args,print.pixels(),error)||!gpu->node_barrier(error))return false;
             // Args borrow raw pointers; end their scope and release the curve
             // table only after the dispatch that uses them has completed.
         }
@@ -139,16 +139,16 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             if(pointwise_fusion_enabled()){
                 next=allocate(gpu,w,h,error);if(!next.valid())return false;
                 uint32_t fm[]={count,uint32_t(transform.at("source_cctf_mode").as_int())};
-                if(!gpu->dispatch("spk_cctf_decode_matmul3",{Arg::buf(current.buf),Arg::inline_bytes(transpose.data(),9),Arg::inline_bytes(fm,2),Arg::buf(next.buf)},count,error)||!gpu->flush(error))return false;
+                if(!gpu->dispatch("spk_cctf_decode_matmul3",{Arg::buf(current.buf),Arg::inline_bytes(transpose.data(),9),Arg::inline_bytes(fm,2),Arg::buf(next.buf)},count,error)||!gpu->node_barrier(error))return false;
                 current=std::move(next);
             }else
 #endif
             {
                 next=allocate(gpu,w,h,error);if(!next.valid())return false;
                 uint32_t dm[]={uint32_t(current.elements()),uint32_t(transform.at("source_cctf_mode").as_int())};
-                if(!gpu->dispatch("spk_cctf_decode",{Arg::buf(current.buf),Arg::inline_bytes(dm,2),Arg::buf(next.buf)},current.elements(),error)||!gpu->flush(error))return false;
+                if(!gpu->dispatch("spk_cctf_decode",{Arg::buf(current.buf),Arg::inline_bytes(dm,2),Arg::buf(next.buf)},current.elements(),error)||!gpu->node_barrier(error))return false;
                 current=std::move(next);next=allocate(gpu,w,h,error);if(!next.valid())return false;
-                if(!gpu->dispatch("spk_matmul3",{Arg::buf(current.buf),Arg::inline_bytes(transpose.data(),9),Arg::inline_bytes(&count,1),Arg::buf(next.buf)},count,error)||!gpu->flush(error))return false;
+                if(!gpu->dispatch("spk_matmul3",{Arg::buf(current.buf),Arg::inline_bytes(transpose.data(),9),Arg::inline_bytes(&count,1),Arg::buf(next.buf)},count,error)||!gpu->node_barrier(error))return false;
                 current=std::move(next);
             }
             const Json& gc=transform.at("gamut_compress");
@@ -161,7 +161,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
                 next=allocate(gpu,w,h,error);if(!next.valid())return false;
                 std::vector<Arg> args={Arg::buf(current.buf),Arg::inline_bytes(mx.data(),9),Arg::inline_bytes(mr.data(),9),Arg::buf(cb),Arg::inline_bytes(k.data(),22),Arg::inline_bytes(meta,4),Arg::buf(next.buf)};
                 if(req.proof_long_edge)args.push_back(Arg::buf(stats));
-                if(!gpu->dispatch(req.proof_long_edge?"spk_view_cam16":"spk_cam16ucs_compress",args,count,error)||!gpu->flush(error))return false;
+                if(!gpu->dispatch(req.proof_long_edge?"spk_view_cam16":"spk_cam16ucs_compress",args,count,error)||!gpu->node_barrier(error))return false;
                 current=std::move(next);
             }
             encode_mode=uint32_t(transform.at("target_cctf_mode").as_int());
@@ -175,7 +175,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(req.proof_long_edge){
             if(!req.export_intent||!transform.at("proof").is_object()){error="view: missing proof display transform";return false;}
             uint32_t qm[]={w*h,encode_mode,bits,0,1};
-            if(!gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(qm,5),Arg::buf(current.buf),Arg::buf(stats)},current.pixels(),error)||!gpu->flush(error))return false;
+            if(!gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(qm,5),Arg::buf(current.buf),Arg::buf(stats)},current.pixels(),error)||!gpu->node_barrier(error))return false;
             if(req.proof_long_edge<std::max(w,h)){
                 double scale=double(req.proof_long_edge)/std::max(w,h);
                 w=std::max(1u,uint32_t(std::lround(w*scale)));h=std::max(1u,uint32_t(std::lround(h*scale)));
@@ -196,7 +196,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
                 if(cctf_mode>3){error="view: unsupported local-adjust transfer function";return false;}
                 Image next=allocate(gpu,w,h,error);if(!next.valid())return false;
                 uint32_t dm[]={uint32_t(current.elements()),cctf_mode};
-                if(!gpu->dispatch("spk_cctf_decode",{Arg::buf(current.buf),Arg::inline_bytes(dm,2),Arg::buf(next.buf)},current.elements(),error)||!gpu->flush(error))return false;
+                if(!gpu->dispatch("spk_cctf_decode",{Arg::buf(current.buf),Arg::inline_bytes(dm,2),Arg::buf(next.buf)},current.elements(),error)||!gpu->node_barrier(error))return false;
                 current=std::move(next);
                 encode_mode=cctf_mode;
             }
@@ -230,7 +230,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             auto masks_buf=gpu->upload(mask_data.data(),mask_data.size()*sizeof(float),error);
             if(!masks_buf)return false;
             uint32_t lm[]={w,h,uint32_t(req.local_layers.size()),0u};
-            if(!gpu->dispatch("spk_view_local_adjust",{Arg::buf(current.buf),Arg::inline_bytes(lm,4),Arg::buf(layers_buf),Arg::buf(masks_buf)},current.pixels(),error)||!gpu->flush(error))return false;
+            if(!gpu->dispatch("spk_view_local_adjust",{Arg::buf(current.buf),Arg::inline_bytes(lm,4),Arg::buf(layers_buf),Arg::buf(masks_buf)},current.pixels(),error)||!gpu->node_barrier(error))return false;
             result.local_ms=ms(local_started);
         }
         const size_t bytes=size_t(w)*h*output_channels*(bits/8);

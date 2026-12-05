@@ -391,6 +391,9 @@ public:
 
     virtual bool dispatch(const char* kernel, const std::vector<Arg>& args,
                           size_t n_threads, std::string& error) = 0;
+    // Intra-frame boundary where intermediate buffers may be recycled on the
+    // active queue without forcing a synchronous host fence when batched.
+    virtual bool node_barrier(std::string& error) { return flush(error); }
     virtual bool flush(std::string& error) = 0;
 
     // A texture over `b`'s memory, RGBA16Unorm, `width` x `height`, rows
