@@ -7,16 +7,17 @@
 //! back to inline stdout bytes automatically.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::Arc;
 
 pub const HEADER_BYTES: usize = 64;
-pub const SLOT_COUNT: usize = 2;
+pub const SLOT_COUNT: usize = 3;
 pub const SLOT_BYTES: usize = 40 * 1024 * 1024;
 pub const TOTAL_BYTES: usize = HEADER_BYTES + SLOT_COUNT * SLOT_BYTES;
 
 const MAGIC: u32 = 0x5350_4B53;
 const VERSION: u32 = 1;
-const STATE_FREE: u32 = 0;
-const STATE_READY: u32 = 1;
+pub(crate) const STATE_FREE: u32 = 0;
+pub(crate) const STATE_READY: u32 = 1;
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -244,7 +245,7 @@ impl ShmRing {
         }
     }
 
-    fn slot_state(&self, slot: usize) -> &AtomicU32 {
+    pub(crate) fn slot_state(&self, slot: usize) -> &AtomicU32 {
         debug_assert!(slot < SLOT_COUNT);
         let ptr = unsafe { self.mapping.base_ptr().add(16 + slot * 4).cast::<AtomicU32>() };
         unsafe { &*ptr }
@@ -262,6 +263,22 @@ impl ShmRing {
     /// Removes the backing `/dev/shm` path on Unix once the child has opened it.
     pub fn unlink_path(&self) {
         self.mapping.unlink_path();
+    }
+
+    /// Acquire a zero-copy lease on `slot` for `len` bytes without copying.
+    /// Dropping the lease releases the slot back to FREE (`STATE_FREE`).
+    pub fn take_lease(self: &Arc<Self>, slot: usize, len: usize) -> Result<ShmLease, String> {
+        if slot >= SLOT_COUNT {
+            return Err(format!("invalid shm slot {slot}"));
+        }
+        if len > SLOT_BYTES {
+            return Err(format!("shm payload {len} exceeds slot size {SLOT_BYTES}"));
+        }
+        let state = self.slot_state(slot).load(Ordering::Acquire);
+        if state != STATE_READY {
+            return Err(format!("shm slot {slot} is not ready (state={state})"));
+        }
+        Ok(ShmLease { ring: Arc::clone(self), slot, len })
     }
 
     /// Read `len` bytes from `slot`, then mark the slot FREE.
@@ -286,12 +303,53 @@ impl ShmRing {
     }
 }
 
+/// Borrowed view over a `STATE_READY` shared-memory ring slot. Dropping the
+/// lease transitions the slot back to `STATE_FREE` immediately.
+pub struct ShmLease {
+    ring: Arc<ShmRing>,
+    slot: usize,
+    len: usize,
+}
+
+impl ShmLease {
+    pub fn slot(&self) -> usize {
+        self.slot
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn as_slice(&self) -> &[u8] {
+        if self.len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(self.ring.slot_ptr(self.slot), self.len) }
+        }
+    }
+
+    pub fn into_vec(self) -> Vec<u8> {
+        self.as_slice().to_vec()
+    }
+}
+
+impl Drop for ShmLease {
+    fn drop(&mut self) {
+        self.ring.slot_state(self.slot).store(STATE_FREE, Ordering::Release);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(test)]
     impl ShmRing {
-        fn write_slot_for_test(&self, slot: usize, data: &[u8]) {
+        pub(crate) fn write_slot_for_test(&self, slot: usize, data: &[u8]) {
             assert!(slot < SLOT_COUNT);
             assert!(data.len() <= SLOT_BYTES);
             assert_eq!(self.slot_state(slot).load(Ordering::Acquire), STATE_FREE);
@@ -326,8 +384,33 @@ mod tests {
     #[test]
     fn rejects_invalid_or_unready_slot_reads() {
         let ring = ShmRing::create("err", 1).expect("create shm ring");
-        assert!(ring.read_slot(2, 16).is_err());
+        assert!(ring.read_slot(SLOT_COUNT, 16).is_err());
         assert!(ring.read_slot(0, SLOT_BYTES + 1).is_err());
         assert!(ring.read_slot(0, 16).is_err());
+    }
+
+    #[test]
+    fn lease_holds_slot_until_drop_or_consumption() {
+        let ring = Arc::new(ShmRing::create("lease", 3).expect("create shm ring"));
+        let data = vec![0x3Cu8; 80 * 1024];
+        ring.write_slot_for_test(0, &data);
+
+        let lease = ring.take_lease(0, data.len()).expect("take lease");
+        assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_READY);
+        assert_eq!(lease.as_slice(), data.as_slice());
+
+        // Consuming converts once and releases slot back to FREE.
+        let owned = lease.into_vec();
+        assert_eq!(owned, data);
+        assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_FREE);
+
+        // Dropping without reading also releases slot immediately.
+        ring.write_slot_for_test(0, &data);
+        {
+            let _dropped = ring.take_lease(0, data.len()).expect("take lease again");
+            assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_READY);
+        }
+        assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_FREE);
+        ring.unlink_path();
     }
 }
