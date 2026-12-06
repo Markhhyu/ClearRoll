@@ -122,7 +122,7 @@ function TrialSheet({ close }: { close: () => void }) {
   const ready = samples[candidate] && !('error' in samples[candidate]);
   return <Dialog.Portal>
     <Dialog.Overlay className="dialog-overlay trial-overlay" />
-    <Dialog.Content className="dialog trial-sheet" aria-describedby={undefined} onKeyDown={(e) => e.stopPropagation()}>
+    <Dialog.Content className="dialog trial-sheet" data-testid="film-trials-dialog" aria-describedby={undefined} onKeyDown={(e) => e.stopPropagation()}>
       <Dialog.Title>{tz('Film contact sheet', '胶片试片台')}</Dialog.Title>
       {openError && <div role="alert">{openError}</div>}
       <div className="trial-compare">
@@ -139,15 +139,15 @@ function TrialSheet({ close }: { close: () => void }) {
       </div>
       <div className="trial-grid">
         {!visible.length && <span>{tz('No matching film', '没有匹配的胶片')}</span>}
-        {visible.map((stock) => <button key={stock.id} aria-label={stock.name} aria-pressed={stock.id === candidate} onClick={() => choose(stock.id)}>
+        {visible.map((stock) => <button key={stock.id} data-testid={`film-trials-stock-${stock.id}`} aria-label={stock.name} aria-pressed={stock.id === candidate} onClick={() => choose(stock.id)}>
           <div className="trial-image"><TrialImage sample={openError ? { error: openError } : samples[stock.id]} /></div>
           <span>{catalog.coverURL(stock.id) && <img src={catalog.coverURL(stock.id)!} alt="" />}{stock.name}</span>
         </button>)}
       </div>
       <div className="dialog-actions">
         <button className="btn" disabled={!ready || candidate === pinned} onClick={() => pin(candidate)}>{tz('Pin B as A', '将 B 固定为 A')}</button>
-        <Dialog.Close asChild><button className="btn">{tz('Cancel', '取消')}</button></Dialog.Close>
-        <button className="btn primary" disabled={!ready} onClick={() => {
+        <Dialog.Close asChild><button className="btn" data-testid="film-trials-cancel">{tz('Cancel', '取消')}</button></Dialog.Close>
+        <button className="btn primary" data-testid="film-trials-apply" disabled={!ready} onClick={() => {
           if (sessionStore.getState().selection === selection) selectFilmStock(candidate, true);
           close();
         }}>{tz('Apply B', '采用 B')}</button>
@@ -160,7 +160,7 @@ export function FilmTrials() {
   const [open, setOpen] = useState(false);
   const ready = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && !s.developing && !s.redecoding && !!s.hello?.methods?.includes('render_proof'));
   return <Dialog.Root open={open && ready} onOpenChange={setOpen}>
-    <Dialog.Trigger asChild><button className="btn trial-trigger" disabled={!ready}>{tz('Compare films on this photo…', '用这张照片试胶片…')}</button></Dialog.Trigger>
+    <Dialog.Trigger asChild><button className="btn trial-trigger" data-testid="film-trials-trigger" disabled={!ready}>{tz('Compare films on this photo…', '用这张照片试胶片…')}</button></Dialog.Trigger>
     {open && ready && <TrialSheet close={() => setOpen(false)} />}
   </Dialog.Root>;
 }

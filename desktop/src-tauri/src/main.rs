@@ -3,7 +3,7 @@
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--agent-files") {
-        std::process::exit(spektralab_lib::agent_files::serve());
+        std::process::exit(clearroll_lib::agent_files::serve());
     }
-    spektralab_lib::run()
+    clearroll_lib::run()
 }

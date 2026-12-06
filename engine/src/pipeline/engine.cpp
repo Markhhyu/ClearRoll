@@ -1644,7 +1644,7 @@ std::FILE* residency_file(std::string& error) {
     }
     static std::atomic<uint64_t> serial{0};
     for (unsigned attempt = 0; attempt < 32; ++attempt) {
-        const auto name = std::wstring(temp.data(), n) + L"spektralab-residency-" +
+        const auto name = std::wstring(temp.data(), n) + L"clearroll-residency-" +
             std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) +
             L"-" + std::to_wstring(++serial) + L".tmp";
         HANDLE handle = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE,

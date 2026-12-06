@@ -221,7 +221,63 @@ int main(int argc, char** argv) {
         check(error.find("development_temperature_c") != std::string::npos,
               "temperature range error does not name the parameter: " + error);
 
-        std::printf("development morph: schema, exact bypass, push direction, temperature equivalence\n");
+        // B&W silver development (process = 2): neutral across R/G/B, push raises
+        // film Dmax/fog (darker scan_film negative) and pull lowers contrast.
+        {
+            auto bw_patch = [&](float v, bool active, double stops) {
+                const std::vector<float> patch(size_t(32) * 32 * 3, v);
+                const spk_image pimg{patch.data(), 32, 32, 3};
+                std::string d = R"({"film_stock":"ilford_hp5_plus_400","print_stock":"ilford_multigrade_iv_rc",)"
+                                R"("scan_film":true,"grain_active":false,"halation_active":false,"glare_active":false,"auto_exposure":false,)";
+                d += "\"development_active\":" + std::string(active ? "true" : "false") +
+                     ",\"development_push_stops\":" + std::to_string(stops) + "}";
+                Session s(spk_open(engine.get(), &pimg, d.c_str(), nullptr), spk_session_release);
+                check(bool(s), spk_last_error(engine.get()));
+                return render_live(s.get());
+            };
+            const auto bw_lo0 = bw_patch(0.02f, false, 0.0);
+            const auto bw_lop = bw_patch(0.02f, true, 2.0);
+            const auto bw_hi0 = bw_patch(0.45f, false, 0.0);
+            const auto bw_hip = bw_patch(0.45f, true, 2.0);
+            const auto bw_him = bw_patch(0.45f, true, -2.0);
+            auto center_spread = [](const std::vector<uint16_t>& p) {
+                const size_t i = (16u * 32u + 16u) * 4u;
+                return std::max(std::abs(int(p[i]) - int(p[i + 1])),
+                                std::abs(int(p[i + 1]) - int(p[i + 2])));
+            };
+            check(center_spread(bw_hip) <= 16 && center_spread(bw_him) <= 16 &&
+                      std::abs(center_spread(bw_hip) - center_spread(bw_hi0)) <= 2,
+                  "B&W push/pull broke grey neutrality");
+            const size_t c_idx = (16u * 32u + 16u) * 4u;
+            check(bw_lop[c_idx] < bw_lo0[c_idx], "B&W push+2 base+fog did not darken scanned rebate/shadow");
+            check(bw_hip[c_idx] < bw_hi0[c_idx], "B&W push+2 did not raise film density");
+            check(bw_him[c_idx] > bw_hi0[c_idx], "B&W pull-2 did not lower film density");
+        }
+
+        // E-6 colour reversal (process = 3): neutral push brightens slide, pull darkens.
+        {
+            const std::vector<float> patch(size_t(32) * 32 * 3, 0.18f);
+            const spk_image pimg{patch.data(), 32, 32, 3};
+            auto e6_render = [&](bool active, double stops) {
+                std::string d = R"({"film_stock":"kodak_ektachrome_100","print_stock":"kodak_portra_endura",)"
+                                R"("scan_film":true,"grain_active":false,"halation_active":false,"glare_active":false,"auto_exposure":false,)";
+                d += "\"development_active\":" + std::string(active ? "true" : "false") +
+                     ",\"development_push_stops\":" + std::to_string(stops) + "}";
+                Session s(spk_open(engine.get(), &pimg, d.c_str(), nullptr), spk_session_release);
+                check(bool(s), spk_last_error(engine.get()));
+                return render_live(s.get());
+            };
+            const auto e0 = e6_render(false, 0.0);
+            const auto ep = e6_render(true, 1.0);
+            const auto em = e6_render(true, -1.0);
+            const size_t c_idx = (16u * 32u + 16u) * 4u;
+            check(ep[c_idx] > e0[c_idx] && ep[c_idx + 1] > e0[c_idx + 1] && ep[c_idx + 2] > e0[c_idx + 2],
+                  "E-6 push+1 did not brighten positive slide");
+            check(em[c_idx] < e0[c_idx] && em[c_idx + 1] < e0[c_idx + 1] && em[c_idx + 2] < e0[c_idx + 2],
+                  "E-6 pull-1 did not darken positive slide");
+        }
+
+        std::printf("development morph: schema, exact bypass, push direction, B&W + E-6, temperature equivalence\n");
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "development morph failed: %s\n", error.what());

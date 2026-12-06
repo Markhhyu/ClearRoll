@@ -57,12 +57,15 @@ fn log_files(dir: &Path) -> Vec<(PathBuf, fs::Metadata)> {
     if let Ok(rd) = fs::read_dir(dir) { for e in rd.flatten() {
         let p = e.path(); let name = e.file_name().to_string_lossy().to_lowercase();
         let stem=name.strip_suffix(".log").unwrap_or("");
-        let generated=stem.strip_prefix("spektralab-").is_some_and(|s| {
-            let base=s.split('_').next().unwrap_or(""); let parts:Vec<_>=base.split('-').collect();
-            parts.len()==2 && parts.iter().all(|v|!v.is_empty() && v.bytes().all(|c|c.is_ascii_digit()))
+        let is_app_log = ["clearroll", "spektralab"].into_iter().any(|app_name| {
+            let generated = stem.strip_prefix(&format!("{app_name}-")).is_some_and(|s| {
+                let base=s.split('_').next().unwrap_or(""); let parts:Vec<_>=base.split('-').collect();
+                parts.len()==2 && parts.iter().all(|v|!v.is_empty() && v.bytes().all(|c|c.is_ascii_digit()))
+            });
+            let legacy = stem==app_name || stem.strip_prefix(&format!("{app_name}_")).is_some_and(|s|!s.is_empty() && s.bytes().all(|c|c.is_ascii_digit()||b"-_:T".contains(&c)));
+            generated || legacy
         });
-        let legacy=stem=="spektralab" || stem.strip_prefix("spektralab_").is_some_and(|s|!s.is_empty() && s.bytes().all(|c|c.is_ascii_digit()||b"-_:T".contains(&c)));
-        if generated || legacy {
+        if is_app_log {
             if let Some(md) = regular(&p) { files.push((p, md)); }
         }
     } }
@@ -95,7 +98,7 @@ pub fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let writable=(||->std::io::Result<()>{fs::create_dir_all(&directory)?;let p=directory.join(format!(".spk-log-probe-{}-{}",std::process::id(),stamp()));
         let f=OpenOptions::new().write(true).create_new(true).open(&p)?;drop(f);fs::remove_file(p)})();
     if let Err(e) = writable { failure = Some(format!("Log directory unavailable: {e}; using the default folder.")); directory = fallback; fs::create_dir_all(&directory)?; }
-    let prefix = format!("spektralab-{}-{}", stamp(), std::process::id());
+    let prefix = format!("clearroll-{}-{}", stamp(), std::process::id());
     if let Err(e) = clean(&directory, &config, "", false) { failure = Some(e); }
     let marker = data.join("diagnostic-session.json");
     let previous_session = fs::read(&marker).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
@@ -231,21 +234,53 @@ pub fn write_job_log(result: &Value, params: &Value, elapsed_ms: u128) -> Result
     create_whole(&log,&bytes)
 }
 
+pub fn read_recent_logs(dir: &Path, max_lines: usize) -> Result<Value, String> {
+    reject_link_directory(dir)?;
+    let files = log_files(dir);
+    let Some((path, md)) = files.into_iter().next() else {
+        return Ok(json!({
+            "file": Value::Null,
+            "directory": dir,
+            "lineCount": 0,
+            "lines": [],
+        }));
+    };
+    let mut f = File::open(&path).map_err(|e| e.to_string())?;
+    let limit = 256 * 1024u64;
+    if md.len() > limit {
+        f.seek(SeekFrom::End(-(limit as i64))).map_err(|e| e.to_string())?;
+    }
+    let mut bytes = Vec::new();
+    f.take(limit).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&bytes);
+    let keep = max_lines.clamp(1, 2000);
+    let all_lines: Vec<&str> = text.lines().collect();
+    let start = all_lines.len().saturating_sub(keep);
+    let tail: Vec<String> = all_lines[start..].iter().map(|s| (*s).to_owned()).collect();
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    Ok(json!({
+        "file": name,
+        "directory": dir,
+        "lineCount": tail.len(),
+        "lines": tail,
+    }))
+}
+
 #[cfg(test)] mod tests {
     use super::*;
     fn dir()->PathBuf { static N:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0); let n=N.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
         let d=std::env::temp_dir().join(format!("spk-diag-{}-{}-{n}",std::process::id(),stamp()));fs::create_dir_all(&d).unwrap();d }
     #[test] fn cleanup_preserves_foreign_files_and_current_session() {
-        let d=dir(); for n in ["spektralab-1000-1.log","spektralab-1001-1.log","photo.nef","other.log","spektralab-not-owned.log"] {fs::write(d.join(n),b"test").unwrap();}
-        assert_eq!(clean(&d,&Config::default(),"spektralab-1001-1.log",true).unwrap(),1);
-        for n in ["spektralab-1001-1.log","photo.nef","other.log","spektralab-not-owned.log"] {assert!(d.join(n).exists());}fs::remove_dir_all(d).unwrap();
+        let d=dir(); for n in ["clearroll-1000-1.log","spektralab-999-1.log","clearroll-1001-1.log","photo.nef","other.log","clearroll-not-owned.log"] {fs::write(d.join(n),b"test").unwrap();}
+        assert_eq!(clean(&d,&Config::default(),"clearroll-1001-1.log",true).unwrap(),2);
+        for n in ["clearroll-1001-1.log","photo.nef","other.log","clearroll-not-owned.log"] {assert!(d.join(n).exists());}fs::remove_dir_all(d).unwrap();
     }
     #[test] fn zip_crc_and_no_clobber() {
         assert_eq!(crc32(b"123456789"),0xcbf43926);
         let z=zip(&[("hello.txt".into(),b"hello world".to_vec()),("中文.json".into(),b"{}".to_vec())]);
         assert_eq!(&z[0..4],b"PK\x03\x04");assert_eq!(&z[z.len()-22..z.len()-18],b"PK\x05\x06");
         let d=dir();let p=d.join("test.zip");create_whole(&p,&z).unwrap();assert!(create_whole(&p,b"bad").is_err());assert_eq!(fs::read(&p).unwrap(),z);
-        if let Some(target)=std::env::var_os("SPEKTRALAB_DIAGNOSTIC_TEST_ZIP") {fs::write(target,&z).unwrap();}fs::remove_dir_all(d).unwrap();
+        if let Some(target)=std::env::var_os("CLEARROLL_DIAGNOSTIC_TEST_ZIP").or_else(||std::env::var_os("SPEKTRALAB_DIAGNOSTIC_TEST_ZIP")) {fs::write(target,&z).unwrap();}fs::remove_dir_all(d).unwrap();
     }
     #[test] fn disabled_names_drop_whole_path_records() {
         let redacted=redact_logs("GPU ready\nopening D:/照片/foo.NEF\nfailed: secret name.IIQ\npath=\"/home/me/photo.jpg\"\nrender 250 ms");
@@ -253,8 +288,8 @@ pub fn write_job_log(result: &Value, params: &Value, elapsed_ms: u128) -> Result
     }
     #[test] fn invalid_settings_rejected() {let mut c=Config::default();assert!(c.validate().is_ok());c.files=0;assert!(c.validate().is_err());}
     #[test] fn old_rotations_are_evicted_but_active_file_survives() {
-        let d=dir();let current="spektralab-1001-1.log";
-        for n in [current,"spektralab-1001-1_2026-10-18_01-00-00.log","spektralab-1000-1.log"]{fs::write(d.join(n),b"log").unwrap();}
+        let d=dir();let current="clearroll-1001-1.log";
+        for n in [current,"clearroll-1001-1_2026-10-18_01-00-00.log","clearroll-1000-1.log"]{fs::write(d.join(n),b"log").unwrap();}
         let c=Config{files:1,..Config::default()};assert_eq!(clean(&d,&c,current,false).unwrap(),2);assert!(d.join(current).exists());fs::remove_dir_all(d).unwrap();
     }
     #[test] fn export_job_log_requires_completed_file_and_preserves_pixels() {
@@ -264,5 +299,19 @@ pub fn write_job_log(result: &Value, params: &Value, elapsed_ms: u128) -> Result
         let logs:Vec<_>=fs::read_dir(&d).unwrap().flatten().filter(|e|e.file_name().to_string_lossy().contains(".job-")).collect();
         assert_eq!(logs.len(),1);let job:Value=serde_json::from_slice(&fs::read(logs[0].path()).unwrap()).unwrap();
         assert_eq!(job["elapsed_ms"],42);assert_eq!(job["request"]["quality"],92);assert_eq!(fs::read(&p).unwrap(),b"pixels");fs::remove_dir_all(d).unwrap();
+    }
+    #[test] fn read_recent_logs_returns_newest_tail() {
+        let d = dir();
+        let empty = read_recent_logs(&d, 50).unwrap();
+        assert_eq!(empty["lineCount"], 0);
+        assert!(empty["file"].is_null());
+        fs::write(d.join("spektralab-1000-1.log"), b"old1\nold2\n").unwrap();
+        std::thread::sleep(Duration::from_millis(25));
+        fs::write(d.join("clearroll-1002-1.log"), b"line1\nline2\nline3\nline4\n").unwrap();
+        let tail = read_recent_logs(&d, 2).unwrap();
+        assert_eq!(tail["file"], "clearroll-1002-1.log");
+        assert_eq!(tail["lineCount"], 2);
+        assert_eq!(tail["lines"], json!(["line3", "line4"]));
+        fs::remove_dir_all(d).unwrap();
     }
 }

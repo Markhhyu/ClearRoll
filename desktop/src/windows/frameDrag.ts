@@ -1,7 +1,7 @@
 // Tauri's native Windows file-drop handler consumes HTML5 drag/drop. Keep
 // that handler for Explorer imports and use pointer gestures for our own
 // thumbnails, which never need to leave this window.
-export const FRAME_DROP = 'spektralab-frame-drop';
+export const FRAME_DROP = 'clearroll-frame-drop';
 export interface FrameDrop { path: string; clientX: number; clientY: number }
 
 export function onFrameDrop(element: HTMLElement, receive: (drop: FrameDrop) => boolean): () => void {

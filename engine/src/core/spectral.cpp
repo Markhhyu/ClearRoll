@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "dichroic_filters.hpp"
+
 namespace spk {
 
 namespace {
@@ -84,6 +86,27 @@ void custom_dichroic_filters(const Vec& wl, Vec& out) {
         out[3 * i + 1] = m / 2.0 + 0.5;
         out[3 * i + 2] = y / 2.0 + 0.5;
     }
+}
+
+bool is_known_enlarger_dichroics(const std::string& brand) {
+    return brand == "custom" || brand == "durst_digital_light" ||
+           brand == "edmund_optics" || brand == "thorlabs";
+}
+
+void dichroic_filters(const std::string& brand, const Vec& wl, Vec& out) {
+    if (wl.size() != kNumWavelengths || brand == "custom" || brand.empty()) {
+        custom_dichroic_filters(wl, out);
+        return;
+    }
+    const std::array<double, 81 * 3>* tbl = nullptr;
+    if (brand == "durst_digital_light") tbl = &detail::kDichroicDurstDigitalLight;
+    else if (brand == "edmund_optics") tbl = &detail::kDichroicEdmundOptics;
+    else if (brand == "thorlabs") tbl = &detail::kDichroicThorlabs;
+    if (!tbl) {
+        custom_dichroic_filters(wl, out);
+        return;
+    }
+    out.assign(tbl->begin(), tbl->end());
 }
 
 void color_enlarger(const Vec& light, const Vec& dichroics, const double cc[3], Vec& out) {

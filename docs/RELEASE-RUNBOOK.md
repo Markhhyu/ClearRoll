@@ -20,7 +20,7 @@ node scripts/check-versions.mjs                   # 校验一致性（CI 也会�
 1. `desktop/src-tauri/tauri.conf.json` 的 `version`
 2. `desktop/package.json` 的 `version`
 3. `desktop/package-lock.json` 顶部的 `version` 及 `packages[""].version`
-4. `desktop/src-tauri/Cargo.toml` 中 `name = "spektralab"` 下的 `version`
+4. `desktop/src-tauri/Cargo.toml` 中 `name = "clearroll"` 下的 `version`
 5. `desktop/src-tauri/Cargo.lock` 中同名包的 `version`
 6. `CITATION.cff` 的 `version`
 
@@ -74,14 +74,14 @@ py -3 scripts/release_notes.py <version>
 
 额外约束（`.github/scripts/windows-release.mjs`）：
 - 版本号必须匹配 `X.Y.Z-alpha.N`、`X.Y.Z-beta.N` 或 `X.Y.Z-rc.N`（纯 `X.Y.Z` 会被拒绝）；
-- 标签为 `spektralab-windows-v<version>`，带 `--prerelease --latest=false`；
+- 标签为 `clearroll-windows-v<version>`，带 `--prerelease --latest=false`；
 - 发布说明取自 `desktop/docs/releases/<通道>.md`（如 `beta.3.md`），不走 `release_notes.py`。PR 与推送到 `main` 不会触发此作业。
 
 ---
 
 ## 四、Windows 安装包本地打包与验收步骤
 
-打包前确保宿主目录齐备：`spektralab-host.exe`、`engine\`、`onnxruntime.dll`、`DirectML.dll`（详见 `desktop/docs/WINDOWS-INSTALLER.md`）。本机若使用 GNU Rust 工具链，先设置 `$env:SPEKTRALAB_WIN_TOOLCHAIN = 'gnu'`。
+打包前确保宿主目录齐备：`clearroll-host.exe`、`engine\`、`onnxruntime.dll`、`DirectML.dll`（详见 `desktop/docs/WINDOWS-INSTALLER.md`）。本机若使用 GNU Rust 工具链，先设置 `$env:CLEARROLL_WIN_TOOLCHAIN = 'gnu'`（兼容 `SPEKTRALAB_WIN_TOOLCHAIN`）。
 
 ```powershell
 # 1. 构建安装包 -> desktop/release/windows/ClearRoll-<version>-x64-setup.exe + .sha256
@@ -95,21 +95,21 @@ $p.ExitCode
 ```
 
 安装目录位于 `%LOCALAPPDATA%\ClearRoll` 或 `%ProgramFiles%\ClearRoll`（由 `tauri.conf.json` 的 `productName` 与 `installMode: "both"` 决定），须包含：
-- `spektralab.exe`、`spektralab-host.exe`
+- `clearroll.exe`、`clearroll-host.exe`
 - `engine\`（含 `vulkan\` 子目录）
 - `onnxruntime.dll` 与 `DirectML.dll`（与宿主同目录）
 
 ### 关键交付门禁（必跑）
 ```powershell
 # 3. 检查宿主 DLL 导入表（严防 v3.0.0 缺少 MinGW 运行库启动闪退）
-objdump -p <安装目录>\spektralab-host.exe
+objdump -p <安装目录>\clearroll-host.exe
 ```
 - **通过标准**：`DLL Name` 只允许出现 Windows 系统 DLL，**绝对不能出现** `libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll`、`libgomp-1.dll`、`libdl.dll`。
 
 ```powershell
 # 4. 用 CI 同一条探针验证已安装宿主
 py -3 .github/scripts/host_hello.py `
-  --host <安装目录>\spektralab-host.exe `
+  --host <安装目录>\clearroll-host.exe `
   --resources <安装目录>\engine
 ```
 - **通过标准**：退出码 `0` 且正常返回 `hello`。

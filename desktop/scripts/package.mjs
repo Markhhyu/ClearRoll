@@ -5,16 +5,16 @@
 //   (`win` is the same as `windows`.)
 //
 // Both stage the engine host the backend built (`build/host-<os>-x64/`):
-//   spektralab-host[.exe] → src-tauri/binaries/spektralab-host-<triple>[.exe]
-//                            (Tauri `bundle.externalBin`: installed beside the app)
-//   engine/, licenses/    → src-tauri/host-staging/ → `<resources>/host/…`
+//   clearroll-host[.exe] → src-tauri/binaries/clearroll-host-<triple>[.exe]
+//                          (Tauri `bundle.externalBin`: installed beside the app)
+//   engine/, licenses/   → src-tauri/host-staging/ → `<resources>/host/…`
 // and pass that as an extra config (`tauri.bundle.json`), so the base config
 // builds and `cargo check`s without a staged host.
 //
 // Where the host comes from, first match wins:
-//   --host-dir <dir>              the staged host directory itself (has spektralab-host[.exe] + engine/)
-//   SPEKTRALAB_HOST_DIR=<dir>     the same, from the environment
-//   SPEKTRALAB_HOST_BUILD=<dir>   a build root holding host-<os>-x64/ (default: the repo's build/)
+//   --host-dir <dir>              the staged host directory itself (has clearroll-host[.exe] + engine/)
+//   CLEARROLL_HOST_DIR=<dir>      the same (fallback: SPEKTRALAB_HOST_DIR)
+//   CLEARROLL_HOST_BUILD=<dir>    a build root holding host-<os>-x64/ (default: the repo's build/)
 // The build **refuses** to run without the host executable and its engine/
 // resources: an installer without its engine would install an app that
 // cannot develop anything.
@@ -49,28 +49,32 @@ function die(msg) {
   process.exit(1);
 }
 
+const envFirst = (a, b) => (process.env[a] && process.env[a] !== '' ? process.env[a] : process.env[b]);
 const args = process.argv.slice(2);
 let which = args.shift();
 if (which === 'win') which = 'windows';
-let hostDirArg = process.env.SPEKTRALAB_HOST_DIR ?? null;
+let hostDirArg = envFirst('CLEARROLL_HOST_DIR', 'SPEKTRALAB_HOST_DIR') ?? null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--host-dir') hostDirArg = args[++i] ?? die('--host-dir needs a directory');
   else if (args[i].startsWith('--host-dir=')) hostDirArg = args[i].slice('--host-dir='.length);
   else die(`unknown argument ${args[i]}`);
 }
-const buildDir = process.env.SPEKTRALAB_HOST_BUILD ?? join(repo, 'build');
+const buildDir = envFirst('CLEARROLL_HOST_BUILD', 'SPEKTRALAB_HOST_BUILD') ?? join(repo, 'build');
 const onWindows = process.platform === 'win32';
 // A native Windows build is MSVC in CI, but this checkout has no MSVC tools.
-// SPEKTRALAB_WIN_TOOLCHAIN=gnu selects the WinLibs GCC/MinGW path instead,
-// with the same -gnu triple and staging a Linux/macOS cross build uses.
-const winToolchain = process.env.SPEKTRALAB_WIN_TOOLCHAIN === 'gnu'
+// CLEARROLL_WIN_TOOLCHAIN=gnu (or SPEKTRALAB_WIN_TOOLCHAIN=gnu) selects the
+// WinLibs GCC/MinGW path instead, with the same -gnu triple and staging a
+// Linux/macOS cross build uses.
+const winToolchainPref = envFirst('CLEARROLL_WIN_TOOLCHAIN', 'SPEKTRALAB_WIN_TOOLCHAIN');
+const winToolchain = winToolchainPref === 'gnu'
   ? 'gnu'
-  : onWindows ? 'native' : process.env.SPEKTRALAB_WIN_TOOLCHAIN === 'msvc' ? 'msvc' : 'gnu';
+  : onWindows ? 'native' : winToolchainPref === 'msvc' ? 'msvc' : 'gnu';
 
 const TARGETS = {
   linux: {
     hostDir: join(buildDir, 'host-linux-x64'),
-    exe: 'spektralab-host',
+    exe: 'clearroll-host',
+    legacyExe: 'spektralab-host',
     triple: 'x86_64-unknown-linux-gnu',
     bundles: 'deb,appimage',
     out: 'linux',
@@ -78,7 +82,8 @@ const TARGETS = {
   },
   windows: {
     hostDir: join(buildDir, 'host-win-x64'),
-    exe: 'spektralab-host.exe',
+    exe: 'clearroll-host.exe',
+    legacyExe: 'spektralab-host.exe',
     triple: winToolchain === 'gnu' ? 'x86_64-pc-windows-gnu' : 'x86_64-pc-windows-msvc',
     bundles: 'nsis',
     out: 'windows',
@@ -161,8 +166,8 @@ function verifyWindowsSubjectMask() {
 }
 
 function stage() {
-  const exe = join(t.hostDir, t.exe);
-  if (!existsSync(exe)) die(`no engine host at ${exe}. Build it first (engine/build-windows-cross.sh / engine/build-linux.sh) or pass --host-dir; refusing to package an app without its engine.`);
+  const exe = existsSync(join(t.hostDir, t.exe)) ? join(t.hostDir, t.exe) : join(t.hostDir, t.legacyExe);
+  if (!existsSync(exe)) die(`no engine host at ${join(t.hostDir, t.exe)}. Build it first (engine/build-windows-cross.sh / engine/build-linux.sh) or pass --host-dir; refusing to package an app without its engine.`);
   if (!existsSync(join(t.hostDir, 'engine'))) die(`no engine resources at ${join(t.hostDir, 'engine')}`);
   if (which === 'windows') verifyWindowsSubjectMask();
   const bin = join(tauriDir, 'binaries');
@@ -171,7 +176,7 @@ function stage() {
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(bin, { recursive: true });
   const ext = t.exe.endsWith('.exe') ? '.exe' : '';
-  cpSync(exe, join(bin, `spektralab-host-${t.triple}${ext}`));
+  cpSync(exe, join(bin, `clearroll-host-${t.triple}${ext}`));
   cpSync(join(t.hostDir, 'engine'), join(staging, 'engine'), {
     recursive: true,
     filter: (src) => !src.replaceAll('\\', '/').toLowerCase().endsWith('.onnx'),
@@ -197,7 +202,7 @@ function stage() {
   // A Windows installer built elsewhere carries Windows' node.exe, not this machine's node.
   const agentArgs = [join(here, 'build-agent.mjs'), staging, '--runtime'];
   if (which === 'windows' && !onWindows) {
-    env.SPEKTRALAB_NODE_RUNTIME = env.SPEKTRALAB_NODE_RUNTIME ?? windowsNode();
+    env.CLEARROLL_NODE_RUNTIME = envFirst('CLEARROLL_NODE_RUNTIME', 'SPEKTRALAB_NODE_RUNTIME') ?? windowsNode();
     agentArgs.push('--target=win32');
   }
   execFileSync(process.execPath, agentArgs, { stdio: 'inherit', windowsHide: true, env });
@@ -232,7 +237,7 @@ function stage() {
       : name;
     resources[`host-staging/${name}`] = dest;
   }
-  const conf = { bundle: { externalBin: ['binaries/spektralab-host'], resources } };
+  const conf = { bundle: { externalBin: ['binaries/clearroll-host'], resources } };
   const confPath = join(tauriDir, 'tauri.bundle.json');
   writeFileSync(confPath, JSON.stringify(conf, null, 2));
   return confPath;

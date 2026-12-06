@@ -32,7 +32,7 @@ export function bumpVersion(root, nextVersion, { dryRun = false } = {}) {
       apply: (s) =>
         replaceOnce(
           s,
-          /("mainBinaryName":\s*"spektralab",\r?\n\s*"version":\s*")([^"]+)(")/,
+          /("mainBinaryName":\s*"clearroll",\r?\n\s*"version":\s*")([^"]+)(")/,
           nextVersion,
           'tauri.conf.json',
         ),
@@ -52,13 +52,13 @@ export function bumpVersion(root, nextVersion, { dryRun = false } = {}) {
       apply: (s) => {
         let out = replaceOnce(
           s,
-          /("name":\s*"spektralab",\r?\n\s*"version":\s*")([^"]+)(")/,
+          /("name":\s*"clearroll",\r?\n\s*"version":\s*")([^"]+)(")/,
           nextVersion,
           'package-lock.json (top)',
         );
         out = replaceOnce(
           out,
-          /("":\s*\{\r?\n\s*"name":\s*"spektralab",\r?\n\s*"version":\s*")([^"]+)(")/,
+          /("":\s*\{\r?\n\s*"name":\s*"clearroll",\r?\n\s*"version":\s*")([^"]+)(")/,
           nextVersion,
           'package-lock.json (packages[""])',
         );
@@ -70,7 +70,7 @@ export function bumpVersion(root, nextVersion, { dryRun = false } = {}) {
       apply: (s) =>
         replaceOnce(
           s,
-          /(\[package\]\r?\nname\s*=\s*"spektralab"\r?\nversion\s*=\s*")([^"]+)(")/,
+          /(\[package\]\r?\nname\s*=\s*"clearroll"\r?\nversion\s*=\s*")([^"]+)(")/,
           nextVersion,
           'Cargo.toml',
         ),
@@ -80,7 +80,7 @@ export function bumpVersion(root, nextVersion, { dryRun = false } = {}) {
       apply: (s) =>
         replaceOnce(
           s,
-          /(\[\[package\]\]\r?\nname\s*=\s*"spektralab"\r?\nversion\s*=\s*")([^"]+)(")/,
+          /(\[\[package\]\]\r?\nname\s*=\s*"clearroll"\r?\nversion\s*=\s*")([^"]+)(")/,
           nextVersion,
           'Cargo.lock',
         ),

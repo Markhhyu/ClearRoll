@@ -1,4 +1,4 @@
-//! SpektraLab's Tauri core: the window, the engine host process, and the
+//! ClearRoll's Tauri core: the window, the engine host process, and the
 //! narrow file commands the webview needs. Everything else — the interface,
 //! the session, the menus — is the TypeScript app in `desktop/src`.
 
@@ -18,6 +18,7 @@ pub mod frame_cache;
 pub mod agent_files;
 pub mod workspace;
 pub mod diagnostics;
+pub mod legacy_migration;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -388,6 +389,14 @@ fn test_bridge_config() -> Value {
     })
 }
 
+#[tauri::command]
+fn test_bridge_read_logs(d: State<'_, diagnostics::Diagnostics>, max_lines: Option<usize>) -> Result<Value, String> {
+    if !test_bridge_enabled() {
+        return Err("Test bridge is disabled".into());
+    }
+    diagnostics::read_recent_logs(&d.directory, max_lines.unwrap_or(200))
+}
+
 /// Make sure the render pool has `count` ready background hosts. Called at the
 /// start of a batch, not on app launch: the extra GPU memory is held only
 /// while the batch runs.
@@ -462,6 +471,12 @@ pub fn sync_segmentation_model(app: &AppHandle) {
 }
 
 pub fn run() {
+    let migration_entries = if test_bridge_enabled() {
+        Vec::new()
+    } else {
+        legacy_migration::migrate_default_app_dirs()
+    };
+    let migration_summary = std::sync::Mutex::new(Some(migration_entries));
     let mut builder = tauri::Builder::default();
 
     // Single instance first, as the plugin requires: a second launch (a file
@@ -512,9 +527,34 @@ pub fn run() {
     }
 
     builder
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             diagnostics::initialize(&handle)?;
+            if let Some(entries) = migration_summary.lock().unwrap().take() {
+                for entry in entries {
+                    match entry.outcome {
+                        Ok(legacy_migration::MigrationOutcome::NoLegacy) => {}
+                        Ok(outcome) => {
+                            log::info!(
+                                "legacy migration ({}): {:?} ({} -> {})",
+                                entry.kind,
+                                outcome,
+                                entry.legacy.display(),
+                                entry.target.display()
+                            );
+                        }
+                        Err(err) => {
+                            log::warn!(
+                                "legacy migration ({}) skipped due to error ({} -> {}): {}",
+                                entry.kind,
+                                entry.legacy.display(),
+                                entry.target.display(),
+                                err
+                            );
+                        }
+                    }
+                }
+            }
             let data_dir = resolve_app_data_dir(&handle).map_err(std::io::Error::other)?;
             let cache_dir = resolve_app_cache_dir(&handle).map_err(std::io::Error::other)?;
             let sidecar_dir = data_dir.join("Sidecars");
@@ -627,6 +667,7 @@ pub fn run() {
             ensure_dir,
             app_paths,
             test_bridge_config,
+            test_bridge_read_logs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClearRoll");

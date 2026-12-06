@@ -26,6 +26,16 @@ kernel void spk_log10_guarded(device const float* x [[buffer(0)]],
     out[i] = log10(v);
 }
 
+kernel void spk_exp10(device const float* x [[buffer(0)]],
+                      device const uint* n [[buffer(1)]],
+                      device float* out [[buffer(2)]],
+                      uint3 thread_position_in_grid [[thread_position_in_grid]]) {
+    uint i = thread_position_in_grid.x;
+    if (i >= n[0]) return;
+    float v = clamp(x[i], -30.0f, 30.0f);
+    out[i] = exp(v * 2.302585092994046f);
+}
+
 // ``boost_highlights`` with the image-global max reduced on device; the host
 // solves for the four constants and passes them in.
 kernel void spk_boost(device const float* x [[buffer(0)]],
@@ -157,6 +167,42 @@ kernel void spk_couplers_correction(device const float* cmy [[buffer(0)]],
     out[3u * i]      = c0 * m[0] + c1 * m[3] + c2 * m[6];
     out[3u * i + 1u] = c0 * m[1] + c1 * m[4] + c2 * m[7];
     out[3u * i + 2u] = c0 * m[2] + c1 * m[5] + c2 * m[8];
+}
+
+kernel void spk_couplers_langmuir(device const float* cmy [[buffer(0)]],
+                                  device const float* m [[buffer(1)]],
+                                  device const float* dmax [[buffer(2)]],
+                                  device const uint* pos [[buffer(3)]],
+                                  device const float* donor [[buffer(4)]],
+                                  device const uint* n [[buffer(5)]],
+                                  device float* out [[buffer(6)]],
+                                  uint3 thread_position_in_grid [[thread_position_in_grid]]) {
+    uint i = thread_position_in_grid.x;
+    if (i >= n[0]) return;
+    float c[3] = {cmy[3u * i], cmy[3u * i + 1u], cmy[3u * i + 2u]};
+    for (int ch = 0; ch < 3; ++ch) {
+        if (pos[0] != 0u) c[ch] = dmax[ch] - c[ch];
+        float k = donor[ch];
+        if (k > 0.0f) c[ch] = c[ch] * (k + donor[3 + ch]) / max(k + c[ch], 1e-6f);
+    }
+    out[3u * i]      = c[0] * m[0] + c[1] * m[3] + c[2] * m[6];
+    out[3u * i + 1u] = c[0] * m[1] + c[1] * m[4] + c[2] * m[7];
+    out[3u * i + 2u] = c[0] * m[2] + c[1] * m[5] + c[2] * m[8];
+}
+
+kernel void spk_couplers_receiver_sub(device const float* raw [[buffer(0)]],
+                                      device const float* corr [[buffer(1)]],
+                                      device const float* rec [[buffer(2)]],
+                                      device const uint* n [[buffer(3)]],
+                                      device float* out [[buffer(4)]],
+                                      uint3 thread_position_in_grid [[thread_position_in_grid]]) {
+    uint i = thread_position_in_grid.x;
+    if (i >= n[0]) return;
+    uint ch = i % 3u;
+    float c = corr[i];
+    float kr = rec[ch];
+    if (kr > 0.0f) c = c * (kr + rec[3u + ch]) / max(kr + c, 1e-6f);
+    out[i] = raw[i] - c;
 }
 
 // The fused spectral integral. 3-in / 3-out, so the wavelength axis never

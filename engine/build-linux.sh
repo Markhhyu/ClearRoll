@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# build-linux.sh -- build spektralab-host for Linux x64 and stage it.
+# build-linux.sh -- build clearroll-host for Linux x64 and stage it.
 #
 #   engine/build-linux.sh [--test] [--no-deps] [--clang]
 #
 # 1. engine/setup-deps.sh: pinned LibRaw 0.22.3 + Vulkan-Headers into the
 #    gitignored build/deps (verified; skipped with --no-deps).
 # 2. CMake + Ninja in build/linux: the engine (Vulkan backend, kernels to
-#    SPIR-V), LibRaw, spektralab-host, and the tests. libstdc++/libgcc are
+#    SPIR-V), LibRaw, clearroll-host, and the tests. libstdc++/libgcc are
 #    linked statically so the binary needs only glibc and a Vulkan loader.
 # 3. --test: CTest (on whatever Vulkan device is present -- lavapipe on CI)
 #    and engine/tests/host_smoke.py against the staged host.
 # 4. Stages build/host-linux-x64/ in the layout desktop/HOST-PROTOCOL.md §4
-#    names: spektralab-host, engine/ (baked resources, vulkan/*.spv,
+#    names: clearroll-host, engine/ (baked resources, vulkan/*.spv,
 #    io/sRGB.icc) and licenses/.
 #
 # The macOS build (engine/build.sh, Xcode) does not read anything here.
@@ -19,7 +19,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
-build="${SPEKTRALAB_BUILD_DIR:-$repo/build/linux}"
+build="${CLEARROLL_BUILD_DIR:-${SPEKTRALAB_BUILD_DIR:-$repo/build/linux}}"
 stage="$repo/build/host-linux-x64"
 run_tests=0
 fetch=1
@@ -39,9 +39,9 @@ if [[ $use_clang == 1 ]]; then
   export CXX=clang++
 fi
 
-deps="${SPEKTRALAB_DEPS_DIR:-$repo/build/deps}"
-input_prefix="${SPEKTRALAB_INPUT_CODEC_PREFIX:-$deps/input-codecs/install-linux}"
-lens_prefix="${SPEKTRALAB_LENS_PREFIX:-$deps/lens-codecs/install-linux}"
+deps="${CLEARROLL_DEPS_DIR:-${SPEKTRALAB_DEPS_DIR:-$repo/build/deps}}"
+input_prefix="${CLEARROLL_INPUT_CODEC_PREFIX:-${SPEKTRALAB_INPUT_CODEC_PREFIX:-$deps/input-codecs/install-linux}}"
+lens_prefix="${CLEARROLL_LENS_PREFIX:-${SPEKTRALAB_LENS_PREFIX:-$deps/lens-codecs/install-linux}}"
 if [[ $fetch == 1 ]]; then
   "$here/setup-deps.sh" "$deps" >/dev/null
   python3 "$here/setup-input-codecs.py" --sources "$deps/input-codecs" \
@@ -59,10 +59,10 @@ cmake -S "$repo" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DSPEKTRALAB_HOST_VERSION="0.1.0+$version"
 ninja -C "$build"
 
-"$here/stage-host.sh" "$build" "$stage" spektralab-host
+"$here/stage-host.sh" "$build" "$stage" clearroll-host
 
 if [[ $run_tests == 1 ]]; then
   (cd "$build" && ctest --output-on-failure)
-  python3 "$here/tests/host_smoke.py" --host "$stage/spektralab-host" --resources "$stage/engine"
+  python3 "$here/tests/host_smoke.py" --host "$stage/clearroll-host" --resources "$stage/engine"
 fi
 echo "staged $stage" >&2

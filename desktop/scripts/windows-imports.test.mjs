@@ -137,7 +137,7 @@ test('v3.0.0 shape: MinGW imports with only the VC runtime staged are rejected',
   withTree((root) => {
     const staging = join(root, 'staging');
     mkdirSync(staging);
-    writeFileSync(join(staging, 'spektralab-host.exe'), buildPe({
+    writeFileSync(join(staging, 'clearroll-host.exe'), buildPe({
       imports: [
         'KERNEL32.dll', 'api-ms-win-crt-runtime-l1-1-0.dll',
         'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll',
@@ -161,7 +161,7 @@ test('a static host and an onnxruntime that has its VC DLLs in the payload pass'
     const staging = join(root, 'staging');
     mkdirSync(bin);
     mkdirSync(join(staging, 'engine'), { recursive: true });
-    writeFileSync(join(bin, 'spektralab-host-x86_64-pc-windows-gnu.exe'), buildPe({
+    writeFileSync(join(bin, 'clearroll-host-x86_64-pc-windows-gnu.exe'), buildPe({
       imports: ['KERNEL32.dll', 'USER32.dll', 'api-ms-win-crt-stdio-l1-1-0.dll'],
     }));
     writeFileSync(join(staging, 'onnxruntime.dll'), buildPe({
@@ -186,7 +186,7 @@ test('the DirectML runtime passes when DirectML.dll is in the payload', () => {
     const staging = join(root, 'staging');
     mkdirSync(bin);
     mkdirSync(staging);
-    writeFileSync(join(bin, 'spektralab-host.exe'), buildPe({
+    writeFileSync(join(bin, 'clearroll-host.exe'), buildPe({
       imports: ['KERNEL32.dll', 'USER32.dll'],
     }));
     writeFileSync(join(staging, 'onnxruntime.dll'), buildPe({
@@ -219,7 +219,7 @@ test('VC runtime closure is copied from a redist directory, MinGW DLLs are not',
     // msvcp140 itself imports a second redist DLL. libstdc++ is not there.
     writeFileSync(join(redist, 'msvcp140.dll'), buildPe({ imports: ['KERNEL32.dll', 'msvcp140_2.dll'] }));
     writeFileSync(join(redist, 'msvcp140_2.dll'), buildPe({ imports: ['KERNEL32.dll'] }));
-    writeFileSync(join(staging, 'spektralab-host.exe'), buildPe({
+    writeFileSync(join(staging, 'clearroll-host.exe'), buildPe({
       imports: ['KERNEL32.dll', 'libstdc++-6.dll'],
     }));
     const copied = [];

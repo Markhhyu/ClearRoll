@@ -5,9 +5,11 @@ import { Workspace, removeTemporary, type Result } from './workspace';
 import { mcp } from './tools';
 import { parse } from './cli';
 import { Refused } from './schema';
-const usage=`SpektraLab CLI: status | schema | stocks | recipes | info|get|reset|process|latitude FILE
+const usage=`ClearRoll CLI: status | schema | stocks | recipes | info|get|reset|process|latitude FILE
 edit FILE --patch JSON|@FILE|- [--preview OUT.jpg]
 place FILE --highlight STOPS --shadow STOPS [--preview OUT.jpg]
+analyze FILE [--long-edge N]
+compare FILE --patch JSON|@FILE|- [-o OUT.jpg] [--long-edge N] [--preview OUT.jpg]
 preview FILE -o OUT.jpg [--long-edge N]
 export FILE [--recipe NAME] [--to DIRECTORY]
 mcp  (newline JSON-RPC over stdio)

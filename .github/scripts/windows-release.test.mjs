@@ -37,8 +37,8 @@ test('independent Windows tag and short title require all application versions t
     writeFileSync(join(root, 'desktop/package.json'), JSON.stringify({ version }));
     writeFileSync(join(root, 'desktop/package-lock.json'), JSON.stringify({ version, packages: { '': { version } } }));
     writeFileSync(join(root, 'desktop/src-tauri/tauri.conf.json'), JSON.stringify({ version }));
-    for (const path of ['Cargo.toml', 'Cargo.lock']) writeFileSync(join(root, 'desktop/src-tauri', path), 'name = "spektralab"\nversion = "' + version + '"\n');
-    assert.deepEqual(releaseInfo(root), { version, tag: 'spektralab-windows-v1.3.4-beta.3', title: 'beta.3' });
+    for (const path of ['Cargo.toml', 'Cargo.lock']) writeFileSync(join(root, 'desktop/src-tauri', path), 'name = "clearroll"\nversion = "' + version + '"\n');
+    assert.deepEqual(releaseInfo(root), { version, tag: 'clearroll-windows-v1.3.4-beta.3', title: 'beta.3' });
     writeFileSync(join(root, 'desktop/src-tauri/tauri.conf.json'), '{"version":"1.3.4"}');
     assert.throws(() => releaseInfo(root), /versions disagree/);
     writeFileSync(join(root, 'desktop/package.json'), '{"version":"1.3.4"}');

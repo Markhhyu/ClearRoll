@@ -324,6 +324,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
     if (film.info.stock != "kodak_tri_x_400" || params_.film_render.development.trix_d76_minutes == 0)
         development_morph(params_.film_render.development, dev);
     dev_grain_scale_ = dev.grain_scale;
+    for (int c = 0; c < 3; ++c) dev_base_fog_delta_[c] = dev.base_fog_delta[c];
     {
         InterpTables t;
         build_interp_tables_development(film.data.log_exposure, gamma, film.normalized_curves, dev, t);
@@ -343,14 +344,48 @@ bool Pipeline::build(const Params& params, std::string& error) {
     }
 
     // --- DIR couplers -----------------------------------------------------
+    coupler_donor_langmuir_ = false;
+    coupler_receiver_langmuir_ = false;
     if (params_.film_render.dir_couplers.active) {
         double matrix[9];
         dir_couplers_matrix(params_.film_render.dir_couplers, matrix);
+        // Apply `dev` to the finished curves *before* inverting DIR couplers so
+        // `coupler_curve(logE - corr(D_morphed)) == D_morphed(logE)` stays exact
+        // even under large B&W/colour push amplitude changes. At `dev.active == false`
+        // this leaves `film.normalized_curves` untouched bit for bit.
+        Vec curves_dev = film.normalized_curves;
+        if (dev.active) {
+            curves_dev.assign(k * 3, 0.0);
+            Vec col_x(k), col_y(k);
+            for (int c = 0; c < 3; ++c) {
+                for (size_t i = 0; i < k; ++i) {
+                    col_x[i] = film.data.log_exposure[i];
+                    col_y[i] = film.normalized_curves[3 * i + size_t(c)];
+                }
+                for (size_t i = 0; i < k; ++i) {
+                    const double q = dev.exposure_scale[c] * film.data.log_exposure[i] + dev.shift[c];
+                    curves_dev[3 * i + size_t(c)] =
+                        dev.amplitude[c] * interp(q, col_x.data(), col_y.data(), k);
+                }
+            }
+        }
+        const char* ref_c = std::getenv("SPK_REFERENCE_COUPLERS");
+        const bool reference_couplers = ref_c && std::string(ref_c) != "0";
+        DirLangmuirParams langmuir;
+        if (!reference_couplers) {
+            compute_dir_langmuir_params(curves_dev, params_.film_render.dir_couplers,
+                                        film.info.is_positive(), langmuir);
+        }
+        const double mono = dir_couplers_monotone_scale(
+            curves_dev, film.data.log_exposure, matrix, film.info.is_positive(), &langmuir);
+        if (mono < 1.0) for (double& v : matrix) v *= mono;
+        coupler_donor_langmuir_ = langmuir.donor_active;
+        coupler_receiver_langmuir_ = langmuir.receiver_active;
         Vec curves0;
-        density_curves_before_dir_couplers(film.normalized_curves, film.data.log_exposure, matrix,
-                                           film.info.is_positive(), curves0);
+        density_curves_before_dir_couplers(curves_dev, film.data.log_exposure, matrix,
+                                           film.info.is_positive(), curves0, &langmuir);
         InterpTables t;
-        build_interp_tables_development(film.data.log_exposure, gamma, curves0, dev, t);
+        build_interp_tables(film.data.log_exposure, gamma, curves0, t);
         baked_.coupler_curve_x = gpu_->upload_persistent_f32(t.x.data(), t.x.size(), error);
         baked_.coupler_curve_inv = gpu_->upload_persistent_f32(t.inv.data(), t.inv.size(), error);
         baked_.coupler_curve_y = gpu_->upload_persistent_f32(t.y.data(), t.y.size(), error);
@@ -366,8 +401,15 @@ bool Pipeline::build(const Params& params, std::string& error) {
         baked_.coupler_dmax = gpu_->upload_persistent_f32(coupler_dmax, 3, error);
         const double shift[1] = {0.0};   // high_exposure_couplers_shift, unused today
         baked_.coupler_shift = gpu_->upload_persistent_f32(shift, 1, error);
+        const double donor_p[6] = {langmuir.donor_k[0], langmuir.donor_k[1], langmuir.donor_k[2],
+                                   langmuir.donor_d_ref[0], langmuir.donor_d_ref[1], langmuir.donor_d_ref[2]};
+        const double rec_p[6] = {langmuir.receiver_kr[0], langmuir.receiver_kr[1], langmuir.receiver_kr[2],
+                                 langmuir.receiver_c_ref[0], langmuir.receiver_c_ref[1], langmuir.receiver_c_ref[2]};
+        baked_.coupler_langmuir_donor = gpu_->upload_persistent_f32(donor_p, 6, error);
+        baked_.coupler_langmuir_receiver = gpu_->upload_persistent_f32(rec_p, 6, error);
         if (!baked_.coupler_curve_x || !baked_.coupler_matrix || !baked_.coupler_dmax ||
-            !baked_.coupler_shift) return false;
+            !baked_.coupler_shift || !baked_.coupler_langmuir_donor ||
+            !baked_.coupler_langmuir_receiver) return false;
     }
 
     // --- grain -------------------------------------------------------------
@@ -449,8 +491,10 @@ bool Pipeline::build(const Params& params, std::string& error) {
         baked_.grain_ylay = gpu_->upload_persistent_f32(ylay.data(), ylay.size(), error);
         uint32_t streams[9];
         const uint32_t base_seed[3] = {0, 1, 2};
+        const bool bw = film.info.is_bw();
         for (uint32_t ch = 0; ch < 3; ++ch)
-            for (uint32_t sl = 0; sl < 3; ++sl) streams[ch * 3 + sl] = base_seed[ch] + sl * 10;
+            for (uint32_t sl = 0; sl < 3; ++sl)
+                streams[ch * 3 + sl] = (bw ? 0u : base_seed[ch]) + sl * 10u;
         baked_.grain_streams = gpu_->upload_persistent_u32(streams, 9, error);
         if (!baked_.grain_xa || !baked_.grain_inv || !baked_.grain_ylay || !baked_.grain_streams)
             return false;
@@ -492,7 +536,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
         // pair silently swallow the mask, the mask wins and the print falls
         // back to the optical path for that frame (`contrast_mask_wanted`, so
         // a mask with both branches at zero is still the table's print).
-        !contrast_mask_wanted()) {
+        !contrast_mask_wanted() && !(params_.enlarger.lens_blur > 0.0)) {
         MinilabTable table;
         if (!cache_->minilab().load(film.info.stock, print.info.stock,
                                     params_.io.output_color_space, table, error)) return false;
@@ -555,7 +599,15 @@ bool Pipeline::build(const Params& params, std::string& error) {
         double norm = 0.0;
         for (size_t i = 0; i < illum.size(); ++i) norm += illum[i] * cmfs[3 * i + 1];
         SpectralConstants sc;
-        prepare_spectral_constants(scanned.data.channel_density, scanned.data.base_density,
+        Vec eff_scan_base = scanned.data.base_density;
+        if (params_.io.scan_film) {
+            const double fog =
+                (dev_base_fog_delta_[0] + dev_base_fog_delta_[1] + dev_base_fog_delta_[2]) / 3.0;
+            if (fog > 0.0) {
+                for (double& v : eff_scan_base) v += fog;
+            }
+        }
+        prepare_spectral_constants(scanned.data.channel_density, eff_scan_base,
                                    illum, cmfs, norm, sc);
         baked_.scan_chd = gpu_->upload_persistent_f32(sc.channel_density.data(), sc.channel_density.size(), error);
         baked_.scan_base = gpu_->upload_persistent_f32(sc.base_density.data(), sc.base_density.size(), error);
@@ -770,7 +822,10 @@ bool Pipeline::build(const Params& params, std::string& error) {
     if (di_active_) {
         node_count_ += 1;                                                // digital_intermediate
     } else {
-    if (!params_.io.scan_film) node_count_ += minilab_active_ ? 1 : 3;    // the printing stage
+    if (!params_.io.scan_film) {
+        node_count_ += minilab_active_ ? 1 : 3;                        // the printing stage
+        if (!minilab_active_ && enlarger_blur_sigma() > 0.0) node_count_ += 1;  // enlarger_lens_blur
+    }
     node_count_ += contrast_mask_wanted() ? 1 : 0;                       // RFC-024 analysis
     node_count_ += 5;                                                    // scan..gamut_compress
     node_count_ += negative_hue_active_ ? 1 : 0;                         // the print's hue, from the negative
@@ -1441,6 +1496,12 @@ double Pipeline::scanner_blur_sigma() const {
     return params_.scanner.lens_blur;
 }
 
+double Pipeline::enlarger_blur_sigma() const {
+    if (params_.io.scan_film || minilab_active_ || di_active_ || params_.enlarger.lens_blur <= 0.0)
+        return 0.0;
+    return params_.enlarger.lens_blur * tier_ratio();
+}
+
 double Pipeline::unsharp_sigma() const {
     // Pixels at the *full tier*, scaled to this one, so the sharpening is the
     // same fraction of the frame wherever it runs. See
@@ -1603,6 +1664,12 @@ Blur::Demand Pipeline::film_couplers_demand() const {
     return Blur::demand(dir_coupler_diffusion());
 }
 
+Blur::Demand Pipeline::print_spectral_demand() const {
+    double sigma[3];
+    fill3(sigma, enlarger_blur_sigma());
+    return Blur::demand(sigma);
+}
+
 Blur::Demand Pipeline::print_scan_finish_demand() const {
     // `scanner_blur` then `unsharp`, and again in sequence: unsharp's mask is a
     // second gaussian of the *blurred* image.
@@ -1724,12 +1791,21 @@ bool Pipeline::node_dir_couplers(Image cmy, Image log_raw, Image& out,
     if (!alloc_like(cmy, corr, error)) return false;
     const uint32_t pos[1] = {params_.film.info.is_positive() ? 1u : 0u};
     const uint32_t n[1] = {uint32_t(cmy.pixels())};
-    if (!gpu_->dispatch("spk_couplers_correction",
-                        {gpu::Arg::buf(cmy.buf), gpu::Arg::buf(baked_.coupler_matrix),
-                         gpu::Arg::buf(baked_.coupler_dmax), gpu::Arg::inline_bytes(pos, 1),
-                         gpu::Arg::buf(baked_.coupler_shift), gpu::Arg::inline_bytes(n, 1),
-                         gpu::Arg::buf(corr.buf)},
-                        cmy.pixels(), error)) return false;
+    if (coupler_donor_langmuir_) {
+        if (!gpu_->dispatch("spk_couplers_langmuir",
+                            {gpu::Arg::buf(cmy.buf), gpu::Arg::buf(baked_.coupler_matrix),
+                             gpu::Arg::buf(baked_.coupler_dmax), gpu::Arg::inline_bytes(pos, 1),
+                             gpu::Arg::buf(baked_.coupler_langmuir_donor), gpu::Arg::inline_bytes(n, 1),
+                             gpu::Arg::buf(corr.buf)},
+                            cmy.pixels(), error)) return false;
+    } else {
+        if (!gpu_->dispatch("spk_couplers_correction",
+                            {gpu::Arg::buf(cmy.buf), gpu::Arg::buf(baked_.coupler_matrix),
+                             gpu::Arg::buf(baked_.coupler_dmax), gpu::Arg::inline_bytes(pos, 1),
+                             gpu::Arg::buf(baked_.coupler_shift), gpu::Arg::inline_bytes(n, 1),
+                             gpu::Arg::buf(corr.buf)},
+                            cmy.pixels(), error)) return false;
+    }
 
     // Correction is CMY's last reader. Metal parks released buffers pending
     // completion; flush after release makes the plane reusable for diffusion.
@@ -1743,11 +1819,21 @@ bool Pipeline::node_dir_couplers(Image cmy, Image log_raw, Image& out,
         corr = diffused;
     }
 
-    double a[3], b[3];
-    fill3(a, 1.0);
-    fill3(b, -1.0);
     Image log_raw_0;
-    if (!blur_.lincomb(log_raw, corr, a, b, log_raw_0, error)) return false;
+    if (coupler_receiver_langmuir_) {
+        if (!alloc_like(log_raw, log_raw_0, error)) return false;
+        const uint32_t ne[1] = {uint32_t(log_raw.elements())};
+        if (!gpu_->dispatch("spk_couplers_receiver_sub",
+                            {gpu::Arg::buf(log_raw.buf), gpu::Arg::buf(corr.buf),
+                             gpu::Arg::buf(baked_.coupler_langmuir_receiver),
+                             gpu::Arg::inline_bytes(ne, 1), gpu::Arg::buf(log_raw_0.buf)},
+                            log_raw.elements(), error)) return false;
+    } else {
+        double a[3], b[3];
+        fill3(a, 1.0);
+        fill3(b, -1.0);
+        if (!blur_.lincomb(log_raw, corr, a, b, log_raw_0, error)) return false;
+    }
     corr.buf.reset();
     log_raw.buf.reset();
     if (!gpu_->node_barrier(error)) return false;
@@ -1885,7 +1971,8 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
         }
         lp[12] = float(g.folded_poisson);
         gpu::BufferRef lp_buf = gpu_->upload(lp, sizeof lp, error);
-        const uint32_t streams[3] = {0, 1, 2};
+        const bool bw = params_.film.info.is_bw();
+        const uint32_t streams[3] = {0u, bw ? 0u : 1u, bw ? 0u : 2u};
         gpu::BufferRef streams_buf = gpu_->upload_u32(streams, 3, error);
         if (!lp_buf || !streams_buf) return false;
         if (!alloc_like(in, grain, error)) return false;
@@ -1921,7 +2008,8 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
     const double micro_sigma = g.micro_structure[1] / px;
     if (micro_sigma > 0.05) {
         Image field;
-        if (!lognormal_field(in.h, in.w, 1.0, kMicroAmplitude, seed, 100, true, field, error)) return false;
+        const bool per_channel = !params_.film.info.is_bw();
+        if (!lognormal_field(in.h, in.w, 1.0, kMicroAmplitude, seed, 100, per_channel, field, error)) return false;
         if (blur_px > kMinEffectiveBlurSigma) {
             double sigma[3];
             fill3(sigma, blur_px);
@@ -2134,7 +2222,8 @@ bool Pipeline::grain_spatial_scale(const Image& in, const Image& dens, Image& ou
         // skew gates are print-space proxies, so moving both in one step
         // would confound a structure change with a distribution change.  The
         // colour stocks take the pitch-discrete kernel.
-        const bool continuous = g.legacy_continuous > 0.5 || g.folded_poisson > 0.5;
+        const bool continuous = g.legacy_continuous > 0.5 ||
+                                (g.folded_poisson > 0.5 && g.folded_poisson < 1.5);
         const double retention = continuous
             ? continuous_aperture_retention(g.clump_sigma_um[c])
             : aperture_variance_retention(g.clump_sigma_um[c], px);
@@ -2250,10 +2339,40 @@ bool Pipeline::update_bw_references(std::string& error) {
     return true;
 }
 
-bool Pipeline::node_enlarger_spectral(const Image& in, Image& out, std::string& error) {
+bool Pipeline::node_enlarger_spectral(const Image& in, Image& out, std::string& error, bool log_out) {
     Timer t(this, "printing.expose.enlarger_spectral");
     return spectral(in, print_chd_, print_base_, print_ixs_, print_gain_, print_offset_,
-                    /*log_out=*/true, kNumWavelengths, out, error);
+                    log_out, kNumWavelengths, out, error);
+}
+
+bool Pipeline::node_enlarger_linear_blur(const Image& in, bool input_is_log, Image& out,
+                                         std::string& error) {
+    const double sigma_px = enlarger_blur_sigma();
+    if (!(sigma_px > 0.0)) { out = in; return true; }
+    Timer t(this, "printing.expose.enlarger_lens_blur");
+    Image linear = in;
+    if (input_is_log) {
+        if (!alloc_like(in, linear, error)) return false;
+        const uint32_t n[1] = {uint32_t(in.elements())};
+        if (!gpu_->dispatch("spk_exp10",
+                            {gpu::Arg::buf(in.buf), gpu::Arg::inline_bytes(n, 1),
+                             gpu::Arg::buf(linear.buf)},
+                            in.elements(), error)) return false;
+    }
+    Image blurred;
+    double sigma[3];
+    fill3(sigma, sigma_px);
+    if (!blur_.gaussian(linear, sigma, blurred, error)) return false;
+    if (input_is_log) linear.buf.reset();
+    if (!alloc_like(blurred, out, error)) return false;
+    const float ones[3] = {1.0f, 1.0f, 1.0f};
+    gpu::BufferRef one_buf = gpu_->upload(ones, sizeof ones, error);
+    if (!one_buf) return false;
+    const uint32_t n[1] = {uint32_t(blurred.elements())};
+    return gpu_->dispatch("spk_log10_guarded",
+                          {gpu::Arg::buf(blurred.buf), gpu::Arg::buf(one_buf),
+                           gpu::Arg::inline_bytes(n, 1), gpu::Arg::buf(out.buf)},
+                          blurred.elements(), error);
 }
 
 bool Pipeline::node_print_exposure(const Image& in, Image& out, std::string& error) {
@@ -3093,18 +3212,25 @@ bool Pipeline::print_spectral(Chain in, Chain& out, std::string& error) {
         // to paper CMY, and the ordinary scan follows.
         SPK_NODE(advance_if_ok(node_minilab(cur, next, error), cur, next));
     } else if (!params_.io.scan_film) {
+        const bool blur_enlarger = enlarger_blur_sigma() > 0.0;
         if (mask_on_) {
             SPK_NODE(advance_if_ok(node_contrast_mask_epilogue(cur, next, error), cur, next));
+            if (blur_enlarger) {
+                SPK_NODE(advance_if_ok(node_enlarger_linear_blur(cur, true, next, error), cur, next));
+            }
             SPK_NODE(advance_if_ok(node_print_exposure(cur, next, error), cur, next));
             SPK_NODE(advance_if_ok(node_print_curves(cur, next, error), cur, next));
         } else {
 #if defined(SPK_VULKAN_BACKEND)
-            if (pointwise_fusion_enabled()) {
+            if (pointwise_fusion_enabled() && !blur_enlarger) {
                 SPK_NODE(advance_if_ok(node_print_expose_develop(cur, next, error), cur, next));
             } else
 #endif
             {
-                SPK_NODE(advance_if_ok(node_enlarger_spectral(cur, next, error), cur, next));
+                SPK_NODE(advance_if_ok(node_enlarger_spectral(cur, next, error, !blur_enlarger), cur, next));
+                if (blur_enlarger) {
+                    SPK_NODE(advance_if_ok(node_enlarger_linear_blur(cur, false, next, error), cur, next));
+                }
                 SPK_NODE(advance_if_ok(node_print_exposure(cur, next, error), cur, next));
                 SPK_NODE(advance_if_ok(node_print_curves(cur, next, error), cur, next));
             }
@@ -3374,7 +3500,7 @@ const Pipeline::Stage Pipeline::kFilmStages[] = {
 };
 const size_t Pipeline::kFilmStageCount = sizeof(kFilmStages) / sizeof(kFilmStages[0]);
 const Pipeline::Stage Pipeline::kPrintStages[] = {
-    {"print_spectral",    StageClass::Pointwise,     &Pipeline::print_spectral,    nullptr},
+    {"print_spectral",    StageClass::Neighbourhood, &Pipeline::print_spectral,    &Pipeline::print_spectral_demand},
     {"print_glare",       StageClass::Whole,         &Pipeline::print_glare,       nullptr},
     {"print_linear",      StageClass::Pointwise,     &Pipeline::print_linear,      nullptr},
     {"print_scan_finish", StageClass::Neighbourhood, &Pipeline::print_scan_finish, &Pipeline::print_scan_finish_demand},

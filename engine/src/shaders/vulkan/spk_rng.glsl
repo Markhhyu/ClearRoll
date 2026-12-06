@@ -66,10 +66,104 @@ float poisson(inout Rng rng, float mu) {
     }
     return X;
 }
-float layer_draw(inout Rng rng, float d, float dmax, float n, float u, float folded) {
+float btpe_stirling(float x) {
+    precise float x2 = 1.0 / (x * x);
+    return (13860.0 - (462.0 - (132.0 - (99.0 - 140.0 * x2) * x2) * x2) * x2) / (166320.0 * x);
+}
+// Exact Binomial(n_f, p_in): BINV for np < 10 and Kachitvichyanukul & Schmeiser (1988)
+// BTPE for np >= 10, with p > 0.5 reflected to preserve exact tail & third moment.
+float binomial_exact(inout Rng rng, float n_f, float p_in) {
+    precise float n = max(1.0, floor(n_f + 0.5));
+    precise float p0 = clamp(p_in, 0.0, 1.0);
+    if (p0 <= 0.0) return 0.0;
+    if (p0 >= 1.0) return n;
+    bool flip = p0 > 0.5;
+    precise float p = flip ? (1.0 - p0) : p0;
+    precise float q = 1.0 - p;
+    precise float xnp = n * p;
+    precise float res;
+    if (xnp < 10.0) {
+        precise float r = p / q;
+        precise float g = n + 1.0;
+        precise float px = exp(n * log(max(q, 1e-30)));
+        precise float u = rng_next(rng);
+        precise float x = 0.0;
+        for (int it = 0; it < 128; ++it) {
+            if (u <= px || x >= n) break;
+            u -= px;
+            x += 1.0;
+            px = max(0.0, px * (g / x - 1.0) * r);
+        }
+        res = x;
+    } else {
+        precise float ffm = xnp + p;
+        precise float fm = floor(ffm);
+        precise float xm = fm + 0.5;
+        precise float npq = xnp * q;
+        precise float p1 = floor(2.195 * sqrt(npq) - 4.6 * q) + 0.5;
+        precise float xl = xm - p1;
+        precise float xr = xm + p1;
+        precise float c = 0.134 + 20.5 / (15.3 + fm);
+        precise float al = (ffm - xl) / (ffm - xl * p);
+        precise float laml = al * (1.0 + 0.5 * al);
+        precise float ar = (xr - ffm) / (xr * q);
+        precise float lamr = ar * (1.0 + 0.5 * ar);
+        precise float p2 = p1 * (1.0 + 2.0 * c);
+        precise float p3 = p2 + c / laml;
+        precise float p4 = p3 + c / lamr;
+        res = fm;
+        for (int it = 0; it < 128; ++it) {
+            precise float u = rng_next(rng) * p4;
+            precise float v = rng_next(rng);
+            precise float y;
+            if (u <= p1) {
+                res = floor(xm - p1 * v + u);
+                break;
+            } else if (u <= p2) {
+                precise float x = xl + (u - p1) / c;
+                v = v * c + 1.0 - abs(xm - x) / p1;
+                if (v > 1.0 || v <= 0.0) continue;
+                y = floor(x);
+            } else if (u <= p3) {
+                y = floor(xl + log(max(v, 1e-30)) / laml);
+                if (y < 0.0) continue;
+                v *= (u - p2) * laml;
+            } else {
+                y = floor(xr - log(max(v, 1e-30)) / lamr);
+                if (y > n) continue;
+                v *= (u - p3) * lamr;
+            }
+            precise float k = abs(y - fm);
+            precise float rho = (k / npq) * ((k * (k / 3.0 + 0.625) + 0.16666666666666666) / npq + 0.5);
+            precise float t_sq = -k * k / (2.0 * npq);
+            precise float log_v = log(max(v, 1e-30));
+            if (log_v < t_sq - rho) { res = y; break; }
+            if (log_v > t_sq + rho) continue;
+            precise float x1 = fm + 1.0;
+            precise float y1 = y + 1.0;
+            precise float z = n + 1.0 - fm;
+            precise float w = n - y + 1.0;
+            precise float exact_log = xm * log(x1 / y1) + (n - fm + 0.5) * log(z / w) +
+                (y - fm) * log((w * p) / (y1 * q)) +
+                btpe_stirling(x1) + btpe_stirling(z) - btpe_stirling(y1) - btpe_stirling(w);
+            if (log_v <= exact_log) { res = y; break; }
+        }
+    }
+    return flip ? (n - res) : res;
+}
+float layer_draw(inout Rng rng, float d, float dmax, float n, float u, float mode) {
     precise float p = d / dmax;
     p = clamp(p, 1e-6, 1.0 - 1e-6);
-    if (folded > 0.5) {
+    if (mode >= 1.5) {
+        precise float ne = max(1.0, n);
+        precise float uc = clamp(u, 0.0, 1.0);
+        precise float n_det = min(floor(uc * ne + 0.5), floor(ne));
+        precise float n_rem = max(0.0, ne - n_det);
+        precise float k = (n_det > 0.5 ? binomial_exact(rng, n_det, p) : 0.0)
+                        + (n_rem > 1e-6 ? poisson(rng, n_rem * p) : 0.0);
+        return k * (dmax / ne);
+    }
+    if (mode > 0.5) {
         precise float ne = max(1.0, n);
         precise float mean = ne * p;
         precise float dev;

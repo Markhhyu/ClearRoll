@@ -121,8 +121,11 @@ constexpr KernelSpec kKernels[] = {
     {"spk_iir_h_tiled", 7, 128},
     {"spk_lincomb3", 6, kWorkgroup},
     {"spk_log10_guarded", 4, kWorkgroup},
+    {"spk_exp10", 3, kWorkgroup},
     {"spk_curves", 6, kWorkgroup},
     {"spk_couplers_correction", 7, kWorkgroup},
+    {"spk_couplers_langmuir", 7, kWorkgroup},
+    {"spk_couplers_receiver_sub", 5, kWorkgroup},
     {"spk_spectral_epilogue", 7, kWorkgroup},
     {"spk_print_exposure", 4, kWorkgroup},
     {"spk_cam16ucs_compress", 7, kWorkgroup},
@@ -278,7 +281,7 @@ public:
 #endif
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-        app.pApplicationName = "SpektraLab headless";
+        app.pApplicationName = "ClearRoll headless";
         app.apiVersion = VK_API_VERSION_1_0;
         VkInstanceCreateInfo create{};
         create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;

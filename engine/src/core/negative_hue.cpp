@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "digital_intermediate.hpp"   // film_host_develop
@@ -468,7 +470,7 @@ bool negative_hue_constants(const Colour& colour, const Blob& blob, const Params
 
     // --- the film's half ---------------------------------------------------
     Fnv fk;
-    fk.num(2.0);   // this file's arithmetic; bump when it changes
+    fk.num(3.0);   // this file's arithmetic; bump when it changes
     fk.vec(film.data.log_exposure);
     fk.vec(film.normalized_curves);
     fk.num(params.film_render.density_curve_gamma);
@@ -478,6 +480,13 @@ bool negative_hue_constants(const Colour& colour, const Blob& blob, const Params
         fk.bytes(dir, sizeof dir);
         fk.num(params.film_render.dir_couplers.active ? 1.0 : 0.0);
         fk.num(film.info.is_positive() ? 1.0 : 0.0);
+        fk.bytes(params.film_render.dir_couplers.langmuir_donor_k_rgb,
+                 sizeof params.film_render.dir_couplers.langmuir_donor_k_rgb);
+        fk.bytes(params.film_render.dir_couplers.langmuir_receiver_k_rgb,
+                 sizeof params.film_render.dir_couplers.langmuir_receiver_k_rgb);
+        const char* ref_c = std::getenv("SPK_REFERENCE_COUPLERS");
+        const bool reference_couplers = ref_c && std::string(ref_c) != "0";
+        fk.num(reference_couplers ? 1.0 : 0.0);
     }
     fk.vec(tc_lut);
     fk.num(double(tc_lut_side));

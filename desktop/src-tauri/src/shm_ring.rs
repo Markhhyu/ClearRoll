@@ -95,7 +95,7 @@ mod platform {
         }
 
         pub fn env_var(&self) -> (&'static str, String) {
-            ("SPEKTRALAB_SHM_NAME", self.name.clone())
+            ("CLEARROLL_SHM_NAME", self.name.clone())
         }
 
         pub fn unlink_path(&self) {}
@@ -190,7 +190,7 @@ mod platform {
         }
 
         pub fn env_var(&self) -> (&'static str, String) {
-            ("SPEKTRALAB_SHM_PATH", self.path_str.clone())
+            ("CLEARROLL_SHM_PATH", self.path_str.clone())
         }
 
         pub fn unlink_path(&self) {

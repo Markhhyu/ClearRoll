@@ -19,9 +19,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+os.environ.setdefault("SPK_REFERENCE_COUPLERS", "1")
 
 import numpy as np
 
@@ -366,6 +369,14 @@ NATIVE_ONLY = {
     "viewing_illuminant": {
         "path": "io.viewing_illuminant", "type": "str", "layer": "print",
         "default": "", "live": False, "range": None,
+    },
+    "enlarger_lens_blur": {
+        "path": "enlarger.lens_blur", "type": "float", "layer": "print",
+        "default": 0.0, "live": False, "range": [0.0, 10.0],
+    },
+    "enlarger_dichroics": {
+        "path": "enlarger.dichroics", "type": "str", "layer": "print",
+        "default": "custom", "live": False, "range": None,
     },
 }
 

@@ -85,6 +85,7 @@ struct ProfileInfo {
     std::string base_stock;
 
     bool is_positive() const { return type == "positive"; }
+    bool is_bw() const { return channel_model == "bw" || channel_model == "monochrome"; }
 };
 
 struct ProfileData {

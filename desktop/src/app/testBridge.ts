@@ -2,33 +2,120 @@
 // on desktop, `?testBridge=1` in the browser harness).
 //
 // Normal production launches never mount `window.__CLEARROLL_TEST__`. When
-// enabled, this exposes serializable app/render state, non-modal file open and
-// export helpers, and pixel sanity stats so automated verification can drive
-// the packaged ClearRoll binary end-to-end without touching real user data.
+// enabled, this exposes full serializable app/sidecar state, non-modal edit/mask/
+// geometry/decode/batch helpers, canvas output & histogram readbacks, pixel/ROI
+// analytics, and Tauri/host log tails so automated verification can drive and
+// inspect ClearRoll end-to-end without touching real user data.
 
-import type { Adjustments } from '@shared/adjustments';
-import { host } from '../host/client';
-import { platform } from '../platform';
-import { captureExportFrames, exportFrame, type ExportOutcome } from '../export/exporter';
-import { DEFAULT_RECIPES, type ExportFormat, type ExportRecipe } from '../export/recipes';
-import { instantCaptionSettings } from '../export/captionSettings';
-import { frameImages } from '../state/frames';
-import { libraryStore } from '../state/library';
+import { curveTables, type Adjustments } from '@shared/adjustments';
+import type { ColorLabel, Flag, LibraryFilters, Rating, SortSetting } from '@shared/catalog';
+import type { ImportFormat } from '@shared/fileTypes';
+import type { Geometry } from '@shared/geometry';
 import {
+  analyzePixels,
+  type ImageAnalytics,
+  type NormalizedRoi,
+} from '@shared/imageStats';
+import { instantFrameFamily } from '@shared/instantFrame';
+import {
+  clampLocalAdjustment,
+  createLocalAdjustment,
+  type LocalAdjustment,
+  type LocalMaskKind,
+} from '@shared/localAdjust';
+import { newHole } from '@shared/pair';
+import { encodeSceneCurve, type FilmParams } from '@shared/params';
+import { BUILTIN_FILM_PRESETS } from '@shared/presets';
+import type { DecodeSettings, Sidecar } from '@shared/sidecar';
+import { computeHistogram, histogramStats } from '../canvas/histogram-core';
+import { getCurrentHistogram, getCurrentOutput } from '../canvas/output';
+import { runBatch } from '../export/batchRunner';
+import { instantCaptionSettings } from '../export/captionSettings';
+import {
+  COLLAGE_HEIGHT,
+  COLLAGE_WIDTH,
+  defaultTransforms,
+  drawCollage,
+  type CollageImage,
+  type CollageStyle,
+} from '../export/collage';
+import { captureExportFrames, exportFrame, renderProof, type ExportOutcome } from '../export/exporter';
+import {
+  DEFAULT_RECIPES,
+  type ExportFormat,
+  type ExportRecipe,
+  type ExportSpace,
+  type WatermarkSettings,
+} from '../export/recipes';
+import { host } from '../host/client';
+import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
+import { platform, type TestBridgeLogs } from '../platform';
+import { packPort, type InstalledPack } from '../ports/packs';
+import { frameImages } from '../state/frames';
+import {
+  importPaths,
+  libraryStore,
+  createCollectionFromSelection,
+  createSmartCollectionFromFilters,
+  deleteCollectionById,
+  deleteSmartCollectionById,
+  removeFromCatalog,
+  renameEntryFile,
+  selectOnly,
+  setColorLabel,
+  setFilters,
+  setFlag,
+  setRating,
+  setSort,
+  syncDevelopSettings,
+  toggleKeyword,
+  toggleSelection,
+  visibleEntries,
+} from '../state/library';
+import type { PagePatch } from '../state/pages';
+import {
+  applyBuiltinPreset,
+  applyPreset,
+  deletePreset,
+  presetsStore,
+  renamePreset,
+  saveCurrentPreset,
+} from '../state/presets';
+import {
+  applyCrop,
   beginGesture,
+  copySettings,
+  makePair,
   openFolder,
   openPaths,
+  pasteSettings,
+  placeScene,
   redo,
+  refreshLatitude,
+  resetAdjustments,
+  resetCrop,
+  resetParams,
+  resetScenePlacement,
+  select,
   selectFilmStock,
   selectPrintStock,
   sessionStore,
   setAdjustments,
+  setComparePosition,
   setDecode,
+  setFrameBorder,
+  setGeometry,
+  setOriginal,
+  setPages,
+  setParams,
+  solveNow,
+  toggleCompare,
   toggleNoFilm,
   undo,
+  updatePair,
   zoomToFit,
 } from '../state/session';
-import { settingsStore } from '../state/settings';
+import { settingsStore, type Settings } from '../state/settings';
 import {
   clearRuntimeErrors,
   getTelemetrySnapshot,
@@ -37,19 +124,24 @@ import {
 } from '../state/telemetry';
 import { currentModule, showModule } from '../windows/ModuleBar';
 
-export interface FramePixelStats {
-  width: number;
-  height: number;
-  format: 'rgba8' | 'rgba16';
+export interface FramePixelStats extends ImageAnalytics {
   colorSpace: string;
   tier: string;
-  sampleCount: number;
-  nonZeroPixels: number;
-  meanLuma: number;
-  minLuma: number;
-  maxLuma: number;
-  stdDevLuma: number;
-  checksum: number;
+}
+
+export interface ClearRollHistogramSummary {
+  source: 'live' | 'output' | 'print';
+  mean: number;
+  clippedLow: number;
+  clippedHigh: number;
+  total: number;
+  meanRgb: [number, number, number];
+}
+
+export interface ClearRollBatchExportResult {
+  workers: number;
+  totalMs: number;
+  items: { path: string; ms: number; outcome: ExportOutcome }[];
 }
 
 export interface ClearRollTestStateSnapshot {
@@ -91,6 +183,7 @@ export interface ClearRollTestStateSnapshot {
     exposureCompensationEV: number;
     lensCorrection: boolean;
   };
+  geometry: Pick<Geometry, 'crop' | 'angle' | 'quarterTurns' | 'flipH' | 'flipV'>;
   adjustments: {
     enabled: boolean;
     exposure: number;
@@ -105,6 +198,37 @@ export interface ClearRollTestStateSnapshot {
     tint: number;
     lensCorrection: boolean;
   };
+  localMaskCount: number;
+  comparing: boolean;
+  showingOriginal: boolean;
+  pairActive: boolean;
+  border: string;
+  pair: {
+    active: boolean;
+    left: string | null;
+    right: string | null;
+    complete: boolean;
+  };
+  presets: {
+    ready: boolean;
+    count: number;
+    builtinCount: number;
+  };
+  clipboard: {
+    hasCopied: boolean;
+  };
+  pages: {
+    settingsOpen: boolean;
+    exportOpen: boolean;
+    aboutOpen: boolean;
+    shortcutsOpen: boolean;
+    historyOpen: boolean;
+  };
+  view: {
+    zoom: number;
+    fit: boolean;
+    tool: string;
+  };
   catalogSummary: {
     totalStocks: number;
     filmStocks: string[];
@@ -113,10 +237,46 @@ export interface ClearRollTestStateSnapshot {
   library: {
     open: boolean;
     entryCount: number;
+    visibleCount: number;
     selectionCount: number;
+    collectionCount: number;
+    smartCollectionCount: number;
+    importing: boolean;
   };
   status: string;
   lastError: string | null;
+}
+
+export interface ClearRollTestLibrarySnapshot {
+  total: number;
+  visible: {
+    path: string;
+    name: string;
+    rating: number;
+    flag: string;
+    colorLabel: string;
+    keywords: string[];
+    edited: boolean;
+  }[];
+  selection: string[];
+  collections: { id: string; name: string; count: number }[];
+  smartCollections: { id: string; name: string }[];
+}
+
+export interface ClearRollTestExportOptions {
+  dir: string;
+  format?: ExportFormat;
+  bitDepth?: 8 | 16;
+  colorSpace?: ExportSpace;
+  quality?: number;
+  longEdge?: number;
+  instantFrame?: boolean;
+  watermark?: WatermarkSettings;
+}
+
+export interface ClearRollTestBatchExportOptions extends ClearRollTestExportOptions {
+  paths?: string[];
+  workers?: number;
 }
 
 export interface ClearRollTestBridge {
@@ -127,105 +287,171 @@ export interface ClearRollTestBridge {
     platform: 'tauri' | 'browser';
   };
   getState(): ClearRollTestStateSnapshot;
+  getFullSidecar(): Sidecar;
   getTelemetry(): Promise<{
     telemetry: TelemetrySnapshot;
     hostDiagnostics: unknown;
     memoryReport: Record<string, unknown> | null;
   }>;
+  readLogs(maxLines?: number): Promise<TestBridgeLogs>;
   waitForHostReady(timeoutMs?: number): Promise<ClearRollTestStateSnapshot>;
   waitForRender(minImageVersion?: number, timeoutMs?: number): Promise<ClearRollTestStateSnapshot>;
   openPaths(paths: string[]): Promise<void>;
   openFolder(dir: string): Promise<void>;
+  selectFrame(path: string): Promise<void>;
+  makePair(): Promise<void>;
+  updatePair(patch: {
+    rightPath?: string | null;
+    spacingMM?: number;
+    onStrip?: boolean;
+    turned?: boolean;
+  }): void;
   showModule(module: 'library' | 'develop' | 'export'): void;
+  setPages(patch: PagePatch): void;
   selectFilmStock(stock: string, keepPaper?: boolean): void;
   selectPrintStock(stock: string): void;
+  setFrameBorder(border: string): void;
   toggleNoFilm(): void;
   beginGesture(): void;
   setExposure(ev: number): void;
+  setFilmExposure(ev: number): void;
+  setParams(patch: Record<string, unknown>): void;
   setAdjustments(patch: Partial<Adjustments>): void;
+  setGeometry(patch: Partial<Geometry>): void;
+  applyCrop(): void;
+  resetCrop(): void;
+  setDecode(patch: Partial<DecodeSettings>): void;
   setLensCorrection(enabled: boolean): void;
+  solveNow(): Promise<void>;
+  resetParams(): void;
+  resetAdjustments(): void;
+  refreshLatitude(): Promise<unknown>;
+  placeScene(side: 'highlight' | 'shadow', value: number): void;
+  resetScenePlacement(): void;
+  addLocalMask(kind: LocalMaskKind, patch?: Partial<LocalAdjustment>): string;
+  updateLocalMask(id: string, patch: Partial<LocalAdjustment>): boolean;
+  removeLocalMask(id: string): boolean;
+  clearLocalMasks(): void;
+  toggleCompare(): void;
+  setOriginal(on: boolean): void;
+  setComparePosition(pos: number): void;
+  setSettings(patch: Partial<Settings>): void;
   undo(): void;
   redo(): void;
   zoomToFit(): void;
-  exportCurrent(opts: {
-    dir: string;
-    format?: Exclude<ExportFormat, 'di'>;
-    quality?: number;
-    longEdge?: number;
-  }): Promise<ExportOutcome>;
-  sampleFrameStats(): FramePixelStats | null;
+  exportCurrent(opts: ClearRollTestExportOptions): Promise<ExportOutcome>;
+  exportBatch(opts: ClearRollTestBatchExportOptions): Promise<ClearRollBatchExportResult>;
+  composeCollage(opts: {
+    paths?: string[];
+    style?: CollageStyle;
+    title?: string;
+    outputPath?: string;
+  }): Promise<{ width: number; height: number; nonZeroPixels: number; outputPath?: string }>;
+  libraryImport(paths: string[], format?: ImportFormat): Promise<void>;
+  librarySelect(paths: string[]): void;
+  libraryGetEntries(): ClearRollTestLibrarySnapshot;
+  librarySetRating(rating: Rating, paths?: string[]): Promise<void>;
+  librarySetFlag(flag: Flag, paths?: string[]): Promise<void>;
+  librarySetColorLabel(label: ColorLabel, paths?: string[]): Promise<void>;
+  libraryToggleKeyword(keyword: string, paths?: string[]): Promise<void>;
+  librarySetFilters(patch: Partial<LibraryFilters>): void;
+  librarySetSort(sort: SortSetting): void;
+  libraryCreateCollection(name: string, paths?: string[]): Promise<string | null>;
+  libraryDeleteCollection(id: string): Promise<void>;
+  libraryCreateSmartCollection(name: string): Promise<string | null>;
+  libraryDeleteSmartCollection(id: string): Promise<void>;
+  librarySyncDevelop(paths?: string[]): Promise<void>;
+  libraryRenameEntry(path: string, newName: string): Promise<void>;
+  libraryRemove(paths?: string[]): Promise<void>;
+  listPresets(): {
+    user: { id: string; name: string; pack?: { id: string; version: string } }[];
+    builtin: { id: string; name: string }[];
+  };
+  savePreset(name: string): Promise<string | null>;
+  applyPreset(id: string): boolean;
+  applyBuiltinPreset(id: string): boolean;
+  renamePreset(id: string, name: string): Promise<void>;
+  deletePreset(id: string): Promise<void>;
+  copySettings(): void;
+  pasteSettings(): Promise<void>;
+  getPacks(): Promise<{
+    root: string;
+    packs: InstalledPack[];
+    presets: number;
+    borders: number;
+    watermarks: number;
+  }>;
+  saveDiagnosticBundle(path: string, includePaths?: boolean): Promise<string>;
+  getAgentAccess(): Promise<unknown>;
+  setAgentAccess(enabled: boolean): Promise<unknown>;
+  sampleFrameStats(roi?: NormalizedRoi): FramePixelStats | null;
+  sampleOutputStats(roi?: NormalizedRoi): FramePixelStats | null;
+  getHistogramStats(): ClearRollHistogramSummary | null;
   clearErrors(): void;
 }
 
 export function computeFramePixelStats(
-  print: NonNullable<typeof frameImages.print>,
+  print: {
+    width: number;
+    height: number;
+    data: Uint8Array;
+    format?: 'rgba8' | 'rgba16';
+    colorSpace: string;
+    tier: string;
+  },
+  roi?: NormalizedRoi,
 ): FramePixelStats {
-  const { width, height, data, format = 'rgba8', colorSpace, tier } = print;
-  const totalPixels = Math.max(0, width * height);
-  const step = Math.max(1, Math.floor(totalPixels / 4096));
-  const is16 = format === 'rgba16';
-  const view = is16
-    ? new Uint16Array(data.buffer, data.byteOffset, Math.floor(data.byteLength / 2))
-    : null;
-  const scale = is16 ? 1 / 65535 : 1 / 255;
-
-  let sampleCount = 0;
-  let nonZeroPixels = 0;
-  let sum = 0;
-  let sumSq = 0;
-  let minLuma = Number.POSITIVE_INFINITY;
-  let maxLuma = Number.NEGATIVE_INFINITY;
-  let checksum = 2166136261;
-
-  for (let p = 0; p < totalPixels; p += step) {
-    const base = p * 4;
-    let r: number;
-    let g: number;
-    let b: number;
-    if (view) {
-      if (base + 2 >= view.length) break;
-      r = view[base]! * scale;
-      g = view[base + 1]! * scale;
-      b = view[base + 2]! * scale;
-    } else {
-      if (base + 2 >= data.length) break;
-      r = data[base]! * scale;
-      g = data[base + 1]! * scale;
-      b = data[base + 2]! * scale;
-    }
-    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    sampleCount += 1;
-    if (r > 0 || g > 0 || b > 0) nonZeroPixels += 1;
-    sum += luma;
-    sumSq += luma * luma;
-    if (luma < minLuma) minLuma = luma;
-    if (luma > maxLuma) maxLuma = luma;
-    checksum = Math.imul(checksum ^ Math.round(r * 255), 16777619) >>> 0;
-    checksum = Math.imul(checksum ^ Math.round(g * 255), 16777619) >>> 0;
-    checksum = Math.imul(checksum ^ Math.round(b * 255), 16777619) >>> 0;
-  }
-
-  const meanLuma = sampleCount > 0 ? sum / sampleCount : 0;
-  const variance = sampleCount > 0 ? Math.max(0, sumSq / sampleCount - meanLuma * meanLuma) : 0;
+  const analytics = analyzePixels(
+    {
+      width: print.width,
+      height: print.height,
+      data: print.data,
+      format: print.format ?? 'rgba8',
+    },
+    roi ? { roi } : {},
+  );
   return {
-    width,
-    height,
-    format,
-    colorSpace,
-    tier,
-    sampleCount,
-    nonZeroPixels,
-    meanLuma,
-    minLuma: sampleCount > 0 ? minLuma : 0,
-    maxLuma: sampleCount > 0 ? maxLuma : 0,
-    stdDevLuma: Math.sqrt(variance),
-    checksum,
+    ...analytics,
+    colorSpace: print.colorSpace,
+    tier: print.tier,
   };
+}
+
+function deepMergeObjects<T extends Record<string, unknown>>(
+  base: T,
+  patch: Record<string, unknown>,
+): T {
+  const out: Record<string, unknown> = structuredClone(base);
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === '__proto__' || k === 'prototype' || k === 'constructor') continue;
+    const prev = out[k];
+    if (
+      v &&
+      typeof v === 'object' &&
+      !Array.isArray(v) &&
+      prev &&
+      typeof prev === 'object' &&
+      !Array.isArray(prev)
+    ) {
+      out[k] = deepMergeObjects(prev as Record<string, unknown>, v as Record<string, unknown>);
+    } else {
+      out[k] = structuredClone(v);
+    }
+  }
+  return out as T;
+}
+
+function channelMean(bins: Uint32Array, total: number): number {
+  if (!total) return 0;
+  let weighted = 0;
+  for (let i = 0; i < bins.length; i++) weighted += i * bins[i]!;
+  return weighted / total / 255;
 }
 
 function buildStateSnapshot(): ClearRollTestStateSnapshot {
   const s = sessionStore.getState();
   const lib = libraryStore.getState();
+  const pr = presetsStore.getState();
   const print = frameImages.print;
   return {
     module: currentModule(),
@@ -270,6 +496,13 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
       exposureCompensationEV: s.sidecar.params.exposureCompensationEV,
       lensCorrection: s.sidecar.decode.lensCorrection,
     },
+    geometry: {
+      crop: structuredClone(s.sidecar.geometry.crop),
+      angle: s.sidecar.geometry.angle,
+      quarterTurns: s.sidecar.geometry.quarterTurns,
+      flipH: s.sidecar.geometry.flipH,
+      flipV: s.sidecar.geometry.flipV,
+    },
     adjustments: {
       enabled: s.sidecar.adjustments.enabled,
       exposure: s.sidecar.adjustments.exposure,
@@ -284,15 +517,50 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
       tint: s.sidecar.decode.tint,
       lensCorrection: s.sidecar.decode.lensCorrection,
     },
+    localMaskCount: s.sidecar.adjustments.local?.length ?? 0,
+    comparing: s.comparing,
+    showingOriginal: s.showingOriginal,
+    pairActive: s.pair !== null,
+    border: s.sidecar.border ?? '',
+    pair: {
+      active: s.pair !== null,
+      left: s.pair?.left?.path ?? null,
+      right: s.pair?.right?.path ?? null,
+      complete: Boolean(s.pair?.left && s.pair?.right),
+    },
+    presets: {
+      ready: pr.ready,
+      count: pr.presets.length,
+      builtinCount: BUILTIN_FILM_PRESETS.length,
+    },
+    clipboard: {
+      hasCopied: s.clipboard !== null,
+    },
+    pages: {
+      settingsOpen: s.settingsOpen,
+      exportOpen: s.exportOpen,
+      aboutOpen: s.aboutOpen,
+      shortcutsOpen: s.shortcutsOpen,
+      historyOpen: s.historyOpen,
+    },
+    view: {
+      zoom: s.view.zoom,
+      fit: s.view.fit,
+      tool: s.tool,
+    },
     catalogSummary: {
       totalStocks: s.catalog.stocks.length,
-      filmStocks: s.catalog.films.slice(0, 12).map((f) => f.id),
-      printStocks: s.catalog.papers.slice(0, 12).map((p) => p.id),
+      filmStocks: s.catalog.films.map((f) => f.id),
+      printStocks: s.catalog.papers.map((p) => p.id),
     },
     library: {
       open: lib.open,
       entryCount: lib.catalog.entries.length,
+      visibleCount: visibleEntries(lib).length,
       selectionCount: lib.selection.length,
+      collectionCount: lib.catalog.collections.length,
+      smartCollectionCount: lib.catalog.smartCollections.length,
+      importing: lib.busy !== null || lib.progress !== null,
     },
     status: s.status,
     lastError: s.lastError,
@@ -345,6 +613,45 @@ function installErrorCapture(): void {
   };
 }
 
+function makeRecipe(opts: ClearRollTestExportOptions): ExportRecipe {
+  const format = opts.format ?? 'jpeg';
+  const baseRecipe = DEFAULT_RECIPES.find((r) => r.format === format) ?? DEFAULT_RECIPES[0]!;
+  return {
+    ...structuredClone(baseRecipe),
+    format,
+    bitDepth: opts.bitDepth ?? (format === 'tiff' || format === 'di' ? 16 : baseRecipe.bitDepth),
+    colorSpace: opts.colorSpace ?? baseRecipe.colorSpace,
+    quality: opts.quality ?? baseRecipe.quality,
+    longEdge: opts.longEdge ?? 0,
+    ...(opts.instantFrame !== undefined ? { instantFrame: opts.instantFrame } : {}),
+    ...(opts.watermark !== undefined ? { watermark: opts.watermark } : {}),
+    folder: { kind: 'fixed', path: opts.dir },
+    subfolder: '',
+    existing: 'overwrite',
+  };
+}
+
+function proofToCanvas(image: { width: number; height: number; data: Uint8Array; format?: 'rgba8' | 'rgba16' }): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = image.width;
+  c.height = image.height;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('2D canvas is unavailable');
+  if (image.format === 'rgba16') {
+    const out = new Uint8ClampedArray(image.width * image.height * 4);
+    for (let i = 0, j = 0; i < out.length; i += 4, j += 8) {
+      out[i] = image.data[j + 1]!;
+      out[i + 1] = image.data[j + 3]!;
+      out[i + 2] = image.data[j + 5]!;
+      out[i + 3] = 255;
+    }
+    ctx.putImageData(new ImageData(out, image.width, image.height), 0, 0);
+  } else {
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(image.data), image.width, image.height), 0, 0);
+  }
+  return c;
+}
+
 let initialized = false;
 export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
   if (initialized) {
@@ -361,13 +668,14 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
 
   installErrorCapture();
   const bridge: ClearRollTestBridge = {
-    version: 1,
+    version: 3,
     config: {
       enabled: true,
       dataDir: cfg.dataDir,
       platform: platform().kind,
     },
     getState: buildStateSnapshot,
+    getFullSidecar: () => structuredClone(sessionStore.getState().sidecar),
     async getTelemetry() {
       let memoryReport: Record<string, unknown> | null = null;
       const phase = sessionStore.getState().hostState.phase;
@@ -384,6 +692,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
         memoryReport,
       };
     },
+    readLogs: (maxLines = 200) => platform().testBridgeReadLogs(maxLines),
     async waitForHostReady(timeoutMs = 30_000) {
       await waitUntil(() => {
         const phase = sessionStore.getState().hostState.phase;
@@ -403,19 +712,105 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     },
     openPaths: (paths) => openPaths(paths),
     openFolder: (dir) => openFolder(dir),
+    selectFrame: (path) => select(path),
+    makePair: () => makePair(false),
+    updatePair: (patch) => {
+      updatePair((pair) => ({
+        ...pair,
+        ...(patch.rightPath !== undefined
+          ? { right: patch.rightPath ? newHole(patch.rightPath) : null }
+          : {}),
+        ...(patch.spacingMM !== undefined ? { spacingMM: patch.spacingMM } : {}),
+        ...(patch.onStrip !== undefined ? { onStrip: patch.onStrip } : {}),
+        ...(patch.turned !== undefined ? { turned: patch.turned } : {}),
+      }));
+    },
     showModule: (module) => showModule(module),
+    setPages: (patch) => setPages(patch),
     selectFilmStock: (stock, keepPaper = false) => selectFilmStock(stock, keepPaper),
     selectPrintStock: (stock) => selectPrintStock(stock),
+    setFrameBorder: (border) => setFrameBorder(border),
     toggleNoFilm: () => toggleNoFilm(),
     beginGesture: () => beginGesture(),
     setExposure: (ev) => {
       setAdjustments((a) => ({ ...a, enabled: true, exposure: ev }));
     },
+    setFilmExposure: (ev) => {
+      setParams((p) => ({ ...p, exposureCompensationEV: ev }));
+    },
+    setParams: (patch) => {
+      setParams((p) => {
+        const merged = deepMergeObjects(p as unknown as Record<string, unknown>, patch) as unknown as FilmParams;
+        if ('decodeCurve' in patch) {
+          merged.decodeCurveText = encodeSceneCurve(curveTables(merged.decodeCurve));
+        }
+        return merged;
+      });
+    },
     setAdjustments: (patch) => {
       setAdjustments((a) => ({ ...a, ...patch }));
     },
+    setGeometry: (patch) => {
+      setGeometry((g) => ({
+        ...g,
+        ...patch,
+        crop: patch.crop ? { ...g.crop, ...patch.crop } : g.crop,
+      }));
+    },
+    applyCrop: () => applyCrop(),
+    resetCrop: () => resetCrop(),
+    setDecode: (patch) => {
+      setDecode((d) => ({ ...d, ...patch }));
+    },
     setLensCorrection: (enabled) => {
       setDecode((d) => ({ ...d, lensCorrection: enabled }));
+    },
+    solveNow: () => solveNow(),
+    resetParams: () => resetParams(),
+    resetAdjustments: () => resetAdjustments(),
+    refreshLatitude: () => refreshLatitude(),
+    placeScene: (side, value) => placeScene(side, value),
+    resetScenePlacement: () => resetScenePlacement(),
+    addLocalMask(kind, patch = {}) {
+      const base = createLocalAdjustment(kind);
+      const mask = clampLocalAdjustment({ ...base, ...patch, id: base.id, kind });
+      setAdjustments((a) => ({
+        ...a,
+        enabled: true,
+        local: [...(a.local ?? []), mask],
+      }));
+      return mask.id;
+    },
+    updateLocalMask(id, patch) {
+      let found = false;
+      setAdjustments((a) => {
+        const next = (a.local ?? []).map((m) => {
+          if (m.id !== id) return m;
+          found = true;
+          return clampLocalAdjustment({ ...m, ...patch, id: m.id });
+        });
+        return { ...a, enabled: true, local: next };
+      });
+      return found;
+    },
+    removeLocalMask(id) {
+      let removed = false;
+      setAdjustments((a) => {
+        const prev = a.local ?? [];
+        const next = prev.filter((m) => m.id !== id);
+        removed = next.length !== prev.length;
+        return removed ? { ...a, local: next } : a;
+      });
+      return removed;
+    },
+    clearLocalMasks() {
+      setAdjustments((a) => ({ ...a, local: [] }));
+    },
+    toggleCompare: () => toggleCompare(),
+    setOriginal: (on) => setOriginal(on),
+    setComparePosition: (pos) => setComparePosition(pos),
+    setSettings: (patch) => {
+      settingsStore.setState(patch);
     },
     undo: () => undo(),
     redo: () => redo(),
@@ -425,18 +820,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       if (!s.selection || !s.engineSession) {
         return { kind: 'failed', message: 'No active image session selected to export.' };
       }
-      const format = opts.format ?? 'jpeg';
-      const baseRecipe = DEFAULT_RECIPES.find((r) => r.format === format) ?? DEFAULT_RECIPES[0]!;
-      const recipe: ExportRecipe = {
-        ...structuredClone(baseRecipe),
-        format,
-        bitDepth: format === 'tiff' ? 16 : 8,
-        quality: opts.quality ?? baseRecipe.quality,
-        longEdge: opts.longEdge ?? 0,
-        folder: { kind: 'fixed', path: opts.dir },
-        subfolder: '',
-        existing: 'overwrite',
-      };
+      const recipe = makeRecipe(opts);
       const settings = settingsStore.getState();
       const paper = s.hello?.frame_options?.includes('instant-paper') ? settings.instantPaper : 'auto';
       const selected = {
@@ -469,8 +853,324 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
         frameOptions: s.hello?.frame_options,
       });
     },
-    sampleFrameStats() {
-      return frameImages.print ? computeFramePixelStats(frameImages.print) : null;
+    async exportBatch(opts) {
+      const s = sessionStore.getState();
+      if (s.batchExporting) {
+        throw new Error('A batch export is already running.');
+      }
+      const targetPaths = opts.paths && opts.paths.length
+        ? [...opts.paths]
+        : s.picked.length
+          ? [...s.picked]
+          : s.selection
+            ? [s.selection]
+            : [];
+      if (!targetPaths.length) {
+        throw new Error('No frames available for batch export.');
+      }
+      const recipe = makeRecipe(opts);
+      const settings = settingsStore.getState();
+      const methods = s.hello?.methods ? [...s.hello.methods] : undefined;
+      const paper = s.hello?.frame_options?.includes('instant-paper') ? settings.instantPaper : 'auto';
+      const selected = s.selection
+        ? {
+            path: s.selection,
+            sidecar: structuredClone(s.sidecar),
+            session: !s.developing && !s.redecoding ? s.engineSession ?? undefined : undefined,
+            native: s.nativeSize ?? undefined,
+            dateTaken: s.metadata?.datetime_original,
+            metadata: s.metadata,
+            pair: s.pair,
+            pairInfo: s.pairInfo,
+          }
+        : null;
+      const started = performance.now();
+      sessionStore.setState({ batchExporting: true });
+      try {
+        const prepared = await captureExportFrames(
+          targetPaths,
+          selected,
+          s.catalog,
+          s.gate,
+          settings.recalculateEffectsAfterCrop,
+          () => false,
+          settings,
+          instantCaptionSettings(),
+          { development: settings.instantDevelopment, gloss: settings.instantGloss, paper },
+        );
+        const { results, workers } = await runBatch({
+          items: prepared,
+          wantedWorkers: opts.workers ?? (settings.renderPoolWorkers || 1),
+          pool: {
+            maxWorkers: POOL_MAX_WORKERS,
+            available: () => poolAvailable(),
+            ensure: (count) => poolEnsure(count),
+            shutdown: () => poolShutdown(),
+            transport: (lane) => poolTransport(lane),
+          },
+          beginLease: () => platform().workspaceBegin(),
+          endLease: (lease) => (lease === null ? Promise.resolve() : platform().workspaceEnd(lease)),
+          runOne: async (item, _lane, transport) => {
+            const t0 = performance.now();
+            if ('error' in item) {
+              return {
+                path: item.path,
+                ms: Math.round(performance.now() - t0),
+                outcome: { kind: 'failed', message: item.error } as ExportOutcome,
+              };
+            }
+            const laneTransport = transport as ReturnType<typeof poolTransport> | undefined;
+            const outcome = await exportFrame(recipe, item.frame, s.catalog, methods, {
+              transport: laneTransport,
+              tiffOptions: s.hello?.tiff_options,
+              frameOptions: s.hello?.frame_options,
+            });
+            return {
+              path: item.frame.path,
+              ms: Math.round(performance.now() - t0),
+              outcome,
+            };
+          },
+        });
+        return {
+          workers,
+          totalMs: Math.round(performance.now() - started),
+          items: results,
+        };
+      } finally {
+        sessionStore.setState({ batchExporting: false });
+      }
+    },
+    async composeCollage(opts) {
+      const s = sessionStore.getState();
+      const targetPaths = opts.paths && opts.paths.length
+        ? opts.paths.slice(0, 9)
+        : s.picked.length
+          ? s.picked.slice(0, 9)
+          : s.selection
+            ? [s.selection]
+            : [];
+      if (!targetPaths.length) {
+        throw new Error('No frames available to compose collage.');
+      }
+      const settings = settingsStore.getState();
+      const paper = s.hello?.frame_options?.includes('instant-paper') ? settings.instantPaper : 'auto';
+      const selected = s.selection
+        ? {
+            path: s.selection,
+            sidecar: structuredClone(s.sidecar),
+            session: !s.developing && !s.redecoding ? s.engineSession ?? undefined : undefined,
+            native: s.nativeSize ?? undefined,
+            dateTaken: s.metadata?.datetime_original,
+            metadata: s.metadata,
+            pair: s.pair,
+            pairInfo: s.pairInfo,
+          }
+        : null;
+      const prepared = await captureExportFrames(
+        targetPaths,
+        selected,
+        s.catalog,
+        s.gate,
+        settings.recalculateEffectsAfterCrop,
+        () => false,
+        settings,
+        instantCaptionSettings(),
+        { development: settings.instantDevelopment, gloss: settings.instantGloss, paper },
+      );
+      const recipe: ExportRecipe = { ...DEFAULT_RECIPES[0]!, format: 'jpeg', longEdge: 900, instantFrame: true };
+      const images: CollageImage[] = [];
+      for (const item of prepared) {
+        if ('error' in item) continue;
+        const proof = await renderProof(recipe, item.frame, s.catalog, s.hello?.methods, 'srgb', 900, 1, {
+          frameOptions: s.hello?.frame_options,
+        });
+        if (!proof) continue;
+        images.push({
+          width: proof.width,
+          height: proof.height,
+          source: proofToCanvas(proof),
+          instant: !item.frame.noFilm && Boolean(instantFrameFamily(item.frame.params.filmStock)),
+        });
+      }
+      if (!images.length) {
+        throw new Error('No frame could be rendered for the collage.');
+      }
+      const style = opts.style ?? 'grid';
+      const width = Math.round(COLLAGE_WIDTH / 2);
+      const height = Math.round(COLLAGE_HEIGHT / 2);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      drawCollage(canvas, images, style, defaultTransforms(images.length, style), -1, opts.title ?? 'ClearRoll');
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('2D canvas is unavailable');
+      const data = new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer);
+      const analytics = analyzePixels({ width, height, data, format: 'rgba8' });
+      if (opts.outputPath) {
+        const blob = await new Promise<Blob>((resolveBlob, rejectBlob) => {
+          canvas.toBlob(
+            (b) => (b ? resolveBlob(b) : rejectBlob(new Error('Collage JPEG encode failed'))),
+            'image/jpeg',
+            0.9,
+          );
+        });
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        await platform().saveImage(opts.outputPath, bytes);
+      }
+      return {
+        width,
+        height,
+        nonZeroPixels: analytics.nonZeroPixels,
+        ...(opts.outputPath ? { outputPath: opts.outputPath } : {}),
+      };
+    },
+    libraryImport: (paths, format = 'all') => importPaths(paths, format),
+    librarySelect(paths) {
+      if (!paths.length) {
+        libraryStore.setState({ selection: [] });
+        return;
+      }
+      selectOnly(paths[0]!);
+      for (let i = 1; i < paths.length; i++) toggleSelection(paths[i]!);
+    },
+    libraryGetEntries() {
+      const lib = libraryStore.getState();
+      return {
+        total: lib.catalog.entries.length,
+        visible: visibleEntries(lib).map((e) => ({
+          path: e.path,
+          name: e.name,
+          rating: e.rating,
+          flag: e.flag,
+          colorLabel: e.label,
+          keywords: [...e.keywords],
+          edited: e.edited,
+        })),
+        selection: [...lib.selection],
+        collections: lib.catalog.collections.map((c) => ({
+          id: c.id,
+          name: c.name,
+          count: c.paths.length,
+        })),
+        smartCollections: lib.catalog.smartCollections.map((sc) => ({
+          id: sc.id,
+          name: sc.name,
+        })),
+      };
+    },
+    librarySetRating: (rating, paths) => setRating(rating, paths),
+    librarySetFlag: (flag, paths) => setFlag(flag, paths),
+    librarySetColorLabel: (label, paths) => setColorLabel(label, paths),
+    libraryToggleKeyword: (keyword, paths) => toggleKeyword(keyword, paths),
+    librarySetFilters: (patch) => setFilters(patch),
+    librarySetSort: (sort) => setSort(sort),
+    async libraryCreateCollection(name, paths) {
+      await createCollectionFromSelection(name, paths);
+      const found = [...libraryStore.getState().catalog.collections].reverse().find((c) => c.name === name.trim());
+      return found?.id ?? null;
+    },
+    libraryDeleteCollection: (id) => deleteCollectionById(id),
+    async libraryCreateSmartCollection(name) {
+      await createSmartCollectionFromFilters(name);
+      const found = [...libraryStore.getState().catalog.smartCollections].reverse().find((c) => c.name === name.trim());
+      return found?.id ?? null;
+    },
+    libraryDeleteSmartCollection: (id) => deleteSmartCollectionById(id),
+    librarySyncDevelop: (paths) => syncDevelopSettings(paths),
+    libraryRenameEntry: (path, newName) => renameEntryFile(path, newName),
+    libraryRemove: (paths) => removeFromCatalog(paths),
+    listPresets() {
+      const user = presetsStore.getState().presets.map((p) => ({
+        id: p.id,
+        name: p.name,
+        ...(p.pack ? { pack: { ...p.pack } } : {}),
+      }));
+      const builtin = BUILTIN_FILM_PRESETS.map((b) => ({ id: b.id, name: b.nameEn }));
+      return { user, builtin };
+    },
+    savePreset: (name) => saveCurrentPreset(name),
+    applyPreset: (id) => applyPreset(id),
+    applyBuiltinPreset: (id) => applyBuiltinPreset(id),
+    renamePreset: (id, name) => renamePreset(id, name),
+    deletePreset: (id) => deletePreset(id),
+    copySettings: () => copySettings(),
+    pasteSettings: () => pasteSettings(),
+    async getPacks() {
+      const [list, presets, borders, watermarks] = await Promise.all([
+        packPort().list().catch(() => ({ root: '', packs: [] as InstalledPack[] })),
+        packPort().presets().catch(() => []),
+        packPort().borders().catch(() => []),
+        packPort().watermarks().catch(() => []),
+      ]);
+      return {
+        root: list.root,
+        packs: list.packs,
+        presets: presets.length,
+        borders: borders.length,
+        watermarks: watermarks.length,
+      };
+    },
+    saveDiagnosticBundle: (path, includePaths = false) =>
+      platform().diagnosticsSaveBundle(path, { app: buildStateSnapshot() }, includePaths),
+    getAgentAccess: () => platform().agentAccessGet(),
+    setAgentAccess: (enabled) => platform().agentAccessSet(enabled),
+    sampleFrameStats(roi) {
+      return frameImages.print ? computeFramePixelStats(frameImages.print, roi) : null;
+    },
+    sampleOutputStats(roi) {
+      const out = getCurrentOutput();
+      if (!out) return null;
+      const cs = out.colorSpace === 'display-p3' ? 'Display P3' : 'sRGB';
+      return computeFramePixelStats(
+        { width: out.width, height: out.height, data: out.data, format: 'rgba8', colorSpace: cs, tier: 'output' },
+        roi,
+      );
+    },
+    getHistogramStats() {
+      const live = getCurrentHistogram();
+      if (live) {
+        const st = histogramStats(live);
+        return {
+          source: 'live',
+          ...st,
+          meanRgb: [
+            channelMean(live.r, st.total),
+            channelMean(live.g, st.total),
+            channelMean(live.b, st.total),
+          ],
+        };
+      }
+      const out = getCurrentOutput();
+      if (out) {
+        const h = computeHistogram(out.data);
+        const st = histogramStats(h);
+        return {
+          source: 'output',
+          ...st,
+          meanRgb: [
+            channelMean(h.r, st.total),
+            channelMean(h.g, st.total),
+            channelMean(h.b, st.total),
+          ],
+        };
+      }
+      const print = frameImages.print;
+      if (!print) return null;
+      const analytics = analyzePixels({
+        width: print.width,
+        height: print.height,
+        data: print.data,
+        format: print.format ?? 'rgba8',
+      });
+      return {
+        source: 'print',
+        mean: analytics.meanLuma,
+        clippedLow: analytics.clippedLowFraction,
+        clippedHigh: analytics.clippedHighFraction,
+        total: analytics.sampleCount,
+        meanRgb: analytics.meanRgb,
+      };
     },
     clearErrors: () => clearRuntimeErrors(),
   };

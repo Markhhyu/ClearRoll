@@ -234,8 +234,21 @@ export function cameraFilterLabel(value: string): string {
 
 /** Taking-lens diffraction and the scanner's own blur, in µm. */
 export const LENS_BLUR_RANGE: [number, number] = [0, 200];
+export const ENLARGER_BLUR_RANGE: [number, number] = [0, 10];
 export const SCANNER_BLUR_RANGE: [number, number] = [0, 20];
 export const DENSITY_GAMMA_RANGE: [number, number] = [0.2, 4];
+
+/** Dichroic enlarger filter head families (`custom` analytical or measured sets). */
+export const ENLARGER_DICHROICS = ['custom', 'durst_digital_light', 'edmund_optics', 'thorlabs'] as const;
+export type EnlargerDichroics = (typeof ENLARGER_DICHROICS)[number];
+export function enlargerDichroicsLabel(value: string): string {
+  switch (value) {
+    case 'durst_digital_light': return tz('Durst Digital Light', 'Durst 测量滤片');
+    case 'edmund_optics': return tz('Edmund Optics', 'Edmund Optics 测量滤片');
+    case 'thorlabs': return tz('Thorlabs', 'Thorlabs 测量滤片');
+    default: return tz('Custom (default)', '默认分色头');
+  }
+}
 
 /** The diffusion filter (柔光镜) families the engine's PSF model bakes, in the
  *  oracle's order (`engine/src/core/diffusion_psf.cpp`, macOS 2.x §21.5). */
@@ -517,6 +530,8 @@ export interface FilmParams {
   halationRenormalize: boolean;
   scannerBlackCorrection: boolean;
   scannerLensBlur: number;
+  enlargerLensBlur: number;
+  enlargerDichroics: string;
   /** What the scan shows past the frame edges: `none` | `black` | `open`. */
   overscanCarrier: string;
   development: DevelopmentSettings;
@@ -569,6 +584,8 @@ export const FILM_PARAMS_DEFAULT: FilmParams = {
   halationRenormalize: false,
   scannerBlackCorrection: false,
   scannerLensBlur: 0,
+  enlargerLensBlur: 0,
+  enlargerDichroics: 'custom',
   overscanCarrier: 'none',
   development: DEVELOPMENT_DEFAULT,
   contrastMask: CONTRAST_MASK_DEFAULT,
@@ -677,6 +694,8 @@ export function decodeFilmParams(raw: unknown): FilmParams {
   base.exposureTimeS = Math.min(3600, Math.max(0, Number(base.exposureTimeS) || 0));
   base.scanUnsharpSigma = Math.min(5, Math.max(0, Number(base.scanUnsharpSigma) || 0));
   base.scanUnsharpAmount = Math.min(2, Math.max(0, Number(base.scanUnsharpAmount) || 0));
+  base.enlargerLensBlur = clamp(base.enlargerLensBlur, ENLARGER_BLUR_RANGE[0], ENLARGER_BLUR_RANGE[1]);
+  base.enlargerDichroics = (ENLARGER_DICHROICS as readonly string[]).includes(base.enlargerDichroics) ? base.enlargerDichroics : 'custom';
   base.overscanCarrier = (OVERSCAN_CARRIERS as readonly string[]).includes(base.overscanCarrier) ? base.overscanCarrier : 'none';
   base.development = decodeShape(o.development, DEVELOPMENT_DEFAULT);
   if (!TRIX_D76_TIMES.some((m) => m === base.development.trixD76Minutes)) base.development.trixD76Minutes = 0;
@@ -839,6 +858,8 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
     { name: 'scanner_unsharp_amount', value: clamp(p.scanUnsharpAmount, 0, 2), layer: 'print' },
     { name: 'scanner_black_correction', value: p.scannerBlackCorrection, layer: 'print' },
     { name: 'scanner_lens_blur', value: clamp(p.scannerLensBlur, SCANNER_BLUR_RANGE[0], SCANNER_BLUR_RANGE[1]), layer: 'print' },
+    { name: 'enlarger_lens_blur', value: clamp(p.enlargerLensBlur, ENLARGER_BLUR_RANGE[0], ENLARGER_BLUR_RANGE[1]), layer: 'print' },
+    { name: 'enlarger_dichroics', value: p.enlargerDichroics, layer: 'print' },
   );
   if (gate.contrastMask) {
     f.push(

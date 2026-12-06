@@ -22,6 +22,14 @@ export function hasOutputSubscribers(): boolean {
   return listeners.size > 0;
 }
 
+export function getCurrentOutput(): OutputImage | null {
+  return current;
+}
+
+export function getCurrentHistogram(): Histogram | null {
+  return currentHistogram;
+}
+
 export function publishOutput(img: OutputImage | null) {
   current = img;
   for (const l of listeners) l();

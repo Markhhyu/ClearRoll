@@ -19,7 +19,7 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [`desktop/HOST-PROTOCOL.md`](../desktop/HOST-PROTOCOL.md) | Tauri 前端 ↔ `spektralab-host` 子进程二进制帧协议与全部方法契约 |
+| [`desktop/HOST-PROTOCOL.md`](../desktop/HOST-PROTOCOL.md) | Tauri 前端 ↔ `clearroll-host` 子进程二进制帧协议与全部方法契约 |
 | [`desktop/docs/ARCHITECTURE-RULES.md`](../desktop/docs/ARCHITECTURE-RULES.md) | 桌面端六边形分层边界与 `npm run arch --strict` 依赖守卫 |
 | [`API-SPEC-callable-render-service.md`](../API-SPEC-callable-render-service.md) | 渲染服务参数 wire 契约（`params.cpp` / `engine.cpp` / `protocol.ts` 共用） |
 | [`CONTRACT-frontend-backend.md`](../CONTRACT-frontend-backend.md) | §1 wire 兼容与版本协商规则 |
@@ -46,7 +46,8 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [`AGENTS.md`](../AGENTS.md) | AI 协作主手册：核心成像红线、关键 Traps 索引、构建速查与汇报规范 |
+| [`AGENTS.md`](../AGENTS.md) | AI 协作主手册：核心成像红线、Agent 可测试性准则、关键 Traps 索引、构建速查与汇报规范 |
+| [`scripts/agent-verify.mjs`](../scripts/agent-verify.mjs) / [`live-verify.mjs`](../desktop/scripts/live-verify.mjs) / [`testBridge.ts`](../desktop/src/app/testBridge.ts) | Agent 接管与全栈自测入口：7 门禁编排、`CLEARROLL_TEST_BRIDGE=1` 状态/像素自省与真机 WebView2 CDP 套件 |
 | [`docs/RELEASE-RUNBOOK.md`](RELEASE-RUNBOOK.md) | 发版步骤、6 处版本号联动脚本（`bump-version.mjs` / `check-versions.mjs`）与安装包验收 |
 | [`docs/VERIFY-CHECKLIST.md`](VERIFY-CHECKLIST.md) | 本机 vs CI 差异、PR 作业触发矩阵、Parity 门槛与 DirectML 验收清单 |
 | [`CONTRIBUTING.md`](../CONTRIBUTING.md) | 贡献指南、许可规范与提交前本地验证命令 |

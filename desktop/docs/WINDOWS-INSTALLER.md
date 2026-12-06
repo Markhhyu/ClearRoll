@@ -79,7 +79,7 @@ row. Hosted Windows CI only runs the MSVC Rust suite and packaging/host
 startup checks; it does not replace the real-window steps above. There is no
 new result until those checks run. When remote CI is authorized, the
 existing `Desktop (Linux, Windows)` workflow can build a
-`spektralab-windows-x64` Actions artifact with `publish_windows` left off.
+`clearroll-windows-x64` Actions artifact with `publish_windows` left off.
 
 ### Recorded v4 installed-app run (2026-12-03)
 
@@ -106,12 +106,12 @@ The same script runs natively on Windows when the toolchain is MinGW rather than
 
 ```powershell
 $env:PATH = "$env:USERPROFILE\.cargo\bin;C:\Program Files (x86)\NSIS;" + $env:PATH
-$env:SPEKTRALAB_WIN_TOOLCHAIN = 'gnu'                                    # otherwise it asks for MSVC
-$env:SPEKTRALAB_NODE_RUNTIME = '...\node-v24.23.0-win-x64\node.exe'      # build-agent verifies this exact version
+$env:CLEARROLL_WIN_TOOLCHAIN = 'gnu'                                    # otherwise it asks for MSVC (legacy: SPEKTRALAB_WIN_TOOLCHAIN)
+$env:CLEARROLL_NODE_RUNTIME = '...\node-v24.23.0-win-x64\node.exe'      # build-agent verifies this exact version (legacy: SPEKTRALAB_NODE_RUNTIME)
 npm run package:win -- --host-dir ..\build\host-win-x64
 ```
 
-`--host-dir` must hold `spektralab-host.exe`, `engine/`, `licenses/`,
+`--host-dir` must hold `clearroll-host.exe`, `engine/`, `licenses/`,
 `onnxruntime.dll` and `DirectML.dll` in the same directory. The Windows runtime
 is Microsoft.ML.OnnxRuntime.DirectML 1.24.4 plus DirectML.dll from
 Microsoft.AI.DirectML 1.15.4 (`engine/setup-onnxruntime.ps1` fetches both).
@@ -120,7 +120,7 @@ Microsoft.AI.DirectML 1.15.4 (`engine/setup-onnxruntime.ps1` fetches both).
 Put the VC++ DLLs next to the host as well, or package on Windows where Visual
 Studio's x64 CRT redist is installed: the packager copies the missing names
 from there. `d3d12.dll`, `dxgi.dll` and `dxcore.dll` are Windows system DLLs.
-It does not copy a MinGW runtime. `spektralab-host.exe` is linked with
+It does not copy a MinGW runtime. `clearroll-host.exe` is linked with
 `-DSPEKTRALAB_STATIC_RUNTIME=ON` and imports only Windows system DLLs; v3.0.0's
 host imported `libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`,
 `libgomp-1.dll` and `libdl.dll`, and the installer did not contain them.
@@ -148,17 +148,19 @@ finds is not rustup's.
 
 ```bash
 cd desktop
-node scripts/package.mjs windows --host-dir <dir with spektralab-host.exe + engine/>
-# or: SPEKTRALAB_HOST_DIR=<dir> npm run package:windows
+node scripts/package.mjs windows --host-dir <dir with clearroll-host.exe + engine/>
+# or: CLEARROLL_HOST_DIR=<dir> npm run package:windows
 # with no host argument it reads ../build/host-win-x64 (engine/build-windows-cross.sh output)
 ```
 
 The output is `desktop/release/windows/ClearRoll-<version>-x64-setup.exe`
-with a matching `.exe.sha256` file. The product name is `ClearRoll`, while the application identifier
-stays `app.spektralab.desktop` so that user data carries over. Because NSIS keys the install
-directory and the uninstall entry on the product name, the first ClearRoll installer installs beside
-an older SpektraLab build instead of upgrading it; uninstall the old build first.
-The script refuses to run without `spektralab-host.exe` and its `engine/`
+with a matching `.exe.sha256` file. The product name is `ClearRoll`, the main
+binary is `clearroll.exe`, and the application identifier is `app.clearroll.desktop`
+(with automatic first-launch migration from legacy `app.spektralab.desktop` data directories).
+Because NSIS keys the install directory and the uninstall entry on the product name
+while changing `mainBinaryName` (`spektralab.exe` → `clearroll.exe`), uninstall an older
+SpektraLab/`spektralab.exe` build first before installing this unified ClearRoll build.
+The script refuses to run without `clearroll-host.exe` and its `engine/`
 resources. It also refuses if any tool is missing (`makensis`,
 `x86_64-w64-mingw32-gcc`, `x86_64-w64-mingw32-windres`, or the rustup target)
 and names the command that installs it.

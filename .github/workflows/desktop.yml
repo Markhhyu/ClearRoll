@@ -4,7 +4,7 @@
 #
 #   engine-linux          CMake + CTest on lavapipe (Mesa's CPU Vulkan), then
 #                         host smoke and TypeScript export against the staged host.
-#   engine-windows-cross  spektralab-host.exe cross-built with MinGW-w64, and
+#   engine-windows-cross  clearroll-host.exe cross-built with MinGW-w64, and
 #                         the same smoke test under wine (winevulkan -> lavapipe).
 #   desktop-checks        typecheck, eslint, vitest, cargo test, Playwright
 #                         (Chromium against the in-page mock host).
@@ -233,7 +233,7 @@ jobs:
       # Also fails if the exe imports anything but system DLLs. That check
       # stays in engine/build-windows-cross.sh; ccache does not change the
       # link or the import table.
-      - name: Cross-build spektralab-host.exe
+      - name: Cross-build clearroll-host.exe
         run: |
           ccache -z
           engine/build-windows-cross.sh
@@ -246,7 +246,7 @@ jobs:
           WINEDEBUG: -all
         run: |
           xvfb-run -a python3 engine/tests/host_smoke.py --wrapper wine \
-            --host build/host-win-x64/spektralab-host.exe \
+            --host build/host-win-x64/clearroll-host.exe \
             --resources build/host-win-x64/engine
 
       - name: Pack the staged host
@@ -523,7 +523,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: spektralab-linux-x64
+          name: clearroll-linux-x64
           path: |
             desktop/release/linux/*.deb
             desktop/release/linux/*.AppImage
@@ -609,7 +609,7 @@ jobs:
       # The cross-built exe on a real Windows: starts, speaks the protocol,
       # and reports the missing Vulkan driver instead of crashing.
       - name: Host answers hello (real Windows, no GPU)
-        run: python .github/scripts/host_hello.py --host build/host-win-x64/spektralab-host.exe --resources build/host-win-x64/engine
+        run: python .github/scripts/host_hello.py --host build/host-win-x64/clearroll-host.exe --resources build/host-win-x64/engine
 
       - name: npm ci
         working-directory: desktop
@@ -638,10 +638,10 @@ jobs:
           ) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
           if (-not $roots) { throw "no install directory under LOCALAPPDATA or Program Files" }
           $app = Get-ChildItem -LiteralPath $roots -Recurse -File -Filter "$($config.mainBinaryName).exe" | Select-Object -First 1
-          $hostExe = Get-ChildItem -Path $roots -Recurse -Filter 'spektralab-host*.exe' | Select-Object -First 1
+          $hostExe = Get-ChildItem -Path $roots -Recurse -Filter 'clearroll-host*.exe' | Select-Object -First 1
           $engine = Get-ChildItem -Path $roots -Recurse -Directory -Filter engine | Where-Object { Test-Path (Join-Path $_.FullName 'vulkan') } | Select-Object -First 1
           if (-not $app) { throw "the app exe is not installed" }
-          if (-not $hostExe) { throw "spektralab-host.exe is not installed" }
+          if (-not $hostExe) { throw "clearroll-host.exe is not installed" }
           if (-not $engine) { throw "the engine resources are not installed" }
           "app:    $($app.FullName)"
           "host:   $($hostExe.FullName)"
@@ -655,13 +655,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "portable staging failed" }
           $portable = Get-ChildItem desktop/release/windows -Directory -Filter '*-portable'
           if (@($portable).Count -ne 1) { throw "expected one portable directory" }
-          python .github/scripts/host_hello.py --host (Join-Path $portable.FullName 'spektralab-host.exe') --resources (Join-Path $portable.FullName 'host/engine')
+          python .github/scripts/host_hello.py --host (Join-Path $portable.FullName 'clearroll-host.exe') --resources (Join-Path $portable.FullName 'host/engine')
           if ($LASTEXITCODE -ne 0) { throw "portable host failed hello" }
           Compress-Archive -LiteralPath $portable.FullName -DestinationPath ($portable.FullName + '.zip')
 
       - uses: actions/upload-artifact@v7
         with:
-          name: spektralab-windows-x64
+          name: clearroll-windows-x64
           path: |
             desktop/release/windows/*-setup.exe
             desktop/release/windows/*-setup.exe.sha256
@@ -707,7 +707,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: spektralab-windows-x64
+          name: clearroll-windows-x64
           path: dist
 
       - name: Publish a new frozen Windows release

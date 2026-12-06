@@ -232,7 +232,9 @@ std::filesystem::path find_model(const std::string& resources, const std::string
         const fs::path direct = utf8_fs(explicit_model);
         if (fs::is_regular_file(direct)) return direct;
     }
-    if (const wchar_t* env = _wgetenv(L"SPEKTRALAB_SEGMENTATION_MODEL"); env && *env) {
+    const wchar_t* env = _wgetenv(L"CLEARROLL_SEGMENTATION_MODEL");
+    if (!env || !*env) env = _wgetenv(L"SPEKTRALAB_SEGMENTATION_MODEL");
+    if (env && *env) {
         const fs::path from_env(env);
         if (fs::is_regular_file(from_env)) return from_env;
     }
@@ -269,7 +271,9 @@ std::string normalize_ep(std::string text) {
 // OpenMP ignores it and follows OMP_NUM_THREADS instead; setting it is still
 // the right request for the package this host ships.
 int ort_intra_threads() {
-    if (const char* env = std::getenv("SPEKTRALAB_ORT_THREADS")) {
+    const char* env = std::getenv("CLEARROLL_ORT_THREADS");
+    if (!env || !*env) env = std::getenv("SPEKTRALAB_ORT_THREADS");
+    if (env && *env) {
         char* end = nullptr;
         const unsigned long parsed = std::strtoul(env, &end, 10);
         if (end != env && *end == '\0' && parsed >= 1 && parsed <= 256) return int(parsed);
@@ -279,14 +283,16 @@ int ort_intra_threads() {
 }
 
 std::string ort_ep_request() {
-    const char* env = std::getenv("SPEKTRALAB_ORT_EP");
+    const char* env = std::getenv("CLEARROLL_ORT_EP");
+    if (!env || !*env) env = std::getenv("SPEKTRALAB_ORT_EP");
     if (!env || !*env) return "auto";
     return normalize_ep(env);
 }
 
 #ifdef _WIN32
 int ort_device_id() {
-    const char* env = std::getenv("SPEKTRALAB_ORT_DEVICE");
+    const char* env = std::getenv("CLEARROLL_ORT_DEVICE");
+    if (!env || !*env) env = std::getenv("SPEKTRALAB_ORT_DEVICE");
     if (!env || !*env) return 0;
     char* end = nullptr;
     const long parsed = std::strtol(env, &end, 10);
@@ -504,8 +510,9 @@ bool open_session(Session& s, std::string& error) {
     const std::string model_dir = narrow(model.parent_path().wstring());
     std::string runtime_dir = s.runtime_dir;
     if (runtime_dir.empty()) {
-        if (const char* env = std::getenv("SPEKTRALAB_ORT_DIR"))
-            if (*env) runtime_dir = env;
+        const char* env = std::getenv("CLEARROLL_ORT_DIR");
+        if (!env || !*env) env = std::getenv("SPEKTRALAB_ORT_DIR");
+        if (env && *env) runtime_dir = env;
     }
     if (!ensure_dll(s.resources, runtime_dir, model_dir, error)) {
         s.status = error;
@@ -515,7 +522,7 @@ bool open_session(Session& s, std::string& error) {
     s.api = ort_dll().api;
     s.dll_path = ort_dll().path;
     s.model_wide = model.wstring();
-    OrtStatus* st = s.api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "spektralab-subject", &s.env);
+    OrtStatus* st = s.api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "clearroll-subject", &s.env);
     if (st) return fail_session(s, ort_error(s.api, st), error);
 
     const std::string want = s.want;

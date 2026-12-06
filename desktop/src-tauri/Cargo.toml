@@ -1,15 +1,15 @@
 [package]
-name = "spektralab"
+name = "clearroll"
 version = "3.1.0"
 description = "ClearRoll — film and print emulation (Linux / Windows)"
 authors = ["ClearRoll contributors"]
 license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.92"
-default-run = "spektralab"
+default-run = "clearroll"
 
 [lib]
-name = "spektralab_lib"
+name = "clearroll_lib"
 # This package is a desktop executable, with a Rust library shared by main
 # and tests. It exposes no C ABI/mobile library. Building an unused cdylib
 # also triggers MinGW's PE export-ordinal limit with newer Rust compilers.

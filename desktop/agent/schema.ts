@@ -1,66 +1,421 @@
-// User-facing edit schema, pinned Mac AgentSchema.swift (f1440bd1).
-// Values outside the UI ranges are refused, never silently clamped.
+// User-facing edit schema, pinned to FilmParams, Adjustments (incl. local masks),
+// Geometry, DecodeSettings, and Sidecar display flags (`noFilm`, `border`).
+// Values outside UI/engine ranges are refused, never silently clamped.
+import { LOCAL_GRADE_RANGE, type LocalMaskKind } from '../src/shared/localAdjust';
+import {
+  CAMERA_FILTERS,
+  DENSITY_GAMMA_RANGE,
+  DEVELOPMENT_PUSH_RANGE,
+  DEVELOPMENT_TEMPERATURE_RANGE,
+  DIFFUSION_FILTER_FAMILIES,
+  EFFECT_RANGES,
+  ENLARGER_BLUR_RANGE,
+  ENLARGER_DICHROICS,
+  EXPOSURE_METHODS,
+  FILM_EDGE_FORMATS,
+  FILM_FRAMES,
+  ILLUMINANTS,
+  LENS_ASTIGMATISM_RANGE,
+  LENS_BLUR_RANGE,
+  LENS_CA_RANGE,
+  LENS_COMA_RANGE,
+  LENS_CURVATURE_RANGE,
+  LENS_GLOW_RANGE,
+  LENS_LOCA_RANGE,
+  OVERSCAN_CARRIERS,
+  SCANNER_BLUR_RANGE,
+  TRIX_D76_TIMES,
+} from '../src/shared/params';
 import { newSidecar, type Sidecar } from '../src/shared/sidecar';
-import { EFFECT_RANGES, EXPOSURE_METHODS, FILM_FRAMES, FILM_EDGE_FORMATS } from '../src/shared/params';
-import { WB_MODES } from '../src/shared/whiteBalance';
 import type { StockCatalog } from '../src/shared/stocks';
-export class Refused extends Error { readonly refused = true; }
-export type Document = Pick<Sidecar, 'params'|'adjustments'|'geometry'|'decode'>;
-export interface Field { path: string; type: string; min?: number; max?: number; enum?: readonly string[]; readOnly?: string; doc: string }
-export function document(s: Sidecar): Document { return structuredClone({params:s.params,adjustments:s.adjustments,geometry:s.geometry,decode:s.decode}); }
+import { WB_MODES } from '../src/shared/whiteBalance';
+
+export class Refused extends Error {
+  readonly refused = true;
+}
+
+export type Document = Pick<Sidecar, 'params' | 'adjustments' | 'geometry' | 'decode' | 'noFilm'> & {
+  border: string;
+};
+
+export interface Field {
+  path: string;
+  type: string;
+  min?: number;
+  max?: number;
+  enum?: readonly string[];
+  intEnum?: readonly number[];
+  readOnly?: string;
+  doc: string;
+}
+
+export function document(s: Sidecar): Document {
+  return structuredClone({
+    params: s.params,
+    adjustments: s.adjustments,
+    geometry: s.geometry,
+    decode: s.decode,
+    noFilm: s.noFilm,
+    border: s.border ?? '',
+  });
+}
+
+const LOCAL_KINDS: readonly LocalMaskKind[] = ['linear', 'radial', 'subject', 'brush'];
+
+const READ_ONLY_DOCS: Record<string, string> = {
+  'params.filmFormatMM': 'Derived by frame size and crop.',
+  'params.decodeCurveText': 'Derived from params.decodeCurve control points.',
+  'params.placementIsRight': 'Internal half-frame pair placement side.',
+  'params.pairSplit': 'Internal half-frame pair split ratio.',
+  'params.filmEdge.framing': 'Derived by crop and gate framing.',
+  'params.filmEdge.pair': 'Derived from half-frame pair status.',
+  'params.filmEdge.seeded': 'Derived by session seed assignment.',
+  'params.dateBack.text': 'Derived from capture metadata.',
+  'params.dateBack.textB': 'Derived from capture metadata.',
+  'params.dateBack.dataText': 'Derived from capture metadata.',
+  'params.dateBack.customText': 'Desktop date-back override.',
+  'params.dateBack.camera': 'Derived from camera/film format.',
+  'params.dateBack.framing': 'Derived by frame framing.',
+  'params.dateBack.frameScale': 'Derived by frame framing.',
+};
+
 export function fields(catalog: StockCatalog): Field[] {
-  const out = new Map<string,Field>();
-  const add=(path:string,type:string,range?:readonly number[],choices?:readonly string[])=>out.set(path,{path,type,doc:path.replaceAll('.',' / '),...(range?{min:range[0],max:range[1]}:{}),...(choices?{enum:choices}:{})});
-  const numbers=(prefix:string,entries:Record<string,readonly number[]>)=>Object.entries(entries).forEach(([key,r])=>add(`${prefix}.${key}`,'number',r));
-  const bools=(prefix:string,keys:string)=>keys.split(' ').forEach(k=>add(`${prefix}.${k}`,'boolean'));
-  add('params.filmStock','string',undefined,catalog.films.map(s=>s.id));add('params.printStock','string',undefined,catalog.papers.map(s=>s.id));
-  numbers('params',{exposureCompensationEV:[-4,4],sideLengthMM:[1,500],printBrightnessStops:[-3,3],yFilterShift:[-1,1],mFilterShift:[-1,1],preflashExposure:[0,.03]});
-  bools('params','autoExposure grainActive halationActive glareActive scanFilm digitalIntermediate extendedDynamicRange printEffects');
-  add('params.autoExposureMethod','string',undefined,EXPOSURE_METHODS);add('params.filmFrame','string',undefined,[...FILM_FRAMES.map(f=>f.id),'Custom']);add('params.filmSide','string',undefined,['short','long']);
-  numbers('params.effects',EFFECT_RANGES);bools('params.effects','grainLayered antihalationRemoved couplersActive');
-  bools('params.filmEdge','active');add('params.filmEdge.format','string',undefined,FILM_EDGE_FORMATS);
-  for(const [key,values] of Object.entries({view:['strip','carrier'],gate:['auto','square','rounded','eared','shouldered','kicked'],holes:['white','black']}))add(`params.filmEdge.${key}`,'string',undefined,values);
-  for(const key of ['cameraSeed','frameSeed'])add(`params.filmEdge.${key}`,'integer',[0,2147483647]);
-  add('params.filmEdge.frameNumber','integer',[0,99]);numbers('params.filmEdge',{fog:[0,4],leaks:[0,4]});
-  bools('params.dateBack','active withData');
-  for(const [key,values] of Object.entries({face:['lcd','dots','data'],order:['us','japan'],placement:['frame','rebate'],corner:['tl','tr','bl','br']}))add(`params.dateBack.${key}`,'string',undefined,values);
-  numbers('params.dateBack',{insetXMM:[0,30],insetYMM:[0,30],size:[.4,3],brightnessEV:[-2,8]});
-  bools('adjustments','enabled');numbers('adjustments',{temperature:[-100,100],tint:[-100,100],exposure:[-3,3],contrast:[-50,50],brightness:[-50,50],saturation:[-100,100],highlights:[-100,100],shadows:[-100,100],blackPoint:[0,50],whitePoint:[0,50]});
-  numbers('adjustments.vignette',{amount:[-100,100],midpoint:[0,100]});
-  for(const c of ['rgb','luma','red','green','blue'])add(`adjustments.curves.${c}.points`,'points');
-  for(const z of ['master','shadows','midtones','highlights'])numbers(`adjustments.colorBalance.${z}`,{hue:[0,360],saturation:[0,1],luminance:[-1,1]});
-  numbers('geometry.crop',{x:[0,1],y:[0,1],width:[0,1],height:[0,1]});numbers('geometry',{angle:[-45,45]});add('geometry.quarterTurns','integer',[0,3]);bools('geometry','flipH flipV');
-  add('geometry.aspect','string',undefined,['free','original','originalPortrait','square','r3x2','r2x3','r4x3','r3x4','r16x9','r9x16','r5x4','r4x5','r7x5','r5x7']);
-  add('decode.whiteBalance','string',undefined,WB_MODES);numbers('decode',{temperature:[2000,12000],tint:[-150,150]});bools('decode','lensCorrection');
-  function walk(v:unknown,path:string) {
-    if (out.has(path))return;
-    if(v&&typeof v==='object'&&!Array.isArray(v))for(const[k,x]of Object.entries(v))walk(x,path?`${path}.${k}`:k);
-    else out.set(path,{path,type:typeof v,doc:path,readOnly:path.startsWith('params.sceneLatitude')?'Use place_scene: a solved placement must pass the engine Fit.':path.startsWith('params.contrastMask')?'Tone Mask is withdrawn in this version.':'Derived by the application.'});
+  const out = new Map<string, Field>();
+  const add = (
+    path: string,
+    type: string,
+    range?: readonly number[],
+    choices?: readonly string[],
+    intEnum?: readonly number[],
+  ) =>
+    out.set(path, {
+      path,
+      type,
+      doc: path.replaceAll('.', ' / '),
+      ...(range ? { min: range[0], max: range[1] } : {}),
+      ...(choices ? { enum: choices } : {}),
+      ...(intEnum ? { intEnum } : {}),
+    });
+  const numbers = (prefix: string, entries: Record<string, readonly number[]>) =>
+    Object.entries(entries).forEach(([key, r]) => add(`${prefix}.${key}`, 'number', r));
+  const bools = (prefix: string, keys: string) =>
+    keys.split(' ').forEach((k) => add(prefix ? `${prefix}.${k}` : k, 'boolean'));
+
+  add('noFilm', 'boolean');
+  add('border', 'string');
+
+  add('params.filmStock', 'string', undefined, catalog.films.map((s) => s.id));
+  add('params.printStock', 'string', undefined, catalog.papers.map((s) => s.id));
+  numbers('params', {
+    exposureCompensationEV: [-4, 4],
+    exposureBaselineEV: [-6, 6],
+    exposureTimeS: [0, 3600],
+    sideLengthMM: [1, 500],
+    printBrightnessStops: [-3, 3],
+    yFilterShift: [-1, 1],
+    mFilterShift: [-1, 1],
+    preflashExposure: [0, 0.03],
+    lensBlurUm: LENS_BLUR_RANGE,
+    densityCurveGamma: DENSITY_GAMMA_RANGE,
+    scanUnsharpSigma: [0.1, 5],
+    scanUnsharpAmount: [0, 4],
+    scannerLensBlur: SCANNER_BLUR_RANGE,
+    enlargerLensBlur: ENLARGER_BLUR_RANGE,
+  });
+  bools(
+    'params',
+    'autoExposure grainActive halationActive glareActive scanFilm digitalIntermediate extendedDynamicRange printEffects scannerWhiteCorrection halationRenormalize scannerBlackCorrection',
+  );
+  add('params.filmSeed', 'integer', [0, 2147483647]);
+  add('params.autoExposureMethod', 'string', undefined, EXPOSURE_METHODS);
+  add('params.filmFrame', 'string', undefined, [...FILM_FRAMES.map((f) => f.id), 'Custom']);
+  add('params.filmSide', 'string', undefined, ['short', 'long']);
+  add('params.scanIlluminant', 'string', undefined, ILLUMINANTS);
+  add('params.viewingIlluminant', 'string', undefined, ILLUMINANTS);
+  add('params.cameraFilter', 'string', undefined, CAMERA_FILTERS);
+  add('params.enlargerDichroics', 'string', undefined, ENLARGER_DICHROICS);
+  add('params.overscanCarrier', 'string', undefined, OVERSCAN_CARRIERS);
+
+  bools('params.development', 'active');
+  numbers('params.development', {
+    pushStops: DEVELOPMENT_PUSH_RANGE,
+    temperatureC: DEVELOPMENT_TEMPERATURE_RANGE,
+  });
+  add('params.development.trixD76Minutes', 'integer', [0, 12], undefined, TRIX_D76_TIMES);
+
+  bools('params.diffusionFilter', 'active');
+  add('params.diffusionFilter.family', 'string', undefined, DIFFUSION_FILTER_FAMILIES);
+  add('params.diffusionFilter.strength', 'number', [0, 2]);
+
+  bools('params.lensCharacter', 'active');
+  numbers('params.lensCharacter', {
+    fieldCurvatureUm: LENS_CURVATURE_RANGE,
+    astigmatismUm: LENS_ASTIGMATISM_RANGE,
+    fieldExponent: [1, 4],
+    sharpRadius: [0, 1],
+    comaUm: LENS_COMA_RANGE,
+    sphericalAmount: LENS_GLOW_RANGE,
+    sphericalUm: [5, 200],
+    lateralCaR: LENS_CA_RANGE,
+    lateralCaB: LENS_CA_RANGE,
+    locaUm: LENS_LOCA_RANGE,
+    locaHighlightGate: [0, 4],
+  });
+  add('params.lensCharacter.locaSign', 'string', undefined, ['purple', 'green']);
+
+  for (const c of ['rgb', 'luma', 'red', 'green', 'blue']) {
+    add(`params.decodeCurve.${c}.points`, 'points');
   }
-  walk(document(newSidecar()),'');
-  for(const key of ['geometry.lockedRatio','geometry.intendedSize'])if(!out.has(key))out.set(key,{path:key,type:'derived',doc:key,readOnly:'Derived by crop and film edge.'});
+
+  numbers('params.effects', EFFECT_RANGES);
+  bools('params.effects', 'grainLayered antihalationRemoved couplersActive');
+
+  bools('params.filmEdge', 'active');
+  add('params.filmEdge.format', 'string', undefined, FILM_EDGE_FORMATS);
+  for (const [key, values] of Object.entries({
+    view: ['strip', 'carrier'],
+    gate: ['auto', 'square', 'rounded', 'eared', 'shouldered', 'kicked'],
+    holes: ['white', 'black'],
+  })) {
+    add(`params.filmEdge.${key}`, 'string', undefined, values);
+  }
+  for (const key of ['cameraSeed', 'frameSeed']) add(`params.filmEdge.${key}`, 'integer', [0, 2147483647]);
+  add('params.filmEdge.frameNumber', 'integer', [0, 99]);
+  numbers('params.filmEdge', { fog: [0, 4], leaks: [0, 4], falloff: [0, 1.5], fNumber: [0, 64] });
+  add('params.filmEdge.edgeText', 'string');
+
+  bools('params.dateBack', 'active withData');
+  for (const [key, values] of Object.entries({
+    face: ['lcd', 'dots', 'data'],
+    order: ['us', 'japan'],
+    placement: ['frame', 'rebate'],
+    corner: ['tl', 'tr', 'bl', 'br'],
+  })) {
+    add(`params.dateBack.${key}`, 'string', undefined, values);
+  }
+  numbers('params.dateBack', { insetXMM: [0, 30], insetYMM: [0, 30], size: [0.4, 3], brightnessEV: [-2, 8] });
+
+  bools('adjustments', 'enabled');
+  numbers('adjustments', {
+    temperature: [-100, 100],
+    tint: [-100, 100],
+    exposure: [-3, 3],
+    contrast: [-50, 50],
+    brightness: [-50, 50],
+    saturation: [-100, 100],
+    highlights: [-100, 100],
+    shadows: [-100, 100],
+    blackPoint: [0, 50],
+    whitePoint: [0, 50],
+  });
+  numbers('adjustments.vignette', { amount: [-100, 100], midpoint: [0, 100] });
+  for (const c of ['rgb', 'luma', 'red', 'green', 'blue']) add(`adjustments.curves.${c}.points`, 'points');
+  for (const z of ['master', 'shadows', 'midtones', 'highlights']) {
+    numbers(`adjustments.colorBalance.${z}`, { hue: [0, 360], saturation: [0, 1], luminance: [-1, 1] });
+  }
+  add('adjustments.local', 'local_masks');
+
+  numbers('geometry.crop', { x: [0, 1], y: [0, 1], width: [0, 1], height: [0, 1] });
+  numbers('geometry', { angle: [-45, 45] });
+  add('geometry.quarterTurns', 'integer', [0, 3]);
+  bools('geometry', 'flipH flipV');
+  add('geometry.aspect', 'string', undefined, [
+    'free',
+    'original',
+    'originalPortrait',
+    'square',
+    'r3x2',
+    'r2x3',
+    'r4x3',
+    'r3x4',
+    'r16x9',
+    'r9x16',
+    'r5x4',
+    'r4x5',
+    'r7x5',
+    'r5x7',
+  ]);
+
+  add('decode.whiteBalance', 'string', undefined, WB_MODES);
+  numbers('decode', { temperature: [2000, 12000], tint: [-150, 150] });
+  bools('decode', 'lensCorrection');
+
+  function walk(v: unknown, path: string) {
+    if (out.has(path)) return;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      for (const [k, x] of Object.entries(v)) walk(x, path ? `${path}.${k}` : k);
+    } else {
+      out.set(path, {
+        path,
+        type: typeof v,
+        doc: path,
+        readOnly: path.startsWith('params.sceneLatitude')
+          ? 'Use place_scene: a solved placement must pass the engine Fit.'
+          : path.startsWith('params.contrastMask')
+            ? 'Tone Mask is withdrawn in this version.'
+            : (READ_ONLY_DOCS[path] ?? 'Derived by the application.'),
+      });
+    }
+  }
+  walk(document(newSidecar()), '');
+  for (const key of ['geometry.lockedRatio', 'geometry.intendedSize']) {
+    if (!out.has(key)) out.set(key, { path: key, type: 'derived', doc: key, readOnly: 'Derived by crop and film edge.' });
+  }
   return [...out.values()];
 }
-export function validate(patch:unknown,catalog:StockCatalog):string[] {
-  const map=new Map(fields(catalog).map(f=>[f.path,f])),leaves:string[]=[];
-  const branches=new Set([...map.keys()].flatMap(p=>p.split('.').slice(0,-1).map((_,i)=>p.split('.').slice(0,i+1).join('.'))));
-  const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
-  if(!object(patch))throw new Refused('The patch must be an object.');
-  function walk(v:unknown,path:string) {
-    const f=map.get(path);if(!f){if(!branches.has(path)||!object(v))throw new Refused(`${path} is not an editable field or object.`);for(const[k,x]of Object.entries(v))walk(x,`${path}.${k}`);return;}
-    if(f.readOnly)throw new Refused(`${path} is read-only: ${f.readOnly}`);
-    if(f.type==='points'){
-      if(!Array.isArray(v)||v.length<2||v.length>256||v.some(p=>!Array.isArray(p)||p.length!==2||p.some(x=>typeof x!=='number'||!Number.isFinite(x)||x<0||x>1))||v[0][0]!==0||v.at(-1)[0]!==1||v.some((p,i)=>i>0&&p[0]<=v[i-1][0]))throw new Refused(`${path} needs 2–256 ascending [x,y] points within 0..1, starting 0 ending 1.`);
-    }else if(f.type==='number'||f.type==='integer'){
-      if(typeof v!=='number'||!Number.isFinite(v)||(f.type==='integer'&&!Number.isInteger(v))||v<f.min!||v>f.max!)throw new Refused(`${path} must be ${f.type} in ${f.min}..${f.max}.`);
-    }else if(typeof v!==f.type||(f.enum&&!f.enum.includes(v as string)))throw new Refused(`${path} must be ${f.enum?.join(', ')??f.type}.`);
+
+function validateNumberIn(v: unknown, path: string, lo: number, hi: number): void {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) {
+    throw new Refused(`${path} must be number in ${lo}..${hi}.`);
+  }
+}
+
+function validatePoints(v: unknown, path: string): void {
+  if (
+    !Array.isArray(v) ||
+    v.length < 2 ||
+    v.length > 256 ||
+    v.some(
+      (p) =>
+        !Array.isArray(p) ||
+        p.length !== 2 ||
+        p.some((x) => typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > 1),
+    ) ||
+    v[0]![0] !== 0 ||
+    v.at(-1)![0] !== 1 ||
+    v.some((p, i) => i > 0 && p[0] <= v[i - 1]![0])
+  ) {
+    throw new Refused(`${path} needs 2–256 ascending [x,y] points within 0..1, starting 0 ending 1.`);
+  }
+}
+
+function validateLocalMasks(v: unknown, path: string): void {
+  if (!Array.isArray(v) || v.length > 16) {
+    throw new Refused(`${path} must be an array of at most 16 mask objects.`);
+  }
+  const allowedKeys = new Set([
+    'id',
+    'kind',
+    'x0',
+    'y0',
+    'x1',
+    'y1',
+    'cx',
+    'cy',
+    'radius',
+    'radiusY',
+    'feather',
+    'invert',
+    'exposure',
+    'contrast',
+    'saturation',
+    'temperature',
+    'tint',
+    'highlights',
+    'shadows',
+    'strokes',
+    'brushErase',
+  ]);
+  for (let i = 0; i < v.length; i++) {
+    const m = v[i];
+    const p = `${path}[${i}]`;
+    if (!m || typeof m !== 'object' || Array.isArray(m)) {
+      throw new Refused(`${p} must be an object.`);
+    }
+    const obj = m as Record<string, unknown>;
+    for (const k of Object.keys(obj)) {
+      if (!allowedKeys.has(k)) throw new Refused(`${p}.${k} is not a valid local mask field.`);
+    }
+    if (typeof obj.id !== 'string' || !obj.id) throw new Refused(`${p}.id must be a non-empty string.`);
+    if (typeof obj.kind !== 'string' || !LOCAL_KINDS.includes(obj.kind as LocalMaskKind)) {
+      throw new Refused(`${p}.kind must be ${LOCAL_KINDS.join(', ')}.`);
+    }
+    for (const coord of ['x0', 'y0', 'x1', 'y1', 'cx', 'cy']) {
+      validateNumberIn(obj[coord], `${p}.${coord}`, -1, 2);
+    }
+    validateNumberIn(obj.radius, `${p}.radius`, 0.02, 2);
+    if (obj.radiusY !== undefined) validateNumberIn(obj.radiusY, `${p}.radiusY`, 0.02, 2);
+    validateNumberIn(obj.feather, `${p}.feather`, 0, 2);
+    if (typeof obj.invert !== 'boolean') throw new Refused(`${p}.invert must be boolean.`);
+    for (const [gk, [lo, hi]] of Object.entries(LOCAL_GRADE_RANGE)) {
+      validateNumberIn(obj[gk], `${p}.${gk}`, lo, hi);
+    }
+    if (obj.brushErase !== undefined && typeof obj.brushErase !== 'boolean') {
+      throw new Refused(`${p}.brushErase must be boolean.`);
+    }
+    if (obj.strokes !== undefined) {
+      if (!Array.isArray(obj.strokes) || obj.strokes.length > 128) {
+        throw new Refused(`${p}.strokes must be an array of at most 128 strokes.`);
+      }
+      for (let j = 0; j < obj.strokes.length; j++) {
+        const st = obj.strokes[j];
+        if (!st || typeof st !== 'object' || Array.isArray(st)) {
+          throw new Refused(`${p}.strokes[${j}] must be an object.`);
+        }
+        const so = st as Record<string, unknown>;
+        if (!Array.isArray(so.points) || so.points.length === 0 || so.points.length > 4096) {
+          throw new Refused(`${p}.strokes[${j}].points must have 1..4096 points.`);
+        }
+        validateNumberIn(so.radius, `${p}.strokes[${j}].radius`, 0.002, 0.5);
+        validateNumberIn(so.feather, `${p}.strokes[${j}].feather`, 0.01, 1);
+      }
+    }
+  }
+}
+
+export function validate(patch: unknown, catalog: StockCatalog): string[] {
+  const map = new Map(fields(catalog).map((f) => [f.path, f]));
+  const leaves: string[] = [];
+  const branches = new Set(
+    [...map.keys()].flatMap((p) =>
+      p
+        .split('.')
+        .slice(0, -1)
+        .map((_, i) => p.split('.').slice(0, i + 1).join('.')),
+    ),
+  );
+  const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+  if (!object(patch)) throw new Refused('The patch must be an object.');
+  function walk(v: unknown, path: string) {
+    const f = map.get(path);
+    if (!f) {
+      if (!branches.has(path) || !object(v)) throw new Refused(`${path} is not an editable field or object.`);
+      for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`);
+      return;
+    }
+    if (f.readOnly) throw new Refused(`${path} is read-only: ${f.readOnly}`);
+    if (f.type === 'points') {
+      validatePoints(v, path);
+    } else if (f.type === 'local_masks') {
+      validateLocalMasks(v, path);
+    } else if (f.type === 'number' || f.type === 'integer') {
+      if (
+        typeof v !== 'number' ||
+        !Number.isFinite(v) ||
+        (f.type === 'integer' && !Number.isInteger(v)) ||
+        v < f.min! ||
+        v > f.max!
+      ) {
+        throw new Refused(`${path} must be ${f.type} in ${f.min}..${f.max}.`);
+      }
+      if (f.intEnum && !f.intEnum.includes(v)) {
+        throw new Refused(`${path} must be one of ${f.intEnum.join(', ')}.`);
+      }
+    } else if (typeof v !== f.type || (f.enum && !f.enum.includes(v as string))) {
+      throw new Refused(`${path} must be ${f.enum?.join(', ') ?? f.type}.`);
+    }
     leaves.push(path);
   }
-  for(const[k,v]of Object.entries(patch))walk(v,k);return leaves;
+  for (const [k, v] of Object.entries(patch)) walk(v, k);
+  return leaves;
 }
-export function merge<T>(original:T,patch:unknown):T {
-  if(!patch||typeof patch!=='object'||Array.isArray(patch))return structuredClone(patch) as T;
-  const out=structuredClone(original) as Record<string,unknown>;
-  for(const[k,v]of Object.entries(patch)) { if(k==='__proto__'||k==='prototype'||k==='constructor')throw new Refused('Invalid object key');out[k]=v&&typeof v==='object'&&!Array.isArray(v)?merge(out[k]??{},v):structuredClone(v); }
+
+export function merge<T>(original: T, patch: unknown): T {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return structuredClone(patch) as T;
+  const out = structuredClone(original) as Record<string, unknown>;
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === '__proto__' || k === 'prototype' || k === 'constructor') throw new Refused('Invalid object key');
+    out[k] = v && typeof v === 'object' && !Array.isArray(v) ? merge(out[k] ?? {}, v) : structuredClone(v);
+  }
   return out as T;
 }

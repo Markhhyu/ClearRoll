@@ -160,6 +160,9 @@ struct DirCouplersParams {
     double gamma_interlayer_r_to_gb[2] = {0.355, 0.305};
     double gamma_interlayer_g_to_rb[2] = {0.154, 0.358};
     double gamma_interlayer_b_to_rg[2] = {0.171, 0.225};
+    // Normalized Langmuir half-saturation constants (K / D_max; <= 0 means linear).
+    double langmuir_donor_k_rgb[3] = {1.0, 1.0, 1.0};
+    double langmuir_receiver_k_rgb[3] = {1.0, 1.0, 1.0};
     double diffusion_size_um = 20.0;
     double diffusion_tail_um = 200.0;
     double diffusion_tail_weight = 0.06;
@@ -305,7 +308,8 @@ struct DateImprintParams {
 struct DevelopmentParams {
     int trix_d76_minutes = 0;      // F-4017 large tank, 135; 0 keeps the stock profile
     bool active = false;
-    // 0 = C-41 (the Portra 800 fit), 1 = ECN-2 (the cinema negatives).
+    // 0 = C-41 (Portra 800 fit), 1 = ECN-2 (VISION3 cinema),
+    // 2 = B&W silver (F-4017 Tri-X D-76 anchored), 3 = E-6 colour reversal.
     // Native-only: set by `apply_film_specifics`; not on the wire.
     int process = 0;
     double push_stops = 0.0;       // -3..+3, 1/3-stop steps are the UI's
@@ -468,6 +472,7 @@ struct EnlargerParams {
     // what its ends mean here; the wire's own range stays the oracle's.
     double filter_shift_scale = 1.0;
     double y_filter_neutral = 55.0, m_filter_neutral = 65.0, c_filter_neutral = 0.0;
+    std::string dichroics = "custom";
     double lens_blur = 0.0;
     DiffusionFilterParams diffusion_filter;
     double preflash_exposure = 0.0;

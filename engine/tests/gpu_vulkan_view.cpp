@@ -255,7 +255,7 @@ struct ScopedEnvironment {
 
 size_t residency_files(){
 #ifdef _WIN32
- const std::string prefix="spektralab-residency-"+std::to_string(_getpid())+"-";
+ const std::string prefix="clearroll-residency-"+std::to_string(_getpid())+"-";
  size_t n=0;
  for(const auto& entry:std::filesystem::directory_iterator(std::filesystem::temp_directory_path()))
   if(entry.path().filename().string().starts_with(prefix))++n;

@@ -11,6 +11,7 @@
 // staging must fail rather than masquerade as verification.
 
 import { execFileSync, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -21,9 +22,12 @@ import { ADJUSTMENTS_DEFAULT, PROPHOTO_MID_GREY } from '@shared/adjustments';
 import { GEOMETRY_DEFAULT, outputSize } from '@shared/geometry';
 import { filePixels } from './exporter';
 
-const dir = process.env.SPEKTRALAB_HOST_DIR;
-const raw = process.env.SPEKTRALAB_TEST_RAW;
-const executable = process.platform === 'win32' ? 'spektralab-host.exe' : 'spektralab-host';
+const dir = process.env.CLEARROLL_HOST_DIR ?? process.env.SPEKTRALAB_HOST_DIR;
+const raw = process.env.CLEARROLL_TEST_RAW ?? process.env.SPEKTRALAB_TEST_RAW;
+const hostNames = process.platform === 'win32'
+  ? ['clearroll-host.exe', 'spektralab-host.exe']
+  : ['clearroll-host', 'spektralab-host'];
+const resolveHostExe = (d: string) => hostNames.map((n) => join(d, n)).find((p) => existsSync(p)) ?? join(d, hostNames[0]!);
 const enabled = dir !== undefined || raw !== undefined;
 const rawGenerator = fileURLToPath(new URL('../../scripts/make-realhost-raw.py', import.meta.url));
 
@@ -66,7 +70,7 @@ function writeLinearTiff(path: string) {
 }
 
 function hostConn(d: string) {
-  const p = spawn(join(d, executable), ['--resources', join(d, 'engine')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const p = spawn(resolveHostExe(d), ['--resources', join(d, 'engine')], { stdio: ['pipe', 'pipe', 'inherit'] });
   const dec = new FrameDecoder();
   type Reply = { header: Record<string, unknown>; payload: Uint8Array };
   const waiting = new Map<number, { resolve: (r: Reply) => void; reject: (error: Error) => void }>();
@@ -121,13 +125,13 @@ describe.skipIf(!enabled)('the real host', () => {
   const cases = ['linear TIFF', 'synthetic RAW'];
   if (raw !== undefined) cases.push('camera RAW');
   it.each(cases)('writes a %s canvas frame (crop + turn + grade) through write_image', async (kind) => {
-    if (!dir) throw new Error('SPEKTRALAB_HOST_DIR must point to a staged host.');
+    if (!dir) throw new Error('CLEARROLL_HOST_DIR must point to a staged host.');
     const hostDir = resolve(dir);
-    const hostExe = join(hostDir, executable);
+    const hostExe = resolveHostExe(hostDir);
     const resources = join(hostDir, 'engine');
     expect(statSync(hostExe, { throwIfNoEntry: false })?.isFile(), `Host executable missing: ${hostExe}`).toBe(true);
     expect(statSync(resources, { throwIfNoEntry: false })?.isDirectory(), `Host resources missing: ${resources}`).toBe(true);
-    if (kind === 'camera RAW' && !raw) throw new Error('SPEKTRALAB_TEST_RAW must point to a RAW file.');
+    if (kind === 'camera RAW' && !raw) throw new Error('CLEARROLL_TEST_RAW must point to a RAW file.');
     const tmp = mkdtempSync(join(tmpdir(), 'spk-export-'));
     let h: ReturnType<typeof hostConn> | undefined;
     try {
@@ -135,7 +139,9 @@ describe.skipIf(!enabled)('the real host', () => {
         : join(tmp, kind === 'linear TIFF' ? 'linear.tif' : 'bayer.dng');
       if (kind === 'linear TIFF') writeLinearTiff(source);
       else if (kind === 'synthetic RAW') {
-        execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-B', rawGenerator, source], { timeout: 15_000 });
+        const py = process.env.CLEARROLL_PYTHON ?? process.env.PYTHON ?? (process.platform === 'win32' ? 'py' : 'python3');
+        const pyArgs = py === 'py' ? ['-3', '-B', rawGenerator, source] : ['-B', rawGenerator, source];
+        execFileSync(py, pyArgs, { timeout: 15_000 });
       } else expect(statSync(source, { throwIfNoEntry: false })?.isFile(), `RAW fixture missing: ${source}`).toBe(true);
 
       h = hostConn(hostDir);

@@ -31,6 +31,11 @@ void illuminant_to_xy(const Colour& colour, const Vec& illuminant, double out_xy
 // `custom_dichroic_filters.filters`: (81, 3) row-major, C/M/Y.
 void custom_dichroic_filters(const Vec& wavelengths, Vec& out);
 
+// Named dichroic enlarger filter head (`custom`, `durst_digital_light`,
+// `edmund_optics`, `thorlabs`): (81, 3) row-major, C/M/Y.
+bool is_known_enlarger_dichroics(const std::string& brand);
+void dichroic_filters(const std::string& brand, const Vec& wavelengths, Vec& out);
+
 // `color_enlarger(light, cc)`: CC units are proportional to density, 100 CC =
 // 1.0 density. Dims each dichroic toward transparent, multiplies the three,
 // and applies the product to the light.

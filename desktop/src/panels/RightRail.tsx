@@ -35,6 +35,9 @@ import {
   OVERSCAN_CARRIERS,
   carrierLabel,
   LENS_BLUR_RANGE,
+  ENLARGER_BLUR_RANGE,
+  ENLARGER_DICHROICS,
+  enlargerDichroicsLabel,
   SCANNER_BLUR_RANGE,
   DENSITY_GAMMA_RANGE,
   DIFFUSION_FILTER_FAMILIES,
@@ -753,7 +756,8 @@ function ImagingSection() {
     cameraFilter: '', lensBlurUm: 0, densityCurveGamma: 1,
     diffusionFilter: DIFFUSION_FILTER_DEFAULT,
     lensCharacter: LENS_CHARACTER_DEFAULT,
-    scannerWhiteCorrection: false, scannerBlackCorrection: false, scannerLensBlur: 0, overscanCarrier: 'none',
+    scannerWhiteCorrection: false, scannerBlackCorrection: false, scannerLensBlur: 0,
+    enlargerLensBlur: 0, enlargerDichroics: 'custom', overscanCarrier: 'none',
   });
   return (
     <Section
@@ -915,6 +919,23 @@ function ImagingSection() {
         format={(v) => v.toFixed(1) + ' µm'}
         onChange={(v) => set({ scannerLensBlur: v })}
         testId="scanner-blur"
+      />
+      <ScrubSlider
+        label={tz('Enlarger blur', '放大机镜头模糊')}
+        value={p.enlargerLensBlur}
+        range={[...ENLARGER_BLUR_RANGE] as [number, number]}
+        snap={0.1}
+        format={(v) => v.toFixed(1) + ' px'}
+        onChange={(v) => set({ enlargerLensBlur: v })}
+        testId="enlarger-blur"
+      />
+      <PillMenu
+        label={tz('Dichroic head', '分色滤光片')}
+        value={p.enlargerDichroics}
+        options={ENLARGER_DICHROICS.map((v) => ({ value: v, label: enlargerDichroicsLabel(v) }))}
+        onChange={(v) => set({ enlargerDichroics: v })}
+        display={enlargerDichroicsLabel(p.enlargerDichroics)}
+        testId="enlarger-dichroics"
       />
       <PillMenu
         label={tz('Film carrier', '片夹')}

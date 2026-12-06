@@ -1,6 +1,6 @@
 # AGENTS.md — ClearRoll AI 协作工作手册
 
-ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱物理模型源自 **spektrafilm**）。前端为 **Tauri 2 + React 19 + Rust**（`desktop/`），渲染在独立子进程 **`spektralab-host`**（C++20 + Vulkan Compute，`engine/`）中执行；RAW 由 LibRaw 解码；主体蒙版通过 ONNX Runtime 跑 ISNet，Windows 优先 DirectML。日常开发在 Windows 上，版本号以 `desktop/package.json` 为准。
+ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱物理模型源自 **spektrafilm**）。前端为 **Tauri 2 + React 19 + Rust**（`desktop/`），渲染在独立子进程 **`clearroll-host`**（C++20 + Vulkan Compute，`engine/`）中执行；RAW 由 LibRaw 解码；主体蒙版通过 ONNX Runtime 跑 ISNet，Windows 优先 DirectML。日常开发在 Windows 上，版本号以 `desktop/package.json` 为准。
 
 **先读文档：**
 - **Windows / Linux 真实架构**：`desktop/HOST-PROTOCOL.md`（宿主协议）、`desktop/docs/ARCHITECTURE-RULES.md`（前端分层规则）、`WINDOWS-PORT.md`。
@@ -9,7 +9,7 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
 
 ---
 
-## 一、两大不可逾越的核心原则
+## 一、三大不可逾越的核心原则
 
 ### 1. Sources first — 模型不能凭直觉编
 维护者拍胶片、懂审美，但不是胶片工程师，不能靠肉眼裁决物理参数。**每一条特性曲线、密度、RMS 颗粒度、偶合器量、光晕 PSF 或扫描参数，要么有明确出处，要么不准合入。**
@@ -24,12 +24,20 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
 ### 2. 不要为了修 rendering problem 去污染 material model
 胶片和相纸 profile 描述的是**实测物理能力**，不是调色控制面。场景动态范围压缩归胶片前（Scene Placement），输出余量归放相后（EDR），最终观感归 Layer 2。修问题必须改负责该职责的阶段，绝不篡改实测材质数据去掩盖另一阶段的问题。
 
+### 3. Agent 可理解、可接管、可自测（Agent-First Testability）
+**后续新增任何核心功能、交互模块或引擎能力，必须同步将其测试能力与语义边界暴露给 Agent**，确保新开上下文的 Agent 仅靠仓库即可理解该功能、接管应用做真机端到端验证并读取量化结果。每项新功能合入前须满足以下 5 条：
+1. **契约与状态自省同步**：同步更新 `API-SPEC-callable-render-service.md`、`desktop/HOST-PROTOCOL.md`、`desktop/src/shared/protocol.ts` 及宿主 `params_schema`；关键运行时状态须可通过 `window.__CLEARROLL_TEST__.getState()` / `getFullSidecar()` 序列化读取。
+2. **程序化接管接口**：在 `desktop/src/app/testBridge.ts`（`CLEARROLL_TEST_BRIDGE=1`）暴露非模态操作 API，并在关键交互控件上标注稳定的 `data-testid`；涉及图像编辑、审片、参数对比或导出的功能，须同步扩展 `desktop/agent/`（`clearroll-cli` / MCP 工具与 `schema.ts`）。
+3. **可量化自动化验证**：补齐可复跑测试——引擎改动补 CTest 与 `engine/tests/*.py`；桌面端改动补 `vitest` / `desktop/tests/e2e/*.spec.ts`，并将关键端到端路径接入 `desktop/scripts/live-verify.mjs` 对应套件或 `scripts/agent-verify.mjs`；断言必须基于像素统计、直方图、文件魔数或明确状态字段，严禁仅靠人工看截图或空跑命令过关（Trap 26）。
+4. **隔离与零污染**：全部 Agent 接管与自动化测试必须支持隔离目录或合成样张（`CLEARROLL_TEST_DATA_DIR`、临时 `APPDATA` / `LOCALAPPDATA`、`WEBVIEW2_USER_DATA_FOLDER`），绝不触碰或污染用户真实图库与原图目录（Trap 24 / Trap 35）。
+5. **认知文档同步**：同步更新 `AGENTS.md`、`docs/README.md` 或 `docs/VERIFY-CHECKLIST.md` 中的入口说明、速查表或 Traps，不让新能力成为“只存在于代码角落、Agent 无法发现的暗箱”。
+
 ---
 
 ## 二、仓库结构与关键边界
 
-- **双进程隔离**：`desktop/`（Tauri 2）不直接渲染胶片，而是通过管道驱动 `spektralab-host`（C++20 Vulkan）。运行时**没有 Python**。引擎只返回像素与查找表，JPEG / PNG / TIFF / Cineon 文件写入全部归 `engine/host/`。
-- **没有第二条 CPU 胶片渲染器**：胶片管线只有 Vulkan Compute（`engine/src/pipeline/pipeline.cpp`）。CI Linux 无显卡时用 Mesa `lavapipe` 跑同一条 Vulkan 管线。主体分割是独立模块：ONNX Runtime 默认 `auto`（Windows 优先 DirectML，失败退 CPU；`SPEKTRALAB_ORT_EP=cpu` 强制 CPU），日志行为 `subject segmenter: isnet-general-use ready (DirectML|CPU, N intra-op threads)`。
+- **双进程隔离**：`desktop/`（Tauri 2）不直接渲染胶片，而是通过管道驱动 `clearroll-host`（C++20 Vulkan）。运行时**没有 Python**。引擎只返回像素与查找表，JPEG / PNG / TIFF / Cineon 文件写入全部归 `engine/host/`。
+- **没有第二条 CPU 胶片渲染器**：胶片管线只有 Vulkan Compute（`engine/src/pipeline/pipeline.cpp`）。CI Linux 无显卡时用 Mesa `lavapipe` 跑同一条 Vulkan 管线。主体分割是独立模块：ONNX Runtime 默认 `auto`（Windows 优先 DirectML，失败退 CPU；`CLEARROLL_ORT_EP=cpu` 强制 CPU，兼容 `SPEKTRALAB_ORT_EP`），日志行为 `subject segmenter: isnet-general-use ready (DirectML|CPU, N intra-op threads)`。
 - **`modern_UI/` 目前禁止删除或移动**：Windows 构建仍从该目录复制共用资源：
   - `desktop/scripts/copy-assets.mjs`（`StockCatalog.json`、`FilmCovers`、`Resources/Licenses`）
   - `desktop/scripts/build-agent.mjs`（`StockCatalog.json`）
@@ -39,7 +47,7 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
   - `engine/CMakeLists.txt`（`Resources/DI` 复制进 Vulkan 资源目录）
 - **资源与宿主查找顺序**：
   - `engine/resources/` 已入库（15 MB 预烘焙数据），编译无需 Python；CMake 自动叠加 `engine/resources_product/profiles`（含黑白胶片与 Ilford Multigrade IV RC，`camera_filter` 见 `API-SPEC-callable-render-service.md` §15）。
-  - `desktop/src-tauri/src/host.rs` 按顺序查找宿主：`SPEKTRALAB_HOST_DIR` → 打包内嵌 sidecar（`engine`）→ `build/host-win-x64/`。注意 `build\windows\engine\host\` **不会**被桌面端自动发现。
+  - `desktop/src-tauri/src/host.rs` 按顺序查找宿主：`CLEARROLL_HOST_DIR`（兼容 `SPEKTRALAB_HOST_DIR`）→ 打包内嵌 sidecar（`clearroll-host[.exe]`）→ `build/host-win-x64/`。注意 `build\windows\engine\host\` **不会**被桌面端自动发现。
 - **协议同步**：`API-SPEC-callable-render-service.md` 与 `desktop/HOST-PROTOCOL.md` 是活契约，改动 wire 字段必须在同一提交同步更新文档与 `desktop/src/shared/protocol.ts`。
 
 ---
@@ -66,17 +74,33 @@ ctest --test-dir build\windows --output-on-failure
 # 3. 桌面端静态检查 + 前端单测 + Rust 测试
 cd desktop
 npm run check          # typecheck + eslint + arch(--strict) + vitest
+npm run build:agent    # 构建并验证 Agent CLI / MCP 打包产物
 cd src-tauri
 cargo test --locked
 
-# 4. 真机启动调试（禁止用 SPEKTRALAB_MOCK_HOST=1 宣称胶片渲染正常）
-$env:SPEKTRALAB_HOST_DIR = '<含 spektralab-host.exe 与 engine 子目录的目录>'
+# 4. Agent 一键编排验证 / 分套件端到端走查 / 胶片 A/B 审片包
+node scripts/agent-verify.mjs --mode fast --out <out-dir> --mock-web
+node desktop/scripts/live-verify.mjs --mock-web --suite smoke,film,geometry,masks,perf --out <out-dir>
+python engine/tools/film_ab_review.py --library <spektrafilm_engine.dll> --resources <resources> --out <out-dir>
+
+# 5. 真机启动调试（禁止用 CLEARROLL_MOCK_HOST=1 / SPEKTRALAB_MOCK_HOST=1 宣称胶片渲染正常）
+$env:CLEARROLL_HOST_DIR = '<含 clearroll-host.exe 与 engine 子目录的目录>'
 cd desktop && npm run dev
 ```
 
 **Windows 常见环境坑（速记）：**
 - 使用 `py -3` 启动 Python，**不要用** `PATH` 上的 WindowsApps 占位 `python`。
 - 不要为了“与 CI 一致”改掉本机已验证的 MinGW 构建命令（CI 的 MSVC 作业用 CMake 4.x 且 `-DSPEKTRALAB_BUILD_HOST=OFF`，安装包宿主由 Linux MinGW 交叉编出）。
+
+### Agent 接管与 5 层测试面速查表
+
+| 层级 | 核心入口 / 工具 | 作用与接管方式 |
+| --- | --- | --- |
+| 1. 引擎物理层 | `ctest` + `engine/tests/*.py`（13 个脚本）+ `engine/tools/film_ab_review.py` | 验证 Vulkan/CPU 算子、颗粒高阶矩、DIR 偶合器、二向色性滤色片、黑白反差与 A/B 审片图表 |
+| 2. 宿主协议层 | `.github/scripts/host_hello.py` + `desktop/src/export/realhost.test.ts` + `desktop/agent/smoke.py` | 校验 `clearroll-host` Vulkan 握手、`params_schema`、真实 TIFF/DNG 导出及独立进程边界 |
+| 3. 桌面静态 / 单测 / E2E | `desktop`: `npm run check`、`npm run build:agent`、`desktop/src-tauri`: `cargo test --locked`、`npm run test:e2e` | TS 类型、ESLint、六边形架构守卫、Vitest、Rust 迁移/诊断/宿主单测、28 个 Playwright spec（75 用例） |
+| 4. 真机桌面端接管 | `CLEARROLL_TEST_BRIDGE=1`（`window.__CLEARROLL_TEST__` `v3`）+ `desktop/scripts/live-verify.mjs` | 通过 WebView2 CDP 驱动真实 `.exe` + Vulkan GPU，覆盖全 10 套测试（`smoke,film,geometry,masks,batch,library,presets,creative,system,perf`） |
+| 5. 统一编排 & 用户级 Agent | `scripts/agent-verify.mjs --mode fast\|full` + `clearroll-cli` / MCP（`desktop/agent/`） | 一键串起全仓库 **12 道门禁**（含守卫、物理、真机宿主导出、`smoke.py`、隔离旧目录迁移、75 项 Playwright E2E 与真机全套走查） |
 
 ---
 
@@ -110,7 +134,7 @@ cd desktop && npm run dev
 - **Trap 32（单键快捷键不得抢占聚焦输入框）**：`←/→`、`C/V/H` 等无修饰单键快捷键**禁止**注册为原生菜单 accelerator，必须经 `desktop/src/windows/keys.ts` 的 `isTypingKey` 在输入框聚焦时放行（见 `keys.test.ts` 与 `desktop/tests/e2e/editor.spec.ts`）。
 - **Trap 33（单元测试全绿 ≠ 所有界面表面一致）**：规则——**每一个展示照片的表面（画布、导航器、直方图、导出、胶片条裁切框）都必须与画布当前裁切和旋转一致**。新增展示表面或读数必须在 `desktop/src/shared/surfaces.test.ts` 中加裁切 + 90° 旋转对照用例。
 - **Trap 34（批量导出期间锁定当前帧切换）**：任何会替用户切换或修改当前打开帧的新入口，必须检查 store 中的 `batchExporting` 锁（见 `desktop/src/state/session.ts`、`filmActions.ts`、`geometry.ts`、`history.ts`、`clipboard.ts`）；但批次内部 `select` 本身不能被锁。
-- **Trap 35（Sidecar 存在 AppData，绝不写进原图目录）**：编辑记录由 `desktop/src-tauri/src/files.rs` 存在 `%APPDATA%\app.spektralab.desktop\Sidecars\<name>-<sha256[:16]>.spektra.json`（含文件指纹防重命名丢失），仅在首次读取时迁移原图旁旧 `.spektra.json`。应用除用户导出外绝不往照片目录写文件。
+- **Trap 35（Sidecar 存在 AppData，绝不写进原图目录）**：编辑记录由 `desktop/src-tauri/src/files.rs` 存在 `%APPDATA%\app.clearroll.desktop\Sidecars\<name>-<sha256[:16]>.spektra.json`（含文件指纹防重命名丢失；首次启动由 `legacy_migration.rs` 自动从旧 `app.spektralab.desktop` 迁移），仅在首次读取时迁移原图旁旧 `.spektra.json`。应用除用户导出外绝不往照片目录写文件。
 
 **已归档的历史编号（仅留号保引用，不再生效）：**
 - `3 / 4 / 5 / 10`：旧 Python / Numba / MLX / skimage 历史；`14`：旧 macOS bundle 资源回退（见第二节宿主查找顺序）；`25`：Swift `@Observable didSet` 递归；`29`：macOS `kCGImageDestinationEmbedThumbnail`。
@@ -134,6 +158,7 @@ cd desktop && npm run dev
 - **不把整图 parity 门槛收紧到 float32 epsilon**（`parity_upstream.py` 门槛为 `FLOAT_TOLERANCE = 3e-5`、`COUNT_OUTLIER_FRACTION = 1e-5`）。
 - **不引入与 GPL-3.0-or-later 不兼容的依赖**；`engine/resources/profiles/` 遵守 CC BY-SA 4.0 独立署名。
 - **在共用资源搬家前，不删除或移动 `modern_UI/`。**
+- **不合入“Agent 无法理解或无法自动化接管测试”的新核心功能**：新增模块、参数或宿主能力必须按本手册 `§1.3` 同步暴露状态自省、接管接口与可量化测试。
 
 ---
 

@@ -35,6 +35,8 @@ exports[`contract > keeps the parameter wire keys 1`] = `
   "digital_intermediate_blue_compensation",
   "dir_couplers_active",
   "dir_couplers_amount",
+  "enlarger_dichroics",
+  "enlarger_lens_blur",
   "exposure_baseline_ev",
   "exposure_compensation_ev",
   "exposure_time_s",

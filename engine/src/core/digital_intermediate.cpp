@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 #include "hanatos.hpp"
 #include "latitude_fit.hpp"   // slm::kMidgray
@@ -86,12 +88,17 @@ struct FilmHost {
     Vec x;          // (K, 3) log exposure / gamma
     Vec curves0;    // (K, 3) the curves before DIR couplers, when they are on
     double dir[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    double dmax[3] = {0, 0, 0};
+    DirLangmuirParams langmuir;
     bool dir_on = false;
+    bool positive = false;
 
     FilmHost(const Params& params, const Vec& lut, size_t s, const Mat3& m)
         : p(params), tc_lut(lut), side(s), tc_b(m) {
         const Profile& film = p.film;
         const size_t k = film.data.n_exposure;
+        positive = film.info.is_positive();
+        for (int c = 0; c < 3; ++c) dmax[c] = nanmax(film.normalized_curves.data() + c, k, 3);
         x.assign(k * 3, 0.0);
         for (size_t i = 0; i < k; ++i)
             for (int c = 0; c < 3; ++c)
@@ -99,8 +106,17 @@ struct FilmHost {
         dir_on = p.film_render.dir_couplers.active;
         if (dir_on) {
             dir_couplers_matrix(p.film_render.dir_couplers, dir);
+            const char* ref_c = std::getenv("SPK_REFERENCE_COUPLERS");
+            const bool reference_couplers = ref_c && std::string(ref_c) != "0";
+            if (!reference_couplers) {
+                compute_dir_langmuir_params(film.normalized_curves, p.film_render.dir_couplers,
+                                            positive, langmuir);
+            }
+            const double mono = dir_couplers_monotone_scale(
+                film.normalized_curves, film.data.log_exposure, dir, positive, &langmuir);
+            if (mono < 1.0) for (double& v : dir) v *= mono;
             density_curves_before_dir_couplers(film.normalized_curves, film.data.log_exposure, dir,
-                                               film.info.is_positive(), curves0);
+                                               positive, curves0, &langmuir);
         }
     }
 
@@ -132,8 +148,21 @@ struct FilmHost {
             c0[c] = curve(p.film.normalized_curves, c, lr[c]);
         }
         if (!dir_on) { for (int c = 0; c < 3; ++c) cmy[c] = c0[c]; return; }
+        double s[3];
+        for (int c = 0; c < 3; ++c) {
+            double v = positive ? (dmax[c] - c0[c]) : c0[c];
+            if (langmuir.donor_active && langmuir.donor_k[c] > 0.0) {
+                const double kd = langmuir.donor_k[c];
+                v = v * (kd + langmuir.donor_d_ref[c]) / std::fmax(kd + v, 1e-6);
+            }
+            s[c] = v;
+        }
         for (int j = 0; j < 3; ++j) {
-            const double corr = c0[0] * dir[j] + c0[1] * dir[3 + j] + c0[2] * dir[6 + j];
+            double corr = s[0] * dir[j] + s[1] * dir[3 + j] + s[2] * dir[6 + j];
+            if (langmuir.receiver_active && langmuir.receiver_kr[j] > 0.0) {
+                const double kr = langmuir.receiver_kr[j];
+                corr = corr * (kr + langmuir.receiver_c_ref[j]) / std::fmax(kr + corr, 1e-6);
+            }
             cmy[j] = curve(curves0, j, lr[j] - corr);
         }
     }
@@ -220,6 +249,21 @@ bool di_constants(const Colour& colour, const Blob& blob, const Params& params,
         host.develop(raw, cmy);
         read_log_t(out, cmy, lt);
         for (int c = 0; c < 3; ++c) dens[3 * i + size_t(c)] = -lt[c];
+    }
+    // Lightly smooth the 0.05-stop neutral wedge (two [1, 2, 1]/4 passes,
+    // max |dD| < 6e-4) so piecewise-linear knot crossings in the 256-knot film
+    // curve do not create +-10% derivative ripples in `out.curve`.
+    {
+        std::vector<double> tmp(dens.size());
+        for (int pass = 0; pass < 2; ++pass) {
+            tmp = dens;
+            for (size_t i = 1; i + 1 < n; ++i)
+                for (int c = 0; c < 3; ++c)
+                    tmp[3 * i + size_t(c)] = 0.25 * dens[3 * (i - 1) + size_t(c)] +
+                                             0.50 * dens[3 * i + size_t(c)] +
+                                             0.25 * dens[3 * (i + 1) + size_t(c)];
+            dens.swap(tmp);
+        }
     }
     // green's gamma over -2..+2 stops, least squares, and its density at grey
     {

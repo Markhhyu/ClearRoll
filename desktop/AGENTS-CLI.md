@@ -1,25 +1,25 @@
 # User command line and local agents
 
-Windows builds include `spektralab-cli.cmd` plus `agents/node.exe` and the
+Windows builds include `clearroll-cli.cmd` plus `agents/node.exe` and the
 bundled application code. Users do not install Node, npm, Python or Vulkan SDK.
 Enable **Settings → Agents** before use. Access starts off and is checked for
 every tool call, including calls on an already running MCP server.
 
 The Settings page shows the exact command and MCP configuration. “Install
-command” writes the owned wrapper to `~/.local/bin/spektralab.cmd`; it does not
+command” writes the owned wrapper to `~/.local/bin/clearroll.cmd`; it does not
 change PATH or overwrite another program. Run the displayed full path or add
 that directory to PATH yourself. After moving the app, reinstall the wrapper.
 
 ```
-spektralab-cli.cmd status
-spektralab-cli.cmd schema
-spektralab-cli.cmd stocks
-spektralab-cli.cmd info "D:\Photos\frame.ARW"
-spektralab-cli.cmd process "D:\Photos\frame.ARW"
-spektralab-cli.cmd edit "D:\Photos\frame.ARW" --patch @edit.json --preview "D:\Output\preview.jpg"
-spektralab-cli.cmd latitude "D:\Photos\frame.ARW"
-spektralab-cli.cmd place "D:\Photos\frame.ARW" --highlight 1 --shadow 0
-spektralab-cli.cmd export "D:\Photos\frame.ARW" --recipe "TIFF 16-bit — ProPhoto" --to "D:\Output"
+clearroll-cli.cmd status
+clearroll-cli.cmd schema
+clearroll-cli.cmd stocks
+clearroll-cli.cmd info "D:\Photos\frame.ARW"
+clearroll-cli.cmd process "D:\Photos\frame.ARW"
+clearroll-cli.cmd edit "D:\Photos\frame.ARW" --patch @edit.json --preview "D:\Output\preview.jpg"
+clearroll-cli.cmd latitude "D:\Photos\frame.ARW"
+clearroll-cli.cmd place "D:\Photos\frame.ARW" --highlight 1 --shadow 0
+clearroll-cli.cmd export "D:\Photos\frame.ARW" --recipe "TIFF 16-bit — ProPhoto" --to "D:\Output"
 ```
 
 `edit.json` contains only the edited fields, for example

@@ -70,7 +70,7 @@ it('uses the folder picker and can restore the default when the selected drive i
   mocks.pickFolder.mockResolvedValueOnce(null).mockResolvedValueOnce('D:/Photos');
   mocks.directory.mockImplementation(async (folder: string | null) => {
     mocks.cache.mockResolvedValue(folder === null ? initial : {
-      ...initial, path: 'D:/Photos/SpektraLab-Frames-v1', custom: true, error: 'Drive unavailable',
+      ...initial, path: 'D:/Photos/ClearRoll-Frames-v1', custom: true, error: 'Drive unavailable',
     });
   });
   await act(async () => root.render(<MemorySettings />));
@@ -78,7 +78,7 @@ it('uses the folder picker and can restore the default when the selected drive i
   expect(mocks.directory).not.toHaveBeenCalled();
   await act(async () => button('Choose folder…').click());
   expect(mocks.directory).toHaveBeenCalledWith('D:/Photos');
-  expect(div.textContent).toContain('D:/Photos/SpektraLab-Frames-v1');
+  expect(div.textContent).toContain('D:/Photos/ClearRoll-Frames-v1');
   expect(div.textContent).toContain('Drive unavailable');
   expect(button('Clear display cache').disabled).toBe(true);
   await act(async () => button('Restore default folder').click());
@@ -87,7 +87,7 @@ it('uses the folder picker and can restore the default when the selected drive i
   expect(button('Restore default folder')).toBeUndefined();
 });
 it('keeps agent access off until the user toggles it and displays missing packaged runtime', async () => {
-  const state = { enabled: false, runtime_available: false, executable: 'D:/owned/spektralab.cmd', command: '', mcp_config: {} };
+  const state = { enabled: false, runtime_available: false, executable: 'D:/owned/clearroll.cmd', command: '', mcp_config: {} };
   mocks.invoke.mockImplementation(async (name, args) => name === 'agent_access_set' ? { ...state, enabled: args.enabled } : state);
   await act(async () => root.render(<AgentsSettings />));
   expect(mocks.invoke).toHaveBeenCalledWith('agent_access_get');

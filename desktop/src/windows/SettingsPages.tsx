@@ -94,8 +94,8 @@ export function MemorySettings() {
         <h3>{tz('Display cache on disk', '显示磁盘缓存')}</h3>
         <HelpTip
           text={tz(
-            'Recent previews also use up to 128 MiB of memory; clearing removes both memory and disk previews.\nOnly rendered previews are cached (evicted by LRU); originals, edits and exports are stored separately. New previews go into a SpektraLab subfolder.',
-            '近期预览另外使用最多 128 MiB 内存；清空会同时清除内存与磁盘预览。\n仅缓存渲染预览（按最近使用清理），原片、编辑参数和导出独立保存。新预览写入 SpektraLab 子目录。',
+            'Recent previews also use up to 128 MiB of memory; clearing removes both memory and disk previews.\nOnly rendered previews are cached (evicted by LRU); originals, edits and exports are stored separately. New previews go into a ClearRoll subfolder.',
+            '近期预览另外使用最多 128 MiB 内存；清空会同时清除内存与磁盘预览。\n仅缓存渲染预览（按最近使用清理），原片、编辑参数和导出独立保存。新预览写入 ClearRoll 子目录。',
           )}
         />
       </div>

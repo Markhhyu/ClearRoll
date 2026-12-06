@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ClearRoll",
-  "mainBinaryName": "spektralab",
+  "mainBinaryName": "clearroll",
   "version": "3.1.0",
-  "identifier": "app.spektralab.desktop",
+  "identifier": "app.clearroll.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://127.0.0.1:5173",
@@ -103,7 +103,7 @@
       "deb": {
         "section": "graphics",
         "depends": [],
-        "desktopTemplate": "linux/spektralab.desktop"
+        "desktopTemplate": "linux/clearroll.desktop"
       },
       "appimage": {
         "bundleMediaFramework": false

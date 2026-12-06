@@ -62,16 +62,29 @@
    ```powershell
    cd desktop
    npm run check
+   npm run build:agent
    cd src-tauri
    cargo test --locked
    ```
-2. **真机端到端走查（不可只用 `SPEKTRALAB_MOCK_HOST=1`）**：
+2. **自动化分套件端到端走查与 Agent 一键验证（`testBridge` v3 / `desktop/agent`）**：
+   - 前端交互与参数套件（Mock Web 仅验证 UI / 状态流，不可替代真机渲染）：
+     ```powershell
+     node desktop/scripts/live-verify.mjs --mock-web --suite smoke,film,geometry,masks,library,presets,creative,system,perf --out <out-dir>
+     python engine/tools/desktop_acceptance_audit.py <out-dir>\acceptance-measurements.json <out-dir>\acceptance-audit.json
+     ```
+   - 统一 12 门禁验收入口与 1:1 胶片 A/B 对比审片包（`--mode full` 串起守卫、CTest、物理检查、桌面端检查、Agent 打包、Rust 测试、`realhost` 导出、`smoke.py`、旧目录迁移、Playwright 75 项 E2E、Mock CDP 与真机全套）：
+     ```powershell
+     node scripts/agent-verify.mjs --mode full --build-dir <engine-build-dir> --host-dir <host-dir> --live-exe <clearroll.exe> --out <out-dir>
+     python engine/tools/film_ab_review.py --library <spektrafilm_engine.dll> --resources <resources> --out <out-dir>
+     ```
+   - Headless Agent CLI / MCP 现已与 `FilmParams`（含 `noFilm`、`border`、`adjustments.local` 等）同步，并提供只读 `analyze` / `analyze_image` 与非破坏 `compare` / `compare_preview` 工具用于前后对比。
+3. **真机端到端走查（不可只用 `CLEARROLL_MOCK_HOST=1` / `SPEKTRALAB_MOCK_HOST=1`）**：
    ```powershell
-   $env:SPEKTRALAB_HOST_DIR = '<含 spektralab-host.exe 与 engine 子目录的目录>'
+   $env:CLEARROLL_HOST_DIR = '<含 clearroll-host.exe 与 engine 子目录的目录>'
    cd desktop
    npm run dev
    ```
-   窗口标题应为 `ClearRoll`。完整走通并截图放进汇报：**图库导入 RAW（出现缩略图）→ 进编辑改片种/曝光（画面随滑块实时变化）→ 导出得到文件 → 回到图库仍能正常选中该照片**。
+   窗口标题应为 `ClearRoll`。完整走通并截图放进汇报：**图库导入 RAW（出现缩略图）→ 进编辑改片种/曝光（画面随滑块实时变化）→ 导出得到文件 → 回到图库仍能正常选中该照片**（真机也可配合 `live-verify.mjs --suite all --audit-commit` 收集真实主机渲染的 `acceptance-measurements.json`）。
 
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。

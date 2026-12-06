@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { analyzePixels, diffPixels } from './imageStats';
+
+describe('imageStats', () => {
+  it('computes per-channel RGB, clipping, spread, and percentiles for rgba8 and rgba16', () => {
+    const rgba8 = new Uint8Array([
+      255, 0, 0, 255,
+      0, 255, 0, 255,
+      0, 0, 0, 255,
+      255, 255, 255, 255,
+    ]);
+    const stats = analyzePixels({ width: 2, height: 2, data: rgba8, format: 'rgba8' });
+    expect(stats.sampleCount).toBe(4);
+    expect(stats.nonZeroPixels).toBe(3);
+    expect(stats.meanRgb[0]).toBeCloseTo(0.5, 4);
+    expect(stats.meanRgb[1]).toBeCloseTo(0.5, 4);
+    expect(stats.meanRgb[2]).toBeCloseTo(0.25, 4);
+    expect(stats.clippedLowFraction).toBeCloseTo(0.25, 4);
+    expect(stats.clippedHighFraction).toBeCloseTo(0.25, 4);
+    expect(stats.maxChannelSpread).toBeCloseTo(1.0, 4);
+    expect(stats.lumaPercentiles.p50).toBeCloseTo((0.2126 + 0.7152) / 2, 3);
+
+    const u16 = new Uint16Array([
+      0, 0, 0, 65535,
+      0, 0, 0, 0, // row padding u16 words (4 u16 = 8 bytes)
+      65535, 65535, 65535, 65535,
+      0, 0, 0, 0,
+    ]);
+    const padded = analyzePixels({
+      width: 1,
+      height: 2,
+      data: new Uint8Array(u16.buffer),
+      format: 'rgba16',
+      rowBytes: 16,
+    });
+    expect(padded.sampleCount).toBe(2);
+    expect(padded.meanLuma).toBeCloseTo(0.5, 5);
+    expect(padded.meanChannelSpread).toBe(0);
+  });
+
+  it('supports ROI slicing and A/B pixel diffs', () => {
+    const a = new Uint8Array([
+      255, 0, 0, 255, 255, 0, 0, 255,
+      0, 255, 0, 255, 0, 255, 0, 255,
+    ]);
+    const b = new Uint8Array([
+      255, 0, 0, 255, 255, 0, 0, 255,
+      255, 255, 255, 255, 255, 255, 255, 255,
+    ]);
+    const bottom = analyzePixels(
+      { width: 2, height: 2, data: a, format: 'rgba8' },
+      { roi: { x: 0, y: 0.5, width: 1, height: 0.5 } },
+    );
+    expect(bottom.sampleCount).toBe(2);
+    expect(bottom.meanRgb[1]).toBeCloseTo(1, 5);
+    expect(bottom.meanRgb[0]).toBe(0);
+
+    const d = diffPixels(
+      { width: 2, height: 2, data: a, format: 'rgba8' },
+      { width: 2, height: 2, data: b, format: 'rgba8' },
+    );
+    expect(d.sameDimensions).toBe(true);
+    expect(d.changedPixelFraction).toBeCloseTo(0.5, 4);
+    expect(d.meanAbsDiffRgb[0]).toBeCloseTo(0.5, 4);
+    expect(d.maxAbsDiffRgb[2]).toBeCloseTo(1.0, 4);
+    expect(d.meanLumaDelta).toBeGreaterThan(0);
+
+    const mismatch = diffPixels(
+      { width: 2, height: 2, data: a, format: 'rgba8' },
+      { width: 4, height: 2, data: b, format: 'rgba8' },
+    );
+    expect(mismatch.sameDimensions).toBe(false);
+    expect(mismatch.sampleCount).toBe(0);
+  });
+});

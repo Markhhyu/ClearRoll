@@ -113,6 +113,12 @@ export function browserPlatform(): Platform {
       enabled: new URLSearchParams(location.search).get('testBridge') === '1',
       dataDir: null,
     }),
+    testBridgeReadLogs: async () => ({
+      file: null,
+      directory: '(browser)',
+      lineCount: 0,
+      lines: [],
+    }),
     pickFolder: async () => ROLL,
     pickFiles: async (_title, format = 'all') => entries(ROLL).filter((e) => matchesImportFormat(e.path, format)).slice(0, 3).map((e) => e.path),
     pickPackArchive: async () => null,
