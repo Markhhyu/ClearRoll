@@ -65,6 +65,19 @@ describe('new photo defaults', () => {
     expect(createSettingsStore(storage).getState().instantPaper).toBe('black');
   });
 
+  it('defaults to the clean light theme, persists changes and sanitises unknown values', async () => {
+    expect(SETTINGS_DEFAULT.theme).toBe('light');
+    expect(loadSettings(memory({ 'ui2.settings': JSON.stringify({ theme: 'neon' }) })).theme).toBe('light');
+    const storage = memory();
+    const store = createSettingsStore(storage);
+    store.getState().set('theme', 'paper');
+    await Promise.resolve();
+    expect(createSettingsStore(storage).getState().theme).toBe('paper');
+    store.getState().set('theme', 'dark');
+    await Promise.resolve();
+    expect(createSettingsStore(storage).getState().theme).toBe('dark');
+  });
+
   it('remembers which foot fields are on and the date style', async () => {
     const documents = new Map<string, string>();
     const storage = { getItem: (key: string) => documents.get(key) ?? null, setItem: (key: string, value: string) => { documents.set(key, value); } };

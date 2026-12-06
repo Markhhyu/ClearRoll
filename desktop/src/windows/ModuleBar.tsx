@@ -5,7 +5,11 @@
 // them meant hunting for icons in the canvas bar. This strip gives the window
 // one order — Library | Develop | Export — that stays visible in all three.
 
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import type { CSSProperties } from 'react';
 import { tz } from '../i18n';
+import { THEME_LIST, THEMES } from '@shared/theme';
+import { settingsStore, useSettings } from '../state/settings';
 import { sessionStore, setPages, useSession } from '../state/session';
 import { libraryStore, openSelection, setLibraryOpen, useLibrary } from '../state/library';
 
@@ -61,6 +65,8 @@ export function ModuleBar() {
   const module: Module = active === 'export' ? 'export' : libraryOpen ? 'library' : 'develop';
   const pickedInLibrary = useLibrary((s) => s.selection?.length ?? 0);
   const busy = useSession((s) => s.batchExporting);
+  const theme = useSettings((s) => s.theme);
+  const activeTheme = THEMES[theme];
   const canExport = libraryOpen ? pickedInLibrary > 0 || !!selection : !!selection;
   return (
     <nav className="module-bar" data-testid="module-bar" aria-label={tz('Modules', '模块')}>
@@ -81,6 +87,46 @@ export function ModuleBar() {
           </button>
         ))}
       </div>
+      <span className="module-bar-sep" aria-hidden="true" />
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            className="theme-switcher"
+            title={tz('Switch colour theme', '切换界面主题')}
+            aria-label={tz('Switch colour theme', '切换界面主题')}
+            data-testid="theme-switcher"
+          >
+            <span
+              className="theme-swatch"
+              style={{ background: activeTheme.swatch, '--swatch-accent': activeTheme.accent } as CSSProperties}
+              aria-hidden="true"
+            />
+            <span>{tz(activeTheme.en, activeTheme.zh)}</span>
+            <span className="theme-caret" aria-hidden="true">▾</span>
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content className="menu" sideOffset={6} align="start" data-testid="theme-menu">
+            {THEME_LIST.map((item) => (
+              <DropdownMenu.Item
+                key={item.id}
+                className="menu-item theme-menu-item"
+                data-testid={`theme-option-${item.id}`}
+                onSelect={() => settingsStore.getState().set('theme', item.id)}
+              >
+                <span
+                  className="theme-swatch"
+                  style={{ background: item.swatch, '--swatch-accent': item.accent } as CSSProperties}
+                  aria-hidden="true"
+                />
+                <span>{tz(item.en, item.zh)}</span>
+                {theme === item.id && <span className="theme-menu-check" aria-hidden="true">✓</span>}
+              </DropdownMenu.Item>
+            ))}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
     </nav>
   );
 }
