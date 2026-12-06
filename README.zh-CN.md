@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="screenshots/Screenshot_ZH_HANS.webp"><img src="screenshots/Screenshot_ZH_HANS.webp" width="100%" alt="ClearRoll 正在处理一张 4500 万像素的夜景：柯达 Portra 160 负片、Vision 2383 相纸，颗粒与光晕都由引擎渲染"></a>
+  <a href="screenshots/Screenshot_ZH_HANS.webp"><img src="screenshots/Screenshot_ZH_HANS.webp" width="100%" alt="ClearRoll 3.2.0 在暗室深色主题下处理 3300 万像素 RAW：Kodak Portra 400 配 Portra Endura 相纸与诺日士 HS-1800 物理建模扫描后端"></a>
 </p>
 
 <h1 align="center">ClearRoll</h1>
@@ -42,14 +42,12 @@ Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm) �
 [这个仓库做了什么](#这个仓库做了什么) 里列的那些，是本仓库的。
 [来源与致谢](#来源与致谢) 逐项写清了每一份贡献。
 
-## 3.0 有哪些变化
+## 3.2 有哪些变化
 
-- **编辑预览：** 放大后调参数，画布保留当前细节，等新的高质量预览就绪再更新。胶片条会在编辑空闲时加载附近照片的缩略图；批量准备缩略图的进度只在图库里显示。
-- **图库管理：** 可以按文件夹、星级、旗标、色标和集合浏览。选中的照片可以存为集合，常用筛选可以保存成智能集合。
-- **内容包：** 无需重装应用，就能添加胶片或相纸配置、编辑或导出预设、拍立得边框和水印模板。安装时检查包内容、版本兼容性和依赖；已安装的版本可以切换、回滚或移除。
-- **导出：** 可以复用导出预设、使用水印模板，拼接时各张照片保留自己的相纸边框。
-
-从**设置 → 内容包 → 从 ZIP 安装或更新…**选择本地 ZIP。编辑预设在左栏，导出预设和水印模板在导出页。如果照片引用的包版本缺失，可以重新安装对应版本，或在有替代版本时用「重新链接」。配置可信索引后才可使用签名仓库；本地 ZIP 安装不需要仓库。3.0 可以安装和查看 LUT 包，但暂不支持把它作为调色效果应用到照片。详见[内容包指南](desktop/docs/PACKS.md)。
+- **物理级胶片与暗房拟真（第一至三阶段）：** 上线双半径 DIR 抑制拆分与 2 步空间不动点迭代、黑白 Callier Q 因子（漫射↔聚光放大机对比度质感）与冷/暖/硒调银盐光谱、8 组主流负片×相纸 65³ Minilab 查表、AMPAS 相机 SSF 前端光谱校准、富士第四青色感色层、Saunderson 相纸表面光学、Veiling Glare 杂散光 PSF、CTA/PET 物理防光晕、逐像素互易律失效，以及可选布尔随机圆盘颗粒（`boolean_disc`）。
+- **彩扩扫描仪后端（第一阶段物理建模）：** 支持直出光学扩印、**诺日士 HS-1800（物理建模）** 与 **富士 Frontier SP-3000（物理建模）**（Hyper-Tone 宽容度映射与颗粒抑噪 Hyper-Sharpness 锐化），保持黑白中性、色彩工作空间一致与分带零误差，并内置一键胶片风预设。
+- **全链路 GPU 加速与 HDR 画布：** 中央画布支持 WebGPU 10-bit/HDR 渲染（自动回退 WebGL2），实现 GPU Bayer 去马赛克、原生 C++20 GPU 光学镜头校正、GPU 高斯金字塔柔光镜、共享内存分块 FIR/IIR、零回传显示缓存与共享内存流式传输。
+- **多主题、虚拟图库与按需内容包：** 内置清爽浅色、暖纸柔光与暗室深色三种主题；图库基于 SQLite 索引与虚拟网格；支持从 ZIP 安装版本化内容包及按需下载 FP16 ISNet 主体分割模型包。详见[内容包指南](desktop/docs/PACKS.md)与[版本记录](RELEASES.md)。
 
 ## 关于
 
@@ -136,6 +134,8 @@ CineStill 800T。
 | 把主体抠出来 | 蒙版由分割模型在裁切、旋转后的画面上推理，树干、岩石、天空不再被颜色判断当成主体 |
 | 处理一整组照片 | 评星标旗、蒙版分层、批量导出；编辑记录与 RAW 分开保存 |
 | 做拍立得相纸 | 真实像区、圆角相纸、31 款边框与手写底边，并按 7–10 lp/mm 的物理分辨率带限制成片 |
+| 高精细边缘锐度与暗房物理 | 双半径 DIR + 2 步空间不动点迭代、黑白 Callier Q 因子与冷/暖/硒调银盐吸收谱、8 组 65³ 彩扩查表、相机 SSF 光谱校准（Sony/Canon/Nikon/Fuji/Leica/Panasonic/ARRI）、富士第四青色感光层与可选布尔随机圆盘颗粒 |
+| 选择诺日士或富士彩扩扫描 | 第一阶段物理建模扫描后端模拟诺日士 HS-1800（窄带 LED 分色与通透暗部）或富士 Frontier SP-3000（Hyper-Tone 宽容度映射与颗粒抑噪 Hyper-Sharpness），保持黑白中性与色彩工作空间一致 |
 
 校准依据是厂商资料与合成测试图。在未参与 E100 拟合的日光灰阶上，蓝通道密度的均方根误差从
 0.170 D 降到 0.041 D；与实拍胶片的同场景对照仍在待办——见[测了什么](RELEASES.md)与
@@ -143,13 +143,12 @@ CineStill 800T。
 
 ## 颗粒与光晕，1:1
 
-<p align="center"><img src="screenshots/natural_halation.webp" width="620" alt="亮窗边缘：光晕溢进周围暗部，和真实乳剂的背反射一样"></p>
+<p align="center"><img src="screenshots/natural_halation.webp" width="520" alt="亮天与深色建筑十字架交界处的 CineStill 800T 前后对比：真实乳剂背反射产生的红色光晕溢进暗部边缘"></p>
 
 <p align="center"><i>光晕是穿过片基的背反射，不是泛光滤镜：它被片种自己的防光晕层染色，CineStill 少了 rem-jet，所以晕出来是红的。</i></p>
 
 颗粒是同一件事的 1:1 证据——[打开 `physically_accurate_grain.png`](screenshots/physically_accurate_grain.png)
-（1246 × 1278，4.4 MB）。每个片种的颗粒都按它公开的漫射 RMS 颗粒度校准，所以红、绿、蓝三层
-的颗粒大小并不相同。
+（1248 × 1248，3.0 MB，Portra 400 + Portra Endura 原生无重采样全尺寸切片）。每个片种的颗粒都按它公开的漫射 RMS 颗粒度校准，所以红、绿、蓝三层的颗粒大小并不相同。
 
 ## 它是怎么工作的
 
@@ -198,8 +197,7 @@ npm run package:win  # NSIS 安装包，附同名 .sha256
 
 - **彩色纬度比影调纬度窄。** 低于约 −3.5 EV，画面会渲染成深灰：彩色可用范围约 4.2–4.4 档，
   影调范围约 5.7 档。局部调整面板会标出这一点，而不是假装能把乳剂没记录下的颜色找回来。
-- **拍立得是估算。** Polaroid 与 Instax 的 profile 是按公开层结构、ISO、Dmax/Dmin 与染料峰位构造的，
-  不是实测的感光测定数据，元数据里都标成估算。
+- **拍立得与第一阶段扫描仪属于物理建模/估算。** Polaroid 与 Instax 的 profile 是按公开层结构、ISO、Dmax/Dmin 与染料峰位构造的估算；诺日士 HS-1800 与富士 Frontier SP-3000 为第一阶段物理建模（尚未针对真机机器采点标定 3D LUT），界面已统一标为`（物理建模）`。
 - **还没有实拍对照。** 校准依据是数据表、公开测量与合成图；与真实冲洗胶片的同场景对照是下一步，
   在它完成之前，这里的任何说法都不建立在这上面。
 - **安装包没有签名。** 没有代码签名证书，SmartScreen 会拦；`.sha256` 是唯一的完整性校验。
@@ -263,10 +261,10 @@ spektrafilm 移植、[vkdt](https://github.com/hanatos/vkdt) 的 `filmsim` 与
 | libheif 1.23.7、libde265 1.1.3 | LGPL-3.0 |
 | OpenEXR 3.5.5、Imath 3.2.3 | BSD-3-Clause |
 | LittleCMS 2.20 | MIT |
-| Lensfun 及其标定数据库、GLib 2.86.5 | LGPL-3.0 与数据库的 CC BY-SA 3.0；LGPL-2.1-or-later |
+| Lensfun 镜头标定 XML 数据库（原生 C++20 直接解析，不再链接外部 Lensfun / GLib 运行库） | CC BY-SA 3.0 |
 | ONNX Runtime 1.24.4 DirectML（Windows 主体蒙版；仍包含 CPU 提供程序） | MIT |
 | DirectML 1.15.4 | Microsoft DirectML 再分发条款 |
-| ISNet 通用主体模型（由 rembg 分发，源自 IS-Net / DIS） | Apache-2.0 |
+| ISNet FP16 主体分割模型（作为 L1 模型包按需安装） | Apache-2.0 |
 | stb_image、stb_image_write、stb_truetype | public domain 或 MIT |
 | Patrick Hand、马善政毛笔体、Liberation Sans、DejaVu Sans Mono | SIL OFL 1.1；SIL OFL 1.1；SIL OFL 1.1；Bitstream Vera |
 | Node.js 24.23.0（内置 agent 运行时）、WebView2 loader | MIT；Microsoft WebView2 条款 |

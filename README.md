@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="screenshots/Screenshot_English.webp"><img src="screenshots/Screenshot_English.webp" width="100%" alt="ClearRoll developing a 45 MP night frame: Kodak Portra 160 negative printed on Kodak Vision 2383, with film grain and halation rendered by the engine"></a>
+  <a href="screenshots/Screenshot_English.webp"><img src="screenshots/Screenshot_English.webp" width="100%" alt="ClearRoll 3.2.0 developing a 33 MP RAW frame in Darkroom Dark mode: Kodak Portra 400 printed on Kodak Portra Endura with modeled Noritsu HS-1800 scanner separation"></a>
 </p>
 
 <h1 align="center">ClearRoll</h1>
@@ -45,14 +45,12 @@ science is theirs and stays credited; the Vulkan port, the desktop application a
 under [what this build adds](#what-this-build-adds) are this repository's.
 [Sourcing and credits](#credits-and-origins) names every contribution.
 
-## What's new in 3.0
+## What's new in 3.2
 
-- **Editing:** zoomed previews hold their detail while adjustments render. The filmstrip loads nearby thumbnails when the editor is idle; the Library handles bulk thumbnail preparation separately.
-- **Library:** browse by folder, rating, flag, colour label or collection. Keep a selection as a collection or save a filter as a smart collection.
-- **Content packs:** add film or paper profiles, edit or export presets, instant-print borders, and watermark templates without reinstalling the app. Installation checks file contents, app compatibility and dependencies. Installed versions can be selected, rolled back or removed.
-- **Export:** save and reuse export settings, add a watermark template, and keep each photo's own paper border in a collage.
-
-To install a pack, go to **Settings → Content packs → Install or update from ZIP…**. Edit presets appear in the left panel; export presets and watermark templates appear on the Export page. If a photo's pinned pack version is missing, reinstall it or use **Re-link** when offered. A signed repository can be used when a trusted index is configured; local ZIP installation does not require one. LUT packs can be installed and listed, but cannot be applied as looks in 3.0. See the [content pack guide](desktop/docs/PACKS.md).
+- **Physical film & darkroom realism (Phase 1–3):** dual-radius DIR coupler acutance with 2-step fixed-point iteration, B&W Callier Q-factor (diffuser ↔ condenser contrast) and warm/cool/selenium silver spectra, an 8-pair 65³ Minilab LUT catalog, AMPAS camera SSF spectral adaptation, Fujifilm 4th cyan layer, Saunderson paper surfaces, Veiling Glare PSF, CTA/PET halation, per-pixel reciprocity failure, and optional Boolean random-disc grain (`boolean_disc`).
+- **Modeled lab scanner backends (Phase 1):** choose Direct Optical, **Noritsu HS-1800 (modeled)**, or **Frontier SP-3000 (modeled)** with Hyper-Tone compression and grain-cored Hyper-Sharpness — working-space invariant, B&W neutral, and strip-exact — plus curated one-click film looks.
+- **End-to-end GPU acceleration & HDR canvas:** WebGPU 10-bit/HDR canvas (automatic WebGL2 fallback), GPU Bayer demosaic + native C++20 GPU optical lens correction, GPU pyramid diffusion filter, shared-memory tiled FIR/IIR blurs, zero-bounce display cache, single-pass RAW redecode, and shared-memory frame streaming.
+- **Themes, Library & Packs:** switch between Clean Light, Warm Paper, and Darkroom Dark; browse an indexed virtualized Library; install versioned content packs and the on-demand FP16 ISNet subject segmentation model pack via ZIP or signed repository. See the [content pack guide](desktop/docs/PACKS.md) and [release history](RELEASES.md).
 
 ## About
 
@@ -146,6 +144,7 @@ built from. [RAW formats and cameras](RAW-SUPPORT-20261029.md).
 | Editing a shoot | Rate and flag photos, stack mask layers, and batch-export a selection; edits are stored separately from the RAW |
 | Printing an instant photo | Real image windows, rounded paper, 31 borders and a handwritten foot, with the print band limited to its physical 7–10 lp/mm resolution |
 | High-acutance & physical darkroom rendering | Dual-radius DIR + 2-step spatial Picard acutance, Callier Q-factor & warm/cool/selenium B&W silver spectra, an 8-pair 65³ Minilab LUT catalog, camera SSF spectral adaptation (`sony_a7m4`, Canon, Nikon, Fuji, Leica, Panasonic, ARRI), Fujifilm 4th cyan-layer model, and optional Newson-Delon-Galerne Boolean random-disc grain |
+| Choosing Noritsu or Frontier scanning | Phase 1 physical scanner models simulate Noritsu HS-1800 (narrowband LED separation & open shadows) or Fujifilm Frontier SP-3000 (Hyper-Tone latitude compression & grain-cored Hyper-Sharpness), working-space invariant and B&W neutral |
 
 Calibration uses published film data and synthetic targets. On daylight samples held out of the E100
 fit, blue-layer density RMS error fell from 0.170 D to 0.041 D. A same-scene comparison against
@@ -154,13 +153,13 @@ physical film is still pending — see [what is measured](RELEASES.md) and
 
 ## Grain and halation, at 1:1
 
-<p align="center"><img src="screenshots/natural_halation.webp" width="620" alt="A bright window edge: the halation glow spills into the surrounding shadow the way a real emulsion's back-reflection does"></p>
+<p align="center"><img src="screenshots/natural_halation.webp" width="520" alt="CineStill 800T before-and-after comparison on a bright sky and dark concrete cross/parapet edge: red back-reflection halation spills across high-contrast boundaries"></p>
 
 <p align="center"><i>Halation is a back-reflection through the base, not a bloom filter: it is tinted by the stock's own anti-halation layer, and CineStill's missing rem-jet is why it glows red.</i></p>
 
 The grain is the same claim at 1:1 — [open `physically_accurate_grain.png`](screenshots/physically_accurate_grain.png)
-(1246 × 1278, 4.4 MB). Each stock's grain is calibrated to its published diffuse RMS granularity, so
-red, green and blue grain are not the same size.
+(1248 × 1248, 3.0 MB, unresampled full-resolution Portra 400 on Portra Endura). Each stock's grain is
+calibrated to its published diffuse RMS granularity, so red, green and blue grain are not the same size.
 
 ## How it works
 
@@ -211,9 +210,7 @@ Details: [engine/WINDOWS.md](engine/WINDOWS.md) for the host and its dependencie
 - **Colour latitude is narrower than tone.** Below about −3.5 EV the print renders as a dark grey;
   the usable colour window is about 4.2–4.4 stops while the tonal window is ~5.7 stops. The local
   panel says so rather than pretending to recover colour the emulsion did not record.
-- **Instant film is estimated.** The Polaroid and Instax profiles are modelled from published layer
-  order, ISO, Dmax/Dmin and dye peaks; they are not measured sensitometry and are labelled as
-  estimates in their metadata.
+- **Instant film & Phase 1 lab scanners are modelled.** Polaroid/Instax profiles are estimated from published parameters; the Noritsu HS-1800 and Frontier SP-3000 scanner backends are Phase 1 physical models rather than measured commercial machine LUTs, and are labelled `(modeled)` in the UI.
 - **No physical-film comparison yet.** Calibration is measured against datasheets, published
   measurements and synthetic targets. A same-scene comparison with developed film is the next step,
   and until it exists no claim here rests on it.
@@ -284,10 +281,10 @@ crystal grain. Two camera matrices follow the data in
 | libheif 1.23.7, libde265 1.1.3 | LGPL-3.0 |
 | OpenEXR 3.5.5, Imath 3.2.3 | BSD-3-Clause |
 | LittleCMS 2.20 | MIT |
-| Lensfun and its calibration database, GLib 2.86.5 | LGPL-3.0 and CC BY-SA 3.0 for the database; LGPL-2.1-or-later |
+| Lensfun XML calibration database (parsed natively in C++20; no Lensfun or GLib runtime linked) | CC BY-SA 3.0 |
 | ONNX Runtime 1.24.4 DirectML (Windows subject masks; CPU provider still included) | MIT |
 | DirectML 1.15.4 | Microsoft DirectML redistribution terms |
-| ISNet general-use subject model (distributed by rembg, derived from IS-Net / DIS) | Apache-2.0 |
+| ISNet FP16 subject segmentation model (delivered on demand as an L1 model pack) | Apache-2.0 |
 | stb_image, stb_image_write, stb_truetype | public domain or MIT |
 | Patrick Hand, Ma Shan Zheng, Liberation Sans, DejaVu Sans Mono | SIL OFL 1.1; SIL OFL 1.1; SIL OFL 1.1; Bitstream Vera |
 | Node.js 24.23.0 (the bundled agent runtime), WebView2 loader | MIT; Microsoft's WebView2 terms |
