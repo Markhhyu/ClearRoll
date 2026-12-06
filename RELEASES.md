@@ -83,6 +83,58 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v3.2.0 — 电影/彩扩级胶片物理建模、诺日士/富士扫描仪后端与全链路交互提速 / Industry-ceiling film physics, modeled Noritsu/Frontier scanner backends & interaction speedups
+
+### 中文
+
+**新特性**
+- **scanner**：新增彩扩扫描仪第一阶段物理建模后端，支持诺日士 HS-1800（窄带 LED 分色与通透暗部）与富士 Frontier SP-3000（Hyper-Tone 局部宽容度映射与颗粒抑噪 Hyper-Sharpness），保持黑白中性、工作空间一致与分带零误差 ([#60](https://github.com/Markhhyu/ClearRoll/pull/60)) ([`80e736a`](https://github.com/Markhhyu/ClearRoll/commit/80e736a))
+- **phase3**：上线双半径 DIR 抑制拆分与 2 步不动点迭代、黑白 Callier Q 因子（聚光↔漫射放大机质感）与冷/暖/硒调银盐光谱、8 组主流负片×相纸 65³ Minilab 查表、AMPAS 相机 SSF 光谱前端校准、富士第四青色感色层及布尔随机圆盘颗粒引擎 ([#59](https://github.com/Markhhyu/ClearRoll/pull/59)) ([`c4cf8e9`](https://github.com/Markhhyu/ClearRoll/commit/c4cf8e9))
+- **phase2**：新增双尺度团簇 NPS 与相纸颗粒、Saunderson 相纸表面光学（光面/钡地/微粒/哑光）、基于场景亮度的 Veiling Glare 杂散光 PSF、CTA/PET 片基物理防光晕、官方 MTF 曲线与逐像素互易律失效 ([#58](https://github.com/Markhhyu/ClearRoll/pull/58)) ([`2223841`](https://github.com/Markhhyu/ClearRoll/commit/2223841))
+- **phase1**：完成第一阶段胶片真实感升级、品牌重命名为 ClearRoll 与全链路 Agent 自验体系 ([#57](https://github.com/Markhhyu/ClearRoll/pull/57)) ([`7a91351`](https://github.com/Markhhyu/ClearRoll/commit/7a91351))
+- **film**：升级胶片颗粒微结构，新照片默认切换至 Portra Endura 彩扩相纸并内置精选胶片预设 ([#55](https://github.com/Markhhyu/ClearRoll/pull/55)) ([`bbb774f`](https://github.com/Markhhyu/ClearRoll/commit/bbb774f))
+- **ui**：新增清爽浅色与暖纸主题、快捷主题切换与悬停 HelpTip 界面减负 ([#54](https://github.com/Markhhyu/ClearRoll/pull/54)) ([`5cd3dd7`](https://github.com/Markhhyu/ClearRoll/commit/5cd3dd7))
+- **test**：新增可选 `CLEARROLL_TEST_BRIDGE=1` 隔离测试数据目录与实时 CDP 端到端验证脚本 ([#52](https://github.com/Markhhyu/ClearRoll/pull/52)) ([`047a2c3`](https://github.com/Markhhyu/ClearRoll/commit/047a2c3))
+
+**性能优化**
+- **desktop,engine**：显示缓存改为零回传引用写入并消除主线程长任务卡顿，优化 RAW 半分辨率至全分辨率单次解码升级，并校准布尔圆盘颗粒 RMS 强度 ([#60](https://github.com/Markhhyu/ClearRoll/pull/60)) ([`85a42a5`](https://github.com/Markhhyu/ClearRoll/commit/85a42a5))
+- **engine**：新增 GPU 高斯金字塔柔光镜、后台 RAW 预解码与宿主状态缓存 ([#56](https://github.com/Markhhyu/ClearRoll/pull/56)) ([`1f7099c`](https://github.com/Markhhyu/ClearRoll/commit/1f7099c))
+- **ipc**：实现 Vulkan 至共享内存零拷贝回读、Rust `ShmLease`、热路径 crate `opt-level=3` 与 ORT 张量复用 ([#51](https://github.com/Markhhyu/ClearRoll/pull/51)) ([`94c2139`](https://github.com/Markhhyu/ClearRoll/commit/94c2139))
+- **build**：精简 Windows 安装包体积并启用 Release LTO 与 SIMD 编译优化 ([#50](https://github.com/Markhhyu/ClearRoll/pull/50)) ([`9ba07de`](https://github.com/Markhhyu/ClearRoll/commit/9ba07de))
+- **frontend**：GPU 计算直方图、8-bit 实时预览链路与 React 组件拆分减重 ([#49](https://github.com/Markhhyu/ClearRoll/pull/49)) ([`e51a68f`](https://github.com/Markhhyu/ClearRoll/commit/e51a68f))
+- **vulkan**：共享内存分块 FIR 模糊与合并访存水平 IIR 加速 ([#48](https://github.com/Markhhyu/ClearRoll/pull/48)) ([`b30ca4c`](https://github.com/Markhhyu/ClearRoll/commit/b30ca4c))
+- **vulkan**：新增常驻映射内联常量池与批内 Vulkan 命令提交 ([#47](https://github.com/Markhhyu/ClearRoll/pull/47)) ([`88ece4d`](https://github.com/Markhhyu/ClearRoll/commit/88ece4d))
+- **raw**：将 GPU Bayer 去马赛克直接串联至 GPU 光学镜头校正 ([#46](https://github.com/Markhhyu/ClearRoll/pull/46)) ([`5338afc`](https://github.com/Markhhyu/ClearRoll/commit/5338afc))
+
+**问题修复**
+- **desktop**：切换胶片或加载旧 Sidecar 时自动门控未标定胶片/相纸组合的 EDR 开关（无损保留用户偏好），彻底避免引擎 EDR 校准报错 ([#60](https://github.com/Markhhyu/ClearRoll/pull/60)) ([`80e736a`](https://github.com/Markhhyu/ClearRoll/commit/80e736a))
+- **desktop**：修复 Windows WebView2 CDP 接管并在返回图库时保留当前编辑会话 ([#53](https://github.com/Markhhyu/ClearRoll/pull/53)) ([`a073a0b`](https://github.com/Markhhyu/ClearRoll/commit/a073a0b))
+
+### English
+
+**Feature**
+- **scanner**: Add Phase 1 modeled lab scanner backend supporting Noritsu HS-1800 (narrowband LED separation & open shadows) and Fujifilm Frontier SP-3000 (Hyper-Tone local dynamic range compression & grain-cored Hyper-Sharpness), preserving B&W neutrality, working-space invariance, and strip parity ([#60](https://github.com/Markhhyu/ClearRoll/pull/60)) ([`80e736a`](https://github.com/Markhhyu/ClearRoll/commit/80e736a))
+- **phase3**: Add dual-radius DIR coupler split with 2-step fixed-point iteration, B&W Callier Q-factor & warm/cool/selenium silver spectra, 8-pair 65³ Minilab LUT catalog, AMPAS Camera SSF spectral calibration, Fujifilm 4th cyan layer, and Boolean random-disc grain engine ([#59](https://github.com/Markhhyu/ClearRoll/pull/59)) ([`c4cf8e9`](https://github.com/Markhhyu/ClearRoll/commit/c4cf8e9))
+- **phase2**: Add dual-scale NPS grain clumps & print grain, Saunderson paper surface optics, scene-luminance Veiling Glare PSF, CTA/PET physical halation, published MTF curves, and per-pixel reciprocity failure ([#58](https://github.com/Markhhyu/ClearRoll/pull/58)) ([`2223841`](https://github.com/Markhhyu/ClearRoll/commit/2223841))
+- **phase1**: Complete Phase 1 film realism upgrades, ClearRoll product rename, and Agent self-verification harness ([#57](https://github.com/Markhhyu/ClearRoll/pull/57)) ([`7a91351`](https://github.com/Markhhyu/ClearRoll/commit/7a91351))
+- **film**: Upgrade film grain structure, default new photos to Portra Endura minilab print, and ship curated built-in presets ([#55](https://github.com/Markhhyu/ClearRoll/pull/55)) ([`bbb774f`](https://github.com/Markhhyu/ClearRoll/commit/bbb774f))
+- **ui**: Add clean light & warm paper themes, theme switcher, and hover HelpTip declutter ([#54](https://github.com/Markhhyu/ClearRoll/pull/54)) ([`5cd3dd7`](https://github.com/Markhhyu/ClearRoll/commit/5cd3dd7))
+- **test**: Add opt-in `CLEARROLL_TEST_BRIDGE=1`, isolated test data directories, and live CDP verification script ([#52](https://github.com/Markhhyu/ClearRoll/pull/52)) ([`047a2c3`](https://github.com/Markhhyu/ClearRoll/commit/047a2c3))
+
+**Perf**
+- **desktop,engine**: Introduce zero-bounce display cache eliminating WebView2 main-thread stalls, single-pass staged RAW redecode, and calibrated `boolean_disc` grain RMS ([#60](https://github.com/Markhhyu/ClearRoll/pull/60)) ([`85a42a5`](https://github.com/Markhhyu/ClearRoll/commit/85a42a5))
+- **engine**: Add GPU Gaussian-pyramid diffusion filter, background RAW pre-decode, and cached host state ([#56](https://github.com/Markhhyu/ClearRoll/pull/56)) ([`1f7099c`](https://github.com/Markhhyu/ClearRoll/commit/1f7099c))
+- **ipc**: Direct Vulkan-to-SHM zero-copy readback, Rust `ShmLease`, hot-crate `opt-level=3`, and ORT tensor reuse ([#51](https://github.com/Markhhyu/ClearRoll/pull/51)) ([`94c2139`](https://github.com/Markhhyu/ClearRoll/commit/94c2139))
+- **build**: Slim Windows installer and enable Release LTO + SIMD flags ([#50](https://github.com/Markhhyu/ClearRoll/pull/50)) ([`9ba07de`](https://github.com/Markhhyu/ClearRoll/commit/9ba07de))
+- **frontend**: GPU compute histogram, 8-bit live preview path, and React rendering split ([#49](https://github.com/Markhhyu/ClearRoll/pull/49)) ([`e51a68f`](https://github.com/Markhhyu/ClearRoll/commit/e51a68f))
+- **vulkan**: Shared-memory tiled FIR blur and coalesced horizontal IIR pass ([#48](https://github.com/Markhhyu/ClearRoll/pull/48)) ([`b30ca4c`](https://github.com/Markhhyu/ClearRoll/commit/b30ca4c))
+- **vulkan**: Add mapped inline constant arena and intra-batch Vulkan command submission ([#47](https://github.com/Markhhyu/ClearRoll/pull/47)) ([`88ece4d`](https://github.com/Markhhyu/ClearRoll/commit/88ece4d))
+- **raw**: Chain GPU Bayer demosaic directly with GPU optical lens correction ([#46](https://github.com/Markhhyu/ClearRoll/pull/46)) ([`5338afc`](https://github.com/Markhhyu/ClearRoll/commit/5338afc))
+
+**Fix**
+- **desktop**: Non-destructively gate uncalibrated EDR film/paper pairs on film switching and sidecar load to prevent engine validation errors ([#60](https://github.com/Markhhyu/ClearRoll/pull/60)) ([`80e736a`](https://github.com/Markhhyu/ClearRoll/commit/80e736a))
+- **desktop**: Fix Windows WebView2 CDP takeover and preserve active session on Library return ([#53](https://github.com/Markhhyu/ClearRoll/pull/53)) ([`a073a0b`](https://github.com/Markhhyu/ClearRoll/commit/a073a0b))
+
 ### v3.1.0 — 全链路 GPU 加速、WebGPU 高精度画布与性能全面升级 / End-to-end GPU acceleration, WebGPU HDR canvas, and major performance upgrades
 
 ### 中文
