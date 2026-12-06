@@ -481,3 +481,73 @@ kernel void spk_di_encode(device const float* y [[buffer(0)]],
     code = clamp(code, 0.0f, 1.0f);
     out[3u * i] = code.x; out[3u * i + 1u] = code.y; out[3u * i + 2u] = code.z;
 }
+
+// Phase 2: Saunderson (1942) / Williams-Clapper (1953) paper surface optics
+// in normalized Hunt-Pointer-Estevez cone space. p: [K1, K2, Wx, Wy, Wz].
+kernel void spk_saunderson(device const float* xyz [[buffer(0)]],
+                           device const float* p [[buffer(1)]],
+                           device const uint* n [[buffer(2)]],
+                           device float* out [[buffer(3)]],
+                           uint3 thread_position_in_grid [[thread_position_in_grid]]) {
+    uint i = thread_position_in_grid.x;
+    if (i >= n[0]) return;
+    float k1 = p[0], k2 = p[1];
+    float3 w_xyz = float3(p[2], p[3], p[4]);
+    float3 v_xyz = float3(xyz[3u * i], xyz[3u * i + 1u], xyz[3u * i + 2u]);
+    const float3x3 M_HPE(
+        float3(0.38971f, -0.22981f, 0.0f),
+        float3(0.68898f,  1.18340f, 0.0f),
+        float3(-0.07868f, 0.04641f, 1.0f)
+    );
+    const float3x3 M_HPE_INV(
+        float3(1.91019683f, 0.37095009f, 0.0f),
+        float3(-1.11212389f, 0.62905426f, 0.0f),
+        float3(0.20190796f, -0.00000806f, 1.0f)
+    );
+    float3 lms_w = max(M_HPE * w_xyz, float3(1e-6f));
+    float3 norm = max((M_HPE * v_xyz) / lms_w, float3(0.0f));
+    float3 r = min(norm, float3(1.0f));
+    float3 excess = max(norm - float3(1.0f), float3(0.0f));
+    float3 rm = k1 + ((1.0f - k1) * (1.0f - k2) * r) / max(float3(1.0f) - k2 * r, float3(1e-5f)) + excess;
+    float3 ov = M_HPE_INV * (rm * lms_w);
+    out[3u * i] = ov.x; out[3u * i + 1u] = ov.y; out[3u * i + 2u] = ov.z;
+}
+
+// Phase 2: per-pixel irradiance-dependent & per-channel reciprocity failure.
+kernel void spk_reciprocity(device const float* e_in [[buffer(0)]],
+                            device const float* lut [[buffer(1)]],
+                            device const float* p [[buffer(2)]],
+                            device const uint* meta [[buffer(3)]],
+                            device float* out [[buffer(4)]],
+                            uint3 thread_position_in_grid [[thread_position_in_grid]]) {
+    uint i = thread_position_in_grid.x;
+    uint n = meta[0], lut_len = meta[1];
+    if (i >= n) return;
+    float time_s = p[0];
+    if (!(time_s > 0.0f)) {
+        out[3u * i] = e_in[3u * i]; out[3u * i + 1u] = e_in[3u * i + 1u]; out[3u * i + 2u] = e_in[3u * i + 2u];
+        return;
+    }
+    auto sample_loss = [&](uint ch, float l2t) -> float {
+        float u = clamp((l2t - p[5]) * p[6], 0.0f, float(lut_len - 1u));
+        uint i0 = min(uint(floor(u)), lut_len - 2u);
+        float f = u - float(i0);
+        uint base = ch * lut_len;
+        return mix(lut[base + i0], lut[base + i0 + 1u], f);
+    };
+    float log2_t = log2(time_s);
+    if (p[4] > 0.5f) {
+        float avg = max((e_in[3u * i] + e_in[3u * i + 1u] + e_in[3u * i + 2u]) * (1.0f / 3.0f), 0.0f);
+        float rel = clamp(avg / max(p[2], 1e-6f), 1.0f / 64.0f, 64.0f);
+        float scale = exp2(-sample_loss(0u, log2_t - log2(rel)));
+        out[3u * i] = e_in[3u * i] * scale;
+        out[3u * i + 1u] = e_in[3u * i + 1u] * scale;
+        out[3u * i + 2u] = e_in[3u * i + 2u] * scale;
+    } else {
+        for (uint ch = 0u; ch < 3u; ++ch) {
+            float ev = e_in[3u * i + ch];
+            float rel = clamp(max(ev, 0.0f) / max(p[1u + ch], 1e-6f), 1.0f / 64.0f, 64.0f);
+            out[3u * i + ch] = ev * exp2(-sample_loss(ch, log2_t - log2(rel)));
+        }
+    }
+}

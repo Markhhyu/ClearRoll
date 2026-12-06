@@ -27,6 +27,9 @@ const PHYSICS_SCRIPTS = [
   'vision3_dir_split_checks.py',
   'negative_hue_checks.py',
   'phase1_realism_checks.py',
+  'halation_stock_checks.py',
+  'reciprocity_checks.py',
+  'phase2_microtexture_checks.py',
 ];
 
 const MIGRATION_SMOKE_PY = `

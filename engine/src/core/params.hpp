@@ -70,6 +70,16 @@ struct GrainParams {
     /// widest, blue the shallowest; these values keep the same ordering and a
     /// mean of 18.2 um.
     double clump_sigma_um[3] = {21.0, 18.2, 15.4};
+    /// Phase 2: per-sublayer physical clump radius multipliers {fast, mid, slow}.
+    /// Scales roughly as sqrt(particle_scale_layers) around nominal 1.0: fast-emulsion
+    /// shadow clumps are coarser (~1.28x), slow-emulsion highlight grains finer (~0.72x).
+    double clump_sigma_layers[3] = {1.28, 1.00, 0.72};
+    /// Phase 2: dual-scale 2D Wiener spectrum (NPS) kernel mixture
+    /// w * G(fine_scale * sigma) + (1 - w) * G(coarse_scale * sigma),
+    /// matching grainifier (HP5+ 4000 dpi) and BlueNeg (Pro 400H 7200 dpi) tails.
+    double nps_fine_weight = 0.62;
+    double nps_fine_scale = 0.68;
+    double nps_coarse_scale = 1.42;
     double blur_dye_clouds_um = 1.0;
     /// Micro-structure (`add_micro_structure` upstream): a multiplicative
     /// lognormal field of fixed contrast (`kMicroAmplitude`) whose modulations
@@ -146,6 +156,14 @@ struct HalationParams {
     /// 120 um is a 35 mm acetate base, and what a CineStill 800T scan measures:
     /// the flat orange band beside a tube light ends at r_c = 1.83 d = 0.21 mm.
     double base_thickness_um = 120.0;
+    /// Film base material for physical halation PSF ("auto" | "cta" | "pet").
+    /// "cta": cellulose triacetate (n=1.48, theta_c=42.5 deg, 120-125 um).
+    /// "pet": polyester / Estar (n=1.65, theta_c=37.3 deg, ~102 um roll / 178 um sheet).
+    std::string base_material = "auto";
+    /// Native-only resolved indices into kHalationPsfSigma / kHalationPsfWeight:
+    /// back_reflection_base: 0 = CTA, 1 = PET; back_reflection_ah: 0 = no, 1 = weak, 2 = strong.
+    int back_reflection_base = 0;
+    int back_reflection_ah = 0;
     /// Estimated missing scene exposure at fully saturated Bayer cells, in EV.
     /// Only used for a back-reflecting stock and a source with clipping evidence.
     double headroom_ev = 4.0;
@@ -176,6 +194,10 @@ constexpr double kMaxDirCouplersAmount = 1.7;
 
 struct GlareParams {
     bool active = true;
+    /// "veiling_psf": Phase 2 deterministic scene-luminance-driven wide-angle
+    /// veiling glare PSF (ISO 9358 / CIE 146 / Spencer 1995).
+    /// "legacy": original uniform random lognormal print veil.
+    std::string model = "veiling_psf";
     double percent = 0.03;
     double roughness = 0.7;
     /// **Pixels at the full tier**, and scaled from there at every other tier
@@ -356,11 +378,30 @@ struct ContrastMaskParams {
 };
 
 bool is_known_contrast_mask_scheme(const std::string& scheme);
+bool is_known_paper_surface(const std::string& surface);
+bool is_known_glare_model(const std::string& model);
+bool is_known_halation_base_material(const std::string& material);
+
+struct PrintGrainParams {
+    /// Wire-exposed multiplier on print paper / Kodak 2383 micro-granularity.
+    /// 0.0 = bypassed (preserves exact legacy parity); 1.0 = stock-calibrated.
+    double amount = 0.0;
+    /// Stock-calibrated 48 um diffuse RMS density delta at mid-density, R/G/B.
+    double rms_density[3] = {0.0046, 0.0050, 0.0062};
+    /// Print clump correlation length in print micrometres (~2.8 um 2383, ~3.5-3.8 um papers).
+    double clump_sigma_um = 3.5;
+    /// True for single-emulsion monochrome B&W paper (correlated R=G=B stream).
+    bool monochrome = false;
+};
 
 struct PrintRenderParams {
     GlareParams glare;
     ContrastMaskParams contrast_mask;
     PrintCurvesMorphParams density_curves_morph;
+    PrintGrainParams print_grain;
+    /// Saunderson (1942) / Williams-Clapper (1953) paper surface optics:
+    /// "off" | "glossy" | "baryta" | "lustre" | "matte".
+    std::string paper_surface = "off";
     // Print-layer EDR master toggle. It defaults off so the legacy print
     // path remains byte-identical until the user opts in.
     bool edr_enabled = false;

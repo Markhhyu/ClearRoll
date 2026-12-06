@@ -23,6 +23,10 @@ import {
   LENS_GLOW_RANGE,
   LENS_LOCA_RANGE,
   OVERSCAN_CARRIERS,
+  PAPER_SURFACES,
+  GLARE_MODELS,
+  HALATION_BASE_MATERIALS,
+  PRINT_GRAIN_RANGE,
   SCANNER_BLUR_RANGE,
   TRIX_D76_TIMES,
 } from '../src/shared/params';
@@ -121,6 +125,7 @@ export function fields(catalog: StockCatalog): Field[] {
     scanUnsharpAmount: [0, 4],
     scannerLensBlur: SCANNER_BLUR_RANGE,
     enlargerLensBlur: ENLARGER_BLUR_RANGE,
+    printGrainAmount: PRINT_GRAIN_RANGE,
   });
   bools(
     'params',
@@ -134,6 +139,9 @@ export function fields(catalog: StockCatalog): Field[] {
   add('params.viewingIlluminant', 'string', undefined, ILLUMINANTS);
   add('params.cameraFilter', 'string', undefined, CAMERA_FILTERS);
   add('params.enlargerDichroics', 'string', undefined, ENLARGER_DICHROICS);
+  add('params.paperSurface', 'string', undefined, PAPER_SURFACES);
+  add('params.glareModel', 'string', undefined, GLARE_MODELS);
+  add('params.halationBaseMaterial', 'string', undefined, HALATION_BASE_MATERIALS);
   add('params.overscanCarrier', 'string', undefined, OVERSCAN_CARRIERS);
 
   bools('params.development', 'active');

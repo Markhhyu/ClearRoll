@@ -1,6 +1,7 @@
 #include "pipeline.hpp"
 #include "timer.hpp"
 #include "halation_psf.hpp"
+#include "reciprocity.hpp"
 #if !defined(__APPLE__) || defined(SPK_VULKAN_BACKEND)
 #include "windows_unported.hpp"
 #endif
@@ -312,6 +313,25 @@ bool Pipeline::build(const Params& params, std::string& error) {
     // illuminant adaptation, exactly as `autoexposure._luminance_y` calls it.
     if (!colour_->matrix_RGB_to_XYZ(params_.io.input_color_space, nullptr, "CAT02",
                                     rgb_to_xyz_ae_, error)) return false;
+
+    // --- reciprocity LUT (per-pixel irradiance + per-channel CC shift) -----
+    {
+        float lut[3][kReciprocityLutSize];
+        ReciprocityCurveInfo rinfo;
+        baked_.reciprocity_lut = {};
+        reciprocity_is_bw_ = film.info.is_bw();
+        neutral_film_exposure(tc_b_host_, tc_lut_host_, baked_.tc_lut_side,
+                              kMidgray, reciprocity_ref_rgb_);
+        if (evaluate_reciprocity_lut(film, lut, &rinfo)) {
+            reciprocity_is_bw_ = rinfo.is_bw;
+            std::vector<double> flat(3 * kReciprocityLutSize);
+            for (int c = 0; c < 3; ++c)
+                for (size_t i = 0; i < kReciprocityLutSize; ++i)
+                    flat[size_t(c) * kReciprocityLutSize + i] = double(lut[c][i]);
+            baked_.reciprocity_lut = gpu_->upload_persistent_f32(flat.data(), flat.size(), error);
+            if (!baked_.reciprocity_lut) return false;
+        }
+    }
 
     // --- film density curves ---------------------------------------------
     const size_t k = film.data.n_exposure;
@@ -635,7 +655,8 @@ bool Pipeline::build(const Params& params, std::string& error) {
         for (int c = 0; c < 3; ++c) scan_xyz[c] /= norm;
         for (int c = 0; c < 3; ++c) view_xyz[c] /= view_norm;
 
-        // The glare's tint is the viewing light's own XYZ.
+        // The glare's tint and Saunderson surface floor read the viewing light's XYZ.
+        for (int c = 0; c < 3; ++c) saunderson_view_xyz_[c] = view_xyz[c];
         baked_.glare_illuminant = gpu_->upload_persistent_f32(view_xyz, 3, error);
         if (!baked_.glare_illuminant) return false;
 
@@ -809,6 +830,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
     node_count_ += scene_curve_wanted() ? 1 : 0;                         // the Decode curve
     node_count_ += 1;                                                    // upsample
     node_count_ += 1;                                                    // exposure
+    node_count_ += reciprocity_wanted() ? 1 : 0;                         // per-pixel reciprocity
     node_count_ += 1;                                                    // boost
     node_count_ += params_.camera.lens_blur_um > 0.0 ? 1 : 0;            // lens_blur
     node_count_ += (params_.film_render.overscan.active || params_.film_render.date_imprint.active) ? 1 : 0;  // overscan
@@ -827,6 +849,8 @@ bool Pipeline::build(const Params& params, std::string& error) {
         if (!minilab_active_ && enlarger_blur_sigma() > 0.0) node_count_ += 1;  // enlarger_lens_blur
     }
     node_count_ += contrast_mask_wanted() ? 1 : 0;                       // RFC-024 analysis
+    node_count_ += print_grain_wanted() ? 1 : 0;                         // print micro-grain
+    node_count_ += saunderson_wanted() ? 1 : 0;                          // Saunderson surface optics
     node_count_ += 5;                                                    // scan..gamut_compress
     node_count_ += negative_hue_active_ ? 1 : 0;                         // the print's hue, from the negative
     node_count_ += params_.print_render.edr_enabled && !params_.io.scan_film ? 1 : 0;
@@ -1323,8 +1347,8 @@ bool Pipeline::node_upsample(const Image& in, Image& out, std::string& error) {
 bool Pipeline::node_upsample_expose(const Image& in, Image& out, std::string& error) {
     Timer t(this, "filming.expose.upsample");
     if (!alloc_like(in, out, error)) return false;
-    const double reciprocity = params_.film.info.reciprocity.stops_at(params_.camera.exposure_time_s);
-    const float gain = float(std::pow(2.0, params_.camera.exposure_compensation_ev + reciprocity));
+    // Exposure compensation is scalar before per-pixel irradiance reciprocity.
+    const float gain = float(std::pow(2.0, params_.camera.exposure_compensation_ev));
     const uint32_t meta[2] = {uint32_t(baked_.tc_lut_side), uint32_t(in.pixels())};
     if (!gpu_->dispatch("spk_upsample_expose",
                         {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.tc_b_matrix),
@@ -1428,10 +1452,37 @@ bool Pipeline::node_edr_cctf(const Image& in, Image& out, std::string& error) {
 bool Pipeline::node_exposure(const Image& in, Image& out, std::string& error) {
     Timer t(this, "filming.expose.exposure");
     double s[3], t0[3];
-    const double reciprocity = params_.film.info.reciprocity.stops_at(params_.camera.exposure_time_s);
-    fill3(s, std::pow(2.0, params_.camera.exposure_compensation_ev + reciprocity));
+    fill3(s, std::pow(2.0, params_.camera.exposure_compensation_ev));
     fill3(t0, 0.0);
     return blur_.affine(in, s, t0, out, error);
+}
+
+bool Pipeline::reciprocity_wanted() const {
+    return params_.camera.exposure_time_s > 0.0 && bool(baked_.reciprocity_lut);
+}
+
+bool Pipeline::node_reciprocity(const Image& in, Image& out, std::string& error) {
+    if (!reciprocity_wanted()) { out = in; return true; }
+    Timer t(this, "filming.expose.reciprocity");
+    if (!alloc_like(in, out, error)) return false;
+    const double span = kReciprocityLog2TMax - kReciprocityLog2TMin;
+    const float p[7] = {
+        float(params_.camera.exposure_time_s),
+        float(reciprocity_ref_rgb_[0]),
+        float(reciprocity_ref_rgb_[1]),
+        float(reciprocity_ref_rgb_[2]),
+        reciprocity_is_bw_ ? 1.0f : 0.0f,
+        float(kReciprocityLog2TMin),
+        float(double(kReciprocityLutSize - 1) / span),
+    };
+    gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
+    if (!p_buf) return false;
+    const uint32_t meta[2] = {uint32_t(in.pixels()), uint32_t(kReciprocityLutSize)};
+    return gpu_->dispatch("spk_reciprocity",
+                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.reciprocity_lut),
+                           gpu::Arg::buf(p_buf), gpu::Arg::inline_bytes(meta, 2),
+                           gpu::Arg::buf(out.buf)},
+                          in.pixels(), error);
 }
 
 // **Not a pointwise node, whatever §4.2's table says.** `device_max(in)` below
@@ -1573,16 +1624,19 @@ Pipeline::HalationBlurs Pipeline::halation_blurs() const {
     }
     const int N = hal.halation_n_bounces;
     if (hal.back_reflection) {
-        // No anti-halation layer: the base's rear face is a mirror and the halo
-        // is its geometry -- `halation_psf.hpp`, in units of the base's
-        // thickness, which the area multiplier scales as it scales any radius.
+        // Physical Fresnel + TIR + pressure plate + slant-path AHU kernel
+        // (`halation_psf.hpp`) indexed by base material (CTA vs PET) and layer
+        // tag (no / weak / strong), in units of base thickness scaled by area.
+        const int base_idx = (hal.back_reflection_base == 1) ? 1 : 0;
+        const int ah_idx = (hal.back_reflection_ah >= 0 && hal.back_reflection_ah <= 2)
+                               ? hal.back_reflection_ah : 0;
         const double d_px = hal.base_thickness_um * h_scale * h_radius / px;
         if (any_strength && d_px > 0.0) {
             for (int k = 0; k < kBackReflectionComponents; ++k) {
                 Blur::Component comp{};
                 for (int c = 0; c < 3; ++c) {
-                    comp.weight[c] = kBackReflectionWeight[k][c];
-                    comp.sigma[c] = std::max(kBackReflectionSigmaOverBase[k][c] * d_px, 1e-6);
+                    comp.weight[c] = kHalationPsfWeight[base_idx][ah_idx][k][c];
+                    comp.sigma[c] = std::max(kHalationPsfSigma[base_idx][ah_idx][k][c] * d_px, 1e-6);
                 }
                 out.bounces.push_back(comp);
             }
@@ -1667,7 +1721,16 @@ Blur::Demand Pipeline::film_couplers_demand() const {
 Blur::Demand Pipeline::print_spectral_demand() const {
     double sigma[3];
     fill3(sigma, enlarger_blur_sigma());
-    return Blur::demand(sigma);
+    Blur::Demand d = Blur::demand(sigma);
+    const double pg_sig = print_grain_blur_sigma();
+    if (pg_sig > kMinEffectiveBlurSigma) {
+        double pg[3];
+        fill3(pg, pg_sig);
+        const Blur::Demand dpg = Blur::demand(pg);
+        d.halo += dpg.halo;
+        d.carried = d.carried || dpg.carried;
+    }
+    return d;
 }
 
 Blur::Demand Pipeline::print_scan_finish_demand() const {
@@ -1864,24 +1927,143 @@ bool Pipeline::node_grain(const Image& in, Image& out, std::string& error) {
     return blur_.lincomb(in, grained, a, b, out, error);
 }
 
+namespace {
+
+void maybe_debug_print_density(gpu::Gpu* gpu, const Image& in) {
+    const char* dbg = std::getenv("SPK_DEBUG_DENSITY");
+    if (!dbg || std::string(dbg) == "0") return;
+    const size_t idx = (size_t(in.h / 2) * in.w + in.w / 2) * 3;
+    float v[3] = {0.0f, 0.0f, 0.0f};
+    std::string read_error;
+    const bool flushed = gpu->flush(read_error);
+    const bool read = flushed && gpu->read(in.buf.get(), idx * sizeof(float), v,
+                                            3 * sizeof(float), read_error);
+    if (read)
+        std::fprintf(stderr, "density_in %.6f %.6f %.6f\n", v[0], v[1], v[2]);
+}
+
+double continuous_aperture_retention(double sigma_um) {
+    if (!(sigma_um > 1e-6)) return 1.0;
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kApertureUm = 24.0;   // 48 um disc, Kodak E-58
+    const double area = kPi * kApertureUm * kApertureUm;
+    constexpr int kSteps = 512;
+    const double step = 2.0 * kApertureUm / double(kSteps);
+    double sum = 0.0;
+    for (int i = 0; i < kSteps; ++i) {
+        const double u = (double(i) + 0.5) * step;
+        const double c = std::min(1.0, u / (2.0 * kApertureUm));
+        const double overlap = 2.0 * kApertureUm * kApertureUm * std::acos(c) -
+                               0.5 * u * std::sqrt(std::max(4.0 * kApertureUm * kApertureUm - u * u, 0.0));
+        sum += 2.0 * kPi * u * overlap *
+               std::exp(-u * u / (4.0 * sigma_um * sigma_um)) * step;
+    }
+    return std::clamp(sum / (area * area), 1e-6, 1.0);
+}
+
+double continuous_aperture_retention_dual(double sigma_um, double w_fine,
+                                          double s_fine, double s_coarse) {
+    if (w_fine >= 0.999 || w_fine <= 0.001 || std::abs(s_fine - s_coarse) < 1e-4)
+        return continuous_aperture_retention(sigma_um * (w_fine >= 0.999 ? s_fine : s_coarse));
+    const double s1 = sigma_um * s_fine;
+    const double s2 = sigma_um * s_coarse;
+    const double s12 = std::sqrt(0.5 * (s1 * s1 + s2 * s2));
+    const double w1 = w_fine;
+    const double w2 = 1.0 - w_fine;
+    return std::clamp(w1 * w1 * continuous_aperture_retention(s1) +
+                      2.0 * w1 * w2 * continuous_aperture_retention(s12) +
+                      w2 * w2 * continuous_aperture_retention(s2), 1e-6, 1.0);
+}
+
+double aperture_variance_retention_dual(double sigma_um, double w_fine, double s_fine,
+                                        double s_coarse, double pixel_um) {
+    if (!(sigma_um > 1e-6) || !(pixel_um > 1e-6)) return 1.0;
+    constexpr double kApertureUm = 24.0;
+    const double aperture_radius_px = kApertureUm / pixel_um;
+    if (aperture_radius_px < 1.0)
+        return continuous_aperture_retention_dual(sigma_um, w_fine, s_fine, s_coarse);
+    const bool dual = w_fine > 0.001 && w_fine < 0.999 && std::abs(s_fine - s_coarse) > 1e-4;
+    const double sf = (sigma_um * s_fine) / pixel_um;
+    const double sc = (sigma_um * s_coarse) / pixel_um;
+    const double s_max = dual ? std::max(sf, sc) : (sigma_um / pixel_um);
+    const int gaussian_radius = std::max(1, int(std::ceil(4.0 * s_max)));
+    const int aperture_radius = int(std::ceil(aperture_radius_px));
+    const int radius = gaussian_radius + aperture_radius;
+    const int g_side = 2 * gaussian_radius + 1;
+    const int a_side = 2 * aperture_radius + 1;
+    const int k_side = 2 * radius + 1;
+
+    std::vector<double> g1(size_t(g_side) * g_side, 0.0);
+    std::vector<double> g2(size_t(g_side) * g_side, 0.0);
+    double sum1 = 0.0, sum2 = 0.0;
+    const double sig1 = dual ? sf : (sigma_um / pixel_um);
+    const double sig2 = dual ? sc : sig1;
+    for (int y = -gaussian_radius; y <= gaussian_radius; ++y)
+        for (int x = -gaussian_radius; x <= gaussian_radius; ++x) {
+            const double d2 = double(x * x + y * y);
+            const size_t idx = size_t(y + gaussian_radius) * g_side + size_t(x + gaussian_radius);
+            const double v1 = sig1 > 1e-6 ? std::exp(-d2 / (2.0 * sig1 * sig1)) : (d2 == 0.0 ? 1.0 : 0.0);
+            const double v2 = sig2 > 1e-6 ? std::exp(-d2 / (2.0 * sig2 * sig2)) : (d2 == 0.0 ? 1.0 : 0.0);
+            g1[idx] = v1; sum1 += v1;
+            g2[idx] = v2; sum2 += v2;
+        }
+    std::vector<double> aperture(size_t(a_side) * a_side, 0.0);
+    double aperture_sum = 0.0;
+    for (int y = -aperture_radius; y <= aperture_radius; ++y)
+        for (int x = -aperture_radius; x <= aperture_radius; ++x) {
+            const double v = double(x * x + y * y) <= aperture_radius_px * aperture_radius_px ? 1.0 : 0.0;
+            aperture[size_t(y + aperture_radius) * a_side + size_t(x + aperture_radius)] = v;
+            aperture_sum += v;
+        }
+    if (!(sum1 > 0.0) || !(sum2 > 0.0) || !(aperture_sum > 0.0)) return 1.0;
+
+    std::vector<double> kernel(size_t(k_side) * k_side, 0.0);
+    for (int gy = -gaussian_radius; gy <= gaussian_radius; ++gy)
+        for (int gx = -gaussian_radius; gx <= gaussian_radius; ++gx) {
+            const size_t gidx = size_t(gy + gaussian_radius) * g_side + size_t(gx + gaussian_radius);
+            const double g = dual ? (w_fine * (g1[gidx] / sum1) + (1.0 - w_fine) * (g2[gidx] / sum2))
+                                  : (g1[gidx] / sum1);
+            for (int ay = -aperture_radius; ay <= aperture_radius; ++ay)
+                for (int ax = -aperture_radius; ax <= aperture_radius; ++ax) {
+                    const double a = aperture[size_t(ay + aperture_radius) * a_side +
+                                              size_t(ax + aperture_radius)] / aperture_sum;
+                    kernel[size_t(gy + ay + radius) * k_side + size_t(gx + ax + radius)] += g * a;
+                }
+        }
+    double sum_squares = 0.0;
+    for (double v : kernel) sum_squares += v * v;
+    return std::clamp(sum_squares, 1e-6, 1.0);
+}
+
+double aperture_variance_retention(double sigma_um, double pixel_um) {
+    return aperture_variance_retention_dual(sigma_um, 1.0, 1.0, 1.0, pixel_um);
+}
+
+}  // namespace
+
 bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
     const GrainParams& g = params_.film_render.grain;
     Timer t(this, "filming.develop.grain");
     const double px = pixel_size_um_;
-    // `grain_sampler = "exact"` pins the realisation so an A/B is meaningful;
-    // "stochastic" is the product path, where a fresh grain per render is the
-    // honest answer. Either way the *distribution* at every density is the
-    // same -- which is what the third moment carries.
-    // The run's seed, hoisted to `film_prefix`: one realisation per render, so
-    // every strip of a striped run comes from the same grain field.
     const uint32_t seed = film_seed_;
     Image grain;
+
+    const char* anchor_off = std::getenv("SPK_GRAIN_ANCHOR_OFF");
+    const bool anchor_off_flag = anchor_off && std::string(anchor_off) != "0";
+    const bool physical_clump = g.clump_sigma_um[0] > 0.0 || g.clump_sigma_um[1] > 0.0 ||
+                                g.clump_sigma_um[2] > 0.0;
+    const bool per_sublayer_path = g.sublayers_active && !anchor_off_flag && physical_clump;
+    const bool dual_nps = g.nps_fine_weight > 0.001 && g.nps_fine_weight < 0.999 &&
+                          std::abs(g.nps_fine_scale - g.nps_coarse_scale) > 1e-4;
+    const bool continuous = g.legacy_continuous > 0.5 ||
+                            (g.folded_poisson > 0.5 && g.folded_poisson < 1.5);
+    const double calibration = continuous
+        ? kGrainAmplitudeCalibrationContinuous
+        : kGrainAmplitudeCalibrationDiscrete;
 
     if (g.sublayers_active) {
         const Profile& film = params_.film;
         const size_t k = film.data.n_exposure;
-        // dmax per (sub-layer, channel), and the fractions that split the
-        // total density between them.
         double dmax_layers[3][3], fractions[3][3], dmin_layers[3][3];
         double dmax_total[3] = {0, 0, 0};
         for (size_t sl = 0; sl < 3; ++sl)
@@ -1915,6 +2097,111 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
         lp[36] = float(g.folded_poisson);
         gpu::BufferRef lp_buf = gpu_->upload(lp, sizeof lp, error);
         if (!lp_buf) return false;
+
+        if (per_sublayer_path) {
+            // Phase 2: per-sublayer physical clump radii (fast/mid/slow) + dual-scale
+            // 2D NPS mixture, normalized per sublayer at 48 um aperture before summing.
+            Image micro_field;
+            const double blur_px = g.micro_structure[0] / px;
+            const double micro_sigma = g.micro_structure[1] / px;
+            bool have_micro = false;
+            if (micro_sigma > 0.05) {
+                const bool per_channel = !params_.film.info.is_bw();
+                if (!lognormal_field(in.h, in.w, 1.0, kMicroAmplitude, seed, 100, per_channel,
+                                     micro_field, error)) return false;
+                if (blur_px > kMinEffectiveBlurSigma) {
+                    double sig[3]; fill3(sig, blur_px);
+                    Image b;
+                    if (!blur_.gaussian(micro_field, sig, b, error)) return false;
+                    micro_field = std::move(b);
+                }
+                double sig[3]; fill3(sig, micro_sigma);
+                Image correlated;
+                if (!blur_.gaussian(micro_field, sig, correlated, error)) return false;
+                micro_field = std::move(correlated);
+                have_micro = true;
+            }
+
+            Image total_delta;
+            const double one[3] = {1.0, 1.0, 1.0};
+            const double zero[3] = {0.0, 0.0, 0.0};
+            for (uint32_t sl = 0; sl < 3; ++sl) {
+                Image delta_sl;
+                if (!alloc_like(in, delta_sl, error)) return false;
+                const uint32_t meta[6] = {uint32_t(k), uint32_t(in.pixels()),
+                                          params_.film.info.is_positive() ? 1u : 0u, seed, sl,
+                                          have_micro ? 1u : 0u};
+                if (!gpu_->dispatch("spk_grain_layer_delta",
+                                    {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
+                                     gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
+                                     gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
+                                     gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(delta_sl.buf),
+                                     gpu::Arg::buf(have_micro ? micro_field.buf : in.buf)},
+                                    in.pixels(), error)) return false;
+
+                double sigma_sl_um[3], add_sl[3];
+                for (int c = 0; c < 3; ++c) {
+                    double s_um = g.clump_sigma_um[c] * g.clump_sigma_layers[sl];
+                    if (sigma_particle[sl][size_t(c)] > kMinEffectiveBlurSigma) {
+                        s_um = std::hypot(s_um, sigma_particle[sl][size_t(c)] * px);
+                    }
+                    sigma_sl_um[c] = s_um;
+                    const double ret = dual_nps
+                        ? (continuous
+                            ? continuous_aperture_retention_dual(s_um, g.nps_fine_weight, g.nps_fine_scale, g.nps_coarse_scale)
+                            : aperture_variance_retention_dual(s_um, g.nps_fine_weight, g.nps_fine_scale, g.nps_coarse_scale, px))
+                        : (continuous
+                            ? continuous_aperture_retention(s_um)
+                            : aperture_variance_retention(s_um, px));
+                    add_sl[c] = calibration / std::sqrt(ret);
+                }
+
+                Image blurred_sl;
+                if (dual_nps) {
+                    std::vector<Blur::Component> comps(2);
+                    for (int c = 0; c < 3; ++c) {
+                        comps[0].weight[c] = g.nps_fine_weight;
+                        comps[0].sigma[c] = (sigma_sl_um[c] * g.nps_fine_scale) / px;
+                        comps[1].weight[c] = 1.0 - g.nps_fine_weight;
+                        comps[1].sigma[c] = (sigma_sl_um[c] * g.nps_coarse_scale) / px;
+                    }
+                    if (!blur_.mixture(delta_sl, comps, blurred_sl, error)) return false;
+                } else {
+                    double sigma_px[3];
+                    for (int c = 0; c < 3; ++c) sigma_px[c] = sigma_sl_um[c] / px;
+                    if (!blur_.gaussian(delta_sl, sigma_px, blurred_sl, error)) return false;
+                }
+
+                if (sl == 0) {
+                    if (!blur_.affine(blurred_sl, add_sl, zero, total_delta, error)) return false;
+                } else {
+                    Image next_acc;
+                    if (!blur_.lincomb(total_delta, blurred_sl, one, add_sl, next_acc, error)) return false;
+                    total_delta = std::move(next_acc);
+                }
+            }
+            micro_field.buf.reset();
+            maybe_debug_print_density(gpu_, in);
+
+            if (g.shape_active && baked_.grain_shape_x) {
+                Image shape;
+                if (!curve_interp(in, baked_.grain_shape_x, baked_.grain_shape_inv,
+                                  baked_.grain_shape_y, baked_.grain_shape_k, shape, error))
+                    return false;
+                Image multiplied;
+                if (!alloc_like(total_delta, multiplied, error)) return false;
+                const uint32_t n[1] = {uint32_t(total_delta.elements())};
+                if (!gpu_->dispatch("spk_mul",
+                                    {gpu::Arg::buf(total_delta.buf), gpu::Arg::buf(shape.buf),
+                                     gpu::Arg::inline_bytes(n, 1), gpu::Arg::buf(multiplied.buf)},
+                                    total_delta.elements(), error)) return false;
+                total_delta.buf.reset();
+                if (!gpu_->node_barrier(error)) return false;
+                total_delta = std::move(multiplied);
+            }
+            return blur_.lincomb(in, total_delta, one, one, out, error);
+        }
+
         if (!dye_clouds) {
             if (!alloc_like(in, grain, error)) return false;
             const uint32_t meta[4] = {uint32_t(k), uint32_t(in.pixels()),
@@ -1926,10 +2213,6 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
                                  gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(grain.buf)},
                                 in.pixels(), error)) return false;
         } else {
-            // The dye-cloud blur is per (sub-layer, channel), so each
-            // sub-layer is drawn on its own, blurred with that sub-layer's
-            // per-channel sigma, and accumulated -- which is what the
-            // reference's `layer_particle_model(blur_particle=...)` does.
             grain.h = in.h; grain.w = in.w; grain.c = 3;
             grain.buf = gpu_->alloc_zeroed(in.bytes(), error);
             if (!grain.buf) return false;
@@ -1991,19 +2274,6 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
         return grain_spatial_scale(in, scaled, out, error);
     }
 
-    // debug: density-domain 48 um aperture sigma of the realised grain
-    // --- the sub-layer path's tail: micro-structure, then density_min, then
-    // the grain's own spatial scale. The order is the reference's.
-    //
-    // **Micro-structure is a clumping field, and its length is micrometres**
-    // (the audit's G-1): the reference passes `micro_structure[1] * 0.001 / px`
-    // as the lognormal's *standard deviation* -- nanometres turned into an
-    // amplitude that changes with the pixel size -- so a 30 nm entry left the
-    // field invisible and a 1.5 um one would have made its contrast pixel-
-    // anchored truth. Here `[1]` is the modulation's correlation length in
-    // film um, generated from white lognormal noise of a fixed contrast
-    // (`kMicroAmplitude`) and blurred to that length; `[0]` stays the extra
-    // fine blur on the field, also um.
     const double blur_px = g.micro_structure[0] / px;
     const double micro_sigma = g.micro_structure[1] / px;
     if (micro_sigma > 0.05) {
@@ -2018,8 +2288,6 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
             field = blurred;
         }
         if (micro_sigma > 0.05) {
-            // The field's own correlation: blur the white modulation to the
-            // micrometres `micro_structure[1]` names.
             double sigma[3];
             fill3(sigma, micro_sigma);
             Image correlated;
@@ -2042,110 +2310,13 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
     if (!blur_.affine(grain, s, t0, shifted, error)) return false;
     grain.buf.reset();
     if (!gpu_->node_barrier(error)) return false;
-    // --- the grain's spatial scale, **anchored in film micrometres** (the
-    // audit's G-1): the variation `shifted - in` is blurred with
-    // clump_sigma_um / pixel_size_um_ per channel, so the realised grain has
-    // the same physical correlation length at every tier and export
-    // resolution. `blur` (pixels) stays only as the legacy fallback when a
-    // caller zeroes the micrometre sizes; the product path never uses it.
     if (!grain_spatial_scale(in, shifted, out, error)) return false;
     return true;
 }
 
-// The grain's own variation, `dens - in`, blurred in micrometres and added
-// back. Blurring the delta and not the density keeps the picture's mean and
-// low frequencies exactly (`shifted` differs from `in` only in the grain).
-// Variance a normalised 2D Gaussian of `sigma_um` leaves on white noise **when
-// the noise is measured through Kodak's 48 um granularity aperture** -- the
-// convention every sigma-D number in the 50D sheet (and the whole T1/T3/T2
-// calibration) is stated in. It must be a film length, not a pixel length:
-// a per-pixel normalisation would make the grain's amplitude depend on the
-// export resolution again, which is the bug G-1 removed.
-double continuous_aperture_retention(double sigma_um) {
-    if (!(sigma_um > 1e-6)) return 1.0;
-    constexpr double kPi = 3.14159265358979323846;
-    constexpr double kApertureUm = 24.0;   // 48 um disc, Kodak E-58
-    const double area = kPi * kApertureUm * kApertureUm;
-    constexpr int kSteps = 512;
-    const double step = 2.0 * kApertureUm / double(kSteps);
-    double sum = 0.0;
-    for (int i = 0; i < kSteps; ++i) {
-        const double u = (double(i) + 0.5) * step;
-        const double c = std::min(1.0, u / (2.0 * kApertureUm));
-        const double overlap = 2.0 * kApertureUm * kApertureUm * std::acos(c) -
-                               0.5 * u * std::sqrt(std::max(4.0 * kApertureUm * kApertureUm - u * u, 0.0));
-        sum += 2.0 * kPi * u * overlap *
-               std::exp(-u * u / (4.0 * sigma_um * sigma_um)) * step;
-    }
-    return std::clamp(sum / (area * area), 1e-6, 1.0);
-}
-
-// The continuous formula above is what every per-stock grain ratio was
-// calibrated against, but it does not describe a sub-pixel clump: the field
-// lives on the pixel grid, and a narrower Gaussian leaves a different fraction
-// of its variance inside the 48 um aperture than the integral says (the
-// 2026-11-24 audit measured 0.283 on the grid against 0.685 from the integral
-// at 13.46 um/px).  Compute the retention the way the measurement does: the
-// normalised Gaussian kernel convolved with the 48 um disc, then the sum of
-// squares of that normalised kernel.  At pitches where the disc is smaller
-// than one pixel the discrete kernel is degenerate; fall back to the
-// continuous value there, which is also where the aperture cannot be measured.
-double aperture_variance_retention(double sigma_um, double pixel_um) {
-    if (!(sigma_um > 1e-6) || !(pixel_um > 1e-6)) return 1.0;
-    constexpr double kPi = 3.14159265358979323846;
-    constexpr double kApertureUm = 24.0;
-    const double aperture_radius_px = kApertureUm / pixel_um;
-    if (aperture_radius_px < 1.0) return continuous_aperture_retention(sigma_um);
-    const double sigma_px = sigma_um / pixel_um;
-    const int gaussian_radius = std::max(1, int(std::ceil(4.0 * sigma_px)));
-    const int aperture_radius = int(std::ceil(aperture_radius_px));
-    const int radius = gaussian_radius + aperture_radius;
-
-    std::vector<double> gaussian((2 * gaussian_radius + 1) * (2 * gaussian_radius + 1), 0.0);
-    std::vector<double> aperture((2 * aperture_radius + 1) * (2 * aperture_radius + 1), 0.0);
-    double gaussian_sum = 0.0, aperture_sum = 0.0;
-    for (int y = -gaussian_radius; y <= gaussian_radius; ++y)
-        for (int x = -gaussian_radius; x <= gaussian_radius; ++x) {
-            const double v = std::exp(-double(x * x + y * y) / (2.0 * sigma_px * sigma_px));
-            gaussian[size_t(y + gaussian_radius) * (2 * gaussian_radius + 1) +
-                     size_t(x + gaussian_radius)] = v;
-            gaussian_sum += v;
-        }
-    for (int y = -aperture_radius; y <= aperture_radius; ++y)
-        for (int x = -aperture_radius; x <= aperture_radius; ++x) {
-            const double v = double(x * x + y * y) <= aperture_radius_px * aperture_radius_px ? 1.0 : 0.0;
-            aperture[size_t(y + aperture_radius) * (2 * aperture_radius + 1) +
-                     size_t(x + aperture_radius)] = v;
-            aperture_sum += v;
-        }
-    if (!(gaussian_sum > 0.0) || !(aperture_sum > 0.0)) return 1.0;
-
-    std::vector<double> kernel((2 * radius + 1) * (2 * radius + 1), 0.0);
-    for (int gy = -gaussian_radius; gy <= gaussian_radius; ++gy)
-        for (int gx = -gaussian_radius; gx <= gaussian_radius; ++gx) {
-            const double g = gaussian[size_t(gy + gaussian_radius) * (2 * gaussian_radius + 1) +
-                                      size_t(gx + gaussian_radius)] / gaussian_sum;
-            for (int ay = -aperture_radius; ay <= aperture_radius; ++ay)
-                for (int ax = -aperture_radius; ax <= aperture_radius; ++ax) {
-                    const double a = aperture[size_t(ay + aperture_radius) * (2 * aperture_radius + 1) +
-                                              size_t(ax + aperture_radius)] / aperture_sum;
-                    kernel[size_t(gy + ay + radius) * (2 * radius + 1) + size_t(gx + ax + radius)] += g * a;
-                }
-        }
-    double sum_squares = 0.0;
-    for (double v : kernel) sum_squares += v * v;
-    return std::clamp(sum_squares, 1e-6, 1.0);
-}
-
 bool Pipeline::grain_spatial_scale(const Image& in, const Image& dens, Image& out,
                                    std::string& error) {
-    // Calibration switch (tests only): render the raw model without the
-    // micrometre clump, so the reference calibration can be measured directly.
     if (const char* off = std::getenv("SPK_GRAIN_ANCHOR_OFF"); off && std::string(off) != "0") {
-        // Calibration hook (the validation harness in
-        // `film-validation/realism/VISION3-50D-VALIDATION.md`): the raw model,
-        // without the micrometre clump, so the reference calibration can be
-        // measured directly.
         out = dens;
         return true;
     }
@@ -2181,18 +2352,22 @@ bool Pipeline::grain_spatial_scale(const Image& in, const Image& dens, Image& ou
     fill3(one, 1.0);
     fill3(neg, -1.0);
     if (!blur_.lincomb(dens, in, one, neg, delta, error)) return false;
+    const bool dual_nps = g.nps_fine_weight > 0.001 && g.nps_fine_weight < 0.999 &&
+                          std::abs(g.nps_fine_scale - g.nps_coarse_scale) > 1e-4;
     Image blurred;
-    if (!blur_.gaussian(delta, sigma, blurred, error)) return false;
-    if (const char* dbg = std::getenv("SPK_DEBUG_DENSITY"); dbg && std::string(dbg) != "0") {
-        const size_t idx = (size_t(in.h / 2) * in.w + in.w / 2) * 3;
-        float v[3] = {0.0f, 0.0f, 0.0f};
-        std::string read_error;
-        const bool flushed = gpu_->flush(read_error);
-        const bool read = flushed && gpu_->read(in.buf.get(), idx * sizeof(float), v,
-                                                3 * sizeof(float), read_error);
-        if (read)
-            std::fprintf(stderr, "density_in %.6f %.6f %.6f\n", v[0], v[1], v[2]);
+    if (dual_nps) {
+        std::vector<Blur::Component> comps(2);
+        for (int c = 0; c < 3; ++c) {
+            comps[0].weight[c] = g.nps_fine_weight;
+            comps[0].sigma[c] = sigma[c] * g.nps_fine_scale;
+            comps[1].weight[c] = 1.0 - g.nps_fine_weight;
+            comps[1].sigma[c] = sigma[c] * g.nps_coarse_scale;
+        }
+        if (!blur_.mixture(delta, comps, blurred, error)) return false;
+    } else {
+        if (!blur_.gaussian(delta, sigma, blurred, error)) return false;
     }
+    maybe_debug_print_density(gpu_, in);
     if (g.shape_active && baked_.grain_shape_x) {
         Image shape;
         if (!curve_interp(in, baked_.grain_shape_x, baked_.grain_shape_inv,
@@ -2209,30 +2384,22 @@ bool Pipeline::grain_spatial_scale(const Image& in, const Image& dens, Image& ou
         if (!gpu_->node_barrier(error)) return false;
         blurred = multiplied;
     }
-    // Put back the variance the clump takes out of the **48 um aperture** --
-    // the quantity the datasheet states and every per-stock sigma ratio was
-    // calibrated against. A bigger clump is then the same granularity with
-    // fewer, larger, denser grains (ISO 500 against ISO 50), and the aperture
-    // sigma-D does not move with the tier or the export size.
     double add[3];
     for (int c = 0; c < 3; ++c) {
-        // The folded-Poisson stock (HP5 Plus) keeps the continuous retention
-        // until its third-moment calibration is re-derived on the discrete
-        // grid: its 0.31 amplitude was fitted against the integral and its
-        // skew gates are print-space proxies, so moving both in one step
-        // would confound a structure change with a distribution change.  The
-        // colour stocks take the pitch-discrete kernel.
         const bool continuous = g.legacy_continuous > 0.5 ||
                                 (g.folded_poisson > 0.5 && g.folded_poisson < 1.5);
-        const double retention = continuous
-            ? continuous_aperture_retention(g.clump_sigma_um[c])
-            : aperture_variance_retention(g.clump_sigma_um[c], px);
+        const double retention = dual_nps
+            ? (continuous
+                ? continuous_aperture_retention_dual(g.clump_sigma_um[c], g.nps_fine_weight, g.nps_fine_scale, g.nps_coarse_scale)
+                : aperture_variance_retention_dual(g.clump_sigma_um[c], g.nps_fine_weight, g.nps_fine_scale, g.nps_coarse_scale, px))
+            : (continuous
+                ? continuous_aperture_retention(g.clump_sigma_um[c])
+                : aperture_variance_retention(g.clump_sigma_um[c], px));
         const double calibration = continuous
             ? kGrainAmplitudeCalibrationContinuous
             : kGrainAmplitudeCalibrationDiscrete;
         add[c] = calibration / std::sqrt(retention);
     }
-    // out = in + add * blurred, on the grain's own variation only.
     return blur_.lincomb(in, blurred, one, add, out, error);
 }
 
@@ -2395,6 +2562,93 @@ bool Pipeline::node_print_curves(const Image& in, Image& out, std::string& error
                         baked_.print_curve_k, out, error);
 }
 
+bool Pipeline::print_grain_wanted() const {
+    return !params_.io.scan_film && !di_active_ &&
+           !params_.debug.deactivate_stochastic_effects &&
+           params_.print_render.print_grain.amount > 0.0;
+}
+
+double Pipeline::print_grain_blur_sigma() const {
+    if (!print_grain_wanted() || params_.debug.deactivate_spatial_effects) return 0.0;
+    const double px = pixel_size_um_;
+    if (!(px > 0.0) || !(params_.print_render.print_grain.clump_sigma_um > 0.0)) return 0.0;
+    return params_.print_render.print_grain.clump_sigma_um / px;
+}
+
+bool Pipeline::node_print_grain(const Image& in, Image& out, std::string& error) {
+    if (!print_grain_wanted()) { out = in; return true; }
+    Timer t(this, "printing.develop.print_grain");
+    const PrintGrainParams& pg = params_.print_render.print_grain;
+    const float p[8] = {
+        float(pg.rms_density[0]), float(pg.rms_density[1]), float(pg.rms_density[2]),
+        float(std::max(params_.print.density_max[0], 0.5)),
+        float(std::max(params_.print.density_max[1], 0.5)),
+        float(std::max(params_.print.density_max[2], 0.5)),
+        float(pg.amount),
+        pg.monochrome ? 1.0f : 0.0f,
+    };
+    gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
+    if (!p_buf) return false;
+    Image delta;
+    if (!alloc_like(in, delta, error)) return false;
+    const uint32_t meta[4] = {in.w, in.h, band_row0_, print_seed_};
+    if (!gpu_->dispatch("spk_print_grain",
+                        {gpu::Arg::buf(in.buf), gpu::Arg::buf(p_buf),
+                         gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(delta.buf)},
+                        in.pixels(), error)) return false;
+    const double sig_px = print_grain_blur_sigma();
+    const double ret = (pixel_size_um_ > 0.0)
+        ? aperture_variance_retention(pg.clump_sigma_um, pixel_size_um_) : 1.0;
+    const double gain = 1.0 / std::sqrt(std::max(ret, 1e-4));
+    double one[3], b[3];
+    fill3(one, 1.0);
+    fill3(b, gain);
+    if (sig_px > kMinEffectiveBlurSigma) {
+        double sig[3]; fill3(sig, sig_px);
+        Image blurred;
+        if (!blur_.gaussian_consume(std::move(delta), sig, blurred, error)) return false;
+        return blur_.lincomb(in, blurred, one, b, out, error);
+    }
+    return blur_.lincomb(in, delta, one, b, out, error);
+}
+
+bool Pipeline::saunderson_wanted() const {
+    return !params_.io.scan_film && !di_active_ &&
+           params_.print_render.paper_surface != "off" &&
+           !params_.print_render.paper_surface.empty();
+}
+
+bool Pipeline::node_saunderson(const Image& in, Image& out, std::string& error) {
+    if (!saunderson_wanted()) { out = in; return true; }
+    Timer t(this, "scanning.paper_surface");
+    // Saunderson (1942) / Williams & Clapper (1953) surface presets (gelatin n=1.53):
+    //   glossy: K1 = 0.005 (45/0 specular rejected), K2 = 0.60 (high TIR chroma)
+    //   baryta: K1 = 0.010 (fiber barium sulfate),   K2 = 0.56
+    //   lustre: K1 = 0.018 (semi-gloss stippled),    K2 = 0.48
+    //   matte:  K1 = 0.036 (diffuse cotton/matte),   K2 = 0.34
+    float k1 = 0.0f, k2 = 0.0f;
+    const std::string& surf = params_.print_render.paper_surface;
+    if (surf == "glossy")      { k1 = 0.005f; k2 = 0.60f; }
+    else if (surf == "baryta") { k1 = 0.010f; k2 = 0.56f; }
+    else if (surf == "lustre") { k1 = 0.018f; k2 = 0.48f; }
+    else if (surf == "matte")  { k1 = 0.036f; k2 = 0.34f; }
+    else { out = in; return true; }
+    const float p[5] = {
+        k1, k2,
+        float(saunderson_view_xyz_[0]),
+        float(saunderson_view_xyz_[1]),
+        float(saunderson_view_xyz_[2]),
+    };
+    gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
+    if (!p_buf) return false;
+    if (!alloc_like(in, out, error)) return false;
+    const uint32_t meta[1] = {uint32_t(in.pixels())};
+    return gpu_->dispatch("spk_saunderson",
+                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(p_buf),
+                           gpu::Arg::inline_bytes(meta, 1), gpu::Arg::buf(out.buf)},
+                          in.pixels(), error);
+}
+
 // ---------------------------------------------------------------------------
 // scanning
 // ---------------------------------------------------------------------------
@@ -2492,12 +2746,37 @@ bool Pipeline::node_bw_correction(const Image& in, Image& out, std::string& erro
 bool Pipeline::node_glare(const Image& in, Image& out, std::string& error) {
     if (params_.io.scan_film || di_active_) { out = in; return true; }
     const GlareParams& glare = params_.print_render.glare;
-    // RFC-025: the strength scales `percent`, so a mean and a spread move
-    // together, as a hazier enlarger's would. × 1.0 is exact.
-    //
-    // RFC-034 adds the other half, on the same rule as halation: the amount is
-    // an area multiplier, so the veil's own scale — the blobs the field is
-    // made of, `blur` in pixels at the full tier — takes its square root.
+    const char* ref_g = std::getenv("SPK_REFERENCE_GLARE");
+    const bool legacy_glare = (ref_g && std::string(ref_g) != "0" && !std::string(ref_g).empty()) ||
+                              glare.model == "legacy";
+    if (!legacy_glare) {
+        // Phase 2: deterministic scene-luminance-driven Veiling Glare PSF
+        // (ISO 9358 / CIE 146:2002 / Spencer et al. 1995 inverse-square core +
+        // mid flare + wide veil mixture convolved with the linear print XYZ).
+        if (!glare.active || glare.amount <= 0.0 || !(glare.blur > 0.0)) { out = in; return true; }
+        Timer t(this, "scanning.glare");
+        const double long_edge = double(std::max(in.w, in.h));
+        const double r_scale = std::clamp(0.55 + 0.65 * glare.roughness, 0.5, 1.5) *
+                               std::sqrt(std::clamp(glare.amount, 0.25, 4.0));
+        const double weights[3] = {0.50, 0.32, 0.18};
+        const double sigmas_frac[3] = {0.008, 0.032, 0.125};
+        std::vector<Blur::Component> comps(3);
+        for (int k = 0; k < 3; ++k) {
+            const double sig = std::max(sigmas_frac[k] * long_edge * r_scale, 0.5);
+            for (int c = 0; c < 3; ++c) {
+                comps[k].weight[c] = weights[k];
+                comps[k].sigma[c] = sig;
+            }
+        }
+        Image veiled;
+        if (!blur_.mixture(in, comps, veiled, error)) return false;
+        const double v = 1.0 - std::exp(-0.015 * glare.amount);
+        double a[3], b[3];
+        fill3(a, 1.0 - v);
+        fill3(b, v);
+        return blur_.lincomb(in, veiled, a, b, out, error);
+    }
+
     const double percent = glare.percent * glare.amount;
     if (!glare.active || percent <= 0.0) { out = in; return true; }
     Timer t(this, "scanning.glare");
@@ -2505,9 +2784,6 @@ bool Pipeline::node_glare(const Image& in, Image& out, std::string& error) {
     // `print_seed_`: hoisted to `print_prefix`, one field per render.
     if (!lognormal_field(in.h, in.w, percent, glare.roughness * percent,
                          print_seed_, 200, false, field, error)) return false;
-    // Pixels *at the full tier*, scaled to this one: the parameter is a
-    // fraction of the frame, not of the film (see `GlareParams::blur`), so the
-    // export is exactly what it always was and the canvas is what moves.
     const double ratio = tier_ratio();
     const double radius = std::sqrt(std::max(glare.amount, 0.0));
     if (glare.blur > 0.0) {
@@ -3080,6 +3356,9 @@ bool Pipeline::film_scale_and_expose(Chain in, Chain& out, std::string& error) {
         SPK_NODE(advance_if_ok(node_upsample(cur, next, error), cur, next));
         SPK_NODE(advance_if_ok(node_exposure(cur, next, error), cur, next));
     }
+    if (reciprocity_wanted()) {
+        SPK_NODE(advance_if_ok(node_reciprocity(cur, next, error), cur, next));
+    }
     // Spectral reconstruction leaves two- and one-channel scratch planes.
     // They cannot serve the RGB blurs that follow. The last node has already
     // flushed, so discard those idle large blocks before the film's peak;
@@ -3211,6 +3490,9 @@ bool Pipeline::print_spectral(Chain in, Chain& out, std::string& error) {
         // and the paper's curves: it maps the recovered log-positive straight
         // to paper CMY, and the ordinary scan follows.
         SPK_NODE(advance_if_ok(node_minilab(cur, next, error), cur, next));
+        if (print_grain_wanted()) {
+            SPK_NODE(advance_if_ok(node_print_grain(cur, next, error), cur, next));
+        }
     } else if (!params_.io.scan_film) {
         const bool blur_enlarger = enlarger_blur_sigma() > 0.0;
         if (mask_on_) {
@@ -3235,12 +3517,18 @@ bool Pipeline::print_spectral(Chain in, Chain& out, std::string& error) {
                 SPK_NODE(advance_if_ok(node_print_curves(cur, next, error), cur, next));
             }
         }
+        if (print_grain_wanted()) {
+            SPK_NODE(advance_if_ok(node_print_grain(cur, next, error), cur, next));
+        }
     }
     SPK_NODE(advance_if_ok(node_scan_spectral(cur, next, error), cur, next));
     if (negative_hue_active_) {
         SPK_NODE(advance_if_ok(node_negative_hue(negative, cur, next, error), cur, next));
     }
     SPK_NODE(advance_if_ok(node_bw_correction(cur, next, error), cur, next));
+    if (saunderson_wanted()) {
+        SPK_NODE(advance_if_ok(node_saunderson(cur, next, error), cur, next));
+    }
     out = std::move(in);
     out.cur = std::move(cur);
     return true;

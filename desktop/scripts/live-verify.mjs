@@ -668,6 +668,12 @@ async function main() {
           globalThis.__CLEARROLL_TEST__.setParams({
             enlargerLensBlur: 2.5,
             enlargerDichroics: 'durst_digital_light',
+            paperSurface: 'glossy',
+            glareActive: true,
+            glareModel: 'veiling_psf',
+            printGrainAmount: 1.0,
+            halationBaseMaterial: 'pet',
+            exposureTimeS: 0,
           });
           return v;
         });
@@ -684,8 +690,35 @@ async function main() {
         if (portraCheck.state.params.filmStock !== 'kodak_portra_400') {
           throw new Error(`Expected kodak_portra_400, got ${portraCheck.state.params.filmStock}`);
         }
+        if (
+          portraCheck.state.params.paperSurface !== 'glossy' ||
+          portraCheck.state.params.glareModel !== 'veiling_psf' ||
+          portraCheck.state.params.printGrainAmount !== 1.0 ||
+          portraCheck.state.params.halationBaseMaterial !== 'pet'
+        ) {
+          throw new Error('Phase 2 parameters did not commit in live session');
+        }
         if (!portraStats || portraStats.checksum === bwStats.checksum) {
-          throw new Error('Portra 400 + enlarger lens blur/dichroics did not change frame output');
+          throw new Error('Portra 400 + Phase 2 optics did not change frame output');
+        }
+
+        // Phase 2 Saunderson matte surface + 30s long-exposure reciprocity failure
+        const verPhase2Matte = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.setParams({
+            paperSurface: 'matte',
+            exposureTimeS: 30,
+          });
+          return v;
+        });
+        await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verPhase2Matte, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const matteStats = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
+        if (!matteStats || (!opts.mockWeb && matteStats.checksum === portraStats.checksum)) {
+          throw new Error('Phase 2 matte surface + 30s reciprocity did not move rendered pixels');
         }
 
         const verSlide = await page.evaluate(() => {

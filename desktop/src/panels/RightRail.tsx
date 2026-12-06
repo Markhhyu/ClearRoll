@@ -38,6 +38,13 @@ import {
   ENLARGER_BLUR_RANGE,
   ENLARGER_DICHROICS,
   enlargerDichroicsLabel,
+  PAPER_SURFACES,
+  paperSurfaceLabel,
+  GLARE_MODELS,
+  glareModelLabel,
+  HALATION_BASE_MATERIALS,
+  halationBaseMaterialLabel,
+  PRINT_GRAIN_RANGE,
   SCANNER_BLUR_RANGE,
   DENSITY_GAMMA_RANGE,
   DIFFUSION_FILTER_FAMILIES,
@@ -344,7 +351,7 @@ function CameraSection() {
         />
         <span className="caption">
           {p.exposureTimeS > 0
-            ? tz('Reciprocity applies where the film profile has a table.', '片种有互易律表时会自动补偿。')
+            ? tz('Simulates stock reciprocity failure (shadow loss & colour shift).', '模拟该片种的长曝光倒易律失效（暗部衰减与色偏）。')
             : tz('0 = unknown', '0 = 未知')}
         </span>
       </div>
@@ -469,7 +476,15 @@ function FilmFormatSection() {
           setFilmFrame('135');
           setFilmSide('short');
         }
-        setParams((q) => ({ ...q, grainActive: true, halationActive: true, glareActive: true, effects: EFFECTS_DEFAULT }));
+        setParams((q) => ({
+          ...q,
+          grainActive: true,
+          halationActive: true,
+          glareActive: true,
+          glareModel: 'veiling_psf',
+          halationBaseMaterial: 'auto',
+          effects: EFFECTS_DEFAULT,
+        }));
       }}
       resetHelp={t('helpResetFilmFormat')}
       menu={[
@@ -598,13 +613,37 @@ function FilmFormatSection() {
         <>
           {strength(t('filmHalationStrength'), 'halation', p.halationActive)}
           {strength(t('filmScatterStrength'), 'scatter', p.halationActive)}
+          <PillMenu
+            label={tz('Base material', '片基材质')}
+            value={p.halationBaseMaterial}
+            options={HALATION_BASE_MATERIALS.map((v) => ({ value: v, label: halationBaseMaterialLabel(v) }))}
+            onChange={(v) => setParams((q) => ({ ...q, halationBaseMaterial: v }))}
+            display={halationBaseMaterialLabel(p.halationBaseMaterial)}
+            disabled={!p.halationActive}
+            reason={t('reasonEffectOff')}
+            testId="halation-base-material"
+          />
           <ScrubSlider label={t('filmHighlightBoost')} value={e.highlightBoost} range={[0, 8]} snap={0.5} format={(v) => v.toFixed(1)} disabled={!p.halationActive} onChange={(v) => setE({ highlightBoost: v })} />
           <ToggleRow label={t('filmCouplers')} on={e.couplersActive} onChange={(v) => setE({ couplersActive: v })} />
           {strength(t('filmCouplersStrength'), 'couplers', e.couplersActive)}
         </>
       )}
       <ToggleRow label={t('filmGlare')} on={p.glareActive} disabled={!p.printEffects} reason={t('reasonPrintEffectsOff')} onChange={(v) => setParams((q) => ({ ...q, glareActive: v }))} />
-      {decouple && strength(t('filmGlareStrength'), 'glare', p.glareActive && p.printEffects)}
+      {decouple && (
+        <>
+          {strength(t('filmGlareStrength'), 'glare', p.glareActive && p.printEffects)}
+          <PillMenu
+            label={tz('Glare model', '眩光光学模型')}
+            value={p.glareModel}
+            options={GLARE_MODELS.map((v) => ({ value: v, label: glareModelLabel(v) }))}
+            onChange={(v) => setParams((q) => ({ ...q, glareModel: v }))}
+            display={glareModelLabel(p.glareModel)}
+            disabled={!p.glareActive || !p.printEffects}
+            reason={t('reasonPrintEffectsOff')}
+            testId="glare-model"
+          />
+        </>
+      )}
     </Section>
   );
 }
@@ -757,7 +796,8 @@ function ImagingSection() {
     diffusionFilter: DIFFUSION_FILTER_DEFAULT,
     lensCharacter: LENS_CHARACTER_DEFAULT,
     scannerWhiteCorrection: false, scannerBlackCorrection: false, scannerLensBlur: 0,
-    enlargerLensBlur: 0, enlargerDichroics: 'custom', overscanCarrier: 'none',
+    enlargerLensBlur: 0, enlargerDichroics: 'custom',
+    paperSurface: 'off', printGrainAmount: 0, overscanCarrier: 'none',
   });
   return (
     <Section
@@ -936,6 +976,28 @@ function ImagingSection() {
         onChange={(v) => set({ enlargerDichroics: v })}
         display={enlargerDichroicsLabel(p.enlargerDichroics)}
         testId="enlarger-dichroics"
+      />
+      <PillMenu
+        label={tz('Paper surface', '相纸表面光学')}
+        value={p.paperSurface}
+        options={PAPER_SURFACES.map((v) => ({ value: v, label: paperSurfaceLabel(v) }))}
+        onChange={(v) => set({ paperSurface: v })}
+        display={paperSurfaceLabel(p.paperSurface)}
+        disabled={!p.printEffects || p.scanFilm || p.digitalIntermediate}
+        reason={tz('Available for optical paper prints only.', '仅在实体相纸印放模式下可用。')}
+        testId="paper-surface"
+      />
+      <ScrubSlider
+        label={tz('Print paper grain', '相纸 / 2383 微颗粒')}
+        value={p.printGrainAmount}
+        range={[...PRINT_GRAIN_RANGE] as [number, number]}
+        zero={0}
+        snap={0.1}
+        format={(v) => v.toFixed(1)}
+        onChange={(v) => set({ printGrainAmount: v })}
+        disabled={!p.printEffects || p.scanFilm || p.digitalIntermediate}
+        reason={tz('Available for optical print & 2383 print stock.', '仅在相纸或 2383 印片模式下可用。')}
+        testId="print-grain-amount"
       />
       <PillMenu
         label={tz('Film carrier', '片夹')}

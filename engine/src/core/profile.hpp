@@ -73,6 +73,8 @@ struct ReciprocityTable {
 struct ProfileInfo {
     std::string stock, name, type = "negative", support = "film", stage = "filming";
     std::string use = "still", antihalation = "weak", target_print;
+    std::string base_material;
+    double base_thickness_um = 0.0;
     std::string channel_model = "color", densitometer = "status_M";
     double log_sensitivity_density_over_min = 0.2;
     std::string reference_illuminant = "D55", viewing_illuminant = "D50";

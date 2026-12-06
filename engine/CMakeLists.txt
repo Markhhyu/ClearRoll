@@ -84,6 +84,7 @@ add_library(spektralab_core STATIC
     src/core/print_lut.cpp
     src/core/printing.cpp
     src/core/profile.cpp
+    src/core/reciprocity.cpp
     src/core/setup_cache.cpp
     src/core/spectral.cpp
 )
@@ -148,6 +149,10 @@ if(BUILD_TESTING)
     add_executable(spk_diffusion_psf tests/diffusion_psf.cpp)
     target_link_libraries(spk_diffusion_psf PRIVATE spektralab_core)
     add_test(NAME spk_diffusion_psf COMMAND spk_diffusion_psf)
+
+    add_executable(spk_phase2_core tests/phase2_core.cpp)
+    target_link_libraries(spk_phase2_core PRIVATE spektralab_core)
+    add_test(NAME spk_phase2_core COMMAND spk_phase2_core "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 endif()
 
 if(SPEKTRALAB_PORTABLE_BACKEND)
@@ -194,8 +199,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_print_exposure spk_cam16ucs_compress
             spk_cctf_encode_matrix spk_to_rgba16
             spk_view_grade spk_view_grade_float spk_view_grade_di spk_view_geometry spk_view_pack spk_view_cam16 spk_view_pair spk_view_local_adjust
-            spk_grain_layers spk_grain_layer_one spk_grain_simple
-            spk_lognormal_field spk_rng_probe spk_mul spk_glare_add
+            spk_grain_layers spk_grain_layer_one spk_grain_layer_delta spk_grain_simple spk_print_grain
+            spk_lognormal_field spk_rng_probe spk_mul spk_glare_add spk_saunderson spk_reciprocity
             spk_reduce_max spk_boost spk_highlight_headroom spk_bw_correct spk_edr spk_cctf_decode
             spk_zoom_bilinear_mirror spk_geometry_resample_df
             spk_lut3d_trilinear spk_di_normalise spk_di_encode spk_scene_latitude

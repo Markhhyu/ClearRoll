@@ -646,6 +646,9 @@ private:
     /// and the ones the print side's two sharpening nodes use.
     double lens_blur_sigma() const;
     double enlarger_blur_sigma() const;
+    double print_grain_blur_sigma() const;
+    bool print_grain_wanted() const;
+    bool saunderson_wanted() const;
     double scanner_blur_sigma() const;
     double unsharp_sigma() const;
     /// `source_long_edge_ / frame_long_edge_`: the full tier's long edge over
@@ -660,6 +663,8 @@ private:
     bool node_auto_exposure(const Image& in, Image& out, std::string& error);
     bool node_upsample(const Image& in, Image& out, std::string& error);
     bool node_exposure(const Image& in, Image& out, std::string& error);
+    bool reciprocity_wanted() const;
+    bool node_reciprocity(const Image& in, Image& out, std::string& error);
 #if defined(SPK_VULKAN_BACKEND)
     bool node_upsample_expose(const Image& in, Image& out, std::string& error);
     bool node_log_and_film_curves(const Image& in, bool write_log, Image& out_log, Image& out_cur, std::string& error);
@@ -693,6 +698,8 @@ private:
     bool node_enlarger_linear_blur(const Image& in, bool input_is_log, Image& out, std::string& error);
     bool node_print_exposure(const Image& in, Image& out, std::string& error);
     bool node_print_curves(const Image& in, Image& out, std::string& error);
+    bool node_print_grain(const Image& in, Image& out, std::string& error);
+    bool node_saunderson(const Image& in, Image& out, std::string& error);
 
     // RFC-023's Scene Latitude Mapping (`scene_latitude.cpp`): pointwise,
     // before `node_upsample`, and not dispatched at all while it is off.
@@ -827,6 +834,7 @@ private:
         gpu::BufferRef grain_streams;
         gpu::BufferRef grain_shape_x, grain_shape_inv, grain_shape_y;
         size_t grain_shape_k = 0;
+        gpu::BufferRef reciprocity_lut;
 
         gpu::BufferRef print_curve_x, print_curve_inv, print_curve_y;
         size_t print_curve_k = 0;
@@ -872,6 +880,9 @@ private:
     // measured grain, exactly.
     double dev_grain_scale_ = 1.0;
     double dev_base_fog_delta_[3] = {0.0, 0.0, 0.0};
+    double reciprocity_ref_rgb_[3] = {0.184, 0.184, 0.184};
+    bool reciprocity_is_bw_ = false;
+    double saunderson_view_xyz_[3] = {0.95047, 1.0, 1.08883};
     bool coupler_donor_langmuir_ = false;
     bool coupler_receiver_langmuir_ = false;
     // The print's hue, from the negative (core/negative_hue.hpp, ported from the

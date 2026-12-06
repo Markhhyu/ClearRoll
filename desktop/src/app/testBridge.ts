@@ -181,6 +181,11 @@ export interface ClearRollTestStateSnapshot {
     scanFilm: boolean;
     noFilm: boolean;
     exposureCompensationEV: number;
+    exposureTimeS: number;
+    paperSurface: string;
+    glareModel: string;
+    printGrainAmount: number;
+    halationBaseMaterial: string;
     lensCorrection: boolean;
   };
   geometry: Pick<Geometry, 'crop' | 'angle' | 'quarterTurns' | 'flipH' | 'flipV'>;
@@ -494,6 +499,11 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
       scanFilm: s.sidecar.params.scanFilm,
       noFilm: s.sidecar.noFilm,
       exposureCompensationEV: s.sidecar.params.exposureCompensationEV,
+      exposureTimeS: s.sidecar.params.exposureTimeS,
+      paperSurface: s.sidecar.params.paperSurface,
+      glareModel: s.sidecar.params.glareModel,
+      printGrainAmount: s.sidecar.params.printGrainAmount,
+      halationBaseMaterial: s.sidecar.params.halationBaseMaterial,
       lensCorrection: s.sidecar.decode.lensCorrection,
     },
     geometry: {
