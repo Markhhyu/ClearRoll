@@ -197,7 +197,7 @@ fn payload_limit(kind: &str, path: &str) -> (u64, &'static str) {
 
 fn validate_manifest(manifest: &Value) -> Result<(), String> {
     if manifest.get("schemaVersion").and_then(Value::as_u64) != Some(1) {
-        return Err("pack needs a newer SpektraLab (schemaVersion > 1)".into());
+        return Err("pack needs a newer ClearRoll (schemaVersion > 1)".into());
     }
     let id = required_text(manifest, "id", "manifest")?;
     if !valid_id(id) { return Err(format!("manifest: invalid id '{id}'")); }

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // live-verify.mjs — launches an installed ClearRoll binary (or Vite mock-web)
-// in an isolated profile with WebView2 CDP + CLARROLL_TEST_BRIDGE=1, drives a
-// real end-to-end editing and export verification suite, and writes screenshots +
-// report.json + report.md without touching the user's real ClearRoll profile.
+// in an isolated profile with WebView2 CDP + CLEARROLL_TEST_BRIDGE=1, drives a
+// modular end-to-end editing, geometry, mask, batch, and performance verification
+// suite, and writes screenshots + report.json + report.md + acceptance-measurements.json
+// without touching the user's real ClearRoll profile.
 
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,9 +14,34 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = resolve(desktopDir, '..');
+const ALL_SUITES = ['smoke', 'film', 'geometry', 'masks', 'batch', 'perf'];
+
+function parseSuites(raw) {
+  if (!raw || raw === 'smoke') return new Set(['smoke']);
+  if (raw === 'all') return new Set(ALL_SUITES);
+  const chosen = new Set();
+  for (const part of String(raw).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) {
+    if (part === 'all') return new Set(ALL_SUITES);
+    if (!ALL_SUITES.includes(part)) {
+      throw new Error(`Unknown --suite entry '${part}'. Valid: ${ALL_SUITES.join(', ')}, all`);
+    }
+    chosen.add(part);
+  }
+  return chosen.size ? chosen : new Set(['smoke']);
+}
 
 function parseArgs(argv) {
-  const opts = { exe: null, photo: null, out: null, mockWeb: false, keepData: false, timeoutMs: 45_000 };
+  const opts = {
+    exe: null,
+    photo: null,
+    out: null,
+    mockWeb: false,
+    keepData: false,
+    timeoutMs: 45_000,
+    suiteRaw: 'smoke',
+    auditCommit: null,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--exe') opts.exe = argv[++i];
@@ -24,16 +50,21 @@ function parseArgs(argv) {
     else if (a === '--mock-web') opts.mockWeb = true;
     else if (a === '--keep-data') opts.keepData = true;
     else if (a === '--timeout-ms') opts.timeoutMs = Number(argv[++i]) || 45_000;
+    else if (a === '--suite') opts.suiteRaw = argv[++i] ?? 'smoke';
+    else if (a === '--audit-commit') opts.auditCommit = argv[++i] ?? null;
     else if (a === '--help' || a === '-h') {
       console.log(`Usage: node scripts/live-verify.mjs [options]
-  --exe <path>      Path to installed ClearRoll / spektralab.exe
-  --photo <path>    Path to a real RAW/TIFF/JPEG photo (optional; generates synthetic TIFF if omitted)
-  --out <dir>       Output directory for report & screenshots (default: temp dir)
-  --mock-web        Run takeover check against Vite dev server (?testBridge=1) instead of native exe
-  --keep-data       Preserve isolated temp AppData/WebView2 directory after exit`);
+  --exe <path>         Path to installed clearroll.exe / spektralab.exe
+  --photo <path>       Path to a real RAW/TIFF/JPEG photo (optional; generates synthetic TIFF if omitted)
+  --out <dir>          Output directory for report, measurements & screenshots (default: temp dir)
+  --suite <csv|all>    Comma-separated suites: ${ALL_SUITES.join(',')},all (default: smoke)
+  --audit-commit <sha> Git commit SHA recorded in acceptance-measurements.json
+  --mock-web           Run against Vite mock-web (?testBridge=1) instead of native exe
+  --keep-data          Preserve isolated temp AppData/WebView2 directory after exit`);
       process.exit(0);
     }
   }
+  opts.suites = parseSuites(opts.suiteRaw);
   return opts;
 }
 
@@ -55,7 +86,7 @@ function findRegistryInstallCandidates() {
       if (match) {
         const dir = match[1].trim().replace(/^"+|"+$/g, '');
         if (dir) {
-          out.push(join(dir, 'spektralab.exe'), join(dir, 'ClearRoll.exe'));
+          out.push(join(dir, 'clearroll.exe'), join(dir, 'ClearRoll.exe'), join(dir, 'spektralab.exe'));
         }
       }
     } catch {
@@ -73,15 +104,23 @@ function findInstalledExe(explicit) {
   const candidates = process.platform === 'win32'
     ? [
         ...findRegistryInstallCandidates(),
+        join(process.env.LOCALAPPDATA ?? '', 'ClearRoll', 'clearroll.exe'),
+        join(process.env.LOCALAPPDATA ?? '', 'Programs', 'ClearRoll', 'clearroll.exe'),
+        'C:\\Program Files\\ClearRoll\\clearroll.exe',
         join(process.env.LOCALAPPDATA ?? '', 'ClearRoll', 'spektralab.exe'),
         join(process.env.LOCALAPPDATA ?? '', 'Programs', 'ClearRoll', 'spektralab.exe'),
         'C:\\Program Files\\ClearRoll\\spektralab.exe',
         'C:\\Program Files\\ClearRoll\\ClearRoll.exe',
+        join(desktopDir, 'src-tauri', 'target', 'release', 'clearroll.exe'),
+        join(desktopDir, 'src-tauri', 'target', 'debug', 'clearroll.exe'),
         join(desktopDir, 'src-tauri', 'target', 'release', 'spektralab.exe'),
         join(desktopDir, 'src-tauri', 'target', 'debug', 'spektralab.exe'),
       ]
     : [
+        '/usr/bin/clearroll',
         '/usr/bin/spektralab',
+        join(desktopDir, 'src-tauri', 'target', 'release', 'clearroll'),
+        join(desktopDir, 'src-tauri', 'target', 'debug', 'clearroll'),
         join(desktopDir, 'src-tauri', 'target', 'release', 'spektralab'),
         join(desktopDir, 'src-tauri', 'target', 'debug', 'spektralab'),
       ];
@@ -125,14 +164,26 @@ function allocatePort() {
   });
 }
 
-/** Deterministic 640x480 uncompressed baseline RGB TIFF with multi-tone chart + gradients. */
-function writeSyntheticTiff(filePath) {
+function resolveGitCommit(explicit) {
+  if (explicit && /^[a-fA-F0-9]{40}$/.test(explicit)) return explicit;
+  try {
+    return execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return '0000000000000000000000000000000000000000';
+  }
+}
+
+/** Deterministic 640x480 uncompressed TIFF with asymmetric corners + greyscale wedge + 4x3 colour patches. */
+function writeSyntheticTiff(filePath, variant = 0) {
   const W = 640;
   const H = 480;
   const numTags = 9;
   const headerSize = 8;
   const ifdSize = 2 + numTags * 12 + 4;
-  const bpsOffset = headerSize + ifdSize; // 6 bytes for [8, 8, 8]
+  const bpsOffset = headerSize + ifdSize;
   const pixelOffset = bpsOffset + 6;
   const pixelBytes = W * H * 3;
   const buf = Buffer.alloc(pixelOffset + pixelBytes);
@@ -151,33 +202,41 @@ function writeSyntheticTiff(filePath) {
     buf.writeUInt32LE(val, pos + 8);
     pos += 12;
   };
-  tag(256, 4, 1, W); // ImageWidth
-  tag(257, 4, 1, H); // ImageLength
-  tag(258, 3, 3, bpsOffset); // BitsPerSample
-  tag(259, 3, 1, 1); // Compression = None
-  tag(262, 3, 1, 2); // Photometric = RGB
-  tag(273, 4, 1, pixelOffset); // StripOffsets
-  tag(277, 3, 1, 3); // SamplesPerPixel
-  tag(278, 4, 1, H); // RowsPerStrip
-  tag(279, 4, 1, pixelBytes); // StripByteCounts
-  buf.writeUInt32LE(0, pos); // Next IFD
+  tag(256, 4, 1, W);
+  tag(257, 4, 1, H);
+  tag(258, 3, 3, bpsOffset);
+  tag(259, 3, 1, 1);
+  tag(262, 3, 1, 2);
+  tag(273, 4, 1, pixelOffset);
+  tag(277, 3, 1, 3);
+  tag(278, 4, 1, H);
+  tag(279, 4, 1, pixelBytes);
+  buf.writeUInt32LE(0, pos);
 
   buf.writeUInt16LE(8, bpsOffset);
   buf.writeUInt16LE(8, bpsOffset + 2);
   buf.writeUInt16LE(8, bpsOffset + 4);
 
+  const shift = (variant * 23) % 45;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const idx = pixelOffset + (y * W + x) * 3;
       const nx = x / (W - 1);
       const ny = y / (H - 1);
-      // 4x3 colour patches in center + smooth gradient frame
-      let r = Math.round(40 + 180 * nx);
-      let g = Math.round(50 + 160 * ny);
-      let b = Math.round(60 + 150 * (1 - nx * 0.6));
-      if (nx > 0.15 && nx < 0.85 && ny > 0.15 && ny < 0.85) {
+      let r = Math.min(255, Math.round(32 + 190 * nx + shift * 0.4));
+      let g = Math.min(255, Math.round(40 + 165 * ny));
+      let b = Math.min(255, Math.round(50 + 155 * (1 - nx * 0.6)));
+      // Asymmetric markers for orientation & crop/rotation validation:
+      if (nx < 0.22 && ny < 0.22) {
+        r = 245; g = 180; b = 60; // Bright warm top-left anchor
+      } else if (nx > 0.78 && ny > 0.78) {
+        r = 18; g = 32; b = 78; // Dark cool bottom-right anchor
+      } else if (ny > 0.86) {
+        const gStep = Math.round(255 * Math.floor(nx * 11) / 10);
+        r = gStep; g = gStep; b = gStep;
+      } else if (nx > 0.15 && nx < 0.85 && ny > 0.15 && ny < 0.82) {
         const col = Math.floor(((nx - 0.15) / 0.7) * 4);
-        const row = Math.floor(((ny - 0.15) / 0.7) * 3);
+        const row = Math.floor(((ny - 0.15) / 0.67) * 3);
         const id = row * 4 + col;
         r = [210, 48, 44, 224, 172, 62, 218, 92, 36, 130, 195, 240][id] ?? r;
         g = [58, 178, 96, 188, 72, 175, 118, 92, 36, 130, 195, 240][id] ?? g;
@@ -255,6 +314,34 @@ async function waitForMockWebReady(url, timeoutMs) {
   throw new Error(`Vite dev server did not become ready at ${url}`);
 }
 
+async function waitForIdleRender(page, timeoutMs, quietMs = 550) {
+  const started = Date.now();
+  let lastVersion = -1;
+  let stableSince = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const st = await page.evaluate(() => {
+      const s = globalThis.__CLEARROLL_TEST__.getState();
+      return {
+        imageVersion: s.imageVersion,
+        developing: s.developing,
+        redecoding: s.redecoding,
+        batchExporting: s.batchExporting,
+      };
+    });
+    if (st.developing || st.redecoding || st.batchExporting) {
+      lastVersion = st.imageVersion;
+      stableSince = Date.now();
+    } else if (st.imageVersion !== lastVersion) {
+      lastVersion = st.imageVersion;
+      stableSince = Date.now();
+    } else if (Date.now() - stableSince >= quietMs) {
+      return st.imageVersion;
+    }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  return lastVersion;
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const outDir = opts.out ? resolve(opts.out) : mkdtempSync(join(os.tmpdir(), 'clearroll-live-verify-'));
@@ -264,18 +351,23 @@ async function main() {
   mkdirSync(exportDir, { recursive: true });
 
   const steps = [];
-  const record = async (name, fn) => {
+  const perfMetrics = {};
+  const record = async (name, suite, fn) => {
     const t0 = Date.now();
     try {
       const detail = await fn();
-      steps.push({ name, status: 'PASS', ms: Date.now() - t0, detail });
-      console.log(`[PASS] ${name} (${Date.now() - t0} ms)`);
+      steps.push({ name, suite, status: 'PASS', ms: Date.now() - t0, detail });
+      console.log(`[PASS] [${suite}] ${name} (${Date.now() - t0} ms)`);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      steps.push({ name, status: 'FAIL', ms: Date.now() - t0, error: message });
-      console.error(`[FAIL] ${name}: ${message}`);
+      steps.push({ name, suite, status: 'FAIL', ms: Date.now() - t0, error: message });
+      console.error(`[FAIL] [${suite}] ${name}: ${message}`);
       throw e;
     }
+  };
+  const skipStep = (name, suite, detail) => {
+    steps.push({ name, suite, status: 'SKIP', ms: 0, detail });
+    console.log(`[SKIP] [${suite}] ${name}: ${detail}`);
   };
 
   let appProc = null;
@@ -283,6 +375,43 @@ async function main() {
   let page = null;
   let targetExe = opts.mockWeb ? 'vite:mock-web' : null;
   const pageErrors = [];
+  let finalTelemetry = null;
+  let reportWritten = false;
+  const reportPath = join(outDir, 'report.json');
+  const writeReports = () => {
+    if (!steps.length) return;
+    const report = {
+      generatedAt: new Date().toISOString(),
+      mode: opts.mockWeb ? 'mock-web' : 'live-desktop',
+      suites: [...opts.suites],
+      executable: targetExe,
+      outDir,
+      steps,
+      perfMetrics,
+      telemetry: finalTelemetry,
+    };
+    writeFileSync(reportPath, JSON.stringify(report, null, 2));
+
+    const lines = [
+      '# ClearRoll Live Verification Report',
+      '',
+      `- **Mode**: \`${report.mode}\``,
+      `- **Suites**: \`${report.suites.join(', ')}\``,
+      `- **Executable**: \`${targetExe}\``,
+      `- **Renderer**: \`${finalTelemetry?.telemetry?.renderer?.backend ?? 'unknown'}\` (${finalTelemetry?.telemetry?.renderer?.displayPrecision ?? 'unknown'}, maxTexture=${finalTelemetry?.telemetry?.renderer?.maxTexture ?? 'n/a'})`,
+      `- **Total Renders**: ${finalTelemetry?.telemetry?.renderCount ?? 0} (GPU histogram hits: ${finalTelemetry?.telemetry?.gpuHistogramCount ?? 0})`,
+      `- **Runtime Errors**: ${finalTelemetry?.telemetry?.errorCount ?? 0}`,
+      '',
+      '## Checks',
+      '| Suite | Step | Status | Duration |',
+      '| :--- | :--- | :---: | ---: |',
+      ...steps.map((s) => `| ${s.suite} | ${s.name} | **${s.status}** | ${s.ms} ms |`),
+      '',
+      `Artifacts saved in: \`${outDir}\``,
+    ];
+    writeFileSync(join(outDir, 'report.md'), lines.join('\n'));
+    reportWritten = true;
+  };
 
   try {
     if (opts.mockWeb) {
@@ -325,7 +454,13 @@ async function main() {
     } else {
       targetExe = findInstalledExe(opts.exe);
       const port = await allocatePort();
-      const extraArgs = [process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, `--remote-debugging-port=${port}`]
+      const extraArgs = [
+        process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
+        `--remote-debugging-port=${port}`,
+        '--disable-background-timer-throttling',
+        '--disable-renderer-backgrounding',
+        '--disable-backgrounding-occluded-windows',
+      ]
         .filter(Boolean)
         .join(' ');
       appProc = spawn(targetExe, [], {
@@ -344,34 +479,44 @@ async function main() {
     }
 
     let photoPath = '/mock/Roll 01/L1000001.DNG';
+    let batchPaths = ['/mock/Roll 01/L1000001.DNG', '/mock/Roll 01/DSC_0002.NEF', '/mock/Roll 01/DSC_0004.ARW'];
     if (!opts.mockWeb) {
-      photoPath = opts.photo ? resolve(opts.photo) : join(profileDir, 'synthetic-chart.tif');
-      if (!opts.photo) writeSyntheticTiff(photoPath);
+      photoPath = opts.photo ? resolve(opts.photo) : join(profileDir, 'synthetic-chart-0.tif');
+      if (!opts.photo) writeSyntheticTiff(photoPath, 0);
+      const p1 = join(profileDir, 'synthetic-chart-1.tif');
+      const p2 = join(profileDir, 'synthetic-chart-2.tif');
+      writeSyntheticTiff(p1, 1);
+      writeSyntheticTiff(p2, 2);
+      batchPaths = [photoPath, p1, p2];
     } else if (opts.photo) {
       photoPath = opts.photo;
     }
 
     let initialStats = null;
-    await record('1. Attach & Host Ready', async () => {
+    await record('Attach & Host Ready', 'smoke', async () => {
       const state = await page.evaluate(
         (t) => globalThis.__CLEARROLL_TEST__.waitForHostReady(t),
         opts.timeoutMs,
       );
       return {
         exe: targetExe,
+        bridgeVersion: await page.evaluate(() => globalThis.__CLEARROLL_TEST__.version),
         hostVersion: state.hello?.hostVersion ?? 'unknown',
         device: state.hello?.device ?? 'mock',
         catalogStocks: state.catalogSummary.totalStocks,
       };
     });
 
-    await record('2. Open Photograph & First Render', async () => {
+    await record('Open Photograph & First Render', 'smoke', async () => {
+      const tOpen = Date.now();
       const beforeVer = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
       await page.evaluate((p) => globalThis.__CLEARROLL_TEST__.openPaths([p]), photoPath);
       const state = await page.evaluate(
         ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
         [beforeVer, opts.timeoutMs],
       );
+      perfMetrics.open_to_live_ms = Date.now() - tOpen;
+      if (state.print?.ms != null) perfMetrics.live_render_ms = state.print.ms;
       initialStats = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
       if (!initialStats || initialStats.nonZeroPixels === 0 || initialStats.stdDevLuma <= 0.001) {
         throw new Error(`Rendered image looks blank or flat: ${JSON.stringify(initialStats)}`);
@@ -386,93 +531,335 @@ async function main() {
       };
     });
 
-    await record('3. Switch Film Stock', async () => {
-      const cur = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState());
-      const nextFilm = cur.catalogSummary.filmStocks.find((id) => id !== cur.params.filmStock);
-      if (!nextFilm) throw new Error('No alternate film stock found in catalog');
-      await page.evaluate((stock) => {
-        globalThis.__CLEARROLL_TEST__.selectFilmStock(stock);
-      }, nextFilm);
-      const after = await page.evaluate(
-        ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
-        [cur.imageVersion, opts.timeoutMs],
-      );
-      const stats = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
-      if (!stats || stats.checksum === initialStats.checksum) {
-        throw new Error(`Switching film stock (${nextFilm}) produced identical pixels.`);
-      }
-      await page.screenshot({ path: join(outDir, '02-film-switch.png') });
-      return { filmStock: after.params.filmStock, stats };
-    });
-
-    await record('4. Interactive Exposure Drag & Preview Tier', async () => {
-      const before = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
-      let lastVersion = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
-      await page.evaluate(() => globalThis.__CLEARROLL_TEST__.beginGesture());
-      for (const ev of [0.5, 1.0, 1.5]) {
-        await page.evaluate((val) => globalThis.__CLEARROLL_TEST__.setExposure(val), ev);
-        const nextState = await page.evaluate(
+    if (opts.suites.has('smoke')) {
+      await record('Switch Film Stock', 'smoke', async () => {
+        await waitForIdleRender(page, opts.timeoutMs);
+        const { curVer, nextFilm } = await page.evaluate(() => {
+          const cur = globalThis.__CLEARROLL_TEST__.getState();
+          const pick = cur.catalogSummary.filmStocks.find((id) => id !== cur.params.filmStock);
+          if (!pick) throw new Error('No alternate film stock found in catalog');
+          globalThis.__CLEARROLL_TEST__.selectFilmStock(pick);
+          return { curVer: cur.imageVersion, nextFilm: pick };
+        });
+        const after = await page.evaluate(
           ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
-          [lastVersion, opts.timeoutMs],
+          [curVer, opts.timeoutMs],
         );
-        lastVersion = nextState.imageVersion;
-      }
-      const after = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
-      if (!after || after.meanLuma <= before.meanLuma) {
-        throw new Error(`Exposure +1.5 EV did not brighten image (before=${before?.meanLuma}, after=${after?.meanLuma})`);
-      }
-      await page.screenshot({ path: join(outDir, '03-exposure-drag.png') });
-      return { beforeMeanLuma: before.meanLuma, afterMeanLuma: after.meanLuma };
-    });
-
-    await record('5. UI Module Switch (Library <-> Edit)', async () => {
-      await page.locator('[data-testid="module-library"]').click();
-      await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getState().module === 'library');
-      await page.screenshot({ path: join(outDir, '04-library-view.png') });
-      await page.locator('[data-testid="module-develop"]').click();
-      await page.waitForFunction(
-        () => {
-          const s = globalThis.__CLEARROLL_TEST__.getState();
-          return s.module === 'develop' && Boolean(s.engineSession) && !s.developing && !s.redecoding;
-        },
-        undefined,
-        { timeout: opts.timeoutMs },
-      );
-      return { ok: true };
-    });
-
-    if (opts.mockWeb) {
-      steps.push({
-        name: '6. Real File Export (JPEG & TIFF)',
-        status: 'SKIP',
-        ms: 0,
-        detail: 'Skipped disk file verification in --mock-web mode',
+        await waitForIdleRender(page, opts.timeoutMs);
+        const stats = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
+        if (!stats || stats.checksum === initialStats.checksum) {
+          throw new Error(`Switching film stock (${nextFilm}) produced identical pixels.`);
+        }
+        await page.screenshot({ path: join(outDir, '02-film-switch.png') });
+        return { filmStock: after.params.filmStock, stats };
       });
-    } else {
-      await record('6. Real File Export (JPEG & TIFF)', async () => {
-        const jpegOut = await page.evaluate(
-          (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'jpeg', quality: 92 }),
-          exportDir,
-        );
-        if (jpegOut.kind !== 'written') throw new Error(`JPEG export failed: ${JSON.stringify(jpegOut)}`);
-        const jpegBytes = checkImageMagic(jpegOut.path, 'jpeg');
 
-        const tiffOut = await page.evaluate(
-          (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'tiff' }),
-          exportDir,
-        );
-        if (tiffOut.kind !== 'written') throw new Error(`TIFF export failed: ${JSON.stringify(tiffOut)}`);
-        const tiffBytes = checkImageMagic(tiffOut.path, 'tiff');
+      await record('Interactive Exposure Drag & Preview Tier', 'smoke', async () => {
+        await waitForIdleRender(page, opts.timeoutMs);
+        const before = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
+        let lastVersion = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.beginGesture());
+        const tSlide0 = Date.now();
+        for (const ev of [0.5, 1.0, 1.5]) {
+          await page.evaluate((val) => globalThis.__CLEARROLL_TEST__.setExposure(val), ev);
+          const nextState = await page.evaluate(
+            ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+            [lastVersion, opts.timeoutMs],
+          );
+          lastVersion = nextState.imageVersion;
+        }
+        perfMetrics.slider_fit_ms = Math.round((Date.now() - tSlide0) / 3);
+        const after = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
+        if (!after || after.meanLuma <= before.meanLuma) {
+          throw new Error(`Exposure +1.5 EV did not brighten image (before=${before?.meanLuma}, after=${after?.meanLuma})`);
+        }
+        await page.screenshot({ path: join(outDir, '03-exposure-drag.png') });
+        return { beforeMeanLuma: before.meanLuma, afterMeanLuma: after.meanLuma };
+      });
 
+      await record('UI Module Switch (Library <-> Edit)', 'smoke', async () => {
+        await page.locator('[data-testid="module-library"]').click();
+        await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getState().module === 'library');
+        await page.screenshot({ path: join(outDir, '04-library-view.png') });
+        await page.locator('[data-testid="module-develop"]').click();
+        await page.waitForFunction(
+          () => {
+            const s = globalThis.__CLEARROLL_TEST__.getState();
+            return s.module === 'develop' && Boolean(s.engineSession) && !s.developing && !s.redecoding;
+          },
+          undefined,
+          { timeout: opts.timeoutMs },
+        );
+        return { ok: true };
+      });
+
+      if (opts.mockWeb) {
+        skipStep('Real File Export (JPEG & TIFF)', 'smoke', 'Skipped disk file verification in --mock-web mode');
+      } else {
+        await record('Real File Export (JPEG & TIFF)', 'smoke', async () => {
+          const jpegOut = await page.evaluate(
+            (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'jpeg', quality: 92 }),
+            exportDir,
+          );
+          if (jpegOut.kind !== 'written') throw new Error(`JPEG export failed: ${JSON.stringify(jpegOut)}`);
+          const jpegBytes = checkImageMagic(jpegOut.path, 'jpeg');
+
+          const tTiff = Date.now();
+          const tiffOut = await page.evaluate(
+            (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'tiff' }),
+            exportDir,
+          );
+          if (tiffOut.kind !== 'written') throw new Error(`TIFF export failed: ${JSON.stringify(tiffOut)}`);
+          perfMetrics.tiff16_export_ms = Date.now() - tTiff;
+          const tiffBytes = checkImageMagic(tiffOut.path, 'tiff');
+
+          return {
+            jpeg: { path: jpegOut.path, width: jpegOut.width, height: jpegOut.height, bytes: jpegBytes },
+            tiff: { path: tiffOut.path, width: tiffOut.width, height: tiffOut.height, bytes: tiffBytes },
+          };
+        });
+      }
+    }
+
+    if (opts.suites.has('film')) {
+      await record('B&W, Slide & Phase 1 Physics Controls', 'film', async () => {
+        await waitForIdleRender(page, opts.timeoutMs);
+        const verBw = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.resetAdjustments();
+          globalThis.__CLEARROLL_TEST__.resetParams();
+          globalThis.__CLEARROLL_TEST__.selectFilmStock('ilford_hp5_plus_400');
+          globalThis.__CLEARROLL_TEST__.setParams({
+            cameraFilter: 'w25',
+            development: { active: true, pushStops: 1.5 },
+          });
+          return v;
+        });
+        await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verBw, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const bwCheck = await page.evaluate(() => ({
+          state: globalThis.__CLEARROLL_TEST__.getState(),
+          stats: globalThis.__CLEARROLL_TEST__.sampleFrameStats(),
+        }));
+        const bwStats = bwCheck.stats;
+        if (bwCheck.state.params.filmStock !== 'ilford_hp5_plus_400') {
+          throw new Error(`Expected ilford_hp5_plus_400, got ${bwCheck.state.params.filmStock}`);
+        }
+        if (!bwStats) throw new Error('Missing frame stats for B&W render');
+        if (!opts.mockWeb && bwStats.maxChannelSpread > 0.05) {
+          throw new Error(`B&W HP5+ render is not neutral: maxChannelSpread=${bwStats.maxChannelSpread}`);
+        }
+
+        const verPortra = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.selectFilmStock('kodak_portra_400');
+          globalThis.__CLEARROLL_TEST__.setParams({
+            enlargerLensBlur: 2.5,
+            enlargerDichroics: 'durst_digital_light',
+          });
+          return v;
+        });
+        await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verPortra, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const portraCheck = await page.evaluate(() => ({
+          state: globalThis.__CLEARROLL_TEST__.getState(),
+          stats: globalThis.__CLEARROLL_TEST__.sampleFrameStats(),
+        }));
+        const portraStats = portraCheck.stats;
+        if (portraCheck.state.params.filmStock !== 'kodak_portra_400') {
+          throw new Error(`Expected kodak_portra_400, got ${portraCheck.state.params.filmStock}`);
+        }
+        if (!portraStats || portraStats.checksum === bwStats.checksum) {
+          throw new Error('Portra 400 + enlarger lens blur/dichroics did not change frame output');
+        }
+
+        const verSlide = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.selectFilmStock('kodak_ektachrome_100');
+          return v;
+        });
+        const slideState = await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verSlide, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        if (!slideState.params.scanFilm) {
+          throw new Error('kodak_ektachrome_100 did not set scanFilm=true');
+        }
+        const verReset = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.resetParams();
+          globalThis.__CLEARROLL_TEST__.resetAdjustments();
+          return v;
+        });
+        await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verReset, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
         return {
-          jpeg: { path: jpegOut.path, width: jpegOut.width, height: jpegOut.height, bytes: jpegBytes },
-          tiff: { path: tiffOut.path, width: tiffOut.width, height: tiffOut.height, bytes: tiffBytes },
+          bwMaxSpread: bwStats.maxChannelSpread,
+          portraChecksum: portraStats.checksum,
+          slideScanFilm: slideState.params.scanFilm,
         };
       });
     }
 
-    let finalTelemetry = null;
-    await record('7. Runtime Errors & Telemetry Health', async () => {
+    if (opts.suites.has('geometry')) {
+      await record('Crop, 90deg Rotation & Surface Output Check', 'geometry', async () => {
+        await waitForIdleRender(page, opts.timeoutMs);
+        const before = await page.evaluate(() => {
+          const ver = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          const frame = globalThis.__CLEARROLL_TEST__.sampleFrameStats();
+          globalThis.__CLEARROLL_TEST__.setGeometry({
+            crop: { x: 0.1, y: 0.1, width: 0.7, height: 0.6 },
+            quarterTurns: 1,
+          });
+          globalThis.__CLEARROLL_TEST__.applyCrop();
+          return { ver, frame };
+        });
+        const afterState = await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [before.ver, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const afterData = await page.evaluate(() => ({
+          frame: globalThis.__CLEARROLL_TEST__.sampleFrameStats(),
+          output: globalThis.__CLEARROLL_TEST__.sampleOutputStats(),
+          hist: globalThis.__CLEARROLL_TEST__.getHistogramStats(),
+        }));
+        if (!afterData.frame || afterData.frame.checksum === before.frame.checksum) {
+          throw new Error('Crop + quarterTurns=1 did not change rendered frame');
+        }
+        if (!afterData.hist || afterData.hist.total === 0) {
+          throw new Error('Histogram stats empty after geometry change');
+        }
+        const verReset = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.resetCrop();
+          return v;
+        });
+        await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verReset, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        return {
+          quarterTurns: afterState.geometry.quarterTurns,
+          croppedChecksum: afterData.frame.checksum,
+          outputPresent: Boolean(afterData.output),
+          histogramSource: afterData.hist.source,
+        };
+      });
+    }
+
+    if (opts.suites.has('masks')) {
+      await record('Local Masks (Radial / Linear) & Subject Check', 'masks', async () => {
+        await waitForIdleRender(page, opts.timeoutMs);
+        const { ver: verMasks, center: beforeCenter, r, l } = await page.evaluate(() => {
+          const ver = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          const center = globalThis.__CLEARROLL_TEST__.sampleFrameStats({ x: 0.4, y: 0.4, width: 0.2, height: 0.2 });
+          const r = globalThis.__CLEARROLL_TEST__.addLocalMask('radial', {
+            cx: 0.5, cy: 0.5, radius: 0.25, radiusY: 0.25, exposure: 1.5,
+          });
+          const l = globalThis.__CLEARROLL_TEST__.addLocalMask('linear', {
+            x0: 0, y0: 0, x1: 0, y1: 1, contrast: 15,
+          });
+          return { ver, center, r, l };
+        });
+        const maskIds = { r, l };
+        const maskedState = await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verMasks, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const afterCenter = await page.evaluate(() =>
+          globalThis.__CLEARROLL_TEST__.sampleFrameStats({ x: 0.4, y: 0.4, width: 0.2, height: 0.2 }),
+        );
+        if (!afterCenter || !beforeCenter || afterCenter.checksum === beforeCenter.checksum) {
+          if (!opts.mockWeb) {
+            throw new Error('Local masks did not change center ROI pixels on native host');
+          }
+        }
+        let subjectLogFound = false;
+        let subjectProvider = 'not_tested';
+        if (!opts.mockWeb) {
+          const verS = await page.evaluate(() => {
+            const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+            globalThis.__CLEARROLL_TEST__.addLocalMask('subject', { exposure: 0.5 });
+            return v;
+          });
+          await page.evaluate(
+            ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+            [verS, opts.timeoutMs],
+          );
+          await waitForIdleRender(page, opts.timeoutMs);
+          const logs = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.readLogs(250));
+          const segLine = logs.lines.find((line) => line.includes('subject segmenter:'));
+          if (segLine) {
+            subjectLogFound = true;
+            subjectProvider = segLine;
+          } else {
+            subjectProvider = 'no_model_or_not_logged';
+          }
+        }
+        const verClear = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.clearLocalMasks();
+          return v;
+        });
+        await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verClear, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        return {
+          maskIds,
+          localMaskCountAfterAdd: maskedState.localMaskCount,
+          subjectLogFound,
+          subjectProvider,
+        };
+      });
+    }
+
+    if (opts.suites.has('batch')) {
+      if (opts.mockWeb) {
+        skipStep('Multi-Frame Batch Export (TIFF16)', 'batch', 'Skipped multi-frame pool batch export in --mock-web mode');
+      } else {
+        await record('Multi-Frame Batch Export (TIFF16)', 'batch', async () => {
+          const batchDir = join(exportDir, 'batch');
+          mkdirSync(batchDir, { recursive: true });
+          const curVer = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+          await page.evaluate((paths) => globalThis.__CLEARROLL_TEST__.openPaths(paths), batchPaths);
+          await page.evaluate(
+            ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+            [curVer, opts.timeoutMs],
+          );
+          const res = await page.evaluate(
+            ([paths, dir]) => globalThis.__CLEARROLL_TEST__.exportBatch({ paths, dir, format: 'tiff', workers: 2 }),
+            [batchPaths, batchDir],
+          );
+          if (res.items.length !== 3) throw new Error(`Expected 3 batch items, got ${res.items.length}`);
+          const bytes = [];
+          for (const item of res.items) {
+            if (item.outcome.kind !== 'written') {
+              throw new Error(`Batch item failed: ${JSON.stringify(item)}`);
+            }
+            bytes.push(checkImageMagic(item.outcome.path, 'tiff'));
+          }
+          perfMetrics.batch_three_tiff_ms = res.totalMs;
+          return { workers: res.workers, totalMs: res.totalMs, bytes };
+        });
+      }
+    }
+
+    await record('Runtime Errors & Telemetry Health', 'smoke', async () => {
       const state = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState());
       finalTelemetry = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getTelemetry());
       if (state.hostState?.phase !== 'ready') {
@@ -481,38 +868,58 @@ async function main() {
       if (pageErrors.length > 0 || finalTelemetry.telemetry.errorCount > 0) {
         throw new Error(`Runtime errors observed: ${JSON.stringify({ pageErrors, recent: finalTelemetry.telemetry.recentErrors })}`);
       }
+      const gpuMem = finalTelemetry.memoryReport?.device_allocated_bytes ?? finalTelemetry.memoryReport?.peak_vram_bytes;
+      if (typeof gpuMem === 'number' && Number.isFinite(gpuMem)) {
+        perfMetrics.peak_vram_bytes = gpuMem;
+      }
+      perfMetrics.idle_queued_render_count = (state.developing || state.redecoding || state.batchExporting) ? 1 : 0;
       return finalTelemetry;
     });
 
-    const report = {
-      generatedAt: new Date().toISOString(),
-      mode: opts.mockWeb ? 'mock-web' : 'live-desktop',
-      executable: targetExe,
-      outDir,
-      steps,
-      telemetry: finalTelemetry,
-    };
-    writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2));
+    if (opts.suites.has('perf')) {
+      await record('Emit Performance Budget Measurements', 'perf', async () => {
+        const state = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState());
+        const scope = opts.mockWeb ? 'mock-web' : 'installed-ui';
+        const measurements = {};
+        const addMetric = (key, value, metricScope = scope) => {
+          if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+            measurements[key] = { value, scope: metricScope, evidence: reportPath };
+          }
+        };
+        addMetric('open_to_live_ms', perfMetrics.open_to_live_ms);
+        addMetric('live_render_ms', perfMetrics.live_render_ms);
+        addMetric('slider_fit_ms', perfMetrics.slider_fit_ms);
+        addMetric('tiff16_export_ms', perfMetrics.tiff16_export_ms);
+        addMetric('batch_three_tiff_ms', perfMetrics.batch_three_tiff_ms);
+        addMetric('peak_vram_bytes', perfMetrics.peak_vram_bytes, 'installed-ui-device-peak');
+        addMetric('idle_queued_render_count', perfMetrics.idle_queued_render_count, 'installed-ui-idle');
 
-    const lines = [
-      '# ClearRoll Live Verification Report',
-      '',
-      `- **Mode**: \`${report.mode}\``,
-      `- **Executable**: \`${targetExe}\``,
-      `- **Renderer**: \`${finalTelemetry?.telemetry?.renderer?.backend ?? 'unknown'}\` (${finalTelemetry?.telemetry?.renderer?.displayPrecision ?? 'unknown'}, maxTexture=${finalTelemetry?.telemetry?.renderer?.maxTexture ?? 'n/a'})`,
-      `- **Total Renders**: ${finalTelemetry?.telemetry?.renderCount ?? 0} (GPU histogram hits: ${finalTelemetry?.telemetry?.gpuHistogramCount ?? 0})`,
-      `- **Runtime Errors**: ${finalTelemetry?.telemetry?.errorCount ?? 0}`,
-      '',
-      '## Checks',
-      '| Step | Status | Duration |',
-      '| :--- | :---: | ---: |',
-      ...steps.map((s) => `| ${s.name} | **${s.status}** | ${s.ms} ms |`),
-      '',
-      `Artifacts saved in: \`${outDir}\``,
-    ];
-    writeFileSync(join(outDir, 'report.md'), lines.join('\n'));
+        const acceptanceDoc = {
+          source: { commit: resolveGitCommit(opts.auditCommit) },
+          system: {
+            os: `${os.type()} ${os.release()}`,
+            gpu: state.hello?.device ?? 'mock',
+            width: state.nativeSize?.width ?? 640,
+            height: state.nativeSize?.height ?? 480,
+            source_format: opts.photo ? opts.photo.split('.').pop()?.toLowerCase() ?? 'unknown' : 'tif',
+          },
+          measurements,
+        };
+        const outJson = join(outDir, 'acceptance-measurements.json');
+        writeFileSync(outJson, JSON.stringify(acceptanceDoc, null, 2));
+        return { acceptanceFile: outJson, keys: Object.keys(measurements) };
+      });
+    }
+
+    writeReports();
     console.log(`\nVerification complete: ${outDir}`);
   } finally {
+    if (!reportWritten && steps.length > 0) {
+      if (!finalTelemetry && page) {
+        finalTelemetry = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getTelemetry()).catch(() => null);
+      }
+      writeReports();
+    }
     if (browser) await browser.close().catch(() => {});
     if (appProc && !appProc.killed) {
       if (process.platform === 'win32' && appProc.pid) {

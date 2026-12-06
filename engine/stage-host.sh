@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # stage-host.sh <cmake-build-dir> <stage-dir> <host-binary-name>
 #
-# Copies a built spektralab-host, the engine resources it renders with and the
+# Copies a built clearroll-host, the engine resources it renders with and the
 # licence texts its binary and data carry into the layout HOST-PROTOCOL.md §4
 # names. Shared by build-linux.sh and build-windows-cross.sh.
 #
 # What the binary carries, and therefore what licenses/ must hold:
-#   SpektraLab, GPL-3.0-or-later            license/LICENSE
+#   ClearRoll, GPL-3.0-or-later             license/LICENSE
 #   spektrafilm (upstream engine), GPL-3.0  license/SPEKTRAFILM_LICENSE.txt
 #   profiles and LUTs, CC BY-SA 4.0         engine/resources/profiles, print LUTs
 #   LibRaw 0.22.3, LGPL-2.1 (of its LGPL/CDDL dual licence), statically linked
@@ -16,7 +16,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 build="$1"; stage="$2"; binary="$3"
-deps="${SPEKTRALAB_DEPS_DIR:-$repo/build/deps}"
+deps="${CLEARROLL_DEPS_DIR:-${SPEKTRALAB_DEPS_DIR:-$repo/build/deps}}"
 
 host="$build/engine/host/$binary"
 [[ -f "$host" ]] || { echo "no $host; build first" >&2; exit 1; }
@@ -30,7 +30,7 @@ cp -R "$build/engine/resources/." "$stage.partial/engine/"
 ls "$stage.partial/engine/vulkan/"*.spv >/dev/null
 
 lic="$stage.partial/licenses"
-cp "$repo/license/LICENSE" "$lic/SpektraLab-GPL-3.0.txt"
+cp "$repo/license/LICENSE" "$lic/ClearRoll-GPL-3.0.txt"
 cp "$repo/license/SPEKTRAFILM_LICENSE.txt" "$lic/spektrafilm-LICENSE.txt"
 cp "$repo/modern_UI/Spektrafilm/Spektrafilm/Resources/Licenses/Profiles-and-LUTs-CC-BY-SA-4.0.txt" "$lic/"
 cp "$repo/modern_UI/Spektrafilm/Spektrafilm/Resources/Licenses/Profiles-and-LUTs-CHANGELOG.txt" "$lic/"
@@ -60,7 +60,7 @@ cp "$build/engine/host/third-party/lens/"* "$lic/"
 # one the host opens.
 case "$binary" in
   *.exe)
-    if [[ "${SPEKTRALAB_BUNDLE_ONNXRUNTIME:-0}" == "1" ]]; then
+    if [[ "${CLEARROLL_BUNDLE_ONNXRUNTIME:-${SPEKTRALAB_BUNDLE_ONNXRUNTIME:-0}}" == "1" ]]; then
       ort_dir="$deps/onnxruntime/win-x64"
       ort="$ort_dir/onnxruntime.dll"
       dml="$ort_dir/DirectML.dll"
@@ -72,9 +72,9 @@ case "$binary" in
 esac
 
 cat > "$lic/README.txt" <<'EOF'
-spektralab-host is free software under the GNU General Public License,
-version 3 or (at your option) any later version (SpektraLab-GPL-3.0.txt).
-The full corresponding source is the SpektraLab repository at the commit
+clearroll-host is free software under the GNU General Public License,
+version 3 or (at your option) any later version (ClearRoll-GPL-3.0.txt).
+The full corresponding source is the ClearRoll repository at the commit
 this build was made from.
 
 Bundled third-party components:
@@ -101,7 +101,7 @@ engine/setup-input-codecs.py builds them without fetching unpinned subprojects.
 This software is based in part on the work of the Independent JPEG Group.
 The original spektrafilm profiles and print LUTs under engine/: CC BY-SA 4.0
 (Profiles-and-LUTs-CC-BY-SA-4.0.txt, with attribution in the CHANGELOG).
-SpektraLab's black-and-white product profiles: Product-profiles-NOTICE.md.
+ClearRoll's black-and-white product profiles: Product-profiles-NOTICE.md.
 Embedded Liberation Sans imprint fonts: Imprint-fonts-LICENSE.txt (SIL OFL 1.1).
 Embedded DejaVu Sans Mono Bold imprint font: Imprint-mono-font-DejaVu-LICENSE.txt
 (Bitstream Vera / DejaVu licence).

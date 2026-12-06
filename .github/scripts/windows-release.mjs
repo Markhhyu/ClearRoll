@@ -14,12 +14,12 @@ export function releaseInfo(root) {
   const versions = [json('desktop/src-tauri/tauri.conf.json').version, lock.version, lock.packages[''].version];
   for (const path of ['Cargo.toml', 'Cargo.lock']) {
     const text = readFileSync(join(root, 'desktop/src-tauri', path), 'utf8');
-    const match = text.match(/(?:^|\n)name = "spektralab"\r?\nversion = "([^"]+)"/);
+    const match = text.match(/(?:^|\n)name = "clearroll"\r?\nversion = "([^"]+)"/);
     if (!match) throw Error('Cannot read application version from ' + path);
     versions.push(match[1]);
   }
   if (versions.some((value) => value !== version)) throw Error('Application and lockfile versions disagree');
-  return { version, tag: 'spektralab-windows-v' + version, title: version.split('-')[1] };
+  return { version, tag: 'clearroll-windows-v' + version, title: version.split('-')[1] };
 }
 
 export function checkExistingRelease(release, commit, hashes) {
@@ -54,7 +54,7 @@ function main() {
   const portableName = portables[0].slice(0, -4);
   const portableManifest = JSON.parse(execFileSync('unzip', ['-p', join(artifacts, portables[0]), portableName + '/BUILD-MANIFEST.json'], { encoding: 'utf8' }));
   if (portableManifest.commit !== commit || portableManifest.version !== version) throw Error('Portable ZIP belongs to another build');
-  for (const path of ['spektralab.exe', 'spektralab-host.exe']) {
+  for (const path of ['clearroll.exe', 'clearroll-host.exe']) {
     const expected = portableManifest.files.find((file) => file.path.toLowerCase() === path);
     const bytes = execFileSync('unzip', ['-p', join(artifacts, portables[0]), portableName + '/' + expected?.path], { maxBuffer: 128 * 1024 * 1024 });
     if (!expected || createHash('sha256').update(bytes).digest('hex') !== expected.sha256) throw Error('Portable executable differs from its manifest');

@@ -1,0 +1,27 @@
+#version 450
+
+// Receiver-side Langmuir saturation after spatial diffusion, subtracted from log_raw.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer LogRaw { float value[]; } raw_data;
+layout(set = 0, binding = 1, std430) readonly buffer Corr { float value[]; } corr_data;
+// rec_params[0..2] = Kr_rgb (<= 0 means linear), [3..5] = c_ref_rgb
+layout(set = 0, binding = 2, std430) readonly buffer ReceiverParams { float value[]; } rec_data;
+layout(set = 0, binding = 3, std430) readonly buffer Count { uint value[]; } count_data;
+layout(set = 0, binding = 4, std430) writeonly buffer Output { float value[]; } output_data;
+
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+void main() {
+    uint i = spk_global_index();
+    if (i >= count_data.value[0]) return;
+    uint ch = i % 3u;
+    float c = corr_data.value[i];
+    float kr = rec_data.value[ch];
+    if (kr > 0.0) {
+        float cr = rec_data.value[3u + ch];
+        c = c * (kr + cr) / max(kr + c, 1e-6);
+    }
+    output_data.value[i] = raw_data.value[i] - c;
+}

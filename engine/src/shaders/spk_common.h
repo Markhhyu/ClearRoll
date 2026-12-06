@@ -180,16 +180,107 @@ inline float poisson(thread Rng &rng, float mu) {
     return X;
 }
 
+inline float btpe_stirling(float x) {
+    float x2 = 1.0f / (x * x);
+    return (13860.0f - (462.0f - (132.0f - (99.0f - 140.0f * x2) * x2) * x2) * x2) / (166320.0f * x);
+}
+
+inline float binomial_exact(thread Rng &rng, float n_f, float p_in) {
+    float n = max(1.0f, floor(n_f + 0.5f));
+    float p0 = clamp(p_in, 0.0f, 1.0f);
+    if (p0 <= 0.0f) return 0.0f;
+    if (p0 >= 1.0f) return n;
+    bool flip = p0 > 0.5f;
+    float p = flip ? (1.0f - p0) : p0;
+    float q = 1.0f - p;
+    float xnp = n * p;
+    float res;
+    if (xnp < 10.0f) {
+        float r = p / q;
+        float g = n + 1.0f;
+        float px = exp(n * log(max(q, 1e-30f)));
+        float u = rng.next();
+        float x = 0.0f;
+        for (int it = 0; it < 128; ++it) {
+            if (u <= px || x >= n) break;
+            u -= px;
+            x += 1.0f;
+            px = max(0.0f, px * (g / x - 1.0f) * r);
+        }
+        res = x;
+    } else {
+        float ffm = xnp + p;
+        float fm = floor(ffm);
+        float xm = fm + 0.5f;
+        float npq = xnp * q;
+        float p1 = floor(2.195f * sqrt(npq) - 4.6f * q) + 0.5f;
+        float xl = xm - p1;
+        float xr = xm + p1;
+        float c = 0.134f + 20.5f / (15.3f + fm);
+        float al = (ffm - xl) / (ffm - xl * p);
+        float laml = al * (1.0f + 0.5f * al);
+        float ar = (xr - ffm) / (xr * q);
+        float lamr = ar * (1.0f + 0.5f * ar);
+        float p2 = p1 * (1.0f + 2.0f * c);
+        float p3 = p2 + c / laml;
+        float p4 = p3 + c / lamr;
+        res = fm;
+        for (int it = 0; it < 128; ++it) {
+            float u = rng.next() * p4;
+            float v = rng.next();
+            float y;
+            if (u <= p1) {
+                res = floor(xm - p1 * v + u);
+                break;
+            } else if (u <= p2) {
+                float x = xl + (u - p1) / c;
+                v = v * c + 1.0f - fabs(xm - x) / p1;
+                if (v > 1.0f || v <= 0.0f) continue;
+                y = floor(x);
+            } else if (u <= p3) {
+                y = floor(xl + log(max(v, 1e-30f)) / laml);
+                if (y < 0.0f) continue;
+                v *= (u - p2) * laml;
+            } else {
+                y = floor(xr - log(max(v, 1e-30f)) / lamr);
+                if (y > n) continue;
+                v *= (u - p3) * lamr;
+            }
+            float k = fabs(y - fm);
+            float rho = (k / npq) * ((k * (k / 3.0f + 0.625f) + 0.16666666666666666f) / npq + 0.5f);
+            float t_sq = -k * k / (2.0f * npq);
+            float log_v = log(max(v, 1e-30f));
+            if (log_v < t_sq - rho) { res = y; break; }
+            if (log_v > t_sq + rho) continue;
+            float x1 = fm + 1.0f;
+            float y1 = y + 1.0f;
+            float z = n + 1.0f - fm;
+            float w = n - y + 1.0f;
+            float exact_log = xm * log(x1 / y1) + (n - fm + 0.5f) * log(z / w) +
+                (y - fm) * log((w * p) / (y1 * q)) +
+                btpe_stirling(x1) + btpe_stirling(z) - btpe_stirling(y1) - btpe_stirling(w);
+            if (log_v <= exact_log) { res = y; break; }
+        }
+    }
+    return flip ? (n - res) : res;
+}
+
 // One sub-layer draw: density d, saturation density dmax, particles n, uniformity u.
-// `folded` = 1 selects the HP5 Plus binomial-shape path: draw the *minority*
-// side of the pixel's particles as a Poisson and mirror it when p > 0.5, so the
-// third moment changes sign at mid-density instead of staying positive.  The
-// variance is rescaled to the binomial's n p (1-p); the mean stays d.  With
-// folded = 0 this is the original expression, unchanged.
-inline float layer_draw(thread Rng &rng, float d, float dmax, float n, float u, float folded) {
+// `mode` = 2: exact Split Binomial-Poisson; `mode` = 1: legacy HP5 folded-Poisson;
+// `mode` = 0: original Poisson path, unchanged.
+inline float layer_draw(thread Rng &rng, float d, float dmax, float n, float u, float mode) {
     float p = d / dmax;
     p = clamp(p, 1e-6f, 1.0f - 1e-6f);
-    if (folded > 0.5f) {
+    if (mode >= 1.5f) {
+        float ne = max(1.0f, n);
+        float uc = clamp(u, 0.0f, 1.0f);
+        float n_det = min(floor(uc * ne + 0.5f), floor(ne));
+        float n_rem = max(0.0f, ne - n_det);
+        float k = (n_det > 0.5f ? binomial_exact(rng, n_det, p) : 0.0f)
+                + (n_rem > 1e-6f ? poisson(rng, n_rem * p) : 0.0f);
+        return k * (dmax / ne);
+    }
+    if (mode > 0.5f) {
         float ne = max(1.0f, n);
         float mean = ne * p;
         float dev;

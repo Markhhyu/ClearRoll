@@ -1,8 +1,8 @@
-# SpektraLab host protocol (Linux / Windows desktop)
+# ClearRoll host protocol (Linux / Windows desktop)
 
 The Linux/Windows desktop app is two processes:
 
-- **`spektralab-host`** (`engine/host/`, C++20): owns the engine (`spk_*` C ABI,
+- **`clearroll-host`** (`engine/host/`, C++20): owns the engine (`spk_*` C ABI,
   Vulkan backend), RAW decode (LibRaw), raster decode, and file writing.
 - **The TypeScript app** (`desktop/`, Tauri 2): the interface. The Tauri core
   (Rust) spawns the host as a sidecar and relays messages to the webview.
@@ -20,7 +20,7 @@ additive** (new methods, new optional fields). A breaking change bumps
 
 ## 1. Transport
 
-`spektralab-host --resources <engine-resources-dir> [--device <index>] [--log-level info]`
+`clearroll-host --resources <engine-resources-dir> [--device <index>] [--log-level info]`
 
 stdin/stdout carry binary frames; stderr is a free-form log (one line per entry).
 

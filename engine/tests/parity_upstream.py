@@ -56,6 +56,7 @@ from spk_test_paths import add_engine_arguments, engine_options
 # for the comparison (the same switch the macOS harnesses use).
 os.environ.setdefault("SPK_V2_REFERENCE_OPTICAL", "1")
 os.environ.setdefault("SPK_REFERENCE_HALATION_SHAPE", "1")   # the reference's equal-width halo
+os.environ.setdefault("SPK_REFERENCE_COUPLERS", "1")         # reference linear DIR matrix
 
 REPO = Path(__file__).resolve().parents[2]
 

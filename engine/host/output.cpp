@@ -609,7 +609,7 @@ static void ifd0_fields(IfdBuilder& ifd, const Exif* e) {
         ifd.ascii(271, e->make);
         ifd.ascii(272, e->model);
     }
-    ifd.ascii(305, "SpektraLab");
+    ifd.ascii(305, "ClearRoll");
 }
 
 std::vector<uint8_t> exif_block(const Exif& e, uint32_t w, uint32_t h) {
@@ -650,7 +650,7 @@ static bool tiff_prefix(uint32_t w, uint32_t h, uint32_t bits, const std::vector
 
     IfdBuilder ifd, exif;
     if (reduced) ifd.longs(254, {1});
-    if (cineon) ifd.ascii(270, "SpektraLab Digital Intermediate; Cineon log; ProPhoto RGB primaries; apply the supplied DI view LUT for display");
+    if (cineon) ifd.ascii(270, "ClearRoll Digital Intermediate; Cineon log; ProPhoto RGB primaries; apply the supplied DI view LUT for display");
     ifd.longs(256, {w});
     ifd.longs(257, {h});
     ifd.shorts(258, {uint16_t(bits), uint16_t(bits), uint16_t(bits)});

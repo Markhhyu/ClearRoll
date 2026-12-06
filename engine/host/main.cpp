@@ -59,8 +59,8 @@
 #include "pipeline/view.hpp"
 #include "residency.hpp"
 
-#ifndef SPEKTRALAB_HOST_VERSION
-#define SPEKTRALAB_HOST_VERSION "0.1.0"
+#ifndef CLEARROLL_HOST_VERSION
+#define CLEARROLL_HOST_VERSION "0.1.0"
 #endif
 
 using spk::Json;
@@ -85,7 +85,7 @@ void log_line(int level, const std::string& text) {
     if (level > g_log_level) return;
     std::lock_guard<std::mutex> lock(g_log_mutex);
     static const char* names[] = {"error", "info", "debug"};
-    std::fprintf(stderr, "spektralab-host %s: %s\n", names[level], text.c_str());
+    std::fprintf(stderr, "clearroll-host %s: %s\n", names[level], text.c_str());
     std::fflush(stderr);
 }
 
@@ -514,7 +514,7 @@ void check_progress_cancelled(const std::string& progress) {
 Json m_hello(const Request&) {
     Json r = Json::object();
     r.set("protocol", number(kProtocol));
-    r.set("host_version", str(SPEKTRALAB_HOST_VERSION));
+    r.set("host_version", str(CLEARROLL_HOST_VERSION));
     r.set("build_info", str(spk_build_info()));
     r.set("resources_dir", str(path_utf8(g.resources)));
     Json thumbnail_options = Json::array(); thumbnail_options.push(str("embedded-only"));
@@ -2934,7 +2934,7 @@ Json m_export_cube(const Request& q) {
     uint32_t size = 0;
     const spk_status st = spk_print_lut_table(g.engine, stock.c_str(), &table, &size);
     if (st != SPK_OK) engine_fail(st, "print_lut_table");
-    const std::string text = cube_text(table, size, "SpektraLab print LUT " + stock);
+    const std::string text = cube_text(table, size, "ClearRoll print LUT " + stock);
     std::string error;
     if (!write_file_atomic(path, std::vector<uint8_t>(text.begin(), text.end()), q.params.at("overwrite").as_bool(false), error))
         throw HostError{"io_error", error};
@@ -2957,7 +2957,7 @@ Json m_export_cube(const Request& q) {
     }
     Json manifest = Json::object();
     manifest.set("schema", number(1));
-    manifest.set("host_version", str(SPEKTRALAB_HOST_VERSION));
+    manifest.set("host_version", str(CLEARROLL_HOST_VERSION));
     manifest.set("print_stock", str(stock));
     manifest.set("lut_size", number(size));
     manifest.set("lut_format", str("cube"));
@@ -2996,29 +2996,29 @@ Json m_export_cube(const Request& q) {
     // never claims the density axes are RGB.
     const std::string output_name = output_space + (output_cctf ? " (encoded)" : " (linear)");
     const std::string cube_name = path_utf8(path.filename());
-    const std::string transform_name = "SpektraLab Print " + stock;
+    const std::string transform_name = "ClearRoll Print " + stock;
     std::string ocio =
         "ocio_profile_version: 2\n"
-        "name: SpektraLab Print LUT " + stock + "\n"
+        "name: ClearRoll Print LUT " + stock + "\n"
         "description: Normalised negative density to " + output_name + "; see the sibling manifest.\n"
         "roles:\n"
-        "  default: SpektraLab Negative Density\n"
-        "  data: SpektraLab Negative Density\n"
+        "  default: ClearRoll Negative Density\n"
+        "  data: ClearRoll Negative Density\n"
         "colorspaces:\n"
         "  - !<ColorSpace>\n"
-        "    name: SpektraLab Negative Density\n"
-        "    family: SpektraLab\n"
+        "    name: ClearRoll Negative Density\n"
+        "    family: ClearRoll\n"
         "    isdata: true\n"
         "    bitdepth: 32f\n"
         "  - !<ColorSpace>\n"
         "    name: " + output_name + "\n"
-        "    family: SpektraLab\n"
+        "    family: ClearRoll\n"
         "    isdata: false\n"
         "    bitdepth: 10\n"
         "named_transforms:\n"
         "  - !<NamedTransform>\n"
         "    name: " + transform_name + "\n"
-        "    family: SpektraLab\n"
+        "    family: ClearRoll\n"
         "    description: Normalised negative density to " + output_name + ".\n"
         "    transform: !<FileTransform> {src: \"" + cube_name + "\", interpolation: tetrahedral}\n";
     if (!write_file_atomic(ocio_path, std::vector<uint8_t>(ocio.begin(), ocio.end()),
@@ -3473,7 +3473,7 @@ void reader() {
 
 void usage() {
     std::fprintf(stderr,
-                 "usage: spektralab-host --resources <engine-resources-dir> [--device <index>] "
+                 "usage: clearroll-host --resources <engine-resources-dir> [--device <index>] "
                  "[--log-level error|info|debug] [--pipeline]\n"
                  "Speaks desktop/HOST-PROTOCOL.md on stdin/stdout.\n");
 }
@@ -3494,7 +3494,7 @@ int main(int argc, char** argv) {
             const std::string& v = args[++i];
             g_log_level = v == "error" ? 0 : v == "debug" ? 2 : 1;
         } else if (a == "--version") {
-            std::printf("spektralab-host %s (%s)\n", SPEKTRALAB_HOST_VERSION, spk_build_info());
+            std::printf("clearroll-host %s (%s)\n", CLEARROLL_HOST_VERSION, spk_build_info());
             return 0;
         } else if (a == "--help" || a == "-h") {
             usage();

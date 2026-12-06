@@ -625,6 +625,7 @@ private:
     // a second place to come from.
     Blur::Demand film_blurs_demand() const;
     Blur::Demand film_couplers_demand() const;
+    Blur::Demand print_spectral_demand() const;
     Blur::Demand print_scan_finish_demand() const;
     /// The class as it appears in `spk_progress` -- "pointwise",
     /// "neighbourhood", "whole". One spelling, next to the enum, so a reader
@@ -644,6 +645,7 @@ private:
     /// The sigma `node_lens_blur` blurs with -- one number, three channels --
     /// and the ones the print side's two sharpening nodes use.
     double lens_blur_sigma() const;
+    double enlarger_blur_sigma() const;
     double scanner_blur_sigma() const;
     double unsharp_sigma() const;
     /// `source_long_edge_ / frame_long_edge_`: the full tier's long edge over
@@ -687,7 +689,8 @@ private:
     /// The grain's spatial scale: `dens - in` blurred with
     /// `clump_sigma_um / pixel_size_um_` and added back (see `GrainParams`).
     bool grain_spatial_scale(const Image& in, const Image& dens, Image& out, std::string& error);
-    bool node_enlarger_spectral(const Image& in, Image& out, std::string& error);
+    bool node_enlarger_spectral(const Image& in, Image& out, std::string& error, bool log_out = true);
+    bool node_enlarger_linear_blur(const Image& in, bool input_is_log, Image& out, std::string& error);
     bool node_print_exposure(const Image& in, Image& out, std::string& error);
     bool node_print_curves(const Image& in, Image& out, std::string& error);
 
@@ -818,6 +821,7 @@ private:
         size_t film_curve_k = 0;
         gpu::BufferRef coupler_curve_x, coupler_curve_inv, coupler_curve_y;
         gpu::BufferRef coupler_matrix, coupler_dmax, coupler_shift;
+        gpu::BufferRef coupler_langmuir_donor, coupler_langmuir_receiver;
 
         gpu::BufferRef grain_xa, grain_inv, grain_ylay;
         gpu::BufferRef grain_streams;
@@ -867,6 +871,9 @@ private:
     // node's own mix so every sampler path sees the same push. 1 = the film's
     // measured grain, exactly.
     double dev_grain_scale_ = 1.0;
+    double dev_base_fog_delta_[3] = {0.0, 0.0, 0.0};
+    bool coupler_donor_langmuir_ = false;
+    bool coupler_receiver_langmuir_ = false;
     // The print's hue, from the negative (core/negative_hue.hpp, ported from the
     // macOS 2.x line). Built with the pipeline; the enlarger's filter offsets
     // are per print run because the live shifts change what the negative's

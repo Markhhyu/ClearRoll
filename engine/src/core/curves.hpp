@@ -41,6 +41,7 @@ struct DevelopmentMorph {
     double amplitude[3] = {1.0, 1.0, 1.0};
     double exposure_scale[3] = {1.0, 1.0, 1.0};
     double shift[3] = {0.0, 0.0, 0.0};   // log10 exposure units
+    double base_fog_delta[3] = {0.0, 0.0, 0.0};  // push-induced Dmin / base+fog increase
     double grain_scale = 1.0;
     double effective_push_stops = 0.0;
 };
@@ -53,10 +54,35 @@ void build_interp_tables_development(const Vec& log_exposure, const double gamma
                                      const Vec& curves, const DevelopmentMorph& morph,
                                      InterpTables& out);
 
+// Unit coupler matrix before `params.amount` scaling.
+void dir_couplers_matrix_unit(const DirCouplersParams& p, double out[9]);
+
 // `couplers.compute_dir_couplers_matrix(params) * params.amount`. Row is the
 // donor layer that releases inhibitor, column the receiver whose exposure is
 // reduced -- and the convention is the same on both sides of the diagonal.
 void dir_couplers_matrix(const DirCouplersParams& p, double out[9]);
+
+// Saturating Langmuir inhibitor release (negatives: donor-side exhaustion) and
+// receiver saturation (positives: Shuto et al. 1997 reversal interimage).
+struct DirLangmuirParams {
+    bool donor_active = false;
+    bool receiver_active = false;
+    double donor_k[3] = {0.0, 0.0, 0.0};
+    double donor_d_ref[3] = {0.0, 0.0, 0.0};
+    double receiver_kr[3] = {0.0, 0.0, 0.0};
+    double receiver_c_ref[3] = {0.0, 0.0, 0.0};
+};
+
+void compute_dir_langmuir_params(const Vec& curves, const DirCouplersParams& p,
+                                 bool positive, DirLangmuirParams& out);
+
+// Largest uniform scale in [0, 1] keeping `log_exposure - corr(curves, s * matrix)`
+// strictly increasing with slope >= `min_slope` across all channels. Returns 1.0
+// immediately whenever `matrix` is already inside the monotone domain.
+double dir_couplers_monotone_scale(const Vec& curves, const Vec& log_exposure,
+                                   const double matrix[9], bool positive,
+                                   const DirLangmuirParams* langmuir = nullptr,
+                                   double min_slope = 0.05);
 
 // `couplers.compute_density_curves_before_dir_couplers`.
 //
@@ -65,7 +91,8 @@ void dir_couplers_matrix(const DirCouplersParams& p, double out[9]);
 // the pipeline therefore needs the curves as they were *before* the couplers
 // acted, which is this inverse.
 void density_curves_before_dir_couplers(const Vec& curves, const Vec& log_exposure,
-                                        const double matrix[9], bool positive, Vec& out);
+                                        const double matrix[9], bool positive, Vec& out,
+                                        const DirLangmuirParams* langmuir = nullptr);
 
 // `morph_curves.apply_print_curves_morph`.
 //

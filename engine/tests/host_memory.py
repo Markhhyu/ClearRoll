@@ -40,7 +40,7 @@ def temp_files(host):
     if os.name != "nt":
         return {}  # POSIX tmpfile() unlinks the directory entry immediately.
     return {p.name: (p.stat().st_size, p.stat().st_mtime_ns)
-            for p in Path(tempfile.gettempdir()).glob(f"spektralab-residency-{host.p.pid}-*.tmp")}
+            for p in Path(tempfile.gettempdir()).glob(f"clearroll-residency-{host.p.pid}-*.tmp")}
 
 
 def editor_is_suspended(host, sid, expected_bytes=None):

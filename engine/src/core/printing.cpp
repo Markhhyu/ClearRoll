@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "curves.hpp"
+
 namespace spk {
 
 namespace {
@@ -105,7 +107,7 @@ bool print_constants(const Colour& colour, const Blob& blob, const Params& param
     Vec light;
     if (!standard_illuminant(colour, blob, params.enlarger.illuminant, light, error)) return false;
     Vec dichroics;
-    custom_dichroic_filters(colour.wavelengths(), dichroics);
+    dichroic_filters(params.enlarger.dichroics, colour.wavelengths(), dichroics);
     // The grading head: C fixed at its neutral, M and Y offset by the two wire
     // shifts. There is no C shift, because a subtractive dichroic head grades
     // on two axes.
@@ -117,7 +119,17 @@ bool print_constants(const Colour& colour, const Blob& blob, const Params& param
     // control inside what a ~55/65 pack can give.)
     color_enlarger(light, dichroics, cc, out.print_illuminant);
 
-    prepare_spectral_constants(film.data.channel_density, film.data.base_density,
+    Vec eff_base_density = film.data.base_density;
+    if (film.info.stock != "kodak_tri_x_400" || params.film_render.development.trix_d76_minutes == 0) {
+        DevelopmentMorph dev;
+        development_morph(params.film_render.development, dev);
+        const double fog =
+            (dev.base_fog_delta[0] + dev.base_fog_delta[1] + dev.base_fog_delta[2]) / 3.0;
+        if (fog > 0.0) {
+            for (double& v : eff_base_density) v += fog;
+        }
+    }
+    prepare_spectral_constants(film.data.channel_density, eff_base_density,
                               out.print_illuminant, out.paper_sensitivity, 1.0, out.spectral);
 
     // --- the midgray probe ------------------------------------------------
@@ -144,7 +156,7 @@ bool print_constants(const Colour& colour, const Blob& blob, const Params& param
         }
         dst.assign(kNumWavelengths, 0.0);
         for (size_t l = 0; l < kNumWavelengths; ++l) {
-            double d = film.data.base_density[l];
+            double d = eff_base_density[l];
             for (int c = 0; c < 3; ++c)
                 d += density_cmy[c] * film.data.channel_density[3 * l + size_t(c)];
             dst[l] = d;
@@ -197,7 +209,7 @@ bool print_constants(const Colour& colour, const Blob& blob, const Params& param
         Vec preflash_illuminant;
         color_enlarger(light, dichroics, pre_cc, preflash_illuminant);
         Vec lightm;
-        density_to_light(film.data.base_density, preflash_illuminant, lightm);
+        density_to_light(eff_base_density, preflash_illuminant, lightm);
         for (size_t l = 0; l < kNumWavelengths; ++l)
             for (int c = 0; c < 3; ++c)
                 out.offset[c] += lightm[l] * out.paper_sensitivity[3 * l + size_t(c)];

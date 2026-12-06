@@ -12,27 +12,27 @@ function makeVersionTree(version = '3.0.1') {
   mkdirSync(join(dir, 'desktop', 'src-tauri'), { recursive: true });
   writeFileSync(
     join(dir, 'desktop', 'src-tauri', 'tauri.conf.json'),
-    JSON.stringify({ productName: 'ClearRoll', mainBinaryName: 'spektralab', version }, null, 2) + '\n',
+    JSON.stringify({ productName: 'ClearRoll', mainBinaryName: 'clearroll', version }, null, 2) + '\n',
   );
   writeFileSync(
     join(dir, 'desktop', 'package.json'),
-    JSON.stringify({ name: 'spektralab', productName: 'ClearRoll', version }, null, 2) + '\n',
+    JSON.stringify({ name: 'clearroll', productName: 'ClearRoll', version }, null, 2) + '\n',
   );
   writeFileSync(
     join(dir, 'desktop', 'package-lock.json'),
     JSON.stringify(
-      { name: 'spektralab', version, packages: { '': { name: 'spektralab', version } } },
+      { name: 'clearroll', version, packages: { '': { name: 'clearroll', version } } },
       null,
       2,
     ) + '\n',
   );
   writeFileSync(
     join(dir, 'desktop', 'src-tauri', 'Cargo.toml'),
-    `[package]\nname = "spektralab"\nversion = "${version}"\n`,
+    `[package]\nname = "clearroll"\nversion = "${version}"\n`,
   );
   writeFileSync(
     join(dir, 'desktop', 'src-tauri', 'Cargo.lock'),
-    `[[package]]\nname = "spektralab"\nversion = "${version}"\n`,
+    `[[package]]\nname = "clearroll"\nversion = "${version}"\n`,
   );
   writeFileSync(join(dir, 'CITATION.cff'), `cff-version: 1.2.0\nversion: "${version}"\n`);
   return dir;

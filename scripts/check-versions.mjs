@@ -17,12 +17,12 @@ export function readVersions(root) {
 
   const cargoToml = read('desktop/src-tauri/Cargo.toml');
   const cargoTomlMatch = cargoToml.match(
-    /\[package\][\s\S]*?^name\s*=\s*"spektralab"[\s\S]*?^version\s*=\s*"([^"]+)"/m,
+    /\[package\][\s\S]*?^name\s*=\s*"clearroll"[\s\S]*?^version\s*=\s*"([^"]+)"/m,
   );
 
   const cargoLock = read('desktop/src-tauri/Cargo.lock');
   const cargoLockMatch = cargoLock.match(
-    /\[\[package\]\]\r?\nname\s*=\s*"spektralab"\r?\nversion\s*=\s*"([^"]+)"/,
+    /\[\[package\]\]\r?\nname\s*=\s*"clearroll"\r?\nversion\s*=\s*"([^"]+)"/,
   );
 
   const citation = read('CITATION.cff');

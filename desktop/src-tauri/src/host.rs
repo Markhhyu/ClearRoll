@@ -1,6 +1,6 @@
 //! The engine host as a child process (HOST-PROTOCOL.md).
 //!
-//! One `spektralab-host` per app. The core owns its lifetime: it spawns it,
+//! One `clearroll-host` per app. The core owns its lifetime: it spawns it,
 //! says `hello`, relays requests from the webview with a request-id map, turns
 //! unsolicited frames into Tauri events, and restarts it when it dies — a GPU
 //! driver fault takes down the host, not the window holding the user's edits.
@@ -630,12 +630,39 @@ impl HostManager {
     }
 }
 
+fn env_first(primary: &str, legacy: &str) -> Option<String> {
+    std::env::var(primary)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var(legacy).ok().filter(|v| !v.is_empty()))
+}
+
 fn exe_name() -> &'static str {
+    if cfg!(windows) {
+        "clearroll-host.exe"
+    } else {
+        "clearroll-host"
+    }
+}
+
+fn legacy_exe_name() -> &'static str {
     if cfg!(windows) {
         "spektralab-host.exe"
     } else {
         "spektralab-host"
     }
+}
+
+fn host_binary_in(dir: &Path) -> Option<PathBuf> {
+    let primary = dir.join(exe_name());
+    if primary.is_file() {
+        return Some(primary);
+    }
+    let legacy = dir.join(legacy_exe_name());
+    if legacy.is_file() {
+        return Some(legacy);
+    }
+    None
 }
 
 fn platform_dir() -> &'static str {
@@ -647,13 +674,10 @@ fn platform_dir() -> &'static str {
 }
 
 fn launch_in_dir(dir: &Path, origin: &str) -> Option<Launch> {
-    let program = dir.join(exe_name());
-    if !program.is_file() {
-        return None;
-    }
+    let program = host_binary_in(dir)?;
     let resources = dir.join("engine");
     let mut args = vec!["--resources".to_string(), resources.display().to_string()];
-    if let Ok(device) = std::env::var("SPEKTRALAB_HOST_DEVICE") {
+    if let Some(device) = env_first("CLEARROLL_HOST_DEVICE", "SPEKTRALAB_HOST_DEVICE") {
         args.push("--device".into());
         args.push(device);
     }
@@ -662,43 +686,44 @@ fn launch_in_dir(dir: &Path, origin: &str) -> Option<Launch> {
 
 /// Where the host is, in order:
 ///
-/// 1. `SPEKTRALAB_MOCK_HOST=1` — the TypeScript mock (`desktop/mock-host`),
-///    run with `node`; `SPEKTRALAB_MOCK_HOST_SCRIPT` overrides the script.
-/// 2. `SPEKTRALAB_HOST_DIR` — a staged host directory (development).
-/// 3. The bundled sidecar: `spektralab-host[.exe]` beside the app's own
+/// 1. `CLEARROLL_MOCK_HOST=1` (or `SPEKTRALAB_MOCK_HOST=1`) — the TypeScript mock
+///    (`desktop/mock-host`), run with `node`; `CLEARROLL_MOCK_HOST_SCRIPT` overrides the script.
+/// 2. `CLEARROLL_HOST_DIR` (or `SPEKTRALAB_HOST_DIR`) — a staged host directory (development).
+/// 3. The bundled sidecar: `clearroll-host[.exe]` beside the app's own
 ///    executable (Tauri `externalBin`), resources at `<resource_dir>/host/engine`.
 /// 4. A checkout's `build/host-<os>-x64/` above the executable (a dev build).
 ///
 /// Only bundled resources are passed at launch. Content-pack versions are
 /// per-request inputs, so an active version cannot shadow a frame's pin.
 pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> {
-    if std::env::var("SPEKTRALAB_MOCK_HOST").map(|v| v == "1").unwrap_or(false) {
-        let script = std::env::var("SPEKTRALAB_MOCK_HOST_SCRIPT").map(PathBuf::from).unwrap_or_else(|_| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("mock-host").join("main.ts")
-        });
-        let node = std::env::var("SPEKTRALAB_NODE").unwrap_or_else(|_| "node".into());
+    if env_first("CLEARROLL_MOCK_HOST", "SPEKTRALAB_MOCK_HOST").as_deref() == Some("1") {
+        let script = env_first("CLEARROLL_MOCK_HOST_SCRIPT", "SPEKTRALAB_MOCK_HOST_SCRIPT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("mock-host").join("main.ts")
+            });
+        let node = env_first("CLEARROLL_NODE", "SPEKTRALAB_NODE").unwrap_or_else(|| "node".into());
         return Ok(Launch {
             program: PathBuf::from(node),
             args: vec![script.display().to_string()],
             mock: true,
-            origin: "SPEKTRALAB_MOCK_HOST".into(),
+            origin: "CLEARROLL_MOCK_HOST".into(),
         });
     }
-    if let Ok(dir) = std::env::var("SPEKTRALAB_HOST_DIR") {
-        return launch_in_dir(Path::new(&dir), "SPEKTRALAB_HOST_DIR")
-            .ok_or_else(|| format!("SPEKTRALAB_HOST_DIR={dir} has no {}", exe_name()));
+    if let Some(dir) = env_first("CLEARROLL_HOST_DIR", "SPEKTRALAB_HOST_DIR") {
+        return launch_in_dir(Path::new(&dir), "CLEARROLL_HOST_DIR")
+            .ok_or_else(|| format!("CLEARROLL_HOST_DIR={dir} has no {}", exe_name()));
     }
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     if let Some(dir) = &exe_dir {
-        let program = dir.join(exe_name());
-        if program.is_file() {
+        if let Some(program) = host_binary_in(dir) {
             let resources = app
                 .path()
                 .resource_dir()
                 .map(|r| r.join("host").join("engine"))
                 .unwrap_or_else(|_| dir.join("engine"));
             let mut args = vec!["--resources".to_string(), resources.display().to_string()];
-            if let Ok(device) = std::env::var("SPEKTRALAB_HOST_DEVICE") {
+            if let Some(device) = env_first("CLEARROLL_HOST_DEVICE", "SPEKTRALAB_HOST_DEVICE") {
                 args.push("--device".into());
                 args.push(device);
             }
@@ -714,7 +739,7 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
         }
     }
     Err(format!(
-        "ClearRoll could not find its engine host ({}). Reinstall the app, or set SPEKTRALAB_HOST_DIR.",
+        "ClearRoll could not find its engine host ({}). Reinstall the app, or set CLEARROLL_HOST_DIR.",
         exe_name()
     ))
 }

@@ -68,7 +68,7 @@ function Test-StaticMinGwArchive([string]$CompilerPath, [string]$ArchiveName) {
 # Same expression as engine/build-windows-cross.sh. desktop/scripts/windows-imports.mjs
 # repeats it and fails the package when any staged exe or dll imports something
 # that is neither a Windows system DLL nor a file in the payload.
-function Assert-SpektralabHostImports([string]$CompilerDirectory, [string]$HostExecutable) {
+function Assert-ClearRollHostImports([string]$CompilerDirectory, [string]$HostExecutable) {
     if (-not (Test-Path -LiteralPath $HostExecutable -PathType Leaf)) {
         throw "No host executable at $HostExecutable"
     }
@@ -101,14 +101,14 @@ function Assert-SpektralabHostImports([string]$CompilerDirectory, [string]$HostE
     Write-Host "host imports: $($imports -join ' ')"
     $forbidden = @($imports | Where-Object { $_ -match '(?i)libstdc|libgcc|libwinpthread|libgomp|vulkan-1' })
     if ($forbidden.Count -gt 0) {
-        throw "spektralab-host.exe imports a non-system DLL: $($forbidden -join ', ')"
+        throw "clearroll-host.exe imports a non-system DLL: $($forbidden -join ', ')"
     }
     # Keep this expression identical to build-windows-cross.sh. A DLL nobody
     # added to the list fails the build too.
     $allow = '^(kernel32|shell32|shlwapi|winmm|ws2_32|msvcrt|ucrtbase|advapi32|user32|ole32|bcrypt|api-ms-win-crt-[a-z0-9-]+)\.dll$'
     $unexpected = @($imports | Where-Object { $_ -notmatch $allow })
     if ($unexpected.Count -gt 0) {
-        throw "spektralab-host.exe imports DLLs outside the system allow-list: $($unexpected -join ', '). Imports: $($imports -join ', ')"
+        throw "clearroll-host.exe imports DLLs outside the system allow-list: $($unexpected -join ', '). Imports: $($imports -join ', ')"
     }
 }
 
@@ -201,7 +201,7 @@ try {
     & $CMakeExecutable --build $BuildDirectory --parallel $Jobs 2>&1 | Tee-Object -FilePath (Join-Path $BuildDirectory 'build.log')
     if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
     if ($HostBuild) {
-        Assert-SpektralabHostImports $compilerDirectory (Join-Path $BuildDirectory 'engine\host\spektralab-host.exe')
+        Assert-ClearRollHostImports $compilerDirectory (Join-Path $BuildDirectory 'engine\host\clearroll-host.exe')
     }
     # Python 3.8+ does not use PATH to resolve DLL dependencies of the test
     # DLL and the tools that are not the shipped host. Those still link the

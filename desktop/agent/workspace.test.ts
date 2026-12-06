@@ -98,4 +98,38 @@ describe('agent saved display mode', () => {
     expect(fake.call.mock.calls.find(([method]) => method === 'sidecar_save')?.[1].value).not.toHaveProperty('noFilm');
     expect(fake.result.mock.calls.filter(([method]) => method === 'render_view').at(-1)?.[1]).not.toHaveProperty('no_film');
   });
+
+  it('runs read-only analyze_image and non-destructive compare_preview without saving sidecars', async () => {
+    const baselinePx = Buffer.from([100, 100, 100, 255, 100, 100, 100, 255]);
+    const candidatePx = Buffer.from([200, 200, 200, 255, 200, 200, 200, 255]);
+    let renderCalls = 0;
+    fake.request.mockImplementation(async (method: string) => {
+      if (method === 'render_view') {
+        renderCalls += 1;
+        const payload = renderCalls === 2 ? candidatePx : baselinePx;
+        return {
+          result: { image: { width: 2, height: 1, format: 'rgba8', color_space: 'sRGB', row_bytes: 8 }, tier: 'preview', generation: 1, print_cached: false, timings_ms: { print: 5, post: 1, readback: 1, total: 7 } },
+          payload,
+        };
+      }
+      return { result: { path: 'D:/out/export.tif', width: 3000, height: 2000 }, payload: Buffer.alloc(0) };
+    });
+
+    const analyzed = await workspace().call('analyze_image', { path, long_edge: 256 });
+    expect((analyzed.body as { analytics: { meanLuma: number } }).analytics.meanLuma).toBeCloseTo(100 / 255, 3);
+
+    renderCalls = 0;
+    fake.call.mockClear();
+    const compared = await workspace().call('compare_preview', {
+      path,
+      patch: { params: { enlargerLensBlur: 2.0 }, adjustments: { exposure: 0.5 } },
+      long_edge: 256,
+      preview: false,
+    });
+    const body = compared.body as { diff: { changedPixelFraction: number; meanLumaDelta: number }; candidateLeaves: string[] };
+    expect(body.candidateLeaves).toEqual(['params.enlargerLensBlur', 'adjustments.exposure']);
+    expect(body.diff.changedPixelFraction).toBe(1);
+    expect(body.diff.meanLumaDelta).toBeGreaterThan(0.3);
+    expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+  });
 });

@@ -5,8 +5,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Refused } from './schema';
 export const here=dirname(fileURLToPath(import.meta.url));
-export const appExe=process.env.SPEKTRALAB_AGENT_APP??[join(here,'..',process.platform==='win32'?'spektralab.exe':'spektralab'),
-  ...(process.platform==='linux'?[join(process.env.APPDIR??'','usr/bin/spektralab'),'/usr/bin/spektralab']:[])].find(p=>existsSync(p))??join(here,'..','spektralab.exe');
+const envFirst=(a:string,b:string)=>{const v=process.env[a];return v!==undefined&&v!==''?v:process.env[b];};
+const exeBin=process.platform==='win32'?'clearroll.exe':'clearroll';
+const legacyAppBin=process.platform==='win32'?'spektralab.exe':'spektralab';
+export const appExe=envFirst('CLEARROLL_AGENT_APP','SPEKTRALAB_AGENT_APP')??[join(here,'..',exeBin),join(here,'..',legacyAppBin),
+  ...(process.platform==='linux'?[join(process.env.APPDIR??'','usr/bin/clearroll'),'/usr/bin/clearroll',join(process.env.APPDIR??'','usr/bin/spektralab'),'/usr/bin/spektralab']:[])].find(p=>existsSync(p))??join(here,'..',exeBin);
 interface Reply<T=unknown> { result:T; payload:Buffer }
 interface Header { id?:number; ok?:boolean; result?:unknown; error?:string|{message?:string;code?:string} }
 type Waiter={resolve:(v:Reply)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>};
@@ -15,7 +18,7 @@ class Child {
   constructor(executable:string,args:string[]){
     this.process=spawn(executable,args,{stdio:['pipe','pipe','pipe'],windowsHide:true});
     this.process.stderr.on('data',b=>process.stderr.write(b));
-    this.process.on('error',e=>this.fail(e));this.process.on('exit',()=>this.fail(new Error('SpektraLab service exited.')));
+    this.process.on('error',e=>this.fail(e));this.process.on('exit',()=>this.fail(new Error('ClearRoll service exited.')));
   }
   fail(e:Error){for(const w of this.waiting.values()){clearTimeout(w.timer);w.reject(e)}this.waiting.clear()}
   receive(q:Header,payload=Buffer.alloc(0)) {const w=this.waiting.get(q.id??-1);if(!w)return;this.waiting.delete(q.id??-1);clearTimeout(w.timer);if(q.ok===false)w.reject(Object.assign(new Error(typeof q.error==='string'?q.error:(typeof q.error==='object'?q.error.message:undefined)??'Service failed'),{code:typeof q.error==='object'?q.error.code:undefined}));else w.resolve({result:q.result,payload});}
@@ -33,9 +36,11 @@ export class FileService extends Child {
 export class NativeHost extends Child {
   private buffered=Buffer.alloc(0);
   constructor(){
-    const dir=process.env.SPEKTRALAB_HOST_DIR??dirname(appExe);
-    const executable=process.env.SPEKTRALAB_AGENT_HOST??join(dir,process.platform==='win32'?'spektralab-host.exe':'spektralab-host');
-    const resources=process.env.SPEKTRALAB_AGENT_RESOURCES??[join(dir,'engine'),join(dir,'host','engine'),join(here,'..','host','engine')].find(p=>existsSync(p));
+    const dir=envFirst('CLEARROLL_HOST_DIR','SPEKTRALAB_HOST_DIR')??dirname(appExe);
+    const hostBin=process.platform==='win32'?'clearroll-host.exe':'clearroll-host';
+    const legacyHostBin=process.platform==='win32'?'spektralab-host.exe':'spektralab-host';
+    const executable=envFirst('CLEARROLL_AGENT_HOST','SPEKTRALAB_AGENT_HOST')??[join(dir,hostBin),join(dir,legacyHostBin)].find(p=>existsSync(p))??join(dir,hostBin);
+    const resources=envFirst('CLEARROLL_AGENT_RESOURCES','SPEKTRALAB_AGENT_RESOURCES')??[join(dir,'engine'),join(dir,'host','engine'),join(here,'..','host','engine')].find(p=>existsSync(p));
     if(!resources)throw new Error('Engine resources are missing. Reinstall the complete application.');
     super(executable,['--resources',resources]);
     this.process.stdout.on('data',(b:Buffer)=>{

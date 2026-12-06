@@ -936,7 +936,8 @@ void jpeg_throw(j_common_ptr cinfo) {
 }
 
 const char* thumb_jpeg_mode() {
-    const char* env = std::getenv("SPEKTRALAB_THUMB_JPEG");
+    const char* env = std::getenv("CLEARROLL_THUMB_JPEG");
+    if (!env || !*env) env = std::getenv("SPEKTRALAB_THUMB_JPEG");
     if (!env || !*env || std::strcmp(env, "scaled") == 0) return "scaled";
     if (std::strcmp(env, "full") == 0 || std::strcmp(env, "stb") == 0) return env;
     return "scaled";

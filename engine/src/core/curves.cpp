@@ -143,21 +143,57 @@ void development_morph(const DevelopmentParams& p, DevelopmentMorph& out) {
     // over the whole -3..+3 wire range.
     static const double kEcn2Amp[3] = {0.06, 0.13, 0.11};
     static const double kEcn2Scale[3] = {0.002, 0.005, 0.004};
-    static const double kEcn2Shift[3] = {-0.0922, 0.0259, -0.0257};
-    const bool ecn2 = p.process == 1;
+    // Calibrated so ECN-2 push+1 lands ~+0.29 stop (< 1/3 stop published) with
+    // exact morphed DIR coupler inversion while preserving green/blue contrast lead.
+    static const double kEcn2Shift[3] = {-0.167, -0.049, -0.101};
     out.active = true;
     out.effective_push_stops = push;
-    for (int c = 0; c < 3; ++c) {
-        const double x = e;
-        if (ecn2) {
-            out.amplitude[c] = std::min(2.0, std::max(0.5, 1.0 + kEcn2Amp[c] * x));
-            out.exposure_scale[c] = std::min(1.4, std::max(0.7, 1.0 + kEcn2Scale[c] * x));
-            out.shift[c] = std::min(0.3, std::max(-0.9, kEcn2Shift[c] * x));
-        } else {
-            out.amplitude[c] = std::min(2.0, std::max(0.5, 1.0 + kAmpB[c] * x + kAmpC[c] * x * x));
-            out.exposure_scale[c] =
-                std::min(1.4, std::max(0.7, 1.0 + kScaleB[c] * x + kScaleC[c] * x * x));
-            out.shift[c] = std::min(0.3, std::max(-0.9, kShiftB[c] * x + kShiftC[c] * x * x));
+    if (p.process == 2) {
+        // B&W silver negative (anchored to Kodak F-4017 Tri-X D-76 6..12 min):
+        // neutral across R/G/B, higher Dmax/contrast + slight speed gain & base+fog
+        // growth on push, lower contrast & Dmax on pull.
+        const double x = push >= 0.0 ? push : (push * 0.5);
+        const double amp = std::min(2.0, std::max(0.5, 1.0 + 0.28 * x));
+        const double sc = std::min(1.4, std::max(0.7, 1.0 + 0.05 * x));
+        const double sh = std::min(0.9, std::max(-0.3, 0.09 * x));
+        const double fog = push > 0.0 ? std::min(0.15, 0.035 * push) : 0.0;
+        for (int c = 0; c < 3; ++c) {
+            out.amplitude[c] = amp;
+            out.exposure_scale[c] = sc;
+            out.shift[c] = sh;
+            out.base_fog_delta[c] = fog;
+        }
+    } else if (p.process == 3) {
+        // E-6 colour reversal (anchored to Kodak E-6 / Ektachrome E100 push/pull):
+        // extended 1st dev lowers reversal density (shifts curve right -> brighter
+        // transparency, ~+0.8 stop speed gain per push stop), slightly steeper slope
+        // and slightly reduced Dmax; pull darkens and lowers contrast. Neutral across R/G/B.
+        const double x = push >= 0.0 ? push : (push * 0.6);
+        const double amp = std::min(1.25, std::max(0.75, 1.0 - 0.06 * x));
+        const double sc = std::min(1.35, std::max(0.75, 1.0 + 0.05 * x));
+        const double sh = std::min(0.75, std::max(-0.75, 0.24 * x));
+        for (int c = 0; c < 3; ++c) {
+            out.amplitude[c] = amp;
+            out.exposure_scale[c] = sc;
+            out.shift[c] = sh;
+            out.base_fog_delta[c] = 0.0;
+        }
+    } else {
+        const bool ecn2 = p.process == 1;
+        const double fog = push > 0.0 ? std::min(0.10, (ecn2 ? 0.010 : 0.012) * push) : 0.0;
+        for (int c = 0; c < 3; ++c) {
+            const double x = e;
+            if (ecn2) {
+                out.amplitude[c] = std::min(2.0, std::max(0.5, 1.0 + kEcn2Amp[c] * x));
+                out.exposure_scale[c] = std::min(1.4, std::max(0.7, 1.0 + kEcn2Scale[c] * x));
+                out.shift[c] = std::min(0.3, std::max(-0.9, kEcn2Shift[c] * x));
+            } else {
+                out.amplitude[c] = std::min(2.0, std::max(0.5, 1.0 + kAmpB[c] * x + kAmpC[c] * x * x));
+                out.exposure_scale[c] =
+                    std::min(1.4, std::max(0.7, 1.0 + kScaleB[c] * x + kScaleC[c] * x * x));
+                out.shift[c] = std::min(0.3, std::max(-0.9, kShiftB[c] * x + kShiftC[c] * x * x));
+            }
+            out.base_fog_delta[c] = fog;
         }
     }
     // Push processing coarsens the grain (more development of the same
@@ -201,7 +237,7 @@ void build_interp_tables_development(const Vec& log_exposure, const double gamma
         }
 }
 
-void dir_couplers_matrix(const DirCouplersParams& p, double out[9]) {
+void dir_couplers_matrix_unit(const DirCouplersParams& p, double out[9]) {
     for (int i = 0; i < 9; ++i) out[i] = 0.0;
     for (int i = 0; i < 3; ++i) out[3 * i + i] = p.gamma_samelayer_rgb[i] * p.inhibition_samelayer;
     double inter[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
@@ -212,12 +248,109 @@ void dir_couplers_matrix(const DirCouplersParams& p, double out[9]) {
     inter[2 * 3 + 0] = p.gamma_interlayer_b_to_rg[0];
     inter[2 * 3 + 1] = p.gamma_interlayer_b_to_rg[1];
     for (int i = 0; i < 9; ++i) out[i] += inter[i] * p.inhibition_interlayer;
+}
+
+void dir_couplers_matrix(const DirCouplersParams& p, double out[9]) {
+    dir_couplers_matrix_unit(p, out);
     const double amount = std::clamp(p.amount, 0.0, kMaxDirCouplersAmount);
     for (int i = 0; i < 9; ++i) out[i] *= amount;
 }
 
+void compute_dir_langmuir_params(const Vec& curves, const DirCouplersParams& p,
+                                 bool positive, DirLangmuirParams& out) {
+    out = DirLangmuirParams{};
+    const size_t k = curves.size() / 3;
+    if (k == 0) return;
+    double d_max[3], d_ref[3];
+    for (int c = 0; c < 3; ++c) {
+        d_max[c] = std::max(0.0, nanmax(curves.data() + c, k, 3));
+        d_ref[c] = 0.5 * d_max[c];
+    }
+    if (!positive) {
+        for (int c = 0; c < 3; ++c) {
+            out.donor_d_ref[c] = d_ref[c];
+            if (p.langmuir_donor_k_rgb[c] > 0.0 && std::isfinite(p.langmuir_donor_k_rgb[c])) {
+                out.donor_k[c] = p.langmuir_donor_k_rgb[c] * d_max[c];
+                if (out.donor_k[c] > 0.0) out.donor_active = true;
+            }
+        }
+    } else {
+        double m_unit[9];
+        dir_couplers_matrix_unit(p, m_unit);
+        for (int m = 0; m < 3; ++m) {
+            double cref = 0.0;
+            for (int kk = 0; kk < 3; ++kk) cref += d_ref[kk] * m_unit[3 * kk + m];
+            out.receiver_c_ref[m] = cref;
+            const double cmax = 2.0 * cref;
+            if (p.langmuir_receiver_k_rgb[m] > 0.0 && std::isfinite(p.langmuir_receiver_k_rgb[m])) {
+                out.receiver_kr[m] = p.langmuir_receiver_k_rgb[m] * cmax;
+                if (out.receiver_kr[m] > 0.0) out.receiver_active = true;
+            }
+        }
+    }
+}
+
+double dir_couplers_monotone_scale(const Vec& curves, const Vec& log_exposure,
+                                   const double matrix[9], bool positive,
+                                   const DirLangmuirParams* langmuir,
+                                   double min_slope) {
+    const size_t k = log_exposure.size();
+    if (k < 2 || curves.size() < k * 3) return 1.0;
+
+    Vec silver(k * 3, 0.0);
+    double dmax[3];
+    for (int c = 0; c < 3; ++c) dmax[c] = nanmax(curves.data() + c, k, 3);
+    for (size_t i = 0; i < k; ++i)
+        for (int c = 0; c < 3; ++c) {
+            double s = positive ? dmax[c] - curves[3 * i + size_t(c)]
+                                : curves[3 * i + size_t(c)];
+            if (langmuir && langmuir->donor_active && langmuir->donor_k[c] > 0.0) {
+                const double kd = langmuir->donor_k[c];
+                s = s * (kd + langmuir->donor_d_ref[c]) / std::max(kd + s, 1e-6);
+            }
+            silver[3 * i + size_t(c)] = s;
+        }
+
+    Vec raw_corr(k * 3, 0.0);
+    for (size_t i = 0; i < k; ++i)
+        for (int m = 0; m < 3; ++m) {
+            double amount = 0.0;
+            for (int kk = 0; kk < 3; ++kk) amount += silver[3 * i + size_t(kk)] * matrix[3 * kk + m];
+            raw_corr[3 * i + size_t(m)] = amount;
+        }
+
+    auto is_monotone = [&](double scale) {
+        for (size_t i = 0; i + 1 < k; ++i) {
+            const double dx = log_exposure[i + 1] - log_exposure[i];
+            if (!(dx > 0.0)) continue;
+            for (int m = 0; m < 3; ++m) {
+                double c0 = scale * raw_corr[3 * i + size_t(m)];
+                double c1 = scale * raw_corr[3 * (i + 1) + size_t(m)];
+                if (!std::isfinite(c0) || !std::isfinite(c1)) continue;
+                if (langmuir && langmuir->receiver_active && langmuir->receiver_kr[m] > 0.0) {
+                    const double kr = langmuir->receiver_kr[m];
+                    const double cr = langmuir->receiver_c_ref[m];
+                    c0 = c0 * (kr + cr) / std::max(kr + c0, 1e-6);
+                    c1 = c1 * (kr + cr) / std::max(kr + c1, 1e-6);
+                }
+                if ((dx - (c1 - c0)) < min_slope * dx) return false;
+            }
+        }
+        return true;
+    };
+
+    if (is_monotone(1.0)) return 1.0;
+    double lo = 0.0, hi = 1.0;
+    for (int iter = 0; iter < 24; ++iter) {
+        const double mid = 0.5 * (lo + hi);
+        if (is_monotone(mid)) lo = mid; else hi = mid;
+    }
+    return lo;
+}
+
 void density_curves_before_dir_couplers(const Vec& curves, const Vec& log_exposure,
-                                        const double matrix[9], bool positive, Vec& out) {
+                                        const double matrix[9], bool positive, Vec& out,
+                                        const DirLangmuirParams* langmuir) {
     const size_t k = log_exposure.size();
     // Positive film: interimage effects act in the silver development stage,
     // and silver density is taken as d_max - d.
@@ -225,16 +358,26 @@ void density_curves_before_dir_couplers(const Vec& curves, const Vec& log_exposu
     double dmax[3];
     for (int c = 0; c < 3; ++c) dmax[c] = nanmax(curves.data() + c, k, 3);
     for (size_t i = 0; i < k; ++i)
-        for (int c = 0; c < 3; ++c)
-            silver[3 * i + size_t(c)] = positive ? dmax[c] - curves[3 * i + size_t(c)]
-                                                 : curves[3 * i + size_t(c)];
+        for (int c = 0; c < 3; ++c) {
+            double s = positive ? dmax[c] - curves[3 * i + size_t(c)]
+                                : curves[3 * i + size_t(c)];
+            if (langmuir && langmuir->donor_active && langmuir->donor_k[c] > 0.0) {
+                const double kd = langmuir->donor_k[c];
+                s = s * (kd + langmuir->donor_d_ref[c]) / std::max(kd + s, 1e-6);
+            }
+            silver[3 * i + size_t(c)] = s;
+        }
 
-    // log_exposure_0[:, m] = log_exposure - sum_k silver[:, k] * matrix[k, m]
+    // log_exposure_0[:, m] = log_exposure - receiver(sum_k donor[:, k] * matrix[k, m])
     Vec le0(k * 3, 0.0);
     for (size_t i = 0; i < k; ++i)
         for (int m = 0; m < 3; ++m) {
             double amount = 0.0;
             for (int kk = 0; kk < 3; ++kk) amount += silver[3 * i + size_t(kk)] * matrix[3 * kk + m];
+            if (langmuir && langmuir->receiver_active && langmuir->receiver_kr[m] > 0.0) {
+                const double kr = langmuir->receiver_kr[m];
+                amount = amount * (kr + langmuir->receiver_c_ref[m]) / std::max(kr + amount, 1e-6);
+            }
             le0[3 * i + size_t(m)] = log_exposure[i] - amount;
         }
 

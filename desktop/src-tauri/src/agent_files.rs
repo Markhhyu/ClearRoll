@@ -31,7 +31,7 @@ pub fn agent_rendering_set(app: AppHandle, preferences: RenderPreferences) -> Re
 pub fn data_dir() -> Result<PathBuf, String> {
     #[cfg(windows)] let root = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(not(windows))] let root = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
-    root.map(|p| p.join("app.spektralab.desktop")).ok_or_else(|| "Application data directory is unavailable".into())
+    root.map(|p| p.join("app.clearroll.desktop")).ok_or_else(|| "Application data directory is unavailable".into())
 }
 pub fn enabled(root: &Path) -> bool {
     fs::read(root.join("Agents/access.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["enabled"].as_bool()).unwrap_or(false)
@@ -52,6 +52,10 @@ pub fn acquire(root: &Path) -> Result<File, String> {
 }
 fn installed_path() -> Result<PathBuf, String> {
     let home = std::env::var_os(if cfg!(windows) {"USERPROFILE"} else {"HOME"}).ok_or("Home directory unavailable")?;
+    Ok(PathBuf::from(home).join(".local/bin").join(if cfg!(windows) {"clearroll.cmd"} else {"clearroll"}))
+}
+fn legacy_installed_path() -> Result<PathBuf, String> {
+    let home = std::env::var_os(if cfg!(windows) {"USERPROFILE"} else {"HOME"}).ok_or("Home directory unavailable")?;
     Ok(PathBuf::from(home).join(".local/bin").join(if cfg!(windows) {"spektralab.cmd"} else {"spektralab"}))
 }
 fn runtime() -> Result<(PathBuf, PathBuf), String> {
@@ -60,7 +64,7 @@ fn runtime() -> Result<(PathBuf, PathBuf), String> {
     let dir = root.join("agents");
     #[cfg(target_os="linux")] let dir = if dir.is_dir() { dir } else {
         let prefix=std::env::var_os("APPDIR").map(PathBuf::from).unwrap_or_else(||PathBuf::from("/"));
-        ["spektralab","SpektraLab","app.spektralab.desktop"].iter().map(|name|prefix.join("usr/lib").join(name).join("agents"))
+        ["clearroll","ClearRoll","app.clearroll.desktop","spektralab","SpektraLab","app.spektralab.desktop"].iter().map(|name|prefix.join("usr/lib").join(name).join("agents"))
             .find(|p|p.is_dir()).unwrap_or(dir)
     };
     Ok((dir.join(if cfg!(windows) {"node.exe"} else {"node"}), dir.join("agent.mjs")))
@@ -70,7 +74,7 @@ pub fn status(root: &Path) -> Result<Value, String> {
     let installed = installed_path()?;
     Ok(json!({"enabled":enabled(root),"runtime_available":node.is_file()&&script.is_file(),
         "executable":installed,"command":format!("\"{}\" \"{}\"",node.display(),script.display()),
-        "mcp_config":{"mcpServers":{"spektralab":{"command":node,"args":[script,"mcp"]}}}}))
+        "mcp_config":{"mcpServers":{"clearroll":{"command":node,"args":[script,"mcp"]}}}}))
 }
 #[tauri::command]
 pub fn agent_access_get(app: AppHandle) -> Result<Value, String> { status(&crate::resolve_app_data_dir(&app)?) }
@@ -80,12 +84,16 @@ pub fn agent_access_set(app: AppHandle, enabled: bool) -> Result<Value, String> 
     files::write_atomic(&root.join("Agents/access.json"), &serde_json::to_vec(&json!({"enabled":enabled})).unwrap())?;
     status(&root)
 }
-const MARKER: &str = "SpektraLab managed CLI wrapper";
+const MARKER: &str = "ClearRoll managed CLI wrapper";
+const LEGACY_MARKER: &str = "SpektraLab managed CLI wrapper";
+fn is_managed_wrapper(text: &str) -> bool {
+    text.contains(MARKER) || text.contains(LEGACY_MARKER)
+}
 #[tauri::command]
 pub fn agent_cli_install() -> Result<String,String> {
     let (node,script)=runtime()?; if !node.is_file()||!script.is_file(){return Err("This build does not include the agent runtime.".into())}
     let target=installed_path()?;
-    if target.exists()&&!fs::read_to_string(&target).map_err(|e|e.to_string())?.contains(MARKER){return Err("The command path contains another program; it was left unchanged.".into())}
+    if target.exists()&&!is_managed_wrapper(&fs::read_to_string(&target).map_err(|e|e.to_string())?){return Err("The command path contains another program; it was left unchanged.".into())}
     let text=if cfg!(windows){format!("@echo off\r\nsetlocal DisableDelayedExpansion\r\nrem {MARKER}\r\n\"{}\" \"{}\" %*\r\n",node.display().to_string().replace('%',"%%"),script.display().to_string().replace('%',"%%"))}
         else {format!("#!/bin/sh\n# {MARKER}\nexec '{}' '{}' \"$@\"\n",node.display().to_string().replace('\'',"'\\''"),script.display().to_string().replace('\'',"'\\''"))};
     files::write_atomic(&target,text.as_bytes())?;
@@ -94,11 +102,24 @@ pub fn agent_cli_install() -> Result<String,String> {
 }
 #[tauri::command]
 pub fn agent_cli_uninstall() -> Result<(),String> {
-    let p=installed_path()?;if !p.exists(){return Ok(())}
-    if !fs::read_to_string(&p).map_err(|e|e.to_string())?.contains(MARKER){return Err("The command is not ClearRoll's; it was left unchanged.".into())}
-    fs::remove_file(p).map_err(|e|e.to_string())
+    let p=installed_path()?;
+    if p.exists() {
+        if !is_managed_wrapper(&fs::read_to_string(&p).map_err(|e|e.to_string())?){return Err("The command is not ClearRoll's; it was left unchanged.".into())}
+        fs::remove_file(p).map_err(|e|e.to_string())?;
+    }
+    if let Ok(legacy) = legacy_installed_path() {
+        if legacy.exists() {
+            if let Ok(text) = fs::read_to_string(&legacy) {
+                if is_managed_wrapper(&text) {
+                    let _ = fs::remove_file(legacy);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 pub fn serve() -> i32 {
+    let _ = crate::legacy_migration::migrate_default_app_dirs();
     let root=match data_dir(){Ok(p)=>p,Err(e)=>{eprintln!("{e}");return 1}};
     let store=SidecarStore{dir:root.join("Sidecars")}; let mut lease:Option<File>=None;
     for line in std::io::stdin().lock().lines() {

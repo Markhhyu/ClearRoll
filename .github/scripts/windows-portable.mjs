@@ -17,7 +17,7 @@ if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== commit) throw Error('Ch
 const name = windowsPackageStem(version) + '-x64-portable';
 const target = join(repo, 'desktop/release/windows', name);
 if (existsSync(target)) throw Error('Portable destination already exists');
-const required = ['spektralab.exe', 'spektralab-host.exe', 'host/engine/spektrafilm_constants.bin',
+const required = ['clearroll.exe', 'clearroll-host.exe', 'host/engine/spektrafilm_constants.bin',
   'agents/node.exe', 'agents/agent.mjs', 'agents/NODE-LICENSE.txt'];
 for (const name of required) if (!existsSync(join(source, name))) throw Error('Installed app lacks ' + name);
 mkdirSync(target, { recursive: true });
@@ -37,10 +37,10 @@ cpSync(join(repo, 'license'), join(target, 'licenses/project'), { recursive: tru
 for (const name of ['Cargo.lock', 'Cargo.toml']) cpSync(join(repo, 'desktop/src-tauri', name), join(target, 'licenses', name));
 cpSync(join(repo, 'desktop/package-lock.json'), join(target, 'licenses/package-lock.json'));
 cpSync(join(repo, 'desktop/agent/licenses/node-v24.23.0-LICENSE.txt'), join(target, 'licenses/Node-LICENSE.txt'));
-writeFileSync(join(target, 'spektralab-cli.cmd'), '@echo off\r\n"%~dp0agents\\node.exe" "%~dp0agents\\agent.mjs" %*\r\n');
+writeFileSync(join(target, 'clearroll-cli.cmd'), '@echo off\r\n"%~dp0agents\\node.exe" "%~dp0agents\\agent.mjs" %*\r\n');
 writeFileSync(join(target, 'README.txt'), [
-  'SpektraLab Windows ' + version,
-  'Extract the complete ZIP and run spektralab.exe. Do not mix files from older versions.',
+  'ClearRoll Windows ' + version,
+  'Extract the complete ZIP and run clearroll.exe. Do not mix files from older versions.',
   'Requires Windows x64, a working Vulkan driver and Microsoft Edge WebView2 Runtime.',
   'Portable means no installation; settings, caches and logs still use your Windows profile.',
   'Source commit: ' + commit,

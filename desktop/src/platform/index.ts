@@ -29,6 +29,13 @@ export interface TestBridgeConfig {
   dataDir: string | null;
 }
 
+export interface TestBridgeLogs {
+  file: string | null;
+  directory: string;
+  lineCount: number;
+  lines: string[];
+}
+
 export interface Platform {
   readonly kind: 'tauri' | 'browser';
   listImages(dir: string): Promise<FileEntry[]>;
@@ -57,6 +64,7 @@ export interface Platform {
   ensureDir(path: string): Promise<void>;
   appPaths(): Promise<AppPaths>;
   testBridgeConfig(): Promise<TestBridgeConfig>;
+  testBridgeReadLogs(maxLines?: number): Promise<TestBridgeLogs>;
   pickFolder(title: string): Promise<string | null>;
   pickFiles(title: string, format?: ImportFormat): Promise<string[]>;
   pickPackArchive(title: string): Promise<string | null>;

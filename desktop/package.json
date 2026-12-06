@@ -1,5 +1,5 @@
 {
-  "name": "spektralab",
+  "name": "clearroll",
   "productName": "ClearRoll",
   "version": "3.1.0",
   "description": "ClearRoll \u2014 film and print emulation for Linux and Windows",
@@ -12,7 +12,7 @@
   "scripts": {
     "dev:web": "vite",
     "dev": "tauri dev",
-    "dev:mock": "SPEKTRALAB_MOCK_HOST=1 tauri dev",
+    "dev:mock": "CLEARROLL_MOCK_HOST=1 tauri dev",
     "build:web": "vite build",
     "build:agent": "node scripts/build-agent.mjs",
     "predev:web": "node scripts/copy-assets.mjs",

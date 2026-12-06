@@ -189,8 +189,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_math_probe spk_split_probe spk_take_rgb spk_matmul3 spk_stride_sample
             spk_affine3 spk_tc_b spk_lut2d_cubic spk_sep_fir_acc spk_iir_df_acc
             spk_sep_fir_h_tiled spk_sep_fir_v_tiled spk_iir_h_tiled
-            spk_lincomb3 spk_log10_guarded spk_curves
-            spk_couplers_correction spk_spectral_epilogue
+            spk_lincomb3 spk_log10_guarded spk_exp10 spk_curves
+            spk_couplers_correction spk_couplers_langmuir spk_couplers_receiver_sub spk_spectral_epilogue
             spk_print_exposure spk_cam16ucs_compress
             spk_cctf_encode_matrix spk_to_rgba16
             spk_view_grade spk_view_grade_float spk_view_grade_di spk_view_geometry spk_view_pack spk_view_cam16 spk_view_pair spk_view_local_adjust

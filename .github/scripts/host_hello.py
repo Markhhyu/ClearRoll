@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start spektralab-host, ask `hello` (and `params_schema` when a device exists), shut it down.
+"""Start clearroll-host, ask `hello` (and `params_schema` when a device exists), shut it down.
 
 The cheapest end-to-end check that a staged host starts on a machine and
 speaks desktop/HOST-PROTOCOL.md. It needs no Vulkan device: without one the
@@ -7,7 +7,7 @@ host still answers, with `backend.available: false`, and this script says so
 rather than failing -- a GitHub-hosted Windows runner has no Vulkan driver.
 Pass --require-vulkan to make a missing device a failure.
 
-    python3 host_hello.py --host <spektralab-host[.exe]> --resources <engine dir>
+    python3 host_hello.py --host <clearroll-host[.exe]> --resources <engine dir>
 """
 import argparse
 import json

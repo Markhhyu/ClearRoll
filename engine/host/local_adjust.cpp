@@ -146,18 +146,18 @@ void parallel_rows(uint32_t rows, unsigned threads, F&& body) {
 }
 
 // Unset: one thread on a small preview, otherwise the machine's logical CPUs.
-// SPEKTRALAB_LOCAL_THREADS=1 is the serial path a benchmark or a diff can force;
+// CLEARROLL_LOCAL_THREADS=1 is the serial path a benchmark or a diff can force;
 // any other positive integer is that many workers. A zero or a non-integer
 // falls back to one thread rather than failing the grade.
 unsigned local_thread_count(uint32_t rows, uint32_t cols) {
     unsigned requested = 0;
-    if (const char* env = std::getenv("SPEKTRALAB_LOCAL_THREADS")) {
-        if (*env) {
-            char* end = nullptr;
-            const unsigned long parsed = std::strtoul(env, &end, 10);
-            if (end != env && *end == '\0' && parsed <= 1024ul) requested = unsigned(parsed);
-            if (requested == 0) return 1;
-        }
+    const char* env = std::getenv("CLEARROLL_LOCAL_THREADS");
+    if (!env || !*env) env = std::getenv("SPEKTRALAB_LOCAL_THREADS");
+    if (env && *env) {
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(env, &end, 10);
+        if (end != env && *end == '\0' && parsed <= 1024ul) requested = unsigned(parsed);
+        if (requested == 0) return 1;
     }
     const uint64_t pixels = uint64_t(rows) * uint64_t(cols);
     if (requested == 0) {
@@ -241,12 +241,14 @@ void grade_pixel(float* rgb, const LocalLayer& layer, T weight) {
 }
 
 bool local_grade_is_double() {
-    const char* env = std::getenv("SPEKTRALAB_LOCAL_GRADE");
+    const char* env = std::getenv("CLEARROLL_LOCAL_GRADE");
+    if (!env || !*env) env = std::getenv("SPEKTRALAB_LOCAL_GRADE");
     return env && std::strcmp(env, "double") == 0;
 }
 
 bool local_grade_gpu_enabled() {
-    const char* env = std::getenv("SPEKTRALAB_LOCAL_GPU");
+    const char* env = std::getenv("CLEARROLL_LOCAL_GPU");
+    if (!env || !*env) env = std::getenv("SPEKTRALAB_LOCAL_GPU");
     return !env || std::strcmp(env, "0") != 0;
 }
 

@@ -1,6 +1,6 @@
 # AGENTS.md — ClearRoll AI 协作工作手册
 
-ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱物理模型源自 **spektrafilm**）。前端为 **Tauri 2 + React 19 + Rust**（`desktop/`），渲染在独立子进程 **`spektralab-host`**（C++20 + Vulkan Compute，`engine/`）中执行；RAW 由 LibRaw 解码；主体蒙版通过 ONNX Runtime 跑 ISNet，Windows 优先 DirectML。日常开发在 Windows 上，版本号以 `desktop/package.json` 为准。
+ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱物理模型源自 **spektrafilm**）。前端为 **Tauri 2 + React 19 + Rust**（`desktop/`），渲染在独立子进程 **`clearroll-host`**（C++20 + Vulkan Compute，`engine/`）中执行；RAW 由 LibRaw 解码；主体蒙版通过 ONNX Runtime 跑 ISNet，Windows 优先 DirectML。日常开发在 Windows 上，版本号以 `desktop/package.json` 为准。
 
 **先读文档：**
 - **Windows / Linux 真实架构**：`desktop/HOST-PROTOCOL.md`（宿主协议）、`desktop/docs/ARCHITECTURE-RULES.md`（前端分层规则）、`WINDOWS-PORT.md`。
@@ -28,8 +28,8 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
 
 ## 二、仓库结构与关键边界
 
-- **双进程隔离**：`desktop/`（Tauri 2）不直接渲染胶片，而是通过管道驱动 `spektralab-host`（C++20 Vulkan）。运行时**没有 Python**。引擎只返回像素与查找表，JPEG / PNG / TIFF / Cineon 文件写入全部归 `engine/host/`。
-- **没有第二条 CPU 胶片渲染器**：胶片管线只有 Vulkan Compute（`engine/src/pipeline/pipeline.cpp`）。CI Linux 无显卡时用 Mesa `lavapipe` 跑同一条 Vulkan 管线。主体分割是独立模块：ONNX Runtime 默认 `auto`（Windows 优先 DirectML，失败退 CPU；`SPEKTRALAB_ORT_EP=cpu` 强制 CPU），日志行为 `subject segmenter: isnet-general-use ready (DirectML|CPU, N intra-op threads)`。
+- **双进程隔离**：`desktop/`（Tauri 2）不直接渲染胶片，而是通过管道驱动 `clearroll-host`（C++20 Vulkan）。运行时**没有 Python**。引擎只返回像素与查找表，JPEG / PNG / TIFF / Cineon 文件写入全部归 `engine/host/`。
+- **没有第二条 CPU 胶片渲染器**：胶片管线只有 Vulkan Compute（`engine/src/pipeline/pipeline.cpp`）。CI Linux 无显卡时用 Mesa `lavapipe` 跑同一条 Vulkan 管线。主体分割是独立模块：ONNX Runtime 默认 `auto`（Windows 优先 DirectML，失败退 CPU；`CLEARROLL_ORT_EP=cpu` 强制 CPU，兼容 `SPEKTRALAB_ORT_EP`），日志行为 `subject segmenter: isnet-general-use ready (DirectML|CPU, N intra-op threads)`。
 - **`modern_UI/` 目前禁止删除或移动**：Windows 构建仍从该目录复制共用资源：
   - `desktop/scripts/copy-assets.mjs`（`StockCatalog.json`、`FilmCovers`、`Resources/Licenses`）
   - `desktop/scripts/build-agent.mjs`（`StockCatalog.json`）
@@ -39,7 +39,7 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
   - `engine/CMakeLists.txt`（`Resources/DI` 复制进 Vulkan 资源目录）
 - **资源与宿主查找顺序**：
   - `engine/resources/` 已入库（15 MB 预烘焙数据），编译无需 Python；CMake 自动叠加 `engine/resources_product/profiles`（含黑白胶片与 Ilford Multigrade IV RC，`camera_filter` 见 `API-SPEC-callable-render-service.md` §15）。
-  - `desktop/src-tauri/src/host.rs` 按顺序查找宿主：`SPEKTRALAB_HOST_DIR` → 打包内嵌 sidecar（`engine`）→ `build/host-win-x64/`。注意 `build\windows\engine\host\` **不会**被桌面端自动发现。
+  - `desktop/src-tauri/src/host.rs` 按顺序查找宿主：`CLEARROLL_HOST_DIR`（兼容 `SPEKTRALAB_HOST_DIR`）→ 打包内嵌 sidecar（`clearroll-host[.exe]`）→ `build/host-win-x64/`。注意 `build\windows\engine\host\` **不会**被桌面端自动发现。
 - **协议同步**：`API-SPEC-callable-render-service.md` 与 `desktop/HOST-PROTOCOL.md` 是活契约，改动 wire 字段必须在同一提交同步更新文档与 `desktop/src/shared/protocol.ts`。
 
 ---
@@ -66,11 +66,17 @@ ctest --test-dir build\windows --output-on-failure
 # 3. 桌面端静态检查 + 前端单测 + Rust 测试
 cd desktop
 npm run check          # typecheck + eslint + arch(--strict) + vitest
+npm run build:agent    # 构建并验证 Agent CLI / MCP 打包产物
 cd src-tauri
 cargo test --locked
 
-# 4. 真机启动调试（禁止用 SPEKTRALAB_MOCK_HOST=1 宣称胶片渲染正常）
-$env:SPEKTRALAB_HOST_DIR = '<含 spektralab-host.exe 与 engine 子目录的目录>'
+# 4. Agent 一键编排验证 / 分套件端到端走查 / 胶片 A/B 审片包
+node scripts/agent-verify.mjs --mode fast --out <out-dir> --mock-web
+node desktop/scripts/live-verify.mjs --mock-web --suite smoke,film,geometry,masks,perf --out <out-dir>
+python engine/tools/film_ab_review.py --library <spektrafilm_engine.dll> --resources <resources> --out <out-dir>
+
+# 5. 真机启动调试（禁止用 CLEARROLL_MOCK_HOST=1 / SPEKTRALAB_MOCK_HOST=1 宣称胶片渲染正常）
+$env:CLEARROLL_HOST_DIR = '<含 clearroll-host.exe 与 engine 子目录的目录>'
 cd desktop && npm run dev
 ```
 
@@ -110,7 +116,7 @@ cd desktop && npm run dev
 - **Trap 32（单键快捷键不得抢占聚焦输入框）**：`←/→`、`C/V/H` 等无修饰单键快捷键**禁止**注册为原生菜单 accelerator，必须经 `desktop/src/windows/keys.ts` 的 `isTypingKey` 在输入框聚焦时放行（见 `keys.test.ts` 与 `desktop/tests/e2e/editor.spec.ts`）。
 - **Trap 33（单元测试全绿 ≠ 所有界面表面一致）**：规则——**每一个展示照片的表面（画布、导航器、直方图、导出、胶片条裁切框）都必须与画布当前裁切和旋转一致**。新增展示表面或读数必须在 `desktop/src/shared/surfaces.test.ts` 中加裁切 + 90° 旋转对照用例。
 - **Trap 34（批量导出期间锁定当前帧切换）**：任何会替用户切换或修改当前打开帧的新入口，必须检查 store 中的 `batchExporting` 锁（见 `desktop/src/state/session.ts`、`filmActions.ts`、`geometry.ts`、`history.ts`、`clipboard.ts`）；但批次内部 `select` 本身不能被锁。
-- **Trap 35（Sidecar 存在 AppData，绝不写进原图目录）**：编辑记录由 `desktop/src-tauri/src/files.rs` 存在 `%APPDATA%\app.spektralab.desktop\Sidecars\<name>-<sha256[:16]>.spektra.json`（含文件指纹防重命名丢失），仅在首次读取时迁移原图旁旧 `.spektra.json`。应用除用户导出外绝不往照片目录写文件。
+- **Trap 35（Sidecar 存在 AppData，绝不写进原图目录）**：编辑记录由 `desktop/src-tauri/src/files.rs` 存在 `%APPDATA%\app.clearroll.desktop\Sidecars\<name>-<sha256[:16]>.spektra.json`（含文件指纹防重命名丢失；首次启动由 `legacy_migration.rs` 自动从旧 `app.spektralab.desktop` 迁移），仅在首次读取时迁移原图旁旧 `.spektra.json`。应用除用户导出外绝不往照片目录写文件。
 
 **已归档的历史编号（仅留号保引用，不再生效）：**
 - `3 / 4 / 5 / 10`：旧 Python / Numba / MLX / skimage 历史；`14`：旧 macOS bundle 资源回退（见第二节宿主查找顺序）；`25`：Swift `@Observable didSet` 递归；`29`：macOS `kCGImageDestinationEmbedThumbnail`。

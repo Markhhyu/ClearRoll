@@ -1,5 +1,6 @@
 // Test-only probe. mode 0: Philox counter/key vector; 1: uniform;
-// 2: exact Poisson(p[0]); 3: layer_draw(p[0..3]); 4: standard normal.
+// 2: exact Poisson(p[0]); 3: layer_draw(p[0..3], 0.0); 4: standard normal;
+// 5: binomial_exact(p[0], p[1]); 6: layer_draw(p[0..3], p[4]).
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "spk_rng.glsl"
@@ -27,7 +28,9 @@ void main() {
         if (meta[3] == 1u) v = rng_next(rng);
         else if (meta[3] == 2u) v = poisson(rng, p[0]);
         else if (meta[3] == 3u) v = layer_draw(rng, p[0], p[1], p[2], p[3], 0.0);
-        else v = rng_normal(rng);
+        else if (meta[3] == 4u) v = rng_normal(rng);
+        else if (meta[3] == 5u) v = binomial_exact(rng, p[0], p[1]);
+        else v = layer_draw(rng, p[0], p[1], p[2], p[3], p[4]);
         dst[i] = floatBitsToUint(v);
     }
 }

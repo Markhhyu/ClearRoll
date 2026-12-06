@@ -44,7 +44,7 @@ def main() -> int:
         assert len(manifest["profile_fnv1a64"]) == 16
         ocio = ocio_path.read_text(encoding="utf-8")
         assert "NamedTransform" in ocio
-        assert "SpektraLab Print kodak_portra_endura" in ocio
+        assert "ClearRoll Print kodak_portra_endura" in ocio
         assert "FileTransform" in ocio
         assert 'src: "kodak_portra_endura.cube"' in ocio
         try:
@@ -53,7 +53,7 @@ def main() -> int:
             print("host cube delivery: OCIO text checks passed (PyOpenColorIO unavailable)")
             return 0
         cfg = ocio_py.Config.CreateFromFile(str(ocio_path))
-        nt = cfg.getNamedTransform("SpektraLab Print kodak_portra_endura")
+        nt = cfg.getNamedTransform("ClearRoll Print kodak_portra_endura")
         cfg.getProcessor(nt, ocio_py.TRANSFORM_DIR_FORWARD).getDefaultCPUProcessor()
         print("host cube delivery: manifest, cube and OCIO NamedTransform passed")
         return 0

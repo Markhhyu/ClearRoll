@@ -2,6 +2,7 @@
 
 #include "camera_filters.hpp"
 #include "halation_psf.hpp"
+#include "spectral.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -277,6 +278,8 @@ const SchemaField kFields[] = {
     // encoded. Both are rebuilds (the scanner constants are baked per run).
     {"scan_illuminant",          "io.scan_illuminant",                    S, PRINT, false, 0, 0, false},
     {"viewing_illuminant",       "io.viewing_illuminant",                 S, PRINT, false, 0, 0, false},
+    {"enlarger_lens_blur",       "enlarger.lens_blur",                    F, PRINT, true, 0.0, 10.0, false},
+    {"enlarger_dichroics",       "enlarger.dichroics",                    S, PRINT, false, 0, 0, false},
     // The app's *preview resolution*: the `live` tier's long edge, and so the
     // size every interactive edit renders at. PRINT layer, because it is a
     // decision about the canvas rather than about the film -- but it is one of
@@ -343,6 +346,7 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "enlarger.m_filter_neutral") return &p.enlarger.m_filter_neutral;
     if (path == "enlarger.y_filter_neutral") return &p.enlarger.y_filter_neutral;
     if (path == "enlarger.preflash_exposure") return &p.enlarger.preflash_exposure;
+    if (path == "enlarger.lens_blur") return &p.enlarger.lens_blur;
     if (path == "scanner.lens_blur") return &p.scanner.lens_blur;
     if (path == "scanner.unsharp_mask.sigma") return &p.scanner.unsharp_mask[0];
     if (path == "scanner.unsharp_mask.amount") return &p.scanner.unsharp_mask[1];
@@ -424,6 +428,7 @@ std::string* str_slot(Params& p, const std::string& path) {
     if (path == "camera.lens_aberrations.loca_sign") return &p.camera.lens_aberrations.loca_sign;
     if (path == "camera.scene_latitude.norm") return &p.camera.scene_latitude.norm;
     if (path == "camera.scene_curve") return &p.camera.scene_curve;
+    if (path == "enlarger.dichroics") return &p.enlarger.dichroics;
     if (path == "print_render.contrast_mask.scheme") return &p.print_render.contrast_mask.scheme;
     if (path == "film_render.overscan.format") return &p.film_render.overscan.format;
     if (path == "film_render.overscan.mode") return &p.film_render.overscan.mode;
@@ -650,6 +655,12 @@ bool validate_delta(const Json& delta, std::string& error, std::string& param) {
             param = kv.first;
             return false;
         }
+        if (kv.first == "enlarger_dichroics" && !is_known_enlarger_dichroics(v.as_string())) {
+            error = "'enlarger_dichroics' = '" + v.as_string() +
+                    "' is not a known dichroic set (custom, durst_digital_light, edmund_optics, thorlabs)";
+            param = kv.first;
+            return false;
+        }
         if (f->has_range) {
             const double d = v.as_double();
             if (!(d >= f->lo && d <= f->hi)) {
@@ -798,18 +809,72 @@ void apply_film_specifics(Params& p) {
     // fit is calibrated on Portra 800; using it on 50D made red the fastest
     // layer (+0.88 stop at push+1) and left green almost unpushed, the
     // opposite of Kodak's published ECN-2 response.
-    p.film_render.development.process =
-        p.film.info.stock.rfind("kodak_vision3", 0) == 0 ? 1 : 0;
-    if (p.film.info.is_positive()) {
-        set3(dc.gamma_samelayer_rgb, 0.12, 0.08, 0.06);
-        set2(dc.gamma_interlayer_r_to_gb, 0.12, 0.06);
-        set2(dc.gamma_interlayer_g_to_rb, 0.08, 0.06);
-        set2(dc.gamma_interlayer_b_to_rg, 0.06, 0.06);
+    if (p.film.info.is_bw()) {
+        p.film_render.development.process = 2;
+    } else if (p.film.info.is_positive()) {
+        p.film_render.development.process = 3;
+    } else if (p.film.info.stock.rfind("kodak_vision3", 0) == 0) {
+        p.film_render.development.process = 1;
     } else {
-        set3(dc.gamma_samelayer_rgb, 0.336, 0.319, 0.273);
-        set2(dc.gamma_interlayer_r_to_gb, 0.353, 0.302);
-        set2(dc.gamma_interlayer_g_to_rb, 0.154, 0.353);
-        set2(dc.gamma_interlayer_b_to_rg, 0.168, 0.226);
+        p.film_render.development.process = 0;
+    }
+    const char* ref_c = std::getenv("SPK_REFERENCE_COUPLERS");
+    const bool reference_couplers = ref_c && std::string(ref_c) != "0";
+    if (reference_couplers) {
+        set3(dc.langmuir_donor_k_rgb, 0.0, 0.0, 0.0);
+        set3(dc.langmuir_receiver_k_rgb, 0.0, 0.0, 0.0);
+        if (p.film.info.is_positive()) {
+            set3(dc.gamma_samelayer_rgb, 0.12, 0.08, 0.06);
+            set2(dc.gamma_interlayer_r_to_gb, 0.12, 0.06);
+            set2(dc.gamma_interlayer_g_to_rb, 0.08, 0.06);
+            set2(dc.gamma_interlayer_b_to_rg, 0.06, 0.06);
+        } else {
+            set3(dc.gamma_samelayer_rgb, 0.336, 0.319, 0.273);
+            set2(dc.gamma_interlayer_r_to_gb, 0.353, 0.302);
+            set2(dc.gamma_interlayer_g_to_rb, 0.154, 0.353);
+            set2(dc.gamma_interlayer_b_to_rg, 0.168, 0.226);
+        }
+    } else {
+        set3(dc.langmuir_donor_k_rgb, 1.0, 1.0, 1.0);
+        set3(dc.langmuir_receiver_k_rgb, 1.0, 1.0, 1.0);
+        const std::string& cstock = p.film.info.base_stock.empty() ? p.film.info.stock : p.film.info.base_stock;
+        if (p.film.info.is_bw()) {
+            // Single silver-halide emulsion: isotropic same-layer Eberhard inhibition
+            // only, zero inter-layer crosstalk so sharp B&W edges never pick up colour.
+            const double g0 = p.film.info.is_positive() ? 0.12 : 0.5159;
+            set3(dc.gamma_samelayer_rgb, g0, g0, g0);
+            set2(dc.gamma_interlayer_r_to_gb, 0.0, 0.0);
+            set2(dc.gamma_interlayer_g_to_rb, 0.0, 0.0);
+            set2(dc.gamma_interlayer_b_to_rg, 0.0, 0.0);
+        } else if (p.film.info.is_positive()) {
+            // Profile-calibrated colour reversal gammas paired with receiver-side Langmuir
+            // saturation (matches ClearRoll's shipped positive E-6/K-14 profiles).
+            set3(dc.gamma_samelayer_rgb, 0.12, 0.08, 0.06);
+            set2(dc.gamma_interlayer_r_to_gb, 0.12, 0.06);
+            set2(dc.gamma_interlayer_g_to_rb, 0.08, 0.06);
+            set2(dc.gamma_interlayer_b_to_rg, 0.06, 0.06);
+        } else if (cstock == "kodak_vision3_50d" || cstock == "kodak_vision3_250d") {
+            // defaults.color.negative.cine.daylight
+            set3(dc.gamma_samelayer_rgb, 0.5456, 0.5434, 0.3766);
+            set2(dc.gamma_interlayer_r_to_gb, 0.4263, 0.2781);
+            set2(dc.gamma_interlayer_g_to_rb, 0.2051, 0.5015);
+            set2(dc.gamma_interlayer_b_to_rg, 0.2950, 0.2449);
+        } else if (cstock == "kodak_vision3_200t" || cstock == "kodak_vision3_500t") {
+            // defaults.color.negative.cine.tungsten; 500T retains the MTF-fitted red
+            // same-layer gain (0.336) so its 10 cy/mm R MTF stays within datasheet tolerance.
+            set3(dc.gamma_samelayer_rgb,
+                 cstock == "kodak_vision3_500t" ? 0.336 : 0.4601,
+                 0.4433, 0.4414);
+            set2(dc.gamma_interlayer_r_to_gb, 0.4313, 0.3157);
+            set2(dc.gamma_interlayer_g_to_rb, 0.3145, 0.3890);
+            set2(dc.gamma_interlayer_b_to_rg, 0.2423, 0.2506);
+        } else {
+            // defaults.color.negative (still C-41)
+            set3(dc.gamma_samelayer_rgb, 0.5159, 0.5934, 0.2829);
+            set2(dc.gamma_interlayer_r_to_gb, 0.4032, 0.2488);
+            set2(dc.gamma_interlayer_g_to_rb, 0.2227, 0.4340);
+            set2(dc.gamma_interlayer_b_to_rg, 0.1829, 0.1799);
+        }
     }
     apply_halation_preset(p);
     if (p.film.info.stock == "kodak_vision3_50d") {
@@ -846,6 +911,22 @@ void apply_film_specifics(Params& p) {
         set2(dc.gamma_interlayer_r_to_gb, 0.156, 0.078);
         set2(dc.gamma_interlayer_g_to_rb, 0.104, 0.078);
         set2(dc.gamma_interlayer_b_to_rg, 0.078, 0.078);
+    }
+    // Upstream grain.toml uniformity / density_min / sublayer tuning for VISION3.
+    const char* off = std::getenv("SPK_GRAIN_STRUCTURE_OFF");
+    const bool structure_off = off && std::string(off) != "0";
+    if (!structure_off) {
+        const std::string& gstock = p.film.info.base_stock.empty() ? p.film.info.stock : p.film.info.base_stock;
+        if (gstock == "kodak_vision3_250d") {
+            set3(p.film_render.grain.uniformity, 0.97, 0.94, 0.97);
+            set3(p.film_render.grain.density_min, 0.10, 0.11, 0.12);
+        } else if (gstock == "kodak_vision3_200t") {
+            set3(p.film_render.grain.density_min, 0.03, 0.03, 0.12);
+        } else if (gstock == "kodak_vision3_500t") {
+            set3(p.film_render.grain.uniformity, 0.93, 0.97, 0.99);
+            set3(p.film_render.grain.density_min, 0.12, 0.10, 0.35);
+            set3(p.film_render.grain.particle_scale_layers, 2.0, 0.75, 0.5);
+        }
     }
 }
 
@@ -993,11 +1074,35 @@ constexpr StockGrainRatio kStockGrainRatios[] = {
     {"fujifilm_pro_160s", 0.5329, 0.5329, 0.5329},   // RMS 3
     {"fujifilm_pro_800z", 0.8881, 0.8881, 0.8881},   // RMS 5
     {"fujifilm_reala_ace", 0.7105, 0.7105, 0.7105},  // RMS 4
+    // B&W silver negatives (ISO 6328 diffuse RMS granularity, 48 um aperture,
+    // density +1.0 above Dmin; anchored at Ilford HP5 Plus 400 = 1.0 so HP5+
+    // preserves the existing calibrated luminance noise power):
+    //   Ilford HP5 Plus 400 ~ 15, Kodak Tri-X 400 = 17 (F-4017),
+    //   Kodak T-Max 100 = 8 (F-4016), Fujifilm Neopan Acros 100 II = 7 (AF3-220E).
+    {"ilford_hp5_plus_400", 1.0, 1.0, 1.0},
+    {"kodak_tri_x_400", 17.0 / 15.0, 17.0 / 15.0, 17.0 / 15.0},
+    {"kodak_tmax_100", 8.0 / 15.0, 8.0 / 15.0, 8.0 / 15.0},
+    {"fujifilm_neopan_acros_100_ii", 7.0 / 15.0, 7.0 / 15.0, 7.0 / 15.0},
 };
 
 }  // namespace
 
 void apply_stock_grain_calibration(Params& p) {
+    // B&W silver stocks expose one panchromatic silver-halide emulsion, so their
+    // particle_scale is isotropic. Setting each channel to (1.01 + 1.29 + 4.47)/9
+    // preserves the existing equal-weight luminance variance when R/G/B switch from
+    // 3 uncorrelated streams to 1 correlated silver-emulsion stream.
+    if (p.film.info.is_bw()) {
+        constexpr double kBwBaseParticleScale = (1.01 + 1.29 + 4.47) / 9.0;
+        for (int c = 0; c < 3; ++c) {
+            p.film_render.grain.particle_scale[c] = kBwBaseParticleScale;
+            p.film_render.grain.uniformity[c] = 0.99;
+        }
+        // B&W silver halide has no dye-cloud micro-clumping; disabling this
+        // avoids the unblurred kMicroAmplitude field at medium/high pitches.
+        p.film_render.grain.micro_structure[0] = 0.0;
+        p.film_render.grain.micro_structure[1] = 0.0;
+    }
     const StockGrainRatio* row = nullptr;
     for (const auto& candidate : kStockGrainRatios) {
         if (p.film.info.stock == candidate.stock ||
@@ -1048,71 +1153,49 @@ namespace {
 struct StockGrainStructure {
     const char* stock;
     double clump_sigma_um[3];
-    // Model compensation, not a film RMS: makes the 48 um aperture sigma
-    // (the quantity every existing per-stock ratio is stated in) land where it
-    // was before the clump changed.  The structure-only change made the
-    // aperture sigma 3.8-4.7x too strong at the three pitches measured
-    // (6.35/9.0/13.85 um/px) because the continuous `aperture_variance_retention`
-    // no longer describes a sub-pixel clump; 0.31 with the 5.5 um clump brings
-    // the measured points back to 0.94x at 6.35 um/px and 1.12x at 13.85 um/px
-    // (the 9.0 um/px point was not re-measured after the final fit).  It is deliberately
-    // not folded into `kStockGrainRatios`: that table is measured stock
-    // amplitude, this is the price of moving the same measured structure into a
-    // pixel grid.
     double amplitude_scale;
-    // P0.1: HP5 uses the folded-Poisson particle draw; every other stock keeps
-    // the original Poisson path (folded = 0), so 50D and the colour stocks are
-    // bit-identical.
-    bool folded_poisson;
+    // Draw mode: 0 = legacy Poisson, 1 = legacy HP5 folded-Poisson,
+    // 2 = exact Split Binomial-Poisson (BINV / BTPE).
+    double draw_mode;
+    bool legacy_continuous;
 };
 
 constexpr StockGrainStructure kStockGrainStructures[] = {
-    // P0-1b: the 2026-11-24 50D scan audit measured 9-19 um correlation; the
-    // 7.8/6.7/5.7 um row measures 15.3 um at 13.46 um/px (was 36.7 um with
-    // the global clump).  0.90 keeps the 48 um aperture sigma at 421 counts
-    // and the VISION3 500T/50D blue T1 ratio above 1.6.
-    {"kodak_vision3_50d", {7.8, 6.7, 5.7}, 0.90, false},
-    {"ilford_hp5_plus_400", {5.5, 5.5, 5.5}, 0.31, true},
-    // P1a: Fujifilm Pro 400H (NPH400), from 10 BlueNeg blue-intact 7200 dpi
-    // scans across four rolls (3.53 um/px): per-image medians 3.44/3.35/3.15 px
-    // = 12.1/11.8/11.1 um; R/G/B clump 5.9/5.8/5.25 um reproduces that at the
-    // engine's 3.55 um/px test pitch.  One 08B-07 R/G outlier (6.96/6.26 px) is
-    // low-frequency mottle and is excluded by the median.  Amplitude stays T2
-    // (0.7105 from the Fujifilm sheet), so no amplitude compensation here.
-    {"fujifilm_pro_400h", {5.9, 5.8, 5.25}, 1.0, false},
+    // P0-1b: VISION3 50D measured ECN-2 dye-cloud structure (15.3 um @ 13.46 um/px).
+    {"kodak_vision3_50d", {7.8, 6.7, 5.7}, 0.90, 2.0, false},
+    {"ilford_hp5_plus_400", {5.5, 5.5, 5.5}, 0.31, 2.0, true},
+    // P1a: Fujifilm Pro 400H measured BlueNeg dye-cloud structure.
+    {"fujifilm_pro_400h", {5.9, 5.8, 5.25}, 1.0, 2.0, false},
 
-    // Kodak C-41 still colour negatives (BlueNeg C-41 class anchor, matching gold_200/ultramax_400)
-    // Keeping a family-consistent clump preserves Kodak's calibrated PGI T3 ratios.
-    {"kodak_ektar_100", {6.1, 5.8, 5.3}, 1.0, false},
-    {"kodak_portra_160", {6.1, 5.8, 5.3}, 1.0, false},
-    {"kodak_portra_400", {6.1, 5.8, 5.3}, 1.0, false},
-    {"kodak_portra_800", {6.1, 5.8, 5.3}, 1.0, false},
-    {"kodak_portra_800_push1", {6.1, 5.8, 5.3}, 1.0, false},
-    {"kodak_portra_800_push2", {6.1, 5.8, 5.3}, 1.0, false},
+    // Kodak C-41 still colour negatives
+    {"kodak_ektar_100", {6.1, 5.8, 5.3}, 1.0, 2.0, false},
+    {"kodak_portra_160", {6.1, 5.8, 5.3}, 1.0, 2.0, false},
+    {"kodak_portra_400", {6.1, 5.8, 5.3}, 1.0, 2.0, false},
+    {"kodak_portra_800", {6.1, 5.8, 5.3}, 1.0, 2.0, false},
+    {"kodak_portra_800_push1", {6.1, 5.8, 5.3}, 1.0, 2.0, false},
+    {"kodak_portra_800_push2", {6.1, 5.8, 5.3}, 1.0, 2.0, false},
 
-    // Kodak VISION3 cinema negatives (matches 50D measured ECN-2 dye-cloud structure;
-    // cinestill_800t inherits kodak_vision3_500t via base_stock).
-    {"kodak_vision3_250d", {7.8, 6.7, 5.7}, 0.90, false},
-    {"kodak_vision3_200t", {7.8, 6.7, 5.7}, 0.90, false},
-    {"kodak_vision3_500t", {7.8, 6.7, 5.7}, 0.90, false},
+    // Kodak VISION3 cinema negatives
+    {"kodak_vision3_250d", {7.8, 6.7, 5.7}, 0.90, 2.0, false},
+    {"kodak_vision3_200t", {7.8, 6.7, 5.7}, 0.90, 2.0, false},
+    {"kodak_vision3_500t", {7.8, 6.7, 5.7}, 0.90, 2.0, false},
 
-    // Fujifilm C-41 still colour negatives (matches Pro 400H BlueNeg structure)
-    {"fujifilm_xtra_400", {5.9, 5.8, 5.25}, 1.0, false},
-    {"fujifilm_pro_160s", {5.9, 5.8, 5.25}, 1.0, false},
-    {"fujifilm_pro_800z", {5.9, 5.8, 5.25}, 1.0, false},
-    {"fujifilm_reala_ace", {5.9, 5.8, 5.25}, 1.0, false},
+    // Fujifilm C-41 still colour negatives
+    {"fujifilm_xtra_400", {5.9, 5.8, 5.25}, 1.0, 2.0, false},
+    {"fujifilm_pro_160s", {5.9, 5.8, 5.25}, 1.0, 2.0, false},
+    {"fujifilm_pro_800z", {5.9, 5.8, 5.25}, 1.0, 2.0, false},
+    {"fujifilm_reala_ace", {5.9, 5.8, 5.25}, 1.0, 2.0, false},
 
-    // B&W silver negatives (isotropic silver halide + folded_poisson third-moment skew,
-    // amplitude_scale calibrated at 48 um aperture against legacy continuous retention)
-    {"kodak_tri_x_400", {5.8, 5.8, 5.8}, 0.33, true},
-    {"kodak_tmax_100", {4.6, 4.6, 4.6}, 0.26, true},
-    {"fujifilm_neopan_acros_100_ii", {4.5, 4.5, 4.5}, 0.255, true},
+    // B&W silver negatives (isotropic silver halide + exact Split Binomial-Poisson)
+    {"kodak_tri_x_400", {5.8, 5.8, 5.8}, 0.33, 2.0, true},
+    {"kodak_tmax_100", {4.6, 4.6, 4.6}, 0.26, 2.0, true},
+    {"fujifilm_neopan_acros_100_ii", {4.5, 4.5, 4.5}, 0.255, 2.0, true},
 
     // Colour reversal / slide films
-    {"kodak_ektachrome_100", {5.2, 4.9, 4.5}, 1.0, false},
-    {"fujifilm_provia_100f", {5.2, 4.9, 4.5}, 1.0, false},
-    {"fujifilm_velvia_100", {5.2, 4.9, 4.5}, 1.0, false},
-    {"kodak_kodachrome_64", {5.2, 4.9, 4.5}, 1.0, false},
+    {"kodak_ektachrome_100", {5.2, 4.9, 4.5}, 1.0, 2.0, false},
+    {"fujifilm_provia_100f", {5.2, 4.9, 4.5}, 1.0, 2.0, false},
+    {"fujifilm_velvia_100", {5.2, 4.9, 4.5}, 1.0, 2.0, false},
+    {"kodak_kodachrome_64", {5.2, 4.9, 4.5}, 1.0, 2.0, false},
 };
 
 // P0-2: the density-dependent shape multiplier.  The table is the smoothed
@@ -1128,7 +1211,7 @@ struct StockGrainShape {
 constexpr StockGrainShape kStockGrainShapes[] = {
     {"kodak_vision3_50d",
      {{0.86, 0.72, 0.59, 0.67, 0.76, 0.87, 0.86, 0.86, 0.90,
-       0.95, 0.98, 1.01, 1.02, 1.00, 0.97, 0.94, 0.88, 0.82,
+       0.95, 0.98, 1.01, 1.02, 1.00, 0.99, 0.99, 0.93, 0.82,
        0.76, 0.69, 0.63, 0.72, 0.85, 1.00, 1.00, 1.00, 1.00},
       {1.00, 1.00, 1.00, 1.00, 1.00, 0.99, 0.98, 0.98, 0.99,
        1.01, 1.05, 1.07, 1.09, 1.15, 1.21, 1.23, 1.33, 1.42,
@@ -1163,7 +1246,7 @@ void apply_stock_grain_structure(Params& p) {
             p.film_render.grain.legacy_continuous = 1.0;
             return;
         }
-        p.film_render.grain.folded_poisson = profile_structure.folded_poisson ? 1.0 : 0.0;
+        p.film_render.grain.folded_poisson = profile_structure.folded_poisson ? 2.0 : 0.0;
         p.film_render.grain.legacy_continuous = profile_structure.legacy_continuous ? 1.0 : 0.0;
         for (int c = 0; c < 3; ++c) {
             p.film_render.grain.clump_sigma_um[c] = profile_structure.clump_sigma_um[c];
@@ -1178,7 +1261,8 @@ void apply_stock_grain_structure(Params& p) {
                 p.film_render.grain.legacy_continuous = 1.0;
                 return;
             }
-            p.film_render.grain.folded_poisson = row.folded_poisson ? 1.0 : 0.0;
+            p.film_render.grain.folded_poisson = row.draw_mode;
+            p.film_render.grain.legacy_continuous = row.legacy_continuous ? 1.0 : 0.0;
             for (int c = 0; c < 3; ++c) {
                 p.film_render.grain.clump_sigma_um[c] = row.clump_sigma_um[c];
                 p.film_render.grain.particle_scale[c] *= row.amplitude_scale * row.amplitude_scale;

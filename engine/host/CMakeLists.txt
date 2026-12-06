@@ -1,8 +1,8 @@
-# spektralab-host: the engine as a child process (desktop/HOST-PROTOCOL.md).
+# clearroll-host: the engine as a child process (desktop/HOST-PROTOCOL.md).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Codecs.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/InputCodecs.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LensCorrection.cmake")
-add_executable(spektralab-host
+add_executable(clearroll-host
     main.cpp
     pair_source.cpp
     image_io.cpp
@@ -24,16 +24,18 @@ add_executable(spektralab-host
     watermark.cpp
     stb_truetype_impl.cpp
 )
-target_compile_features(spektralab-host PRIVATE cxx_std_20)
-target_include_directories(spektralab-host PRIVATE
+target_compile_features(clearroll-host PRIVATE cxx_std_20)
+target_include_directories(clearroll-host PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../src"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
-target_link_libraries(spektralab-host PRIVATE spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_input_codecs spk_lens)
-if(DEFINED SPEKTRALAB_HOST_VERSION)
-    target_compile_definitions(spektralab-host PRIVATE SPEKTRALAB_HOST_VERSION="${SPEKTRALAB_HOST_VERSION}")
+target_link_libraries(clearroll-host PRIVATE spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_input_codecs spk_lens)
+if(DEFINED CLEARROLL_HOST_VERSION)
+    target_compile_definitions(clearroll-host PRIVATE CLEARROLL_HOST_VERSION="${CLEARROLL_HOST_VERSION}")
+elseif(DEFINED SPEKTRALAB_HOST_VERSION)
+    target_compile_definitions(clearroll-host PRIVATE CLEARROLL_HOST_VERSION="${SPEKTRALAB_HOST_VERSION}")
 endif()
 
 if(BUILD_TESTING)
@@ -42,7 +44,7 @@ if(BUILD_TESTING)
         foreach(workflow source proof cineon film_edge pair no_film no_film_upstream exposure_hold cube_delivery)
             add_test(NAME spk_host_${workflow}_workflow COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../tests/host_${workflow}.py"
-                --host "$<TARGET_FILE:spektralab-host>" --resources "${CMAKE_CURRENT_BINARY_DIR}/../resources")
+                --host "$<TARGET_FILE:clearroll-host>" --resources "${CMAKE_CURRENT_BINARY_DIR}/../resources")
             set_tests_properties(spk_host_${workflow}_workflow PROPERTIES TIMEOUT 180 RESOURCE_LOCK spektralab_gpu
                 ENVIRONMENT "PYTHONIOENCODING=utf-8")
         endforeach()
@@ -162,12 +164,12 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_BINARY_DIR}/codec-test-output")
 endif()
 if(WIN32)
-    target_link_libraries(spektralab-host PRIVATE ws2_32 shell32)
+    target_link_libraries(clearroll-host PRIVATE ws2_32 shell32)
 endif()
 if(SPEKTRALAB_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_link_options(spektralab-host PRIVATE -static-libstdc++ -static-libgcc)
+    target_link_options(clearroll-host PRIVATE -static-libstdc++ -static-libgcc)
     if(MINGW)
-        target_link_options(spektralab-host PRIVATE -static)
+        target_link_options(clearroll-host PRIVATE -static)
     endif()
 endif()
 # Windows only. Compares ISNet on the CPU provider and DirectML for one image.
@@ -193,5 +195,5 @@ if(WIN32)
             target_link_options(spk_segment_bench PRIVATE -static)
         endif()
     endif()
-    add_dependencies(spektralab-host spk_segment_bench)
+    add_dependencies(clearroll-host spk_segment_bench)
 endif()

@@ -444,6 +444,71 @@ bool check_lognormal(Gpu* gpu, std::string& error) {
     }
     return true;
 }
+
+bool check_binomial_btpe(Gpu* gpu, std::string& error) {
+    struct Case { float n; float p; const char* label; };
+    const Case cases[] = {
+        {20.0f, 0.10f, "binv(20,0.10)"},
+        {20.0f, 0.90f, "binv(20,0.90)"},
+        {50.0f, 0.35f, "btpe(50,0.35)"},
+        {200.0f, 0.20f, "btpe(200,0.20)"},
+        {200.0f, 0.80f, "btpe(200,0.80)"},
+    };
+    for (const auto& c : cases) {
+        const float args[2] = {c.n, c.p};
+        std::vector<float> got;
+        if (!probe(gpu, 5, args, 2, 13579, 2, kSamples, got, error)) return false;
+        for (float v : got) {
+            if (v < 0.0f || v > c.n || v != std::floor(v)) {
+                error = std::string(c.label) + " produced non-integer or out-of-range sample";
+                return false;
+            }
+        }
+        const double mean = double(c.n) * double(c.p);
+        const double var = mean * (1.0 - double(c.p));
+        const double skew = (1.0 - 2.0 * double(c.p)) / std::sqrt(var);
+        const auto m = moments(got);
+        std::printf("%s: mean %.5f/%.5f  var %.5f/%.5f  skew %.4f/%.4f\n",
+                    c.label, m.mean, mean, m.variance, var, m.skew, skew);
+        if (!assert_moments(c.label, m, mean, var, skew, kSamples, 0.03, error)) return false;
+    }
+    return true;
+}
+
+bool check_layer_binomial_poisson(Gpu* gpu, std::string& error) {
+    struct Case { float d; float dmax; float n; float u; const char* label; };
+    const Case cases[] = {
+        {0.15f, 1.50f, 40.0f, 0.99f, "layer_bp(p=0.10)"},
+        {0.75f, 1.50f, 40.0f, 0.99f, "layer_bp(p=0.50)"},
+        {1.35f, 1.50f, 40.0f, 0.99f, "layer_bp(p=0.90)"},
+        {0.90f, 1.50f, 40.0f, 0.60f, "layer_bp(u=0.60)"},
+    };
+    for (const auto& c : cases) {
+        const float args[5] = {c.d, c.dmax, c.n, c.u, 2.0f};
+        std::vector<float> got;
+        if (!probe(gpu, 6, args, 5, 24680, 3, kSamples, got, error)) return false;
+        for (float v : got) {
+            if (v < 0.0f) {
+                error = std::string(c.label) + " produced negative density";
+                return false;
+            }
+        }
+        const double p = double(c.d) / double(c.dmax);
+        const double ne = std::max(1.0, double(c.n));
+        const double n_det = std::min(std::floor(double(c.u) * ne + 0.5), std::floor(ne));
+        const double n_rem = std::max(0.0, ne - n_det);
+        const double scale = double(c.dmax) / ne;
+        const double mean = c.d;
+        const double var = scale * scale * (n_det * p * (1.0 - p) + n_rem * p);
+        const double m3 = std::pow(scale, 3) * (n_det * p * (1.0 - p) * (1.0 - 2.0 * p) + n_rem * p);
+        const double skew = m3 / std::pow(var, 1.5);
+        const auto m = moments(got);
+        std::printf("%s: mean %.5f/%.5f  var %.7f/%.7f  skew %+.4f/%+.4f\n",
+                    c.label, m.mean, mean, m.variance, var, m.skew, skew);
+        if (!assert_moments(c.label, m, mean, var, skew, kSamples, 0.03, error)) return false;
+    }
+    return true;
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -454,7 +519,8 @@ int main(int argc, char** argv) {
     std::printf("Vulkan grain device: %s\n", gpu->device_name().c_str());
     if (!check_rng(gpu.get(), error) || !check_layer_moments(gpu.get(), error) ||
         !check_grain(gpu.get(), error) || !check_grain_realistic(gpu.get(), error) ||
-        !check_lognormal(gpu.get(), error)) {
+        !check_lognormal(gpu.get(), error) || !check_binomial_btpe(gpu.get(), error) ||
+        !check_layer_binomial_poisson(gpu.get(), error)) {
         std::fprintf(stderr, "grain gate: %s\n", error.c_str()); return 1;
     }
     std::printf("Windows Vulkan grain local gates passed; whole-frame Python/Metal parity remains unverified.\n");

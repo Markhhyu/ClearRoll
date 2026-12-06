@@ -1308,6 +1308,26 @@
     "live": false
   },
   {
+    "name": "enlarger_lens_blur",
+    "path": "enlarger.lens_blur",
+    "type": "float",
+    "layer": "print",
+    "default": 0.0,
+    "live": false,
+    "range": [
+      0.0,
+      10.0
+    ]
+  },
+  {
+    "name": "enlarger_dichroics",
+    "path": "enlarger.dichroics",
+    "type": "str",
+    "layer": "print",
+    "default": "custom",
+    "live": false
+  },
+  {
     "name": "preview_long_edge",
     "path": "io.preview_long_edge",
     "type": "int",

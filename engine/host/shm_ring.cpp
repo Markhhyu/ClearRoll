@@ -38,6 +38,14 @@ uint32_t read_u32(const uint8_t* p) {
 
 }  // namespace
 
+namespace {
+const char* env_first(const char* primary, const char* legacy) {
+    if (const char* v = std::getenv(primary); v && *v) return v;
+    if (const char* v = std::getenv(legacy); v && *v) return v;
+    return nullptr;
+}
+}  // namespace
+
 ShmWriter::~ShmWriter() { close(); }
 
 bool ShmWriter::open_from_env() {
@@ -45,7 +53,7 @@ bool ShmWriter::open_from_env() {
     std::lock_guard<std::mutex> lock(mutex_);
 
 #ifdef _WIN32
-    const char* name = std::getenv("SPEKTRALAB_SHM_NAME");
+    const char* name = env_first("CLEARROLL_SHM_NAME", "SPEKTRALAB_SHM_NAME");
     if (!name || !*name) return false;
     const int needed = MultiByteToWideChar(CP_UTF8, 0, name, -1, nullptr, 0);
     if (needed <= 0) return false;
@@ -69,7 +77,7 @@ bool ShmWriter::open_from_env() {
     mapped_ = static_cast<uint8_t*>(view);
     mapped_bytes_ = mbi.RegionSize;
 #else
-    const char* path = std::getenv("SPEKTRALAB_SHM_PATH");
+    const char* path = env_first("CLEARROLL_SHM_PATH", "SPEKTRALAB_SHM_PATH");
     if (!path || !*path) return false;
     const int fd = ::open(path, O_RDWR);
     if (fd < 0) return false;

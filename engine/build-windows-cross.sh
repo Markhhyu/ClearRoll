@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build-windows-cross.sh -- spektralab-host.exe for Windows x64, from Linux or macOS.
+# build-windows-cross.sh -- clearroll-host.exe for Windows x64, from Linux or macOS.
 #
 #   engine/build-windows-cross.sh [--test] [--no-deps]
 #
@@ -24,7 +24,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
-build="${SPEKTRALAB_BUILD_DIR:-$repo/build/win-cross}"
+build="${CLEARROLL_BUILD_DIR:-${SPEKTRALAB_BUILD_DIR:-$repo/build/win-cross}}"
 stage="$repo/build/host-win-x64"
 run_tests=0
 fetch=1
@@ -35,15 +35,15 @@ for arg in "$@"; do
     *) echo "usage: $0 [--test] [--no-deps]" >&2; exit 2 ;;
   esac
 done
-deps="${SPEKTRALAB_DEPS_DIR:-$repo/build/deps}"
-input_prefix="${SPEKTRALAB_INPUT_CODEC_PREFIX:-$deps/input-codecs/install-win-cross}"
-lens_prefix="${SPEKTRALAB_LENS_PREFIX:-$deps/lens-codecs/install-win-cross}"
+deps="${CLEARROLL_DEPS_DIR:-${SPEKTRALAB_DEPS_DIR:-$repo/build/deps}}"
+input_prefix="${CLEARROLL_INPUT_CODEC_PREFIX:-${SPEKTRALAB_INPUT_CODEC_PREFIX:-$deps/input-codecs/install-win-cross}}"
+lens_prefix="${CLEARROLL_LENS_PREFIX:-${SPEKTRALAB_LENS_PREFIX:-$deps/lens-codecs/install-win-cross}}"
 if [[ $fetch == 1 ]]; then
   "$here/setup-deps.sh" "$deps" >/dev/null
   # Optional DirectML ONNX Runtime: delivered on demand via the L1 model pack
   # by default so the base Windows installer stays lean; set
-  # SPEKTRALAB_BUNDLE_ONNXRUNTIME=1 to bundle it beside the host instead.
-  if [[ "${SPEKTRALAB_BUNDLE_ONNXRUNTIME:-0}" == "1" ]]; then
+  # CLEARROLL_BUNDLE_ONNXRUNTIME=1 to bundle it beside the host instead.
+  if [[ "${CLEARROLL_BUNDLE_ONNXRUNTIME:-${SPEKTRALAB_BUNDLE_ONNXRUNTIME:-0}}" == "1" ]]; then
     "$here/setup-onnxruntime.sh" "$deps"
   fi
   python3 "$here/setup-input-codecs.py" --sources "$deps/input-codecs" \
@@ -77,18 +77,18 @@ cmake -S "$repo" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_STATIC_RUNTIME=ON -DBUILD_TESTING=OFF \
   -DSPEKTRALAB_LIBRAW_OPENMP="$openmp" \
   -DSPEKTRALAB_HOST_VERSION="0.1.0+$version"
-ninja -C "$build" spektralab-host spektralab_vulkan_resources
+ninja -C "$build" clearroll-host spektralab_vulkan_resources
 
-"$here/stage-host.sh" "$build" "$stage" spektralab-host.exe
+"$here/stage-host.sh" "$build" "$stage" clearroll-host.exe
 
 # Nothing but system DLLs may be imported.
 # A missing objdump fails the build: a skipped check reads like a passed one.
 command -v x86_64-w64-mingw32-objdump >/dev/null || { echo "x86_64-w64-mingw32-objdump not found; cannot check the exe's imports" >&2; exit 1; }
 if true; then
-  imports="$(x86_64-w64-mingw32-objdump -p "$stage/spektralab-host.exe" | awk '/DLL Name/ {print $3}' | sort -u)"
+  imports="$(x86_64-w64-mingw32-objdump -p "$stage/clearroll-host.exe" | awk '/DLL Name/ {print $3}' | sort -u)"
   echo "imports: $(echo $imports)" >&2
   if echo "$imports" | grep -qiE 'libstdc|libgcc|libwinpthread|libgomp|vulkan-1'; then
-    echo "spektralab-host.exe imports a non-system DLL" >&2
+    echo "clearroll-host.exe imports a non-system DLL" >&2
     exit 1
   fi
   # And an allowlist, so a DLL nobody thought to forbid fails too. The same
@@ -101,7 +101,7 @@ if true; then
   # run time.
   unexpected="$(echo "$imports" | grep -viE '^(kernel32|shell32|shlwapi|winmm|ws2_32|msvcrt|ucrtbase|advapi32|user32|ole32|bcrypt|api-ms-win-crt-[a-z0-9-]+)\.dll$' || true)"
   if [[ -n "$unexpected" ]]; then
-    echo "spektralab-host.exe imports DLLs outside the system allowlist: $(echo $unexpected)" >&2
+    echo "clearroll-host.exe imports DLLs outside the system allowlist: $(echo $unexpected)" >&2
     exit 1
   fi
 fi
@@ -116,6 +116,6 @@ if [[ $run_tests == 1 ]]; then
   wrap=()
   if [[ -z "${DISPLAY:-}" ]] && command -v xvfb-run >/dev/null; then wrap=(xvfb-run -a); fi
   WINEDEBUG="${WINEDEBUG:--all}" "${wrap[@]}" python3 "$here/tests/host_smoke.py" --wrapper wine \
-    --host "$stage/spektralab-host.exe" --resources "$stage/engine"
+    --host "$stage/clearroll-host.exe" --resources "$stage/engine"
 fi
 echo "staged $stage" >&2
