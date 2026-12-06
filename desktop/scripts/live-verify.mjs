@@ -37,6 +37,34 @@ function parseArgs(argv) {
   return opts;
 }
 
+function findRegistryInstallCandidates() {
+  if (process.platform !== 'win32') return [];
+  const keys = [
+    'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ClearRoll',
+    'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ClearRoll',
+    'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ClearRoll',
+  ];
+  const out = [];
+  for (const key of keys) {
+    try {
+      const stdout = execFileSync('reg', ['query', key, '/v', 'InstallLocation'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const match = stdout.match(/InstallLocation\s+REG_\w+\s+(.+)/i);
+      if (match) {
+        const dir = match[1].trim().replace(/^"+|"+$/g, '');
+        if (dir) {
+          out.push(join(dir, 'spektralab.exe'), join(dir, 'ClearRoll.exe'));
+        }
+      }
+    } catch {
+      // Registry key may not exist under this hive.
+    }
+  }
+  return out;
+}
+
 function findInstalledExe(explicit) {
   if (explicit) {
     if (!existsSync(explicit)) throw new Error(`Specified executable not found: ${explicit}`);
@@ -44,6 +72,7 @@ function findInstalledExe(explicit) {
   }
   const candidates = process.platform === 'win32'
     ? [
+        ...findRegistryInstallCandidates(),
         join(process.env.LOCALAPPDATA ?? '', 'ClearRoll', 'spektralab.exe'),
         join(process.env.LOCALAPPDATA ?? '', 'Programs', 'ClearRoll', 'spektralab.exe'),
         'C:\\Program Files\\ClearRoll\\spektralab.exe',
@@ -296,7 +325,7 @@ async function main() {
     } else {
       targetExe = findInstalledExe(opts.exe);
       const port = await allocatePort();
-      const extraArgs = [process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGS, `--remote-debugging-port=${port}`]
+      const extraArgs = [process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, `--remote-debugging-port=${port}`]
         .filter(Boolean)
         .join(' ');
       appProc = spawn(targetExe, [], {
@@ -305,7 +334,7 @@ async function main() {
           CLEARROLL_TEST_BRIDGE: '1',
           CLEARROLL_TEST_DATA_DIR: join(profileDir, 'app'),
           WEBVIEW2_USER_DATA_FOLDER: join(profileDir, 'webview2'),
-          WEBVIEW2_ADDITIONAL_BROWSER_ARGS: extraArgs,
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: extraArgs,
         },
         stdio: 'ignore',
       });
@@ -401,7 +430,14 @@ async function main() {
       await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getState().module === 'library');
       await page.screenshot({ path: join(outDir, '04-library-view.png') });
       await page.locator('[data-testid="module-develop"]').click();
-      await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getState().module === 'develop');
+      await page.waitForFunction(
+        () => {
+          const s = globalThis.__CLEARROLL_TEST__.getState();
+          return s.module === 'develop' && Boolean(s.engineSession) && !s.developing && !s.redecoding;
+        },
+        undefined,
+        { timeout: opts.timeoutMs },
+      );
       return { ok: true };
     });
 
@@ -490,7 +526,13 @@ async function main() {
       }
     }
     if (!opts.keepData) {
-      rmSync(profileDir, { recursive: true, force: true });
+      try {
+        rmSync(profileDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+      } catch (err) {
+        console.warn(
+          `[warn] Could not remove temp profile ${profileDir}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
   }
 }

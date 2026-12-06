@@ -1718,7 +1718,11 @@ export async function openPaths(paths: string[]) {
   }
 }
 
-async function setLibrary(folder: string, files: FileEntry[]) {
+async function setLibrary(
+  folder: string,
+  files: FileEntry[],
+  options: { preserveActive?: boolean; picked?: string[] } = {},
+) {
   foregroundWork();
   importPreviews.cancel();
   files = frameOrder.apply(folder, files);
@@ -1729,12 +1733,30 @@ async function setLibrary(folder: string, files: FileEntry[]) {
   const sameSet = get().folder === folder &&
     get().frames.length === files.length &&
     get().frames.every((f, i) => f.path === files[i]!.path);
-  await closeEngineSession();
-  if (!sameSet) thumbs.reset();
-  frameImages.print = null;
-  frameImages.original = null;
-  set({ folder, frames: files, selection: null, picked: [], savedGeometry: {}, thumbVersion: get().thumbVersion + 1, imageVersion: get().imageVersion + 1, badge: null,
-    autoLevelStatus: { phase: 'idle' } });
+  if (options.preserveActive) {
+    if (sameSet) {
+      if (options.picked) set({ picked: options.picked });
+      return;
+    }
+    const cur = get();
+    thumbs.reset();
+    set({
+      folder,
+      frames: files,
+      picked: options.picked ?? (cur.selection ? [cur.selection] : []),
+      savedGeometry: cur.selection && cur.savedGeometry[cur.selection]
+        ? { [cur.selection]: cur.savedGeometry[cur.selection]! }
+        : {},
+      thumbVersion: cur.thumbVersion + 1,
+    });
+  } else {
+    await closeEngineSession();
+    if (!sameSet) thumbs.reset();
+    frameImages.print = null;
+    frameImages.original = null;
+    set({ folder, frames: files, selection: null, picked: [], savedGeometry: {}, thumbVersion: get().thumbVersion + 1, imageVersion: get().imageVersion + 1, badge: null,
+      autoLevelStatus: { phase: 'idle' } });
+  }
   queueImportPreviews();
   void platform().setTitle(`ClearRoll — ${baseName(folder)}`);
   // The thumbnails' crop masks come from each frame's saved geometry.
@@ -1760,11 +1782,35 @@ async function setLibrary(folder: string, files: FileEntry[]) {
 export async function openCollection(folder: string, files: FileEntry[], focusPath?: string, picked: string[] = []): Promise<void> {
   if (!files.length) return;
   try {
-    await setLibrary(folder, files);
-    void import('./library').then((library) => library.registerOpened(files, folder)).catch(() => undefined);
     const target = focusPath && files.some((f) => f.path === focusPath) ? focusPath : files[0]!.path;
-    if (picked.includes(target)) set({ picked });
-    await select(target);
+    const cur = get();
+    let preserveActive = false;
+    if (
+      cur.selection === target &&
+      Boolean(cur.engineSession) &&
+      !cur.developing &&
+      !cur.redecoding &&
+      !cur.externalEditConflict &&
+      !cur.pair &&
+      savedDocument?.path === target
+    ) {
+      await flushSave();
+      const diskRaw = await platform().sidecarLoad(target).catch(() => null);
+      preserveActive =
+        get().selection === target &&
+        Boolean(get().engineSession) &&
+        savedDocument?.path === target &&
+        sidecarContent(diskRaw) === savedDocument.content;
+    }
+    await setLibrary(folder, files, {
+      preserveActive,
+      picked: picked.includes(target) ? picked : undefined,
+    });
+    void import('./library').then((library) => library.registerOpened(files, folder)).catch(() => undefined);
+    if (!preserveActive) {
+      if (picked.includes(target)) set({ picked });
+      await select(target);
+    }
     if (files.length > 1) {
       set({ status: tz(`Filmstrip: ${files.length} photos from the library.`, `胶片条：图库中的 ${files.length} 张照片。`) });
     }

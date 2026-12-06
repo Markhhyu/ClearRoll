@@ -21,7 +21,14 @@ export function PresetSection({ id = 'presets' }: { id?: string }) {
   };
 
   return (
-    <Section id={id} title={tz('Presets', '预设')}>
+    <Section
+      id={id}
+      title={tz('Presets', '预设')}
+      help={tz(
+        'Applying a preset changes this photograph, not the saved preset.',
+        '应用预设会修改当前照片，不会修改已保存的预设。',
+      )}
+    >
       <div className="preset-save">
         <input
           className="preset-name-input"
@@ -36,7 +43,7 @@ export function PresetSection({ id = 'presets' }: { id?: string }) {
       </div>
       {error && <p className="caption caption-error" role="alert">{error}</p>}
       {presets.length === 0 ? (
-        <p className="caption">{tz('No presets yet. Save the current settings to reuse them on another photograph.', '还没有预设。把当前设置保存下来，就能套用到其他照片。')}</p>
+        <p className="caption">{tz('No presets yet.', '暂无预设')}</p>
       ) : (
         <ul className="preset-list" data-testid="preset-list">
           {presets.map((preset) => (
@@ -85,7 +92,6 @@ export function PresetSection({ id = 'presets' }: { id?: string }) {
           </li>
         ))}
       </ul>
-      <p className="caption">{tz('Applying a preset changes this photograph, not the saved preset.', '应用预设会修改当前照片，不会修改已保存的预设。')}</p>
     </Section>
   );
 }

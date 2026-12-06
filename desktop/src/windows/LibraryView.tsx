@@ -11,6 +11,7 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import { tz } from '../i18n';
 import { importFolderDialog, openFilesDialog } from './actions';
 import { Import } from '../controls/icons';
+import { HelpTip } from '../controls/HelpTip';
 import { baseName, platform } from '../platform';
 import { importPreviews, useSession } from '../state/session';
 import { PreviewBuildStatus } from './PreviewBuildStatus';
@@ -244,10 +245,12 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
           <span>{tz('Label', '颜色')}</span>
           <LabelSwatches value={sharedLabel} onChange={(l) => void setColorLabel(l)} />
         </div>
-        <button className="library-btn library-meta-wide" onClick={() => void syncDevelopSettings()} data-testid="library-sync">
-          {tz('Sync Settings', '同步修改设置')}
-        </button>
-        <div className="library-meta-hint">{tz('Settings copy from the last-selected photograph.', '以最后选中的照片为准复制修改设置。')}</div>
+        <div className="inline-action-tip">
+          <button className="library-btn library-meta-wide" onClick={() => void syncDevelopSettings()} data-testid="library-sync">
+            {tz('Sync Settings', '同步修改设置')}
+          </button>
+          <HelpTip text={tz('Settings copy from the last-selected photograph.', '以最后选中的照片为准复制修改设置。')} />
+        </div>
       </aside>
     );
   }
@@ -261,10 +264,12 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
         <div><span>{tz('Modified', '修改时间')}</span><b>{formatDate(single.mtimeMs)}</b></div>
         <div><span>{tz('Imported', '导入时间')}</span><b>{formatDate(single.importedAt)}</b></div>
       </div>
-      <button className="library-btn library-meta-wide" data-testid="library-rename" onClick={() => { setRenameName(single.name); setRenaming(true); }}>
-        {tz('Rename on disk…', '重命名文件…')}
-      </button>
-      <div className="library-meta-hint">{tz('Renames the original file in place; sidecar edits and the preview follow it.', '就地重命名原文件；修改记录与预览会随文件迁移。')}</div>
+      <div className="inline-action-tip">
+        <button className="library-btn library-meta-wide" data-testid="library-rename" onClick={() => { setRenameName(single.name); setRenaming(true); }}>
+          {tz('Rename on disk…', '重命名文件…')}
+        </button>
+        <HelpTip text={tz('Renames the original file in place; sidecar edits and the preview follow it.', '就地重命名原文件；修改记录与预览会随文件迁移。')} />
+      </div>
       <label className="library-meta-field">
         {tz('Title', '标题')}
         <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => { if (e.key === 'Enter') saveTitle(); }} data-testid="library-meta-title" />

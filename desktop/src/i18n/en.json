@@ -258,6 +258,8 @@
   "setTabGeneral": "General",
   "setTabMemory": "Memory",
   "setTabRendering": "Rendering",
+  "setTheme": "Theme",
+  "setThemeCaption": "Choose the editor and library colour theme. Changes apply immediately.",
   "statusEDRScope": "Changes the render — canvas, proof and file alike",
   "statusEmptyFilmstrip": "Drop a folder or images here, or press Ctrl+O.",
   "statusFull": "full",

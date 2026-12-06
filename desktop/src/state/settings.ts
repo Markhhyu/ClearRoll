@@ -14,6 +14,7 @@ import { settingsPort } from '../ports/settings';
 import { RENDER_PREFERENCES_DEFAULT, renderPreferences } from '@shared/renderPreferences';
 import { NEW_PHOTO_DEFAULTS, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
 import { DEFAULT_INSTANT_PAPER, INSTANT_DATE_STYLES, INSTANT_PAPER_STYLES, type InstantDateStyle } from '@shared/instantFrame';
+import { DEFAULT_THEME, isThemeId, type ThemeId } from '@shared/theme';
 
 export type InterfaceScale = 100 | 115 | 130;
 export const INTERFACE_SCALES: InterfaceScale[] = [100, 115, 130];
@@ -30,6 +31,7 @@ export function boundedPanelWidth(key: keyof typeof PANEL_WIDTHS, width: number)
 
 export interface Settings extends NewPhotoDefaults {
   language: LanguageSetting;
+  theme: ThemeId;
   interfaceScale: InterfaceScale;
   previewLongEdge: number;
   previewGamut: PreviewGamut;
@@ -86,6 +88,7 @@ export interface Settings extends NewPhotoDefaults {
 export const SETTINGS_DEFAULT: Settings = {
   ...NEW_PHOTO_DEFAULTS,
   language: 'system',
+  theme: DEFAULT_THEME,
   interfaceScale: 115,
   previewLongEdge: 2560,
   previewGamut: 'auto',
@@ -137,6 +140,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
       if (v !== undefined && (typeof v === typeof d || d === null)) out[k] = v;
     }
     const s = out as unknown as Settings;
+    if (!isThemeId(s.theme)) s.theme = DEFAULT_THEME;
     if (!INTERFACE_SCALES.includes(s.interfaceScale)) s.interfaceScale = SETTINGS_DEFAULT.interfaceScale;
     if (!(PREVIEW_EDGES as readonly number[]).includes(s.previewLongEdge)) s.previewLongEdge = SETTINGS_DEFAULT.previewLongEdge;
     if (!(['auto', 'srgb', 'display-p3'] as const).includes(s.previewGamut)) s.previewGamut = SETTINGS_DEFAULT.previewGamut;

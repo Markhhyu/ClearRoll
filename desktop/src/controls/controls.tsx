@@ -13,12 +13,14 @@ import { clamp } from '@shared/params';
 import { settingsStore, useSettings } from '../state/settings';
 import { beginGesture } from '../state/session';
 import { Disclosure, Ellipsis, Reset } from './icons';
+import { HelpTip } from './HelpTip';
 
 // ------------------------------------------------------------------ Section
 
 export interface SectionProps {
   id: string;
   title: string;
+  help?: string;
   children: ReactNode;
   trailing?: ReactNode;
   onReset?: () => void;
@@ -29,7 +31,7 @@ export interface SectionProps {
   unsupported?: string | null;
 }
 
-export function Section({ id, title, children, trailing, onReset, resetHelp, resetEnabled = true, menu, unsupported }: SectionProps) {
+export function Section({ id, title, help, children, trailing, onReset, resetHelp, resetEnabled = true, menu, unsupported }: SectionProps) {
   const collapsed = useSettings((s) => !!s.collapsedSections[id]);
   return (
     <section className={'section' + (unsupported ? ' unsupported' : '')} data-section={id}>
@@ -40,6 +42,7 @@ export function Section({ id, title, children, trailing, onReset, resetHelp, res
         <span className="title" onDoubleClick={() => settingsStore.getState().toggleSection(id)}>
           {title}
         </span>
+        {help && <HelpTip text={help} />}
         {trailing && <span className="trailing">{trailing}</span>}
         {onReset && (
           <button className="icon-btn" style={{ width: 18, height: 18 }} title={resetHelp} disabled={!resetEnabled || !!unsupported} onClick={onReset}>

@@ -81,17 +81,15 @@ import { BrushMaskOverlay } from './BrushMaskOverlay';
 import { clampZoom } from '@shared/zoom';
 import { alignLayoutToTexture, cardStrips, computeLayout, type Layout } from './layout';
 import { recordCanvasDraw, recordHistogramSource, recordRenderer } from '../state/telemetry';
+import { themeSurround } from '@shared/theme';
 
-// The surround is the colour the GL viewport is cleared to, so it is the empty
-// area around the picture and what an unselected canvas shows. It used to match
-// the old #5f5f5f ground; the dark theme clears to the rail ground instead, which
-// keeps a picture read as a print on a dark table rather than on grey card.
-const SURROUND = 0x17 / 255;
 /** How long a Crop ▸ Auto level request waits for an uncropped print. */
 const AUTO_LEVEL_WAIT_MS = 4000;
 
 export function Canvas() {
   const { tz } = useI18n();
+  const theme = useSettings((s) => s.theme);
+  const surround = themeSurround(theme);
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<CanvasRenderer | null>(null);
@@ -366,7 +364,7 @@ export function Canvas() {
     }
     ensureUploaded(r);
     if (!layout) {
-      r.clear(vw, vh, SURROUND);
+      r.clear(vw, vh, surround);
       return;
     }
     const state: DrawState = {
@@ -379,12 +377,12 @@ export function Canvas() {
       adjustments,
       compare: originalFallback || framing || showingOriginal ? 2 : comparing ? 1 : 0,
       split: comparePosition,
-      surround: SURROUND,
+      surround,
     };
     r.draw(state);
     recordCanvasDraw();
     notePreviewDrawn();
-  }, [rendererReady, imageVersion, displaySpace, layout?.zoom, layout?.offset.x, layout?.offset.y, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+  }, [rendererReady, imageVersion, displaySpace, surround, layout?.zoom, layout?.offset.x, layout?.offset.y, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   // The output, small: navigator and histogram (the canvas's frame, trap 33).
   useEffect(() => {
@@ -421,7 +419,7 @@ export function Canvas() {
         adjustments,
         compare: originalFallback || framing ? 2 : 0,
         split: 0.5,
-        surround: SURROUND,
+        surround,
       };
       ensureUploaded(r);
       const seq = ++outputSeq.current;
@@ -456,7 +454,7 @@ export function Canvas() {
             adjustments,
             compare: originalFallback || framing || showingOriginal ? 2 : comparing ? 1 : 0,
             split: comparePosition,
-            surround: SURROUND,
+            surround,
           });
         }
       };
