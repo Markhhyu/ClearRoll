@@ -30,3 +30,13 @@ export interface DisplayRender extends DisplayImage {
   reprinted: boolean;
   ms: number;
 }
+
+const transportFrameIds = new WeakMap<Uint8Array, number>();
+
+export function tagFrameTransportId(data: Uint8Array, frameId: number): void {
+  transportFrameIds.set(data, frameId);
+}
+
+export function getFrameTransportId(data: Uint8Array): number | undefined {
+  return transportFrameIds.get(data);
+}

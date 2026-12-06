@@ -659,6 +659,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
   foregroundWork();
   renderScheduler.inFlight = true;
   let attemptedGen = renderScheduler.current;
+  let triggeredFullDecode = false;
   try {
     for (;;) {
       const gen = renderScheduler.current;
@@ -731,6 +732,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
         noteFirstViewCommitted(sid, r.width, r.height, r.ms);
         if (pendingFullDecode === sid) {
           pendingFullDecode = null;
+          triggeredFullDecode = true;
           setTimeout(() => { void redecodeNow('full-resolution'); }, 0);
         }
         if (s.pair) notePairExposure(get());
@@ -749,7 +751,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       void requestPrint({ full: opts.full });
   }
   if (await resolvePendingPlacement()) return;
-  if (opts.full !== false || detailedGeneration === renderScheduler.current) scheduleFull();
+  if (!triggeredFullDecode && (opts.full !== false || detailedGeneration === renderScheduler.current)) scheduleFull();
 }
 
 /** PACKS.md §10.4: the instant card's border belongs to the frame. */
@@ -826,7 +828,7 @@ function scheduleFull() {
 async function renderFull(gen: number) {
   const s = get();
   const sid = s.engineSession;
-  if (!sid || renderScheduler.inFlight || gen !== renderScheduler.current || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
+  if (!sid || renderScheduler.inFlight || s.redecoding || gen !== renderScheduler.current || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
   const refs = profileRefs(s.sidecar);
   if (s.stalePacks.length || (refs.length && configuredProfileRefKey !== profileRefKey(refs))) return;
   if (detailedGeneration === gen) {
@@ -1241,6 +1243,7 @@ function scheduleRedecode() {
 
 async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-balance') {
   renderScheduler.decodeStarted();
+  renderScheduler.clearFull();
   const s = get();
   const sid = s.engineSession;
   if (!sid || !s.selection) { resumePreviewsWhenIdle(); return; }
@@ -1251,6 +1254,9 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
     return;
   }
   const fullResolution = reason === 'full-resolution';
+  const preGen = renderScheduler.current;
+  let upgradeToFullGen: number | null = null;
+  let needsRequestPrint = false;
   set({
     redecoding: true,
     status: fullResolution
@@ -1264,11 +1270,26 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
     sentDecode = key;
     set({ nativeSize: { width: r.width, height: r.height }, metadata: r.metadata ?? get().metadata, status: '' });
     lastOriginalKey = null;
-    void requestPrint();
+    const cur = get();
+    if (
+      fullResolution
+      && preGen === renderScheduler.current
+      && !!frameImages.print
+      && hostViews()
+      && cur.view.fit
+      && cur.tool !== 'crop'
+      && Math.max(r.width, r.height) > previewEdge()
+    ) {
+      upgradeToFullGen = preGen;
+    } else {
+      needsRequestPrint = true;
+    }
   } catch (e) {
     noteError(tz('White balance', '白平衡'), e);
   } finally {
     set({ redecoding: false });
+    if (upgradeToFullGen !== null) void renderFull(upgradeToFullGen);
+    else if (needsRequestPrint) void requestPrint();
     void refreshOriginal();
     resumePreviewsWhenIdle();
   }

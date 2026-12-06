@@ -2,9 +2,9 @@
 //! custom protocol handler so Rust-to-WebView large frame replies move ownership
 //! without re-framing or copying an entire image buffer through `invoke()`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::shm_ring::{ShmLease, SLOT_COUNT};
@@ -12,6 +12,8 @@ use crate::shm_ring::{ShmLease, SLOT_COUNT};
 pub const PROTOCOL_THRESHOLD_BYTES: usize = 256 * 1024;
 const MAX_SLOTS: usize = 24;
 const SLOT_TTL: Duration = Duration::from_secs(30);
+const MAX_RETAINED_SERVED: usize = 2;
+const RETAINED_TTL: Duration = Duration::from_secs(15);
 
 pub enum FramePayload {
     Owned(Vec<u8>),
@@ -81,9 +83,14 @@ struct Slot {
     inserted_at: Instant,
 }
 
+struct TransportState {
+    slots: HashMap<u64, Slot>,
+    recent_served: VecDeque<(u64, Arc<Vec<u8>>, Instant)>,
+}
+
 pub struct FrameTransport {
     next_id: AtomicU64,
-    slots: Mutex<HashMap<u64, Slot>>,
+    state: Mutex<TransportState>,
 }
 
 impl Default for FrameTransport {
@@ -96,7 +103,10 @@ impl FrameTransport {
     pub fn new() -> Self {
         Self {
             next_id: AtomicU64::new(1),
-            slots: Mutex::new(HashMap::new()),
+            state: Mutex::new(TransportState {
+                slots: HashMap::new(),
+                recent_served: VecDeque::new(),
+            }),
         }
     }
 
@@ -104,11 +114,12 @@ impl FrameTransport {
         let payload = payload.into();
         let now = Instant::now();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut guard = self.slots.lock().unwrap();
-        guard.retain(|_, slot| now.saturating_duration_since(slot.inserted_at) < SLOT_TTL);
-        while guard.len() >= MAX_SLOTS {
-            if let Some(oldest_key) = guard.values().min_by_key(|s| s.id).map(|s| s.id) {
-                guard.remove(&oldest_key);
+        let mut guard = self.state.lock().unwrap();
+        let slots = &mut guard.slots;
+        slots.retain(|_, slot| now.saturating_duration_since(slot.inserted_at) < SLOT_TTL);
+        while slots.len() >= MAX_SLOTS {
+            if let Some(oldest_key) = slots.values().min_by_key(|s| s.id).map(|s| s.id) {
+                slots.remove(&oldest_key);
             } else {
                 break;
             }
@@ -118,17 +129,17 @@ impl FrameTransport {
             // write the next frame directly without dropping queued frame IDs.
             let max_leased = SLOT_COUNT.saturating_sub(1);
             loop {
-                let live_shm = guard.values().filter(|s| s.payload.is_shm()).count();
+                let live_shm = slots.values().filter(|s| s.payload.is_shm()).count();
                 if live_shm < max_leased {
                     break;
                 }
-                if let Some(oldest_shm_key) = guard
+                if let Some(oldest_shm_key) = slots
                     .values()
                     .filter(|s| s.payload.is_shm())
                     .min_by_key(|s| s.id)
                     .map(|s| s.id)
                 {
-                    if let Some(slot) = guard.get_mut(&oldest_shm_key) {
+                    if let Some(slot) = slots.get_mut(&oldest_shm_key) {
                         slot.payload.materialize();
                     }
                 } else {
@@ -136,18 +147,34 @@ impl FrameTransport {
                 }
             }
         }
-        guard.insert(id, Slot { id, payload, inserted_at: now });
+        slots.insert(id, Slot { id, payload, inserted_at: now });
         id
     }
 
     pub fn take(&self, id: u64) -> Option<Vec<u8>> {
         let now = Instant::now();
-        let mut guard = self.slots.lock().unwrap();
-        let slot = guard.remove(&id)?;
+        let mut guard = self.state.lock().unwrap();
+        let slot = guard.slots.remove(&id)?;
         if now.saturating_duration_since(slot.inserted_at) >= SLOT_TTL {
             return None;
         }
-        Some(slot.payload.into_vec())
+        let bytes = slot.payload.into_vec();
+        if bytes.len() >= PROTOCOL_THRESHOLD_BYTES {
+            guard.recent_served.retain(|(_, _, ts)| now.saturating_duration_since(*ts) < RETAINED_TTL);
+            while guard.recent_served.len() >= MAX_RETAINED_SERVED {
+                guard.recent_served.pop_front();
+            }
+            guard.recent_served.push_back((id, Arc::new(bytes.clone()), now));
+        }
+        Some(bytes)
+    }
+
+    pub fn take_retained(&self, id: u64) -> Option<Arc<Vec<u8>>> {
+        let now = Instant::now();
+        let mut guard = self.state.lock().unwrap();
+        guard.recent_served.retain(|(_, _, ts)| now.saturating_duration_since(*ts) < RETAINED_TTL);
+        let pos = guard.recent_served.iter().position(|(eid, _, _)| *eid == id)?;
+        guard.recent_served.remove(pos).map(|(_, buf, _)| buf)
     }
 }
 
@@ -210,5 +237,29 @@ mod tests {
         assert_eq!(transport.take(id2), Some(bytes2));
         assert_eq!(ring.slot_state(2).load(Ordering::Acquire), STATE_FREE);
         ring.unlink_path();
+    }
+
+    #[test]
+    fn retains_large_served_frames_once_up_to_cap() {
+        let transport = FrameTransport::new();
+        let small = transport.insert(vec![1u8; 64]);
+        assert!(transport.take(small).is_some());
+        assert!(transport.take_retained(small).is_none());
+
+        let id1 = transport.insert(vec![0x11u8; PROTOCOL_THRESHOLD_BYTES]);
+        let id2 = transport.insert(vec![0x22u8; PROTOCOL_THRESHOLD_BYTES]);
+        let id3 = transport.insert(vec![0x33u8; PROTOCOL_THRESHOLD_BYTES]);
+        assert!(transport.take(id1).is_some());
+        assert!(transport.take(id2).is_some());
+        assert!(transport.take(id3).is_some());
+
+        // Cap is MAX_RETAINED_SERVED (2), so id1 was evicted and id2/id3 stay one-shot.
+        assert!(transport.take_retained(id1).is_none());
+        let b2 = transport.take_retained(id2).expect("id2 retained");
+        assert_eq!(b2[0], 0x22);
+        assert!(transport.take_retained(id2).is_none());
+        let b3 = transport.take_retained(id3).expect("id3 retained");
+        assert_eq!(b3[0], 0x33);
+        assert!(transport.take_retained(id3).is_none());
     }
 }

@@ -239,6 +239,23 @@ async fn frame_cache_write(state: State<'_, AppState>, request: Request<'_>) -> 
 }
 
 #[tauri::command]
+async fn frame_cache_write_ref(
+    state: State<'_, AppState>,
+    frame_id: u64,
+    key: String,
+    category: String,
+    metadata: Value,
+) -> Result<bool, String> {
+    let Some(payload) = state.frame_transport.take_retained(frame_id) else {
+        return Ok(false);
+    };
+    let cache = Arc::clone(&state.frames);
+    tauri::async_runtime::spawn_blocking(move || cache.store(&key, &metadata, &payload, &category))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn frame_cache_status(state: State<'_, AppState>) -> Result<Value,String> {
     let cache=Arc::clone(&state.frames);
     tauri::async_runtime::spawn_blocking(move || cache.status()).await.map_err(|e|e.to_string())?
@@ -648,6 +665,7 @@ pub fn run() {
             frame_cache_key,
             frame_cache_read,
             frame_cache_write,
+            frame_cache_write_ref,
             frame_cache_status,
             frame_cache_configure,
             frame_cache_set_directory,

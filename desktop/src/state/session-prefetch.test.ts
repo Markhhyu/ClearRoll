@@ -196,4 +196,39 @@ describe('adjacent photo background prefetch', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(fake.prefetch).not.toHaveBeenCalled();
   });
+
+  it('performs exactly one live and one post-redecode full render during staged RAW open', async () => {
+    const events: string[] = [];
+    fake.open.mockResolvedValueOnce({
+      session: 's1',
+      width: 3504,
+      height: 2336,
+      kind: 'raw',
+      metadata: {},
+      params: {},
+      full_resolution: false,
+    });
+    fake.redecode.mockImplementationOnce(async () => {
+      events.push('redecode:start');
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      events.push('redecode:end');
+      return {
+        session: 's1',
+        width: 7008,
+        height: 4672,
+        kind: 'raw',
+        metadata: {},
+        params: {},
+      };
+    });
+    fake.renderView.mockImplementation(async (_sid: string, tier: 'live' | 'full', opts: { long_edge?: number }) => {
+      if (opts?.long_edge !== 320) events.push(`render:${tier}`);
+      return frameReply(tier);
+    });
+
+    await session.select('/roll/02.ARW');
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(events).toEqual(['render:live', 'redecode:start', 'redecode:end', 'render:full']);
+  });
 });

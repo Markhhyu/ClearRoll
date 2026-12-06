@@ -2250,6 +2250,13 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
 
     // Phase 3 optional high-precision Newson-Delon-Galerne (2017) Boolean random-disc grain model.
     if (g.model == "boolean_disc") {
+        constexpr double kRefPitchUm = 6.35;
+        const bool continuous = g.legacy_continuous > 0.5 ||
+                                (g.folded_poisson > 0.5 && g.folded_poisson < 1.5);
+        const double calibration = continuous
+            ? kGrainAmplitudeCalibrationContinuous
+            : kGrainAmplitudeCalibrationDiscrete;
+        const double sub_factor = continuous ? 0.62 : 0.82;
         float bp[16] = {};
         for (int c = 0; c < 3; ++c) {
             const double mu = g.clump_sigma_um[c] > 0.0
@@ -2257,12 +2264,28 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
                                   : 1.8;
             const double sig = 0.28 * mu;
             const double dmax = std::max(params_.film.density_max[c] + g.density_min[c], 0.25);
-            const double sigma_target =
-                std::sqrt(std::max(g.particle_area_um2 * g.particle_scale[c], 0.02)) * 0.12;
+            const double sigma_um = g.clump_sigma_um[c] > 0.0 ? g.clump_sigma_um[c] : 5.5;
+            const double ret_ref = continuous
+                ? continuous_aperture_retention(sigma_um)
+                : aperture_variance_retention(sigma_um, kRefPitchUm);
+            const double s_px = sigma_um / kRefPitchUm;
+            const int gr = std::max(1, int(std::ceil(4.0 * s_px)));
+            double w_sum = 0.0, w2_sum = 0.0;
+            for (int k = -gr; k <= gr; ++k) {
+                const double w = s_px > 1e-6
+                    ? std::exp(-double(k * k) / (2.0 * s_px * s_px))
+                    : (k == 0 ? 1.0 : 0.0);
+                w_sum += w;
+                w2_sum += w * w;
+            }
+            const double blur_sd = w_sum > 0.0 ? w2_sum / (w_sum * w_sum) : 1.0;
+            const double a_eff = std::max(g.particle_area_um2 * g.particle_scale[c], 1e-5);
+            const double phys_pixel_factor =
+                (std::sqrt(a_eff) / kRefPitchUm) * (calibration / std::sqrt(ret_ref)) * blur_sd;
             bp[c] = float(mu);
             bp[3 + c] = float(sig);
             bp[6 + c] = float(dmax);
-            bp[9 + c] = float(std::clamp(sigma_target / std::max(dmax, 0.25) * 2.4, 0.08, 0.85));
+            bp[9 + c] = float(std::clamp(phys_pixel_factor * 4.0 * sub_factor, 0.005, 0.85));
         }
         bp[12] = float(std::max(px, 0.05));
         bp[13] = 1.0f;   // strength mix runs in node_grain

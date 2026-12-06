@@ -10,6 +10,8 @@ export function createTauriFrameCachePort(): FrameCachePort {
     key: (descriptor) => invoke<string>('frame_cache_key', { descriptor }),
     read: (key) => invoke<ArrayBuffer>('frame_cache_read', { key }),
     write: (frame) => invoke<boolean>('frame_cache_write', frame),
+    writeFromTransport: (frameId, key, category, metadata) =>
+      invoke<boolean>('frame_cache_write_ref', { frameId, key, category, metadata }),
     status: () => invoke<unknown>('frame_cache_status'),
     configure: (capBytes) => invoke<void>('frame_cache_configure', { capBytes }),
     setDirectory: (folder) => invoke<void>('frame_cache_set_directory', { folder }),

@@ -1,7 +1,7 @@
 // Persist display pictures only. Cached pixels never replace an engine source,
 // neutral-picker sample or export render. Native key generation stats sources
 // and fingerprints the actual engine/resources; no mutable version label.
-import type { DisplayImage } from '@shared/displayImage';
+import { getFrameTransportId, type DisplayImage } from '@shared/displayImage';
 import { decodeFrame, encodeFrame } from '@shared/framing';
 import { frameCache } from '../ports/frameCache';
 
@@ -25,6 +25,8 @@ export interface DisplayCacheOptions {
 
 const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MEMORY_BYTES = 128 * 1024 * 1024;
+const LARGE_WRITE_DEFER_BYTES = 256 * 1024;
+const LARGE_WRITE_DELAY_MS = 120;
 let memoryCap = DEFAULT_MEMORY_BYTES;
 let memoryBytes = 0;
 let memoryGeneration = 0;
@@ -32,6 +34,7 @@ const recent = new Map<string, { image: DisplayImage; bytes: number }>();
 const reading = new Map<string, Promise<DisplayImage | null>>();
 type Writeback = { key: string; image: DisplayImage; category: 'camera' | 'print'; done: (stored: boolean) => void };
 let pendingWrite: Writeback | null = null;
+let writeTimer: ReturnType<typeof setTimeout> | null = null;
 let writer: Promise<void> | null = null;
 let clearing: Promise<void> | null = null;
 
@@ -133,25 +136,36 @@ export async function readDisplayCache(key: string | null, options: DisplayCache
 }
 function pumpWrites() {
   if (writer || clearing || !pendingWrite) return;
+  if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
   writer = (async () => {
     while (pendingWrite && !clearing) {
       const job = pendingWrite; pendingWrite = null;
       let stored = false;
       try {
         const { data, ...metadata } = job.image;
-        stored = await frameCache().write(encodeFrame({
-          key: job.key, category: job.category, metadata: { image: metadata },
-        }, data)) === true;
+        const port = frameCache();
+        const frameId = getFrameTransportId(data);
+        if (frameId !== undefined && typeof port.writeFromTransport === 'function') {
+          stored = await port.writeFromTransport(frameId, job.key, job.category, { image: metadata }) === true;
+        }
+        if (!stored) {
+          stored = await port.write(encodeFrame({
+            key: job.key, category: job.category, metadata: { image: metadata },
+          }, data)) === true;
+        }
       } catch { /* A full/unwritable cache must not make a successful render fail. */ }
       finally { job.done(stored); }
     }
-  })().finally(() => { writer = null; pumpWrites(); });
+  })().finally(() => { writer = null; if (!writeTimer) pumpWrites(); });
 }
 /** True means this write finished with a RAM entry or a confirmed disk copy. */
 export function writeDisplayCache(key: string | null, image: DisplayImage, options: DisplayCacheOptions = {}): Promise<boolean> {
   const picture = { ...image, format: image.format ?? 'rgba8' };
   if (!validKey(key) || !validImage(picture) || clearing) return Promise.resolve(false);
   if (options.retain !== false) remember(key, picture);
+  if ((picture as { tier?: string }).tier === 'live') {
+    return Promise.resolve(peekDisplayCache(key) !== null);
+  }
   const port = frameCache();
   if (!port.available()) return Promise.resolve(peekDisplayCache(key) !== null);
   // One active and one latest pending write, with no encoded copy until the
@@ -165,7 +179,12 @@ export function writeDisplayCache(key: string | null, image: DisplayImage, optio
       && (stored || peekDisplayCache(key) !== null));
     pendingWrite?.done(false);
     pendingWrite = { key, image: picture, category: options.category ?? 'print', done };
-    pumpWrites();
+    if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
+    if (picture.data.byteLength > LARGE_WRITE_DEFER_BYTES) {
+      writeTimer = setTimeout(() => { writeTimer = null; pumpWrites(); }, LARGE_WRITE_DELAY_MS);
+    } else {
+      pumpWrites();
+    }
   });
 }
 export async function displayCacheStatus(): Promise<DisplayCacheStatus | null> {
@@ -183,6 +202,7 @@ export async function setDisplayCacheDirectory(folder: string | null): Promise<v
 }
 export async function clearDisplayCache(): Promise<void> {
   clearDisplayMemoryCache();
+  if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
   pendingWrite?.done(false); pendingWrite = null;
   const previous = clearing, active = writer;
   const task = (async () => {
