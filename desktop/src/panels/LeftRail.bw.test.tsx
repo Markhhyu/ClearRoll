@@ -138,4 +138,24 @@ describe('black-and-white picker behavior', () => {
     expect(silver.getAttribute('title')).toBe('黑白相纸，需要选择黑白胶片。');
     expect(div.querySelector('[data-stock=kodak_supra_endura]')?.getAttribute('aria-disabled')).toBe('false');
   });
+
+  it('disables EDR with calibration-film tooltip on mismatched film/paper pair while preserving saved preference', async () => {
+    const sidecar = structuredClone(newSidecar());
+    sidecar.params.filmStock = 'kodak_vision3_50d';
+    sidecar.params.printStock = 'kodak_2383';
+    sidecar.params.extendedDynamicRange = true;
+    sessionStore.setState({ sidecar });
+    await mount();
+    const edr = div.querySelector('[title*="calibrat" i]')!;
+    expect(edr).not.toBeNull();
+    expect(edr.classList.contains('disabled')).toBe(true);
+    expect(edr.getAttribute('aria-checked')).toBe('true');
+    expect(edr.getAttribute('title')).toContain('Portra 400');
+
+    setLanguage('simplifiedChinese');
+    await mount();
+    const edrZh = div.querySelector('[title*="标定"]')!;
+    expect(edrZh.classList.contains('disabled')).toBe(true);
+    expect(edrZh.getAttribute('title')).toContain('Portra 400');
+  });
 });

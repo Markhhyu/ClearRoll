@@ -1408,6 +1408,14 @@
     "live": false
   },
   {
+    "name": "scanner_model",
+    "path": "scanner.model",
+    "type": "str",
+    "layer": "print",
+    "default": "off",
+    "live": false
+  },
+  {
     "name": "preview_long_edge",
     "path": "io.preview_long_edge",
     "type": "int",

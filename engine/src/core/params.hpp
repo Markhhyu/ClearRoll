@@ -399,6 +399,7 @@ bool is_known_bw_silver_tone(const std::string& tone);
 bool is_known_camera_ssf_profile(const std::string& profile);
 bool is_known_fuji_fourth_layer(const std::string& mode);
 bool is_known_grain_model(const std::string& model);
+bool is_known_scanner_model(const std::string& model);
 
 struct PrintGrainParams {
     /// Wire-exposed multiplier on print paper / Kodak 2383 micro-granularity.
@@ -549,6 +550,7 @@ struct EnlargerParams {
 };
 
 struct ScannerParams {
+    std::string model = "off";               // "off" | "noritsu_hs1800" | "frontier_sp3000" (Phase 1 modeled)
     /// **Pixels**, and it stays that way here: `scanner_lens_blur` is on the
     /// wire (range 0…20, print layer), so its unit is the contract's to
     /// change, not this file's. The app never sends it, so nothing in the

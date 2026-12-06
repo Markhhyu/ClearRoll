@@ -7,6 +7,7 @@ import {
   applyAEMethod,
   decodeFilmParams,
   delta,
+  effectiveEDR,
   featureGate,
   filmFormatMM,
   fullDelta,
@@ -241,6 +242,22 @@ describe('the wire', () => {
     expect(FILM_PARAMS_DEFAULT.printStock).toBe('kodak_portra_endura');
     expect(decodeFilmParams({ filmStock: 'kodak_portra_400', printStock: 'kodak_supra_endura' }).printStock)
       .toBe('kodak_supra_endura');
+  });
+
+  it('gates EDR on shipped print papers to their calibrated film stock', () => {
+    const withEdr = { ...FILM_PARAMS_DEFAULT, extendedDynamicRange: true };
+    expect(effectiveEDR({ ...withEdr, filmStock: 'kodak_portra_400', printStock: 'kodak_2383' })).toBe(true);
+    expect(effectiveEDR({ ...withEdr, filmStock: 'kodak_vision3_50d', printStock: 'kodak_2383' })).toBe(false);
+    expect(effectiveEDR({ ...withEdr, filmStock: 'fujifilm_pro_400h', printStock: 'fujifilm_crystal_archive_typeii' })).toBe(false);
+    expect(fullDelta({ ...withEdr, filmStock: 'kodak_vision3_50d', printStock: 'kodak_2383' }, ALL_FEATURES).extended_dynamic_range).toBe(false);
+  });
+
+  it('sends scanner_model on print layer with off default and decodes safely', () => {
+    const rows = new Map(wire(FILM_PARAMS_DEFAULT).map((f) => [f.name, f]));
+    expect(rows.get('scanner_model')?.value).toBe('off');
+    expect(rows.get('scanner_model')?.layer).toBe('print');
+    expect(decodeFilmParams({ scannerModel: 'frontier_sp3000' }).scannerModel).toBe('frontier_sp3000');
+    expect(decodeFilmParams({ scannerModel: 'bogus_scanner' }).scannerModel).toBe('off');
   });
 
 });

@@ -143,6 +143,7 @@ int main(int argc, char** argv) {
         check(has("camera_ssf_profile"), "schema has camera_ssf_profile");
         check(has("fuji_fourth_layer"), "schema has fuji_fourth_layer");
         check(has("grain_model"), "schema has grain_model");
+        check(has("scanner_model"), "schema has scanner_model");
 
         spk::Json good = spk::Json::object();
         good.set("enlarger_callier_q", spk::Json(1.35));
@@ -150,6 +151,7 @@ int main(int argc, char** argv) {
         good.set("camera_ssf_profile", spk::Json(std::string("sony_a7m4")));
         good.set("fuji_fourth_layer", spk::Json(std::string("on")));
         good.set("grain_model", spk::Json(std::string("boolean_disc")));
+        good.set("scanner_model", spk::Json(std::string("frontier_sp3000")));
         std::string param;
         check(spk::validate_delta(good, err, param), ("valid Phase 3 delta accepted: " + err).c_str());
 
@@ -162,6 +164,14 @@ int main(int argc, char** argv) {
         bad_g.set("grain_model", spk::Json(std::string("bogus")));
         check(!spk::validate_delta(bad_g, err, param) && param == "grain_model",
               "unknown grain_model rejected");
+
+        spk::Json bad_s = spk::Json::object();
+        bad_s.set("scanner_model", spk::Json(std::string("unknown_scanner")));
+        check(!spk::validate_delta(bad_s, err, param) && param == "scanner_model",
+              "unknown scanner_model rejected");
+        check(spk::is_known_scanner_model("off") && spk::is_known_scanner_model("noritsu_hs1800") &&
+              spk::is_known_scanner_model("frontier_sp3000") && !spk::is_known_scanner_model("other"),
+              "is_known_scanner_model check");
     }
 
     std::printf("spk_phase3_core: all checks passed\n");

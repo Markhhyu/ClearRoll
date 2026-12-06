@@ -186,6 +186,31 @@ describe('black-and-white settings through the editor and persistence doors', ()
     const saved = fake.save.mock.calls.find(([path]) => path === '/owned/b.ARW');
     expect(decodeSidecar(saved?.[1]).params).toMatchObject({ printStock: silverPaper, extendedDynamicRange: true });
   });
+
+  it('sends extended_dynamic_range=false when switching to uncalibrated film and restores on Portra 400', async () => {
+    const initial = structuredClone(newSidecar());
+    initial.params.filmStock = 'kodak_portra_400';
+    initial.params.printStock = 'kodak_2383';
+    initial.params.extendedDynamicRange = true;
+    session.sessionStore.setState({ sidecar: initial });
+
+    session.selectFilmStock('kodak_vision3_50d');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(session.sessionStore.getState().sidecar.params.extendedDynamicRange).toBe(true);
+    expect(fake.setParams).toHaveBeenCalledWith('s1', expect.objectContaining({
+      film_stock: 'kodak_vision3_50d',
+      print_stock: 'kodak_2383',
+      extended_dynamic_range: false,
+    }));
+
+    fake.setParams.mockClear();
+    session.selectFilmStock('kodak_portra_400');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fake.setParams).toHaveBeenCalledWith('s1', expect.objectContaining({
+      film_stock: 'kodak_portra_400',
+      extended_dynamic_range: true,
+    }));
+  });
 });
 
 describe('positive film uses direct scanning at every session door', () => {

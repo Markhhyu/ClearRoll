@@ -32,6 +32,7 @@ import {
   CAMERA_SSF_PROFILES,
   FUJI_FOURTH_LAYER_MODES,
   GRAIN_MODELS,
+  SCANNER_MODELS,
   SCANNER_BLUR_RANGE,
   TRIX_D76_TIMES,
 } from '../src/shared/params';
@@ -152,6 +153,7 @@ export function fields(catalog: StockCatalog): Field[] {
   add('params.cameraSsfProfile', 'string', undefined, CAMERA_SSF_PROFILES);
   add('params.fujiFourthLayer', 'string', undefined, FUJI_FOURTH_LAYER_MODES);
   add('params.grainModel', 'string', undefined, GRAIN_MODELS);
+  add('params.scannerModel', 'string', undefined, SCANNER_MODELS);
   add('params.overscanCarrier', 'string', undefined, OVERSCAN_CARRIERS);
 
   bools('params.development', 'active');
