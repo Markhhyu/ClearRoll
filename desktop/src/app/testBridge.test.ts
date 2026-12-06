@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { computeFramePixelStats } from './testBridge';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { computeFramePixelStats, initTestBridge } from './testBridge';
+import { sessionStore } from '../state/session';
+import { libraryStore } from '../state/library';
+import { presetsStore } from '../state/presets';
+import { newSidecar } from '@shared/sidecar';
+import { emptyCatalog } from '@shared/catalog';
 
 describe('computeFramePixelStats', () => {
   it('computes deterministic luma, RGB stats, channel spread, and checksum for rgba8 and rgba16 buffers', () => {
@@ -57,5 +62,55 @@ describe('computeFramePixelStats', () => {
     expect(stats16.maxLuma).toBeCloseTo(1, 5);
     expect(stats16.meanLuma).toBeCloseTo(0.5, 5);
     expect(stats16.meanChannelSpread).toBe(0);
+  });
+});
+
+describe('ClearRollTestBridge v3 takeover APIs', () => {
+  beforeEach(() => {
+    const win = {
+      location: { search: '?testBridge=1' },
+      addEventListener: vi.fn(),
+    } as unknown as Record<string, unknown>;
+    (globalThis as Record<string, unknown>).window = win;
+    (globalThis as Record<string, unknown>).location = win.location;
+    sessionStore.setState({
+      selection: '/mock/a.tif',
+      frames: [{ path: '/mock/a.tif', name: 'a.tif', size: 100, mtime_ms: 1 }],
+      sidecar: newSidecar(),
+      pair: null,
+      clipboard: null,
+    });
+    libraryStore.setState({ catalog: emptyCatalog(), selection: [] });
+    presetsStore.setState({ presets: [], ready: true, error: null });
+  });
+
+  it('exposes v3 state snapshot, presets list, border setter, and pages toggle', async () => {
+    const bridge = await initTestBridge();
+    expect(bridge).not.toBeNull();
+    expect(bridge!.version).toBe(3);
+
+    const state = bridge!.getState();
+    expect(state.pair).toEqual({ active: false, left: null, right: null, complete: false });
+    expect(state.presets.builtinCount).toBeGreaterThan(0);
+    expect(state.clipboard.hasCopied).toBe(false);
+    expect(state.border).toBe('');
+
+    const presetList = bridge!.listPresets();
+    expect(presetList.builtin.length).toBe(state.presets.builtinCount);
+    expect(presetList.builtin[0]?.name).toBeTruthy();
+
+    bridge!.setFrameBorder('black');
+    expect(bridge!.getState().border).toBe('black');
+
+    bridge!.copySettings();
+    expect(bridge!.getState().clipboard.hasCopied).toBe(true);
+
+    const packs = await bridge!.getPacks();
+    expect(Array.isArray(packs.packs)).toBe(true);
+
+    const entries = bridge!.libraryGetEntries();
+    expect(entries.total).toBe(0);
+
+    await expect(bridge!.getAgentAccess()).rejects.toThrow(/desktop app/i);
   });
 });

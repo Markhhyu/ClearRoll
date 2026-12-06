@@ -15,7 +15,7 @@ import { chromium } from '@playwright/test';
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(desktopDir, '..');
-const ALL_SUITES = ['smoke', 'film', 'geometry', 'masks', 'batch', 'perf'];
+const ALL_SUITES = ['smoke', 'film', 'geometry', 'masks', 'batch', 'library', 'presets', 'creative', 'system', 'perf'];
 
 function parseSuites(raw) {
   if (!raw || raw === 'smoke') return new Set(['smoke']);
@@ -287,15 +287,24 @@ async function waitForBridgePage(browser, timeoutMs) {
 
 function checkImageMagic(filePath, format) {
   const data = readFileSync(filePath);
-  if (data.length < 4096) throw new Error(`Exported ${format} file unexpectedly small (${data.length} B): ${filePath}`);
+  const minBytes = format === 'zip' ? 22 : 4096;
+  if (data.length < minBytes) throw new Error(`Exported ${format} file unexpectedly small (${data.length} B): ${filePath}`);
   if (format === 'jpeg') {
     if (data[0] !== 0xff || data[1] !== 0xd8 || data[2] !== 0xff) {
       throw new Error(`Invalid JPEG signature in ${filePath}`);
+    }
+  } else if (format === 'png') {
+    if (data[0] !== 0x89 || data[1] !== 0x50 || data[2] !== 0x4e || data[3] !== 0x47) {
+      throw new Error(`Invalid PNG signature in ${filePath}`);
     }
   } else if (format === 'tiff') {
     const le = data[0] === 0x49 && data[1] === 0x49 && data[2] === 0x2a && data[3] === 0x00;
     const be = data[0] === 0x4d && data[1] === 0x4d && data[2] === 0x00 && data[3] === 0x2a;
     if (!le && !be) throw new Error(`Invalid TIFF signature in ${filePath}`);
+  } else if (format === 'zip') {
+    if (data[0] !== 0x50 || data[1] !== 0x4b || data[2] !== 0x03 || data[3] !== 0x04) {
+      throw new Error(`Invalid ZIP signature in ${filePath}`);
+    }
   }
   return data.length;
 }
@@ -760,7 +769,7 @@ async function main() {
     }
 
     if (opts.suites.has('masks')) {
-      await record('Local Masks (Radial / Linear) & Subject Check', 'masks', async () => {
+      await record('Local Masks (Radial / Linear / Brush) & Subject Check', 'masks', async () => {
         await waitForIdleRender(page, opts.timeoutMs);
         const { ver: verMasks, center: beforeCenter, r, l } = await page.evaluate(() => {
           const ver = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
@@ -784,11 +793,46 @@ async function main() {
         );
         if (!afterCenter || !beforeCenter || afterCenter.checksum === beforeCenter.checksum) {
           if (!opts.mockWeb) {
-            throw new Error('Local masks did not change center ROI pixels on native host');
+            throw new Error('Local radial/linear masks did not change center ROI pixels on native host');
           }
         }
+        const verResetBrush = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.clearLocalMasks();
+          return v;
+        });
+        await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verResetBrush, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const { ver: verBrush, beforeBrush, brushId } = await page.evaluate(() => {
+          const ver = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          const beforeBrush = globalThis.__CLEARROLL_TEST__.sampleFrameStats({ x: 0.4, y: 0.4, width: 0.2, height: 0.2 });
+          const brushId = globalThis.__CLEARROLL_TEST__.addLocalMask('brush', {
+            strokes: [{ points: [[0.42, 0.45], [0.58, 0.55]], radius: 0.14, feather: 0.35 }],
+            exposure: 1.5,
+          });
+          return { ver, beforeBrush, brushId };
+        });
+        const brushState = await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verBrush, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const afterBrush = await page.evaluate(() =>
+          globalThis.__CLEARROLL_TEST__.sampleFrameStats({ x: 0.4, y: 0.4, width: 0.2, height: 0.2 }),
+        );
+        if (!afterBrush || !beforeBrush || afterBrush.checksum === beforeBrush.checksum) {
+          if (!opts.mockWeb) {
+            throw new Error('Local brush mask did not change center ROI pixels on native host');
+          }
+        }
+        if (brushState.localMaskCount !== 1) {
+          throw new Error(`Expected localMaskCount === 1 for brush mask, got ${brushState.localMaskCount}`);
+        }
         let subjectLogFound = false;
-        let subjectProvider = 'not_tested';
+        let subjectProvider = opts.mockWeb ? 'mock_web_skipped' : 'model_pack_not_installed';
         if (!opts.mockWeb) {
           const verS = await page.evaluate(() => {
             const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
@@ -805,8 +849,6 @@ async function main() {
           if (segLine) {
             subjectLogFound = true;
             subjectProvider = segLine;
-          } else {
-            subjectProvider = 'no_model_or_not_logged';
           }
         }
         const verClear = await page.evaluate(() => {
@@ -820,11 +862,383 @@ async function main() {
         );
         await waitForIdleRender(page, opts.timeoutMs);
         return {
-          maskIds,
+          maskIds: { ...maskIds, brushId },
           localMaskCountAfterAdd: maskedState.localMaskCount,
+          brushChangedCenterRoi: afterBrush.checksum !== beforeBrush.checksum,
           subjectLogFound,
           subjectProvider,
         };
+      });
+    }
+
+    if (opts.suites.has('library')) {
+      await record('Library Import, Curation, Filters, Collections & Sync', 'library', async () => {
+        await page.evaluate((paths) => globalThis.__CLEARROLL_TEST__.libraryImport(paths), batchPaths);
+        const imported = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.libraryGetEntries());
+        if (imported.total < batchPaths.length) {
+          throw new Error(`Expected >= ${batchPaths.length} catalog entries, got ${imported.total}`);
+        }
+        const p0 = batchPaths[0];
+        const p1 = batchPaths[1];
+        const p2 = batchPaths[2];
+        await page.evaluate(async (target) => {
+          const api = globalThis.__CLEARROLL_TEST__;
+          await api.librarySetRating(5, [target]);
+          await api.librarySetFlag('pick', [target]);
+          await api.librarySetColorLabel('red', [target]);
+          await api.libraryToggleKeyword('agent-tag', [target]);
+        }, p0);
+
+        await page.evaluate(() => {
+          globalThis.__CLEARROLL_TEST__.librarySetFilters({ ratingMin: 5, flag: 'pick' });
+        });
+        const filtered = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.libraryGetEntries());
+        if (filtered.visible.length !== 1 || filtered.visible[0].path !== p0) {
+          throw new Error(`Library filter mismatch: ${JSON.stringify(filtered.visible)}`);
+        }
+
+        const smartId = await page.evaluate(() =>
+          globalThis.__CLEARROLL_TEST__.libraryCreateSmartCollection('Agent Smart'),
+        );
+        if (!smartId) throw new Error('Failed to create smart collection');
+
+        await page.evaluate(() => {
+          globalThis.__CLEARROLL_TEST__.librarySetFilters({
+            ratingMin: 0,
+            flag: 'all',
+            label: 'all',
+            keyword: null,
+            search: '',
+            collectionId: null,
+            smartId: null,
+          });
+        });
+        const colId = await page.evaluate(
+          ([name, paths]) => globalThis.__CLEARROLL_TEST__.libraryCreateCollection(name, paths),
+          ['Agent Col', [p0, p1]],
+        );
+        if (!colId) throw new Error('Failed to create user collection');
+
+        await page.evaluate((paths) => globalThis.__CLEARROLL_TEST__.librarySyncDevelop(paths), [p0, p1]);
+        await page.evaluate((target) => globalThis.__CLEARROLL_TEST__.libraryRemove([target]), p2);
+        const afterOps = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.libraryGetEntries());
+        if (afterOps.total !== imported.total - 1) {
+          throw new Error(`Expected total=${imported.total - 1} after remove, got ${afterOps.total}`);
+        }
+        if (!opts.mockWeb && !existsSync(p2)) {
+          throw new Error(`libraryRemove touched original file on disk: ${p2}`);
+        }
+        await page.evaluate(async ([cid, sid]) => {
+          await globalThis.__CLEARROLL_TEST__.libraryDeleteCollection(cid);
+          await globalThis.__CLEARROLL_TEST__.libraryDeleteSmartCollection(sid);
+        }, [colId, smartId]);
+
+        return {
+          importedTotal: imported.total,
+          filteredCount: filtered.visible.length,
+          collectionCreated: colId,
+          smartCollectionCreated: smartId,
+          afterRemoveTotal: afterOps.total,
+        };
+      });
+    }
+
+    if (opts.suites.has('presets')) {
+      await record('Presets Save/Apply/Builtin/Delete & Clipboard Copy/Paste', 'presets', async () => {
+        await waitForIdleRender(page, opts.timeoutMs);
+        const verSave = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.selectFilmStock('kodak_gold_200');
+          globalThis.__CLEARROLL_TEST__.setExposure(0.8);
+          return v;
+        });
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [verSave, opts.timeoutMs]);
+        await waitForIdleRender(page, opts.timeoutMs);
+        const presetId = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.savePreset('Agent Verify Look'));
+        if (!presetId) throw new Error('savePreset returned null');
+
+        const verReset = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.resetParams();
+          globalThis.__CLEARROLL_TEST__.resetAdjustments();
+          return v;
+        });
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [verReset, opts.timeoutMs]);
+        await waitForIdleRender(page, opts.timeoutMs);
+
+        const verApply = await page.evaluate((id) => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          const applied = globalThis.__CLEARROLL_TEST__.applyPreset(id);
+          if (!applied) throw new Error(`applyPreset(${id}) returned false`);
+          return v;
+        }, presetId);
+        const appliedState = await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verApply, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        if (appliedState.params.filmStock !== 'kodak_gold_200' || Math.abs(appliedState.adjustments.exposure - 0.8) > 1e-4) {
+          throw new Error(`Preset did not restore expected edit: ${JSON.stringify(appliedState.params)}`);
+        }
+
+        const builtinId = await page.evaluate(() => {
+          const list = globalThis.__CLEARROLL_TEST__.listPresets();
+          if (!list.builtin.length) throw new Error('No built-in presets available');
+          const id = list.builtin[0].id;
+          if (!globalThis.__CLEARROLL_TEST__.applyBuiltinPreset(id)) {
+            throw new Error(`applyBuiltinPreset(${id}) returned false`);
+          }
+          return id;
+        });
+        await waitForIdleRender(page, opts.timeoutMs);
+        await page.evaluate((id) => globalThis.__CLEARROLL_TEST__.deletePreset(id), presetId);
+        const userAfterDelete = await page.evaluate(
+          (id) => globalThis.__CLEARROLL_TEST__.listPresets().user.some((p) => p.id === id),
+          presetId,
+        );
+        if (userAfterDelete) throw new Error(`Deleted preset ${presetId} still present`);
+
+        // Clipboard copy -> paste physical groups onto second frame
+        const verPrepClip = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.selectFilmStock('ilford_hp5_plus_400');
+          globalThis.__CLEARROLL_TEST__.setFilmExposure(0.75);
+          globalThis.__CLEARROLL_TEST__.copySettings();
+          return v;
+        });
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [verPrepClip, opts.timeoutMs]);
+        await waitForIdleRender(page, opts.timeoutMs);
+        const hasCopied = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().clipboard.hasCopied);
+        if (!hasCopied) throw new Error('copySettings did not populate clipboard');
+
+        const curOpen = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await page.evaluate((paths) => globalThis.__CLEARROLL_TEST__.openPaths(paths), batchPaths);
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [curOpen, opts.timeoutMs]);
+        const curSel = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await page.evaluate((p) => globalThis.__CLEARROLL_TEST__.selectFrame(p), batchPaths[1]);
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [curSel, opts.timeoutMs]);
+        await waitForIdleRender(page, opts.timeoutMs);
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.pasteSettings());
+        await waitForIdleRender(page, opts.timeoutMs);
+        const pastedSidecar = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getFullSidecar());
+        if (
+          pastedSidecar.params.filmStock !== 'ilford_hp5_plus_400'
+          || Math.abs(pastedSidecar.params.exposureCompensationEV - 0.75) > 1e-4
+        ) {
+          throw new Error(
+            `Expected pasted filmStock=ilford_hp5_plus_400 & exposureCompensationEV=0.75, got ${JSON.stringify(pastedSidecar.params)}`,
+          );
+        }
+
+        const vRestore = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await page.evaluate((p) => globalThis.__CLEARROLL_TEST__.selectFrame(p), photoPath);
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [vRestore, opts.timeoutMs]);
+        const vResetEnd = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.resetParams();
+          globalThis.__CLEARROLL_TEST__.resetAdjustments();
+          return v;
+        });
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [vResetEnd, opts.timeoutMs]);
+        await waitForIdleRender(page, opts.timeoutMs);
+
+        return {
+          presetId,
+          builtinId,
+          pastedFilmStock: pastedSidecar.params.filmStock,
+          pastedExposureEv: pastedSidecar.params.exposureCompensationEV,
+        };
+      });
+    }
+
+    if (opts.suites.has('creative')) {
+      await record('Instant Card, Half-Frame Pair, FilmTrials, Collage & Export Variants', 'creative', async () => {
+        await waitForIdleRender(page, opts.timeoutMs);
+        const { instantStock, vInst } = await page.evaluate(() => {
+          const s = globalThis.__CLEARROLL_TEST__.getState();
+          const stock = s.catalogSummary.filmStocks.find((id) => /polaroid|instax/i.test(id));
+          if (!stock) throw new Error('No Polaroid/Instax film stock found in catalog');
+          const v = s.imageVersion;
+          globalThis.__CLEARROLL_TEST__.selectFilmStock(stock);
+          globalThis.__CLEARROLL_TEST__.setFrameBorder('black');
+          globalThis.__CLEARROLL_TEST__.setSettings({ instantCaption: true, instantCaptionText: 'Agent Test' });
+          return { instantStock: stock, vInst: v };
+        });
+        const instantState = await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [vInst, opts.timeoutMs]);
+        await waitForIdleRender(page, opts.timeoutMs);
+        if (instantState.border !== 'black') {
+          throw new Error(`Expected border='black', got '${instantState.border}'`);
+        }
+        let instantExportBytes = null;
+        if (!opts.mockWeb) {
+          const instDir = join(exportDir, 'creative-instant');
+          mkdirSync(instDir, { recursive: true });
+          const instOut = await page.evaluate(
+            (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'jpeg', quality: 90, instantFrame: true }),
+            instDir,
+          );
+          if (instOut.kind !== 'written') throw new Error(`Instant JPEG export failed: ${JSON.stringify(instOut)}`);
+          instantExportBytes = checkImageMagic(instOut.path, 'jpeg');
+        }
+        const vRestoreFilm = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.setSettings({ instantCaption: false, instantCaptionText: '' });
+          globalThis.__CLEARROLL_TEST__.setFrameBorder('auto');
+          globalThis.__CLEARROLL_TEST__.selectFilmStock('kodak_portra_400');
+          return v;
+        });
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [vRestoreFilm, opts.timeoutMs]);
+        await waitForIdleRender(page, opts.timeoutMs);
+
+        // FilmTrials dialog render + cancel
+        await page.getByTestId('film-trials-trigger').waitFor({ state: 'visible', timeout: opts.timeoutMs });
+        await page.waitForFunction(
+          () => {
+            const btn = globalThis.document.querySelector('[data-testid="film-trials-trigger"]');
+            return Boolean(btn && !btn.hasAttribute('disabled'));
+          },
+          undefined,
+          { timeout: opts.timeoutMs },
+        );
+        await page.getByTestId('film-trials-trigger').click();
+        await page.getByTestId('film-trials-dialog').waitFor({ state: 'visible', timeout: opts.timeoutMs });
+        await page.waitForFunction(
+          () => globalThis.document.querySelectorAll('[data-testid="film-trials-dialog"] canvas').length > 0,
+          undefined,
+          { timeout: opts.timeoutMs },
+        );
+        const trialCanvases = await page.locator('[data-testid="film-trials-dialog"] canvas').count();
+        await page.getByTestId('film-trials-cancel').click();
+        await page.getByTestId('film-trials-dialog').waitFor({ state: 'hidden', timeout: opts.timeoutMs });
+
+        // Half-frame Pair
+        const curBeforeBatchOpen = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await page.evaluate((paths) => globalThis.__CLEARROLL_TEST__.openPaths(paths), batchPaths);
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [curBeforeBatchOpen, opts.timeoutMs]);
+        await waitForIdleRender(page, opts.timeoutMs);
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.makePair());
+        await page.waitForFunction(
+          () => globalThis.__CLEARROLL_TEST__.getState().pair.active === true,
+          undefined,
+          { timeout: opts.timeoutMs },
+        );
+        const vPairRight = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await page.evaluate((rightPath) => globalThis.__CLEARROLL_TEST__.updatePair({ rightPath }), batchPaths[1]);
+        const pairState = await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [vPairRight, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const pairStats = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
+        if (!pairState.pair.complete || !pairStats || pairStats.nonZeroPixels === 0) {
+          throw new Error(`Half-frame pair did not render completely: ${JSON.stringify({ pair: pairState.pair, pairStats })}`);
+        }
+        const vReturnSingle = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await page.evaluate((p) => globalThis.__CLEARROLL_TEST__.selectFrame(p), photoPath);
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [vReturnSingle, opts.timeoutMs]);
+        await waitForIdleRender(page, opts.timeoutMs);
+
+        // Collage composition
+        const collageOutPath = opts.mockWeb ? undefined : join(exportDir, 'collage-grid.jpg');
+        const collageRes = await page.evaluate(
+          ([paths, outputPath]) =>
+            globalThis.__CLEARROLL_TEST__.composeCollage({
+              paths,
+              style: 'grid',
+              title: 'Agent Collage',
+              outputPath,
+            }),
+          [batchPaths.slice(0, 2), collageOutPath],
+        );
+        if (!collageRes || collageRes.nonZeroPixels === 0) {
+          throw new Error(`Collage composition blank: ${JSON.stringify(collageRes)}`);
+        }
+        const collageBytes = collageOutPath ? checkImageMagic(collageOutPath, 'jpeg') : null;
+
+        // Export variants (PNG, Cineon DI, Watermarked JPEG) on native desktop
+        const variantExports = {};
+        if (!opts.mockWeb) {
+          const varDir = join(exportDir, 'creative-variants');
+          mkdirSync(varDir, { recursive: true });
+          const pngOut = await page.evaluate(
+            (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'png', longEdge: 800 }),
+            varDir,
+          );
+          if (pngOut.kind !== 'written') throw new Error(`PNG export failed: ${JSON.stringify(pngOut)}`);
+          variantExports.pngBytes = checkImageMagic(pngOut.path, 'png');
+
+          const diOut = await page.evaluate(
+            (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'di' }),
+            varDir,
+          );
+          if (diOut.kind !== 'written') throw new Error(`Cineon DI export failed: ${JSON.stringify(diOut)}`);
+          variantExports.diBytes = checkImageMagic(diOut.path, 'tiff');
+
+          const wmOut = await page.evaluate(
+            (dir) =>
+              globalThis.__CLEARROLL_TEST__.exportCurrent({
+                dir,
+                format: 'jpeg',
+                quality: 90,
+                longEdge: 800,
+                watermark: { text: 'ClearRoll Test', position: 'bottom-right', opacity: 0.7, size: 0.05 },
+              }),
+            varDir,
+          );
+          if (wmOut.kind !== 'written') throw new Error(`Watermarked JPEG export failed: ${JSON.stringify(wmOut)}`);
+          variantExports.watermarkedJpegBytes = checkImageMagic(wmOut.path, 'jpeg');
+        }
+
+        return {
+          instantStock,
+          instantExportBytes,
+          trialCanvases,
+          pairComplete: pairState.pair.complete,
+          collagePixels: collageRes.nonZeroPixels,
+          collageBytes,
+          variantExports,
+        };
+      });
+    }
+
+    if (opts.suites.has('system')) {
+      await record('Packs, Agent Access Toggle & Diagnostic Bundle', 'system', async () => {
+        const packs = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getPacks());
+        if (!packs || !Array.isArray(packs.packs)) {
+          throw new Error(`Invalid getPacks result: ${JSON.stringify(packs)}`);
+        }
+        if (opts.mockWeb) {
+          const blockedMsg = await page.evaluate(async () => {
+            try {
+              await globalThis.__CLEARROLL_TEST__.getAgentAccess();
+              return null;
+            } catch (e) {
+              return e instanceof Error ? e.message : String(e);
+            }
+          });
+          if (!blockedMsg || !/desktop app/i.test(blockedMsg)) {
+            throw new Error(`Expected browser capability guard on getAgentAccess, got: ${blockedMsg}`);
+          }
+          return { packCount: packs.packs.length, browserCapabilityGuard: blockedMsg };
+        }
+        const accessStates = await page.evaluate(async () => {
+          await globalThis.__CLEARROLL_TEST__.setAgentAccess(true);
+          const enabled = await globalThis.__CLEARROLL_TEST__.getAgentAccess();
+          await globalThis.__CLEARROLL_TEST__.setAgentAccess(false);
+          const disabled = await globalThis.__CLEARROLL_TEST__.getAgentAccess();
+          return { enabled, disabled };
+        });
+        if (!accessStates.enabled?.enabled || accessStates.disabled?.enabled !== false) {
+          throw new Error(`Agent access toggle mismatch: ${JSON.stringify(accessStates)}`);
+        }
+        const zipOut = join(outDir, 'diagnostic-bundle.zip');
+        rmSync(zipOut, { force: true });
+        const writtenZip = await page.evaluate(
+          (p) => globalThis.__CLEARROLL_TEST__.saveDiagnosticBundle(p, false),
+          zipOut,
+        );
+        const zipBytes = checkImageMagic(writtenZip, 'zip');
+        return { packCount: packs.packs.length, zipBytes };
       });
     }
 

@@ -9,7 +9,15 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   resolve: { alias: { '@shared': resolve(import.meta.dirname, 'src/shared') } },
-  server: { port: 5173, strictPort: true, host: '127.0.0.1' },
+  optimizeDeps: { entries: ['index.html'] },
+  server: {
+    port: 5173,
+    strictPort: true,
+    host: '127.0.0.1',
+    watch: {
+      ignored: ['**/src-tauri/**', '**/release/**', '**/.cache/**', '**/agent-dist/**', '**/test-results/**'],
+    },
+  },
   envPrefix: ['VITE_', 'TAURI_ENV_'],
   build: {
     target: 'es2022',

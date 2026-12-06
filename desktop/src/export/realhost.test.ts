@@ -139,7 +139,9 @@ describe.skipIf(!enabled)('the real host', () => {
         : join(tmp, kind === 'linear TIFF' ? 'linear.tif' : 'bayer.dng');
       if (kind === 'linear TIFF') writeLinearTiff(source);
       else if (kind === 'synthetic RAW') {
-        execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-B', rawGenerator, source], { timeout: 15_000 });
+        const py = process.env.CLEARROLL_PYTHON ?? process.env.PYTHON ?? (process.platform === 'win32' ? 'py' : 'python3');
+        const pyArgs = py === 'py' ? ['-3', '-B', rawGenerator, source] : ['-B', rawGenerator, source];
+        execFileSync(py, pyArgs, { timeout: 15_000 });
       } else expect(statSync(source, { throwIfNoEntry: false })?.isFile(), `RAW fixture missing: ${source}`).toBe(true);
 
       h = hostConn(hostDir);

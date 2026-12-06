@@ -98,9 +98,9 @@ cd desktop && npm run dev
 | --- | --- | --- |
 | 1. 引擎物理层 | `ctest` + `engine/tests/*.py`（13 个脚本）+ `engine/tools/film_ab_review.py` | 验证 Vulkan/CPU 算子、颗粒高阶矩、DIR 偶合器、二向色性滤色片、黑白反差与 A/B 审片图表 |
 | 2. 宿主协议层 | `.github/scripts/host_hello.py` + `desktop/src/export/realhost.test.ts` + `desktop/agent/smoke.py` | 校验 `clearroll-host` Vulkan 握手、`params_schema`、真实 TIFF/DNG 导出及独立进程边界 |
-| 3. 桌面静态 / 单测 / E2E | `desktop`: `npm run check`、`npm run build:agent`、`desktop/src-tauri`: `cargo test --locked`、`desktop/tests/e2e/*.spec.ts` | TS 类型、ESLint、六边形架构守卫、800+ Vitest、Rust 迁移/诊断/宿主单测、28 个 mock Playwright spec |
-| 4. 真机桌面端接管 | `CLEARROLL_TEST_BRIDGE=1`（`window.__CLEARROLL_TEST__`）+ `desktop/scripts/live-verify.mjs` | 通过 WebView2 CDP 驱动真实 `.exe` + Vulkan GPU（`smoke,film,geometry,masks,batch,perf`），输出像素/直方图/VRAM/错误遥测与截图 |
-| 5. 统一编排 & 用户级 Agent | `scripts/agent-verify.mjs --mode fast\|full` + `clearroll-cli` / MCP（`desktop/agent/`） | 一键串起 7 道门禁并生成符合本手册 §6 规范的 Markdown/JSON 报告；`clearroll-cli` 暴露 14 个只读与非破坏编辑工具 |
+| 3. 桌面静态 / 单测 / E2E | `desktop`: `npm run check`、`npm run build:agent`、`desktop/src-tauri`: `cargo test --locked`、`npm run test:e2e` | TS 类型、ESLint、六边形架构守卫、Vitest、Rust 迁移/诊断/宿主单测、28 个 Playwright spec（75 用例） |
+| 4. 真机桌面端接管 | `CLEARROLL_TEST_BRIDGE=1`（`window.__CLEARROLL_TEST__` `v3`）+ `desktop/scripts/live-verify.mjs` | 通过 WebView2 CDP 驱动真实 `.exe` + Vulkan GPU，覆盖全 10 套测试（`smoke,film,geometry,masks,batch,library,presets,creative,system,perf`） |
+| 5. 统一编排 & 用户级 Agent | `scripts/agent-verify.mjs --mode fast\|full` + `clearroll-cli` / MCP（`desktop/agent/`） | 一键串起全仓库 **12 道门禁**（含守卫、物理、真机宿主导出、`smoke.py`、隔离旧目录迁移、75 项 Playwright E2E 与真机全套走查） |
 
 ---
 

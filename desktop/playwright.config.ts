@@ -4,15 +4,31 @@
 // config never downloads a browser.
 
 import { existsSync, readdirSync } from 'node:fs';
-import { defineConfig } from '@playwright/test';
+import { chromium as playwrightChromium, defineConfig } from '@playwright/test';
 
 function chromium(): string | undefined {
   if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
   const root = '/opt/pw-browsers';
-  if (!existsSync(root)) return undefined;
-  for (const d of readdirSync(root).filter((x) => /^chromium-\d+$/.test(x))) {
-    const p = `${root}/${d}/chrome-linux/chrome`;
-    if (existsSync(p)) return p;
+  if (existsSync(root)) {
+    for (const d of readdirSync(root).filter((x) => /^chromium-\d+$/.test(x))) {
+      const p = `${root}/${d}/chrome-linux/chrome`;
+      if (existsSync(p)) return p;
+    }
+  }
+  try {
+    const pwDefault = playwrightChromium.executablePath();
+    if (pwDefault && existsSync(pwDefault)) return pwDefault;
+  } catch {
+    // Fall through to system browsers when Playwright's Chromium is not installed.
+  }
+  if (process.platform === 'win32') {
+    for (const candidate of [
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+      'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    ]) {
+      if (existsSync(candidate)) return candidate;
+    }
   }
   return undefined;
 }

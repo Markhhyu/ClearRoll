@@ -5,7 +5,7 @@
 // (做了什么 / 没做什么 / 维护者怎么自己核对) and Trap 26 (no silent skip greens).
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,33 +29,97 @@ const PHYSICS_SCRIPTS = [
   'phase1_realism_checks.py',
 ];
 
+const MIGRATION_SMOKE_PY = `
+import json, os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+exe = sys.argv[1]
+tmp = Path(tempfile.mkdtemp(prefix='clearroll-mig-gate-'))
+try:
+    roaming = tmp / 'roaming'
+    local = tmp / 'local'
+    leg_r = roaming / 'app.spektralab.desktop'
+    leg_l = local / 'app.spektralab.desktop'
+    for d in ('Agents', 'Sidecars', 'Catalog', 'Packs'):
+        (leg_r / d).mkdir(parents=True, exist_ok=True)
+    (leg_l / 'Frames-v1').mkdir(parents=True, exist_ok=True)
+    (leg_r / 'Agents' / 'access.json').write_text('{"enabled":true}', encoding='utf-8')
+    (leg_r / 'Sidecars' / 'test.spektra.json').write_text('{"version":1,"test":true}', encoding='utf-8')
+    (leg_r / 'Catalog' / 'sentinel.txt').write_text('catalog-ok', encoding='utf-8')
+    (leg_r / 'Packs' / 'sentinel.txt').write_text('packs-ok', encoding='utf-8')
+    (leg_l / 'Frames-v1' / 'sample.spfc').write_text('cache-ok', encoding='utf-8')
+
+    env = os.environ.copy()
+    env['APPDATA'] = str(roaming)
+    env['LOCALAPPDATA'] = str(local)
+    env['XDG_DATA_HOME'] = str(roaming)
+    env['XDG_CACHE_HOME'] = str(local)
+
+    for run_idx in (1, 2):
+        proc = subprocess.run(
+            [exe, '--agent-files'],
+            input='{"id":1,"method":"status","params":{}}\\n',
+            text=True,
+            encoding='utf-8',
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+        assert proc.returncode == 0, f'run {run_idx} rc={proc.returncode} stderr={proc.stderr}'
+        resp = json.loads(proc.stdout.strip().splitlines()[-1])
+        assert resp.get('ok') is True, resp
+        res = resp['result']
+        assert res['appData'].endswith('app.clearroll.desktop'), res['appData']
+        servers = res['mcp_config']['mcpServers']
+        assert 'clearroll' in servers and 'spektralab' not in servers, servers
+
+    cur_r = roaming / 'app.clearroll.desktop'
+    cur_l = local / 'app.clearroll.desktop'
+    assert json.loads((cur_r / 'Agents' / 'access.json').read_text(encoding='utf-8'))['enabled'] is True
+    assert (cur_r / 'Sidecars' / 'test.spektra.json').read_text(encoding='utf-8') == '{"version":1,"test":true}'
+    assert (cur_r / 'Catalog' / 'sentinel.txt').read_text(encoding='utf-8') == 'catalog-ok'
+    assert (cur_r / 'Packs' / 'sentinel.txt').read_text(encoding='utf-8') == 'packs-ok'
+    assert (cur_r / '.migrated-from-spektralab.json').exists()
+    assert (cur_l / 'Frames-v1' / 'sample.spfc').read_text(encoding='utf-8') == 'cache-ok'
+    assert (cur_l / '.migrated-from-spektralab.json').exists()
+    print('Legacy migration gate PASS (Roaming + Local + receipts + idempotency)')
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+`.trim();
+
 function parseArgs(argv) {
   const opts = {
     mode: 'fast',
     buildDir: null,
+    hostDir: null,
     python: null,
     liveExe: null,
     photo: null,
     mockWeb: false,
+    e2e: false,
     out: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--mode') opts.mode = argv[++i] ?? 'fast';
     else if (a === '--build-dir') opts.buildDir = argv[++i] ? resolve(argv[i]) : null;
+    else if (a === '--host-dir') opts.hostDir = argv[++i] ? resolve(argv[i]) : null;
     else if (a === '--python') opts.python = argv[++i] ?? null;
     else if (a === '--live-exe') opts.liveExe = argv[++i] ?? null;
     else if (a === '--photo') opts.photo = argv[++i] ?? null;
     else if (a === '--mock-web') opts.mockWeb = true;
+    else if (a === '--e2e') opts.e2e = true;
     else if (a === '--out') opts.out = argv[++i] ? resolve(argv[i]) : null;
     else if (a === '--help' || a === '-h') {
       console.log(`Usage: node scripts/agent-verify.mjs [options]
-  --mode fast|full     'fast' runs core checks + optional --mock-web; 'full' includes all physics scripts & mock-web
-  --build-dir <dir>    CMake build dir (e.g. build/engine-verify)
+  --mode fast|full     'fast' runs guardrails + core suites; 'full' runs all 12 gates
+  --build-dir <dir>    CMake build dir (e.g. build/windows)
+  --host-dir <dir>     Staged host dir containing clearroll-host[.exe] & engine/
   --python <exe>       Python executable with numpy/scipy for engine physics checks
-  --live-exe <exe>     Installed ClearRoll binary for real WebView2/Vulkan E2E verification
+  --live-exe <exe>     Installed ClearRoll binary for real WebView2/Vulkan & migration checks
   --photo <path>       Optional RAW/TIFF test photo passed to live-verify
   --mock-web           Run live-verify in Vite --mock-web headless Chromium mode
+  --e2e                Include Playwright 28-spec UI E2E suite (also enabled by --mode full)
   --out <dir>          Output directory for verify-report.json & verify-report.md`);
       process.exit(0);
     }
@@ -117,6 +181,27 @@ function detectPython(explicit) {
   return probe.status === 0 ? (process.platform === 'win32' ? 'py' : 'python3') : null;
 }
 
+function hasHostExe(dir) {
+  const names = process.platform === 'win32'
+    ? ['clearroll-host.exe', 'spektralab-host.exe']
+    : ['clearroll-host', 'spektralab-host'];
+  return names.find((n) => existsSync(join(dir, n))) ?? null;
+}
+
+function detectHostDir(explicit) {
+  if (explicit && existsSync(explicit) && hasHostExe(explicit) && existsSync(join(explicit, 'engine'))) {
+    return explicit;
+  }
+  const candidates = process.platform === 'win32'
+    ? ['build/host-win-x64-slim', 'build/host-win-x64']
+    : ['build/host-linux-x64', 'build/host-win-x64-slim'];
+  for (const rel of candidates) {
+    const p = join(repoRoot, rel);
+    if (existsSync(p) && hasHostExe(p) && existsSync(join(p, 'engine'))) return p;
+  }
+  return null;
+}
+
 function hasCargo() {
   return runCmd('cargo', ['--version'], repoRoot).status === 0;
 }
@@ -127,6 +212,7 @@ function main() {
   mkdirSync(outDir, { recursive: true });
 
   const buildDir = detectBuildDir(opts.buildDir);
+  const hostDir = detectHostDir(opts.hostDir);
   const pythonBin = detectPython(opts.python);
   const results = [];
 
@@ -135,7 +221,36 @@ function main() {
     console.log(`[${row.status}] ${row.id} (${row.ms} ms): ${row.summary}`);
   };
 
-  // 1. Engine CTest
+  // 1. Repo guardrails (versions, privacy hygiene, release/import/guardrail unit tests)
+  {
+    const t0 = Date.now();
+    const rVer = runCmd(process.execPath, ['scripts/check-versions.mjs'], repoRoot);
+    const rHyg = runCmd(process.execPath, ['scripts/check-hygiene.mjs'], repoRoot);
+    const rTests = runCmd(
+      process.execPath,
+      [
+        '--test',
+        'scripts/guardrails.test.mjs',
+        '.github/scripts/windows-release.test.mjs',
+        'desktop/scripts/windows-imports.test.mjs',
+      ],
+      repoRoot,
+    );
+    const ok = rVer.status === 0 && rHyg.status === 0 && rTests.status === 0;
+    const passMatch = rTests.stdout.match(/pass\s+(\d+)/);
+    pushResult({
+      id: 'guardrails',
+      status: ok ? 'PASS' : 'FAIL',
+      ms: Date.now() - t0,
+      summary: ok
+        ? `versions + hygiene + ${passMatch?.[1] ?? 'all'} guardrail unit tests passed`
+        : `Guardrails failed (ver=${rVer.status}, hyg=${rHyg.status}, tests=${rTests.status})`,
+      command: 'node scripts/check-versions.mjs && node scripts/check-hygiene.mjs && node --test ...',
+      howToVerify: 'node scripts/check-versions.mjs && node scripts/check-hygiene.mjs && node --test scripts/guardrails.test.mjs .github/scripts/windows-release.test.mjs desktop/scripts/windows-imports.test.mjs',
+    });
+  }
+
+  // 2. Engine CTest
   if (buildDir && existsSync(join(buildDir, 'CTestTestfile.cmake'))) {
     const r = runCmd('ctest', ['--test-dir', buildDir, '--output-on-failure', '-j4'], repoRoot);
     const out = r.stdout + '\n' + r.stderr;
@@ -285,25 +400,150 @@ function main() {
     });
   }
 
-  // 6. Live mock-web verification
+  // 7. RealHost end-to-end TIFF/DNG export check
+  if (hostDir && pythonBin && (opts.mode === 'full' || opts.hostDir)) {
+    const r = runCmd(
+      npmBin(),
+      ['exec', '--', 'vitest', 'run', 'src/export/realhost.test.ts'],
+      desktopDir,
+      { CLEARROLL_HOST_DIR: hostDir, CLEARROLL_PYTHON: pythonBin },
+    );
+    const passMatch = (r.stdout + '\n' + r.stderr).match(/Tests\s+([^\n]+)/);
+    const skippedOnly = /skipped/i.test(passMatch?.[1] ?? '') && !/passed/i.test(passMatch?.[1] ?? '');
+    const ok = r.status === 0 && !skippedOnly;
+    pushResult({
+      id: 'realhost_export',
+      status: ok ? 'PASS' : 'FAIL',
+      ms: r.ms,
+      summary: ok
+        ? `realhost.test.ts 通过 (${passMatch?.[1]?.trim() ?? 'ok'})`
+        : `realhost.test.ts failed (exit ${r.status}): ${(r.stderr || r.stdout).slice(-400)}`,
+      command: `CLEARROLL_HOST_DIR="${hostDir}" npm exec -- vitest run src/export/realhost.test.ts`,
+      howToVerify: `CLEARROLL_HOST_DIR="${hostDir}" npm --prefix desktop exec -- vitest run src/export/realhost.test.ts`,
+    });
+  } else {
+    pushResult({
+      id: 'realhost_export',
+      status: 'SKIP',
+      ms: 0,
+      summary: `缺少已 staged 宿主目录或 Python（hostDir=${Boolean(hostDir)}, python=${Boolean(pythonBin)}, mode=${opts.mode}）`,
+      command: null,
+      howToVerify: 'CLEARROLL_HOST_DIR="<host-dir>" npm --prefix desktop exec -- vitest run src/export/realhost.test.ts',
+    });
+  }
+
+  // 8. Headless Agent CLI / MCP smoke test
+  const agentsDir = join(desktopDir, 'agent-dist', 'agents');
+  const hostExeName = hostDir ? hasHostExe(hostDir) : null;
+  if (opts.mode === 'full' && opts.liveExe && existsSync(opts.liveExe) && hostDir && hostExeName && pythonBin && existsSync(agentsDir)) {
+    const pyArgs = [];
+    if (pythonBin === 'py') pyArgs.push('-3');
+    pyArgs.push(
+      join(desktopDir, 'agent', 'smoke.py'),
+      '--app', dirname(resolve(opts.liveExe)),
+      '--exe', resolve(opts.liveExe),
+      '--host', join(hostDir, hostExeName),
+      '--resources', join(hostDir, 'engine'),
+      '--agents', agentsDir,
+    );
+    const r = runCmd(pythonBin, pyArgs, repoRoot);
+    pushResult({
+      id: 'agent_cli_smoke',
+      status: r.status === 0 ? 'PASS' : 'FAIL',
+      ms: r.ms,
+      summary: r.status === 0
+        ? 'desktop/agent/smoke.py 14 MCP 工具与真机宿主链路通过'
+        : `smoke.py failed (exit ${r.status}): ${(r.stderr || r.stdout).slice(-400)}`,
+      command: `${pythonBin} desktop/agent/smoke.py --exe "${resolve(opts.liveExe)}"`,
+      howToVerify: `${pythonBin} desktop/agent/smoke.py --app "${dirname(resolve(opts.liveExe))}" --exe "${resolve(opts.liveExe)}" --host "${join(hostDir, hostExeName)}" --resources "${join(hostDir, 'engine')}" --agents "${agentsDir}"`,
+    });
+  } else {
+    pushResult({
+      id: 'agent_cli_smoke',
+      status: 'SKIP',
+      ms: 0,
+      summary: `需要 --mode full、--live-exe、hostDir、agent-dist/agents 与 Python`,
+      command: null,
+      howToVerify: 'python desktop/agent/smoke.py --app <exe-dir> --exe <clearroll.exe> --host <clearroll-host.exe> --resources <engine-dir> --agents desktop/agent-dist/agents',
+    });
+  }
+
+  // 9. Isolated legacy app.spektralab.desktop -> app.clearroll.desktop migration smoke test
+  if (opts.liveExe && existsSync(opts.liveExe) && pythonBin) {
+    const pyArgs = [];
+    if (pythonBin === 'py') pyArgs.push('-3');
+    pyArgs.push('-c', MIGRATION_SMOKE_PY, resolve(opts.liveExe));
+    const r = runCmd(pythonBin, pyArgs, repoRoot);
+    pushResult({
+      id: 'legacy_migration',
+      status: r.status === 0 ? 'PASS' : 'FAIL',
+      ms: r.ms,
+      summary: r.status === 0
+        ? '隔离环境 app.spektralab.desktop -> app.clearroll.desktop 迁移与幂等性通过'
+        : `legacy_migration failed (exit ${r.status}): ${(r.stderr || r.stdout).slice(-400)}`,
+      command: `${pythonBin} -c <legacy-migration-smoke> "${resolve(opts.liveExe)}"`,
+      howToVerify: `node scripts/agent-verify.mjs --mode full --live-exe "${resolve(opts.liveExe)}" --python "${pythonBin}"`,
+    });
+  } else {
+    pushResult({
+      id: 'legacy_migration',
+      status: 'SKIP',
+      ms: 0,
+      summary: '未提供 --live-exe 或 Python，未运行隔离环境旧数据目录迁移冒烟测试',
+      command: null,
+      howToVerify: 'node scripts/agent-verify.mjs --mode full --live-exe "<path-to-clearroll.exe>" --python "<python-exe>"',
+    });
+  }
+
+  // 10. Playwright mock-host UI E2E (28 specs)
+  if (opts.e2e || opts.mode === 'full') {
+    const r = runCmd(npmBin(), ['run', 'test:e2e', '--', '--workers=2', '--reporter=line'], desktopDir);
+    const passMatch = (r.stdout + '\n' + r.stderr).match(/(\d+)\s+passed/);
+    const zeroPassed = !passMatch || Number(passMatch[1]) === 0;
+    const ok = r.status === 0 && !zeroPassed;
+    pushResult({
+      id: 'playwright_e2e',
+      status: ok ? 'PASS' : 'FAIL',
+      ms: r.ms,
+      summary: ok
+        ? `Playwright UI E2E 通过 (${passMatch[1]} passed)`
+        : `Playwright E2E failed (exit ${r.status}): ${(r.stderr || r.stdout).slice(-400)}`,
+      command: 'npm run test:e2e -- --workers=2 --reporter=line',
+      howToVerify: 'cd desktop && npm run test:e2e -- --workers=2 --reporter=line',
+    });
+  } else {
+    pushResult({
+      id: 'playwright_e2e',
+      status: 'SKIP',
+      ms: 0,
+      summary: 'fast 模式未传 --e2e（跳过 75 项 Playwright 浏览器 UI 套件）',
+      command: null,
+      howToVerify: 'cd desktop && npm run test:e2e -- --workers=2 --reporter=line',
+    });
+  }
+
+  // 11. Live mock-web verification (CDP)
   if (opts.mockWeb || opts.mode === 'full') {
     const liveOut = join(outDir, 'live-mock');
+    const mockSuites = 'smoke,film,geometry,masks,library,presets,creative,system,perf';
     const r = runCmd(
       process.execPath,
-      [join(desktopDir, 'scripts', 'live-verify.mjs'), '--mock-web', '--suite', 'smoke,film,geometry,masks,perf', '--out', liveOut],
+      [join(desktopDir, 'scripts', 'live-verify.mjs'), '--mock-web', '--suite', mockSuites, '--out', liveOut],
       desktopDir,
     );
     let auditOk = true;
     let auditNote = '';
     const measPath = join(liveOut, 'acceptance-measurements.json');
+    const auditPath = join(liveOut, 'acceptance-audit.json');
     if (r.status === 0 && pythonBin && existsSync(measPath)) {
+      rmSync(auditPath, { force: true });
       const ar = runCmd(
         pythonBin,
         [
           ...(pythonBin === 'py' ? ['-3'] : []),
           join(repoRoot, 'engine', 'tools', 'desktop_acceptance_audit.py'),
           measPath,
-          join(liveOut, 'acceptance-audit.json'),
+          auditPath,
         ],
         repoRoot,
       );
@@ -314,9 +554,9 @@ function main() {
       id: 'live_verify_mock',
       status: r.status === 0 && auditOk ? 'PASS' : 'FAIL',
       ms: r.ms,
-      summary: r.status === 0 ? `mock-web CDP 5 suites 通过${auditNote}` : `live-verify --mock-web failed: ${(r.stderr || r.stdout).slice(-400)}`,
-      command: `node desktop/scripts/live-verify.mjs --mock-web --suite smoke,film,geometry,masks,perf --out "${liveOut}"`,
-      howToVerify: 'cd desktop && node scripts/live-verify.mjs --mock-web --suite smoke,film,geometry,masks,perf',
+      summary: r.status === 0 ? `mock-web CDP 9 suites 通过${auditNote}` : `live-verify --mock-web failed: ${(r.stderr || r.stdout).slice(-400)}`,
+      command: `node desktop/scripts/live-verify.mjs --mock-web --suite ${mockSuites} --out "${liveOut}"`,
+      howToVerify: `cd desktop && node scripts/live-verify.mjs --mock-web --suite ${mockSuites}`,
     });
   } else {
     pushResult({
@@ -325,11 +565,11 @@ function main() {
       ms: 0,
       summary: 'fast 模式未传 --mock-web（跳过浏览器 mock-web E2E）',
       command: null,
-      howToVerify: 'node desktop/scripts/live-verify.mjs --mock-web --suite smoke,film,geometry,masks,perf',
+      howToVerify: 'node desktop/scripts/live-verify.mjs --mock-web --suite smoke,film,geometry,masks,library,presets,creative,system,perf',
     });
   }
 
-  // 7. Live native binary verification
+  // 12. Live native binary verification (all 10 suites)
   if (opts.liveExe) {
     const liveOut = join(outDir, 'live-native');
     const args = [join(desktopDir, 'scripts', 'live-verify.mjs'), '--exe', resolve(opts.liveExe), '--suite', 'all', '--out', liveOut];
@@ -339,7 +579,7 @@ function main() {
       id: 'live_verify_native',
       status: r.status === 0 ? 'PASS' : 'FAIL',
       ms: r.ms,
-      summary: r.status === 0 ? '真实安装包 WebView2 + Vulkan 全套件通过' : `live-verify native failed: ${(r.stderr || r.stdout).slice(-400)}`,
+      summary: r.status === 0 ? '真实安装包 WebView2 + Vulkan 全 10 套件通过' : `live-verify native failed: ${(r.stderr || r.stdout).slice(-400)}`,
       command: `node desktop/scripts/live-verify.mjs --exe "${resolve(opts.liveExe)}" --suite all --out "${liveOut}"`,
       howToVerify: `node desktop/scripts/live-verify.mjs --exe "${resolve(opts.liveExe)}" --suite all`,
     });
