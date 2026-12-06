@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeFrame, encodeFrame } from '@shared/framing';
 import type { RgbaImage } from '../host/client';
+import type * as DisplayImageMod from '@shared/displayImage';
 import type * as Cache from './displayCache';
 
 const fake = vi.hoisted(() => ({ invoke: vi.fn(), native: true }));
@@ -10,6 +11,8 @@ vi.mock('../ports/frameCache', () => ({
     key: (descriptor: unknown) => fake.invoke('frame_cache_key', { descriptor }),
     read: (key: string) => fake.invoke('frame_cache_read', { key }),
     write: (frame: Uint8Array) => fake.invoke('frame_cache_write', frame),
+    writeFromTransport: (frameId: number, key: string, category: 'camera' | 'print', metadata: Record<string, unknown>) =>
+      fake.invoke('frame_cache_write_ref', { frameId, key, category, metadata }),
     status: () => fake.invoke('frame_cache_status'),
     configure: (capBytes: number) => fake.invoke('frame_cache_configure', { capBytes }),
     setDirectory: (folder: string | null) => fake.invoke('frame_cache_set_directory', { folder }),
@@ -17,6 +20,7 @@ vi.mock('../ports/frameCache', () => ({
   }),
 }));
 let cache: typeof Cache;
+let displayImageMod: typeof DisplayImageMod;
 const key = (n: number) => n.toString(16).padStart(64, '0');
 const image = (value = 1, format: RgbaImage['format'] = 'rgba8'): RgbaImage => ({
   width: 2, height: 2, data: new Uint8Array(format === 'rgba16' ? 32 : 16).fill(value), format, colorSpace: 'sRGB',
@@ -36,6 +40,7 @@ beforeEach(async () => {
   vi.resetModules(); fake.invoke.mockReset(); fake.native = true;
   fake.invoke.mockResolvedValue(true);
   cache = await import('./displayCache');
+  displayImageMod = await import('@shared/displayImage');
 });
 
 describe('bounded recent display pictures', () => {
@@ -227,5 +232,43 @@ describe('bounded display writeback', () => {
     first.resolve(); await Promise.all([a, b]);
     expect(fake.invoke).toHaveBeenCalledTimes(2);
     expect(cache.peekDisplayCache(key(2))?.data[0]).toBe(2);
+  });
+
+  it('keeps transient live tier frames in RAM without invoking disk IPC', async () => {
+    const live = { ...image(5), tier: 'live' } as RgbaImage & { tier: string };
+    expect(await cache.writeDisplayCache(key(1), live)).toBe(true);
+    expect(cache.peekDisplayCache(key(1))?.data[0]).toBe(5);
+    expect(await cache.writeDisplayCache(key(2), live, { retain: false })).toBe(false);
+    expect(fake.invoke).not.toHaveBeenCalled();
+  });
+
+  it('prefers writeFromTransport for tagged frames and falls back to frame_cache_write on miss', async () => {
+    const picture = image(7);
+    displayImageMod.tagFrameTransportId(picture.data, 42);
+    expect(await cache.writeDisplayCache(key(1), picture)).toBe(true);
+    expect(fake.invoke.mock.calls.map(([m]) => m)).toEqual(['frame_cache_write_ref']);
+
+    fake.invoke.mockReset();
+    fake.invoke.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const fallback = image(8);
+    displayImageMod.tagFrameTransportId(fallback.data, 43);
+    expect(await cache.writeDisplayCache(key(2), fallback, { retain: false })).toBe(true);
+    expect(fake.invoke.mock.calls.map(([m]) => m)).toEqual(['frame_cache_write_ref', 'frame_cache_write']);
+  });
+
+  it('defers large frame disk writes and cancels them cleanly on clearDisplayCache', async () => {
+    const large: RgbaImage = {
+      width: 512,
+      height: 256,
+      data: new Uint8Array(512 * 256 * 4).fill(9),
+      format: 'rgba8',
+      colorSpace: 'sRGB',
+    };
+    const writing = cache.writeDisplayCache(key(1), large);
+    expect(fake.invoke).not.toHaveBeenCalled();
+    const clearing = cache.clearDisplayCache();
+    expect(await writing).toBe(false);
+    await clearing;
+    expect(fake.invoke.mock.calls.map(([m]) => m)).toEqual(['frame_cache_clear']);
   });
 });

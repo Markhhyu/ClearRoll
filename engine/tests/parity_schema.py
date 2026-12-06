@@ -416,6 +416,11 @@ NATIVE_ONLY = {
         "path": "film_render.grain.model", "type": "str", "layer": "shoot",
         "default": "physical_layers", "live": False, "range": None,
     },
+    # Phase 1 Lab Scanner Backend (modeled Noritsu HS-1800 / Frontier SP-3000).
+    "scanner_model": {
+        "path": "scanner.model", "type": "str", "layer": "print",
+        "default": "off", "live": False, "range": None,
+    },
 }
 
 

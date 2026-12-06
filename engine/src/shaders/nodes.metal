@@ -551,3 +551,66 @@ kernel void spk_reciprocity(device const float* e_in [[buffer(0)]],
         }
     }
 }
+
+// Phase 1 Lab Scanner Backend (modeled Noritsu HS-1800 / Frontier SP-3000).
+kernel void spk_scanner_backend(device const float* rgb_in [[buffer(0)]],
+                                device const float* rgb_fine [[buffer(1)]],
+                                device const float* rgb_wide [[buffer(2)]],
+                                device const float* p [[buffer(3)]],
+                                device const uint* meta [[buffer(4)]],
+                                device float* rgb_out [[buffer(5)]],
+                                uint3 thread_position_in_grid [[thread_position_in_grid]]) {
+    uint i = thread_position_in_grid.x;
+    if (i >= meta[0]) return;
+    auto mul3 = [&](int off, float3 v) -> float3 {
+        return float3(
+            p[off + 0] * v.x + p[off + 1] * v.y + p[off + 2] * v.z,
+            p[off + 3] * v.x + p[off + 4] * v.y + p[off + 5] * v.z,
+            p[off + 6] * v.x + p[off + 7] * v.y + p[off + 8] * v.z
+        );
+    };
+    float3 in_v = float3(rgb_in[3u * i], rgb_in[3u * i + 1u], rgb_in[3u * i + 2u]);
+    float3 fine_v = float3(rgb_fine[3u * i], rgb_fine[3u * i + 1u], rgb_fine[3u * i + 2u]);
+    float3 wide_v = float3(rgb_wide[3u * i], rgb_wide[3u * i + 1u], rgb_wide[3u * i + 2u]);
+    const float3 LUMA_W = float3(0.2126f, 0.7152f, 0.0722f);
+    float3 c = mul3(0, in_v);
+    float3 c_f = mul3(0, fine_v);
+    float3 c_w = mul3(0, wide_v);
+    float Y = max(dot(c, LUMA_W), 0.0f);
+    if (Y <= 1e-7f) {
+        rgb_out[3u * i] = in_v.x; rgb_out[3u * i + 1u] = in_v.y; rgb_out[3u * i + 2u] = in_v.z;
+        return;
+    }
+    float Y_f = max(dot(c_f, LUMA_W), 0.0f);
+    float Y_w = max(dot(c_w, LUMA_W), 0.0f);
+    float tone_gamma = p[27], toe_lift = p[28], shoulder_start = p[29], hyper_tone = p[30];
+    float sharp_gain = p[31], sharp_tau_lo = p[32], sharp_tau_hi = p[33];
+    float3 shadow_tint = float3(p[34], p[35], p[36]);
+    float3 mid_tint = float3(p[37], p[38], p[39]);
+    if (hyper_tone > 0.0f) {
+        float ht_raw = pow(clamp(0.184f / max(Y_w, 0.015f), 0.25f, 4.0f), hyper_tone);
+        c *= mix(1.0f, ht_raw, smoothstep(0.0f, 0.006f, Y));
+    }
+    c = mul3(18, c);
+    float Y1 = max(dot(c, LUMA_W), 0.0f);
+    float Y1_clamp = clamp(Y1, 0.0f, 1.0f);
+    c *= (float3(1.0f) + mid_tint * (4.0f * Y1_clamp * (1.0f - Y1_clamp)));
+    c += shadow_tint * (exp(-Y1 / 0.045f) * smoothstep(0.0f, 0.004f, Y1));
+    float Y_cur = max(dot(c, LUMA_W), 1e-6f);
+    float Y_pow = 0.184f * pow(Y_cur / 0.184f, tone_gamma);
+    float Y_toe = Y_pow + toe_lift * smoothstep(0.0f, 0.005f, Y_cur) * exp(-Y_cur / 0.08f);
+    float Y_tone = Y_toe;
+    if (Y_toe > shoulder_start) {
+        float d = Y_toe - shoulder_start;
+        float span = max(1.05f - shoulder_start, 0.05f);
+        Y_tone = shoulder_start + (span * d) / (span + d);
+    }
+    c *= (Y_tone / Y_cur);
+    float detail_rel = (Y - Y_f) / max(Y_f, 0.035f);
+    float gate = smoothstep(sharp_tau_lo, sharp_tau_hi, abs(detail_rel));
+    float hi_guard = 1.0f - smoothstep(0.82f, 0.98f, Y_tone);
+    float sharp_factor = clamp(1.0f + sharp_gain * gate * hi_guard * clamp(detail_rel, -0.65f, 0.65f), 0.55f, 1.65f);
+    c *= sharp_factor;
+    float3 out_v = mul3(9, c);
+    rgb_out[3u * i] = out_v.x; rgb_out[3u * i + 1u] = out_v.y; rgb_out[3u * i + 2u] = out_v.z;
+}

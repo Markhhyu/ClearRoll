@@ -1,6 +1,7 @@
 // frameReply.ts — unpacks Rust host/pool replies, fetching large pixel
 // payloads over the zero-copy `spkframe://` custom protocol when signalled.
 
+import { tagFrameTransportId } from '@shared/displayImage';
 import { decodeFrame } from '@shared/framing';
 import { HostCallError, type Reply } from './transport';
 
@@ -32,7 +33,9 @@ export async function unpackHostReply(method: string, buf: ArrayBuffer): Promise
     if (!res.ok) {
       throw new HostCallError(method, 'ipc_frame_missing', `spkframe fetch failed (${res.status})`);
     }
-    return { result: h.result ?? {}, payload: new Uint8Array(await res.arrayBuffer()) };
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    tagFrameTransportId(bytes, h._frame_id);
+    return { result: h.result ?? {}, payload: bytes };
   }
   return { result: h.result ?? {}, payload };
 }

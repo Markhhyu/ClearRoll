@@ -13,6 +13,8 @@ export interface FrameCachePort {
   read(key: string): Promise<ArrayBuffer>;
   /** One framed image; true when it was stored. */
   write(frame: Uint8Array): Promise<boolean>;
+  /** Store an already-transferred large frame directly from Rust's transport store. */
+  writeFromTransport?(frameId: number, key: string, category: 'camera' | 'print', metadata: Record<string, unknown>): Promise<boolean>;
   status(): Promise<unknown>;
   configure(capBytes: number): Promise<void>;
   setDirectory(folder: string | null): Promise<void>;

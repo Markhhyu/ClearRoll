@@ -653,6 +653,8 @@ private:
     bool saunderson_wanted() const;
     double scanner_blur_sigma() const;
     double unsharp_sigma() const;
+    double scanner_backend_fine_sigma() const;
+    double scanner_backend_wide_sigma() const;
     /// `source_long_edge_ / frame_long_edge_`: the full tier's long edge over
     /// this render's, which is what turns a parameter stated as a fraction of
     /// the frame into this frame's pixels.
@@ -761,6 +763,7 @@ private:
     bool node_gamut_compress(const Image& in, Image& out, std::string& error);
     bool node_scanner_blur(const Image& in, Image& out, std::string& error);
     bool node_unsharp(const Image& in, Image& out, std::string& error);
+    bool node_scanner_backend(const Image& in, Image& out, std::string& error);
     bool node_cctf(const Image& in, Image& out, std::string& error);
 
     // --- helpers ---------------------------------------------------------
@@ -876,6 +879,8 @@ private:
     PrintConstants print_constants_;
     Cam16Setup cam16_;
     Mat3 rgb_to_xyz_ae_;          // the auto-exposure meter's luminance row
+    Mat3 scanner_to_srgb_;        // output working space -> linear sRGB for scanner backend
+    Mat3 srgb_to_scanner_;        // linear sRGB -> output working space for scanner backend
     uint32_t output_cctf_mode_ = 4;
     uint32_t input_cctf_mode_ = 4;
     // P1-7: the development morph's grain strength, folded into the grain

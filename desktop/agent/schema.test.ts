@@ -79,6 +79,7 @@ describe('Agent edit contract', () => {
         cameraSsfProfile: 'sony_a7m4',
         fujiFourthLayer: 'on',
         grainModel: 'boolean_disc',
+        scannerModel: 'frontier_sp3000',
         development: { active: true, pushStops: 1.5, trixD76Minutes: 10 },
         diffusionFilter: { active: true, family: 'black_pro_mist', strength: 0.5 },
         lensCharacter: { active: true, fieldCurvatureUm: 40, locaSign: 'green' },

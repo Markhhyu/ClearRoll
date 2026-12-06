@@ -198,6 +198,8 @@ constexpr KernelSpec kKernels[] = {
     {"spk_cctf_decode_matmul3", 4, kWorkgroup},
     // P2-2: GPU Bayer demosaic + white balance + matrix.
     {"spk_bayer_demosaic", 4, kWorkgroup},
+    // Phase 1 Lab Scanner Backend (modeled Noritsu HS-1800 / Frontier SP-3000).
+    {"spk_scanner_backend", 6, kWorkgroup},
 };
 
 const KernelSpec* find_kernel(const char* name) {

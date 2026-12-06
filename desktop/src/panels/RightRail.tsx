@@ -54,6 +54,9 @@ import {
   fujiFourthLayerLabel,
   GRAIN_MODELS,
   grainModelLabel,
+  SCANNER_MODELS,
+  type ScannerModel,
+  scannerModelLabel,
   SCANNER_BLUR_RANGE,
   DENSITY_GAMMA_RANGE,
   DIFFUSION_FILTER_FAMILIES,
@@ -1135,13 +1138,37 @@ function ScanSection() {
   const p = useSession((s) => s.sidecar.params);
   const set = (patch: Partial<typeof p>) => setParams((q) => ({ ...q, ...patch }));
   const off = p.scanUnsharpAmount <= 0;
+  const scannerOptions = SCANNER_MODELS.map((m) => ({ value: m, label: scannerModelLabel(m) }));
   return (
     <Section
       id="scan"
-      title={tz('Scan sharpening', '扫描锐化')}
-      onReset={() => set({ scanUnsharpSigma: 0.7, scanUnsharpAmount: 0 })}
-      resetHelp={tz('Back to no sharpening (the film texture as developed).', '恢复为不锐化（显影后的胶片质感）。')}
+      title={tz('Lab scanner & sharpening', '彩扩扫描与锐化')}
+      onReset={() => set({ scannerModel: 'off', scanUnsharpSigma: 0.7, scanUnsharpAmount: 0 })}
+      resetHelp={tz('Back to direct optical print with no sharpening.', '恢复为直出光学扩印、无额外锐化。')}
     >
+      <PillMenu<ScannerModel>
+        label={tz('Lab scanner', '彩扩扫描仪')}
+        value={p.scannerModel}
+        options={scannerOptions}
+        display={scannerModelLabel(p.scannerModel)}
+        disabled={p.digitalIntermediate}
+        reason={tz('Digital Intermediate bypasses print scanning.', '数字中间片路径跳过印相扫描。')}
+        onChange={(v) => set({ scannerModel: v })}
+        testId="scanner-model"
+      />
+      {p.scannerModel !== 'off' && (
+        <p className="caption">
+          {p.scannerModel === 'frontier_sp3000'
+            ? tz(
+                'Phase 1 physical model: Frontier SP-3000 Hyper-Tone latitude, lush greens & grain-cored Hyper-Sharpness.',
+                '第一阶段物理建模：模拟富士 SP-3000 的 Hyper-Tone 宽容度映射、鲜润绿/肤色分离与抑噪 Hyper-Sharpness 锐化。',
+              )
+            : tz(
+                'Phase 1 physical model: Noritsu HS-1800 narrowband LED separation, open shadows & gentle line-CCD acutance.',
+                '第一阶段物理建模：模拟诺日士 HS-1800 窄带 LED 分色、通透暗部与细腻线阵 CCD 锐度。',
+              )}
+        </p>
+      )}
       <ScrubSlider
         label={tz('Amount', '强度')}
         sublabel={tz('0 = no sharpening', '0 = 不锐化')}

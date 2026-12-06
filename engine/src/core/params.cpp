@@ -294,6 +294,7 @@ const SchemaField kFields[] = {
     {"camera_ssf_profile",       "camera.ssf_profile",                    S, SHOOT, false, 0, 0, false},
     {"fuji_fourth_layer",        "film_render.fuji_fourth_layer",         S, SHOOT, false, 0, 0, false},
     {"grain_model",              "film_render.grain.model",               S, SHOOT, false, 0, 0, false},
+    {"scanner_model",            "scanner.model",                         S, PRINT, false, 0, 0, false},
     // The app's *preview resolution*: the `live` tier's long edge, and so the
     // size every interactive edit renders at. PRINT layer, because it is a
     // decision about the canvas rather than about the film -- but it is one of
@@ -443,6 +444,7 @@ std::string* str_slot(Params& p, const std::string& path) {
     if (path == "camera.ssf_profile") return &p.camera.ssf_profile;
     if (path == "film_render.fuji_fourth_layer") return &p.film_render.fuji_fourth_layer;
     if (path == "film_render.grain.model") return &p.film_render.grain.model;
+    if (path == "scanner.model") return &p.scanner.model;
     if (path == "camera.diffusion_filter.filter_family") return &p.camera.diffusion_filter.filter_family;
     if (path == "camera.lens_aberrations.loca_sign") return &p.camera.lens_aberrations.loca_sign;
     if (path == "camera.scene_latitude.norm") return &p.camera.scene_latitude.norm;
@@ -518,6 +520,10 @@ bool is_known_halation_base_material(const std::string& material) {
 
 bool is_known_grain_model(const std::string& model) {
     return model == "physical_layers" || model == "boolean_disc";
+}
+
+bool is_known_scanner_model(const std::string& model) {
+    return model == "off" || model == "noritsu_hs1800" || model == "frontier_sp3000";
 }
 
 bool is_known_scene_latitude_norm(const std::string& norm) {
@@ -740,6 +746,12 @@ bool validate_delta(const Json& delta, std::string& error, std::string& param) {
         if (kv.first == "grain_model" && !is_known_grain_model(v.as_string())) {
             error = "'grain_model' = '" + v.as_string() +
                     "' is not a known grain model (physical_layers, boolean_disc)";
+            param = kv.first;
+            return false;
+        }
+        if (kv.first == "scanner_model" && !is_known_scanner_model(v.as_string())) {
+            error = "'scanner_model' = '" + v.as_string() +
+                    "' is not a known scanner model (off, noritsu_hs1800, frontier_sp3000)";
             param = kv.first;
             return false;
         }

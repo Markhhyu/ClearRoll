@@ -69,7 +69,7 @@ impl FrameCache {
         let parent = self.preferences_path.parent().ok_or("Cache preferences have no parent directory")?;
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         let bytes = serde_json::to_vec(preferences).map_err(|e| e.to_string())?;
-        atomic(&self.preferences_path, &bytes, &[])
+        atomic_write(&self.preferences_path, &bytes, &[], true)
     }
 
     pub fn set_directory(&self, folder: Option<PathBuf>) -> Result<(), String> {
@@ -121,8 +121,34 @@ impl FrameCache {
     }
 
     pub fn store(&self, key: &str, metadata: &Value, payload: &[u8], category: &str) -> Result<bool, String> {
+        if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Invalid cache key".into());
+        }
+        if !valid_image(metadata, payload.len()) {
+            return Ok(false);
+        }
+        let h = serde_json::to_vec(&json!({
+            "version": 1,
+            "key": key,
+            "category": category,
+            "checksum": digest(payload),
+            "metadata": metadata
+        })).map_err(|e| e.to_string())?;
+        if h.len() > MAX_HEADER {
+            return Ok(false);
+        }
+        let mut head = Vec::with_capacity(h.len() + 12);
+        head.extend_from_slice(b"SPFC");
+        head.extend_from_slice(&(h.len() as u32).to_le_bytes());
+        head.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        head.extend_from_slice(&h);
+
         let preferences = self.preferences.lock().map_err(|e| e.to_string())?;
-        self.directory(&preferences).store(key, metadata, payload, category, preferences.cap_bytes)
+        let cap = preferences.cap_bytes;
+        if cap == 0 || payload.len() as u64 + head.len() as u64 > cap {
+            return Ok(false);
+        }
+        self.directory(&preferences).store_encoded(key, &head, payload, cap)
     }
 
     pub fn load(&self, key: &str) -> Result<Option<(Value, Vec<u8>)>, String> {
@@ -135,10 +161,13 @@ fn temporary_path(dir: &Path) -> PathBuf {
     dir.join(format!(".frame-{}-{}.partial", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)))
 }
 
-fn atomic(path: &Path, header: &[u8], payload: &[u8]) -> Result<(), String> {
+fn atomic_write(path: &Path, header: &[u8], payload: &[u8], sync: bool) -> Result<(), String> {
     let temp = temporary_path(path.parent().ok_or("Cache file has no parent directory")?);
     let mut file = OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e| e.to_string())?;
-    let written = file.write_all(header).and_then(|_| file.write_all(payload)).and_then(|_| file.sync_all());
+    let mut written = file.write_all(header).and_then(|_| file.write_all(payload));
+    if sync {
+        written = written.and_then(|_| file.sync_all());
+    }
     drop(file);
     let result = written.and_then(|_| fs::rename(&temp, path));
     if result.is_err() { let _ = fs::remove_file(temp); }
@@ -252,17 +281,15 @@ impl CacheDirectory {
         }
         Ok(())
     }
-    fn store(&self,key:&str,metadata:&Value,payload:&[u8],category:&str,cap:u64)->Result<bool,String>{
-        if key.len()!=64||!key.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid cache key".into());}
-        if cap == 0 || !valid_image(metadata,payload.len()){return Ok(false);}
+    fn store_encoded(&self, key: &str, head: &[u8], payload: &[u8], cap: u64) -> Result<bool, String> {
         self.prepare()?;
-        let h=serde_json::to_vec(&json!({"version":1,"key":key,"category":category,"checksum":digest(payload),"metadata":metadata})).map_err(|e|e.to_string())?;
-        if h.len()>MAX_HEADER || payload.len()as u64+h.len()as u64+12>cap{return Ok(false);}
-        let mut head=Vec::with_capacity(h.len()+12);head.extend_from_slice(b"SPFC");head.extend_from_slice(&(h.len()as u32).to_le_bytes());
-        head.extend_from_slice(&(payload.len()as u32).to_le_bytes());head.extend_from_slice(&h);
-        let path=self.dir.join(format!("{key}.spfc"));
-        if fs::symlink_metadata(&path).is_ok_and(|md|!plain(&md)){return Err("Cache entry is not a plain file".into());}
-        atomic(&path,&head,payload)?;self.trim(cap)?;Ok(true)
+        let path = self.dir.join(format!("{key}.spfc"));
+        if fs::symlink_metadata(&path).is_ok_and(|md| !plain(&md)) {
+            return Err("Cache entry is not a plain file".into());
+        }
+        atomic_write(&path, head, payload, false)?;
+        self.trim(cap)?;
+        Ok(true)
     }
     fn load(&self,key:&str,cap:u64)->Result<Option<(Value,Vec<u8>)>,String>{
         if key.len()!=64||!key.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid cache key".into());}

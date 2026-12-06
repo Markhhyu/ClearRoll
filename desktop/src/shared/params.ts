@@ -349,6 +349,16 @@ export function grainModelLabel(value: string): string {
   }
 }
 
+export const SCANNER_MODELS = ['off', 'noritsu_hs1800', 'frontier_sp3000'] as const;
+export type ScannerModel = (typeof SCANNER_MODELS)[number];
+export function scannerModelLabel(value: string): string {
+  switch (value) {
+    case 'noritsu_hs1800': return tz('Noritsu HS-1800 (modeled)', '诺日士 HS-1800（物理建模）');
+    case 'frontier_sp3000': return tz('Frontier SP-3000 (modeled)', '富士 Frontier SP-3000（物理建模）');
+    default: return tz('Off (Direct optical)', '关（直出光学扩印）');
+  }
+}
+
 /** The diffusion filter (柔光镜) families the engine's PSF model bakes, in the
  *  oracle's order (`engine/src/core/diffusion_psf.cpp`, macOS 2.x §21.5). */
 export const DIFFUSION_FILTER_FAMILIES = ['glimmerglass', 'black_pro_mist', 'pro_mist', 'cinebloom'] as const;
@@ -640,6 +650,7 @@ export interface FilmParams {
   cameraSsfProfile: string;
   fujiFourthLayer: string;
   grainModel: string;
+  scannerModel: ScannerModel;
   /** What the scan shows past the frame edges: `none` | `black` | `open`. */
   overscanCarrier: string;
   development: DevelopmentSettings;
@@ -703,6 +714,7 @@ export const FILM_PARAMS_DEFAULT: FilmParams = {
   cameraSsfProfile: 'off',
   fujiFourthLayer: 'auto',
   grainModel: 'physical_layers',
+  scannerModel: 'off',
   overscanCarrier: 'none',
   development: DEVELOPMENT_DEFAULT,
   contrastMask: CONTRAST_MASK_DEFAULT,
@@ -832,6 +844,9 @@ export function decodeFilmParams(raw: unknown): FilmParams {
   base.grainModel = (GRAIN_MODELS as readonly string[]).includes(base.grainModel)
     ? base.grainModel
     : 'physical_layers';
+  base.scannerModel = (SCANNER_MODELS as readonly string[]).includes(base.scannerModel)
+    ? (base.scannerModel as ScannerModel)
+    : 'off';
   base.overscanCarrier = (OVERSCAN_CARRIERS as readonly string[]).includes(base.overscanCarrier) ? base.overscanCarrier : 'none';
   base.development = decodeShape(o.development, DEVELOPMENT_DEFAULT);
   if (!TRIX_D76_TIMES.some((m) => m === base.development.trixD76Minutes)) base.development.trixD76Minutes = 0;
@@ -886,8 +901,36 @@ export function featureGate(unsupported: readonly string[] | undefined, diBlue =
   };
 }
 
+/** Built-in colour print profiles whose `edr_tone_map.calibration_film` pins one film stock. */
+const BUILTIN_EDR_CALIBRATION_FILM: Readonly<Record<string, string>> = {
+  kodak_2383: 'kodak_portra_400',
+  kodak_2393: 'kodak_portra_400',
+  kodak_portra_endura: 'kodak_portra_400',
+  kodak_endura_premier: 'kodak_portra_400',
+  kodak_supra_endura: 'kodak_portra_400',
+  kodak_ultra_endura: 'kodak_portra_400',
+  kodak_ektacolor_edge: 'kodak_portra_400',
+  fujifilm_crystal_archive_typeii: 'kodak_portra_400',
+};
+
+export function edrCalibrationFilm(printStock: string, catalog?: StockCatalog): string | null {
+  if (catalog?.isMonochrome(printStock) || catalog?.stock(printStock)?.pack) return null;
+  return BUILTIN_EDR_CALIBRATION_FILM[printStock] ?? null;
+}
+
+export function edrFilmMismatch(filmStock: string, printStock: string, catalog?: StockCatalog): string | null {
+  const cal = edrCalibrationFilm(printStock, catalog);
+  return cal && filmStock !== cal ? cal : null;
+}
+
 export function effectiveEDR(p: FilmParams, catalog?: StockCatalog): boolean {
-  return p.extendedDynamicRange && !p.scanFilm && !p.digitalIntermediate && !catalog?.isMonochrome(p.printStock);
+  return (
+    p.extendedDynamicRange &&
+    !p.scanFilm &&
+    !p.digitalIntermediate &&
+    !catalog?.isMonochrome(p.printStock) &&
+    edrFilmMismatch(p.filmStock, p.printStock, catalog) === null
+  );
 }
 
 /** Repair viewing-stage/paper compatibility at every editor and batch entry.
@@ -1005,6 +1048,7 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
     { name: 'camera_ssf_profile', value: p.cameraSsfProfile, layer: 'shoot' },
     { name: 'fuji_fourth_layer', value: p.fujiFourthLayer, layer: 'shoot' },
     { name: 'grain_model', value: p.grainModel, layer: 'shoot' },
+    { name: 'scanner_model', value: p.scannerModel, layer: 'print' },
   );
   if (gate.contrastMask) {
     f.push(

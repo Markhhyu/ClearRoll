@@ -768,6 +768,10 @@ bool Pipeline::build(const Params& params, std::string& error) {
         baked_.output_matrix = gpu_->upload_persistent_f32(row, 9, error);
         if (!baked_.output_matrix) return false;
     }
+    if (!colour_->matrix_RGB_to_RGB(params_.io.output_color_space, "sRGB", "CAT02",
+                                    scanner_to_srgb_, error)) return false;
+    if (!colour_->matrix_RGB_to_RGB("sRGB", params_.io.output_color_space, "CAT02",
+                                    srgb_to_scanner_, error)) return false;
 
     // EDR is applied to the completed linear print scan immediately before
     // CCTF encoding. Each print profile carries its measured native-Y ->
@@ -889,6 +893,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
     node_count_ += params_.scanner.lens_blur > 0.0 ? 1 : 0;              // scanner_blur
     node_count_ += (params_.scanner.unsharp_mask[0] > 0.0 &&
                     params_.scanner.unsharp_mask[1] > 0.0) ? 1 : 0;      // unsharp
+    node_count_ += params_.scanner.model != "off" ? 1 : 0;               // scanner_backend
     node_count_ += 1;                                                    // cctf
     }
 
@@ -1594,6 +1599,20 @@ double Pipeline::unsharp_sigma() const {
     return params_.scanner.unsharp_mask[0] * tier_ratio();
 }
 
+double Pipeline::scanner_backend_fine_sigma() const {
+    if (di_active_ || params_.debug.deactivate_spatial_effects) return 0.0;
+    if (params_.scanner.model == "noritsu_hs1800") return 0.85 * tier_ratio();
+    if (params_.scanner.model == "frontier_sp3000") return 1.15 * tier_ratio();
+    return 0.0;
+}
+
+double Pipeline::scanner_backend_wide_sigma() const {
+    if (di_active_ || params_.debug.deactivate_spatial_effects ||
+        params_.scanner.model != "frontier_sp3000") return 0.0;
+    const double base_edge = source_long_edge_ > 0 ? double(source_long_edge_) : 1024.0;
+    return std::clamp(0.022 * base_edge, 4.0, 180.0);
+}
+
 double Pipeline::tier_ratio() const {
     return frame_long_edge_ > 0 ? double(source_long_edge_) / double(frame_long_edge_) : 1.0;
 }
@@ -1822,6 +1841,18 @@ Blur::Demand Pipeline::print_scan_finish_demand() const {
         d = Blur::demand(usigma);
         d.halo += scanner.halo;
         d.carried = d.carried || scanner.carried;
+    }
+    const double sb_fine = scanner_backend_fine_sigma();
+    const double sb_wide = scanner_backend_wide_sigma();
+    if (sb_fine > 0.0 || sb_wide > 0.0) {
+        double fs[3], ws[3];
+        fill3(fs, sb_fine);
+        fill3(ws, sb_wide);
+        const Blur::Demand fd = sb_fine > 0.0 ? Blur::demand(fs) : Blur::Demand{};
+        const Blur::Demand wd = sb_wide > 0.0 ? Blur::demand(ws) : Blur::Demand{};
+        const Blur::Demand sb = Blur::merge(fd, wd);
+        d.halo += sb.halo;
+        d.carried = d.carried || sb.carried;
     }
     return d;
 }
@@ -2250,6 +2281,13 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
 
     // Phase 3 optional high-precision Newson-Delon-Galerne (2017) Boolean random-disc grain model.
     if (g.model == "boolean_disc") {
+        constexpr double kRefPitchUm = 6.35;
+        const bool continuous = g.legacy_continuous > 0.5 ||
+                                (g.folded_poisson > 0.5 && g.folded_poisson < 1.5);
+        const double calibration = continuous
+            ? kGrainAmplitudeCalibrationContinuous
+            : kGrainAmplitudeCalibrationDiscrete;
+        const double sub_factor = continuous ? 0.62 : 0.82;
         float bp[16] = {};
         for (int c = 0; c < 3; ++c) {
             const double mu = g.clump_sigma_um[c] > 0.0
@@ -2257,12 +2295,28 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
                                   : 1.8;
             const double sig = 0.28 * mu;
             const double dmax = std::max(params_.film.density_max[c] + g.density_min[c], 0.25);
-            const double sigma_target =
-                std::sqrt(std::max(g.particle_area_um2 * g.particle_scale[c], 0.02)) * 0.12;
+            const double sigma_um = g.clump_sigma_um[c] > 0.0 ? g.clump_sigma_um[c] : 5.5;
+            const double ret_ref = continuous
+                ? continuous_aperture_retention(sigma_um)
+                : aperture_variance_retention(sigma_um, kRefPitchUm);
+            const double s_px = sigma_um / kRefPitchUm;
+            const int gr = std::max(1, int(std::ceil(4.0 * s_px)));
+            double w_sum = 0.0, w2_sum = 0.0;
+            for (int k = -gr; k <= gr; ++k) {
+                const double w = s_px > 1e-6
+                    ? std::exp(-double(k * k) / (2.0 * s_px * s_px))
+                    : (k == 0 ? 1.0 : 0.0);
+                w_sum += w;
+                w2_sum += w * w;
+            }
+            const double blur_sd = w_sum > 0.0 ? w2_sum / (w_sum * w_sum) : 1.0;
+            const double a_eff = std::max(g.particle_area_um2 * g.particle_scale[c], 1e-5);
+            const double phys_pixel_factor =
+                (std::sqrt(a_eff) / kRefPitchUm) * (calibration / std::sqrt(ret_ref)) * blur_sd;
             bp[c] = float(mu);
             bp[3 + c] = float(sig);
             bp[6 + c] = float(dmax);
-            bp[9 + c] = float(std::clamp(sigma_target / std::max(dmax, 0.25) * 2.4, 0.08, 0.85));
+            bp[9 + c] = float(std::clamp(phys_pixel_factor * 4.0 * sub_factor, 0.005, 0.85));
         }
         bp[12] = float(std::max(px, 0.05));
         bp[13] = 1.0f;   // strength mix runs in node_grain
@@ -3111,6 +3165,98 @@ bool Pipeline::node_unsharp(const Image& in, Image& out, std::string& error) {
     fill3(a, 1.0 + amount);
     fill3(b, -amount);
     return blur_.lincomb(in, blurred, a, b, out, error);
+}
+
+bool Pipeline::node_scanner_backend(const Image& in, Image& out, std::string& error) {
+    const std::string& model = params_.scanner.model;
+    if (di_active_ || model == "off" || model.empty()) {
+        out = in;
+        return true;
+    }
+    if (!is_known_scanner_model(model)) {
+        error = "unknown scanner_model '" + model + "'";
+        return false;
+    }
+    Timer t(this, "scanning.scanner_backend");
+
+    const double fine_s = scanner_backend_fine_sigma();
+    const double wide_s = scanner_backend_wide_sigma();
+    Image fine_img, wide_img;
+    const Image* fine_ptr = &in;
+    const Image* wide_ptr = &in;
+    if (fine_s > 0.0) {
+        double fs[3];
+        fill3(fs, fine_s);
+        if (!blur_.gaussian(in, fs, fine_img, error)) return false;
+        fine_ptr = &fine_img;
+    }
+    if (wide_s > 0.0) {
+        double ws[3];
+        fill3(ws, wide_s);
+        if (!blur_.gaussian(in, ws, wide_img, error)) return false;
+        wide_ptr = &wide_img;
+    }
+
+    // Phase 1 modeled lab scanner characteristics in linear sRGB (working-space invariant).
+    const bool frontier = (model == "frontier_sp3000");
+    const bool bw = params_.film.info.is_bw();
+    float p[40] = {};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            p[0 + r * 3 + c] = float(scanner_to_srgb_.m[r][c]);
+            p[9 + r * 3 + c] = float(srgb_to_scanner_.m[r][c]);
+        }
+    }
+    static constexpr double kEye[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    static constexpr double kNoritsuMat[9] = {
+         1.045, -0.025, -0.020,
+        -0.015,  1.020, -0.005,
+        -0.010, -0.015,  1.025,
+    };
+    static constexpr double kFrontierMat[9] = {
+         1.115, -0.075, -0.040,
+        -0.045,  1.080, -0.035,
+        -0.055,  0.035,  1.020,
+    };
+    const double* m_scan = bw ? kEye : (frontier ? kFrontierMat : kNoritsuMat);
+    for (int i = 0; i < 9; ++i) p[18 + i] = float(m_scan[i]);
+
+    if (frontier) {
+        p[27] = 1.08f;   // tone_gamma
+        p[28] = 0.0f;    // toe_lift
+        p[29] = 0.68f;   // shoulder_start
+        p[30] = 0.26f;   // hyper_tone
+        p[31] = 0.42f;   // sharp_gain
+        p[32] = 0.028f;  // sharp_tau_lo
+        p[33] = 0.095f;  // sharp_tau_hi
+        p[34] = bw ? 0.0f : -0.0018f;
+        p[35] = bw ? 0.0f :  0.0005f;
+        p[36] = bw ? 0.0f :  0.0024f;
+        p[37] = bw ? 0.0f :  0.014f;
+        p[38] = bw ? 0.0f :  0.006f;
+        p[39] = bw ? 0.0f : -0.016f;
+    } else {
+        p[27] = 0.96f;   // tone_gamma (open shadows / gentle latitude)
+        p[28] = 0.0042f; // toe_lift
+        p[29] = 0.78f;   // shoulder_start
+        p[30] = 0.0f;    // hyper_tone
+        p[31] = 0.22f;   // sharp_gain
+        p[32] = 0.012f;  // sharp_tau_lo
+        p[33] = 0.055f;  // sharp_tau_hi
+        p[34] = 0.0f; p[35] = 0.0f; p[36] = 0.0f;
+        p[37] = bw ? 0.0f :  0.018f;
+        p[38] = bw ? 0.0f :  0.002f;
+        p[39] = bw ? 0.0f : -0.020f;
+    }
+
+    gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
+    if (!p_buf || !alloc_like(in, out, error)) return false;
+    const uint32_t meta[1] = {uint32_t(in.pixels())};
+    return gpu_->dispatch("spk_scanner_backend",
+                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(fine_ptr->buf),
+                           gpu::Arg::buf(wide_ptr->buf), gpu::Arg::buf(p_buf),
+                           gpu::Arg::inline_bytes(meta, 1), gpu::Arg::buf(out.buf)},
+                          in.pixels(), error);
 }
 
 bool Pipeline::node_cctf(const Image& in, Image& out, std::string& error) {
@@ -3989,6 +4135,7 @@ bool Pipeline::print_scan_finish(Chain in, Chain& out, std::string& error) {
     Image cur = std::move(in.cur), next;
     SPK_NODE(advance_if_ok(node_scanner_blur(cur, next, error), cur, next));
     SPK_NODE(advance_if_ok(node_unsharp(cur, next, error), cur, next));
+    SPK_NODE(advance_if_ok(node_scanner_backend(cur, next, error), cur, next));
     // The scan's view of the holes goes on after the scanner's sharpening, not
     // before it (2026-10-04). Before, the unsharp mask met a step from the
     // rebate to the scan's own light and undershot it: two pixels of pure

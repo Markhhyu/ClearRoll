@@ -52,7 +52,7 @@ import {
   turned,
   withAspect,
 } from '@shared/geometry';
-import { clamp } from '@shared/params';
+import { clamp, edrFilmMismatch, supportsTriXD76 } from '@shared/params';
 import { useOutput } from '../canvas/output';
 import { paintOutput } from '../image/colorSpace';
 import { FilmTrials } from './FilmTrials';
@@ -60,7 +60,6 @@ import { PresetSection } from './PresetSection';
 import { useFramePaperStyle, usePaperStyles } from '../state/borders';
 import { StockList } from './StockList';
 import { settingsStore, useSettings } from '../state/settings';
-import { supportsTriXD76 } from '@shared/params';
 import { unsupportedReason } from './gate';
 import { PairSection } from './PairSection';
 import {
@@ -534,6 +533,15 @@ function PrintSection() {
   const positive = catalog.isPositive(p.filmStock);
   const positiveReason = t('reasonPositiveFilmDisablesPaper');
   const silverPaper = catalog.isMonochrome(p.printStock);
+  const edrMismatch = edrFilmMismatch(p.filmStock, p.printStock, catalog);
+  const edrCalName = edrMismatch ? (catalog.stock(edrMismatch)?.name ?? edrMismatch) : '';
+  const edrScanOrDi = p.scanFilm || positive || p.digitalIntermediate;
+  const edrDisabled = edrScanOrDi || silverPaper || edrMismatch !== null;
+  const edrReason = silverPaper
+    ? tz('EDR is not calibrated for silver paper.', '银盐相纸尚无 EDR 标定。')
+    : edrScanOrDi
+      ? t('reasonEDRDisabledInScanFilm')
+      : tz(`EDR on this paper is calibrated for ${edrCalName} only.`, `当前相纸的 EDR 仅针对 ${edrCalName} 标定。`);
   const diReason = unsupportedReason('digital_intermediate', gate.digitalIntermediate);
   const rows = [
     ...catalog.paperGroups().flatMap((g) =>
@@ -573,8 +581,8 @@ function PrintSection() {
         label={t('printEDR')}
         sublabel={t('statusEDRScope')}
         on={p.extendedDynamicRange}
-        disabled={p.scanFilm || positive || p.digitalIntermediate || silverPaper}
-        reason={silverPaper ? tz('EDR is not calibrated for silver paper.', '银盐相纸尚无 EDR 标定。') : t('reasonEDRDisabledInScanFilm')}
+        disabled={edrDisabled}
+        reason={edrReason}
         onChange={(v) => setParams((q) => ({ ...q, extendedDynamicRange: v }))}
       />
     </Section>
