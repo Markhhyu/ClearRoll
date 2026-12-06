@@ -17,6 +17,7 @@ test('settings distinguish browser-only capability gaps and never check updates 
   await expect(dialog.getByText('Available in the desktop application.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Diagnostics', exact: true }).click();
   await expect(dialog.getByRole('button', { name: 'Copy diagnostics' })).toBeVisible();
-  await expect(dialog.getByText('Off by default.', { exact: false })).toBeVisible();
+  await expect(dialog.getByText('Available in the desktop application.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Save diagnostic bundle…' })).toBeDisabled();
   expect(updateRequests).toBe(0);
 });
