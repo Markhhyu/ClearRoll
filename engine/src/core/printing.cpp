@@ -1,5 +1,6 @@
 #include "printing.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "curves.hpp"
@@ -129,7 +130,21 @@ bool print_constants(const Colour& colour, const Blob& blob, const Params& param
             for (double& v : eff_base_density) v += fog;
         }
     }
-    prepare_spectral_constants(film.data.channel_density, eff_base_density,
+    Vec eff_channel_density = film.data.channel_density;
+    // Phase 3 Callier Q-factor (Callier 1909; Mees & James Ch. 21):
+    // Condenser enlargers collect only specular transmittance of developed silver
+    // halide grains, scaling diffuse optical density by Callier Q in [1.0, 1.6].
+    // Mid-grey exposure normalisation below keeps 18% grey anchored while
+    // steepening print contrast & silver micro-texture.
+    const double callier_q = film.info.is_bw()
+                                 ? std::clamp(params.enlarger.callier_q, 1.0, 1.6)
+                                 : 1.0;
+    if (callier_q > 1.0) {
+        for (double& d : eff_channel_density) {
+            if (std::isfinite(d)) d *= callier_q;
+        }
+    }
+    prepare_spectral_constants(eff_channel_density, eff_base_density,
                               out.print_illuminant, out.paper_sensitivity, 1.0, out.spectral);
 
     // --- the midgray probe ------------------------------------------------
@@ -158,7 +173,7 @@ bool print_constants(const Colour& colour, const Blob& blob, const Params& param
         for (size_t l = 0; l < kNumWavelengths; ++l) {
             double d = eff_base_density[l];
             for (int c = 0; c < 3; ++c)
-                d += density_cmy[c] * film.data.channel_density[3 * l + size_t(c)];
+                d += density_cmy[c] * eff_channel_density[3 * l + size_t(c)];
             dst[l] = d;
         }
     };

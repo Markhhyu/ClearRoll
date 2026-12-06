@@ -1,0 +1,173 @@
+#version 450
+
+// spk_grain_boolean_disc.comp -- Phase 3 Newson-Delon-Galerne (2017) Boolean Random-Disc
+// Stochastic Film Grain ("A Stochastic Film Grain Model for Resolution-Independent Rendering",
+// Computer Graphics Forum / EGSR 2017).
+//
+// Each channel evaluates a deterministic stateless Poisson point process of circular silver/dye
+// discs in physical film micrometre coordinates `(x * px_um, (y + band_row0) * px_um)`,
+// preserving exact strip parity (`band_row0`) and monochrome correlation (`is_bw`).
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) readonly buffer In { float src[]; };
+layout(std430, binding = 1) readonly buffer Params { float p[]; };
+layout(std430, binding = 2) readonly buffer Meta { uint meta[]; };
+layout(std430, binding = 3) writeonly buffer Out { float dst[]; };
+
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+float hash01(inout uint state) {
+    state = state * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    word = (word >> 22u) ^ word;
+    return float(word) * (1.0 / 4294967296.0);
+}
+
+uint cell_seed(int cx, int cy, uint stream, uint seed) {
+    uint h = uint(cx) * 374761393u + uint(cy) * 668265263u + stream * 2147483647u + seed * 1597334677u;
+    h ^= h >> 13u;
+    h *= 1274126177u;
+    return h ^ (h >> 16u);
+}
+
+// Knuth exact Poisson draw for small lambda (lam <= 16).
+uint sample_poisson(float lam, inout uint st) {
+    float L = exp(-clamp(lam, 0.0, 16.0));
+    float p = 1.0;
+    uint k = 0u;
+    do {
+        k += 1u;
+        p *= max(hash01(st), 1e-7);
+    } while (p > L && k < 32u);
+    return k - 1u;
+}
+
+bool cell_hits_point(int cx, int cy, float px_x, float px_y, uint stream, uint seed,
+                     float cell_size, float lam, float mu_r, float sig_r, float r_scale) {
+    uint st = cell_seed(cx, cy, stream, seed);
+    uint n = sample_poisson(lam, st);
+    float base_x = float(cx) * cell_size;
+    float base_y = float(cy) * cell_size;
+    for (uint d = 0u; d < n; ++d) {
+        float dx_pos = base_x + hash01(st) * cell_size;
+        float dy_pos = base_y + hash01(st) * cell_size;
+        // Box-Muller / Irwin-Hall lightweight normal approx for radius variation
+        float u_sum = hash01(st) + hash01(st) + hash01(st) - 1.5;
+        float r = max((mu_r + sig_r * u_sum) * r_scale, 0.05);
+        float vx = px_x - dx_pos;
+        float vy = px_y - dy_pos;
+        if (vx * vx + vy * vy <= r * r) return true;
+    }
+    return false;
+}
+
+void main() {
+    uint i = spk_global_index();
+    uint w = meta[0], h = meta[1], row0 = meta[2], seed = meta[3], mc_samples = meta[4];
+    if (i >= w * h) return;
+
+    uint x = i % w;
+    uint gy = (i / w) + row0;
+
+    float px_um = max(p[12], 0.05);
+    float strength = p[13];
+    bool is_pos = p[14] > 0.5;
+    bool is_bw = p[15] > 0.5;
+    uint n_mc = clamp(mc_samples, 4u, 32u);
+    uint grid_cols = 4u;
+    uint grid_rows = max(n_mc / grid_cols, 1u);
+
+    for (uint ch = 0u; ch < 3u; ++ch) {
+        uint stream_ch = is_bw ? 0u : ch;
+        float mu_r = max(p[ch], 0.25);
+        float sig_r = max(p[3u + ch], 0.0);
+        float dmax = max(p[6u + ch], 0.25);
+        float rms_scale = p[9u + ch];
+
+        float d = src[3u * i + ch];
+        float u = clamp(is_pos ? (dmax - d) / dmax : d / dmax, 0.002, 0.992);
+
+        float r_max = mu_r + 2.5 * sig_r;
+        float area_mean = 3.14159265359 * (mu_r * mu_r + sig_r * sig_r);
+        float cell_size = max(2.2 * r_max, 0.25);
+        float lam = (-log(1.0 - u) / area_mean) * (cell_size * cell_size);
+        float lam_eff = min(lam, 14.0);
+        float r_scale = (lam > 14.0) ? sqrt(lam / 14.0) : 1.0;
+
+        uint hit_mask = 0u;
+        if (px_um <= cell_size * 1.25) {
+            // Fast path: pixel lies within one cell, evaluate the 3x3 cell neighborhood once
+            // across all N_mc sub-pixel rays simultaneously.
+            float px_cx = (float(x) + 0.5) * px_um;
+            float px_cy = (float(gy) + 0.5) * px_um;
+            int c0x = int(floor(px_cx / cell_size));
+            int c0y = int(floor(px_cy / cell_size));
+            uint all_mask = (n_mc >= 32u) ? 0xFFFFFFFFu : ((1u << n_mc) - 1u);
+
+            for (int oy = -1; oy <= 1; ++oy) {
+                for (int ox = -1; ox <= 1; ++ox) {
+                    if (hit_mask == all_mask) break;
+                    int cx = c0x + ox;
+                    int cy = c0y + oy;
+                    uint st = cell_seed(cx, cy, stream_ch, seed);
+                    uint n = sample_poisson(lam_eff, st);
+                    float bx = float(cx) * cell_size;
+                    float by = float(cy) * cell_size;
+                    for (uint disc = 0u; disc < n; ++disc) {
+                        float dx_pos = bx + hash01(st) * cell_size;
+                        float dy_pos = by + hash01(st) * cell_size;
+                        float u_sum = hash01(st) + hash01(st) + hash01(st) - 1.5;
+                        float r = max((mu_r + sig_r * u_sum) * r_scale, 0.05);
+                        float r2 = r * r;
+                        for (uint m = 0u; m < n_mc; ++m) {
+                            uint bit = 1u << m;
+                            if ((hit_mask & bit) != 0u) continue;
+                            uint gx_m = m % grid_cols;
+                            uint gy_m = m / grid_cols;
+                            float rx = (float(x) + (float(gx_m) + 0.5) / float(grid_cols)) * px_um;
+                            float ry = (float(gy) + (float(gy_m) + 0.5) / float(grid_rows)) * px_um;
+                            float vx = rx - dx_pos;
+                            float vy = ry - dy_pos;
+                            if (vx * vx + vy * vy <= r2) hit_mask |= bit;
+                        }
+                    }
+                }
+            }
+        } else {
+            // Coarse-pixel path (px_um > cell_size): sample each jittered sub-pixel coordinate
+            // against its own 3x3 cell neighborhood.
+            uint hits = 0u;
+            for (uint m = 0u; m < n_mc; ++m) {
+                uint gx_m = m % grid_cols;
+                uint gy_m = m / grid_cols;
+                uint jst = cell_seed(int(x * grid_cols + gx_m), int(gy * grid_rows + gy_m), stream_ch + 13u, seed);
+                float jx = (float(gx_m) + 0.2 + 0.6 * hash01(jst)) / float(grid_cols);
+                float jy = (float(gy_m) + 0.2 + 0.6 * hash01(jst)) / float(grid_rows);
+                float rx = (float(x) + jx) * px_um;
+                float ry = (float(gy) + jy) * px_um;
+                int c0x = int(floor(rx / cell_size));
+                int c0y = int(floor(ry / cell_size));
+                bool hit = false;
+                for (int oy = -1; oy <= 1 && !hit; ++oy) {
+                    for (int ox = -1; ox <= 1 && !hit; ++ox) {
+                        if (cell_hits_point(c0x + ox, c0y + oy, rx, ry, stream_ch, seed,
+                                            cell_size, lam_eff, mu_r, sig_r, r_scale)) {
+                            hit = true;
+                        }
+                    }
+                }
+                if (hit) hits += 1u;
+            }
+            float cov = float(hits) / float(n_mc);
+            float sign_f = is_pos ? -1.0 : 1.0;
+            dst[3u * i + ch] = sign_f * (cov - u) * dmax * rms_scale * strength;
+            continue;
+        }
+
+        uint hits = bitCount(hit_mask);
+        float cov = float(hits) / float(n_mc);
+        float sign_f = is_pos ? -1.0 : 1.0;
+        dst[3u * i + ch] = sign_f * (cov - u) * dmax * rms_scale * strength;
+    }
+}

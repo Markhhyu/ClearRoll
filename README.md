@@ -145,6 +145,7 @@ built from. [RAW formats and cameras](RAW-SUPPORT-20261029.md).
 | Cutting a subject out | The mask comes from a segmentation model run on the cropped, rotated frame, so trunks, rocks and sky are no longer caught by a colour test |
 | Editing a shoot | Rate and flag photos, stack mask layers, and batch-export a selection; edits are stored separately from the RAW |
 | Printing an instant photo | Real image windows, rounded paper, 31 borders and a handwritten foot, with the print band limited to its physical 7–10 lp/mm resolution |
+| High-acutance & physical darkroom rendering | Dual-radius DIR + 2-step spatial Picard acutance, Callier Q-factor & warm/cool/selenium B&W silver spectra, an 8-pair 65³ Minilab LUT catalog, camera SSF spectral adaptation (`sony_a7m4`, Canon, Nikon, Fuji, Leica, Panasonic, ARRI), Fujifilm 4th cyan-layer model, and optional Newson-Delon-Galerne Boolean random-disc grain |
 
 Calibration uses published film data and synthetic targets. On daylight samples held out of the E100
 fit, blue-layer density RMS error fell from 0.170 D to 0.041 D. A same-scene comparison against

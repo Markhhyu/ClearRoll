@@ -62,6 +62,12 @@ void dir_couplers_matrix_unit(const DirCouplersParams& p, double out[9]);
 // reduced -- and the convention is the same on both sides of the diagonal.
 void dir_couplers_matrix(const DirCouplersParams& p, double out[9]);
 
+// Split `dir_couplers_matrix(p, ...)` into diagonal same-layer terms (Eberhard /
+// intralayer acutance) and off-diagonal inter-layer terms (timed DIAR diffusion)
+// such that `out_same[i] + out_inter[i] == out[i]` for every entry.
+void dir_couplers_matrices_split(const DirCouplersParams& p, double out_same[9],
+                                 double out_inter[9]);
+
 // Saturating Langmuir inhibitor release (negatives: donor-side exhaustion) and
 // receiver saturation (positives: Shuto et al. 1997 reversal interimage).
 struct DirLangmuirParams {

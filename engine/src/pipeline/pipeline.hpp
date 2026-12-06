@@ -642,6 +642,8 @@ private:
     };
     HalationBlurs halation_blurs() const;
     std::vector<Blur::Component> dir_coupler_diffusion() const;
+    std::vector<Blur::Component> dir_coupler_diffusion_same() const;
+    std::vector<Blur::Component> dir_coupler_diffusion_inter() const;
     /// The sigma `node_lens_blur` blurs with -- one number, three channels --
     /// and the ones the print side's two sharpening nodes use.
     double lens_blur_sigma() const;
@@ -827,7 +829,8 @@ private:
         gpu::BufferRef film_curve_x, film_curve_inv, film_curve_y;
         size_t film_curve_k = 0;
         gpu::BufferRef coupler_curve_x, coupler_curve_inv, coupler_curve_y;
-        gpu::BufferRef coupler_matrix, coupler_dmax, coupler_shift;
+        gpu::BufferRef coupler_matrix, coupler_matrix_same, coupler_matrix_inter;
+        gpu::BufferRef coupler_dmax, coupler_shift;
         gpu::BufferRef coupler_langmuir_donor, coupler_langmuir_receiver;
 
         gpu::BufferRef grain_xa, grain_inv, grain_ylay;
@@ -885,6 +888,7 @@ private:
     double saunderson_view_xyz_[3] = {0.95047, 1.0, 1.08883};
     bool coupler_donor_langmuir_ = false;
     bool coupler_receiver_langmuir_ = false;
+    bool coupler_dual_fp_ = false;
     // The print's hue, from the negative (core/negative_hue.hpp, ported from the
     // macOS 2.x line). Built with the pipeline; the enlarger's filter offsets
     // are per print run because the live shifts change what the negative's

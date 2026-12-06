@@ -256,6 +256,24 @@ void dir_couplers_matrix(const DirCouplersParams& p, double out[9]) {
     for (int i = 0; i < 9; ++i) out[i] *= amount;
 }
 
+void dir_couplers_matrices_split(const DirCouplersParams& p, double out_same[9],
+                                 double out_inter[9]) {
+    double total[9];
+    dir_couplers_matrix(p, total);
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            const size_t idx = size_t(r * 3 + c);
+            if (r == c) {
+                out_same[idx] = total[idx];
+                out_inter[idx] = 0.0;
+            } else {
+                out_same[idx] = 0.0;
+                out_inter[idx] = total[idx];
+            }
+        }
+    }
+}
+
 void compute_dir_langmuir_params(const Vec& curves, const DirCouplersParams& p,
                                  bool positive, DirLangmuirParams& out) {
     out = DirLangmuirParams{};

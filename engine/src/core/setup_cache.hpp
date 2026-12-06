@@ -60,7 +60,8 @@ public:
     // valid until this cache is destroyed.
     bool tc_lut(const Colour& colour, const Blob& blob, const Profile& film,
                 const SettingsParams& settings, const GamutCompressSpec& compress,
-                const Vec& sensitivity, const Vec*& out, size_t& side, std::string& error);
+                const Vec& sensitivity, const Vec*& out, size_t& side, std::string& error,
+                const std::string& fuji_fourth_layer_mode = "auto");
 
     // For `capabilities`, and for anyone wondering whether a slider was slow
     // because of a miss.

@@ -97,7 +97,7 @@ def main() -> int:
             mono = all(scatter[ch][i] >= scatter[ch][i + 1] - 0.02 for i in range(1, len(FREQS) - 1))
             check(mono, f"  {ch} scatter-only monotone")
             check(min(gain) >= -0.01, f"  {ch} DIR gain non-negative (min {min(gain):+.3f})")
-            check(gain[-1] <= gain[1] + 0.10,
+            check(gain[-1] <= gain[1] + 0.04,
                   f"  {ch} gain 40 {gain[-1]:+.3f} vs 10 {gain[1]:+.3f} (gross-inversion bound)")
             check(max(total[ch]) <= 1.10, f"  {ch} total <= 1.10 (max {max(total[ch]):.3f})")
             print(f"    {ch} scatter {[round(x,3) for x in scatter[ch][1:]]}  "

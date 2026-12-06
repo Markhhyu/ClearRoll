@@ -6,6 +6,7 @@
 
 #include "cam16.hpp"      // reinhard_knee
 #include "camera_filters.hpp"
+#include "fuji_fourth_layer.hpp"
 #include "spectral.hpp"   // standard_illuminant, illuminant_to_xy, band_pass_filter
 
 namespace spk {
@@ -236,7 +237,8 @@ bool tc_lut_weights(const Colour& colour, const Blob& blob, const Profile& film,
 
 bool build_tc_lut(const Colour& colour, const Blob& blob, const Profile& film,
                   const SettingsParams& settings, const GamutCompressSpec& compress,
-                  const Vec& sensitivity, Vec& out, size_t& side, std::string& error) {
+                  const Vec& sensitivity, Vec& out, size_t& side, std::string& error,
+                  const std::string& fuji_fourth_layer_mode) {
     Vec spectra;
     uint32_t dims[4] = {0, 0, 0, 0};
     uint32_t ndim = 0;
@@ -281,13 +283,64 @@ bool build_tc_lut(const Colour& colour, const Blob& blob, const Profile& film,
     Vec weights;
     if (!tc_lut_weights(colour, blob, film, settings, sensitivity, weights, error)) return false;
 
+    const std::string& f4_stock = film.info.base_stock.empty() ? film.info.stock : film.info.base_stock;
+    const FujiFourthLayerSpec f4 =
+        fuji_fourth_layer_for_stock(f4_stock, fuji_fourth_layer_mode, film.info.is_bw());
+    double s4[kNumWavelengths] = {};
+    double f4_neu[3] = {1.0, 1.0, 1.0};
+    double e4_neu = 1.0;
+    const bool f4_active = f4.strength > 0.0;
+    if (f4_active) {
+        for (size_t l = 0; l < n_lambda; ++l) {
+            const double nm = 380.0 + 5.0 * double(l);
+            const double d = (nm - f4.peak_nm) / f4.sigma_nm;
+            s4[l] = std::exp(-0.5 * d * d);
+        }
+        Vec sd_neu;
+        if (!standard_illuminant(colour, blob, film.info.reference_illuminant, sd_neu, error)) return false;
+        double illu_xy[2], centre[2];
+        illuminant_to_xy(colour, sd_neu, illu_xy);
+        tri2quad(illu_xy, centre);
+        const double fi = std::clamp(centre[0] * double(side - 1), 0.0, double(side - 1));
+        const double fj = std::clamp(centre[1] * double(side - 1), 0.0, double(side - 1));
+        const size_t i0 = std::min(size_t(fi), side - 2), j0 = std::min(size_t(fj), side - 2);
+        const double ti = fi - double(i0), tj = fj - double(j0);
+        const double* p00 = &spectra[(i0 * side + j0) * n_lambda];
+        const double* p01 = &spectra[(i0 * side + j0 + 1) * n_lambda];
+        const double* p10 = &spectra[((i0 + 1) * side + j0) * n_lambda];
+        const double* p11 = &spectra[((i0 + 1) * side + j0 + 1) * n_lambda];
+        double e_n[3] = {0.0, 0.0, 0.0};
+        double e4_n = 0.0;
+        for (size_t l = 0; l < n_lambda; ++l) {
+            const double a = p00[l] * (1.0 - tj) + p01[l] * tj;
+            const double b = p10[l] * (1.0 - tj) + p11[l] * tj;
+            const double sp_n = a * (1.0 - ti) + b * ti;
+            for (int c = 0; c < 3; ++c) e_n[c] += sp_n * weights[3 * l + size_t(c)];
+            e4_n += sp_n * s4[l];
+        }
+        for (int c = 0; c < 3; ++c) f4_neu[c] = std::max(e_n[c], 1e-12);
+        e4_neu = std::max(e4_n, 1e-12);
+    }
+
     // raw_lut[i, j, m] = sum_l spectra[i, j, l] * weights[l, m]
     out.assign(side * side * 3, 0.0);
     for (size_t cell = 0; cell < side * side; ++cell) {
         const double* sp = &spectra[cell * n_lambda];
         double acc[3] = {0, 0, 0};
-        for (size_t l = 0; l < n_lambda; ++l)
+        double e4 = 0.0;
+        for (size_t l = 0; l < n_lambda; ++l) {
             for (int c = 0; c < 3; ++c) acc[c] += sp[l] * weights[3 * l + size_t(c)];
+            if (f4_active) e4 += sp[l] * s4[l];
+        }
+        if (f4_active) {
+            const double r4 = e4 / e4_neu;
+            const double r_r = acc[0] / f4_neu[0];
+            const double r_g = acc[1] / f4_neu[1];
+            const double dR = std::tanh((r4 - r_r) / 0.6);
+            const double dG = std::tanh((r4 - r_g) / 0.6);
+            acc[0] *= std::exp(-f4.strength * f4.k_red * dR);
+            acc[1] *= std::exp(-f4.strength * f4.k_green * dG);
+        }
         for (int c = 0; c < 3; ++c) out[3 * cell + size_t(c)] = acc[c];
     }
 

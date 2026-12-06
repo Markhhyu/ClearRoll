@@ -27,6 +27,11 @@ import {
   GLARE_MODELS,
   HALATION_BASE_MATERIALS,
   PRINT_GRAIN_RANGE,
+  ENLARGER_CALLIER_Q_RANGE,
+  BW_SILVER_TONES,
+  CAMERA_SSF_PROFILES,
+  FUJI_FOURTH_LAYER_MODES,
+  GRAIN_MODELS,
   SCANNER_BLUR_RANGE,
   TRIX_D76_TIMES,
 } from '../src/shared/params';
@@ -126,6 +131,7 @@ export function fields(catalog: StockCatalog): Field[] {
     scannerLensBlur: SCANNER_BLUR_RANGE,
     enlargerLensBlur: ENLARGER_BLUR_RANGE,
     printGrainAmount: PRINT_GRAIN_RANGE,
+    enlargerCallierQ: ENLARGER_CALLIER_Q_RANGE,
   });
   bools(
     'params',
@@ -142,6 +148,10 @@ export function fields(catalog: StockCatalog): Field[] {
   add('params.paperSurface', 'string', undefined, PAPER_SURFACES);
   add('params.glareModel', 'string', undefined, GLARE_MODELS);
   add('params.halationBaseMaterial', 'string', undefined, HALATION_BASE_MATERIALS);
+  add('params.bwSilverTone', 'string', undefined, BW_SILVER_TONES);
+  add('params.cameraSsfProfile', 'string', undefined, CAMERA_SSF_PROFILES);
+  add('params.fujiFourthLayer', 'string', undefined, FUJI_FOURTH_LAYER_MODES);
+  add('params.grainModel', 'string', undefined, GRAIN_MODELS);
   add('params.overscanCarrier', 'string', undefined, OVERSCAN_CARRIERS);
 
   bools('params.development', 'active');

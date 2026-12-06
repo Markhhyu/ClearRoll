@@ -395,6 +395,27 @@ NATIVE_ONLY = {
         "path": "film_render.halation.base_material", "type": "str", "layer": "shoot",
         "default": "auto", "live": False, "range": None,
     },
+    # Phase 3 industry-ceiling physics & calibration fields.
+    "enlarger_callier_q": {
+        "path": "enlarger.callier_q", "type": "float", "layer": "print",
+        "default": 1.0, "live": False, "range": [1.0, 1.6],
+    },
+    "bw_silver_tone": {
+        "path": "print_render.bw_silver_tone", "type": "str", "layer": "print",
+        "default": "neutral", "live": False, "range": None,
+    },
+    "camera_ssf_profile": {
+        "path": "camera.ssf_profile", "type": "str", "layer": "shoot",
+        "default": "off", "live": False, "range": None,
+    },
+    "fuji_fourth_layer": {
+        "path": "film_render.fuji_fourth_layer", "type": "str", "layer": "shoot",
+        "default": "auto", "live": False, "range": None,
+    },
+    "grain_model": {
+        "path": "film_render.grain.model", "type": "str", "layer": "shoot",
+        "default": "physical_layers", "live": False, "range": None,
+    },
 }
 
 

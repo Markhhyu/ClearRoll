@@ -284,6 +284,71 @@ export function halationBaseMaterialLabel(value: string): string {
 
 export const PRINT_GRAIN_RANGE: [number, number] = [0, 2];
 
+/** Phase 3: B&W Callier Q-factor, silver absorption spectra, camera SSF, Fuji 4th layer & Boolean-disc grain. */
+export const ENLARGER_CALLIER_Q_RANGE: [number, number] = [1.0, 1.6];
+
+export const BW_SILVER_TONES = ['neutral', 'warm_chlorobromide', 'cool_chloride', 'selenium_split'] as const;
+export type BwSilverTone = (typeof BW_SILVER_TONES)[number];
+export function bwSilverToneLabel(value: string): string {
+  switch (value) {
+    case 'warm_chlorobromide': return tz('Warm chlorobromide', '暖调氯溴银');
+    case 'cool_chloride': return tz('Cool chloride', '冷调氯银');
+    case 'selenium_split': return tz('Selenium split', '硒调分裂影调');
+    default: return tz('Neutral bromide', '中性溴银（默认）');
+  }
+}
+
+export const CAMERA_SSF_PROFILES = [
+  'off',
+  'auto',
+  'sony_a7m4',
+  'sony_a7r2',
+  'canon_5d_mk2',
+  'canon_r5',
+  'nikon_d810',
+  'nikon_z7',
+  'fujifilm_xt4',
+  'leica_m11',
+  'panasonic_s1h',
+  'arri_alexa',
+] as const;
+export type CameraSsfProfile = (typeof CAMERA_SSF_PROFILES)[number];
+export function cameraSsfProfileLabel(value: string): string {
+  switch (value) {
+    case 'auto': return tz('Auto (EXIF camera match)', '自动（匹配机身 EXIF）');
+    case 'sony_a7m4': return 'Sony A7 IV / Exmor R';
+    case 'sony_a7r2': return 'Sony A7R II (AMPAS SSF)';
+    case 'canon_5d_mk2': return 'Canon 5D Mk II (AMPAS SSF)';
+    case 'canon_r5': return 'Canon EOS R5';
+    case 'nikon_d810': return 'Nikon D810 (AMPAS SSF)';
+    case 'nikon_z7': return 'Nikon Z7 / Z9';
+    case 'fujifilm_xt4': return 'Fujifilm X-Trans IV/V';
+    case 'leica_m11': return 'Leica M11 / SL3';
+    case 'panasonic_s1h': return 'Panasonic S1H';
+    case 'arri_alexa': return 'ARRI Alexa (AMPAS SSF)';
+    default: return tz('Off (generic matrix)', '关（通用色彩矩阵）');
+  }
+}
+
+export const FUJI_FOURTH_LAYER_MODES = ['auto', 'off', 'on'] as const;
+export type FujiFourthLayerMode = (typeof FUJI_FOURTH_LAYER_MODES)[number];
+export function fujiFourthLayerLabel(value: string): string {
+  switch (value) {
+    case 'on': return tz('Always active (4th cyan layer)', '强制开启（第四青色感色层）');
+    case 'off': return tz('Off (3-layer only)', '关（仅三基色层）');
+    default: return tz('Auto (Fujifilm stocks)', '自动（富士四层胶片）');
+  }
+}
+
+export const GRAIN_MODELS = ['physical_layers', 'boolean_disc'] as const;
+export type GrainModel = (typeof GRAIN_MODELS)[number];
+export function grainModelLabel(value: string): string {
+  switch (value) {
+    case 'boolean_disc': return tz('Boolean random discs (2017)', '布尔随机圆盘颗粒（高精）');
+    default: return tz('Physical sublayers (NPS)', '物理分层颗粒（标准）');
+  }
+}
+
 /** The diffusion filter (柔光镜) families the engine's PSF model bakes, in the
  *  oracle's order (`engine/src/core/diffusion_psf.cpp`, macOS 2.x §21.5). */
 export const DIFFUSION_FILTER_FAMILIES = ['glimmerglass', 'black_pro_mist', 'pro_mist', 'cinebloom'] as const;
@@ -570,6 +635,11 @@ export interface FilmParams {
   glareModel: string;
   printGrainAmount: number;
   halationBaseMaterial: string;
+  enlargerCallierQ: number;
+  bwSilverTone: string;
+  cameraSsfProfile: string;
+  fujiFourthLayer: string;
+  grainModel: string;
   /** What the scan shows past the frame edges: `none` | `black` | `open`. */
   overscanCarrier: string;
   development: DevelopmentSettings;
@@ -628,6 +698,11 @@ export const FILM_PARAMS_DEFAULT: FilmParams = {
   glareModel: 'veiling_psf',
   printGrainAmount: 0,
   halationBaseMaterial: 'auto',
+  enlargerCallierQ: 1.0,
+  bwSilverTone: 'neutral',
+  cameraSsfProfile: 'off',
+  fujiFourthLayer: 'auto',
+  grainModel: 'physical_layers',
   overscanCarrier: 'none',
   development: DEVELOPMENT_DEFAULT,
   contrastMask: CONTRAST_MASK_DEFAULT,
@@ -744,6 +819,19 @@ export function decodeFilmParams(raw: unknown): FilmParams {
   base.halationBaseMaterial = (HALATION_BASE_MATERIALS as readonly string[]).includes(base.halationBaseMaterial)
     ? base.halationBaseMaterial
     : 'auto';
+  base.enlargerCallierQ = clamp(base.enlargerCallierQ, ENLARGER_CALLIER_Q_RANGE[0], ENLARGER_CALLIER_Q_RANGE[1]);
+  base.bwSilverTone = (BW_SILVER_TONES as readonly string[]).includes(base.bwSilverTone)
+    ? base.bwSilverTone
+    : 'neutral';
+  base.cameraSsfProfile = (CAMERA_SSF_PROFILES as readonly string[]).includes(base.cameraSsfProfile)
+    ? base.cameraSsfProfile
+    : 'off';
+  base.fujiFourthLayer = (FUJI_FOURTH_LAYER_MODES as readonly string[]).includes(base.fujiFourthLayer)
+    ? base.fujiFourthLayer
+    : 'auto';
+  base.grainModel = (GRAIN_MODELS as readonly string[]).includes(base.grainModel)
+    ? base.grainModel
+    : 'physical_layers';
   base.overscanCarrier = (OVERSCAN_CARRIERS as readonly string[]).includes(base.overscanCarrier) ? base.overscanCarrier : 'none';
   base.development = decodeShape(o.development, DEVELOPMENT_DEFAULT);
   if (!TRIX_D76_TIMES.some((m) => m === base.development.trixD76Minutes)) base.development.trixD76Minutes = 0;
@@ -912,6 +1000,11 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
     { name: 'glare_model', value: p.glareModel, layer: 'print' },
     { name: 'print_grain_amount', value: p.printEffects ? clamp(p.printGrainAmount, PRINT_GRAIN_RANGE[0], PRINT_GRAIN_RANGE[1]) : 0, layer: 'print' },
     { name: 'halation_base_material', value: p.halationBaseMaterial, layer: 'shoot' },
+    { name: 'enlarger_callier_q', value: clamp(p.enlargerCallierQ, ENLARGER_CALLIER_Q_RANGE[0], ENLARGER_CALLIER_Q_RANGE[1]), layer: 'print' },
+    { name: 'bw_silver_tone', value: p.bwSilverTone, layer: 'print' },
+    { name: 'camera_ssf_profile', value: p.cameraSsfProfile, layer: 'shoot' },
+    { name: 'fuji_fourth_layer', value: p.fujiFourthLayer, layer: 'shoot' },
+    { name: 'grain_model', value: p.grainModel, layer: 'shoot' },
   );
   if (gate.contrastMask) {
     f.push(

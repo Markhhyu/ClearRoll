@@ -74,6 +74,11 @@ describe('Agent edit contract', () => {
         glareModel: 'veiling_psf',
         printGrainAmount: 1.0,
         halationBaseMaterial: 'pet',
+        enlargerCallierQ: 1.35,
+        bwSilverTone: 'warm_chlorobromide',
+        cameraSsfProfile: 'sony_a7m4',
+        fujiFourthLayer: 'on',
+        grainModel: 'boolean_disc',
         development: { active: true, pushStops: 1.5, trixD76Minutes: 10 },
         diffusionFilter: { active: true, family: 'black_pro_mist', strength: 0.5 },
         lensCharacter: { active: true, fieldCurvatureUm: 40, locaSign: 'green' },
@@ -112,6 +117,11 @@ describe('Agent edit contract', () => {
     expect(leaves).toContain('params.glareModel');
     expect(leaves).toContain('params.printGrainAmount');
     expect(leaves).toContain('params.halationBaseMaterial');
+    expect(leaves).toContain('params.enlargerCallierQ');
+    expect(leaves).toContain('params.bwSilverTone');
+    expect(leaves).toContain('params.cameraSsfProfile');
+    expect(leaves).toContain('params.fujiFourthLayer');
+    expect(leaves).toContain('params.grainModel');
     expect(leaves).toContain('params.development.pushStops');
     expect(leaves).toContain('adjustments.local');
     const merged = merge(original, patch);

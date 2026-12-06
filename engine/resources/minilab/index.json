@@ -20,6 +20,146 @@
         "look_retention": 1,
         "calibration_space": "ProPhoto RGB"
       }
+    },
+    "kodak_portra_400|kodak_endura_premier": {
+      "sRGB": {
+        "file": "kodak_portra_400__kodak_endura_premier.lut3d",
+        "side": 65,
+        "hash": "0c515dff6e9fb04d",
+        "film_hash": "fe7fb4d2e64283be",
+        "paper_hash": "977d9ec9069511b2",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      },
+      "ProPhoto RGB": {
+        "file": "kodak_portra_400__kodak_endura_premier.lut3d",
+        "side": 65,
+        "hash": "0c515dff6e9fb04d",
+        "film_hash": "fe7fb4d2e64283be",
+        "paper_hash": "977d9ec9069511b2",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      }
+    },
+    "kodak_portra_160|kodak_portra_endura": {
+      "sRGB": {
+        "file": "kodak_portra_160__kodak_portra_endura.lut3d",
+        "side": 65,
+        "hash": "a9d2801064977f46",
+        "film_hash": "de065444b7ba9d01",
+        "paper_hash": "5f40c28c007fbde7",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      },
+      "ProPhoto RGB": {
+        "file": "kodak_portra_160__kodak_portra_endura.lut3d",
+        "side": 65,
+        "hash": "a9d2801064977f46",
+        "film_hash": "de065444b7ba9d01",
+        "paper_hash": "5f40c28c007fbde7",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      }
+    },
+    "kodak_portra_800|kodak_endura_premier": {
+      "sRGB": {
+        "file": "kodak_portra_800__kodak_endura_premier.lut3d",
+        "side": 65,
+        "hash": "c8103c6be0e93fea",
+        "film_hash": "d81dd716c00e1110",
+        "paper_hash": "977d9ec9069511b2",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      },
+      "ProPhoto RGB": {
+        "file": "kodak_portra_800__kodak_endura_premier.lut3d",
+        "side": 65,
+        "hash": "c8103c6be0e93fea",
+        "film_hash": "d81dd716c00e1110",
+        "paper_hash": "977d9ec9069511b2",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      }
+    },
+    "kodak_gold_200|kodak_portra_endura": {
+      "sRGB": {
+        "file": "kodak_gold_200__kodak_portra_endura.lut3d",
+        "side": 65,
+        "hash": "d859f02e1b0cfcd8",
+        "film_hash": "1aa91bdbc2a5b004",
+        "paper_hash": "5f40c28c007fbde7",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      },
+      "ProPhoto RGB": {
+        "file": "kodak_gold_200__kodak_portra_endura.lut3d",
+        "side": 65,
+        "hash": "d859f02e1b0cfcd8",
+        "film_hash": "1aa91bdbc2a5b004",
+        "paper_hash": "5f40c28c007fbde7",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      }
+    },
+    "kodak_ektar_100|kodak_endura_premier": {
+      "sRGB": {
+        "file": "kodak_ektar_100__kodak_endura_premier.lut3d",
+        "side": 65,
+        "hash": "7845209823c69260",
+        "film_hash": "fae93391054dba2f",
+        "paper_hash": "977d9ec9069511b2",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      },
+      "ProPhoto RGB": {
+        "file": "kodak_ektar_100__kodak_endura_premier.lut3d",
+        "side": 65,
+        "hash": "7845209823c69260",
+        "film_hash": "fae93391054dba2f",
+        "paper_hash": "977d9ec9069511b2",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      }
+    },
+    "fujifilm_c200|fujifilm_crystal_archive_typeii": {
+      "sRGB": {
+        "file": "fujifilm_c200__fujifilm_crystal_archive_typeii.lut3d",
+        "side": 65,
+        "hash": "23d78ebb88e1b15f",
+        "film_hash": "5b068d4bff7b80d7",
+        "paper_hash": "aa1b6be8d9201333",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      },
+      "ProPhoto RGB": {
+        "file": "fujifilm_c200__fujifilm_crystal_archive_typeii.lut3d",
+        "side": 65,
+        "hash": "23d78ebb88e1b15f",
+        "film_hash": "5b068d4bff7b80d7",
+        "paper_hash": "aa1b6be8d9201333",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      }
+    },
+    "kodak_vision3_500t|kodak_2383": {
+      "sRGB": {
+        "file": "kodak_vision3_500t__kodak_2383.lut3d",
+        "side": 65,
+        "hash": "05b8456c2c63a5a9",
+        "film_hash": "ae6c0b802ff9c417",
+        "paper_hash": "362500f01802d907",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      },
+      "ProPhoto RGB": {
+        "file": "kodak_vision3_500t__kodak_2383.lut3d",
+        "side": 65,
+        "hash": "05b8456c2c63a5a9",
+        "film_hash": "ae6c0b802ff9c417",
+        "paper_hash": "362500f01802d907",
+        "look_retention": 1,
+        "calibration_space": "ProPhoto RGB"
+      }
     }
   }
 }

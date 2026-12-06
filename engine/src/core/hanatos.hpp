@@ -68,7 +68,8 @@ bool tc_lut_weights(const Colour& colour, const Blob& blob, const Profile& film,
 // `out` is (192, 192, 3) row-major.
 bool build_tc_lut(const Colour& colour, const Blob& blob, const Profile& film,
                   const SettingsParams& settings, const GamutCompressSpec& compress,
-                  const Vec& sensitivity, Vec& out, size_t& side, std::string& error);
+                  const Vec& sensitivity, Vec& out, size_t& side, std::string& error,
+                  const std::string& fuji_fourth_layer_mode = "auto");
 
 // `fused_tc_b.tc_b_matrix` -- RGB -> XYZ including the CAT16 adaptation to the
 // film's reference illuminant, evaluated once on the identity so the per-pixel
