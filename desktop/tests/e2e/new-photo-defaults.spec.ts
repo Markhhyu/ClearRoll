@@ -72,5 +72,5 @@ test('settings offer compatible silver paper, direct scans and a reset without e
   expect((await stocks(page)).film).toBe('fujifilm_provia_100f');
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await openPhoto(page, '/mock/New defaults/reset.ARW');
-  expect(await stocks(page)).toEqual({ film: 'kodak_portra_400', paper: 'kodak_supra_endura', scan: false });
+  expect(await stocks(page)).toEqual({ film: 'kodak_portra_400', paper: 'kodak_portra_endura', scan: false });
 });

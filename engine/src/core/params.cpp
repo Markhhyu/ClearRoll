@@ -1080,6 +1080,39 @@ constexpr StockGrainStructure kStockGrainStructures[] = {
     // low-frequency mottle and is excluded by the median.  Amplitude stays T2
     // (0.7105 from the Fujifilm sheet), so no amplitude compensation here.
     {"fujifilm_pro_400h", {5.9, 5.8, 5.25}, 1.0, false},
+
+    // Kodak C-41 still colour negatives (BlueNeg C-41 class anchor, matching gold_200/ultramax_400)
+    // Keeping a family-consistent clump preserves Kodak's calibrated PGI T3 ratios.
+    {"kodak_ektar_100", {6.1, 5.8, 5.3}, 1.0, false},
+    {"kodak_portra_160", {6.1, 5.8, 5.3}, 1.0, false},
+    {"kodak_portra_400", {6.1, 5.8, 5.3}, 1.0, false},
+    {"kodak_portra_800", {6.1, 5.8, 5.3}, 1.0, false},
+    {"kodak_portra_800_push1", {6.1, 5.8, 5.3}, 1.0, false},
+    {"kodak_portra_800_push2", {6.1, 5.8, 5.3}, 1.0, false},
+
+    // Kodak VISION3 cinema negatives (matches 50D measured ECN-2 dye-cloud structure;
+    // cinestill_800t inherits kodak_vision3_500t via base_stock).
+    {"kodak_vision3_250d", {7.8, 6.7, 5.7}, 0.90, false},
+    {"kodak_vision3_200t", {7.8, 6.7, 5.7}, 0.90, false},
+    {"kodak_vision3_500t", {7.8, 6.7, 5.7}, 0.90, false},
+
+    // Fujifilm C-41 still colour negatives (matches Pro 400H BlueNeg structure)
+    {"fujifilm_xtra_400", {5.9, 5.8, 5.25}, 1.0, false},
+    {"fujifilm_pro_160s", {5.9, 5.8, 5.25}, 1.0, false},
+    {"fujifilm_pro_800z", {5.9, 5.8, 5.25}, 1.0, false},
+    {"fujifilm_reala_ace", {5.9, 5.8, 5.25}, 1.0, false},
+
+    // B&W silver negatives (isotropic silver halide + folded_poisson third-moment skew,
+    // amplitude_scale calibrated at 48 um aperture against legacy continuous retention)
+    {"kodak_tri_x_400", {5.8, 5.8, 5.8}, 0.33, true},
+    {"kodak_tmax_100", {4.6, 4.6, 4.6}, 0.26, true},
+    {"fujifilm_neopan_acros_100_ii", {4.5, 4.5, 4.5}, 0.255, true},
+
+    // Colour reversal / slide films
+    {"kodak_ektachrome_100", {5.2, 4.9, 4.5}, 1.0, false},
+    {"fujifilm_provia_100f", {5.2, 4.9, 4.5}, 1.0, false},
+    {"fujifilm_velvia_100", {5.2, 4.9, 4.5}, 1.0, false},
+    {"kodak_kodachrome_64", {5.2, 4.9, 4.5}, 1.0, false},
 };
 
 // P0-2: the density-dependent shape multiplier.  The table is the smoothed

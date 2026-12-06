@@ -10,12 +10,14 @@ import { useStore } from 'zustand';
 import {
   type Preset,
   type PresetsFile,
+  BUILTIN_FILM_PRESETS,
   PRESETS_SCHEMA_VERSION,
   PRESETS_STORE_AREA,
   PRESETS_STORE_NAME,
   createPreset,
   decodePresets,
   encodePresets,
+  patchFromBuiltinPreset,
   patchFromPreset,
 } from '@shared/presets';
 import { decodeFilmParams } from '@shared/params';
@@ -113,6 +115,20 @@ export function applyPreset(id: string): boolean {
   setParams(() => patch.params);
   setAdjustments(() => patch.adjustments);
   if (preset.pack) setPresetPackRef(preset.pack);
+  return true;
+}
+
+/** Apply one of the curated built-in film looks (undoable, saved in its sidecar). */
+export function applyBuiltinPreset(id: string): boolean {
+  const preset = BUILTIN_FILM_PRESETS.find((p) => p.id === id);
+  if (!preset) return false;
+  if (!sessionStore.getState().sidecar) {
+    set({ error: 'Open a photograph before applying a preset.' });
+    return false;
+  }
+  const patch = patchFromBuiltinPreset(preset);
+  setParams(() => patch.params);
+  setAdjustments(() => patch.adjustments);
   return true;
 }
 

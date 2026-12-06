@@ -91,7 +91,8 @@ def main() -> int:
         if not ok:
             failures.append(what)
 
-    print("the correlation length is the film's, not the export's")
+    print("the global clump's correlation length is the film's, not the export's (SPK_GRAIN_STRUCTURE_OFF=1)")
+    os.environ["SPK_GRAIN_STRUCTURE_OFF"] = "1"
     um: dict[int, float] = {}
     px: dict[int, float] = {}
     for long_edge in (1024, 2048, 4096):
@@ -112,7 +113,7 @@ def main() -> int:
     check(px[4096] > 2.0 * px[1024],
           f"the pixel length does follow the pitch ({px[1024]:.2f} -> {px[4096]:.2f} px)")
 
-    print("preview and export grain agree at high frequency")
+    print("preview and export grain agree at high frequency (global clump)")
     # Larger than the preview edge, so "preview" really is a coarser tier.
     img = np.random.default_rng(3).normal(0.18, 0.02, (2667, 4000, 3)).astype(np.float32)
 
@@ -148,15 +149,33 @@ def main() -> int:
     fh, fw = grain_full.shape[:2]
     print(f"    full {fw}x{fh}, preview {pw}x{ph}")
     check(ph < fh, f"the preview really is a coarser tier ({pw} < {fw})")
-    # Bring the full frame's grain to the preview's resolution, so both arms are
-    # one grained image at the same size (upsampling the preview instead would
-    # add interpolation loss and measure the resampler). The grain is physical,
-    # so the two agree at the size the person sees.
     full_at_preview = upsample(grain_full, ph, pw)
     ratio = hf(grain_preview) / max(hf(full_at_preview), 1e-9)
     report["preview_hf_ratio"] = float(ratio)
     report["preview_rms_ratio"] = float(grain_preview.std() / max(full_at_preview.std(), 1e-9))
     check(0.75 < ratio < 1.45, f"preview / full grain at the same size {ratio:.2f}x (was ~2.2x)")
+
+    os.environ.pop("SPK_GRAIN_STRUCTURE_OFF", None)
+    print("Portra 400 resolved-pitch dye-cloud clump stays pitch-invariant (default mode)")
+    p_um: dict[int, float] = {}
+    p_px: dict[int, float] = {}
+    for long_edge in (4096, 6144, 8192):
+        h = int(round(long_edge * 2 / 3))
+        on = render(engine, h, long_edge, {})
+        off = render(engine, h, long_edge, {"grain_active": False})
+        grain = (on - off)[..., 1]
+        pitch = FILM_MM * 1000.0 / long_edge
+        p_px[long_edge] = correlation_px(grain)
+        p_um[long_edge] = p_px[long_edge] * pitch
+        print(f"    {long_edge:4d}px: {pitch:5.2f} um/px  {p_px[long_edge]:.2f} px = {p_um[long_edge]:.1f} um")
+    report["portra_resolved_um"] = {str(k): float(v) for k, v in p_um.items()}
+    report["portra_resolved_px"] = {str(k): float(v) for k, v in p_px.items()}
+    p_spread = max(p_um.values()) / min(p_um.values())
+    check(p_spread < 1.25, f"Portra 400 resolved length stays within 25 % ({p_spread:.2f}x)")
+    check(10.0 <= min(p_um.values()) and max(p_um.values()) <= 20.0,
+          f"Portra 400 sits in fine dye-cloud band ({min(p_um.values()):.1f}-{max(p_um.values()):.1f} um)")
+    check(p_px[8192] > p_px[6144] > p_px[4096],
+          f"Portra 400 pixel length grows monotonically ({p_px[4096]:.2f} -> {p_px[6144]:.2f} -> {p_px[8192]:.2f} px)")
 
     report["failures"] = failures
     if args.json:

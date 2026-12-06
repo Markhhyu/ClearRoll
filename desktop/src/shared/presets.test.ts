@@ -1,17 +1,25 @@
 // presets.test.ts — create, encode/decode round trip and tolerance.
 
 import { describe, expect, it } from 'vitest';
+import schema from '../../mock-host/schema-fields.json';
+import stockData from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json';
 import { ADJUSTMENTS_DEFAULT } from './adjustments';
-import { FILM_PARAMS_DEFAULT } from './params';
+import { ALL_FEATURES, FILM_PARAMS_DEFAULT, wire } from './params';
 import {
+  BUILTIN_FILM_PRESETS,
   EMPTY_PRESETS,
   PRESETS_SCHEMA_VERSION,
   createPreset,
   decodePresets,
   encodePresets,
+  patchFromBuiltinPreset,
   patchFromPreset,
   presetId,
 } from './presets';
+import { StockCatalog } from './stocks';
+
+const fields = new Map((schema as { name: string; type: string; range?: number[] }[]).map((f) => [f.name, f]));
+const catalog = new StockCatalog(stockData.stocks);
 
 describe('presets', () => {
   it('creates a deep copy of the live settings', () => {
@@ -49,5 +57,35 @@ describe('presets', () => {
     expect(preset.params.filmStock).toBe(FILM_PARAMS_DEFAULT.filmStock);
     expect(presetId(1, 0.5)).toBe(presetId(1, 0.5));
     expect(EMPTY_PRESETS.presets).toEqual([]);
+  });
+
+  it('ships valid, schema-checked curated built-in presets with compatible stocks', () => {
+    const ids = new Set<string>();
+    expect(BUILTIN_FILM_PRESETS.length).toBeGreaterThanOrEqual(6);
+    for (const preset of BUILTIN_FILM_PRESETS) {
+      expect(ids.has(preset.id), preset.id).toBe(false);
+      ids.add(preset.id);
+      expect(preset.nameEn.trim()).not.toBe('');
+      expect(preset.nameZh.trim()).not.toBe('');
+      expect(preset.descriptionEn.trim()).not.toBe('');
+      expect(preset.descriptionZh.trim()).not.toBe('');
+      expect(catalog.stock(preset.params.filmStock), preset.params.filmStock).toBeDefined();
+      expect(catalog.stock(preset.params.printStock), preset.params.printStock).toBeDefined();
+      expect(catalog.canPrint(preset.params.filmStock, preset.params.printStock), preset.id).toBe(true);
+      if (preset.params.extendedDynamicRange) {
+        expect(preset.params.filmStock, `${preset.id}:edr`).toBe('kodak_portra_400');
+      }
+      for (const f of wire(preset.params, ALL_FEATURES, catalog)) {
+        const s = fields.get(f.name);
+        expect(s, `${preset.id}:${f.name}`).toBeDefined();
+        if (s?.range && typeof f.value === 'number') {
+          expect(f.value, `${preset.id}:${f.name}`).toBeGreaterThanOrEqual(s.range[0]!);
+          expect(f.value, `${preset.id}:${f.name}`).toBeLessThanOrEqual(s.range[1]!);
+        }
+      }
+      const patch = patchFromBuiltinPreset(preset);
+      patch.params.filmStock = 'changed';
+      expect(preset.params.filmStock).not.toBe('changed');
+    }
   });
 });
