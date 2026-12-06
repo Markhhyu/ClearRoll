@@ -1760,6 +1760,8 @@ textarea.instant-caption-input {
 }
 .preset-save .btn { flex: none; }
 .preset-list { display: flex; flex-direction: column; gap: 1px; margin: 0 0 8px; padding: 0; list-style: none; }
+.preset-group-label { margin: 6px 0 3px; font-size: var(--fs-caption); font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+.preset-builtin-list { margin-bottom: 2px; }
 .preset-row { display: flex; align-items: center; gap: 2px; border-radius: 4px; }
 .preset-row:hover { background: var(--field); }
 .preset-name { flex: 1; min-width: 0; text-align: left; padding: 5px 6px; border: 0; background: transparent; color: var(--text); font-size: var(--fs-small); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

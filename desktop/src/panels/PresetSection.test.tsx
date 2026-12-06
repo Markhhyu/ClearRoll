@@ -46,6 +46,12 @@ it('manages a saved personal edit without exposing rename or delete for an insta
     await act(async () => query('[aria-label="Delete"]').click());
     expect(presetsStore.getState().presets.map((item) => item.name)).toEqual(['Installed look']);
     expect(writes).toHaveBeenLastCalledWith('Presets', 'presets.json', expect.objectContaining({ presets: [] }));
+
+    const builtinButtons = container.querySelectorAll<HTMLButtonElement>('[data-testid="builtin-preset-list"] [data-testid="builtin-preset-apply"]');
+    expect(builtinButtons.length).toBeGreaterThanOrEqual(6);
+    const firstBuiltinRow = builtinButtons[0]!.closest('li')!;
+    expect(firstBuiltinRow.querySelector('[aria-label="Rename"], [aria-label="Delete"]')).toBeNull();
+    await act(async () => builtinButtons[0]!.click());
   } finally {
     await act(async () => root.unmount());
     container.remove();

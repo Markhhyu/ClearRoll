@@ -181,4 +181,11 @@ describe('the wire', () => {
     expect(on.get('halation_renormalize')?.value).toBe(true);
   });
 
+  it('defaults new photos to kodak_portra_endura while keeping existing saved supra sidecars intact', () => {
+    expect(FILM_PARAMS_DEFAULT.filmStock).toBe('kodak_portra_400');
+    expect(FILM_PARAMS_DEFAULT.printStock).toBe('kodak_portra_endura');
+    expect(decodeFilmParams({ filmStock: 'kodak_portra_400', printStock: 'kodak_supra_endura' }).printStock)
+      .toBe('kodak_supra_endura');
+  });
+
 });

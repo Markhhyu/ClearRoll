@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { BUILTIN_FILM_PRESETS } from '@shared/presets';
 import { Section } from '../controls/controls';
 import { tz } from '../i18n';
-import { applyPreset, deletePreset, renamePreset, saveCurrentPreset, usePresets } from '../state/presets';
+import { applyBuiltinPreset, applyPreset, deletePreset, renamePreset, saveCurrentPreset, usePresets } from '../state/presets';
 import { useSession } from '../state/session';
 
 export function PresetSection({ id = 'presets' }: { id?: string }) {
@@ -70,6 +71,20 @@ export function PresetSection({ id = 'presets' }: { id?: string }) {
           ))}
         </ul>
       )}
+      <div className="preset-group-label">{tz('Curated Film Looks', '精选胶片风格')}</div>
+      <ul className="preset-list preset-builtin-list" data-testid="builtin-preset-list">
+        {BUILTIN_FILM_PRESETS.map((preset) => (
+          <li className="preset-row" key={preset.id}>
+            <button
+              className="preset-name"
+              data-testid="builtin-preset-apply"
+              title={tz(preset.descriptionEn, preset.descriptionZh)}
+              disabled={!hasPhoto}
+              onClick={() => applyBuiltinPreset(preset.id)}
+            >{tz(preset.nameEn, preset.nameZh)}</button>
+          </li>
+        ))}
+      </ul>
       <p className="caption">{tz('Applying a preset changes this photograph, not the saved preset.', '应用预设会修改当前照片，不会修改已保存的预设。')}</p>
     </Section>
   );

@@ -39,7 +39,7 @@ vi.mock('./session', () => ({
   },
 }));
 
-import { applyPreset, bootPresets, deletePreset, presetsStore, saveCurrentPreset } from './presets';
+import { applyBuiltinPreset, applyPreset, bootPresets, deletePreset, presetsStore, saveCurrentPreset } from './presets';
 
 describe('presets state', () => {
   beforeEach(() => {
@@ -100,5 +100,16 @@ describe('presets state', () => {
     expect(presetsStore.getState().presets).toEqual([]);
     const value = writes[writes.length - 1]!.value as { presets: { id: string }[] };
     expect(value.presets).toEqual([]);
+  });
+
+  it('applies a curated built-in preset and ignores unknown built-in ids', () => {
+    expect(applyBuiltinPreset('builtin:portra-minilab-soft')).toBe(true);
+    expect(setParams).toHaveBeenCalledWith(expect.objectContaining({
+      filmStock: 'kodak_portra_400',
+      printStock: 'kodak_portra_endura',
+      extendedDynamicRange: true,
+    }));
+    expect(setAdjustments).toHaveBeenCalledWith(expect.objectContaining({ contrast: 0 }));
+    expect(applyBuiltinPreset('builtin:missing')).toBe(false);
   });
 });

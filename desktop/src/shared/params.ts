@@ -533,7 +533,7 @@ export interface FilmParams {
 
 export const FILM_PARAMS_DEFAULT: FilmParams = {
   filmStock: 'kodak_portra_400',
-  printStock: 'kodak_supra_endura',
+  printStock: 'kodak_portra_endura',
   exposureCompensationEV: 0,
   exposureBaselineEV: 0,
   exposureTimeS: 0,
