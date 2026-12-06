@@ -1364,6 +1364,50 @@
     "live": false
   },
   {
+    "name": "enlarger_callier_q",
+    "path": "enlarger.callier_q",
+    "type": "float",
+    "layer": "print",
+    "default": 1.0,
+    "live": false,
+    "range": [
+      1.0,
+      1.6
+    ]
+  },
+  {
+    "name": "bw_silver_tone",
+    "path": "print_render.bw_silver_tone",
+    "type": "str",
+    "layer": "print",
+    "default": "neutral",
+    "live": false
+  },
+  {
+    "name": "camera_ssf_profile",
+    "path": "camera.ssf_profile",
+    "type": "str",
+    "layer": "shoot",
+    "default": "off",
+    "live": false
+  },
+  {
+    "name": "fuji_fourth_layer",
+    "path": "film_render.fuji_fourth_layer",
+    "type": "str",
+    "layer": "shoot",
+    "default": "auto",
+    "live": false
+  },
+  {
+    "name": "grain_model",
+    "path": "film_render.grain.model",
+    "type": "str",
+    "layer": "shoot",
+    "default": "physical_layers",
+    "live": false
+  },
+  {
     "name": "preview_long_edge",
     "path": "io.preview_long_edge",
     "type": "int",

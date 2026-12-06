@@ -45,6 +45,15 @@ import {
   HALATION_BASE_MATERIALS,
   halationBaseMaterialLabel,
   PRINT_GRAIN_RANGE,
+  ENLARGER_CALLIER_Q_RANGE,
+  BW_SILVER_TONES,
+  bwSilverToneLabel,
+  CAMERA_SSF_PROFILES,
+  cameraSsfProfileLabel,
+  FUJI_FOURTH_LAYER_MODES,
+  fujiFourthLayerLabel,
+  GRAIN_MODELS,
+  grainModelLabel,
   SCANNER_BLUR_RANGE,
   DENSITY_GAMMA_RANGE,
   DIFFUSION_FILTER_FAMILIES,
@@ -304,7 +313,7 @@ function CameraSection() {
         'Solve suggests a metering exposure (EV) and this paper’s neutral filter pack; the slider keeps your own exposure until you drag it.',
         '配光只给出测光 EV 建议与这张相纸的中性滤色片包；曝光滑块仍按你的设置，拖动后才改变。',
       )}
-      onReset={resetCameraExposure}
+      onReset={() => { resetCameraExposure(); setParams((q) => ({ ...q, cameraSsfProfile: 'off' })); }}
       resetHelp={t('helpResetFilmExposure')}
       menu={[
         { label: t('helpResetFilmExposure'), onSelect: resetCameraExposure },
@@ -387,6 +396,15 @@ function CameraSection() {
         {tool === 'neutral' ? tz('Cancel neutral picker', '取消中性灰取样') : tz('Pick neutral white balance', '吸取中性灰白平衡')}
       </button>
       <ToggleRow label={t('cameraLensCorrection')} on={selectedDecode(state).lensCorrection} onChange={(v) => setDecode((d) => ({ ...d, lensCorrection: v }))} disabled={!lensReady} reason={!lensReady ? lensReason : undefined} testId="lens-correction" />
+      <PillMenu
+        label={tz('Camera SSF', '机身光谱校准')}
+        value={p.cameraSsfProfile}
+        scrollable
+        options={CAMERA_SSF_PROFILES.map((v) => ({ value: v, label: cameraSsfProfileLabel(v) }))}
+        onChange={(v) => setParams((q) => ({ ...q, cameraSsfProfile: v }))}
+        display={cameraSsfProfileLabel(p.cameraSsfProfile)}
+        testId="camera-ssf-profile"
+      />
       <p className="caption" data-testid="lens-profile">{lensReady ? `${lens?.profile ?? ''}${lensParts ? ` · ${lensParts}` : ''}` : lensReason}</p>
     </Section>
   );
@@ -483,6 +501,8 @@ function FilmFormatSection() {
           glareActive: true,
           glareModel: 'veiling_psf',
           halationBaseMaterial: 'auto',
+          grainModel: 'physical_layers',
+          fujiFourthLayer: 'auto',
           effects: EFFECTS_DEFAULT,
         }));
       }}
@@ -598,6 +618,28 @@ function FilmFormatSection() {
       <ToggleRow label={t('filmGrain')} on={p.grainActive} onChange={(v) => setParams((q) => ({ ...q, grainActive: v }))} testId="grain-toggle" />
       <button className="btn" onClick={() => zoomTo(1)}>{tz('Inspect grain at 100%', '100% 查看颗粒')}</button>
       {decouple && strength(t('filmGrainStrength'), 'grain', p.grainActive)}
+      {decouple && (
+        <PillMenu
+          label={tz('Grain model', '颗粒模型')}
+          value={p.grainModel}
+          options={GRAIN_MODELS.map((v) => ({ value: v, label: grainModelLabel(v) }))}
+          onChange={(v) => setParams((q) => ({ ...q, grainModel: v }))}
+          display={grainModelLabel(p.grainModel)}
+          disabled={!p.grainActive}
+          reason={t('reasonEffectOff')}
+          testId="grain-model"
+        />
+      )}
+      {decouple && !monochrome && (
+        <PillMenu
+          label={tz('Fuji 4th layer', '富士第四感色层')}
+          value={p.fujiFourthLayer}
+          options={FUJI_FOURTH_LAYER_MODES.map((v) => ({ value: v, label: fujiFourthLayerLabel(v) }))}
+          onChange={(v) => setParams((q) => ({ ...q, fujiFourthLayer: v }))}
+          display={fujiFourthLayerLabel(p.fujiFourthLayer)}
+          testId="fuji-fourth-layer"
+        />
+      )}
       <ToggleRow label={t('filmHalation')} on={p.halationActive} onChange={(v) => setParams((q) => ({ ...q, halationActive: v }))} />
       {noLayer ? (
         <ToggleRow label={t('filmAntihalationLayer')} on={false} disabled reason={t('reasonNoAntihalationLayer')} onChange={() => {}} testId="antihalation-toggle" />
@@ -786,6 +828,9 @@ function diffusionStrengthLabel(v: number): string {
  *  could not be traced to the film, the taking lens or the scanner. */
 function ImagingSection() {
   const p = useSession((s) => s.sidecar.params);
+  const catalog = useSession((s) => s.catalog);
+  const monochrome = catalog.isMonochrome(p.filmStock);
+  const monochromePaper = catalog.isMonochrome(p.printStock);
   // The carrier only decides how the border is drawn around an overscanned frame, so
   // with the film edge off it is inert (a 640px render is byte-identical for none and
   // open). Disable it rather than offer a control that does nothing.
@@ -797,7 +842,8 @@ function ImagingSection() {
     lensCharacter: LENS_CHARACTER_DEFAULT,
     scannerWhiteCorrection: false, scannerBlackCorrection: false, scannerLensBlur: 0,
     enlargerLensBlur: 0, enlargerDichroics: 'custom',
-    paperSurface: 'off', printGrainAmount: 0, overscanCarrier: 'none',
+    paperSurface: 'off', printGrainAmount: 0, enlargerCallierQ: 1.0, bwSilverTone: 'neutral',
+    overscanCarrier: 'none',
   });
   return (
     <Section
@@ -998,6 +1044,28 @@ function ImagingSection() {
         disabled={!p.printEffects || p.scanFilm || p.digitalIntermediate}
         reason={tz('Available for optical print & 2383 print stock.', '仅在相纸或 2383 印片模式下可用。')}
         testId="print-grain-amount"
+      />
+      <ScrubSlider
+        label={tz('Callier Q (condenser)', '聚光 Callier Q 因子')}
+        value={p.enlargerCallierQ}
+        range={[...ENLARGER_CALLIER_Q_RANGE] as [number, number]}
+        zero={1}
+        snap={0.05}
+        format={(v) => v.toFixed(2)}
+        onChange={(v) => set({ enlargerCallierQ: v })}
+        disabled={p.scanFilm || p.digitalIntermediate || !monochrome}
+        reason={tz('Available for optical B&W darkroom prints.', '仅在黑白实体暗房印放模式下可用。')}
+        testId="enlarger-callier-q"
+      />
+      <PillMenu
+        label={tz('B&W silver tone', '黑白银盐吸收影调')}
+        value={p.bwSilverTone}
+        options={BW_SILVER_TONES.map((v) => ({ value: v, label: bwSilverToneLabel(v) }))}
+        onChange={(v) => set({ bwSilverTone: v })}
+        display={bwSilverToneLabel(p.bwSilverTone)}
+        disabled={p.scanFilm || p.digitalIntermediate || !monochromePaper}
+        reason={tz('Available on B&W silver paper.', '仅在使用黑白银盐相纸时可用。')}
+        testId="bw-silver-tone"
       />
       <PillMenu
         label={tz('Film carrier', '片夹')}

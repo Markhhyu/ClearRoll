@@ -80,6 +80,10 @@ struct GrainParams {
     double nps_fine_weight = 0.62;
     double nps_fine_scale = 0.68;
     double nps_coarse_scale = 1.42;
+    /// Phase 3 grain engine selector:
+    /// "physical_layers" (default sublayer-clustered NPS model) or
+    /// "boolean_disc" (Newson-Delon-Galerne 2017 Poisson Boolean random-disc model).
+    std::string model = "physical_layers";
     double blur_dye_clouds_um = 1.0;
     /// Micro-structure (`add_micro_structure` upstream): a multiplicative
     /// lognormal field of fixed contrast (`kMicroAmplitude`) whose modulations
@@ -182,6 +186,13 @@ struct DirCouplersParams {
     double langmuir_donor_k_rgb[3] = {1.0, 1.0, 1.0};
     double langmuir_receiver_k_rgb[3] = {1.0, 1.0, 1.0};
     double diffusion_size_um = 20.0;
+    /// Phase 3 dual-radius DIR split (short-range same-layer Acutance/Eberhard +
+    /// long-range inter-layer DIAR) + 2-step fixed-point iteration resolving
+    /// VISION3 high-frequency blue overshoot (`VISION3-DIR-SPLIT-P1C.md`).
+    /// Bypassed when `SPK_REFERENCE_COUPLERS=1`. `estimated` DIAR default radius.
+    double diffusion_samelayer_um = 16.0;
+    double diffusion_interlayer_um = 30.0;
+    bool dual_radius_fp = true;
     double diffusion_tail_um = 200.0;
     double diffusion_tail_weight = 0.06;
 };
@@ -340,6 +351,9 @@ struct DevelopmentParams {
 
 struct FilmRenderParams {
     double density_curve_gamma = 1.0;
+    /// Phase 3 Fujifilm 4th cyan-sensitive (~495 nm) interlayer inhibitor mode:
+    /// "auto" (active on 4-layer Fuji stocks), "off", or "on".
+    std::string fuji_fourth_layer = "auto";
     GrainParams grain;
     HalationParams halation;
     DirCouplersParams dir_couplers;
@@ -381,6 +395,10 @@ bool is_known_contrast_mask_scheme(const std::string& scheme);
 bool is_known_paper_surface(const std::string& surface);
 bool is_known_glare_model(const std::string& model);
 bool is_known_halation_base_material(const std::string& material);
+bool is_known_bw_silver_tone(const std::string& tone);
+bool is_known_camera_ssf_profile(const std::string& profile);
+bool is_known_fuji_fourth_layer(const std::string& mode);
+bool is_known_grain_model(const std::string& model);
 
 struct PrintGrainParams {
     /// Wire-exposed multiplier on print paper / Kodak 2383 micro-granularity.
@@ -402,6 +420,9 @@ struct PrintRenderParams {
     /// Saunderson (1942) / Williams-Clapper (1953) paper surface optics:
     /// "off" | "glossy" | "baryta" | "lustre" | "matte".
     std::string paper_surface = "off";
+    /// Phase 3 B&W silver-halide image tone spectrum:
+    /// "neutral" | "warm_chlorobromide" | "cool_chloride" | "selenium_split".
+    std::string bw_silver_tone = "neutral";
     // Print-layer EDR master toggle. It defaults off so the legacy print
     // path remains byte-identical until the user opts in.
     bool edr_enabled = false;
@@ -494,6 +515,10 @@ struct CameraParams {
     /// else: the film's edge print, fog and date back never pass the lens.
     /// The filter factor is given (18 % grey keeps its exposure). Native only.
     std::string filter;
+    /// Phase 3 AMPAS rawtoaces-data camera SSF frontend spectral calibration:
+    /// "off" | "auto" | <camera SSF id>. Non-wire `camera_model_hint` carries EXIF model in host.
+    std::string ssf_profile = "off";
+    std::string camera_model_hint;
     DiffusionFilterParams diffusion_filter;
     LensAberrationParams lens_aberrations;
     /// The Decode curve's table, as the wire carries it (`parse_scene_curve`).
@@ -518,6 +543,9 @@ struct EnlargerParams {
     DiffusionFilterParams diffusion_filter;
     double preflash_exposure = 0.0;
     double preflash_y_filter_shift = 0.0, preflash_m_filter_shift = 0.0;
+    /// Phase 3 Callier Q-factor for B&W enlarger illumination coherence:
+    /// 1.0 = diffuser enlarger (diffuse density), 1.35..1.55 = condenser enlarger.
+    double callier_q = 1.0;
 };
 
 struct ScannerParams {

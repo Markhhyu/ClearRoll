@@ -140,6 +140,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_grain_layers", 8, kWorkgroup},
     {"spk_grain_layer_one", 8, kWorkgroup},
     {"spk_grain_layer_delta", 9, kWorkgroup},
+    {"spk_grain_boolean_disc", 4, kWorkgroup},
     {"spk_grain_simple", 5, kWorkgroup},
     {"spk_print_grain", 4, kWorkgroup},
     {"spk_saunderson", 4, kWorkgroup},

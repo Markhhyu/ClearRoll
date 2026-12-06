@@ -186,6 +186,11 @@ export interface ClearRollTestStateSnapshot {
     glareModel: string;
     printGrainAmount: number;
     halationBaseMaterial: string;
+    enlargerCallierQ: number;
+    bwSilverTone: string;
+    cameraSsfProfile: string;
+    fujiFourthLayer: string;
+    grainModel: string;
     lensCorrection: boolean;
   };
   geometry: Pick<Geometry, 'crop' | 'angle' | 'quarterTurns' | 'flipH' | 'flipV'>;
@@ -504,6 +509,11 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
       glareModel: s.sidecar.params.glareModel,
       printGrainAmount: s.sidecar.params.printGrainAmount,
       halationBaseMaterial: s.sidecar.params.halationBaseMaterial,
+      enlargerCallierQ: s.sidecar.params.enlargerCallierQ,
+      bwSilverTone: s.sidecar.params.bwSilverTone,
+      cameraSsfProfile: s.sidecar.params.cameraSsfProfile,
+      fujiFourthLayer: s.sidecar.params.fujiFourthLayer,
+      grainModel: s.sidecar.params.grainModel,
       lensCorrection: s.sidecar.decode.lensCorrection,
     },
     geometry: {

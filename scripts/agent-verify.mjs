@@ -30,6 +30,7 @@ const PHYSICS_SCRIPTS = [
   'halation_stock_checks.py',
   'reciprocity_checks.py',
   'phase2_microtexture_checks.py',
+  'phase3_ceiling_checks.py',
 ];
 
 const MIGRATION_SMOKE_PY = `

@@ -89,6 +89,38 @@ describe('the wire', () => {
     expect(rows.get('halation_base_material')).toMatchObject({ value: 'pet', layer: 'shoot' });
   });
 
+  it('encodes and validates Phase 3 Callier Q, silver tone, camera SSF, Fuji 4th layer and Boolean grain fields', () => {
+    const decoded = decodeFilmParams({
+      enlargerCallierQ: 2.2,
+      bwSilverTone: 'warm_chlorobromide',
+      cameraSsfProfile: 'sony_a7m4',
+      fujiFourthLayer: 'on',
+      grainModel: 'boolean_disc',
+    });
+    expect(decoded.enlargerCallierQ).toBe(1.6);
+    expect(decoded.bwSilverTone).toBe('warm_chlorobromide');
+    expect(decoded.cameraSsfProfile).toBe('sony_a7m4');
+    expect(decoded.fujiFourthLayer).toBe('on');
+    expect(decoded.grainModel).toBe('boolean_disc');
+    expect(decodeFilmParams({
+      bwSilverTone: 'bad',
+      cameraSsfProfile: 'bad',
+      fujiFourthLayer: 'bad',
+      grainModel: 'bad',
+    })).toMatchObject({
+      bwSilverTone: 'neutral',
+      cameraSsfProfile: 'off',
+      fujiFourthLayer: 'auto',
+      grainModel: 'physical_layers',
+    });
+    const rows = new Map(wire(decoded, ALL_FEATURES).map((f) => [f.name, f]));
+    expect(rows.get('enlarger_callier_q')).toMatchObject({ value: 1.6, layer: 'print' });
+    expect(rows.get('bw_silver_tone')).toMatchObject({ value: 'warm_chlorobromide', layer: 'print' });
+    expect(rows.get('camera_ssf_profile')).toMatchObject({ value: 'sony_a7m4', layer: 'shoot' });
+    expect(rows.get('fuji_fourth_layer')).toMatchObject({ value: 'on', layer: 'shoot' });
+    expect(rows.get('grain_model')).toMatchObject({ value: 'boolean_disc', layer: 'shoot' });
+  });
+
   it('sends the Decode curve as one five-row table, and nothing when it is the identity', () => {
     const rows = new Map(wire(FILM_PARAMS_DEFAULT).map((f) => [f.name, f]));
     expect(rows.get('scene_curve')?.value).toBe('');

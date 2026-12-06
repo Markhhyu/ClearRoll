@@ -209,6 +209,7 @@ uint32_t next_id() {
 /// put `parity_schema` in the position of reporting a divergence from the
 /// Python oracle that is not one.
 constexpr const char* kProductDefaultsKey = "product_defaults";
+constexpr const char* kCameraModelHintKey = "camera_model_hint";
 
 /// What "the product's defaults" means, in one place both `spk_open` and
 /// `spk_set_params`'s stock rebuild call.
@@ -291,6 +292,7 @@ struct spk_session {
     // frontend to do, would have silently restored the reference's
     // compensation and changed every print's brightness with nothing failing.
     bool product_defaults = false;
+    std::string camera_model_hint;
 
     // Per tier: the downscaled source, the cached negative, and the result.
     struct TierState {
@@ -992,6 +994,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
 
     Json delta = Json::object();
     bool product_defaults = false;
+    std::string camera_model_hint;
     if (params_delta_json && *params_delta_json) {
         std::string parse_error;
         if (!Json::parse(params_delta_json, delta, parse_error)) {
@@ -1003,16 +1006,27 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
         // schema row, no layer and no range, and `params_schema` stays the 41
         // fields the wire has always had (which is what `parity_schema`
         // checks, field for field, against the Python oracle).
-        if (delta.has(kProductDefaultsKey)) {
-            const Json& value = delta.at(kProductDefaultsKey);
-            if (!value.is_bool()) {
-                g_error = std::string(kProductDefaultsKey) + " must be a boolean";
-                return nullptr;
+        if (delta.has(kProductDefaultsKey) || delta.has(kCameraModelHintKey)) {
+            if (delta.has(kProductDefaultsKey)) {
+                const Json& value = delta.at(kProductDefaultsKey);
+                if (!value.is_bool()) {
+                    g_error = std::string(kProductDefaultsKey) + " must be a boolean";
+                    return nullptr;
+                }
+                product_defaults = value.as_bool();
             }
-            product_defaults = value.as_bool();
+            if (delta.has(kCameraModelHintKey)) {
+                const Json& value = delta.at(kCameraModelHintKey);
+                if (!value.is_string()) {
+                    g_error = std::string(kCameraModelHintKey) + " must be a string";
+                    return nullptr;
+                }
+                camera_model_hint = value.as_string();
+            }
             Json rest = Json::object();
             for (const auto& kv : delta.fields())
-                if (kv.first != kProductDefaultsKey) rest.set(kv.first, kv.second);
+                if (kv.first != kProductDefaultsKey && kv.first != kCameraModelHintKey)
+                    rest.set(kv.first, kv.second);
             delta = std::move(rest);
         }
         std::string message, param;
@@ -1035,6 +1049,8 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
     if (!init_params(engine->resources_dir, film, print, engine->neutral_filters,
                      session->params, error, &engine->profile_roots)) { g_error = error; return nullptr; }
     session->product_defaults = product_defaults;
+    session->camera_model_hint = camera_model_hint;
+    session->params.camera.camera_model_hint = camera_model_hint;
     // The project convention, applied before the delta so an explicit
     // `output_color_space` still wins: ProPhoto RGB in, **ProPhoto RGB out**.
     //
@@ -2732,6 +2748,7 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         // and the product's defaults are not in `carry` because they have no
         // schema row to be read back through.
         apply_product_defaults(fresh, session->product_defaults);
+        fresh.camera.camera_model_hint = session->camera_model_hint;
         if (!digest(fresh, engine->neutral_filters, error)) { g_error = error; return SPK_ERR_USER; }
         apply_stock_grain_calibration(fresh);
         apply_stock_grain_structure(fresh);

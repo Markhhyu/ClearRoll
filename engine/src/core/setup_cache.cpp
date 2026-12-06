@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "fuji_fourth_layer.hpp"
+
 namespace spk {
 
 namespace {
@@ -27,7 +29,8 @@ std::string digest(const double* data, size_t count) {
 }
 
 std::string tc_lut_key(const Profile& film, const SettingsParams& settings,
-                       const GamutCompressSpec& compress, const Vec& sensitivity) {
+                       const GamutCompressSpec& compress, const Vec& sensitivity,
+                       const std::string& fuji_fourth_layer_mode) {
     std::string key = film.info.stock;
     key += '|';
     key += digest(sensitivity.data(), sensitivity.size());
@@ -51,6 +54,16 @@ std::string tc_lut_key(const Profile& film, const SettingsParams& settings,
     if (!film.data.adaptation_surface_params.empty())
         key += "|" + digest(film.data.adaptation_surface_params.data(),
                             film.data.adaptation_surface_params.size());
+    const std::string& f4_stock = film.info.base_stock.empty() ? film.info.stock : film.info.base_stock;
+    const FujiFourthLayerSpec f4 =
+        fuji_fourth_layer_for_stock(f4_stock, fuji_fourth_layer_mode, film.info.is_bw());
+    if (f4.strength > 0.0) {
+        std::snprintf(buf, sizeof buf, "|f4:%.6g,%.6g,%.6g,%.6g",
+                      f4.strength, f4.peak_nm, f4.k_red, f4.k_green);
+        key += buf;
+    } else {
+        key += "|f4:0";
+    }
     return key;
 }
 
@@ -75,8 +88,8 @@ bool SetupCache::cam16(const Colour& colour, const std::string& cs,
 bool SetupCache::tc_lut(const Colour& colour, const Blob& blob, const Profile& film,
                         const SettingsParams& settings, const GamutCompressSpec& compress,
                         const Vec& sensitivity, const Vec*& out, size_t& side,
-                        std::string& error) {
-    const std::string key = tc_lut_key(film, settings, compress, sensitivity);
+                        std::string& error, const std::string& fuji_fourth_layer_mode) {
+    const std::string key = tc_lut_key(film, settings, compress, sensitivity, fuji_fourth_layer_mode);
     std::lock_guard<std::mutex> guard(lock_);
     for (size_t i = 0; i < luts_.size(); ++i) {
         if (luts_[i].key != key) continue;
@@ -90,7 +103,7 @@ bool SetupCache::tc_lut(const Colour& colour, const Blob& blob, const Profile& f
     LutEntry entry;
     entry.key = key;
     if (!build_tc_lut(colour, blob, film, settings, compress, sensitivity,
-                      entry.lut, entry.side, error)) return false;
+                      entry.lut, entry.side, error, fuji_fourth_layer_mode)) return false;
     luts_.insert(luts_.begin(), std::move(entry));
     if (luts_.size() > kMaxLuts) luts_.pop_back();
     out = &luts_.front().lut;

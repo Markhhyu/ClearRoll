@@ -1,7 +1,10 @@
 #include "params.hpp"
 
 #include "camera_filters.hpp"
+#include "camera_ssf.hpp"
+#include "fuji_fourth_layer.hpp"
 #include "halation_psf.hpp"
+#include "silver_spectra.hpp"
 #include "spectral.hpp"
 
 #include <cmath>
@@ -285,6 +288,12 @@ const SchemaField kFields[] = {
     {"glare_model",              "print_render.glare.model",              S, PRINT, false, 0, 0, false},
     {"print_grain_amount",       "print_render.print_grain.amount",       F, PRINT, true, 0.0, 2.0, false},
     {"halation_base_material",   "film_render.halation.base_material",    S, SHOOT, false, 0, 0, false},
+    // Phase 3 industry-ceiling physics & calibration fields (immediately before preview_long_edge).
+    {"enlarger_callier_q",       "enlarger.callier_q",                    F, PRINT, true, 1.0, 1.6, false},
+    {"bw_silver_tone",           "print_render.bw_silver_tone",           S, PRINT, false, 0, 0, false},
+    {"camera_ssf_profile",       "camera.ssf_profile",                    S, SHOOT, false, 0, 0, false},
+    {"fuji_fourth_layer",        "film_render.fuji_fourth_layer",         S, SHOOT, false, 0, 0, false},
+    {"grain_model",              "film_render.grain.model",               S, SHOOT, false, 0, 0, false},
     // The app's *preview resolution*: the `live` tier's long edge, and so the
     // size every interactive edit renders at. PRINT layer, because it is a
     // decision about the canvas rather than about the film -- but it is one of
@@ -352,6 +361,7 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "enlarger.y_filter_neutral") return &p.enlarger.y_filter_neutral;
     if (path == "enlarger.preflash_exposure") return &p.enlarger.preflash_exposure;
     if (path == "enlarger.lens_blur") return &p.enlarger.lens_blur;
+    if (path == "enlarger.callier_q") return &p.enlarger.callier_q;
     if (path == "scanner.lens_blur") return &p.scanner.lens_blur;
     if (path == "scanner.unsharp_mask.sigma") return &p.scanner.unsharp_mask[0];
     if (path == "scanner.unsharp_mask.amount") return &p.scanner.unsharp_mask[1];
@@ -430,12 +440,16 @@ std::string* str_slot(Params& p, const std::string& path) {
     if (path == "io.viewing_illuminant") return &p.io.viewing_illuminant;
     if (path == "camera.auto_exposure_method") return &p.camera.auto_exposure_method;
     if (path == "camera.filter") return &p.camera.filter;
+    if (path == "camera.ssf_profile") return &p.camera.ssf_profile;
+    if (path == "film_render.fuji_fourth_layer") return &p.film_render.fuji_fourth_layer;
+    if (path == "film_render.grain.model") return &p.film_render.grain.model;
     if (path == "camera.diffusion_filter.filter_family") return &p.camera.diffusion_filter.filter_family;
     if (path == "camera.lens_aberrations.loca_sign") return &p.camera.lens_aberrations.loca_sign;
     if (path == "camera.scene_latitude.norm") return &p.camera.scene_latitude.norm;
     if (path == "camera.scene_curve") return &p.camera.scene_curve;
     if (path == "enlarger.dichroics") return &p.enlarger.dichroics;
     if (path == "print_render.paper_surface") return &p.print_render.paper_surface;
+    if (path == "print_render.bw_silver_tone") return &p.print_render.bw_silver_tone;
     if (path == "print_render.glare.model") return &p.print_render.glare.model;
     if (path == "film_render.halation.base_material") return &p.film_render.halation.base_material;
     if (path == "print_render.contrast_mask.scheme") return &p.print_render.contrast_mask.scheme;
@@ -500,6 +514,10 @@ bool is_known_glare_model(const std::string& model) {
 
 bool is_known_halation_base_material(const std::string& material) {
     return material == "auto" || material == "cta" || material == "pet";
+}
+
+bool is_known_grain_model(const std::string& model) {
+    return model == "physical_layers" || model == "boolean_disc";
 }
 
 bool is_known_scene_latitude_norm(const std::string& norm) {
@@ -698,6 +716,30 @@ bool validate_delta(const Json& delta, std::string& error, std::string& param) {
         if (kv.first == "halation_base_material" && !is_known_halation_base_material(v.as_string())) {
             error = "'halation_base_material' = '" + v.as_string() +
                     "' is not a known base material (auto, cta, pet)";
+            param = kv.first;
+            return false;
+        }
+        if (kv.first == "bw_silver_tone" && !is_known_bw_silver_tone(v.as_string())) {
+            error = "'bw_silver_tone' = '" + v.as_string() +
+                    "' is not a known B&W silver tone (neutral, warm_chlorobromide, cool_chloride, selenium_split)";
+            param = kv.first;
+            return false;
+        }
+        if (kv.first == "camera_ssf_profile" && !is_known_camera_ssf_profile(v.as_string())) {
+            error = "'camera_ssf_profile' = '" + v.as_string() +
+                    "' is not a known camera SSF profile";
+            param = kv.first;
+            return false;
+        }
+        if (kv.first == "fuji_fourth_layer" && !is_known_fuji_fourth_layer(v.as_string())) {
+            error = "'fuji_fourth_layer' = '" + v.as_string() +
+                    "' is not a known Fujifilm 4th-layer mode (auto, off, on)";
+            param = kv.first;
+            return false;
+        }
+        if (kv.first == "grain_model" && !is_known_grain_model(v.as_string())) {
+            error = "'grain_model' = '" + v.as_string() +
+                    "' is not a known grain model (physical_layers, boolean_disc)";
             param = kv.first;
             return false;
         }
@@ -1108,6 +1150,8 @@ bool digest(Params& p, const Json& neutral_filters, std::string& error) {
     if (p.settings.preview_mode) {
         p.enlarger.lens_blur = 0.0;
         p.film_render.dir_couplers.diffusion_size_um = 0.0;
+        p.film_render.dir_couplers.diffusion_samelayer_um = 0.0;
+        p.film_render.dir_couplers.diffusion_interlayer_um = 0.0;
         p.film_render.grain.active = false;
         p.film_render.grain.particle_area_um2 = 0.0;
         p.film_render.grain.blur = 0.0;
@@ -1141,6 +1185,8 @@ bool digest(Params& p, const Json& neutral_filters, std::string& error) {
         set3(p.film_render.halation.scatter_tail_um, 0.0, 0.0, 0.0);
         set3(p.film_render.halation.halation_first_sigma_um, 0.0, 0.0, 0.0);
         p.film_render.dir_couplers.diffusion_size_um = 0.0;
+        p.film_render.dir_couplers.diffusion_samelayer_um = 0.0;
+        p.film_render.dir_couplers.diffusion_interlayer_um = 0.0;
         p.film_render.grain.blur = 0.0;
         p.film_render.grain.blur_dye_clouds_um = 0.0;
         p.print_render.print_grain.clump_sigma_um = 0.0;

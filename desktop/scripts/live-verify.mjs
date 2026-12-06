@@ -721,6 +721,56 @@ async function main() {
           throw new Error('Phase 2 matte surface + 30s reciprocity did not move rendered pixels');
         }
 
+        // Phase 3: Camera SSF calibration + Fujifilm 4th cyan layer + Boolean random-disc grain
+        const verPhase3Film = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.setParams({
+            exposureTimeS: 0,
+            paperSurface: 'off',
+            cameraSsfProfile: 'sony_a7m4',
+            fujiFourthLayer: 'on',
+            grainModel: 'boolean_disc',
+          });
+          return v;
+        });
+        const phase3FilmState = await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verPhase3Film, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        if (
+          phase3FilmState.params.cameraSsfProfile !== 'sony_a7m4' ||
+          phase3FilmState.params.fujiFourthLayer !== 'on' ||
+          phase3FilmState.params.grainModel !== 'boolean_disc'
+        ) {
+          throw new Error('Phase 3 film parameters did not commit in live session');
+        }
+
+        // Phase 3: B&W Callier Q-factor + warm chlorobromide silver absorption spectra
+        const verPhase3Bw = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.selectFilmStock('kodak_tri_x_400');
+          globalThis.__CLEARROLL_TEST__.setParams({
+            grainModel: 'physical_layers',
+            cameraSsfProfile: 'off',
+            fujiFourthLayer: 'auto',
+            enlargerCallierQ: 1.35,
+            bwSilverTone: 'warm_chlorobromide',
+          });
+          return v;
+        });
+        const phase3BwState = await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [verPhase3Bw, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        if (
+          phase3BwState.params.enlargerCallierQ !== 1.35 ||
+          phase3BwState.params.bwSilverTone !== 'warm_chlorobromide'
+        ) {
+          throw new Error('Phase 3 B&W Callier Q / silver tone did not commit in live session');
+        }
+
         const verSlide = await page.evaluate(() => {
           const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
           globalThis.__CLEARROLL_TEST__.selectFilmStock('kodak_ektachrome_100');

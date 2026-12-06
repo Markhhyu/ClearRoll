@@ -156,7 +156,13 @@ def main() -> int:
     img, labs, usable, rows, cols = chart()
     _, _, h_in = lch(labs)
     pairs = PAIRS if args.pairs == "default" else [(f, p) for f in ALL_FILMS for p in ALL_PAPERS]
-    catalogued = {("kodak_portra_400", "kodak_portra_endura")}   # the table's pair: not this node's
+    idx_res = Path(args.resources) if args.resources else (Path(__file__).resolve().parents[1] / "resources")
+    idx_file = idx_res / "minilab" / "index.json"
+    if idx_file.is_file():
+        idx_json = json.loads(idx_file.read_text(encoding="utf-8"))
+        catalogued = {tuple(k.split("|", 1)) for k in idx_json.get("pairs", {}) if "|" in k}
+    else:
+        catalogued = {("kodak_portra_400", "kodak_portra_endura")}
     print(f"hue and lightness, {len(pairs)} pair(s), {int(usable.sum())} patches")
     worst_on, best_off = 0.0, 1e9
     for film, paper in pairs:

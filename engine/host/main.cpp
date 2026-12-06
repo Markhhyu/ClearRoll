@@ -1351,7 +1351,21 @@ Json m_open(const Request& q) {
     }
     Json opened;
     double open_ms = 0;
-    spk_session* handle = engine_open_staged(staged, delta, opened, open_ms);
+    std::string delta_with_hint = delta;
+    {
+        const std::string& mk = staged.decoded.probe.metadata.make;
+        const std::string& md = staged.decoded.probe.metadata.model;
+        if (!mk.empty() || !md.empty()) {
+            Json dj = Json::object();
+            if (!delta.empty()) {
+                std::string perr;
+                if (!Json::parse(delta, dj, perr) || !dj.is_object()) dj = Json::object();
+            }
+            dj.set("camera_model_hint", str(mk + " " + md));
+            delta_with_hint = dj.dump();
+        }
+    }
+    spk_session* handle = engine_open_staged(staged, delta_with_hint, opened, open_ms);
     Decoded& d = staged.decoded;
 
     auto s = std::make_shared<Session>();
