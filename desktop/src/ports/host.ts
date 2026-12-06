@@ -10,7 +10,7 @@ import type { Adjustments } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { HalfFramePair } from '@shared/pair';
-import type { DisplaySpace, HelloResult, HostState, OpenResult, ProbeResult, Tier, WireParams } from '@shared/protocol';
+import type { DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, Tier, WireParams } from '@shared/protocol';
 
 /** The one error a port call throws: the host's code, for callers to branch on. */
 export class HostCallError extends Error {
@@ -78,6 +78,7 @@ export interface HostPort {
   pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }>;
   thumbnail(path: string, longEdge: number, embeddedOnly?: boolean): Promise<HostImage>;
   probe(path: string): Promise<ProbeResult>;
+  prefetch?(items: PrefetchItem[]): Promise<void>;
   cancel(session: string, progressId: string): Promise<boolean>;
 }
 

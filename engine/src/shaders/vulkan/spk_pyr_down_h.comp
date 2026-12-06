@@ -1,0 +1,39 @@
+#version 450
+
+// spk_pyr_down_h.comp -- horizontal 6-tap binomial downsample for the diffusion
+// Gaussian pyramid, matching `core/diffusion_psf.cpp` (`down1`).
+// Kernel: [1, 5, 10, 10, 5, 1] / 32 on samples 2*j - 2 .. 2*j + 3 (clamped).
+// meta: {Hin, Win, Wout} where Wout = (Win + 1) / 2
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer In { float value[]; } in_data;
+layout(set = 0, binding = 1, std430) readonly buffer Meta { uint value[]; } meta;
+layout(set = 0, binding = 2, std430) writeonly buffer Out { float value[]; } out_data;
+
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+vec3 ld3(uint s) {
+    return vec3(in_data.value[3u * s], in_data.value[3u * s + 1u], in_data.value[3u * s + 2u]);
+}
+
+void main() {
+    uint i = spk_global_index();
+    uint Hin = meta.value[0], Win = meta.value[1], Wout = meta.value[2];
+    if (i >= Hin * Wout) return;
+    uint r = i / Wout, j = i % Wout;
+    uint row_base = r * Win;
+    int max_x = int(Win) - 1;
+    int fx = 2 * int(j) - 2;
+    const float c[6] = {
+        1.0 / 32.0, 5.0 / 32.0, 10.0 / 32.0, 10.0 / 32.0, 5.0 / 32.0, 1.0 / 32.0
+    };
+    vec3 s = vec3(0.0);
+    for (int t = 0; t < 6; ++t) {
+        uint xx = uint(clamp(fx + t, 0, max_x));
+        s += c[t] * ld3(row_base + xx);
+    }
+    out_data.value[3u * i] = s.x;
+    out_data.value[3u * i + 1u] = s.y;
+    out_data.value[3u * i + 2u] = s.z;
+}

@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { HelloResult, HostState } from '@shared/protocol';
+import { GEOMETRY_DEFAULT } from '@shared/geometry';
+import { ADJUSTMENTS_DEFAULT } from '@shared/adjustments';
+import { Host } from './client';
+import type { Transport } from './transport';
+
+const hello = {
+  protocol: 1,
+  host_version: '0.1.0',
+  build_info: 'test',
+  resources_dir: '',
+  backend: { api: 'vulkan', device_name: 'test' },
+  capabilities: null,
+  view_formats: ['rgba8', 'rgba16'],
+  view_options: ['no_film'],
+  prefetch: true,
+} as HelloResult;
+
+function mockTransport() {
+  let stateCb: ((s: HostState) => void) | null = null;
+  const stateSpy = vi.fn(async (): Promise<HostState> => ({ phase: 'ready', hello }));
+  const requestSpy = vi.fn(async (_method: string, params: Record<string, unknown>) => ({
+    result: {
+      image: { width: 2, height: 2, format: 'rgba8', color_space: 'sRGB', row_bytes: 8 },
+      tier: 'live',
+      print_cached: true,
+      generation: params.generation ?? 1,
+    },
+    payload: new Uint8Array(2 * 2 * 4),
+  }));
+  const restartSpy = vi.fn(async () => {});
+  const transport: Transport = {
+    kind: 'tauri',
+    request: requestSpy,
+    state: stateSpy,
+    onState: (cb) => { stateCb = cb; return () => { stateCb = null; }; },
+    onEvent: () => () => {},
+    restart: restartSpy,
+    diagnostics: async () => ({}),
+  };
+  return { transport, stateSpy, requestSpy, emitState: (s: HostState) => stateCb?.(s) };
+}
+
+describe('Host cached ready state & prefetch', () => {
+  it('reuses cached ready state across renderView calls and invalidates on state change or restart', async () => {
+    const { transport, stateSpy, requestSpy, emitState } = mockTransport();
+    const client = new Host(transport);
+    client.onState(() => {});
+
+    const opts = {
+      adjustments: ADJUSTMENTS_DEFAULT,
+      geometry: GEOMETRY_DEFAULT,
+      display: 'srgb' as const,
+      generation: 1,
+    };
+
+    await client.renderView('s1', 'live', { ...opts, format: 'rgba8' });
+    await client.renderView('s1', 'live', { ...opts, generation: 2, format: 'rgba8' });
+    expect(stateSpy).toHaveBeenCalledTimes(1);
+
+    emitState({ phase: 'restarting', reason: 'test', attempt: 1 });
+    await client.renderView('s1', 'live', { ...opts, generation: 3, format: 'rgba8' });
+    expect(stateSpy).toHaveBeenCalledTimes(2);
+
+    await client.restart();
+    await client.renderView('s1', 'live', { ...opts, generation: 4, format: 'rgba8' });
+    expect(stateSpy).toHaveBeenCalledTimes(3);
+    expect(requestSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it('forwards prefetch items to transport', async () => {
+    const { transport, requestSpy } = mockTransport();
+    const client = new Host(transport);
+    await client.prefetch([{ path: '/a.ARW', decode: { raw_mode: 'headroom' } }]);
+    expect(requestSpy).toHaveBeenCalledWith(
+      'prefetch',
+      { items: [{ path: '/a.ARW', decode: { raw_mode: 'headroom' } }] },
+      { timeoutMs: 5000 },
+    );
+  });
+});

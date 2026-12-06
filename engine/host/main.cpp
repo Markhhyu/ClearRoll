@@ -290,6 +290,19 @@ void need_engine() {
     if (!g.engine) throw HostError{"engine_error", "the engine did not start: " + g.engine_error};
 }
 
+bool memory_pressure() {
+#ifdef _WIN32
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof(m);
+    if (!GlobalMemoryStatusEx(&m)) return false;
+    constexpr uint64_t reserve = 512ull << 20;
+    return m.ullAvailPhys < std::max<uint64_t>(reserve, m.ullTotalPhys / 10) ||
+           m.ullAvailPageFile < reserve;
+#else
+    return false;
+#endif
+}
+
 Json parse_json(const char* text) {
     Json out;
     std::string error;
@@ -529,6 +542,7 @@ Json m_hello(const Request&) {
                           "scene_latitude", "overscan_geometry", "preview_stock_lut", "cancel", "progress", "open_pair", "update_pair",
                           "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model"})
         methods.push(str(m));
+    if (!g_pipeline_enabled) methods.push(str("prefetch"));
     r.set("methods", std::move(methods));
     Json view_formats = Json::array(); view_formats.push(str("rgba8")); view_formats.push(str("rgba16"));
     r.set("view_formats", std::move(view_formats));
@@ -546,12 +560,12 @@ Json m_hello(const Request&) {
     tiff_options.push(str("lzw")); tiff_options.push(str("deflate")); tiff_options.push(str("preview-page"));
     r.set("tiff_options", std::move(tiff_options));
     r.set("export_pipeline", Json(g_pipeline_enabled));
+    r.set("prefetch", Json(!g_pipeline_enabled));
     return r;
 }
 
 Json m_params_schema(const Request&) { need_engine(); return parse_json(spk_params_schema(g.engine)); }
 Json m_print_lut_catalog(const Request&) { need_engine(); return parse_json(spk_print_lut_catalog(g.engine)); }
-Json m_memory_report(const Request&) { need_engine(); return parse_json(spk_memory_report(g.engine)); }
 
 // RFC-013 §3: pay the per-stock-pair setup (tc_lut contraction, C_max
 // bisection, every kernel's first pipeline state) while the user is not
@@ -895,6 +909,284 @@ StagedDecode decode_frame_staged(const fs::path& path, const DecodeOptions& opti
     return staged;
 }
 
+// --- adjacent-photo background pre-decode -------------------------------------
+
+struct PrefetchKey {
+    std::string path;
+    std::string raw_mode = "compatible16";
+    std::optional<double> temperature_k, tint;
+    bool lens_correction = false;
+    uint64_t file_size = 0;
+    int64_t file_mtime = 0;
+
+    bool operator==(const PrefetchKey& o) const {
+        return path == o.path && raw_mode == o.raw_mode &&
+               temperature_k == o.temperature_k && tint == o.tint &&
+               lens_correction == o.lens_correction &&
+               file_size == o.file_size && file_mtime == o.file_mtime;
+    }
+};
+
+bool make_prefetch_key(const fs::path& path, const DecodeOptions& opts, PrefetchKey& out) {
+    std::error_code ec;
+    const uint64_t sz = fs::file_size(path, ec);
+    if (ec) return false;
+    const auto mt = fs::last_write_time(path, ec);
+    if (ec) return false;
+    out.path = path_utf8(path);
+    out.raw_mode = opts.raw_mode;
+    out.temperature_k = opts.temperature_k;
+    out.tint = opts.tint;
+    out.lens_correction = opts.lens_correction;
+    out.file_size = sz;
+    out.file_mtime = static_cast<int64_t>(mt.time_since_epoch().count());
+    return true;
+}
+
+class PrefetchManager {
+public:
+    static constexpr size_t kMaxEntries = 2;
+    static constexpr size_t kMaxBytes = 220ull << 20;
+
+    struct Target {
+        fs::path path;
+        DecodeOptions decode;
+    };
+
+    void start() {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (started_) return;
+        enabled_ = true;
+        started_ = true;
+        std::thread([this] { worker_loop(); }).detach();
+    }
+
+    size_t set_targets(std::vector<Target> targets) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!enabled_) return 0;
+        ++generation_;
+        pending_.clear();
+        if (targets.empty()) {
+            clear_cache_locked();
+            return 0;
+        }
+        if (memory_pressure()) {
+            clear_cache_locked();
+            return 0;
+        }
+        for (auto& t : targets) {
+            if (pending_.size() >= kMaxEntries) break;
+            if (pair_path(t.path)) continue;
+            t.decode.half_size = false;
+            PrefetchKey key;
+            if (!make_prefetch_key(t.path, t.decode, key)) continue;
+            // Already resident? Promote to MRU back and skip re-decoding.
+            bool resident = false;
+            for (auto it = cache_.begin(); it != cache_.end(); ++it) {
+                if (it->key == key) {
+                    Entry hit = std::move(*it);
+                    cache_.erase(it);
+                    cache_.push_back(std::move(hit));
+                    resident = true;
+                    break;
+                }
+            }
+            if (resident) continue;
+            if (has_in_flight_ && in_flight_key_ == key) continue;
+            pending_.push_back(std::move(t));
+        }
+        const size_t queued = pending_.size();
+        if (queued > 0) cv_.notify_one();
+        return queued;
+    }
+
+    void clear_if_pressure() {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!cache_.empty()) {
+            clear_cache_locked();
+            log_line(2, "prefetch cache cleared on memory pressure");
+        }
+    }
+
+    struct TakeResult {
+        bool hit = false;
+        StagedDecode staged;
+    };
+
+    struct ForegroundGuard {
+        PrefetchManager* mgr = nullptr;
+        ~ForegroundGuard() {
+            if (mgr) mgr->end_foreground();
+        }
+    };
+
+    TakeResult begin_open(const fs::path& path, const DecodeOptions& options, ForegroundGuard& guard) {
+        std::unique_lock<std::mutex> lock(mu_);
+        if (!enabled_) return {};
+        PrefetchKey key;
+        const bool have_key = make_prefetch_key(path, options, key);
+        if (have_key) {
+            if (auto hit = pop_cache_locked(key)) {
+                ++hits_;
+                return {true, std::move(*hit)};
+            }
+            if (has_in_flight_ && in_flight_key_ == key) {
+                // Join the in-flight background decode rather than starting a duplicate LibRaw unpack.
+                const uint64_t wait_gen = generation_;
+                done_cv_.wait(lock, [&] {
+                    return !has_in_flight_ || !(in_flight_key_ == key) || generation_ != wait_gen;
+                });
+                if (auto hit = pop_cache_locked(key)) {
+                    ++hits_;
+                    return {true, std::move(*hit)};
+                }
+            }
+        }
+        ++misses_;
+        ++generation_;
+        pending_.clear();
+        foreground_active_ = true;
+        guard.mgr = this;
+        return {};
+    }
+
+    struct Stats {
+        size_t bytes = 0;
+        size_t entries = 0;
+        uint64_t hits = 0;
+        uint64_t misses = 0;
+    };
+
+    Stats stats() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return {total_bytes_, cache_.size(), hits_, misses_};
+    }
+
+private:
+    struct Entry {
+        PrefetchKey key;
+        StagedDecode staged;
+        size_t bytes = 0;
+    };
+
+    static size_t estimate_bytes(const StagedDecode& s) {
+        size_t n = s.decoded.frame.rgb.size() * sizeof(float);
+        if (s.bayer) {
+            n += s.bayer->bayer.size() * sizeof(uint16_t);
+            n += s.bayer->clipped_pixels.size() * sizeof(uint32_t);
+        }
+        return n;
+    }
+
+    void end_foreground() {
+        std::lock_guard<std::mutex> lock(mu_);
+        foreground_active_ = false;
+        cv_.notify_one();
+    }
+
+    void clear_cache_locked() {
+        cache_.clear();
+        total_bytes_ = 0;
+    }
+
+    std::optional<StagedDecode> pop_cache_locked(const PrefetchKey& key) {
+        for (auto it = cache_.begin(); it != cache_.end(); ++it) {
+            if (it->key == key) {
+                total_bytes_ -= it->bytes;
+                StagedDecode staged = std::move(it->staged);
+                cache_.erase(it);
+                return staged;
+            }
+        }
+        return std::nullopt;
+    }
+
+    void worker_loop() {
+        for (;;) {
+            Target target;
+            PrefetchKey key;
+            uint64_t job_gen = 0;
+            {
+                std::unique_lock<std::mutex> lock(mu_);
+                cv_.wait(lock, [&] { return !foreground_active_ && !pending_.empty(); });
+                target = std::move(pending_.front());
+                pending_.pop_front();
+                if (memory_pressure()) {
+                    clear_cache_locked();
+                    pending_.clear();
+                    continue;
+                }
+                if (!make_prefetch_key(target.path, target.decode, key)) continue;
+                bool already = false;
+                for (const auto& e : cache_) {
+                    if (e.key == key) { already = true; break; }
+                }
+                if (already) continue;
+                has_in_flight_ = true;
+                in_flight_key_ = key;
+                job_gen = generation_;
+            }
+
+            StagedDecode staged;
+            bool ok = false;
+            try {
+                staged = decode_frame_staged(target.path, target.decode, false);
+                ok = true;
+            } catch (const std::exception& e) {
+                log_line(2, "prefetch skipped for " + key.path + ": " + e.what());
+            } catch (...) {
+            }
+
+            const size_t bytes = ok ? estimate_bytes(staged) : 0;
+            {
+                std::lock_guard<std::mutex> lock(mu_);
+                if (ok && job_gen == generation_ && !memory_pressure() && bytes > 0 && bytes <= kMaxBytes) {
+                    // Remove any duplicate before inserting as MRU back.
+                    (void)pop_cache_locked(key);
+                    while (!cache_.empty() &&
+                           (cache_.size() >= kMaxEntries || total_bytes_ + bytes > kMaxBytes)) {
+                        total_bytes_ -= cache_.front().bytes;
+                        cache_.pop_front();
+                    }
+                    cache_.push_back(Entry{key, std::move(staged), bytes});
+                    total_bytes_ += bytes;
+                    log_line(2, "prefetch cached " + key.path + " (" +
+                                    std::to_string(bytes >> 20) + " MiB)");
+                }
+                has_in_flight_ = false;
+                done_cv_.notify_all();
+            }
+        }
+    }
+
+    mutable std::mutex mu_;
+    std::condition_variable cv_, done_cv_;
+    bool enabled_ = false;
+    bool started_ = false;
+    bool foreground_active_ = false;
+    bool has_in_flight_ = false;
+    PrefetchKey in_flight_key_;
+    uint64_t generation_ = 0;
+    std::deque<Target> pending_;
+    std::deque<Entry> cache_;
+    size_t total_bytes_ = 0;
+    uint64_t hits_ = 0;
+    uint64_t misses_ = 0;
+} g_prefetch;
+
+Json m_memory_report(const Request&) {
+    need_engine();
+    Json r = parse_json(spk_memory_report(g.engine));
+    const auto st = g_prefetch.stats();
+    Json pf = Json::object();
+    pf.set("cache_bytes", number(double(st.bytes)));
+    pf.set("cache_entries", number(double(st.entries)));
+    pf.set("hits", number(double(st.hits)));
+    pf.set("misses", number(double(st.misses)));
+    r.set("prefetch", std::move(pf));
+    return r;
+}
+
 bool apply_gpu_lens_if_requested(spk_session* handle, const spkhost::GpuLensParams& p, std::string& error) {
     spk::view::LensCorrectParams gp;
     gp.orientation = p.orientation;
@@ -974,7 +1266,8 @@ spk_session* engine_open_staged(StagedDecode& staged, const std::string& delta, 
     return handle;
 }
 
-Json open_reply(const Session& s, const Decoded& d, const Json& opened, double open_ms) {
+Json open_reply(const Session& s, const Decoded& d, const Json& opened, double open_ms,
+                bool prefetch_hit = false, bool full_resolution = true) {
     Json r = Json::object();
     r.set("session", str(s.id));
     r.set("width", number(d.frame.width));
@@ -984,9 +1277,11 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
     r.set("params", opened.at("params"));
     r.set("detected_input", opened.at("detected_input"));
     r.set("output_color_space", str(s.output_space));
+    r.set("full_resolution", Json(full_resolution));
     Json timings = Json::object();
     timings.set("decode", number(d.decode_ms));
     timings.set("open", number(open_ms));
+    timings.set("prefetch_hit", Json(prefetch_hit));
     if (d.frame.raw_timings) {
         const auto& t = *d.frame.raw_timings;
         Json raw = Json::object();
@@ -1009,41 +1304,51 @@ Json m_open(const Request& q) {
     const fs::path path = utf8_path(require_string(q.params, "path"));
     const DecodeOptions options = decode_options(q.params.at("decode"));
     const Json& params = q.params.at("params");
-    // P1-3': decoding is about a second of CPU work that leaves the GPU idle,
-    // so the user's first render pays the GPU's boost-clock wake-up (measured
-    // ~180 ms cold against ~20 ms warm). The per-stock-pair setup is the same
-    // window: `spk_warm_up` builds the tc_lut/C_max tables and every kernel's
-    // first pipeline state, which `open` would otherwise pay after the decode.
-    // Overlap both with the decode; the loop stops the moment the frame is
-    // decoded, so the GPU is still hot when the worker renders it.
-    std::atomic<bool> decoded{false};
-    std::string warm_film, warm_print;
-    if (params.is_object()) {
-        warm_film = optional_string(params, "film_stock");
-        warm_print = optional_string(params, "print_stock");
-    }
-    std::thread warmer([&]() {
-        while (!decoded.load()) {
-            char* reply = nullptr;
-            spk_warm_up(g.engine, warm_film.empty() ? nullptr : warm_film.c_str(),
-                        warm_print.empty() ? nullptr : warm_print.c_str(), &reply);
-            if (reply) spk_string_free(reply);
-        }
-    });
-    struct JoinWarmer {
-        std::atomic<bool>& flag;
-        std::thread& th;
-        void finish() {
-            flag.store(true);
-            if (th.joinable()) th.join();
-        }
-        ~JoinWarmer() { finish(); }
-    } join_warmer{decoded, warmer};
+    PrefetchManager::ForegroundGuard fg_guard;
+    auto pre = g_prefetch.begin_open(path, options, fg_guard);
+    const bool prefetch_hit = pre.hit;
+    DecodeOptions effective_options = options;
+
     std::string delta;
     if (params.is_object()) delta = params.dump();
 
-    StagedDecode staged = decode_frame_staged(path, options, true);
-    join_warmer.finish();
+    StagedDecode staged;
+    if (prefetch_hit) {
+        staged = std::move(pre.staged);
+        staged.decoded.decode_ms = 0.0;
+        effective_options.half_size = false;
+        // Clear any pending/idle scratch before creating the new GPU session.
+        spk::view::trim_idle_memory(g.engine);
+    } else {
+        // P1-3': decoding is about a second of CPU work that leaves the GPU idle,
+        // so the user's first render pays the GPU's boost-clock wake-up (measured
+        // ~180 ms cold against ~20 ms warm). Overlap warm-up with the decode.
+        std::atomic<bool> decoded{false};
+        std::string warm_film, warm_print;
+        if (params.is_object()) {
+            warm_film = optional_string(params, "film_stock");
+            warm_print = optional_string(params, "print_stock");
+        }
+        std::thread warmer([&]() {
+            while (!decoded.load()) {
+                char* reply = nullptr;
+                spk_warm_up(g.engine, warm_film.empty() ? nullptr : warm_film.c_str(),
+                            warm_print.empty() ? nullptr : warm_print.c_str(), &reply);
+                if (reply) spk_string_free(reply);
+            }
+        });
+        struct JoinWarmer {
+            std::atomic<bool>& flag;
+            std::thread& th;
+            void finish() {
+                flag.store(true);
+                if (th.joinable()) th.join();
+            }
+            ~JoinWarmer() { finish(); }
+        } join_warmer{decoded, warmer};
+        staged = decode_frame_staged(path, options, true);
+        join_warmer.finish();
+    }
     Json opened;
     double open_ms = 0;
     spk_session* handle = engine_open_staged(staged, delta, opened, open_ms);
@@ -1056,7 +1361,7 @@ Json m_open(const Request& q) {
     s->height = d.frame.height;
     s->metadata = d.probe.metadata;
     s->raw_metadata = std::move(d.frame.raw_metadata);
-    s->decode = options;
+    s->decode = effective_options;
     s->output_space = output_space_of(opened.at("params"));
     if (staged.bayer) {
         s->bayer_cfa = staged.bayer->cfa;
@@ -1078,8 +1383,10 @@ Json m_open(const Request& q) {
                                  : " decode ";
     log_line(1, "open " + s->id + " " + s->path + " " + std::to_string(d.frame.width) + "x" +
                     std::to_string(d.frame.height) + mode_label + std::to_string(int(d.decode_ms)) +
-                    " ms, open " + std::to_string(int(open_ms)) + " ms" + raw_threads);
-    return open_reply(*s, d, opened, open_ms);
+                    " ms, open " + std::to_string(int(open_ms)) + " ms" +
+                    (prefetch_hit ? " (prefetch hit)" : "") + raw_threads);
+    const bool full_resolution = staged.bayer ? !staged.bayer->half_size : !effective_options.half_size;
+    return open_reply(*s, d, opened, open_ms, prefetch_hit, full_resolution);
 }
 
 
@@ -2803,19 +3110,6 @@ std::condition_variable g_queue_cv;
 std::deque<Request> g_queue;
 bool g_queue_closed = false;
 
-bool memory_pressure() {
-#ifdef _WIN32
-    MEMORYSTATUSEX m{};
-    m.dwLength = sizeof(m);
-    if (!GlobalMemoryStatusEx(&m)) return false;
-    constexpr uint64_t reserve = 512ull << 20;
-    return m.ullAvailPhys < std::max<uint64_t>(reserve, m.ullTotalPhys / 10) ||
-           m.ullAvailPageFile < reserve;
-#else
-    return false;
-#endif
-}
-
 // Profile roots are part of a render request, not the reader thread's
 // shared state. Missing or empty roots mean bundled profiles only.
 void apply_profile_roots(const Json& params) {
@@ -3044,7 +3338,10 @@ void worker() {
                 log_line(2, "idle memory trim: " + std::to_string(freed) + " device scratch bytes");
                 idle_trimmed = true;
             }
-            if (memory_pressure()) spk::view::trim_idle_memory(g.engine);
+            if (memory_pressure()) {
+                spk::view::trim_idle_memory(g.engine);
+                g_prefetch.clear_if_pressure();
+            }
             apply_profile_roots(q.params);
             dispatch(q);
         } catch (...) {
@@ -3122,6 +3419,32 @@ void reader() {
         if (q.method == "ping") { respond_ok(q.id, Json::object()); continue; }
         if (q.method == "cancel") {
             try { handle_cancel(q); } catch (const std::exception& e) { respond_error(q.id, "internal", e.what()); }
+            continue;
+        }
+        if (q.method == "prefetch") {
+            if (g_pipeline_enabled) {
+                respond_error(q.id, "unsupported", "prefetch is unavailable on pipeline worker hosts");
+                continue;
+            }
+            try {
+                const Json& items = q.params.at("items");
+                if (!items.is_array()) throw HostError{"bad_request", "items must be an array"};
+                std::vector<PrefetchManager::Target> targets;
+                for (const Json& item : items.items()) {
+                    if (!item.is_object()) throw HostError{"bad_request", "prefetch item must be an object"};
+                    const fs::path path = utf8_path(require_string(item, "path"));
+                    const DecodeOptions opts = decode_options(item.at("decode"));
+                    targets.push_back({path, opts});
+                }
+                const size_t queued = g_prefetch.set_targets(std::move(targets));
+                Json res = Json::object();
+                res.set("queued", number(double(queued)));
+                respond_ok(q.id, std::move(res));
+            } catch (const HostError& e) {
+                respond_error(q.id, e.code, e.message);
+            } catch (const std::exception& e) {
+                respond_error(q.id, "internal", e.what());
+            }
             continue;
         }
         if (q.method == "shutdown") {
@@ -3214,6 +3537,8 @@ int main(int argc, char** argv) {
             },
             dispatch_error);
         log_line(1, "pipelined batch mode enabled (2 decode, 1 GPU, 2 encode)");
+    } else {
+        g_prefetch.start();
     }
     std::thread work(worker);
     reader();   // never returns: exits through quit()

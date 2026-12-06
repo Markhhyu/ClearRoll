@@ -1,0 +1,199 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { encodeSidecar, newSidecar } from '@shared/sidecar';
+import type { HelloResult } from '@shared/protocol';
+import type { RenderReply } from '../host/client';
+import type * as SessionModule from './session';
+
+const fake = vi.hoisted(() => ({
+  open: vi.fn(),
+  close: vi.fn(async () => {}),
+  redecode: vi.fn(),
+  renderView: vi.fn(),
+  renderSource: vi.fn(),
+  prefetch: vi.fn(async () => {}),
+  setParams: vi.fn(async () => ({})),
+  load: vi.fn<(p: string) => Promise<unknown>>(),
+  profileRoots: vi.fn(async () => ['']),
+}));
+
+vi.mock('../ports/host', () => ({
+  HostCallError: class extends Error { code = 'err'; },
+  hostPort: () => ({
+    open: fake.open,
+    close: fake.close,
+    redecode: fake.redecode,
+    renderView: fake.renderView,
+    renderSource: fake.renderSource,
+    prefetch: fake.prefetch,
+    setParams: fake.setParams,
+    setProfileRoots: fake.profileRoots,
+    thumbnail: async () => { throw new Error('no embedded'); },
+  }),
+}));
+
+vi.mock('../ports/packs', () => ({
+  packPort: () => ({ profileRoots: fake.profileRoots }),
+}));
+
+vi.mock('../platform', () => ({
+  platform: () => ({
+    log: vi.fn(),
+    sidecarLoad: fake.load,
+    sidecarSave: async () => '',
+    pairLoad: async () => ({ left: null, right: null }),
+    setTitle: async () => {},
+  }),
+  baseName: (p: string) => p.split('/').pop()!,
+  dirName: (p: string) => p.slice(0, p.lastIndexOf('/')),
+}));
+
+const hello: HelloResult = {
+  protocol: 1,
+  host_version: '0.1.0',
+  build_info: 'test',
+  resources_dir: '',
+  backend: { api: 'vulkan', device_name: 'test' },
+  capabilities: null,
+  methods: ['open', 'redecode', 'render_view', 'render_source', 'prefetch'],
+  prefetch: true,
+  view_formats: ['rgba8', 'rgba16'],
+};
+
+const frameReply = (tier: 'live' | 'full'): RenderReply => ({
+  width: 6,
+  height: 4,
+  data: new Uint8Array(6 * 4 * (tier === 'full' ? 8 : 4)),
+  format: tier === 'full' ? 'rgba16' : 'rgba8',
+  colorSpace: 'sRGB',
+  tier,
+  reprinted: true,
+  ms: 1,
+});
+
+describe('adjacent photo background prefetch', () => {
+  let session: typeof SessionModule;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    vi.clearAllMocks();
+    vi.stubGlobal('window', { addEventListener: vi.fn() });
+    fake.load.mockImplementation(async (p: string) => {
+      const sc = newSidecar();
+      sc.params = { ...sc.params, filmEdge: { ...sc.params.filmEdge, seeded: true } };
+      if (p.endsWith('03.ARW')) {
+        sc.decode = {
+          ...sc.decode,
+          whiteBalance: 'Custom',
+          temperature: 6200,
+          tint: 12,
+          lensCorrection: true,
+        };
+      }
+      return encodeSidecar(sc);
+    });
+    fake.open.mockResolvedValue({
+      session: 's1',
+      width: 7028,
+      height: 4688,
+      kind: 'raw',
+      metadata: {},
+      params: {},
+    });
+    fake.redecode.mockResolvedValue({
+      session: 's1',
+      width: 7028,
+      height: 4688,
+      kind: 'raw',
+      metadata: {},
+      params: {},
+    });
+    fake.renderView.mockImplementation(async (_sid: string, tier: 'live' | 'full') => frameReply(tier));
+    fake.renderSource.mockResolvedValue(frameReply('live'));
+    session = await import('./session');
+    session.sessionStore.setState({
+      hello,
+      hostState: { phase: 'ready', hello },
+      frames: [
+        { path: '/roll/01.ARW', name: '01.ARW', size: 1, mtime_ms: 1 },
+        { path: '/roll/02.ARW', name: '02.ARW', size: 1, mtime_ms: 1 },
+        { path: '/roll/03.ARW', name: '03.ARW', size: 1, mtime_ms: 1 },
+        { path: '/roll/pair.spektrapair', name: 'pair.spektrapair', size: 1, mtime_ms: 1 },
+      ],
+    });
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('prefetches adjacent N+1 and N-1 neighbors with their sidecar decode options when idle', async () => {
+    await session.select('/roll/02.ARW');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fake.prefetch).toHaveBeenCalledTimes(1);
+    expect(fake.prefetch).toHaveBeenCalledWith([
+      {
+        path: '/roll/03.ARW',
+        decode: expect.objectContaining({
+          white_balance: { mode: 'custom', temperature_k: 6200, tint: 12 },
+          lens_correction: true,
+        }),
+      },
+      {
+        path: '/roll/01.ARW',
+        decode: expect.objectContaining({ white_balance: { mode: 'as_shot' } }),
+      },
+    ]);
+  });
+
+  it('skips half-frame .spektrapair neighbors', async () => {
+    await session.select('/roll/03.ARW');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fake.prefetch).toHaveBeenCalledTimes(1);
+    expect(fake.prefetch).toHaveBeenCalledWith([
+      {
+        path: '/roll/02.ARW',
+        decode: expect.objectContaining({ white_balance: { mode: 'as_shot' } }),
+      },
+    ]);
+  });
+
+  it('skips redundant redecode when open replies full_resolution / prefetch_hit', async () => {
+    fake.open.mockResolvedValueOnce({
+      session: 's1',
+      width: 7028,
+      height: 4688,
+      kind: 'raw',
+      metadata: {},
+      params: {},
+      full_resolution: true,
+      timings_ms: { decode: 0, open: 120, prefetch_hit: true },
+    });
+    await session.select('/roll/02.ARW');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fake.redecode).not.toHaveBeenCalled();
+  });
+
+  it('cancels stale prefetch if selection moves while idle sidecar loads are pending', async () => {
+    let releaseSidecar!: (v: unknown) => void;
+    fake.load.mockImplementation(async (p: string) => {
+      if (p.endsWith('02.ARW')) {
+        return new Promise((resolve) => {
+          releaseSidecar = resolve;
+        });
+      }
+      const sc = newSidecar();
+      sc.params = { ...sc.params, filmEdge: { ...sc.params.filmEdge, seeded: true } };
+      return encodeSidecar(sc);
+    });
+    await session.select('/roll/01.ARW');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fake.prefetch).not.toHaveBeenCalled();
+    await session.select('/roll/03.ARW');
+    releaseSidecar(null);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fake.prefetch).not.toHaveBeenCalled();
+  });
+});

@@ -174,6 +174,10 @@ constexpr KernelSpec kKernels[] = {
     {"spk_lens_line", 9, kWorkgroup},
     {"spk_lens_vignette", 4, kWorkgroup},
     {"spk_lens_warp", 6, kWorkgroup},
+    // Diffusion Gaussian pyramid (ported from diffusion_psf::fit_pyramid basis).
+    {"spk_pyr_down_h", 3, kWorkgroup},
+    {"spk_pyr_down_v", 3, kWorkgroup},
+    {"spk_pyr_up_acc", 5, kWorkgroup},
     // The Decode curve (ported from the macOS 2.x line).
     {"spk_scene_curve", 5, kWorkgroup},
     // P2-1: fused pointwise kernels.

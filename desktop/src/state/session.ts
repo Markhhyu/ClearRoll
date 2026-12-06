@@ -358,6 +358,41 @@ export function setPreviewLibraryVisible(visible: boolean) {
   resumePreviewsWhenIdle();
 }
 
+let prefetchGeneration = 0;
+let lastPrefetchSignature: string | null = null;
+
+function cancelAdjacentPrefetch() {
+  prefetchGeneration++;
+  lastPrefetchSignature = null;
+}
+
+async function scheduleAdjacentPrefetch() {
+  const s = get();
+  const port = hostPort();
+  if (!port.prefetch || (!s.hello?.prefetch && !s.hello?.methods?.includes('prefetch'))) return;
+  if (s.batchExporting || s.developing || s.redecoding || s.exportOpen || !s.selection || s.frames.length < 2) return;
+  const idx = s.frames.findIndex((f) => f.path === s.selection);
+  if (idx < 0) return;
+  const candidatePaths = [s.frames[idx + 1]?.path, s.frames[idx - 1]?.path]
+    .filter((p): p is string => !!p && p !== s.selection && !isPairPath(p));
+  const uniquePaths = Array.from(new Set(candidatePaths));
+  if (!uniquePaths.length) return;
+  const sel = s.selection;
+  const gen = ++prefetchGeneration;
+  const items: { path: string; decode?: object | null }[] = [];
+  for (const p of uniquePaths) {
+    const raw = await platform().sidecarLoad(p).catch(() => null);
+    if (gen !== prefetchGeneration || get().selection !== sel || get().batchExporting) return;
+    const sc = raw ? decodeSidecar(raw) : newSidecar();
+    const decode = decodeWire(sc.decode, isRawPath(p));
+    items.push(decode ? { path: p, decode } : { path: p });
+  }
+  const signature = `${sel}|${JSON.stringify(items)}`;
+  if (signature === lastPrefetchSignature) return;
+  lastPrefetchSignature = signature;
+  await port.prefetch(items).catch(() => {});
+}
+
 function resumePreviewsWhenIdle() {
   // The visible filmstrip can resume after an edit settles. Only the bulk
   // camera-preview prebuild must wait for the Library.
@@ -365,7 +400,10 @@ function resumePreviewsWhenIdle() {
     const s = get();
     return !s.developing && !s.redecoding && !s.batchExporting
       && !s.exportOpen && !originalInFlight && s.hostState.phase === 'ready';
-  }, () => thumbs.setPaused?.(false), () => previewLibraryVisible);
+  }, () => {
+    thumbs.setPaused?.(false);
+    void scheduleAdjacentPrefetch();
+  }, () => previewLibraryVisible);
 }
 function queueImportPreviews() {
   const s = get();
@@ -1724,6 +1762,7 @@ async function setLibrary(
   options: { preserveActive?: boolean; picked?: string[] } = {},
 ) {
   foregroundWork();
+  cancelAdjacentPrefetch();
   importPreviews.cancel();
   files = frameOrder.apply(folder, files);
   await flushSave();
@@ -1838,6 +1877,7 @@ export function saveFrameOrder() {
 
 async function closeEngineSession() {
   const sid = get().engineSession;
+  cancelAdjacentPrefetch();
   set({ engineSession: null });
   sentParams = null;
   sentPair = null;
@@ -1907,6 +1947,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
   if (!options.externalReload && path === prior.selection && prior.engineSession) return;
   const gen = frameOpen.begin();
   foregroundWork();
+  cancelAdjacentPrefetch();
   importPreviews.setCurrent(path);
   thumbs.setPaused?.(true);
   openTrace = { generation: gen, path, origin: 'select', started: performance.now() };
@@ -2207,6 +2248,7 @@ async function develop(path: string, gen: number) {
     sentParams = params;
     sentPair = openingPair ? JSON.stringify(pairWithMeterReadings(openingPair, openingPair, r.pair_info, params.autoExposureMethod)) : null;
     if (openingPair) adoptPairMeterReadings(openingPair, r.pair_info, params.autoExposureMethod);
+    if (staged && (r.full_resolution || r.timings_ms?.prefetch_hit)) staged = false;
     pendingFullDecode = staged ? r.session : null;
     sentDecode = staged ? null : JSON.stringify(decode);
     set({ engineSession: r.session, nativeSize: { width: r.width, height: r.height }, metadata: r.metadata, pairInfo: r.pair_info ?? null, frameKind: r.kind ?? (isRawPath(path) ? 'raw' : null) });

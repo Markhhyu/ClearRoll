@@ -163,6 +163,39 @@ int main() {
         }
     }
 
+    // --- Gaussian pyramid LSF fit at 33 MP full-frame pixel pitch (~5.1 um/px) ---
+    {
+        spk::diffusion::Psf psf;
+        spk::diffusion::build_psf(params("black_pro_mist", 0.5, 1.0, 0.3), psf, error);
+        const double um_per_px = 36000.0 / 7028.0;
+        double max_l = 0.0;
+        for (const auto& e : psf.exps) max_l = std::max(max_l, e.lambda_um / um_per_px);
+        const int X = int(std::ceil(6.0 * max_l));
+        std::vector<double> target[3];
+        for (int c = 0; c < 3; ++c) target[c].assign(size_t(X + 1), 0.0);
+        for (const auto& e : psf.exps) {
+            const double lk = e.lambda_um / um_per_px;
+            for (int x = 0; x <= X; ++x) {
+                const double v = spk::diffusion::exp_lsf_cell(double(x), lk);
+                for (int c = 0; c < 3; ++c) target[c][size_t(x)] += e.weight[c] * v;
+            }
+        }
+        spk::diffusion::PyramidFit fit;
+        spk::diffusion::fit_pyramid(target, 10, fit, 1, 0, nullptr);
+        check(fit.levels >= 6 && fit.levels <= 10, "pyramid fit selects expected depth: " + std::to_string(fit.levels));
+        for (int c = 0; c < 3; ++c) {
+            double mass = 0.0;
+            bool nonneg = true;
+            for (int k = 0; k <= fit.levels; ++k) {
+                mass += fit.a[size_t(k)][size_t(c)];
+                if (fit.a[size_t(k)][size_t(c)] < -1e-12) nonneg = false;
+            }
+            check(nonneg, "pyramid fit weights non-negative channel " + std::to_string(c));
+            check(near(mass, 1.0, 1e-3), "pyramid fit channel " + std::to_string(c) + " mass near 1");
+            check(fit.lsf_rms[c] < 0.02, "pyramid fit channel " + std::to_string(c) + " lsf_rms < 0.02 (" + std::to_string(fit.lsf_rms[c]) + ")");
+        }
+    }
+
     if (failures == 0) std::printf("\nall checks passed\n");
     else std::printf("\n%d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
