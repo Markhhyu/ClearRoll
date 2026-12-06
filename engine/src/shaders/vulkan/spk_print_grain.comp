@@ -1,0 +1,38 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "spk_rng.glsl"
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) readonly buffer In { float dens[]; };
+layout(std430, binding = 1) readonly buffer Params { float p[]; };
+layout(std430, binding = 2) readonly buffer Meta { uint meta[]; };
+layout(std430, binding = 3) writeonly buffer Out { float delta[]; };
+
+// Print paper / 2383 micro-granularity: zero-mean density-dependent draw in
+// print dye density space, keyed by global frame pixel coordinate so strips
+// remain bit-identical to whole-frame execution.
+// p: [0..2] rms[R,G,B], [3..5] dmax[R,G,B], [6] amount, [7] is_bw.
+// meta: [0] width, [1] height, [2] band_row0, [3] seed.
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+void main() {
+    uint i = spk_global_index();
+    uint w = meta[0], h = meta[1], row0 = meta[2], seed = meta[3];
+    uint n = w * h;
+    if (i >= n) return;
+    uint y = i / w + row0;
+    uint x = i % w;
+    uint coord_id = y * w + x;
+    float amount = p[6];
+    bool monochrome = p[7] > 0.5;
+    for (uint ch = 0u; ch < 3u; ++ch) {
+        float d = max(dens[3u * i + ch], 0.0);
+        float dmax = max(p[3u + ch], 0.5);
+        float u = clamp(d / dmax, 0.0, 1.2);
+        // Granularity grows gently from paper base (0.04 floor) through mid-densities
+        // and softens near Dmax as dye clouds coalesce.
+        float env = sqrt(max(0.04 + 1.35 * u * (1.0 - 0.35 * min(u, 1.0)), 0.04));
+        Rng rng = rng_init(coord_id, monochrome ? 500u : (500u + ch), seed);
+        delta[3u * i + ch] = amount * p[ch] * env * rng_normal(rng);
+    }
+}

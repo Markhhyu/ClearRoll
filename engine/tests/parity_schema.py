@@ -378,6 +378,23 @@ NATIVE_ONLY = {
         "path": "enlarger.dichroics", "type": "str", "layer": "print",
         "default": "custom", "live": False, "range": None,
     },
+    # Phase 2 micro-texture & optics fields.
+    "paper_surface": {
+        "path": "print_render.paper_surface", "type": "str", "layer": "print",
+        "default": "off", "live": False, "range": None,
+    },
+    "glare_model": {
+        "path": "print_render.glare.model", "type": "str", "layer": "print",
+        "default": "veiling_psf", "live": False, "range": None,
+    },
+    "print_grain_amount": {
+        "path": "print_render.print_grain.amount", "type": "float", "layer": "print",
+        "default": 0.0, "live": False, "range": [0.0, 2.0],
+    },
+    "halation_base_material": {
+        "path": "film_render.halation.base_material", "type": "str", "layer": "shoot",
+        "default": "auto", "live": False, "range": None,
+    },
 }
 
 

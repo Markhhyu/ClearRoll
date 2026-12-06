@@ -2743,13 +2743,19 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         if (!load_profile(engine->resources_dir, fresh.film_stock, fresh.film, error, &engine->profile_roots)) {
             g_error = error; return SPK_ERR_USER;
         }
+        const bool refresh_halation = delta.has("antihalation_removed") ||
+                                      delta.has("halation_base_material") ||
+                                      delta.has("film_format_mm");
         apply_delta(fresh, delta);
-        if (delta.has("antihalation_removed")) apply_halation_preset(fresh);
+        if (refresh_halation) apply_halation_preset(fresh);
     } else {
+        const bool refresh_halation = delta.has("antihalation_removed") ||
+                                      delta.has("halation_base_material") ||
+                                      delta.has("film_format_mm");
         apply_delta(session->params, delta);
         // The one field whose meaning is a preset rather than a number: no
         // digest runs on this path, so the preset is re-read here.
-        if (delta.has("antihalation_removed")) apply_halation_preset(session->params);
+        if (refresh_halation) apply_halation_preset(session->params);
     }
 
     if (stock_change || process_change)

@@ -66,6 +66,29 @@ describe('the wire', () => {
     expect(row).toMatchObject({ value: 16, layer: 'shoot' });
   });
 
+  it('encodes and validates Phase 2 surface, glare model, print grain and halation base fields', () => {
+    const decoded = decodeFilmParams({
+      paperSurface: 'baryta',
+      glareModel: 'legacy',
+      printGrainAmount: 5,
+      halationBaseMaterial: 'pet',
+    });
+    expect(decoded.paperSurface).toBe('baryta');
+    expect(decoded.glareModel).toBe('legacy');
+    expect(decoded.printGrainAmount).toBe(2);
+    expect(decoded.halationBaseMaterial).toBe('pet');
+    expect(decodeFilmParams({ paperSurface: 'bad', glareModel: 'bad', halationBaseMaterial: 'bad' })).toMatchObject({
+      paperSurface: 'off',
+      glareModel: 'veiling_psf',
+      halationBaseMaterial: 'auto',
+    });
+    const rows = new Map(wire(decoded, ALL_FEATURES).map((f) => [f.name, f]));
+    expect(rows.get('paper_surface')).toMatchObject({ value: 'baryta', layer: 'print' });
+    expect(rows.get('glare_model')).toMatchObject({ value: 'legacy', layer: 'print' });
+    expect(rows.get('print_grain_amount')).toMatchObject({ value: 2, layer: 'print' });
+    expect(rows.get('halation_base_material')).toMatchObject({ value: 'pet', layer: 'shoot' });
+  });
+
   it('sends the Decode curve as one five-row table, and nothing when it is the identity', () => {
     const rows = new Map(wire(FILM_PARAMS_DEFAULT).map((f) => [f.name, f]));
     expect(rows.get('scene_curve')?.value).toBe('');

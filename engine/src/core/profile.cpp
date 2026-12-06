@@ -60,6 +60,8 @@ bool Profile::from_json(const Json& root, std::string& error) {
     info.use = str_or(in, "use", "still");
     info.antihalation = str_or(in, "antihalation", "weak");
     info.target_print = str_or(in, "target_print", "");
+    info.base_material = str_or(in, "base_material", "");
+    info.base_thickness_um = in.at("base_thickness_um").as_double(0.0);
     info.channel_model = str_or(in, "channel_model", "color");
     info.densitometer = str_or(in, "densitometer", "status_M");
     info.log_sensitivity_density_over_min = in.at("log_sensitivity_density_over_min").as_double(0.2);

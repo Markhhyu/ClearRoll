@@ -280,6 +280,11 @@ const SchemaField kFields[] = {
     {"viewing_illuminant",       "io.viewing_illuminant",                 S, PRINT, false, 0, 0, false},
     {"enlarger_lens_blur",       "enlarger.lens_blur",                    F, PRINT, true, 0.0, 10.0, false},
     {"enlarger_dichroics",       "enlarger.dichroics",                    S, PRINT, false, 0, 0, false},
+    // Phase 2 micro-texture & optics fields (placed immediately before preview_long_edge).
+    {"paper_surface",            "print_render.paper_surface",            S, PRINT, false, 0, 0, false},
+    {"glare_model",              "print_render.glare.model",              S, PRINT, false, 0, 0, false},
+    {"print_grain_amount",       "print_render.print_grain.amount",       F, PRINT, true, 0.0, 2.0, false},
+    {"halation_base_material",   "film_render.halation.base_material",    S, SHOOT, false, 0, 0, false},
     // The app's *preview resolution*: the `live` tier's long edge, and so the
     // size every interactive edit renders at. PRINT layer, because it is a
     // decision about the canvas rather than about the film -- but it is one of
@@ -376,6 +381,7 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "film_render.date_imprint.inset_x") return &p.film_render.date_imprint.inset_x;
     if (path == "film_render.date_imprint.inset_y") return &p.film_render.date_imprint.inset_y;
     if (path == "print_render.glare.amount") return &p.print_render.glare.amount;
+    if (path == "print_render.print_grain.amount") return &p.print_render.print_grain.amount;
     return nullptr;
 }
 
@@ -429,6 +435,9 @@ std::string* str_slot(Params& p, const std::string& path) {
     if (path == "camera.scene_latitude.norm") return &p.camera.scene_latitude.norm;
     if (path == "camera.scene_curve") return &p.camera.scene_curve;
     if (path == "enlarger.dichroics") return &p.enlarger.dichroics;
+    if (path == "print_render.paper_surface") return &p.print_render.paper_surface;
+    if (path == "print_render.glare.model") return &p.print_render.glare.model;
+    if (path == "film_render.halation.base_material") return &p.film_render.halation.base_material;
     if (path == "print_render.contrast_mask.scheme") return &p.print_render.contrast_mask.scheme;
     if (path == "film_render.overscan.format") return &p.film_render.overscan.format;
     if (path == "film_render.overscan.mode") return &p.film_render.overscan.mode;
@@ -479,6 +488,19 @@ bool is_known_exposure_method(const std::string& method) {
 }
 
 bool is_known_contrast_mask_scheme(const std::string& scheme) { return scheme == "gaussian"; }
+
+bool is_known_paper_surface(const std::string& surface) {
+    return surface == "off" || surface == "glossy" || surface == "baryta" ||
+           surface == "lustre" || surface == "matte";
+}
+
+bool is_known_glare_model(const std::string& model) {
+    return model == "veiling_psf" || model == "legacy";
+}
+
+bool is_known_halation_base_material(const std::string& material) {
+    return material == "auto" || material == "cta" || material == "pet";
+}
 
 bool is_known_scene_latitude_norm(const std::string& norm) {
     return norm == "power" || norm == "y" || norm == "max";
@@ -661,6 +683,24 @@ bool validate_delta(const Json& delta, std::string& error, std::string& param) {
             param = kv.first;
             return false;
         }
+        if (kv.first == "paper_surface" && !is_known_paper_surface(v.as_string())) {
+            error = "'paper_surface' = '" + v.as_string() +
+                    "' is not a known paper surface (off, glossy, baryta, lustre, matte)";
+            param = kv.first;
+            return false;
+        }
+        if (kv.first == "glare_model" && !is_known_glare_model(v.as_string())) {
+            error = "'glare_model' = '" + v.as_string() +
+                    "' is not a known glare model (veiling_psf, legacy)";
+            param = kv.first;
+            return false;
+        }
+        if (kv.first == "halation_base_material" && !is_known_halation_base_material(v.as_string())) {
+            error = "'halation_base_material' = '" + v.as_string() +
+                    "' is not a known base material (auto, cta, pet)";
+            param = kv.first;
+            return false;
+        }
         if (f->has_range) {
             const double d = v.as_double();
             if (!(d >= f->lo && d <= f->hi)) {
@@ -740,11 +780,12 @@ void set2(double dst[2], double a, double b) { dst[0] = a; dst[1] = b; }
 // anti-halation layer shows that geometry only in the residual return, so `t`
 // pulls the ratio toward isotropic: 0.25 for a strong layer (measured strong
 // Ektar 130/110/100 um), 0.5 for a weak one, 1 for a layer that is not there.
-void halation_channel_shape(double t, double out[3]) {
+void halation_channel_shape(double t, int base_idx, int ah_idx, double out[3]) {
     double mean[kBackReflectionComponents][3] = {};
     for (int k = 0; k < kBackReflectionComponents; ++k)
         for (int c = 0; c < 3; ++c)
-            mean[k][c] = kBackReflectionWeight[k][c] * kBackReflectionSigmaOverBase[k][c];
+            mean[k][c] = kHalationPsfWeight[base_idx][ah_idx][k][c] *
+                         kHalationPsfSigma[base_idx][ah_idx][k][c];
     double r[3] = {0, 0, 0};
     for (int k = 0; k < kBackReflectionComponents; ++k)
         for (int c = 0; c < 3; ++c) r[c] += mean[k][c];
@@ -774,31 +815,62 @@ void apply_halation_preset(Params& p) {
     const std::string& use = p.film.info.use;
     const std::string ah = p.film_render.halation.antihalation_removed ? std::string("no")
                                                                        : p.film.info.antihalation;
-    // 1.3.4, the owner's decision: the back-reflection model is the film's own
-    // -- a profile tagged `no` (CineStill 800T) -- and not the switch. A film
-    // with its layer switched off (`antihalation_removed`) keeps the 1.3.3
-    // Gaussian `no` preset, so every saved edit renders as it did.
     const bool own_no = p.film.info.antihalation == "no";
     const double sigma = use == "cine" ? 50.0 : 65.0;
+
+    // Phase 2: resolve base material (CTA n=1.48 vs PET Estar n=1.65) and
+    // physical thickness (um). Sheet film (>= 90 mm) uses Estar PET 178 um;
+    // roll PET uses 102 um; CTA cine uses 120 um; CTA still uses 125 um.
+    int base_idx = 0;
+    if (p.film_render.halation.base_material == "pet") base_idx = 1;
+    else if (p.film_render.halation.base_material == "cta") base_idx = 0;
+    else if (p.film.info.base_material == "pet") base_idx = 1;
+    else if (p.film.info.base_material == "cta") base_idx = 0;
+    else if (p.camera.film_format_mm >= 90.0) base_idx = 1;
+    else base_idx = 0;
+
+    double base_d_um = (base_idx == 1)
+        ? (p.camera.film_format_mm >= 90.0 ? 178.0 : 102.0)
+        : (use == "cine" ? 120.0 : (own_no ? 120.0 : 125.0));
+    if (p.film_render.halation.base_material == "auto" && p.film.info.base_thickness_um > 0.0)
+        base_d_um = p.film.info.base_thickness_um;
+    p.film_render.halation.back_reflection_base = base_idx;
+    p.film_render.halation.base_thickness_um = base_d_um;
+
+    int ah_idx = 0;
     double s0, s1, s2;
     double shape[3] = {1, 1, 1};
-    if (ah == "strong") { s0 = 0.015; s1 = 0.005; s2 = 0.0; halation_channel_shape(0.25, shape); }
-    else if (ah == "weak") { s0 = 0.08; s1 = 0.02; s2 = 0.0; halation_channel_shape(0.5, shape); }
-    else if (ah == "no" && own_no) { s0 = kBackReflectionStrength[0]; s1 = kBackReflectionStrength[1]; s2 = kBackReflectionStrength[2]; halation_channel_shape(1.0, shape); }
-    else if (ah == "no") { s0 = 0.30; s1 = 0.10; s2 = 0.015; halation_channel_shape(1.0, shape); }
-    else return;   // an unknown tag leaves the defaults, as the dict lookup does
+    if (ah == "strong") {
+        ah_idx = 2;
+        s0 = 0.015; s1 = 0.005; s2 = 0.0;
+        halation_channel_shape(0.25, base_idx, ah_idx, shape);
+    } else if (ah == "weak") {
+        ah_idx = 1;
+        s0 = 0.08; s1 = 0.02; s2 = 0.0;
+        halation_channel_shape(0.5, base_idx, ah_idx, shape);
+    } else if (ah == "no" && own_no) {
+        ah_idx = 0;
+        s0 = kBackReflectionStrength[0]; s1 = kBackReflectionStrength[1]; s2 = kBackReflectionStrength[2];
+        halation_channel_shape(1.0, base_idx, ah_idx, shape);
+    } else if (ah == "no") {
+        ah_idx = 0;
+        s0 = 0.30; s1 = 0.10; s2 = 0.015;
+        halation_channel_shape(1.0, base_idx, ah_idx, shape);
+    } else {
+        return;   // an unknown tag leaves the defaults, as the dict lookup does
+    }
+    p.film_render.halation.back_reflection_ah = ah_idx;
     if (use != "still" && use != "cine") return;
     if (reference_halation_shape()) { shape[0] = shape[1] = shape[2] = 1.0; }
-    // The spread, per channel: same total energy and strength, but the red
-    // halo reaches further than the blue instead of all three being 65 um.
-    // (A film with no layer keeps the physical kernel itself, below, so the
-    // Gaussian's sigma is not read on that branch.)
     for (int c = 0; c < 3; ++c)
         p.film_render.halation.halation_first_sigma_um[c] = sigma * shape[c];
     set3(p.film_render.halation.halation_strength, s0, s1, s2);
-    // No layer at all: the rear face of the base is a mirror, and the halo is
-    // its geometry (`HalationParams::back_reflection`), not a Gaussian guess.
-    p.film_render.halation.back_reflection = own_no;
+    // Under reference mode only own_no uses the physical back-reflection kernel;
+    // Phase 2 extends the Fresnel/TIR/slant-path PSF across weak and strong
+    // stocks as well (and CTA/PET bases).
+    p.film_render.halation.back_reflection = reference_halation_shape()
+        ? own_no
+        : (own_no || ah == "weak" || ah == "strong");
 }
 
 namespace {
@@ -900,6 +972,67 @@ void apply_film_specifics(Params& p) {
     } else if (p.film.info.stock == "kodak_vision3_500t") {
         set3(p.film_render.halation.scatter_core_um, 3.22, 3.10, 3.16);
         set3(p.film_render.halation.scatter_tail_weight, 0.363, 0.498, 0.701);
+    } else if (!reference_halation_shape()) {
+        // Phase 2: official MTF scatter core/tail parameters across major still &
+        // reversal emulsions (leaving VISION3 cinema stocks above untouched).
+        // B&W stocks keep strictly equal R=G=B radii so edges stay chromatic-neutral.
+        const std::string& mstock = p.film.info.base_stock.empty() ? p.film.info.stock : p.film.info.base_stock;
+        if (mstock == "kodak_ektar_100") {
+            // Kodak E-4046 (50% MTF ~60-70 cy/mm)
+            set3(p.film_render.halation.scatter_core_um, 2.40, 2.00, 1.50);
+            set3(p.film_render.halation.scatter_tail_um, 6.50, 6.20, 5.50);
+            set3(p.film_render.halation.scatter_tail_weight, 0.35, 0.38, 0.42);
+        } else if (mstock == "kodak_portra_160") {
+            // Kodak E-4051 (50% MTF ~50-55 cy/mm)
+            set3(p.film_render.halation.scatter_core_um, 3.00, 2.50, 1.90);
+            set3(p.film_render.halation.scatter_tail_um, 7.50, 7.20, 6.50);
+            set3(p.film_render.halation.scatter_tail_weight, 0.42, 0.44, 0.48);
+        } else if (mstock == "kodak_portra_400") {
+            // Kodak E-4040 (50% MTF ~38-44 cy/mm)
+            set3(p.film_render.halation.scatter_core_um, 4.00, 3.30, 2.50);
+            set3(p.film_render.halation.scatter_tail_um, 9.00, 8.80, 8.20);
+            set3(p.film_render.halation.scatter_tail_weight, 0.48, 0.50, 0.54);
+        } else if (mstock == "kodak_portra_800") {
+            // Kodak E-4050 (50% MTF ~30-36 cy/mm)
+            set3(p.film_render.halation.scatter_core_um, 5.00, 4.20, 3.30);
+            set3(p.film_render.halation.scatter_tail_um, 10.50, 10.20, 9.50);
+            set3(p.film_render.halation.scatter_tail_weight, 0.54, 0.56, 0.60);
+        } else if (mstock == "kodak_gold_200" || mstock == "kodak_ultramax_400") {
+            // Kodak E-7022 (50% MTF ~38-44 cy/mm)
+            set3(p.film_render.halation.scatter_core_um, 4.10, 3.40, 2.60);
+            set3(p.film_render.halation.scatter_tail_um, 9.20, 9.00, 8.40);
+            set3(p.film_render.halation.scatter_tail_weight, 0.50, 0.52, 0.56);
+        } else if (mstock == "kodak_tri_x_400") {
+            // Kodak F-4017 (50% MTF ~42-48 cy/mm; panchromatic isotropic)
+            set3(p.film_render.halation.scatter_core_um, 3.30, 3.30, 3.30);
+            set3(p.film_render.halation.scatter_tail_um, 8.80, 8.80, 8.80);
+            set3(p.film_render.halation.scatter_tail_weight, 0.48, 0.48, 0.48);
+        } else if (mstock == "kodak_tmax_100") {
+            // Kodak F-4016 (T-Grain, 50% MTF ~85-95 cy/mm; panchromatic isotropic)
+            set3(p.film_render.halation.scatter_core_um, 1.60, 1.60, 1.60);
+            set3(p.film_render.halation.scatter_tail_um, 5.00, 5.00, 5.00);
+            set3(p.film_render.halation.scatter_tail_weight, 0.28, 0.28, 0.28);
+        } else if (mstock == "ilford_hp5_plus_400") {
+            // Estimated from Ilford HP5 Plus resolving power (~50-63 lp/mm, classic ISO 400 panchromatic)
+            set3(p.film_render.halation.scatter_core_um, 3.60, 3.60, 3.60);
+            set3(p.film_render.halation.scatter_tail_um, 9.20, 9.20, 9.20);
+            set3(p.film_render.halation.scatter_tail_weight, 0.50, 0.50, 0.50);
+        } else if (mstock == "fujifilm_neopan_acros_100_ii") {
+            // Fujifilm AF3-220E (50% MTF ~80-90 cy/mm; panchromatic isotropic)
+            set3(p.film_render.halation.scatter_core_um, 1.75, 1.75, 1.75);
+            set3(p.film_render.halation.scatter_tail_um, 5.40, 5.40, 5.40);
+            set3(p.film_render.halation.scatter_tail_weight, 0.30, 0.30, 0.30);
+        } else if (mstock == "fujifilm_velvia_100") {
+            // Fujifilm AF3-202E (50% MTF ~65-75 cy/mm)
+            set3(p.film_render.halation.scatter_core_um, 2.10, 1.80, 1.40);
+            set3(p.film_render.halation.scatter_tail_um, 6.00, 5.80, 5.20);
+            set3(p.film_render.halation.scatter_tail_weight, 0.32, 0.34, 0.38);
+        } else if (mstock == "fujifilm_provia_100f" || mstock == "kodak_ektachrome_100") {
+            // Fujifilm AF3-036E / Kodak E-4000 (50% MTF ~55-65 cy/mm)
+            set3(p.film_render.halation.scatter_core_um, 2.60, 2.20, 1.70);
+            set3(p.film_render.halation.scatter_tail_um, 6.80, 6.50, 5.80);
+            set3(p.film_render.halation.scatter_tail_weight, 0.38, 0.40, 0.44);
+        }
     }
     if (p.film.info.stock == "fujifilm_velvia_100") {
         set3(dc.gamma_samelayer_rgb, 0.108, 0.072, 0.054);
@@ -930,6 +1063,27 @@ void apply_film_specifics(Params& p) {
     }
 }
 
+void apply_print_specifics(Params& p) {
+    PrintGrainParams& pg = p.print_render.print_grain;
+    const std::string& pstock = p.print.info.base_stock.empty() ? p.print.info.stock : p.print.info.base_stock;
+    if (p.print.info.is_bw() || pstock == "ilford_multigrade_iv_rc") {
+        // B&W RC darkroom paper (Ilford Multigrade IV RC): isotropic single silver stream.
+        set3(pg.rms_density, 0.0060, 0.0060, 0.0060);
+        pg.clump_sigma_um = 3.8;
+        pg.monochrome = true;
+    } else if (pstock == "kodak_2383" || pstock == "kodak_2393") {
+        // Kodak H-1-2383 / 2393 cinema print stock: ultra-fine print grain (~4-5 RMS @ 48 um).
+        set3(pg.rms_density, 0.0052, 0.0058, 0.0072);
+        pg.clump_sigma_um = 2.8;
+        pg.monochrome = false;
+    } else {
+        // RA-4 colour papers (Endura Premier / Supra Endura / Crystal Archive).
+        set3(pg.rms_density, 0.0046, 0.0050, 0.0062);
+        pg.clump_sigma_um = 3.5;
+        pg.monochrome = false;
+    }
+}
+
 }  // namespace
 
 bool digest(Params& p, const Json& neutral_filters, std::string& error) {
@@ -957,6 +1111,7 @@ bool digest(Params& p, const Json& neutral_filters, std::string& error) {
         p.film_render.grain.active = false;
         p.film_render.grain.particle_area_um2 = 0.0;
         p.film_render.grain.blur = 0.0;
+        p.print_render.print_grain.amount = 0.0;
         p.print_render.glare.blur = 0.0;
         p.camera.lens_blur_um = 0.0;
         p.scanner.lens_blur = 0.0;
@@ -964,6 +1119,7 @@ bool digest(Params& p, const Json& neutral_filters, std::string& error) {
     }
 
     apply_film_specifics(p);
+    apply_print_specifics(p);
 
     if (p.debug.lut_mode) {
         p.debug.deactivate_spatial_effects = true;
@@ -987,6 +1143,7 @@ bool digest(Params& p, const Json& neutral_filters, std::string& error) {
         p.film_render.dir_couplers.diffusion_size_um = 0.0;
         p.film_render.grain.blur = 0.0;
         p.film_render.grain.blur_dye_clouds_um = 0.0;
+        p.print_render.print_grain.clump_sigma_um = 0.0;
         // Only the blur half of micro_structure is spatial; [1] is the field's
         // sigma in nm and is not this flag's to touch.
         p.film_render.grain.micro_structure[0] = 0.0;
@@ -1002,6 +1159,7 @@ bool digest(Params& p, const Json& neutral_filters, std::string& error) {
 
     if (p.debug.deactivate_stochastic_effects) {
         p.film_render.grain.active = false;
+        p.print_render.print_grain.amount = 0.0;
         p.print_render.glare.active = false;
     }
     return true;
@@ -1209,16 +1367,226 @@ struct StockGrainShape {
 };
 
 constexpr StockGrainShape kStockGrainShapes[] = {
+    // P0-2: VISION3 50D measured RMS-vs-Density shape (TI-2657, normalized at D=1.0).
     {"kodak_vision3_50d",
-     {{0.86, 0.72, 0.59, 0.67, 0.76, 0.87, 0.86, 0.86, 0.90,
-       0.95, 0.98, 1.01, 1.02, 1.00, 0.99, 0.99, 0.93, 0.82,
-       0.76, 0.69, 0.63, 0.72, 0.85, 1.00, 1.00, 1.00, 1.00},
-      {1.00, 1.00, 1.00, 1.00, 1.00, 0.99, 0.98, 0.98, 0.99,
-       1.01, 1.05, 1.07, 1.09, 1.15, 1.21, 1.23, 1.33, 1.42,
-       1.50, 1.56, 1.60, 1.60, 1.57, 1.50, 1.40, 1.31, 1.16},
-      {1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.99,
-       0.98, 0.97, 0.97, 0.86, 0.88, 0.92, 0.99, 1.04, 1.08,
-       1.09, 1.10, 1.11, 1.12, 1.12, 1.10, 1.07, 1.04, 1.02}}},
+     {{0.86, 0.73, 0.63, 0.75, 0.88, 0.99, 0.94, 0.91, 0.93,
+       0.97, 0.98, 0.98, 0.96, 0.92, 0.90, 0.92, 0.90, 0.85,
+       0.86, 0.90, 0.96, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00},
+      {1.00, 1.02, 1.09, 1.16, 1.19, 1.14, 1.08, 1.04, 1.03,
+       1.03, 1.05, 1.03, 1.01, 1.03, 1.06, 1.07, 1.17, 1.20,
+       1.19, 1.15, 1.08, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00},
+      {1.00, 1.01, 1.06, 1.12, 1.17, 1.15, 1.11, 1.07, 1.02,
+       0.99, 0.97, 0.95, 0.83, 0.82, 0.83, 0.88, 0.91, 0.95,
+       0.99, 1.00, 1.00, 1.01, 1.00, 1.00, 1.00, 1.00, 1.00}}},
+
+    // Phase 2: Kodak VISION3 250D (5207 p.4), 200T (5213 p.4), 500T (5219 TI-2647 p.4)
+    // ECN-2 RMS-vs-Density curves normalized at D = 1.0 (index 10).
+    {"kodak_vision3_250d",
+     {{0.88, 0.84, 0.80, 0.82, 0.86, 0.91, 0.94, 0.96, 0.98,
+       0.99, 1.00, 1.01, 1.00, 0.96, 0.91, 0.86, 0.81, 0.77,
+       0.75, 0.76, 0.80, 0.86, 0.92, 0.97, 1.00, 1.00, 1.00},
+      {0.96, 0.95, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00,
+       1.00, 1.00, 1.02, 1.05, 1.09, 1.14, 1.18, 1.22, 1.26,
+       1.28, 1.29, 1.27, 1.24, 1.19, 1.14, 1.08, 1.04, 1.01},
+      {0.98, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00, 0.99, 0.99,
+       0.99, 1.00, 1.01, 1.02, 1.03, 1.04, 1.05, 1.06, 1.06,
+       1.06, 1.05, 1.04, 1.03, 1.02, 1.01, 1.00, 1.00, 1.00}}},
+
+    {"kodak_vision3_200t",
+     {{0.90, 0.86, 0.83, 0.84, 0.87, 0.91, 0.94, 0.96, 0.98,
+       0.99, 1.00, 1.00, 0.98, 0.95, 0.91, 0.86, 0.82, 0.78,
+       0.77, 0.79, 0.83, 0.88, 0.93, 0.97, 1.00, 1.00, 1.00},
+      {0.95, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00, 1.00,
+       1.00, 1.00, 1.02, 1.05, 1.09, 1.13, 1.17, 1.21, 1.24,
+       1.25, 1.24, 1.21, 1.17, 1.13, 1.09, 1.05, 1.02, 1.00},
+      {1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.99, 0.99,
+       0.99, 1.00, 1.01, 1.03, 1.05, 1.06, 1.07, 1.08, 1.08,
+       1.07, 1.05, 1.04, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"kodak_vision3_500t",
+     {{0.94, 0.92, 0.90, 0.91, 0.93, 0.96, 0.98, 0.99, 1.00,
+       1.00, 1.00, 0.99, 0.96, 0.92, 0.87, 0.82, 0.78, 0.75,
+       0.74, 0.76, 0.80, 0.86, 0.92, 0.96, 0.99, 1.00, 1.00},
+      {0.98, 0.97, 0.97, 0.97, 0.98, 0.99, 1.00, 1.00, 1.00,
+       1.00, 1.00, 1.01, 1.03, 1.05, 1.06, 1.05, 1.02, 0.97,
+       0.91, 0.86, 0.84, 0.86, 0.90, 0.94, 0.97, 0.99, 1.00},
+      {1.02, 1.02, 1.02, 1.02, 1.01, 1.01, 1.01, 1.00, 1.00,
+       1.00, 1.00, 1.01, 1.01, 1.02, 1.01, 0.99, 0.96, 0.92,
+       0.88, 0.86, 0.87, 0.90, 0.94, 0.97, 0.99, 1.00, 1.00}}},
+
+    // Kodak C-41 stills (E-4046 Ektar, E-4051 Portra 160, E-4040 Portra 400, E-4050 Portra 800,
+    // E-7022 Gold 200; toe-rich fine/mid/fast sublayer transition anchored at D=1.0).
+    {"kodak_ektar_100",
+     {{0.85, 0.84, 0.84, 0.86, 0.89, 0.93, 0.96, 0.98, 0.99,
+       1.00, 1.00, 0.99, 0.96, 0.92, 0.88, 0.84, 0.82, 0.82,
+       0.85, 0.89, 0.93, 0.96, 0.98, 1.00, 1.00, 1.00, 1.00},
+      {0.88, 0.87, 0.88, 0.90, 0.93, 0.96, 0.98, 0.99, 1.00,
+       1.00, 1.00, 1.00, 0.98, 0.95, 0.91, 0.88, 0.86, 0.85,
+       0.87, 0.90, 0.94, 0.97, 0.99, 1.00, 1.00, 1.00, 1.00},
+      {0.92, 0.92, 0.92, 0.94, 0.96, 0.98, 0.99, 1.00, 1.00,
+       1.00, 1.00, 1.00, 0.99, 0.97, 0.95, 0.93, 0.91, 0.91,
+       0.92, 0.94, 0.96, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"kodak_portra_160",
+     {{0.92, 0.90, 0.89, 0.90, 0.92, 0.94, 0.96, 0.98, 0.99,
+       1.00, 1.00, 1.00, 0.98, 0.95, 0.91, 0.87, 0.84, 0.83,
+       0.84, 0.87, 0.91, 0.95, 0.98, 1.00, 1.00, 1.00, 1.00},
+      {0.93, 0.92, 0.92, 0.93, 0.95, 0.97, 0.98, 0.99, 1.00,
+       1.00, 1.00, 1.00, 0.99, 0.97, 0.94, 0.91, 0.89, 0.88,
+       0.89, 0.91, 0.94, 0.97, 0.99, 1.00, 1.00, 1.00, 1.00},
+      {0.96, 0.95, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00,
+       1.00, 1.00, 1.00, 0.99, 0.98, 0.96, 0.94, 0.93, 0.93,
+       0.94, 0.95, 0.97, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"kodak_portra_400",
+     {{0.96, 0.95, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00,
+       1.00, 1.00, 0.99, 0.97, 0.94, 0.90, 0.86, 0.83, 0.81,
+       0.82, 0.85, 0.89, 0.94, 0.97, 0.99, 1.00, 1.00, 1.00},
+      {0.96, 0.95, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00,
+       1.00, 1.00, 1.00, 0.99, 0.96, 0.93, 0.90, 0.88, 0.87,
+       0.88, 0.90, 0.93, 0.96, 0.98, 1.00, 1.00, 1.00, 1.00},
+      {0.98, 0.98, 0.98, 0.98, 0.99, 0.99, 1.00, 1.00, 1.00,
+       1.00, 1.00, 1.00, 0.99, 0.98, 0.96, 0.94, 0.93, 0.93,
+       0.94, 0.95, 0.97, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"kodak_portra_800",
+     {{1.02, 1.02, 1.02, 1.02, 1.03, 1.03, 1.02, 1.02, 1.01,
+       1.00, 1.00, 0.98, 0.95, 0.91, 0.87, 0.83, 0.80, 0.79,
+       0.80, 0.84, 0.88, 0.93, 0.97, 0.99, 1.00, 1.00, 1.00},
+      {1.00, 1.00, 1.00, 1.00, 1.01, 1.01, 1.01, 1.01, 1.00,
+       1.00, 1.00, 0.99, 0.97, 0.94, 0.90, 0.87, 0.84, 0.83,
+       0.84, 0.87, 0.91, 0.95, 0.98, 1.00, 1.00, 1.00, 1.00},
+      {1.02, 1.02, 1.02, 1.02, 1.01, 1.01, 1.01, 1.00, 1.00,
+       1.00, 1.00, 0.99, 0.98, 0.96, 0.93, 0.90, 0.89, 0.89,
+       0.91, 0.93, 0.96, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"kodak_gold_200",
+     {{0.94, 0.93, 0.93, 0.94, 0.95, 0.97, 0.98, 0.99, 1.00,
+       1.00, 1.00, 0.99, 0.97, 0.94, 0.90, 0.86, 0.83, 0.82,
+       0.84, 0.88, 0.92, 0.96, 0.98, 1.00, 1.00, 1.00, 1.00},
+      {0.95, 0.94, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00,
+       1.00, 1.00, 1.00, 0.98, 0.96, 0.92, 0.89, 0.87, 0.86,
+       0.88, 0.91, 0.94, 0.97, 0.99, 1.00, 1.00, 1.00, 1.00},
+      {0.98, 0.98, 0.98, 0.98, 0.99, 0.99, 1.00, 1.00, 1.00,
+       1.00, 1.00, 0.99, 0.98, 0.96, 0.94, 0.92, 0.91, 0.91,
+       0.92, 0.94, 0.96, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"kodak_ultramax_400",
+     {{0.98, 0.98, 0.98, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00,
+       1.00, 1.00, 0.99, 0.96, 0.93, 0.89, 0.85, 0.82, 0.81,
+       0.83, 0.87, 0.91, 0.95, 0.98, 1.00, 1.00, 1.00, 1.00},
+      {0.98, 0.98, 0.98, 0.98, 0.99, 0.99, 1.00, 1.00, 1.00,
+       1.00, 1.00, 0.99, 0.98, 0.95, 0.92, 0.89, 0.87, 0.86,
+       0.88, 0.91, 0.94, 0.97, 0.99, 1.00, 1.00, 1.00, 1.00},
+      {1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00,
+       1.00, 1.00, 0.99, 0.98, 0.96, 0.93, 0.91, 0.90, 0.90,
+       0.91, 0.94, 0.96, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00}}},
+
+    // Fujifilm C-41 stills (Pro 400H / Superia X-TRA 400): tighter dye-cloud couplers
+    // hold flat midtone RMS and drop noticeably in dense highlights D > 1.4.
+    {"fujifilm_pro_400h",
+     {{0.95, 0.94, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00,
+       1.00, 1.00, 0.99, 0.97, 0.94, 0.90, 0.86, 0.83, 0.82,
+       0.84, 0.87, 0.91, 0.95, 0.98, 1.00, 1.00, 1.00, 1.00},
+      {0.96, 0.96, 0.96, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00,
+       1.00, 1.00, 1.00, 0.99, 0.97, 0.94, 0.91, 0.89, 0.88,
+       0.89, 0.91, 0.94, 0.97, 0.99, 1.00, 1.00, 1.00, 1.00},
+      {0.98, 0.98, 0.98, 0.98, 0.99, 0.99, 1.00, 1.00, 1.00,
+       1.00, 1.00, 1.00, 0.99, 0.98, 0.96, 0.94, 0.93, 0.93,
+       0.94, 0.96, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"fujifilm_xtra_400",
+     {{0.97, 0.97, 0.97, 0.97, 0.98, 0.99, 0.99, 1.00, 1.00,
+       1.00, 1.00, 0.99, 0.97, 0.94, 0.90, 0.86, 0.84, 0.83,
+       0.85, 0.88, 0.92, 0.96, 0.98, 1.00, 1.00, 1.00, 1.00},
+      {0.97, 0.97, 0.97, 0.97, 0.98, 0.98, 0.99, 1.00, 1.00,
+       1.00, 1.00, 0.99, 0.98, 0.96, 0.93, 0.90, 0.88, 0.88,
+       0.89, 0.92, 0.95, 0.97, 0.99, 1.00, 1.00, 1.00, 1.00},
+      {0.99, 0.99, 0.99, 0.99, 0.99, 1.00, 1.00, 1.00, 1.00,
+       1.00, 1.00, 0.99, 0.98, 0.96, 0.94, 0.92, 0.91, 0.91,
+       0.93, 0.95, 0.97, 0.99, 1.00, 1.00, 1.00, 1.00, 1.00}}},
+
+    // B&W silver-halide stocks (identical R=G=B rows): HP5+ / Tri-X cubic-grain
+    // shows gently rising Siedentopf RMS through mid-densities while T-Max 100 / Acros II
+    // tabular grains stay remarkably uniform from toe to high density.
+    {"ilford_hp5_plus_400",
+     {{0.94, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 0.99, 1.00,
+       1.00, 1.00, 1.01, 1.02, 1.03, 1.04, 1.05, 1.05, 1.04,
+       1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00},
+      {0.94, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 0.99, 1.00,
+       1.00, 1.00, 1.01, 1.02, 1.03, 1.04, 1.05, 1.05, 1.04,
+       1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00},
+      {0.94, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 0.99, 1.00,
+       1.00, 1.00, 1.01, 1.02, 1.03, 1.04, 1.05, 1.05, 1.04,
+       1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"kodak_tri_x_400",
+     {{0.93, 0.93, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00,
+       1.00, 1.00, 1.02, 1.04, 1.06, 1.07, 1.08, 1.07, 1.05,
+       1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00},
+      {0.93, 0.93, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00,
+       1.00, 1.00, 1.02, 1.04, 1.06, 1.07, 1.08, 1.07, 1.05,
+       1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00},
+      {0.93, 0.93, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00,
+       1.00, 1.00, 1.02, 1.04, 1.06, 1.07, 1.08, 1.07, 1.05,
+       1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"kodak_tmax_100",
+     {{0.88, 0.89, 0.90, 0.92, 0.94, 0.96, 0.97, 0.98, 0.99,
+       1.00, 1.00, 1.00, 1.00, 0.99, 0.98, 0.97, 0.96, 0.95,
+       0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00},
+      {0.88, 0.89, 0.90, 0.92, 0.94, 0.96, 0.97, 0.98, 0.99,
+       1.00, 1.00, 1.00, 1.00, 0.99, 0.98, 0.97, 0.96, 0.95,
+       0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00},
+      {0.88, 0.89, 0.90, 0.92, 0.94, 0.96, 0.97, 0.98, 0.99,
+       1.00, 1.00, 1.00, 1.00, 0.99, 0.98, 0.97, 0.96, 0.95,
+       0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"fujifilm_neopan_acros_100_ii",
+     {{0.90, 0.91, 0.92, 0.93, 0.95, 0.96, 0.97, 0.98, 0.99,
+       1.00, 1.00, 1.00, 0.99, 0.98, 0.97, 0.96, 0.95, 0.94,
+       0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00, 1.00},
+      {0.90, 0.91, 0.92, 0.93, 0.95, 0.96, 0.97, 0.98, 0.99,
+       1.00, 1.00, 1.00, 0.99, 0.98, 0.97, 0.96, 0.95, 0.94,
+       0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00, 1.00},
+      {0.90, 0.91, 0.92, 0.93, 0.95, 0.96, 0.97, 0.98, 0.99,
+       1.00, 1.00, 1.00, 0.99, 0.98, 0.97, 0.96, 0.95, 0.94,
+       0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.00, 1.00}}},
+
+    // E-6 Reversal / slide stocks: highlight clarity (D < 0.5) has minimal dye-cloud
+    // granularity while dense shadows (D = 1.4..2.4) carry slightly more texture.
+    {"fujifilm_velvia_100",
+     {{0.78, 0.80, 0.83, 0.86, 0.89, 0.92, 0.95, 0.97, 0.98,
+       0.99, 1.00, 1.02, 1.04, 1.06, 1.08, 1.09, 1.09, 1.08,
+       1.07, 1.05, 1.04, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00},
+      {0.80, 0.82, 0.85, 0.88, 0.90, 0.93, 0.95, 0.97, 0.98,
+       0.99, 1.00, 1.02, 1.04, 1.06, 1.08, 1.09, 1.09, 1.08,
+       1.06, 1.05, 1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00},
+      {0.82, 0.84, 0.86, 0.89, 0.91, 0.93, 0.95, 0.97, 0.98,
+       0.99, 1.00, 1.01, 1.03, 1.05, 1.06, 1.07, 1.07, 1.06,
+       1.05, 1.04, 1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"fujifilm_provia_100f",
+     {{0.80, 0.82, 0.85, 0.88, 0.90, 0.93, 0.95, 0.97, 0.98,
+       0.99, 1.00, 1.02, 1.04, 1.06, 1.07, 1.08, 1.08, 1.07,
+       1.06, 1.04, 1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00},
+      {0.82, 0.84, 0.86, 0.89, 0.91, 0.94, 0.96, 0.97, 0.98,
+       0.99, 1.00, 1.02, 1.04, 1.05, 1.07, 1.08, 1.08, 1.07,
+       1.05, 1.04, 1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00},
+      {0.84, 0.86, 0.88, 0.90, 0.92, 0.94, 0.96, 0.97, 0.98,
+       0.99, 1.00, 1.01, 1.03, 1.04, 1.05, 1.06, 1.06, 1.05,
+       1.04, 1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00, 1.00}}},
+
+    {"kodak_ektachrome_100",
+     {{0.80, 0.82, 0.85, 0.88, 0.91, 0.93, 0.95, 0.97, 0.98,
+       0.99, 1.00, 1.02, 1.04, 1.06, 1.08, 1.09, 1.09, 1.08,
+       1.06, 1.04, 1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00},
+      {0.82, 0.84, 0.86, 0.89, 0.91, 0.94, 0.96, 0.97, 0.98,
+       0.99, 1.00, 1.02, 1.04, 1.06, 1.07, 1.08, 1.08, 1.07,
+       1.05, 1.04, 1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00},
+      {0.84, 0.86, 0.88, 0.90, 0.92, 0.94, 0.96, 0.97, 0.98,
+       0.99, 1.00, 1.01, 1.03, 1.04, 1.05, 1.06, 1.06, 1.05,
+       1.04, 1.03, 1.02, 1.01, 1.00, 1.00, 1.00, 1.00, 1.00}}},
 };
 
 }  // namespace
@@ -1240,12 +1608,32 @@ void apply_stock_grain_structure(Params& p) {
             break;
         }
     }
+    const auto configure_nps_and_layers = [&](bool is_bw_stock, bool off_hook) {
+        if (off_hook) {
+            set3(p.film_render.grain.clump_sigma_layers, 1.0, 1.0, 1.0);
+            p.film_render.grain.nps_fine_weight = 1.0;
+            p.film_render.grain.nps_fine_scale = 1.0;
+            p.film_render.grain.nps_coarse_scale = 1.0;
+        } else if (is_bw_stock) {
+            set3(p.film_render.grain.clump_sigma_layers, 1.22, 1.00, 0.78);
+            p.film_render.grain.nps_fine_weight = 0.82;
+            p.film_render.grain.nps_fine_scale = 0.90;
+            p.film_render.grain.nps_coarse_scale = 1.38;
+        } else {
+            set3(p.film_render.grain.clump_sigma_layers, 1.28, 1.00, 0.72);
+            p.film_render.grain.nps_fine_weight = 0.72;
+            p.film_render.grain.nps_fine_scale = 0.80;
+            p.film_render.grain.nps_coarse_scale = 1.38;
+        }
+    };
     const auto& profile_structure = p.film.info.grain_structure;
     if (profile_structure.present) {
         if (structure_off) {
             p.film_render.grain.legacy_continuous = 1.0;
+            configure_nps_and_layers(p.film.info.is_bw(), true);
             return;
         }
+        configure_nps_and_layers(p.film.info.is_bw(), false);
         p.film_render.grain.folded_poisson = profile_structure.folded_poisson ? 2.0 : 0.0;
         p.film_render.grain.legacy_continuous = profile_structure.legacy_continuous ? 1.0 : 0.0;
         for (int c = 0; c < 3; ++c) {
@@ -1259,8 +1647,10 @@ void apply_stock_grain_structure(Params& p) {
         if (p.film.info.stock == row.stock || p.film.info.base_stock == row.stock) {
             if (structure_off) {
                 p.film_render.grain.legacy_continuous = 1.0;
+                configure_nps_and_layers(p.film.info.is_bw(), true);
                 return;
             }
+            configure_nps_and_layers(p.film.info.is_bw(), false);
             p.film_render.grain.folded_poisson = row.draw_mode;
             p.film_render.grain.legacy_continuous = row.legacy_continuous ? 1.0 : 0.0;
             for (int c = 0; c < 3; ++c) {
@@ -1270,6 +1660,7 @@ void apply_stock_grain_structure(Params& p) {
             return;
         }
     }
+    configure_nps_and_layers(p.film.info.is_bw(), structure_off);
 }
 
 bool init_params(const std::string& resources_dir, const std::string& film_stock,

@@ -70,6 +70,10 @@ describe('Agent edit contract', () => {
         cameraFilter: 'w25',
         enlargerLensBlur: 2.5,
         enlargerDichroics: 'durst_digital_light',
+        paperSurface: 'baryta',
+        glareModel: 'veiling_psf',
+        printGrainAmount: 1.0,
+        halationBaseMaterial: 'pet',
         development: { active: true, pushStops: 1.5, trixD76Minutes: 10 },
         diffusionFilter: { active: true, family: 'black_pro_mist', strength: 0.5 },
         lensCharacter: { active: true, fieldCurvatureUm: 40, locaSign: 'green' },
@@ -104,6 +108,10 @@ describe('Agent edit contract', () => {
     const leaves = validate(patch, catalog);
     expect(leaves).toContain('params.enlargerLensBlur');
     expect(leaves).toContain('params.enlargerDichroics');
+    expect(leaves).toContain('params.paperSurface');
+    expect(leaves).toContain('params.glareModel');
+    expect(leaves).toContain('params.printGrainAmount');
+    expect(leaves).toContain('params.halationBaseMaterial');
     expect(leaves).toContain('params.development.pushStops');
     expect(leaves).toContain('adjustments.local');
     const merged = merge(original, patch);
@@ -116,6 +124,10 @@ describe('Agent edit contract', () => {
       { params: { unknown: true } },
       { params: { effects: { couplers: 1.6 } } },
       { params: { enlargerDichroics: 'invalid_head' } },
+      { params: { paperSurface: 'velvet' } },
+      { params: { glareModel: 'magic' } },
+      { params: { printGrainAmount: 3.0 } },
+      { params: { halationBaseMaterial: 'glass' } },
       { params: { development: { trixD76Minutes: 7 } } },
       { params: { printStock: 'film' } },
       { params: { filmFormatMM: 36 } },

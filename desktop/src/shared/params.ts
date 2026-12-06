@@ -250,6 +250,40 @@ export function enlargerDichroicsLabel(value: string): string {
   }
 }
 
+/** Phase 2: Saunderson (1942) paper surface optics & print micro-grain. */
+export const PAPER_SURFACES = ['off', 'glossy', 'baryta', 'lustre', 'matte'] as const;
+export type PaperSurface = (typeof PAPER_SURFACES)[number];
+export function paperSurfaceLabel(value: string): string {
+  switch (value) {
+    case 'glossy': return tz('Glossy resin', '光面涂塑');
+    case 'baryta': return tz('Baryta fiber', '钡地纸基');
+    case 'lustre': return tz('Lustre semi-gloss', '半光面微绒');
+    case 'matte': return tz('Matte cotton', '纯绒面棉纸');
+    default: return tz('Off (raw paper curve)', '关（原始曲线）');
+  }
+}
+
+export const GLARE_MODELS = ['veiling_psf', 'legacy'] as const;
+export type GlareModel = (typeof GLARE_MODELS)[number];
+export function glareModelLabel(value: string): string {
+  switch (value) {
+    case 'legacy': return tz('Legacy uniform veil', '经典均匀杂光');
+    default: return tz('Veiling glare PSF', '物理减光眩光 PSF');
+  }
+}
+
+export const HALATION_BASE_MATERIALS = ['auto', 'cta', 'pet'] as const;
+export type HalationBaseMaterial = (typeof HALATION_BASE_MATERIALS)[number];
+export function halationBaseMaterialLabel(value: string): string {
+  switch (value) {
+    case 'cta': return tz('CTA acetate (n = 1.48)', 'CTA 醋酸纤维 (n=1.48)');
+    case 'pet': return tz('PET Estar (n = 1.65)', 'PET 聚酯片基 (n=1.65)');
+    default: return tz('Auto (stock/format)', '自动（按片种/画幅）');
+  }
+}
+
+export const PRINT_GRAIN_RANGE: [number, number] = [0, 2];
+
 /** The diffusion filter (柔光镜) families the engine's PSF model bakes, in the
  *  oracle's order (`engine/src/core/diffusion_psf.cpp`, macOS 2.x §21.5). */
 export const DIFFUSION_FILTER_FAMILIES = ['glimmerglass', 'black_pro_mist', 'pro_mist', 'cinebloom'] as const;
@@ -532,6 +566,10 @@ export interface FilmParams {
   scannerLensBlur: number;
   enlargerLensBlur: number;
   enlargerDichroics: string;
+  paperSurface: string;
+  glareModel: string;
+  printGrainAmount: number;
+  halationBaseMaterial: string;
   /** What the scan shows past the frame edges: `none` | `black` | `open`. */
   overscanCarrier: string;
   development: DevelopmentSettings;
@@ -586,6 +624,10 @@ export const FILM_PARAMS_DEFAULT: FilmParams = {
   scannerLensBlur: 0,
   enlargerLensBlur: 0,
   enlargerDichroics: 'custom',
+  paperSurface: 'off',
+  glareModel: 'veiling_psf',
+  printGrainAmount: 0,
+  halationBaseMaterial: 'auto',
   overscanCarrier: 'none',
   development: DEVELOPMENT_DEFAULT,
   contrastMask: CONTRAST_MASK_DEFAULT,
@@ -696,6 +738,12 @@ export function decodeFilmParams(raw: unknown): FilmParams {
   base.scanUnsharpAmount = Math.min(2, Math.max(0, Number(base.scanUnsharpAmount) || 0));
   base.enlargerLensBlur = clamp(base.enlargerLensBlur, ENLARGER_BLUR_RANGE[0], ENLARGER_BLUR_RANGE[1]);
   base.enlargerDichroics = (ENLARGER_DICHROICS as readonly string[]).includes(base.enlargerDichroics) ? base.enlargerDichroics : 'custom';
+  base.paperSurface = (PAPER_SURFACES as readonly string[]).includes(base.paperSurface) ? base.paperSurface : 'off';
+  base.glareModel = (GLARE_MODELS as readonly string[]).includes(base.glareModel) ? base.glareModel : 'veiling_psf';
+  base.printGrainAmount = clamp(base.printGrainAmount, PRINT_GRAIN_RANGE[0], PRINT_GRAIN_RANGE[1]);
+  base.halationBaseMaterial = (HALATION_BASE_MATERIALS as readonly string[]).includes(base.halationBaseMaterial)
+    ? base.halationBaseMaterial
+    : 'auto';
   base.overscanCarrier = (OVERSCAN_CARRIERS as readonly string[]).includes(base.overscanCarrier) ? base.overscanCarrier : 'none';
   base.development = decodeShape(o.development, DEVELOPMENT_DEFAULT);
   if (!TRIX_D76_TIMES.some((m) => m === base.development.trixD76Minutes)) base.development.trixD76Minutes = 0;
@@ -860,6 +908,10 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
     { name: 'scanner_lens_blur', value: clamp(p.scannerLensBlur, SCANNER_BLUR_RANGE[0], SCANNER_BLUR_RANGE[1]), layer: 'print' },
     { name: 'enlarger_lens_blur', value: clamp(p.enlargerLensBlur, ENLARGER_BLUR_RANGE[0], ENLARGER_BLUR_RANGE[1]), layer: 'print' },
     { name: 'enlarger_dichroics', value: p.enlargerDichroics, layer: 'print' },
+    { name: 'paper_surface', value: p.paperSurface, layer: 'print' },
+    { name: 'glare_model', value: p.glareModel, layer: 'print' },
+    { name: 'print_grain_amount', value: p.printEffects ? clamp(p.printGrainAmount, PRINT_GRAIN_RANGE[0], PRINT_GRAIN_RANGE[1]) : 0, layer: 'print' },
+    { name: 'halation_base_material', value: p.halationBaseMaterial, layer: 'shoot' },
   );
   if (gate.contrastMask) {
     f.push(

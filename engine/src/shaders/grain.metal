@@ -137,3 +137,62 @@ kernel void spk_grain_layer_one(device const float* cmy [[buffer(0)]],
         out[3u * i + ch] = layer_draw(rng, d, lp[4u * col + 1u], lp[4u * col + 2u], lp[4u * col + 3u], lp[36u]);
     }
 }
+
+kernel void spk_grain_layer_delta(device const float* cmy [[buffer(0)]],
+                                  device const float* xa [[buffer(1)]],
+                                  device const float* inv [[buffer(2)]],
+                                  device const float* ylay [[buffer(3)]],
+                                  device const float* lp [[buffer(4)]],
+                                  device const uint* streams [[buffer(5)]],
+                                  device const uint* meta [[buffer(6)]],
+                                  device float* out [[buffer(7)]],
+                                  device const float* micro [[buffer(8)]],
+                                  uint3 thread_position_in_grid [[thread_position_in_grid]]) {
+    uint i = thread_position_in_grid.x;
+    uint K = meta[0], n = meta[1], positive = meta[2], seed = meta[3], sl = meta[4], use_micro = meta[5];
+    if (i >= n) return;
+    for (uint ch = 0u; ch < 3u; ++ch) {
+        float v = cmy[3u * i + ch];
+        if (positive != 0u) v = -v;
+        float x0 = xa[ch], xN = xa[(K - 1u) * 3u + ch];
+        uint low = 0u; float t = 0.0f; int mode;
+        if (v <= x0) mode = 0; else if (v >= xN) mode = 1; else {
+            uint idx = search_right(xa, 3u, ch, K, v);
+            low = idx - 1u; t = (v - xa[low * 3u + ch]) * inv[low * 3u + ch]; mode = 2;
+        }
+        uint col = ch * 3u + sl;
+        float d;
+        if (mode == 0) d = ylay[col];
+        else if (mode == 1) d = ylay[(K - 1u) * 9u + col];
+        else { float y0 = ylay[low * 9u + col], y1 = ylay[(low + 1u) * 9u + col]; d = y0 + t * (y1 - y0); }
+        d += lp[4u * col];
+        Rng rng(i, streams[col], seed);
+        float drawn = layer_draw(rng, d, lp[4u * col + 1u], lp[4u * col + 2u], lp[4u * col + 3u], lp[36u]);
+        float mf = (use_micro != 0u) ? micro[3u * i + ch] : 1.0f;
+        out[3u * i + ch] = drawn * mf - d;
+    }
+}
+
+kernel void spk_print_grain(device const float* dens [[buffer(0)]],
+                            device const float* p [[buffer(1)]],
+                            device const uint* meta [[buffer(2)]],
+                            device float* delta [[buffer(3)]],
+                            uint3 thread_position_in_grid [[thread_position_in_grid]]) {
+    uint i = thread_position_in_grid.x;
+    uint w = meta[0], h = meta[1], row0 = meta[2], seed = meta[3];
+    uint n = w * h;
+    if (i >= n) return;
+    uint y = i / w + row0;
+    uint x = i % w;
+    uint coord_id = y * w + x;
+    float amount = p[6];
+    bool monochrome = p[7] > 0.5f;
+    for (uint ch = 0u; ch < 3u; ++ch) {
+        float d = max(dens[3u * i + ch], 0.0f);
+        float dmax = max(p[3u + ch], 0.5f);
+        float u = clamp(d / dmax, 0.0f, 1.2f);
+        float env = sqrt(max(0.04f + 1.35f * u * (1.0f - 0.35f * min(u, 1.0f)), 0.04f));
+        Rng rng(coord_id, monochrome ? 500u : (500u + ch), seed);
+        delta[3u * i + ch] = amount * p[ch] * env * rng_normal(rng);
+    }
+}

@@ -53,19 +53,30 @@ TAU = {"red": 0.0, "green": 1.2, "blue": 3.0}
 theta_c = np.arcsin(1 / N_BASE)
 
 
-def fresnel_internal(theta):
-    s = N_BASE * np.sin(theta)
+BASES = (
+    ("cta", 1.48),
+    ("pet", 1.65),
+)
+AH_LAYERS = (
+    ("no", 0.0, 0.35),
+    ("weak", 1.6, 0.08),
+    ("strong", 4.0, 0.01),
+)
+
+
+def fresnel_internal(theta, n_base):
+    s = n_base * np.sin(theta)
     out = np.ones_like(theta)
     ok = s < 1
     ti, tt = theta[ok], np.arcsin(s[ok])
-    rs = ((N_BASE * np.cos(ti) - np.cos(tt)) / (N_BASE * np.cos(ti) + np.cos(tt))) ** 2
-    rp = ((N_BASE * np.cos(tt) - np.cos(ti)) / (N_BASE * np.cos(tt) + np.cos(ti))) ** 2
+    rs = ((n_base * np.cos(ti) - np.cos(tt)) / (n_base * np.cos(ti) + np.cos(tt))) ** 2
+    rp = ((n_base * np.cos(tt) - np.cos(ti)) / (n_base * np.cos(tt) + np.cos(ti))) ** 2
     out[ok] = 0.5 * (rs + rp)
     return out
 
 
-def r_eff(theta):
-    rf = fresnel_internal(theta)
+def r_eff(theta, n_base):
+    rf = fresnel_internal(theta, n_base)
     return rf + (1 - rf) ** 2 * R_PLATE / (1 - rf * R_PLATE)
 
 
@@ -77,18 +88,19 @@ Rr = np.hypot(X, Y)
 th = np.arctan(Rr / 2)
 G = np.exp(-(Rr ** 2) / (2 * SIGMA_E ** 2))
 G /= G.sum()
-th_l = np.arcsin(np.sin(np.arctan(1 / (2 * F_NUMBER))) / N_BASE)
-r_l = 2 * np.tan(th_l)
 
 
-def kernel(tau):
-    att = np.exp(-tau * (1 / np.cos(th) - 1))
-    h_diff = r_eff(th) * np.cos(th) ** 4 / (4 * np.pi) * att
-    h_spec = np.where(Rr <= r_l, r_eff(np.array([0.0]))[0] / (np.pi * r_l ** 2), 0.0)
+def kernel(tau, n_base=N_BASE, tau_ah=0.0, rho=RHO):
+    th_l = np.arcsin(np.sin(np.arctan(1 / (2 * F_NUMBER))) / n_base)
+    r_l = 2 * np.tan(th_l)
+    # Emulsion inter-layer path + two crossings through the anti-halation layer/backing.
+    att = np.exp(-(tau + tau_ah) * (1 / np.cos(th) - 1))
+    h_diff = r_eff(th, n_base) * np.cos(th) ** 4 / (4 * np.pi) * att
+    h_spec = np.where(Rr <= r_l, r_eff(np.array([0.0]), n_base)[0] / (np.pi * r_l ** 2), 0.0)
     h = (1 - SPEC) * h_diff + SPEC * h_spec
     eta = h.sum() * dx * dx
     Hf = np.fft.fft2(np.fft.ifftshift(h)) * dx * dx
-    K = np.real(np.fft.fftshift(np.fft.ifft2(Hf / (1 - RHO * Hf)))) / (dx * dx)
+    K = np.real(np.fft.fftshift(np.fft.ifft2(Hf / (1 - rho * Hf)))) / (dx * dx)
     K = np.real(np.fft.fftshift(np.fft.ifft2(np.fft.fft2(np.fft.ifftshift(K)) * np.fft.fft2(np.fft.ifftshift(G)))))
     total = K.sum() * dx * dx
     return K / total, eta, total
@@ -98,7 +110,8 @@ MIN_RATIO, L1_MAX, M = np.log(1.35), 2.0, 4
 
 
 def sigmas(p):
-    return np.exp(p[0] + np.concatenate([[0], np.cumsum(MIN_RATIO + p[1:M] ** 2)]))
+    inc = np.clip(MIN_RATIO + np.clip(p[1:M], -3.0, 3.0) ** 2, MIN_RATIO, 6.0)
+    return np.exp(np.clip(p[0] + np.concatenate([[0], np.cumsum(inc)]), -8.0, 6.0))
 
 
 def model(p, rr):
@@ -107,7 +120,7 @@ def model(p, rr):
 
 
 def fit(r, k):
-    rr = np.linspace(0, 16, 1600)
+    rr = np.linspace(0, 16, 400)
     kk = np.interp(rr, r, k)
     wt = rr + 0.05
     loss = lambda p: np.sum(wt * (model(p, rr) - kk) ** 2) / np.sum(wt * kk ** 2)
@@ -118,14 +131,14 @@ def fit(r, k):
             {"type": "eq", "fun": lambda p: p[M:].sum() - 1.0}]
     rng = np.random.default_rng(0)
     best = None
-    for _ in range(60):
+    for _ in range(12):
         s0 = np.sort(np.geomspace(0.25, 8, M) * np.exp(rng.normal(0, 0.3, M)))
         inc = np.sqrt(np.maximum(np.diff(np.log(s0)) - MIN_RATIO, 1e-3))
         sp = np.concatenate([[np.log(s0[0])], inc])
         A = np.exp(-rr[:, None] ** 2 / (2 * sigmas(sp)[None] ** 2)) / (2 * np.pi * sigmas(sp)[None] ** 2)
         w0 = np.clip(np.linalg.lstsq(A * np.sqrt(wt)[:, None], kk * np.sqrt(wt), rcond=None)[0], -0.5, 1.5)
         rs = minimize(loss, np.concatenate([sp, w0]), constraints=cons, method="SLSQP",
-                      options={"maxiter": 4000, "ftol": 1e-15})
+                      options={"maxiter": 1000, "ftol": 1e-11})
         if rs.success and (best is None or rs.fun < best.fun):
             best = rs
     return best.x, np.sqrt(best.fun), rr, kk
@@ -139,34 +152,58 @@ def esf(prof_r, prof_k):
 def main():
     out_dir = sys.argv[sys.argv.index("--write-json") + 1] if "--write-json" in sys.argv else None
     r = x[N // 2:]
-    rc = 2 * np.tan(theta_c)
-    print(f"n={N_BASE} rho={RHO} R_plate={R_PLATE}: theta_c={np.degrees(theta_c):.1f} deg, r_c={rc:.3f} d")
-    tables = {}
-    for layer, tau in TAU.items():
-        K, eta, total = kernel(tau)
-        k_r = K[N // 2, N // 2:]
-        cum = np.cumsum(k_r * 2 * np.pi * r * dx)
-        inner = k_r[(r > 0.5) & (r < 1.2)].mean()
-        ring = k_r[(r > 1.6) & (r < 2.6)].max()
-        q = {f"{int(f * 100)}%": round(float(r[np.searchsorted(cum, f)]), 2) for f in (0.5, 0.9)}
-        p, err, rr, kk = fit(r, k_r)
-        e_true, e_fit = esf(r, k_r), esf(rr, model(p, rr))
-        worst = max(abs(e_true[np.searchsorted(x, v)] - e_fit[np.searchsorted(x, v)]) for v in (0.5, 1, 1.83, 3, 4))
-        print(f"{layer:5s} tau={tau}: return {total:.3f} of the light into the base, energy radii {q}, "
-              f"disc/ring {inner / ring:.2f}; fit rel err {err:.3f}, edge-response err <= {worst:.4f}")
-        tables[layer] = (sigmas(p), p[M:])
-        if out_dir:
-            json.dump({"tau": tau, "r": r[::8].tolist(), "k": k_r[::8].tolist(),
-                       "kfit": np.interp(r[::8], rr, model(p, rr)).tolist(),
-                       "x": x[N // 2::8].tolist(), "esf": e_true[N // 2::8].tolist(),
-                       "esf_fit": e_fit[N // 2::8].tolist()},
-                      open(f"{out_dir}/psf_{layer}.json", "w"))
-    print("\n// sigma / d, per component, per layer (red, green, blue)")
-    for k in range(M):
-        print("    {" + ", ".join(f"{tables[l][0][k]:.6f}" for l in TAU) + "},")
-    print("// weight")
-    for k in range(M):
-        print("    {" + ", ".join(f"{tables[l][1][k]:+.6f}" for l in TAU) + "},")
+    all_tables = {}
+    for base_name, n_base in BASES:
+        th_c = np.arcsin(1 / n_base)
+        rc = 2 * np.tan(th_c)
+        print(f"\n=== base={base_name.upper()} n={n_base} R_plate={R_PLATE}: theta_c={np.degrees(th_c):.1f} deg, r_c={rc:.3f} d ===")
+        for ah_name, tau_ah, rho in AH_LAYERS:
+            tables = {}
+            print(f"  -- ah={ah_name} tau_ah={tau_ah} rho={rho}")
+            for layer, tau in TAU.items():
+                K, eta, total = kernel(tau, n_base=n_base, tau_ah=tau_ah, rho=rho)
+                k_r = K[N // 2, N // 2:]
+                cum = np.cumsum(k_r * 2 * np.pi * r * dx)
+                inner = k_r[(r > 0.5) & (r < 1.2)].mean()
+                ring = k_r[(r > 1.6) & (r < 2.6)].max()
+                q = {f"{int(f * 100)}%": round(float(r[np.searchsorted(cum, f)]), 2) for f in (0.5, 0.9)}
+                p, err, rr, kk = fit(r, k_r)
+                e_true, e_fit = esf(r, k_r), esf(rr, model(p, rr))
+                worst = max(abs(e_true[np.searchsorted(x, v)] - e_fit[np.searchsorted(x, v)]) for v in (0.5, 1, rc, 3, 4))
+                print(f"    {layer:5s} tau={tau + tau_ah:.1f}: return {total:.3f}, energy radii {q}, "
+                      f"disc/ring {inner / max(ring, 1e-12):.2f}; fit rel err {err:.3f}, edge-response err <= {worst:.4f}")
+                tables[layer] = (sigmas(p), p[M:])
+                if out_dir and base_name == "cta" and ah_name == "no":
+                    json.dump({"tau": tau, "r": r[::8].tolist(), "k": k_r[::8].tolist(),
+                               "kfit": np.interp(r[::8], rr, model(p, rr)).tolist(),
+                               "x": x[N // 2::8].tolist(), "esf": e_true[N // 2::8].tolist(),
+                               "esf_fit": e_fit[N // 2::8].tolist()},
+                              open(f"{out_dir}/psf_{layer}.json", "w"))
+            all_tables[(base_name, ah_name)] = tables
+
+    print("\nconstexpr double kHalationPsfSigma[2][3][kBackReflectionComponents][3] = {")
+    for base_name, _ in BASES:
+        print(f"    {{ // {base_name.upper()}")
+        for ah_name, _, _ in AH_LAYERS:
+            tables = all_tables[(base_name, ah_name)]
+            print(f"        {{ // {ah_name}")
+            for k in range(M):
+                print("            {" + ", ".join(f"{tables[l][0][k]:.6f}" for l in TAU) + "},")
+            print("        },")
+        print("    },")
+    print("};")
+
+    print("\nconstexpr double kHalationPsfWeight[2][3][kBackReflectionComponents][3] = {")
+    for base_name, _ in BASES:
+        print(f"    {{ // {base_name.upper()}")
+        for ah_name, _, _ in AH_LAYERS:
+            tables = all_tables[(base_name, ah_name)]
+            print(f"        {{ // {ah_name}")
+            for k in range(M):
+                print("            {" + ", ".join(f"{tables[l][1][k]:+.6f}" for l in TAU) + "},")
+            print("        },")
+        print("    },")
+    print("};")
 
 
 if __name__ == "__main__":
