@@ -1,0 +1,64 @@
+#version 450
+
+// spk_pyr_up_acc.comp -- separable 2-D binomial upsample (transpose of `down1` x 2)
+// with per-channel weighted accumulation onto the finer pyramid level, matching
+// `core/diffusion_psf.cpp` (`up1`).
+// Even fine sample 2b takes (5, 10, 1)/16 of b-1..b+1; odd 2b+1 takes (1, 10, 5)/16.
+// meta: {Hc, Wc, Hf, Wf}
+// weights: {up_scale.r, up_scale.g, up_scale.b, fine_scale.r, fine_scale.g, fine_scale.b}
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Coarse { float value[]; } coarse_data;
+layout(set = 0, binding = 1, std430) readonly buffer Fine { float value[]; } fine_data;
+layout(set = 0, binding = 2, std430) readonly buffer Meta { uint value[]; } meta;
+layout(set = 0, binding = 3, std430) readonly buffer Weights { float value[]; } weights;
+layout(set = 0, binding = 4, std430) writeonly buffer Out { float value[]; } out_data;
+
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+vec3 ld_coarse(uint s) {
+    return vec3(coarse_data.value[3u * s], coarse_data.value[3u * s + 1u], coarse_data.value[3u * s + 2u]);
+}
+
+vec3 ld_fine(uint s) {
+    return vec3(fine_data.value[3u * s], fine_data.value[3u * s + 1u], fine_data.value[3u * s + 2u]);
+}
+
+void main() {
+    uint i = spk_global_index();
+    uint Hc = meta.value[0], Wc = meta.value[1], Hf = meta.value[2], Wf = meta.value[3];
+    if (i >= Hf * Wf) return;
+    uint y = i / Wf, x = i % Wf;
+    int max_cy = int(Hc) - 1;
+    int max_cx = int(Wc) - 1;
+    int by = int(y) / 2;
+    int bx = int(x) / 2;
+
+    const float ev[3] = {5.0 / 16.0, 10.0 / 16.0, 1.0 / 16.0};
+    const float od[3] = {1.0 / 16.0, 10.0 / 16.0, 5.0 / 16.0};
+    bool y_odd = (y & 1u) != 0u;
+    bool x_odd = (x & 1u) != 0u;
+    float wy0 = y_odd ? od[0] : ev[0], wy1 = y_odd ? od[1] : ev[1], wy2 = y_odd ? od[2] : ev[2];
+    float wx0 = x_odd ? od[0] : ev[0], wx1 = x_odd ? od[1] : ev[1], wx2 = x_odd ? od[2] : ev[2];
+
+    uint cx0 = uint(clamp(bx - 1, 0, max_cx));
+    uint cx1 = uint(clamp(bx,     0, max_cx));
+    uint cx2 = uint(clamp(bx + 1, 0, max_cx));
+
+    uint cy0 = uint(clamp(by - 1, 0, max_cy)) * Wc;
+    uint cy1 = uint(clamp(by,     0, max_cy)) * Wc;
+    uint cy2 = uint(clamp(by + 1, 0, max_cy)) * Wc;
+
+    vec3 row0 = wx0 * ld_coarse(cy0 + cx0) + wx1 * ld_coarse(cy0 + cx1) + wx2 * ld_coarse(cy0 + cx2);
+    vec3 row1 = wx0 * ld_coarse(cy1 + cx0) + wx1 * ld_coarse(cy1 + cx1) + wx2 * ld_coarse(cy1 + cx2);
+    vec3 row2 = wx0 * ld_coarse(cy2 + cx0) + wx1 * ld_coarse(cy2 + cx1) + wx2 * ld_coarse(cy2 + cx2);
+    vec3 up = wy0 * row0 + wy1 * row1 + wy2 * row2;
+
+    vec3 up_scale = vec3(weights.value[0], weights.value[1], weights.value[2]);
+    vec3 fine_scale = vec3(weights.value[3], weights.value[4], weights.value[5]);
+    vec3 res = up * up_scale + ld_fine(i) * fine_scale;
+    out_data.value[3u * i] = res.x;
+    out_data.value[3u * i + 1u] = res.y;
+    out_data.value[3u * i + 2u] = res.z;
+}

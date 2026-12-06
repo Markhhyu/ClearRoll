@@ -113,6 +113,13 @@ export interface HelloResult {
   frame_options?: string[];
   /** Frontend-side: true when the mock host answered. */
   mock?: boolean;
+  /** True when the interactive host runs a background adjacent-photo pre-decoder. */
+  prefetch?: boolean;
+}
+
+export interface PrefetchItem {
+  path: string;
+  decode?: object | null;
 }
 
 export interface SchemaField {
@@ -173,7 +180,9 @@ export interface OpenResult {
   metadata: FileMetadata;
   params: WireParams;
   pair_info?: PairInfo;
-  timings_ms?: { decode?: number; open?: number; raw?: RawTimings };
+  /** True when an initial `half_size` request was promoted to full-res (e.g. from prefetch). */
+  full_resolution?: boolean;
+  timings_ms?: { decode?: number; open?: number; prefetch_hit?: boolean; raw?: RawTimings };
 }
 
 export interface RawTimings {

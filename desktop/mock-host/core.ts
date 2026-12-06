@@ -151,7 +151,7 @@ interface Session {
 
 /** What `hello.methods` lists: every method `dispatch` answers. */
 const METHODS = [
-  'hello', 'ping', 'shutdown', 'cancel', 'params_schema', 'print_lut_catalog', 'memory_report', 'probe', 'thumbnail',
+  'hello', 'ping', 'shutdown', 'cancel', 'prefetch', 'params_schema', 'print_lut_catalog', 'memory_report', 'probe', 'thumbnail',
   'open', 'open_pair', 'update_pair', 'redecode', 'close', 'set_params', 'get_params', 'solve', 'render', 'render_view', 'scene_latitude', 'overscan_geometry',
   'render_source', 'preview_stock_lut', 'progress', 'export_image', 'export_frame', 'export_cineon', 'render_proof', 'export_cube', 'export_di',
 ];
@@ -382,6 +382,10 @@ export class MockHost {
         return { result: {} };
       case 'cancel':
         return { result: { was_running: false } };
+      case 'prefetch': {
+        const items = Array.isArray(p.items) ? p.items.length : 0;
+        return { result: { queued: items } };
+      }
       case 'params_schema':
         return {
           result: {

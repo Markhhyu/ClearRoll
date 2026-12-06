@@ -2631,6 +2631,117 @@ bool Pipeline::diffusion_components(double um_per_px, double& p_s,
 bool Pipeline::node_diffusion_filter(const Image& in, double um_per_px, Image& out,
                                      std::string& error) {
     Timer t(this, "preprocess.diffusion_filter");
+    diffusion::Psf psf;
+    if (!diffusion::build_psf(params_.camera.diffusion_filter, psf, error)) return false;
+    if (!(psf.p_s > 0.0) || !(um_per_px > 0.0)) { out = in; return true; }
+
+    const char* exact_env = std::getenv("SPEKTRAFILM_DIFFUSION_EXACT");
+    const bool force_exact = exact_env && std::strcmp(exact_env, "1") == 0;
+    double max_lambda_px = 0.0;
+    for (const diffusion::Exponential& e : psf.exps)
+        max_lambda_px = std::max(max_lambda_px, e.lambda_um / um_per_px);
+
+    int max_levels = 0;
+    while (max_levels < 10 && (std::min(in.h, in.w) >> (max_levels + 1)) >= 2) ++max_levels;
+
+    if (!force_exact && std::min(in.h, in.w) >= 8 && max_levels >= 1 && max_lambda_px >= 0.75) {
+        const int X = std::clamp(int(std::ceil(6.0 * max_lambda_px)), 16,
+                                 std::max(int(in.h), int(in.w)));
+        std::vector<double> target[3];
+        for (int c = 0; c < 3; ++c) target[c].assign(size_t(X + 1), 0.0);
+        for (const diffusion::Exponential& e : psf.exps) {
+            const double lk = std::max(e.lambda_um / um_per_px, 1e-6);
+            for (int x = 0; x <= X; ++x) {
+                const double lsf_x = diffusion::exp_lsf_cell(double(x), lk);
+                for (int c = 0; c < 3; ++c) target[c][size_t(x)] += e.weight[c] * lsf_x;
+            }
+        }
+        diffusion::PyramidFit fit;
+        diffusion::fit_pyramid(target, max_levels, fit, 1, 0, nullptr);
+        bool valid_mass = fit.levels >= 1;
+        if (valid_mass) {
+            for (int c = 0; c < 3; ++c) {
+                double sum = 0.0;
+                for (int k = 0; k <= fit.levels; ++k) sum += fit.a[size_t(k)][size_t(c)];
+                if (!(sum > 0.0)) { valid_mass = false; break; }
+                for (int k = 0; k <= fit.levels; ++k) fit.a[size_t(k)][size_t(c)] /= sum;
+            }
+        }
+        if (valid_mass) {
+            std::vector<Image> levels;
+            levels.reserve(size_t(fit.levels + 1));
+            levels.push_back(in);
+            for (int k = 1; k <= fit.levels; ++k) {
+                const Image& prev = levels.back();
+                const uint32_t w_out = (prev.w + 1u) / 2u;
+                const uint32_t h_out = (prev.h + 1u) / 2u;
+                Image tmp;
+                tmp.h = prev.h; tmp.w = w_out; tmp.c = 3;
+                tmp.buf = gpu_->alloc(tmp.bytes(), error);
+                if (!tmp.buf) return false;
+                const uint32_t meta_h[3] = {prev.h, prev.w, w_out};
+                if (!gpu_->dispatch("spk_pyr_down_h",
+                                    {gpu::Arg::buf(prev.buf), gpu::Arg::inline_bytes(meta_h, 3),
+                                     gpu::Arg::buf(tmp.buf)},
+                                    tmp.pixels(), error)) return false;
+
+                Image lvl;
+                lvl.h = h_out; lvl.w = w_out; lvl.c = 3;
+                lvl.buf = gpu_->alloc(lvl.bytes(), error);
+                if (!lvl.buf) return false;
+                const uint32_t meta_v[3] = {prev.h, w_out, h_out};
+                if (!gpu_->dispatch("spk_pyr_down_v",
+                                    {gpu::Arg::buf(tmp.buf), gpu::Arg::inline_bytes(meta_v, 3),
+                                     gpu::Arg::buf(lvl.buf)},
+                                    lvl.pixels(), error)) return false;
+                levels.push_back(std::move(lvl));
+            }
+
+            const double p_s = psf.p_s;
+            Image cur = std::move(levels.back());
+            levels.pop_back();
+            for (int k = fit.levels - 1; k >= 0; --k) {
+                Image fine = std::move(levels.back());
+                levels.pop_back();
+                Image next;
+                next.h = fine.h; next.w = fine.w; next.c = 3;
+                next.buf = gpu_->alloc(next.bytes(), error);
+                if (!next.buf) return false;
+                const uint32_t meta_u[4] = {cur.h, cur.w, fine.h, fine.w};
+                float w[6];
+                if (fit.levels == 1) {
+                    for (int c = 0; c < 3; ++c) {
+                        w[c] = float(p_s * fit.a[1][size_t(c)]);
+                        w[3 + c] = float((1.0 - p_s) + p_s * fit.a[0][size_t(c)]);
+                    }
+                } else if (k == fit.levels - 1) {
+                    for (int c = 0; c < 3; ++c) {
+                        w[c] = float(fit.a[size_t(fit.levels)][size_t(c)]);
+                        w[3 + c] = float(fit.a[size_t(k)][size_t(c)]);
+                    }
+                } else if (k == 0) {
+                    for (int c = 0; c < 3; ++c) {
+                        w[c] = float(p_s);
+                        w[3 + c] = float((1.0 - p_s) + p_s * fit.a[0][size_t(c)]);
+                    }
+                } else {
+                    for (int c = 0; c < 3; ++c) {
+                        w[c] = 1.0f;
+                        w[3 + c] = float(fit.a[size_t(k)][size_t(c)]);
+                    }
+                }
+                if (!gpu_->dispatch("spk_pyr_up_acc",
+                                    {gpu::Arg::buf(cur.buf), gpu::Arg::buf(fine.buf),
+                                     gpu::Arg::inline_bytes(meta_u, 4), gpu::Arg::inline_bytes(w, 6),
+                                     gpu::Arg::buf(next.buf)},
+                                    next.pixels(), error)) return false;
+                cur = std::move(next);
+            }
+            out = std::move(cur);
+            return true;
+        }
+    }
+
     double p_s = 0.0;
     std::vector<Blur::Component> comps;
     if (!diffusion_components(um_per_px, p_s, comps, error)) return false;

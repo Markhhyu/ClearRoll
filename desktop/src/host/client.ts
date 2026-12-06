@@ -11,6 +11,7 @@ import type {
   OpenResult,
   PairInfo,
   ParamsSchema,
+  PrefetchItem,
   ProbeResult,
   RenderProofResult,
   Tier,
@@ -57,6 +58,7 @@ export function displayImage(info: ImageInfo, payload: Uint8Array): RgbaImage {
 
 export class Host {
   readonly transport: Transport;
+  private cachedReadyState: Extract<HostState, { phase: 'ready' }> | null = null;
   constructor(t: Transport) {
     this.transport = t;
   }
@@ -71,15 +73,22 @@ export class Host {
   }
 
   state(): Promise<HostState> {
-    return this.transport.state();
+    return this.transport.state().then((s) => {
+      this.cachedReadyState = s.phase === 'ready' ? s : null;
+      return s;
+    });
   }
   onState(cb: (s: HostState) => void) {
-    return this.transport.onState(cb);
+    return this.transport.onState((s) => {
+      this.cachedReadyState = s.phase === 'ready' ? s : null;
+      cb(s);
+    });
   }
   onEvent(cb: (e: Record<string, unknown>) => void) {
     return this.transport.onEvent(cb);
   }
   restart() {
+    this.cachedReadyState = null;
     return this.transport.restart();
   }
   diagnostics() {
@@ -97,6 +106,9 @@ export class Host {
   }
   async probe(path: string): Promise<ProbeResult> {
     return (await this.call<ProbeResult>('probe', { path })).result;
+  }
+  async prefetch(items: PrefetchItem[]): Promise<void> {
+    await this.call('prefetch', { items }, 5_000);
   }
   async thumbnail(path: string, longEdge: number, embeddedOnly = false): Promise<RgbaImage> {
     const r = await this.call<{ image: ImageInfo; orientation?: number }>('thumbnail',
@@ -158,7 +170,8 @@ export class Host {
     format?: 'rgba8' | 'rgba16';
   }): Promise<RenderReply> {
     const snapshot = structuredClone(opts);
-    const state = await this.state();
+    const state = this.cachedReadyState ?? await this.transport.state();
+    if (state.phase === 'ready') this.cachedReadyState = state;
     if (snapshot.no_film && !(state.phase === 'ready' && state.hello.view_options?.includes('no_film')))
       throw new HostCallError('render_view', 'unsupported', 'This engine does not support no_film viewing.');
     const supports16 = state.phase === 'ready' && !!state.hello.view_formats?.includes('rgba16');

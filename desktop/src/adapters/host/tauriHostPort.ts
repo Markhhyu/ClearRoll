@@ -44,6 +44,7 @@ export function createTauriHostPort(): HostPort {
       return image(await host().thumbnail(path, longEdge, embeddedOnly));
     },
     probe: (path) => host().probe(path),
+    prefetch: (items) => host().prefetch(items),
     cancel: (session, progressId) => host().cancel(session, progressId),
   };
 }
