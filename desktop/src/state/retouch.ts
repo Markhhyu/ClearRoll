@@ -21,10 +21,17 @@ export interface RetouchDraft {
   strokes: RetouchStroke[];
 }
 
+export interface RetouchProgress {
+  fraction: number;
+  stage: string;
+}
+
 export interface RetouchState {
   retouchActive: boolean;
   retouchDraft: RetouchDraft;
   retouchBusy: boolean;
+  retouchProgress: RetouchProgress | null;
+  retouchActiveProgressId: string | null;
   retouchError: string | null;
   retouchHighlightId: string | null;
 }
@@ -42,6 +49,8 @@ export const RETOUCH_INITIAL: RetouchState = {
   retouchActive: false,
   retouchDraft: { ...RETOUCH_DRAFT_DEFAULT, strokes: [] },
   retouchBusy: false,
+  retouchProgress: null,
+  retouchActiveProgressId: null,
   retouchError: null,
   retouchHighlightId: null,
 };
@@ -161,20 +170,37 @@ export function createRetouchActions(deps: RetouchDeps) {
       strokes: s.retouchDraft.strokes,
     });
 
+    const progressId = `retouch-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
     deps.set({
       retouchBusy: true,
+      retouchProgress: {
+        fraction: 0,
+        stage: s.retouchDraft.mode === 'smart'
+          ? tz('Starting smart removal…', '正在启动智能移除…')
+          : tz('Removing brushed area…', '正在移除涂抹区域…'),
+      },
+      retouchActiveProgressId: progressId,
       retouchError: null,
       status: tz('Removing brushed area…', '正在移除涂抹区域…'),
     });
     const session = s.engineSession;
     const selection = s.selection;
+    let unsubProgress: (() => void) | undefined;
     try {
       const api = hostPort();
       if (!api.retouchApply) {
         throw new Error(tz('Engine does not support retouch removal.', '当前引擎不支持涂抹消除。'));
       }
+      unsubProgress = api.onEvent?.((ev) => {
+        if (ev.event !== 'progress' || ev.progress_id !== progressId) return;
+        const curState = deps.get();
+        if (curState.engineSession !== session || !curState.retouchBusy) return;
+        const fraction = typeof ev.fraction === 'number' && Number.isFinite(ev.fraction) ? Math.max(0, Math.min(1, ev.fraction)) : 0;
+        const stage = typeof ev.stage === 'string' && ev.stage.trim() ? ev.stage : '';
+        deps.set({ retouchProgress: { fraction, stage } });
+      });
       const [wireOp] = wireRetouchOps([op]);
-      await api.retouchApply(session, wireOp!, wireRetouchOps(existing));
+      await api.retouchApply(session, wireOp!, wireRetouchOps(existing), progressId);
       const cur = deps.get();
       if (cur.selection !== selection || cur.engineSession !== session) return;
 
@@ -184,6 +210,8 @@ export function createRetouchActions(deps: RetouchDeps) {
         sidecar: { ...cur.sidecar, retouch: nextOps },
         retouchDraft: { ...cur.retouchDraft, strokes: [] },
         retouchBusy: false,
+        retouchProgress: null,
+        retouchActiveProgressId: null,
         retouchError: null,
         status: tz('Object removed non-destructively.', '已完成非破坏性消除。'),
       });
@@ -194,10 +222,14 @@ export function createRetouchActions(deps: RetouchDeps) {
       if (deps.get().engineSession === session) {
         deps.set({
           retouchBusy: false,
+          retouchProgress: null,
+          retouchActiveProgressId: null,
           retouchError: errorText(e),
           status: tz('Retouch failed.', '消除失败。'),
         });
       }
+    } finally {
+      unsubProgress?.();
     }
   }
 
@@ -206,7 +238,7 @@ export function createRetouchActions(deps: RetouchDeps) {
     if (s.retouchBusy || s.pair || !s.selection || !s.engineSession || s.batchExporting) return;
     const session = s.engineSession;
     const selection = s.selection;
-    deps.set({ retouchBusy: true, retouchError: null });
+    deps.set({ retouchBusy: true, retouchProgress: null, retouchActiveProgressId: null, retouchError: null });
     try {
       const api = hostPort();
       await api.retouchSync?.(session, wireRetouchOps(nextOps));
@@ -220,6 +252,8 @@ export function createRetouchActions(deps: RetouchDeps) {
           ...(nextOps.length ? { retouch: nextOps } : { retouch: undefined }),
         },
         retouchBusy: false,
+        retouchProgress: null,
+        retouchActiveProgressId: null,
         retouchError: null,
       });
       deps.scheduleSave();
@@ -227,9 +261,28 @@ export function createRetouchActions(deps: RetouchDeps) {
       deps.requestPrint();
     } catch (e) {
       if (deps.get().engineSession === session) {
-        deps.set({ retouchBusy: false, retouchError: errorText(e) });
+        deps.set({ retouchBusy: false, retouchProgress: null, retouchActiveProgressId: null, retouchError: errorText(e) });
       }
     }
+  }
+
+  async function cancelRetouch(): Promise<void> {
+    const s = deps.get();
+    if (!s.retouchBusy || !s.engineSession || !s.retouchActiveProgressId) return;
+    try {
+      await hostPort().cancel(s.engineSession, s.retouchActiveProgressId);
+    } catch {
+      /* best-effort cancel */
+    }
+  }
+
+  async function regenerateRetouchOp(id: string): Promise<void> {
+    const ops = deps.get().sidecar.retouch ?? [];
+    const target = ops.find((o) => o.id === id);
+    if (!target) return;
+    let nextSeed = Math.floor(Math.random() * 0x7fffffff);
+    if (nextSeed === target.seed) nextSeed = (nextSeed + 1) & 0x7fffffff;
+    await commitOpsList(ops.map((o) => (o.id === id ? { ...o, enabled: true, seed: nextSeed } : o)));
   }
 
   async function toggleRetouchOp(id: string): Promise<void> {
@@ -258,6 +311,8 @@ export function createRetouchActions(deps: RetouchDeps) {
     clearRetouchDraft,
     setRetouchHighlight,
     applyRetouchDraft,
+    cancelRetouch,
+    regenerateRetouchOp,
     toggleRetouchOp,
     deleteRetouchOp,
     clearAllRetouchOps,

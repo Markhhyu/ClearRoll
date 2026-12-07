@@ -154,6 +154,14 @@ if(BUILD_TESTING)
         target_link_options(spk_host_ai_runtime PRIVATE -static)
     endif()
     add_test(NAME spk_host_ai_runtime COMMAND spk_host_ai_runtime)
+    add_executable(spk_host_inpaint_worker ../tests/host_inpaint_worker.cpp ../src/core/json.cpp)
+    target_compile_features(spk_host_inpaint_worker PRIVATE cxx_std_20)
+    target_link_libraries(spk_host_inpaint_worker PRIVATE spk_host_ai)
+    if(MINGW AND SPEKTRALAB_STATIC_RUNTIME)
+        target_link_options(spk_host_inpaint_worker PRIVATE -static)
+    endif()
+    add_dependencies(spk_host_inpaint_worker clearroll-inpaint-worker)
+    add_test(NAME spk_host_inpaint_worker COMMAND spk_host_inpaint_worker "$<TARGET_FILE:clearroll-inpaint-worker>")
     add_executable(spk_host_retouch ../tests/host_retouch.cpp retouch_pipeline.cpp segmentation_model.cpp local_adjust.cpp subject_mask.cpp ../src/core/json.cpp)
     target_compile_features(spk_host_retouch PRIVATE cxx_std_20)
     target_link_libraries(spk_host_retouch PRIVATE spk_host_ai)
@@ -202,6 +210,30 @@ if(SPEKTRALAB_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_link_options(clearroll-host PRIVATE -static)
     endif()
 endif()
+
+add_executable(clearroll-inpaint-worker
+    inpaint_worker_main.cpp
+    platform.cpp
+    stb_impl.cpp
+    ../src/core/json.cpp
+)
+target_compile_features(clearroll-inpaint-worker PRIVATE cxx_std_20)
+target_include_directories(clearroll-inpaint-worker PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
+if(WIN32)
+    target_link_libraries(clearroll-inpaint-worker PRIVATE shell32)
+endif()
+if(SPEKTRALAB_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_link_options(clearroll-inpaint-worker PRIVATE -static-libstdc++ -static-libgcc)
+    if(MINGW)
+        target_link_options(clearroll-inpaint-worker PRIVATE -static)
+    endif()
+endif()
+add_dependencies(clearroll-host clearroll-inpaint-worker)
 # Windows only. Compares ISNet on the CPU provider and DirectML for one image.
 # It is a developer tool, not an installer file and not a ctest: DirectML needs
 # a GPU, and the model is the LFS file under resources_product/segmentation.

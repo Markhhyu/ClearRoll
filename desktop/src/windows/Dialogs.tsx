@@ -11,7 +11,7 @@ import { host } from '../host/client';
 import { platform, type AppPaths } from '../platform';
 export { HostFailure } from './HostFailureDialog';
 import { historyJump, recomputeFilmFormat, requestPrint, setPages, useSession, sessionStore } from '../state/session';
-import { INTERFACE_SCALES, PREVIEW_EDGES, settingsStore, useSettings, SETTINGS_DEFAULT } from '../state/settings';
+import { AI_EP_PREFERENCES, AI_IDLE_TIMEOUT_OPTIONS, INTERFACE_SCALES, PREVIEW_EDGES, settingsStore, useSettings, SETTINGS_DEFAULT } from '../state/settings';
 import { THEME_LIST } from '@shared/theme';
 import { featureGate } from '@shared/params';
 import { AgentsSettings, MemorySettings, UpdateSettings } from './SettingsPages';
@@ -182,6 +182,66 @@ function SettingsDialogContent() {
                 onChange={(v) => set('renderHostBudgetGiB', v)}
                 testId="render-pool-rss-budget"
               />
+            </div>
+            <div className="settings-group" data-testid="ai-runtime-settings">
+              <div className="settings-heading">
+                <h3>{tz('Local AI inference', '本地 AI 推理')}</h3>
+                <HelpTip
+                  text={tz(
+                    'Controls local ONNX Runtime execution provider, automatic idle VRAM release, and optional local smart-removal weights (sd-cli + GGUF/safetensors).',
+                    '配置本机 ONNX Runtime 加速后端、空闲自动释放显存超时，以及可选的复杂场景「智能移除」本地 sd-cli / GGUF 模型路径。',
+                  )}
+                />
+              </div>
+              <PillMenu
+                label={tz('Execution backend', '加速后端')}
+                value={st.aiEpPreference}
+                options={AI_EP_PREFERENCES.map((ep) => ({
+                  value: ep,
+                  label: ep === 'auto' ? tz('Auto (recommended)', '自动选择（推荐）')
+                    : ep === 'dml' ? 'DirectML (GPU)'
+                    : ep === 'cuda' ? 'CUDA (NVIDIA)'
+                    : ep === 'tensorrt' ? 'TensorRT'
+                    : ep === 'openvino' ? 'OpenVINO'
+                    : 'CPU',
+                }))}
+                onChange={(v) => set('aiEpPreference', v)}
+                testId="ai-ep-preference"
+              />
+              <PillMenu
+                label={tz('Idle VRAM unload', '空闲显存释放')}
+                value={st.aiIdleTimeoutSecs}
+                options={AI_IDLE_TIMEOUT_OPTIONS.map((secs) => ({
+                  value: secs,
+                  label: secs === 0 ? tz('Never', '不自动释放') : `${secs} s`,
+                }))}
+                onChange={(v) => set('aiIdleTimeoutSecs', v)}
+                testId="ai-idle-timeout"
+              />
+              <label className="row" style={{ gap: 8, alignItems: 'center', marginTop: 6 }}>
+                <span className="caption" style={{ minWidth: 110 }}>{tz('Smart CLI path', 'sd-cli 路径')}</span>
+                <input
+                  type="text"
+                  className="input"
+                  data-testid="ai-smart-cli-path"
+                  value={st.aiSmartCliPath}
+                  placeholder={tz('Optional: path to sd-cli.exe', '可选：本地 sd-cli.exe 路径')}
+                  onChange={(e) => set('aiSmartCliPath', e.target.value)}
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+              </label>
+              <label className="row" style={{ gap: 8, alignItems: 'center', marginTop: 6 }}>
+                <span className="caption" style={{ minWidth: 110 }}>{tz('Smart model path', '智能权重路径')}</span>
+                <input
+                  type="text"
+                  className="input"
+                  data-testid="ai-smart-model-path"
+                  value={st.aiSmartModelPath}
+                  placeholder={tz('Optional: path to .gguf / .safetensors', '可选：本地 .gguf / .safetensors 权重路径')}
+                  onChange={(e) => set('aiSmartModelPath', e.target.value)}
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+              </label>
             </div>
             <div className="settings-group">
               <div className="settings-heading">

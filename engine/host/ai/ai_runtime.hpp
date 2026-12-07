@@ -24,6 +24,19 @@ struct AiModelSpec {
     std::string precision;   // fp16 | fp32 | q4 | q5 | q8 | fp8
     std::string pack_id;
     std::string runtime_dir;
+    std::string cli_path;    // optional sd-cli binary inside/alongside smart pack
+};
+
+struct AiRuntimeConfig {
+    std::string ep_preference;       // empty = unchanged; auto | dml | cuda | tensorrt | openvino | cpu
+    int idle_timeout_secs = -1;      // < 0 = unchanged; 0 = never auto-evict; 1..86400 = seconds
+    int device_id = -1;              // < 0 = unchanged / auto
+    int intra_threads = -1;          // < 0 = unchanged; 0 = auto; > 0 = explicit thread count
+    std::string smart_worker_path;   // non-empty sets smart worker executable path
+    bool update_smart_cli = false;
+    std::string smart_cli_path;      // when update_smart_cli is true, sets (or clears) sd-cli path
+    bool update_smart_model = false;
+    std::string smart_model_path;    // when update_smart_model is true, sets (or clears) custom GGUF/safetensors path
 };
 
 class AiRuntime {
@@ -33,6 +46,7 @@ public:
     void configure_resources(const std::string& resources_dir);
     void configure_runtime_dir(const std::string& runtime_dir);
     void configure_smart_worker(const std::string& worker_path);
+    void configure_runtime(const AiRuntimeConfig& cfg);
 
     void set_task_model(const AiModelSpec& spec);
     void clear_task_model(const std::string& task);
@@ -45,8 +59,12 @@ public:
 
     bool has_task_model(const std::string& task) const;
     std::string task_model_path(const std::string& task) const;
+    std::string task_backend(const std::string& task) const;
     std::string task_status(const std::string& task) const;
     std::string resources_dir() const;
+    std::string effective_ep_preference() const;
+    int effective_device_id() const;
+    int effective_intra_threads() const;
 
     /// Ensures the ONNX session for `task` is open (using `fallback_resolver` if no
     /// explicit model path was registered) and invokes `fn` while holding only that
@@ -96,6 +114,14 @@ private:
     std::string resources_dir_;
     std::string runtime_dir_;
     std::string smart_worker_path_;
+    std::string smart_pack_cli_path_;
+    std::string smart_pack_model_path_;
+    std::string smart_override_cli_path_;
+    std::string smart_override_model_path_;
+    std::string ep_preference_;
+    int idle_timeout_secs_ = -1;
+    int device_id_ = -1;
+    int intra_threads_ = -1;
     std::map<std::string, std::shared_ptr<TaskEntry>> tasks_;
     InpaintWorkerClient smart_worker_;
 };

@@ -102,13 +102,69 @@ bool append_provider(const OrtApi* api,
         got = "DirectML";
         return true;
     }
+    if (std::strcmp(which, "tensorrt") == 0) {
+        if (api->CreateTensorRTProviderOptions && api->UpdateTensorRTProviderOptions &&
+            api->SessionOptionsAppendExecutionProvider_TensorRT_V2 && api->ReleaseTensorRTProviderOptions) {
+            OrtTensorRTProviderOptionsV2* trt = nullptr;
+            OrtStatus* st = api->CreateTensorRTProviderOptions(&trt);
+            if (!st && trt) {
+                const std::string dev_str = std::to_string(device_id);
+                const char* keys[3] = {"device_id", "trt_fp16_enable", "trt_engine_cache_enable"};
+                const char* vals[3] = {dev_str.c_str(), "1", "1"};
+                st = api->UpdateTensorRTProviderOptions(trt, keys, vals, 3);
+                if (!st) st = api->SessionOptionsAppendExecutionProvider_TensorRT_V2(options, trt);
+                api->ReleaseTensorRTProviderOptions(trt);
+                if (st) { note = ort_error(api, st); return false; }
+                got = "TensorRT";
+                return true;
+            }
+            if (st) { note = ort_error(api, st); return false; }
+        }
+        note = "TensorRT execution provider is unavailable in this onnxruntime.dll";
+        return false;
+    }
     if (std::strcmp(which, "cuda") == 0) {
-        OrtCUDAProviderOptions cuda;
-        cuda.device_id = device_id;
-        OrtStatus* st = api->SessionOptionsAppendExecutionProvider_CUDA(options, &cuda);
-        if (st) { note = ort_error(api, st); return false; }
-        got = "CUDA";
-        return true;
+        if (api->CreateCUDAProviderOptions && api->UpdateCUDAProviderOptions &&
+            api->SessionOptionsAppendExecutionProvider_CUDA_V2 && api->ReleaseCUDAProviderOptions) {
+            OrtCUDAProviderOptionsV2* cuda_v2 = nullptr;
+            OrtStatus* st = api->CreateCUDAProviderOptions(&cuda_v2);
+            if (!st && cuda_v2) {
+                const std::string dev_str = std::to_string(device_id);
+                const char* keys[3] = {"device_id", "cudnn_conv_algo_search", "arena_extend_strategy"};
+                const char* vals[3] = {dev_str.c_str(), "HEURISTIC", "kSameAsRequested"};
+                st = api->UpdateCUDAProviderOptions(cuda_v2, keys, vals, 3);
+                if (!st) st = api->SessionOptionsAppendExecutionProvider_CUDA_V2(options, cuda_v2);
+                api->ReleaseCUDAProviderOptions(cuda_v2);
+                if (st) { note = ort_error(api, st); return false; }
+                got = "CUDA";
+                return true;
+            }
+            if (st) {
+                api->ReleaseStatus(st);
+            }
+        }
+        if (api->SessionOptionsAppendExecutionProvider_CUDA) {
+            OrtCUDAProviderOptions cuda{};
+            cuda.device_id = device_id;
+            OrtStatus* st = api->SessionOptionsAppendExecutionProvider_CUDA(options, &cuda);
+            if (st) { note = ort_error(api, st); return false; }
+            got = "CUDA";
+            return true;
+        }
+        note = "CUDA execution provider is unavailable in this onnxruntime.dll";
+        return false;
+    }
+    if (std::strcmp(which, "openvino") == 0) {
+        if (api->SessionOptionsAppendExecutionProvider_OpenVINO_V2) {
+            const char* keys[1] = {"device_type"};
+            const char* vals[1] = {"AUTO"};
+            OrtStatus* st = api->SessionOptionsAppendExecutionProvider_OpenVINO_V2(options, keys, vals, 1);
+            if (st) { note = ort_error(api, st); return false; }
+            got = "OpenVINO";
+            return true;
+        }
+        note = "OpenVINO execution provider is unavailable in this onnxruntime.dll";
+        return false;
     }
     return false;
 }
@@ -191,6 +247,20 @@ bool OrtDllLoader::ensure_loaded(const std::string& resources_dir,
         const char* ver = base->GetVersionString();
         if (ver) version_ = ver;
     }
+    available_providers_.clear();
+    if (resolved->GetAvailableProviders && resolved->ReleaseAvailableProviders) {
+        char** provs = nullptr;
+        int n_provs = 0;
+        OrtStatus* pst = resolved->GetAvailableProviders(&provs, &n_provs);
+        if (!pst && provs && n_provs > 0) {
+            for (int i = 0; i < n_provs; ++i) {
+                if (provs[i]) available_providers_.emplace_back(provs[i]);
+            }
+            resolved->ReleaseAvailableProviders(provs, n_provs);
+        } else if (pst) {
+            resolved->ReleaseStatus(pst);
+        }
+    }
     last_error_.clear();
     return true;
 #endif
@@ -214,6 +284,7 @@ OrtDllInfo OrtDllLoader::info() const {
     out.path = (api_ != nullptr) ? path_ : std::string{};
     out.version = version_;
     out.last_error = last_error_;
+    out.available_providers = available_providers_;
     return out;
 }
 
@@ -223,7 +294,12 @@ OrtSessionWrapper::~OrtSessionWrapper() {
 
 std::string OrtSessionWrapper::normalize_ep(std::string text) {
     for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
-    if (text == "cpu" || text == "dml" || text == "cuda" || text == "auto") return text;
+    if (text == "directml") return "dml";
+    if (text == "trt") return "tensorrt";
+    if (text == "ov") return "openvino";
+    if (text == "cpu" || text == "dml" || text == "cuda" || text == "tensorrt" || text == "openvino" || text == "auto") {
+        return text;
+    }
     return "auto";
 }
 
@@ -408,10 +484,35 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
 
     std::string provider = "CPU";
     std::string provider_note;
-    const char* tries[2] = {};
+    const char* tries[4] = {};
     int ntries = 0;
-    if (want_ == "dml" || want_ == "auto") tries[ntries++] = "dml";
-    if (want_ == "cuda" || want_ == "auto") tries[ntries++] = "cuda";
+    auto has_prov = [&](const char* needle) {
+        if (dll.available_providers.empty()) return false;
+        for (const auto& p : dll.available_providers) {
+            if (p == needle) return true;
+        }
+        return false;
+    };
+    if (want_ == "auto") {
+        if (!dll.available_providers.empty()) {
+            if (has_prov("TensorrtExecutionProvider")) tries[ntries++] = "tensorrt";
+            if (has_prov("CUDAExecutionProvider")) tries[ntries++] = "cuda";
+            if (has_prov("DmlExecutionProvider")) tries[ntries++] = "dml";
+            if (has_prov("OpenVINOExecutionProvider")) tries[ntries++] = "openvino";
+        }
+        if (ntries == 0) {
+            tries[ntries++] = "dml";
+            tries[ntries++] = "cuda";
+        }
+    } else if (want_ == "tensorrt") {
+        tries[ntries++] = "tensorrt";
+    } else if (want_ == "cuda") {
+        tries[ntries++] = "cuda";
+    } else if (want_ == "dml") {
+        tries[ntries++] = "dml";
+    } else if (want_ == "openvino") {
+        tries[ntries++] = "openvino";
+    }
 
     HMODULE mod = reinterpret_cast<HMODULE>(OrtDllLoader::instance().native_handle());
     for (int i = 0; i < ntries && !session_; ++i) {

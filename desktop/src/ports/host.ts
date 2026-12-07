@@ -10,7 +10,7 @@ import type { Adjustments } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { HalfFramePair } from '@shared/pair';
-import type { DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, RetouchApplyResult, RetouchSyncResult, Tier, WireParams } from '@shared/protocol';
+import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, RetouchApplyResult, RetouchSyncResult, Tier, WireParams } from '@shared/protocol';
 
 /** The one error a port call throws: the host's code, for callers to branch on. */
 export class HostCallError extends Error {
@@ -62,8 +62,12 @@ export interface HostPort {
   state(): Promise<HostState>;
   hello(): Promise<HelloResult>;
   onState(cb: (state: HostState) => void): () => void;
+  onEvent?(cb: (event: Record<string, unknown>) => void): () => void;
   /** The current frame's pack profile roots; the host clears them per request. */
   setProfileRoots?(roots: string[]): Promise<void>;
+  configureAiRuntime?(patch: AiRuntimeConfigPatch): Promise<{ ai: AiRuntimeStatus; ai_runtime: AiRuntimeCapabilities }>;
+  aiRuntimeStatus?(): Promise<AiRuntimeStatus>;
+  aiUnload?(task?: string): Promise<AiUnloadResult>;
   open(path: string, params: WireParams, decode?: object | null): Promise<OpenResult>;
   openPair(path: string, params: WireParams, pair: HalfFramePair): Promise<OpenResult>;
   close(session: string): Promise<void>;

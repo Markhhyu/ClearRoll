@@ -29,18 +29,31 @@ const MAX_ENTRIES: usize = 128;
 const MAX_TOTAL: u64 = 320 * 1024 * 1024;
 const MAX_PATH: usize = 180;
 
-const MODEL_RUNTIME_DLLS: [&str; 6] = [
+const MODEL_RUNTIME_DLLS: [&str; 12] = [
     "files/onnxruntime.dll",
     "files/directml.dll",
     "files/msvcp140.dll",
     "files/msvcp140_1.dll",
     "files/vcruntime140.dll",
     "files/vcruntime140_1.dll",
+    "files/ggml.dll",
+    "files/ggml-base.dll",
+    "files/ggml-vulkan.dll",
+    "files/ggml-cpu.dll",
+    "files/ggml-cuda.dll",
+    "files/libggml.so",
 ];
+
+const SMART_WORKER_CLI_NAMES: [&str; 4] = ["sd-cli.exe", "sd.exe", "sd-cli", "sd"];
 
 fn is_model_runtime_dll(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     MODEL_RUNTIME_DLLS.iter().any(|allowed| *allowed == lower)
+}
+
+fn is_model_cli_binary(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.strip_prefix("files/").is_some_and(|name| SMART_WORKER_CLI_NAMES.contains(&name))
 }
 
 fn is_model_weight_path(path: &str) -> bool {
@@ -749,14 +762,25 @@ fn validate_model_descriptor(value: &Value) -> Result<(), String> {
             return Err("model descriptor 'inputSize' must be an integer between 64 and 4096".into());
         }
     }
+    if let Some(cli) = value.get("cli") {
+        if task != "inpaint-smart" || backend != "sd-worker" {
+            return Err("model descriptor 'cli' is only valid for inpaint-smart sd-worker packs".into());
+        }
+        let name = cli.as_str().map(str::to_ascii_lowercase).ok_or("model descriptor 'cli' must be a filename")?;
+        if !SMART_WORKER_CLI_NAMES.contains(&name.as_str()) {
+            return Err("model descriptor 'cli' must be sd-cli(.exe) or sd(.exe)".into());
+        }
+    }
     Ok(())
 }
 
 fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
     if kind == "lut" && path != "files/lut.json" { return validate_cube(bytes); }
-    if kind == "model" && is_model_runtime_dll(path) {
-        if bytes.len() < 1024 || !bytes.starts_with(b"MZ") {
-            return Err(format!("model runtime '{path}' must be a valid Windows PE DLL, not an LFS pointer or stub"));
+    if kind == "model" && (is_model_runtime_dll(path) || is_model_cli_binary(path)) {
+        let lower = path.to_ascii_lowercase();
+        let needs_pe = lower.ends_with(".dll") || lower.ends_with(".exe");
+        if bytes.len() < 1024 || (needs_pe && !bytes.starts_with(b"MZ")) || (!needs_pe && !bytes.starts_with(b"\x7fELF")) {
+            return Err(format!("model binary '{path}' must be a valid native executable/library, not an LFS pointer or stub"));
         }
         return Ok(());
     }
@@ -803,7 +827,8 @@ fn validate_payload_names(kind: &str, files: &[Value], license: Option<&str>) ->
                 && weight_count == 1
                 && payload.iter().all(|p| *p == "files/model.json"
                     || is_model_weight_path(p)
-                    || is_model_runtime_dll(p))
+                    || is_model_runtime_dll(p)
+                    || is_model_cli_binary(p))
         }
         _ => false,
     };
@@ -1068,6 +1093,7 @@ pub struct ActiveAiModel {
     pub backend: String,
     pub precision: Option<String>,
     pub pack_id: String,
+    pub cli_path: Option<PathBuf>,
 }
 
 /// Returns all active AI model files from installed `model` packs (at most one per task).
@@ -1094,12 +1120,16 @@ pub fn active_ai_models(root: &Path) -> Vec<ActiveAiModel> {
         let default_backend = if task == "inpaint-smart" { "sd-worker" } else { "onnx" };
         let backend = text(&desc, "backend").unwrap_or(default_backend).to_string();
         let precision = text(&desc, "precision").map(str::to_string);
+        let cli_path = text(&desc, "cli")
+            .map(|cli| dir.join("files").join(cli))
+            .filter(|p| p.is_file());
         out.push(ActiveAiModel {
             task: task.to_string(),
             path: candidate,
             backend,
             precision,
             pack_id: id.clone(),
+            cli_path,
         });
     }
     out
@@ -2129,7 +2159,7 @@ mod tests {
                 ("files/onnxruntime.dll", &onnx_payload),
             ],
         );
-        assert!(install_archive(&root, &stub_dll, "x", &HashSet::new()).unwrap_err().contains("Windows PE DLL"));
+        assert!(install_archive(&root, &stub_dll, "x", &HashSet::new()).unwrap_err().contains("valid native executable/library"));
     }
 
     #[test]
@@ -2172,5 +2202,39 @@ mod tests {
         let bad_seg_backend = br#"{"task":"subject-segmentation","backend":"sd-worker","file":"model.gguf"}"#;
         let bad_seg_zip = model_zip("app.clearroll.model.badseg", "model.gguf", &payload, bad_seg_backend);
         assert!(install_archive(&root, &bad_seg_zip, "x", &HashSet::new()).unwrap_err().contains("onnx"));
+    }
+
+    #[test]
+    fn smart_inpaint_pack_accepts_allowlisted_cli_and_ggml_dll_and_rejects_unlisted_exe() {
+        let root = temp_root("smart-pack");
+        let mut pe_stub = b"MZ\x90\x00".to_vec();
+        pe_stub.resize(2048, 0u8);
+        let weight = vec![0x42u8; 2048];
+        let desc = br#"{"task":"inpaint-smart","backend":"sd-worker","file":"powerpaint-q4.gguf","precision":"q4","cli":"sd-cli.exe"}"#;
+
+        let ok_zip = model_zip_with_files(
+            "app.clearroll.model.smart-cli",
+            &[
+                ("files/model.json", desc.as_slice()),
+                ("files/powerpaint-q4.gguf", weight.as_slice()),
+                ("files/sd-cli.exe", pe_stub.as_slice()),
+                ("files/ggml-vulkan.dll", pe_stub.as_slice()),
+            ],
+        );
+        install_archive(&root, &ok_zip, "x", &HashSet::new()).unwrap();
+        let active = active_ai_models(&root);
+        assert_eq!(active.len(), 1);
+        assert!(active[0].cli_path.as_ref().is_some_and(|p| p.ends_with("sd-cli.exe")));
+
+        // Reject unlisted .exe names.
+        let bad_zip = model_zip_with_files(
+            "app.clearroll.model.badcli",
+            &[
+                ("files/model.json", desc.as_slice()),
+                ("files/powerpaint-q4.gguf", weight.as_slice()),
+                ("files/evil.exe", pe_stub.as_slice()),
+            ],
+        );
+        assert!(install_archive(&root, &bad_zip, "x", &HashSet::new()).is_err());
     }
 }

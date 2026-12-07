@@ -154,7 +154,7 @@ const METHODS = [
   'hello', 'ping', 'shutdown', 'cancel', 'prefetch', 'params_schema', 'print_lut_catalog', 'memory_report', 'probe', 'thumbnail',
   'open', 'open_pair', 'update_pair', 'redecode', 'close', 'set_params', 'get_params', 'solve', 'render', 'render_view', 'scene_latitude', 'overscan_geometry',
   'render_source', 'preview_stock_lut', 'progress', 'export_image', 'export_frame', 'export_cineon', 'render_proof', 'export_cube', 'export_di',
-  'configure_ai_models', 'ai_unload', 'retouch_apply', 'retouch_sync',
+  'configure_ai_models', 'configure_ai_runtime', 'ai_runtime_status', 'ai_unload', 'retouch_apply', 'retouch_sync',
 ];
 
 class HostError extends Error {
@@ -170,6 +170,61 @@ export class MockHost {
   private next = 1;
   private listeners = new Set<(event: Record<string, unknown>) => void>();
   private opts: Required<Omit<MockOptions, 'missing'>> & { missing?: (p: string) => boolean };
+  private aiRuntimeConfig = {
+    ep_preference: 'auto',
+    idle_timeout_secs: 120,
+    device_id: 0,
+    intra_threads: 0,
+    smart_cli_path: '',
+    smart_model_path: '',
+  };
+
+  private aiStatusPayload() {
+    const smartConfigured = this.aiRuntimeConfig.smart_model_path.length > 0;
+    return {
+      ort_loaded: false,
+      ort_dll_path: '',
+      available_providers: ['CPUExecutionProvider'],
+      idle_timeout_secs: this.aiRuntimeConfig.idle_timeout_secs,
+      ep_preference: this.aiRuntimeConfig.ep_preference,
+      device_id: this.aiRuntimeConfig.device_id,
+      intra_threads: this.aiRuntimeConfig.intra_threads,
+      tasks: {
+        'subject-segmentation': { configured: false, loaded: false, available: false, backend: 'onnx', provider: 'none', status: 'not configured' },
+        'inpaint-fast': { configured: false, loaded: false, available: false, backend: 'onnx', provider: 'none', status: 'not configured' },
+        'inpaint-smart': {
+          configured: smartConfigured,
+          loaded: false,
+          available: smartConfigured,
+          backend: 'sd-worker',
+          provider: smartConfigured ? 'sd-worker' : 'none',
+          model_path: this.aiRuntimeConfig.smart_model_path,
+          status: smartConfigured ? 'configured (mock)' : 'not configured',
+        },
+      },
+      smart_worker: {
+        configured: smartConfigured,
+        running: false,
+        worker_path: '',
+        cli_path: this.aiRuntimeConfig.smart_cli_path,
+        model_path: this.aiRuntimeConfig.smart_model_path,
+        status: smartConfigured ? 'configured (mock)' : 'not configured',
+      },
+    };
+  }
+
+  private aiCapabilitiesPayload() {
+    return {
+      ort_loaded: false,
+      ep_preference: this.aiRuntimeConfig.ep_preference,
+      available_providers: ['CPUExecutionProvider'],
+      idle_timeout_secs: this.aiRuntimeConfig.idle_timeout_secs,
+      device_id: this.aiRuntimeConfig.device_id,
+      intra_threads: this.aiRuntimeConfig.intra_threads,
+      configured_tasks: this.aiRuntimeConfig.smart_model_path ? ['inpaint-smart'] : [],
+      smart_worker_configured: this.aiRuntimeConfig.smart_model_path.length > 0,
+    };
+  }
 
   constructor(opts: MockOptions = {}) {
     this.opts = {
@@ -371,6 +426,7 @@ export class MockHost {
             tiff_options: ['lzw', 'preview-page'],
             thumbnail_options: ['embedded-only'],
             view_options: this.opts.supportsNoFilm ? ['no_film'] : [],
+            ai_runtime: this.aiCapabilitiesPayload(),
             frame_options: [
               ...(this.opts.supportsNoFilm ? ['no-film'] : []),
               'instant-card',
@@ -641,9 +697,20 @@ export class MockHost {
       case 'export_di':
         return { result: { path: String(p.path), mock: true } };
       case 'configure_ai_models':
-        return { result: { ai_runtime: { ort_loaded: false, ep_preference: 'auto', configured_tasks: [], smart_worker_configured: false } } };
+        return { result: { ai_runtime: this.aiCapabilitiesPayload() } };
+      case 'configure_ai_runtime': {
+        if (typeof p.ep_preference === 'string') this.aiRuntimeConfig.ep_preference = p.ep_preference;
+        if (typeof p.idle_timeout_secs === 'number') this.aiRuntimeConfig.idle_timeout_secs = p.idle_timeout_secs;
+        if (typeof p.device_id === 'number') this.aiRuntimeConfig.device_id = p.device_id;
+        if (typeof p.intra_threads === 'number') this.aiRuntimeConfig.intra_threads = p.intra_threads;
+        if (typeof p.smart_cli_path === 'string') this.aiRuntimeConfig.smart_cli_path = p.smart_cli_path;
+        if (typeof p.smart_model_path === 'string') this.aiRuntimeConfig.smart_model_path = p.smart_model_path;
+        return { result: { ai: this.aiStatusPayload(), ai_runtime: this.aiCapabilitiesPayload() } };
+      }
+      case 'ai_runtime_status':
+        return { result: this.aiStatusPayload() };
       case 'ai_unload':
-        return { result: { unloaded: 0, ai: {} } };
+        return { result: { unloaded: 0, ai: this.aiStatusPayload() } };
       case 'retouch_apply': {
         const s = this.session(p);
         if (s.pair) throw new HostError('bad_request', 'retouch is only supported on single-photo sessions');
