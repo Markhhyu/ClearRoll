@@ -3,7 +3,7 @@
 // and the engine-failure dialog.
 
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { PillMenu, ToggleRow } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
 import { t, tz } from '../i18n';
@@ -55,6 +55,8 @@ function SettingsDialogContent() {
   const st = useSettings((s) => s);
   const hello = useSession((s) => s.hello);
   const hostState = useSession((s) => s.hostState);
+  const packsAutoCheck = useSession((s) => s.packsAutoCheck);
+  const handleAutoChecked = useCallback(() => setPages({ packsAutoCheck: false }), []);
   const gate = useSessionGate();
   const [paths, setPaths] = useState<AppPaths | null>(null);
   const [diag, setDiag] = useState<string>('');
@@ -69,7 +71,7 @@ function SettingsDialogContent() {
   }, [page]);
   const set = settingsStore.getState().set;
   return (
-    <Frame open onClose={() => setPages({ settingsOpen: false })} title={tz('Settings', '设置')} testId="settings">
+    <Frame open onClose={() => setPages({ settingsOpen: false, packsAutoCheck: false })} title={tz('Settings', '设置')} testId="settings">
       <div className="tabs">
         {(['general', 'rendering', 'memory', 'diagnostics', 'agents', 'packs'] as const).map((p) => (
           <button key={p} className={page === p ? 'on' : ''} onClick={() => set('settingsPage', p)}>
@@ -280,7 +282,7 @@ function SettingsDialogContent() {
         )}
         {page === 'memory' && <MemorySettings />}
         {page === 'agents' && <AgentsSettings />}
-        {page === 'packs' && <PacksSettings />}
+        {page === 'packs' && <PacksSettings autoCheck={packsAutoCheck} onAutoChecked={handleAutoChecked} />}
       </div>
     </Frame>
   );

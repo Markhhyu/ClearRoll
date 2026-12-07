@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "packs": [
+    {
+      "id": "app.spektralab.model.isnet-general-use",
+      "name": "ISNet Subject Segmentation (FP16)",
+      "version": "1.0.0",
+      "kind": "model",
+      "app": ">=3 <4",
+      "license": "Apache-2.0",
+      "author": "ClearRoll contributors",
+      "provenance": "measured",
+      "status": "active",
+      "sha256": "4dd657125033855ae99a2587674f581489a6d330d7d9c5c55afa04eb45bfccbf",
+      "size": 97366551,
+      "url": "/Markhhyu/ClearRoll/releases/download/v3.2.1/ClearRoll-model-isnet-fp16-1.0.0-win-x64.zip"
+    }
+  ]
+}

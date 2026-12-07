@@ -7,6 +7,7 @@ import type { ClipboardState } from './clipboard';
 export interface PagesState {
   exportOpen: boolean;
   settingsOpen: boolean;
+  packsAutoCheck: boolean;
   aboutOpen: boolean;
   /** The `?` shortcut reference page. */
   shortcutsOpen: boolean;
@@ -18,6 +19,7 @@ export interface PagesState {
 export const PAGES_INITIAL: PagesState = {
   exportOpen: false,
   settingsOpen: false,
+  packsAutoCheck: false,
   aboutOpen: false,
   shortcutsOpen: false,
   historyOpen: false,
