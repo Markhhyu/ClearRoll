@@ -84,6 +84,15 @@ export function RetouchOverlay({
 
   const cursorRadiusPx = strokeWidthPx(draft.radius) / 2;
   const highlightedOp = highlightId ? committedOps?.find((o) => o.id === highlightId) : null;
+  const isSmart = draft.mode === 'smart';
+  const strokeColor = isSmart ? 'rgba(168, 85, 247, 0.52)' : 'rgba(239, 68, 68, 0.55)';
+  const cursorColor = isSmart ? 'rgba(192, 132, 252, 0.95)' : 'rgba(248, 113, 113, 0.95)';
+  const positiveStrokes = draft.strokes.filter((s) => !s.erase).length;
+  const modeLabel = isSmart ? tz('Smart erase', '智能移除') : tz('Fast erase', '快速移除');
+  const countLabel = positiveStrokes > 0
+    ? ` · ${positiveStrokes} ${tz(positiveStrokes === 1 ? 'stroke' : 'strokes', '笔')}`
+    : '';
+  const eraserLabel = draft.erase ? ` · ${tz('Eraser', '橡皮擦')}` : '';
 
   return (
     <div
@@ -124,6 +133,12 @@ export function RetouchOverlay({
       onPointerLeave={() => setCursor(null)}
       onPointerCancel={() => { drawing.current = false; }}
     >
+      <div
+        data-testid="retouch-mode-badge"
+        className={`retouch-mode-badge ${isSmart ? 'is-smart' : 'is-fast'}`}
+      >
+        {`${modeLabel}${countLabel}${eraserLabel}`}
+      </div>
       <svg width="100%" height="100%" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} aria-hidden="true">
         {highlightedOp && highlightedOp.strokes.map((stroke, i) => {
           if (!stroke.points.length || stroke.erase) return null;
@@ -147,7 +162,7 @@ export function RetouchOverlay({
               key={i}
               d={toPathD(stroke.points)}
               fill="none"
-              stroke={stroke.erase ? 'rgba(255, 255, 255, 0.85)' : 'rgba(239, 68, 68, 0.55)'}
+              stroke={stroke.erase ? 'rgba(255, 255, 255, 0.85)' : strokeColor}
               strokeWidth={strokeWidthPx(stroke.radius)}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -161,7 +176,7 @@ export function RetouchOverlay({
             cy={cursor.y}
             r={Math.max(2, cursorRadiusPx)}
             fill="none"
-            stroke={draft.erase ? '#ffffff' : 'rgba(248, 113, 113, 0.95)'}
+            stroke={draft.erase ? '#ffffff' : cursorColor}
             strokeWidth={1.5}
             strokeDasharray={draft.erase ? '4 3' : undefined}
           />

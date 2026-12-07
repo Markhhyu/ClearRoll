@@ -387,8 +387,15 @@ void local_adjust_tests(const std::string& resources){
      double fe=std::min(1.,std::max(double(l.feather),0.02));
      weight=smooth01((t-(1.-fe)/2.)/fe);
     }else if(l.kind==1){
-     double dx=nx-l.cx,dy=(ny-l.cy)*(l.radius_y>0.f?double(l.radius)/double(l.radius_y):aspect);
-     double d=std::sqrt(dx*dx+dy*dy)/std::max(double(l.radius),1e-3);
+     double safe_aspect=std::max(aspect,1e-4);
+     double rx=std::max(double(l.radius),1e-3);
+     double eff_ry=l.radius_y>0.f?std::max(double(l.radius_y),1e-3):rx/safe_aspect;
+     double ry=std::max(eff_ry/safe_aspect,1e-5);
+     double vx=nx-double(l.cx),vy=(ny-double(l.cy))/safe_aspect;
+     double rad=double(l.angle)*(3.14159265358979323846/180.0);
+     double cos_a=std::cos(rad),sin_a=std::sin(rad);
+     double lx=vx*cos_a+vy*sin_a,ly=-vx*sin_a+vy*cos_a;
+     double d=std::hypot(lx/rx,ly/ry);
      double edge=std::max(double(l.feather)*0.5,1e-3);
      weight=smooth01((1.-d)/edge);
     }else if(l.kind==2){
@@ -430,7 +437,7 @@ void local_adjust_tests(const std::string& resources){
  std::vector<view::LocalLayer> layers(4);
  layers[0].kind=0;layers[0].x0=0.1f;layers[0].y0=0.15f;layers[0].x1=0.9f;layers[0].y1=0.85f;
  layers[0].feather=0.4f;layers[0].exposure_ev=0.65f;layers[0].temperature=22.f;layers[0].tint=-14.f;
- layers[1].kind=1;layers[1].cx=0.45f;layers[1].cy=0.55f;layers[1].radius=0.35f;layers[1].radius_y=0.22f;
+ layers[1].kind=1;layers[1].cx=0.45f;layers[1].cy=0.55f;layers[1].radius=0.35f;layers[1].radius_y=0.22f;layers[1].angle=35.f;
  layers[1].feather=0.5f;layers[1].invert=true;layers[1].contrast=18.f;layers[1].saturation=-25.f;
  layers[2].kind=2;layers[2].feather=0.35f;layers[2].mask_w=24;layers[2].mask_h=16;
  layers[2].mask_data.resize(24*16);

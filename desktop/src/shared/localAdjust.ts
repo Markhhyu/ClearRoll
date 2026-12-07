@@ -37,6 +37,8 @@ export interface LocalAdjustment {
   radius: number;
   /** Vertical radius in frame heights. Absent in legacy radial masks. */
   radiusY?: number;
+  /** Clockwise rotation in degrees (screen coordinates). Absent in legacy radial masks. */
+  angle?: number;
   feather: number;
   invert: boolean;
   /** Exposure in EV; the other grades are -100..100 UI units. */
@@ -157,6 +159,7 @@ export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
     cy: clamp(a.cy, -1, 2),
     radius: clamp(a.radius, 0.02, 2),
     ...(a.radiusY !== undefined && { radiusY: clamp(a.radiusY, 0.02, 2) }),
+    ...(a.angle !== undefined && { angle: clamp(a.angle, -180, 180) }),
     feather: clamp(a.feather, 0, 2),
     exposure: clamp(a.exposure, LOCAL_GRADE_RANGE.exposure[0], LOCAL_GRADE_RANGE.exposure[1]),
     contrast: clamp(a.contrast, -100, 100),
@@ -197,6 +200,7 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
         cy: num(o.cy, base.cy),
         radius: num(o.radius, base.radius),
         ...(typeof o.radiusY === 'number' && Number.isFinite(o.radiusY) && { radiusY: o.radiusY }),
+        ...(typeof o.angle === 'number' && Number.isFinite(o.angle) && { angle: o.angle }),
         feather: num(o.feather, base.feather),
         invert: typeof o.invert === 'boolean' ? o.invert : base.invert,
         exposure: num(o.exposure, 0),
@@ -261,9 +265,18 @@ export function maskWeight(a: LocalAdjustment, x: number, y: number, aspect = 1)
   }
   let weight: number;
   if (a.kind === 'radial') {
-    const dx = (x - a.cx) / a.radius;
-    const dy = (y - a.cy) / (a.radiusY ?? a.radius / aspect);
-    const d = Math.hypot(dx, dy);
+    const safeAspect = Math.max(aspect, 1e-4);
+    const rx = Math.max(a.radius, 1e-3);
+    const effRy = a.radiusY !== undefined ? Math.max(a.radiusY, 1e-3) : rx / safeAspect;
+    const ry = Math.max(effRy / safeAspect, 1e-5);
+    const vx = x - a.cx;
+    const vy = (y - a.cy) / safeAspect;
+    const rad = ((a.angle ?? 0) * Math.PI) / 180;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    const lx = vx * cosA + vy * sinA;
+    const ly = -vx * sinA + vy * cosA;
+    const d = Math.hypot(lx / rx, ly / ry);
     const edge = Math.max(a.feather * 0.5, 1e-3);
     weight = smooth01((1 - d) / edge);
   } else {

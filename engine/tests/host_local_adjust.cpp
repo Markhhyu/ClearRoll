@@ -162,6 +162,7 @@ void test_parse() {
     clamped.set("cy", spk::Json(-9.0));
     clamped.set("radius", spk::Json(0.0));
     clamped.set("radiusY", spk::Json(0.0));
+    clamped.set("angle", spk::Json(900.0));
     clamped.set("feather", spk::Json(9.0));
     clamped.set("exposure", spk::Json(-10.0));
     clamped.set("contrast", spk::Json(1000.0));
@@ -174,6 +175,7 @@ void test_parse() {
     require(layer.x0 == -1.0 && layer.y1 == 2.0, "normalised coordinates clamp");
     require(layer.cx == 2.0 && layer.cy == -1.0, "centre clamps");
     require(layer.radius == 0.01 && layer.radius_y == 0.02, "radii clamp");
+    require(layer.angle == 360.0, "angle clamps");
     require(layer.feather == 2.0, "feather clamps");
     require(layer.exposure_ev == -4.0 && layer.contrast == 100.0, "grades clamp");
     require(layer.invert, "invert survives");
@@ -185,7 +187,7 @@ void test_parse() {
     require(spkhost::parse_local_layers(make_adjustments(defaults), layers, error), "default layer parses");
     require(layers.at(0).x0 == 0.5 && layers.at(0).y0 == 0.0 && layers.at(0).x1 == 0.5 && layers.at(0).y1 == 1.0,
             "linear defaults unchanged");
-    require(layers.at(0).radius == 0.5 && layers.at(0).radius_y == 0.0 && layers.at(0).feather == 0.35,
+    require(layers.at(0).radius == 0.5 && layers.at(0).radius_y == 0.0 && layers.at(0).angle == 0.0 && layers.at(0).feather == 0.35,
             "geometry defaults unchanged");
 
     spk::Json bad_invert = spk::Json::object();
@@ -490,6 +492,44 @@ void test_brush() {
             "empty brush is a no-op");
 }
 
+void test_rotated_radial() {
+    const Image img = make_scene(180, 120);
+    spk::Json layer = spk::Json::object();
+    layer.set("kind", spk::Json(std::string("radial")));
+    layer.set("cx", spk::Json(0.5));
+    layer.set("cy", spk::Json(0.5));
+    layer.set("radius", spk::Json(0.25));
+    layer.set("radiusY", spk::Json(0.08));
+    layer.set("angle", spk::Json(90.0));
+    layer.set("feather", spk::Json(0.2));
+    layer.set("exposure", spk::Json(1.0));
+    const std::vector<spkhost::LocalLayer> layers = parse_layers(make_adjustments(std::move(layer)));
+    require(layers.size() == 1 && layers[0].angle == 90.0, "radial angle parses");
+    const std::vector<float> out = graded(img, layers);
+    // Rotated 90 deg: major axis is vertical (pixel distance 0.25*180 = 45px -> dvy = 45/120 = 0.375; take 0.2 of height = 24px -> inside 45px!)
+    // Along horizontal axis (radiusY * H = 0.08 * 120 = 9.6px): 0.2 * W = 36px is far outside.
+    const double vertical = recovered_weight(img, out, 90, 60 + 24, 1.0);
+    const double horizontal = recovered_weight(img, out, 90 + 36, 60, 1.0);
+    require(vertical > 0.9, "90-deg rotated radial major axis runs vertically");
+    require(horizontal < 0.05, "90-deg rotated radial minor axis runs horizontally");
+
+    // 45 deg diagonal ellipse: major axis lies along dx == dy in pixel space.
+    spk::Json diag = spk::Json::object();
+    diag.set("kind", spk::Json(std::string("radial")));
+    diag.set("cx", spk::Json(0.5));
+    diag.set("cy", spk::Json(0.5));
+    diag.set("radius", spk::Json(0.25));
+    diag.set("radiusY", spk::Json(0.06));
+    diag.set("angle", spk::Json(45.0));
+    diag.set("feather", spk::Json(0.2));
+    diag.set("exposure", spk::Json(1.0));
+    const std::vector<float> out_diag = graded(img, parse_layers(make_adjustments(std::move(diag))));
+    const double on_major = recovered_weight(img, out_diag, 90 + 20, 60 + 20, 1.0);
+    const double on_minor = recovered_weight(img, out_diag, 90 + 20, 60 - 20, 1.0);
+    require(on_major > 0.9, "45-deg rotated radial major axis includes (+dx, +dy)");
+    require(on_minor < 0.05, "45-deg rotated radial minor axis excludes (+dx, -dy)");
+}
+
 }  // namespace
 
 int main() {
@@ -500,6 +540,7 @@ int main() {
         test_resolution_independence();
         test_fallbacks();
         test_brush();
+        test_rotated_radial();
         test_threads_bit_exact();
         test_float_grade_tolerance();
         test_timing();

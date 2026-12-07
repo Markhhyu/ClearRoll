@@ -37,6 +37,7 @@ import { sessionStore, setRetouchActive, startRetouchDraftStroke } from '../stat
 import { settingsStore } from '../state/settings';
 import { RETOUCH_DRAFT_DEFAULT } from '../state/retouch';
 import { setLanguage } from '../i18n';
+import { RetouchOverlay } from '../canvas/RetouchOverlay';
 import { RetouchSection } from './RetouchSection';
 
 let root: Root;
@@ -101,8 +102,15 @@ afterEach(async () => {
 
 describe('RetouchSection', () => {
   it('supports painting multiple strokes and clicking Apply removal', async () => {
+    const fastTab = div.querySelector('[data-testid=retouch-mode-fast]') as HTMLButtonElement;
+    const smartTab = div.querySelector('[data-testid=retouch-mode-smart]') as HTMLButtonElement;
     const paintBtn = div.querySelector('[data-testid=retouch-paint-toggle]') as HTMLButtonElement;
     const applyBtn = div.querySelector('[data-testid=retouch-apply]') as HTMLButtonElement;
+    expect(fastTab.getAttribute('aria-selected')).toBe('true');
+    expect(fastTab.className).toContain('on');
+    expect(smartTab.getAttribute('aria-selected')).toBe('false');
+    expect(applyBtn.className).toContain('primary');
+    expect(applyBtn.textContent).toContain('Apply Fast');
     expect(applyBtn.disabled).toBe(true);
     expect(div.querySelector('[data-testid=retouch-nofilm-hint]')).toBeNull();
 
@@ -173,8 +181,12 @@ describe('RetouchSection', () => {
 
   it('allows selecting Smart mode when unconfigured, streams progress with Cancel, and regenerates smart ops', async () => {
     const smartModeBtn = div.querySelector('[data-testid=retouch-mode-smart]') as HTMLButtonElement;
+    const applyBtnBefore = div.querySelector('[data-testid=retouch-apply]') as HTMLButtonElement;
     expect(smartModeBtn.disabled).toBe(false);
     await act(async () => smartModeBtn.click());
+    expect(smartModeBtn.getAttribute('aria-selected')).toBe('true');
+    expect(smartModeBtn.className).toContain('on');
+    expect(applyBtnBefore.textContent).toContain('Apply Smart');
     expect(div.querySelector('[data-testid=retouch-smart-setup-tip]')).not.toBeNull();
     expect(div.querySelector('[data-testid=retouch-configure-smart]')).not.toBeNull();
 
@@ -210,5 +222,32 @@ describe('RetouchSection', () => {
     await act(async () => regenBtn.click());
     expect(retouchSyncMock).toHaveBeenCalledTimes(1);
     expect(sessionStore.getState().sidecar.retouch?.[0]?.seed).not.toBe(prevSeed);
+  });
+
+  it('shows active Fast/Smart mode badge and stroke tint on RetouchOverlay', async () => {
+    await act(async () => {
+      root.render(
+        <RetouchOverlay
+          left={0}
+          top={0}
+          width={400}
+          height={300}
+          geometry={{ crop: { x: 0, y: 0, width: 1, height: 1 }, angle: 0, quarterTurns: 0, flipH: false, flipV: false, aspect: 'free', lockedRatio: null, intendedSize: null }}
+          sourceSize={{ width: 800, height: 600 }}
+        />,
+      );
+    });
+    const badge = div.querySelector('[data-testid=retouch-mode-badge]') as HTMLElement;
+    expect(badge.textContent).toContain('Fast erase');
+    expect(badge.className).toContain('is-fast');
+
+    await act(async () => {
+      sessionStore.setState({
+        retouchDraft: { ...sessionStore.getState().retouchDraft, mode: 'smart', strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }] },
+      });
+    });
+    expect(badge.textContent).toContain('Smart erase');
+    expect(badge.textContent).toContain('1 stroke');
+    expect(badge.className).toContain('is-smart');
   });
 });

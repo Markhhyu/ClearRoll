@@ -36,6 +36,8 @@ struct LocalLayer {
     double x0 = 0.5, y0 = 0.0, x1 = 0.5, y1 = 1.0;
     // Normalised centre and horizontal radius. A missing vertical radius uses the legacy aspect rule.
     double cx = 0.5, cy = 0.5, radius = 0.5, radius_y = 0.0;
+    // Clockwise rotation in degrees (screen coordinates).
+    double angle = 0.0;
     // Feather softens the mask edge; 0 is a hard edge. For a subject layer it
     // is the transition width as a fraction of the short side: the weight
     // ramps over +/- feather/4 around the segmentation's edge.

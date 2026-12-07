@@ -223,6 +223,9 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
                 dst[13]=l.feather;
                 dst[14]=l.exposure_ev;dst[15]=l.contrast;dst[16]=l.saturation;
                 dst[17]=l.temperature;dst[18]=l.tint;dst[19]=l.highlights;dst[20]=l.shadows;
+                const double rad=double(l.angle)*(3.14159265358979323846/180.0);
+                dst[21]=float(std::cos(rad));
+                dst[22]=float(std::sin(rad));
             }
             if(mask_data.empty())mask_data.push_back(0.0f);
             auto layers_buf=gpu->upload(layer_data.data(),layer_data.size()*sizeof(float),error);

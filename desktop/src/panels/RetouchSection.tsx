@@ -65,10 +65,12 @@ export function RetouchSection() {
         </p>
       ) : (
         <>
-          <div className="local-add-row" style={{ marginBottom: 6 }}>
+          <div className="segmented" role="tablist" style={{ padding: '0 0 6px' }}>
             <button
               type="button"
-              className={'btn' + (draft.mode === 'fast' ? ' is-primary' : '')}
+              role="tab"
+              aria-selected={draft.mode === 'fast'}
+              className={draft.mode === 'fast' ? 'on' : ''}
               data-testid="retouch-mode-fast"
               disabled={busy}
               onClick={() => updateRetouchDraft({ mode: 'fast' })}
@@ -77,7 +79,9 @@ export function RetouchSection() {
             </button>
             <button
               type="button"
-              className={'btn' + (draft.mode === 'smart' ? ' is-primary' : '')}
+              role="tab"
+              aria-selected={draft.mode === 'smart'}
+              className={draft.mode === 'smart' ? 'on' : ''}
               data-testid="retouch-mode-smart"
               disabled={busy}
               title={tz('Generative complex removal (crowds, shadows)', '复杂场景生成移除（人群/大垃圾堆/去阴影）')}
@@ -144,14 +148,16 @@ export function RetouchSection() {
             </button>
             <button
               type="button"
-              className="btn is-primary"
+              className="btn primary"
               data-testid="retouch-apply"
               disabled={!canRetouch || busy || positiveStrokes === 0}
               onClick={() => { void applyRetouchDraft(); }}
             >
               {busy
-                ? tz('Applying…', '消除中…')
-                : tz(`Apply removal (${positiveStrokes})`, `应用消除 (${positiveStrokes})`)}
+                ? (draft.mode === 'smart' ? tz('Smart removing…', '智能消除中…') : tz('Fast removing…', '快速消除中…'))
+                : (draft.mode === 'smart'
+                    ? tz(`Apply Smart (${positiveStrokes})`, `应用智能消除 (${positiveStrokes})`)
+                    : tz(`Apply Fast (${positiveStrokes})`, `应用快速消除 (${positiveStrokes})`))}
             </button>
           </div>
 
