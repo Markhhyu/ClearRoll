@@ -16,7 +16,10 @@ Verifies:
 from __future__ import annotations
 
 import argparse
+import os
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -76,9 +79,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--library", "--dylib", dest="library", type=Path, required=True)
     ap.add_argument("--resources", type=Path, default=None)
+    ap.add_argument("--dump-frontier", type=Path, default=None,
+                    help="internal helper: render 1024x1536 frontier_sp3000 scene to .npy")
     args = ap.parse_args()
 
     engine = spk.Engine(library=args.library, resources=args.resources)
+    if args.dump_frontier is not None:
+        hi_scene = make_test_scene(1024, 1536)
+        np.save(args.dump_frontier, render(engine, hi_scene, {"scanner_model": "frontier_sp3000"}))
+        return 0
     print(engine.build_info)
     scene = make_test_scene()
 
@@ -184,6 +193,29 @@ def main() -> int:
     ws_diff = float(np.max(np.abs(grey_pp[20:60, :] - grey_sr[20:60, :])))
     assert ws_diff < 2e-3, f"working-space neutral divergence too large: {ws_diff:.5f}"
     print(f"  ok    working-space invariance on neutral ramp (max_diff={ws_diff:.5f})")
+
+    # 8. High-res Frontier SP-3000 pyramid wide-blur parity vs exact full-res IIR + strip parity
+    hi_scene = make_test_scene(1024, 1536)
+    hi_pyr = render(engine, hi_scene, {"scanner_model": "frontier_sp3000", "striped": False})
+    hi_band = render(engine, hi_scene, {"scanner_model": "frontier_sp3000", "striped": True, "strip_rows": 128})
+    hi_strip_diff = int(np.max(np.abs(hi_pyr.astype(np.int32) - hi_band.astype(np.int32))))
+    assert hi_strip_diff == 0, f"high-res strip parity broken: max_diff={hi_strip_diff}"
+
+    with tempfile.TemporaryDirectory(prefix="spk_sb_exact_") as td:
+        exact_npy = Path(td) / "exact.npy"
+        env = dict(os.environ)
+        env["SPEKTRAFILM_SCANNER_WIDE_EXACT"] = "1"
+        cmd = [sys.executable, str(Path(__file__).resolve()), "--library", str(args.library),
+               "--dump-frontier", str(exact_npy)]
+        if args.resources is not None:
+            cmd.extend(["--resources", str(args.resources)])
+        subprocess.run(cmd, env=env, check=True)
+        hi_exact = np.load(exact_npy)
+    diff_f = np.abs(hi_pyr.astype(np.float64) - hi_exact.astype(np.float64)) / 65535.0
+    mean_d = float(np.mean(diff_f))
+    max_d = float(np.max(diff_f))
+    assert mean_d < 5e-4 and max_d < 5e-3, f"pyramid vs exact diverged: mean={mean_d:.6f}, max={max_d:.6f}"
+    print(f"  ok    high-res 1024x1536 pyramid vs exact IIR (mean={mean_d:.6f}, max={max_d:.6f}, strip_diff=0)")
 
     print("all checks passed")
     return 0

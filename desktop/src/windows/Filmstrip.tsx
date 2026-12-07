@@ -263,6 +263,7 @@ export function Thumb({ path, geometry, height = CELL_H, source = 'general' }: {
   const ref = useRef<HTMLCanvasElement>(null);
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   useEffect(() => {
+    setImg(null);
     if (!url) return;
     const i = new Image();
     i.onload = () => setImg(i);
@@ -292,5 +293,5 @@ export function Thumb({ path, geometry, height = CELL_H, source = 'general' }: {
     }
   }, [img, geometry, height, path]);
   if (!url) return <div className="placeholder" />;
-  return <canvas ref={ref} />;
+  return <canvas ref={ref} data-loaded={img ? '1' : undefined} />;
 }

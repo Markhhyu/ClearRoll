@@ -105,9 +105,30 @@ def exercise(host, directory):
             if page == 1: assert tags[254] == 1
             offset = struct.unpack_from("<I", data, offset + 2 + count * 12)[0]
         assert not offset
-    for bad in ({"tiff_compression": "zip"}, {"embed_preview": 1}, {"format": "jpeg", "embed_preview": True}):
-        result, payload = host.call("export_frame", {**base, "format": "tiff16", "path": str(directory / "invalid.tif"), **bad})
+    for bad in ({"tiff_compression": "zip"}, {"embed_preview": 1},
+                {"format": "jpeg", "embed_preview": True},
+                {"format": "jpeg", "tiff_compression": "lzw"},
+                {"format": "jpeg", "tiff_compression": "deflate"},
+                {"format": "png", "tiff_compression": "deflate"}):
+        fmt = bad.get("format", "tiff16")
+        result, payload = host.call("export_frame", {**base, "format": fmt, "path": str(directory / "invalid.out"), **bad})
         assert not result.get("ok") and result["error"]["code"] == "bad_request" and not payload
+
+    # Interactive host runs probe + thumbnail requests concurrently on g_cpu_pool
+    # without waiting on sequential framing or corrupting binary payloads.
+    pool_reqs = []
+    for idx in range(6):
+        pool_reqs.append(("probe", host.send("probe", {"path": str(source)})))
+        pool_reqs.append(("thumbnail", host.send("thumbnail", {"path": str(source), "long_edge": 64})))
+    for kind, rid in pool_reqs:
+        header, payload = host.wait(rid)
+        assert header.get("ok"), (kind, header)
+        if kind == "probe":
+            assert header["result"]["width"] == 96 and header["result"]["height"] == 64 and not payload
+        else:
+            img = header["result"]["image"]
+            assert img["width"] == 64 and img["height"] == 43
+            assert len(payload) == img["width"] * img["height"] * 4
 
     # The instant card's paper border is composed around the finished pixels,
     # at the card's own resolution, and reaches both the proof and the file.

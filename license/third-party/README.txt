@@ -19,6 +19,7 @@ codecs (decode-only, statically linked)
   openexr-3.5.5-external-zstd-LICENSE.txt      zstd, BSD-3-Clause
   Imath-3.2.3-LICENSE.md                Imath 3.2.3, BSD-3-Clause
   Little-CMS-lcms2.20-LICENSE.txt       Little CMS 2.20, MIT
+  zlib-LICENSE.txt                      zlib-ng 2.3.3, zlib
 
 lens correction (Lensfun XML database; ported native C++20 algorithms)
   Lensfun-GPL-3.0.txt / Lensfun-LGPL-3.0.txt   Lensfun, LGPL-3.0-or-later (ported algorithms)

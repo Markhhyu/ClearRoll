@@ -269,9 +269,9 @@ spektrafilm 移植、[vkdt](https://github.com/hanatos/vkdt) 的 `filmsim` 与
 | Patrick Hand、马善政毛笔体、Liberation Sans、DejaVu Sans Mono | SIL OFL 1.1；SIL OFL 1.1；SIL OFL 1.1；Bitstream Vera |
 | Node.js 24.23.0（内置 agent 运行时）、WebView2 loader | MIT；Microsoft WebView2 条款 |
 
-`license/` 里是 GPL 全文、profile 与 LUT 的 CC BY-SA 全文，以及 v1.3.4-beta.2 Windows beta
-时点审计的运行时通知包。静态链接进宿主的编解码与镜头校正库——libheif、libde265、OpenEXR、
-Imath、Little CMS、Lensfun、GLib 及其自带依赖——许可原文逐字放在
+`license/` 里是 GPL 全文、profile 与 LUT 的 CC BY-SA 全文，以及随 Windows 安装包审计分发的
+运行时通知包。随宿主附带的编解码与镜头校正组件——libheif、libde265、OpenEXR、
+Imath、Little CMS、zlib-ng，以及原生 C++20 移植的 Lensfun 算法与 XML 标定库——许可原文逐字放在
 [license/third-party/](license/third-party/README.txt)，并随安装包的 `host/licenses/` 一起分发。那个包早于当前的 npm 与 Cargo 锁文件，只能算快照，不能代表当前版本；
 把随包通知补齐到当前依赖，记录在 [license/](license/) 里，README 不替它下结论。
 
