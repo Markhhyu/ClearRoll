@@ -83,6 +83,20 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v3.3.0 — 非破坏性涂抹消除、在线签名模型包仓库与统一本地 AI 运行时 / Non-destructive object removal, signed online model packs & unified local AI runtime
+
+### 中文
+
+- **涂抹消除（非破坏性胶片前修补）**：右栏新增「涂抹消除 · 物体移除」工具，支持在单张照片上多笔涂抹、橡皮擦微调、撤销单笔并点击「应用消除」，在胶片模拟之前完成物体移除并自动融入胶片色彩与颗粒；涂抹范围之外 100% 保留原始像素，所有消除记录均可随时开关、重排、撤销并在导出时保持一致 ([#65](https://github.com/Markhhyu/ClearRoll/pull/65))
+- **在线一键安装模型包**：打通已签名在线模型包仓库，支持在「设置 → 内容包」中自动检测并一键下载安装 **ISNet 主体分割（FP16）** 与 **Big-LaMa 快速物体消除（FP16）** 两个可选 AI 模型包，校验 Ed25519 数字签名与 SHA-256 完整性后即装即用 ([#63](https://github.com/Markhhyu/ClearRoll/pull/63))
+- **本地 AI 运行时与扩展预留**：重构多任务本地 AI 推理运行时并在消除面板中预留「智能移除」复杂场景接口，同时支持在边缘羽化过程中可选开启「保护主体」避免误伤人物/前景轮廓 ([#64](https://github.com/Markhhyu/ClearRoll/pull/64), [#65](https://github.com/Markhhyu/ClearRoll/pull/65))
+
+### English
+
+- **Non-destructive pre-film object removal**: Added an Object Removal brush section for single photographs supporting multi-stroke painting, eraser subtraction, stroke undo, and explicit Apply before film emulation so healed regions pick up authentic film color and grain while unmasked pixels stay bit-identical and every edit remains toggleable, undoable, and export-consistent ([#65](https://github.com/Markhhyu/ClearRoll/pull/65))
+- **Signed one-click online model packs**: Enabled the pinned signed model pack repository so both optional **ISNet Subject Segmentation (FP16)** and **Big-LaMa Fast Object Removal (FP16)** packs can be discovered and installed in one click from Settings → Content packs with Ed25519 signature and SHA-256 verification ([#63](https://github.com/Markhhyu/ClearRoll/pull/63))
+- **Unified AI runtime foundation**: Unified local multi-task model orchestration with optional foreground subject protection during feather blending and a reserved Smart erase mode slot for future complex-scene removal packs ([#64](https://github.com/Markhhyu/ClearRoll/pull/64), [#65](https://github.com/Markhhyu/ClearRoll/pull/65))
+
 ### v3.2.1 — GPU 输出色彩转换、扫描仪强度滑块、11 组 Float16 Minilab LUT 与安装包瘦身 / GPU output color transform, scanner intensity slider, 11-pair Float16 Minilab LUTs & slimmer installer
 
 ### 中文

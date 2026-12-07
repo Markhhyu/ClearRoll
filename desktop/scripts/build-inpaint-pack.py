@@ -34,24 +34,200 @@ def sha256_file(path: pathlib.Path) -> tuple[str, int]:
 
 def convert_to_fp16(source: pathlib.Path, destination: pathlib.Path) -> None:
     try:
+        import numpy as np
         import onnx
-        from onnxconverter_common import float16
+        from onnx import TensorProto, helper, numpy_helper, shape_inference
     except ImportError as exc:
         raise SystemExit(
-            "Converting an FP32 model requires 'onnx' and 'onnxconverter-common':\n"
-            "  pip install onnx onnxconverter-common\n"
+            "Converting an FP32 model requires 'onnx' and 'numpy':\n"
+            "  pip install onnx numpy\n"
             f"({exc})"
         ) from exc
 
-    model = onnx.load(str(source))
-    # Keep spatial resize & any Fourier operators in FP32 for DirectML numeric stability.
-    op_block_list = ["Resize", "Upsample", "DFT", "RFFT", "IRFFT", "FFT", "IFFT"]
-    fp16_model = float16.convert_float_to_float16(
-        model,
-        keep_io_types=True,
-        op_block_list=op_block_list,
-    )
-    onnx.save(fp16_model, str(destination))
+    with tempfile.TemporaryDirectory() as tmpdir:
+        inferred_path = pathlib.Path(tmpdir) / "inferred.onnx"
+        shape_inference.infer_shapes_path(str(source), str(inferred_path))
+        model = onnx.load(str(inferred_path))
+
+    for inp in model.graph.input:
+        dims = inp.type.tensor_type.shape.dim
+        if dims and dims[0].dim_param and inp.name in ("image", "mask"):
+            dims[0].ClearField("dim_param")
+            dims[0].dim_value = 1
+
+    elem_types: dict[str, int] = {}
+    for vi in list(model.graph.value_info) + list(model.graph.input) + list(model.graph.output):
+        if vi.type.HasField("tensor_type"):
+            elem_types[vi.name] = vi.type.tensor_type.elem_type
+    for init in model.graph.initializer:
+        elem_types[init.name] = init.data_type
+
+    producer_idx: dict[str, int] = {}
+    for idx, node in enumerate(model.graph.node):
+        if node.op_type == "Constant":
+            for attr in node.attribute:
+                if attr.name == "value":
+                    elem_types[node.output[0]] = attr.t.data_type
+        elif node.op_type == "Cast":
+            for attr in node.attribute:
+                if attr.name == "to":
+                    elem_types[node.output[0]] = attr.i
+        for out_name in node.output:
+            producer_idx[out_name] = idx
+
+    def is_fft_subgraph(node: object) -> bool:
+        return "/fu/" in node.name and "/fu/conv_layer" not in node.name and "/fu/relu" not in node.name
+
+    # Preserve BatchNormalization (running_var in Big-LaMa reaches 484,322 > FP16 max 65,504)
+    # and Fourier DFT subgraphs in FP32 while converting Conv/ConvTranspose weights and spatial ops.
+    fp16_ops = {
+        "Conv", "ConvTranspose", "Relu", "Add", "Sub", "Mul",
+        "Sigmoid", "Clip", "Pad", "Reshape", "Transpose", "Slice", "Concat",
+    }
+    fp16_set: set[int] = set()
+    for idx, node in enumerate(model.graph.node):
+        if not is_fft_subgraph(node) and node.op_type in fp16_ops:
+            if node.op_type in ("Slice", "Concat", "Reshape", "Transpose", "Pad"):
+                in0 = node.input[0] if node.input else ""
+                if elem_types.get(in0, TensorProto.UNDEFINED) in (
+                    TensorProto.INT64, TensorProto.INT32, TensorProto.BOOL,
+                ):
+                    continue
+            fp16_set.add(idx)
+
+    for idx, node in enumerate(model.graph.node):
+        if idx in fp16_set and node.output and elem_types.get(node.output[0], 0) == 0:
+            in0_t = elem_types.get(node.input[0], 0) if node.input else 0
+            if in0_t == TensorProto.FLOAT or node.op_type in ("Conv", "ConvTranspose", "Relu"):
+                for out_name in node.output:
+                    elem_types[out_name] = TensorProto.FLOAT
+
+    fp16_set = {
+        idx for idx in fp16_set
+        if model.graph.node[idx].output
+        and elem_types.get(model.graph.node[idx].output[0]) == TensorProto.FLOAT
+    }
+
+    init_map = {init.name: i for i, init in enumerate(model.graph.initializer)}
+    for name, idx in init_map.items():
+        if model.graph.initializer[idx].data_type == TensorProto.FLOAT:
+            arr = numpy_helper.to_array(model.graph.initializer[idx])
+            if np.abs(arr).max() > 65500.0:
+                for nidx, node in enumerate(model.graph.node):
+                    if name in node.input:
+                        fp16_set.discard(nidx)
+
+    init_consumers: dict[str, set[bool]] = {}
+    for idx, node in enumerate(model.graph.node):
+        for inp in node.input:
+            init_consumers.setdefault(inp, set()).add(idx in fp16_set)
+
+    init_fp16: set[str] = set()
+    for name, idx in init_map.items():
+        if (
+            model.graph.initializer[idx].data_type == TensorProto.FLOAT
+            and init_consumers.get(name) == {True}
+        ):
+            init_fp16.add(name)
+
+    for name in init_fp16:
+        idx = init_map[name]
+        arr = numpy_helper.to_array(model.graph.initializer[idx]).astype(np.float16)
+        model.graph.initializer[idx].CopyFrom(numpy_helper.from_array(arr, name=name))
+
+    cast16_name: dict[str, str] = {}
+    cast32_name: dict[str, str] = {}
+    new_nodes = []
+
+    def ensure_fp16(tensor_name: str) -> str:
+        if not tensor_name or tensor_name in init_fp16 or elem_types.get(tensor_name) != TensorProto.FLOAT:
+            return tensor_name
+        pidx = producer_idx.get(tensor_name)
+        if pidx is not None and pidx in fp16_set:
+            return tensor_name
+        if tensor_name not in cast16_name:
+            out_name = f"{tensor_name}__to16"
+            cast16_name[tensor_name] = out_name
+            new_nodes.append(
+                helper.make_node(
+                    "Cast",
+                    [tensor_name],
+                    [out_name],
+                    name=f"CastTo16_{len(cast16_name)}",
+                    to=TensorProto.FLOAT16,
+                )
+            )
+        return cast16_name[tensor_name]
+
+    def ensure_fp32(tensor_name: str) -> str:
+        if not tensor_name or elem_types.get(tensor_name) != TensorProto.FLOAT:
+            return tensor_name
+        pidx = producer_idx.get(tensor_name)
+        if pidx is None or pidx not in fp16_set:
+            return tensor_name
+        if tensor_name not in cast32_name:
+            out_name = f"{tensor_name}__to32"
+            cast32_name[tensor_name] = out_name
+            new_nodes.append(
+                helper.make_node(
+                    "Cast",
+                    [tensor_name],
+                    [out_name],
+                    name=f"CastTo32_{len(cast32_name)}",
+                    to=TensorProto.FLOAT,
+                )
+            )
+        return cast32_name[tensor_name]
+
+    for idx, node in enumerate(model.graph.node):
+        if idx in fp16_set:
+            for i, inp in enumerate(node.input):
+                node.input[i] = ensure_fp16(inp)
+        else:
+            for i, inp in enumerate(node.input):
+                node.input[i] = ensure_fp32(inp)
+        new_nodes.append(node)
+
+    for out in model.graph.output:
+        pidx = producer_idx.get(out.name)
+        if pidx is not None and pidx in fp16_set:
+            prod = model.graph.node[pidx]
+            fp16_out = f"{out.name}__fp16_out"
+            for i, out_name in enumerate(prod.output):
+                if out_name == out.name:
+                    prod.output[i] = fp16_out
+            new_nodes.append(
+                helper.make_node(
+                    "Cast",
+                    [fp16_out],
+                    [out.name],
+                    name=f"CastOut_{out.name}",
+                    to=TensorProto.FLOAT,
+                )
+            )
+
+    # Lower 5D Fourier MatMul(A, Unsqueeze(X, axes)) -> Unsqueeze(MatMul(X, Transpose(A)), axes)
+    # because DirectML MatMul rejects 5D tensors with E_INVALIDARG (80070057).
+    unsq_map = {n.output[0]: n for n in new_nodes if n.op_type == "Unsqueeze" and len(n.input) >= 2}
+    final_nodes = []
+    for node in new_nodes:
+        if node.op_type == "MatMul" and "/rttn/" in node.name and node.input[1] in unsq_map:
+            unsq = unsq_map[node.input[1]]
+            a_name = node.input[0]
+            x_name = unsq.input[0]
+            axes_name = unsq.input[1]
+            at_name = f"{node.name}__AT"
+            mm_name = f"{node.name}__MM4D"
+            final_nodes.append(helper.make_node("Transpose", [a_name], [at_name], name=f"{node.name}_T", perm=[1, 0]))
+            final_nodes.append(helper.make_node("MatMul", [x_name, at_name], [mm_name], name=f"{node.name}_4D"))
+            final_nodes.append(helper.make_node("Unsqueeze", [mm_name, axes_name], list(node.output), name=f"{node.name}_U"))
+        else:
+            final_nodes.append(node)
+
+    del model.graph.node[:]
+    model.graph.node.extend(final_nodes)
+    del model.graph.value_info[:]
+    onnx.save(model, str(destination))
 
 
 def verify_ort_model(model_path: pathlib.Path) -> None:
@@ -151,8 +327,9 @@ def build_pack(
             "source": "saic-mdal/lama (Big-LaMa) / Carve/LaMa-ONNX",
             "status": "measured",
             "method": (
-                "Converted to FP16 with onnxconverter_common.float16.convert_float_to_float16"
-                "(keep_io_types=True, op_block_list=[Resize, Upsample, DFT, RFFT, IRFFT, FFT, IFFT])."
+                "Hybrid FP16 conversion (Conv/ConvTranspose weights and spatial backbone in FP16, "
+                "BatchNormalization and Fourier DFT subgraphs preserved in FP32, "
+                "and 5D Fourier MatMuls lowered to 4D for DirectML compatibility)."
                 if precision == "fp16"
                 else "Upstream FP32 ONNX weights packaged as an on-demand L1 inpaint-fast model pack."
             ),

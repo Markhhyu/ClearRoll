@@ -91,7 +91,7 @@ export function RetouchSection() {
                 data-testid="retouch-install-fast-pack"
                 onClick={() => {
                   settingsStore.getState().set('settingsPage', 'packs');
-                  setPages({ settingsOpen: true });
+                  setPages({ settingsOpen: true, packsAutoCheck: true });
                 }}
               >
                 {tz('Install removal model', '安装消除模型包')}

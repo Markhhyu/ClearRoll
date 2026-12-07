@@ -139,6 +139,7 @@ describe('RetouchSection', () => {
     await act(async () => installBtn.click());
     expect(settingsStore.getState().settingsPage).toBe('packs');
     expect(sessionStore.getState().settingsOpen).toBe(true);
+    expect(sessionStore.getState().packsAutoCheck).toBe(true);
 
     const toggleBtn = div.querySelector('[data-testid=retouch-op-toggle-r-saved]') as HTMLButtonElement;
     await act(async () => toggleBtn.click());
