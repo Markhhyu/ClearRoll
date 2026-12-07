@@ -31,6 +31,7 @@ beforeEach(async () => {
     selection: null,
     engineSession: null,
     settingsOpen: false,
+    packsAutoCheck: false,
     segmentationModelInstalled: false,
     gate: ALL_FEATURES,
     nativeSize: { width: 6, height: 4 },
@@ -62,6 +63,7 @@ it('prompts to install the model pack when absent and opens Settings -> Packs', 
   await act(async () => btn!.click());
   expect(settingsStore.getState().settingsPage).toBe('packs');
   expect(sessionStore.getState().settingsOpen).toBe(true);
+  expect(sessionStore.getState().packsAutoCheck).toBe(true);
 });
 
 it('hides the model pack prompt once an active model pack is installed', async () => {
