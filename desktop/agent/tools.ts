@@ -167,7 +167,7 @@ export async function mcp<R>(
       return result({
         protocolVersion: '2025-06-18',
         capabilities: { tools: {}, prompts: {} },
-        serverInfo: { name: 'clearroll', title: 'ClearRoll', version: '3.3.0' },
+        serverInfo: { name: 'clearroll', title: 'ClearRoll', version: '3.4.0' },
         instructions,
       });
     case 'ping':

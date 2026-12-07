@@ -25,6 +25,10 @@ host="$build/engine/host/$binary"
 rm -rf "$stage.partial"
 mkdir -p "$stage.partial/engine" "$stage.partial/licenses"
 cp "$host" "$stage.partial/"
+worker="$build/engine/host/clearroll-inpaint-worker${binary#clearroll-host}"
+if [[ -f "$worker" ]]; then
+  cp "$worker" "$stage.partial/"
+fi
 cp -R "$build/engine/resources/." "$stage.partial/engine/"
 [[ -f "$stage.partial/engine/io/sRGB.icc" ]] || { echo "io/sRGB.icc missing from resources" >&2; exit 1; }
 ls "$stage.partial/engine/vulkan/"*.spv >/dev/null

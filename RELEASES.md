@@ -83,6 +83,20 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v3.4.0 — Phase 2 复杂场景智能移除与本地 AI 多后端 / Phase 2 complex-scene smart removal & multi-backend local AI runtime
+
+### 中文
+
+- **复杂场景「智能移除」与隔离推理引擎**：正式启用涂抹消除「智能移除」档位，通过独立隔离的工作进程完成复杂场景（如人群、大面积杂物与阴影）的非破坏性胶片前修补；支持实时进度条展示、随时取消任务，并对已生成的记录一键「换一个结果（↻）」重新生成 ([#66](https://github.com/Markhhyu/ClearRoll/pull/66))
+- **本地模型与 CLI 灵活接入**：支持在「内容包」安装 GGUF/safetensors 智能消除模型包，也可在「设置 → 渲染」中直接指定本机 `sd-cli` 可执行文件与 `.gguf`/`.safetensors` 权重路径即插即用 ([#66](https://github.com/Markhhyu/ClearRoll/pull/66))
+- **AiRuntime 多加速后端与显存掌控**：支持在「设置 → 渲染」动态选择推理加速后端（自动、DirectML、CUDA、TensorRT、OpenVINO 或 CPU）与空闲显存自动释放时间；在「设置 → 内存」新增 AI 模型与工作进程实时显存账本，支持一键「立即释放 AI 显存」而不打断胶片渲染缓存 ([#66](https://github.com/Markhhyu/ClearRoll/pull/66))
+
+### English
+
+- **Complex-scene Smart Removal in an isolated worker**: Enabled the **Smart erase** retouch tier running out-of-process for challenging removals (crowds, large clutter, cast shadows) prior to film emulation, complete with live progress feedback, cancellation, and one-click `↻` seed regeneration on committed edits ([#66](https://github.com/Markhhyu/ClearRoll/pull/66))
+- **Flexible local weight & CLI configuration**: Accepts both installed `inpaint-smart` model packs and optional user-supplied `sd-cli` / `.gguf` / `.safetensors` paths configured directly in Settings → Rendering ([#66](https://github.com/Markhhyu/ClearRoll/pull/66))
+- **Multi-backend AI runtime & VRAM controls**: Added live execution-backend selection (Auto, DirectML, CUDA, TensorRT, OpenVINO, CPU) and idle VRAM auto-unload timeouts in Settings → Rendering, alongside a live AI runtime ledger and one-click **Release AI VRAM** control in Settings → Memory ([#66](https://github.com/Markhhyu/ClearRoll/pull/66))
+
 ### v3.3.0 — 非破坏性涂抹消除、在线签名模型包仓库与统一本地 AI 运行时 / Non-destructive object removal, signed online model packs & unified local AI runtime
 
 ### 中文
