@@ -12,7 +12,20 @@ from zipfile import ZipFile, ZipInfo
 TOOL = Path(__file__).with_name("build-pack-index.py")
 
 
-@unittest.skipUnless(shutil.which("openssl"), "requires OpenSSL Ed25519 support")
+def find_openssl():
+    exe = shutil.which("openssl")
+    if exe:
+        return exe
+    if sys.platform == "win32":
+        git_exe = shutil.which("git")
+        if git_exe:
+            candidate = Path(git_exe).resolve().parents[1] / "usr" / "bin" / "openssl.exe"
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+@unittest.skipUnless(find_openssl(), "requires OpenSSL Ed25519 support")
 class BuildPackIndexTests(unittest.TestCase):
     def setUp(self):
         self.workspace = tempfile.TemporaryDirectory()
@@ -26,7 +39,7 @@ class BuildPackIndexTests(unittest.TestCase):
         self.openssl("pkey", "-in", self.private, "-pubout", "-out", self.public)
 
     def openssl(self, *args):
-        return subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True)
+        return subprocess.run([find_openssl(), *map(str, args)], check=True, capture_output=True)
 
     def run_tool(self, *args, ok=True):
         r = subprocess.run([sys.executable, str(TOOL), *map(str, args)], capture_output=True, text=True)
@@ -99,3 +112,36 @@ class BuildPackIndexTests(unittest.TestCase):
         self.openssl("genpkey", "-algorithm", "Ed25519", "-out", wrong_private)
         self.openssl("pkey", "-in", wrong_private, "-pubout", "-out", self.public)
         self.assertIn("signature", self.verify(ok=False).stderr)
+
+    def test_supports_model_kind_and_custom_url_prefix(self):
+        onnx_bytes = b"ONNX" + b"\x00" * 2048
+        model_json = json.dumps({
+            "task": "subject-segmentation",
+            "file": "isnet-general-use-fp16.onnx",
+            "precision": "fp16",
+        }).encode()
+        dll_stub = b"MZ\x90\x00" + b"\x00" * 2044
+        manifest = {
+            "schemaVersion": 1, "id": "app.spektralab.model.isnet-general-use",
+            "name": "ISNet Subject Segmentation (FP16)", "kind": "model",
+            "version": "1.0.0", "app": ">=3 <4", "license": "Apache-2.0",
+            "author": {"name": "ClearRoll contributors"},
+            "description": "Optional subject segmentation model.",
+            "provenance": {"status": "measured", "source": "IS-Net", "method": "fp16"},
+            "files": [
+                {"path": "files/model.json", "size": len(model_json), "sha256": hashlib.sha256(model_json).hexdigest()},
+                {"path": "files/isnet-general-use-fp16.onnx", "size": len(onnx_bytes), "sha256": hashlib.sha256(onnx_bytes).hexdigest()},
+                {"path": "files/onnxruntime.dll", "size": len(dll_stub), "sha256": hashlib.sha256(dll_stub).hexdigest()},
+            ],
+        }
+        with ZipFile(self.packs / "ClearRoll-model-isnet-fp16-1.0.0-win-x64.zip", "w") as z:
+            z.writestr("manifest.json", json.dumps(manifest).encode())
+            z.writestr("files/model.json", model_json)
+            z.writestr("files/isnet-general-use-fp16.onnx", onnx_bytes)
+            z.writestr("files/onnxruntime.dll", dll_stub)
+        prefix = "/Markhhyu/ClearRoll/releases/download/v3.2.1/"
+        self.run_tool("build", self.root, "--signing-key", self.private, "--url-prefix", prefix)
+        index = json.loads((self.root / "index.json").read_text(encoding="utf-8"))
+        self.assertEqual(index["packs"][0]["kind"], "model")
+        self.assertEqual(index["packs"][0]["url"], f"{prefix}ClearRoll-model-isnet-fp16-1.0.0-win-x64.zip")
+        self.run_tool("verify", self.root, "--public-key", self.public, "--url-prefix", prefix)

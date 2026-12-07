@@ -25,6 +25,7 @@ def sha256_file(path: pathlib.Path) -> tuple[str, int]:
 def convert_to_fp16(source: pathlib.Path, destination: pathlib.Path) -> None:
     try:
         import onnx
+        from onnx import TensorProto, helper
         from onnxconverter_common import float16
     except ImportError as exc:
         raise SystemExit(
@@ -34,7 +35,67 @@ def convert_to_fp16(source: pathlib.Path, destination: pathlib.Path) -> None:
         ) from exc
 
     model = onnx.load(str(source))
-    fp16_model = float16.convert_float_to_float16(model, keep_io_types=True)
+    # Some segmentation graphs (including IS-Net) expose internal feature tensors in
+    # `graph.output` alongside `output_image` and use `Resize` ops whose consumers fail
+    # type inference under `onnxconverter_common`'s default `keep_io_types=True`.
+    # Convert the full internal graph to FP16 first, then insert explicit FP32<->FP16
+    # boundary Cast nodes so internal edges stay uniformly FP16 while I/O stays FP32.
+    op_block_list = [
+        op for op in float16.DEFAULT_OP_BLOCK_LIST if op not in ("Resize", "Upsample")
+    ]
+    fp16_model = float16.convert_float_to_float16(
+        model,
+        keep_io_types=False,
+        op_block_list=op_block_list,
+    )
+    initializers = {init.name for init in fp16_model.graph.initializer}
+    input_casts = []
+    for inp in fp16_model.graph.input:
+        if inp.name in initializers:
+            continue
+        if inp.type.tensor_type.elem_type == TensorProto.FLOAT16:
+            orig_name = inp.name
+            fp16_name = f"{orig_name}__fp16_in"
+            for node in fp16_model.graph.node:
+                for idx, tensor_name in enumerate(node.input):
+                    if tensor_name == orig_name:
+                        node.input[idx] = fp16_name
+            input_casts.append(
+                helper.make_node(
+                    "Cast",
+                    [orig_name],
+                    [fp16_name],
+                    name=f"CastIn_{orig_name}",
+                    to=TensorProto.FLOAT16,
+                )
+            )
+            inp.type.tensor_type.elem_type = TensorProto.FLOAT
+    for idx, cast_node in enumerate(input_casts):
+        fp16_model.graph.node.insert(idx, cast_node)
+
+    for out in fp16_model.graph.output:
+        if out.type.tensor_type.elem_type == TensorProto.FLOAT16:
+            orig_name = out.name
+            fp16_name = f"{orig_name}__fp16_out"
+            for node in fp16_model.graph.node:
+                for idx, tensor_name in enumerate(node.output):
+                    if tensor_name == orig_name:
+                        node.output[idx] = fp16_name
+                for idx, tensor_name in enumerate(node.input):
+                    if tensor_name == orig_name:
+                        node.input[idx] = fp16_name
+            fp16_model.graph.node.append(
+                helper.make_node(
+                    "Cast",
+                    [fp16_name],
+                    [orig_name],
+                    name=f"CastOut_{orig_name}",
+                    to=TensorProto.FLOAT,
+                )
+            )
+            out.type.tensor_type.elem_type = TensorProto.FLOAT
+
+    del fp16_model.graph.value_info[:]
     onnx.save(fp16_model, str(destination))
 
 

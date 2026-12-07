@@ -1577,7 +1577,7 @@ function LocalAdjustmentsSection() {
             data-testid="local-install-model-pack"
             onClick={() => {
               settingsStore.getState().set('settingsPage', 'packs');
-              setPages({ settingsOpen: true });
+              setPages({ settingsOpen: true, packsAutoCheck: true });
             }}
           >
             {tz('Install model pack', '安装模型包')}

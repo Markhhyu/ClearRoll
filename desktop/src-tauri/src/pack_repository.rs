@@ -19,6 +19,14 @@ use crate::pack_install_job::{InstallControl, InstallJob, InstallProgress, Progr
 const MAX_INDEX: u64 = 4 << 20;
 const MAX_PACK: u64 = 160 << 20;
 const MAX_RECORDS: usize = 4096;
+const DEFAULT_PACK_INDEX_URL: &str = "https://github.com/Markhhyu/ClearRoll/raw/main/packs/index.json";
+const DEFAULT_PACK_INDEX_PUBLIC_KEY: &str = "9228ed2c3d44f7db3afdc00b5f6a6a0f5f7e5bd182e4732381077c1f47474025";
+const GITHUB_REDIRECT_HOSTS: [&str; 4] = [
+    "raw.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+];
 
 struct Repository {
     index_url: Url,
@@ -30,6 +38,26 @@ fn allowed_url(origin: &Url, target: &Url) -> bool {
     target.scheme() == "https" && target.host().is_some()
         && target.origin() == origin.origin() && target.username().is_empty()
         && target.password().is_none() && target.fragment().is_none()
+}
+
+fn allowed_redirect_url(origin: &Url, target: &Url) -> bool {
+    if allowed_url(origin, target) {
+        return true;
+    }
+    if origin.scheme() == "https"
+        && origin.host_str() == Some("github.com")
+        && origin.port().is_none()
+        && target.scheme() == "https"
+        && target.port().is_none()
+        && target.username().is_empty()
+        && target.password().is_none()
+        && target.fragment().is_none()
+    {
+        return target
+            .host_str()
+            .is_some_and(|host| GITHUB_REDIRECT_HOSTS.iter().any(|allowed| *allowed == host));
+    }
+    false
 }
 
 fn hex32(s: &str) -> Option<[u8; 32]> {
@@ -61,17 +89,24 @@ fn repository_from(url: Option<&str>, public_key: Option<&str>) -> Result<Option
 }
 
 fn configured_repository() -> Result<Option<Repository>, String> {
-    repository_from(option_env!("CLEARROLL_PACK_INDEX_URL"), option_env!("CLEARROLL_PACK_INDEX_PUBLIC_KEY"))
+    let url = option_env!("CLEARROLL_PACK_INDEX_URL");
+    let key = option_env!("CLEARROLL_PACK_INDEX_PUBLIC_KEY");
+    match (url, key) {
+        (None, None) => repository_from(Some(DEFAULT_PACK_INDEX_URL), Some(DEFAULT_PACK_INDEX_PUBLIC_KEY)),
+        (Some(""), _) | (_, Some("")) => Ok(None),
+        _ => repository_from(url, key),
+    }
 }
 
 impl Repository {
     fn client(&self) -> Result<Client, String> {
         let origin = self.index_url.clone();
         Client::builder().https_only(true).referer(false)
-            .timeout(Duration::from_secs(60)).connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(1800)).connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(60))
             .no_gzip().no_deflate().no_brotli().no_zstd()
             .redirect(Policy::custom(move |attempt| {
-                if attempt.previous().len() >= 5 || !allowed_url(&origin, attempt.url()) {
+                if attempt.previous().len() >= 5 || !allowed_redirect_url(&origin, attempt.url()) {
                     attempt.error("pack repository redirect is off-origin or exceeds the redirect limit")
                 } else { attempt.follow() }
             }))
@@ -82,7 +117,7 @@ impl Repository {
         if !allowed_url(&self.index_url, &url) { return Err("pack download URL is off-origin".into()); }
         let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
         if !response.status().is_success() { return Err(format!("pack repository returned HTTP {}", response.status())); }
-        if !allowed_url(&self.index_url, response.url()) { return Err("pack download left the configured origin".into()); }
+        if !allowed_redirect_url(&self.index_url, response.url()) { return Err("pack download left the configured origin".into()); }
         if response.content_length().is_some_and(|length| length > cap) {
             return Err("pack repository response exceeds its byte limit".into());
         }
@@ -137,7 +172,6 @@ pub struct RepositoryPack {
     yanked: bool,
     #[serde(skip_serializing)]
     sha256: String,
-    #[serde(skip_serializing)]
     size: u64,
     #[serde(skip_serializing)]
     url: Option<String>,
@@ -356,5 +390,30 @@ mod tests {
         ]});
         let packs = eligible_packs(index, &origin(), &local).unwrap();
         assert_eq!(packs.iter().map(|p| p.version.as_str()).collect::<Vec<_>>(), ["5.0.0","1.0.0"]);
+    }
+
+    #[test]
+    fn allows_github_release_asset_redirects_only_for_github_origin() {
+        let github = Url::parse("https://github.com/Markhhyu/ClearRoll/raw/main/packs/index.json").unwrap();
+        assert!(allowed_redirect_url(&github, &Url::parse("https://raw.githubusercontent.com/Markhhyu/ClearRoll/main/packs/index.json").unwrap()));
+        assert!(allowed_redirect_url(&github, &Url::parse("https://release-assets.githubusercontent.com/asset/model.zip?token=abc").unwrap()));
+        assert!(!allowed_redirect_url(&github, &Url::parse("https://evil.example.com/model.zip").unwrap()));
+        assert!(!allowed_redirect_url(&github, &Url::parse("https://raw.githubusercontent.com:8443/a").unwrap()));
+        assert!(!allowed_redirect_url(&origin(), &Url::parse("https://release-assets.githubusercontent.com/asset/model.zip").unwrap()));
+    }
+
+    #[test]
+    fn default_repository_configuration_verifies_committed_pack_index() {
+        let repo = configured_repository().unwrap().expect("default pack repository");
+        let packs_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packs");
+        let index_bytes = std::fs::read(packs_dir.join("index.json")).expect("packs/index.json");
+        let sig_bytes = std::fs::read(packs_dir.join("index.json.sig")).expect("packs/index.json.sig");
+        let index = verified_index(&index_bytes, &sig_bytes, &repo.key).expect("signature valid");
+        let local = serde_json::json!({"packs":[]});
+        let eligible = eligible_packs(index, &repo.index_url, &local).unwrap();
+        let model = eligible.iter().find(|p| p.id == "app.spektralab.model.isnet-general-use")
+            .expect("model pack in signed index");
+        assert_eq!(model.kind, "model");
+        assert!(model.size > 0);
     }
 }

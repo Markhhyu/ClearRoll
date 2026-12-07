@@ -63,6 +63,7 @@ export interface RepositoryPack {
   readonly license: string;
   readonly provenance: string;
   readonly author: string;
+  readonly size?: number;
   readonly publishedAt?: string;
 }
 

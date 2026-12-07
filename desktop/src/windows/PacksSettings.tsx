@@ -1,6 +1,6 @@
 // PacksSettings.tsx — the installed L1 content packs and the install door.
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { platform } from '../platform';
 import {
   packPort, PACK_INSTALL_CANCELLED, type InstalledPack, type RepositoryPack,
@@ -29,7 +29,17 @@ function installStage(progress?: PackInstallProgress) {
   }
 }
 
-export function PacksSettings() {
+function formatPackSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+export function PacksSettings({
+  autoCheck = false,
+  onAutoChecked,
+}: { autoCheck?: boolean; onAutoChecked?: () => void } = {}) {
   const [packs, setPacks] = useState<InstalledPack[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [installing, setInstalling] = useState<ActiveInstall | null>(null);
@@ -143,10 +153,25 @@ export function PacksSettings() {
       ? { ...current, packs: current.packs.filter((item) => item.id !== id || item.version !== version) } : current);
   });
 
-  const checkRepository = () => void action(async () => {
-    setRepository(null);
-    setRepository(await packPort().repositoryList());
-  });
+  const checkRepository = useCallback(() => {
+    void (async () => {
+      setBusy(true); setError(''); setNotice('');
+      try {
+        setRepository(null);
+        setRepository(await packPort().repositoryList());
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!autoCheck) return;
+    onAutoChecked?.();
+    checkRepository();
+  }, [autoCheck, checkRepository, onAutoChecked]);
 
   const installFromRepository = (item: RepositoryPack) => void action(async () => {
     const result = await installPack((options) => packPort().repositoryInstall(item.id, item.version, options));
@@ -195,7 +220,9 @@ export function PacksSettings() {
         <div role="group" aria-label={tz('Available signed packs', '可用的已签名内容包')}>
           {repository.packs.map((item) => (
             <div className="row" style={{ gap: 8 }} key={`${item.id}@${item.version}`}>
-              <span style={{ flex: 1 }}>{item.name} <small>{item.version} · {item.author} · {item.license}</small></span>
+              <span style={{ flex: 1 }}>
+                {item.name} <small>{item.version} · {item.author} · {item.license}{item.size ? ` · ${formatPackSize(item.size)}` : ''}</small>
+              </span>
               {packs?.some((pack) => pack.id === item.id) && (
                 <button className="btn" disabled={busy} onClick={() => ignore(item.id, item.version, true)}>{tz('Ignore this version', '忽略此版本')}</button>
               )}
@@ -207,7 +234,12 @@ export function PacksSettings() {
       {packs === null ? (
         <p className="caption">{tz('Loading packs…', '正在读取内容包…')}</p>
       ) : packs.length === 0 ? (
-        <p className="caption">{tz('No packs installed.', '尚未安装内容包。')}</p>
+        <p className="caption">
+          {tz(
+            'No packs installed. Click "Check signed repository" above for one-click online downloads (such as the AI subject segmentation model), or install a local .zip archive.',
+            '尚未安装内容包。可点击上方「检查已签名的仓库」在线一键下载安装（含 AI 主体分割模型），或通过「从 ZIP 安装或更新…」导入本地包。',
+          )}
+        </p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'calc(6px * var(--ui-scale))' }}>
           {packs.map((pack) => {
