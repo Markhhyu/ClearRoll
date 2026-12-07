@@ -252,12 +252,17 @@ describe('the wire', () => {
     expect(fullDelta({ ...withEdr, filmStock: 'kodak_vision3_50d', printStock: 'kodak_2383' }, ALL_FEATURES).extended_dynamic_range).toBe(false);
   });
 
-  it('sends scanner_model on print layer with off default and decodes safely', () => {
+  it('sends scanner_model and scanner_amount on print layer with safe defaults', () => {
     const rows = new Map(wire(FILM_PARAMS_DEFAULT).map((f) => [f.name, f]));
     expect(rows.get('scanner_model')?.value).toBe('off');
     expect(rows.get('scanner_model')?.layer).toBe('print');
-    expect(decodeFilmParams({ scannerModel: 'frontier_sp3000' }).scannerModel).toBe('frontier_sp3000');
-    expect(decodeFilmParams({ scannerModel: 'bogus_scanner' }).scannerModel).toBe('off');
+    expect(rows.get('scanner_amount')?.value).toBe(1);
+    expect(rows.get('scanner_amount')?.layer).toBe('print');
+    expect(decodeFilmParams({ scannerModel: 'frontier_sp3000', scannerAmount: 0.45 }).scannerModel).toBe('frontier_sp3000');
+    expect(decodeFilmParams({ scannerModel: 'frontier_sp3000', scannerAmount: 0.45 }).scannerAmount).toBeCloseTo(0.45);
+    expect(decodeFilmParams({ scannerModel: 'bogus_scanner', scannerAmount: 4 }).scannerModel).toBe('off');
+    expect(decodeFilmParams({ scannerAmount: 4 }).scannerAmount).toBe(1);
+    expect(decodeFilmParams({ scannerAmount: -2 }).scannerAmount).toBe(0);
   });
 
 });

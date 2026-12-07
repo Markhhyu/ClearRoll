@@ -43,6 +43,7 @@ import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shar
 import { activeReplacementBorder, instantPaperStyle } from '@shared/instantFrame';
 import { packLabel } from '@shared/packRefs';
 import { packPort } from '../ports/packs';
+import { closeLibraryView, notifyLibraryOpened } from '../app/libraryActions';
 import { placementIntent } from '@shared/latitude';
 import { HostCallError, hostPort } from '../ports/host';
 import { type FileEntry, baseName, dirName, platform } from '../platform';
@@ -1760,14 +1761,13 @@ export async function openPaths(paths: string[]) {
     }));
     await setLibrary(folder, entries);
     // Every photo opened here becomes a catalog entry too, so the library shows
-    // what has been opened before. Dynamic import keeps the store cycle out of
-    // module initialisation; a catalog failure must never block opening.
-    void import('./library').then((library) => library.registerOpened(entries, folder)).catch(() => undefined);
+    // what has been opened before. Going through the tiny action registry avoids
+    // a static module cycle or ineffective dynamic import of library.ts.
+    void notifyLibraryOpened(entries, folder).catch(() => undefined);
     // A folder came in whole (launch, drop): it is one people may want back.
     if (!singleFile && paths.length === 1) rememberFolder(folder);
     if (paths.every((path) => entries.some((entry) => entry.path === path))) {
-      const library = await import('./library');
-      library.setLibraryOpen(false);
+      closeLibraryView();
       setPages({ exportOpen: false });
     }
     await select(get().frames[0]!.path);
@@ -1866,7 +1866,7 @@ export async function openCollection(folder: string, files: FileEntry[], focusPa
       preserveActive,
       picked: picked.includes(target) ? picked : undefined,
     });
-    void import('./library').then((library) => library.registerOpened(files, folder)).catch(() => undefined);
+    void notifyLibraryOpened(files, folder).catch(() => undefined);
     if (!preserveActive) {
       if (picked.includes(target)) set({ picked });
       await select(target);

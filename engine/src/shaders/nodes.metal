@@ -611,6 +611,6 @@ kernel void spk_scanner_backend(device const float* rgb_in [[buffer(0)]],
     float hi_guard = 1.0f - smoothstep(0.82f, 0.98f, Y_tone);
     float sharp_factor = clamp(1.0f + sharp_gain * gate * hi_guard * clamp(detail_rel, -0.65f, 0.65f), 0.55f, 1.65f);
     c *= sharp_factor;
-    float3 out_v = mul3(9, c);
+    float3 out_v = mix(in_v, mul3(9, c), clamp(p[40], 0.0f, 1.0f));
     rgb_out[3u * i] = out_v.x; rgb_out[3u * i + 1u] = out_v.y; rgb_out[3u * i + 2u] = out_v.z;
 }

@@ -2250,6 +2250,71 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     session->progress.done = true;
     return true;
 }
+
+bool spk::view::transform_rgba16(spk_engine* engine, const uint16_t* rgba16,
+                                 uint32_t width, uint32_t height, uint32_t stride_px,
+                                 const std::string& source_space, const std::string& target_space,
+                                 bool rgba16_out, std::vector<uint8_t>& out_pixels, std::string& error) {
+    if (!engine || !engine->gpu || !rgba16 || width == 0 || height == 0) {
+        error = "view transform: invalid arguments";
+        return false;
+    }
+    const uint32_t stride = stride_px ? stride_px : width;
+    if (stride < width) {
+        error = "view transform: row stride smaller than width";
+        return false;
+    }
+    char* json_text = nullptr;
+    const float* cmax = nullptr;
+    uint32_t cmax_count = 0;
+    if (spk_output_transform(engine, source_space.c_str(), target_space.c_str(), nullptr,
+                             &json_text, &cmax, &cmax_count) != SPK_OK) {
+        error = spk_last_error(engine);
+        return false;
+    }
+    Json transform_json;
+    const bool parsed = Json::parse(json_text, transform_json, error);
+    spk_string_free(json_text);
+    if (!parsed) return false;
+
+    const void* upload_ptr = rgba16;
+    std::vector<uint16_t> tight;
+    const size_t tight_bytes = size_t(width) * height * 8;
+    if (stride != width) {
+        tight.resize(size_t(width) * height * 4);
+        for (uint32_t y = 0; y < height; ++y) {
+            std::memcpy(&tight[size_t(y) * width * 4], rgba16 + size_t(y) * stride * 4, size_t(width) * 8);
+        }
+        upload_ptr = tight.data();
+    }
+
+    auto* gpu = engine->gpu;
+    gpu->begin_frame();
+    struct EndFrame { gpu::Gpu* g; ~EndFrame() { g->end_frame(); } } end{gpu};
+    Image input;
+    input.w = width;
+    input.h = height;
+    input.c = 2; // packed RGBA16: two uint32/float words (8 bytes) per pixel
+    input.buf = gpu->upload(upload_ptr, tight_bytes, error);
+    tight.clear();
+    tight.shrink_to_fit();
+    if (!input.buf) return false;
+
+    Request req;
+    req.adjustments = Json::object();
+    req.adjustments.set("enabled", Json(false));
+    req.geometry = Json::object();
+    req.target_space = target_space;
+    req.export_intent = (source_space != target_space);
+    req.rgba16 = rgba16_out;
+    req.output_channels = 4;
+
+    Result result;
+    if (!process(gpu, input, req, transform_json, cmax, cmax_count, result, error, {}, 0, nullptr))
+        return false;
+    out_pixels = std::move(result.pixels);
+    return true;
+}
 #endif
 
 // The LUT methods' helpers, outside the C block: they take and return C++

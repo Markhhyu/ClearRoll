@@ -36,7 +36,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectWindowsInstaller } from './windows-package.mjs';
+import { collectWindowsInstaller, shouldStageHostDll } from './windows-package.mjs';
 import { verifyVulkanShaders } from './vulkan-shaders.mjs';
 import { findVcCrtDirectory, satisfyPayloadImports } from './windows-imports.mjs';
 
@@ -142,21 +142,21 @@ function prepareWindowsCross() {
 
 // The host loads onnxruntime.dll + DirectML.dll either from an installed L1
 // subject-segmentation model pack (default slim installer) or beside itself
-// when bundled via SPEKTRALAB_BUNDLE_ONNXRUNTIME=1.
+// when bundled via CLEARROLL_BUNDLE_ONNXRUNTIME=1 / SPEKTRALAB_BUNDLE_ONNXRUNTIME=1.
+const bundleOnnx = envFirst('CLEARROLL_BUNDLE_ONNXRUNTIME', 'SPEKTRALAB_BUNDLE_ONNXRUNTIME') === '1';
+
 function verifyWindowsSubjectMask() {
-  const runtime = join(t.hostDir, 'onnxruntime.dll');
-  const directml = join(t.hostDir, 'DirectML.dll');
-  const hasRuntime = existsSync(runtime);
-  const hasDirectml = existsSync(directml);
-  if (!hasRuntime && !hasDirectml) {
-    console.log('package: slim Windows build (ONNX Runtime / DirectML delivered on demand via the L1 model pack)');
+  if (!bundleOnnx) {
+    console.log('package: slim Windows build (ONNX Runtime / DirectML delivered on demand via the L1 model pack; set CLEARROLL_BUNDLE_ONNXRUNTIME=1 to bundle)');
     return;
   }
-  if (!hasRuntime) {
-    die(`no onnxruntime.dll at ${runtime} (DirectML.dll is present without its runtime pair).`);
+  const runtime = join(t.hostDir, 'onnxruntime.dll');
+  const directml = join(t.hostDir, 'DirectML.dll');
+  if (!existsSync(runtime)) {
+    die(`CLEARROLL_BUNDLE_ONNXRUNTIME=1 requested, but onnxruntime.dll is missing at ${runtime}.`);
   }
-  if (!hasDirectml) {
-    die(`no DirectML.dll at ${directml}. The Windows ONNX Runtime imports it from the same directory as onnxruntime.dll.`);
+  if (!existsSync(directml)) {
+    die(`CLEARROLL_BUNDLE_ONNXRUNTIME=1 requested, but DirectML.dll is missing at ${directml}.`);
   }
   const runtimeMb = statSync(runtime).size / 1e6;
   const directmlMb = statSync(directml).size / 1e6;
@@ -207,7 +207,7 @@ function stage() {
   // is refused below unless those exact files were placed in the host dir.
   for (const name of readdirSync(t.hostDir)) {
     const src = join(t.hostDir, name);
-    if (name.toLowerCase().endsWith('.dll') && statSync(src).isFile()) cpSync(src, join(staging, name));
+    if (shouldStageHostDll(name, { bundleOnnx }) && statSync(src).isFile()) cpSync(src, join(staging, name));
   }
   // The user command needs no separately installed Node/npm. The same native
   // app provides the locked sidecar service used by the GUI and by the CLI.

@@ -23,7 +23,8 @@ import json
 import sys
 from pathlib import Path
 
-TABLE_BYTES = 28 + 65 ** 3 * 3 * 4
+TABLE_BYTES_F32 = 28 + 65 ** 3 * 3 * 4
+TABLE_BYTES_F16 = 28 + 65 ** 3 * 3 * 2
 SIDE = 65
 
 
@@ -71,7 +72,7 @@ def check(resources):
         return ["%s: not a version-1 pair catalog" % index_path], 0, 0
 
     entries = 0
-    files = set()
+    files = {}
     for pair, spaces in sorted(index["pairs"].items()):
         if "|" not in pair:
             problems.append("%s: pair key is not film|paper" % pair)
@@ -83,15 +84,20 @@ def check(resources):
             if not name or "/" in name or "\\" in name or ".." in name:
                 problems.append("%s %s: bad file %r" % (pair, space, name))
                 continue
+            dtype = entry.get("dtype", "float32")
+            if dtype not in ("float32", "float16"):
+                problems.append("%s %s: unsupported dtype %r" % (pair, space, dtype))
+                continue
+            expected_bytes = TABLE_BYTES_F16 if dtype == "float16" else TABLE_BYTES_F32
             path = resources / "minilab" / name
-            files.add(name)
             if not path.is_file():
                 problems.append("%s %s: missing %s" % (pair, space, name))
                 continue
             raw = path.read_bytes()
-            if len(raw) != TABLE_BYTES:
+            files[name] = len(raw)
+            if len(raw) != expected_bytes:
                 problems.append("%s %s: %s is %d bytes, expected %d"
-                                % (pair, space, name, len(raw), TABLE_BYTES))
+                                % (pair, space, name, len(raw), expected_bytes))
             if entry.get("side") != SIDE:
                 problems.append("%s %s: side %r" % (pair, space, entry.get("side")))
             if fnv1a64(raw) != entry.get("hash"):
@@ -115,6 +121,18 @@ def check(resources):
     return problems, entries, len(files)
 
 
+def total_payload_bytes(resources):
+    index = json.loads((resources / "minilab" / "index.json").read_text())
+    files = {}
+    for spaces in index.get("pairs", {}).values():
+        for entry in spaces.values():
+            name = entry.get("file", "")
+            path = resources / "minilab" / name
+            if name and path.is_file():
+                files[name] = path.stat().st_size
+    return sum(files.values())
+
+
 def main(argv):
     resources = Path(argv[1]).resolve() if len(argv) > 1 else (
         Path(__file__).resolve().parents[1] / "resources")
@@ -127,7 +145,7 @@ def main(argv):
             print("  ... %d more" % (len(problems) - 40))
         return 1
     print("minilab catalog: %d entries, %d table files, %d bytes of payload - OK"
-          % (entries, unique, unique * TABLE_BYTES))
+          % (entries, unique, total_payload_bytes(resources)))
     return 0
 
 

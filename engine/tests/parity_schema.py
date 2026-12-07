@@ -421,6 +421,10 @@ NATIVE_ONLY = {
         "path": "scanner.model", "type": "str", "layer": "print",
         "default": "off", "live": False, "range": None,
     },
+    "scanner_amount": {
+        "path": "scanner.amount", "type": "float", "layer": "print",
+        "default": 1.0, "live": False, "range": [0.0, 1.0],
+    },
 }
 
 

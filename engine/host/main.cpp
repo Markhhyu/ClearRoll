@@ -441,6 +441,19 @@ void package_pixels(const spk_result& r, const std::string& source_space, const 
     }
     const std::string target = engine_space_name(display);
     if (target.empty()) throw HostError{"bad_request", "display must be srgb, display-p3 or prophoto"};
+    const char* cpu_env = std::getenv("SPEKTRAFILM_CPU_OUTPUT_TRANSFORM");
+    const bool force_cpu = cpu_env && std::strcmp(cpu_env, "1") == 0;
+    if (g.engine != nullptr && !force_cpu) {
+        std::string gpu_err;
+        if (spk::view::transform_rgba16(g.engine, r.rgba16, w, h, stride,
+                                        source_space, target, format == "rgba16",
+                                        payload, gpu_err)) {
+            image.set("row_bytes", number(double(w) * (format == "rgba8" ? 4 : 8)));
+            image.set("color_space", str(target));
+            return;
+        }
+        log_line(1, "package_pixels: GPU transform fallback to CPU: " + gpu_err);
+    }
     const OutputTransform& t = transform(source_space, target);
     std::vector<float> lin;
     t.to_linear(r.rgba16, w, h, stride, lin);

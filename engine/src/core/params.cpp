@@ -295,6 +295,7 @@ const SchemaField kFields[] = {
     {"fuji_fourth_layer",        "film_render.fuji_fourth_layer",         S, SHOOT, false, 0, 0, false},
     {"grain_model",              "film_render.grain.model",               S, SHOOT, false, 0, 0, false},
     {"scanner_model",            "scanner.model",                         S, PRINT, false, 0, 0, false},
+    {"scanner_amount",           "scanner.amount",                        F, PRINT, true, 0.0, 1.0, false},
     // The app's *preview resolution*: the `live` tier's long edge, and so the
     // size every interactive edit renders at. PRINT layer, because it is a
     // decision about the canvas rather than about the film -- but it is one of
@@ -364,6 +365,7 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "enlarger.lens_blur") return &p.enlarger.lens_blur;
     if (path == "enlarger.callier_q") return &p.enlarger.callier_q;
     if (path == "scanner.lens_blur") return &p.scanner.lens_blur;
+    if (path == "scanner.amount") return &p.scanner.amount;
     if (path == "scanner.unsharp_mask.sigma") return &p.scanner.unsharp_mask[0];
     if (path == "scanner.unsharp_mask.amount") return &p.scanner.unsharp_mask[1];
     if (path == "print_render.contrast_mask.highlights") return &p.print_render.contrast_mask.highlights;

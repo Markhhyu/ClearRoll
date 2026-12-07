@@ -71,7 +71,9 @@ def main() -> int:
             update_pin(resources, entry, film, "film_hash", "film_base_hash", changes, errors)
             update_pin(resources, entry, paper, "paper_hash", "paper_base_hash", changes, errors)
             table = resources / "minilab" / entry.get("file", "")
-            expected = 28 + 65 * 65 * 65 * 3 * struct.calcsize("f")
+            dtype = entry.get("dtype", "float32")
+            elem_fmt = "H" if dtype == "float16" else "f"
+            expected = 28 + 65 * 65 * 65 * 3 * struct.calcsize(elem_fmt)
             if not table.is_file() or table.stat().st_size != expected or file_digest(table) != entry.get("hash"):
                 errors.append(f"{pair} {space}: table {table.name} missing or changed")
     for key, old, new, stock in changes:

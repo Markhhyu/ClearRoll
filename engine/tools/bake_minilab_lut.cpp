@@ -10,6 +10,7 @@
 //   spk_bake_minilab --resources <dir> --all-phase3
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -48,6 +49,33 @@ std::string hex64(uint64_t v) {
     char buf[17];
     std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(v));
     return buf;
+}
+
+uint16_t float_to_half(float f) {
+    const uint32_t x = std::bit_cast<uint32_t>(f);
+    const uint32_t sign = (x >> 16) & 0x8000u;
+    const uint32_t abs_x = x & 0x7FFFFFFFu;
+    if (abs_x >= 0x7F800000u) {
+        if (abs_x == 0x7F800000u) return uint16_t(sign | 0x7C00u);
+        return uint16_t(sign | 0x7E00u | ((x & 0x003FFFFFu) >> 13));
+    }
+    if (abs_x >= 0x477FF000u) return uint16_t(sign | 0x7BFFu);
+    if (abs_x < 0x38800000u) {
+        const uint32_t shift = 126u - (abs_x >> 23);
+        if (shift > 24u) return uint16_t(sign);
+        const uint32_t mant = (abs_x & 0x007FFFFFu) | 0x00800000u;
+        const uint32_t half_sub = mant >> shift;
+        const uint32_t rem = mant & ((1u << shift) - 1u);
+        const uint32_t mid = 1u << (shift - 1u);
+        const uint32_t round_up = (rem > mid || (rem == mid && (half_sub & 1u))) ? 1u : 0u;
+        return uint16_t(sign | (half_sub + round_up));
+    }
+    const uint32_t exp = ((abs_x >> 23) - 112u) << 10;
+    const uint32_t mant = (abs_x & 0x007FFFFFu) >> 13;
+    const uint32_t rem = abs_x & 0x1FFFu;
+    const uint32_t biased = exp | mant;
+    const uint32_t round_up = (rem > 0x1000u || (rem == 0x1000u && (biased & 1u))) ? 1u : 0u;
+    return uint16_t(sign | (biased + round_up));
 }
 
 // Invert monotonic `di.curve` per channel (supports descending Y from di_constants): log_positive -> log10(T).
@@ -226,7 +254,8 @@ void negative_hue_pixel_host(const spk::NegativeHue& nh, const double neg[3],
 }
 
 bool bake_pair(const std::string& res_dir, const std::string& film_stock,
-               const std::string& paper_stock, const std::string& out_path) {
+               const std::string& paper_stock, const std::string& out_path,
+               bool use_float16 = false) {
     spk::Colour colour;
     spk::Blob blob;
     std::string err;
@@ -463,12 +492,24 @@ bool bake_pair(const std::string& res_dir, const std::string& film_stock,
     }
     for (auto& th : pool) th.join();
 
-    // Write exact binary header (28 bytes) + payload.
-    std::vector<char> file_bytes(28 + payload.size() * sizeof(float));
-    std::memcpy(file_bytes.data(), &kSide, 4);
-    std::memcpy(file_bytes.data() + 4, lo, 12);
-    std::memcpy(file_bytes.data() + 16, hi, 12);
-    std::memcpy(file_bytes.data() + 28, payload.data(), payload.size() * sizeof(float));
+    // Write exact binary header (28 bytes) + float32/float16 payload.
+    std::vector<char> file_bytes;
+    if (use_float16) {
+        file_bytes.resize(28 + payload.size() * sizeof(uint16_t));
+        std::memcpy(file_bytes.data(), &kSide, 4);
+        std::memcpy(file_bytes.data() + 4, lo, 12);
+        std::memcpy(file_bytes.data() + 16, hi, 12);
+        for (size_t idx = 0; idx < payload.size(); ++idx) {
+            const uint16_t h = float_to_half(payload[idx]);
+            std::memcpy(file_bytes.data() + 28 + idx * sizeof(uint16_t), &h, sizeof(uint16_t));
+        }
+    } else {
+        file_bytes.resize(28 + payload.size() * sizeof(float));
+        std::memcpy(file_bytes.data(), &kSide, 4);
+        std::memcpy(file_bytes.data() + 4, lo, 12);
+        std::memcpy(file_bytes.data() + 16, hi, 12);
+        std::memcpy(file_bytes.data() + 28, payload.data(), payload.size() * sizeof(float));
+    }
 
     std::ofstream out(out_path, std::ios::binary);
     if (!out) {
@@ -488,6 +529,7 @@ bool bake_pair(const std::string& res_dir, const std::string& film_stock,
 int main(int argc, char** argv) {
     std::string res_dir, film, paper, out;
     bool all_phase3 = false;
+    bool use_float16 = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--resources" && i + 1 < argc) res_dir = argv[++i];
@@ -495,9 +537,10 @@ int main(int argc, char** argv) {
         else if (a == "--paper" && i + 1 < argc) paper = argv[++i];
         else if (a == "--out" && i + 1 < argc) out = argv[++i];
         else if (a == "--all-phase3") all_phase3 = true;
+        else if (a == "--float16") use_float16 = true;
     }
     if (res_dir.empty()) {
-        std::fprintf(stderr, "usage: spk_bake_minilab --resources <dir> [--all-phase3 | --film F --paper P --out FILE]\n");
+        std::fprintf(stderr, "usage: spk_bake_minilab --resources <dir> [--float16] [--all-phase3 | --film F --paper P --out FILE]\n");
         return 2;
     }
     if (all_phase3) {
@@ -510,10 +553,13 @@ int main(int argc, char** argv) {
             {"kodak_ektar_100",   "kodak_endura_premier",             "kodak_ektar_100__kodak_endura_premier.lut3d"},
             {"fujifilm_c200",     "fujifilm_crystal_archive_typeii",  "fujifilm_c200__fujifilm_crystal_archive_typeii.lut3d"},
             {"kodak_vision3_500t","kodak_2383",                       "kodak_vision3_500t__kodak_2383.lut3d"},
+            {"fujifilm_pro_400h", "fujifilm_crystal_archive_typeii",  "fujifilm_pro_400h__fujifilm_crystal_archive_typeii.lut3d"},
+            {"kodak_vision3_250d","kodak_2383",                       "kodak_vision3_250d__kodak_2383.lut3d"},
+            {"kodak_vision3_50d", "kodak_2383",                       "kodak_vision3_50d__kodak_2383.lut3d"},
         };
         for (const Pair& p : kPairs) {
             const std::string dst = res_dir + "/minilab/" + p.file;
-            if (!bake_pair(res_dir, p.film, p.paper, dst)) return 1;
+            if (!bake_pair(res_dir, p.film, p.paper, dst, use_float16)) return 1;
         }
         return 0;
     }
@@ -521,5 +567,5 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "missing --film/--paper/--out\n");
         return 2;
     }
-    return bake_pair(res_dir, film, paper, out) ? 0 : 1;
+    return bake_pair(res_dir, film, paper, out, use_float16) ? 0 : 1;
 }

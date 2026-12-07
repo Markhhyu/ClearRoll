@@ -1416,6 +1416,18 @@
     "live": false
   },
   {
+    "name": "scanner_amount",
+    "path": "scanner.amount",
+    "type": "float",
+    "layer": "print",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "default": 1.0,
+    "live": false
+  },
+  {
     "name": "preview_long_edge",
     "path": "io.preview_long_edge",
     "type": "int",

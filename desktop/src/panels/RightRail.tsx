@@ -55,6 +55,7 @@ import {
   GRAIN_MODELS,
   grainModelLabel,
   SCANNER_MODELS,
+  SCANNER_AMOUNT_RANGE,
   type ScannerModel,
   scannerModelLabel,
   SCANNER_BLUR_RANGE,
@@ -1143,7 +1144,7 @@ function ScanSection() {
     <Section
       id="scan"
       title={tz('Lab scanner & sharpening', '彩扩扫描与锐化')}
-      onReset={() => set({ scannerModel: 'off', scanUnsharpSigma: 0.7, scanUnsharpAmount: 0 })}
+      onReset={() => set({ scannerModel: 'off', scannerAmount: 1, scanUnsharpSigma: 0.7, scanUnsharpAmount: 0 })}
       resetHelp={tz('Back to direct optical print with no sharpening.', '恢复为直出光学扩印、无额外锐化。')}
     >
       <PillMenu<ScannerModel>
@@ -1157,17 +1158,31 @@ function ScanSection() {
         testId="scanner-model"
       />
       {p.scannerModel !== 'off' && (
-        <p className="caption">
-          {p.scannerModel === 'frontier_sp3000'
-            ? tz(
-                'Phase 1 physical model: Frontier SP-3000 Hyper-Tone latitude, lush greens & grain-cored Hyper-Sharpness.',
-                '第一阶段物理建模：模拟富士 SP-3000 的 Hyper-Tone 宽容度映射、鲜润绿/肤色分离与抑噪 Hyper-Sharpness 锐化。',
-              )
-            : tz(
-                'Phase 1 physical model: Noritsu HS-1800 narrowband LED separation, open shadows & gentle line-CCD acutance.',
-                '第一阶段物理建模：模拟诺日士 HS-1800 窄带 LED 分色、通透暗部与细腻线阵 CCD 锐度。',
-              )}
-        </p>
+        <>
+          <ScrubSlider
+            label={tz('Scanner intensity', '扫描仪强度')}
+            sublabel={tz('0% = direct optical, 100% = full backend', '0% = 光学直出，100% = 全强度建模')}
+            value={p.scannerAmount}
+            range={SCANNER_AMOUNT_RANGE}
+            snap={0.05}
+            format={(v) => `${Math.round(v * 100)}%`}
+            disabled={p.digitalIntermediate}
+            reason={tz('Digital Intermediate bypasses print scanning.', '数字中间片路径跳过印相扫描。')}
+            onChange={(v) => set({ scannerAmount: v })}
+            testId="scanner-amount"
+          />
+          <p className="caption">
+            {p.scannerModel === 'frontier_sp3000'
+              ? tz(
+                  'Phase 1 physical model: Frontier SP-3000 Hyper-Tone latitude, lush greens & grain-cored Hyper-Sharpness.',
+                  '第一阶段物理建模：模拟富士 SP-3000 的 Hyper-Tone 宽容度映射、鲜润绿/肤色分离与抑噪 Hyper-Sharpness 锐化。',
+                )
+              : tz(
+                  'Phase 1 physical model: Noritsu HS-1800 narrowband LED separation, open shadows & gentle line-CCD acutance.',
+                  '第一阶段物理建模：模拟诺日士 HS-1800 窄带 LED 分色、通透暗部与细腻线阵 CCD 锐度。',
+                )}
+          </p>
+        </>
       )}
       <ScrubSlider
         label={tz('Amount', '强度')}

@@ -87,7 +87,7 @@ void main() {
     float sharp_factor = clamp(1.0 + sharp_gain * gate * hi_guard * clamp(detail_rel, -0.65, 0.65), 0.55, 1.65);
     c *= sharp_factor;
 
-    vec3 out_v = mul3(9, c);
+    vec3 out_v = mix(in_v, mul3(9, c), clamp(p[40], 0.0, 1.0));
     rgb_out[3u * i] = out_v.x;
     rgb_out[3u * i + 1u] = out_v.y;
     rgb_out[3u * i + 2u] = out_v.z;

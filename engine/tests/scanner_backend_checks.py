@@ -217,6 +217,24 @@ def main() -> int:
     assert mean_d < 5e-4 and max_d < 5e-3, f"pyramid vs exact diverged: mean={mean_d:.6f}, max={max_d:.6f}"
     print(f"  ok    high-res 1024x1536 pyramid vs exact IIR (mean={mean_d:.6f}, max={max_d:.6f}, strip_diff=0)")
 
+    # 9. scanner_amount: 0.0 equals 'off' byte-for-byte; 0.5 sits strictly between 0.0 and 1.0; out-of-range fails
+    out_zero = render(engine, scene, {"scanner_model": "frontier_sp3000", "scanner_amount": 0.0})
+    zero_diff = int(np.max(np.abs(out_zero.astype(np.int32) - out_off.astype(np.int32))))
+    assert zero_diff == 0, f"scanner_amount=0.0 deviated from off by {zero_diff}"
+    out_half = render(engine, scene, {"scanner_model": "frontier_sp3000", "scanner_amount": 0.5}).astype(np.float64) / 65535.0
+    d_full = float(np.mean(np.abs(out_frontier - out_base)))
+    d_half = float(np.mean(np.abs(out_half - out_base)))
+    d_blend = float(np.mean(np.abs(out_half - out_frontier)))
+    assert 0.25 * d_full < d_half < 0.75 * d_full and d_blend > 0.002, (d_half, d_full, d_blend)
+    for bad_amt in (-0.1, 1.5):
+        try:
+            render(engine, scene[:64, :64], {"scanner_model": "noritsu_hs1800", "scanner_amount": bad_amt})
+        except spk.EngineError as err:
+            assert "scanner_amount" in str(err), err
+        else:
+            raise AssertionError(f"expected scanner_amount={bad_amt} to fail validation")
+    print(f"  ok    scanner_amount=0 byte-identical, 0.5 monotonic ({d_half:.4f} vs full {d_full:.4f}), out-of-range rejected")
+
     print("all checks passed")
     return 0
 

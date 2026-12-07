@@ -14,6 +14,7 @@ import {
   satisfyPayloadImports,
 } from './windows-imports.mjs';
 import { registeredVulkanKernels, verifyVulkanShaders } from './vulkan-shaders.mjs';
+import { shouldStageHostDll } from './windows-package.mjs';
 
 const repo = resolve(import.meta.dirname, '../..');
 
@@ -279,4 +280,14 @@ test('registeredVulkanKernels and verifyVulkanShaders catch missing or corrupt S
     assert.equal(bad.invalid.length, 1);
     assert.ok(bad.invalid[0].startsWith('spk_view_pack.spv'));
   });
+});
+
+test('shouldStageHostDll omits ONNX/DirectML in default slim mode and includes them when bundled', () => {
+  assert.equal(shouldStageHostDll('onnxruntime.dll'), false);
+  assert.equal(shouldStageHostDll('DirectML.dll'), false);
+  assert.equal(shouldStageHostDll('directml.dll', { bundleOnnx: false }), false);
+  assert.equal(shouldStageHostDll('vcruntime140.dll', { bundleOnnx: false }), true);
+  assert.equal(shouldStageHostDll('onnxruntime.dll', { bundleOnnx: true }), true);
+  assert.equal(shouldStageHostDll('DirectML.dll', { bundleOnnx: true }), true);
+  assert.equal(shouldStageHostDll('clearroll-host.exe', { bundleOnnx: true }), false);
 });
