@@ -1251,7 +1251,7 @@ fn read_local_archive(path: &str, control: &InstallControl) -> Result<Vec<u8>, S
     control.check()?;
     let file = fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     let total = file.metadata().ok().map(|m| m.len());
-    if total.is_some_and(|size| size > MAX_TOTAL) { return Err("archive is larger than 64 MiB".into()); }
+    if total.is_some_and(|size| size > MAX_TOTAL) { return Err("archive is larger than 160 MiB".into()); }
     control.progress(ProgressStage::Reading, Some(0), total)?;
     let mut file = file.take(MAX_TOTAL + 1);
     let mut bytes = Vec::new();

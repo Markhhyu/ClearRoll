@@ -140,3 +140,27 @@ it('refreshes the pack list when the removal committed but physical cleanup fail
   expect(div.textContent).toContain('No packs installed.');
   expect(div.querySelector('[role="alert"]')?.textContent).toContain('could not clean up');
 });
+
+it('auto-checks the signed repository once when requested and displays pack size', async () => {
+  expect(mocks.repositoryList).not.toHaveBeenCalled();
+  const pack = {
+    id: 'app.spektralab.model.isnet-general-use',
+    version: '1.0.0',
+    name: 'ISNet Subject Segmentation (FP16)',
+    kind: 'model',
+    app: '>=3 <4',
+    license: 'Apache-2.0',
+    provenance: 'measured',
+    author: 'ClearRoll contributors',
+    size: 97_366_551,
+  };
+  mocks.repositoryList.mockResolvedValue({ configured: true, packs: [pack] });
+  const onAutoChecked = vi.fn();
+  await act(async () => {
+    root.render(<PacksSettings autoCheck onAutoChecked={onAutoChecked} />);
+  });
+  expect(onAutoChecked).toHaveBeenCalledOnce();
+  expect(mocks.repositoryList).toHaveBeenCalledOnce();
+  expect(div.textContent).toContain('ISNet Subject Segmentation (FP16)');
+  expect(div.textContent).toContain('92.9 MB');
+});
