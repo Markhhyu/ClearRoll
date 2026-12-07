@@ -86,11 +86,20 @@ export function createRetouchActions(deps: RetouchDeps) {
     const s = deps.get();
     if (active) {
       if (s.pair || !s.selection || !s.engineSession || s.batchExporting) return;
+      const changed = !s.retouchActive;
       deps.clearMaskEditing();
       deps.selectTool();
       deps.set({ retouchActive: true, showingOriginal: false, comparing: false, retouchError: null });
+      if (changed && !s.sidecar.noFilm) {
+        deps.invalidateView();
+        deps.requestPrint();
+      }
     } else if (s.retouchActive) {
       deps.set({ retouchActive: false, retouchError: null });
+      if (!s.sidecar.noFilm) {
+        deps.invalidateView();
+        deps.requestPrint();
+      }
     }
   }
 

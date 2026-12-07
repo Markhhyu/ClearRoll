@@ -104,11 +104,13 @@ describe('RetouchSection', () => {
     const paintBtn = div.querySelector('[data-testid=retouch-paint-toggle]') as HTMLButtonElement;
     const applyBtn = div.querySelector('[data-testid=retouch-apply]') as HTMLButtonElement;
     expect(applyBtn.disabled).toBe(true);
+    expect(div.querySelector('[data-testid=retouch-nofilm-hint]')).toBeNull();
 
     await act(async () => {
       paintBtn.click();
     });
     expect(sessionStore.getState().retouchActive).toBe(true);
+    expect(div.querySelector('[data-testid=retouch-nofilm-hint]')?.textContent).toContain('temporarily bypassed');
 
     await act(async () => {
       startRetouchDraftStroke([0.25, 0.25]);
@@ -126,6 +128,12 @@ describe('RetouchSection', () => {
     expect(sessionStore.getState().sidecar.retouch).toHaveLength(1);
     expect(sessionStore.getState().retouchDraft.strokes).toHaveLength(0);
     expect(sessionStore.getState().undo).toHaveLength(1);
+
+    await act(async () => {
+      paintBtn.click();
+    });
+    expect(sessionStore.getState().retouchActive).toBe(false);
+    expect(div.querySelector('[data-testid=retouch-nofilm-hint]')).toBeNull();
   });
 
   it('shows single-photo notice in half-frame Pair mode', async () => {

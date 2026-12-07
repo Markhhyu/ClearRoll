@@ -129,4 +129,40 @@ describe('per-frame film bypass', () => {
     expect(state().sidecar.noFilm).toBe(false);
     expect(frames.frameImages.print?.colorSpace).toBe('film');
   });
+
+  it('temporarily bypasses film while retouch brushing is active without mutating sidecar or undo', async () => {
+    session.setParams((p) => ({ ...p, filmEdge: { ...p.filmEdge, active: true } }));
+    await settle();
+    const before = structuredClone(state().sidecar);
+    const undoCount = state().undo.length;
+    expect(fake.render).toHaveBeenLastCalledWith('s1', 'live', expect.objectContaining({
+      geometry: GEOMETRY_DEFAULT, source_geometry: before.geometry,
+    }));
+    expect((fake.render.mock.calls.at(-1)![2] as { no_film?: boolean }).no_film).toBeUndefined();
+
+    session.setRetouchActive(true); await settle();
+    expect(state().retouchActive).toBe(true);
+    expect(state().sidecar.noFilm).toBe(false);
+    expect(session.effectiveNoFilm(state())).toBe(true);
+    expect(state().undo).toHaveLength(undoCount);
+    expect(fake.render).toHaveBeenLastCalledWith('s1', 'live', expect.objectContaining({
+      no_film: true, geometry: before.geometry, source_geometry: GEOMETRY_DEFAULT,
+    }));
+
+    session.setRetouchActive(false); await settle();
+    expect(state().retouchActive).toBe(false);
+    expect(state().sidecar.noFilm).toBe(false);
+    expect(session.effectiveNoFilm(state())).toBe(false);
+    expect(state().undo).toHaveLength(undoCount);
+    expect((fake.render.mock.calls.at(-1)![2] as { no_film?: boolean }).no_film).toBeUndefined();
+    expect(fake.render).toHaveBeenLastCalledWith('s1', 'live', expect.objectContaining({
+      geometry: GEOMETRY_DEFAULT, source_geometry: before.geometry,
+    }));
+
+    session.setRetouchActive(true); await settle();
+    expect(state().retouchActive).toBe(true);
+    session.setTool('crop'); await settle();
+    expect(state().retouchActive).toBe(false);
+    expect(session.effectiveNoFilm(state())).toBe(false);
+  });
 });

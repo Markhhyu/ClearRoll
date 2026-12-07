@@ -38,6 +38,8 @@ export function RetouchSection() {
   const fastInstalled = useSession((s) => s.inpaintFastModelInstalled);
   const smartInstalled = useSession((s) => s.inpaintSmartModelInstalled);
   const segInstalled = useSession((s) => s.segmentationModelInstalled);
+  const noFilm = useSession((s) => s.sidecar.noFilm);
+  const gateNoFilm = useSession((s) => s.gate.noFilm);
   const aiSmartModelPath = useSettings((s) => s.aiSmartModelPath);
   const smartReady = smartInstalled || Boolean(aiSmartModelPath.trim()) || Boolean(hello?.ai_runtime?.smart_worker_configured);
 
@@ -152,6 +154,15 @@ export function RetouchSection() {
                 : tz(`Apply removal (${positiveStrokes})`, `应用消除 (${positiveStrokes})`)}
             </button>
           </div>
+
+          {active && !noFilm && gateNoFilm && (
+            <p className="caption" data-testid="retouch-nofilm-hint" style={{ marginBottom: 6 }}>
+              {tz(
+                'Film simulation is temporarily bypassed while retouching; exit brush to restore your film look.',
+                '涂抹消除期间已自动暂时关闭胶片效果，退出涂抹后自动恢复胶片模拟。',
+              )}
+            </p>
+          )}
 
           {busy && (
             <div className="local-add-row" data-testid="retouch-progress-row" style={{ marginBottom: 6, alignItems: 'center', gap: 6 }}>

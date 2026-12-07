@@ -231,7 +231,13 @@ export { refreshLatitude, placementReady, currentPlacementWindow, resetScenePlac
 
 const { editRadialMask, editBrushMask, clearMaskEditing } = createMaskActions({
   get,
-  set: (patch) => set(patch.radialMaskId || patch.brushMaskId ? { ...patch, retouchActive: false } : patch),
+  set: (patch) => {
+    const leavingRetouch = !!(patch.radialMaskId || patch.brushMaskId) && get().retouchActive;
+    set(leavingRetouch ? { ...patch, retouchActive: false } : patch);
+    if (leavingRetouch && !get().sidecar.noFilm && hostViews() && !get().batchExporting) {
+      void requestPrint();
+    }
+  },
   selectTool: () => setTool('select'),
 });
 export { editRadialMask, editBrushMask };
@@ -539,6 +545,11 @@ function wireParams(p: FilmParams) {
 
 export function hostViews(): boolean { return !!get().hello?.methods?.includes('render_view'); }
 
+/** While object-removal brushing is active on a single photo, bypass film simulation temporarily without mutating sidecar.noFilm. */
+export const effectiveNoFilm = (
+  s: Pick<SessionState, 'sidecar' | 'pair' | 'retouchActive' | 'gate'>,
+): boolean => !s.pair && s.gate.noFilm && (s.sidecar.noFilm || s.retouchActive);
+
 function viewFormatFor(s: Pick<SessionState, 'hello'>, tier: 'live' | 'full'): 'rgba8' | 'rgba16' {
   return tier === 'full' && s.hello?.view_formats?.includes('rgba16') ? 'rgba16' : 'rgba8';
 }
@@ -553,16 +564,17 @@ function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, ti
     left: s.pair.left ? { ...s.pair.left, decode: canonicalDecode(s.pair.left.decode) } : null,
     right: s.pair.right ? { ...s.pair.right, decode: canonicalDecode(s.pair.right.decode) } : null } : null;
   const longEdge = Math.min(Math.max(previewEdge(), s.canvasPx.width, s.canvasPx.height), s.maxTextureSize ?? 16384);
-  const profilePacks = kind === 'print' && !s.sidecar.noFilm ? profileRefs(s.sidecar) : [];
+  const bypassFilm = kind === 'print' && effectiveNoFilm(s);
+  const profilePacks = kind === 'print' && !bypassFilm ? profileRefs(s.sidecar) : [];
   return { kind, sources: [s.selection, ...(s.pair ? PAIR_SIDES.flatMap((side) => s.pair![side] ? [s.pair![side]!.path] : []) : [])],
     configuration: { version: 3, decode: canonicalDecode(s.sidecar.decode), pair, display: s.displaySpace,
       format: kind === 'print' ? viewFormatFor(s, tier) : 'rgba8', longEdge,
       ...(kind === 'print' || pair ? { params: wireParams(s.sidecar.params) } : {}),
       ...(profilePacks.length ? { profilePacks } : {}),
-      ...(kind === 'print' ? { tier, noFilm: s.sidecar.noFilm, adjustments: s.sidecar.adjustments,
+      ...(kind === 'print' ? { tier, noFilm: bypassFilm, adjustments: s.sidecar.adjustments,
         ...(s.sidecar.retouch?.length ? { retouch: wireRetouchOps(s.sidecar.retouch) } : {}),
-        geometry: canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm),
-        sourceGeometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT } : {}),
+        geometry: canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
+        sourceGeometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT } : {}),
     } };
 }
 function cacheDisplay(key: string | null, image: Parameters<typeof writeDisplayCache>[1], sourceSize: SessionState['nativeSize'], retain = true) {
@@ -646,10 +658,11 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
     tier === 'full' && !s.pair && s.selection ? displayCacheKey(cameraDescriptor(s.selection)) : null]);
   if (gen !== renderScheduler.current || get().engineSession !== sid) throw new Error('Superseded display request');
   const renderStarted = performance.now();
+  const bypassFilm = effectiveNoFilm(s);
   const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
-    ...(s.sidecar.noFilm ? { no_film: true } : {}),
-    geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm),
-    source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
+    ...(bypassFilm ? { no_film: true } : {}),
+    geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
+    source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT,
     display: s.displaySpace, generation: gen, long_edge: longEdgeOverride ?? viewLongEdge(s),
     format: viewFormatFor(s, tier) });
   const requestMs = Math.round(performance.now() - renderStarted);
@@ -2518,6 +2531,7 @@ export function setTool(tool: Tool) {
   if (tool === 'crop' && get().pair) { togglePairPlacing(); return; }
   if (tool === 'select' && get().pairPlacing) { togglePairPlacing(); return; }
   const previous = get().tool;
+  const leavingRetouch = tool !== 'select' && get().retouchActive;
   if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: structuredClone(get().sidecar.geometry) });
   if (previous === 'crop' && tool !== 'crop') set({ cropSnapshot: null });
   if (previous === 'neutral' && tool !== 'neutral') {
@@ -2526,9 +2540,12 @@ export function setTool(tool: Tool) {
     if (neutralPreviousOriginal !== null) set({ showingOriginal: neutralPreviousOriginal });
     neutralPreviousOriginal = null;
   }
-  set({ tool });
+  set({ tool, ...(leavingRetouch ? { retouchActive: false } : {}) });
   if (tool === 'crop') void refreshOriginal();
-  if (previous !== tool && (previous === 'crop' || tool === 'crop') && hostViews() && !get().batchExporting) void requestPrint();
+  if (((previous !== tool && (previous === 'crop' || tool === 'crop')) || (leavingRetouch && !get().sidecar.noFilm))
+    && hostViews() && !get().batchExporting) {
+    void requestPrint();
+  }
 }
 export function setOriginal(on: boolean) {
   if (on && sourceGeometryFor(get().sidecar.params, get().sidecar.geometry, get().gate, get().sidecar.noFilm)) return;

@@ -180,9 +180,10 @@ function stage() {
   cpSync(exe, join(bin, `clearroll-host-${t.triple}${ext}`));
   const smartWorkerName = `clearroll-inpaint-worker${ext}`;
   const smartWorkerSrc = join(t.hostDir, smartWorkerName);
-  if (existsSync(smartWorkerSrc)) {
-    cpSync(smartWorkerSrc, join(staging, smartWorkerName));
+  if (!existsSync(smartWorkerSrc)) {
+    die(`no smart inpaint worker at ${smartWorkerSrc}. Rebuild the engine host with clearroll-inpaint-worker before packaging.`);
   }
+  cpSync(smartWorkerSrc, join(staging, smartWorkerName));
   cpSync(join(t.hostDir, 'engine'), join(staging, 'engine'), {
     recursive: true,
     filter: (src) => !src.replaceAll('\\', '/').toLowerCase().endsWith('.onnx'),
@@ -242,7 +243,12 @@ function stage() {
     }
     console.log('package: Windows import check passed');
   }
-  const resources = { 'host-staging/engine': 'host/engine', 'host-staging/licenses': 'host/licenses', 'host-staging/agents': 'agents' };
+  const resources = {
+    'host-staging/engine': 'host/engine',
+    'host-staging/licenses': 'host/licenses',
+    'host-staging/agents': 'agents',
+    [`host-staging/${smartWorkerName}`]: `host/${smartWorkerName}`,
+  };
   for (const name of readdirSync(staging)) {
     const path = join(staging, name);
     if (!name.toLowerCase().endsWith('.dll') || !statSync(path).isFile()) continue;

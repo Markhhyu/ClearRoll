@@ -210,6 +210,16 @@ impl HostManager {
         *self.retouch_cache_dir.lock().unwrap() = Some(dir);
     }
 
+    fn resolve_worker_path(&self) -> Option<PathBuf> {
+        let name = worker_exe_name();
+        let candidates = [
+            self.app.path().resource_dir().ok().map(|r| r.join("host").join(name)),
+            self.launch.lock().unwrap().as_ref().and_then(|l| l.program.parent().map(|d| d.join(name))),
+            std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name))),
+        ];
+        candidates.into_iter().flatten().find(|p| p.is_file())
+    }
+
     pub fn ai_models_payload(&self) -> Value {
         let guard = self.ai_models.lock().unwrap();
         let mut map = serde_json::Map::new();
@@ -226,7 +236,12 @@ impl HostManager {
             entry.insert("pack_id".into(), json!(m.pack_id));
             map.insert(m.task.clone(), Value::Object(entry));
         }
-        json!({ "models": Value::Object(map) })
+        let mut payload = serde_json::Map::new();
+        payload.insert("models".into(), Value::Object(map));
+        if let Some(worker) = self.resolve_worker_path() {
+            payload.insert("worker_path".into(), json!(worker.to_string_lossy().into_owned()));
+        }
+        Value::Object(payload)
     }
 
     fn set_state(&self, v: Value) {
@@ -688,6 +703,14 @@ fn exe_name() -> &'static str {
     }
 }
 
+fn worker_exe_name() -> &'static str {
+    if cfg!(windows) {
+        "clearroll-inpaint-worker.exe"
+    } else {
+        "clearroll-inpaint-worker"
+    }
+}
+
 fn legacy_exe_name() -> &'static str {
     if cfg!(windows) {
         "spektralab-host.exe"
@@ -887,5 +910,14 @@ mod tests {
         requests.exited(9, "wait confirmed child termination");
         drop(agent_files::acquire(&root).unwrap());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn worker_binary_name_matches_platform() {
+        if cfg!(windows) {
+            assert_eq!(worker_exe_name(), "clearroll-inpaint-worker.exe");
+        } else {
+            assert_eq!(worker_exe_name(), "clearroll-inpaint-worker");
+        }
     }
 }

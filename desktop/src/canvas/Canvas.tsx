@@ -160,16 +160,17 @@ export function Canvas() {
   const cropping = tool === 'crop' && !originalFallback;
   const pair = useSession((s) => s.pair), pairLayer = useSession((s) => s.pairLayer), pairPlacing = useSession((s) => s.pairPlacing), pairInfo = useSession((s) => s.pairInfo);
   const pairGates = showingOriginal && pair ? pairRects(pair) : pairCanvasRects();
-  const framing = cropping && geometryInNegative(params, gate, noFilm);
-  const filmCanvas = !originalFallback && !cropping && !showingOriginal && !!sourceGeometryFor(params, geometry, gate, noFilm);
-  const canvasGeometry = originalFallback ? GEOMETRY_DEFAULT : filmCanvas ? canvasGeometryFor(params, geometry, gate, noFilm) : geometry;
+  const effectiveNoFilm = !pair && gate.noFilm && (noFilm || retouchActive);
+  const framing = cropping && geometryInNegative(params, gate, effectiveNoFilm);
+  const filmCanvas = !originalFallback && !cropping && !showingOriginal && !!sourceGeometryFor(params, geometry, gate, effectiveNoFilm);
+  const canvasGeometry = originalFallback ? GEOMETRY_DEFAULT : filmCanvas ? canvasGeometryFor(params, geometry, gate, effectiveNoFilm) : geometry;
   // An instant film is a print on a card: show that card while editing. The
   // export's own switch still decides whether the file carries it; the film
   // bypass, the before/after original, a half-frame pair and Film Edge each
   // show something that is not this card, so they suppress it.
   const instantFamily = instantFrameFamily(params.filmStock);
-  const instantCard = instantCardVisible && cardPaper && instantFamily && !noFilm && !showingOriginal && !comparing && !originalFallback
-    && !batch && !exportOpen && !pair && !edgeEffective(params.filmEdge, gate, noFilm)
+  const instantCard = instantCardVisible && cardPaper && instantFamily && !effectiveNoFilm && !showingOriginal && !comparing && !originalFallback
+    && !batch && !exportOpen && !pair && !edgeEffective(params.filmEdge, gate, effectiveNoFilm)
     ? instantFamily : null;
   const instantCaption = instantCard && instantCaptionOn
     ? buildInstantCaption({
@@ -823,7 +824,7 @@ export function Canvas() {
             top={css(layout.offset.y)}
             width={css(layout.outSize.width)}
             height={css(layout.outSize.height)}
-            geometry={canvasGeometryFor(params, geometry, gate, noFilm)}
+            geometry={canvasGeometryFor(params, geometry, gate, effectiveNoFilm)}
             sourceSize={nativeSize ?? { width: 1000, height: 1000 }}
           />
         )}

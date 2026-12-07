@@ -83,6 +83,18 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v3.4.2 — 修复「智能移除」工作进程打包遗漏及涂抹消除期间自动关闭胶片效果 / Fix Smart Removal worker packaging & automatic film bypass while retouching
+
+### 中文
+
+- **修复已安装「智能移除」模型包后仍提示工作进程未安装/未配置的问题**：Windows 安装包现已正确随附智能移除工作进程并在启动及内容包热更新后自动解析其路径，无需重新下载已安装的 `Smart Object Removal (SD 1.5 Inpaint Q8)` 模型包即可直接使用
+- **涂抹消除期间自动暂时关闭胶片模拟**：点击「开始涂抹」进入消除模式后，画布会自动暂时跳过胶片色彩、颗粒、光晕与片边/拍立得边框效果，呈现干净的线性去胶片底图方便精准涂抹与判断修补效果，并在右栏显示提示；点击「退出涂抹」或切换其他工具后自动恢复胶片模拟，且不改动照片的胶片设置或撤销历史
+
+### English
+
+- **Fixed Smart Removal failing after installing the model pack**: The Windows installer now bundles the isolated smart inpaint worker executable and resolves its path reliably on launch and after pack installation, so existing installed **Smart Object Removal (SD 1.5 Inpaint Q8)** packs work out of the box
+- **Automatic film bypass while retouching**: Entering **Paint to remove** now temporarily bypasses film color, grain, halation, film borders, and instant cards so strokes and removal previews are judged cleanly against the pre-film image (with a notice shown in the Retouch panel), and restores film rendering immediately when exiting brush or switching tools without mutating saved film settings or undo history
+
 ### v3.4.1 — 在线一键安装「智能移除」大模型包与流式 2 GiB 模型包安装器 / One-click online Smart Object Removal model pack & streaming 2 GiB installer
 
 ### 中文
