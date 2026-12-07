@@ -1,0 +1,41 @@
+#version 450
+
+// Blends one non-destructive pre-film retouch patch (linear ProPhoto RGB + alpha)
+// into a source RGB buffer. Pixels with alpha <= 0 are untouched (bit-identical).
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Patch { float v[]; } patch_rgba;
+layout(set = 0, binding = 1, std430) readonly buffer Meta { uint v[]; } meta;
+layout(set = 0, binding = 2, std430) buffer Target { float v[]; } dst;
+
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+void main() {
+    uint idx = spk_global_index();
+    uint patch_x = meta.v[0];
+    uint patch_y = meta.v[1];
+    uint patch_w = meta.v[2];
+    uint patch_h = meta.v[3];
+    uint src_w   = meta.v[4];
+    uint src_h   = meta.v[5];
+
+    if (idx >= patch_w * patch_h) return;
+
+    uint lx = idx % patch_w;
+    uint ly = idx / patch_w;
+    uint gx = patch_x + lx;
+    uint gy = patch_y + ly;
+    if (gx >= src_w || gy >= src_h) return;
+
+    uint p_off = idx * 4u;
+    float a = clamp(patch_rgba.v[p_off + 3u], 0.0, 1.0);
+    if (a <= 0.0) return;
+
+    uint d_off = (gy * src_w + gx) * 3u;
+    float inv_a = 1.0 - a;
+    dst.v[d_off + 0u] = dst.v[d_off + 0u] * inv_a + patch_rgba.v[p_off + 0u] * a;
+    dst.v[d_off + 1u] = dst.v[d_off + 1u] * inv_a + patch_rgba.v[p_off + 1u] * a;
+    dst.v[d_off + 2u] = dst.v[d_off + 2u] * inv_a + patch_rgba.v[p_off + 2u] * a;
+}

@@ -4,6 +4,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/InputCodecs.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LensCorrection.cmake")
 add_library(spk_host_ai STATIC
     ai/ort_session.cpp
+    ai/inpaint_fast_ort.cpp
     ai/inpaint_worker_client.cpp
     ai/ai_runtime.cpp
 )
@@ -25,6 +26,7 @@ add_executable(clearroll-host
     lens_correction.cpp
     lens_db.cpp
     local_adjust.cpp
+    retouch_pipeline.cpp
     subject_mask.cpp
     segmentation_model.cpp
     shm_ring.cpp
@@ -152,6 +154,13 @@ if(BUILD_TESTING)
         target_link_options(spk_host_ai_runtime PRIVATE -static)
     endif()
     add_test(NAME spk_host_ai_runtime COMMAND spk_host_ai_runtime)
+    add_executable(spk_host_retouch ../tests/host_retouch.cpp retouch_pipeline.cpp segmentation_model.cpp local_adjust.cpp subject_mask.cpp ../src/core/json.cpp)
+    target_compile_features(spk_host_retouch PRIVATE cxx_std_20)
+    target_link_libraries(spk_host_retouch PRIVATE spk_host_ai)
+    if(MINGW AND SPEKTRALAB_STATIC_RUNTIME)
+        target_link_options(spk_host_retouch PRIVATE -static)
+    endif()
+    add_test(NAME spk_host_retouch COMMAND spk_host_retouch "${CMAKE_CURRENT_BINARY_DIR}/retouch-tests")
     add_executable(spk_host_pair_source ../tests/host_pair_source.cpp pair_source.cpp platform.cpp)
     target_compile_features(spk_host_pair_source PRIVATE cxx_std_20)
     target_include_directories(spk_host_pair_source PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../src")

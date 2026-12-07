@@ -14,6 +14,8 @@ import type {
   PrefetchItem,
   ProbeResult,
   RenderProofResult,
+  RetouchApplyResult,
+  RetouchSyncResult,
   Tier,
   WireParams,
 } from '@shared/protocol';
@@ -219,6 +221,21 @@ export class Host {
   }
   async exportDi(session: string, printStock: string, path: string): Promise<{ path: string }> {
     return (await this.call<{ path: string }>('export_di', { session, print_stock: printStock, path }, 1_800_000)).result;
+  }
+  async retouchApply(
+    session: string,
+    op: Record<string, unknown>,
+    ops?: Record<string, unknown>[],
+    progressId?: string,
+  ): Promise<RetouchApplyResult> {
+    return (await this.call<RetouchApplyResult>(
+      'retouch_apply',
+      { session, op, ...(ops ? { ops } : {}), ...(progressId ? { progress_id: progressId } : {}) },
+      300_000,
+    )).result;
+  }
+  async retouchSync(session: string, ops: Record<string, unknown>[]): Promise<RetouchSyncResult> {
+    return (await this.call<RetouchSyncResult>('retouch_sync', { session, ops }, 300_000)).result;
   }
 }
 

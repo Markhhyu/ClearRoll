@@ -45,6 +45,8 @@ export function createTauriHostPort(): HostPort {
     },
     probe: (path) => host().probe(path),
     prefetch: (items) => host().prefetch(items),
+    retouchApply: (session, op, ops, progressId) => host().retouchApply(session, op, ops, progressId),
+    retouchSync: (session, ops) => host().retouchSync(session, ops),
     cancel: (session, progressId) => host().cancel(session, progressId),
   };
 }

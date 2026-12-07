@@ -1168,11 +1168,23 @@ pub fn list(root: &Path) -> Result<Value, String> {
         let stocks = if usable && text(&manifest, "kind") == Some("profile") {
             stocks_of(&root.join(id).join(version), &manifest, id, version)
         } else { Vec::new() };
+        let (model_task, model_backend) = if text(&manifest, "kind") == Some("model") {
+            let desc: Option<Value> = fs::read(root.join(id).join(version).join("files/model.json")).ok()
+                .and_then(|b| serde_json::from_slice(&b).ok());
+            if let Some(ref d) = desc {
+                let task = text(d, "task").map(str::to_string);
+                let default_backend = if task.as_deref() == Some("inpaint-smart") { "sd-worker" } else { "onnx" };
+                let backend = text(d, "backend").map(str::to_string).or_else(|| task.as_ref().map(|_| default_backend.to_string()));
+                (task, backend)
+            } else { (None, None) }
+        } else { (None, None) };
         out.push(json!({
             "id": id,
             "version": version,
             "active": if usable { active } else { None },
             "stocks": stocks,
+            "modelTask": model_task,
+            "modelBackend": model_backend,
             "disabled": is_disabled(entry),
             "outOfRange": out_of_range,
             "blocked": !is_disabled(entry) && !out_of_range && activation.is_err(),
@@ -2134,6 +2146,11 @@ mod tests {
 
         let models = active_ai_models(&root);
         assert_eq!(models.len(), 3);
+        let listed = list(&root).unwrap();
+        let packs_arr = listed["packs"].as_array().unwrap();
+        let lama_entry = packs_arr.iter().find(|p| p["id"] == "app.clearroll.model.lama").unwrap();
+        assert_eq!(lama_entry["modelTask"], "inpaint-fast");
+        assert_eq!(lama_entry["modelBackend"], "onnx");
         assert_eq!(models[0].task, "subject-segmentation");
         assert_eq!(models[0].backend, "onnx");
         assert_eq!(models[1].task, "inpaint-fast");

@@ -10,7 +10,7 @@ import type { Adjustments } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { HalfFramePair } from '@shared/pair';
-import type { DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, Tier, WireParams } from '@shared/protocol';
+import type { DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, RetouchApplyResult, RetouchSyncResult, Tier, WireParams } from '@shared/protocol';
 
 /** The one error a port call throws: the host's code, for callers to branch on. */
 export class HostCallError extends Error {
@@ -79,6 +79,8 @@ export interface HostPort {
   thumbnail(path: string, longEdge: number, embeddedOnly?: boolean): Promise<HostImage>;
   probe(path: string): Promise<ProbeResult>;
   prefetch?(items: PrefetchItem[]): Promise<void>;
+  retouchApply?(session: string, op: Record<string, unknown>, ops?: Record<string, unknown>[], progressId?: string): Promise<RetouchApplyResult>;
+  retouchSync?(session: string, ops: Record<string, unknown>[]): Promise<RetouchSyncResult>;
   cancel(session: string, progressId: string): Promise<boolean>;
 }
 

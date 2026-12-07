@@ -200,6 +200,8 @@ constexpr KernelSpec kKernels[] = {
     {"spk_bayer_demosaic", 4, kWorkgroup},
     // Phase 1 Lab Scanner Backend (modeled Noritsu HS-1800 / Frontier SP-3000).
     {"spk_scanner_backend", 6, kWorkgroup},
+    // Phase 1B: non-destructive pre-film retouch patch blend.
+    {"spk_retouch_blend", 3, kWorkgroup},
 };
 
 const KernelSpec* find_kernel(const char* name) {

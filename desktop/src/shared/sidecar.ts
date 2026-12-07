@@ -10,6 +10,7 @@
 import { type Adjustments, ADJUSTMENTS_DEFAULT, decodeAdjustments } from './adjustments.ts';
 import { type Geometry, GEOMETRY_DEFAULT, decodeGeometry, encodeGeometry } from './geometry.ts';
 import { type FilmParams, FILM_PARAMS_DEFAULT, decodeFilmParams } from './params.ts';
+import { decodeRetouchOps, encodeRetouchOps, type RetouchOp } from './retouch.ts';
 
 export type FrameState = 'unprocessed' | 'processed' | 'stale';
 
@@ -50,6 +51,8 @@ export interface Sidecar {
   packs?: PackRefs;
   /** The instant card's paper border; absent uses the app's default style. */
   border?: string;
+  /** Non-destructive pre-film object removal strokes (source coordinates). */
+  retouch?: RetouchOp[];
   state: FrameState;
   /** Everything as read, for the keys the port carries but does not model. */
   raw: Record<string, unknown>;
@@ -100,6 +103,7 @@ export function decodeSidecar(raw: unknown): Sidecar {
   let geometry = GEOMETRY_DEFAULT;
   if (o.geometry) geometry = decodeGeometry(o.geometry);
   else if (o.crop) geometry = decodeGeometry({ crop: o.crop });
+  const retouch = decodeRetouchOps(o.retouch);
   return {
     schemaVersion: 3,
     decoder: typeof o.decoder === 'string' ? o.decoder : 'coreimage',
@@ -118,6 +122,7 @@ export function decodeSidecar(raw: unknown): Sidecar {
     placementNeedsFit: o.placementNeedsFit === true,
     packs: decodePackRefs(o.packs),
     border: typeof o.border === 'string' && o.border ? o.border : undefined,
+    ...(retouch ? { retouch } : {}),
     state: decodeState(o.state),
     raw: o,
   };
@@ -156,6 +161,9 @@ export function encodeSidecar(s: Sidecar): Record<string, unknown> {
   else delete out.packs;
   if (s.border) out.border = s.border;
   else delete out.border;
+  const retouch = encodeRetouchOps(s.retouch);
+  if (retouch) out.retouch = retouch;
+  else delete out.retouch;
   out.state = { [s.state]: {} };
   // `source` is written by the core from the file itself.
   return out;

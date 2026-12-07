@@ -137,4 +137,18 @@ struct LensCorrectParams {
     std::array<float, 9> to_working{1, 0, 0, 0, 1, 0, 0, 0, 1};
 };
 bool correct_lens_gpu(spk_session* session, const LensCorrectParams& params, std::string& error);
+
+// Pre-film non-destructive object removal patches (linear ProPhoto RGB + alpha in [0, 1]).
+struct RetouchPatch {
+    uint32_t x = 0, y = 0, w = 0, h = 0;
+    std::vector<float> rgba;  // tightly packed w * h * 4
+};
+bool set_retouch_patches(spk_session* session,
+                         const std::vector<RetouchPatch>& patches,
+                         std::string& error);
+bool read_source_roi(spk_session* session,
+                     uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                     bool include_retouch,
+                     std::vector<float>& out_rgb,
+                     std::string& error);
 }
