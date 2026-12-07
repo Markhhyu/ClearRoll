@@ -550,8 +550,42 @@ export const effectiveNoFilm = (
   s: Pick<SessionState, 'sidecar' | 'pair' | 'retouchActive' | 'gate'>,
 ): boolean => !s.pair && s.gate.noFilm && (s.sidecar.noFilm || s.retouchActive);
 
-function viewFormatFor(s: Pick<SessionState, 'hello'>, tier: 'live' | 'full'): 'rgba8' | 'rgba16' {
-  return tier === 'full' && s.hello?.view_formats?.includes('rgba16') ? 'rgba16' : 'rgba8';
+function viewFormatFor(
+  s: Pick<SessionState, 'hello' | 'view'>,
+  tier: 'live' | 'full',
+  longEdge?: number,
+): 'rgba8' | 'rgba16' {
+  if (tier !== 'full' || !s.hello?.view_formats?.includes('rgba16')) return 'rgba8';
+  // Keep rgba16 on Fit views; switch zoomed high-resolution detail views to rgba8 so
+  // frames stay within zero-copy SHM instead of falling back to pipe copies.
+  if (!s.view.fit && (longEdge === 0 || (longEdge !== undefined && longEdge > previewEdge()))) {
+    return 'rgba8';
+  }
+  return 'rgba16';
+}
+
+function originalVisible(s: Pick<SessionState, 'showingOriginal' | 'comparing' | 'tool'>): boolean {
+  return s.showingOriginal || s.comparing || s.tool === 'crop' || s.tool === 'neutral';
+}
+
+let activeRetouchSync: { session: string; progressId: string } | null = null;
+function cancelActiveRetouchSync(): void {
+  const prev = activeRetouchSync;
+  if (!prev) return;
+  activeRetouchSync = null;
+  void Promise.resolve(hostPort().cancel?.(prev.session, prev.progressId)).catch(() => {});
+}
+
+async function syncRetouchWithCancel(session: string, ops: Record<string, unknown>[]) {
+  cancelActiveRetouchSync();
+  const progressId = `retouch-sync-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const token = { session, progressId };
+  activeRetouchSync = token;
+  try {
+    return await hostPort().retouchSync?.(session, ops, progressId);
+  } finally {
+    if (activeRetouchSync === token) activeRetouchSync = null;
+  }
 }
 
 /** Only bounded fit pictures go to disk. Their exact render snapshot is part
@@ -568,7 +602,7 @@ function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, ti
   const profilePacks = kind === 'print' && !bypassFilm ? profileRefs(s.sidecar) : [];
   return { kind, sources: [s.selection, ...(s.pair ? PAIR_SIDES.flatMap((side) => s.pair![side] ? [s.pair![side]!.path] : []) : [])],
     configuration: { version: 3, decode: canonicalDecode(s.sidecar.decode), pair, display: s.displaySpace,
-      format: kind === 'print' ? viewFormatFor(s, tier) : 'rgba8', longEdge,
+      format: kind === 'print' ? viewFormatFor(s, tier, longEdge) : 'rgba8', longEdge,
       ...(kind === 'print' || pair ? { params: wireParams(s.sidecar.params) } : {}),
       ...(profilePacks.length ? { profilePacks } : {}),
       ...(kind === 'print' ? { tier, noFilm: bypassFilm, adjustments: s.sidecar.adjustments,
@@ -633,14 +667,14 @@ export function noteTextureLimit(maxTextureSize: number) {
   if (get().maxTextureSize === maxTextureSize) return;
   set({ maxTextureSize });
   if (hostViews() && before !== viewLongEdge(get()) && !get().batchExporting) void requestPrint();
-  void refreshOriginal();
+  if (originalVisible(get())) void refreshOriginal();
 }
 
 export function noteDisplaySpace(displaySpace: 'srgb' | 'display-p3') {
   if (get().displaySpace === displaySpace) return;
   setDisplaySpaceState(set, get, displaySpace);
   if (hostViews() && !get().batchExporting) void requestPrint();
-  void refreshOriginal();
+  if (originalVisible(get()) || lastOriginalKey !== null) void refreshOriginal();
 }
 
 async function renderForView(sid: string, tier: 'live' | 'full', gen: number, reprint = false,
@@ -659,12 +693,13 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
   if (gen !== renderScheduler.current || get().engineSession !== sid) throw new Error('Superseded display request');
   const renderStarted = performance.now();
   const bypassFilm = effectiveNoFilm(s);
+  const edge = longEdgeOverride ?? viewLongEdge(s);
   const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
     ...(bypassFilm ? { no_film: true } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT,
-    display: s.displaySpace, generation: gen, long_edge: longEdgeOverride ?? viewLongEdge(s),
-    format: viewFormatFor(s, tier) });
+    display: s.displaySpace, generation: gen, long_edge: edge,
+    format: viewFormatFor(s, tier, edge) });
   const requestMs = Math.round(performance.now() - renderStarted);
   recordRender({ tier, width: image.width, height: image.height, format: image.format, ms: image.ms, reprinted: image.reprinted, requestMs, at: Date.now() });
   platform().log('info', 'session: render_view ' + tier + ' ' + image.width + 'x' + image.height + ' request ' + requestMs + ' ms');
@@ -1412,7 +1447,7 @@ function restore(e: UndoEntry) {
   if (decodeMoved && !get().pair) scheduleRedecode();
   else if (retouchMoved && !get().pair && get().engineSession && hostPort().retouchSync) {
     renderScheduler.invalidate();
-    void hostPort().retouchSync!(get().engineSession!, wireRetouchOps(e.retouch))
+    void syncRetouchWithCancel(get().engineSession!, wireRetouchOps(e.retouch))
       .then(() => requestPrint())
       .catch((err) => noteError(tz('Retouch sync', '消除同步'), err));
   } else void requestPrint();
@@ -2001,7 +2036,9 @@ async function closeEngineSession() {
   sentDecode = null;
   renderScheduler.invalidate();
   renderScheduler.clearFull();
+  renderScheduler.clearZoomDetail();
   renderScheduler.clearDecode();
+  cancelActiveRetouchSync();
   renderScheduler.decodeStarted();
   if (sid) await hostPort().close(sid).catch(() => {});
 }
@@ -2056,6 +2093,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
   if (!options.externalReload && path === prior.selection && prior.engineSession) return;
   const gen = frameOpen.begin();
   foregroundWork();
+  if (!options.externalReload) cancelActiveRetouchSync();
   cancelAdjacentPrefetch();
   importPreviews.setCurrent(path);
   thumbs.setPaused?.(true);
@@ -2375,7 +2413,7 @@ async function develop(path: string, gen: number) {
     }
     noteAsShot();
     if (!openingPair && sidecar.retouch?.length && get().hello?.methods?.includes('retouch_sync')) {
-      await hostPort().retouchSync?.(r.session, wireRetouchOps(sidecar.retouch)).catch((err) => {
+      await syncRetouchWithCancel(r.session, wireRetouchOps(sidecar.retouch)).catch((err) => {
         platform().log('warn', `session: retouch_sync on open failed: ${err instanceof Error ? err.message : String(err)}`);
       });
       if (gen !== frameOpen.current) return;
@@ -2493,13 +2531,24 @@ export function syncSettings(groups = get().clipboardGroups): Promise<void> {
 
 export { ZOOM_STEPS } from '@shared/zoom';
 
-export function setView(v: Partial<ViewState>) {
+export function setView(v: Partial<ViewState>, opts?: { deferDetail?: boolean }) {
   const before = viewLongEdge(get());
   mergeView(set, get, v);
+  const after = viewLongEdge(get());
   // Pan never changes detail; crossing a zoom/detail threshold requests a
-  // fresh cached view, and the existing generation scheduler coalesces it.
-  if (hostViews() && before !== viewLongEdge(get()) && !get().batchExporting) void requestPrint();
-  void refreshOriginal();
+  // fresh cached view, coalescing rapid wheel ticks via zoomDetailTimer.
+  if (opts?.deferDetail) {
+    if (before !== after || renderScheduler.zoomDetailPending()) {
+      renderScheduler.scheduleZoomDetail(() => {
+        if (hostViews() && !get().batchExporting) void requestPrint();
+        if (originalVisible(get())) void refreshOriginal();
+      });
+    }
+    return;
+  }
+  renderScheduler.clearZoomDetail();
+  if (hostViews() && before !== after && !get().batchExporting) void requestPrint();
+  if (originalVisible(get())) void refreshOriginal();
 }
 export function zoomToFit() {
   setView({ fit: true, cx: 0.5, cy: 0.5 });
@@ -2520,7 +2569,7 @@ export function noteCanvasPx(width: number, height: number) {
   const before = viewLongEdge(get());
   resizeCanvas(set, get, width, height);
   if (hostViews() && before !== viewLongEdge(get()) && !get().batchExporting) void requestPrint();
-  void refreshOriginal();
+  if (originalVisible(get())) void refreshOriginal();
 }
 export function noteFitZoom(z: number) {
   applyFitZoom(set, get, z);

@@ -36,13 +36,20 @@ beforeEach(async () => {
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('decoded source preview', () => {
-  it('bounds source readback, refreshes P3 and 100% detail, and does not transfer again for pan', async () => {
+  it('bounds source readback, refreshes P3 and 100% detail when original is visible, and skips background zoom/pan readbacks', async () => {
     await session.refreshOriginal();
     expect(fake.source).toHaveBeenCalledWith('s1', expect.objectContaining({ long_edge: 2560, display: 'srgb' }));
     session.setView({ cx: .2 }); await vi.advanceTimersByTimeAsync(1);
     expect(fake.source).toHaveBeenCalledTimes(1);
     session.noteDisplaySpace('display-p3'); await vi.advanceTimersByTimeAsync(1);
     expect(frames.frameImages.original?.colorSpace).toBe('Display P3');
+    expect(fake.source).toHaveBeenCalledTimes(2);
+    // Zooming while viewing Film (Original hidden) must not spam background render_source calls.
+    session.setView({ fit: false, zoom: 0.75 }); await vi.advanceTimersByTimeAsync(1);
+    expect(fake.source).toHaveBeenCalledTimes(2);
+    // Enabling Original view at 100% immediately reads back native source.
+    session.setOriginal(true); await vi.advanceTimersByTimeAsync(1);
+    expect(fake.source).toHaveBeenCalledTimes(3);
     session.setView({ fit: false, zoom: 1 }); await vi.advanceTimersByTimeAsync(1);
     expect(fake.source).toHaveBeenLastCalledWith('s1', expect.objectContaining({ long_edge: 0, display: 'display-p3' }));
   });

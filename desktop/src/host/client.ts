@@ -238,8 +238,12 @@ export class Host {
       600_000,
     )).result;
   }
-  async retouchSync(session: string, ops: Record<string, unknown>[]): Promise<RetouchSyncResult> {
-    return (await this.call<RetouchSyncResult>('retouch_sync', { session, ops }, 600_000)).result;
+  async retouchSync(session: string, ops: Record<string, unknown>[], progressId?: string): Promise<RetouchSyncResult> {
+    return (await this.call<RetouchSyncResult>('retouch_sync', {
+      session,
+      ops,
+      ...(progressId ? { progress_id: progressId } : {}),
+    }, 600_000)).result;
   }
   async configureAiRuntime(patch: AiRuntimeConfigPatch): Promise<{ ai: AiRuntimeStatus; ai_runtime: AiRuntimeCapabilities }> {
     return (await this.call<{ ai: AiRuntimeStatus; ai_runtime: AiRuntimeCapabilities }>('configure_ai_runtime', patch as Record<string, unknown>)).result;

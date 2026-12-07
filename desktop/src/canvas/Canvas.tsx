@@ -677,7 +677,7 @@ export function Canvas() {
     // Keep the output point under the pointer where it is.
     const cx = clamp(ou.x - (px - layout.viewport.width / 2) / outW, 0, 1);
     const cy = clamp(ou.y - (py - layout.viewport.height / 2) / outH, 0, 1);
-    setView({ fit: false, zoom, cx, cy });
+    setView({ fit: false, zoom, cx, cy }, { deferDetail: true });
   };
 
   // Space held: the original (one draw).

@@ -22,6 +22,7 @@ constexpr float kKnee = 0.85f;
 constexpr float kKneeScale = 1.0f - kKnee;  // 0.15f
 constexpr char kCacheMagic[4] = {'C', 'R', 'R', 'P'};
 constexpr uint32_t kCacheVersion = 1;
+constexpr uint32_t kCacheVersionWithSource = 2;
 
 inline void fnv1a_update(uint64_t& h, const void* data, size_t n) {
     const auto* bytes = static_cast<const uint8_t*>(data);
@@ -469,6 +470,37 @@ bool compute_retouch_roi(const RetouchOp& op,
 }
 
 bool RetouchDiskCache::load(const std::string& key, spk::view::RetouchPatch& out) const {
+    uint32_t sw = 0, sh = 0;
+    return load_with_source(key, out, sw, sh);
+}
+
+bool RetouchDiskCache::peek_source_dims(const std::string& key, uint32_t& src_w, uint32_t& src_h) const {
+    src_w = src_h = 0;
+    if (root_dir_.empty() || key.empty()) return false;
+    namespace fs = std::filesystem;
+    const fs::path file = ai::detail::utf8_fs(root_dir_) / (key + ".crrp");
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return false;
+    struct HeaderV1 {
+        char magic[4];
+        uint32_t version;
+        uint32_t x, y, w, h;
+    } hdr{};
+    if (!in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr))) return false;
+    if (std::memcmp(hdr.magic, kCacheMagic, 4) != 0) return false;
+    if (hdr.version == kCacheVersionWithSource) {
+        uint32_t dims[2]{};
+        if (!in.read(reinterpret_cast<char*>(dims), sizeof(dims))) return false;
+        src_w = dims[0];
+        src_h = dims[1];
+        return true;
+    }
+    return hdr.version == kCacheVersion;
+}
+
+bool RetouchDiskCache::load_with_source(const std::string& key, spk::view::RetouchPatch& out,
+                                        uint32_t& src_w, uint32_t& src_h) const {
+    src_w = src_h = 0;
     if (root_dir_.empty() || key.empty()) return false;
     namespace fs = std::filesystem;
     const fs::path file = ai::detail::utf8_fs(root_dir_) / (key + ".crrp");
@@ -480,7 +512,16 @@ bool RetouchDiskCache::load(const std::string& key, spk::view::RetouchPatch& out
         uint32_t x, y, w, h;
     } hdr{};
     if (!in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr))) return false;
-    if (std::memcmp(hdr.magic, kCacheMagic, 4) != 0 || hdr.version != kCacheVersion) return false;
+    if (std::memcmp(hdr.magic, kCacheMagic, 4) != 0 ||
+        (hdr.version != kCacheVersion && hdr.version != kCacheVersionWithSource)) {
+        return false;
+    }
+    if (hdr.version == kCacheVersionWithSource) {
+        uint32_t dims[2]{};
+        if (!in.read(reinterpret_cast<char*>(dims), sizeof(dims))) return false;
+        src_w = dims[0];
+        src_h = dims[1];
+    }
     if (hdr.w == 0 || hdr.h == 0) return false;
     const size_t count = size_t(hdr.w) * size_t(hdr.h) * 4u;
     if (count > 256u * 1024u * 1024u / sizeof(float)) return false;
@@ -491,12 +532,18 @@ bool RetouchDiskCache::load(const std::string& key, spk::view::RetouchPatch& out
     out.rgba.resize(count);
     if (!in.read(reinterpret_cast<char*>(out.rgba.data()), std::streamsize(count * sizeof(float)))) {
         out = spk::view::RetouchPatch{};
+        src_w = src_h = 0;
         return false;
     }
     return true;
 }
 
 bool RetouchDiskCache::store(const std::string& key, const spk::view::RetouchPatch& patch) const {
+    return store_with_source(key, patch, 0, 0);
+}
+
+bool RetouchDiskCache::store_with_source(const std::string& key, const spk::view::RetouchPatch& patch,
+                                         uint32_t src_w, uint32_t src_h) const {
     if (root_dir_.empty() || key.empty() || patch.w == 0 || patch.h == 0) return false;
     if (patch.rgba.size() != size_t(patch.w) * size_t(patch.h) * 4u) return false;
     namespace fs = std::filesystem;
@@ -510,12 +557,22 @@ bool RetouchDiskCache::store(const std::string& key, const spk::view::RetouchPat
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) return false;
-        struct Header {
-            char magic[4];
-            uint32_t version;
-            uint32_t x, y, w, h;
-        } hdr{{'C', 'R', 'R', 'P'}, kCacheVersion, patch.x, patch.y, patch.w, patch.h};
-        out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
+        if (src_w > 0 && src_h > 0) {
+            struct HeaderV2 {
+                char magic[4];
+                uint32_t version;
+                uint32_t x, y, w, h;
+                uint32_t src_w, src_h;
+            } hdr{{'C', 'R', 'R', 'P'}, kCacheVersionWithSource, patch.x, patch.y, patch.w, patch.h, src_w, src_h};
+            out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
+        } else {
+            struct Header {
+                char magic[4];
+                uint32_t version;
+                uint32_t x, y, w, h;
+            } hdr{{'C', 'R', 'R', 'P'}, kCacheVersion, patch.x, patch.y, patch.w, patch.h};
+            out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
+        }
         out.write(reinterpret_cast<const char*>(patch.rgba.data()),
                   std::streamsize(patch.rgba.size() * sizeof(float)));
         out.flush();
@@ -537,6 +594,75 @@ bool RetouchDiskCache::store(const std::string& key, const spk::view::RetouchPat
     return true;
 }
 
+bool resample_retouch_patch(const spk::view::RetouchPatch& src_patch,
+                            uint32_t cached_src_w,
+                            uint32_t cached_src_h,
+                            uint32_t target_src_w,
+                            uint32_t target_src_h,
+                            spk::view::RetouchPatch& dst_patch) {
+    if (src_patch.w == 0 || src_patch.h == 0 || cached_src_w == 0 || cached_src_h == 0 ||
+        target_src_w == 0 || target_src_h == 0 ||
+        cached_src_w < target_src_w || cached_src_h < target_src_h) {
+        return false;
+    }
+    if (src_patch.rgba.size() != size_t(src_patch.w) * size_t(src_patch.h) * 4u) return false;
+
+    const double sx = double(target_src_w) / double(cached_src_w);
+    const double sy = double(target_src_h) / double(cached_src_h);
+    const uint32_t dx0 = std::min<uint32_t>(target_src_w - 1, uint32_t(std::floor(double(src_patch.x) * sx)));
+    const uint32_t dy0 = std::min<uint32_t>(target_src_h - 1, uint32_t(std::floor(double(src_patch.y) * sy)));
+    const uint32_t dx1 = std::min<uint32_t>(
+        target_src_w, std::max<uint32_t>(dx0 + 1, uint32_t(std::ceil(double(src_patch.x + src_patch.w) * sx))));
+    const uint32_t dy1 = std::min<uint32_t>(
+        target_src_h, std::max<uint32_t>(dy0 + 1, uint32_t(std::ceil(double(src_patch.y + src_patch.h) * sy))));
+    const uint32_t dw = dx1 - dx0;
+    const uint32_t dh = dy1 - dy0;
+    if (dw == 0 || dh == 0) return false;
+
+    dst_patch.x = dx0;
+    dst_patch.y = dy0;
+    dst_patch.w = dw;
+    dst_patch.h = dh;
+    dst_patch.rgba.assign(size_t(dw) * size_t(dh) * 4u, 0.0f);
+
+    const uint32_t hw = src_patch.w;
+    const uint32_t hh = src_patch.h;
+    for (uint32_t oy = 0; oy < dh; ++oy) {
+        const double ny = (double(dy0 + oy) + 0.5) / double(target_src_h);
+        const double fy = ny * double(cached_src_h) - 0.5 - double(src_patch.y);
+        if (fy < -0.5 || fy > double(hh) - 0.5) continue;
+        const double cfy = std::clamp(fy, 0.0, double(hh - 1));
+        const uint32_t y0 = uint32_t(std::floor(cfy));
+        const uint32_t y1 = std::min<uint32_t>(hh - 1, y0 + 1);
+        const float ty = float(cfy - double(y0));
+        for (uint32_t ox = 0; ox < dw; ++ox) {
+            const double nx = (double(dx0 + ox) + 0.5) / double(target_src_w);
+            const double fx = nx * double(cached_src_w) - 0.5 - double(src_patch.x);
+            if (fx < -0.5 || fx > double(hw) - 0.5) continue;
+            const double cfx = std::clamp(fx, 0.0, double(hw - 1));
+            const uint32_t x0 = uint32_t(std::floor(cfx));
+            const uint32_t x1 = std::min<uint32_t>(hw - 1, x0 + 1);
+            const float tx = float(cfx - double(x0));
+
+            const float* p00 = &src_patch.rgba[(size_t(y0) * hw + x0) * 4u];
+            const float* p10 = &src_patch.rgba[(size_t(y0) * hw + x1) * 4u];
+            const float* p01 = &src_patch.rgba[(size_t(y1) * hw + x0) * 4u];
+            const float* p11 = &src_patch.rgba[(size_t(y1) * hw + x1) * 4u];
+            float* dst = &dst_patch.rgba[(size_t(oy) * dw + ox) * 4u];
+            for (int c = 0; c < 4; ++c) {
+                const float top = p00[c] * (1.0f - tx) + p10[c] * tx;
+                const float bot = p01[c] * (1.0f - tx) + p11[c] * tx;
+                dst[c] = top * (1.0f - ty) + bot * ty;
+            }
+            dst[3] = std::clamp(dst[3], 0.0f, 1.0f);
+            if ((ox == 0 || ox + 1 == dw || oy == 0 || oy + 1 == dh) && dst[3] < 1e-4f) {
+                dst[3] = 0.0f;
+            }
+        }
+    }
+    return true;
+}
+
 bool evaluate_retouch_op(const RetouchOp& op,
                          const std::string& source_key,
                          uint64_t source_revision,
@@ -552,15 +678,30 @@ bool evaluate_retouch_op(const RetouchOp& op,
                          std::string& error) {
     const auto t0 = std::chrono::steady_clock::now();
     out = RetouchEvalOutcome{};
-    const std::string key = retouch_op_cache_key(
+    const std::string exact_key = retouch_op_cache_key(
         source_key, source_revision, src_w, src_h, prev_chain_hash, op, model_identity);
-    out.chain_hash = key;
+    const std::string canonical_key = retouch_op_cache_key(
+        source_key, source_revision, 0, 0, prev_chain_hash, op, model_identity);
+    out.chain_hash = canonical_key;
 
-    if (cache && cache->load(key, out.patch)) {
+    if (cache && cache->load(exact_key, out.patch)) {
         out.cache_hit = true;
         out.backend_used = "cache";
         out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return true;
+    }
+    if (cache && src_w > 0 && src_h > 0) {
+        spk::view::RetouchPatch hi_patch;
+        uint32_t hi_w = 0, hi_h = 0;
+        if (cache->load_with_source(canonical_key, hi_patch, hi_w, hi_h) &&
+            hi_w >= src_w && hi_h >= src_h &&
+            resample_retouch_patch(hi_patch, hi_w, hi_h, src_w, src_h, out.patch)) {
+            cache->store_with_source(exact_key, out.patch, src_w, src_h);
+            out.cache_hit = true;
+            out.backend_used = "cache-scaled";
+            out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            return true;
+        }
     }
 
     uint32_t rx = 0, ry = 0, rw = 0, rh = 0;
@@ -647,7 +788,16 @@ bool evaluate_retouch_op(const RetouchOp& op,
         }
     }
 
-    if (cache) cache->store(key, out.patch);
+    if (cache) {
+        cache->store_with_source(exact_key, out.patch, src_w, src_h);
+        if (src_w > 0 && src_h > 0) {
+            uint32_t prev_w = 0, prev_h = 0;
+            const bool has_canonical = cache->peek_source_dims(canonical_key, prev_w, prev_h);
+            if (!has_canonical || prev_w <= src_w || prev_h <= src_h) {
+                cache->store_with_source(canonical_key, out.patch, src_w, src_h);
+            }
+        }
+    }
     out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return true;
 }

@@ -121,6 +121,67 @@ void test_parse_validation() {
     require(!spkhost::parse_retouch_ops(bad, ops, err), "rejects unknown mode");
 }
 
+void test_scaled_disk_cache(const std::filesystem::path& tmp_root) {
+    const std::filesystem::path cache_dir = tmp_root / "scaled-cache";
+    std::filesystem::remove_all(cache_dir);
+    spkhost::RetouchDiskCache cache(cache_dir.string());
+
+    spkhost::RetouchOp op;
+    op.id = "op-scaled";
+    op.mode = "smart";
+    op.seed = 99;
+    op.feather = 0.25;
+    op.strokes.push_back({{{0.5, 0.5}}, 0.03, false});
+
+    int reader_calls = 0;
+    auto reader = [&](uint32_t, uint32_t, uint32_t w, uint32_t h,
+                      std::vector<float>& rgb, std::string&) -> bool {
+        ++reader_calls;
+        rgb.assign(size_t(w) * size_t(h) * 3u, 0.4f);
+        return true;
+    };
+    auto inpainter = [&](const spkhost::RetouchOp&, uint32_t w, uint32_t h,
+                         const std::vector<float>&, const std::vector<uint8_t>&,
+                         std::vector<float>& out, std::string& backend, std::string&) -> bool {
+        backend = "sd-worker";
+        out.assign(size_t(w) * size_t(h) * 3u, 0.6f);
+        return true;
+    };
+
+    spkhost::RetouchEvalOutcome full_res, half_res, up_res, other_wb;
+    std::string err;
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC06313.arw", 0x1234ull, 1600, 1200, "", "sd15-q8", &cache, reader, inpainter, {}, full_res, err),
+        "full-res eval succeeds");
+    require(!full_res.cache_hit && reader_calls == 1, "full-res ran inpainter once");
+
+    // Half-res decode of same file & decode fingerprint must reuse and downsample cached full-res patch.
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC06313.arw", 0x1234ull, 800, 600, "", "sd15-q8", &cache, reader, inpainter, {}, half_res, err),
+        "half-res reuses canonical full-res cache");
+    require(half_res.cache_hit && half_res.backend_used == "cache-scaled" && reader_calls == 1,
+        "half-res hits scaled disk cache without running inpainter");
+    require(half_res.patch.x + half_res.patch.w <= 800 && half_res.patch.y + half_res.patch.h <= 600,
+        "downsampled patch stays inside target bounds");
+    require(half_res.patch.rgba.size() == size_t(half_res.patch.w) * half_res.patch.h * 4u,
+        "downsampled patch size valid");
+    require(half_res.patch.rgba[3] == 0.0f, "downsampled corner preserves zero alpha");
+
+    // Larger source resolution must NOT upscale smaller cached patches.
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC06313.arw", 0x1234ull, 3200, 2400, "", "sd15-q8", &cache, reader, inpainter, {}, up_res, err),
+        "higher-res eval runs cleanly");
+    require(!up_res.cache_hit && reader_calls == 2, "does not upscale cached smaller patch");
+
+    // Changing decode fingerprint invalidates the cache as required.
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC06313.arw", 0x5678ull, 1600, 1200, "", "sd15-q8", &cache, reader, inpainter, {}, other_wb, err),
+        "different decode fingerprint eval succeeds");
+    require(!other_wb.cache_hit && reader_calls == 3, "different decode fingerprint misses cache");
+
+    std::filesystem::remove_all(cache_dir);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -132,6 +193,7 @@ int main(int argc, char** argv) {
         test_roi_rasterization_and_zero_collateral_damage();
         test_cache_and_evaluation(tmp);
         test_parse_validation();
+        test_scaled_disk_cache(tmp);
         std::cout << "host_retouch tests passed\n";
         return 0;
     } catch (const std::exception& ex) {
