@@ -15,6 +15,7 @@ import { settingsStore, useSettings } from '../state/settings';
 import { InstantCaptionEditor } from './InstantCaptionEditor';
 import { InstantPrintFit } from './InstantPrintFit';
 import { PresetSection } from './PresetSection';
+import { RetouchSection } from './RetouchSection';
 import {
   type AEMethod,
   CONTRAST_MASK_DEFAULT,
@@ -138,6 +139,7 @@ export function RightRail() {
           <>
             <ExposureSection />
             <WhiteBalanceSection />
+            <RetouchSection />
             <LocalAdjustmentsSection />
             <PresetSection id="right-presets" />
             <ScanSection />

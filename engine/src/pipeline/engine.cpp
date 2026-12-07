@@ -238,6 +238,15 @@ struct spk_session {
     // `spk_open` is documented not to retain the caller's pointer, so exactly
     // one copy is unavoidable; this makes that copy the upload.
     Image source;
+    // Non-destructive pre-film retouch patches overlaid onto a derived GPU copy
+    // (`retouched_source`); `source` itself stays immutable across the session.
+    struct RetouchPatchGpu {
+        uint32_t x = 0, y = 0, w = 0, h = 0;
+        gpu::BufferRef rgba;
+    };
+    std::vector<RetouchPatchGpu> retouch_patches;
+    Image retouched_source;
+
     // CPU-side so inactive tabs and stocks without back reflection do not
     // hold a GPU allocation. Upload only while actually exposing a negative.
     std::vector<uint32_t> clipped_pixels;
@@ -252,9 +261,14 @@ struct spk_session {
             uint32_t h = 0, w = 0, c = 3;
         };
         struct TierSlots { Slot image, negative, view_print; };
+        struct RetouchPatchSlot {
+            uint32_t x = 0, y = 0, w = 0, h = 0;
+            Slot slot;
+        };
         std::unique_ptr<std::FILE, decltype(&std::fclose)> file{nullptr, &std::fclose};
         std::vector<Plane> planes;
         Slot source;
+        std::vector<RetouchPatchSlot> retouch_patches;
         std::unordered_map<std::string, TierSlots> tiers;
     };
     std::unique_ptr<ResidencySnapshot> residency;
@@ -1237,6 +1251,43 @@ spk_session* spk_open_device(spk_engine* engine, const spk_device_image* input,
 
 namespace {
 
+bool rebuild_retouched_source_locked(spk_session* session, std::string& error) {
+    if (!session || !session->source.valid()) return true;
+    if (session->retouch_patches.empty()) {
+        session->retouched_source = Image{};
+        return true;
+    }
+    auto* gpu = session->engine->gpu;
+    const Image& src = session->source;
+    Image next;
+    next.w = src.w;
+    next.h = src.h;
+    next.c = src.c;
+    next.buf = gpu->alloc_persistent(src.bytes(), error);
+    if (!next.buf) return false;
+    if (!gpu->copy(next.buf.get(), 0, src.buf.get(), 0, src.bytes(), error)) return false;
+
+    gpu->begin_frame();
+    bool ok = true;
+    for (const auto& patch : session->retouch_patches) {
+        if (!patch.rgba || patch.w == 0 || patch.h == 0) continue;
+        const uint32_t meta[6] = {patch.x, patch.y, patch.w, patch.h, src.w, src.h};
+        if (!gpu->dispatch("spk_retouch_blend",
+                           {gpu::Arg::buf(patch.rgba),
+                            gpu::Arg::inline_bytes(meta, 6),
+                            gpu::Arg::buf(next.buf)},
+                           size_t(patch.w) * size_t(patch.h), error)) {
+            ok = false;
+            break;
+        }
+    }
+    if (ok && !gpu->flush(error)) ok = false;
+    gpu->end_frame();
+    if (!ok) return false;
+    session->retouched_source = std::move(next);
+    return true;
+}
+
 // The source at a tier's resolution, built on first use. `open` needs the live
 // tier and nothing else; the preview tier is needed only if the user zooms
 // past 100 %, and building both eagerly put two full-resolution anti-aliased
@@ -1246,8 +1297,9 @@ bool tier_image(spk_session* session, const Tier& tier, Image& out, std::string&
     spk_session::TierState& state = session->tiers[tier.name];
     if (state.image.valid() && state.image_long_edge == edge) { out = state.image; return true; }
     gpu::Gpu* gpu = session->engine->gpu;
-    // Already on the device, three channels, from `spk_open`.
-    const Image& full = session->source;
+    // Already on the device, three channels, from `spk_open` (plus any pre-film retouch patches).
+    const Image& full = (!session->retouch_patches.empty() && session->retouched_source.valid())
+        ? session->retouched_source : session->source;
     Image scaled;
     if (!downscale(gpu, full, edge, scaled, error)) return false;
     if (scaled.buf.get() == full.buf.get()) {
@@ -1294,7 +1346,10 @@ bool meter_frame(spk_session* session, Image& metered, std::string& error) {
     // preview size, which is the whole reason it has its own constant.
     return tier_long_edge(session->params, kTiers[0]) == kMeterLongEdge
         ? tier_image(session, kTiers[0], metered, error)
-        : downscale(session->engine->gpu, session->source, kMeterLongEdge, metered, error);
+        : downscale(session->engine->gpu,
+                    (!session->retouch_patches.empty() && session->retouched_source.valid())
+                        ? session->retouched_source : session->source,
+                    kMeterLongEdge, metered, error);
 }
 
 // The session's meter, computed on demand -- whichever render or solve needs
@@ -1434,7 +1489,8 @@ bool film_source_at_tier(spk_session* session, const Tier& tier, Image& out, std
         hal.halation_amount <= 0 || hal.headroom_ev <= 0 || session->params.io.input_cctf_decoding)
         return tier_image(session, tier, out, error);
     auto* gpu = session->engine->gpu;
-    const Image& source = session->source;
+    const Image& source = (!session->retouch_patches.empty() && session->retouched_source.valid())
+        ? session->retouched_source : session->source;
     const auto& bits = session->clipped_pixels;
     auto mask = gpu->upload(bits.data(), bits.size()*sizeof(uint32_t), error);
     if (!mask) return false;
@@ -1724,6 +1780,20 @@ bool spk::view::suspend(spk_session* session, std::string& error) {
             return slot;
         };
         snapshot->source = capture(session->source);
+        snapshot->retouch_patches.reserve(session->retouch_patches.size());
+        for (const auto& patch : session->retouch_patches) {
+            Snapshot::Slot slot;
+            slot.h = patch.h; slot.w = patch.w; slot.c = 4;
+            if (patch.rgba) {
+                auto [it, added] = indices.emplace(patch.rgba.get(), buffers.size());
+                slot.plane = it->second;
+                if (added) {
+                    buffers.push_back(patch.rgba.get());
+                    snapshot->planes.push_back({gpu->size_bytes(patch.rgba.get())});
+                }
+            }
+            snapshot->retouch_patches.push_back({patch.x, patch.y, patch.w, patch.h, slot});
+        }
         for (const auto& [name, tier] : session->tiers)
             snapshot->tiers.emplace(name, Snapshot::TierSlots{
                 capture(tier.image), capture(tier.negative), capture(tier.view_print)});
@@ -1749,6 +1819,8 @@ bool spk::view::suspend(spk_session* session, std::string& error) {
         // The complete disk snapshot is recoverable before any original
         // handle is dropped. Shapes, cache flags and pipeline state survive.
         session->source.buf.reset();
+        session->retouched_source = Image{};
+        for (auto& patch : session->retouch_patches) patch.rgba.reset();
 #if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
         session->bayer.buf.reset();
         session->bayer.clipped_pixels.clear();
@@ -1812,12 +1884,20 @@ bool spk::view::resume(spk_session* session, std::string& error) {
         // Commit only after every allocation and read succeeded. Until here,
         // RAII releases any partial GPU restoration and the file stays valid.
         install(session->source, snapshot.source);
+        for (size_t i = 0; i < session->retouch_patches.size() && i < snapshot.retouch_patches.size(); ++i) {
+            const auto& slot = snapshot.retouch_patches[i].slot;
+            session->retouch_patches[i].rgba =
+                slot.plane == size_t(-1) ? gpu::BufferRef{} : restored[slot.plane];
+        }
         for (const auto& [name, slots] : snapshot.tiers) {
             auto& tier = session->tiers.at(name);
             install(tier.image, slots.image); install(tier.negative, slots.negative);
             install(tier.view_print, slots.view_print);
         }
         session->residency.reset();
+        if (!session->retouch_patches.empty() && !rebuild_retouched_source_locked(session, error)) {
+            return false;
+        }
         return true;
     } catch (const std::exception& e) {
         error = std::string("residency: resume failed: ") + e.what(); return false;
@@ -3499,6 +3579,9 @@ bool spk::view::rebalance_bayer(spk_session* session, const std::array<float, 4>
     session->meter.valid = false;
     session->scene_latitude.scene_key.clear();
     session->mask_field.clear();
+    if (!session->retouch_patches.empty() && !rebuild_retouched_source_locked(session, error)) {
+        return false;
+    }
     return true;
 #else
     (void)session; (void)scale; (void)exposure_restore; (void)headroom;
@@ -3641,10 +3724,101 @@ bool spk::view::correct_lens_gpu(spk_session* session, const LensCorrectParams& 
     session->meter.valid = false;
     session->scene_latitude.scene_key.clear();
     session->mask_field.clear();
+    if (!session->retouch_patches.empty() && !rebuild_retouched_source_locked(session, error)) {
+        return false;
+    }
     return true;
 #else
     (void)session; (void)params;
     error = "GPU lens correction is only supported on Vulkan";
+    return false;
+#endif
+}
+
+bool spk::view::set_retouch_patches(spk_session* session,
+                                    const std::vector<RetouchPatch>& patches,
+                                    std::string& error) {
+#if defined(SPK_VULKAN_BACKEND)
+    if (!session) { error = "retouch: session is null"; return false; }
+    if (!resume(session, error)) return false;
+    std::lock_guard<std::mutex> guard(session->lock);
+    if (!session->source.valid() || session->source.c != 3) {
+        error = "retouch: session has no valid RGB source";
+        return false;
+    }
+    auto* gpu = session->engine->gpu;
+    std::vector<spk_session::RetouchPatchGpu> next_gpu;
+    next_gpu.reserve(patches.size());
+    for (const auto& patch : patches) {
+        if (patch.w == 0 || patch.h == 0) continue;
+        if (patch.x >= session->source.w || patch.y >= session->source.h ||
+            patch.x + patch.w > session->source.w || patch.y + patch.h > session->source.h) {
+            error = "retouch: patch bounds exceed source frame";
+            return false;
+        }
+        const size_t expected = size_t(patch.w) * size_t(patch.h) * 4u;
+        if (patch.rgba.size() != expected) {
+            error = "retouch: patch RGBA buffer size mismatch";
+            return false;
+        }
+        spk_session::RetouchPatchGpu uploaded;
+        uploaded.x = patch.x;
+        uploaded.y = patch.y;
+        uploaded.w = patch.w;
+        uploaded.h = patch.h;
+        uploaded.rgba = gpu->upload_persistent(patch.rgba.data(), expected * sizeof(float), error);
+        if (!uploaded.rgba) return false;
+        next_gpu.push_back(std::move(uploaded));
+    }
+    session->retouch_patches = std::move(next_gpu);
+    if (!rebuild_retouched_source_locked(session, error)) return false;
+    session->tiers.clear();
+    session->meter.valid = false;
+    session->scene_latitude.scene_key.clear();
+    session->mask_field.clear();
+    return true;
+#else
+    (void)session; (void)patches;
+    error = "Pre-film retouch blending is only supported on Vulkan";
+    return false;
+#endif
+}
+
+bool spk::view::read_source_roi(spk_session* session,
+                                uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                                bool include_retouch,
+                                std::vector<float>& out_rgb,
+                                std::string& error) {
+#if defined(SPK_VULKAN_BACKEND)
+    if (!session) { error = "retouch: session is null"; return false; }
+    if (w == 0 || h == 0) { error = "retouch: empty ROI"; return false; }
+    if (!resume(session, error)) return false;
+    std::lock_guard<std::mutex> guard(session->lock);
+    const Image& img = (include_retouch && !session->retouch_patches.empty() && session->retouched_source.valid())
+        ? session->retouched_source
+        : session->source;
+    if (!img.valid() || img.c != 3) {
+        error = "retouch: session has no valid RGB source";
+        return false;
+    }
+    if (x >= img.w || y >= img.h || x + w > img.w || y + h > img.h) {
+        error = "retouch: ROI exceeds source frame";
+        return false;
+    }
+    auto* gpu = session->engine->gpu;
+    if (!gpu->flush(error)) return false;
+    out_rgb.resize(size_t(w) * size_t(h) * 3u);
+    const size_t row_bytes = size_t(w) * 3u * sizeof(float);
+    for (uint32_t row = 0; row < h; ++row) {
+        const size_t byte_offset = (size_t(y + row) * size_t(img.w) + size_t(x)) * 3u * sizeof(float);
+        if (!gpu->read(img.buf.get(), byte_offset, out_rgb.data() + size_t(row) * size_t(w) * 3u, row_bytes, error)) {
+            return false;
+        }
+    }
+    return true;
+#else
+    (void)session; (void)x; (void)y; (void)w; (void)h; (void)include_retouch; (void)out_rgb;
+    error = "Reading source ROI is only supported on Vulkan";
     return false;
 #endif
 }

@@ -223,7 +223,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_scene_curve spk_bayer_demosaic
             spk_upsample_expose spk_log_curves spk_print_expose_develop
             spk_di_fused spk_xyz_to_rgb_cam16 spk_edr_cctf spk_cctf_decode_matmul3
-            spk_scanner_backend
+            spk_scanner_backend spk_retouch_blend
             CACHE INTERNAL "")
         set(vulkan_spirv)
         file(GLOB vulkan_includes "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan/*.glsl")

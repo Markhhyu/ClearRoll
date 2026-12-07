@@ -9,6 +9,7 @@ import type { Geometry } from '@shared/geometry';
 import type { FilmParams } from '@shared/params';
 import type { HalfFramePair } from '@shared/pair';
 import type { DecodeSettings, PackRefs, Sidecar } from '@shared/sidecar';
+import type { RetouchOp } from '@shared/retouch';
 import { tz } from '../i18n';
 
 export interface UndoEntry {
@@ -22,6 +23,7 @@ export interface UndoEntry {
   placementNeedsFit?: boolean;
   /** Film/paper/preset history travels with the corresponding values. */
   packPins?: Pick<PackRefs, 'film' | 'print' | 'preset'>;
+  retouch?: RetouchOp[];
 }
 
 export interface HistoryState {

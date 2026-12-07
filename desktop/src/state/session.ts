@@ -34,6 +34,8 @@ import {
 import { type Adjustments } from '@shared/adjustments';
 import { type Geometry, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@shared/geometry';
 import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
+import { wireRetouchOps } from '@shared/retouch';
+import { createRetouchActions, RETOUCH_DRAFT_DEFAULT, RETOUCH_INITIAL, type RetouchState } from './retouch';
 import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
@@ -100,7 +102,7 @@ export type { UndoEntry } from './history';
 
 export type { LatitudeState } from './latitude';
 
-export interface SessionState extends ViewSliceState, ClipboardState, PagesState, MaskState {
+export interface SessionState extends ViewSliceState, ClipboardState, PagesState, MaskState, RetouchState {
   // host
   hostState: HostState;
   hello: HelloResult | null;
@@ -108,6 +110,8 @@ export interface SessionState extends ViewSliceState, ClipboardState, PagesState
   unsupported: string[];
   catalog: StockCatalog;
   segmentationModelInstalled: boolean;
+  inpaintFastModelInstalled: boolean;
+  inpaintSmartModelInstalled: boolean;
   // library
   folder: string | null;
   frames: FileEntry[];
@@ -164,6 +168,8 @@ const INITIAL: SessionState = {
   unsupported: [],
   catalog: EMPTY_CATALOG,
   segmentationModelInstalled: false,
+  inpaintFastModelInstalled: false,
+  inpaintSmartModelInstalled: false,
   folder: null,
   frames: [],
   selection: null,
@@ -202,6 +208,7 @@ const INITIAL: SessionState = {
   redo: [],
   ...CLIPBOARD_INITIAL,
   ...PAGES_INITIAL,
+  ...RETOUCH_INITIAL,
 };
 
 export const sessionStore = createStore<SessionState>(() => INITIAL);
@@ -223,9 +230,51 @@ const {
 export { refreshLatitude, placementReady, currentPlacementWindow, resetScenePlacement, placeScene };
 
 const { editRadialMask, editBrushMask, clearMaskEditing } = createMaskActions({
-  get, set, selectTool: () => setTool('select'),
+  get,
+  set: (patch) => set(patch.radialMaskId || patch.brushMaskId ? { ...patch, retouchActive: false } : patch),
+  selectTool: () => setTool('select'),
 });
 export { editRadialMask, editBrushMask };
+
+const {
+  setRetouchActive,
+  updateRetouchDraft,
+  startRetouchDraftStroke,
+  appendRetouchDraftPoint,
+  undoRetouchDraftStroke,
+  clearRetouchDraft,
+  setRetouchHighlight,
+  applyRetouchDraft,
+  toggleRetouchOp,
+  deleteRetouchOp,
+  clearAllRetouchOps,
+} = createRetouchActions({
+  get,
+  set,
+  pushUndo: () => {
+    resetUndoCoalescing(-Infinity);
+    pushUndo();
+  },
+  scheduleSave,
+  requestPrint: () => { void requestPrint(); },
+  invalidateView: () => renderScheduler.invalidate(),
+  clearMaskEditing,
+  selectTool: () => setTool('select'),
+  translateMessage: hostMessage,
+});
+export {
+  setRetouchActive,
+  updateRetouchDraft,
+  startRetouchDraftStroke,
+  appendRetouchDraftPoint,
+  undoRetouchDraftStroke,
+  clearRetouchDraft,
+  setRetouchHighlight,
+  applyRetouchDraft,
+  toggleRetouchOp,
+  deleteRetouchOp,
+  clearAllRetouchOps,
+};
 
 let filmActionsCache: FilmActions | null = null;
 function filmActions(): FilmActions {
@@ -507,6 +556,7 @@ function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, ti
       ...(kind === 'print' || pair ? { params: wireParams(s.sidecar.params) } : {}),
       ...(profilePacks.length ? { profilePacks } : {}),
       ...(kind === 'print' ? { tier, noFilm: s.sidecar.noFilm, adjustments: s.sidecar.adjustments,
+        ...(s.sidecar.retouch?.length ? { retouch: wireRetouchOps(s.sidecar.retouch) } : {}),
         geometry: canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm),
         sourceGeometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT } : {}),
     } };
@@ -1313,13 +1363,28 @@ export function beginGesture() {
 function restore(e: UndoEntry) {
   const s = get();
   const decodeMoved = !jsonEqual(e.decode, s.sidecar.decode);
+  const retouchMoved = !jsonEqual(wireRetouchOps(e.retouch), wireRetouchOps(s.sidecar.retouch));
   const noFilm = e.noFilm ?? false;
   const packs = { ...s.sidecar.packs };
   for (const kind of ['film', 'print', 'preset'] as const) {
     const ref = e.packPins?.[kind];
     if (ref) packs[kind] = ref; else delete packs[kind];
   }
-  set({ pair: e.pair ?? null, sidecar: filmStageSidecar({ ...s.sidecar, packs: Object.keys(packs).length ? packs : undefined, noFilm, params: e.params, adjustments: e.adjustments, geometry: e.geometry, heldCrop: e.heldCrop ?? null, decode: e.decode, placementNeedsFit: e.placementNeedsFit ?? false }) });
+  set({
+    pair: e.pair ?? null,
+    sidecar: filmStageSidecar({
+      ...s.sidecar,
+      packs: Object.keys(packs).length ? packs : undefined,
+      noFilm,
+      params: e.params,
+      adjustments: e.adjustments,
+      geometry: e.geometry,
+      heldCrop: e.heldCrop ?? null,
+      decode: e.decode,
+      placementNeedsFit: e.placementNeedsFit ?? false,
+      ...(e.retouch?.length ? { retouch: e.retouch } : { retouch: undefined }),
+    }),
+  });
   if (noFilm !== s.sidecar.noFilm) discardModePreview();
   for (const side of PAIR_SIDES) {
     const hole = e.pair?.[side];
@@ -1328,7 +1393,12 @@ function restore(e: UndoEntry) {
   }
   scheduleSave();
   if (decodeMoved && !get().pair) scheduleRedecode();
-  else void requestPrint();
+  else if (retouchMoved && !get().pair && get().engineSession && hostPort().retouchSync) {
+    renderScheduler.invalidate();
+    void hostPort().retouchSync!(get().engineSession!, wireRetouchOps(e.retouch))
+      .then(() => requestPrint())
+      .catch((err) => noteError(tz('Retouch sync', '消除同步'), err));
+  } else void requestPrint();
 }
 
 function historySnapshot(): UndoEntry {
@@ -1336,7 +1406,8 @@ function historySnapshot(): UndoEntry {
   return { noFilm: s.sidecar.noFilm, params: s.sidecar.params, adjustments: s.sidecar.adjustments,
     geometry: s.sidecar.geometry, heldCrop: s.sidecar.heldCrop, pair: s.pair, decode: s.sidecar.decode,
     placementNeedsFit: s.sidecar.placementNeedsFit,
-    packPins: { film: s.sidecar.packs?.film, print: s.sidecar.packs?.print, preset: s.sidecar.packs?.preset } };
+    packPins: { film: s.sidecar.packs?.film, print: s.sidecar.packs?.print, preset: s.sidecar.packs?.preset },
+    ...(s.sidecar.retouch?.length ? { retouch: s.sidecar.retouch } : {}) };
 }
 
 export function undo() {
@@ -2010,6 +2081,11 @@ export async function select(path: string, options: { externalReload?: boolean; 
   set({
     selection: path,
     ...MASK_INITIAL,
+    retouchActive: false,
+    retouchDraft: { ...get().retouchDraft, strokes: [], erase: RETOUCH_DRAFT_DEFAULT.erase },
+    retouchBusy: false,
+    retouchError: null,
+    retouchHighlightId: null,
     picked: get().picked.includes(path) ? get().picked : [path],
     sidecar, stalePacks: [],
     externalEditConflict: false, lastError: null,
@@ -2279,6 +2355,12 @@ async function develop(path: string, gen: number) {
       openTrace.openCallMs = elapsed(openStarted);
     }
     noteAsShot();
+    if (!openingPair && sidecar.retouch?.length && get().hello?.methods?.includes('retouch_sync')) {
+      await hostPort().retouchSync?.(r.session, wireRetouchOps(sidecar.retouch)).catch((err) => {
+        platform().log('warn', `session: retouch_sync on open failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+      if (gen !== frameOpen.current) return;
+    }
     resolveCurrentFilmEdge();
     platform().log(
       'info',
@@ -2512,8 +2594,16 @@ function takeHostState(st: HostState) {
 export async function refreshPackCatalog() {
   const packList = await packPort().list().catch(() => null);
   const packs = packList?.packs ?? [];
+  const isUsableModel = (pack: { kind?: string | null; disabled?: boolean; blocked?: boolean; active?: string | null; version?: string | null }) =>
+    pack.kind === 'model' && !pack.disabled && !pack.blocked && Boolean(pack.active ?? pack.version);
   const segmentationModelInstalled = packs.some((pack) =>
-    pack.kind === 'model' && !pack.disabled && !pack.blocked && Boolean(pack.active ?? pack.version),
+    isUsableModel(pack) && (pack.modelTask == null || pack.modelTask === 'subject-segmentation'),
+  );
+  const inpaintFastModelInstalled = packs.some((pack) =>
+    isUsableModel(pack) && pack.modelTask === 'inpaint-fast',
+  );
+  const inpaintSmartModelInstalled = packs.some((pack) =>
+    isUsableModel(pack) && pack.modelTask === 'inpaint-smart',
   );
   const packStocks: Stock[] = packs.flatMap((pack) => (pack.stocks ?? []).map((stock): Stock => ({
     id: stock.id,
@@ -2526,7 +2616,7 @@ export async function refreshPackCatalog() {
     hasPreviewLUT: false,
     pack: { id: pack.id, version: pack.version },
   })));
-  set({ catalog: await loadCatalog(packStocks), segmentationModelInstalled });
+  set({ catalog: await loadCatalog(packStocks), segmentationModelInstalled, inpaintFastModelInstalled, inpaintSmartModelInstalled });
   const s = get();
   const refs = profileRefs(s.sidecar);
   if (!s.selection || !refs.length) return;

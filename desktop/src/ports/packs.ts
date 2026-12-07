@@ -25,6 +25,8 @@ export interface InstalledPack {
   readonly description: string | null;
   readonly path: string;
   readonly stocks?: PackStock[];
+  readonly modelTask?: string | null;
+  readonly modelBackend?: string | null;
   readonly active?: string | null;
   readonly installed?: readonly { readonly version: string }[];
   readonly ignoredVersions?: readonly string[];

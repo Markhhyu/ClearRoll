@@ -154,6 +154,7 @@ const METHODS = [
   'hello', 'ping', 'shutdown', 'cancel', 'prefetch', 'params_schema', 'print_lut_catalog', 'memory_report', 'probe', 'thumbnail',
   'open', 'open_pair', 'update_pair', 'redecode', 'close', 'set_params', 'get_params', 'solve', 'render', 'render_view', 'scene_latitude', 'overscan_geometry',
   'render_source', 'preview_stock_lut', 'progress', 'export_image', 'export_frame', 'export_cineon', 'render_proof', 'export_cube', 'export_di',
+  'configure_ai_models', 'ai_unload', 'retouch_apply', 'retouch_sync',
 ];
 
 class HostError extends Error {
@@ -639,6 +640,31 @@ export class MockHost {
       case 'export_cube':
       case 'export_di':
         return { result: { path: String(p.path), mock: true } };
+      case 'configure_ai_models':
+        return { result: { ai_runtime: { ort_loaded: false, ep_preference: 'auto', configured_tasks: [], smart_worker_configured: false } } };
+      case 'ai_unload':
+        return { result: { unloaded: 0, ai: {} } };
+      case 'retouch_apply': {
+        const s = this.session(p);
+        if (s.pair) throw new HostError('bad_request', 'retouch is only supported on single-photo sessions');
+        const op = (p.op ?? {}) as { id?: string };
+        return {
+          result: {
+            op_id: String(op.id ?? 'retouch-1'),
+            bbox: { x: 0, y: 0, w: Math.min(512, s.width), h: Math.min(512, s.height) },
+            backend_used: 'mock',
+            elapsed_ms: 1,
+            cache_hit: false,
+            applied_count: 1,
+          },
+        };
+      }
+      case 'retouch_sync': {
+        const s = this.session(p);
+        if (s.pair) throw new HostError('bad_request', 'retouch is only supported on single-photo sessions');
+        const ops = Array.isArray(p.ops) ? p.ops : [];
+        return { result: { applied_count: ops.length, cache_hits: ops.length, elapsed_ms: 1 } };
+      }
       default:
         throw new HostError('bad_request', `unknown method ${method}`);
     }

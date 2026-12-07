@@ -1,0 +1,152 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { newSidecar } from '@shared/sidecar';
+import { ALL_FEATURES } from '@shared/params';
+import { createRetouchOp } from '@shared/retouch';
+
+const retouchApplyMock = vi.fn(async () => ({
+  op_id: 'retouch-test-1',
+  bbox: { x: 0, y: 0, w: 512, h: 512 },
+  backend_used: 'onnx:DirectML',
+  elapsed_ms: 42,
+  cache_hit: false,
+  applied_count: 1,
+}));
+const retouchSyncMock = vi.fn(async () => ({
+  applied_count: 0,
+  cache_hits: 0,
+  elapsed_ms: 1,
+}));
+
+vi.mock('../host/client', () => ({
+  HostCallError: class extends Error {},
+  host: () => ({}),
+}));
+vi.mock('../platform', () => ({
+  platform: () => ({ log: vi.fn(), sidecarSave: async () => '' }),
+  baseName: (p: string) => p,
+  dirName: (p: string) => p,
+}));
+
+import { installHostPort } from '../ports/host';
+import { sessionStore, setRetouchActive, startRetouchDraftStroke } from '../state/session';
+import { settingsStore } from '../state/settings';
+import { RETOUCH_DRAFT_DEFAULT } from '../state/retouch';
+import { setLanguage } from '../i18n';
+import { RetouchSection } from './RetouchSection';
+
+let root: Root;
+let div: HTMLDivElement;
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('React', React);
+  retouchApplyMock.mockClear();
+  retouchSyncMock.mockClear();
+  installHostPort({
+    retouchApply: retouchApplyMock,
+    retouchSync: retouchSyncMock,
+  } as never);
+  setLanguage('english');
+  settingsStore.setState({ collapsedSections: {}, settingsPage: 'general' });
+  sessionStore.setState({
+    sidecar: structuredClone(newSidecar()),
+    selection: 'D:/photos/test.dng',
+    engineSession: 's1',
+    settingsOpen: false,
+    inpaintFastModelInstalled: true,
+    inpaintSmartModelInstalled: false,
+    segmentationModelInstalled: true,
+    retouchActive: false,
+    retouchDraft: { ...RETOUCH_DRAFT_DEFAULT, strokes: [] },
+    retouchBusy: false,
+    retouchError: null,
+    retouchHighlightId: null,
+    gate: ALL_FEATURES,
+    nativeSize: { width: 1200, height: 800 },
+    batchExporting: false,
+    pair: null,
+    pairInfo: null,
+    undo: [],
+    redo: [],
+  });
+  div = document.createElement('div');
+  document.body.append(div);
+  root = createRoot(div);
+  await act(async () => root.render(<RetouchSection />));
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  div.remove();
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('RetouchSection', () => {
+  it('supports painting multiple strokes and clicking Apply removal', async () => {
+    const paintBtn = div.querySelector('[data-testid=retouch-paint-toggle]') as HTMLButtonElement;
+    const applyBtn = div.querySelector('[data-testid=retouch-apply]') as HTMLButtonElement;
+    expect(applyBtn.disabled).toBe(true);
+
+    await act(async () => {
+      paintBtn.click();
+    });
+    expect(sessionStore.getState().retouchActive).toBe(true);
+
+    await act(async () => {
+      startRetouchDraftStroke([0.25, 0.25]);
+      startRetouchDraftStroke([0.65, 0.45]);
+    });
+
+    expect(applyBtn.disabled).toBe(false);
+    expect(applyBtn.textContent).toContain('(2)');
+
+    await act(async () => {
+      applyBtn.click();
+    });
+
+    expect(retouchApplyMock).toHaveBeenCalledTimes(1);
+    expect(sessionStore.getState().sidecar.retouch).toHaveLength(1);
+    expect(sessionStore.getState().retouchDraft.strokes).toHaveLength(0);
+    expect(sessionStore.getState().undo).toHaveLength(1);
+  });
+
+  it('shows single-photo notice in half-frame Pair mode', async () => {
+    await act(async () => {
+      setRetouchActive(false);
+      sessionStore.setState({ pair: { left: { path: 'a.jpg', decode: newSidecar().decode }, right: null } as never });
+    });
+    expect(div.querySelector('[data-testid=retouch-pair-hint]')?.textContent).toContain('single photos');
+    expect(div.querySelector('[data-testid=retouch-paint-toggle]')).toBeNull();
+  });
+
+  it('prompts to install removal model pack when absent and allows op toggle/delete', async () => {
+    const op = createRetouchOp({ id: 'r-saved', strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }] });
+    await act(async () => {
+      sessionStore.setState({
+        inpaintFastModelInstalled: false,
+        sidecar: { ...structuredClone(newSidecar()), retouch: [op] },
+      });
+    });
+
+    const installBtn = div.querySelector('[data-testid=retouch-install-fast-pack]') as HTMLButtonElement;
+    expect(installBtn).not.toBeNull();
+    await act(async () => installBtn.click());
+    expect(settingsStore.getState().settingsPage).toBe('packs');
+    expect(sessionStore.getState().settingsOpen).toBe(true);
+
+    const toggleBtn = div.querySelector('[data-testid=retouch-op-toggle-r-saved]') as HTMLButtonElement;
+    await act(async () => toggleBtn.click());
+    expect(retouchSyncMock).toHaveBeenCalled();
+    expect(sessionStore.getState().sidecar.retouch?.[0]?.enabled).toBe(false);
+
+    const delBtn = div.querySelector('[data-testid=retouch-op-delete-r-saved]') as HTMLElement;
+    await act(async () => delBtn.click());
+    expect(sessionStore.getState().sidecar.retouch).toBeUndefined();
+  });
+});

@@ -129,6 +129,21 @@ export interface AiRuntimeCapabilities {
   smart_worker_configured: boolean;
 }
 
+export interface RetouchApplyResult {
+  op_id: string;
+  bbox: { x: number; y: number; w: number; h: number };
+  backend_used: string;
+  elapsed_ms: number;
+  cache_hit: boolean;
+  applied_count: number;
+}
+
+export interface RetouchSyncResult {
+  applied_count: number;
+  cache_hits: number;
+  elapsed_ms: number;
+}
+
 export interface PrefetchItem {
   path: string;
   decode?: object | null;

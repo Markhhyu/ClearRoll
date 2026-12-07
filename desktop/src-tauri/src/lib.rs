@@ -594,6 +594,7 @@ pub fn run() {
                 workspace: workspace::Workspace::new(data_dir),
             });
             log::info!("ClearRoll {} starting on {}", app.package_info().version, std::env::consts::OS);
+            host.set_retouch_cache_dir(cache_dir.join("Retouch-v1"));
             sync_ai_models(&handle);
             tauri::async_runtime::spawn(async move { host.start().await });
             Ok(())

@@ -51,6 +51,7 @@
 #include "json.hpp"
 #include "local_adjust.hpp"
 #include "segmentation_model.hpp"
+#include "retouch_pipeline.hpp"
 #include "ai/ai_runtime.hpp"
 #include "export_pipeline.hpp"
 #include "shm_ring.hpp"
@@ -197,6 +198,10 @@ struct Session {
     std::vector<float> subject_source_rgb;
     uint32_t subject_source_width = 0, subject_source_height = 0;
     uint64_t source_revision = 0;
+    std::vector<spkhost::RetouchOp> retouch_ops;
+    std::vector<float> retouch_subject_prob;
+    uint32_t retouch_subject_pw = 0, retouch_subject_ph = 0;
+    uint64_t retouch_subject_rev = UINT64_MAX;
     // P2-2: retained packed Bayer metadata for zero-redecode GPU WB.
     std::array<uint8_t, 4> bayer_cfa{0, 1, 1, 2};
     float bayer_inv_span = 1.0f;
@@ -224,8 +229,15 @@ struct State {
     std::string running_session, running_requested_session, running_progress;
     bool running_active = false;
     std::set<std::pair<std::string, std::string>> cancelled;   // (session, progress_id) not yet started
-    bool running_cancelled = false;
+    std::atomic<bool> running_cancelled{false};
+    spkhost::RetouchDiskCache retouch_cache;
 } g;
+
+struct RetouchSyncSummary;
+void sync_session_retouch_ops(Session& s,
+                              const std::vector<spkhost::RetouchOp>& ops,
+                              RetouchSyncSummary* summary = nullptr,
+                              const std::string& progress_id = {});
 
 std::mutex g_gpu_mutex;
 bool g_pipeline_enabled = false;
@@ -556,7 +568,7 @@ Json m_hello(const Request&) {
     for (const char* m : {"hello", "ping", "shutdown", "params_schema", "print_lut_catalog", "memory_report",
                           "probe", "thumbnail", "open", "redecode", "close", "set_params", "get_params", "solve", "render",
                           "scene_latitude", "overscan_geometry", "preview_stock_lut", "cancel", "progress", "open_pair", "update_pair",
-                          "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model", "configure_ai_models", "ai_unload"})
+                          "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model", "configure_ai_models", "ai_unload", "retouch_apply", "retouch_sync"})
         methods.push(str(m));
     if (!g_pipeline_enabled) methods.push(str("prefetch"));
     r.set("methods", std::move(methods));
@@ -1600,6 +1612,15 @@ Json m_redecode(const Request& q) {
             s->subject_source_rgb.clear();
             s->subject_source_width = s->subject_source_height = 0;
         }
+        s->retouch_subject_prob.clear();
+        s->retouch_subject_rev = UINT64_MAX;
+        if (!s->retouch_ops.empty()) {
+            const auto existing_ops = s->retouch_ops;
+            try { sync_session_retouch_ops(*s, existing_ops); }
+            catch (const std::exception& e) {
+                log_line(1, std::string("redecode retouch resync skipped: ") + e.what());
+            }
+        }
 
         Decoded d;
         d.frame.width = s->width;
@@ -1650,6 +1671,15 @@ Json m_redecode(const Request& q) {
         s->subject_source_key.clear();
         s->subject_source_rgb.clear();
         s->subject_source_width = s->subject_source_height = 0;
+    }
+    s->retouch_subject_prob.clear();
+    s->retouch_subject_rev = UINT64_MAX;
+    if (!s->retouch_ops.empty()) {
+        const auto existing_ops = s->retouch_ops;
+        try { sync_session_retouch_ops(*s, existing_ops); }
+        catch (const std::exception& e) {
+            log_line(1, std::string("redecode retouch resync skipped: ") + e.what());
+        }
     }
     return open_reply(*s, d, opened, open_ms);
 }
@@ -2021,6 +2051,181 @@ void log_node_timings(spk_session* session) {
     if (spk_progress(session, nullptr, &reply) == SPK_OK && reply)
         log_line(1, "detailed engine progress: " + std::string(reply));
     if (reply) spk_string_free(reply);
+}
+
+struct RetouchSyncSummary {
+    size_t applied_count = 0;
+    size_t cache_hits = 0;
+    double elapsed_ms = 0.0;
+    std::string last_backend;
+    spk::view::RetouchPatch last_patch;
+};
+
+void ensure_retouch_subject_prob(Session& s) {
+    if (s.retouch_subject_rev == s.source_revision && !s.retouch_subject_prob.empty()) return;
+    spk::view::Request src_req;
+    src_req.geometry = Json::object();
+    std::string why;
+    if (!ensure_subject_source(s, src_req, why)) return;
+    const auto src = subject_source_of(s);
+    if (!src.rgb || src.width == 0 || src.height == 0) return;
+    std::vector<float> prob;
+    uint32_t pw = 0, ph = 0;
+    if (spkhost::predict_subject_probability(src.rgb, src.width, src.height, prob, pw, ph, why, true)) {
+        s.retouch_subject_prob = std::move(prob);
+        s.retouch_subject_pw = pw;
+        s.retouch_subject_ph = ph;
+        s.retouch_subject_rev = s.source_revision;
+    }
+}
+
+void sync_session_retouch_ops(Session& s,
+                              const std::vector<spkhost::RetouchOp>& ops,
+                              RetouchSyncSummary* summary,
+                              const std::string& progress_id) {
+    if (s.pair_source || !s.handle) {
+        if (!ops.empty()) throw HostError{"bad_request", "retouch is only supported on single-photo sessions"};
+        return;
+    }
+    const auto t0 = Clock::now();
+    std::vector<spk::view::RetouchPatch> patches;
+    std::string chain_hash;
+    size_t cache_hits = 0;
+    std::string last_backend;
+    spk::view::RetouchPatch last_patch;
+    bool gpu_dirty = !s.retouch_ops.empty();
+
+    std::string error;
+    if (ops.empty()) {
+        if (!spk::view::set_retouch_patches(s.handle, patches, error)) throw HostError{"engine_error", error};
+        s.retouch_ops.clear();
+        if (summary) summary->elapsed_ms = ms_since(t0);
+        return;
+    }
+
+    auto read_roi = [&](uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                        std::vector<float>& out_rgb, std::string& err) -> bool {
+        if (gpu_dirty) {
+            if (!spk::view::set_retouch_patches(s.handle, patches, err)) return false;
+            gpu_dirty = false;
+        }
+        return spk::view::read_source_roi(s.handle, x, y, w, h, !patches.empty(), out_rgb, err);
+    };
+    auto subject_reader = [&](uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh,
+                              std::vector<float>& prob_out) -> bool {
+        ensure_retouch_subject_prob(s);
+        if (s.retouch_subject_prob.empty() || s.retouch_subject_pw == 0 || s.retouch_subject_ph == 0 ||
+            s.width == 0 || s.height == 0) {
+            return false;
+        }
+        prob_out.resize(size_t(rw) * size_t(rh));
+        for (uint32_t py = 0; py < rh; ++py) {
+            const double ny = (double(ry + py) + 0.5) / double(s.height);
+            const uint32_t sy = std::min<uint32_t>(s.retouch_subject_ph - 1,
+                uint32_t(std::clamp(ny * double(s.retouch_subject_ph), 0.0, double(s.retouch_subject_ph - 1))));
+            for (uint32_t px = 0; px < rw; ++px) {
+                const double nx = (double(rx + px) + 0.5) / double(s.width);
+                const uint32_t sx = std::min<uint32_t>(s.retouch_subject_pw - 1,
+                    uint32_t(std::clamp(nx * double(s.retouch_subject_pw), 0.0, double(s.retouch_subject_pw - 1))));
+                prob_out[size_t(py) * rw + px] = s.retouch_subject_prob[size_t(sy) * s.retouch_subject_pw + sx];
+            }
+        }
+        return true;
+    };
+
+    const auto& rt = spkhost::ai::AiRuntime::instance();
+    for (const auto& op : ops) {
+        if (!op.enabled) continue;
+        check_cancelled();
+        const std::string task = op.mode == "smart" ? std::string("inpaint-smart") : std::string("inpaint-fast");
+        const std::string model_id = rt.task_model_path(task);
+        auto inpainter = [&](const spkhost::RetouchOp& cur, uint32_t w, uint32_t h,
+                             const std::vector<float>& srgb_in, const std::vector<uint8_t>& hard_mask,
+                             std::vector<float>& srgb_out, std::string& backend_used, std::string& err) -> bool {
+            return spkhost::default_retouch_inpainter(
+                cur, w, h, srgb_in, hard_mask, srgb_out, backend_used, err,
+                [&](float frac, const std::string& stage) {
+                    if (!progress_id.empty()) progress_event(s, progress_id, frac, stage.c_str());
+                },
+                &g.running_cancelled);
+        };
+        spkhost::RetouchEvalOutcome outcome;
+        if (!spkhost::evaluate_retouch_op(op, s.path, s.source_revision, s.width, s.height,
+                                          chain_hash, model_id, &g.retouch_cache,
+                                          read_roi, inpainter, subject_reader, outcome, error)) {
+            throw HostError{"engine_error", error};
+        }
+        chain_hash = outcome.chain_hash;
+        if (outcome.cache_hit) ++cache_hits;
+        else gpu_dirty = true;
+        last_backend = outcome.backend_used;
+        last_patch = outcome.patch;
+        patches.push_back(std::move(outcome.patch));
+    }
+
+    if (!spk::view::set_retouch_patches(s.handle, patches, error)) {
+        throw HostError{"engine_error", error};
+    }
+    s.retouch_ops = ops;
+    if (summary) {
+        summary->applied_count = patches.size();
+        summary->cache_hits = cache_hits;
+        summary->elapsed_ms = ms_since(t0);
+        summary->last_backend = std::move(last_backend);
+        summary->last_patch = std::move(last_patch);
+    }
+}
+
+Json m_retouch_apply(const Request& q) {
+    auto s = find_session(q.params);
+    if (s->pair_source) throw HostError{"bad_request", "retouch is only supported on single-photo sessions"};
+    Running running(s->id, optional_string(q.params, "progress_id"));
+    spkhost::RetouchOp op;
+    std::string error;
+    if (!spkhost::parse_retouch_op(q.params.at("op"), op, error)) throw HostError{"bad_request", error};
+
+    std::vector<spkhost::RetouchOp> ops;
+    if (q.params.has("ops")) {
+        if (!spkhost::parse_retouch_ops(q.params.at("ops"), ops, error)) throw HostError{"bad_request", error};
+    } else {
+        ops = s->retouch_ops;
+    }
+    ops.push_back(op);
+
+    RetouchSyncSummary summary;
+    sync_session_retouch_ops(*s, ops, &summary, optional_string(q.params, "progress_id"));
+
+    Json bbox = Json::object();
+    bbox.set("x", number(double(summary.last_patch.x)));
+    bbox.set("y", number(double(summary.last_patch.y)));
+    bbox.set("w", number(double(summary.last_patch.w)));
+    bbox.set("h", number(double(summary.last_patch.h)));
+
+    Json r = Json::object();
+    r.set("op_id", str(op.id));
+    r.set("bbox", std::move(bbox));
+    r.set("backend_used", str(summary.last_backend));
+    r.set("elapsed_ms", number(summary.elapsed_ms));
+    r.set("cache_hit", Json(summary.cache_hits == summary.applied_count && summary.applied_count > 0));
+    r.set("applied_count", number(double(summary.applied_count)));
+    return r;
+}
+
+Json m_retouch_sync(const Request& q) {
+    auto s = find_session(q.params);
+    if (s->pair_source) throw HostError{"bad_request", "retouch is only supported on single-photo sessions"};
+    std::vector<spkhost::RetouchOp> ops;
+    std::string error;
+    if (!spkhost::parse_retouch_ops(q.params.at("ops"), ops, error)) throw HostError{"bad_request", error};
+
+    RetouchSyncSummary summary;
+    sync_session_retouch_ops(*s, ops, &summary);
+
+    Json r = Json::object();
+    r.set("applied_count", number(double(summary.applied_count)));
+    r.set("cache_hits", number(double(summary.cache_hits)));
+    r.set("elapsed_ms", number(summary.elapsed_ms));
+    return r;
 }
 
 Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
@@ -2739,6 +2944,13 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     check_cancelled();
     // Bypass exports must not apply dormant film params to a resident editor.
     if (!req.no_film) apply_snapshot(s, q.params);
+    if (private_session && q.params.has("retouch")) {
+        std::vector<spkhost::RetouchOp> retouch_ops;
+        std::string rerr;
+        if (!spkhost::parse_retouch_ops(q.params.at("retouch"), retouch_ops, rerr))
+            throw HostError{"bad_request", rerr};
+        if (!retouch_ops.empty()) sync_session_retouch_ops(*s, retouch_ops);
+    }
     spkhost::SubjectSource subject_source;
     bool want_subject_source = false;
     for (const auto& layer : local_layers) if (layer.kind == 2) want_subject_source = true;
@@ -3165,6 +3377,8 @@ void dispatch(const Request& q) {
         result.set("unloaded", number(double(count)));
         result.set("ai", spkhost::ai::AiRuntime::instance().status_json());
     }
+    else if (m == "retouch_apply") result = m_retouch_apply(q);
+    else if (m == "retouch_sync") result = m_retouch_sync(q);
     else throw HostError{"unsupported", "unknown method '" + m + "'"};
     respond_ok(q.id, std::move(result), payload.data(), payload.size(), &prewritten_shm);
     log_line(1, "request " + m + " " + std::to_string(ms_since(dispatch_started)) + " ms");
@@ -3281,6 +3495,13 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     check_cancelled();
 
     if (!item.prep.req.no_film) apply_snapshot(s, item.q.params);
+    if (item.q.params.has("retouch")) {
+        std::vector<spkhost::RetouchOp> retouch_ops;
+        std::string rerr;
+        if (!spkhost::parse_retouch_ops(item.q.params.at("retouch"), retouch_ops, rerr))
+            throw HostError{"bad_request", rerr};
+        if (!retouch_ops.empty()) sync_session_retouch_ops(*s, retouch_ops);
+    }
     spkhost::SubjectSource subject_source;
     bool want_subject_source = false;
     for (const auto& layer : item.prep.local_layers) if (layer.kind == 2) want_subject_source = true;
@@ -3582,6 +3803,9 @@ int main(int argc, char** argv) {
     if (resources.empty()) resources = path_utf8(executable_dir(argv[0]) / "engine");
     g.resources = utf8_path(resources);
     spkhost::configure_subject_segmenter(path_utf8(g.resources));
+    if (const char* cache_env = std::getenv("CLEARROLL_RETOUCH_CACHE_DIR")) {
+        if (*cache_env) g.retouch_cache.set_root_dir(cache_env);
+    }
     lens_database(g.resources / "lensfun" / "version_2");
     const auto t0 = Clock::now();
     g.engine = spk_engine_create(resources.c_str(), nullptr);

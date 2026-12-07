@@ -78,6 +78,7 @@ import { inTauri } from '../host/transport';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
+import { RetouchOverlay } from './RetouchOverlay';
 import { clampZoom } from '@shared/zoom';
 import { alignLayoutToTexture, cardStrips, computeLayout, type Layout } from './layout';
 import { recordCanvasDraw, recordHistogramSource, recordRenderer } from '../state/telemetry';
@@ -116,6 +117,7 @@ export function Canvas() {
   const radialMask = radialMaskId ? adjustments.local?.find((l) => l.id === radialMaskId && l.kind === 'radial') : null;
   const brushMaskId = useSession((s) => s.brushMaskId);
   const brushMask = brushMaskId ? adjustments.local?.find((l) => l.id === brushMaskId && l.kind === 'brush') : null;
+  const retouchActive = useSession((s) => s.retouchActive);
   const nativeSize = useSession((s) => s.nativeSize);
   const view = useSession((s) => s.view);
   const tool = useSession((s) => s.tool);
@@ -812,6 +814,18 @@ export function Canvas() {
         && tool === 'select' && (!pair || pairLayer === 'film') && (
           <BrushMaskOverlay key={selection + brushMask.id} layer={brushMask}
             left={css(layout.offset.x)} top={css(layout.offset.y)} width={css(layout.outSize.width)} height={css(layout.outSize.height)} />
+        )}
+      {layout && retouchActive && !pair && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
+        && tool === 'select' && (
+          <RetouchOverlay
+            key={selection + '-retouch'}
+            left={css(layout.offset.x)}
+            top={css(layout.offset.y)}
+            width={css(layout.outSize.width)}
+            height={css(layout.outSize.height)}
+            geometry={canvasGeometryFor(params, geometry, gate, noFilm)}
+            sourceSize={nativeSize ?? { width: 1000, height: 1000 }}
+          />
         )}
       {pair && pairGates && layout && <svg className="crop-overlay" width="100%" height="100%" data-testid="pair-overlay">
         {PAIR_SIDES.map((side) => {

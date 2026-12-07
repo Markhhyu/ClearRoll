@@ -158,6 +158,8 @@ pub struct HostManager {
     profile_roots: Mutex<Vec<String>>,
     /// Active installed L1 AI models across tasks.
     ai_models: Mutex<Vec<crate::packs::ActiveAiModel>>,
+    /// Disk cache directory for pre-film retouch patches.
+    retouch_cache_dir: Mutex<Option<PathBuf>>,
 }
 
 impl HostManager {
@@ -187,6 +189,7 @@ impl HostManager {
             launch: Mutex::new(None),
             profile_roots: Mutex::new(Vec::new()),
             ai_models: Mutex::new(Vec::new()),
+            retouch_cache_dir: Mutex::new(None),
         })
     }
 
@@ -201,6 +204,10 @@ impl HostManager {
 
     pub fn set_ai_models(&self, models: Vec<crate::packs::ActiveAiModel>) {
         *self.ai_models.lock().unwrap() = models;
+    }
+
+    pub fn set_retouch_cache_dir(&self, dir: PathBuf) {
+        *self.retouch_cache_dir.lock().unwrap() = Some(dir);
     }
 
     pub fn ai_models_payload(&self) -> Value {
@@ -308,6 +315,11 @@ impl HostManager {
                 cmd.env("SPEKTRALAB_SEGMENTATION_MODEL", &seg.path);
             } else {
                 cmd.env_remove("SPEKTRALAB_SEGMENTATION_MODEL");
+            }
+            if let Some(cache_dir) = self.retouch_cache_dir.lock().unwrap().clone() {
+                cmd.env("CLEARROLL_RETOUCH_CACHE_DIR", cache_dir);
+            } else {
+                cmd.env_remove("CLEARROLL_RETOUCH_CACHE_DIR");
             }
         }
         #[cfg(windows)]

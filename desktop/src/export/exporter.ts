@@ -7,6 +7,7 @@ import { canvasGeometryFor, resolveFilmEdgeParams, sourceGeometryFor } from '@sh
 import type { FileMetadata, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
 import { type FilmParams, type FeatureGate, filmFormatMM, fullDelta, normalizeStockPair } from '@shared/params';
+import { wireRetouchOps, type RetouchOp } from '@shared/retouch';
 import { type DecodeSettings, type PackRef, type PackRefs, type Sidecar, decodeSidecar, newSidecar } from '@shared/sidecar';
 import { packLabel } from '@shared/packRefs';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
@@ -76,6 +77,7 @@ export interface FrameToExport {
   scenePlacement?: Record<string, unknown>;
   scenePlacementSide?: 'right';
   sourceGeometry?: Geometry;
+  retouch?: RetouchOp[];
   /** The content packs this frame's film/paper came from. */
   packs?: PackRefs;
   pair?: HalfFramePair & { printEffects?: boolean };
@@ -213,6 +215,7 @@ export async function captureExportFrames(
         gloss: finish.gloss,
         paper: sidecar.border ?? finish.paper,
         scenePlacement: sidecar.placementNeedsFit ? latitudeRequest(params.placementIsRight ? params.sceneLatitudeOther : params.sceneLatitude) : undefined,
+        ...(sidecar.retouch?.length ? { retouch: sidecar.retouch } : {}),
       }) });
     } catch (e) {
       // An unreadable sidecar must never silently turn into a default export.
@@ -392,6 +395,7 @@ export async function exportFrame(
       session, source_path: f.path, params, decode: decode ?? undefined,
       profile_roots: roots,
       adjustments: wireAdjustments(f.adjustments), ...view,
+      ...(f.retouch?.length ? { retouch: wireRetouchOps(f.retouch) } : {}),
       pair: f.pair,
       instant_frame: instant,
       watermark,
@@ -436,6 +440,7 @@ export async function renderProof(
       profile_roots: roots,
       decode: decodeWire(f.decode, isRawPath(f.path)) ?? undefined,
       adjustments: wireAdjustments(f.adjustments), ...view, format: r.format === 'di' ? 'di' : hostFormat(r),
+      ...(f.retouch?.length ? { retouch: wireRetouchOps(f.retouch) } : {}),
       pair: f.pair,
       instant_frame: instant,
       watermark,
