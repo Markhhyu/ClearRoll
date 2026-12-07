@@ -601,15 +601,20 @@ function CropSection() {
   const size = native ?? { width: 3000, height: 2000 };
   const out = native ? outputSize(g, native) : null;
   const portrait = aspectIsPortrait(g.aspect);
+  const aspectFallback = gateHeld
+    ? tz('Film format', '片边画幅')
+    : g.lockedRatio != null
+      ? tz('Fixed ratio', '固定比例')
+      : tz('Current ratio', '当前比例');
   if (pair) return null;
   return (
     <Section
       id="crop"
       title={t('sectionCrop')}
-      onReset={() => setGeometry(() => ({ ...g, crop: { x: 0, y: 0, width: 1, height: 1 }, angle: 0, aspect: 'free', intendedSize: null, lockedRatio: null }))}
+      onReset={() => setGeometry(() => ({ ...g, crop: { x: 0, y: 0, width: 1, height: 1 }, angle: 0, aspect: 'original', intendedSize: null, lockedRatio: null }))}
       resetHelp={t('helpResetCrop')}
       menu={[
-        { label: t('helpCropWholeFrame'), onSelect: () => setGeometry((q) => ({ ...q, crop: { x: 0, y: 0, width: 1, height: 1 }, intendedSize: null })) },
+        { label: t('helpCropWholeFrame'), onSelect: () => setGeometry((q) => ({ ...q, crop: { x: 0, y: 0, width: 1, height: 1 }, aspect: 'original', intendedSize: null, lockedRatio: null })) },
         { label: t('helpStraightenZero'), onSelect: () => setGeometry((q) => straightened(q, 0, size)) },
       ]}
     >
@@ -620,13 +625,14 @@ function CropSection() {
           disabled={gateHeld}
           reason={tz('The film format holds the framing ratio. Change it in Film Edge.', '片边画幅限定取景比例，请在片边中调整。')}
           value={aspectCanonical(g.aspect)}
-          options={CROP_ASPECT_PICKER.map((a) => ({ value: a, label: a === 'free' ? t('cropAspectFree') : a === 'original' ? t('cropAspectOriginal') : aspectLabel(a) }))}
+          display={g.aspect === 'free' ? aspectFallback : undefined}
+          options={CROP_ASPECT_PICKER.map((a) => ({ value: a, label: a === 'original' ? t('cropAspectOriginal') : aspectLabel(a) }))}
           onChange={(a) => setGeometry((q) => withAspect(q, portrait && aspectHasOrientation(a) ? aspectTransposed(a) : a, size))}
           testId="crop-aspect"
         />
         <Checkbox
           on={portrait}
-          disabled={gateHeld || !aspectHasOrientation(g.aspect)}
+          disabled={gateHeld || g.lockedRatio != null || !aspectHasOrientation(g.aspect)}
           label={tz('Portrait', '竖向')}
           onChange={() => setGeometry((q) => withAspect(q, aspectTransposed(q.aspect), size))}
         />

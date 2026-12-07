@@ -43,7 +43,7 @@ export type CropAspect =
   | 'r7x5'
   | 'r5x7';
 
-export const CROP_ASPECT_PICKER: CropAspect[] = ['free', 'original', 'square', 'r3x2', 'r4x3', 'r16x9', 'r5x4', 'r7x5'];
+export const CROP_ASPECT_PICKER: CropAspect[] = ['original', 'square', 'r3x2', 'r4x3', 'r16x9', 'r5x4', 'r7x5'];
 
 const RATIOS: Partial<Record<CropAspect, number>> = {
   square: 1,
@@ -130,7 +130,7 @@ export const GEOMETRY_DEFAULT: Geometry = {
   quarterTurns: 0,
   flipH: false,
   flipV: false,
-  aspect: 'free',
+  aspect: 'original',
   intendedSize: null,
   lockedRatio: null,
 };
@@ -152,8 +152,13 @@ export const isIdentity = (g: Geometry) =>
 
 export const centre = (g: Geometry): Point => ({ x: g.crop.x + g.crop.width / 2, y: g.crop.y + g.crop.height / 2 });
 
-export function lockRatio(g: Geometry, sourceAspect: number): number | null {
-  return g.lockedRatio ?? aspectRatio(g.aspect, sourceAspect);
+export function lockRatio(g: Geometry, sourceAspect: number): number {
+  const fixed = g.lockedRatio ?? aspectRatio(g.aspect, sourceAspect);
+  if (fixed != null) return fixed;
+  return (
+    (Math.max(g.crop.width, Number.MIN_VALUE) / Math.max(g.crop.height, Number.MIN_VALUE)) *
+    Math.max(sourceAspect, Number.MIN_VALUE)
+  );
 }
 
 /** The output's pixel size for a source of `image` pixels. */
@@ -428,7 +433,6 @@ export function constrained(g: Geometry, image: Size, anchor: Point = { x: 0.5, 
   const w = Math.max(image.width, 1);
   const h = Math.max(image.height, 1);
   const ratio = lockRatio(g, w / h);
-  if (ratio == null) return fitted(g, image);
   const pw = g.crop.width * w;
   const ph = g.crop.height * h;
   const area = Math.max(pw * ph, 1);
@@ -530,25 +534,23 @@ export function resized(g: Geometry, handle: CropHandle, point: Point, image: Si
       width: Math.max(Math.abs(maxX - minX), MIN_SIDE / w),
       height: Math.max(Math.abs(maxY - minY), MIN_SIDE / h),
     };
-    if (ratio != null) {
-      const anchor = oppositeAnchor(handle);
-      const pw = crop.width * w;
-      const ph = crop.height * h;
-      let nw = pw;
-      let nh = ph;
-      if (isCorner(handle)) {
-        nw = Math.max(pw, ph * ratio);
-        nh = nw / ratio;
-        if (nh < MIN_SIDE) {
-          nh = MIN_SIDE;
-          nw = nh * ratio;
-        }
-      } else if (movesLeading(handle) || movesTrailing(handle)) nh = pw / ratio;
-      else nw = ph * ratio;
-      const ax = crop.x + crop.width * anchor.x;
-      const ay = crop.y + crop.height * anchor.y;
-      crop = { x: ax - (nw / w) * anchor.x, y: ay - (nh / h) * anchor.y, width: nw / w, height: nh / h };
-    }
+    const anchor = oppositeAnchor(handle);
+    const pw = crop.width * w;
+    const ph = crop.height * h;
+    let nw = pw;
+    let nh = ph;
+    if (isCorner(handle)) {
+      nw = Math.max(pw, ph * ratio);
+      nh = nw / ratio;
+      if (nh < MIN_SIDE) {
+        nh = MIN_SIDE;
+        nw = nh * ratio;
+      }
+    } else if (movesLeading(handle) || movesTrailing(handle)) nh = pw / ratio;
+    else nw = ph * ratio;
+    const ax = crop.x + crop.width * anchor.x;
+    const ay = crop.y + crop.height * anchor.y;
+    crop = { x: ax - (nw / w) * anchor.x, y: ay - (nh / h) * anchor.y, width: nw / w, height: nh / h };
     let out: Geometry = { ...g, crop };
     if (g.angle !== 0) {
       const c = rotated(g, centre(out), image);
@@ -573,11 +575,6 @@ export function resized(g: Geometry, handle: CropHandle, point: Point, image: Si
   // The last step back into the frame: a lock's float rounding can leave the
   // start of the search a hair outside it (Swift has the same edge).
   const settle = (g1: Geometry) => rememberingSize(fits(g1, image) ? g1 : fitted(g1, image));
-  if (ratio == null) {
-    const x = furthest(from, { x: target.x, y: from.y });
-    const p = furthest(x, { x: x.x, y: target.y });
-    return settle(asked(p));
-  }
   return settle(asked(furthest(from, target)));
 }
 
@@ -603,15 +600,28 @@ export function decodeGeometry(raw: unknown): Geometry {
     Array.isArray(v) && v.length === 2 && typeof v[0] === 'number' && typeof v[1] === 'number'
       ? { width: v[0], height: v[1] }
       : null;
+  const crop = { x: num(c.x, 0), y: num(c.y, 0), width: num(c.width, 1), height: num(c.height, 1) };
+  const lockedRatio = typeof o.lockedRatio === 'number' ? o.lockedRatio : null;
+  const rawAspect: CropAspect =
+    typeof o.aspect === 'string' && o.aspect in TRANSPOSE ? (o.aspect as CropAspect) : 'original';
+  const aspect: CropAspect =
+    rawAspect === 'free' &&
+    lockedRatio == null &&
+    crop.x === 0 &&
+    crop.y === 0 &&
+    crop.width === 1 &&
+    crop.height === 1
+      ? 'original'
+      : rawAspect;
   return {
-    crop: { x: num(c.x, 0), y: num(c.y, 0), width: num(c.width, 1), height: num(c.height, 1) },
+    crop,
     angle: num(o.angle, 0),
     quarterTurns: mod4(num(o.quarterTurns, 0)),
     flipH: o.flipH === true,
     flipV: o.flipV === true,
-    aspect: typeof o.aspect === 'string' && o.aspect in TRANSPOSE ? (o.aspect as CropAspect) : 'free',
+    aspect,
     intendedSize: size(o.intendedSize),
-    lockedRatio: typeof o.lockedRatio === 'number' ? o.lockedRatio : null,
+    lockedRatio,
   };
 }
 

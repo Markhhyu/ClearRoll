@@ -10,9 +10,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { importFolderDialog, openFilesDialog } from '../windows/actions';
 import {
+  type CropAspect,
   type Geometry,
   type Point,
+  CROP_ASPECT_PICKER,
   GEOMETRY_DEFAULT,
+  aspectCanonical,
+  aspectHasOrientation,
+  aspectIsPortrait,
+  aspectLabel,
+  aspectTransposed,
   centre,
   handleAt,
   moved,
@@ -27,6 +34,7 @@ import {
   rotated,
   straightened,
   straightenAngle,
+  withAspect,
 } from '@shared/geometry';
 import { clamp } from '@shared/params';
 import { detectLevelAngle } from '@shared/autoLevel';
@@ -69,6 +77,7 @@ import {
   useSession,
   resetCropToOriginal,
 } from '../state/session';
+import { PillMenu } from '../controls/controls';
 import { HistogramOverlay, histogramOf, type Histogram } from './histogram';
 import { hasOutputSubscribers, publishHistogram, publishOutput } from './output';
 import { useI18n } from '../i18n';
@@ -88,7 +97,7 @@ import { themeSurround } from '@shared/theme';
 const AUTO_LEVEL_WAIT_MS = 4000;
 
 export function Canvas() {
-  const { tz } = useI18n();
+  const { t, tz } = useI18n();
   const theme = useSettings((s) => s.theme);
   const surround = themeSurround(theme);
   const wrap = useRef<HTMLDivElement>(null);
@@ -332,6 +341,14 @@ export function Canvas() {
     ? instantMtfSigmaPx(instantCard, layout.out.width, layout.out.height) *
       (layout.outSize.width / Math.max(1, layout.out.width)) / size.dpr
     : 0;
+  const cropGateHeld = edgeEffective(params.filmEdge, gate, effectiveNoFilm);
+  const cropPortrait = aspectIsPortrait(geometry.aspect);
+  const cropSize = nativeSize ?? layout?.native ?? { width: 3000, height: 2000 };
+  const cropAspectFallback = cropGateHeld
+    ? tz('Film format', '片边画幅')
+    : geometry.lockedRatio != null
+      ? tz('Fixed ratio', '固定比例')
+      : tz('Current ratio', '当前比例');
   useEffect(() => {
     if (layout) {
       noteFitZoom(layout.fitZoom);
@@ -874,6 +891,25 @@ export function Canvas() {
       {layout && cropping && <CropOverlay layout={layout} geometry={geometry} dpr={size.dpr} line={straightenLine} />}
       {cropping && (
         <div className="crop-actions" role="toolbar" aria-label={tz('Crop actions', '裁剪操作')} onPointerDown={(e) => e.stopPropagation()}>
+          <PillMenu<CropAspect>
+            disabled={cropGateHeld}
+            reason={tz('The film format holds the framing ratio. Change it in Film Edge.', '片边画幅限定取景比例，请在片边中调整。')}
+            value={aspectCanonical(geometry.aspect)}
+            display={geometry.aspect === 'free' ? cropAspectFallback : undefined}
+            options={CROP_ASPECT_PICKER.map((a) => ({ value: a, label: a === 'original' ? t('cropAspectOriginal') : aspectLabel(a) }))}
+            onChange={(a) => setGeometry((q) => withAspect(q, cropPortrait && aspectHasOrientation(a) ? aspectTransposed(a) : a, cropSize))}
+            testId="crop-toolbar-aspect"
+          />
+          <button
+            className="btn"
+            aria-pressed={cropPortrait}
+            disabled={cropGateHeld || geometry.lockedRatio != null || !aspectHasOrientation(geometry.aspect)}
+            onClick={() => setGeometry((q) => withAspect(q, aspectTransposed(q.aspect), cropSize))}
+            data-testid="crop-toolbar-portrait"
+          >
+            {tz('Portrait', '竖向')}
+          </button>
+          <span className="crop-actions-sep" aria-hidden="true" />
           <button className="btn primary" onClick={applyCrop} data-testid="crop-done">
             {tz('Done cropping', '完成裁剪')}
           </button>

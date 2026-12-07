@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CROP_ASPECT_PICKER,
   GEOMETRY_DEFAULT,
   type Geometry,
   constrained,
@@ -114,6 +115,29 @@ describe('geometry', () => {
     const h = resized(g, 'bottomRight', { x: 1.2, y: 1.2 }, image);
     expect(fits(h, image)).toBe(true);
     expect((h.crop.width * image.width) / (h.crop.height * image.height)).toBeCloseTo(1, 4);
+  });
+
+  it('defaults crops to original ratio and keeps corner and edge drags locked', () => {
+    expect(GEOMETRY_DEFAULT.aspect).toBe('original');
+    expect(CROP_ASPECT_PICKER).not.toContain('free');
+    const sourceAspect = image.width / image.height;
+    const corner = resized(GEOMETRY_DEFAULT, 'bottomRight', { x: 0.5, y: 0.9 }, image);
+    expect(fits(corner, image)).toBe(true);
+    expect((corner.crop.width * image.width) / (corner.crop.height * image.height)).toBeCloseTo(sourceAspect, 4);
+    const edge = resized(GEOMETRY_DEFAULT, 'right', { x: 0.6, y: 0.5 }, image);
+    expect(fits(edge, image)).toBe(true);
+    expect((edge.crop.width * image.width) / (edge.crop.height * image.height)).toBeCloseTo(sourceAspect, 4);
+  });
+
+  it('decodes missing or full-frame free aspects as original and keeps legacy free crops locked to their existing ratio', () => {
+    expect(decodeGeometry({}).aspect).toBe('original');
+    expect(decodeGeometry({ aspect: 'free', crop: { x: 0, y: 0, width: 1, height: 1 } }).aspect).toBe('original');
+    const legacy = decodeGeometry({ aspect: 'free', crop: { x: 0.1, y: 0.1, width: 0.4, height: 0.8 } });
+    expect(legacy.aspect).toBe('free');
+    const existingRatio = (legacy.crop.width * image.width) / (legacy.crop.height * image.height);
+    const dragged = resized(legacy, 'bottomRight', { x: 0.9, y: 0.6 }, image);
+    expect(fits(dragged, image)).toBe(true);
+    expect((dragged.crop.width * image.width) / (dragged.crop.height * image.height)).toBeCloseTo(existingRatio, 4);
   });
 
   it('locks an arbitrary print ratio and keeps the crop inside the frame', () => {
