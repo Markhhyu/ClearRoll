@@ -10,10 +10,22 @@ async function open(page: Page) {
 test('filmstrip drag reorders without switching the editor and persists on reopening the same roll', async ({ page }) => {
   await open(page);
   const before = await state(page, '({ paths:s.frames.map(f=>f.path), selected:s.selection, params:s.sidecar.params })');
+  // Wait for the visible filmstrip cells' thumbnails to finish sizing their canvases
+  // so async aspect-ratio resize cannot shift the drop target mid-drag.
+  await expect.poll(() => page.evaluate((expected: string[]) => {
+    return expected.every((path) => document.querySelector(`.thumb[data-path="${path}"] canvas[data-loaded="1"]`) !== null);
+  }, (before.paths as string[]).slice(0, 4)), { timeout: 15_000 }).toBe(true);
   await page.evaluate(() => window.addEventListener('dragstart', (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true));
-  const from = (await page.locator('.thumb').nth(0).boundingBox())!, to = (await page.locator('.thumb').nth(2).boundingBox())!;
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 }); await page.mouse.up();
+  const fromCell = page.locator(`.thumb[data-path="${before.paths[0]}"]`);
+  const toCell = page.locator(`.thumb[data-path="${before.paths[2]}"]`);
+  const from = (await fromCell.boundingBox())!;
+  const to = (await toCell.boundingBox())!;
+  expect(from).not.toBeNull();
+  expect(to).not.toBeNull();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+  await page.mouse.up();
   const paths = await state(page, 's.frames.map(f=>f.path)');
   expect(paths.slice(0, 3)).toEqual([before.paths[1], before.paths[2], before.paths[0]]);
   expect(await state(page, 's.selection')).toBe(before.selected);

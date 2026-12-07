@@ -3191,10 +3191,68 @@ bool Pipeline::node_scanner_backend(const Image& in, Image& out, std::string& er
         fine_ptr = &fine_img;
     }
     if (wide_s > 0.0) {
-        double ws[3];
-        fill3(ws, wide_s);
-        if (!blur_.gaussian(in, ws, wide_img, error)) return false;
-        wide_ptr = &wide_img;
+#if defined(SPK_VULKAN_BACKEND)
+        const char* exact_wide_env = std::getenv("SPEKTRAFILM_SCANNER_WIDE_EXACT");
+        const bool force_exact_wide = exact_wide_env && std::strcmp(exact_wide_env, "1") == 0;
+        if (wide_s >= 16.0 && !force_exact_wide && std::min(in.h, in.w) >= 64u) {
+            const int levels = (wide_s >= 48.0 && std::min(in.h, in.w) >= 256u) ? 3 : 2;
+            Image cur = in;
+            for (int k = 0; k < levels; ++k) {
+                const uint32_t w_out = (cur.w + 1u) / 2u;
+                const uint32_t h_out = (cur.h + 1u) / 2u;
+                Image tmp;
+                tmp.h = cur.h; tmp.w = w_out; tmp.c = 3;
+                tmp.buf = gpu_->alloc(tmp.bytes(), error);
+                if (!tmp.buf) return false;
+                const uint32_t meta_h[3] = {cur.h, cur.w, w_out};
+                if (!gpu_->dispatch("spk_pyr_down_h",
+                                    {gpu::Arg::buf(cur.buf), gpu::Arg::inline_bytes(meta_h, 3),
+                                     gpu::Arg::buf(tmp.buf)},
+                                    tmp.pixels(), error)) return false;
+                cur = Image{};
+
+                Image lvl;
+                lvl.h = h_out; lvl.w = w_out; lvl.c = 3;
+                lvl.buf = gpu_->alloc(lvl.bytes(), error);
+                if (!lvl.buf) return false;
+                const uint32_t meta_v[3] = {tmp.h, w_out, h_out};
+                if (!gpu_->dispatch("spk_pyr_down_v",
+                                    {gpu::Arg::buf(tmp.buf), gpu::Arg::inline_bytes(meta_v, 3),
+                                     gpu::Arg::buf(lvl.buf)},
+                                    lvl.pixels(), error)) return false;
+                cur = std::move(lvl);
+            }
+            const double scale = double(1u << levels);
+            // 6-tap binomial downsample [1, 5, 10, 10, 5, 1] / 32 has variance 1.25 px^2.
+            // Applying `levels` 2x stages gives cumulative variance (1.25 / 3.0) * (4^levels - 1).
+            const double pyr_var = (1.25 / 3.0) * (scale * scale - 1.0);
+            const double rem_sigma_coarse = std::sqrt(std::max(0.0, wide_s * wide_s - pyr_var)) / scale;
+            Image coarse_blur;
+            if (rem_sigma_coarse > 0.0) {
+                double cs[3];
+                fill3(cs, rem_sigma_coarse);
+                if (!blur_.gaussian(cur, cs, coarse_blur, error)) return false;
+            } else {
+                coarse_blur = std::move(cur);
+            }
+            cur = Image{};
+            wide_img.h = in.h; wide_img.w = in.w; wide_img.c = 3;
+            wide_img.buf = gpu_->alloc(wide_img.bytes(), error);
+            if (!wide_img.buf) return false;
+            const uint32_t meta_up[4] = {coarse_blur.h, coarse_blur.w, in.h, in.w};
+            if (!gpu_->dispatch("spk_zoom_bilinear_mirror",
+                                {gpu::Arg::buf(coarse_blur.buf), gpu::Arg::inline_bytes(meta_up, 4),
+                                 gpu::Arg::buf(wide_img.buf)},
+                                wide_img.pixels(), error)) return false;
+            wide_ptr = &wide_img;
+        } else
+#endif
+        {
+            double ws[3];
+            fill3(ws, wide_s);
+            if (!blur_.gaussian(in, ws, wide_img, error)) return false;
+            wide_ptr = &wide_img;
+        }
     }
 
     // Phase 1 modeled lab scanner characteristics in linear sRGB (working-space invariant).

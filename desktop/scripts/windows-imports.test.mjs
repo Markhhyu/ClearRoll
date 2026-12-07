@@ -13,6 +13,7 @@ import {
   peImportedDlls,
   satisfyPayloadImports,
 } from './windows-imports.mjs';
+import { registeredVulkanKernels, verifyVulkanShaders } from './vulkan-shaders.mjs';
 
 const repo = resolve(import.meta.dirname, '../..');
 
@@ -249,4 +250,33 @@ test('the newest x64 CRT directory that contains vcruntime140.dll wins', () => {
 test('Linux has no Visual Studio CRT to discover', () => {
   if (process.platform === 'win32') return;
   assert.equal(findVcCrtDirectory(), null);
+});
+
+test('registeredVulkanKernels and verifyVulkanShaders catch missing or corrupt SPIR-V binaries', () => {
+  const vulkanSource = join(repo, 'engine', 'src', 'gpu', 'vulkan_gpu.cpp');
+  const kernels = registeredVulkanKernels(vulkanSource);
+  assert.ok(kernels.length > 50, `expected > 50 kernels, got ${kernels.length}`);
+  assert.ok(kernels.includes('spk_scanner_backend'));
+
+  const validSpv = Buffer.alloc(20);
+  validSpv.writeUInt32LE(0x07230203, 0);
+
+  withTree((root) => {
+    const vulkanDir = join(root, 'vulkan');
+    mkdirSync(vulkanDir);
+    for (const name of kernels) {
+      writeFileSync(join(vulkanDir, `${name}.spv`), validSpv);
+    }
+    const ok = verifyVulkanShaders(vulkanDir, vulkanSource);
+    assert.equal(ok.checked, kernels.length);
+    assert.deepEqual(ok.missing, []);
+    assert.deepEqual(ok.invalid, []);
+
+    rmSync(join(vulkanDir, 'spk_scanner_backend.spv'));
+    writeFileSync(join(vulkanDir, 'spk_view_pack.spv'), Buffer.from('not-spirv'));
+    const bad = verifyVulkanShaders(vulkanDir, vulkanSource);
+    assert.deepEqual(bad.missing, ['spk_scanner_backend.spv']);
+    assert.equal(bad.invalid.length, 1);
+    assert.ok(bad.invalid[0].startsWith('spk_view_pack.spv'));
+  });
 });

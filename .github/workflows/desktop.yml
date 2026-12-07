@@ -42,7 +42,7 @@ name: Desktop (Linux, Windows)
 # and the selector forces every job anyway.
 on:
   push:
-    branches: [main, Windows_Linux, feat/arch-and-l1-packs]
+    branches: [main, Windows_Linux]
     tags: ['v*']
   pull_request:
     branches: [main, Windows_Linux]

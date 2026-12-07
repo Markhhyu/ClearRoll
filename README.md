@@ -290,9 +290,9 @@ crystal grain. Two camera matrices follow the data in
 | Node.js 24.23.0 (the bundled agent runtime), WebView2 loader | MIT; Microsoft's WebView2 terms |
 
 `license/` holds the GPL text, the CC BY-SA text for the profiles and LUTs, and the runtime notice
-bundle audited at the v1.3.4-beta.2 Windows beta. The codec and lens-correction licences that are
-statically linked into the host — libheif, libde265, OpenEXR, Imath, Little CMS, Lensfun, GLib and
-their bundled dependencies — are verbatim in [license/third-party/](license/third-party/README.txt)
+bundle audited for the Windows installer. The codec and lens-correction licences bundled with the host
+— libheif, libde265, OpenEXR, Imath, Little CMS, zlib-ng, the Lensfun XML database and ported
+C++20 algorithms — are verbatim in [license/third-party/](license/third-party/README.txt)
 and ship in the installer's `host/licenses/`. That bundle predates the current npm and Cargo
 locks, so it is a snapshot rather than a statement about this release; bringing the shipped notices
 up to the current dependencies is tracked in [license/](license/), not claimed here.

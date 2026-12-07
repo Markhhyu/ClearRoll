@@ -2369,7 +2369,7 @@ ExportPrepared parse_export_request(const Request& q, bool has_proof, bool cineo
         throw HostError{"bad_request", "embed_preview must be a boolean"};
     prep.tiff_options = TiffOptions{compression == "lzw", q.params.at("embed_preview").as_bool(false), compression == "deflate"};
     if (!prep.cineon && prep.format != "tiff8" && prep.format != "tiff16" &&
-        (prep.tiff_options.lzw || prep.tiff_options.embed_preview))
+        (prep.tiff_options.lzw || prep.tiff_options.deflate || prep.tiff_options.embed_preview))
         throw HostError{"bad_request", "TIFF options require a TIFF format"};
     prep.instant_paper.auto_paper = true;
     {
@@ -3535,6 +3535,17 @@ int main(int argc, char** argv) {
                         caps.at("backend").at("math_mode").as_string() + ")");
     }
     g_shm.open_from_env();
+    const size_t cpu_workers = g_pipeline_enabled
+        ? 2u
+        : std::clamp<size_t>(std::thread::hardware_concurrency() / 4, 2u, 4u);
+    g_cpu_pool = std::make_unique<spkhost::CpuWorkPool<Request>>(
+        cpu_workers,
+        [](Request& req) {
+            std::vector<uint8_t> payload;
+            Json r = req.method == "probe" ? m_probe(req) : m_thumbnail(req, payload);
+            respond_ok(req.id, std::move(r), payload.data(), payload.size());
+        },
+        dispatch_error);
     if (g_pipeline_enabled) {
         g_export_pipeline = std::make_unique<BatchExportPipeline>(
             2, 2, 2,
@@ -3542,17 +3553,11 @@ int main(int argc, char** argv) {
             pipeline_gpu_export,
             pipeline_encode_export,
             dispatch_error);
-        g_cpu_pool = std::make_unique<spkhost::CpuWorkPool<Request>>(
-            2,
-            [](Request& req) {
-                std::vector<uint8_t> payload;
-                Json r = req.method == "probe" ? m_probe(req) : m_thumbnail(req, payload);
-                respond_ok(req.id, std::move(r), payload.data(), payload.size());
-            },
-            dispatch_error);
-        log_line(1, "pipelined batch mode enabled (2 decode, 1 GPU, 2 encode)");
+        log_line(1, "pipelined batch mode enabled (2 decode, 1 GPU, 2 encode, " +
+                        std::to_string(cpu_workers) + " cpu pool)");
     } else {
         g_prefetch.start();
+        log_line(1, "interactive cpu pool enabled (" + std::to_string(cpu_workers) + " workers)");
     }
     std::thread work(worker);
     reader();   // never returns: exits through quit()

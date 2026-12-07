@@ -37,6 +37,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statS
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectWindowsInstaller } from './windows-package.mjs';
+import { verifyVulkanShaders } from './vulkan-shaders.mjs';
 import { findVcCrtDirectory, satisfyPayloadImports } from './windows-imports.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -181,6 +182,17 @@ function stage() {
     recursive: true,
     filter: (src) => !src.replaceAll('\\', '/').toLowerCase().endsWith('.onnx'),
   });
+  const vulkanDir = join(staging, 'engine', 'vulkan');
+  const vulkanSource = join(repo, 'engine', 'src', 'gpu', 'vulkan_gpu.cpp');
+  const shaderCheck = verifyVulkanShaders(vulkanDir, vulkanSource);
+  if (shaderCheck.missing.length || shaderCheck.invalid.length) {
+    const problems = [
+      ...shaderCheck.missing.map((file) => `missing ${file}`),
+      ...shaderCheck.invalid.map((desc) => `invalid ${desc}`),
+    ];
+    die(`staged Vulkan shader check failed in ${vulkanDir}:\n  ${problems.join('\n  ')}\nRebuild or sync the engine/vulkan/*.spv binaries into ${join(t.hostDir, 'engine', 'vulkan')}.`);
+  }
+  console.log(`package: verified ${shaderCheck.checked} Vulkan compute shaders`);
   if (existsSync(join(t.hostDir, 'licenses'))) cpSync(join(t.hostDir, 'licenses'), join(staging, 'licenses'), { recursive: true });
   else mkdirSync(join(staging, 'licenses'), { recursive: true });
   // Codec and lens-correction licences travel with every Windows package, whatever
