@@ -7,6 +7,7 @@ import { newSidecar } from '@shared/sidecar';
 const fake = vi.hoisted(() => ({
   setParams: vi.fn(async () => ({})), renderView: vi.fn(), render: vi.fn(),
   open: vi.fn(), close: vi.fn(async () => {}), thumbnail: vi.fn(), sidecarLoad: vi.fn<() => Promise<unknown>>(), logs: [] as string[],
+  retouchSync: vi.fn(), cancel: vi.fn(async () => true),
   frames: { print: null as RenderReply | null, original: null as RenderReply | null },
 }));
 vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => fake }));
@@ -233,5 +234,64 @@ describe('processed preview scheduling', () => {
     session.notePreviewDrawn();
     expect(engineEvents().filter((message) => message.includes('"event":"draw_submitted"'))).toHaveLength(1);
     expect(fake.logs.filter((message) => message.startsWith('session: preview_visible ') && message.includes('"event":"draw_submitted"'))).toHaveLength(1);
+  });
+
+  it('requests rgba8 for zoomed detail above preview edge and keeps rgba16 for Fit', async () => {
+    const hello = { methods: ['render_view'], view_formats: ['rgba8', 'rgba16'] } as HelloResult;
+    session.sessionStore.setState({ hello, nativeSize: { width: 7028, height: 4688 }, maxTextureSize: 8192 });
+    await session.requestPrint();
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'live', expect.objectContaining({ format: 'rgba8' }));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ format: 'rgba16', long_edge: 2560 }));
+    fake.renderView.mockClear();
+    session.setView({ fit: false, zoom: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ format: 'rgba8', long_edge: 0 }));
+  });
+
+  it('coalesces rapid deferred wheel zoom ticks into one zoomed render after settling', async () => {
+    session.sessionStore.setState({ nativeSize: { width: 7028, height: 4688 }, maxTextureSize: 8192 });
+    await session.requestPrint();
+    fake.renderView.mockClear();
+    session.setView({ fit: false, zoom: 0.55 }, { deferDetail: true });
+    await vi.advanceTimersByTimeAsync(50);
+    session.setView({ fit: false, zoom: 0.7 }, { deferDetail: true });
+    await vi.advanceTimersByTimeAsync(50);
+    session.setView({ fit: false, zoom: 0.85 }, { deferDetail: true });
+    expect(fake.renderView).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(160);
+    expect(fake.renderView).toHaveBeenCalledTimes(1);
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ long_edge: 5974 }));
+  });
+
+  it('cancels an in-flight retouch_sync when switching to another photograph', async () => {
+    let resolveSync!: (value: { applied_count: number; cache_hits: number; elapsed_ms: number }) => void;
+    fake.retouchSync.mockImplementationOnce(() => new Promise((r) => { resolveSync = r; }))
+      .mockResolvedValue({ applied_count: 0, cache_hits: 0, elapsed_ms: 1 });
+    const withRetouch = newSidecar();
+    withRetouch.params.filmEdge.seeded = true;
+    withRetouch.retouch = [{
+      id: 'r1', enabled: true, mode: 'smart', seed: 1, feather: 0.25, protectSubject: false,
+      strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }],
+    }];
+    const nextSidecar = newSidecar();
+    nextSidecar.params.filmEdge.seeded = true;
+    fake.sidecarLoad.mockResolvedValueOnce(withRetouch).mockResolvedValueOnce(nextSidecar);
+    fake.open.mockResolvedValueOnce({ session: 's-retouch', width: 2000, height: 1500, kind: 'raw', metadata: {}, params: {}, timings_ms: {} })
+      .mockResolvedValueOnce({ session: 's-next', width: 2000, height: 1500, kind: 'raw', metadata: {}, params: {}, timings_ms: {} });
+    const hello = { methods: ['render_view', 'retouch_sync'] } as HelloResult;
+    session.sessionStore.setState({ selection: null, engineSession: null, hello, hostState: { phase: 'ready', hello } });
+
+    const firstOpen = session.select('/owned/first.ARW');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.retouchSync).toHaveBeenCalledTimes(1);
+    const progressId = fake.retouchSync.mock.calls[0]![2] as string;
+    expect(progressId).toMatch(/^retouch-sync-/);
+
+    const secondOpen = session.select('/owned/second.ARW');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.cancel).toHaveBeenCalledWith('s-retouch', progressId);
+    resolveSync({ applied_count: 1, cache_hits: 0, elapsed_ms: 500 });
+    await Promise.all([firstOpen, secondOpen]);
   });
 });

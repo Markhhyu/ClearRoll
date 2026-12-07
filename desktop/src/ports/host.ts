@@ -84,7 +84,7 @@ export interface HostPort {
   probe(path: string): Promise<ProbeResult>;
   prefetch?(items: PrefetchItem[]): Promise<void>;
   retouchApply?(session: string, op: Record<string, unknown>, ops?: Record<string, unknown>[], progressId?: string): Promise<RetouchApplyResult>;
-  retouchSync?(session: string, ops: Record<string, unknown>[]): Promise<RetouchSyncResult>;
+  retouchSync?(session: string, ops: Record<string, unknown>[], progressId?: string): Promise<RetouchSyncResult>;
   cancel(session: string, progressId: string): Promise<boolean>;
 }
 

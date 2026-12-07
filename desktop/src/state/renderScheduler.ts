@@ -12,6 +12,7 @@ export const FULL_DELAY_MS = 400;
 export const PAIR_DELAY_MS = 280;
 export const LOCAL_FULL_DELAY_MS = 5000;
 export const REDECODE_DELAY_MS = 350;
+export const ZOOM_DETAIL_DELAY_MS = 160;
 const PREVIEW_IDLE_DELAY_MS = 1200;
 export const IMPORT_PREVIEW_LONG_EDGE = 2048;
 export const IMPORT_PREVIEW_MAX_BYTES = IMPORT_PREVIEW_LONG_EDGE ** 2 * 4; // RGBA8, 16 MiB of output pixels
@@ -24,6 +25,7 @@ export class RenderScheduler {
   private fullTimer: Timer | null = null;
   private pairTimer: Timer | null = null;
   private localFullTimer: Timer | null = null;
+  private zoomDetailTimer: Timer | null = null;
   private localEditUntil = 0;
   private previewIdleTimer: Timer | null = null;
   private importPreviews: PreviewQueue | null = null;
@@ -108,6 +110,24 @@ export class RenderScheduler {
   clearPair(): void {
     if (this.pairTimer) clearTimeout(this.pairTimer);
     this.pairTimer = null;
+  }
+
+  clearZoomDetail(): void {
+    if (this.zoomDetailTimer) clearTimeout(this.zoomDetailTimer);
+    this.zoomDetailTimer = null;
+  }
+
+  zoomDetailPending(): boolean {
+    return this.zoomDetailTimer !== null;
+  }
+
+  /** Coalesces rapid wheel/pinch zoom changes before requesting high-detail host frames. */
+  scheduleZoomDetail(run: () => void): void {
+    this.clearZoomDetail();
+    this.zoomDetailTimer = setTimeout(() => {
+      this.zoomDetailTimer = null;
+      run();
+    }, ZOOM_DETAIL_DELAY_MS);
   }
 
   /** The re-decode debounce: one decode queued, replaced by a newer edit. */

@@ -11,6 +11,9 @@ use std::sync::Arc;
 
 pub const HEADER_BYTES: usize = 64;
 pub const SLOT_COUNT: usize = 3;
+#[cfg(windows)]
+pub const SLOT_BYTES: usize = 144 * 1024 * 1024;
+#[cfg(not(windows))]
 pub const SLOT_BYTES: usize = 40 * 1024 * 1024;
 pub const TOTAL_BYTES: usize = HEADER_BYTES + SLOT_COUNT * SLOT_BYTES;
 

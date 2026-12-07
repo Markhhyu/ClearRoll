@@ -62,7 +62,7 @@ bool compute_retouch_roi(const RetouchOp& op,
 void prophoto_linear_to_srgb(const float* linear_rgb, size_t pixel_count, float* srgb_out);
 void srgb_to_prophoto_linear(const float* srgb_rgb, size_t pixel_count, float* linear_out);
 
-/// Simple disk cache (`CRRP` v1 binary format) storing pre-film RGBA float32 patches.
+/// Simple disk cache (`CRRP` v1/v2 binary format) storing pre-film RGBA float32 patches.
 class RetouchDiskCache {
 public:
     explicit RetouchDiskCache(std::string root_dir = {}) : root_dir_(std::move(root_dir)) {}
@@ -73,9 +73,23 @@ public:
     bool load(const std::string& key, spk::view::RetouchPatch& out) const;
     bool store(const std::string& key, const spk::view::RetouchPatch& patch) const;
 
+    bool load_with_source(const std::string& key, spk::view::RetouchPatch& out,
+                          uint32_t& src_w, uint32_t& src_h) const;
+    bool store_with_source(const std::string& key, const spk::view::RetouchPatch& patch,
+                           uint32_t src_w, uint32_t src_h) const;
+    bool peek_source_dims(const std::string& key, uint32_t& src_w, uint32_t& src_h) const;
+
 private:
     std::string root_dir_;
 };
+
+/// Bilinearly downsamples a cached higher-resolution retouch patch to a smaller source resolution.
+bool resample_retouch_patch(const spk::view::RetouchPatch& src_patch,
+                            uint32_t cached_src_w,
+                            uint32_t cached_src_h,
+                            uint32_t target_src_w,
+                            uint32_t target_src_h,
+                            spk::view::RetouchPatch& dst_patch);
 
 /// Pluggable ROI source reader & inpainter hooks so unit tests can run without Vulkan or ORT.
 using RetouchRoiReader = std::function<bool(uint32_t x, uint32_t y, uint32_t w, uint32_t h,

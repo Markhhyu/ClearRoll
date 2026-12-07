@@ -518,6 +518,7 @@ struct Running {
         g.running_requested_session.clear();
         g.running_progress.clear();
         g.running_active = false;
+        g.running_cancelled = false;
     }
     void bind(const std::string& session) {
         std::lock_guard<std::mutex> lock(g.cancel_mutex);
@@ -2079,6 +2080,35 @@ void ensure_retouch_subject_prob(Session& s) {
     }
 }
 
+uint64_t decode_fingerprint(const spkhost::DecodeOptions& d) {
+    uint64_t h = 14695981039346656037ull;
+    auto mix = [&](const void* data, size_t n) {
+        const auto* b = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < n; ++i) {
+            h ^= b[i];
+            h *= 1099511628211ull;
+        }
+    };
+    const uint32_t mode_len = uint32_t(d.raw_mode.size());
+    mix(&mode_len, sizeof(mode_len));
+    if (mode_len) mix(d.raw_mode.data(), mode_len);
+    const uint8_t has_temp = d.temperature_k.has_value() ? 1u : 0u;
+    mix(&has_temp, 1);
+    if (has_temp) {
+        const int64_t k = llround(*d.temperature_k * 100.0);
+        mix(&k, sizeof(k));
+    }
+    const uint8_t has_tint = d.tint.has_value() ? 1u : 0u;
+    mix(&has_tint, 1);
+    if (has_tint) {
+        const int64_t t = llround(*d.tint * 100.0);
+        mix(&t, sizeof(t));
+    }
+    const uint8_t lens = d.lens_correction ? 1u : 0u;
+    mix(&lens, 1);
+    return h;
+}
+
 void sync_session_retouch_ops(Session& s,
                               const std::vector<spkhost::RetouchOp>& ops,
                               RetouchSyncSummary* summary,
@@ -2134,6 +2164,7 @@ void sync_session_retouch_ops(Session& s,
     };
 
     const auto& rt = spkhost::ai::AiRuntime::instance();
+    const uint64_t decode_fp = decode_fingerprint(s.decode);
     for (const auto& op : ops) {
         if (!op.enabled) continue;
         check_cancelled();
@@ -2150,9 +2181,10 @@ void sync_session_retouch_ops(Session& s,
                 &g.running_cancelled);
         };
         spkhost::RetouchEvalOutcome outcome;
-        if (!spkhost::evaluate_retouch_op(op, s.path, s.source_revision, s.width, s.height,
+        if (!spkhost::evaluate_retouch_op(op, s.path, decode_fp, s.width, s.height,
                                           chain_hash, model_id, &g.retouch_cache,
                                           read_roi, inpainter, subject_reader, outcome, error)) {
+            check_cancelled();
             throw HostError{"engine_error", error};
         }
         chain_hash = outcome.chain_hash;
@@ -2214,12 +2246,14 @@ Json m_retouch_apply(const Request& q) {
 Json m_retouch_sync(const Request& q) {
     auto s = find_session(q.params);
     if (s->pair_source) throw HostError{"bad_request", "retouch is only supported on single-photo sessions"};
+    const std::string progress_id = optional_string(q.params, "progress_id");
+    Running running(s->id, progress_id);
     std::vector<spkhost::RetouchOp> ops;
     std::string error;
     if (!spkhost::parse_retouch_ops(q.params.at("ops"), ops, error)) throw HostError{"bad_request", error};
 
     RetouchSyncSummary summary;
-    sync_session_retouch_ops(*s, ops, &summary);
+    sync_session_retouch_ops(*s, ops, &summary, progress_id);
 
     Json r = Json::object();
     r.set("applied_count", number(double(summary.applied_count)));
