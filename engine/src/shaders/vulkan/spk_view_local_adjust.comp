@@ -79,9 +79,16 @@ void main() {
             float radius = layers.v[base + 11u];
             float radius_y = layers.v[base + 12u];
             float feather = layers.v[base + 13u];
-            float dx = nx - cx;
-            float dy = (ny - cy) * (radius_y > 0.0 ? (radius / radius_y) : aspect);
-            float d = sqrt(dx * dx + dy * dy) / max(radius, 1e-3);
+            float cos_a = layers.v[base + 21u];
+            float sin_a = layers.v[base + 22u];
+            float rx = max(radius, 1e-3);
+            float eff_ry = (radius_y > 0.0) ? max(radius_y, 1e-3) : (rx / aspect);
+            float ry = max(eff_ry / aspect, 1e-5);
+            float vx = nx - cx;
+            float vy = (ny - cy) / aspect;
+            float lx = vx * cos_a + vy * sin_a;
+            float ly = -vx * sin_a + vy * cos_a;
+            float d = sqrt((lx / rx) * (lx / rx) + (ly / ry) * (ly / ry));
             float edge = max(feather * 0.5, 1e-3);
             weight = smooth01((1.0 - d) / edge);
         } else if (kind == 2u) {

@@ -15,6 +15,7 @@ struct LocalLayer {
     uint32_t kind = 0; // 0=linear, 1=radial, 2=subject (SDF), 3=brush (weight)
     float x0 = 0.5f, y0 = 0.0f, x1 = 0.5f, y1 = 1.0f;
     float cx = 0.5f, cy = 0.5f, radius = 0.5f, radius_y = 0.0f;
+    float angle = 0.0f;
     float feather = 0.35f;
     bool invert = false;
     float exposure_ev = 0.0f;

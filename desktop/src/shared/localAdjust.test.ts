@@ -127,4 +127,25 @@ describe('local adjustments', () => {
     expect(decoded!.strokes).toHaveLength(2);
     expect(localAdjustmentLabel(decoded!, 0)).toBe('Brush 1');
   });
+
+  it('decodes, clamps, and evaluates rotated radial ellipses identically across aspects', () => {
+    const legacy = { ...createLocalAdjustment('radial'), radius: 0.25, radiusY: 0.08, feather: 0.2 };
+    const [rotated, clamped, old] = decodeLocalAdjustments([
+      { ...legacy, angle: 90 },
+      { ...legacy, angle: 400 },
+      legacy,
+    ]);
+    expect(rotated!.angle).toBe(90);
+    expect(clamped!.angle).toBe(180);
+    expect(old).not.toHaveProperty('angle');
+
+    // Aspect = 1.5 (e.g. 180x120): 90 deg rotation moves major radius (0.25 * W = 0.375 * H) vertically.
+    expect(maskWeight(rotated!, 0.5, 0.7, 1.5)).toBeGreaterThan(0.9);
+    expect(maskWeight(rotated!, 0.7, 0.5, 1.5)).toBeLessThan(0.05);
+
+    // 45 deg diagonal ellipse: along +dx/+dy lies inside major axis, perpendicular lies outside.
+    const diag = { ...createLocalAdjustment('radial'), radius: 0.25, radiusY: 0.06, angle: 45, feather: 0.2 };
+    expect(maskWeight(diag, 0.6, 0.65, 1.5)).toBeGreaterThan(0.9);
+    expect(maskWeight(diag, 0.6, 0.35, 1.5)).toBeLessThan(0.05);
+  });
 });

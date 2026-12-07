@@ -65,9 +65,18 @@ double linear_weight(const LocalLayer& layer, double x, double y) {
 }
 
 double radial_weight(const LocalLayer& layer, double x, double y, double aspect) {
-    const double dx = x - layer.cx;
-    const double dy = (y - layer.cy) * (layer.radius_y > 0.0 ? layer.radius / layer.radius_y : aspect);
-    const double d = std::sqrt(dx * dx + dy * dy) / std::max(layer.radius, 1e-3);
+    const double safe_aspect = std::max(aspect, 1e-4);
+    const double rx = std::max(layer.radius, 1e-3);
+    const double eff_ry = layer.radius_y > 0.0 ? std::max(layer.radius_y, 1e-3) : rx / safe_aspect;
+    const double ry = std::max(eff_ry / safe_aspect, 1e-5);
+    const double vx = x - layer.cx;
+    const double vy = (y - layer.cy) / safe_aspect;
+    const double rad = layer.angle * (3.14159265358979323846 / 180.0);
+    const double cos_a = std::cos(rad);
+    const double sin_a = std::sin(rad);
+    const double lx = vx * cos_a + vy * sin_a;
+    const double ly = -vx * sin_a + vy * cos_a;
+    const double d = std::hypot(lx / rx, ly / ry);
     const double edge = std::max(layer.feather * 0.5, 1e-3);
     return smooth01((1.0 - d) / edge);
 }
@@ -293,6 +302,7 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
         dst.cy = float(src.cy);
         dst.radius = float(src.radius);
         dst.radius_y = float(src.radius_y);
+        dst.angle = float(src.angle);
         dst.feather = float(src.feather);
         dst.invert = src.invert;
         dst.exposure_ev = float(src.exposure_ev);
@@ -379,6 +389,7 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
         layer.cy = number_field(raw, "cy", 0.5, -1.0, 2.0, error, name.c_str());
         layer.radius = number_field(raw, "radius", 0.5, 0.01, 2.0, error, name.c_str());
         if (raw.has("radiusY")) layer.radius_y = number_field(raw, "radiusY", 0.5, 0.02, 2.0, error, name.c_str());
+        if (raw.has("angle")) layer.angle = number_field(raw, "angle", 0.0, -360.0, 360.0, error, name.c_str());
         layer.feather = number_field(raw, "feather", 0.35, 0.0, 2.0, error, name.c_str());
         layer.invert = bool_field(raw, "invert", false, error, name.c_str());
         layer.exposure_ev = number_field(raw, "exposure", 0.0, -4.0, 4.0, error, name.c_str());

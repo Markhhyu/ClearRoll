@@ -2123,6 +2123,36 @@ body,
 .btn.primary:hover:not(:disabled) {
   filter: brightness(1.06);
 }
+.btn[aria-pressed='true'] {
+  border-color: rgba(227, 169, 97, 0.72);
+  background: var(--accent-soft);
+  color: #f3c88d;
+}
+.retouch-mode-badge {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-small);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+}
+.retouch-mode-badge.is-fast {
+  background: rgba(18, 18, 22, 0.78);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  color: #fca5a5;
+}
+.retouch-mode-badge.is-smart {
+  background: rgba(18, 18, 22, 0.78);
+  border: 1px solid rgba(192, 132, 252, 0.75);
+  color: #e9d5ff;
+}
 .icon-btn {
   border-radius: 5px;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
@@ -2688,6 +2718,12 @@ body,
 :root[data-theme='light'] .btn.primary:hover:not(:disabled),
 :root[data-theme='paper'] .btn.primary:hover:not(:disabled) {
   filter: brightness(1.05);
+}
+:root[data-theme='light'] .btn[aria-pressed='true'],
+:root[data-theme='paper'] .btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 
 :root[data-theme='light'] .menu,
