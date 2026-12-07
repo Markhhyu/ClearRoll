@@ -21,12 +21,12 @@ use crate::pack_install_job::{self, CancelStatus, InstallControl, InstallJob, In
 
 const MAX_FILES: usize = 64;
 const MAX_FILE: u64 = 32 * 1024 * 1024;
-const MAX_MODEL: u64 = 128 * 1024 * 1024;
+const MAX_MODEL: u64 = 256 * 1024 * 1024;
 const MAX_PROFILE: u64 = 4 * 1024 * 1024; // minilab.cpp's read_bytes limit
 const MAX_MANIFEST: u64 = 256 * 1024;
 const MAX_PREVIEW: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 128;
-const MAX_TOTAL: u64 = 160 * 1024 * 1024;
+const MAX_TOTAL: u64 = 320 * 1024 * 1024;
 const MAX_PATH: usize = 180;
 
 const MODEL_RUNTIME_DLLS: [&str; 6] = [
@@ -41,6 +41,11 @@ const MODEL_RUNTIME_DLLS: [&str; 6] = [
 fn is_model_runtime_dll(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     MODEL_RUNTIME_DLLS.iter().any(|allowed| *allowed == lower)
+}
+
+fn is_model_weight_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".onnx") || lower.ends_with(".gguf") || lower.ends_with(".safetensors")
 }
 
 const KINDS: [&str; 6] = ["profile", "lut", "preset", "border", "watermark-template", "model"];
@@ -190,7 +195,7 @@ fn payload_limit(kind: &str, path: &str) -> (u64, &'static str) {
     match (kind, path) {
         ("profile", _) if stock_id_of(path).is_some() => (MAX_PROFILE, "4 MiB"),
         ("border", "files/preview.png") => (MAX_PREVIEW, "1 MiB"),
-        ("model", p) if p.to_ascii_lowercase().ends_with(".onnx") => (MAX_MODEL, "128 MiB"),
+        ("model", p) if is_model_weight_path(p) => (MAX_MODEL, "256 MiB"),
         _ => (MAX_FILE, "32 MiB"),
     }
 }
@@ -708,16 +713,40 @@ fn validate_lut_descriptor(value: &Value) -> Result<(), String> {
 }
 
 fn validate_model_descriptor(value: &Value) -> Result<(), String> {
-    if text(value, "task") != Some("subject-segmentation") {
-        return Err("model descriptor must have task 'subject-segmentation'".into());
+    let task = required_text(value, "task", "model descriptor")?;
+    if !matches!(task, "subject-segmentation" | "inpaint-fast" | "inpaint-smart") {
+        return Err("model descriptor 'task' must be 'subject-segmentation', 'inpaint-fast', or 'inpaint-smart'".into());
+    }
+    let default_backend = if task == "inpaint-smart" { "sd-worker" } else { "onnx" };
+    let backend = match value.get("backend") {
+        Some(raw) => raw.as_str().filter(|b| matches!(*b, "onnx" | "sd-worker"))
+            .ok_or("model descriptor 'backend' must be 'onnx' or 'sd-worker'")?,
+        None => default_backend,
+    };
+    if task == "subject-segmentation" && backend != "onnx" {
+        return Err("model descriptor 'subject-segmentation' requires 'onnx' backend".into());
     }
     let file = required_text(value, "file", "model descriptor")?;
-    if !safe_segment(file) || !file.to_ascii_lowercase().ends_with(".onnx") {
-        return Err("model descriptor 'file' must be a single-segment .onnx filename".into());
+    let lower = file.to_ascii_lowercase();
+    let ext_ok = match backend {
+        "onnx" => lower.ends_with(".onnx"),
+        "sd-worker" => lower.ends_with(".gguf") || lower.ends_with(".safetensors"),
+        _ => false,
+    };
+    if !safe_segment(file) || !ext_ok {
+        return Err(match backend {
+            "onnx" => "model descriptor 'file' must be a single-segment .onnx filename".into(),
+            _ => "model descriptor 'file' must be a single-segment .gguf or .safetensors filename".into(),
+        });
     }
     if let Some(precision) = value.get("precision") {
-        if !matches!(precision.as_str(), Some("fp16" | "fp32")) {
-            return Err("model descriptor 'precision' must be 'fp16' or 'fp32'".into());
+        if !matches!(precision.as_str(), Some("fp16" | "fp32" | "q4" | "q5" | "q8" | "fp8")) {
+            return Err("model descriptor 'precision' must be 'fp16', 'fp32', 'q4', 'q5', 'q8', or 'fp8'".into());
+        }
+    }
+    if let Some(size) = value.get("inputSize") {
+        if !size.as_u64().is_some_and(|n| (64..=4096).contains(&n)) {
+            return Err("model descriptor 'inputSize' must be an integer between 64 and 4096".into());
         }
     }
     Ok(())
@@ -733,7 +762,7 @@ fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(), String> 
     }
     if kind == "model" && path != "files/model.json" {
         if bytes.len() < 1024 || bytes.starts_with(b"version https://git-lfs.github.com/spec/v1") {
-            return Err("model payload must be a valid ONNX file, not an LFS pointer or stub".into());
+            return Err("model payload must be a valid model weight file, not an LFS pointer or stub".into());
         }
         return Ok(());
     }
@@ -769,11 +798,11 @@ fn validate_payload_names(kind: &str, files: &[Value], license: Option<&str>) ->
         "lut" => payload.len() == 2 && payload.contains(&"files/lut.json")
             && payload.iter().any(|p| p.to_ascii_lowercase().ends_with(".cube")),
         "model" => {
-            let onnx_count = payload.iter().filter(|p| p.to_ascii_lowercase().ends_with(".onnx")).count();
+            let weight_count = payload.iter().filter(|p| is_model_weight_path(p)).count();
             payload.contains(&"files/model.json")
-                && onnx_count == 1
+                && weight_count == 1
                 && payload.iter().all(|p| *p == "files/model.json"
-                    || p.to_ascii_lowercase().ends_with(".onnx")
+                    || is_model_weight_path(p)
                     || is_model_runtime_dll(p))
         }
         _ => false,
@@ -814,7 +843,7 @@ fn install_archive_as(
     expected: Option<(&str, &str, &str)>, control: &InstallControl,
 ) -> Result<Value, String> {
     control.progress(ProgressStage::Verifying, None, None)?;
-    if bytes.len() as u64 > MAX_TOTAL { return Err("archive is larger than 160 MiB".into()); }
+    if bytes.len() as u64 > MAX_TOTAL { return Err(format!("archive is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
     let _lock = acquire_lock(root)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("not a zip: {e}"))?;
     let manifest_bytes = extract_file(&mut archive, "manifest.json", MAX_MANIFEST, "256 KiB")?;
@@ -886,7 +915,7 @@ fn install_archive_as(
         let sha = text(file, "sha256").unwrap();
         let size = file.get("size").and_then(Value::as_u64).unwrap();
         total += size;
-        if total > MAX_TOTAL { return Err("pack is larger than 160 MiB".into()); }
+        if total > MAX_TOTAL { return Err(format!("pack is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
         let (limit, label) = payload_limit(&kind, path);
         let data = extract_file(&mut archive, path, limit, label)?;
         if data.len() as u64 != size { return Err(format!("'{}' is {} bytes, manifest says {size}", path, data.len())); }
@@ -1032,24 +1061,56 @@ fn preset_payloads(root: &Path) -> Result<Vec<Value>, String> {
     active_json_payloads(root, "preset", "files/preset.json")
 }
 
-/// Returns the active ONNX subject-segmentation model file from an installed `model` pack, if any.
-pub fn active_segmentation_model_path(root: &Path) -> Option<PathBuf> {
-    let index = read_index(root).ok()?;
-    let packs = index.get("packs")?.as_object()?;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveAiModel {
+    pub task: String,
+    pub path: PathBuf,
+    pub backend: String,
+    pub precision: Option<String>,
+    pub pack_id: String,
+}
+
+/// Returns all active AI model files from installed `model` packs (at most one per task).
+pub fn active_ai_models(root: &Path) -> Vec<ActiveAiModel> {
+    let Ok(index) = read_index(root) else { return Vec::new(); };
+    let Some(packs) = index.get("packs").and_then(Value::as_object) else { return Vec::new(); };
+    let mut seen_tasks = HashSet::new();
+    let mut out = Vec::new();
     for (id, entry) in packs {
         if is_disabled(entry) { continue; }
         let Some(active) = text(entry, "active") else { continue; };
         let Ok(manifest) = installed_manifest_if_usable(root, packs, id, active) else { continue; };
         if text(&manifest, "kind") != Some("model") { continue; }
         let dir = root.join(id).join(active);
-        let desc: Value = fs::read(dir.join("files/model.json")).ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())?;
+        let Some(desc) = fs::read(dir.join("files/model.json")).ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        else { continue; };
         if validate_model_descriptor(&desc).is_err() { continue; }
-        let file = text(&desc, "file")?;
+        let Some(task) = text(&desc, "task") else { continue; };
+        let Some(file) = text(&desc, "file") else { continue; };
         let candidate = dir.join("files").join(file);
-        if candidate.is_file() { return Some(candidate); }
+        if !candidate.is_file() { continue; }
+        if !seen_tasks.insert(task.to_string()) { continue; }
+        let default_backend = if task == "inpaint-smart" { "sd-worker" } else { "onnx" };
+        let backend = text(&desc, "backend").unwrap_or(default_backend).to_string();
+        let precision = text(&desc, "precision").map(str::to_string);
+        out.push(ActiveAiModel {
+            task: task.to_string(),
+            path: candidate,
+            backend,
+            precision,
+            pack_id: id.clone(),
+        });
     }
-    None
+    out
+}
+
+/// Returns the active ONNX subject-segmentation model file from an installed `model` pack, if any.
+pub fn active_segmentation_model_path(root: &Path) -> Option<PathBuf> {
+    active_ai_models(root)
+        .into_iter()
+        .find(|m| m.task == "subject-segmentation")
+        .map(|m| m.path)
 }
 
 /** Active border options and retained style payloads for pinned frames. */
@@ -1251,7 +1312,7 @@ fn read_local_archive(path: &str, control: &InstallControl) -> Result<Vec<u8>, S
     control.check()?;
     let file = fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     let total = file.metadata().ok().map(|m| m.len());
-    if total.is_some_and(|size| size > MAX_TOTAL) { return Err("archive is larger than 160 MiB".into()); }
+    if total.is_some_and(|size| size > MAX_TOTAL) { return Err(format!("archive is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
     control.progress(ProgressStage::Reading, Some(0), total)?;
     let mut file = file.take(MAX_TOTAL + 1);
     let mut bytes = Vec::new();
@@ -1262,7 +1323,7 @@ fn read_local_archive(path: &str, control: &InstallControl) -> Result<Vec<u8>, S
         let count = file.read(&mut buffer).map_err(|e| format!("{path}: {e}"))?;
         if count == 0 { break; }
         bytes.extend_from_slice(&buffer[..count]);
-        if bytes.len() as u64 > MAX_TOTAL { return Err("archive is larger than 160 MiB".into()); }
+        if bytes.len() as u64 > MAX_TOTAL { return Err(format!("archive is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
         if bytes.len() - reported >= 1024 * 1024 {
             reported = bytes.len();
             control.progress(ProgressStage::Reading, Some(reported as u64), total.filter(|t| *t >= reported as u64))?;
@@ -2057,5 +2118,42 @@ mod tests {
             ],
         );
         assert!(install_archive(&root, &stub_dll, "x", &HashSet::new()).unwrap_err().contains("Windows PE DLL"));
+    }
+
+    #[test]
+    fn model_packs_support_multiple_tasks_and_smart_backends() {
+        let root = temp_root("model-pack-multi");
+        let seg_desc = br#"{"task":"subject-segmentation","file":"isnet-general-use-fp16.onnx","precision":"fp16"}"#;
+        let fast_desc = br#"{"task":"inpaint-fast","file":"big-lama-fp16.onnx","precision":"fp16","inputSize":512}"#;
+        let smart_desc = br#"{"task":"inpaint-smart","backend":"sd-worker","file":"powerpaint-q4.gguf","precision":"q4"}"#;
+        let payload = vec![0x42u8; 2048];
+
+        install_archive(&root, &model_zip("app.clearroll.model.isnet", "isnet-general-use-fp16.onnx", &payload, seg_desc), "x", &HashSet::new()).unwrap();
+        install_archive(&root, &model_zip("app.clearroll.model.lama", "big-lama-fp16.onnx", &payload, fast_desc), "x", &HashSet::new()).unwrap();
+        install_archive(&root, &model_zip("app.clearroll.model.smart", "powerpaint-q4.gguf", &payload, smart_desc), "x", &HashSet::new()).unwrap();
+
+        let models = active_ai_models(&root);
+        assert_eq!(models.len(), 3);
+        assert_eq!(models[0].task, "subject-segmentation");
+        assert_eq!(models[0].backend, "onnx");
+        assert_eq!(models[1].task, "inpaint-fast");
+        assert_eq!(models[1].backend, "onnx");
+        assert_eq!(models[2].task, "inpaint-smart");
+        assert_eq!(models[2].backend, "sd-worker");
+
+        set_active(&root, "app.clearroll.model.lama", None).unwrap();
+        let after_disable = active_ai_models(&root);
+        assert_eq!(after_disable.len(), 2);
+        assert!(after_disable.iter().all(|m| m.task != "inpaint-fast"));
+        assert!(active_segmentation_model_path(&root).is_some());
+
+        // Reject mismatched file extension / backend combos.
+        let bad_ext = br#"{"task":"inpaint-fast","backend":"onnx","file":"model.gguf"}"#;
+        let bad_ext_zip = model_zip("app.clearroll.model.badext", "model.gguf", &payload, bad_ext);
+        assert!(install_archive(&root, &bad_ext_zip, "x", &HashSet::new()).unwrap_err().contains(".onnx"));
+
+        let bad_seg_backend = br#"{"task":"subject-segmentation","backend":"sd-worker","file":"model.gguf"}"#;
+        let bad_seg_zip = model_zip("app.clearroll.model.badseg", "model.gguf", &payload, bad_seg_backend);
+        assert!(install_archive(&root, &bad_seg_zip, "x", &HashSet::new()).unwrap_err().contains("onnx"));
     }
 }
