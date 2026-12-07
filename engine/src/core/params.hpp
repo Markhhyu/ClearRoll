@@ -551,6 +551,7 @@ struct EnlargerParams {
 
 struct ScannerParams {
     std::string model = "off";               // "off" | "noritsu_hs1800" | "frontier_sp3000" (Phase 1 modeled)
+    double amount = 1.0;                     // 0..1 blend between optical print and modeled scanner backend
     /// **Pixels**, and it stays that way here: `scanner_lens_blur` is on the
     /// wire (range 0…20, print layer), so its unit is the contract's to
     /// change, not this file's. The app never sends it, so nothing in the

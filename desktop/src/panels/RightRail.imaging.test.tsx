@@ -135,15 +135,19 @@ it('shows the scan sharpening off by default, and files it under the print layer
   const rows = new Map(wire(sessionStore.getState().sidecar.params).map((f) => [f.name, f]));
   expect(rows.get('scanner_model')?.value).toBe('off');
   expect(rows.get('scanner_model')?.layer).toBe('print');
-  expect(rows.get('scanner_unsharp_amount')?.value).toBe(0);
+  expect(rows.get('scanner_amount')?.value).toBe(1);
+  expect(rows.get('scanner_amount')?.layer).toBe('print');
+  expect(rows.get('scan_unsharp_amount')?.value ?? rows.get('scanner_unsharp_amount')?.value).toBe(0);
   expect(rows.get('scanner_unsharp_sigma')?.value).toBe(0.7);
   expect(rows.get('scanner_unsharp_amount')?.layer).toBe('print');
-  await act(async () => setParams((p) => ({ ...p, scannerModel: 'frontier_sp3000', scanUnsharpAmount: 0.6 })));
+  await act(async () => setParams((p) => ({ ...p, scannerModel: 'frontier_sp3000', scannerAmount: 0.5, scanUnsharpAmount: 0.6 })));
   expect(row('scan-unsharp-sigma').className).not.toContain('disabled');
+  expect(row('scanner-amount')).not.toBeNull();
   // Reset returns to direct optical print and no-sharpening product default.
   await act(async () => scan().querySelector('.section-header button[title]')!
     .dispatchEvent(new MouseEvent('click', { bubbles: true })));
   expect(sessionStore.getState().sidecar.params.scannerModel).toBe('off');
+  expect(sessionStore.getState().sidecar.params.scannerAmount).toBe(1);
   expect(sessionStore.getState().sidecar.params.scanUnsharpAmount).toBe(0);
   expect(sessionStore.getState().sidecar.params.scanUnsharpSigma).toBe(0.7);
 });

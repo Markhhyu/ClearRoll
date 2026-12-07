@@ -41,6 +41,7 @@ import { catalogPort, type CatalogQuery } from '../ports/catalog';
 import type { DisplayImage } from '@shared/displayImage';
 import type { ProbeResult } from '@shared/protocol';
 import { openCollectionFromLibrary } from '../app/openCollection';
+import { registerLibraryActions } from '../app/libraryActions';
 import { currentSelection } from '../app/selection';
 import { thumbs } from './thumbs';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
@@ -776,3 +777,5 @@ export function inFolder(folder: string, entryFolder: string): boolean {
 export function entryName(entry: CatalogEntry): string {
   return entry.name || baseName(entry.path);
 }
+
+registerLibraryActions({ registerOpened, setLibraryOpen });

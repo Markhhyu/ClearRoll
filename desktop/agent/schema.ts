@@ -33,6 +33,7 @@ import {
   FUJI_FOURTH_LAYER_MODES,
   GRAIN_MODELS,
   SCANNER_MODELS,
+  SCANNER_AMOUNT_RANGE,
   SCANNER_BLUR_RANGE,
   TRIX_D76_TIMES,
 } from '../src/shared/params';
@@ -154,6 +155,7 @@ export function fields(catalog: StockCatalog): Field[] {
   add('params.fujiFourthLayer', 'string', undefined, FUJI_FOURTH_LAYER_MODES);
   add('params.grainModel', 'string', undefined, GRAIN_MODELS);
   add('params.scannerModel', 'string', undefined, SCANNER_MODELS);
+  add('params.scannerAmount', 'number', SCANNER_AMOUNT_RANGE);
   add('params.overscanCarrier', 'string', undefined, OVERSCAN_CARRIERS);
 
   bools('params.development', 'active');

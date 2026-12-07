@@ -88,6 +88,7 @@ exports[`contract > keeps the parameter wire keys 1`] = `
   "print_stock",
   "scan_film",
   "scan_illuminant",
+  "scanner_amount",
   "scanner_black_correction",
   "scanner_lens_blur",
   "scanner_model",

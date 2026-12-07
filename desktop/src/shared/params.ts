@@ -351,6 +351,7 @@ export function grainModelLabel(value: string): string {
 
 export const SCANNER_MODELS = ['off', 'noritsu_hs1800', 'frontier_sp3000'] as const;
 export type ScannerModel = (typeof SCANNER_MODELS)[number];
+export const SCANNER_AMOUNT_RANGE: [number, number] = [0, 1];
 export function scannerModelLabel(value: string): string {
   switch (value) {
     case 'noritsu_hs1800': return tz('Noritsu HS-1800 (modeled)', '诺日士 HS-1800（物理建模）');
@@ -651,6 +652,7 @@ export interface FilmParams {
   fujiFourthLayer: string;
   grainModel: string;
   scannerModel: ScannerModel;
+  scannerAmount: number;
   /** What the scan shows past the frame edges: `none` | `black` | `open`. */
   overscanCarrier: string;
   development: DevelopmentSettings;
@@ -715,6 +717,7 @@ export const FILM_PARAMS_DEFAULT: FilmParams = {
   fujiFourthLayer: 'auto',
   grainModel: 'physical_layers',
   scannerModel: 'off',
+  scannerAmount: 1,
   overscanCarrier: 'none',
   development: DEVELOPMENT_DEFAULT,
   contrastMask: CONTRAST_MASK_DEFAULT,
@@ -847,6 +850,9 @@ export function decodeFilmParams(raw: unknown): FilmParams {
   base.scannerModel = (SCANNER_MODELS as readonly string[]).includes(base.scannerModel)
     ? (base.scannerModel as ScannerModel)
     : 'off';
+  base.scannerAmount = Number.isFinite(base.scannerAmount)
+    ? clamp(base.scannerAmount, SCANNER_AMOUNT_RANGE[0], SCANNER_AMOUNT_RANGE[1])
+    : 1;
   base.overscanCarrier = (OVERSCAN_CARRIERS as readonly string[]).includes(base.overscanCarrier) ? base.overscanCarrier : 'none';
   base.development = decodeShape(o.development, DEVELOPMENT_DEFAULT);
   if (!TRIX_D76_TIMES.some((m) => m === base.development.trixD76Minutes)) base.development.trixD76Minutes = 0;
@@ -1049,6 +1055,7 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
     { name: 'fuji_fourth_layer', value: p.fujiFourthLayer, layer: 'shoot' },
     { name: 'grain_model', value: p.grainModel, layer: 'shoot' },
     { name: 'scanner_model', value: p.scannerModel, layer: 'print' },
+    { name: 'scanner_amount', value: clamp(p.scannerAmount, SCANNER_AMOUNT_RANGE[0], SCANNER_AMOUNT_RANGE[1]), layer: 'print' },
   );
   if (gate.contrastMask) {
     f.push(

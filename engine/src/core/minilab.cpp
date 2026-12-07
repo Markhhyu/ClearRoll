@@ -1,5 +1,6 @@
 #include "minilab.hpp"
 #include "file_path.hpp"
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -49,6 +50,28 @@ bool read_bytes(const std::string& path, std::vector<char>& bytes, size_t limit)
     file.seekg(0);
     file.read(bytes.data(), bytes.size());
     return bool(file);
+}
+float half_to_float(uint16_t h) {
+    const uint32_t sign = uint32_t(h & 0x8000u) << 16;
+    const uint32_t exp = (h >> 10) & 0x1Fu;
+    const uint32_t mant = h & 0x03FFu;
+    uint32_t bits = 0;
+    if (exp == 0u) {
+        if (mant == 0u) {
+            bits = sign;
+        } else {
+            uint32_t m = mant;
+            int e = -14;
+            while ((m & 0x0400u) == 0u) { m <<= 1; --e; }
+            m &= 0x03FFu;
+            bits = sign | (uint32_t(e + 127) << 23) | (m << 13);
+        }
+    } else if (exp == 0x1Fu) {
+        bits = sign | 0x7F800000u | (mant ? (0x00400000u | (mant << 13)) : 0u);
+    } else {
+        bits = sign | ((exp + 112u) << 23) | (mant << 13);
+    }
+    return std::bit_cast<float>(bits);
 }
 }
 
@@ -123,8 +146,15 @@ bool MinilabCatalog::load(const std::string& film, const std::string& paper, con
             return false;
         }
     }
+    const std::string dtype = entry.has("dtype") ? entry.at("dtype").as_string() : "float32";
+    if (dtype != "float32" && dtype != "float16") {
+        error = "minilab: unsupported dtype '" + dtype + "' for " + name;
+        return false;
+    }
     std::vector<char> bytes;
-    constexpr size_t expected = 28 + size_t(65) * 65 * 65 * 3 * sizeof(float);
+    const size_t value_count = size_t(65) * 65 * 65 * 3;
+    const size_t elem_bytes = (dtype == "float16") ? sizeof(uint16_t) : sizeof(float);
+    const size_t expected = 28 + value_count * elem_bytes;
     if (!read_bytes(resources_dir_ + "/minilab/" + name, bytes, expected) || bytes.size() != expected ||
         digest(bytes.data(), bytes.size()) != entry.at("hash").as_string()) {
         error = "minilab: missing, changed or corrupt table " + name;
@@ -141,8 +171,18 @@ bool MinilabCatalog::load(const std::string& film, const std::string& paper, con
         }
         table.inv_span[c] = 1.0f / (hi[c] - table.lo[c]);
     }
-    table.values.resize(size_t(table.side) * table.side * table.side * 3);
-    std::memcpy(table.values.data(), bytes.data() + 28, table.values.size() * sizeof(float));
+    table.values.resize(value_count);
+    if (dtype == "float16") {
+        const auto* raw16 = reinterpret_cast<const uint16_t*>(bytes.data() + 28);
+        for (size_t i = 0; i < value_count; ++i) {
+            uint16_t h = 0;
+            std::memcpy(&h, bytes.data() + 28 + i * sizeof(uint16_t), sizeof(uint16_t));
+            table.values[i] = half_to_float(h);
+        }
+        (void)raw16;
+    } else {
+        std::memcpy(table.values.data(), bytes.data() + 28, table.values.size() * sizeof(float));
+    }
     for (float v : table.values) if (!std::isfinite(v)) { error = "minilab: nonfinite payload"; return false; }
     return true;
 }

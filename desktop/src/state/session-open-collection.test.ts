@@ -16,7 +16,11 @@ const fake = vi.hoisted(() => ({
 }));
 
 vi.mock('@shared/stocks', async (original) => ({ ...(await original<typeof StocksModule>()), loadCatalog: fake.loadCatalog }));
-vi.mock('./library', () => ({ registerOpened: vi.fn(async () => {}) }));
+vi.mock('../app/libraryActions', () => ({
+  notifyLibraryOpened: vi.fn(async () => {}),
+  closeLibraryView: vi.fn(),
+  registerLibraryActions: vi.fn(),
+}));
 vi.mock('../ports/host', () => ({
   HostCallError: class extends Error {},
   hostPort: () => ({

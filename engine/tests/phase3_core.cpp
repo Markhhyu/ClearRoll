@@ -144,6 +144,7 @@ int main(int argc, char** argv) {
         check(has("fuji_fourth_layer"), "schema has fuji_fourth_layer");
         check(has("grain_model"), "schema has grain_model");
         check(has("scanner_model"), "schema has scanner_model");
+        check(has("scanner_amount"), "schema has scanner_amount");
 
         spk::Json good = spk::Json::object();
         good.set("enlarger_callier_q", spk::Json(1.35));
@@ -152,8 +153,14 @@ int main(int argc, char** argv) {
         good.set("fuji_fourth_layer", spk::Json(std::string("on")));
         good.set("grain_model", spk::Json(std::string("boolean_disc")));
         good.set("scanner_model", spk::Json(std::string("frontier_sp3000")));
+        good.set("scanner_amount", spk::Json(0.5));
         std::string param;
         check(spk::validate_delta(good, err, param), ("valid Phase 3 delta accepted: " + err).c_str());
+
+        spk::Json bad_sa = spk::Json::object();
+        bad_sa.set("scanner_amount", spk::Json(1.5));
+        check(!spk::validate_delta(bad_sa, err, param) && param == "scanner_amount",
+              "out-of-range scanner_amount rejected");
 
         spk::Json bad_q = spk::Json::object();
         bad_q.set("enlarger_callier_q", spk::Json(2.5));

@@ -1,12 +1,12 @@
-# SpektraLab for Windows — differences from the macOS app
+# ClearRoll (Windows & Linux) — differences from upstream macOS SpektraLab
 
-This tree started as the upstream macOS app at tag `9ceca33`
-(v1.3.4-beta.3) and was turned into a Windows product: the Metal renderer
+This tree started as [SpektraLab](https://github.com/JamesQiu2005/SpektraLab) at tag `9ceca33`
+(v1.3.4-beta.3) and evolved into **ClearRoll** (desktop app for Windows and Linux): the Metal renderer
 became a Vulkan one, the SwiftUI interface became a Tauri/React desktop app, and
-the film path gained features the macOS app does not have. This page is the
-one-stop overview of what differs; the per-release history lives in
-[`RELEASES.md`](RELEASES.md) and the measurement detail in
-[`WINDOWS-PORT.md`](WINDOWS-PORT.md).
+the film path gained features the upstream macOS app did not have. Historical notes
+from earlier Windows-beta releases still appear below verbatim; this page is the
+one-stop overview of architectural differences, while per-release history lives in
+[`RELEASES.md`](RELEASES.md) and measurement details in [`WINDOWS-PORT.md`](WINDOWS-PORT.md).
 
 ## Platform and build
 

@@ -152,7 +152,7 @@ describe('black-and-white picker behavior', () => {
     expect(edr.getAttribute('aria-checked')).toBe('true');
     expect(edr.getAttribute('title')).toContain('Portra 400');
 
-    setLanguage('simplifiedChinese');
+    await act(async () => { setLanguage('simplifiedChinese'); });
     await mount();
     const edrZh = div.querySelector('[title*="标定"]')!;
     expect(edrZh.classList.contains('disabled')).toBe(true);

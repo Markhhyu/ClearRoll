@@ -70,6 +70,12 @@ struct Result {
     uint32_t preview_width = 0, preview_height = 0;
 };
 bool render(spk_session* session, const Request& request, Result& result, std::string& error);
+// Standalone GPU output-transform path for CPU-resident RGBA16 frames (e.g.
+// `m_render` and `preview_stock_lut`), avoiding the per-pixel CPU CAM16-UCS loop.
+bool transform_rgba16(spk_engine* engine, const uint16_t* rgba16,
+                      uint32_t width, uint32_t height, uint32_t stride_px,
+                      const std::string& source_space, const std::string& target_space,
+                      bool rgba16_out, std::vector<uint8_t>& out_pixels, std::string& error);
 // Current decoded source, before the film. No embedded camera JPEG and no
 // display-space reinterpretation. The source stays resident on the device.
 bool render_source(spk_session* session, uint32_t long_edge, const std::string& display,

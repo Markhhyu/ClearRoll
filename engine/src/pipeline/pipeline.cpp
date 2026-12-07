@@ -1600,7 +1600,7 @@ double Pipeline::unsharp_sigma() const {
 }
 
 double Pipeline::scanner_backend_fine_sigma() const {
-    if (di_active_ || params_.debug.deactivate_spatial_effects) return 0.0;
+    if (di_active_ || params_.debug.deactivate_spatial_effects || params_.scanner.amount <= 0.0) return 0.0;
     if (params_.scanner.model == "noritsu_hs1800") return 0.85 * tier_ratio();
     if (params_.scanner.model == "frontier_sp3000") return 1.15 * tier_ratio();
     return 0.0;
@@ -1608,6 +1608,7 @@ double Pipeline::scanner_backend_fine_sigma() const {
 
 double Pipeline::scanner_backend_wide_sigma() const {
     if (di_active_ || params_.debug.deactivate_spatial_effects ||
+        params_.scanner.amount <= 0.0 ||
         params_.scanner.model != "frontier_sp3000") return 0.0;
     const double base_edge = source_long_edge_ > 0 ? double(source_long_edge_) : 1024.0;
     return std::clamp(0.022 * base_edge, 4.0, 180.0);
@@ -3169,7 +3170,11 @@ bool Pipeline::node_unsharp(const Image& in, Image& out, std::string& error) {
 
 bool Pipeline::node_scanner_backend(const Image& in, Image& out, std::string& error) {
     const std::string& model = params_.scanner.model;
-    if (di_active_ || model == "off" || model.empty()) {
+    if (di_active_ || model == "off" || model.empty() || params_.scanner.amount <= 0.0) {
+        if (!model.empty() && model != "off" && !is_known_scanner_model(model)) {
+            error = "unknown scanner_model '" + model + "'";
+            return false;
+        }
         out = in;
         return true;
     }
@@ -3258,7 +3263,7 @@ bool Pipeline::node_scanner_backend(const Image& in, Image& out, std::string& er
     // Phase 1 modeled lab scanner characteristics in linear sRGB (working-space invariant).
     const bool frontier = (model == "frontier_sp3000");
     const bool bw = params_.film.info.is_bw();
-    float p[40] = {};
+    float p[41] = {};
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) {
             p[0 + r * 3 + c] = float(scanner_to_srgb_.m[r][c]);
@@ -3306,6 +3311,7 @@ bool Pipeline::node_scanner_backend(const Image& in, Image& out, std::string& er
         p[38] = bw ? 0.0f :  0.002f;
         p[39] = bw ? 0.0f : -0.020f;
     }
+    p[40] = float(std::clamp(params_.scanner.amount, 0.0, 1.0));
 
     gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
     if (!p_buf || !alloc_like(in, out, error)) return false;
