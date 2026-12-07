@@ -83,6 +83,44 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v3.2.1 — GPU 输出色彩转换、扫描仪强度滑块、11 组 Float16 Minilab LUT 与安装包瘦身 / GPU output color transform, scanner intensity slider, 11-pair Float16 Minilab LUTs & slimmer installer
+
+### 中文
+
+**新特性**
+- **scanner**：新增彩扩扫描仪模拟强度滑块（`scanner_amount`，`0%–100%`），贯穿 C++ 引擎、Vulkan/Metal 着色器与桌面端参数栏，强度归零时完整跳过扫描仪着色通道 ([#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f))
+- **minilab**：65³ Minilab 查表目录由 8 组扩充至 **11 组**，新增 `Fujifilm Pro 400H × Crystal Archive Type II`、`Kodak Vision3 250D × 2383` 与 `Kodak Vision3 50D × 2383`，全部通过色相误差与中性灰精度验收 ([#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f))
+
+**性能优化**
+- **engine**：新增 `spk::view::transform_rgba16` 将宿主 `package_pixels` 输出色彩转换迁移至 GPU，3300 万像素（`7028×4688`）稳态转换提速 **6.7 倍**（`841.3 ms → 126.3 ms`），8-bit 像素最大偏差 `≤ 1` 码并保留 `SPEKTRAFILM_CPU_OUTPUT_TRANSFORM=1` 回退开关 ([#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f))
+- **minilab**：支持向后兼容的 IEEE-754 Float16 `.lut3d` 格式并将 10 张查表转为半精度（保留 2 张上游基准表为 Float32），在扩充至 11 组配对的同时总资源体积由 **29.66 MB** 降至 **23.07 MB** ([#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f))
+- **build**：Windows 安装包默认按需跳过可选的 `onnxruntime.dll` / `DirectML.dll` 打包（未压缩减少 **31.67 MB**，安装包由 83.6 MB 瘦身至约 63 MB；需内嵌时可通过 `CLEARROLL_BUNDLE_ONNXRUNTIME=1` 开启） ([#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f))
+- **vulkan**：将富士 Frontier SP-3000 宽半径模糊升级为可分离高斯金字塔，显著降低高分辨率帧的扫描仪着色耗时 ([#61](https://github.com/Markhhyu/ClearRoll/pull/61)) ([`a682a7d`](https://github.com/Markhhyu/ClearRoll/commit/a682a7d))
+- **host**：将交互式 `probe` 与缩略图请求并行调度至 `g_cpu_pool`，避免图库探测阻塞实时预览渲染 ([#61](https://github.com/Markhhyu/ClearRoll/pull/61)) ([`a682a7d`](https://github.com/Markhhyu/ClearRoll/commit/a682a7d))
+
+**问题修复与工程清理**
+- **host**：修复导出图像编码参数 `deflate` 校验逻辑缺陷 ([#61](https://github.com/Markhhyu/ClearRoll/pull/61)) ([`a682a7d`](https://github.com/Markhhyu/ClearRoll/commit/a682a7d))
+- **build,frontend**：新增打包前 Vulkan `.spv` 完整性与新鲜度校验（`vulkan-shaders.mjs`）、修复 `gestures.spec.ts` 拖拽排序时序抖动、引入 `libraryActions.ts` 消除 Vite 动态导入告警并修复 React `act(...)` 测试警告，同时清理 12 份已弃用的 GLib/PCRE2/libffi 第三方许可文件 ([#61](https://github.com/Markhhyu/ClearRoll/pull/61), [#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`a682a7d`](https://github.com/Markhhyu/ClearRoll/commit/a682a7d), [`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f), [`f3252a5`](https://github.com/Markhhyu/ClearRoll/commit/f3252a5))
+- **docs**：全面刷新中英文 README 最新版软件截图与说明，并更新 `DIFFERENCES.md` ([`14b7f07`](https://github.com/Markhhyu/ClearRoll/commit/14b7f07), [#61](https://github.com/Markhhyu/ClearRoll/pull/61), [#62](https://github.com/Markhhyu/ClearRoll/pull/62))
+
+### English
+
+**Feature**
+- **scanner**: Add a lab scanner intensity slider (`scanner_amount`, `0%–100%`) across the C++ engine, Vulkan/Metal shaders, and desktop right rail, bypassing scanner passes completely at `0%` ([#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f))
+- **minilab**: Expand the 65³ Minilab LUT catalog from 8 to **11 pairs**, adding `Fujifilm Pro 400H × Crystal Archive Type II`, `Kodak Vision3 250D × 2383`, and `Kodak Vision3 50D × 2383`, all verified against hue-accuracy and neutral-balance gates ([#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f))
+
+**Perf**
+- **engine**: GPU-accelerate host `package_pixels` output color transforms via `spk::view::transform_rgba16`, delivering a **6.7x** steady-state speedup on 33 MP (`7028×4688`) frames (`841.3 ms → 126.3 ms`) with `max_abs_diff <= 1` 8-bit code and `SPEKTRAFILM_CPU_OUTPUT_TRANSFORM=1` fallback ([#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f))
+- **minilab**: Add backward-compatible IEEE-754 float16 `.lut3d` support and convert 10 tables while preserving the 2 upstream reference tables in float32, reducing total Minilab payload from **29.66 MB** (9 files) to **23.07 MB** (12 files) even with 3 new pairs ([#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f))
+- **build**: Slim default Windows packaging by omitting optional `onnxruntime.dll` / `DirectML.dll` unless `CLEARROLL_BUNDLE_ONNXRUNTIME=1` is set (`-31.67 MB` uncompressed; installer shrinks from 83.6 MB to ~63 MB) ([#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f))
+- **vulkan**: Accelerate Fujifilm Frontier SP-3000 wide-radius blur on high-resolution frames using a separable Gaussian pyramid ([#61](https://github.com/Markhhyu/ClearRoll/pull/61)) ([`a682a7d`](https://github.com/Markhhyu/ClearRoll/commit/a682a7d))
+- **host**: Parallelize interactive `probe` and thumbnail requests onto `g_cpu_pool` so library scans no longer block live preview renders ([#61](https://github.com/Markhhyu/ClearRoll/pull/61)) ([`a682a7d`](https://github.com/Markhhyu/ClearRoll/commit/a682a7d))
+
+**Fix & Housekeeping**
+- **host**: Fix PNG/TIFF `deflate` compression parameter validation bug during export ([#61](https://github.com/Markhhyu/ClearRoll/pull/61)) ([`a682a7d`](https://github.com/Markhhyu/ClearRoll/commit/a682a7d))
+- **build,frontend**: Guard Windows packaging against missing or stale Vulkan `.spv` shaders (`vulkan-shaders.mjs`), stabilize Playwright `gestures.spec.ts` drag-reorder timing, decouple `state/library.ts` via `libraryActions.ts` to eliminate Vite dynamic-import warnings, fix the React `act(...)` test warning, and remove 12 orphaned GLib/PCRE2/libffi license notices ([#61](https://github.com/Markhhyu/ClearRoll/pull/61), [#62](https://github.com/Markhhyu/ClearRoll/pull/62)) ([`a682a7d`](https://github.com/Markhhyu/ClearRoll/commit/a682a7d), [`1cbbc5f`](https://github.com/Markhhyu/ClearRoll/commit/1cbbc5f), [`f3252a5`](https://github.com/Markhhyu/ClearRoll/commit/f3252a5))
+- **docs**: Refresh bilingual README screenshots and copy for ClearRoll 3.2.x and update `DIFFERENCES.md` ([`14b7f07`](https://github.com/Markhhyu/ClearRoll/commit/14b7f07), [#61](https://github.com/Markhhyu/ClearRoll/pull/61), [#62](https://github.com/Markhhyu/ClearRoll/pull/62))
+
 ### v3.2.0 — 电影/彩扩级胶片物理建模、诺日士/富士扫描仪后端与全链路交互提速 / Industry-ceiling film physics, modeled Noritsu/Frontier scanner backends & interaction speedups
 
 ### 中文

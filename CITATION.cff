@@ -25,7 +25,7 @@ authors:
   - family-names: "Qiu"
     given-names: "Hanze"
   - name: "Markhhyu (Windows and Linux maintainer)"
-version: "3.2.0"
+version: "3.2.1"
 license: "GPL-3.0-or-later"
 repository-code: "https://github.com/Markhhyu/ClearRoll"
 keywords:
