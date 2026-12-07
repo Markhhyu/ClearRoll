@@ -19,6 +19,8 @@ const retouchSyncMock = vi.fn(async () => ({
   cache_hits: 0,
   elapsed_ms: 1,
 }));
+const cancelMock = vi.fn(async () => true);
+let eventListener: ((ev: Record<string, unknown>) => void) | null = null;
 
 vi.mock('../host/client', () => ({
   HostCallError: class extends Error {},
@@ -46,16 +48,24 @@ beforeEach(async () => {
   vi.stubGlobal('React', React);
   retouchApplyMock.mockClear();
   retouchSyncMock.mockClear();
+  cancelMock.mockClear();
+  eventListener = null;
   installHostPort({
     retouchApply: retouchApplyMock,
     retouchSync: retouchSyncMock,
+    cancel: cancelMock,
+    onEvent: (cb: (ev: Record<string, unknown>) => void) => {
+      eventListener = cb;
+      return () => { if (eventListener === cb) eventListener = null; };
+    },
   } as never);
   setLanguage('english');
-  settingsStore.setState({ collapsedSections: {}, settingsPage: 'general' });
+  settingsStore.setState({ collapsedSections: {}, settingsPage: 'general', aiSmartModelPath: '', aiSmartCliPath: '' });
   sessionStore.setState({
     sidecar: structuredClone(newSidecar()),
     selection: 'D:/photos/test.dng',
     engineSession: 's1',
+    hello: null,
     settingsOpen: false,
     inpaintFastModelInstalled: true,
     inpaintSmartModelInstalled: false,
@@ -63,6 +73,8 @@ beforeEach(async () => {
     retouchActive: false,
     retouchDraft: { ...RETOUCH_DRAFT_DEFAULT, strokes: [] },
     retouchBusy: false,
+    retouchProgress: null,
+    retouchActiveProgressId: null,
     retouchError: null,
     retouchHighlightId: null,
     gate: ALL_FEATURES,
@@ -149,5 +161,46 @@ describe('RetouchSection', () => {
     const delBtn = div.querySelector('[data-testid=retouch-op-delete-r-saved]') as HTMLElement;
     await act(async () => delBtn.click());
     expect(sessionStore.getState().sidecar.retouch).toBeUndefined();
+  });
+
+  it('allows selecting Smart mode when unconfigured, streams progress with Cancel, and regenerates smart ops', async () => {
+    const smartModeBtn = div.querySelector('[data-testid=retouch-mode-smart]') as HTMLButtonElement;
+    expect(smartModeBtn.disabled).toBe(false);
+    await act(async () => smartModeBtn.click());
+    expect(div.querySelector('[data-testid=retouch-smart-setup-tip]')).not.toBeNull();
+    expect(div.querySelector('[data-testid=retouch-configure-smart]')).not.toBeNull();
+
+    let resolveApply!: (value: { op_id: string; bbox: { x: number; y: number; w: number; h: number }; backend_used: string; elapsed_ms: number; cache_hit: boolean; applied_count: number }) => void;
+    retouchApplyMock.mockImplementationOnce(() => new Promise((resolve) => { resolveApply = resolve; }));
+
+    await act(async () => {
+      setRetouchActive(true);
+      startRetouchDraftStroke([0.4, 0.4]);
+    });
+    const applyBtn = div.querySelector('[data-testid=retouch-apply]') as HTMLButtonElement;
+    await act(async () => applyBtn.click());
+
+    const progressId = sessionStore.getState().retouchActiveProgressId;
+    expect(progressId).toBeTruthy();
+    await act(async () => {
+      eventListener?.({ event: 'progress', progress_id: progressId, fraction: 0.4, stage: 'Diffusion step 4/10' });
+    });
+    expect(div.querySelector('[data-testid=retouch-progress-row]')?.textContent).toContain('Diffusion step 4/10');
+    const cancelBtn = div.querySelector('[data-testid=retouch-cancel]') as HTMLButtonElement;
+    await act(async () => cancelBtn.click());
+    expect(cancelMock).toHaveBeenCalledWith('s1', progressId);
+
+    await act(async () => {
+      resolveApply({ op_id: 'r-smart', bbox: { x: 0, y: 0, w: 64, h: 64 }, backend_used: 'sd-worker', elapsed_ms: 10, cache_hit: false, applied_count: 1 });
+    });
+
+    const smartOp = sessionStore.getState().sidecar.retouch?.[0];
+    expect(smartOp?.mode).toBe('smart');
+    const regenBtn = div.querySelector(`[data-testid=retouch-op-regen-${smartOp!.id}]`) as HTMLButtonElement;
+    expect(regenBtn).not.toBeNull();
+    const prevSeed = smartOp!.seed;
+    await act(async () => regenBtn.click());
+    expect(retouchSyncMock).toHaveBeenCalledTimes(1);
+    expect(sessionStore.getState().sidecar.retouch?.[0]?.seed).not.toBe(prevSeed);
   });
 });

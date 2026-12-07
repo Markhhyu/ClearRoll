@@ -22,6 +22,7 @@ struct OrtDllInfo {
     std::string path;
     std::string version;
     std::string last_error;
+    std::vector<std::string> available_providers;
 };
 
 /// Process-wide dynamic loader for `onnxruntime.dll` (and co-located `DirectML.dll`).
@@ -48,13 +49,14 @@ private:
     std::string path_;
     std::string version_;
     std::string last_error_;
+    std::vector<std::string> available_providers_;
 };
 
 struct OrtSessionConfig {
     std::string model_path;
     std::string resources_dir;
     std::string runtime_dir;
-    std::string ep_request = "auto";  // auto | dml | cuda | cpu
+    std::string ep_request = "auto";  // auto | dml | cuda | tensorrt | openvino | cpu
     bool allow_fallback = true;
     int intra_threads = 0;            // 0 => auto from env / hardware concurrency
     int device_id = -1;               // < 0 => auto from env / 0

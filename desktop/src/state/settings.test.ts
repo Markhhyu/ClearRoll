@@ -135,4 +135,23 @@ describe('the module store', () => {
     expect(fresh.settingsStore.getState().recentFolders).toEqual(['D:/a']);
     window.localStorage.removeItem('ui2.settings');
   });
+
+  it('sanitizes and persists AI runtime EP and idle VRAM settings', async () => {
+    const bad = loadSettings(memory({ 'ui2.settings': JSON.stringify({ aiEpPreference: 'vulkan-bogus', aiIdleTimeoutSecs: -5, aiSmartCliPath: 123 }) }));
+    expect(bad.aiEpPreference).toBe('auto');
+    expect(bad.aiIdleTimeoutSecs).toBe(120);
+    expect(bad.aiSmartCliPath).toBe('');
+    expect(bad.aiSmartModelPath).toBe('');
+
+    const storage = memory();
+    const store = createSettingsStore(storage);
+    store.getState().set('aiEpPreference', 'dml');
+    store.getState().set('aiIdleTimeoutSecs', 0);
+    store.getState().set('aiSmartModelPath', 'D:/models/powerpaint.gguf');
+    await Promise.resolve();
+    const reloaded = createSettingsStore(storage).getState();
+    expect(reloaded.aiEpPreference).toBe('dml');
+    expect(reloaded.aiIdleTimeoutSecs).toBe(0);
+    expect(reloaded.aiSmartModelPath).toBe('D:/models/powerpaint.gguf');
+  });
 });

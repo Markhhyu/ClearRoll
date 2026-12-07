@@ -178,6 +178,11 @@ function stage() {
   mkdirSync(bin, { recursive: true });
   const ext = t.exe.endsWith('.exe') ? '.exe' : '';
   cpSync(exe, join(bin, `clearroll-host-${t.triple}${ext}`));
+  const smartWorkerName = `clearroll-inpaint-worker${ext}`;
+  const smartWorkerSrc = join(t.hostDir, smartWorkerName);
+  if (existsSync(smartWorkerSrc)) {
+    cpSync(smartWorkerSrc, join(staging, smartWorkerName));
+  }
   cpSync(join(t.hostDir, 'engine'), join(staging, 'engine'), {
     recursive: true,
     filter: (src) => !src.replaceAll('\\', '/').toLowerCase().endsWith('.onnx'),

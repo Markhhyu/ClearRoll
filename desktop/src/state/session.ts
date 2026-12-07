@@ -245,6 +245,8 @@ const {
   clearRetouchDraft,
   setRetouchHighlight,
   applyRetouchDraft,
+  cancelRetouch,
+  regenerateRetouchOp,
   toggleRetouchOp,
   deleteRetouchOp,
   clearAllRetouchOps,
@@ -271,6 +273,8 @@ export {
   clearRetouchDraft,
   setRetouchHighlight,
   applyRetouchDraft,
+  cancelRetouch,
+  regenerateRetouchOp,
   toggleRetouchOp,
   deleteRetouchOp,
   clearAllRetouchOps,
@@ -2084,6 +2088,8 @@ export async function select(path: string, options: { externalReload?: boolean; 
     retouchActive: false,
     retouchDraft: { ...get().retouchDraft, strokes: [], erase: RETOUCH_DRAFT_DEFAULT.erase },
     retouchBusy: false,
+    retouchProgress: null,
+    retouchActiveProgressId: null,
     retouchError: null,
     retouchHighlightId: null,
     picked: get().picked.includes(path) ? get().picked : [path],
@@ -2574,6 +2580,7 @@ function takeHostState(st: HostState) {
     // A new host (first start or a restart): re-open the frame from its sidecar.
     if (lastReadyHello !== st.hello) {
       lastReadyHello = st.hello;
+      void syncAiRuntimeFromSettings();
       const sel = get().selection;
       if (sel && !get().engineSession) {
         const gen = frameOpen.begin();
@@ -2669,6 +2676,37 @@ export async function boot() {
 }
 
 /** For tests and the export run. */
+export async function syncAiRuntimeFromSettings(): Promise<void> {
+  const api = hostPort();
+  if (!api.configureAiRuntime || get().hostState.phase !== 'ready') return;
+  const st = settingsStore.getState();
+  try {
+    const res = await api.configureAiRuntime({
+      ep_preference: st.aiEpPreference,
+      idle_timeout_secs: st.aiIdleTimeoutSecs,
+      smart_cli_path: st.aiSmartCliPath.trim(),
+      smart_model_path: st.aiSmartModelPath.trim(),
+    });
+    const curHello = get().hello;
+    if (curHello && res?.ai_runtime) {
+      set({ hello: { ...curHello, ai_runtime: res.ai_runtime } });
+    }
+  } catch {
+    /* keep session flowing if older/mock host rejects */
+  }
+}
+
+settingsStore.subscribe((next, prev) => {
+  if (
+    next.aiEpPreference !== prev.aiEpPreference
+    || next.aiIdleTimeoutSecs !== prev.aiIdleTimeoutSecs
+    || next.aiSmartCliPath !== prev.aiSmartCliPath
+    || next.aiSmartModelPath !== prev.aiSmartModelPath
+  ) {
+    void syncAiRuntimeFromSettings();
+  }
+});
+
 export function _internals() {
   return { get, set };
 }

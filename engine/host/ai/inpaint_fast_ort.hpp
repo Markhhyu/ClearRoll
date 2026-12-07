@@ -24,6 +24,12 @@ struct FastInpaintOutput {
     double infer_ms = 0.0;
 };
 
+/// Runs feed-forward ONNX inpainting via `AiRuntime` for `task` (`"inpaint-fast"` or `"inpaint-smart"`).
+bool run_onnx_inpaint(const std::string& task,
+                      const FastInpaintInput& input,
+                      FastInpaintOutput& out,
+                      std::string& error);
+
 /// Runs Tier-1 fast inpainting via `AiRuntime` task `"inpaint-fast"`.
 /// Returns false (with a clear user-facing error) when no model pack is installed.
 bool run_fast_inpaint(const FastInpaintInput& input, FastInpaintOutput& out, std::string& error);

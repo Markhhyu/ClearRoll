@@ -32,16 +32,79 @@ void AiRuntime::configure_runtime_dir(const std::string& runtime_dir) {
 }
 
 void AiRuntime::configure_smart_worker(const std::string& worker_path) {
-    std::string smart_model;
+    std::string effective_model;
+    std::string effective_cli;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         smart_worker_path_ = worker_path;
-        auto it = tasks_.find("inpaint-smart");
-        if (it != tasks_.end() && it->second->has_spec) {
-            smart_model = it->second->spec.model_path;
+        effective_model = !smart_override_model_path_.empty() ? smart_override_model_path_ : smart_pack_model_path_;
+        effective_cli = !smart_override_cli_path_.empty() ? smart_override_cli_path_ : smart_pack_cli_path_;
+    }
+    smart_worker_.configure(worker_path, effective_model);
+    smart_worker_.configure_cli(effective_cli);
+}
+
+void AiRuntime::configure_runtime(const AiRuntimeConfig& cfg) {
+    bool reset_ort_sessions = false;
+    std::vector<std::shared_ptr<TaskEntry>> snapshot;
+    std::string worker_path;
+    std::string effective_model;
+    std::string effective_cli;
+    bool update_worker = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!cfg.ep_preference.empty()) {
+            const std::string norm = OrtSessionWrapper::normalize_ep(cfg.ep_preference);
+            if (norm != ep_preference_) {
+                ep_preference_ = norm;
+                reset_ort_sessions = true;
+            }
+        }
+        if (cfg.idle_timeout_secs >= 0) {
+            idle_timeout_secs_ = cfg.idle_timeout_secs == 0 ? 0 : std::clamp(cfg.idle_timeout_secs, 1, 86400);
+        }
+        if (cfg.device_id >= -1 && cfg.device_id <= 15 && cfg.device_id != device_id_) {
+            device_id_ = cfg.device_id;
+            reset_ort_sessions = true;
+        }
+        if (cfg.intra_threads >= -1 && cfg.intra_threads <= 256 && cfg.intra_threads != intra_threads_) {
+            intra_threads_ = cfg.intra_threads;
+            reset_ort_sessions = true;
+        }
+        if (!cfg.smart_worker_path.empty() && cfg.smart_worker_path != smart_worker_path_) {
+            smart_worker_path_ = cfg.smart_worker_path;
+            update_worker = true;
+        }
+        if (cfg.update_smart_cli) {
+            smart_override_cli_path_ = cfg.smart_cli_path;
+            update_worker = true;
+        }
+        if (cfg.update_smart_model) {
+            smart_override_model_path_ = cfg.smart_model_path;
+            update_worker = true;
+        }
+        worker_path = smart_worker_path_;
+        effective_model = !smart_override_model_path_.empty() ? smart_override_model_path_ : smart_pack_model_path_;
+        effective_cli = !smart_override_cli_path_.empty() ? smart_override_cli_path_ : smart_pack_cli_path_;
+        if (reset_ort_sessions) {
+            snapshot.reserve(tasks_.size());
+            for (const auto& kv : tasks_) snapshot.push_back(kv.second);
         }
     }
-    smart_worker_.configure(worker_path, smart_model);
+    if (reset_ort_sessions) {
+        for (const auto& entry : snapshot) {
+            std::lock_guard<std::mutex> run_lock(entry->run_mutex);
+            if (entry->session) {
+                entry->session->release();
+                entry->session.reset();
+                entry->last_status = entry->has_spec ? "reconfigured (reopen pending)" : "not configured";
+            }
+        }
+    }
+    if (update_worker) {
+        smart_worker_.configure(worker_path, effective_model);
+        smart_worker_.configure_cli(effective_cli);
+    }
 }
 
 void AiRuntime::set_task_model(const AiModelSpec& spec) {
@@ -77,7 +140,17 @@ void AiRuntime::set_task_model(const AiModelSpec& spec) {
     }
 
     if (is_smart) {
-        smart_worker_.set_default_model(spec.model_path);
+        std::string effective_model;
+        std::string effective_cli;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            smart_pack_model_path_ = spec.model_path;
+            smart_pack_cli_path_ = spec.cli_path;
+            effective_model = !smart_override_model_path_.empty() ? smart_override_model_path_ : smart_pack_model_path_;
+            effective_cli = !smart_override_cli_path_.empty() ? smart_override_cli_path_ : smart_pack_cli_path_;
+        }
+        smart_worker_.set_default_model(effective_model);
+        smart_worker_.configure_cli(effective_cli);
     }
 }
 
@@ -101,8 +174,20 @@ void AiRuntime::clear_task_model(const std::string& task) {
         entry->last_status = task + " model cleared";
     }
     if (task == "inpaint-smart") {
-        smart_worker_.set_default_model({});
-        smart_worker_.shutdown();
+        std::string effective_model;
+        std::string effective_cli;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            smart_pack_model_path_.clear();
+            smart_pack_cli_path_.clear();
+            effective_model = smart_override_model_path_;
+            effective_cli = smart_override_cli_path_;
+        }
+        smart_worker_.set_default_model(effective_model);
+        smart_worker_.configure_cli(effective_cli);
+        if (effective_model.empty()) {
+            smart_worker_.shutdown();
+        }
     }
 }
 
@@ -155,6 +240,34 @@ std::string AiRuntime::task_model_path(const std::string& task) const {
     }
     std::lock_guard<std::mutex> run_lock(entry->run_mutex);
     return entry->has_spec ? entry->spec.model_path : std::string{};
+}
+
+std::string AiRuntime::task_backend(const std::string& task) const {
+    std::shared_ptr<TaskEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = tasks_.find(task);
+        if (it == tasks_.end()) return task == "inpaint-smart" ? std::string("sd-worker") : std::string("onnx");
+        entry = it->second;
+    }
+    std::lock_guard<std::mutex> run_lock(entry->run_mutex);
+    if (entry->has_spec && !entry->spec.backend.empty()) return entry->spec.backend;
+    return task == "inpaint-smart" ? std::string("sd-worker") : std::string("onnx");
+}
+
+std::string AiRuntime::effective_ep_preference() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return ep_preference_.empty() ? OrtSessionWrapper::default_ep_request() : ep_preference_;
+}
+
+int AiRuntime::effective_device_id() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return device_id_ >= 0 ? device_id_ : OrtSessionWrapper::default_device_id();
+}
+
+int AiRuntime::effective_intra_threads() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return intra_threads_ > 0 ? intra_threads_ : OrtSessionWrapper::default_intra_threads();
 }
 
 std::string AiRuntime::task_status(const std::string& task) const {
@@ -212,8 +325,10 @@ bool AiRuntime::ensure_entry_open_locked(const std::string& task,
     cfg.model_path = model_path;
     cfg.resources_dir = resources;
     cfg.runtime_dir = !entry.spec.runtime_dir.empty() ? entry.spec.runtime_dir : global_runtime_dir;
-    cfg.ep_request = OrtSessionWrapper::default_ep_request();
+    cfg.ep_request = effective_ep_preference();
     cfg.allow_fallback = true;
+    cfg.intra_threads = effective_intra_threads();
+    cfg.device_id = effective_device_id();
     cfg.log_tag = "clearroll-" + task;
 
     if (!entry.session->open(cfg, error)) {
@@ -263,11 +378,15 @@ bool AiRuntime::with_ort_session(const std::string& task,
 }
 
 std::chrono::seconds AiRuntime::default_idle_timeout() const {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (idle_timeout_secs_ >= 0) return std::chrono::seconds(idle_timeout_secs_);
+    }
     const char* env = std::getenv("CLEARROLL_AI_IDLE_SECS");
     if (env && *env) {
         char* end = nullptr;
         const unsigned long parsed = std::strtoul(env, &end, 10);
-        if (end != env && *end == '\0' && parsed >= 1 && parsed <= 86400) {
+        if (end != env && *end == '\0' && parsed <= 86400) {
             return std::chrono::seconds(parsed);
         }
     }
@@ -300,7 +419,9 @@ bool AiRuntime::unload_task(const std::string& task) {
 }
 
 size_t AiRuntime::unload_idle() {
-    return unload_idle(default_idle_timeout());
+    const auto timeout = default_idle_timeout();
+    if (timeout <= std::chrono::seconds::zero()) return 0;
+    return unload_idle(timeout);
 }
 
 size_t AiRuntime::unload_idle(std::chrono::seconds max_idle) {
@@ -351,7 +472,13 @@ spk::Json AiRuntime::capabilities_json() const {
     spk::Json out = spk::Json::object();
     out.set("ort_loaded", spk::Json(dll.loaded));
     if (!dll.version.empty()) out.set("ort_version", spk::Json(dll.version));
-    out.set("ep_preference", spk::Json(OrtSessionWrapper::default_ep_request()));
+    spk::Json avail = spk::Json::array();
+    for (const auto& p : dll.available_providers) avail.push(spk::Json(p));
+    out.set("available_providers", std::move(avail));
+    out.set("ep_preference", spk::Json(effective_ep_preference()));
+    out.set("idle_timeout_secs", spk::Json(double(default_idle_timeout().count())));
+    out.set("device_id", spk::Json(double(effective_device_id())));
+    out.set("intra_threads", spk::Json(double(effective_intra_threads())));
     spk::Json arr = spk::Json::array();
     for (const auto& t : configured) arr.push(spk::Json(t));
     out.set("configured_tasks", std::move(arr));
@@ -396,8 +523,13 @@ spk::Json AiRuntime::status_json() const {
     out.set("ort_loaded", spk::Json(dll.loaded));
     if (!dll.version.empty()) out.set("ort_version", spk::Json(dll.version));
     out.set("ort_dll_path", spk::Json(dll.path));
+    spk::Json avail = spk::Json::array();
+    for (const auto& p : dll.available_providers) avail.push(spk::Json(p));
+    out.set("available_providers", std::move(avail));
     out.set("idle_timeout_secs", spk::Json(double(default_idle_timeout().count())));
-    out.set("ep_preference", spk::Json(OrtSessionWrapper::default_ep_request()));
+    out.set("ep_preference", spk::Json(effective_ep_preference()));
+    out.set("device_id", spk::Json(double(effective_device_id())));
+    out.set("intra_threads", spk::Json(double(effective_intra_threads())));
     out.set("tasks", std::move(tasks));
     out.set("smart_worker", smart_worker_.status_json());
     return out;

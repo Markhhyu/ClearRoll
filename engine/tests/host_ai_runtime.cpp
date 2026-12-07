@@ -21,9 +21,42 @@ void test_normalize_ep() {
     using spkhost::ai::OrtSessionWrapper;
     require(OrtSessionWrapper::normalize_ep("cpu") == "cpu", "cpu ep");
     require(OrtSessionWrapper::normalize_ep("DML") == "dml", "DML uppercase");
+    require(OrtSessionWrapper::normalize_ep("DirectML") == "dml", "DirectML alias");
     require(OrtSessionWrapper::normalize_ep("CuDa") == "cuda", "CUDA mixed case");
+    require(OrtSessionWrapper::normalize_ep("TensorRT") == "tensorrt", "TensorRT ep");
+    require(OrtSessionWrapper::normalize_ep("trt") == "tensorrt", "trt alias");
+    require(OrtSessionWrapper::normalize_ep("OpenVINO") == "openvino", "OpenVINO ep");
+    require(OrtSessionWrapper::normalize_ep("ov") == "openvino", "ov alias");
     require(OrtSessionWrapper::normalize_ep("auto") == "auto", "auto ep");
     require(OrtSessionWrapper::normalize_ep("unknown") == "auto", "unknown ep fallback");
+}
+
+void test_runtime_config_updates() {
+    using namespace spkhost::ai;
+    auto& rt = AiRuntime::instance();
+    AiRuntimeConfig cfg;
+    cfg.ep_preference = "TensorRT";
+    cfg.idle_timeout_secs = 0;
+    cfg.device_id = 1;
+    cfg.intra_threads = 6;
+    rt.configure_runtime(cfg);
+
+    require(rt.effective_ep_preference() == "tensorrt", "effective EP updated");
+    require(rt.effective_device_id() == 1, "effective device_id updated");
+    require(rt.effective_intra_threads() == 6, "effective intra_threads updated");
+    require(rt.default_idle_timeout() == std::chrono::seconds::zero(), "0 disables auto-evict");
+
+    const spk::Json caps = rt.capabilities_json();
+    require(caps.at("ep_preference").as_string() == "tensorrt", "caps reports ep_preference");
+    require(caps.has("available_providers"), "caps exposes available_providers array");
+    require(rt.task_backend("inpaint-smart") == "sd-worker", "inpaint-smart defaults to sd-worker");
+
+    AiRuntimeConfig reset;
+    reset.ep_preference = "auto";
+    reset.idle_timeout_secs = 90;
+    reset.device_id = 0;
+    reset.intra_threads = 0;
+    rt.configure_runtime(reset);
 }
 
 void test_runtime_task_lifecycle() {
@@ -106,6 +139,7 @@ void test_smart_worker_stub() {
 int main() {
     try {
         test_normalize_ep();
+        test_runtime_config_updates();
         test_runtime_task_lifecycle();
         test_smart_worker_stub();
         std::cout << "host_ai_runtime tests passed\n";

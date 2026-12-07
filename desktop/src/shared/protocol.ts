@@ -120,13 +120,67 @@ export interface HelloResult {
 }
 
 export type AiModelTask = 'subject-segmentation' | 'inpaint-fast' | 'inpaint-smart';
+export type AiEpPreference = 'auto' | 'dml' | 'cuda' | 'tensorrt' | 'openvino' | 'cpu';
 
 export interface AiRuntimeCapabilities {
   ort_loaded: boolean;
   ort_version?: string;
-  ep_preference?: string;
+  ep_preference?: AiEpPreference | string;
+  available_providers?: string[];
+  idle_timeout_secs?: number;
+  device_id?: number;
+  intra_threads?: number;
   configured_tasks: string[];
   smart_worker_configured: boolean;
+}
+
+export interface AiRuntimeConfigPatch {
+  ep_preference?: AiEpPreference;
+  idle_timeout_secs?: number;
+  device_id?: number;
+  intra_threads?: number;
+  smart_worker_path?: string;
+  smart_cli_path?: string;
+  smart_model_path?: string;
+}
+
+export interface AiRuntimeTaskStatus {
+  configured: boolean;
+  loaded: boolean;
+  available: boolean;
+  backend: string;
+  precision?: string;
+  pack_id?: string;
+  provider?: string;
+  model_path?: string;
+  status: string;
+}
+
+export interface AiRuntimeSmartWorkerStatus {
+  configured: boolean;
+  running: boolean;
+  worker_path?: string;
+  cli_path?: string;
+  model_path?: string;
+  status: string;
+}
+
+export interface AiRuntimeStatus {
+  ort_loaded: boolean;
+  ort_version?: string;
+  ort_dll_path?: string;
+  available_providers?: string[];
+  idle_timeout_secs: number;
+  ep_preference: string;
+  device_id: number;
+  intra_threads: number;
+  tasks: Record<string, AiRuntimeTaskStatus>;
+  smart_worker: AiRuntimeSmartWorkerStatus;
+}
+
+export interface AiUnloadResult {
+  unloaded: number;
+  ai: AiRuntimeStatus;
 }
 
 export interface RetouchApplyResult {

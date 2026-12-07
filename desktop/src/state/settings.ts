@@ -15,6 +15,10 @@ import { RENDER_PREFERENCES_DEFAULT, renderPreferences } from '@shared/renderPre
 import { NEW_PHOTO_DEFAULTS, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
 import { DEFAULT_INSTANT_PAPER, INSTANT_DATE_STYLES, INSTANT_PAPER_STYLES, type InstantDateStyle } from '@shared/instantFrame';
 import { DEFAULT_THEME, isThemeId, type ThemeId } from '@shared/theme';
+import type { AiEpPreference } from '@shared/protocol';
+
+export const AI_EP_PREFERENCES: readonly AiEpPreference[] = ['auto', 'dml', 'cuda', 'tensorrt', 'openvino', 'cpu'];
+export const AI_IDLE_TIMEOUT_OPTIONS: readonly number[] = [0, 30, 60, 120, 300, 600];
 
 export type InterfaceScale = 100 | 115 | 130;
 export const INTERFACE_SCALES: InterfaceScale[] = [100, 115, 130];
@@ -83,6 +87,10 @@ export interface Settings extends NewPhotoDefaults {
   /** Folders opened most recently, newest first (File › Open Recent). */
   recentFolders: string[];
   settingsPage: 'general' | 'rendering' | 'memory' | 'diagnostics' | 'agents' | 'packs';
+  aiEpPreference: AiEpPreference;
+  aiIdleTimeoutSecs: number;
+  aiSmartCliPath: string;
+  aiSmartModelPath: string;
 }
 
 export const SETTINGS_DEFAULT: Settings = {
@@ -124,6 +132,10 @@ export const SETTINGS_DEFAULT: Settings = {
   lastFolder: null,
   recentFolders: [],
   settingsPage: 'general',
+  aiEpPreference: 'auto',
+  aiIdleTimeoutSecs: 120,
+  aiSmartCliPath: '',
+  aiSmartModelPath: '',
 };
 
 const KEY = 'ui2.settings';
@@ -162,6 +174,12 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     if (!Number.isInteger(s.instantDevelopmentRun) || s.instantDevelopmentRun < 0) s.instantDevelopmentRun = 0;
     if (!Number.isInteger(s.libraryThumbSize) || s.libraryThumbSize < 96 || s.libraryThumbSize > 240) s.libraryThumbSize = SETTINGS_DEFAULT.libraryThumbSize;
   if (!['general', 'rendering', 'memory', 'diagnostics', 'agents', 'packs'].includes(s.settingsPage)) s.settingsPage = 'general';
+    if (!AI_EP_PREFERENCES.includes(s.aiEpPreference)) s.aiEpPreference = SETTINGS_DEFAULT.aiEpPreference;
+    if (!Number.isInteger(s.aiIdleTimeoutSecs) || s.aiIdleTimeoutSecs < 0 || s.aiIdleTimeoutSecs > 86400) {
+      s.aiIdleTimeoutSecs = SETTINGS_DEFAULT.aiIdleTimeoutSecs;
+    }
+    if (typeof s.aiSmartCliPath !== 'string') s.aiSmartCliPath = '';
+    if (typeof s.aiSmartModelPath !== 'string') s.aiSmartModelPath = '';
     s.recentFolders = (Array.isArray(s.recentFolders) ? s.recentFolders : [])
       .filter((p): p is string => typeof p === 'string' && p.length > 0).slice(0, RECENT_FOLDERS_MAX);
     return s;

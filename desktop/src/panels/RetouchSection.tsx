@@ -5,12 +5,14 @@ import type { RetouchOp } from '@shared/retouch';
 import { ScrubSlider, Section, ToggleRow } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
 import { useI18n } from '../i18n';
-import { settingsStore } from '../state/settings';
+import { settingsStore, useSettings } from '../state/settings';
 import {
   applyRetouchDraft,
+  cancelRetouch,
   clearAllRetouchOps,
   clearRetouchDraft,
   deleteRetouchOp,
+  regenerateRetouchOp,
   setPages,
   setRetouchActive,
   setRetouchHighlight,
@@ -30,10 +32,14 @@ export function RetouchSection() {
   const active = useSession((s) => s.retouchActive);
   const draft = useSession((s) => s.retouchDraft);
   const busy = useSession((s) => s.retouchBusy);
+  const progress = useSession((s) => s.retouchProgress);
   const error = useSession((s) => s.retouchError);
+  const hello = useSession((s) => s.hello);
   const fastInstalled = useSession((s) => s.inpaintFastModelInstalled);
   const smartInstalled = useSession((s) => s.inpaintSmartModelInstalled);
   const segInstalled = useSession((s) => s.segmentationModelInstalled);
+  const aiSmartModelPath = useSettings((s) => s.aiSmartModelPath);
+  const smartReady = smartInstalled || Boolean(aiSmartModelPath.trim()) || Boolean(hello?.ai_runtime?.smart_worker_configured);
 
   const positiveStrokes = draft.strokes.filter((s) => !s.erase).length;
   const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -71,12 +77,8 @@ export function RetouchSection() {
               type="button"
               className={'btn' + (draft.mode === 'smart' ? ' is-primary' : '')}
               data-testid="retouch-mode-smart"
-              disabled={busy || !smartInstalled}
-              title={
-                smartInstalled
-                  ? tz('Generative complex removal (crowds, shadows)', '复杂场景生成移除（人群/大垃圾堆/去阴影）')
-                  : tz('Smart removal engine pack will be available in Phase 2.', '复杂场景智能移除引擎包将在 Phase 2 提供。')
-              }
+              disabled={busy}
+              title={tz('Generative complex removal (crowds, shadows)', '复杂场景生成移除（人群/大垃圾堆/去阴影）')}
               onClick={() => updateRetouchDraft({ mode: 'smart' })}
             >
               {tz('Smart erase', '智能移除')}
@@ -105,6 +107,28 @@ export function RetouchSection() {
             </div>
           )}
 
+          {draft.mode === 'smart' && !smartReady && (
+            <div className="inline-action-tip" data-testid="retouch-smart-setup-tip" style={{ marginBottom: 6 }}>
+              <button
+                type="button"
+                className="btn"
+                data-testid="retouch-configure-smart"
+                onClick={() => {
+                  settingsStore.getState().set('settingsPage', 'rendering');
+                  setPages({ settingsOpen: true });
+                }}
+              >
+                {tz('Configure smart engine', '配置智能引擎')}
+              </button>
+              <HelpTip
+                text={tz(
+                  'Install an inpaint-smart GGUF model pack or set your local sd-cli + GGUF model path in Settings → Rendering.',
+                  '在「设置 → 渲染」配置本地 sd-cli 与 GGUF/safetensors 权重，或在「插件包」安装智能移除模型包。',
+                )}
+              />
+            </div>
+          )}
+
           <div className="local-add-row" style={{ marginBottom: 6 }}>
             <button
               type="button"
@@ -128,6 +152,27 @@ export function RetouchSection() {
                 : tz(`Apply removal (${positiveStrokes})`, `应用消除 (${positiveStrokes})`)}
             </button>
           </div>
+
+          {busy && (
+            <div className="local-add-row" data-testid="retouch-progress-row" style={{ marginBottom: 6, alignItems: 'center', gap: 6 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="caption" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {progress?.stage || tz('Removing…', '正在移除…')} {progress ? `${Math.round(progress.fraction * 100)}%` : ''}
+                </div>
+                <div style={{ height: 4, background: 'var(--bg-subtle, rgba(255,255,255,0.12))', borderRadius: 2, overflow: 'hidden', marginTop: 2 }}>
+                  <div style={{ width: `${Math.round((progress?.fraction ?? 0) * 100)}%`, height: '100%', background: 'var(--accent, #3b82f6)' }} />
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                data-testid="retouch-cancel"
+                onClick={() => { void cancelRetouch(); }}
+              >
+                {tz('Cancel', '取消')}
+              </button>
+            </div>
+          )}
 
           <div className="local-add-row" style={{ marginBottom: 6 }}>
             <button
@@ -222,6 +267,19 @@ export function RetouchSection() {
                   <span className="local-chip-label">
                     {`#${index + 1} ${op.mode === 'smart' ? tz('Smart', '智能') : tz('Fast', '快速')} (${op.strokes.filter((s) => !s.erase).length})`}
                   </span>
+                  {op.mode === 'smart' && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      data-testid={`retouch-op-regen-${op.id}`}
+                      title={tz('Try a different fill (new seed)', '换一个生成结果（新随机种子）')}
+                      disabled={busy}
+                      onClick={() => { void regenerateRetouchOp(op.id); }}
+                      style={{ width: 20, height: 18 }}
+                    >
+                      ↻
+                    </button>
+                  )}
                   <span
                     className="local-chip-remove"
                     data-testid={`retouch-op-delete-${op.id}`}

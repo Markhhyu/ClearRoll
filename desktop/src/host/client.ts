@@ -4,6 +4,10 @@
 // whether the host is the C++ engine, the stdio mock or the in-page shim.
 
 import type {
+  AiRuntimeCapabilities,
+  AiRuntimeConfigPatch,
+  AiRuntimeStatus,
+  AiUnloadResult,
   FileMetadata,
   HelloResult,
   HostState,
@@ -236,6 +240,15 @@ export class Host {
   }
   async retouchSync(session: string, ops: Record<string, unknown>[]): Promise<RetouchSyncResult> {
     return (await this.call<RetouchSyncResult>('retouch_sync', { session, ops }, 300_000)).result;
+  }
+  async configureAiRuntime(patch: AiRuntimeConfigPatch): Promise<{ ai: AiRuntimeStatus; ai_runtime: AiRuntimeCapabilities }> {
+    return (await this.call<{ ai: AiRuntimeStatus; ai_runtime: AiRuntimeCapabilities }>('configure_ai_runtime', patch as Record<string, unknown>)).result;
+  }
+  async aiRuntimeStatus(): Promise<AiRuntimeStatus> {
+    return (await this.call<AiRuntimeStatus>('ai_runtime_status')).result;
+  }
+  async aiUnload(task?: string): Promise<AiUnloadResult> {
+    return (await this.call<AiUnloadResult>('ai_unload', task ? { task } : {})).result;
   }
 }
 

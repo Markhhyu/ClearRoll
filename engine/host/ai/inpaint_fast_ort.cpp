@@ -216,20 +216,27 @@ bool validate_input(const FastInpaintInput& input, std::string& error) {
 
 }  // namespace
 
-bool run_fast_inpaint(const FastInpaintInput& input, FastInpaintOutput& out, std::string& error) {
+bool run_onnx_inpaint(const std::string& task,
+                      const FastInpaintInput& input,
+                      FastInpaintOutput& out,
+                      std::string& error) {
     if (!validate_input(input, error)) return false;
     auto& rt = AiRuntime::instance();
-    if (!rt.has_task_model("inpaint-fast")) {
-        error = "inpaint-fast model pack is not installed";
+    if (!rt.has_task_model(task)) {
+        error = task + " model pack is not installed";
         return false;
     }
     return rt.with_ort_session(
-        "inpaint-fast",
+        task,
         {},
         [&](OrtSessionWrapper& session, std::string& run_error) {
             return execute_lama_session(session, input, out, run_error);
         },
         error);
+}
+
+bool run_fast_inpaint(const FastInpaintInput& input, FastInpaintOutput& out, std::string& error) {
+    return run_onnx_inpaint("inpaint-fast", input, out, error);
 }
 
 bool run_fast_inpaint_with_model(const std::string& model_path,

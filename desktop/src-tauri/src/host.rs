@@ -220,6 +220,9 @@ impl HostManager {
             if let Some(ref p) = m.precision {
                 entry.insert("precision".into(), json!(p));
             }
+            if let Some(ref cli) = m.cli_path {
+                entry.insert("cli_path".into(), json!(cli.to_string_lossy().into_owned()));
+            }
             entry.insert("pack_id".into(), json!(m.pack_id));
             map.insert(m.task.clone(), Value::Object(entry));
         }

@@ -568,7 +568,7 @@ Json m_hello(const Request&) {
     for (const char* m : {"hello", "ping", "shutdown", "params_schema", "print_lut_catalog", "memory_report",
                           "probe", "thumbnail", "open", "redecode", "close", "set_params", "get_params", "solve", "render",
                           "scene_latitude", "overscan_geometry", "preview_stock_lut", "cancel", "progress", "open_pair", "update_pair",
-                          "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model", "configure_ai_models", "ai_unload", "retouch_apply", "retouch_sync"})
+                          "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model", "configure_ai_models", "configure_ai_runtime", "ai_runtime_status", "ai_unload", "retouch_apply", "retouch_sync"})
         methods.push(str(m));
     if (!g_pipeline_enabled) methods.push(str("prefetch"));
     r.set("methods", std::move(methods));
@@ -3356,6 +3356,7 @@ void dispatch(const Request& q) {
                     spec.precision = optional_string(val, "precision", "");
                     spec.pack_id = optional_string(val, "pack_id", "");
                     spec.runtime_dir = optional_string(val, "runtime_dir", "");
+                    spec.cli_path = optional_string(val, "cli_path", "");
                 }
                 if (!spec.model_path.empty()) specs.push_back(std::move(spec));
             }
@@ -3367,6 +3368,35 @@ void dispatch(const Request& q) {
         spkhost::ai::AiRuntime::instance().apply_models_config(specs, runtime_dir, worker_path);
         result = Json::object();
         result.set("ai_runtime", spkhost::ai::AiRuntime::instance().capabilities_json());
+    }
+    else if (m == "configure_ai_runtime") {
+        spkhost::ai::AiRuntimeConfig cfg;
+        cfg.ep_preference = optional_string(q.params, "ep_preference", "");
+        if (q.params.has("idle_timeout_secs") && q.params.at("idle_timeout_secs").is_number()) {
+            cfg.idle_timeout_secs = q.params.at("idle_timeout_secs").as_int(-1);
+        }
+        if (q.params.has("device_id") && q.params.at("device_id").is_number()) {
+            cfg.device_id = q.params.at("device_id").as_int(-1);
+        }
+        if (q.params.has("intra_threads") && q.params.at("intra_threads").is_number()) {
+            cfg.intra_threads = q.params.at("intra_threads").as_int(-1);
+        }
+        cfg.smart_worker_path = optional_string(q.params, "smart_worker_path", "");
+        if (q.params.has("smart_cli_path") && q.params.at("smart_cli_path").is_string()) {
+            cfg.update_smart_cli = true;
+            cfg.smart_cli_path = q.params.at("smart_cli_path").as_string();
+        }
+        if (q.params.has("smart_model_path") && q.params.at("smart_model_path").is_string()) {
+            cfg.update_smart_model = true;
+            cfg.smart_model_path = q.params.at("smart_model_path").as_string();
+        }
+        spkhost::ai::AiRuntime::instance().configure_runtime(cfg);
+        result = Json::object();
+        result.set("ai", spkhost::ai::AiRuntime::instance().status_json());
+        result.set("ai_runtime", spkhost::ai::AiRuntime::instance().capabilities_json());
+    }
+    else if (m == "ai_runtime_status") {
+        result = spkhost::ai::AiRuntime::instance().status_json();
     }
     else if (m == "ai_unload") {
         const std::string task = optional_string(q.params, "task", "");
@@ -3803,6 +3833,21 @@ int main(int argc, char** argv) {
     if (resources.empty()) resources = path_utf8(executable_dir(argv[0]) / "engine");
     g.resources = utf8_path(resources);
     spkhost::configure_subject_segmenter(path_utf8(g.resources));
+    {
+#ifdef _WIN32
+        constexpr const char* kWorkerName = "clearroll-inpaint-worker.exe";
+#else
+        constexpr const char* kWorkerName = "clearroll-inpaint-worker";
+#endif
+        std::error_code ec;
+        const fs::path beside_exe = executable_dir(argv[0]) / kWorkerName;
+        const fs::path beside_res = g.resources.parent_path() / kWorkerName;
+        if (fs::is_regular_file(beside_exe, ec)) {
+            spkhost::ai::AiRuntime::instance().configure_smart_worker(path_utf8(beside_exe));
+        } else if (fs::is_regular_file(beside_res, ec)) {
+            spkhost::ai::AiRuntime::instance().configure_smart_worker(path_utf8(beside_res));
+        }
+    }
     if (const char* cache_env = std::getenv("CLEARROLL_RETOUCH_CACHE_DIR")) {
         if (*cache_env) g.retouch_cache.set_root_dir(cache_env);
     }

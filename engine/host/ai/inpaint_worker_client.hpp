@@ -32,7 +32,12 @@ struct InpaintRoiRequest {
     std::vector<uint8_t> mask;      // width * height, 0 = keep, 255 = remove
     uint32_t seed = 0;
     float feather = 0.25f;
+    int steps = 20;
+    float cfg_scale = 6.5f;
+    std::string prompt;
+    std::string negative_prompt;
     std::string model_path;
+    std::string cli_path;
     std::string lora_path;
     std::function<void(float fraction, const std::string& stage)> on_progress;
     std::atomic<bool>* cancel_flag = nullptr;
@@ -54,6 +59,8 @@ public:
 
     void configure(const std::string& worker_exe_path, const std::string& default_model_path);
     void set_default_model(const std::string& default_model_path);
+    void configure_cli(const std::string& cli_path);
+    std::string default_cli() const;
 
     bool is_configured() const;
     bool is_running() const;
@@ -65,12 +72,18 @@ public:
     spk::Json status_json() const;
 
 private:
+    struct ProcessHandle;
+    bool ensure_started_locked(std::string& error);
+    void stop_process_locked();
+
     mutable std::mutex mutex_;
     std::string worker_exe_path_;
     std::string default_model_path_;
+    std::string default_cli_path_;
     std::string status_ = "not configured";
     bool running_ = false;
     std::chrono::steady_clock::time_point last_used_{};
+    ProcessHandle* proc_ = nullptr;
 };
 
 }  // namespace spkhost::ai

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { AiRuntimeStatus } from '@shared/protocol';
 import { host } from '../host/client';
 import { inTauri } from '../host/transport';
 import { platform } from '../platform';
@@ -19,6 +20,7 @@ type MemoryReport = { total_bytes?: number; suspended_bytes?: number; pool?: { f
 
 export function MemorySettings() {
   const [memory, setMemory] = useState<MemoryReport | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiRuntimeStatus | null>(null);
   const [cache, setCache] = useState<DisplayCacheStatus | null>(null);
   const [cacheLoading, setCacheLoading] = useState(true);
   const [limit, setLimit] = useState('16');
@@ -32,7 +34,11 @@ export function MemorySettings() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       const revision = cacheRevision.current;
-      const results = await Promise.allSettled([host().memoryReport(), displayCacheStatus()]);
+      const client = host();
+      const aiPromise = Promise.resolve(
+        typeof client.aiRuntimeStatus === 'function' ? client.aiRuntimeStatus() : null,
+      ).catch(() => null);
+      const results = await Promise.allSettled([client.memoryReport(), displayCacheStatus(), aiPromise]);
       if (!mounted) return;
       setCacheLoading(false);
       if (results[0].status === 'fulfilled') setMemory(results[0].value);
@@ -41,13 +47,26 @@ export function MemorySettings() {
         setCache(value);
         if (!timer && value) setLimit(String(value.cap_bytes / GiB));
       }
-      const failed = results.find((r, index) => (index === 0 || revision === cacheRevision.current) && r.status === 'rejected');
+      if (results[2].status === 'fulfilled' && results[2].value) {
+        setAiStatus(results[2].value);
+      }
+      const failed = results.find((r, index) => (index === 0 || (index === 1 && revision === cacheRevision.current)) && r.status === 'rejected');
       if (failed?.status === 'rejected') setError(String(failed.reason));
       timer = setTimeout(() => void refresh(), 2000);
     };
     void refresh();
     return () => { mounted = false; clearTimeout(timer); };
   }, []);
+  const releaseAiVram = async () => {
+    const client = host();
+    if (typeof client.aiUnload !== 'function') return;
+    setBusy(true); setError('');
+    try {
+      const res = await client.aiUnload();
+      if (res?.ai) setAiStatus(res.ai);
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  };
   const updateCache = async (action: () => Promise<void>) => {
     setBusy(true); setError('');
     try {
@@ -89,6 +108,42 @@ export function MemorySettings() {
         <dt>{tz('Suspended frames on disk', '暂存到磁盘的画面')}</dt><dd>{formatBytes(memory?.suspended_bytes)}</dd>
       </dl>
     </div>
+    {aiStatus && (
+      <div className="settings-group" data-testid="ai-memory-group">
+        <div className="settings-heading">
+          <h3>{tz('Local AI runtime & VRAM', '本地 AI 运行时与显存')}</h3>
+          <HelpTip
+            text={tz(
+              'Shows loaded ONNX Runtime sessions and any resident smart-removal worker process. Unloading releases AI weights cleanly without disturbing photo caches.',
+              '显示已加载的 ONNX 模型会话及常驻「智能移除」工作进程。释放 AI 显存不会影响已解码或已渲染的照片缓存。',
+            )}
+          />
+        </div>
+        <dl className="caption" data-testid="ai-memory-ledger">
+          <dt>{tz('Execution backend', '加速后端')}</dt>
+          <dd>{aiStatus.ep_preference} ({aiStatus.available_providers?.join(', ') || tz('unprobed', '未探测')})</dd>
+          <dt>{tz('Smart removal worker', '智能移除子进程')}</dt>
+          <dd>{aiStatus.smart_worker.running ? tz('Resident in memory', '常驻内存中') : tz('Idle / stopped', '已休眠 / 未运行')}</dd>
+          {Object.entries(aiStatus.tasks ?? {}).map(([task, info]) => (
+            <div key={task} style={{ display: 'contents' }}>
+              <dt>{task}</dt>
+              <dd>{info.loaded ? `${tz('Loaded', '已加载')} (${info.provider || info.backend})` : info.configured ? tz('Standby', '待命') : tz('Not configured', '未配置')}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="row" style={{ gap: 8, marginTop: 8 }}>
+          <button
+            type="button"
+            className="btn"
+            data-testid="ai-unload-now"
+            disabled={busy}
+            onClick={() => { void releaseAiVram(); }}
+          >
+            {tz('Release AI VRAM', '立即释放 AI 显存')}
+          </button>
+        </div>
+      </div>
+    )}
     <div className="settings-group">
       <div className="settings-heading">
         <h3>{tz('Display cache on disk', '显示磁盘缓存')}</h3>

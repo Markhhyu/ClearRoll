@@ -663,6 +663,19 @@ bool default_retouch_inpainter(const RetouchOp& op,
                                const std::function<void(float, const std::string&)>& on_progress,
                                std::atomic<bool>* cancel_flag) {
     if (op.mode == "smart") {
+        auto& rt = ai::AiRuntime::instance();
+        if (rt.has_task_model("inpaint-smart") && rt.task_backend("inpaint-smart") == "onnx") {
+            ai::FastInpaintInput in;
+            in.width = w;
+            in.height = h;
+            in.rgb_srgb = srgb_in;
+            in.mask = hard_mask;
+            ai::FastInpaintOutput onnx_out;
+            if (!ai::run_onnx_inpaint("inpaint-smart", in, onnx_out, error)) return false;
+            srgb_out = std::move(onnx_out.rgb_srgb);
+            backend_used = "onnx:" + onnx_out.provider;
+            return true;
+        }
         ai::InpaintRoiRequest req;
         req.width = w;
         req.height = h;
@@ -673,7 +686,7 @@ bool default_retouch_inpainter(const RetouchOp& op,
         req.on_progress = on_progress;
         req.cancel_flag = cancel_flag;
         ai::InpaintRoiResult res;
-        if (!ai::AiRuntime::instance().smart_worker().run_inpaint(req, res, error)) {
+        if (!rt.smart_worker().run_inpaint(req, res, error)) {
             return false;
         }
         srgb_out = std::move(res.rgb_srgb);

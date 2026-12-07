@@ -2,10 +2,10 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), cache: vi.fn(), clear: vi.fn(), configure: vi.fn(), report: vi.fn(), pickFolder: vi.fn(), directory: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), cache: vi.fn(), clear: vi.fn(), configure: vi.fn(), report: vi.fn(), aiStatus: vi.fn(), aiUnload: vi.fn(), pickFolder: vi.fn(), directory: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('../host/transport', () => ({ inTauri: () => true }));
-vi.mock('../host/client', () => ({ host: () => ({ memoryReport: mocks.report }) }));
+vi.mock('../host/client', () => ({ host: () => ({ memoryReport: mocks.report, aiRuntimeStatus: mocks.aiStatus, aiUnload: mocks.aiUnload }) }));
 vi.mock('../state/displayCache', () => ({ displayCacheStatus: mocks.cache, clearDisplayCache: mocks.clear, configureDisplayCache: mocks.configure, setDisplayCacheDirectory: mocks.directory }));
 vi.mock('../platform', () => ({ platform: () => ({
   reveal: vi.fn(), openUrl: vi.fn(), pickFolder: mocks.pickFolder,
@@ -97,4 +97,42 @@ it('keeps agent access off until the user toggles it and displays missing packag
   await act(async () => button('Allow local command line and agent access').click());
   expect(mocks.invoke).toHaveBeenCalledWith('agent_access_set', { enabled: true });
   expect(button('Allow local command line and agent access').getAttribute('aria-pressed')).toBe('true');
+});
+
+it('displays local AI runtime ledger and unloads AI VRAM on click', async () => {
+  mocks.report.mockResolvedValue({ total_bytes: 0 });
+  mocks.cache.mockResolvedValue({ bytes: 0, cap_bytes: 16 * 1024 ** 3, entries: 0, path: 'D:/cache' });
+  mocks.aiStatus.mockResolvedValue({
+    ort_loaded: true,
+    idle_timeout_secs: 120,
+    ep_preference: 'dml',
+    available_providers: ['DmlExecutionProvider', 'CPUExecutionProvider'],
+    device_id: 0,
+    intra_threads: 0,
+    tasks: {
+      'inpaint-fast': { configured: true, loaded: true, available: true, backend: 'onnx', provider: 'DmlExecutionProvider', status: 'loaded' },
+    },
+    smart_worker: { configured: true, running: true, status: 'running' },
+  });
+  mocks.aiUnload.mockResolvedValue({
+    unloaded: 1,
+    ai: {
+      ort_loaded: true,
+      idle_timeout_secs: 120,
+      ep_preference: 'dml',
+      available_providers: ['DmlExecutionProvider', 'CPUExecutionProvider'],
+      device_id: 0,
+      intra_threads: 0,
+      tasks: {
+        'inpaint-fast': { configured: true, loaded: false, available: true, backend: 'onnx', provider: 'none', status: 'standby' },
+      },
+      smart_worker: { configured: true, running: false, status: 'stopped' },
+    },
+  });
+  await act(async () => root.render(<MemorySettings />));
+  expect(div.querySelector('[data-testid=ai-memory-group]')?.textContent).toContain('DmlExecutionProvider');
+  expect(div.querySelector('[data-testid=ai-memory-ledger]')?.textContent).toContain('Resident in memory');
+  await act(async () => (div.querySelector('[data-testid=ai-unload-now]') as HTMLButtonElement).click());
+  expect(mocks.aiUnload).toHaveBeenCalledOnce();
+  expect(div.querySelector('[data-testid=ai-memory-ledger]')?.textContent).toContain('Idle / stopped');
 });
