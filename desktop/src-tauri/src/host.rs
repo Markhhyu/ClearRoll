@@ -156,8 +156,8 @@ pub struct HostManager {
     /// Per-frame pack profile roots, sent with every request so the host's
     /// engine always reads the stock version the sidecar names.
     profile_roots: Mutex<Vec<String>>,
-    /// Active installed L1 model pack ONNX path (if any).
-    segmentation_model: Mutex<Option<String>>,
+    /// Active installed L1 AI models across tasks.
+    ai_models: Mutex<Vec<crate::packs::ActiveAiModel>>,
 }
 
 impl HostManager {
@@ -186,7 +186,7 @@ impl HostManager {
             state_tx,
             launch: Mutex::new(None),
             profile_roots: Mutex::new(Vec::new()),
-            segmentation_model: Mutex::new(None),
+            ai_models: Mutex::new(Vec::new()),
         })
     }
 
@@ -199,8 +199,24 @@ impl HostManager {
         *self.profile_roots.lock().unwrap() = roots;
     }
 
-    pub fn set_segmentation_model(&self, path: Option<String>) {
-        *self.segmentation_model.lock().unwrap() = path;
+    pub fn set_ai_models(&self, models: Vec<crate::packs::ActiveAiModel>) {
+        *self.ai_models.lock().unwrap() = models;
+    }
+
+    pub fn ai_models_payload(&self) -> Value {
+        let guard = self.ai_models.lock().unwrap();
+        let mut map = serde_json::Map::new();
+        for m in guard.iter() {
+            let mut entry = serde_json::Map::new();
+            entry.insert("path".into(), json!(m.path.to_string_lossy().into_owned()));
+            entry.insert("backend".into(), json!(m.backend));
+            if let Some(ref p) = m.precision {
+                entry.insert("precision".into(), json!(p));
+            }
+            entry.insert("pack_id".into(), json!(m.pack_id));
+            map.insert(m.task.clone(), Value::Object(entry));
+        }
+        json!({ "models": Value::Object(map) })
     }
 
     fn set_state(&self, v: Value) {
@@ -288,8 +304,8 @@ impl HostManager {
             }
             if config.per_node { cmd.env("SPEKTRAFILM_NODE_TIMINGS", "1"); }
             else { cmd.env_remove("SPEKTRAFILM_NODE_TIMINGS"); }
-            if let Some(model) = self.segmentation_model.lock().unwrap().clone() {
-                cmd.env("SPEKTRALAB_SEGMENTATION_MODEL", model);
+            if let Some(seg) = self.ai_models.lock().unwrap().iter().find(|m| m.task == "subject-segmentation") {
+                cmd.env("SPEKTRALAB_SEGMENTATION_MODEL", &seg.path);
             } else {
                 cmd.env_remove("SPEKTRALAB_SEGMENTATION_MODEL");
             }
@@ -415,6 +431,18 @@ impl HostManager {
                 let mut hello = header["result"].clone();
                 if launch.mock {
                     hello["mock"] = json!(true);
+                } else {
+                    let ai_payload = self.ai_models_payload();
+                    if let Ok((cfg_hdr, _)) = self
+                        .request_inner("configure_ai_models", ai_payload, Vec::new(), Duration::from_secs(5), None)
+                        .await
+                    {
+                        if cfg_hdr["ok"] == json!(true) {
+                            if let Some(rt) = cfg_hdr["result"].get("ai_runtime").cloned() {
+                                hello["ai_runtime"] = rt;
+                            }
+                        }
+                    }
                 }
                 self.set_state(json!({"phase": "ready", "hello": hello}));
             }

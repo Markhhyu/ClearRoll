@@ -1,0 +1,103 @@
+// ai_runtime.hpp -- centralized ONNX Runtime session pool, idle VRAM eviction,
+// and Tier-2 worker coordination for ClearRoll's host.
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "ai/inpaint_worker_client.hpp"
+#include "ai/ort_session.hpp"
+#include "json.hpp"
+
+namespace spkhost::ai {
+
+struct AiModelSpec {
+    std::string task;        // subject-segmentation | inpaint-fast | inpaint-smart
+    std::string model_path;
+    std::string backend = "onnx";  // onnx | sd-worker
+    std::string precision;   // fp16 | fp32 | q4 | q5 | q8 | fp8
+    std::string pack_id;
+    std::string runtime_dir;
+};
+
+class AiRuntime {
+public:
+    static AiRuntime& instance();
+
+    void configure_resources(const std::string& resources_dir);
+    void configure_runtime_dir(const std::string& runtime_dir);
+    void configure_smart_worker(const std::string& worker_path);
+
+    void set_task_model(const AiModelSpec& spec);
+    void clear_task_model(const std::string& task);
+
+    /// Atomically replaces all configured task models; tasks omitted from `specs`
+    /// are cleared and their cached sessions are released.
+    void apply_models_config(const std::vector<AiModelSpec>& specs,
+                             const std::string& runtime_dir = {},
+                             const std::string& worker_path = {});
+
+    bool has_task_model(const std::string& task) const;
+    std::string task_model_path(const std::string& task) const;
+    std::string task_status(const std::string& task) const;
+    std::string resources_dir() const;
+
+    /// Ensures the ONNX session for `task` is open (using `fallback_resolver` if no
+    /// explicit model path was registered) and invokes `fn` while holding only that
+    /// task's inference mutex so concurrent unrelated host work stays unblocked.
+    using FallbackResolver = std::function<std::string(const std::string& resources_dir)>;
+    bool with_ort_session(const std::string& task,
+                          const FallbackResolver& fallback_resolver,
+                          const std::function<bool(OrtSessionWrapper&, std::string& error)>& fn,
+                          std::string& error);
+
+    bool ensure_ort_session(const std::string& task,
+                            const FallbackResolver& fallback_resolver,
+                            std::string& error);
+
+    bool unload_task(const std::string& task);
+    size_t unload_idle();
+    size_t unload_idle(std::chrono::seconds max_idle);
+    size_t unload_all();
+
+    std::chrono::seconds default_idle_timeout() const;
+
+    spk::Json status_json() const;
+    spk::Json capabilities_json() const;
+
+    InpaintWorkerClient& smart_worker() { return smart_worker_; }
+    const InpaintWorkerClient& smart_worker() const { return smart_worker_; }
+
+private:
+    struct TaskEntry {
+        AiModelSpec spec;
+        bool has_spec = false;
+        std::string last_status = "not configured";
+        std::mutex run_mutex;
+        std::unique_ptr<OrtSessionWrapper> session;
+    };
+
+    AiRuntime() = default;
+    std::shared_ptr<TaskEntry> get_or_create_entry_locked(const std::string& task);
+    bool ensure_entry_open_locked(const std::string& task,
+                                  TaskEntry& entry,
+                                  const std::string& resources,
+                                  const std::string& global_runtime_dir,
+                                  const FallbackResolver& fallback_resolver,
+                                  std::string& error);
+
+    mutable std::mutex mutex_;
+    std::string resources_dir_;
+    std::string runtime_dir_;
+    std::string smart_worker_path_;
+    std::map<std::string, std::shared_ptr<TaskEntry>> tasks_;
+    InpaintWorkerClient smart_worker_;
+};
+
+}  // namespace spkhost::ai

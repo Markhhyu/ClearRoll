@@ -1,0 +1,816 @@
+// ort_session.cpp -- dynamic ONNX Runtime DLL loader and multi-IO session wrapper.
+#include "ai/ort_session.hpp"
+#include "ai/ort_compat.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <thread>
+
+namespace spkhost::ai {
+namespace {
+
+std::string ort_error(const OrtApi* api, OrtStatus* status) {
+    if (!status) return "unknown onnxruntime error";
+    std::string message = api->GetErrorMessage(status);
+    api->ReleaseStatus(status);
+    return message;
+}
+
+#ifdef _WIN32
+std::filesystem::path find_ort_dll(const std::string& resources,
+                                   const std::string& runtime_dir,
+                                   const std::string& model_dir) {
+    namespace fs = std::filesystem;
+    if (!runtime_dir.empty()) {
+        const fs::path direct = detail::utf8_fs(runtime_dir) / "onnxruntime.dll";
+        if (fs::is_regular_file(direct)) return direct;
+    }
+    if (!model_dir.empty()) {
+        const fs::path in_pack = detail::utf8_fs(model_dir) / "onnxruntime.dll";
+        if (fs::is_regular_file(in_pack)) return in_pack;
+    }
+    if (!resources.empty()) {
+        const fs::path root = detail::utf8_fs(resources);
+        const fs::path candidates[] = {
+            root.parent_path() / "onnxruntime.dll",
+            root / "onnxruntime.dll",
+            root.parent_path().parent_path() / "onnxruntime.dll",
+        };
+        for (const auto& candidate : candidates) {
+            if (fs::is_regular_file(candidate)) return candidate;
+        }
+    }
+    wchar_t exe[32768]{};
+    const DWORD got = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
+    if (got > 0 && got < std::size(exe)) {
+        const fs::path beside = fs::path(exe).parent_path() / "onnxruntime.dll";
+        if (fs::is_regular_file(beside)) return beside;
+    }
+    return {};
+}
+#endif
+
+bool create_session_options(const OrtApi* api, int threads, OrtSessionOptions*& options, std::string& error) {
+    options = nullptr;
+    OrtStatus* st = api->CreateSessionOptions(&options);
+    if (st) {
+        error = ort_error(api, st);
+        options = nullptr;
+        return false;
+    }
+    auto ignore = [&](OrtStatus* opt) {
+        if (opt) api->ReleaseStatus(opt);
+    };
+    ignore(api->SetIntraOpNumThreads(options, threads));
+    ignore(api->SetInterOpNumThreads(options, 1));
+    ignore(api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL));
+    return true;
+}
+
+#ifdef _WIN32
+using AppendDmlFn = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
+
+// DirectML does not implement the memory-pattern planner or parallel execution,
+// and a session created without those two calls fails or falls off the GPU on the first run.
+bool append_provider(const OrtApi* api,
+                     HMODULE module,
+                     OrtSessionOptions* options,
+                     const char* which,
+                     int device_id,
+                     bool explain,
+                     std::string& got,
+                     std::string& note) {
+    if (std::strcmp(which, "dml") == 0) {
+        OrtStatus* st = api->DisableMemPattern(options);
+        if (st) { note = ort_error(api, st); return false; }
+        st = api->SetSessionExecutionMode(options, ORT_SEQUENTIAL);
+        if (st) { note = ort_error(api, st); return false; }
+        auto append = detail::dll_proc<AppendDmlFn>(module, "OrtSessionOptionsAppendExecutionProvider_DML");
+        if (!append) {
+            if (explain) {
+                note = "OrtSessionOptionsAppendExecutionProvider_DML is not exported by this onnxruntime.dll";
+            }
+            return false;
+        }
+        st = append(options, device_id);
+        if (st) { note = ort_error(api, st); return false; }
+        got = "DirectML";
+        return true;
+    }
+    if (std::strcmp(which, "cuda") == 0) {
+        OrtCUDAProviderOptions cuda;
+        cuda.device_id = device_id;
+        OrtStatus* st = api->SessionOptionsAppendExecutionProvider_CUDA(options, &cuda);
+        if (st) { note = ort_error(api, st); return false; }
+        got = "CUDA";
+        return true;
+    }
+    return false;
+}
+#endif
+
+}  // namespace
+
+OrtDllLoader& OrtDllLoader::instance() {
+    static OrtDllLoader loader;
+    return loader;
+}
+
+bool OrtDllLoader::ensure_loaded(const std::string& resources_dir,
+                                 const std::string& runtime_dir,
+                                 const std::string& model_dir,
+                                 std::string& error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (api_ != nullptr) return true;
+    tried_ = true;
+#ifndef _WIN32
+    (void)resources_dir;
+    (void)runtime_dir;
+    (void)model_dir;
+    last_error_ = "dynamic ONNX Runtime DLL loading is only enabled on Windows";
+    error = last_error_;
+    return false;
+#else
+    std::string effective_runtime = runtime_dir;
+    if (effective_runtime.empty()) {
+        const char* env = std::getenv("CLEARROLL_ORT_DIR");
+        if (!env || !*env) env = std::getenv("SPEKTRALAB_ORT_DIR");
+        if (env && *env) effective_runtime = env;
+    }
+
+    const auto found = find_ort_dll(resources_dir, effective_runtime, model_dir);
+    if (found.empty()) {
+        last_error_ = "onnxruntime.dll not found in the L1 model pack or beside the host resources";
+        path_ = last_error_;
+        error = last_error_;
+        return false;
+    }
+    std::error_code ec;
+    const std::filesystem::path full = std::filesystem::absolute(found, ec);
+    const std::filesystem::path& use = ec ? found : full;
+    const DWORD flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+    HMODULE mod = nullptr;
+    if (use.is_absolute()) {
+        mod = LoadLibraryExW(use.c_str(), nullptr, flags);
+    }
+    if (!mod) mod = LoadLibraryW(use.c_str());
+    if (!mod) {
+        last_error_ = "could not load " + detail::narrow(use.wstring()) + " (" + detail::win32_error() +
+                      "). DirectML.dll has to sit in the same directory as onnxruntime.dll.";
+        path_ = last_error_;
+        error = last_error_;
+        return false;
+    }
+    using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
+    auto get_base = detail::dll_proc<GetApiBase>(mod, "OrtGetApiBase");
+    if (!get_base) {
+        FreeLibrary(mod);
+        last_error_ = "OrtGetApiBase missing from onnxruntime.dll";
+        path_ = last_error_;
+        error = last_error_;
+        return false;
+    }
+    const OrtApiBase* base = get_base();
+    const OrtApi* resolved = base ? base->GetApi(ORT_API_VERSION) : nullptr;
+    if (!resolved) {
+        FreeLibrary(mod);
+        last_error_ = "onnxruntime API version mismatch";
+        path_ = last_error_;
+        error = last_error_;
+        return false;
+    }
+    module_ = reinterpret_cast<void*>(mod);
+    api_ = resolved;
+    path_ = detail::narrow(use.wstring());
+    if (base && base->GetVersionString) {
+        const char* ver = base->GetVersionString();
+        if (ver) version_ = ver;
+    }
+    last_error_.clear();
+    return true;
+#endif
+}
+
+const OrtApi* OrtDllLoader::api() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return api_;
+}
+
+void* OrtDllLoader::native_handle() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return module_;
+}
+
+OrtDllInfo OrtDllLoader::info() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    OrtDllInfo out;
+    out.loaded = api_ != nullptr;
+    out.tried = tried_;
+    out.path = (api_ != nullptr) ? path_ : std::string{};
+    out.version = version_;
+    out.last_error = last_error_;
+    return out;
+}
+
+OrtSessionWrapper::~OrtSessionWrapper() {
+    release();
+}
+
+std::string OrtSessionWrapper::normalize_ep(std::string text) {
+    for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (text == "cpu" || text == "dml" || text == "cuda" || text == "auto") return text;
+    return "auto";
+}
+
+std::string OrtSessionWrapper::default_ep_request() {
+    const char* env = std::getenv("CLEARROLL_ORT_EP");
+    if (!env || !*env) env = std::getenv("SPEKTRALAB_ORT_EP");
+    if (!env || !*env) return "auto";
+    return normalize_ep(env);
+}
+
+int OrtSessionWrapper::default_intra_threads() {
+    const char* env = std::getenv("CLEARROLL_ORT_THREADS");
+    if (!env || !*env) env = std::getenv("SPEKTRALAB_ORT_THREADS");
+    if (env && *env) {
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(env, &end, 10);
+        if (end != env && *end == '\0' && parsed >= 1 && parsed <= 256) return int(parsed);
+    }
+    const unsigned hardware = std::thread::hardware_concurrency();
+    return int(hardware == 0 ? 4u : hardware);
+}
+
+int OrtSessionWrapper::default_device_id() {
+    const char* env = std::getenv("CLEARROLL_ORT_DEVICE");
+    if (!env || !*env) env = std::getenv("SPEKTRALAB_ORT_DEVICE");
+    if (!env || !*env) return 0;
+    char* end = nullptr;
+    const long parsed = std::strtol(env, &end, 10);
+    if (end == env || *end != '\0' || parsed < 0 || parsed > 15) return 0;
+    return int(parsed);
+}
+
+void OrtSessionWrapper::release() {
+    if (api_) {
+        if (persistent_output_) api_->ReleaseValue(persistent_output_);
+        if (session_) api_->ReleaseSession(session_);
+        if (memory_) api_->ReleaseMemoryInfo(memory_);
+        if (env_) api_->ReleaseEnv(env_);
+    }
+    persistent_output_ = nullptr;
+    session_ = nullptr;
+    memory_ = nullptr;
+    env_ = nullptr;
+    available_ = false;
+    attempted_ = false;
+    input_names_.clear();
+    output_names_.clear();
+    persistent_output_dims_.clear();
+    std::vector<float>().swap(scratch_output_);
+}
+
+bool OrtSessionWrapper::bind_io(std::string& error) {
+    input_names_.clear();
+    output_names_.clear();
+    OrtAllocator* allocator = nullptr;
+    OrtStatus* st = api_->GetAllocatorWithDefaultOptions(&allocator);
+    if (st) { error = ort_error(api_, st); return false; }
+
+    size_t n_inputs = 0;
+    st = api_->SessionGetInputCount(session_, &n_inputs);
+    if (st) { error = ort_error(api_, st); return false; }
+    if (n_inputs == 0) { error = "ONNX model declares 0 inputs"; return false; }
+    for (size_t i = 0; i < n_inputs; ++i) {
+        char* name = nullptr;
+        st = api_->SessionGetInputName(session_, i, allocator, &name);
+        if (st) { error = ort_error(api_, st); return false; }
+        input_names_.emplace_back(name ? name : "");
+        if (name) allocator->Free(allocator, name);
+    }
+
+    size_t n_outputs = 0;
+    st = api_->SessionGetOutputCount(session_, &n_outputs);
+    if (st) { error = ort_error(api_, st); return false; }
+    if (n_outputs == 0) { error = "ONNX model declares 0 outputs"; return false; }
+    for (size_t i = 0; i < n_outputs; ++i) {
+        char* name = nullptr;
+        st = api_->SessionGetOutputName(session_, i, allocator, &name);
+        if (st) { error = ort_error(api_, st); return false; }
+        output_names_.emplace_back(name ? name : "");
+        if (name) allocator->Free(allocator, name);
+    }
+
+    if (!memory_) {
+        st = api_->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memory_);
+        if (st) { error = ort_error(api_, st); return false; }
+    }
+    return true;
+}
+
+bool OrtSessionWrapper::rebuild_cpu(std::string& error) {
+    if (persistent_output_ && api_) {
+        api_->ReleaseValue(persistent_output_);
+        persistent_output_ = nullptr;
+    }
+    persistent_output_dims_.clear();
+    scratch_output_.clear();
+    if (session_ && api_) {
+        api_->ReleaseSession(session_);
+        session_ = nullptr;
+    }
+    OrtSessionOptions* options = nullptr;
+    if (!create_session_options(api_, threads_, options, error)) return false;
+#ifdef _WIN32
+    OrtStatus* st = api_->CreateSession(env_, model_wide_.c_str(), options, &session_);
+#else
+    OrtStatus* st = api_->CreateSession(env_, model_utf8_.c_str(), options, &session_);
+#endif
+    api_->ReleaseSessionOptions(options);
+    if (st) {
+        error = ort_error(api_, st);
+        session_ = nullptr;
+        return false;
+    }
+    if (!bind_io(error)) return false;
+    provider_ = "CPU";
+    return true;
+}
+
+bool OrtSessionWrapper::open(const OrtSessionConfig& config, std::string& error) {
+    release();
+    model_utf8_ = config.model_path;
+    resources_ = config.resources_dir;
+    runtime_dir_ = config.runtime_dir;
+    want_ = normalize_ep(config.ep_request.empty() ? default_ep_request() : config.ep_request);
+    allow_fallback_ = config.allow_fallback;
+    threads_ = config.intra_threads > 0 ? config.intra_threads : default_intra_threads();
+    device_id_ = config.device_id >= 0 ? config.device_id : default_device_id();
+    log_tag_ = config.log_tag.empty() ? std::string("clearroll-ai") : config.log_tag;
+    return open_impl(error);
+}
+
+bool OrtSessionWrapper::open_impl(std::string& error) {
+    attempted_ = true;
+#ifndef _WIN32
+    status_ = "ONNX Runtime GPU/DirectML host integration is currently enabled on Windows";
+    available_ = false;
+    error = status_;
+    return false;
+#else
+    if (model_utf8_.empty()) {
+        status_ = "ONNX model path is empty";
+        available_ = false;
+        error = status_;
+        return false;
+    }
+    const std::filesystem::path model_fs = detail::utf8_fs(model_utf8_);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(model_fs, ec)) {
+        status_ = "ONNX model not found: " + model_utf8_;
+        available_ = false;
+        error = status_;
+        return false;
+    }
+    const std::string model_dir = detail::narrow(model_fs.parent_path().wstring());
+    if (!OrtDllLoader::instance().ensure_loaded(resources_, runtime_dir_, model_dir, error)) {
+        status_ = error;
+        available_ = false;
+        return false;
+    }
+    api_ = OrtDllLoader::instance().api();
+    const OrtDllInfo dll = OrtDllLoader::instance().info();
+    dll_path_ = dll.path;
+    ort_version_ = dll.version;
+    model_wide_ = model_fs.wstring();
+
+    OrtStatus* st = api_->CreateEnv(ORT_LOGGING_LEVEL_WARNING, log_tag_.c_str(), &env_);
+    if (st) {
+        status_ = ort_error(api_, st);
+        available_ = false;
+        error = status_;
+        release();
+        return false;
+    }
+
+    OrtSessionOptions* options = nullptr;
+    if (!create_session_options(api_, threads_, options, error)) {
+        status_ = error;
+        available_ = false;
+        release();
+        return false;
+    }
+
+    std::string provider = "CPU";
+    std::string provider_note;
+    const char* tries[2] = {};
+    int ntries = 0;
+    if (want_ == "dml" || want_ == "auto") tries[ntries++] = "dml";
+    if (want_ == "cuda" || want_ == "auto") tries[ntries++] = "cuda";
+
+    HMODULE mod = reinterpret_cast<HMODULE>(OrtDllLoader::instance().native_handle());
+    for (int i = 0; i < ntries && !session_; ++i) {
+        std::string got, why;
+        const bool explain = want_ != "auto";
+        if (!append_provider(api_, mod, options, tries[i], device_id_, explain, got, why)) {
+            if (!why.empty()) provider_note = why;
+            api_->ReleaseSessionOptions(options);
+            options = nullptr;
+            if (!allow_fallback_ && want_ != "auto" && want_ != "cpu") {
+                const std::string message = provider_note.empty()
+                    ? std::string("the requested execution provider did not load")
+                    : provider_note;
+                release();
+                attempted_ = true;
+                status_ = message;
+                error = message;
+                return false;
+            }
+            if (!create_session_options(api_, threads_, options, error)) {
+                release();
+                attempted_ = true;
+                status_ = error;
+                return false;
+            }
+            continue;
+        }
+        st = api_->CreateSession(env_, model_wide_.c_str(), options, &session_);
+        if (!st) {
+            provider = got;
+            break;
+        }
+        provider_note = got + " session failed (" + ort_error(api_, st) + ")";
+        st = nullptr;
+        session_ = nullptr;
+        provider = "CPU";
+        api_->ReleaseSessionOptions(options);
+        options = nullptr;
+        if (!allow_fallback_) break;
+        if (!create_session_options(api_, threads_, options, error)) {
+            release();
+            attempted_ = true;
+            status_ = error;
+            return false;
+        }
+    }
+
+    if (!session_) {
+        const bool stop = !allow_fallback_ && want_ != "cpu" && want_ != "auto";
+        if (stop || !options) {
+            if (options) api_->ReleaseSessionOptions(options);
+            const std::string message = provider_note.empty()
+                ? std::string("the requested execution provider did not load")
+                : provider_note;
+            release();
+            attempted_ = true;
+            status_ = message;
+            error = message;
+            return false;
+        }
+        st = api_->CreateSession(env_, model_wide_.c_str(), options, &session_);
+        if (st) {
+            const std::string message = ort_error(api_, st);
+            api_->ReleaseSessionOptions(options);
+            release();
+            attempted_ = true;
+            status_ = message;
+            error = message;
+            return false;
+        }
+        provider = "CPU";
+    }
+    api_->ReleaseSessionOptions(options);
+
+    if (!bind_io(error)) {
+        release();
+        attempted_ = true;
+        status_ = error;
+        return false;
+    }
+
+    provider_ = provider;
+    available_ = true;
+    touch();
+    status_ = "ready (" + provider_ + ", " + std::to_string(threads_) + " intra-op threads)";
+    if (!provider_note.empty() && provider_ == "CPU" &&
+        (want_ != "auto" || provider_note.find("session failed") != std::string::npos)) {
+        status_ += "; " + provider_note;
+    }
+    return true;
+#endif
+}
+
+bool OrtSessionWrapper::run_single_once(const float* input_data,
+                                        size_t input_count,
+                                        const int64_t* dims,
+                                        size_t dim_count,
+                                        std::vector<float>& out,
+                                        std::vector<int64_t>* out_dims,
+                                        std::string& why) {
+    if (!available_ || !session_ || !api_ || input_names_.empty() || output_names_.empty()) {
+        why = status_.empty() ? "ONNX session is not open" : status_;
+        return false;
+    }
+    if (!input_data || input_count == 0 || !dims || dim_count == 0) {
+        why = "invalid ONNX input tensor";
+        return false;
+    }
+    OrtValue* input_value = nullptr;
+    OrtStatus* st = api_->CreateTensorWithDataAsOrtValue(
+        memory_, const_cast<float*>(input_data), input_count * sizeof(float), dims, dim_count,
+        ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &input_value);
+    if (st) {
+        why = ort_error(api_, st);
+        return false;
+    }
+
+    const char* input_names[1] = {input_names_[0].c_str()};
+    const char* output_names[1] = {output_names_[0].c_str()};
+    const bool reused_output = persistent_output_ != nullptr;
+    OrtValue* output_value = persistent_output_;
+    st = api_->Run(session_, nullptr, input_names, &input_value, 1, output_names, 1, &output_value);
+    api_->ReleaseValue(input_value);
+    if (st) {
+        why = ort_error(api_, st);
+        if (reused_output) {
+            api_->ReleaseValue(persistent_output_);
+            persistent_output_ = nullptr;
+            persistent_output_dims_.clear();
+            scratch_output_.clear();
+        } else if (output_value) {
+            api_->ReleaseValue(output_value);
+        }
+        return false;
+    }
+
+    size_t count = 0;
+    const float* values = nullptr;
+    std::vector<int64_t> queried_dims;
+    if (reused_output) {
+        count = scratch_output_.size();
+        values = scratch_output_.data();
+        queried_dims = persistent_output_dims_;
+    } else {
+        OrtTensorTypeAndShapeInfo* info = nullptr;
+        st = api_->GetTensorTypeAndShape(output_value, &info);
+        if (st) {
+            api_->ReleaseValue(output_value);
+            why = ort_error(api_, st);
+            return false;
+        }
+        st = api_->GetTensorShapeElementCount(info, &count);
+        if (st) {
+            api_->ReleaseTensorTypeAndShapeInfo(info);
+            api_->ReleaseValue(output_value);
+            why = ort_error(api_, st);
+            return false;
+        }
+        size_t out_rank = 0;
+        if (api_->GetDimensionsCount && api_->GetDimensions &&
+            api_->GetDimensionsCount(info, &out_rank) == nullptr &&
+            out_rank > 0 && out_rank <= 8) {
+            queried_dims.resize(out_rank);
+            OrtStatus* dim_st = api_->GetDimensions(info, queried_dims.data(), out_rank);
+            if (dim_st) {
+                api_->ReleaseStatus(dim_st);
+                queried_dims.clear();
+            }
+        }
+        api_->ReleaseTensorTypeAndShapeInfo(info);
+        if (count == 0) {
+            api_->ReleaseValue(output_value);
+            why = "ONNX model returned an empty tensor";
+            return false;
+        }
+        float* mutable_values = nullptr;
+        st = api_->GetTensorMutableData(output_value, reinterpret_cast<void**>(&mutable_values));
+        if (st) {
+            api_->ReleaseValue(output_value);
+            why = ort_error(api_, st);
+            return false;
+        }
+        values = mutable_values;
+    }
+
+    if (count == 0 || !values) {
+        if (!reused_output && output_value) api_->ReleaseValue(output_value);
+        why = "ONNX model returned an empty tensor";
+        return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (!std::isfinite(values[i])) {
+            if (!reused_output) api_->ReleaseValue(output_value);
+            why = "non-finite output";
+            return false;
+        }
+    }
+
+    out.assign(values, values + count);
+    if (out_dims) *out_dims = queried_dims;
+
+    if (!reused_output) {
+        api_->ReleaseValue(output_value);
+        if (!queried_dims.empty() && memory_) {
+            persistent_output_dims_ = std::move(queried_dims);
+            scratch_output_.resize(count);
+            OrtValue* persistent = nullptr;
+            OrtStatus* cache_st = api_->CreateTensorWithDataAsOrtValue(
+                memory_, scratch_output_.data(), scratch_output_.size() * sizeof(float),
+                persistent_output_dims_.data(), persistent_output_dims_.size(),
+                ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &persistent);
+            if (cache_st) {
+                api_->ReleaseStatus(cache_st);
+                persistent_output_dims_.clear();
+                scratch_output_.clear();
+            } else {
+                persistent_output_ = persistent;
+            }
+        }
+    }
+    touch();
+    return true;
+}
+
+bool OrtSessionWrapper::run_single_float(const float* input_data,
+                                         size_t input_count,
+                                         const int64_t* dims,
+                                         size_t dim_count,
+                                         std::vector<float>& out,
+                                         std::vector<int64_t>* out_dims,
+                                         std::string& error) {
+    std::string why;
+    if (run_single_once(input_data, input_count, dims, dim_count, out, out_dims, why)) return true;
+    if (provider_ == "CPU" || !allow_fallback_) {
+        error = why;
+        return false;
+    }
+    const std::string failed = provider_;
+    std::fprintf(stderr, "ai_runtime (%s): %s inference failed (%s); retrying on CPU\n",
+                 log_tag_.c_str(), failed.c_str(), why.c_str());
+    std::fflush(stderr);
+    std::string rebuild_error;
+    if (!rebuild_cpu(rebuild_error)) {
+        error = rebuild_error.empty() ? why : rebuild_error;
+        available_ = false;
+        status_ = error;
+        return false;
+    }
+    status_ = "ready (CPU, " + std::to_string(threads_) + " intra-op threads); " +
+              failed + " inference failed (" + why + ")";
+    if (run_single_once(input_data, input_count, dims, dim_count, out, out_dims, why)) return true;
+    error = why;
+    return false;
+}
+
+bool OrtSessionWrapper::run_multi_once(const std::vector<FloatTensorView>& inputs,
+                                       std::vector<FloatTensorOutput>& outputs,
+                                       std::string& why) {
+    if (!available_ || !session_ || !api_) {
+        why = status_.empty() ? "ONNX session is not open" : status_;
+        return false;
+    }
+    if (inputs.empty() || inputs.size() != input_names_.size()) {
+        why = "ONNX input count mismatch";
+        return false;
+    }
+
+    std::vector<OrtValue*> ort_inputs(inputs.size(), nullptr);
+    std::vector<const char*> in_names(inputs.size(), nullptr);
+    auto free_inputs = [&] {
+        for (OrtValue* v : ort_inputs) {
+            if (v) api_->ReleaseValue(v);
+        }
+    };
+
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        const FloatTensorView& view = inputs[i];
+        if (!view.data || view.count == 0 || view.dims.empty()) {
+            free_inputs();
+            why = "invalid multi-tensor ONNX input";
+            return false;
+        }
+        in_names[i] = view.name.empty() ? input_names_[i].c_str() : view.name.c_str();
+        OrtStatus* st = api_->CreateTensorWithDataAsOrtValue(
+            memory_, const_cast<float*>(view.data), view.count * sizeof(float),
+            view.dims.data(), view.dims.size(),
+            ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &ort_inputs[i]);
+        if (st) {
+            why = ort_error(api_, st);
+            free_inputs();
+            return false;
+        }
+    }
+
+    std::vector<const char*> out_names(output_names_.size(), nullptr);
+    for (size_t i = 0; i < output_names_.size(); ++i) out_names[i] = output_names_[i].c_str();
+    std::vector<OrtValue*> ort_outputs(output_names_.size(), nullptr);
+
+    OrtStatus* st = api_->Run(
+        session_, nullptr, in_names.data(), ort_inputs.data(), ort_inputs.size(),
+        out_names.data(), out_names.size(), ort_outputs.data());
+    free_inputs();
+
+    auto free_outputs = [&] {
+        for (OrtValue* v : ort_outputs) {
+            if (v) api_->ReleaseValue(v);
+        }
+    };
+
+    if (st) {
+        why = ort_error(api_, st);
+        free_outputs();
+        return false;
+    }
+
+    outputs.clear();
+    outputs.resize(output_names_.size());
+    for (size_t i = 0; i < ort_outputs.size(); ++i) {
+        OrtValue* ov = ort_outputs[i];
+        if (!ov) {
+            free_outputs();
+            why = "ONNX returned null output tensor";
+            return false;
+        }
+        OrtTensorTypeAndShapeInfo* info = nullptr;
+        st = api_->GetTensorTypeAndShape(ov, &info);
+        if (st) {
+            why = ort_error(api_, st);
+            free_outputs();
+            return false;
+        }
+        size_t count = 0;
+        st = api_->GetTensorShapeElementCount(info, &count);
+        if (st) {
+            api_->ReleaseTensorTypeAndShapeInfo(info);
+            why = ort_error(api_, st);
+            free_outputs();
+            return false;
+        }
+        size_t out_rank = 0;
+        if (api_->GetDimensionsCount && api_->GetDimensions &&
+            api_->GetDimensionsCount(info, &out_rank) == nullptr &&
+            out_rank > 0 && out_rank <= 8) {
+            outputs[i].dims.resize(out_rank);
+            OrtStatus* dim_st = api_->GetDimensions(info, outputs[i].dims.data(), out_rank);
+            if (dim_st) {
+                api_->ReleaseStatus(dim_st);
+                outputs[i].dims.clear();
+            }
+        }
+        api_->ReleaseTensorTypeAndShapeInfo(info);
+        float* raw = nullptr;
+        st = api_->GetTensorMutableData(ov, reinterpret_cast<void**>(&raw));
+        if (st || !raw) {
+            why = st ? ort_error(api_, st) : "ONNX output tensor pointer null";
+            free_outputs();
+            return false;
+        }
+        for (size_t k = 0; k < count; ++k) {
+            if (!std::isfinite(raw[k])) {
+                free_outputs();
+                why = "non-finite output";
+                return false;
+            }
+        }
+        outputs[i].name = output_names_[i];
+        outputs[i].data.assign(raw, raw + count);
+    }
+
+    free_outputs();
+    touch();
+    return true;
+}
+
+bool OrtSessionWrapper::run_multi_float(const std::vector<FloatTensorView>& inputs,
+                                        std::vector<FloatTensorOutput>& outputs,
+                                        std::string& error) {
+    std::string why;
+    if (run_multi_once(inputs, outputs, why)) return true;
+    if (provider_ == "CPU" || !allow_fallback_) {
+        error = why;
+        return false;
+    }
+    const std::string failed = provider_;
+    std::fprintf(stderr, "ai_runtime (%s): %s inference failed (%s); retrying on CPU\n",
+                 log_tag_.c_str(), failed.c_str(), why.c_str());
+    std::fflush(stderr);
+    std::string rebuild_error;
+    if (!rebuild_cpu(rebuild_error)) {
+        error = rebuild_error.empty() ? why : rebuild_error;
+        available_ = false;
+        status_ = error;
+        return false;
+    }
+    status_ = "ready (CPU, " + std::to_string(threads_) + " intra-op threads); " +
+              failed + " inference failed (" + why + ")";
+    if (run_multi_once(inputs, outputs, why)) return true;
+    error = why;
+    return false;
+}
+
+}  // namespace spkhost::ai

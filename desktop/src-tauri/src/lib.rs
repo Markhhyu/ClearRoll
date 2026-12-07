@@ -470,21 +470,24 @@ fn file_args(argv: &[String]) -> Vec<String> {
         .collect()
 }
 
-pub fn sync_segmentation_model(app: &AppHandle) {
+pub fn sync_ai_models(app: &AppHandle) {
     let Ok(root) = packs::packs_root(app) else { return; };
-    let path = packs::active_segmentation_model_path(&root)
-        .map(|p| p.to_string_lossy().into_owned());
+    let models = packs::active_ai_models(&root);
     let state = app.state::<AppState>();
-    state.host.set_segmentation_model(path.clone());
+    state.host.set_ai_models(models);
     if state.host.state().get("phase").and_then(Value::as_str) == Some("ready") {
         let host = Arc::clone(&state.host);
-        let value = path.unwrap_or_default();
+        let payload = host.ai_models_payload();
         tauri::async_runtime::spawn(async move {
             let _ = host
-                .request("set_segmentation_model", json!({ "path": value }), Vec::new(), Duration::from_secs(10), None)
+                .request("configure_ai_models", payload, Vec::new(), Duration::from_secs(10), None)
                 .await;
         });
     }
+}
+
+pub fn sync_segmentation_model(app: &AppHandle) {
+    sync_ai_models(app);
 }
 
 pub fn run() {
@@ -591,7 +594,7 @@ pub fn run() {
                 workspace: workspace::Workspace::new(data_dir),
             });
             log::info!("ClearRoll {} starting on {}", app.package_info().version, std::env::consts::OS);
-            sync_segmentation_model(&handle);
+            sync_ai_models(&handle);
             tauri::async_runtime::spawn(async move { host.start().await });
             Ok(())
         })

@@ -115,6 +115,18 @@ export interface HelloResult {
   mock?: boolean;
   /** True when the interactive host runs a background adjacent-photo pre-decoder. */
   prefetch?: boolean;
+  /** Optional centralized AI runtime capabilities (Phase 1A+). */
+  ai_runtime?: AiRuntimeCapabilities;
+}
+
+export type AiModelTask = 'subject-segmentation' | 'inpaint-fast' | 'inpaint-smart';
+
+export interface AiRuntimeCapabilities {
+  ort_loaded: boolean;
+  ort_version?: string;
+  ep_preference?: string;
+  configured_tasks: string[];
+  smart_worker_configured: boolean;
 }
 
 export interface PrefetchItem {

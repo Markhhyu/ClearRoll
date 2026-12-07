@@ -51,6 +51,7 @@
 #include "json.hpp"
 #include "local_adjust.hpp"
 #include "segmentation_model.hpp"
+#include "ai/ai_runtime.hpp"
 #include "export_pipeline.hpp"
 #include "shm_ring.hpp"
 #include "output.hpp"
@@ -275,6 +276,7 @@ void suspend_excess_editors(std::size_t reserve = 0) {
             throw HostError{"io_error", "cannot suspend editor cache: " + why};
     }
     spk::view::trim_idle_memory(g.engine);
+    spkhost::ai::AiRuntime::instance().unload_all();
 }
 
 [[noreturn]] void engine_fail(spk_status status, const std::string& what) {
@@ -532,6 +534,7 @@ Json m_hello(const Request&) {
     r.set("resources_dir", str(path_utf8(g.resources)));
     Json thumbnail_options = Json::array(); thumbnail_options.push(str("embedded-only"));
     r.set("thumbnail_options", std::move(thumbnail_options));
+    r.set("ai_runtime", spkhost::ai::AiRuntime::instance().capabilities_json());
     Json backend = Json::object();
     backend.set("api", str("vulkan"));
     if (!g.engine) {
@@ -553,7 +556,7 @@ Json m_hello(const Request&) {
     for (const char* m : {"hello", "ping", "shutdown", "params_schema", "print_lut_catalog", "memory_report",
                           "probe", "thumbnail", "open", "redecode", "close", "set_params", "get_params", "solve", "render",
                           "scene_latitude", "overscan_geometry", "preview_stock_lut", "cancel", "progress", "open_pair", "update_pair",
-                          "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model"})
+                          "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model", "configure_ai_models", "ai_unload"})
         methods.push(str(m));
     if (!g_pipeline_enabled) methods.push(str("prefetch"));
     r.set("methods", std::move(methods));
@@ -1197,6 +1200,7 @@ Json m_memory_report(const Request&) {
     pf.set("hits", number(double(st.hits)));
     pf.set("misses", number(double(st.misses)));
     r.set("prefetch", std::move(pf));
+    r.set("ai", spkhost::ai::AiRuntime::instance().status_json());
     return r;
 }
 
@@ -3125,6 +3129,42 @@ void dispatch(const Request& q) {
         spkhost::configure_subject_segmenter_model(model_path);
         result = Json::object();
     }
+    else if (m == "configure_ai_models") {
+        std::vector<spkhost::ai::AiModelSpec> specs;
+        const Json& models = q.params.at("models");
+        if (models.is_object()) {
+            for (const auto& [task, val] : models.fields()) {
+                spkhost::ai::AiModelSpec spec;
+                spec.task = task;
+                if (val.is_string()) {
+                    spec.model_path = val.as_string();
+                } else if (val.is_object()) {
+                    spec.model_path = optional_string(val, "path", "");
+                    spec.backend = optional_string(val, "backend", "onnx");
+                    spec.precision = optional_string(val, "precision", "");
+                    spec.pack_id = optional_string(val, "pack_id", "");
+                    spec.runtime_dir = optional_string(val, "runtime_dir", "");
+                }
+                if (!spec.model_path.empty()) specs.push_back(std::move(spec));
+            }
+        } else if (!models.is_null()) {
+            throw HostError{"bad_request", "models must be an object"};
+        }
+        const std::string runtime_dir = optional_string(q.params, "runtime_dir", "");
+        const std::string worker_path = optional_string(q.params, "worker_path", "");
+        spkhost::ai::AiRuntime::instance().apply_models_config(specs, runtime_dir, worker_path);
+        result = Json::object();
+        result.set("ai_runtime", spkhost::ai::AiRuntime::instance().capabilities_json());
+    }
+    else if (m == "ai_unload") {
+        const std::string task = optional_string(q.params, "task", "");
+        size_t count = 0;
+        if (task.empty()) count = spkhost::ai::AiRuntime::instance().unload_all();
+        else if (spkhost::ai::AiRuntime::instance().unload_task(task)) count = 1;
+        result = Json::object();
+        result.set("unloaded", number(double(count)));
+        result.set("ai", spkhost::ai::AiRuntime::instance().status_json());
+    }
     else throw HostError{"unsupported", "unknown method '" + m + "'"};
     respond_ok(q.id, std::move(result), payload.data(), payload.size(), &prewritten_shm);
     log_line(1, "request " + m + " " + std::to_string(ms_since(dispatch_started)) + " ms");
@@ -3342,6 +3382,12 @@ void worker() {
             log_line(2, "idle memory trim: " + std::to_string(freed) + " device scratch bytes");
             idle_trimmed = true;
         }
+        const size_t ai_freed = memory_pressure()
+            ? spkhost::ai::AiRuntime::instance().unload_all()
+            : spkhost::ai::AiRuntime::instance().unload_idle();
+        if (ai_freed > 0) {
+            log_line(1, "idle AI unload: released " + std::to_string(ai_freed) + " session(s)");
+        }
     };
     for (;;) {
         Request q;
@@ -3368,6 +3414,7 @@ void worker() {
             if (memory_pressure()) {
                 spk::view::trim_idle_memory(g.engine);
                 g_prefetch.clear_if_pressure();
+                spkhost::ai::AiRuntime::instance().unload_all();
             }
             apply_profile_roots(q.params);
             dispatch(q);

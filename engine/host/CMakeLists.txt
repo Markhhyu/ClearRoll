@@ -2,6 +2,19 @@
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Codecs.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/InputCodecs.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LensCorrection.cmake")
+add_library(spk_host_ai STATIC
+    ai/ort_session.cpp
+    ai/inpaint_worker_client.cpp
+    ai/ai_runtime.cpp
+)
+target_compile_features(spk_host_ai PUBLIC cxx_std_20)
+target_include_directories(spk_host_ai PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include")
+
 add_executable(clearroll-host
     main.cpp
     pair_source.cpp
@@ -31,7 +44,7 @@ target_include_directories(clearroll-host PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../src"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
-target_link_libraries(clearroll-host PRIVATE spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_input_codecs spk_lens)
+target_link_libraries(clearroll-host PRIVATE spk_host_ai spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_input_codecs spk_lens)
 if(DEFINED CLEARROLL_HOST_VERSION)
     target_compile_definitions(clearroll-host PRIVATE CLEARROLL_HOST_VERSION="${CLEARROLL_HOST_VERSION}")
 elseif(DEFINED SPEKTRALAB_HOST_VERSION)
@@ -121,6 +134,7 @@ if(BUILD_TESTING)
     add_executable(spk_host_local_adjust ../tests/host_local_adjust.cpp
         local_adjust.cpp subject_mask.cpp segmentation_model.cpp ../src/core/json.cpp)
     target_compile_features(spk_host_local_adjust PRIVATE cxx_std_20)
+    target_link_libraries(spk_host_local_adjust PRIVATE spk_host_ai)
     target_include_directories(spk_host_local_adjust PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/../include"
@@ -131,6 +145,13 @@ if(BUILD_TESTING)
         target_link_options(spk_host_local_adjust PRIVATE -static)
     endif()
     add_test(NAME spk_host_local_adjust COMMAND spk_host_local_adjust)
+    add_executable(spk_host_ai_runtime ../tests/host_ai_runtime.cpp ../src/core/json.cpp)
+    target_compile_features(spk_host_ai_runtime PRIVATE cxx_std_20)
+    target_link_libraries(spk_host_ai_runtime PRIVATE spk_host_ai)
+    if(MINGW AND SPEKTRALAB_STATIC_RUNTIME)
+        target_link_options(spk_host_ai_runtime PRIVATE -static)
+    endif()
+    add_test(NAME spk_host_ai_runtime COMMAND spk_host_ai_runtime)
     add_executable(spk_host_pair_source ../tests/host_pair_source.cpp pair_source.cpp platform.cpp)
     target_compile_features(spk_host_pair_source PRIVATE cxx_std_20)
     target_include_directories(spk_host_pair_source PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../src")
@@ -188,7 +209,7 @@ if(WIN32)
         "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
         "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
-    target_link_libraries(spk_segment_bench PRIVATE shell32)
+    target_link_libraries(spk_segment_bench PRIVATE spk_host_ai shell32)
     if(SPEKTRALAB_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_link_options(spk_segment_bench PRIVATE -static-libstdc++ -static-libgcc)
         if(MINGW)
