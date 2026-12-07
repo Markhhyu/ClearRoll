@@ -16,6 +16,20 @@
       "url": "/Markhhyu/ClearRoll/releases/download/v3.3.0/ClearRoll-model-big-lama-fp16-1.0.0-win-x64.zip"
     },
     {
+      "id": "app.clearroll.model.sd15-inpaint-q8",
+      "name": "Smart Object Removal (SD 1.5 Inpaint Q8)",
+      "version": "1.0.0",
+      "kind": "model",
+      "app": ">=3.4.1 <4",
+      "license": "LicenseRef-ClearRoll-SmartInpaint-Weights",
+      "author": "ClearRoll contributors",
+      "provenance": "measured",
+      "status": "active",
+      "sha256": "473a3d6b26bf1ebfa878218fbdd646db1ce8916b14e32ddc0738cbbc54c6ad17",
+      "size": 1914414987,
+      "url": "/Markhhyu/ClearRoll/releases/download/v3.4.1/ClearRoll-model-sd15-inpaint-q8-1.0.0-win-x64.zip"
+    },
+    {
       "id": "app.spektralab.model.isnet-general-use",
       "name": "ISNet Subject Segmentation (FP16)",
       "version": "1.0.0",

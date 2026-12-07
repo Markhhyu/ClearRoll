@@ -3,7 +3,9 @@
 //! with the out-of-band publisher key before interpreting anything it says.
 
 use std::collections::HashSet;
-use std::{sync::Arc, time::Duration};
+use std::io::Write;
+use std::path::PathBuf;
+use std::{fs, sync::Arc, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use reqwest::{redirect::Policy, Client, Url};
@@ -17,7 +19,7 @@ use crate::packs::{self, valid_id, version_matches};
 use crate::pack_install_job::{InstallControl, InstallJob, InstallProgress, ProgressStage, INSTALL_CANCELLED};
 
 const MAX_INDEX: u64 = 4 << 20;
-const MAX_PACK: u64 = 160 << 20;
+const MAX_PACK: u64 = 2 << 30;
 const MAX_RECORDS: usize = 4096;
 const DEFAULT_PACK_INDEX_URL: &str = "https://github.com/Markhhyu/ClearRoll/raw/main/packs/index.json";
 const DEFAULT_PACK_INDEX_PUBLIC_KEY: &str = "9228ed2c3d44f7db3afdc00b5f6a6a0f5f7e5bd182e4732381077c1f47474025";
@@ -139,6 +141,47 @@ impl Repository {
         Ok(bytes)
     }
 
+    async fn download_to_file(
+        &self,
+        client: &Client,
+        url: Url,
+        dest: &std::path::Path,
+        cap: u64,
+        control: &InstallControl,
+    ) -> Result<(u64, String), String> {
+        if !allowed_url(&self.index_url, &url) { return Err("pack download URL is off-origin".into()); }
+        let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
+        if !response.status().is_success() { return Err(format!("pack repository returned HTTP {}", response.status())); }
+        if !allowed_redirect_url(&self.index_url, response.url()) { return Err("pack download left the configured origin".into()); }
+        if response.content_length().is_some_and(|length| length > cap) {
+            return Err("pack repository response exceeds its byte limit".into());
+        }
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut file = fs::File::create(dest).map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
+        let mut written = 0u64;
+        let mut reported = 0u64;
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            let next = written.saturating_add(chunk.len() as u64);
+            if next > cap {
+                return Err("pack repository response exceeds its byte limit".into());
+            }
+            file.write_all(&chunk).map_err(|e| e.to_string())?;
+            hasher.update(&chunk);
+            written = next;
+            control.check()?;
+            if written - reported >= 1024 * 1024 || written == cap {
+                reported = written;
+                control.progress(ProgressStage::Downloading, Some(reported), Some(cap))?;
+            }
+        }
+        file.flush().map_err(|e| e.to_string())?;
+        let sha = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        Ok((written, sha))
+    }
+
     async fn get_index(&self, client: &Client) -> Result<RepositoryIndex, String> {
         let index = self.get(client, self.index_url.clone(), MAX_INDEX, None).await?;
         let signature = self.get(client, self.signature_url.clone(), 64, None).await?;
@@ -198,14 +241,19 @@ fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn verify_archive(bytes: &[u8], size: u64, sha256: &str) -> Result<(), String> {
-    if size > MAX_PACK || bytes.len() as u64 != size {
+fn verify_download_meta(actual_size: u64, actual_sha256: &str, expected_size: u64, expected_sha256: &str) -> Result<(), String> {
+    if expected_size > MAX_PACK || actual_size != expected_size {
         return Err("pack download size does not match the signed repository index".into());
     }
-    if !digest(bytes).eq_ignore_ascii_case(sha256) {
+    if !actual_sha256.eq_ignore_ascii_case(expected_sha256) {
         return Err("pack download SHA-256 does not match the signed repository index".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+fn verify_archive(bytes: &[u8], size: u64, sha256: &str) -> Result<(), String> {
+    verify_download_meta(bytes.len() as u64, &digest(bytes), size, sha256)
 }
 
 fn local_has_version(local: &Value, pack: &RepositoryPack, version: &Version) -> bool {
@@ -293,18 +341,26 @@ async fn install_from_repository(
             .ok_or_else(|| "that pack version is not installable from the signed repository".to_string())
     }).await.map_err(|e| e.to_string())??;
     let url = repo.index_url.join(pack.url.as_deref().ok_or("signed pack has no download URL")?).map_err(|e| e.to_string())?;
+    struct TempDownload(PathBuf);
+    impl Drop for TempDownload {
+        fn drop(&mut self) { let _ = fs::remove_file(&self.0); }
+    }
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let temp_file = root.join(".downloads").join(format!("{}-{}-{}.part", pack.id, pack.version, stamp));
+    let _temp_guard = TempDownload(temp_file.clone());
     control.progress(ProgressStage::Downloading, Some(0), Some(pack.size))?;
-    let bytes = tokio::select! {
+    let (dl_size, dl_sha) = tokio::select! {
         biased;
         _ = control.cancelled() => return Err(INSTALL_CANCELLED.into()),
-        result = repo.get(&client, url, pack.size, Some(&control)) => result?,
+        result = repo.download_to_file(&client, url, &temp_file, pack.size, &control) => result?,
     };
     let app_clone = app.clone();
+    let temp_clone = temp_file.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
         control.progress(ProgressStage::Verifying, None, None)?;
-        verify_archive(&bytes, pack.size, &pack.sha256)?;
+        verify_download_meta(dl_size, &dl_sha, pack.size, &pack.sha256)?;
         let builtins = packs::builtin_profile_stocks(&app_clone);
-        packs::install_repository_archive(&root, &bytes, repo.index_url.as_str(), &builtins,
+        packs::install_repository_file(&root, &temp_clone, dl_size, &dl_sha, repo.index_url.as_str(), &builtins,
             (&pack.id, &pack.version, &pack.kind), &control)
     }).await.map_err(|e| e.to_string())?;
     if res.is_ok() { crate::sync_segmentation_model(&app); }

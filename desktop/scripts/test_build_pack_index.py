@@ -145,3 +145,46 @@ class BuildPackIndexTests(unittest.TestCase):
         self.assertEqual(index["packs"][0]["kind"], "model")
         self.assertEqual(index["packs"][0]["url"], f"{prefix}ClearRoll-model-isnet-fp16-1.0.0-win-x64.zip")
         self.run_tool("verify", self.root, "--public-key", self.public, "--url-prefix", prefix)
+
+    def test_appends_explicit_pack_while_preserving_signed_entries(self):
+        self.fixture("first.zip", "1.0.0")
+        prefix = "/Markhhyu/ClearRoll/releases/download/v3.3.0/"
+        self.run_tool("build", self.root, "--signing-key", self.private, "--url-prefix", prefix)
+
+        shutil.rmtree(self.packs)
+        gguf = b"GGUF" + b"\x00" * 2048
+        pe = b"MZ\x90\x00" + b"\x00" * 2044
+        model_json = json.dumps({
+            "task": "inpaint-smart",
+            "backend": "sd-worker",
+            "file": "sd15-q8.gguf",
+            "precision": "q8",
+            "cli": "sd-cli.exe",
+        }).encode()
+        manifest = {
+            "schemaVersion": 1, "id": "app.clearroll.model.smart-q8",
+            "name": "Smart Inpaint Q8", "kind": "model",
+            "version": "1.0.0", "app": ">=3.4.1 <4", "license": "Apache-2.0",
+            "author": {"name": "ClearRoll contributors"},
+            "description": "Smart inpaint pack.",
+            "provenance": {"status": "measured", "source": "SD1.5", "method": "q8"},
+            "files": [
+                {"path": "files/model.json", "size": len(model_json), "sha256": hashlib.sha256(model_json).hexdigest()},
+                {"path": "files/sd15-q8.gguf", "size": len(gguf), "sha256": hashlib.sha256(gguf).hexdigest()},
+                {"path": "files/sd-cli.exe", "size": len(pe), "sha256": hashlib.sha256(pe).hexdigest()},
+                {"path": "files/stable-diffusion.dll", "size": len(pe), "sha256": hashlib.sha256(pe).hexdigest()},
+            ],
+        }
+        ext_zip = self.root.parent / "ClearRoll-model-smart-q8.zip"
+        with ZipFile(ext_zip, "w") as z:
+            z.writestr("manifest.json", json.dumps(manifest).encode())
+            z.writestr("files/model.json", model_json)
+            z.writestr("files/sd15-q8.gguf", gguf)
+            z.writestr("files/sd-cli.exe", pe)
+            z.writestr("files/stable-diffusion.dll", pe)
+        smart_url = "/Markhhyu/ClearRoll/releases/download/v3.4.1/ClearRoll-model-smart-q8.zip"
+        self.run_tool("build", self.root, "--signing-key", self.private, "--preserve-existing", "--pack", str(ext_zip), smart_url)
+        packs = json.loads((self.root / "index.json").read_text(encoding="utf-8"))["packs"]
+        self.assertEqual([p["id"] for p in packs], ["app.clearroll.model.smart-q8", "org.clearroll.fixture"])
+        self.assertEqual(packs[0]["url"], smart_url)
+        self.assertEqual(packs[1]["url"], f"{prefix}first.zip")

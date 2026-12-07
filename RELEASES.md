@@ -83,6 +83,20 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v3.4.1 — 在线一键安装「智能移除」大模型包与流式 2 GiB 模型包安装器 / One-click online Smart Object Removal model pack & streaming 2 GiB installer
+
+### 中文
+
+- **在线一键安装「智能移除」大模型包**：正式上线 **Smart Object Removal (SD 1.5 Inpaint Q8)** 可选 AI 模型包，内置 Vulkan 硬件加速推理与修补权重；在「设置 → 内容包」点击一键下载并通过 Ed25519 数字签名与 SHA-256 校验后，即可直接在「涂抹消除 → 智能移除」中使用
+- **流式大体积内容包引擎**：内容包下载与解压校验全面升级为磁盘流式处理，支持最高 2 GiB 级别大模型包零内存膨胀安装，并在网络/读取过程支持随时取消与自动清理临时文件
+- **稳定性优化**：延长复杂生成修补调用的超时余量，适配首次运行 Vulkan 着色器编译场景 ([#66](https://github.com/Markhhyu/ClearRoll/pull/66))
+
+### English
+
+- **One-click online Smart Object Removal model pack**: Published the signed **Smart Object Removal (SD 1.5 Inpaint Q8)** optional model pack (bundled with Vulkan GPU inference runner and quantized SD 1.5 inpainting weights) for direct one-click installation from Settings → Content packs
+- **Streaming 2 GiB pack downloader & installer**: Upgraded both repository downloads and local archive installation to stream chunks and SHA-256 verification directly to staging on disk with minimal memory footprint and clean cancellation cleanup
+- **Generation headroom**: Extended retouch RPC timeout budget so first-time Vulkan shader compilation completes reliably without spurious timeouts
+
 ### v3.4.0 — Phase 2 复杂场景智能移除与本地 AI 多后端 / Phase 2 complex-scene smart removal & multi-backend local AI runtime
 
 ### 中文

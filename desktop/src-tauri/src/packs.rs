@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,34 +21,47 @@ use crate::pack_install_job::{self, CancelStatus, InstallControl, InstallJob, In
 
 const MAX_FILES: usize = 64;
 const MAX_FILE: u64 = 32 * 1024 * 1024;
-const MAX_MODEL: u64 = 256 * 1024 * 1024;
+const MAX_MODEL_BIN: u64 = 128 * 1024 * 1024;
+const MAX_MODEL: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_PROFILE: u64 = 4 * 1024 * 1024; // minilab.cpp's read_bytes limit
 const MAX_MANIFEST: u64 = 256 * 1024;
 const MAX_PREVIEW: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 128;
-const MAX_TOTAL: u64 = 320 * 1024 * 1024;
+const MAX_TOTAL: u64 = MAX_MODEL + 256 * 1024 * 1024;
 const MAX_PATH: usize = 180;
 
-const MODEL_RUNTIME_DLLS: [&str; 12] = [
+const MODEL_RUNTIME_DLLS: [&str; 17] = [
     "files/onnxruntime.dll",
     "files/directml.dll",
     "files/msvcp140.dll",
     "files/msvcp140_1.dll",
     "files/vcruntime140.dll",
     "files/vcruntime140_1.dll",
+    "files/stable-diffusion.dll",
     "files/ggml.dll",
     "files/ggml-base.dll",
     "files/ggml-vulkan.dll",
     "files/ggml-cpu.dll",
     "files/ggml-cuda.dll",
     "files/libggml.so",
+    "files/libwebp.dll",
+    "files/libwebpdemux.dll",
+    "files/libwebpmux.dll",
+    "files/libsharpyuv.dll",
 ];
 
 const SMART_WORKER_CLI_NAMES: [&str; 4] = ["sd-cli.exe", "sd.exe", "sd-cli", "sd"];
 
 fn is_model_runtime_dll(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    MODEL_RUNTIME_DLLS.iter().any(|allowed| *allowed == lower)
+    if MODEL_RUNTIME_DLLS.iter().any(|allowed| *allowed == lower) || lower == "files/webm.dll" {
+        return true;
+    }
+    lower.strip_prefix("files/").is_some_and(|name| {
+        !name.contains('/')
+            && name.starts_with("ggml-cpu-")
+            && (name.ends_with(".dll") || name.ends_with(".so"))
+    })
 }
 
 fn is_model_cli_binary(path: &str) -> bool {
@@ -208,7 +221,8 @@ fn payload_limit(kind: &str, path: &str) -> (u64, &'static str) {
     match (kind, path) {
         ("profile", _) if stock_id_of(path).is_some() => (MAX_PROFILE, "4 MiB"),
         ("border", "files/preview.png") => (MAX_PREVIEW, "1 MiB"),
-        ("model", p) if is_model_weight_path(p) => (MAX_MODEL, "256 MiB"),
+        ("model", p) if is_model_weight_path(p) => (MAX_MODEL, "2 GiB"),
+        ("model", p) if is_model_runtime_dll(p) || is_model_cli_binary(p) => (MAX_MODEL_BIN, "128 MiB"),
         _ => (MAX_FILE, "32 MiB"),
     }
 }
@@ -424,7 +438,7 @@ fn archived_entry_kind(mode: Option<u32>, is_dir: bool) -> bool {
         (0, _) | (0o040000, true) | (0o100000, false))
 }
 
-fn inspect_container(archive: &mut ZipArchive<Cursor<&[u8]>>, names: &HashSet<&str>) -> Result<(), String> {
+fn inspect_container<R: Read + Seek>(archive: &mut ZipArchive<R>, names: &HashSet<&str>) -> Result<(), String> {
     if archive.len() > MAX_ENTRIES { return Err("archive: more than 128 entries".into()); }
     if !archive.comment().is_empty() { return Err("archive: ZIP comments are not allowed".into()); }
     let mut seen = HashSet::new();
@@ -457,8 +471,8 @@ fn inspect_container(archive: &mut ZipArchive<Cursor<&[u8]>>, names: &HashSet<&s
     Ok(())
 }
 
-fn extract_file(
-    archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str, limit: u64, label: &str,
+fn extract_file<R: Read + Seek>(
+    archive: &mut ZipArchive<R>, name: &str, limit: u64, label: &str,
 ) -> Result<Vec<u8>, String> {
     let entry = archive.by_name(name).map_err(|e| format!("archive: {name}: {e}"))?;
     if entry.is_dir() || !archived_entry_kind(entry.unix_mode(), false) {
@@ -476,6 +490,70 @@ fn extract_file(
     entry.take(limit + 1).read_to_end(&mut data).map_err(|e| format!("archive: {name}: {e}"))?;
     if data.len() as u64 > limit { return Err(format!("archive: {name} is larger than {label}")); }
     Ok(data)
+}
+
+struct StreamedEntry {
+    size: u64,
+    sha256: String,
+    head: Vec<u8>,
+    full: Option<Vec<u8>>,
+}
+
+fn stream_entry_to_file<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+    limit: u64,
+    label: &str,
+    dest: &Path,
+    keep_bytes: bool,
+    control: &InstallControl,
+) -> Result<StreamedEntry, String> {
+    let mut entry = archive.by_name(name).map_err(|e| format!("archive: {name}: {e}"))?;
+    if entry.is_dir() || !archived_entry_kind(entry.unix_mode(), false) {
+        return Err(format!("archive: '{name}' is not a regular file"));
+    }
+    if entry.encrypted() || !matches!(entry.compression(), zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated) {
+        return Err(format!("archive: '{name}' must be stored or deflated and unencrypted"));
+    }
+    let declared_size = entry.size();
+    if declared_size > limit { return Err(format!("archive: {name} is larger than {label}")); }
+    if declared_size > entry.compressed_size().saturating_mul(100) {
+        return Err(format!("archive: compression ratio exceeds 100:1 for '{name}'"));
+    }
+    if let Some(parent) = dest.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+    let mut out = fs::File::create(dest).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut head = Vec::with_capacity(4096);
+    let mut full = if keep_bytes { Some(Vec::with_capacity(declared_size.min(MAX_FILE) as usize)) } else { None };
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut written = 0u64;
+    loop {
+        control.check()?;
+        let n = entry.read(&mut buf).map_err(|e| format!("archive: {name}: {e}"))?;
+        if n == 0 { break; }
+        let next = written.saturating_add(n as u64);
+        if next > limit {
+            return Err(format!("archive: {name} is larger than {label}"));
+        }
+        let slice = &buf[..n];
+        out.write_all(slice).map_err(|e| e.to_string())?;
+        hasher.update(slice);
+        if head.len() < 4096 {
+            let take_head = (4096 - head.len()).min(n);
+            head.extend_from_slice(&slice[..take_head]);
+        }
+        if let Some(ref mut captured) = full {
+            captured.extend_from_slice(slice);
+        }
+        written = next;
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    Ok(StreamedEntry {
+        size: written,
+        sha256: hex(&hasher.finalize()),
+        head,
+        full,
+    })
 }
 
 fn numeric_array(value: &Value, expected: usize) -> bool {
@@ -774,20 +852,27 @@ fn validate_model_descriptor(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
-    if kind == "lut" && path != "files/lut.json" { return validate_cube(bytes); }
+fn validate_binary_or_weight_head(kind: &str, path: &str, head: &[u8], len: u64) -> Result<bool, String> {
     if kind == "model" && (is_model_runtime_dll(path) || is_model_cli_binary(path)) {
         let lower = path.to_ascii_lowercase();
         let needs_pe = lower.ends_with(".dll") || lower.ends_with(".exe");
-        if bytes.len() < 1024 || (needs_pe && !bytes.starts_with(b"MZ")) || (!needs_pe && !bytes.starts_with(b"\x7fELF")) {
+        if len < 1024 || (needs_pe && !head.starts_with(b"MZ")) || (!needs_pe && !head.starts_with(b"\x7fELF")) {
             return Err(format!("model binary '{path}' must be a valid native executable/library, not an LFS pointer or stub"));
         }
-        return Ok(());
+        return Ok(true);
     }
     if kind == "model" && path != "files/model.json" {
-        if bytes.len() < 1024 || bytes.starts_with(b"version https://git-lfs.github.com/spec/v1") {
+        if len < 1024 || head.starts_with(b"version https://git-lfs.github.com/spec/v1") {
             return Err("model payload must be a valid model weight file, not an LFS pointer or stub".into());
         }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+    if kind == "lut" && path != "files/lut.json" { return validate_cube(bytes); }
+    if validate_binary_or_weight_head(kind, path, bytes, bytes.len() as u64)? {
         return Ok(());
     }
     if kind == "border" && path == "files/preview.png" {
@@ -853,6 +938,45 @@ pub(crate) fn install_repository_archive(
     install_archive_as(root, bytes, json!({ "kind": "repository", "url": index_url }), builtin_stocks, Some(expected), control)
 }
 
+pub(crate) fn install_repository_file(
+    root: &Path, archive_path: &Path, archive_size: u64, archive_sha256: &str, index_url: &str,
+    builtin_stocks: &HashSet<String>, expected: (&str, &str, &str), control: &InstallControl,
+) -> Result<Value, String> {
+    let file = fs::File::open(archive_path).map_err(|e| format!("{}: {e}", archive_path.display()))?;
+    install_archive_reader(
+        root,
+        file,
+        archive_size,
+        archive_sha256,
+        json!({ "kind": "repository", "url": index_url }),
+        builtin_stocks,
+        Some(expected),
+        control,
+    )
+}
+
+pub fn install_archive_file(
+    root: &Path,
+    archive_path: &Path,
+    archive_size: u64,
+    archive_sha256: &str,
+    source_path: &str,
+    builtin_stocks: &HashSet<String>,
+    control: &InstallControl,
+) -> Result<Value, String> {
+    let file = fs::File::open(archive_path).map_err(|e| format!("{}: {e}", archive_path.display()))?;
+    install_archive_reader(
+        root,
+        file,
+        archive_size,
+        archive_sha256,
+        json!({ "kind": "file", "path": source_path }),
+        builtin_stocks,
+        None,
+        control,
+    )
+}
+
 /// Cleans up only the directory created by this install, never earlier
 /// versions. After rename, ownership switches from staging to destination.
 struct InstallDirectory(Option<PathBuf>);
@@ -867,10 +991,24 @@ fn install_archive_as(
     root: &Path, bytes: &[u8], source: Value, builtin_stocks: &HashSet<String>,
     expected: Option<(&str, &str, &str)>, control: &InstallControl,
 ) -> Result<Value, String> {
+    let sha = sha256_hex(bytes);
+    install_archive_reader(root, Cursor::new(bytes), bytes.len() as u64, &sha, source, builtin_stocks, expected, control)
+}
+
+fn install_archive_reader<R: Read + Seek>(
+    root: &Path,
+    reader: R,
+    archive_size: u64,
+    archive_sha256: &str,
+    source: Value,
+    builtin_stocks: &HashSet<String>,
+    expected: Option<(&str, &str, &str)>,
+    control: &InstallControl,
+) -> Result<Value, String> {
     control.progress(ProgressStage::Verifying, None, None)?;
-    if bytes.len() as u64 > MAX_TOTAL { return Err(format!("archive is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
+    if archive_size > MAX_TOTAL { return Err(format!("archive is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
     let _lock = acquire_lock(root)?;
-    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("not a zip: {e}"))?;
+    let mut archive = ZipArchive::new(reader).map_err(|e| format!("not a zip: {e}"))?;
     let manifest_bytes = extract_file(&mut archive, "manifest.json", MAX_MANIFEST, "256 KiB")?;
     let manifest: Value = serde_json::from_slice(&manifest_bytes).map_err(|e| format!("manifest.json: {e}"))?;
     validate_manifest(&manifest)?;
@@ -898,7 +1036,7 @@ fn install_archive_as(
         previous.is_some_and(|v| precedence(v, &version).is_lt()));
     if activate { check_activation(root, packs, &id, &manifest, &mut HashSet::new(), &mut HashSet::new())?; }
     control.check()?;
-    let sha = sha256_hex(bytes);
+    let sha = archive_sha256.to_string();
     if let Some(old) = existing.and_then(|entry| entry["installed"].as_array())
         .and_then(|versions| versions.iter().find(|record| {
             text(record, "version").is_some_and(|old_version| precedence(old_version, &version).is_eq())
@@ -932,36 +1070,73 @@ fn install_archive_as(
         }
     }
     let mut total: u64 = manifest_bytes.len() as u64;
-    let mut payload: Vec<(String, Vec<u8>)> = Vec::new();
-    control.progress(ProgressStage::Verifying, Some(0), Some(files.len() as u64))?;
+    for file in files {
+        let size = file.get("size").and_then(Value::as_u64).unwrap();
+        total = total.saturating_add(size);
+        if total > MAX_TOTAL { return Err(format!("pack is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
+    }
+    let staging_root = root.join(".staging");
+    let total_files = files.len() as u64;
+    let staged_files = total_files + 1;
+    control.progress(ProgressStage::Staging, Some(0), Some(staged_files))?;
+    fs::create_dir_all(&staging_root).map_err(|e| e.to_string())?;
+    let staging = staging_root.join(format!("{id}-{version}-{}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    fs::create_dir(&staging).map_err(|e| e.to_string())?;
+    let mut remove = InstallDirectory(Some(staging.clone()));
+    fs::write(staging.join("manifest.json"), &manifest_bytes).map_err(|e| e.to_string())?;
+    control.progress(ProgressStage::Staging, Some(1), Some(staged_files))?;
+    control.check()?;
+
+    let mut model_json_bytes: Option<Vec<u8>> = None;
+    control.progress(ProgressStage::Verifying, Some(0), Some(total_files))?;
     for (position, file) in files.iter().enumerate() {
         control.check()?;
         let path = text(file, "path").unwrap();
-        let sha = text(file, "sha256").unwrap();
-        let size = file.get("size").and_then(Value::as_u64).unwrap();
-        total += size;
-        if total > MAX_TOTAL { return Err(format!("pack is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
+        let expected_sha = text(file, "sha256").unwrap();
+        let expected_size = file.get("size").and_then(Value::as_u64).unwrap();
         let (limit, label) = payload_limit(&kind, path);
-        let data = extract_file(&mut archive, path, limit, label)?;
-        if data.len() as u64 != size { return Err(format!("'{}' is {} bytes, manifest says {size}", path, data.len())); }
-        let actual = sha256_hex(&data);
-        if actual != sha { return Err(format!("'{}' hash does not match the manifest", path)); }
+        let needs_in_mem = Some(path) == license
+            || (kind == "model" && path == "files/model.json")
+            || kind != "model";
+        let streamed = stream_entry_to_file(
+            &mut archive,
+            path,
+            limit,
+            label,
+            &staging.join(path),
+            needs_in_mem,
+            control,
+        )?;
+        if streamed.size != expected_size {
+            return Err(format!("'{}' is {} bytes, manifest says {expected_size}", path, streamed.size));
+        }
+        if streamed.sha256 != expected_sha {
+            return Err(format!("'{}' hash does not match the manifest", path));
+        }
         if Some(path) == license {
-            if !std::str::from_utf8(&data).ok().is_some_and(|s| !s.trim().is_empty() && !s.contains('\0')) {
+            let data = streamed.full.as_deref().unwrap_or_default();
+            if !std::str::from_utf8(data).ok().is_some_and(|s| !s.trim().is_empty() && !s.contains('\0')) {
                 return Err(format!("{path}: licenseFile must contain UTF-8 text"));
             }
+        } else if let Some(ref data) = streamed.full {
+            validate_payload(&kind, path, data).map_err(|err| format!("{path}: {err}"))?;
+            if kind == "model" && path == "files/model.json" {
+                model_json_bytes = Some(data.clone());
+            }
         } else {
-            validate_payload(&kind, path, &data).map_err(|err| format!("{path}: {err}"))?;
+            validate_binary_or_weight_head(&kind, path, &streamed.head, streamed.size)
+                .map_err(|err| format!("{path}: {err}"))?;
         }
-        payload.push((path.to_string(), data));
-        control.progress(ProgressStage::Verifying, Some(position as u64 + 1), Some(files.len() as u64))?;
+        control.progress(ProgressStage::Verifying, Some(position as u64 + 1), Some(total_files))?;
+        control.progress(ProgressStage::Staging, Some(position as u64 + 2), Some(staged_files))?;
+        control.check()?;
     }
     if kind == "model" {
-        let model_json = payload.iter().find(|(p, _)| p == "files/model.json")
-            .and_then(|(_, bytes)| serde_json::from_slice::<Value>(bytes).ok())
+        let model_json = model_json_bytes.as_deref()
+            .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
             .ok_or_else(|| "missing files/model.json".to_string())?;
         let expected_rel = format!("files/{}", text(&model_json, "file").unwrap_or_default());
-        if !payload.iter().any(|(p, _)| p == &expected_rel) {
+        if !staging.join(&expected_rel).is_file() {
             return Err(format!("files/model.json references missing file '{expected_rel}'"));
         }
     }
@@ -974,7 +1149,7 @@ fn install_archive_as(
         "source": source,
         "sha256": sha,
         "manifestSha256": sha256_hex(&manifest_bytes),
-        "size": bytes.len(),
+        "size": archive_size,
         "provenance": manifest["provenance"]["status"],
         "license": manifest["license"],
         "kind": kind,
@@ -984,22 +1159,6 @@ fn install_archive_as(
     let installed = entry["installed"].as_array_mut().ok_or("index.json: installed is not an array")?;
     installed.push(record.clone());
     newest_first(installed);
-    let staging_root = root.join(".staging");
-    let staged_files = payload.len() as u64 + 1;
-    control.progress(ProgressStage::Staging, Some(0), Some(staged_files))?;
-    fs::create_dir_all(&staging_root).map_err(|e| e.to_string())?;
-    let staging = staging_root.join(format!("{id}-{version}-{}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
-    fs::create_dir(&staging).map_err(|e| e.to_string())?;
-    let mut remove = InstallDirectory(Some(staging.clone()));
-    fs::write(staging.join("manifest.json"), &manifest_bytes).map_err(|e| e.to_string())?;
-    control.progress(ProgressStage::Staging, Some(1), Some(staged_files))?;
-    for (position, (path, data)) in payload.iter().enumerate() {
-        control.check()?;
-        let target = staging.join(path);
-        if let Some(parent) = target.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
-        fs::write(&target, data).map_err(|e| e.to_string())?;
-        control.progress(ProgressStage::Staging, Some(position as u64 + 2), Some(staged_files))?;
-    }
     let id_dir = root.join(&id);
     let destination = id_dir.join(&version);
     control.begin_commit()?;
@@ -1350,29 +1509,30 @@ pub(crate) fn builtin_profile_stocks(app: &AppHandle) -> HashSet<String> {
     out
 }
 
-fn read_local_archive(path: &str, control: &InstallControl) -> Result<Vec<u8>, String> {
+fn hash_local_archive(path: &str, control: &InstallControl) -> Result<(u64, String), String> {
     control.check()?;
-    let file = fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut file = fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     let total = file.metadata().ok().map(|m| m.len());
     if total.is_some_and(|size| size > MAX_TOTAL) { return Err(format!("archive is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
     control.progress(ProgressStage::Reading, Some(0), total)?;
-    let mut file = file.take(MAX_TOTAL + 1);
-    let mut bytes = Vec::new();
-    let mut buffer = [0u8; 64 * 1024];
-    let mut reported = 0;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 256 * 1024];
+    let mut read_bytes = 0u64;
+    let mut reported = 0u64;
     loop {
         control.check()?;
         let count = file.read(&mut buffer).map_err(|e| format!("{path}: {e}"))?;
         if count == 0 { break; }
-        bytes.extend_from_slice(&buffer[..count]);
-        if bytes.len() as u64 > MAX_TOTAL { return Err(format!("archive is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
-        if bytes.len() - reported >= 1024 * 1024 {
-            reported = bytes.len();
-            control.progress(ProgressStage::Reading, Some(reported as u64), total.filter(|t| *t >= reported as u64))?;
+        read_bytes = read_bytes.saturating_add(count as u64);
+        if read_bytes > MAX_TOTAL { return Err(format!("archive is larger than {} MiB", MAX_TOTAL / (1024 * 1024))); }
+        hasher.update(&buffer[..count]);
+        if read_bytes - reported >= 1024 * 1024 {
+            reported = read_bytes;
+            control.progress(ProgressStage::Reading, Some(reported), total.filter(|t| *t >= reported))?;
         }
     }
-    control.progress(ProgressStage::Reading, Some(bytes.len() as u64), Some(bytes.len() as u64))?;
-    Ok(bytes)
+    control.progress(ProgressStage::Reading, Some(read_bytes), Some(read_bytes))?;
+    Ok((read_bytes, hex(&hasher.finalize())))
 }
 
 #[tauri::command]
@@ -1396,9 +1556,9 @@ async fn pack_install_with_progress(
     let app_clone = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let root = packs_root(&app_clone)?;
-        let bytes = read_local_archive(&path, &control)?;
+        let (size, sha) = hash_local_archive(&path, &control)?;
         let builtins = builtin_profile_stocks(&app_clone);
-        install_archive_as(&root, &bytes, json!({ "kind": "file", "path": path }), &builtins, None, &control)
+        install_archive_file(&root, Path::new(&path), size, &sha, &path, &builtins, &control)
     }).await.map_err(|e| e.to_string()).and_then(|result| result);
     if result.is_ok() { crate::sync_segmentation_model(&app); }
     job.control.finish(result)
@@ -1833,7 +1993,7 @@ mod tests {
                 assert_eq!(control.upgrade().unwrap().cancel(), CancelStatus::Accepted);
             }
         });
-        assert_eq!(read_local_archive(&path.to_string_lossy(), &job).unwrap_err(), INSTALL_CANCELLED);
+        assert_eq!(hash_local_archive(&path.to_string_lossy(), &job).unwrap_err(), INSTALL_CANCELLED);
         assert!(!root.join(".staging").exists());
         assert!(!root.join("index.json").exists());
     }
@@ -2218,10 +2378,22 @@ mod tests {
                 ("files/model.json", desc.as_slice()),
                 ("files/powerpaint-q4.gguf", weight.as_slice()),
                 ("files/sd-cli.exe", pe_stub.as_slice()),
+                ("files/stable-diffusion.dll", pe_stub.as_slice()),
+                ("files/ggml.dll", pe_stub.as_slice()),
+                ("files/ggml-base.dll", pe_stub.as_slice()),
                 ("files/ggml-vulkan.dll", pe_stub.as_slice()),
+                ("files/ggml-cpu-x64.dll", pe_stub.as_slice()),
+                ("files/libwebp.dll", pe_stub.as_slice()),
+                ("files/libwebpdemux.dll", pe_stub.as_slice()),
+                ("files/libwebpmux.dll", pe_stub.as_slice()),
+                ("files/libsharpyuv.dll", pe_stub.as_slice()),
+                ("files/webm.dll", pe_stub.as_slice()),
             ],
         );
-        install_archive(&root, &ok_zip, "x", &HashSet::new()).unwrap();
+        let zip_path = root.join("smart-cli.zip");
+        fs::write(&zip_path, &ok_zip).unwrap();
+        let (sz, sha) = hash_local_archive(&zip_path.to_string_lossy(), &InstallControl::default()).unwrap();
+        install_archive_file(&root, &zip_path, sz, &sha, "x", &HashSet::new(), &InstallControl::default()).unwrap();
         let active = active_ai_models(&root);
         assert_eq!(active.len(), 1);
         assert!(active[0].cli_path.as_ref().is_some_and(|p| p.ends_with("sd-cli.exe")));

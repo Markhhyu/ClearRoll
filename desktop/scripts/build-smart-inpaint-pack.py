@@ -14,8 +14,8 @@ DEFAULT_LICENSE_TEXT = """Smart Object Removal Model Pack Licensing & Notice
 ===================================================
 
 - Bundled ClearRoll L1 pack descriptor & packaging metadata: Apache-2.0.
-- Model weights & optional inference runner binaries remain subject to their
-  respective upstream licenses (e.g. OpenRAIL++ / Apache-2.0 / MIT).
+- Stable Diffusion 1.5 Inpainting weights (quantized GGUF): CreativeML OpenRAIL-M License.
+- stable-diffusion.cpp / ggml inference binaries: MIT License (with libwebp / webm BSD-3-Clause).
 """
 
 
@@ -37,6 +37,7 @@ def build_smart_pack(
     name: str,
     version: str,
     precision: str,
+    app_range: str = ">=3.4.1 <4",
     cli_path: pathlib.Path | None = None,
     extra_files: list[pathlib.Path] | None = None,
 ) -> pathlib.Path:
@@ -82,7 +83,7 @@ def build_smart_pack(
         "name": name,
         "version": version,
         "kind": "model",
-        "app": ">=3 <4",
+        "app": app_range,
         "license": "LicenseRef-ClearRoll-SmartInpaint-Weights",
         "licenseFile": "files/LICENSE.txt",
         "author": {"name": "ClearRoll contributors"},
@@ -107,12 +108,14 @@ def build_smart_pack(
     }
     manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", manifest_bytes)
-        zf.writestr("files/model.json", descriptor)
-        zf.writestr("files/LICENSE.txt", license_bytes)
+    with zipfile.ZipFile(output_path, "w") as zf:
+        zf.writestr("manifest.json", manifest_bytes, compress_type=zipfile.ZIP_DEFLATED)
+        zf.writestr("files/model.json", descriptor, compress_type=zipfile.ZIP_DEFLATED)
+        zf.writestr("files/LICENSE.txt", license_bytes, compress_type=zipfile.ZIP_DEFLATED)
         for arcname, fpath, _, _ in payloads:
-            zf.write(fpath, arcname=arcname)
+            low = arcname.lower()
+            ctype = zipfile.ZIP_STORED if low.endswith((".gguf", ".safetensors")) else zipfile.ZIP_DEFLATED
+            zf.write(fpath, arcname=arcname, compress_type=ctype)
     return output_path
 
 
@@ -123,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--id", default="app.clearroll.model.smart-inpaint-q4", help="Pack id")
     parser.add_argument("--name", default="Smart Object Removal (GGUF Q4)", help="Display name")
     parser.add_argument("--version", default="1.0.0", help="Pack SemVer")
+    parser.add_argument("--app", default=">=3.4.1 <4", help="Compatible ClearRoll SemVer range")
     parser.add_argument("--precision", default="q4", choices=["q4", "q5", "q8", "fp8", "fp16", "fp32"])
     parser.add_argument("--cli", type=pathlib.Path, default=None, help="Optional sd-cli executable to bundle")
     parser.add_argument("--extra", type=pathlib.Path, action="append", default=[], help="Optional ggml DLLs / split weights")
@@ -135,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
         name=args.name,
         version=args.version,
         precision=args.precision,
+        app_range=args.app,
         cli_path=args.cli,
         extra_files=args.extra,
     )
