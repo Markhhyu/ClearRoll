@@ -19,6 +19,7 @@ pub mod agent_files;
 pub mod workspace;
 pub mod diagnostics;
 pub mod legacy_migration;
+mod source_revision;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

@@ -164,6 +164,7 @@ static int process_id() {
 #endif
 }
 
+// Keep the fields and serialization in sync with desktop/src-tauri/src/source_revision.rs.
 std::string source_file_revision(const std::filesystem::path& path) {
 #ifdef _WIN32
     const HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
