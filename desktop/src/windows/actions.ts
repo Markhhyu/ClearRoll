@@ -26,7 +26,7 @@ export function importFolderDialog() {
 export async function revealSettings() {
   const sel = sessionStore.getState().selection;
   if (!sel) return;
-  await flushSave();
+  if (!await flushSave()) return;
   try {
     await platform().reveal(await platform().sidecarPath(sel));
   } catch {

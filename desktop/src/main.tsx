@@ -6,7 +6,8 @@ import './styles/theme.css';
 import { setLanguage } from './i18n';
 import { settingsStore } from './state/settings';
 import { themeColorScheme, type ThemeId } from '@shared/theme';
-import { boot, setPreviewLibraryVisible } from './state/session';
+import { boot, prepareWindowClose, setPreviewLibraryVisible } from './state/session';
+import { platform } from './platform';
 import { bootLibrary, libraryStore } from './state/library';
 import { bootPresets } from './state/presets';
 import { bootPackBorders } from './state/borders';
@@ -102,7 +103,29 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-void boot();
+async function bootEditor() {
+  if (inTauri()) {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    let checkingClose = false;
+    await getCurrentWindow().onCloseRequested(async (event) => {
+      if (checkingClose) {
+        event.preventDefault();
+        return;
+      }
+      checkingClose = true;
+      try {
+        if (!await prepareWindowClose()) event.preventDefault();
+      } catch (error) {
+        event.preventDefault();
+        platform().log('error', String(error));
+      } finally {
+        checkingClose = false;
+      }
+    });
+  }
+  await boot();
+}
+void bootEditor().catch((error) => platform().log('error', String(error)));
 void bootLibrary();
   void bootPresets();
   void bootPackBorders();
