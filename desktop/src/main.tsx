@@ -130,9 +130,24 @@ void bootLibrary();
   void bootPresets();
   void bootPackBorders();
 
-// For the layout harness and for debugging from the webview inspector.
-import { initTestBridge } from './app/testBridge';
-import { sessionStore } from './state/session';
-import { frameImages } from './state/frames';
-(window as unknown as Record<string, unknown>).__spk = { sessionStore, settingsStore, frameImages };
-void initTestBridge();
+// Opt-in automation bridge. It is a separate chunk: a packaged launch must not
+// download or evaluate it unless CLEARROLL_TEST_BRIDGE=1. The Vite layout
+// harness still drives the stores through __spk without the full bridge, so
+// browser mode keeps that global; a packaged launch does not.
+async function bootTestBridge() {
+  try {
+    const cfg = await platform().testBridgeConfig();
+    if (!cfg.enabled && inTauri()) return;
+    const [{ sessionStore }, { frameImages }] = await Promise.all([
+      import('./state/session'),
+      import('./state/frames'),
+    ]);
+    (window as unknown as Record<string, unknown>).__spk = { sessionStore, settingsStore, frameImages };
+    if (!cfg.enabled) return;
+    const { initTestBridge } = await import('./app/testBridge');
+    await initTestBridge();
+  } catch (error) {
+    platform().log('warn', `test bridge: ${String(error)}`);
+  }
+}
+void bootTestBridge();
