@@ -318,6 +318,10 @@ public:
     // 46,080 bisections, which is why `warm_up` exists to pay it early.
     bool build(const Params& params, std::string& error);
 
+    /// The effective DIR coupler amount as a fraction of the requested value.
+    /// 1.0: applied as requested. <1.0: the monotone guard trimmed it.
+    double coupler_monotone_scale() const { return coupler_monotone_scale_; }
+
     // RFC-032 §27: the film canvas's layout for the frame a negative was made
     // from, set before a print run that may not follow this pipeline's own
     // film run -- a reprint after a print-layer rebuild, or of another tier's
@@ -887,6 +891,10 @@ private:
     // node's own mix so every sampler path sees the same push. 1 = the film's
     // measured grain, exactly.
     double dev_grain_scale_ = 1.0;
+    // The fraction of `dir_couplers_amount` the last build actually applied.
+    // `dir_couplers_monotone_scale` trims it near the 1.7 ceiling so the
+    // coupler inverse stays monotone; `open` and `set_params` report it.
+    double coupler_monotone_scale_ = 1.0;
     double dev_base_fog_delta_[3] = {0.0, 0.0, 0.0};
     double reciprocity_ref_rgb_[3] = {0.184, 0.184, 0.184};
     bool reciprocity_is_bw_ = false;

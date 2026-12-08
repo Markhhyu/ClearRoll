@@ -123,12 +123,12 @@ What a file is decoded *to* (the engine develops linear ProPhoto RGB, top row fi
 ### Sessions (one per open frame)
 | method | params | result |
 |---|---|---|
-| `open` | `{path, decode?: {raw_mode?: "compatible16"\|"headroom", white_balance?: {mode: "as_shot"\|"custom", temperature_k?, tint?}, lens_correction?: boolean, half_size?: boolean}, params?: <full or partial params JSON>}` | `{session: "<sid>", width, height, kind, metadata, params, detected_input, output_color_space, timings_ms: {decode, open}}` — any other `decode` key is `unsupported` |
+| `open` | `{path, decode?: {raw_mode?: "compatible16"\|"headroom", white_balance?: {mode: "as_shot"\|"custom", temperature_k?, tint?}, lens_correction?: boolean, half_size?: boolean}, params?: <full or partial params JSON>}` | `{session: "<sid>", width, height, kind, metadata, params, detected_input, output_color_space, timings_ms: {decode, open}, coupler_scale?: 0…1}` — any other `decode` key is `unsupported`; `coupler_scale` is the DIR amount the build applied (1 = untrimmed, <1 = the monotone guard trimmed it; see the DIR note below) |
 | `redecode` | `{session, decode}` | as `open` (same `session` id, params kept): decode the session's file again with other decode settings. The engine session is replaced; on failure the old one is untouched (R2) |
 | `close` | `{session}` | `{}` |
 | `render_source` | `{session,display:"srgb"\|"display-p3",long_edge?,generation?}` | `{image,generation,source:"decoded"}` + RGBA8 of the current decoded source; film/grade edits do not affect it |
 | `pick_neutral` | `{session,x,y,side?:"left"\|"right"}` | `{temperature_k,tint}` from calibrated RAW source, normalized whole-source coordinates and 5×5 patch. Pair requires `side`, rejects gap/edge/other-hole samples, removes that hole's exposure gain, and retains calibration on cache hits. Non-RAW is unsupported. |
-| `set_params` | `{session, delta: {...}}` | `{params}` (the delta is applied transactionally: on error the session is unchanged) |
+| `set_params` | `{session, delta: {...}}` | `{params, coupler_scale?: 0…1}` (the delta is applied transactionally: on error the session is unchanged; `coupler_scale` follows the rebuild) |
 | `get_params` | `{session}` | `{params}` |
 | `solve` | `{session, target}` | `<spk_solve JSON>` |
 | `render` | `{session, tier: "live"\|"preview"\|"full", reprint?: bool, format: "rgba8"\|"rgba16", display?: "srgb"\|"display-p3"\|"prophoto", progress_id?}` | `{image, tier, reprinted: bool, negative_was_cached: bool, engine_progress_id, timings_ms: {engine, render, transform}}` + pixels |
@@ -141,6 +141,16 @@ What a file is decoded *to* (the engine develops linear ProPhoto RGB, top row fi
 
 `reprint: true` uses `spk_reprint` (print-side edits only; API-SPEC §2); the host
 falls back to `spk_render` and reports `reprinted: false` when the engine refuses.
+
+**DIR couplers at the ceiling.** `dir_couplers_amount` is accepted up to `1.7`
+(`kMaxDirCouplersAmount`; above ≈1.736 the coupler inverse is not monotonic).
+Near that boundary the engine's runtime monotone guard
+(`core/curves.cpp::dir_couplers_monotone_scale`, a 5% slope margin) may rescale
+the coupler matrix, so the amount the build applies can be smaller than the one
+requested. `open` and `set_params` report that fraction as `coupler_scale`
+(`1.0` = applied unchanged). The desktop slider stops at `1.5` for the same
+reason; the field exists so agents, diagnostics and a future wider slider can
+show what the engine actually applied.
 
 ### Export
 | method | params | result |

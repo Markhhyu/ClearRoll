@@ -195,6 +195,9 @@ def exercise(host, path, tmp, label, raw):
     sid = o["session"]
     check(o["width"] == r["width"] and o["height"] == r["height"], f"{label}: open size matches probe",
           f'{o["width"]}x{o["height"]}, {time.time() - t0:.1f} s, timings {o["timings_ms"]}')
+    scale = o.get("coupler_scale")
+    check(isinstance(scale, (int, float)) and 0.0 < scale <= 1.0,
+          f"{label}: open reports the DIR monotone scale", scale)
 
     h, px = host.call("render", {"session": sid, "tier": "preview", "format": "rgba8", "display": "srgb",
                                  "progress_id": "smoke-1"})

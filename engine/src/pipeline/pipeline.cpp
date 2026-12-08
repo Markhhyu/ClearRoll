@@ -204,6 +204,9 @@ bool Pipeline::alloc_like(const Image& img, Image& out, std::string& error) {
 
 bool Pipeline::build(const Params& params, std::string& error) {
     params_ = params;
+    // Reset before any early return: a session that switches to a stock with
+    // couplers off must not keep the previous stock's trimmed amount.
+    coupler_monotone_scale_ = 1.0;
     const Profile& film = params_.film;
     const Profile& print = params_.print;
 
@@ -418,6 +421,10 @@ bool Pipeline::build(const Params& params, std::string& error) {
         }
         const double mono = dir_couplers_monotone_scale(
             curves_dev, film.data.log_exposure, matrix, film.info.is_positive(), &langmuir);
+        // Report the scale the render actually uses (protocol: open/set_params
+        // `coupler_scale`). 1.0 means the requested amount was applied as-is;
+        // below 1.0 the monotone guard trimmed it near the 1.7 ceiling.
+        coupler_monotone_scale_ = mono;
         if (mono < 1.0) {
             for (double& v : matrix) v *= mono;
             for (double& v : matrix_same) v *= mono;
