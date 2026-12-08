@@ -132,6 +132,13 @@ CASES = [
 
 EXPECT_DIVERGENCE = {
     "halation_amount": "RFC-034 area-multiplier vs the reference's light-only scaling",
+    "coupler_amount_at_limit": (
+        "Phase 1's runtime monotone guard (d879570; curves.cpp dir_couplers_monotone_scale) "
+        "rescales the linear coupler matrix when the inverse slope would fall below 5% of "
+        "the exposure step; the upstream reference has no such guard. Only the 1.7 ceiling "
+        "case is affected (1.5/off/default agree); Phase 3 dual-radius is disabled under "
+        "SPK_REFERENCE_COUPLERS=1"
+    ),
 }
 
 

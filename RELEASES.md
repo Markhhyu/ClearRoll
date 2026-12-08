@@ -24,7 +24,7 @@ Markhhyu maintains the stable Windows line in this repository. Stable tags use
    pull request. `scripts/release_notes.py` prints only that block when both
    headings are present. Older entries have neither heading; the script still
    prints them in full.
-2. Run the desktop and engine checks on the release commit on `Windows_Linux`, including the
+2. Run the desktop and engine checks on the release commit on `main`, including the
    reference comparisons for changes to film simulation. The Windows package
    job in [desktop.yml](.github/workflows/desktop.yml) builds the installer,
    verifies its checksum, installs it silently and starts the installed host.
@@ -68,7 +68,7 @@ link. Both installer names on that release contain the same bytes.
 `.github/workflows/desktop.yml` job `release-windows` (Publish the Windows
 pre-release) does not run on a push or a pull request. It runs only when all
 of these are true: `workflow_dispatch`, `github.ref` is
-`refs/heads/Windows_Linux`, the input `publish_windows` is true, and every
+`refs/heads/main`, the input `publish_windows` is true, and every
 needed job succeeded (`engine-linux`, `engine-windows-cross`,
 `engine-windows-msvc`, `desktop-checks`, `desktop-windows-msvc`,
 `package-linux`, `package-windows`).
