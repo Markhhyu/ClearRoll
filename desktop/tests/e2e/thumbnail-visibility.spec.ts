@@ -29,12 +29,17 @@ test('a long filmstrip requests nearby thumbnails as it scrolls, not the entire 
   });
   await expect.poll(() => page.evaluate(() => (window as unknown as { __thumbUsesSameHost(): boolean }).__thumbUsesSameHost()),
     { message: 'The instrumented host must be the host used by the real thumbnail cache' }).toBe(true);
-  await expect(page.locator('.filmstrip-cells .thumb')).toHaveCount(100);
+  // The strip is windowed: 100 frames must not mean 100 mounted cells.
+  const mounted = () => page.locator('.filmstrip-cells .thumb').count();
+  await expect.poll(mounted).toBeGreaterThan(0);
+  expect(await mounted()).toBeLessThan(50);
   const calls = () => page.evaluate(() => (window as unknown as { __thumbCalls: string[] }).__thumbCalls);
   await expect.poll(async () => (await calls()).length).toBeGreaterThan(2);
   expect((await calls()).length).toBeLessThan(25);
   expect(await calls()).not.toContain('/mock/Lazy/99.ARW');
   await page.locator('.filmstrip-cells').evaluate((element) => { element.scrollLeft = element.scrollWidth; });
   await expect.poll(calls).toContain('/mock/Lazy/99.ARW');
+  await expect(page.locator('.thumb[data-path="/mock/Lazy/99.ARW"]')).toHaveCount(1);
+  expect(await calls()).not.toContain('/mock/Lazy/0.ARW');
   expect((await calls()).length).toBeLessThan(40);
 });
