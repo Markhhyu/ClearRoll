@@ -83,6 +83,22 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v3.4.3 — 固定比例裁剪、径向蒙版旋转、消除模式标识优化与缩放/修图性能提升 / Fixed-ratio crop, radial mask rotation, retouch mode clarity & zoom/retouch performance
+
+### 中文
+
+- **裁剪默认固定比例并在画布工具栏提供快捷切换**：裁剪现默认锁定为原始比例并移除易导致画面变形的自由裁切选项；画布底部裁剪工具栏新增比例选择器（原始比例、1:1、3:2、4:3、16:9、5:4、7:5）与「竖向」切换，旧版已裁剪记录在拖拽时也会保持原有比例
+- **径向蒙版支持旋转**：画布上的径向蒙版新增顶部旋转手柄并支持外环拖拽旋转，按住 `Shift` 可按 15° 吸附并实时显示角度，右侧蒙版面板同步提供「旋转」滑块
+- **涂抹消除模式状态清晰可见**：修复「快速消除」与「智能消除」切换状态不明显的问题，应用按钮直接标明当前消除模式，画布浮标与涂抹笔触颜色也会区分两种模式
+- **放大修图与切换照片性能优化**：优化高倍放大时的预览传输与滚轮缩放防抖，按需刷新原图并复用消除缓存，显著减轻放大修图、切换照片及二次微调时的卡顿
+
+### English
+
+- **Fixed-ratio cropping with canvas toolbar controls**: Cropping now defaults to the photo's original aspect ratio and removes unconstrained free-form cropping; the floating canvas crop toolbar adds an aspect ratio picker (Original, 1:1, 3:2, 4:3, 16:9, 5:4, 7:5) and a Portrait toggle, while legacy free-cropped sidecars preserve their existing ratio when resized
+- **Rotatable radial masks**: Radial masks now support rotation directly on the canvas via a top rotate handle or outer-ring drag (with `Shift` 15° snapping and a live angle readout), paired with a Rotation slider in the right panel
+- **Clear Fast vs. Smart retouch mode indicators**: The Fast/Smart mode toggle now shows an unmistakable active state, the Apply button names the active mode, and the canvas badge and brush stroke colors distinguish Fast Removal from Smart Removal
+- **Smoother zooming, retouching, and photo switching**: Improved high-zoom preview transport, added scroll-wheel zoom debouncing, gated original-image refreshes to when visible, and stabilized retouch cache reuse across parameter edits and photo switches
+
 ### v3.4.2 — 修复「智能移除」工作进程打包遗漏及涂抹消除期间自动关闭胶片效果 / Fix Smart Removal worker packaging & automatic film bypass while retouching
 
 ### 中文
