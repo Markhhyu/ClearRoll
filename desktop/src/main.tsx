@@ -6,7 +6,8 @@ import './styles/theme.css';
 import { setLanguage } from './i18n';
 import { settingsStore } from './state/settings';
 import { themeColorScheme, type ThemeId } from '@shared/theme';
-import { boot, prepareWindowClose, setPreviewLibraryVisible } from './state/session';
+import { boot, prepareWindowClose, setPreviewLibraryVisible, sessionStore } from './state/session';
+import { frameImages } from './state/frames';
 import { platform } from './platform';
 import { bootLibrary, libraryStore } from './state/library';
 import { bootPresets } from './state/presets';
@@ -130,20 +131,21 @@ void bootLibrary();
   void bootPresets();
   void bootPackBorders();
 
+// The Vite layout harness reads the stores synchronously after a navigation;
+// set that global before any await. A packaged launch exposes nothing here.
+if (!inTauri()) {
+  (window as unknown as Record<string, unknown>).__spk = { sessionStore, settingsStore, frameImages };
+}
+
 // Opt-in automation bridge. It is a separate chunk: a packaged launch must not
-// download or evaluate it unless CLEARROLL_TEST_BRIDGE=1. The Vite layout
-// harness still drives the stores through __spk without the full bridge, so
-// browser mode keeps that global; a packaged launch does not.
+// download or evaluate it unless CLEARROLL_TEST_BRIDGE=1.
 async function bootTestBridge() {
   try {
     const cfg = await platform().testBridgeConfig();
-    if (!cfg.enabled && inTauri()) return;
-    const [{ sessionStore }, { frameImages }] = await Promise.all([
-      import('./state/session'),
-      import('./state/frames'),
-    ]);
-    (window as unknown as Record<string, unknown>).__spk = { sessionStore, settingsStore, frameImages };
     if (!cfg.enabled) return;
+    if (inTauri()) {
+      (window as unknown as Record<string, unknown>).__spk = { sessionStore, settingsStore, frameImages };
+    }
     const { initTestBridge } = await import('./app/testBridge');
     await initTestBridge();
   } catch (error) {
