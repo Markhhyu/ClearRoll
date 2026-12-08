@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addImportedFiles, emptyCatalog, FILTERS_DEFAULT } from '@shared/catalog';
 
 const sidecars = new Map<string, unknown>();
+const failedWrites = new Set<string>();
 const writes: { area: string; name: string; value: unknown }[] = [];
 
 const { openCollection } = vi.hoisted(() => ({ openCollection: vi.fn(async () => {}) }));
@@ -21,6 +22,7 @@ vi.mock('../platform', () => ({
     },
     sidecarLoad: async (path: string) => sidecars.get(path) ?? null,
     sidecarSave: async (path: string, value: unknown) => {
+      if (failedWrites.has(path)) throw new Error('Permission denied');
       sidecars.set(path, value);
       return `${path}.json`;
     },
@@ -64,6 +66,7 @@ function seed() {
     sort: { key: 'name', descending: false },
     ready: true,
     open: true,
+    error: null,
   });
   return imported.catalog.entries;
 }
@@ -73,6 +76,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe('library collections', () => {
   beforeEach(() => {
     sidecars.clear();
+    failedWrites.clear();
     writes.length = 0;
     seed();
   });
@@ -106,10 +110,42 @@ describe('library collections', () => {
   });
 
   it('syncs develop settings from the anchor to the other selected photos', async () => {
-    sidecars.set('D:\\\\Photos\\\\b.ARW', { params: { film_stock: 'kodak_portra_400' } });
-    await syncDevelopSettings(['D:\\\\Photos\\\\a.ARW', 'D:\\\\Photos\\\\b.ARW']);
-    expect(sidecars.get('D:\\\\Photos\\\\a.ARW')).toEqual({ params: { film_stock: 'kodak_portra_400' } });
+    const [target, anchor] = libraryStore.getState().selection as [string, string];
+    const ownEdits = {
+      _spkRevision: { key: 'target', base: 'target-revision' },
+      geometry: { crop: { x: 0.2, y: 0.1, width: 0.6, height: 0.8 } },
+      adjustments: { localAdjustments: [{ kind: 'radial', cx: 0.2 }] },
+      retouch: [{ id: 'target-stroke' }],
+      state: { processed: {} },
+      packs: { film: { id: 'old-film', version: '1.0.0' }, border: { id: 'border', version: '1.0.0' } },
+    };
+    sidecars.set(target, ownEdits);
+    sidecars.set(anchor, {
+      _spkRevision: { key: 'anchor', base: 'anchor-revision' },
+      params: { filmStock: 'kodak_ektar_100', printBrightnessStops: 0.5 },
+      packs: { film: { id: 'new-film', version: '2.0.0' } },
+      retouch: [{ id: 'anchor-stroke' }],
+    });
+    await syncDevelopSettings([target, anchor]);
+    expect(sidecars.get(target)).toMatchObject({
+      ...ownEdits,
+      params: { filmStock: 'kodak_ektar_100', printBrightnessStops: 0.5 },
+      state: { stale: {} },
+      packs: { ...ownEdits.packs, film: { id: 'new-film', version: '2.0.0' } },
+    });
     expect(libraryStore.getState().catalog.entries.find((e) => e.name === 'a.ARW')?.edited).toBe(true);
+    expect(libraryStore.getState().busy).toBeNull();
+  });
+
+  it('reports failed writes and only marks the successful targets edited', async () => {
+    const [failed, anchor, saved] = libraryStore.getState().catalog.entries.map((entry) => entry.path) as [string, string, string];
+    sidecars.set(anchor, { params: { filmStock: 'kodak_ektar_100' } });
+    failedWrites.add(failed);
+    await syncDevelopSettings([failed, saved, anchor]);
+    expect(sidecars.get(failed)).toBeUndefined();
+    expect(sidecars.get(saved)).toMatchObject({ params: { filmStock: 'kodak_ektar_100' } });
+    expect(libraryStore.getState().catalog.entries.map((entry) => Boolean(entry.edited))).toEqual([false, false, true]);
+    expect(libraryStore.getState().error).toContain('a.ARW');
     expect(libraryStore.getState().busy).toBeNull();
   });
 

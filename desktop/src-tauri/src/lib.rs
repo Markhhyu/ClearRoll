@@ -418,8 +418,8 @@ fn test_bridge_read_logs(d: State<'_, diagnostics::Diagnostics>, max_lines: Opti
 /// start of a batch, not on app launch: the extra GPU memory is held only
 /// while the batch runs.
 #[tauri::command]
-async fn pool_ensure(app: AppHandle, state: State<'_, AppState>, count: usize) -> Result<Value, String> {
-    state.pool.ensure(&app, count).await
+async fn pool_ensure(state: State<'_, AppState>, count: usize) -> Result<Value, String> {
+    state.pool.ensure(&state.host, count).await
 }
 
 #[tauri::command]
@@ -475,8 +475,8 @@ pub fn sync_ai_models(app: &AppHandle) {
     let models = packs::active_ai_models(&root);
     let state = app.state::<AppState>();
     state.host.set_ai_models(models);
-    if state.host.state().get("phase").and_then(Value::as_str) == Some("ready") {
-        let host = Arc::clone(&state.host);
+    for host in [Some(Arc::clone(&state.host)), state.pool.worker(0)].into_iter().flatten() {
+        if host.state().get("phase").and_then(Value::as_str) != Some("ready") { continue; }
         let payload = host.ai_models_payload();
         tauri::async_runtime::spawn(async move {
             let _ = host

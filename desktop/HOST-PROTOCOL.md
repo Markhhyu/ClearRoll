@@ -405,7 +405,8 @@ The host returns bounded RGBA8 pixels tagged with their actual display space:
 `{image,generation,file_width,file_height,color_space,bit_depth,print_cached,
 compression_simulated:false,stats,timings_ms}`. `stats` contains `pixels`,
 `moved_fraction` (CAM16 knee acted), `outside_fraction` (pre-knee chroma exceeds
-the target), and `clipped_fraction` (any encoded channel at/past 0 or 1).
+the target), and `clipped_fraction` (any target-encoded channel at/past 0 or 1
+after local adjustments).
 These count **file pixels before proof downsampling**, matching the Mac counter
 definitions. `color_space` names the file; `image.color_space` names the display.
 

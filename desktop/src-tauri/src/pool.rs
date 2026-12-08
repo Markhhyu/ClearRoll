@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Wry};
 
 use crate::host::HostManager;
 
@@ -83,7 +82,7 @@ impl HostPool {
 
     /// Make sure the shared pipelined background host is running with `count`
     /// logical lanes.
-    pub async fn ensure(&self, app: &AppHandle<Wry>, count: usize) -> Result<Value, String> {
+    pub async fn ensure(&self, interactive: &HostManager, count: usize) -> Result<Value, String> {
         let count = count.clamp(1, MAX_WORKERS);
         let _gate = self.gate.lock().await;
         let manager = {
@@ -91,7 +90,7 @@ impl HostPool {
             let manager = match guard.host.clone() {
                 Some(existing) => existing,
                 None => {
-                    let created = HostManager::new_named(app.clone(), "pool-0", true);
+                    let created = interactive.new_render_worker();
                     tauri::async_runtime::spawn(created.start());
                     guard.host = Some(Arc::clone(&created));
                     created
