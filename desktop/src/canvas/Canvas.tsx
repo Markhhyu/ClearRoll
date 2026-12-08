@@ -114,6 +114,10 @@ export function Canvas() {
   const uploaded = useRef({ print: null as unknown, original: null as unknown });
   /** The last Crop ▸ Auto level request this canvas answered. */
   const autoLevelSeen = useRef(0);
+  // Pan fires at pointer rate; the store only needs the latest centre per
+  // animation frame, and the flush on pointer-up keeps the final position.
+  const panFrame = useRef<number | null>(null);
+  const panNext = useRef<{ cx: number; cy: number } | null>(null);
 
   const imageVersion = useSession((s) => s.imageVersion);
   const geometry = useSession((s) => s.sidecar.geometry);
@@ -628,6 +632,31 @@ export function Canvas() {
     }
   };
 
+  const queuePan = (cx: number, cy: number) => {
+    panNext.current = { cx, cy };
+    if (panFrame.current !== null) return;
+    panFrame.current = requestAnimationFrame(() => {
+      panFrame.current = null;
+      const next = panNext.current;
+      panNext.current = null;
+      if (next) setView(next);
+    });
+  };
+
+  const flushPan = () => {
+    if (panFrame.current !== null) {
+      cancelAnimationFrame(panFrame.current);
+      panFrame.current = null;
+    }
+    const next = panNext.current;
+    panNext.current = null;
+    if (next) setView(next);
+  };
+
+  useEffect(() => () => {
+    if (panFrame.current !== null) cancelAnimationFrame(panFrame.current);
+  }, []);
+
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d || !layout) return;
@@ -638,7 +667,7 @@ export function Canvas() {
     } else if (d.kind === 'pan') {
       const dx = ((e.clientX - d.x) * size.dpr) / layout.outSize.width;
       const dy = ((e.clientY - d.y) * size.dpr) / layout.outSize.height;
-      setView({ cx: clamp(d.cx - dx, 0, 1), cy: clamp(d.cy - dy, 0, 1) });
+      queuePan(clamp(d.cx - dx, 0, 1), clamp(d.cy - dy, 0, 1));
     } else if (d.kind === 'straighten') {
       const to = toSource(e.clientX, e.clientY);
       if (to) setStraightenLine({ from: d.start, to });
@@ -659,6 +688,7 @@ export function Canvas() {
 
   const onPointerUp = (e: React.PointerEvent) => {
     const d = drag.current;
+    if (d?.kind === 'pan') flushPan();
     if (d?.kind === 'pair') commitPairPlacement();
     if (d?.kind === 'straighten' && layout) {
       const to = toSource(e.clientX, e.clientY);
