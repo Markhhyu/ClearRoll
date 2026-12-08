@@ -46,6 +46,8 @@ import { currentSelection } from '../app/selection';
 import { thumbs } from './thumbs';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
+import { applyClip, CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
+import { decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { tz } from '../i18n';
 
 /** Long edge of the preview thumbnails the grid shows. */
@@ -689,34 +691,58 @@ export async function renameSmartCollectionById(id: string, name: string): Promi
   await persist();
 }
 
-/**
- * Copy the develop settings (the per-image sidecar) of the last-selected
- * photograph onto every other selected photograph — the batch workflow.
- */
+/** Apply the editor's shared settings groups to each target's saved edits. */
 export async function syncDevelopSettings(paths: string[] = store().selection): Promise<void> {
-  if (paths.length < 2) return;
   const source = paths[paths.length - 1];
-  if (!source) return;
-  const sidecar = await platform().sidecarLoad(source).catch(() => null);
-  if (!sidecar) {
-    set({ error: 'The anchor photograph has no saved edits to sync.' });
-    return;
-  }
-  set({ busy: `Syncing settings (0/${paths.length - 1})…` });
-  let done = 0;
-  for (const path of paths.slice(0, -1)) {
-    if (path === source) continue;
-    try {
-      await platform().sidecarSave(path, sidecar);
-      done += 1;
-      set({ busy: `Syncing settings (${done}/${paths.length - 1})…` });
-    } catch {
-      // A sidecar that cannot be written leaves the photograph unchanged.
+  if (paths.length < 2 || !source || store().busy) return;
+  const targets = [...new Set(paths.filter((path) => path !== source))];
+  const progress = (done: number) => tz(`Syncing settings (${done}/${targets.length})…`, `正在同步设置（${done}/${targets.length}）…`);
+  set({ busy: progress(0), error: null });
+  const saved: string[] = [];
+  const failed: string[] = [];
+  try {
+    const rawSource = await platform().sidecarLoad(source);
+    if (!rawSource) {
+      set({ error: tz('The anchor photograph has no saved edits to sync.', '最后选中的照片没有已保存的编辑可供同步。') });
+      return;
     }
+    const clip: SettingsClip = { groups: [...CLIPBOARD_GROUPS], settings: decodeSidecar(rawSource), sourceName: baseName(source) };
+    for (const [index, path] of targets.entries()) {
+      try {
+        const raw = await platform().sidecarLoad(path);
+        const target = raw ? decodeSidecar(raw) : newSidecar();
+        const next = applyClip(clip, target);
+        const encoded = encodeSidecar({ ...next, state: next.state === 'processed' ? 'stale' : next.state });
+        // Preserve the target's revision and photograph-specific fields as read,
+        // including local data that an older desktop cannot decode or re-encode.
+        const sidecar = { ...(raw ? target.raw : encoded) };
+        for (const key of ['params', 'decode', 'packs', 'placementNeedsFit', 'state'] as const) {
+          if (Object.hasOwn(encoded, key)) sidecar[key] = encoded[key];
+          else delete sidecar[key];
+        }
+        await platform().sidecarSave(path, sidecar);
+        saved.push(path);
+      } catch (error) {
+        failed.push(`${baseName(path)} (${String(error)})`);
+      }
+      set({ busy: progress(index + 1) });
+    }
+    if (saved.length) {
+      set({ catalog: updateEntries(store().catalog, saved, { edited: true }) });
+      await persistEntries(saved);
+    }
+    if (failed.length) {
+      const details = failed.join(' · ');
+      const message = tz(`Synced ${saved.length} of ${targets.length} photographs. Failed: ${details}`,
+        `已同步 ${saved.length}/${targets.length} 张照片。失败：${details}`);
+      set({ error: [store().error, message].filter(Boolean).join(' · ') });
+    }
+  } catch (error) {
+    set({ error: tz(`Could not read saved edits from ${baseName(source)} (${String(error)}).`,
+      `无法读取 ${baseName(source)} 已保存的编辑（${String(error)}）。`) });
+  } finally {
+    set({ busy: null });
   }
-  const syncedPaths = paths.slice(0, -1).filter((path) => path !== source);
-  set({ busy: null, catalog: updateEntries(store().catalog, syncedPaths, { edited: true }) });
-  await persistEntries(syncedPaths);
 }
 
 export function setImportOpen(importOpen: boolean) {
