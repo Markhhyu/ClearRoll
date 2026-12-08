@@ -22,6 +22,10 @@
 # materialized from `engine/resources_product/profiles/` and loaded through the
 # upstream dataclasses, so the same oracle compares them.
 #
+# Runs on main (the shipping branch) and on the legacy Windows_Linux branch,
+# plus a nightly schedule, so a drift cannot sit unseen while no engine PR is
+# open.
+#
 # Bars: the same `3e-5` absolute / `1e-5`-of-samples-over-one-count the other
 # harnesses use, at `--size 256` (a quarter of the 512 px baseline, so the job
 # stays a few minutes). If lavapipe's float32 maths ever drifts past a bar, the
@@ -32,17 +36,20 @@ name: Engine parity (public Python reference)
 
 on:
   push:
-    branches: [Windows_Linux]
+    branches: [main, Windows_Linux]
     paths:
       - "engine/**"
       - ".github/workflows/parity.yml"
       - "!engine/**/*.md"
   pull_request:
-    branches: [Windows_Linux]
+    branches: [main, Windows_Linux]
     paths:
       - "engine/**"
       - ".github/workflows/parity.yml"
       - "!engine/**/*.md"
+  schedule:
+    # 03:17 UTC nightly: whole-image parity even during a quiet week.
+    - cron: "17 3 * * *"
   workflow_dispatch:
 
 concurrency:

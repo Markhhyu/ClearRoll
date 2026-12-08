@@ -670,7 +670,7 @@ jobs:
           retention-days: 14
 
   # Pushes and PRs only build. A person explicitly requests a release from the
-  # Windows branch. Include MSVC in the gate, keep every version immutable and
+  # main branch. Include MSVC in the gate, keep every version immutable and
   # never overwrite an asset under an old Mac release.
   release-windows:
     name: Publish the Windows pre-release
@@ -678,7 +678,7 @@ jobs:
     # A manual publish forces every job above. Require each of them to have
     # succeeded; a custom if otherwise replaces the default success check.
     if: >-
-      github.ref == 'refs/heads/Windows_Linux' &&
+      github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' &&
       inputs.publish_windows &&
       needs.engine-linux.result == 'success' &&

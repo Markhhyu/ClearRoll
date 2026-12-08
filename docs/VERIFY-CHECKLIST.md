@@ -38,7 +38,7 @@
    - **改动 `desktop/**`（不含 `desktop/docs/**` 与纯 markdown）**：`frontend = true`，跑 `Frontend checks` 和 `Rust library tests (Windows x64, MSVC)`；只改 UI 不动上述 safety 路径时不会打安装包。
 2. **Windows build**：仅改动 `engine/**`、`CMakeLists.txt` 或该工作流时跑（MSYS2 MinGW 干净编译，`-SkipTests`，无 Vulkan 设备）。
 3. **Build**（`.github/workflows/build.yml`）：旧 macOS 构建，不作为 Windows 改动判定依据。
-4. **Engine parity (public Python reference)**：仅在目标分支为 `Windows_Linux` 的 PR 上跑（Linux lavapipe，`--size 256`），不在合入 `main` 的 PR 上跑。
+4. **Engine parity (public Python reference)**：在目标分支为 `main`（以及遗留的 `Windows_Linux`）且改动 `engine/**` 的 PR 上跑（Linux lavapipe，`--size 256`），另有每日 UTC 03:17 的 schedule 整图回归。
 
 ---
 
