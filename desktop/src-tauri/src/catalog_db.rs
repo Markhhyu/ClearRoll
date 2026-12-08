@@ -172,6 +172,10 @@ fn delete_missing(conn: &Connection, table: &str, key: &str, keep: &HashSet<Stri
 fn load_from(conn: &Connection) -> Result<Option<Value>, String> {
     if !schema_ready(conn)? { return Ok(None); }
     create_schema(conn)?;
+    Ok(Some(catalog_document(conn, column_json(conn, "entries")?)?))
+}
+
+fn catalog_document(conn: &Connection, entries: Vec<Value>) -> Result<Value, String> {
     let meta = |key: &str| -> Result<Option<String>, String> {
         conn.query_row("SELECT value FROM meta WHERE key=?1", params![key], |row| row.get(0)).optional().map_err(|e| e.to_string())
     };
@@ -179,16 +183,41 @@ fn load_from(conn: &Connection) -> Result<Option<Value>, String> {
     let last_view = meta("lastView")?.and_then(|v| serde_json::from_str::<Value>(&v).ok()).unwrap_or_else(|| json!("library"));
     let last_selection = meta("lastSelection")?.and_then(|v| serde_json::from_str::<Value>(&v).ok()).unwrap_or(Value::Null);
     let updated = meta("updatedAt")?.and_then(|v| serde_json::from_str::<Value>(&v).ok()).unwrap_or_else(|| json!(0));
-    Ok(Some(json!({
+    Ok(json!({
         "version": version,
         "folders": column_json(conn, "folders")?,
-        "entries": column_json(conn, "entries")?,
+        "entries": entries,
         "collections": column_json(conn, "collections")?,
         "smartCollections": column_json(conn, "smart_collections")?,
         "lastView": last_view,
         "lastSelection": last_selection,
         "updatedAt": updated,
-    })))
+    }))
+}
+
+fn load_page(conn: &Connection, limit: usize, after_row: i64) -> Result<Option<Value>, String> {
+    if !schema_ready(conn)? { return Ok(None); }
+    if after_row == 0 { create_schema(conn)?; }
+    // Use insertion order, matching the old snapshot and its sort tie-breaks.
+    let mut query = conn.prepare("SELECT rowid, json FROM entries WHERE rowid > ?1 AND json_valid(json) ORDER BY rowid LIMIT ?2")
+        .map_err(|e| e.to_string())?;
+    let rows = query.query_map(params![after_row, limit as i64 + 1], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut entries = Vec::with_capacity(limit);
+    let mut last = after_row;
+    let mut next_row = None;
+    for row in rows {
+        let (id, data) = row.map_err(|e| e.to_string())?;
+        if entries.len() == limit {
+            next_row = Some(last);
+            break;
+        }
+        entries.push(serde_json::from_str(&data).map_err(|e| e.to_string())?);
+        last = id;
+    }
+    let mut page = if after_row == 0 { catalog_document(conn, entries)? } else { json!({ "entries": entries }) };
+    page["nextRow"] = json!(next_row);
+    Ok(Some(page))
 }
 
 fn normalize_flag(value: Option<&str>) -> Option<&'static str> {
@@ -432,9 +461,17 @@ fn query_entries(conn: &Connection, q: &CatalogQuery) -> Result<CatalogPage, Str
 }
 
 #[tauri::command]
-pub fn catalog_db_load(app: AppHandle) -> Result<Option<Value>, String> {
-    let conn = open(&app)?;
-    load_from(&conn)
+pub async fn catalog_db_load(app: AppHandle, limit: Option<usize>, after_row: Option<i64>) -> Result<Option<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = open(&app)?;
+        match limit {
+            None => load_from(&conn),
+            Some(limit) if (1..=1000).contains(&limit) && after_row.unwrap_or(0) >= 0 => {
+                load_page(&conn, limit, after_row.unwrap_or(0))
+            }
+            Some(_) => Err("catalog snapshot limit must be 1–1000 with a nonnegative cursor".into()),
+        }
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -492,6 +529,22 @@ mod tests {
     fn an_empty_database_is_not_ready() {
         let conn = Connection::open_in_memory().unwrap();
         assert!(load_from(&conn).unwrap().is_none());
+        assert!(load_page(&conn, 2, 0).unwrap().is_none());
+    }
+
+    #[test]
+    fn snapshot_pages_keep_catalogue_order_and_do_not_repeat_metadata() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let catalog = sample(4);
+        save_into(&mut conn, &catalog).unwrap();
+        let first = load_page(&conn, 2, 0).unwrap().unwrap();
+        assert_eq!(first["entries"], json!(catalog["entries"].as_array().unwrap()[..2]));
+        assert_eq!(first["folders"], catalog["folders"]);
+        let after = first["nextRow"].as_i64().unwrap();
+        let last = load_page(&conn, 2, after).unwrap().unwrap();
+        assert_eq!(last["entries"], json!(catalog["entries"].as_array().unwrap()[2..]));
+        assert_eq!(last["nextRow"], Value::Null);
+        assert!(last.get("folders").is_none());
     }
 
     #[test]

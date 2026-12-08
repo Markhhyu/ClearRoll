@@ -10,6 +10,13 @@ import { decodeCatalog, encodeCatalog, type Catalog } from '@shared/catalog';
 import { inTauri } from '../../host/transport';
 import { createPlatformCatalogPort, type CatalogPage, type CatalogPort } from '../../ports/catalog';
 
+interface CatalogSnapshotPage {
+  entries: unknown[];
+  nextRow?: number | null;
+}
+
+const CATALOG_PAGE_SIZE = 1000;
+
 export function createSqliteCatalogPort(): CatalogPort {
   const legacy = createPlatformCatalogPort();
   let sqliteReady = false;
@@ -23,14 +30,26 @@ export function createSqliteCatalogPort(): CatalogPort {
     async load() {
       sqliteReady = false;
       if (!inTauri()) return legacy.load();
+      let document: CatalogSnapshotPage | null = null;
       try {
-        const document = await invoke<unknown>('catalog_db_load');
-        if (document) {
-          sqliteReady = true;
-          return decodeCatalog(document);
-        }
+        document = await invoke<CatalogSnapshotPage | null>('catalog_db_load', { limit: CATALOG_PAGE_SIZE });
       } catch {
         // An older shell without the command falls through to the JSON store.
+      }
+      if (document) {
+        const entries = [...document.entries];
+        let afterRow = 0;
+        let nextRow = document.nextRow;
+        while (nextRow != null) {
+          if (!Number.isSafeInteger(nextRow) || nextRow <= afterRow) throw new Error('Invalid catalogue snapshot cursor');
+          afterRow = nextRow;
+          const page = await invoke<CatalogSnapshotPage | null>('catalog_db_load', { limit: CATALOG_PAGE_SIZE, afterRow });
+          if (!page) throw new Error('The catalogue snapshot disappeared during loading');
+          entries.push(...page.entries);
+          nextRow = page.nextRow;
+        }
+        sqliteReady = true;
+        return decodeCatalog({ ...document, entries });
       }
       const migrated = await legacy.load();
       if (migrated.entries.length) {

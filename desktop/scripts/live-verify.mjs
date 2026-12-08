@@ -592,10 +592,17 @@ async function main() {
     if (!opts.mockWeb) {
       photoPath = opts.photo ? resolve(opts.photo) : join(profileDir, 'synthetic-chart-0.tif');
       if (!opts.photo) writeSyntheticTiff(photoPath, 0);
-      const p1 = join(profileDir, 'synthetic-chart-1.tif');
-      const p2 = join(profileDir, 'synthetic-chart-2.tif');
-      writeSyntheticTiff(p1, 1);
-      writeSyntheticTiff(p2, 2);
+      const sameSizeBatch = opts.photo && opts.suites.has('batch') && opts.suites.has('perf');
+      const suffix = sameSizeBatch ? extname(photoPath) : '.tif';
+      const p1 = join(profileDir, `benchmark-frame-1${suffix}`);
+      const p2 = join(profileDir, `benchmark-frame-2${suffix}`);
+      if (sameSizeBatch) {
+        copyFileSync(photoPath, p1);
+        copyFileSync(photoPath, p2);
+      } else {
+        writeSyntheticTiff(p1, 1);
+        writeSyntheticTiff(p2, 2);
+      }
       batchPaths = [photoPath, p1, p2];
     } else if (opts.photo) {
       photoPath = opts.photo;

@@ -1,18 +1,18 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { addImportedFiles, emptyCatalog, FILTERS_DEFAULT, type Catalog } from '@shared/catalog';
 
-const fake = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), query: vi.fn(), native: true, opened: vi.fn() }));
+const fake = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), query: vi.fn(), thumbRead: vi.fn(), native: true, opened: vi.fn() }));
 vi.mock('../ports/catalog', () => ({
   catalogPort: () => ({
     supportsNativeQuery: () => fake.native,
     load: fake.load, save: fake.save, query: fake.query,
-    thumbRead: async () => 'fixture-preview',
+    thumbRead: fake.thumbRead,
   }),
 }));
 vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: fake.opened }));
 
 import {
-  bootLibrary, libraryStore, openSelection, refreshCatalogBrowse, selectAll, selectRange, setFilters, setRating, visibleEntries,
+  bootLibrary, libraryStore, loadVisibleThumbnails, openSelection, refreshCatalogBrowse, selectAll, selectRange, setFilters, setRating, visibleEntries,
 } from './library';
 
 let catalog: Catalog;
@@ -22,6 +22,7 @@ const path = (name: string) => `/photos/${name}.ARW`;
 beforeEach(async () => {
   fake.native = true;
   fake.query.mockReset();
+  fake.thumbRead.mockReset().mockResolvedValue('fixture-preview');
   fake.save.mockReset().mockResolvedValue(undefined);
   fake.opened.mockReset();
   catalog = addImportedFiles(emptyCatalog(), '/photos', ['10', '2', '1'].map((name, i) => ({
@@ -32,6 +33,31 @@ beforeEach(async () => {
   libraryStore.setState({ filters: { ...FILTERS_DEFAULT }, sort: { key: 'name', descending: false }, anchor: null, selection: [] });
   fake.load.mockResolvedValue(catalog);
   await bootLibrary();
+});
+
+it('opens a saved catalog without reading JPEGs until the viewport requests them', async () => {
+  expect(libraryStore.getState().ready).toBe(true);
+  expect(fake.thumbRead).not.toHaveBeenCalled();
+  const first = catalog.entries[0]!;
+  loadVisibleThumbnails([first]);
+  await vi.waitFor(() => expect(libraryStore.getState().thumbs[first.path]).toContain('fixture-preview'));
+  expect(fake.thumbRead.mock.calls).toEqual([[first.path]]);
+  loadVisibleThumbnails([]);
+});
+
+it('replaces queued viewport work without publishing obsolete reads', async () => {
+  const entries = Array.from({ length: 5 }, (_, index) => ({ ...catalog.entries[0]!, path: path(`row-${index}`) }));
+  const settle: ((value: string) => void)[] = [];
+  fake.thumbRead.mockImplementation(() => new Promise<string>((resolve) => settle.push(resolve)));
+  loadVisibleThumbnails(entries.slice(0, 4));
+  expect(fake.thumbRead.mock.calls).toEqual(entries.slice(0, 3).map(({ path }) => [path]));
+  loadVisibleThumbnails(entries.slice(4));
+  settle[0]!('obsolete');
+  await vi.waitFor(() => expect(fake.thumbRead).toHaveBeenLastCalledWith(entries[4]!.path));
+  for (const resolve of settle.slice(1)) resolve('fixture-preview');
+  await vi.waitFor(() => expect(Object.keys(libraryStore.getState().thumbs)).toEqual([entries[4]!.path]));
+  expect(fake.thumbRead).toHaveBeenCalledTimes(4);
+  loadVisibleThumbnails([]);
 });
 
 it('uses bounded native pages and keeps the same global sort for grid, range, select all and editor', async () => {

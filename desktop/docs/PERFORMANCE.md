@@ -114,6 +114,29 @@ For the offline report, run
 Its scopes explicitly separate `native-host` from `installed-ui`, and omit no
 missing budgets. A native run can provide evidence without passing a UI gate.
 
+### Large catalogue and packaged rendering benchmarks
+
+Run on Windows from the repository root with a Vulkan-capable driver. Pass
+the packaged executable for each build being compared.
+
+```powershell
+node desktop/scripts/catalog-benchmark.mjs "<installation>\clearroll.exe" "<output>\catalog.json" 10000 50000
+node desktop/scripts/live-verify.mjs --exe "<installation>\clearroll.exe" `
+  --photo "<test Bayer RAW>" --suite smoke,batch,perf --out "<output>\render"
+```
+
+The catalogue benchmark seeds a separate SQLite profile for each size and
+links a JPEG under each preview key. It records launch-to-grid, launch-to-first
+thumbnail, WebView JavaScript heap and the 95th percentile of animation-frame
+intervals during 24 scroll steps. Report its heap separately from process RSS.
+For the second executable, set `CLEARROLL_CATALOG_FIXTURES` to the first
+report's `scratch` directory to reuse the same fixtures. Rerun the first
+executable for another interleaved sample when comparing small differences.
+
+When the rendering command takes a RAW fixture and both `batch` and `perf`
+are selected, the batch uses three paths with the same RAW dimensions. The
+slider measurement is the mean of three bridge-driven exposure updates.
+
 ## When a budget fails
 
 - More than 20 % over on the reference machine: investigate before the
