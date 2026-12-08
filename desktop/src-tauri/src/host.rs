@@ -156,21 +156,43 @@ pub struct HostManager {
     /// Per-frame pack profile roots, sent with every request so the host's
     /// engine always reads the stock version the sidecar names.
     profile_roots: Mutex<Vec<String>>,
-    /// Active installed L1 AI models across tasks.
-    ai_models: Mutex<Vec<crate::packs::ActiveAiModel>>,
+    /// Active installed models shared by interactive and background hosts.
+    ai_models: Arc<Mutex<Vec<crate::packs::ActiveAiModel>>>,
     /// Disk cache directory for pre-film retouch patches.
     retouch_cache_dir: Mutex<Option<PathBuf>>,
 }
 
+fn verify_ai_configuration(request: &Value, reply: &Value) -> Result<(), String> {
+    if reply["ok"] != json!(true) {
+        return Err(reply["error"]["message"].as_str().unwrap_or("configuration refused").to_owned());
+    }
+    let runtime = &reply["result"]["ai_runtime"];
+    for (task, expected) in request["models"].as_object().into_iter().flatten() {
+        let configured = runtime["configured_tasks"].as_array()
+            .is_some_and(|tasks| tasks.iter().any(|value| value.as_str() == Some(task.as_str())));
+        if !configured {
+            return Err(format!("model for {task} was not registered"));
+        }
+        if task == "inpaint-smart" && expected["backend"] == "sd-worker" && runtime["smart_worker_configured"] != json!(true) {
+            return Err("smart inpaint worker was not configured".into());
+        }
+    }
+    Ok(())
+}
+
 impl HostManager {
     pub fn new(app: AppHandle<Wry>) -> Arc<Self> {
-        Self::new_named(app, "host", false)
+        Self::new_named(app, "host", false, Arc::default())
     }
 
     /// A second host process for the render pool. It shares resolution and
     /// restart policies with the interactive host but stays out of the UI's
     /// state stream.
-    pub fn new_named(app: AppHandle<Wry>, label: &str, quiet: bool) -> Arc<Self> {
+    pub fn new_render_worker(&self) -> Arc<Self> {
+        Self::new_named(self.app.clone(), "pool-0", true, Arc::clone(&self.ai_models))
+    }
+
+    fn new_named(app: AppHandle<Wry>, label: &str, quiet: bool, ai_models: Arc<Mutex<Vec<crate::packs::ActiveAiModel>>>) -> Arc<Self> {
         let (state_tx, _) = watch::channel(json!({"phase": "starting"}));
         Arc::new(Self {
             app,
@@ -188,7 +210,7 @@ impl HostManager {
             state_tx,
             launch: Mutex::new(None),
             profile_roots: Mutex::new(Vec::new()),
-            ai_models: Mutex::new(Vec::new()),
+            ai_models,
             retouch_cache_dir: Mutex::new(None),
         })
     }
@@ -463,14 +485,23 @@ impl HostManager {
                     hello["mock"] = json!(true);
                 } else {
                     let ai_payload = self.ai_models_payload();
-                    if let Ok((cfg_hdr, _)) = self
-                        .request_inner("configure_ai_models", ai_payload, Vec::new(), Duration::from_secs(5), None)
-                        .await
-                    {
-                        if cfg_hdr["ok"] == json!(true) {
-                            if let Some(rt) = cfg_hdr["result"].get("ai_runtime").cloned() {
-                                hello["ai_runtime"] = rt;
-                            }
+                    let requires_models = self.quiet && ai_payload["models"].as_object().is_some_and(|models| !models.is_empty());
+                    let configuration = self
+                        .request_inner("configure_ai_models", ai_payload.clone(), Vec::new(), Duration::from_secs(5), None)
+                        .await;
+                    if requires_models {
+                        let result = match &configuration {
+                            Ok((header, _)) => verify_ai_configuration(&ai_payload, header),
+                            Err(error) => Err(error.message.clone()),
+                        };
+                        if let Err(reason) = result {
+                            self.fail_and_kill(format!("could not configure render-pool AI models: {reason}")).await;
+                            return;
+                        }
+                    }
+                    if let Ok((header, _)) = configuration {
+                        if let Some(rt) = header["result"].get("ai_runtime") {
+                            hello["ai_runtime"] = rt.clone();
                         }
                     }
                 }
@@ -813,6 +844,23 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn render_pool_requires_the_configured_inpaint_tasks_before_ready() {
+        let request = json!({"models": {
+            "inpaint-fast": {"backend": "onnx"},
+            "inpaint-smart": {"backend": "sd-worker"},
+        }});
+        let mut reply = json!({"ok": true, "result": {"ai_runtime": {
+            "configured_tasks": ["inpaint-fast"], "smart_worker_configured": false,
+        }}});
+        assert_eq!(verify_ai_configuration(&request, &reply).unwrap_err(), "model for inpaint-smart was not registered");
+        let runtime = &mut reply["result"]["ai_runtime"];
+        runtime["configured_tasks"] = json!(["inpaint-fast", "inpaint-smart"]);
+        assert_eq!(verify_ai_configuration(&request, &reply).unwrap_err(), "smart inpaint worker was not configured");
+        reply["result"]["ai_runtime"]["smart_worker_configured"] = json!(true);
+        assert!(verify_ai_configuration(&request, &reply).is_ok());
+    }
     use crate::{agent_files, workspace::Workspace};
 
     fn workspace() -> (PathBuf, Arc<Workspace>) {
