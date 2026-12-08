@@ -38,6 +38,10 @@ use crate::{framing, shm_ring::ShmRing};
 const MAX_RESTARTS: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(120);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(45);
+/// Wire generation this app speaks. `hello` must name it: the packaged sidecar
+/// and the shell ship together, so a mismatch means a stale or foreign host and
+/// the render would be wrong in ways no later request can recover from.
+const HOST_PROTOCOL: u64 = 1;
 const STDERR_TAIL: usize = 80;
 // Ordinary requests contain small JSON frames. Legacy pixel uploads may be
 // larger, but a non-reading child must not hold the connection lock forever.
@@ -178,6 +182,16 @@ fn verify_ai_configuration(request: &Value, reply: &Value) -> Result<(), String>
         }
     }
     Ok(())
+}
+
+fn validate_hello(result: &Value) -> Result<(), String> {
+    match result.get("protocol").and_then(Value::as_u64) {
+        Some(HOST_PROTOCOL) => Ok(()),
+        Some(other) => Err(format!(
+            "the engine host speaks protocol {other}; this app needs {HOST_PROTOCOL}"
+        )),
+        None => Err("the engine host hello did not name its protocol".into()),
+    }
 }
 
 impl HostManager {
@@ -477,6 +491,10 @@ impl HostManager {
         // hello
         match self.request_inner("hello", json!({}), Vec::new(), HELLO_TIMEOUT, None).await {
             Ok((header, _)) if header["ok"] == json!(true) => {
+                if let Err(reason) = validate_hello(&header["result"]) {
+                    self.fail_and_kill(reason).await;
+                    return;
+                }
                 if let Some(ref ring) = shm {
                     ring.unlink_path();
                 }
@@ -844,6 +862,20 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hello_must_name_the_protocol_this_app_speaks() {
+        assert!(validate_hello(&json!({"protocol": 1})).is_ok());
+        assert_eq!(
+            validate_hello(&json!({"protocol": 2})).unwrap_err(),
+            "the engine host speaks protocol 2; this app needs 1"
+        );
+        assert_eq!(
+            validate_hello(&json!({})).unwrap_err(),
+            "the engine host hello did not name its protocol"
+        );
+        assert!(validate_hello(&json!({"protocol": "1"})).is_err());
+    }
 
     #[test]
     fn render_pool_requires_the_configured_inpaint_tasks_before_ready() {
