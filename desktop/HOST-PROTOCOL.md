@@ -177,7 +177,8 @@ transform's matrix and gamut step, before the curve.
 `export_frame` and `export_cineon` return `destination_exists` when
 `overwrite` is false and the destination already exists or appears before
 the atomic commit. A client can then skip or try a different filename. Other
-write failures are `io_error`.
+write failures are `io_error`. The legacy `export_image` method reports an
+occupied destination as `io_error` as before.
 
 #### Per-frame film bypass (`no_film`, 2026-10-28)
 

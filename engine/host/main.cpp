@@ -3159,7 +3159,14 @@ Json m_export_image(const Request& q) {
     Request frame = q;
     frame.method = "export_frame";
     frame.params = std::move(params);
-    return m_export_frame(frame);
+    try {
+        return m_export_frame(frame);
+    } catch (const HostError& error) {
+        // Legacy clients use io_error for output conflicts. Only the complete
+        // frame endpoints expose the retryable destination_exists code.
+        if (error.code == "destination_exists") throw HostError{"io_error", error.message};
+        throw;
+    }
 }
 
 // R1: the app renders, applies geometry and Layer 2, and hands the host the

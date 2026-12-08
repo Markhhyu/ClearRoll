@@ -242,8 +242,11 @@ def exercise(host, path, tmp, label, raw):
                 marker = b"Exif\x00\x00" if fmt == "jpeg" else b"eXIf"
                 check(marker in data[:4096] and r["metadata"].get("make", "").encode() in data[:8192],
                       f"{label}: {fmt} carries the camera's EXIF")
-        h2, _ = host.call("export_image", {"session": sid, "path": out, "format": fmt, "color_space": cs})
-        check(not h2["ok"] and h2["error"]["code"] == "io_error", f"{label}: export refuses to overwrite")
+        conflict = {"session": sid, "path": out, "format": fmt, "color_space": cs}
+        for method, code in (("export_image", "io_error"), ("export_frame", "destination_exists")):
+            h2, payload = host.call(method, conflict)
+            check(not h2["ok"] and h2["error"]["code"] == code and not payload,
+                  f"{label}: {method} refuses to overwrite with {code}", h2.get("error"))
 
     processed_views(host, sid, path, tmp, label)
     extras(host, sid, path, tmp, label, raw, r)
