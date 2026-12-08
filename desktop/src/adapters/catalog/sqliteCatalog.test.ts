@@ -31,6 +31,20 @@ describe('sqlite catalogue port', () => {
     expect(m.storeRead).not.toHaveBeenCalled();
   });
 
+  it('assembles ordered snapshot pages before exposing the native catalog', async () => {
+    const first = withEntry();
+    const extra = { ...first.entries[0]!, name: 'b.DNG', path: '/photos/b.DNG' };
+    m.invoke.mockResolvedValueOnce({ ...first, nextRow: 1 }).mockResolvedValueOnce({ entries: [extra], nextRow: null });
+    const port = createSqliteCatalogPort();
+    const catalog = await port.load();
+    expect(catalog.entries.map(({ path }) => path)).toEqual(['/photos/a.ARW', '/photos/b.DNG']);
+    expect(m.invoke.mock.calls).toEqual([
+      ['catalog_db_load', { limit: 1000 }],
+      ['catalog_db_load', { limit: 1000, afterRow: 1 }],
+    ]);
+    expect(port.supportsNativeQuery?.()).toBe(true);
+  });
+
   it('migrates the JSON store into SQLite on first run', async () => {
     m.storeRead.mockResolvedValue(withEntry());
     const catalog = await createSqliteCatalogPort().load();

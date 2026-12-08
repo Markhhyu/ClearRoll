@@ -54,6 +54,7 @@ import { tz } from '../i18n';
 const THUMB_EDGE = 512;
 /** How many thumbnails are pulled from the host at once. */
 const THUMB_CONCURRENCY = 3;
+const THUMB_MEMORY_LIMIT = 192;
 /** Folder imports at least this big use the render pool for previews. */
 const IMPORT_POOL_MIN = 8;
 
@@ -103,8 +104,7 @@ const initial = (): LibraryState => ({
 
 export const libraryStore = createStore<LibraryState>(() => initial());
 
-// Filmstrip thumbnails prefer the JPEG the catalog cached on import; the host
-// is only asked for frames the library has never seen.
+// The filmstrip reuses the catalogue previews currently resident in the UI.
 thumbs.setFallback((path) => libraryStore.getState().thumbs[path] ?? null);
 
 export function useLibrary<T>(selector: (s: LibraryState) => T): T {
@@ -236,7 +236,7 @@ function recordPreview(path: string, url: string | null, capturedAt?: string | n
   const { catalog, thumbs } = store();
   if (!catalog.entries.some((entry) => entry.path === path)) return;
   set({
-    ...(url && { thumbs: { ...thumbs, [path]: url } }),
+    ...(url && { thumbs: retainThumbnail(thumbs, path, url) }),
     catalog: { ...catalog, entries: catalog.entries.map((entry) => entry.path === path
       ? { ...entry, ...(url && { thumb: true }), ...(capturedAt && { capturedAt }) } : entry) },
   });
@@ -247,6 +247,61 @@ let importing = false;
 /** Set by cancelImport(); the worker loops check it between previews. */
 let importCancelled = false;
 
+let visibleThumbnails = new Map<string, CatalogEntry>();
+const readingThumbnails = new Set<string>();
+const unavailableThumbnails = new Set<string>();
+
+function retainThumbnail(previews: Record<string, string>, path: string, url: string) {
+  const next = { ...previews };
+  delete next[path];
+  next[path] = url;
+  let excess = Object.keys(next).length - THUMB_MEMORY_LIMIT;
+  if (excess > 0) {
+    for (const key of Object.keys(next)) {
+      if (visibleThumbnails.has(key)) continue;
+      delete next[key];
+      if (--excess === 0) break;
+    }
+  }
+  return next;
+}
+
+/** Replace the viewport's demand without dropping work that already started. */
+export function loadVisibleThumbnails(entries: readonly CatalogEntry[]): void {
+  visibleThumbnails = new Map(entries.filter((entry) => entry.thumb).map((entry) => [entry.path, entry]));
+  for (const path of unavailableThumbnails) if (!visibleThumbnails.has(path)) unavailableThumbnails.delete(path);
+  pumpVisibleThumbnails();
+}
+
+function pumpVisibleThumbnails() {
+  while (readingThumbnails.size < THUMB_CONCURRENCY && store().open && !importing) {
+    const entry = [...visibleThumbnails.values()].find(({ path }) =>
+      !store().thumbs[path] && !readingThumbnails.has(path) && !unavailableThumbnails.has(path));
+    if (!entry) return;
+    const { path } = entry;
+    readingThumbnails.add(path);
+    void (async () => {
+      try {
+        const data = await catalogPort().thumbRead(path);
+        if (!store().open || !visibleThumbnails.has(path)) return;
+        if (data) {
+          set({ thumbs: retainThumbnail(store().thumbs, path, base64ToDataUrl(data)) });
+        } else {
+          // An older catalogue may name a preview that has since disappeared.
+          const url = await readThumb(entry);
+          if (url && visibleThumbnails.has(path)) recordPreview(path, url);
+          else if (visibleThumbnails.has(path)) unavailableThumbnails.add(path);
+        }
+      } catch {
+        if (visibleThumbnails.has(path)) unavailableThumbnails.add(path);
+      } finally {
+        readingThumbnails.delete(path);
+        pumpVisibleThumbnails();
+      }
+    })();
+  }
+}
+
 /**
  * Fill in previews for catalog entries that were registered by the normal
  * open path (or whose preview failed earlier). Runs in the background while
@@ -255,7 +310,7 @@ let importCancelled = false;
  */
 export function hydrateThumbs(skip?: ReadonlySet<string>): void {
   if (hydrating || importing || !store().open) return;
-  const missing = store().catalog.entries.filter((e) => !store().thumbs[e.path] && !skip?.has(e.path));
+  const missing = store().catalog.entries.filter((e) => !e.thumb && !store().thumbs[e.path] && !skip?.has(e.path));
   if (missing.length === 0) return;
   hydrating = true;
   void (async () => {
@@ -287,16 +342,15 @@ export function hydrateThumbs(skip?: ReadonlySet<string>): void {
   })();
 }
 
-/** Load the catalog and whatever thumbnails were cached last session. */
-export async function bootLibrary(): Promise<void> {
-  const decoded = await catalogPort().load();
-  const thumbs: Record<string, string> = {};
-  await Promise.all(decoded.entries.filter((e) => e.thumb).map(async (entry) => {
-    const base64 = await catalogPort().thumbRead(entry.path).catch(() => null);
-    if (base64) thumbs[entry.path] = base64ToDataUrl(base64);
-  }));
-  set({ catalog: decoded, persistedCatalog: decoded, browseResult: null, thumbs, ready: true, open: decoded.entries.length > 0 });
-  if (decoded.entries.length > 0) hydrateThumbs();
+let bootTask: Promise<void> | null = null;
+
+/** The grid loads cached thumbnails once their cards enter its virtual window. */
+export function bootLibrary(): Promise<void> {
+  bootTask ??= catalogPort().load().then((catalog) => {
+    set({ catalog, persistedCatalog: catalog, browseResult: null, thumbs: {}, ready: true, open: catalog.entries.length > 0 });
+    if (catalog.entries.length > 0) hydrateThumbs();
+  }).finally(() => { bootTask = null; });
+  return bootTask;
 }
 
 /** Ask a running import to stop after the preview it is reading. Files stay
@@ -314,6 +368,7 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
   set({ busy: tz('Importing…', '正在导入…'), progress: null, error: null, failures: [] });
   let poolWorkers = 0;
   try {
+    await bootTask;
     const files = (await platform().expandPaths(paths)).filter((file) => matchesImportFormat(file.path, format));
     if (files.length === 0) {
       set({ error: format === 'all' ? tz('No supported photos found.', '所选位置没有支持的照片。')
@@ -326,7 +381,7 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
     const before = store().catalog;
     const { catalog, added } = addImportedFiles(before, folder, files);
     const requested = new Set(files.map((file) => file.path.toLowerCase()));
-    const pending = catalog.entries.filter((entry) => requested.has(entry.path.toLowerCase()) && !store().thumbs[entry.path]);
+    const pending = catalog.entries.filter((entry) => requested.has(entry.path.toLowerCase()) && !entry.thumb && !store().thumbs[entry.path]);
     const total = pending.length;
     const progressText = (done: number) => tz(`Reading previews (${done}/${total})…`, `正在读取预览（${done}/${total}）…`);
     set({ catalog, busy: progressText(0), progress: { done: 0, total } });
@@ -384,6 +439,7 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
     }
     importing = false;
     set({ busy: null, progress: null });
+    pumpVisibleThumbnails();
     if (!importCancelled && attempted.size) hydrateThumbs(attempted);
     importCancelled = false;
   }
@@ -432,7 +488,9 @@ export async function renameEntryFile(path: string, newName: string): Promise<vo
     return;
   }
   // The preview store is keyed by path, so move it with the file.
-  const dataUrl = store().thumbs[path];
+  const cached = store().thumbs[path];
+  const disk = !cached && entry.thumb ? await catalogPort().thumbRead(path).catch(() => null) : null;
+  const dataUrl = cached ?? (disk ? base64ToDataUrl(disk) : null);
   if (dataUrl) {
     try {
       const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
@@ -484,13 +542,24 @@ export async function markEdited(paths: string[] = store().selection): Promise<v
   await persistEntries(paths);
 }
 
-/** Refresh the `edited` badge from the sidecar store (cheap, one read per entry). */
+let refreshingEditedBadges = false;
+
+/** Check sidecars in bounded groups so background badge reads cannot flood IPC. */
 export async function refreshEditedBadges(): Promise<void> {
+  if (refreshingEditedBadges || !store().open) return;
+  refreshingEditedBadges = true;
   const pending = store().catalog.entries.filter((entry) => !entry.edited);
-  const paths = await Promise.all(pending.map(async ({ path }) =>
-    await platform().sidecarLoad(path).catch(() => null) ? path : null));
-  const edited = paths.filter((path): path is string => path !== null);
-  if (edited.length) set({ catalog: updateEntries(store().catalog, edited, { edited: true }) });
+  const edited: string[] = [];
+  try {
+    for (let offset = 0; offset < pending.length && store().open; offset += THUMB_CONCURRENCY) {
+      await Promise.all(pending.slice(offset, offset + THUMB_CONCURRENCY).map(async ({ path }) => {
+        if (await platform().sidecarLoad(path).catch(() => null)) edited.push(path);
+      }));
+    }
+    if (edited.length) set({ catalog: updateEntries(store().catalog, edited, { edited: true }) });
+  } finally {
+    refreshingEditedBadges = false;
+  }
 }
 
 export function selectOnly(path: string) {
@@ -762,6 +831,7 @@ export function setLibraryOpen(open: boolean) {
  */
 export async function registerOpened(files: FileEntry[], folder: string): Promise<void> {
   if (files.length === 0) return;
+  await bootTask;
   const { catalog, added } = addImportedFiles(store().catalog, folder, files);
   if (added.length === 0) return;
   set({ catalog });

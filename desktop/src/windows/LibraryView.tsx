@@ -43,6 +43,7 @@ import {
   setFilters,
   setLibraryOpen,
   libraryStore,
+  loadVisibleThumbnails,
   setImportOpen,
   setRating,
   setSort,
@@ -515,6 +516,10 @@ export function LibraryView() {
     () => entries.slice(virtualWindow.startIndex, virtualWindow.endIndex),
     [entries, virtualWindow.startIndex, virtualWindow.endIndex],
   );
+  useEffect(() => {
+    loadVisibleThumbnails(visibleSlice);
+    return () => loadVisibleThumbnails([]);
+  }, [visibleSlice]);
 
   useLayoutEffect(() => {
     const el = gridRef.current;
