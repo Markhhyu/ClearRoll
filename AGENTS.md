@@ -150,7 +150,7 @@ cd desktop && npm run dev
 - 涉及界面变化时若与 `screenshots/` 不符需在提交中说明；替换主 README 截图（`Screenshot_English.webp` / `Screenshot_ZH_HANS.webp`）前先征询维护者，且绝不重采样 1:1 颗粒样图。
 
 ### Do not（硬红线）
-- **未经维护者明确说「发布」，绝不发布**（不跑 `gh release create`，不手动触发 `publish_windows`；修 bug 或合 PR 不是发布，也不得随意改动 6 处版本号）。详见 `docs/RELEASE-RUNBOOK.md`。
+- **未经维护者明确说「发布」，绝不发布**（不跑 `gh release create`，不手动触发 `publish_windows`；修 bug、合 PR 或本地打测试安装包都不是发布，也不得随意改动 6 处版本号）。一旦获准发版，必须逐条遵守下方「发版硬规程」及 `docs/RELEASE-RUNBOOK.md`。
 - **未经要求，不主动 commit 或 push。**
 - **不提交无出处的物理数值**（曲线、密度、RMS、偶合器、PSF、滤色片），估算值必须明标 `estimated`。
 - **不删除 `SPK_NODE` 与 `Blur::mixture` 的 per-node `flush`**（Trap 19）。
@@ -159,6 +159,16 @@ cd desktop && npm run dev
 - **不引入与 GPL-3.0-or-later 不兼容的依赖**；`engine/resources/profiles/` 遵守 CC BY-SA 4.0 独立署名。
 - **在共用资源搬家前，不删除或移动 `modern_UI/`。**
 - **不合入“Agent 无法理解或无法自动化接管测试”的新核心功能**：新增模块、参数或宿主能力必须按本手册 `§1.3` 同步暴露状态自省、接管接口与可量化测试。
+
+### 发版硬规程（每次发版必须逐条遵守）
+1. **发版授权**：未经维护者明确要求发版，绝不发版、不改 6 处版本号、不写 `RELEASES.md` 新版本节、不打标签、不跑 `gh release create`、不触发 `publish_windows`；修 bug、合 PR 或本地打测试安装包均不算发版。
+2. **版本同步与前序门禁**：用 `node scripts/bump-version.mjs <X.Y.Z>` 同步 6 处版本文件，并通过 `node scripts/check-versions.mjs`、`node scripts/check-hygiene.mjs`、`desktop` 目录 `npm run check`、`desktop/src-tauri` 目录 `cargo test --lib`（涉及 `engine/` 改动时须同步重编宿主/着色器并通过 `ctest`）。
+3. **发版说明格式与 PR 强关联**：
+   - `RELEASES.md` 与 GitHub Release 正文必须包含 `### 中文` 与 `### English` 双语分节，使用标准多行 Markdown 列表，写用户能看懂的变化。
+   - **中英文每一条说明末尾都必须关联对应 PR 链接**，统一格式为 `([#N](https://github.com/Markhhyu/ClearRoll/pull/N))`（多 PR 用英文逗号分隔，如 `([#64](...), [#65](...))`）；发版前先核对上一版本提交到 `HEAD` 的提交记录，确认所有合入 PR 均已对应关联，严禁发布未关联 PR 的发版说明。
+4. **防丢换行提取正文**：提取 `RELEASES.md` 发布正文时，**严禁**在 PowerShell 中用 `Out-File -NoNewline` 或 `$()` 捕获 `scripts/release_notes.py` 输出（会吞掉换行导致正文挤成一段）；必须用 Python 直接写出原始 UTF-8 字节文件（`Path.write_bytes(subprocess.check_output([sys.executable, 'scripts/release_notes.py', '<version>']))`），并在 `gh release create` / `gh release edit` 前读取该文件核对换行、标题与 PR 链接。
+5. **安装包核验与发布要素**：标签固定为 `v<X.Y.Z>`，GitHub Release 标题固定为 `ClearRoll <X.Y.Z>`（不带 `v`）；上传 `ClearRoll-<X.Y.Z>-x64-setup.exe` 与同名 `.sha256` 前须核验两者 SHA-256 逐字节一致，并确认宿主与 `clearroll-inpaint-worker.exe` 等运行资源已正确打包。
+6. **发布后必须线上复核**：执行 `gh release create` 后，必须立刻运行 `gh release view v<X.Y.Z> --json tagName,name,isDraft,isPrerelease,url,body,assets`，逐项核对标题、标签、两个附件、`body` 多行排版及每条中英文说明的 PR 链接均完整无误后，才算发版完成。
 
 ---
 

@@ -31,30 +31,31 @@ node scripts/check-versions.mjs                   # 校验一致性（CI 也会�
 - **Git 标签**：`vX.Y.Z`
 - **GitHub 发布页标题**：`ClearRoll X.Y.Z`（**不是** `vX.Y.Z`）
 - **发布页正文要求**：
-  - 只写用户能看懂的话；先 `### 中文`，再 `### English`，每边 3–6 条短句。
-  - **不要写**编译器、DLL、提交号；实在避不开时，单条修复可带 issue 号。
-  - 技术细节写在 `RELEASES.md` 的 History 里这两节之后，或留在 PR 描述里。
+  - 必须包含 `### 中文` 与 `### English` 双语分节，使用标准多行 Markdown 列表，写用户能看懂的变化（每边 3–6 条短句）。
+  - **中英文每一条说明末尾都必须关联对应 PR 链接**，统一格式为 `([#N](https://github.com/Markhhyu/ClearRoll/pull/N))`（多 PR 用英文逗号分隔）；发版前核对上一版本提交到 `HEAD` 的记录确认所有合入 PR 均已关联，严禁发布未关联 PR 的发版说明。
+  - **不要写**编译器、DLL 或冗长提交哈希；技术细节写在 `RELEASES.md` 的 History 里这两节之后，或留在 PR 描述里。
 
-标准示例（v3.0.0）：
+标准示例（带 PR 关联）：
 ```markdown
 ### 中文
-- 编辑时放大预览保留细节，缩略图进度只在图库显示。
-- 内容包支持版本管理、更新和回滚，安装时检查文件、兼容性和依赖。缺少照片引用的包时会提示，可重新链接。
-- 新增导出预设和水印模板，支持保存与管理自己的编辑预设。拼接导出保留每张照片的独立边框。
-- 改进图库按文件夹、星级和集合浏览的体验。
+
+- **裁剪默认固定比例并在画布工具栏提供快捷切换**：裁剪现默认锁定为原始比例并移除易导致画面变形的自由裁切选项 ([#69](https://github.com/Markhhyu/ClearRoll/pull/69))
+- **径向蒙版支持旋转**：画布上的径向蒙版新增顶部旋转手柄并支持外环拖拽旋转，右侧蒙版面板同步提供「旋转」滑块 ([#67](https://github.com/Markhhyu/ClearRoll/pull/67))
 
 ### English
-- Zoomed editing retains fine detail, and thumbnail progress appears only in the Library.
-- Manage, update, and roll back content packs. Installation checks files, compatibility, and dependencies; missing packs are reported and can be relinked.
-- Use export presets and watermark templates, save and manage your own edit presets, and keep per-photo borders in collage exports.
-- Improved Library browsing by folder, rating, and collection.
+
+- **Fixed-ratio cropping with canvas toolbar controls**: Cropping now defaults to the photo's original aspect ratio and removes unconstrained free-form cropping ([#69](https://github.com/Markhhyu/ClearRoll/pull/69))
+- **Rotatable radial masks**: Radial masks now support rotation directly on the canvas via a top rotate handle or outer-ring drag, paired with a Rotation slider in the right panel ([#67](https://github.com/Markhhyu/ClearRoll/pull/67))
 ```
 
-提取发布页正文（Windows 上用 `py -3`，不要用 `PATH` 上的 `python`）：
+提取发布页正文（Windows 上用已安装的 Python，不要用 `PATH` 上的 WindowsApps 占位 `python`）：
+- **严禁**在 PowerShell 中用 `Out-File -NoNewline` 或 `$()` 捕获输出，否则会丢失换行符导致 Release 正文挤成一段。
+- 必须直接用 Python 写出原始 UTF-8 字节文件，并在上传前读取核对换行、标题与 PR 链接：
 ```powershell
-py -3 scripts/release_notes.py <version>
+python3.12 -c "import subprocess, sys; from pathlib import Path; Path('notes.md').write_bytes(subprocess.check_output([sys.executable, 'scripts/release_notes.py', '<version>']))"
 ```
 脚本从 `RELEASES.md` 的 History 抽取该版本条目：若包含 `### 中文` 与 `### English` 则仅输出这两节；更早版本无此标题时保留原全文。
+发布完成后，必须立即执行 `gh release view v<version> --json tagName,name,isDraft,isPrerelease,url,body,assets`，核对标题、标签、两个附件、`body` 多行排版及全部 PR 链接完整无误后才算完成。
 
 ---
 
