@@ -296,8 +296,50 @@ export interface ExportControl {
   /** Where to send the job. A batch lane passes one of its pool workers;
    * ordinary exports use the interactive host. */
   transport?: Pick<Transport, 'request'>;
+  /** Shared by all lanes of one batch. */
+  targets?: ExportTargets;
 }
 let exportSerial = 0;
+
+function exportPathKey(path: string): string {
+  if (!/^(?:[a-z]:|\\\\)/i.test(path)) return path;
+  return path.replace(/\\/g, '/').toLowerCase();
+}
+
+export class ExportTargets {
+  private readonly reserved = new Set<string>();
+  private readonly writers = new Map<string, Promise<unknown>>();
+
+  /** Claim a free name after the async stat, before another lane can use it. */
+  async reserve(path: string, exists: (path: string) => Promise<boolean>): Promise<boolean> {
+    const key = exportPathKey(path);
+    if (this.reserved.has(key) || await exists(path) || this.reserved.has(key)) return false;
+    this.reserved.add(key);
+    return true;
+  }
+
+  release(path: string): void {
+    this.reserved.delete(exportPathKey(path));
+  }
+
+  /** Skip and overwrite keep their policy while same-name writes run in turn. */
+  async writeInOrder<T>(path: string, write: () => Promise<T>): Promise<T> {
+    const key = exportPathKey(path);
+    const next = (this.writers.get(key) ?? Promise.resolve()).catch(() => {}).then(write);
+    this.writers.set(key, next);
+    try {
+      return await next;
+    } finally {
+      if (this.writers.get(key) === next) this.writers.delete(key);
+    }
+  }
+}
+
+function destinationExists(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const { code } = error as Error & { code?: string };
+  return code === 'destination_exists' || (code === 'io_error' && error.message.startsWith('destination exists: '));
+}
 
 /** Ordinary output follows the saved display mode. DI requires film simulation
  * and uses the negative's film-side geometry and placement. */
@@ -380,36 +422,63 @@ export async function exportFrame(
     }
     const { dir, base } = await targetFor(r, f, catalog);
     await platform().ensureDir(dir);
-    const target = await resolveTarget(dir, base, extensionOf(r), r.existing, (p) => platform().pathExists(p), joinPath);
-    if (cancelled()) return { kind: 'cancelled' };
-    if (!target) return { kind: 'skipped', path: joinPath(dir, `${base}.${extensionOf(r)}`) };
+    const extension = extensionOf(r);
+    const firstPath = joinPath(dir, `${base}.${extension}`);
+    const reserved = r.existing === 'addSuffix' ? control.targets : undefined;
     const params = fullDelta(f.params, f.gate, catalogForFrame(catalog, f.params, f.packs));
     const decode = decodeWire(f.decode, isRawPath(f.path));
     // Session IDs are local to the interactive host, not portable to a pool
     // worker. A worker must decode this job's source using the frozen recipe.
     const session = control.transport ? undefined : f.session;
-    const job = { session: session ?? '', progressId: `export-${Date.now()}-${++exportSerial}` };
-    control.active?.(job);
     const transport = control.transport ?? host().transport;
-    const res = await transport.request(r.format === 'di' ? 'export_cineon' : 'export_frame', {
-      session, source_path: f.path, params, decode: decode ?? undefined,
-      profile_roots: roots,
+    const request = {
+      session, source_path: f.path, params, decode: decode ?? undefined, profile_roots: roots,
       adjustments: wireAdjustments(f.adjustments), ...view,
       ...(f.retouch?.length ? { retouch: wireRetouchOps(f.retouch) } : {}),
-      pair: f.pair,
-      instant_frame: instant,
-      watermark,
-      path: target.path, format: hostFormat(r), quality: r.format === 'jpeg' ? r.quality : undefined,
+      pair: f.pair, instant_frame: instant, watermark,
+      format: hostFormat(r), quality: r.format === 'jpeg' ? r.quality : undefined,
       tiff_compression: r.format === 'tiff' || r.format === 'di' ? r.tiffCompression ?? 'none' : undefined,
       embed_preview: r.format === 'tiff' ? r.embedsPreview ?? false : undefined,
-      color_space: r.colorSpace, long_edge: r.format === 'di' ? 0 : r.longEdge, overwrite: target.overwrite, progress_id: job.progressId,
-    }, { timeoutMs: 1_800_000 });
-    if (res.payload.byteLength) throw new Error(tz('export_frame unexpectedly returned image data.', 'export_frame 意外返回了图像数据。'));
-    const { path, width, height, timings_ms } = res.result;
-    if (typeof path !== 'string' || typeof width !== 'number' || typeof height !== 'number' || width <= 0 || height <= 0)
-      throw new Error(tz('The engine returned invalid export dimensions.', '引擎返回的导出尺寸无效。'));
-    platform().log('info', `export (${hostFormat(r)}, ${width}x${height}) host ms: ${JSON.stringify(timings_ms ?? {})} · TOTAL ${Math.round(performance.now() - started)}`);
-    return { kind: 'written', path, width, height, carriesEdits: r.format !== 'di' };
+      color_space: r.colorSpace, long_edge: r.format === 'di' ? 0 : r.longEdge,
+    };
+    const write = async (): Promise<ExportOutcome> => {
+      const conflicts = new Set<string>();
+      const exists = (path: string) => platform().pathExists(path);
+      let overwrite = false;
+      for (let attempt = 0; ; attempt++) {
+        if (cancelled()) return { kind: 'cancelled' };
+        const target = overwrite ? { path: firstPath, overwrite: true }
+          : await resolveTarget(dir, base, extension, r.existing, async (path) => {
+            if (conflicts.has(exportPathKey(path))) return true;
+            return reserved ? !await reserved.reserve(path, exists) : exists(path);
+          }, joinPath);
+        if (!target) return cancelled() ? { kind: 'cancelled' } : { kind: 'skipped', path: firstPath };
+        try {
+          if (cancelled()) return { kind: 'cancelled' };
+          const job = { session: session ?? '', progressId: `export-${Date.now()}-${++exportSerial}` };
+          control.active?.(job);
+          const res = await transport.request(r.format === 'di' ? 'export_cineon' : 'export_frame', {
+            ...request, path: target.path, overwrite: target.overwrite, progress_id: job.progressId,
+          }, { timeoutMs: 1_800_000 });
+          if (res.payload.byteLength) throw new Error(tz('export_frame unexpectedly returned image data.', 'export_frame 意外返回了图像数据。'));
+          const { path, width, height, timings_ms } = res.result;
+          if (typeof path !== 'string' || typeof width !== 'number' || typeof height !== 'number' || width <= 0 || height <= 0)
+            throw new Error(tz('The engine returned invalid export dimensions.', '引擎返回的导出尺寸无效。'));
+          platform().log('info', `export (${hostFormat(r)}, ${width}x${height}) host ms: ${JSON.stringify(timings_ms ?? {})} · TOTAL ${Math.round(performance.now() - started)}`);
+          return { kind: 'written', path, width, height, carriesEdits: r.format !== 'di' };
+        } catch (error) {
+          if (!destinationExists(error) || target.overwrite || attempt >= 8) throw error;
+          if (cancelled()) return { kind: 'cancelled' };
+          if (r.existing === 'skip') return { kind: 'skipped', path: target.path };
+          overwrite = r.existing === 'overwrite';
+          conflicts.add(exportPathKey(target.path));
+        } finally {
+          reserved?.release(target.path);
+        }
+      }
+    };
+    return await (control.targets && r.existing !== 'addSuffix'
+      ? control.targets.writeInOrder(firstPath, write) : write());
   } catch (e) {
     if (cancelled() && (e as { code?: string }).code === 'cancelled') return { kind: 'cancelled' };
     return { kind: 'failed', message: e instanceof Error ? e.message : String(e) };

@@ -27,14 +27,18 @@ std::FILE* open_file(const std::filesystem::path& path, const char* mode);
 
 bool read_file(const std::filesystem::path& path, std::vector<uint8_t>& out, std::string& error);
 
+// A local file identity and change stamp. Empty when the filesystem cannot
+// supply an identity, so callers can bypass persistent caches safely.
+std::string source_file_revision(const std::filesystem::path& path);
+
 // Writes `bytes` to a hidden sibling `.<name>.partial-<pid>-<n>` and renames
 // it into place, so a file lands whole or not at all (ARCHITECTURE §7.8).
 // Refuses an existing destination unless `overwrite`.
 bool write_file_atomic(const std::filesystem::path& path, const std::vector<uint8_t>& bytes,
-                       bool overwrite, std::string& error);
+                       bool overwrite, std::string& error, bool* destination_exists = nullptr);
 bool write_file_atomic(const std::filesystem::path& path,
                        const std::function<bool(std::FILE*, std::string&)>& writer,
-                       bool overwrite, std::string& error);
+                       bool overwrite, std::string& error, bool* destination_exists = nullptr);
 
 unsigned hardware_threads();
 

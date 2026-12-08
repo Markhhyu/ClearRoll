@@ -17,9 +17,9 @@ import {
   GEOMETRY_DEFAULT,
   aspectCanonical,
   aspectHasOrientation,
-  aspectIsPortrait,
   aspectLabel,
   aspectTransposed,
+  cropIsPortrait,
   centre,
   handleAt,
   moved,
@@ -35,6 +35,7 @@ import {
   straightened,
   straightenAngle,
   withAspect,
+  withPickerAspect,
 } from '@shared/geometry';
 import { clamp } from '@shared/params';
 import { detectLevelAngle } from '@shared/autoLevel';
@@ -342,8 +343,8 @@ export function Canvas() {
       (layout.outSize.width / Math.max(1, layout.out.width)) / size.dpr
     : 0;
   const cropGateHeld = edgeEffective(params.filmEdge, gate, effectiveNoFilm);
-  const cropPortrait = aspectIsPortrait(geometry.aspect);
   const cropSize = nativeSize ?? layout?.native ?? { width: 3000, height: 2000 };
+  const cropPortrait = cropIsPortrait(geometry, cropSize);
   const cropAspectFallback = cropGateHeld
     ? tz('Film format', '片边画幅')
     : geometry.lockedRatio != null
@@ -897,7 +898,7 @@ export function Canvas() {
             value={aspectCanonical(geometry.aspect)}
             display={geometry.aspect === 'free' ? cropAspectFallback : undefined}
             options={CROP_ASPECT_PICKER.map((a) => ({ value: a, label: a === 'original' ? t('cropAspectOriginal') : aspectLabel(a) }))}
-            onChange={(a) => setGeometry((q) => withAspect(q, cropPortrait && aspectHasOrientation(a) ? aspectTransposed(a) : a, cropSize))}
+            onChange={(a) => setGeometry((q) => withPickerAspect(q, a, cropSize))}
             testId="crop-toolbar-aspect"
           />
           <button

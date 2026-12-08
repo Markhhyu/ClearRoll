@@ -44,13 +44,14 @@ import {
   type CropAspect,
   aspectCanonical,
   aspectHasOrientation,
-  aspectIsPortrait,
   aspectLabel,
   aspectTransposed,
+  cropIsPortrait,
   outputSize,
   straightened,
   turned,
   withAspect,
+  withPickerAspect,
 } from '@shared/geometry';
 import { clamp, edrFilmMismatch, supportsTriXD76 } from '@shared/params';
 import { useOutput } from '../canvas/output';
@@ -600,7 +601,7 @@ function CropSection() {
   const autoLevel: AutoLevelStatus | undefined = useSession((s) => s.autoLevelStatus);
   const size = native ?? { width: 3000, height: 2000 };
   const out = native ? outputSize(g, native) : null;
-  const portrait = aspectIsPortrait(g.aspect);
+  const portrait = cropIsPortrait(g, size);
   const aspectFallback = gateHeld
     ? tz('Film format', '片边画幅')
     : g.lockedRatio != null
@@ -627,7 +628,7 @@ function CropSection() {
           value={aspectCanonical(g.aspect)}
           display={g.aspect === 'free' ? aspectFallback : undefined}
           options={CROP_ASPECT_PICKER.map((a) => ({ value: a, label: a === 'original' ? t('cropAspectOriginal') : aspectLabel(a) }))}
-          onChange={(a) => setGeometry((q) => withAspect(q, portrait && aspectHasOrientation(a) ? aspectTransposed(a) : a, size))}
+          onChange={(a) => setGeometry((q) => withPickerAspect(q, a, size))}
           testId="crop-aspect"
         />
         <Checkbox

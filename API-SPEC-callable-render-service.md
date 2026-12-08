@@ -1176,6 +1176,11 @@ The exposure solver reports the existing `protect_highlights` and `protect_shado
 
 With the default RGB spectral reconstruction, E100 uses two relative layer exposure offsets (red −0.18 EV and blue +0.38 EV) calibrated on Kodak's daylight neutral wedge. A D55 simulation and approximate Status A reading are compared with E-4000 page 3 at a common log-exposure origin of −0.8004. Exposures −2, 0, +2 EV were used for calibration. The held-out exposures are −3, −1, +1 EV. VISION3 50D uses its existing scatter model with stock-specific core radii and tail weights. The reference is the manufacturer's small-signal RGB modulation relative to 3 cycles/mm. The regression uses a 36 mm image, keeps DIR and film scatter active and reads density before print, scan and grain. [Kodak E100 data](https://kodakprofessional.com/sites/default/files/wysiwyg/pro/resources/e4000_ektachrome_100.pdf) · [Kodak 50D curves](https://www.kodak.com/content/products-brochures/motion-picture/KODAK-VISION3-50D-5203-7203-brochure.pdf)
 
+For desktop file delivery, `export_frame` and `export_cineon` return
+`destination_exists` when `overwrite: false` encounters an occupied output path,
+including a path occupied while rendering. The existing file is preserved.
+See `desktop/HOST-PROTOCOL.md` for the framed transport.
+
 ## 19. `no_film` — "Don't Apply Film Simulation" on the desktop host (2026-10-29, R4)
 
 The 1.3.4 Mac app's per-frame *Don't Apply Film Simulation* (`Sidecar.noFilm`,

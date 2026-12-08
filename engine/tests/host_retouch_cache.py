@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Check retouch cache reuse against the opened file's identity on a real host."""
+import argparse
+import os
+from pathlib import Path
+import struct
+import tempfile
+
+from host_smoke import Host, write_tiff16
+from host_proof import good
+
+
+def exercise(host, root):
+    model = root / "test.gguf"
+    model.write_bytes(b"GGUF-DUMMY-TEST-WEIGHTS")
+    good(host, "configure_ai_models", {"models": {
+        "inpaint-smart": {"path": str(model), "backend": "sd-worker"},
+    }})
+    op = {"id": "cache-revision", "enabled": True, "mode": "smart", "seed": 7,
+          "strokes": [{"points": [[0.5, 0.5]], "radius": 0.15}]}
+
+    def retouch(path, hits):
+        opened, _ = good(host, "open", {"path": str(path)})
+        session = opened["session"]
+        info, _ = good(host, "retouch_sync", {"session": session, "ops": [op]})
+        assert info["applied_count"] == 1 and info["cache_hits"] == hits, info
+        _, pixels = good(host, "render_view", {"session": session, "no_film": True,
+                                               "tier": "full", "display": "srgb", "generation": 1})
+        good(host, "close", {"session": session})
+        return pixels
+
+    source = root / "source.tif"
+    side = 128
+    write_tiff16(source, side, side)
+    original = retouch(source, 0)
+    assert retouch(source, 1) == original, "a stable file should reuse its existing patch"
+
+    identity = source.stat()
+    # Change the pixels in place with the same path, file size and mtime.
+    # An external editor or a sync client can preserve all three.
+    new_pixels = struct.pack("<HHH", 42000, 38000, 34000) * (side * side)
+    updated = source.read_bytes()[:-len(new_pixels)] + new_pixels
+    source.write_bytes(updated)
+    os.utime(source, ns=(identity.st_atime_ns, identity.st_mtime_ns))
+    assert source.stat().st_size == identity.st_size and source.stat().st_mtime_ns == identity.st_mtime_ns
+    after = retouch(source, 0)
+    control = root / "control.tif"
+    control.write_bytes(updated)
+    assert after != original and after == retouch(control, 0), "a new decode must get a fresh patch"
+    assert retouch(source, 1) == after, "the new revision should now reuse its own patch"
+    print("retouch cache: stable reuse and in-place rewrite with original mtime passed", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--resources", required=True)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="clearroll-retouch-cache-") as directory:
+        root = Path(directory)
+        os.environ["CLEARROLL_WORKER_TEST_DRIVER"] = "1"
+        os.environ["CLEARROLL_RETOUCH_CACHE_DIR"] = str(root / "patches")
+        host = Host([args.host, "--resources", args.resources])
+        try:
+            exercise(host, root)
+        finally:
+            if host.p.poll() is None:
+                good(host, "shutdown")
+                host.p.wait(timeout=20)
+
+
+if __name__ == "__main__":
+    main()
