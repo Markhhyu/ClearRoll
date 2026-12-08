@@ -45,12 +45,13 @@ science is theirs and stays credited; the Vulkan port, the desktop application a
 under [what this build adds](#what-this-build-adds) are this repository's.
 [Sourcing and credits](#credits-and-origins) names every contribution.
 
-## What's new in 3.2
+## What's new in 3.4
 
-- **Physical film & darkroom realism (Phase 1–3):** dual-radius DIR coupler acutance with 2-step fixed-point iteration, B&W Callier Q-factor (diffuser ↔ condenser contrast) and warm/cool/selenium silver spectra, an 8-pair 65³ Minilab LUT catalog, AMPAS camera SSF spectral adaptation, Fujifilm 4th cyan layer, Saunderson paper surfaces, Veiling Glare PSF, CTA/PET halation, per-pixel reciprocity failure, and optional Boolean random-disc grain (`boolean_disc`).
-- **Modeled lab scanner backends (Phase 1):** choose Direct Optical, **Noritsu HS-1800 (modeled)**, or **Frontier SP-3000 (modeled)** with Hyper-Tone compression and grain-cored Hyper-Sharpness — working-space invariant, B&W neutral, and strip-exact — plus curated one-click film looks.
-- **End-to-end GPU acceleration & HDR canvas:** WebGPU 10-bit/HDR canvas (automatic WebGL2 fallback), GPU Bayer demosaic + native C++20 GPU optical lens correction, GPU pyramid diffusion filter, shared-memory tiled FIR/IIR blurs, zero-bounce display cache, single-pass RAW redecode, and shared-memory frame streaming.
-- **Themes, Library & Packs:** switch between Clean Light, Warm Paper, and Darkroom Dark; browse an indexed virtualized Library; install versioned content packs and the on-demand FP16 ISNet subject segmentation model pack via ZIP or signed repository. See the [content pack guide](desktop/docs/PACKS.md) and [release history](RELEASES.md).
+- **Non-destructive pre-film Object Removal (Fast & Smart):** brush-based removal applied before film emulation so healed pixels receive authentic film color, grain, and halation while unmasked pixels stay bit-identical. Choose **Fast Removal** (Big-LaMa FP16) for everyday distractions or **Smart Removal** (isolated SD 1.5 Inpaint Q8 worker) for complex scenes, with live progress, cancellation, `↻` seed regeneration, optional subject-edge protection, distinct Fast/Smart badges & brush colors, and automatic temporary film bypass while painting.
+- **Signed one-click AI model packs & local AI runtime:** install optional signed packs (Ed25519 + SHA-256) in one click from *Settings → Content packs* — **ISNet Subject Segmentation (FP16)**, **Big-LaMa Fast Object Removal (FP16)**, and **Smart Object Removal (SD 1.5 Inpaint Q8)** — via a streaming 2 GiB installer, or configure local `sd-cli` / `.gguf` / `.safetensors` weights; choose execution backends (`Auto`, `DirectML`, `CUDA`, `TensorRT`, `OpenVINO`, `CPU`), idle VRAM auto-unload, and one-click *Release AI VRAM* in *Settings → Memory*.
+- **Physical film, 11-pair Minilab LUTs & modeled lab scanners:** dual-radius DIR coupler acutance, B&W Callier Q-factor & warm/cool/selenium silver spectra, an **11-pair** 65³ Minilab LUT catalog (including Pro 400H × Crystal Archive Type II and Vision3 50D/250D × 2383), AMPAS camera SSF adaptation, Fujifilm 4th cyan layer, Saunderson paper surfaces, Veiling Glare, CTA/PET halation, Boolean random-disc grain (`boolean_disc`), and modeled **Noritsu HS-1800** / **Frontier SP-3000** scanners with a `0%–100%` intensity slider.
+- **Fixed-ratio crop & rotatable radial masks:** cropping defaults to the photo's original aspect ratio with an aspect picker (`Original`, `1:1`, `3:2`, `4:3`, `16:9`, `5:4`, `7:5`) and Portrait toggle right on the floating canvas crop toolbar; radial masks rotate directly on the canvas (top handle or outer-ring drag with `Shift` 15° snap and live angle readout) alongside a Rotation slider.
+- **End-to-end GPU acceleration, HDR canvas & smoother zooming:** WebGPU 10-bit/HDR canvas (automatic WebGL2 fallback), GPU Bayer demosaic + native C++20 GPU optical lens correction, GPU output color transform, optimized high-zoom shared-memory transport with scroll-wheel zoom debounce and retouch cache reuse, Clean Light / Warm Paper / Darkroom Dark themes, and an indexed virtualized Library. See the [content pack guide](desktop/docs/PACKS.md) and [release history](RELEASES.md).
 
 ## About
 
@@ -107,9 +108,10 @@ file's path and reopened with it.
 | Stage | In the app |
 | --- | --- |
 | **Develop** | 35 films on 9 papers: colour negative, colour reversal, four black-and-white films printed on Ilford Multigrade IV RC, and the Polaroid / Instax family. Push and pull in ⅓ stops, developer temperature, scan and viewing light. |
-| **Print** | Kodak, Fujifilm and Ilford papers with print exposure, balance and tone controls, pre-flash, tone masking and a 3D LUT of the finished print |
-| **Local work** | Subject and background masks from an ISNet segmentation model, plus linear-gradient, radial and brush masks — up to 16 layers of exposure, contrast, highlights, shadows, saturation, temperature, tint, feather and invert |
-| **Compose** | A crop you can finish (Enter commits, Esc cancels), auto level, before-and-after, half-frame pairs, instant print cards cropped to their real image window and rounded like the paper, 31 paper borders, a customisable handwritten foot, and a collage of the picked prints |
+| **Print** | Kodak, Fujifilm and Ilford papers with print exposure, balance and tone controls, pre-flash, tone masking, an 11-pair 65³ Minilab LUT catalog, modeled Noritsu HS-1800 / Frontier SP-3000 scanners (`0%–100%`), and a 3D LUT of the finished print |
+| **Retouch** | Non-destructive pre-film Object Removal: **Fast Removal** (Big-LaMa) and **Smart Removal** (isolated SD 1.5 Inpaint worker) with eraser, stroke undo, `↻` seed regeneration, optional subject-edge protection, and automatic film bypass while painting |
+| **Local work** | Subject and background masks from an ISNet segmentation model, plus linear-gradient, **rotatable radial**, and brush masks — up to 16 layers of exposure, contrast, highlights, shadows, saturation, temperature, tint, feather and invert |
+| **Compose** | Fixed-ratio crop (`Original`, `1:1`, `3:2`, `4:3`, `16:9`, `5:4`, `7:5` + Portrait toggle right on the canvas toolbar; Enter commits, Esc cancels), auto level, before-and-after, half-frame pairs, instant print cards cropped to their real image window and rounded like the paper, 31 paper borders, a customisable handwritten foot, and a collage of the picked prints |
 | **Library** | Import, rate, flag, label, sort by capture time, rename, browse the filmstrip, and batch-export through up to four render hosts |
 | **Export** | JPEG and PNG at 8 bits, TIFF at 8 or 16 bits with optional deflate, Cineon DI, and a `.cube` LUT of the print stock with a manifest and an OCIO NamedTransform |
 
@@ -143,8 +145,10 @@ built from. [RAW formats and cameras](RAW-SUPPORT-20261029.md).
 | Cutting a subject out | The mask comes from a segmentation model run on the cropped, rotated frame, so trunks, rocks and sky are no longer caught by a colour test |
 | Editing a shoot | Rate and flag photos, stack mask layers, and batch-export a selection; edits are stored separately from the RAW |
 | Printing an instant photo | Real image windows, rounded paper, 31 borders and a handwritten foot, with the print band limited to its physical 7–10 lp/mm resolution |
-| High-acutance & physical darkroom rendering | Dual-radius DIR + 2-step spatial Picard acutance, Callier Q-factor & warm/cool/selenium B&W silver spectra, an 8-pair 65³ Minilab LUT catalog, camera SSF spectral adaptation (`sony_a7m4`, Canon, Nikon, Fuji, Leica, Panasonic, ARRI), Fujifilm 4th cyan-layer model, and optional Newson-Delon-Galerne Boolean random-disc grain |
-| Choosing Noritsu or Frontier scanning | Phase 1 physical scanner models simulate Noritsu HS-1800 (narrowband LED separation & open shadows) or Fujifilm Frontier SP-3000 (Hyper-Tone latitude compression & grain-cored Hyper-Sharpness), working-space invariant and B&W neutral |
+| Removing objects without breaking film grain | Pre-film Fast (Big-LaMa) and Smart (isolated SD 1.5 Inpaint) brush removal runs before emulsion exposure so healed spots inherit real film color and grain; film effects bypass automatically while painting, and optional AI packs install in one click with Ed25519 + SHA-256 checks |
+| Composing and shaping local light | Cropping locks to fixed aspect ratios (`Original` by default) with a ratio & Portrait bar on the canvas; radial masks rotate directly on the canvas with `Shift` 15° snap and a live angle readout |
+| High-acutance & physical darkroom rendering | Dual-radius DIR + 2-step spatial Picard acutance, Callier Q-factor & warm/cool/selenium B&W silver spectra, an **11-pair** 65³ Minilab LUT catalog, camera SSF spectral adaptation (`sony_a7m4`, Canon, Nikon, Fuji, Leica, Panasonic, ARRI), Fujifilm 4th cyan-layer model, and optional Newson-Delon-Galerne Boolean random-disc grain |
+| Choosing Noritsu or Frontier scanning | Phase 1 physical scanner models simulate Noritsu HS-1800 (narrowband LED separation & open shadows) or Fujifilm Frontier SP-3000 (Hyper-Tone latitude compression & grain-cored Hyper-Sharpness) with `0%–100%` intensity control, working-space invariant and B&W neutral |
 
 Calibration uses published film data and synthetic targets. On daylight samples held out of the E100
 fit, blue-layer density RMS error fell from 0.170 D to 0.041 D. A same-scene comparison against
@@ -282,9 +286,8 @@ crystal grain. Two camera matrices follow the data in
 | OpenEXR 3.5.5, Imath 3.2.3 | BSD-3-Clause |
 | LittleCMS 2.20 | MIT |
 | Lensfun XML calibration database (parsed natively in C++20; no Lensfun or GLib runtime linked) | CC BY-SA 3.0 |
-| ONNX Runtime 1.24.4 DirectML (Windows subject masks; CPU provider still included) | MIT |
-| DirectML 1.15.4 | Microsoft DirectML redistribution terms |
-| ISNet FP16 subject segmentation model (delivered on demand as an L1 model pack) | Apache-2.0 |
+| ONNX Runtime 1.24.4 / DirectML 1.15.4 (CPU provider built in; Windows DirectML runtime & GPU delegates delivered on demand via signed L1 model packs) | MIT / Microsoft DirectML redistribution terms |
+| On-demand signed L1 model packs: ISNet FP16 (subject segmentation), Big-LaMa FP16 (fast object removal), Smart Object Removal (SD 1.5 Inpaint Q8 + Vulkan runner) | Apache-2.0 / upstream model & runtime licences (installed on demand from Settings) |
 | stb_image, stb_image_write, stb_truetype | public domain or MIT |
 | Patrick Hand, Ma Shan Zheng, Liberation Sans, DejaVu Sans Mono | SIL OFL 1.1; SIL OFL 1.1; SIL OFL 1.1; Bitstream Vera |
 | Node.js 24.23.0 (the bundled agent runtime), WebView2 loader | MIT; Microsoft's WebView2 terms |
