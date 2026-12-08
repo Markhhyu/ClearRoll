@@ -115,4 +115,13 @@ py -3 .github/scripts/host_hello.py `
 ```
 - **通过标准**：退出码 `0` 且正常返回 `hello`。
 
+在有 Vulkan 的 Windows 测试机上，从仓库根目录运行应用级验收。传入已安装的候选版本和一张有正常曝光余量的 Bayer RAW。套件会复制样张并使用隔离的应用数据与 WebView2 目录。
+
+```powershell
+node desktop/scripts/live-verify.mjs --suite installed `
+  --exe "<安装目录>\clearroll.exe" --photo "<测试样张>.DNG" --out "<验收输出目录>"
+```
+
+核对 `report.json` 中三项均通过：打包 WebView 用 Vulkan 打开 RAW，曝光改变实际预览像素并导出 TIFF，应用正常退出和重启后从磁盘恢复曝光。普通 CI 的安装和 `hello` 检查仍可在没有 Vulkan 的环境运行。
+
 5. **实机启停与卸载**：从开始菜单或双击打开 ClearRoll，窗口正常显示；运行 `<安装目录>\uninstall.exe /S`，确认安装目录与开始菜单快捷方式均已彻底移除。

@@ -186,8 +186,6 @@ fn owned(name: &str) -> bool {
 fn digest(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
-fn ticks(time: SystemTime) -> String { time.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_string() }
-
 /// Keys include current filesystem identity, never a stale frontend stat.
 pub fn key(descriptor: &Value, engine: &str) -> Result<String,String> {
     let sources=descriptor["sources"].as_array().ok_or("Cache sources are missing")?;
@@ -197,11 +195,9 @@ pub fn key(descriptor: &Value, engine: &str) -> Result<String,String> {
     for source in sources {
         let path=PathBuf::from(source.as_str().ok_or("Invalid cache source")?);
         if !path.is_absolute() { return Err("Cache sources must be absolute".into()); }
-        let md=fs::metadata(&path).map_err(|e|e.to_string())?;
-        if !md.is_file() { return Err("Cache source is not a file".into()); }
-        identities.push(json!({"path":crate::files::standardized(&path),"size":md.len(),
-            "modified":ticks(md.modified().map_err(|e|e.to_string())?),
-            "created":md.created().ok().map(ticks),"identity":crate::files::identity(&path)}));
+        let revision = crate::source_revision::read(&path)
+            .ok_or("Cache source revision is unavailable")?;
+        identities.push(json!({"path":crate::files::standardized(&path),"revision":revision}));
     }
     // An embedded camera preview is decoded from the RAW's own JPEG/thumbnail;
     // it does not depend on the film engine. Hashing the engine fingerprint
@@ -210,7 +206,7 @@ pub fn key(descriptor: &Value, engine: &str) -> Result<String,String> {
     let engine_identity = if descriptor["configuration"]["embeddedCameraPreview"].as_bool() == Some(true) {
         "embedded-camera-preview-v1"
     } else { engine };
-    let bytes=serde_json::to_vec(&json!({"schema":1,"engine":engine_identity,"sources":identities,
+    let bytes=serde_json::to_vec(&json!({"schema":2,"engine":engine_identity,"sources":identities,
         "kind":descriptor["kind"],"configuration":descriptor["configuration"]})).map_err(|e|e.to_string())?;
     if bytes.len()>MAX_HEADER { return Err("Cache key exceeds limit".into()); }
     Ok(digest(&bytes))
@@ -362,7 +358,16 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
         let reopened = FrameCache::new(dir.clone(), settings);
         assert_eq!(reopened.load(&a).unwrap().unwrap(),(metadata.clone(),vec![17;32]));
         fs::write(dir.join("unrelated.txt"),b"keep").unwrap();
-        fs::write(&source,b"source changed").unwrap();assert_ne!(a,key(&d,"engine-a").unwrap());
+        let mtime = UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let restore_mtime = || std::fs::File::options().write(true).open(&source).unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(mtime)).unwrap();
+        restore_mtime();
+        let before = key(&d, "engine-a").unwrap();
+        let changed = vec![b'!'; source.metadata().unwrap().len() as usize];
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&source, changed).unwrap();
+        restore_mtime();
+        assert_ne!(before, key(&d, "engine-a").unwrap());
         fs::write(dir.join(format!("{a}.spfc")),b"SPFC\xff\xff\xff\xff\xff\xff\xff\xff").unwrap();
         assert!(cache.load(&a).unwrap().is_none());assert!(!dir.join(format!("{a}.spfc")).exists());
         cache.configure(600).unwrap();

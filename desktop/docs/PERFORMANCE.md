@@ -48,6 +48,13 @@ Measured on the reference RTX 4070 Laptop before packaging the next release (hos
 
 ### Import-preview admission
 
+The desktop frame cache and the host's adjacent pre-decode and retouch caches
+use the same source-file revision fields. Windows uses volume, file index,
+size, creation time, last write time and change time from one open handle.
+Linux uses device, inode, size, modification time and change time, with
+nanoseconds. If the revision is unavailable, the image is decoded without
+reusing a derived cache entry. Sidecar identity still follows renamed files.
+
 `RenderScheduler` admits one background embedded-preview job after 1.2 seconds
 of library idle, with no active print render or pending re-decode. Foreground
 work aborts publication and prevents the next thumbnail; an in-flight native

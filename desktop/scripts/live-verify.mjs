@@ -6,10 +6,10 @@
 // without touching the user's real ClearRoll profile.
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
@@ -58,13 +58,21 @@ function parseArgs(argv) {
   --photo <path>       Path to a real RAW/TIFF/JPEG photo (optional; generates synthetic TIFF if omitted)
   --out <dir>          Output directory for report, measurements & screenshots (default: temp dir)
   --suite <csv|all>    Comma-separated suites: ${ALL_SUITES.join(',')},all (default: smoke)
+  --suite installed   Windows package acceptance; requires --exe and --photo <RAW>
   --audit-commit <sha> Git commit SHA recorded in acceptance-measurements.json
   --mock-web           Run against Vite mock-web (?testBridge=1) instead of native exe
   --keep-data          Preserve isolated temp AppData/WebView2 directory after exit`);
       process.exit(0);
     }
   }
-  opts.suites = parseSuites(opts.suiteRaw);
+  if (opts.suiteRaw === 'installed') {
+    if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
+      throw new Error('The installed suite requires Windows, --exe and --photo <RAW>.');
+    }
+    opts.suites = new Set(['installed']);
+  } else {
+    opts.suites = parseSuites(opts.suiteRaw);
+  }
   return opts;
 }
 
@@ -353,6 +361,7 @@ async function waitForIdleRender(page, timeoutMs, quietMs = 550) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  const installedCheck = opts.suites.has('installed');
   const outDir = opts.out ? resolve(opts.out) : mkdtempSync(join(os.tmpdir(), 'clearroll-live-verify-'));
   mkdirSync(outDir, { recursive: true });
   const profileDir = mkdtempSync(join(os.tmpdir(), 'clearroll-test-profile-'));
@@ -385,6 +394,40 @@ async function main() {
   let targetExe = opts.mockWeb ? 'vite:mock-web' : null;
   const pageErrors = [];
   let finalTelemetry = null;
+  const launchDesktop = async () => {
+    targetExe = findInstalledExe(opts.exe);
+    const port = await allocatePort();
+    const env = { ...process.env };
+    if (installedCheck) {
+      for (const key of ['CLEARROLL_MOCK_HOST', 'SPEKTRALAB_MOCK_HOST', 'CLEARROLL_HOST_DIR', 'SPEKTRALAB_HOST_DIR']) {
+        delete env[key];
+      }
+    }
+    const extraArgs = [
+      env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
+      `--remote-debugging-port=${port}`,
+      '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
+    ].filter(Boolean).join(' ');
+    appProc = spawn(targetExe, [], {
+      ...(installedCheck ? { cwd: dirname(targetExe) } : {}),
+      env: {
+        ...env,
+        CLEARROLL_TEST_BRIDGE: '1',
+        CLEARROLL_TEST_DATA_DIR: join(profileDir, 'app'),
+        WEBVIEW2_USER_DATA_FOLDER: join(profileDir, 'webview2'),
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: extraArgs,
+      },
+      stdio: 'ignore',
+    });
+    browser = await connectCdpWithRetry(`http://127.0.0.1:${port}`, opts.timeoutMs);
+    page = await waitForBridgePage(browser, opts.timeoutMs);
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+    if (installedCheck && new URL(page.url()).hostname !== 'tauri.localhost') {
+      throw new Error(`Expected the packaged WebView, received ${page.url()}`);
+    }
+  };
   let reportWritten = false;
   const reportPath = join(outDir, 'report.json');
   const writeReports = () => {
@@ -461,30 +504,87 @@ async function main() {
       await page.goto(`${baseUrl}/?testBridge=1`);
       await waitForBridgePage(browser, opts.timeoutMs);
     } else {
-      targetExe = findInstalledExe(opts.exe);
-      const port = await allocatePort();
-      const extraArgs = [
-        process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
-        `--remote-debugging-port=${port}`,
-        '--disable-background-timer-throttling',
-        '--disable-renderer-backgrounding',
-        '--disable-backgrounding-occluded-windows',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      appProc = spawn(targetExe, [], {
-        env: {
-          ...process.env,
-          CLEARROLL_TEST_BRIDGE: '1',
-          CLEARROLL_TEST_DATA_DIR: join(profileDir, 'app'),
-          WEBVIEW2_USER_DATA_FOLDER: join(profileDir, 'webview2'),
-          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: extraArgs,
-        },
-        stdio: 'ignore',
+      await launchDesktop();
+    }
+
+    if (installedCheck) {
+      const photo = join(profileDir, `acceptance${extname(opts.photo)}`);
+      copyFileSync(resolve(opts.photo), photo);
+      const openRaw = async () => {
+        const state = await page.evaluate(async ({ photo, timeout }) => {
+          const bridge = globalThis.__CLEARROLL_TEST__;
+          await bridge.waitForHostReady(timeout);
+          const version = bridge.getState().imageVersion;
+          await bridge.openPaths([photo]);
+          return bridge.waitForRender(version, timeout);
+        }, { photo, timeout: opts.timeoutMs });
+        if (state.hello?.api !== 'vulkan' || state.frameKind !== 'raw') {
+          throw new Error(`Expected Vulkan and a RAW decode, got ${state.hello?.api} / ${state.frameKind}`);
+        }
+        return { device: state.hello.device, size: state.nativeSize };
+      };
+      await record('Packaged Vulkan host opens RAW', 'installed', openRaw);
+      const exposure = 0.75;
+      await record('Exposure changes pixels and writes TIFF', 'installed', async () => {
+        await waitForIdleRender(page, opts.timeoutMs);
+        const edit = await page.evaluate(async ({ exposure, timeout }) => {
+          const bridge = globalThis.__CLEARROLL_TEST__;
+          const before = bridge.sampleFrameStats();
+          const version = bridge.getState().imageVersion;
+          bridge.setExposure(exposure);
+          await bridge.waitForRender(version, timeout);
+          return { before, after: bridge.sampleFrameStats() };
+        }, { exposure, timeout: opts.timeoutMs });
+        if (!edit.before || !edit.after || edit.after.meanLuma <= edit.before.meanLuma) {
+          throw new Error(`Exposure did not brighten the RAW preview: ${JSON.stringify(edit)}`);
+        }
+        const result = await page.evaluate(
+          (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'tiff', bitDepth: 16 }), exportDir,
+        );
+        if (result.kind !== 'written') throw new Error(`TIFF export failed: ${JSON.stringify(result)}`);
+        return { ...edit, width: result.width, height: result.height, bytes: checkImageMagic(result.path, 'tiff') };
       });
-      browser = await connectCdpWithRetry(`http://127.0.0.1:${port}`, opts.timeoutMs);
-      page = await waitForBridgePage(browser, opts.timeoutMs);
-      page.on('pageerror', (e) => pageErrors.push(e.message));
+      await record('Close and reopen the packaged application', 'installed', async () => {
+        const sidecarPath = await page.evaluate(
+          (image) => globalThis.__TAURI_INTERNALS__.invoke('sidecar_path', { image }), photo,
+        );
+        const saveDeadline = Date.now() + opts.timeoutMs;
+        for (;;) {
+          const saved = await page.evaluate(
+            (image) => globalThis.__TAURI_INTERNALS__.invoke('sidecar_load', { image }), photo,
+          );
+          if (saved?.adjustments?.exposure === exposure) break;
+          if (Date.now() >= saveDeadline) throw new Error('The exposure edit did not reach disk.');
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        await page.evaluate(() => {
+          void globalThis.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' });
+        }).catch(() => {});
+        const deadline = Date.now() + opts.timeoutMs;
+        while (appProc.exitCode === null && appProc.signalCode === null && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (appProc.exitCode !== 0) throw new Error('The packaged application did not close normally.');
+        const afterClose = JSON.parse(readFileSync(sidecarPath, 'utf8')).adjustments?.exposure;
+        if (afterClose !== exposure) throw new Error(`Expected ${exposure} EV at process exit, got ${afterClose}`);
+        await browser.close().catch(() => {});
+        await launchDesktop();
+        await openRaw();
+        const reopened = await page.evaluate(async (photo) => {
+          const bridge = globalThis.__CLEARROLL_TEST__;
+          const disk = await globalThis.__TAURI_INTERNALS__.invoke('sidecar_load', { image: photo });
+          return { editor: bridge.getFullSidecar().adjustments.exposure, disk: disk?.adjustments?.exposure,
+            selection: bridge.getState().selection };
+        }, photo);
+        if (reopened.editor !== exposure || reopened.disk !== exposure) {
+          throw new Error(`Expected ${exposure} EV after restart, got ${JSON.stringify(reopened)} (fixture ${photo})`);
+        }
+        if (pageErrors.length) throw new Error(`WebView errors: ${pageErrors.join('; ')}`);
+        return { exposure: reopened.editor };
+      });
+      writeReports();
+      console.log(`\nInstalled verification complete: ${outDir}`);
+      return;
     }
 
     let photoPath = '/mock/Roll 01/L1000001.DNG';
@@ -1418,7 +1518,7 @@ async function main() {
       writeReports();
     }
     if (browser) await browser.close().catch(() => {});
-    if (appProc && !appProc.killed) {
+    if (appProc && !appProc.killed && appProc.exitCode === null && appProc.signalCode === null) {
       if (process.platform === 'win32' && appProc.pid) {
         try {
           execFileSync('taskkill', ['/PID', String(appProc.pid), '/T', '/F'], { stdio: 'ignore' });
