@@ -40,6 +40,8 @@ test('a long filmstrip requests nearby thumbnails as it scrolls, not the entire 
   await page.locator('.filmstrip-cells').evaluate((element) => { element.scrollLeft = element.scrollWidth; });
   await expect.poll(calls).toContain('/mock/Lazy/99.ARW');
   await expect(page.locator('.thumb[data-path="/mock/Lazy/99.ARW"]')).toHaveCount(1);
-  expect(await calls()).not.toContain('/mock/Lazy/0.ARW');
+  // Calls accumulate across the run: the first window asked for 0…n, the end
+  // window for 9x…99. The point is that the middle was never requested.
+  expect(await calls()).not.toContain('/mock/Lazy/50.ARW');
   expect((await calls()).length).toBeLessThan(40);
 });

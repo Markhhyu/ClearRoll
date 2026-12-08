@@ -42,6 +42,8 @@ export function Filmstrip() {
   // Widths are learned when a cell first draws; an unmeasured cell uses an
   // estimate, so a roll never needs 1,000 canvases to open.
   const [widths, setWidths] = useState(() => new Map<string, number>());
+  // Width measurement re-renders the strip; only a selection change may scroll it.
+  const scrolledSelection = useRef<string | null>(null);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [viewport, setViewport] = useState(0);
   // One subscription serves the whole strip; each cell memoizes on its URL.
@@ -140,7 +142,9 @@ export function Filmstrip() {
   useEffect(() => () => thumbs.setFilmstripPaths([]), []);
   useEffect(() => {
     const el = strip.current;
-    if (!el || !selection) return;
+    if (!el || !selection) { scrolledSelection.current = null; return; }
+    if (scrolledSelection.current === selection) return;
+    scrolledSelection.current = selection;
     const index = shown.findIndex((frame) => frame.path === selection);
     if (index < 0) return;
     const left = offsets[index]!;
@@ -190,12 +194,11 @@ export function Filmstrip() {
       <button className="strip-chevron" onClick={() => selectRelative(-1)} disabled={batch} aria-label="Previous">
         <ChevronLeft />
       </button>
-      <div className="filmstrip-cells" ref={strip} style={{
-        // The spacers keep the scrollbar honest for cells that are not mounted;
-        // the flex gap inside the window is the same one the full row had.
-        paddingLeft: offsets[range.start] ?? 0,
-        paddingRight: (offsets[shown.length] ?? 0) - (offsets[range.end] ?? 0),
-      }}>
+      <div className="filmstrip-cells" ref={strip}>
+        {/* Real spacer elements, not padding: a box with 12,000 px of padding
+            cannot shrink, which would make the strip as wide as the whole roll. */}
+        {range.start > 0 && <div style={{ flex: 'none', width: Math.max(0, (offsets[range.start] ?? 0) - CELL_GAP) }} />}
+
         {frames.length === 0 && <span className="caption">{t('statusEmptyFilmstrip').replace('⌘O', 'Ctrl+O')}</span>}
         {frames.length > 0 && shown.length === 0 && <span className="caption">{tz('No frames match the filmstrip filter.', '没有符合胶片条筛选的照片。')}</span>}
         {visible.map((f) => (
@@ -224,6 +227,9 @@ export function Filmstrip() {
             <span className="thumb-name">{f.name}</span>
           </div>
         ))}
+        {range.end < shown.length && (
+          <div style={{ flex: 'none', width: Math.max(0, (offsets[shown.length] ?? 0) - (offsets[range.end] ?? 0) - CELL_GAP) }} />
+        )}
       </div>
       <button className="strip-chevron" onClick={() => selectRelative(1)} disabled={batch} aria-label="Next">
         <ChevronRight />
