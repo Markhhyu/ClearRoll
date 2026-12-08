@@ -357,7 +357,7 @@ let sentParams: FilmParams | null = null;
 let sentPair: string | null = null;
 let savedPair: { path: string; value: string } | null = null;
 const pairHoleGeneration = { left: 0, right: 0 };
-let pairDecodeSave: Promise<void> = Promise.resolve();
+const pendingPairDecodes = new Map<string, DecodeSettings>();
 const frameOpen = createFrameOpenLifecycle();
 let liveDisplayKey: { session: string; key: string } | null = null;
 const cameraDescriptor = (path: string): DisplayCacheDescriptor => ({ kind: 'original', sources: [path],
@@ -473,7 +473,7 @@ function queueImportPreviews() {
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let savePending = false;
 let saveRevision = 0;
-let saveTask: Promise<void> | null = null;
+let saveTask: Promise<boolean> | null = null;
 let agentRevision: string | undefined;
 let agentPolling = false;
 let agentPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -901,7 +901,7 @@ export async function relinkPacks(): Promise<void> {
   if (JSON.stringify(packs) === JSON.stringify(s.sidecar.packs)) return;
   set({ sidecar: { ...s.sidecar, packs } });
   scheduleSave();
-  await flushSave();
+  if (!await flushSave()) return;
   // A profile might have blocked Develop. A border-only relink just changes
   // the card and must not throw away the developed photograph.
   if (profileRelinked && get().selection === s.selection) await select(s.selection, { externalReload: true });
@@ -992,9 +992,6 @@ async function refreshThumb() {
 
 // -------------------------------------------------------------- persistence
 
-/** Sidecar writes in flight; the status dot stays "saving" until it hits zero. */
-let savesInFlight = 0;
-
 function scheduleSave() {
   savePending = true;
   saveRevision++;
@@ -1003,43 +1000,54 @@ function scheduleSave() {
   saveTimer = setTimeout(() => void flushSave(), 500);
 }
 
-export async function flushSave(): Promise<void> {
-  await pairDecodeSave.catch(() => {});
-  if (saveTask) await saveTask;
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
-  if (!savePending || get().externalEditConflict) return;
-  const s = get();
-  if (!s.selection) return;
-  const path = s.selection;
-  const revision = saveRevision;
-  let wrote = false;
-  savesInFlight += 1;
-  set({ savingEdits: true });
-  saveTask = (async () => { try {
-    await platform().sidecarSave(path, encodeSidecar(s.sidecar));
-    wrote = true;
-    if (get().selection === path) savedDocument = { path, content: sidecarContent(encodeSidecar(s.sidecar)) };
-    if (s.pair) {
-      const pair = encodePair(s.pair), value = JSON.stringify(pair);
-      if (savedPair?.path !== path || savedPair.value !== value) {
-        await platform().pairSave(path, pair);
-        savedPair = { path, value };
+/** All callers wait on the same write, including edits made while it is in flight. */
+export function flushSave(): Promise<boolean> {
+  if (saveTask) return saveTask;
+  if (get().externalEditConflict) return Promise.resolve(false);
+  if (!savePending && !pendingPairDecodes.size) return Promise.resolve(true);
+  saveTask = Promise.resolve().then(async () => {
+    set({ savingEdits: true });
+    try {
+      while (!get().externalEditConflict && (savePending || pendingPairDecodes.size)) {
+        if (saveTimer) clearTimeout(saveTimer);
+        saveTimer = null;
+        for (const [path, decode] of [...pendingPairDecodes]) {
+          if (get().externalEditConflict) return false;
+          await writePairDecode(path, decode);
+          if (pendingPairDecodes.get(path) === decode) pendingPairDecodes.delete(path);
+        }
+        if (get().externalEditConflict) return false;
+        const s = get();
+        if (!savePending) continue;
+        if (!s.selection) return false;
+        const path = s.selection;
+        const revision = saveRevision;
+        const document = encodeSidecar(s.sidecar);
+        await platform().sidecarSave(path, document);
+        if (get().selection === path) savedDocument = { path, content: sidecarContent(document) };
+        if (s.pair) {
+          const pair = encodePair(s.pair), value = JSON.stringify(pair);
+          if (savedPair?.path !== path || savedPair.value !== value) {
+            await platform().pairSave(path, pair);
+            savedPair = { path, value };
+          }
+        }
+        if (revision === saveRevision) savePending = false;
+        set({ savedGeometry: { ...get().savedGeometry, [path]: s.sidecar.geometry } });
       }
+      if (get().externalEditConflict) return false;
+      set({ lastSavedAt: Date.now() });
+      return true;
+    } catch (e) {
+      if (String(e).includes('EXTERNAL_EDIT_CONFLICT')) markExternalConflict();
+      else noteError(tz('Saving settings', '保存设置'), e);
+      return false;
     }
-    if (revision === saveRevision) savePending = false;
-    set({ savedGeometry: { ...get().savedGeometry, [path]: s.sidecar.geometry } });
-  } catch (e) {
-    if (get().selection === s.selection && String(e).includes('EXTERNAL_EDIT_CONFLICT')) markExternalConflict();
-    else noteError(tz('Saving settings', '保存设置'), e);
-  } })();
-  try { await saveTask; } finally {
+  }).finally(() => {
     saveTask = null;
-    savesInFlight = Math.max(0, savesInFlight - 1);
-    if (savesInFlight === 0) set({ savingEdits: false, ...(wrote ? { lastSavedAt: Date.now() } : {}) });
-  }
+    set({ savingEdits: false });
+  });
+  return saveTask;
 }
 
 function markExternalConflict() {
@@ -1107,7 +1115,7 @@ export async function pollAgentChanges(): Promise<void> {
     if (!currentHasExternalChange()) return;
     const s = get();
     if (s.externalEditConflict) return;
-    if (savePending || saveTask) { markExternalConflict(); return; }
+    if (savePending || pendingPairDecodes.size || saveTask) { markExternalConflict(); return; }
     if (!s.selection || s.batchExporting || s.developing || s.redecoding || s.exportOpen || s.tool !== 'select'
       || s.pairPlacing || renderScheduler.inFlight || originalInFlight || renderScheduler.decodePending() || renderScheduler.pairPending() || placementPending()) return;
     await select(s.selection, { externalReload: true });
@@ -1117,6 +1125,7 @@ export async function pollAgentChanges(): Promise<void> {
 }
 
 export async function reloadExternalEdits(): Promise<void> {
+  if (saveTask) await saveTask;
   const s = get();
   if (!s.selection || s.batchExporting || s.developing || s.redecoding) return;
   if (s.externalEditConflict && !await platform().confirm(tz('Reload external edits', '重新加载外部编辑'),
@@ -1124,6 +1133,7 @@ export async function reloadExternalEdits(): Promise<void> {
   if (get().selection !== s.selection || get().sidecar !== s.sidecar || get().pair !== s.pair) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null; savePending = false;
+  pendingPairDecodes.clear();
   await select(s.selection, { externalReload: true });
 }
 
@@ -1441,9 +1451,10 @@ function restore(e: UndoEntry) {
   for (const side of PAIR_SIDES) {
     const hole = e.pair?.[side];
     if (hole && !jsonEqual(hole.decode, s.pair?.[side]?.decode))
-      void savePairDecode(hole.path, hole.decode).catch((e) => noteError(tz('Pair white balance', '半格白平衡'), e));
+      pendingPairDecodes.set(hole.path, hole.decode);
   }
   scheduleSave();
+  if (pendingPairDecodes.size) void flushSave();
   if (decodeMoved && !get().pair) scheduleRedecode();
   else if (retouchMoved && !get().pair && get().engineSession && hostPort().retouchSync) {
     renderScheduler.invalidate();
@@ -1510,8 +1521,7 @@ export function canMakePair(): boolean {
 }
 export async function makePair(enter = false) {
   if (!canMakePair()) return;
-  await flushSave();
-  if (get().externalEditConflict) return;
+  if (!await flushSave()) return;
   const s = get(), picked = enter && s.selection ? [s.selection] : s.frames.filter((f) => s.picked.includes(f.path) && !isPairPath(f.path)).slice(0, 2).map((f) => f.path);
   const anchor = picked[0] ?? s.frames.find((f) => !isPairPath(f.path))?.path;
   if (!anchor) return;
@@ -1628,32 +1638,22 @@ export function setEnlarger(fn: (p: FilmParams) => FilmParams) {
 export function resetEnlarger() {
   filmActions().resetEnlarger();
 }
-function savePairDecode(path: string, decode: DecodeSettings): Promise<void> {
-  // One queue preserves edit/undo order even if sidecar I/O resolves slowly.
+async function writePairDecode(path: string, decode: DecodeSettings): Promise<void> {
   // Keep each hole's original revision token. A fresh background read must
   // not authorize this older editing snapshot to overwrite an external edit.
-  pairDecodeSave = pairDecodeSave.catch(() => {}).then(async () => {
-    if (get().externalEditConflict) throw new Error('EXTERNAL_EDIT_CONFLICT: Resolve the current conflict before saving.');
-    let own = pairSourceSidecars.get(path);
-    if (!own) { const raw = await platform().sidecarLoad(path); own = raw ? decodeSidecar(raw) : newEditorSidecar(path); }
-    const next = { ...own, decode, state: own.state === 'processed' ? 'stale' as const : own.state };
-    try {
-      await platform().sidecarSave(path, encodeSidecar(next));
-      pairSourceSidecars.set(path, next);
-    } catch (e) {
-      if (String(e).includes('EXTERNAL_EDIT_CONFLICT')) markExternalConflict();
-      throw e;
-    }
-  });
-  return pairDecodeSave;
+  let own = pairSourceSidecars.get(path);
+  if (!own) { const raw = await platform().sidecarLoad(path); own = raw ? decodeSidecar(raw) : newEditorSidecar(path); }
+  const next = { ...own, decode, state: own.state === 'processed' ? 'stale' as const : own.state };
+  await platform().sidecarSave(path, encodeSidecar(next));
+  pairSourceSidecars.set(path, next);
 }
 async function setPairDecode(fn: (d: DecodeSettings) => DecodeSettings) {
   const s = get(), side = pairFocus(s), hole = side ? s.pair?.[side] : null;
   if (!hole || !side || s.batchExporting) return;
   const next = fn(hole.decode); if (jsonEqual(next, hole.decode)) return;
   updatePair((p) => ({ ...p, [side]: { ...p[side]!, decode: next } }), { defer: true });
-  try { await savePairDecode(hole.path, next); }
-  catch (e) { if (get().selection === s.selection) noteError(tz('Pair white balance', '半格白平衡'), e); }
+  pendingPairDecodes.set(hole.path, next);
+  await flushSave();
 }
 export function setPairPlacement(side: PairSide, fn: (p: PairPlacement) => PairPlacement, defer = true, coalesce = false) {
   updatePair((p) => p[side] ? { ...p, [side]: { ...p[side], placement: fn(p[side]!.placement) } } : p, { defer, coalesce });
@@ -1715,8 +1715,7 @@ export function pairComplete(s = get()) {
 export async function removePair() {
   const s = get(); if (!s.pair || !s.selection || s.batchExporting) return;
   try {
-    await flushSave();
-    if (get().externalEditConflict) return;
+    if (!await flushSave()) return;
     await platform().pairDelete(s.selection); await closeEngineSession();
     const frames = get().frames.filter((f) => f.path !== s.selection);
     set({ frames, selection: null, picked: [], pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false,
@@ -1749,8 +1748,7 @@ export async function removeFrames(paths: readonly string[]) {
     // The open frame's settings go to disk first. `flushSave` reports its
     // own failure and leaves the save pending; a frame whose settings are
     // not saved, or that sits on an external edit conflict, stays.
-    await flushSave();
-    if (savePending || get().externalEditConflict) {
+    if (!await flushSave()) {
       const why = get().lastError;
       set({ status: why ? tz(`Not removed — ${why}`, `未移除 — ${why}`) : tz('Not removed: the open photo has unsaved settings.', '未移除：当前照片的设置尚未保存。') });
       return;
@@ -1909,8 +1907,8 @@ async function setLibrary(
   cancelAdjacentPrefetch();
   importPreviews.cancel();
   files = frameOrder.apply(folder, files);
-  await flushSave();
-  if (get().externalEditConflict) throw new Error(tz('Resolve the external edit conflict before opening another folder.', '请先处理外部编辑冲突，再打开其他文件夹。'));
+  if (!await flushSave()) throw new Error(get().lastError ??
+    tz('The current photo has unsaved settings.', '当前照片的设置尚未保存。'));
   // Re-entering the same library page must not throw away thumbnails that are
   // already decoded: that made the strip visibly rebuild itself every time.
   const sameSet = get().folder === folder &&
@@ -1933,12 +1931,13 @@ async function setLibrary(
       thumbVersion: cur.thumbVersion + 1,
     });
   } else {
-    await closeEngineSession();
+    const closing = closeEngineSession();
     if (!sameSet) thumbs.reset();
     frameImages.print = null;
     frameImages.original = null;
     set({ folder, frames: files, selection: null, picked: [], savedGeometry: {}, thumbVersion: get().thumbVersion + 1, imageVersion: get().imageVersion + 1, badge: null,
       autoLevelStatus: { phase: 'idle' } });
+    await closing;
   }
   queueImportPreviews();
   void platform().setTitle(`ClearRoll — ${baseName(folder)}`);
@@ -1977,7 +1976,7 @@ export async function openCollection(folder: string, files: FileEntry[], focusPa
       !cur.pair &&
       savedDocument?.path === target
     ) {
-      await flushSave();
+      if (!await flushSave()) return;
       const diskRaw = await platform().sidecarLoad(target).catch(() => null);
       preserveActive =
         get().selection === target &&
@@ -2098,16 +2097,8 @@ export async function select(path: string, options: { externalReload?: boolean; 
   importPreviews.setCurrent(path);
   thumbs.setPaused?.(true);
   openTrace = { generation: gen, path, origin: 'select', started: performance.now() };
-  let closing: Promise<void> | null = null;
   try {
-  if (!options.externalReload) {
-    await flushSave();
-    if (gen !== frameOpen.current) return;
-    if (get().externalEditConflict) { thumbs.setPaused?.(false); return; }
-    closing = closeEngineSession();
-    frameImages.print = null;
-    frameImages.original = null;
-  }
+  if (!options.externalReload && (!await flushSave() || gen !== frameOpen.current)) return;
   const draft = await readFrameDraft(path, {
     readSidecar: (file) => platform().sidecarLoad(file),
     readPair: (file) => platform().pairLoad(file),
@@ -2126,8 +2117,12 @@ export async function select(path: string, options: { externalReload?: boolean; 
     if (get().selection === prior.selection) markExternalConflict();
     return;
   }
-  if (options.externalReload) closing = closeEngineSession();
-  if (options.externalReload) { frameImages.print = null; frameImages.original = null; }
+  // The old editor remains live while the next sidecar is read. Drain any
+  // edits made during that read before committing the selection.
+  if (!options.externalReload && (!await flushSave() || gen !== frameOpen.current)) return;
+  const closing = closeEngineSession();
+  frameImages.print = null;
+  frameImages.original = null;
   savedPair = pairDocument ? { path, value: pairDocument } : null;
   savedDocument = { path, content: sidecarContent(raw) };
   pairSourceSidecars.clear(); for (const [source, own] of sources) pairSourceSidecars.set(source, own);
@@ -2146,7 +2141,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     picked: get().picked.includes(path) ? get().picked : [path],
     sidecar, stalePacks: [],
     externalEditConflict: false, lastError: null,
-    lastSavedAt: null, savingEdits: savesInFlight > 0,
+    lastSavedAt: null, savingEdits: false,
     pair, pairInfo: null, pairLayer: 'film', pairPlacing: false,
     nativeSize: null,
     metadata: null,
@@ -2709,6 +2704,13 @@ export async function refreshPackCatalog() {
   }
 }
 
+export async function prepareWindowClose(): Promise<boolean> {
+  if (await flushSave()) return true;
+  await platform().message(tz('Edits could not be saved', '编辑未能保存'), get().lastError ??
+    tz('Your edits are still open. Try closing again to retry saving.', '当前编辑仍在窗口中。再次关闭窗口可重试保存。'), 'warning');
+  return false;
+}
+
 export async function boot() {
   // Polarity must be known before a ready notification opens a sidecar.
   // An empty, still-loading catalog is not evidence that a film is negative.
@@ -2733,7 +2735,7 @@ export async function boot() {
   platform().onDrop((paths) => void openPaths(paths));
   const launch = await platform().takeLaunchPaths();
   if (launch.length) await openPaths(launch);
-  window.addEventListener('beforeunload', () => void flushSave());
+  if (platform().kind === 'browser') window.addEventListener('beforeunload', () => void flushSave());
   if (platform().kind === 'tauri' && !agentPollTimer) {
     void pollAgentChanges();
     agentPollTimer = setInterval(() => void pollAgentChanges(), 2000);

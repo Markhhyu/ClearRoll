@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import type { HelloResult } from '@shared/protocol';
 import type * as SessionModule from './session';
-const fake = vi.hoisted(() => ({ changes: vi.fn(), load: vi.fn(), save: vi.fn(), open: vi.fn(), close: vi.fn(), confirm: vi.fn(), invalidate: vi.fn() }));
+const fake = vi.hoisted(() => ({ changes: vi.fn(), load: vi.fn(), save: vi.fn(), open: vi.fn(), close: vi.fn(), confirm: vi.fn(), message: vi.fn(), invalidate: vi.fn() }));
 vi.mock('../platform', () => ({ platform: () => ({ agentChanges: fake.changes, sidecarLoad: fake.load, sidecarSave: fake.save,
-  confirm: fake.confirm, log: vi.fn(), setTitle: vi.fn() }), baseName: (p: string) => p.split('/').pop(), dirName: () => '/owned' }));
+  confirm: fake.confirm, message: fake.message, log: vi.fn(), setTitle: vi.fn() }), baseName: (p: string) => p.split('/').pop(), dirName: () => '/owned' }));
 vi.mock('./thumbs', () => ({ thumbs: { invalidate: fake.invalidate, setPrint: vi.fn() } }));
 vi.mock('./displayCache', () => ({ displayCacheKey: async () => null, readDisplayCache: async () => null, writeDisplayCache: async () => true,
   forgetDisplayMemoryCache: vi.fn(), peekDisplayCache: vi.fn(() => null) }));
@@ -28,6 +28,43 @@ beforeEach(async () => {
     hello, hostState: { phase: 'ready', hello }, nativeSize: { width: 20, height: 10 } });
 });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
+
+describe('saving before leaving a frame', () => {
+  it('keeps the current frame and its changes when a write fails, then retries on navigation', async () => {
+    session.setAdjustments((a) => ({ ...a, exposure: 0.75 }));
+    fake.save.mockRejectedValueOnce(new Error('disk write failed'));
+    await session.select(other);
+    expect(state().selection).toBe(path);
+    expect(state().sidecar.adjustments.exposure).toBe(0.75);
+    expect(fake.close).not.toHaveBeenCalled();
+    await session.select(other);
+    expect(fake.save.mock.calls[1]).toEqual([path, expect.objectContaining({
+      adjustments: expect.objectContaining({ exposure: 0.75 }),
+    })]);
+    expect(state().selection).toBe(other);
+  });
+
+  it('drains edits made while a save is in flight before granting a window close', async () => {
+    let complete!: (value: string) => void;
+    fake.save.mockImplementationOnce(() => new Promise<string>((resolve) => { complete = resolve; }));
+    session.setAdjustments((a) => ({ ...a, exposure: 0.5 }));
+    const closing = session.prepareWindowClose();
+    await vi.advanceTimersByTimeAsync(1);
+    session.setAdjustments((a) => ({ ...a, exposure: 0.75 }));
+    complete('/owned/sidecar.json');
+    expect(await closing).toBe(true);
+    expect(fake.save.mock.calls.map(([, sidecar]) => sidecar.adjustments.exposure)).toEqual([0.5, 0.75]);
+  });
+
+  it('reports a failed close and lets the next close retry the same edit', async () => {
+    session.setAdjustments((a) => ({ ...a, exposure: 0.75 }));
+    fake.save.mockRejectedValueOnce(new Error('disk write failed'));
+    expect(await session.prepareWindowClose()).toBe(false);
+    expect(fake.message).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('disk write failed'), 'warning');
+    expect(await session.prepareWindowClose()).toBe(true);
+    expect(fake.save).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('external edit journal', () => {
   it('takes the first journal as a cursor, then refreshes a clean selected frame and invalidates other thumbnails', async () => {

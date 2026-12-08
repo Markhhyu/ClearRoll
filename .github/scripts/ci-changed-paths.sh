@@ -14,11 +14,21 @@ set -euo pipefail
 
 classify() {
   local frontend=false safety=false f
+  local shared='modern_UI/Spektrafilm/Spektrafilm/Resources'
   while IFS= read -r f || [[ -n "${f:-}" ]]; do
     [[ -z "${f:-}" ]] && continue
     # Prose does not change the host or the tests. Licence texts do: the
-    # installer copies license/third-party, including the .md files there.
+    # installer copies license/third-party and the shared macOS assets.
     case "$f" in
+      "$shared"/StockCatalog.json|"$shared"/FilmCovers/*|"$shared"/Licenses/*)
+        frontend=true
+        safety=true
+        continue
+        ;;
+      "$shared"/DI/*)
+        safety=true
+        continue
+        ;;
       license/*) ;;
       *.md) continue ;;
     esac
