@@ -1314,6 +1314,10 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
     r.set("detected_input", opened.at("detected_input"));
     r.set("output_color_space", str(s.output_space));
     r.set("full_resolution", Json(full_resolution));
+    // Additive (protocol 1): the DIR amount the engine's build applied, as a
+    // fraction of the requested value. Absent from a host that predates it.
+    if (opened.has("coupler_monotone_scale"))
+        r.set("coupler_scale", opened.at("coupler_monotone_scale"));
     Json timings = Json::object();
     timings.set("decode", number(d.decode_ms));
     timings.set("open", number(open_ms));
@@ -1720,6 +1724,7 @@ Json m_set_params(const Request& q) {
     Json r = Json::object();
     r.set("params", out.at("params"));
     if (out.has("invalidated")) r.set("invalidated", out.at("invalidated"));
+    if (out.has("coupler_monotone_scale")) r.set("coupler_scale", out.at("coupler_monotone_scale"));
     return r;
 }
 

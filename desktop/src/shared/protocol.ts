@@ -264,6 +264,10 @@ export interface OpenResult {
   pair_info?: PairInfo;
   /** True when an initial `half_size` request was promoted to full-res (e.g. from prefetch). */
   full_resolution?: boolean;
+  /** The DIR coupler amount this build applied, as a fraction of the requested
+   *  value. 1.0 = as requested; <1.0 = the monotone guard trimmed it near the
+   *  1.7 ceiling (HOST-PROTOCOL.md). Additive; absent on older hosts. */
+  coupler_scale?: number;
   timings_ms?: { decode?: number; open?: number; prefetch_hit?: boolean; raw?: RawTimings };
 }
 

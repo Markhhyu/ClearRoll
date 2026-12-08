@@ -2,7 +2,7 @@
 //   Pre-Dev:  Latitude · Input / Camera · Film Format · Scene Placement
 //   Post-Dev: White Balance · Exposure · Curve · Color Balance (Layer 2)
 
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, SegmentedSwitch, ToggleRow, signed } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
@@ -480,8 +480,8 @@ function FilmFormatSection() {
   const lengthDisabled = !!heldFrame || !isCustom;
   const e = p.effects;
   const setE = (patch: Partial<typeof e>) => setParams((q) => ({ ...q, effects: { ...q.effects, ...patch } }));
-  const strength = (label: string, key: 'grain' | 'halation' | 'scatter' | 'couplers' | 'glare', enabled: boolean) => (
-    <ScrubSlider label={label} value={e[key]} range={[...EFFECT_RANGES[key]] as [number, number]} zero={1} snap={0.25} format={(v) => v.toFixed(2)} disabled={!enabled} reason={t('reasonEffectOff')} onChange={(v) => setE({ [key]: v })} />
+  const strength = (label: string, key: 'grain' | 'halation' | 'scatter' | 'couplers' | 'glare', enabled: boolean, sublabel?: ReactNode) => (
+    <ScrubSlider label={label} sublabel={sublabel} value={e[key]} range={[...EFFECT_RANGES[key]] as [number, number]} zero={1} snap={0.25} format={(v) => v.toFixed(2)} disabled={!enabled} reason={t('reasonEffectOff')} onChange={(v) => setE({ [key]: v })} />
   );
   return (
     <Section
@@ -673,7 +673,11 @@ function FilmFormatSection() {
           />
           <ScrubSlider label={t('filmHighlightBoost')} value={e.highlightBoost} range={[0, 8]} snap={0.5} format={(v) => v.toFixed(1)} disabled={!p.halationActive} onChange={(v) => setE({ highlightBoost: v })} />
           <ToggleRow label={t('filmCouplers')} on={e.couplersActive} onChange={(v) => setE({ couplersActive: v })} />
-          {strength(t('filmCouplersStrength'), 'couplers', e.couplersActive)}
+          {strength(t('filmCouplersStrength'), 'couplers', e.couplersActive,
+            e.couplers > 1.4
+              ? tz('The slider stops at 1.5; the engine accepts up to 1.7, where the monotone guard may trim the applied amount.',
+                  '滑块止于 1.5；引擎接受至 1.7，越接近上限越可能被单调守卫压缩实际耦合量。')
+              : undefined)}
         </>
       )}
       <ToggleRow label={t('filmGlare')} on={p.glareActive} disabled={!p.printEffects} reason={t('reasonPrintEffectsOff')} onChange={(v) => setParams((q) => ({ ...q, glareActive: v }))} />
