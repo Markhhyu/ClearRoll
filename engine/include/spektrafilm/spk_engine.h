@@ -197,7 +197,9 @@ spk_status spk_warm_up(spk_engine* engine, const char* film_stock,
 /* --- session ---------------------------------------------------------- */
 
 /* Open one frame. `params_delta_json` may be NULL. `out_json` receives the
- * `open` reply (session id, meta, detected input, resolved params). */
+ * `open` reply (session id, meta, detected input, resolved params) plus
+ * `coupler_monotone_scale` (0…1): the DIR amount the build applied, 1.0 = as
+ * requested, <1.0 = trimmed by the monotone guard near the 1.7 ceiling. */
 spk_session* spk_open(spk_engine* engine, const spk_image* input,
                       const char* params_delta_json, char** out_json);
 
@@ -215,7 +217,8 @@ spk_session* spk_open_raw(spk_engine* engine, const spk_image* input,
 spk_session* spk_open_device(spk_engine* engine, const spk_device_image* input,
                              const char* params_delta_json, char** out_json);
 
-/* `out_json` receives `{"invalidated": ..., "params": {...}}`. */
+/* `out_json` receives `{"invalidated": ..., "params": {...},
+ * "coupler_monotone_scale": 0…1}` — the same DIR scale `spk_open` reports. */
 spk_status spk_set_params(spk_session* session, const char* params_delta_json,
                           char** out_json);
 spk_status spk_get_params(spk_session* session, char** out_json);

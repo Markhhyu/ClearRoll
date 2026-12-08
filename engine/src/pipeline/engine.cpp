@@ -1208,6 +1208,8 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
     out.set("detected_input", std::move(detected));
     out.set("params", read_params(session->params));
     out.set("capabilities", engine->capabilities_json());
+    // Additive diagnostics (protocol 1): the DIR amount this build applied.
+    out.set("coupler_monotone_scale", Json(session->pipeline->coupler_monotone_scale()));
     if (out_json) *out_json = dup_json(out);
 
     spk_session* raw = session.release();
@@ -2963,6 +2965,10 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         for (auto& kv : session->tiers) kv.second.view_print = Image{};
 #endif
     out.set("params", read_params(session->params));
+    // Same additive diagnostic as `open`: a print-layer delta keeps the last
+    // build's scale, a shoot-layer delta rebuilds and reports the new one.
+    out.set("coupler_monotone_scale",
+            Json(session->pipeline ? session->pipeline->coupler_monotone_scale() : 1.0));
     if (out_json) *out_json = dup_json(out);
     return SPK_OK;
 }

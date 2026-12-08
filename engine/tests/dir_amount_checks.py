@@ -23,6 +23,13 @@ def render(engine, image, amount):
         session.close()
     return rgba.astype(np.float64)[..., :3]
 
+def coupler_scale(engine, image, amount):
+    session = engine.open(image, dict(BASE, dir_couplers_amount=amount))
+    try:
+        return session.reply.get("coupler_monotone_scale")
+    finally:
+        session.close()
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--library", "--dylib", dest="library", type=Path, required=True)
@@ -36,6 +43,10 @@ def main() -> int:
     print("  ok    schema range", field["range"])
     width, height = 256, 64
     ramp = np.linspace(0.01, 2.0, width)[None, :, None].repeat(height, 0).repeat(3, 2).astype(np.float32)
+    scale = coupler_scale(engine, ramp, 1.7)
+    assert isinstance(scale, (int, float)) and 0.0 < scale <= 1.0, \
+        f"open reply lacks coupler_monotone_scale at 1.7: {scale!r}"
+    print(f"  ok    open reports coupler_monotone_scale={scale:.3f} at 1.7")
     safe = render(engine, ramp, 1.7)
     reference = render(engine, ramp, 1.0)
     for c, name in enumerate("RGB"):
