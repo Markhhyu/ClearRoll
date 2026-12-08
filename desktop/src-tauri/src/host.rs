@@ -180,6 +180,19 @@ fn verify_ai_configuration(request: &Value, reply: &Value) -> Result<(), String>
     Ok(())
 }
 
+/// The `cancel` request that settles a timed-out request, or `None` when the
+/// request carries no `progress_id` (hello, open, exports); the host can only
+/// cancel work that named a progress id, and `session` may be empty for pool
+/// work.
+fn cancel_params(params: &Value) -> Option<Value> {
+    let progress = params.get("progress_id").and_then(Value::as_str)?;
+    if progress.is_empty() {
+        return None;
+    }
+    let session = params.get("session").and_then(Value::as_str).unwrap_or("");
+    Some(json!({"session": session, "progress_id": progress}))
+}
+
 impl HostManager {
     pub fn new(app: AppHandle<Wry>) -> Arc<Self> {
         Self::new_named(app, "host", false, Arc::default())
@@ -683,6 +696,7 @@ impl HostManager {
                 object.insert("profile_roots".into(), json!(self.profile_roots.lock().unwrap().clone()));
             }
         }
+        let cancel_target = cancel_params(&params);
         let frame = framing::encode(&json!({"id": id, "method": method, "params": params}), &payload);
         let generation;
         let write_error = {
@@ -713,9 +727,28 @@ impl HostManager {
             Ok(Ok(reply)) => reply,
             Ok(Err(_)) => Err(HostError::new("host_exited", "the engine host went away")),
             Err(_) => {
+                // The caller has stopped waiting, but the host is still
+                // working through its one worker thread. Tell it to drop the
+                // request so the next one is not stuck behind it.
+                if let Some(target) = cancel_target {
+                    self.cancel_timed_out(target).await;
+                }
                 Err(HostError::new("timeout", format!("{method} took longer than {} s", timeout.as_secs())))
             }
         }
+    }
+
+    /// Best-effort `cancel` for a request whose caller already timed out. The
+    /// frame is untracked (no waiter): the host's reply has no pending entry
+    /// and `dispatch` drops it. A short deadline keeps the timeout path from
+    /// blocking on a host that is itself wedged.
+    async fn cancel_timed_out(&self, target: Value) {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let frame = framing::encode(&json!({"id": id, "method": "cancel", "params": target}), &[]);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(250);
+        let Ok(mut guard) = tokio::time::timeout_at(deadline, self.conn.lock()).await else { return; };
+        let Some(conn) = guard.as_mut() else { return; };
+        let _ = write_frame(&mut conn.stdin, &frame, deadline).await;
     }
 }
 
@@ -967,5 +1000,20 @@ mod tests {
         } else {
             assert_eq!(worker_exe_name(), "clearroll-inpaint-worker");
         }
+    }
+
+    #[test]
+    fn a_timed_out_request_names_a_cancel_target_only_with_a_progress_id() {
+        assert_eq!(
+            cancel_params(&json!({"session": "s", "progress_id": "p"})),
+            Some(json!({"session": "s", "progress_id": "p"}))
+        );
+        assert_eq!(cancel_params(&json!({"session": "s"})), None);
+        assert_eq!(cancel_params(&json!({"progress_id": ""})), None);
+        // Pool work passes an empty session; the host still accepts it.
+        assert_eq!(
+            cancel_params(&json!({"progress_id": "p"})),
+            Some(json!({"session": "", "progress_id": "p"}))
+        );
     }
 }
