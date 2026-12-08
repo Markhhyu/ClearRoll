@@ -451,6 +451,21 @@ export function withAspect(g: Geometry, aspect: CropAspect, image: Size): Geomet
   return constrained({ ...g, aspect, lockedRatio: null }, image);
 }
 
+export function cropIsPortrait(g: Geometry, image: Size): boolean {
+  const size = outputSize(g, image);
+  return size.height > size.width;
+}
+
+/** Keep the displayed direction when selecting a new ratio. The saved crop
+ * and its aspect lock still use the source's unrotated coordinates. */
+export function withPickerAspect(g: Geometry, aspect: CropAspect, image: Size): Geometry {
+  const ratio = aspectRatio(aspect, image.width / image.height);
+  if (ratio === null || ratio === 1) return withAspect(g, aspect, image);
+  const sourcePortrait = cropIsPortrait(g, image) !== (mod4(g.quarterTurns) % 2 !== 0);
+  const lockedAspect = (ratio < 1) === sourcePortrait ? aspect : aspectTransposed(aspect);
+  return withAspect(g, lockedAspect, image);
+}
+
 /** Lock to an arbitrary print ratio (an instant card's image window is not one
  *  of the picker's named ratios). Keeps the crop's area and centre. */
 export function withLockedRatio(

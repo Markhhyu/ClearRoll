@@ -166,6 +166,37 @@ test('a quarter turn swaps the output size readout', async ({ page }) => {
   expect(after!.startsWith(`${h} × ${w}`)).toBe(true);
 });
 
+for (const turns of [1, 3]) {
+  test(`crop direction follows the output after ${turns * 90}°`, async ({ page }) => {
+    await openRoll(page);
+    for (let turn = 0; turn < turns; turn++) await page.getByTestId('rotate-right').click();
+    await page.getByTestId('crop-tool').click();
+    const portrait = page.getByTestId('crop-toolbar-portrait');
+    const readRatio = async () => {
+      const dimensions = (await page.getByTestId('crop-size').innerText()).match(/(\d+)\s*×\s*(\d+)/);
+      return Number(dimensions?.[1]) / Number(dimensions?.[2]);
+    };
+    const pick = async (menu: string, label: string) => {
+      await page.getByTestId(menu).click();
+      await page.getByRole('menuitem', { name: label, exact: true }).click();
+    };
+
+    await pick('crop-toolbar-aspect', '16:9');
+    await expect(portrait).toHaveAttribute('aria-pressed', 'true');
+    expect(await readRatio()).toBeCloseTo(9 / 16, 2);
+    await portrait.click();
+    await expect(portrait).toHaveAttribute('aria-pressed', 'false');
+    expect(await readRatio()).toBeCloseTo(16 / 9, 2);
+
+    await pick('crop-aspect', '3:2');
+    await expect(portrait).toHaveAttribute('aria-pressed', 'false');
+    expect(await readRatio()).toBeCloseTo(3 / 2, 2);
+    await portrait.click();
+    await expect(portrait).toHaveAttribute('aria-pressed', 'true');
+    expect(await readRatio()).toBeCloseTo(2 / 3, 2);
+  });
+}
+
 test('the language switch renames the rails', async ({ page }) => {
   await openRoll(page);
   await page.evaluate(() => (window as unknown as { __spk: { settingsStore: { getState(): { set(k: string, v: string): void } } } }).__spk.settingsStore.getState().set('language', 'simplifiedChinese'));
