@@ -198,6 +198,7 @@ struct Session {
     std::vector<float> subject_source_rgb;
     uint32_t subject_source_width = 0, subject_source_height = 0;
     uint64_t source_revision = 0;
+    std::string decoded_file_revision;
     std::vector<spkhost::RetouchOp> retouch_ops;
     std::vector<float> retouch_subject_prob;
     uint32_t retouch_subject_pw = 0, retouch_subject_ph = 0;
@@ -834,9 +835,10 @@ struct StagedDecode {
     Decoded decoded;
     std::optional<spk::io::UnpackedBayerRaw> bayer;
     std::optional<spkhost::GpuLensPlan> gpu_lens;
+    std::string file_revision;
 };
 
-StagedDecode decode_frame_staged(const fs::path& path, const DecodeOptions& options, bool trim_gpu) {
+StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions& options, bool trim_gpu) {
     std::error_code ec;
     if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
 
@@ -938,6 +940,16 @@ StagedDecode decode_frame_staged(const fs::path& path, const DecodeOptions& opti
     return staged;
 }
 
+StagedDecode decode_frame_staged(const fs::path& path, const DecodeOptions& options, bool trim_gpu) {
+    auto revision = spkhost::source_file_revision(path);
+    auto staged = decode_frame_staged_impl(path, options, trim_gpu);
+    // Bind the identity to the decoded pixels. A replacement during the read
+    // must never let one revision populate the next revision's patch cache.
+    if (!revision.empty() && revision == spkhost::source_file_revision(path))
+        staged.file_revision = std::move(revision);
+    return staged;
+}
+
 // --- adjacent-photo background pre-decode -------------------------------------
 
 struct PrefetchKey {
@@ -945,30 +957,24 @@ struct PrefetchKey {
     std::string raw_mode = "compatible16";
     std::optional<double> temperature_k, tint;
     bool lens_correction = false;
-    uint64_t file_size = 0;
-    int64_t file_mtime = 0;
+    std::string file_revision;
 
     bool operator==(const PrefetchKey& o) const {
         return path == o.path && raw_mode == o.raw_mode &&
                temperature_k == o.temperature_k && tint == o.tint &&
                lens_correction == o.lens_correction &&
-               file_size == o.file_size && file_mtime == o.file_mtime;
+               file_revision == o.file_revision;
     }
 };
 
 bool make_prefetch_key(const fs::path& path, const DecodeOptions& opts, PrefetchKey& out) {
-    std::error_code ec;
-    const uint64_t sz = fs::file_size(path, ec);
-    if (ec) return false;
-    const auto mt = fs::last_write_time(path, ec);
-    if (ec) return false;
+    out.file_revision = spkhost::source_file_revision(path);
+    if (out.file_revision.empty()) return false;
     out.path = path_utf8(path);
     out.raw_mode = opts.raw_mode;
     out.temperature_k = opts.temperature_k;
     out.tint = opts.tint;
     out.lens_correction = opts.lens_correction;
-    out.file_size = sz;
-    out.file_mtime = static_cast<int64_t>(mt.time_since_epoch().count());
     return true;
 }
 
@@ -1160,7 +1166,7 @@ private:
             bool ok = false;
             try {
                 staged = decode_frame_staged(target.path, target.decode, false);
-                ok = true;
+                ok = staged.file_revision == key.file_revision;
             } catch (const std::exception& e) {
                 log_line(2, "prefetch skipped for " + key.path + ": " + e.what());
             } catch (...) {
@@ -1401,6 +1407,7 @@ Json m_open(const Request& q) {
     auto s = std::make_shared<Session>();
     s->handle = handle;
     s->path = path_utf8(path);
+    s->decoded_file_revision = std::move(staged.file_revision);
     s->width = d.frame.width;
     s->height = d.frame.height;
     s->metadata = d.probe.metadata;
@@ -1660,6 +1667,7 @@ Json m_redecode(const Request& q) {
     s->raw_metadata = std::move(d.frame.raw_metadata);
     s->decode = options;
     s->output_space = output_space_of(opened.at("params"));
+    s->decoded_file_revision = std::move(staged.file_revision);
     if (staged.bayer) {
         s->bayer_cfa = staged.bayer->cfa;
         s->bayer_inv_span = staged.bayer->inv_span;
@@ -2165,6 +2173,8 @@ void sync_session_retouch_ops(Session& s,
 
     const auto& rt = spkhost::ai::AiRuntime::instance();
     const uint64_t decode_fp = decode_fingerprint(s.decode);
+    const std::string cache_source = s.decoded_file_revision + "|" + s.path;
+    const auto* disk_cache = s.decoded_file_revision.empty() ? nullptr : &g.retouch_cache;
     for (const auto& op : ops) {
         if (!op.enabled) continue;
         check_cancelled();
@@ -2181,8 +2191,8 @@ void sync_session_retouch_ops(Session& s,
                 &g.running_cancelled);
         };
         spkhost::RetouchEvalOutcome outcome;
-        if (!spkhost::evaluate_retouch_op(op, s.path, decode_fp, s.width, s.height,
-                                          chain_hash, model_id, &g.retouch_cache,
+        if (!spkhost::evaluate_retouch_op(op, cache_source, decode_fp, s.width, s.height,
+                                          chain_hash, model_id, disk_cache,
                                           read_roi, inpainter, subject_reader, outcome, error)) {
             check_cancelled();
             throw HostError{"engine_error", error};
@@ -2772,7 +2782,7 @@ ExportPrepared parse_export_request(const Request& q, bool has_proof, bool cineo
     }
     std::error_code ec;
     if (!has_proof && !prep.overwrite && fs::exists(prep.path, ec))
-        throw HostError{"io_error", "destination exists: " + path_utf8(prep.path)};
+        throw HostError{"destination_exists", "destination exists: " + path_utf8(prep.path)};
     prep.progress = optional_string(q.params, "progress_id");
     return prep;
 }
@@ -2843,17 +2853,21 @@ Json finish_export_write(ExportRendered& job, bool pipelined) {
             std::ifstream input(source, std::ios::binary);
             if (!input) throw HostError{"io_error", "missing DI view LUT: " + path_utf8(source)};
             std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
-            if (fs::exists(target, ec)) {
+            bool check_existing = fs::exists(target, ec);
+            if (!check_existing && !write_file_atomic(target, bytes, false, error, &check_existing) && !check_existing)
+                throw HostError{"io_error", error};
+            if (check_existing) {
                 std::ifstream existing(target, std::ios::binary);
                 if (fs::file_size(target, ec) != bytes.size() || ec || !existing ||
                     std::vector<uint8_t>((std::istreambuf_iterator<char>(existing)), {}) != bytes)
                     throw HostError{"io_error", "existing DI view LUT differs; choose another export folder: " + path_utf8(target)};
-            } else if (!write_file_atomic(target, bytes, false, error)) throw HostError{"io_error", error};
+            }
             lut_paths.push(str(path_utf8(target)));
         }
     }
     const auto encode_start = Clock::now();
     progress_event_id(job.session_id, prep.progress, 0.8, "encode");
+    bool destination_exists = false;
     const bool ok = write_file_atomic(prep.path, [&](std::FILE* file, std::string& why) {
         cancel_check();
         bool encoded = false;
@@ -2867,8 +2881,8 @@ Json finish_export_write(ExportRendered& job, bool pipelined) {
             v.width, v.height, prep.format == "tiff16" ? 16 : 8, icc, prep.tiff_options, why, &exif);
         cancel_check(); // cancellation during compression never commits a partial file
         return encoded;
-    }, prep.overwrite, error);
-    if (!ok) throw HostError{"io_error", error};
+    }, prep.overwrite, error, &destination_exists);
+    if (!ok) throw HostError{destination_exists ? "destination_exists" : "io_error", error};
     const auto bytes = fs::file_size(prep.path, ec);
     if (ec) throw HostError{"io_error", "cannot stat written file: " + path_utf8(prep.path)};
     Json r = written(prep.path, v.width, v.height, size_t(bytes), prep.req.target_space);
@@ -3536,6 +3550,8 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     auto s = std::make_shared<Session>();
     s->handle = handle;
     s->path = item.prep.source_path;
+    s->decoded_file_revision = std::move(item.staged.file_revision);
+    s->decode = decode_options(item.q.params.at("decode"));
     s->width = decoded_ref.frame.width;
     s->height = decoded_ref.frame.height;
     s->metadata = decoded_ref.probe.metadata;

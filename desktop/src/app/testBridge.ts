@@ -39,7 +39,7 @@ import {
   type CollageImage,
   type CollageStyle,
 } from '../export/collage';
-import { captureExportFrames, exportFrame, renderProof, type ExportOutcome } from '../export/exporter';
+import { captureExportFrames, exportFrame, ExportTargets, renderProof, type ExportOutcome } from '../export/exporter';
 import {
   DEFAULT_RECIPES,
   type ExportFormat,
@@ -282,6 +282,7 @@ export interface ClearRollTestExportOptions {
   longEdge?: number;
   instantFrame?: boolean;
   watermark?: WatermarkSettings;
+  existing?: ExportRecipe['existing'];
 }
 
 export interface ClearRollTestBatchExportOptions extends ClearRollTestExportOptions {
@@ -647,7 +648,7 @@ function makeRecipe(opts: ClearRollTestExportOptions): ExportRecipe {
     ...(opts.watermark !== undefined ? { watermark: opts.watermark } : {}),
     folder: { kind: 'fixed', path: opts.dir },
     subfolder: '',
-    existing: 'overwrite',
+    existing: opts.existing ?? 'overwrite',
   };
 }
 
@@ -918,9 +919,16 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
           instantCaptionSettings(),
           { development: settings.instantDevelopment, gloss: settings.instantGloss, paper },
         );
+        const targets = new ExportTargets();
         const { results, workers } = await runBatch({
           items: prepared,
           wantedWorkers: opts.workers ?? (settings.renderPoolWorkers || 1),
+          budget: {
+            gpuBudgetGiB: settings.renderGpuBudgetGiB,
+            hostBudgetGiB: settings.renderHostBudgetGiB,
+            dimensions: (item) => 'error' in item ? 'skip' : item.frame.native ?? null,
+            sample: () => methods?.includes('memory_report') ? host().memoryReport(1500) : Promise.resolve({}),
+          },
           pool: {
             maxWorkers: POOL_MAX_WORKERS,
             available: () => poolAvailable(),
@@ -942,6 +950,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
             const laneTransport = transport as ReturnType<typeof poolTransport> | undefined;
             const outcome = await exportFrame(recipe, item.frame, s.catalog, methods, {
               transport: laneTransport,
+              targets,
               tiffOptions: s.hello?.tiff_options,
               frameOptions: s.hello?.frame_options,
             });

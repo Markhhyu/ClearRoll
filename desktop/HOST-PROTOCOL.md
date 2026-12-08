@@ -43,7 +43,7 @@ Requests are processed **in order on one worker thread**, except `cancel`,
 A response may carry a binary payload (pixels, encoded thumbnail).
 
 Error codes: `bad_request`, `not_found`, `decode_failed`, `engine_error`,
-`unsupported`, `cancelled`, `io_error`, `internal`.
+`unsupported`, `cancelled`, `destination_exists`, `io_error`, `internal`.
 
 ## 2. Pixel payloads
 
@@ -173,6 +173,11 @@ Legacy `export_image`'s `long_edge` downsamples in linear light (area average) a
 transform's matrix and gamut step, before the curve.
 
 ### Complete frame export and resident views (additive, protocol 1)
+
+`export_frame` and `export_cineon` return `destination_exists` when
+`overwrite` is false and the destination already exists or appears before
+the atomic commit. A client can then skip or try a different filename. Other
+write failures are `io_error`.
 
 #### Per-frame film bypass (`no_film`, 2026-10-28)
 

@@ -21,7 +21,7 @@ import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { isPairPath } from '@shared/pair';
 import { paintOutput } from '../image/colorSpace';
 import { type ExportRecipe, editRecipe, recipeSummary, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES, type NameToken, decodeRecipes, extensionOf, type WatermarkFont } from './recipes';
-import { captureExportFrames, exportCube, exportFrame, renderProof, hostWrites, missingBorderMessage, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
+import { captureExportFrames, exportCube, exportFrame, ExportTargets, renderProof, hostWrites, missingBorderMessage, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
 import { runBatch } from './batchRunner';
 import { packPort, type PackPreset } from '../ports/packs';
 import { packedExportRecipe, packedWatermark } from './packRecipes';
@@ -332,6 +332,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       // One lane per background host; the runner takes the workspace lease,
       // starts the pool, and releases both before it returns.
       const budget = settingsStore.getState();
+      const targets = new ExportTargets();
       const { results } = await runBatch({
         items: prepared,
         wantedWorkers: budget.renderPoolWorkers || 1,
@@ -376,6 +377,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               }
             },
             transport: laneTransport,
+            targets,
           });
         },
       });

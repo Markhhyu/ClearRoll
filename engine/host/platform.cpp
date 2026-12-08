@@ -18,6 +18,11 @@
 #include <shellapi.h>
 #else
 #include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -159,23 +164,60 @@ static int process_id() {
 #endif
 }
 
+std::string source_file_revision(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return {};
+    FILE_BASIC_INFO times{};
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool ok = GetFileInformationByHandle(file, &info) &&
+        GetFileInformationByHandleEx(file, FileBasicInfo, &times, sizeof(times));
+    CloseHandle(file);
+    if (!ok || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (info.nFileIndexHigh == 0 && info.nFileIndexLow == 0) || times.ChangeTime.QuadPart == 0) return {};
+    const uint64_t index = (uint64_t(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+    const uint64_t size = (uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+    return std::to_string(info.dwVolumeSerialNumber) + ":" + std::to_string(index) + ":" +
+        std::to_string(size) + ":" + std::to_string(times.CreationTime.QuadPart) + ":" +
+        std::to_string(times.LastWriteTime.QuadPart) + ":" + std::to_string(times.ChangeTime.QuadPart);
+#else
+    struct stat info{};
+    if (::stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || !info.st_ino) return {};
+#ifdef __APPLE__
+    const auto& modified = info.st_mtimespec;
+    const auto& changed = info.st_ctimespec;
+#else
+    const auto& modified = info.st_mtim;
+    const auto& changed = info.st_ctim;
+#endif
+    return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino) + ":" +
+        std::to_string(info.st_size) + ":" + std::to_string(modified.tv_sec) + ":" +
+        std::to_string(modified.tv_nsec) + ":" + std::to_string(changed.tv_sec) + ":" +
+        std::to_string(changed.tv_nsec);
+#endif
+}
+
 bool write_file_atomic(const std::filesystem::path& path, const std::vector<uint8_t>& bytes,
-                       bool overwrite, std::string& error) {
+                       bool overwrite, std::string& error, bool* destination_exists) {
     return write_file_atomic(path, [&](std::FILE* f, std::string&) {
         return bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
-    }, overwrite, error);
+    }, overwrite, error, destination_exists);
 }
 
 bool write_file_atomic(const std::filesystem::path& path,
                        const std::function<bool(std::FILE*, std::string&)>& writer,
-                       bool overwrite, std::string& error) {
+                       bool overwrite, std::string& error, bool* destination_exists) {
     namespace fs = std::filesystem;
     static std::atomic<unsigned> counter{0};
     std::error_code ec;
-    if (!overwrite && fs::exists(path, ec)) {
+    if (destination_exists) *destination_exists = false;
+    auto collision = [&]() {
+        if (destination_exists) *destination_exists = true;
         error = "destination exists: " + path_utf8(path);
         return false;
-    }
+    };
+    if (!overwrite && fs::exists(path, ec)) return collision();
     const fs::path dir = path.has_parent_path() ? path.parent_path() : fs::path(".");
     if (!fs::is_directory(dir, ec)) {
         error = "destination folder does not exist: " + path_utf8(dir);
@@ -198,29 +240,31 @@ bool write_file_atomic(const std::filesystem::path& path,
 #ifdef _WIN32
     const DWORD flags = MOVEFILE_WRITE_THROUGH | (overwrite ? MOVEFILE_REPLACE_EXISTING : 0);
     if (!MoveFileExW(partial.c_str(), path.c_str(), flags)) {
+        const DWORD code = GetLastError();
         fs::remove(partial, ec);
-        error = "rename into place failed (" + std::to_string(GetLastError()) + "): " + path_utf8(path);
+        if (!overwrite && (code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS || fs::exists(path, ec)))
+            return collision();
+        error = "rename into place failed (" + std::to_string(code) + "): " + path_utf8(path);
         return false;
     }
 #else
     if (!overwrite) {
-        // link(2) refuses an existing name atomically; rename would replace it.
-        // Some filesystems (FAT, exFAT, some FUSE) have no hard links; there
-        // the existence check above and a rename are the best available.
+        // Both operations refuse to replace a file created while encoding.
+        // Linux can also use a no-replace rename on filesystems without links.
         if (::link(partial.c_str(), path.c_str()) != 0) {
-            const int err = errno;
-            if (err == EEXIST) {
-                fs::remove(partial, ec);
-                error = "destination exists: " + path_utf8(path);
-                return false;
+            int code = errno;
+#if defined(__linux__) && defined(SYS_renameat2)
+            if (code != EEXIST) {
+                constexpr unsigned no_replace = 1; // Linux RENAME_NOREPLACE
+                if (::syscall(SYS_renameat2, AT_FDCWD, partial.c_str(), AT_FDCWD, path.c_str(), no_replace) == 0)
+                    return true;
+                code = errno;
             }
-            fs::rename(partial, path, ec);
-            if (ec) {
-                fs::remove(partial, ec);
-                error = "rename into place failed: " + path_utf8(path);
-                return false;
-            }
-            return true;
+#endif
+            fs::remove(partial, ec);
+            if (code == EEXIST) return collision();
+            error = "cannot commit without overwriting (" + std::to_string(code) + "): " + path_utf8(path);
+            return false;
         }
         fs::remove(partial, ec);
     } else {

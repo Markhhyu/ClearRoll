@@ -12,6 +12,7 @@ export type HostErrorCode =
   | 'engine_error'
   | 'unsupported'
   | 'cancelled'
+  | 'destination_exists'
   | 'io_error'
   | 'internal'
   // Frontend-side codes (never sent by the host):

@@ -4,7 +4,7 @@ import { wireAdjustments } from '@shared/adjustments';
 import { createLocalAdjustment } from '@shared/localAdjust';
 import { encodeSidecar, newSidecar } from '@shared/sidecar';
 import { StockCatalog, type Stock } from '@shared/stocks';
-import { captureExportFrames, exportFrame, renderProof, hostWrites, type FrameToExport } from './exporter';
+import { captureExportFrames, ExportTargets, exportFrame, renderProof, hostWrites, type FrameToExport } from './exporter';
 import { DEFAULT_RECIPES } from './recipes';
 import { registerPackPaperStyles, type InstantPaperStyle } from '@shared/instantFrame';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
@@ -52,6 +52,58 @@ beforeEach(() => {
   fake.close.mockResolvedValue(undefined);
   fake.request.mockResolvedValue({ result: { path: 'D:/out/image.jpg', width: 3000, height: 2000,
     bytes: 123, timings_ms: { total: 123 } }, payload: new Uint8Array() });
+});
+
+it('retries with a suffix when a destination appears after name resolution', async () => {
+  const r = { ...recipe(), folder: { kind: 'fixed' as const, path: 'D:/out' }, subfolder: '',
+    naming: { ...recipe().naming, tokens: ['originalName' as const] } };
+  fake.request.mockRejectedValueOnce(Object.assign(new Error('destination exists: D:/out/a.jpg'), { code: 'destination_exists' }));
+  fake.request.mockImplementation(async (_method, request: { path: string }) => ({
+    result: { path: request.path, width: 3000, height: 2000 }, payload: new Uint8Array(),
+  }));
+  expect(await exportFrame(r, frame(), catalog, ['export_frame'])).toMatchObject({ kind: 'written', path: 'D:/out/a-2.jpg' });
+  expect(fake.request.mock.calls.map(([, request]) => request.path)).toEqual(['D:/out/a.jpg', 'D:/out/a-2.jpg']);
+  expect(fake.request.mock.calls.every(([, request]) => request.overwrite === false)).toBe(true);
+});
+
+it('reserves different names for lanes while an earlier write is still pending', async () => {
+  const targets = new ExportTargets();
+  const gate = deferred<void>();
+  const r = { ...recipe(), folder: { kind: 'fixed' as const, path: 'D:/out' }, subfolder: '',
+    naming: { ...recipe().naming, tokens: ['originalName' as const] } };
+  fake.request.mockImplementation(async (_method, request: { path: string }) => {
+    await gate.promise;
+    return { result: { path: request.path, width: 3000, height: 2000 }, payload: new Uint8Array() };
+  });
+  const batch = Promise.all([
+    exportFrame(r, frame(), catalog, ['export_frame'], { targets }),
+    exportFrame(r, { ...frame(), path: 'E:/other/A.NEF' }, catalog, ['export_frame'], { targets }),
+  ]);
+  try {
+    await vi.waitFor(() => expect(fake.request).toHaveBeenCalledTimes(2));
+    expect(fake.request.mock.calls.map(([, request]) => request.path.toLowerCase()).sort()).toEqual(['d:/out/a-2.jpg', 'd:/out/a.jpg']);
+  } finally {
+    gate.resolve();
+  }
+  expect((await batch).map((result) => result.kind)).toEqual(['written', 'written']);
+});
+
+it('allows a same-name skip job to write when the earlier lane fails', async () => {
+  const targets = new ExportTargets();
+  const gate = deferred<void>();
+  const r = { ...recipe(), existing: 'skip' as const, folder: { kind: 'fixed' as const, path: 'D:/out' }, subfolder: '' };
+  fake.request.mockImplementationOnce(async () => {
+    await gate.promise;
+    throw Object.assign(new Error('permission denied'), { code: 'io_error' });
+  });
+  const batch = Promise.all([
+    exportFrame(r, frame(), catalog, ['export_frame'], { targets }),
+    exportFrame(r, { ...frame(), path: 'E:/other/a.NEF' }, catalog, ['export_frame'], { targets }),
+  ]);
+  await vi.waitFor(() => expect(fake.request).toHaveBeenCalledTimes(1));
+  expect(fake.pathExists).toHaveBeenCalledTimes(1);
+  gate.resolve();
+  expect((await batch).map((result) => result.kind)).toEqual(['failed', 'written']);
 });
 
 describe('export with content packs', () => {

@@ -1,9 +1,11 @@
 // host_export_pipeline.cpp -- verifies 3-stage pipeline concurrency, GPU serialization,
 // backpressure bounding, and per-item exception isolation.
 #include "export_pipeline.hpp"
+#include "platform.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
@@ -108,11 +110,35 @@ void test_cpu_pool() {
     require(failed.load() == 1, "cpu pool error callback must isolate failures");
 }
 
+void test_output_collision(const std::filesystem::path& directory) {
+    std::filesystem::create_directories(directory);
+    const auto path = directory / "destination.tif";
+    std::filesystem::remove(path);
+    std::string error;
+    bool collision = false;
+    const bool written = spkhost::write_file_atomic(path, [&](std::FILE* file, std::string&) {
+        std::ofstream outside(path, std::ios::binary);
+        outside.put('a');
+        outside.close();
+        require(bool(outside), "fixture failed to create the competing file");
+        return std::fputc('b', file) != EOF;
+    }, false, error, &collision);
+    require(!written && collision, "late destination collision must be reported as such");
+    require(std::ifstream(path, std::ios::binary).get() == 'a', "late collision must preserve the competing file");
+    require(spkhost::write_file_atomic(path, std::vector<uint8_t>{'b'}, true, error, &collision), "explicit overwrite must succeed");
+    require(!collision && std::ifstream(path, std::ios::binary).get() == 'b', "overwrite must commit the expected bytes");
+    std::filesystem::remove(path);
+    require(std::filesystem::is_empty(directory), "temporary output must be cleaned up after a collision");
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const auto args = spkhost::utf8_args(argc, argv);
+    require(args.size() == 2, "expected the test output directory");
     test_overlap_serialization_and_backpressure();
     test_cpu_pool();
-    std::cout << "host export pipeline: stage concurrency, GPU serialization and isolation passed\n";
+    test_output_collision(spkhost::utf8_path(args[1]));
+    std::cout << "host export pipeline: stage concurrency, GPU serialization, isolation and output collision passed\n";
     return 0;
 }
