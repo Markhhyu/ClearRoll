@@ -34,6 +34,7 @@ import {
   setFilters,
   setFlag,
   setRating,
+  showAllPhotographs,
   visibleEntries,
 } from './library';
 
@@ -55,6 +56,7 @@ beforeEach(async () => {
   libraryStore.setState({ filters: { ...FILTERS_DEFAULT }, selection: [], anchor: null });
   fake.load.mockResolvedValue(catalog);
   await bootLibrary();
+  showAllPhotographs();
 });
 
 describe('incremental library persistence', () => {

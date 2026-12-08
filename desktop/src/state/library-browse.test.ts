@@ -12,7 +12,7 @@ vi.mock('../ports/catalog', () => ({
 vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: fake.opened }));
 
 import {
-  bootLibrary, libraryStore, loadVisibleThumbnails, openSelection, refreshCatalogBrowse, selectAll, selectRange, setFilters, setRating, visibleEntries,
+  bootLibrary, libraryStore, loadVisibleThumbnails, openSelection, refreshCatalogBrowse, selectAll, selectRange, setFilters, setRating, showAllPhotographs, visibleEntries,
 } from './library';
 
 let catalog: Catalog;
@@ -33,6 +33,8 @@ beforeEach(async () => {
   libraryStore.setState({ filters: { ...FILTERS_DEFAULT }, sort: { key: 'name', descending: false }, anchor: null, selection: [] });
   fake.load.mockResolvedValue(catalog);
   await bootLibrary();
+  // These cases exercise filters, not the boot scope; start from All Photographs.
+  showAllPhotographs();
 });
 
 it('opens a saved catalog without reading JPEGs until the viewport requests them', async () => {

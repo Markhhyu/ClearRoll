@@ -44,6 +44,7 @@ import { openCollectionFromLibrary } from '../app/openCollection';
 import { registerLibraryActions } from '../app/libraryActions';
 import { currentSelection } from '../app/selection';
 import { thumbs } from './thumbs';
+import { settingsStore } from './settings';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
 import { applyClip, CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
@@ -342,12 +343,61 @@ export function hydrateThumbs(skip?: ReadonlySet<string>): void {
   })();
 }
 
+// ---- library scope -------------------------------------------------------
+// The last folder/collection the user was in, persisted so a launch (or a
+// return from the editor) does not drop them into All Photographs.
+
+function scopeString(filters: LibraryFilters): string {
+  if (filters.folder) return `folder:${filters.folder}`;
+  if (filters.collectionId) return `collection:${filters.collectionId}`;
+  if (filters.smartId) return `smart:${filters.smartId}`;
+  return 'all';
+}
+
+function persistLibraryScope() {
+  const scope = scopeString(store().filters);
+  if (settingsStore.getState().libraryScope !== scope) settingsStore.getState().set('libraryScope', scope);
+}
+
+/** Resolve a saved scope against the catalogue; `null` when it no longer exists. */
+function resolveLibraryScope(catalog: Catalog, raw: string): Partial<LibraryFilters> | null {
+  if (raw.startsWith('folder:')) {
+    const folder = raw.slice('folder:'.length);
+    return catalog.folders.some((f) => f.path === folder) ? { folder, collectionId: null, smartId: null } : null;
+  }
+  if (raw.startsWith('collection:')) {
+    const id = raw.slice('collection:'.length);
+    return catalog.collections.some((c) => c.id === id) ? { collectionId: id, folder: null, smartId: null } : null;
+  }
+  if (raw.startsWith('smart:')) {
+    const id = raw.slice('smart:'.length);
+    return catalog.smartCollections.some((c) => c.id === id) ? { smartId: id, folder: null, collectionId: null } : null;
+  }
+  return null;
+}
+
+/** The folder added most recently: the default when no scope is usable. */
+function latestImportScope(catalog: Catalog): Partial<LibraryFilters> | null {
+  const latest = [...catalog.folders].sort((a, b) => b.addedAt - a.addedAt)[0];
+  return latest ? { folder: latest.path, collectionId: null, smartId: null } : null;
+}
+
+/** Boot opens the saved folder/collection; an explicit `all` still prefers the
+ *  latest import, because All Photographs is exactly what the user asked to
+ *  avoid on launch. */
+function bootLibraryFilters(catalog: Catalog): LibraryFilters {
+  const saved = resolveLibraryScope(catalog, settingsStore.getState().libraryScope);
+  const scope = saved ?? latestImportScope(catalog);
+  return scope ? { ...FILTERS_DEFAULT, ...scope } : { ...FILTERS_DEFAULT };
+}
+
 let bootTask: Promise<void> | null = null;
 
 /** The grid loads cached thumbnails once their cards enter its virtual window. */
 export function bootLibrary(): Promise<void> {
   bootTask ??= catalogPort().load().then((catalog) => {
-    set({ catalog, persistedCatalog: catalog, browseResult: null, thumbs: {}, ready: true, open: catalog.entries.length > 0 });
+    set({ catalog, persistedCatalog: catalog, browseResult: null, thumbs: {}, ready: true,
+      open: catalog.entries.length > 0, filters: bootLibraryFilters(catalog) });
     if (catalog.entries.length > 0) hydrateThumbs();
   }).finally(() => { bootTask = null; });
   return bootTask;
@@ -431,6 +481,7 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
       ...(importCancelled ? { error: 'Import stopped; the remaining previews load when the folder is opened.' } : {}),
     });
     await persist();
+    if (added.length > 0) showFolder(folder);
   } catch (e) {
     set({ error: `Import failed: ${String(e)}` });
   } finally {
@@ -596,6 +647,7 @@ export function clearSelection() {
 
 export function setFilters(patch: Partial<LibraryFilters>) {
   set({ filters: { ...store().filters, ...patch } });
+  if ('folder' in patch || 'collectionId' in patch || 'smartId' in patch) persistLibraryScope();
 }
 
 export function setSort(sort: SortSetting) {
@@ -677,18 +729,22 @@ export function visibleEntries(state = store()): CatalogEntry[] {
 /** Show the whole catalog (clears folder, collection and smart-collection scopes). */
 export function showAllPhotographs() {
   set({ filters: { ...store().filters, folder: null, collectionId: null, smartId: null } });
+  persistLibraryScope();
 }
 
 export function showFolder(folder: string | null) {
   set({ filters: { ...store().filters, folder, collectionId: null, smartId: null } });
+  persistLibraryScope();
 }
 
 export function showCollection(id: string) {
   set({ filters: { ...store().filters, collectionId: id, smartId: null, folder: null } });
+  persistLibraryScope();
 }
 
 export function showSmartCollection(id: string) {
   set({ filters: { ...store().filters, smartId: id, collectionId: null, folder: null } });
+  persistLibraryScope();
 }
 
 export async function setColorLabel(label: ColorLabel, paths: string[] = store().selection): Promise<void> {
@@ -716,6 +772,7 @@ export async function createCollectionFromSelection(name: string, paths: string[
   const { catalog, collection } = createCollection(store().catalog, name, paths);
   if (!collection) return;
   set({ catalog, filters: { ...store().filters, collectionId: collection.id, smartId: null, folder: null } });
+  persistLibraryScope();
   await persist();
 }
 
@@ -746,6 +803,7 @@ export async function createSmartCollectionFromFilters(name: string): Promise<vo
   const { catalog, smart } = createSmartCollection(store().catalog, name, store().filters);
   if (!smart) return;
   set({ catalog, filters: { ...store().filters, smartId: smart.id, collectionId: null, folder: null } });
+  persistLibraryScope();
   await persist();
 }
 
@@ -820,7 +878,15 @@ export function setImportOpen(importOpen: boolean) {
 
 export function setLibraryOpen(open: boolean) {
   set({ open, ...(!open && { importOpen: false }) });
-  if (open) hydrateThumbs();
+  if (!open) return;
+  // Returning from the editor must not fall back to All Photographs when the
+  // catalogue still has the folder/collection the user was browsing.
+  const { catalog, filters } = store();
+  if (!filters.folder && !filters.collectionId && !filters.smartId) {
+    const saved = resolveLibraryScope(catalog, settingsStore.getState().libraryScope);
+    if (saved) set({ filters: { ...filters, ...saved } });
+  }
+  hydrateThumbs();
 }
 
 /**

@@ -10,6 +10,12 @@ describe('new photo defaults', () => {
     expect(configured).toMatchObject({ renderGpuBudgetGiB: 8, renderHostBudgetGiB: 12 });
   });
 
+  it('migrates a missing or malformed library scope to unset', () => {
+    expect(loadSettings({ getItem: () => '{}' }).libraryScope).toBe('');
+    expect(loadSettings({ getItem: () => JSON.stringify({ libraryScope: 42 }) }).libraryScope).toBe('');
+    expect(loadSettings({ getItem: () => JSON.stringify({ libraryScope: 'folder:D:/Photos' }) }).libraryScope).toBe('folder:D:/Photos');
+  });
+
   it('migrates older settings without changing their existing preferences', () => {
     const loaded = loadSettings({ getItem: () => JSON.stringify({ language: 'simplifiedChinese', previewLongEdge: 1920 }) });
     expect(loaded).toMatchObject({ language: 'simplifiedChinese', previewLongEdge: 1920,
