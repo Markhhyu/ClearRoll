@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real host proof/export contract; owned fixtures, standard library only."""
 import argparse
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -25,6 +26,33 @@ def tiff_pixels(path):
     offset, count = fields[273][2], fields[279][2]
     assert fields[259][2] == 1
     return data[offset:offset + count]
+
+
+def exercise_local_clipping(host, directory):
+    source = directory / "local-clip.png"
+    write_png(str(source), 128, 128)
+    opened, _ = good(host, "open", {"path": str(source)})
+    base = {"session": opened["session"], "no_film": True, "format": "tiff8",
+            "display": "srgb", "color_space": "sRGB", "proof_long_edge": 128,
+            "adjustments": {"exposure": -2}}
+    before, _ = good(host, "render_proof", base)
+    graded = {**base, "adjustments": {**base["adjustments"], "localAdjustments": [
+        {"kind": "radial", "cx": 0.5, "cy": 0.5, "radius": 0.48, "exposure": 4, "feather": 0.12}
+    ]}}
+    proof, rgba = good(host, "render_proof", graded)
+    thumb, _ = good(host, "render_proof", {**graded, "proof_long_edge": 23, "display": "display-p3"})
+    stats = proof["stats"]
+    assert stats == thumb["stats"] and stats["pixels"] == 128 * 128, (stats, thumb["stats"])
+    assert stats["clipped_fraction"] > before["stats"]["clipped_fraction"] + 0.15, (before["stats"], stats)
+    for key in ("moved_fraction", "outside_fraction"):
+        assert stats[key] == before["stats"][key], (key, before["stats"], stats)
+    target = directory / "local-clip.tif"
+    good(host, "export_frame", {**graded, "path": str(target), "overwrite": True})
+    saved = tiff_pixels(target)
+    shown = bytes(value for index, value in enumerate(rgba) if index % 4 != 3)
+    assert len(saved) == len(shown) == 128 * 128 * 3
+    assert max(abs(a - b) for a, b in zip(saved, shown)) <= 1, "local masks must run before proof resizing/conversion"
+    good(host, "close", {"session": opened["session"]})
 
 
 def exercise(host, directory):
@@ -176,16 +204,21 @@ def main():
     parser.add_argument("--host", required=True)
     parser.add_argument("--resources", required=True)
     args = parser.parse_args()
-    host = Host([args.host, "--resources", args.resources])
-    try:
-        with tempfile.TemporaryDirectory(prefix="spektralab-proof-") as directory:
-            exercise(host, Path(directory))
-    finally:
-        if host.p.poll() is None:
-            try:
-                good(host, "shutdown")
-            finally:
-                host.p.wait(timeout=20)
+    for local_gpu in ("1", "0"):
+        os.environ["CLEARROLL_LOCAL_GPU"] = local_gpu
+        host = Host([args.host, "--resources", args.resources])
+        try:
+            with tempfile.TemporaryDirectory(prefix="spektralab-proof-") as directory:
+                if local_gpu == "1":
+                    exercise(host, Path(directory))
+                exercise_local_clipping(host, Path(directory))
+                print(f"proof host: file-size local clipping and TIFF parity passed (local GPU={local_gpu})", flush=True)
+        finally:
+            if host.p.poll() is None:
+                try:
+                    good(host, "shutdown")
+                finally:
+                    host.p.wait(timeout=20)
 
 
 if __name__ == "__main__":

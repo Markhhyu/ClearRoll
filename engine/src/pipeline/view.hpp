@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 #include "json.hpp"
@@ -48,6 +49,10 @@ struct Request {
     // The resident decode is graded/cropped normally; film caches stay intact.
     bool no_film = false;
     std::vector<LocalLayer> local_layers;
+    // CPU fallback for proofing when the local grade cannot run on the GPU.
+    // Receives target-linear RGB at file size, after the same base quantisation
+    // as the CPU export fallback. Grade in place before proof statistics.
+    std::function<void(float*, uint32_t, uint32_t)> proof_local_fallback;
     // Optional destination callback for direct GPU readback (e.g. into a
     // pre-acquired shared memory ring slot). Receives exact payload `bytes` and
     // 4-byte-padded Vulkan readback `padded_bytes`; return nullptr to fall back

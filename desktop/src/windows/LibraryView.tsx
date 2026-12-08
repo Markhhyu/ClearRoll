@@ -249,7 +249,7 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
           <button className="library-btn library-meta-wide" onClick={() => void syncDevelopSettings()} data-testid="library-sync">
             {tz('Sync Settings', '同步修改设置')}
           </button>
-          <HelpTip text={tz('Settings copy from the last-selected photograph.', '以最后选中的照片为准复制修改设置。')} />
+          <HelpTip text={tz('Copies develop settings from the last-selected photograph and keeps each target’s crop, masks and object removal.', '同步最后选中照片的显影设置，保留每张目标照片的裁剪、蒙版和消除。')} />
         </div>
       </aside>
     );

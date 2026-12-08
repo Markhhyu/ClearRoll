@@ -3029,12 +3029,22 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         Json snapshot = Json::object(); snapshot.set("params", fitted); apply_snapshot(s, snapshot);
     }
     LocalPassTiming pre_local;
+    LocalPassTiming proof_local;
     bool gpu_local = false;
     if (!local_layers.empty() && !cineon) {
-        const uint32_t approx = req.proof_long_edge ? req.proof_long_edge : (req.long_edge ? req.long_edge : 4096u);
+        const uint32_t approx = req.long_edge ? req.long_edge : 4096u;
         gpu_local = spkhost::prepare_gpu_local_layers(
             local_layers, approx, approx, subject_mask_cache_key(*s, req.geometry),
             subject_source.rgb ? &subject_source : nullptr, req.local_layers, &pre_local.mask_ms);
+        if (proof_payload && !gpu_local) {
+            req.proof_local_fallback = [&](float* linear, uint32_t width, uint32_t height) {
+                spkhost::LocalGradeTiming timing;
+                spkhost::apply_local_layers(linear, width, height, local_layers,
+                    subject_mask_cache_key(*s, req.geometry), subject_source.rgb ? &subject_source : nullptr, &timing);
+                proof_local.mask_ms = timing.mask_ms;
+                proof_local.grade_ms = timing.grade_ms;
+            };
+        }
     }
     spk::view::Result v;
     if (!spk::view::render(s->handle, req, v, error)) {
@@ -3044,16 +3054,9 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     check_cancelled();
     if (proof_payload) {
         *proof_payload = std::move(v.pixels);
-        LocalPassTiming proof_local;
-        if (!local_layers.empty()) {
-            if (gpu_local) {
-                proof_local.mask_ms = pre_local.mask_ms;
-                proof_local.grade_ms = v.local_ms;
-            } else {
-                grade_rgba_pixels(transform(req.proof_display, req.proof_display), local_layers, v.width, v.height,
-                                  false, *proof_payload, subject_mask_cache_key(*s, req.geometry),
-                                  subject_source.rgb ? &subject_source : nullptr, &proof_local);
-            }
+        if (gpu_local) {
+            proof_local.mask_ms = pre_local.mask_ms;
+            proof_local.grade_ms = v.local_ms;
         }
         // The proof is the export's own pixels, so the card shown here is the
         // card the file gets.

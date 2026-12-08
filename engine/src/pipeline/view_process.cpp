@@ -172,34 +172,24 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(!convert(transform,req.export_intent))return false;
         result.file_width=w;result.file_height=h;
         uint32_t output_channels=req.output_channels,bits=req.rgba16?16u:8u;
-        if(req.proof_long_edge){
-            if(!req.export_intent||!transform.at("proof").is_object()){error="view: missing proof display transform";return false;}
-            uint32_t qm[]={w*h,encode_mode,bits,0,1};
-            if(!gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(qm,5),Arg::buf(current.buf),Arg::buf(stats)},current.pixels(),error)||!gpu->node_barrier(error))return false;
-            if(req.proof_long_edge<std::max(w,h)){
-                double scale=double(req.proof_long_edge)/std::max(w,h);
-                w=std::max(1u,uint32_t(std::lround(w*scale)));h=std::max(1u,uint32_t(std::lround(h*scale)));
-                const float p[]={.5f,.5f,1,1,1,0,float(current.h)/current.w};
-                if(!resample(gpu,current,w,h,p,0,0,error))return false;
-            }
-            if(!convert(transform.at("proof"),false))return false;
-            uint32_t counts[3]{};
-            if(!gpu->read(stats.get(),0,counts,sizeof(counts),error))return false;
-            result.moved_pixels=counts[0];result.clipped_pixels=counts[1];result.outside_pixels=counts[2];
-            output_channels=4;bits=8;
-        }
+        auto linearize_target = [&]() -> bool {
+            if(encode_mode!=4)return true;
+            const uint32_t cctf_mode=uint32_t(transform.at("target_cctf_mode").as_int());
+            if(cctf_mode>3){error="view: unsupported local-adjust transfer function";return false;}
+            Image next=allocate(gpu,w,h,error);if(!next.valid())return false;
+            uint32_t dm[]={uint32_t(current.elements()),cctf_mode};
+            if(!gpu->dispatch("spk_cctf_decode",{Arg::buf(current.buf),Arg::inline_bytes(dm,2),Arg::buf(next.buf)},current.elements(),error)||!gpu->node_barrier(error))return false;
+            current=std::move(next);
+            encode_mode=cctf_mode;
+            return true;
+        };
+        auto quantize_proof = [&](bool count_clipping) -> bool {
+            uint32_t qm[]={w*h,encode_mode,bits,0,count_clipping?1u:0u};
+            return gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(qm,5),Arg::buf(current.buf),Arg::buf(stats)},current.pixels(),error)&&gpu->node_barrier(error);
+        };
         if(!req.local_layers.empty()&&!device_output){
             const auto local_started=Clock::now();
-            if(encode_mode==4){
-                const Json& final_tf=req.proof_long_edge?transform.at("proof"):transform;
-                const uint32_t cctf_mode=uint32_t(final_tf.at("target_cctf_mode").as_int());
-                if(cctf_mode>3){error="view: unsupported local-adjust transfer function";return false;}
-                Image next=allocate(gpu,w,h,error);if(!next.valid())return false;
-                uint32_t dm[]={uint32_t(current.elements()),cctf_mode};
-                if(!gpu->dispatch("spk_cctf_decode",{Arg::buf(current.buf),Arg::inline_bytes(dm,2),Arg::buf(next.buf)},current.elements(),error)||!gpu->node_barrier(error))return false;
-                current=std::move(next);
-                encode_mode=cctf_mode;
-            }
+            if(!linearize_target())return false;
             constexpr size_t kLayerStride=24;
             std::vector<float> layer_data(req.local_layers.size()*kLayerStride,0.0f);
             std::vector<float> mask_data;
@@ -235,6 +225,33 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             uint32_t lm[]={w,h,uint32_t(req.local_layers.size()),0u};
             if(!gpu->dispatch("spk_view_local_adjust",{Arg::buf(current.buf),Arg::inline_bytes(lm,4),Arg::buf(layers_buf),Arg::buf(masks_buf)},current.pixels(),error)||!gpu->node_barrier(error))return false;
             result.local_ms=ms(local_started);
+        }
+        if(req.proof_long_edge){
+            if(!req.export_intent||!transform.at("proof").is_object()){error="view: missing proof display transform";return false;}
+            if(req.proof_local_fallback){
+                if(!quantize_proof(false))return false;
+                encode_mode=4;
+                if(!linearize_target())return false;
+                std::vector<float> pixels(current.elements());
+                if(!gpu->read(current.buf.get(),0,pixels.data(),current.bytes(),error))return false;
+                req.proof_local_fallback(pixels.data(),w,h);
+                current.buf=gpu->upload(pixels.data(),current.bytes(),error);
+                if(!current.valid())return false;
+            }
+            // Measure the actual export clipping in the target color space.
+            // Resizing and conversion to the monitor space are display-only.
+            if(!quantize_proof(true))return false;
+            if(req.proof_long_edge<std::max(w,h)){
+                double scale=double(req.proof_long_edge)/std::max(w,h);
+                w=std::max(1u,uint32_t(std::lround(w*scale)));h=std::max(1u,uint32_t(std::lround(h*scale)));
+                const float p[]={.5f,.5f,1,1,1,0,float(current.h)/current.w};
+                if(!resample(gpu,current,w,h,p,0,0,error))return false;
+            }
+            if(!convert(transform.at("proof"),false))return false;
+            uint32_t counts[3]{};
+            if(!gpu->read(stats.get(),0,counts,sizeof(counts),error))return false;
+            result.moved_pixels=counts[0];result.clipped_pixels=counts[1];result.outside_pixels=counts[2];
+            output_channels=4;bits=8;
         }
         const size_t bytes=size_t(w)*h*output_channels*(bits/8);
         // Vulkan storage writes and buffer copies operate on complete words.
