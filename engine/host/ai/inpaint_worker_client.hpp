@@ -41,6 +41,7 @@ struct InpaintRoiRequest {
     std::string lora_path;
     std::function<void(float fraction, const std::string& stage)> on_progress;
     std::atomic<bool>* cancel_flag = nullptr;
+    uint32_t timeout_ms = 0;        // 0 = default (180 s or CLEARROLL_INPAINT_TIMEOUT_MS)
 };
 
 struct InpaintRoiResult {
@@ -72,9 +73,8 @@ public:
     spk::Json status_json() const;
 
 private:
-    struct ProcessHandle;
     bool ensure_started_locked(std::string& error);
-    void stop_process_locked();
+    void stop_process_locked(bool force = false);
 
     mutable std::mutex mutex_;
     std::string worker_exe_path_;
@@ -83,7 +83,7 @@ private:
     std::string status_ = "not configured";
     bool running_ = false;
     std::chrono::steady_clock::time_point last_used_{};
-    ProcessHandle* proc_ = nullptr;
+    struct InpaintWorkerProcess* proc_ = nullptr;
 };
 
 }  // namespace spkhost::ai

@@ -23,6 +23,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -653,6 +654,12 @@ int main(int argc, char** argv) {
             std::string backend_used;
             bool ok = false;
             if (test_driver) {
+                const std::string prompt = params.at("prompt").as_string();
+                constexpr const char* kSleepPrefix = "__test_sleep_ms:";
+                if (prompt.rfind(kSleepPrefix, 0) == 0) {
+                    const long ms = std::clamp(std::strtol(prompt.c_str() + std::strlen(kSleepPrefix), nullptr, 10), 0L, 10000L);
+                    if (ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+                }
                 const uint32_t seed = uint32_t(std::max(0.0, params.at("seed").as_double(1)));
                 ok = run_test_driver(w, h, seed, rgb_in.data(), mask, out_rgb);
                 backend_used = "sd-worker:test";

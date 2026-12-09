@@ -4,6 +4,7 @@
 #include "ai/ai_runtime.hpp"
 #include "ai/inpaint_worker_client.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -102,6 +104,10 @@ int main(int argc, char** argv) {
         std::string err;
         require(client.run_inpaint(req1, res1, err), ("first worker inpaint failed: " + err).c_str());
         require(client.is_running(), "worker alive after run");
+#ifdef _WIN32
+        require(client.status_json().at("job_object").as_bool(false),
+                "Windows worker must be bound to KILL_ON_JOB_CLOSE Job Object");
+#endif
         require(progress_events >= 2, "received streaming progress events");
         require(res1.backend_used == "sd-worker:test", "backend_used matches test driver");
         require(res1.rgb_srgb.size() == rgb.size(), "output size matches");
@@ -127,6 +133,69 @@ int main(int argc, char** argv) {
         err.clear();
         require(!client.run_inpaint(req1, res2, err), "missing model rejected");
         require(err.find("not found") != std::string::npos, "missing model message clear");
+
+        // Hung worker times out promptly, terminates the worker, and auto-recovers on next call.
+        {
+            spkhost::ai::InpaintRoiRequest slow_req;
+            slow_req.width = w;
+            slow_req.height = h;
+            slow_req.rgb_srgb = rgb;
+            slow_req.mask = mask;
+            slow_req.seed = 11;
+            slow_req.prompt = "__test_sleep_ms:2500";
+            slow_req.timeout_ms = 200;
+
+            const auto t0 = std::chrono::steady_clock::now();
+            err.clear();
+            require(!client.run_inpaint(slow_req, res2, err), "slow worker call must time out");
+            const auto elapsed_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            require(err.find("timed out") != std::string::npos, ("unexpected timeout error: " + err).c_str());
+            require(elapsed_ms < 1500, "timeout did not return promptly");
+            require(!client.is_running(), "timed-out worker must be terminated");
+
+            // Next normal request spawns a fresh worker and succeeds.
+            spkhost::ai::InpaintRoiRequest recover_req;
+            recover_req.width = w;
+            recover_req.height = h;
+            recover_req.rgb_srgb = rgb;
+            recover_req.mask = mask;
+            recover_req.seed = 12;
+            err.clear();
+            require(client.run_inpaint(recover_req, res2, err),
+                    ("worker failed to recover after timeout: " + err).c_str());
+            require(client.is_running(), "recovered worker should be running");
+        }
+
+        // Mid-flight cancellation aborts a blocked worker promptly without waiting for timeout.
+        {
+            std::atomic<bool> cancel{false};
+            spkhost::ai::InpaintRoiRequest cancel_req;
+            cancel_req.width = w;
+            cancel_req.height = h;
+            cancel_req.rgb_srgb = rgb;
+            cancel_req.mask = mask;
+            cancel_req.seed = 13;
+            cancel_req.prompt = "__test_sleep_ms:2500";
+            cancel_req.timeout_ms = 5000;
+            cancel_req.cancel_flag = &cancel;
+
+            std::thread canceller([&]() {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                cancel.store(true, std::memory_order_relaxed);
+            });
+
+            const auto t0 = std::chrono::steady_clock::now();
+            err.clear();
+            const bool ok = client.run_inpaint(cancel_req, res2, err);
+            canceller.join();
+            const auto elapsed_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            require(!ok, "cancelled worker call must fail");
+            require(err.find("cancelled") != std::string::npos, ("unexpected cancel error: " + err).c_str());
+            require(elapsed_ms < 1500, "cancellation did not abort promptly");
+            require(!client.is_running(), "cancelled worker must be terminated");
+        }
 
         fs::remove_all(tmp_dir, ec);
         std::cout << "host_inpaint_worker tests passed\n";
