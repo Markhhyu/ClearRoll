@@ -83,6 +83,26 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v3.5.0 — 大图库流畅度升级、老显卡防 TDR 重置、渲染容错与多项工作流修复 / Large-library performance, Windows GPU TDR protection, host reliability & workflow fixes
+
+### 中文
+
+- **图库启动分页加载、记忆上次分组与长胶卷条虚拟化**：图库现默认打开上次使用的分组（而非一次性载入全部照片），并在启动时分页加载缩略图、按需解码；底部胶片条改为窗口化渲染，大目录与长胶卷浏览、切换明显更流畅 ([#74](https://github.com/Markhhyu/ClearRoll/pull/74), [#80](https://github.com/Markhhyu/ClearRoll/pull/80), [#82](https://github.com/Markhhyu/ClearRoll/pull/82), [#83](https://github.com/Markhhyu/ClearRoll/pull/83))
+- **画布拖拽与启动响应优化**：将高倍放大平移时的多帧重绘合并为每帧一次渲染，并仅在启用调试桥时按需加载测试脚本，减少画布缩放拖拽卡顿并加快应用启动 ([#79](https://github.com/Markhhyu/ClearRoll/pull/79), [#81](https://github.com/Markhhyu/ClearRoll/pull/81))
+- **老显卡与低显存 GPU 稳定性提升（防 Windows TDR 超时重置）**：渲染管线现按实际显卡提交耗时自适应切分每次 GPU 提交批次，避免低显存或入门显卡在全尺寸显影时触发 Windows 显示驱动超时并导致设备丢失 ([#84](https://github.com/Markhhyu/ClearRoll/pull/84))
+- **渲染宿主容错与 DIR 偶合器安全范围联动**：超时请求现会主动取消后台残留任务，启动时校验宿主协议版本避免错配；胶片参数接口同步上报 DIR 偶合器单调上限以防越界失真 ([#76](https://github.com/Markhhyu/ClearRoll/pull/76), [#77](https://github.com/Markhhyu/ClearRoll/pull/77), [#78](https://github.com/Markhhyu/ClearRoll/pull/78))
+- **批量导出、图库同步、软打样与裁剪多项工作流修复**：修复图库批量同步覆盖单张独立编辑、并发导出未加载已启用 AI 模型、软打样超色域统计未包含全尺寸局部调整、旋转照片裁剪方向显示错误，以及批量导出重名覆盖冲突与未落盘编辑丢失的问题 ([#70](https://github.com/Markhhyu/ClearRoll/pull/70), [#71](https://github.com/Markhhyu/ClearRoll/pull/71), [#72](https://github.com/Markhhyu/ClearRoll/pull/72))
+- **源文件变更自动刷新缓存与发布验证加固**：当磁盘上的原图被外部修改时自动失效旧预览与消除修补缓存，确保画面始终与源文件一致；同时补齐主干一致性检查与安装包验证流程 ([#73](https://github.com/Markhhyu/ClearRoll/pull/73), [#75](https://github.com/Markhhyu/ClearRoll/pull/75))
+
+### English
+
+- **Faster large-library browsing, remembered group, and windowed filmstrip**: Library now reopens in your last selected group instead of loading All Photographs at once, pages startup catalog loading with on-demand thumbnails, and virtualizes the filmstrip so long rolls stay responsive ([#74](https://github.com/Markhhyu/ClearRoll/pull/74), [#80](https://github.com/Markhhyu/ClearRoll/pull/80), [#82](https://github.com/Markhhyu/ClearRoll/pull/82), [#83](https://github.com/Markhhyu/ClearRoll/pull/83))
+- **Smoother canvas panning and faster startup**: Coalesces rapid pan updates into a single canvas render per frame and loads the automation test bridge lazily only when enabled ([#79](https://github.com/Markhhyu/ClearRoll/pull/79), [#81](https://github.com/Markhhyu/ClearRoll/pull/81))
+- **Improved GPU stability on older and low-VRAM Windows cards**: Adaptively sizes Vulkan GPU submissions to stay inside the Windows TDR timeout window, preventing driver resets and device-lost errors during full-resolution renders on slower GPUs ([#84](https://github.com/Markhhyu/ClearRoll/pull/84))
+- **Hardened render-host coordination and DIR coupler ceiling reporting**: Cancels in-flight host requests when the caller times out, rejects incompatible host protocols on startup, and reports the valid monotonic DIR coupler scale directly from the film model ([#76](https://github.com/Markhhyu/ClearRoll/pull/76), [#77](https://github.com/Markhhyu/ClearRoll/pull/77), [#78](https://github.com/Markhhyu/ClearRoll/pull/78))
+- **Workflow fixes for library sync, batch export, soft-proofing, and crop**: Preserves per-photo edits during library develop sync, configures active AI models across batch export workers, computes soft-proof clipping after full-size local adjustments, displays rotated output orientation in crop controls, prevents batch filename collisions, and safeguards pending unsaved edits ([#70](https://github.com/Markhhyu/ClearRoll/pull/70), [#71](https://github.com/Markhhyu/ClearRoll/pull/71), [#72](https://github.com/Markhhyu/ClearRoll/pull/72))
+- **Automatic cache refresh on source file changes and release gate hardening**: Tracks source file revisions so cached previews and retouch patches invalidate automatically whenever an image changes on disk, and strengthens main-branch parity and package verification gates ([#73](https://github.com/Markhhyu/ClearRoll/pull/73), [#75](https://github.com/Markhhyu/ClearRoll/pull/75))
+
 ### v3.4.3 — 固定比例裁剪、径向蒙版旋转、消除模式标识优化与缩放/修图性能提升 / Fixed-ratio crop, radial mask rotation, retouch mode clarity & zoom/retouch performance
 
 ### 中文
