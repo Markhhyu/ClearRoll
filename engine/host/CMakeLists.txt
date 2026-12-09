@@ -5,6 +5,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LensCorrection.cmake")
 add_library(spk_host_ai STATIC
     ai/ort_session.cpp
     ai/inpaint_fast_ort.cpp
+    ai/inpaint_worker_proc.cpp
     ai/inpaint_worker_client.cpp
     ai/ai_runtime.cpp
 )

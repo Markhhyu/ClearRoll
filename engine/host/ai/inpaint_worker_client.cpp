@@ -1,6 +1,8 @@
-// inpaint_worker_client.cpp -- Tier-2 out-of-process AI worker subprocess client
-// using framed binary stdio IPC ([u32 hlen][u32 plen][json][payload]).
+// inpaint_worker_client.cpp -- Tier-2 out-of-process AI worker client with
+// bounded handshake/inference timeouts, mid-flight cancellation, and forced
+// process-tree cleanup (Job Object on Windows, process group on POSIX).
 #include "ai/inpaint_worker_client.hpp"
+#include "ai/inpaint_worker_proc.hpp"
 #include "ai/ort_compat.hpp"
 
 #include <algorithm>
@@ -10,220 +12,26 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
-#include <thread>
-
-#ifndef _WIN32
-#include <cerrno>
-#include <csignal>
-#include <fcntl.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
 
 namespace spkhost::ai {
 namespace {
 
-constexpr uint32_t kMaxHeaderBytes = 1024u * 1024u;
-constexpr uint32_t kMaxPayloadBytes = 256u * 1024u * 1024u;
+constexpr uint32_t kDefaultHandshakeTimeoutMs = 15000u;
+constexpr uint32_t kDefaultInpaintTimeoutMs = 180000u;
 
-#ifdef _WIN32
-std::wstring utf8_to_wide(const std::string& utf8) {
-    if (utf8.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), int(utf8.size()), nullptr, 0);
-    if (n <= 0) return {};
-    std::wstring out(size_t(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), int(utf8.size()), out.data(), n);
-    return out;
+uint32_t read_timeout_env_ms(const char* env_name,
+                             uint32_t fallback_ms,
+                             uint32_t min_ms,
+                             uint32_t max_ms) {
+    const char* raw = std::getenv(env_name);
+    if (!raw || !*raw) return fallback_ms;
+    char* end = nullptr;
+    const unsigned long parsed = std::strtoul(raw, &end, 10);
+    if (!end || end == raw || *end != '\0') return fallback_ms;
+    return uint32_t(std::clamp<unsigned long>(parsed, min_ms, max_ms));
 }
-
-std::wstring quote_win_arg(const std::wstring& arg) {
-    std::wstring q = L"\"";
-    for (wchar_t c : arg) {
-        if (c == L'"') q.push_back(L'\\');
-        q.push_back(c);
-    }
-    q.push_back(L'"');
-    return q;
-}
-#endif
 
 }  // namespace
-
-struct InpaintWorkerClient::ProcessHandle {
-#ifdef _WIN32
-    HANDLE process = nullptr;
-    HANDLE stdin_wr = nullptr;
-    HANDLE stdout_rd = nullptr;
-#else
-    pid_t pid = -1;
-    int stdin_fd = -1;
-    int stdout_fd = -1;
-#endif
-    uint32_t next_id = 0;
-
-    bool alive() const {
-#ifdef _WIN32
-        if (!process) return false;
-        DWORD code = 0;
-        return GetExitCodeProcess(process, &code) && code == STILL_ACTIVE;
-#else
-        return pid > 0;
-#endif
-    }
-
-    bool write_all(const void* data, size_t n) {
-        const auto* p = static_cast<const uint8_t*>(data);
-        while (n > 0) {
-#ifdef _WIN32
-            DWORD wrote = 0;
-            const DWORD chunk = DWORD(std::min<size_t>(n, 1u << 20));
-            if (!WriteFile(stdin_wr, p, chunk, &wrote, nullptr) || wrote == 0) return false;
-            p += wrote;
-            n -= wrote;
-#else
-            const ssize_t wrote = ::write(stdin_fd, p, n);
-            if (wrote < 0) {
-                if (errno == EINTR) continue;
-                return false;
-            }
-            if (wrote == 0) return false;
-            p += size_t(wrote);
-            n -= size_t(wrote);
-#endif
-        }
-        return true;
-    }
-
-    bool read_exact(void* dst, size_t n) {
-        auto* p = static_cast<uint8_t*>(dst);
-        while (n > 0) {
-#ifdef _WIN32
-            DWORD got = 0;
-            const DWORD chunk = DWORD(std::min<size_t>(n, 1u << 20));
-            if (!ReadFile(stdout_rd, p, chunk, &got, nullptr) || got == 0) return false;
-            p += got;
-            n -= got;
-#else
-            const ssize_t got = ::read(stdout_fd, p, n);
-            if (got < 0) {
-                if (errno == EINTR) continue;
-                return false;
-            }
-            if (got == 0) return false;
-            p += size_t(got);
-            n -= size_t(got);
-#endif
-        }
-        return true;
-    }
-
-    bool send_frame(const spk::Json& header, const void* payload, size_t payload_len) {
-        const std::string text = header.dump();
-        if (text.size() > kMaxHeaderBytes || payload_len > kMaxPayloadBytes) return false;
-        const uint32_t h = uint32_t(text.size());
-        const uint32_t p = uint32_t(payload_len);
-        uint8_t prefix[8];
-        for (int i = 0; i < 4; ++i) {
-            prefix[i] = uint8_t(h >> (8 * i));
-            prefix[4 + i] = uint8_t(p >> (8 * i));
-        }
-        if (!write_all(prefix, sizeof(prefix))) return false;
-        if (h && !write_all(text.data(), h)) return false;
-        if (p && !write_all(payload, p)) return false;
-        return true;
-    }
-
-    bool recv_frame(spk::Json& header, std::vector<uint8_t>& payload, std::string& error) {
-        uint8_t prefix[8]{};
-        if (!read_exact(prefix, sizeof(prefix))) {
-            error = "smart inpaint worker pipe closed unexpectedly";
-            return false;
-        }
-        uint32_t h = 0, p = 0;
-        for (int i = 0; i < 4; ++i) {
-            h |= uint32_t(prefix[i]) << (8 * i);
-            p |= uint32_t(prefix[4 + i]) << (8 * i);
-        }
-        if (h == 0 || h > kMaxHeaderBytes || p > kMaxPayloadBytes) {
-            error = "smart inpaint worker sent invalid frame size";
-            return false;
-        }
-        std::string text(h, '\0');
-        if (!read_exact(text.data(), h)) {
-            error = "truncated header from smart inpaint worker";
-            return false;
-        }
-        payload.resize(p);
-        if (p && !read_exact(payload.data(), p)) {
-            error = "truncated payload from smart inpaint worker";
-            return false;
-        }
-        std::string parse_error;
-        if (!spk::Json::parse(text, header, parse_error) || !header.is_object()) {
-            error = parse_error.empty() ? "smart inpaint worker returned malformed JSON header" : parse_error;
-            return false;
-        }
-        return true;
-    }
-
-    void close_pipes() {
-#ifdef _WIN32
-        if (stdin_wr) { CloseHandle(stdin_wr); stdin_wr = nullptr; }
-        if (stdout_rd) { CloseHandle(stdout_rd); stdout_rd = nullptr; }
-#else
-        if (stdin_fd >= 0) { ::close(stdin_fd); stdin_fd = -1; }
-        if (stdout_fd >= 0) { ::close(stdout_fd); stdout_fd = -1; }
-#endif
-    }
-
-    void shutdown_graceful() {
-        if (alive()) {
-#ifdef _WIN32
-            if (stdin_wr) {
-                spk::Json q = spk::Json::object();
-                q.set("id", spk::Json(double(++next_id)));
-                q.set("method", spk::Json(std::string("shutdown")));
-                q.set("params", spk::Json::object());
-                send_frame(q, nullptr, 0);
-            }
-            close_pipes();
-            if (WaitForSingleObject(process, 1200) != WAIT_OBJECT_0) {
-                TerminateProcess(process, 0);
-                WaitForSingleObject(process, 500);
-            }
-#else
-            if (stdin_fd >= 0) {
-                spk::Json q = spk::Json::object();
-                q.set("id", spk::Json(double(++next_id)));
-                q.set("method", spk::Json(std::string("shutdown")));
-                q.set("params", spk::Json::object());
-                send_frame(q, nullptr, 0);
-            }
-            close_pipes();
-            int status = 0;
-            bool exited = false;
-            for (int i = 0; i < 15; ++i) {
-                const pid_t w = ::waitpid(pid, &status, WNOHANG);
-                if (w == pid || (w < 0 && errno != EINTR)) { exited = true; break; }
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            }
-            if (!exited && pid > 0) {
-                ::kill(pid, SIGKILL);
-                while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-            }
-            pid = -1;
-#endif
-        } else {
-            close_pipes();
-        }
-#ifdef _WIN32
-        if (process) { CloseHandle(process); process = nullptr; }
-#else
-        pid = -1;
-#endif
-    }
-};
 
 InpaintWorkerClient::~InpaintWorkerClient() {
     shutdown();
@@ -234,7 +42,7 @@ InpaintWorkerClient::~InpaintWorkerClient() {
 void InpaintWorkerClient::configure(const std::string& worker_exe_path, const std::string& default_model_path) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (worker_exe_path_ != worker_exe_path) {
-        stop_process_locked();
+        stop_process_locked(false);
     }
     worker_exe_path_ = worker_exe_path;
     default_model_path_ = default_model_path;
@@ -284,9 +92,10 @@ bool InpaintWorkerClient::is_running() const {
     return running_ && proc_ && proc_->alive();
 }
 
-void InpaintWorkerClient::stop_process_locked() {
+void InpaintWorkerClient::stop_process_locked(bool force) {
     if (proc_) {
-        proc_->shutdown_graceful();
+        if (force) proc_->terminate_now();
+        else proc_->shutdown_graceful();
         delete proc_;
         proc_ = nullptr;
     }
@@ -295,126 +104,46 @@ void InpaintWorkerClient::stop_process_locked() {
 
 bool InpaintWorkerClient::ensure_started_locked(std::string& error) {
     if (running_ && proc_ && proc_->alive()) return true;
-    stop_process_locked();
+    stop_process_locked(false);
 
     const char* test_env = std::getenv("CLEARROLL_WORKER_TEST_DRIVER");
     const bool use_test_driver = test_env && std::strcmp(test_env, "1") == 0;
 
-    auto handle = std::make_unique<ProcessHandle>();
-#ifdef _WIN32
-    SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
-
-    HANDLE child_stdin_rd = nullptr, child_stdin_wr = nullptr;
-    HANDLE child_stdout_rd = nullptr, child_stdout_wr = nullptr;
-    if (!CreatePipe(&child_stdin_rd, &child_stdin_wr, &sa, 0) ||
-        !CreatePipe(&child_stdout_rd, &child_stdout_wr, &sa, 0)) {
-        if (child_stdin_rd) CloseHandle(child_stdin_rd);
-        if (child_stdin_wr) CloseHandle(child_stdin_wr);
-        if (child_stdout_rd) CloseHandle(child_stdout_rd);
-        if (child_stdout_wr) CloseHandle(child_stdout_wr);
-        error = "failed to create smart worker pipes (" + detail::win32_error() + ")";
+    auto handle = std::make_unique<InpaintWorkerProcess>();
+    if (!handle->spawn(worker_exe_path_, use_test_driver, error)) {
         status_ = error;
         return false;
     }
-    SetHandleInformation(child_stdin_wr, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(child_stdout_rd, HANDLE_FLAG_INHERIT, 0);
 
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = child_stdin_rd;
-    si.hStdOutput = child_stdout_wr;
-    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    // Handshake: send `hello` frame and verify protocol v1 within a bounded timeout.
+    const uint32_t handshake_ms =
+        read_timeout_env_ms("CLEARROLL_INPAINT_HANDSHAKE_TIMEOUT_MS", kDefaultHandshakeTimeoutMs, 50u, 120000u);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(handshake_ms);
 
-    std::wstring cmd = quote_win_arg(detail::utf8_fs(worker_exe_path_).wstring());
-    if (use_test_driver) cmd += L" --test-driver";
-    PROCESS_INFORMATION pi{};
-    const BOOL ok = CreateProcessW(
-        detail::utf8_fs(worker_exe_path_).c_str(),
-        cmd.data(),
-        nullptr,
-        nullptr,
-        TRUE,
-        CREATE_NO_WINDOW,
-        nullptr,
-        nullptr,
-        &si,
-        &pi);
-    CloseHandle(child_stdin_rd);
-    CloseHandle(child_stdout_wr);
-    if (!ok) {
-        CloseHandle(child_stdin_wr);
-        CloseHandle(child_stdout_rd);
-        error = "failed to start smart inpaint worker (" + detail::win32_error() + ")";
-        status_ = error;
-        return false;
-    }
-    CloseHandle(pi.hThread);
-    handle->process = pi.hProcess;
-    handle->stdin_wr = child_stdin_wr;
-    handle->stdout_rd = child_stdout_rd;
-#else
-    int in_pipe[2] = {-1, -1};
-    int out_pipe[2] = {-1, -1};
-    if (::pipe(in_pipe) != 0 || ::pipe(out_pipe) != 0) {
-        if (in_pipe[0] >= 0) { ::close(in_pipe[0]); ::close(in_pipe[1]); }
-        if (out_pipe[0] >= 0) { ::close(out_pipe[0]); ::close(out_pipe[1]); }
-        error = "failed to create smart worker pipes";
-        status_ = error;
-        return false;
-    }
-    const pid_t child = ::fork();
-    if (child < 0) {
-        ::close(in_pipe[0]); ::close(in_pipe[1]);
-        ::close(out_pipe[0]); ::close(out_pipe[1]);
-        error = "failed to fork smart inpaint worker";
-        status_ = error;
-        return false;
-    }
-    if (child == 0) {
-        ::dup2(in_pipe[0], STDIN_FILENO);
-        ::dup2(out_pipe[1], STDOUT_FILENO);
-        ::close(in_pipe[0]); ::close(in_pipe[1]);
-        ::close(out_pipe[0]); ::close(out_pipe[1]);
-        if (use_test_driver) {
-            char* argv[] = {const_cast<char*>(worker_exe_path_.c_str()), const_cast<char*>("--test-driver"), nullptr};
-            ::execv(worker_exe_path_.c_str(), argv);
-        } else {
-            char* argv[] = {const_cast<char*>(worker_exe_path_.c_str()), nullptr};
-            ::execv(worker_exe_path_.c_str(), argv);
-        }
-        ::_exit(127);
-    }
-    ::close(in_pipe[0]);
-    ::close(out_pipe[1]);
-    handle->pid = child;
-    handle->stdin_fd = in_pipe[1];
-    handle->stdout_fd = out_pipe[0];
-#endif
-
-    // Handshake: send `hello` frame and verify protocol v1.
     const uint32_t hello_id = ++handle->next_id;
     spk::Json hello = spk::Json::object();
     hello.set("id", spk::Json(double(hello_id)));
     hello.set("method", spk::Json(std::string("hello")));
     hello.set("params", spk::Json::object());
     if (!handle->send_frame(hello, nullptr, 0)) {
-        handle->shutdown_graceful();
+        handle->terminate_now();
         error = "failed writing hello to smart inpaint worker";
         status_ = error;
         return false;
     }
     spk::Json reply;
     std::vector<uint8_t> reply_payload;
-    if (!handle->recv_frame(reply, reply_payload, error)) {
-        handle->shutdown_graceful();
+    const RecvStatus st = handle->recv_frame(reply, reply_payload, deadline, nullptr, error);
+    if (st != RecvStatus::Ok) {
+        handle->terminate_now();
+        if (st == RecvStatus::TimedOut) {
+            error = "smart inpaint worker handshake timed out after " + std::to_string(handshake_ms) + " ms";
+        }
         status_ = error;
         return false;
     }
     if (!reply.at("ok").as_bool(false) || reply.at("result").at("protocol").as_int(0) != 1) {
-        handle->shutdown_graceful();
+        handle->terminate_now();
         error = "smart inpaint worker handshake rejected";
         status_ = error;
         return false;
@@ -467,6 +196,11 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
     }
 
     const auto started = std::chrono::steady_clock::now();
+    const uint32_t timeout_ms = req.timeout_ms > 0
+        ? req.timeout_ms
+        : read_timeout_env_ms("CLEARROLL_INPAINT_TIMEOUT_MS", kDefaultInpaintTimeoutMs, 100u, 600000u);
+    const auto deadline = started + std::chrono::milliseconds(timeout_ms);
+
     const uint32_t req_id = ++proc_->next_id;
     spk::Json params = spk::Json::object();
     params.set("width", spk::Json(double(req.width)));
@@ -493,7 +227,7 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
     std::memcpy(payload.data() + rgb_bytes, req.mask.data(), mask_bytes);
 
     if (!proc_->send_frame(q, payload.data(), payload.size())) {
-        stop_process_locked();
+        stop_process_locked(true);
         error = "failed sending inpaint request to smart worker";
         status_ = error;
         return false;
@@ -501,18 +235,38 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
 
     while (true) {
         if (req.cancel_flag && req.cancel_flag->load(std::memory_order_relaxed)) {
-            stop_process_locked();
+            stop_process_locked(true);
             error = "inpaint request cancelled";
             status_ = "cancelled";
             return false;
         }
         spk::Json resp;
         std::vector<uint8_t> resp_payload;
-        if (!proc_->recv_frame(resp, resp_payload, error)) {
-            stop_process_locked();
+        const RecvStatus st = proc_->recv_frame(resp, resp_payload, deadline, req.cancel_flag, error);
+        if (st == RecvStatus::TimedOut) {
+            stop_process_locked(true);
+            error = "smart inpaint worker timed out after " + std::to_string(timeout_ms) + " ms";
             status_ = error;
+            std::fprintf(stderr, "clearroll-host error: %s (worker terminated)\n", error.c_str());
+            std::fflush(stderr);
             return false;
         }
+        if (st == RecvStatus::Cancelled) {
+            stop_process_locked(true);
+            error = "inpaint request cancelled";
+            status_ = "cancelled";
+            std::fprintf(stderr, "clearroll-host info: smart inpaint cancelled; worker terminated\n");
+            std::fflush(stderr);
+            return false;
+        }
+        if (st != RecvStatus::Ok) {
+            stop_process_locked(true);
+            status_ = error;
+            std::fprintf(stderr, "clearroll-host error: smart inpaint IPC error: %s\n", error.c_str());
+            std::fflush(stderr);
+            return false;
+        }
+
         const std::string ev = resp.at("event").as_string();
         if (ev == "progress") {
             if (req.on_progress) {
@@ -531,7 +285,7 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
             status_ = error;
             std::fprintf(stderr, "clearroll-host error: smart inpaint failed: %s\n", error.c_str());
             std::fflush(stderr);
-            if (!proc_->alive()) stop_process_locked();
+            if (!proc_->alive()) stop_process_locked(true);
             return false;
         }
         if (resp_payload.size() != rgb_bytes) {
@@ -557,7 +311,7 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
 
 void InpaintWorkerClient::shutdown() {
     std::lock_guard<std::mutex> lock(mutex_);
-    stop_process_locked();
+    stop_process_locked(false);
     if (!worker_exe_path_.empty() && !default_model_path_.empty()) {
         status_ = "stopped";
     }
@@ -569,7 +323,7 @@ void InpaintWorkerClient::unload_if_idle(std::chrono::seconds max_idle) {
     if (max_idle <= std::chrono::seconds::zero() ||
         (last_used_ != std::chrono::steady_clock::time_point{} &&
          std::chrono::steady_clock::now() - last_used_ >= max_idle)) {
-        stop_process_locked();
+        stop_process_locked(false);
         status_ = "stopped (idle)";
     }
 }
@@ -586,6 +340,7 @@ spk::Json InpaintWorkerClient::status_json() const {
     const bool alive = running_ && proc_ && proc_->alive();
     j.set("configured", spk::Json(configured));
     j.set("running", spk::Json(alive));
+    j.set("job_object", spk::Json(alive && proc_->has_job_object()));
     j.set("worker_path", spk::Json(worker_exe_path_));
     j.set("cli_path", spk::Json(default_cli_path_));
     j.set("model_path", spk::Json(default_model_path_));
