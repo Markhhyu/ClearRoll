@@ -57,7 +57,7 @@ fn allowed_redirect_url(origin: &Url, target: &Url) -> bool {
     {
         return target
             .host_str()
-            .is_some_and(|host| GITHUB_REDIRECT_HOSTS.iter().any(|allowed| *allowed == host));
+            .is_some_and(|host| GITHUB_REDIRECT_HOSTS.contains(&host));
     }
     false
 }
