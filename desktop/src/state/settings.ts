@@ -84,6 +84,9 @@ export interface Settings extends NewPhotoDefaults {
   filmEdgeBodySeed: number;
   collapsedSections: Record<string, boolean>;
   lastFolder: string | null;
+  /** The library's last scope: `''` (unset), `all`, `folder:<path>`,
+   *  `collection:<id>` or `smart:<id>`. Boot resolves it against the catalogue. */
+  libraryScope: string;
   /** Folders opened most recently, newest first (File › Open Recent). */
   recentFolders: string[];
   settingsPage: 'general' | 'rendering' | 'memory' | 'diagnostics' | 'agents' | 'packs';
@@ -130,6 +133,7 @@ export const SETTINGS_DEFAULT: Settings = {
   filmEdgeBodySeed: 0,
   collapsedSections: {},
   lastFolder: null,
+  libraryScope: '',
   recentFolders: [],
   settingsPage: 'general',
   aiEpPreference: 'auto',
@@ -180,6 +184,8 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     }
     if (typeof s.aiSmartCliPath !== 'string') s.aiSmartCliPath = '';
     if (typeof s.aiSmartModelPath !== 'string') s.aiSmartModelPath = '';
+    if (typeof s.libraryScope !== 'string') s.libraryScope = '';
+    else s.libraryScope = s.libraryScope.slice(0, 4096);
     s.recentFolders = (Array.isArray(s.recentFolders) ? s.recentFolders : [])
       .filter((p): p is string => typeof p === 'string' && p.length > 0).slice(0, RECENT_FOLDERS_MAX);
     return s;
