@@ -250,4 +250,47 @@ describe('RetouchSection', () => {
     expect(badge.textContent).toContain('1 stroke');
     expect(badge.className).toContain('is-smart');
   });
+
+  it('paints without mutating sessionStore on every pointermove and commits decimated stroke on pointerup', async () => {
+    await act(async () => {
+      sessionStore.setState({ retouchActive: true });
+      root.render(
+        <RetouchOverlay
+          left={0}
+          top={0}
+          width={400}
+          height={300}
+          geometry={{ crop: { x: 0, y: 0, width: 1, height: 1 }, angle: 0, quarterTurns: 0, flipH: false, flipV: false, aspect: 'free', lockedRatio: null, intendedSize: null }}
+          sourceSize={{ width: 800, height: 600 }}
+        />,
+      );
+    });
+    const overlay = div.querySelector('[data-testid=retouch-overlay]') as HTMLDivElement;
+    overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) });
+
+    let storeUpdatesDuringMove = 0;
+    const unsub = sessionStore.subscribe(() => { storeUpdatesDuringMove += 1; });
+
+    await act(async () => {
+      overlay.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 40, clientY: 50 }));
+      for (let i = 1; i <= 40; i++) {
+        overlay.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 40 + i, clientY: 50 + i * 0.5 }));
+      }
+    });
+    expect(storeUpdatesDuringMove).toBe(0);
+    expect(sessionStore.getState().retouchDraft.strokes).toHaveLength(0);
+    const cursor = div.querySelector('[data-testid=retouch-cursor]') as HTMLDivElement;
+    expect(cursor.style.transform).toContain('translate3d(');
+
+    await act(async () => {
+      overlay.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 80, clientY: 70 }));
+    });
+    unsub();
+
+    const strokes = sessionStore.getState().retouchDraft.strokes;
+    expect(strokes).toHaveLength(1);
+    // 40 1-px moves were decimated down instead of storing all 41 points, while keeping endpoints.
+    expect(strokes[0]!.points.length).toBeGreaterThan(2);
+    expect(strokes[0]!.points.length).toBeLessThan(25);
+  });
 });
