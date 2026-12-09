@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -460,6 +461,8 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
     }
 
     if (!ensure_started_locked(error)) {
+        std::fprintf(stderr, "clearroll-host error: smart inpaint worker start failed: %s\n", error.c_str());
+        std::fflush(stderr);
         return false;
     }
 
@@ -526,12 +529,16 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
             const std::string msg = resp.at("error").at("message").as_string();
             error = msg.empty() ? "smart worker inpaint failed" : msg;
             status_ = error;
+            std::fprintf(stderr, "clearroll-host error: smart inpaint failed: %s\n", error.c_str());
+            std::fflush(stderr);
             if (!proc_->alive()) stop_process_locked();
             return false;
         }
         if (resp_payload.size() != rgb_bytes) {
             error = "smart worker returned unexpected pixel payload size";
             status_ = error;
+            std::fprintf(stderr, "clearroll-host error: %s\n", error.c_str());
+            std::fflush(stderr);
             return false;
         }
         out.rgb_srgb.resize(pixels * 3u);
@@ -541,6 +548,9 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
         out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         last_used_ = std::chrono::steady_clock::now();
         status_ = "ready (" + out.backend_used + ")";
+        std::fprintf(stderr, "clearroll-host info: smart inpaint %ux%u via %s in %.0f ms\n",
+                     req.width, req.height, out.backend_used.c_str(), out.elapsed_ms);
+        std::fflush(stderr);
         return true;
     }
 }

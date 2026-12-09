@@ -170,7 +170,8 @@ void respond_error(uint32_t id, const std::string& code, const std::string& mess
     h.set("ok", Json(false));
     h.set("error", std::move(e));
     write_frame(h);
-    log_line(2, "request " + std::to_string(id) + " failed: " + code + ": " + message);
+    const int level = (code == "cancelled") ? 2 : 0;
+    log_line(level, "request #" + std::to_string(id) + " failed: " + code + ": " + message);
 }
 
 void emit_event(Json event) { write_frame(event); }
@@ -3368,7 +3369,7 @@ void dispatch(const Request& q) {
     Json result;
     const std::string& m = q.method;
     const auto dispatch_started = Clock::now();
-    log_line(1, "request " + m + " start");
+    log_line(2, "request #" + std::to_string(q.id) + " " + m + " start");
     if (m == "hello") result = m_hello(q);
     else if (m == "params_schema") result = m_params_schema(q);
     else if (m == "print_lut_catalog") result = m_print_lut_catalog(q);
@@ -3429,8 +3430,11 @@ void dispatch(const Request& q) {
         const std::string runtime_dir = optional_string(q.params, "runtime_dir", "");
         const std::string worker_path = optional_string(q.params, "worker_path", "");
         spkhost::ai::AiRuntime::instance().apply_models_config(specs, runtime_dir, worker_path);
+        const Json caps = spkhost::ai::AiRuntime::instance().capabilities_json();
+        log_line(1, "configure_ai_models: configured=" + std::to_string(specs.size()) +
+                        " smart_worker=" + std::string(caps.at("smart_worker_configured").as_bool(false) ? "ready" : "none"));
         result = Json::object();
-        result.set("ai_runtime", spkhost::ai::AiRuntime::instance().capabilities_json());
+        result.set("ai_runtime", caps);
     }
     else if (m == "configure_ai_runtime") {
         spkhost::ai::AiRuntimeConfig cfg;
@@ -3474,7 +3478,7 @@ void dispatch(const Request& q) {
     else if (m == "retouch_sync") result = m_retouch_sync(q);
     else throw HostError{"unsupported", "unknown method '" + m + "'"};
     respond_ok(q.id, std::move(result), payload.data(), payload.size(), &prewritten_shm);
-    log_line(1, "request " + m + " " + std::to_string(ms_since(dispatch_started)) + " ms");
+    log_line(2, "request #" + std::to_string(q.id) + " " + m + " " + std::to_string(ms_since(dispatch_started)) + " ms");
 }
 
 // --- threads ---------------------------------------------------------------------
@@ -3691,7 +3695,8 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
 void pipeline_encode_export(ExportRendered& rendered) {
     Json r = finish_export_write(rendered, true);
     respond_ok(rendered.id, std::move(r));
-    log_line(1, "request " + rendered.method + " " + std::to_string(ms_since(rendered.started)) + " ms (pipelined)");
+    log_line(2, "request #" + std::to_string(rendered.id) + " " + rendered.method + " " +
+                    std::to_string(ms_since(rendered.started)) + " ms (pipelined)");
 }
 
 bool is_pipelined_export(const Request& q) {
@@ -3773,7 +3778,6 @@ void worker() {
             last_active = Clock::now();
             idle_trimmed = false;
         }
-        log_line(2, q.method + " #" + std::to_string(q.id) + " " + std::to_string(int(ms_since(t0))) + " ms");
     }
 }
 

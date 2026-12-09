@@ -702,7 +702,11 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
     format: viewFormatFor(s, tier, edge) });
   const requestMs = Math.round(performance.now() - renderStarted);
   recordRender({ tier, width: image.width, height: image.height, format: image.format, ms: image.ms, reprinted: image.reprinted, requestMs, at: Date.now() });
-  platform().log('info', 'session: render_view ' + tier + ' ' + image.width + 'x' + image.height + ' request ' + requestMs + ' ms');
+  if (tier === 'full') {
+    platform().log('info', `session: render_view full ${image.width}x${image.height} request ${requestMs} ms`);
+  } else if (requestMs >= 1000) {
+    platform().log('warn', `session: slow render_view ${tier} ${image.width}x${image.height} request ${requestMs} ms`);
+  }
   if (gen === renderScheduler.current && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
   if (gen === renderScheduler.current && get().engineSession === sid) {
     if (tier === 'full' && liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }

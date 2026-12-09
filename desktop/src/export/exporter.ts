@@ -464,7 +464,10 @@ export async function exportFrame(
           const { path, width, height, timings_ms } = res.result;
           if (typeof path !== 'string' || typeof width !== 'number' || typeof height !== 'number' || width <= 0 || height <= 0)
             throw new Error(tz('The engine returned invalid export dimensions.', '引擎返回的导出尺寸无效。'));
-          platform().log('info', `export (${hostFormat(r)}, ${width}x${height}) host ms: ${JSON.stringify(timings_ms ?? {})} · TOTAL ${Math.round(performance.now() - started)}`);
+          const totalMs = Math.round(performance.now() - started);
+          if (!control.transport || totalMs >= 5000) {
+            platform().log('info', `export (${hostFormat(r)}, ${width}x${height}) host ms: ${JSON.stringify(timings_ms ?? {})} · TOTAL ${totalMs}`);
+          }
           return { kind: 'written', path, width, height, carriesEdits: r.format !== 'di' };
         } catch (error) {
           if (!destinationExists(error) || target.overwrite || attempt >= 8) throw error;

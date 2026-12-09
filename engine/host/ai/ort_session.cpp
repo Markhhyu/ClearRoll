@@ -751,7 +751,7 @@ bool OrtSessionWrapper::run_single_float(const float* input_data,
         return false;
     }
     const std::string failed = provider_;
-    std::fprintf(stderr, "ai_runtime (%s): %s inference failed (%s); retrying on CPU\n",
+    std::fprintf(stderr, "clearroll-host warn: ai_runtime (%s): %s inference failed (%s); retrying on CPU\n",
                  log_tag_.c_str(), failed.c_str(), why.c_str());
     std::fflush(stderr);
     std::string rebuild_error;
@@ -897,7 +897,7 @@ bool OrtSessionWrapper::run_multi_float(const std::vector<FloatTensorView>& inpu
         return false;
     }
     const std::string failed = provider_;
-    std::fprintf(stderr, "ai_runtime (%s): %s inference failed (%s); retrying on CPU\n",
+    std::fprintf(stderr, "clearroll-host warn: ai_runtime (%s): %s inference failed (%s); retrying on CPU\n",
                  log_tag_.c_str(), failed.c_str(), why.c_str());
     std::fflush(stderr);
     std::string rebuild_error;
