@@ -230,6 +230,28 @@ public:
         // for A/B diagnostics.
         const char* sync = std::getenv("SPEKTRAFILM_VULKAN_SYNC_DISPATCH");
         sync_dispatch_ = sync && (std::strcmp(sync, "1") == 0 || std::strcmp(sync, "true") == 0);
+        // The batch budget, in dispatched threads. An explicit pixel budget
+        // pins it for tests and A/B runs; otherwise it starts below the
+        // maximum and is learned from measured submits (adapt_batch_budget).
+        if (const char* px = std::getenv("SPEKTRAFILM_VULKAN_BATCH_BUDGET_PX"); px && *px) {
+            const unsigned long long pinned = std::strtoull(px, nullptr, 10);
+            pixel_budget_ = std::clamp<uint64_t>(pinned, kBatchMinPixelWork, kBatchMaxPixelWork);
+            batch_pinned_ = true;
+        } else if (const char* start = std::getenv("SPEKTRAFILM_VULKAN_BATCH_START_PX"); start && *start) {
+            // An unpinned starting budget: adaptation still applies. Tests use
+            // it to exercise the slow-adapter path on a fast card.
+            const unsigned long long value = std::strtoull(start, nullptr, 10);
+            pixel_budget_ = std::clamp<uint64_t>(value, kBatchMinPixelWork, kBatchMaxPixelWork);
+            batch_start_overridden_ = true;
+        }
+        // Otherwise the starting budget is chosen once the adapter is known:
+        // see the tiering after vkGetPhysicalDeviceMemoryProperties.
+        if (const char* target = std::getenv("SPEKTRAFILM_VULKAN_SUBMIT_BUDGET_MS"); target && *target) {
+            const double value = std::strtod(target, nullptr);
+            if (value > 0) submit_target_ms_ = value;
+        }
+        const char* trace = std::getenv("SPEKTRAFILM_VULKAN_BATCH_TRACE");
+        batch_trace_ = trace && *trace && std::strcmp(trace, "0") != 0;
     }
 
     ~VulkanGpu() override {
@@ -377,6 +399,23 @@ public:
             return false;
         }
         vkGetPhysicalDeviceMemoryProperties(physical_, &memory_properties_);
+        // Starting batch budget. A discrete adapter that reports at least
+        // 6 GiB of device-local heap is a modern GPU and keeps the original
+        // 96 M-thread batches from its first submit; everything else -- a
+        // 2 GB Quadro, an integrated GPU, lavapipe -- starts small and earns
+        // its way up, because one oversized submission is a Windows TDR and
+        // the process does not survive to learn from it. VRAM is only a
+        // starting guess: measured submits correct it in either direction.
+        if (!batch_pinned_ && !batch_start_overridden_) {
+            uint64_t heap = 0;
+            for (uint32_t i = 0; i < memory_properties_.memoryHeapCount; ++i) {
+                const VkMemoryHeap& h = memory_properties_.memoryHeaps[i];
+                if (h.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) heap = std::max<uint64_t>(heap, h.size);
+            }
+            const bool modern = properties_.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
+                                heap >= (uint64_t(6) << 30);
+            pixel_budget_ = modern ? kBatchMaxPixelWork : kBatchInitialPixelWork;
+        }
 
         const float priority = 1.0f;
         VkDeviceQueueCreateInfo queue_create{};
@@ -458,6 +497,9 @@ public:
     }
 
     std::string device_name() const override { return properties_.deviceName; }
+    bool device_lost() const override {
+        return device_lost_.load(std::memory_order_acquire);
+    }
     uint64_t device_heap_capacity_bytes() const override {
         if (properties_.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) return 0;
         uint64_t capacity = 0;
@@ -904,13 +946,18 @@ public:
         // Submit immediately when diagnostic sync mode is requested; otherwise
         // keep recording until a readback, flush, or batch safety limit.
         if (sync_dispatch_) return finish_batch(error);
+        // Below the default the budget was learned from a slow submit, so a
+        // long node must not ride to its boundary: cut here instead. At the
+        // default this is false and today's batching is exactly preserved.
+        if (pixel_budget_ < kBatchMaxPixelWork && batch_pixel_work_ >= pixel_budget_)
+            return finish_batch(error);
         return true;
     }
 
     bool node_barrier(std::string& error) override {
         std::lock_guard<std::mutex> lock(dispatch_mutex_);
         if (sync_dispatch_ || batch_dispatches_ >= kBatchMaxDispatches ||
-            batch_pixel_work_ >= kBatchMaxPixelWork) {
+            batch_pixel_work_ >= pixel_budget_) {
             return finish_batch(error);
         }
         return device_usable(error);
@@ -1101,7 +1148,9 @@ private:
         batch_src_stage_ = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
         batch_src_access_ = 0;
         batch_dispatches_ = 0;
-        batch_started_ = diagnostic_start();
+        // Always timed: the submit measurement is what the budget learns
+        // from, and two clock reads per submit are noise beside a fence wait.
+        batch_started_ = Clock::now();
         return true;
     }
 
@@ -1210,13 +1259,40 @@ private:
             }
         }
         batch_inflight_.clear();
+        // What this adapter can finish inside the TDR window, learned from
+        // the submit that just completed rather than from its device name.
+        const double submit_ms =
+            std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+        adapt_batch_budget(submit_ms, dispatches);
         if (transfer_timings_ && started != Clock::time_point{}) {
-            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
             std::fprintf(stderr,
                          "{\"vulkan_batch\":\"submit\",\"dispatches\":%u,\"elapsed_ms\":%.3f}\n",
-                         dispatches, ms);
+                         dispatches, submit_ms);
         }
         return true;
+    }
+
+    // Halves the budget when one submit runs past the target and doubles it
+    // back while submits come back quickly. A pinned budget (tests, A/B) never
+    // adapts. A single-dispatch batch is left alone: it cannot be split, so
+    // shrinking on it would only slow every later batch for nothing.
+    void adapt_batch_budget(double submit_ms, uint32_t dispatches) {
+        if (batch_pinned_ || dispatches < 2) return;
+        uint64_t next = pixel_budget_;
+        if (submit_ms > submit_target_ms_) {
+            next = std::max(kBatchMinPixelWork, pixel_budget_ / 2);
+        } else if (submit_ms < submit_target_ms_ * 0.25) {
+            next = std::min(kBatchMaxPixelWork, pixel_budget_ * 2);
+        }
+        if (next == pixel_budget_) return;
+        pixel_budget_ = next;
+        if (batch_trace_ || transfer_timings_) {
+            std::fprintf(stderr,
+                         "{\"vulkan_batch\":\"budget\",\"pixels\":%llu,\"submit_ms\":%.3f,"
+                         "\"dispatches\":%u}\n",
+                         static_cast<unsigned long long>(pixel_budget_), submit_ms, dispatches);
+            std::fflush(stderr);
+        }
     }
 
     bool allocate_set(ComputePipeline& pipeline, uint32_t bindings, VkDescriptorSet& set, std::string& error) {
@@ -1886,6 +1962,23 @@ private:
     static constexpr uint32_t kBatchBindings = 128 * 16;
     static constexpr uint32_t kBatchMaxDispatches = 96;
     static constexpr uint64_t kBatchMaxPixelWork = 96'000'000ull;
+    // One batch is one vkQueueSubmit plus one fence wait. Windows resets the
+    // GPU (TDR) when a submission holds it for ~2 s (AGENTS.md Trap 36), and
+    // the resulting
+    // VK_ERROR_DEVICE_LOST ends rendering for the process. The budget is
+    // learned from measured submits: it starts below the maximum, halves when
+    // a submit runs long and doubles back while submits stay quick, so a fast
+    // adapter converges on kBatchMaxPixelWork within its first frames and
+    // keeps today's batching, while a slow one submits shorter batches
+    // instead of being reset.
+    static constexpr uint64_t kBatchInitialPixelWork = 8'000'000ull;
+    static constexpr uint64_t kBatchMinPixelWork = 1'000'000ull;
+    static constexpr double kSubmitTargetMs = 1000.0;
+    uint64_t pixel_budget_ = kBatchInitialPixelWork;
+    double submit_target_ms_ = kSubmitTargetMs;
+    bool batch_pinned_ = false;
+    bool batch_start_overridden_ = false;
+    bool batch_trace_ = false;
     static constexpr size_t kInlineArenaBytes = size_t(1) << 20;
     static constexpr size_t kMaxBindings = 16;
     std::unordered_map<std::string, ComputePipeline> pipelines_;

@@ -30,4 +30,5 @@ EXPORTS
     spk_progress
     spk_string_free
     spk_last_error
+    spk_device_lost
     spk_build_info
