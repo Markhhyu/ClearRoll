@@ -50,4 +50,10 @@ SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,
                                const std::string& cache_key = {},
                                const SubjectSource* source = nullptr);
 
+// Converts a semantic model probability map (pw x ph, values in 0..1) into the
+// normalised signed-distance working grid (mw x mh). Exposed for unit testing.
+SubjectMask subject_mask_from_probability(const std::vector<float>& probability,
+                                          uint32_t pw, uint32_t ph,
+                                          uint32_t mw, uint32_t mh);
+
 }  // namespace spkhost

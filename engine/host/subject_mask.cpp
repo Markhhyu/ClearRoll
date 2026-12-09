@@ -61,10 +61,22 @@ constexpr double kSubjectColourRadius = 0.08;
 // The fallback is a centred 60% x 76% ellipse: a typical portrait subject.
 constexpr double kFallbackHalfWidth = 0.30;
 constexpr double kFallbackHalfHeight = 0.38;
-// Area outside this range is not a subject: it is a failed segmentation (or a
-// frame that really is all subject), so fall back to the ellipse.
+// Area outside this range is not a subject for the classical colour matte: it
+// is a failed segmentation (or a frame that really is all subject), so fall
+// back to the ellipse.
 constexpr double kMinAreaFraction = 0.02;
 constexpr double kMaxAreaFraction = 0.88;
+// Semantic neural segmentation (ISNet) can accurately isolate small distant
+// subjects (e.g. an environmental portrait where the person covers ~1% of the
+// frame) as well as tight close-up portraits up to ~95%. Using the colour
+// matte's 2% floor here discarded valid distant subjects and substituted the
+// giant 60% x 76% fallback ellipse.
+constexpr double kModelMinAreaFraction = 0.001;
+constexpr int64_t kModelMinAreaPixels = 16;
+constexpr double kModelMaxAreaFraction = 0.95;
+// Retain secondary connected components that are at least 15% of the primary
+// component so multi-person portraits survive while tiny stray wisps are dropped.
+constexpr double kModelSecondaryComponentFraction = 0.15;
 constexpr float kDistanceInf = 1.0e20f;
 
 struct Lab { float L, a, b; };
@@ -227,8 +239,8 @@ void chamfer(std::vector<float>& dist, uint32_t w, uint32_t h) {
 
 // Turns a model probability map (pw x ph) into the same SDF representation the
 // colour matte produced.  The network already has semantic evidence; this pass
-// only removes the thin, disconnected wisps it leaves around branches and
-// keeps the subject component nearest the frame centre.
+// removes thin disconnected wisps while preserving small distant subjects and
+// multi-subject scenes.
 SubjectMask mask_from_probability(const std::vector<float>& probability, uint32_t pw, uint32_t ph,
                                   uint32_t mw, uint32_t mh) {
     if (pw == 0 || ph == 0 || probability.size() < size_t(pw) * size_t(ph) ||
@@ -273,23 +285,28 @@ SubjectMask mask_from_probability(const std::vector<float>& probability, uint32_
         }
     }
     std::vector<uint8_t> mask(n, 0);
-    for (size_t i = 0; i < n; ++i) mask[i] = smooth[i] >= 0.5f ? 1 : 0;
+    int64_t raw_area = 0;
+    for (size_t i = 0; i < n; ++i) {
+        mask[i] = smooth[i] >= 0.5f ? 1 : 0;
+        raw_area += mask[i];
+    }
 
-    // A 3-px open/close on the 384 px grid (three 3x3 passes) removes the thin
-    // branches and straps that a general saliency model attaches to a person.
-    // Without it the tree behind this frame's subject is graded as foreground.
+    // A single 3x3 open/close removes isolated 1-px wisps and closes pinholes.
+    // Skip the opening pass on small subjects (< 2% of frame) so thin heads and
+    // limbs on distant portraits are not eroded away.
     std::vector<uint8_t> tmp;
-    for (int pass = 0; pass < 3; ++pass) {
+    if (double(raw_area) >= kMinAreaFraction * double(n)) {
         morph3x3(mask, tmp, mw, mh, false);
         morph3x3(tmp, mask, mw, mh, true);
     }
-    for (int pass = 0; pass < 3; ++pass) {
-        morph3x3(mask, tmp, mw, mh, true);
-        morph3x3(tmp, mask, mw, mh, false);
-    }
+    morph3x3(mask, tmp, mw, mh, true);
+    morph3x3(tmp, mask, mw, mh, false);
 
-    // Keep the largest connected component and the one nearest the centre.
+    // Label connected components and retain the primary subject plus any
+    // substantial secondary subjects (e.g. multi-person portraits), dropping
+    // tiny disconnected wisps.
     std::vector<int32_t> labels(n, -1);
+    std::vector<int64_t> comp_areas;
     std::vector<uint32_t> stack;
     int32_t largest = -1;
     int64_t largest_area = 0;
@@ -314,14 +331,23 @@ SubjectMask mask_from_probability(const std::vector<float>& probability, uint32_
                 }
             }
         }
+        comp_areas.push_back(area);
         if (area > largest_area) { largest_area = area; largest = next_label; }
         ++next_label;
     }
-    if (largest < 0) return ellipse_mask(mw, mh);
-    // Keep only the largest object.  The colour matte also kept the component
-    // nearest the centre, but a saliency model can leave a tree trunk there;
-    // after the opening above the person is the largest component.
-    for (size_t i = 0; i < n; ++i) mask[i] = labels[i] == largest ? 1 : 0;
+    if (largest < 0) {
+        std::fprintf(stderr, "clearroll-host warn: subject model mask empty after cleanup; falling back to centre ellipse\n");
+        std::fflush(stderr);
+        return ellipse_mask(mw, mh);
+    }
+    const int64_t min_keep_area = std::max<int64_t>(
+        kModelMinAreaPixels,
+        int64_t(std::llround(double(largest_area) * kModelSecondaryComponentFraction)));
+    for (size_t i = 0; i < n; ++i) {
+        const int32_t lbl = labels[i];
+        const bool keep = lbl >= 0 && (lbl == largest || comp_areas[size_t(lbl)] >= min_keep_area);
+        mask[i] = keep ? 1 : 0;
+    }
 
     // Fill holes that cannot reach the frame edge.
     std::vector<uint8_t> outside(n, 0);
@@ -351,8 +377,13 @@ SubjectMask mask_from_probability(const std::vector<float>& probability, uint32_
 
     int64_t area = 0;
     for (uint8_t v : mask) area += v;
-    if (area <= 0 || double(area) < kMinAreaFraction * double(n) ||
-        double(area) > kMaxAreaFraction * double(n)) {
+    const double area_fraction = double(area) / double(n);
+    if (area < kModelMinAreaPixels || area_fraction < kModelMinAreaFraction ||
+        area_fraction > kModelMaxAreaFraction) {
+        std::fprintf(stderr,
+                     "clearroll-host warn: subject model mask area %.3f%% (%lld/%zu px) outside bounds; falling back to centre ellipse\n",
+                     area_fraction * 100.0, static_cast<long long>(area), n);
+        std::fflush(stderr);
         return ellipse_mask(mw, mh);
     }
 
@@ -769,6 +800,12 @@ std::mutex g_mask_cache_mutex;
 std::unordered_map<std::string, SubjectMask> g_mask_cache;
 constexpr size_t kMaskCacheEntries = 6;
 }  // namespace
+
+SubjectMask subject_mask_from_probability(const std::vector<float>& probability,
+                                          uint32_t pw, uint32_t ph,
+                                          uint32_t mw, uint32_t mh) {
+    return mask_from_probability(probability, pw, ph, mw, mh);
+}
 
 SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,
                                const std::string& cache_key, const SubjectSource* source) {
