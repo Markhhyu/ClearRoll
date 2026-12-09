@@ -452,13 +452,23 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
         const float* model_rgb = source_ready ? source->rgb : rgb;
         const uint32_t model_w = source_ready ? source->width : w;
         const uint32_t model_h = source_ready ? source->height : h;
+        static std::mutex log_mu;
+        static std::string last_logged_error;
         if (model_rgb && predict_subject_probability(model_rgb, model_w, model_h, probability, pw, ph,
-                                                     model_error, source_ready))
+                                                     model_error, source_ready)) {
+            std::lock_guard<std::mutex> lock(log_mu);
+            last_logged_error.clear();
             return mask_from_probability(probability, pw, ph, mw, mh);
-        static bool logged = false;
-        if (!logged && !model_error.empty()) {
-            std::fprintf(stderr, "subject model unavailable: %s\n", model_error.c_str());
-            logged = true;
+        }
+        if (!model_error.empty()) {
+            std::lock_guard<std::mutex> lock(log_mu);
+            if (last_logged_error != model_error) {
+                std::fprintf(stderr,
+                             "clearroll-host warn: subject model unavailable: %s (falling back to colour matte)\n",
+                             model_error.c_str());
+                std::fflush(stderr);
+                last_logged_error = model_error;
+            }
         }
     }
 
@@ -805,6 +815,11 @@ SubjectMask subject_mask_from_probability(const std::vector<float>& probability,
                                           uint32_t pw, uint32_t ph,
                                           uint32_t mw, uint32_t mh) {
     return mask_from_probability(probability, pw, ph, mw, mh);
+}
+
+void clear_subject_mask_cache() {
+    std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
+    g_mask_cache.clear();
 }
 
 SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,

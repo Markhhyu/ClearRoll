@@ -378,16 +378,21 @@ proof and standard photo export use the same ellipse and feather weights.
 Local layers also accept `kind: "subject"` (the wire's numeric kind `2`). The
 host separates the rendered frame into a subject matte and applies the grade
 inside it; `invert: true` applies it outside instead, i.e. on the background.
-The host prefers its optional ISNet ONNX model (run through
-`onnxruntime.dll`, on the DirectML execution provider when that DLL exports it)
+The host prefers its optional ONNX subject segmentation model (IS-Net or
+BiRefNet via `model.json` `mean`/`std`/`activation`/`inputSize`, run through
+`onnxruntime.dll` on the DirectML execution provider when that DLL exports it)
 on a small, display-encoded source view in the same crop and rotation.
 Without the model it falls back to the older colour matte (a
 border-ring background model, a centred foreground seed and morphological
 cleanup), and a failed or implausible mask falls back to a centred ellipse.
 `feather` is the transition width in fractions of the frame's short edge; the
-geometry fields (`x0`/`cx`/`radius`...) are ignored for these layers. The matte
-is built once per frame and crop and cached across local-grade renders, so a
-slider move does not rerun the network.
+geometry fields (`x0`/`cx`/`radius`...) are ignored for these layers. Subject
+layers also accept an optional `strokes` array (same schema as `kind: "brush"`,
+with normalised stroke `radius` in `0.0005..0.5` frame widths evaluated circularly
+in image-pixel aspect on a `<= 1024 px` mask grid) applied sequentially on top
+of the post-`feather`, post-`invert` subject weight so users can add
+(`erase: false`) or subtract (`erase: true`) regions in the visible mask space. The matte is built once per frame and crop and cached
+across local-grade renders, so a slider move does not rerun the network.
 
 `render_view` uses ordinary display conversion. `long_edge`
 limits the final cropped result; zero keeps its native dimensions. The print

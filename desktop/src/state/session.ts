@@ -137,6 +137,8 @@ export interface SessionState extends ViewSliceState, ClipboardState, PagesState
   /** Pinned pack versions this frame names but the disk no longer has. */
   stalePacks: PackRef[];
   developing: boolean;
+  /** True while the host is running first-time AI subject segmentation for the active frame/geometry. */
+  subjectDetecting: boolean;
   status: string;
   lastError: string | null;
   /** A sidecar write is in flight (the status bar dot shows it). */
@@ -190,6 +192,7 @@ const INITIAL: SessionState = {
   badge: null,
   stalePacks: [],
   developing: false,
+  subjectDetecting: false,
   status: '',
   lastError: null,
   savingEdits: false,
@@ -757,8 +760,19 @@ function reportStaleProfiles(stale: PackRef[]) {
 }
 
 let detailedGeneration = -1;
+let pendingPrintOpts: { full?: boolean; longEdge?: number } = {};
+let commitFullPending = false;
+const detectedSubjectKeys = new Set<string>();
+
+function subjectDetectionKey(sid: string, s: Pick<SessionState, 'sidecar' | 'gate' | 'retouchActive' | 'pair' | 'tool'>): string {
+  const bypassFilm = effectiveNoFilm(s);
+  const geometry = s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm);
+  return `${sid}|${JSON.stringify(geometry)}`;
+}
 
 export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}): Promise<void> {
+  pendingPrintOpts = opts;
+  if (opts.full === false) commitFullPending = false;
   renderScheduler.invalidate();
   renderScheduler.clearFull();
   if (get().tool === 'crop' && geometryInNegative(get().sidecar.params, get().gate, get().sidecar.noFilm)) return;
@@ -768,11 +782,14 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
   foregroundWork();
   renderScheduler.inFlight = true;
   let attemptedGen = renderScheduler.current;
+  let lastReqOpts = opts;
   let triggeredFullDecode = false;
   try {
     for (;;) {
       const gen = renderScheduler.current;
       attemptedGen = gen;
+      const reqOpts = pendingPrintOpts;
+      lastReqOpts = reqOpts;
       const current = get();
       if (current.engineSession !== sid) return;
       if (current.tool === 'crop' && geometryInNegative(current.sidecar.params, current.gate, current.sidecar.noFilm)) return;
@@ -826,18 +843,35 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
         }
       }
       const reprint = d.layers.size === 1 && d.layers.has('print');
+      const interactive = reqOpts.full === false;
       const edge = viewLongEdge(s);
-      // Once an image is visible, a detail view must not replace it with the
-      // host's bounded live raster. Keep it visible until the new detail arrives.
-      const detail = hostViews() && !!frameImages.print && pendingFullDecode !== sid
+      // Once an image is visible, a zoom change must not replace it with the
+      // host's bounded live raster. Active slider drags (`full: false`)
+      // deliberately run on the fast live tier so zoomed adjustments stay
+      // responsive (~10-25 ms/frame instead of 350-600 ms 33 MP full readbacks),
+      // then settle back to full detail on release or after quiet.
+      const detail = !interactive && hostViews() && !!frameImages.print && pendingFullDecode !== sid
         && !s.view.fit && s.tool !== 'crop' && !!s.nativeSize
         && (edge === 0 ? Math.max(s.nativeSize.width, s.nativeSize.height) > previewEdge() : edge > previewEdge());
-      const r = await renderForView(sid, detail ? 'full' : 'live', gen, reprint, detail ? edge : opts.longEdge);
-      if (get().engineSession !== sid) return;
+      const hasSubjectMask = (s.sidecar.adjustments.local ?? []).some((l) => l.kind === 'subject');
+      const subjectKey = hasSubjectMask ? subjectDetectionKey(sid, s) : null;
+      const detectingSubject = !!subjectKey && !detectedSubjectKeys.has(subjectKey);
+      if (detectingSubject) {
+        set({ subjectDetecting: true, status: tz('Detecting subject…', '正在识别主体…') });
+      }
+      const r = await renderForView(sid, detail ? 'full' : 'live', gen, reprint, detail ? edge : reqOpts.longEdge);
+      if (subjectKey) {
+        detectedSubjectKeys.add(subjectKey);
+        if (detectedSubjectKeys.size > 64) detectedSubjectKeys.clear();
+      }
+      if (get().engineSession !== sid) {
+        if (get().subjectDetecting) set({ subjectDetecting: false });
+        return;
+      }
       if (gen === renderScheduler.current) {
         frameImages.print = r;
         if (detail) detailedGeneration = gen;
-        set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '' });
+        set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '', subjectDetecting: false });
         noteFirstViewCommitted(sid, r.width, r.height, r.ms);
         if (pendingFullDecode === sid) {
           pendingFullDecode = null;
@@ -850,17 +884,21 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       if (gen === renderScheduler.current) break;
     }
   } catch (e) {
+    if (get().subjectDetecting) set({ subjectDetecting: false });
     if (get().engineSession === sid && attemptedGen === renderScheduler.current) noteError(tz('Render', '渲染'), e);
   } finally {
+    if (get().subjectDetecting) set({ subjectDetecting: false });
     renderScheduler.inFlight = false;
     resumePreviewsWhenIdle();
     // An obsolete failure must neither overwrite the new frame's status nor
     // lose an edit which arrived while that failed request was in flight.
     if ((attemptedGen !== renderScheduler.current || get().engineSession !== sid) && get().engineSession && !get().batchExporting)
-      void requestPrint({ full: opts.full });
+      void requestPrint(pendingPrintOpts);
   }
   if (await resolvePendingPlacement()) return;
-  if (!triggeredFullDecode && (opts.full !== false || detailedGeneration === renderScheduler.current)) scheduleFull();
+  const shouldScheduleFull = commitFullPending || lastReqOpts.full !== false || detailedGeneration === renderScheduler.current;
+  commitFullPending = false;
+  if (!triggeredFullDecode && shouldScheduleFull) scheduleFull();
 }
 
 /** PACKS.md §10.4: the instant card's border belongs to the frame. */
@@ -917,6 +955,20 @@ function scheduleLocalFull() {
   renderScheduler.scheduleLocalFull(() => {
     if (!renderScheduler.inFlight && !get().batchExporting) scheduleFull();
   });
+}
+
+/** Release an interactive slider's live-tier hold so zoomed or fitted views sharpen promptly on pointer-up. */
+export function commitAdjustments(): void {
+  if (!hostViews() || get().batchExporting) return;
+  const wasLocal = renderScheduler.localEditActive;
+  renderScheduler.clearLocalFull();
+  if (!wasLocal) return;
+  if (renderScheduler.inFlight) {
+    commitFullPending = true;
+    return;
+  }
+  commitFullPending = false;
+  scheduleFull();
 }
 
 function scheduleFull() {
@@ -1267,7 +1319,7 @@ export function selectPrintStock(printStock: string) {
 
 /** A Layer 2 edit: reuse the GPU print cache and update the display output. */
 export function setAdjustments(fn: (a: Adjustments) => Adjustments,
-                               opts: { coalesce?: boolean; full?: boolean; longEdge?: number } = {}) {
+                               opts: { coalesce?: boolean; full?: boolean; longEdge?: number; render?: boolean } = {}) {
   adjustments().setAdjustments(fn, opts);
 }
 

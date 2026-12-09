@@ -126,7 +126,12 @@ void AiRuntime::set_task_model(const AiModelSpec& spec) {
         const bool unchanged = entry->has_spec &&
             entry->spec.model_path == spec.model_path &&
             entry->spec.backend == (spec.backend.empty() ? std::string("onnx") : spec.backend) &&
-            entry->spec.runtime_dir == spec.runtime_dir;
+            entry->spec.runtime_dir == spec.runtime_dir &&
+            entry->spec.input_size == spec.input_size &&
+            entry->spec.has_norm == spec.has_norm &&
+            entry->spec.mean == spec.mean &&
+            entry->spec.std == spec.std &&
+            entry->spec.activation == spec.activation;
         entry->spec = spec;
         if (entry->spec.backend.empty()) entry->spec.backend = "onnx";
         entry->has_spec = true;
@@ -228,6 +233,20 @@ bool AiRuntime::has_task_model(const std::string& task) const {
     }
     std::lock_guard<std::mutex> run_lock(entry->run_mutex);
     return entry->has_spec && !entry->spec.model_path.empty();
+}
+
+bool AiRuntime::task_model_spec(const std::string& task, AiModelSpec& out) const {
+    std::shared_ptr<TaskEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = tasks_.find(task);
+        if (it == tasks_.end()) return false;
+        entry = it->second;
+    }
+    std::lock_guard<std::mutex> run_lock(entry->run_mutex);
+    if (!entry->has_spec || entry->spec.model_path.empty()) return false;
+    out = entry->spec;
+    return true;
 }
 
 std::string AiRuntime::task_model_path(const std::string& task) const {

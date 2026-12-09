@@ -185,6 +185,13 @@ export class RenderScheduler {
     return Date.now() < this.localEditUntil;
   }
 
+  /** End an active interactive slider hold so the quiet full frame can settle promptly. */
+  clearLocalFull(): void {
+    if (this.localFullTimer) clearTimeout(this.localFullTimer);
+    this.localFullTimer = null;
+    this.localEditUntil = 0;
+  }
+
   /** Hold the full frame until a local mask edit has been quiet for a while. */
   scheduleLocalFull(run: () => void): void {
     this.localEditUntil = Date.now() + LOCAL_FULL_DELAY_MS;

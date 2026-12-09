@@ -2,6 +2,7 @@
 // and Tier-2 worker coordination for ClearRoll's host.
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <functional>
@@ -25,6 +26,14 @@ struct AiModelSpec {
     std::string pack_id;
     std::string runtime_dir;
     std::string cli_path;    // optional sd-cli binary inside/alongside smart pack
+    // Optional segmentation pre/post-processing overrides (from model.json).
+    // Defaults match IS-Net (1024, mean=0.5, std=1.0, minmax); BiRefNet sets
+    // ImageNet mean/std and activation="sigmoid".
+    int input_size = 0;
+    bool has_norm = false;
+    std::array<float, 3> mean = {0.5f, 0.5f, 0.5f};
+    std::array<float, 3> std = {1.0f, 1.0f, 1.0f};
+    std::string activation;  // "" (auto) | "minmax" | "sigmoid"
 };
 
 struct AiRuntimeConfig {
@@ -58,6 +67,7 @@ public:
                              const std::string& worker_path = {});
 
     bool has_task_model(const std::string& task) const;
+    bool task_model_spec(const std::string& task, AiModelSpec& out) const;
     std::string task_model_path(const std::string& task) const;
     std::string task_backend(const std::string& task) const;
     std::string task_status(const std::string& task) const;

@@ -9,6 +9,7 @@
 // combinations and Return/Enter/Esc/Tab are not typing keys.
 
 import { makePair, setAdjustments, setGeometry, selectRelative, setOriginal, setTool, toggleCompare, undo, redo, zoomStep, zoomTo, zoomToFit, currentFitZoom, copySettings, pasteSettings, selectAllFrames, removeSelectedFrames, sessionStore, setPages, applyCrop, cancelCrop } from '../state/session';
+import { BRUSH_RADIUS_MIN, BRUSH_SLIDER_MAX } from '@shared/localAdjust';
 import { turned } from '@shared/geometry';
 import { openDialog, openFilesDialog, openExport, restartHost } from './actions';
 import { settingsStore } from '../state/settings';
@@ -50,6 +51,29 @@ type Action = () => void;
 function markTargets(): string[] {
   const s = sessionStore.getState();
   return s.picked.length > 0 ? s.picked : (s.selection ? [s.selection] : []);
+}
+
+/** Step active local-mask brush radius with `[` / `]` without triggering a GPU render. */
+function stepActiveBrushRadius(factor: number): void {
+  const s = sessionStore.getState();
+  const id = s.brushMaskId;
+  if (!id) return;
+  const target = (s.sidecar.adjustments.local ?? []).find((l) => l.id === id);
+  if (!target || (target.kind !== 'brush' && target.kind !== 'subject')) return;
+  const clampR = (r: number) => Math.min(BRUSH_SLIDER_MAX, Math.max(BRUSH_RADIUS_MIN, r));
+  if (target.kind === 'subject') {
+    const next = clampR((target.brushRadius ?? 0.015) * factor);
+    setAdjustments((a) => ({
+      ...a,
+      local: (a.local ?? []).map((l) => (l.id === id ? { ...l, brushRadius: next } : l)),
+    }), { coalesce: true, render: false });
+  } else {
+    const next = clampR((target.radius ?? 0.03) * factor);
+    setAdjustments((a) => ({
+      ...a,
+      local: (a.local ?? []).map((l) => (l.id === id ? { ...l, radius: next } : l)),
+    }), { coalesce: true, render: false });
+  }
 }
 
 /** The shortcut table. Keys are `[ctrl+][alt+][shift+]<key>` with `key` lower-cased. */
@@ -107,6 +131,8 @@ export function shortcutTable(): Record<string, Action> {
     y: toggleCompare,
     ',': zoomToFit,
     '.': () => zoomTo(1),
+    '[': () => stepActiveBrushRadius(0.8),
+    ']': () => stepActiveBrushRadius(1.25),
     arrowleft: () => selectRelative(-1),
     arrowright: () => selectRelative(1),
     // The picked frames leave the roll (Lightroom's Delete; the file stays).

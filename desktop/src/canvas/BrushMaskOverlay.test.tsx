@@ -134,4 +134,81 @@ describe('BrushMaskOverlay', () => {
     const next = updater({ ...ADJUSTMENTS_DEFAULT, local: [layer] });
     expect(next.local?.[0]?.strokes?.[0]?.erase).toBe(true);
   });
+
+  it('refines a subject mask using brushRadius/brushFeather independently of subject edge feather', async () => {
+    const layer: LocalAdjustment = {
+      ...createLocalAdjustment('subject'),
+      id: 'subject-1',
+      radius: 0.5,
+      feather: 0.05,
+      brushRadius: 0.06,
+      brushFeather: 0.45,
+      brushErase: true,
+    };
+
+    await act(async () => {
+      root.render(<BrushMaskOverlay layer={layer} left={0} top={0} width={400} height={300} />);
+    });
+
+    const overlay = div.querySelector('[data-testid=brush-overlay]') as HTMLDivElement;
+    const cursor = div.querySelector('[data-testid=brush-cursor]') as HTMLDivElement;
+    // Cursor diameter uses brushRadius (0.06 * 400 * 2 = 48px), not legacy subject radius (0.5 -> 400px).
+    expect(cursor.style.width).toBe('48px');
+    overlay.getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 400, height: 300,
+      right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}),
+    });
+
+    await act(async () => {
+      overlay.dispatchEvent(pointerEvent('pointerdown', 120, 120));
+      for (let i = 1; i <= 15; i += 1) {
+        overlay.dispatchEvent(pointerEvent('pointermove', 120 + i * 2, 120));
+      }
+    });
+    expect(setAdjustmentsMock).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      overlay.dispatchEvent(pointerEvent('pointerup', 160, 120));
+    });
+
+    expect(setAdjustmentsMock).toHaveBeenCalledTimes(1);
+    const [updater] = setAdjustmentsMock.mock.calls[0] as [(a: Adjustments) => Adjustments];
+    const next = updater({ ...ADJUSTMENTS_DEFAULT, local: [layer] });
+    const committed = next.local?.[0]?.strokes?.[0];
+    expect(committed).toBeDefined();
+    expect(committed!.radius).toBe(0.06);
+    expect(committed!.feather).toBe(0.45);
+    expect(committed!.erase).toBe(true);
+  });
+
+  it('preserves ultra-fine 0.0005 brushRadius on committed subject refinement strokes', async () => {
+    const layer: LocalAdjustment = {
+      ...createLocalAdjustment('subject'),
+      id: 'subject-fine',
+      feather: 0.05,
+      brushRadius: 0.0005,
+      brushFeather: 0.3,
+      brushErase: true,
+    };
+
+    await act(async () => {
+      root.render(<BrushMaskOverlay layer={layer} left={0} top={0} width={4000} height={2667} />);
+    });
+
+    const overlay = div.querySelector('[data-testid=brush-overlay]') as HTMLDivElement;
+    const cursor = div.querySelector('[data-testid=brush-cursor]') as HTMLDivElement;
+    // 0.0005 * 4000 * 2 = 4px fine cursor even when zoomed in on a 4000px image.
+    expect(cursor.style.width).toBe('4px');
+    overlay.getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 4000, height: 2667,
+      right: 4000, bottom: 2667, x: 0, y: 0, toJSON: () => ({}),
+    });
+    await act(async () => {
+      overlay.dispatchEvent(pointerEvent('pointerdown', 1000, 1000));
+      overlay.dispatchEvent(pointerEvent('pointerup', 1010, 1000));
+    });
+    const [updater] = setAdjustmentsMock.mock.calls[0] as [(a: Adjustments) => Adjustments];
+    const next = updater({ ...ADJUSTMENTS_DEFAULT, local: [layer] });
+    expect(next.local?.[0]?.strokes?.[0]?.radius).toBe(0.0005);
+  });
 });

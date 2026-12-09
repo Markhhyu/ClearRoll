@@ -49,10 +49,14 @@ export interface LocalAdjustment {
   tint: number;
   highlights: number;
   shadows: number;
-  /** Brush only; absent on the other kinds and on old sidecars. */
+  /** Brush strokes (for `brush` layers) or optional Add/Subtract refinement strokes (for `subject` layers). */
   strokes?: BrushStroke[];
   /** Brush UI mode: new strokes subtract coverage. */
   brushErase?: boolean;
+  /** Refinement brush size for `subject` layers (normalised width fraction, independent of `radius`). */
+  brushRadius?: number;
+  /** Refinement brush softness for `subject` layers (0.05..1, independent of subject edge `feather`). */
+  brushFeather?: number;
 }
 
 export interface LocalGrade {
@@ -123,6 +127,35 @@ function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
+export const BRUSH_RADIUS_MIN = 0.0005;
+export const BRUSH_RADIUS_MAX = 0.3;
+export const BRUSH_SLIDER_MAX = 0.2;
+
+/** Quadratic slider curve: half the track covers 0.05%..5.0% for fine edge work. */
+export function brushSliderToRadius(t: number): number {
+  const u = clamp(t, 0, 1);
+  return BRUSH_RADIUS_MIN + u * u * (BRUSH_SLIDER_MAX - BRUSH_RADIUS_MIN);
+}
+
+export function radiusToBrushSlider(radius: number): number {
+  const r = clamp(radius, BRUSH_RADIUS_MIN, BRUSH_SLIDER_MAX);
+  return Math.sqrt((r - BRUSH_RADIUS_MIN) / (BRUSH_SLIDER_MAX - BRUSH_RADIUS_MIN));
+}
+
+export function formatBrushRadius(radius: number): string {
+  const pct = radius * 100;
+  if (pct < 1) return `${pct.toFixed(2)}%`;
+  if (pct < 5) return `${pct.toFixed(1)}%`;
+  return `${Math.round(pct)}%`;
+}
+
+export function parseBrushRadiusToSlider(text: string): number | null {
+  const cleaned = text.replaceAll('−', '-').replace(',', '.').trim();
+  const n = Number.parseFloat(cleaned);
+  if (!Number.isFinite(n)) return null;
+  return radiusToBrushSlider(clamp(n / 100, BRUSH_RADIUS_MIN, BRUSH_SLIDER_MAX));
+}
+
 function clampBrush(raw: unknown): BrushStroke[] {
   if (!Array.isArray(raw)) return [];
   const out: BrushStroke[] = [];
@@ -140,7 +173,7 @@ function clampBrush(raw: unknown): BrushStroke[] {
     if (!points.length) continue;
     out.push({
       points,
-      radius: clamp(num(o.radius, 0.04), 0.002, 0.5),
+      radius: clamp(num(o.radius, 0.04), BRUSH_RADIUS_MIN, 0.5),
       feather: clamp(num(o.feather, 0.5), 0.01, 1),
       ...(o.erase === true && { erase: true }),
     });
@@ -157,7 +190,7 @@ export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
     y1: clamp(a.y1, -1, 2),
     cx: clamp(a.cx, -1, 2),
     cy: clamp(a.cy, -1, 2),
-    radius: clamp(a.radius, 0.02, 2),
+    radius: a.kind === 'brush' ? clamp(a.radius, BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX) : clamp(a.radius, 0.02, 2),
     ...(a.radiusY !== undefined && { radiusY: clamp(a.radiusY, 0.02, 2) }),
     ...(a.angle !== undefined && { angle: clamp(a.angle, -180, 180) }),
     feather: clamp(a.feather, 0, 2),
@@ -169,7 +202,12 @@ export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
     highlights: clamp(a.highlights, -100, 100),
     shadows: clamp(a.shadows, -100, 100),
     ...(a.kind === 'brush' && { strokes: clampBrush(a.strokes) }),
-    ...(a.kind === 'brush' && a.brushErase === true ? { brushErase: true } : {}),
+    ...(a.kind === 'subject' && Array.isArray(a.strokes) && a.strokes.length > 0 && { strokes: clampBrush(a.strokes) }),
+    ...((a.kind === 'brush' || a.kind === 'subject') && a.brushErase === true ? { brushErase: true } : {}),
+    ...(a.kind === 'subject' && typeof a.brushRadius === 'number' && Number.isFinite(a.brushRadius)
+      ? { brushRadius: clamp(a.brushRadius, BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX) } : {}),
+    ...(a.kind === 'subject' && typeof a.brushFeather === 'number' && Number.isFinite(a.brushFeather)
+      ? { brushFeather: clamp(a.brushFeather, 0.05, 1) } : {}),
   };
 }
 
@@ -211,7 +249,12 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
         highlights: num(o.highlights, 0),
         shadows: num(o.shadows, 0),
         ...(kind === 'brush' && { strokes: clampBrush(o.strokes) }),
-        ...(kind === 'brush' && o.brushErase === true ? { brushErase: true } : {}),
+        ...(kind === 'subject' && Array.isArray(o.strokes) && o.strokes.length > 0 && { strokes: clampBrush(o.strokes) }),
+        ...((kind === 'brush' || kind === 'subject') && o.brushErase === true ? { brushErase: true } : {}),
+        ...(kind === 'subject' && typeof o.brushRadius === 'number' && Number.isFinite(o.brushRadius)
+          ? { brushRadius: o.brushRadius } : {}),
+        ...(kind === 'subject' && typeof o.brushFeather === 'number' && Number.isFinite(o.brushFeather)
+          ? { brushFeather: o.brushFeather } : {}),
       }),
     );
     if (out.length >= 16) break;
@@ -243,19 +286,20 @@ export function maskWeight(a: LocalAdjustment, x: number, y: number, aspect = 1)
   if (a.kind === 'subject') return 1;
   if (a.kind === 'brush') {
     let weight = 0;
+    const invAspect = 1 / Math.max(aspect, 1e-4);
     for (const stroke of a.strokes ?? []) {
       let covered = 0;
-      const r = Math.max(stroke.radius, 0.002);
+      const r = Math.max(stroke.radius, BRUSH_RADIUS_MIN);
       const feather = Math.max(stroke.feather, 0.01) * r;
       for (let i = 0; i < stroke.points.length; ++i) {
         const [px, py] = stroke.points[i]!;
-        covered = Math.max(covered, smooth01((r - Math.hypot(x - px, (y - py) * aspect)) / feather));
+        covered = Math.max(covered, smooth01((r - Math.hypot(x - px, (y - py) * invAspect)) / feather));
         if (i === 0) continue;
         const [qx, qy] = stroke.points[i - 1]!;
-        const vx = px - qx, vy = (py - qy) * aspect;
+        const vx = px - qx, vy = (py - qy) * invAspect;
         const len2 = vx * vx + vy * vy;
-        const t = len2 < 1e-12 ? 0 : clamp(((x - qx) * vx + ((y - qy) * aspect) * vy) / len2, 0, 1);
-        const dx = x - (qx + t * vx), dy = (y - qy) * aspect - t * vy;
+        const t = len2 < 1e-12 ? 0 : clamp(((x - qx) * vx + ((y - qy) * invAspect) * vy) / len2, 0, 1);
+        const dx = x - (qx + t * vx), dy = (y - qy) * invAspect - t * vy;
         covered = Math.max(covered, smooth01((r - Math.hypot(dx, dy)) / feather));
       }
       if (stroke.erase) weight *= 1 - covered;

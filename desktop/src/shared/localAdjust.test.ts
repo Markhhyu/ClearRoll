@@ -2,11 +2,16 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  BRUSH_RADIUS_MIN,
+  brushSliderToRadius,
   createLocalAdjustment,
   decodeLocalAdjustments,
+  formatBrushRadius,
   LOCAL_GRADE_DEFAULT,
   localAdjustmentLabel,
   maskWeight,
+  parseBrushRadiusToSlider,
+  radiusToBrushSlider,
 } from '../shared/localAdjust';
 
 describe('local adjustments', () => {
@@ -82,6 +87,46 @@ describe('local adjustments', () => {
     expect(decoded[1]!.feather).toBe(2);
     expect(decoded[1]!.exposure).toBe(-4);
     expect(decoded[1]!.cx).toBe(2);
+    expect(decoded[0]).not.toHaveProperty('strokes');
+  });
+
+  it('decodes and clamps optional brush add/subtract refinement strokes on subject masks', () => {
+    const [refined] = decodeLocalAdjustments([
+      {
+        kind: 'subject',
+        feather: 0.05,
+        brushErase: true,
+        brushRadius: 9,
+        brushFeather: -1,
+        strokes: [
+          { points: [[0.1, 0.2], [0.3, 0.4]], radius: 0.06, feather: 0.4 },
+          { points: [[0.5, 0.5]], radius: 0.05, feather: 0.5, erase: true },
+        ],
+      },
+    ]);
+    expect(refined!.kind).toBe('subject');
+    expect(refined!.brushErase).toBe(true);
+    expect(refined!.brushRadius).toBe(0.3);
+    expect(refined!.brushFeather).toBe(0.05);
+    expect(refined!.strokes).toHaveLength(2);
+    expect(refined!.strokes![0]!.erase).toBeUndefined();
+    expect(refined!.strokes![1]!.erase).toBe(true);
+
+    // Ultra-fine brush radius (0.0005) survives decode on both subject and brush layers,
+    // and quadratic slider mapping round-trips cleanly with fine display formatting.
+    const [fineSubj, fineBrush] = decodeLocalAdjustments([
+      { kind: 'subject', brushRadius: 0.0005, strokes: [{ points: [[0.5, 0.5]], radius: 0.0005, feather: 0.3 }] },
+      { kind: 'brush', radius: 0.001, strokes: [{ points: [[0.5, 0.5]], radius: 0.001, feather: 0.3 }] },
+    ]);
+    expect(fineSubj!.brushRadius).toBe(BRUSH_RADIUS_MIN);
+    expect(fineSubj!.strokes![0]!.radius).toBe(BRUSH_RADIUS_MIN);
+    expect(fineBrush!.radius).toBe(0.001);
+    expect(brushSliderToRadius(0)).toBe(BRUSH_RADIUS_MIN);
+    expect(brushSliderToRadius(radiusToBrushSlider(0.002))).toBeCloseTo(0.002, 6);
+    expect(formatBrushRadius(0.0005)).toBe('0.05%');
+    expect(formatBrushRadius(0.015)).toBe('1.5%');
+    expect(formatBrushRadius(0.08)).toBe('8%');
+    expect(brushSliderToRadius(parseBrushRadiusToSlider('0.25%')!)).toBeCloseTo(0.0025, 6);
   });
 
   it('leaves subject and background weights to the host and never crashes', () => {

@@ -566,6 +566,95 @@ void test_model_probability_small_and_multi_subjects() {
             "empty neural probability map falls back to centre ellipse");
 }
 
+void test_subject_brush_refinement() {
+    const Image img = make_scene(256, 192);
+    auto make_stroke = [](double x, double y, double radius, bool erase) {
+        spk::Json pt = spk::Json::array();
+        pt.push(spk::Json(x));
+        pt.push(spk::Json(y));
+        spk::Json pts = spk::Json::array();
+        pts.push(std::move(pt));
+        spk::Json s = spk::Json::object();
+        s.set("points", std::move(pts));
+        s.set("radius", spk::Json(radius));
+        s.set("feather", spk::Json(0.2));
+        if (erase) s.set("erase", spk::Json(true));
+        return s;
+    };
+
+    // Subject mask: add stroke on top-left background (0.08, 0.08), erase stroke on subject centre (0.5, 0.5).
+    spk::Json layer = make_layer("subject", false, 0.05, 1.0);
+    spk::Json strokes = spk::Json::array();
+    strokes.push(make_stroke(0.08, 0.08, 0.06, false));
+    strokes.push(make_stroke(0.50, 0.50, 0.06, true));
+    layer.set("strokes", std::move(strokes));
+
+    const std::vector<spkhost::LocalLayer> parsed = parse_layers(make_adjustments(std::move(layer)));
+    require(parsed.size() == 1 && parsed[0].kind == 2 && parsed[0].strokes.size() == 2,
+            "subject layer parses optional refinement strokes");
+    const std::vector<float> out = graded(img, parsed);
+    const double added_bg = recovered_weight(img, out, 20, 15, 1.0);      // (0.08, 0.08)
+    const double erased_center = recovered_weight(img, out, 128, 96, 1.0); // (0.50, 0.50)
+    const double untouched_shoulder = recovered_weight(img, out, 128, 160, 1.0); // (0.50, 0.83)
+    const double untouched_corner = recovered_weight(img, out, 245, 15, 1.0);    // (0.96, 0.08)
+    require(added_bg > 0.85, "subject add stroke raises background corner weight");
+    require(erased_center < 0.10, "subject erase stroke clears subject centre weight");
+    require(untouched_shoulder > 0.85, "untouched subject pixel remains selected");
+    require(untouched_corner < 0.10, "untouched background corner remains excluded");
+
+    // Background mask (invert=true): erase stroke removes from background, add stroke extends onto subject.
+    spk::Json bg_layer = make_layer("subject", true, 0.05, 1.0);
+    spk::Json bg_strokes = spk::Json::array();
+    bg_strokes.push(make_stroke(0.08, 0.08, 0.06, true));  // erase from background
+    bg_strokes.push(make_stroke(0.50, 0.50, 0.06, false)); // add onto subject
+    bg_layer.set("strokes", std::move(bg_strokes));
+    const std::vector<spkhost::LocalLayer> bg_parsed = parse_layers(make_adjustments(std::move(bg_layer)));
+    const std::vector<float> bg_out = graded(img, bg_parsed);
+    require(recovered_weight(img, bg_out, 20, 15, 1.0) < 0.10,
+            "background mask erase stroke removes background corner");
+    require(recovered_weight(img, bg_out, 128, 96, 1.0) > 0.85,
+            "background mask add stroke includes subject centre");
+    require(recovered_weight(img, bg_out, 245, 15, 1.0) > 0.85,
+            "background mask untouched corner stays selected");
+
+    // Ultra-fine brush radius (0.0005..0.005) and exact circular aspect ratio on a 3:2 frame.
+    const Image rect = make_scene(600, 400);
+    spk::Json fine = make_layer("brush", false, 0.2, 1.0);
+    spk::Json fine_strokes = spk::Json::array();
+    fine_strokes.push(make_stroke(0.5, 0.5, 0.01, false));  // 0.01 * 600 = 6 px circle in both X and Y
+    fine.set("strokes", std::move(fine_strokes));
+    const std::vector<spkhost::LocalLayer> fine_parsed = parse_layers(make_adjustments(std::move(fine)));
+    require(fine_parsed[0].strokes[0].radius == 0.01, "fine radius parses");
+    const std::vector<float> fine_out = graded(rect, fine_parsed);
+    // 4 px from centre in X (304, 200) and 4 px in Y (300, 204) must both be inside the 6 px circle;
+    // 8 px from centre in both X (308, 200) and Y (300, 208) must both be outside.
+    require(recovered_weight(rect, fine_out, 304, 200, 1.0) > 0.85, "fine brush covers 4px horizontally");
+    require(recovered_weight(rect, fine_out, 300, 204, 1.0) > 0.85, "fine brush covers 4px vertically (circular)");
+    require(recovered_weight(rect, fine_out, 308, 200, 1.0) < 0.05, "fine brush stops outside 6px horizontally");
+    require(recovered_weight(rect, fine_out, 300, 208, 1.0) < 0.05, "fine brush stops outside 6px vertically");
+
+    // Minimum 0.0005 radius parses without clamping up to 0.002.
+    spk::Json hair = make_layer("brush", false, 0.2, 1.0);
+    spk::Json hair_strokes = spk::Json::array();
+    hair_strokes.push(make_stroke(0.5, 0.5, 0.0005, false));
+    hair.set("strokes", std::move(hair_strokes));
+    const std::vector<spkhost::LocalLayer> hair_parsed = parse_layers(make_adjustments(std::move(hair)));
+    require(std::abs(hair_parsed[0].strokes[0].radius - 0.0005) < 1e-9, "0.0005 minimum stroke radius is preserved");
+
+    // Cache invalidation: clearing the subject mask cache drops stale cached mattes.
+    Image flat;
+    flat.w = 64;
+    flat.h = 48;
+    flat.rgb.assign(size_t(flat.w) * flat.h * 3, 0.18f);
+    const spkhost::SubjectMask cached_a = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h, "hot-swap-key");
+    const spkhost::SubjectMask cached_hit = spkhost::build_subject_mask(flat.rgb.data(), flat.w, flat.h, "hot-swap-key");
+    require(cached_hit.sdf == cached_a.sdf, "cache key returns cached mask before clear");
+    spkhost::clear_subject_mask_cache();
+    const spkhost::SubjectMask after_clear = spkhost::build_subject_mask(flat.rgb.data(), flat.w, flat.h, "hot-swap-key");
+    require(after_clear.w != cached_a.w || after_clear.sdf != cached_a.sdf,
+            "clear_subject_mask_cache evicts stale cached mask");
+}
+
 }  // namespace
 
 int main() {
@@ -573,6 +662,7 @@ int main() {
         test_parse();
         test_subject_scene();
         test_model_probability_small_and_multi_subjects();
+        test_subject_brush_refinement();
         test_determinism();
         test_resolution_independence();
         test_fallbacks();
