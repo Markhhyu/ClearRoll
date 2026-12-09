@@ -140,6 +140,18 @@ export function createRetouchActions(deps: RetouchDeps) {
     });
   }
 
+  function commitRetouchDraftStroke(stroke: RetouchStroke): void {
+    const s = deps.get();
+    if (!s.retouchActive || s.retouchBusy || s.pair || !stroke.points.length) return;
+    deps.set({
+      retouchDraft: {
+        ...s.retouchDraft,
+        strokes: [...s.retouchDraft.strokes, stroke],
+      },
+      retouchError: null,
+    });
+  }
+
   function undoRetouchDraftStroke(): void {
     const s = deps.get();
     if (s.retouchBusy || !s.retouchDraft.strokes.length) return;
@@ -316,6 +328,7 @@ export function createRetouchActions(deps: RetouchDeps) {
     updateRetouchDraft,
     startRetouchDraftStroke,
     appendRetouchDraftPoint,
+    commitRetouchDraftStroke,
     undoRetouchDraftStroke,
     clearRetouchDraft,
     setRetouchHighlight,
