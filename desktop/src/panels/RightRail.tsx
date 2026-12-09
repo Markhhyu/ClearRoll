@@ -2,7 +2,7 @@
 //   Pre-Dev:  Latitude · Input / Camera · Film Format · Scene Placement
 //   Post-Dev: White Balance · Exposure · Curve · Color Balance (Layer 2)
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, SegmentedSwitch, ToggleRow, signed } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
@@ -96,6 +96,7 @@ import {
   withTint,
 } from '@shared/whiteBalance';
 import { CurveEditor } from './CurveEditor';
+import { HueWheel } from './HueWheel';
 import { unsupportedReason } from './gate';
 import { type LatitudeReply, type PlacementSide, placementMessage } from '@shared/latitude';
 import { edgeEffective, edgeFormat } from '@shared/filmEdge';
@@ -1334,7 +1335,11 @@ function ColorBalanceSection() {
   const cb = useSession((s) => shownAdjustments(s).colorBalance);
   const [zone, setZone] = useState<(typeof ZONES)[number]['key']>('master');
   const z = cb[zone];
-  const setZ = (patch: Partial<ColorZone>) => setAdjustments((q) => ({ ...q, colorBalance: { ...q.colorBalance, [zone]: { ...q.colorBalance[zone], ...patch } } }));
+  const setZ = (patch: Partial<ColorZone>, coalesce = false) =>
+    setAdjustments(
+      (q) => ({ ...q, colorBalance: { ...q.colorBalance, [zone]: { ...q.colorBalance[zone], ...patch } } }),
+      coalesce ? { coalesce: true } : undefined,
+    );
   return (
     <Section
       id="colorbalance"
@@ -1357,52 +1362,6 @@ function ColorBalanceSection() {
   );
 }
 const zero: ColorZone = { hue: 0, saturation: 0, luminance: 0 };
-
-/** A small hue/saturation disc: drag to set both (the Mac's ColorWheel, simplified). */
-function HueWheel({ zone, onChange }: { zone: ColorZone; onChange: (z: Partial<ColorZone>) => void }) {
-  const ref = useRef<SVGSVGElement>(null);
-  const R = 46;
-  const set = (e: React.PointerEvent) => {
-    const r = ref.current!.getBoundingClientRect();
-    const dx = e.clientX - (r.left + r.width / 2);
-    const dy = e.clientY - (r.top + r.height / 2);
-    const sat = Math.min(1, Math.hypot(dx, dy) / R);
-    const hue = ((Math.atan2(-dy, dx) * 180) / Math.PI + 360) % 360;
-    onChange({ hue, saturation: sat });
-  };
-  const a = (zone.hue * Math.PI) / 180;
-  return (
-    <div className="row" style={{ justifyContent: 'center' }}>
-      <svg
-        ref={ref}
-        width={R * 2 + 6}
-        height={R * 2 + 6}
-        viewBox={`${-R - 3} ${-R - 3} ${R * 2 + 6} ${R * 2 + 6}`}
-        onPointerDown={(e) => {
-          (e.target as Element).setPointerCapture(e.pointerId);
-          set(e);
-        }}
-        onPointerMove={(e) => e.buttons && set(e)}
-        style={{ cursor: 'crosshair' }}
-      >
-        <defs>
-          <radialGradient id="wheel-fade">
-            <stop offset="0" stopColor="#2d2d2c" stopOpacity="1" />
-            <stop offset="1" stopColor="#2d2d2c" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        <circle r={R} fill="none" stroke="url(#hue)" />
-        {Array.from({ length: 36 }, (_, i) => {
-          const a0 = (i * 10 * Math.PI) / 180;
-          const a1 = ((i + 1) * 10 * Math.PI) / 180;
-          return <path key={i} d={`M0 0 L${R * Math.cos(a0)} ${-R * Math.sin(a0)} A${R} ${R} 0 0 0 ${R * Math.cos(a1)} ${-R * Math.sin(a1)} Z`} fill={`hsl(${i * 10 + 5} 55% 50%)`} />;
-        })}
-        <circle r={R} fill="url(#wheel-fade)" />
-        <circle cx={zone.saturation * R * Math.cos(a)} cy={-zone.saturation * R * Math.sin(a)} r={4} fill="none" stroke="var(--knob)" strokeWidth={1.5} />
-      </svg>
-    </div>
-  );
-}
 
 // -------------------------------------------------------------- Tone Mask
 
