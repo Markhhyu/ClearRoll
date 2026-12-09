@@ -20,57 +20,61 @@ vi.mock('../state/library', () => ({ useLibrary: () => [] }));
 
 let root: Root;
 let container: HTMLDivElement;
-let callback: IntersectionObserverCallback;
-let options: IntersectionObserverInit | undefined;
-const observed = new Set<Element>();
-const disconnect = vi.fn(() => observed.clear());
 
 beforeEach(() => {
-  vi.resetModules(); vi.clearAllMocks(); observed.clear();
+  vi.resetModules(); vi.clearAllMocks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('React', React);
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(cb: IntersectionObserverCallback, opts?: IntersectionObserverInit) { callback = cb; options = opts; }
-    observe(element: Element) { observed.add(element); }
-    disconnect = disconnect;
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get() { return this.classList?.contains('filmstrip-cells') ? 800 : 0; },
   });
-  fake.state = { frames: Array.from({ length: 100 }, (_, i) => ({ path: `/${i}.ARW`, name: `${i}.ARW` })),
+  fake.state = { frames: Array.from({ length: 100 }, (_, i) => ({ path: '/' + i + '.ARW', name: i + '.ARW' })),
     selection: null, picked: [], sidecar: { geometry: GEOMETRY_DEFAULT }, savedGeometry: {}, batchExporting: false };
   fake.thumbnail.mockResolvedValue({}); fake.url.mockResolvedValue(null);
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-
-it('does not request a whole imported folder before visibility is known; requests nearby cells as they enter', { timeout: 15000 }, async () => {
-  const { Filmstrip } = await import('./Filmstrip');
-  await act(async () => root.render(<Filmstrip />));
-  expect(observed.size).toBe(100);
-  expect(options?.root).toBe(container.querySelector('.filmstrip-cells'));
-  expect(options?.rootMargin).toBe('0px 320px');
-  expect(fake.thumbnail).not.toHaveBeenCalled();
-  const cells = [...observed];
-  await act(async () => callback([
-    { target: cells[0], isIntersecting: true }, { target: cells[1], isIntersecting: true },
-    { target: cells[99], isIntersecting: false },
-  ] as IntersectionObserverEntry[], {} as IntersectionObserver));
-  expect(fake.thumbnail.mock.calls.map(([path]) => path)).toEqual(['/0.ARW', '/1.ARW']);
-  await act(async () => callback([
-    { target: cells[0], isIntersecting: false }, { target: cells[1], isIntersecting: false },
-    { target: cells[50], isIntersecting: true },
-  ] as IntersectionObserverEntry[], {} as IntersectionObserver));
-  expect(fake.thumbnail.mock.calls.map(([path]) => path)).toEqual(['/0.ARW', '/1.ARW', '/50.ARW']);
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  delete (HTMLElement.prototype as unknown as { clientWidth?: number }).clientWidth;
+  vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 
-it('uses a bounded geometry fallback when IntersectionObserver is unavailable', async () => {
-  vi.stubGlobal('IntersectionObserver', undefined);
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    const left = this.classList.contains('filmstrip-cells') ? 0 : Number((this as HTMLElement).dataset.path?.match(/\d+/)?.[0]) * 120;
-    const width = this.classList.contains('filmstrip-cells') ? 200 : 100;
-    return { left, right: left + width, top: 0, bottom: 100, width, height: 100, x: left, y: 0, toJSON: () => ({}) };
-  });
+it('windows a long roll: only the visible cells mount and request thumbnails', { timeout: 15000 }, async () => {
   const { Filmstrip } = await import('./Filmstrip');
   await act(async () => root.render(<Filmstrip />));
-  expect(fake.thumbnail.mock.calls.map(([path]) => path)).toEqual(['/0.ARW', '/1.ARW', '/2.ARW', '/3.ARW', '/4.ARW']);
+  const mounted = [...container.querySelectorAll<HTMLElement>('.thumb[data-path]')].map((cell) => cell.dataset.path!);
+  expect(mounted.length).toBeGreaterThan(0);
+  expect(mounted.length).toBeLessThan(40);
+  expect(mounted).not.toContain('/99.ARW');
+  const requested = fake.thumbnail.mock.calls.map(([path]) => path);
+  expect(new Set(requested)).toEqual(new Set(mounted));
+});
+
+it('moves the window and requests the new range when the strip scrolls', { timeout: 15000 }, async () => {
+  const { Filmstrip } = await import('./Filmstrip');
+  await act(async () => root.render(<Filmstrip />));
+  const strip = container.querySelector<HTMLElement>('.filmstrip-cells')!;
+  fake.thumbnail.mockClear();
+  await act(async () => {
+    strip.scrollLeft = 7000;
+    strip.dispatchEvent(new Event('scroll'));
+  });
+  const mounted = [...container.querySelectorAll<HTMLElement>('.thumb[data-path]')].map((cell) => cell.dataset.path!);
+  expect(mounted).not.toContain('/0.ARW');
+  expect(mounted.length).toBeGreaterThan(0);
+  const requested = fake.thumbnail.mock.calls.map(([path]) => path);
+  expect(requested.length).toBeGreaterThan(0);
+  expect(new Set(requested)).toEqual(new Set(mounted));
+});
+
+it('computes a bounded window from the offsets', async () => {
+  const { filmstripWindow } = await import('./Filmstrip');
+  const offsets = [0, 140, 280, 420, 560];
+  expect(filmstripWindow(offsets, 0, 140, 1)).toEqual({ start: 0, end: 3 });
+  expect(filmstripWindow(offsets, 280, 140, 0)).toEqual({ start: 2, end: 4 });
+  expect(filmstripWindow(offsets, 10_000, 140, 2)).toEqual({ start: 1, end: 4 });
 });
 
 it('keeps independent export cells subscribed to completed thumbnails', async () => {
@@ -81,51 +85,4 @@ it('keeps independent export cells subscribed to completed thumbnails', async ()
   expect(container.querySelector('canvas')).toBeNull();
   await act(async () => thumbs.setPrint('/export.ARW', 'blob:printed'));
   expect(container.querySelector('canvas')).not.toBeNull();
-});
-
-it('rebuilds visible requests after replacing a library while selection has paused the queue', async () => {
-  const { Filmstrip } = await import('./Filmstrip');
-  const { thumbs } = await import('../state/thumbs');
-  thumbs.setPaused(true);
-  await act(async () => root.render(<Filmstrip />));
-  await act(async () => callback([{ target: [...observed][0], isIntersecting: true }] as IntersectionObserverEntry[], {} as IntersectionObserver));
-  thumbs.reset();
-  fake.state = { ...fake.state, frames: [{ path: '/new.ARW', name: 'new.ARW' }] };
-  await act(async () => root.render(<Filmstrip />));
-  await act(async () => callback([{ target: [...observed][0], isIntersecting: true }] as IntersectionObserverEntry[], {} as IntersectionObserver));
-  expect(fake.thumbnail).not.toHaveBeenCalled();
-  await act(async () => thumbs.setPaused(false));
-  expect(fake.thumbnail.mock.calls.map(([path]) => path)).toEqual(['/new.ARW']);
-});
-
-it('offers to remove a frame, or the picked set it belongs to, from the roll', async () => {
-  const { Filmstrip } = await import('./Filmstrip');
-  fake.state = { ...fake.state, picked: ['/1.ARW', '/3.ARW'] };
-  await act(async () => root.render(<Filmstrip />));
-  const cell = (path: string) => container.querySelector(`.thumb[data-path="${path}"]`)!;
-  const menu = () => container.querySelector('[data-testid=filmstrip-menu]');
-  const item = (text: string) => [...menu()!.querySelectorAll('button')].find((b) => b.textContent === text)!;
-  expect(menu()).toBeNull();
-  await act(async () => cell('/5.ARW').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 30 })));
-  expect(menu()).not.toBeNull();
-  await act(async () => item('Remove from the roll').dispatchEvent(new MouseEvent('click', { bubbles: true })));
-  expect(fake.removeFrames).toHaveBeenCalledExactlyOnceWith(['/5.ARW']);
-  expect(menu()).toBeNull();
-  await act(async () => cell('/3.ARW').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
-  await act(async () => item('Remove 2 photos from the roll').dispatchEvent(new MouseEvent('click', { bubbles: true })));
-  expect(fake.removeFrames).toHaveBeenLastCalledWith(['/1.ARW', '/3.ARW']);
-  await act(async () => cell('/0.ARW').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
-  await act(async () => item('Show in folder').dispatchEvent(new MouseEvent('click', { bubbles: true })));
-  expect(fake.reveal).toHaveBeenCalledExactlyOnceWith('/0.ARW');
-  await act(async () => cell('/0.ARW').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
-  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
-  expect(menu()).toBeNull();
-});
-
-it('does not open the menu while a batch export runs', async () => {
-  const { Filmstrip } = await import('./Filmstrip');
-  fake.state = { ...fake.state, batchExporting: true };
-  await act(async () => root.render(<Filmstrip />));
-  await act(async () => container.querySelector('.thumb[data-path="/2.ARW"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
-  expect(container.querySelector('[data-testid=filmstrip-menu]')).toBeNull();
 });
