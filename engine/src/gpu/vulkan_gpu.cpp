@@ -1125,8 +1125,11 @@ private:
     void latch_device_lost(VkResult result, const char* operation) {
         if (result != VK_ERROR_DEVICE_LOST) return;
         std::lock_guard<std::mutex> lock(device_lost_mutex_);
-        if (!device_lost_.exchange(true, std::memory_order_acq_rel))
+        if (!device_lost_.exchange(true, std::memory_order_acq_rel)) {
             device_lost_error_ = vk_error(operation, result);
+            std::fprintf(stderr, "clearroll-host error: %s\n", device_lost_error_.c_str());
+            std::fflush(stderr);
+        }
     }
 
     // Caller holds dispatch_mutex_. Opens the reused command buffer on the
@@ -1285,6 +1288,7 @@ private:
             next = std::min(kBatchMaxPixelWork, pixel_budget_ * 2);
         }
         if (next == pixel_budget_) return;
+        const bool shrinking = next < pixel_budget_;
         pixel_budget_ = next;
         if (batch_trace_ || transfer_timings_) {
             std::fprintf(stderr,
@@ -1292,6 +1296,16 @@ private:
                          "\"dispatches\":%u}\n",
                          static_cast<unsigned long long>(pixel_budget_), submit_ms, dispatches);
             std::fflush(stderr);
+        } else if (shrinking) {
+            const auto now = Clock::now();
+            if (last_tdr_warn_ == Clock::time_point{} ||
+                std::chrono::duration_cast<std::chrono::seconds>(now - last_tdr_warn_).count() >= 10) {
+                last_tdr_warn_ = now;
+                std::fprintf(stderr,
+                             "clearroll-host warn: vulkan batch budget reduced to %llu px after %.1f ms submit (%u dispatches)\n",
+                             static_cast<unsigned long long>(pixel_budget_), submit_ms, dispatches);
+                std::fflush(stderr);
+            }
         }
     }
 
@@ -1995,6 +2009,7 @@ private:
     std::atomic<bool> device_lost_{false};
     mutable std::mutex device_lost_mutex_;
     std::string device_lost_error_;
+    Clock::time_point last_tdr_warn_{};
     std::vector<Buffer*> buffers_;
     PoolAudit audit_;
     size_t frame_high_water_ = 0;

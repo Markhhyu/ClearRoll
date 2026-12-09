@@ -184,6 +184,26 @@ fn verify_ai_configuration(request: &Value, reply: &Value) -> Result<(), String>
     Ok(())
 }
 
+/// Map a host stderr line to its Rust log level, supporting both current
+/// `clearroll-host` and legacy `spektralab-host` prefixes.
+fn classify_host_stderr(line: &str) -> log::Level {
+    let rest = line
+        .strip_prefix("clearroll-host ")
+        .or_else(|| line.strip_prefix("spektralab-host "));
+    if let Some(rest) = rest {
+        if rest.starts_with("error:") {
+            return log::Level::Error;
+        }
+        if rest.starts_with("warn:") || rest.starts_with("warning:") {
+            return log::Level::Warn;
+        }
+        if rest.starts_with("debug:") {
+            return log::Level::Debug;
+        }
+    }
+    log::Level::Info
+}
+
 fn validate_hello(result: &Value) -> Result<(), String> {
     match result.get("protocol").and_then(Value::as_u64) {
         Some(HOST_PROTOCOL) => Ok(()),
@@ -420,9 +440,8 @@ impl HostManager {
             tauri::async_runtime::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
-                    if line.starts_with("spektralab-host error:") { log::error!(target:"host", "{line}"); }
-                    else if line.starts_with("spektralab-host debug:") { log::debug!(target:"host", "{line}"); }
-                    else { log::info!(target: "host", "{line}"); }
+                    let level = classify_host_stderr(&line);
+                    log::log!(target: "host", level, "[{}] {line}", me.label);
                     let mut tail = me.stderr_tail.lock().unwrap();
                     if tail.len() >= STDERR_TAIL {
                         tail.pop_front();
@@ -530,9 +549,17 @@ impl HostManager {
                             return;
                         }
                     }
-                    if let Ok((header, _)) = configuration {
-                        if let Some(rt) = header["result"].get("ai_runtime") {
-                            hello["ai_runtime"] = rt.clone();
+                    match &configuration {
+                        Ok((header, _)) => {
+                            if header["ok"] != json!(true) {
+                                let msg = header["error"]["message"].as_str().unwrap_or("unknown error");
+                                log::warn!(target: "host", "[{}] configure_ai_models refused: {msg}", self.label);
+                            } else if let Some(rt) = header["result"].get("ai_runtime") {
+                                hello["ai_runtime"] = rt.clone();
+                            }
+                        }
+                        Err(e) => {
+                            log::warn!(target: "host", "[{}] configure_ai_models failed: {}", self.label, e.message);
                         }
                     }
                 }
@@ -721,7 +748,10 @@ impl HostManager {
             let mut guard = match tokio::time::timeout_at(write_deadline, self.conn.lock()).await {
                 Ok(guard) => guard,
                 // No bytes or pending operation exist yet for this request.
-                Err(_) => return Err(HostError::new("timeout", "waiting to write to the engine host timed out")),
+                Err(_) => {
+                    log::warn!(target: "host", "[{}] {method} timed out waiting for connection lock", self.label);
+                    return Err(HostError::new("timeout", "waiting to write to the engine host timed out"));
+                }
             };
             let Some(conn) = guard.as_mut() else {
                 return Err(HostError::new("not_running", "the engine host is not running"));
@@ -735,6 +765,7 @@ impl HostManager {
         if let Some(e) = write_error {
             // A partial frame may already have reached the child. Kill and
             // reap this generation; do not accidentally stop a new host.
+            log::error!(target: "host", "[{}] writing {method} frame failed ({e}); stopping host generation {generation}", self.label);
             self.stop_generation(Some(generation)).await;
             let code = if e.kind() == std::io::ErrorKind::TimedOut { "timeout" } else { "host_exited" };
             return Err(HostError::new(code, format!("writing to the engine host failed: {e}")));
@@ -748,6 +779,8 @@ impl HostManager {
                 // The caller has stopped waiting, but the host is still
                 // working through its one worker thread. Tell it to drop the
                 // request so the next one is not stuck behind it.
+                let has_cancel = cancel_target.is_some();
+                log::warn!(target: "host", "[{}] {method} timed out after {} s (cancel_sent={has_cancel})", self.label, timeout.as_secs());
                 if let Some(target) = cancel_target {
                     self.cancel_timed_out(target).await;
                 }
@@ -895,6 +928,18 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classify_host_stderr_maps_current_and_legacy_prefixes() {
+        assert_eq!(classify_host_stderr("clearroll-host error: boom"), log::Level::Error);
+        assert_eq!(classify_host_stderr("clearroll-host warn: slow"), log::Level::Warn);
+        assert_eq!(classify_host_stderr("clearroll-host warning: slow"), log::Level::Warn);
+        assert_eq!(classify_host_stderr("clearroll-host debug: detail"), log::Level::Debug);
+        assert_eq!(classify_host_stderr("clearroll-host info: ready"), log::Level::Info);
+        assert_eq!(classify_host_stderr("spektralab-host error: old"), log::Level::Error);
+        assert_eq!(classify_host_stderr("spektralab-host debug: old"), log::Level::Debug);
+        assert_eq!(classify_host_stderr("vulkan dispatch: batched"), log::Level::Info);
+    }
 
     #[test]
     fn hello_must_name_the_protocol_this_app_speaks() {

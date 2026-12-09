@@ -2,8 +2,11 @@ import { useEffect, useState } from 'react';
 import { PillMenu, ToggleRow } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
 import { host } from '../host/client';
+import { poolState } from '../host/pool';
 import { inTauri } from '../host/transport';
 import { platform, type AppPaths } from '../platform';
+import { packPort } from '../ports/packs';
+import { getTelemetrySnapshot } from '../state/telemetry';
 import { tz } from '../i18n';
 import { diagnosticReport } from './diagnosticReport';
 
@@ -39,8 +42,18 @@ export function DiagnosticSettings({ paths, hello, includePaths }: { paths: AppP
   const bundle = () => void action(async () => {
     const path = await platform().pickSave(tz('Save diagnostic bundle', '保存诊断包'), 'ClearRoll-diagnostics.zip', 'zip');
     if (!path) return;
-    const [d, memory] = await Promise.all([host().diagnostics(), host().memoryReport().catch(() => null)]);
-    const result = await platform().diagnosticsSaveBundle(path, diagnosticReport(paths, hello, d, includePaths, memory), includePaths);
+    const [d, memory, pool, packs] = await Promise.all([
+      host().diagnostics(),
+      host().memoryReport().catch(() => null),
+      poolState().catch(() => null),
+      packPort().list().catch(() => null),
+    ]);
+    const summary = diagnosticReport(paths, hello, d, includePaths, memory, {
+      pool,
+      packs,
+      telemetry: getTelemetrySnapshot(),
+    });
+    const result = await platform().diagnosticsSaveBundle(path, summary, includePaths);
     setNotice(`${tz('Saved', '已保存')}: ${result}`);
   });
   return <>

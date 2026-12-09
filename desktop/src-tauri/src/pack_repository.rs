@@ -294,7 +294,10 @@ pub async fn pack_repository_list(app: AppHandle) -> Result<RepositoryPacks, Str
     let Some(repo) = configured_repository()? else { return Ok(RepositoryPacks { configured: false, packs: vec![] }); };
     let root = packs::packs_root(&app)?;
     let client = repo.client()?;
-    let index = repo.get_index(&client).await?;
+    let index = repo.get_index(&client).await.map_err(|e| {
+        log::warn!(target: "packs", "repository index fetch failed: {e}");
+        e
+    })?;
     let packs = tauri::async_runtime::spawn_blocking(move || eligible_packs(index, &repo.index_url, &packs::list(&root)?))
         .await.map_err(|e| e.to_string())??;
     Ok(RepositoryPacks { configured: true, packs })
@@ -317,7 +320,15 @@ async fn pack_repository_install_with_progress(
 ) -> Result<Value, String> {
     let job = InstallJob::register(operation_id)?;
     if let Some(progress) = progress { job.control.set_reporter(move |update| { let _ = progress.send(update); }); }
+    let id_log = id.clone();
+    let ver_log = version.clone();
+    log::info!(target: "packs", "repository pack install started: {id_log}@{ver_log}");
     let result = install_from_repository(app, id, version, job.control.clone()).await;
+    match &result {
+        Ok(_) => log::info!(target: "packs", "repository pack installed: {id_log}@{ver_log}"),
+        Err(e) if e.contains("cancelled") => log::warn!(target: "packs", "repository pack install cancelled: {id_log}@{ver_log}"),
+        Err(e) => log::error!(target: "packs", "repository pack install failed ({id_log}@{ver_log}): {e}"),
+    }
     job.control.finish(result)
 }
 

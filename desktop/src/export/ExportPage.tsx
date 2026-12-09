@@ -332,6 +332,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       // One lane per background host; the runner takes the workspace lease,
       // starts the pool, and releases both before it returns.
       const budget = settingsStore.getState();
+      const batchStarted = performance.now();
       const targets = new ExportTargets();
       const { results } = await runBatch({
         items: prepared,
@@ -381,16 +382,33 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           });
         },
       });
+      let writtenCount = 0;
+      let skippedCount = 0;
+      let failedCount = 0;
+      let cancelledCount = 0;
       for (let index = 0; index < prepared.length; index++) {
         const item = prepared[index]!;
         const outcome = results[index] ?? null;
         if (!outcome) continue;
-        platform().log(outcome.kind === 'failed' ? 'error' : 'info', `export ${baseName(item.path)}: ${JSON.stringify(outcome)}`);
+        if (outcome.kind === 'failed') {
+          failedCount += 1;
+          platform().log('error', `export ${baseName(item.path)}: ${JSON.stringify(outcome)}`);
+        } else if (outcome.kind === 'written') {
+          writtenCount += 1;
+        } else if (outcome.kind === 'skipped') {
+          skippedCount += 1;
+        } else if (outcome.kind === 'cancelled') {
+          cancelledCount += 1;
+        }
         setLog((l) => [...l, { name: baseName(item.path), outcome }]);
         outcomes.push(outcome);
         if (outcome.kind === 'cancelled') break;
         setProgress({ done: ++done, total: paths.length, fraction: 0, stage: null });
       }
+      platform().log(
+        failedCount > 0 ? 'warn' : 'info',
+        `export batch finished: total=${prepared.length} written=${writtenCount} skipped=${skippedCount} failed=${failedCount} cancelled=${cancelledCount} elapsed_ms=${Math.round(performance.now() - batchStarted)}`,
+      );
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       platform().log('error', `export batch: ${message}`);

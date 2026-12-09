@@ -40,6 +40,8 @@ export interface TelemetrySnapshot {
 
 const MAX_RECENT_RENDERS = 30;
 const MAX_RECENT_ERRORS = 50;
+const ERROR_LOG_WINDOW_MS = 60_000;
+const ERROR_LOG_MAX_PER_WINDOW = 20;
 
 let renderer: RendererTelemetry | null = null;
 let lastHistogramGpuAccelerated: boolean | null = null;
@@ -50,6 +52,50 @@ let renderCount = 0;
 let recentRenders: RenderTelemetryEvent[] = [];
 let errorCount = 0;
 let recentErrors: RuntimeErrorEvent[] = [];
+let globalErrorCaptureInstalled = false;
+
+/**
+ * Capture uncaught window errors and unhandled promise rejections into the
+ * bounded in-memory ring buffer and forward rate-limited entries to disk logs.
+ */
+export function installGlobalErrorCapture(onLog?: (message: string) => void): void {
+  if (globalErrorCaptureInstalled || typeof window === 'undefined') return;
+  globalErrorCaptureInstalled = true;
+  let windowStart = 0;
+  let sentInWindow = 0;
+  let suppressed = 0;
+
+  const forward = (kind: RuntimeErrorEvent['kind'], message: string) => {
+    recordRuntimeError(kind, message);
+    if (!onLog) return;
+    const now = Date.now();
+    if (now - windowStart >= ERROR_LOG_WINDOW_MS) {
+      if (suppressed > 0) {
+        onLog(`ui: suppressed ${suppressed} repeated runtime error(s) in the previous minute`);
+        suppressed = 0;
+      }
+      windowStart = now;
+      sentInWindow = 0;
+    }
+    if (sentInWindow < ERROR_LOG_MAX_PER_WINDOW) {
+      sentInWindow += 1;
+      onLog(`ui ${kind}: ${message}`);
+    } else {
+      suppressed += 1;
+    }
+  };
+
+  window.addEventListener('error', (event) => {
+    const loc = event.filename ? ` (${event.filename}:${event.lineno}:${event.colno})` : '';
+    forward('pageerror', `${event.message || String(event.error ?? 'Unknown error')}${loc}`);
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event.reason instanceof Error
+      ? `${event.reason.name}: ${event.reason.message}`
+      : String(event.reason);
+    forward('unhandledrejection', reason);
+  });
+}
 
 export function recordRenderer(info: Omit<RendererTelemetry, 'updatedAt'>): void {
   renderer = { ...info, updatedAt: Date.now() };

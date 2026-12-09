@@ -13,6 +13,8 @@ import { bootLibrary, libraryStore } from './state/library';
 import { bootPresets } from './state/presets';
 import { bootPackBorders } from './state/borders';
 import { EditorWindow } from './windows/EditorWindow';
+import { ErrorBoundary } from './windows/ErrorBoundary';
+import { installGlobalErrorCapture } from './state/telemetry';
 import { installKeys, webviewOwnsMenuKeys } from './windows/keys';
 import { MENU_CHORDS, installMenu, refreshRecentMenu } from './windows/menus';
 import { inTauri } from './host/transport';
@@ -37,6 +39,8 @@ installPoolPort(createTauriPoolPort());
 installSettingsPort(createTauriSettingsPort());
 installCatalogPort(createSqliteCatalogPort());
 installPackPort(createTauriPackPort());
+
+installGlobalErrorCapture((msg) => platform().log('error', msg));
 
 let lastWindowTheme: ThemeId | null = null;
 
@@ -95,7 +99,11 @@ if (import.meta.env.PROD) window.addEventListener('contextmenu', (e) => e.preven
 function App() {
   // Re-render everything on a language change: strings are looked up at render.
   useSettings((s) => s.language);
-  return <EditorWindow />;
+  return (
+    <ErrorBoundary>
+      <EditorWindow />
+    </ErrorBoundary>
+  );
 }
 
 createRoot(document.getElementById('root')!).render(

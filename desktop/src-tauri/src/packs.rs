@@ -1560,7 +1560,23 @@ async fn pack_install_with_progress(
         let builtins = builtin_profile_stocks(&app_clone);
         install_archive_file(&root, Path::new(&path), size, &sha, &path, &builtins, &control)
     }).await.map_err(|e| e.to_string()).and_then(|result| result);
-    if result.is_ok() { crate::sync_segmentation_model(&app); }
+    match &result {
+        Ok(installed) => {
+            log::info!(
+                target: "packs",
+                "pack installed: {}@{}",
+                installed["id"].as_str().unwrap_or("?"),
+                installed["version"].as_str().unwrap_or("?")
+            );
+            crate::sync_segmentation_model(&app);
+        }
+        Err(err) if err.contains("cancelled") => {
+            log::warn!(target: "packs", "local pack install cancelled");
+        }
+        Err(err) => {
+            log::error!(target: "packs", "local pack install failed: {err}");
+        }
+    }
     job.control.finish(result)
 }
 
@@ -1627,10 +1643,15 @@ pub fn pack_set_ignored(app: AppHandle, id: String, version: String, ignored: bo
 #[tauri::command]
 pub fn pack_uninstall(app: AppHandle, id: String, version: Option<String>) -> Result<(), String> {
     let root = packs_root(&app)?;
-    match version {
-        Some(version) => uninstall_version(&root, &id, &version)?,
-        None => uninstall(&root, &id)?,
+    let res = match version.as_deref() {
+        Some(v) => uninstall_version(&root, &id, v),
+        None => uninstall(&root, &id),
+    };
+    match &res {
+        Ok(()) => log::info!(target: "packs", "pack uninstalled: {id} ({:?})", version),
+        Err(e) => log::error!(target: "packs", "pack uninstall failed for {id} ({:?}): {e}", version),
     }
+    res?;
     crate::sync_segmentation_model(&app);
     Ok(())
 }

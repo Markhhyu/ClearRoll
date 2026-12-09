@@ -17,7 +17,7 @@ pub struct Config {
 }
 impl Default for Config {
     fn default() -> Self { Self { level: "info".into(), per_node: false, export_job_log: false,
-        days: 7, megabytes: 100, files: 20, directory: None } }
+        days: 7, megabytes: 50, files: 15, directory: None } }
 }
 impl Config {
     fn validate(&self) -> Result<(), String> {
@@ -56,7 +56,8 @@ fn log_files(dir: &Path) -> Vec<(PathBuf, fs::Metadata)> {
     let mut files = Vec::new();
     if let Ok(rd) = fs::read_dir(dir) { for e in rd.flatten() {
         let p = e.path(); let name = e.file_name().to_string_lossy().to_lowercase();
-        let stem=name.strip_suffix(".log").unwrap_or("");
+        let normalized = name.strip_suffix(".bak").unwrap_or(&name);
+        let stem = normalized.strip_suffix(".log").unwrap_or("");
         let is_app_log = ["clearroll", "spektralab"].into_iter().any(|app_name| {
             let generated = stem.strip_prefix(&format!("{app_name}-")).is_some_and(|s| {
                 let base=s.split('_').next().unwrap_or(""); let parts:Vec<_>=base.split('-').collect();
@@ -113,10 +114,16 @@ pub fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         cleanup_error: Mutex::new(failure), previous_session, marker });
     let handle=app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut skipped_busy: u8 = 0;
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
             if handle.get_webview_window("main").is_none(){break;}
-            if handle.try_state::<crate::AppState>().is_some_and(|s|s.host.is_busy()){continue;}
+            let busy = handle.try_state::<crate::AppState>().is_some_and(|s|s.host.is_busy());
+            if busy && skipped_busy < 4 {
+                skipped_busy += 1;
+                continue;
+            }
+            skipped_busy = 0;
             let app=handle.clone();
             let _=tauri::async_runtime::spawn_blocking(move || {let d=app.state::<Diagnostics>();
                 let result=clean(&d.directory,&d.config.lock().unwrap(),&format!("{}.log",d.prefix),false);
@@ -151,16 +158,142 @@ pub fn diagnostics_clear_logs(d: State<'_, Diagnostics>) -> Result<usize, String
     *d.cleanup_error.lock().unwrap() = result.as_ref().err().cloned(); result
 }
 
-// Unstructured host stderr may contain arbitrary path quoting. Conservatively
-// omit the entire record when names are disabled instead of a partial redaction.
+// Redact local file paths and image/model filenames in place so error codes,
+// timings and HTTP(S) endpoints remain readable in privacy-safe bundles.
+fn redact_line(line: &str) -> String {
+    const EXT: &[&str] = &[
+        ".arw", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".dng", ".rw2", ".orf", ".pef",
+        ".iiq", ".3fr", ".srw", ".x3f", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".exr",
+        ".heic", ".heif", ".avif", ".webp", ".spektrapair", ".spektra", ".cube", ".icc",
+        ".onnx", ".gguf", ".safetensors",
+    ];
+    let bytes = line.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+
+    let is_delim = |b: u8| matches!(b, b' ' | b'\t' | b'"' | b'\'' | b',' | b';' | b')' | b']' | b'}' | b'(' | b'[' | b'{' | b'=');
+    let is_url_at = |pos: usize| {
+        let rest = &line[pos..];
+        rest.starts_with("http://") || rest.starts_with("https://") || rest.starts_with("file://")
+    };
+    let is_drive_path = |pos: usize| {
+        pos + 2 < len
+            && bytes[pos].is_ascii_alphabetic()
+            && bytes[pos + 1] == b':'
+            && (bytes[pos + 2] == b'\\' || bytes[pos + 2] == b'/')
+            && (pos == 0 || is_delim(bytes[pos - 1]) || bytes[pos - 1] == b':')
+    };
+    let is_unc_path = |pos: usize| {
+        pos + 2 < len
+            && bytes[pos] == b'\\'
+            && bytes[pos + 1] == b'\\'
+            && (pos == 0 || is_delim(bytes[pos - 1]))
+    };
+    let is_posix_path = |pos: usize| {
+        pos + 1 < len
+            && bytes[pos] == b'/'
+            && !bytes[pos + 1].is_ascii_whitespace()
+            && bytes[pos + 1] != b'/'
+            && (pos == 0 || matches!(bytes[pos - 1], b' ' | b'\t' | b'"' | b'\'' | b'=' | b'(' | b'['))
+    };
+
+    while i < len {
+        // Preserve quoted local paths as a single `<path>` token even when the path contains spaces.
+        if (bytes[i] == b'"' || bytes[i] == b'\'') && i + 1 < len {
+            let quote = bytes[i];
+            if let Some(rel_end) = line[i + 1..].find(quote as char) {
+                let inner = &line[i + 1..i + 1 + rel_end];
+                let inner_low = inner.to_lowercase();
+                let is_http = inner.starts_with("http://") || inner.starts_with("https://");
+                let has_local_path = !is_http
+                    && (inner.starts_with('/')
+                        || inner.starts_with("\\\\")
+                        || (inner.len() >= 3
+                            && inner.as_bytes()[0].is_ascii_alphabetic()
+                            && inner.as_bytes()[1] == b':'
+                            && (inner.as_bytes()[2] == b'\\' || inner.as_bytes()[2] == b'/')));
+                let has_file_ext = !is_http && EXT.iter().any(|e| inner_low.ends_with(e) || inner_low.contains(&format!("{e}.")));
+                if has_local_path || has_file_ext {
+                    out.push(quote as char);
+                    out.push_str(if has_local_path { "<path>" } else { "<file>" });
+                    out.push(quote as char);
+                    i = i + 1 + rel_end + 1;
+                    continue;
+                }
+            }
+        }
+
+        // Preserve http(s):// URLs intact (do not let `:/` trigger path redaction).
+        if is_url_at(i) && !line[i..].starts_with("file://") {
+            let mut end = i;
+            while end < len && !bytes[end].is_ascii_whitespace() && !matches!(bytes[end], b'"' | b'\'' | b')' | b']' | b'}' | b',') {
+                end += 1;
+            }
+            out.push_str(&line[i..end]);
+            i = end;
+            continue;
+        }
+
+        if line[i..].starts_with("file://") || is_drive_path(i) || is_unc_path(i) || is_posix_path(i) {
+            let mut end = i;
+            while end < len && !bytes[end].is_ascii_whitespace() && !matches!(bytes[end], b'"' | b'\'' | b',' | b';' | b')' | b']' | b'}') {
+                end += 1;
+            }
+            out.push_str("<path>");
+            i = end;
+            continue;
+        }
+
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    // Second pass: catch bare filenames (including spaces, e.g. `failed: secret name.IIQ`)
+    // that carry a known photo/sidecar/model extension.
+    let mut final_out = out;
+    loop {
+        let low = final_out.to_lowercase();
+        let found = EXT.iter().filter_map(|ext| {
+            let mut search_from = 0;
+            while let Some(rel) = low[search_from..].find(ext) {
+                let ext_start = search_from + rel;
+                let ext_end = ext_start + ext.len();
+                let boundary_after = ext_end == low.len()
+                    || !low.as_bytes()[ext_end].is_ascii_alphanumeric();
+                // Skip extensions inside http(s):// URLs.
+                let prefix = &low[..ext_start];
+                let in_url = prefix.rfind(|c: char| c.is_whitespace()).map(|p| &prefix[p + 1..]).unwrap_or(prefix);
+                if boundary_after && !in_url.starts_with("http://") && !in_url.starts_with("https://") {
+                    return Some((ext_start, ext_end));
+                }
+                search_from = ext_end;
+            }
+            None
+        }).min_by_key(|(s, _)| *s);
+
+        let Some((ext_start, ext_end)) = found else { break; };
+        // Walk back to the nearest hard delimiter (`:`, `=`, `"`, `'`, `(`, `[`, `,`, `;`)
+        // so space-containing bare filenames like `failed: secret name.IIQ` are completely masked.
+        let mut start = ext_start;
+        while start > 0 {
+            let b = final_out.as_bytes()[start - 1];
+            if matches!(b, b':' | b'=' | b'"' | b'\'' | b'(' | b'[' | b'{' | b',' | b';' | b'\t') {
+                break;
+            }
+            start -= 1;
+        }
+        while start < ext_start && final_out.as_bytes()[start] == b' ' {
+            start += 1;
+        }
+        final_out.replace_range(start..ext_end, "<file>");
+    }
+    final_out
+}
+
 fn redact_logs(text: &str) -> String {
-    const EXT: &[&str] = &[".arw", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".dng", ".rw2", ".orf", ".pef", ".iiq", ".3fr", ".srw", ".x3f", ".jpg", ".jpeg", ".png", ".tif", ".exr", ".heic", ".heif", ".avif", ".webp", ".spektrapair", ".spektra"];
-    text.lines().map(|line| {
-        let low = line.to_lowercase();
-        if line.contains(":\\") || line.contains(":/") || line.contains("\\\\") || line.contains(" /") || line.contains("\"/") || line.contains("'/") || line.starts_with('/') || EXT.iter().any(|e|low.contains(e)) {
-            "[record containing a local path or image name omitted]\n".to_owned()
-        } else { format!("{line}\n") }
-    }).collect()
+    text.lines().map(|line| format!("{}\n", redact_line(line))).collect()
 }
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -213,7 +346,7 @@ pub async fn diagnostics_save_bundle(app: AppHandle, path: PathBuf, summary: Val
         reject_link_directory(&dir)?;
         let mut entries=vec![("summary.json".into(),summary_bytes),("settings.json".into(),serde_json::to_vec_pretty(&settings).unwrap()),
             ("previous-session.json".into(),serde_json::to_vec_pretty(&previous).unwrap()),
-            ("README.txt".into(),b"ClearRoll Windows diagnostics. Saved locally at the user's request; nothing uploaded. Logs: newest five owned files, last 4 MiB each. With names disabled, whole records containing paths/image names are omitted. No image pixels are included.\n".to_vec())];
+            ("README.txt".into(),b"ClearRoll Windows diagnostics. Saved locally at the user's request; nothing uploaded. Logs: newest five owned files, last 4 MiB each. With names disabled, local paths and image filenames are redacted in place to <path>/<file> while keeping error codes and timings. No image pixels are included.\n".to_vec())];
         for (i,(p,md)) in log_files(&dir).into_iter().take(5).enumerate() {
             let mut f=File::open(&p).map_err(|e|e.to_string())?; let limit=4*1024*1024u64;
             if md.len()>limit {f.seek(SeekFrom::End(-(limit as i64))).map_err(|e|e.to_string())?;}
@@ -282,15 +415,29 @@ pub fn read_recent_logs(dir: &Path, max_lines: usize) -> Result<Value, String> {
         let d=dir();let p=d.join("test.zip");create_whole(&p,&z).unwrap();assert!(create_whole(&p,b"bad").is_err());assert_eq!(fs::read(&p).unwrap(),z);
         if let Some(target)=std::env::var_os("CLEARROLL_DIAGNOSTIC_TEST_ZIP").or_else(||std::env::var_os("SPEKTRALAB_DIAGNOSTIC_TEST_ZIP")) {fs::write(target,&z).unwrap();}fs::remove_dir_all(d).unwrap();
     }
-    #[test] fn disabled_names_drop_whole_path_records() {
-        let redacted=redact_logs("GPU ready\nopening D:/照片/foo.NEF\nfailed: secret name.IIQ\npath=\"/home/me/photo.jpg\"\nrender 250 ms");
-        assert!(!redacted.contains("照片")&&!redacted.contains("secret")&&!redacted.contains("home"));assert!(redacted.contains("render 250 ms"));
+    #[test] fn disabled_names_redact_paths_in_place_and_preserve_errors() {
+        let redacted = redact_logs(
+            "GPU ready\n\
+             opening D:/照片/foo.NEF\n\
+             failed: secret name.IIQ\n\
+             path=\"/home/me/photo.jpg\"\n\
+             open failed (decode_error): D:\\Photos\\Roll1\\IMG_0001.ARW\n\
+             pack fetch https://github.com/Markhhyu/ClearRoll/releases/latest failed (503)\n\
+             render 250 ms",
+        );
+        assert!(!redacted.contains("照片") && !redacted.contains("secret") && !redacted.contains("home") && !redacted.contains("Roll1") && !redacted.contains("IMG_0001"));
+        assert!(redacted.contains("opening <path>"));
+        assert!(redacted.contains("failed: <file>"));
+        assert!(redacted.contains("path=\"<path>\""));
+        assert!(redacted.contains("open failed (decode_error): <path>"));
+        assert!(redacted.contains("https://github.com/Markhhyu/ClearRoll/releases/latest failed (503)"));
+        assert!(redacted.contains("render 250 ms"));
     }
     #[test] fn invalid_settings_rejected() {let mut c=Config::default();assert!(c.validate().is_ok());c.files=0;assert!(c.validate().is_err());}
-    #[test] fn old_rotations_are_evicted_but_active_file_survives() {
+    #[test] fn old_rotations_and_bak_are_evicted_but_active_file_survives() {
         let d=dir();let current="clearroll-1001-1.log";
-        for n in [current,"clearroll-1001-1_2026-10-18_01-00-00.log","clearroll-1000-1.log"]{fs::write(d.join(n),b"log").unwrap();}
-        let c=Config{files:1,..Config::default()};assert_eq!(clean(&d,&c,current,false).unwrap(),2);assert!(d.join(current).exists());fs::remove_dir_all(d).unwrap();
+        for n in [current,"clearroll-1001-1_2026-10-18_01-00-00.log","clearroll-1001-1_2026-10-18_01-00-00.log.bak","clearroll-1000-1.log"]{fs::write(d.join(n),b"log").unwrap();}
+        let c=Config{files:1,..Config::default()};assert_eq!(clean(&d,&c,current,false).unwrap(),3);assert!(d.join(current).exists());fs::remove_dir_all(d).unwrap();
     }
     #[test] fn export_job_log_requires_completed_file_and_preserves_pixels() {
         let d=dir();let p=d.join("output.tiff");let result=json!({"path":p,"width":2,"height":1});

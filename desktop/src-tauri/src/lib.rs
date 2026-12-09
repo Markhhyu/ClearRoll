@@ -152,13 +152,21 @@ fn expand_paths(paths: Vec<String>) -> Vec<files::Entry> {
 #[tauri::command]
 fn sidecar_load(state: State<'_, AppState>, image: String) -> Result<Option<Value>,String> {
     let _lease=state.workspace.enter()?;
-    state.workspace.load(&state.sidecars,&PathBuf::from(image))
+    state.workspace.load(&state.sidecars,&PathBuf::from(&image)).map_err(|e| {
+        log::warn!(target: "sidecar", "sidecar_load failed for {image}: {e}");
+        e
+    })
 }
 
 #[tauri::command]
 fn sidecar_save(state: State<'_, AppState>, image: String, sidecar: Value) -> Result<String, String> {
     let _lease=state.workspace.enter()?;
-    state.workspace.save(&state.sidecars,&PathBuf::from(image), &sidecar).map(|p| p.display().to_string())
+    state.workspace.save(&state.sidecars,&PathBuf::from(&image), &sidecar)
+        .map(|p| p.display().to_string())
+        .map_err(|e| {
+            log::error!(target: "sidecar", "sidecar_save failed for {image}: {e}");
+            e
+        })
 }
 
 #[tauri::command]
@@ -480,9 +488,19 @@ pub fn sync_ai_models(app: &AppHandle) {
         if host.state().get("phase").and_then(Value::as_str) != Some("ready") { continue; }
         let payload = host.ai_models_payload();
         tauri::async_runtime::spawn(async move {
-            let _ = host
+            match host
                 .request("configure_ai_models", payload, Vec::new(), Duration::from_secs(10), None)
-                .await;
+                .await
+            {
+                Ok((header, _)) if header["ok"] == json!(true) => {}
+                Ok((header, _)) => {
+                    let msg = header["error"]["message"].as_str().unwrap_or("unknown error");
+                    log::warn!(target: "ai", "sync_ai_models refused by host: {msg}");
+                }
+                Err(e) => {
+                    log::warn!(target: "ai", "sync_ai_models failed: {}", e.message);
+                }
+            }
         });
     }
 }
@@ -533,11 +551,25 @@ pub fn run() {
                     .header("Access-Control-Allow-Origin", "*")
                     .body(bytes)
                     .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
-                None => tauri::http::Response::builder()
-                    .status(404)
-                    .header("Access-Control-Allow-Origin", "*")
-                    .body(Vec::new())
-                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
+                None => {
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static LAST_404_MS: AtomicU64 = AtomicU64::new(0);
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let prev = LAST_404_MS.load(Ordering::Relaxed);
+                    if now_ms.saturating_sub(prev) >= 5_000
+                        && LAST_404_MS.compare_exchange(prev, now_ms, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+                    {
+                        log::warn!(target: "frame_transport", "spkframe 404 for id={id:?}");
+                    }
+                    tauri::http::Response::builder()
+                        .status(404)
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(Vec::new())
+                        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                }
             }
         })
         .plugin(tauri_plugin_dialog::init())
@@ -551,6 +583,21 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             diagnostics::initialize(&handle)?;
+            let prev_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let loc = info
+                    .location()
+                    .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                    .unwrap_or_else(|| "unknown".into());
+                let msg = info
+                    .payload()
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("<non-string panic>");
+                log::error!(target: "panic", "Rust panic at {loc}: {msg}");
+                prev_hook(info);
+            }));
             if let Some(entries) = migration_summary.lock().unwrap().take() {
                 for entry in entries {
                     match entry.outcome {

@@ -119,6 +119,7 @@ import { settingsStore, type Settings } from '../state/settings';
 import {
   clearRuntimeErrors,
   getTelemetrySnapshot,
+  installGlobalErrorCapture,
   recordRuntimeError,
   type TelemetrySnapshot,
 } from '../state/telemetry';
@@ -614,12 +615,7 @@ let errorHooksInstalled = false;
 function installErrorCapture(): void {
   if (errorHooksInstalled || typeof window === 'undefined') return;
   errorHooksInstalled = true;
-  window.addEventListener('error', (event) => {
-    recordRuntimeError('pageerror', event.message || String(event.error ?? 'Unknown error'));
-  });
-  window.addEventListener('unhandledrejection', (event) => {
-    recordRuntimeError('unhandledrejection', event.reason instanceof Error ? event.reason.message : String(event.reason));
-  });
+  installGlobalErrorCapture();
   const origError = console.error.bind(console);
   console.error = (...args: unknown[]) => {
     try {

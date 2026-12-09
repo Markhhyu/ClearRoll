@@ -92,6 +92,7 @@ import { RetouchOverlay } from './RetouchOverlay';
 import { clampZoom } from '@shared/zoom';
 import { alignLayoutToTexture, cardStrips, computeLayout, type Layout } from './layout';
 import { recordCanvasDraw, recordHistogramSource, recordRenderer } from '../state/telemetry';
+import { platform } from '../platform';
 import { themeSurround } from '@shared/theme';
 
 /** How long a Crop ▸ Auto level request waits for an uncropped print. */
@@ -235,6 +236,10 @@ export function Canvas() {
     if (!c) return;
     let cancelled = false;
     let instance: CanvasRenderer | null = null;
+    const onContextLost = () => platform().log('warn', 'canvas: WebGL context lost');
+    const onContextRestored = () => platform().log('info', 'canvas: WebGL context restored');
+    c.addEventListener('webglcontextlost', onContextLost);
+    c.addEventListener('webglcontextrestored', onContextRestored);
     void createCanvasRenderer(c).then(
       (r) => {
         if (cancelled) {
@@ -245,14 +250,19 @@ export function Canvas() {
         rendererRef.current = r;
         noteTextureLimit(r.maxTexture);
         recordRenderer({ backend: r.backend, displayPrecision: r.displayPrecision, hdrMode: r.hdrMode, maxTexture: r.maxTexture });
+        platform().log('info', `canvas: renderer ready (${r.backend}, precision=${r.displayPrecision}, hdr=${r.hdrMode}, maxTexture=${r.maxTexture})`);
         setRendererReady((v) => v + 1);
       },
       (e: unknown) => {
-        if (!cancelled) setGlError((e as Error).message);
+        const message = e instanceof Error ? e.message : String(e);
+        platform().log('error', `canvas: renderer init failed: ${message}`);
+        if (!cancelled) setGlError(message);
       },
     );
     return () => {
       cancelled = true;
+      c.removeEventListener('webglcontextlost', onContextLost);
+      c.removeEventListener('webglcontextrestored', onContextRestored);
       if (instance) {
         instance.destroy();
         if (rendererRef.current === instance) rendererRef.current = null;
