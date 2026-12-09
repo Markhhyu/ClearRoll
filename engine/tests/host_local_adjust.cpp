@@ -530,12 +530,49 @@ void test_rotated_radial() {
     require(on_minor < 0.05, "45-deg rotated radial minor axis excludes (+dx, -dy)");
 }
 
+void test_model_probability_small_and_multi_subjects() {
+    // Regression: a distant portrait (~1.3% of frame area, off-centre) must keep
+    // its exact neural segmentation rather than falling back to the 60%x76% ellipse.
+    constexpr uint32_t pw = 256, ph = 170;
+    std::vector<float> prob(size_t(pw) * ph, 0.0f);
+    for (uint32_t y = 58; y < 86; ++y) {
+        for (uint32_t x = 152; x < 172; ++x) {
+            prob[size_t(y) * pw + x] = 0.95f;
+        }
+    }
+    const spkhost::SubjectMask small = spkhost::subject_mask_from_probability(prob, pw, ph, 384, 256);
+    require(small.sample(162.0 / pw, 72.0 / ph) > 0.02f, "small distant subject stays foreground");
+    require(small.sample(0.30, 0.50) < -0.05f, "background left of centre is not promoted by ellipse fallback");
+    require(small.sample(0.50, 0.72) < -0.05f, "background below subject is not promoted by ellipse fallback");
+
+    // Multi-person portrait: two substantial components stay, tiny stray wisp drops.
+    std::fill(prob.begin(), prob.end(), 0.0f);
+    for (uint32_t y = 50; y < 120; ++y) {
+        for (uint32_t x = 50; x < 90; ++x) prob[size_t(y) * pw + x] = 0.95f;
+        for (uint32_t x = 160; x < 192; ++x) prob[size_t(y) * pw + x] = 0.95f;
+    }
+    for (uint32_t y = 10; y < 15; ++y) {
+        for (uint32_t x = 10; x < 15; ++x) prob[size_t(y) * pw + x] = 0.95f;
+    }
+    const spkhost::SubjectMask multi = spkhost::subject_mask_from_probability(prob, pw, ph, 384, 256);
+    require(multi.sample(70.0 / pw, 85.0 / ph) > 0.02f, "primary subject stays foreground");
+    require(multi.sample(176.0 / pw, 85.0 / ph) > 0.02f, "secondary subject stays foreground");
+    require(multi.sample(12.0 / pw, 12.0 / ph) < -0.02f, "tiny disconnected wisp is removed");
+
+    // Empty probability map still falls back safely to the centre ellipse.
+    const std::vector<float> empty_prob(size_t(pw) * ph, 0.0f);
+    const spkhost::SubjectMask fallback = spkhost::subject_mask_from_probability(empty_prob, pw, ph, 384, 256);
+    require(fallback.sample(0.5, 0.5) > 0.2f && fallback.sample(0.02, 0.02) < -0.1f,
+            "empty neural probability map falls back to centre ellipse");
+}
+
 }  // namespace
 
 int main() {
     try {
         test_parse();
         test_subject_scene();
+        test_model_probability_small_and_multi_subjects();
         test_determinism();
         test_resolution_independence();
         test_fallbacks();
