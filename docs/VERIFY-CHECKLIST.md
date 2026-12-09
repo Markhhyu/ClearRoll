@@ -56,6 +56,12 @@
    - 节点耗时：`SPEKTRAFILM_NODE_TIMINGS=1`
    - RAW 解码：`SPEKTRAFILM_DECODE_TIMINGS=1`（对照旧装箱加 `SPEKTRAFILM_RAW_LEGACY_PACK=1`）
    - Vulkan 传输：`SPEKTRAFILM_TRANSFER_TIMINGS=1`
+   - Vulkan 批量：`SPEKTRAFILM_VULKAN_BATCH_TRACE=1`（批量变更时打印 `{"vulkan_batch":"budget",...}`）
+
+5. **批量边界与设备丢失（Windows TDR）**：Vulkan 后端的批大小按实测提交耗时自适应——现代独显（≥ 6 GiB 设备本地堆）保持原有 96 M 线程批量，其余从 8 M 起步并自动上下调；设备丢失后宿主以退出码 3 退出，由桌面端监督重启（3 次/120 s），前端重新打开当前帧。已注册 CTest：
+   - `spk_device_lost_api`：`spk_device_lost()` 在注入丢失前后翻转，丢失设备上仍能安全销毁引擎。
+   - `spk_batch_boundary_parity`：同一帧在默认 / 固定 250 k / 1 ms 目标三种批量下输出逐字节一致，并断言批量确实被拆小、小图能增长回 96 M、1 ms 目标下探到 1 M。
+   - 手工诊断：`SPEKTRAFILM_VULKAN_BATCH_BUDGET_PX`（固定批量，测试/A-B 用）、`SPEKTRAFILM_VULKAN_BATCH_START_PX`（非固定起始值）、`SPEKTRAFILM_VULKAN_SUBMIT_BUDGET_MS`（目标提交耗时，默认 1000 ms）。
 
 ### 2. 改动界面或桌面壳（`desktop/`）
 1. **静态检查与单元测试**：

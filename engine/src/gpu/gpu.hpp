@@ -396,6 +396,12 @@ public:
     virtual bool node_barrier(std::string& error) { return flush(error); }
     virtual bool flush(std::string& error) = 0;
 
+    // True once the backend has latched a lost device (VK_ERROR_DEVICE_LOST):
+    // every later allocation, transfer, dispatch and flush fails with the
+    // stored diagnosis, and only cleanup succeeds. The host reads this to
+    // restart the engine instead of answering errors on a dead device.
+    virtual bool device_lost() const { return false; }
+
     // A texture over `b`'s memory, RGBA16Unorm, `width` x `height`, rows
     // `row_stride_px` pixels apart. Zero copy, and returned **+1: the caller
     // owns it**.

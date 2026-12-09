@@ -135,6 +135,7 @@ cd desktop && npm run dev
 - **Trap 33（单元测试全绿 ≠ 所有界面表面一致）**：规则——**每一个展示照片的表面（画布、导航器、直方图、导出、胶片条裁切框）都必须与画布当前裁切和旋转一致**。新增展示表面或读数必须在 `desktop/src/shared/surfaces.test.ts` 中加裁切 + 90° 旋转对照用例。
 - **Trap 34（批量导出期间锁定当前帧切换）**：任何会替用户切换或修改当前打开帧的新入口，必须检查 store 中的 `batchExporting` 锁（见 `desktop/src/state/session.ts`、`filmActions.ts`、`geometry.ts`、`history.ts`、`clipboard.ts`）；但批次内部 `select` 本身不能被锁。
 - **Trap 35（Sidecar 存在 AppData，绝不写进原图目录）**：编辑记录由 `desktop/src-tauri/src/files.rs` 存在 `%APPDATA%\app.clearroll.desktop\Sidecars\<name>-<sha256[:16]>.spektra.json`（含文件指纹防重命名丢失；首次启动由 `legacy_migration.rs` 自动从旧 `app.spektralab.desktop` 迁移），仅在首次读取时迁移原图旁旧 `.spektra.json`。应用除用户导出外绝不往照片目录写文件。
+- **Trap 36（一次 `vkQueueSubmit` 就是 TDR 的计时单位）**：Windows 默认 2 s 内没完成的提交会复位 GPU，此后进程内的 Vulkan 设备永久丢失（`VK_ERROR_DEVICE_LOST`），宿主只能退出、由桌面端监督重启。批量上限必须按**实测提交耗时**自适应（`vulkan_gpu.cpp::adapt_batch_budget`），慢卡（< 6 GiB 设备本地堆或非独显）从 8 M 线程起步；不要改回固定 96 M，也不要删掉 `dispatch()` 里的预算切分——2026-12 的 Quadro K620 全尺寸渲染必丢设备就是它。
 
 **已归档的历史编号（仅留号保引用，不再生效）：**
 - `3 / 4 / 5 / 10`：旧 Python / Numba / MLX / skimage 历史；`14`：旧 macOS bundle 资源回退（见第二节宿主查找顺序）；`25`：Swift `@Observable didSet` 递归；`29`：macOS `kCGImageDestinationEmbedThumbnail`。

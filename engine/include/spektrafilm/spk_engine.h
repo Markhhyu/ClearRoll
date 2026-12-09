@@ -407,6 +407,13 @@ void spk_string_free(char* s);
  * nothing has failed. Valid until the next failed call on this thread. */
 const char* spk_last_error(spk_engine* engine);
 
+/* Non-zero once this engine's GPU device has been lost (a Windows TDR, a
+ * driver fault): every later allocation, transfer and render fails with the
+ * latched diagnosis, and only releasing objects still works. Recovery is a
+ * new engine, so a host that sees this should exit and let its supervisor
+ * start a fresh process rather than keep answering errors. */
+int spk_device_lost(spk_engine* engine);
+
 /* Build identity, for `capabilities.backend` and for a human reading a bug
  * report: version, git-ish build stamp, the Metal math mode the kernels were
  * compiled with, and whether the fast-math probe agreed with it. */

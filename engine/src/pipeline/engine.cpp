@@ -691,6 +691,10 @@ const char* spk_last_error(spk_engine* engine) {
     return g_error.c_str();
 }
 
+int spk_device_lost(spk_engine* engine) {
+    return engine && engine->gpu && engine->gpu->device_lost() ? 1 : 0;
+}
+
 void spk_string_free(char* s) { std::free(s); }
 
 spk_engine* spk_engine_create(const char* resources_dir, void* device) {
@@ -1702,6 +1706,14 @@ spk_status spk_render(spk_session* session, const char* tier, spk_result* out) {
 }
 
 }  // extern "C"
+
+// Test-only: the backend behind an engine, so `device_lost_api` can latch a
+// loss without provoking a GPU reset. Declared in tests/engine_test_hooks.hpp;
+// the engine itself never calls it. C++ linkage, so it must sit outside the
+// extern "C" block the ABI lives in.
+namespace spk::gpu {
+Gpu* test_gpu(spk_engine* engine) { return engine ? engine->gpu : nullptr; }
+}  // namespace spk::gpu
 
 #ifndef __APPLE__
 namespace {

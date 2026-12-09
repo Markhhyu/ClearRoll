@@ -3498,6 +3498,29 @@ void apply_profile_roots(const Json& params) {
     spk_engine_set_profile_roots(g.engine, raw.data(), raw.size());
 }
 
+// --- device loss ---------------------------------------------------------------
+// A lost Vulkan device is terminal for this process: the engine latches it and
+// refuses every later allocation, transfer and render. Exiting is how the app
+// recovers -- the desktop already supervises this sidecar, restarts it (three
+// times within two minutes) and re-opens the frame once a new host is ready.
+// Staying alive would answer every request with the same engine_error until the
+// user restarted the engine by hand.
+constexpr int kExitDeviceLost = 3;
+
+[[noreturn]] void exit_device_lost() {
+    const char* diagnosis = spk_last_error(g.engine);
+    std::fprintf(stderr,
+                 "clearroll-host error: the GPU device was lost (%s); exiting so the app can restart the engine\n",
+                 diagnosis && *diagnosis ? diagnosis : "no diagnosis");
+    std::fflush(stderr);
+    std::fflush(stdout);
+    std::_Exit(kExitDeviceLost);
+}
+
+void exit_if_device_lost() {
+    if (g.engine && spk_device_lost(g.engine)) exit_device_lost();
+}
+
 void dispatch_error(uint32_t id, std::exception_ptr ep) {
     try {
         std::rethrow_exception(ep);
@@ -3510,6 +3533,8 @@ void dispatch_error(uint32_t id, std::exception_ptr ep) {
     } catch (const std::exception& e) {
         respond_error(id, "internal", e.what());
     }
+    // Written after the reply, so the desktop sees the failure and the exit.
+    exit_if_device_lost();
 }
 
 struct ExportStage2Item {
@@ -3737,6 +3762,9 @@ void worker() {
         } catch (...) {
             dispatch_error(q.id, std::current_exception());
         }
+        // A successful request cannot latch a loss, but a loss recorded while
+        // this one waited must end the process rather than the next request.
+        exit_if_device_lost();
         // Diagnostics polling must not keep a frame-sized pool alive forever.
         const bool metadata_only = q.method == "memory_report" || q.method == "hello" ||
             q.method == "capabilities" || q.method == "params_schema" || q.method == "print_lut_catalog" ||

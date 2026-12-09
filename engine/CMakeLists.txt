@@ -427,6 +427,19 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             add_test(NAME spk_vulkan_mask_api
                 COMMAND spk_vulkan_mask "${vulkan_resource_dir}" --api)
 
+            # The C ABI contract the host restarts on: spk_device_lost() reports
+            # the latch, and the engine still tears down on the lost device.
+            add_executable(spk_device_lost_api tests/device_lost_api.cpp)
+            target_include_directories(spk_device_lost_api PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+            target_link_libraries(spk_device_lost_api PRIVATE spektralab_engine)
+            add_dependencies(spk_device_lost_api spektralab_vulkan_resources)
+            add_test(NAME spk_device_lost_api
+                COMMAND spk_device_lost_api "${vulkan_resource_dir}")
+            set_tests_properties(spk_device_lost_api PROPERTIES SKIP_RETURN_CODE 77)
+
             # P0-3: the host's resident-editor budget -- the LRU policy plus
             # the suspend/resume contract it is built on.
             add_executable(spk_host_residency tests/host_residency.cpp)
@@ -546,6 +559,19 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                         "${CMAKE_CURRENT_BINARY_DIR}/fixtures/abi_probe_params.json"
                         "${CMAKE_CURRENT_BINARY_DIR}/fixtures/abi_probe.rgba16"
                         "${CMAKE_CURRENT_BINARY_DIR}/fixtures/abi_probe_report.json")
+
+                find_package(Python3 QUIET COMPONENTS Interpreter)
+                if(Python3_Interpreter_FOUND)
+                    # The batch split must not change a pixel: one frame, three
+                    # batch budgets, one output hash. See the driver docstring.
+                    add_test(NAME spk_batch_boundary_parity
+                        COMMAND "${Python3_EXECUTABLE}"
+                            "${CMAKE_CURRENT_SOURCE_DIR}/tests/batch_boundary_parity.py"
+                            "$<TARGET_FILE:spk_render_fixture>"
+                            "${vulkan_resource_dir}"
+                            "${CMAKE_CURRENT_BINARY_DIR}/fixtures/abi_probe_params.json")
+                    set_tests_properties(spk_batch_boundary_parity PROPERTIES SKIP_RETURN_CODE 77)
+                endif()
             endif()
         endif()
     else()
