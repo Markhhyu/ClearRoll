@@ -186,7 +186,7 @@ mod tests {
         invalid=value.clone();invalid["schemaVersion"]=json!(2);assert!(store.save(path,&invalid).is_err());
         invalid=value.clone();invalid["left"]["placement"]=json!({"scale":0});assert!(store.save(path,&invalid).is_err());
         assert_eq!(PairStore::load(path).unwrap(),Some(value.clone()));
-        assert_eq!(crate::files::expand(&[created.path.clone()]).len(),1);
+        assert_eq!(crate::files::expand(std::slice::from_ref(&created.path)).len(), 1);
         assert_eq!(fs::read(&raw).unwrap(),b"source stays untouched");
         store.delete(path).unwrap();assert_eq!(PairStore::load(path).unwrap(),None);
         fs::write(store.dir.join("corrupt.spektrapair"),b"{").unwrap();

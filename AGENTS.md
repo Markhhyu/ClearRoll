@@ -160,6 +160,10 @@ cd desktop && npm run dev
 - **不引入与 GPL-3.0-or-later 不兼容的依赖**；`engine/resources/profiles/` 遵守 CC BY-SA 4.0 独立署名。
 - **在共用资源搬家前，不删除或移动 `modern_UI/`。**
 - **不合入“Agent 无法理解或无法自动化接管测试”的新核心功能**：新增模块、参数或宿主能力必须按本手册 `§1.3` 同步暴露状态自省、接管接口与可量化测试。
+- **不把高频交互原型直接合入主干**：画布或面板的 `pointermove` / `wheel` / 连续拖拽热路径，**禁止**每帧触发 React `setState`、全局 Zustand 写入、未缓存的 `getBoundingClientRect()` 或整张 SVG `<path>` 重建；必须使用 2D Canvas / DOM `transform` + 抬笔或节流提交，并附带「高频移动期间零 store 更新」回归单测。
+- **不凭单测或单张近景图验收 AI 视觉能力**：涉及分割、消除、自动调色等 AI 模型或后处理改动，必须用一组真实难片（远景小主体、多人、杂乱背景、逆光、高像素 RAW）输出可视化对比图给维护者目视确认，严禁只靠合成图或单测过关。
+- **不引入无超时、无回收的子进程或无上限落盘**：新增/修改子进程必须绑定调用超时与父进程异常退出自动回收（如 Windows Job Object）并将 stderr 接入统一日志通道；本地日志与缓存必须具备轮转或容量上限。
+- **不继续向“上帝文件”无节制堆砌职责（童子军原则）**：改到 `main.cpp`、`session.ts`、`RightRail.tsx`、`Canvas.tsx` 等历史巨型文件时，顺手把新增或改造的子模块抽成职责清晰的小文件，并用标准工具（`eslint` + `sonarjs`、`knip`、`cargo clippy`、C++ ASan/UBSan、CodeQL）持续清理重复逻辑与死代码，而非机械按行数切分。
 
 ### 发版硬规程（每次发版必须逐条遵守）
 1. **发版授权**：未经维护者明确要求发版，绝不发版、不改 6 处版本号、不写 `RELEASES.md` 新版本节、不打标签、不跑 `gh release create`、不触发 `publish_windows`；修 bug、合 PR 或本地打测试安装包均不算发版。
@@ -182,12 +186,15 @@ cd desktop && npm run dev
 
 ---
 
-## 七、大需求协作流程
+## 七、需求开发与工程质量管控流程
 
-改动跨多模块或单次改动量过大时，**不要直接写代码**，按以下 6 步推进：
-1. **先写中文分析**：用用户能懂的话说明目标、涉及目录、高风险点（物理数值须带出处）。
-2. **拆成尽量独立的小条**：每条写明验收标准（可运行的检查或肉眼可见结果）。
-3. **理清文件依赖**：不改同一批文件的拆成独立分支/PR 并行；共用契约（如 `API-SPEC-*`）先落地，后续分支基于它拉出。
-4. **先出计划再动手**：把拆条、并行关系和合并顺序写进 PR 或 issue，告知维护者后再改代码。
-5. **按顺序合到集成分支**：不要零散各自直接合进 `main`。
-6. **在集成分支上跑完 `docs/VERIFY-CHECKLIST.md` 全套验证**，确认合并整体通过后再合进 `main`。
+任何新功能、画布高频交互、AI 模型/后处理或子进程改动，**禁止直接闷头写几千行原型一把梭**，必须按以下流程推进：
+1. **先给半页中文方案再动手**：说明目标、**不做什么**、涉及目录、高风险边界（性能热路径、超时/崩溃回收、物理数值出处）与验收方式，获维护者确认后再写码。
+2. **严格小 PR 切分**：一个 PR 只解决一件事，单 PR 净改动原则上控制在 `500–800` 行以内；大需求拆成「契约/数据层 → 引擎/逻辑+测试 → UI 交互+真机体验」独立小 PR 按序合入。
+3. **先过业界标准自动化门禁**：提 PR 前须通过本地可复现的标准工具链：
+   - 仓库卫生与版本：`node scripts/check-versions.mjs`、`node scripts/check-hygiene.mjs`、`node --test scripts/guardrails.test.mjs`；
+   - 前端（`desktop/`）：`npm run check`（`tsc` + `eslint` 含 `sonarjs` + `arch-check --strict` + `knip` 死文件检测 + `vitest`）；
+   - Rust（`desktop/src-tauri/`）：`cargo clippy --locked --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf` + `cargo test --locked`；
+   - C++ 引擎（`engine/`）：`ctest`（Linux CI 另运行 ASan + UBSan 内存/未定义行为门禁，GitHub 原生运行 CodeQL）。
+4. **自动化全绿 ≠ 真机可用**：凡涉及交互手感、渲染画质、AI 分割/消除的改动，必须明确列出 2 分钟真机烟雾步骤（打开真实大 RAW 实操），在真机核对体验后再合并。
+5. **跨模块大需求走集成分支**：若必须并行多个子 PR，先落地共用契约（如 `API-SPEC-*`），子分支按序合到集成分支跑完 `docs/VERIFY-CHECKLIST.md` 全套验证后再进 `main`。

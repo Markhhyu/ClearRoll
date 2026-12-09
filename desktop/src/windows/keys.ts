@@ -127,7 +127,7 @@ export function shortcutTable(): Record<string, Action> {
 }
 
 export function chord(e: KeyLike): string {
-  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase();
+  const k = e.key.toLowerCase();
   return (e.ctrlKey || e.metaKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey && k.length > 1 ? 'shift+' : e.shiftKey && /[a-z]/.test(k) ? 'shift+' : '') + k;
 }
 

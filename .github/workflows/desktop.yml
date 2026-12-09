@@ -414,6 +414,8 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -434,6 +436,10 @@ jobs:
 
       - name: Build the bundled CLI
         run: npm run build:agent
+
+      - name: Rust clippy (correctness, suspicious, perf)
+        working-directory: desktop/src-tauri
+        run: cargo clippy --locked --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf
 
       - name: Rust tests
         working-directory: desktop/src-tauri

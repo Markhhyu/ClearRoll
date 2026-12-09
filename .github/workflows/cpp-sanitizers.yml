@@ -1,0 +1,64 @@
+name: C++ Sanitizers (ASan + UBSan)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'CMakeLists.txt'
+      - 'engine/**'
+      - '.github/workflows/cpp-sanitizers.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'CMakeLists.txt'
+      - 'engine/**'
+      - '.github/workflows/cpp-sanitizers.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cpp-sanitizers-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  asan-ubsan:
+    name: Core C++20 CTest (ASan + UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build
+
+      - name: Configure core tests with ASan + UBSan
+        run: |
+          cmake -S . -B build/asan-ubsan -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DSPEKTRALAB_ENABLE_LTO=OFF \
+            -DSPEKTRALAB_BUILD_HOST=OFF \
+            -DSPEKTRALAB_BUILD_NATIVE_RAW=OFF \
+            -DSPEKTRALAB_REQUIRE_VULKAN=OFF \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+
+      - name: Build and run core CTest under ASan + UBSan
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: |
+          cmake --build build/asan-ubsan --parallel
+          listing="$(ctest --test-dir build/asan-ubsan -N)"
+          echo "$listing"
+          total="$(echo "$listing" | sed -n 's/.*Total Tests: \([0-9][0-9]*\).*/\1/p')"
+          if [[ -z "$total" || "$total" -lt 5 ]]; then
+            echo "ERROR: expected >= 5 core C++ tests under sanitizers, got '${total:-0}'" >&2
+            exit 1
+          fi
+          ctest --test-dir build/asan-ubsan --output-on-failure -j4
