@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  activatePhotoVariant,
   canSaveSidecar,
   cloneAsCurrentSchema,
   CURRENT_SCHEMA_VERSION,
+  copyPhotoVariant,
   decodeSidecar,
   DEFAULT_PROCESS_VERSION,
   encodeSidecar,
   isFutureSchemaSidecar,
   newSidecar,
+  ORIGINAL_VARIANT_ID,
   renderProcessVersion,
   sidecarProcessVersion,
 } from './sidecar';
@@ -271,5 +274,45 @@ describe('sidecar', () => {
 
     const cleared = encodeSidecar({ ...s, instant: undefined });
     expect('instant' in cleared).toBe(false);
+  });
+
+  it('round-trips separate virtual recipes and keeps top-level edits from older builds', () => {
+    const legacy = decodeSidecar({ ...mac,
+      source: { path: 'roll/photo.ARW' }, _spkRevision: 'file-revision',
+      decode: { ...mac.decode, carriedSetting: 42 },
+      instant: { captionText: 'Original print' },
+    });
+    expect(legacy.document).toBeUndefined();
+    const bright = copyPhotoVariant(legacy, 'bright', 'Bright print');
+    bright.adjustments = { ...bright.adjustments, exposure: .5 };
+    bright.instant = { captionText: 'Bright caption' };
+    const dark = copyPhotoVariant(bright, 'dark', 'Dark print');
+    dark.adjustments = { ...dark.adjustments, exposure: -.5 };
+    dark.instant = undefined;
+    const encoded = encodeSidecar(dark);
+    const variants = encoded.variants as { id: string; recipe: Record<string, unknown> }[];
+    for (const variant of variants) {
+      expect(variant.recipe).not.toHaveProperty('source');
+      expect(variant.recipe).not.toHaveProperty('_spkRevision');
+      expect(variant.recipe).not.toHaveProperty('variants');
+    }
+    // An older desktop still writes the active recipe to the familiar fields.
+    encoded.adjustments = { ...dark.adjustments, exposure: -.75 };
+    const reopened = decodeSidecar(encoded);
+    expect(reopened.document?.activeVariantId).toBe('dark');
+    expect(reopened.adjustments.exposure).toBe(-.75);
+    const original = activatePhotoVariant(reopened, ORIGINAL_VARIANT_ID)!;
+    expect(original.adjustments).toEqual(legacy.adjustments);
+    expect(original.instant?.captionText).toBe('Original print');
+    const liveBright = activatePhotoVariant(original, 'bright')!;
+    expect(liveBright.adjustments.exposure).toBe(.5);
+    expect(liveBright.instant?.captionText).toBe('Bright caption');
+    const liveDark = activatePhotoVariant(liveBright, 'dark')!;
+    expect(liveDark.adjustments.exposure).toBe(-.75);
+    expect(liveDark.instant).toBeUndefined();
+    const saved = encodeSidecar(liveDark);
+    expect(saved).toMatchObject({ source: { path: 'roll/photo.ARW' }, _spkRevision: 'file-revision',
+      decode: { carriedSetting: 42 }, activeVariantId: 'dark' });
+    expect(decodeSidecar(saved).document?.variants).toHaveLength(3);
   });
 });
