@@ -323,6 +323,11 @@ default this whole session quietly assumed.
 ## 6. Multi-tier resolution architecture — measured, not projected
 
 Desktop `render_view` supports per-frame timing correlation with `trace_id`.
+
+Desktop recipe requests can supply the top-level integer `process_version`.
+Omission selects version 1. Hosts advertise the supported set in
+`hello.process_versions` and reject unsupported versions before rendering or
+writing outputs. See the desktop host protocol for recipe routing.
 The additive reply fields and host memory counters are documented in the
 [host protocol](desktop/HOST-PROTOCOL.md#render-timing-trace_id).
 

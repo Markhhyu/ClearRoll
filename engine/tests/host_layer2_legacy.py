@@ -15,7 +15,7 @@ from host_proof import good
 from host_smoke import Host
 
 
-def legacy_output(host, resources, photo, directory):
+def legacy_output(host, resources, photo, directory, explicit=False):
     with patch.dict(os.environ, {
         "SPEKTRAFILM_VULKAN_API": "1.2",
         "SPEKTRAFILM_VULKAN_PIPELINE_CACHE": "off",
@@ -25,16 +25,18 @@ def legacy_output(host, resources, photo, directory):
     try:
         hello, _ = good(host, "hello")
         assert hello["capabilities"]["backend"]["vulkan_api_version"] == "1.2"
+        version = {"process_version": 1} if explicit else {}
         opened, _ = good(host, "open", {
+            **version,
             "path": str(photo),
             "params": {
                 "auto_exposure": False, "grain_active": False,
                 "glare_active": False, "halation_active": False,
             },
         })
-        # The legacy wire shape omits a process version. These three weights
-        # cover analytical masks and the prepainted brush grid.
+        # These three weights cover analytical masks and the brushed grid.
         request = {
+            **version,
             "session": opened["session"],
             "adjustments": {
                 "exposure": 0.4, "saturation": 17,
@@ -89,11 +91,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("baseline-host", "baseline-resources", "host", "resources", "photo"):
         parser.add_argument(f"--{option}", type=Path, required=True)
+    parser.add_argument("--explicit-version", action="store_true", help="Send process_version 1 to the candidate")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="clearroll-layer2-legacy-") as temporary:
         directory = Path(temporary)
         baseline = legacy_output(args.baseline_host, args.baseline_resources, args.photo, directory)
-        candidate = legacy_output(args.host, args.resources, args.photo, directory)
+        candidate = legacy_output(args.host, args.resources, args.photo, directory, explicit=args.explicit_version)
     for name, pixels in candidate.items():
         expected = baseline[name]
         assert pixels == expected, f"legacy Layer 2 pixels changed for {name}"

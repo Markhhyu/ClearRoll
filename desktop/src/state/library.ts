@@ -833,13 +833,18 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
       set({ error: tz('The anchor photograph has no saved edits to sync.', '最后选中的照片没有已保存的编辑可供同步。') });
       return;
     }
-    const clip: SettingsClip = { groups: [...DEFAULT_CLIPBOARD_GROUPS], settings: decodeSidecar(rawSource), sourceName: baseName(source) };
+    const settings = decodeSidecar(rawSource);
+    if (!canSaveSidecar(settings)) {
+      set({ error: tz('Cannot sync settings from an unsupported sidecar or process version.', '无法从不支持的编辑文件或成像版本同步设置。') });
+      return;
+    }
+    const clip: SettingsClip = { groups: [...DEFAULT_CLIPBOARD_GROUPS], settings, sourceName: baseName(source) };
     for (const [index, path] of targets.entries()) {
       try {
         const raw = await platform().sidecarLoad(path);
         const target = raw ? decodeSidecar(raw) : newSidecar();
         if (!canSaveSidecar(target)) {
-          failed.push(`${baseName(path)} (${tz(`newer sidecar v${target.schemaVersion} is read-only`, `高版本编辑文件 v${target.schemaVersion} 为只读`)})`);
+          failed.push(`${baseName(path)} (${tz('unsupported sidecar or process version', '不支持此编辑文件或成像版本')})`);
           set({ busy: progress(index + 1) });
           continue;
         }

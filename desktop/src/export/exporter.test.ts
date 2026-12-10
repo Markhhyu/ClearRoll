@@ -54,6 +54,17 @@ beforeEach(() => {
     bytes: 123, timings_ms: { total: 123 } }, payload: new Uint8Array() });
 });
 
+it('refuses an unsupported frozen process version before export touches the destination', async () => {
+  const frozen = { ...frame(), processVersion: 99 };
+  expect(await exportFrame(recipe(), frozen, catalog, ['export_frame'])).toMatchObject({
+    kind: 'failed', message: expect.stringMatching(/process version/i),
+  });
+  await expect(renderProof(recipe(), frozen, catalog, ['render_proof'], 'srgb', 640, 1)).rejects.toThrow(/process version/i);
+  expect(fake.ensureDir).not.toHaveBeenCalled();
+  expect(fake.request).not.toHaveBeenCalled();
+  expect(fake.renderProof).not.toHaveBeenCalled();
+});
+
 it('retries with a suffix when a destination appears after name resolution', async () => {
   const r = { ...recipe(), folder: { kind: 'fixed' as const, path: 'D:/out' }, subfolder: '',
     naming: { ...recipe().naming, tokens: ['originalName' as const] } };

@@ -128,18 +128,18 @@ export class Host {
       { path, long_edge: longEdge, ...(embeddedOnly ? { embedded_only: true } : {}) }, 60_000);
     return displayImage(r.result.image, r.payload);
   }
-  async open(path: string, params: WireParams, decode?: object | null): Promise<OpenResult> {
-    return (await this.call<OpenResult>('open', decode ? { path, params, decode } : { path, params }, 300_000)).result;
+  async open(path: string, params: WireParams, decode?: object | null, processVersion?: number): Promise<OpenResult> {
+    return (await this.call<OpenResult>('open', { path, params, decode: decode ?? undefined, process_version: processVersion }, 300_000)).result;
   }
-  async openPair(path: string, params: WireParams, pair: HalfFramePair): Promise<OpenResult> {
-    return (await this.call<OpenResult>('open_pair', { path, params, pair: structuredClone(pair) }, 600_000)).result;
+  async openPair(path: string, params: WireParams, pair: HalfFramePair, processVersion?: number): Promise<OpenResult> {
+    return (await this.call<OpenResult>('open_pair', { path, params, pair: structuredClone(pair), process_version: processVersion }, 600_000)).result;
   }
-  async updatePair(session: string, pair: HalfFramePair, params: WireParams): Promise<OpenResult> {
-    return (await this.call<OpenResult>('update_pair', { session, params, pair: structuredClone(pair) }, 600_000)).result;
+  async updatePair(session: string, pair: HalfFramePair, params: WireParams, processVersion?: number): Promise<OpenResult> {
+    return (await this.call<OpenResult>('update_pair', { session, params, pair: structuredClone(pair), process_version: processVersion }, 600_000)).result;
   }
   /** Decode the session's file again with other decode settings; params are kept (R2). */
-  async redecode(session: string, decode: object): Promise<OpenResult> {
-    return (await this.call<OpenResult>('redecode', { session, decode }, 300_000)).result;
+  async redecode(session: string, decode: object, processVersion?: number): Promise<OpenResult> {
+    return (await this.call<OpenResult>('redecode', { session, decode, process_version: processVersion }, 300_000)).result;
   }
   async renderSource(session: string, opts: { long_edge: number; display: 'srgb' | 'display-p3'; generation: number }): Promise<RgbaImage> {
     const r = await this.call<{ image: ImageInfo; generation: number }>('render_source', { session, ...opts }, 180_000);
@@ -178,6 +178,7 @@ export class Host {
     adjustments: Adjustments; geometry: Geometry; display: 'srgb' | 'display-p3'; generation: number; long_edge?: number;
     source_geometry?: Geometry;
     trace_id?: string;
+    process_version?: number;
     params?: WireParams;
     progress_id?: string;
     no_film?: boolean;

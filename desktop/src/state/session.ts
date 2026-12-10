@@ -39,7 +39,7 @@ import { createRetouchActions, RETOUCH_DRAFT_DEFAULT, RETOUCH_INITIAL, type Reto
 import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
-import { type DecodeSettings, type PackRef, type Sidecar, decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
+import { type DecodeSettings, type PackRef, type Sidecar, decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, newSidecar, renderProcessVersion } from '@shared/sidecar';
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
 import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shared/stocks';
 import { activeReplacementBorder, instantPaperStyle } from '@shared/instantFrame';
@@ -718,6 +718,7 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, sc
   const softProofActive = s.softProof.enabled && !!s.hello?.view_options?.includes('export_intent');
   const renderStarted = performance.now();
   const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments, trace_id: traceId,
+    process_version: renderProcessVersion(s.sidecar),
     ...(bypassFilm ? { no_film: true } : {}),
     ...(softProofActive ? { export_intent: true, color_space: s.softProof.targetColorSpace } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
@@ -850,7 +851,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       const want = s.sidecar.params;
       if (s.pair && JSON.stringify(pairSnapshotFor(s.pair, want)) !== sentPair) {
         const snapshot = pairSnapshotFor(s.pair, want);
-        const result = await hostPort().updatePair(sid, snapshot, wireParams(want));
+        const result = await hostPort().updatePair(sid, snapshot, wireParams(want), renderProcessVersion(get().sidecar));
         if (get().engineSession !== sid) return;
         sentPair = JSON.stringify(pairWithMeterReadings(snapshot, snapshot, result.pair_info, want.autoExposureMethod));
         adoptPairMeterReadings(snapshot, result.pair_info, want.autoExposureMethod);
@@ -1080,6 +1081,7 @@ async function refreshThumb() {
     // Request a small uncropped view from the same GPU print cache instead of
     // copying/encoding a full-resolution image in the browser.
     const img = hostViews() && s.engineSession ? await hostPort().renderView(s.engineSession, frameImages.print.tier, {
+      process_version: renderProcessVersion(s.sidecar),
       ...(s.sidecar.noFilm ? { no_film: true } : {}),
       adjustments: s.sidecar.adjustments, geometry: GEOMETRY_DEFAULT,
       source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
@@ -1099,6 +1101,7 @@ async function refreshThumb() {
 // -------------------------------------------------------------- persistence
 
 function scheduleSave() {
+  if (hasUnsupportedProcessVersion(get().sidecar)) return;
   savePending = true;
   saveRevision++;
   if (saveTimer) clearTimeout(saveTimer);
@@ -1126,6 +1129,10 @@ export function flushSave(): Promise<boolean> {
         const s = get();
         if (!savePending) continue;
         if (!s.selection) return false;
+        if (hasUnsupportedProcessVersion(s.sidecar)) {
+          savePending = false;
+          continue;
+        }
         const path = s.selection;
         const revision = saveRevision;
         const document = encodeSidecar(s.sidecar);
@@ -1500,7 +1507,7 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   });
   clearLatitude();
   try {
-    const r = await hostPort().redecode(sid, wire);
+    const r = await hostPort().redecode(sid, wire, renderProcessVersion(get().sidecar));
     if (gen !== redecodeGen || get().engineSession !== sid) return;
     recordDecode(r.timings_ms?.decode);
     sentDecode = key;
@@ -1782,6 +1789,7 @@ async function writePairDecode(path: string, decode: DecodeSettings): Promise<vo
   // not authorize this older editing snapshot to overwrite an external edit.
   let own = pairSourceSidecars.get(path);
   if (!own) { const raw = await platform().sidecarLoad(path); own = raw ? decodeSidecar(raw) : newEditorSidecar(path); }
+  renderProcessVersion(own);
   const next = { ...own, decode, state: own.state === 'processed' ? 'stale' as const : own.state };
   await platform().sidecarSave(path, encodeSidecar(next));
   pairSourceSidecars.set(path, next);
@@ -2489,6 +2497,12 @@ async function develop(path: string, gen: number) {
     set({ status: tz('Waiting for the engine…', '正在等待引擎…') });
     return;
   }
+  if (hasUnsupportedProcessVersion(get().sidecar)) {
+    const message = tz('This photograph uses an unsupported process version. Update ClearRoll to develop it.',
+      '这张照片使用了当前不支持的成像版本。请更新 ClearRoll 后再显影。');
+    set({ developing: false, lastError: message, status: message });
+    return;
+  }
   // §10.3: the sidecar's exact native version renders, even if the active
   // catalogue has no compatible version of that stock to offer.
   const refs = profileRefs(get().sidecar);
@@ -2508,6 +2522,7 @@ async function develop(path: string, gen: number) {
     // Also covers a frame selected before the catalog loaded, and host
     // restarts. Repair old sidecars before the very first open payload.
     const sidecar = filmStageSidecar(get().sidecar);
+    const processVersion = renderProcessVersion(sidecar);
     if (sidecar !== get().sidecar) {
       set({ sidecar });
       scheduleSave();
@@ -2527,17 +2542,17 @@ async function develop(path: string, gen: number) {
     try {
       if (openingPair) {
         if (!get().hello?.methods?.includes('open_pair')) throw new Error(tz('This engine does not support half-frame pairs.', '此引擎不支持半格拼接。'));
-        r = await hostPort().openPair(path, wireParams(params), openingPair);
-      } else r = await hostPort().open(path, wireParams(params), halfDecode ?? decode);
+        r = await hostPort().openPair(path, wireParams(params), openingPair, processVersion);
+      } else r = await hostPort().open(path, wireParams(params), halfDecode ?? decode, processVersion);
     } catch (e) {
       if (staged) {
         // No half-size decode in this host: open the usual way.
         staged = false;
-        r = await hostPort().open(path, wireParams(params), decode);
+        r = await hostPort().open(path, wireParams(params), decode, processVersion);
       } else {
         // A host without R2 refuses the decode key: open with the camera's own.
         if (!(decode && e instanceof HostCallError && e.code === 'unsupported')) throw e;
-        r = await hostPort().open(path, wireParams(params));
+        r = await hostPort().open(path, wireParams(params), undefined, processVersion);
       }
     }
     if (gen !== frameOpen.current) {
