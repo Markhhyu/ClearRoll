@@ -12,6 +12,8 @@
 #include "spektrafilm/spk_engine.h"
 
 namespace spk::view {
+enum class ProcessVersion : uint32_t { Encoded = 1, Linear = 2 };
+
 struct LocalLayer {
     uint32_t kind = 0; // 0=linear, 1=radial, 2=subject (SDF), 3=brush (weight)
     float x0 = 0.5f, y0 = 0.0f, x1 = 0.5f, y1 = 1.0f;
@@ -30,6 +32,7 @@ struct LocalLayer {
     std::vector<float> mask_data;
 };
 struct Request {
+    ProcessVersion process_version = ProcessVersion::Encoded;
     std::string tier = "full";
     Json adjustments = Json::object();
     Json geometry = Json::object();

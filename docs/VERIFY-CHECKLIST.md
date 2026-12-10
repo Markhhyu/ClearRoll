@@ -125,7 +125,9 @@ node desktop/scripts/live-verify.mjs --suite layer2-spike --exe $appExe --layer2
 
 同一命令还验证线性 ProPhoto 全局调色和 4 类局部蒙版。7 组 23×19 浮点夹具覆盖中性控制、降低一档曝光、线性、径向、主体和笔刷蒙版及叠加调整。每种 Vulkan 路径分别与 WebGPU 比较全局和局部结果。单独的边界检查核对线性原值、曝光倍率，以及各蒙版权重为 0 和 1 时的输出。
 
-迁移 Layer 2 时，保留一份改造前的宿主及配套资源。用 `engine/tests/host_layer2_legacy.py --baseline-host <旧宿主> --baseline-resources <旧资源> --host <候选宿主> --resources <候选资源> --photo <RAW>` 对比旧版显影请求。sRGB 和 Display P3 预览、软打样、16-bit TIFF 的像素差都须为 0。
+迁移 Layer 2 时，保留一份改造前的宿主及配套资源。用 `engine/tests/host_layer2_legacy.py --baseline-host <旧宿主> --baseline-resources <旧资源> --host <候选宿主> --resources <候选资源> --photo <RAW> --vulkan-api 1.0` 对比旧版显影请求，再以 `--vulkan-api 1.2` 重跑。脚本检查两个宿主报告的 Vulkan 版本。sRGB 和 Display P3 预览、软打样、16-bit TIFF 的像素差都须为 0。
+
+正式宿主通过 `glslang` 编译仓库内生成的线性调色和蒙版 GLSL。修改 `layer2_linear.slang` 后运行 `python engine/tools/bake_layer2.py --slangc <slangc 路径>` 重新生成文件，同一命令加 `--check` 检查产物。
 - 2D LUT 通过纹理取样保留原 Mitchell–Netravali 权重。3D Minilab 会按设备采样精度和 LUT 相邻值的变化量评估线性过滤，精度不足时仍从纹理取值并用原三线性权重计算。
 
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）

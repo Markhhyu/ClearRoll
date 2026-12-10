@@ -322,9 +322,10 @@ struct spk_session {
         Image negative;   // Tap.CMY_FILM
         bool has_negative = false;
 #ifndef __APPLE__
-        // Encoded RGBA16 on device (c=2 uint32 words/pixel). Kept until a
-        // material parameter changes; view edits never redraw film grain.
+        // The version determines the cached sample domain and representation.
+        // View edits reuse the finished print without redrawing film grain.
         Image view_print;
+        view::ProcessVersion view_print_version = view::ProcessVersion::Encoded;
 #endif
         /// RFC-032 §27: the frame `negative`'s film canvas was laid out for,
         /// so a reprint can lay it out again. Zero without overscan.
@@ -1554,16 +1555,17 @@ bool run_film_for(spk_session* session, const Image& source, Image& negative,
 }
 
 bool run_print_for(spk_session* session, const Image& negative, Image& rgb,
-                   Progress* progress, std::string& error) {
+                   Progress* progress, std::string& error,
+                   PrintOutput output = PrintOutput::Configured) {
     // Conservative cross-size model: IIR glare can still need four RGB planes;
     // consuming the default FIR field lowers that path to three. Pool
     // oversizing and small-frame fixed costs remain outside this model.
     MemoryEstimateTrace trace(session, "print", "miss", negative,
                               session->params.print_render.glare.active ? 4 : 3);
     if (session->params.settings.striped) {
-        return trace.success = session->pipeline->run_print_striped(negative, rgb, progress, error);
+        return trace.success = session->pipeline->run_print_striped(negative, rgb, progress, error, output);
     }
-    return trace.success = session->pipeline->run_print(negative, rgb, progress, error);
+    return trace.success = session->pipeline->run_print(negative, rgb, progress, error, output);
 }
 
 // Restore only tagged source cells before tier resampling and geometry. The
@@ -2230,6 +2232,14 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         error = "view: unknown target space"; return false;
     }
     std::lock_guard<std::mutex> guard(session->lock);
+    const bool working_linear = request.process_version == ProcessVersion::Linear;
+    const bool di_view = !request.no_film && session->params.io.digital_intermediate &&
+                         !session->params.io.scan_film && !session->params.film.info.is_positive();
+    if (working_linear && (request.cineon || !request.pair.is_null() ||
+                           session->params.film_render.overscan.pair || di_view)) {
+        error = "view: this recipe uses encoded Digital Intermediate or half-frame compositing";
+        return false;
+    }
     if (request.no_film && request.cineon) { error = "view: no_film cannot write a Digital Intermediate"; return false; }
     const bool no_film = request.no_film;
     if (no_film && (!request.pair.is_null() || session->params.film_render.overscan.pair)) {
@@ -2266,20 +2276,25 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     uint32_t full_w = 0, full_h = 0;
     if (no_film) { full_w = session->source.w; full_h = session->source.h; }
     else if (!session->pipeline->full_output_size(session->source.w, session->source.h, full_w, full_h, error)) return false;
-    result.print_cached = !no_film && !request.cineon && state.view_print.valid();
-    Image packed_print;
-    if (no_film) {
+    result.print_cached = !no_film && !request.cineon && state.view_print.valid() &&
+                          state.view_print_version == request.process_version;
+    if (!no_film && !request.cineon && state.view_print_version != request.process_version)
+        state.view_print = Image{};
+    Image print;
+    if (no_film && working_linear) {
+        print = source;
+    } else if (no_film) {
         // Film geometry, exposure and randomness do not own the decode. Encode
         // it as float RGB: premature RGBA16 packing would clip RAW highlights
         // before a negative Post-Dev exposure could recover them. process()
         // shares the same grade/geometry/output path and its normal boundary.
-        packed_print.w = source.w; packed_print.h = source.h; packed_print.c = 3;
-        packed_print.buf = gpu->alloc(source.bytes(), error);
-        if (!packed_print.buf) return false;
+        print.w = source.w; print.h = source.h; print.c = 3;
+        print.buf = gpu->alloc(source.bytes(), error);
+        if (!print.buf) return false;
         const float identity[] = {1,0,0,0,1,0,0,0,1};
         const uint32_t meta[] = {uint32_t(source.pixels()), 1}; // ProPhoto OETF
         if (!gpu->dispatch("spk_cctf_encode_matrix", {gpu::Arg::buf(source.buf), gpu::Arg::inline_bytes(identity, 9),
-                gpu::Arg::inline_bytes(meta, 2), gpu::Arg::buf(packed_print.buf)}, source.pixels(), error) || !gpu->flush(error)) return false;
+                gpu::Arg::inline_bytes(meta, 2), gpu::Arg::buf(print.buf)}, source.pixels(), error) || !gpu->flush(error)) return false;
     } else if (!result.print_cached) {
         session->pipeline->set_source_shape(source.w, source.h, session->source.w, session->source.h);
         Image negative, rgb;
@@ -2298,23 +2313,36 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
                 !(params.settings.striped ? pipeline.run_print_striped(negative, rgb, &session->progress, error)
                                           : pipeline.run_print(negative, rgb, &session->progress, error))) return false;
         } else if (!session->pipeline->set_overscan_frame(state.overscan_frame_w, state.overscan_frame_h, error) ||
-                   !run_print_for(session, negative, rgb, &session->progress, error)) return false;
+                   !run_print_for(session, negative, rgb, &session->progress, error,
+                                  working_linear ? PrintOutput::WorkingLinear : PrintOutput::Configured)) return false;
         const auto pack_started = std::chrono::steady_clock::now();
         result.print_stage_ms = std::chrono::duration<double, std::milli>(pack_started - print_started).count();
         view_stamp("print_run");
-        Image packed; packed.w = rgb.w; packed.h = rgb.h; packed.c = 2;
-        packed.buf = gpu->alloc_persistent(packed.bytes(), error);
-        if (!packed.buf) return false;
-        uint32_t meta[] = {uint32_t(rgb.pixels()), rgb.w, rgb.w};
-        if (!gpu->dispatch("spk_to_rgba16", {gpu::Arg::buf(rgb.buf), gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(packed.buf)},
-                           rgb.pixels(), error) || !gpu->flush(error)) return false;
-        packed_print = std::move(packed);
-        if (!request.cineon) state.view_print = packed_print;
+        if (working_linear) {
+            if (!gpu->flush(error)) return false;
+            if (!gpu->try_promote_persistent(rgb.buf.get(), rgb.bytes())) {
+                auto kept = gpu->alloc_persistent(rgb.bytes(), error);
+                if (!kept || !gpu->copy(kept.get(), 0, rgb.buf.get(), 0, rgb.bytes(), error)) return false;
+                rgb.buf = std::move(kept);
+            }
+            print = std::move(rgb);
+        } else {
+            print.w = rgb.w; print.h = rgb.h; print.c = 2;
+            print.buf = gpu->alloc_persistent(print.bytes(), error);
+            if (!print.buf) return false;
+            uint32_t meta[] = {uint32_t(rgb.pixels()), rgb.w, rgb.w};
+            if (!gpu->dispatch("spk_to_rgba16", {gpu::Arg::buf(rgb.buf), gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(print.buf)},
+                               rgb.pixels(), error) || !gpu->flush(error)) return false;
+        }
+        if (!request.cineon) {
+            state.view_print = print;
+            state.view_print_version = request.process_version;
+        }
         result.pack_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pack_started).count();
         view_stamp("print_pack");
     } else {
-        packed_print = state.view_print;
-        MemoryEstimateTrace trace(session, "print", "hit", packed_print, 0);
+        print = state.view_print;
+        MemoryEstimateTrace trace(session, "print", "hit", print, 0);
         trace.success = true;
         session->progress.auto_exposure_ev = state.applied_ev;
     }
@@ -2349,8 +2377,6 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         return true;
     };
     gpu::BufferRef di_lut;
-    const bool di_view = !no_film && session->params.io.digital_intermediate && !session->params.io.scan_film &&
-                         !session->params.film.info.is_positive();
     if ((request.cineon || di_view) && !di_view_table(session->engine, di_lut, error)) return false;
     if (request.cineon) {
         // The intermediate is where grading starts. Geometry is retained;
@@ -2362,8 +2388,8 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         Json identity = Json::object(); identity.set("source_color_space", Json("ProPhoto RGB"));
         identity.set("target_color_space", Json("ProPhoto RGB"));
         Image file_codes;
-        if (!process(gpu, packed_print, raw, identity, nullptr, 0, result, error, {}, 0, &file_codes)) return false;
-        packed_print = Image{};
+        if (!process(gpu, print, raw, identity, nullptr, 0, result, error, {}, 0, &file_codes)) return false;
+        print = Image{};
         raw.geometry = Json::object(); raw.long_edge = 0;
         if (!request.proof_long_edge) {
             raw.output_channels = 3;
@@ -2391,13 +2417,14 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         session->progress.done = true; return true;
     }
     bool pair_layered = false; double pair_print_ms = 0, pair_post_ms = 0;
-    if (!no_film && !pair_layers(session, *tier, source, request, di_lut, packed_print, pair_layered,
+    if (!no_film && !working_linear && !pair_layers(session, *tier, source, request, di_lut, print, pair_layered,
                      pair_print_ms, pair_post_ms, error)) return false;
-    if (request.export_intent) {
+    if (request.export_intent || working_linear) {
         char* text = nullptr;
-        // The film print already applied the working-space lightness shoulder.
-        // Mac keeps only the target chroma knee at this file boundary.
-        if (spk_output_transform(session->engine, "ProPhoto RGB", request.target_space.c_str(), "{\"lightness_compression_active\":false}",
+        // PV1 applied the lightness shoulder during printing. PV2 uses the
+        // full delivery transform on the graded print for view and export.
+        const char* options = working_linear ? nullptr : "{\"lightness_compression_active\":false}";
+        if (spk_output_transform(session->engine, "ProPhoto RGB", request.target_space.c_str(), options,
                                  &text, &cmax, &count) != SPK_OK) {
             error = spk_last_error(session->engine); return false;
         }
@@ -2419,8 +2446,8 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         // Output shape/packing differ from the input: observe first, do not
         // apply the RGB scratch model to output conversion or CPU readback.
         MemoryEstimateTrace trace(session, request.export_intent ? "output-export" : "output-view",
-                                  "miss", packed_print, MemoryEstimateTrace::kObserveOnly);
-        trace.success = process(gpu, packed_print, final_request, transform, cmax, count, result, error, final_lut, final_lut ? 65 : 0);
+                                  "miss", print, MemoryEstimateTrace::kObserveOnly);
+        trace.success = process(gpu, print, final_request, transform, cmax, count, result, error, final_lut, final_lut ? 65 : 0);
         trace.output_payload_bytes = result.pixel_bytes ? result.pixel_bytes : result.pixels.size();
         if (!trace.success) return false;
     }
