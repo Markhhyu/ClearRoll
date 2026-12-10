@@ -77,6 +77,7 @@ import {
   applyCrop,
   cancelCrop,
   setComparePosition,
+  setAdjustments,
   setFrameInstant,
   setGeometry,
   setOriginal,
@@ -95,6 +96,7 @@ import { resolveDisplaySpace } from '../image/colorSpace';
 import { watchDisplayProfile } from '../image/displayProfile';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
+import { LinearMaskOverlay } from './LinearMaskOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
 import { RetouchOverlay } from './RetouchOverlay';
 import { clampZoom } from '@shared/zoom';
@@ -146,8 +148,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const noFilm = useSession((s) => s.sidecar.noFilm);
   const gate = useSession((s) => s.gate);
   const adjustments = useSession((s) => s.sidecar.adjustments);
-  const radialMaskId = useSession((s) => s.radialMaskId);
-  const radialMask = radialMaskId ? adjustments.local?.find((l) => l.id === radialMaskId && l.kind === 'radial') : null;
+  const shapeMaskId = useSession((s) => s.shapeMaskId);
+  const shapeMask = shapeMaskId ? adjustments.local?.find((l) => l.id === shapeMaskId && (l.kind === 'radial' || l.kind === 'linear')) : null;
   const brushMaskId = useSession((s) => s.brushMaskId);
   const brushMask = brushMaskId ? adjustments.local?.find((l) => l.id === brushMaskId && (l.kind === 'brush' || l.kind === 'subject')) : null;
   const retouchActive = useSession((s) => s.retouchActive);
@@ -900,6 +902,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
 
   const cursor = cropping || tool === 'neutral' ? 'crosshair' : tool === 'hand' || pairPlacing ? 'grab' : 'default';
   const css = (v: number) => v / size.dpr;
+  const maskViewport = layout ? { left: css(layout.offset.x), top: css(layout.offset.y), width: css(layout.outSize.width), height: css(layout.outSize.height) } : null;
   const textureLimited = maxTextureSize !== null && layout && !view.fit && !cropping && view.zoom >= 1
     && Math.max(layout.out.width, layout.out.height) > maxTextureSize;
 
@@ -999,15 +1002,17 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
           </div>
         );
       })()}
-      {layout && radialMask && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
-        && tool === 'select' && (!pair || pairLayer === 'film') && (
-          <RadialMaskOverlay key={selection + radialMask.id} layer={radialMask}
-            left={css(layout.offset.x)} top={css(layout.offset.y)} width={css(layout.outSize.width)} height={css(layout.outSize.height)} />
+      {maskViewport && shapeMask && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
+        && tool === 'select' && (!pair || pairLayer === 'film') && (shapeMask.kind === 'linear'
+          ? <LinearMaskOverlay key={selection + shapeMask.id} layer={shapeMask} {...maskViewport} onCommit={(gradient) => {
+            beginGesture();
+            setAdjustments((a) => ({ ...a, local: a.local?.map((l) => l.id === shapeMask.id ? { ...l, ...gradient } : l) }), { coalesce: true });
+          }} />
+          : <RadialMaskOverlay key={selection + shapeMask.id} layer={shapeMask} {...maskViewport} />
         )}
-      {layout && brushMask && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
+      {maskViewport && brushMask && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
         && tool === 'select' && (!pair || pairLayer === 'film') && (
-          <BrushMaskOverlay key={selection + brushMask.id} layer={brushMask}
-            left={css(layout.offset.x)} top={css(layout.offset.y)} width={css(layout.outSize.width)} height={css(layout.outSize.height)}
+          <BrushMaskOverlay key={selection + brushMask.id} layer={brushMask} {...maskViewport}
             viewportWidth={size.width} viewportHeight={size.height} />
         )}
       {layout && retouchActive && !pair && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen

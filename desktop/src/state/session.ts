@@ -249,10 +249,10 @@ const {
 });
 export { refreshLatitude, placementReady, currentPlacementWindow, resetScenePlacement, placeScene };
 
-const { editRadialMask, editBrushMask, clearMaskEditing } = createMaskActions({
+const { editShapeMask, editBrushMask, clearMaskEditing } = createMaskActions({
   get,
   set: (patch) => {
-    const leavingRetouch = !!(patch.radialMaskId || patch.brushMaskId) && get().retouchActive;
+    const leavingRetouch = !!(patch.shapeMaskId || patch.brushMaskId) && get().retouchActive;
     set(leavingRetouch ? { ...patch, retouchActive: false } : patch);
     if (leavingRetouch && !get().sidecar.noFilm && hostViews() && !get().batchExporting) {
       void requestPrint();
@@ -260,7 +260,7 @@ const { editRadialMask, editBrushMask, clearMaskEditing } = createMaskActions({
   },
   selectTool: () => setTool('select'),
 });
-export { editRadialMask, editBrushMask };
+export { editShapeMask, editBrushMask };
 
 const {
   setRetouchActive,
