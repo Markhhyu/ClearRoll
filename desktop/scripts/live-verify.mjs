@@ -576,6 +576,9 @@ async function main() {
       const { runLayer2Spike } = await import('./layer2-spike.mjs');
       await record('Compare Layer 2 in Vulkan 1.0, Vulkan 1.2 and WebView2', 'layer2-spike', () =>
         runLayer2Spike(page, opts.layer2SpikeHost, opts.layer2SpikeDir, opts.timeoutMs));
+      const { runLinearLayer2Probe } = await import('./layer2-linear-probe.mjs');
+      await record('Compare linear grade and four masks on three GPU paths', 'layer2-spike', () =>
+        runLinearLayer2Probe(page, opts.layer2SpikeHost, opts.layer2SpikeDir, opts.timeoutMs));
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
       return;

@@ -1,0 +1,204 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const width = 23;
+const height = 19;
+const pixelCount = width * height;
+const tolerance = 1e-4;
+const layerStride = 24;
+const pixels = Float32Array.from({ length: pixelCount * 3 }, (_, i) => ((i % 71) - 25) / 16);
+const curves = Float32Array.from({ length: 5 * 256 }, (_, i) => {
+  const x = (i % 256) / 255;
+  return i >= 256 && i < 512 ? x + 0.1 * x * (1 - x) : x;
+});
+const masks = new Float32Array([-1, 1, -1, 1, 0, 1, 0, 1]);
+
+function makeLayer(kind, mixed) {
+  const values = new Float32Array(layerStride);
+  const words = new Uint32Array(values.buffer);
+  words[0] = kind;
+  if (kind >= 2) {
+    words[2] = kind === 2 ? 0 : 4;
+    words[3] = 2;
+    words[4] = 2;
+  }
+  values.set([0.25, 0, 0.75, 0, 0.5, 0.5, 0.4, 0.3, 0.25, 1], 5);
+  values[21] = 1;
+  if (mixed) {
+    words[1] = kind % 2;
+    values.set([0.2, 10, -15, 20, 15, 10, -10], 14);
+    values[21] = 0.8;
+    values[22] = 0.6;
+  }
+  return Array.from(words);
+}
+
+function fixtures() {
+  const neutral = Array.from({ length: 32 }, () => 0);
+  neutral.splice(0, 8, 1, 1, 1, 1, 1, 0, 0, 1);
+  const exposure = [...neutral];
+  exposure[4] = 0.5;
+  const combined = [1, 1.1, 0.95, 1.05, 0.8, 0.4, 0.2, 1.2, 0.2, -0.1, 0.03, -0.05,
+    0, -0.2, 0.5, 1, 0.01, -0.01, 0.02, 0.03, -0.01, 0.02, 0.01, 0.02,
+    0.03, 0.04, 0.01, -0.02, -0.01, 0.03, 0.02, 0.01];
+  return [
+    { name: 'neutral', settings: neutral, layers: [] },
+    { name: 'exposure', settings: exposure, layers: [] },
+    ...['linear', 'radial', 'subject', 'brush'].map((name, kind) => ({
+      name,
+      settings: neutral,
+      layers: makeLayer(kind, false),
+    })),
+    { name: 'combined', settings: combined, layers: [0, 1, 2, 3].flatMap(kind => makeLayer(kind, true)) },
+  ];
+}
+
+function checkPixels(left, right, label) {
+  if (left.length !== right.length || left.some(value => !Number.isFinite(value)) ||
+      right.some(value => !Number.isFinite(value))) {
+    throw new Error(`Invalid float output for ${label}`);
+  }
+  const error = left.reduce((peak, value, i) => Math.max(peak, Math.abs(value - right[i])), 0);
+  if (error >= tolerance) throw new Error(`${label} max delta ${error} >= ${tolerance}`);
+  return error;
+}
+
+function runNative(host, shaders, version, cases, timeout) {
+  return cases.map(({ settings, layers }) => {
+    const buffers = [
+      new Uint32Array([width, height, layers.length / layerStride, masks.length]),
+      pixels,
+      new Float32Array(settings),
+      curves,
+      new Uint32Array(layers),
+      masks,
+    ];
+    const bytes = execFileSync(resolve(host), ['--layer2-linear-probe', shaders], {
+      input: Buffer.concat(buffers.map(buffer => Buffer.from(buffer.buffer))),
+      env: { ...process.env, SPEKTRAFILM_VULKAN_API: version, SPEKTRAFILM_VULKAN_PIPELINE_CACHE: 'off' },
+      timeout,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true,
+    });
+    if (bytes.length !== pixels.byteLength * 2) throw new Error(`Unexpected Vulkan ${version} output length`);
+    const result = Array.from({ length: pixels.length * 2 }, (_, i) => bytes.readFloatLE(i * 4));
+    return { global: result.slice(0, pixels.length), local: result.slice(pixels.length) };
+  });
+}
+
+export async function runLinearLayer2Probe(page, host, shaders, timeout) {
+  const cases = fixtures();
+  const vulkan = ['1.0', '1.2'].map(version => ({
+    version,
+    results: runNative(host, resolve(shaders, version === '1.0' ? 'vulkan-1.0' : 'vulkan'), version, cases, timeout),
+  }));
+  const web = await page.evaluate(async (input) => {
+    const run = async () => {
+      const adapter = await globalThis.navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+      if (!adapter || adapter.info.isFallbackAdapter) throw new Error('A hardware WebGPU adapter is required');
+      const device = await adapter.requestDevice();
+      const usage = globalThis.GPUBufferUsage;
+      try {
+        const prepare = async (code) => {
+          const module = device.createShaderModule({ code });
+          const diagnostics = (await module.getCompilationInfo()).messages.filter(item => item.type === 'error');
+          if (diagnostics.length) throw new Error(diagnostics.map(item => item.message).join('\n'));
+          return device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+        };
+        const grade = await prepare(input.grade);
+        const local = await prepare(input.local);
+        const results = [];
+        for (const { settings, layers } of input.cases) {
+          const make = (data) => {
+            const buffer = device.createBuffer({ size: data.byteLength, usage: usage.STORAGE | usage.COPY_DST });
+            device.queue.writeBuffer(buffer, 0, data);
+            return buffer;
+          };
+          const w = input.width, h = input.height;
+          const values = new Float32Array(input.pixels);
+          const byteSize = values.byteLength;
+          const work = device.createBuffer({ size: byteSize, usage: usage.STORAGE | usage.COPY_SRC });
+          const output = device.createBuffer({ size: byteSize * 2, usage: usage.MAP_READ | usage.COPY_DST });
+          const encoder = device.createCommandEncoder();
+          const dispatch = (pipeline, buffers) => {
+            const pass = encoder.beginComputePass();
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(0, device.createBindGroup({
+              layout: pipeline.getBindGroupLayout(0),
+              entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
+            }));
+            pass.dispatchWorkgroups(1, Math.ceil(w * h / 256));
+            pass.end();
+          };
+          dispatch(grade, [make(values), make(new Float32Array(settings)), make(new Float32Array(input.curves)),
+            make(new Uint32Array([w * h, w, h])), work]);
+          encoder.copyBufferToBuffer(work, 0, output, 0, byteSize);
+          if (layers.length) {
+            dispatch(local, [work, make(new Uint32Array([w, h, layers.length / input.layerStride])),
+              make(new Uint32Array(layers)), make(new Float32Array(input.masks))]);
+          }
+          encoder.copyBufferToBuffer(work, 0, output, byteSize, byteSize);
+          device.queue.submit([encoder.finish()]);
+          await output.mapAsync(globalThis.GPUMapMode.READ);
+          const valuesOut = new Float32Array(output.getMappedRange());
+          results.push({ global: Array.from(valuesOut.subarray(0, values.length)),
+            local: Array.from(valuesOut.subarray(values.length)) });
+          output.unmap();
+          output.destroy();
+          work.destroy();
+        }
+        return results;
+      } finally {
+        device.destroy();
+      }
+    };
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('WebGPU linear Layer 2 timed out')), input.timeout);
+    });
+    return Promise.race([run(), deadline]).finally(() => clearTimeout(timer));
+  }, {
+    cases,
+    grade: readFileSync(join(shaders, 'spk_view_grade_linear.wgsl'), 'utf8'),
+    local: readFileSync(join(shaders, 'spk_view_local_linear.wgsl'), 'utf8'),
+    pixels: Array.from(pixels),
+    curves: Array.from(curves),
+    masks: Array.from(masks),
+    width,
+    height,
+    layerStride,
+    timeout,
+  });
+
+  checkPixels(web[0].local, pixels, 'neutral controls');
+  checkPixels(web[1].global, pixels.map(value => 0.5 * value), 'linear one-stop recovery');
+  const bottomRight = (pixelCount - 1) * 3;
+  const centre = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 3;
+  for (const [name, fullWeightPixel, zeroWeightPixel] of [
+    ['linear', bottomRight, 0],
+    ['radial', centre, bottomRight],
+    ['subject', bottomRight, 0],
+    ['brush', bottomRight, 0],
+  ]) {
+    const index = cases.findIndex(fixture => fixture.name === name);
+    const expected = (offset, gain) => pixels.subarray(offset, offset + 3).map(value => value * gain);
+    checkPixels(web[index].local.slice(fullWeightPixel, fullWeightPixel + 3), expected(fullWeightPixel, 2),
+      `${name} mask at full weight`);
+    checkPixels(web[index].local.slice(zeroWeightPixel, zeroWeightPixel + 3), expected(zeroWeightPixel, 1),
+      `${name} mask at zero weight`);
+  }
+
+  return {
+    pixelCount,
+    tolerance,
+    cases: cases.map(({ name }, i) => ({
+      name,
+      vulkan: vulkan.map(({ version, results }) => ({
+        version,
+        maxGlobalDelta: checkPixels(results[i].global, web[i].global, `Vulkan ${version}, ${name} global`),
+        maxLocalDelta: checkPixels(results[i].local, web[i].local, `Vulkan ${version}, ${name} local`),
+      })),
+    })),
+  };
+}
