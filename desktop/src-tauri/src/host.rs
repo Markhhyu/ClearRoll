@@ -552,11 +552,13 @@ impl HostManager {
             // children on Linux (`AGENTS.md §5`).
             const PR_SET_PDEATHSIG: i32 = 1;
             const SIGKILL: usize = 9;
-            extern "C" {
+            unsafe extern "C" {
                 fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
             }
             cmd.pre_exec(|| {
-                prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
+                unsafe {
+                    prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
+                }
                 Ok(())
             });
         }
