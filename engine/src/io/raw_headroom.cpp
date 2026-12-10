@@ -1,6 +1,7 @@
 #include "raw_headroom.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -66,11 +67,22 @@ bool convert_camera_rgb_headroom(
     // reference and the clipped channel unclipped, and their median ratio is
     // propagated back.  All-clipped or reference-less pixels are left alone.
     std::vector<float> camera_f(static_cast<std::size_t>(pixels) * 4);
-    for (std::size_t i = 0; i < pixels; ++i)
-        for (unsigned c = 0; c < 4; ++c) camera_f[i * 4 + c] = camera[i * 4 + c];
+    const std::int64_t pixel_count = static_cast<std::int64_t>(pixels);
+#if defined(_OPENMP)
+    #pragma omp parallel for schedule(static) if(pixels >= 4096)
+#endif
+    for (std::int64_t i = 0; i < pixel_count; ++i) {
+        const std::size_t idx = static_cast<std::size_t>(i) * 4;
+        for (unsigned c = 0; c < 4; ++c) camera_f[idx + c] = camera[idx + c];
+    }
     constexpr float kClip = 65535.0f;
     constexpr int kRadius = 2;
-    for (std::uint32_t row = 0; row < height; ++row) {
+    const std::int64_t src_height = static_cast<std::int64_t>(height);
+#if defined(_OPENMP)
+    #pragma omp parallel for schedule(static) if(pixels >= 4096)
+#endif
+    for (std::int64_t row_i = 0; row_i < src_height; ++row_i) {
+        const std::uint32_t row = static_cast<std::uint32_t>(row_i);
         for (std::uint32_t col = 0; col < width; ++col) {
             const auto* source = camera + (std::size_t(row) * width + col) * 4;
             float* target = camera_f.data() + (std::size_t(row) * width + col) * 4;
@@ -88,7 +100,8 @@ bool convert_camera_rgb_headroom(
             if (clipped == 0 || clipped == 3 || reference < 0 || !(reference_value > 0.0f)) continue;
             for (int c = 0; c < 3; ++c) {
                 if (source[size_t(c)] < kClip) continue;
-                std::vector<float> ratios;
+                float ratios[25];
+                std::size_t count = 0;
                 for (int dy = -kRadius; dy <= kRadius; ++dy) {
                     const int y = int(row) + dy;
                     if (y < 0 || y >= int(height)) continue;
@@ -101,12 +114,12 @@ bool convert_camera_rgb_headroom(
                         if (neighbour[size_t(c)] >= kClip ||
                             !(neighbour[size_t(reference)] > 0.0f) ||
                             neighbour[size_t(reference)] >= kClip) continue;
-                        ratios.push_back(neighbour[size_t(c)] / neighbour[size_t(reference)]);
+                        ratios[count++] = neighbour[size_t(c)] / neighbour[size_t(reference)];
                     }
                 }
-                if (ratios.empty()) continue;
-                const auto middle = ratios.begin() + ratios.size() / 2;
-                std::nth_element(ratios.begin(), middle, ratios.end());
+                if (count == 0) continue;
+                float* middle = ratios + count / 2;
+                std::nth_element(ratios, middle, ratios + count);
                 target[size_t(c)] = reference_value * *middle;
             }
         }
@@ -114,7 +127,13 @@ bool convert_camera_rgb_headroom(
 
     std::vector<float> converted(static_cast<std::size_t>(pixels) * 3);
     const double output_scale = exposure_restore / 65535.0;
-    for (std::uint32_t row = 0; row < out_height; ++row) {
+    const std::int64_t dst_height = static_cast<std::int64_t>(out_height);
+    std::atomic<bool> non_finite{false};
+#if defined(_OPENMP)
+    #pragma omp parallel for schedule(static) if(pixels >= 4096)
+#endif
+    for (std::int64_t row_i = 0; row_i < dst_height; ++row_i) {
+        const std::uint32_t row = static_cast<std::uint32_t>(row_i);
         for (std::uint32_t col = 0; col < out_width; ++col) {
             std::uint32_t source_row = (flip & 4) ? col : row;
             std::uint32_t source_col = (flip & 4) ? row : col;
@@ -131,11 +150,14 @@ bool convert_camera_rgb_headroom(
                                     coefficients[2] * pixel[2];
                 destination[channel] = static_cast<float>(static_cast<double>(value) * output_scale);
                 if (!std::isfinite(destination[channel])) {
-                    error = "RAW headroom: colour conversion produced a non-finite sample";
-                    return false;
+                    non_finite.store(true, std::memory_order_relaxed);
                 }
             }
         }
+    }
+    if (non_finite.load(std::memory_order_relaxed)) {
+        error = "RAW headroom: colour conversion produced a non-finite sample";
+        return false;
     }
     rgb = std::move(converted);
     output_width = out_width;

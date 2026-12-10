@@ -818,6 +818,17 @@ void spk_engine_destroy(spk_engine* engine) {
     delete engine;
 }
 
+void spk_engine_persist_caches(spk_engine* engine) {
+    try {
+        if (!engine) return;
+        std::lock_guard<std::mutex> guard(engine->lock);
+        if (engine->gpu && !engine->gpu->device_lost()) {
+            engine->gpu->persist_caches();
+        }
+    } catch (...) {
+    }
+}
+
 const char* spk_capabilities(spk_engine* engine) {
     return abi_cstr([&]() -> const char* {
         if (!engine) return "";

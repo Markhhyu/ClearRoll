@@ -140,6 +140,7 @@ typedef struct {
  * only NULL and loads SPIR-V from `resources_dir/vulkan`. */
 spk_engine* spk_engine_create(const char* resources_dir, void* device);
 void        spk_engine_destroy(spk_engine* engine);
+void        spk_engine_persist_caches(spk_engine* engine);
 
 /* Per-frame pack roots, tried after the bundle's `profiles/`. Replaces any
  * previous list; pass count 0 to return to the bundle alone. The engine copies

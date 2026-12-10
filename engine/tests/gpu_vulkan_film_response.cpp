@@ -102,15 +102,27 @@ void exposure_wedge(spk::gpu::Gpu* gpu,spk::Colour& colour,spk::Blob& blob,spk::
     const Densitometer meter(params.film);
     // Digitised from Kodak E-4000 p.3. Hold out -3, -1 and +1 EV.
     // The fixed common axis origin is log H = -0.8004 at neutral grey.
-    const double reversal[][3]={{2.288,2.437,2.361},{1.125,1.163,1.097},{.429,.432,.391}};
+    constexpr std::array<std::array<double,3>,3> reversal = {{
+        {2.288, 2.437, 2.361},
+        {1.125, 1.163, 1.097},
+        {.429, .432, .391},
+    }};
     // 50D brochure p.2, manufacturer's 18-percent reference at 0 EV.
-    const double negative[][3]={{.482,.927,1.195},{.780,1.268,1.518},{1.085,1.634,1.866}};
-    const int sign=params.film.info.is_positive() ? -1 : 1;
+    constexpr std::array<std::array<double,3>,3> negative = {{
+        {.482, .927, 1.195},
+        {.780, 1.268, 1.518},
+        {1.085, 1.634, 1.866},
+    }};
+    const int sign = params.film.info.is_positive() ? -1 : 1;
+    // Avoid ternary over raw 2D C arrays indexed by (i-9)/6; GCC 13 -O2 with
+    // ASan+UBSan miscompiles that expression into reading row 0 when i == 15.
+    const auto& reference = (sign < 0) ? reversal : negative;
     for(int i=0;i<count;++i) {
         const Triple optical=meter.read(&data[3*i]);
         if (i==9 || i==15 || i==21) {
-            for (int c=0;c<3;++c) {
-                const double expected=(sign<0 ? reversal : negative)[(i-9)/6][c];
+            const size_t row = (i == 9) ? 0u : (i == 15) ? 1u : 2u;
+            for (size_t c=0;c<3;++c) {
+                const double expected=reference[row][c];
                 if (!std::isfinite(optical[c]) || std::abs(optical[c]-expected)>.085)
                     throw std::runtime_error(std::string(stock)+" exceeds Kodak neutral-wedge tolerance: "+
                                              std::to_string(optical[c])+" vs "+std::to_string(expected));
