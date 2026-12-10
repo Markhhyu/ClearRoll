@@ -89,6 +89,7 @@ import { hasOutputSubscribers, publishHistogram, publishOutput } from './output'
 import { useI18n } from '../i18n';
 import { settingsStore, useSettings } from '../state/settings';
 import { resolveDisplaySpace } from '../image/colorSpace';
+import { watchDisplayProfile } from '../image/displayProfile';
 import { inTauri } from '../host/transport';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
@@ -114,6 +115,7 @@ export function Canvas() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<CanvasRenderer | null>(null);
   const [rendererReady, setRendererReady] = useState(0);
+  const [displayRevision, setDisplayRevision] = useState(0);
   const outputSeq = useRef(0);
   const [size, setSize] = useState({ width: 0, height: 0, dpr: 1 });
   const [glError, setGlError] = useState<string | null>(null);
@@ -335,6 +337,10 @@ export function Canvas() {
     const gamut = window.matchMedia('(color-gamut: p3)');
     const hdr = window.matchMedia('(dynamic-range: high)');
     const p3 = renderer.supportsP3();
+    const readProfile = platform().displayProfile;
+    const profile = readProfile && watchDisplayProfile(readProfile,
+      () => setDisplayRevision((revision) => revision + 1));
+    let active = true;
     const refresh = () => {
       renderer.setHdr(hdr.matches);
       noteDisplaySpace(renderer.setDisplaySpace(resolveDisplaySpace(previewGamut, p3, gamut.matches)));
@@ -350,13 +356,13 @@ export function Canvas() {
         return old.width === rect.width && old.height === rect.height && old.dpr === dpr ? old
           : { width: rect.width, height: rect.height, dpr };
       });
+      profile?.refresh();
     };
     refresh();
     gamut.addEventListener('change', refresh);
     hdr.addEventListener('change', refresh);
     window.addEventListener('focus', refresh);
     window.addEventListener('resize', refresh);
-    let active = true;
     const unlisten: (() => void)[] = [];
     if (inTauri()) void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
       const win = getCurrentWindow();
@@ -368,6 +374,7 @@ export function Canvas() {
     }).catch(() => { /* Media, focus and resize remain available on older hosts. */ });
     return () => {
       active = false;
+      profile?.stop();
       gamut.removeEventListener('change', refresh);
       hdr.removeEventListener('change', refresh);
       window.removeEventListener('focus', refresh);
@@ -504,7 +511,7 @@ export function Canvas() {
     r.draw(state);
     recordCanvasDraw();
     notePreviewDrawn(state.compare !== 2);
-  }, [rendererReady, imageVersion, displaySpace, surround, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+  }, [rendererReady, imageVersion, displaySpace, displayRevision, surround, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   useEffect(() => {
     const renderer = rendererRef.current;

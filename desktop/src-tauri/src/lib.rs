@@ -18,6 +18,7 @@ pub mod frame_cache;
 pub mod agent_files;
 pub mod workspace;
 pub mod diagnostics;
+mod display_profile;
 pub mod legacy_migration;
 mod source_revision;
 
@@ -686,6 +687,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            display_profile::display_profile,
             host_request,
             host_request_upload,
             host_state,

@@ -122,6 +122,7 @@ function parseArgs(argv) {
   --suite pv2         Native photo process selection; requires --exe and --photo <RAW>
   --suite linear-view / linear-view-masked
                       Native WebGPU drag and pixel parity; requires --exe and --photo <45 MP RAW>
+  --suite display-profile Native Windows display ICC and proof isolation; requires --exe
   --suite layer2-spike   Windows WebView2/Vulkan shader probe; requires --exe,
                         --layer2-spike-host <test host> and --layer2-spike-dir <build output>
   --suite perf-scenes    Native render baseline for grade, film, print, zoom, pan and switching RAW frames
@@ -146,6 +147,11 @@ function parseArgs(argv) {
       throw new Error('The linear-view suite requires Windows, --exe and --photo <45 MP RAW>.');
     }
     opts.suites = new Set([opts.suiteRaw]);
+  } else if (opts.suiteRaw === 'display-profile') {
+    if (opts.mockWeb || !opts.exe || process.platform !== 'win32') {
+      throw new Error('The display-profile suite requires Windows and --exe.');
+    }
+    opts.suites = new Set(['display-profile']);
   } else if (opts.suiteRaw === 'layer2-spike') {
     if (opts.mockWeb || !opts.exe || !opts.layer2SpikeHost || !opts.layer2SpikeDir || process.platform !== 'win32') {
       throw new Error('The layer2-spike suite requires Windows and explicit --exe, --layer2-spike-host and --layer2-spike-dir.');
@@ -611,6 +617,20 @@ async function main() {
       const { runLinearLayer2Probe } = await import('./layer2-linear-probe.mjs');
       await record('Compare linear grade and four masks on three GPU paths', 'layer2-spike', () =>
         runLinearLayer2Probe(page, opts.layer2SpikeHost, opts.layer2SpikeDir, opts.timeoutMs));
+      writeReports();
+      console.log(`\nVerification complete: ${outDir}`);
+      return;
+    }
+
+    if (opts.suites.has('display-profile')) {
+      const photo = join(profileDir, opts.photo ? `display-profile${extname(opts.photo)}` : 'display-profile.tiff');
+      if (opts.photo) copyFileSync(resolve(opts.photo), photo);
+      else writeSyntheticTiff(photo, 0);
+      const folders = [join(exportDir, 'srgb-view'), join(exportDir, 'p3-view')];
+      for (const folder of folders) mkdirSync(folder, { recursive: true });
+      const { verifyDisplayProfile } = await import('./display-profile.mjs');
+      await record('Read Windows WCS and verify isolated proof and export bytes', 'display-profile', () =>
+        verifyDisplayProfile(page, photo, folders, opts.timeoutMs));
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
       return;
