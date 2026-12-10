@@ -7,6 +7,7 @@
 // frame in the set and leaves the canvas where it is.
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import * as ContextMenu from '@radix-ui/react-context-menu';
 import { ChevronLeft, ChevronRight } from '../controls/icons';
 import { click, moveFrame, removeFrames, saveFrameOrder, selectRelative, sessionStore, useSession } from '../state/session';
 import { installFrameDrag } from './frameDrag';
@@ -74,26 +75,6 @@ export function Filmstrip() {
     () => shown.slice(range.start, range.end),
     [shown, range.start, range.end],
   );
-  const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null);
-  const menuEl = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    // Capture, so a press anywhere else closes the menu before it is handled;
-    // a press on the menu itself must reach its item.
-    const press = (e: PointerEvent) => { if (!menuEl.current?.contains(e.target as Node)) close(); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    document.addEventListener('pointerdown', press, true);
-    document.addEventListener('keydown', key, true);
-    window.addEventListener('blur', close);
-    return () => {
-      document.removeEventListener('pointerdown', press, true);
-      document.removeEventListener('keydown', key, true);
-      window.removeEventListener('blur', close);
-    };
-  }, [menu]);
-  // Right-click on a picked frame addresses the whole picked set.
-  const targets = menu ? (picked.includes(menu.path) && picked.length > 1 ? picked : [menu.path]) : [];
   useEffect(() => {
     const root = strip.current;
     if (!root) return;
@@ -201,32 +182,41 @@ export function Filmstrip() {
 
         {frames.length === 0 && <span className="caption">{t('statusEmptyFilmstrip').replace('⌘O', 'Ctrl+O')}</span>}
         {frames.length > 0 && shown.length === 0 && <span className="caption">{tz('No frames match the filmstrip filter.', '没有符合胶片条筛选的照片。')}</span>}
-        {visible.map((f) => (
-          <div
-            key={f.path}
-            className={'thumb' + (f.path === selection ? ' open' : '') + (picked.includes(f.path) ? ' picked' : '')}
-            onClick={(e) => click(f.path, e.ctrlKey || e.metaKey)}
-            onContextMenu={(e) => {
-              if (batch) return;
-              e.preventDefault();
-              const r = e.currentTarget.closest('.filmstrip')?.getBoundingClientRect();
-              setMenu({ path: f.path, x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) });
-            }}
-            draggable={false}
-            style={{ touchAction: 'none', width: widths.get(f.path) ?? ESTIMATED_CELL_W }}
-            title={f.name}
-            data-path={f.path}
-          >
-            <ThumbView
-              path={f.path}
-              url={thumbs.get(f.path, 'filmstrip')}
-              geometry={f.path === selection ? live : (saved[f.path] ?? GEOMETRY_DEFAULT)}
-              onSize={recordWidth}
-            />
-            <MarkBadges mark={marks.get(f.path.toLowerCase())} />
-            <span className="thumb-name">{f.name}</span>
-          </div>
-        ))}
+        {visible.map((f) => {
+          const active = f.path === selection;
+          const marked = picked.includes(f.path);
+          return (
+            <ContextMenu.Root key={f.path} modal={false}>
+              <ContextMenu.Trigger asChild disabled={batch}>
+                <div
+                  className={'thumb' + (active ? ' open' : '') + (marked ? ' picked' : '')}
+                  role="button" aria-label={f.name} tabIndex={active ? 0 : -1}
+                  onClick={(e) => click(f.path, e.ctrlKey || e.metaKey)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    click(f.path, e.ctrlKey || e.metaKey);
+                  }}
+                  draggable={false}
+                  style={{ touchAction: 'none', width: widths.get(f.path) ?? ESTIMATED_CELL_W }}
+                  title={f.name}
+                  data-path={f.path}
+                >
+                  <ThumbView
+                    path={f.path}
+                    url={thumbs.get(f.path, 'filmstrip')}
+                    geometry={active ? live : (saved[f.path] ?? GEOMETRY_DEFAULT)}
+                    onSize={recordWidth}
+                  />
+                  <MarkBadges mark={marks.get(f.path.toLowerCase())} />
+                  <span className="thumb-name">{f.name}</span>
+                </div>
+              </ContextMenu.Trigger>
+              {!batch && <FilmstripMenu path={f.path} targets={marked ? picked : [f.path]} />}
+            </ContextMenu.Root>
+          );
+        })}
         {range.end < shown.length && (
           <div style={{ flex: 'none', width: Math.max(0, (offsets[shown.length] ?? 0) - (offsets[range.end] ?? 0) - CELL_GAP) }} />
         )}
@@ -234,37 +224,45 @@ export function Filmstrip() {
       <button className="strip-chevron" onClick={() => selectRelative(1)} disabled={batch} aria-label="Next">
         <ChevronRight />
       </button>
-      {menu && <div ref={menuEl} role="menu" className="menu pair-context filmstrip-menu" style={{ left: menu.x, top: menu.y }} data-testid="filmstrip-menu">
-        <div className="menu-row filmstrip-mark-row" role="group" aria-label={tz('Rating', '星级')}>
-          {([1, 2, 3, 4, 5] as Rating[]).map((r) => (
-            <button key={r} role="menuitem" className="filmstrip-mark" title={tz(`${r} star${r > 1 ? 's' : ''}`, `${r} 星`)}
-              data-testid={`filmstrip-rating-${r}`} onClick={() => { void setRating(r, targets); setMenu(null); }}>{'★'.repeat(r)}</button>
-          ))}
-          <button role="menuitem" className="filmstrip-mark" title={tz('Clear rating', '清除星级')}
-            data-testid="filmstrip-rating-0" onClick={() => { void setRating(0, targets); setMenu(null); }}>0</button>
-        </div>
-        <div className="menu-row filmstrip-mark-row" role="group" aria-label={tz('Flag', '旗标')}>
-          {( ['pick', 'reject', 'none'] as Flag[]).map((f) => (
-            <button key={f} role="menuitem" className={'filmstrip-mark' + (f === 'pick' ? ' is-pick' : f === 'reject' ? ' is-reject' : '')}
-              data-testid={`filmstrip-flag-${f}`} onClick={() => { void setFlag(f, targets); setMenu(null); }}>
-              {f === 'pick' ? tz('Pick', '保留') : f === 'reject' ? tz('Reject', '废弃') : tz('Unflag', '无旗标')}
-            </button>
-          ))}
-        </div>
-        <div className="menu-row filmstrip-mark-row" role="group" aria-label={tz('Colour label', '颜色标签')}>
-          {( ['red', 'yellow', 'green', 'blue', 'purple', 'none'] as ColorLabel[]).map((c) => (
-            <button key={c} role="menuitem" className={'filmstrip-mark filmstrip-swatch' + (c === 'none' ? ' is-none' : ` is-${c}`)}
-              title={c === 'none' ? tz('No label', '无颜色') : tz(c, { red: '红', yellow: '黄', green: '绿', blue: '蓝', purple: '紫' }[c])}
-              data-testid={`filmstrip-label-${c}`} onClick={() => { void setColorLabel(c, targets); setMenu(null); }} />
-          ))}
-        </div>
-        <div className="menu-sep" />
-        <button role="menuitem" onClick={() => { void removeFrames(targets); setMenu(null); }}>
-          {targets.length > 1 ? tz(`Remove ${targets.length} photos from the roll`, `从工作台移除 ${targets.length} 张照片`) : tz('Remove from the roll', '从工作台移除')}
-        </button>
-        <button role="menuitem" onClick={() => { void platform().reveal(menu.path); setMenu(null); }}>{tz('Show in folder', '在文件夹中显示')}</button>
-      </div>}
     </div>
+  );
+}
+
+function FilmstripMenu({ path, targets }: { path: string; targets: string[] }) {
+  return (
+    <ContextMenu.Portal>
+      <ContextMenu.Content className="menu photo-context-menu filmstrip-menu" data-testid="filmstrip-menu" sideOffset={4}
+        onKeyDown={(event) => event.stopPropagation()}>
+        <ContextMenu.Group className="menu-row filmstrip-mark-row" aria-label={tz('Rating', '星级')}>
+          {([1, 2, 3, 4, 5] as Rating[]).map((r) => (
+            <ContextMenu.Item key={r} className="filmstrip-mark" aria-label={tz(`${r} star${r > 1 ? 's' : ''}`, `${r} 星`)}
+              data-testid={`filmstrip-rating-${r}`} onSelect={() => { void setRating(r, targets); }}>{'★'.repeat(r)}</ContextMenu.Item>
+          ))}
+          <ContextMenu.Item className="filmstrip-mark" aria-label={tz('Clear rating', '清除星级')}
+            data-testid="filmstrip-rating-0" onSelect={() => { void setRating(0, targets); }}>0</ContextMenu.Item>
+        </ContextMenu.Group>
+        <ContextMenu.Group className="menu-row filmstrip-mark-row" aria-label={tz('Flag', '旗标')}>
+          {( ['pick', 'reject', 'none'] as Flag[]).map((f) => (
+            <ContextMenu.Item key={f} className={'filmstrip-mark' + (f === 'pick' ? ' is-pick' : f === 'reject' ? ' is-reject' : '')}
+              data-testid={`filmstrip-flag-${f}`} onSelect={() => { void setFlag(f, targets); }}>
+              {f === 'pick' ? tz('Pick', '保留') : f === 'reject' ? tz('Reject', '废弃') : tz('Unflag', '无旗标')}
+            </ContextMenu.Item>
+          ))}
+        </ContextMenu.Group>
+        <ContextMenu.Group className="menu-row filmstrip-mark-row" aria-label={tz('Colour label', '颜色标签')}>
+          {( ['red', 'yellow', 'green', 'blue', 'purple', 'none'] as ColorLabel[]).map((c) => (
+            <ContextMenu.Item key={c} className={'filmstrip-mark filmstrip-swatch' + (c === 'none' ? ' is-none' : ` is-${c}`)}
+              aria-label={c === 'none' ? tz('No label', '无颜色') : tz(c, { red: '红', yellow: '黄', green: '绿', blue: '蓝', purple: '紫' }[c])}
+              data-testid={`filmstrip-label-${c}`} onSelect={() => { void setColorLabel(c, targets); }} />
+          ))}
+        </ContextMenu.Group>
+        <ContextMenu.Separator className="menu-sep" />
+        <ContextMenu.Item className="menu-item" onSelect={() => { void removeFrames(targets); }}>
+          {targets.length > 1 ? tz(`Remove ${targets.length} photos from the roll`, `从工作台移除 ${targets.length} 张照片`) : tz('Remove from the roll', '从工作台移除')}
+        </ContextMenu.Item>
+        <ContextMenu.Item className="menu-item" onSelect={() => { void platform().reveal(path); }}>{tz('Show in folder', '在文件夹中显示')}</ContextMenu.Item>
+      </ContextMenu.Content>
+    </ContextMenu.Portal>
   );
 }
 

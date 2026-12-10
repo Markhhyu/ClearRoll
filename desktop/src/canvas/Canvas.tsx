@@ -8,6 +8,7 @@
 // whatever tier is on the canvas (§7.3: zoom selects no tier).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as ContextMenu from '@radix-ui/react-context-menu';
 import { importFolderDialog, openFilesDialog } from '../windows/actions';
 import {
   type CropAspect,
@@ -122,7 +123,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const [size, setSize] = useState({ width: 0, height: 0, dpr: 1 });
   const [glError, setGlError] = useState<string | null>(null);
   const [straightenLine, setStraightenLine] = useState<{ from: Point; to: Point } | null>(null);
-  const [pairMenu, setPairMenu] = useState<{ x: number; y: number; side: PairSide } | null>(null);
+  const [pairMenuSide, setPairMenuSide] = useState<PairSide | null>(null);
+  const contextSide = useRef<PairSide | null>(null);
   const uploaded = useRef({ print: null as unknown, original: null as unknown });
   const drawState = useRef<DrawState | null>(null);
   const draftForFrame = useRef<unknown>(null);
@@ -698,7 +700,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     | { kind: 'pair'; start: Point; side: PairSide; placement: PairPlacement; source: { width: number; height: number }; rect: PairRect }
     | { kind: 'split' }
   >(null);
-  useEffect(() => { drag.current = null; setStraightenLine(null); setPairMenu(null); }, [tool, selection]);
+  useEffect(() => { drag.current = null; setStraightenLine(null); setPairMenuSide(null); }, [tool, selection]);
 
   const toSource = useCallback(
     (clientX: number, clientY: number): Point | null => {
@@ -712,6 +714,16 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     [layout, size.dpr],
   );
 
+  const pairSideAt = (x: number, y: number): PairSide | null => {
+    if (!pairGates) return null;
+    const point = toSource(x, y);
+    if (!point) return null;
+    return PAIR_SIDES.find((side) => {
+      const gate = pairGates[side];
+      return point.x >= gate.x && point.x <= gate.x + gate.width && point.y >= gate.y && point.y <= gate.y + gate.height;
+    }) ?? null;
+  };
+
   useEffect(() => wrap.current ? onFrameDrop(wrap.current, ({ path, clientX, clientY }) => {
     if (!pair || !pairGates || !path || batch) return false;
     const point = toSource(clientX, clientY);
@@ -723,7 +735,9 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (!layout || batch) return;
-    setPairMenu(null);
+    setPairMenuSide(null);
+    if (e.button === 2) return;
+    if (e.pointerType !== 'mouse') contextSide.current = pairSideAt(e.clientX, e.clientY);
     if (tool === 'neutral' && e.button === 0) {
       const p = toSource(e.clientX, e.clientY);
       if (p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) void pickNeutralAt(p.x, p.y);
@@ -901,7 +915,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const textureLimited = maxTextureSize !== null && layout && !view.fit && !cropping && view.zoom >= 1
     && Math.max(layout.out.width, layout.out.height) > maxTextureSize;
 
-  return (
+  const picture = (
     <div
       ref={wrap}
       className="canvas-wrap"
@@ -918,13 +932,6 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         if (!cropping) return;
         e.preventDefault();
         setTool('select');
-      }}
-      onContextMenu={(e) => {
-        if (!pair || !pairGates || batch) return;
-        const point = toSource(e.clientX, e.clientY), r = wrap.current?.getBoundingClientRect();
-        const side = point && PAIR_SIDES.find((s) => { const g = pairGates[s]; return point.x >= g.x && point.y >= g.y && point.x <= g.x + g.width && point.y <= g.y + g.height; });
-        if (!side || !r) return;
-        e.preventDefault(); setPairLayer(side); setPairMenu({ side, x: e.clientX - r.left, y: e.clientY - r.top });
       }}
       data-testid="canvas"
     >
@@ -1037,15 +1044,6 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
             {!pair[side] && <text x={x + width / 2} y={y + height / 2} fill="var(--text)" fontSize={36} textAnchor="middle">+</text>}</g>;
         })}
       </svg>}
-      {pairMenu && pair && <div role="menu" className="menu pair-context" style={{ left: pairMenu.x, top: pairMenu.y }} onPointerDown={(e) => e.stopPropagation()}>
-        <button role="menuitem" onClick={() => { void choosePairHole(pairMenu.side); setPairMenu(null); }}>{tz('Replace frame…', '替换照片…')}</button>
-        {pair[pairMenu.side] && <>
-          <button role="menuitem" onClick={() => { togglePairPlacing(); setPairMenu(null); }}>{tz('Crop this frame', '裁剪这一格')}</button>
-          <button role="menuitem" onClick={() => { setPairPlacement(pairMenu.side, () => ({ ...PLACEMENT_DEFAULT }), false); setPairMenu(null); }}>{tz('Reset crop', '重置裁剪')}</button>
-          <button role="menuitem" onClick={() => { click(pair[pairMenu.side]!.path); setPairMenu(null); }}>{tz('Open frame alone', '单独打开照片')}</button>
-          <button role="menuitem" onClick={() => { void setPairHole(pairMenu.side, null); setPairMenu(null); }}>{tz('Remove frame', '移除照片')}</button>
-        </>}
-      </div>}
       {glError && <div className="canvas-message">{tz('This display cannot draw the picture (WebGL2): ', '此显示无法绘制画面（WebGL2）：') + glError}</div>}
       {selection && !engineSession && !lastError && !glError && (
         // A new frame decodes for ~1.1 s; show a skeleton instead of a stale
@@ -1138,6 +1136,38 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         )}
       </div>
     </div>
+  );
+
+  const contextEnabled = !!pair && !!pairGates && !batch;
+  const contextHole = pairMenuSide ? pair?.[pairMenuSide] : null;
+  return (
+    <ContextMenu.Root modal={false} open={contextEnabled && pairMenuSide !== null}
+      onOpenChange={(open) => {
+        const side = open ? contextSide.current : null;
+        if (side) setPairLayer(side);
+        setPairMenuSide(side);
+      }}>
+      <ContextMenu.Trigger asChild disabled={!contextEnabled} onContextMenu={(event) => {
+        if (!contextEnabled) return;
+        contextSide.current = pairSideAt(event.clientX, event.clientY);
+        if (!contextSide.current) event.preventDefault();
+      }}>
+        {picture}
+      </ContextMenu.Trigger>
+      {pairMenuSide && contextEnabled && (
+        <ContextMenu.Portal>
+          <ContextMenu.Content className="menu photo-context-menu" data-testid="pair-context-menu" onKeyDown={(event) => event.stopPropagation()}>
+            <ContextMenu.Item className="menu-item" onSelect={() => { void choosePairHole(pairMenuSide); }}>{tz('Replace frame…', '替换照片…')}</ContextMenu.Item>
+            {contextHole && <>
+              <ContextMenu.Item className="menu-item" onSelect={togglePairPlacing}>{tz('Crop this frame', '裁剪这一格')}</ContextMenu.Item>
+              <ContextMenu.Item className="menu-item" onSelect={() => setPairPlacement(pairMenuSide, () => ({ ...PLACEMENT_DEFAULT }), false)}>{tz('Reset crop', '重置裁剪')}</ContextMenu.Item>
+              <ContextMenu.Item className="menu-item" onSelect={() => click(contextHole.path)}>{tz('Open frame alone', '单独打开照片')}</ContextMenu.Item>
+              <ContextMenu.Item className="menu-item" onSelect={() => { void setPairHole(pairMenuSide, null); }}>{tz('Remove frame', '移除照片')}</ContextMenu.Item>
+            </>}
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      )}
+    </ContextMenu.Root>
   );
 }
 
