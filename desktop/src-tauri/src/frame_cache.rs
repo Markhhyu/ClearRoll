@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MAX_IMAGE: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_IMAGE: usize = 64 * 1024 * 1024;
 const MAX_HEADER: usize = 1024 * 1024;
 const DEFAULT_CAP: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_CAP: u64 = 64 * 1024 * 1024 * 1024;

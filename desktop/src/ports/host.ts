@@ -40,6 +40,8 @@ export interface RenderViewOptions {
   /** Bumped by the caller; a reply with another generation is dropped. */
   readonly generation: number;
   readonly trace_id?: string;
+  /** The desktop has a key for persisting this response. */
+  readonly cache_display_frame?: boolean;
   readonly process_version?: number;
   readonly long_edge?: number;
   readonly source_geometry?: Geometry;

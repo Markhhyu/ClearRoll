@@ -54,6 +54,9 @@ fn should_retain_frame_for_cache(method: &str, params: &Value, header: &Value) -
     if matches!(method, "render_proof" | "preview_image") {
         return false;
     }
+    if method == "render_view" && params.get("cache_display_frame").and_then(Value::as_bool) == Some(false) {
+        return false;
+    }
     let req_tier = params.get("tier").and_then(Value::as_str);
     let res_tier = header.get("result").and_then(|r| r.get("tier")).and_then(Value::as_str);
     req_tier != Some("live") && res_tier != Some("live")
@@ -68,7 +71,7 @@ fn reply_bytes(
     match reply {
         Ok((header, payload)) => {
             if header["ok"] == json!(true) && payload.len() >= frame_transport::PROTOCOL_THRESHOLD_BYTES {
-                let retain = should_retain_frame_for_cache(method, params, &header);
+                let retain = payload.len() <= frame_cache::MAX_IMAGE && should_retain_frame_for_cache(method, params, &header);
                 let id = frames.insert_with_policy(payload, retain);
                 let h = json!({"ok": true, "result": header["result"], "_frame_id": id});
                 return Response::new(framing::encode(&h, &[]));
@@ -788,13 +791,15 @@ mod test_bridge_tests {
     }
 
     #[test]
-    fn skips_transport_retention_for_live_and_proof_frames_only() {
+    fn retains_only_frames_eligible_for_display_cache() {
         use serde_json::json;
         use super::should_retain_frame_for_cache;
 
         assert!(!should_retain_frame_for_cache("render_view", &json!({"tier": "live"}), &json!({"result": {"tier": "live"}})));
         assert!(!should_retain_frame_for_cache("render_view", &json!({}), &json!({"result": {"tier": "live"}})));
         assert!(!should_retain_frame_for_cache("render_proof", &json!({}), &json!({"result": {}})));
+        assert!(!should_retain_frame_for_cache("render_view", &json!({"tier": "full", "cache_display_frame": false}), &json!({"result": {"tier": "full"}})));
+        assert!(should_retain_frame_for_cache("render_view", &json!({"tier": "full", "cache_display_frame": true}), &json!({"result": {"tier": "full"}})));
         assert!(should_retain_frame_for_cache("render_view", &json!({"tier": "full"}), &json!({"result": {"tier": "full"}})));
         assert!(should_retain_frame_for_cache("render_view", &json!({"tier": "preview"}), &json!({"result": {"tier": "preview"}})));
         assert!(should_retain_frame_for_cache("original", &json!({}), &json!({"result": {}})));
