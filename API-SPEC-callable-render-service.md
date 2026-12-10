@@ -325,9 +325,12 @@ default this whole session quietly assumed.
 Desktop `render_view` supports per-frame timing correlation with `trace_id`.
 
 Desktop recipe requests can supply the top-level integer `process_version`.
-Omission selects version 1. Hosts advertise the supported set in
-`hello.process_versions` and reject unsupported versions before rendering or
-writing outputs. See the desktop host protocol for recipe routing.
+New sessions and exports opened directly from a source default to version 1.
+An existing session's render or export inherits its open-time selection when
+the recipe omits the version. Hosts advertise available versions in
+`hello.process_versions` and reject unsupported values before rendering or
+writing outputs. Version 2 uses linear ProPhoto grading and a common target
+colour transform for preview, proof and delivery.
 The additive reply fields and host memory counters are documented in the
 [host protocol](desktop/HOST-PROTOCOL.md#render-timing-trace_id).
 

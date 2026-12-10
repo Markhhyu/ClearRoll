@@ -350,11 +350,12 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
                               const std::string& mask_key,
                               const SubjectSource* source,
                               std::vector<spk::view::LocalLayer>& out,
-                              double* mask_ms) {
+                              double* mask_ms, spk::view::ProcessVersion version) {
     out.clear();
     if (mask_ms) *mask_ms = 0.0;
     if (layers.empty()) return true;
-    if (local_grade_is_double() || !local_grade_gpu_enabled()) return false;
+    if (version == spk::view::ProcessVersion::Encoded &&
+        (local_grade_is_double() || !local_grade_gpu_enabled())) return false;
 
     const auto started = std::chrono::steady_clock::now();
     bool has_subject = false;
