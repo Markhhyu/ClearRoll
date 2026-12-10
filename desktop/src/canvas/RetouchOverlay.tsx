@@ -12,14 +12,15 @@ import { canvasNormToSourceNorm, sourceNormToCanvasNorm, type RetouchStroke } fr
 import { clamp } from '@shared/params';
 import {
   applyRetouchDraft,
-  clearRetouchDraft,
   commitRetouchDraftStroke,
   sessionStore,
-  setRetouchActive,
   updateRetouchDraft,
   useSession,
 } from '../state/session';
+import { libraryStore } from '../state/library';
 import { useI18n } from '../i18n';
+
+const MAX_CANVAS_BACKING_EDGE = 4096;
 
 interface ActiveStroke {
   points: [number, number][];
@@ -73,6 +74,8 @@ export function RetouchOverlay({
   top,
   width,
   height,
+  viewportWidth,
+  viewportHeight,
   geometry,
   sourceSize,
 }: {
@@ -80,6 +83,8 @@ export function RetouchOverlay({
   top: number;
   width: number;
   height: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
   geometry: Geometry;
   sourceSize: Size;
 }) {
@@ -100,6 +105,29 @@ export function RetouchOverlay({
   const canvasToSrcScale = width / Math.max(1, outPx.width);
   const shortSideSrc = Math.min(sourceSize.width, sourceSize.height);
   const strokeWidthPx = (radius: number) => Math.max(3, radius * shortSideSrc * canvasToSrcScale * 2);
+
+  // Clip the 2D backing canvas to the visible viewport intersection so 400% zoom
+  // never allocates a 24000x16000 backing store (which fails Chromium's surface cap).
+  const vw = viewportWidth != null && viewportWidth > 0 ? viewportWidth : width;
+  const vh = viewportHeight != null && viewportHeight > 0 ? viewportHeight : height;
+  const visLeft = Math.max(0, left);
+  const visTop = Math.max(0, top);
+  const visRight = Math.min(vw, left + width);
+  const visBottom = Math.min(vh, top + height);
+  const canvasOffsetX = visLeft - left;
+  const canvasOffsetY = visTop - top;
+  const canvasCssW = Math.max(1, visRight - visLeft);
+  const canvasCssH = Math.max(1, visBottom - visTop);
+
+  const backingMetrics = () => {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const rawW = canvasCssW * dpr;
+    const rawH = canvasCssH * dpr;
+    const capScale = Math.min(1, MAX_CANVAS_BACKING_EDGE / Math.max(1, rawW, rawH));
+    const cw = Math.max(1, Math.round(rawW * capScale));
+    const ch = Math.max(1, Math.round(rawH * capScale));
+    return { cw, ch, scaleX: cw / canvasCssW, scaleY: ch / canvasCssH };
+  };
 
   const cursorRadiusPx = Math.max(2, strokeWidthPx(draft.radius) / 2);
   const highlightedOp = highlightId ? committedOps?.find((o) => o.id === highlightId) : null;
@@ -132,22 +160,21 @@ export function RetouchOverlay({
     if (pos) positionCursor(pos.x, pos.y, cursorRadiusPx);
   }, [cursorRadiusPx]);
 
-  // Redraw committed draft strokes onto the DPR-scaled 2D canvas whenever
-  // committed strokes, geometry, mode tint, or viewport size changes.
+  // Redraw committed draft strokes onto the viewport-clipped DPR-scaled 2D canvas
+  // whenever committed strokes, geometry, mode tint, or visible rect changes.
   const redrawCommitted = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cw = Math.max(1, Math.round(width * dpr));
-    const ch = Math.max(1, Math.round(height * dpr));
+    const { cw, ch, scaleX, scaleY } = backingMetrics();
     if (canvas.width !== cw || canvas.height !== ch) {
       canvas.width = cw;
       canvas.height = ch;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.setTransform(scaleX, 0, 0, scaleY, -canvasOffsetX * scaleX, -canvasOffsetY * scaleY);
     for (const stroke of draft.strokes) {
       drawStrokeOnCtx(
         ctx,
@@ -166,14 +193,17 @@ export function RetouchOverlay({
   useLayoutEffect(() => {
     redrawCommitted();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.strokes, inkSolidColor, geometry, sourceSize, width, height]);
+  }, [draft.strokes, inkSolidColor, geometry, sourceSize, width, height, canvasOffsetX, canvasOffsetY, canvasCssW, canvasCssH]);
 
-  // Register keyboard shortcuts once; read latest state from sessionStore on keypress.
+  // Register retouch-specific shortcuts (`[`, `]`, `Enter`); `Escape` is owned
+  // by windows/keys.ts so open dialogs always dismiss before retouch draft.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (libraryStore.getState().open) return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
       const state = sessionStore.getState();
+      if (state.exportOpen || state.settingsOpen || state.aboutOpen || state.shortcutsOpen || state.historyOpen || state.batchExporting) return;
       const d = state.retouchDraft;
       if (e.key === '[') {
         e.preventDefault();
@@ -184,10 +214,6 @@ export function RetouchOverlay({
       } else if (e.key === 'Enter' && !state.retouchBusy && d.strokes.some((s) => !s.erase)) {
         e.preventDefault();
         void applyRetouchDraft();
-      } else if (e.key === 'Escape' && !state.retouchBusy) {
-        e.preventDefault();
-        if (d.strokes.length > 0) clearRetouchDraft();
-        else setRetouchActive(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -224,9 +250,9 @@ export function RetouchOverlay({
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!ctx) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const { scaleX, scaleY } = backingMetrics();
     ctx.save();
+    ctx.setTransform(scaleX, 0, 0, scaleY, -canvasOffsetX * scaleX, -canvasOffsetY * scaleY);
     ctx.globalCompositeOperation = stroke.erase ? 'destination-out' : 'source-over';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -353,6 +379,20 @@ export function RetouchOverlay({
         activeRef.current = null;
         redrawCommitted();
       }}
+      onLostPointerCapture={() => {
+        const active = activeRef.current;
+        if (!active) return;
+        activeRef.current = null;
+        if (active.points.length > 0) {
+          commitRetouchDraftStroke({
+            points: active.points,
+            radius: active.radius,
+            ...(active.erase ? { erase: true } : {}),
+          });
+        } else {
+          redrawCommitted();
+        }
+      }}
     >
       <div
         data-testid="retouch-mode-badge"
@@ -362,12 +402,14 @@ export function RetouchOverlay({
       </div>
       <canvas
         ref={canvasRef}
+        data-testid="retouch-canvas"
         aria-hidden="true"
         style={{
           position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
+          left: canvasOffsetX,
+          top: canvasOffsetY,
+          width: canvasCssW,
+          height: canvasCssH,
           pointerEvents: 'none',
           opacity: inkOpacity,
         }}

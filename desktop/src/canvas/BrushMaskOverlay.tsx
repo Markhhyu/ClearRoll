@@ -15,10 +15,12 @@ interface CachedRect {
 
 const DEFAULT_ACCENT = '#e3a961';
 const SUBJECT_ERASE_INK = '#e05c5c';
+const MAX_CANVAS_BACKING_EDGE = 4096;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export function BrushMaskOverlay({ layer, left, top, width, height }: {
+export function BrushMaskOverlay({ layer, left, top, width, height, viewportWidth, viewportHeight }: {
   layer: LocalAdjustment; left: number; top: number; width: number; height: number;
+  viewportWidth?: number; viewportHeight?: number;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -43,6 +45,19 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
   );
   const erase = !!layer.brushErase;
   const cursorDiameterPx = Math.max(4, radius * width * 2);
+
+  // Clip the 2D backing canvas to the visible viewport intersection so 400% zoom
+  // never allocates a 24000x16000 backing store (which fails Chromium's surface cap).
+  const vw = viewportWidth != null && viewportWidth > 0 ? viewportWidth : width;
+  const vh = viewportHeight != null && viewportHeight > 0 ? viewportHeight : height;
+  const visLeft = Math.max(0, left);
+  const visTop = Math.max(0, top);
+  const visRight = Math.min(vw, left + width);
+  const visBottom = Math.min(vh, top + height);
+  const canvasOffsetX = visLeft - left;
+  const canvasOffsetY = visTop - top;
+  const canvasCssW = Math.max(1, visRight - visLeft);
+  const canvasCssH = Math.max(1, visBottom - visTop);
 
   const readAccent = useCallback(() => {
     const el = containerRef.current;
@@ -135,22 +150,31 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
     [height, isSubjectRefine, strokeWidthPx, width],
   );
 
+  const backingMetrics = useCallback(() => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rawW = canvasCssW * dpr;
+    const rawH = canvasCssH * dpr;
+    const capScale = Math.min(1, MAX_CANVAS_BACKING_EDGE / Math.max(1, rawW, rawH));
+    const pw = Math.max(1, Math.round(rawW * capScale));
+    const ph = Math.max(1, Math.round(rawH * capScale));
+    return { pw, ph, scaleX: pw / canvasCssW, scaleY: ph / canvasCssH };
+  }, [canvasCssH, canvasCssW]);
+
   const redrawAll = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const pw = Math.max(1, Math.round(width * dpr));
-    const ph = Math.max(1, Math.round(height * dpr));
+    const { pw, ph, scaleX, scaleY } = backingMetrics();
     if (canvas.width !== pw || canvas.height !== ph) {
       canvas.width = pw;
       canvas.height = ph;
     }
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, pw, ph);
+    ctx.setTransform(scaleX, 0, 0, scaleY, -canvasOffsetX * scaleX, -canvasOffsetY * scaleY);
 
     const ink = readAccent();
     accentRef.current = ink;
@@ -160,7 +184,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
     if (activeStrokeRef.current) {
       drawStrokeOnCtx(ctx, activeStrokeRef.current, ink);
     }
-  }, [drawStrokeOnCtx, height, layer.strokes, readAccent, width]);
+  }, [backingMetrics, canvasOffsetX, canvasOffsetY, drawStrokeOnCtx, layer.strokes, readAccent]);
 
   const drawSegmentIncremental = useCallback(
     (from: { x: number; y: number }, to: { x: number; y: number }, stroke: BrushStroke) => {
@@ -169,10 +193,10 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const { scaleX, scaleY } = backingMetrics();
       const sw = strokeWidthPx(stroke.radius);
       ctx.save();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(scaleX, 0, 0, scaleY, -canvasOffsetX * scaleX, -canvasOffsetY * scaleY);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.lineWidth = sw;
@@ -203,13 +227,13 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
       }
       ctx.restore();
     },
-    [isSubjectRefine, strokeWidthPx],
+    [backingMetrics, canvasOffsetX, canvasOffsetY, isSubjectRefine, strokeWidthPx],
   );
 
   useEffect(() => {
     invalidateRect();
     redrawAll();
-  }, [invalidateRect, redrawAll, left, top, width, height]);
+  }, [invalidateRect, redrawAll, left, top, width, height, canvasOffsetX, canvasOffsetY, canvasCssW, canvasCssH]);
 
   useEffect(() => {
     if (lastCursorRef.current) {
@@ -360,9 +384,10 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
         aria-hidden="true"
         style={{
           position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
+          left: canvasOffsetX,
+          top: canvasOffsetY,
+          width: canvasCssW,
+          height: canvasCssH,
           opacity: isSubjectRefine ? 0.42 : 0.58,
           pointerEvents: 'none',
         }}

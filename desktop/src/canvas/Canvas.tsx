@@ -48,6 +48,7 @@ import { createCanvasRenderer, type CanvasRenderer } from './renderer';
 import type { DrawState } from './glRenderer';
 import { useFramePaperStyle } from '../state/borders';
 import { frameImages } from '../state/frames';
+import { libraryStore } from '../state/library';
 import {
   AUTO_LEVEL_LEVEL_DEG,
   beginGesture,
@@ -741,7 +742,18 @@ export function Canvas() {
   // Space held: the original (one draw).
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !e.repeat && !isTyping(e.target)) {
+      const s = sessionStore.getState();
+      if (
+        e.code === 'Space' &&
+        !e.repeat &&
+        !libraryStore.getState().open &&
+        !s.exportOpen &&
+        !s.settingsOpen &&
+        !s.aboutOpen &&
+        !s.shortcutsOpen &&
+        !s.historyOpen &&
+        !isTyping(e.target)
+      ) {
         e.preventDefault();
         setOriginal(true);
       }
@@ -872,7 +884,8 @@ export function Canvas() {
       {layout && brushMask && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
         && tool === 'select' && (!pair || pairLayer === 'film') && (
           <BrushMaskOverlay key={selection + brushMask.id} layer={brushMask}
-            left={css(layout.offset.x)} top={css(layout.offset.y)} width={css(layout.outSize.width)} height={css(layout.outSize.height)} />
+            left={css(layout.offset.x)} top={css(layout.offset.y)} width={css(layout.outSize.width)} height={css(layout.outSize.height)}
+            viewportWidth={size.width} viewportHeight={size.height} />
         )}
       {layout && retouchActive && !pair && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
         && tool === 'select' && (
@@ -882,6 +895,8 @@ export function Canvas() {
             top={css(layout.offset.y)}
             width={css(layout.outSize.width)}
             height={css(layout.outSize.height)}
+            viewportWidth={size.width}
+            viewportHeight={size.height}
             geometry={canvasGeometryFor(params, geometry, gate, effectiveNoFilm)}
             sourceSize={nativeSize ?? { width: 1000, height: 1000 }}
           />
@@ -1006,10 +1021,10 @@ export function isTyping(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;
   if (!el || !el.tagName) return false;
   if (el.isContentEditable) return true;
-  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.tagName === 'BUTTON') return true;
   if (el.tagName === 'INPUT') {
-    const type = (el as HTMLInputElement).type;
-    return !['checkbox', 'radio', 'button', 'range', 'submit'].includes(type);
+    const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+    return !['checkbox', 'radio', 'button', 'range', 'submit', 'reset'].includes(type);
   }
   return false;
 }

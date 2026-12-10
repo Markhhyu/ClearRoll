@@ -211,4 +211,56 @@ describe('BrushMaskOverlay', () => {
     const next = updater({ ...ADJUSTMENTS_DEFAULT, local: [layer] });
     expect(next.local?.[0]?.strokes?.[0]?.radius).toBe(0.0005);
   });
+
+  it('bounds the 2D backing canvas to the visible viewport at 400% zoom instead of allocating full image pixels', async () => {
+    const layer: LocalAdjustment = {
+      ...createLocalAdjustment('brush'),
+      id: 'brush-zoomed',
+      radius: 0.01,
+      strokes: [],
+    };
+    const prevDpr = window.devicePixelRatio;
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2 });
+    const ctxStub = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+    };
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ctxStub as unknown as CanvasRenderingContext2D) as unknown as typeof origGetContext;
+    try {
+      await act(async () => {
+        root.render(
+          <BrushMaskOverlay
+            layer={layer}
+            left={-9000}
+            top={-6000}
+            width={24000}
+            height={16000}
+            viewportWidth={1200}
+            viewportHeight={800}
+          />,
+        );
+      });
+      const canvas = div.querySelector('[data-testid=brush-canvas]') as HTMLCanvasElement;
+      expect(canvas).not.toBeNull();
+      // Viewport is 1200x800 @ dpr=2 -> 2400x1600 (NOT 48000x32000).
+      expect(canvas.width).toBe(2400);
+      expect(canvas.height).toBe(1600);
+      expect(canvas.style.left).toBe('9000px');
+      expect(canvas.style.top).toBe('6000px');
+      expect(canvas.style.width).toBe('1200px');
+      expect(canvas.style.height).toBe('800px');
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: prevDpr });
+    }
+  });
 });

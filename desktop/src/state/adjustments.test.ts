@@ -65,4 +65,13 @@ describe('adjustment actions', () => {
     expect(h.calls.prints).toEqual([]);
     expect(h.calls.localFull).toBe(0);
   });
+
+  it('blocks adjustment mutations while batchExporting is active (Trap 34)', () => {
+    const h = harness({ batchExporting: true });
+    h.actions.setAdjustments((a) => ({ ...a, exposure: 1.5 }));
+    expect(h.state().sidecar.adjustments.exposure).toBe(ADJUSTMENTS_DEFAULT.exposure);
+    expect(h.calls.undo).toBe(0);
+    expect(h.calls.save).toBe(0);
+    expect(h.calls.prints).toEqual([]);
+  });
 });

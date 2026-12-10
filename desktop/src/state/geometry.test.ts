@@ -87,4 +87,17 @@ describe('geometry actions', () => {
     expect(h.calls.tool).toBe('select');
     expect(h.state().sidecar.geometry).toEqual(GEOMETRY_DEFAULT);
   });
+
+  it('blocks geometry edits and crop transitions while batchExporting is active (Trap 34)', () => {
+    const snapshot = { ...GEOMETRY_DEFAULT, quarterTurns: 1 };
+    const h = harness({ batchExporting: true, tool: 'crop', cropSnapshot: snapshot });
+    h.actions.setGeometry((g) => ({ ...g, crop }));
+    h.actions.applyCrop();
+    h.actions.cancelCrop();
+    h.actions.resetCropToOriginal();
+    expect(h.state().sidecar.geometry).toEqual(GEOMETRY_DEFAULT);
+    expect(h.calls.undo).toBe(0);
+    expect(h.calls.save).toBe(0);
+    expect(h.calls.tool).toBe('');
+  });
 });

@@ -116,3 +116,81 @@ it('window Ctrl shortcuts execute once, text editing stays in fields, and batche
     settingsStore.getState().set('filmstripCollapsed', false);
   }
 });
+
+it('blocks editor shortcuts while LibraryView is open and guards Delete/Escape for brush and retouch modes', async () => {
+  const { sessionStore } = await import('../state/session');
+  const { libraryStore } = await import('../state/library');
+  const callbacks: ((e: KeyboardEvent) => void)[] = [];
+  vi.stubGlobal('window', { addEventListener: (_: string, cb: (e: KeyboardEvent) => void) => callbacks.push(cb), removeEventListener: () => {} });
+  const dispose = installKeys();
+  const frame = (n: number) => ({ path: `/roll/${n}.ARW`, name: `${n}.ARW`, size: 1, mtime_ms: 0 });
+  const fire = (key: string, mods: Partial<{ ctrlKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) => {
+    const e = { ...k(key, div, mods), preventDefault: vi.fn() };
+    callbacks[0]!(e as unknown as KeyboardEvent);
+    return e;
+  };
+  try {
+    sessionStore.setState({
+      frames: [frame(1), frame(2)],
+      picked: ['/roll/1.ARW'],
+      selection: '/roll/1.ARW',
+      tool: 'select',
+      brushMaskId: null,
+      retouchActive: false,
+      retouchBusy: false,
+      retouchDraft: { mode: 'fast', radius: 0.03, feather: 0.25, erase: false, protectSubject: false, strokes: [] },
+      batchExporting: false,
+      exportOpen: false,
+      settingsOpen: false,
+      aboutOpen: false,
+      shortcutsOpen: false,
+      historyOpen: false,
+    });
+
+    // While LibraryView is open, editor Delete / single keys must NOT touch the hidden Develop frame.
+    libraryStore.setState({ open: true });
+    expect(fire('Delete').preventDefault).not.toHaveBeenCalled();
+    expect(sessionStore.getState().frames).toHaveLength(2);
+    expect(fire('c').preventDefault).not.toHaveBeenCalled();
+    expect(sessionStore.getState().tool).toBe('select');
+    // Global Escape still closes a modal open over LibraryView.
+    sessionStore.setState({ settingsOpen: true });
+    expect(fire('Escape').preventDefault).toHaveBeenCalled();
+    expect(sessionStore.getState().settingsOpen).toBe(false);
+    libraryStore.setState({ open: false });
+
+    // Delete is blocked during active brush mask or retouch painting.
+    sessionStore.setState({ brushMaskId: 'mask-1' });
+    fire('Delete');
+    expect(sessionStore.getState().frames).toHaveLength(2);
+    // Escape exits brushMaskId.
+    fire('Escape');
+    expect(sessionStore.getState().brushMaskId).toBeNull();
+
+    // Delete is blocked during retouchActive; Escape closes open settings before touching retouch draft.
+    sessionStore.setState({
+      retouchActive: true,
+      settingsOpen: true,
+      retouchDraft: {
+        mode: 'fast', radius: 0.03, feather: 0.25, erase: false, protectSubject: false,
+        strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }],
+      },
+    });
+    fire('Delete');
+    expect(sessionStore.getState().frames).toHaveLength(2);
+    fire('Escape');
+    expect(sessionStore.getState().settingsOpen).toBe(false);
+    expect(sessionStore.getState().retouchDraft.strokes).toHaveLength(1);
+    expect(sessionStore.getState().retouchActive).toBe(true);
+    // Next Escape clears strokes; second Escape exits retouch mode.
+    fire('Escape');
+    expect(sessionStore.getState().retouchDraft.strokes).toHaveLength(0);
+    expect(sessionStore.getState().retouchActive).toBe(true);
+    fire('Escape');
+    expect(sessionStore.getState().retouchActive).toBe(false);
+  } finally {
+    dispose(); vi.unstubAllGlobals();
+    libraryStore.setState({ open: false });
+    sessionStore.setState({ frames: [], picked: [], selection: null, brushMaskId: null, retouchActive: false, settingsOpen: false });
+  }
+});

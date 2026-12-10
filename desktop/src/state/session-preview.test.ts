@@ -339,4 +339,63 @@ describe('processed preview scheduling', () => {
     resolveSync({ applied_count: 1, cache_hits: 0, elapsed_ms: 500 });
     await Promise.all([firstOpen, secondOpen]);
   });
+
+  it('preserves pending live-tier drag options when a background full render finishes mid-drag', async () => {
+    session.sessionStore.setState({
+      nativeSize: { width: 7028, height: 4688 },
+      maxTextureSize: 8192,
+      canvasPx: { width: 1400, height: 900 },
+      view: { fit: false, zoom: 1, cx: 0.5, cy: 0.5 },
+    });
+    await session.requestPrint();
+    fake.renderView.mockClear();
+
+    // Start a background full render (e.g. idle settle) and hold it in flight.
+    let releaseFull!: (reply: RenderReply) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise((resolve) => { releaseFull = resolve; }));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(fake.renderView).toHaveBeenCalledTimes(1);
+    expect(fake.renderView.mock.calls[0]![1]).toBe('full');
+
+    // While that full render is in flight, the user drags a slider ({ full: false }).
+    session.setAdjustments((a) => ({ ...a, exposure: 0.75 }), { full: false });
+    releaseFull({ ...frame(150), tier: 'full' });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Catch-up render must honor pendingPrintOpts ({ full: false }) on the live tier, NOT full!
+    expect(fake.renderView).toHaveBeenCalledTimes(2);
+    expect(fake.renderView.mock.calls[1]![1]).toBe('live');
+    expect(fake.renderView.mock.calls[1]![2]).toMatchObject({
+      adjustments: { exposure: 0.75 },
+      long_edge: 1400,
+    });
+  });
+
+  it('ignores thumbnail refresh failures after a full render succeeds', async () => {
+    session.sessionStore.setState({
+      nativeSize: { width: 7028, height: 4688 },
+      maxTextureSize: 8192,
+      canvasPx: { width: 1600, height: 1000 },
+    });
+    await session.requestPrint();
+    fake.renderView.mockClear();
+    fake.renderView
+      .mockResolvedValueOnce({ ...frame(220), tier: 'full' })
+      .mockRejectedValueOnce(new Error('transient thumb error'));
+
+    await vi.advanceTimersByTimeAsync(400);
+    expect(session.sessionStore.getState().badge).toBe('full');
+    expect(session.sessionStore.getState().lastError).toBeNull();
+  });
+
+  it('blocks openCollection and solveNow while batchExporting is active', async () => {
+    session.sessionStore.setState({
+      batchExporting: true,
+      frames: [{ path: '/owned/frame.ARW', name: 'frame.ARW', size: 1, mtime_ms: 0 }],
+    });
+    await session.openCollection('/other', [{ path: '/other/b.ARW', name: 'b.ARW', size: 1, mtime_ms: 0 }]);
+    expect(session.sessionStore.getState().frames.map((f) => f.path)).toEqual(['/owned/frame.ARW']);
+    await session.solveNow();
+    expect(session.sessionStore.getState().developing).toBe(false);
+  });
 });

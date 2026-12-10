@@ -105,6 +105,7 @@ export async function saveCurrentPreset(name: string): Promise<string | null> {
 
 /** Apply a preset to the open photograph (undoable, saved in its sidecar). */
 export function applyPreset(id: string): boolean {
+  if (sessionStore.getState().batchExporting) return false;
   const preset = get().presets.find((p) => p.id === id);
   if (!preset) return false;
   if (!sessionStore.getState().sidecar) {
@@ -120,6 +121,7 @@ export function applyPreset(id: string): boolean {
 
 /** Apply one of the curated built-in film looks (undoable, saved in its sidecar). */
 export function applyBuiltinPreset(id: string): boolean {
+  if (sessionStore.getState().batchExporting) return false;
   const preset = BUILTIN_FILM_PRESETS.find((p) => p.id === id);
   if (!preset) return false;
   if (!sessionStore.getState().sidecar) {

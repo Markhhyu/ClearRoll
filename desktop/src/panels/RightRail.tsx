@@ -792,6 +792,8 @@ function ImagingSection() {
         range={[0, 2]}
         snap={0.125}
         format={diffusionStrengthLabel}
+        disabled={!p.diffusionFilter.active}
+        reason={tz('Turn the diffusion filter on first.', '先打开柔光镜。')}
         onChange={(v) => set({ diffusionFilter: { ...p.diffusionFilter, strength: v } })}
         testId="diffusion-strength"
       />
@@ -808,6 +810,8 @@ function ImagingSection() {
         range={[...LENS_CURVATURE_RANGE] as [number, number]}
         snap={1}
         format={(v) => v.toFixed(0) + ' µm'}
+        disabled={!p.lensCharacter.active}
+        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, fieldCurvatureUm: v } })}
         testId="lens-curvature"
       />
@@ -818,6 +822,8 @@ function ImagingSection() {
         zero={0}
         snap={1}
         format={(v) => v.toFixed(0) + ' µm'}
+        disabled={!p.lensCharacter.active}
+        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, astigmatismUm: v } })}
         testId="lens-astigmatism"
       />
@@ -828,6 +834,8 @@ function ImagingSection() {
         zero={0}
         snap={1}
         format={(v) => v.toFixed(0) + ' µm'}
+        disabled={!p.lensCharacter.active}
+        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, comaUm: v } })}
         testId="lens-coma"
       />
@@ -838,6 +846,8 @@ function ImagingSection() {
         zero={0}
         snap={0.05}
         format={(v) => v.toFixed(2)}
+        disabled={!p.lensCharacter.active}
+        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, lateralCaR: v } })}
         testId="lens-ca-r"
       />
@@ -848,6 +858,8 @@ function ImagingSection() {
         zero={0}
         snap={0.05}
         format={(v) => v.toFixed(2)}
+        disabled={!p.lensCharacter.active}
+        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, lateralCaB: v } })}
         testId="lens-ca-b"
       />
@@ -857,6 +869,8 @@ function ImagingSection() {
         range={[...LENS_LOCA_RANGE] as [number, number]}
         snap={0.5}
         format={(v) => v.toFixed(1) + ' µm'}
+        disabled={!p.lensCharacter.active}
+        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, locaUm: v } })}
         testId="lens-loca"
       />
@@ -879,6 +893,8 @@ function ImagingSection() {
         range={[...LENS_GLOW_RANGE] as [number, number]}
         snap={0.01}
         format={(v) => v.toFixed(2)}
+        disabled={!p.lensCharacter.active}
+        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, sphericalAmount: v } })}
         testId="lens-glow"
       />
@@ -1233,7 +1249,7 @@ function ColorBalanceSection() {
   const setZ = (patch: Partial<ColorZone>, coalesce = false) =>
     setAdjustments(
       (q) => ({ ...q, colorBalance: { ...q.colorBalance, [zone]: { ...q.colorBalance[zone], ...patch } } }),
-      coalesce ? { coalesce: true } : undefined,
+      { full: false, ...(coalesce ? { coalesce: true } : {}) },
     );
   return (
     <Section
@@ -1249,10 +1265,10 @@ function ColorBalanceSection() {
           </button>
         ))}
       </div>
-      <HueWheel zone={z} onChange={setZ} />
-      <ScrubSlider label={tz('Hue', '色相')} value={z.hue} range={[0, 360]} snap={15} format={(v) => v.toFixed(0) + '°'} gradient="linear-gradient(90deg,#e8524e,#e8c04e,#62c462,#4ec0e8,#5d7de8,#d05bd0,#e8524e)" onChange={(v) => setZ({ hue: v })} />
-      <ScrubSlider label={t('exposureSaturation')} value={z.saturation} range={[0, 1]} snap={0.05} onChange={(v) => setZ({ saturation: v })} />
-      <ScrubSlider label={tz('Luminance', '亮度')} value={z.luminance} range={[-1, 1]} snap={0.05} format={signed(2)} onChange={(v) => setZ({ luminance: v })} />
+      <HueWheel zone={z} onChange={setZ} onCommit={commitAdjustments} />
+      <ScrubSlider label={tz('Hue', '色相')} value={z.hue} range={[0, 360]} snap={15} format={(v) => v.toFixed(0) + '°'} gradient="linear-gradient(90deg,#e8524e,#e8c04e,#62c462,#4ec0e8,#5d7de8,#d05bd0,#e8524e)" onChange={(v) => setZ({ hue: v })} onCommit={commitAdjustments} />
+      <ScrubSlider label={t('exposureSaturation')} value={z.saturation} range={[0, 1]} snap={0.05} onChange={(v) => setZ({ saturation: v })} onCommit={commitAdjustments} />
+      <ScrubSlider label={tz('Luminance', '亮度')} value={z.luminance} range={[-1, 1]} snap={0.05} format={signed(2)} onChange={(v) => setZ({ luminance: v })} onCommit={commitAdjustments} />
     </Section>
   );
 }
@@ -1603,8 +1619,8 @@ function LocalAdjustmentsSection() {
                     onChange={(t) => updateTool({ radius: brushSliderToRadius(t) })}
                   />
                   <ScrubSlider label={tz('Brush softness', '笔刷柔度')} value={selected.feather} range={[0.05, 1]} snap={0.05} format={pct} onChange={(v) => updateTool({ feather: v })} />
-                  <Checkbox on={selected.brushErase === true} label={tz('Erase', '擦除')}
-                    onChange={(on) => updateTool({ brushErase: on })} />
+                  <ToggleRow on={selected.brushErase === true} label={tz('Erase', '擦除')}
+                    onChange={(on) => updateTool({ brushErase: on })} testId="local-brush-erase" />
                 </>
               )}
               <ScrubSlider
@@ -1623,16 +1639,18 @@ function LocalAdjustmentsSection() {
               <ScrubSlider label={tz('Saturation', '饱和度')} value={selected.saturation} range={[-100, 100]} snap={5} format={signed(0)} onChange={(v) => update({ saturation: v })} onCommit={commitAdjustments} testId="local-saturation" />
               <ScrubSlider label={tz('Temperature', '色温')} value={selected.temperature} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#5d7de8,#bbb,#e8c04e)" onChange={(v) => update({ temperature: v })} onCommit={commitAdjustments} testId="local-temperature" />
               <ScrubSlider label={tz('Tint', '色调')} value={selected.tint} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#62c462,#bbb,#d05bd0)" onChange={(v) => update({ tint: v })} onCommit={commitAdjustments} testId="local-tint" />
-              <ScrubSlider
-                label={tz('Feather', '羽化')}
-                value={selected.feather * 100}
-                range={[0, 100]}
-                snap={5}
-                format={(v) => `${Math.round(v)}%`}
-                onChange={(v) => update({ feather: v / 100 })}
-                onCommit={commitAdjustments}
-                testId="local-feather"
-              />
+              {selected.kind !== 'brush' && (
+                <ScrubSlider
+                  label={tz('Feather', '羽化')}
+                  value={selected.feather * 100}
+                  range={[0, 100]}
+                  snap={5}
+                  format={(v) => `${Math.round(v)}%`}
+                  onChange={(v) => update({ feather: v / 100 })}
+                  onCommit={commitAdjustments}
+                  testId="local-feather"
+                />
+              )}
               <ToggleRow label={tz('Invert mask', '反转蒙版')} on={selected.invert} onChange={(v) => { update({ invert: v }); commitAdjustments(); }} testId="local-invert" />
               {selected.kind === 'linear' && (
                 <>

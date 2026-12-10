@@ -272,6 +272,7 @@ const {
   invalidateView: () => renderScheduler.invalidate(),
   clearMaskEditing,
   selectTool: () => setTool('select'),
+  onRetouchApplied: () => detectedSubjectKeys.clear(),
   translateMessage: hostMessage,
 });
 export {
@@ -860,15 +861,15 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
         set({ subjectDetecting: true, status: tz('Detecting subject…', '正在识别主体…') });
       }
       const r = await renderForView(sid, detail ? 'full' : 'live', gen, reprint, detail ? edge : reqOpts.longEdge);
-      if (subjectKey) {
-        detectedSubjectKeys.add(subjectKey);
-        if (detectedSubjectKeys.size > 64) detectedSubjectKeys.clear();
-      }
       if (get().engineSession !== sid) {
         if (get().subjectDetecting) set({ subjectDetecting: false });
         return;
       }
       if (gen === renderScheduler.current) {
+        if (subjectKey) {
+          detectedSubjectKeys.add(subjectKey);
+          if (detectedSubjectKeys.size > 64) detectedSubjectKeys.clear();
+        }
         frameImages.print = r;
         if (detail) detailedGeneration = gen;
         set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '', subjectDetecting: false });
@@ -1022,7 +1023,9 @@ async function renderFull(gen: number) {
   } finally {
     renderScheduler.inFlight = false;
     resumePreviewsWhenIdle();
-    if (gen !== renderScheduler.current) void requestPrint();
+    if (gen !== renderScheduler.current && get().engineSession && !get().batchExporting) {
+      void requestPrint(pendingPrintOpts);
+    }
   }
 }
 
@@ -1030,22 +1033,26 @@ async function refreshThumb() {
   const s = get();
   if (!s.selection || !frameImages.print) return;
   const gen = renderScheduler.current;
-  // The filmstrip expects the WHOLE photograph so it can apply orientation
-  // and the crop mask once. A displayed render_view has already baked them.
-  // Request a small uncropped view from the same GPU print cache instead of
-  // copying/encoding a full-resolution image in the browser.
-  const img = hostViews() && s.engineSession ? await hostPort().renderView(s.engineSession, frameImages.print.tier, {
-    ...(s.sidecar.noFilm ? { no_film: true } : {}),
-    adjustments: s.sidecar.adjustments, geometry: GEOMETRY_DEFAULT,
-    source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
-    display: 'srgb', generation: gen, long_edge: THUMB_EDGE, format: 'rgba8',
-  }) : frameImages.print;
-  if (gen !== renderScheduler.current || get().selection !== s.selection) return;
-  const url = await makeThumbFromPrint(img);
-  if (url && gen === renderScheduler.current && get().selection === s.selection) {
-    thumbs.setPrint(s.selection, url, !!sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm));
-    set({ thumbVersion: get().thumbVersion + 1 });
-  } else if (url) URL.revokeObjectURL(url);
+  try {
+    // The filmstrip expects the WHOLE photograph so it can apply orientation
+    // and the crop mask once. A displayed render_view has already baked them.
+    // Request a small uncropped view from the same GPU print cache instead of
+    // copying/encoding a full-resolution image in the browser.
+    const img = hostViews() && s.engineSession ? await hostPort().renderView(s.engineSession, frameImages.print.tier, {
+      ...(s.sidecar.noFilm ? { no_film: true } : {}),
+      adjustments: s.sidecar.adjustments, geometry: GEOMETRY_DEFAULT,
+      source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
+      display: 'srgb', generation: gen, long_edge: THUMB_EDGE, format: 'rgba8',
+    }) : frameImages.print;
+    if (gen !== renderScheduler.current || get().selection !== s.selection) return;
+    const url = await makeThumbFromPrint(img);
+    if (url && gen === renderScheduler.current && get().selection === s.selection) {
+      thumbs.setPrint(s.selection, url, !!sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm));
+      set({ thumbVersion: get().thumbVersion + 1 });
+    } else if (url) URL.revokeObjectURL(url);
+  } catch {
+    // Thumbnail refresh is best-effort; never fail or overwrite a completed full render.
+  }
 }
 
 // -------------------------------------------------------------- persistence
@@ -1412,7 +1419,17 @@ function scheduleRedecode() {
   renderScheduler.scheduleDecode(() => void redecodeNow());
 }
 
+let redecodeGen = 0;
+let redecodeInFlight = false;
+let pendingRedecodeReason: 'white-balance' | 'full-resolution' | null = null;
+
 async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-balance') {
+  if (redecodeInFlight) {
+    pendingRedecodeReason = pendingRedecodeReason === 'white-balance' || reason === 'white-balance'
+      ? 'white-balance'
+      : reason;
+    return;
+  }
   renderScheduler.decodeStarted();
   renderScheduler.clearFull();
   const s = get();
@@ -1424,6 +1441,8 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
     void requestPrint();
     return;
   }
+  const gen = ++redecodeGen;
+  redecodeInFlight = true;
   const fullResolution = reason === 'full-resolution';
   const preGen = renderScheduler.current;
   let upgradeToFullGen: number | null = null;
@@ -1437,8 +1456,9 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   clearLatitude();
   try {
     const r = await hostPort().redecode(sid, wire);
-    if (get().engineSession !== sid) return;
+    if (gen !== redecodeGen || get().engineSession !== sid) return;
     sentDecode = key;
+    detectedSubjectKeys.clear();
     set({ nativeSize: { width: r.width, height: r.height }, metadata: r.metadata ?? get().metadata, status: '' });
     lastOriginalKey = null;
     const cur = get();
@@ -1456,13 +1476,23 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
       needsRequestPrint = true;
     }
   } catch (e) {
-    noteError(tz('White balance', '白平衡'), e);
+    if (gen === redecodeGen && get().engineSession === sid) noteError(tz('White balance', '白平衡'), e);
   } finally {
-    set({ redecoding: false });
-    if (upgradeToFullGen !== null) void renderFull(upgradeToFullGen);
-    else if (needsRequestPrint) void requestPrint();
-    void refreshOriginal();
-    resumePreviewsWhenIdle();
+    redecodeInFlight = false;
+    const isCurrent = gen === redecodeGen && get().engineSession === sid;
+    if (isCurrent) set({ redecoding: false });
+    const queued = pendingRedecodeReason;
+    pendingRedecodeReason = null;
+    if (queued && get().engineSession) {
+      void redecodeNow(queued);
+    } else {
+      if (isCurrent) {
+        if (upgradeToFullGen !== null) void renderFull(upgradeToFullGen);
+        else if (needsRequestPrint) void requestPrint();
+        void refreshOriginal();
+      }
+      resumePreviewsWhenIdle();
+    }
   }
 }
 
@@ -2020,7 +2050,7 @@ async function setLibrary(
  * folder again), so a filtered collection keeps its order and members.
  */
 export async function openCollection(folder: string, files: FileEntry[], focusPath?: string, picked: string[] = []): Promise<void> {
-  if (!files.length) return;
+  if (get().batchExporting || !files.length) return;
   try {
     const target = focusPath && files.some((f) => f.path === focusPath) ? focusPath : files[0]!.path;
     const cur = get();
@@ -2079,7 +2109,17 @@ export function saveFrameOrder() {
 async function closeEngineSession() {
   const sid = get().engineSession;
   cancelAdjacentPrefetch();
-  set({ engineSession: null });
+  redecodeGen++;
+  pendingRedecodeReason = null;
+  detectedSubjectKeys.clear();
+  set({
+    engineSession: null,
+    redecoding: false,
+    subjectDetecting: false,
+    retouchBusy: false,
+    retouchProgress: null,
+    retouchActiveProgressId: null,
+  });
   sentParams = null;
   sentPair = null;
   savedPair = null;
@@ -2501,7 +2541,7 @@ async function develop(path: string, gen: number) {
 /** Process: auto-exposure and the enlarger's filter pack for this paper. */
 export async function solveNow() {
   const s = get();
-  if (!s.engineSession || s.developing || s.stalePacks.length) return;
+  if (s.batchExporting || !s.engineSession || s.developing || s.stalePacks.length) return;
   const refs = profileRefs(s.sidecar);
   if (refs.length && configuredProfileRefKey !== profileRefKey(refs)) {
     await requestPrint();
@@ -2633,7 +2673,7 @@ export function setTool(tool: Tool) {
   if (tool === 'crop' && get().pair) { togglePairPlacing(); return; }
   if (tool === 'select' && get().pairPlacing) { togglePairPlacing(); return; }
   const previous = get().tool;
-  const leavingRetouch = tool !== 'select' && get().retouchActive;
+  const leavingRetouch = get().retouchActive;
   if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: structuredClone(get().sidecar.geometry) });
   if (previous === 'crop' && tool !== 'crop') set({ cropSnapshot: null });
   if (previous === 'neutral' && tool !== 'neutral') {
@@ -2680,8 +2720,13 @@ function takeHostState(st: HostState) {
   // files still list and thumbnail, nothing develops. Shown as a failure with
   // the host's own words.
   if (st.phase === 'ready' && st.hello.backend?.available === false) {
+    detectedSubjectKeys.clear();
     set({
       hello: st.hello,
+      retouchBusy: false,
+      retouchProgress: null,
+      retouchActiveProgressId: null,
+      subjectDetecting: false,
       hostState: { phase: 'failed', reason: st.hello.backend.error || tz('The engine has no GPU device to render on.', '引擎没有可用于渲染的 GPU 设备。'), detail: st.hello.build_info },
     });
     return;
@@ -2712,12 +2757,24 @@ function takeHostState(st: HostState) {
       }
     }
   } else if (st.phase === 'restarting' || st.phase === 'failed') {
-    set({ engineSession: null, status: st.phase === 'failed' ? st.reason : tz('Restarting the engine…', '正在重启引擎…') });
+    redecodeGen++;
+    pendingRedecodeReason = null;
+    detectedSubjectKeys.clear();
+    set({
+      engineSession: null,
+      redecoding: false,
+      subjectDetecting: false,
+      retouchBusy: false,
+      retouchProgress: null,
+      retouchActiveProgressId: null,
+      status: st.phase === 'failed' ? st.reason : tz('Restarting the engine…', '正在重启引擎…'),
+    });
     sentParams = null;
   }
 }
 
 export async function refreshPackCatalog() {
+  const prevSegmentationInstalled = get().segmentationModelInstalled;
   const packList = await packPort().list().catch(() => null);
   const packs = packList?.packs ?? [];
   const isUsableModel = (pack: { kind?: string | null; disabled?: boolean; blocked?: boolean; active?: string | null; version?: string | null }) =>
@@ -2744,6 +2801,13 @@ export async function refreshPackCatalog() {
   })));
   set({ catalog: await loadCatalog(packStocks), segmentationModelInstalled, inpaintFastModelInstalled, inpaintSmartModelInstalled });
   const s = get();
+  if (segmentationModelInstalled !== prevSegmentationInstalled) {
+    detectedSubjectKeys.clear();
+    const hasSubjectMask = (s.sidecar.adjustments.local ?? []).some((l) => l.kind === 'subject');
+    if (hasSubjectMask && hostViews() && s.engineSession && !s.batchExporting) {
+      void requestPrint();
+    }
+  }
   const refs = profileRefs(s.sidecar);
   if (!s.selection || !refs.length) return;
   // Installing, disabling or removing a version may invalidate the native

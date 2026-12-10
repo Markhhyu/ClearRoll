@@ -253,7 +253,6 @@ describe('RetouchSection', () => {
 
   it('paints without mutating sessionStore on every pointermove and commits decimated stroke on pointerup', async () => {
     await act(async () => {
-      sessionStore.setState({ retouchActive: true });
       root.render(
         <RetouchOverlay
           left={0}
@@ -265,6 +264,7 @@ describe('RetouchSection', () => {
         />,
       );
     });
+    sessionStore.setState({ retouchActive: true });
     const overlay = div.querySelector('[data-testid=retouch-overlay]') as HTMLDivElement;
     overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) });
 
