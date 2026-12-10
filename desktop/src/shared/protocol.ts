@@ -117,6 +117,7 @@ export interface HelloResult {
   process_versions?: number[];
   /** Actual host output transforms and ICCs, in recipe wire names. */
   export_spaces?: string[];
+  output_formats?: OutputFormat[];
   /** Processed display pixel transports, independent of output/file encodings. */
   view_formats?: PixelFormat[];
   /** Optional processed-view modes; absent means legacy film-only rendering. */

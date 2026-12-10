@@ -97,6 +97,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const batch = useSession((s) => s.batchExporting);
   const catalog = useSession((s) => s.catalog);
   const hello = useSession((s) => s.hello);
+  const supportsPng16 = hello?.output_formats?.includes('png16') === true;
   // An older host ignores `paper`; send the stock paper rather than pretending
   // the chosen border reached the file.
   const paper = hello?.frame_options?.includes('instant-paper') ? instantPaper : 'auto';
@@ -264,7 +265,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           if (obsolete || !item) return;
           if ('error' in item) throw new Error(item.error);
           const result = await renderProof(recipe, item.frame, catalog, hello.methods, display ?? 'srgb', proofEdge, generation,
-            { frameOptions: hello.frame_options, cancelled: () => obsolete, active: (value) => { job = value; } });
+            { outputFormats: hello.output_formats, frameOptions: hello.frame_options,
+              cancelled: () => obsolete, active: (value) => { job = value; } });
           if (!obsolete && generation === proofGeneration.current && result) {
             setProofResult({ path: selection, format: recipe.format, noFilm: proofNoFilm, image: result });
             setProofBusy(false); setProofStatus('');
@@ -369,6 +371,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           return await exportFrame(recipe, item.frame, state.catalog, methods, {
             tiffOptions: state.hello?.tiff_options,
             frameOptions: state.hello?.frame_options,
+            outputFormats: state.hello?.output_formats,
             cancelled: () => stop.current,
             active: (job) => {
               if (laneTransport) {
@@ -646,12 +649,12 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                     { value: 'tiff', label: 'TIFF' },
                     { value: 'di', label: tz('Cineon DI / HDR', 'Cineon DI / HDR'), disabled: !sessionStore.getState().gate.digitalIntermediate },
                   ]}
-                  onChange={(v) => edit({ format: v, bitDepth: v === 'jpeg' || v === 'png' ? 8 : r.bitDepth })}
+                  onChange={(v) => edit({ format: v, bitDepth: v === 'jpeg' || (v === 'png' && !supportsPng16) ? 8 : r.bitDepth })}
                 />
                 <PillMenu
                   value={r.bitDepth}
-                  disabled={r.format !== 'tiff'}
-                  reason={tz('JPEG and PNG are 8-bit on this host.', '此处 JPEG 与 PNG 为 8 位。')}
+                  disabled={r.format === 'jpeg' || r.format === 'di' || (r.format === 'png' && !supportsPng16)}
+                  reason={r.format === 'png' ? tz('This engine supports 8-bit PNG.', '此引擎支持 8 位 PNG。') : undefined}
                   options={[
                     { value: 8, label: tz('8 bit', '8 位') },
                     { value: 16, label: tz('16 bit', '16 位') },
@@ -706,8 +709,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               {hello?.frame_options?.includes('instant-card') && r.format !== 'di' && r.instantFrame && (
                 <div className="caption">
                   {tz(
-                    'The proof shows the physical card’s rounded cut-out. PNG writes it as 8-bit RGBA, so its file keeps the transparent corners. JPEG and TIFF cannot carry this cut-out yet, so those formats stay square rather than showing a white fake corner.',
-                    '软打样会显示相纸的圆角切口；PNG 以 8 位 RGBA 写出，文件保留透明圆角。JPEG 与 TIFF 暂不能带这个切口，因此这两种格式保持直角，不伪造白角。',
+                    'The proof shows the physical card’s rounded cut-out. PNG keeps the transparent corners. JPEG and TIFF export square corners.',
+                    '软打样会显示相纸的圆角切口。PNG 保留透明圆角，JPEG 和 TIFF 导出直角。',
                   )}
                 </div>
               )}

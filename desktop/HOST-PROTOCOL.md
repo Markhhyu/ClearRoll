@@ -84,7 +84,7 @@ P3 and the browser manages the monitor. It is not export gamut soft-proofing.
 | Capability | Values |
 | --- | --- |
 | Export color space | `sRGB`, `display-p3`, `prophoto`, `adobe-rgb`, `rec2020` |
-| Raster export format | `jpeg`, `png`, `tiff8`, `tiff16` |
+| Raster export format | `jpeg`, `png`, `png16`, `tiff8`, `tiff16` |
 | Local mask kind | `linear`, `radial`, `subject`, `brush` |
 | Camera SSF | `off`, `auto`, `sony_a7m4`, `sony_a7r2`, `canon_5d_mk2`, `canon_r5`, `nikon_d810`, `nikon_z7`, `fujifilm_xt4`, `leica_m11`, `panasonic_s1h`, `arri_alexa` |
 | Scanner model | `off`, `noritsu_hs1800`, `frontier_sp3000` |
@@ -197,8 +197,13 @@ show what the engine actually applied.
 ### Export
 | method | params | result |
 |---|---|---|
-| `export_image` | `{session, path, format: "tiff16"\|"tiff8"\|"jpeg"\|"png", quality?: 92, color_space?: "sRGB"\|"display-p3"\|"prophoto", long_edge?, overwrite?: false, progress_id?}` | `{path, width, height, bytes, color_space}` |
+| `export_image` | `{session, path, format: "tiff16"\|"tiff8"\|"jpeg"\|"png"\|"png16", quality?: 92, color_space?: "sRGB"\|"display-p3"\|"prophoto", long_edge?, overwrite?: false, progress_id?}` | `{path, width, height, bytes, color_space}` |
 | `write_image` | `{path, format, quality?, color_space, width, height, source_path?, overwrite?: false}` + rgba16 LE payload (top row first, encoded in `color_space`) | `{path, width, height, bytes, color_space, exif_copied}` (R1) |
+
+`hello.output_formats` lists the raster formats accepted by `export_image`,
+`write_image`, `export_frame` and `render_proof`. `png` selects 8-bit PNG.
+`png16` selects lossless 16-bit PNG with the selected ICC profile and EXIF.
+`export_frame` preserves instant-print corner transparency in both PNG depths.
 | `export_cube` | `{print_stock, path, overwrite?}` | `{path, manifest_path, ocio_path, size}` — the baked print LUT (`spk_print_lut_table`), domain 0..1 of normalised negative density; a sibling `.manifest.json` records the LUT/profile FNV-1a 64 and host version, and a sibling `.ocio` exposes it as a NamedTransform (not a scene-linear colour space) |
 | `export_di` | `{session, print_stock?, path, overwrite?}` | `{path, width, height, bytes, di: <spk_export_di JSON>}` — 16-bit TIFF of normalised negative density, no ICC (it is not a colour space) |
 
@@ -220,7 +225,8 @@ Files: every writer embeds an ICC profile for its `color_space` (the bundled
 `io/sRGB.icc`; generated v2 matrix/TRC profiles for Display P3 and ProPhoto),
 writes a hidden `.<name>.partial-<pid>-<n>` beside the destination and renames
 it into place, and refuses an existing destination unless `overwrite` (§7.8
-"files land whole"). PNG is 8-bit. TIFF is uncompressed, little-endian.
+"files land whole"). PNG supports 8 and 16 bits per channel. TIFF defaults to
+uncompressed, little-endian storage.
 Legacy `export_image`'s `long_edge` downsamples in linear light (area average) after the output
 transform's matrix and gamut step, before the curve.
 
@@ -400,10 +406,8 @@ the real MTF, not a measured print MTF.
 
 The physical card's four corners are rounded at 3 % of the short side, with a
 4×4 coverage edge. The RGBA proof keeps the paper RGB but makes the outside
-transparent, so the proof shows the cut-out. A PNG export is written as 8-bit
-RGBA and keeps that transparent cut-out. JPEG and TIFF are written as RGB, so
-those two formats stay square rather than showing a white fake corner. That is
-a format limitation, not a different card shape.
+transparent, so the proof shows the cut-out. An 8-bit or 16-bit PNG export
+keeps the cut-out in its alpha channel. JPEG and TIFF export square RGB corners.
 
 `instant_frame.caption` is an optional UTF-8 line (at most 200 bytes, `\n`
 between at most four lines). The host draws it in the foot with the bundled

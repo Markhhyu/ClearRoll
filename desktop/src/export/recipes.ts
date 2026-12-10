@@ -57,10 +57,10 @@ export const DEFAULT_RECIPES: ExportRecipe[] = [
 
 export const extensionOf = (r: ExportRecipe) => (r.format === 'jpeg' ? 'jpg' : r.format === 'png' ? 'png' : 'tif');
 
-/** The host's `format` for a recipe. PNG is 8-bit only on this host. */
+/** The host's `format` for a recipe. The legacy `png` name still means 8 bit. */
 export function hostFormat(r: ExportRecipe): OutputFormat {
   if (r.format === 'jpeg') return 'jpeg';
-  if (r.format === 'png') return 'png';
+  if (r.format === 'png') return r.bitDepth === 16 ? 'png16' : 'png';
   return r.bitDepth === 8 ? 'tiff8' : 'tiff16';
 }
 

@@ -565,6 +565,21 @@ it('gates TIFF options and freezes explicit compression/preview settings into di
   expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ tiff_compression: 'lzw', embed_preview: true });
 });
 
+it('requires explicit PNG16 support and keeps export and proof on the same wire format', async () => {
+  const png = { ...recipe(), format: 'png' as const, bitDepth: 16 as const };
+  expect(await exportFrame(png, frame(), catalog, ['export_frame'])).toMatchObject({ kind: 'failed', message: expect.stringContaining('16-bit PNG') });
+  await expect(renderProof(png, frame(), catalog, ['render_proof'], 'srgb', 512, 1)).rejects.toThrow('16-bit PNG');
+  expect(fake.request).not.toHaveBeenCalled();
+  expect(fake.renderProof).not.toHaveBeenCalled();
+
+  const options = { outputFormats: ['png', 'png16'] as const };
+  expect(await exportFrame(png, frame(), catalog, ['export_frame'], options)).toMatchObject({ kind: 'written' });
+  expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'png16' });
+  fake.renderProof.mockResolvedValue({ proof: { generation: 1 } });
+  await renderProof(png, frame(), catalog, ['render_proof'], 'srgb', 512, 1, options);
+  expect(fake.renderProof.mock.calls[0]?.[0]).toMatchObject({ format: 'png16' });
+});
+
 it('gates Deflate TIFF independently from LZW and forwards it to export_frame', async () => {
   const r = { ...recipe(), format: 'tiff' as const, tiffCompression: 'deflate' as const, embedsPreview: false };
   expect(await exportFrame(r, frame(), catalog, ['export_frame'], { tiffOptions: ['lzw', 'preview-page'] })).toMatchObject({ kind: 'failed', message: expect.stringContaining('TIFF') });

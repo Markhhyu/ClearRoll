@@ -958,6 +958,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       }
       return exportFrame(recipe, item.frame, s.catalog, s.hello?.methods, {
         tiffOptions: s.hello?.tiff_options,
+        outputFormats: s.hello?.output_formats,
         frameOptions: s.hello?.frame_options,
       });
     },
@@ -1039,6 +1040,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
               transport: laneTransport,
               targets,
               tiffOptions: s.hello?.tiff_options,
+              outputFormats: s.hello?.output_formats,
               frameOptions: s.hello?.frame_options,
             });
             return {

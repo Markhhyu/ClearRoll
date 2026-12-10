@@ -130,7 +130,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-3D` | P3 | `[ ] 待开工` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | — | — | — |
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
 | `WP-3F` | P3 | `[ ] 待开工` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | — | — | — |
-| `WP-3G` | P3 | `[ ] 待开工` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | — | — | — |
+| `WP-3G` | P3 | `[~] 进行中` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export` | 2026-12-11 | 16 位 PNG 接通打样、桌面和 CLI/MCP；同一 33 MP ProPhoto 配方与 TIFF16 全幅色码零差，CTest 89/89、前端 935 项通过 |
 | `WP-3H` | P3 | `[ ] 待开工` | GPU RCD 去马赛克 + Guided-Laplacian 高光恢复 + 轻量色度降噪 + 传统修复画笔 | — | — | — |
 | `WP-3I` | P3 | `[ ] 待开工` | DNG 双光源 / Adobe `.dcp` 输入 + 无反内嵌镜头 Opcode + 手动选镜 | — | — | — |
 | `WP-3J` | P3 | `[ ] 待开工` | 消费 L1 LUT 包 + 真 HDR 评估 + 物理级真底片翻拍反转 Spike | — | — | — |
@@ -399,6 +399,8 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | **`WP-3H`** | `feat/gpu-rcd-highlights-denoise-heal` | 往 `RenderGraph` 前段插入：GPU **`RcdDemosaicNode`**（`processVersion >= 2` 默认，保留 Malvar 兼容）、GPU **Inpaint Opposed + Guided Laplacian 高光恢复**、轻量级 **GPU 色度降噪与去紫边**；新增不依赖大 AI 的 **传统源→目标仿制/泊松修复画笔 + 高反差污点可视化** | 高感/过曝/逆光紫边真实难片输出 A/B 对比与量化指标；旧 `processVersion: 1` 像素零变动 |
 | **`WP-3I`** | `feat/dcp-calibration-and-embedded-lens` | 先测实拍相机（如 A7 IV）日光/暖光色卡 $\Delta E_{00}$ 基线；落地 **DNG 双光源 `ColorMatrix1/2` + Adobe `.dcp`（`HueSatMap`/`LookTable`）**；解析无反 RAW 内嵌畸变/暗角 Opcode；镜头面板升级为畸变/暗角/TCA 独立开关微调 + 手动选镜 | 日光/暖光色卡中位数与 P95 $\Delta E_{00}$ 收敛；原报 `unsupported` 的无反镜头自动或手动生效 |
 | **`WP-3J`** | `feat/l1-lut-hdr-and-negative-inversion` | ① 消费已验签 **L1 `.cube` LUT 包**（`Lut3DNode` 插入单源链，带 `0–100%` 强度与明确输入空间）；② 评估并按需支持 **真 HDR / UltraHDR ISO 21496-1 Gain Map**；③ 独立研究 Spike：**物理级真实底片翻拍反转暗房（`NegativeInversionNode`）**，用已有 81 波段负片片基/染料光谱做退橙罩并直连虚拟放大机 | L1 LUT 贯通预览/打样/导出/重开；底片反转 Spike 以同卷专业扫描仪成片做灰轴/肤色对照验收 |
+
+`WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。缩放、Mipmap 和其余编码器继续按台账推进。
 
 ---
 

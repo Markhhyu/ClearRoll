@@ -95,6 +95,7 @@ export const LOCAL_MASK_KINDS = [
 export const OUTPUT_FORMATS = [
   "jpeg",
   "png",
+  "png16",
   "tiff8",
   "tiff16"
 ] as const;

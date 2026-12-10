@@ -98,6 +98,45 @@ static void png_metadata(const std::vector<uint8_t>& bytes, const std::vector<ui
     require(seen_i && seen_e, "PNG metadata absent");
 }
 
+static void png16_roundtrip(const std::filesystem::path& dir, const std::vector<uint8_t>& icc,
+                            const spkhost::Exif& exif) {
+    const int w = 17, h = 11;
+    std::vector<uint8_t> rgb(size_t(w) * h * 6), alpha(size_t(w) * h);
+    for (size_t i = 0; i < rgb.size() / 2; ++i) {
+        const uint16_t code = uint16_t(i * 1193 + 7);
+        rgb[2 * i] = uint8_t(code);
+        rgb[2 * i + 1] = uint8_t(code >> 8);
+    }
+    for (size_t i = 0; i < alpha.size(); ++i) alpha[i] = uint8_t(i * 29);
+    for (bool transparent : {false, true}) {
+        std::vector<uint8_t> png, streamed;
+        std::string error;
+        const uint8_t* coverage = transparent ? alpha.data() : nullptr;
+        require(spkhost::encode_png16(rgb.data(), w, h, icc, png, error, &exif, coverage), error.c_str());
+        require(png.size() > 26 && !std::memcmp(png.data(), "\x89PNG\r\n\x1a\n", 8) &&
+                    png[24] == 16 && png[25] == (transparent ? 6 : 2), "PNG16 magic/depth/channels");
+        png_metadata(png, icc, spkhost::exif_block(exif, w, h));
+        const auto path = dir / "stream16.png";
+        auto* f = spkhost::open_file(path, "wb");
+        require(f, "open PNG16 fixture");
+        const bool encoded = spkhost::encode_png16_file(f, rgb.data(), w, h, icc, error, &exif, coverage);
+        require(std::fclose(f) == 0 && encoded, "stream PNG16");
+        require(spkhost::read_file(path, streamed, error) && streamed == png, "PNG16 streaming differs");
+
+        int width = 0, height = 0, channels = 0;
+        std::unique_ptr<stbi_us, decltype(&stbi_image_free)> decoded(
+            stbi_load_16_from_memory(png.data(), int(png.size()), &width, &height, &channels, 0), stbi_image_free);
+        require(decoded && width == w && height == h && channels == (transparent ? 4 : 3), "PNG16 decode/dimensions");
+        for (size_t p = 0; p < alpha.size(); ++p) {
+            for (size_t c = 0; c < 3; ++c) {
+                const size_t i = 2 * (p * 3 + c);
+                require(decoded.get()[p * channels + c] == uint16_t(rgb[i] | (rgb[i + 1] << 8)), "PNG16 RGB code changed");
+            }
+            if (transparent) require(decoded.get()[p * 4 + 3] == uint16_t(alpha[p]) * 257, "PNG16 alpha code changed");
+        }
+    }
+}
+
 static void tiff_contents(const std::vector<uint8_t>& bytes, uint32_t w, uint32_t h, uint32_t bits,
                           const std::vector<uint8_t>& pixels, const std::vector<uint8_t>& icc,
                           const spkhost::Exif& exif) {
@@ -491,6 +530,7 @@ int main(int argc, char** argv) {
             auto* f = spkhost::open_file(dir / "stream.png", "wb"); require(f, "open PNG fixture");
             require(spkhost::encode_png8_file(f, rgb.data(), w, h, icc, error, &exif), error.c_str()); require(!fclose(f), "PNG close");
             std::vector<uint8_t> streamed; require(spkhost::read_file(dir / "stream.png", streamed, error) && streamed == png, "PNG streaming differs");
+            png16_roundtrip(dir, icc, exif);
             tiff_streaming(dir, icc, exif);
             tiff_options(dir, icc, exif);
             for (int q : {50, 80, 90, 91, 95, 96, 97, 98, 99, 100}) {
