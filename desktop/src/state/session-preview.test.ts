@@ -8,9 +8,13 @@ const fake = vi.hoisted(() => ({
   setParams: vi.fn(async () => ({})), renderView: vi.fn(), render: vi.fn(),
   open: vi.fn(), close: vi.fn(async () => {}), thumbnail: vi.fn(), sidecarLoad: vi.fn<() => Promise<unknown>>(), logs: [] as string[],
   retouchSync: vi.fn(), cancel: vi.fn(async () => true),
+  cacheKey: vi.fn<(_descriptor: { configuration: Record<string, unknown> }) => Promise<string | null>>(),
   frames: { print: null as RenderReply | null, original: null as RenderReply | null },
 }));
 vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => fake }));
+vi.mock('../ports/frameCache', () => ({ frameCache: () => ({
+  available: () => true, key: fake.cacheKey, write: async () => true,
+}) }));
 vi.mock('./frames', () => ({ frameImages: fake.frames }));
 vi.mock('../image/thumbnail', () => ({ makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
 vi.mock('../platform', () => ({
@@ -30,6 +34,7 @@ beforeEach(async () => {
   fake.frames.print = null;
   fake.frames.original = null;
   fake.sidecarLoad.mockReset().mockResolvedValue(null);
+  fake.cacheKey.mockReset().mockResolvedValue(null);
   fake.logs.length = 0;
   fake.renderView.mockReset().mockResolvedValue(frame(200));
   session = await import('./session');
@@ -51,6 +56,18 @@ describe('processed preview scheduling', () => {
     expect(fake.renderView).toHaveBeenCalledWith('s1', 'live', expect.objectContaining({
       adjustments: expect.objectContaining({ exposure: 1.25 }), display: 'srgb', generation: expect.any(Number),
     }));
+  });
+
+  it('keeps PV2 display cache keys separate from the legacy preview', async () => {
+    session.sessionStore.setState({ hello: { methods: ['render_view'], process_versions: [1, 2] } as HelloResult });
+    await session.requestPrint();
+    const legacy = fake.cacheKey.mock.calls.at(0)![0].configuration;
+    expect(legacy.processVersion).toBeUndefined();
+    fake.cacheKey.mockClear();
+    const state = session.sessionStore.getState();
+    session.sessionStore.setState({ sidecar: { ...state.sidecar, processVersion: 2 } });
+    await session.requestPrint();
+    expect(fake.cacheKey.mock.calls.at(0)![0].configuration).toEqual({ ...legacy, processVersion: 2 });
   });
 
   it('coalesces rapid edits and never publishes an older generation', async () => {
@@ -379,6 +396,7 @@ describe('processed preview scheduling', () => {
     await vi.advanceTimersByTimeAsync(400);
     expect(fake.renderView).toHaveBeenCalledTimes(1);
     expect(fake.renderView.mock.calls[0]![1]).toBe('full');
+    expect(fake.renderView.mock.calls[0]![2]).toMatchObject({ cache_display_frame: false });
 
     // While that full render is in flight, the user drags a slider ({ full: false }).
     session.setAdjustments((a) => ({ ...a, exposure: 0.75 }), { full: false });

@@ -3116,7 +3116,10 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
     Json out = Json::object();
     out.set("invalidated", Json(std::string(shoot ? "shoot" : "print")));
 #ifndef __APPLE__
-    if (!delta.fields().empty())
+    // The live tier was reset above when its source dimensions changed.
+    // The preview edge has no dependency on the full tier's print.
+    const bool preview_only = delta.fields().size() == 1 && delta.has("preview_long_edge");
+    if (!preview_only && !delta.fields().empty())
         for (auto& kv : session->tiers) kv.second.view_print = Image{};
 #endif
     out.set("params", read_params(session->params));

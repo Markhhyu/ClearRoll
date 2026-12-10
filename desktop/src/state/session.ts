@@ -616,6 +616,7 @@ function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, ti
   const longEdge = Math.min(Math.max(previewEdge(), s.canvasPx.width, s.canvasPx.height), s.maxTextureSize ?? 16384);
   const bypassFilm = kind === 'print' && effectiveNoFilm(s);
   const profilePacks = kind === 'print' && !bypassFilm ? profileRefs(s.sidecar) : [];
+  const processVersion = renderProcessVersion(s.sidecar, hostProcessVersions(s));
   return { kind, sources: [s.selection, ...(s.pair ? PAIR_SIDES.flatMap((side) => s.pair![side] ? [s.pair![side]!.path] : []) : [])],
     configuration: { version: 3, decode: canonicalDecode(s.sidecar.decode), pair, display: s.displaySpace,
       ...(kind === 'print' && s.softProof.enabled ? { softProof: s.softProof.targetColorSpace } : {}),
@@ -623,6 +624,7 @@ function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, ti
       ...(kind === 'print' || pair ? { params: wireParams(s.sidecar.params) } : {}),
       ...(profilePacks.length ? { profilePacks } : {}),
       ...(kind === 'print' ? { tier, noFilm: bypassFilm, adjustments: s.sidecar.adjustments,
+        ...(processVersion !== 1 ? { processVersion } : {}),
         ...(s.sidecar.retouch?.length ? { retouch: wireRetouchOps(s.sidecar.retouch) } : {}),
         geometry: canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
         sourceGeometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT } : {}),
@@ -724,6 +726,7 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, sc
   const renderStarted = performance.now();
   const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments, trace_id: traceId,
     process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
+    cache_display_frame: tier === 'full' && cacheKey !== null,
     ...(bypassFilm ? { no_film: true } : {}),
     ...(softProofActive ? { export_intent: true, color_space: s.softProof.targetColorSpace } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
@@ -1191,6 +1194,7 @@ async function refreshThumb() {
     // copying/encoding a full-resolution image in the browser.
     const img = hostViews() && s.engineSession ? await hostPort().renderView(s.engineSession, frameImages.print.tier, {
       process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
+      cache_display_frame: false,
       ...(s.sidecar.noFilm ? { no_film: true } : {}),
       adjustments: s.sidecar.adjustments, geometry: GEOMETRY_DEFAULT,
       source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,

@@ -113,6 +113,7 @@ function parseArgs(argv) {
   --suite linear-view / linear-view-masked
                       Native WebGPU drag and pixel parity; requires --exe and --photo <45 MP RAW>
   --suite display-profile Native Windows display ICC and proof isolation; requires --exe
+  --suite full-view-transport Native 100% zoom and desktop RAM; requires --exe and --photo <33 MP RAW>
   --suite layer2-spike   Windows WebView2/Vulkan shader probe; requires --exe,
                         --layer2-spike-host <test host> and --layer2-spike-dir <build output>
   --audit-commit <sha> Git commit SHA recorded in acceptance-measurements.json
@@ -141,6 +142,11 @@ function parseArgs(argv) {
       throw new Error('The display-profile suite requires Windows and --exe.');
     }
     opts.suites = new Set(['display-profile']);
+  } else if (opts.suiteRaw === 'full-view-transport') {
+    if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
+      throw new Error('The full-view-transport suite requires Windows, --exe and --photo <33 MP RAW>.');
+    }
+    opts.suites = new Set([opts.suiteRaw]);
   } else if (opts.suiteRaw === 'layer2-spike') {
     if (opts.mockWeb || !opts.exe || !opts.layer2SpikeHost || !opts.layer2SpikeDir || process.platform !== 'win32') {
       throw new Error('The layer2-spike suite requires Windows and explicit --exe, --layer2-spike-host and --layer2-spike-dir.');
@@ -598,6 +604,17 @@ async function main() {
       const { runLinearLayer2Probe } = await import('./layer2-linear-probe.mjs');
       await record('Compare linear grade and four masks on three GPU paths', 'layer2-spike', () =>
         runLinearLayer2Probe(page, opts.layer2SpikeHost, opts.layer2SpikeDir, opts.timeoutMs));
+      writeReports();
+      console.log(`\nVerification complete: ${outDir}`);
+      return;
+    }
+
+    if (opts.suites.has('full-view-transport')) {
+      const photo = join(profileDir, `full-view${extname(opts.photo)}`);
+      copyFileSync(resolve(opts.photo), photo);
+      const { measureFullViewTransport } = await import('./full-view-transport.mjs');
+      await record('Measure cached 100% zoom and desktop memory', opts.suiteRaw, () =>
+        measureFullViewTransport(page, photo, appProc.pid, opts.timeoutMs, waitForIdleRender));
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
       return;
