@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 // history.test.ts — the wording of the Ctrl+H list. Pure function, no store.
 
 import { describe, expect, it } from 'vitest';
+import { setLanguage } from '../i18n';
 import { ADJUSTMENTS_DEFAULT } from '../shared/adjustments';
 import { FILM_PARAMS_DEFAULT } from '../shared/params';
 import { GEOMETRY_DEFAULT } from '../shared/geometry';
@@ -54,6 +56,33 @@ describe('describeChange', () => {
 
     const edited = snap({ adjustments: { ...ADJUSTMENTS_DEFAULT, local: [{ ...subject, exposure: 2 }] } });
     expect(describeChange(added, edited, stockName)).toMatch(/Subject 1|主体 1/);
+  });
+
+  it('labels brush local masks accurately in Chinese and describes retouch steps', () => {
+    const brush = { ...createLocalAdjustment('brush'), exposure: 0.5 };
+    const addedBrush = snap({ adjustments: { ...ADJUSTMENTS_DEFAULT, local: [brush] } });
+    setLanguage('simplifiedChinese');
+    try {
+      expect(describeChange(snap(), addedBrush, stockName)).toBe('笔刷 1');
+      const fastRetouch = snap({
+        retouch: [{ id: 'r1', mode: 'fast', strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }], feather: 0.25, seed: 1, enabled: true }],
+      });
+      const smartRetouch = snap({
+        retouch: [
+          { id: 'r1', mode: 'fast', strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }], feather: 0.25, seed: 1, enabled: true },
+          { id: 'r2', mode: 'smart', strokes: [{ points: [[0.4, 0.4]], radius: 0.03 }], feather: 0.25, seed: 2, enabled: true },
+        ],
+      });
+      expect(describeChange(snap(), fastRetouch, stockName)).toBe('快速移除');
+      expect(describeChange(fastRetouch, smartRetouch, stockName)).toBe('智能移除');
+      expect(describeChange(smartRetouch, fastRetouch, stockName)).toBe('删除消除步骤');
+    } finally {
+      setLanguage('english');
+    }
+    const addedFastEn = snap({
+      retouch: [{ id: 'r1', mode: 'fast', strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }], feather: 0.25, seed: 1, enabled: true }],
+    });
+    expect(describeChange(snap(), addedFastEn, stockName)).toBe('Fast object removal');
   });
 
   it('falls back to a generic edit label', () => {

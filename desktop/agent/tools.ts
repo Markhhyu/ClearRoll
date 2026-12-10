@@ -1,3 +1,4 @@
+import pkg from '../package.json';
 import { Refused } from './schema';
 
 export interface ToolArgs {
@@ -167,7 +168,7 @@ export async function mcp<R>(
       return result({
         protocolVersion: '2025-06-18',
         capabilities: { tools: {}, prompts: {} },
-        serverInfo: { name: 'clearroll', title: 'ClearRoll', version: '3.4.2' },
+        serverInfo: { name: 'clearroll', title: 'ClearRoll', version: pkg.version },
         instructions,
       });
     case 'ping':

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import pkg from '../package.json';
 import { newSidecar } from '../src/shared/sidecar';
 import { StockCatalog } from '../src/shared/stocks';
 import { parse } from './cli';
@@ -241,7 +242,13 @@ describe('User CLI/MCP shared tools', () => {
       result: { isError: true },
     });
     expect(call).toHaveBeenCalledOnce();
-    expect(await rpc('initialize')).toMatchObject({ result: { protocolVersion: '2025-06-18', capabilities: { tools: {}, prompts: {} } } });
+    expect(await rpc('initialize')).toMatchObject({
+      result: {
+        protocolVersion: '2025-06-18',
+        capabilities: { tools: {}, prompts: {} },
+        serverInfo: { name: 'clearroll', title: 'ClearRoll', version: pkg.version },
+      },
+    });
     expect(await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' }, call, image)).toBeNull();
     expect(await rpc('bad')).toMatchObject({ error: { code: -32601 } });
     expect(await rpc('prompts/get', { name: 'edit_photo', arguments: { path: 'a' } })).toHaveProperty('result.messages');

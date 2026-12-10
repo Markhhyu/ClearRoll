@@ -1,7 +1,7 @@
 # L1 content packs (v1)
 
 > 1. 给项目所有者的八行摘要：本规格定义 L1 内容包 v1 —— 纯数据，安装时不执行任何代码、不联网、不写原图。
-> 2. 五种包：profile、lut、preset、border、watermark-template；一个包只有一种类型。
+> 2. 六种包：profile、lut、preset、border、watermark-template、model；一个包只有一种类型。
 > 3. zip 布局固定：manifest.json 在根，payload 全在 files/ 下；拒绝绝对路径、..、符号链接和超限体积。
 > 4. 每个包必须写 provenance（source / status / method）；measured、estimated、community、unsourced 四档决定 UI 徽章。
 > 5. 安装是事务：校验 → 暂存 → 原子切换 → 写索引；失败回滚，旧版本继续可用，索引是唯一的提交点。
@@ -87,6 +87,7 @@ per artefact instead of per bundle.
 | `preset` | `preset.json`, an edit or an export recipe | `files/` | the film panel / the export dialog |
 | `border` | `border.json`, a paper style, plus optional `preview.png` | `files/` | the instant-paper picker |
 | `watermark-template` | `watermark.json` | `files/` | the export dialog's watermark |
+| `model` | `model.json` + one weight file (`.onnx` / `.gguf` / `.safetensors`) + optional runtime DLL/worker | `files/` | subject segmentation & object removal (`PacksSettings` / `clearroll-host`) |
 
 ### 3.1 `profile`
 
@@ -208,6 +209,24 @@ drew; Q7.
 consumes. The copied recipe does not require the pack at export time. The
 host uses a bundled font; this path does not accept font files or paths.
 
+### 3.6 `model`
+
+**Payload.** `files/model.json` plus exactly one model weight file (`.onnx` for
+`backend: "onnx"`, or `.gguf` / `.safetensors` for `backend: "sd-worker"`),
+with optional companion runtime DLLs or worker binary for `sd-worker` packs.
+`model.json` specifies `task` (`subject-segmentation`, `inpaint-fast`, or
+`inpaint-smart`), optional `backend` (`onnx` or `sd-worker`; defaults to
+`sd-worker` for `inpaint-smart` and `onnx` otherwise), single-segment `file`,
+and optional `precision` (`fp16` / `fp32` / `q4` / `q5` / `q8` / `fp8`) and
+`inputSize` (`64..4096`).
+
+**Consumer.** Active `model` packs provide optional downloadable weights for
+AI subject segmentation (`subject-segmentation`, e.g. BiRefNet Lite), fast
+object removal (`inpaint-fast`, e.g. Big-LaMa), and smart generative object
+removal (`inpaint-smart`, e.g. SD 1.5 Inpaint via `sd-worker`). Installed
+`model` packs are validated by `desktop/src-tauri/src/packs.rs` and managed in
+Settings › Content Packs.
+
 ## 4. Archive layout
 
 ```
@@ -246,7 +265,7 @@ in it is a local pointer, so validation cannot touch the network.
 | `id` | string | yes | reverse-domain, lowercase ASCII: one or more dot-separated labels, each `[a-z0-9]+(-[a-z0-9]+)*`, 3–128 characters, e.g. `org.example.portra160`. Must equal the installed directory name and the local index key. `app.spektralab.*` is reserved for first-party packs; `org.example.*` never ships. |
 | `name` | string | yes | 1–80 characters, shown in the UI without qualification. No version number in it; the UI prints `name` and `version` separately. |
 | `version` | string | yes | semver 2.0.0. Build metadata is allowed and ignored for ordering. |
-| `kind` | string | yes | `profile`, `lut`, `preset`, `border` or `watermark-template`. One value, never a list. |
+| `kind` | string | yes | `profile`, `lut`, `preset`, `border`, `watermark-template` or `model`. One value, never a list. |
 | `app` | string | yes | an app range (6.2), e.g. `>=2.4 <3`. |
 | `license` | string | yes | one SPDX id from the allowlist — `CC-BY-SA-4.0`, `CC-BY-4.0`, `CC0-1.0`, `MIT`, `Apache-2.0`, `GPL-3.0-or-later`, `GPL-3.0-only` — or `LicenseRef-<name>` with a `licenseFile`. One licence per pack: a compound `A OR B` is not accepted in v1, and a bare `proprietary` is refused because it is not a licence. |
 | `licenseFile` | string | no | a path inside `files/` holding the licence text. **Required** when `license` is a `LicenseRef-*`. |
