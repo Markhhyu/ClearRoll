@@ -1884,12 +1884,10 @@ input {
 .pair-layer .caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pair-picker { max-height: 280px; overflow: auto; background: var(--well); border-radius: 6px; padding: 6px; }
 .pair-picker > button { width: 100%; text-align: left; }
-.pair-context { position: absolute; z-index: 20; display: flex; flex-direction: column; padding: 4px; }
-.pair-context button { text-align: left; background: transparent; color: var(--text); border: 0; padding: 6px 12px; }
-.pair-context button:hover { background: var(--well); }
-/* The filmstrip's own menu: anchored to the strip, above the thumbnails. */
 .filmstrip { position: relative; }
-.filmstrip-menu { bottom: auto; transform: translateY(-100%); }
+.menu.photo-context-menu {
+  max-height: min(70vh, var(--radix-context-menu-content-available-height));
+}
 
 /* Rating / flag / colour rows inside the filmstrip context menu: the same
    marks the Library writes to the catalog, reachable without leaving Develop. */
@@ -1905,8 +1903,12 @@ input {
   color: var(--text);
   font-size: var(--fs-small);
   letter-spacing: 0.5px;
+  outline: none;
 }
-.filmstrip-menu .filmstrip-mark:hover { background: var(--well); }
+.filmstrip-menu .filmstrip-mark[data-highlighted] {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
 .filmstrip-menu .filmstrip-mark.is-pick { color: var(--accent); }
 .filmstrip-menu .filmstrip-mark.is-reject { color: var(--dim); text-decoration: line-through; }
 .filmstrip-menu .filmstrip-swatch {

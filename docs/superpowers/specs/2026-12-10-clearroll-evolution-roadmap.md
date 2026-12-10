@@ -124,7 +124,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate` | 2026-12-11 | NSIS 压缩对照差 23,811,312 B，现有 CLI/MCP 14 工具实测全过；原生迁移与替换验收待完成 |
 | `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport`、`refactor/l1-pack-boundaries`、`refactor/desktop-native-ports` | 2026-12-11 | RPC 传输、L1 包模块、界面端口及首个接线命令已验证。CTest 89/89、Rust 107、前端 934 项通过，严格分层守卫零违规 |
 | `WP-2F-3` | P2 | `[~] 进行中` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | `feat/dev-cmake-host-discovery` | 2026-12-11 | Windows Debug 自动发现并启动 CMake 宿主，33 MP RAW 保存、导出和退出重开通过；资产、AI 运行时和热重载仍在推进 |
-| `WP-3A` | P3 | `[~] 进行中` | 右侧 4 标签页暗房心智 + Solo Mode + 关灯 `L` + 裁切 `J` + 拍立得单图 UI | `ui/darkroom-view-controls`、`ui/darkroom-workflow-tabs` | 2026-12-11 | 四页暗房右栏和 Solo Mode 已接入。`L`/`J`、100%/150%/200% 焦点、45 MP RAW 的 WebGPU 和 WebGL 回退已验证 |
+| `WP-3A` | P3 | `[~] 进行中` | 右侧 4 标签页暗房心智 + Solo Mode + 关灯 `L` + 裁切 `J` + 拍立得单图 UI | `ui/darkroom-view-controls`、`ui/darkroom-workflow-tabs`、`ui/develop-radix-context-menus` | 2026-12-11 | 四页、Solo Mode、审片键、Radix 右键和键盘选择已验证，拍立得单图设置继续推进 |
 | `WP-3B` | P3 | `[ ] 待开工` | 锁胶片比相纸 + 印放试条 + 虚拟副本（Variants）+ 持久化快照 | — | — | — |
 | `WP-3C` | P3 | `[ ] 待开工` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | — | — | — |
 | `WP-3D` | P3 | `[ ] 待开工` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | — | — | — |
@@ -402,7 +402,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 `WP-3A` 已验收审片快捷键。`L` 在正常、调暗和关灯间切换，100%/150%/200% 缩放时保持焦点和画布布局。`J` 在屏幕预览中标记高光和阴影裁切，Chromium WebGL2 实际回读的警示色码符合预期，中灰保持原值。Windows 桌面用 EOS R5 45 MP RAW 实测 PV2 的 WebGPU 连拖、旧帧丢弃及 WebGL2 回退，连拖期间宿主渲染和像素回读均为 0。
 
-右栏已拆为底片准备、胶片与冲印、调色精修、蒙版与画幅四个标签页。Solo Mode 记住启用状态，切回常规模式时恢复已有折叠设置。中英文在 280 px 右栏宽度、100%/115%/130% 界面比例下通过布局检查，方向键切换标签保持键盘焦点。拍立得单图设置及右键菜单继续推进。
+右栏已拆为底片准备、胶片与冲印、调色精修、蒙版与画幅四个标签页。Solo Mode 记住启用状态，切回常规模式时恢复已有折叠设置。中英文在 280 px 右栏宽度、100%/115%/130% 界面比例下通过布局检查，方向键切换标签保持键盘焦点。胶片条和半格画布右键菜单改用 Radix，实际键盘验收覆盖星级设置、Escape 关闭以及选中正确半格的裁切。拍立得单图设置继续推进。
 
 `WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。缩放、Mipmap 和其余编码器继续按台账推进。
 
