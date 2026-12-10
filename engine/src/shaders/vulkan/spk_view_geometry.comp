@@ -16,6 +16,8 @@ void main(){
  vec2 f=clamp(uv*vec2(m.v[0],m.v[1])-0.5,vec2(0),vec2(m.v[0]-1u,m.v[1]-1u));
  uvec2 a=uvec2(floor(f)),b=min(a+1u,uvec2(m.v[0]-1u,m.v[1]-1u)); vec2 t=fract(f);
  vec3 c=mix(mix(sampleAt(a.x,a.y),sampleAt(b.x,a.y),t.x),mix(sampleAt(a.x,b.y),sampleAt(b.x,b.y),t.x),t.y);
+#ifndef SPK_LINEAR_GEOMETRY
  c=floor(clamp(c,0.0,1.0)*65535.0+0.5)/65535.0;
+#endif
  dst.v[3u*i]=c.r;dst.v[3u*i+1u]=c.g;dst.v[3u*i+2u]=c.b;
 }

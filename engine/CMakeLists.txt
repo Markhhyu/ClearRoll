@@ -221,7 +221,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_print_exposure spk_cam16ucs_compress
             spk_cctf_encode_matrix spk_to_rgba16
             spk_view_grade spk_view_grade_float spk_view_grade_di spk_view_geometry spk_view_pack spk_view_cam16 spk_view_pair spk_view_local_adjust
-            spk_view_grade_linear spk_view_local_linear
+            spk_view_grade_linear spk_view_geometry_linear spk_view_local_linear
             spk_grain_layers spk_grain_layer_one spk_grain_layer_delta spk_grain_boolean_disc spk_grain_simple spk_print_grain
             spk_lognormal_field spk_rng_probe spk_mul spk_glare_add spk_saunderson spk_reciprocity
             spk_reduce_max spk_boost spk_highlight_headroom spk_bw_correct spk_edr spk_cctf_decode
@@ -249,7 +249,10 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
         foreach(kernel ${SPEKTRALAB_VULKAN_KERNELS})
             set(shader_name "${kernel}")
             set(shader_flags)
-            if(kernel MATCHES "_image(_linear)?$")
+            if(kernel STREQUAL "spk_view_geometry_linear")
+                set(shader_name "spk_view_geometry")
+                list(APPEND shader_flags -DSPK_LINEAR_GEOMETRY=1)
+            elseif(kernel MATCHES "_image(_linear)?$")
                 string(REGEX REPLACE "_image(_linear)?$" "" shader_name "${kernel}")
                 list(APPEND shader_flags -DSPK_LUT_IMAGE=1)
                 if(kernel MATCHES "_linear$")

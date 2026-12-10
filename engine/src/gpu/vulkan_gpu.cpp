@@ -151,6 +151,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_view_grade_di", 6, kWorkgroup},
     {"spk_view_grade_linear", 5, kWorkgroup},
     {"spk_view_geometry", 4, kWorkgroup},
+    {"spk_view_geometry_linear", 4, kWorkgroup},
     {"spk_view_pack", 4, kWorkgroup},
     {"spk_view_cam16", 8, kWorkgroup},
     {"spk_grain_layers", 8, kWorkgroup},
