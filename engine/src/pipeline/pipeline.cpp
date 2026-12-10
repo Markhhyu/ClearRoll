@@ -294,7 +294,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
         if (!film_sensitivity(*colour_, *blob_, film, bare, film_sensitivity_edge_, error)) return false;
     }
     {
-        const Vec* lut = nullptr;
+        std::shared_ptr<const Vec> lut;
         size_t side = 0;
         if (!cache_->tc_lut(*colour_, *blob_, film, params_.settings,
                             params_.io.input_gamut_compress, film_sensitivity_, lut, side, error,
@@ -3370,7 +3370,7 @@ static size_t incompatible_trim_floor(size_t image_bytes) {
 // (AGENTS.md trap 5, `mx.eval` at node boundaries).
 #define SPK_NODE(call)                                                     \
     do {                                                                   \
-        if (progress_ && progress_->cancelled) {                           \
+        if (progress_ && progress_->is_cancelled()) {                      \
             error = "render cancelled";                                    \
             return false;                                                  \
         }                                                                  \

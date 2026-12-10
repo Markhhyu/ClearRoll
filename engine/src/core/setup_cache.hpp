@@ -26,6 +26,7 @@
 // sensitivity itself (that is where the camera's UV/IR cut lands) rather than
 // just the stock name.
 #pragma once
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -56,11 +57,11 @@ public:
     bool cam16(const Colour& colour, const std::string& output_color_space,
                const Cam16Setup*& out, std::string& error);
 
-    // The spectral upsampling LUT. `out` points into the cache and stays
-    // valid until this cache is destroyed.
+    // The spectral upsampling LUT. Returned via shared_ptr so concurrent LRU
+    // rotations or evictions never dangle an in-flight caller's reference.
     bool tc_lut(const Colour& colour, const Blob& blob, const Profile& film,
                 const SettingsParams& settings, const GamutCompressSpec& compress,
-                const Vec& sensitivity, const Vec*& out, size_t& side, std::string& error,
+                const Vec& sensitivity, std::shared_ptr<const Vec>& out, size_t& side, std::string& error,
                 const std::string& fuji_fourth_layer_mode = "auto");
 
     // For `capabilities`, and for anyone wondering whether a slider was slow
@@ -76,7 +77,7 @@ private:
 
     struct LutEntry {
         std::string key;
-        Vec lut;
+        std::shared_ptr<const Vec> lut;
         size_t side = 0;
     };
 

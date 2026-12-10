@@ -182,6 +182,66 @@ void test_scaled_disk_cache(const std::filesystem::path& tmp_root) {
     std::filesystem::remove_all(cache_dir);
 }
 
+void test_protect_subject_degraded_skips_cache(const std::filesystem::path& tmp) {
+    const auto cache_dir = tmp / "retouch-protect-degraded";
+    std::filesystem::remove_all(cache_dir);
+    spkhost::RetouchDiskCache cache(cache_dir.string());
+
+    spkhost::RetouchOp op;
+    op.id = "op-protect";
+    op.mode = "fast";
+    op.seed = 7;
+    op.feather = 0.25;
+    op.protect_subject = true;
+    op.strokes.push_back({{{0.5, 0.5}}, 0.03, false});
+
+    int inpainter_calls = 0;
+    auto reader = [&](uint32_t, uint32_t, uint32_t w, uint32_t h,
+                      std::vector<float>& rgb, std::string&) -> bool {
+        rgb.assign(size_t(w) * size_t(h) * 3u, 0.4f);
+        return true;
+    };
+    auto inpainter = [&](const spkhost::RetouchOp&, uint32_t w, uint32_t h,
+                         const std::vector<float>&, const std::vector<uint8_t>&,
+                         std::vector<float>& out, std::string& backend, std::string&) -> bool {
+        ++inpainter_calls;
+        backend = "fast-test";
+        out.assign(size_t(w) * size_t(h) * 3u, 0.6f);
+        return true;
+    };
+    auto failing_subject = [](uint32_t, uint32_t, uint32_t, uint32_t, std::vector<float>&) -> bool {
+        return false;
+    };
+    auto working_subject = [](uint32_t, uint32_t, uint32_t rw, uint32_t rh, std::vector<float>& prob) -> bool {
+        prob.assign(size_t(rw) * size_t(rh), 0.2f);
+        return true;
+    };
+
+    spkhost::RetouchEvalOutcome first, second, third;
+    std::string err;
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC00001.arw", 0x99ull, 800, 600, "", "lama|seg:birefnet", &cache,
+        reader, inpainter, failing_subject, first, err),
+        "degraded protect_subject still succeeds");
+    require(!first.cache_hit && inpainter_calls == 1, "first run invokes inpainter");
+
+    // Because subject protection degraded, the unprotected fallback must NOT have been cached.
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC00001.arw", 0x99ull, 800, 600, "", "lama|seg:birefnet", &cache,
+        reader, inpainter, working_subject, second, err),
+        "protected eval succeeds once segmentation works");
+    require(!second.cache_hit && inpainter_calls == 2, "degraded fallback was not persisted to disk cache");
+
+    // Once computed with real subject protection, the third eval hits the disk cache.
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC00001.arw", 0x99ull, 800, 600, "", "lama|seg:birefnet", &cache,
+        reader, inpainter, working_subject, third, err),
+        "third eval hits protected disk cache");
+    require(third.cache_hit && inpainter_calls == 2, "protected result is cached");
+
+    std::filesystem::remove_all(cache_dir);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -194,6 +254,7 @@ int main(int argc, char** argv) {
         test_cache_and_evaluation(tmp);
         test_parse_validation();
         test_scaled_disk_cache(tmp);
+        test_protect_subject_degraded_skips_cache(tmp);
         std::cout << "host_retouch tests passed\n";
         return 0;
     } catch (const std::exception& ex) {

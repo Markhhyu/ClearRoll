@@ -207,7 +207,7 @@ bool Pipeline::prepare_contrast_mask(const Image& cmy, std::string& error,
                                      std::vector<float>* delta_out) {
     release_contrast_mask();
     if (!contrast_mask_wanted()) return true;
-    if (progress_ && progress_->cancelled) { error = "render cancelled"; return false; }
+    if (progress_ && progress_->is_cancelled()) { error = "render cancelled"; return false; }
     if (progress_) progress_->stage = "printing.expose.contrast_mask_analysis";
     const ContrastMaskParams& m = params_.print_render.contrast_mask;
 

@@ -32,6 +32,8 @@
 #endif
 #include <windows.h>
 #else
+#include <cerrno>
+#include <csignal>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -441,7 +443,7 @@ bool run_sd_cli_subprocess(const fs::path& cli_path,
     }
     ::close(pipefd[0]);
     int status = 0;
-    while (::waitpid(child, &status, 0) < 0) {}
+    while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         error = "sd-cli failed" + (tail.empty() ? "" : ": " + tail);
         return false;
@@ -581,6 +583,9 @@ bool run_sd_cli_driver(const fs::path& worker_dir,
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifndef _WIN32
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
     spkhost::set_binary_stdio();
     const auto args = spkhost::utf8_args(argc, argv);
     bool test_driver = false;

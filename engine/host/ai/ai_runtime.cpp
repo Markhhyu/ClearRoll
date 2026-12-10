@@ -479,13 +479,17 @@ size_t AiRuntime::unload_all() {
 
 spk::Json AiRuntime::capabilities_json() const {
     const OrtDllInfo dll = OrtDllLoader::instance().info();
-    std::vector<std::string> configured;
+    std::vector<std::pair<std::string, std::shared_ptr<TaskEntry>>> snapshot;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (const auto& kv : tasks_) {
-            if (kv.second->has_spec && !kv.second->spec.model_path.empty()) {
-                configured.push_back(kv.first);
-            }
+        snapshot.reserve(tasks_.size());
+        for (const auto& kv : tasks_) snapshot.emplace_back(kv.first, kv.second);
+    }
+    std::vector<std::string> configured;
+    for (const auto& item : snapshot) {
+        std::lock_guard<std::mutex> run_lock(item.second->run_mutex);
+        if (item.second->has_spec && !item.second->spec.model_path.empty()) {
+            configured.push_back(item.first);
         }
     }
     spk::Json out = spk::Json::object();

@@ -33,14 +33,14 @@ void rgb_hwc_to_nchw_resized(const float* src, uint32_t sw, uint32_t sh,
     for (uint32_t y = 0; y < dh; ++y) {
         const double fy = (double(y) + 0.5) * sy - 0.5;
         int y0 = int(std::floor(fy));
-        const double wy = fy - double(y0);
-        if (y0 < 0) y0 = 0;
+        double wy = fy - double(y0);
+        if (y0 < 0) { y0 = 0; wy = 0.0; }
         const int y1 = std::min<int>(int(sh) - 1, y0 + 1);
         for (uint32_t x = 0; x < dw; ++x) {
             const double fx = (double(x) + 0.5) * sx - 0.5;
             int x0 = int(std::floor(fx));
-            const double wx = fx - double(x0);
-            if (x0 < 0) x0 = 0;
+            double wx = fx - double(x0);
+            if (x0 < 0) { x0 = 0; wx = 0.0; }
             const int x1 = std::min<int>(int(sw) - 1, x0 + 1);
             const float* p00 = src + (size_t(y0) * sw + x0) * 3;
             const float* p10 = src + (size_t(y0) * sw + x1) * 3;
@@ -89,14 +89,14 @@ void nchw_to_rgb_hwc_resized(const float* src_nchw, uint32_t sw, uint32_t sh, fl
     for (uint32_t y = 0; y < dh; ++y) {
         const double fy = (double(y) + 0.5) * sy - 0.5;
         int y0 = int(std::floor(fy));
-        const double wy = fy - double(y0);
-        if (y0 < 0) y0 = 0;
+        double wy = fy - double(y0);
+        if (y0 < 0) { y0 = 0; wy = 0.0; }
         const int y1 = std::min<int>(int(sh) - 1, y0 + 1);
         for (uint32_t x = 0; x < dw; ++x) {
             const double fx = (double(x) + 0.5) * sx - 0.5;
             int x0 = int(std::floor(fx));
-            const double wx = fx - double(x0);
-            if (x0 < 0) x0 = 0;
+            double wx = fx - double(x0);
+            if (x0 < 0) { x0 = 0; wx = 0.0; }
             const int x1 = std::min<int>(int(sw) - 1, x0 + 1);
             const size_t i00 = size_t(y0) * sw + x0;
             const size_t i10 = size_t(y0) * sw + x1;
@@ -226,13 +226,22 @@ bool run_onnx_inpaint(const std::string& task,
         error = task + " model pack is not installed";
         return false;
     }
-    return rt.with_ort_session(
+    std::string used_provider;
+    const bool ok = rt.with_ort_session(
         task,
         {},
         [&](OrtSessionWrapper& session, std::string& run_error) {
-            return execute_lama_session(session, input, out, run_error);
+            const bool ran = execute_lama_session(session, input, out, run_error);
+            if (ran) used_provider = session.provider();
+            return ran;
         },
         error);
+    // Release DirectML/GPU inpaint VRAM immediately once the patch is baked
+    // so Vulkan full-res renders do not contend for VRAM on 8 GB GPUs.
+    if (ok && !used_provider.empty() && used_provider != "CPU") {
+        rt.unload_task(task);
+    }
+    return ok;
 }
 
 bool run_fast_inpaint(const FastInpaintInput& input, FastInpaintOutput& out, std::string& error) {
