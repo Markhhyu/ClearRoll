@@ -3314,25 +3314,146 @@ Json finish_export_write(ExportRendered& job, bool pipelined) {
     return r;
 }
 
+void suspend_editor_caches_for_export() {
+    std::vector<std::shared_ptr<Session>> editors;
+    {
+        std::lock_guard<std::mutex> lock(g.sessions_mutex);
+        for (const auto& entry : g.sessions) editors.push_back(entry.second);
+    }
+    // Preserve the exact random film result. Re-decoding/re-rendering an
+    // editor to save memory would change its grain after batch export.
+    for (const auto& editor : editors) {
+        check_cancelled();
+        std::string why;
+        if (!spk::view::suspend(editor->handle, why))
+            throw HostError{"io_error", "cannot suspend editor cache: " + why};
+    }
+    spk::view::trim_idle_memory(g.engine);
+    check_cancelled();
+}
+
+struct ScopedExportSession {
+    std::shared_ptr<Session> session;
+    bool owned;
+    ~ScopedExportSession() {
+        if (!owned) return;
+        std::lock_guard<std::mutex> lock(g.sessions_mutex);
+        if (session->handle) spk_session_release(session->handle);
+        session->handle = nullptr;
+        g.sessions.erase(session->id);
+    }
+};
+
+void render_export_view(const std::shared_ptr<Session>& s, const Json& params, ExportRendered& rendered,
+                        LocalPassTiming* proof_timing, bool transfer_subject_source) {
+    auto& prep = rendered.prep;
+    auto& req = prep.req;
+    const auto& local_layers = prep.local_layers;
+    const auto& progress = prep.progress;
+    // Bypass exports must not apply dormant film params to a resident editor.
+    if (!req.no_film) apply_snapshot(s, params);
+    if (rendered.private_session && params.has("retouch")) {
+        std::vector<spkhost::RetouchOp> retouch_ops;
+        std::string rerr;
+        if (!spkhost::parse_retouch_ops(params.at("retouch"), retouch_ops, rerr))
+            throw HostError{"bad_request", rerr};
+        if (!retouch_ops.empty()) sync_session_retouch_ops(*s, retouch_ops);
+    }
+    const Json* explicit_src_geom = params.has("source_geometry") ? &params.at("source_geometry") : nullptr;
+    const SubjectFrameLayout subject_layout = resolve_subject_frame_layout(*s, req, explicit_src_geom);
+    spkhost::SubjectSource subject_source;
+    bool want_subject_source = false;
+    bool fresh_subject_source = false;
+    for (const auto& layer : local_layers) if (layer.kind == 2) want_subject_source = true;
+    if (want_subject_source) {
+        std::string source_error;
+        if (ensure_subject_source(*s, req, source_error, &fresh_subject_source, &subject_layout))
+            subject_source = subject_source_of(*s);
+        if (fresh_subject_source && g.engine) spk::view::trim_idle_memory(g.engine);
+    }
+    if (s->pair_source) {
+        if (!s->pair_info.at("left").at("available").as_bool() || !s->pair_info.at("right").at("available").as_bool())
+            throw HostError{"bad_request", "fill both half-frame holes with readable photographs before exporting"};
+        req.pair = pair_view_recipe(*s, &params.at("pair"));
+    }
+    progress_event(*s, progress, 0, "render");
+    if (!req.no_film && params.has("scene_placement")) {
+        const auto& intent = params.at("scene_placement");
+        if (!intent.is_object()) throw HostError{"bad_request", "scene_placement must be an object"};
+        char* text = nullptr;
+        const auto status = spk_scene_latitude(s->handle, intent.dump().c_str(), &text);
+        if (status != SPK_OK) { if (text) spk_string_free(text); engine_fail(status, "fit export scene placement"); }
+        const Json fit = take_json(text).at("fit");
+        const Json& delta = fit.at("params_delta");
+        if (!fit.at("valid").as_bool() || !delta.is_object())
+            throw HostError{"bad_request", "scene placement cannot be fitted to this photograph: " + fit.at("issues").dump()};
+        if (!delta.at("scene_latitude_active").is_bool() || !delta.at("scene_latitude_norm").is_string())
+            throw HostError{"engine_error", "incomplete scene placement fit"};
+        for (const char* key : {"scene_latitude_highlight_knee", "scene_latitude_highlight_room", "scene_latitude_shadow_knee",
+                               "scene_latitude_shadow_room", "scene_latitude_rolloff", "scene_latitude_max_lift"})
+            if (!delta.at(key).is_number() || !std::isfinite(delta.at(key).as_double()))
+                throw HostError{"engine_error", "incomplete scene placement fit"};
+        Json fitted = delta;
+        if (params.has("scene_placement_side")) {
+            if (!s->pair_source || optional_string(params, "scene_placement_side") != "right")
+                throw HostError{"bad_request", "scene_placement_side must be right on a half-frame pair"};
+            fitted = Json::object();
+            for (const auto& kv : delta.fields()) {
+                std::string key = kv.first;
+                for (const char* suffix : {"active", "highlight_knee", "highlight_room", "shadow_knee", "shadow_room"})
+                    if (key == std::string("scene_latitude_") + suffix) { key = std::string("scene_latitude_b_") + suffix; break; }
+                fitted.set(key, kv.second);
+            }
+        }
+        Json snapshot = Json::object(); snapshot.set("params", fitted); apply_snapshot(s, snapshot);
+    }
+    if (!local_layers.empty() && !prep.cineon) {
+        uint32_t approx_w = 0, approx_h = 0;
+        approx_view_dimensions(*s, subject_layout, subject_source.rgb ? &subject_source : nullptr,
+                               req.long_edge ? req.long_edge : 4096u, approx_w, approx_h);
+        rendered.gpu_local = spkhost::prepare_gpu_local_layers(
+            local_layers, approx_w, approx_h, subject_mask_cache_key(*s, subject_layout),
+            subject_source.rgb ? &subject_source : nullptr, req.local_layers, &rendered.pre_local.mask_ms, req.process_version);
+        if (!rendered.gpu_local && req.process_version == ProcessVersion::Linear)
+            throw HostError{"engine_error", "could not prepare local masks for process_version 2"};
+        if (proof_timing && !rendered.gpu_local) {
+            req.proof_local_fallback = [&](float* linear, uint32_t width, uint32_t height) {
+                spkhost::LocalGradeTiming timing;
+                spkhost::apply_local_layers(linear, width, height, local_layers,
+                    subject_mask_cache_key(*s, subject_layout), subject_source.rgb ? &subject_source : nullptr, &timing);
+                proof_timing->mask_ms = timing.mask_ms;
+                proof_timing->grade_ms = timing.grade_ms;
+            };
+        }
+    }
+    check_cancelled();
+    std::string error;
+    if (!spk::view::render(s->handle, req, rendered.v, error)) {
+        check_cancelled(); throw HostError{"engine_error", error};
+    }
+    req.proof_local_fallback = {};
+    log_node_timings(s->handle);
+    check_cancelled();
+    if (!local_layers.empty() && !rendered.gpu_local && !proof_timing) {
+        rendered.local_transform = transform(rendered.prep.req.target_space, rendered.prep.req.target_space);
+        rendered.mask_key = subject_mask_cache_key(*s, subject_layout);
+        if (subject_source.rgb) {
+            std::lock_guard<std::mutex> lock(s->subject_source_mutex);
+            if (transfer_subject_source) rendered.subject_source_rgb = std::move(s->subject_source_rgb);
+            else rendered.subject_source_rgb = s->subject_source_rgb;
+            rendered.subject_source_w = s->subject_source_width;
+            rendered.subject_source_h = s->subject_source_height;
+        }
+    }
+}
+
 // A batch frame can open a private session without changing the editor's
 // selection or producing a preview. Its immutable snapshot is the export.
 Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = nullptr, bool cineon = false) {
     const auto started = Clock::now();
     ExportPrepared prep = parse_export_request(q, proof_payload != nullptr, cineon);
     auto& req = prep.req;
-    const auto& format = prep.format;
-    const auto& local_layers = prep.local_layers;
-    const auto& instant_frame = prep.instant_frame;
-    const bool instant_frame_active = prep.instant_frame_active;
-    const auto& instant_paper = prep.instant_paper;
-    const auto& instant_caption = prep.instant_caption;
-    const double instant_development = prep.instant_development;
-    const double instant_gloss = prep.instant_gloss;
-    const auto& watermark = prep.watermark;
-    const char* watermark_font = prep.watermark_font;
-    const bool watermark_active = prep.watermark_active;
     const auto& progress = prep.progress;
-    cineon = prep.cineon;
     Running running(optional_string(q.params, "session"), progress);
     std::shared_ptr<Session> s;
     bool private_session = false;
@@ -3368,21 +3489,7 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         throw HostError{"bad_request", "pair export requires an immutable pair snapshot"};
     Json open_timings;
     if (!s) {
-        std::vector<std::shared_ptr<Session>> editors;
-        {
-            std::lock_guard<std::mutex> lock(g.sessions_mutex);
-            for (const auto& entry : g.sessions) editors.push_back(entry.second);
-        }
-        // Preserve the exact random film result. Re-decoding/re-rendering an
-        // editor to save memory would change its grain after batch export.
-        for (const auto& editor : editors) {
-            check_cancelled();
-            std::string why;
-            if (!spk::view::suspend(editor->handle, why))
-                throw HostError{"io_error", "cannot suspend editor cache: " + why};
-        }
-        spk::view::trim_idle_memory(g.engine);
-        check_cancelled();
+        suspend_editor_caches_for_export();
         Request open = q;
         open.params.set("path", str(source_path));
         open.params.set("process_version", number(int(req.process_version)));
@@ -3391,111 +3498,33 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         Json identity = Json::object(); identity.set("session", opened.at("session"));
         s = find_session(identity); private_session = true;
     }
-    struct ClosePrivate {
-        std::shared_ptr<Session> s; bool owned;
-        ~ClosePrivate() {
-            if (!owned) return;
-            std::lock_guard<std::mutex> lock(g.sessions_mutex);
-            if (s->handle) spk_session_release(s->handle);
-            s->handle = nullptr; g.sessions.erase(s->id);
-        }
-    } close{s, private_session};
+    ScopedExportSession close{s, private_session};
     running.bind(s->id);
     check_cancelled();
     std::string error;
     if (!spk::view::resume(s->handle, error))
         throw HostError{"io_error", "cannot restore editor cache: " + error};
     check_cancelled();
-    // Bypass exports must not apply dormant film params to a resident editor.
-    if (!req.no_film) apply_snapshot(s, q.params);
-    if (private_session && q.params.has("retouch")) {
-        std::vector<spkhost::RetouchOp> retouch_ops;
-        std::string rerr;
-        if (!spkhost::parse_retouch_ops(q.params.at("retouch"), retouch_ops, rerr))
-            throw HostError{"bad_request", rerr};
-        if (!retouch_ops.empty()) sync_session_retouch_ops(*s, retouch_ops);
-    }
-    const Json* explicit_src_geom = q.params.has("source_geometry") ? &q.params.at("source_geometry") : nullptr;
-    const SubjectFrameLayout subject_layout = resolve_subject_frame_layout(*s, req, explicit_src_geom);
-    spkhost::SubjectSource subject_source;
-    bool want_subject_source = false;
-    bool fresh_subject_source = false;
-    for (const auto& layer : local_layers) if (layer.kind == 2) want_subject_source = true;
-    if (want_subject_source) {
-        std::string source_error;
-        if (ensure_subject_source(*s, req, source_error, &fresh_subject_source, &subject_layout))
-            subject_source = subject_source_of(*s);
-        if (fresh_subject_source && g.engine) spk::view::trim_idle_memory(g.engine);
-    }
-    if (s->pair_source) {
-        if (!s->pair_info.at("left").at("available").as_bool() || !s->pair_info.at("right").at("available").as_bool())
-            throw HostError{"bad_request", "fill both half-frame holes with readable photographs before exporting"};
-        req.pair = pair_view_recipe(*s, &q.params.at("pair"));
-    }
-    progress_event(*s, progress, 0, "render");
-    if (!req.no_film && q.params.has("scene_placement")) {
-        const auto& intent = q.params.at("scene_placement");
-        if (!intent.is_object()) throw HostError{"bad_request", "scene_placement must be an object"};
-        char* text = nullptr;
-        const auto status = spk_scene_latitude(s->handle, intent.dump().c_str(), &text);
-        if (status != SPK_OK) { if (text) spk_string_free(text); engine_fail(status, "fit export scene placement"); }
-        const Json fit = take_json(text).at("fit");
-        const Json& delta = fit.at("params_delta");
-        if (!fit.at("valid").as_bool() || !delta.is_object())
-            throw HostError{"bad_request", "scene placement cannot be fitted to this photograph: " + fit.at("issues").dump()};
-        if (!delta.at("scene_latitude_active").is_bool() || !delta.at("scene_latitude_norm").is_string())
-            throw HostError{"engine_error", "incomplete scene placement fit"};
-        for (const char* key : {"scene_latitude_highlight_knee", "scene_latitude_highlight_room", "scene_latitude_shadow_knee",
-                               "scene_latitude_shadow_room", "scene_latitude_rolloff", "scene_latitude_max_lift"})
-            if (!delta.at(key).is_number() || !std::isfinite(delta.at(key).as_double()))
-                throw HostError{"engine_error", "incomplete scene placement fit"};
-        Json fitted = delta;
-        if (q.params.has("scene_placement_side")) {
-            if (!s->pair_source || optional_string(q.params, "scene_placement_side") != "right")
-                throw HostError{"bad_request", "scene_placement_side must be right on a half-frame pair"};
-            fitted = Json::object();
-            for (const auto& kv : delta.fields()) {
-                std::string key = kv.first;
-                for (const char* suffix : {"active", "highlight_knee", "highlight_room", "shadow_knee", "shadow_room"})
-                    if (key == std::string("scene_latitude_") + suffix) { key = std::string("scene_latitude_b_") + suffix; break; }
-                fitted.set(key, kv.second);
-            }
-        }
-        Json snapshot = Json::object(); snapshot.set("params", fitted); apply_snapshot(s, snapshot);
-    }
-    LocalPassTiming pre_local;
+    ExportRendered rendered;
+    rendered.prep = std::move(prep);
+    rendered.private_session = private_session;
     LocalPassTiming proof_local;
-    bool gpu_local = false;
-    if (!local_layers.empty() && !cineon) {
-        uint32_t approx_w = 0, approx_h = 0;
-        approx_view_dimensions(*s, subject_layout, subject_source.rgb ? &subject_source : nullptr,
-                               req.long_edge ? req.long_edge : 4096u, approx_w, approx_h);
-        gpu_local = spkhost::prepare_gpu_local_layers(
-            local_layers, approx_w, approx_h, subject_mask_cache_key(*s, subject_layout),
-            subject_source.rgb ? &subject_source : nullptr, req.local_layers, &pre_local.mask_ms, req.process_version);
-        if (!gpu_local && req.process_version == ProcessVersion::Linear)
-            throw HostError{"engine_error", "could not prepare local masks for process_version 2"};
-        if (proof_payload && !gpu_local) {
-            req.proof_local_fallback = [&](float* linear, uint32_t width, uint32_t height) {
-                spkhost::LocalGradeTiming timing;
-                spkhost::apply_local_layers(linear, width, height, local_layers,
-                    subject_mask_cache_key(*s, subject_layout), subject_source.rgb ? &subject_source : nullptr, &timing);
-                proof_local.mask_ms = timing.mask_ms;
-                proof_local.grade_ms = timing.grade_ms;
-            };
-        }
-    }
-    check_cancelled();
-    spk::view::Result v;
-    if (!spk::view::render(s->handle, req, v, error)) {
-        check_cancelled(); throw HostError{"engine_error", error};
-    }
-    log_node_timings(s->handle);
-    check_cancelled();
+    render_export_view(s, q.params, rendered, proof_payload ? &proof_local : nullptr, false);
+    auto& v = rendered.v;
     if (proof_payload) {
+        const auto& instant_frame = rendered.prep.instant_frame;
+        const bool instant_frame_active = rendered.prep.instant_frame_active;
+        const auto& instant_paper = rendered.prep.instant_paper;
+        const auto& instant_caption = rendered.prep.instant_caption;
+        const double instant_development = rendered.prep.instant_development;
+        const double instant_gloss = rendered.prep.instant_gloss;
+        const auto& watermark = rendered.prep.watermark;
+        const char* watermark_font = rendered.prep.watermark_font;
+        const bool watermark_active = rendered.prep.watermark_active;
+        const auto& proof_request = rendered.prep.req;
         *proof_payload = std::move(v.pixels);
-        if (gpu_local) {
-            proof_local.mask_ms = pre_local.mask_ms;
+        if (rendered.gpu_local) {
+            proof_local.mask_ms = rendered.pre_local.mask_ms;
             proof_local.grade_ms = v.local_ms;
         }
         // The proof is the export's own pixels, so the card shown here is the
@@ -3521,7 +3550,7 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         Json image = Json::object();
         image.set("width", number(v.width)); image.set("height", number(v.height));
         image.set("row_bytes", number(double(v.width) * 4)); image.set("format", str("rgba8"));
-        image.set("color_space", str(req.proof_display));
+        image.set("color_space", str(proof_request.proof_display));
         Json stats = Json::object();
         const double count = double(v.file_width) * v.file_height;
         stats.set("pixels", number(count));
@@ -3530,37 +3559,21 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         stats.set("outside_fraction", number(v.outside_pixels / count));
         Json r = Json::object(); r.set("image", std::move(image)); r.set("stats", std::move(stats));
         r.set("file_width", number(v.file_width)); r.set("file_height", number(v.file_height));
-        r.set("color_space", str(req.target_space)); r.set("bit_depth", number(req.rgba16 ? 16 : 8));
+        r.set("color_space", str(proof_request.target_space)); r.set("bit_depth", number(proof_request.rgba16 ? 16 : 8));
         r.set("compression_simulated", Json(false)); r.set("print_cached", Json(v.print_cached));
-        if (cineon) r.set("encoding", str("cineon"));
+        if (rendered.prep.cineon) r.set("encoding", str("cineon"));
         r.set("generation", q.params.at("generation"));
         Json proof_timings = view_timings(v, ms_since(started));
         note_local_timings(proof_timings, proof_local);
         r.set("timings_ms", std::move(proof_timings));
         return r;
     }
-    ExportRendered rendered;
     rendered.id = q.id;
     rendered.method = q.method;
     rendered.started = started;
-    rendered.prep = std::move(prep);
     rendered.session_id = s->id;
-    rendered.private_session = private_session;
     rendered.open_timings = std::move(open_timings);
     rendered.metadata = s->metadata;
-    rendered.v = std::move(v);
-    rendered.gpu_local = gpu_local;
-    rendered.pre_local = pre_local;
-    if (!rendered.prep.local_layers.empty() && !gpu_local) {
-        rendered.local_transform = transform(rendered.prep.req.target_space, rendered.prep.req.target_space);
-        rendered.mask_key = subject_mask_cache_key(*s, subject_layout);
-        if (subject_source.rgb) {
-            std::lock_guard<std::mutex> lock(s->subject_source_mutex);
-            rendered.subject_source_rgb = s->subject_source_rgb;
-            rendered.subject_source_w = s->subject_source_width;
-            rendered.subject_source_h = s->subject_source_height;
-        }
-    }
     return finish_export_write(rendered, false);
 }
 
@@ -4035,19 +4048,7 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     apply_profile_roots(item.q.params);
     Running running("", item.prep.progress);
 
-    std::vector<std::shared_ptr<Session>> editors;
-    {
-        std::lock_guard<std::mutex> lock(g.sessions_mutex);
-        for (const auto& entry : g.sessions) editors.push_back(entry.second);
-    }
-    for (const auto& editor : editors) {
-        check_cancelled();
-        std::string why;
-        if (!spk::view::suspend(editor->handle, why))
-            throw HostError{"io_error", "cannot suspend editor cache: " + why};
-    }
-    spk::view::trim_idle_memory(g.engine);
-    check_cancelled();
+    suspend_editor_caches_for_export();
 
     const Json& params = item.q.params.at("params");
     const std::string delta = params.is_object() ? params.dump() : std::string{};
@@ -4074,59 +4075,9 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
         s->id = "s" + std::to_string(g.next_session++);
         g.sessions[s->id] = s;
     }
-    struct ClosePrivate {
-        std::shared_ptr<Session> s;
-        ~ClosePrivate() {
-            std::lock_guard<std::mutex> lock(g.sessions_mutex);
-            if (s->handle) spk_session_release(s->handle);
-            s->handle = nullptr;
-            g.sessions.erase(s->id);
-        }
-    } close{s};
+    ScopedExportSession close{s, true};
     running.bind(s->id);
     check_cancelled();
-
-    if (!item.prep.req.no_film) apply_snapshot(s, item.q.params);
-    if (item.q.params.has("retouch")) {
-        std::vector<spkhost::RetouchOp> retouch_ops;
-        std::string rerr;
-        if (!spkhost::parse_retouch_ops(item.q.params.at("retouch"), retouch_ops, rerr))
-            throw HostError{"bad_request", rerr};
-        if (!retouch_ops.empty()) sync_session_retouch_ops(*s, retouch_ops);
-    }
-    const Json* explicit_src_geom = item.q.params.has("source_geometry") ? &item.q.params.at("source_geometry") : nullptr;
-    const SubjectFrameLayout subject_layout = resolve_subject_frame_layout(*s, item.prep.req, explicit_src_geom);
-    spkhost::SubjectSource subject_source;
-    bool want_subject_source = false;
-    bool fresh_subject_source = false;
-    for (const auto& layer : item.prep.local_layers) if (layer.kind == 2) want_subject_source = true;
-    if (want_subject_source) {
-        std::string source_error;
-        if (ensure_subject_source(*s, item.prep.req, source_error, &fresh_subject_source, &subject_layout))
-            subject_source = subject_source_of(*s);
-        if (fresh_subject_source && g.engine) spk::view::trim_idle_memory(g.engine);
-    }
-    progress_event(*s, item.prep.progress, 0, "render");
-    if (!item.prep.req.no_film && item.q.params.has("scene_placement")) {
-        const auto& intent = item.q.params.at("scene_placement");
-        if (!intent.is_object()) throw HostError{"bad_request", "scene_placement must be an object"};
-        char* text = nullptr;
-        const auto status = spk_scene_latitude(s->handle, intent.dump().c_str(), &text);
-        if (status != SPK_OK) { if (text) spk_string_free(text); engine_fail(status, "fit export scene placement"); }
-        const Json fit = take_json(text).at("fit");
-        const Json& delta_fit = fit.at("params_delta");
-        if (!fit.at("valid").as_bool() || !delta_fit.is_object())
-            throw HostError{"bad_request", "scene placement cannot be fitted to this photograph: " + fit.at("issues").dump()};
-        if (!delta_fit.at("scene_latitude_active").is_bool() || !delta_fit.at("scene_latitude_norm").is_string())
-            throw HostError{"engine_error", "incomplete scene placement fit"};
-        for (const char* key : {"scene_latitude_highlight_knee", "scene_latitude_highlight_room", "scene_latitude_shadow_knee",
-                               "scene_latitude_shadow_room", "scene_latitude_rolloff", "scene_latitude_max_lift"})
-            if (!delta_fit.at(key).is_number() || !std::isfinite(delta_fit.at(key).as_double()))
-                throw HostError{"engine_error", "incomplete scene placement fit"};
-        Json snapshot = Json::object();
-        snapshot.set("params", delta_fit);
-        apply_snapshot(s, snapshot);
-    }
 
     ExportRendered rendered;
     rendered.id = item.q.id;
@@ -4138,36 +4089,7 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     rendered.open_timings = open_reply(*s, decoded_ref, opened, open_ms).at("timings_ms");
     rendered.metadata = s->metadata;
 
-    if (!rendered.prep.local_layers.empty() && !rendered.prep.cineon) {
-        uint32_t approx_w = 0, approx_h = 0;
-        approx_view_dimensions(*s, subject_layout, subject_source.rgb ? &subject_source : nullptr,
-                               rendered.prep.req.long_edge ? rendered.prep.req.long_edge : 4096u, approx_w, approx_h);
-        rendered.gpu_local = spkhost::prepare_gpu_local_layers(
-            rendered.prep.local_layers, approx_w, approx_h, subject_mask_cache_key(*s, subject_layout),
-            subject_source.rgb ? &subject_source : nullptr, rendered.prep.req.local_layers,
-            &rendered.pre_local.mask_ms, rendered.prep.req.process_version);
-        if (!rendered.gpu_local && rendered.prep.req.process_version == ProcessVersion::Linear)
-            throw HostError{"engine_error", "could not prepare local masks for process_version 2"};
-    }
-    check_cancelled();
-    std::string error;
-    if (!spk::view::render(s->handle, rendered.prep.req, rendered.v, error)) {
-        check_cancelled();
-        throw HostError{"engine_error", error};
-    }
-    log_node_timings(s->handle);
-    check_cancelled();
-
-    if (!rendered.prep.local_layers.empty() && !rendered.gpu_local) {
-        rendered.local_transform = transform(rendered.prep.req.target_space, rendered.prep.req.target_space);
-        rendered.mask_key = subject_mask_cache_key(*s, subject_layout);
-        if (subject_source.rgb) {
-            std::lock_guard<std::mutex> lock(s->subject_source_mutex);
-            rendered.subject_source_rgb = std::move(s->subject_source_rgb);
-            rendered.subject_source_w = s->subject_source_width;
-            rendered.subject_source_h = s->subject_source_height;
-        }
-    }
+    render_export_view(s, item.q.params, rendered, nullptr, true);
     return rendered;
 }
 

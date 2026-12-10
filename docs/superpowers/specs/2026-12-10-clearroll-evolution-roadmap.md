@@ -364,6 +364,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
   - `WP-2F-2` (`refactor/split-godfiles-and-css-tokens`)：
     - 拆解 `engine/host/main.cpp`（4,283 行 → `HostContext` + `rpc_router.cpp` + `session/export/retouch/mask_handlers.cpp`，消灭 `m_export_frame` 与 `pipeline_gpu_export` 重复逻辑）；
       - `rpc_transport` 已接管标准输入输出分帧、长度限制及共享内存槽发布。协议 smoke 覆盖畸形请求后的恢复、64 MiB 包头和 512 MiB 负载边界、截断帧退出。请求校验、取消、队列调度与处理器拆分随后推进。
+      - 交互打样/导出和流水线批处理共用导出渲染阶段、编辑缓存挂起及私有会话释放。单图的右半格场景放置在两条入口都被拒绝。33 MP 同机对照在 Vulkan 1.0/1.2 的串行和批处理下，PV1 全幅 TIFF16、PV2 带蒙版和旋转的 TIFF16、无胶片 TIFF16、双页 Cineon 和 PV2 打样像素均相同。CTest 89/89 与真实 CLI/MCP 回归通过。
     - 拆解 `desktop/src/state/session.ts`（2,918 行 → `SessionRuntime` 类 + `hostLifecycle` / `renderScheduler` / `sidecarPersistence` / `pairController`）与 `desktop/src-tauri/src/packs.rs`（2,572 行 → `pack_validate` / `pack_install` / `pack_registry`）；
       - L1 校验、流式安装事务和已安装登记已分别落到 `packs/pack_validate.rs`、`pack_install.rs` 和 `pack_registry.rs`。Tauri 命令保持原接口，现有签名索引、拒绝、安装取消、精确版本固定与依赖卸载回归均通过。
     - 升级 `arch-check.mjs` 封堵 `panels/windows/canvas/export` 直连 `src/host/*` 与 `@tauri-apps/api/*`，正式接线 `desktop/src/app/commands.ts`；
