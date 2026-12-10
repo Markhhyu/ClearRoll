@@ -82,6 +82,21 @@ it('opens no engine session and schedules no save for an unknown process version
   expect(fake.save).not.toHaveBeenCalled();
 });
 
+it.each([false, true])('opens a PV2 photograph according to host support (%s)', async (supported) => {
+  const hello = { process_versions: supported ? [1, 2] : [1] } as HelloResult;
+  session.sessionStore.setState({ hello, hostState: { phase: 'ready', hello } });
+  fake.load.mockResolvedValue({ ...encodeSidecar(newSidecar()), processVersion: 2 });
+  await session.select('/owned/linear.ARW');
+  if (supported) {
+    expect(fake.open).toHaveBeenCalledWith('/owned/linear.ARW', expect.anything(), expect.anything(), 2);
+    expect(session.sessionStore.getState().sidecar.processVersion).toBe(2);
+  } else {
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(fake.save).not.toHaveBeenCalled();
+  }
+});
+
 describe('new photograph stock preferences', () => {
   beforeEach(async () => {
     session.sessionStore.setState({ catalog: new StockCatalog(stockData.stocks) });

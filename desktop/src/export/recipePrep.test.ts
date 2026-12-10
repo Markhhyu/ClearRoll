@@ -48,6 +48,12 @@ describe('recipePrep', () => {
     packFake.profileRoots.mockResolvedValue([]);
   });
 
+  it('keeps the process version on a prepared PV2 recipe', async () => {
+    const host: RecipePrepHost = { retouchSync: vi.fn() };
+    const result = await prepareSessionForRecipe(host, 'pv2', makeSnapshot({ processVersion: 2 }), { catalog });
+    expect(result.processVersion).toBe(2);
+  });
+
   it('resolves profile roots, syncs retouch once per session digest, and re-syncs only when ops change', async () => {
     packFake.profileRoots.mockResolvedValue(['C:/packs/film-v1']);
     const host: RecipePrepHost = {

@@ -48,7 +48,7 @@ import { settingsStore } from './settings';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
 import { applyClip, DEFAULT_CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
-import { canSaveSidecar, decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
+import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar } from '@shared/sidecar';
 import { tz } from '../i18n';
 
 /** Long edge of the preview thumbnails the grid shows. */
@@ -834,7 +834,9 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
       return;
     }
     const settings = decodeSidecar(rawSource);
-    if (!canSaveSidecar(settings)) {
+    const hostState = await hostPort().state().catch(() => null);
+    const versions = (hostState?.phase === 'ready' ? hostState.hello.process_versions : undefined) ?? legacyProcessVersions;
+    if (!canSaveSidecar(settings, versions)) {
       set({ error: tz('Cannot sync settings from an unsupported sidecar or process version.', '无法从不支持的编辑文件或成像版本同步设置。') });
       return;
     }
@@ -843,7 +845,7 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
       try {
         const raw = await platform().sidecarLoad(path);
         const target = raw ? decodeSidecar(raw) : newSidecar();
-        if (!canSaveSidecar(target)) {
+        if (!canSaveSidecar(target, versions)) {
           failed.push(`${baseName(path)} (${tz('unsupported sidecar or process version', '不支持此编辑文件或成像版本')})`);
           set({ busy: progress(index + 1) });
           continue;

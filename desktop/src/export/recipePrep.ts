@@ -9,7 +9,7 @@ import type { HalfFramePair } from '@shared/pair';
 import { fullDelta, type FeatureGate, type FilmParams } from '@shared/params';
 import type { RetouchSyncResult, WireParams } from '@shared/protocol';
 import { wireRetouchOps, type RetouchOp } from '@shared/retouch';
-import { DEFAULT_PROCESS_VERSION, type DecodeSettings, type PackRef, type PackRefs } from '@shared/sidecar';
+import { DEFAULT_PROCESS_VERSION, isKnownProcessVersion, type DecodeSettings, type PackRef, type PackRefs } from '@shared/sidecar';
 import { StockCatalog } from '@shared/stocks';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import { tz } from '../i18n';
@@ -122,7 +122,7 @@ export async function prepareSessionForRecipe(
   opts: PrepareRecipeOptions,
 ): Promise<PreparedRecipe> {
   const processVersion = snapshot.processVersion ?? DEFAULT_PROCESS_VERSION;
-  if (processVersion !== DEFAULT_PROCESS_VERSION) throw new Error(tz('Unsupported photograph process version.', '此版本的 ClearRoll 不支持该成像版本。'));
+  if (!isKnownProcessVersion(processVersion)) throw new Error(tz('Unsupported photograph process version.', '此版本的 ClearRoll 不支持该成像版本。'));
   const profileRoots = await resolveRecipeProfileRoots(snapshot.packs);
   const frameCatalog = catalogForRecipe(opts.catalog, snapshot.params, snapshot.packs);
   const params: WireParams = {

@@ -19,6 +19,10 @@ export const CURRENT_SCHEMA_VERSION = 3;
 
 /** Default imaging process version when omitted in legacy/v1 sidecars. */
 export const DEFAULT_PROCESS_VERSION = 1;
+export const LINEAR_PROCESS_VERSION = 2;
+export type ProcessVersion = typeof DEFAULT_PROCESS_VERSION | typeof LINEAR_PROCESS_VERSION;
+const processVersions = [DEFAULT_PROCESS_VERSION, LINEAR_PROCESS_VERSION];
+export const legacyProcessVersions = [DEFAULT_PROCESS_VERSION] as const;
 
 export type FrameState = 'unprocessed' | 'processed' | 'stale';
 
@@ -113,18 +117,28 @@ export function isFutureSchemaSidecar(s: Pick<Sidecar, 'schemaVersion' | 'future
   return (s.futureSchemaVersion ?? s.schemaVersion) > CURRENT_SCHEMA_VERSION;
 }
 
-export function hasUnsupportedProcessVersion(s: Pick<Sidecar, 'processVersion' | 'raw'>): boolean {
+export function isKnownProcessVersion(value: unknown): value is ProcessVersion {
+  return value === DEFAULT_PROCESS_VERSION || value === LINEAR_PROCESS_VERSION;
+}
+
+function supportedProcessVersion(s: Pick<Sidecar, 'processVersion' | 'raw'>, available: readonly number[]): ProcessVersion | undefined {
   const value = s.processVersion ?? (Object.hasOwn(s.raw, 'processVersion') ? s.raw.processVersion : DEFAULT_PROCESS_VERSION);
-  return value !== DEFAULT_PROCESS_VERSION;
+  return isKnownProcessVersion(value) && available.includes(value) ? value : undefined;
 }
 
-export function renderProcessVersion(s: Pick<Sidecar, 'processVersion' | 'raw'>): number {
-  if (hasUnsupportedProcessVersion(s)) throw new Error('Unsupported photograph process version. Update ClearRoll to develop this photograph.');
-  return DEFAULT_PROCESS_VERSION;
+export function hasUnsupportedProcessVersion(s: Pick<Sidecar, 'processVersion' | 'raw'>, available: readonly number[] = processVersions): boolean {
+  return supportedProcessVersion(s, available) == null;
 }
 
-export function canSaveSidecar(s: Pick<Sidecar, 'schemaVersion' | 'futureSchemaVersion' | 'processVersion' | 'raw'>): boolean {
-  return !isFutureSchemaSidecar(s) && !hasUnsupportedProcessVersion(s);
+export function renderProcessVersion(s: Pick<Sidecar, 'processVersion' | 'raw'>, available: readonly number[] = processVersions): ProcessVersion {
+  const version = supportedProcessVersion(s, available);
+  if (version == null) throw new Error('Unsupported photograph process version. Update ClearRoll to develop this photograph.');
+  return version;
+}
+
+export function canSaveSidecar(s: Pick<Sidecar, 'schemaVersion' | 'futureSchemaVersion' | 'processVersion' | 'raw'>,
+                               available: readonly number[] = processVersions): boolean {
+  return !isFutureSchemaSidecar(s) && !hasUnsupportedProcessVersion(s, available);
 }
 
 /** Create an explicitly writable current-schema copy of a future-version sidecar. */

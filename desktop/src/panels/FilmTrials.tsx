@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import { pairSnapshotFor } from '@shared/pair';
 import { fullDelta, pickedFilmParams } from '@shared/params';
-import { renderProcessVersion } from '@shared/sidecar';
+import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
 import { paintOutput } from '../image/colorSpace';
 import { captureExportFrames, renderProof, type ExportJob } from '../export/exporter';
 import { clearPreparedSession, prepareSessionForRecipe } from '../export/recipePrep';
@@ -40,7 +40,7 @@ function TrialSheet({ close }: { close: () => void }) {
     // Candidates must never share this handle with the editor.
     const params = { ...fullDelta(sidecar.params, gate, catalog), preview_long_edge: SAMPLE_EDGE };
     const opening = Promise.resolve().then(() => {
-      const version = renderProcessVersion(sidecar);
+      const version = renderProcessVersion(sidecar, hello?.process_versions ?? legacyProcessVersions);
       return pair ? host().openPair(selection, params, pairSnapshotFor(pair, sidecar.params), version)
         : host().open(selection, params, decodeWire(sidecar.decode, isRawPath(selection)), version);
     });
@@ -54,7 +54,7 @@ function TrialSheet({ close }: { close: () => void }) {
         return host().close(session);
       }).catch(() => {});
     };
-  }, [selection, sidecar, gate, catalog, pair]);
+  }, [selection, sidecar, gate, catalog, pair, hello]);
   const initial = sidecar.params.filmStock;
   const [pinned, pin] = useState(initial);
   const [candidate, choose] = useState(initial);

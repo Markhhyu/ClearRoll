@@ -39,7 +39,7 @@ import { createRetouchActions, RETOUCH_DRAFT_DEFAULT, RETOUCH_INITIAL, type Reto
 import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
-import { type DecodeSettings, type PackRef, type Sidecar, decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, newSidecar, renderProcessVersion } from '@shared/sidecar';
+import { type DecodeSettings, type PackRef, type Sidecar, decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, legacyProcessVersions, newSidecar, renderProcessVersion } from '@shared/sidecar';
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
 import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shared/stocks';
 import { activeReplacementBorder, instantPaperStyle } from '@shared/instantFrame';
@@ -224,6 +224,7 @@ export const useSession = <T>(sel: (s: SessionState) => T): T => useStore(sessio
 export const useAutoLevelStatus = (): AutoLevelStatus => useSession((s) => s.autoLevelStatus);
 const get = () => sessionStore.getState();
 const set = (p: Partial<SessionState>) => sessionStore.setState(p);
+const hostProcessVersions = (s = get()) => s.hello?.process_versions ?? legacyProcessVersions;
 
 const {
   clearLatitude, refreshLatitude, scheduleLatitudeRefresh, placementReady, currentPlacementWindow,
@@ -718,7 +719,7 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, sc
   const softProofActive = s.softProof.enabled && !!s.hello?.view_options?.includes('export_intent');
   const renderStarted = performance.now();
   const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments, trace_id: traceId,
-    process_version: renderProcessVersion(s.sidecar),
+    process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
     ...(bypassFilm ? { no_film: true } : {}),
     ...(softProofActive ? { export_intent: true, color_space: s.softProof.targetColorSpace } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
@@ -851,7 +852,8 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       const want = s.sidecar.params;
       if (s.pair && JSON.stringify(pairSnapshotFor(s.pair, want)) !== sentPair) {
         const snapshot = pairSnapshotFor(s.pair, want);
-        const result = await hostPort().updatePair(sid, snapshot, wireParams(want), renderProcessVersion(get().sidecar));
+        const result = await hostPort().updatePair(sid, snapshot, wireParams(want),
+          renderProcessVersion(get().sidecar, hostProcessVersions()));
         if (get().engineSession !== sid) return;
         sentPair = JSON.stringify(pairWithMeterReadings(snapshot, snapshot, result.pair_info, want.autoExposureMethod));
         adoptPairMeterReadings(snapshot, result.pair_info, want.autoExposureMethod);
@@ -1081,7 +1083,7 @@ async function refreshThumb() {
     // Request a small uncropped view from the same GPU print cache instead of
     // copying/encoding a full-resolution image in the browser.
     const img = hostViews() && s.engineSession ? await hostPort().renderView(s.engineSession, frameImages.print.tier, {
-      process_version: renderProcessVersion(s.sidecar),
+      process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
       ...(s.sidecar.noFilm ? { no_film: true } : {}),
       adjustments: s.sidecar.adjustments, geometry: GEOMETRY_DEFAULT,
       source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
@@ -1101,7 +1103,7 @@ async function refreshThumb() {
 // -------------------------------------------------------------- persistence
 
 function scheduleSave() {
-  if (hasUnsupportedProcessVersion(get().sidecar)) return;
+  if (hasUnsupportedProcessVersion(get().sidecar, hostProcessVersions())) return;
   savePending = true;
   saveRevision++;
   if (saveTimer) clearTimeout(saveTimer);
@@ -1129,7 +1131,7 @@ export function flushSave(): Promise<boolean> {
         const s = get();
         if (!savePending) continue;
         if (!s.selection) return false;
-        if (hasUnsupportedProcessVersion(s.sidecar)) {
+        if (hasUnsupportedProcessVersion(s.sidecar, hostProcessVersions(s))) {
           savePending = false;
           continue;
         }
@@ -1507,7 +1509,7 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   });
   clearLatitude();
   try {
-    const r = await hostPort().redecode(sid, wire, renderProcessVersion(get().sidecar));
+    const r = await hostPort().redecode(sid, wire, renderProcessVersion(get().sidecar, hostProcessVersions()));
     if (gen !== redecodeGen || get().engineSession !== sid) return;
     recordDecode(r.timings_ms?.decode);
     sentDecode = key;
@@ -1789,7 +1791,7 @@ async function writePairDecode(path: string, decode: DecodeSettings): Promise<vo
   // not authorize this older editing snapshot to overwrite an external edit.
   let own = pairSourceSidecars.get(path);
   if (!own) { const raw = await platform().sidecarLoad(path); own = raw ? decodeSidecar(raw) : newEditorSidecar(path); }
-  renderProcessVersion(own);
+  renderProcessVersion(own, hostProcessVersions());
   const next = { ...own, decode, state: own.state === 'processed' ? 'stale' as const : own.state };
   await platform().sidecarSave(path, encodeSidecar(next));
   pairSourceSidecars.set(path, next);
@@ -2497,7 +2499,7 @@ async function develop(path: string, gen: number) {
     set({ status: tz('Waiting for the engine…', '正在等待引擎…') });
     return;
   }
-  if (hasUnsupportedProcessVersion(get().sidecar)) {
+  if (hasUnsupportedProcessVersion(get().sidecar, hostProcessVersions())) {
     const message = tz('This photograph uses an unsupported process version. Update ClearRoll to develop it.',
       '这张照片使用了当前不支持的成像版本。请更新 ClearRoll 后再显影。');
     set({ developing: false, lastError: message, status: message });
@@ -2522,7 +2524,7 @@ async function develop(path: string, gen: number) {
     // Also covers a frame selected before the catalog loaded, and host
     // restarts. Repair old sidecars before the very first open payload.
     const sidecar = filmStageSidecar(get().sidecar);
-    const processVersion = renderProcessVersion(sidecar);
+    const processVersion = renderProcessVersion(sidecar, hostProcessVersions());
     if (sidecar !== get().sidecar) {
       set({ sidecar });
       scheduleSave();
@@ -2676,6 +2678,7 @@ let clipboardActionsCache: ClipboardActions | null = null;
 function clipboardActions(): ClipboardActions {
   clipboardActionsCache ??= createClipboardActions({
     get, set, newEditorSidecar, filmStageSidecar,
+    processVersions: hostProcessVersions,
     resetUndoCoalescing: () => resetUndoCoalescing(0),
     pushUndo, scheduleSave, scheduleRedecode,
     requestPrint: () => { void requestPrint(); },

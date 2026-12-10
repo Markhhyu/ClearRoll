@@ -33,6 +33,7 @@ interface ClipboardActionDeps<S extends ClipboardActionState> {
   set(patch: Partial<S>): void;
   newEditorSidecar(path: string): Sidecar;
   filmStageSidecar(sidecar: Sidecar): Sidecar;
+  processVersions(): readonly number[];
   resetUndoCoalescing(): void;
   pushUndo(): void;
   scheduleSave(): void;
@@ -52,7 +53,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
   async function pasteOffline(clip: SettingsClip, path: string): Promise<boolean> {
     const raw = await platform().sidecarLoad(path).catch(() => null);
     const target = raw ? decodeSidecar(raw) : deps.newEditorSidecar(path);
-    if (!canSaveSidecar(target)) return false;
+    if (!canSaveSidecar(target, deps.processVersions())) return false;
     const applied = applyClip(clip, target);
     const next = deps.filmStageSidecar(applied);
     if (!clipChanges(clip, target) && next === applied) return false;
@@ -63,7 +64,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
   return {
     copySettings() {
       const s = get();
-      if (!s.selection || !s.clipboardGroups.length || !canSaveSidecar(s.sidecar)) return;
+      if (!s.selection || !s.clipboardGroups.length || !canSaveSidecar(s.sidecar, deps.processVersions())) return;
       const sourceName = baseName(s.selection);
       set({
         clipboard: { groups: s.clipboardGroups, settings: s.sidecar, sourceName },
@@ -79,7 +80,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
       let written = 0;
       for (const p of targets) if (p !== s.selection && (await pasteOffline(clip, p))) written++;
       const current = get().sidecar;
-      if (targets.includes(s.selection) && canSaveSidecar(current)) {
+      if (targets.includes(s.selection) && canSaveSidecar(current, deps.processVersions())) {
         const applied = applyClip(clip, current);
         const next = deps.filmStageSidecar(applied);
         if (clipChanges(clip, current) || next !== applied) {
@@ -105,7 +106,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
 
     async syncSettings(groups = get().clipboardGroups) {
       const s = get();
-      if (s.batchExporting || !s.selection || !canSaveSidecar(s.sidecar)) return;
+      if (s.batchExporting || !s.selection || !canSaveSidecar(s.sidecar, deps.processVersions())) return;
       const clip = { groups, settings: s.sidecar, sourceName: baseName(s.selection) };
       let written = 0;
       for (const p of s.picked) if (p !== s.selection && (await pasteOffline(clip, p))) written++;
