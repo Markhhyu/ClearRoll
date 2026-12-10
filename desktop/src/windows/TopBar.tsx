@@ -6,7 +6,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { BeforeAfter, Crop, Cursor, Export, Import, SidebarLeft, SidebarRight, ZoomIn, ZoomOut } from '../controls/icons';
 import { t, tz } from '../i18n';
-import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setTool, solveNow, toggleCompare, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
+import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setSoftProof, setTool, solveNow, toggleCompare, toggleSoftProof, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
 import { forgetRecentFolders, settingsStore, useSettings } from '../state/settings';
 import { openDialog } from './actions';
 import { baseName } from '../platform';
@@ -15,6 +15,9 @@ import type { PreviewGamut } from '@shared/displayImage';
 import { sourceGeometryFor } from '@shared/filmEdge';
 import { useFramePaperStyle, useReplacementBorder } from '../state/borders';
 import { packLabel } from '@shared/packRefs';
+import { EXPORT_SPACES } from '../export/recipes';
+import { useHistogram } from '../canvas/output';
+import { histogramStats } from '../canvas/histogram-core';
 
 export function TopBar() {
   const leftCollapsed = useSettings((s) => s.leftCollapsed);
@@ -22,6 +25,9 @@ export function TopBar() {
   const recent = useSettings((s) => s.recentFolders);
   const previewGamut = useSettings((s) => s.previewGamut);
   const displaySpace = useSession((s) => s.displaySpace);
+  const softProof = useSession((s) => s.softProof);
+  const softProofStats = useSession((s) => s.softProofStats);
+  const liveHistogram = useHistogram();
   const tool = useSession((s) => s.tool);
   const selection = useSession((s) => s.selection);
   const engine = useSession((s) => s.engineSession);
@@ -57,6 +63,29 @@ export function TopBar() {
   const fitZoom = useSession((s) => s.fitZoom);
   const pct = Math.round((view.fit ? fitZoom : view.zoom) * 100);
   const displayLabel = displaySpace === 'display-p3' ? 'Display P3' : 'sRGB';
+  const softProofSupported = !hello || !!hello.view_options?.includes('export_intent');
+  const softProofSpaceLabel = EXPORT_SPACES.find((s) => s.value === softProof.targetColorSpace)?.label ?? softProof.targetColorSpace;
+  const fallbackClip = liveHistogram ? (() => {
+    const st = histogramStats(liveHistogram);
+    return Math.min(1, st.clippedHigh + st.clippedLow);
+  })() : null;
+  const softProofOutPct = softProofStats
+    ? `${(softProofStats.outside_fraction * 100).toFixed(1)}%`
+    : null;
+  const softProofClipPct = softProofStats
+    ? `${(softProofStats.clipped_fraction * 100).toFixed(1)}%`
+    : fallbackClip !== null ? `${(fallbackClip * 100).toFixed(1)}%` : null;
+  const softProofBadgeText = softProofOutPct !== null && softProofClipPct !== null
+    ? tz(
+      `Soft Proof · ${softProofSpaceLabel} · OOG ${softProofOutPct} · Clip ${softProofClipPct}`,
+      `软打样 · ${softProofSpaceLabel} · 超色域 ${softProofOutPct} · 裁切 ${softProofClipPct}`,
+    )
+    : softProofClipPct !== null
+      ? tz(
+        `Soft Proof · ${softProofSpaceLabel} · Clip ${softProofClipPct}`,
+        `软打样 · ${softProofSpaceLabel} · 裁切 ${softProofClipPct}`,
+      )
+      : tz(`Soft Proof · ${softProofSpaceLabel}`, `软打样 · ${softProofSpaceLabel}`);
   const previewLabel = previewGamut === 'auto' ? `${tz('Auto', '自动')} · ${displayLabel}`
     : previewGamut === 'display-p3' && displaySpace !== 'display-p3' ? 'P3 → sRGB' : displayLabel;
   const previewHelp = tz(
@@ -134,6 +163,49 @@ export function TopBar() {
           </button>
         </div>
         <div className="topbar-group topbar-display-group">
+          <button
+            className={'zoom-pill soft-proof-toggle' + (softProof.enabled ? ' active' : '')}
+            disabled={!selection || !softProofSupported}
+            aria-pressed={softProof.enabled}
+            onClick={toggleSoftProof}
+            title={tz(
+              'Soft-proof target export color space on the live canvas (pure view state; never modifies the Sidecar).',
+              '在显影画布实时软打样目标导出色域（纯视图状态，绝不修改 Sidecar 编辑记录）。',
+            )}
+            data-testid="soft-proof-toggle"
+          >
+            {tz('Proof', '软打样')}
+          </button>
+          {softProof.enabled && (
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  className="zoom-pill soft-proof-space"
+                  disabled={!selection || !softProofSupported}
+                  aria-label={tz('Soft-proof target color space', '软打样目标色域')}
+                  title={tz('Choose target color space for soft proofing', '选择软打样目标色域')}
+                  data-testid="soft-proof-space"
+                >
+                  {softProofSpaceLabel}
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content className="menu" sideOffset={4} data-testid="soft-proof-space-menu">
+                  {EXPORT_SPACES.map((space) => (
+                    <DropdownMenu.Item
+                      key={space.value}
+                      className="menu-item"
+                      data-testid={`soft-proof-space-${space.value}`}
+                      onSelect={() => setSoftProof({ enabled: true, targetColorSpace: space.value })}
+                    >
+                      <span className="check">{softProof.targetColorSpace === space.value ? '✓' : ''}</span>
+                      {space.label}
+                    </DropdownMenu.Item>
+                  ))}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          )}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button className="zoom-pill" title={previewHelp}
@@ -209,6 +281,18 @@ export function TopBar() {
           {developing ? '⏳ ' : ''}
           {status || info}
         </span>
+        {selection && softProof.enabled && (
+          <span
+            className="soft-proof-badge"
+            data-testid="soft-proof-badge"
+            title={tz(
+              'Live target-space soft proofing is active. Out-of-gamut (OOG) and clipping shares are measured in the target export space without changing your edits.',
+              '显影画布目标色域软打样已开启。超色域与裁切比例按目标导出空间统计，不会改动照片编辑记录。',
+            )}
+          >
+            {softProofBadgeText}
+          </span>
+        )}
         {blockedProfiles.length > 0 && (
           <span className="bar-status" data-testid="missing-pack" title={tz(
             'A pinned content pack is unavailable. It may be missing, disabled or incompatible.',

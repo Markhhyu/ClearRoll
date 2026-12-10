@@ -7,6 +7,12 @@
 // composes the initial state with `VIEW_INITIAL`.
 
 import { clamp } from '@shared/params';
+import type { ProofStats, TargetColorSpace } from '@shared/protocol';
+
+export interface SoftProofState {
+  enabled: boolean;
+  targetColorSpace: TargetColorSpace;
+}
 
 export interface ViewState {
   /** Fit the output to the canvas; when false, `zoom` is native px → device px. */
@@ -26,6 +32,9 @@ export interface ViewSliceState {
   comparing: boolean;
   comparePosition: number;
   displaySpace: 'srgb' | 'display-p3';
+  /** Pure view state for live Develop-canvas soft-proofing; never written to Sidecar. */
+  softProof: SoftProofState;
+  softProofStats: ProofStats | null;
 }
 
 export const VIEW_INITIAL: ViewSliceState = {
@@ -36,6 +45,8 @@ export const VIEW_INITIAL: ViewSliceState = {
   comparing: false,
   comparePosition: 0.5,
   displaySpace: 'srgb',
+  softProof: { enabled: false, targetColorSpace: 'sRGB' },
+  softProofStats: null,
 };
 
 /** The zoom the current fit implies; the canvas measures it and the menus read it. */
@@ -76,4 +87,19 @@ export function setComparePosition<S extends ViewSliceState>(set: Setter<S>, get
 
 export function setDisplaySpace<S extends ViewSliceState>(set: Setter<S>, get: Getter<S>, displaySpace: 'srgb' | 'display-p3'): void {
   if (get().displaySpace !== displaySpace) set({ displaySpace } as Partial<S>);
+}
+
+export function setSoftProofState<S extends ViewSliceState>(
+  set: Setter<S>,
+  get: Getter<S>,
+  patch: Partial<SoftProofState>,
+): boolean {
+  const prev = get().softProof;
+  const next: SoftProofState = {
+    enabled: patch.enabled ?? prev.enabled,
+    targetColorSpace: patch.targetColorSpace ?? prev.targetColorSpace,
+  };
+  if (next.enabled === prev.enabled && next.targetColorSpace === prev.targetColorSpace) return false;
+  set({ softProof: next, ...(next.enabled ? {} : { softProofStats: null }) } as Partial<S>);
+  return true;
 }

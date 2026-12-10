@@ -280,6 +280,24 @@ input {
   white-space: nowrap;
   line-height: 1.2;
 }
+.soft-proof-toggle.active,
+.soft-proof-space {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.soft-proof-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  background: var(--pill);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 /* The centre can be much narrower than the window when both rails are wide.
    Wrap whole tool groups; keep the filename on its own line at every scale. */
 :root {

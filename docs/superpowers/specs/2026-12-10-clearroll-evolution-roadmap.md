@@ -170,7 +170,7 @@ flowchart TD
 | `WP-1C` | P1 | `[x] 已完成` | `PhotoDocument` 契约：`processVersion` + 未来版本保护 + 模型哈希 + 剪贴板补全 | `feat/photo-document-versioning-and-clipboard` | 2026-12-10 | `npm run check`（`vitest` 902 passed / 2 skipped，含 9 项新红→绿测试）+ `build:agent` + `editor.spec.ts` 21/21 + `check-versions/hygiene` 全绿 |
 | `WP-1D` | P1 | `[x] 已完成` | 画布 GPU 丢失重建 + `ScrubSlider` 节流 + 中性灰审片背景 | `fix/canvas-recovery-hotpath-and-surround` | 2026-12-10 | 红→绿 6 新单测 + `npm run check`（899/899 passed, 2 skipped）+ Playwright E2E 31/31（含真机 Chromium `WEBGL_lose_context` 恢复与 3 主题中性灰锁定） |
 | `WP-1E` | P1 | `[x] 已完成` | 直方图分通道角标 + 无标签 16-bit TIFF 显式输入配置 | `feat/histogram-channel-clip-and-tiff-input` | 2026-12-10 | 红→绿分通道去重与 WebGPU/Worker 一致性单测 + `npm run check`（915 passed / 2 skipped）+ `build:agent` + `editor.spec.ts` 22/22 + 真机 `clearroll-host` 实测无 ICC 16-bit TIFF（32768）从 `(187,188,188)` 精确变为 `(127,128,127)` + 宿主 5/5 CTest 全绿 |
-| `WP-1F` | P1 | `[ ] 待开工` | 统一作品准备边界 + 修试片台漏消除 + 显影画布软打样 | — | — | — |
+| `WP-1F` | P1 | `[x] 已完成` | 统一作品准备边界 + 修试片台漏消除 + 显影画布软打样 | `feat/recipe-prep-boundary-and-live-softproof` | 2026-12-10 | 红→绿 5 新单测 + `npm run check`（916 passed / 2 skipped）+ `build:agent` + Playwright E2E 25/25（含 `soft-proof.spec.ts` 零 Sidecar 变更）+ 真机 Vulkan `host_soft_proof.py`（sRGB 主画布软打样 == `render_proof` == 导出 TIFF8，最大码值差 `0`，5 色域全绿）+ 宿主 CTest 26/26 全绿 |
 | `WP-1G` | P1 | `[x] 已完成` | 协议 / MCP 版本 / 文档漂移与零引用依赖清理 | `chore/sync-protocol-mcp-and-deps` | 2026-12-10 | 红→绿 3 项回归单测 + `npm run check`（895 passed, 2 skipped）+ `npm run build:agent` + 实测 `agent.mjs` MCP `serverInfo.version === 3.5.0` + `check-versions` / `check-hygiene` 全绿 |
 | `WP-2A` | P2 | `[ ] 待开工` | `Schema SSOT` 代码生成骨架 + 4 段 P95 性能仪表盘 | — | — | — |
 | `WP-2B` | P2 | `[ ] 待开工` | Vulkan 1.2 硬件加速底座（PushConstants / VkImage LUT / AsyncStaging） | — | — | — |
@@ -275,7 +275,9 @@ flowchart TD
 
 ---
 
-### `WP-1F` — 统一作品准备边界（`RenderRecipePrep`）+ 修试片台漏消除 + 显影画布目标软打样
+### `WP-1F` — 统一作品准备边界（`RenderRecipePrep`）+ 修试片台漏消除 + 显影画布目标软打样 ✅ 已完成
+
+> **完成记录**：分支 `feat/recipe-prep-boundary-and-live-softproof`（2026-12-10）；验证：红→绿 5 项新单测 + `npm run check`（typecheck / eslint / arch-check 151 files / knip / vitest 916 passed, 2 skipped）+ `npm run build:agent` + Playwright E2E 25/25（含 `soft-proof.spec.ts` 零 Sidecar 变更）+ 真机 Vulkan `host_soft_proof.py`（高饱和色块 + 默认胶片下主画布软打样 == `render_proof` == 导出 TIFF8 最大码值差 `0`，5 目标色域全绿）+ `host_proof.py` + `host_retouch_cache.py` + 宿主 CTest 26/26 + `check-versions/hygiene` 全绿。
 
 - **分支**：`feat/recipe-prep-boundary-and-live-softproof`
 - **前置**：`WP-1C`

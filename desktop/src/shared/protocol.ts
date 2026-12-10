@@ -50,6 +50,14 @@ export interface EventHeader {
 
 export type PixelFormat = 'rgba8' | 'rgba16';
 export type DisplaySpace = 'srgb' | 'display-p3';
+export type TargetColorSpace = 'sRGB' | 'display-p3' | 'prophoto' | 'adobe-rgb' | 'rec2020';
+
+export interface ProofStats {
+  pixels: number;
+  moved_fraction: number;
+  outside_fraction: number;
+  clipped_fraction: number;
+}
 
 export interface ImageInfo {
   width: number;
@@ -310,6 +318,8 @@ export interface RenderViewResult {
   tier: Tier;
   generation: number;
   print_cached: boolean;
+  proof_stats?: ProofStats;
+  proof_color_space?: string;
   timings_ms: {
     print: number; post: number; readback: number; total: number;
     /** GPU view, before the host local grade. `total` includes the grade. */
@@ -330,7 +340,7 @@ export interface RenderProofResult {
   color_space: string; bit_depth: 8 | 16;
   compression_simulated: false;
   print_cached: boolean;
-  stats: { pixels: number; moved_fraction: number; outside_fraction: number; clipped_fraction: number };
+  stats: ProofStats;
   timings_ms: RenderViewResult['timings_ms'];
 }
 

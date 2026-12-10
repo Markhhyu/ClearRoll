@@ -17,9 +17,11 @@ import type {
   ParamsSchema,
   PrefetchItem,
   ProbeResult,
+  ProofStats,
   RenderProofResult,
   RetouchApplyResult,
   RetouchSyncResult,
+  TargetColorSpace,
   Tier,
   WireParams,
 } from '@shared/protocol';
@@ -40,6 +42,8 @@ export interface RenderReply extends RgbaImage {
   tier: Tier;
   reprinted: boolean;
   ms: number;
+  proofStats?: ProofStats;
+  proofColorSpace?: string;
 }
 
 export interface ProofReply extends RgbaImage {
@@ -174,27 +178,46 @@ export class Host {
     progress_id?: string;
     no_film?: boolean;
     format?: 'rgba8' | 'rgba16';
+    export_intent?: boolean;
+    color_space?: TargetColorSpace;
   }): Promise<RenderReply> {
     const snapshot = structuredClone(opts);
     const state = this.cachedReadyState ?? await this.transport.state();
     if (state.phase === 'ready') this.cachedReadyState = state;
     if (snapshot.no_film && !(state.phase === 'ready' && state.hello.view_options?.includes('no_film')))
       throw new HostCallError('render_view', 'unsupported', 'This engine does not support no_film viewing.');
+    if (snapshot.export_intent && !(state.phase === 'ready' && state.hello.view_options?.includes('export_intent')))
+      throw new HostCallError('render_view', 'unsupported', 'This engine does not support live soft-proofing.');
     const supports16 = state.phase === 'ready' && !!state.hello.view_formats?.includes('rgba16');
-    const format: 'rgba8' | 'rgba16' = snapshot.format === 'rgba8'
+    const format: 'rgba8' | 'rgba16' = snapshot.export_intent || snapshot.format === 'rgba8'
       ? 'rgba8'
       : supports16 ? 'rgba16' : 'rgba8';
     const t0 = performance.now();
-    const r = await this.call<{ image: ImageInfo; tier: Tier; print_cached: boolean; generation: number; pair_info?: PairInfo }>(
+    const r = await this.call<{
+      image: ImageInfo;
+      tier: Tier;
+      print_cached: boolean;
+      generation: number;
+      pair_info?: PairInfo;
+      proof_stats?: ProofStats;
+      proof_color_space?: string;
+    }>(
       'render_view', { session, tier, ...snapshot, adjustments: wireAdjustments(snapshot.adjustments), format },
       tier === 'full' ? 900_000 : 180_000,
     );
     if (r.result.generation !== snapshot.generation) throw new HostCallError('render_view', 'internal', 'view generation mismatch');
-      const image = r.result.image;
-      return { ...displayImage(image, r.payload), processedGeometry: snapshot.geometry,
-        pairInfo: r.result.pair_info,
-        nativeSize: image.source_width && image.source_height ? { width: image.source_width, height: image.source_height } : undefined,
-      tier: r.result.tier, reprinted: r.result.print_cached, ms: performance.now() - t0 };
+    const image = r.result.image;
+    return {
+      ...displayImage(image, r.payload),
+      processedGeometry: snapshot.geometry,
+      pairInfo: r.result.pair_info,
+      nativeSize: image.source_width && image.source_height ? { width: image.source_width, height: image.source_height } : undefined,
+      tier: r.result.tier,
+      reprinted: r.result.print_cached,
+      ms: performance.now() - t0,
+      ...(r.result.proof_stats ? { proofStats: r.result.proof_stats } : {}),
+      ...(r.result.proof_color_space ? { proofColorSpace: r.result.proof_color_space } : {}),
+    };
   }
   async renderProof(params: Record<string, unknown> & { generation: number }): Promise<ProofReply> {
     const snapshot = structuredClone(params);

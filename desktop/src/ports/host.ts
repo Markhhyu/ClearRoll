@@ -10,7 +10,7 @@ import type { Adjustments } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { HalfFramePair } from '@shared/pair';
-import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, RetouchApplyResult, RetouchSyncResult, Tier, WireParams } from '@shared/protocol';
+import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RetouchApplyResult, RetouchSyncResult, TargetColorSpace, Tier, WireParams } from '@shared/protocol';
 
 /** The one error a port call throws: the host's code, for callers to branch on. */
 export class HostCallError extends Error {
@@ -44,6 +44,9 @@ export interface RenderViewOptions {
   readonly progress_id?: string;
   readonly no_film?: boolean;
   readonly format?: 'rgba8' | 'rgba16';
+  /** Live Develop-canvas soft-proofing: route through the CAM16-UCS export intent. */
+  readonly export_intent?: boolean;
+  readonly color_space?: TargetColorSpace;
 }
 
 export interface RenderReply extends HostImage {
@@ -51,6 +54,8 @@ export interface RenderReply extends HostImage {
   /** The print was reused from the cache; the film was not redeveloped. */
   readonly reprinted: boolean;
   readonly ms: number;
+  readonly proofStats?: ProofStats;
+  readonly proofColorSpace?: string;
 }
 
 /**

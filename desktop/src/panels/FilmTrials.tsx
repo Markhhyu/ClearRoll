@@ -5,6 +5,7 @@ import { pairSnapshotFor } from '@shared/pair';
 import { fullDelta, pickedFilmParams } from '@shared/params';
 import { paintOutput } from '../image/colorSpace';
 import { captureExportFrames, renderProof, type ExportJob } from '../export/exporter';
+import { clearPreparedSession, prepareSessionForRecipe } from '../export/recipePrep';
 import { instantCaptionSettings } from '../export/captionSettings';
 import { DEFAULT_RECIPES } from '../export/recipes';
 import { host, type RgbaImage } from '../host/client';
@@ -44,7 +45,10 @@ function TrialSheet({ close }: { close: () => void }) {
       (error: unknown) => { if (!closed) setOpenError(String(error)); });
     return () => {
       closed = true;
-      void opening.then(({ session }) => host().close(session)).catch(() => {});
+      void opening.then(({ session }) => {
+        clearPreparedSession(host(), session);
+        return host().close(session);
+      }).catch(() => {});
     };
   }, [selection, sidecar, gate, catalog, pair]);
   const initial = sidecar.params.filmStock;
@@ -82,9 +86,17 @@ function TrialSheet({ close }: { close: () => void }) {
         const progressId = 'film-trial-' + crypto.randomUUID();
         job = { session: trialSession, progressId };
         try {
+          const prepared = await prepareSessionForRecipe(host(), trialSession, frame, {
+            catalog,
+            methods: hello.methods,
+            paramOverrides: { preview_long_edge: SAMPLE_EDGE },
+            progressId,
+            applyProfileRoots: true,
+          });
+          if (obsolete) throw Error(tz('Cancelled', '已取消'));
           return await host().renderView(trialSession, 'live', {
-            adjustments: frame.adjustments, geometry: frame.geometry, source_geometry: frame.sourceGeometry,
-            params: { ...fullDelta(frame.params, gate, catalog), preview_long_edge: SAMPLE_EDGE },
+            adjustments: frame.adjustments, geometry: frame.geometry, source_geometry: prepared.sourceGeometry,
+            params: prepared.params,
             display, long_edge: SAMPLE_EDGE, progress_id: progressId, generation: 1,
           });
         } finally { job = null; }

@@ -62,8 +62,8 @@ import { clampZoom, steppedZoom } from '@shared/zoom';
 import {
   VIEW_INITIAL, applyFitZoom, currentFitZoom, mergeView, resizeCanvas,
   setComparePosition as setComparePositionState, setComparing as setComparingState,
-  setDisplaySpace as setDisplaySpaceState, showOriginal,
-  type ViewSliceState, type ViewState,
+  setDisplaySpace as setDisplaySpaceState, setSoftProofState, showOriginal,
+  type SoftProofState, type ViewSliceState, type ViewState,
 } from './view';
 import { cameraParams, enlargerParams as filmEnlargerParams, pairFocus as filmPairFocus, shownAdjustments, shownDecode } from './film';
 import { IMPORT_PREVIEW_LONG_EDGE, IMPORT_PREVIEW_MAX_BYTES, renderScheduler } from './renderScheduler';
@@ -101,6 +101,7 @@ export const AUTO_LEVEL_LEVEL_DEG = 0.15;
 export type { UndoEntry } from './history';
 
 export type { LatitudeState } from './latitude';
+export type { SoftProofState } from './view';
 
 export interface SessionState extends ViewSliceState, ClipboardState, PagesState, MaskState, RetouchState {
   // host
@@ -611,7 +612,8 @@ function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, ti
   const profilePacks = kind === 'print' && !bypassFilm ? profileRefs(s.sidecar) : [];
   return { kind, sources: [s.selection, ...(s.pair ? PAIR_SIDES.flatMap((side) => s.pair![side] ? [s.pair![side]!.path] : []) : [])],
     configuration: { version: 3, decode: canonicalDecode(s.sidecar.decode), pair, display: s.displaySpace,
-      format: kind === 'print' ? viewFormatFor(s, tier, longEdge) : 'rgba8', longEdge,
+      ...(kind === 'print' && s.softProof.enabled ? { softProof: s.softProof.targetColorSpace } : {}),
+      format: kind === 'print' ? (s.softProof.enabled ? 'rgba8' : viewFormatFor(s, tier, longEdge)) : 'rgba8', longEdge,
       ...(kind === 'print' || pair ? { params: wireParams(s.sidecar.params) } : {}),
       ...(profilePacks.length ? { profilePacks } : {}),
       ...(kind === 'print' ? { tier, noFilm: bypassFilm, adjustments: s.sidecar.adjustments,
@@ -686,6 +688,15 @@ export function noteDisplaySpace(displaySpace: 'srgb' | 'display-p3') {
   if (originalVisible(get()) || lastOriginalKey !== null) void refreshOriginal();
 }
 
+export function setSoftProof(patch: Partial<SoftProofState>) {
+  if (!setSoftProofState(set, get, patch)) return;
+  if (hostViews() && !get().batchExporting) void requestPrint();
+}
+
+export function toggleSoftProof() {
+  setSoftProof({ enabled: !get().softProof.enabled });
+}
+
 async function renderForView(sid: string, tier: 'live' | 'full', gen: number, reprint = false,
                              longEdgeOverride?: number) {
   const s = get();
@@ -703,12 +714,14 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
   const renderStarted = performance.now();
   const bypassFilm = effectiveNoFilm(s);
   const edge = longEdgeOverride ?? viewLongEdge(s);
+  const softProofActive = s.softProof.enabled && !!s.hello?.view_options?.includes('export_intent');
   const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
     ...(bypassFilm ? { no_film: true } : {}),
+    ...(softProofActive ? { export_intent: true, color_space: s.softProof.targetColorSpace } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT,
     display: s.displaySpace, generation: gen, long_edge: edge,
-    format: viewFormatFor(s, tier, edge) });
+    format: softProofActive ? 'rgba8' : viewFormatFor(s, tier, edge) });
   const requestMs = Math.round(performance.now() - renderStarted);
   recordRender({ tier, width: image.width, height: image.height, format: image.format, ms: image.ms, reprinted: image.reprinted, requestMs, at: Date.now() });
   if (tier === 'full') {
@@ -716,7 +729,13 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
   } else if (requestMs >= 1000) {
     platform().log('warn', `session: slow render_view ${tier} ${image.width}x${image.height} request ${requestMs} ms`);
   }
-  if (gen === renderScheduler.current && get().engineSession === sid && image.pairInfo) set({ pairInfo: image.pairInfo });
+  if (gen === renderScheduler.current && get().engineSession === sid) {
+    const updates: Partial<SessionState> = {};
+    if (image.pairInfo) updates.pairInfo = image.pairInfo;
+    const nextStats = softProofActive ? (image.proofStats ?? null) : null;
+    if (get().softProofStats !== nextStats) updates.softProofStats = nextStats;
+    if (Object.keys(updates).length) set(updates);
+  }
   if (gen === renderScheduler.current && get().engineSession === sid) {
     if (tier === 'full' && liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
     if (tier === 'full') forgetDisplayMemoryCache(cameraKey);
