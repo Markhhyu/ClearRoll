@@ -1,0 +1,214 @@
+import { type Adjustments, curveTables, layer2Uniforms } from '@shared/adjustments';
+import type { DisplaySpace } from '@shared/protocol';
+import type { LinearPreviewInput, LinearSize as Size } from '@shared/linearViewport';
+import gamutShader from './shaders/spk_view_gamut_linear.wgsl?raw';
+import geometryShader from './shaders/spk_view_geometry_linear.wgsl?raw';
+import gradeShader from './shaders/spk_view_grade_linear.wgsl?raw';
+import localShader from './shaders/spk_view_local_linear.wgsl?raw';
+import {
+  GPU_BUFFER_USAGE, GPU_MAP_MODE, GPU_TEXTURE_USAGE,
+  type GpuBindGroupLike, type GpuBufferLike, type GpuCommandEncoderLike,
+  type GpuComputePipelineLike, type GpuDeviceLike, type GpuTextureLike, type GpuTextureViewLike,
+} from './webgpuTypes';
+
+const packShader = /* wgsl */ `
+@group(0) @binding(0) var<storage, read> source: array<f32>;
+@group(0) @binding(1) var<storage, read> shape: array<u32>;
+@group(0) @binding(2) var outputImage: texture_storage_2d<rgba16uint, write>;
+
+fn encode(value: f32) -> u32 {
+  var encoded = value * 12.92;
+  if value > 0.0031308 {
+    encoded = 1.055 * pow(value, 1.0 / 2.4) - 0.055;
+  }
+  return u32(floor(clamp(encoded, 0.0, 1.0) * 65535.0 + 0.5));
+}
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if i >= shape[0] * shape[1] { return; }
+  let base = i * 3;
+  textureStore(outputImage, vec2<u32>(i % shape[0], i / shape[0]),
+    vec4<u32>(encode(source[base]), encode(source[base + 1]), encode(source[base + 2]), 65535u));
+}
+`;
+
+function gradeSettings(a: Adjustments): Float32Array {
+  const u = layer2Uniforms(a, 0.18);
+  return new Float32Array([
+    +u.enabled, ...u.wbGain, u.exposureGain, u.contrast, u.brightness, u.saturation,
+    u.highlights, u.shadows, u.blackPoint, u.whitePoint, 0, u.vignetteAmount,
+    u.vignetteMidpoint, +u.curvesActive, ...u.cbMaster, ...u.cbShadows, ...u.cbMidtones,
+    ...u.cbHighlights, ...u.cbLum,
+  ]);
+}
+
+interface Dispatch {
+  pipeline: GpuComputePipelineLike;
+  bindings: GpuBindGroupLike;
+  groups: number;
+}
+
+/** Resident RGB32F inputs and intermediate planes for a single live viewport. */
+export class LinearPreview {
+  readonly texture: GpuTextureLike;
+  readonly display: DisplaySpace;
+  readonly allocatedBytes: number;
+  private readonly settings: GpuBufferLike;
+  private readonly curves: GpuBufferLike;
+  private readonly passes: Dispatch[] = [];
+  private readonly buffers: GpuBufferLike[] = [];
+  private curveSource: Adjustments['curves'] | undefined;
+
+  private constructor(private readonly device: GpuDeviceLike, input: LinearPreviewInput) {
+    const largest = 12 * Math.max(input.width * input.height, ...input.geometry.map((s) => s.width * s.height));
+    const final = input.geometry.at(-1) ?? input;
+    const bindingLimit = device.limits.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
+    const bufferLimit = Math.min(bindingLimit, device.limits.maxBufferSize ?? bindingLimit);
+    if (input.pixels.byteLength !== 12 * input.width * input.height ||
+        largest <= 0 || largest > bufferLimit ||
+        final.width > device.limits.maxTextureDimension2D || final.height > device.limits.maxTextureDimension2D) {
+      throw new Error('Linear preview exceeds WebGPU image limits');
+    }
+    this.display = input.target.display;
+    this.texture = device.createTexture({
+      size: { width: final.width, height: final.height },
+      format: 'rgba16uint',
+      usage: GPU_TEXTURE_USAGE.STORAGE_BINDING | GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_SRC,
+    });
+    let bytes = final.width * final.height * 8;
+    const buffer = (value: number | ArrayBufferView) => {
+      const size = typeof value === 'number' ? value : value.byteLength;
+      if (!size || size % 4 || size > bufferLimit) throw new Error('Invalid linear preview buffer size');
+      const gpu = device.createBuffer({ size, usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST });
+      this.buffers.push(gpu);
+      if (typeof value !== 'number') device.queue.writeBuffer(gpu, 0, value);
+      bytes += size;
+      return gpu;
+    };
+    try {
+      const source = buffer(input.pixels);
+      const scratch = [buffer(largest), buffer(largest)];
+      const floats = (values: readonly number[]) => buffer(new Float32Array(values));
+      const uints = (values: readonly number[]) => buffer(new Uint32Array(values));
+      const dispatch = (code: string, size: Size, buffers: Record<number, GpuBufferLike>, texture?: GpuTextureViewLike) => {
+        const module = device.createShaderModule({ code });
+        const pipeline = device.createComputePipeline!({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+        const layout = pipeline.getBindGroupLayout?.(0);
+        if (!layout) throw new Error('WebGPU compute pipeline has no bind group layout');
+        const entries: Array<{ binding: number; resource: { buffer: GpuBufferLike } | GpuTextureViewLike }> =
+          Object.entries(buffers).map(([binding, gpu]) => ({ binding: Number(binding), resource: { buffer: gpu } }));
+        if (texture) entries.push({ binding: 2, resource: texture });
+        this.passes.push({
+          pipeline,
+          bindings: device.createBindGroup({ layout, entries }),
+          groups: Math.ceil(size.width * size.height / 256),
+        });
+      };
+      this.settings = buffer(32 * 4);
+      this.curves = buffer(5 * 256 * 4);
+      const { width, height } = input;
+      dispatch(gradeShader, input, {
+        0: source, 1: this.settings, 2: this.curves, 3: uints([width * height, width, height]), 4: scratch[0]!,
+      });
+      let index = 0;
+      let previous: Size = input;
+      for (const step of input.geometry) {
+        dispatch(geometryShader, step, {
+          0: scratch[index]!, 1: floats(step.parameters),
+          2: uints([previous.width, previous.height, step.width, step.height, step.turns, step.flips]),
+          3: scratch[1 - index]!,
+        });
+        index = 1 - index;
+        previous = step;
+      }
+      if (input.local) {
+        dispatch(localShader, final, {
+          0: scratch[index]!, 1: uints([final.width, final.height, input.local.count]),
+          2: buffer(input.local.layers), 3: buffer(input.local.masks),
+        });
+      }
+      const t = input.target;
+      const matrix = t.matrix;
+      const transpose = [matrix[0]!, matrix[3]!, matrix[6]!, matrix[1]!, matrix[4]!, matrix[7]!, matrix[2]!, matrix[5]!, matrix[8]!];
+      dispatch(gamutShader, final, {
+        0: scratch[index]!, 1: floats(t.toXyz), 2: floats(t.toRgb), 3: buffer(t.cmax),
+        4: floats(t.constants), 5: uints([final.width * final.height, t.rows, t.columns, +t.lightness]),
+        6: scratch[1 - index]!, 7: floats(transpose),
+      });
+      dispatch(packShader, final, { 0: scratch[1 - index]!, 1: uints([final.width, final.height]) }, this.texture.createView());
+      this.allocatedBytes = bytes;
+    } catch (error) {
+      this.destroy();
+      throw error;
+    }
+  }
+
+  static async create(device: GpuDeviceLike, input: LinearPreviewInput): Promise<LinearPreview> {
+    if (!device.createComputePipeline || !device.pushErrorScope || !device.popErrorScope) {
+      throw new Error('WebGPU compute is unavailable');
+    }
+    device.pushErrorScope('out-of-memory');
+    device.pushErrorScope('validation');
+    let result: LinearPreview | undefined;
+    let failure: unknown;
+    try {
+      result = new LinearPreview(device, input);
+    } catch (error) {
+      failure = error;
+    }
+    const [validation, memory] = await Promise.all([device.popErrorScope(), device.popErrorScope()]);
+    const error = validation ?? memory;
+    if (error) {
+      result?.destroy();
+      throw new Error(error.message);
+    }
+    if (!result) throw failure;
+    return result;
+  }
+
+  encode(encoder: GpuCommandEncoderLike, adjustments: Adjustments): void {
+    if (!encoder.beginComputePass) throw new Error('WebGPU compute pass is unavailable');
+    this.device.queue.writeBuffer(this.settings, 0, gradeSettings(adjustments));
+    if (this.curveSource !== adjustments.curves) {
+      this.device.queue.writeBuffer(this.curves, 0, curveTables(adjustments.curves));
+      this.curveSource = adjustments.curves;
+    }
+    const pass = encoder.beginComputePass();
+    for (const { pipeline, bindings, groups } of this.passes) {
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindings);
+      pass.dispatchWorkgroups(groups);
+    }
+    pass.end();
+  }
+
+  /** Called by the native verification bridge after the drag measurement. */
+  async readPixels(): Promise<Uint8Array> {
+    const { width, height } = this.texture;
+    const row = width * 8;
+    const stride = Math.ceil(row / 256) * 256;
+    const buffer = this.device.createBuffer({ size: stride * height, usage: GPU_BUFFER_USAGE.COPY_DST | GPU_BUFFER_USAGE.MAP_READ });
+    try {
+      const encoder = this.device.createCommandEncoder();
+      encoder.copyTextureToBuffer({ texture: this.texture }, { buffer, bytesPerRow: stride }, {
+        width, height, depthOrArrayLayers: 1,
+      });
+      this.device.queue.submit([encoder.finish()]);
+      await buffer.mapAsync(GPU_MAP_MODE.READ);
+      const mapped = new Uint8Array(buffer.getMappedRange());
+      const result = new Uint8Array(row * height);
+      for (let y = 0; y < height; y++) result.set(mapped.subarray(y * stride, y * stride + row), y * row);
+      return result;
+    } finally {
+      buffer.destroy();
+    }
+  }
+
+  destroy(): void {
+    for (const buffer of this.buffers) buffer.destroy();
+    this.buffers.length = 0;
+    this.texture.destroy();
+  }
+}

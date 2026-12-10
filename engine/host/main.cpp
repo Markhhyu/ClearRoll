@@ -66,6 +66,7 @@ int run_layer2_linear_probe(const std::string& shaders);
 #endif
 #include "spektrafilm/spk_engine.h"
 #include "pipeline/view.hpp"
+#include "pipeline/view_process.hpp"
 #include "residency.hpp"
 
 #ifndef CLEARROLL_HOST_VERSION
@@ -609,7 +610,10 @@ Json m_hello(const Request&) {
                           "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model", "configure_ai_models", "configure_ai_runtime", "ai_runtime_status", "ai_unload", "retouch_apply", "retouch_sync"})
         methods.push(str(m));
     if (!g_pipeline_enabled) methods.push(str("prefetch"));
-    if (g.linear_view_available) methods.push(str("render_linear_print"));
+    if (g.linear_view_available) {
+        methods.push(str("render_linear_print"));
+        methods.push(str("prepare_linear_view"));
+    }
     r.set("methods", std::move(methods));
     Json view_formats = Json::array(); view_formats.push(str("rgba8")); view_formats.push(str("rgba16"));
     r.set("view_formats", std::move(view_formats));
@@ -2609,6 +2613,113 @@ Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
     return result;
 }
 
+struct PreparedViewLocal {
+    SubjectFrameLayout layout;
+    spkhost::SubjectSource source;
+    bool gpu = false;
+};
+
+PreparedViewLocal prepare_view_local(const std::shared_ptr<Session>& s, const Json& params,
+                                     const std::vector<spkhost::LocalLayer>& local_layers,
+                                     spk::view::Request& req, LocalPassTiming& timing) {
+    const Json* explicit_src_geom = params.has("source_geometry") ? &params.at("source_geometry") : nullptr;
+    const SubjectFrameLayout subject_layout = resolve_subject_frame_layout(*s, req, explicit_src_geom);
+    spkhost::SubjectSource subject_source;
+    if (local_layers.empty()) return {subject_layout, subject_source, false};
+    bool want_subject_source = false;
+    bool fresh_subject_source = false;
+    for (const auto& layer : local_layers) if (layer.kind == 2) want_subject_source = true;
+    if (want_subject_source) {
+        std::string source_error;
+        if (ensure_subject_source(*s, req, source_error, &fresh_subject_source, &subject_layout))
+            subject_source = subject_source_of(*s);
+        // Reclaim idle Vulkan scratch before cold DirectML segmentation loads
+        // large model weights (~2.5 GB for BiRefNet) on 8 GB GPUs.
+        if (fresh_subject_source && g.engine) spk::view::trim_idle_memory(g.engine);
+    }
+    uint32_t approx_w = 0, approx_h = 0;
+    approx_view_dimensions(*s, subject_layout, subject_source.rgb ? &subject_source : nullptr,
+                           req.long_edge ? req.long_edge : 2048u, approx_w, approx_h);
+    const bool gpu_local = spkhost::prepare_gpu_local_layers(
+        local_layers, approx_w, approx_h, subject_mask_cache_key(*s, subject_layout),
+        subject_source.rgb ? &subject_source : nullptr, req.local_layers, &timing.mask_ms, req.process_version);
+    if (!gpu_local && req.process_version == ProcessVersion::Linear)
+        throw HostError{"engine_error", "could not prepare local masks for process_version 2"};
+    return {subject_layout, subject_source, gpu_local};
+}
+
+Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
+    const auto s = find_session(q.params);
+    auto req = view_request(q.params, false, s->process_version);
+    if (req.process_version != ProcessVersion::Linear || req.tier != "live" || req.proof_long_edge || s->pair_source)
+        throw HostError{"bad_request", "prepare_linear_view requires a single-frame PV2 live recipe"};
+    const int width = q.params.at("print_width").as_int(0), height = q.params.at("print_height").as_int(0);
+    constexpr size_t binding_limit = 128u * 1024u * 1024u;
+    if (width <= 0 || height <= 0 || uint64_t(width) * height > binding_limit / (3 * sizeof(float)))
+        throw HostError{"bad_request", "invalid linear print size"};
+
+    spk::view::GeometryPlan geometry;
+    try {
+        geometry = spk::view::prepare_geometry(uint32_t(width), uint32_t(height), req);
+    } catch (const std::exception& error) {
+        throw HostError{"bad_request", error.what()};
+    }
+    const auto local_layers = local_layers_or_throw(q.params);
+    Running running(s->id, optional_string(q.params, "progress_id"));
+    apply_snapshot(s, q.params, req.no_film);
+    LocalPassTiming timing;
+    prepare_view_local(s, q.params, local_layers, req, timing);
+    check_cancelled();
+    const auto packed = spk::view::pack_local_layers(req.local_layers);
+    const size_t layer_bytes = packed.layers.size() * sizeof(float);
+    const size_t mask_bytes = packed.masks.size() * sizeof(float);
+    if (mask_bytes > binding_limit) throw HostError{"bad_request", "viewport masks exceed the WebGPU binding limit"};
+
+    char* text = nullptr;
+    const float* cmax = nullptr;
+    uint32_t cmax_count = 0;
+    const auto status = spk_output_transform(g.engine, "ProPhoto RGB", req.target_space.c_str(), nullptr,
+                                             &text, &cmax, &cmax_count);
+    if (status != SPK_OK) {
+        if (text) spk_string_free(text);
+        engine_fail(status, "prepare linear viewport display transform");
+    }
+    const Json transform = take_json(text);
+    if (!cmax || !cmax_count || transform.at("target_cctf_mode").as_int() != 0)
+        throw HostError{"engine_error", "missing SDR viewport output transform"};
+    const size_t cmax_bytes = cmax_count * sizeof(float);
+    const bool has_layers = !packed.layers.empty();
+    payload.resize(cmax_bytes + layer_bytes + (has_layers ? mask_bytes : 0));
+    std::memcpy(payload.data(), cmax, cmax_bytes);
+    if (has_layers) {
+        std::memcpy(payload.data() + cmax_bytes, packed.layers.data(), layer_bytes);
+        std::memcpy(payload.data() + cmax_bytes + layer_bytes, packed.masks.data(), mask_bytes);
+    }
+
+    Json steps = Json::array();
+    for (const auto& step : geometry.steps) {
+        Json obj = Json::object(), parameters = Json::array();
+        for (const auto value : step.parameters) parameters.push(number(value));
+        obj.set("width", number(step.width));
+        obj.set("height", number(step.height));
+        obj.set("turns", number(step.turns));
+        obj.set("flips", number(step.flips));
+        obj.set("parameters", std::move(parameters));
+        steps.push(std::move(obj));
+    }
+    Json result = Json::object();
+    result.set("generation", q.params.at("generation"));
+    result.set("width", number(geometry.width));
+    result.set("height", number(geometry.height));
+    result.set("geometry", std::move(steps));
+    result.set("transform", transform);
+    result.set("cmax_bytes", number(double(cmax_bytes)));
+    result.set("layer_count", number(double(req.local_layers.size())));
+    result.set("layer_bytes", number(double(layer_bytes)));
+    result.set("mask_bytes", number(has_layers ? double(mask_bytes) : 0.0));
+    return result;
+}
+
 Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
                    spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
     const auto started = Clock::now();
@@ -2631,32 +2742,8 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     }
     Running running(s->id, optional_string(q.params, "progress_id"));
     apply_snapshot(s, q.params, req.no_film);
-    const Json* explicit_src_geom = q.params.has("source_geometry") ? &q.params.at("source_geometry") : nullptr;
-    const SubjectFrameLayout subject_layout = resolve_subject_frame_layout(*s, req, explicit_src_geom);
-    spkhost::SubjectSource subject_source;
-    bool want_subject_source = false;
-    bool fresh_subject_source = false;
-    for (const auto& layer : local_layers) if (layer.kind == 2) want_subject_source = true;
-    if (want_subject_source) {
-        std::string source_error;
-        if (ensure_subject_source(*s, req, source_error, &fresh_subject_source, &subject_layout))
-            subject_source = subject_source_of(*s);
-        // Reclaim idle Vulkan scratch before cold DirectML segmentation loads
-        // large model weights (~2.5 GB for BiRefNet) on 8 GB GPUs.
-        if (fresh_subject_source && g.engine) spk::view::trim_idle_memory(g.engine);
-    }
     LocalPassTiming local;
-    bool gpu_local = false;
-    if (!local_layers.empty()) {
-        uint32_t approx_w = 0, approx_h = 0;
-        approx_view_dimensions(*s, subject_layout, subject_source.rgb ? &subject_source : nullptr,
-                               req.long_edge ? req.long_edge : 2048u, approx_w, approx_h);
-        gpu_local = spkhost::prepare_gpu_local_layers(
-            local_layers, approx_w, approx_h, subject_mask_cache_key(*s, subject_layout),
-            subject_source.rgb ? &subject_source : nullptr, req.local_layers, &local.mask_ms, req.process_version);
-        if (!gpu_local && req.process_version == ProcessVersion::Linear)
-            throw HostError{"engine_error", "could not prepare local masks for process_version 2"};
-    }
+    const auto [subject_layout, subject_source, gpu_local] = prepare_view_local(s, q.params, local_layers, req, local);
     // Check cancellation after subject segmentation so a cancel that arrived
     // during BiRefNet/ISNet aborts immediately before starting Vulkan render.
     check_cancelled();
@@ -3771,6 +3858,7 @@ void dispatch(const Request& q) {
     else if (m == "solve") result = m_solve(q);
     else if (m == "render") result = m_render(q, payload);
     else if (m == "render_linear_print") result = m_render_linear_print(q, payload, prewritten_shm);
+    else if (m == "prepare_linear_view") result = m_prepare_linear_view(q, payload);
     else if (m == "render_view") result = m_render_view(q, payload, &prewritten_shm);
     else if (m == "render_source") result = m_render_source(q, payload);
     else if (m == "pick_neutral") result = m_pick_neutral(q);

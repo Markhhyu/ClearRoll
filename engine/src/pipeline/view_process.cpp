@@ -72,6 +72,68 @@ bool pointwise_fusion_enabled() {
 #endif
 }
 
+GeometryPlan prepare_geometry(uint32_t width, uint32_t height, const Request& request) {
+    const auto& geom = request.geometry;
+    const auto& crop = geom.at("crop");
+    const double x = number(crop, "x", 0, 0, 1), y = number(crop, "y", 0, 0, 1);
+    const double cw = number(crop, "width", 1, 1e-9, 1), ch = number(crop, "height", 1, 1e-9, 1);
+    if (x + cw > 1.000001 || y + ch > 1.000001) throw std::runtime_error("view: crop extends outside source");
+    constexpr double pi = 3.14159265358979323846;
+    const double angle = number(geom, "angle", 0, -45, 45) * pi / 180;
+    const int rotation = int(number(geom, "quarterTurns", 0, -1000, 1000));
+    const uint32_t turns = uint32_t((rotation % 4 + 4) % 4);
+    const uint32_t flips = (geom.at("flipH").as_bool() ? 1u : 0u) | (geom.at("flipV").as_bool() ? 2u : 0u);
+    GeometryPlan plan{std::max(1u, uint32_t(std::lround(cw * width))),
+                      std::max(1u, uint32_t(std::lround(ch * height))), {}};
+    if (turns % 2) std::swap(plan.width, plan.height);
+    if (x != 0 || y != 0 || cw != 1 || ch != 1 || angle != 0 || turns || flips) {
+        plan.steps.push_back({plan.width, plan.height, turns, flips,
+            {float(x + cw / 2), float(y + ch / 2), float(cw), float(ch),
+             float(std::cos(angle)), float(std::sin(angle)), float(height) / width}});
+    }
+    const auto edge = std::max(plan.width, plan.height);
+    if (request.long_edge && request.long_edge < edge) {
+        const double scale = double(request.long_edge) / edge;
+        const float aspect = float(plan.height) / plan.width;
+        plan.width = std::max(1u, uint32_t(std::lround(plan.width * scale)));
+        plan.height = std::max(1u, uint32_t(std::lround(plan.height * scale)));
+        plan.steps.push_back({plan.width, plan.height, 0, 0, {.5f, .5f, 1, 1, 1, 0, aspect}});
+    }
+    return plan;
+}
+
+PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers) {
+    constexpr size_t kLayerStride=24;
+    PackedLocalLayers packed;
+    packed.layers.resize(local_layers.size()*kLayerStride,0.0f);
+    for(size_t li=0;li<local_layers.size();++li){
+        const LocalLayer& l=local_layers[li];
+        if(l.kind>3)throw std::runtime_error("view: invalid local layer kind");
+        if((l.kind==2||l.kind==3)&&l.mask_w>0&&l.mask_h>0&&l.mask_data.size()!=size_t(l.mask_w)*l.mask_h){
+            throw std::runtime_error("view: invalid local layer mask dimensions");
+        }
+        const uint32_t mask_offset=uint32_t(packed.masks.size());
+        if(!l.mask_data.empty()&&l.mask_w>0&&l.mask_h>0)
+            packed.masks.insert(packed.masks.end(),l.mask_data.begin(),l.mask_data.end());
+        float* dst=&packed.layers[li*kLayerStride];
+        dst[0]=std::bit_cast<float>(l.kind);
+        dst[1]=std::bit_cast<float>(l.invert?1u:0u);
+        dst[2]=std::bit_cast<float>(mask_offset);
+        dst[3]=std::bit_cast<float>(l.mask_w);
+        dst[4]=std::bit_cast<float>(l.mask_h);
+        dst[5]=l.x0;dst[6]=l.y0;dst[7]=l.x1;dst[8]=l.y1;
+        dst[9]=l.cx;dst[10]=l.cy;dst[11]=l.radius;dst[12]=l.radius_y;
+        dst[13]=l.feather;
+        dst[14]=l.exposure_ev;dst[15]=l.contrast;dst[16]=l.saturation;
+        dst[17]=l.temperature;dst[18]=l.tint;dst[19]=l.highlights;dst[20]=l.shadows;
+        const double rad=double(l.angle)*(3.14159265358979323846/180.0);
+        dst[21]=float(std::cos(rad));
+        dst[22]=float(std::sin(rad));
+    }
+    if(packed.masks.empty())packed.masks.push_back(0.0f);
+    return packed;
+}
+
 bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& transform,
              const float* cmax,uint32_t cmax_count,Result& result,std::string& error,
              const gpu::BufferRef& di_lut,uint32_t di_lut_size,Image* device_output) {
@@ -109,13 +171,8 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             if(p.size()!=2||p[0]!=std::array<double,2>{0,0}||p[1]!=std::array<double,2>{1,1})u[15]=1;
             for(size_t x=0;x<256;++x)table[row*256+x]=float(curve(p,double(x)/255));
         }
-        const Json& geom=req.geometry;const Json& crop=geom.at("crop");
-        double x=number(crop,"x",0,0,1),y=number(crop,"y",0,0,1),cw=number(crop,"width",1,1e-9,1),ch=number(crop,"height",1,1e-9,1);
-        if(x+cw>1.000001||y+ch>1.000001){error="view: crop extends outside source";return false;}
-        double angle=number(geom,"angle",0,-45,45)*pi/180;
-        int tr=int(number(geom,"quarterTurns",0,-1000,1000));uint32_t turns=uint32_t((tr%4+4)%4),flips=(geom.at("flipH").as_bool()?1u:0u)|(geom.at("flipV").as_bool()?2u:0u);
-        uint32_t w=std::max(1u,uint32_t(std::lround(cw*print.w))),h=std::max(1u,uint32_t(std::lround(ch*print.h)));
-        if(turns%2)std::swap(w,h);
+        const auto geometry = prepare_geometry(print.w, print.h, req);
+        uint32_t w = geometry.width, h = geometry.height;
         // All request validation precedes any GPU operation.
         Image current=allocate(gpu,print.w,print.h,error);if(!current.valid())return false;
         {
@@ -129,13 +186,10 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             // Args borrow raw pointers; end their scope and release the curve
             // table only after the dispatch that uses them has completed.
         }
-        bool geometry=x!=0||y!=0||cw!=1||ch!=1||angle!=0||turns!=0||flips!=0;
-        if(geometry){float p[]={float(x+cw/2),float(y+ch/2),float(cw),float(ch),float(std::cos(angle)),float(std::sin(angle)),float(print.h)/print.w};
-            if(!resample(gpu,current,w,h,p,turns,flips,working_linear,error))return false;}
-        uint32_t edge=std::max(w,h);
-        if(req.long_edge&&req.long_edge<edge){double s=double(req.long_edge)/edge;w=std::max(1u,uint32_t(std::lround(w*s)));h=std::max(1u,uint32_t(std::lround(h*s)));
-            const float p[]={.5f,.5f,1,1,1,0,float(current.h)/current.w};
-            if(!resample(gpu,current,w,h,p,0,0,working_linear,error))return false;}
+        for (const auto& step : geometry.steps) {
+            if (!resample(gpu, current, step.width, step.height, step.parameters.data(),
+                          step.turns, step.flips, working_linear, error)) return false;
+        }
         auto stats=gpu->alloc_zeroed(12,error);if(!stats)return false;
         uint32_t encode_mode=4;
         auto convert=[&](const Json& transform,bool compress,bool source_linear = false)->bool {
@@ -211,37 +265,10 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             if(req.local_layers.empty()||device_output)return true;
             const auto local_started=Clock::now();
             if(!working_linear&&!linearize_target())return false;
-            constexpr size_t kLayerStride=24;
-            std::vector<float> layer_data(req.local_layers.size()*kLayerStride,0.0f);
-            std::vector<float> mask_data;
-            for(size_t li=0;li<req.local_layers.size();++li){
-                const LocalLayer& l=req.local_layers[li];
-                if(l.kind>3){error="view: invalid local layer kind";return false;}
-                if((l.kind==2||l.kind==3)&&l.mask_w>0&&l.mask_h>0&&l.mask_data.size()!=size_t(l.mask_w)*l.mask_h){
-                    error="view: invalid local layer mask dimensions";return false;
-                }
-                const uint32_t mask_offset=uint32_t(mask_data.size());
-                if(!l.mask_data.empty()&&l.mask_w>0&&l.mask_h>0)
-                    mask_data.insert(mask_data.end(),l.mask_data.begin(),l.mask_data.end());
-                float* dst=&layer_data[li*kLayerStride];
-                dst[0]=std::bit_cast<float>(l.kind);
-                dst[1]=std::bit_cast<float>(l.invert?1u:0u);
-                dst[2]=std::bit_cast<float>(mask_offset);
-                dst[3]=std::bit_cast<float>(l.mask_w);
-                dst[4]=std::bit_cast<float>(l.mask_h);
-                dst[5]=l.x0;dst[6]=l.y0;dst[7]=l.x1;dst[8]=l.y1;
-                dst[9]=l.cx;dst[10]=l.cy;dst[11]=l.radius;dst[12]=l.radius_y;
-                dst[13]=l.feather;
-                dst[14]=l.exposure_ev;dst[15]=l.contrast;dst[16]=l.saturation;
-                dst[17]=l.temperature;dst[18]=l.tint;dst[19]=l.highlights;dst[20]=l.shadows;
-                const double rad=double(l.angle)*(3.14159265358979323846/180.0);
-                dst[21]=float(std::cos(rad));
-                dst[22]=float(std::sin(rad));
-            }
-            if(mask_data.empty())mask_data.push_back(0.0f);
-            auto layers_buf=gpu->upload(layer_data.data(),layer_data.size()*sizeof(float),error);
+            const auto packed = pack_local_layers(req.local_layers);
+            auto layers_buf=gpu->upload(packed.layers.data(),packed.layers.size()*sizeof(float),error);
             if(!layers_buf)return false;
-            auto masks_buf=gpu->upload(mask_data.data(),mask_data.size()*sizeof(float),error);
+            auto masks_buf=gpu->upload(packed.masks.data(),packed.masks.size()*sizeof(float),error);
             if(!masks_buf)return false;
             uint32_t lm[]={w,h,uint32_t(req.local_layers.size()),0u};
             if(!gpu->dispatch(working_linear?"spk_view_local_linear":"spk_view_local_adjust",

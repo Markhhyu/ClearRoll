@@ -120,6 +120,8 @@ function parseArgs(argv) {
   --suite <csv|all>    Comma-separated suites: ${ALL_SUITES.join(',')},all (default: smoke)
   --suite installed   Windows package acceptance; requires --exe and --photo <RAW>
   --suite pv2         Native photo process selection; requires --exe and --photo <RAW>
+  --suite linear-view / linear-view-masked
+                      Native WebGPU drag and pixel parity; requires --exe and --photo <45 MP RAW>
   --suite layer2-spike   Windows WebView2/Vulkan shader probe; requires --exe,
                         --layer2-spike-host <test host> and --layer2-spike-dir <build output>
   --suite perf-scenes    Native render baseline for grade, film, print, zoom, pan and switching RAW frames
@@ -139,6 +141,11 @@ function parseArgs(argv) {
       throw new Error('The pv2 suite requires Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set(['pv2']);
+  } else if (opts.suiteRaw === 'linear-view' || opts.suiteRaw === 'linear-view-masked') {
+    if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
+      throw new Error('The linear-view suite requires Windows, --exe and --photo <45 MP RAW>.');
+    }
+    opts.suites = new Set([opts.suiteRaw]);
   } else if (opts.suiteRaw === 'layer2-spike') {
     if (opts.mockWeb || !opts.exe || !opts.layer2SpikeHost || !opts.layer2SpikeDir || process.platform !== 'win32') {
       throw new Error('The layer2-spike suite requires Windows and explicit --exe, --layer2-spike-host and --layer2-spike-dir.');
@@ -604,6 +611,23 @@ async function main() {
       const { runLinearLayer2Probe } = await import('./layer2-linear-probe.mjs');
       await record('Compare linear grade and four masks on three GPU paths', 'layer2-spike', () =>
         runLinearLayer2Probe(page, opts.layer2SpikeHost, opts.layer2SpikeDir, opts.timeoutMs));
+      writeReports();
+      console.log(`\nVerification complete: ${outDir}`);
+      return;
+    }
+
+    if (opts.suites.has('linear-view') || opts.suites.has('linear-view-masked')) {
+      const photo = join(profileDir, `linear-view${extname(opts.photo)}`);
+      copyFileSync(resolve(opts.photo), photo);
+      const { runLinearView, runLinearViewFallback, verifyStaleLinearFrame } = await import('./linear-view.mjs');
+      await record('Drag PV2 exposure for three seconds and compare against Vulkan', opts.suiteRaw, () =>
+        runLinearView(page, photo, opts.timeoutMs, { masked: opts.suites.has('linear-view-masked') }));
+      if (opts.suites.has('linear-view')) {
+        await record('Discard a superseded native frame before presenting the newest grade', opts.suiteRaw, () =>
+          verifyStaleLinearFrame(page, opts.timeoutMs));
+        await record('Use native PV2 renders in WebGL2 when WebGPU is unavailable', opts.suiteRaw, () =>
+          runLinearViewFallback(page, photo, opts.timeoutMs));
+      }
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
       return;

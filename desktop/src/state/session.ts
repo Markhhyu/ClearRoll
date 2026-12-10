@@ -51,7 +51,7 @@ import { packLabel } from '@shared/packRefs';
 import { packPort } from '../ports/packs';
 import { closeLibraryView, notifyLibraryOpened } from '../app/libraryActions';
 import { placementIntent } from '@shared/latitude';
-import { HostCallError, hostPort } from '../ports/host';
+import { HostCallError, hostPort, type HostImage, type RenderViewOptions } from '../ports/host';
 import { type FileEntry, baseName, dirName, platform } from '../platform';
 import { forgetRecentFolder, rememberFolder, settingsStore } from './settings';
 import { newPhotoSidecar } from '@shared/newPhotoDefaults';
@@ -1015,6 +1015,109 @@ export function commitAdjustments(): void {
   }
   commitFullPending = false;
   scheduleFull();
+}
+
+interface LinearViewportRequest {
+  readonly session: string;
+  readonly options: RenderViewOptions;
+  current(): boolean;
+}
+
+type DrawLinearGrade = (adjustments: Adjustments, inputAt: number) => boolean;
+let linearViewport: { request: LinearViewportRequest; draw: DrawLinearGrade; sample: () => Promise<HostImage> } | undefined;
+let linearGesture: typeof linearViewport;
+type LinearDraftSample = { session: string; options: RenderViewOptions; image: Promise<HostImage> };
+let sampleOnLinearCommit: ((sample: LinearDraftSample) => void) | undefined;
+
+function linearViewportEligible(s: SessionState): boolean {
+  return !!s.engineSession && !!frameImages.print && !s.pair && !s.redecoding && !s.batchExporting &&
+    !s.exportOpen && !s.softProof.enabled && !s.showingOriginal && !s.comparing &&
+    s.view.fit && s.tool !== 'crop' && !s.retouchActive &&
+    renderProcessVersion(s.sidecar, hostProcessVersions(s)) === 2 &&
+    !!s.hello?.methods?.includes('render_linear_print') && !!s.hello.methods.includes('prepare_linear_view');
+}
+
+export function linearViewportRequest(): LinearViewportRequest | null {
+  const s = get();
+  const sid = s.engineSession;
+  if (!sid || !linearViewportEligible(s)) return null;
+  const gen = renderScheduler.current;
+  const frame = frameImages.print;
+  const bypassFilm = effectiveNoFilm(s);
+  const edge = Math.min(previewEdge(), Math.max(640, Math.max(s.canvasPx.width, s.canvasPx.height) || 1280));
+  return {
+    session: sid,
+    options: {
+      adjustments: s.sidecar.adjustments,
+      process_version: 2,
+      no_film: bypassFilm,
+      geometry: canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
+      source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT,
+      display: s.displaySpace,
+      generation: gen,
+      long_edge: edge,
+    },
+    current: () => {
+      const current = get();
+      return current.engineSession === sid && current.displaySpace === s.displaySpace &&
+        current.sidecar.adjustments === s.sidecar.adjustments && current.sidecar.geometry === s.sidecar.geometry &&
+        current.sidecar.params === s.sidecar.params && current.sidecar.decode === s.sidecar.decode &&
+        frameImages.print === frame && renderScheduler.isCurrent(gen) && linearViewportEligible(current);
+    },
+  };
+}
+
+export function registerLinearViewport(request: LinearViewportRequest, draw: DrawLinearGrade,
+                                       sample: () => Promise<HostImage>): () => void {
+  const entry = { request, draw, sample };
+  linearViewport = entry;
+  return () => { if (linearViewport === entry) linearViewport = undefined; };
+}
+
+/** Arm one readback for the opt-in verification bridge. */
+export function sampleNextLinearCommit(receive: (sample: LinearDraftSample) => void): void {
+  if (!linearGesture?.request.current()) throw new Error('There is no current linear viewport gesture');
+  sampleOnLinearCommit = receive;
+}
+
+export function linearGradeActive(): boolean {
+  return !!linearGesture?.request.current();
+}
+
+export function previewLinearAdjustment(update: (a: Adjustments) => Adjustments, inputAt: number): boolean {
+  const viewport = linearViewport;
+  if (!viewport?.request.current() || renderScheduler.inFlight || originalInFlight ||
+      renderScheduler.decodePending() || (linearGesture && linearGesture !== viewport)) return false;
+  if (!viewport.draw(update(get().sidecar.adjustments), inputAt)) return false;
+  if (!linearGesture) {
+    foregroundWork();
+    renderScheduler.clearFull();
+    renderScheduler.clearZoomDetail();
+    renderScheduler.clearLocalFull();
+  }
+  linearGesture = viewport;
+  return true;
+}
+
+export function commitLinearAdjustment(update: (a: Adjustments) => Adjustments): void {
+  const gesture = linearGesture;
+  const receiver = sampleOnLinearCommit;
+  linearGesture = undefined;
+  sampleOnLinearCommit = undefined;
+  if (!gesture) {
+    commitAdjustments();
+    return;
+  }
+  if (!gesture.request.current()) {
+    commitAdjustments();
+    resumePreviewsWhenIdle();
+    return;
+  }
+  // The slider created its undo boundary at pointer-down. Freeze only the
+  // released value, then confirm it on the host at the draft's target size.
+  setAdjustments(update, { coalesce: true, longEdge: gesture.request.options.long_edge });
+  if (receiver) receiver({ session: gesture.request.session, options: gesture.request.options, image: gesture.sample() });
+  resumePreviewsWhenIdle();
 }
 
 function scheduleFull() {

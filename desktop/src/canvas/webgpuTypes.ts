@@ -13,6 +13,7 @@ export const GPU_TEXTURE_USAGE = {
   COPY_SRC: 0x0001,
   COPY_DST: 0x0002,
   TEXTURE_BINDING: 0x0004,
+  STORAGE_BINDING: 0x0008,
   RENDER_ATTACHMENT: 0x0010,
 } as const;
 
@@ -129,7 +130,11 @@ export interface GpuQueueLike {
 
 export interface GpuDeviceLike {
   readonly queue: GpuQueueLike;
-  readonly limits: { readonly maxTextureDimension2D: number };
+  readonly limits: {
+    readonly maxTextureDimension2D: number;
+    readonly maxStorageBufferBindingSize?: number;
+    readonly maxBufferSize?: number;
+  };
   readonly lost?: Promise<{ reason?: string; message?: string }>;
   createShaderModule(descriptor: { code: string }): GpuShaderModuleLike;
   createBuffer(descriptor: { size: number; usage: number }): GpuBufferLike;
@@ -172,6 +177,8 @@ export interface GpuDeviceLike {
     layout: GpuPipelineLayoutLike | 'auto';
     compute: { module: GpuShaderModuleLike; entryPoint: string };
   }): GpuComputePipelineLike;
+  pushErrorScope?(filter: 'validation' | 'out-of-memory' | 'internal'): void;
+  popErrorScope?(): Promise<{ message: string } | null>;
   createCommandEncoder(): GpuCommandEncoderLike;
   destroy(): void;
 }

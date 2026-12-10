@@ -1,0 +1,215 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { execFileSync } from 'node:child_process';
+
+function gpuMemory() {
+  try {
+    const [name, used] = execFileSync('nvidia-smi', ['--query-gpu=name,memory.used', '--format=csv,noheader,nounits'], {
+      encoding: 'utf8', timeout: 2000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim().split('\n')[0].split(',');
+    return { name: name.trim(), usedMiB: Number(used) };
+  } catch {
+    return null;
+  }
+}
+
+export async function runLinearView(page, photo, timeout, { masked = false } = {}) {
+  await page.evaluate(async ({ photo, timeout }) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    await bridge.waitForHostReady(timeout);
+    bridge.setSettings({ parametersTab: 'postDev', previewLongEdge: 2560 });
+    await bridge.openPaths([photo]);
+    await bridge.waitForRender(0, timeout);
+  }, { photo, timeout });
+  await page.waitForFunction(() => {
+    const state = globalThis.__CLEARROLL_TEST__.getState();
+    return state.frameKind === 'raw' && state.nativeSize?.width * state.nativeSize?.height >= 44e6;
+  }, null, { timeout });
+  const input = await page.evaluate(async (timeout) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const opened = bridge.getState();
+    bridge.setProcessVersion(2);
+    bridge.showModule('develop');
+    await bridge.waitForRender(opened.imageVersion, timeout);
+    return opened.nativeSize;
+  }, timeout);
+  if (masked) {
+    await page.evaluate(async (timeout) => {
+      const bridge = globalThis.__CLEARROLL_TEST__;
+      const prototype = globalThis.GPUCanvasContext.prototype;
+      const configure = prototype.configure;
+      let p3 = false;
+      prototype.configure = function (options) {
+        const result = configure.call(this, options);
+        if (options.colorSpace === 'display-p3') p3 = true;
+        return result;
+      };
+      let version = bridge.getState().imageVersion;
+      try {
+        bridge.setSettings({ previewGamut: 'display-p3' });
+        bridge.setGeometry({ crop: { x: 0.06, y: 0.1, width: 0.85, height: 0.78 }, quarterTurns: 1, angle: 2, flipV: true });
+        bridge.applyCrop();
+        await bridge.waitForRender(version, timeout);
+      } finally {
+        prototype.configure = configure;
+      }
+      if (!p3) throw new Error('The masked viewport did not configure a Display P3 swapchain');
+      version = bridge.getState().imageVersion;
+      bridge.addLocalMask('linear', { exposure: -0.55, x0: 0.3, y0: 0.5, x1: 0.7, y1: 0.5 });
+      await bridge.waitForRender(version, timeout);
+    }, timeout);
+  }
+
+  const slider = page.getByTestId('adj-exposure').getByRole('slider');
+  await slider.scrollIntoViewIfNeeded({ timeout });
+  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.linearViewportState().linearPreview !== null, null, { timeout });
+  const box = await slider.boundingBox();
+  if (!box) throw new Error('Exposure slider is not visible');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const before = await page.evaluate(() => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const gpuBuffer = globalThis.GPUBuffer.prototype;
+    const queue = globalThis.GPUQueue.prototype;
+    const originalMap = gpuBuffer.mapAsync;
+    const originalSubmit = queue.submit;
+    const probe = { maps: 0, completed: 0, stop: false };
+    gpuBuffer.mapAsync = function (...args) {
+      if (!probe.stop) probe.maps++;
+      return originalMap.apply(this, args);
+    };
+    queue.submit = function (...args) {
+      originalSubmit.apply(this, args);
+      if (!probe.stop) void this.onSubmittedWorkDone().then(() => {
+        if (!probe.stop) probe.completed++;
+      });
+    };
+    globalThis.__linearViewProbe = probe;
+    return { ...bridge.linearViewportState(), version: bridge.getState().imageVersion, exposure: bridge.getFullSidecar().adjustments.exposure };
+  });
+  const vramBefore = gpuMemory();
+  const started = performance.now();
+  await page.mouse.down();
+  let step = 0;
+  while (performance.now() - started < 3000) {
+    const x = box.x + box.width * (0.55 + 0.18 * Math.sin(step++ * 0.2));
+    await page.mouse.move(x, box.y + box.height / 2);
+    await delay(12);
+  }
+  await page.mouse.move(box.x + box.width * 0.625, box.y + box.height / 2);
+  await delay(40);
+  const elapsed = performance.now() - started;
+  const dragged = await page.evaluate(() => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const { maps, completed } = globalThis.__linearViewProbe;
+    globalThis.__linearViewProbe.stop = true;
+    return { ...bridge.linearViewportState(), maps, completed, exposure: bridge.getFullSidecar().adjustments.exposure };
+  });
+  const hostRequests = dragged.renderRequests - before.renderRequests;
+  const submitted = dragged.linearDrawCount - before.linearDrawCount;
+  const vramAfter = gpuMemory();
+  if (hostRequests || dragged.maps || dragged.exposure !== before.exposure || submitted < 10) {
+    await page.mouse.up();
+    throw new Error(`Drag gate failed: ${JSON.stringify({ hostRequests, maps: dragged.maps, submitted, completed: dragged.completed, beforeExposure: before.exposure, exposure: dragged.exposure })}`);
+  }
+
+  // Arm capture for pointer-up so the readback starts after the drag commits.
+  await page.evaluate(() => globalThis.__CLEARROLL_TEST__.captureLinearViewport());
+  await page.mouse.up();
+  const confirmation = await page.evaluate(async ({ version, timeout }) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const presented = await bridge.waitForRender(version, timeout);
+    return { presented: presented.imageVersion, exposure: bridge.getFullSidecar().adjustments.exposure, diff: await bridge.compareLinearViewport() };
+  }, { version: before.version, timeout });
+  if (confirmation.exposure === before.exposure || confirmation.diff.maxByteDelta > 1 ||
+      confirmation.diff.maxCodeDelta > 32 || confirmation.diff.meanCodeDelta > 0.25) {
+    throw new Error(`Host confirmation failed: ${JSON.stringify(confirmation)}`);
+  }
+  const latencies = dragged.recentLinearDraws.slice(-submitted).map((draw) => draw.inputMs).sort((a, b) => a - b);
+  return {
+    source: input, elapsedMs: elapsed, renderRequestsDuringDrag: hostRequests, pixelMapsDuringDrag: dragged.maps,
+    submitted, completed: dragged.completed, completedFps: dragged.completed * 1000 / elapsed,
+    inputToSubmitP95Ms: latencies[Math.ceil(latencies.length * 0.95) - 1],
+    viewport: before.linearPreview, vramBefore, vramAfter, ...confirmation,
+  };
+}
+
+export async function runLinearViewFallback(page, photo, timeout) {
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis.Navigator.prototype, 'gpu', { configurable: true, get: () => undefined });
+  });
+  await page.reload();
+  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__ !== undefined, null, { timeout });
+  const before = await page.evaluate(async ({ photo, timeout }) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    await bridge.waitForHostReady(timeout);
+    await bridge.openPaths([photo]);
+    await bridge.waitForRender(0, timeout);
+    bridge.setSettings({ parametersTab: 'postDev' });
+    bridge.showModule('develop');
+    bridge.setProcessVersion(2);
+    return bridge.getFullSidecar().adjustments.exposure;
+  }, { photo, timeout });
+  await page.waitForFunction(async () => (await globalThis.__CLEARROLL_TEST__.getTelemetry()).telemetry.renderer?.backend === 'webgl2', null, { timeout });
+  const slider = page.getByTestId('adj-exposure').getByRole('slider');
+  await slider.scrollIntoViewIfNeeded({ timeout });
+  const box = await slider.boundingBox();
+  if (!box) throw new Error('Exposure slider is not visible in WebGL2');
+  const beforeRender = await page.evaluate(() => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    return { version: bridge.getState().imageVersion, requests: bridge.linearViewportState().renderRequests };
+  });
+  await page.mouse.move(box.x + box.width * (before > 0 ? 0.375 : 0.625), box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  const result = await page.evaluate(async ({ version, timeout, requests }) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    await bridge.waitForRender(version, timeout);
+    return { exposure: bridge.getFullSidecar().adjustments.exposure, processVersion: bridge.getState().sidecarVersion.processVersion,
+      requests: bridge.linearViewportState().renderRequests - requests,
+      linearDraws: bridge.linearViewportState().linearDrawCount };
+  }, { ...beforeRender, timeout });
+  if (result.processVersion !== 2 || !result.requests || result.exposure === before || result.linearDraws) {
+    throw new Error(`Native fallback failed: ${JSON.stringify(result)}`);
+  }
+  return result;
+}
+
+export async function verifyStaleLinearFrame(page, timeout) {
+  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.linearViewportState().linearPreview !== null, null, { timeout });
+  return page.evaluate(async (timeout) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const original = globalThis.fetch;
+    const before = bridge.linearViewportState().staleDrops;
+    const version = bridge.getState().imageVersion;
+    let release;
+    let ready;
+    const captured = new Promise((resolve) => { ready = resolve; });
+    const blocked = new Promise((resolve) => { release = resolve; });
+    globalThis.fetch = async (url, ...args) => {
+      const response = await original(url, ...args);
+      if (String(url).includes('spkframe')) {
+        globalThis.fetch = original;
+        ready();
+        await blocked;
+      }
+      return response;
+    };
+    let timer;
+    try {
+      bridge.setExposure(-0.625);
+      await Promise.race([captured, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('No obsolete host frame to delay')), timeout);
+      })]);
+      bridge.setExposure(1.125);
+      release();
+      await bridge.waitForRender(version, timeout);
+      const staleDrops = bridge.linearViewportState().staleDrops - before;
+      const exposure = bridge.getFullSidecar().adjustments.exposure;
+      if (!staleDrops || exposure !== 1.125) throw new Error('The delayed frame was not rejected');
+      return { staleDrops, exposure };
+    } finally {
+      clearTimeout(timer);
+      globalThis.fetch = original;
+      release();
+    }
+  }, timeout);
+}

@@ -12,6 +12,8 @@ import type {
   HelloResult,
   HostState,
   ImageInfo,
+  LinearPrintResult,
+  LinearViewPlanResult,
   OpenResult,
   ParamsSchema,
   PrefetchItem,
@@ -30,9 +32,11 @@ import type {
 import { browserTransport } from './browserShim';
 import { tauriTransport } from './tauriTransport';
 import { HostCallError, inTauri, type Transport } from './transport';
-import { wireAdjustments, type Adjustments } from '@shared/adjustments';
+import { wireAdjustments } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
+import type { LinearPreviewInput } from '@shared/linearViewport';
+import type { RenderViewOptions } from '../ports/host';
 import type { HalfFramePair } from '@shared/pair';
 
 export { HostCallError };
@@ -174,18 +178,51 @@ export class Host {
     return (await this.call<Record<string, unknown>>('scene_latitude', { session, request, ...snapshot })).result;
   }
 
-  async renderView(session: string, tier: Tier, opts: {
-    adjustments: Adjustments; geometry: Geometry; display: 'srgb' | 'display-p3'; generation: number; long_edge?: number;
-    source_geometry?: Geometry;
-    trace_id?: string;
-    process_version?: number;
-    params?: WireParams;
-    progress_id?: string;
-    no_film?: boolean;
-    format?: 'rgba8' | 'rgba16';
-    export_intent?: boolean;
-    color_space?: TargetColorSpace;
-  }): Promise<RenderReply> {
+  async prepareLinearPreview(session: string, opts: RenderViewOptions, isCurrent: () => boolean): Promise<LinearPreviewInput> {
+    const params = { ...structuredClone(opts), session, tier: 'live', adjustments: wireAdjustments(opts.adjustments) };
+    const print = await this.call<LinearPrintResult>('render_linear_print', params, 180_000);
+    const { image } = print.result;
+    if (!isCurrent() || print.result.generation !== opts.generation) throw new Error('Superseded linear print');
+    if (print.result.process_version !== 2 || image.format !== 'rgb32f' || !image.linear ||
+        image.color_space !== 'ProPhoto RGB' || image.width <= 0 || image.height <= 0 ||
+        !Number.isSafeInteger(image.width) || !Number.isSafeInteger(image.height) ||
+        image.row_bytes !== image.width * 12 || print.payload.byteLength !== image.row_bytes * image.height) {
+      throw new HostCallError('render_linear_print', 'internal', 'invalid linear print payload');
+    }
+    const plan = await this.call<LinearViewPlanResult>('prepare_linear_view', {
+      ...params, print_width: image.width, print_height: image.height,
+    }, 180_000);
+    const header = plan.result;
+    if (!isCurrent() || header.generation !== opts.generation) throw new Error('Superseded linear viewport');
+    const { transform, geometry, cmax_bytes, layer_count, layer_bytes, mask_bytes } = header;
+    const { gamut_compress: gamut } = transform;
+    const final = geometry.at(-1) ?? image;
+    const display = transform.target_color_space === 'Display P3' ? 'display-p3' : 'srgb';
+    if (transform.target_cctf_mode !== 0 || display !== opts.display || gamut.algorithm !== 'cam16ucs' ||
+        header.width !== final.width || header.height !== final.height ||
+        cmax_bytes <= 0 || cmax_bytes !== gamut.cmax_rows * gamut.cmax_cols * 4 ||
+        layer_count < 0 || layer_count > 16 || layer_bytes !== layer_count * 24 * 4 ||
+        mask_bytes < (layer_count ? 4 : 0) || mask_bytes % 4 ||
+        plan.payload.byteLength !== cmax_bytes + layer_bytes + mask_bytes) {
+      throw new HostCallError('prepare_linear_view', 'internal', 'invalid linear viewport plan');
+    }
+    const maskOffset = cmax_bytes + layer_bytes;
+    return {
+      width: image.width, height: image.height, pixels: print.payload, geometry,
+      local: layer_count ? {
+        count: layer_count,
+        layers: plan.payload.subarray(cmax_bytes, maskOffset),
+        masks: plan.payload.subarray(maskOffset),
+      } : undefined,
+      target: {
+        display, matrix: transform.matrix, toXyz: gamut.m_to_xyz, toRgb: gamut.m_to_rgb,
+        constants: gamut.k, rows: gamut.cmax_rows, columns: gamut.cmax_cols,
+        lightness: gamut.lightness_compression_active, cmax: plan.payload.subarray(0, cmax_bytes),
+      },
+    };
+  }
+
+  async renderView(session: string, tier: Tier, opts: RenderViewOptions): Promise<RenderReply> {
     const t0 = performance.now();
     const snapshot = structuredClone(opts);
     const state = this.cachedReadyState ?? await this.transport.state();

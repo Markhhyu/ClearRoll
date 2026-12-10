@@ -11,6 +11,7 @@ it('omits local paths, arguments, frame metadata and logs unless explicitly incl
 
 it('includes sanitized render pool, packs, and frontend telemetry in privacy-safe bundles', () => {
   const telemetry: TelemetrySnapshot = {
+    linearPreview: null, linearDrawCount: 0, recentLinearDraws: [],
     renderer: { backend: 'webgpu', displayPrecision: 'float16', hdrMode: 'extended', maxTexture: 16384, updatedAt: 1 },
     lastHistogramGpuAccelerated: true,
     gpuHistogramCount: 4,

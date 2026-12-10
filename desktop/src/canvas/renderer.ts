@@ -1,8 +1,12 @@
+import type { Adjustments } from '@shared/adjustments';
+import type { Geometry } from '@shared/geometry';
+import type { LinearPreviewInput } from '@shared/linearViewport';
 import type { DisplaySpace } from '@shared/protocol';
 import type { RgbaImage } from '../host/client';
 import { GLRenderer, type DrawState } from './glRenderer';
 import type { Histogram } from './histogram-core';
 import { WebGPURenderer } from './webgpuRenderer';
+import type { LinearPreview } from './linearPreview';
 
 export interface CanvasRenderer {
   readonly backend: 'webgpu' | 'webgl2';
@@ -17,6 +21,8 @@ export interface CanvasRenderer {
   setOriginal(img: RgbaImage | null): void;
   clear(width: number, height: number, surround: number): void;
   draw(s: DrawState): void;
+  prepareLinearPreview?(input: LinearPreviewInput): Promise<LinearPreview>;
+  drawLinearPreview?(state: DrawState, draft: LinearPreview, grade: Adjustments, geometry: Geometry): boolean;
   renderOutput(s: DrawState, width: number, height: number): Promise<Uint8Array | null> | Uint8Array | null;
   renderOutputWithHistogram?(
     s: DrawState,

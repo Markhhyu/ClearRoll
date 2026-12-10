@@ -332,8 +332,9 @@ the recipe omits the version. Hosts advertise available versions in
 writing outputs. Version 2 uses linear ProPhoto grading and a common target
 colour transform for preview, proof and delivery.
 The live viewport can acquire an RGB32F PV2 print with `render_linear_print`
-before post-develop grading. The renderer retains that input across edits
-until the film, print, source or live tier changes.
+before post-develop grading. `prepare_linear_view` supplies the matching
+geometry, local masks and display transform. For an active drag the viewport
+keeps the input resident, then sends the committed grade to the host.
 The additive reply fields and host memory counters are documented in the
 [host protocol](desktop/HOST-PROTOCOL.md#render-timing-trace_id).
 

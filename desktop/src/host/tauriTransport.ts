@@ -7,6 +7,12 @@ import type { HostState } from '@shared/protocol';
 import { unpackHostReply } from './frameReply';
 import { type RequestOptions, type Transport } from './transport';
 
+let renderRequests = 0;
+
+export function renderRequestCount(): number {
+  return renderRequests;
+}
+
 export function tauriTransport(): Transport {
   // listen() registers through async IPC. Do not read a startup snapshot
   // until registration finishes, or a ready event can fall into the gap.
@@ -14,6 +20,7 @@ export function tauriTransport(): Transport {
   return {
     kind: 'tauri',
     async request(method, params, opts: RequestOptions = {}) {
+      if (method === 'render' || method.startsWith('render_') || method === 'prepare_linear_view') renderRequests++;
       if (opts.payload) {
         const body = encodeFrame({ method, params, timeout_ms: opts.timeoutMs }, opts.payload);
         const buf = await invoke<ArrayBuffer>('host_request_upload', body);
