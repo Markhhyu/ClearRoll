@@ -8,13 +8,13 @@
 // characters, arrows and delete to a focused editable element. Ctrl/Alt
 // combinations and Return/Enter/Esc/Tab are not typing keys.
 
-import { makePair, setAdjustments, setGeometry, selectRelative, setOriginal, setTool, toggleCompare, undo, redo, zoomStep, zoomTo, zoomToFit, currentFitZoom, copySettings, pasteSettings, selectAllFrames, removeSelectedFrames, sessionStore, setPages, applyCrop, cancelCrop } from '../state/session';
+import { makePair, setAdjustments, setGeometry, selectRelative, setOriginal, setTool, toggleCompare, undo, redo, zoomStep, zoomTo, zoomToFit, currentFitZoom, copySettings, pasteSettings, selectAllFrames, removeSelectedFrames, sessionStore, setPages, applyCrop, cancelCrop, clearRetouchDraft, setRetouchActive } from '../state/session';
 import { BRUSH_RADIUS_MIN, BRUSH_SLIDER_MAX } from '@shared/localAdjust';
 import { turned } from '@shared/geometry';
 import { openDialog, openFilesDialog, openExport, restartHost } from './actions';
 import { settingsStore } from '../state/settings';
 import { platform } from '../platform';
-import { setFlag, setRating } from '../state/library';
+import { libraryStore, setFlag, setRating } from '../state/library';
 
 export interface KeyLike {
   key: string;
@@ -136,8 +136,13 @@ export function shortcutTable(): Record<string, Action> {
     arrowleft: () => selectRelative(-1),
     arrowright: () => selectRelative(1),
     // The picked frames leave the roll (Lightroom's Delete; the file stays).
-    // Only from the plain editor: not mid-crop, mid-pick or while placing a pair.
-    delete: () => { const s = sessionStore.getState(); if (s.tool === 'select' && !s.pairPlacing && !s.radialMaskId) void removeSelectedFrames(); },
+    // Only from the plain editor: not mid-crop, mid-pick, mid-mask or while placing a pair.
+    delete: () => {
+      const s = sessionStore.getState();
+      if (s.tool === 'select' && !s.pairPlacing && !s.radialMaskId && !s.brushMaskId && !s.retouchActive) {
+        void removeSelectedFrames();
+      }
+    },
     escape: () => {
       const s = sessionStore.getState();
       if (s.exportOpen && !s.batchExporting) setPages({ exportOpen: false });
@@ -146,7 +151,11 @@ export function shortcutTable(): Record<string, Action> {
       else if (s.shortcutsOpen) setPages({ shortcutsOpen: false });
       else if (s.historyOpen) setPages({ historyOpen: false });
       else if (s.tool === 'crop') cancelCrop();
-      else if (s.tool === 'neutral' || s.pairPlacing || s.radialMaskId) setTool('select');
+      else if (s.tool === 'neutral' || s.pairPlacing || s.radialMaskId || s.brushMaskId) setTool('select');
+      else if (s.retouchActive && !s.retouchBusy) {
+        if (s.retouchDraft.strokes.length > 0) clearRetouchDraft();
+        else setRetouchActive(false);
+      }
       else setOriginal(false);
     },
   };
@@ -162,6 +171,10 @@ export function webviewOwnsMenuKeys(userAgent = navigator.userAgent): boolean {
   return /Windows/i.test(userAgent);
 }
 
+const LIBRARY_GLOBAL_CHORDS = new Set([
+  'ctrl+q', 'ctrl+,', 'f11', 'ctrl+/', 'ctrl+o', 'ctrl+shift+o', 'ctrl+alt+r',
+]);
+
 export function installKeys(menuOwns: Set<string> = new Set()): () => void {
   const table = shortcutTable();
   const onKey = (e: KeyboardEvent) => {
@@ -171,7 +184,18 @@ export function installKeys(menuOwns: Set<string> = new Set()): () => void {
     // Pages over the editor take only their own keys (and Escape).
     const s = sessionStore.getState();
     const c = chord(e);
-    if ((s.exportOpen || s.settingsOpen || s.aboutOpen || s.shortcutsOpen || s.historyOpen) && c !== 'escape' && c !== '?' && c !== 'ctrl+/' && !c.startsWith('ctrl+')) return;
+    const modalOpen = s.exportOpen || s.settingsOpen || s.aboutOpen || s.shortcutsOpen || s.historyOpen;
+    // LibraryView owns its own keyboard shortcuts (0-5, P/X/U, Delete, arrows,
+    // Ctrl+A, Escape). Never leak editor shortcuts onto the hidden Develop frame.
+    if (libraryStore.getState().open) {
+      if (modalOpen && c === 'escape') {
+        e.preventDefault();
+        table.escape?.();
+        return;
+      }
+      if (!LIBRARY_GLOBAL_CHORDS.has(c)) return;
+    }
+    if (modalOpen && c !== 'escape' && c !== '?' && c !== 'ctrl+/' && !c.startsWith('ctrl+')) return;
     if (s.batchExporting && c !== 'f11') return;
     // A held Delete must not empty the roll one frame per repeat.
     if (e.repeat && c === 'delete') { e.preventDefault(); return; }

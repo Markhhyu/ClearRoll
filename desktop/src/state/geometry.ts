@@ -48,7 +48,7 @@ export interface GeometryActions {
 export function createGeometryActions<S extends GeometryActionState>(deps: GeometryActionDeps<S>): GeometryActions {
   function setGeometry(fn: (g: Geometry) => Geometry, opts: { coalesce?: boolean } = {}) {
     const s = deps.get();
-    if (s.pair) return; // a pair's holes are placed independently
+    if (s.pair || s.batchExporting) return; // a pair's holes are placed independently; batch export locks edits
     let next = fn(s.sidecar.geometry);
     if (s.nativeSize && edgeEffective(s.sidecar.params.filmEdge, s.gate))
       next = gateFramed(next, s.sidecar.params.filmEdge, s.nativeSize, (next.lockedRatio ?? 1) >= 1);
@@ -68,6 +68,7 @@ export function createGeometryActions<S extends GeometryActionState>(deps: Geome
 
   /** Commit the draft crop and return to normal editing. */
   function applyCrop() {
+    if (deps.get().batchExporting) return;
     if (deps.get().tool === 'crop') {
       deps.set({ autoLevelStatus: { phase: 'idle' } } as Partial<S>);
       deps.setTool('select');
@@ -77,7 +78,7 @@ export function createGeometryActions<S extends GeometryActionState>(deps: Geome
   /** Leave crop mode without keeping any of this session's crop/rotate edits. */
   function cancelCrop() {
     const s = deps.get();
-    if (s.tool !== 'crop') return;
+    if (s.batchExporting || s.tool !== 'crop') return;
     const snapshot = s.cropSnapshot;
     if (!snapshot) { deps.setTool('select'); return; }
     deps.set({
@@ -94,6 +95,7 @@ export function createGeometryActions<S extends GeometryActionState>(deps: Geome
 
   /** Restore the frame's original geometry (full frame, no rotation/flips). */
   function resetCropToOriginal() {
+    if (deps.get().batchExporting) return;
     setGeometry(() => GEOMETRY_DEFAULT);
     deps.set({ autoLevelStatus: { phase: 'idle' } } as Partial<S>);
     deps.setTool('select');

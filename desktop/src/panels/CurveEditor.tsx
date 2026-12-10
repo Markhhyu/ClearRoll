@@ -12,7 +12,7 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import { type Curve, type CurveChannel, evaluateCurve, insertPoint, movePoint, removePoint } from '@shared/adjustments';
-import { beginGesture, setAdjustments, shownAdjustments, useSession } from '../state/session';
+import { beginGesture, commitAdjustments, setAdjustments, shownAdjustments, useSession } from '../state/session';
 import { useHistogram } from '../canvas/output';
 import { t } from '../i18n';
 
@@ -78,14 +78,16 @@ export function CurveEditor({ channel, value, onChange, histogram = true }: {
     return { x: (e.clientX - r.left) / r.width, y: 1 - (e.clientY - r.top) / r.height };
   };
 
-  const commit = (fn: (c: Curve) => Curve, coalesce = false) => {
+  const commit = (fn: (c: Curve) => Curve, coalesce = false, full = false) => {
     if (onChangeRef.current) {
-      onChangeRef.current(fn(curveRef.current));
+      const next = fn(curveRef.current);
+      curveRef.current = next;
+      onChangeRef.current(next);
       return;
     }
     setAdjustments(
       (a) => ({ ...a, curves: { ...a.curves, [channel]: fn(a.curves[channel]) } }),
-      coalesce ? { coalesce: true } : undefined,
+      { ...(coalesce ? { coalesce: true } : {}), full },
     );
   };
 
@@ -97,7 +99,7 @@ export function CurveEditor({ channel, value, onChange, histogram = true }: {
     const pending = pendingMoveRef.current;
     if (!pending) return;
     pendingMoveRef.current = null;
-    commit((c) => movePoint(c, pending.index, pending.x, pending.y), true);
+    commit((c) => movePoint(c, pending.index, pending.x, pending.y), true, false);
   };
 
   useEffect(() => () => {
@@ -161,7 +163,8 @@ export function CurveEditor({ channel, value, onChange, histogram = true }: {
           let i = near(p);
           if (i < 0) {
             const r = insertPoint(curveRef.current, p.x, p.y);
-            commit(() => r.curve);
+            curveRef.current = r.curve;
+            commit(() => r.curve, false, false);
             i = r.index;
           }
           drag.current = i;
@@ -195,22 +198,26 @@ export function CurveEditor({ channel, value, onChange, histogram = true }: {
               rafRef.current = null;
             }
             pendingMoveRef.current = null;
-            commit((c) => removePoint(c, i));
+            commit((c) => removePoint(c, i), false, true);
+            if (!onChangeRef.current) commitAdjustments();
             return;
           }
           flushPendingMove();
+          if (!onChangeRef.current) commitAdjustments();
         }}
         onLostPointerCapture={() => {
+          const wasDragging = drag.current !== null;
           drag.current = null;
           rectRef.current = null;
           flushPendingMove();
+          if (wasDragging && !onChangeRef.current) commitAdjustments();
         }}
         onDoubleClick={(e) => {
           rectRef.current = null;
           const i = near(at(e as unknown as React.PointerEvent));
           if (i >= 0) {
             beginGesture();
-            commit((c) => removePoint(c, i));
+            commit((c) => removePoint(c, i), false, true);
           }
         }}
       >

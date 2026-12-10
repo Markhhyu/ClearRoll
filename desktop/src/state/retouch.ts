@@ -72,10 +72,13 @@ interface RetouchDeps {
   invalidateView(): void;
   clearMaskEditing(): void;
   selectTool(): void;
+  onRetouchApplied?: () => void;
   translateMessage(msg: string): string;
 }
 
 export function createRetouchActions(deps: RetouchDeps) {
+  let activeOpToken = 0;
+
   function errorText(e: unknown): string {
     if (e instanceof HostCallError) return `${deps.translateMessage(e.message)} (${e.code})`;
     if (e instanceof Error) return deps.translateMessage(e.message);
@@ -86,11 +89,11 @@ export function createRetouchActions(deps: RetouchDeps) {
     const s = deps.get();
     if (active) {
       if (s.pair || !s.selection || !s.engineSession || s.batchExporting) return;
-      const changed = !s.retouchActive;
+      if (s.retouchActive) return;
       deps.clearMaskEditing();
       deps.selectTool();
       deps.set({ retouchActive: true, showingOriginal: false, comparing: false, retouchError: null });
-      if (changed && !s.sidecar.noFilm) {
+      if (!s.sidecar.noFilm) {
         deps.invalidateView();
         deps.requestPrint();
       }
@@ -191,6 +194,7 @@ export function createRetouchActions(deps: RetouchDeps) {
       strokes: s.retouchDraft.strokes,
     });
 
+    const token = ++activeOpToken;
     const progressId = `retouch-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
     deps.set({
       retouchBusy: true,
@@ -223,7 +227,12 @@ export function createRetouchActions(deps: RetouchDeps) {
       const [wireOp] = wireRetouchOps([op]);
       await api.retouchApply(session, wireOp!, wireRetouchOps(existing), progressId);
       const cur = deps.get();
-      if (cur.selection !== selection || cur.engineSession !== session) return;
+      if (cur.selection !== selection || cur.engineSession !== session) {
+        if (token === activeOpToken && cur.retouchBusy) {
+          deps.set({ retouchBusy: false, retouchProgress: null, retouchActiveProgressId: null });
+        }
+        return;
+      }
 
       deps.pushUndo();
       const nextOps = [...(cur.sidecar.retouch ?? []), op];
@@ -236,17 +245,25 @@ export function createRetouchActions(deps: RetouchDeps) {
         retouchError: null,
         status: tz('Object removed non-destructively.', '已完成非破坏性消除。'),
       });
+      deps.onRetouchApplied?.();
       deps.scheduleSave();
       deps.invalidateView();
       deps.requestPrint();
     } catch (e) {
-      if (deps.get().engineSession === session) {
+      const cur = deps.get();
+      if (cur.engineSession === session) {
         deps.set({
           retouchBusy: false,
           retouchProgress: null,
           retouchActiveProgressId: null,
           retouchError: errorText(e),
           status: tz('Retouch failed.', '消除失败。'),
+        });
+      } else if (token === activeOpToken && cur.retouchBusy) {
+        deps.set({
+          retouchBusy: false,
+          retouchProgress: null,
+          retouchActiveProgressId: null,
         });
       }
     } finally {
@@ -257,6 +274,7 @@ export function createRetouchActions(deps: RetouchDeps) {
   async function commitOpsList(nextOps: RetouchOp[]): Promise<void> {
     const s = deps.get();
     if (s.retouchBusy || s.pair || !s.selection || !s.engineSession || s.batchExporting) return;
+    const token = ++activeOpToken;
     const session = s.engineSession;
     const selection = s.selection;
     deps.set({ retouchBusy: true, retouchProgress: null, retouchActiveProgressId: null, retouchError: null });
@@ -264,7 +282,12 @@ export function createRetouchActions(deps: RetouchDeps) {
       const api = hostPort();
       await api.retouchSync?.(session, wireRetouchOps(nextOps));
       const cur = deps.get();
-      if (cur.selection !== selection || cur.engineSession !== session) return;
+      if (cur.selection !== selection || cur.engineSession !== session) {
+        if (token === activeOpToken && cur.retouchBusy) {
+          deps.set({ retouchBusy: false, retouchProgress: null, retouchActiveProgressId: null });
+        }
+        return;
+      }
 
       deps.pushUndo();
       deps.set({
@@ -277,12 +300,16 @@ export function createRetouchActions(deps: RetouchDeps) {
         retouchActiveProgressId: null,
         retouchError: null,
       });
+      deps.onRetouchApplied?.();
       deps.scheduleSave();
       deps.invalidateView();
       deps.requestPrint();
     } catch (e) {
-      if (deps.get().engineSession === session) {
+      const cur = deps.get();
+      if (cur.engineSession === session) {
         deps.set({ retouchBusy: false, retouchProgress: null, retouchActiveProgressId: null, retouchError: errorText(e) });
+      } else if (token === activeOpToken && cur.retouchBusy) {
+        deps.set({ retouchBusy: false, retouchProgress: null, retouchActiveProgressId: null });
       }
     }
   }

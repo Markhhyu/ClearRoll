@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const mark = vi.hoisted(() => ({
+  libraryStore: { getState: () => ({ open: false }) },
   setRating: vi.fn(async () => {}),
   setFlag: vi.fn(async () => {}),
   setColorLabel: vi.fn(async () => {}),

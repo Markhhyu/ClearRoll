@@ -171,6 +171,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onLostPointerCapture={onPointerUp}
         onDoubleClick={() => {
           if (disabled) return;
           beginGesture();
@@ -217,6 +218,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
             beginGesture();
             const v = clamp(value + (e.key === 'ArrowUp' ? step : -step), lo, hi);
             onChange(v);
+            onCommit?.(v);
             setText(null); // the owner may clamp to a solved admissible window
           }
         }}

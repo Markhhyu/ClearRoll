@@ -25,9 +25,10 @@ const HUE_WEDGES = Array.from({ length: 36 }, (_, i) => {
   };
 });
 
-export function HueWheel({ zone, onChange }: {
+export function HueWheel({ zone, onChange, onCommit }: {
   zone: ColorZone;
   onChange: (z: Partial<ColorZone>, coalesce?: boolean) => void;
+  onCommit?: () => void;
 }) {
   const ref = useRef<SVGSVGElement>(null);
   const knobRef = useRef<SVGCircleElement>(null);
@@ -36,9 +37,11 @@ export function HueWheel({ zone, onChange }: {
   const rafRef = useRef<number | null>(null);
   const pendingRef = useRef<{ hue: number; saturation: number } | null>(null);
   const onChangeRef = useRef(onChange);
+  const onCommitRef = useRef(onCommit);
   useEffect(() => {
     onChangeRef.current = onChange;
-  }, [onChange]);
+    onCommitRef.current = onCommit;
+  }, [onChange, onCommit]);
 
   const ensureRect = (): CachedRect => {
     if (!rectRef.current && ref.current) {
@@ -125,11 +128,14 @@ export function HueWheel({ zone, onChange }: {
           draggingRef.current = false;
           rectRef.current = null;
           flushPending();
+          onCommitRef.current?.();
         }}
         onLostPointerCapture={() => {
+          const wasDragging = draggingRef.current;
           draggingRef.current = false;
           rectRef.current = null;
           flushPending();
+          if (wasDragging) onCommitRef.current?.();
         }}
         style={{ cursor: 'crosshair', touchAction: 'none' }}
       >

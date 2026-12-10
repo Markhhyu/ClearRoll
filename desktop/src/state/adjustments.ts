@@ -38,6 +38,7 @@ export function createAdjustmentActions<S extends AdjustmentActionState>(deps: A
   function setAdjustments(fn: (a: Adjustments) => Adjustments,
                           opts: { coalesce?: boolean; full?: boolean; longEdge?: number; render?: boolean } = {}) {
     const s = get();
+    if (s.batchExporting) return;
     if (s.pair && s.pairLayer !== 'film' && s.pair[s.pairLayer]) {
       const side = s.pairLayer, next = fn(shownAdjustments(s));
       deps.updatePair((p) => ({ ...p, [side]: { ...p[side]!, adjustments: next } })); return;

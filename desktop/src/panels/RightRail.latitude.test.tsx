@@ -77,7 +77,10 @@ it('adds a brush layer and opens its paint mode', async () => {
   expect(brush.strokes).toEqual([]);
   expect(sessionStore.getState().brushMaskId).toBe(brush.id);
   expect(div.querySelector('[data-testid=local-brush-place]')).not.toBeNull();
-  const erase = div.querySelector('[role=checkbox][aria-label=Erase]')!;
+  // Brush layers already expose "Brush softness" bound to feather; hide duplicate generic Feather slider.
+  expect(div.querySelector('[data-testid=local-feather]')).toBeNull();
+  const erase = div.querySelector('[data-testid=local-brush-erase]')!;
+  expect(erase.getAttribute('role')).toBe('switch');
   await act(async () => { erase.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
   const updated = (sessionStore.getState().sidecar.adjustments.local ?? []).find((l) => l.id === brush.id)!;
   expect(updated.brushErase).toBe(true);
