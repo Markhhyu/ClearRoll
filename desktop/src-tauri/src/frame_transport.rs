@@ -84,6 +84,7 @@ struct Slot {
     id: u64,
     payload: FramePayload,
     inserted_at: Instant,
+    retain_for_cache: bool,
 }
 
 struct TransportState {
@@ -114,6 +115,10 @@ impl FrameTransport {
     }
 
     pub fn insert(&self, payload: impl Into<FramePayload>) -> u64 {
+        self.insert_with_policy(payload, true)
+    }
+
+    pub fn insert_with_policy(&self, payload: impl Into<FramePayload>, retain_for_cache: bool) -> u64 {
         let payload = payload.into();
         let incoming_len = payload.len();
         let now = Instant::now();
@@ -154,7 +159,7 @@ impl FrameTransport {
                 }
             }
         }
-        slots.insert(id, Slot { id, payload, inserted_at: now });
+        slots.insert(id, Slot { id, payload, inserted_at: now, retain_for_cache });
         id
     }
 
@@ -170,7 +175,7 @@ impl FrameTransport {
         // Materialize outside the global mutex so large SHM copies (up to
         // 144 MiB) do not block concurrent `insert` / `take` calls.
         let bytes = slot.payload.into_vec();
-        if bytes.len() >= PROTOCOL_THRESHOLD_BYTES {
+        if slot.retain_for_cache && bytes.len() >= PROTOCOL_THRESHOLD_BYTES {
             let retained = Arc::new(bytes.clone());
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.recent_served.retain(|(_, _, ts)| now.saturating_duration_since(*ts) < RETAINED_TTL);
@@ -274,5 +279,18 @@ mod tests {
         let b3 = transport.take_retained(id3).expect("id3 retained");
         assert_eq!(b3[0], 0x33);
         assert!(transport.take_retained(id3).is_none());
+    }
+
+    #[test]
+    fn skips_retained_clone_when_retain_for_cache_is_false() {
+        let transport = FrameTransport::new();
+        let live_id = transport.insert_with_policy(vec![0xABu8; PROTOCOL_THRESHOLD_BYTES], false);
+        let taken = transport.take(live_id).expect("live payload");
+        assert_eq!(taken.len(), PROTOCOL_THRESHOLD_BYTES);
+        assert_eq!(taken[0], 0xAB);
+        // Live frames must not allocate a retained duplicate in `recent_served`.
+        assert!(transport.take_retained(live_id).is_none());
+        let guard = transport.state.lock().unwrap();
+        assert!(guard.recent_served.is_empty());
     }
 }
