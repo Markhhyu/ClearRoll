@@ -224,6 +224,14 @@ describe('sidecar', () => {
     expect(sidecarProcessVersion(roundTripped)).toBe(2);
   });
 
+  it('renders and saves PV2 when supported by the selected host', () => {
+    const sidecar = decodeSidecar({ processVersion: 2 });
+    expect(renderProcessVersion(sidecar, [1, 2])).toBe(2);
+    expect(canSaveSidecar(sidecar, [1, 2])).toBe(true);
+    expect(() => renderProcessVersion(sidecar, [1])).toThrow(/process version/);
+    expect(canSaveSidecar(sidecar, [1])).toBe(false);
+  });
+
   it('renders and saves legacy sidecars but refuses unsupported or malformed process versions', () => {
     for (const raw of [{}, { processVersion: 1 }]) {
       const sidecar = decodeSidecar(raw);

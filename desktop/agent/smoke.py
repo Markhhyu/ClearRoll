@@ -71,6 +71,19 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
                 refused = root/'unsupported.jpg'
                 assert tool('preview_image',{'path':str(image),'output':str(refused)})['isError']
                 assert not refused.exists() and sidecar.read_bytes() == future_bytes
+                linear = json.loads(saved)
+                linear['processVersion'] = 2
+                sidecar.write_text(json.dumps(linear), encoding='utf-8')
+                linear_bytes = sidecar.read_bytes()
+                linear_preview = root/'linear-mcp.jpg'
+                good('preview_image', {'path': str(image), 'output': str(linear_preview), 'long_edge': 64})
+                assert linear_preview.read_bytes()[:2] == b'\xff\xd8'
+                cli_preview = root/'linear-cli.jpg'
+                cli('preview', str(image), '-o', str(cli_preview), '--long-edge', '64')
+                assert cli_preview.read_bytes()[:2] == b'\xff\xd8'
+                linear_export = good('export_image', {'path': str(image), 'folder': str(root/'linear-export')})
+                assert len(linear_export['files']) == 1 and Path(linear_export['files'][0]).is_file()
+                assert sidecar.read_bytes() == linear_bytes
                 sidecar.write_bytes(saved)
                 good('process_image',{'path':str(image),'preview':False})
                 measured=good('measure_latitude',{'path':str(image)});assert 'medium'in measured and 'fit'in measured

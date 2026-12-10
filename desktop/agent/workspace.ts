@@ -19,7 +19,7 @@ import {
 } from '../src/shared/params';
 import type { HelloResult, OpenResult, ProbeResult, RenderViewResult } from '../src/shared/protocol';
 import { RENDER_PREFERENCES_DEFAULT, renderPreferences, type RenderPreferences } from '../src/shared/renderPreferences';
-import { canSaveSidecar, decodeSidecar, encodeSidecar, newSidecar, renderProcessVersion, type Sidecar } from '../src/shared/sidecar';
+import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar, renderProcessVersion, type Sidecar } from '../src/shared/sidecar';
 import { StockCatalog } from '../src/shared/stocks';
 import { decodeWire, isRawPath, WB_KELVIN } from '../src/shared/whiteBalance';
 import { setHost } from './host';
@@ -119,7 +119,7 @@ export class Workspace {
   }
 
   async ensureSession(sidecar: Sidecar, frame: FrameToExport, filmOnly = false) {
-    const process_version = renderProcessVersion(sidecar);
+    const process_version = renderProcessVersion(sidecar, this.hello?.process_versions ?? legacyProcessVersions);
     const noFilm = sidecar.noFilm && !filmOnly;
     if (noFilm && (this.pair || isPairPath(this.path) || sidecar.params.filmEdge.pair)) {
       throw new Refused('Developing without film simulation is unavailable for half-frame pairs. Enable film simulation.');
@@ -288,7 +288,9 @@ export class Workspace {
   }
 
   async save() {
-    if (!canSaveSidecar(this.sidecar)) throw new Refused('Unsupported sidecar or photograph process version. Update ClearRoll to save this photograph.');
+    if (!canSaveSidecar(this.sidecar, this.hello?.process_versions ?? legacyProcessVersions)) {
+      throw new Refused('Unsupported sidecar or photograph process version. Update ClearRoll to save this photograph.');
+    }
     await this.files.call('sidecar_save', { path: this.path, value: encodeSidecar(this.sidecar) });
   }
 
