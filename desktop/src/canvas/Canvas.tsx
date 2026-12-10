@@ -77,10 +77,12 @@ import {
   applyCrop,
   cancelCrop,
   setComparePosition,
+  setFrameInstant,
   setGeometry,
   setOriginal,
   setTool,
   setView,
+  useFrameInstant,
   useSession,
   resetCropToOriginal,
 } from '../state/session';
@@ -88,7 +90,7 @@ import { PillMenu } from '../controls/controls';
 import { histogramOf, type Histogram } from './histogram';
 import { hasOutputSubscribers, publishHistogram, publishOutput } from './output';
 import { useI18n } from '../i18n';
-import { settingsStore, useSettings } from '../state/settings';
+import { useSettings } from '../state/settings';
 import { resolveDisplaySpace } from '../image/colorSpace';
 import { watchDisplayProfile } from '../image/displayProfile';
 import { onFrameDrop } from '../windows/frameDrag';
@@ -161,22 +163,14 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const developing = useSession((s) => s.developing);
   const lastError = useSession((s) => s.lastError);
   const histogramVisible = useSettings((s) => s.histogramVisible);
-  const instantCardVisible = useSettings((s) => s.instantCardVisible);
-  const instantCaptionOn = useSettings((s) => s.instantCaption);
-  const instantCaptionText = useSettings((s) => s.instantCaptionText);
-  const instantCaptionDate = useSettings((s) => s.instantCaptionDate);
-  const instantCaptionFilm = useSettings((s) => s.instantCaptionFilm);
-  const instantCaptionShutter = useSettings((s) => s.instantCaptionShutter);
-  const instantCaptionAperture = useSettings((s) => s.instantCaptionAperture);
-  const instantCaptionIso = useSettings((s) => s.instantCaptionIso);
-  const instantCaptionDateStyle = useSettings((s) => s.instantCaptionDateStyle);
-  const instantDevelopment = useSettings((s) => s.instantDevelopment);
-  const instantGloss = useSettings((s) => s.instantGloss);
+  const { cardVisible: instantCardVisible, captionEnabled, captionText, captionFields,
+    development: instantDevelopment, gloss: instantGloss } = useFrameInstant();
   const instantPaper = useSettings((s) => s.instantPaper);
   const frameBorder = useSession((s) => s.sidecar.border);
   const borderPack = useSession((s) => s.sidecar.packs?.border);
   const cardPaper = useFramePaperStyle(frameBorder ?? (borderPack ? undefined : instantPaper), borderPack);
   const developmentRun = useSettings((s) => s.instantDevelopmentRun);
+  const handledDevelopmentRun = useRef(developmentRun);
   const [developPreview, setDevelopPreview] = useState(instantDevelopment);
   const developingPlayback = useRef(false);
   const selection = useSession((s) => s.selection);
@@ -206,32 +200,26 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const instantCard = instantCardVisible && cardPaper && instantFamily && !effectiveNoFilm && !showingOriginal && !comparing && !originalFallback
     && !batch && !exportOpen && !pair && !edgeEffective(params.filmEdge, gate, effectiveNoFilm)
     ? instantFamily : null;
-  const instantCaption = instantCard && instantCaptionOn
+  const instantCaption = instantCard && captionEnabled
     ? buildInstantCaption({
       date: metadata?.datetime_original,
       film: catalog.stock(params.filmStock)?.name ?? params.filmStock,
       shutterS: metadata?.shutter_s,
       aperture: metadata?.aperture,
       iso: metadata?.iso,
-      custom: instantCaptionText,
-    }, {
-      date: instantCaptionDate,
-      film: instantCaptionFilm,
-      shutter: instantCaptionShutter,
-      aperture: instantCaptionAperture,
-      iso: instantCaptionIso,
-      dateStyle: instantCaptionDateStyle,
-    })
+      custom: captionText,
+    }, captionFields)
     : '';
 
   // The slider sets a resting stage; "Develop again" plays it from blank
-  // paper. The animation is a canvas preview only until it lands on 1, where
-  // the setting is committed for the next export.
+  // paper. When it finishes, commit the setting only to the originating frame.
   useEffect(() => {
     if (!developingPlayback.current) setDevelopPreview(instantDevelopment);
-  }, [instantDevelopment]);
+  }, [instantDevelopment, selection]);
   useEffect(() => {
-    if (!developmentRun) return;
+    if (handledDevelopmentRun.current === developmentRun) return;
+    handledDevelopmentRun.current = developmentRun;
+    if (!selection) return;
     developingPlayback.current = true;
     const started = performance.now();
     const duration = 4500;
@@ -243,12 +231,12 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         raf = requestAnimationFrame(tick);
       } else {
         developingPlayback.current = false;
-        settingsStore.getState().set('instantDevelopment', 1);
+        setFrameInstant({ development: 1 }, selection);
       }
     };
     raf = requestAnimationFrame(tick);
     return () => { cancelAnimationFrame(raf); developingPlayback.current = false; };
-  }, [developmentRun]);
+  }, [developmentRun, instantDevelopment, selection]);
 
   useEffect(() => {
     const c = canvas.current;

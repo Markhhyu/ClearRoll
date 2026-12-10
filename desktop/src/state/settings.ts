@@ -23,6 +23,7 @@ import {
   type ThemeId,
 } from '@shared/theme';
 import type { AiEpPreference } from '@shared/protocol';
+import type { InstantOverrides } from '@shared/sidecar';
 
 export const AI_EP_PREFERENCES: readonly AiEpPreference[] = ['auto', 'dml', 'cuda', 'tensorrt', 'openvino', 'cpu'];
 export const AI_IDLE_TIMEOUT_OPTIONS: readonly number[] = [0, 30, 60, 120, 300, 600];
@@ -156,6 +157,25 @@ export const SETTINGS_DEFAULT: Settings = {
 };
 
 const KEY = 'ui2.settings';
+
+/** Saved photo overrides take precedence over the app's legacy instant defaults. */
+export function instantAppearanceFor(instant: InstantOverrides | undefined, settings: Settings) {
+  return {
+    cardVisible: instant?.cardVisible ?? settings.instantCardVisible ?? SETTINGS_DEFAULT.instantCardVisible,
+    captionEnabled: instant?.captionEnabled ?? settings.instantCaption ?? SETTINGS_DEFAULT.instantCaption,
+    captionText: instant?.captionText ?? settings.instantCaptionText ?? SETTINGS_DEFAULT.instantCaptionText,
+    captionFields: {
+      date: instant?.captionFields?.date ?? settings.instantCaptionDate ?? SETTINGS_DEFAULT.instantCaptionDate,
+      film: instant?.captionFields?.film ?? settings.instantCaptionFilm ?? SETTINGS_DEFAULT.instantCaptionFilm,
+      shutter: instant?.captionFields?.shutter ?? settings.instantCaptionShutter ?? SETTINGS_DEFAULT.instantCaptionShutter,
+      aperture: instant?.captionFields?.aperture ?? settings.instantCaptionAperture ?? SETTINGS_DEFAULT.instantCaptionAperture,
+      iso: instant?.captionFields?.iso ?? settings.instantCaptionIso ?? SETTINGS_DEFAULT.instantCaptionIso,
+      dateStyle: instant?.captionFields?.dateStyle ?? settings.instantCaptionDateStyle ?? SETTINGS_DEFAULT.instantCaptionDateStyle,
+    },
+    development: instant?.development ?? settings.instantDevelopment ?? SETTINGS_DEFAULT.instantDevelopment,
+    gloss: instant?.gloss ?? settings.instantGloss ?? SETTINGS_DEFAULT.instantGloss,
+  };
+}
 
 export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings {
   try {

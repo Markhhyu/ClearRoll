@@ -11,12 +11,10 @@ import {
   buildInstantCaption,
   instantCaptionBytes,
   instantCaptionFontCss,
-  type InstantCaptionOptions,
 } from '@shared/instantFrame';
 import { PillMenu, ToggleRow } from '../controls/controls';
 import { tz } from '../i18n';
-import { useSession } from '../state/session';
-import { settingsStore, useSettings } from '../state/settings';
+import { setFrameInstant, useFrameInstant, useSession } from '../state/session';
 
 export function InstantCaptionEditor({ compact = false, disabled = false, reason, testIdPrefix = '' }: {
   compact?: boolean;
@@ -26,18 +24,12 @@ export function InstantCaptionEditor({ compact = false, disabled = false, reason
   testIdPrefix?: string;
 }) {
   const id = (name: string) => `${testIdPrefix}${name}`;
-  const captionOn = useSettings((s) => s.instantCaption) ?? true;
-  const captionText = useSettings((s) => s.instantCaptionText) ?? '';
-  const date = useSettings((s) => s.instantCaptionDate) ?? true;
-  const film = useSettings((s) => s.instantCaptionFilm) ?? true;
-  const shutter = useSettings((s) => s.instantCaptionShutter) ?? true;
-  const aperture = useSettings((s) => s.instantCaptionAperture) ?? true;
-  const iso = useSettings((s) => s.instantCaptionIso) ?? true;
-  const dateStyle = useSettings((s) => s.instantCaptionDateStyle) ?? 'space';
+  const { captionEnabled: captionOn, captionText, captionFields } = useFrameInstant();
+  const { date, film, shutter, aperture, iso, dateStyle } = captionFields;
+  const selection = useSession((s) => s.selection);
   const metadata = useSession((s) => s.metadata);
   const filmStock = useSession((s) => s.sidecar.params.filmStock);
   const catalog = useSession((s) => s.catalog);
-  const options: InstantCaptionOptions = { date, film, shutter, aperture, iso, dateStyle };
   const preview = buildInstantCaption({
     date: metadata?.datetime_original,
     film: catalog?.stock(filmStock)?.name ?? filmStock,
@@ -45,23 +37,24 @@ export function InstantCaptionEditor({ compact = false, disabled = false, reason
     aperture: metadata?.aperture,
     iso: metadata?.iso,
     custom: captionText,
-  }, options);
+  }, captionFields);
   const fields = [
-    { key: 'instantCaptionDate', label: tz('Date', '日期'), on: date, test: 'date' },
-    { key: 'instantCaptionFilm', label: tz('Film', '胶片'), on: film, test: 'film' },
-    { key: 'instantCaptionShutter', label: tz('Shutter', '快门'), on: shutter, test: 'shutter' },
-    { key: 'instantCaptionAperture', label: tz('Aperture', '光圈'), on: aperture, test: 'aperture' },
-    { key: 'instantCaptionIso', label: tz('ISO', 'ISO'), on: iso, test: 'iso' },
+    { key: 'date', label: tz('Date', '日期'), on: date },
+    { key: 'film', label: tz('Film', '胶片'), on: film },
+    { key: 'shutter', label: tz('Shutter', '快门'), on: shutter },
+    { key: 'aperture', label: tz('Aperture', '光圈'), on: aperture },
+    { key: 'iso', label: tz('ISO', 'ISO'), on: iso },
   ] as const;
+  const unavailable = disabled || !selection;
 
   return (
     <div className={'caption-editor' + (compact ? ' compact' : '')} data-testid={id('instant-caption-editor')}>
       <ToggleRow
         label={tz('Handwritten foot', '底边手写')}
         on={captionOn}
-        disabled={disabled}
+        disabled={unavailable}
         reason={reason}
-        onChange={(v) => settingsStore.getState().set('instantCaption', v)}
+        onChange={(v) => setFrameInstant({ captionEnabled: v }, selection)}
         testId={id('instant-caption-toggle')}
       />
       {captionOn && (
@@ -73,10 +66,10 @@ export function InstantCaptionEditor({ compact = false, disabled = false, reason
                 type="button"
                 className={'chip' + (field.on ? ' on' : '')}
                 aria-pressed={field.on}
-                disabled={disabled}
-                title={disabled ? reason : undefined}
-                data-testid={id(`instant-caption-${field.test}`)}
-                onClick={() => settingsStore.getState().set(field.key, !field.on)}
+                disabled={unavailable}
+                title={unavailable ? reason : undefined}
+                data-testid={id(`instant-caption-${field.key}`)}
+                onClick={() => setFrameInstant({ captionFields: { [field.key]: !field.on } }, selection)}
               >
                 {field.label}
               </button>
@@ -85,14 +78,14 @@ export function InstantCaptionEditor({ compact = false, disabled = false, reason
           <PillMenu
             label={tz('Date style', '日期格式')}
             value={dateStyle}
-            disabled={disabled || (!date && !captionText.includes('{date}'))}
+            disabled={unavailable || (!date && !captionText.includes('{date}'))}
             reason={reason ?? tz('The date field is off.', '日期字段已关闭。')}
             scrollable
             options={INSTANT_DATE_STYLES.map((style) => ({
               value: style.id,
               label: tz(style.label.en, style.label.zh),
             }))}
-            onChange={(v) => settingsStore.getState().set('instantCaptionDateStyle', v)}
+            onChange={(v) => setFrameInstant({ captionFields: { dateStyle: v } }, selection)}
             testId={id('instant-caption-date-style')}
           />
           <textarea
@@ -101,12 +94,12 @@ export function InstantCaptionEditor({ compact = false, disabled = false, reason
             rows={compact ? 2 : 3}
             maxLength={200}
             value={captionText}
-            disabled={disabled}
+            disabled={unavailable}
             placeholder={tz(
               'Custom line(s) — Chinese supported; max 4 lines / 200 bytes. Blank uses the fields above. Tokens: {date} {film} {shutter} {aperture} {iso}',
               '自定义内容——支持中文；最多 4 行 / 200 字节。留空则使用上面的字段。可用占位符：{date} {film} {shutter} {aperture} {iso}',
             )}
-            onChange={(e) => settingsStore.getState().set('instantCaptionText', e.target.value)}
+            onChange={(e) => setFrameInstant({ captionText: e.target.value }, selection)}
           />
           <div className="caption">
             {tz(

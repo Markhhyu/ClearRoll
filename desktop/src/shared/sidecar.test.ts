@@ -249,6 +249,7 @@ describe('sidecar', () => {
     const s = decodeSidecar({
       ...mac,
       instant: {
+        cardVisible: false,
         captionEnabled: true,
         captionText: 'Kyoto 2026',
         captionFields: { date: true, iso: false, dateStyle: 'dot' },
@@ -257,6 +258,7 @@ describe('sidecar', () => {
       },
     });
     expect(s.instant).toEqual({
+      cardVisible: false,
       captionEnabled: true,
       captionText: 'Kyoto 2026',
       captionFields: { date: true, iso: false, dateStyle: 'dot' },

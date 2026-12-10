@@ -33,7 +33,7 @@ beforeEach(async () => {
   sidecar.params.filmStock = 'polaroid_600';
   sessionStore.setState({
     sidecar,
-    selection: null,
+    selection: '/roll/a.ARW',
     engineSession: null,
     latitude: { reply: null, failure: null, refusal: null, session: null, frame: null, stamp: null },
     gate: ALL_FEATURES,
@@ -72,11 +72,13 @@ it('offers the card switch only for instant stocks, and remembers the choice', a
     .dispatchEvent(new MouseEvent('click', { bubbles: true })));
   expect(settingsStore.getState().instantDevelopmentRun).toBe(1);
   await act(async () => caption()!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-  expect(settingsStore.getState().instantCaption).toBe(false);
+  expect(sessionStore.getState().sidecar.instant?.captionEnabled).toBe(false);
+  expect(settingsStore.getState().instantCaption).toBe(true);
   expect(captionText()).toBeNull();
 
   await act(async () => toggle()!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-  expect(settingsStore.getState().instantCardVisible).toBe(false);
+  expect(sessionStore.getState().sidecar.instant?.cardVisible).toBe(false);
+  expect(settingsStore.getState().instantCardVisible).toBe(true);
   expect(toggle()!.getAttribute('aria-checked')).toBe('false');
 
   await act(async () => setParams((p) => ({ ...p, filmStock: 'kodak_portra_400' })));

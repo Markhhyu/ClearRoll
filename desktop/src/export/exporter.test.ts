@@ -450,6 +450,32 @@ describe('host frame export', () => {
 });
 
 describe('batch snapshots', () => {
+  it('uses each saved instant finish and takes a private snapshot of the current photo', async () => {
+    const stocks = new StockCatalog(stockData.stocks);
+    const saved = newSidecar();
+    saved.params = { ...saved.params, filmStock: 'polaroid_600' };
+    saved.border = 'black';
+    saved.instant = { captionEnabled: true, captionText: 'Saved frame', development: .4, gloss: .2 };
+    const current = structuredClone(saved);
+    current.border = 'checker';
+    current.instant = { captionEnabled: true, captionText: 'Live frame', development: 1, gloss: .8 };
+    const pending = deferred<unknown>();
+    fake.sidecarLoad.mockImplementation(async (path: string) => path === 'saved.NEF' ? pending.promise : null);
+    const caption = { enabled: true, custom: 'Legacy default' };
+    const finish = { development: .9, gloss: .35, paper: 'auto' };
+    const batch = captureExportFrames(['saved.NEF', 'active.NEF', 'unmodified.NEF'], {
+      path: 'active.NEF', sidecar: current, native: { width: 6000, height: 4000 }, metadata: {},
+    }, stocks, ALL_FEATURES, false, () => false, undefined, caption, finish);
+    current.instant.captionText = 'Edit after batch starts';
+    caption.custom = 'New default after batch starts';
+    finish.gloss = 1;
+    pending.resolve(encodeSidecar(saved));
+    const [savedItem, activeItem, defaultItem] = await batch;
+    expect(savedItem).toMatchObject({ frame: { caption: 'Saved frame', development: .4, gloss: .2, paper: 'black' } });
+    expect(activeItem).toMatchObject({ frame: { caption: 'Live frame', development: 1, gloss: .8, paper: 'checker' } });
+    expect(defaultItem).toMatchObject({ frame: { caption: 'Legacy default', development: .9, gloss: .35, paper: 'auto' } });
+  });
+
   it('freezes new-photo defaults for untouched batch frames and retains existing edits', async () => {
     const stocks = new StockCatalog(stockData.stocks);
     const defaults = { newPhotoFilmStock: 'kodak_gold_200', newPhotoPrintStock: 'kodak_2383' };

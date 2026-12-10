@@ -39,7 +39,7 @@ import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resol
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
 import {
-  type DecodeSettings, type PackRef, type Sidecar, LINEAR_PROCESS_VERSION,
+  type DecodeSettings, type InstantOverrides, type PackRef, type Sidecar, LINEAR_PROCESS_VERSION,
   decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, isFutureSchemaSidecar, isKnownProcessVersion,
   legacyProcessVersions, newSidecar, renderProcessVersion, sidecarProcessVersion,
 } from '@shared/sidecar';
@@ -52,7 +52,7 @@ import { closeLibraryView, notifyLibraryOpened } from '../app/libraryActions';
 import { placementIntent } from '@shared/latitude';
 import { HostCallError, hostPort, type HostImage, type RenderViewOptions } from '../ports/host';
 import { type FileEntry, baseName, dirName, platform } from '../platform';
-import { forgetRecentFolder, rememberFolder, settingsStore } from './settings';
+import { forgetRecentFolder, instantAppearanceFor, rememberFolder, settingsStore, useSettings } from './settings';
 import { newPhotoSidecar } from '@shared/newPhotoDefaults';
 import { frameImages } from './frames';
 import { makeThumbFromPrint, THUMB_EDGE } from '../image/thumbnail';
@@ -225,6 +225,12 @@ const INITIAL: SessionState = {
 
 export const sessionStore = createStore<SessionState>(() => INITIAL);
 export const useSession = <T>(sel: (s: SessionState) => T): T => useStore(sessionStore, sel);
+
+export function useFrameInstant() {
+  const overrides = useSession((s) => s.sidecar.instant);
+  const settings = useSettings((s) => s);
+  return instantAppearanceFor(overrides, settings);
+}
 /** The crop panel's auto-level caption. */
 export const useAutoLevelStatus = (): AutoLevelStatus => useSession((s) => s.autoLevelStatus);
 const get = () => sessionStore.getState();
@@ -956,6 +962,18 @@ export function setFrameBorder(border: string): void {
   if (style.pack) packs.border = style.pack;
   else delete packs.border;
   set({ sidecar: { ...s.sidecar, border, packs } });
+  scheduleSave();
+}
+
+/** Save the card appearance with the frame so previews and exports share the same values. */
+export function setFrameInstant(patch: InstantOverrides, selection = get().selection): void {
+  const s = get();
+  if (!selection || s.selection !== selection || s.pair || s.batchExporting || isFutureSchemaSidecar(s.sidecar)
+    || hasUnsupportedProcessVersion(s.sidecar, hostProcessVersions(s))) return;
+  const current = instantAppearanceFor(s.sidecar.instant, settingsStore.getState());
+  const instant = { ...current, ...patch, captionFields: { ...current.captionFields, ...patch.captionFields } };
+  if (jsonEqual(current, instant)) return;
+  set({ sidecar: { ...s.sidecar, instant } });
   scheduleSave();
 }
 

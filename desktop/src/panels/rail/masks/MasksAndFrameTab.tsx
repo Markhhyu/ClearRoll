@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { PillMenu, ScrubSlider, Section, ToggleRow, signed, useSectionState } from '../../../controls/controls';
 import { HelpTip } from '../../../controls/HelpTip';
-import { INSTANT_PAPER_GROUPS, instantFrameFamily, instantPaperStyle } from '@shared/instantFrame';
+import { INSTANT_PAPER_GROUPS, instantFrameFamily } from '@shared/instantFrame';
 import { usePaperStyles } from '../../../state/borders';
 import { tz } from '../../../i18n';
 import {
@@ -11,7 +11,9 @@ import {
   shownAdjustments,
   setAdjustments,
   setFrameBorder,
+  setFrameInstant,
   setPages,
+  useFrameInstant,
   useSession,
 } from '../../../state/session';
 import { settingsStore, useSettings } from '../../../state/settings';
@@ -357,14 +359,13 @@ function InstantCardSection() {
   const p = useSession((s) => s.sidecar.params);
   const gate = useSession((s) => s.gate);
   const noFilm = useSession((s) => s.sidecar.noFilm);
-  const cardVisible = useSettings((s) => s.instantCardVisible);
-  const development = useSettings((s) => s.instantDevelopment);
-  const gloss = useSettings((s) => s.instantGloss);
+  const selection = useSession((s) => s.selection);
+  const pair = useSession((s) => s.pair);
+  const { cardVisible, development, gloss } = useFrameInstant();
   const setting = useSettings((s) => s.instantPaper);
   const frameBorder = useSession((s) => s.sidecar.border);
   const paper = frameBorder ?? setting;
   const paperStyles = usePaperStyles((s) => s.styles);
-  const developmentRun = useSettings((s) => s.instantDevelopmentRun);
   const instant = instantFrameFamily(p.filmStock);
   const heldFrame = edgeEffective(p.filmEdge, gate);
   const cardHeldReason = noFilm
@@ -373,7 +374,7 @@ function InstantCardSection() {
   const captionHeldReason = !cardVisible
     ? tz('Turn the print card on first.', '请先打开相纸卡片。')
     : cardHeldReason;
-  if (!instant) return null;
+  if (!instant || !selection || pair) return null;
   return (
     <Section id="instantCard" title={tz('Instant print', '拍立得相纸')}>
       <ToggleRow
@@ -381,7 +382,7 @@ function InstantCardSection() {
         on={cardVisible}
         disabled={!!cardHeldReason}
         reason={cardHeldReason}
-        onChange={(v) => settingsStore.getState().set('instantCardVisible', v)}
+        onChange={(v) => setFrameInstant({ cardVisible: v }, selection)}
         testId="instant-card-toggle"
       />
       <InstantPrintFit compact />
@@ -396,7 +397,7 @@ function InstantCardSection() {
           group: tz(INSTANT_PAPER_GROUPS.find((g) => g.id === style.group)?.name.en ?? 'Classic',
             INSTANT_PAPER_GROUPS.find((g) => g.id === style.group)?.name.zh ?? '经典'),
         }))}
-        onChange={(v) => { setFrameBorder(v); if (!instantPaperStyle(v).pack) settingsStore.getState().set('instantPaper', v); }}
+        onChange={setFrameBorder}
         testId="instant-paper"
         disabled={!!cardHeldReason}
         reason={cardHeldReason}
@@ -408,13 +409,16 @@ function InstantCardSection() {
         zero={100}
         snap={1}
         format={(v) => `${Math.round(v)}%`}
-        onChange={(v) => settingsStore.getState().set('instantDevelopment', Math.max(0, Math.min(1, v / 100)))}
+        onChange={(v) => setFrameInstant({ development: v / 100 }, selection)}
         testId="instant-development"
       />
       <button
         className="btn"
         data-testid="instant-develop-again"
-        onClick={() => settingsStore.getState().set('instantDevelopmentRun', developmentRun + 1)}
+        onClick={() => {
+          const settings = settingsStore.getState();
+          settings.set('instantDevelopmentRun', settings.instantDevelopmentRun + 1);
+        }}
       >
         {tz('Develop again', '重新显影')}
       </button>
@@ -425,7 +429,7 @@ function InstantCardSection() {
         zero={35}
         snap={1}
         format={(v) => `${Math.round(v)}%`}
-        onChange={(v) => settingsStore.getState().set('instantGloss', Math.max(0, Math.min(1, v / 100)))}
+        onChange={(v) => setFrameInstant({ gloss: v / 100 }, selection)}
         testId="instant-gloss"
       />
     </Section>
