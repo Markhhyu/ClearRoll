@@ -1458,7 +1458,7 @@ private:
     // the staging allocation is reused.
     BufferRef record_upload_locked(const void* raw, const double* narrow, size_t bytes, bool persistent,
                                    std::string& error, bool count_requested = true) {
-        BufferRef out = allocate(bytes, persistent, error, count_requested);
+        BufferRef out = allocate(bytes, persistent, error, count_requested, /*holds_dispatch_lock=*/true);
         if (!out || !device_usable(error)) return {};
         constexpr size_t bump_bytes = size_t(1) << 20;
         if (bytes > bump_bytes || bytes > staging_chunk_bytes_) {
@@ -1555,12 +1555,13 @@ private:
         return out;
     }
 
-    BufferRef allocate(size_t bytes, bool persistent, std::string& error, bool count_requested = true) {
+    BufferRef allocate(size_t bytes, bool persistent, std::string& error,
+                       bool count_requested = true, bool holds_dispatch_lock = false) {
         if (bytes == 0 || bytes > std::numeric_limits<VkDeviceSize>::max()) {
             error = "invalid Vulkan buffer size";
             return {};
         }
-        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        std::unique_lock<std::mutex> lock(buffers_mutex_);
         // Checked under the lock, so a request queued behind another one sees
         // a loss that request recorded before it allocates or reuses anything.
         // Only work is refused: release() and trim_pool() keep freeing.
@@ -1604,18 +1605,43 @@ private:
         bool memory_pressure = false;
         if (!create_buffer(*b, error, false, false, &memory_pressure)) {
             if (!memory_pressure) return {};
-            // Already under buffers_mutex_. Synchronous submissions and zero
-            // references make these blocks safe to reclaim. Keep live images,
-            // persistent caches and transfer staging intact for recovery.
-            size_t freed = 0;
-            for (auto it = buffers_.begin(); it != buffers_.end();) {
-                Buffer* idle = *it;
-                if (!idle->persistent && idle->refs == 0 && !idle->queued) {
-                    freed += idle->allocation_bytes;
-                    destroy_buffer(idle);
-                    delete idle;
-                    it = buffers_.erase(it);
-                } else ++it;
+            auto sweep_idle = [&]() -> size_t {
+                size_t sum = 0;
+                for (auto it = buffers_.begin(); it != buffers_.end();) {
+                    Buffer* idle = *it;
+                    if (!idle->persistent && idle->refs == 0 && !idle->queued) {
+                        sum += idle->allocation_bytes;
+                        destroy_buffer(idle);
+                        delete idle;
+                        it = buffers_.erase(it);
+                    } else ++it;
+                }
+                return sum;
+            };
+            // Already under buffers_mutex_. Reclaim unqueued zero-ref blocks first;
+            // if queued dead temporaries remain in an open batch, flush the batch
+            // outside buffers_mutex_ (respecting dispatch_mutex_ -> buffers_mutex_)
+            // so their allocations can be freed before giving up on OOM.
+            size_t freed = sweep_idle();
+            bool has_queued_idle = false;
+            for (const Buffer* idle : buffers_) {
+                if (!idle->persistent && idle->refs == 0 && idle->queued) {
+                    has_queued_idle = true;
+                    break;
+                }
+            }
+            if (has_queued_idle) {
+                lock.unlock();
+                std::string flush_err;
+                if (holds_dispatch_lock) {
+                    (void)finish_batch(flush_err);
+                } else {
+                    std::lock_guard<std::mutex> dispatch_lock(dispatch_mutex_);
+                    (void)finish_batch(flush_err);
+                }
+                lock.lock();
+                if (!device_usable(error)) return {};
+                freed += sweep_idle();
             }
             if (!freed) return {};
             if (std::getenv("SPEKTRAFILM_NODE_MEMORY"))

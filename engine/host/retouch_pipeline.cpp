@@ -711,9 +711,10 @@ bool evaluate_retouch_op(const RetouchOp& op,
         return false;
     }
 
-    if (op.protect_subject && subject_reader) {
+    bool protect_degraded = false;
+    if (op.protect_subject) {
         std::vector<float> prob;
-        if (subject_reader(rx, ry, rw, rh, prob) && prob.size() == size_t(rw) * rh) {
+        if (subject_reader && subject_reader(rx, ry, rw, rh, prob) && prob.size() == size_t(rw) * rh) {
             for (size_t i = 0; i < prob.size(); ++i) {
                 if (prob[i] > 0.6f) {
                     const float keep = std::clamp((1.0f - prob[i]) / 0.4f, 0.0f, 1.0f);
@@ -721,6 +722,10 @@ bool evaluate_retouch_op(const RetouchOp& op,
                     if (keep < 0.15f) hard_mask[i] = 0;
                 }
             }
+        } else {
+            // Do not poison the persistent disk cache with an unprotected
+            // fallback when subject protection was requested but unavailable.
+            protect_degraded = true;
         }
     }
 
@@ -788,7 +793,7 @@ bool evaluate_retouch_op(const RetouchOp& op,
         }
     }
 
-    if (cache) {
+    if (cache && !protect_degraded) {
         cache->store_with_source(exact_key, out.patch, src_w, src_h);
         if (src_w > 0 && src_h > 0) {
             uint32_t prev_w = 0, prev_h = 0;

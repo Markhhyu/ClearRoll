@@ -144,14 +144,14 @@ bool to_square_input(const float* rgb, uint32_t width, uint32_t height, bool enc
         for (uint32_t y = y_begin; y < y_end; ++y) {
             double fy = (double(y) + 0.5) * sy - 0.5;
             int y0 = int(std::floor(fy));
-            const double wy = fy - double(y0);
-            if (y0 < 0) { y0 = 0; }
+            double wy = fy - double(y0);
+            if (y0 < 0) { y0 = 0; wy = 0.0; }
             const int y1 = std::min<int>(int(height) - 1, y0 + 1);
             for (uint32_t x = 0; x < edge; ++x) {
                 double fx = (double(x) + 0.5) * sx - 0.5;
                 int x0 = int(std::floor(fx));
-                const double wx = fx - double(x0);
-                if (x0 < 0) { x0 = 0; }
+                double wx = fx - double(x0);
+                if (x0 < 0) { x0 = 0; wx = 0.0; }
                 const int x1 = std::min<int>(int(width) - 1, x0 + 1);
                 const float* p00 = rgb + (size_t(y0) * width + x0) * 3;
                 const float* p10 = rgb + (size_t(y0) * width + x1) * 3;

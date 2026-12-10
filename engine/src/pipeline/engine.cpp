@@ -353,8 +353,15 @@ struct spk_session {
     std::vector<float> mask_field;
 
     std::mutex lock;
+    std::mutex progress_mutex;
     Progress progress;
 };
+
+static void reset_session_progress(spk_session* session, std::string id, bool detailed = false) {
+    std::lock_guard<std::mutex> guard(session->progress_mutex);
+    session->progress.reset(std::move(id));
+    session->progress.detailed = detailed;
+}
 
 // ---------------------------------------------------------------------------
 // the engine
@@ -666,6 +673,45 @@ bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, s
 
 }  // namespace
 
+template <typename Fn>
+static spk_status abi_status(Fn&& fn) noexcept {
+    try {
+        return fn();
+    } catch (const std::exception& e) {
+        g_error = e.what();
+        return SPK_ERR_INTERNAL;
+    } catch (...) {
+        g_error = "internal engine exception";
+        return SPK_ERR_INTERNAL;
+    }
+}
+
+template <typename Ret, typename Fn>
+static Ret abi_ptr(Fn&& fn) noexcept {
+    try {
+        return fn();
+    } catch (const std::exception& e) {
+        g_error = e.what();
+        return nullptr;
+    } catch (...) {
+        g_error = "internal engine exception";
+        return nullptr;
+    }
+}
+
+template <typename Fn>
+static const char* abi_cstr(Fn&& fn) noexcept {
+    try {
+        return fn();
+    } catch (const std::exception& e) {
+        g_error = e.what();
+        return "";
+    } catch (...) {
+        g_error = "internal engine exception";
+        return "";
+    }
+}
+
 // ---------------------------------------------------------------------------
 // the C ABI
 // ---------------------------------------------------------------------------
@@ -698,6 +744,7 @@ int spk_device_lost(spk_engine* engine) {
 void spk_string_free(char* s) { std::free(s); }
 
 spk_engine* spk_engine_create(const char* resources_dir, void* device) {
+  return abi_ptr<spk_engine*>([&]() -> spk_engine* {
     g_error.clear();
     if (!resources_dir) { g_error = "resources_dir is null"; return nullptr; }
     auto engine = std::make_unique<spk_engine>();
@@ -743,14 +790,21 @@ spk_engine* spk_engine_create(const char* resources_dir, void* device) {
     engine->cached_capabilities = engine->capabilities_json().dump();
     engine->cached_schema = transport_schema().dump();
     return engine.release();
+  });
 }
 
 void spk_engine_set_profile_roots(spk_engine* engine, const char* const* roots, size_t count) {
-    if (!engine) return;
-    std::lock_guard<std::mutex> guard(engine->lock);
-    engine->profile_roots.clear();
-    for (size_t i = 0; i < count; ++i) {
-        if (roots && roots[i]) engine->profile_roots.emplace_back(roots[i]);
+    try {
+        if (!engine) return;
+        std::lock_guard<std::mutex> guard(engine->lock);
+        engine->profile_roots.clear();
+        for (size_t i = 0; i < count; ++i) {
+            if (roots && roots[i]) engine->profile_roots.emplace_back(roots[i]);
+        }
+    } catch (const std::exception& e) {
+        g_error = e.what();
+    } catch (...) {
+        g_error = "internal engine exception";
     }
 }
 
@@ -765,13 +819,15 @@ void spk_engine_destroy(spk_engine* engine) {
 }
 
 const char* spk_capabilities(spk_engine* engine) {
-    if (!engine) return "";
-    std::lock_guard<std::mutex> guard(engine->lock);
-    // Recomputed rather than served from the cache, because the session count
-    // it reports changes -- the status bar reads it to tell "switching frames
-    // is slow" from "the cache evicts on every switch".
-    engine->cached_capabilities = engine->capabilities_json().dump();
-    return engine->cached_capabilities.c_str();
+    return abi_cstr([&]() -> const char* {
+        if (!engine) return "";
+        std::lock_guard<std::mutex> guard(engine->lock);
+        // Recomputed rather than served from the cache, because the session count
+        // it reports changes -- the status bar reads it to tell "switching frames
+        // is slow" from "the cache evicts on every switch".
+        engine->cached_capabilities = engine->capabilities_json().dump();
+        return engine->cached_capabilities.c_str();
+    });
 }
 
 const char* spk_params_schema(spk_engine* engine) {
@@ -779,13 +835,15 @@ const char* spk_params_schema(spk_engine* engine) {
 }
 
 const char* spk_memory_report(spk_engine* engine) {
-    if (!engine) return "";
-    // The same lifetime as `spk_capabilities`, and for the same reason: the
-    // numbers move, so a cached string would be a report about a moment the
-    // caller did not ask about.
-    std::lock_guard<std::mutex> guard(engine->lock);
-    engine->cached_memory_report = engine->memory_report_json().dump();
-    return engine->cached_memory_report.c_str();
+    return abi_cstr([&]() -> const char* {
+        if (!engine) return "";
+        // The same lifetime as `spk_capabilities`, and for the same reason: the
+        // numbers move, so a cached string would be a report about a moment the
+        // caller did not ask about.
+        std::lock_guard<std::mutex> guard(engine->lock);
+        engine->cached_memory_report = engine->memory_report_json().dump();
+        return engine->cached_memory_report.c_str();
+    });
 }
 
 spk_status spk_warm_up(spk_engine* engine, const char* film_stock, const char* print_stock,
@@ -1233,26 +1291,30 @@ spk_session* spk_open(spk_engine* engine, const spk_image* input, const char* pa
 
 spk_session* spk_open_raw(spk_engine* engine, const spk_image* input, const uint32_t* clipped,
                           uint32_t word_count, const char* params_delta_json, char** out_json) {
-    if (!engine || !input || !input->data) { g_error = "engine or image is null"; return nullptr; }
-    FrameIn frame;
-    frame.clipped = clipped;
-    frame.clip_words = word_count;
-    frame.host = input->data;
-    frame.width = input->width;
-    frame.height = input->height;
-    frame.channels = input->channels;
-    return open_frame(engine, frame, params_delta_json, out_json);
+    return abi_ptr<spk_session*>([&]() -> spk_session* {
+        if (!engine || !input || !input->data) { g_error = "engine or image is null"; return nullptr; }
+        FrameIn frame;
+        frame.clipped = clipped;
+        frame.clip_words = word_count;
+        frame.host = input->data;
+        frame.width = input->width;
+        frame.height = input->height;
+        frame.channels = input->channels;
+        return open_frame(engine, frame, params_delta_json, out_json);
+    });
 }
 
 spk_session* spk_open_device(spk_engine* engine, const spk_device_image* input,
                              const char* params_delta_json, char** out_json) {
-    if (!engine || !input || !input->buffer) { g_error = "engine or buffer is null"; return nullptr; }
-    FrameIn frame;
-    frame.device = input->buffer;
-    frame.width = input->width;
-    frame.height = input->height;
-    frame.channels = input->channels;
-    return open_frame(engine, frame, params_delta_json, out_json);
+    return abi_ptr<spk_session*>([&]() -> spk_session* {
+        if (!engine || !input || !input->buffer) { g_error = "engine or buffer is null"; return nullptr; }
+        FrameIn frame;
+        frame.device = input->buffer;
+        frame.width = input->width;
+        frame.height = input->height;
+        frame.channels = input->channels;
+        return open_frame(engine, frame, params_delta_json, out_json);
+    });
 }
 
 namespace {
@@ -1634,10 +1696,9 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
 
     gpu::Gpu* gpu = session->engine->gpu;
     const auto started = std::chrono::steady_clock::now();
-    session->progress = Progress{};
-    session->progress.progress_id = "p" + std::to_string(next_id());
     // Opt-in, because turning it on serialises every node. See Progress.
-    session->progress.detailed = std::getenv("SPEKTRAFILM_NODE_TIMINGS") != nullptr;
+    reset_session_progress(session, "p" + std::to_string(next_id()),
+                           std::getenv("SPEKTRAFILM_NODE_TIMINGS") != nullptr);
 
 #ifndef __APPLE__
     // A legacy explicit render requests a new print, so no later desktop
@@ -1698,11 +1759,11 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
 }  // namespace
 
 spk_status spk_reprint(spk_session* session, const char* tier, spk_result* out) {
-    return render_tier(session, tier, /*use_reprint=*/true, out);
+    return abi_status([&]() { return render_tier(session, tier, /*use_reprint=*/true, out); });
 }
 
 spk_status spk_render(spk_session* session, const char* tier, spk_result* out) {
-    return render_tier(session, tier, /*use_reprint=*/false, out);
+    return abi_status([&]() { return render_tier(session, tier, /*use_reprint=*/false, out); });
 }
 
 }  // extern "C"
@@ -2166,9 +2227,8 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     auto* gpu = session->engine->gpu;
     gpu->begin_frame();
     struct EndFrame { gpu::Gpu* gpu; ~EndFrame() { gpu->end_frame(); } } end{gpu};
-    session->progress = Progress{};
-    session->progress.progress_id = "p" + std::to_string(next_id());
-    session->progress.detailed = std::getenv("SPEKTRAFILM_NODE_TIMINGS") != nullptr;
+    reset_session_progress(session, "p" + std::to_string(next_id()),
+                           std::getenv("SPEKTRAFILM_NODE_TIMINGS") != nullptr);
     session->progress.memory_pressure_critical = gpu->take_critical_pressure();
     if (session->progress.memory_pressure_critical)
         for (auto& kv : session->tiers) kv.second.view_print = Image{};
@@ -2654,8 +2714,7 @@ spk_status spk_preview_stock_lut(spk_session* session, const char* print_stock,
 
     gpu::Gpu* gpu = session->engine->gpu;
     const auto started = std::chrono::steady_clock::now();
-    session->progress = Progress{};
-    session->progress.progress_id = "p" + std::to_string(next_id());
+    reset_session_progress(session, "p" + std::to_string(next_id()));
 
     gpu->begin_frame();
     std::string error;
@@ -2727,8 +2786,7 @@ spk_status spk_export_di(spk_session* session, const char* print_stock, spk_resu
 
     gpu::Gpu* gpu = session->engine->gpu;
     const auto started = std::chrono::steady_clock::now();
-    session->progress = Progress{};
-    session->progress.progress_id = "p" + std::to_string(next_id());
+    reset_session_progress(session, "p" + std::to_string(next_id()));
 
     gpu->begin_frame();
     std::string error;
@@ -2792,8 +2850,7 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     spk_engine* engine = session->engine;
     gpu::Gpu* gpu = engine->gpu;
     const auto started = std::chrono::steady_clock::now();
-    session->progress = Progress{};
-    session->progress.progress_id = "p" + std::to_string(next_id());
+    reset_session_progress(session, "p" + std::to_string(next_id()));
 
     // The session's own negative at full tier (cached when warm), through a
     // pipeline of its own with the DI switched on -- so the export does not
@@ -2844,6 +2901,7 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
 }
 
 spk_status spk_set_params(spk_session* session, const char* params_delta_json, char** out_json) {
+  return abi_status([&]() -> spk_status {
     if (!session) { g_error = "session is null"; return SPK_ERR_INVALID_ARG; }
     g_error.clear();
     Json delta;
@@ -2983,13 +3041,16 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
             Json(session->pipeline ? session->pipeline->coupler_monotone_scale() : 1.0));
     if (out_json) *out_json = dup_json(out);
     return SPK_OK;
+  });
 }
 
 spk_status spk_get_params(spk_session* session, char** out_json) {
-    if (!session) { g_error = "session is null"; return SPK_ERR_INVALID_ARG; }
-    std::lock_guard<std::mutex> guard(session->lock);
-    if (out_json) *out_json = dup_json(read_params(session->params));
-    return SPK_OK;
+    return abi_status([&]() -> spk_status {
+        if (!session) { g_error = "session is null"; return SPK_ERR_INVALID_ARG; }
+        std::lock_guard<std::mutex> guard(session->lock);
+        if (out_json) *out_json = dup_json(read_params(session->params));
+        return SPK_OK;
+    });
 }
 
 namespace {
@@ -3138,18 +3199,21 @@ spk_status spk_contrast_mask_field(spk_session* session, const char* tier, const
 }
 
 spk_status spk_overscan_geometry(spk_session* session, char** out_json) {
-    if (!session || !out_json) { g_error = "session or out_json is null"; return SPK_ERR_INVALID_ARG; }
-    std::lock_guard<std::mutex> guard(session->lock);
-    g_error.clear();
-    Json reply;
-    std::string parse_error;
-    const std::string text = session->pipeline ? session->pipeline->overscan_geometry_json() : std::string("{\"valid\":false}");
-    if (!Json::parse(text, reply, parse_error)) { g_error = "overscan geometry: " + parse_error; return SPK_ERR_INTERNAL; }
-    *out_json = dup_json(reply);
-    return SPK_OK;
+    return abi_status([&]() -> spk_status {
+        if (!session || !out_json) { g_error = "session or out_json is null"; return SPK_ERR_INVALID_ARG; }
+        std::lock_guard<std::mutex> guard(session->lock);
+        g_error.clear();
+        Json reply;
+        std::string parse_error;
+        const std::string text = session->pipeline ? session->pipeline->overscan_geometry_json() : std::string("{\"valid\":false}");
+        if (!Json::parse(text, reply, parse_error)) { g_error = "overscan geometry: " + parse_error; return SPK_ERR_INTERNAL; }
+        *out_json = dup_json(reply);
+        return SPK_OK;
+    });
 }
 
 spk_status spk_scene_latitude(spk_session* session, const char* request_json, char** out_json) {
+  return abi_status([&]() -> spk_status {
     if (!session) { g_error = "session is null"; return SPK_ERR_INVALID_ARG; }
     Json request = Json::object();
     if (request_json && *request_json) {
@@ -3345,9 +3409,11 @@ spk_status spk_scene_latitude(spk_session* session, const char* request_json, ch
     out.set("fit", std::move(fj));
     if (out_json) *out_json = dup_json(out);
     return SPK_OK;
+  });
 }
 
 spk_status spk_solve(spk_session* session, const char* target, char** out_json) {
+  return abi_status([&]() -> spk_status {
     if (!session) { g_error = "session is null"; return SPK_ERR_INVALID_ARG; }
     const std::string want = target && *target ? target : "both";
     if (want != "exposure" && want != "filter_pack" && want != "both") {
@@ -3401,19 +3467,24 @@ spk_status spk_solve(spk_session* session, const char* target, char** out_json) 
     if (metered) out.set("exposure_ev_by_method", std::move(ev_by_method));
     if (out_json) *out_json = dup_json(out);
     return SPK_OK;
+  });
 }
 
 void spk_cancel(spk_session* session, const char* progress_id) {
     if (!session) return;
-    // Deliberately not under the session lock: the render holds that lock for
+    // Deliberately not under `session->lock`: the render holds that lock for
     // its whole duration, so taking it here would make cancellation wait for
-    // the thing it is cancelling. `cancelled` is read between nodes.
+    // the thing it is cancelling. `progress_mutex` protects only the tiny
+    // `progress_id` check/reset and atomic `cancelled` flag.
+    std::lock_guard<std::mutex> guard(session->progress_mutex);
     if (!progress_id || session->progress.progress_id == progress_id)
-        session->progress.cancelled = true;
+        session->progress.request_cancel();
 }
 
 spk_status spk_progress(spk_session* session, const char* progress_id, char** out_json) {
+  return abi_status([&]() -> spk_status {
     if (!session) { g_error = "session is null"; return SPK_ERR_INVALID_ARG; }
+    std::lock_guard<std::mutex> guard(session->progress_mutex);
     const Progress& p = session->progress;
     if (progress_id && *progress_id && p.progress_id != progress_id) {
         g_error = std::string("unknown progress id '") + progress_id + "'";
@@ -3491,9 +3562,10 @@ spk_status spk_progress(spk_session* session, const char* progress_id, char** ou
         out.set("strip_segments", std::move(segments));
     }
     out.set("done", Json(p.done));
-    out.set("cancelled", Json(p.cancelled));
+    out.set("cancelled", Json(p.is_cancelled()));
     if (out_json) *out_json = dup_json(out);
     return SPK_OK;
+  });
 }
 
 void spk_result_free(spk_result* result) {
@@ -3827,10 +3899,29 @@ bool spk::view::read_source_roi(spk_session* session,
     if (!gpu->flush(error)) return false;
     out_rgb.resize(size_t(w) * size_t(h) * 3u);
     const size_t row_bytes = size_t(w) * 3u * sizeof(float);
-    for (uint32_t row = 0; row < h; ++row) {
-        const size_t byte_offset = (size_t(y + row) * size_t(img.w) + size_t(x)) * 3u * sizeof(float);
-        if (!gpu->read(img.buf.get(), byte_offset, out_rgb.data() + size_t(row) * size_t(w) * 3u, row_bytes, error)) {
+    const size_t full_row_bytes = size_t(img.w) * 3u * sizeof(float);
+    if (x == 0 && w == img.w) {
+        // Contiguous full-width band: one GPU readback instead of h per-row fences.
+        const size_t byte_offset = size_t(y) * full_row_bytes;
+        return gpu->read(img.buf.get(), byte_offset, out_rgb.data(), row_bytes * size_t(h), error);
+    }
+    // Read contiguous source row bands in chunks (up to 32 MiB) so a 512-2000 px
+    // retouch ROI issues 1-2 GPU reads instead of 512-2000 synchronous fences.
+    constexpr size_t kMaxBandBytes = 32u << 20;
+    const uint32_t band_rows = std::max<uint32_t>(
+        1u, std::min<uint32_t>(h, uint32_t(kMaxBandBytes / std::max<size_t>(1u, full_row_bytes))));
+    std::vector<float> band(size_t(band_rows) * size_t(img.w) * 3u);
+    for (uint32_t row0 = 0; row0 < h; row0 += band_rows) {
+        const uint32_t rows = std::min<uint32_t>(band_rows, h - row0);
+        const size_t byte_offset = size_t(y + row0) * full_row_bytes;
+        if (!gpu->read(img.buf.get(), byte_offset, band.data(), size_t(rows) * full_row_bytes, error)) {
             return false;
+        }
+        for (uint32_t r = 0; r < rows; ++r) {
+            std::memcpy(
+                out_rgb.data() + size_t(row0 + r) * size_t(w) * 3u,
+                band.data() + (size_t(r) * size_t(img.w) + size_t(x)) * 3u,
+                row_bytes);
         }
     }
     return true;

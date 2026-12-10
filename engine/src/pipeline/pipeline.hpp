@@ -24,6 +24,7 @@
 // per-run argument, so the parameter works. That is a knowing divergence and
 // the render-parity harness reports it as one.
 #pragma once
+#include <atomic>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -107,10 +108,26 @@ struct Progress {
     int total_nodes = 0;
     int fired = 0;
     std::string stage = "queued";
-    bool cancelled = false;
+    std::atomic<bool> cancelled{false};
     bool done = false;
     bool detailed = false;
     std::unordered_map<std::string, double> node_ms;
+
+    bool is_cancelled() const noexcept { return cancelled.load(std::memory_order_acquire); }
+    void request_cancel() noexcept { cancelled.store(true, std::memory_order_release); }
+    void reset(std::string id = {}) {
+        progress_id = std::move(id);
+        total_nodes = 0;
+        fired = 0;
+        stage = "queued";
+        cancelled.store(false, std::memory_order_release);
+        done = false;
+        detailed = false;
+        node_ms.clear();
+        auto_exposure_ev.reset();
+        strips.clear();
+        memory_pressure_critical = false;
+    }
     // The EV the auto-exposure node applied to this render's negative;
     // empty with the meter off. `spk_progress` reports it (RFC-015 P.1), so a
     // harness can hold every tier to the same number.
