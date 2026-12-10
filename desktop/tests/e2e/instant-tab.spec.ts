@@ -60,8 +60,7 @@ test('the Polaroid tab owns instant film and its paper borders', async ({ page }
   // Group filters keep a long border table navigable.
   await page.locator('.paper-groups .chip', { hasText: 'Pattern' }).click();
   await page.locator('[data-paper=checker]').click();
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('ui2.settings') ?? '{}').instantPaper))
-    .toBe('checker');
+  await expect.poll(() => state(page, 's.sidecar.border')).toBe('checker');
   await expect(page.locator('.instant-paper-strip').first()).toHaveCSS('background-repeat', 'no-repeat, repeat');
 });
 

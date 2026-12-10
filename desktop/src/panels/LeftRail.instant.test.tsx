@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SessionState } from '../state/session';
 import type { SettingsStore } from '../state/settings';
+import type * as SettingsModule from '../state/settings';
 import stockData from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json';
 import { StockCatalog } from '@shared/stocks';
 import { newSidecar } from '@shared/sidecar';
@@ -12,12 +13,15 @@ import { CLIPBOARD_GROUPS } from '@shared/clipboard';
 
 const fake = vi.hoisted(() => ({
   selectFilm: vi.fn(), selectPaper: vi.fn(), setParams: vi.fn(), toggleNoFilm: vi.fn(), setSetting: vi.fn(),
+  setBorder: vi.fn(), setInstant: vi.fn(),
 }));
 vi.mock('../state/session', async () => {
   const { createStore } = await import('zustand/vanilla');
   const { useStore } = await import('zustand');
+  const { instantAppearanceFor, SETTINGS_DEFAULT } = await vi.importActual<typeof SettingsModule>('../state/settings');
   const sessionStore = createStore<SessionState>(() => ({} as SessionState));
   return { sessionStore, useSession: <T,>(selector: (s: SessionState) => T) => useStore(sessionStore, selector),
+    useFrameInstant: () => instantAppearanceFor(useStore(sessionStore, (s) => s.sidecar.instant), SETTINGS_DEFAULT),
     resetFilmStock: vi.fn(),
     selectFilmStock: fake.selectFilm, selectPrintStock: fake.selectPaper, setParams: fake.setParams,
     toggleNoFilm: fake.toggleNoFilm,
@@ -25,7 +29,7 @@ vi.mock('../state/session', async () => {
     canMakePair: () => false, makePair: vi.fn(),
     copySettings: vi.fn(), pasteSettings: vi.fn(), setGeometry: vi.fn(), setPages: vi.fn(), syncSettings: vi.fn(),
     zoomToFit: vi.fn(), setView: vi.fn(), setTool: vi.fn(), changeFilmBody: vi.fn(), advanceFilm: vi.fn(), flipFilmGate: vi.fn(),
-    requestAutoLevel: vi.fn(), setFrameBorder: vi.fn(),
+    requestAutoLevel: vi.fn(), setFrameBorder: fake.setBorder, setFrameInstant: fake.setInstant,
   };
 });
 vi.mock('../state/settings', () => {
@@ -72,7 +76,7 @@ beforeEach(() => {
     catalog: new StockCatalog(stockData.stocks),
     gate: featureGate(['digital_intermediate', 'scene_latitude_mapping', 'contrast_mask', 'overscan', 'date_imprint']),
     hello: { frame_options: ['instant-card', 'instant-paper'] } as never,
-    picked: [], selection: null, pair: null, batchExporting: false, clipboard: null, clipboardGroups: [...CLIPBOARD_GROUPS],
+    picked: [], selection: '/roll/a.ARW', pair: null, batchExporting: false, clipboard: null, clipboardGroups: [...CLIPBOARD_GROUPS],
     nativeSize: null, view: { fit: true, zoom: 1, cx: 0.5, cy: 0.5 }, canvasPx: { width: 1, height: 1 },
   });
 });
@@ -100,7 +104,7 @@ it('switches the border group and chooses a paper border', async () => {
   const black = div.querySelector('[data-paper=black]');
   expect(black).not.toBeNull();
   await click(black);
-  expect(fake.setSetting).toHaveBeenCalledWith('instantPaper', 'black');
+  expect(fake.setBorder).toHaveBeenCalledWith('black');
 });
 
 it('lets the foot choose its fields and a custom template', async () => {
@@ -108,14 +112,14 @@ it('lets the foot choose its fields and a custom template', async () => {
   const film = div.querySelector('[data-testid=tab-instant-caption-film]');
   expect(film?.getAttribute('aria-pressed')).toBe('true');
   await click(film);
-  expect(fake.setSetting).toHaveBeenCalledWith('instantCaptionFilm', false);
+  expect(fake.setInstant).toHaveBeenCalledWith({ captionFields: { film: false } }, '/roll/a.ARW');
   const textarea = div.querySelector('[data-testid=tab-instant-caption-text]') as HTMLTextAreaElement;
   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
   await act(async () => {
     setValue.call(textarea, '{date}\n中文备注');
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  expect(fake.setSetting).toHaveBeenCalledWith('instantCaptionText', '{date}\n中文备注');
+  expect(fake.setInstant).toHaveBeenCalledWith({ captionText: '{date}\n中文备注' }, '/roll/a.ARW');
   expect(div.querySelector('[data-testid=tab-instant-caption-preview]')).not.toBeNull();
 });
 

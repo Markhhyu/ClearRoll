@@ -121,16 +121,26 @@ export async function captureExportFrames(
   // Capture preferences before the first sidecar read: changing settings
   // while metadata loads must not give untouched frames different defaults.
   const defaults = { ...newPhotoDefaults };
-  const captionFor = (meta: FileMetadata | null | undefined, filmStock: string) => caption.enabled
-    ? buildInstantCaption({
+  const captionDefaults = { ...caption };
+  const finishDefaults = { ...finish };
+  const instantFor = (sidecar: Sidecar, meta: FileMetadata | null | undefined, filmStock: string) => {
+    const instant = sidecar.instant;
+    const enabled = instant?.captionEnabled ?? captionDefaults.enabled;
+    const text = enabled ? buildInstantCaption({
       date: meta?.datetime_original,
       film: catalog.stock(filmStock)?.name ?? filmStock,
       shutterS: meta?.shutter_s,
       aperture: meta?.aperture,
       iso: meta?.iso,
-      custom: caption.custom,
-    }, caption)
-    : '';
+      custom: instant?.captionText ?? captionDefaults.custom,
+    }, { ...captionDefaults, ...instant?.captionFields }) : '';
+    return {
+      caption: text,
+      development: instant?.development ?? finishDefaults.development,
+      gloss: instant?.gloss ?? finishDefaults.gloss,
+      paper: sidecar.border ?? finishDefaults.paper,
+    };
+  };
   const result: PreparedExportFrame[] = [];
   for (const path of [...paths]) {
     if (cancelled()) break;
@@ -161,10 +171,7 @@ export async function captureExportFrames(
           adjustments: sidecar.adjustments, ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
           decode: sidecar.decode, gate: frozenGate, native, pair: pairSnapshotFor(pair, params),
           dateTaken: shots.left?.metadata?.datetime_original ?? shots.right?.metadata?.datetime_original,
-          caption: captionFor(captionMeta, params.filmStock),
-          development: finish.development,
-          gloss: finish.gloss,
-          paper: sidecar.border ?? finish.paper,
+          ...instantFor(sidecar, captionMeta, params.filmStock),
           scenePlacement: sidecar.placementNeedsFit ? { ...latitudeRequest(params.sceneLatitude), region: pairFitRegion(pair, params.placementIsRight) } : undefined,
           scenePlacementSide: sidecar.placementNeedsFit && params.placementIsRight ? 'right' : undefined,
         }) });
@@ -186,10 +193,7 @@ export async function captureExportFrames(
         ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
         decode: sidecar.decode, gate: frozenGate, native,
         dateTaken: active?.dateTaken ?? info?.metadata.datetime_original,
-        caption: captionFor(captionMeta, params.filmStock),
-        development: finish.development,
-        gloss: finish.gloss,
-        paper: sidecar.border ?? finish.paper,
+        ...instantFor(sidecar, captionMeta, params.filmStock),
         scenePlacement: sidecar.placementNeedsFit ? latitudeRequest(params.placementIsRight ? params.sceneLatitudeOther : params.sceneLatitude) : undefined,
         ...(sidecar.retouch?.length ? { retouch: sidecar.retouch } : {}),
       }) });

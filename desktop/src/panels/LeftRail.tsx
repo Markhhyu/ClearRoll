@@ -483,7 +483,7 @@ function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | 
               className={'paper-swatch' + (selected ? ' on' : '')}
               title={name}
               data-paper={style.id}
-              onClick={() => { setFrameBorder(style.id); if (!style.pack) settingsStore.getState().set('instantPaper', style.id); }}
+              onClick={() => setFrameBorder(style.id)}
             >
               <span className="paper-card" style={paint}>
                 <span className="paper-window" />

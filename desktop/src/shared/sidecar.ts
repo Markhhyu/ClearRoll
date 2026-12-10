@@ -28,6 +28,7 @@ export type FrameState = 'unprocessed' | 'processed' | 'stale';
 
 /** Per-photograph instant-print appearance overrides; absent fields fall back to app defaults. */
 export interface InstantOverrides {
+  cardVisible?: boolean;
   captionEnabled?: boolean;
   captionText?: string;
   captionFields?: InstantCaptionOptions;
@@ -190,6 +191,7 @@ export function decodeInstantOverrides(value: unknown): InstantOverrides | undef
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const o = value as Record<string, unknown>;
   const out: InstantOverrides = {};
+  if (typeof o.cardVisible === 'boolean') out.cardVisible = o.cardVisible;
   if (typeof o.captionEnabled === 'boolean') out.captionEnabled = o.captionEnabled;
   if (typeof o.captionText === 'string') out.captionText = o.captionText;
   const fields = decodeInstantCaptionFields(o.captionFields);
