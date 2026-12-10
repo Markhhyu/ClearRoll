@@ -63,7 +63,7 @@ export interface PackRef {
 /** The content packs a frame's choices came from; absent means built-ins. */
 export type PackRefs = Partial<Record<'film' | 'print' | 'preset' | 'lut' | 'border' | 'watermark', PackRef>>;
 
-export interface Sidecar {
+export interface PhotoRecipe {
   schemaVersion: number;
   /** Imaging algorithm version (`1` when omitted); separated from file-format `schemaVersion`. */
   processVersion?: number;
@@ -90,6 +90,31 @@ export interface Sidecar {
   state: FrameState;
   /** Everything as read, for the keys the port carries but does not model. */
   raw: Record<string, unknown>;
+}
+
+export interface PhotoVariant {
+  id: string;
+  name: string;
+  recipe: PhotoRecipe;
+  raw?: Record<string, unknown>;
+}
+
+export interface PhotoDocument {
+  activeVariantId: string;
+  variants: PhotoVariant[];
+}
+
+export interface Sidecar extends PhotoRecipe {
+  document?: PhotoDocument;
+}
+
+export const ORIGINAL_VARIANT_ID = 'original';
+
+/** The editable recipe excludes the file identity, save revision and enclosing document. */
+function variantPayload(raw: Record<string, unknown>) {
+  const payload = { ...raw };
+  for (const key of ['source', '_spkRevision', 'variants', 'activeVariantId', 'snapshots']) delete payload[key];
+  return payload;
 }
 
 export function newSidecar(): Sidecar {
@@ -205,7 +230,7 @@ export function encodeInstantOverrides(value: InstantOverrides | undefined): Ins
   return decodeInstantOverrides(value);
 }
 
-export function decodeSidecar(raw: unknown): Sidecar {
+function decodePhotoRecipe(raw: unknown): PhotoRecipe {
   const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const d = o.decode && typeof o.decode === 'object' ? (o.decode as Record<string, unknown>) : {};
   let geometry = GEOMETRY_DEFAULT;
@@ -250,6 +275,24 @@ export function decodeSidecar(raw: unknown): Sidecar {
   };
 }
 
+export function decodeSidecar(raw: unknown): Sidecar {
+  const recipe = decodePhotoRecipe(raw);
+  const entries = recipe.raw.variants;
+  if (!Array.isArray(entries)) return recipe;
+  const seen = new Set<string>();
+  const variants = entries.flatMap((row): PhotoVariant[] => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return [];
+    const { id, name, recipe: value, ...extra } = row as Record<string, unknown>;
+    if (typeof id !== 'string' || !id || seen.has(id) || !value || typeof value !== 'object' || Array.isArray(value)) return [];
+    seen.add(id);
+    return [{ id, name: typeof name === 'string' ? name : '', recipe: decodePhotoRecipe(variantPayload(value as Record<string, unknown>)), raw: extra }];
+  });
+  if (!variants.length) return recipe;
+  const stored = recipe.raw.activeVariantId;
+  const activeVariantId = typeof stored === 'string' && seen.has(stored) ? stored : variants[0]!.id;
+  return { ...recipe, document: { activeVariantId, variants } };
+}
+
 /** Carry newer nested keys inside params, decode, and adjustments without putting
  * them on the engine wire. Current modeled values always win, including false,
  * null and whole arrays. Top-level optional keys with explicit deletion semantics
@@ -262,7 +305,7 @@ function preserveUnknownNested(raw: unknown, current: unknown): unknown {
   return out;
 }
 
-export function encodeSidecar(s: Sidecar, options?: { allowFutureOverwrite?: boolean }): Record<string, unknown> {
+function encodePhotoRecipe(s: PhotoRecipe, options?: { allowFutureOverwrite?: boolean }): Record<string, unknown> {
   if (isFutureSchemaSidecar(s) && !options?.allowFutureOverwrite) {
     return structuredClone(s.raw);
   }
@@ -304,4 +347,57 @@ export function encodeSidecar(s: Sidecar, options?: { allowFutureOverwrite?: boo
   out.state = { [s.state]: {} };
   // `source` is written by the core from the file itself.
   return out;
+}
+
+export function encodeSidecar(s: Sidecar, options?: { allowFutureOverwrite?: boolean }): Record<string, unknown> {
+  const out = encodePhotoRecipe(s, options);
+  if (!s.document || (isFutureSchemaSidecar(s) && !options?.allowFutureOverwrite)) return out;
+  const { activeVariantId, variants } = s.document;
+  const active = variantPayload(out);
+  out.activeVariantId = activeVariantId;
+  out.variants = variants.map((variant) => ({
+    ...variant.raw,
+    id: variant.id,
+    name: variant.name,
+    recipe: variant.id === activeVariantId ? active : variantPayload(encodePhotoRecipe(variant.recipe)),
+  }));
+  return out;
+}
+
+function capturePhotoRecipe({ document: _document, ...recipe }: Sidecar): PhotoRecipe {
+  return structuredClone({ ...recipe, raw: variantPayload(recipe.raw) });
+}
+
+function storeActiveRecipe(sidecar: Sidecar, recipe: PhotoRecipe): PhotoVariant[] {
+  const document = sidecar.document;
+  if (!document) return [{ id: ORIGINAL_VARIANT_ID, name: '', recipe }];
+  return document.variants.map((variant) => variant.id === document.activeVariantId ? { ...variant, recipe } : variant);
+}
+
+export function copyPhotoVariant(sidecar: Sidecar, id: string, name: string): Sidecar {
+  const recipe = capturePhotoRecipe(sidecar);
+  return { ...sidecar, document: {
+    ...sidecar.document,
+    activeVariantId: id,
+    variants: [...storeActiveRecipe(sidecar, recipe), { id, name, recipe: structuredClone(recipe) }],
+  } };
+}
+
+export function activatePhotoVariant(sidecar: Sidecar, id: string): Sidecar | null {
+  const document = sidecar.document;
+  if (!document || document.activeVariantId === id) return null;
+  const target = document.variants.find((variant) => variant.id === id);
+  if (!target) return null;
+  const recipe = structuredClone(target.recipe);
+  const raw = {
+    ...recipe.raw,
+    source: sidecar.raw.source,
+    _spkRevision: sidecar.raw._spkRevision,
+    snapshots: sidecar.raw.snapshots,
+  };
+  return {
+    ...recipe,
+    raw,
+    document: { ...document, activeVariantId: id, variants: storeActiveRecipe(sidecar, capturePhotoRecipe(sidecar)) },
+  };
 }

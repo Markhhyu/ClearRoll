@@ -22,6 +22,7 @@ import { describeChange } from './history';
 import { diagnosticReport } from './diagnosticReport';
 import { DiagnosticSettings } from './DiagnosticSettings';
 import { NewPhotoDefaultsSettings } from './NewPhotoDefaultsSettings';
+import { PhotoVersions } from './PhotoVersions';
 import pkg from '../../package.json';
 
 function Frame({ open, onClose, title, children, actions, testId }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; actions?: React.ReactNode; testId?: string }) {
@@ -447,6 +448,7 @@ export function HistoryDialog() {
   const rows = [...steps].reverse();
   return (
     <Frame open={open} onClose={() => setPages({ historyOpen: false })} title={tz('History', '历史记录')} testId="history">
+      <PhotoVersions />
       <div className="history-list">
         {rows.map((row) => (
           <button
