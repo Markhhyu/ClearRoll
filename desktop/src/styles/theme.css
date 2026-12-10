@@ -3383,3 +3383,50 @@ body,
   flex: 1;
   min-width: 0;
 }
+
+/* =====================================================================
+   Canvas surround (independent neutral judging background)
+   ===================================================================== */
+
+:root {
+  --canvas-surround: var(--ground);
+}
+:root[data-canvas-surround='black'] {
+  --canvas-surround: #0d0d0d;
+}
+:root[data-canvas-surround='dark-gray'] {
+  --canvas-surround: #262626;
+}
+:root[data-canvas-surround='mid-gray'] {
+  --canvas-surround: #767676;
+}
+:root[data-canvas-surround='white'] {
+  --canvas-surround: #f0f0f0;
+}
+.canvas-wrap {
+  background: var(--canvas-surround);
+}
+:root[data-canvas-surround='black'] .canvas-message,
+:root[data-canvas-surround='dark-gray'] .canvas-message,
+:root[data-canvas-surround='mid-gray'] .canvas-message {
+  color: rgba(255, 255, 255, 0.78);
+}
+:root[data-canvas-surround='black'] .canvas-empty-title,
+:root[data-canvas-surround='dark-gray'] .canvas-empty-title,
+:root[data-canvas-surround='mid-gray'] .canvas-empty-title {
+  color: rgba(255, 255, 255, 0.92);
+}
+:root[data-canvas-surround='black'] .canvas-empty-hint,
+:root[data-canvas-surround='dark-gray'] .canvas-empty-hint,
+:root[data-canvas-surround='mid-gray'] .canvas-empty-hint {
+  color: rgba(255, 255, 255, 0.68);
+}
+:root[data-canvas-surround='white'] .canvas-message {
+  color: rgba(24, 24, 28, 0.72);
+}
+:root[data-canvas-surround='white'] .canvas-empty-title {
+  color: rgba(24, 24, 28, 0.92);
+}
+:root[data-canvas-surround='white'] .canvas-empty-hint {
+  color: rgba(24, 24, 28, 0.65);
+}

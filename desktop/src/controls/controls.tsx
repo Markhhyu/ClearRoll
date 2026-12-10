@@ -111,7 +111,20 @@ export function ScrubSlider(p: ScrubSliderProps) {
   const [text, setText] = useState<string | null>(null);
   const cancelText = useRef(false);
   const drag = useRef<{ x: number; v: number; w: number } | null>(null);
+  const pendingValue = useRef<number | null>(null);
+  const rafId = useRef<number | null>(null);
+  const latest = useRef({ onChange, onCommit, value });
+  useEffect(() => {
+    latest.current = { onChange, onCommit, value };
+  });
   useEffect(() => { if (disabled) setText(null); }, [disabled]);
+  useEffect(() => () => {
+    if (rafId.current != null) {
+      cancelAnimationFrame(rafId.current);
+      rafId.current = null;
+    }
+    pendingValue.current = null;
+  }, []);
   const [lo, hi] = range;
   const frac = (v: number) => (clamp(v, lo, hi) - lo) / (hi - lo || 1);
 
@@ -120,12 +133,21 @@ export function ScrubSlider(p: ScrubSliderProps) {
     const el = track.current!;
     el.setPointerCapture(e.pointerId);
     const r = el.getBoundingClientRect();
+    if (rafId.current != null) {
+      cancelAnimationFrame(rafId.current);
+      rafId.current = null;
+    }
+    pendingValue.current = null;
     beginGesture();
     // Click on the track jumps there; then the drag is relative.
     const v = lo + clamp((e.clientX - r.left) / r.width, 0, 1) * (hi - lo);
     const start = e.detail > 1 ? value : v;
     drag.current = { x: e.clientX, v: start, w: r.width };
-    if (e.detail <= 1) onChange(snapTo(start, e.shiftKey));
+    if (e.detail <= 1) {
+      const snapped = snapTo(start, e.shiftKey);
+      latest.current.value = snapped;
+      onChange(snapped);
+    }
   };
   const snapTo = (v: number, shift: boolean) => {
     let out = clamp(v, lo, hi);
@@ -137,11 +159,35 @@ export function ScrubSlider(p: ScrubSliderProps) {
     if (!d) return;
     const k = e.altKey ? 0.25 : 1;
     const v = d.v + ((e.clientX - d.x) / d.w) * (hi - lo) * k;
-    onChange(snapTo(v, e.shiftKey));
+    pendingValue.current = snapTo(v, e.shiftKey);
+    if (rafId.current == null) {
+      rafId.current = requestAnimationFrame(() => {
+        rafId.current = null;
+        const next = pendingValue.current;
+        pendingValue.current = null;
+        if (next != null) {
+          latest.current.value = next;
+          latest.current.onChange(next);
+        }
+      });
+    }
   };
   const onPointerUp = () => {
-    if (drag.current) onCommit?.(value);
+    if (!drag.current) return;
     drag.current = null;
+    if (rafId.current != null) {
+      cancelAnimationFrame(rafId.current);
+      rafId.current = null;
+    }
+    const pending = pendingValue.current;
+    pendingValue.current = null;
+    if (pending != null) {
+      latest.current.value = pending;
+      latest.current.onChange(pending);
+      latest.current.onCommit?.(pending);
+    } else {
+      latest.current.onCommit?.(latest.current.value);
+    }
   };
 
   const commitText = () => {

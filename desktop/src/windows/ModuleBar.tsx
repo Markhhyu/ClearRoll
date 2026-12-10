@@ -8,7 +8,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import type { CSSProperties } from 'react';
 import { tz } from '../i18n';
-import { THEME_LIST, THEMES } from '@shared/theme';
+import { CANVAS_SURROUND_LIST, DEFAULT_CANVAS_SURROUND, THEME_LIST, THEMES } from '@shared/theme';
 import { settingsStore, useSettings } from '../state/settings';
 import { sessionStore, setPages, useSession } from '../state/session';
 import { libraryStore, openSelection, setLibraryOpen, useLibrary } from '../state/library';
@@ -66,6 +66,7 @@ export function ModuleBar() {
   const pickedInLibrary = useLibrary((s) => s.selection?.length ?? 0);
   const busy = useSession((s) => s.batchExporting);
   const theme = useSettings((s) => s.theme);
+  const canvasSurround = useSettings((s) => s.canvasSurround ?? DEFAULT_CANVAS_SURROUND);
   const activeTheme = THEMES[theme];
   const canExport = libraryOpen ? pickedInLibrary > 0 || !!selection : !!selection;
   return (
@@ -122,6 +123,24 @@ export function ModuleBar() {
                 />
                 <span>{tz(item.en, item.zh)}</span>
                 {theme === item.id && <span className="theme-menu-check" aria-hidden="true">✓</span>}
+              </DropdownMenu.Item>
+            ))}
+            <DropdownMenu.Separator className="menu-sep" />
+            <DropdownMenu.Label className="menu-label">{tz('Canvas surround', '审片背景灰度')}</DropdownMenu.Label>
+            {CANVAS_SURROUND_LIST.map((item) => (
+              <DropdownMenu.Item
+                key={item.id}
+                className="menu-item theme-menu-item"
+                data-testid={`canvas-surround-option-${item.id}`}
+                onSelect={() => settingsStore.getState().set('canvasSurround', item.id)}
+              >
+                <span
+                  className="theme-swatch"
+                  style={{ background: item.swatch } as CSSProperties}
+                  aria-hidden="true"
+                />
+                <span>{tz(item.en, item.zh)}</span>
+                {canvasSurround === item.id && <span className="theme-menu-check" aria-hidden="true">✓</span>}
               </DropdownMenu.Item>
             ))}
           </DropdownMenu.Content>

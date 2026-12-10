@@ -62,3 +62,65 @@ it('does not submit a unit draft after its control becomes disabled', async () =
   await act(async () => field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
   expect(commit).not.toHaveBeenCalled();
 });
+
+it('coalesces 30 same-frame pointermove drags into at most 1 rAF onChange and flushes final value on pointerup', async () => {
+  const rafQueue: FrameRequestCallback[] = [];
+  let nextRafId = 1;
+  const cancelledIds = new Set<number>();
+  const rafMap = new Map<number, FrameRequestCallback>();
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    const id = nextRafId++;
+    rafMap.set(id, cb);
+    rafQueue.push(cb);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    cancelledIds.add(id);
+    rafMap.delete(id);
+  });
+
+  const change = vi.fn();
+  const commit = vi.fn();
+  await act(async () => root.render(<ScrubSlider label="Exposure" value={0} range={[-5, 5]} onChange={change} onCommit={commit} />));
+  const track = div.querySelector('.scrub') as HTMLDivElement;
+  track.setPointerCapture = vi.fn();
+  track.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 20, right: 100, bottom: 20, x: 0, y: 0, toJSON: () => ({}) });
+
+  await act(async () => {
+    track.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 50, pointerId: 1 }));
+  });
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(change).toHaveBeenLastCalledWith(0);
+
+  // Fire 30 rapid pointermove events within a single animation frame.
+  await act(async () => {
+    for (let i = 1; i <= 30; i++) {
+      track.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 50 + i, pointerId: 1 }));
+    }
+  });
+  // Before the animation frame runs, no extra onChange calls should have happened.
+  expect(change).toHaveBeenCalledTimes(1);
+
+  // Flush the single queued animation frame -> at most 1 onChange with the latest value (clientX = 80 -> +3.0).
+  await act(async () => {
+    for (const [id, cb] of [...rafMap.entries()]) {
+      if (!cancelledIds.has(id)) {
+        rafMap.delete(id);
+        cb(16);
+      }
+    }
+  });
+  expect(change).toHaveBeenCalledTimes(2);
+  expect(change).toHaveBeenLastCalledWith(3);
+
+  // Queue another move and release immediately before rAF fires: must cancel rAF and flush final value.
+  await act(async () => {
+    track.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 90, pointerId: 1 }));
+    track.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 90, pointerId: 1 }));
+  });
+  expect(change).toHaveBeenCalledTimes(3);
+  expect(change).toHaveBeenLastCalledWith(4);
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(commit).toHaveBeenLastCalledWith(4);
+  expect(rafMap.size).toBe(0);
+});

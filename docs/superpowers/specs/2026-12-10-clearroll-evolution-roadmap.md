@@ -168,7 +168,7 @@ flowchart TD
 | `WP-1A` | P1 | `[ ] 待开工` | Vulkan 缓存落盘 + Host 安全网 + Headroom 优化 | — | — | — |
 | `WP-1B` | P1 | `[ ] 待开工` | `FrameTransport` 去克隆 + WebGPU 纹理复用 + SQLite 复用 | — | — | — |
 | `WP-1C` | P1 | `[ ] 待开工` | `PhotoDocument` 契约：`processVersion` + 未来版本保护 + 模型哈希 + 剪贴板补全 | — | — | — |
-| `WP-1D` | P1 | `[ ] 待开工` | 画布 GPU 丢失重建 + `ScrubSlider` 节流 + 中性灰审片背景 | — | — | — |
+| `WP-1D` | P1 | `[x] 已完成` | 画布 GPU 丢失重建 + `ScrubSlider` 节流 + 中性灰审片背景 | `fix/canvas-recovery-hotpath-and-surround` | 2026-12-10 | 红→绿 6 新单测 + `npm run check`（899/899 passed, 2 skipped）+ Playwright E2E 31/31（含真机 Chromium `WEBGL_lose_context` 恢复与 3 主题中性灰锁定） |
 | `WP-1E` | P1 | `[ ] 待开工` | 直方图分通道角标 + 无标签 16-bit TIFF 显式输入配置 | — | — | — |
 | `WP-1F` | P1 | `[ ] 待开工` | 统一作品准备边界 + 修试片台漏消除 + 显影画布软打样 | — | — | — |
 | `WP-1G` | P1 | `[ ] 待开工` | 协议 / MCP 版本 / 文档漂移与零引用依赖清理 | — | — | — |
@@ -241,7 +241,9 @@ flowchart TD
 
 ---
 
-### `WP-1D` — 画布 GPU 丢失完整重建 + `ScrubSlider` 节流 + `Canvas.tsx` 重绘治理 + 可锁定中性灰审片背景
+### `WP-1D` — 画布 GPU 丢失完整重建 + `ScrubSlider` 节流 + `Canvas.tsx` 重绘治理 + 可锁定中性灰审片背景 ✅ 已完成
+
+> **完成记录**：分支 `fix/canvas-recovery-hotpath-and-surround`（2026-12-10）；验证：红→绿 6 项新增单测 + `npm run check`（typecheck / eslint / arch-check / knip / vitest 899 passed, 2 skipped）+ Playwright E2E 31/31（含 Chromium `WEBGL_lose_context` 丢失恢复像素一致与 `gl.getError() === 0`、锁定中性灰跨 3 主题不变、testBridge 校验）+ `check-versions` / `check-hygiene` 全绿。
 
 - **分支**：`fix/canvas-recovery-hotpath-and-surround`
 - **读写范围**：`desktop/src/canvas/Canvas.tsx`、`desktop/src/canvas/glRenderer.ts`、`desktop/src/canvas/renderer.ts`、`desktop/src/controls/controls.tsx`、`desktop/src/shared/theme.ts`、`desktop/src/state/settings.ts`、`desktop/src/styles/theme.css`（仅末尾追加 surround 变量）、`desktop/src/windows/TopBar.tsx`（或设置页选择器）、对应测试。

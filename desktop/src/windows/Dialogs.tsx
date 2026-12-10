@@ -12,7 +12,7 @@ import { platform, type AppPaths } from '../platform';
 export { HostFailure } from './HostFailureDialog';
 import { historyJump, recomputeFilmFormat, requestPrint, setPages, useSession, sessionStore } from '../state/session';
 import { AI_EP_PREFERENCES, AI_IDLE_TIMEOUT_OPTIONS, INTERFACE_SCALES, PREVIEW_EDGES, settingsStore, useSettings, SETTINGS_DEFAULT } from '../state/settings';
-import { THEME_LIST } from '@shared/theme';
+import { CANVAS_SURROUND_LIST, THEME_LIST } from '@shared/theme';
 import { featureGate } from '@shared/params';
 import { AgentsSettings, MemorySettings, UpdateSettings } from './SettingsPages';
 import { PacksSettings } from './PacksSettings';
@@ -110,6 +110,13 @@ function SettingsDialogContent() {
                 options={THEME_LIST.map((item) => ({ value: item.id, label: tz(item.en, item.zh) }))}
                 onChange={(v) => set('theme', v)}
                 testId="theme"
+              />
+              <PillMenu
+                label={tz('Canvas surround', '审片背景灰度')}
+                value={st.canvasSurround}
+                options={CANVAS_SURROUND_LIST.map((item) => ({ value: item.id, label: tz(item.en, item.zh) }))}
+                onChange={(v) => set('canvasSurround', v)}
+                testId="canvas-surround-select"
               />
               <PillMenu label={t('setScale')} value={st.interfaceScale} options={INTERFACE_SCALES.map((s) => ({ value: s, label: `${s} %` }))} onChange={(v) => set('interfaceScale', v)} />
               <div className="row">
