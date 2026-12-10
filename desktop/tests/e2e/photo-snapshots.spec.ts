@@ -1,0 +1,58 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { sessionStore } from '../../src/state/session';
+
+function current(page: Page) {
+  return page.evaluate(() => {
+    const s = (window as unknown as { __spk: { sessionStore: typeof sessionStore } }).__spk.sessionStore.getState();
+    return { path: s.selection, exposure: s.sidecar.adjustments.exposure, turns: s.sidecar.geometry.quarterTurns };
+  });
+}
+
+test('a named snapshot restores the saved recipe and version after restart', async ({ page }) => {
+  await page.goto('/?open=');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  const before = await current(page);
+  const history = page.getByTestId('history');
+  const versions = history.getByRole('combobox', { name: 'Photo version', exact: true });
+  const saved = history.getByRole('combobox', { name: 'Saved snapshots', exact: true });
+  const changeExposure = async (value: string) => {
+    const exposure = page.getByTestId('adj-exposure').locator('input');
+    await exposure.fill(value);
+    await exposure.press('Enter');
+    await expect.poll(async () => (await current(page)).exposure).toBe(Number(value));
+  };
+  await page.keyboard.press('Control+h');
+  await expect(history.getByRole('button', { name: 'Save snapshot', exact: true })).toBeVisible();
+  await history.getByRole('textbox', { name: 'Copy name', exact: true }).fill('Paper proof');
+  await history.getByRole('button', { name: 'Create virtual copy', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await changeExposure('0.5');
+  await page.getByTestId('rotate-right').click();
+  const reference = await current(page);
+
+  await page.keyboard.press('Control+h');
+  await history.getByRole('textbox', { name: 'Snapshot name', exact: true }).fill('Approved look');
+  await history.getByRole('button', { name: 'Save snapshot', exact: true }).click();
+  await expect(saved.locator('option:checked')).toHaveText('Approved look');
+  await page.keyboard.press('Escape');
+  await changeExposure('-0.5');
+  await page.getByTestId('rotate-right').click();
+  expect(await current(page)).not.toEqual(reference);
+
+  await page.keyboard.press('Control+h');
+  await versions.selectOption({ label: 'Original' });
+  await expect.poll(() => current(page)).toEqual(before);
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  await page.reload();
+  await page.getByTestId('module-develop').click();
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  await page.keyboard.press('Control+h');
+  await expect(versions.locator('option:checked')).toHaveText('Original');
+  await expect(saved.locator('option:checked')).toHaveText('Approved look');
+  await history.getByRole('button', { name: 'Restore snapshot', exact: true }).click();
+  await expect(versions.locator('option:checked')).toHaveText('Paper proof');
+  await expect.poll(() => current(page)).toEqual(reference);
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  await versions.selectOption({ label: 'Original' });
+  await expect.poll(() => current(page)).toEqual(before);
+});

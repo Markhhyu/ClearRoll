@@ -125,7 +125,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport`、`refactor/l1-pack-boundaries`、`refactor/desktop-native-ports` | 2026-12-11 | RPC 传输、L1 包模块、界面端口及首个接线命令已验证。CTest 89/89、Rust 107、前端 934 项通过，严格分层守卫零违规 |
 | `WP-2F-3` | P2 | `[~] 进行中` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | `feat/dev-cmake-host-discovery`、`feat/linux-onnx-runtime` | 2026-12-11 | Windows Debug 自动发现 CMake 宿主及 33 MP 保存重开通过；Linux 动态加载与真实 ONNX CPU 推理通过；资产、内存直传和热重载仍在推进 |
 | `WP-3A` | P3 | `[x] 已完成` | 暗房四页右栏、Solo Mode、`L`/`J` 审片、Radix 右键和拍立得单图设置 | `feat/per-photo-instant-appearance` | 2026-12-11 | 90 项桌面 E2E 通过，33 MP RAW 的两套拍立得配方重开、打样和单张/批量 PNG16 像素验收通过 |
-| `WP-3B` | P3 | `[~] 进行中` | 锁胶片比相纸 + 印放试条 + 虚拟副本（Variants）+ 持久化快照 | `feat/film-trials-paper-lock`、`feat/darkroom-print-test-strip`、`feat/photo-document-variants` | 2026-12-11 | 相纸对比、五档印放曝光和同步放大已验证。同一 33 MP RAW 的两个虚拟副本保存与重开通过，原片目录零新增 |
+| `WP-3B` | P3 | `[x] 已完成` | 锁胶片比相纸 + 印放试条 + 虚拟副本（Variants）+ 持久化快照 | `feat/persistent-photo-snapshots` | 2026-12-11 | 33 MP RAW 实测相纸与五档试条、两个虚拟副本、快照重开恢复。配方和像素校验值恢复，原片目录零新增 |
 | `WP-3C` | P3 | `[ ] 待开工` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | — | — | — |
 | `WP-3D` | P3 | `[ ] 待开工` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | — | — | — |
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
@@ -391,7 +391,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | WP | 分支建议 | 核心能力与新底座接入点 | 量化验收门禁 |
 | --- | --- | --- | --- |
 | **`WP-3A` ✅ 已完成** | `ui/darkroom-4tabs-solo-and-instant` | 将 `RightRail.tsx` (1,681 行) 拆为 `desktop/src/panels/rail/` **4 个暗房流程标签页**（① 底片准备：RAW/宽容度/镜头/消除；② 胶片与冲印：胶卷/光晕颗粒/放大机相纸/扫描；③ 调色精修：基础/HSL/曲线/色轮；④ 蒙版与画幅：局部蒙版/拍立得单图 UI 绑定）；加 **Solo Mode**、**`L` 键关灯审片**、**`J` 键裁切警示**、用 `@radix-ui/react-context-menu` 替换手写右键菜单 | 既有 E2E 选择器全绿；改单张拍立得配文/光泽不串图；100%/150%/200% 缩放键盘聚焦无丢失 |
-| **`WP-3B`** | `feat/paper-trials-variants-snapshots` | 试片台新增 **「锁胶片比相纸」** + **「锁材料比印放曝光试条（Test Strip）」** + 同步局部放大；基于 `PhotoDocument` 落地 **虚拟副本（`variants[]`，一图多配方零复制原图）** + **持久化快照（`snapshots[]`）** | 锁胶片换纸仅改 `printStock` 且单步撤销精确恢复；一 RAW 建 2 副本原图目录零写入 |
+| **`WP-3B` ✅ 已完成** | `feat/paper-trials-variants-snapshots` | 试片台新增 **「锁胶片比相纸」** + **「锁材料比印放曝光试条（Test Strip）」** + 同步局部放大；基于 `PhotoDocument` 落地 **虚拟副本（`variants[]`，一图多配方零复制原图）** + **持久化快照（`snapshots[]`）** | 锁胶片换纸仅改 `printStock` 且单步撤销精确恢复；一 RAW 建 2 副本原图目录零写入 |
 | **`WP-3C`** | `feat/masks-linear-overlay-and-range` | 新增 `LinearMaskOverlay.tsx` 画布手柄（热路径 0 store 写）；**`O` 键全类型蒙版红罩/Alpha 叠加**；单层蒙版不透明度/开关眼/重命名/布尔交并差；**亮度范围（Luma Range）+ 颜色范围（Color Range）蒙版**直接写入单源着色器（自动 120 FPS WebGPU + 同源导出） | `LinearMaskOverlay` 高频移动 0 store 更新；Vulkan vs WebGPU 范围蒙版 parity `< 1e-4`；补齐局部黑白/清晰度 |
 | **`WP-3D`** | `feat/hsl-3way-wheels-and-curve-tat` | **8 通道 HSL 混色器**（Oklch 平滑余弦窗）直接写入单源着色器；`HueWheel` 升级为 **阴影/中间调/高光三向同屏色轮 + 平衡滑块 + 双击复位**；曲线编辑器加 **参数化四区滑块 + 键盘微调/删点 + 画布吸管拖拽（TAT）** | HSL 全零输入 bit-exact；纯橙/绿/蓝测试块通道隔离无串色；三主题下色轮对比度达标 |
 | **`WP-3E`** | `feat/optical-dodge-burn-node` | 新增 `OpticalDodgeBurnNode` 插入 `RenderGraph` 相纸曝光前（对标真实暗房挡光/加光，沿相纸 H&D 曲线趾部/肩部自然滚落） | 同一逆光人像输出「后期局部曝光 vs 放大机光学加光减淡」+ 换两款相纸 A/B 对比图，维护者目视验收 |
@@ -411,7 +411,9 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 印放试条锁定 Portra 400 和 Portra Endura，在同一 33 MP RAW 上验证了 `−1/−0.5/0/+0.5/+1 EV` 五张 800×533 试片，实际像素哈希各异。A/B 同步放大 2 倍并共享归一化观察位置。采用 `+0.5 EV` 只修改 `printBrightnessStops`，单步撤销恢复，原片目录和文件哈希保持一致。
 
-`PhotoDocument` 在原有应用数据侧车内保存 `variants[]` 和 `activeVariantId`。同一 7028×4688 RAW 创建两个副本，原配方、`+0.75 EV` 和 `−0.75 EV` 三个版本重开后切换均恢复各自像素校验值。图库仍只有同一张照片，隔离原片目录零新增且 RAW 哈希一致。保留顶层配方供旧版读取，现有 CLI/MCP 真实宿主冒烟通过。持久化命名快照继续推进。
+`PhotoDocument` 在原有应用数据侧车内保存 `variants[]` 和 `activeVariantId`。同一 7028×4688 RAW 创建两个副本，原配方、`+0.75 EV` 和 `−0.75 EV` 三个版本重开后切换均恢复各自像素校验值。图库仍只有同一张照片，隔离原片目录零新增且 RAW 哈希一致。保留顶层配方供旧版读取，现有 CLI/MCP 真实宿主冒烟通过。
+
+命名快照保存所属虚拟副本、时间和冻结配方。Windows 实机在快照后修改了曝光和旋转，重启并从原配方恢复快照后回到原副本的 `+0.75 EV` 和 90°，1708×2560 打印预览像素校验值与记录时完全相同。前端单测 938 项通过、2 项跳过，桌面 E2E 94 项和真实 CLI/MCP 冒烟通过。原片目录及 RAW 哈希保持一致。
 
 `WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。缩放、Mipmap 和其余编码器继续按台账推进。
 

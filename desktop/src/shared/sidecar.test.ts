@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   activatePhotoVariant,
   canSaveSidecar,
+  capturePhotoSnapshot,
   cloneAsCurrentSchema,
   CURRENT_SCHEMA_VERSION,
   copyPhotoVariant,
@@ -12,6 +13,7 @@ import {
   newSidecar,
   ORIGINAL_VARIANT_ID,
   renderProcessVersion,
+  restorePhotoSnapshot,
   sidecarProcessVersion,
 } from './sidecar';
 
@@ -314,5 +316,32 @@ describe('sidecar', () => {
     expect(saved).toMatchObject({ source: { path: 'roll/photo.ARW' }, _spkRevision: 'file-revision',
       decode: { carriedSetting: 42 }, activeVariantId: 'dark' });
     expect(decodeSidecar(saved).document?.variants).toHaveLength(3);
+  });
+
+  it('preserves named snapshots and opaque records when the working recipe changes', () => {
+    const opaqueVariant = { id: 'external', contents: { future: true } };
+    const opaqueSnapshot = { id: 'external-snapshot', variantId: 'external', payload: { revision: 7 } };
+    const legacy = decodeSidecar({ ...mac, variants: [opaqueVariant], snapshots: [opaqueSnapshot],
+      processVersion: 2, border: 'black', instant: { captionText: 'Approved' },
+      decode: { ...mac.decode, opaqueOption: 'keep' },
+    });
+    const when = '2026-12-11T00:00:00.000Z';
+    const saved = capturePhotoSnapshot(legacy, 'proof', 'Approved proof', when);
+    const edited = { ...saved, processVersion: 1, border: 'auto', instant: undefined,
+      adjustments: { ...legacy.adjustments, exposure: 1 } };
+    const copied = copyPhotoVariant(edited, 'branch', 'Second print');
+    const reopened = decodeSidecar(encodeSidecar(copied));
+    expect(reopened.document?.snapshots[0]).toMatchObject({ name: 'Approved proof', variantId: ORIGINAL_VARIANT_ID, createdAt: when });
+    const restored = restorePhotoSnapshot(reopened, 'proof')!;
+    expect(restored.document?.activeVariantId).toBe(ORIGINAL_VARIANT_ID);
+    expect(restored.adjustments).toEqual(legacy.adjustments);
+    expect(restored.processVersion).toBe(2);
+    expect(restored.border).toBe('black');
+    expect(restored.instant?.captionText).toBe('Approved');
+    expect(restored.raw.decode).toMatchObject({ opaqueOption: 'keep' });
+    const encoded = encodeSidecar(restored);
+    expect(encoded.variants).toContainEqual(opaqueVariant);
+    expect(encoded.snapshots).toContainEqual(opaqueSnapshot);
+    expect(activatePhotoVariant(restored, 'branch')?.adjustments.exposure).toBe(1);
   });
 });

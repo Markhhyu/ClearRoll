@@ -40,8 +40,8 @@ import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, 
   decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
 import {
   type DecodeSettings, type InstantOverrides, type PackRef, type Sidecar, LINEAR_PROCESS_VERSION,
-  activatePhotoVariant, canSaveSidecar, copyPhotoVariant, decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, isFutureSchemaSidecar, isKnownProcessVersion,
-  legacyProcessVersions, newSidecar, renderProcessVersion, sidecarProcessVersion,
+  activatePhotoVariant, canSaveSidecar, capturePhotoSnapshot, copyPhotoVariant, decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, isFutureSchemaSidecar, isKnownProcessVersion,
+  legacyProcessVersions, newSidecar, renderProcessVersion, restorePhotoSnapshot, sidecarProcessVersion,
 } from '@shared/sidecar';
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
 import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shared/stocks';
@@ -2336,6 +2336,19 @@ export async function selectPhotoVariant(id: string): Promise<void> {
   if (s.selection && canEditPhotoVariants(s)) await select(s.selection, { variantId: id });
 }
 
+export function savePhotoSnapshot(name: string): void {
+  const s = get();
+  const label = name.trim();
+  if (!label || !canEditPhotoVariants(s)) return;
+  set({ sidecar: capturePhotoSnapshot(s.sidecar, crypto.randomUUID(), label, new Date().toISOString()) });
+  scheduleSave();
+}
+
+export async function selectPhotoSnapshot(id: string): Promise<void> {
+  const s = get();
+  if (s.selection && canEditPhotoVariants(s)) await select(s.selection, { snapshotId: id });
+}
+
 function newEditorSidecar(path: string): Sidecar {
   // A pair recipe owns its shared look. Only an ordinary photograph without
   // a saved sidecar inherits application preferences; decoding and reset stay neutral.
@@ -2347,9 +2360,10 @@ function newEditorSidecar(path: string): Sidecar {
  * export run's own door (AGENTS.md trap 34). Everything a person does goes
  * through `click`/`openPaths`, which are.
  */
-export async function select(path: string, options: { externalReload?: boolean; deferDecode?: boolean; variantId?: string } = {}): Promise<void> {
+export async function select(path: string, options: { externalReload?: boolean; deferDecode?: boolean; variantId?: string; snapshotId?: string } = {}): Promise<void> {
   const prior = get();
-  if (!options.variantId && !options.externalReload && path === prior.selection && prior.engineSession) return;
+  const restoreDocument = options.variantId !== undefined || options.snapshotId !== undefined;
+  if (!restoreDocument && !options.externalReload && path === prior.selection && prior.engineSession) return;
   const gen = frameOpen.begin();
   foregroundWork();
   if (!options.externalReload) cancelActiveRetouchSync();
@@ -2381,12 +2395,13 @@ export async function select(path: string, options: { externalReload?: boolean; 
   // edits made during that read before committing the selection.
   if (!options.externalReload && (!await flushSave() || gen !== frameOpen.current)) return;
   let sidecar = draft.sidecar;
-  if (options.variantId) {
+  if (restoreDocument) {
     const current = get();
     if (current.selection !== path || !canEditPhotoVariants(current)) return;
-    const variant = activatePhotoVariant(current.sidecar, options.variantId);
-    if (!variant || !canSaveSidecar(variant, hostProcessVersions(current))) return;
-    sidecar = filmStageSidecar(variant);
+    const restored = options.snapshotId !== undefined ? restorePhotoSnapshot(current.sidecar, options.snapshotId)
+      : options.variantId !== undefined ? activatePhotoVariant(current.sidecar, options.variantId) : null;
+    if (!restored || !canSaveSidecar(restored, hostProcessVersions(current))) return;
+    sidecar = filmStageSidecar(restored);
     resetUndoCoalescing(-Infinity);
   }
   const closing = closeEngineSession();

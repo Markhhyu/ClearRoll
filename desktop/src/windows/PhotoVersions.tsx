@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ORIGINAL_VARIANT_ID } from '@shared/sidecar';
 import { useI18n } from '../i18n';
-import { canEditPhotoVariants, createPhotoVariant, selectPhotoVariant, useSession } from '../state/session';
+import { canEditPhotoVariants, createPhotoVariant, savePhotoSnapshot, selectPhotoSnapshot, selectPhotoVariant, useSession } from '../state/session';
 
 export function PhotoVersions() {
   const { tz } = useI18n();
@@ -9,8 +9,12 @@ export function PhotoVersions() {
   const canEdit = useSession(canEditPhotoVariants);
   const document = useSession((s) => s.sidecar.document);
   const [name, rename] = useState('');
+  const [snapshotName, nameSnapshot] = useState('');
+  const [pickedSnapshot, pickSnapshot] = useState('');
   if (!available) return null;
   const original = tz('Original', '原配方');
+  const snapshots = document?.snapshots ?? [];
+  const selected = snapshots.find((snapshot) => snapshot.id === pickedSnapshot) ?? snapshots.at(-1);
 
   return (
     <section aria-label={tz('Virtual copies', '虚拟副本')}>
@@ -36,6 +40,31 @@ export function PhotoVersions() {
           {tz('Create virtual copy', '创建虚拟副本')}
         </button>
       </form>
+      <form className="row" onSubmit={(event) => {
+        event.preventDefault();
+        if (!canEdit || !snapshotName.trim()) return;
+        savePhotoSnapshot(snapshotName);
+        pickSnapshot('');
+        nameSnapshot('');
+      }}>
+        <input className="stock-search" type="text" aria-label={tz('Snapshot name', '快照名称')}
+          placeholder={tz('Snapshot name', '快照名称')} value={snapshotName} disabled={!canEdit}
+          onChange={(event) => nameSnapshot(event.target.value)} />
+        <button type="submit" className="btn" disabled={!canEdit || !snapshotName.trim()}>
+          {tz('Save snapshot', '保存快照')}
+        </button>
+      </form>
+      {selected && <div className="row">
+        <select aria-label={tz('Saved snapshots', '已存快照')} value={selected.id} disabled={!canEdit}
+          onChange={(event) => pickSnapshot(event.target.value)}>
+          {[...snapshots].reverse().map((snapshot) => (
+            <option key={snapshot.id} value={snapshot.id}>{snapshot.name}</option>
+          ))}
+        </select>
+        <button type="button" className="btn" disabled={!canEdit} onClick={() => { void selectPhotoSnapshot(selected.id); }}>
+          {tz('Restore snapshot', '恢复快照')}
+        </button>
+      </div>}
     </section>
   );
 }
