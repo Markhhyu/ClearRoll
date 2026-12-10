@@ -7,7 +7,8 @@ import type { PackInstallOptions, PackInstallResult } from '../ports/packs';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(), pick: vi.fn(), pickArchive: vi.fn(), install: vi.fn(), repositoryList: vi.fn(), repositoryInstall: vi.fn(),
-  cancelInstall: vi.fn(), uninstall: vi.fn(), uninstallImpact: vi.fn(), refreshPackCatalog: vi.fn(), refreshPackPresets: vi.fn(), bootPackBorders: vi.fn(),
+  cancelInstall: vi.fn(), uninstall: vi.fn(), uninstallImpact: vi.fn(), setActive: vi.fn(), setIgnored: vi.fn(),
+  refreshPackCatalog: vi.fn(), refreshPackPresets: vi.fn(), bootPackBorders: vi.fn(),
 }));
 vi.mock('../ports/packs', async (importOriginal) => ({
   ...await importOriginal<typeof PackTypes>(),
@@ -35,6 +36,43 @@ beforeEach(async () => {
   await act(async () => root.render(<PacksSettings />));
 });
 afterEach(async () => { await act(async () => root.unmount()); div.remove(); vi.unstubAllGlobals(); });
+
+it('introduces each installed model by its purpose and keeps management collapsed', async () => {
+  const packs = [
+    { id: 'example.fast', name: 'Big-LaMa Fast Object Removal (FP16)', modelTask: 'inpaint-fast' },
+    { id: 'example.subject', name: 'BiRefNet Lite Subject Segmentation (FP16)', modelTask: 'subject-segmentation' },
+    { id: 'example.smart', name: 'Smart Object Removal (SD 1.5 Inpaint Q8)', modelTask: 'inpaint-smart' },
+  ].map((model) => ({ ...model, kind: 'model', version: '1.0.0', active: '1.0.0', provenance: 'measured' }));
+  mocks.list.mockResolvedValue({ root: 'C:/Packs', packs });
+  await act(async () => { root.unmount(); root = createRoot(div); root.render(<PacksSettings />); });
+
+  const cards = [...div.querySelectorAll('article')];
+  expect(cards.map((card) => card.querySelector('h4')?.textContent)).toEqual(['Fast removal', 'AI subject masks', 'Smart removal']);
+  expect(cards[1]?.querySelector('p')?.textContent).toContain('separate a person or object from the background');
+  expect(div.querySelectorAll('details:not([open])')).toHaveLength(3);
+  expect(div.textContent).toContain('BiRefNet Lite Subject Segmentation (FP16)');
+  expect(button('Ignore update')).toBeUndefined();
+  expect(button('Ignore this version')).toBeUndefined();
+});
+
+it('offers an ignore action for an available update and can clear the saved choice', async () => {
+  const pack = { id: 'org.example.library', name: 'Library', kind: 'profile', version: '1.0.0', active: '1.0.0' };
+  const update = { ...pack, version: '2.0.0', author: 'Tests' };
+  mocks.list.mockResolvedValue({ root: 'C:/Packs', packs: [pack] });
+  mocks.repositoryList.mockResolvedValue({ configured: true, packs: [update] });
+  await act(async () => { root.unmount(); root = createRoot(div); root.render(<PacksSettings />); });
+  expect(button('Ignore this version')).toBeUndefined();
+  await act(async () => button('Check signed repository')!.click());
+  await act(async () => div.querySelector('summary')!.click());
+  mocks.list.mockResolvedValue({ root: 'C:/Packs', packs: [{ ...pack, ignoredVersions: ['2.0.0'] }] });
+  await act(async () => button('Ignore this version')!.click());
+  expect(mocks.setIgnored).toHaveBeenCalledWith(pack.id, '2.0.0', true);
+  expect(button('Ignore this version')).toBeUndefined();
+
+  await act(async () => div.querySelector('summary')!.click());
+  await act(async () => button('Stop ignoring')!.click());
+  expect(mocks.setIgnored).toHaveBeenCalledWith(pack.id, '2.0.0', false);
+});
 
 it('selects a content-pack ZIP with the archive picker, not the photograph picker', async () => {
   mocks.install.mockResolvedValue({ name: 'Test pack', version: '1.0.0' });
@@ -114,6 +152,7 @@ it('confirms a single version and lists blocked dependent packs before removing 
   mocks.uninstallImpact.mockResolvedValue(['org.example.dependent']);
   mocks.uninstall.mockResolvedValue(undefined);
   await act(async () => { root.unmount(); root = createRoot(div); root.render(<PacksSettings />); });
+  await act(async () => div.querySelector('summary')!.click());
   await act(async () => button('Remove version…')!.click());
   expect(mocks.uninstallImpact).toHaveBeenCalledWith(pack.id, '2.0.0');
   expect(div.textContent).toContain('org.example.dependent');
@@ -134,6 +173,7 @@ it('refreshes the pack list when the removal committed but physical cleanup fail
     throw new Error('Removed from the pack index, but could not clean up');
   });
   await act(async () => { root.unmount(); root = createRoot(div); root.render(<PacksSettings />); });
+  await act(async () => div.querySelector('summary')!.click());
   await act(async () => button('Uninstall…')!.click());
   await act(async () => button('Uninstall all versions')!.click());
   expect(mocks.uninstall.mock.calls).toEqual([[pack.id]]);
@@ -161,6 +201,7 @@ it('auto-checks the signed repository once when requested and displays pack size
   });
   expect(onAutoChecked).toHaveBeenCalledOnce();
   expect(mocks.repositoryList).toHaveBeenCalledOnce();
+  expect(div.querySelector('article h4')?.textContent).toBe('AI subject masks');
   expect(div.textContent).toContain('ISNet Subject Segmentation (FP16)');
   expect(div.textContent).toContain('92.9 MB');
 });

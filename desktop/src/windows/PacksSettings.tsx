@@ -10,6 +10,7 @@ import { bootPackBorders } from '../state/borders';
 import { refreshPackPresets } from '../state/presets';
 import { refreshPackCatalog } from '../state/session';
 import { tz } from '../i18n';
+import { InstalledPackCard, RepositoryPackCard } from './PackCards';
 
 type ActiveInstall = {
   operationId: string;
@@ -31,6 +32,7 @@ function installStage(progress?: PackInstallProgress) {
 
 function formatPackSize(bytes?: number): string {
   if (!bytes || bytes <= 0) return '';
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${bytes} B`;
@@ -184,20 +186,16 @@ export function PacksSettings({
   });
 
   return (
-    <div className="settings-group">
-      <h3>{tz('Content packs', '内容包')}</h3>
-      <p className="caption">{tz(
-        'Packs add film and paper profiles, LUTs, presets, borders, watermark templates and segmentation models. v1 packs are data only: they never run code. Every installed pack carries its provenance badge.',
-        '内容包可添加胶片/相纸配置、LUT、预设、边框、水印模板和分割模型。v1 的内容包只含数据，不执行代码；每个已安装的包都会显示来源徽章。',
-      )}</p>
-      <div style={{ display: 'flex', gap: 'calc(8px * var(--ui-scale))', alignItems: 'center' }}>
-        <button className="btn" disabled={busy} onClick={install}>{busy ? tz('Working…', '正在处理…') : tz('Install or update from ZIP…', '从 ZIP 安装或更新…')}</button>
-        <button className="btn" disabled={busy} onClick={checkRepository}>{tz('Check signed repository', '检查已签名的仓库')}</button>
-        {notice && <span className="caption" role="status">{notice}</span>}
+    <div className="pack-settings">
+      <div className="pack-actions" role="group" aria-label={tz('Get content packs', '获取内容包')}>
+        <button className="btn" type="button" disabled={busy} onClick={checkRepository}>{tz('Check signed repository', '查看可用内容包')}</button>
+        <button className="btn" type="button" disabled={busy} onClick={install}>{tz('Install or update from ZIP…', '从 ZIP 安装…')}</button>
       </div>
+      {notice && <p className="pack-message" role="status">{notice}</p>}
+      {busy && !installing && <p className="pack-message" role="status">{tz('Working…', '正在处理…')}</p>}
       {installing && (
-        <div className="row" style={{ gap: 8 }}>
-          <span className="caption" role="status">
+        <div className="pack-progress">
+          <span role="status">
             {installing.cancel === 'requested' && installing.progress?.cancellable ? tz('Cancelling installation…', '正在取消安装…')
               : installing.cancel === 'too_late' ? tz('Finishing; the installation result is pending.', '安装正在收尾，正在等待结果。')
                 : installStage(installing.progress)}
@@ -206,113 +204,63 @@ export function PacksSettings({
             max={installing.progress?.total || undefined}
             value={installing.progress?.total ? installing.progress.completed : undefined} />
           {packPort().cancelInstall && (
-            <button className="btn" disabled={!installing.progress?.cancellable || !!installing.cancel}
+            <button className="btn" type="button" disabled={!installing.progress?.cancellable || !!installing.cancel}
               onClick={() => void cancelInstall()}>{tz('Cancel installation', '取消安装')}</button>
           )}
         </div>
       )}
-      {error && <p className="caption" role="alert">{error}</p>}
+      {error && <p className="pack-message" role="alert">{error}</p>}
       {repository && (!repository.configured ? (
-        <p className="caption">{tz('This build has no trusted pack repository configured.', '此构建尚未配置可信内容包仓库。')}</p>
+        <p className="pack-message" role="status">{tz('This build has no trusted pack repository configured.', '此构建尚未配置可信内容包仓库。')}</p>
       ) : repository.packs.length === 0 ? (
-        <p className="caption">{tz('No compatible new versions in the signed index.', '已签名的索引中没有兼容的新版本。')}</p>
+        <p className="pack-message" role="status">{tz('No compatible new versions in the signed index.', '暂时没有可安装的新包或更新。')}</p>
       ) : (
-        <div role="group" aria-label={tz('Available signed packs', '可用的已签名内容包')}>
-          {repository.packs.map((item) => (
-            <div className="row" style={{ gap: 8 }} key={`${item.id}@${item.version}`}>
-              <span style={{ flex: 1 }}>
-                {item.name} <small>{item.version} · {item.author} · {item.license}{item.size ? ` · ${formatPackSize(item.size)}` : ''}</small>
-              </span>
-              {packs?.some((pack) => pack.id === item.id) && (
-                <button className="btn" disabled={busy} onClick={() => ignore(item.id, item.version, true)}>{tz('Ignore this version', '忽略此版本')}</button>
-              )}
-              <button className="btn" disabled={busy} onClick={() => installFromRepository(item)}>{tz('Install', '安装')}</button>
-            </div>
-          ))}
-        </div>
+        <section className="pack-section" aria-labelledby="pack-available-heading">
+          <h3 id="pack-available-heading">{tz('Available downloads', '可用下载')}</h3>
+          <div className="pack-list">
+            {repository.packs.map((item) => (
+              <RepositoryPackCard key={`${item.id}@${item.version}`} pack={item} busy={busy} size={formatPackSize(item.size)}
+                onInstall={() => installFromRepository(item)}
+                onIgnore={packs?.some((pack) => pack.id === item.id) ? () => ignore(item.id, item.version, true) : undefined} />
+            ))}
+          </div>
+        </section>
       ))}
-      {packs === null ? (
-        <p className="caption">{tz('Loading packs…', '正在读取内容包…')}</p>
-      ) : packs.length === 0 ? (
-        <p className="caption">
-          {tz(
-            'No packs installed. Click "Check signed repository" above for one-click online downloads (such as the AI subject segmentation model), or install a local .zip archive.',
-            '尚未安装内容包。可点击上方「检查已签名的仓库」在线一键下载安装（含 AI 主体分割模型），或通过「从 ZIP 安装或更新…」导入本地包。',
-          )}
-        </p>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'calc(6px * var(--ui-scale))' }}>
-          {packs.map((pack) => {
-            const active = pack.active === undefined ? pack.version : pack.active;
-            const inactive = pack.disabled ? tz('Disabled', '已禁用') : pack.outOfRange
-              ? tz('Incompatible app version', '应用版本不兼容') : pack.blocked
-                ? tz('Missing dependency', '缺少依赖') : tz('Not active', '未启用');
-            return (
-              <div key={pack.id}>
-                <div className="row" style={{ gap: 8 }}>
-                  <span style={{ flex: 1 }}>
-                    {pack.name ?? pack.id}
-                    <span className="caption"> · {pack.kind ?? '?'} · {pack.provenance ?? '?'} · {active ?? inactive}</span>
-                  </span>
-                  {active && <button className="btn" disabled={busy} onClick={() => setActive(pack.id, null)}>{tz('Disable', '禁用')}</button>}
-                  <button className="btn" disabled={busy} onClick={() => prepareRemoval(pack.id)}>{tz('Uninstall…', '卸载…')}</button>
-                </div>
-                {(pack.installed ?? [{ version: pack.version }]).map(({ version }) => {
-                  const ignored = pack.ignoredVersions?.includes(version) ?? false;
-                  return (
-                    <div className="row" style={{ gap: 8 }} key={version}>
-                      <span className="caption" style={{ flex: 1 }}>{version}{active === version ? tz(' · Active', ' · 当前版本') : ''}</span>
-                      {active !== version && (
-                        <button className="btn" disabled={busy} onClick={() => setActive(pack.id, version)}>
-                          {active ? tz('Switch to this version', '切换到此版本') : tz('Enable this version', '启用此版本')}
-                        </button>
-                      )}
-                      <button className="btn" disabled={busy} onClick={() => ignore(pack.id, version, !ignored)}>
-                        {ignored ? tz('Stop ignoring', '取消忽略') : tz('Ignore update', '忽略此更新')}
-                      </button>
-                      {(pack.installed?.length ?? 0) > 1 && (
-                        <button className="btn" disabled={busy} onClick={() => prepareRemoval(pack.id, version)}>
-                          {tz('Remove version…', '移除此版本…')}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-                {pack.activationError && !active && (
-                  <p className="caption">{pack.activationError}</p>
-                )}
-                {(pack.ignoredVersions ?? []).filter((version) => !(pack.installed ?? [{ version: pack.version }])
-                  .some((entry) => entry.version === version)).map((version) => (
-                  <div className="row" style={{ gap: 8 }} key={`ignored-${version}`}>
-                    <span className="caption" style={{ flex: 1 }}>{version}{tz(' · Update ignored', ' · 已忽略更新')}</span>
-                    <button className="btn" disabled={busy} onClick={() => ignore(pack.id, version, false)}>{tz('Stop ignoring', '取消忽略')}</button>
-                  </div>
-                ))}
-                {confirmRemove?.id === pack.id && (
-                  <div role="group" aria-label={tz('Confirm uninstall', '确认卸载')}>
-                    <p className="caption">{confirmRemove.version === undefined
-                      ? tz('Uninstall removes all versions. Photos that need this pack may require it to be reinstalled or re-linked. Disable keeps the files.', '卸载会移除此包的所有版本。引用它的照片可能需要重新安装或重新链接；如果想保留文件，请选择禁用。')
+      <section className="pack-section" aria-labelledby="pack-installed-heading">
+        <h3 id="pack-installed-heading">{tz('Installed', '已安装')}</h3>
+        {packs === null ? (
+          <p className="pack-message" role="status">{tz('Loading packs…', '正在读取内容包…')}</p>
+        ) : packs.length === 0 ? (
+          <p className="pack-empty">{tz('No packs installed. Find a pack above or install one from a ZIP archive.', '尚未安装内容包。可查看可下载的包，或从 ZIP 安装。')}</p>
+        ) : (
+          <div className="pack-list">
+            {packs.map((pack) => (
+              <InstalledPackCard key={pack.id} pack={pack} busy={busy}
+                onActivate={(version) => setActive(pack.id, version)}
+                onRemove={(version) => prepareRemoval(pack.id, version)}
+                onUnignore={(version) => ignore(pack.id, version, false)}
+                confirmation={confirmRemove?.id === pack.id && (
+                  <div className="pack-confirmation" role="group" aria-label={tz('Confirm uninstall', '确认卸载')}>
+                    <p>{confirmRemove.version === undefined
+                      ? tz('Uninstall removes all versions. Photos that need this pack may require it to be reinstalled or re-linked. Disable keeps the files.', '卸载会移除此包的所有版本。引用它的照片可能需要重新安装或重新链接。禁用会保留文件。')
                       : tz(`Only version ${confirmRemove.version} will be removed. Other versions stay installed. No replacement will be selected automatically. Photos pinned to this version may need Re-link.`,
-                        `仅移除 ${confirmRemove.version} 版本，其他版本保留。不会自动选择替代版本，引用此版本的照片可能需要重新链接。`)}</p>
+                        `仅移除 ${confirmRemove.version} 版本，其他版本保留。引用此版本的照片可能需要重新链接，替代版本需手动选择。`)}</p>
                     {confirmRemove.blocked.length > 0 && (
-                      <p className="caption">
-                        {tz('These active packs will be blocked:', '下列已启用的包将因缺少依赖而停用：')}{' '}
-                        {confirmRemove.blocked.map((id) => packs.find((entry) => entry.id === id)?.name ?? id).join(', ')}
-                      </p>
+                      <p>{tz('These active packs will be blocked:', '下列已启用的包将因缺少依赖而停用：')}{' '}
+                        {confirmRemove.blocked.map((id) => packs.find((entry) => entry.id === id)?.name ?? id).join(', ')}</p>
                     )}
-                    <div className="row" style={{ gap: 8 }}>
-                      <button className="btn" disabled={busy} onClick={() => setConfirmRemove(null)}>{tz('Cancel', '取消')}</button>
-                      <button className="btn" disabled={busy} onClick={() => remove(confirmRemove)}>{confirmRemove.version === undefined
-                        ? tz('Uninstall all versions', '卸载全部版本')
-                        : tz(`Remove ${confirmRemove.version}`, `移除 ${confirmRemove.version}`)}</button>
+                    <div className="pack-actions">
+                      <button className="btn" type="button" disabled={busy} onClick={() => setConfirmRemove(null)}>{tz('Cancel', '取消')}</button>
+                      <button className="btn" type="button" disabled={busy} onClick={() => remove(confirmRemove)}>{confirmRemove.version === undefined
+                        ? tz('Uninstall all versions', '卸载全部版本') : tz(`Remove ${confirmRemove.version}`, `移除 ${confirmRemove.version}`)}</button>
                     </div>
                   </div>
                 )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+              />
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
