@@ -42,12 +42,14 @@
   --knob: #f6f3ec;
   --navigator-well: #101113;
   --latitude-inside: #9c9c9a;
-  --latitude-inside-edge: #d6d5d2;
-  --latitude-beyond: #3f3f3d;
-  --hist-r: #e8524e;
-  --hist-g: #62c462;
-  --hist-b: #5d7de8;
-  --hist-y: #bdbdbd;
+  --latitude-inside-edge: #d8d5cf;
+  --latitude-beyond: #101113;
+  --latitude-clip: #e58e52;
+  --hist-clip: #e8a84e;
+  --hist-r: #eb5b56;
+  --hist-g: #5ec968;
+  --hist-b: #5c87f0;
+  --hist-y: #c9c6bf;
   --disabled-opacity: 0.38;
 
   /* Surfaces, depth and motion. The measured port had one border colour and no
@@ -437,44 +439,135 @@ input {
 }
 .canvas-corner {
   position: absolute;
-  top: 8px;
-  right: 10px;
+  top: 10px;
+  right: 12px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 2px;
+  gap: 6px;
   pointer-events: none;
+  z-index: 3;
+}
+.histogram-card {
+  position: relative;
+  display: inline-flex;
+  padding: 6px 8px 5px;
+  background: rgba(20, 21, 24, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-md);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.histogram-card:hover {
+  border-color: rgba(255, 255, 255, 0.16);
 }
 .histogram {
-  background: rgba(30, 31, 30, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 3px;
-  padding: 3px 4px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
-  backdrop-filter: blur(2px);
+  display: block;
+  overflow: visible;
 }
 .hist-grid {
-  stroke: var(--plot-grid);
+  stroke: rgba(255, 255, 255, 0.08);
   stroke-width: 1;
   stroke-dasharray: 2 3;
 }
+.hist-grid.is-mid {
+  stroke: rgba(255, 255, 255, 0.14);
+}
 .hist-axis {
-  stroke: var(--plot-grid);
+  stroke: rgba(255, 255, 255, 0.14);
   stroke-width: 1;
 }
 .hist-channel {
   mix-blend-mode: screen;
 }
+.hist-edge {
+  fill: none;
+  stroke-width: 1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  mix-blend-mode: screen;
+}
+.hist-edge-r {
+  stroke: var(--hist-r);
+  stroke-opacity: 0.85;
+}
+.hist-edge-g {
+  stroke: var(--hist-g);
+  stroke-opacity: 0.85;
+}
+.hist-edge-b {
+  stroke: var(--hist-b);
+  stroke-opacity: 0.88;
+}
+.hist-edge-y {
+  stroke: var(--hist-y);
+  stroke-opacity: 0.72;
+  stroke-width: 0.9;
+  mix-blend-mode: normal;
+}
 .hist-clip {
-  fill: #e8b04e;
+  fill: var(--hist-clip);
+  opacity: 0.94;
+}
+.histogram-hide {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--secondary-text);
+  font-size: 11px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.histogram-card:hover .histogram-hide,
+.histogram-hide:focus-visible {
+  opacity: 1;
+}
+.histogram-hide:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--text);
 }
 .tier-badge {
-  font-size: var(--fs-small);
-  color: var(--text);
-  text-shadow: 0 0 2px #000;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(20, 21, 24, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(8px);
+  font-family: var(--font-mono);
+  font-size: calc(8.5px * var(--ui-scale));
+  letter-spacing: 0.03em;
+  line-height: 1.35;
+  color: var(--secondary-text);
+  pointer-events: auto;
+}
+.tier-badge::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #67b878;
+  flex: none;
 }
 .tier-badge.preview {
   color: var(--dim);
+}
+.tier-badge.preview::before {
+  background: var(--accent);
 }
 .crop-overlay {
   position: absolute;
@@ -1196,44 +1289,190 @@ input {
 }
 .latitude-plot-wrap {
   background: var(--plot);
-  border-radius: 2px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 .latitude-plot-wrap .plot {
   background: transparent;
+  background-image: none;
+  border: 0;
   border-radius: 0;
+  box-shadow: none;
 }
-.latitude-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 5px;
-  font-size: var(--fs-small);
+.latitude-zone-inside {
+  fill: var(--latitude-inside);
+  fill-opacity: 0.11;
 }
-.latitude-stat {
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--dim);
-  white-space: nowrap;
+.latitude-zone-beyond {
+  fill: var(--latitude-beyond);
+  fill-opacity: 0.42;
 }
-.latitude-stat-value {
-  color: var(--text);
-  font-weight: 600;
-  background: rgba(255, 255, 255, 0.09);
+.latitude-window-cap {
+  stroke: var(--latitude-inside-edge);
+  stroke-opacity: 0.45;
+  stroke-width: 1.5;
 }
-.latitude-stat-in {
-  color: var(--text);
+.latitude-grid {
+  stroke: var(--plot-grid);
+  stroke-opacity: 0.55;
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+.latitude-grid-zero {
+  stroke: var(--plot-mid-grey);
+  stroke-opacity: 0.72;
+  stroke-dasharray: 3 2;
+}
+.latitude-stroke-in {
+  fill: none;
+  stroke: var(--latitude-inside-edge);
+  stroke-width: 1.35;
+  stroke-opacity: 0.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.latitude-stroke-out {
+  fill: none;
+  stroke: var(--latitude-clip);
+  stroke-width: 1.4;
+  stroke-opacity: 0.95;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.latitude-ghost {
+  fill: none;
+  stroke: var(--dim);
+  stroke-opacity: 0.5;
+  stroke-width: 1;
+  stroke-dasharray: 2.5 2.5;
+}
+.latitude-bound-line {
+  stroke: var(--latitude-inside-edge);
+  stroke-opacity: 0.65;
+  stroke-width: 1;
+  stroke-dasharray: 3 2.5;
+}
+.latitude-bound-pill rect {
+  fill: var(--card);
+  fill-opacity: 0.92;
+  stroke: var(--border);
+  stroke-width: 0.8;
+}
+.latitude-bound {
+  fill: var(--secondary-text);
+  font-size: 8.5px;
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+.latitude-axis {
+  stroke: var(--plot-grid);
+  stroke-width: 1;
+}
+.latitude-tick-mark {
+  stroke: var(--plot-grid);
+  stroke-width: 1;
 }
 .latitude-tick {
   fill: var(--dim);
-  font-size: 8px;
+  font-size: 8.5px;
   font-family: var(--font-mono);
 }
-.latitude-bound {
-  fill: var(--dim);
-  font-size: 8px;
-  font-family: var(--font-mono);
+.latitude-tick.is-zero {
+  fill: var(--secondary-text);
+  font-weight: 600;
+}
+.latitude-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--well);
+  border: 1px solid var(--border-subtle);
+}
+.latitude-held {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+  font-size: var(--fs-small);
+  color: var(--dim);
+}
+.latitude-held strong {
+  font-size: var(--fs-body);
+  font-weight: 650;
+  color: var(--text);
+}
+.latitude-bar {
+  flex: 1;
+  min-width: 48px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+  display: flex;
+}
+.latitude-bar-seg {
+  height: 100%;
+  transition: width var(--dur) var(--ease);
+}
+.latitude-bar-seg.is-in {
+  background: var(--latitude-inside-edge);
+  opacity: 0.72;
+}
+.latitude-bar-seg.is-clip {
+  background: var(--latitude-clip);
+}
+.latitude-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 5px;
+}
+.latitude-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.032);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+.latitude-stat-label {
+  font-size: calc(8.5px * var(--ui-scale));
+  color: var(--dim);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.latitude-stat-num {
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--dim);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.latitude-stat-in .latitude-stat-num {
+  color: var(--text);
+}
+.latitude-stat.is-clipped {
+  border-color: color-mix(in srgb, var(--latitude-clip) 40%, transparent);
+  background: color-mix(in srgb, var(--latitude-clip) 9%, transparent);
+}
+.latitude-stat.is-clipped .latitude-stat-num {
+  color: var(--latitude-clip);
+}
+.latitude-color-note {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-subtle);
+  line-height: 1.48;
+  font-size: calc(8.8px * var(--ui-scale));
 }
 .latitude-suggest {
   margin-top: 6px;
@@ -1832,17 +2071,26 @@ textarea.instant-caption-input {
   to { background-position-x: -220%; }
 }
 .histogram-toggle {
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  background: var(--field);
-  color: var(--text-dim);
+  width: 26px;
+  height: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-sm);
+  background: rgba(20, 21, 24, 0.74);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.32);
+  color: var(--secondary-text);
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  transition: border-color var(--dur) var(--ease), color var(--dur) var(--ease);
 }
-.histogram-toggle:hover { color: var(--text); }
+.histogram-toggle:hover {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.2);
+}
 
 /* Sidecar save state (UX review D2). */
 .save-dot {
@@ -2336,10 +2584,10 @@ body,
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 42px),
     repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 34px);
 }
-.latitude-plot-wrap {
+.latitude-plot-wrap.latitude-plot-empty {
   background-image:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 42px),
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 34px);
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 42px),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 34px);
 }
 
 /* Dialogs sit on the dark card scale: a slightly blurred scrim so the picture
@@ -2498,7 +2746,9 @@ body,
   --navigator-well: #e3e6ec;
   --latitude-inside: #6c7684;
   --latitude-inside-edge: #39424e;
-  --latitude-beyond: #b8c0cc;
+  --latitude-beyond: #c9d0dc;
+  --latitude-clip: #c96236;
+  --hist-clip: #d97706;
   --hist-r: #dc4a46;
   --hist-g: #359c4e;
   --hist-b: #3b78de;
@@ -2543,7 +2793,9 @@ body,
   --navigator-well: #e0ddd5;
   --latitude-inside: #756e62;
   --latitude-inside-edge: #3e382f;
-  --latitude-beyond: #bfb8aa;
+  --latitude-beyond: #d3cdc0;
+  --latitude-clip: #b85b33;
+  --hist-clip: #c46a28;
   --hist-r: #cf4a46;
   --hist-g: #368f55;
   --hist-b: #3b72cc;
@@ -2862,19 +3114,50 @@ body,
   border-color: var(--border);
   color: var(--text);
 }
-:root[data-theme='light'] .histogram,
-:root[data-theme='paper'] .histogram {
+:root[data-theme='light'] .histogram-card,
+:root[data-theme='paper'] .histogram-card {
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+  border-color: var(--border);
+  box-shadow: var(--shadow-2);
+}
+:root[data-theme='light'] .histogram-toggle,
+:root[data-theme='paper'] .histogram-toggle {
   background: color-mix(in srgb, var(--card) 88%, transparent);
   border-color: var(--border);
   box-shadow: var(--shadow-1);
 }
+:root[data-theme='light'] .histogram-hide,
+:root[data-theme='paper'] .histogram-hide {
+  background: color-mix(in srgb, var(--well) 88%, transparent);
+}
+:root[data-theme='light'] .hist-grid,
+:root[data-theme='paper'] .hist-grid {
+  stroke: var(--plot-grid);
+}
+:root[data-theme='light'] .hist-grid.is-mid,
+:root[data-theme='paper'] .hist-grid.is-mid,
+:root[data-theme='light'] .hist-axis,
+:root[data-theme='paper'] .hist-axis {
+  stroke: var(--plot-mid-grey);
+  stroke-opacity: 0.45;
+}
 :root[data-theme='light'] .hist-channel,
-:root[data-theme='paper'] .hist-channel {
+:root[data-theme='paper'] .hist-channel,
+:root[data-theme='light'] .hist-edge,
+:root[data-theme='paper'] .hist-edge {
   mix-blend-mode: multiply;
-  opacity: 0.78;
+}
+:root[data-theme='light'] .hist-edge-y,
+:root[data-theme='paper'] .hist-edge-y {
+  mix-blend-mode: normal;
 }
 :root[data-theme='light'] .tier-badge,
-:root[data-theme='paper'] .tier-badge,
+:root[data-theme='paper'] .tier-badge {
+  background: color-mix(in srgb, var(--card) 88%, transparent);
+  border-color: var(--border);
+  box-shadow: var(--shadow-1);
+  color: var(--secondary-text);
+}
 :root[data-theme='light'] .compare-label,
 :root[data-theme='paper'] .compare-label {
   text-shadow: 0 1px 3px rgba(255, 255, 255, 0.85);
@@ -2905,15 +3188,40 @@ body,
 }
 
 :root[data-theme='light'] .plot,
-:root[data-theme='paper'] .plot,
-:root[data-theme='light'] .latitude-plot-wrap,
-:root[data-theme='paper'] .latitude-plot-wrap {
+:root[data-theme='paper'] .plot {
   background-color: var(--plot);
   border-color: var(--rule);
   box-shadow: none;
   background-image:
     repeating-linear-gradient(90deg, var(--border-subtle) 0 1px, transparent 1px 42px),
     repeating-linear-gradient(0deg, var(--border-subtle) 0 1px, transparent 1px 34px);
+}
+:root[data-theme='light'] .latitude-plot-wrap,
+:root[data-theme='paper'] .latitude-plot-wrap {
+  background-color: var(--plot);
+  border-color: var(--rule);
+  box-shadow: none;
+  background-image: none;
+}
+:root[data-theme='light'] .latitude-plot-wrap .plot,
+:root[data-theme='paper'] .latitude-plot-wrap .plot {
+  background: transparent;
+  background-image: none;
+  border: 0;
+}
+:root[data-theme='light'] .latitude-zone-beyond,
+:root[data-theme='paper'] .latitude-zone-beyond {
+  fill-opacity: 0.28;
+}
+:root[data-theme='light'] .latitude-stat,
+:root[data-theme='paper'] .latitude-stat,
+:root[data-theme='light'] .latitude-color-note,
+:root[data-theme='paper'] .latitude-color-note {
+  background: color-mix(in srgb, var(--well) 75%, transparent);
+}
+:root[data-theme='light'] .latitude-bar,
+:root[data-theme='paper'] .latitude-bar {
+  background: var(--border-subtle);
 }
 
 :root[data-theme='light'] .dialog-overlay,
