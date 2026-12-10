@@ -3,6 +3,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addImportedFiles, emptyCatalog, FILTERS_DEFAULT } from '@shared/catalog';
+import { createLocalAdjustment } from '@shared/localAdjust';
 
 const sidecars = new Map<string, unknown>();
 const failedWrites = new Set<string>();
@@ -135,6 +136,31 @@ describe('library collections', () => {
     });
     expect(libraryStore.getState().catalog.entries.find((e) => e.name === 'a.ARW')?.edited).toBe(true);
     expect(libraryStore.getState().busy).toBeNull();
+  });
+
+  it('syncs global postGrade adjustments while preserving target local masks and skipping future schemaVersion sidecars', async () => {
+    const [target, futureTarget, anchor] = libraryStore.getState().catalog.entries.map((entry) => entry.path) as [string, string, string];
+    const targetMask = [{ ...createLocalAdjustment('linear'), id: 'keep-mask', exposure: -0.4 }];
+    sidecars.set(target, {
+      schemaVersion: 3,
+      adjustments: { exposure: 0, contrast: 0, local: targetMask },
+    });
+    const futureDoc = { schemaVersion: 4, futureFeature: true, params: { filmStock: 'kodak_portra_400' } };
+    sidecars.set(futureTarget, futureDoc);
+    sidecars.set(anchor, {
+      schemaVersion: 3,
+      params: { filmStock: 'kodak_ektar_100' },
+      adjustments: { exposure: 1.2, contrast: 18, local: [{ ...createLocalAdjustment('radial'), id: 'anchor-mask', exposure: 1 }] },
+    });
+
+    await syncDevelopSettings([target, futureTarget, anchor]);
+
+    expect(sidecars.get(target)).toMatchObject({
+      params: { filmStock: 'kodak_ektar_100' },
+      adjustments: { exposure: 1.2, contrast: 18, local: targetMask },
+    });
+    expect(sidecars.get(futureTarget)).toEqual(futureDoc);
+    expect(libraryStore.getState().error).toContain('b.ARW');
   });
 
   it('reports failed writes and only marks the successful targets edited', async () => {

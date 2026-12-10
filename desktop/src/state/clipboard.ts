@@ -1,9 +1,9 @@
 // The editor's Copy/Paste/Sync actions. The shared clipboard defines what
 // travels; the session supplies undo, save and rendering for the live frame.
 
-import { type ClipboardGroup, type SettingsClip, CLIPBOARD_GROUPS, applyClip, clipChanges } from '@shared/clipboard';
+import { type ClipboardGroup, type SettingsClip, DEFAULT_CLIPBOARD_GROUPS, applyClip, clipChanges } from '@shared/clipboard';
 import { jsonEqual } from '@shared/params';
-import { decodeSidecar, encodeSidecar, type PackRef, type Sidecar } from '@shared/sidecar';
+import { canSaveSidecar, decodeSidecar, encodeSidecar, type PackRef, type Sidecar } from '@shared/sidecar';
 import { type HalfFramePair } from '@shared/pair';
 import { tz } from '../i18n';
 import { baseName, platform } from '../platform';
@@ -15,7 +15,7 @@ export interface ClipboardState {
 
 export const CLIPBOARD_INITIAL: ClipboardState = {
   clipboard: null,
-  clipboardGroups: [...CLIPBOARD_GROUPS],
+  clipboardGroups: [...DEFAULT_CLIPBOARD_GROUPS],
 };
 
 interface ClipboardActionState extends ClipboardState {
@@ -52,6 +52,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
   async function pasteOffline(clip: SettingsClip, path: string): Promise<boolean> {
     const raw = await platform().sidecarLoad(path).catch(() => null);
     const target = raw ? decodeSidecar(raw) : deps.newEditorSidecar(path);
+    if (!canSaveSidecar(target)) return false;
     const applied = applyClip(clip, target);
     const next = deps.filmStageSidecar(applied);
     if (!clipChanges(clip, target) && next === applied) return false;
@@ -77,20 +78,23 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
       const targets = s.picked.length ? s.picked : [s.selection];
       let written = 0;
       for (const p of targets) if (p !== s.selection && (await pasteOffline(clip, p))) written++;
-      const applied = applyClip(clip, get().sidecar);
-      const next = deps.filmStageSidecar(applied);
-      if (targets.includes(s.selection) && (clipChanges(clip, get().sidecar) || next !== applied)) {
-        // Commit intent and decode atomically before scheduling any render.
-        deps.resetUndoCoalescing();
-        deps.pushUndo();
-        const decodeMoved = !jsonEqual(next.decode, get().sidecar.decode);
-        const stalePacks = get().stalePacks.filter((ref) => [next.packs?.film, next.packs?.print]
-          .some((pin) => pin?.id === ref.id && pin.version === ref.version));
-        set({ sidecar: { ...next, state: next.state === 'processed' ? 'stale' : next.state }, stalePacks } as Partial<S>);
-        deps.scheduleSave();
-        if (decodeMoved && !get().pair) deps.scheduleRedecode();
-        else deps.requestPrint();
-        written++;
+      const current = get().sidecar;
+      if (targets.includes(s.selection) && canSaveSidecar(current)) {
+        const applied = applyClip(clip, current);
+        const next = deps.filmStageSidecar(applied);
+        if (clipChanges(clip, current) || next !== applied) {
+          // Commit intent and decode atomically before scheduling any render.
+          deps.resetUndoCoalescing();
+          deps.pushUndo();
+          const decodeMoved = !jsonEqual(next.decode, current.decode);
+          const stalePacks = get().stalePacks.filter((ref) => [next.packs?.film, next.packs?.print]
+            .some((pin) => pin?.id === ref.id && pin.version === ref.version));
+          set({ sidecar: { ...next, state: next.state === 'processed' ? 'stale' : next.state }, stalePacks } as Partial<S>);
+          deps.scheduleSave();
+          if (decodeMoved && !get().pair) deps.scheduleRedecode();
+          else deps.requestPrint();
+          written++;
+        }
       }
       set({
         status: written === 0

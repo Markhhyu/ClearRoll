@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyClip, clipChanges, CLIPBOARD_GROUPS } from './clipboard';
+import { applyClip, clipChanges, CLIPBOARD_GROUPS, DEFAULT_CLIPBOARD_GROUPS } from './clipboard';
+import { createLocalAdjustment } from './localAdjust';
 import { newSidecar } from './sidecar';
 
 describe('settings clipboard', () => {
@@ -60,5 +61,90 @@ describe('settings clipboard', () => {
     expect(out.params.sceneLatitude).toMatchObject({ active: false, highlightPullBack: 4, shadowPullBack: 1,
       highlightRoom: 0, shadowRoom: 0, highlightKnee: 2, shadowKnee: -2 });
     expect(source.params.sceneLatitude.highlightRoom).toBe(7);
+  });
+
+  it('includes postGrade and scannerAndMask by default while keeping localMasks, geometry, and framing opt-in', () => {
+    expect(DEFAULT_CLIPBOARD_GROUPS).toContain('postGrade');
+    expect(DEFAULT_CLIPBOARD_GROUPS).toContain('scannerAndMask');
+    expect(DEFAULT_CLIPBOARD_GROUPS).not.toContain('localMasks');
+    expect(DEFAULT_CLIPBOARD_GROUPS).not.toContain('geometry');
+    expect(DEFAULT_CLIPBOARD_GROUPS).not.toContain('framing');
+  });
+
+  it('copies global postGrade adjustments without overwriting target local masks', () => {
+    const source = newSidecar();
+    source.adjustments = {
+      ...source.adjustments,
+      exposure: 1.4,
+      contrast: 22,
+      temperature: 12,
+      tint: -6,
+      saturation: 15,
+      highlights: -30,
+      shadows: 25,
+      blackPoint: 5,
+      whitePoint: -4,
+      vignette: { amount: 0.35, midpoint: 40 },
+      colorBalance: { ...source.adjustments.colorBalance, highlights: { hue: 40, saturation: 0.2, luminance: 0.1 } },
+      local: [{ ...createLocalAdjustment('radial'), id: 'src-mask', exposure: 1 }],
+    };
+    const target = newSidecar();
+    const targetLocal = [{ ...createLocalAdjustment('linear'), id: 'tgt-mask', exposure: -0.5 }];
+    target.adjustments = { ...target.adjustments, local: targetLocal };
+
+    const clip = { groups: ['postGrade'] as const, settings: source, sourceName: 'grade' };
+    const typed = { ...clip, groups: [...clip.groups] };
+    expect(clipChanges(typed, target)).toBe(true);
+    const out = applyClip(typed, target);
+    expect(out.adjustments.exposure).toBe(1.4);
+    expect(out.adjustments.contrast).toBe(22);
+    expect(out.adjustments.vignette).toEqual({ amount: 0.35, midpoint: 40 });
+    expect(out.adjustments.colorBalance.highlights).toEqual({ hue: 40, saturation: 0.2, luminance: 0.1 });
+    expect(out.adjustments.local).toEqual(targetLocal);
+    expect(clipChanges(typed, out)).toBe(false);
+  });
+
+  it('copies localMasks, scannerAndMask, geometry, and framing only when ticked', () => {
+    const source = newSidecar();
+    source.params = {
+      ...source.params,
+      scannerModel: 'noritsu_hs1800',
+      scannerAmount: 0.75,
+      scanUnsharpAmount: 0.6,
+      enlargerCallierQ: 1.3,
+      contrastMask: { ...source.params.contrastMask, active: true, highlights: 0.4 },
+      filmEdge: { ...source.params.filmEdge, active: true, format: '120_6x7' },
+      dateBack: { ...source.params.dateBack, active: true, text: '99 12 31' },
+    };
+    source.adjustments = {
+      ...source.adjustments,
+      local: [{ ...createLocalAdjustment('radial'), id: 'm1', exposure: 0.8 }],
+    };
+    source.geometry = { ...source.geometry, quarterTurns: 2, angle: 1.5 };
+    source.border = 'copper';
+    source.instant = { captionEnabled: true, captionText: 'Tokyo', development: 0.9, gloss: 0.2 };
+    source.packs = { border: { id: 'org.example.border', version: '2.0.0' } };
+
+    const target = newSidecar();
+    const outScan = applyClip({ groups: ['scannerAndMask'], settings: source, sourceName: 's' }, target);
+    expect(outScan.params.scannerModel).toBe('noritsu_hs1800');
+    expect(outScan.params.contrastMask.active).toBe(true);
+    expect(outScan.geometry.quarterTurns).toBe(0);
+    expect(outScan.border).toBeUndefined();
+
+    const outLocal = applyClip({ groups: ['localMasks'], settings: source, sourceName: 's' }, target);
+    expect(outLocal.adjustments.local).toHaveLength(1);
+    expect(outLocal.adjustments.local?.[0]?.id).toBe('m1');
+
+    const outGeom = applyClip({ groups: ['geometry'], settings: source, sourceName: 's' }, target);
+    expect(outGeom.geometry).toEqual(source.geometry);
+
+    const outFrame = applyClip({ groups: ['framing'], settings: source, sourceName: 's' }, target);
+    expect(outFrame.params.filmEdge.active).toBe(true);
+    expect(outFrame.params.dateBack.text).toBe('99 12 31');
+    expect(outFrame.border).toBe('copper');
+    expect(outFrame.instant).toEqual(source.instant);
+    expect(outFrame.packs?.border).toEqual({ id: 'org.example.border', version: '2.0.0' });
+    expect(clipChanges({ groups: ['framing'], settings: source, sourceName: 's' }, outFrame)).toBe(false);
   });
 });
