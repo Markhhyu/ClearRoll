@@ -1,4 +1,5 @@
 #include "view_process.hpp"
+#include "params_schema_generated.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -19,6 +20,9 @@ double number(const Json& o, const char* key, double fallback, double lo, double
     if(!v.is_number() || !std::isfinite(v.as_double()) || v.as_double()<lo || v.as_double()>hi)
         throw std::runtime_error(std::string("view: invalid ")+key);
     return v.as_double();
+}
+double number(const Json& o, const param_schema::layer2::Scalar& scalar) {
+    return number(o, scalar.key, scalar.fallback, scalar.minimum, scalar.maximum);
 }
 std::vector<std::array<double,2>> points(const Json& j) {
     if(j.is_null()) return {{0,0},{1,1}};
@@ -79,12 +83,13 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(!req.adjustments.is_object()||!req.geometry.is_object()){error="view: adjustments and geometry must be objects";return false;}
         if(req.local_layers.size()>16){error="view: local_layers supports at most 16 layers";return false;}
         const Json& a=req.adjustments;std::array<float,32> u{};
-        u[0]=a.at("enabled").as_bool(true)?1.f:0.f;
-        double t=number(a,"temperature",0,-100,100)/100,g=number(a,"tint",0,-100,100)/100;
+        using namespace param_schema::layer2;
+        u[0]=a.at("enabled").as_bool(enabled)?1.f:0.f;
+        double t=number(a,temperature)/100,g=number(a,tint)/100;
         u[1]=float(1+.18*t);u[2]=float(1-.12*g);u[3]=float(1-.18*t);
-        u[4]=float(std::pow(2.,number(a,"exposure",0,-20,20)));
-        const char* scalars[]={"contrast","brightness","saturation","highlights","shadows","blackPoint","whitePoint"};
-        for(size_t i=0;i<7;++i)u[5+i]=float(number(a,scalars[i],0,-100,100)/100);
+        u[4]=float(std::pow(2.,number(a,exposure)));
+        constexpr Scalar scalars[] = {contrast, brightness, saturation, highlights, shadows, blackPoint, whitePoint};
+        for(size_t i=0;i<7;++i)u[5+i]=float(number(a,scalars[i])/100);
         u[7]+=1;u[12]=.3857f;
         u[13]=float(number(a.at("vignette"),"amount",0,-100,100)/100);
         u[14]=float(number(a.at("vignette"),"midpoint",50,0,100)/100);
@@ -253,6 +258,8 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             result.moved_pixels=counts[0];result.clipped_pixels=counts[1];result.outside_pixels=counts[2];
             output_channels=4;bits=8;
         }
+        const auto pack_started = Clock::now();
+        result.view_ms += ms(started);
         const size_t bytes=size_t(w)*h*output_channels*(bits/8);
         // Vulkan storage writes and buffer copies operate on complete words.
         // RGB8/RGB16 can have a partial final word; only its live bytes escape.
@@ -264,6 +271,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         // Only the packed result is needed from here. Drop the final float
         // plane before allocating its CPU output; the pool may reuse it, while
         // device_output keeps ownership of packed without a readback.
+        result.pack_ms += ms(pack_started);
         const size_t finished_float_bytes=current.bytes();
         current={};stats.reset();
         result.post_ms=ms(started);

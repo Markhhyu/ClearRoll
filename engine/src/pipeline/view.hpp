@@ -70,6 +70,7 @@ struct Result {
     size_t pixel_bytes = 0;
     bool print_cached = false;
     double print_ms = 0, post_ms = 0, readback_ms = 0, local_ms = 0;
+    double film_ms = 0, print_stage_ms = 0, view_ms = 0, pack_ms = 0;
     uint32_t file_width = 0, file_height = 0;
     uint32_t moved_pixels = 0, clipped_pixels = 0, outside_pixels = 0;
     std::vector<uint8_t> preview_rgb; // dedicated DI's reduced sRGB second TIFF page

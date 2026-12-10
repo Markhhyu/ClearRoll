@@ -12,6 +12,7 @@
 //   → black/white point → saturation → colour balance → curves → vignette
 
 import { clamp } from './params.ts';
+import { LAYER2_DEFAULTS } from './params.generated.ts';
 import { decodeLocalAdjustments, type LocalAdjustment } from './localAdjust.ts';
 
 export interface ColorZone {
@@ -71,17 +72,7 @@ export const CURVES_IDENTITY: CurveSet = {
   blue: CURVE_IDENTITY,
 };
 export const ADJUSTMENTS_DEFAULT: Adjustments = {
-  enabled: true,
-  temperature: 0,
-  tint: 0,
-  exposure: 0,
-  contrast: 0,
-  brightness: 0,
-  saturation: 0,
-  highlights: 0,
-  shadows: 0,
-  blackPoint: 0,
-  whitePoint: 0,
+  ...LAYER2_DEFAULTS,
   curves: CURVES_IDENTITY,
   colorBalance: { master: ZONE, shadows: ZONE, midtones: ZONE, highlights: ZONE },
   vignette: { amount: 0, midpoint: 50 },

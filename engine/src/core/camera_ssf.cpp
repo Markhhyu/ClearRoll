@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 
+#include "params_schema_generated.hpp"
 #include "spectral.hpp"
 
 namespace spk {
@@ -39,6 +40,16 @@ constexpr CameraSsfSpec kCameraSsfSpecs[] = {
     {"panasonic_s1h", 455.0, 31.5, 0.02, 531.0, 38.0, 0.10, 607.0, 34.0, 0.08, 448.0, 0.10, 0.16, 0.14, 0.09, 682.0},
     {"arri_alexa",    450.0, 34.0, 0.02, 536.0, 42.0, 0.14, 604.0, 39.0, 0.11, 445.0, 0.14, 0.21, 0.18, 0.12, 695.0},
 };
+
+// Any new camera option needs a calibrated entry in this table.
+static_assert([] {
+    const auto& profiles = param_schema::cameraSsf;
+    if (profiles.size() != std::size(kCameraSsfSpecs) + 2) return false;
+    for (const auto& spec : kCameraSsfSpecs) {
+        if (std::find(profiles.begin(), profiles.end(), spec.id) == profiles.end()) return false;
+    }
+    return true;
+}());
 
 const CameraSsfSpec* find_spec(const std::string& profile_id) {
     for (const auto& s : kCameraSsfSpecs) {

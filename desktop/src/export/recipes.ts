@@ -2,15 +2,12 @@
 // colour space, size, naming, folder and what to do about an existing file.
 // Pure; `recipes.test.ts` pins the naming.
 
-import type { TargetColorSpace } from '@shared/protocol';
+import { TARGET_COLOR_SPACES } from '@shared/params.generated';
+import type { OutputFormat, TargetColorSpace } from '@shared/protocol';
 
 export type ExportFormat = 'jpeg' | 'png' | 'tiff' | 'di';
 export type ExportSpace = TargetColorSpace;
-export const EXPORT_SPACES: { value: ExportSpace; label: string }[] = [
-  { value: 'sRGB', label: 'sRGB' }, { value: 'display-p3', label: 'Display P3' },
-  { value: 'adobe-rgb', label: 'Adobe RGB (1998)' }, { value: 'prophoto', label: 'ProPhoto RGB' },
-  { value: 'rec2020', label: 'Rec.2020' },
-];
+export const EXPORT_SPACES = TARGET_COLOR_SPACES.map(({ value, label }) => ({ value, label }));
 export type NameToken = 'originalName' | 'filmStock' | 'printStock' | 'date';
 export const NAME_TOKENS: NameToken[] = ['originalName', 'filmStock', 'printStock', 'date'];
 export type ExistingPolicy = 'addSuffix' | 'overwrite' | 'skip';
@@ -61,7 +58,7 @@ export const DEFAULT_RECIPES: ExportRecipe[] = [
 export const extensionOf = (r: ExportRecipe) => (r.format === 'jpeg' ? 'jpg' : r.format === 'png' ? 'png' : 'tif');
 
 /** The host's `format` for a recipe. PNG is 8-bit only on this host. */
-export function hostFormat(r: ExportRecipe): 'tiff16' | 'tiff8' | 'jpeg' | 'png' {
+export function hostFormat(r: ExportRecipe): OutputFormat {
   if (r.format === 'jpeg') return 'jpeg';
   if (r.format === 'png') return 'png';
   return r.bitDepth === 8 ? 'tiff8' : 'tiff16';

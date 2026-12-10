@@ -17,6 +17,52 @@ const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(desktopDir, '..');
 const ALL_SUITES = ['smoke', 'film', 'geometry', 'masks', 'batch', 'library', 'presets', 'creative', 'system', 'perf'];
 
+const renderPhaseFields = ['schedule_ms', 'engine_ms', 'transport_ms', 'present_ms'];
+const engineStageFields = ['film', 'print', 'view', 'pack', 'readback'];
+
+function p95(readings) {
+  const ms = readings.filter(value => Number.isFinite(value) && value >= 0).sort((a, b) => a - b);
+  return { samples: ms.length, p95_ms: ms.length ? ms[Math.ceil(ms.length * 0.95) - 1] : null };
+}
+
+function summarizeRenderTiming({ telemetry, memoryReport }, mockWeb) {
+  const rendered = telemetry.recentRenders ?? [];
+  const phases = Object.fromEntries(['live', 'full'].map(tier => {
+    const displayed = rendered.filter(event => event.tier === tier && event.status === 'presented');
+    const totals = Object.fromEntries(renderPhaseFields.map(key => [key, p95(displayed.map(event => event[key]))]));
+    const stages = Object.fromEntries(engineStageFields.map(key =>
+      [key, p95(displayed.map(event => event.engine_stages_ms?.[key]))]));
+    return [tier, { ...totals, engine_stages: stages }];
+  }));
+  return {
+    ...phases,
+    decode: p95(mockWeb ? [] : (telemetry.decodeMs ?? [])),
+    staleDrops: telemetry.staleDrops ?? null,
+    peak_vram_bytes: memoryReport?.peak_vram_bytes ?? null,
+    peak_host_rss_bytes: memoryReport?.process_peak_rss_bytes ?? null,
+  };
+}
+
+function renderTimingMarkdown(timing) {
+  if (!timing) return [];
+  const cell = metric => metric.samples ? `${metric.p95_ms.toFixed(2)} ms (n=${metric.samples})` : '—';
+  return [
+    '## Render timing (P95)',
+    '',
+    '| Phase | Live | Full |',
+    '| :--- | ---: | ---: |',
+    ...renderPhaseFields.map(key => `| ${key} | ${cell(timing.live[key])} | ${cell(timing.full[key])} |`),
+    ...engineStageFields.map(key =>
+      `| T2 / ${key} | ${cell(timing.live.engine_stages[key])} | ${cell(timing.full.engine_stages[key])} |`),
+    '',
+    `- Source decode: ${cell(timing.decode)}`,
+    `- Superseded frames returned by host: ${timing.staleDrops ?? 'unavailable'}`,
+    `- Peak device-local Vulkan allocations: ${timing.peak_vram_bytes ?? 'unavailable'} bytes`,
+    `- Peak host RSS: ${timing.peak_host_rss_bytes ?? 'unavailable'} bytes`,
+    '',
+  ];
+}
+
 function parseSuites(raw) {
   if (!raw || raw === 'smoke') return new Set(['smoke']);
   if (raw === 'all') return new Set(ALL_SUITES);
@@ -428,12 +474,19 @@ async function main() {
       throw new Error(`Expected the packaged WebView, received ${page.url()}`);
     }
   };
+  const sourceRevision = { commit: resolveGitCommit(opts.auditCommit) };
+  if (!opts.auditCommit && sourceRevision.commit) {
+    sourceRevision.workingTreeDirty = execFileSync('git', ['-C', repoRoot, 'status', '--porcelain'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim().length > 0;
+  }
   let reportWritten = false;
   const reportPath = join(outDir, 'report.json');
   const writeReports = () => {
     if (!steps.length) return;
     const report = {
       generatedAt: new Date().toISOString(),
+      source: sourceRevision,
       mode: opts.mockWeb ? 'mock-web' : 'live-desktop',
       suites: [...opts.suites],
       executable: targetExe,
@@ -454,6 +507,7 @@ async function main() {
       `- **Total Renders**: ${finalTelemetry?.telemetry?.renderCount ?? 0} (GPU histogram hits: ${finalTelemetry?.telemetry?.gpuHistogramCount ?? 0})`,
       `- **Runtime Errors**: ${finalTelemetry?.telemetry?.errorCount ?? 0}`,
       '',
+      ...renderTimingMarkdown(perfMetrics.render_timing),
       '## Checks',
       '| Suite | Step | Status | Duration |',
       '| :--- | :--- | :---: | ---: |',
@@ -1463,6 +1517,28 @@ async function main() {
       }
     }
 
+    if (opts.suites.has('perf')) {
+      await record('Sample Live Render Timing', 'perf', async () => {
+        await page.evaluate(() => {
+          globalThis.__CLEARROLL_TEST__.showModule('develop');
+          globalThis.__CLEARROLL_TEST__.zoomToFit();
+        });
+        await waitForIdleRender(page, opts.timeoutMs);
+        let version = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        const started = Date.now();
+        for (let sample = 0; sample < 20; sample += 1) {
+          version = await page.evaluate(async ({ previous, ev, timeout }) => {
+            const bridge = globalThis.__CLEARROLL_TEST__;
+            bridge.setExposure(ev);
+            return (await bridge.waitForRender(previous, timeout)).imageVersion;
+          }, { previous: version, ev: sample % 2 ? -0.25 : 0.25, timeout: opts.timeoutMs });
+        }
+        perfMetrics.slider_fit_ms = (Date.now() - started) / 20;
+        await waitForIdleRender(page, opts.timeoutMs);
+        return { edits: 20, lastImageVersion: version };
+      });
+    }
+
     await record('Runtime Errors & Telemetry Health', 'smoke', async () => {
       const state = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState());
       finalTelemetry = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getTelemetry());
@@ -1472,10 +1548,8 @@ async function main() {
       if (pageErrors.length > 0 || finalTelemetry.telemetry.errorCount > 0) {
         throw new Error(`Runtime errors observed: ${JSON.stringify({ pageErrors, recent: finalTelemetry.telemetry.recentErrors })}`);
       }
-      const gpuMem = finalTelemetry.memoryReport?.device_allocated_bytes ?? finalTelemetry.memoryReport?.peak_vram_bytes;
-      if (typeof gpuMem === 'number' && Number.isFinite(gpuMem)) {
-        perfMetrics.peak_vram_bytes = gpuMem;
-      }
+      const gpuMem = finalTelemetry.memoryReport?.peak_vram_bytes;
+      if (typeof gpuMem === 'number' && Number.isFinite(gpuMem)) perfMetrics.peak_vram_bytes = gpuMem;
       perfMetrics.idle_queued_render_count = (state.developing || state.redecoding || state.batchExporting) ? 1 : 0;
       return finalTelemetry;
     });
@@ -1484,6 +1558,15 @@ async function main() {
       await record('Emit Performance Budget Measurements', 'perf', async () => {
         const state = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState());
         const scope = opts.mockWeb ? 'mock-web' : 'installed-ui';
+        const timing = summarizeRenderTiming(finalTelemetry, opts.mockWeb);
+        perfMetrics.render_timing = timing;
+        const required = opts.mockWeb ? ['schedule_ms', 'present_ms'] : renderPhaseFields;
+        if (required.some((phase) => timing.live[phase].samples < 15)) {
+          throw new Error(`Too few displayed live render samples: ${JSON.stringify(timing.live)}`);
+        }
+        if (!opts.mockWeb && (timing.peak_vram_bytes == null || timing.peak_host_rss_bytes == null)) {
+          throw new Error('Native Vulkan or host RSS high-water mark is unavailable');
+        }
         const measurements = {};
         const addMetric = (key, value, metricScope = scope) => {
           if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
@@ -1497,9 +1580,14 @@ async function main() {
         addMetric('batch_three_tiff_ms', perfMetrics.batch_three_tiff_ms);
         addMetric('peak_vram_bytes', perfMetrics.peak_vram_bytes, 'installed-ui-device-peak');
         addMetric('idle_queued_render_count', perfMetrics.idle_queued_render_count, 'installed-ui-idle');
+        addMetric('peak_host_rss_bytes', timing.peak_host_rss_bytes);
+        addMetric('stale_drops', timing.staleDrops);
+        for (const tier of ['live', 'full']) {
+          for (const phase of renderPhaseFields) addMetric(`${tier}_${phase}_p95`, timing[tier][phase].p95_ms);
+        }
 
         const acceptanceDoc = {
-          source: { commit: resolveGitCommit(opts.auditCommit) },
+          source: sourceRevision,
           system: {
             os: `${os.type()} ${os.release()}`,
             gpu: state.hello?.device ?? 'mock',

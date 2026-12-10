@@ -41,6 +41,7 @@ import { newSidecar, type Sidecar } from '../src/shared/sidecar';
 import type { StockCatalog } from '../src/shared/stocks';
 import { WB_MODES } from '../src/shared/whiteBalance';
 import { INPUT_COLOR_SPACE_OVERRIDES } from '../src/shared/protocol';
+import { LAYER2_RANGES, LOCAL_MASK_KINDS, STOCK_CATALOG_FIELDS } from './schema.generated';
 
 export class Refused extends Error {
   readonly refused = true;
@@ -71,8 +72,6 @@ export function document(s: Sidecar): Document {
     border: s.border ?? '',
   });
 }
-
-const LOCAL_KINDS: readonly LocalMaskKind[] = ['linear', 'radial', 'subject', 'brush'];
 
 const READ_ONLY_DOCS: Record<string, string> = {
   'params.filmFormatMM': 'Derived by frame size and crop.',
@@ -116,8 +115,9 @@ export function fields(catalog: StockCatalog): Field[] {
   add('noFilm', 'boolean');
   add('border', 'string');
 
-  add('params.filmStock', 'string', undefined, catalog.films.map((s) => s.id));
-  add('params.printStock', 'string', undefined, catalog.papers.map((s) => s.id));
+  for (const [key, kind] of Object.entries(STOCK_CATALOG_FIELDS)) {
+    add(`params.${key}`, 'string', undefined, catalog[kind].map((stock) => stock.id));
+  }
   numbers('params', {
     exposureCompensationEV: [-4, 4],
     exposureBaselineEV: [-6, 6],
@@ -219,18 +219,7 @@ export function fields(catalog: StockCatalog): Field[] {
   numbers('params.dateBack', { insetXMM: [0, 30], insetYMM: [0, 30], size: [0.4, 3], brightnessEV: [-2, 8] });
 
   bools('adjustments', 'enabled');
-  numbers('adjustments', {
-    temperature: [-100, 100],
-    tint: [-100, 100],
-    exposure: [-3, 3],
-    contrast: [-50, 50],
-    brightness: [-50, 50],
-    saturation: [-100, 100],
-    highlights: [-100, 100],
-    shadows: [-100, 100],
-    blackPoint: [0, 50],
-    whitePoint: [0, 50],
-  });
+  numbers('adjustments', LAYER2_RANGES);
   numbers('adjustments.vignette', { amount: [-100, 100], midpoint: [0, 100] });
   for (const c of ['rgb', 'luma', 'red', 'green', 'blue']) add(`adjustments.curves.${c}.points`, 'points');
   for (const z of ['master', 'shadows', 'midtones', 'highlights']) {
@@ -351,8 +340,8 @@ function validateLocalMasks(v: unknown, path: string): void {
       if (!allowedKeys.has(k)) throw new Refused(`${p}.${k} is not a valid local mask field.`);
     }
     if (typeof obj.id !== 'string' || !obj.id) throw new Refused(`${p}.id must be a non-empty string.`);
-    if (typeof obj.kind !== 'string' || !LOCAL_KINDS.includes(obj.kind as LocalMaskKind)) {
-      throw new Refused(`${p}.kind must be ${LOCAL_KINDS.join(', ')}.`);
+    if (typeof obj.kind !== 'string' || !LOCAL_MASK_KINDS.includes(obj.kind as LocalMaskKind)) {
+      throw new Refused(`${p}.kind must be ${LOCAL_MASK_KINDS.join(', ')}.`);
     }
     for (const coord of ['x0', 'y0', 'x1', 'y1', 'cx', 'cy']) {
       validateNumberIn(obj[coord], `${p}.${coord}`, -1, 2);

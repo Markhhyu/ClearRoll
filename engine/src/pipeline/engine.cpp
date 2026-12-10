@@ -90,8 +90,10 @@ void append_host_memory_observations(Json& report) {
     const auto kernel = GetModuleHandleW(L"kernel32.dll");
     const auto query = kernel ? reinterpret_cast<GetWorkingSet>(GetProcAddress(kernel, "K32GetProcessMemoryInfo")) : nullptr;
     PROCESS_MEMORY_COUNTERS counters{};
-    if (query && query(GetCurrentProcess(), &counters, sizeof(counters)))
+    if (query && query(GetCurrentProcess(), &counters, sizeof(counters))) {
         report.set("process_rss_bytes", Json(double(counters.WorkingSetSize)));
+        report.set("process_peak_rss_bytes", Json(double(counters.PeakWorkingSetSize)));
+    }
 #elif defined(__linux__)
     auto proc_field = [&](const char* path, const char* prefix, const char* result) {
         std::ifstream file(path);
@@ -107,6 +109,7 @@ void append_host_memory_observations(Json& report) {
         }
     };
     proc_field("/proc/self/status", "VmRSS:", "process_rss_bytes");
+    proc_field("/proc/self/status", "VmHWM:", "process_peak_rss_bytes");
     proc_field("/proc/meminfo", "MemAvailable:", "system_physical_available_bytes");
 #else
     (void)report;
@@ -596,6 +599,7 @@ struct spk_engine {
         out.set("total_bytes", Json(double(pool.total_bytes + pool.persistent_bytes)));
         const auto capacity = gpu ? gpu->device_heap_capacity_bytes() : 0;
         if (capacity) out.set("device_heap_capacity_bytes", Json(double(capacity)));
+        if (pool.device_heap_peak_bytes) out.set("peak_vram_bytes", Json(double(pool.device_heap_peak_bytes)));
         append_host_memory_observations(out);
         // Temporary-file bytes, not GPU allocations and not additive to total.
         out.set("suspended_bytes", Json(double(suspended_bytes)));
@@ -878,8 +882,8 @@ spk_status spk_warm_up(spk_engine* engine, const char* film_stock, const char* p
         steps.push(std::move(entry));
     };
 
-    const std::string film = film_stock && *film_stock ? film_stock : "kodak_portra_400";
-    const std::string print = print_stock && *print_stock ? print_stock : "kodak_portra_endura";
+    const std::string film = film_stock && *film_stock ? film_stock : param_schema::filmStockDefault;
+    const std::string print = print_stock && *print_stock ? print_stock : param_schema::printStockDefault;
 
     Params params;
     std::string error;
@@ -1128,7 +1132,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
     session->engine = engine;
     session->session_id = "s" + std::to_string(next_id());
 
-    std::string film = "kodak_portra_400", print = "kodak_portra_endura";
+    std::string film = param_schema::filmStockDefault, print = param_schema::printStockDefault;
     if (delta.has("film_stock")) film = delta.at("film_stock").as_string();
     if (delta.has("print_stock")) print = delta.at("print_stock").as_string();
 
@@ -2277,7 +2281,10 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     } else if (!result.print_cached) {
         session->pipeline->set_source_shape(source.w, source.h, session->source.w, session->source.h);
         Image negative, rgb;
+        const auto film_started = std::chrono::steady_clock::now();
         if (!negative_for(session, *tier, &session->progress, negative, error)) return false;
+        const auto print_started = std::chrono::steady_clock::now();
+        result.film_ms = std::chrono::duration<double, std::milli>(print_started - film_started).count();
         view_stamp("negative");
         if (request.cineon) {
             if (session->params.film.info.is_positive()) { error = "a slide film has no Digital Intermediate"; return false; }
@@ -2290,6 +2297,8 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
                                           : pipeline.run_print(negative, rgb, &session->progress, error))) return false;
         } else if (!session->pipeline->set_overscan_frame(state.overscan_frame_w, state.overscan_frame_h, error) ||
                    !run_print_for(session, negative, rgb, &session->progress, error)) return false;
+        const auto pack_started = std::chrono::steady_clock::now();
+        result.print_stage_ms = std::chrono::duration<double, std::milli>(pack_started - print_started).count();
         view_stamp("print_run");
         Image packed; packed.w = rgb.w; packed.h = rgb.h; packed.c = 2;
         packed.buf = gpu->alloc_persistent(packed.bytes(), error);
@@ -2299,6 +2308,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
                            rgb.pixels(), error) || !gpu->flush(error)) return false;
         packed_print = std::move(packed);
         if (!request.cineon) state.view_print = packed_print;
+        result.pack_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pack_started).count();
         view_stamp("print_pack");
     } else {
         packed_print = state.view_print;
@@ -2358,6 +2368,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
             Result codes;
             if (!process(gpu, file_codes, raw, identity, nullptr, 0, codes, error)) return false;
             result.pixels = std::move(codes.pixels); result.post_ms += codes.post_ms; result.readback_ms += codes.readback_ms;
+            result.view_ms += codes.view_ms; result.pack_ms += codes.pack_ms;
         }
         Request preview = raw; preview.rgba16 = false;
         preview.long_edge = request.proof_long_edge ? request.proof_long_edge : 2048;
@@ -2368,6 +2379,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         Result shown;
         if (!process(gpu, file_codes, preview, display, nullptr, 0, shown, error, di_lut, 65)) return false;
         result.post_ms += shown.post_ms; result.readback_ms += shown.readback_ms;
+        result.view_ms += shown.view_ms; result.pack_ms += shown.pack_ms;
         if (request.proof_long_edge) {
             result.pixels = std::move(shown.pixels); result.width = shown.width; result.height = shown.height;
         } else {
@@ -2411,6 +2423,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         if (!trace.success) return false;
     }
     result.print_ms += pair_print_ms; result.post_ms += pair_post_ms;
+    result.print_stage_ms += pair_print_ms; result.view_ms += pair_post_ms;
     result.source_width = full_w; result.source_height = full_h;
     session->progress.done = true;
     return true;

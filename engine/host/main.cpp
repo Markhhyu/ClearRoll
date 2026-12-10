@@ -51,6 +51,7 @@
 #include "io/raw_camera.hpp"
 #include "json.hpp"
 #include "local_adjust.hpp"
+#include "params_schema_generated.hpp"
 #include "segmentation_model.hpp"
 #include "retouch_pipeline.hpp"
 #include "ai/ai_runtime.hpp"
@@ -593,7 +594,7 @@ Json m_hello(const Request&) {
     frame_options.push(str("watermark-font"));
     r.set("frame_options", std::move(frame_options));
     Json spaces = Json::array();
-    for (const char* space : {"sRGB", "display-p3", "prophoto", "adobe-rgb", "rec2020"}) spaces.push(str(space));
+    for (const auto& space : spk::param_schema::targetColorSpace) spaces.push(str(std::string(space.wire)));
     r.set("export_spaces", std::move(spaces));
     Json tiff_options = Json::array();
     tiff_options.push(str("lzw")); tiff_options.push(str("deflate")); tiff_options.push(str("preview-page"));
@@ -2632,6 +2633,17 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     }
     Json timings = view_timings(v, ms_since(started));
     timings.set("render", number(render_ms));
+    const auto trace_id = optional_string(q.params, "trace_id", "");
+    if (!trace_id.empty() && trace_id.size() <= 64) {
+        r.set("trace_id", str(trace_id));
+        Json stages = Json::object();
+        stages.set("film", number(v.film_ms));
+        stages.set("print", number(v.print_stage_ms));
+        stages.set("view", number(v.view_ms));
+        stages.set("pack", number(v.pack_ms));
+        stages.set("readback", number(v.readback_ms));
+        r.set("trace_stages_ms", std::move(stages));
+    }
     note_local_timings(timings, local);
     r.set("timings_ms", std::move(timings));
     return r;
@@ -2840,7 +2852,8 @@ void encode_file(const OutputTransform& t, std::vector<float>& lin, uint32_t w, 
 }
 
 void check_format(const std::string& format) {
-    if (format != "tiff16" && format != "tiff8" && format != "jpeg" && format != "png")
+    const auto& formats = spk::param_schema::outputFormat;
+    if (std::find(formats.begin(), formats.end(), format) == formats.end())
         throw HostError{"bad_request", "format must be tiff16, tiff8, jpeg or png"};
 }
 

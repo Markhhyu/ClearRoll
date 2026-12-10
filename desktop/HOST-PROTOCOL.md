@@ -78,6 +78,25 @@ P3 and the browser manages the monitor. It is not export gamut soft-proofing.
 ## 3. Methods
 
 ### Lifecycle
+
+<!-- BEGIN GENERATED PARAMETER CAPABILITIES -->
+<!-- Generated from schema/params.schema.json by scripts/gen-schema.mjs. -->
+| Capability | Values |
+| --- | --- |
+| Export color space | `sRGB`, `display-p3`, `prophoto`, `adobe-rgb`, `rec2020` |
+| Raster export format | `jpeg`, `png`, `tiff8`, `tiff16` |
+| Local mask kind | `linear`, `radial`, `subject`, `brush` |
+| Camera SSF | `off`, `auto`, `sony_a7m4`, `sony_a7r2`, `canon_5d_mk2`, `canon_r5`, `nikon_d810`, `nikon_z7`, `fujifilm_xt4`, `leica_m11`, `panasonic_s1h`, `arri_alexa` |
+| Scanner model | `off`, `noritsu_hs1800`, `frontier_sp3000` |
+| `filmStock` / `film_stock` | shoot layer, default `kodak_portra_400`, IDs from the active films catalog |
+| `printStock` / `print_stock` | print layer, default `kodak_portra_endura`, IDs from the active papers catalog |
+| `lensBlurUm` / `lens_blur_um` | shoot layer, default `0`, range 0–200 |
+| `densityCurveGamma` / `density_curve_gamma` | shoot layer, default `1`, range 0.2–4 |
+| `scannerLensBlur` / `scanner_lens_blur` | print layer, default `0`, range 0–20 |
+| `cameraSsfProfile` / `camera_ssf_profile` | shoot layer, default `off` |
+| `scannerModel` / `scanner_model` | print layer, default `off` |
+| `scannerAmount` / `scanner_amount` | print layer, default `1`, range 0–1 |
+<!-- END GENERATED PARAMETER CAPABILITIES -->
 | method | params | result |
 |---|---|---|
 | `hello` | `{}` | `{protocol: 1, host_version, build_info, backend: {api: "vulkan", available, device_name, math_mode, render_core, error?}, capabilities: <spk_capabilities JSON> \| null, resources_dir, methods: [..]}` |
@@ -206,6 +225,22 @@ transform's matrix and gamut step, before the curve.
 the atomic commit. A client can then skip or try a different filename. Other
 write failures are `io_error`. The legacy `export_image` method reports an
 occupied destination as `io_error` as before.
+
+#### Render timing (`trace_id`)
+
+`render_view` accepts an optional opaque `trace_id` of up to 64 UTF-8 bytes.
+The reply echoes it and includes `trace_stages_ms` with `film`, `print`,
+`view`, `pack` and `readback` wall-clock durations. A skipped cached stage
+contributes zero. Native submission and flush times can include queued Vulkan
+work. `timings_ms.total` continues to include the entire host render handler.
+Decode takes place in `open` or `redecode` and is measured separately through
+their `timings_ms.decode`.
+
+`memory_report` may include `peak_vram_bytes`, the host Vulkan allocator's
+device-local heap high-water mark, and `process_peak_rss_bytes`, the operating
+system's peak resident working set for the host process. Both are cumulative
+since the host started. On unified-memory devices the device-local heap can
+use shared system memory.
 
 #### Per-frame film bypass (`no_film`, 2026-10-28)
 

@@ -449,7 +449,12 @@ public:
         VmaVulkanFunctions vma_funcs{};
         vma_funcs.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
         vma_funcs.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+        VmaDeviceMemoryCallbacks memory_callbacks{};
+        memory_callbacks.pfnAllocate = note_device_alloc;
+        memory_callbacks.pfnFree = note_device_free;
+        memory_callbacks.pUserData = this;
         VmaAllocatorCreateInfo vma_create{};
+        vma_create.pDeviceMemoryCallbacks = &memory_callbacks;
         vma_create.vulkanApiVersion = VK_API_VERSION_1_0;
         vma_create.physicalDevice = physical_;
         vma_create.device = device_;
@@ -1016,6 +1021,7 @@ public:
         PoolStats out;
         out.audit = audit_;
         out.frame_high_water_bytes = frame_high_water_;
+        out.device_heap_peak_bytes = device_heap_peak_.load(std::memory_order_relaxed);
         for (const Buffer* b : buffers_) {
             if (b->persistent) {
                 out.persistent_bytes += b->bytes;
@@ -1970,6 +1976,29 @@ private:
         return &pipelines_.emplace(spec.name, p).first->second;
     }
 
+    bool is_device_heap(uint32_t type) const {
+        const uint32_t heap = memory_properties_.memoryTypes[type].heapIndex;
+        return (memory_properties_.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+    }
+
+    static void VKAPI_CALL note_device_alloc(VmaAllocator, uint32_t type, VkDeviceMemory,
+                                              VkDeviceSize bytes, void* user) {
+        auto& gpu = *static_cast<VulkanGpu*>(user);
+        if (!gpu.is_device_heap(type)) return;
+        const uint64_t allocated = gpu.device_heap_bytes_.fetch_add(bytes, std::memory_order_relaxed) + bytes;
+        auto peak = gpu.device_heap_peak_.load(std::memory_order_relaxed);
+        while (allocated > peak && !gpu.device_heap_peak_.compare_exchange_weak(
+                   peak, allocated, std::memory_order_relaxed)) {}
+    }
+
+    static void VKAPI_CALL note_device_free(VmaAllocator, uint32_t type, VkDeviceMemory,
+                                             VkDeviceSize bytes, void* user) {
+        auto& gpu = *static_cast<VulkanGpu*>(user);
+        if (gpu.is_device_heap(type)) gpu.device_heap_bytes_.fetch_sub(bytes, std::memory_order_relaxed);
+    }
+
+    std::atomic<uint64_t> device_heap_bytes_{0};
+    std::atomic<uint64_t> device_heap_peak_{0};
     std::string shader_dir_;
     VkInstance instance_ = VK_NULL_HANDLE;
     VkPhysicalDevice physical_ = VK_NULL_HANDLE;

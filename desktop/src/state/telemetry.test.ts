@@ -32,7 +32,10 @@ describe('telemetry store', () => {
         reprinted: i === 0,
         requestMs: 14 + i,
         at: 1000 + i,
-      });
+        traceId: `view-${i}`,
+        status: 'ready',
+        schedule_ms: 2,
+      }, {}, 0);
     }
 
     for (let i = 0; i < 55; i++) {

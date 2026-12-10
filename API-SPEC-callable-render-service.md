@@ -220,6 +220,13 @@ driving" is the real target.
 
 ## 4. Mandatory vs toggleable parameter layers (for the frontend)
 
+`schema/params.schema.json` defines shared camera and scanner enums, export
+gamut and raster formats, mask kinds, stock catalog fields, selected Layer 1
+parameters, Layer 2 scalar limits and clipboard groups. Run
+`node scripts/gen-schema.mjs` after changing those entries. The existing
+`spk_params_schema` field order and shape are preserved. Layer 2 stores both
+desktop edit ranges and wider host ranges where the wire already accepts them.
+
 This is the frontend contract, grounded in what the engine actually gates and
 verified visually via `tests/baseline/probe_callable_api.py` (contact sheet
 at `tests/baseline/out/callable_api_probe/contact_sheet.png`, 8 labeled
@@ -314,6 +321,10 @@ default this whole session quietly assumed.
 ---
 
 ## 6. Multi-tier resolution architecture — measured, not projected
+
+Desktop `render_view` supports per-frame timing correlation with `trace_id`.
+The additive reply fields and host memory counters are documented in the
+[host protocol](desktop/HOST-PROTOCOL.md#render-timing-trace_id).
 
 The frontend needs three resolution tiers, not two: a live-edit tier for
 slider drag, a preview tier large enough to actually judge grain/halation

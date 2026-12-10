@@ -23,5 +23,7 @@ jobs:
         run: node --test scripts/guardrails.test.mjs
       - name: Check version sync across all 6 manifests
         run: node scripts/check-versions.mjs
+      - name: Check generated parameter contracts
+        run: node scripts/gen-schema.mjs --check
       - name: Check repository privacy & path hygiene
         run: node scripts/check-hygiene.mjs

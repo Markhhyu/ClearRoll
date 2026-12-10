@@ -10,6 +10,7 @@ import argparse
 import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import zlib
 
@@ -148,11 +149,20 @@ def exercise(host: Host, directory: Path) -> None:
             )
 
     # Normal render_view after soft-proofing must match baseline byte-for-byte.
-    _, normal_after = good(host, "render_view", {
+    traced, normal_after = good(host, "render_view", {
         "session": sid, "tier": "full", "display": "srgb", "format": "rgba8",
-        "adjustments": adjustments, "geometry": geometry, "generation": 99,
+        "adjustments": adjustments, "geometry": geometry, "generation": 99, "trace_id": "soft-proof-99",
     })
     assert normal_before == normal_after, "soft-proof render_view mutated session state"
+    assert traced["trace_id"] == "soft-proof-99" and traced["generation"] == 99
+    stages = traced["trace_stages_ms"]
+    assert set(stages) == {"film", "print", "view", "pack", "readback"}, stages
+    assert all(0 <= duration <= traced["timings_ms"]["total"] for duration in stages.values()), stages
+    assert stages["readback"] > 0, stages
+    memory, _ = good(host, "memory_report")
+    assert memory["peak_vram_bytes"] > 0, memory
+    if sys.platform.startswith(("win", "linux")):
+        assert memory["process_peak_rss_bytes"] >= memory["process_rss_bytes"] > 0, memory
 
     # Bad requests are rejected cleanly.
     for bad in ({"export_intent": "yes"}, {"export_intent": True, "color_space": "invalid-space"}):

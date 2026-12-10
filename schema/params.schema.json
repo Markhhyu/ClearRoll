@@ -1,0 +1,376 @@
+{
+  "parameters": {
+    "filmStock": {
+      "wire": "film_stock",
+      "path": "film.info.stock",
+      "layer": "shoot",
+      "default": "kodak_portra_400",
+      "catalog": "films"
+    },
+    "printStock": {
+      "wire": "print_stock",
+      "path": "print.info.stock",
+      "layer": "print",
+      "default": "kodak_portra_endura",
+      "catalog": "papers"
+    },
+    "lensBlurUm": {
+      "wire": "lens_blur_um",
+      "path": "camera.lens_blur_um",
+      "layer": "shoot",
+      "default": 0,
+      "range": [
+        0,
+        200
+      ]
+    },
+    "densityCurveGamma": {
+      "wire": "density_curve_gamma",
+      "path": "film_render.density_curve_gamma",
+      "layer": "shoot",
+      "default": 1,
+      "range": [
+        0.2,
+        4
+      ]
+    },
+    "scannerLensBlur": {
+      "wire": "scanner_lens_blur",
+      "path": "scanner.lens_blur",
+      "layer": "print",
+      "default": 0,
+      "range": [
+        0,
+        20
+      ]
+    },
+    "cameraSsfProfile": {
+      "wire": "camera_ssf_profile",
+      "path": "camera.ssf_profile",
+      "layer": "shoot",
+      "default": "off"
+    },
+    "scannerModel": {
+      "wire": "scanner_model",
+      "path": "scanner.model",
+      "layer": "print",
+      "default": "off"
+    },
+    "scannerAmount": {
+      "wire": "scanner_amount",
+      "path": "scanner.amount",
+      "layer": "print",
+      "default": 1,
+      "range": [
+        0,
+        1
+      ]
+    }
+  },
+  "targetColorSpace": [
+    {
+      "value": "sRGB",
+      "engine": "sRGB",
+      "label": "sRGB",
+      "aliases": []
+    },
+    {
+      "value": "display-p3",
+      "engine": "Display P3",
+      "label": "Display P3",
+      "aliases": [
+        "display p3",
+        "p3"
+      ]
+    },
+    {
+      "value": "prophoto",
+      "engine": "ProPhoto RGB",
+      "label": "ProPhoto RGB",
+      "aliases": [
+        "prophoto rgb",
+        "romm"
+      ]
+    },
+    {
+      "value": "adobe-rgb",
+      "engine": "Adobe RGB (1998)",
+      "label": "Adobe RGB (1998)",
+      "aliases": [
+        "adobe rgb (1998)"
+      ]
+    },
+    {
+      "value": "rec2020",
+      "engine": "ITU-R BT.2020",
+      "label": "Rec.2020",
+      "aliases": [
+        "bt2020",
+        "itu-r bt.2020"
+      ]
+    }
+  ],
+  "outputFormat": [
+    "jpeg",
+    "png",
+    "tiff8",
+    "tiff16"
+  ],
+  "localMaskKind": {
+    "linear": 0,
+    "radial": 1,
+    "subject": 2,
+    "brush": 3
+  },
+  "cameraSsf": [
+    "off",
+    "auto",
+    "sony_a7m4",
+    "sony_a7r2",
+    "canon_5d_mk2",
+    "canon_r5",
+    "nikon_d810",
+    "nikon_z7",
+    "fujifilm_xt4",
+    "leica_m11",
+    "panasonic_s1h",
+    "arri_alexa"
+  ],
+  "scannerModel": [
+    "off",
+    "noritsu_hs1800",
+    "frontier_sp3000"
+  ],
+  "layer2": {
+    "enabled": {
+      "default": true
+    },
+    "temperature": {
+      "default": 0,
+      "range": [
+        -100,
+        100
+      ]
+    },
+    "tint": {
+      "default": 0,
+      "range": [
+        -100,
+        100
+      ]
+    },
+    "exposure": {
+      "default": 0,
+      "range": [
+        -3,
+        3
+      ],
+      "hostRange": [
+        -20,
+        20
+      ]
+    },
+    "contrast": {
+      "default": 0,
+      "range": [
+        -50,
+        50
+      ],
+      "hostRange": [
+        -100,
+        100
+      ]
+    },
+    "brightness": {
+      "default": 0,
+      "range": [
+        -50,
+        50
+      ],
+      "hostRange": [
+        -100,
+        100
+      ]
+    },
+    "saturation": {
+      "default": 0,
+      "range": [
+        -100,
+        100
+      ]
+    },
+    "highlights": {
+      "default": 0,
+      "range": [
+        -100,
+        100
+      ]
+    },
+    "shadows": {
+      "default": 0,
+      "range": [
+        -100,
+        100
+      ]
+    },
+    "blackPoint": {
+      "default": 0,
+      "range": [
+        0,
+        50
+      ],
+      "hostRange": [
+        -100,
+        100
+      ]
+    },
+    "whitePoint": {
+      "default": 0,
+      "range": [
+        0,
+        50
+      ],
+      "hostRange": [
+        -100,
+        100
+      ]
+    }
+  },
+  "clipboard": {
+    "filmAndPaper": {
+      "default": true,
+      "paths": [
+        "params.filmStock",
+        "params.printStock",
+        "params.scanFilm",
+        "params.digitalIntermediate",
+        "params.extendedDynamicRange"
+      ]
+    },
+    "development": {
+      "default": true,
+      "paths": [
+        "params.development"
+      ]
+    },
+    "exposure": {
+      "default": true,
+      "paths": [
+        "params.autoExposure",
+        "params.autoExposureMethod",
+        "params.exposureCompensationEV",
+        "params.exposureBaselineEV",
+        "params.printBrightnessStops"
+      ]
+    },
+    "whiteBalance": {
+      "default": true,
+      "paths": [
+        "decode.whiteBalance",
+        "decode.temperature",
+        "decode.tint",
+        "params.yFilterShift",
+        "params.mFilterShift"
+      ]
+    },
+    "filmEffects": {
+      "default": true,
+      "paths": [
+        "params.filmFormatMM",
+        "params.filmFrame",
+        "params.filmSide",
+        "params.sideLengthMM",
+        "params.grainActive",
+        "params.halationActive",
+        "params.glareActive",
+        "params.effects"
+      ]
+    },
+    "printEffects": {
+      "default": true,
+      "paths": [
+        "params.printEffects",
+        "params.preflashExposure"
+      ]
+    },
+    "scannerAndMask": {
+      "default": true,
+      "paths": [
+        "params.scannerModel",
+        "params.scannerAmount",
+        "params.scannerWhiteCorrection",
+        "params.scannerBlackCorrection",
+        "params.scannerLensBlur",
+        "params.scanUnsharpSigma",
+        "params.scanUnsharpAmount",
+        "params.contrastMask",
+        "params.enlargerLensBlur",
+        "params.enlargerDichroics",
+        "params.enlargerCallierQ",
+        "params.paperSurface",
+        "params.printGrainAmount",
+        "params.bwSilverTone",
+        "params.scanIlluminant",
+        "params.viewingIlluminant",
+        "params.cameraFilter",
+        "params.cameraSsfProfile",
+        "params.fujiFourthLayer",
+        "params.grainModel",
+        "params.halationBaseMaterial",
+        "params.glareModel",
+        "params.diffusionFilter",
+        "params.lensCharacter",
+        "params.decodeCurve",
+        "params.decodeCurveText"
+      ]
+    },
+    "scenePlacement": {
+      "default": true,
+      "paths": [
+        "params.sceneLatitude",
+        "placementNeedsFit"
+      ]
+    },
+    "postGrade": {
+      "default": true,
+      "paths": [
+        "adjustments.enabled",
+        "adjustments.temperature",
+        "adjustments.tint",
+        "adjustments.exposure",
+        "adjustments.contrast",
+        "adjustments.brightness",
+        "adjustments.saturation",
+        "adjustments.highlights",
+        "adjustments.shadows",
+        "adjustments.blackPoint",
+        "adjustments.whitePoint",
+        "adjustments.curves",
+        "adjustments.colorBalance",
+        "adjustments.vignette"
+      ]
+    },
+    "localMasks": {
+      "default": false,
+      "paths": [
+        "adjustments.local"
+      ]
+    },
+    "geometry": {
+      "default": false,
+      "paths": [
+        "geometry"
+      ]
+    },
+    "framing": {
+      "default": false,
+      "paths": [
+        "params.filmEdge",
+        "params.dateBack",
+        "params.overscanCarrier",
+        "border",
+        "instant"
+      ]
+    }
+  }
+}

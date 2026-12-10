@@ -8,7 +8,9 @@
 
 import { clamp } from './params.ts';
 
-export type LocalMaskKind = 'linear' | 'radial' | 'subject' | 'brush';
+import { LOCAL_MASK_KINDS } from './params.generated.ts';
+
+export type LocalMaskKind = (typeof LOCAL_MASK_KINDS)[number];
 
 export interface BrushStroke {
   /** Normalised frame coordinates in stroke order. */
@@ -218,11 +220,7 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
   const out: LocalAdjustment[] = [];
   for (const entry of raw) {
     const o = obj(entry);
-    const kind: LocalMaskKind | null =
-      o.kind === 'radial' ? 'radial'
-      : o.kind === 'linear' ? 'linear'
-      : o.kind === 'subject' ? 'subject'
-      : o.kind === 'brush' ? 'brush' : null;
+    const kind = LOCAL_MASK_KINDS.find((value) => value === o.kind);
     if (!kind) continue;
     const id = typeof o.id === 'string' && o.id ? o.id : `local-${nextId++}`;
     const base = createLocalAdjustment(kind);

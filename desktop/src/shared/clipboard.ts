@@ -9,101 +9,10 @@ import type { Sidecar } from './sidecar.ts';
 import { jsonEqual } from './params.ts';
 import { placementIntent } from './latitude.ts';
 
-export const CLIPBOARD_GROUPS = [
-  'filmAndPaper',
-  'development',
-  'exposure',
-  'whiteBalance',
-  'filmEffects',
-  'printEffects',
-  'scannerAndMask',
-  'scenePlacement',
-  'postGrade',
-  'localMasks',
-  'geometry',
-  'framing',
-] as const;
+import { type CLIPBOARD_GROUPS, GROUP_PATHS } from './params.generated.ts';
+export { CLIPBOARD_GROUPS, DEFAULT_CLIPBOARD_GROUPS, GROUP_PATHS } from './params.generated.ts';
+
 export type ClipboardGroup = (typeof CLIPBOARD_GROUPS)[number];
-
-/** Groups selected by default for Copy/Sync Settings. Per-photo spatial or
- * framing choices (`localMasks`, `geometry`, `framing`) stay opt-in. */
-export const DEFAULT_CLIPBOARD_GROUPS: readonly ClipboardGroup[] = [
-  'filmAndPaper',
-  'development',
-  'exposure',
-  'whiteBalance',
-  'filmEffects',
-  'printEffects',
-  'scannerAndMask',
-  'scenePlacement',
-  'postGrade',
-];
-
-export const GROUP_PATHS: Record<ClipboardGroup, string[]> = {
-  filmAndPaper: ['params.filmStock', 'params.printStock', 'params.scanFilm', 'params.digitalIntermediate', 'params.extendedDynamicRange'],
-  development: ['params.development'],
-  exposure: ['params.autoExposure', 'params.autoExposureMethod', 'params.exposureCompensationEV', 'params.exposureBaselineEV', 'params.printBrightnessStops'],
-  whiteBalance: ['decode.whiteBalance', 'decode.temperature', 'decode.tint', 'params.yFilterShift', 'params.mFilterShift'],
-  filmEffects: [
-    'params.filmFormatMM',
-    'params.filmFrame',
-    'params.filmSide',
-    'params.sideLengthMM',
-    'params.grainActive',
-    'params.halationActive',
-    'params.glareActive',
-    'params.effects',
-  ],
-  printEffects: ['params.printEffects', 'params.preflashExposure'],
-  scannerAndMask: [
-    'params.scannerModel',
-    'params.scannerAmount',
-    'params.scannerWhiteCorrection',
-    'params.scannerBlackCorrection',
-    'params.scannerLensBlur',
-    'params.scanUnsharpSigma',
-    'params.scanUnsharpAmount',
-    'params.contrastMask',
-    'params.enlargerLensBlur',
-    'params.enlargerDichroics',
-    'params.enlargerCallierQ',
-    'params.paperSurface',
-    'params.printGrainAmount',
-    'params.bwSilverTone',
-    'params.scanIlluminant',
-    'params.viewingIlluminant',
-    'params.cameraFilter',
-    'params.cameraSsfProfile',
-    'params.fujiFourthLayer',
-    'params.grainModel',
-    'params.halationBaseMaterial',
-    'params.glareModel',
-    'params.diffusionFilter',
-    'params.lensCharacter',
-    'params.decodeCurve',
-    'params.decodeCurveText',
-  ],
-  scenePlacement: ['params.sceneLatitude', 'placementNeedsFit'],
-  postGrade: [
-    'adjustments.enabled',
-    'adjustments.temperature',
-    'adjustments.tint',
-    'adjustments.exposure',
-    'adjustments.contrast',
-    'adjustments.brightness',
-    'adjustments.saturation',
-    'adjustments.highlights',
-    'adjustments.shadows',
-    'adjustments.blackPoint',
-    'adjustments.whitePoint',
-    'adjustments.curves',
-    'adjustments.colorBalance',
-    'adjustments.vignette',
-  ],
-  localMasks: ['adjustments.local'],
-  geometry: ['geometry'],
-  framing: ['params.filmEdge', 'params.dateBack', 'params.overscanCarrier', 'border', 'instant'],
-};
 
 export interface SettingsClip {
   groups: ClipboardGroup[];

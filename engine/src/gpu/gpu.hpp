@@ -172,6 +172,7 @@ struct PoolStats {
     // `warn` trim keeps the pool at this size: enough for the frame that is
     // running, and no more.
     size_t frame_high_water_bytes = 0;
+    uint64_t device_heap_peak_bytes = 0;  // Allocator-backed device-local blocks, including idle blocks.
     // Allocations *outside* the pool: a session's source and its cached
     // negatives, the baked tables, a render's rgba16 result. Not additive
     // with the pool numbers above -- these are not pooled buffers.

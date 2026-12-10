@@ -492,7 +492,7 @@ export function Canvas() {
     };
     r.draw(state);
     recordCanvasDraw();
-    notePreviewDrawn();
+    notePreviewDrawn(state.compare !== 2);
   }, [rendererReady, imageVersion, displaySpace, surround, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   // The output, small: navigator and histogram (the canvas's frame, trap 33).
