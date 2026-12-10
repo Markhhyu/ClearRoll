@@ -127,8 +127,12 @@ describe('processed preview scheduling', () => {
     expect(fake.renderView).toHaveBeenCalledOnce();
   });
 
-  it('keeps the current picture until a fractional zoom or local edit has a detailed replacement', async () => {
-    session.sessionStore.setState({ nativeSize: { width: 7028, height: 4688 }, maxTextureSize: 8192 });
+  it('keeps the current picture for zoom detail, uses bounded live frames during zoomed slider drags, and settles back to full on commit', async () => {
+    session.sessionStore.setState({
+      nativeSize: { width: 7028, height: 4688 },
+      maxTextureSize: 8192,
+      canvasPx: { width: 1600, height: 1000 },
+    });
     await session.requestPrint();
     const old = fake.frames.print;
     fake.renderView.mockClear();
@@ -142,12 +146,53 @@ describe('processed preview scheduling', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(session.sessionStore.getState().badge).toBe('full');
     expect(fake.frames.print?.width).toBe(5364);
+
+    // Dragging an adjustment slider while zoomed in must use the fast bounded
+    // live tier instead of blocking on a 5364 px full readback on every tick.
     fake.renderView.mockClear();
+    let releaseDrag!: (reply: RenderReply) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise((resolve) => { releaseDrag = resolve; }));
     session.setAdjustments((a) => ({ ...a, exposure: 0.2 }), { full: false });
     await vi.advanceTimersByTimeAsync(0);
-    expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ long_edge: 5364,
-      adjustments: expect.objectContaining({ exposure: 0.2 }) }));
-    expect(fake.renderView.mock.calls.some((c) => c[1] === 'live')).toBe(false);
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'live', expect.objectContaining({
+      long_edge: 1600,
+      adjustments: expect.objectContaining({ exposure: 0.2 }),
+    }));
+    // Releasing the slider while the final live drag frame is still in flight
+    // must settle back to full detail once that frame completes.
+    session.commitAdjustments();
+    releaseDrag({ ...frame(202), width: 1600, height: 1067, tier: 'live' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.renderView).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({
+      long_edge: 5364,
+      adjustments: expect.objectContaining({ exposure: 0.2 }),
+    }));
+  });
+
+  it('applies updated interactive options when a slider drag starts during an in-flight render', async () => {
+    session.sessionStore.setState({
+      nativeSize: { width: 7028, height: 4688 },
+      maxTextureSize: 8192,
+      canvasPx: { width: 1400, height: 900 },
+      view: { fit: false, zoom: 0.65, cx: 0.5, cy: 0.5 },
+    });
+    fake.frames.print = { ...frame(100), width: 4569, height: 3047, tier: 'full' };
+    let release!: (reply: RenderReply) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    const pending = session.requestPrint();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ long_edge: 4569 }));
+    session.setAdjustments((a) => ({ ...a, exposure: 0.5 }), { full: false });
+    release({ ...frame(101), width: 4569, height: 3047, tier: 'full' });
+    await pending;
+    expect(fake.renderView).toHaveBeenCalledTimes(2);
+    expect(fake.renderView.mock.calls[1]![1]).toBe('live');
+    expect(fake.renderView.mock.calls[1]![2]).toMatchObject({
+      long_edge: 1400,
+      adjustments: expect.objectContaining({ exposure: 0.5 }),
+    });
   });
 
   it('bounds high-DPI Fit and native zoom to the actual texture limit', () => {

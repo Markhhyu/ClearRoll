@@ -131,7 +131,7 @@ export function Canvas() {
   const radialMaskId = useSession((s) => s.radialMaskId);
   const radialMask = radialMaskId ? adjustments.local?.find((l) => l.id === radialMaskId && l.kind === 'radial') : null;
   const brushMaskId = useSession((s) => s.brushMaskId);
-  const brushMask = brushMaskId ? adjustments.local?.find((l) => l.id === brushMaskId && l.kind === 'brush') : null;
+  const brushMask = brushMaskId ? adjustments.local?.find((l) => l.id === brushMaskId && (l.kind === 'brush' || l.kind === 'subject')) : null;
   const retouchActive = useSession((s) => s.retouchActive);
   const nativeSize = useSession((s) => s.nativeSize);
   const view = useSession((s) => s.view);

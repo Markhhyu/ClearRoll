@@ -14,6 +14,7 @@ interface CachedRect {
 }
 
 const DEFAULT_ACCENT = '#e3a961';
+const SUBJECT_ERASE_INK = '#e05c5c';
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function BrushMaskOverlay({ layer, left, top, width, height }: {
@@ -31,8 +32,15 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
   const lastCanvasPtRef = useRef<{ x: number; y: number } | null>(null);
   const lastCursorRef = useRef<{ x: number; y: number } | null>(null);
 
-  const radius = Math.min(0.5, Math.max(0.002, layer.radius ?? 0.04));
-  const feather = Math.min(1, Math.max(0.01, layer.feather ?? 0.5));
+  const isSubjectRefine = layer.kind === 'subject';
+  const radius = Math.min(
+    0.5,
+    Math.max(0.0005, isSubjectRefine ? (layer.brushRadius ?? 0.015) : (layer.radius ?? 0.03)),
+  );
+  const feather = Math.min(
+    1,
+    Math.max(0.01, isSubjectRefine ? (layer.brushFeather ?? 0.5) : (layer.feather ?? 0.5)),
+  );
   const erase = !!layer.brushErase;
   const cursorDiameterPx = Math.max(4, radius * width * 2);
 
@@ -44,7 +52,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
   }, []);
 
   const strokeWidthPx = useCallback(
-    (r: number) => Math.max(2, r * width * 2),
+    (r: number) => Math.max(1.5, r * width * 2),
     [width],
   );
 
@@ -86,9 +94,18 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
       ctx.lineJoin = 'round';
       ctx.lineWidth = sw;
       if (stroke.erase) {
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.strokeStyle = 'rgba(0,0,0,1)';
-        ctx.fillStyle = 'rgba(0,0,0,1)';
+        if (isSubjectRefine) {
+          // On a subject mask, users often erase directly over AI-selected regions
+          // where no prior add stroke exists; paint a distinct crimson stroke so
+          // erased areas stay clearly visible while refining.
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.strokeStyle = SUBJECT_ERASE_INK;
+          ctx.fillStyle = SUBJECT_ERASE_INK;
+        } else {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.strokeStyle = 'rgba(0,0,0,1)';
+          ctx.fillStyle = 'rgba(0,0,0,1)';
+        }
       } else {
         ctx.globalCompositeOperation = 'source-over';
         ctx.strokeStyle = ink;
@@ -115,7 +132,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
       }
       ctx.restore();
     },
-    [height, strokeWidthPx, width],
+    [height, isSubjectRefine, strokeWidthPx, width],
   );
 
   const redrawAll = useCallback(() => {
@@ -160,9 +177,15 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
       ctx.lineJoin = 'round';
       ctx.lineWidth = sw;
       if (stroke.erase) {
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.strokeStyle = 'rgba(0,0,0,1)';
-        ctx.fillStyle = 'rgba(0,0,0,1)';
+        if (isSubjectRefine) {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.strokeStyle = SUBJECT_ERASE_INK;
+          ctx.fillStyle = SUBJECT_ERASE_INK;
+        } else {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.strokeStyle = 'rgba(0,0,0,1)';
+          ctx.fillStyle = 'rgba(0,0,0,1)';
+        }
       } else {
         ctx.globalCompositeOperation = 'source-over';
         ctx.strokeStyle = accentRef.current;
@@ -180,7 +203,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
       }
       ctx.restore();
     },
-    [strokeWidthPx],
+    [isSubjectRefine, strokeWidthPx],
   );
 
   useEffect(() => {
@@ -211,7 +234,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
     const { cx, cy, norm } = toCanvasAndNorm(clientX, clientY, el);
     const prev = lastCanvasPtRef.current;
     if (prev && !force) {
-      const minDist = clamp(strokeWidthPx(stroke.radius) * 0.12, 2, 6);
+      const minDist = clamp(strokeWidthPx(stroke.radius) * 0.12, 1.5, 5);
       const dx = cx - prev.x;
       const dy = cy - prev.y;
       if (dx * dx + dy * dy < minDist * minDist) return;
@@ -340,7 +363,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
           inset: 0,
           width: '100%',
           height: '100%',
-          opacity: 0.6,
+          opacity: isSubjectRefine ? 0.42 : 0.58,
           pointerEvents: 'none',
         }}
       />
@@ -356,7 +379,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height }: {
           height: cursorDiameterPx,
           borderRadius: '50%',
           border: erase
-            ? '1.5px dashed rgba(255,255,255,0.92)'
+            ? (isSubjectRefine ? `1.5px dashed ${SUBJECT_ERASE_INK}` : '1.5px dashed rgba(255,255,255,0.92)')
             : '1.5px solid var(--accent)',
           boxShadow: '0 0 0 1px rgba(0,0,0,0.45)',
           opacity: 0,

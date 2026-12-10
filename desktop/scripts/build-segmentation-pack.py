@@ -107,18 +107,21 @@ def build_pack(
     version: str,
     precision: str,
     onnx_filename: str,
+    arch: str = "isnet",
     runtime_dir: pathlib.Path | None = None,
 ) -> pathlib.Path:
     model_sha, model_size = sha256_file(model_path)
-    descriptor = json.dumps(
-        {
-            "task": "subject-segmentation",
-            "file": onnx_filename,
-            "precision": precision,
-            "inputSize": 1024,
-        },
-        indent=2,
-    ).encode("utf-8")
+    desc_obj: dict[str, object] = {
+        "task": "subject-segmentation",
+        "file": onnx_filename,
+        "precision": precision,
+        "inputSize": 1024,
+    }
+    if arch == "birefnet":
+        desc_obj["mean"] = [0.485, 0.456, 0.406]
+        desc_obj["std"] = [0.229, 0.224, 0.225]
+        desc_obj["activation"] = "sigmoid"
+    descriptor = json.dumps(desc_obj, indent=2).encode("utf-8")
     desc_sha = hashlib.sha256(descriptor).hexdigest()
 
     extra_files: list[tuple[str, pathlib.Path, str, int]] = []
@@ -139,23 +142,34 @@ def build_pack(
                 dll_sha, dll_size = sha256_file(dll_path)
                 extra_files.append((f"files/{dll_name}", dll_path, dll_sha, dll_size))
 
-    manifest = {
-        "schemaVersion": 1,
-        "id": pack_id,
-        "name": "ISNet Subject Segmentation (FP16)"
-        if precision == "fp16"
-        else "ISNet Subject Segmentation",
-        "version": version,
-        "kind": "model",
-        "app": ">=3 <4",
-        "license": "Apache-2.0",
-        "author": {"name": "ClearRoll contributors"},
-        "homepage": "https://github.com/Markhhyu/ClearRoll",
-        "description": (
+    if arch == "birefnet":
+        pack_name = (
+            "BiRefNet Lite Subject Segmentation (FP16)"
+            if precision == "fp16"
+            else "BiRefNet Lite Subject Segmentation"
+        )
+        pack_license = "MIT"
+        pack_description = (
+            "Optional BiRefNet-lite ONNX model for AI subject/background masks "
+            "(1024x1024, ImageNet normalization, sigmoid output)."
+        )
+        pack_provenance = {
+            "source": "ZhengPeng7/BiRefNet (onnx-community/BiRefNet_lite-ONNX)",
+            "status": "measured",
+            "method": "Upstream MIT-licensed BiRefNet_lite ONNX packaged as an on-demand L1 model pack.",
+        }
+    else:
+        pack_name = (
+            "ISNet Subject Segmentation (FP16)"
+            if precision == "fp16"
+            else "ISNet Subject Segmentation"
+        )
+        pack_license = "Apache-2.0"
+        pack_description = (
             "Optional IS-Net general-use ONNX model for AI subject/background masks "
             "(1024x1024, FP16 weights with FP32 I/O)."
-        ),
-        "provenance": {
+        )
+        pack_provenance = {
             "source": "IS-Net / DIS (rembg isnet-general-use)",
             "status": "measured",
             "method": (
@@ -164,7 +178,20 @@ def build_pack(
                 if precision == "fp16"
                 else "Upstream FP32 ONNX weights packaged as an on-demand L1 model pack."
             ),
-        },
+        }
+
+    manifest = {
+        "schemaVersion": 1,
+        "id": pack_id,
+        "name": pack_name,
+        "version": version,
+        "kind": "model",
+        "app": ">=3 <4",
+        "license": pack_license,
+        "author": {"name": "ClearRoll contributors"},
+        "homepage": "https://github.com/Markhhyu/ClearRoll",
+        "description": pack_description,
+        "provenance": pack_provenance,
         "files": [
             {
                 "path": "files/model.json",
@@ -203,6 +230,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--id", default="app.spektralab.model.isnet-general-use", help="Pack id")
     parser.add_argument("--version", default="1.0.0", help="Pack semver version")
     parser.add_argument(
+        "--arch",
+        choices=("isnet", "birefnet"),
+        default="isnet",
+        help="Segmentation architecture preprocessing metadata (default: isnet)",
+    )
+    parser.add_argument(
+        "--onnx-name",
+        default=None,
+        help="Override filename stored inside files/ (default: architecture-specific)",
+    )
+    parser.add_argument(
         "--runtime-dir",
         type=pathlib.Path,
         default=None,
@@ -210,11 +248,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    default_name = (
+        "birefnet-lite-fp16.onnx" if args.arch == "birefnet" else "isnet-general-use-fp16.onnx"
+    )
+    onnx_name = args.onnx_name or default_name
+
     with tempfile.TemporaryDirectory() as tmp:
         if args.input is not None:
             if not args.input.is_file():
                 parser.error(f"input model does not exist: {args.input}")
-            model_file = pathlib.Path(tmp) / "isnet-general-use-fp16.onnx"
+            model_file = pathlib.Path(tmp) / onnx_name
             convert_to_fp16(args.input, model_file)
         else:
             if not args.prebuilt_fp16.is_file():
@@ -227,7 +270,8 @@ def main(argv: list[str] | None = None) -> int:
             pack_id=args.id,
             version=args.version,
             precision="fp16",
-            onnx_filename="isnet-general-use-fp16.onnx",
+            onnx_filename=onnx_name,
+            arch=args.arch,
             runtime_dir=args.runtime_dir,
         )
     return 0

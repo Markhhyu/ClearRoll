@@ -163,6 +163,7 @@ export interface ClearRollTestStateSnapshot {
   imageVersion: number;
   badge: string | null;
   developing: boolean;
+  subjectDetecting: boolean;
   redecoding: boolean;
   batchExporting: boolean;
   savingEdits: boolean;
@@ -485,6 +486,7 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     imageVersion: s.imageVersion,
     badge: s.badge,
     developing: s.developing,
+    subjectDetecting: s.subjectDetecting,
     redecoding: s.redecoding,
     batchExporting: s.batchExporting,
     savingEdits: s.savingEdits,

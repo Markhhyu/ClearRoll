@@ -93,27 +93,78 @@ double subject_weight(const LocalLayer& layer, const SubjectMask& mask, double n
     return layer.invert ? 1.0 - weight : weight;
 }
 
-double brush_weight(const LocalLayer& layer, double x, double y) {
-    double weight = 0.0;
-    for (const BrushStroke& stroke : layer.strokes) {
-        const double radius = std::max(stroke.radius, 0.002);
-        const double feather = std::max(stroke.feather * radius, 1e-4);
+struct PreparedBrushStroke {
+    const BrushStroke* stroke = nullptr;
+    double radius = 0.0005;
+    double feather = 1e-4;
+    double min_x = 0.0, max_x = 0.0, min_y = 0.0, max_y = 0.0;
+};
+
+std::vector<PreparedBrushStroke> prepare_brush_strokes(const std::vector<BrushStroke>& strokes, double inv_aspect) {
+    std::vector<PreparedBrushStroke> prepared;
+    prepared.reserve(strokes.size());
+    const double safe_inv_aspect = std::max(inv_aspect, 1e-4);
+    for (const BrushStroke& stroke : strokes) {
+        if (stroke.points.empty()) continue;
+        PreparedBrushStroke item;
+        item.stroke = &stroke;
+        item.radius = std::max(stroke.radius, 0.0005);
+        item.feather = std::max(stroke.feather * item.radius, 1e-4);
+        double min_x = stroke.points[0].first, max_x = min_x;
+        double min_y = stroke.points[0].second, max_y = min_y;
+        for (size_t i = 1; i < stroke.points.size(); ++i) {
+            min_x = std::min(min_x, stroke.points[i].first);
+            max_x = std::max(max_x, stroke.points[i].first);
+            min_y = std::min(min_y, stroke.points[i].second);
+            max_y = std::max(max_y, stroke.points[i].second);
+        }
+        const double pad_x = item.radius + item.feather;
+        const double pad_y = pad_x / safe_inv_aspect;
+        item.min_x = min_x - pad_x;
+        item.max_x = max_x + pad_x;
+        item.min_y = min_y - pad_y;
+        item.max_y = max_y + pad_y;
+        prepared.push_back(item);
+    }
+    return prepared;
+}
+
+double apply_prepared_brush_strokes(double base_weight,
+                                    const std::vector<PreparedBrushStroke>& strokes,
+                                    double x, double y, double inv_aspect) {
+    double weight = base_weight;
+    const double safe_inv_aspect = std::max(inv_aspect, 1e-4);
+    for (const PreparedBrushStroke& item : strokes) {
+        if (x < item.min_x || x > item.max_x || y < item.min_y || y > item.max_y) continue;
+        const BrushStroke& stroke = *item.stroke;
+        const double radius = item.radius;
+        const double feather = item.feather;
         double covered = 0.0;
         for (size_t i = 0; i < stroke.points.size(); ++i) {
             const auto [px, py] = stroke.points[i];
-            covered = std::max(covered, smooth01((radius - std::hypot(x - px, y - py)) / feather));
+            covered = std::max(covered,
+                               smooth01((radius - std::hypot(x - px, (y - py) * safe_inv_aspect)) / feather));
             if (i == 0) continue;
             const auto [qx, qy] = stroke.points[i - 1];
-            const double vx = px - qx, vy = py - qy;
+            const double vx = px - qx;
+            const double vy = (py - qy) * safe_inv_aspect;
             const double len2 = vx * vx + vy * vy;
-            const double t = len2 < 1e-12 ? 0.0 : clamp01(((x - qx) * vx + (y - qy) * vy) / len2);
-            const double dx = x - (qx + t * vx), dy = y - (qy + t * vy);
+            const double dx0 = x - qx;
+            const double dy0 = (y - qy) * safe_inv_aspect;
+            const double t = len2 < 1e-12 ? 0.0 : clamp01((dx0 * vx + dy0 * vy) / len2);
+            const double dx = dx0 - t * vx;
+            const double dy = dy0 - t * vy;
             covered = std::max(covered, smooth01((radius - std::hypot(dx, dy)) / feather));
         }
         if (stroke.erase) weight *= 1.0 - covered;
         else weight = std::max(weight, covered);
     }
     return weight;
+}
+
+double brush_weight(const LocalLayer& layer, double x, double y, double inv_aspect = 1.0) {
+    const auto prepared = prepare_brush_strokes(layer.strokes, inv_aspect);
+    return apply_prepared_brush_strokes(0.0, prepared, x, y, inv_aspect);
 }
 
 struct BrushMask {
@@ -176,25 +227,55 @@ unsigned local_thread_count(uint32_t rows, uint32_t cols) {
     return std::max(1u, std::min<unsigned>(requested, rows));
 }
 
-// A brush layer can contain hundreds of points. Evaluating that list for every
-// output pixel is O(width * height * points) and turns a 2560 px local edit
-// into a multi-second CPU pass. Rasterise once into a coarse mask (long edge
-// capped at 512) and bilinearly sample it for the grade. Each mask pixel is
-// independent, so the raster uses the same row split as the grade.
+// A brush layer can contain hundreds of points. Rasterise once into a mask
+// grid (long edge capped at 1024 so fine 0.05%-0.2% edge-refinement strokes
+// stay sharp around hair/contours) with per-stroke AABB culling, then
+// bilinearly sample it on the GPU or CPU grade pass.
 BrushMask build_brush_mask(const LocalLayer& layer, uint32_t w, uint32_t h) {
     BrushMask mask;
     if (layer.strokes.empty() || w == 0 || h == 0) return mask;
-    const double scale = std::min(1.0, 512.0 / double(std::max(w, h)));
+    const double scale = std::min(1.0, 1024.0 / double(std::max(w, h)));
     mask.w = std::max(1u, uint32_t(std::ceil(double(w) * scale)));
     mask.h = std::max(1u, uint32_t(std::ceil(double(h) * scale)));
     mask.data.resize(size_t(mask.w) * mask.h);
+    const double inv_aspect = double(h) / double(w);
+    const auto prepared = prepare_brush_strokes(layer.strokes, inv_aspect);
     const unsigned threads = local_thread_count(mask.h, mask.w);
     parallel_rows(mask.h, threads, [&](uint32_t y0, uint32_t y1) {
-        for (uint32_t y = y0; y < y1; ++y)
+        for (uint32_t y = y0; y < y1; ++y) {
+            const double ny = (double(y) + 0.5) / double(mask.h);
             for (uint32_t x = 0; x < mask.w; ++x)
                 mask.data[size_t(y) * mask.w + x] =
-                    float(brush_weight(layer, (double(x) + 0.5) / double(mask.w),
-                                       (double(y) + 0.5) / double(mask.h)));
+                    float(apply_prepared_brush_strokes(0.0, prepared, (double(x) + 0.5) / double(mask.w), ny, inv_aspect));
+        }
+    });
+    return mask;
+}
+
+// Rasterises a subject/background mask together with its sequential brush
+// add/subtract refinement strokes onto the <= 1024 px weight grid.
+// `subject_weight` already applies `feather` and `invert`, so add/erase
+// strokes always act in the user's visible mask space.
+BrushMask build_refined_subject_mask(const LocalLayer& layer, const SubjectMask& subject, uint32_t w, uint32_t h) {
+    BrushMask mask;
+    if (w == 0 || h == 0) return mask;
+    const double scale = std::min(1.0, 1024.0 / double(std::max(w, h)));
+    mask.w = std::max(1u, uint32_t(std::ceil(double(w) * scale)));
+    mask.h = std::max(1u, uint32_t(std::ceil(double(h) * scale)));
+    mask.data.resize(size_t(mask.w) * mask.h);
+    const double inv_aspect = double(h) / double(w);
+    const auto prepared = prepare_brush_strokes(layer.strokes, inv_aspect);
+    const unsigned threads = local_thread_count(mask.h, mask.w);
+    parallel_rows(mask.h, threads, [&](uint32_t y0, uint32_t y1) {
+        for (uint32_t y = y0; y < y1; ++y) {
+            const double ny = (double(y) + 0.5) / double(mask.h);
+            for (uint32_t x = 0; x < mask.w; ++x) {
+                const double nx = (double(x) + 0.5) / double(mask.w);
+                const double base = subject_weight(layer, subject, nx, ny);
+                mask.data[size_t(y) * mask.w + x] =
+                    float(apply_prepared_brush_strokes(base, prepared, nx, ny, inv_aspect));
+            }
+        }
     });
     return mask;
 }
@@ -204,7 +285,7 @@ double mask_weight(const LocalLayer& layer, uint32_t x, uint32_t y, uint32_t w, 
     const double ny = (double(y) + 0.5) / double(h);
     const double aspect = double(w) / double(h);
     double weight = layer.kind == 1 ? radial_weight(layer, nx, ny, aspect)
-                                   : layer.kind == 3 ? brush_weight(layer, nx, ny)
+                                   : layer.kind == 3 ? brush_weight(layer, nx, ny, double(h) / double(w))
                                                      : linear_weight(layer, nx, ny);
     return layer.invert ? 1.0 - weight : weight;
 }
@@ -313,9 +394,20 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
         dst.highlights = float(src.highlights);
         dst.shadows = float(src.shadows);
         if (src.kind == 2) {
-            dst.mask_w = subject.w;
-            dst.mask_h = subject.h;
-            dst.mask_data = subject.sdf;
+            if (src.strokes.empty()) {
+                dst.mask_w = subject.w;
+                dst.mask_h = subject.h;
+                dst.mask_data = subject.sdf;
+            } else {
+                // Bake SDF + feather + invert + refinement strokes into a
+                // pre-resolved weight grid so GPU shader evaluates it via kind=3.
+                BrushMask refined = build_refined_subject_mask(src, subject, bw, bh);
+                dst.kind = 3;
+                dst.invert = false;
+                dst.mask_w = refined.w;
+                dst.mask_h = refined.h;
+                dst.mask_data = std::move(refined.data);
+            }
         } else if (src.kind == 3) {
             BrushMask bm = build_brush_mask(src, bw, bh);
             dst.mask_w = bm.w;
@@ -399,7 +491,7 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
         layer.tint = number_field(raw, "tint", 0.0, -100.0, 100.0, error, name.c_str());
         layer.highlights = number_field(raw, "highlights", 0.0, -100.0, 100.0, error, name.c_str());
         layer.shadows = number_field(raw, "shadows", 0.0, -100.0, 100.0, error, name.c_str());
-        if (layer.kind == 3) {
+        if (layer.kind == 3 || (layer.kind == 2 && raw.has("strokes") && !raw.at("strokes").is_null())) {
             const Json& strokes = raw.at("strokes");
             if (!strokes.is_array() || strokes.items().size() > 128) {
                 error = name + ".strokes must be an array of at most 128 strokes";
@@ -431,7 +523,7 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
                     }
                     stroke.points.emplace_back(x, y);
                 }
-                stroke.radius = number_field(source, "radius", 0.04, 0.002, 0.5, error, name.c_str());
+                stroke.radius = number_field(source, "radius", 0.04, 0.0005, 0.5, error, name.c_str());
                 stroke.feather = number_field(source, "feather", 0.5, 0.01, 1.0, error, name.c_str());
                 stroke.erase = bool_field(source, "erase", false, error, name.c_str());
                 layer.strokes.push_back(std::move(stroke));
@@ -456,8 +548,11 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
     SubjectMask subject;
     if (has_subject) subject = build_subject_mask(rgb, w, h, mask_key, source);
     std::vector<BrushMask> brush_masks(layers.size());
-    for (size_t li = 0; li < layers.size(); ++li)
+    for (size_t li = 0; li < layers.size(); ++li) {
         if (layers[li].kind == 3) brush_masks[li] = build_brush_mask(layers[li], w, h);
+        else if (layers[li].kind == 2 && !layers[li].strokes.empty())
+            brush_masks[li] = build_refined_subject_mask(layers[li], subject, w, h);
+    }
     const auto graded = std::chrono::steady_clock::now();
     if (timing) timing->mask_ms = std::chrono::duration<double, std::milli>(graded - started).count();
     const bool precise = local_grade_is_double();
@@ -477,7 +572,9 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
                     if (layer.kind == 2) {
                         const double nx = (double(x) + 0.5) / double(w);
                         const double ny = (double(y) + 0.5) / double(h);
-                        weight = subject_weight(layer, subject, nx, ny);
+                        weight = layer.strokes.empty()
+                            ? subject_weight(layer, subject, nx, ny)
+                            : double(brush_masks[li].sample(nx, ny));
                     } else if (layer.kind == 3) {
                         const double nx = (double(x) + 0.5) / double(w);
                         const double ny = (double(y) + 0.5) / double(h);

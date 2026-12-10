@@ -840,6 +840,26 @@ fn validate_model_descriptor(value: &Value) -> Result<(), String> {
             return Err("model descriptor 'inputSize' must be an integer between 64 and 4096".into());
         }
     }
+    let check_triple = |key: &str, positive: bool| -> Result<(), String> {
+        let Some(raw) = value.get(key) else { return Ok(()); };
+        let arr = raw.as_array().filter(|a| a.len() == 3)
+            .ok_or_else(|| format!("model descriptor '{key}' must be a 3-number array"))?;
+        for item in arr {
+            let v = item.as_f64()
+                .ok_or_else(|| format!("model descriptor '{key}' entries must be finite numbers"))?;
+            if !v.is_finite() || (positive && !(v > 1e-6)) {
+                return Err(format!("model descriptor '{key}' contains an invalid value"));
+            }
+        }
+        Ok(())
+    };
+    check_triple("mean", false)?;
+    check_triple("std", true)?;
+    if let Some(act) = value.get("activation") {
+        if !matches!(act.as_str(), Some("minmax" | "sigmoid")) {
+            return Err("model descriptor 'activation' must be 'minmax' or 'sigmoid'".into());
+        }
+    }
     if let Some(cli) = value.get("cli") {
         if task != "inpaint-smart" || backend != "sd-worker" {
             return Err("model descriptor 'cli' is only valid for inpaint-smart sd-worker packs".into());
@@ -1245,7 +1265,7 @@ fn preset_payloads(root: &Path) -> Result<Vec<Value>, String> {
     active_json_payloads(root, "preset", "files/preset.json")
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ActiveAiModel {
     pub task: String,
     pub path: PathBuf,
@@ -1253,6 +1273,10 @@ pub struct ActiveAiModel {
     pub precision: Option<String>,
     pub pack_id: String,
     pub cli_path: Option<PathBuf>,
+    pub input_size: Option<u32>,
+    pub mean: Option<[f32; 3]>,
+    pub std: Option<[f32; 3]>,
+    pub activation: Option<String>,
 }
 
 /// Returns all active AI model files from installed `model` packs (at most one per task).
@@ -1282,6 +1306,15 @@ pub fn active_ai_models(root: &Path) -> Vec<ActiveAiModel> {
         let cli_path = text(&desc, "cli")
             .map(|cli| dir.join("files").join(cli))
             .filter(|p| p.is_file());
+        let input_size = desc.get("inputSize").and_then(Value::as_u64).map(|n| n as u32);
+        let parse_triple = |key: &str| -> Option<[f32; 3]> {
+            let a = desc.get(key)?.as_array()?;
+            if a.len() != 3 { return None; }
+            Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32])
+        };
+        let mean = parse_triple("mean");
+        let std = parse_triple("std");
+        let activation = text(&desc, "activation").map(str::to_string);
         out.push(ActiveAiModel {
             task: task.to_string(),
             path: candidate,
@@ -1289,6 +1322,10 @@ pub fn active_ai_models(root: &Path) -> Vec<ActiveAiModel> {
             precision,
             pack_id: id.clone(),
             cli_path,
+            input_size,
+            mean,
+            std,
+            activation,
         });
     }
     out
@@ -2429,5 +2466,28 @@ mod tests {
             ],
         );
         assert!(install_archive(&root, &bad_zip, "x", &HashSet::new()).is_err());
+    }
+
+    #[test]
+    fn segmentation_pack_supports_birefnet_preprocess_metadata_and_rejects_invalid_norm() {
+        let root = temp_root("birefnet-meta");
+        let payload = vec![0x42u8; 2048];
+        let ok_desc = br#"{"task":"subject-segmentation","file":"birefnet-lite-fp16.onnx","precision":"fp16","inputSize":1024,"mean":[0.485,0.456,0.406],"std":[0.229,0.224,0.225],"activation":"sigmoid"}"#;
+        let ok_zip = model_zip("app.clearroll.model.birefnet-lite", "birefnet-lite-fp16.onnx", &payload, ok_desc);
+        install_archive(&root, &ok_zip, "x", &HashSet::new()).unwrap();
+        let active = active_ai_models(&root);
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].input_size, Some(1024));
+        assert_eq!(active[0].mean, Some([0.485, 0.456, 0.406]));
+        assert_eq!(active[0].std, Some([0.229, 0.224, 0.225]));
+        assert_eq!(active[0].activation.as_deref(), Some("sigmoid"));
+
+        let bad_std = br#"{"task":"subject-segmentation","file":"birefnet.onnx","std":[0.229,0.0,0.225]}"#;
+        let bad_std_zip = model_zip("app.clearroll.model.badstd", "birefnet.onnx", &payload, bad_std);
+        assert!(install_archive(&root, &bad_std_zip, "x", &HashSet::new()).unwrap_err().contains("std"));
+
+        let bad_act = br#"{"task":"subject-segmentation","file":"birefnet.onnx","activation":"softmax"}"#;
+        let bad_act_zip = model_zip("app.clearroll.model.badact", "birefnet.onnx", &payload, bad_act);
+        assert!(install_archive(&root, &bad_act_zip, "x", &HashSet::new()).unwrap_err().contains("activation"));
     }
 }

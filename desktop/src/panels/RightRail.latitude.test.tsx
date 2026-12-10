@@ -82,6 +82,29 @@ it('adds a brush layer and opens its paint mode', async () => {
   const updated = (sessionStore.getState().sidecar.adjustments.local ?? []).find((l) => l.id === brush.id)!;
   expect(updated.brushErase).toBe(true);
 });
+
+it('adds a subject layer and exposes brush add/subtract refinement controls', async () => {
+  await act(async () => { settingsStore.setState({ parametersTab: 'postDev' }); });
+  const addSubj = div.querySelector('[data-testid=local-add-subject]')!;
+  await act(async () => { addSubj.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  const local = sessionStore.getState().sidecar.adjustments.local ?? [];
+  const subj = local[local.length - 1]!;
+  expect(subj.kind).toBe('subject');
+  const refineBtn = div.querySelector('[data-testid=local-subject-refine]')!;
+  expect(refineBtn).not.toBeNull();
+  await act(async () => { refineBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  expect(sessionStore.getState().brushMaskId).toBe(subj.id);
+
+  const eraseBtn = div.querySelector('[data-testid=local-subject-erase]')!;
+  await act(async () => { eraseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  const afterErase = (sessionStore.getState().sidecar.adjustments.local ?? []).find((l) => l.id === subj.id)!;
+  expect(afterErase.brushErase).toBe(true);
+
+  const addBtn = div.querySelector('[data-testid=local-subject-add]')!;
+  await act(async () => { addBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  const afterAdd = (sessionStore.getState().sidecar.adjustments.local ?? []).find((l) => l.id === subj.id)!;
+  expect(afterAdd.brushErase).toBe(false);
+});
 it('enables lens correction only for a matched profile and preserves the per-photo preference', async () => {
   const lensRow = () => div.querySelector('[data-testid=lens-correction]')!;
   expect(lensRow().getAttribute('aria-disabled')).toBe('true');

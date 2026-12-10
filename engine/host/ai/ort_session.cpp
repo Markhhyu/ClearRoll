@@ -68,7 +68,17 @@ bool create_session_options(const OrtApi* api, int threads, OrtSessionOptions*& 
     };
     ignore(api->SetIntraOpNumThreads(options, threads));
     ignore(api->SetInterOpNumThreads(options, 1));
-    ignore(api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL));
+    // Measured on BiRefNet_lite FP16 (RTX 4070 Laptop): ORT_ENABLE_BASIC cuts
+    // cold DirectML session creation+run from 7.84 s to 6.57 s (-1.27 s) and
+    // CPU cold start from 22.1 s to 8.2 s (-13.9 s) at IoU = 0.9988 vs ALL.
+    GraphOptimizationLevel opt_level = ORT_ENABLE_BASIC;
+    if (const char* env = std::getenv("CLEARROLL_ORT_OPT_LEVEL")) {
+        if (std::strcmp(env, "disable") == 0) opt_level = ORT_DISABLE_ALL;
+        else if (std::strcmp(env, "basic") == 0) opt_level = ORT_ENABLE_BASIC;
+        else if (std::strcmp(env, "extended") == 0) opt_level = ORT_ENABLE_EXTENDED;
+        else if (std::strcmp(env, "all") == 0) opt_level = ORT_ENABLE_ALL;
+    }
+    ignore(api->SetSessionGraphOptimizationLevel(options, opt_level));
     return true;
 }
 
@@ -465,7 +475,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
     ort_version_ = dll.version;
     model_wide_ = model_fs.wstring();
 
-    OrtStatus* st = api_->CreateEnv(ORT_LOGGING_LEVEL_WARNING, log_tag_.c_str(), &env_);
+    OrtStatus* st = api_->CreateEnv(ORT_LOGGING_LEVEL_ERROR, log_tag_.c_str(), &env_);
     if (st) {
         status_ = ort_error(api_, st);
         available_ = false;

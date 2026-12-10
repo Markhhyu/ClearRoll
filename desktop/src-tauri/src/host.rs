@@ -302,6 +302,18 @@ impl HostManager {
             if let Some(ref cli) = m.cli_path {
                 entry.insert("cli_path".into(), json!(cli.to_string_lossy().into_owned()));
             }
+            if let Some(sz) = m.input_size {
+                entry.insert("input_size".into(), json!(sz));
+            }
+            if let Some(mean) = m.mean {
+                entry.insert("mean".into(), json!(mean));
+            }
+            if let Some(std) = m.std {
+                entry.insert("std".into(), json!(std));
+            }
+            if let Some(ref act) = m.activation {
+                entry.insert("activation".into(), json!(act));
+            }
             entry.insert("pack_id".into(), json!(m.pack_id));
             map.insert(m.task.clone(), Value::Object(entry));
         }

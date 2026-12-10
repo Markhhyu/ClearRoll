@@ -6,9 +6,12 @@
 #include "ai/ort_session.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -73,9 +76,66 @@ float srgb(float linear) {
     return linear <= 0.0031308f ? 12.92f * linear : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
 }
 
-bool to_square_input(const float* rgb, uint32_t width, uint32_t height, bool encoded, std::vector<float>& input) {
-    if (!rgb || width == 0 || height == 0) return false;
-    constexpr uint32_t edge = uint32_t(kModelEdge);
+struct SegmentPreprocess {
+    int edge = kModelEdge;
+    std::array<float, 3> mean = {0.5f, 0.5f, 0.5f};
+    std::array<float, 3> inv_std = {1.0f, 1.0f, 1.0f};
+    bool use_sigmoid = false;
+};
+
+bool looks_like_birefnet(const std::string& path) {
+    std::string lower = path;
+    for (char& c : lower) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return lower.find("birefnet") != std::string::npos;
+}
+
+SegmentPreprocess resolve_preprocess(const ai::AiModelSpec* spec, const std::string& resolved_path) {
+    SegmentPreprocess cfg;
+    const bool biref = looks_like_birefnet(resolved_path);
+    if (biref) {
+        cfg.mean = {0.485f, 0.456f, 0.406f};
+        cfg.inv_std = {1.0f / 0.229f, 1.0f / 0.224f, 1.0f / 0.225f};
+        cfg.use_sigmoid = true;
+    }
+    if (spec) {
+        if (spec->input_size >= 64 && spec->input_size <= 4096) cfg.edge = spec->input_size;
+        if (spec->has_norm) {
+            cfg.mean = spec->mean;
+            for (int c = 0; c < 3; ++c) {
+                cfg.inv_std[size_t(c)] = spec->std[size_t(c)] > 1e-6f ? (1.0f / spec->std[size_t(c)]) : 1.0f;
+            }
+        }
+        if (spec->activation == "sigmoid") cfg.use_sigmoid = true;
+        else if (spec->activation == "minmax") cfg.use_sigmoid = false;
+    }
+    return cfg;
+}
+
+bool keep_segmenter_resident() {
+    const char* env = std::getenv("CLEARROLL_AI_KEEP_SEGMENTER");
+    return env && std::strcmp(env, "1") == 0;
+}
+
+void log_segmenter_ready_once(const std::string& model_path, const std::string& status) {
+    static std::mutex mu;
+    static std::string last_sig;
+    const std::string sig = model_path + "|" + status;
+    std::lock_guard<std::mutex> lock(mu);
+    if (sig == last_sig || status.empty()) return;
+    last_sig = sig;
+    std::string name = model_path;
+    const size_t slash = name.find_last_of("/\\");
+    if (slash != std::string::npos) name = name.substr(slash + 1);
+    if (name.empty()) name = "subject-segmentation";
+    std::fprintf(stderr, "clearroll-host info: subject segmenter: %s %s\n",
+                 name.c_str(), status.c_str());
+    std::fflush(stderr);
+}
+
+bool to_square_input(const float* rgb, uint32_t width, uint32_t height, bool encoded,
+                     const SegmentPreprocess& prep, std::vector<float>& input) {
+    if (!rgb || width == 0 || height == 0 || prep.edge < 64) return false;
+    const uint32_t edge = uint32_t(prep.edge);
     input.resize(size_t(edge) * edge * 3);
     const double sx = double(width) / edge;
     const double sy = double(height) / edge;
@@ -105,9 +165,9 @@ bool to_square_input(const float* rgb, uint32_t width, uint32_t height, bool enc
                     channels[c] = encoded ? std::clamp(float(linear), 0.0f, 1.0f) : srgb(float(linear));
                 }
                 const size_t at = size_t(y) * edge + x;
-                input[at] = channels[0] - 0.5f;
-                input[size_t(edge) * edge + at] = channels[1] - 0.5f;
-                input[size_t(edge) * edge * 2 + at] = channels[2] - 0.5f;
+                input[at] = (channels[0] - prep.mean[0]) * prep.inv_std[0];
+                input[size_t(edge) * edge + at] = (channels[1] - prep.mean[1]) * prep.inv_std[1];
+                input[size_t(edge) * edge * 2 + at] = (channels[2] - prep.mean[2]) * prep.inv_std[2];
             }
         }
     };
@@ -126,20 +186,35 @@ bool to_square_input(const float* rgb, uint32_t width, uint32_t height, bool enc
     return true;
 }
 
-bool normalize_probability(const std::vector<float>& raw, std::vector<float>& probability, std::string& error) {
-    constexpr size_t expected = size_t(kModelEdge) * kModelEdge;
+bool normalize_probability(const std::vector<float>& raw, int edge, bool use_sigmoid,
+                           std::vector<float>& probability, std::string& error) {
+    const size_t expected = size_t(edge) * size_t(edge);
     if (raw.size() < expected) {
         error = "subject model returned an unexpected tensor size";
         return false;
     }
-    const size_t pixels = raw.size();
+    const size_t pixels = expected;
     float low = raw[0], high = raw[0];
     for (size_t i = 1; i < pixels; ++i) {
         low = std::min(low, raw[i]);
         high = std::max(high, raw[i]);
     }
-    const float span = high - low;
     probability.resize(pixels);
+    if (use_sigmoid) {
+        const bool is_logits = (low < -0.05f || high > 1.05f);
+        if (is_logits) {
+            for (size_t i = 0; i < pixels; ++i) {
+                const float x = std::clamp(raw[i], -40.0f, 40.0f);
+                probability[i] = 1.0f / (1.0f + std::exp(-x));
+            }
+        } else {
+            for (size_t i = 0; i < pixels; ++i) {
+                probability[i] = std::clamp(raw[i], 0.0f, 1.0f);
+            }
+        }
+        return true;
+    }
+    const float span = high - low;
     if (span > 1e-6f) {
         const float inv = 1.0f / span;
         for (size_t i = 0; i < pixels; ++i) {
@@ -151,20 +226,21 @@ bool normalize_probability(const std::vector<float>& raw, std::vector<float>& pr
     return true;
 }
 
-bool execute_isnet(ai::OrtSessionWrapper& session,
-                   const std::vector<float>& prepared,
-                   std::vector<float>& probability,
-                   std::string& error) {
-    if (prepared.size() != size_t(kModelEdge) * kModelEdge * 3) {
+bool execute_segmenter(ai::OrtSessionWrapper& session,
+                       const std::vector<float>& prepared,
+                       const SegmentPreprocess& prep,
+                       std::vector<float>& probability,
+                       std::string& error) {
+    if (prepared.size() != size_t(prep.edge) * size_t(prep.edge) * 3) {
         error = "subject model input has the wrong size";
         return false;
     }
-    const int64_t dims[4] = {1, 3, kModelEdge, kModelEdge};
+    const int64_t dims[4] = {1, 3, prep.edge, prep.edge};
     std::vector<float> raw_out;
     if (!session.run_single_float(prepared.data(), prepared.size(), dims, 4, raw_out, nullptr, error)) {
         return false;
     }
-    return normalize_probability(raw_out, probability, error);
+    return normalize_probability(raw_out, prep.edge, prep.use_sigmoid, probability, error);
 }
 
 }  // namespace
@@ -208,22 +284,42 @@ const std::string& subject_segmenter_status() {
 bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32_t height,
                                  std::vector<float>& probability, uint32_t& pw, uint32_t& ph,
                                  std::string& error, bool encoded_srgb) {
+    ai::AiModelSpec spec;
+    const bool has_spec = ai::AiRuntime::instance().task_model_spec(kSubjectTask, spec);
+    const std::string expected_path = has_spec
+        ? spec.model_path
+        : resolve_fallback_model(ai::AiRuntime::instance().resources_dir());
+    const SegmentPreprocess prep = resolve_preprocess(has_spec ? &spec : nullptr, expected_path);
     std::vector<float> prepared;
-    if (!to_square_input(linear_rgb, width, height, encoded_srgb, prepared)) {
+    if (!to_square_input(linear_rgb, width, height, encoded_srgb, prep, prepared)) {
         error = "invalid frame for subject segmentation";
         return false;
     }
+    std::string used_provider;
     const bool ok = ai::AiRuntime::instance().with_ort_session(
         kSubjectTask,
         resolve_fallback_model,
         [&](ai::OrtSessionWrapper& session, std::string& run_error) {
-            return execute_isnet(session, prepared, probability, run_error);
+            log_segmenter_ready_once(session.model_path(), session.status());
+            const bool ran = execute_segmenter(session, prepared, prep, probability, run_error);
+            if (ran) {
+                used_provider = session.provider();
+                log_segmenter_ready_once(session.model_path(), session.status());
+            }
+            return ran;
         },
         error);
     update_cached_status(ai::AiRuntime::instance().task_status(kSubjectTask));
     if (!ok) return false;
-    pw = kModelEdge;
-    ph = kModelEdge;
+    // The resulting mask is cached on CPU (~384 KB) per frame/geometry, while
+    // DirectML/GPU segmentation sessions (especially BiRefNet at ~2.5 GB) hold
+    // large VRAM arenas that starve Vulkan full-res RAW renders on 8 GB GPUs.
+    // Release GPU VRAM immediately before Vulkan renders the frame.
+    if (!used_provider.empty() && used_provider != "CPU" && !keep_segmenter_resident()) {
+        ai::AiRuntime::instance().unload_task(kSubjectTask);
+    }
+    pw = uint32_t(prep.edge);
+    ph = uint32_t(prep.edge);
     return true;
 }
 
@@ -279,7 +375,7 @@ const char* subject_ep_runtime(const SubjectEpSession* session) {
 
 bool subject_ep_prepare(const float* rgb, uint32_t width, uint32_t height, bool encoded_srgb,
                         std::vector<float>& prepared, std::string& error) {
-    if (!to_square_input(rgb, width, height, encoded_srgb, prepared)) {
+    if (!to_square_input(rgb, width, height, encoded_srgb, SegmentPreprocess{}, prepared)) {
         error = "invalid frame for subject segmentation";
         return false;
     }
@@ -292,7 +388,8 @@ bool subject_ep_execute(SubjectEpSession* session, std::vector<float>& prepared,
         error = session ? session->wrapper.status() : "no session";
         return false;
     }
-    const bool ok = execute_isnet(session->wrapper, prepared, probability, error);
+    const SegmentPreprocess prep = resolve_preprocess(nullptr, session->wrapper.model_path());
+    const bool ok = execute_segmenter(session->wrapper, prepared, prep, probability, error);
     session->status_cache = session->wrapper.status();
     return ok;
 }

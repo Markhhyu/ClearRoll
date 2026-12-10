@@ -199,6 +199,10 @@ struct Session {
     std::vector<float> subject_source_rgb;
     uint32_t subject_source_width = 0, subject_source_height = 0;
     uint64_t source_revision = 0;
+    // Increments only when decode appearance/geometry changes (WB, lens
+    // correction, file revision), not on a pure half-res -> full-res upgrade
+    // whose 1024 px segmentation input is unchanged.
+    uint64_t subject_source_revision = 0;
     std::string decoded_file_revision;
     std::vector<spkhost::RetouchOp> retouch_ops;
     std::vector<float> retouch_subject_prob;
@@ -1619,6 +1623,7 @@ Json m_redecode(const Request& q) {
         s->raw_metadata->white_balance_exposure_restore = bs.exposure_restore;
         s->decode = options;
         ++s->source_revision;
+        ++s->subject_source_revision;
         {
             std::lock_guard<std::mutex> lock(s->subject_source_mutex);
             s->subject_source_key.clear();
@@ -1666,6 +1671,19 @@ Json m_redecode(const Request& q) {
         s->handle = handle;
     }
     spk_session_release(old);
+    const bool same_appearance =
+        s->decoded_file_revision == staged.file_revision &&
+        s->decode.raw_mode == options.raw_mode &&
+        s->decode.temperature_k == options.temperature_k &&
+        s->decode.tint == options.tint &&
+        s->decode.lens_correction == options.lens_correction;
+    // Upgrading a half-size RAW preview (>= 1024 px long edge) to full
+    // resolution feeds the same 1024 px sRGB input into subject segmentation;
+    // keep the cached subject matte so opening a RAW with a subject mask does
+    // not run BiRefNet / ISNet a second time.
+    const bool resolution_only_upgrade =
+        same_appearance && s->decode.half_size && !options.half_size &&
+        std::max(s->width, s->height) >= 1024;
     s->width = d.frame.width;
     s->height = d.frame.height;
     s->metadata = d.probe.metadata;
@@ -1680,14 +1698,17 @@ Json m_redecode(const Request& q) {
         s->bayer_as_shot_wb = staged.bayer->as_shot_wb;
     }
     ++s->source_revision;
-    {
-        std::lock_guard<std::mutex> lock(s->subject_source_mutex);
-        s->subject_source_key.clear();
-        s->subject_source_rgb.clear();
-        s->subject_source_width = s->subject_source_height = 0;
+    if (!resolution_only_upgrade) {
+        ++s->subject_source_revision;
+        {
+            std::lock_guard<std::mutex> lock(s->subject_source_mutex);
+            s->subject_source_key.clear();
+            s->subject_source_rgb.clear();
+            s->subject_source_width = s->subject_source_height = 0;
+        }
+        s->retouch_subject_prob.clear();
+        s->retouch_subject_rev = UINT64_MAX;
     }
-    s->retouch_subject_prob.clear();
-    s->retouch_subject_rev = UINT64_MAX;
     if (!s->retouch_ops.empty()) {
         const auto existing_ops = s->retouch_ops;
         try { sync_session_retouch_ops(*s, existing_ops); }
@@ -1764,16 +1785,18 @@ std::vector<spkhost::LocalLayer> local_layers_or_throw(const Json& params) {
 // being dragged.  Keying it on both lets the host reuse the model result across
 // previews while a slider moves, and recompute when the crop changes.
 std::string subject_mask_cache_key(const Session& session, const Json& geometry) {
-    return session.id + "|" + std::to_string(session.source_revision) + "|" + geometry.dump();
+    const std::string model = spkhost::ai::AiRuntime::instance().task_model_path("subject-segmentation");
+    return session.id + "|" + std::to_string(session.subject_source_revision) + "|" + model + "|" + geometry.dump();
 }
 
 // Render a small, display-encoded source view in the same crop/rotation as the
 // finished frame.  The semantic model was trained on ordinary sRGB pictures;
 // handing it the film print's colour cast loses the subject.  Cached per
 // geometry so moving a local-grade slider does not re-render the source.
-bool ensure_subject_source(Session& session, const spk::view::Request& req, std::string& error) {
+bool ensure_subject_source(Session& session, const spk::view::Request& req, std::string& error, bool* built_new = nullptr) {
+    if (built_new) *built_new = false;
     if (session.pair_source || !session.handle) return false;
-    const std::string key = std::to_string(session.source_revision) + "|" + req.geometry.dump();
+    const std::string key = std::to_string(session.subject_source_revision) + "|" + req.geometry.dump();
     {
         std::lock_guard<std::mutex> lock(session.subject_source_mutex);
         if (session.subject_source_key == key && !session.subject_source_rgb.empty())
@@ -1808,7 +1831,36 @@ bool ensure_subject_source(Session& session, const spk::view::Request& req, std:
         session.subject_source_width = view.width;
         session.subject_source_height = view.height;
     }
+    if (built_new) *built_new = true;
     return true;
+}
+
+void approx_view_dimensions(const Session& session, const Json& geometry,
+                            const spkhost::SubjectSource* subject_source,
+                            uint32_t approx_long_edge, uint32_t& out_w, uint32_t& out_h) {
+    double w = subject_source && subject_source->width > 0 && subject_source->height > 0
+        ? double(subject_source->width) : double(session.width);
+    double h = subject_source && subject_source->width > 0 && subject_source->height > 0
+        ? double(subject_source->height) : double(session.height);
+    if (!(subject_source && subject_source->width > 0 && subject_source->height > 0) &&
+        geometry.is_object() && w > 0 && h > 0) {
+        const Json& crop = geometry.at("crop");
+        if (crop.is_object()) {
+            const double cw = std::clamp(crop.at("width").as_double(1.0), 1e-4, 1.0);
+            const double ch = std::clamp(crop.at("height").as_double(1.0), 1e-4, 1.0);
+            w *= cw;
+            h *= ch;
+        }
+        const int turns = int(geometry.at("quarterTurns").as_double(0.0));
+        if (((turns % 4) + 4) % 2 == 1) std::swap(w, h);
+    }
+    if (w <= 0 || h <= 0) {
+        out_w = out_h = std::max(1u, approx_long_edge);
+        return;
+    }
+    const double scale = double(std::max(1u, approx_long_edge)) / std::max(w, h);
+    out_w = std::max(1u, uint32_t(std::lround(w * scale)));
+    out_h = std::max(1u, uint32_t(std::lround(h * scale)));
 }
 
 spkhost::SubjectSource subject_source_of(Session& session) {
@@ -2077,7 +2129,7 @@ struct RetouchSyncSummary {
 };
 
 void ensure_retouch_subject_prob(Session& s) {
-    if (s.retouch_subject_rev == s.source_revision && !s.retouch_subject_prob.empty()) return;
+    if (s.retouch_subject_rev == s.subject_source_revision && !s.retouch_subject_prob.empty()) return;
     spk::view::Request src_req;
     src_req.geometry = Json::object();
     std::string why;
@@ -2090,7 +2142,7 @@ void ensure_retouch_subject_prob(Session& s) {
         s.retouch_subject_prob = std::move(prob);
         s.retouch_subject_pw = pw;
         s.retouch_subject_ph = ph;
-        s.retouch_subject_rev = s.source_revision;
+        s.retouch_subject_rev = s.subject_source_revision;
     }
 }
 
@@ -2299,17 +2351,24 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     apply_snapshot(s, q.params, req.no_film);
     spkhost::SubjectSource subject_source;
     bool want_subject_source = false;
+    bool fresh_subject_source = false;
     for (const auto& layer : local_layers) if (layer.kind == 2) want_subject_source = true;
     if (want_subject_source) {
         std::string source_error;
-        if (ensure_subject_source(*s, req, source_error)) subject_source = subject_source_of(*s);
+        if (ensure_subject_source(*s, req, source_error, &fresh_subject_source))
+            subject_source = subject_source_of(*s);
+        // Reclaim idle Vulkan scratch before cold DirectML segmentation loads
+        // large model weights (~2.5 GB for BiRefNet) on 8 GB GPUs.
+        if (fresh_subject_source && g.engine) spk::view::trim_idle_memory(g.engine);
     }
     LocalPassTiming local;
     bool gpu_local = false;
     if (!local_layers.empty()) {
-        const uint32_t approx = req.long_edge ? req.long_edge : 2048u;
+        uint32_t approx_w = 0, approx_h = 0;
+        approx_view_dimensions(*s, req.geometry, subject_source.rgb ? &subject_source : nullptr,
+                               req.long_edge ? req.long_edge : 2048u, approx_w, approx_h);
         gpu_local = spkhost::prepare_gpu_local_layers(
-            local_layers, approx, approx, subject_mask_cache_key(*s, req.geometry),
+            local_layers, approx_w, approx_h, subject_mask_cache_key(*s, req.geometry),
             subject_source.rgb ? &subject_source : nullptr, req.local_layers, &local.mask_ms);
         if (gpu_local) local.mask_ms += 0.0;
     }
@@ -3052,9 +3111,11 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     LocalPassTiming proof_local;
     bool gpu_local = false;
     if (!local_layers.empty() && !cineon) {
-        const uint32_t approx = req.long_edge ? req.long_edge : 4096u;
+        uint32_t approx_w = 0, approx_h = 0;
+        approx_view_dimensions(*s, req.geometry, subject_source.rgb ? &subject_source : nullptr,
+                               req.long_edge ? req.long_edge : 4096u, approx_w, approx_h);
         gpu_local = spkhost::prepare_gpu_local_layers(
-            local_layers, approx, approx, subject_mask_cache_key(*s, req.geometry),
+            local_layers, approx_w, approx_h, subject_mask_cache_key(*s, req.geometry),
             subject_source.rgb ? &subject_source : nullptr, req.local_layers, &pre_local.mask_ms);
         if (proof_payload && !gpu_local) {
             req.proof_local_fallback = [&](float* linear, uint32_t width, uint32_t height) {
@@ -3403,6 +3464,14 @@ void dispatch(const Request& q) {
     else if (m == "set_segmentation_model") {
         const std::string model_path = optional_string(q.params, "path", "");
         spkhost::configure_subject_segmenter_model(model_path);
+        spkhost::clear_subject_mask_cache();
+        {
+            std::lock_guard<std::mutex> lock(g.sessions_mutex);
+            for (auto& [_, sess] : g.sessions) {
+                sess->retouch_subject_prob.clear();
+                sess->retouch_subject_rev = UINT64_MAX;
+            }
+        }
         result = Json::object();
     }
     else if (m == "configure_ai_models") {
@@ -3421,6 +3490,33 @@ void dispatch(const Request& q) {
                     spec.pack_id = optional_string(val, "pack_id", "");
                     spec.runtime_dir = optional_string(val, "runtime_dir", "");
                     spec.cli_path = optional_string(val, "cli_path", "");
+                    if (val.has("input_size") && val.at("input_size").is_number()) {
+                        spec.input_size = std::clamp(val.at("input_size").as_int(1024), 64, 4096);
+                    } else if (val.has("inputSize") && val.at("inputSize").is_number()) {
+                        spec.input_size = std::clamp(val.at("inputSize").as_int(1024), 64, 4096);
+                    }
+                    const auto read_triple = [&](const char* key, std::array<float, 3>& dst, bool positive) -> bool {
+                        if (!val.has(key) || !val.at(key).is_array() || val.at(key).items().size() != 3) return false;
+                        std::array<float, 3> tmp{};
+                        for (size_t i = 0; i < 3; ++i) {
+                            if (!val.at(key).items()[i].is_number()) return false;
+                            const double v = val.at(key).items()[i].as_double(0.0);
+                            if (!std::isfinite(v) || (positive && !(v > 1e-6))) return false;
+                            tmp[i] = float(v);
+                        }
+                        dst = tmp;
+                        return true;
+                    };
+                    std::array<float, 3> mean_v{}, std_v{};
+                    const bool got_mean = read_triple("mean", mean_v, false);
+                    const bool got_std = read_triple("std", std_v, true);
+                    if (got_mean || got_std) {
+                        spec.has_norm = true;
+                        if (got_mean) spec.mean = mean_v;
+                        if (got_std) spec.std = std_v;
+                    }
+                    const std::string act = optional_string(val, "activation", "");
+                    if (act == "minmax" || act == "sigmoid") spec.activation = act;
                 }
                 if (!spec.model_path.empty()) specs.push_back(std::move(spec));
             }
@@ -3429,7 +3525,17 @@ void dispatch(const Request& q) {
         }
         const std::string runtime_dir = optional_string(q.params, "runtime_dir", "");
         const std::string worker_path = optional_string(q.params, "worker_path", "");
+        const std::string prev_seg_model = spkhost::ai::AiRuntime::instance().task_model_path("subject-segmentation");
         spkhost::ai::AiRuntime::instance().apply_models_config(specs, runtime_dir, worker_path);
+        const std::string next_seg_model = spkhost::ai::AiRuntime::instance().task_model_path("subject-segmentation");
+        if (prev_seg_model != next_seg_model) {
+            spkhost::clear_subject_mask_cache();
+            std::lock_guard<std::mutex> lock(g.sessions_mutex);
+            for (auto& [_, sess] : g.sessions) {
+                sess->retouch_subject_prob.clear();
+                sess->retouch_subject_rev = UINT64_MAX;
+            }
+        }
         const Json caps = spkhost::ai::AiRuntime::instance().capabilities_json();
         log_line(1, "configure_ai_models: configured=" + std::to_string(specs.size()) +
                         " smart_worker=" + std::string(caps.at("smart_worker_configured").as_bool(false) ? "ready" : "none"));
@@ -3666,9 +3772,11 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     rendered.metadata = s->metadata;
 
     if (!rendered.prep.local_layers.empty() && !rendered.prep.cineon) {
-        const uint32_t approx = rendered.prep.req.long_edge ? rendered.prep.req.long_edge : 4096u;
+        uint32_t approx_w = 0, approx_h = 0;
+        approx_view_dimensions(*s, rendered.prep.req.geometry, subject_source.rgb ? &subject_source : nullptr,
+                               rendered.prep.req.long_edge ? rendered.prep.req.long_edge : 4096u, approx_w, approx_h);
         rendered.gpu_local = spkhost::prepare_gpu_local_layers(
-            rendered.prep.local_layers, approx, approx, subject_mask_cache_key(*s, rendered.prep.req.geometry),
+            rendered.prep.local_layers, approx_w, approx_h, subject_mask_cache_key(*s, rendered.prep.req.geometry),
             subject_source.rgb ? &subject_source : nullptr, rendered.prep.req.local_layers, &rendered.pre_local.mask_ms);
     }
     std::string error;

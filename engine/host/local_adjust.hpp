@@ -51,7 +51,7 @@ struct LocalLayer {
     double tint = 0.0;         // positive = magenta
     double highlights = 0.0;
     double shadows = 0.0;
-    std::vector<BrushStroke> strokes;  // brush only
+    std::vector<BrushStroke> strokes;  // brush strokes or optional subject/background refinement strokes
 };
 
 // Parses `adjustments.localAdjustments`. An absent/empty array yields an empty

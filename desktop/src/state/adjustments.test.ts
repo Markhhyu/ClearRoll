@@ -55,4 +55,14 @@ describe('adjustment actions', () => {
     h.actions.resetAdjustments();
     expect(h.state().sidecar.adjustments).toEqual(ADJUSTMENTS_DEFAULT);
   });
+
+  it('skips host render scheduling for UI-only tool updates when render is false', () => {
+    const h = harness();
+    h.actions.setAdjustments((a) => ({ ...a, exposure: 0.25 }), { coalesce: true, render: false });
+    expect(h.state().sidecar.adjustments.exposure).toBe(0.25);
+    expect(h.calls.undo).toBe(0);
+    expect(h.calls.save).toBe(1);
+    expect(h.calls.prints).toEqual([]);
+    expect(h.calls.localFull).toBe(0);
+  });
 });

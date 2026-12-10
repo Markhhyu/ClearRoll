@@ -51,6 +51,18 @@ describe('render scheduler', () => {
     expect(s.localEditActive).toBe(false);
   });
 
+  it('clearLocalFull releases the local edit hold immediately without firing the stale timer', () => {
+    vi.useFakeTimers();
+    const s = new RenderScheduler();
+    const runs: string[] = [];
+    s.scheduleLocalFull(() => runs.push('full'));
+    expect(s.localEditActive).toBe(true);
+    s.clearLocalFull();
+    expect(s.localEditActive).toBe(false);
+    vi.advanceTimersByTime(6000);
+    expect(runs).toEqual([]);
+  });
+
   it('keeps independent generations for the source preview and the neutral pick', () => {
     const s = new RenderScheduler();
     const original = s.bumpOriginal();

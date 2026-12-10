@@ -28,7 +28,7 @@ export interface AdjustmentActionDeps<S extends AdjustmentActionState> {
 }
 
 export interface AdjustmentActions {
-  setAdjustments(fn: (a: Adjustments) => Adjustments, opts?: { coalesce?: boolean; full?: boolean; longEdge?: number }): void;
+  setAdjustments(fn: (a: Adjustments) => Adjustments, opts?: { coalesce?: boolean; full?: boolean; longEdge?: number; render?: boolean }): void;
   resetAdjustments(): void;
 }
 
@@ -36,7 +36,7 @@ export function createAdjustmentActions<S extends AdjustmentActionState>(deps: A
   const { get, set } = deps;
 
   function setAdjustments(fn: (a: Adjustments) => Adjustments,
-                          opts: { coalesce?: boolean; full?: boolean; longEdge?: number } = {}) {
+                          opts: { coalesce?: boolean; full?: boolean; longEdge?: number; render?: boolean } = {}) {
     const s = get();
     if (s.pair && s.pairLayer !== 'film' && s.pair[s.pairLayer]) {
       const side = s.pairLayer, next = fn(shownAdjustments(s));
@@ -47,7 +47,7 @@ export function createAdjustmentActions<S extends AdjustmentActionState>(deps: A
     if (!opts.coalesce) deps.pushUndo();
     set({ sidecar: { ...s.sidecar, adjustments: next } } as Partial<S>);
     deps.scheduleSave();
-    if (deps.hostViews() && !s.batchExporting) {
+    if (opts.render !== false && deps.hostViews() && !s.batchExporting) {
       const full = opts.full !== false;
       // A local slider must not render the 4096 px preview tier while the fitted
       // canvas is much smaller: the wait would be seen as "nothing happens until
