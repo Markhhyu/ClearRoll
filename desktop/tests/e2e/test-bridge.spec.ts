@@ -21,7 +21,7 @@ test('opt-in ?testBridge=1 mounts bridge, exposes telemetry, and drives develop 
     const api = (window as unknown as {
       __CLEARROLL_TEST__: {
         waitForHostReady(): Promise<unknown>;
-        waitForRender(v?: number): Promise<{ imageVersion: number; module: string; params: { filmStock: string } }>;
+        waitForRender(v?: number): Promise<{ imageVersion: number; module: string; params: { filmStock: string }; settings: { theme: string; canvasSurround: string } }>;
         sampleFrameStats(): { meanLuma: number; stdDevLuma: number; checksum: number } | null;
         getTelemetry(): Promise<{ telemetry: { renderer: { backend: string } | null; renderCount: number; errorCount: number } }>;
       };
@@ -34,6 +34,7 @@ test('opt-in ?testBridge=1 mounts bridge, exposes telemetry, and drives develop 
   });
 
   expect(initial.state.module).toBe('develop');
+  expect(initial.state.settings.canvasSurround).toBe('dark-gray');
   expect(initial.stats).not.toBeNull();
   expect(initial.stats!.stdDevLuma).toBeGreaterThan(0);
   expect(initial.telem.telemetry.errorCount).toBe(0);

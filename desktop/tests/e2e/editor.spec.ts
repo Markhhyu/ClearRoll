@@ -362,3 +362,25 @@ test('feedback: reset layout restores visibility, scale and sections', async ({ 
   await expect(page.locator('[data-stock="kodak_gold_200"]')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--ui-scale'))).toBe('1.15');
 });
+
+test('locked neutral gray canvas surround stays constant across light, paper, and dark themes', async ({ page }) => {
+  await openRoll(page);
+  await page.keyboard.press('Control+,');
+  const select = page.getByTestId('canvas-surround-select');
+  await expect(select).toBeVisible();
+  await select.click();
+  await page.getByRole('menuitem', { name: 'Mid Neutral Gray (18%)' }).click();
+  await page.keyboard.press('Escape');
+
+  const wrap = page.locator('.canvas-wrap');
+  for (const theme of ['light', 'paper', 'dark'] as const) {
+    await page.evaluate((value) => {
+      const app = (window as unknown as { __spk: { settingsStore: { getState(): { set(key: string, value: string): void } } } }).__spk;
+      app.settingsStore.getState().set('theme', value);
+    }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(wrap).toHaveAttribute('data-canvas-surround', 'mid-gray');
+    const bg = await wrap.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(bg, theme).toBe('rgb(118, 118, 118)');
+  }
+});

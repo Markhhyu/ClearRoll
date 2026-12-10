@@ -26,6 +26,7 @@ import {
 import { newHole } from '@shared/pair';
 import { encodeSceneCurve, type FilmParams } from '@shared/params';
 import { BUILTIN_FILM_PRESETS } from '@shared/presets';
+import type { CanvasSurround, ThemeId } from '@shared/theme';
 import { sidecarProcessVersion, type DecodeSettings, type Sidecar } from '@shared/sidecar';
 import { computeHistogram, histogramStats } from '../canvas/histogram-core';
 import { getCurrentHistogram, getCurrentOutput } from '../canvas/output';
@@ -261,6 +262,10 @@ export interface ClearRollTestStateSnapshot {
     smartCollectionCount: number;
     importing: boolean;
   };
+  settings: {
+    theme: ThemeId;
+    canvasSurround: CanvasSurround;
+  };
   status: string;
   lastError: string | null;
 }
@@ -469,6 +474,7 @@ function channelMean(bins: Uint32Array, total: number): number {
 
 function buildStateSnapshot(): ClearRollTestStateSnapshot {
   const s = sessionStore.getState();
+  const st = settingsStore.getState();
   const lib = libraryStore.getState();
   const pr = presetsStore.getState();
   const print = frameImages.print;
@@ -597,6 +603,10 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
       collectionCount: lib.catalog.collections.length,
       smartCollectionCount: lib.catalog.smartCollections.length,
       importing: lib.busy !== null || lib.progress !== null,
+    },
+    settings: {
+      theme: st.theme,
+      canvasSurround: st.canvasSurround,
     },
     status: s.status,
     lastError: s.lastError,

@@ -27,9 +27,14 @@ export interface CanvasRenderer {
   destroy(): void;
 }
 
+export interface CanvasRendererCallbacks {
+  onLost?: (reason: string) => void;
+  onRestored?: () => void;
+}
+
 export async function createCanvasRenderer(
   canvas: HTMLCanvasElement,
-  opts?: { onLost?: (reason: string) => void },
+  opts?: CanvasRendererCallbacks,
 ): Promise<CanvasRenderer> {
   try {
     const gpuRenderer = await WebGPURenderer.create(canvas, undefined, opts?.onLost);
@@ -37,5 +42,5 @@ export async function createCanvasRenderer(
   } catch {
     // WebGPU initialization or swapchain configuration failed; fall through to WebGL2.
   }
-  return new GLRenderer(canvas, opts?.onLost);
+  return new GLRenderer(canvas, opts?.onLost, opts?.onRestored);
 }

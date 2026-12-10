@@ -14,7 +14,14 @@ import { settingsPort } from '../ports/settings';
 import { RENDER_PREFERENCES_DEFAULT, renderPreferences } from '@shared/renderPreferences';
 import { NEW_PHOTO_DEFAULTS, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
 import { DEFAULT_INSTANT_PAPER, INSTANT_DATE_STYLES, INSTANT_PAPER_STYLES, type InstantDateStyle } from '@shared/instantFrame';
-import { DEFAULT_THEME, isThemeId, type ThemeId } from '@shared/theme';
+import {
+  DEFAULT_CANVAS_SURROUND,
+  DEFAULT_THEME,
+  isCanvasSurround,
+  isThemeId,
+  type CanvasSurround,
+  type ThemeId,
+} from '@shared/theme';
 import type { AiEpPreference } from '@shared/protocol';
 
 export const AI_EP_PREFERENCES: readonly AiEpPreference[] = ['auto', 'dml', 'cuda', 'tensorrt', 'openvino', 'cpu'];
@@ -36,6 +43,7 @@ export function boundedPanelWidth(key: keyof typeof PANEL_WIDTHS, width: number)
 export interface Settings extends NewPhotoDefaults {
   language: LanguageSetting;
   theme: ThemeId;
+  canvasSurround: CanvasSurround;
   interfaceScale: InterfaceScale;
   previewLongEdge: number;
   previewGamut: PreviewGamut;
@@ -100,6 +108,7 @@ export const SETTINGS_DEFAULT: Settings = {
   ...NEW_PHOTO_DEFAULTS,
   language: 'system',
   theme: DEFAULT_THEME,
+  canvasSurround: DEFAULT_CANVAS_SURROUND,
   interfaceScale: 115,
   previewLongEdge: 2560,
   previewGamut: 'auto',
@@ -157,6 +166,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     }
     const s = out as unknown as Settings;
     if (!isThemeId(s.theme)) s.theme = DEFAULT_THEME;
+    if (!isCanvasSurround(s.canvasSurround)) s.canvasSurround = DEFAULT_CANVAS_SURROUND;
     if (!INTERFACE_SCALES.includes(s.interfaceScale)) s.interfaceScale = SETTINGS_DEFAULT.interfaceScale;
     if (!(PREVIEW_EDGES as readonly number[]).includes(s.previewLongEdge)) s.previewLongEdge = SETTINGS_DEFAULT.previewLongEdge;
     if (!(['auto', 'srgb', 'display-p3'] as const).includes(s.previewGamut)) s.previewGamut = SETTINGS_DEFAULT.previewGamut;

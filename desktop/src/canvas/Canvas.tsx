@@ -7,7 +7,7 @@
 // *native* pixels per device pixel, so "100 %" is the frame's own pixels
 // whatever tier is on the canvas (§7.3: zoom selects no tier).
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { importFolderDialog, openFilesDialog } from '../windows/actions';
 import {
   type CropAspect,
@@ -94,7 +94,7 @@ import { clampZoom } from '@shared/zoom';
 import { alignLayoutToTexture, cardStrips, computeLayout, type Layout } from './layout';
 import { recordCanvasDraw, recordHistogramSource, recordRenderer } from '../state/telemetry';
 import { platform } from '../platform';
-import { themeSurround } from '@shared/theme';
+import { resolveCanvasSurround, resolveCanvasSurroundCss } from '@shared/theme';
 
 /** How long a Crop ▸ Auto level request waits for an uncropped print. */
 const AUTO_LEVEL_WAIT_MS = 4000;
@@ -102,7 +102,9 @@ const AUTO_LEVEL_WAIT_MS = 4000;
 export function Canvas() {
   const { t, tz } = useI18n();
   const theme = useSettings((s) => s.theme);
-  const surround = themeSurround(theme);
+  const canvasSurround = useSettings((s) => s.canvasSurround);
+  const surround = resolveCanvasSurround(theme, canvasSurround);
+  const surroundCss = resolveCanvasSurroundCss(theme, canvasSurround);
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<CanvasRenderer | null>(null);
@@ -178,7 +180,10 @@ export function Canvas() {
   const effectiveNoFilm = !pair && gate.noFilm && (noFilm || retouchActive);
   const framing = cropping && geometryInNegative(params, gate, effectiveNoFilm);
   const filmCanvas = !originalFallback && !cropping && !showingOriginal && !!sourceGeometryFor(params, geometry, gate, effectiveNoFilm);
-  const canvasGeometry = originalFallback ? GEOMETRY_DEFAULT : filmCanvas ? canvasGeometryFor(params, geometry, gate, effectiveNoFilm) : geometry;
+  const canvasGeometry = useMemo(
+    () => (originalFallback ? GEOMETRY_DEFAULT : filmCanvas ? canvasGeometryFor(params, geometry, gate, effectiveNoFilm) : geometry),
+    [originalFallback, filmCanvas, params, geometry, gate, effectiveNoFilm],
+  );
   // An instant film is a print on a card: show that card while editing. The
   // export's own switch still decides whether the file carries it; the film
   // bypass, the before/after original, a half-frame pair and Film Edge each
@@ -236,33 +241,77 @@ export function Canvas() {
     if (!c) return;
     let cancelled = false;
     let instance: CanvasRenderer | null = null;
-    const onContextLost = () => platform().log('warn', 'canvas: WebGL context lost');
-    const onContextRestored = () => platform().log('info', 'canvas: WebGL context restored');
-    c.addEventListener('webglcontextlost', onContextLost);
-    c.addEventListener('webglcontextrestored', onContextRestored);
-    void createCanvasRenderer(c).then(
-      (r) => {
-        if (cancelled) {
-          r.destroy();
-          return;
-        }
-        instance = r;
-        rendererRef.current = r;
-        noteTextureLimit(r.maxTexture);
-        recordRenderer({ backend: r.backend, displayPrecision: r.displayPrecision, hdrMode: r.hdrMode, maxTexture: r.maxTexture });
-        platform().log('info', `canvas: renderer ready (${r.backend}, precision=${r.displayPrecision}, hdr=${r.hdrMode}, maxTexture=${r.maxTexture})`);
-        setRendererReady((v) => v + 1);
-      },
-      (e: unknown) => {
-        const message = e instanceof Error ? e.message : String(e);
-        platform().log('error', `canvas: renderer init failed: ${message}`);
-        if (!cancelled) setGlError(message);
-      },
-    );
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let recoveryAttempts = 0;
+    const MAX_RECOVERY_ATTEMPTS = 3;
+
+    const clearUploaded = () => {
+      uploaded.current = { print: null, original: null };
+    };
+
+    const initRenderer = () => {
+      void createCanvasRenderer(c, {
+        onLost: (reason) => {
+          if (cancelled) return;
+          clearUploaded();
+          platform().log('warn', `canvas: renderer context lost (${reason})`);
+          if (instance?.backend === 'webgpu') {
+            const lost = instance;
+            instance = null;
+            if (rendererRef.current === lost) rendererRef.current = null;
+            try {
+              lost.destroy();
+            } catch {
+              /* already lost */
+            }
+            if (recoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
+              const delayMs = 250 * 2 ** recoveryAttempts;
+              recoveryAttempts += 1;
+              platform().log('info', `canvas: scheduling WebGPU rebuild #${recoveryAttempts} in ${delayMs} ms`);
+              retryTimer = setTimeout(() => {
+                retryTimer = null;
+                if (!cancelled) initRenderer();
+              }, delayMs);
+            } else {
+              setGlError(`GPU context lost: ${reason}`);
+            }
+          }
+        },
+        onRestored: () => {
+          if (cancelled) return;
+          recoveryAttempts = 0;
+          clearUploaded();
+          setGlError(null);
+          platform().log('info', 'canvas: WebGL2 context restored; re-uploading frame');
+          setRendererReady((v) => v + 1);
+        },
+      }).then(
+        (r) => {
+          if (cancelled) {
+            r.destroy();
+            return;
+          }
+          instance = r;
+          rendererRef.current = r;
+          clearUploaded();
+          setGlError(null);
+          noteTextureLimit(r.maxTexture);
+          recordRenderer({ backend: r.backend, displayPrecision: r.displayPrecision, hdrMode: r.hdrMode, maxTexture: r.maxTexture });
+          platform().log('info', `canvas: renderer ready (${r.backend}, precision=${r.displayPrecision}, hdr=${r.hdrMode}, maxTexture=${r.maxTexture})`);
+          setRendererReady((v) => v + 1);
+        },
+        (e: unknown) => {
+          const message = e instanceof Error ? e.message : String(e);
+          platform().log('error', `canvas: renderer init failed: ${message}`);
+          if (!cancelled) setGlError(message);
+        },
+      );
+    };
+
+    initRenderer();
     return () => {
       cancelled = true;
-      c.removeEventListener('webglcontextlost', onContextLost);
-      c.removeEventListener('webglcontextrestored', onContextRestored);
+      if (retryTimer !== null) clearTimeout(retryTimer);
       if (instance) {
         instance.destroy();
         if (rendererRef.current === instance) rendererRef.current = null;
@@ -331,23 +380,47 @@ export function Canvas() {
     return () => ro.disconnect();
   }, []);
 
-  const native = originalFallback ? (frameImages.original!.nativeSize ?? { width: frameImages.original!.width, height: frameImages.original!.height })
-    : (filmCanvas ? frameImages.print?.nativeSize : nativeSize) ?? (frameImages.print ? { width: frameImages.print.width, height: frameImages.print.height } : null);
-  const measuredLayout =
-    native && size.width > 0
-      ? computeLayout(
-          { width: Math.round(size.width * size.dpr), height: Math.round(size.height * size.dpr) },
-          native,
-          canvasGeometry,
-          cropping,
-          view,
-          cropping ? 24 * size.dpr : 0,
-          instantCard,
-          cardPaper,
-        )
-      : null;
-  const layout = measuredLayout && !cropping && !originalFallback && !framing && !comparing && !showingOriginal
-    ? alignLayoutToTexture(measuredLayout, frameImages.print) : measuredLayout;
+  const printFrame = frameImages.print;
+  const originalFrame = frameImages.original;
+  const native = useMemo(() => {
+    if (originalFallback && originalFrame) {
+      return originalFrame.nativeSize ?? { width: originalFrame.width, height: originalFrame.height };
+    }
+    return (filmCanvas ? printFrame?.nativeSize : nativeSize)
+      ?? (printFrame ? { width: printFrame.width, height: printFrame.height } : null);
+  }, [originalFallback, originalFrame, filmCanvas, printFrame, nativeSize]);
+
+  const layout = useMemo(() => {
+    if (!native || size.width <= 0) return null;
+    const measuredLayout = computeLayout(
+      { width: Math.round(size.width * size.dpr), height: Math.round(size.height * size.dpr) },
+      native,
+      canvasGeometry,
+      cropping,
+      view,
+      cropping ? 24 * size.dpr : 0,
+      instantCard,
+      cardPaper,
+    );
+    return !cropping && !originalFallback && !framing && !comparing && !showingOriginal
+      ? alignLayoutToTexture(measuredLayout, printFrame)
+      : measuredLayout;
+  }, [
+    native,
+    size.width,
+    size.height,
+    size.dpr,
+    canvasGeometry,
+    cropping,
+    view,
+    instantCard,
+    cardPaper,
+    originalFallback,
+    framing,
+    comparing,
+    showingOriginal,
+    printFrame,
+  ]);
   // The host applies the 7-10 lp/mm print MTF to the proof/export. The canvas
   // is a GL texture scaled by the view, so the same physical sigma becomes a
   // CSS blur at the displayed picture scale. It is an approximation of the
@@ -364,12 +437,15 @@ export function Canvas() {
     : geometry.lockedRatio != null
       ? tz('Fixed ratio', '固定比例')
       : tz('Current ratio', '当前比例');
+  const layoutFitZoom = layout?.fitZoom ?? null;
+  const layoutViewportWidth = layout?.viewport.width ?? 0;
+  const layoutViewportHeight = layout?.viewport.height ?? 0;
   useEffect(() => {
-    if (layout) {
-      noteFitZoom(layout.fitZoom);
-      noteCanvasPx(layout.viewport.width, layout.viewport.height);
+    if (layoutFitZoom !== null) {
+      noteFitZoom(layoutFitZoom);
+      noteCanvasPx(layoutViewportWidth, layoutViewportHeight);
     }
-  });
+  }, [layoutFitZoom, layoutViewportWidth, layoutViewportHeight]);
 
   // The frame's textures, uploaded once per image. Both the draw and the
   // output (navigator, histogram) need them; the output must not depend on the
@@ -417,7 +493,7 @@ export function Canvas() {
     r.draw(state);
     recordCanvasDraw();
     notePreviewDrawn();
-  }, [rendererReady, imageVersion, displaySpace, surround, layout?.zoom, layout?.offset.x, layout?.offset.y, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+  }, [rendererReady, imageVersion, displaySpace, surround, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   // The output, small: navigator and histogram (the canvas's frame, trap 33).
   useEffect(() => {
@@ -429,6 +505,7 @@ export function Canvas() {
     }
     let cancelled = false;
     const t = setTimeout(() => {
+      if (cancelled || rendererRef.current !== r) return;
       const wantPixels = exportOpen || hasOutputSubscribers();
       if (!wantPixels && !histogramVisible) {
         publishOutput(null);
@@ -457,7 +534,7 @@ export function Canvas() {
       ensureUploaded(r);
       const seq = ++outputSeq.current;
       const finishPixels = (px: Uint8Array | null, precomputedHist: Histogram | null) => {
-        if (cancelled || outputSeq.current !== seq) return;
+        if (cancelled || outputSeq.current !== seq || rendererRef.current !== r) return;
         publishOutput(wantPixels && px ? { width: w, height: h, data: px, colorSpace: r.displaySpace } : null);
         if (precomputedHist) {
           recordHistogramSource(true);
@@ -772,7 +849,8 @@ export function Canvas() {
     <div
       ref={wrap}
       className="canvas-wrap"
-      style={{ cursor }}
+      data-canvas-surround={canvasSurround}
+      style={{ cursor, backgroundColor: surroundCss }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}

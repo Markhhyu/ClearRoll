@@ -84,6 +84,19 @@ describe('new photo defaults', () => {
     expect(createSettingsStore(storage).getState().theme).toBe('dark');
   });
 
+  it('defaults canvas surround to dark-gray, sanitises unknown values, and persists changes', async () => {
+    expect(SETTINGS_DEFAULT.canvasSurround).toBe('dark-gray');
+    expect(loadSettings(memory({ 'ui2.settings': JSON.stringify({ canvasSurround: 'checkerboard' }) })).canvasSurround).toBe('dark-gray');
+    const storage = memory();
+    const store = createSettingsStore(storage);
+    store.getState().set('canvasSurround', 'mid-gray');
+    await Promise.resolve();
+    expect(createSettingsStore(storage).getState().canvasSurround).toBe('mid-gray');
+    store.getState().set('canvasSurround', 'follow');
+    await Promise.resolve();
+    expect(createSettingsStore(storage).getState().canvasSurround).toBe('follow');
+  });
+
   it('remembers which foot fields are on and the date style', async () => {
     const documents = new Map<string, string>();
     const storage = { getItem: (key: string) => documents.get(key) ?? null, setItem: (key: string, value: string) => { documents.set(key, value); } };

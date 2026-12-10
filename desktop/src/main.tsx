@@ -57,6 +57,7 @@ function applySettings() {
   const s = settingsStore.getState();
   setLanguage(s.language);
   document.documentElement.dataset.theme = s.theme;
+  document.documentElement.dataset.canvasSurround = s.canvasSurround;
   document.documentElement.style.colorScheme = themeColorScheme(s.theme);
   document.documentElement.style.setProperty('--ui-scale', String(s.interfaceScale / 100));
   document.documentElement.style.setProperty('--left-width', `${s.leftWidth}px`);

@@ -262,21 +262,21 @@ export interface DrawState {
 export class GLRenderer implements CanvasRenderer {
   readonly backend = 'webgl2' as const;
   readonly gl: WebGL2RenderingContext;
-  private program: WebGLProgram;
+  private program!: WebGLProgram;
   private loc = new Map<string, WebGLUniformLocation | null>();
   private vertexBuf: WebGLBuffer | null = null;
   private vao: WebGLVertexArrayObject | null = null;
-  private image: WebGLTexture;
-  private original: WebGLTexture;
-  private image16: WebGLTexture;
-  private original16: WebGLTexture;
+  private image!: WebGLTexture;
+  private original!: WebGLTexture;
+  private image16!: WebGLTexture;
+  private original16!: WebGLTexture;
   private imageWide = false;
   private originalWide = false;
-  private floatCanvas: boolean;
+  private floatCanvas = false;
   private bufferSize = { width: 0, height: 0 };
   displayPrecision: 'float16' | 'unorm8' = 'unorm8';
   hdrMode: 'extended' | 'standard' = 'standard';
-  private curves: WebGLTexture;
+  private curves!: WebGLTexture;
   private hasImage = false;
   private hasOriginal = false;
   private imageInfo: Pick<RgbaImage, 'colorSpace' | 'processedGeometry'> | null = null;
@@ -286,13 +286,14 @@ export class GLRenderer implements CanvasRenderer {
   private fbo: WebGLFramebuffer | null = null;
   private fboTex: WebGLTexture | null = null;
   private fboSize = { width: 0, height: 0 };
-  readonly maxTexture: number;
+  maxTexture = 0;
   private readonly canvas: HTMLCanvasElement | OffscreenCanvas;
   private contextLost = false;
+  private destroyed = false;
   private readonly onContextLost?: (e: Event) => void;
   private readonly onContextRestored?: () => void;
 
-  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, onLost?: (reason: string) => void) {
+  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, onLost?: (reason: string) => void, onRestored?: () => void) {
     this.canvas = canvas;
     const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true }) as WebGL2RenderingContext | null;
     if (!gl) throw new Error('WebGL2 is not available in this webview');
@@ -305,11 +306,31 @@ export class GLRenderer implements CanvasRenderer {
         onLost?.('WebGL2 context lost');
       };
       this.onContextRestored = () => {
+        if (this.destroyed) return;
         this.contextLost = false;
+        this.initResources();
+        onRestored?.();
       };
       (canvas as HTMLCanvasElement).addEventListener('webglcontextlost', this.onContextLost);
       (canvas as HTMLCanvasElement).addEventListener('webglcontextrestored', this.onContextRestored);
     }
+    this.initResources();
+  }
+
+  private initResources(): void {
+    const gl = this.gl;
+    this.loc.clear();
+    this.curvesKey = '';
+    this.fbo = null;
+    this.fboTex = null;
+    this.fboSize = { width: 0, height: 0 };
+    this.bufferSize = { width: 0, height: 0 };
+    this.displayPrecision = 'unorm8';
+    this.hasImage = false;
+    this.hasOriginal = false;
+    this.imageWide = false;
+    this.originalWide = false;
+    this.imageInfo = null;
     this.floatCanvas = typeof (gl as WebGL2RenderingContext & { drawingBufferStorage?: unknown }).drawingBufferStorage === 'function'
       && !!gl.getExtension('EXT_color_buffer_float');
     this.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
@@ -389,11 +410,23 @@ export class GLRenderer implements CanvasRenderer {
   }
 
   setImage(img: RgbaImage | null) {
+    if (this.contextLost || this.gl.isContextLost?.()) {
+      this.hasImage = false;
+      this.imageWide = img?.format === 'rgba16';
+      this.imageInfo = img;
+      return;
+    }
     this.hasImage = this.upload(this.image, this.image16, img);
     this.imageWide = img?.format === 'rgba16';
     this.imageInfo = img;
   }
   setOriginal(img: RgbaImage | null) {
+    if (this.contextLost || this.gl.isContextLost?.()) {
+      this.hasOriginal = false;
+      this.originalWide = img?.format === 'rgba16';
+      this.originalSpace = previewSpace(img?.colorSpace);
+      return;
+    }
     this.hasOriginal = this.upload(this.original, this.original16, img);
     this.originalWide = img?.format === 'rgba16';
     this.originalSpace = previewSpace(img?.colorSpace);
@@ -455,6 +488,7 @@ export class GLRenderer implements CanvasRenderer {
   }
 
   destroy(): void {
+    this.destroyed = true;
     if (typeof (this.canvas as HTMLCanvasElement).removeEventListener === 'function') {
       if (this.onContextLost) (this.canvas as HTMLCanvasElement).removeEventListener('webglcontextlost', this.onContextLost);
       if (this.onContextRestored) (this.canvas as HTMLCanvasElement).removeEventListener('webglcontextrestored', this.onContextRestored);
@@ -500,6 +534,7 @@ export class GLRenderer implements CanvasRenderer {
   private bind(s: DrawState, offscreen: boolean) {
     const gl = this.gl;
     gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
     this.setCurves(s.adjustments);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.image);
