@@ -14,7 +14,8 @@ import { platform, baseName } from '../platform';
 import { sessionStore, setPages, useSession } from '../state/session';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { settingsStore, useSettings } from '../state/settings';
-import { host, type ProofReply } from '../host/client';
+import { hostPort } from '../ports/host';
+import type { ProofReply } from '../ports/exportHost';
 import { hostMessage } from '../i18n/hostMessages';
 import { Thumb } from '../windows/Filmstrip';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
@@ -27,7 +28,7 @@ import { packPort, type PackPreset } from '../ports/packs';
 import { packedExportRecipe, packedWatermark } from './packRecipes';
 const CollageDialog = lazy(() => import('./CollageDialog').then((m) => ({ default: m.CollageDialog })));
 import { instantCaptionSettings } from './captionSettings';
-import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
+import { poolPort } from '../ports/pool';
 
 const TOKEN_LABEL: Record<NameToken, () => string> = {
   originalName: () => tz('Org. Name', '原文件名'),
@@ -275,7 +276,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     }, 200);
     return () => {
       obsolete = true; clearTimeout(timer);
-      if (job) void host().cancel(job.session, job.progressId).catch(() => {});
+      if (job) void hostPort().cancel(job.session, job.progressId).catch(() => {});
     };
   }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, bypassRefusal, missingBorder, cardPaper, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantCaptionDate, instantCaptionFilm, instantCaptionShutter, instantCaptionAperture, instantCaptionIso, instantCaptionDateStyle, instantDevelopment, instantGloss, paper]);
 
@@ -312,7 +313,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const outcomes: ExportOutcome[] = [];
     // The host reports a private job's progress under its progress id
     // (HOST-PROTOCOL.md, Events). Only the active job moves the bar.
-    const unsubscribe = host().onEvent((e) => {
+    const unsubscribe = hostPort().onEvent?.((e) => {
       const job = active.current;
       if (!job || e.event !== 'progress' || e.progress_id !== job.progressId) return;
       const fraction = Number(e.fraction);
@@ -334,6 +335,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       const budget = settingsStore.getState();
       const batchStarted = performance.now();
       const targets = new ExportTargets();
+      const pool = poolPort();
       const { results } = await runBatch({
         items: prepared,
         wantedWorkers: budget.renderPoolWorkers || 1,
@@ -342,14 +344,14 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           gpuBudgetGiB: budget.renderGpuBudgetGiB,
           hostBudgetGiB: budget.renderHostBudgetGiB,
           dimensions: (item) => 'error' in item ? 'skip' : item.frame.native ?? null,
-          sample: () => methods?.includes('memory_report') ? host().memoryReport(1500) : Promise.resolve({}),
+          sample: () => methods?.includes('memory_report') ? hostPort().memoryReport(1500) : Promise.resolve({}),
         },
         pool: {
-          maxWorkers: POOL_MAX_WORKERS,
-          available: () => poolAvailable(),
-          ensure: (count) => poolEnsure(count),
-          shutdown: () => poolShutdown(),
-          transport: (lane) => poolTransport(lane),
+          maxWorkers: pool.maxWorkers,
+          available: () => pool.available(),
+          ensure: (count) => pool.ensure(count),
+          shutdown: () => pool.shutdown(),
+          transport: (lane) => pool.exportWorker(lane),
         },
         beginLease: () => platform().workspaceBegin(),
         endLease: (lease) => lease === null ? Promise.resolve() : platform().workspaceEnd(lease),
@@ -361,10 +363,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         onPoolError: (e) => platform().log('warn', `render pool unavailable, exporting on the interactive host: ${String(e)}`),
         onShutdownError: (e) => platform().log('error', `render pool shutdown: ${String(e)}`),
         onLeaseError: (e) => platform().log('error', `export lease: ${String(e)}`),
-        runOne: async (item, lane, transport) => {
+        runOne: async (item, lane, laneTransport) => {
           if (stop.current) return null;
           if ('error' in item) return { kind: 'failed', message: item.error } as ExportOutcome;
-          const laneTransport = transport as ReturnType<typeof poolTransport> | undefined;
           return await exportFrame(recipe, item.frame, state.catalog, methods, {
             tiffOptions: state.hello?.tiff_options,
             frameOptions: state.hello?.frame_options,
@@ -415,7 +416,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       setLog((l) => [...l, { name: tz('Batch', '批量导出'), outcome: { kind: 'failed', message } }]);
       outcomes.push({ kind: 'failed', message });
     } finally {
-      unsubscribe();
+      unsubscribe?.();
       active.current = null;
       batchAbort.current = null;
       laneJobs.current.clear();
@@ -447,11 +448,11 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     stop.current = true;
     batchAbort.current?.abort();
     const job = active.current;
-    if (job) void host().cancel(job.session, job.progressId).catch((e) => platform().log('error', `export cancel: ${String(e)}`));
+    if (job) void hostPort().cancel(job.session, job.progressId).catch((e) => platform().log('error', `export cancel: ${String(e)}`));
     // Each pool worker owns its own private frame; the interactive cancel
     // above cannot see them.
     for (const [lane, laneJob] of laneJobs.current) {
-      void poolTransport(lane).request('cancel', { session: laneJob.session, progress_id: laneJob.progressId })
+      void poolPort().exportWorker(lane).request('cancel', { session: laneJob.session, progress_id: laneJob.progressId })
         .catch((e) => platform().log('error', `export cancel (pool ${lane}): ${String(e)}`));
     }
   };

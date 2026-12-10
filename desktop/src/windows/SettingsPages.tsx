@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AiRuntimeStatus } from '@shared/protocol';
-import { host } from '../host/client';
-import { inTauri } from '../host/transport';
+import { hostPort } from '../ports/host';
 import { platform } from '../platform';
 import { tz } from '../i18n';
 import { ToggleRow } from '../controls/controls';
@@ -34,7 +33,7 @@ export function MemorySettings() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       const revision = cacheRevision.current;
-      const client = host();
+      const client = hostPort();
       const aiPromise = Promise.resolve(
         typeof client.aiRuntimeStatus === 'function' ? client.aiRuntimeStatus() : null,
       ).catch(() => null);
@@ -58,7 +57,7 @@ export function MemorySettings() {
     return () => { mounted = false; clearTimeout(timer); };
   }, []);
   const releaseAiVram = async () => {
-    const client = host();
+    const client = hostPort();
     if (typeof client.aiUnload !== 'function') return;
     setBusy(true); setError('');
     try {
@@ -169,7 +168,7 @@ export function MemorySettings() {
           {cache.custom && <button className="btn" disabled={busy} onClick={() => void updateCache(() => setDisplayCacheDirectory(null))}>{tz('Restore default folder', '恢复默认目录')}</button>}
         </div>
         <p className="caption mono" style={{ overflowWrap: 'anywhere' }}>{cache.path}</p>
-      </> : <p className="caption">{!inTauri()
+      </> : <p className="caption">{platform().kind !== 'tauri'
         ? tz('Available in the desktop application.', '此功能在桌面应用中可用。')
         : cacheLoading ? tz('Loading display cache…', '正在加载显示缓存…')
           : tz('Display cache is unavailable.', '显示缓存不可用。')}</p>}
@@ -216,7 +215,7 @@ export function AgentsSettings() {
   const [notice, setNotice] = useState('');
   useEffect(() => {
     let alive = true;
-    if (inTauri()) void platform().agentAccessGet().then((v) => {
+    if (platform().kind === 'tauri') void platform().agentAccessGet().then((v) => {
       const access = v as AgentAccess;
       if (alive) setAccess(access);
     }).catch((e) => { if (alive) setError(String(e)); });
@@ -235,7 +234,7 @@ export function AgentsSettings() {
     </div>
     <ToggleRow label={tz('Allow local command line and agent access', '允许本地命令行及智能体访问')} on={access?.enabled ?? false} disabled={!access || busy}
       onChange={(enabled) => void action(async () => setAccess(await platform().agentAccessSet(enabled) as AgentAccess))} />
-    {!access ? <p className="caption">{!inTauri()
+    {!access ? <p className="caption">{platform().kind !== 'tauri'
       ? tz('Available in the desktop application.', '此功能在桌面应用中可用。')
       : error ? tz('Could not load local tool settings.', '无法加载本地工具设置。')
         : tz('Loading local tool settings…', '正在加载本地工具设置…')}</p> : <>

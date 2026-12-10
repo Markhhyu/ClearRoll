@@ -17,8 +17,8 @@ vi.mock('../state/session', () => ({
 vi.mock('../platform', () => ({
   platform: () => ({ sidecarLoad: fake.sidecarLoad, log() {} }),
 }));
-vi.mock('../host/client', () => ({
-  host: () => ({
+vi.mock('../ports/exportHost', () => ({
+  exportHostPort: () => ({
     renderProof: fake.renderProof,
     probe: () => ({ width: 20, height: 20, metadata: {} }),
   }),

@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { PillMenu, ToggleRow } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
-import { host } from '../host/client';
-import { poolState } from '../host/pool';
-import { inTauri } from '../host/transport';
+import { hostPort } from '../ports/host';
+import { poolPort } from '../ports/pool';
 import { platform, type AppPaths } from '../platform';
 import { packPort } from '../ports/packs';
 import { getTelemetrySnapshot } from '../state/telemetry';
@@ -26,7 +25,7 @@ export function DiagnosticSettings({ paths, hello, includePaths }: { paths: AppP
   const [error, setError] = useState('');
   useEffect(() => {
     let alive = true;
-    if (inTauri()) void platform().diagnosticsGet().then((v) => {
+    if (platform().kind === 'tauri') void platform().diagnosticsGet().then((v) => {
       const s = v as DiagnosticStatus;
       if (alive) { setStatus(s); setDraft(s.settings); }
     }).catch((e) => { if (alive) setError(String(e)); });
@@ -43,9 +42,9 @@ export function DiagnosticSettings({ paths, hello, includePaths }: { paths: AppP
     const path = await platform().pickSave(tz('Save diagnostic bundle', '保存诊断包'), 'ClearRoll-diagnostics.zip', 'zip');
     if (!path) return;
     const [d, memory, pool, packs] = await Promise.all([
-      host().diagnostics(),
-      host().memoryReport().catch(() => null),
-      poolState().catch(() => null),
+      hostPort().diagnostics(),
+      hostPort().memoryReport().catch(() => null),
+      poolPort().state().catch(() => null),
       packPort().list().catch(() => null),
     ]);
     const summary = diagnosticReport(paths, hello, d, includePaths, memory, {
@@ -76,7 +75,7 @@ export function DiagnosticSettings({ paths, hello, includePaths }: { paths: AppP
         <ToggleRow label={tz('Write a job log beside exports', '在导出旁保存任务日志')} on={draft.export_job_log} disabled={busy}
           onChange={(export_job_log) => void action(() => save({ ...draft, export_job_log }))} />
         <p className="caption">{status.previous_session?.clean_exit === false ? tz('The previous session did not record a clean exit.', '上次会话未记录正常退出。') : status.previous_session?.clean_exit === true ? tz('The previous session exited cleanly.', '上次会话正常退出。') : tz('No previous session record.', '尚无上次会话记录。')}</p>
-      </> : <p className="caption">{!inTauri()
+      </> : <p className="caption">{platform().kind !== 'tauri'
         ? tz('Available in the desktop application.', '此功能在桌面应用中可用。')
         : error ? tz('Could not load diagnostic settings.', '无法加载诊断设置。')
           : tz('Loading diagnostic settings…', '正在加载诊断设置…')}</p>}

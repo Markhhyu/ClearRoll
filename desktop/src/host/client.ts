@@ -37,6 +37,7 @@ import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { LinearPreviewInput } from '@shared/linearViewport';
 import type { RenderViewOptions } from '../ports/host';
+import type { ProofReply } from '../ports/exportHost';
 import type { HalfFramePair } from '@shared/pair';
 
 export { HostCallError };
@@ -51,10 +52,6 @@ export interface RenderReply extends RgbaImage {
   proofStats?: ProofStats;
   proofColorSpace?: string;
   trace?: RenderTrace;
-}
-
-export interface ProofReply extends RgbaImage {
-  proof: RenderProofResult;
 }
 
 export function displayImage(info: ImageInfo, payload: Uint8Array): RgbaImage {

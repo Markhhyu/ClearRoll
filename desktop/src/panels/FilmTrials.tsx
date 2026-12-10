@@ -9,12 +9,13 @@ import { captureExportFrames, renderProof, type ExportJob } from '../export/expo
 import { clearPreparedSession, prepareSessionForRecipe } from '../export/recipePrep';
 import { instantCaptionSettings } from '../export/captionSettings';
 import { DEFAULT_RECIPES } from '../export/recipes';
-import { host, type RgbaImage } from '../host/client';
+import { hostPort } from '../ports/host';
+import type { DisplayImage } from '@shared/displayImage';
 import { tz } from '../i18n';
 import { selectFilmStock, sessionStore, useSession } from '../state/session';
 import { settingsStore } from '../state/settings';
 
-type Sample = RgbaImage | { error: string };
+type Sample = DisplayImage | { error: string };
 
 function TrialImage({ sample }: { sample?: Sample }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -41,8 +42,8 @@ function TrialSheet({ close }: { close: () => void }) {
     const params = { ...fullDelta(sidecar.params, gate, catalog), preview_long_edge: SAMPLE_EDGE };
     const opening = Promise.resolve().then(() => {
       const version = renderProcessVersion(sidecar, hello?.process_versions ?? legacyProcessVersions);
-      return pair ? host().openPair(selection, params, pairSnapshotFor(pair, sidecar.params), version)
-        : host().open(selection, params, decodeWire(sidecar.decode, isRawPath(selection)), version);
+      return pair ? hostPort().openPair(selection, params, pairSnapshotFor(pair, sidecar.params), version)
+        : hostPort().open(selection, params, decodeWire(sidecar.decode, isRawPath(selection)), version);
     });
     let closed = false;
     void opening.then(({ session }) => { if (!closed) setTrialSession(session); },
@@ -50,8 +51,8 @@ function TrialSheet({ close }: { close: () => void }) {
     return () => {
       closed = true;
       void opening.then(({ session }) => {
-        clearPreparedSession(host(), session);
-        return host().close(session);
+        clearPreparedSession(hostPort(), session);
+        return hostPort().close(session);
       }).catch(() => {});
     };
   }, [selection, sidecar, gate, catalog, pair, hello]);
@@ -90,7 +91,7 @@ function TrialSheet({ close }: { close: () => void }) {
         const progressId = 'film-trial-' + crypto.randomUUID();
         job = { session: trialSession, progressId };
         try {
-          const prepared = await prepareSessionForRecipe(host(), trialSession, frame, {
+          const prepared = await prepareSessionForRecipe(hostPort(), trialSession, frame, {
             catalog,
             methods: hello.methods,
             paramOverrides: { preview_long_edge: SAMPLE_EDGE },
@@ -98,7 +99,7 @@ function TrialSheet({ close }: { close: () => void }) {
             applyProfileRoots: true,
           });
           if (obsolete) throw Error(tz('Cancelled', '已取消'));
-          return await host().renderView(trialSession, 'live', {
+          return await hostPort().renderView(trialSession, 'live', {
             adjustments: frame.adjustments, geometry: frame.geometry, source_geometry: prepared.sourceGeometry,
             process_version: prepared.processVersion,
             params: prepared.params,
@@ -127,7 +128,7 @@ function TrialSheet({ close }: { close: () => void }) {
     })();
     return () => {
       obsolete = true;
-      if (job) void host().cancel(job.session, job.progressId).catch(() => {});
+      if (job) void hostPort().cancel(job.session, job.progressId).catch(() => {});
     };
   }, [trialSession, pinned, candidate, visible, selection, hello, sidecar, catalog, gate, nativeSize, metadata, pair, pairInfo, source.displaySpace]);
 

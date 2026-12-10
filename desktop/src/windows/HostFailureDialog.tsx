@@ -2,7 +2,8 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useState } from 'react';
 import { tz } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
-import { host } from '../host/client';
+import { restartHost } from '../app/commands';
+import { hostPort } from '../ports/host';
 import { platform } from '../platform';
 import { useSession } from '../state/session';
 
@@ -15,7 +16,7 @@ export function HostFailure() {
   useEffect(() => {
     if (!failed) return;
     // The host's own stderr: where a driver says what it could not do.
-    void host()
+    void hostPort()
       .diagnostics()
       .then((d) => setTail(((d as { stderr_tail?: string[] }).stderr_tail ?? []).join('\n')))
       .catch(() => {});
@@ -60,7 +61,7 @@ export function HostFailure() {
             <button className="btn" onClick={() => void platform().appPaths().then((p) => platform().reveal(p.logs))}>
               {tz('Show logs', '显示日志')}
             </button>
-            <button className="btn primary" onClick={() => void host().restart()}>
+            <button className="btn primary" onClick={() => void restartHost()}>
               {tz('Restart engine', '重启引擎')}
             </button>
           </div>

@@ -83,7 +83,7 @@ export function shortcutTable(): Record<string, Action> {
     // Ctrl (Cmd on a Mac keyboard) — also menu accelerators in the app.
     'ctrl+o': () => void openDialog(),
     'ctrl+shift+o': () => void openFilesDialog(),
-    'ctrl+q': () => void import('@tauri-apps/api/window').then((w) => w.getCurrentWindow().close()),
+    'ctrl+q': () => void platform().closeWindow(),
     'ctrl+e': openExport,
     'ctrl+j': () => void makePair(),
     'ctrl+z': undo,

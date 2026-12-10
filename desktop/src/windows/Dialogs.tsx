@@ -7,7 +7,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { PillMenu, ToggleRow } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
 import { t, tz } from '../i18n';
-import { host } from '../host/client';
+import { hostPort } from '../ports/host';
+import { restartHost } from '../app/commands';
 import { platform, type AppPaths } from '../platform';
 export { HostFailure } from './HostFailureDialog';
 import { historyJump, recomputeFilmFormat, requestPrint, setPages, useSession, sessionStore } from '../state/session';
@@ -65,7 +66,7 @@ function SettingsDialogContent() {
   const [diagnosticNotice, setDiagnosticNotice] = useState('');
   useEffect(() => {
     void platform().appPaths().then(setPaths);
-    void host()
+    void hostPort()
       .diagnostics()
       .then((d) => setDiag(JSON.stringify(d, null, 1)))
       .catch(() => {});
@@ -155,7 +156,7 @@ function SettingsDialogContent() {
                   set('previewLongEdge', v);
                   // The live tier's size is a session parameter: send it, render.
                   const sid = sessionStore.getState().engineSession;
-                  if (sid) void host().setParams(sid, { preview_long_edge: v }).then(() => requestPrint());
+                  if (sid) void hostPort().setParams(sid, { preview_long_edge: v }).then(() => requestPrint());
                 }}
               />
             </div>
@@ -316,7 +317,7 @@ function SettingsDialogContent() {
                 <button className="btn" onClick={() => paths && void platform().reveal(paths.sidecars)}>
                   {tz('Show sidecars', '显示设置文件')}
                 </button>
-                <button className="btn" onClick={() => void host().restart()}>
+                <button className="btn" onClick={() => void restartHost()}>
                   {tz('Restart engine', '重启引擎')}
                 </button>
               </div>
@@ -329,10 +330,10 @@ function SettingsDialogContent() {
               <ToggleRow label={tz('Include local paths and engine logs', '包含本地路径和引擎日志')} on={diagnosticPaths} onChange={setDiagnosticPaths} />
               <div className="row" style={{ gap: 8 }}>
                 <button className="btn" onClick={() => {
-                  void host().diagnostics().then((d) => { setDiag(JSON.stringify(d, null, 1)); setDiagnosticNotice(''); }).catch((e) => setDiagnosticNotice(String(e)));
+                  void hostPort().diagnostics().then((d) => { setDiag(JSON.stringify(d, null, 1)); setDiagnosticNotice(''); }).catch((e) => setDiagnosticNotice(String(e)));
                 }}>{tz('Refresh', '刷新')}</button>
                 <button className="btn" onClick={() => {
-                  void Promise.all([host().diagnostics(), host().memoryReport().catch(() => null)]).then(async ([d, memory]) => {
+                  void Promise.all([hostPort().diagnostics(), hostPort().memoryReport().catch(() => null)]).then(async ([d, memory]) => {
                     await navigator.clipboard.writeText(JSON.stringify(diagnosticReport(paths, hello, d, diagnosticPaths, memory), null, 2));
                     setDiagnosticNotice(tz('Diagnostics copied.', '诊断信息已复制。'));
                   }).catch((e) => setDiagnosticNotice(String(e)));

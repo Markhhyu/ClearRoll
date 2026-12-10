@@ -1,7 +1,7 @@
 import { type Adjustments, CURVE_TABLE_SIZE, SRGB_MID_GREY, curveTables, layer2Uniforms } from '@shared/adjustments';
 import { GEOMETRY_DEFAULT, uniform } from '@shared/geometry';
 import type { DisplaySpace } from '@shared/protocol';
-import type { RgbaImage } from '../host/client';
+import type { DisplayImage } from '@shared/displayImage';
 import { previewSpace } from '../image/colorSpace';
 import { processedImageMap, type DrawState } from './glRenderer';
 import type { Histogram } from './histogram-core';
@@ -481,7 +481,7 @@ export class WebGPURenderer implements CanvasRenderer {
   private hasOriginal = false;
   private imageWide = false;
   private originalWide = false;
-  private imageInfo: Pick<RgbaImage, 'colorSpace' | 'processedGeometry'> | null = null;
+  private imageInfo: Pick<DisplayImage, 'colorSpace' | 'processedGeometry'> | null = null;
   private originalSpace: DisplaySpace = 'srgb';
   private curvesKey = '';
   private destroyed = false;
@@ -776,7 +776,7 @@ export class WebGPURenderer implements CanvasRenderer {
   }
 
   private uploadImagePair(
-    img: RgbaImage | null,
+    img: DisplayImage | null,
     old8: GpuTextureLike | null,
     old16: GpuTextureLike | null,
   ): { ok: boolean; wide: boolean; tex8: GpuTextureLike | null; tex16: GpuTextureLike | null } {
@@ -840,7 +840,7 @@ export class WebGPURenderer implements CanvasRenderer {
     };
   }
 
-  setImage(img: RgbaImage | null): void {
+  setImage(img: DisplayImage | null): void {
     if (this.destroyed || this.deviceLost) return;
     const res = this.uploadImagePair(img, this.imageTex, this.image16Tex);
     this.imageTex = res.tex8;
@@ -850,7 +850,7 @@ export class WebGPURenderer implements CanvasRenderer {
     this.imageInfo = img;
   }
 
-  setOriginal(img: RgbaImage | null): void {
+  setOriginal(img: DisplayImage | null): void {
     if (this.destroyed || this.deviceLost) return;
     const res = this.uploadImagePair(img, this.originalTex, this.original16Tex);
     this.originalTex = res.tex8;
@@ -908,7 +908,7 @@ export class WebGPURenderer implements CanvasRenderer {
   }
 
   private writeStateUniforms(s: DrawState, offscreen: boolean,
-                             draft?: Pick<RgbaImage, 'colorSpace' | 'processedGeometry'>): void {
+                             draft?: Pick<DisplayImage, 'colorSpace' | 'processedGeometry'>): void {
     if (!draft) this.setCurves(s.adjustments);
     const info = draft ?? this.imageInfo;
     const data = packUniforms(s, {
@@ -946,7 +946,7 @@ export class WebGPURenderer implements CanvasRenderer {
   }
 
   drawLinearPreview(s: DrawState, draft: LinearPreview, grade: Adjustments,
-                    geometry: NonNullable<RgbaImage['processedGeometry']>): boolean {
+                    geometry: NonNullable<DisplayImage['processedGeometry']>): boolean {
     if (this.destroyed || this.deviceLost) return false;
     const enc = this.device.createCommandEncoder();
     draft.encode(enc, grade);

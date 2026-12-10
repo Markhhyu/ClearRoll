@@ -4,7 +4,6 @@ import { showModule } from './ModuleBar';
 import { libraryStore, setImportOpen } from '../state/library';
 import { tz } from '../i18n';
 import { platform } from '../platform';
-import { host } from '../host/client';
 import { flushSave, openFolder, openPaths, sessionStore } from '../state/session';
 
 export async function openDialog() {
@@ -35,9 +34,7 @@ export async function revealSettings() {
   }
 }
 
-export async function restartHost() {
-  await host().restart();
-}
+export { restartHost } from '../app/commands';
 
 export function openExport() {
   if (sessionStore.getState().selection || (libraryStore.getState().open && libraryStore.getState().selection.length)) showModule('export');

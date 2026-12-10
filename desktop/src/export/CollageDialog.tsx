@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { tz } from '../i18n';
 import { platform } from '../platform';
-import { type ProofReply } from '../host/client';
+import type { ProofReply } from '../ports/exportHost';
 import { sessionStore, useSession } from '../state/session';
 import { settingsStore } from '../state/settings';
 import { instantFrameFamily } from '@shared/instantFrame';

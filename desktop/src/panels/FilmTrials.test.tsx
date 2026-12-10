@@ -23,7 +23,7 @@ const hostFake = vi.hoisted(() => ({
 
 const packFake = vi.hoisted(() => ({ profileRoots: vi.fn() }));
 
-vi.mock('../host/client', () => ({ host: () => hostFake }));
+vi.mock('../ports/host', () => ({ hostPort: () => hostFake }));
 vi.mock('../ports/packs', () => ({ packPort: () => packFake }));
 vi.mock('../image/colorSpace', () => ({ paintOutput: vi.fn() }));
 

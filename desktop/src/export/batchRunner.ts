@@ -10,20 +10,20 @@
 import { runPooled } from './poolBatch';
 import { admitRenderLanes, readRenderBudget, RENDER_LANE_CAP, type RenderAdmission, type RenderBudget, type RenderDimensions } from './poolBudget';
 
-export interface BatchPool {
+export interface BatchPool<Worker = unknown> {
   readonly maxWorkers: number;
   available(): boolean;
   ensure(count: number): Promise<{ workers: number }>;
   shutdown(): Promise<void>;
   /** The lane's transport; only called when more than one worker runs. */
-  transport(lane: number): unknown;
+  transport(lane: number): Worker;
 }
 
-export interface BatchRunOptions<T, R> {
+export interface BatchRunOptions<T, R, Worker = unknown> {
   readonly items: readonly T[];
   /** The user's preference; clamped to the pool and to one. */
   readonly wantedWorkers: number;
-  readonly pool: BatchPool;
+  readonly pool: BatchPool<Worker>;
   readonly signal?: AbortSignal;
   readonly budget?: RenderBudget & {
     dimensions(item: T): RenderDimensions | 'skip' | null;
@@ -31,7 +31,7 @@ export interface BatchRunOptions<T, R> {
   };
   beginLease(): Promise<number | null>;
   endLease(lease: number | null): Promise<void>;
-  runOne(item: T, lane: number, transport: unknown): Promise<R>;
+  runOne(item: T, lane: number, transport: Worker | undefined): Promise<R>;
   onWorkers?(workers: number): void;
   onAdmission?(decision: RenderAdmission): void;
   onPoolError?(error: unknown): void;
@@ -44,7 +44,7 @@ export interface BatchRunOptions<T, R> {
  * released; a shutdown or release failure is reported, never thrown, so the
  * batch's own results survive it.
  */
-export async function runBatch<T, R>(options: BatchRunOptions<T, R>): Promise<{ results: R[]; workers: number }> {
+export async function runBatch<T, R, Worker = unknown>(options: BatchRunOptions<T, R, Worker>): Promise<{ results: R[]; workers: number }> {
   const { pool } = options;
   let lease: number | null = null;
   let workers = 1;

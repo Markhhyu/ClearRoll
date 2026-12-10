@@ -30,7 +30,8 @@ vi.mock('../state/settings', () => {
     useSettings: <T,>(selector: (s: typeof state) => T) => selector(state),
   };
 });
-vi.mock('../host/client', () => ({ host: () => ({ transport: { request: fake.request }, renderProof: fake.renderProof, cancel: fake.cancel, probe: fake.probe, onEvent: fake.onEvent }) }));
+vi.mock('../ports/exportHost', () => ({ exportHostPort: () => ({ endpoint: () => ({ request: fake.request }), renderProof: fake.renderProof, probe: fake.probe }) }));
+vi.mock('../ports/host', () => ({ hostPort: () => ({ cancel: fake.cancel, onEvent: fake.onEvent }) }));
 vi.mock('../platform', async (original) => ({ ...await original<typeof PlatformModule>(), platform: () => fake }));
 vi.mock('../canvas/output', () => ({ useOutput: () => fake.output }));
 vi.mock('../image/colorSpace', () => ({ paintOutput: fake.paint }));
