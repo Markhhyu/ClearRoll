@@ -100,16 +100,19 @@ import { recordCanvasDraw, recordHistogramSource, recordLinearPreview, recordRen
 import { hostPort } from '../ports/host';
 import { platform } from '../platform';
 import { resolveCanvasSurround, resolveCanvasSurroundCss } from '@shared/theme';
+import type { ReviewLights } from '../state/view';
 
 /** How long a Crop ▸ Auto level request waits for an uncropped print. */
 const AUTO_LEVEL_WAIT_MS = 4000;
 
-export function Canvas() {
+export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const { t, tz } = useI18n();
   const theme = useSettings((s) => s.theme);
   const canvasSurround = useSettings((s) => s.canvasSurround);
-  const surround = resolveCanvasSurround(theme, canvasSurround);
-  const surroundCss = resolveCanvasSurroundCss(theme, canvasSurround);
+  const normalSurround = resolveCanvasSurround(theme, canvasSurround);
+  const surround = lights === 'off' ? 0 : lights === 'dim' ? normalSurround * 0.25 : normalSurround;
+  const surroundCss = lights === 'on' ? resolveCanvasSurroundCss(theme, canvasSurround) : `rgb(${surround * 255} ${surround * 255} ${surround * 255})`;
+  const clippingWarnings = useSession((s) => s.clippingWarnings);
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<CanvasRenderer | null>(null);
@@ -123,6 +126,7 @@ export function Canvas() {
   const uploaded = useRef({ print: null as unknown, original: null as unknown });
   const drawState = useRef<DrawState | null>(null);
   const draftForFrame = useRef<unknown>(null);
+  const redrawDraft = useRef<((state: DrawState) => boolean) | null>(null);
   /** The last Crop ▸ Auto level request this canvas answered. */
   const autoLevelSeen = useRef(0);
   // Pan fires at pointer rate; the store only needs the latest centre per
@@ -493,14 +497,23 @@ export function Canvas() {
       compare: originalFallback || framing || showingOriginal ? 2 : comparing ? 1 : 0,
       split: comparePosition,
       surround,
+      clippingWarnings,
     };
+    const previous = drawState.current;
     drawState.current = state;
-    if (draftForFrame.current && draftForFrame.current === frameImages.print && state.compare === 0 && !cropping) return;
+    if (draftForFrame.current && draftForFrame.current === frameImages.print && state.compare === 0 && !cropping) {
+      const reviewChanged = previous?.surround !== state.surround || previous?.clippingWarnings !== state.clippingWarnings;
+      if (!reviewChanged) return;
+      if (redrawDraft.current?.(state)) {
+        recordCanvasDraw();
+        return;
+      }
+    }
     draftForFrame.current = null;
     r.draw(state);
     recordCanvasDraw();
     notePreviewDrawn(state.compare !== 2);
-  }, [rendererReady, imageVersion, displaySpace, displayRevision, surround, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+  }, [rendererReady, imageVersion, displaySpace, displayRevision, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -529,6 +542,7 @@ export function Canvas() {
           if (!state || state.compare !== 0 || !current()) return false;
           if (!renderer.drawLinearPreview!(state, prepared, grade, request.options.geometry)) return false;
           draftForFrame.current = frameImages.print;
+          redrawDraft.current = (next) => current() && renderer.drawLinearPreview!(next, prepared, grade, request.options.geometry);
           recordCanvasDraw();
           recordLinearPreview({ inputAt });
           return true;
@@ -544,6 +558,7 @@ export function Canvas() {
       cancelled = true;
       clearTimeout(timer);
       unregister?.();
+      if (draft) redrawDraft.current = null;
       draft?.destroy();
       if (draft) recordLinearPreview(null);
     };
@@ -604,20 +619,7 @@ export function Canvas() {
           publishHistogram(null);
         }
         // `renderOutput` in WebGL2 leaves its internal FBO state; redraw canvas viewport.
-        if (r.backend === 'webgl2' && layout) {
-          r.draw({
-            viewport: layout.viewport,
-            offset: layout.offset,
-            outSize: layout.outSize,
-            display: layout.display,
-            editingCrop: cropping ? geometry : null,
-            sourceSize: layout.native,
-            adjustments,
-            compare: originalFallback || framing || showingOriginal ? 2 : comparing ? 1 : 0,
-            split: comparePosition,
-            surround,
-          });
-        }
+        if (r.backend === 'webgl2' && drawState.current) r.draw(drawState.current);
       };
       if (r.renderOutputWithHistogram) {
         void r.renderOutputWithHistogram(state, w, h, wantPixels).then((res) => finishPixels(res.pixels, res.histogram));

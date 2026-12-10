@@ -345,6 +345,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     c = vec3<f32>(u.u1.w);
   }
 
+  if (u.u5.w > 0.5 && (u.u2.x > 0.5 || (before && u.u2.y > 0.5))) {
+    let high = any(c >= vec3<f32>(1.0 - 0.5 / 65535.0));
+    let low = any(c <= vec3<f32>(0.5 / 65535.0));
+    if (high && low) { c = vec3<f32>(0.93, 0.22, 0.86); }
+    else if (high) { c = vec3<f32>(1.0, 0.24, 0.16); }
+    else if (low) { c = vec3<f32>(0.12, 0.45, 1.0); }
+  }
+
   if (u.u4.z > 0.5 && !insideCrop(suv)) {
     c *= 0.4;
   }
@@ -403,8 +411,9 @@ export function packUniforms(s: DrawState, meta: UniformMeta): Float32Array {
   f[18] = s.editingCrop && !meta.offscreen ? 1 : 0;
   f[19] = meta.hdrExtended ? 1 : 0;
 
-  // u5..u7: imageMap columns 0..2
+  // u5..u7: imageMap columns 0..2, and the display-only clipping flag in u5.w.
   f[20] = meta.imageMap[0] ?? 1; f[21] = meta.imageMap[1] ?? 0; f[22] = meta.imageMap[2] ?? 0;
+  f[23] = s.clippingWarnings && !meta.offscreen ? 1 : 0;
   f[24] = meta.imageMap[3] ?? 0; f[25] = meta.imageMap[4] ?? 1; f[26] = meta.imageMap[5] ?? 0;
   f[28] = meta.imageMap[6] ?? 0; f[29] = meta.imageMap[7] ?? 0; f[30] = meta.imageMap[8] ?? 1;
 

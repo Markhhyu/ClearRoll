@@ -11,6 +11,7 @@ import { tz } from '../i18n';
 import { CANVAS_SURROUND_LIST, DEFAULT_CANVAS_SURROUND, THEME_LIST, THEMES } from '@shared/theme';
 import { settingsStore, useSettings } from '../state/settings';
 import { sessionStore, setPages, useSession } from '../state/session';
+import type { ReviewLights } from '../state/view';
 import { libraryStore, openSelection, setLibraryOpen, useLibrary } from '../state/library';
 
 type Module = 'library' | 'develop' | 'export';
@@ -58,7 +59,7 @@ export function showModule(module: Module): void {
   }
 }
 
-export function ModuleBar() {
+export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const active = useSession((s) => (s.exportOpen ? 'export' : null));
   const libraryOpen = useLibrary((s) => s.open);
   const selection = useSession((s) => s.selection);
@@ -70,7 +71,7 @@ export function ModuleBar() {
   const activeTheme = THEMES[theme];
   const canExport = libraryOpen ? pickedInLibrary > 0 || !!selection : !!selection;
   return (
-    <nav className="module-bar" data-testid="module-bar" aria-label={tz('Modules', '模块')}>
+    <nav className="module-bar" data-testid="module-bar" data-review-lights={lights} aria-label={tz('Modules', '模块')}>
       <span className="module-bar-title">{tz('ClearRoll', 'ClearRoll')}</span>
       <div className="module-bar-tabs">
         {MODULES.map((m) => (

@@ -124,7 +124,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate` | 2026-12-11 | NSIS 压缩对照差 23,811,312 B，现有 CLI/MCP 14 工具实测全过；原生迁移与替换验收待完成 |
 | `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport`、`refactor/l1-pack-boundaries`、`refactor/desktop-native-ports` | 2026-12-11 | RPC 传输、L1 包模块、界面端口及首个接线命令已验证。CTest 89/89、Rust 107、前端 934 项通过，严格分层守卫零违规 |
 | `WP-2F-3` | P2 | `[~] 进行中` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | `feat/dev-cmake-host-discovery` | 2026-12-11 | Windows Debug 自动发现并启动 CMake 宿主，33 MP RAW 保存、导出和退出重开通过；资产、AI 运行时和热重载仍在推进 |
-| `WP-3A` | P3 | `[ ] 待开工` | 右侧 4 标签页暗房心智 + Solo Mode + 关灯 `L` + 裁切 `J` + 拍立得单图 UI | — | — | — |
+| `WP-3A` | P3 | `[~] 进行中` | 右侧 4 标签页暗房心智 + Solo Mode + 关灯 `L` + 裁切 `J` + 拍立得单图 UI | `ui/darkroom-view-controls` | 2026-12-11 | `L` 三档审片与 `J` 显示警示通过验收，100%/150%/200% 保持键盘焦点，45 MP RAW 的 WebGPU 和 WebGL 回退通过 |
 | `WP-3B` | P3 | `[ ] 待开工` | 锁胶片比相纸 + 印放试条 + 虚拟副本（Variants）+ 持久化快照 | — | — | — |
 | `WP-3C` | P3 | `[ ] 待开工` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | — | — | — |
 | `WP-3D` | P3 | `[ ] 待开工` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | — | — | — |
@@ -399,6 +399,8 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | **`WP-3H`** | `feat/gpu-rcd-highlights-denoise-heal` | 往 `RenderGraph` 前段插入：GPU **`RcdDemosaicNode`**（`processVersion >= 2` 默认，保留 Malvar 兼容）、GPU **Inpaint Opposed + Guided Laplacian 高光恢复**、轻量级 **GPU 色度降噪与去紫边**；新增不依赖大 AI 的 **传统源→目标仿制/泊松修复画笔 + 高反差污点可视化** | 高感/过曝/逆光紫边真实难片输出 A/B 对比与量化指标；旧 `processVersion: 1` 像素零变动 |
 | **`WP-3I`** | `feat/dcp-calibration-and-embedded-lens` | 先测实拍相机（如 A7 IV）日光/暖光色卡 $\Delta E_{00}$ 基线；落地 **DNG 双光源 `ColorMatrix1/2` + Adobe `.dcp`（`HueSatMap`/`LookTable`）**；解析无反 RAW 内嵌畸变/暗角 Opcode；镜头面板升级为畸变/暗角/TCA 独立开关微调 + 手动选镜 | 日光/暖光色卡中位数与 P95 $\Delta E_{00}$ 收敛；原报 `unsupported` 的无反镜头自动或手动生效 |
 | **`WP-3J`** | `feat/l1-lut-hdr-and-negative-inversion` | ① 消费已验签 **L1 `.cube` LUT 包**（`Lut3DNode` 插入单源链，带 `0–100%` 强度与明确输入空间）；② 评估并按需支持 **真 HDR / UltraHDR ISO 21496-1 Gain Map**；③ 独立研究 Spike：**物理级真实底片翻拍反转暗房（`NegativeInversionNode`）**，用已有 81 波段负片片基/染料光谱做退橙罩并直连虚拟放大机 | L1 LUT 贯通预览/打样/导出/重开；底片反转 Spike 以同卷专业扫描仪成片做灰轴/肤色对照验收 |
+
+`WP-3A` 已验收审片快捷键。`L` 在正常、调暗和关灯间切换，100%/150%/200% 缩放时保持焦点和画布布局。`J` 在屏幕预览中标记高光和阴影裁切，Chromium WebGL2 实际回读的警示色码符合预期，中灰保持原值。Windows 桌面用 EOS R5 45 MP RAW 实测 PV2 的 WebGPU 连拖、旧帧丢弃及 WebGL2 回退，连拖期间宿主渲染和像素回读均为 0。右栏、Solo Mode、拍立得单图设置及右键菜单继续推进。
 
 `WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。缩放、Mipmap 和其余编码器继续按台账推进。
 

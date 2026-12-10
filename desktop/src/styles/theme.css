@@ -168,6 +168,19 @@ input {
 .editor > .rail.right {
   container-type: size;
 }
+.editor:is([data-review-lights='dim'], [data-review-lights='off']) {
+  background: black;
+}
+:is(.editor, .module-bar)[data-review-lights='dim'] { --review-chrome-opacity: 0.25; }
+:is(.editor, .module-bar)[data-review-lights='off'] { --review-chrome-opacity: 0; }
+.editor:is([data-review-lights='dim'], [data-review-lights='off']) :is(.rail, .editor-topbar, .filmstrip),
+.module-bar:is([data-review-lights='dim'], [data-review-lights='off']) {
+  opacity: var(--review-chrome-opacity);
+}
+.editor:is([data-review-lights='dim'], [data-review-lights='off']) :is(.rail, .editor-topbar, .filmstrip):focus-within,
+.module-bar:is([data-review-lights='dim'], [data-review-lights='off']):focus-within {
+  opacity: 0.8;
+}
 .rail-header {
   height: var(--header-height);
   display: flex;

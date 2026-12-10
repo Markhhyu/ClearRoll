@@ -8,7 +8,7 @@
 // characters, arrows and delete to a focused editable element. Ctrl/Alt
 // combinations and Return/Enter/Esc/Tab are not typing keys.
 
-import { makePair, setAdjustments, setGeometry, selectRelative, setOriginal, setTool, toggleCompare, undo, redo, zoomStep, zoomTo, zoomToFit, currentFitZoom, copySettings, pasteSettings, selectAllFrames, removeSelectedFrames, sessionStore, setPages, applyCrop, cancelCrop, clearRetouchDraft, setRetouchActive } from '../state/session';
+import { makePair, setAdjustments, setGeometry, selectRelative, setOriginal, setTool, toggleCompare, undo, redo, zoomStep, zoomTo, zoomToFit, currentFitZoom, copySettings, pasteSettings, selectAllFrames, removeSelectedFrames, sessionStore, setPages, applyCrop, cancelCrop, clearRetouchDraft, setRetouchActive, cycleReviewLights, restoreReviewLights, toggleClippingWarnings } from '../state/session';
 import { BRUSH_RADIUS_MIN, BRUSH_SLIDER_MAX } from '@shared/localAdjust';
 import { turned } from '@shared/geometry';
 import { openDialog, openFilesDialog, openExport, restartHost } from './actions';
@@ -129,6 +129,8 @@ export function shortcutTable(): Record<string, Action> {
     c: () => setTool(sessionStore.getState().tool === 'crop' ? 'select' : 'crop'),
     enter: () => { if (sessionStore.getState().tool === 'crop') applyCrop(); },
     y: toggleCompare,
+    l: cycleReviewLights,
+    j: toggleClippingWarnings,
     ',': zoomToFit,
     '.': () => zoomTo(1),
     '[': () => stepActiveBrushRadius(0.8),
@@ -156,6 +158,7 @@ export function shortcutTable(): Record<string, Action> {
         if (s.retouchDraft.strokes.length > 0) clearRetouchDraft();
         else setRetouchActive(false);
       }
+      else if (s.reviewLights !== 'on') restoreReviewLights();
       else setOriginal(false);
     },
   };
@@ -184,6 +187,7 @@ export function installKeys(menuOwns: Set<string> = new Set()): () => void {
     // Pages over the editor take only their own keys (and Escape).
     const s = sessionStore.getState();
     const c = chord(e);
+    if (e.repeat && (c === 'l' || c === 'j')) return;
     const modalOpen = s.exportOpen || s.settingsOpen || s.aboutOpen || s.shortcutsOpen || s.historyOpen;
     // LibraryView owns its own keyboard shortcuts (0-5, P/X/U, Delete, arrows,
     // Ctrl+A, Escape). Never leak editor shortcuts onto the hidden Develop frame.

@@ -66,6 +66,7 @@ uniform vec2 uOffset;        // device px, top-left of the output
 uniform vec2 uOutSize;       // device px of the output on screen
 uniform bool uOffscreen;     // render the output itself (navigator, histogram)
 uniform float uSurround;
+uniform bool uClippingWarnings;
 
 // geometry (display) — GeometryUniform
 uniform vec2 gCentre;
@@ -237,6 +238,13 @@ void main() {
   } else {
     c = vec3(uSurround);
   }
+  if (uClippingWarnings && (uHasImage || (before && uHasOriginal))) {
+    bool high = any(greaterThanEqual(c, vec3(1.0 - 0.5 / 65535.0)));
+    bool low = any(lessThanEqual(c, vec3(0.5 / 65535.0)));
+    if (high && low) c = vec3(0.93, 0.22, 0.86);
+    else if (high) c = vec3(1.0, 0.24, 0.16);
+    else if (low) c = vec3(0.12, 0.45, 1.0);
+  }
   if (uEditingCrop && !insideCrop(suv)) c *= 0.4;
   outColor = vec4(c, 1.0);
 }`;
@@ -257,6 +265,7 @@ export interface DrawState {
   compare: 0 | 1 | 2;
   split: number;
   surround: number;
+  clippingWarnings?: boolean;
 }
 
 export class GLRenderer implements CanvasRenderer {
@@ -561,6 +570,7 @@ export class GLRenderer implements CanvasRenderer {
     gl.uniform2f(this.u('uOutSize'), s.outSize.width, s.outSize.height);
     gl.uniform1i(this.u('uOffscreen'), offscreen ? 1 : 0);
     gl.uniform1f(this.u('uSurround'), s.surround);
+    gl.uniform1i(this.u('uClippingWarnings'), s.clippingWarnings && !offscreen ? 1 : 0);
     this.setGeometry('g', uniform(s.display, s.sourceSize));
     const crop = s.editingCrop ? uniform(s.editingCrop, s.sourceSize) : uniform(GEOMETRY_DEFAULT, s.sourceSize);
     gl.uniform1i(this.u('uEditingCrop'), s.editingCrop && !offscreen ? 1 : 0);

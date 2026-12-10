@@ -26,26 +26,30 @@ export function EditorWindow() {
   const right = useSettings((s) => s.rightCollapsed);
   const strip = useSettings((s) => s.filmstripCollapsed);
   const batch = useSession((s) => s.batchExporting);
+  const exportOpen = useSession((s) => s.exportOpen);
+  const reviewLights = useSession((s) => s.reviewLights);
   const settingsOpen = useSession((s) => s.settingsOpen);
   const aboutOpen = useSession((s) => s.aboutOpen);
   const shortcutsOpen = useSession((s) => s.shortcutsOpen);
   const historyOpen = useSession((s) => s.historyOpen);
   const dialogOpen = settingsOpen || aboutOpen || shortcutsOpen || historyOpen;
   const libraryOpen = useLibrary((s) => s.open);
+  const lights = libraryOpen || exportOpen || dialogOpen ? 'on' : reviewLights;
   return (
     <>
-      <ModuleBar />
+      <ModuleBar lights={lights} />
       <div
         className="editor"
         style={{ ['--left-col' as string]: left ? '0px' : 'var(--left-width)', ['--right-col' as string]: right ? '0px' : 'var(--right-width)', pointerEvents: batch ? 'none' : undefined }}
         data-testid="editor"
+        data-review-lights={lights}
       >
         {left ? <div /> : <LeftRail />}
         <main className="centre" style={{ position: 'relative' }}>
           {!left && <PanelResize side="left" />}
           {!right && <PanelResize side="right" />}
           <TopBar />
-          <Canvas />
+          <Canvas lights={lights} />
           {!strip && <Filmstrip />}
           <HostFailure />
         </main>

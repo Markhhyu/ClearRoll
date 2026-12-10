@@ -6,7 +6,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { BeforeAfter, Crop, Cursor, Export, Import, SidebarLeft, SidebarRight, ZoomIn, ZoomOut } from '../controls/icons';
 import { t, tz } from '../i18n';
-import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setSoftProof, setTool, solveNow, toggleCompare, toggleSoftProof, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
+import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setSoftProof, setTool, solveNow, toggleClippingWarnings, toggleCompare, toggleSoftProof, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
 import { forgetRecentFolders, settingsStore, useSettings } from '../state/settings';
 import { openDialog } from './actions';
 import { baseName } from '../platform';
@@ -25,6 +25,7 @@ export function TopBar() {
   const recent = useSettings((s) => s.recentFolders);
   const previewGamut = useSettings((s) => s.previewGamut);
   const displaySpace = useSession((s) => s.displaySpace);
+  const clippingWarnings = useSession((s) => s.clippingWarnings);
   const softProof = useSession((s) => s.softProof);
   const softProofStats = useSession((s) => s.softProofStats);
   const liveHistogram = useHistogram();
@@ -163,6 +164,12 @@ export function TopBar() {
           </button>
         </div>
         <div className="topbar-group topbar-display-group">
+          <button type="button" className={'action-pill' + (clippingWarnings ? ' active' : '')} disabled={!selection}
+            aria-pressed={clippingWarnings} onClick={toggleClippingWarnings} data-testid="clipping-warnings"
+            title={tz('Clipping warnings (J). Red for highlights, blue for shadows, magenta for both.',
+              '裁切警示（J）。红色表示高光，蓝色表示阴影，品红表示两者同时裁切。')}>
+            {tz('Clipping', '裁切警示')}
+          </button>
           <button
             className={'zoom-pill soft-proof-toggle' + (softProof.enabled ? ' active' : '')}
             disabled={!selection || !softProofSupported}
@@ -239,7 +246,7 @@ export function TopBar() {
                   <span className="check">{view.fit ? '✓' : ''}</span>
                   {t('helpFit')}
                 </DropdownMenu.Item>
-                {[0.25, 0.5, 1, 2, 4].map((f) => (
+                {[0.25, 0.5, 1, 1.5, 2, 4].map((f) => (
                   <DropdownMenu.Item key={f} className="menu-item" onSelect={() => zoomTo(f)}>
                     <span className="check">{!view.fit && view.zoom === f ? '✓' : ''}</span>
                     {f * 100} %
