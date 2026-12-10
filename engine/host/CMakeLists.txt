@@ -54,23 +54,41 @@ if(SPEKTRALAB_LAYER2_SPIKE_COMPILER)
     if(NOT BUILD_TESTING)
         message(FATAL_ERROR "The Layer 2 probe requires BUILD_TESTING")
     endif()
+    execute_process(COMMAND "${SPEKTRALAB_LAYER2_SPIKE_COMPILER}" -version
+        RESULT_VARIABLE layer2_compiler_result OUTPUT_VARIABLE layer2_compiler_version
+        ERROR_VARIABLE layer2_compiler_version OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_STRIP_TRAILING_WHITESPACE)
+    if(NOT layer2_compiler_result STREQUAL "0" OR NOT layer2_compiler_version STREQUAL "2026.23.1")
+        message(FATAL_ERROR "The Layer 2 probe requires slangc 2026.23.1; found '${layer2_compiler_version}'")
+    endif()
     set(layer2_source "${CMAKE_CURRENT_SOURCE_DIR}/../src/shaders/shared/layer2.slang")
     set(layer2_dir "${CMAKE_CURRENT_BINARY_DIR}/layer2-spike")
     set(layer2_spirv "${layer2_dir}/vulkan/spk_layer2_spike.spv")
+    set(layer2_legacy_spirv "${layer2_dir}/vulkan-1.0/spk_layer2_spike.spv")
+    set(layer2_glsl "${layer2_dir}/layer2.comp")
     set(layer2_wgsl "${layer2_dir}/layer2.wgsl")
-    add_custom_command(OUTPUT "${layer2_spirv}" "${layer2_wgsl}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${layer2_dir}/vulkan"
+    # Slang's direct SPIR-V emitter warns about targeting SPIR-V 1.0.
+    # Generate GLSL from the same source and use the engine's Vulkan 1.0 compiler.
+    add_custom_command(OUTPUT "${layer2_spirv}" "${layer2_legacy_spirv}" "${layer2_wgsl}"
+        BYPRODUCTS "${layer2_glsl}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${layer2_dir}/vulkan" "${layer2_dir}/vulkan-1.0"
         COMMAND "${SPEKTRALAB_LAYER2_SPIKE_COMPILER}" "${layer2_source}" -entry main
             -target spirv -profile spirv_1_5 -o "${layer2_spirv}"
         COMMAND "${SPEKTRALAB_LAYER2_SPIKE_COMPILER}" "${layer2_source}" -entry main
+            -target glsl -o "${layer2_glsl}"
+        COMMAND "${SPEKTRALAB_GLSLANG}" -V --target-env vulkan1.0
+            -o "${layer2_legacy_spirv}" "${layer2_glsl}"
+        COMMAND "${SPEKTRALAB_LAYER2_SPIKE_COMPILER}" "${layer2_source}" -entry main
             -target wgsl -o "${layer2_wgsl}"
-        DEPENDS "${layer2_source}" "${SPEKTRALAB_LAYER2_SPIKE_COMPILER}"
+        DEPENDS "${layer2_source}" "${SPEKTRALAB_LAYER2_SPIKE_COMPILER}" "${SPEKTRALAB_GLSLANG}"
         VERBATIM)
     # The normal Vulkan loader runs these two precision probes at startup.
     add_custom_target(spk_layer2_spike_shaders
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${vulkan_shader_dir}/spk_math_probe.spv" "${vulkan_shader_dir}/spk_split_probe.spv" "${layer2_dir}/vulkan"
-        DEPENDS "${layer2_spirv}" "${layer2_wgsl}" VERBATIM)
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${vulkan_shader_dir}/spk_math_probe.spv" "${vulkan_shader_dir}/spk_split_probe.spv" "${layer2_dir}/vulkan-1.0"
+        DEPENDS "${layer2_spirv}" "${layer2_legacy_spirv}" "${layer2_wgsl}" VERBATIM)
     add_dependencies(spk_layer2_spike_shaders spektralab_vulkan_resources)
     add_dependencies(clearroll-host spk_layer2_spike_shaders)
     target_sources(clearroll-host PRIVATE ../tests/layer2_spike.cpp)
