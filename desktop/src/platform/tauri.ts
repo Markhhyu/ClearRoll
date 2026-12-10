@@ -53,6 +53,23 @@ export function tauriPlatform(): Platform {
     ensureDir: (path) => invoke<void>('ensure_dir', { path }),
     appPaths: () => invoke<AppPaths>('app_paths'),
     displayProfile: () => invoke<DisplayProfile>('display_profile'),
+    onDisplayChange(callback) {
+      let active = true;
+      const window = getCurrentWindow();
+      const listeners: (() => void)[] = [];
+      const refresh = () => { if (active) callback(); };
+      for (const subscription of [window.onMoved(refresh), window.onScaleChanged(refresh)]) {
+        void subscription.then((off) => {
+          if (active) listeners.push(off);
+          else off();
+        }).catch(() => { /* Browser media, focus and resize events still apply. */ });
+      }
+      return () => {
+        active = false;
+        for (const off of listeners) off();
+      };
+    },
+    closeWindow: () => getCurrentWindow().close(),
     testBridgeConfig: () => invoke<TestBridgeConfig>('test_bridge_config'),
     testBridgeReadLogs: (maxLines = 200) => invoke<TestBridgeLogs>('test_bridge_read_logs', { maxLines }),
     async pickFolder(title) {

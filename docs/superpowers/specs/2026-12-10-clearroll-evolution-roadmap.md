@@ -122,7 +122,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2D` | P2 | `[x] 已完成` | 渲染阶段、缓存依赖与输出边界 | `perf/view-tier-cache-boundary` | 2026-12-11 | 33 MP 更改 live 分辨率后全幅印相命中 0/20→20/20；原尺寸放大桌面驻留峰值减少 125.8 MiB；双 Vulkan 上游对照各 22/22，PV1 四路字节相同 |
 | `WP-2E` | P2 | `[x] 评估完成` | 全帧缓存缩放基线与 ROI 可行性 | `test/full-view-roi-feasibility` | 2026-12-11 | 原尺寸平移 16 次画布绘制、0 次宿主渲染。ROI 节省 92% 以上，现有几何裁切超出 `1e-4` 像素门槛，保留全帧 |
 | `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate` | 2026-12-11 | NSIS 压缩对照差 23,811,312 B，现有 CLI/MCP 14 工具实测全过；原生迁移与替换验收待完成 |
-| `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport`、`refactor/l1-pack-boundaries` | 2026-12-11 | RPC 传输和 L1 包安装/校验/登记已拆开；CTest 89/89、协议 smoke、真实 CLI/MCP、33 MP 桌面全幅传输及 Rust 107 项通过 |
+| `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport`、`refactor/l1-pack-boundaries`、`refactor/desktop-native-ports` | 2026-12-11 | RPC 传输、L1 包模块、界面端口及首个接线命令已验证。CTest 89/89、Rust 107、前端 934 项通过，严格分层守卫零违规 |
 | `WP-2F-3` | P2 | `[ ] 待开工` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | — | — | — |
 | `WP-3A` | P3 | `[ ] 待开工` | 右侧 4 标签页暗房心智 + Solo Mode + 关灯 `L` + 裁切 `J` + 拍立得单图 UI | — | — | — |
 | `WP-3B` | P3 | `[ ] 待开工` | 锁胶片比相纸 + 印放试条 + 虚拟副本（Variants）+ 持久化快照 | — | — | — |
@@ -368,6 +368,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
       - L1 校验、流式安装事务和已安装登记已分别落到 `packs/pack_validate.rs`、`pack_install.rs` 和 `pack_registry.rs`。Tauri 命令保持原接口，现有签名索引、拒绝、安装取消、精确版本固定与依赖卸载回归均通过。
     - 升级 `arch-check.mjs` 封堵 `panels/windows/canvas/export` 直连 `src/host/*` 与 `@tauri-apps/api/*`，正式接线 `desktop/src/app/commands.ts`；
       - 桌面 HostPort 已补齐打开、半格打开/更新和重新解码的成像版本转发。适配器回归逐项核对 PV2 形参，`npm run check` 通过。
+      - 四个界面目录已移除对 `host/` 和 `@tauri-apps/` 的直接依赖。静态类型导入、行内类型导入和动态导入的违规探针都被守卫拦截。菜单、故障弹窗和设置的引擎重启复用应用命令。原生桌面通过 33 MP PV2 保存导出及 ICC 切换前后像素比对，真实 CLI/MCP 通过。
     - 重整 `desktop/src/styles/theme.css`（3,386 行 / 280 硬编码色值 / 222 浅色反补丁）为纯语义 Design Tokens，清理硬编码暗色泄漏。
   - `WP-2F-3` (`chore/decouple-modern-ui-ai-and-devex`)：
     - 将 6 个脚本依赖的共享资产（`StockCatalog.json`、`FilmCovers/`、`Resources/DI/`、`Licenses/`、图标 SVG、i18n JSON）迁至顶层 `assets/`，i18n 彻底收口为纯 JSON 单源（淘汰 Swift 正则抽取与散落 `tz()` 混写），正式解除 `modern_UI/` 硬耦合与清理废弃 `windows_UI/`；

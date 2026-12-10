@@ -16,7 +16,7 @@ vi.mock('./io', () => ({
 vi.mock('node:fs/promises', async (original) => ({
   ...await original<typeof FsModule>(), stat: vi.fn(async () => ({ size: 10, mtimeMs: 1 })),
 }));
-vi.mock('../src/host/client', () => ({ host: () => ({ transport: { request: fake.request } }) }));
+vi.mock('../src/ports/exportHost', () => ({ exportHostPort: () => ({ endpoint: () => ({ request: fake.request }) }) }));
 vi.mock('../src/platform', async (original) => ({
   ...await original<typeof PlatformModule>(), platform: () => ({ ensureDir: fake.ensureDir, pathExists: fake.pathExists, log: vi.fn() }),
 }));

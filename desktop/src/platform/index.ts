@@ -69,6 +69,7 @@ export interface Platform {
   ensureDir(path: string): Promise<void>;
   appPaths(): Promise<AppPaths>;
   displayProfile?(): Promise<DisplayProfile>;
+  onDisplayChange?(callback: () => void): () => void;
   testBridgeConfig(): Promise<TestBridgeConfig>;
   testBridgeReadLogs(maxLines?: number): Promise<TestBridgeLogs>;
   pickFolder(title: string): Promise<string | null>;
@@ -84,6 +85,7 @@ export interface Platform {
   onOpenPaths(cb: (paths: string[]) => void): () => void;
   onDrop(cb: (paths: string[]) => void): () => void;
   setTitle(title: string): Promise<void>;
+  closeWindow(): Promise<void>;
   log(level: 'info' | 'warn' | 'error', message: string): void;
   toggleFullscreen(): Promise<void>;
   /** Diagnostics settings and the support bundle (Settings › Diagnostics). */

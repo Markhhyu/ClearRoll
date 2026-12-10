@@ -90,7 +90,6 @@ import { useI18n } from '../i18n';
 import { settingsStore, useSettings } from '../state/settings';
 import { resolveDisplaySpace } from '../image/colorSpace';
 import { watchDisplayProfile } from '../image/displayProfile';
-import { inTauri } from '../host/transport';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
@@ -340,7 +339,6 @@ export function Canvas() {
     const readProfile = platform().displayProfile;
     const profile = readProfile && watchDisplayProfile(readProfile,
       () => setDisplayRevision((revision) => revision + 1));
-    let active = true;
     const refresh = () => {
       renderer.setHdr(hdr.matches);
       noteDisplaySpace(renderer.setDisplaySpace(resolveDisplaySpace(previewGamut, p3, gamut.matches)));
@@ -363,23 +361,14 @@ export function Canvas() {
     hdr.addEventListener('change', refresh);
     window.addEventListener('focus', refresh);
     window.addEventListener('resize', refresh);
-    const unlisten: (() => void)[] = [];
-    if (inTauri()) void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
-      const win = getCurrentWindow();
-      for (const subscribe of [() => win.onMoved(refresh), () => win.onScaleChanged(refresh)]) {
-        const off = await subscribe();
-        if (active) unlisten.push(off);
-        else off();
-      }
-    }).catch(() => { /* Media, focus and resize remain available on older hosts. */ });
+    const unlistenDisplay = platform().onDisplayChange?.(refresh);
     return () => {
-      active = false;
       profile?.stop();
       gamut.removeEventListener('change', refresh);
       hdr.removeEventListener('change', refresh);
       window.removeEventListener('focus', refresh);
       window.removeEventListener('resize', refresh);
-      for (const off of unlisten) off();
+      unlistenDisplay?.();
     };
   }, [previewGamut, rendererReady]);
 

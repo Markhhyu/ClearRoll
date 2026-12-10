@@ -1,22 +1,22 @@
 // commands.ts - the command layer: one door between the UI, scripts and
 // future plugin packs, and the application's ports.
 //
-// W2 draft. A command is data: an id, a summary, optional capability
+// A command is data: an id, a summary, optional capability
 // requirements, an undo policy and a `run` that sees `CommandContext` - ports
-// only, never the store, React or Tauri. Nothing is wired yet; this shape is
-// what W2's session slicing targets and what L2 script packs will call.
+// only, never the store, React or Tauri.
 //
 // Two rules keep it usable as a public surface:
 //   1. args and results must be JSON-safe (no functions, no class instances).
 //   2. a command decides through a port; it never reaches into `state/`.
 
-import type { HostPort } from '../ports/host';
-import type { EventBus } from './events';
+import { hostPort, type HostPort } from '../ports/host';
+import { createEventBus, type EventBus } from './events';
 
 export type Capability =
   | 'host:read'
   | 'host:render'
   | 'host:export'
+  | 'host:control'
   | 'files:read'
   | 'files:write'
   | 'catalog:read'
@@ -93,4 +93,21 @@ export class CommandRegistry {
     }
     return (await command.run(ctx, args)) as R;
   }
+}
+
+const desktopCommands = new CommandRegistry();
+const desktopEvents = createEventBus();
+const desktopCapabilities: ReadonlySet<Capability> = new Set(['host:control']);
+const restartHostCommand: Command<void, void> = {
+  id: 'host.restart',
+  summary: 'Restart the rendering engine',
+  requires: ['host:control'],
+  run: (context) => context.host.restart(),
+};
+desktopCommands.register(restartHostCommand);
+
+export function restartHost(): Promise<void> {
+  return desktopCommands.run(restartHostCommand.id, undefined, {
+    host: hostPort(), events: desktopEvents, capabilities: desktopCapabilities,
+  });
 }

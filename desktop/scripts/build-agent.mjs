@@ -11,9 +11,9 @@ const app=resolve(process.argv.slice(2).find(a=>!a.startsWith('--'))??join(deskt
 const out=join(app,'agents');mkdirSync(out,{recursive:true});
 await build({entryPoints:[join(desktop,'agent/main.ts')],outfile:join(out,'agent.mjs'),bundle:true,platform:'node',format:'esm',target:'node24',
   tsconfig:join(desktop,'tsconfig.base.json'),plugins:[{name:'headless-adapters',setup(b){
-    b.onResolve({filter:/^(\.\.\/platform|\.\.\/host\/client)$/},args=>{
+    b.onResolve({filter:/^(\.\.\/platform|\.\.\/ports\/exportHost)$/},args=>{
       if(!args.importer.replaceAll('\\','/').includes('/src/export/'))return;
-      return{path:join(desktop,'agent',args.path.endsWith('client')?'host.ts':'platform.ts')};
+      return{path:join(desktop,'agent',args.path.endsWith('exportHost')?'host.ts':'platform.ts')};
     });
   }}]});
 // Packaging stages the CLI before Tauri's web build generates public/assets.

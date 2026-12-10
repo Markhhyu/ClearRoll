@@ -145,6 +145,7 @@ export function browserPlatform(): Platform {
       return () => dropListeners.delete(cb);
     },
     setTitle: async (t) => void (document.title = t),
+    closeWindow: async () => window.close(),
     log: (level, m) => console[level === 'error' ? 'error' : level === 'warn' ? 'warn' : 'info'](m),
     toggleFullscreen: async () => {
       if (document.fullscreenElement) await document.exitFullscreen();

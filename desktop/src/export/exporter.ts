@@ -15,8 +15,7 @@ import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@sha
 import { latitudeRequest } from '@shared/latitude';
 import { buildInstantCaption, framePaperStyle, instantFrameFamily, instantFrameRequest, type InstantCaptionOptions } from '@shared/instantFrame';
 import { tz } from '../i18n';
-import { host } from '../host/client';
-import type { Transport } from '../host/transport';
+import { exportHostPort, type ExportEndpoint } from '../ports/exportHost';
 import { baseName, dirName, joinPath, platform } from '../platform';
 import { catalogForRecipe, prepareSessionForRecipe } from './recipePrep';
 import { type ExportRecipe, extensionOf, hostFormat, resolveTarget, stem, stockToken } from './recipes';
@@ -151,7 +150,7 @@ export async function captureExportFrames(
           const hole = pair[side];
           if (!hole) throw new Error(tz('Fill both half-frame holes before exporting.', '导出半格拼接前，请先填满两格。'));
           const known = active?.pairInfo?.[side];
-          shots[side] = known ?? { ...(await host().probe(hole.path)), available: true };
+          shots[side] = known ?? { ...(await exportHostPort().probe(hole.path)), available: true };
           if (!shots[side]?.available) throw new Error(shots[side]?.error ?? tz('A half-frame photograph cannot be read.', '无法读取半格中的照片。'));
         }
         const native = sourcePairLayout(pair, { left: shots.left, right: shots.right }).size;
@@ -171,7 +170,7 @@ export async function captureExportFrames(
         }) });
         continue;
       }
-      const info = active?.native && active.metadata !== undefined ? null : await host().probe(path);
+      const info = active?.native && active.metadata !== undefined ? null : await exportHostPort().probe(path);
       const native = active?.native ?? (info ? { width: info.width, height: info.height } : undefined);
       if (!native || native.width <= 0 || native.height <= 0) throw new Error(tz('The photograph has no usable dimensions.', '这张照片没有可用的尺寸。'));
       let params = { ...normalizeFrameStocks(sidecar, frameCatalog) };
@@ -272,7 +271,7 @@ export interface ExportControl {
   active?: (job: ExportJob | null) => void;
   /** Where to send the job. A batch lane passes one of its pool workers;
    * ordinary exports use the interactive host. */
-  transport?: Pick<Transport, 'request'>;
+  transport?: ExportEndpoint;
   /** Shared by all lanes of one batch. */
   targets?: ExportTargets;
 }
@@ -405,7 +404,7 @@ export async function exportFrame(
     // Session IDs are local to the interactive host, not portable to a pool
     // worker. A worker must decode this job's source using the frozen recipe.
     const session = control.transport ? undefined : f.session;
-    const transport = control.transport ?? host().transport;
+    const transport = control.transport ?? exportHostPort().endpoint();
     const request = {
       session, source_path: f.path, params: prepared.params, decode: prepared.decode, profile_roots: prepared.profileRoots,
       process_version: prepared.processVersion,
@@ -483,7 +482,7 @@ export async function renderProof(
   if (control.cancelled?.()) return null;
   control.active?.(job);
   try {
-    const proof = await host().renderProof({
+    const proof = await exportHostPort().renderProof({
       session: f.session, source_path: f.path, params: prepared.params,
       process_version: prepared.processVersion,
       profile_roots: prepared.profileRoots,
@@ -502,6 +501,6 @@ export async function renderProof(
 export async function exportCube(printStock: string, suggested: string): Promise<string | null> {
   const p = await platform().pickSave('Export .cube', suggested, 'cube');
   if (!p) return null;
-  const r = await host().exportCube(printStock, p);
+  const r = await exportHostPort().exportCube(printStock, p);
   return r.path;
 }

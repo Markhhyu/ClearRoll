@@ -17,8 +17,8 @@ const fake = vi.hoisted(() => ({
   sidecarLoad: vi.fn(), ensureDir: vi.fn(), pathExists: vi.fn(), log: vi.fn(),
   pairLoad: vi.fn(),
 }));
-vi.mock('../host/client', () => ({ host: () => ({
-  transport: { request: fake.request }, renderProof: fake.renderProof, open: fake.open, close: fake.close, probe: fake.probe,
+vi.mock('../ports/exportHost', () => ({ exportHostPort: () => ({
+  endpoint: () => ({ request: fake.request }), renderProof: fake.renderProof, open: fake.open, close: fake.close, probe: fake.probe,
 }) }));
 const packFake = vi.hoisted(() => ({ profileRoots: vi.fn() }));
 vi.mock('../ports/packs', () => ({ packPort: () => packFake }));

@@ -20,12 +20,14 @@ import { MENU_CHORDS, installMenu, refreshRecentMenu } from './windows/menus';
 import { inTauri } from './host/transport';
 import { useSettings } from './state/settings';
 import { installHostPort } from './ports/host';
+import { installExportHostPort } from './ports/exportHost';
 import { installFrameCachePort } from './ports/frameCache';
 import { installPoolPort } from './ports/pool';
 import { installSettingsPort } from './ports/settings';
 import { installCatalogPort } from './ports/catalog';
 import { installPackPort } from './ports/packs';
 import { createTauriHostPort } from './adapters/host/tauriHostPort';
+import { createTauriExportHostPort } from './adapters/host/tauriExportHostPort';
 import { createTauriFrameCachePort } from './adapters/frameCache/tauriFrameCache';
 import { createTauriPoolPort } from './adapters/pool/tauriPool';
 import { createTauriSettingsPort } from './adapters/settings/tauriSettings';
@@ -34,6 +36,7 @@ import { createTauriPackPort } from './adapters/packs/tauriPacks';
 
 // The composition root: the one place that knows which adapter is in use.
 installHostPort(createTauriHostPort());
+installExportHostPort(createTauriExportHostPort());
 installFrameCachePort(createTauriFrameCachePort());
 installPoolPort(createTauriPoolPort());
 installSettingsPort(createTauriSettingsPort());

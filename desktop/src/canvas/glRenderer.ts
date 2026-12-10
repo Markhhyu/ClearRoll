@@ -18,7 +18,7 @@
 import { type Adjustments, CURVE_TABLE_SIZE, SRGB_MID_GREY, curveTables, layer2Uniforms } from '@shared/adjustments';
 import { type Geometry, type GeometryUniform, GEOMETRY_DEFAULT, outputPoint, uniform } from '@shared/geometry';
 import type { DisplaySpace } from '@shared/protocol';
-import type { RgbaImage } from '../host/client';
+import type { DisplayImage } from '@shared/displayImage';
 import { previewSpace } from '../image/colorSpace';
 import type { CanvasRenderer } from './renderer';
 
@@ -279,7 +279,7 @@ export class GLRenderer implements CanvasRenderer {
   private curves!: WebGLTexture;
   private hasImage = false;
   private hasOriginal = false;
-  private imageInfo: Pick<RgbaImage, 'colorSpace' | 'processedGeometry'> | null = null;
+  private imageInfo: Pick<DisplayImage, 'colorSpace' | 'processedGeometry'> | null = null;
   private originalSpace: DisplaySpace = 'srgb';
   displaySpace: DisplaySpace = 'srgb';
   private curvesKey = '';
@@ -393,7 +393,7 @@ export class GLRenderer implements CanvasRenderer {
   }
 
   /** Top-first display pixels; integer textures preserve exact UNORM16 codes. */
-  private upload(tex: WebGLTexture, integer: WebGLTexture, img: RgbaImage | null): boolean {
+  private upload(tex: WebGLTexture, integer: WebGLTexture, img: DisplayImage | null): boolean {
     const wide = img?.format === 'rgba16';
     this.clearTexture(wide ? tex : integer, !wide);
     if (!img) { this.clearTexture(tex, false); return false; }
@@ -409,7 +409,7 @@ export class GLRenderer implements CanvasRenderer {
     return true;
   }
 
-  setImage(img: RgbaImage | null) {
+  setImage(img: DisplayImage | null) {
     if (this.contextLost || this.gl.isContextLost?.()) {
       this.hasImage = false;
       this.imageWide = img?.format === 'rgba16';
@@ -420,7 +420,7 @@ export class GLRenderer implements CanvasRenderer {
     this.imageWide = img?.format === 'rgba16';
     this.imageInfo = img;
   }
-  setOriginal(img: RgbaImage | null) {
+  setOriginal(img: DisplayImage | null) {
     if (this.contextLost || this.gl.isContextLost?.()) {
       this.hasOriginal = false;
       this.originalWide = img?.format === 'rgba16';

@@ -2,7 +2,7 @@
 
 import type { ImageInfo, ProbeResult } from '@shared/protocol';
 import { displayImage } from '../../host/client';
-import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../../host/pool';
+import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolState, poolTransport } from '../../host/pool';
 import type { HostImage } from '../../ports/host';
 import type { PoolPort } from '../../ports/pool';
 
@@ -17,6 +17,8 @@ export function createTauriPoolPort(): PoolPort {
     available: () => poolAvailable(),
     ensure: async (count) => ({ workers: (await poolEnsure(count)).workers }),
     shutdown: () => poolShutdown(),
+    state: () => poolState(),
+    exportWorker: (worker) => poolTransport(worker),
     async thumbnail(worker, path, longEdge, embeddedOnly) {
       const reply = await poolTransport(worker).request('thumbnail',
         { path, long_edge: longEdge, ...(embeddedOnly ? { embedded_only: true } : {}) }, { timeoutMs: 60_000 });

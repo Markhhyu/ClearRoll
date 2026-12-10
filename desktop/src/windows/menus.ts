@@ -5,7 +5,7 @@
 // why they must not be accelerators (trap 32).
 
 import { webviewOwnsMenuKeys } from './keys';
-import { Menu, MenuItem, PredefinedMenuItem, Submenu } from '@tauri-apps/api/menu';
+import { createAction, createMenu, createSeparator, createSubmenu, type ActionHandle, type MenuEntry, type MenuHandle, type SubmenuHandle } from '../platform/menu';
 import { t, tz } from '../i18n';
 import { openDialog, openExport, openFilesDialog, restartHost, revealSettings } from './actions';
 import {
@@ -73,33 +73,32 @@ export const MENU_CHORDS = new Set([
 // Menu and Settings… went dead). So every handle of the installed menu stays
 // open for as long as the menu is up, and is closed when the item leaves it:
 // the folder entries on a change to Open Recent, everything on a rebuild.
-type Handle = MenuItem | PredefinedMenuItem | Submenu;
-const release = (handles: readonly (Handle | Menu)[]) => Promise.all(handles.map((h) => h.close()));
+const release = (handles: readonly (MenuEntry | MenuHandle)[]) => Promise.all(handles.map((h) => h.close()));
 
 /** The handles made while the current `rebuild` runs. */
-let made: Handle[] = [];
-const track = async <T extends Handle>(h: Promise<T>): Promise<T> => { const r = await h; made.push(r); return r; };
+let made: MenuEntry[] = [];
+const track = async <T extends MenuEntry>(h: Promise<T>): Promise<T> => { const r = await h; made.push(r); return r; };
 
 const plainItem = (text: string, action: () => void, accelerator?: string) => {
   const webKeys = webviewOwnsMenuKeys();
-  return MenuItem.new({
-    text: webKeys && accelerator ? `${text}\t${accelerator.replace('CmdOrCtrl', 'Ctrl')}` : text,
-    action: () => { if (!sessionStore.getState().batchExporting) action(); },
-    accelerator: webKeys ? undefined : accelerator,
-  });
+  return createAction(
+    webKeys && accelerator ? `${text}\t${accelerator.replace('CmdOrCtrl', 'Ctrl')}` : text,
+    () => { if (!sessionStore.getState().batchExporting) action(); },
+    webKeys ? undefined : accelerator,
+  );
 };
 const item = (text: string, action: () => void, accelerator?: string) => track(plainItem(text, action, accelerator));
-const sep = () => track(PredefinedMenuItem.new({ item: 'Separator' }));
-const submenu = (text: string, items: readonly Handle[]) => track(Submenu.new({ text, items: [...items] }));
+const sep = () => track(createSeparator());
+const submenu = (text: string, items: readonly MenuEntry[]) => track(createSubmenu(text, items));
 
 interface Installed {
-  menu: Menu;
+  menu: MenuHandle;
   /** Every handle of the bar other than the folder entries. */
-  handles: Handle[];
+  handles: MenuEntry[];
   /** File › Open Recent, kept so the folder entries can be swapped in place. */
-  recent: Submenu;
+  recent: SubmenuHandle;
   /** The folder entries now in `recent`, newest first, and their paths. */
-  folders: MenuItem[];
+  folders: ActionHandle[];
   shown: readonly string[];
 }
 let installed: Installed | null = null;
@@ -163,7 +162,7 @@ async function rebuild(): Promise<void> {
     await sep(),
     await item(tz('Settings…', '设置…'), () => setPages({ settingsOpen: true }), 'CmdOrCtrl+,'),
     await sep(),
-    await item(tz('Quit', '退出'), () => void import('@tauri-apps/api/window').then((w) => w.getCurrentWindow().close()), 'CmdOrCtrl+Q'),
+    await item(tz('Quit', '退出'), () => void platform().closeWindow(), 'CmdOrCtrl+Q'),
   ]);
   const edit = await submenu(tz('&Edit', '编辑(&E)'), [
     await item(tz('Undo', '撤销'), undo, 'CmdOrCtrl+Z'),
@@ -237,7 +236,7 @@ async function rebuild(): Promise<void> {
     await item(tz('About ClearRoll', '关于 ClearRoll'), () => setPages({ aboutOpen: true })),
     await item(tz('Show Logs', '显示日志'), () => void platform().appPaths().then((p) => platform().reveal(p.logs))),
   ]);
-  const menu = await Menu.new({ items: [file, edit, view, frame, crop, tool, help] });
+  const menu = await createMenu([file, edit, view, frame, crop, tool, help]);
   // The previous app menu comes back as one more handle; it goes with the rest.
   const previous = await menu.setAsAppMenu();
   const old = installed;

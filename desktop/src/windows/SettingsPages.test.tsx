@@ -4,10 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), cache: vi.fn(), clear: vi.fn(), configure: vi.fn(), report: vi.fn(), aiStatus: vi.fn(), aiUnload: vi.fn(), pickFolder: vi.fn(), directory: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-vi.mock('../host/transport', () => ({ inTauri: () => true }));
-vi.mock('../host/client', () => ({ host: () => ({ memoryReport: mocks.report, aiRuntimeStatus: mocks.aiStatus, aiUnload: mocks.aiUnload }) }));
+vi.mock('../ports/host', () => ({ hostPort: () => ({ memoryReport: mocks.report, aiRuntimeStatus: mocks.aiStatus, aiUnload: mocks.aiUnload }) }));
 vi.mock('../state/displayCache', () => ({ displayCacheStatus: mocks.cache, clearDisplayCache: mocks.clear, configureDisplayCache: mocks.configure, setDisplayCacheDirectory: mocks.directory }));
 vi.mock('../platform', () => ({ platform: () => ({
+  kind: 'tauri',
   reveal: vi.fn(), openUrl: vi.fn(), pickFolder: mocks.pickFolder,
   agentAccessGet: () => mocks.invoke('agent_access_get'),
   agentAccessSet: (enabled: boolean) => mocks.invoke('agent_access_set', { enabled }),

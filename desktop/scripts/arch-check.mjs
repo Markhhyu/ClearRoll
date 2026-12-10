@@ -39,7 +39,9 @@ function importsOf(file) {
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)
         && node.moduleReference.expression && ts.isStringLiteral(node.moduleReference.expression)) {
       add(node, node.moduleReference.expression.text);
-    } else if (ts.isCallExpression(node) && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) {
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+      add(node, node.argument.literal.text);
+    } else if (ts.isCallExpression(node) && node.arguments.length > 0 && ts.isStringLiteralLike(node.arguments[0])) {
       const isRequire = ts.isIdentifier(node.expression) && node.expression.text === 'require';
       const isDynamic = node.expression.kind === ts.SyntaxKind.ImportKeyword;
       if (isRequire || isDynamic) add(node, node.arguments[0].text);
@@ -102,11 +104,11 @@ const RULES = [
     to: [/^src\/state\/session$/],
   },
   {
-    id: 'ui-invokes-tauri',
-    level: 'warn',
-    why: 'Target: only adapters call invoke; windows reach the shell through platform/. Burn down in W2.',
-    from: /^src\/(panels|canvas|windows)\//,
-    to: [/^@tauri-apps\/api\/core$/],
+    id: 'ui-uses-native',
+    level: 'error',
+    why: 'Views reach the native shell through platform/ and the engine through ports/.',
+    from: /^src\/(panels|canvas|windows|export)\//,
+    to: [/^src\/host(?:\/|$)/, /^@tauri-apps\//],
   },
   {
     id: 'state-uses-adapter',

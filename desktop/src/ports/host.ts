@@ -3,8 +3,7 @@
 // The shape mirrors the client's methods, minus the transport: a caller can
 // open a frame, render a view, solve, export or ask for a thumbnail, and it
 // never knows whether the answer came from the C++ host, the browser mock or
-// (later) another process. `state/session.ts` is the last big caller still on
-// `host/client`; it moves here next.
+// (later) another process.
 
 import type { Adjustments } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
@@ -72,6 +71,9 @@ export interface RenderReply extends HostImage {
 export interface HostPort {
   state(): Promise<HostState>;
   hello(): Promise<HelloResult>;
+  restart(): Promise<void>;
+  diagnostics(): Promise<unknown>;
+  memoryReport(timeoutMs?: number): Promise<Record<string, unknown>>;
   onState(cb: (state: HostState) => void): () => void;
   onEvent?(cb: (event: Record<string, unknown>) => void): () => void;
   /** The current frame's pack profile roots; the host clears them per request. */
@@ -110,6 +112,9 @@ function missing(): never {
 const uninstalled: HostPort = {
   state: async () => missing(),
   hello: async () => missing(),
+  restart: async () => missing(),
+  diagnostics: async () => missing(),
+  memoryReport: async () => missing(),
   onState: () => missing(),
   open: async () => missing(),
   openPair: async () => missing(),

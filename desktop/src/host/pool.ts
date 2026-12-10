@@ -8,23 +8,11 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { unpackHostReply } from './frameReply';
+import type { PoolSummary } from '../ports/pool';
 import { HostCallError, inTauri, type Reply, type RequestOptions, type Transport } from './transport';
 
 /** Mirrors `MAX_WORKERS` in `src-tauri/src/pool.rs`. */
 export const POOL_MAX_WORKERS = 4;
-
-export interface PoolWorker {
-  index: number;
-  busy: boolean;
-  state: Record<string, unknown>;
-  diagnostics: Record<string, unknown>;
-}
-
-export interface PoolSummary {
-  workers: number;
-  max: number;
-  states: PoolWorker[];
-}
 
 /** Only the Tauri core can spawn hosts; the browser mock has no pool. */
 export function poolAvailable(): boolean {
