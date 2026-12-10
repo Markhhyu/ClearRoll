@@ -109,6 +109,12 @@ P3 and the browser manages the monitor. It is not export gamut soft-proofing.
 | `set_profile_roots` | `{roots: string[]}` | `{}` — update per-frame content-pack profile search roots |
 | `prefetch` | `{items: [{path, decode?}]}` | `{queued}` — background adjacent-photo pre-decode (interactive host only; `unsupported` on pipeline pool workers) |
 
+On the native Vulkan engine, `capabilities.backend.vulkan_api_version` reports
+the negotiated `"1.2"` or `"1.0"` execution profile. Automatic selection checks
+the loader, the physical device and its timeline semaphore and scalar layout
+features before enabling 1.2. `SPEKTRAFILM_VULKAN_API=1.0` selects the legacy
+path for comparisons. Setting it to `1.2` requires the modern path to initialize.
+
 ### AI runtime & Object Removal (Retouch)
 | method | params | result |
 |---|---|---|

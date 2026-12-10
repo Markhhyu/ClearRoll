@@ -1,13 +1,13 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 // Little-endian SPIR-V magic header (0x07230203).
 const SPIRV_MAGIC = 0x07230203;
 const MIN_SPIRV_BYTES = 20;
 
 /**
- * Parse every kernel name declared in `kKernels[]` inside
- * `engine/src/gpu/vulkan_gpu.cpp`.
+ * Read base kernels and their generated push-constant variants from the
+ * same declarations the engine and CMake use.
  */
 export function registeredVulkanKernels(vulkanGpuSourcePath) {
   const source = readFileSync(vulkanGpuSourcePath, 'utf8');
@@ -23,7 +23,15 @@ export function registeredVulkanKernels(vulkanGpuSourcePath) {
   if (!kernels.length) {
     throw new Error(`parsed 0 Vulkan kernel entries from ${vulkanGpuSourcePath}`);
   }
-  return kernels;
+  const bindings = readFileSync(join(dirname(vulkanGpuSourcePath), '../../cmake/VulkanPushBindings.cmake'), 'utf8');
+  const variants = new Map();
+  for (const [, suffix, name] of bindings.matchAll(/^set\(SPK_(PUSH|COMPACT|MINIMAL)_(spk_\w+)\s/gm)) {
+    const profiles = variants.get(name) ?? [];
+    profiles.push(suffix.toLowerCase());
+    variants.set(name, profiles);
+  }
+  return kernels.flatMap((kernel) => [kernel, ...(variants.get(kernel.replace(/_image(?:_linear)?$/, '')) ?? [])
+    .map((profile) => `${kernel}_${profile}`)]);
 }
 
 /**

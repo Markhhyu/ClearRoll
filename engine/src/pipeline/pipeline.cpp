@@ -301,7 +301,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
                             params_.film_render.fuji_fourth_layer))
             return false;
         baked_.tc_lut_side = side;
-        baked_.tc_lut = gpu_->upload_persistent_f32(lut->data(), lut->size(), error);
+        baked_.tc_lut = gpu_->upload_lut_2d(lut->data(), lut->size(), uint32_t(side), error);
         if (!baked_.tc_lut) return false;
         tc_lut_host_ = *lut;
     }
@@ -596,8 +596,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
         if (!cache_->minilab().load(film.info.stock, print.info.stock,
                                     params_.io.output_color_space, table, error)) return false;
         if (table.side) {
-            minilab_table_ = gpu_->upload_persistent(table.values.data(),
-                                                     table.values.size() * sizeof(float), error);
+            minilab_table_ = gpu_->upload_lut_3d(table.values.data(), table.values.size(), table.side, error);
             if (!minilab_table_) return false;
             minilab_side_ = table.side;
             std::copy(table.lo, table.lo + 3, minilab_lo_);
@@ -1381,7 +1380,8 @@ bool Pipeline::node_upsample(const Image& in, Image& out, std::string& error) {
                         in.pixels(), error)) return false;
     if (!alloc_like(in, out, error)) return false;
     const uint32_t meta[2] = {uint32_t(baked_.tc_lut_side), uint32_t(in.pixels())};
-    return gpu_->dispatch("spk_lut2d_cubic",
+    const char* kernel = gpu_->is_sampled_lut(baked_.tc_lut.get()) ? "spk_lut2d_cubic_image" : "spk_lut2d_cubic";
+    return gpu_->dispatch(kernel,
                           {gpu::Arg::buf(tc.buf), gpu::Arg::buf(b), gpu::Arg::buf(baked_.tc_lut),
                            gpu::Arg::inline_bytes(meta, 2), gpu::Arg::buf(out.buf)},
                           in.pixels(), error);
@@ -1394,7 +1394,8 @@ bool Pipeline::node_upsample_expose(const Image& in, Image& out, std::string& er
     // Exposure compensation is scalar before per-pixel irradiance reciprocity.
     const float gain = float(std::pow(2.0, params_.camera.exposure_compensation_ev));
     const uint32_t meta[2] = {uint32_t(baked_.tc_lut_side), uint32_t(in.pixels())};
-    if (!gpu_->dispatch("spk_upsample_expose",
+    const char* kernel = gpu_->is_sampled_lut(baked_.tc_lut.get()) ? "spk_upsample_expose_image" : "spk_upsample_expose";
+    if (!gpu_->dispatch(kernel,
                         {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.tc_b_matrix),
                          gpu::Arg::buf(baked_.tc_lut), gpu::Arg::inline_bytes(&gain, 1),
                          gpu::Arg::inline_bytes(meta, 2), gpu::Arg::buf(out.buf)},
@@ -4165,7 +4166,8 @@ bool Pipeline::node_minilab(const Image& in, Image& out, std::string& error) {
     const uint32_t meta[4] = {uint32_t(in.pixels()), nl, uint32_t(di_.curve.k), minilab_side_};
     float ep[6] = {1, 1, 1, 0, 0, 0};
     if (!minilab_enlarger(ep, error)) return false;
-    return gpu_->dispatch("spk_minilab",
+    const char* kernel = gpu_->is_sampled_lut(minilab_table_.get()) ? "spk_minilab_image" : "spk_minilab";
+    return gpu_->dispatch(kernel,
                           {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.di_chd),
                            gpu::Arg::buf(baked_.di_zero_base), gpu::Arg::buf(baked_.di_ixs),
                            gpu::Arg::inline_bytes(ep, 6), gpu::Arg::inline_bytes(meta, 4),

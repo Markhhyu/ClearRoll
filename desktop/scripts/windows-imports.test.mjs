@@ -258,6 +258,8 @@ test('registeredVulkanKernels and verifyVulkanShaders catch missing or corrupt S
   const kernels = registeredVulkanKernels(vulkanSource);
   assert.ok(kernels.length > 50, `expected > 50 kernels, got ${kernels.length}`);
   assert.ok(kernels.includes('spk_scanner_backend'));
+  assert.ok(kernels.includes('spk_minilab_image_linear_push'));
+  assert.ok(kernels.includes('spk_view_grade_compact'));
 
   const validSpv = Buffer.alloc(20);
   validSpv.writeUInt32LE(0x07230203, 0);
@@ -274,9 +276,10 @@ test('registeredVulkanKernels and verifyVulkanShaders catch missing or corrupt S
     assert.deepEqual(ok.invalid, []);
 
     rmSync(join(vulkanDir, 'spk_scanner_backend.spv'));
+    rmSync(join(vulkanDir, 'spk_scanner_backend_push.spv'));
     writeFileSync(join(vulkanDir, 'spk_view_pack.spv'), Buffer.from('not-spirv'));
     const bad = verifyVulkanShaders(vulkanDir, vulkanSource);
-    assert.deepEqual(bad.missing, ['spk_scanner_backend.spv']);
+    assert.deepEqual(bad.missing, ['spk_scanner_backend.spv', 'spk_scanner_backend_push.spv']);
     assert.equal(bad.invalid.length, 1);
     assert.ok(bad.invalid[0].startsWith('spk_view_pack.spv'));
   });

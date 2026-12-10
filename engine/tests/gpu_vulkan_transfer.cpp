@@ -702,7 +702,13 @@ int main(int argc, char** argv) {
     std::string error;
     std::unique_ptr<Gpu> gpu(Gpu::create_vulkan(std::string(argv[1]) + "/vulkan", error));
     if (!gpu) { std::fprintf(stderr, "Vulkan device: %s\n", error.c_str()); return 1; }
-    std::printf("Vulkan device: %s\n", gpu->device_name().c_str());
+    const char* version = gpu->vulkan_api_version();
+    const char* requested = std::getenv("SPEKTRAFILM_VULKAN_API");
+    if (!version || (requested && std::strcmp(requested, "auto") != 0 && std::strcmp(requested, version) != 0)) {
+        std::fprintf(stderr, "Unexpected negotiated Vulkan API: %s\n", version ? version : "missing");
+        return 1;
+    }
+    std::printf("Vulkan %s device: %s\n", version, gpu->device_name().c_str());
     if (!check_ranges(gpu.get(), error) || !check_compute_transfers(gpu.get(), error) ||
         !check_pool_lifetimes(gpu.get(), error) ||
         !check_persistent_promotion(gpu.get(), std::string(argv[1]) + "/vulkan", error) ||

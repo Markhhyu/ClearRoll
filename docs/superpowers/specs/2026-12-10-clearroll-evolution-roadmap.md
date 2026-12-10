@@ -173,7 +173,7 @@ flowchart TD
 | `WP-1F` | P1 | `[x] 已完成` | 统一作品准备边界 + 修试片台漏消除 + 显影画布软打样 | `feat/recipe-prep-boundary-and-live-softproof` | 2026-12-10 | 红→绿 5 新单测 + `npm run check`（916 passed / 2 skipped）+ `build:agent` + Playwright E2E 25/25（含 `soft-proof.spec.ts` 零 Sidecar 变更）+ 真机 Vulkan `host_soft_proof.py`（sRGB 主画布软打样 == `render_proof` == 导出 TIFF8，最大码值差 `0`，5 色域全绿）+ 宿主 CTest 26/26 全绿 |
 | `WP-1G` | P1 | `[x] 已完成` | 协议 / MCP 版本 / 文档漂移与零引用依赖清理 | `chore/sync-protocol-mcp-and-deps` | 2026-12-10 | 红→绿 3 项回归单测 + `npm run check`（895 passed, 2 skipped）+ `npm run build:agent` + 实测 `agent.mjs` MCP `serverInfo.version === 3.5.0` + `check-versions` / `check-hygiene` 全绿 |
 | `WP-2A` | P2 | `[x] 已完成` | `Schema SSOT` 代码生成骨架 + 4 段 P95 性能仪表盘 | `arch/schema-ssot-and-e2e-telemetry` | 2026-12-10 | Schema 枚举漂移红→绿，前端 921 项、Rust 106 项、CTest 83/83、公开上游对照 22/22；隔离运行 NSIS 包内应用，RTX 4070 Laptop 渲染 7028×4688 ARW，20 个 Live 样本 T1/T2/T3/T4 P95 为 32.40/7.05/129.87/2.40 ms |
-| `WP-2B` | P2 | `[ ] 待开工` | Vulkan 1.2 硬件加速底座（PushConstants / VkImage LUT / AsyncStaging） | — | — | — |
+| `WP-2B` | P2 | `[x] 已完成` | Vulkan 1.2 硬件加速底座（PushConstants / VkImage LUT / AsyncStaging） | `arch/vulkan12-push-constants-and-image-luts` | 2026-12-10 | Windows CTest 84/84，Vulkan 1.0/1.2 各通过上游 22/22；33 MP 原尺寸 RGBA16 差 0 码值；同机 Live 整帧 P95 下降 5.51%，T2 P95 下降 1.74% |
 | `WP-2C` | P2 | `[ ] 待开工` | 单源着色器（Slang/naga）+ WebGPU 实时 Layer 2 + PV2 线性蒙版 + OS ICC 3D LUT | — | — | — |
 | `WP-2D` | P2 | `[ ] 待开工` | 声明式 `RenderGraph` + 拆 `pipeline/engine` + 颗粒绝对坐标化 + `FrameSink` | — | — | — |
 | `WP-2E` | P2 | `[ ] 待开工` | 1600 px 全局代理 + 100% 视口 ROI 局部渲染 + 节点级自动缓存 | — | — | — |
@@ -320,7 +320,9 @@ flowchart TD
 
 ---
 
-### `WP-2B` — 引擎硬件加速底座：Vulkan 1.2 微架构升级
+### `WP-2B` — 引擎硬件加速底座：Vulkan 1.2 微架构升级 ✅ 已完成
+
+> **完成记录**：2026-12-10，RTX 4070 Laptop 使用同一桌面包与 7028×4688 Sony ARW，预热后按 A/B/A/B 采集，每侧 42 个 Live 样本。整帧 P95 379.20 → 358.30 ms，T2 P95 180.27 → 177.14 ms，T3 P95 120.23 → 129.26 ms。原尺寸宿主往返平均 741.89 → 734.85 ms，T2 平均 712.87 → 706.26 ms（每侧 2 次）。光学与 Minilab 的原尺寸 RGBA16 在两个 Vulkan 档位和 WP-2A 基线之间逐值一致。两档各通过上游 22/22（按容差比较的用例最大浮点误差 2.39e-5），Windows CTest 84/84。
 
 - **分支**：`arch/vulkan12-push-constants-and-image-luts`
 - **前置**：`WP-1A`

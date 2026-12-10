@@ -231,6 +231,7 @@ public:
     static Gpu* create_vulkan(const std::string& shader_dir, std::string& error);
 
     virtual std::string device_name() const = 0;
+    virtual const char* vulkan_api_version() const noexcept { return nullptr; }
     // Capacity of the discrete device-local heap, not free VRAM or a
     // per-process driver budget. Zero means unavailable/shared memory.
     virtual uint64_t device_heap_capacity_bytes() const { return 0; }
@@ -273,6 +274,15 @@ public:
     virtual BufferRef upload_persistent(const void* data, size_t bytes, std::string& error) = 0;
     virtual BufferRef upload_persistent_f32(const double* data, size_t count, std::string& error) = 0;
     virtual BufferRef upload_persistent_u32(const uint32_t* data, size_t count, std::string& error) = 0;
+    // LUTs may live in immutable sampled images. Other backends retain the
+    // original interleaved float buffer layout.
+    virtual BufferRef upload_lut_2d(const double* data, size_t count, uint32_t, std::string& error) {
+        return upload_persistent_f32(data, count, error);
+    }
+    virtual BufferRef upload_lut_3d(const float* data, size_t count, uint32_t, std::string& error) {
+        return upload_persistent(data, count * sizeof(float), error);
+    }
+    virtual bool is_sampled_lut(Buffer*) const { return false; }
 
     // Optional ownership transfer for a finished temporary plane. The caller
     // has flushed and still holds its BufferRef. Success changes only the

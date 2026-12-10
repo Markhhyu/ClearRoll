@@ -326,6 +326,10 @@ Desktop `render_view` supports per-frame timing correlation with `trace_id`.
 The additive reply fields and host memory counters are documented in the
 [host protocol](desktop/HOST-PROTOCOL.md#render-timing-trace_id).
 
+The Vulkan backend reports its negotiated execution profile through
+`capabilities.backend.vulkan_api_version`. Both profiles expose the same
+session and rendering contract. See the [host lifecycle protocol](desktop/HOST-PROTOCOL.md#lifecycle).
+
 The frontend needs three resolution tiers, not two: a live-edit tier for
 slider drag, a preview tier large enough to actually judge grain/halation
 (per §4's finding — both are invisible at small scale, so "preview" must be

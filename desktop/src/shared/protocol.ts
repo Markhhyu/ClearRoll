@@ -85,6 +85,7 @@ export interface Capabilities {
     spectral?: string;
     gpu?: string;
     gpu_available?: boolean;
+    vulkan_api_version?: '1.0' | '1.2';
     render_core?: string;
     unsupported_features?: string[];
     [k: string]: unknown;
