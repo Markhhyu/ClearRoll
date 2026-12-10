@@ -59,6 +59,10 @@
 #include "shm_ring.hpp"
 #include "output.hpp"
 #include "platform.hpp"
+
+#ifdef SPK_LAYER2_SPIKE
+int run_layer2_spike(const std::string& shaders);
+#endif
 #include "spektrafilm/spk_engine.h"
 #include "pipeline/view.hpp"
 #include "residency.hpp"
@@ -4285,6 +4289,10 @@ void usage() {
 int main(int argc, char** argv) {
     set_binary_stdio();
     const std::vector<std::string> args = utf8_args(argc, argv);
+#ifdef SPK_LAYER2_SPIKE
+    if (args.size() == 3 && args[1] == "--layer2-spike")
+        return run_layer2_spike(args[2]);
+#endif
     std::string resources;
     for (size_t i = 1; i < args.size(); ++i) {
         const std::string& a = args[i];

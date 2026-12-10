@@ -224,6 +224,10 @@ constexpr KernelSpec kKernels[] = {
 
 const KernelSpec* find_kernel(const char* name) {
     if (!name) return nullptr;
+#ifdef SPK_LAYER2_SPIKE
+    static constexpr KernelSpec layer2_spike{"spk_layer2_spike", 4, 64};
+    if (std::strcmp(layer2_spike.name, name) == 0) return &layer2_spike;
+#endif
     for (const auto& spec : kKernels) if (std::strcmp(spec.name, name) == 0) return &spec;
     return nullptr;
 }
