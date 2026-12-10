@@ -3,6 +3,25 @@
 #include "image.hpp"
 
 namespace spk::view {
+struct GeometryStep {
+    uint32_t width, height, turns, flips;
+    std::array<float, 7> parameters;
+};
+
+struct GeometryPlan {
+    uint32_t width, height;
+    std::vector<GeometryStep> steps;
+};
+
+struct PackedLocalLayers {
+    std::vector<float> layers;
+    std::vector<float> masks;
+};
+
+// Shared by the native view and the WebGPU viewport plan.
+GeometryPlan prepare_geometry(uint32_t width, uint32_t height, const Request& request);
+PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& layers);
+
 // The engine owns both input and transform data. This routine never uploads an
 // image: only uniforms, the curve LUT and small colour-management tables.
 // PV1 accepts packed RGBA16 (c=2) or encoded RGB float32 (c=3) for No Film.

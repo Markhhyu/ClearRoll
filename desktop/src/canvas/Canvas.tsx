@@ -46,6 +46,7 @@ import {
 import { draggedPlacement, pairAspect, pairRects, PAIR_SIDES, PLACEMENT_DEFAULT, zoomedPlacement, type PairPlacement, type PairRect, type PairSide } from '@shared/pair';
 import { createCanvasRenderer, type CanvasRenderer } from './renderer';
 import type { DrawState } from './glRenderer';
+import type { LinearPreview } from './linearPreview';
 import { useFramePaperStyle } from '../state/borders';
 import { frameImages } from '../state/frames';
 import { libraryStore } from '../state/library';
@@ -65,6 +66,9 @@ import {
   noteDisplaySpace,
   noteTextureLimit,
   notePreviewDrawn,
+  linearGradeActive,
+  linearViewportRequest,
+  registerLinearViewport,
   pickNeutralAt,
   rejectAutoLevel,
   resolveAutoLevel,
@@ -92,7 +96,8 @@ import { BrushMaskOverlay } from './BrushMaskOverlay';
 import { RetouchOverlay } from './RetouchOverlay';
 import { clampZoom } from '@shared/zoom';
 import { alignLayoutToTexture, cardStrips, computeLayout, type Layout } from './layout';
-import { recordCanvasDraw, recordHistogramSource, recordRenderer } from '../state/telemetry';
+import { recordCanvasDraw, recordHistogramSource, recordLinearPreview, recordRenderer } from '../state/telemetry';
+import { hostPort } from '../ports/host';
 import { platform } from '../platform';
 import { resolveCanvasSurround, resolveCanvasSurroundCss } from '@shared/theme';
 
@@ -115,6 +120,8 @@ export function Canvas() {
   const [straightenLine, setStraightenLine] = useState<{ from: Point; to: Point } | null>(null);
   const [pairMenu, setPairMenu] = useState<{ x: number; y: number; side: PairSide } | null>(null);
   const uploaded = useRef({ print: null as unknown, original: null as unknown });
+  const drawState = useRef<DrawState | null>(null);
+  const draftForFrame = useRef<unknown>(null);
   /** The last Crop ▸ Auto level request this canvas answered. */
   const autoLevelSeen = useRef(0);
   // Pan fires at pointer rate; the store only needs the latest centre per
@@ -475,6 +482,7 @@ export function Canvas() {
     }
     ensureUploaded(r);
     if (!layout) {
+      drawState.current = null;
       r.clear(vw, vh, surround);
       return;
     }
@@ -490,10 +498,60 @@ export function Canvas() {
       split: comparePosition,
       surround,
     };
+    drawState.current = state;
+    if (draftForFrame.current && draftForFrame.current === frameImages.print && state.compare === 0 && !cropping) return;
+    draftForFrame.current = null;
     r.draw(state);
     recordCanvasDraw();
     notePreviewDrawn(state.compare !== 2);
   }, [rendererReady, imageVersion, displaySpace, surround, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    const request = linearViewportRequest();
+    const host = hostPort();
+    if (!renderer?.prepareLinearPreview || !renderer.drawLinearPreview || !request || !host.prepareLinearPreview) return;
+    let cancelled = false;
+    let draft: LinearPreview | undefined;
+    let unregister: (() => void) | undefined;
+    const current = () => !cancelled && rendererRef.current === renderer && request.current();
+    // Let the normal first-frame and quiet-window full render settle before
+    // reserving WebGPU buffers for an interactive edit.
+    const timer = setTimeout(() => {
+      if (!current()) return;
+      void host.prepareLinearPreview!(request.session, request.options, current).then(async (input) => {
+        if (!current()) return;
+        const prepared = await renderer.prepareLinearPreview!(input);
+        if (!current()) {
+          prepared.destroy();
+          return;
+        }
+        draft = prepared;
+        recordLinearPreview({ width: prepared.texture.width, height: prepared.texture.height, bytes: prepared.allocatedBytes });
+        unregister = registerLinearViewport(request, (grade, inputAt) => {
+          const state = drawState.current;
+          if (!state || state.compare !== 0 || !current()) return false;
+          if (!renderer.drawLinearPreview!(state, prepared, grade, request.options.geometry)) return false;
+          draftForFrame.current = frameImages.print;
+          recordCanvasDraw();
+          recordLinearPreview({ inputAt });
+          return true;
+        }, async () => ({
+          width: prepared.texture.width, height: prepared.texture.height, format: 'rgba16',
+          colorSpace: prepared.display, data: await prepared.readPixels(),
+        }));
+      }).catch((error: unknown) => {
+        if (current()) platform().log('warn', `Linear preview unavailable: ${String(error)}`);
+      });
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      unregister?.();
+      draft?.destroy();
+      if (draft) recordLinearPreview(null);
+    };
+  }, [rendererReady, imageVersion, engineSession, displaySpace, comparing, showingOriginal, cropping, exportOpen, view.fit]);
 
   // The output, small: navigator and histogram (the canvas's frame, trap 33).
   useEffect(() => {
@@ -505,7 +563,7 @@ export function Canvas() {
     }
     let cancelled = false;
     const t = setTimeout(() => {
-      if (cancelled || rendererRef.current !== r) return;
+      if (cancelled || rendererRef.current !== r || linearGradeActive()) return;
       const wantPixels = exportOpen || hasOutputSubscribers();
       if (!wantPixels && !histogramVisible) {
         publishOutput(null);

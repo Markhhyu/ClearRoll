@@ -6,6 +6,8 @@ import { previewSpace } from '../image/colorSpace';
 import { processedImageMap, type DrawState } from './glRenderer';
 import type { Histogram } from './histogram-core';
 import type { CanvasRenderer } from './renderer';
+import { LinearPreview } from './linearPreview';
+import type { LinearPreviewInput } from '@shared/linearViewport';
 import {
   GPU_BUFFER_USAGE,
   GPU_MAP_MODE,
@@ -13,6 +15,7 @@ import {
   type GpuBindGroupLayoutLike,
   type GpuBindGroupLike,
   type GpuBufferLike,
+  type GpuCommandEncoderLike,
   type GpuCanvasConfigurationLike,
   type GpuCanvasContextLike,
   type GpuComputePipelineLike,
@@ -461,6 +464,7 @@ export class WebGPURenderer implements CanvasRenderer {
   private curvesTex: GpuTextureLike;
 
   private bindGroup: GpuBindGroupLike | null = null;
+  private draftBindGroup: { texture: GpuTextureLike; original: GpuTextureLike | null; bindings: GpuBindGroupLike } | null = null;
   private offscreenTex: GpuTextureLike | null = null;
   private offscreenSize = { width: 0, height: 0 };
   private stagingBuffer: GpuBufferLike | null = null;
@@ -868,21 +872,23 @@ export class WebGPURenderer implements CanvasRenderer {
     );
   }
 
-  private ensureBindGroup(): GpuBindGroupLike {
-    if (this.bindGroup) return this.bindGroup;
-    this.bindGroup = this.device.createBindGroup({
+  private imageBindGroup(image16: GpuTextureLike | null): GpuBindGroupLike {
+    return this.device.createBindGroup({
       layout: this.bindGroupLayout,
       entries: [
         { binding: 0, resource: { buffer: this.uniformBuffer } },
         { binding: 1, resource: this.sampler },
         { binding: 2, resource: (this.imageTex ?? this.dummyRgba8).createView() },
         { binding: 3, resource: (this.originalTex ?? this.dummyRgba8).createView() },
-        { binding: 4, resource: (this.image16Tex ?? this.dummyRgba16).createView() },
+        { binding: 4, resource: (image16 ?? this.dummyRgba16).createView() },
         { binding: 5, resource: (this.original16Tex ?? this.dummyRgba16).createView() },
         { binding: 6, resource: this.curvesTex.createView() },
       ],
     });
-    return this.bindGroup;
+  }
+
+  private ensureBindGroup(): GpuBindGroupLike {
+    return this.bindGroup ??= this.imageBindGroup(this.image16Tex);
   }
 
   clear(_width: number, _height: number, surround: number): void {
@@ -901,17 +907,19 @@ export class WebGPURenderer implements CanvasRenderer {
     this.device.queue.submit([enc.finish()]);
   }
 
-  private writeStateUniforms(s: DrawState, offscreen: boolean): void {
-    this.setCurves(s.adjustments);
+  private writeStateUniforms(s: DrawState, offscreen: boolean,
+                             draft?: Pick<RgbaImage, 'colorSpace' | 'processedGeometry'>): void {
+    if (!draft) this.setCurves(s.adjustments);
+    const info = draft ?? this.imageInfo;
     const data = packUniforms(s, {
       offscreen,
-      hasImage: this.hasImage,
+      hasImage: !!draft || this.hasImage,
       hasOriginal: this.hasOriginal,
-      imageWide: this.imageWide,
+      imageWide: !!draft || this.imageWide,
       originalWide: this.originalWide,
-      imageProcessed: !!this.imageInfo?.processedGeometry,
-      imageMap: processedImageMap(this.imageInfo?.processedGeometry, s.sourceSize),
-      imageSpace: previewSpace(this.imageInfo?.colorSpace),
+      imageProcessed: !!info?.processedGeometry,
+      imageMap: processedImageMap(info?.processedGeometry, s.sourceSize),
+      imageSpace: previewSpace(info?.colorSpace),
       originalSpace: this.originalSpace,
       outputSpace: this.displaySpace,
       hdrExtended: !offscreen && this.displayPrecision === 'float16' && this.hdrMode === 'extended',
@@ -922,9 +930,38 @@ export class WebGPURenderer implements CanvasRenderer {
   draw(s: DrawState): void {
     if (this.destroyed || this.deviceLost) return;
     this.writeStateUniforms(s, false);
-    const bg = this.ensureBindGroup();
-    const target = this.ctx.getCurrentTexture();
     const enc = this.device.createCommandEncoder();
+    this.encodeCanvas(enc, s, this.ensureBindGroup());
+    this.device.queue.submit([enc.finish()]);
+  }
+
+  async prepareLinearPreview(input: LinearPreviewInput): Promise<LinearPreview> {
+    if (this.destroyed || this.deviceLost) throw new Error('WebGPU device is unavailable');
+    const draft = await LinearPreview.create(this.device, input);
+    if (this.destroyed || this.deviceLost) {
+      draft.destroy();
+      throw new Error('WebGPU device is unavailable');
+    }
+    return draft;
+  }
+
+  drawLinearPreview(s: DrawState, draft: LinearPreview, grade: Adjustments,
+                    geometry: NonNullable<RgbaImage['processedGeometry']>): boolean {
+    if (this.destroyed || this.deviceLost) return false;
+    const enc = this.device.createCommandEncoder();
+    draft.encode(enc, grade);
+    this.writeStateUniforms(s, false, { colorSpace: draft.display, processedGeometry: geometry });
+    const original = this.original16Tex ?? this.originalTex;
+    if (this.draftBindGroup?.texture !== draft.texture || this.draftBindGroup.original !== original) {
+      this.draftBindGroup = { texture: draft.texture, original, bindings: this.imageBindGroup(draft.texture) };
+    }
+    this.encodeCanvas(enc, s, this.draftBindGroup.bindings);
+    this.device.queue.submit([enc.finish()]);
+    return true;
+  }
+
+  private encodeCanvas(enc: GpuCommandEncoderLike, s: DrawState, bg: GpuBindGroupLike): void {
+    const target = this.ctx.getCurrentTexture();
     const pass = enc.beginRenderPass({
       colorAttachments: [{
         view: target.createView(),
@@ -937,7 +974,6 @@ export class WebGPURenderer implements CanvasRenderer {
     pass.setBindGroup(0, bg);
     pass.draw(6, 1, 0, 0);
     pass.end();
-    this.device.queue.submit([enc.finish()]);
   }
 
   private ensureHistogramPipeline(): boolean {

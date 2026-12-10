@@ -283,6 +283,15 @@ The method is listed in `hello.methods` when the PV2 shaders are installed.
 It accepts a single-photo live recipe and bounds the payload to one default
 WebGPU storage binding. [WebGPU resource limits](https://www.w3.org/TR/webgpu/#dom-supported-limits-maxstoragebufferbindingsize)
 
+`prepare_linear_view` accepts the same live recipe plus `print_width` and
+`print_height` from the snapshot. The reply echoes the generation and supplies
+output dimensions, geometry steps in execution order, and the native target
+matrix and CAM16-UCS parameters for sRGB or Display P3. The binary payload
+contains the little-endian float32 `C_max` table, then packed local layers
+with 24 four-byte words per layer, then mask planes. `cmax_bytes`, `layer_bytes`
+and `mask_bytes` delimit the sections. The native view and the viewport plan
+share geometry rounding and mask preparation.
+
 #### Per-frame film bypass (`no_film`, 2026-10-28)
 
 `hello.frame_options` includes `"no-film"` for export/proof.

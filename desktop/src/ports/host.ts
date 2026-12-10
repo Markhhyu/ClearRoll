@@ -9,6 +9,7 @@
 import type { Adjustments } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
+import type { LinearPreviewInput } from '@shared/linearViewport';
 import type { HalfFramePair } from '@shared/pair';
 import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RenderTrace, RetouchApplyResult, RetouchSyncResult, TargetColorSpace, Tier, WireParams } from '@shared/protocol';
 
@@ -81,6 +82,7 @@ export interface HostPort {
   close(session: string): Promise<void>;
   render(session: string, tier: Tier, opts?: RenderOptions): Promise<RenderReply>;
   renderView(session: string, tier: Tier, opts: RenderViewOptions): Promise<RenderReply>;
+  prepareLinearPreview?(session: string, opts: RenderViewOptions, isCurrent: () => boolean): Promise<LinearPreviewInput>;
   renderSource(session: string, opts: { long_edge: number; display: DisplaySpace; generation: number }): Promise<HostImage>;
   updatePair(session: string, pair: HalfFramePair, params: WireParams, processVersion?: number): Promise<OpenResult>;
   setParams(session: string, delta: WireParams): Promise<WireParams>;

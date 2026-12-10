@@ -367,6 +367,31 @@ export interface LinearPrintResult {
   process_version: 2;
 }
 
+export interface LinearViewPlanResult {
+  width: number;
+  height: number;
+  generation: number;
+  geometry: Array<{ width: number; height: number; turns: number; flips: number; parameters: number[] }>;
+  transform: {
+    target_cctf_mode: 0;
+    target_color_space: 'sRGB' | 'Display P3';
+    matrix: number[];
+    gamut_compress: {
+      algorithm: 'cam16ucs';
+      m_to_xyz: number[];
+      m_to_rgb: number[];
+      k: number[];
+      cmax_rows: number;
+      cmax_cols: number;
+      lightness_compression_active: boolean;
+    };
+  };
+  cmax_bytes: number;
+  layer_count: number;
+  layer_bytes: number;
+  mask_bytes: number;
+}
+
 /** File-resolution processing and selected-depth quantisation precede the
  * GPU proof downsample. The payload contains only display-ready RGBA8. */
 export interface RenderProofResult {

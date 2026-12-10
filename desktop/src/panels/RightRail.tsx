@@ -10,6 +10,7 @@ import { INSTANT_PAPER_GROUPS, instantFrameFamily, instantPaperStyle } from '@sh
 import { usePaperStyles } from '../state/borders';
 import { isChinese, t, tz } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
+import { commitLinearAdjustment, previewLinearAdjustment } from '../state/session';
 import { commitAdjustments, editRadialMask, editBrushMask, cameraParams, cameraExposureBaseline, cameraExposureTotal, setCameraMetering, setCameraExposureTotal, resetCameraExposure, pairFocus, shownAdjustments, shownDecode as selectedDecode, updatePair, canPickNeutral, currentPlacementWindow, hostRedecodes, placeScene, placementReady, resetScenePlacement, sessionStore, setAdjustments, setDecode, setFrameBorder, setFilmFrame, setFilmSide, setPages, setParams, setSideLengthMM, startNeutralPick, zoomTo, useSession } from '../state/session';
 import { settingsStore, useSettings } from '../state/settings';
 import { InstantCaptionEditor } from './InstantCaptionEditor';
@@ -79,7 +80,7 @@ import {
   type SideUnit,
   aeMethodOf,
 } from '@shared/params';
-import { type ColorZone, type CurveChannel, CURVE_CHANNELS, curveTables, isNeutral } from '@shared/adjustments';
+import { type Adjustments, type ColorZone, type CurveChannel, CURVE_CHANNELS, curveTables, isNeutral } from '@shared/adjustments';
 import {
   brushSliderToRadius,
   createLocalAdjustment,
@@ -1170,12 +1171,20 @@ function ScanSection() {
   );
 }
 
+function gradeSlider(update: (a: Adjustments, value: number) => Adjustments) {
+  return {
+    onChange: (value: number) => setAdjustments((a) => update(a, value), { full: false }),
+    onPreview: (value: number, at: number) => previewLinearAdjustment((a) => update(a, value), at),
+    onCommit: (value: number) => commitLinearAdjustment((a) => update(a, value)),
+  };
+}
+
 function WhiteBalanceSection() {
   const a = useSession(shownAdjustments);
   return (
     <Section id="wb2" title={t('sectionWhiteBalance')} help={t('statusRightRailWBScope')} onReset={() => setAdjustments((q) => ({ ...q, temperature: 0, tint: 0 }))} resetHelp={t('helpReset')}>
-      <ScrubSlider label={tz('Temp.', '色温偏移')} value={a.temperature} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#5d7de8,#bbb,#e8c04e)" onChange={(v) => setAdjustments((q) => ({ ...q, temperature: v }), { full: false })} onCommit={commitAdjustments} />
-      <ScrubSlider label={tz('Tint', '色调偏移')} value={a.tint} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#62c462,#bbb,#d05bd0)" onChange={(v) => setAdjustments((q) => ({ ...q, tint: v }), { full: false })} onCommit={commitAdjustments} />
+      <ScrubSlider label={tz('Temp.', '色温偏移')} value={a.temperature} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#5d7de8,#bbb,#e8c04e)" {...gradeSlider((q, v) => ({ ...q, temperature: v }))} />
+      <ScrubSlider label={tz('Tint', '色调偏移')} value={a.tint} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#62c462,#bbb,#d05bd0)" {...gradeSlider((q, v) => ({ ...q, tint: v }))} />
     </Section>
   );
 }
@@ -1183,7 +1192,7 @@ function WhiteBalanceSection() {
 function ExposureSection() {
   const a = useSession(shownAdjustments);
   const row = (label: string, key: 'exposure' | 'contrast' | 'brightness' | 'saturation' | 'highlights' | 'shadows' | 'blackPoint' | 'whitePoint', range: [number, number], digits: number, snap: number) => (
-    <ScrubSlider key={key} label={label} value={a[key]} range={range} snap={snap} format={signed(digits)} onChange={(v) => setAdjustments((q) => ({ ...q, [key]: v }), { full: false })} onCommit={commitAdjustments} testId={'adj-' + key} />
+    <ScrubSlider key={key} label={label} value={a[key]} range={range} snap={snap} format={signed(digits)} {...gradeSlider((q, v) => ({ ...q, [key]: v }))} testId={'adj-' + key} />
   );
   return (
     <Section
@@ -1200,7 +1209,7 @@ function ExposureSection() {
       {row(t('exposureShadows'), 'shadows', [-100, 100], 0, 5)}
       {row(t('exposureBlackPoint'), 'blackPoint', [0, 50], 0, 1)}
       {row(t('exposureWhitePoint'), 'whitePoint', [0, 50], 0, 1)}
-      <ScrubSlider label={t('cameraVignetting')} value={a.vignette.amount} range={[-100, 100]} snap={5} format={signed(0)} onChange={(v) => setAdjustments((q) => ({ ...q, vignette: { ...q.vignette, amount: v } }), { full: false })} onCommit={commitAdjustments} />
+      <ScrubSlider label={t('cameraVignetting')} value={a.vignette.amount} range={[-100, 100]} snap={5} format={signed(0)} {...gradeSlider((q, v) => ({ ...q, vignette: { ...q.vignette, amount: v } }))} />
     </Section>
   );
 }
@@ -1288,11 +1297,10 @@ function ColorBalanceSection() {
   const cb = useSession((s) => shownAdjustments(s).colorBalance);
   const [zone, setZone] = useState<(typeof ZONES)[number]['key']>('master');
   const z = cb[zone];
+  const updateZone = (q: Adjustments, patch: Partial<ColorZone>) =>
+    ({ ...q, colorBalance: { ...q.colorBalance, [zone]: { ...q.colorBalance[zone], ...patch } } });
   const setZ = (patch: Partial<ColorZone>, coalesce = false) =>
-    setAdjustments(
-      (q) => ({ ...q, colorBalance: { ...q.colorBalance, [zone]: { ...q.colorBalance[zone], ...patch } } }),
-      { full: false, ...(coalesce ? { coalesce: true } : {}) },
-    );
+    setAdjustments((q) => updateZone(q, patch), { full: false, ...(coalesce ? { coalesce: true } : {}) });
   return (
     <Section
       id="colorbalance"
@@ -1308,9 +1316,9 @@ function ColorBalanceSection() {
         ))}
       </div>
       <HueWheel zone={z} onChange={setZ} onCommit={commitAdjustments} />
-      <ScrubSlider label={tz('Hue', '色相')} value={z.hue} range={[0, 360]} snap={15} format={(v) => v.toFixed(0) + '°'} gradient="linear-gradient(90deg,#e8524e,#e8c04e,#62c462,#4ec0e8,#5d7de8,#d05bd0,#e8524e)" onChange={(v) => setZ({ hue: v })} onCommit={commitAdjustments} />
-      <ScrubSlider label={t('exposureSaturation')} value={z.saturation} range={[0, 1]} snap={0.05} onChange={(v) => setZ({ saturation: v })} onCommit={commitAdjustments} />
-      <ScrubSlider label={tz('Luminance', '亮度')} value={z.luminance} range={[-1, 1]} snap={0.05} format={signed(2)} onChange={(v) => setZ({ luminance: v })} onCommit={commitAdjustments} />
+      <ScrubSlider label={tz('Hue', '色相')} value={z.hue} range={[0, 360]} snap={15} format={(v) => v.toFixed(0) + '°'} gradient="linear-gradient(90deg,#e8524e,#e8c04e,#62c462,#4ec0e8,#5d7de8,#d05bd0,#e8524e)" {...gradeSlider((q, v) => updateZone(q, { hue: v }))} />
+      <ScrubSlider label={t('exposureSaturation')} value={z.saturation} range={[0, 1]} snap={0.05} {...gradeSlider((q, v) => updateZone(q, { saturation: v }))} />
+      <ScrubSlider label={tz('Luminance', '亮度')} value={z.luminance} range={[-1, 1]} snap={0.05} format={signed(2)} {...gradeSlider((q, v) => updateZone(q, { luminance: v }))} />
     </Section>
   );
 }

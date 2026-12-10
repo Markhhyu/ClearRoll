@@ -95,6 +95,8 @@ export interface ScrubSliderProps {
   parse?: (s: string) => number | null;
   onChange: (v: number) => void;
   onCommit?: (v: number) => void;
+  /** Return true when the canvas consumed a pointer update locally. */
+  onPreview?: (v: number, inputAt: number) => boolean;
   disabled?: boolean;
   reason?: string;
   blocked?: [number, number] | null;
@@ -106,16 +108,17 @@ export interface ScrubSliderProps {
 }
 
 export function ScrubSlider(p: ScrubSliderProps) {
-  const { label, sublabel, value, range, zero = 0, snap, format = (v) => v.toFixed(2), onChange, onCommit, disabled, reason, blocked, gradient } = p;
+  const { label, sublabel, value, range, zero = 0, snap, format = (v) => v.toFixed(2), onChange, onCommit, onPreview, disabled, reason, blocked, gradient } = p;
   const track = useRef<HTMLDivElement>(null);
   const [text, setText] = useState<string | null>(null);
+  const [previewValue, setPreviewValue] = useState<number | null>(null);
   const cancelText = useRef(false);
   const drag = useRef<{ x: number; v: number; w: number } | null>(null);
-  const pendingValue = useRef<number | null>(null);
+  const pendingValue = useRef<{ value: number; inputAt: number } | null>(null);
   const rafId = useRef<number | null>(null);
-  const latest = useRef({ onChange, onCommit, value });
+  const latest = useRef({ onChange, onCommit, onPreview, value });
   useEffect(() => {
-    latest.current = { onChange, onCommit, value };
+    latest.current = { onChange, onCommit, onPreview, value: previewValue ?? value };
   });
   useEffect(() => { if (disabled) setText(null); }, [disabled]);
   useEffect(() => () => {
@@ -127,6 +130,16 @@ export function ScrubSlider(p: ScrubSliderProps) {
   }, []);
   const [lo, hi] = range;
   const frac = (v: number) => (clamp(v, lo, hi) - lo) / (hi - lo || 1);
+  const shownValue = previewValue ?? value;
+
+  const changePointer = (next: number, inputAt: number) => {
+    latest.current.value = next;
+    if (latest.current.onPreview?.(next, inputAt)) setPreviewValue(next);
+    else {
+      setPreviewValue(null);
+      latest.current.onChange(next);
+    }
+  };
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (disabled || e.button !== 0) return;
@@ -145,8 +158,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
     drag.current = { x: e.clientX, v: start, w: r.width };
     if (e.detail <= 1) {
       const snapped = snapTo(start, e.shiftKey);
-      latest.current.value = snapped;
-      onChange(snapped);
+      changePointer(snapped, e.timeStamp);
     }
   };
   const snapTo = (v: number, shift: boolean) => {
@@ -159,16 +171,13 @@ export function ScrubSlider(p: ScrubSliderProps) {
     if (!d) return;
     const k = e.altKey ? 0.25 : 1;
     const v = d.v + ((e.clientX - d.x) / d.w) * (hi - lo) * k;
-    pendingValue.current = snapTo(v, e.shiftKey);
+    pendingValue.current = { value: snapTo(v, e.shiftKey), inputAt: e.timeStamp };
     if (rafId.current == null) {
       rafId.current = requestAnimationFrame(() => {
         rafId.current = null;
         const next = pendingValue.current;
         pendingValue.current = null;
-        if (next != null) {
-          latest.current.value = next;
-          latest.current.onChange(next);
-        }
+        if (next) changePointer(next.value, next.inputAt);
       });
     }
   };
@@ -181,13 +190,9 @@ export function ScrubSlider(p: ScrubSliderProps) {
     }
     const pending = pendingValue.current;
     pendingValue.current = null;
-    if (pending != null) {
-      latest.current.value = pending;
-      latest.current.onChange(pending);
-      latest.current.onCommit?.(pending);
-    } else {
-      latest.current.onCommit?.(latest.current.value);
-    }
+    if (pending) changePointer(pending.value, pending.inputAt);
+    latest.current.onCommit?.(latest.current.value);
+    setPreviewValue(null);
   };
 
   const commitText = () => {
@@ -228,18 +233,18 @@ export function ScrubSlider(p: ScrubSliderProps) {
         aria-label={label}
         aria-valuemin={lo}
         aria-valuemax={hi}
-        aria-valuenow={value}
+        aria-valuenow={shownValue}
         aria-disabled={disabled || undefined}
       >
         <div className="track" style={gradient ? { background: gradient, height: 2 } : undefined} />
         {blocked && <div className="blocked" style={{ left: `${frac(blocked[0]) * 100}%`, width: `${(frac(blocked[1]) - frac(blocked[0])) * 100}%` }} />}
         {p.usable?.map(([from, to], i) => <div key={i} className="usable" style={{ left: `${frac(from) * 100}%`, width: `${(frac(to) - frac(from)) * 100}%` }} />)}
         {zero > lo && zero < hi && <div className="zero" style={{ left: `${frac(zero) * 100}%` }} />}
-        <div className="knob" style={{ left: `${frac(value) * 100}%` }} />
+        <div className="knob" style={{ left: `${frac(shownValue) * 100}%` }} />
       </div>
       <input
         className="value-field"
-        value={text ?? format(value)}
+        value={text ?? format(shownValue)}
         disabled={disabled}
         onFocus={(e) => {
           cancelText.current = false;

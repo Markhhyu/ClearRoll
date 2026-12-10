@@ -35,6 +35,7 @@ export function createTauriHostPort(): HostPort {
       const reply = await host().renderView(session, tier, opts);
       return { ...reply, format: reply.format ?? 'rgba8' };
     },
+    prepareLinearPreview: (session, opts, isCurrent) => host().prepareLinearPreview(session, opts, isCurrent),
     async renderSource(session, opts) {
       return image(await host().renderSource(session, opts));
     },

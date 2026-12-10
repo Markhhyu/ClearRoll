@@ -50,6 +50,8 @@ import {
   type WatermarkSettings,
 } from '../export/recipes';
 import { host } from '../host/client';
+import { renderRequestCount } from '../host/tauriTransport';
+import { sampleNextLinearCommit } from '../state/session';
 import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
 import { platform, type TestBridgeLogs } from '../platform';
 import { packPort, type InstalledPack } from '../ports/packs';
@@ -328,6 +330,9 @@ export interface ClearRollTestBridge {
   };
   getState(): ClearRollTestStateSnapshot;
   getFullSidecar(): Sidecar;
+  linearViewportState(): Pick<TelemetrySnapshot, 'linearPreview' | 'linearDrawCount' | 'recentLinearDraws' | 'staleDrops'> & { renderRequests: number };
+  captureLinearViewport(): void;
+  compareLinearViewport(): Promise<{ width: number; height: number; maxCodeDelta: number; meanCodeDelta: number; maxByteDelta: number; changedChannels: number }>;
   getTelemetry(): Promise<{
     telemetry: TelemetrySnapshot;
     hostDiagnostics: unknown;
@@ -735,6 +740,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
   if (!cfg.enabled) return null;
 
   installErrorCapture();
+  let linearSample: Parameters<Parameters<typeof sampleNextLinearCommit>[0]>[0] | undefined;
   const bridge: ClearRollTestBridge = {
     version: 3,
     config: {
@@ -744,6 +750,39 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     },
     getState: buildStateSnapshot,
     getFullSidecar: () => structuredClone(sessionStore.getState().sidecar),
+    linearViewportState() {
+      const { linearPreview, linearDrawCount, recentLinearDraws, staleDrops } = getTelemetrySnapshot();
+      return { linearPreview, linearDrawCount, recentLinearDraws, staleDrops, renderRequests: renderRequestCount() };
+    },
+    captureLinearViewport() {
+      sampleNextLinearCommit((sample) => { linearSample = sample; });
+    },
+    async compareLinearViewport() {
+      const sample = linearSample;
+      linearSample = undefined;
+      const s = sessionStore.getState();
+      if (!sample || s.engineSession !== sample.session) throw new Error('No captured draft for this photo');
+      const draft = await sample.image;
+      const native = await host().renderView(sample.session, 'live', {
+        ...sample.options, format: 'rgba16', adjustments: s.sidecar.adjustments,
+      });
+      if (draft.width !== native.width || draft.height !== native.height || native.format !== 'rgba16') {
+        throw new Error(`Draft ${draft.width}×${draft.height} and host ${native.width}×${native.height} do not match`);
+      }
+      const a = new DataView(draft.data.buffer, draft.data.byteOffset, draft.data.byteLength);
+      const b = new DataView(native.data.buffer, native.data.byteOffset, native.data.byteLength);
+      let maxCodeDelta = 0, maxByteDelta = 0, sum = 0, changedChannels = 0;
+      for (let i = 0; i < a.byteLength; i += 2) {
+        const va = a.getUint16(i, true), vb = b.getUint16(i, true);
+        const delta = Math.abs(va - vb);
+        maxCodeDelta = Math.max(delta, maxCodeDelta);
+        maxByteDelta = Math.max(maxByteDelta, Math.abs(Math.round(va / 257) - Math.round(vb / 257)));
+        sum += delta;
+        if (delta) changedChannels++;
+      }
+      return { width: draft.width, height: draft.height, maxCodeDelta, maxByteDelta,
+        meanCodeDelta: sum / (a.byteLength / 2), changedChannels };
+    },
     async getTelemetry() {
       let memoryReport: Record<string, unknown> | null = null;
       const phase = sessionStore.getState().hostState.phase;

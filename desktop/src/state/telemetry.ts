@@ -42,6 +42,9 @@ export interface TelemetrySnapshot {
   cpuHistogramCount: number;
   canvasDrawCount: number;
   renderCount: number;
+  linearPreview: { width: number; height: number; bytes: number } | null;
+  linearDrawCount: number;
+  recentLinearDraws: Array<{ submitAt: number; inputMs: number }>;
   staleDrops: number;
   decodeMs: number[];
   recentRenders: RenderTelemetryEvent[];
@@ -60,6 +63,9 @@ let gpuHistogramCount = 0;
 let cpuHistogramCount = 0;
 let canvasDrawCount = 0;
 let renderCount = 0;
+let linearPreview: TelemetrySnapshot['linearPreview'] = null;
+let linearDrawCount = 0;
+let recentLinearDraws: TelemetrySnapshot['recentLinearDraws'] = [];
 let traceSequence = 0;
 let staleDrops = 0;
 let decodeMs: number[] = [];
@@ -126,6 +132,17 @@ export function recordCanvasDraw(): void {
   canvasDrawCount += 1;
 }
 
+export function recordLinearPreview(event: TelemetrySnapshot['linearPreview'] | { inputAt: number }): void {
+  if (event && 'inputAt' in event) {
+    const submitAt = performance.now();
+    linearDrawCount++;
+    recentLinearDraws.push({ submitAt, inputMs: Math.max(0, submitAt - event.inputAt) });
+    if (recentLinearDraws.length > 360) recentLinearDraws.shift();
+  } else {
+    linearPreview = event;
+  }
+}
+
 export function nextRenderTraceId(): string {
   return `view-${++traceSequence}`;
 }
@@ -175,6 +192,9 @@ export function getTelemetrySnapshot(): TelemetrySnapshot {
     cpuHistogramCount,
     canvasDrawCount,
     renderCount,
+    linearPreview: linearPreview ? { ...linearPreview } : null,
+    linearDrawCount,
+    recentLinearDraws: recentLinearDraws.map((event) => ({ ...event })),
     staleDrops,
     decodeMs: decodeMs.slice(),
     recentRenders: recentRenders.map((event) => ({ ...event })),
@@ -190,6 +210,9 @@ export function resetTelemetryForTest(): void {
   cpuHistogramCount = 0;
   canvasDrawCount = 0;
   renderCount = 0;
+  linearPreview = null;
+  linearDrawCount = 0;
+  recentLinearDraws = [];
   staleDrops = 0;
   decodeMs = [];
   frameTraces = new WeakMap();
