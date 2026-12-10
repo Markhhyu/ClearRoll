@@ -1,11 +1,11 @@
 // Editing one local mask leaves compare/original view and deactivates the
 // other mask tool. Actual mask adjustments stay in the adjustment slice.
 export interface MaskState {
-  radialMaskId: string | null;
+  shapeMaskId: string | null;
   brushMaskId?: string | null;
 }
 
-export const MASK_INITIAL: MaskState = { radialMaskId: null, brushMaskId: null };
+export const MASK_INITIAL: MaskState = { shapeMaskId: null, brushMaskId: null };
 
 interface MaskDeps {
   get(): MaskState;
@@ -23,11 +23,11 @@ export function createMaskActions({ get, set, selectTool }: MaskDeps) {
     }
   }
   function clearMaskEditing() {
-    if (get().radialMaskId) set({ radialMaskId: null });
+    if (get().shapeMaskId) set({ shapeMaskId: null });
     if (get().brushMaskId) set({ brushMaskId: null });
   }
   return {
-    editRadialMask: (id: string | null) => edit('radialMaskId', id),
+    editShapeMask: (id: string | null) => edit('shapeMaskId', id),
     editBrushMask: (id: string | null) => edit('brushMaskId', id),
     clearMaskEditing,
   };

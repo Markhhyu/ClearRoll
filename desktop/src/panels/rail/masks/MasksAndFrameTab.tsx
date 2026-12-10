@@ -6,7 +6,7 @@ import { usePaperStyles } from '../../../state/borders';
 import { tz } from '../../../i18n';
 import {
   commitAdjustments,
-  editRadialMask,
+  editShapeMask,
   editBrushMask,
   shownAdjustments,
   setAdjustments,
@@ -57,14 +57,14 @@ function localLayerLabel(layer: LocalAdjustment, index: number): string {
 function LocalAdjustmentsSection() {
   const adjustments = useSession((s) => shownAdjustments(s));
   const layers = adjustments.local ?? [];
-  const activeMask = useSession((s) => s.radialMaskId);
+  const activeMask = useSession((s) => s.shapeMaskId);
   const activeBrush = useSession((s) => s.brushMaskId);
   const pair = useSession((s) => !!s.pair);
   const modelInstalled = useSession((s) => s.segmentationModelInstalled);
   const subjectDetecting = useSession((s) => s.subjectDetecting);
   const canPlace = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && (!s.pair || s.pairLayer === 'film'));
   const { collapsed } = useSectionState('local');
-  useEffect(() => () => { editRadialMask(null); editBrushMask(null); }, [collapsed, canPlace]);
+  useEffect(() => () => { editShapeMask(null); editBrushMask(null); }, [collapsed, canPlace]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = layers.find((l) => l.id === selectedId) ?? layers[0];
 
@@ -86,7 +86,7 @@ function LocalAdjustmentsSection() {
   };
   // Subject/background masks are separated by the host from the finished
   // frame: they carry no client-side geometry and never drive the canvas
-  // radial handle (`radialMaskId`).
+  // radial handle (`shapeMaskId`).
   const add = (kind: LocalMaskKind, invert = false) => {
     if (layers.length >= 16) return;
     const layer = createLocalAdjustment(kind);
@@ -101,12 +101,12 @@ function LocalAdjustmentsSection() {
     // segmentation on the live tier instead of triggering an extra full render.
     setAdjustments((a) => ({ ...a, local: [...(a.local ?? []), layer] }), kind === 'subject' ? { full: false } : undefined);
     setSelectedId(layer.id);
-    editRadialMask(kind === 'radial' && canPlace ? layer.id : null);
+    editShapeMask((kind === 'radial' || kind === 'linear') && canPlace ? layer.id : null);
     editBrushMask(kind === 'brush' && canPlace ? layer.id : null);
   };
   const remove = (id: string) => {
     setAdjustments((a) => ({ ...a, local: (a.local ?? []).filter((l) => l.id !== id) }));
-    if (activeMask === id) editRadialMask(null);
+    if (activeMask === id) editShapeMask(null);
     if (activeBrush === id) editBrushMask(null);
     if (selectedId === id) setSelectedId(null);
   };
@@ -121,7 +121,7 @@ function LocalAdjustmentsSection() {
         'Local adjustments are masked grades applied after printing and never alter film or paper curves. Masks are placed in the cropped frame.',
         '局部调整在印片完成后施加于蒙版区域，不改变负片与相纸曲线。蒙版基于裁剪后的成片定位，调整裁剪会同步移动蒙版。',
       )}
-      onReset={() => { editRadialMask(null); editBrushMask(null); setAdjustments((a) => ({ ...a, local: [] })); }}
+      onReset={() => { editShapeMask(null); editBrushMask(null); setAdjustments((a) => ({ ...a, local: [] })); }}
       resetHelp={tz('Remove all local adjustments', '移除全部局部调整')}
       resetEnabled={layers.length > 0}
     >
@@ -165,7 +165,7 @@ function LocalAdjustmentsSection() {
                 data-testid={'local-layer-' + index}
                 onClick={() => {
                   setSelectedId(layer.id);
-                  editRadialMask(layer.kind === 'radial' && canPlace ? layer.id : null);
+                  editShapeMask((layer.kind === 'radial' || layer.kind === 'linear') && canPlace ? layer.id : null);
                   editBrushMask(layer.kind === 'brush' && canPlace ? layer.id : null);
                 }}
               >
@@ -180,9 +180,9 @@ function LocalAdjustmentsSection() {
           </div>
           {selected && (
             <>
-              {selected.kind === 'radial' && canPlace && (
+              {(selected.kind === 'radial' || selected.kind === 'linear') && canPlace && (
                 <button type="button" className="btn" data-testid="local-place" aria-pressed={activeMask === selected.id}
-                  onClick={() => editRadialMask(activeMask === selected.id ? null : selected.id)}>
+                  onClick={() => editShapeMask(activeMask === selected.id ? null : selected.id)}>
                   {activeMask === selected.id ? tz('Done placing', '完成定位') : tz('Place on photo', '在照片上定位')}
                 </button>
               )}
