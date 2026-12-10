@@ -47,8 +47,8 @@ import { thumbs } from './thumbs';
 import { settingsStore } from './settings';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
-import { applyClip, CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
-import { decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
+import { applyClip, DEFAULT_CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
+import { canSaveSidecar, decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { tz } from '../i18n';
 
 /** Long edge of the preview thumbnails the grid shows. */
@@ -833,17 +833,22 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
       set({ error: tz('The anchor photograph has no saved edits to sync.', '最后选中的照片没有已保存的编辑可供同步。') });
       return;
     }
-    const clip: SettingsClip = { groups: [...CLIPBOARD_GROUPS], settings: decodeSidecar(rawSource), sourceName: baseName(source) };
+    const clip: SettingsClip = { groups: [...DEFAULT_CLIPBOARD_GROUPS], settings: decodeSidecar(rawSource), sourceName: baseName(source) };
     for (const [index, path] of targets.entries()) {
       try {
         const raw = await platform().sidecarLoad(path);
         const target = raw ? decodeSidecar(raw) : newSidecar();
+        if (!canSaveSidecar(target)) {
+          failed.push(`${baseName(path)} (${tz(`newer sidecar v${target.schemaVersion} is read-only`, `高版本编辑文件 v${target.schemaVersion} 为只读`)})`);
+          set({ busy: progress(index + 1) });
+          continue;
+        }
         const next = applyClip(clip, target);
         const encoded = encodeSidecar({ ...next, state: next.state === 'processed' ? 'stale' : next.state });
         // Preserve the target's revision and photograph-specific fields as read,
         // including local data that an older desktop cannot decode or re-encode.
         const sidecar = { ...(raw ? target.raw : encoded) };
-        for (const key of ['params', 'decode', 'packs', 'placementNeedsFit', 'state'] as const) {
+        for (const key of ['params', 'decode', 'adjustments', 'packs', 'placementNeedsFit', 'state'] as const) {
           if (Object.hasOwn(encoded, key)) sidecar[key] = encoded[key];
           else delete sidecar[key];
         }

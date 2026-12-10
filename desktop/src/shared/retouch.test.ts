@@ -65,4 +65,30 @@ describe('retouch shared model & coordinate mapping', () => {
     expect(back.x).toBeCloseTo(canvasPt.x, 5);
     expect(back.y).toBeCloseTo(canvasPt.y, 5);
   });
+
+  it('round-trips optional AI model provenance on RetouchOp without leaking it to engine wire', () => {
+    const op = createRetouchOp({
+      id: 'spot-model-1',
+      mode: 'fast',
+      model: {
+        id: 'app.clearroll.model.big-lama-fp16',
+        version: '1.0.0',
+        sha256: 'ABCDEF0123456789'.repeat(4),
+      },
+      strokes: [{ points: [[0.1, 0.2], [0.2, 0.3]], radius: 0.03 }],
+    });
+    expect(op.model).toEqual({
+      id: 'app.clearroll.model.big-lama-fp16',
+      version: '1.0.0',
+      sha256: 'abcdef0123456789'.repeat(4),
+    });
+
+    const encoded = encodeSidecar({ ...newSidecar(), retouch: [op] });
+    const decoded = decodeSidecar(JSON.parse(JSON.stringify(encoded)));
+    expect(decoded.retouch?.[0]?.model).toEqual(op.model);
+
+    const wired = wireRetouchOps(decoded.retouch);
+    expect(wired).toHaveLength(1);
+    expect('model' in wired[0]!).toBe(false);
+  });
 });
