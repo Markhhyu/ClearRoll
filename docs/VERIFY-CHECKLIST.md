@@ -108,6 +108,22 @@
 
 - 用 `engine/tests/host_vulkan_profiles.py --host <new-host> --resources <engine> --raw <RAW>` 验证光学链、Minilab、两种 Vulkan 执行路径和多块传输。提供 `--baseline-host` 和 `--baseline-resources` 可同时对照原宿主，使用 `--long-edge 0` 检查原尺寸。像素比较使用 RGBA16。
 - 同一台机器沿用同一个桌面包和同一张 RAW。以 `CLEARROLL_HOST_DIR` 切换两份已完成构建的宿主目录，先分别预热，再用 `live-verify.mjs --suite perf` 按 A/B/A/B 交错运行。每个变体使用自己的 Vulkan 管线缓存。用 `SPEKTRAFILM_VULKAN_API=1.2` 要求候选宿主实际启用 1.2。
+
+### WP-2C 单源着色器试验
+
+在已有 Windows 引擎构建目录中启用试验。用 `slangc` 从同一份 `layer2.slang` 生成 SPIR-V 和 WGSL，产物位于宿主构建目录下的 `layer2-spike`，与打包资源隔离。[Slang 2026.23.1](https://github.com/shader-slang/slang/releases/tag/v2026.23.1)
+
+```powershell
+$slangc = 'C:\Tools\Slang\bin\slangc.exe'
+$appExe = 'C:\ClearRoll\clearroll.exe'
+cmake -S . -B build/windows -DBUILD_TESTING=ON "-DSPEKTRALAB_LAYER2_SPIKE_COMPILER=$slangc"
+cmake --build build/windows --target clearroll-host
+node desktop/scripts/live-verify.mjs --suite layer2-spike --exe $appExe --layer2-spike-host build/windows/engine/host/clearroll-host.exe --layer2-spike-dir build/windows/engine/host/layer2-spike
+```
+
+报告比较 Vulkan 1.2、安装包内 WebView2 硬件 WebGPU 和 CPU 参考输出。三组最大绝对误差都须小于 `1e-4`，同时保留线性高光和 alpha。试验覆盖全局曝光及局部蒙版权重。
+
+迁移 Layer 2 时，保留一份改造前的宿主及配套资源。用 `engine/tests/host_layer2_legacy.py --baseline-host <旧宿主> --baseline-resources <旧资源> --host <候选宿主> --resources <候选资源> --photo <RAW>` 对比旧版显影请求。sRGB 和 Display P3 预览、软打样、16-bit TIFF 的像素差都须为 0。
 - 2D LUT 通过纹理取样保留原 Mitchell–Netravali 权重。3D Minilab 会按设备采样精度和 LUT 相邻值的变化量评估线性过滤，精度不足时仍从纹理取值并用原三线性权重计算。
 
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）

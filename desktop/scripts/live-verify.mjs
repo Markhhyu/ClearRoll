@@ -87,6 +87,8 @@ function parseArgs(argv) {
     timeoutMs: 45_000,
     suiteRaw: 'smoke',
     auditCommit: null,
+    layer2SpikeHost: null,
+    layer2SpikeDir: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -98,6 +100,8 @@ function parseArgs(argv) {
     else if (a === '--timeout-ms') opts.timeoutMs = Number(argv[++i]) || 45_000;
     else if (a === '--suite') opts.suiteRaw = argv[++i] ?? 'smoke';
     else if (a === '--audit-commit') opts.auditCommit = argv[++i] ?? null;
+    else if (a === '--layer2-spike-host') opts.layer2SpikeHost = argv[++i];
+    else if (a === '--layer2-spike-dir') opts.layer2SpikeDir = argv[++i];
     else if (a === '--help' || a === '-h') {
       console.log(`Usage: node scripts/live-verify.mjs [options]
   --exe <path>         Path to installed clearroll.exe / spektralab.exe
@@ -105,6 +109,8 @@ function parseArgs(argv) {
   --out <dir>          Output directory for report, measurements & screenshots (default: temp dir)
   --suite <csv|all>    Comma-separated suites: ${ALL_SUITES.join(',')},all (default: smoke)
   --suite installed   Windows package acceptance; requires --exe and --photo <RAW>
+  --suite layer2-spike   Windows WebView2/Vulkan shader probe; requires --exe,
+                        --layer2-spike-host <test host> and --layer2-spike-dir <build output>
   --audit-commit <sha> Git commit SHA recorded in acceptance-measurements.json
   --mock-web           Run against Vite mock-web (?testBridge=1) instead of native exe
   --keep-data          Preserve isolated temp AppData/WebView2 directory after exit`);
@@ -116,6 +122,11 @@ function parseArgs(argv) {
       throw new Error('The installed suite requires Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set(['installed']);
+  } else if (opts.suiteRaw === 'layer2-spike') {
+    if (opts.mockWeb || !opts.exe || !opts.layer2SpikeHost || !opts.layer2SpikeDir || process.platform !== 'win32') {
+      throw new Error('The layer2-spike suite requires Windows and explicit --exe, --layer2-spike-host and --layer2-spike-dir.');
+    }
+    opts.suites = new Set(['layer2-spike']);
   } else {
     opts.suites = parseSuites(opts.suiteRaw);
   }
@@ -559,6 +570,15 @@ async function main() {
       await waitForBridgePage(browser, opts.timeoutMs);
     } else {
       await launchDesktop();
+    }
+
+    if (opts.suites.has('layer2-spike')) {
+      const { runLayer2Spike } = await import('./layer2-spike.mjs');
+      await record('Compare Layer 2 in Vulkan 1.2 and WebView2', 'layer2-spike', () =>
+        runLayer2Spike(page, opts.layer2SpikeHost, opts.layer2SpikeDir, opts.timeoutMs));
+      writeReports();
+      console.log(`\nVerification complete: ${outDir}`);
+      return;
     }
 
     if (installedCheck) {

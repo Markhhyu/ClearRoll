@@ -48,6 +48,36 @@ target_include_directories(clearroll-host PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
 target_link_libraries(clearroll-host PRIVATE spk_host_ai spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_input_codecs spk_lens)
+
+set(SPEKTRALAB_LAYER2_SPIKE_COMPILER "" CACHE FILEPATH "Opt-in slangc executable for the WP-2C host probe")
+if(SPEKTRALAB_LAYER2_SPIKE_COMPILER)
+    if(NOT BUILD_TESTING)
+        message(FATAL_ERROR "The Layer 2 probe requires BUILD_TESTING")
+    endif()
+    set(layer2_source "${CMAKE_CURRENT_SOURCE_DIR}/../src/shaders/shared/layer2.slang")
+    set(layer2_dir "${CMAKE_CURRENT_BINARY_DIR}/layer2-spike")
+    set(layer2_spirv "${layer2_dir}/vulkan/spk_layer2_spike.spv")
+    set(layer2_wgsl "${layer2_dir}/layer2.wgsl")
+    add_custom_command(OUTPUT "${layer2_spirv}" "${layer2_wgsl}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${layer2_dir}/vulkan"
+        COMMAND "${SPEKTRALAB_LAYER2_SPIKE_COMPILER}" "${layer2_source}" -entry main
+            -target spirv -profile spirv_1_5 -o "${layer2_spirv}"
+        COMMAND "${SPEKTRALAB_LAYER2_SPIKE_COMPILER}" "${layer2_source}" -entry main
+            -target wgsl -o "${layer2_wgsl}"
+        DEPENDS "${layer2_source}" "${SPEKTRALAB_LAYER2_SPIKE_COMPILER}"
+        VERBATIM)
+    # The normal Vulkan loader runs these two precision probes at startup.
+    add_custom_target(spk_layer2_spike_shaders
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${vulkan_shader_dir}/spk_math_probe.spv" "${vulkan_shader_dir}/spk_split_probe.spv" "${layer2_dir}/vulkan"
+        DEPENDS "${layer2_spirv}" "${layer2_wgsl}" VERBATIM)
+    add_dependencies(spk_layer2_spike_shaders spektralab_vulkan_resources)
+    add_dependencies(clearroll-host spk_layer2_spike_shaders)
+    target_sources(clearroll-host PRIVATE ../tests/layer2_spike.cpp)
+    target_compile_definitions(clearroll-host PRIVATE SPK_LAYER2_SPIKE)
+    target_compile_definitions(spektralab_engine PRIVATE SPK_LAYER2_SPIKE)
+endif()
+
 if(DEFINED CLEARROLL_HOST_VERSION)
     target_compile_definitions(clearroll-host PRIVATE CLEARROLL_HOST_VERSION="${CLEARROLL_HOST_VERSION}")
 elseif(DEFINED SPEKTRALAB_HOST_VERSION)
