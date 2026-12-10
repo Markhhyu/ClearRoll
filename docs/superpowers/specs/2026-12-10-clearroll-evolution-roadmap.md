@@ -367,6 +367,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
       - 交互打样/导出和流水线批处理共用导出渲染阶段、编辑缓存挂起及私有会话释放。单图的右半格场景放置在两条入口都被拒绝。33 MP 同机对照在 Vulkan 1.0/1.2 的串行和批处理下，PV1 全幅 TIFF16、PV2 带蒙版和旋转的 TIFF16、无胶片 TIFF16、双页 Cineon 和 PV2 打样像素均相同。CTest 89/89 与真实 CLI/MCP 回归通过。
     - 拆解 `desktop/src/state/session.ts`（2,918 行 → `SessionRuntime` 类 + `hostLifecycle` / `renderScheduler` / `sidecarPersistence` / `pairController`）与 `desktop/src-tauri/src/packs.rs`（2,572 行 → `pack_validate` / `pack_install` / `pack_registry`）；
       - L1 校验、流式安装事务和已安装登记已分别落到 `packs/pack_validate.rs`、`pack_install.rs` 和 `pack_registry.rs`。Tauri 命令保持原接口，现有签名索引、拒绝、安装取消、精确版本固定与依赖卸载回归均通过。
+      - `hostLifecycle.ts` 接管宿主启动状态、连接恢复和运行时配置；`sidecarPersistence.ts` 接管合并保存队列、边车和半格已写快照以及冲突暂停。原生桌面使用真实 33 MP RAW 通过改曝光、写 TIFF16、正常退出并重开校验，前端 934 项通过。
     - 升级 `arch-check.mjs` 封堵 `panels/windows/canvas/export` 直连 `src/host/*` 与 `@tauri-apps/api/*`，正式接线 `desktop/src/app/commands.ts`；
       - 桌面 HostPort 已补齐打开、半格打开/更新和重新解码的成像版本转发。适配器回归逐项核对 PV2 形参，`npm run check` 通过。
       - 四个界面目录已移除对 `host/` 和 `@tauri-apps/` 的直接依赖。静态类型导入、行内类型导入和动态导入的违规探针都被守卫拦截。菜单、故障弹窗和设置的引擎重启复用应用命令。原生桌面通过 33 MP PV2 保存导出及 ICC 切换前后像素比对，真实 CLI/MCP 通过。
