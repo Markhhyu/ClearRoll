@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const cameraColors = [[48, 96, 160, 255], [208, 80, 40, 255], [24, 176, 88, 255], [192, 160, 56, 255]];
-const printColors = [[168, 48, 96, 255], [40, 144, 208, 255], [128, 176, 24, 255], [56, 64, 192, 255]];
+const cameraColors = [[48, 48, 48, 255], [208, 80, 40, 255], [24, 176, 88, 255], [192, 160, 56, 255]];
+const printColors = [[168, 168, 168, 255], [40, 144, 208, 255], [128, 176, 24, 255], [56, 64, 192, 255]];
 
 async function surfaces(page: Page) {
   return page.evaluate(() => {
@@ -23,8 +23,9 @@ async function surfaces(page: Page) {
     const nav = document.querySelector<HTMLCanvasElement>('[data-testid="navigator"] canvas')!;
     const ctx = nav.getContext('2d')!;
     const navigator = positions.map(([x, y]) => Array.from(ctx.getImageData(Math.floor(nav.width * x!), Math.floor(nav.height * y!), 1, 1).data));
-    const histogram = Array.from(document.querySelectorAll('[data-testid="histogram"] :is(.hist-luma, .hist-channel)')).map((path) => path.getAttribute('d')!);
-    return { main, navigator, histogram, navSize: [nav.width, nav.height], canvasSize: [canvas.width, canvas.height], lost: gl.isContextLost(), glError: gl.getError() };
+    const histogram = Array.from(document.querySelectorAll('[data-testid="histogram"] .hist-channel')).map((path) => path.getAttribute('d')!);
+    const commonRgb = document.querySelector('[data-testid="histogram"] [data-rgb="rgb"]')?.getAttribute('d');
+    return { main, navigator, histogram, commonRgb, navSize: [nav.width, nav.height], canvasSize: [canvas.width, canvas.height], lost: gl.isContextLost(), glError: gl.getError() };
   });
 }
 
@@ -64,10 +65,11 @@ test('camera fallback draws real pixels on all surfaces before decode, then show
   expect(original.glError).toBe(0);
   expectColors(original.main, cameraColors);
   expectColors(original.navigator, cameraColors);
-  expect(original.histogram).toHaveLength(4);
+  expect(original.histogram).toHaveLength(3);
+  expect(original.commonRgb).toBeTruthy();
   // Histogram paths must have populated bins above their baseline, not merely
   // a visible empty SVG. Each channel has its own coloured input distribution.
-  for (const path of original.histogram) {
+  for (const path of [...original.histogram, original.commonRgb!]) {
     const samples = Array.from(path.matchAll(/L[\d.]+ ([\d.]+)/g), (match) => Number(match[1]));
     expect(Math.min(...samples)).toBeLessThan(Math.max(...samples));
   }
@@ -93,6 +95,8 @@ test('camera fallback draws real pixels on all surfaces before decode, then show
   expectColors(printed.main, printColors);
   expectColors(printed.navigator, printColors);
   expect(printed.histogram).not.toEqual(original.histogram);
+  expect(printed.commonRgb).toBeTruthy();
+  expect(printed.commonRgb).not.toBe(original.commonRgb);
 });
 
 test('a late cache read from the previous photograph cannot replace the latest preview while old engine work is blocked', async ({ page }) => {

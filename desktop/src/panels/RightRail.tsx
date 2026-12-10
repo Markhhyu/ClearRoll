@@ -107,6 +107,7 @@ import {
 import { CurveEditor } from './CurveEditor';
 import { HueWheel } from './HueWheel';
 import { LatitudeSection } from './LatitudeSection';
+import { OutputHistogram } from './OutputHistogram';
 import { unsupportedReason } from './gate';
 import { type PlacementSide, placementMessage } from '@shared/latitude';
 import { edgeEffective, edgeFormat } from '@shared/filmEdge';
@@ -116,6 +117,7 @@ export function RightRail() {
   const edited = useSession((s) => shownAdjustments(s).enabled && !isNeutral(shownAdjustments(s)));
   return (
     <aside className="rail right" data-testid="right-rail">
+      <OutputHistogram />
       <div className="rail-header">
         {t('railParameters')}
         <HelpTip

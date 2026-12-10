@@ -57,7 +57,7 @@ export interface Settings extends NewPhotoDefaults {
   renderHostBudgetGiB: number;
   /** Library grid thumbnail size in CSS pixels (before interface scale). */
   libraryThumbSize: number;
-  /** The canvas histogram can be folded away so it never covers the picture. */
+  /** Whether the output histogram is expanded above the Parameters header. */
   histogramVisible: boolean;
   /** Draw the instant-print card around a Polaroid/Instax picture on the canvas. */
   instantCardVisible: boolean;

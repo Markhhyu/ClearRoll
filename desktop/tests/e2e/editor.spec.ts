@@ -22,6 +22,99 @@ test('the window: two rails, the bar, the canvas, the filmstrip', async ({ page 
   await expect(page.getByTestId('navigator').locator('canvas')).toBeVisible();
 });
 
+test('the histogram stays above Parameters on both tabs and scales with the sidebar', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 960 });
+  await openRoll(page);
+  const rail = page.getByTestId('right-rail');
+  const plot = rail.getByTestId('histogram');
+  const card = plot.locator('..');
+  const hide = page.getByTestId('histogram-hide');
+  const header = rail.locator('.rail-header');
+  await expect(plot).toBeVisible();
+  await expect(page.getByTestId('canvas').getByTestId('histogram')).toHaveCount(0);
+  await rail.getByRole('tab', { name: 'Pre-Dev' }).click();
+  await expect(rail.getByTestId('latitude-plot')).toBeVisible();
+  await rail.getByRole('tab', { name: 'Post-Dev' }).click();
+  await expect(rail.getByTestId('latitude-plot')).toHaveCount(0);
+  await expect(plot).toBeVisible();
+  const dimensions = async () => ({
+    card: (await card.boundingBox())!,
+    plot: (await plot.boundingBox())!,
+    button: (await hide.boundingBox())!,
+  });
+  const full = await dimensions();
+  for (const viewport of [{ width: 1600, height: 680 }, { width: 1100, height: 680 }]) {
+    await page.setViewportSize(viewport);
+    const small = await dimensions();
+    const scale = small.plot.width / full.plot.width;
+    expect(scale).toBeLessThan(0.95);
+    expect(scale).toBeGreaterThan(0.5);
+    expect(small.plot.height / full.plot.height).toBeCloseTo(scale, 2);
+    expect(small.card.width / full.card.width).toBeCloseTo(scale, 2);
+    expect(small.card.height / full.card.height).toBeCloseTo(scale, 2);
+    expect(small.button.width / full.button.width).toBeCloseTo(scale, 2);
+    expect(small.button.height / full.button.height).toBeCloseTo(scale, 2);
+    const area = (await rail.boundingBox())!;
+    expect(small.card.x).toBeGreaterThan(area.x);
+    expect(small.card.x + small.card.width).toBeLessThan(area.x + area.width);
+    expect(small.card.y + small.card.height).toBeLessThanOrEqual((await header.boundingBox())!.y);
+  }
+
+  const expandedHeader = (await header.boundingBox())!.y;
+  await card.hover();
+  await hide.click();
+  await expect(plot).toHaveCount(0);
+  expect((await header.boundingBox())!.y).toBeLessThan(expandedHeader);
+  await rail.getByTestId('histogram-toggle').click();
+  await expect(plot).toBeVisible();
+
+  await hide.press('Enter');
+  await expect(plot).toHaveCount(0);
+  await rail.getByTestId('histogram-toggle').press('Enter');
+  await expect(plot).toBeVisible();
+});
+
+test('the histogram shows neutral RGB overlap and muted color across themes', async ({ page }) => {
+  await openRoll(page);
+  const plot = page.getByTestId('histogram');
+  for (const theme of ['dark', 'light', 'paper'] as const) {
+    await page.evaluate((value) => {
+      const app = (window as unknown as { __spk: { settingsStore: { getState(): { set(key: string, value: string): void } } } }).__spk;
+      app.settingsStore.getState().set('theme', value);
+    }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const shot = await plot.screenshot();
+    const counts = await page.evaluate(async ({ png, theme }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let neutralOverlap = 0;
+      let mutedColor = 0;
+      let harshColor = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const rgb = pixels.subarray(i, i + 3);
+        const low = Math.min(...rgb);
+        const high = Math.max(...rgb);
+        const chroma = high - low;
+        if (chroma <= 15 && (theme === 'dark' ? low > 125 && high < 195 : low > 65 && high < 140)) neutralOverlap++;
+        if (chroma >= 20 && chroma <= 80) mutedColor++;
+        if (chroma > 95 || (theme === 'dark' && low > 215)) harshColor++;
+      }
+      const total = pixels.length / 4;
+      return { neutralOverlap: neutralOverlap / total, mutedColor: mutedColor / total, harshColor: harshColor / total };
+    }, { png: shot.toString('base64'), theme });
+    expect(counts.neutralOverlap, theme).toBeGreaterThan(0.01);
+    expect(counts.mutedColor, theme).toBeGreaterThan(0.015);
+    expect(counts.harshColor, theme).toBeLessThan(0.005);
+  }
+});
+
 test('filmstrip wheel browses horizontally without selecting; clicking still opens a frame', async ({ page }) => {
   await openRoll(page);
   const strip = page.locator('.filmstrip-cells');
