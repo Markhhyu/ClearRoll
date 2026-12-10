@@ -44,11 +44,31 @@ struct AppState {
     workspace: Arc<workspace::Workspace>,
 }
 
-fn reply_bytes(reply: host::Reply, frames: &frame_transport::FrameTransport) -> Response {
+/// Determine whether a large frame response can later be saved to the on-disk
+/// display cache via `frame_cache_write_ref`. Transient `live` scrubbing frames
+/// and one-shot `render_proof` replies are never persisted by `displayCache.ts`,
+/// so skipping retention eliminates an unconditional full-frame memcpy (up to
+/// 144 MiB per frame) and up to 288 MiB of 15-second RSS overhang.
+fn should_retain_frame_for_cache(method: &str, params: &Value, header: &Value) -> bool {
+    if matches!(method, "render_proof" | "preview_image") {
+        return false;
+    }
+    let req_tier = params.get("tier").and_then(Value::as_str);
+    let res_tier = header.get("result").and_then(|r| r.get("tier")).and_then(Value::as_str);
+    req_tier != Some("live") && res_tier != Some("live")
+}
+
+fn reply_bytes(
+    reply: host::Reply,
+    frames: &frame_transport::FrameTransport,
+    method: &str,
+    params: &Value,
+) -> Response {
     match reply {
         Ok((header, payload)) => {
             if header["ok"] == json!(true) && payload.len() >= frame_transport::PROTOCOL_THRESHOLD_BYTES {
-                let id = frames.insert(payload);
+                let retain = should_retain_frame_for_cache(method, params, &header);
+                let id = frames.insert_with_policy(payload, retain);
                 let h = json!({"ok": true, "result": header["result"], "_frame_id": id});
                 return Response::new(framing::encode(&h, &[]));
             }
@@ -79,8 +99,9 @@ async fn host_request(
     timeout_ms: Option<u64>,
 ) -> Result<Response, String> {
     let lease=if matches!(method.as_str(),"cancel"|"ping"|"shutdown"|"memory_report"){None}else{Some(state.workspace.enter()?)};
+    let req_params = params.clone();
     let reply = state.host.request(&method, params, Vec::new(), timeout_of(timeout_ms), lease).await;
-    Ok(reply_bytes(reply, &state.frame_transport))
+    Ok(reply_bytes(reply, &state.frame_transport, &method, &req_params))
 }
 
 /// A request that carries a binary payload (an image to write). The body is a
@@ -94,9 +115,10 @@ async fn host_request_upload(state: State<'_, AppState>, request: Request<'_>) -
     let (header, payload) = framing::decode_one(bytes)?;
     let method = header["method"].as_str().ok_or("missing method")?.to_string();
     let params = header.get("params").cloned().unwrap_or(json!({}));
+    let req_params = params.clone();
     let timeout = timeout_of(header.get("timeout_ms").and_then(Value::as_u64));
     let reply = state.host.request(&method, params, payload.to_vec(), timeout, Some(lease)).await;
-    Ok(reply_bytes(reply, &state.frame_transport))
+    Ok(reply_bytes(reply, &state.frame_transport, &method, &req_params))
 }
 
 #[tauri::command]
@@ -460,8 +482,9 @@ async fn pool_request(
         .pool
         .worker(worker)
         .ok_or_else(|| format!("no render-pool worker {worker} (the pool is stopped)"))?;
+    let req_params = params.clone();
     let reply = manager.request(&method, params, Vec::new(), timeout_of(timeout_ms), lease).await;
-    Ok(reply_bytes(reply, &state.frame_transport))
+    Ok(reply_bytes(reply, &state.frame_transport, &method, &req_params))
 }
 
 #[tauri::command]
@@ -628,6 +651,7 @@ pub fn run() {
             let sidecar_dir = data_dir.join("Sidecars");
             let host = HostManager::new(handle.clone());
             let argv: Vec<String> = std::env::args().collect();
+            app.manage(Arc::new(catalog_db::CatalogDbPool::default()));
             app.manage(AppState {
                 host: Arc::clone(&host),
                 pool: pool::HostPool::new(),
@@ -759,5 +783,18 @@ mod test_bridge_tests {
             resolve_test_data_root_from(Some("1"), Some(abs)),
             Some(std::path::PathBuf::from(abs))
         );
+    }
+
+    #[test]
+    fn skips_transport_retention_for_live_and_proof_frames_only() {
+        use serde_json::json;
+        use super::should_retain_frame_for_cache;
+
+        assert!(!should_retain_frame_for_cache("render_view", &json!({"tier": "live"}), &json!({"result": {"tier": "live"}})));
+        assert!(!should_retain_frame_for_cache("render_view", &json!({}), &json!({"result": {"tier": "live"}})));
+        assert!(!should_retain_frame_for_cache("render_proof", &json!({}), &json!({"result": {}})));
+        assert!(should_retain_frame_for_cache("render_view", &json!({"tier": "full"}), &json!({"result": {"tier": "full"}})));
+        assert!(should_retain_frame_for_cache("render_view", &json!({"tier": "preview"}), &json!({"result": {"tier": "preview"}})));
+        assert!(should_retain_frame_for_cache("original", &json!({}), &json!({"result": {}})));
     }
 }

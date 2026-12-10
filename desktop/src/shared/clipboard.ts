@@ -16,9 +16,28 @@ export const CLIPBOARD_GROUPS = [
   'whiteBalance',
   'filmEffects',
   'printEffects',
+  'scannerAndMask',
   'scenePlacement',
+  'postGrade',
+  'localMasks',
+  'geometry',
+  'framing',
 ] as const;
 export type ClipboardGroup = (typeof CLIPBOARD_GROUPS)[number];
+
+/** Groups selected by default for Copy/Sync Settings. Per-photo spatial or
+ * framing choices (`localMasks`, `geometry`, `framing`) stay opt-in. */
+export const DEFAULT_CLIPBOARD_GROUPS: readonly ClipboardGroup[] = [
+  'filmAndPaper',
+  'development',
+  'exposure',
+  'whiteBalance',
+  'filmEffects',
+  'printEffects',
+  'scannerAndMask',
+  'scenePlacement',
+  'postGrade',
+];
 
 export const GROUP_PATHS: Record<ClipboardGroup, string[]> = {
   filmAndPaper: ['params.filmStock', 'params.printStock', 'params.scanFilm', 'params.digitalIntermediate', 'params.extendedDynamicRange'],
@@ -36,7 +55,54 @@ export const GROUP_PATHS: Record<ClipboardGroup, string[]> = {
     'params.effects',
   ],
   printEffects: ['params.printEffects', 'params.preflashExposure'],
+  scannerAndMask: [
+    'params.scannerModel',
+    'params.scannerAmount',
+    'params.scannerWhiteCorrection',
+    'params.scannerBlackCorrection',
+    'params.scannerLensBlur',
+    'params.scanUnsharpSigma',
+    'params.scanUnsharpAmount',
+    'params.contrastMask',
+    'params.enlargerLensBlur',
+    'params.enlargerDichroics',
+    'params.enlargerCallierQ',
+    'params.paperSurface',
+    'params.printGrainAmount',
+    'params.bwSilverTone',
+    'params.scanIlluminant',
+    'params.viewingIlluminant',
+    'params.cameraFilter',
+    'params.cameraSsfProfile',
+    'params.fujiFourthLayer',
+    'params.grainModel',
+    'params.halationBaseMaterial',
+    'params.glareModel',
+    'params.diffusionFilter',
+    'params.lensCharacter',
+    'params.decodeCurve',
+    'params.decodeCurveText',
+  ],
   scenePlacement: ['params.sceneLatitude', 'placementNeedsFit'],
+  postGrade: [
+    'adjustments.enabled',
+    'adjustments.temperature',
+    'adjustments.tint',
+    'adjustments.exposure',
+    'adjustments.contrast',
+    'adjustments.brightness',
+    'adjustments.saturation',
+    'adjustments.highlights',
+    'adjustments.shadows',
+    'adjustments.blackPoint',
+    'adjustments.whitePoint',
+    'adjustments.curves',
+    'adjustments.colorBalance',
+    'adjustments.vignette',
+  ],
+  localMasks: ['adjustments.local'],
+  geometry: ['geometry'],
+  framing: ['params.filmEdge', 'params.dateBack', 'params.overscanCarrier', 'border', 'instant'],
 };
 
 export interface SettingsClip {
@@ -68,11 +134,17 @@ export function applyClip(clip: SettingsClip, target: Sidecar): Sidecar {
     if (g === 'filmAndPaper') {
       // Stock IDs and their exact pack versions are one setting. A missing
       // source pin means built-in, not that the target's older pin wins.
-      const packs = { ...target.packs };
+      const packs = { ...((out.packs as Sidecar['packs']) ?? target.packs) };
       for (const kind of ['film', 'print'] as const) {
         const ref = clip.settings.packs?.[kind];
         if (ref) packs[kind] = structuredClone(ref); else delete packs[kind];
       }
+      out = setPath(out, 'packs', Object.keys(packs).length ? packs : undefined);
+    }
+    if (g === 'framing') {
+      const packs = { ...((out.packs as Sidecar['packs']) ?? target.packs) };
+      const ref = clip.settings.packs?.border;
+      if (ref) packs.border = structuredClone(ref); else delete packs.border;
       out = setPath(out, 'packs', Object.keys(packs).length ? packs : undefined);
     }
     if (g === 'scenePlacement') {
@@ -90,7 +162,29 @@ export function applyClip(clip: SettingsClip, target: Sidecar): Sidecar {
 export function clipChanges(clip: SettingsClip, target: Sidecar): boolean {
   const next = applyClip(clip, target);
   return !jsonEqual(
-    { p: next.params, d: next.decode, f: next.placementNeedsFit, film: next.packs?.film, print: next.packs?.print },
-    { p: target.params, d: target.decode, f: target.placementNeedsFit, film: target.packs?.film, print: target.packs?.print },
+    {
+      p: next.params,
+      d: next.decode,
+      a: next.adjustments,
+      g: next.geometry,
+      f: next.placementNeedsFit,
+      b: next.border,
+      i: next.instant,
+      film: next.packs?.film,
+      print: next.packs?.print,
+      borderPack: next.packs?.border,
+    },
+    {
+      p: target.params,
+      d: target.decode,
+      a: target.adjustments,
+      g: target.geometry,
+      f: target.placementNeedsFit,
+      b: target.border,
+      i: target.instant,
+      film: target.packs?.film,
+      print: target.packs?.print,
+      borderPack: target.packs?.border,
+    },
   );
 }

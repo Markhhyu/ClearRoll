@@ -27,7 +27,7 @@ import { newHole } from '@shared/pair';
 import { encodeSceneCurve, type FilmParams } from '@shared/params';
 import { BUILTIN_FILM_PRESETS } from '@shared/presets';
 import type { CanvasSurround, ThemeId } from '@shared/theme';
-import type { DecodeSettings, Sidecar } from '@shared/sidecar';
+import { sidecarProcessVersion, type DecodeSettings, type Sidecar } from '@shared/sidecar';
 import { computeHistogram, histogramStats } from '../canvas/histogram-core';
 import { getCurrentHistogram, getCurrentOutput } from '../canvas/output';
 import { runBatch } from '../export/batchRunner';
@@ -229,6 +229,12 @@ export interface ClearRollTestStateSnapshot {
   };
   clipboard: {
     hasCopied: boolean;
+    groups: string[];
+  };
+  sidecarVersion: {
+    schemaVersion: number;
+    processVersion: number;
+    futureSchemaVersion: number | null;
   };
   pages: {
     settingsOpen: boolean;
@@ -565,6 +571,12 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     },
     clipboard: {
       hasCopied: s.clipboard !== null,
+      groups: [...s.clipboardGroups],
+    },
+    sidecarVersion: {
+      schemaVersion: s.sidecar.schemaVersion,
+      processVersion: sidecarProcessVersion(s.sidecar),
+      futureSchemaVersion: s.sidecar.futureSchemaVersion ?? null,
     },
     pages: {
       settingsOpen: s.settingsOpen,

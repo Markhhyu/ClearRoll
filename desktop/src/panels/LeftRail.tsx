@@ -230,7 +230,12 @@ const GROUP_LABEL: Record<ClipboardGroup, () => string> = {
   whiteBalance: () => t('clipWhiteBalance'),
   filmEffects: () => t('clipFilmEffects'),
   printEffects: () => t('clipPrintEffects'),
+  scannerAndMask: () => tz('Scanner & optics', '扫描与光学路径'),
   scenePlacement: () => t('clipScenePlacement'),
+  postGrade: () => tz('Post-dev grade', '成片调色'),
+  localMasks: () => tz('Local masks', '局部蒙版'),
+  geometry: () => tz('Crop & geometry', '裁切与几何'),
+  framing: () => tz('Borders & framing', '边框与画幅'),
 };
 
 function ClipboardSection() {
@@ -244,7 +249,7 @@ function ClipboardSection() {
   return (
     <Section id="clipboard" title={t('sectionClipboard')}>
       {CLIPBOARD_GROUPS.map((g) => (
-        <div className="row toggle-row" key={g}>
+        <div className="row toggle-row" key={g} data-testid={`clipboard-group-${g}`}>
           <span className="row-label">{GROUP_LABEL[g]()}</span>
           <Checkbox on={groups.includes(g)} onChange={() => toggle(g)} label={GROUP_LABEL[g]()} />
         </div>

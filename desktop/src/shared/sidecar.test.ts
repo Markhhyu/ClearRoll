@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { decodeSidecar, encodeSidecar, newSidecar } from './sidecar';
+import {
+  canSaveSidecar,
+  cloneAsCurrentSchema,
+  CURRENT_SCHEMA_VERSION,
+  decodeSidecar,
+  DEFAULT_PROCESS_VERSION,
+  encodeSidecar,
+  isFutureSchemaSidecar,
+  newSidecar,
+  sidecarProcessVersion,
+} from './sidecar';
 
 // A sidecar as the macOS app writes it (abridged, real key names).
 const mac = {
@@ -127,5 +137,115 @@ describe('sidecar', () => {
     expect(out.geometry).not.toHaveProperty('lockedRatio');
     expect(out).not.toHaveProperty('heldCrop');
     expect(out).not.toHaveProperty('solvedEV');
+  });
+
+  it('preserves unknown nested fields inside decode and adjustments across edits and resets', () => {
+    const raw = {
+      ...mac,
+      decode: { ...mac.decode, futureDcpProfile: 'sony_a7m4_dual.dcp', futureDemosaic: 'rcd' },
+      adjustments: {
+        ...mac.adjustments,
+        futureHsl: { red: { h: 4, s: -8, l: 2 } },
+        vignette: { amount: 0.2, midpoint: 45, futureFeather: 0.6 },
+      },
+    };
+    let s = decodeSidecar(raw);
+    s = {
+      ...s,
+      decode: { ...s.decode, temperature: 6200 },
+      adjustments: { ...s.adjustments, exposure: 1.25 },
+    };
+    const out1 = JSON.parse(JSON.stringify(encodeSidecar(s)));
+    expect(out1.decode).toMatchObject({
+      temperature: 6200,
+      futureDcpProfile: 'sony_a7m4_dual.dcp',
+      futureDemosaic: 'rcd',
+    });
+    expect(out1.adjustments).toMatchObject({
+      exposure: 1.25,
+      futureHsl: { red: { h: 4, s: -8, l: 2 } },
+      vignette: { amount: 0.2, midpoint: 45, futureFeather: 0.6 },
+    });
+
+    const reset = { ...decodeSidecar(out1), decode: newSidecar().decode, adjustments: newSidecar().adjustments };
+    const out2 = JSON.parse(JSON.stringify(encodeSidecar(reset)));
+    expect(out2.decode).toMatchObject({ futureDcpProfile: 'sony_a7m4_dual.dcp', futureDemosaic: 'rcd' });
+    expect(out2.adjustments).toMatchObject({ futureHsl: { red: { h: 4, s: -8, l: 2 } } });
+  });
+
+  it('protects future schemaVersion sidecars read-only and supports explicit copy downgrade', () => {
+    const futureRaw = {
+      ...mac,
+      schemaVersion: CURRENT_SCHEMA_VERSION + 1,
+      processVersion: 2,
+      futureTopLevel: { flag: true },
+      decode: { ...mac.decode, futureDecodeKey: 'keep-me' },
+      params: { ...mac.params, futureParamKey: 42 },
+      adjustments: { ...mac.adjustments, futureAdjKey: [1, 2, 3] },
+    };
+    const decoded = decodeSidecar(futureRaw);
+    expect(decoded.schemaVersion).toBe(CURRENT_SCHEMA_VERSION + 1);
+    expect(decoded.futureSchemaVersion).toBe(CURRENT_SCHEMA_VERSION + 1);
+    expect(isFutureSchemaSidecar(decoded)).toBe(true);
+    expect(canSaveSidecar(decoded)).toBe(false);
+    expect(sidecarProcessVersion(decoded)).toBe(2);
+
+    // Default encode preserves the exact future payload without downgrading schemaVersion.
+    const edited = { ...decoded, adjustments: { ...decoded.adjustments, exposure: 99 } };
+    const safeOut = encodeSidecar(edited);
+    expect(safeOut).toEqual(futureRaw);
+    expect(safeOut.schemaVersion).toBe(CURRENT_SCHEMA_VERSION + 1);
+
+    // Explicit copy as current version becomes writable while keeping unknown nested keys.
+    const copy = cloneAsCurrentSchema(edited);
+    expect(copy.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
+    expect(copy.futureSchemaVersion).toBeUndefined();
+    expect(isFutureSchemaSidecar(copy)).toBe(false);
+    expect(canSaveSidecar(copy)).toBe(true);
+    const copyOut = encodeSidecar(copy);
+    expect(copyOut.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
+    expect(copyOut.futureTopLevel).toEqual({ flag: true });
+    expect(copyOut.decode).toMatchObject({ futureDecodeKey: 'keep-me' });
+    expect(copyOut.params).toMatchObject({ futureParamKey: 42 });
+    expect(copyOut.adjustments).toMatchObject({ exposure: 99, futureAdjKey: [1, 2, 3] });
+  });
+
+  it('keeps default processVersion omitted on v1 sidecars and round-trips v2+', () => {
+    const v1 = newSidecar();
+    expect(sidecarProcessVersion(v1)).toBe(DEFAULT_PROCESS_VERSION);
+    expect('processVersion' in encodeSidecar(v1)).toBe(false);
+
+    const v2 = { ...v1, processVersion: 2 };
+    const encoded = encodeSidecar(v2);
+    expect(encoded.processVersion).toBe(2);
+    const roundTripped = decodeSidecar(JSON.parse(JSON.stringify(encoded)));
+    expect(roundTripped.processVersion).toBe(2);
+    expect(sidecarProcessVersion(roundTripped)).toBe(2);
+  });
+
+  it('round-trips per-photo instant overrides, clamps ranges, and deletes cleanly when cleared', () => {
+    const s = decodeSidecar({
+      ...mac,
+      instant: {
+        captionEnabled: true,
+        captionText: 'Kyoto 2026',
+        captionFields: { date: true, iso: false, dateStyle: 'dot' },
+        development: 1.5,
+        gloss: -0.25,
+      },
+    });
+    expect(s.instant).toEqual({
+      captionEnabled: true,
+      captionText: 'Kyoto 2026',
+      captionFields: { date: true, iso: false, dateStyle: 'dot' },
+      development: 1,
+      gloss: 0,
+    });
+    const encoded = encodeSidecar(s);
+    expect(encoded.instant).toEqual(s.instant);
+    expect(decodeSidecar(JSON.parse(JSON.stringify(encoded))).instant).toEqual(s.instant);
+
+    const cleared = encodeSidecar({ ...s, instant: undefined });
+    expect('instant' in cleared).toBe(false);
   });
 });
