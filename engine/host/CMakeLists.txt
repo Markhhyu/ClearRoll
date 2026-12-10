@@ -19,6 +19,7 @@ target_include_directories(spk_host_ai PUBLIC
 
 add_executable(clearroll-host
     main.cpp
+    rpc_transport.cpp
     pair_source.cpp
     image_io.cpp
     instant_caption.cpp
