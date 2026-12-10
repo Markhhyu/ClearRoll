@@ -16,7 +16,8 @@ struct Layer2Params
 [numthreads(64, 1, 1)]
 void main(uint3 thread : SV_DispatchThreadID)
 {
-    uint i = thread.x;
+    // The native dispatcher folds large frames into workgroup rows.
+    uint i = thread.x + thread.y * WorkgroupCount().x * 64;
     Layer2Params p = params[0];
     if (i >= p.pixelCount)
         return;

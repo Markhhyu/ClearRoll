@@ -119,7 +119,7 @@
 
 ### WP-2C 单源着色器试验
 
-在已有 Windows 引擎构建目录中启用试验。用 `slangc` 从同一份 `layer2.slang` 生成 SPIR-V 和 WGSL，产物位于宿主构建目录下的 `layer2-spike`，与打包资源隔离。[Slang 2026.23.1](https://github.com/shader-slang/slang/releases/tag/v2026.23.1)
+在已有 Windows 引擎构建目录中启用试验。固定版本的 `slangc` 从同一份 `layer2.slang` 生成 Vulkan 1.2 的 SPIR-V 1.5、Vulkan 1.0 的 GLSL 中间产物、以及 WGSL。Vulkan 1.0 的 GLSL 由引擎已有的 `glslang` 编译为 SPIR-V 1.0。产物位于宿主构建目录下的 `layer2-spike`，与打包资源隔离。[Slang 2026.23.1](https://github.com/shader-slang/slang/releases/tag/v2026.23.1)
 
 ```powershell
 $slangc = 'C:\Tools\Slang\bin\slangc.exe'
@@ -129,7 +129,7 @@ cmake --build build/windows --target clearroll-host
 node desktop/scripts/live-verify.mjs --suite layer2-spike --exe $appExe --layer2-spike-host build/windows/engine/host/clearroll-host.exe --layer2-spike-dir build/windows/engine/host/layer2-spike
 ```
 
-报告比较 Vulkan 1.2、安装包内 WebView2 硬件 WebGPU 和 CPU 参考输出。三组最大绝对误差都须小于 `1e-4`，同时保留线性高光和 alpha。试验覆盖全局曝光及局部蒙版权重。
+报告分别比较 Vulkan 1.0 和 1.2 与安装包内 WebView2 硬件 WebGPU、CPU 参考输出，并比较 WebGPU 与 CPU。各组最大绝对误差须小于 `1e-4`，同时保留线性负值、高光和 alpha。试验覆盖全局曝光、局部蒙版权重，并在 WebGPU 以多行工作组提交验证线性索引。
 
 迁移 Layer 2 时，保留一份改造前的宿主及配套资源。用 `engine/tests/host_layer2_legacy.py --baseline-host <旧宿主> --baseline-resources <旧资源> --host <候选宿主> --resources <候选资源> --photo <RAW>` 对比旧版显影请求。sRGB 和 Display P3 预览、软打样、16-bit TIFF 的像素差都须为 0。
 - 2D LUT 通过纹理取样保留原 Mitchell–Netravali 权重。3D Minilab 会按设备采样精度和 LUT 相邻值的变化量评估线性过滤，精度不足时仍从纹理取值并用原三线性权重计算。

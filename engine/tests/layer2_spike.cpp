@@ -44,7 +44,6 @@ int run_layer2_spike(const std::string& shaders) {
     using spk::gpu::Gpu;
     std::unique_ptr<Gpu> gpu(Gpu::create_vulkan(shaders, error));
     if (!gpu) return fail(error.c_str());
-    if (std::string(gpu->vulkan_api_version()) != "1.2") return fail("Vulkan 1.2 required");
     const size_t pixel_bytes = pixels.size() * sizeof(float);
     const auto source = gpu->upload(pixels.data(), pixel_bytes, error);
     if (!source) return fail(error.c_str());

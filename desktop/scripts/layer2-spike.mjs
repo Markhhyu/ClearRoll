@@ -29,17 +29,20 @@ export async function runLayer2Spike(page, hostPath, shaderDir, timeoutMs) {
     reference[offset + 3] = pixels[offset + 3];
   }
   const input = Buffer.concat([params, Buffer.from(pixels.buffer), Buffer.from(masks.buffer)]);
-  const nativeBytes = execFileSync(resolve(hostPath), ['--layer2-spike', resolve(shaderDir, 'vulkan')], {
-    input,
-    env: { ...process.env, SPEKTRAFILM_VULKAN_API: '1.2', SPEKTRAFILM_VULKAN_PIPELINE_CACHE: 'off' },
-    timeout: timeoutMs,
-    maxBuffer: 1024 * 1024,
-    windowsHide: true,
+  const nativeOutputs = ['1.0', '1.2'].map(version => {
+    const shaderPath = resolve(shaderDir, version === '1.0' ? 'vulkan-1.0' : 'vulkan');
+    const bytes = execFileSync(resolve(hostPath), ['--layer2-spike', shaderPath], {
+      input,
+      env: { ...process.env, SPEKTRAFILM_VULKAN_API: version, SPEKTRAFILM_VULKAN_PIPELINE_CACHE: 'off' },
+      timeout: timeoutMs,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true,
+    });
+    if (bytes.byteLength !== pixels.byteLength) {
+      throw new Error(`Unexpected Vulkan ${version} readback length ${bytes.byteLength}`);
+    }
+    return { version, values: Array.from({ length: pixels.length }, (_, i) => bytes.readFloatLE(i * 4)) };
   });
-  if (nativeBytes.byteLength !== pixels.byteLength) {
-    throw new Error(`Unexpected Vulkan readback length ${nativeBytes.byteLength}`);
-  }
-  const native = Array.from({ length: pixels.length }, (_, i) => nativeBytes.readFloatLE(i * 4));
 
   const web = await page.evaluate(async ({ wgsl, values, weights, paramBytes, timeout }) => {
     const run = async () => {
@@ -72,7 +75,8 @@ export async function runLayer2Spike(page, hostPath, shaderDir, timeoutMs) {
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, group);
-        pass.dispatchWorkgroups(Math.ceil(weights.length / 64));
+        const groupsPerRow = 2;
+        pass.dispatchWorkgroups(groupsPerRow, Math.ceil(weights.length / (64 * groupsPerRow)));
         pass.end();
         encoder.copyBufferToBuffer(output, 0, readback, 0, size);
         device.queue.submit([encoder.finish()]);
@@ -108,19 +112,31 @@ export async function runLayer2Spike(page, hostPath, shaderDir, timeoutMs) {
     }
     return left.reduce((peak, value, i) => Math.max(peak, Math.abs(value - right[i])), 0);
   };
+  const vulkan = nativeOutputs.map(({ version, values }) => ({
+    version,
+    maxVsWebGpu: peakDelta(values, web.result),
+    maxVsReference: peakDelta(values, reference),
+    preservesHeadroom: values.some((value, i) => i % 4 !== 3 && value > 1),
+    preservesNegative: values.some((value, i) => i % 4 !== 3 && value < 0),
+    preservesAlpha: values.every((value, i) => i % 4 !== 3 || value === pixels[i]),
+  }));
   const metrics = {
     pixelCount,
     tolerance,
-    maxVulkanVsWebGpu: peakDelta(native, web.result),
-    maxVulkanVsReference: peakDelta(native, reference),
+    vulkan,
+    maxVulkanVsWebGpu: Math.max(...vulkan.map(result => result.maxVsWebGpu)),
+    maxVulkanVsReference: Math.max(...vulkan.map(result => result.maxVsReference)),
     maxWebGpuVsReference: peakDelta(web.result, reference),
-    preservesHeadroom: native.some((value, i) => i % 4 !== 3 && value > 1),
-    preservesAlpha: native.every((value, i) => i % 4 !== 3 || value === pixels[i] && web.result[i] === pixels[i]),
+    preservesHeadroom: vulkan.every(result => result.preservesHeadroom),
+    preservesNegative: vulkan.every(result => result.preservesNegative),
+    preservesAlpha: vulkan.every(result => result.preservesAlpha) &&
+      web.result.every((value, i) => i % 4 !== 3 || value === pixels[i]),
     adapter: web.adapter,
     webView: web.webView,
   };
   if (metrics.maxVulkanVsWebGpu >= tolerance || metrics.maxVulkanVsReference >= tolerance ||
-      metrics.maxWebGpuVsReference >= tolerance || !metrics.preservesHeadroom || !metrics.preservesAlpha) {
+      metrics.maxWebGpuVsReference >= tolerance || !metrics.preservesHeadroom ||
+      !metrics.preservesNegative || !metrics.preservesAlpha) {
     throw new Error(`Layer 2 pixel parity failed: ${JSON.stringify(metrics)}`);
   }
   return metrics;
