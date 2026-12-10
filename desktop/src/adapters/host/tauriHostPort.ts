@@ -24,8 +24,8 @@ export function createTauriHostPort(): HostPort {
     aiRuntimeStatus: () => host().aiRuntimeStatus(),
     aiUnload: (task) => host().aiUnload(task),
     async setProfileRoots(roots) { if (inTauri()) await invoke('host_set_profile_roots', { roots }); },
-    open: (path, params, decode) => host().open(path, params, decode),
-    openPair: (path, params, pair) => host().openPair(path, params, pair),
+    open: (path, params, decode, processVersion) => host().open(path, params, decode, processVersion),
+    openPair: (path, params, pair, processVersion) => host().openPair(path, params, pair, processVersion),
     close: (session) => host().close(session),
     async render(session, tier, opts: RenderOptions = {}) {
       const reply = await host().render(session, tier, opts);
@@ -39,9 +39,9 @@ export function createTauriHostPort(): HostPort {
     async renderSource(session, opts) {
       return image(await host().renderSource(session, opts));
     },
-    updatePair: (session, pair, params) => host().updatePair(session, pair, params),
+    updatePair: (session, pair, params, processVersion) => host().updatePair(session, pair, params, processVersion),
     setParams: (session, delta) => host().setParams(session, delta),
-    redecode: (session, decode) => host().redecode(session, decode),
+    redecode: (session, decode, processVersion) => host().redecode(session, decode, processVersion),
     sceneLatitude: (session, request, snapshot) => host().sceneLatitude(session, request, snapshot),
     solve: (session, target) => host().solve(session, target),
     pickNeutral: (session, x, y, side) => host().pickNeutral(session, x, y, side),
