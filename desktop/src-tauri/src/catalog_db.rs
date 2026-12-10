@@ -7,7 +7,9 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rusqlite::{
     functions::FunctionFlags, params, params_from_iter, types::Value as SqlValue, Connection,
@@ -15,9 +17,62 @@ use rusqlite::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 
 const SCHEMA_VERSION: &str = "2";
+
+struct CachedConn {
+    path: PathBuf,
+    conn: Connection,
+}
+
+/// Persistent SQLite connection cache shared across catalog commands so queries
+/// and incremental saves avoid reopening the database and re-running WAL/FK
+/// pragmas on every Tauri invoke.
+#[derive(Default)]
+pub struct CatalogDbPool {
+    inner: Mutex<Option<CachedConn>>,
+    #[cfg(test)]
+    open_count: std::sync::atomic::AtomicUsize,
+}
+
+impl CatalogDbPool {
+    pub fn with_conn<T>(
+        &self,
+        path: &Path,
+        f: impl FnOnce(&mut Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let needs_open = match guard.as_ref() {
+            Some(cached) => cached.path != path,
+            None => true,
+        };
+        if needs_open {
+            let conn = open_at(path)?;
+            #[cfg(test)]
+            self.open_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            *guard = Some(CachedConn {
+                path: path.to_path_buf(),
+                conn,
+            });
+        }
+        let result = {
+            let cached = guard.as_mut().expect("connection just initialized");
+            f(&mut cached.conn)
+        };
+        if result.is_err() {
+            // Drop cached connection on failure so a deleted/corrupted file or
+            // broken handle cleanly reconnects on the next command.
+            *guard = None;
+        }
+        result
+    }
+
+    #[cfg(test)]
+    fn opens(&self) -> usize {
+        self.open_count.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
 
 fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = crate::resolve_app_data_dir(app)?.join("Catalog");
@@ -25,9 +80,13 @@ fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("catalog.sqlite"))
 }
 
-fn open(app: &AppHandle) -> Result<Connection, String> {
-    let path = db_path(app)?;
-    let conn = Connection::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+fn open_at(path: &Path) -> Result<Connection, String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let conn = Connection::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    conn.busy_timeout(Duration::from_millis(5_000))
+        .map_err(|e| e.to_string())?;
     conn.pragma_update(None, "journal_mode", "WAL").map_err(|e| e.to_string())?;
     conn.pragma_update(None, "foreign_keys", "ON").map_err(|e| e.to_string())?;
     Ok(conn)
@@ -471,48 +530,76 @@ fn query_entries(conn: &Connection, q: &CatalogQuery) -> Result<CatalogPage, Str
 }
 
 #[tauri::command]
-pub async fn catalog_db_load(app: AppHandle, limit: Option<usize>, after_row: Option<i64>) -> Result<Option<Value>, String> {
+pub async fn catalog_db_load(
+    app: AppHandle,
+    pool: State<'_, Arc<CatalogDbPool>>,
+    limit: Option<usize>,
+    after_row: Option<i64>,
+) -> Result<Option<Value>, String> {
+    let pool = Arc::clone(&pool);
     tauri::async_runtime::spawn_blocking(move || {
-        let conn = open(&app)?;
-        match limit {
-            None => load_from(&conn),
+        let path = db_path(&app)?;
+        pool.with_conn(&path, |conn| match limit {
+            None => load_from(conn),
             Some(limit) if (1..=1000).contains(&limit) && after_row.unwrap_or(0) >= 0 => {
-                load_page(&conn, limit, after_row.unwrap_or(0))
+                load_page(conn, limit, after_row.unwrap_or(0))
             }
             Some(_) => Err("catalog snapshot limit must be 1–1000 with a nonnegative cursor".into()),
-        }
+        })
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn catalog_db_save(app: AppHandle, catalog: Value) -> Result<(), String> {
+pub async fn catalog_db_save(
+    app: AppHandle,
+    pool: State<'_, Arc<CatalogDbPool>>,
+    catalog: Value,
+) -> Result<(), String> {
+    let pool = Arc::clone(&pool);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut conn = open(&app)?;
-        save_into(&mut conn, &catalog)
+        let path = db_path(&app)?;
+        pool.with_conn(&path, |conn| save_into(conn, &catalog))
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn catalog_db_upsert_entries(app: AppHandle, entries: Vec<Value>, updated_at: i64) -> Result<(), String> {
+pub async fn catalog_db_upsert_entries(
+    app: AppHandle,
+    pool: State<'_, Arc<CatalogDbPool>>,
+    entries: Vec<Value>,
+    updated_at: i64,
+) -> Result<(), String> {
+    let pool = Arc::clone(&pool);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut conn = open(&app)?;
-        upsert_entries_into(&mut conn, &entries, updated_at)
+        let path = db_path(&app)?;
+        pool.with_conn(&path, |conn| upsert_entries_into(conn, &entries, updated_at))
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn catalog_db_delete_entries(app: AppHandle, paths: Vec<String>, updated_at: i64) -> Result<(), String> {
+pub async fn catalog_db_delete_entries(
+    app: AppHandle,
+    pool: State<'_, Arc<CatalogDbPool>>,
+    paths: Vec<String>,
+    updated_at: i64,
+) -> Result<(), String> {
+    let pool = Arc::clone(&pool);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut conn = open(&app)?;
-        delete_entries_from(&mut conn, &paths, updated_at)
+        let path = db_path(&app)?;
+        pool.with_conn(&path, |conn| delete_entries_from(conn, &paths, updated_at))
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn catalog_db_query(app: AppHandle, query: CatalogQuery) -> Result<CatalogPage, String> {
+pub async fn catalog_db_query(
+    app: AppHandle,
+    pool: State<'_, Arc<CatalogDbPool>>,
+    query: CatalogQuery,
+) -> Result<CatalogPage, String> {
+    let pool = Arc::clone(&pool);
     tauri::async_runtime::spawn_blocking(move || {
-        let conn = open(&app)?;
-        query_entries(&conn, &query)
+        let path = db_path(&app)?;
+        pool.with_conn(&path, |conn| query_entries(conn, &query))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -742,5 +829,67 @@ mod tests {
         let back = load_from(&conn).unwrap().unwrap();
         assert_eq!(back["entries"].as_array().unwrap().len(), 999);
         assert_eq!(back["updatedAt"], 10000);
+    }
+
+    #[test]
+    fn pool_reuses_one_connection_across_50_operations_and_reopens_on_path_switch() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clearroll-catpool-{stamp}"));
+        let db1 = dir.join("a").join("catalog.sqlite");
+        let db2 = dir.join("b").join("catalog.sqlite");
+        let pool = Arc::new(CatalogDbPool::default());
+
+        pool.with_conn(&db1, |conn| save_into(conn, &sample(20))).unwrap();
+        assert_eq!(pool.opens(), 1);
+
+        // 50 concurrent/interleaved reads & upserts reuse the exact same SQLite connection.
+        let mut handles = Vec::new();
+        for t in 0..5 {
+            let p = Arc::clone(&pool);
+            let path = db1.clone();
+            handles.push(std::thread::spawn(move || {
+                for i in 0..10 {
+                    let page = p
+                        .with_conn(&path, |conn| query_entries(conn, &CatalogQuery::default()))
+                        .unwrap();
+                    assert_eq!(page.entries.len(), 20);
+                    if i == 0 {
+                        let entry = json!({
+                            "path": format!("/photos/{t}.ARW"),
+                            "name": format!("{t}.ARW"),
+                            "folder": "/photos",
+                            "size": 10 + t,
+                            "mtimeMs": t,
+                            "importedAt": t,
+                            "rating": 4,
+                            "flag": "pick",
+                            "label": "none",
+                            "keywords": [],
+                            "edited": true,
+                            "thumb": false,
+                        });
+                        p.with_conn(&path, |conn| upsert_entries_into(conn, &[entry], 2000 + t as i64))
+                            .unwrap();
+                    }
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(pool.opens(), 1);
+
+        // Switching to a second database path opens a fresh connection cleanly.
+        pool.with_conn(&db2, |conn| save_into(conn, &sample(3))).unwrap();
+        assert_eq!(pool.opens(), 2);
+        let back2 = pool.with_conn(&db2, |conn| load_from(conn)).unwrap().unwrap();
+        assert_eq!(back2["entries"].as_array().unwrap().len(), 3);
+        assert_eq!(pool.opens(), 2);
+
+        drop(pool);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

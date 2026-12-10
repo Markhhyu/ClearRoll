@@ -166,7 +166,7 @@ flowchart TD
 | WP | 阶段 | 状态 | 名称 | PR / Commit | 完成日期 | 深度验证摘要 |
 | --- | :---: | :---: | --- | --- | :---: | --- |
 | `WP-1A` | P1 | `[ ] 待开工` | Vulkan 缓存落盘 + Host 安全网 + Headroom 优化 | — | — | — |
-| `WP-1B` | P1 | `[ ] 待开工` | `FrameTransport` 去克隆 + WebGPU 纹理复用 + SQLite 复用 | — | — | — |
+| `WP-1B` | P1 | `[x] 已完成` | `FrameTransport` 去克隆 + WebGPU 纹理复用 + SQLite 复用 | `perf/frame-transport-webgpu-and-sqlite` | 2026-12-10 | `cargo test --locked --lib`（106 passed / 1 ignored，含 3 项新单测）+ `npm run check`（`vitest` 894 passed / 2 skipped，含 WebGPU 复用红→绿单测）+ `check-versions/hygiene` 全绿 |
 | `WP-1C` | P1 | `[x] 已完成` | `PhotoDocument` 契约：`processVersion` + 未来版本保护 + 模型哈希 + 剪贴板补全 | `feat/photo-document-versioning-and-clipboard` | 2026-12-10 | `npm run check`（`vitest` 902 passed / 2 skipped，含 9 项新红→绿测试）+ `build:agent` + `editor.spec.ts` 21/21 + `check-versions/hygiene` 全绿 |
 | `WP-1D` | P1 | `[ ] 待开工` | 画布 GPU 丢失重建 + `ScrubSlider` 节流 + 中性灰审片背景 | — | — | — |
 | `WP-1E` | P1 | `[ ] 待开工` | 直方图分通道角标 + 无标签 16-bit TIFF 显式输入配置 | — | — | — |
@@ -214,7 +214,9 @@ flowchart TD
 
 ---
 
-### `WP-1B` — 消除 `FrameTransport` 整帧克隆 + WebGPU 纹理复用 + SQLite 持久连接
+### `WP-1B` — 消除 `FrameTransport` 整帧克隆 + WebGPU 纹理复用 + SQLite 持久连接 ✅ 已完成
+
+> **完成记录**：2026-12-10（分支 `perf/frame-transport-webgpu-and-sqlite`）— 已实现 `FrameTransport::insert_with_policy` 跳过 `live`/`render_proof` 帧的 `recent_served` 整帧克隆、`CatalogDbPool` 持久化 SQLite 连接复用、以及 `WebGPURenderer` 同尺寸同格式 `GPUTexture`/`BindGroup` 复用；通过 `cargo test --locked --lib`（106 passed / 1 ignored）、`npm run check`（`vitest` 894 passed / 2 skipped）与 `check-versions/hygiene`。
 
 - **分支**：`perf/frame-transport-webgpu-and-sqlite`
 - **实锤依据**：`frame_transport.rs:172-181` 对 `>= 256 KiB` 帧无条件 `bytes.clone()` 入 `recent_served` 留存 15s（连永不落盘的 `live` 帧都拷）；`webgpuRenderer.ts:767-783` 每次 `setImage()` 销毁重建 `GPUTexture`；`catalog_db.rs:28-34` 每命令重新开关 SQLite。

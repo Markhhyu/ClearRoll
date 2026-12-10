@@ -498,6 +498,11 @@ export class WebGPURenderer implements CanvasRenderer {
       void device.lost.then((info) => {
         if (this.destroyed) return;
         this.deviceLost = true;
+        this.bindGroup = null;
+        this.imageTex = null;
+        this.image16Tex = null;
+        this.originalTex = null;
+        this.original16Tex = null;
         const msg = info?.message || info?.reason || 'WebGPU device lost';
         onLost?.(msg);
       });
@@ -764,23 +769,49 @@ export class WebGPURenderer implements CanvasRenderer {
     old8: GpuTextureLike | null,
     old16: GpuTextureLike | null,
   ): { ok: boolean; wide: boolean; tex8: GpuTextureLike | null; tex16: GpuTextureLike | null } {
-    old8?.destroy();
-    old16?.destroy();
-    this.bindGroup = null;
-    if (!img) return { ok: false, wide: false, tex8: null, tex16: null };
+    if (!img) {
+      if (old8 || old16) {
+        old8?.destroy();
+        old16?.destroy();
+        this.bindGroup = null;
+      }
+      return { ok: false, wide: false, tex8: null, tex16: null };
+    }
     const wide = img.format === 'rgba16';
-    if (img.width <= 0 || img.height <= 0 || img.width > this.maxTexture || img.height > this.maxTexture) {
-      return { ok: false, wide, tex8: null, tex16: null };
-    }
     const expectedBytes = img.width * img.height * (wide ? 8 : 4);
-    if (img.data.byteLength !== expectedBytes) {
+    if (
+      img.width <= 0
+      || img.height <= 0
+      || img.width > this.maxTexture
+      || img.height > this.maxTexture
+      || img.data.byteLength !== expectedBytes
+    ) {
+      if (old8 || old16) {
+        old8?.destroy();
+        old16?.destroy();
+        this.bindGroup = null;
+      }
       return { ok: false, wide, tex8: null, tex16: null };
     }
-    const tex = this.device.createTexture({
-      size: { width: img.width, height: img.height, depthOrArrayLayers: 1 },
-      format: wide ? 'rgba16uint' : 'rgba8unorm',
-      usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
-    });
+    const reusable = wide ? old16 : old8;
+    const staleOther = wide ? old8 : old16;
+    let tex: GpuTextureLike;
+    if (reusable && reusable.width === img.width && reusable.height === img.height) {
+      tex = reusable;
+      if (staleOther) {
+        staleOther.destroy();
+        this.bindGroup = null;
+      }
+    } else {
+      old8?.destroy();
+      old16?.destroy();
+      this.bindGroup = null;
+      tex = this.device.createTexture({
+        size: { width: img.width, height: img.height, depthOrArrayLayers: 1 },
+        format: wide ? 'rgba16uint' : 'rgba8unorm',
+        usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
+      });
+    }
     const payload = img.data.byteOffset % 2 === 0
       ? img.data
       : img.data.slice();
@@ -799,7 +830,7 @@ export class WebGPURenderer implements CanvasRenderer {
   }
 
   setImage(img: RgbaImage | null): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.deviceLost) return;
     const res = this.uploadImagePair(img, this.imageTex, this.image16Tex);
     this.imageTex = res.tex8;
     this.image16Tex = res.tex16;
@@ -809,7 +840,7 @@ export class WebGPURenderer implements CanvasRenderer {
   }
 
   setOriginal(img: RgbaImage | null): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.deviceLost) return;
     const res = this.uploadImagePair(img, this.originalTex, this.original16Tex);
     this.originalTex = res.tex8;
     this.original16Tex = res.tex16;

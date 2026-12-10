@@ -24,6 +24,8 @@ interface MockGpuHarness {
   nav: GpuNavigatorLike;
   configs: GpuCanvasConfigurationLike[];
   texturesCreated: Array<{ width: number; height: number; format: string; usage: number }>;
+  texturesDestroyed: number;
+  bindGroupsCreated: number;
   writeTextureCalls: Array<{ bytesPerRow: number; width: number; height: number; byteLength: number }>;
   bufferWrites: Array<{ data: Float32Array }>;
   drawCounts: number[];
@@ -44,6 +46,8 @@ function makeMockGpu(opts?: {
 }): MockGpuHarness {
   const configs: GpuCanvasConfigurationLike[] = [];
   const texturesCreated: Array<{ width: number; height: number; format: string; usage: number }> = [];
+  const texturesDestroyed = { value: 0 };
+  const bindGroupsCreated = { value: 0 };
   const writeTextureCalls: Array<{ bytesPerRow: number; width: number; height: number; byteLength: number }> = [];
   const bufferWrites: Array<{ data: Float32Array }> = [];
   const drawCounts: number[] = [];
@@ -77,7 +81,7 @@ function makeMockGpu(opts?: {
     width: w,
     height: h,
     createView: () => ({}),
-    destroy: () => {},
+    destroy: () => { texturesDestroyed.value++; },
   });
 
   const makeBuf = (size: number): GpuBufferLike => {
@@ -125,7 +129,7 @@ function makeMockGpu(opts?: {
     createSampler: () => ({}),
     createBindGroupLayout: () => ({}),
     createPipelineLayout: () => ({}),
-    createBindGroup: () => ({}),
+    createBindGroup: () => { bindGroupsCreated.value++; return {}; },
     createRenderPipeline: () => ({}),
     ...(opts?.withCompute ? { createComputePipeline: () => ({}) } : {}),
     createCommandEncoder: () => ({
@@ -185,6 +189,8 @@ function makeMockGpu(opts?: {
     nav,
     configs,
     texturesCreated,
+    get texturesDestroyed() { return texturesDestroyed.value; },
+    get bindGroupsCreated() { return bindGroupsCreated.value; },
     writeTextureCalls,
     bufferWrites,
     drawCounts,
@@ -377,6 +383,53 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
     expect(px!.byteLength).toBe(3 * 2 * 4);
     expect(Array.from(px!.subarray(0, 8))).toEqual([10, 20, 30, 255, 11, 20, 31, 255]);
     expect(Array.from(px!.subarray(12, 20))).toEqual([10, 21, 31, 255, 11, 21, 32, 255]);
+  });
+
+  it('reuses GPUTexture and BindGroup across same-size same-format uploads and recreates on format or size change', async () => {
+    const h = makeMockGpu();
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    expect(r).not.toBeNull();
+    const state = {
+      viewport: { width: 100, height: 80 },
+      offset: { x: 0, y: 0 },
+      outSize: { width: 100, height: 80 },
+      display: GEOMETRY_DEFAULT,
+      editingCrop: null,
+      sourceSize: { width: 8, height: 6 },
+      adjustments: ADJUSTMENTS_DEFAULT,
+      compare: 0 as const,
+      split: 0.5,
+      surround: 0.09,
+    };
+
+    const baselineCreated = h.texturesCreated.length;
+    const baselineDestroyed = h.texturesDestroyed;
+    for (let i = 0; i < 10; i++) {
+      r!.setImage({ width: 8, height: 6, data: new Uint8Array(8 * 6 * 4).fill(i), format: 'rgba8', colorSpace: 'sRGB' });
+      r!.draw(state);
+    }
+    expect(h.texturesCreated.length - baselineCreated).toBe(1);
+    expect(h.texturesDestroyed - baselineDestroyed).toBe(0);
+    expect(h.bindGroupsCreated).toBe(1);
+
+    // Switching format (rgba8 -> rgba16) destroys old texture and allocates an rgba16uint texture.
+    r!.setImage({ width: 8, height: 6, data: new Uint8Array(8 * 6 * 8).fill(2), format: 'rgba16', colorSpace: 'display-p3' });
+    r!.draw(state);
+    expect(h.texturesCreated.length - baselineCreated).toBe(2);
+    expect(h.texturesDestroyed - baselineDestroyed).toBe(1);
+    expect(h.texturesCreated.at(-1)).toMatchObject({ width: 8, height: 6, format: 'rgba16uint' });
+
+    // Same-size rgba16 upload reuses the rgba16uint texture with zero destroys.
+    r!.setImage({ width: 8, height: 6, data: new Uint8Array(8 * 6 * 8).fill(3), format: 'rgba16', colorSpace: 'display-p3' });
+    r!.draw(state);
+    expect(h.texturesCreated.length - baselineCreated).toBe(2);
+    expect(h.texturesDestroyed - baselineDestroyed).toBe(1);
+
+    // Changing dimensions destroys old texture and creates the new size.
+    r!.setImage({ width: 12, height: 6, data: new Uint8Array(12 * 6 * 8).fill(4), format: 'rgba16', colorSpace: 'display-p3' });
+    expect(h.texturesCreated.length - baselineCreated).toBe(3);
+    expect(h.texturesDestroyed - baselineDestroyed).toBe(2);
+    expect(h.texturesCreated.at(-1)).toMatchObject({ width: 12, height: 6, format: 'rgba16uint' });
   });
 
   it('falls back to WebGL2 cleanly when WebGPU is unavailable without calling getContext(webgpu)', async () => {
