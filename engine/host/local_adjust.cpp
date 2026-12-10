@@ -366,7 +366,8 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
     if (has_subject) {
         if (!source || !source->rgb || source->width == 0 || source->height == 0)
             return false;
-        subject = build_subject_mask(nullptr, source->width, source->height, mask_key, source);
+        subject = build_subject_mask(nullptr, source->width, source->height, mask_key, source,
+                                     version == spk::view::ProcessVersion::Linear);
         if (subject.w == 0 || subject.h == 0 || subject.sdf.empty())
             return false;
     }

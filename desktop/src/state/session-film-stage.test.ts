@@ -97,6 +97,28 @@ it.each([false, true])('opens a PV2 photograph according to host support (%s)', 
   }
 });
 
+it('saves a chosen process version and restores it through undo and redo', async () => {
+  const hello = { process_versions: [1, 2] } as HelloResult;
+  session.sessionStore.setState({ hello });
+  session.setProcessVersion(2);
+  await session.flushSave();
+  expect(decodeSidecar(fake.save.mock.calls.at(-1)?.[1]).processVersion).toBe(2);
+  session.undo();
+  expect(session.sessionStore.getState().sidecar.processVersion).toBeUndefined();
+  session.redo();
+  expect(session.sessionStore.getState().sidecar.processVersion).toBe(2);
+});
+
+it('protects hosts and recipes that cannot use the linear process', () => {
+  session.setProcessVersion(2);
+  expect(session.sessionStore.getState().sidecar.processVersion).toBeUndefined();
+  const hello = { process_versions: [1, 2] } as HelloResult;
+  const sidecar = { ...newSidecar(), params: { ...newSidecar().params, digitalIntermediate: true } };
+  session.sessionStore.setState({ hello, sidecar });
+  session.setProcessVersion(2);
+  expect(session.sessionStore.getState().sidecar.processVersion).toBeUndefined();
+});
+
 describe('new photograph stock preferences', () => {
   beforeEach(async () => {
     session.sessionStore.setState({ catalog: new StockCatalog(stockData.stocks) });

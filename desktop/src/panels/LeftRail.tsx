@@ -17,6 +17,8 @@ import {
   selectFilmStock,
   resetFilmStock,
   toggleNoFilm,
+  canChooseProcessVersion,
+  setProcessVersion,
   selectPrintStock,
   syncSettings,
   useSession,
@@ -37,6 +39,7 @@ import {
   requestAutoLevel,
   type AutoLevelStatus,
 } from '../state/session';
+import { DEFAULT_PROCESS_VERSION, LINEAR_PROCESS_VERSION, sidecarProcessVersion } from '@shared/sidecar';
 import { EDGE_FORMATS, dateCamera, dateEffective, datePrints, edgeEffective, stockSupportsEdge } from '@shared/filmEdge';
 import { CLIPBOARD_GROUPS, type ClipboardGroup } from '@shared/clipboard';
 import {
@@ -289,6 +292,9 @@ function FilmSection() {
   const film = useSession((s) => s.sidecar.params.filmStock);
   const noFilm = useSession((s) => s.sidecar.noFilm);
   const hello = useSession((s) => s.hello);
+  const linearProcess = useSession((s) => sidecarProcessVersion(s.sidecar) === LINEAR_PROCESS_VERSION);
+  const canChooseProcess = useSession((s) =>
+    s.hello?.process_versions?.includes(LINEAR_PROCESS_VERSION) === true && canChooseProcessVersion(s));
   const canBypass = useSession((s) => s.gate.noFilm && !s.pair && !!s.selection && !s.batchExporting);
   const supportsBypass = useSession((s) => s.gate.noFilm);
   const instant = instantFrameFamily(film);
@@ -339,6 +345,12 @@ function FilmSection() {
       menu={[
         { label: tz("Don't Apply Film Simulation", '不应用胶片模拟'), checked: noFilm,
           disabled: !canBypass, onSelect: toggleNoFilm, testId: 'no-film-toggle' },
+        ...(hello?.process_versions?.includes(LINEAR_PROCESS_VERSION) ? [{
+          label: tz('Linear Image Processing (PV2)', '线性成像（PV2）'), checked: linearProcess,
+          disabled: !canChooseProcess,
+          onSelect: () => setProcessVersion(linearProcess ? DEFAULT_PROCESS_VERSION : LINEAR_PROCESS_VERSION),
+          testId: 'linear-process-toggle',
+        }] : []),
         { label: resetHelp, onSelect: resetFilmStock, divider: true },
         {
           label: t('helpUseFilmPaper'),
@@ -598,7 +610,10 @@ function PrintSection() {
     : edrScanOrDi
       ? t('reasonEDRDisabledInScanFilm')
       : tz(`EDR on this paper is calibrated for ${edrCalName} only.`, `当前相纸的 EDR 仅针对 ${edrCalName} 标定。`);
-  const diReason = unsupportedReason('digital_intermediate', gate.digitalIntermediate);
+  const linearProcess = useSession((s) => sidecarProcessVersion(s.sidecar) === LINEAR_PROCESS_VERSION);
+  const diReason = linearProcess
+    ? tz('Digital Intermediate uses process version 1.', '数字中间片使用成像版本 1。')
+    : unsupportedReason('digital_intermediate', gate.digitalIntermediate);
   const rows = [
     ...catalog.paperGroups().flatMap((g) =>
       g.papers.length

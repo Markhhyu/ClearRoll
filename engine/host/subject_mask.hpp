@@ -45,10 +45,12 @@ struct SubjectMask {
 // Builds a subject mask from a w*h*3 linear-light RGB frame. Never throws;
 // every degenerate input returns the centred-ellipse fallback.  A non-empty
 // `cache_key` lets the host reuse the matte across preview renders of the same
-// frame and crop; slider changes must not rerun the model.
+// frame and crop; slider changes must not rerun the model. PV2 may build the
+// colour matte from the sRGB source before any post-develop grading.
 SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,
                                const std::string& cache_key = {},
-                               const SubjectSource* source = nullptr);
+                               const SubjectSource* source = nullptr,
+                               bool allow_source_matte = false);
 
 // Evicts all cached subject masks (called when the active segmentation model changes).
 void clear_subject_mask_cache();

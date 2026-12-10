@@ -24,7 +24,7 @@ def rgb_bytes(pixels, channel_bytes):
     return rgb
 
 
-def exercise(host, photo, out, long_edge, vulkan_api):
+def exercise(host, photo, out, long_edge, vulkan_api, subject_mask):
     hello, _ = good(host, "hello")
     actual_api = hello["capabilities"]["backend"]["vulkan_api_version"]
     assert vulkan_api is None or actual_api == vulkan_api, hello
@@ -52,6 +52,8 @@ def exercise(host, photo, out, long_edge, vulkan_api):
             ],
         },
     }
+    if subject_mask:
+        recipe["adjustments"]["localAdjustments"].append({"kind": "subject", "feather": 0.35, "exposure": 0.5})
     for display in ("srgb", "display-p3"):
         view = {**recipe, "display": display}
         auto_header, automatic = good(host, "render_view", {**view, "format": "rgba16"})
@@ -61,6 +63,11 @@ def exercise(host, photo, out, long_edge, vulkan_api):
         assert automatic == explicit and explicit != legacy, "session did not retain its selected process version"
         header, displayed = good(host, "render_view", {**view, "format": "rgba8"})
         assert displayed != b"", header
+        if subject_mask:
+            adjustments = recipe["adjustments"]
+            without_subject = {**adjustments, "localAdjustments": adjustments["localAdjustments"][:-1]}
+            _, unmasked = good(host, "render_view", {**view, "format": "rgba8", "adjustments": without_subject})
+            assert unmasked != displayed, "subject mask did not affect the preview"
         for depth, reference in ((8, displayed), (16, explicit)):
             recipe_at_depth = {**view, "color_space": display, "format": f"tiff{depth}"}
             path = out / f"{display}-{depth}.tif"
@@ -80,7 +87,8 @@ def exercise(host, photo, out, long_edge, vulkan_api):
             assert proof == displayed, "preview and same-size proof differ"
             proof_equal = True
         print(json.dumps({"api": actual_api, "display": display, "size": [image["width"], image["height"]],
-                          "preview_proof_equal": proof_equal, "preview_tiff8_equal": True, "preview_tiff16_equal": True}))
+                          "preview_proof_equal": proof_equal, "preview_tiff8_equal": True,
+                          "preview_tiff16_equal": True, "subject_mask_checked": subject_mask}))
     good(host, "close", {"session": session})
 
 
@@ -91,6 +99,7 @@ def main():
     parser.add_argument("--photo", type=Path)
     parser.add_argument("--long-edge", type=int, default=640)
     parser.add_argument("--vulkan-api", choices=("1.0", "1.2"))
+    parser.add_argument("--subject-mask", action="store_true", help="Exercise the real-image subject mask as well")
     args = parser.parse_args()
     env = {"SPEKTRAFILM_VULKAN_API": args.vulkan_api} if args.vulkan_api else {}
     with patch.dict(os.environ, env):
@@ -101,7 +110,7 @@ def main():
             photo = args.photo.resolve() if args.photo else root / "synthetic.png"
             if args.photo is None:
                 write_png(str(photo), 97, 71)
-            exercise(host, photo, root, args.long_edge, args.vulkan_api)
+            exercise(host, photo, root, args.long_edge, args.vulkan_api, args.subject_mask or args.photo is None)
         good(host, "shutdown")
         assert host.p.wait(timeout=15) == 0
     finally:

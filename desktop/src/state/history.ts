@@ -1,7 +1,7 @@
 // history.ts — the undo stack and its coalescing window, out of the session.
 //
 // A snapshot is the frame's whole edit state (film params, grade, geometry,
-// pair, decode, bypass). Push coalesces within 500 ms unless a caller resets
+// pair, decode, bypass and process version). Push coalesces within 500 ms unless a caller resets
 // the window; restore is the session's (it also re-decodes and saves).
 
 import type { Adjustments } from '@shared/adjustments';
@@ -14,6 +14,7 @@ import { tz } from '../i18n';
 
 export interface UndoEntry {
   noFilm?: boolean;
+  processVersion?: number;
   params: FilmParams;
   adjustments: Adjustments;
   geometry: Geometry;

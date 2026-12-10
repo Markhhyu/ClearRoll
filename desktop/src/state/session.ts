@@ -39,7 +39,11 @@ import { createRetouchActions, RETOUCH_DRAFT_DEFAULT, RETOUCH_INITIAL, type Reto
 import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
-import { type DecodeSettings, type PackRef, type Sidecar, decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, legacyProcessVersions, newSidecar, renderProcessVersion } from '@shared/sidecar';
+import {
+  type DecodeSettings, type PackRef, type Sidecar, LINEAR_PROCESS_VERSION,
+  decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, isFutureSchemaSidecar, isKnownProcessVersion,
+  legacyProcessVersions, newSidecar, renderProcessVersion, sidecarProcessVersion,
+} from '@shared/sidecar';
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
 import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shared/stocks';
 import { activeReplacementBorder, instantPaperStyle } from '@shared/instantFrame';
@@ -224,7 +228,7 @@ export const useSession = <T>(sel: (s: SessionState) => T): T => useStore(sessio
 export const useAutoLevelStatus = (): AutoLevelStatus => useSession((s) => s.autoLevelStatus);
 const get = () => sessionStore.getState();
 const set = (p: Partial<SessionState>) => sessionStore.setState(p);
-const hostProcessVersions = (s = get()) => s.hello?.process_versions ?? legacyProcessVersions;
+const hostProcessVersions = (s = get()): readonly number[] => s.hello?.process_versions ?? legacyProcessVersions;
 
 const {
   clearLatitude, refreshLatitude, scheduleLatitudeRefresh, placementReady, currentPlacementWindow,
@@ -1357,6 +1361,24 @@ export function toggleNoFilm() {
   filmActions().toggleNoFilm();
 }
 
+export function canChooseProcessVersion(s: SessionState): boolean {
+  const versions = hostProcessVersions(s);
+  return !!s.selection && !!s.engineSession && !s.batchExporting && !s.pair &&
+    !s.sidecar.params.digitalIntermediate && versions.includes(LINEAR_PROCESS_VERSION) &&
+    !isFutureSchemaSidecar(s.sidecar) && !hasUnsupportedProcessVersion(s.sidecar, versions);
+}
+
+export function setProcessVersion(version: number) {
+  const s = get();
+  if (!isKnownProcessVersion(version) || !canChooseProcessVersion(s) ||
+      !hostProcessVersions(s).includes(version) || sidecarProcessVersion(s.sidecar) === version) return;
+  resetUndoCoalescing(-Infinity);
+  pushUndo();
+  set({ sidecar: { ...s.sidecar, processVersion: version }, showingOriginal: false, comparing: false });
+  scheduleSave();
+  void requestPrint();
+}
+
 function discardModePreview() {
   // A film canvas may include a baked gate/crop. Never reinterpret those
   // pixels using the bypass geometry while its replacement is in flight.
@@ -1586,6 +1608,7 @@ function restore(e: UndoEntry) {
       ...s.sidecar,
       packs: Object.keys(packs).length ? packs : undefined,
       noFilm,
+      processVersion: e.processVersion,
       params: e.params,
       adjustments: e.adjustments,
       geometry: e.geometry,
@@ -1614,7 +1637,7 @@ function restore(e: UndoEntry) {
 
 function historySnapshot(): UndoEntry {
   const s = get();
-  return { noFilm: s.sidecar.noFilm, params: s.sidecar.params, adjustments: s.sidecar.adjustments,
+  return { noFilm: s.sidecar.noFilm, processVersion: s.sidecar.processVersion, params: s.sidecar.params, adjustments: s.sidecar.adjustments,
     geometry: s.sidecar.geometry, heldCrop: s.sidecar.heldCrop, pair: s.pair, decode: s.sidecar.decode,
     placementNeedsFit: s.sidecar.placementNeedsFit,
     packPins: { film: s.sidecar.packs?.film, print: s.sidecar.packs?.print, preset: s.sidecar.packs?.preset },

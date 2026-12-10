@@ -136,6 +136,8 @@ node desktop/scripts/live-verify.mjs --suite layer2-spike --exe $appExe --layer2
 迁移 Layer 2 时，保留一份改造前的宿主及配套资源。用 `engine/tests/host_layer2_legacy.py --baseline-host <旧宿主> --baseline-resources <旧资源> --host <候选宿主> --resources <候选资源> --photo <RAW> --vulkan-api 1.0` 对比旧版显影请求，再以 `--vulkan-api 1.2` 重跑。脚本检查两个宿主报告的 Vulkan 版本。sRGB 和 Display P3 预览、软打样、16-bit TIFF 的像素差都须为 0。
 
 正式宿主通过 `glslang` 编译仓库内生成的线性调色和蒙版 GLSL。修改 `layer2_linear.slang` 后运行 `python engine/tools/bake_layer2.py --slangc <slangc 路径>` 重新生成文件，同一命令加 `--check` 检查产物。
+
+PV2 的桌面入口位于「胶片」的更多菜单。用 `node desktop/scripts/live-verify.mjs --suite pv2 --exe <应用程序> --photo <RAW>` 检查切换后的原生画面、落盘的 `processVersion: 2` 和 TIFF16 文件。用 `python engine/tests/host_pv2.py --host <宿主> --resources <资源目录> --photo <RAW> --vulkan-api 1.0 --long-edge 4096` 校验相同目标和尺寸的预览、打样与导出，再切到 Vulkan 1.2 重跑。`--long-edge 0` 检查原尺寸交付，`--subject-mask` 加测主体蒙版。
 - 2D LUT 通过纹理取样保留原 Mitchell–Netravali 权重。3D Minilab 会按设备采样精度和 LUT 相邻值的变化量评估线性过滤，精度不足时仍从纹理取值并用原三线性权重计算。
 
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
