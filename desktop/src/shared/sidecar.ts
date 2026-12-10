@@ -113,8 +113,18 @@ export function isFutureSchemaSidecar(s: Pick<Sidecar, 'schemaVersion' | 'future
   return (s.futureSchemaVersion ?? s.schemaVersion) > CURRENT_SCHEMA_VERSION;
 }
 
-export function canSaveSidecar(s: Pick<Sidecar, 'schemaVersion' | 'futureSchemaVersion'>): boolean {
-  return !isFutureSchemaSidecar(s);
+export function hasUnsupportedProcessVersion(s: Pick<Sidecar, 'processVersion' | 'raw'>): boolean {
+  const value = s.processVersion ?? (Object.hasOwn(s.raw, 'processVersion') ? s.raw.processVersion : DEFAULT_PROCESS_VERSION);
+  return value !== DEFAULT_PROCESS_VERSION;
+}
+
+export function renderProcessVersion(s: Pick<Sidecar, 'processVersion' | 'raw'>): number {
+  if (hasUnsupportedProcessVersion(s)) throw new Error('Unsupported photograph process version. Update ClearRoll to develop this photograph.');
+  return DEFAULT_PROCESS_VERSION;
+}
+
+export function canSaveSidecar(s: Pick<Sidecar, 'schemaVersion' | 'futureSchemaVersion' | 'processVersion' | 'raw'>): boolean {
+  return !isFutureSchemaSidecar(s) && !hasUnsupportedProcessVersion(s);
 }
 
 /** Create an explicitly writable current-schema copy of a future-version sidecar. */

@@ -63,7 +63,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
   return {
     copySettings() {
       const s = get();
-      if (!s.selection || !s.clipboardGroups.length) return;
+      if (!s.selection || !s.clipboardGroups.length || !canSaveSidecar(s.sidecar)) return;
       const sourceName = baseName(s.selection);
       set({
         clipboard: { groups: s.clipboardGroups, settings: s.sidecar, sourceName },
@@ -105,7 +105,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
 
     async syncSettings(groups = get().clipboardGroups) {
       const s = get();
-      if (s.batchExporting || !s.selection) return;
+      if (s.batchExporting || !s.selection || !canSaveSidecar(s.sidecar)) return;
       const clip = { groups, settings: s.sidecar, sourceName: baseName(s.selection) };
       let written = 0;
       for (const p of s.picked) if (p !== s.selection && (await pasteOffline(clip, p))) written++;

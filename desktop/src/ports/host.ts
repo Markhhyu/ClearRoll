@@ -39,6 +39,7 @@ export interface RenderViewOptions {
   /** Bumped by the caller; a reply with another generation is dropped. */
   readonly generation: number;
   readonly trace_id?: string;
+  readonly process_version?: number;
   readonly long_edge?: number;
   readonly source_geometry?: Geometry;
   readonly params?: WireParams;
@@ -75,15 +76,15 @@ export interface HostPort {
   configureAiRuntime?(patch: AiRuntimeConfigPatch): Promise<{ ai: AiRuntimeStatus; ai_runtime: AiRuntimeCapabilities }>;
   aiRuntimeStatus?(): Promise<AiRuntimeStatus>;
   aiUnload?(task?: string): Promise<AiUnloadResult>;
-  open(path: string, params: WireParams, decode?: object | null): Promise<OpenResult>;
-  openPair(path: string, params: WireParams, pair: HalfFramePair): Promise<OpenResult>;
+  open(path: string, params: WireParams, decode?: object | null, processVersion?: number): Promise<OpenResult>;
+  openPair(path: string, params: WireParams, pair: HalfFramePair, processVersion?: number): Promise<OpenResult>;
   close(session: string): Promise<void>;
   render(session: string, tier: Tier, opts?: RenderOptions): Promise<RenderReply>;
   renderView(session: string, tier: Tier, opts: RenderViewOptions): Promise<RenderReply>;
   renderSource(session: string, opts: { long_edge: number; display: DisplaySpace; generation: number }): Promise<HostImage>;
-  updatePair(session: string, pair: HalfFramePair, params: WireParams): Promise<OpenResult>;
+  updatePair(session: string, pair: HalfFramePair, params: WireParams, processVersion?: number): Promise<OpenResult>;
   setParams(session: string, delta: WireParams): Promise<WireParams>;
-  redecode(session: string, decode: object): Promise<OpenResult>;
+  redecode(session: string, decode: object, processVersion?: number): Promise<OpenResult>;
   sceneLatitude(session: string, request: Record<string, unknown>, snapshot?: { params?: WireParams; source_geometry?: Geometry }): Promise<Record<string, unknown>>;
   solve(session: string, target?: string): Promise<Record<string, unknown>>;
   pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }>;

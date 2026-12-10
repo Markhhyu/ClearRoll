@@ -78,7 +78,7 @@ describe('decoded source preview', () => {
     fake.source.mockClear();
     session.setDecode((d) => ({ ...d, whiteBalance: 'Custom', temperature: 6000 }));
     await vi.advanceTimersByTimeAsync(351);
-    expect(fake.redecode).toHaveBeenCalledWith('s2', expect.objectContaining({ white_balance: { mode: 'custom', temperature_k: 6000, tint: 0 } }));
+    expect(fake.redecode).toHaveBeenCalledWith('s2', expect.objectContaining({ white_balance: { mode: 'custom', temperature_k: 6000, tint: 0 } }), 1);
     expect(fake.source).toHaveBeenCalledTimes(1);
   });
 });

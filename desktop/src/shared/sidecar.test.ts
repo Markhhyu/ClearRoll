@@ -8,6 +8,7 @@ import {
   encodeSidecar,
   isFutureSchemaSidecar,
   newSidecar,
+  renderProcessVersion,
   sidecarProcessVersion,
 } from './sidecar';
 
@@ -177,7 +178,7 @@ describe('sidecar', () => {
     const futureRaw = {
       ...mac,
       schemaVersion: CURRENT_SCHEMA_VERSION + 1,
-      processVersion: 2,
+      processVersion: 1,
       futureTopLevel: { flag: true },
       decode: { ...mac.decode, futureDecodeKey: 'keep-me' },
       params: { ...mac.params, futureParamKey: 42 },
@@ -188,7 +189,7 @@ describe('sidecar', () => {
     expect(decoded.futureSchemaVersion).toBe(CURRENT_SCHEMA_VERSION + 1);
     expect(isFutureSchemaSidecar(decoded)).toBe(true);
     expect(canSaveSidecar(decoded)).toBe(false);
-    expect(sidecarProcessVersion(decoded)).toBe(2);
+    expect(sidecarProcessVersion(decoded)).toBe(1);
 
     // Default encode preserves the exact future payload without downgrading schemaVersion.
     const edited = { ...decoded, adjustments: { ...decoded.adjustments, exposure: 99 } };
@@ -221,6 +222,19 @@ describe('sidecar', () => {
     const roundTripped = decodeSidecar(JSON.parse(JSON.stringify(encoded)));
     expect(roundTripped.processVersion).toBe(2);
     expect(sidecarProcessVersion(roundTripped)).toBe(2);
+  });
+
+  it('renders and saves legacy sidecars but refuses unsupported or malformed process versions', () => {
+    for (const raw of [{}, { processVersion: 1 }]) {
+      const sidecar = decodeSidecar(raw);
+      expect(renderProcessVersion(sidecar)).toBe(1);
+      expect(canSaveSidecar(sidecar)).toBe(true);
+    }
+    for (const processVersion of [99, 0, 1.5, '1', null]) {
+      const sidecar = decodeSidecar({ processVersion });
+      expect(() => renderProcessVersion(sidecar)).toThrow(/process version/);
+      expect(canSaveSidecar(sidecar)).toBe(false);
+    }
   });
 
   it('round-trips per-photo instant overrides, clamps ranges, and deletes cleanly when cleared', () => {

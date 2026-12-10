@@ -113,6 +113,8 @@ export interface HelloResult {
   resources_dir: string;
   /** The methods this host answers (R1's `write_image` among them). */
   methods?: string[];
+  /** Accepted values for the optional top-level process_version field. */
+  process_versions?: number[];
   /** Actual host output transforms and ICCs, in recipe wire names. */
   export_spaces?: string[];
   /** Processed display pixel transports, independent of output/file encodings. */

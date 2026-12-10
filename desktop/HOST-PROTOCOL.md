@@ -248,6 +248,17 @@ system's peak resident working set for the host process. Both are cumulative
 since the host started. On unified-memory devices the device-local heap can
 use shared system memory.
 
+#### Photograph process version
+
+`hello.process_versions` lists the integer photograph process versions this
+host executes. It currently returns `[1]`. Older hosts without the list are
+usable only for version 1. Clients carry the version from the frozen recipe
+as an optional top-level `process_version` on open/redecode, pair requests,
+`render_view`, soft proof and export. Omission selects version 1. The host
+returns `bad_request` for unsupported or malformed explicit values before
+opening a source, changing a session, or queueing a file export. The sidecar's
+`schemaVersion` controls its document format separately.
+
 #### Per-frame film bypass (`no_film`, 2026-10-28)
 
 `hello.frame_options` includes `"no-film"` for export/proof.

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import { pairSnapshotFor } from '@shared/pair';
 import { fullDelta, pickedFilmParams } from '@shared/params';
+import { renderProcessVersion } from '@shared/sidecar';
 import { paintOutput } from '../image/colorSpace';
 import { captureExportFrames, renderProof, type ExportJob } from '../export/exporter';
 import { clearPreparedSession, prepareSessionForRecipe } from '../export/recipePrep';
@@ -38,8 +39,11 @@ function TrialSheet({ close }: { close: () => void }) {
     // Rendering a candidate installs its stock on the supplied session.
     // Candidates must never share this handle with the editor.
     const params = { ...fullDelta(sidecar.params, gate, catalog), preview_long_edge: SAMPLE_EDGE };
-    const opening = pair ? host().openPair(selection, params, pairSnapshotFor(pair, sidecar.params))
-      : host().open(selection, params, decodeWire(sidecar.decode, isRawPath(selection)));
+    const opening = Promise.resolve().then(() => {
+      const version = renderProcessVersion(sidecar);
+      return pair ? host().openPair(selection, params, pairSnapshotFor(pair, sidecar.params), version)
+        : host().open(selection, params, decodeWire(sidecar.decode, isRawPath(selection)), version);
+    });
     let closed = false;
     void opening.then(({ session }) => { if (!closed) setTrialSession(session); },
       (error: unknown) => { if (!closed) setOpenError(String(error)); });
@@ -96,6 +100,7 @@ function TrialSheet({ close }: { close: () => void }) {
           if (obsolete) throw Error(tz('Cancelled', '已取消'));
           return await host().renderView(trialSession, 'live', {
             adjustments: frame.adjustments, geometry: frame.geometry, source_geometry: prepared.sourceGeometry,
+            process_version: prepared.processVersion,
             params: prepared.params,
             display, long_edge: SAMPLE_EDGE, progress_id: progressId, generation: 1,
           });

@@ -73,6 +73,15 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it('opens no engine session and schedules no save for an unknown process version', async () => {
+  fake.load.mockResolvedValue({ ...encodeSidecar(newSidecar()), processVersion: 99 });
+  await session.select('/owned/future.ARW');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(session.sessionStore.getState().lastError).toMatch(/unsupported process version/);
+  expect(fake.open).not.toHaveBeenCalled();
+  expect(fake.save).not.toHaveBeenCalled();
+});
+
 describe('new photograph stock preferences', () => {
   beforeEach(async () => {
     session.sessionStore.setState({ catalog: new StockCatalog(stockData.stocks) });
@@ -84,7 +93,7 @@ describe('new photograph stock preferences', () => {
     await session.select('/owned/new.ARW');
     expect(fake.open).toHaveBeenCalledWith('/owned/new.ARW', expect.objectContaining({
       film_stock: 'kodak_gold_200', print_stock: 'kodak_2383', scan_film: false,
-    }), expect.anything());
+    }), expect.anything(), 1);
     await session.flushSave();
     expect(decodeSidecar(fake.save.mock.calls.at(-1)?.[1]).params).toMatchObject({
       filmStock: 'kodak_gold_200', printStock: 'kodak_2383',
@@ -114,7 +123,7 @@ describe('new photograph stock preferences', () => {
     await session.select('/owned/new-bw.ARW');
     expect(fake.open).toHaveBeenCalledWith('/owned/new-bw.ARW', expect.objectContaining({
       film_stock: 'kodak_tri_x_400', print_stock: 'ilford_multigrade_iv_rc', scan_film: false,
-    }), expect.anything());
+    }), expect.anything(), 1);
   });
 
   it('opens a preferred reversal film as a direct scan', async () => {
@@ -123,7 +132,7 @@ describe('new photograph stock preferences', () => {
     await session.select('/owned/new-slide.ARW');
     expect(fake.open).toHaveBeenCalledWith('/owned/new-slide.ARW', expect.objectContaining({
       film_stock: 'fujifilm_provia_100f', scan_film: true,
-    }), expect.anything());
+    }), expect.anything(), 1);
   });
 });
 
@@ -172,7 +181,7 @@ describe('black-and-white settings through the editor and persistence doors', ()
     fake.load.mockResolvedValue(encodeSidecar(invalidSilver()));
     await session.select('/owned/silver.ARW');
     expect(fake.open).toHaveBeenCalledWith('/owned/silver.ARW', expect.objectContaining({ film_stock: 'kodak_tri_x_400',
-      print_stock: silverPaper, y_filter_neutral: 68, extended_dynamic_range: false }), expect.anything());
+      print_stock: silverPaper, y_filter_neutral: 68, extended_dynamic_range: false }), expect.anything(), 1);
     expect(session.sessionStore.getState().undo).toHaveLength(0);
     await session.flushSave();
     expect(decodeSidecar(fake.save.mock.calls.at(-1)?.[1]).params).toMatchObject({ printStock: silverPaper, extendedDynamicRange: true });
@@ -297,7 +306,7 @@ describe('positive film uses direct scanning at every session door', () => {
   it('repairs a saved slide before its first open and persists the repair', async () => {
     fake.load.mockResolvedValue(encodeSidecar(slideSidecar()));
     await session.select('/owned/old-slide.ARW');
-    expect(fake.open).toHaveBeenCalledWith('/owned/old-slide.ARW', expect.objectContaining({ scan_film: true }), expect.anything());
+    expect(fake.open).toHaveBeenCalledWith('/owned/old-slide.ARW', expect.objectContaining({ scan_film: true }), expect.anything(), 1);
     expect(session.sessionStore.getState().undo).toHaveLength(0);
     await session.flushSave();
     expect(decodeSidecar(fake.save.mock.calls.at(-1)?.[1]).params.scanFilm).toBe(true);
@@ -391,7 +400,7 @@ describe('positive film uses direct scanning at every session door', () => {
     resolveCatalog(catalog);
     await boot;
     await vi.advanceTimersByTimeAsync(0);
-    expect(fake.open).toHaveBeenCalledWith('/owned/a.ARW', expect.objectContaining({ scan_film: true }), expect.anything());
+    expect(fake.open).toHaveBeenCalledWith('/owned/a.ARW', expect.objectContaining({ scan_film: true }), expect.anything(), 1);
   });
 
   it('normalizes restored settings before reopening after a host restart', async () => {
@@ -402,7 +411,7 @@ describe('positive film uses direct scanning at every session door', () => {
     fake.onState?.({ phase: 'restarting', reason: 'test restart', attempt: 1 });
     fake.onState?.({ phase: 'ready', hello: {} as HelloResult });
     await vi.advanceTimersByTimeAsync(0);
-    expect(fake.open).toHaveBeenCalledWith('/owned/a.ARW', expect.objectContaining({ scan_film: true }), expect.anything());
+    expect(fake.open).toHaveBeenCalledWith('/owned/a.ARW', expect.objectContaining({ scan_film: true }), expect.anything(), 1);
   });
 });
 
@@ -582,7 +591,7 @@ describe('content-pack refs in editor edits', () => {
     await session.select('/owned/retained.ARW');
     expect(fake.profileRoots).toHaveBeenCalledWith([pin]);
     expect(fake.setProfileRoots).toHaveBeenCalledWith(['C:/Packs/profile/1.0.0/files']);
-    expect(fake.open).toHaveBeenCalledWith('/owned/retained.ARW', expect.objectContaining({ film_stock: 'retained_profile' }), expect.anything());
+    expect(fake.open).toHaveBeenCalledWith('/owned/retained.ARW', expect.objectContaining({ film_stock: 'retained_profile' }), expect.anything(), 1);
     expect(session.sessionStore.getState().sidecar.packs).toEqual({ film: pin });
     expect(session.sessionStore.getState().stalePacks).toEqual([]);
   });

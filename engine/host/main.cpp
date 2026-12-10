@@ -160,6 +160,8 @@ struct HostError : std::runtime_error {
 Json number(double v) { return Json(v); }
 Json str(const std::string& s) { return Json(s); }
 
+constexpr int kProcessVersion = 1;
+
 void respond_ok(uint32_t id, Json result, const void* payload = nullptr, size_t n = 0,
                 spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
     Json h = Json::object();
@@ -557,6 +559,9 @@ void check_progress_cancelled(const std::string& progress) {
 Json m_hello(const Request&) {
     Json r = Json::object();
     r.set("protocol", number(kProtocol));
+    Json process_versions = Json::array();
+    process_versions.push(number(kProcessVersion));
+    r.set("process_versions", std::move(process_versions));
     r.set("host_version", str(CLEARROLL_HOST_VERSION));
     r.set("build_info", str(spk_build_info()));
     r.set("resources_dir", str(path_utf8(g.resources)));
@@ -4221,6 +4226,15 @@ void reader() {
         q.method = header.at("method").as_string();
         if (header.at("params").is_object()) q.params = header.at("params");
         if (q.method.empty()) { respond_error(q.id, "bad_request", "missing method"); continue; }
+        // Validate before either the interactive or pipelined dispatcher can
+        // open a source, mutate a session, or write an export destination.
+        if (q.params.has("process_version")) {
+            const Json& version = q.params.at("process_version");
+            if (!version.is_number() || version.as_double() != kProcessVersion) {
+                respond_error(q.id, "bad_request", "unsupported process_version; this host supports version 1");
+                continue;
+            }
+        }
         if (q.method == "ping") { respond_ok(q.id, Json::object()); continue; }
         if (q.method == "cancel") {
             try { handle_cancel(q); } catch (const std::exception& e) { respond_error(q.id, "internal", e.what()); }

@@ -28,7 +28,7 @@ import { encodeSceneCurve, type FilmParams } from '@shared/params';
 import { BUILTIN_FILM_PRESETS } from '@shared/presets';
 import type { ProofStats, TargetColorSpace } from '@shared/protocol';
 import type { CanvasSurround, ThemeId } from '@shared/theme';
-import { sidecarProcessVersion, type DecodeSettings, type Sidecar } from '@shared/sidecar';
+import { hasUnsupportedProcessVersion, sidecarProcessVersion, type DecodeSettings, type Sidecar } from '@shared/sidecar';
 import { computeHistogram, histogramStats } from '../canvas/histogram-core';
 import { getCurrentHistogram, getCurrentOutput } from '../canvas/output';
 import { runBatch } from '../export/batchRunner';
@@ -242,6 +242,8 @@ export interface ClearRollTestStateSnapshot {
   sidecarVersion: {
     schemaVersion: number;
     processVersion: number;
+    processVersionSupported: boolean;
+    hostProcessVersions: number[];
     futureSchemaVersion: number | null;
   };
   pages: {
@@ -592,6 +594,8 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     sidecarVersion: {
       schemaVersion: s.sidecar.schemaVersion,
       processVersion: sidecarProcessVersion(s.sidecar),
+      processVersionSupported: !hasUnsupportedProcessVersion(s.sidecar),
+      hostProcessVersions: [...(s.hello?.process_versions ?? [1])],
       futureSchemaVersion: s.sidecar.futureSchemaVersion ?? null,
     },
     pages: {

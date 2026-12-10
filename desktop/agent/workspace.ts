@@ -19,7 +19,7 @@ import {
 } from '../src/shared/params';
 import type { HelloResult, OpenResult, ProbeResult, RenderViewResult } from '../src/shared/protocol';
 import { RENDER_PREFERENCES_DEFAULT, renderPreferences, type RenderPreferences } from '../src/shared/renderPreferences';
-import { decodeSidecar, encodeSidecar, newSidecar, type Sidecar } from '../src/shared/sidecar';
+import { canSaveSidecar, decodeSidecar, encodeSidecar, newSidecar, renderProcessVersion, type Sidecar } from '../src/shared/sidecar';
 import { StockCatalog } from '../src/shared/stocks';
 import { decodeWire, isRawPath, WB_KELVIN } from '../src/shared/whiteBalance';
 import { setHost } from './host';
@@ -119,6 +119,7 @@ export class Workspace {
   }
 
   async ensureSession(sidecar: Sidecar, frame: FrameToExport, filmOnly = false) {
+    const process_version = renderProcessVersion(sidecar);
     const noFilm = sidecar.noFilm && !filmOnly;
     if (noFilm && (this.pair || isPairPath(this.path) || sidecar.params.filmEdge.pair)) {
       throw new Refused('Developing without film simulation is unavailable for half-frame pairs. Enable film simulation.');
@@ -132,6 +133,7 @@ export class Workspace {
     if (!this.sid) {
       this.opened = await this.engine!.result<OpenResult>(this.pair ? 'open_pair' : 'open', {
         path: this.path,
+        process_version,
         params,
         pair: frame.pair,
         decode: decode ?? undefined,
@@ -140,26 +142,29 @@ export class Workspace {
     } else if (this.pair) {
       this.opened = await this.engine!.result<OpenResult>('update_pair', {
         session: this.sid,
+        process_version,
         params,
         pair: frame.pair,
       });
     } else if (key !== this.decodeKey) {
       this.opened = await this.engine!.result<OpenResult>('redecode', {
         session: this.sid,
+        process_version,
         decode: decode ?? undefined,
       });
     }
     this.decodeKey = key;
     frame.session = this.sid;
-    return { params, noFilm };
+    return { params, noFilm, process_version };
   }
 
   async develop(filmOnly = false) {
     await this.prepare();
-    const { params, noFilm } = await this.ensureSession(this.sidecar, this.frame, filmOnly);
+    const { params, noFilm, process_version } = await this.ensureSession(this.sidecar, this.frame, filmOnly);
     // DI prepares the film negative even when ordinary output bypasses it.
     await this.engine!.result('render_view', {
       session: this.sid,
+      process_version,
       params,
       adjustments: this.frame.adjustments,
       ...(noFilm ? { no_film: true } : {}),
@@ -178,9 +183,10 @@ export class Workspace {
     buffer: PixelBufferLike;
   }> {
     const frame = await this.prepareFor(sidecar);
-    const { params, noFilm } = await this.ensureSession(sidecar, frame, false);
+    const { params, noFilm, process_version } = await this.ensureSession(sidecar, frame, false);
     const reply = await this.engine!.request('render_view', {
       session: this.sid,
+      process_version,
       params,
       adjustments: frame.adjustments,
       ...(noFilm ? { no_film: true } : {}),
@@ -282,6 +288,7 @@ export class Workspace {
   }
 
   async save() {
+    if (!canSaveSidecar(this.sidecar)) throw new Refused('Unsupported sidecar or photograph process version. Update ClearRoll to save this photograph.');
     await this.files.call('sidecar_save', { path: this.path, value: encodeSidecar(this.sidecar) });
   }
 
@@ -295,7 +302,7 @@ export class Workspace {
   }
 
   async previewFor(sidecar: Sidecar, frame: FrameToExport, output?: string, longEdge = 1024): Promise<Result> {
-    const { params, noFilm } = await this.ensureSession(sidecar, frame, false);
+    const { params, noFilm, process_version } = await this.ensureSession(sidecar, frame, false);
     const temporary = output ? undefined : await mkdtemp(join(tmpdir(), 'clearroll-agent-'));
     const path = output ? absolute(output) : join(temporary!, 'preview.jpg');
     if (resolve(path).toLowerCase() === resolve(this.path).toLowerCase()) {
@@ -303,6 +310,7 @@ export class Workspace {
     }
     await this.engine!.result('export_frame', {
       session: this.sid,
+      process_version,
       source_path: this.path,
       pair: frame.pair,
       params,

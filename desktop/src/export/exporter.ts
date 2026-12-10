@@ -8,7 +8,7 @@ import type { FileMetadata, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
 import { type FilmParams, type FeatureGate, filmFormatMM, normalizeStockPair } from '@shared/params';
 import type { RetouchOp } from '@shared/retouch';
-import { type DecodeSettings, type PackRef, type PackRefs, type Sidecar, decodeSidecar, newSidecar } from '@shared/sidecar';
+import { type DecodeSettings, type PackRef, type PackRefs, type Sidecar, decodeSidecar, newSidecar, renderProcessVersion } from '@shared/sidecar';
 import { packLabel } from '@shared/packRefs';
 import type { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
@@ -31,6 +31,7 @@ function normalizeFrameStocks(sidecar: Sidecar, catalog: StockCatalog): FilmPara
 export interface FrameToExport {
   path: string;
   session?: string;
+  processVersion?: number;
   noFilm: boolean;
   params: FilmParams;
   adjustments: Adjustments;
@@ -140,6 +141,7 @@ export async function captureExportFrames(
       const sidecar = active?.sidecar ?? structuredClone(saved == null
         ? isPairPath(path) ? newSidecar() : newPhotoSidecar(catalog, defaults)
         : decodeSidecar(saved));
+      const processVersion = renderProcessVersion(sidecar);
       const frameCatalog = catalogForRecipe(catalog, sidecar.params, sidecar.packs);
       if (isPairPath(path)) {
         const pair = active?.pair ?? decodePair(await platform().pairLoad(path));
@@ -156,7 +158,7 @@ export async function captureExportFrames(
         const params = resolvePairParams(normalizeFrameStocks(sidecar, frameCatalog), pair,
           shots.left?.metadata ?? null, shots.right?.metadata ?? null, frameCatalog);
         const captionMeta = shots.left?.metadata ?? shots.right?.metadata ?? null;
-        result.push({ path, frame: structuredClone({ path, session: active?.session, params,
+        result.push({ path, frame: structuredClone({ path, session: active?.session, params, processVersion,
           adjustments: sidecar.adjustments, ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
           decode: sidecar.decode, gate: frozenGate, native, pair: pairSnapshotFor(pair, params),
           dateTaken: shots.left?.metadata?.datetime_original ?? shots.right?.metadata?.datetime_original,
@@ -181,7 +183,7 @@ export async function captureExportFrames(
       params = resolveFilmEdgeParams(params, sidecar.geometry, active?.metadata ?? info?.metadata ?? null, frameCatalog, native);
       const captionMeta = active?.metadata ?? info?.metadata ?? null;
       result.push({ path, frame: structuredClone({
-        path, session: active?.session, params, adjustments: sidecar.adjustments,
+        path, session: active?.session, params, processVersion, adjustments: sidecar.adjustments,
         ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
         decode: sidecar.decode, gate: frozenGate, native,
         dateTaken: active?.dateTaken ?? info?.metadata.datetime_original,
@@ -406,6 +408,7 @@ export async function exportFrame(
     const transport = control.transport ?? host().transport;
     const request = {
       session, source_path: f.path, params: prepared.params, decode: prepared.decode, profile_roots: prepared.profileRoots,
+      process_version: prepared.processVersion,
       adjustments: wireAdjustments(f.adjustments), ...view,
       ...(prepared.retouch.length ? { retouch: prepared.retouch } : {}),
       pair: f.pair, instant_frame: instant, watermark,
@@ -482,6 +485,7 @@ export async function renderProof(
   try {
     const proof = await host().renderProof({
       session: f.session, source_path: f.path, params: prepared.params,
+      process_version: prepared.processVersion,
       profile_roots: prepared.profileRoots,
       decode: prepared.decode,
       adjustments: wireAdjustments(f.adjustments), ...view, format: r.format === 'di' ? 'di' : hostFormat(r),

@@ -64,6 +64,14 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
                 sidecar=list((data/'Sidecars').glob('*.spektra.json'))[0];saved=sidecar.read_bytes()
                 assert tool('edit_image',{'path':str(image),'patch':{'params':{'exposureCompensationEV':9}},'preview':False})['isError']
                 assert sidecar.read_bytes()==saved
+                future = json.loads(saved)
+                future['processVersion'] = 99
+                sidecar.write_text(json.dumps(future), encoding='utf-8')
+                future_bytes = sidecar.read_bytes()
+                refused = root/'unsupported.jpg'
+                assert tool('preview_image',{'path':str(image),'output':str(refused)})['isError']
+                assert not refused.exists() and sidecar.read_bytes() == future_bytes
+                sidecar.write_bytes(saved)
                 good('process_image',{'path':str(image),'preview':False})
                 measured=good('measure_latitude',{'path':str(image)});assert 'medium'in measured and 'fit'in measured
                 good('place_scene',{'path':str(image),'highlight':0,'shadow':0,'preview':False})

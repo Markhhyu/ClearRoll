@@ -154,7 +154,7 @@ describe('half-frame pair editing lifecycle', () => {
     const look = newSidecar(); look.params.dateBack.active = true; fake.sidecars.set(path, encodeSidecar(look));
     await session.select(path);
     expect(fake.open).toHaveBeenCalledWith(path, expect.objectContaining({ auto_exposure: false }), expect.objectContaining({ printEffects: true,
-      left: expect.objectContaining({ decode: own.decode, geometry: own.geometry }) }));
+      left: expect.objectContaining({ decode: own.decode, geometry: own.geometry }) }), 1);
     expect(state().sidecar.params).toMatchObject({ filmFrame: 'Custom', filmSide: 'long', sideLengthMM: 24, filmFormatMM: 37,
       dateBack: { text: "'26 10 1", textB: "'26 10 2" } });
     expect(fake.render).toHaveBeenCalledWith('pair-session', 'live', expect.objectContaining({ geometry: GEOMETRY_DEFAULT, source_geometry: GEOMETRY_DEFAULT }));
