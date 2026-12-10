@@ -45,9 +45,34 @@ export async function measureFullViewTransport(page, photo, pid, timeout, waitFo
       throw new Error('Full-frame sampling changed between zooms');
     }
     samples.push({ ...snapshot, memory: desktopMemory(pid) });
-    await page.evaluate(() => globalThis.__CLEARROLL_TEST__.zoomToFit());
-    await waitForIdle(page, timeout);
+    if (i < 4) {
+      await page.evaluate(() => globalThis.__CLEARROLL_TEST__.zoomToFit());
+      await waitForIdle(page, timeout);
+    }
   }
+  await waitForIdle(page, timeout);
+  const panStats = () => page.evaluate(async () => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const requests = bridge.linearViewportState().renderRequests;
+    const { canvasDrawCount } = (await bridge.getTelemetry()).telemetry;
+    return { requests, draws: canvasDrawCount };
+  });
+  const panBefore = await panStats();
+  const canvas = await page.getByTestId('canvas').boundingBox();
+  if (!canvas) throw new Error('Expected a visible zoomed-in canvas');
+  const x = canvas.x + canvas.width / 2, y = canvas.y + canvas.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x + 50, y + 25, { steps: 8 });
+    await page.mouse.move(x - 50, y - 25, { steps: 8 });
+  } finally {
+    await page.mouse.up();
+  }
+  await waitForIdle(page, timeout);
+  const panAfter = await panStats();
+  const pan = { renders: panAfter.requests - panBefore.requests, draws: panAfter.draws - panBefore.draws };
+  if (pan.renders || !pan.draws) throw new Error(`Pan did not reuse the full viewport frame: ${JSON.stringify(pan)}`);
   return {
     samples: samples.length,
     originalSize: [samples[0].trace.width, samples[0].trace.height],
@@ -57,5 +82,6 @@ export async function measureFullViewTransport(page, photo, pid, timeout, waitFo
     appWorkingSetPeakBytes: Math.max(...samples.map(({ memory }) => memory.PeakWorkingSet64)),
     appWorkingSetBeforeBytes: baselineMemory.WorkingSet64,
     pixels: samples[0].pixels,
+    pan,
   };
 }
