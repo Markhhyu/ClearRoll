@@ -474,6 +474,7 @@ export class WebGPURenderer implements CanvasRenderer {
   private originalSpace: DisplaySpace = 'srgb';
   private curvesKey = '';
   private destroyed = false;
+  private deviceLost = false;
 
   private constructor(
     device: GpuDeviceLike,
@@ -483,6 +484,7 @@ export class WebGPURenderer implements CanvasRenderer {
     bindGroupLayout: GpuBindGroupLayoutLike,
     pipelineLayout: GpuPipelineLayoutLike,
     offscreenPipeline: GpuRenderPipelineLike,
+    onLost?: (reason: string) => void,
   ) {
     this.device = device;
     this.ctx = ctx;
@@ -492,6 +494,14 @@ export class WebGPURenderer implements CanvasRenderer {
     this.bindGroupLayout = bindGroupLayout;
     this.pipelineLayout = pipelineLayout;
     this.offscreenPipeline = offscreenPipeline;
+    if (device.lost && typeof device.lost.then === 'function') {
+      void device.lost.then((info) => {
+        if (this.destroyed) return;
+        this.deviceLost = true;
+        const msg = info?.message || info?.reason || 'WebGPU device lost';
+        onLost?.(msg);
+      });
+    }
 
     this.uniformBuffer = device.createBuffer({
       size: UNIFORM_FLOATS * 4,
@@ -549,6 +559,7 @@ export class WebGPURenderer implements CanvasRenderer {
   static async create(
     canvas: HTMLCanvasElement,
     gpuOverride?: GpuNavigatorLike,
+    onLost?: (reason: string) => void,
   ): Promise<WebGPURenderer | null> {
     if (!gpuOverride && (globalThis as { __SPK_DISABLE_WEBGPU__?: boolean }).__SPK_DISABLE_WEBGPU__) {
       return null;
@@ -562,6 +573,7 @@ export class WebGPURenderer implements CanvasRenderer {
     if (!adapter) return null;
 
     const device = await adapter.requestDevice();
+    const preferredFormat = nav.getPreferredCanvasFormat() || 'bgra8unorm';
     let shaderModule: GpuShaderModuleLike;
     let bindGroupLayout: GpuBindGroupLayoutLike;
     let pipelineLayout: GpuPipelineLayoutLike;
@@ -590,6 +602,19 @@ export class WebGPURenderer implements CanvasRenderer {
         },
         primitive: { topology: 'triangle-list' },
       });
+      // Validate preferred presentation pipeline compilation BEFORE calling
+      // canvas.getContext('webgpu') so a shader/driver failure never locks the
+      // canvas element away from falling back to WebGL2.
+      device.createRenderPipeline({
+        layout: pipelineLayout,
+        vertex: { module: shaderModule, entryPoint: 'vs_main' },
+        fragment: {
+          module: shaderModule,
+          entryPoint: 'fs_main',
+          targets: [{ format: preferredFormat }],
+        },
+        primitive: { topology: 'triangle-list' },
+      });
     } catch (e) {
       device.destroy();
       throw e;
@@ -601,7 +626,6 @@ export class WebGPURenderer implements CanvasRenderer {
       return null;
     }
 
-    const preferredFormat = nav.getPreferredCanvasFormat() || 'bgra8unorm';
     return new WebGPURenderer(
       device,
       ctx,
@@ -610,6 +634,7 @@ export class WebGPURenderer implements CanvasRenderer {
       bindGroupLayout,
       pipelineLayout,
       offscreenPipeline,
+      onLost,
     );
   }
 
@@ -823,7 +848,7 @@ export class WebGPURenderer implements CanvasRenderer {
   }
 
   clear(_width: number, _height: number, surround: number): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.deviceLost) return;
     const target = this.ctx.getCurrentTexture();
     const enc = this.device.createCommandEncoder();
     const pass = enc.beginRenderPass({
@@ -857,7 +882,7 @@ export class WebGPURenderer implements CanvasRenderer {
   }
 
   draw(s: DrawState): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.deviceLost) return;
     this.writeStateUniforms(s, false);
     const bg = this.ensureBindGroup();
     const target = this.ctx.getCurrentTexture();
@@ -921,13 +946,13 @@ export class WebGPURenderer implements CanvasRenderer {
     height: number,
     wantPixels: boolean,
   ): Promise<{ pixels: Uint8Array | null; histogram: Histogram | null }> {
-    if (this.destroyed) return { pixels: null, histogram: null };
+    if (this.destroyed || this.deviceLost) return { pixels: null, histogram: null };
     if (!this.hasImage && !(s.compare === 2 && this.hasOriginal)) return { pixels: null, histogram: null };
 
     let pixels: Uint8Array | null = null;
     let histogram: Histogram | null = null;
     const run = async () => {
-      if (this.destroyed) return;
+      if (this.destroyed || this.deviceLost) return;
       if (!this.offscreenTex || this.offscreenSize.width !== width || this.offscreenSize.height !== height) {
         this.offscreenTex?.destroy();
         this.offscreenTex = this.device.createTexture({

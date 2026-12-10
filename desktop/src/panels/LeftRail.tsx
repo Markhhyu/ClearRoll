@@ -114,18 +114,41 @@ function NavigatorSection() {
           return { x: clamp(view.cx - w / 2, 0, 1 - w), y: clamp(view.cy - h / 2, 0, 1 - h), w, h };
         })()
       : null;
-  const pan = (e: React.PointerEvent<HTMLDivElement>) => {
+  const navRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
+  const navDraggingRef = useRef(false);
+  const navRafRef = useRef<number | null>(null);
+  const navPendingRef = useRef<{ clientX: number; clientY: number } | null>(null);
+
+  const applyPan = (clientX: number, clientY: number, r: { left: number; top: number; width: number; height: number }) => {
     if (!o || !out) return;
-    const r = e.currentTarget.getBoundingClientRect();
     // The output is letterboxed inside the well (object-fit: contain).
     const k = Math.min(r.width / out.width, r.height / out.height);
     const ox = (r.width - out.width * k) / 2;
     const oy = (r.height - out.height * k) / 2;
-    const u = clamp((e.clientX - r.left - ox) / (out.width * k), 0, 1);
-    const v = clamp((e.clientY - r.top - oy) / (out.height * k), 0, 1);
+    const u = clamp((clientX - r.left - ox) / (out.width * k), 0, 1);
+    const v = clamp((clientY - r.top - oy) / (out.height * k), 0, 1);
     const s = sessionStore.getState().view;
     setView({ fit: false, zoom: s.fit ? Math.max(1, sessionStore.getState().fitZoom * 2) : s.zoom, cx: u, cy: v });
   };
+  const flushNavPan = () => {
+    if (navRafRef.current !== null) {
+      cancelAnimationFrame(navRafRef.current);
+      navRafRef.current = null;
+    }
+    const p = navPendingRef.current;
+    const r = navRectRef.current;
+    navPendingRef.current = null;
+    if (p && r) applyPan(p.clientX, p.clientY, r);
+  };
+  const endNavPan = () => {
+    if (!navDraggingRef.current) return;
+    navDraggingRef.current = false;
+    flushNavPan();
+    navRectRef.current = null;
+  };
+  useEffect(() => () => {
+    if (navRafRef.current !== null) cancelAnimationFrame(navRafRef.current);
+  }, []);
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current;
@@ -139,7 +162,34 @@ function NavigatorSection() {
   }, [out]);
   return (
     <Section id="navigator" title={t('sectionNavigator')}>
-      <div className="navigator" data-testid="navigator" onPointerDown={pan} onPointerMove={(e) => e.buttons === 1 && pan(e)}>
+      <div
+        className="navigator"
+        data-testid="navigator"
+        onPointerDown={(e) => {
+          if (e.button !== 0 || !o || !out) return;
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          const r = e.currentTarget.getBoundingClientRect();
+          navRectRef.current = { left: r.left, top: r.top, width: Math.max(1, r.width), height: Math.max(1, r.height) };
+          navDraggingRef.current = true;
+          applyPan(e.clientX, e.clientY, navRectRef.current);
+        }}
+        onPointerMove={(e) => {
+          if (!navDraggingRef.current || !navRectRef.current) return;
+          navPendingRef.current = { clientX: e.clientX, clientY: e.clientY };
+          if (navRafRef.current === null) {
+            navRafRef.current = requestAnimationFrame(() => {
+              navRafRef.current = null;
+              const p = navPendingRef.current;
+              const r = navRectRef.current;
+              navPendingRef.current = null;
+              if (p && r) applyPan(p.clientX, p.clientY, r);
+            });
+          }
+        }}
+        onPointerUp={endNavPan}
+        onPointerCancel={endNavPan}
+        onLostPointerCapture={endNavPan}
+      >
         <canvas ref={ref} key={out?.colorSpace ?? 'srgb'} />
         {vis && out && <NavigatorBox vis={vis} aspect={out.width / out.height} />}
         <button className="navigator-fit" onClick={zoomToFit} title={tz('Fit (,)', '适合窗口（,）')}>

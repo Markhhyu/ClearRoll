@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { clamp } from '@shared/params';
 import type { LocalAdjustment } from '@shared/localAdjust';
 import { setAdjustments } from '../state/session';
@@ -26,6 +26,18 @@ export function RadialMaskOverlay({ layer, left, top, width, height }: {
   } | null>(null);
   const [draft, setDraft] = useState<Shape | null>(null);
   const [activeAction, setActiveAction] = useState<Action | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const pendingDraftRef = useRef<Shape | null>(null);
+  const cancelDraftRaf = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    pendingDraftRef.current = null;
+  };
+  useEffect(() => () => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+  }, []);
   const shape = draft ?? layer;
   const cx = shape.cx * width, cy = shape.cy * height;
   const rx = shape.radius * width, ry = (shape.radiusY ?? shape.radius * height / width) * height;
@@ -101,17 +113,28 @@ export function RadialMaskOverlay({ layer, left, top, width, height }: {
       drag.current = { id: event.pointerId, x, y, action, original, startPointerAngle, rect };
       setActiveAction(action);
     }}
-    onPointerMove={(event) => { if (drag.current) { event.stopPropagation(); setDraft(geometry(event)); } }}
+    onPointerMove={(event) => {
+      if (!drag.current) return;
+      event.stopPropagation();
+      pendingDraftRef.current = geometry(event);
+      if (rafRef.current === null) {
+        rafRef.current = requestAnimationFrame(() => {
+          rafRef.current = null;
+          setDraft(pendingDraftRef.current);
+        });
+      }
+    }}
     onPointerUp={(event) => {
       if (drag.current?.id !== event.pointerId) return;
       event.stopPropagation();
+      cancelDraftRaf();
       const next = geometry(event);
       drag.current = null;
       setDraft(null);
       setActiveAction(null);
       if (next) setAdjustments((a) => ({ ...a, local: a.local?.map((l) => l.id === layer.id ? { ...l, ...next } : l) }));
     }}
-    onLostPointerCapture={() => { drag.current = null; setDraft(null); setActiveAction(null); }}>
+    onLostPointerCapture={() => { cancelDraftRaf(); drag.current = null; setDraft(null); setActiveAction(null); }}>
     <g transform={`translate(${cx}, ${cy}) rotate(${angle})`}>
       <ellipse data-action="move" cx={0} cy={0} rx={rx} ry={ry} fill="transparent" style={{ cursor: 'move' }} />
       <ellipse data-action="rotate" cx={0} cy={0} rx={rx + 10} ry={ry + 10} fill="none" stroke="transparent" strokeWidth={14} style={{ cursor: 'grab' }} />

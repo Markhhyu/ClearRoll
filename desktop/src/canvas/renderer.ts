@@ -27,12 +27,15 @@ export interface CanvasRenderer {
   destroy(): void;
 }
 
-export async function createCanvasRenderer(canvas: HTMLCanvasElement): Promise<CanvasRenderer> {
+export async function createCanvasRenderer(
+  canvas: HTMLCanvasElement,
+  opts?: { onLost?: (reason: string) => void },
+): Promise<CanvasRenderer> {
   try {
-    const gpuRenderer = await WebGPURenderer.create(canvas);
+    const gpuRenderer = await WebGPURenderer.create(canvas, undefined, opts?.onLost);
     if (gpuRenderer) return gpuRenderer;
   } catch {
     // WebGPU initialization or swapchain configuration failed; fall through to WebGL2.
   }
-  return new GLRenderer(canvas);
+  return new GLRenderer(canvas, opts?.onLost);
 }
