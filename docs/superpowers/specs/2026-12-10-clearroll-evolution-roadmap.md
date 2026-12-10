@@ -123,7 +123,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2E` | P2 | `[x] 评估完成` | 全帧缓存缩放基线与 ROI 可行性 | `test/full-view-roi-feasibility` | 2026-12-11 | 原尺寸平移 16 次画布绘制、0 次宿主渲染。ROI 节省 92% 以上，现有几何裁切超出 `1e-4` 像素门槛，保留全帧 |
 | `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate` | 2026-12-11 | NSIS 压缩对照差 23,811,312 B，现有 CLI/MCP 14 工具实测全过；原生迁移与替换验收待完成 |
 | `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport`、`refactor/l1-pack-boundaries`、`refactor/desktop-native-ports` | 2026-12-11 | RPC 传输、L1 包模块、界面端口及首个接线命令已验证。CTest 89/89、Rust 107、前端 934 项通过，严格分层守卫零违规 |
-| `WP-2F-3` | P2 | `[~] 进行中` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | `feat/dev-cmake-host-discovery` | 2026-12-11 | Windows Debug 自动发现并启动 CMake 宿主，33 MP RAW 保存、导出和退出重开通过；资产、AI 运行时和热重载仍在推进 |
+| `WP-2F-3` | P2 | `[~] 进行中` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | `feat/dev-cmake-host-discovery`、`feat/linux-onnx-runtime` | 2026-12-11 | Windows Debug 自动发现 CMake 宿主及 33 MP 保存重开通过；Linux 动态加载与真实 ONNX CPU 推理通过；资产、内存直传和热重载仍在推进 |
 | `WP-3A` | P3 | `[ ] 待开工` | 右侧 4 标签页暗房心智 + Solo Mode + 关灯 `L` + 裁切 `J` + 拍立得单图 UI | — | — | — |
 | `WP-3B` | P3 | `[ ] 待开工` | 锁胶片比相纸 + 印放试条 + 虚拟副本（Variants）+ 持久化快照 | — | — | — |
 | `WP-3C` | P3 | `[ ] 待开工` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | — | — | — |
@@ -375,7 +375,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
   - `WP-2F-3` (`chore/decouple-modern-ui-ai-and-devex`)：
     - 将 6 个脚本依赖的共享资产（`StockCatalog.json`、`FilmCovers/`、`Resources/DI/`、`Licenses/`、图标 SVG、i18n JSON）迁至顶层 `assets/`，i18n 彻底收口为纯 JSON 单源（淘汰 Swift 正则抽取与散落 `tz()` 混写），正式解除 `modern_UI/` 硬耦合与清理废弃 `windows_UI/`；
     - `engine/host/ai/ort_session.cpp` 补上 Linux `dlopen("libonnxruntime.so")`；
-      - 加载逻辑已实现。Linux 可通过系统动态链接器或 `CLEARROLL_ORT_DIR` 指定运行时，CPU 与已注册执行器共用会话路径。Windows 实际 ONNX Runtime 1.24.4 的浮点推理和 CTest 89/89 已通过；Linux CI 真实 CPU 推理完成后再确认该子项。
+      - Linux 可通过系统动态链接器或 `CLEARROLL_ORT_DIR` 指定运行时。ONNX Runtime 1.24.4 的独立浮点模型在 Linux 上以显式目录和系统搜索路径各完成一次真实 CPU 推理，结果逐值相同。Linux CTest、宿主 smoke 和桌面 TIFF/DNG 工作流通过，Windows 实际推理和 CTest 89/89 通过。Linux GPU 执行器仍按运行时实际注册情况选择，本次实测覆盖 CPU。[Linux 验收](https://github.com/Markhhyu/ClearRoll/actions/runs/48617056204/job/149404980615)
     - `inpaint_worker_main.cpp` 改为内存直接调用 `stable-diffusion.cpp` + `ggml-vulkan`（消除 `%TEMP%` 临时 PNG 落盘，Windows & Linux 通用 GPU 加速）；
     - 内容包签名索引（`pack_repository.rs`）支持任务描述与本地化文案元信息，新包 ID 零改前端代码即可识别；
     - `host.rs` Dev 模式自动发现 `build/windows/engine/host/` + Debug 模式 Shader 热重载（监听 `.slang/.comp` 自动重编重建 `VkPipeline`）。
