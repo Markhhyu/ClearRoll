@@ -53,10 +53,11 @@ double curve(const std::vector<std::array<double,2>>& p,double x) {
 Image allocate(gpu::Gpu* gpu,uint32_t w,uint32_t h,std::string& error) {
     Image out;out.w=w;out.h=h;out.c=3;out.buf=gpu->alloc(out.bytes(),error);return out;
 }
-bool resample(gpu::Gpu* gpu,Image& current,uint32_t w,uint32_t h,const float* geo,uint32_t turns,uint32_t flips,std::string& error) {
+bool resample(gpu::Gpu* gpu,Image& current,uint32_t w,uint32_t h,const float* geo,uint32_t turns,uint32_t flips,bool working_linear,std::string& error) {
     Image next=allocate(gpu,w,h,error);if(!next.valid())return false;
     uint32_t meta[]={current.w,current.h,w,h,turns,flips};
-    if(!gpu->dispatch("spk_view_geometry",{Arg::buf(current.buf),Arg::inline_bytes(geo,7),Arg::inline_bytes(meta,6),Arg::buf(next.buf)},next.pixels(),error)||!gpu->node_barrier(error))return false;
+    const char* kernel=working_linear?"spk_view_geometry_linear":"spk_view_geometry";
+    if(!gpu->dispatch(kernel,{Arg::buf(current.buf),Arg::inline_bytes(geo,7),Arg::inline_bytes(meta,6),Arg::buf(next.buf)},next.pixels(),error)||!gpu->node_barrier(error))return false;
     current=std::move(next);return true;
 }
 std::vector<float> floats(const Json& j,size_t n) {
@@ -130,11 +131,11 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         }
         bool geometry=x!=0||y!=0||cw!=1||ch!=1||angle!=0||turns!=0||flips!=0;
         if(geometry){float p[]={float(x+cw/2),float(y+ch/2),float(cw),float(ch),float(std::cos(angle)),float(std::sin(angle)),float(print.h)/print.w};
-            if(!resample(gpu,current,w,h,p,turns,flips,error))return false;}
+            if(!resample(gpu,current,w,h,p,turns,flips,working_linear,error))return false;}
         uint32_t edge=std::max(w,h);
         if(req.long_edge&&req.long_edge<edge){double s=double(req.long_edge)/edge;w=std::max(1u,uint32_t(std::lround(w*s)));h=std::max(1u,uint32_t(std::lround(h*s)));
             const float p[]={.5f,.5f,1,1,1,0,float(current.h)/current.w};
-            if(!resample(gpu,current,w,h,p,0,0,error))return false;}
+            if(!resample(gpu,current,w,h,p,0,0,working_linear,error))return false;}
         auto stats=gpu->alloc_zeroed(12,error);if(!stats)return false;
         uint32_t encode_mode=4;
         auto convert=[&](const Json& transform,bool compress,bool source_linear = false)->bool {
@@ -271,7 +272,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
                 double scale=double(req.proof_long_edge)/std::max(w,h);
                 w=std::max(1u,uint32_t(std::lround(w*scale)));h=std::max(1u,uint32_t(std::lround(h*scale)));
                 const float p[]={.5f,.5f,1,1,1,0,float(current.h)/current.w};
-                if(!resample(gpu,current,w,h,p,0,0,error))return false;
+                if(!resample(gpu,current,w,h,p,0,0,false,error))return false;
             }
             if(!convert(transform.at("proof"),false))return false;
             uint32_t counts[3]{};

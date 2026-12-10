@@ -585,6 +585,49 @@ void test_linear_print(Gpu* gpu, const spk::Colour& colour, const spk::Blob& blo
     require(read_print(view, false) == legacy, "linear print changed the next configured output");
 }
 
+void test_linear_geometry(Gpu* gpu) {
+    std::string err;
+    spk::Image print;
+    print.w = 2;
+    print.h = 3;
+    const std::array<float, 18> rgb = {-0.25f, 1.75f, 0.5f, -0.25f, 1.75f, 0.5f,
+                                      -0.25f, 1.75f, 0.5f, -0.25f, 1.75f, 0.5f,
+                                      -0.25f, 1.75f, 0.5f, -0.25f, 1.75f, 0.5f};
+    print.buf = gpu->upload(rgb.data(), print.bytes(), err);
+    require(print.valid(), err);
+    spk::Json transform;
+    require(spk::Json::parse(
+        R"({"source_color_space":"ProPhoto RGB","target_color_space":"ProPhoto RGB","target_cctf_mode":1})",
+        transform, err), err);
+    spk::view::Request q;
+    q.process_version = spk::view::ProcessVersion::Linear;
+    q.rgba16 = true;
+    q.target_space = "ProPhoto RGB";
+    spk::view::LocalLayer layer;
+    layer.kind = 3;
+    layer.mask_w = 1;
+    layer.mask_h = 1;
+    layer.mask_data = {1.0f};
+    layer.exposure_ev = -1.0f;
+    layer.saturation = -100.0f;
+    q.local_layers = {layer};
+    auto render = [&] {
+        spk::view::Result result;
+        require(spk::view::process(gpu, print, q, transform, nullptr, 0, result, err), err);
+        return result;
+    };
+    const auto straight = render();
+    q.geometry.set("quarterTurns", spk::Json(1.0));
+    const auto rotated = render();
+    require(rotated.width == 3 && rotated.height == 2 && rotated.pixels == straight.pixels,
+            "PV2 rotation altered signed or above-white values before local grading");
+    q.long_edge = 1;
+    const auto reduced = render();
+    require(reduced.width == 1 && reduced.height == 1 && reduced.pixels.size() == 8 &&
+                std::equal(reduced.pixels.begin(), reduced.pixels.end(), straight.pixels.begin()),
+            "PV2 resizing altered signed or above-white values before local grading");
+}
+
 void test_end_to_end_pipeline(const std::string& resources, double& worst_e2e_err) {
     // Force the optical print path so spk_print_expose_develop, spk_upsample_expose,
     // spk_log_curves, spk_xyz_to_rgb_cam16, and spk_edr_cctf all execute end-to-end.
@@ -823,6 +866,7 @@ int main(int argc, char** argv) {
         test_edr_cctf(gpu.get(), worst_kernel_err);
         test_cctf_decode_matmul3(gpu.get(), worst_kernel_err);
         test_linear_print(gpu.get(), colour, blob, cache, resources);
+        test_linear_geometry(gpu.get());
         const auto audit = gpu->pool_stats().audit;
         require(!audit.pending_held && !audit.over_releases &&
                     !audit.reclaim_while_encoding && !audit.live_underflows,
