@@ -56,7 +56,7 @@
 #include "retouch_pipeline.hpp"
 #include "ai/ai_runtime.hpp"
 #include "export_pipeline.hpp"
-#include "shm_ring.hpp"
+#include "rpc_transport.hpp"
 #include "output.hpp"
 #include "platform.hpp"
 
@@ -80,7 +80,6 @@ using namespace spkhost;
 namespace {
 
 constexpr int kProtocol = 1;
-constexpr uint32_t kMaxHeader = 64u << 20;
 
 using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) {
@@ -101,57 +100,7 @@ void log_line(int level, const std::string& text) {
 
 // --- framing -------------------------------------------------------------------
 
-std::mutex g_out_mutex;
-spkhost::ShmWriter g_shm;
-
-void write_frame(Json header, const void* payload = nullptr, size_t payload_len = 0,
-                 spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
-    std::lock_guard<std::mutex> lock(g_out_mutex);
-    uint32_t shm_slot = 0;
-    if (prewritten_shm && prewritten_shm->valid()) {
-        Json shm = Json::object();
-        shm.set("slot", Json(double(prewritten_shm->slot())));
-        shm.set("len", Json(double(prewritten_shm->payload_bytes())));
-        header.set("_shm", std::move(shm));
-        prewritten_shm->publish();
-        payload = nullptr;
-        payload_len = 0;
-    } else if (payload && payload_len >= spkhost::ShmWriter::kMinPayloadBytes &&
-               g_shm.try_write(payload, payload_len, shm_slot)) {
-        Json shm = Json::object();
-        shm.set("slot", Json(double(shm_slot)));
-        shm.set("len", Json(double(payload_len)));
-        header.set("_shm", std::move(shm));
-        payload = nullptr;
-        payload_len = 0;
-    }
-    const std::string text = header.dump();
-    uint8_t prefix[8];
-    const uint32_t h = uint32_t(text.size()), p = uint32_t(payload_len);
-    for (int i = 0; i < 4; ++i) { prefix[i] = uint8_t(h >> (8 * i)); prefix[4 + i] = uint8_t(p >> (8 * i)); }
-    std::fwrite(prefix, 1, 8, stdout);
-    std::fwrite(text.data(), 1, text.size(), stdout);
-    if (payload_len) std::fwrite(payload, 1, payload_len, stdout);
-    std::fflush(stdout);
-}
-
-bool read_exact(void* dst, size_t n) {
-    uint8_t* p = static_cast<uint8_t*>(dst);
-    while (n) {
-        const size_t got = std::fread(p, 1, n, stdin);
-        if (got == 0) return false;
-        p += got;
-        n -= got;
-    }
-    return true;
-}
-
-struct Request {
-    uint32_t id = 0;
-    std::string method;
-    Json params = Json::object();
-    std::vector<uint8_t> payload;
-};
+spkhost::RpcTransport g_rpc(stdin, stdout);
 
 struct HostError : std::runtime_error {
     std::string code, message;
@@ -170,7 +119,7 @@ void respond_ok(uint32_t id, Json result, const void* payload = nullptr, size_t 
     h.set("id", number(id));
     h.set("ok", Json(true));
     h.set("result", std::move(result));
-    write_frame(h, payload, n, prewritten_shm);
+    g_rpc.write(std::move(h), payload, n, prewritten_shm);
 }
 
 void respond_error(uint32_t id, const std::string& code, const std::string& message) {
@@ -181,12 +130,12 @@ void respond_error(uint32_t id, const std::string& code, const std::string& mess
     h.set("id", number(id));
     h.set("ok", Json(false));
     h.set("error", std::move(e));
-    write_frame(h);
+    g_rpc.write(std::move(h));
     const int level = (code == "cancelled") ? 2 : 0;
     log_line(level, "request #" + std::to_string(id) + " failed: " + code + ": " + message);
 }
 
-void emit_event(Json event) { write_frame(event); }
+void emit_event(Json event) { g_rpc.write(std::move(event)); }
 
 // --- state ---------------------------------------------------------------------
 
@@ -3836,7 +3785,7 @@ Json m_export_di(const Request& q) {
 
 void dispatch(const Request& q) {
     std::vector<uint8_t> payload;
-    spkhost::ShmSlotGuard prewritten_shm(&g_shm);
+    spkhost::ShmSlotGuard prewritten_shm(&g_rpc.shared_memory());
     Json result;
     const std::string& m = q.method;
     const auto dispatch_started = Clock::now();
@@ -4358,37 +4307,23 @@ void persist_caches_before_exit() {
 
 void reader() {
     for (;;) {
-        uint8_t prefix[8];
-        if (!read_exact(prefix, 8)) {
+        Request q;
+        std::string error;
+        switch (g_rpc.read(q, error)) {
+        case RequestStatus::Eof:
             log_line(1, "stdin closed; exiting");
             persist_caches_before_exit();
             quit(0);
-        }
-        uint32_t h = 0, p = 0;
-        for (int i = 0; i < 4; ++i) { h |= uint32_t(prefix[i]) << (8 * i); p |= uint32_t(prefix[4 + i]) << (8 * i); }
-        constexpr uint32_t kMaxPayload = 512u << 20;
-        if (h > kMaxHeader) { log_line(0, "header length " + std::to_string(h) + " exceeds bound; exiting"); quit(2); }
-        if (p > kMaxPayload) { log_line(0, "payload length " + std::to_string(p) + " exceeds bound; exiting"); quit(2); }
-        std::string text(h, '\0');
-        Request q;
-        q.payload.resize(p);
-        if (!read_exact(text.data(), h) || (p && !read_exact(q.payload.data(), p))) {
-            log_line(0, "stdin closed inside a frame; exiting");
+        case RequestStatus::Fatal:
+            log_line(0, error);
             quit(2);
-        }
-        Json header;
-        std::string error;
-        if (!Json::parse(text, header, error) || !header.is_object()) {
-            const std::string detail = error.empty()
-                ? "unparsable request header"
-                : "unparsable request header: " + error;
-            log_line(0, detail);
-            respond_error(0, "bad_request", detail);
+        case RequestStatus::BadHeader:
+            log_line(0, error);
+            respond_error(0, "bad_request", error);
             continue;
+        case RequestStatus::Ready:
+            break;
         }
-        q.id = uint32_t(header.at("id").as_double(0));
-        q.method = header.at("method").as_string();
-        if (header.at("params").is_object()) q.params = header.at("params");
         if (q.method.empty()) { respond_error(q.id, "bad_request", "missing method"); continue; }
         // Validate before either the interactive or pipelined dispatcher can
         // open a source, mutate a session, or write an export destination.
@@ -4533,7 +4468,7 @@ int main(int argc, char** argv) {
                         caps.at("backend").at("gpu").as_string() + " (" +
                         caps.at("backend").at("math_mode").as_string() + ")");
     }
-    g_shm.open_from_env();
+    g_rpc.shared_memory().open_from_env();
     const size_t cpu_workers = g_pipeline_enabled
         ? 2u
         : std::clamp<size_t>(std::thread::hardware_concurrency() / 4, 2u, 4u);

@@ -122,7 +122,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2D` | P2 | `[x] 已完成` | 渲染阶段、缓存依赖与输出边界 | `perf/view-tier-cache-boundary` | 2026-12-11 | 33 MP 更改 live 分辨率后全幅印相命中 0/20→20/20；原尺寸放大桌面驻留峰值减少 125.8 MiB；双 Vulkan 上游对照各 22/22，PV1 四路字节相同 |
 | `WP-2E` | P2 | `[x] 评估完成` | 全帧缓存缩放基线与 ROI 可行性 | `test/full-view-roi-feasibility` | 2026-12-11 | 原尺寸平移 16 次画布绘制、0 次宿主渲染。ROI 节省 92% 以上，现有几何裁切超出 `1e-4` 像素门槛，保留全帧 |
 | `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate` | 2026-12-11 | NSIS 压缩对照差 23,811,312 B，现有 CLI/MCP 14 工具实测全过；原生迁移与替换验收待完成 |
-| `WP-2F-2` | P2 | `[ ] 待开工` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | — | — | — |
+| `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport` | 2026-12-11 | 宿主 RPC 包头、负载和共享内存传输已独立，CTest 89/89、协议 smoke、真实 CLI/MCP 与 33 MP 桌面全幅传输通过 |
 | `WP-2F-3` | P2 | `[ ] 待开工` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | — | — | — |
 | `WP-3A` | P3 | `[ ] 待开工` | 右侧 4 标签页暗房心智 + Solo Mode + 关灯 `L` + 裁切 `J` + 拍立得单图 UI | — | — | — |
 | `WP-3B` | P3 | `[ ] 待开工` | 锁胶片比相纸 + 印放试条 + 虚拟副本（Variants）+ 持久化快照 | — | — | — |
@@ -363,6 +363,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
   - `WP-2F-2` (`refactor/split-godfiles-and-css-tokens`)：
     - 拆解 `engine/host/main.cpp`（4,283 行 → `HostContext` + `rpc_router.cpp` + `session/export/retouch/mask_handlers.cpp`，消灭 `m_export_frame` 与 `pipeline_gpu_export` 重复逻辑）；
+      - `rpc_transport` 已接管标准输入输出分帧、长度限制及共享内存槽发布。协议 smoke 覆盖畸形请求后的恢复、64 MiB 包头和 512 MiB 负载边界、截断帧退出。请求校验、取消、队列调度与处理器拆分随后推进。
     - 拆解 `desktop/src/state/session.ts`（2,918 行 → `SessionRuntime` 类 + `hostLifecycle` / `renderScheduler` / `sidecarPersistence` / `pairController`）与 `desktop/src-tauri/src/packs.rs`（2,572 行 → `pack_validate` / `pack_install` / `pack_registry`）；
     - 升级 `arch-check.mjs` 封堵 `panels/windows/canvas/export` 直连 `src/host/*` 与 `@tauri-apps/api/*`，正式接线 `desktop/src/app/commands.ts`；
     - 重整 `desktop/src/styles/theme.css`（3,386 行 / 280 硬编码色值 / 222 浅色反补丁）为纯语义 Design Tokens，清理硬编码暗色泄漏。

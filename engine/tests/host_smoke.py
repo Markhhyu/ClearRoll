@@ -451,6 +451,29 @@ def profile_roots_smoke(host, resources, temp):
           "queued requests retain independent profile roots")
 
 
+def framing_smoke(host, cmd):
+    invalid_header = b"{"
+    binary = b"\x00\xff\r\n"
+    host.p.stdin.write(struct.pack("<II", len(invalid_header), len(binary)) + invalid_header + binary)
+    host.p.stdin.flush()
+    ping = host.send("ping")
+    header, payload = host.wait(0)
+    check(not header["ok"] and header["error"]["code"] == "bad_request" and not payload,
+          "malformed frame returns bad_request")
+    header, _ = host.wait(ping)
+    check(header["ok"], "framing recovers after consuming malformed frame payload")
+
+    rejected_frames = (
+        (struct.pack("<II", (64 << 20) + 1, 0), b"header length"),
+        (struct.pack("<II", 2, (512 << 20) + 1), b"payload length"),
+        (struct.pack("<II", 2, 2) + b"{}\x00", b"stdin closed inside a frame"),
+    )
+    for data, diagnostic in rejected_frames:
+        result = subprocess.run(cmd, input=data, capture_output=True, timeout=30)
+        check(result.returncode == 2 and diagnostic in result.stderr and not result.stdout,
+              f"fatal frame: {diagnostic.decode()}", f"exit {result.returncode}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", required=True)
@@ -475,6 +498,7 @@ def main():
         return 1
     h, _ = host.call("ping")
     check(h["ok"], "ping")
+    framing_smoke(host, cmd)
     if a.resources:
         profile_roots_smoke(host, a.resources, tmp)
     h, _ = host.call("params_schema")
