@@ -15,7 +15,11 @@ layout(set = 0, binding = 5, std430) readonly buffer Meta { uint value[]; } meta
 layout(set = 0, binding = 6, std430) readonly buffer XAxis { float value[]; } x_axis;
 layout(set = 0, binding = 7, std430) readonly buffer InverseSteps { float value[]; } inverse_steps;
 layout(set = 0, binding = 8, std430) readonly buffer YAxis { float value[]; } y_axis;
+#ifdef SPK_LUT_IMAGE
+layout(set = 0, binding = 9) uniform sampler3D lut_image;
+#else
 layout(set = 0, binding = 9, std430) readonly buffer Lut { float value[]; } lut_data;
+#endif
 layout(set = 0, binding = 10, std430) readonly buffer Lo { float value[]; } lo_data;
 layout(set = 0, binding = 11, std430) readonly buffer InvSpan { float value[]; } inv_span_data;
 layout(set = 0, binding = 12, std430) writeonly buffer Output { float value[]; } output_data;
@@ -88,27 +92,47 @@ void main() {
     float q1 = clamp((positive[1] - lo_data.value[1]) * inv_span_data.value[1], 0.0, 1.0) * fS;
     float q2 = clamp((positive[2] - lo_data.value[2]) * inv_span_data.value[2], 0.0, 1.0) * fS;
 
+#ifdef SPK_LUT_LINEAR
+    vec3 uvw = (vec3(q2, q1, q0) + vec3(0.5)) / float(S);
+    vec3 paper = textureLod(lut_image, uvw, 0.0).rgb;
+    for (uint ch = 0u; ch < 3u; ++ch) output_data.value[3u * i + ch] = paper[ch];
+#else
     uint i0 = uint(floor(q0)), j0 = uint(floor(q1)), k0 = uint(floor(q2));
     float fx = q0 - float(i0), fy = q1 - float(j0), fz = q2 - float(k0);
     uint i1 = min(i0 + 1u, S - 1u);
     uint j1 = min(j0 + 1u, S - 1u);
     uint k1 = min(k0 + 1u, S - 1u);
 
+#ifndef SPK_LUT_IMAGE
     uint b00 = ((i0 * S + j0) * S) * 3u;
     uint b01 = ((i0 * S + j1) * S) * 3u;
     uint b10 = ((i1 * S + j0) * S) * 3u;
     uint b11 = ((i1 * S + j1) * S) * 3u;
     uint k0o = k0 * 3u, k1o = k1 * 3u;
+#endif
 
     float w0 = 1.0 - fx, w1 = fx;
     float vv0 = 1.0 - fy, vv1 = fy;
     float u0 = 1.0 - fz, u1 = fz;
 
     for (uint ch = 0u; ch < 3u; ++ch) {
+#ifdef SPK_LUT_IMAGE
+        // Keep the buffer shader's scalar evaluation order. Hoisting these
+        // as vectors changed rounding on the validated 33 MP NVIDIA fixture.
+        float c000 = texelFetch(lut_image, ivec3(k0, j0, i0), 0)[ch];
+        float c001 = texelFetch(lut_image, ivec3(k1, j0, i0), 0)[ch];
+        float c010 = texelFetch(lut_image, ivec3(k0, j1, i0), 0)[ch];
+        float c011 = texelFetch(lut_image, ivec3(k1, j1, i0), 0)[ch];
+        float c100 = texelFetch(lut_image, ivec3(k0, j0, i1), 0)[ch];
+        float c101 = texelFetch(lut_image, ivec3(k1, j0, i1), 0)[ch];
+        float c110 = texelFetch(lut_image, ivec3(k0, j1, i1), 0)[ch];
+        float c111 = texelFetch(lut_image, ivec3(k1, j1, i1), 0)[ch];
+#else
         float c000 = lut_data.value[b00 + k0o + ch], c001 = lut_data.value[b00 + k1o + ch];
         float c010 = lut_data.value[b01 + k0o + ch], c011 = lut_data.value[b01 + k1o + ch];
         float c100 = lut_data.value[b10 + k0o + ch], c101 = lut_data.value[b10 + k1o + ch];
         float c110 = lut_data.value[b11 + k0o + ch], c111 = lut_data.value[b11 + k1o + ch];
+#endif
         float c00 = c000 * u0 + c001 * u1;
         float c01 = c010 * u0 + c011 * u1;
         float c10 = c100 * u0 + c101 * u1;
@@ -116,4 +140,5 @@ void main() {
         output_data.value[3u * i + ch] = (c00 * vv0 + c01 * vv1) * w0
                                        + (c10 * vv0 + c11 * vv1) * w1;
     }
+#endif
 }

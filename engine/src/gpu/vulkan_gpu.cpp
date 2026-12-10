@@ -22,6 +22,7 @@
 #include "file_path.hpp"
 
 #include "volk.h"
+#include "vulkan_shader_access.hpp"
 
 #define VMA_IMPLEMENTATION
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
@@ -38,6 +39,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -67,6 +69,10 @@ namespace spk::gpu {
 
 struct Buffer {
     VkBuffer handle = VK_NULL_HANDLE;
+    VkImage image = VK_NULL_HANDLE;
+    VkImageView image_view = VK_NULL_HANDLE;
+    VkSampler sampler = VK_NULL_HANDLE;
+    bool linear_lut = false;
     VmaAllocation allocation = VK_NULL_HANDLE;
     void* mapped = nullptr;
     size_t bytes = 0;
@@ -79,6 +85,14 @@ struct Buffer {
     // Named by the open command buffer. refs == 0 is not enough to reuse or
     // free it: the GPU read has not been submitted, or has not finished.
     bool queued = false;
+    // The dispatch lock owns these fields. A new recording gets a new serial.
+    uint64_t access_batch = 0;
+    VkPipelineStageFlags access_stage = 0;
+    VkAccessFlags access = 0;
+};
+struct BufferAccess {
+    Buffer* buffer = nullptr;
+    VkAccessFlags access = 0;
 };
 
 // Test-only entry point, defined at the end of this file: forces the latch so
@@ -101,7 +115,7 @@ std::string vk_error(const char* operation, VkResult result) {
     return text;
 }
 
-struct KernelSpec { const char* name; uint32_t bindings; uint32_t workgroup; };
+struct KernelSpec { const char* name; uint32_t bindings; uint32_t workgroup; int image_binding = -1; };
 constexpr KernelSpec kKernels[] = {
     {"spk_math_probe", 2, 1},
     // The portable error-free product, in its own kernel so that neither probe
@@ -114,6 +128,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_affine3", 5, kWorkgroup},
     {"spk_tc_b", 5, kWorkgroup},
     {"spk_lut2d_cubic", 5, kWorkgroup},
+    {"spk_lut2d_cubic_image", 5, kWorkgroup, 2},
     {"spk_sep_fir_acc", 6, kWorkgroup},
     {"spk_sep_fir_h_tiled", 6, kWorkgroup},
     {"spk_sep_fir_v_tiled", 6, kWorkgroup},
@@ -174,6 +189,8 @@ constexpr KernelSpec kKernels[] = {
     {"spk_negative_hue", 8, kWorkgroup},
     // The pair-specific minilab print (ported from the macOS 2.x line).
     {"spk_minilab", 13, kWorkgroup},
+    {"spk_minilab_image", 13, kWorkgroup, 9},
+    {"spk_minilab_image_linear", 13, kWorkgroup, 9},
     // The taking lens's aberrations (ported from the macOS 2.x line).
     {"spk_lens_tca", 4, kWorkgroup},
     {"spk_lens_loca_share", 4, kWorkgroup},
@@ -190,6 +207,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_scene_curve", 5, kWorkgroup},
     // P2-1: fused pointwise kernels.
     {"spk_upsample_expose", 6, kWorkgroup},
+    {"spk_upsample_expose_image", 6, kWorkgroup, 2},
     {"spk_log_curves", 8, kWorkgroup},
     {"spk_print_expose_develop", 10, kWorkgroup},
     {"spk_di_fused", 10, kWorkgroup},
@@ -210,10 +228,38 @@ const KernelSpec* find_kernel(const char* name) {
     return nullptr;
 }
 
+struct PushBinding { uint32_t binding, offset, bytes; };
+struct PushLayout {
+    const char* kernel;
+    const char* variant;
+    uint32_t bytes;
+    std::array<PushBinding, 6> bindings;
+};
+
+constexpr uint32_t kMaxPushBytes = 256;
+constexpr PushLayout kPushLayouts[] = {
+#include "vulkan_push_layout.inc"
+};
+
+const PushLayout* push_layout(const KernelSpec& kernel, const std::vector<Arg>& args, uint32_t limit) {
+    for (const auto& layout : kPushLayouts) {
+        if (layout.bytes > std::min(limit, kMaxPushBytes) || std::strcmp(kernel.name, layout.kernel) != 0) continue;
+        const auto matches = [&](const PushBinding& binding) {
+            if (!binding.bytes) return true;
+            if (binding.binding >= args.size()) return false;
+            const auto& arg = args[binding.binding];
+            return !arg.buffer && arg.bytes && arg.size == binding.bytes;
+        };
+        if (std::all_of(layout.bindings.begin(), layout.bindings.end(), matches)) return &layout;
+    }
+    return nullptr;
+}
+
 struct ComputePipeline {
     VkDescriptorSetLayout descriptors = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
+    std::vector<VkAccessFlags> buffer_access;
 };
 
 class VulkanGpu final : public Gpu {
@@ -267,6 +313,8 @@ public:
             destroy_buffer(&inline_arena_);
             destroy_buffer(&upload_staging_);
             destroy_buffer(&read_staging_);
+            for (auto& slot : transfer_slots_) destroy_buffer(&slot.staging);
+            if (transfer_pool_) vkDestroyCommandPool(device_, transfer_pool_, nullptr);
             for (Buffer* b : buffers_) { destroy_buffer(b); delete b; }
             for (const auto& [name, p] : pipelines_) {
                 (void)name;
@@ -275,6 +323,7 @@ public:
                 if (p.descriptors) vkDestroyDescriptorSetLayout(device_, p.descriptors, nullptr);
             }
             if (descriptor_pool_) vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
+            if (timeline_) vkDestroySemaphore(device_, timeline_, nullptr);
             if (batch_fence_) vkDestroyFence(device_, batch_fence_, nullptr);
             if (command_pool_) vkDestroyCommandPool(device_, command_pool_, nullptr);
             if (allocator_) vmaDestroyAllocator(allocator_);
@@ -313,7 +362,18 @@ public:
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.pApplicationName = "ClearRoll headless";
-        app.apiVersion = VK_API_VERSION_1_0;
+        const char* mode = std::getenv("SPEKTRAFILM_VULKAN_API");
+        const bool force_legacy = mode && std::strcmp(mode, "1.0") == 0;
+        const bool require_modern = mode && std::strcmp(mode, "1.2") == 0;
+        if (mode && *mode && !force_legacy && !require_modern && std::strcmp(mode, "auto") != 0) {
+            error = "SPEKTRAFILM_VULKAN_API must be auto, 1.0, or 1.2";
+            return false;
+        }
+        uint32_t loader_version = VK_API_VERSION_1_0;
+        if (!force_legacy && vkEnumerateInstanceVersion)
+            vkEnumerateInstanceVersion(&loader_version);
+        app.apiVersion = !force_legacy && loader_version >= VK_API_VERSION_1_2
+            ? VK_API_VERSION_1_2 : VK_API_VERSION_1_0;
         VkInstanceCreateInfo create{};
         create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         create.pApplicationInfo = &app;
@@ -336,6 +396,10 @@ public:
         create.enabledExtensionCount = uint32_t(instance_extensions.size());
         create.ppEnabledExtensionNames = instance_extensions.empty() ? nullptr : instance_extensions.data();
         VkResult result = vkCreateInstance(&create, nullptr, &instance_);
+        if (result == VK_ERROR_INCOMPATIBLE_DRIVER && app.apiVersion == VK_API_VERSION_1_2 && !require_modern) {
+            app.apiVersion = VK_API_VERSION_1_0;
+            result = vkCreateInstance(&create, nullptr, &instance_);
+        }
         if (result != VK_SUCCESS) { error = vk_error("vkCreateInstance", result); return false; }
         // Instance-level loading only: every device function then goes through
         // the loader's trampolines, which dispatch on the handle. That keeps
@@ -417,16 +481,57 @@ public:
             pixel_budget_ = modern ? kBatchMaxPixelWork : kBatchInitialPixelWork;
         }
 
-        const float priority = 1.0f;
-        VkDeviceQueueCreateInfo queue_create{};
-        queue_create.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-        queue_create.queueFamilyIndex = queue_family_;
-        queue_create.queueCount = 1;
-        queue_create.pQueuePriorities = &priority;
+        VkPhysicalDeviceVulkan12Features supported{};
+        supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        if (app.apiVersion == VK_API_VERSION_1_2 && properties_.apiVersion >= VK_API_VERSION_1_2 && vkGetPhysicalDeviceFeatures2) {
+            VkPhysicalDeviceFeatures2 features{};
+            features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            features.pNext = &supported;
+            vkGetPhysicalDeviceFeatures2(physical_, &features);
+        }
+        modern_ = supported.timelineSemaphore && supported.scalarBlockLayout;
+        if (require_modern && !modern_) {
+            error = "Vulkan 1.2 with timeline semaphores and scalar block layout is required by SPEKTRAFILM_VULKAN_API=1.2";
+            return false;
+        }
+        const std::array priorities{1.0f, 1.0f};
+        std::array<VkDeviceQueueCreateInfo, 2> queues{};
+        queues[0].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+        queues[0].queueFamilyIndex = queue_family_;
+        queues[0].queueCount = 1;
+        queues[0].pQueuePriorities = priorities.data();
+        uint32_t queue_count = 1;
+        transfer_family_ = queue_family_;
+        uint32_t transfer_index = 0;
+        if (modern_) {
+            uint32_t count_families = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(physical_, &count_families, nullptr);
+            std::vector<VkQueueFamilyProperties> families(count_families);
+            vkGetPhysicalDeviceQueueFamilyProperties(physical_, &count_families, families.data());
+            for (uint32_t i = 0; i < count_families; ++i) {
+                const auto& family = families[i];
+                if (!family.queueCount || !(family.queueFlags & VK_QUEUE_TRANSFER_BIT) ||
+                    (family.queueFlags & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT))) continue;
+                transfer_family_ = i;
+                queues[1] = queues[0];
+                queues[1].queueFamilyIndex = i;
+                queue_count = 2;
+                break;
+            }
+            if (queue_count == 1 && families[queue_family_].queueCount > 1) {
+                queues[0].queueCount = 2;
+                transfer_index = 1;
+            }
+        }
+        VkPhysicalDeviceVulkan12Features enabled{};
+        enabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        enabled.timelineSemaphore = VK_TRUE;
+        enabled.scalarBlockLayout = VK_TRUE;
         VkDeviceCreateInfo device_create{};
         device_create.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-        device_create.queueCreateInfoCount = 1;
-        device_create.pQueueCreateInfos = &queue_create;
+        device_create.pNext = modern_ ? &enabled : nullptr;
+        device_create.queueCreateInfoCount = queue_count;
+        device_create.pQueueCreateInfos = queues.data();
         // The Vulkan spec requires a device that exposes
         // VK_KHR_portability_subset (MoltenVK) to have it enabled.
         const char* portability_subset = "VK_KHR_portability_subset";
@@ -443,8 +548,29 @@ public:
             }
         }
         result = vkCreateDevice(physical_, &device_create, nullptr, &device_);
+        if (modern_ && !require_modern &&
+            (result == VK_ERROR_FEATURE_NOT_PRESENT || result == VK_ERROR_INITIALIZATION_FAILED)) {
+            modern_ = false;
+            queues[0].queueCount = 1;
+            transfer_family_ = queue_family_;
+            transfer_index = 0;
+            device_create.pNext = nullptr;
+            device_create.queueCreateInfoCount = 1;
+            result = vkCreateDevice(physical_, &device_create, nullptr, &device_);
+        }
         if (result != VK_SUCCESS) { error = vk_error("vkCreateDevice", result); return false; }
         vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+        if (modern_) {
+            vkGetDeviceQueue(device_, transfer_family_, transfer_index, &transfer_queue_);
+            VkSemaphoreTypeCreateInfo type{};
+            type.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+            type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+            VkSemaphoreCreateInfo semaphore{};
+            semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            semaphore.pNext = &type;
+            result = vkCreateSemaphore(device_, &semaphore, nullptr, &timeline_);
+            if (result != VK_SUCCESS) { error = vk_error("Vulkan timeline semaphore", result); return false; }
+        }
 
         VmaVulkanFunctions vma_funcs{};
         vma_funcs.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
@@ -455,7 +581,7 @@ public:
         memory_callbacks.pUserData = this;
         VmaAllocatorCreateInfo vma_create{};
         vma_create.pDeviceMemoryCallbacks = &memory_callbacks;
-        vma_create.vulkanApiVersion = VK_API_VERSION_1_0;
+        vma_create.vulkanApiVersion = modern_ ? VK_API_VERSION_1_2 : VK_API_VERSION_1_0;
         vma_create.physicalDevice = physical_;
         vma_create.device = device_;
         vma_create.instance = instance_;
@@ -480,21 +606,26 @@ public:
         commands.commandBufferCount = 1;
         result = vkAllocateCommandBuffers(device_, &commands, &batch_cb_);
         if (result != VK_SUCCESS) { error = vk_error("vkAllocateCommandBuffers", result); return false; }
-        VkFenceCreateInfo fence{};
-        fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        result = vkCreateFence(device_, &fence, nullptr, &batch_fence_);
-        if (result != VK_SUCCESS) { error = vk_error("vkCreateFence", result); return false; }
+        if (!modern_) {
+            VkFenceCreateInfo fence{};
+            fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            result = vkCreateFence(device_, &fence, nullptr, &batch_fence_);
+            if (result != VK_SUCCESS) { error = vk_error("vkCreateFence", result); return false; }
+        }
         // One pool for the whole batch, reset after the fence. 16 bindings
         // covers the widest kernel (spk_minilab has 13); 64 sets covers a
         // node that dispatches more than once before flush. Past that the
         // batch is submitted and the pool reset, which is a sync point, not
         // a failed render.
-        VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBatchBindings};
+        const std::array pool_sizes{
+            VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBatchBindings},
+            VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kBatchSets},
+        };
         VkDescriptorPoolCreateInfo descriptors{};
         descriptors.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         descriptors.maxSets = kBatchSets;
-        descriptors.poolSizeCount = 1;
-        descriptors.pPoolSizes = &pool_size;
+        descriptors.poolSizeCount = uint32_t(pool_sizes.size());
+        descriptors.pPoolSizes = pool_sizes.data();
         result = vkCreateDescriptorPool(device_, &descriptors, nullptr, &descriptor_pool_);
         if (result != VK_SUCCESS) { error = vk_error("vkCreateDescriptorPool", result); return false; }
         std::fprintf(stderr, "vulkan dispatch: %s\n", sync_dispatch_ ? "sync" : "batched");
@@ -502,6 +633,7 @@ public:
     }
 
     std::string device_name() const override { return properties_.deviceName; }
+    const char* vulkan_api_version() const noexcept override { return modern_ ? "1.2" : "1.0"; }
     bool device_lost() const override {
         return device_lost_.load(std::memory_order_acquire);
     }
@@ -758,6 +890,16 @@ public:
         return {};
     }
 
+    BufferRef upload_lut_2d(const double* data, size_t count, uint32_t side, std::string& error) override {
+        if (!supports_lut(side, false)) return Gpu::upload_lut_2d(data, count, side, error);
+        return upload_lut_image(data, count, side, false, error);
+    }
+    BufferRef upload_lut_3d(const float* data, size_t count, uint32_t side, std::string& error) override {
+        if (!supports_lut(side, true)) return Gpu::upload_lut_3d(data, count, side, error);
+        return upload_lut_image(data, count, side, true, error);
+    }
+    bool is_sampled_lut(Buffer* allocation) const override { return allocation && allocation->image; }
+
     void retain(Buffer* b) override {
         std::lock_guard<std::mutex> lock(buffers_mutex_);
         if (b) ++b->refs;
@@ -806,6 +948,11 @@ public:
         // the caller passed stays untouched: nothing is copied into it.
         if (!device_usable(error)) return false;
         const auto start = diagnostic_start();
+        if (modern_ && bytes > staging_chunk_bytes_) {
+            if (!transfer_chunks(*src, src_offset, bytes, dst, nullptr, nullptr, error)) return false;
+            transfer_timing("read", bytes, start);
+            return true;
+        }
         if (!ensure_staging(read_staging_, std::min(bytes, staging_chunk_bytes_), true, error)) return false;
         for (size_t offset = 0; offset < bytes;) {
             const size_t chunk = std::min(bytes - offset, staging_chunk_bytes_);
@@ -849,6 +996,10 @@ public:
             error = std::string(kernel) + ": wrong argument count";
             return false;
         }
+        if (spec->image_binding >= 0) {
+            const auto* lut = args[spec->image_binding].buffer;
+            if (lut && lut->linear_lut) spec = find_kernel("spk_minilab_image_linear");
+        }
         if (spec->bindings > kMaxBindings) {
             error = std::string(kernel) + ": binding count exceeds static limit";
             return false;
@@ -875,10 +1026,19 @@ public:
         // Doing that while a command buffer is still recording stalled the
         // first preview (the batched runs that landed near 850 ms). Submit
         // what is already recorded, then compile.
-        if (batch_recording_ && pipelines_.find(spec->name) == pipelines_.end()) {
+        const auto* push = modern_ ? push_layout(*spec, args, properties_.limits.maxPushConstantsSize) : nullptr;
+        const char* variant = push ? push->variant : spec->name;
+        if (batch_recording_ && pipelines_.find(variant) == pipelines_.end()) {
             if (!finish_batch(error)) return false;
         }
-        ComputePipeline* pipeline = get_pipeline(*spec, error);
+        ComputePipeline* pipeline = get_pipeline(*spec, push, error);
+        std::array<const PushBinding*, kMaxBindings> push_slots{};
+        uint32_t descriptor_count = spec->bindings;
+        if (push) for (const auto& binding : push->bindings) {
+            if (!binding.bytes) break;
+            push_slots[binding.binding] = &binding;
+            --descriptor_count;
+        }
         if (!pipeline) return false;
 
         // Validate arguments and compute total inline-arena bytes needed before
@@ -890,9 +1050,14 @@ public:
         };
         size_t total_inline = 0;
         for (size_t i = 0; i < args.size(); ++i) {
+            if (push_slots[i]) continue;
             Buffer* b = args[i].buffer;
+            if ((int(i) == spec->image_binding) != is_sampled_lut(b)) {
+                error = std::string(kernel) + ": incompatible sampled LUT binding";
+                return false;
+            }
             if (b) {
-                if (b->bytes > storage_range_limit_) {
+                if (!b->image && b->bytes > storage_range_limit_) {
                     error = std::string(kernel) + ": buffer exceeds maxStorageBufferRange";
                     return false;
                 }
@@ -912,20 +1077,35 @@ public:
 
         if (!begin_batch(error)) return false;
         VkDescriptorSet set = VK_NULL_HANDLE;
-        if (!allocate_set(*pipeline, spec->bindings, set, error)) return false;
+        if (!allocate_set(*pipeline, descriptor_count, set, error)) return false;
         // allocate_set submits and restarts the batch when the pool is full.
         // Call it BEFORE writing inline constants so any flush resets
         // inline_bump_ cleanly ahead of writing this dispatch's slice.
         if (!batch_recording_ && !begin_batch(error)) return false;
 
         VkDescriptorBufferInfo infos[kMaxBindings]{};
+        VkDescriptorImageInfo sampled_lut{};
         VkWriteDescriptorSet writes[kMaxBindings]{};
-        Buffer* bound[kMaxBindings]{};
+        alignas(uint32_t) std::array<unsigned char, kMaxPushBytes> push_data;
+        uint32_t n_writes = 0;
+        BufferAccess bound[kMaxBindings]{};
         size_t n_bound = 0;
         for (uint32_t i = 0; i < uint32_t(args.size()); ++i) {
-            if (Buffer* b = args[i].buffer) {
+            if (const auto* binding = push_slots[i]) {
+                std::memcpy(push_data.data() + binding->offset, args[i].bytes, binding->bytes);
+                continue;
+            }
+            auto& write = writes[n_writes++];
+            if (int(i) == spec->image_binding) {
+                auto* b = args[i].buffer;
+                sampled_lut = {b->sampler, b->image_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                mark_queued(b);
+            } else if (Buffer* b = args[i].buffer) {
                 infos[i] = {b->handle, 0, VkDeviceSize(b->bytes)};
-                bound[n_bound++] = b;
+                // In-place kernels can name the same allocation at several bindings.
+                auto* found = std::find_if(bound, bound + n_bound, [&](const auto& item) { return item.buffer == b; });
+                if (found == bound + n_bound) bound[n_bound++] = {b, pipeline->buffer_access[i]};
+                else found->access |= pipeline->buffer_access[i];
             } else {
                 const size_t offset = align_inline(inline_bump_);
                 std::memcpy(static_cast<unsigned char*>(inline_arena_.mapped) + offset,
@@ -933,24 +1113,33 @@ public:
                 inline_bump_ = offset + args[i].size;
                 infos[i] = {inline_arena_.handle, VkDeviceSize(offset), VkDeviceSize(args[i].size)};
             }
-            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes[i].dstSet = set;
-            writes[i].dstBinding = i;
-            writes[i].descriptorCount = 1;
-            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            writes[i].pBufferInfo = &infos[i];
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = set;
+            write.dstBinding = i;
+            write.descriptorCount = 1;
+            if (int(i) == spec->image_binding) {
+                write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                write.pImageInfo = &sampled_lut;
+            } else {
+                write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                write.pBufferInfo = &infos[i];
+            }
         }
-        vkUpdateDescriptorSets(device_, uint32_t(args.size()), writes, 0, nullptr);
-        barrier_for(batch_cb_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        vkUpdateDescriptorSets(device_, n_writes, writes, 0, nullptr);
+        if (modern_) barriers_for({bound, n_bound}, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        else barrier_for(batch_cb_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         vkCmdBindPipeline(batch_cb_, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline);
         vkCmdBindDescriptorSets(batch_cb_, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout,
                                 0, 1, &set, 0, nullptr);
+        if (push)
+            vkCmdPushConstants(batch_cb_, pipeline->layout, VK_SHADER_STAGE_COMPUTE_BIT,
+                               0, push->bytes, push_data.data());
         vkCmdDispatch(batch_cb_, uint32_t(groups_x), uint32_t(groups_y), 1);
         note_batch_write(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
         ++batch_dispatches_;
         batch_pixel_work_ += n_threads;
-        for (size_t i = 0; i < n_bound; ++i) mark_queued(bound[i]);
+        for (size_t i = 0; i < n_bound; ++i) mark_queued(bound[i].buffer);
         // Submit immediately when diagnostic sync mode is requested; otherwise
         // keep recording until a readback, flush, or batch safety limit.
         if (sync_dispatch_) return finish_batch(error);
@@ -1057,12 +1246,16 @@ public:
             delete b;
         }
         if (keep_bytes == 0) {
-            const VkDeviceSize staging_freed = upload_staging_.allocation_bytes +
+            VkDeviceSize staging_freed = upload_staging_.allocation_bytes +
                                                read_staging_.allocation_bytes +
                                                inline_arena_.allocation_bytes;
             destroy_buffer(&inline_arena_);
             destroy_buffer(&upload_staging_);
             destroy_buffer(&read_staging_);
+            for (auto& slot : transfer_slots_) {
+                staging_freed += slot.staging.allocation_bytes;
+                destroy_buffer(&slot.staging);
+            }
             if (transfer_timings_ && staging_freed)
                 std::fprintf(stderr, "{\"vulkan_staging_trim\":true,\"freed_bytes\":%llu,"
                     "\"upload_staging_bytes\":0,\"read_staging_bytes\":0}\n",
@@ -1156,6 +1349,7 @@ private:
             return false;
         }
         batch_recording_ = true;
+        ++batch_serial_;
         batch_has_work_ = false;
         batch_src_stage_ = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
         batch_src_access_ = 0;
@@ -1178,6 +1372,38 @@ private:
         vkCmdPipelineBarrier(command, batch_src_stage_, dst_stage, 0, 1, &barrier, 0, nullptr, 0, nullptr);
     }
 
+    void barriers_for(std::span<const BufferAccess> buffers, VkPipelineStageFlags stage) {
+        constexpr VkAccessFlags writes = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        VkPipelineStageFlags src_stages = 0;
+        std::array<VkBufferMemoryBarrier, kMaxBindings> barriers{};
+        uint32_t count = 0;
+        for (const auto& use : buffers) {
+            auto& b = *use.buffer;
+            if (b.access_batch == batch_serial_ && ((b.access | use.access) & writes)) {
+                auto& barrier = barriers[count++];
+                barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                barrier.srcAccessMask = b.access & writes;
+                barrier.dstAccessMask = barrier.srcAccessMask ? use.access : 0;
+                barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.buffer = b.handle;
+                barrier.size = VK_WHOLE_SIZE;
+                src_stages |= b.access_stage;
+                b.access_stage = stage;
+                b.access = use.access;
+            } else if (b.access_batch == batch_serial_) {
+                b.access_stage |= stage;
+                b.access |= use.access;
+            } else {
+                b.access_batch = batch_serial_;
+                b.access_stage = stage;
+                b.access = use.access;
+            }
+        }
+        if (count)
+            vkCmdPipelineBarrier(batch_cb_, src_stages, stage, 0, 0, nullptr, count, barriers.data(), 0, nullptr);
+    }
+
     void note_batch_write(VkPipelineStageFlags stage, VkAccessFlags access) {
         batch_has_work_ = true;
         batch_src_stage_ = stage;
@@ -1193,6 +1419,41 @@ private:
     // Submits the open buffer and waits on its fence. After this returns,
     // queued buffers may be reused and the descriptor pool has been reset.
     // Caller holds dispatch_mutex_ and must not hold buffers_mutex_.
+    VkResult submit_timeline(VkQueue queue, VkCommandBuffer command, uint64_t& completion) {
+        const uint64_t previous = timeline_value_;
+        const uint64_t next = previous + 1;
+        const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        VkTimelineSemaphoreSubmitInfo values{};
+        values.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+        values.waitSemaphoreValueCount = previous ? 1 : 0;
+        values.pWaitSemaphoreValues = &previous;
+        values.signalSemaphoreValueCount = 1;
+        values.pSignalSemaphoreValues = &next;
+        VkSubmitInfo submit{};
+        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit.pNext = &values;
+        submit.waitSemaphoreCount = values.waitSemaphoreValueCount;
+        submit.pWaitSemaphores = &timeline_;
+        submit.pWaitDstStageMask = &wait_stage;
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &command;
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores = &timeline_;
+        const VkResult result = vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE);
+        if (result == VK_SUCCESS) completion = timeline_value_ = next;
+        return result;
+    }
+
+    VkResult wait_timeline(uint64_t value) const {
+        if (!value) return VK_SUCCESS;
+        VkSemaphoreWaitInfo wait{};
+        wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+        wait.semaphoreCount = 1;
+        wait.pSemaphores = &timeline_;
+        wait.pValues = &value;
+        return vkWaitSemaphores(device_, &wait, UINT64_MAX);
+    }
+
     bool finish_batch(std::string& error) {
         if (!batch_recording_) return device_usable(error);
         auto abandon = [&]() {
@@ -1235,7 +1496,11 @@ private:
         const uint32_t dispatches = batch_dispatches_;
         const auto started = batch_started_;
         VkResult result = vkEndCommandBuffer(batch_cb_);
-        if (result == VK_SUCCESS) {
+        if (result == VK_SUCCESS && modern_) {
+            uint64_t completion = 0;
+            result = submit_timeline(queue_, batch_cb_, completion);
+            if (result == VK_SUCCESS) result = wait_timeline(completion);
+        } else if (result == VK_SUCCESS) {
             VkSubmitInfo submit{};
             submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
             submit.commandBufferCount = 1;
@@ -1447,6 +1712,134 @@ private:
         return true;
     }
 
+    struct TransferSlot {
+        Buffer staging;
+        VkCommandBuffer command = VK_NULL_HANDLE;
+        uint64_t completion = 0;
+        size_t offset = 0, bytes = 0;
+    };
+
+    bool prepare_transfer_slots(std::string& error) {
+        if (!transfer_pool_) {
+            VkCommandPool pool = VK_NULL_HANDLE;
+            VkCommandPoolCreateInfo create{};
+            create.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            create.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT | VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+            create.queueFamilyIndex = transfer_family_;
+            VkResult result = vkCreateCommandPool(device_, &create, nullptr, &pool);
+            if (result == VK_SUCCESS) {
+                std::array<VkCommandBuffer, 2> commands{};
+                VkCommandBufferAllocateInfo allocate{};
+                allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+                allocate.commandPool = pool;
+                allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+                allocate.commandBufferCount = uint32_t(commands.size());
+                result = vkAllocateCommandBuffers(device_, &allocate, commands.data());
+                if (result == VK_SUCCESS) {
+                    transfer_pool_ = pool;
+                    for (size_t i = 0; i < commands.size(); ++i) transfer_slots_[i].command = commands[i];
+                }
+            }
+            if (result != VK_SUCCESS) {
+                if (pool) vkDestroyCommandPool(device_, pool, nullptr);
+                latch_device_lost(result, "Vulkan staging commands");
+                error = vk_error("Vulkan staging commands", result);
+                return false;
+            }
+        }
+        for (auto& slot : transfer_slots_) {
+            if (slot.staging.handle) continue;
+            slot.staging.bytes = staging_chunk_bytes_;
+            if (!create_buffer(slot.staging, error, true, true, nullptr, true)) return false;
+        }
+        return true;
+    }
+
+    // The timeline hands off memory between queues. One slot is copied by
+    // the GPU while the CPU fills or drains the other. Nothing escapes until
+    // the last slot completes, including on a failed chunk.
+    bool transfer_chunks(Buffer& device_buffer, size_t device_offset, size_t bytes,
+                         void* readback, const void* raw, const double* narrow, std::string& error) {
+        if (!finish_batch(error) || !prepare_transfer_slots(error)) return false;
+        const uint64_t first = timeline_value_;
+        auto check = [&](VkResult result, const char* operation) {
+            if (result == VK_SUCCESS) return true;
+            latch_device_lost(result, operation);
+            error = vk_error(operation, result);
+            return false;
+        };
+        auto retire = [&](TransferSlot& slot) {
+            if (!slot.completion) return true;
+            if (!check(wait_timeline(slot.completion), "Vulkan staging wait")) return false;
+            slot.completion = 0;
+            if (!readback) return true;
+            if (!mapped_range(slot.staging, slot.bytes, false, error)) return false;
+            std::memcpy(static_cast<unsigned char*>(readback) + slot.offset, slot.staging.mapped, slot.bytes);
+            return true;
+        };
+        auto submit_chunk = [&](TransferSlot& slot, size_t offset, size_t chunk) {
+            if (!retire(slot)) return false;
+            if (!readback) {
+                if (narrow) {
+                    auto* dst = static_cast<float*>(slot.staging.mapped);
+                    for (size_t i = 0; i < chunk / sizeof(float); ++i) dst[i] = float(narrow[offset / sizeof(float) + i]);
+                } else {
+                    std::memcpy(slot.staging.mapped, static_cast<const unsigned char*>(raw) + offset, chunk);
+                }
+                if (!mapped_range(slot.staging, chunk, true, error)) return false;
+            }
+            VkCommandBufferBeginInfo begin{};
+            begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            if (!check(vkResetCommandBuffer(slot.command, 0), "Vulkan staging reset") ||
+                !check(vkBeginCommandBuffer(slot.command, &begin), "Vulkan staging begin")) return false;
+            const VkBufferCopy region{readback ? device_offset + offset : 0,
+                                      readback ? 0 : device_offset + offset, chunk};
+            vkCmdCopyBuffer(slot.command,
+                readback ? device_buffer.handle : slot.staging.handle,
+                readback ? slot.staging.handle : device_buffer.handle, 1, &region);
+            if (readback) {
+                VkBufferMemoryBarrier host{};
+                host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+                host.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                host.buffer = slot.staging.handle;
+                host.size = VK_WHOLE_SIZE;
+                vkCmdPipelineBarrier(slot.command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                                     0, 0, nullptr, 1, &host, 0, nullptr);
+            }
+            slot.offset = offset;
+            slot.bytes = chunk;
+            return check(vkEndCommandBuffer(slot.command), "Vulkan staging end") &&
+                check(submit_timeline(transfer_queue_, slot.command, slot.completion), "Vulkan staging submit");
+        };
+        bool ok = true;
+        for (size_t offset = 0, index = 0; ok && offset < bytes; ++index) {
+            const size_t chunk = std::min(bytes - offset, staging_chunk_bytes_);
+            ok = submit_chunk(transfer_slots_[index % transfer_slots_.size()], offset, chunk);
+            offset += chunk;
+        }
+        for (auto& slot : transfer_slots_) {
+            if (ok) ok = retire(slot);
+        }
+        if (!ok && timeline_value_ != first) {
+            // Keep the device buffer pinned until every successfully submitted
+            // command has stopped referencing it, even if a later slot failed.
+            auto result = wait_timeline(timeline_value_);
+            if (result != VK_SUCCESS) result = vkDeviceWaitIdle(device_);
+            latch_device_lost(result, "Vulkan staging drain");
+            for (auto& slot : transfer_slots_) slot.completion = 0;
+        }
+        if (ok && transfer_timings_)
+            std::fprintf(stderr, "{\"vulkan_transfer_ring\":\"%s\",\"bytes\":%zu,\"chunks\":%llu,\"dedicated_queue\":%s}\n",
+                         readback ? "read" : "upload", bytes,
+                         static_cast<unsigned long long>(timeline_value_ - first),
+                         transfer_queue_ != queue_ ? "true" : "false");
+        return ok;
+    }
+
     BufferRef upload_bytes(const void* data, size_t bytes, bool persistent, std::string& error) {
         if (!data) { error = "Vulkan upload data is null"; return {}; }
         return upload_data(data, nullptr, bytes, persistent, error);
@@ -1470,6 +1863,10 @@ private:
         BufferRef out = allocate(bytes, persistent, error, count_requested, /*holds_dispatch_lock=*/true);
         if (!out || !device_usable(error)) return {};
         constexpr size_t bump_bytes = size_t(1) << 20;
+        if (modern_ && bytes > staging_chunk_bytes_) {
+            if (!transfer_chunks(*out.get(), 0, bytes, nullptr, raw, narrow, error)) return {};
+            return out;
+        }
         if (bytes > bump_bytes || bytes > staging_chunk_bytes_) {
             if (!finish_batch(error)) return {};
             if (!ensure_staging(upload_staging_, std::min(bytes, staging_chunk_bytes_), false, error)) return {};
@@ -1524,7 +1921,12 @@ private:
             std::memcpy(static_cast<unsigned char*>(upload_staging_.mapped) + offset, raw, bytes);
         }
         if (!begin_batch(error)) return {};
-        barrier_for(batch_cb_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        if (modern_) {
+            const BufferAccess use{out.get(), VK_ACCESS_TRANSFER_WRITE_BIT};
+            barriers_for({&use, 1}, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        } else {
+            barrier_for(batch_cb_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        }
         VkBufferMemoryBarrier host{};
         host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
         host.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
@@ -1686,7 +2088,7 @@ private:
     }
 
     bool create_buffer(Buffer& b, std::string& error, bool staging = false, bool readback = false,
-                       bool* memory_pressure = nullptr) {
+                       bool* memory_pressure = nullptr, bool bidirectional = false) {
         if (memory_pressure) *memory_pressure = false;
         // How much of a user-visible first frame is driver allocation rather
         // than compute: SPEKTRAFILM_TRANSFER_TIMINGS prints it per buffer.
@@ -1720,7 +2122,14 @@ private:
         create.usage = staging ? (readback ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
                                : (VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                   VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        if (bidirectional) create.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        const std::array families{queue_family_, transfer_family_};
+        if (!staging && modern_ && queue_family_ != transfer_family_) {
+            create.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            create.queueFamilyIndexCount = uint32_t(families.size());
+            create.pQueueFamilyIndices = families.data();
+        }
 
         VmaAllocationCreateInfo vma_alloc{};
         if (staging) {
@@ -1769,11 +2178,158 @@ private:
         return true;
     }
 
+    static constexpr VkFormat kLutFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+
+    bool supports_lut(uint32_t side, bool volume) const {
+        if (!modern_ || side < 2) return false;
+        const uint32_t limit = volume ? properties_.limits.maxImageDimension3D : properties_.limits.maxImageDimension2D;
+        if (side > limit) return false;
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(physical_, kLutFormat, &properties);
+        constexpr VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+        return (properties.optimalTilingFeatures & required) == required;
+    }
+
+    template <typename Sample>
+    bool lut_linear_filter_is_precise(const Sample* data, size_t side) const {
+        const auto bits = properties_.limits.subTexelPrecisionBits;
+        if (bits < 12) return false;
+        VkFormatProperties format{};
+        vkGetPhysicalDeviceFormatProperties(physical_, kLutFormat, &format);
+        if (!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) return false;
+        // Trilinear slope is bounded by the steepest adjacent pair along each
+        // axis. Budget a full sub-texel step on all three axes for quantisation.
+        std::array<double, 3> slope{};
+        const std::array<size_t, 3> step{3, side * 3, side * side * 3};
+        for (size_t z = 0; z < side; ++z) {
+            for (size_t y = 0; y < side; ++y) {
+                for (size_t x = 0; x < side; ++x) {
+                    const size_t start = (z * side * side + y * side + x) * 3;
+                    const std::array position{x, y, z};
+                    for (size_t axis = 0; axis < step.size(); ++axis) {
+                        if (position[axis] + 1 == side) continue;
+                        for (size_t ch = 0; ch < 3; ++ch)
+                            slope[axis] = std::max(slope[axis], std::abs(double(data[start + ch]) -
+                                                                        double(data[start + ch + step[axis]])));
+                    }
+                }
+            }
+        }
+        return std::ldexp(slope[0] + slope[1] + slope[2], -int(bits)) <= 2e-6;
+    }
+
+    template <typename Sample>
+    BufferRef upload_lut_image(const Sample* data, size_t count, uint32_t side, bool volume,
+                               std::string& error) {
+        const size_t texels = size_t(side) * side * (volume ? side : 1);
+        if (!data || texels > std::numeric_limits<size_t>::max() / 16 || count != texels * 3) {
+            error = "invalid Vulkan LUT dimensions";
+            return {};
+        }
+        std::lock_guard<std::mutex> dispatch_lock(dispatch_mutex_);
+        if (!device_usable(error) || !finish_batch(error)) return {};
+        auto lut = std::make_unique<Buffer>();
+        lut->persistent = true;
+        lut->bytes = texels * 4 * sizeof(float);
+        Buffer staging;
+        staging.bytes = lut->bytes;
+        auto fail = [&](VkResult result, const char* operation) {
+            if (result != VK_SUCCESS) {
+                latch_device_lost(result, operation);
+                error = vk_error(operation, result);
+            }
+            destroy_buffer(&staging);
+            destroy_buffer(lut.get());
+            return BufferRef{};
+        };
+        VkImageCreateInfo image{};
+        image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        image.imageType = volume ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
+        image.format = kLutFormat;
+        image.extent = {side, side, volume ? side : 1u};
+        image.mipLevels = 1;
+        image.arrayLayers = 1;
+        image.samples = VK_SAMPLE_COUNT_1_BIT;
+        image.tiling = VK_IMAGE_TILING_OPTIMAL;
+        image.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VmaAllocationCreateInfo options{};
+        options.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        options.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        VmaAllocationInfo info{};
+        auto result = vmaCreateImage(allocator_, &image, &options, &lut->image, &lut->allocation, &info);
+        if (result != VK_SUCCESS) return fail(result, "Vulkan LUT allocation");
+        lut->allocation_bytes = info.size;
+        const VkImageSubresourceRange color{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkImageViewCreateInfo view{};
+        view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view.image = lut->image;
+        view.viewType = volume ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
+        view.format = image.format;
+        view.subresourceRange = color;
+        result = vkCreateImageView(device_, &view, nullptr, &lut->image_view);
+        if (result != VK_SUCCESS) return fail(result, "Vulkan LUT image view");
+        VkSamplerCreateInfo sampler{};
+        sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        lut->linear_lut = volume && lut_linear_filter_is_precise(data, side);
+        sampler.magFilter = sampler.minFilter = lut->linear_lut ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+        sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        result = vkCreateSampler(device_, &sampler, nullptr, &lut->sampler);
+        if (result != VK_SUCCESS) return fail(result, "Vulkan LUT sampler");
+        if (!create_buffer(staging, error, true)) return fail(VK_SUCCESS, "");
+        auto* rgba = static_cast<float*>(staging.mapped);
+        for (size_t i = 0; i < texels; ++i) {
+            for (size_t channel = 0; channel < 3; ++channel)
+                rgba[4 * i + channel] = float(data[3 * i + channel]);
+            rgba[4 * i + 3] = 0.0f;
+        }
+        if (!mapped_range(staging, staging.bytes, true, error)) return fail(VK_SUCCESS, "");
+        if (!submit_sync([&](VkCommandBuffer command) {
+                VkImageMemoryBarrier transition{};
+                transition.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                transition.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                transition.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                transition.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                transition.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                transition.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                transition.image = lut->image;
+                transition.subresourceRange = color;
+                vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                     0, 0, nullptr, 0, nullptr, 1, &transition);
+                VkBufferImageCopy copy{};
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                copy.imageExtent = image.extent;
+                vkCmdCopyBufferToImage(command, staging.handle, lut->image, transition.newLayout, 1, &copy);
+                transition.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                transition.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                transition.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                transition.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                     0, 0, nullptr, 0, nullptr, 1, &transition);
+            }, "Vulkan LUT upload", error)) return fail(VK_SUCCESS, "");
+        destroy_buffer(&staging);
+        std::lock_guard<std::mutex> buffers_lock(buffers_mutex_);
+        auto* allocation = lut.get();
+        buffers_.push_back(allocation);
+        lut.release();
+        ++audit_.persistent_allocations;
+        update_high_water();
+        return BufferRef(this, allocation);
+    }
+
     void destroy_buffer(Buffer* b) {
-        if ((b->handle || b->allocation) && allocator_)
+        if (b->sampler) vkDestroySampler(device_, b->sampler, nullptr);
+        if (b->image_view) vkDestroyImageView(device_, b->image_view, nullptr);
+        if (b->image && allocator_) vmaDestroyImage(allocator_, b->image, b->allocation);
+        else if ((b->handle || b->allocation) && allocator_)
             vmaDestroyBuffer(allocator_, b->handle, b->allocation);
         b->mapped = nullptr;
         b->handle = VK_NULL_HANDLE;
+        b->image = VK_NULL_HANDLE;
+        b->image_view = VK_NULL_HANDLE;
+        b->sampler = VK_NULL_HANDLE;
+        b->linear_lut = false;
         b->allocation = VK_NULL_HANDLE;
         b->allocation_bytes = 0;
         b->memory_type = UINT32_MAX;
@@ -1891,15 +2447,16 @@ private:
         pipeline_cache_dirty_ = false;
     }
 
-    ComputePipeline* get_pipeline(const KernelSpec& spec, std::string& error) {
-        auto found = pipelines_.find(spec.name);
+    ComputePipeline* get_pipeline(const KernelSpec& spec, const PushLayout* push, std::string& error) {
+        const char* variant = push ? push->variant : spec.name;
+        auto found = pipelines_.find(variant);
         if (found != pipelines_.end()) return &found->second;
         // First dispatch of a kernel pays the driver's pipeline compile here,
         // on the CPU, while no GPU work is outstanding. It never shows up in a
         // node's GPU timestamp, so time it separately for the first-frame
         // budget (P1-3').
         const Clock::time_point pipeline_started = diagnostic_start();
-        const std::string path = shader_dir_ + "/" + spec.name + ".spv";
+        const std::string path = shader_dir_ + "/" + variant + ".spv";
         std::ifstream in(file_path(path), std::ios::binary | std::ios::ate);
         if (!in) { error = "cannot open Vulkan shader " + path; return nullptr; }
         const std::streamsize size = in.tellg();
@@ -1910,6 +2467,12 @@ private:
             error = "cannot read Vulkan shader " + path;
             return nullptr;
         }
+        ComputePipeline p;
+        p.buffer_access.assign(spec.bindings, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        if (modern_ && !reflect_buffer_access(code, p.buffer_access)) {
+            error = "invalid Vulkan shader access metadata " + path;
+            return nullptr;
+        }
         VkShaderModuleCreateInfo shader_create{};
         shader_create.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
         shader_create.codeSize = size_t(size);
@@ -1918,17 +2481,21 @@ private:
         VkResult result = vkCreateShaderModule(device_, &shader_create, nullptr, &shader);
         if (result != VK_SUCCESS) { error = vk_error("vkCreateShaderModule", result); return nullptr; }
 
-        ComputePipeline p;
-        std::vector<VkDescriptorSetLayoutBinding> bindings(spec.bindings);
+        std::vector<VkDescriptorSetLayoutBinding> bindings;
+        bindings.reserve(spec.bindings);
         for (uint32_t i = 0; i < spec.bindings; ++i) {
-            bindings[i].binding = i;
-            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            bindings[i].descriptorCount = 1;
-            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            if (push && std::any_of(push->bindings.begin(), push->bindings.end(),
+                [&](const auto& binding) { return binding.bytes && binding.binding == i; })) continue;
+            VkDescriptorSetLayoutBinding& binding = bindings.emplace_back();
+            binding.binding = i;
+            binding.descriptorType = int(i) == spec.image_binding
+                ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            binding.descriptorCount = 1;
+            binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
         }
         VkDescriptorSetLayoutCreateInfo desc_create{};
         desc_create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        desc_create.bindingCount = spec.bindings;
+        desc_create.bindingCount = uint32_t(bindings.size());
         desc_create.pBindings = bindings.data();
         result = vkCreateDescriptorSetLayout(device_, &desc_create, nullptr, &p.descriptors);
         if (result == VK_SUCCESS) {
@@ -1936,6 +2503,11 @@ private:
             layout_create.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
             layout_create.setLayoutCount = 1;
             layout_create.pSetLayouts = &p.descriptors;
+            const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, push ? push->bytes : 0};
+            if (push) {
+                layout_create.pushConstantRangeCount = 1;
+                layout_create.pPushConstantRanges = &range;
+            }
             result = vkCreatePipelineLayout(device_, &layout_create, nullptr, &p.layout);
         }
         if (result == VK_SUCCESS) {
@@ -1971,9 +2543,9 @@ private:
                 std::chrono::duration<double, std::milli>(Clock::now() - pipeline_started).count();
             std::fprintf(stderr,
                 "{\"vulkan_pipeline\":\"%s\",\"bindings\":%u,\"create_ms\":%.2f}\n",
-                spec.name, spec.bindings, create_ms);
+                variant, uint32_t(bindings.size()), create_ms);
         }
-        return &pipelines_.emplace(spec.name, p).first->second;
+        return &pipelines_.emplace(variant, std::move(p)).first->second;
     }
 
     bool is_device_heap(uint32_t type) const {
@@ -2012,7 +2584,12 @@ private:
     VkPhysicalDeviceMemoryProperties memory_properties_{};
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
+    VkQueue transfer_queue_ = VK_NULL_HANDLE;
     uint32_t queue_family_ = 0;
+    uint32_t transfer_family_ = 0;
+    VkSemaphore timeline_ = VK_NULL_HANDLE;
+    uint64_t timeline_value_ = 0;
+    bool modern_ = false;
     VmaAllocator allocator_ = VK_NULL_HANDLE;
     VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
     std::filesystem::path pipeline_cache_path_;
@@ -2022,6 +2599,7 @@ private:
     VkCommandBuffer batch_cb_ = VK_NULL_HANDLE;
     VkFence batch_fence_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
+    uint64_t batch_serial_ = 0;
     bool batch_recording_ = false;
     bool batch_has_work_ = false;
     bool sync_dispatch_ = false;
@@ -2064,6 +2642,8 @@ private:
     Buffer inline_arena_;
     Buffer upload_staging_;
     Buffer read_staging_;
+    VkCommandPool transfer_pool_ = VK_NULL_HANDLE;
+    std::array<TransferSlot, 2> transfer_slots_{};
     size_t staging_chunk_bytes_ = kMaxStagingBytes;
     bool transfer_timings_ = false;
     // First VK_ERROR_DEVICE_LOST seen, latched: rendering work is refused from

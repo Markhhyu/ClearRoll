@@ -104,6 +104,12 @@
 
   `report.json` 和 `report.md` 按 live/full 分别记录 P95 与样本数。T1 从渲染请求排程到调用宿主，T2 是宿主执行时间，T3 是调用往返扣除 T2 的时间，含宿主排队与像素传输，T4 从客户端收到结果到画布首次提交绘制。RAW 解码单独统计。`staleDrops` 统计收到后因过期而丢弃的帧。显存和 RSS 报告本次宿主进程的峰值。Mock Web 只能验证 T1、T4 和报告链路。
 
+#### Vulkan 1.2 与 1.0 对照
+
+- 用 `engine/tests/host_vulkan_profiles.py --host <new-host> --resources <engine> --raw <RAW>` 验证光学链、Minilab、两种 Vulkan 执行路径和多块传输。提供 `--baseline-host` 和 `--baseline-resources` 可同时对照原宿主，使用 `--long-edge 0` 检查原尺寸。像素比较使用 RGBA16。
+- 同一台机器沿用同一个桌面包和同一张 RAW。以 `CLEARROLL_HOST_DIR` 切换两份已完成构建的宿主目录，先分别预热，再用 `live-verify.mjs --suite perf` 按 A/B/A/B 交错运行。每个变体使用自己的 Vulkan 管线缓存。用 `SPEKTRAFILM_VULKAN_API=1.2` 要求候选宿主实际启用 1.2。
+- 2D LUT 通过纹理取样保留原 Mitchell–Netravali 权重。3D Minilab 会按设备采样精度和 LUT 相邻值的变化量评估线性过滤，精度不足时仍从纹理取值并用原三线性权重计算。
+
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
 

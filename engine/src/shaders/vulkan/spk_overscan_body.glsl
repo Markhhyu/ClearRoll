@@ -5,6 +5,8 @@ layout(set=0,binding=0,std430) readonly buffer Source { float v[]; } src;
 layout(set=0,binding=1,std430) readonly buffer Parameters { float v[]; } params;
 layout(set=0,binding=2,std430) readonly buffer Count { uint v[]; } count;
 layout(set=0,binding=3,std430) buffer Destination { float v[]; } dst;
+
+#ifndef SPK_OVERSCAN_ADD_MASK
 // overscan.metal -- RFC-032 §26-§27: the film outside the frame, as exposure.
 //
 // All three kernels read one parameter block `P` (floats; layout in
@@ -272,6 +274,8 @@ void main() {
 
 // ③: a rasterised imprint (coverage, canvas-aligned) added as exposure.
 // M = {x0, y0, mw, mh, cw, ch, e_r, e_g, e_b}.
+#endif // large overscan parameter block
+
 #if defined(SPK_OVERSCAN_ADD_MASK)
 void main() {
     const uint i = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
@@ -288,6 +292,7 @@ void main() {
 }
 #endif
 
+#ifndef SPK_OVERSCAN_ADD_MASK
 // The nearest perforation's signed distance (mm, negative inside). KS holes
 // are punched to tight tolerances, not drawn: each hole sits a few microns
 // off the ideal pitch and row, is a few microns off size, its corners are not
@@ -457,3 +462,4 @@ void main() {
     dst.v[3u * i + 2u] = r3.z;
 }
 #endif
+#endif // large overscan parameter block

@@ -5,7 +5,11 @@
 layout(local_size_x = 256) in;
 layout(set = 0, binding = 0, std430) readonly buffer Coordinates { float value[]; } tc_data;
 layout(set = 0, binding = 1, std430) readonly buffer Brightness { float value[]; } brightness_data;
+#ifdef SPK_LUT_IMAGE
+layout(set = 0, binding = 2) uniform sampler2D lut_image;
+#else
 layout(set = 0, binding = 2, std430) readonly buffer Lut { float value[]; } lut_data;
+#endif
 layout(set = 0, binding = 3, std430) readonly buffer Meta { uint value[]; } meta;
 layout(set = 0, binding = 4, std430) writeonly buffer Output { float value[]; } output_data;
 
@@ -68,10 +72,14 @@ void main() {
             int yj = safe_index(ybase - 1 + b, int(length));
             float weight = wx[a] * wy[b];
             weight_sum += weight;
+#ifdef SPK_LUT_IMAGE
+            accumulated += weight * texelFetch(lut_image, ivec2(yj, xi), 0).rgb;
+#else
             uint offset = 3 * (uint(xi) * length + uint(yj));
             accumulated += weight * vec3(lut_data.value[offset],
                                          lut_data.value[offset + 1],
                                          lut_data.value[offset + 2]);
+#endif
         }
     }
     if (weight_sum != 0.0) accumulated /= weight_sum;

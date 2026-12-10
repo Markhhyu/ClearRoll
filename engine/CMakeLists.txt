@@ -224,21 +224,60 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_upsample_expose spk_log_curves spk_print_expose_develop
             spk_di_fused spk_xyz_to_rgb_cam16 spk_edr_cctf spk_cctf_decode_matmul3
             spk_scanner_backend spk_retouch_blend
+            spk_lut2d_cubic_image spk_upsample_expose_image spk_minilab_image
+            spk_minilab_image_linear
             CACHE INTERNAL "")
         set(vulkan_spirv)
+        include(cmake/VulkanPushBindings.cmake)
+        set(vulkan_generated "${CMAKE_CURRENT_BINARY_DIR}/generated/vulkan")
+        file(MAKE_DIRECTORY "${vulkan_generated}")
+        set(vulkan_push_entries "")
         file(GLOB vulkan_includes "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan/*.glsl")
         foreach(kernel ${SPEKTRALAB_VULKAN_KERNELS})
-            set(shader "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan/${kernel}.comp")
+            set(shader_name "${kernel}")
+            set(shader_flags)
+            if(kernel MATCHES "_image(_linear)?$")
+                string(REGEX REPLACE "_image(_linear)?$" "" shader_name "${kernel}")
+                list(APPEND shader_flags -DSPK_LUT_IMAGE=1)
+                if(kernel MATCHES "_linear$")
+                    list(APPEND shader_flags -DSPK_LUT_LINEAR=1)
+                endif()
+            endif()
+            set(shader "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan/${shader_name}.comp")
             set(spirv "${vulkan_shader_dir}/${kernel}.spv")
             add_custom_command(OUTPUT "${spirv}"
                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${vulkan_shader_dir}"
-                COMMAND "${SPEKTRALAB_GLSLANG}" -V --target-env vulkan1.0
+                COMMAND "${SPEKTRALAB_GLSLANG}" -V --target-env vulkan1.0 ${shader_flags}
                         "-I${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan"
                         -o "${spirv}" "${shader}"
                 DEPENDS "${shader}" ${vulkan_includes}
                 VERBATIM)
             list(APPEND vulkan_spirv "${spirv}")
+            foreach(profile IN ITEMS PUSH COMPACT MINIMAL)
+                if(NOT SPK_${profile}_${shader_name})
+                    continue()
+                endif()
+                string(TOLOWER "${profile}" suffix)
+                set(variant "${kernel}_${suffix}")
+                set(push_source "${vulkan_generated}/${variant}.comp")
+                set(push_spirv "${vulkan_shader_dir}/${variant}.spv")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader}")
+                spk_vulkan_push_source("${shader}" "${push_source}" "${kernel}" "${variant}" ${SPK_${profile}_${shader_name}})
+                string(APPEND vulkan_push_entries "${SPK_PUSH_ENTRY}")
+                if(NOT EXISTS "${push_source}")
+                    message(FATAL_ERROR "Missing generated Vulkan push shader ${variant}")
+                endif()
+                add_custom_command(OUTPUT "${push_spirv}"
+                    COMMAND "${CMAKE_COMMAND}" -E make_directory "${vulkan_shader_dir}"
+                    COMMAND "${SPEKTRALAB_GLSLANG}" -V --target-env vulkan1.2 ${shader_flags}
+                            "-I${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan"
+                            -o "${push_spirv}" "${push_source}"
+                    DEPENDS "${push_source}" ${vulkan_includes}
+                    VERBATIM)
+                list(APPEND vulkan_spirv "${push_spirv}")
+            endforeach()
         endforeach()
+        file(CONFIGURE OUTPUT "${vulkan_generated}/vulkan_push_layout.inc" CONTENT "${vulkan_push_entries}" @ONLY)
         set(SPEKTRALAB_VULKAN_SPIRV ${vulkan_spirv} CACHE INTERNAL "")
         add_custom_target(spektralab_vulkan_resources
             COMMAND "${CMAKE_COMMAND}" -E copy_directory
@@ -287,7 +326,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
         target_include_directories(spektralab_engine PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/src"
-            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vma")
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vma"
+            "${vulkan_generated}")
         target_link_libraries(spektralab_engine PUBLIC spektralab_core spk_volk)
         if(NOT WIN32)
             find_package(Threads REQUIRED)
@@ -387,7 +427,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             target_include_directories(spektralab_engine_shared PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/include"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src"
-                "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vma")
+                "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vma"
+                "${vulkan_generated}")
             target_link_libraries(spektralab_engine_shared PRIVATE spektralab_core spk_volk)
             if(NOT WIN32)
                 target_link_libraries(spektralab_engine_shared PRIVATE Threads::Threads)
@@ -415,6 +456,9 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                 add_test(NAME spk_vulkan_${probe}
                     COMMAND spk_vulkan_${probe} "${vulkan_resource_dir}")
             endforeach()
+            add_test(NAME spk_vulkan_transfer_1_0
+                COMMAND spk_vulkan_transfer "${vulkan_resource_dir}")
+            set_tests_properties(spk_vulkan_transfer_1_0 PROPERTIES ENVIRONMENT "SPEKTRAFILM_VULKAN_API=1.0")
 
             add_executable(spk_imprint_raster tests/imprint_raster.cpp)
             target_include_directories(spk_imprint_raster PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

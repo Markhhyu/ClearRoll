@@ -428,6 +428,8 @@ struct spk_engine {
         backend.set("spectral", Json(std::string("native")));
         backend.set("gpu", Json(gpu ? gpu->device_name() : std::string("none")));
         backend.set("gpu_available", Json(gpu != nullptr));
+        if (gpu && gpu->vulkan_api_version())
+            backend.set("vulkan_api_version", Json(std::string(gpu->vulkan_api_version())));
         backend.set("working_precision", Json(std::string("float32")));
         // Contract §6 / RFC-014 §5.1 trap 6: what the engine *loaded*, not
         // what the process could reach. `render_core` was a probe of
