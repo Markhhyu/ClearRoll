@@ -11,6 +11,9 @@ use crate::shm_ring::{ShmLease, SLOT_COUNT};
 
 pub const PROTOCOL_THRESHOLD_BYTES: usize = 256 * 1024;
 const MAX_SLOTS: usize = 24;
+/// Total byte budget across pending unconsumed frame slots so abandoned
+/// webview fetches during rapid scrubbing cannot retain multi-GB buffers.
+const MAX_TOTAL_BYTES: usize = 512 * 1024 * 1024;
 const SLOT_TTL: Duration = Duration::from_secs(30);
 const MAX_RETAINED_SERVED: usize = 2;
 const RETAINED_TTL: Duration = Duration::from_secs(15);
@@ -112,12 +115,16 @@ impl FrameTransport {
 
     pub fn insert(&self, payload: impl Into<FramePayload>) -> u64 {
         let payload = payload.into();
+        let incoming_len = payload.len();
         let now = Instant::now();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut guard = self.state.lock().unwrap();
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let slots = &mut guard.slots;
         slots.retain(|_, slot| now.saturating_duration_since(slot.inserted_at) < SLOT_TTL);
-        while slots.len() >= MAX_SLOTS {
+        while slots.len() >= MAX_SLOTS
+            || (!slots.is_empty()
+                && slots.values().map(|s| s.payload.len()).sum::<usize>().saturating_add(incoming_len) > MAX_TOTAL_BYTES)
+        {
             if let Some(oldest_key) = slots.values().min_by_key(|s| s.id).map(|s| s.id) {
                 slots.remove(&oldest_key);
             } else {
@@ -153,25 +160,31 @@ impl FrameTransport {
 
     pub fn take(&self, id: u64) -> Option<Vec<u8>> {
         let now = Instant::now();
-        let mut guard = self.state.lock().unwrap();
-        let slot = guard.slots.remove(&id)?;
+        let slot = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.slots.remove(&id)?
+        };
         if now.saturating_duration_since(slot.inserted_at) >= SLOT_TTL {
             return None;
         }
+        // Materialize outside the global mutex so large SHM copies (up to
+        // 144 MiB) do not block concurrent `insert` / `take` calls.
         let bytes = slot.payload.into_vec();
         if bytes.len() >= PROTOCOL_THRESHOLD_BYTES {
+            let retained = Arc::new(bytes.clone());
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.recent_served.retain(|(_, _, ts)| now.saturating_duration_since(*ts) < RETAINED_TTL);
             while guard.recent_served.len() >= MAX_RETAINED_SERVED {
                 guard.recent_served.pop_front();
             }
-            guard.recent_served.push_back((id, Arc::new(bytes.clone()), now));
+            guard.recent_served.push_back((id, retained, now));
         }
         Some(bytes)
     }
 
     pub fn take_retained(&self, id: u64) -> Option<Arc<Vec<u8>>> {
         let now = Instant::now();
-        let mut guard = self.state.lock().unwrap();
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.recent_served.retain(|(_, _, ts)| now.saturating_duration_since(*ts) < RETAINED_TTL);
         let pos = guard.recent_served.iter().position(|(eid, _, _)| *eid == id)?;
         guard.recent_served.remove(pos).map(|(_, buf, _)| buf)
@@ -207,7 +220,7 @@ mod tests {
 
     #[test]
     fn retains_shm_leases_zero_copy_and_materializes_oldest_to_keep_free_slot() {
-        use crate::shm_ring::{ShmRing, STATE_FREE, STATE_READY};
+        use crate::shm_ring::{ShmRing, STATE_FREE, STATE_LEASED};
         assert!(SLOT_COUNT >= 3);
         let ring = Arc::new(ShmRing::create("ft", 9).expect("create shm ring"));
         let transport = FrameTransport::new();
@@ -220,16 +233,16 @@ mod tests {
         ring.write_slot_for_test(1, &bytes1);
         let id1 = transport.insert(ring.take_lease(1, bytes1.len()).unwrap());
         // With SLOT_COUNT = 3, max_leased = 2: both slots 0 and 1 stay leased zero-copy.
-        assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_READY);
-        assert_eq!(ring.slot_state(1).load(Ordering::Acquire), STATE_READY);
+        assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_LEASED);
+        assert_eq!(ring.slot_state(1).load(Ordering::Acquire), STATE_LEASED);
 
         // Inserting a third SHM lease materializes oldest slot 0 to Owned so at least
         // one ring slot (slot 0) is freed immediately for the host, while id0 still resolves.
         ring.write_slot_for_test(2, &bytes2);
         let id2 = transport.insert(ring.take_lease(2, bytes2.len()).unwrap());
         assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_FREE);
-        assert_eq!(ring.slot_state(1).load(Ordering::Acquire), STATE_READY);
-        assert_eq!(ring.slot_state(2).load(Ordering::Acquire), STATE_READY);
+        assert_eq!(ring.slot_state(1).load(Ordering::Acquire), STATE_LEASED);
+        assert_eq!(ring.slot_state(2).load(Ordering::Acquire), STATE_LEASED);
 
         assert_eq!(transport.take(id0), Some(bytes0));
         assert_eq!(transport.take(id1), Some(bytes1));

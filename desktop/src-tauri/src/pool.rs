@@ -41,7 +41,7 @@ impl HostPool {
     }
 
     fn snapshot(&self) -> (Option<Arc<HostManager>>, usize) {
-        let guard = self.inner.lock().unwrap();
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         (guard.host.clone(), guard.lanes)
     }
 
@@ -86,9 +86,12 @@ impl HostPool {
         let count = count.clamp(1, MAX_WORKERS);
         let _gate = self.gate.lock().await;
         let manager = {
-            let mut guard = self.inner.lock().unwrap();
-            let manager = match guard.host.clone() {
-                Some(existing) => existing,
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let existing = guard.host.clone().filter(|host| {
+                host.state().get("phase").and_then(Value::as_str) != Some("failed")
+            });
+            let manager = match existing {
+                Some(live) => live,
                 None => {
                     let created = interactive.new_render_worker();
                     tauri::async_runtime::spawn(created.start());
@@ -106,6 +109,11 @@ impl HostPool {
             match phase.get("phase").and_then(Value::as_str).unwrap_or("") {
                 "ready" => return Ok(self.states()),
                 "failed" => {
+                    let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.host.as_ref().is_some_and(|h| Arc::ptr_eq(h, &manager)) {
+                        guard.host = None;
+                        guard.lanes = 0;
+                    }
                     let reason = phase
                         .get("reason")
                         .and_then(Value::as_str)
@@ -114,6 +122,14 @@ impl HostPool {
                     return Err(format!("pool worker failed to start: {reason}"));
                 }
                 _ if Instant::now() >= deadline => {
+                    {
+                        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard.host.as_ref().is_some_and(|h| Arc::ptr_eq(h, &manager)) {
+                            guard.host = None;
+                            guard.lanes = 0;
+                        }
+                    }
+                    let _ = tokio::time::timeout(Duration::from_secs(2), manager.shutdown()).await;
                     return Err(format!("pool host did not become ready in {} s", READY_TIMEOUT.as_secs()));
                 }
                 _ => tokio::time::sleep(Duration::from_millis(25)).await,
@@ -132,7 +148,7 @@ impl HostPool {
     /// Stop the shared background host. `ensure` can start a fresh one later.
     pub async fn shutdown(&self) {
         let host = {
-            let mut guard = self.inner.lock().unwrap();
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             guard.lanes = 0;
             guard.host.take()
         };

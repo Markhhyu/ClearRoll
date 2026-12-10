@@ -30,6 +30,109 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, watch};
 
+/// Bind every spawned host process to a process-wide Windows Job Object with
+/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` so a hard crash or Task Manager kill
+/// of ClearRoll never leaves orphan `clearroll-host` / `inpaint-worker`
+/// processes holding Vulkan VRAM or file locks (`AGENTS.md §5`).
+#[cfg(windows)]
+mod child_job {
+    use std::ffi::c_void;
+    use std::ptr::null;
+    use std::sync::OnceLock;
+
+    type Handle = *mut c_void;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    pub(super) struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    unsafe extern "system" {
+        fn CreateJobObjectW(lp_job_attributes: *const c_void, lp_name: *const u16) -> Handle;
+        fn SetInformationJobObject(
+            h_job: Handle,
+            job_object_information_class: u32,
+            lp_job_object_information: *const c_void,
+            cb_job_object_information_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: Handle, h_process: Handle) -> i32;
+        fn CloseHandle(h_object: Handle) -> i32;
+    }
+
+    static JOB: OnceLock<Option<usize>> = OnceLock::new();
+
+    pub(super) fn init_job() -> Option<Handle> {
+        let raw = *JOB.get_or_init(|| unsafe {
+            let job = CreateJobObjectW(null(), null());
+            if job.is_null() {
+                log::warn!(target: "host", "CreateJobObjectW failed: {}", std::io::Error::last_os_error());
+                return None;
+            }
+            let mut info = JobObjectExtendedLimitInformation::default();
+            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                (&info as *const JobObjectExtendedLimitInformation).cast(),
+                std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+            );
+            if ok == 0 {
+                log::warn!(target: "host", "SetInformationJobObject failed: {}", std::io::Error::last_os_error());
+                CloseHandle(job);
+                return None;
+            }
+            Some(job as usize)
+        });
+        raw.map(|v| v as Handle)
+    }
+
+    pub(super) fn assign(child: &tokio::process::Child) {
+        let Some(job) = init_job() else { return; };
+        let Some(handle) = child.raw_handle() else { return; };
+        let ok = unsafe { AssignProcessToJobObject(job, handle.cast()) };
+        if ok == 0 {
+            log::debug!(
+                target: "host",
+                "AssignProcessToJobObject skipped: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+}
+
 use crate::frame_transport::FramePayload;
 use crate::{framing, shm_ring::ShmRing};
 
@@ -162,8 +265,8 @@ pub struct HostManager {
     profile_roots: Mutex<Vec<String>>,
     /// Active installed models shared by interactive and background hosts.
     ai_models: Arc<Mutex<Vec<crate::packs::ActiveAiModel>>>,
-    /// Disk cache directory for pre-film retouch patches.
-    retouch_cache_dir: Mutex<Option<PathBuf>>,
+    /// Disk cache directory for pre-film retouch patches, shared with pool workers.
+    retouch_cache_dir: Arc<Mutex<Option<PathBuf>>>,
 }
 
 fn verify_ai_configuration(request: &Value, reply: &Value) -> Result<(), String> {
@@ -229,17 +332,29 @@ fn cancel_params(params: &Value) -> Option<Value> {
 
 impl HostManager {
     pub fn new(app: AppHandle<Wry>) -> Arc<Self> {
-        Self::new_named(app, "host", false, Arc::default())
+        Self::new_named(app, "host", false, Arc::default(), Arc::default())
     }
 
-    /// A second host process for the render pool. It shares resolution and
-    /// restart policies with the interactive host but stays out of the UI's
-    /// state stream.
+    /// A second host process for the render pool. It shares resolution, AI
+    /// model configuration, and retouch cache directory with the interactive
+    /// host but stays out of the UI's state stream.
     pub fn new_render_worker(&self) -> Arc<Self> {
-        Self::new_named(self.app.clone(), "pool-0", true, Arc::clone(&self.ai_models))
+        Self::new_named(
+            self.app.clone(),
+            "pool-0",
+            true,
+            Arc::clone(&self.ai_models),
+            Arc::clone(&self.retouch_cache_dir),
+        )
     }
 
-    fn new_named(app: AppHandle<Wry>, label: &str, quiet: bool, ai_models: Arc<Mutex<Vec<crate::packs::ActiveAiModel>>>) -> Arc<Self> {
+    fn new_named(
+        app: AppHandle<Wry>,
+        label: &str,
+        quiet: bool,
+        ai_models: Arc<Mutex<Vec<crate::packs::ActiveAiModel>>>,
+        retouch_cache_dir: Arc<Mutex<Option<PathBuf>>>,
+    ) -> Arc<Self> {
         let (state_tx, _) = watch::channel(json!({"phase": "starting"}));
         Arc::new(Self {
             app,
@@ -258,39 +373,39 @@ impl HostManager {
             launch: Mutex::new(None),
             profile_roots: Mutex::new(Vec::new()),
             ai_models,
-            retouch_cache_dir: Mutex::new(None),
+            retouch_cache_dir,
         })
     }
 
     pub fn state(&self) -> Value {
         self.state_tx.borrow().clone()
     }
-    pub fn is_busy(&self) -> bool { !self.pending.lock().unwrap().0.is_empty() }
+    pub fn is_busy(&self) -> bool { !self.pending.lock().unwrap_or_else(|e| e.into_inner()).0.is_empty() }
 
     pub fn set_profile_roots(&self, roots: Vec<String>) {
-        *self.profile_roots.lock().unwrap() = roots;
+        *self.profile_roots.lock().unwrap_or_else(|e| e.into_inner()) = roots;
     }
 
     pub fn set_ai_models(&self, models: Vec<crate::packs::ActiveAiModel>) {
-        *self.ai_models.lock().unwrap() = models;
+        *self.ai_models.lock().unwrap_or_else(|e| e.into_inner()) = models;
     }
 
     pub fn set_retouch_cache_dir(&self, dir: PathBuf) {
-        *self.retouch_cache_dir.lock().unwrap() = Some(dir);
+        *self.retouch_cache_dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir);
     }
 
     fn resolve_worker_path(&self) -> Option<PathBuf> {
         let name = worker_exe_name();
         let candidates = [
             self.app.path().resource_dir().ok().map(|r| r.join("host").join(name)),
-            self.launch.lock().unwrap().as_ref().and_then(|l| l.program.parent().map(|d| d.join(name))),
+            self.launch.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|l| l.program.parent().map(|d| d.join(name))),
             std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name))),
         ];
         candidates.into_iter().flatten().find(|p| p.is_file())
     }
 
     pub fn ai_models_payload(&self) -> Value {
-        let guard = self.ai_models.lock().unwrap();
+        let guard = self.ai_models.lock().unwrap_or_else(|e| e.into_inner());
         let mut map = serde_json::Map::new();
         for m in guard.iter() {
             let mut entry = serde_json::Map::new();
@@ -334,7 +449,7 @@ impl HostManager {
     }
 
     pub fn diagnostics(&self) -> Value {
-        let launch = self.launch.lock().unwrap().clone();
+        let launch = self.launch.lock().unwrap_or_else(|e| e.into_inner()).clone();
         json!({
             "label": self.label,
             "pool_worker": self.quiet,
@@ -345,7 +460,7 @@ impl HostManager {
                 "mock": l.mock,
                 "origin": l.origin,
             })),
-            "stderr_tail": self.stderr_tail.lock().unwrap().iter().cloned().collect::<Vec<_>>(),
+            "stderr_tail": self.stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect::<Vec<_>>(),
         })
     }
 
@@ -375,7 +490,7 @@ impl HostManager {
             }
         };
         log::info!(target: "host", "launching {:?} {:?} ({})", launch.program, launch.args, launch.origin);
-        *self.launch.lock().unwrap() = Some(launch.clone());
+        *self.launch.lock().unwrap_or_else(|e| e.into_inner()) = Some(launch.clone());
 
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let shm = if !launch.mock && !self.quiet {
@@ -395,6 +510,8 @@ impl HostManager {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .env_remove("CLEARROLL_SHM_NAME")
+            .env_remove("CLEARROLL_SHM_PATH")
             .env_remove("SPEKTRALAB_SHM_NAME")
             .env_remove("SPEKTRALAB_SHM_PATH")
             .kill_on_drop(true);
@@ -410,12 +527,14 @@ impl HostManager {
             }
             if config.per_node { cmd.env("SPEKTRAFILM_NODE_TIMINGS", "1"); }
             else { cmd.env_remove("SPEKTRAFILM_NODE_TIMINGS"); }
-            if let Some(seg) = self.ai_models.lock().unwrap().iter().find(|m| m.task == "subject-segmentation") {
+            if let Some(seg) = self.ai_models.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|m| m.task == "subject-segmentation") {
+                cmd.env("CLEARROLL_SEGMENTATION_MODEL", &seg.path);
                 cmd.env("SPEKTRALAB_SEGMENTATION_MODEL", &seg.path);
             } else {
+                cmd.env_remove("CLEARROLL_SEGMENTATION_MODEL");
                 cmd.env_remove("SPEKTRALAB_SEGMENTATION_MODEL");
             }
-            if let Some(cache_dir) = self.retouch_cache_dir.lock().unwrap().clone() {
+            if let Some(cache_dir) = self.retouch_cache_dir.lock().unwrap_or_else(|e| e.into_inner()).clone() {
                 cmd.env("CLEARROLL_RETOUCH_CACHE_DIR", cache_dir);
             } else {
                 cmd.env_remove("CLEARROLL_RETOUCH_CACHE_DIR");
@@ -426,6 +545,22 @@ impl HostManager {
             // CREATE_NO_WINDOW: the host is a console program; without this a
             // console window flashes up beside the app on every start.
             cmd.creation_flags(0x0800_0000);
+        }
+        #[cfg(target_os = "linux")]
+        unsafe {
+            // Ensure hard termination of the parent desktop process reaps host
+            // children on Linux (`AGENTS.md §5`).
+            const PR_SET_PDEATHSIG: i32 = 1;
+            const SIGKILL: usize = 9;
+            unsafe extern "C" {
+                fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
+            }
+            cmd.pre_exec(|| {
+                unsafe {
+                    prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
+                }
+                Ok(())
+            });
         }
         let mut child: Child = match cmd.spawn() {
             Ok(c) => c,
@@ -438,6 +573,8 @@ impl HostManager {
                 return;
             }
         };
+        #[cfg(windows)]
+        child_job::assign(&child);
         let stdin = child.stdin.take().expect("piped stdin");
         let mut stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
@@ -445,20 +582,40 @@ impl HostManager {
         let (exited, exit_received) = oneshot::channel();
         *self.conn.lock().await = Some(Conn { stdin, generation, stop, exited: exit_received });
 
-        // stderr: a free-form log, one line per entry. Kept as a tail for the
-        // failure dialog.
+        // stderr: a free-form log, one line per entry. Read raw bytes and decode
+        // lossily so non-UTF-8 CRT/driver/GBK messages on Windows never abort
+        // the reader task or close the host's stderr pipe.
         {
             let me = Arc::clone(self);
             tauri::async_runtime::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let level = classify_host_stderr(&line);
-                    log::log!(target: "host", level, "[{}] {line}", me.label);
-                    let mut tail = me.stderr_tail.lock().unwrap();
-                    if tail.len() >= STDERR_TAIL {
-                        tail.pop_front();
+                let mut reader = BufReader::new(stderr);
+                let mut buf = Vec::with_capacity(256);
+                const MAX_LINE_BYTES: usize = 64 * 1024;
+                loop {
+                    buf.clear();
+                    match reader.read_until(b'\n', &mut buf).await {
+                        Ok(0) => break,
+                        Ok(_) => {
+                            if buf.len() > MAX_LINE_BYTES {
+                                buf.truncate(MAX_LINE_BYTES);
+                            }
+                            while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                                buf.pop();
+                            }
+                            let line = String::from_utf8_lossy(&buf).into_owned();
+                            let level = classify_host_stderr(&line);
+                            log::log!(target: "host", level, "[{}] {line}", me.label);
+                            let mut tail = me.stderr_tail.lock().unwrap_or_else(|e| e.into_inner());
+                            if tail.len() >= STDERR_TAIL {
+                                tail.pop_front();
+                            }
+                            tail.push_back(line);
+                        }
+                        Err(e) => {
+                            log::debug!(target: "host", "[{}] stderr reader stopped: {e}", me.label);
+                            break;
+                        }
                     }
-                    tail.push_back(line);
                 }
             });
         }
@@ -526,7 +683,7 @@ impl HostManager {
                 let mut connection = me.conn.lock().await;
                 if connection.as_ref().is_some_and(|c| c.generation == generation) { *connection = None; }
                 drop(connection);
-                me.pending.lock().unwrap().exited(generation, &format!("the engine host exited ({status})"));
+                me.pending.lock().unwrap_or_else(|e| e.into_inner()).exited(generation, &format!("the engine host exited ({status})"));
                 let _ = exited.send(());
                 me.on_exit(generation, status).await;
             });
@@ -593,7 +750,7 @@ impl HostManager {
     }
 
     async fn fail_and_kill(self: &Arc<Self>, reason: String) {
-        let detail = self.stderr_tail.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
+        let detail = self.stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect::<Vec<_>>().join("\n");
         // Bump the generation first so the exit watcher does not restart it.
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.stop_child().await;
@@ -602,7 +759,7 @@ impl HostManager {
 
     fn dispatch(&self, generation: u64, header: Value, payload: FramePayload) {
         if let Some(id) = header.get("id").and_then(Value::as_u64) {
-            self.pending.lock().unwrap().complete(generation, id as u32, Ok((header, payload)));
+            self.pending.lock().unwrap_or_else(|e| e.into_inner()).complete(generation, id as u32, Ok((header, payload)));
         } else if let Some(ev) = header.get("event").and_then(Value::as_str) {
             if generation != self.generation.load(Ordering::SeqCst) { return; }
             if ev == "log" {
@@ -658,14 +815,14 @@ impl HostManager {
         }
         log::warn!(target: "host", "{reason}");
         let attempt = {
-            let mut r = self.restarts.lock().unwrap();
+            let mut r = self.restarts.lock().unwrap_or_else(|e| e.into_inner());
             let now = Instant::now();
             r.retain(|t| now.duration_since(*t) < RESTART_WINDOW);
             r.push(now);
             r.len()
         };
         if attempt > MAX_RESTARTS {
-            let detail = self.stderr_tail.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
+            let detail = self.stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect::<Vec<_>>().join("\n");
             self.set_state(json!({
                 "phase": "failed",
                 "reason": format!("{reason}; it was restarted {MAX_RESTARTS} times and keeps failing"),
@@ -682,7 +839,7 @@ impl HostManager {
     /// Restart on request (menu: Restart Render Service). Resets the budget.
     pub async fn restart(self: &Arc<Self>) {
         let _transition = self.transition.lock().await;
-        self.restarts.lock().unwrap().clear();
+        self.restarts.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.stop_child().await;
         self.set_state(json!({"phase": "restarting", "reason": "restart requested", "attempt": 0}));
@@ -697,6 +854,12 @@ impl HostManager {
         )
         .await;
         self.stop_child().await;
+        // Publish a terminal phase so any concurrent readiness waiter unblocks
+        // immediately instead of hanging for the full 60 s startup timeout.
+        self.set_state(json!({
+            "phase": "failed",
+            "reason": "the engine host was shut down",
+        }));
     }
 
     /// A request from the webview: waits for the host to be ready first, so a
@@ -750,7 +913,7 @@ impl HostManager {
             // An explicit per-request list wins: batch exports go through pool
             // workers, whose own state is not the frame's.
             if !object.contains_key("profile_roots") {
-                object.insert("profile_roots".into(), json!(self.profile_roots.lock().unwrap().clone()));
+                object.insert("profile_roots".into(), json!(self.profile_roots.lock().unwrap_or_else(|e| e.into_inner()).clone()));
             }
         }
         let cancel_target = cancel_params(&params);
@@ -771,7 +934,7 @@ impl HostManager {
             generation = conn.generation;
             // Capture the connection generation under the same lock as its
             // write. A restart cannot attach an old request to a new child.
-            self.pending.lock().unwrap().0.insert((conn.generation, id), Pending { waiter: tx, _lease: lease });
+            self.pending.lock().unwrap_or_else(|e| e.into_inner()).0.insert((conn.generation, id), Pending { waiter: tx, _lease: lease });
             write_frame(&mut conn.stdin, &frame, write_deadline).await.err()
         };
         if let Some(e) = write_error {
@@ -794,24 +957,37 @@ impl HostManager {
                 let has_cancel = cancel_target.is_some();
                 log::warn!(target: "host", "[{}] {method} timed out after {} s (cancel_sent={has_cancel})", self.label, timeout.as_secs());
                 if let Some(target) = cancel_target {
-                    self.cancel_timed_out(target).await;
+                    self.cancel_timed_out(generation, target).await;
                 }
                 Err(HostError::new("timeout", format!("{method} took longer than {} s", timeout.as_secs())))
             }
         }
     }
 
-    /// Best-effort `cancel` for a request whose caller already timed out. The
-    /// frame is untracked (no waiter): the host's reply has no pending entry
-    /// and `dispatch` drops it. A short deadline keeps the timeout path from
-    /// blocking on a host that is itself wedged.
-    async fn cancel_timed_out(&self, target: Value) {
+    /// Best-effort `cancel` for a request whose caller already timed out.
+    /// Scoped strictly to `generation`; if writing the cancel frame fails or
+    /// times out, partial bytes may have entered `stdin`, so tear down that
+    /// generation rather than leaving the wire framing permanently desynced.
+    async fn cancel_timed_out(&self, generation: u64, target: Value) {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let frame = framing::encode(&json!({"id": id, "method": "cancel", "params": target}), &[]);
         let deadline = tokio::time::Instant::now() + Duration::from_millis(250);
-        let Ok(mut guard) = tokio::time::timeout_at(deadline, self.conn.lock()).await else { return; };
-        let Some(conn) = guard.as_mut() else { return; };
-        let _ = write_frame(&mut conn.stdin, &frame, deadline).await;
+        let write_err = {
+            let Ok(mut guard) = tokio::time::timeout_at(deadline, self.conn.lock()).await else { return; };
+            let Some(conn) = guard.as_mut() else { return; };
+            if conn.generation != generation {
+                return;
+            }
+            write_frame(&mut conn.stdin, &frame, deadline).await.err()
+        };
+        if let Some(e) = write_err {
+            log::warn!(
+                target: "host",
+                "[{}] writing cancel frame failed ({e}); stopping host generation {generation}",
+                self.label
+            );
+            self.stop_generation(Some(generation)).await;
+        }
     }
 }
 
@@ -1104,5 +1280,13 @@ mod tests {
             cancel_params(&json!({"progress_id": "p"})),
             Some(json!({"session": "", "progress_id": "p"}))
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_job_object_initializes_with_expected_abi_size() {
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(std::mem::size_of::<child_job::JobObjectExtendedLimitInformation>(), 144);
+        assert!(child_job::init_job().is_some(), "CreateJobObjectW / SetInformationJobObject should succeed");
     }
 }
