@@ -9,6 +9,9 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 pub const MAX_HEADER_BYTES: u32 = 64 * 1024 * 1024;
+/// Bound inline stdout payloads so framing desync or stray output cannot
+/// trigger an arbitrary multi-GB allocation (up to 4 GiB) and OOM-abort.
+pub const MAX_PAYLOAD_BYTES: u32 = 512 * 1024 * 1024;
 
 pub fn encode(header: &Value, payload: &[u8]) -> Vec<u8> {
     let json = serde_json::to_vec(header).expect("a serde_json::Value always serialises");
@@ -55,6 +58,9 @@ pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Opti
     if h > MAX_HEADER_BYTES {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("header length {h} exceeds bound")));
     }
+    if p > MAX_PAYLOAD_BYTES {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("payload length {p} exceeds bound")));
+    }
     let mut json = vec![0u8; h as usize];
     r.read_exact(&mut json).await?;
     let mut payload = vec![0u8; p as usize];
@@ -93,5 +99,17 @@ mod tests {
         let a = encode(&json!({"id": 1}), &[1, 2, 3]);
         let mut r = &a[..a.len() - 1];
         assert!(read_frame(&mut r).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_payload_length_before_allocating() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&2u32.to_le_bytes());
+        raw.extend_from_slice(&(MAX_PAYLOAD_BYTES + 1).to_le_bytes());
+        raw.extend_from_slice(b"{}");
+        let mut r = &raw[..];
+        let err = read_frame(&mut r).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("payload length"));
     }
 }

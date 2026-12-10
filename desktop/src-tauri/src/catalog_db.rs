@@ -126,17 +126,30 @@ fn create_schema(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn schema_ready(conn: &Connection) -> Result<bool, String> {
+fn schema_version(conn: &Connection) -> Result<Option<String>, String> {
     let exists: Option<String> = conn
         .query_row("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'", [], |row| row.get(0))
         .optional()
         .map_err(|e| e.to_string())?;
-    if exists.is_none() { return Ok(false); }
-    let version: Option<String> = conn
-        .query_row("SELECT value FROM meta WHERE key='schema_version'", [], |row| row.get(0))
+    if exists.is_none() { return Ok(None); }
+    conn.query_row("SELECT value FROM meta WHERE key='schema_version'", [], |row| row.get(0))
         .optional()
-        .map_err(|e| e.to_string())?;
-    Ok(version.is_some())
+        .map_err(|e| e.to_string())
+}
+
+fn schema_ready(conn: &Connection) -> Result<bool, String> {
+    Ok(schema_version(conn)?.is_some())
+}
+
+fn ensure_read_schema(conn: &Connection) -> Result<bool, String> {
+    match schema_version(conn)? {
+        None => Ok(false),
+        Some(v) if v == SCHEMA_VERSION => Ok(true),
+        Some(_) => {
+            create_schema(conn)?;
+            Ok(true)
+        }
+    }
 }
 
 fn array<'a>(doc: &'a Value, key: &str) -> &'a [Value] {
@@ -170,8 +183,7 @@ fn delete_missing(conn: &Connection, table: &str, key: &str, keep: &HashSet<Stri
 }
 
 fn load_from(conn: &Connection) -> Result<Option<Value>, String> {
-    if !schema_ready(conn)? { return Ok(None); }
-    create_schema(conn)?;
+    if !ensure_read_schema(conn)? { return Ok(None); }
     Ok(Some(catalog_document(conn, column_json(conn, "entries")?)?))
 }
 
@@ -196,8 +208,7 @@ fn catalog_document(conn: &Connection, entries: Vec<Value>) -> Result<Value, Str
 }
 
 fn load_page(conn: &Connection, limit: usize, after_row: i64) -> Result<Option<Value>, String> {
-    if !schema_ready(conn)? { return Ok(None); }
-    if after_row == 0 { create_schema(conn)?; }
+    if !ensure_read_schema(conn)? { return Ok(None); }
     // Use insertion order, matching the old snapshot and its sort tie-breaks.
     let mut query = conn.prepare("SELECT rowid, json FROM entries WHERE rowid > ?1 AND json_valid(json) ORDER BY rowid LIMIT ?2")
         .map_err(|e| e.to_string())?;
@@ -388,8 +399,7 @@ fn query_entries(conn: &Connection, q: &CatalogQuery) -> Result<CatalogPage, Str
         Some(raw) => Some(normalize_label(Some(raw)).ok_or_else(|| "invalid catalog label filter".to_string())?),
         None => None,
     };
-    if !schema_ready(conn)? { return Ok(CatalogPage::default()); }
-    create_schema(conn)?;
+    if !ensure_read_schema(conn)? { return Ok(CatalogPage::default()); }
 
     // SQLite's lower() only folds ASCII. Match the catalogue model for
     // Windows paths without altering case-sensitive storage.
@@ -475,21 +485,27 @@ pub async fn catalog_db_load(app: AppHandle, limit: Option<usize>, after_row: Op
 }
 
 #[tauri::command]
-pub fn catalog_db_save(app: AppHandle, catalog: Value) -> Result<(), String> {
-    let mut conn = open(&app)?;
-    save_into(&mut conn, &catalog)
+pub async fn catalog_db_save(app: AppHandle, catalog: Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = open(&app)?;
+        save_into(&mut conn, &catalog)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn catalog_db_upsert_entries(app: AppHandle, entries: Vec<Value>, updated_at: i64) -> Result<(), String> {
-    let mut conn = open(&app)?;
-    upsert_entries_into(&mut conn, &entries, updated_at)
+pub async fn catalog_db_upsert_entries(app: AppHandle, entries: Vec<Value>, updated_at: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = open(&app)?;
+        upsert_entries_into(&mut conn, &entries, updated_at)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn catalog_db_delete_entries(app: AppHandle, paths: Vec<String>, updated_at: i64) -> Result<(), String> {
-    let mut conn = open(&app)?;
-    delete_entries_from(&mut conn, &paths, updated_at)
+pub async fn catalog_db_delete_entries(app: AppHandle, paths: Vec<String>, updated_at: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = open(&app)?;
+        delete_entries_from(&mut conn, &paths, updated_at)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

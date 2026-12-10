@@ -237,6 +237,7 @@ fn verified_index(bytes: &[u8], signature: &[u8], key: &VerifyingKey) -> Result<
     Ok(index)
 }
 
+#[cfg(test)]
 fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }

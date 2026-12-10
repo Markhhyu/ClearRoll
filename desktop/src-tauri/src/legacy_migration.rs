@@ -73,7 +73,7 @@ fn dir_has_meaningful_data(dir: &Path) -> Result<bool, String> {
 
 fn is_transient_lockfile(name: &std::ffi::OsStr) -> bool {
     let lower = name.to_string_lossy().to_ascii_lowercase();
-    matches!(lower.as_str(), "workspace.lock" | "lockfile" | "lock")
+    matches!(lower.as_str(), ".lock" | "workspace.lock" | "lockfile" | "lock")
 }
 
 fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {

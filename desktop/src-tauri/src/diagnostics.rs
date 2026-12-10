@@ -126,8 +126,9 @@ pub fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             skipped_busy = 0;
             let app=handle.clone();
             let _=tauri::async_runtime::spawn_blocking(move || {let d=app.state::<Diagnostics>();
-                let result=clean(&d.directory,&d.config.lock().unwrap(),&format!("{}.log",d.prefix),false);
-                *d.cleanup_error.lock().unwrap()=result.err();}).await;
+                let cfg = d.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let result=clean(&d.directory,&cfg,&format!("{}.log",d.prefix),false);
+                *d.cleanup_error.lock().unwrap_or_else(|e| e.into_inner())=result.err();}).await;
         }
     });
     Ok(())
@@ -137,11 +138,11 @@ pub fn clean_exit(app: &AppHandle) {
         &serde_json::to_vec(&json!({"ended_ms":stamp(),"clean_exit":true})).unwrap()); }
 }
 pub fn configuration(app: &AppHandle) -> Config {
-    app.try_state::<Diagnostics>().map(|d| d.config.lock().unwrap().clone()).unwrap_or_default()
+    app.try_state::<Diagnostics>().map(|d| d.config.lock().unwrap_or_else(|e| e.into_inner()).clone()).unwrap_or_default()
 }
 fn status(d: &Diagnostics) -> Value {
-    json!({"settings":d.config.lock().unwrap().clone(),"directory":d.directory,
-      "cleanup_error":d.cleanup_error.lock().unwrap().clone(),"previous_session":d.previous_session})
+    json!({"settings":d.config.lock().unwrap_or_else(|e| e.into_inner()).clone(),"directory":d.directory,
+      "cleanup_error":d.cleanup_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),"previous_session":d.previous_session})
 }
 #[tauri::command]
 pub fn diagnostics_get(d: State<'_, Diagnostics>) -> Value { status(&d) }
@@ -149,13 +150,14 @@ pub fn diagnostics_get(d: State<'_, Diagnostics>) -> Value { status(&d) }
 pub fn diagnostics_set(d: State<'_, Diagnostics>, settings: Config) -> Result<Value, String> {
     settings.validate()?;
     crate::files::write_atomic(&d.config_path, &serde_json::to_vec(&settings).map_err(|e|e.to_string())?)?;
-    log::set_max_level(settings.filter()); *d.config.lock().unwrap() = settings;
-    *d.cleanup_error.lock().unwrap()=clean(&d.directory,&d.config.lock().unwrap(),&format!("{}.log",d.prefix),false).err(); Ok(status(&d))
+    log::set_max_level(settings.filter()); *d.config.lock().unwrap_or_else(|e| e.into_inner()) = settings.clone();
+    *d.cleanup_error.lock().unwrap_or_else(|e| e.into_inner())=clean(&d.directory,&settings,&format!("{}.log",d.prefix),false).err(); Ok(status(&d))
 }
 #[tauri::command]
 pub fn diagnostics_clear_logs(d: State<'_, Diagnostics>) -> Result<usize, String> {
-    let result = clean(&d.directory, &d.config.lock().unwrap(), &format!("{}.log",d.prefix), true);
-    *d.cleanup_error.lock().unwrap() = result.as_ref().err().cloned(); result
+    let cfg = d.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let result = clean(&d.directory, &cfg, &format!("{}.log",d.prefix), true);
+    *d.cleanup_error.lock().unwrap_or_else(|e| e.into_inner()) = result.as_ref().err().cloned(); result
 }
 
 // Redact local file paths and image/model filenames in place so error codes,
@@ -254,18 +256,35 @@ fn redact_line(line: &str) -> String {
     // that carry a known photo/sidecar/model extension.
     let mut final_out = out;
     loop {
-        let low = final_out.to_lowercase();
+        // All EXT entries are pure ASCII. Match directly on final_out's bytes
+        // with ASCII case-folding so Unicode characters whose `.to_lowercase()`
+        // changes UTF-8 byte length (e.g. U+0130 `İ`, U+212A `K`) never shift
+        // byte offsets and panic in `replace_range`.
+        let haystack = final_out.as_bytes();
         let found = EXT.iter().filter_map(|ext| {
+            let needle = ext.as_bytes();
+            if haystack.len() < needle.len() {
+                return None;
+            }
             let mut search_from = 0;
-            while let Some(rel) = low[search_from..].find(ext) {
-                let ext_start = search_from + rel;
-                let ext_end = ext_start + ext.len();
-                let boundary_after = ext_end == low.len()
-                    || !low.as_bytes()[ext_end].is_ascii_alphanumeric();
+            while search_from + needle.len() <= haystack.len() {
+                let mut matched = None;
+                for pos in search_from..=(haystack.len() - needle.len()) {
+                    if haystack[pos] == b'.' && haystack[pos..pos + needle.len()].eq_ignore_ascii_case(needle) {
+                        matched = Some(pos);
+                        break;
+                    }
+                }
+                let Some(ext_start) = matched else { break; };
+                let ext_end = ext_start + needle.len();
+                let boundary_after = ext_end == haystack.len()
+                    || !haystack[ext_end].is_ascii_alphanumeric();
                 // Skip extensions inside http(s):// URLs.
-                let prefix = &low[..ext_start];
-                let in_url = prefix.rfind(|c: char| c.is_whitespace()).map(|p| &prefix[p + 1..]).unwrap_or(prefix);
-                if boundary_after && !in_url.starts_with("http://") && !in_url.starts_with("https://") {
+                let prefix = &final_out[..ext_start];
+                let token = prefix.rfind(|c: char| c.is_whitespace()).map(|p| &prefix[p + 1..]).unwrap_or(prefix);
+                let in_url = token.len() >= 7 && token.as_bytes()[..7].eq_ignore_ascii_case(b"http://")
+                    || token.len() >= 8 && token.as_bytes()[..8].eq_ignore_ascii_case(b"https://");
+                if boundary_after && !in_url {
                     return Some((ext_start, ext_end));
                 }
                 search_from = ext_end;
@@ -287,6 +306,7 @@ fn redact_line(line: &str) -> String {
         while start < ext_start && final_out.as_bytes()[start] == b' ' {
             start += 1;
         }
+        // `start` may only land on an ASCII delimiter+1 or 0 (always a valid UTF-8 char boundary).
         final_out.replace_range(start..ext_end, "<file>");
     }
     final_out
@@ -460,5 +480,14 @@ pub fn read_recent_logs(dir: &Path, max_lines: usize) -> Result<Value, String> {
         assert_eq!(tail["lineCount"], 2);
         assert_eq!(tail["lines"], json!(["line3", "line4"]));
         fs::remove_dir_all(d).unwrap();
+    }
+    #[test] fn redact_line_handles_unicode_case_length_changes_without_panicking() {
+        // U+0130 `İ` (2 -> 3 UTF-8 bytes on .to_lowercase()), U+023A `Ⱥ` (2 -> 3),
+        // U+212A `K` (3 -> 1) previously shifted byte offsets and panicked in replace_range.
+        for sample in ["İa.jpg", "failed: İstanbul photo.ARW", "Ⱥ_roll.PNG", "temp Kfile.tiff"] {
+            let redacted = redact_line(sample);
+            assert!(redacted.contains("<file>"), "expected redaction for {sample:?}, got {redacted:?}");
+            assert!(!redacted.contains(".jpg") && !redacted.contains(".ARW") && !redacted.contains(".PNG") && !redacted.contains(".tiff"));
+        }
     }
 }

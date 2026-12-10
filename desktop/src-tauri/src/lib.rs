@@ -451,7 +451,7 @@ async fn pool_request(
     params: Value,
     timeout_ms: Option<u64>,
 ) -> Result<Response, String> {
-    let lease = if matches!(method.as_str(), "cancel" | "ping" | "shutdown") {
+    let lease = if matches!(method.as_str(), "cancel" | "ping" | "shutdown" | "memory_report") {
         None
     } else {
         Some(state.workspace.enter()?)

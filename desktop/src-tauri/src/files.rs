@@ -203,14 +203,37 @@ fn read_json(p: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(p).ok()?).ok()
 }
 
-/// Write whole: a temporary beside the target, then a rename.
+/// Write whole: a uniquely named temporary beside the target, then a rename.
 pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
     if let Some(dir) = target.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let tmp = target.with_extension(format!("partial-{}", std::process::id()));
-    fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    fs::rename(&tmp, target).map_err(|e| format!("{}: {e}", target.display()))
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = target.with_file_name(format!(".{name}.partial-{}-{seq}", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&tmp)
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let write_res = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", tmp.display()));
+    }
+    if let Err(e) = fs::rename(&tmp, target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", target.display()));
+    }
+    Ok(())
 }
 
 /// The collage is composed in the webview, so the chosen save path needs one
@@ -257,8 +280,13 @@ impl SidecarStore {
                     }
                     let Some(mut v) = read_json(&p) else { continue };
                     let Some(src) = v.get("source").cloned() else { continue };
+                    // Check fingerprint match BEFORE probing the filesystem so
+                    // disconnected SMB/USB paths in unrelated sidecars never stall.
+                    if !source_matches(&src, &wanted) {
+                        continue;
+                    }
                     let remembered = src.get("path").and_then(Value::as_str).unwrap_or("");
-                    if !remembered.is_empty() && !Path::new(remembered).exists() && source_matches(&src, &wanted) {
+                    if !remembered.is_empty() && !Path::new(remembered).exists() {
                         v["source"] = wanted.clone();
                         if self.save(image, &v).is_ok() && p != own {
                             let _ = fs::remove_file(&p);
@@ -417,5 +445,28 @@ mod tests {
         assert!(is_image(Path::new("a/b.tiff")));
         assert!(!is_image(Path::new("a/b.xmp")));
         assert!(!is_image(Path::new("a/b.spektra.json")));
+    }
+
+    #[test]
+    fn write_atomic_uses_unique_temps_and_cleans_up_on_rename_failure() {
+        let root = std::env::temp_dir().join(format!("spk-atomic-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let target = root.join("same.json");
+        write_atomic(&target, b"v1").unwrap();
+        write_atomic(&target, b"v2").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"v2");
+
+        // Renaming onto an existing directory fails; temp file must be cleaned up.
+        let dir_target = root.join("blocked-dir");
+        fs::create_dir_all(&dir_target).unwrap();
+        assert!(write_atomic(&dir_target, b"nope").is_err());
+        let leftovers: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".partial-"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files found: {leftovers:?}");
+        let _ = fs::remove_dir_all(&root);
     }
 }

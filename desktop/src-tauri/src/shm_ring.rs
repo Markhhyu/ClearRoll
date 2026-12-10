@@ -21,6 +21,7 @@ const MAGIC: u32 = 0x5350_4B53;
 const VERSION: u32 = 1;
 pub(crate) const STATE_FREE: u32 = 0;
 pub(crate) const STATE_READY: u32 = 1;
+pub(crate) const STATE_LEASED: u32 = 3;
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -197,7 +198,7 @@ mod platform {
         }
 
         pub fn unlink_path(&self) {
-            if let Some(path) = self.unlink_pending.lock().unwrap().take() {
+            if let Some(path) = self.unlink_pending.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 let _ = std::fs::remove_file(path);
             }
         }
@@ -269,7 +270,8 @@ impl ShmRing {
     }
 
     /// Acquire a zero-copy lease on `slot` for `len` bytes without copying.
-    /// Dropping the lease releases the slot back to FREE (`STATE_FREE`).
+    /// Atomically transitions `STATE_READY -> STATE_LEASED` so no slot can be
+    /// double-leased. Dropping the lease releases the slot back to `STATE_FREE`.
     pub fn take_lease(self: &Arc<Self>, slot: usize, len: usize) -> Result<ShmLease, String> {
         if slot >= SLOT_COUNT {
             return Err(format!("invalid shm slot {slot}"));
@@ -277,14 +279,19 @@ impl ShmRing {
         if len > SLOT_BYTES {
             return Err(format!("shm payload {len} exceeds slot size {SLOT_BYTES}"));
         }
-        let state = self.slot_state(slot).load(Ordering::Acquire);
-        if state != STATE_READY {
+        if let Err(state) = self.slot_state(slot).compare_exchange(
+            STATE_READY,
+            STATE_LEASED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
             return Err(format!("shm slot {slot} is not ready (state={state})"));
         }
         Ok(ShmLease { ring: Arc::clone(self), slot, len })
     }
 
     /// Read `len` bytes from `slot`, then mark the slot FREE.
+    #[cfg(test)]
     pub fn read_slot(&self, slot: usize, len: usize) -> Result<Vec<u8>, String> {
         if slot >= SLOT_COUNT {
             return Err(format!("invalid shm slot {slot}"));
@@ -292,8 +299,12 @@ impl ShmRing {
         if len > SLOT_BYTES {
             return Err(format!("shm payload {len} exceeds slot size {SLOT_BYTES}"));
         }
-        let state = self.slot_state(slot).load(Ordering::Acquire);
-        if state != STATE_READY {
+        if let Err(state) = self.slot_state(slot).compare_exchange(
+            STATE_READY,
+            STATE_LEASED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
             return Err(format!("shm slot {slot} is not ready (state={state})"));
         }
         let mut out = Vec::with_capacity(len);
@@ -399,7 +410,9 @@ mod tests {
         ring.write_slot_for_test(0, &data);
 
         let lease = ring.take_lease(0, data.len()).expect("take lease");
-        assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_READY);
+        assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_LEASED);
+        // A second concurrent lease claim on the same slot must be rejected.
+        assert!(ring.take_lease(0, data.len()).is_err());
         assert_eq!(lease.as_slice(), data.as_slice());
 
         // Consuming converts once and releases slot back to FREE.
@@ -411,7 +424,7 @@ mod tests {
         ring.write_slot_for_test(0, &data);
         {
             let _dropped = ring.take_lease(0, data.len()).expect("take lease again");
-            assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_READY);
+            assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_LEASED);
         }
         assert_eq!(ring.slot_state(0).load(Ordering::Acquire), STATE_FREE);
         ring.unlink_path();

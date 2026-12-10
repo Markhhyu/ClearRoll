@@ -289,21 +289,63 @@ fn validate_manifest(manifest: &Value) -> Result<(), String> {
     Ok(())
 }
 
-struct LockFile { path: PathBuf }
-
-impl Drop for LockFile {
-    fn drop(&mut self) { let _ = fs::remove_file(&self.path); }
+/// OS-owned exclusive lock on `Packs/.lock`: process exit or crash releases it
+/// automatically (matching `agent_files::acquire`), preventing permanent pack
+/// lockouts if the app is killed mid-install.
+struct LockFile {
+    _file: fs::File,
 }
 
 fn acquire_lock(root: &Path) -> Result<LockFile, String> {
     fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let path = root.join(".lock");
-    OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            "another pack operation is running".to_string()
-        } else { format!("{}: {e}", path.display()) }
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    let file = options.open(&path).map_err(|e| {
+        #[cfg(windows)]
+        if e.raw_os_error() == Some(32) || e.raw_os_error() == Some(33) {
+            return "another pack operation is running".to_string();
+        }
+        format!("{}: {e}", path.display())
     })?;
-    Ok(LockFile { path })
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn flock(fd: i32, operation: i32) -> i32;
+        }
+        // LOCK_EX (2) | LOCK_NB (4)
+        if unsafe { flock(file.as_raw_fd(), 2 | 4) } != 0 {
+            return Err("another pack operation is running".to_string());
+        }
+    }
+    // Sweep stale crash leftovers under the exclusive lock: no other pack
+    // staging operation can run while we hold this OS lock.
+    let _ = fs::remove_dir_all(root.join(".staging"));
+    sweep_stale_downloads(&root.join(".downloads"));
+    Ok(LockFile { _file: file })
+}
+
+fn sweep_stale_downloads(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return; };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue; };
+        let stale = meta
+            .modified()
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age.as_secs() >= 24 * 60 * 60);
+        if stale {
+            let _ = fs::remove_file(&path);
+        }
+    }
 }
 
 fn read_index(root: &Path) -> Result<Value, String> {
@@ -389,7 +431,10 @@ fn write_index(root: &Path, index: &Value) -> Result<(), String> {
     let path = root.join("index.json");
     let temp = root.join(".index.json.tmp");
     let bytes = serde_json::to_vec_pretty(index).map_err(|e| e.to_string())?;
-    let mut writer = OpenOptions::new().create_new(true).write(true).open(&temp)
+    // The caller holds the OS-owned pack lock, so overwriting a stale regular
+    // `.index.json.tmp` from a prior crash is safe while a directory or I/O
+    // failure still surfaces as an error.
+    let mut writer = OpenOptions::new().create(true).write(true).truncate(true).open(&temp)
         .map_err(|e| format!("{}: {e}", temp.display()))?;
     let written = writer.write_all(&bytes).and_then(|_| writer.sync_all());
     drop(writer);
@@ -951,6 +996,7 @@ pub fn install_archive(
     install_archive_as(root, bytes, json!({ "kind": "file", "path": source_path }), builtin_stocks, None, &InstallControl::default())
 }
 
+#[cfg(test)]
 pub(crate) fn install_repository_archive(
     root: &Path, bytes: &[u8], index_url: &str, builtin_stocks: &HashSet<String>,
     expected: (&str, &str, &str), control: &InstallControl,
@@ -1159,6 +1205,12 @@ fn install_archive_reader<R: Read + Seek>(
         if !staging.join(&expected_rel).is_file() {
             return Err(format!("files/model.json references missing file '{expected_rel}'"));
         }
+        if let Some(cli) = text(&model_json, "cli").filter(|c| !c.is_empty()) {
+            let cli_rel = format!("files/{cli}");
+            if !staging.join(&cli_rel).is_file() {
+                return Err(format!("files/model.json references missing cli '{cli_rel}'"));
+            }
+        }
     }
     let packs = index.get_mut("packs").and_then(Value::as_object_mut).ok_or("index.json: packs is not an object")?;
     let entry = packs.entry(id.clone()).or_insert_with(|| json!({ "active": null, "installed": [], "ignoredVersions": [] }));
@@ -1332,6 +1384,7 @@ pub fn active_ai_models(root: &Path) -> Vec<ActiveAiModel> {
 }
 
 /// Returns the active ONNX subject-segmentation model file from an installed `model` pack, if any.
+#[cfg(test)]
 pub fn active_segmentation_model_path(root: &Path) -> Option<PathBuf> {
     active_ai_models(root)
         .into_iter()
@@ -1527,14 +1580,19 @@ fn uninstall_version(root: &Path, id: &str, version: &str) -> Result<(), String>
 /** The profile ids the bundled engine already knows. */
 pub(crate) fn builtin_profile_stocks(app: &AppHandle) -> HashSet<String> {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Ok(dir) = std::env::var("SPEKTRAFILAB_HOST_DIR") {
-        dirs.push(Path::new(&dir).join("engine").join("profiles"));
+    for env_key in ["CLEARROLL_HOST_DIR", "SPEKTRALAB_HOST_DIR"] {
+        if let Ok(dir) = std::env::var(env_key) {
+            if !dir.is_empty() {
+                dirs.push(Path::new(&dir).join("engine").join("profiles"));
+            }
+        }
     }
     if let Ok(res) = app.path().resource_dir() {
         dirs.push(res.join("host").join("engine").join("profiles"));
     }
     // A development build stages the host under the checkout's build/.
-    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("build").join("host-win-x64").join("engine").join("profiles"));
+    let host_dir = if cfg!(windows) { "host-win-x64" } else { "host-linux-x64" };
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("build").join(host_dir).join("engine").join("profiles"));
     let mut out = HashSet::new();
     for dir in dirs {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
@@ -2078,7 +2136,8 @@ mod tests {
         assert!(root.join(id).join("1.0.0/files/preset.json").exists());
         assert!(!root.join(id).join("2.0.0").exists());
         assert_eq!(fs::read_dir(root.join(".staging")).unwrap().count(), 0);
-        assert!(!root.join(".lock").exists());
+        // OS-owned lock is released on drop, so a subsequent lock succeeds immediately.
+        assert!(acquire_lock(&root).is_ok());
     }
 
     #[test]
@@ -2228,11 +2287,11 @@ mod tests {
         assert_eq!(uninstall_impact(&root, id, Some("3.0.0")).unwrap(), vec![dependent.to_string()]);
         assert!(uninstall_impact(&root, id, Some("2.0.0")).unwrap().is_empty());
 
-        fs::write(root.join(".index.json.tmp"), b"simulate failed commit").unwrap();
+        fs::create_dir(root.join(".index.json.tmp")).unwrap();
         assert!(uninstall_version(&root, id, "3.0.0").is_err());
         assert!(root.join(id).join("3.0.0").is_dir());
         assert_eq!(read_index(&root).unwrap()["packs"][id]["active"], "3.0.0");
-        fs::remove_file(root.join(".index.json.tmp")).unwrap();
+        fs::remove_dir(root.join(".index.json.tmp")).unwrap();
         uninstall_version(&root, id, "3.0.0").unwrap();
         let index = read_index(&root).unwrap();
         let packs = index["packs"].as_object().unwrap();
@@ -2489,5 +2548,25 @@ mod tests {
         let bad_act = br#"{"task":"subject-segmentation","file":"birefnet.onnx","activation":"softmax"}"#;
         let bad_act_zip = model_zip("app.clearroll.model.badact", "birefnet.onnx", &payload, bad_act);
         assert!(install_archive(&root, &bad_act_zip, "x", &HashSet::new()).unwrap_err().contains("activation"));
+    }
+
+    #[test]
+    fn orphan_lock_staging_and_index_tmp_recover_automatically_and_missing_cli_is_rejected() {
+        let root = temp_root("crash-recovery");
+        fs::create_dir_all(root.join(".staging/crashed-install")).unwrap();
+        fs::write(root.join(".staging/crashed-install/partial.bin"), b"garbage").unwrap();
+        // Simulate unowned crash-leftover `.lock` and `.index.json.tmp` files.
+        fs::write(root.join(".lock"), b"").unwrap();
+        fs::write(root.join(".index.json.tmp"), b"truncated").unwrap();
+
+        let zip = pack_zip(VALID_PRESET, None);
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+        assert!(!root.join(".staging/crashed-install").exists(), "stale .staging subdir should be swept under OS lock");
+
+        // Model pack referencing a missing optional `cli` must fail validation at staging.
+        let payload = vec![0x42u8; 2048];
+        let missing_cli = br#"{"task":"inpaint-smart","backend":"sd-worker","file":"model.gguf","cli":"sd-cli.exe"}"#;
+        let bad_zip = model_zip("app.clearroll.model.missingcli", "model.gguf", &payload, missing_cli);
+        assert!(install_archive(&root, &bad_zip, "x", &HashSet::new()).unwrap_err().contains("missing cli"));
     }
 }
