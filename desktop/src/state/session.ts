@@ -21,7 +21,6 @@ import {
   ALL_FEATURES,
   FILM_FRAME_CUSTOM,
   delta as paramsDelta,
-  featureGate,
   filmFormatMM,
   filmFrameNamed,
   fullDelta,
@@ -78,6 +77,8 @@ import { createGeometryActions, type GeometryActions } from './geometry';
 import { createPairActions, type PairActions } from './pair';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 import { createMaskActions, MASK_INITIAL, type MaskState } from './masks';
+import { createSidecarPersistence, sidecarContent } from './sidecarPersistence';
+import { createHostLifecycle } from './hostLifecycle';
 import { createFrameOpenLifecycle, readFrameDraft } from './frameOpen';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
 import { createHistoryActions, markUndoBoundary, resetUndoCoalescing, type HistoryActions, type UndoEntry } from './history';
@@ -228,7 +229,8 @@ export const useSession = <T>(sel: (s: SessionState) => T): T => useStore(sessio
 export const useAutoLevelStatus = (): AutoLevelStatus => useSession((s) => s.autoLevelStatus);
 const get = () => sessionStore.getState();
 const set = (p: Partial<SessionState>) => sessionStore.setState(p);
-const hostProcessVersions = (s = get()): readonly number[] => s.hello?.process_versions ?? legacyProcessVersions;
+const hostProcessVersions = (s: Pick<SessionState, 'hello'> = get()): readonly number[] =>
+  s.hello?.process_versions ?? legacyProcessVersions;
 
 const {
   clearLatitude, refreshLatitude, scheduleLatitudeRefresh, placementReady, currentPlacementWindow,
@@ -370,7 +372,6 @@ function historyActions(): HistoryActions {
 
 let sentParams: FilmParams | null = null;
 let sentPair: string | null = null;
-let savedPair: { path: string; value: string } | null = null;
 const pairHoleGeneration = { left: 0, right: 0 };
 const pendingPairDecodes = new Map<string, DecodeSettings>();
 const frameOpen = createFrameOpenLifecycle();
@@ -485,15 +486,10 @@ function queueImportPreviews() {
   importPreviews.replace(s.hello?.thumbnail_options?.includes('embedded-only')
     ? s.frames.filter((f) => isRawPath(f.path)).map((f) => ({ path: f.path, key: JSON.stringify([f.path, f.size, f.mtime_ms]) })) : [], s.selection ?? undefined);
 }
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let savePending = false;
-let saveRevision = 0;
-let saveTask: Promise<boolean> | null = null;
 let agentRevision: string | undefined;
 let agentPolling = false;
 let agentPollTimer: ReturnType<typeof setInterval> | null = null;
 const pendingExternalPaths = new Set<string>();
-let savedDocument: { path: string; content: string } | null = null;
 const pairSourceSidecars = new Map<string, Sidecar>();
 let originalInFlight = false;
 let lastOriginalKey: string | null = null;
@@ -1213,85 +1209,25 @@ async function refreshThumb() {
 
 // -------------------------------------------------------------- persistence
 
+const sidecarPersistence = createSidecarPersistence({
+  get,
+  set,
+  canSave: (state) => !hasUnsupportedProcessVersion(state.sidecar, hostProcessVersions(state)),
+  pendingPairDecodes,
+  writePairDecode,
+  noteError,
+});
+
 function scheduleSave() {
-  if (hasUnsupportedProcessVersion(get().sidecar, hostProcessVersions())) return;
-  savePending = true;
-  saveRevision++;
-  if (saveTimer) clearTimeout(saveTimer);
-  if (get().externalEditConflict) { saveTimer = null; return; }
-  saveTimer = setTimeout(() => void flushSave(), 500);
+  sidecarPersistence.scheduleSave();
 }
 
 /** All callers wait on the same write, including edits made while it is in flight. */
 export function flushSave(): Promise<boolean> {
-  if (saveTask) return saveTask;
-  if (get().externalEditConflict) return Promise.resolve(false);
-  if (!savePending && !pendingPairDecodes.size) return Promise.resolve(true);
-  saveTask = Promise.resolve().then(async () => {
-    set({ savingEdits: true });
-    try {
-      while (!get().externalEditConflict && (savePending || pendingPairDecodes.size)) {
-        if (saveTimer) clearTimeout(saveTimer);
-        saveTimer = null;
-        for (const [path, decode] of [...pendingPairDecodes]) {
-          if (get().externalEditConflict) return false;
-          await writePairDecode(path, decode);
-          if (pendingPairDecodes.get(path) === decode) pendingPairDecodes.delete(path);
-        }
-        if (get().externalEditConflict) return false;
-        const s = get();
-        if (!savePending) continue;
-        if (!s.selection) return false;
-        if (hasUnsupportedProcessVersion(s.sidecar, hostProcessVersions(s))) {
-          savePending = false;
-          continue;
-        }
-        const path = s.selection;
-        const revision = saveRevision;
-        const document = encodeSidecar(s.sidecar);
-        await platform().sidecarSave(path, document);
-        if (get().selection === path) savedDocument = { path, content: sidecarContent(document) };
-        if (s.pair) {
-          const pair = encodePair(s.pair), value = JSON.stringify(pair);
-          if (savedPair?.path !== path || savedPair.value !== value) {
-            await platform().pairSave(path, pair);
-            savedPair = { path, value };
-          }
-        }
-        if (revision === saveRevision) savePending = false;
-        set({ savedGeometry: { ...get().savedGeometry, [path]: s.sidecar.geometry } });
-      }
-      if (get().externalEditConflict) return false;
-      set({ lastSavedAt: Date.now() });
-      return true;
-    } catch (e) {
-      if (String(e).includes('EXTERNAL_EDIT_CONFLICT')) markExternalConflict();
-      else noteError(tz('Saving settings', '保存设置'), e);
-      return false;
-    }
-  }).finally(() => {
-    saveTask = null;
-    set({ savingEdits: false });
-  });
-  return saveTask;
-}
-
-function markExternalConflict() {
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = null;
-  const message = tz('This photo was edited externally. Your current edits are kept; automatic saving is paused. Reload to use the saved external edits.',
-    '这张照片已被外部修改。当前编辑已保留，自动保存已暂停；重新加载可使用外部保存的设置。');
-  set({ externalEditConflict: true, status: message, lastError: message });
+  return sidecarPersistence.flushSave();
 }
 
 const journalPath = (path: string) => /^[a-z]:[\\/]/i.test(path) ? path.replaceAll('\\', '/').toLowerCase() : path.replaceAll('\\', '/');
-function sidecarContent(raw: unknown): string {
-  const value = encodeSidecar(decodeSidecar(raw));
-  delete value._spkRevision; delete value.source;
-  const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object'
-    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, item]) => [k, sorted(item)])) : v;
-  return JSON.stringify(sorted(value));
-}
 function currentHasExternalChange() {
   const s = get();
   return [s.selection, s.pair?.left?.path, s.pair?.right?.path].some((p) => p && pendingExternalPaths.has(journalPath(p)));
@@ -1312,12 +1248,12 @@ export async function pollAgentChanges(): Promise<void> {
       if (journal.all && s.selection) {
         // A burst can exceed the journal's bounded path list. Compare the
         // saved snapshots, including both pair sources, before reloading.
-        const baseline = savedDocument?.path === s.selection ? savedDocument.content : sidecarContent(encodeSidecar(s.sidecar));
+        const baseline = sidecarPersistence.documentContent(s.selection) ?? sidecarContent(encodeSidecar(s.sidecar));
         const raw = await platform().sidecarLoad(s.selection);
         if (sidecarContent(raw) !== baseline) pendingExternalPaths.add(journalPath(s.selection));
         if (s.pair) {
           const diskPair = decodePair(await platform().pairLoad(s.selection));
-          if (!diskPair || JSON.stringify(encodePair(diskPair)) !== savedPair?.value) pendingExternalPaths.add(journalPath(s.selection));
+          if (!diskPair || JSON.stringify(encodePair(diskPair)) !== sidecarPersistence.pairContent(s.selection)) pendingExternalPaths.add(journalPath(s.selection));
           for (const side of PAIR_SIDES) {
             const hole = s.pair[side]; if (!hole) continue;
             const source = pairSourceSidecars.get(hole.path);
@@ -1341,7 +1277,7 @@ export async function pollAgentChanges(): Promise<void> {
     if (!currentHasExternalChange()) return;
     const s = get();
     if (s.externalEditConflict) return;
-    if (savePending || pendingPairDecodes.size || saveTask) { markExternalConflict(); return; }
+    if (sidecarPersistence.hasPendingWrites) { sidecarPersistence.markExternalConflict(); return; }
     if (!s.selection || s.batchExporting || s.developing || s.redecoding || s.exportOpen || s.tool !== 'select'
       || s.pairPlacing || renderScheduler.inFlight || originalInFlight || renderScheduler.decodePending() || renderScheduler.pairPending() || placementPending()) return;
     await select(s.selection, { externalReload: true });
@@ -1351,15 +1287,14 @@ export async function pollAgentChanges(): Promise<void> {
 }
 
 export async function reloadExternalEdits(): Promise<void> {
-  if (saveTask) await saveTask;
+  const activeWrite = sidecarPersistence.activeWrite;
+  if (activeWrite) await activeWrite;
   const s = get();
   if (!s.selection || s.batchExporting || s.developing || s.redecoding) return;
   if (s.externalEditConflict && !await platform().confirm(tz('Reload external edits', '重新加载外部编辑'),
     tz('Reload the saved version? This discards the unsaved edits currently shown for this photo.', '重新加载已保存的版本？这会丢弃这张照片当前未保存的编辑。'))) return;
   if (get().selection !== s.selection || get().sidecar !== s.sidecar || get().pair !== s.pair) return;
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = null; savePending = false;
-  pendingPairDecodes.clear();
+  sidecarPersistence.discardPendingWrites();
   await select(s.selection, { externalReload: true });
 }
 
@@ -2253,15 +2188,14 @@ export async function openCollection(folder: string, files: FileEntry[], focusPa
       !cur.redecoding &&
       !cur.externalEditConflict &&
       !cur.pair &&
-      savedDocument?.path === target
+      sidecarPersistence.documentContent(target) !== null
     ) {
       if (!await flushSave()) return;
       const diskRaw = await platform().sidecarLoad(target).catch(() => null);
       preserveActive =
         get().selection === target &&
         Boolean(get().engineSession) &&
-        savedDocument?.path === target &&
-        sidecarContent(diskRaw) === savedDocument.content;
+        sidecarContent(diskRaw) === sidecarPersistence.documentContent(target);
     }
     await setLibrary(folder, files, {
       preserveActive,
@@ -2313,7 +2247,7 @@ async function closeEngineSession() {
   });
   sentParams = null;
   sentPair = null;
-  savedPair = null;
+  sidecarPersistence.clearSavedPair();
   pairHoleGeneration.left++; pairHoleGeneration.right++;
   renderScheduler.clearPair();
   clearLatitude();
@@ -2402,8 +2336,8 @@ export async function select(path: string, options: { externalReload?: boolean; 
   const { raw, loaded, sidecar, pair, sources, pairDocument } = draft;
   // Read first while the old editor stays usable. An edit made during that
   // I/O wins; never close its engine or replace its snapshot with disk data.
-  if (options.externalReload && (get().selection !== prior.selection || get().sidecar !== prior.sidecar || get().pair !== prior.pair || savePending)) {
-    if (get().selection === prior.selection) markExternalConflict();
+  if (options.externalReload && (get().selection !== prior.selection || get().sidecar !== prior.sidecar || get().pair !== prior.pair || sidecarPersistence.hasPendingDocument)) {
+    if (get().selection === prior.selection) sidecarPersistence.markExternalConflict();
     return;
   }
   // The old editor remains live while the next sidecar is read. Drain any
@@ -2412,10 +2346,8 @@ export async function select(path: string, options: { externalReload?: boolean; 
   const closing = closeEngineSession();
   frameImages.print = null;
   frameImages.original = null;
-  savedPair = pairDocument ? { path, value: pairDocument } : null;
-  savedDocument = { path, content: sidecarContent(raw) };
+  sidecarPersistence.adoptSavedSelection(path, raw, pairDocument);
   pairSourceSidecars.clear(); for (const [source, own] of sources) pairSourceSidecars.set(source, own);
-  savePending = false;
   pendingExternalPaths.clear();
   set({
     selection: path,
@@ -2920,66 +2852,29 @@ export function setStatus(status: string) {
 
 // --------------------------------------------------------------------- boot
 
-let lastReadyHello: unknown = null;
-
-function takeHostState(st: HostState) {
-  if (st.phase !== 'ready' || st.hello.backend?.available === false) foregroundWork();
-  // The host answers but its engine could not start (no Vulkan device): the
-  // files still list and thumbnail, nothing develops. Shown as a failure with
-  // the host's own words.
-  if (st.phase === 'ready' && st.hello.backend?.available === false) {
-    detectedSubjectKeys.clear();
-    set({
-      hello: st.hello,
-      retouchBusy: false,
-      retouchProgress: null,
-      retouchActiveProgressId: null,
-      subjectDetecting: false,
-      hostState: { phase: 'failed', reason: st.hello.backend.error || tz('The engine has no GPU device to render on.', '引擎没有可用于渲染的 GPU 设备。'), detail: st.hello.build_info },
-    });
-    return;
-  }
-  set({ hostState: st });
-  if (st.phase === 'ready') {
-    const unsupported = (st.hello.capabilities?.backend?.unsupported_features as string[] | undefined) ?? [];
-    set({
-      hello: st.hello,
-      unsupported,
-      gate: featureGate(unsupported, settingsStore.getState().diBlueCompensation, st.hello.view_options?.includes('no_film') ?? false),
-    });
-    queueImportPreviews();
-    resumePreviewsWhenIdle();
-    // A new host (first start or a restart): re-open the frame from its sidecar.
-    if (lastReadyHello !== st.hello) {
-      lastReadyHello = st.hello;
-      void syncAiRuntimeFromSettings();
-      const sel = get().selection;
-      if (sel && !get().engineSession) {
-        const gen = frameOpen.begin();
-        void develop(sel, gen);
-      } else if (sel) {
-        set({ engineSession: null });
-        sentParams = null;
-        const gen = frameOpen.begin();
-        void develop(sel, gen);
-      }
+const hostLifecycle = createHostLifecycle({
+  get,
+  set,
+  foregroundWork,
+  clearSubjectCache: () => detectedSubjectKeys.clear(),
+  queueImportPreviews,
+  resumePreviewsWhenIdle,
+  reopenSelection() {
+    const { selection, engineSession } = get();
+    if (!selection) return;
+    if (engineSession) {
+      set({ engineSession: null });
+      sentParams = null;
     }
-  } else if (st.phase === 'restarting' || st.phase === 'failed') {
+    const generation = frameOpen.begin();
+    void develop(selection, generation);
+  },
+  invalidateRedecode() {
     redecodeGen++;
     pendingRedecodeReason = null;
-    detectedSubjectKeys.clear();
-    set({
-      engineSession: null,
-      redecoding: false,
-      subjectDetecting: false,
-      retouchBusy: false,
-      retouchProgress: null,
-      retouchActiveProgressId: null,
-      status: st.phase === 'failed' ? st.reason : tz('Restarting the engine…', '正在重启引擎…'),
-    });
-    sentParams = null;
-  }
-}
+  },
+  resetSentParams: () => { sentParams = null; },
+});
 
 export async function refreshPackCatalog() {
   const prevSegmentationInstalled = get().segmentationModelInstalled;
@@ -3045,22 +2940,7 @@ export async function boot() {
   // Polarity must be known before a ready notification opens a sidecar.
   // An empty, still-loading catalog is not evidence that a film is negative.
   await refreshPackCatalog();
-  let stateEvents = 0;
-  hostPort().onState((st) => {
-    stateEvents++;
-    takeHostState(st);
-  });
-  try {
-    const initial = await hostPort().state();
-    // Events delivered while this request was in flight are newer than its
-    // snapshot. A late "starting" reply must never undo a ready notification.
-    if (stateEvents === 0) takeHostState(initial);
-    platform().log('info', `session: startup host state ${get().hostState.phase}`);
-  } catch (error) {
-    const reason = `${tz('Could not connect to the engine', '无法连接引擎')}: ${String(error)}`;
-    if (stateEvents === 0) takeHostState({ phase: 'failed', reason });
-    platform().log('error', reason);
-  }
+  await hostLifecycle.connect();
   platform().onOpenPaths((paths) => void openPaths(paths));
   platform().onDrop((paths) => void openPaths(paths));
   const launch = await platform().takeLaunchPaths();
@@ -3073,26 +2953,7 @@ export async function boot() {
   }
 }
 
-/** For tests and the export run. */
-export async function syncAiRuntimeFromSettings(): Promise<void> {
-  const api = hostPort();
-  if (!api.configureAiRuntime || get().hostState.phase !== 'ready') return;
-  const st = settingsStore.getState();
-  try {
-    const res = await api.configureAiRuntime({
-      ep_preference: st.aiEpPreference,
-      idle_timeout_secs: st.aiIdleTimeoutSecs,
-      smart_cli_path: st.aiSmartCliPath.trim(),
-      smart_model_path: st.aiSmartModelPath.trim(),
-    });
-    const curHello = get().hello;
-    if (curHello && res?.ai_runtime) {
-      set({ hello: { ...curHello, ai_runtime: res.ai_runtime } });
-    }
-  } catch {
-    /* keep session flowing if older/mock host rejects */
-  }
-}
+export const { syncAiRuntimeFromSettings } = hostLifecycle;
 
 settingsStore.subscribe((next, prev) => {
   if (
