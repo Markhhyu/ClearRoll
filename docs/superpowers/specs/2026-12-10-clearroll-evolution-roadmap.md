@@ -375,6 +375,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
   - `WP-2F-3` (`chore/decouple-modern-ui-ai-and-devex`)：
     - 将 6 个脚本依赖的共享资产（`StockCatalog.json`、`FilmCovers/`、`Resources/DI/`、`Licenses/`、图标 SVG、i18n JSON）迁至顶层 `assets/`，i18n 彻底收口为纯 JSON 单源（淘汰 Swift 正则抽取与散落 `tz()` 混写），正式解除 `modern_UI/` 硬耦合与清理废弃 `windows_UI/`；
     - `engine/host/ai/ort_session.cpp` 补上 Linux `dlopen("libonnxruntime.so")`；
+      - Linux 可通过系统动态链接器或 `CLEARROLL_ORT_DIR` 指定运行时。ONNX Runtime 1.24.4 的独立浮点模型在 Linux 上以显式目录和系统搜索路径各完成一次真实 CPU 推理，结果逐值相同。Linux CTest、宿主 smoke 和桌面 TIFF/DNG 工作流通过，Windows 实际推理和 CTest 89/89 通过。Linux GPU 执行器仍按运行时实际注册情况选择，本次实测覆盖 CPU。[Linux 验收](https://github.com/Markhhyu/ClearRoll/actions/runs/48617056204/job/149404980615)
     - `inpaint_worker_main.cpp` 改为内存直接调用 `stable-diffusion.cpp` + `ggml-vulkan`（消除 `%TEMP%` 临时 PNG 落盘，Windows & Linux 通用 GPU 加速）；
     - 内容包签名索引（`pack_repository.rs`）支持任务描述与本地化文案元信息，新包 ID 零改前端代码即可识别；
     - `host.rs` Dev 模式自动发现 `build/windows/engine/host/` + Debug 模式 Shader 热重载（监听 `.slang/.comp` 自动重编重建 `VkPipeline`）。

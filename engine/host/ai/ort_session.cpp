@@ -1,4 +1,4 @@
-// ort_session.cpp -- dynamic ONNX Runtime DLL loader and multi-IO session wrapper.
+// ort_session.cpp -- dynamic ONNX Runtime loader and multi-IO session wrapper.
 #include "ai/ort_session.hpp"
 #include "ai/ort_compat.hpp"
 
@@ -10,6 +10,10 @@
 #include <cstring>
 #include <filesystem>
 #include <thread>
+
+#ifdef __linux__
+#include <dlfcn.h>
+#endif
 
 namespace spkhost::ai {
 namespace {
@@ -82,13 +86,15 @@ bool create_session_options(const OrtApi* api, int threads, OrtSessionOptions*& 
     return true;
 }
 
+#if defined(_WIN32) || defined(__linux__)
 #ifdef _WIN32
 using AppendDmlFn = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
 
 // DirectML does not implement the memory-pattern planner or parallel execution,
 // and a session created without those two calls fails or falls off the GPU on the first run.
+#endif
 bool append_provider(const OrtApi* api,
-                     HMODULE module,
+                     void* module,
                      OrtSessionOptions* options,
                      const char* which,
                      int device_id,
@@ -96,11 +102,12 @@ bool append_provider(const OrtApi* api,
                      std::string& got,
                      std::string& note) {
     if (std::strcmp(which, "dml") == 0) {
+#ifdef _WIN32
         OrtStatus* st = api->DisableMemPattern(options);
         if (st) { note = ort_error(api, st); return false; }
         st = api->SetSessionExecutionMode(options, ORT_SEQUENTIAL);
         if (st) { note = ort_error(api, st); return false; }
-        auto append = detail::dll_proc<AppendDmlFn>(module, "OrtSessionOptionsAppendExecutionProvider_DML");
+        auto append = detail::dll_proc<AppendDmlFn>(reinterpret_cast<HMODULE>(module), "OrtSessionOptionsAppendExecutionProvider_DML");
         if (!append) {
             if (explain) {
                 note = "OrtSessionOptionsAppendExecutionProvider_DML is not exported by this onnxruntime.dll";
@@ -111,6 +118,12 @@ bool append_provider(const OrtApi* api,
         if (st) { note = ort_error(api, st); return false; }
         got = "DirectML";
         return true;
+#else
+        (void)module;
+        (void)explain;
+        note = "DirectML is only available on Windows";
+        return false;
+#endif
     }
     if (std::strcmp(which, "tensorrt") == 0) {
         if (api->CreateTensorRTProviderOptions && api->UpdateTensorRTProviderOptions &&
@@ -130,7 +143,7 @@ bool append_provider(const OrtApi* api,
             }
             if (st) { note = ort_error(api, st); return false; }
         }
-        note = "TensorRT execution provider is unavailable in this onnxruntime.dll";
+        note = "TensorRT execution provider is unavailable in this ONNX Runtime library";
         return false;
     }
     if (std::strcmp(which, "cuda") == 0) {
@@ -161,7 +174,7 @@ bool append_provider(const OrtApi* api,
             got = "CUDA";
             return true;
         }
-        note = "CUDA execution provider is unavailable in this onnxruntime.dll";
+        note = "CUDA execution provider is unavailable in this ONNX Runtime library";
         return false;
     }
     if (std::strcmp(which, "openvino") == 0) {
@@ -173,7 +186,7 @@ bool append_provider(const OrtApi* api,
             got = "OpenVINO";
             return true;
         }
-        note = "OpenVINO execution provider is unavailable in this onnxruntime.dll";
+        note = "OpenVINO execution provider is unavailable in this ONNX Runtime library";
         return false;
     }
     return false;
@@ -194,11 +207,11 @@ bool OrtDllLoader::ensure_loaded(const std::string& resources_dir,
     std::lock_guard<std::mutex> lock(mutex_);
     if (api_ != nullptr) return true;
     tried_ = true;
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__linux__)
     (void)resources_dir;
     (void)runtime_dir;
     (void)model_dir;
-    last_error_ = "dynamic ONNX Runtime DLL loading is only enabled on Windows";
+    last_error_ = "dynamic ONNX Runtime loading is supported on Windows and Linux";
     error = last_error_;
     return false;
 #else
@@ -209,6 +222,9 @@ bool OrtDllLoader::ensure_loaded(const std::string& resources_dir,
         if (env && *env) effective_runtime = env;
     }
 
+    using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
+#ifdef _WIN32
+    constexpr const char* library_name = "onnxruntime.dll";
     const auto found = find_ort_dll(resources_dir, effective_runtime, model_dir);
     if (found.empty()) {
         last_error_ = "onnxruntime.dll not found in the L1 model pack or beside the host resources";
@@ -232,11 +248,30 @@ bool OrtDllLoader::ensure_loaded(const std::string& resources_dir,
         error = last_error_;
         return false;
     }
-    using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
-    auto get_base = detail::dll_proc<GetApiBase>(mod, "OrtGetApiBase");
+    const auto get_base = detail::dll_proc<GetApiBase>(mod, "OrtGetApiBase");
+    const auto close = [mod] { FreeLibrary(mod); };
+    const auto resolved_path = detail::narrow(use.wstring());
+#else
+    (void)resources_dir;
+    (void)model_dir;
+    constexpr const char* library_name = "libonnxruntime.so";
+    // Use the system loader when no runtime directory was configured. A
+    // configured directory is explicit, so report errors for that exact file.
+    const auto resolved_path = effective_runtime.empty() ? std::string(library_name)
+        : (detail::utf8_fs(effective_runtime) / library_name).string();
+    void* mod = dlopen(resolved_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!mod) {
+        const char* reason = dlerror();
+        last_error_ = "could not load " + resolved_path + (reason ? " (" + std::string(reason) + ")" : "");
+        error = last_error_;
+        return false;
+    }
+    const auto get_base = reinterpret_cast<GetApiBase>(dlsym(mod, "OrtGetApiBase"));
+    const auto close = [mod] { dlclose(mod); };
+#endif
     if (!get_base) {
-        FreeLibrary(mod);
-        last_error_ = "OrtGetApiBase missing from onnxruntime.dll";
+        close();
+        last_error_ = std::string("OrtGetApiBase missing from ") + library_name;
         path_ = last_error_;
         error = last_error_;
         return false;
@@ -244,7 +279,7 @@ bool OrtDllLoader::ensure_loaded(const std::string& resources_dir,
     const OrtApiBase* base = get_base();
     const OrtApi* resolved = base ? base->GetApi(ORT_API_VERSION) : nullptr;
     if (!resolved) {
-        FreeLibrary(mod);
+        close();
         last_error_ = "onnxruntime API version mismatch";
         path_ = last_error_;
         error = last_error_;
@@ -252,7 +287,7 @@ bool OrtDllLoader::ensure_loaded(const std::string& resources_dir,
     }
     module_ = reinterpret_cast<void*>(mod);
     api_ = resolved;
-    path_ = detail::narrow(use.wstring());
+    path_ = resolved_path;
     if (base && base->GetVersionString) {
         const char* ver = base->GetVersionString();
         if (ver) version_ = ver;
@@ -412,11 +447,8 @@ bool OrtSessionWrapper::rebuild_cpu(std::string& error) {
     }
     OrtSessionOptions* options = nullptr;
     if (!create_session_options(api_, threads_, options, error)) return false;
-#ifdef _WIN32
-    OrtStatus* st = api_->CreateSession(env_, model_wide_.c_str(), options, &session_);
-#else
-    OrtStatus* st = api_->CreateSession(env_, model_utf8_.c_str(), options, &session_);
-#endif
+    const auto model = detail::utf8_fs(model_utf8_);
+    OrtStatus* st = api_->CreateSession(env_, model.c_str(), options, &session_);
     api_->ReleaseSessionOptions(options);
     if (st) {
         error = ort_error(api_, st);
@@ -443,8 +475,8 @@ bool OrtSessionWrapper::open(const OrtSessionConfig& config, std::string& error)
 
 bool OrtSessionWrapper::open_impl(std::string& error) {
     attempted_ = true;
-#ifndef _WIN32
-    status_ = "ONNX Runtime GPU/DirectML host integration is currently enabled on Windows";
+#if !defined(_WIN32) && !defined(__linux__)
+    status_ = "ONNX Runtime host integration is supported on Windows and Linux";
     available_ = false;
     error = status_;
     return false;
@@ -463,7 +495,11 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
         error = status_;
         return false;
     }
-    const std::string model_dir = detail::narrow(model_fs.parent_path().wstring());
+#ifdef _WIN32
+    const auto model_dir = detail::narrow(model_fs.parent_path().wstring());
+#else
+    const auto model_dir = model_fs.parent_path().string();
+#endif
     if (!OrtDllLoader::instance().ensure_loaded(resources_, runtime_dir_, model_dir, error)) {
         status_ = error;
         available_ = false;
@@ -473,7 +509,6 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
     const OrtDllInfo dll = OrtDllLoader::instance().info();
     dll_path_ = dll.path;
     ort_version_ = dll.version;
-    model_wide_ = model_fs.wstring();
 
     OrtStatus* st = api_->CreateEnv(ORT_LOGGING_LEVEL_ERROR, log_tag_.c_str(), &env_);
     if (st) {
@@ -510,10 +545,12 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
             if (has_prov("DmlExecutionProvider")) tries[ntries++] = "dml";
             if (has_prov("OpenVINOExecutionProvider")) tries[ntries++] = "openvino";
         }
+#ifdef _WIN32
         if (ntries == 0) {
             tries[ntries++] = "dml";
             tries[ntries++] = "cuda";
         }
+#endif
     } else if (want_ == "tensorrt") {
         tries[ntries++] = "tensorrt";
     } else if (want_ == "cuda") {
@@ -524,7 +561,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
         tries[ntries++] = "openvino";
     }
 
-    HMODULE mod = reinterpret_cast<HMODULE>(OrtDllLoader::instance().native_handle());
+    void* mod = OrtDllLoader::instance().native_handle();
     for (int i = 0; i < ntries && !session_; ++i) {
         std::string got, why;
         const bool explain = want_ != "auto";
@@ -550,7 +587,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
             }
             continue;
         }
-        st = api_->CreateSession(env_, model_wide_.c_str(), options, &session_);
+        st = api_->CreateSession(env_, model_fs.c_str(), options, &session_);
         if (!st) {
             provider = got;
             break;
@@ -583,7 +620,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
             error = message;
             return false;
         }
-        st = api_->CreateSession(env_, model_wide_.c_str(), options, &session_);
+        st = api_->CreateSession(env_, model_fs.c_str(), options, &session_);
         if (st) {
             const std::string message = ort_error(api_, st);
             api_->ReleaseSessionOptions(options);
