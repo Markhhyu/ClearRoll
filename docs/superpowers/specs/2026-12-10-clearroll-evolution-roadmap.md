@@ -118,7 +118,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2C-1` | P2 | `[x] 已完成` | 成像版本贯穿配方与宿主；PV1 回归 | `feat/process-version-render-contract` | 2026-12-10 | 拒绝未知或无效版本且不落盘；33 MP PV1 四路逐字节相同；CTest 85/85、前端 924、双 Vulkan 档各 22/22、真实 CLI/MCP 通过 |
 | `WP-2C-2` | P2 | `[x] 已完成` | 浮点印相、线性 Layer 2 与蒙版单源 | `feat/pv2-photo-selection` | 2026-12-11 | Vulkan 1.0/1.2 与 WebView2 浮点最大差 `2.38e-6`；33 MP 原尺寸双目标双位深交付一致；3 张真实难片打样/导出一致；真实桌面切换并保存 PV2；CTest 86/86、前端 931 项通过 |
 | `WP-2C-3` | P2 | `[x] 已完成` | WebGPU 实时 Layer 2 | `feat/layer2-webgpu-preview` | 2026-12-11 | 45 MP 连续拖动 3 秒，宿主渲染 IPC / 像素回读各 0；P95 6.1–6.3 ms，GPU 完成 43.5–44.4 帧/秒；同尺寸 8 位最大差 1 码；旧帧拒绝和 WebGL2 回退通过 |
-| `WP-2C-4` | P2 | `[ ] 待开工` | OS 显示 ICC 和合成验证 | — | — | — |
+| `WP-2C-4` | P2 | `[~] 进行中` | OS 显示 ICC 和合成验证 | `feat/display-profile-verification` | 2026-12-11 | Windows WCS、已知 ICC 参考与目标隔离通过，待不同 ICC 的真实双屏及 Linux 桌面合成验收 |
 | `WP-2D` | P2 | `[ ] 待开工` | 渲染阶段、缓存依赖与输出边界 | — | — | — |
 | `WP-2E` | P2 | `[ ] 待开工` | 全帧缓存缩放基线与 ROI 可行性 | — | — | — |
 | `WP-2F-1` | P2 | `[ ] 待立项` | Rust CLI/MCP 迁移的包体和兼容性评估 | — | — | — |
@@ -328,6 +328,10 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 - 验证 Windows WCS、Linux 配置与 WebView/系统合成边界，确立单次显示器转换的责任，覆盖跨屏、无 ICC 和配置失效。
 - **验收**：已知 ICC 的 LUT 样值与误差可复跑；跨屏刷新显示；目标软打样及导出像素保持一致。
+
+- **色彩边界**：ClearRoll 把画布标记为实际采用的 sRGB 或 Display P3，WebView 和系统负责显示转换。Windows 只读探针通过当前窗口的显示设备查询 WCS，配置内容或显示器变化可触发画布重画。Windows Advanced Color 的显示转换由系统执行。Linux 保留 WebKitGTK 与桌面合成路径，在 X11 配置和 Wayland 合成器支持经实机验证后再确认显示效果。[WebGPU 色彩边界](https://www.w3.org/TR/webgpu/#color-spaces) · [Chromium 的 Windows ICC 读取](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/ui/display/win/color_profile_reader.cc) · [Windows Advanced Color](https://learn.microsoft.com/en-us/windows/win32/wcs/advanced-color-icc-profiles) · [Linux colord](https://www.freedesktop.org/software/colord/faq.html)
+- **已验证（2026-12-11）**：Windows WebView2 读到当前显示 ICC；画布从 sRGB 切换到 Display P3 后，固定 Display P3 目标的打样缓冲及 240×160 TIFF16 像素逐字节一致。输出 ICC 内容一致，测试比较时归零 ICC 生成时间字段。已知 sRGB → Display P3 ICC 红样值为 `(0.9174792, 0.2002899, 0.1385214)`，相对解析参考最大差 `0.0001923`，33³ LUT 的三线性插值与直接 ICC 变换最大差 `0.0011750`。观察器测试覆盖跨显示身份、过期回包、损坏与缺失配置。
+- **剩余实机验收**：本次只检测到一个物理显示器。仍需在使用不同 ICC 的两台显示器之间移动窗口，在 Linux X11 与 Wayland 会话确认对应合成行为。保持台账为进行中。
 
 ### `WP-2D` — 渲染阶段、缓存依赖与输出边界
 

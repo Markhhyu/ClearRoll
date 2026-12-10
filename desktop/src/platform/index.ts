@@ -36,6 +36,11 @@ export interface TestBridgeLogs {
   lines: string[];
 }
 
+export interface DisplayProfile {
+  monitor: string | null;
+  profile: { status: 'compositor' | 'missing' | 'invalid' } | { status: 'icc'; sha256: string };
+}
+
 export interface Platform {
   readonly kind: 'tauri' | 'browser';
   listImages(dir: string): Promise<FileEntry[]>;
@@ -63,6 +68,7 @@ export interface Platform {
   pathExists(path: string): Promise<boolean>;
   ensureDir(path: string): Promise<void>;
   appPaths(): Promise<AppPaths>;
+  displayProfile?(): Promise<DisplayProfile>;
   testBridgeConfig(): Promise<TestBridgeConfig>;
   testBridgeReadLogs(maxLines?: number): Promise<TestBridgeLogs>;
   pickFolder(title: string): Promise<string | null>;

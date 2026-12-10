@@ -265,6 +265,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME spk_host_codecs COMMAND spk_host_codecs "${CMAKE_CURRENT_SOURCE_DIR}/../resources"
         "${CMAKE_CURRENT_BINARY_DIR}/codec-test-output")
+    add_test(NAME spk_monitor_icc_reference COMMAND spk_host_codecs
+        "${CMAKE_CURRENT_SOURCE_DIR}/../resources" --monitor-icc)
 endif()
 if(WIN32)
     target_link_libraries(clearroll-host PRIVATE ws2_32 shell32)

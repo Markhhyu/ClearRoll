@@ -7,6 +7,7 @@
 #include "stb_image.h"
 #include "stb_image_write.h"
 #include <jpeglib.h>
+#include <lcms2.h>
 #include <zlib.h>
 #include <algorithm>
 #include <array>
@@ -16,7 +17,9 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 static void require(bool yes, const char* message) { if (!yes) throw std::runtime_error(message); }
@@ -345,9 +348,78 @@ static void jpeg_thumbnail_scale(const std::filesystem::path& dir) {
     require(scaled_stb < 12.0, "scaled libjpeg thumbnail diverged from stb");
 }
 
+static void monitor_icc_reference(const std::filesystem::path& resources) {
+    using Pixel = std::array<float, 3>;
+    using Profile = std::unique_ptr<void, decltype(&cmsCloseProfile)>;
+    std::vector<uint8_t> srgb, p3;
+    std::string error;
+    require(spkhost::icc_for("sRGB", resources, srgb, error), error.c_str());
+    require(spkhost::icc_for("Display P3", resources, p3, error), error.c_str());
+    Profile source(cmsOpenProfileFromMem(srgb.data(), cmsUInt32Number(srgb.size())), cmsCloseProfile);
+    Profile monitor(cmsOpenProfileFromMem(p3.data(), cmsUInt32Number(p3.size())), cmsCloseProfile);
+    require(source && monitor, "Cannot open the reference ICC profiles");
+    std::unique_ptr<void, decltype(&cmsDeleteTransform)> transform(
+        cmsCreateTransform(source.get(), TYPE_RGB_FLT, monitor.get(), TYPE_RGB_FLT, INTENT_RELATIVE_COLORIMETRIC,
+                           cmsFLAGS_NOOPTIMIZE), cmsDeleteTransform);
+    require(bool(transform), "Cannot build the reference display ICC transform");
+
+    constexpr int edge = 33;
+    std::vector<Pixel> input(edge * edge * edge), lut(input.size());
+    const auto index = [](int r, int g, int b) { return (r * edge + g) * edge + b; };
+    for (int r = 0; r < edge; ++r) for (int g = 0; g < edge; ++g) for (int b = 0; b < edge; ++b) {
+        input[index(r, g, b)] = {float(r) / (edge - 1), float(g) / (edge - 1), float(b) / (edge - 1)};
+    }
+    cmsDoTransform(transform.get(), input.data(), lut.data(), cmsUInt32Number(input.size()));
+    // Independent reference: IEC sRGB EOTF, D65 sRGB -> Display P3
+    // primary matrix, then the shared IEC transfer curve.
+    constexpr double matrix[3][3] = {{.8224619687,.1775380313,0}, {.0331941989,.9668058011,0},
+                                   {.0170826307,.0723974407,.9105199286}};
+    const auto linear = [](float x) { return x <= .04045 ? double(x) / 12.92 : std::pow((x + .055) / 1.055, 2.4); };
+    const auto encode = [](double x) { return x <= .0031308 ? 12.92 * x : 1.055 * std::pow(x, 1 / 2.4) - .055; };
+    double max_analytic = 0;
+    for (size_t i = 0; i < input.size(); ++i) {
+        const auto [r, g, b] = input[i];
+        for (int c = 0; c < 3; ++c) {
+            const double expected = encode(matrix[c][0] * linear(r) + matrix[c][1] * linear(g) + matrix[c][2] * linear(b));
+            max_analytic = std::max(max_analytic, std::fabs(lut[i][c] - expected));
+        }
+    }
+    double max_interpolation = 0;
+    std::vector<Pixel> samples(input.size()), direct(input.size());
+    for (size_t i = 0; i < input.size(); ++i) for (int c = 0; c < 3; ++c) {
+        samples[i][c] = std::min(1.f, input[i][c] + (0.19f + 0.23f * c) / (edge - 1));
+    }
+    cmsDoTransform(transform.get(), samples.data(), direct.data(), cmsUInt32Number(samples.size()));
+    for (size_t i = 0; i < samples.size(); ++i) {
+        std::array<int, 3> base{};
+        Pixel weight{};
+        for (int c = 0; c < 3; ++c) {
+            const float coordinate = samples[i][c] * (edge - 1);
+            base[c] = std::min(edge - 2, int(coordinate));
+            weight[c] = coordinate - base[c];
+        }
+        Pixel mixed{};
+        for (int r = 0; r < 2; ++r) for (int g = 0; g < 2; ++g) for (int b = 0; b < 2; ++b) {
+            const auto& cell = lut[index(base[0] + r, base[1] + g, base[2] + b)];
+            const float w = (r ? weight[0] : 1.f - weight[0]) * (g ? weight[1] : 1.f - weight[1]) *
+                            (b ? weight[2] : 1.f - weight[2]);
+            for (int c = 0; c < 3; ++c) mixed[c] += w * cell[c];
+        }
+        for (int c = 0; c < 3; ++c) max_interpolation = std::max(max_interpolation, double(std::fabs(mixed[c] - direct[i][c])));
+    }
+    const auto red = lut[index(edge - 1, 0, 0)];
+    std::printf("sRGB -> Display P3 ICC red %.7f %.7f %.7f, max analytic %.7f, max 33^3 interpolation %.7f\n",
+                red[0], red[1], red[2], max_analytic, max_interpolation);
+    require(max_analytic < 0.0003 && max_interpolation < 0.0025, "Display ICC reference exceeds the sample tolerance");
+}
+
 int main(int argc, char** argv) {
     try {
         require(argc >= 3 && argc <= 5, "usage: spk_host_codecs resources output-directory [benchmark PNG [quality|0=PNG]]");
+        if (argc == 3 && std::string_view(argv[2]) == "--monitor-icc") {
+            monitor_icc_reference(spkhost::utf8_path(argv[1]));
+            return 0;
+        }
         const auto dir = spkhost::utf8_path(argv[2]); std::filesystem::create_directories(dir);
         if (argc >= 4) {
             std::string error; std::vector<uint8_t> input, icc;
