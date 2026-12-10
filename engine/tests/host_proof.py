@@ -199,6 +199,39 @@ def exercise(host, directory):
           "instant card borders, cancellation, validation and private-session cleanup passed", flush=True)
 
 
+def exercise_export_pipeline(serial, pipeline, directory):
+    source = directory / "pipeline-source.png"
+    write_png(str(source), 97, 63)
+    hello, _ = good(pipeline, "hello")
+    assert hello["export_pipeline"]
+    request = {
+        "source_path": str(source), "format": "tiff16", "color_space": "display-p3",
+        "params": {"auto_exposure": False, "grain_active": False, "halation_active": False, "glare_active": False},
+        "geometry": {"quarterTurns": 1},
+        "adjustments": {"localAdjustments": [
+            {"kind": "radial", "cx": 0.5, "cy": 0.5, "radius": 0.3, "exposure": 0.7},
+        ]},
+        "scene_placement": {"highlight_pull_back": 0, "shadow_pull_back": 0, "region": [0, 0, 1, 1]},
+    }
+    for version in (1, 2):
+        targets = []
+        for mode, host in (("serial", serial), ("pipeline", pipeline)):
+            target = directory / f"{mode}-pv{version}.tif"
+            reply, payload = good(host, "export_frame", {**request, "process_version": version, "path": str(target)})
+            assert not payload and (reply["width"], reply["height"]) == (63, 97), reply
+            targets.append(target)
+        assert tiff_pixels(targets[0]) == tiff_pixels(targets[1]), f"PV{version} pipeline changed export pixels"
+
+    target = directory / "invalid-placement.tif"
+    for host in (serial, pipeline):
+        header, payload = host.call("export_frame", {**request, "scene_placement_side": "right", "path": str(target)})
+        assert not header["ok"] and header["error"]["code"] == "bad_request", header
+        assert "half-frame pair" in header["error"]["message"], header
+        assert not payload and not target.exists()
+    print("proof host: serial and pipeline pixels match for PV1 and PV2; both reject a right-half fit on a single image",
+          flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", required=True)
@@ -211,6 +244,15 @@ def main():
             with tempfile.TemporaryDirectory(prefix="spektralab-proof-") as directory:
                 if local_gpu == "1":
                     exercise(host, Path(directory))
+                    pipeline = Host([args.host, "--resources", args.resources, "--pipeline"])
+                    try:
+                        exercise_export_pipeline(host, pipeline, Path(directory))
+                    finally:
+                        if pipeline.p.poll() is None:
+                            try:
+                                good(pipeline, "shutdown")
+                            finally:
+                                pipeline.p.wait(timeout=20)
                 exercise_local_clipping(host, Path(directory))
                 print(f"proof host: file-size local clipping and TIFF parity passed (local GPU={local_gpu})", flush=True)
         finally:
