@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionState } from '../state/session';
 import type { SettingsStore } from '../state/settings';
+import type { HelloResult } from '@shared/protocol';
 import stockData from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json';
 import { StockCatalog } from '@shared/stocks';
 import { newSidecar } from '@shared/sidecar';
@@ -11,7 +12,9 @@ import { featureGate } from '@shared/params';
 import { CLIPBOARD_GROUPS } from '@shared/clipboard';
 import { newPair } from '@shared/pair';
 
-const fake = vi.hoisted(() => ({ selectFilm: vi.fn(), selectPaper: vi.fn(), setParams: vi.fn(), toggleNoFilm: vi.fn() }));
+const fake = vi.hoisted(() => ({
+  selectFilm: vi.fn(), selectPaper: vi.fn(), setParams: vi.fn(), toggleNoFilm: vi.fn(), setProcessVersion: vi.fn(),
+}));
 vi.mock('../state/session', async () => {
   const { createStore } = await import('zustand/vanilla');
   const { useStore } = await import('zustand');
@@ -20,6 +23,8 @@ vi.mock('../state/session', async () => {
     resetFilmStock: vi.fn(),
   selectFilmStock: fake.selectFilm, selectPrintStock: fake.selectPaper, setParams: fake.setParams,
     toggleNoFilm: fake.toggleNoFilm,
+    canChooseProcessVersion: (s: SessionState) => !!s.engineSession,
+    setProcessVersion: fake.setProcessVersion,
     setEnlarger: fake.setParams, resetEnlarger: vi.fn(), enlargerParams: (s: SessionState) => s.sidecar.params,
     canMakePair: () => false, makePair: vi.fn(),
     copySettings: vi.fn(), pasteSettings: vi.fn(), setGeometry: vi.fn(), setPages: vi.fn(), syncSettings: vi.fn(),
@@ -56,6 +61,7 @@ beforeEach(() => {
   sidecar.params.printStock = 'ilford_multigrade_iv_rc';
   sidecar.params.extendedDynamicRange = true;
   sessionStore.setState({ sidecar, catalog: new StockCatalog(stockData.stocks),
+    hello: null, engineSession: null,
     gate: featureGate(['digital_intermediate', 'scene_latitude_mapping', 'contrast_mask', 'overscan', 'date_imprint']),
     picked: [], selection: null, pair: null, batchExporting: false, clipboard: null, clipboardGroups: [...CLIPBOARD_GROUPS], nativeSize: null,
     view: { fit: true, zoom: 1, cx: 0.5, cy: 0.5 }, canvasPx: { width: 1, height: 1 },
@@ -72,6 +78,22 @@ describe('black-and-white picker behavior', () => {
     await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     return [...document.querySelectorAll('[role=menuitem]')].find((el) => /Don't Apply Film Simulation|不应用胶片模拟/.test(el.textContent ?? ''));
   }
+  it('offers a per-photo linear process when the host supports it', async () => {
+    sessionStore.setState({ selection: '/test/a.ARW', engineSession: 's1',
+      hello: { process_versions: [1, 2] } as HelloResult });
+    await mount();
+    await filmMenu();
+    await click(document.querySelector('[data-testid=linear-process-toggle]')!);
+    expect(fake.setProcessVersion).toHaveBeenCalledWith(2);
+    await act(async () => sessionStore.setState({
+      sidecar: { ...sessionStore.getState().sidecar, processVersion: 2 },
+    }));
+    await filmMenu();
+    const active = document.querySelector('[data-testid=linear-process-toggle]')!;
+    expect(active.textContent).toContain('✓');
+    await click(active);
+    expect(fake.setProcessVersion).toHaveBeenLastCalledWith(1);
+  });
   it('exposes film bypass as a checked film-menu action with an explicit source-view state', async () => {
     sessionStore.setState({ selection: '/test/a.ARW', gate: featureGate([], false, true),
       sidecar: { ...sessionStore.getState().sidecar, noFilm: true } });

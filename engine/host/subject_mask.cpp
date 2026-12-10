@@ -435,7 +435,11 @@ float SubjectMask::sample(double nx, double ny) const noexcept {
 }
 
 SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h,
-                                        const SubjectSource* source) {
+                                        const SubjectSource* source, bool allow_source_matte) {
+    if (allow_source_matte && !rgb && source && source->rgb) {
+        w = source->width;
+        h = source->height;
+    }
     if (w == 0 || h == 0) return SubjectMask{};
     const double scale = std::min(1.0, double(kWorkingLongEdge) / double(std::max(w, h)));
     const uint32_t mw = std::max(1u, uint32_t(std::lround(double(w) * scale)));
@@ -472,10 +476,13 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
         }
     }
 
-    // A source-only pre-render query without ONNX returns empty so the GPU
-    // pre-pass falls back to CPU segmentation on the rendered frame. Degenerate
-    // callers with no rendered frame and no source keep the ellipse fallback.
-    if (rgb == nullptr && source_ready) return SubjectMask{};
+    // PV1's pre-pass leaves the colour matte to its target-linear CPU
+    // fallback. PV2 builds that matte from the stable source before grading.
+    const bool encoded_source = !rgb && source_ready;
+    if (encoded_source) {
+        if (!allow_source_matte) return SubjectMask{};
+        rgb = source->rgb;
+    }
     if (rgb == nullptr || mw < 8 || mh < 8) return ellipse_mask(mw, mh);
 
     const size_t n = size_t(mw) * size_t(mh);
@@ -502,7 +509,11 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
                 for (uint32_t sx = x0; sx < x1; ++sx, row += 3) {
                     for (int c = 0; c < 3; ++c) {
                         const double v = double(row[c]);
-                        if (std::isfinite(v) && v > 0.0) sum[c] += std::min(v, 1.0e6);
+                        if (std::isfinite(v) && v > 0.0) {
+                            sum[c] += encoded_source
+                                ? (v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4))
+                                : std::min(v, 1.0e6);
+                        }
                     }
                 }
             }
@@ -823,18 +834,20 @@ void clear_subject_mask_cache() {
 }
 
 SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,
-                               const std::string& cache_key, const SubjectSource* source) {
-    if (cache_key.empty()) return build_subject_mask_uncached(rgb, w, h, source);
+                               const std::string& cache_key, const SubjectSource* source,
+                               bool allow_source_matte) {
+    if (cache_key.empty()) return build_subject_mask_uncached(rgb, w, h, source, allow_source_matte);
+    const std::string key = allow_source_matte ? cache_key + "|source-matte" : cache_key;
     {
         std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
-        const auto found = g_mask_cache.find(cache_key);
+        const auto found = g_mask_cache.find(key);
         if (found != g_mask_cache.end()) return found->second;
     }
-    SubjectMask mask = build_subject_mask_uncached(rgb, w, h, source);
+    SubjectMask mask = build_subject_mask_uncached(rgb, w, h, source, allow_source_matte);
     if (!mask.sdf.empty()) {
         std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
         if (g_mask_cache.size() >= kMaskCacheEntries) g_mask_cache.clear();
-        g_mask_cache.emplace(cache_key, mask);
+        g_mask_cache.emplace(key, mask);
     }
     return mask;
 }

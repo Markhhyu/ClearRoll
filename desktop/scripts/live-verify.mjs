@@ -109,6 +109,7 @@ function parseArgs(argv) {
   --out <dir>          Output directory for report, measurements & screenshots (default: temp dir)
   --suite <csv|all>    Comma-separated suites: ${ALL_SUITES.join(',')},all (default: smoke)
   --suite installed   Windows package acceptance; requires --exe and --photo <RAW>
+  --suite pv2         Native photo process selection; requires --exe and --photo <RAW>
   --suite layer2-spike   Windows WebView2/Vulkan shader probe; requires --exe,
                         --layer2-spike-host <test host> and --layer2-spike-dir <build output>
   --audit-commit <sha> Git commit SHA recorded in acceptance-measurements.json
@@ -122,6 +123,11 @@ function parseArgs(argv) {
       throw new Error('The installed suite requires Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set(['installed']);
+  } else if (opts.suiteRaw === 'pv2') {
+    if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
+      throw new Error('The pv2 suite requires Windows, --exe and --photo <RAW>.');
+    }
+    opts.suites = new Set(['pv2']);
   } else if (opts.suiteRaw === 'layer2-spike') {
     if (opts.mockWeb || !opts.exe || !opts.layer2SpikeHost || !opts.layer2SpikeDir || process.platform !== 'win32') {
       throw new Error('The layer2-spike suite requires Windows and explicit --exe, --layer2-spike-host and --layer2-spike-dir.');
@@ -579,6 +585,47 @@ async function main() {
       const { runLinearLayer2Probe } = await import('./layer2-linear-probe.mjs');
       await record('Compare linear grade and four masks on three GPU paths', 'layer2-spike', () =>
         runLinearLayer2Probe(page, opts.layer2SpikeHost, opts.layer2SpikeDir, opts.timeoutMs));
+      writeReports();
+      console.log(`\nVerification complete: ${outDir}`);
+      return;
+    }
+
+    if (opts.suites.has('pv2')) {
+      const photo = join(profileDir, `pv2-selection${extname(opts.photo)}`);
+      copyFileSync(resolve(opts.photo), photo);
+      await record('Choose PV2, save and export a RAW', 'pv2', async () => {
+        await page.evaluate(async ({ photo, timeout }) => {
+          const bridge = globalThis.__CLEARROLL_TEST__;
+          await bridge.waitForHostReady(timeout);
+          const beforeOpen = bridge.getState().imageVersion;
+          await bridge.openPaths([photo]);
+          await bridge.waitForRender(beforeOpen, timeout);
+        }, { photo, timeout: opts.timeoutMs });
+        await waitForIdleRender(page, opts.timeoutMs);
+        const picked = await page.evaluate(async (timeout) => {
+          const bridge = globalThis.__CLEARROLL_TEST__;
+          const before = bridge.getState();
+          if (before.frameKind !== 'raw' || before.sidecarVersion.processVersion !== 1) throw new Error('Expected an unedited RAW');
+          const pixelsBefore = bridge.sampleFrameStats();
+          bridge.setProcessVersion(2);
+          const after = await bridge.waitForRender(before.imageVersion, timeout);
+          const pixelsAfter = bridge.sampleFrameStats();
+          if (after.sidecarVersion.processVersion !== 2 || !after.sidecarVersion.processVersionSupported || !pixelsBefore || !pixelsAfter ||
+              pixelsAfter.meanLuma === pixelsBefore.meanLuma) {
+            throw new Error('Selecting PV2 did not present different native pixels');
+          }
+          return { before: pixelsBefore.meanLuma, after: pixelsAfter.meanLuma };
+        }, opts.timeoutMs);
+        await page.waitForFunction(async (image) => {
+          const sidecar = await globalThis.__TAURI_INTERNALS__.invoke('sidecar_load', { image });
+          return sidecar?.processVersion === 2;
+        }, photo, { timeout: opts.timeoutMs });
+        const result = await page.evaluate(
+          (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'tiff', bitDepth: 16 }), exportDir,
+        );
+        if (result.kind !== 'written') throw new Error(`PV2 TIFF export failed: ${JSON.stringify(result)}`);
+        return { ...picked, width: result.width, height: result.height, bytes: checkImageMagic(result.path, 'tiff') };
+      });
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
       return;

@@ -114,6 +114,7 @@ import {
   solveNow,
   toggleCompare,
   toggleNoFilm,
+  setProcessVersion,
   type SoftProofState,
   undo,
   updatePair,
@@ -351,6 +352,7 @@ export interface ClearRollTestBridge {
   selectPrintStock(stock: string): void;
   setFrameBorder(border: string): void;
   toggleNoFilm(): void;
+  setProcessVersion(version: number): void;
   beginGesture(): void;
   setExposure(ev: number): void;
   setFilmExposure(ev: number): void;
@@ -797,6 +799,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     selectPrintStock: (stock) => selectPrintStock(stock),
     setFrameBorder: (border) => setFrameBorder(border),
     toggleNoFilm: () => toggleNoFilm(),
+    setProcessVersion,
     beginGesture: () => beginGesture(),
     setExposure: (ev) => {
       setAdjustments((a) => ({ ...a, enabled: true, exposure: ev }));
