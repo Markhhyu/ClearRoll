@@ -92,6 +92,18 @@
    ```
    窗口标题应为 `ClearRoll`。完整走通并截图放进汇报：**图库导入 RAW（出现缩略图）→ 进编辑改片种/曝光（画面随滑块实时变化）→ 导出得到文件 → 回到图库仍能正常选中该照片**（真机也可配合 `live-verify.mjs --suite all --audit-commit` 收集真实主机渲染的 `acceptance-measurements.json`）。
 
+#### 参数契约与渲染基线
+
+- 修改 `schema/params.schema.json` 后运行 `node scripts/gen-schema.mjs`。用
+  `node scripts/gen-schema.mjs --check` 检查宿主、桌面端、CLI 和协议文档产物。
+- 使用新构建的 Windows 包和 33–45 MP RAW 录制基线。
+
+  ```powershell
+  node desktop/scripts/live-verify.mjs --suite perf --exe <clearroll.exe> --photo <RAW> --out <out-dir>
+  ```
+
+  `report.json` 和 `report.md` 按 live/full 分别记录 P95 与样本数。T1 从渲染请求排程到调用宿主，T2 是宿主执行时间，T3 是调用往返扣除 T2 的时间，含宿主排队与像素传输，T4 从客户端收到结果到画布首次提交绘制。RAW 解码单独统计。`staleDrops` 统计收到后因过期而丢弃的帧。显存和 RSS 报告本次宿主进程的峰值。Mock Web 只能验证 T1、T4 和报告链路。
+
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
 

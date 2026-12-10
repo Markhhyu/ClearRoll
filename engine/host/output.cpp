@@ -14,18 +14,16 @@
 #include "colour.hpp"
 #include "json.hpp"
 #include "platform.hpp"
-
+#include "params_schema_generated.hpp"
 
 namespace spkhost {
 
 std::string engine_space_name(const std::string& wire) {
     std::string w;
     for (char c : wire) w.push_back(char(std::tolower(static_cast<unsigned char>(c))));
-    if (w == "srgb") return "sRGB";
-    if (w == "display-p3" || w == "display p3" || w == "p3") return "Display P3";
-    if (w == "prophoto" || w == "prophoto rgb" || w == "romm") return "ProPhoto RGB";
-    if (w == "adobe-rgb" || w == "adobe rgb (1998)") return "Adobe RGB (1998)";
-    if (w == "rec2020" || w == "bt2020" || w == "itu-r bt.2020") return "ITU-R BT.2020";
+    for (const auto& name : spk::param_schema::targetColorAliases) {
+        if (w == name.wire) return std::string(name.engine);
+    }
     return {};
 }
 

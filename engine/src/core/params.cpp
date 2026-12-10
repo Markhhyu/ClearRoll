@@ -7,6 +7,7 @@
 #include "silver_spectra.hpp"
 #include "spectral.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -24,6 +25,8 @@ constexpr FieldType S = FieldType::Str;
 constexpr FieldType I = FieldType::Int;
 constexpr Layer SHOOT = Layer::Shoot;
 constexpr Layer PRINT = Layer::Print;
+
+constexpr Layer schema_layer(std::string_view name) { return name == "print" ? PRINT : SHOOT; }
 
 // service/schema.py::LIVE_MUTABLE -- deliberately short. API-SPEC §1 verified
 // these three specifically; everything else gets a rebuild, which measured
@@ -43,8 +46,8 @@ bool is_live(const char* name) {
 }
 
 const SchemaField kFields[] = {
-    {"film_stock",               "film.info.stock",                       S, SHOOT, false, 0, 0, false},
-    {"print_stock",              "print.info.stock",                      S, PRINT, false, 0, 0, false},
+    {param_schema::filmStockWire, param_schema::filmStockPath, S, schema_layer(param_schema::filmStockLayer), false, 0, 0, false},
+    {param_schema::printStockWire, param_schema::printStockPath, S, schema_layer(param_schema::printStockLayer), false, 0, 0, false},
     {"exposure_compensation_ev", "camera.exposure_compensation_ev",       F, SHOOT, true, -8.0, 8.0, false},
     {"exposure_time_s",          "camera.exposure_time_s",                F, SHOOT, true, 0.0, 3600.0, false},
     {"auto_exposure",            "camera.auto_exposure",                  B, SHOOT, false, 0, 0, false},
@@ -54,7 +57,7 @@ const SchemaField kFields[] = {
     {"auto_exposure_method",     "camera.auto_exposure_method",           S, SHOOT, false, 0, 0, false},
     {"exposure_baseline_ev",     "camera.exposure_baseline_ev",           F, SHOOT, true, -64.0, 64.0, false},
     {"film_format_mm",           "camera.film_format_mm",                 F, SHOOT, true, 4.0, 200.0, false},
-    {"lens_blur_um",             "camera.lens_blur_um",                   F, SHOOT, true, 0.0, 200.0, false},
+    {param_schema::lensBlurUmWire, param_schema::lensBlurUmPath, F, schema_layer(param_schema::lensBlurUmLayer), true, param_schema::lensBlurUmRange[0], param_schema::lensBlurUmRange[1], false},
     {"halation_active",          "film_render.halation.active",           B, SHOOT, false, 0, 0, false},
     {"halation_amount",          "film_render.halation.halation_amount",  F, SHOOT, true, 0.0, 4.0, false},
     {"halation_boost_ev",        "film_render.halation.boost_ev",         F, SHOOT, true, 0.0, 8.0, false},
@@ -68,7 +71,7 @@ const SchemaField kFields[] = {
     {"grain_sublayers_active",   "film_render.grain.sublayers_active",    B, SHOOT, false, 0, 0, false},
     {"dir_couplers_active",      "film_render.dir_couplers.active",       B, SHOOT, false, 0, 0, false},
 {"dir_couplers_amount",      "film_render.dir_couplers.amount",       F, SHOOT, true, 0.0, kMaxDirCouplersAmount, false},
-    {"density_curve_gamma",      "film_render.density_curve_gamma",       F, SHOOT, true, 0.2, 4.0, false},
+    {param_schema::densityCurveGammaWire, param_schema::densityCurveGammaPath, F, schema_layer(param_schema::densityCurveGammaLayer), true, param_schema::densityCurveGammaRange[0], param_schema::densityCurveGammaRange[1], false},
     {"input_color_space",        "io.input_color_space",                  S, SHOOT, false, 0, 0, false},
     {"input_cctf_decoding",      "io.input_cctf_decoding",                B, SHOOT, false, 0, 0, false},
     {"geometry_crop_x",          "io.geometry.crop_x",                    F, SHOOT, true, 0.0, 1.0, false},
@@ -90,7 +93,7 @@ const SchemaField kFields[] = {
     {"glare_active",             "print_render.glare.active",             B, PRINT, false, 0, 0, false},
     {"scanner_white_correction", "scanner.white_correction",              B, PRINT, false, 0, 0, false},
     {"scanner_black_correction", "scanner.black_correction",              B, PRINT, false, 0, 0, false},
-    {"scanner_lens_blur",        "scanner.lens_blur",                     F, PRINT, true, 0.0, 20.0, false},
+    {param_schema::scannerLensBlurWire, param_schema::scannerLensBlurPath, F, schema_layer(param_schema::scannerLensBlurLayer), true, param_schema::scannerLensBlurRange[0], param_schema::scannerLensBlurRange[1], false},
     // The scan's unsharp mask, made visible (the audit's M-3). The engine keeps
     // the reference's defaults (0.7 px, 0.7), so parity is unchanged; the
     // product sends 0 by default (no hidden digital sharpening) and the UI
@@ -291,11 +294,11 @@ const SchemaField kFields[] = {
     // Phase 3 industry-ceiling physics & calibration fields (immediately before preview_long_edge).
     {"enlarger_callier_q",       "enlarger.callier_q",                    F, PRINT, true, 1.0, 1.6, false},
     {"bw_silver_tone",           "print_render.bw_silver_tone",           S, PRINT, false, 0, 0, false},
-    {"camera_ssf_profile",       "camera.ssf_profile",                    S, SHOOT, false, 0, 0, false},
+    {param_schema::cameraSsfProfileWire, param_schema::cameraSsfProfilePath, S, schema_layer(param_schema::cameraSsfProfileLayer), false, 0, 0, false},
     {"fuji_fourth_layer",        "film_render.fuji_fourth_layer",         S, SHOOT, false, 0, 0, false},
     {"grain_model",              "film_render.grain.model",               S, SHOOT, false, 0, 0, false},
-    {"scanner_model",            "scanner.model",                         S, PRINT, false, 0, 0, false},
-    {"scanner_amount",           "scanner.amount",                        F, PRINT, true, 0.0, 1.0, false},
+    {param_schema::scannerModelWire, param_schema::scannerModelPath, S, schema_layer(param_schema::scannerModelLayer), false, 0, 0, false},
+    {param_schema::scannerAmountWire, param_schema::scannerAmountPath, F, schema_layer(param_schema::scannerAmountLayer), true, param_schema::scannerAmountRange[0], param_schema::scannerAmountRange[1], false},
     // The app's *preview resolution*: the `live` tier's long edge, and so the
     // size every interactive edit renders at. PRINT layer, because it is a
     // decision about the canvas rather than about the film -- but it is one of
@@ -525,7 +528,8 @@ bool is_known_grain_model(const std::string& model) {
 }
 
 bool is_known_scanner_model(const std::string& model) {
-    return model == "off" || model == "noritsu_hs1800" || model == "frontier_sp3000";
+    const auto& models = param_schema::scannerModel;
+    return std::find(models.begin(), models.end(), model) != models.end();
 }
 
 bool is_known_scene_latitude_norm(const std::string& norm) {

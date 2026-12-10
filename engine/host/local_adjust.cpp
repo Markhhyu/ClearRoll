@@ -1,6 +1,7 @@
 // local_adjust.cpp -- masked local grades (see local_adjust.hpp).
 
 #include "local_adjust.hpp"
+#include "params_schema_generated.hpp"
 #include "subject_mask.hpp"
 
 #include <algorithm>
@@ -452,27 +453,16 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
         LocalLayer layer;
         const std::string name = "localAdjustments[" + std::to_string(i) + "]";
         const Json& kind = raw.at("kind");
-        if (kind.is_string()) {
-            const std::string& text = kind.as_string();
-            if (text == "linear") layer.kind = 0;
-            else if (text == "radial") layer.kind = 1;
-            else if (text == "subject") layer.kind = 2;
-            else if (text == "brush") layer.kind = 3;
-            else {
-                error = name + ".kind must be 'linear', 'radial', 'subject' or 'brush'";
-                return false;
-            }
-        } else if (kind.is_number()) {
-            const int number = kind.as_int();
-            if (number < 0 || number > 3) {
-                error = name + ".kind must be 'linear', 'radial', 'subject' or 'brush'";
-                return false;
-            }
-            layer.kind = number;
-        } else {
-            error = name + ".kind must be 'linear', 'radial', 'subject' or 'brush'";
+        const auto& kinds = spk::param_schema::localMaskKind;
+        const auto match = std::find_if(kinds.begin(), kinds.end(), [&](const auto& entry) {
+            if (kind.is_string()) return entry.name == kind.as_string();
+            return kind.is_number() && entry.code == kind.as_int();
+        });
+        if (match == kinds.end()) {
+            error = name + ".kind is unsupported";
             return false;
         }
+        layer.kind = match->code;
         layer.x0 = number_field(raw, "x0", 0.5, -1.0, 2.0, error, name.c_str());
         layer.y0 = number_field(raw, "y0", 0.0, -1.0, 2.0, error, name.c_str());
         layer.x1 = number_field(raw, "x1", 0.5, -1.0, 2.0, error, name.c_str());

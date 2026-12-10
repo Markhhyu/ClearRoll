@@ -1,6 +1,8 @@
 // telemetry.ts — lightweight runtime telemetry for render timing, renderer
 // backend, GPU histogram usage, and errors observed under CLARROLL_TEST_BRIDGE=1.
 
+import type { RenderTrace } from '@shared/protocol';
+
 export interface RendererTelemetry {
   backend: 'webgpu' | 'webgl2';
   displayPrecision: 'float16' | 'unorm8';
@@ -18,6 +20,13 @@ export interface RenderTelemetryEvent {
   reprinted: boolean;
   requestMs: number;
   at: number;
+  traceId: string;
+  status: 'ready' | 'stale' | 'presented';
+  schedule_ms: number;
+  engine_ms?: number;
+  transport_ms?: number;
+  present_ms?: number;
+  engine_stages_ms?: RenderTrace['stages'];
 }
 
 export interface RuntimeErrorEvent {
@@ -33,6 +42,8 @@ export interface TelemetrySnapshot {
   cpuHistogramCount: number;
   canvasDrawCount: number;
   renderCount: number;
+  staleDrops: number;
+  decodeMs: number[];
   recentRenders: RenderTelemetryEvent[];
   errorCount: number;
   recentErrors: RuntimeErrorEvent[];
@@ -49,6 +60,10 @@ let gpuHistogramCount = 0;
 let cpuHistogramCount = 0;
 let canvasDrawCount = 0;
 let renderCount = 0;
+let traceSequence = 0;
+let staleDrops = 0;
+let decodeMs: number[] = [];
+let frameTraces = new WeakMap<object, { event: RenderTelemetryEvent; received: number }>();
 let recentRenders: RenderTelemetryEvent[] = [];
 let errorCount = 0;
 let recentErrors: RuntimeErrorEvent[] = [];
@@ -111,12 +126,32 @@ export function recordCanvasDraw(): void {
   canvasDrawCount += 1;
 }
 
-export function recordRender(event: RenderTelemetryEvent): void {
+export function nextRenderTraceId(): string {
+  return `view-${++traceSequence}`;
+}
+
+export function recordDecode(ms: number | undefined): void {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return;
+  decodeMs.push(ms);
+  if (decodeMs.length > MAX_RECENT_RENDERS) decodeMs.shift();
+}
+
+export function recordRender(event: RenderTelemetryEvent, frame: object, received: number): void {
+  frameTraces.set(frame, { event, received });
   renderCount += 1;
   recentRenders.push(event);
   if (recentRenders.length > MAX_RECENT_RENDERS) {
     recentRenders = recentRenders.slice(recentRenders.length - MAX_RECENT_RENDERS);
   }
+}
+
+export function finishRender(frame: object, outcome: 'stale' | 'presented'): void {
+  const trace = frameTraces.get(frame);
+  if (!trace) return;
+  frameTraces.delete(frame);
+  trace.event.status = outcome;
+  if (outcome === 'stale') staleDrops += 1;
+  else trace.event.present_ms = performance.now() - trace.received;
 }
 
 export function recordRuntimeError(kind: RuntimeErrorEvent['kind'], message: string): void {
@@ -140,7 +175,9 @@ export function getTelemetrySnapshot(): TelemetrySnapshot {
     cpuHistogramCount,
     canvasDrawCount,
     renderCount,
-    recentRenders: recentRenders.slice(),
+    staleDrops,
+    decodeMs: decodeMs.slice(),
+    recentRenders: recentRenders.map((event) => ({ ...event })),
     errorCount,
     recentErrors: recentErrors.slice(),
   };
@@ -153,6 +190,9 @@ export function resetTelemetryForTest(): void {
   cpuHistogramCount = 0;
   canvasDrawCount = 0;
   renderCount = 0;
+  staleDrops = 0;
+  decodeMs = [];
+  frameTraces = new WeakMap();
   recentRenders = [];
   errorCount = 0;
   recentErrors = [];

@@ -10,7 +10,7 @@ import type { Adjustments } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { HalfFramePair } from '@shared/pair';
-import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RetouchApplyResult, RetouchSyncResult, TargetColorSpace, Tier, WireParams } from '@shared/protocol';
+import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RenderTrace, RetouchApplyResult, RetouchSyncResult, TargetColorSpace, Tier, WireParams } from '@shared/protocol';
 
 /** The one error a port call throws: the host's code, for callers to branch on. */
 export class HostCallError extends Error {
@@ -38,6 +38,7 @@ export interface RenderViewOptions {
   readonly display: DisplaySpace;
   /** Bumped by the caller; a reply with another generation is dropped. */
   readonly generation: number;
+  readonly trace_id?: string;
   readonly long_edge?: number;
   readonly source_geometry?: Geometry;
   readonly params?: WireParams;
@@ -56,6 +57,7 @@ export interface RenderReply extends HostImage {
   readonly ms: number;
   readonly proofStats?: ProofStats;
   readonly proofColorSpace?: string;
+  readonly trace?: RenderTrace;
 }
 
 /**

@@ -17,6 +17,8 @@ it('includes sanitized render pool, packs, and frontend telemetry in privacy-saf
     cpuHistogramCount: 0,
     canvasDrawCount: 10,
     renderCount: 2,
+    staleDrops: 0,
+    decodeMs: [],
     recentRenders: [],
     errorCount: 1,
     recentErrors: [{ kind: 'pageerror', message: 'failed on D:/secret/photo.ARW', at: 123 }],

@@ -12,6 +12,8 @@
 // written by the macOS app opens here and the other way round.
 
 import { tz } from '../i18n';
+import { CAMERA_SSF_PROFILES, PARAMETERS, SCANNER_MODELS } from './params.generated.ts';
+export { CAMERA_SSF_PROFILES, SCANNER_MODELS } from './params.generated.ts';
 import type { StockCatalog } from './stocks.ts';
 import { dateCamera, dateEffective, datePrints, dateScale, edgeEffective, edgeFormat, filmFormatForWire } from './filmEdge.ts';
 
@@ -233,10 +235,10 @@ export function cameraFilterLabel(value: string): string {
 }
 
 /** Taking-lens diffraction and the scanner's own blur, in µm. */
-export const LENS_BLUR_RANGE: [number, number] = [0, 200];
+export const LENS_BLUR_RANGE: [number, number] = [...PARAMETERS.lensBlurUm.range];
 export const ENLARGER_BLUR_RANGE: [number, number] = [0, 10];
-export const SCANNER_BLUR_RANGE: [number, number] = [0, 20];
-export const DENSITY_GAMMA_RANGE: [number, number] = [0.2, 4];
+export const SCANNER_BLUR_RANGE: [number, number] = [...PARAMETERS.scannerLensBlur.range];
+export const DENSITY_GAMMA_RANGE: [number, number] = [...PARAMETERS.densityCurveGamma.range];
 
 /** Dichroic enlarger filter head families (`custom` analytical or measured sets). */
 export const ENLARGER_DICHROICS = ['custom', 'durst_digital_light', 'edmund_optics', 'thorlabs'] as const;
@@ -298,20 +300,6 @@ export function bwSilverToneLabel(value: string): string {
   }
 }
 
-export const CAMERA_SSF_PROFILES = [
-  'off',
-  'auto',
-  'sony_a7m4',
-  'sony_a7r2',
-  'canon_5d_mk2',
-  'canon_r5',
-  'nikon_d810',
-  'nikon_z7',
-  'fujifilm_xt4',
-  'leica_m11',
-  'panasonic_s1h',
-  'arri_alexa',
-] as const;
 export type CameraSsfProfile = (typeof CAMERA_SSF_PROFILES)[number];
 export function cameraSsfProfileLabel(value: string): string {
   switch (value) {
@@ -349,9 +337,8 @@ export function grainModelLabel(value: string): string {
   }
 }
 
-export const SCANNER_MODELS = ['off', 'noritsu_hs1800', 'frontier_sp3000'] as const;
 export type ScannerModel = (typeof SCANNER_MODELS)[number];
-export const SCANNER_AMOUNT_RANGE: [number, number] = [0, 1];
+export const SCANNER_AMOUNT_RANGE: [number, number] = [...PARAMETERS.scannerAmount.range];
 export function scannerModelLabel(value: string): string {
   switch (value) {
     case 'noritsu_hs1800': return tz('Noritsu HS-1800 (modeled)', '诺日士 HS-1800（物理建模）');
@@ -668,8 +655,8 @@ export interface FilmParams {
 }
 
 export const FILM_PARAMS_DEFAULT: FilmParams = {
-  filmStock: 'kodak_portra_400',
-  printStock: 'kodak_portra_endura',
+  filmStock: PARAMETERS.filmStock.default,
+  printStock: PARAMETERS.printStock.default,
   exposureCompensationEV: 0,
   exposureBaselineEV: 0,
   exposureTimeS: 0,
@@ -697,14 +684,14 @@ export const FILM_PARAMS_DEFAULT: FilmParams = {
   decodeCurve: DECODE_CURVE_IDENTITY,
   decodeCurveText: '',
   filmSeed: 0,
-  lensBlurUm: 0,
-  densityCurveGamma: 1,
+  lensBlurUm: PARAMETERS.lensBlurUm.default,
+  densityCurveGamma: PARAMETERS.densityCurveGamma.default,
   scannerWhiteCorrection: false,
   scanUnsharpSigma: 0.7,
   scanUnsharpAmount: 0,
   halationRenormalize: false,
   scannerBlackCorrection: false,
-  scannerLensBlur: 0,
+  scannerLensBlur: PARAMETERS.scannerLensBlur.default,
   enlargerLensBlur: 0,
   enlargerDichroics: 'custom',
   paperSurface: 'off',
@@ -713,11 +700,11 @@ export const FILM_PARAMS_DEFAULT: FilmParams = {
   halationBaseMaterial: 'auto',
   enlargerCallierQ: 1.0,
   bwSilverTone: 'neutral',
-  cameraSsfProfile: 'off',
+  cameraSsfProfile: PARAMETERS.cameraSsfProfile.default,
   fujiFourthLayer: 'auto',
   grainModel: 'physical_layers',
-  scannerModel: 'off',
-  scannerAmount: 1,
+  scannerModel: PARAMETERS.scannerModel.default,
+  scannerAmount: PARAMETERS.scannerAmount.default,
   overscanCarrier: 'none',
   development: DEVELOPMENT_DEFAULT,
   contrastMask: CONTRAST_MASK_DEFAULT,
@@ -988,8 +975,8 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
   const di = gate.digitalIntermediate && p.digitalIntermediate;
   const placement = p.placementIsRight ? p.sceneLatitudeOther : p.sceneLatitude;
   const f: WireField[] = [
-    { name: 'film_stock', value: p.filmStock, layer: 'shoot' },
-    { name: 'print_stock', value: p.printStock, layer: 'print' },
+    { name: PARAMETERS.filmStock.wire, value: p.filmStock, layer: PARAMETERS.filmStock.layer },
+    { name: PARAMETERS.printStock.wire, value: p.printStock, layer: PARAMETERS.printStock.layer },
     { name: 'exposure_compensation_ev', value: p.exposureCompensationEV, layer: 'shoot' },
     { name: 'exposure_baseline_ev', value: p.exposureBaselineEV, layer: 'shoot' },
     { name: 'exposure_time_s', value: p.exposureTimeS, layer: 'shoot' },
@@ -1034,15 +1021,15 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
     { name: 'lens_loca_highlight_gate', value: p.lensCharacter.locaHighlightGate, layer: 'shoot' },
     { name: 'scene_curve', value: p.decodeCurveText, layer: 'shoot' },
     { name: 'grain_seed', value: clamp(Math.round(p.filmSeed), 0, 2147483647), layer: 'shoot' },
-    { name: 'lens_blur_um', value: clamp(p.lensBlurUm, LENS_BLUR_RANGE[0], LENS_BLUR_RANGE[1]), layer: 'shoot' },
-    { name: 'density_curve_gamma', value: clamp(p.densityCurveGamma, DENSITY_GAMMA_RANGE[0], DENSITY_GAMMA_RANGE[1]), layer: 'shoot' },
+    { name: PARAMETERS.lensBlurUm.wire, value: clamp(p.lensBlurUm, LENS_BLUR_RANGE[0], LENS_BLUR_RANGE[1]), layer: PARAMETERS.lensBlurUm.layer },
+    { name: PARAMETERS.densityCurveGamma.wire, value: clamp(p.densityCurveGamma, DENSITY_GAMMA_RANGE[0], DENSITY_GAMMA_RANGE[1]), layer: PARAMETERS.densityCurveGamma.layer },
     { name: 'overscan_carrier', value: p.overscanCarrier, layer: 'shoot' },
     { name: 'scanner_white_correction', value: p.scannerWhiteCorrection, layer: 'print' },
     { name: 'halation_renormalize', value: p.halationRenormalize, layer: 'shoot' },
     { name: 'scanner_unsharp_sigma', value: clamp(p.scanUnsharpSigma, 0, 5), layer: 'print' },
     { name: 'scanner_unsharp_amount', value: clamp(p.scanUnsharpAmount, 0, 2), layer: 'print' },
     { name: 'scanner_black_correction', value: p.scannerBlackCorrection, layer: 'print' },
-    { name: 'scanner_lens_blur', value: clamp(p.scannerLensBlur, SCANNER_BLUR_RANGE[0], SCANNER_BLUR_RANGE[1]), layer: 'print' },
+    { name: PARAMETERS.scannerLensBlur.wire, value: clamp(p.scannerLensBlur, SCANNER_BLUR_RANGE[0], SCANNER_BLUR_RANGE[1]), layer: PARAMETERS.scannerLensBlur.layer },
     { name: 'enlarger_lens_blur', value: clamp(p.enlargerLensBlur, ENLARGER_BLUR_RANGE[0], ENLARGER_BLUR_RANGE[1]), layer: 'print' },
     { name: 'enlarger_dichroics', value: p.enlargerDichroics, layer: 'print' },
     { name: 'paper_surface', value: p.paperSurface, layer: 'print' },
@@ -1051,11 +1038,11 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
     { name: 'halation_base_material', value: p.halationBaseMaterial, layer: 'shoot' },
     { name: 'enlarger_callier_q', value: clamp(p.enlargerCallierQ, ENLARGER_CALLIER_Q_RANGE[0], ENLARGER_CALLIER_Q_RANGE[1]), layer: 'print' },
     { name: 'bw_silver_tone', value: p.bwSilverTone, layer: 'print' },
-    { name: 'camera_ssf_profile', value: p.cameraSsfProfile, layer: 'shoot' },
+    { name: PARAMETERS.cameraSsfProfile.wire, value: p.cameraSsfProfile, layer: PARAMETERS.cameraSsfProfile.layer },
     { name: 'fuji_fourth_layer', value: p.fujiFourthLayer, layer: 'shoot' },
     { name: 'grain_model', value: p.grainModel, layer: 'shoot' },
-    { name: 'scanner_model', value: p.scannerModel, layer: 'print' },
-    { name: 'scanner_amount', value: clamp(p.scannerAmount, SCANNER_AMOUNT_RANGE[0], SCANNER_AMOUNT_RANGE[1]), layer: 'print' },
+    { name: PARAMETERS.scannerModel.wire, value: p.scannerModel, layer: PARAMETERS.scannerModel.layer },
+    { name: PARAMETERS.scannerAmount.wire, value: clamp(p.scannerAmount, SCANNER_AMOUNT_RANGE[0], SCANNER_AMOUNT_RANGE[1]), layer: PARAMETERS.scannerAmount.layer },
   );
   if (gate.contrastMask) {
     f.push(

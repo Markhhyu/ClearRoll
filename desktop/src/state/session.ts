@@ -77,7 +77,7 @@ import { createMaskActions, MASK_INITIAL, type MaskState } from './masks';
 import { createFrameOpenLifecycle, readFrameDraft } from './frameOpen';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
 import { createHistoryActions, markUndoBoundary, resetUndoCoalescing, type HistoryActions, type UndoEntry } from './history';
-import { recordRender } from './telemetry';
+import { finishRender, nextRenderTraceId, recordDecode, recordRender } from './telemetry';
 export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
@@ -525,7 +525,8 @@ function noteFirstViewCommitted(sid: string, width: number, height: number, rend
 /** Called after WebGL accepts the first draw. This is submission, not a
  * monitor presentation timestamp; it includes host/transport and UI delays.
  */
-export function notePreviewDrawn() {
+export function notePreviewDrawn(showingPrint = true) {
+  if (showingPrint && frameImages.print) finishRender(frameImages.print, 'presented');
   const trace = openTrace;
   if (trace && trace.generation === frameOpen.current && trace.visibleAt !== undefined && !trace.visibleDrawn) {
     trace.visibleDrawn = true;
@@ -697,7 +698,7 @@ export function toggleSoftProof() {
   setSoftProof({ enabled: !get().softProof.enabled });
 }
 
-async function renderForView(sid: string, tier: 'live' | 'full', gen: number, reprint = false,
+async function renderForView(sid: string, tier: 'live' | 'full', gen: number, scheduledAt: number, reprint = false,
                              longEdgeOverride?: number) {
   const s = get();
   if (s.sidecar.noFilm && (s.pair || !s.gate.noFilm || !hostViews()))
@@ -711,19 +712,27 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
     fullDescriptor ? displayCacheKey(fullDescriptor) : keyTask,
     tier === 'full' && !s.pair && s.selection ? displayCacheKey(cameraDescriptor(s.selection)) : null]);
   if (gen !== renderScheduler.current || get().engineSession !== sid) throw new Error('Superseded display request');
-  const renderStarted = performance.now();
+  const traceId = nextRenderTraceId();
   const bypassFilm = effectiveNoFilm(s);
   const edge = longEdgeOverride ?? viewLongEdge(s);
   const softProofActive = s.softProof.enabled && !!s.hello?.view_options?.includes('export_intent');
-  const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments,
+  const renderStarted = performance.now();
+  const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments, trace_id: traceId,
     ...(bypassFilm ? { no_film: true } : {}),
     ...(softProofActive ? { export_intent: true, color_space: s.softProof.targetColorSpace } : {}),
     geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT,
     display: s.displaySpace, generation: gen, long_edge: edge,
     format: softProofActive ? 'rgba8' : viewFormatFor(s, tier, edge) });
-  const requestMs = Math.round(performance.now() - renderStarted);
-  recordRender({ tier, width: image.width, height: image.height, format: image.format, ms: image.ms, reprinted: image.reprinted, requestMs, at: Date.now() });
+  const received = performance.now();
+  const requestMs = Math.round(received - renderStarted);
+  const trace = image.trace;
+  recordRender({
+    tier, width: image.width, height: image.height, format: image.format, ms: image.ms,
+    reprinted: image.reprinted, requestMs, at: Date.now(), traceId, status: 'ready',
+    schedule_ms: renderStarted - scheduledAt,
+    ...(trace ? { engine_ms: trace.engineMs, transport_ms: trace.transportMs, engine_stages_ms: trace.stages } : {}),
+  }, image, received);
   if (tier === 'full') {
     platform().log('info', `session: render_view full ${image.width}x${image.height} request ${requestMs} ms`);
   } else if (requestMs >= 1000) {
@@ -793,8 +802,11 @@ function subjectDetectionKey(sid: string, s: Pick<SessionState, 'sidecar' | 'gat
   return `${sid}|${JSON.stringify(geometry)}`;
 }
 
-export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}): Promise<void> {
+let printScheduledAt = 0;
+
+export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}, scheduledAt = performance.now()): Promise<void> {
   pendingPrintOpts = opts;
+  printScheduledAt = scheduledAt;
   if (opts.full === false) commitFullPending = false;
   renderScheduler.invalidate();
   renderScheduler.clearFull();
@@ -812,6 +824,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       const gen = renderScheduler.current;
       attemptedGen = gen;
       const reqOpts = pendingPrintOpts;
+      const scheduledAt = printScheduledAt;
       lastReqOpts = reqOpts;
       const current = get();
       if (current.engineSession !== sid) return;
@@ -882,8 +895,9 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       if (detectingSubject) {
         set({ subjectDetecting: true, status: tz('Detecting subject…', '正在识别主体…') });
       }
-      const r = await renderForView(sid, detail ? 'full' : 'live', gen, reprint, detail ? edge : reqOpts.longEdge);
+      const r = await renderForView(sid, detail ? 'full' : 'live', gen, scheduledAt, reprint, detail ? edge : reqOpts.longEdge);
       if (get().engineSession !== sid) {
+        finishRender(r, 'stale');
         if (get().subjectDetecting) set({ subjectDetecting: false });
         return;
       }
@@ -903,6 +917,8 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
         }
         if (s.pair) notePairExposure(get());
         else await refreshExposureReading(gen);
+      } else {
+        finishRender(r, 'stale');
       }
       if (gen === renderScheduler.current) break;
     }
@@ -916,7 +932,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
     // An obsolete failure must neither overwrite the new frame's status nor
     // lose an edit which arrived while that failed request was in flight.
     if ((attemptedGen !== renderScheduler.current || get().engineSession !== sid) && get().engineSession && !get().batchExporting)
-      void requestPrint(pendingPrintOpts);
+      void requestPrint(pendingPrintOpts, printScheduledAt);
   }
   if (await resolvePendingPlacement()) return;
   const shouldScheduleFull = commitFullPending || lastReqOpts.full !== false || detailedGeneration === renderScheduler.current;
@@ -1006,10 +1022,11 @@ function scheduleFull() {
   renderScheduler.clearFull();
   // An export run renders the frame itself, at the file's own resolution.
   if (get().batchExporting) return;
-  renderScheduler.scheduleFull((gen) => void renderFull(gen));
+  const scheduledAt = performance.now();
+  renderScheduler.scheduleFull((gen) => void renderFull(gen, scheduledAt));
 }
 
-async function renderFull(gen: number) {
+async function renderFull(gen: number, scheduledAt = performance.now()) {
   const s = get();
   const sid = s.engineSession;
   if (!sid || renderScheduler.inFlight || s.redecoding || gen !== renderScheduler.current || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
@@ -1032,9 +1049,11 @@ async function renderFull(gen: number) {
   foregroundWork();
   try {
     const t0 = performance.now();
-    const r = await renderForView(sid, 'full', gen);
-    // Dropped when the generation, selection or session moved (ARCHITECTURE §7.3).
-    if (gen !== renderScheduler.current || get().engineSession !== sid) return;
+    const r = await renderForView(sid, 'full', gen, scheduledAt);
+    if (gen !== renderScheduler.current || get().engineSession !== sid) {
+      finishRender(r, 'stale');
+      return;
+    }
     frameImages.print = r;
     platform().log('info', `session: full render ${r.width}x${r.height} landed in ${Math.round(performance.now() - t0)} ms`);
     set({ imageVersion: get().imageVersion + 1, badge: 'full' });
@@ -1046,7 +1065,7 @@ async function renderFull(gen: number) {
     renderScheduler.inFlight = false;
     resumePreviewsWhenIdle();
     if (gen !== renderScheduler.current && get().engineSession && !get().batchExporting) {
-      void requestPrint(pendingPrintOpts);
+      void requestPrint(pendingPrintOpts, printScheduledAt);
     }
   }
 }
@@ -1483,6 +1502,7 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   try {
     const r = await hostPort().redecode(sid, wire);
     if (gen !== redecodeGen || get().engineSession !== sid) return;
+    recordDecode(r.timings_ms?.decode);
     sentDecode = key;
     detectedSubjectKeys.clear();
     set({
@@ -2524,6 +2544,7 @@ async function develop(path: string, gen: number) {
       await hostPort().close(r.session).catch(() => {});
       return;
     }
+    recordDecode(r.timings_ms?.decode);
     sentParams = params;
     sentPair = openingPair ? JSON.stringify(pairWithMeterReadings(openingPair, openingPair, r.pair_info, params.autoExposureMethod)) : null;
     if (openingPair) adoptPairMeterReadings(openingPair, r.pair_info, params.autoExposureMethod);

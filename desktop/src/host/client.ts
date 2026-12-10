@@ -13,14 +13,16 @@ import type {
   HostState,
   ImageInfo,
   OpenResult,
-  PairInfo,
   ParamsSchema,
   PrefetchItem,
   ProbeResult,
   ProofStats,
   RenderProofResult,
+  RenderTrace,
+  RenderViewResult,
   RetouchApplyResult,
   RetouchSyncResult,
+  OutputFormat,
   TargetColorSpace,
   Tier,
   WireParams,
@@ -44,6 +46,7 @@ export interface RenderReply extends RgbaImage {
   ms: number;
   proofStats?: ProofStats;
   proofColorSpace?: string;
+  trace?: RenderTrace;
 }
 
 export interface ProofReply extends RgbaImage {
@@ -174,6 +177,7 @@ export class Host {
   async renderView(session: string, tier: Tier, opts: {
     adjustments: Adjustments; geometry: Geometry; display: 'srgb' | 'display-p3'; generation: number; long_edge?: number;
     source_geometry?: Geometry;
+    trace_id?: string;
     params?: WireParams;
     progress_id?: string;
     no_film?: boolean;
@@ -181,6 +185,7 @@ export class Host {
     export_intent?: boolean;
     color_space?: TargetColorSpace;
   }): Promise<RenderReply> {
+    const t0 = performance.now();
     const snapshot = structuredClone(opts);
     const state = this.cachedReadyState ?? await this.transport.state();
     if (state.phase === 'ready') this.cachedReadyState = state;
@@ -192,21 +197,18 @@ export class Host {
     const format: 'rgba8' | 'rgba16' = snapshot.export_intent || snapshot.format === 'rgba8'
       ? 'rgba8'
       : supports16 ? 'rgba16' : 'rgba8';
-    const t0 = performance.now();
-    const r = await this.call<{
-      image: ImageInfo;
-      tier: Tier;
-      print_cached: boolean;
-      generation: number;
-      pair_info?: PairInfo;
-      proof_stats?: ProofStats;
-      proof_color_space?: string;
-    }>(
+    const r = await this.call<RenderViewResult>(
       'render_view', { session, tier, ...snapshot, adjustments: wireAdjustments(snapshot.adjustments), format },
       tier === 'full' ? 900_000 : 180_000,
     );
     if (r.result.generation !== snapshot.generation) throw new HostCallError('render_view', 'internal', 'view generation mismatch');
     const image = r.result.image;
+    const ms = performance.now() - t0;
+    const engineMs = r.result.timings_ms?.total;
+    const trace: RenderTrace | undefined = snapshot.trace_id && snapshot.trace_id === r.result.trace_id
+      && typeof engineMs === 'number' && Number.isFinite(engineMs) && engineMs >= 0
+      ? { id: snapshot.trace_id, engineMs, transportMs: Math.max(0, ms - engineMs), stages: r.result.trace_stages_ms ?? {} }
+      : undefined;
     return {
       ...displayImage(image, r.payload),
       processedGeometry: snapshot.geometry,
@@ -214,7 +216,8 @@ export class Host {
       nativeSize: image.source_width && image.source_height ? { width: image.source_width, height: image.source_height } : undefined,
       tier: r.result.tier,
       reprinted: r.result.print_cached,
-      ms: performance.now() - t0,
+      ms,
+      ...(trace ? { trace } : {}),
       ...(r.result.proof_stats ? { proofStats: r.result.proof_stats } : {}),
       ...(r.result.proof_color_space ? { proofColorSpace: r.result.proof_color_space } : {}),
     };
@@ -235,9 +238,9 @@ export class Host {
   async exportImage(params: {
     session: string;
     path: string;
-    format: 'tiff16' | 'tiff8' | 'jpeg' | 'png';
+    format: OutputFormat;
     quality?: number;
-    color_space?: 'sRGB' | 'display-p3' | 'prophoto' | 'adobe-rgb' | 'rec2020';
+    color_space?: TargetColorSpace;
     long_edge?: number;
     overwrite?: boolean;
   }): Promise<{ path: string; width: number; height: number; bytes: number }> {

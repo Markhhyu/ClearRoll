@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "params_schema_generated.hpp"
 #include "json.hpp"
 #include "profile.hpp"
 
@@ -350,7 +351,7 @@ struct DevelopmentParams {
 };
 
 struct FilmRenderParams {
-    double density_curve_gamma = 1.0;
+    double density_curve_gamma = param_schema::densityCurveGammaDefault;
     /// Phase 3 Fujifilm 4th cyan-sensitive (~495 nm) interlayer inhibitor mode:
     /// "auto" (active on 4-layer Fuji stocks), "off", or "on".
     std::string fuji_fourth_layer = "auto";
@@ -507,7 +508,7 @@ struct CameraParams {
     /// the reference's own, and it stays: three of the seven names are the
     /// legacy meters, whose arithmetic the parity harnesses pin.
     std::string auto_exposure_method = "center_weighted";
-    double lens_blur_um = 0.0;
+    double lens_blur_um = param_schema::lensBlurUmDefault;
     double film_format_mm = 35.0;
     double filter_uv[3] = {0.0, 410.0, 8.0};
     double filter_ir[3] = {0.0, 675.0, 15.0};
@@ -518,7 +519,7 @@ struct CameraParams {
     std::string filter;
     /// Phase 3 AMPAS rawtoaces-data camera SSF frontend spectral calibration:
     /// "off" | "auto" | <camera SSF id>. Non-wire `camera_model_hint` carries EXIF model in host.
-    std::string ssf_profile = "off";
+    std::string ssf_profile = param_schema::cameraSsfProfileDefault;
     std::string camera_model_hint;
     DiffusionFilterParams diffusion_filter;
     LensAberrationParams lens_aberrations;
@@ -550,13 +551,13 @@ struct EnlargerParams {
 };
 
 struct ScannerParams {
-    std::string model = "off";               // "off" | "noritsu_hs1800" | "frontier_sp3000" (Phase 1 modeled)
-    double amount = 1.0;                     // 0..1 blend between optical print and modeled scanner backend
+    std::string model = param_schema::scannerModelDefault;
+    double amount = param_schema::scannerAmountDefault;  // Blend between optical print and the modeled scanner.
     /// **Pixels**, and it stays that way here: `scanner_lens_blur` is on the
     /// wire (range 0…20, print layer), so its unit is the contract's to
     /// change, not this file's. The app never sends it, so nothing in the
     /// product moves either way. See the note on the pixel-unit item.
-    double lens_blur = 0.0;
+    double lens_blur = param_schema::scannerLensBlurDefault;
     bool white_correction = false, black_correction = false;
     double white_level = 0.98, black_level = 0.01;
     /// `{sigma, amount}`: the sigma is **pixels at the full tier**, scaled
@@ -708,8 +709,8 @@ struct Params {
     /// whether or not the DI is on so switching to it is a print-layer change.
     /// It is never the session's `print_stock`, which the DI hides.
     Profile di_paper;
-    std::string film_stock = "kodak_portra_400";
-    std::string print_stock = "kodak_portra_endura";
+    std::string film_stock = param_schema::filmStockDefault;
+    std::string print_stock = param_schema::printStockDefault;
     FilmRenderParams film_render;
     PrintRenderParams print_render;
     CameraParams camera;

@@ -68,6 +68,29 @@ describe('processed preview scheduling', () => {
     expect(fake.renderView.mock.calls[1]![2].generation).toBeGreaterThan(firstGen);
     expect(session.sessionStore.getState().imageVersion).toBe(1);
     expect(fake.frames.print?.data[0]).toBe(200);
+    const { getTelemetrySnapshot } = await import('./telemetry');
+    const snapshot = getTelemetrySnapshot();
+    expect(snapshot.staleDrops).toBe(1);
+    expect(snapshot.recentRenders.map((event) => event.status)).toEqual(['stale', 'ready']);
+  });
+
+  it('correlates host timing with the first canvas submission of that frame', async () => {
+    fake.renderView.mockImplementation(async (_sid, _tier, opts) => ({
+      ...frame(200), ms: 12, format: 'rgba8',
+      trace: { id: opts.trace_id, engineMs: 8, transportMs: 4, stages: { film: 2, print: 1, view: 2, pack: 1, readback: 2 } },
+    }));
+    await session.requestPrint();
+    const { getTelemetrySnapshot } = await import('./telemetry');
+    expect(getTelemetrySnapshot().recentRenders.at(-1)).toMatchObject({ status: 'ready' });
+    session.notePreviewDrawn();
+    const sample = getTelemetrySnapshot().recentRenders.at(-1);
+    expect(sample).toMatchObject({
+      traceId: fake.renderView.mock.calls[0]![2].trace_id, status: 'presented',
+      schedule_ms: expect.any(Number), engine_ms: 8, transport_ms: 4, present_ms: expect.any(Number),
+      engine_stages_ms: { film: 2, print: 1, view: 2, pack: 1, readback: 2 },
+    });
+    session.notePreviewDrawn();
+    expect(getTelemetrySnapshot().recentRenders.at(-1)).toEqual(sample);
   });
 
   it('changing display gamut preserves edits and does not re-develop the film', async () => {

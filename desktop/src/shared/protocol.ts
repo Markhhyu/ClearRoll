@@ -5,6 +5,8 @@
 // request in `desktop/PROTOCOL-REQUESTS.md` has not landed yet — read the
 // comment before making one required.
 
+import type { OUTPUT_FORMATS, TARGET_COLOR_SPACES } from './params.generated.ts';
+
 export type HostErrorCode =
   | 'bad_request'
   | 'not_found'
@@ -50,7 +52,8 @@ export interface EventHeader {
 
 export type PixelFormat = 'rgba8' | 'rgba16';
 export type DisplaySpace = 'srgb' | 'display-p3';
-export type TargetColorSpace = 'sRGB' | 'display-p3' | 'prophoto' | 'adobe-rgb' | 'rec2020';
+export type TargetColorSpace = (typeof TARGET_COLOR_SPACES)[number]['value'];
+export type OutputFormat = (typeof OUTPUT_FORMATS)[number];
 
 export interface ProofStats {
   pixels: number;
@@ -312,14 +315,24 @@ export interface RawTimings {
   openmp_enabled: boolean; workers: number;
 }
 
+export interface RenderTrace {
+  id: string;
+  engineMs: number;
+  transportMs: number;
+  stages: Partial<Record<'film' | 'print' | 'view' | 'pack' | 'readback', number>>;
+}
+
 /** Cached film print -> encoded ProPhoto grade -> geometry -> size -> display. */
 export interface RenderViewResult {
   image: ImageInfo;
   tier: Tier;
   generation: number;
   print_cached: boolean;
+  pair_info?: PairInfo;
   proof_stats?: ProofStats;
   proof_color_space?: string;
+  trace_id?: string;
+  trace_stages_ms?: RenderTrace['stages'];
   timings_ms: {
     print: number; post: number; readback: number; total: number;
     /** GPU view, before the host local grade. `total` includes the grade. */
@@ -366,9 +379,9 @@ export interface RenderResult {
 export interface ExportImageParams {
   session: string;
   path: string;
-  format: 'tiff16' | 'tiff8' | 'jpeg' | 'png';
+  format: OutputFormat;
   quality?: number;
-  color_space?: 'sRGB' | 'display-p3' | 'prophoto' | 'adobe-rgb' | 'rec2020';
+  color_space?: TargetColorSpace;
   long_edge?: number;
   overwrite?: boolean;
 }
