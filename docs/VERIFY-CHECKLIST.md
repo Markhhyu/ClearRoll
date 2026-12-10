@@ -109,6 +109,14 @@
 - 用 `engine/tests/host_vulkan_profiles.py --host <new-host> --resources <engine> --raw <RAW>` 验证光学链、Minilab、两种 Vulkan 执行路径和多块传输。提供 `--baseline-host` 和 `--baseline-resources` 可同时对照原宿主，使用 `--long-edge 0` 检查原尺寸。像素比较使用 RGBA16。
 - 同一台机器沿用同一个桌面包和同一张 RAW。以 `CLEARROLL_HOST_DIR` 切换两份已完成构建的宿主目录，先分别预热，再用 `live-verify.mjs --suite perf` 按 A/B/A/B 交错运行。每个变体使用自己的 Vulkan 管线缓存。用 `SPEKTRAFILM_VULKAN_API=1.2` 要求候选宿主实际启用 1.2。
 
+### WP-2A-1 场景化性能基线
+
+运行 `node desktop/scripts/live-verify.mjs --suite perf-scenes --exe $appExe --photo $raw --out build/render-scenes`。复用同一安装包与 RAW，按需通过 `CLEARROLL_HOST_DIR` 指定已构建的候选宿主。
+
+`report.json` 的 `perfMetrics.render_scenarios` 保留各阶段原始轨迹，按操作、层级、像素尺寸、格式和印相缓存命中分组。检查报告里的实际 Vulkan 档。整帧 P50/P95 来自逐帧求和，只计四段齐全且已提交给画布的样本。平移出现 0 个宿主帧时，以画布绘制计数确认动作生效。报告的缓存字段专指印相缓存。
+
+用 `node --test desktop/scripts/render-timing.test.mjs` 验证首帧隔离、命中分组和分位数计算。
+
 ### WP-2C 单源着色器试验
 
 在已有 Windows 引擎构建目录中启用试验。固定版本的 `slangc` 从同一份 `layer2.slang` 生成 Vulkan 1.2 的 SPIR-V 1.5、Vulkan 1.0 的 GLSL 中间产物、以及 WGSL。Vulkan 1.0 的 GLSL 由引擎已有的 `glslang` 编译为 SPIR-V 1.0。产物位于宿主构建目录下的 `layer2-spike`，与打包资源隔离。[Slang 2026.23.1](https://github.com/shader-slang/slang/releases/tag/v2026.23.1)
