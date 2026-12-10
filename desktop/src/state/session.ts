@@ -12,7 +12,7 @@
 
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import type { HelloResult, HostState, FileMetadata, PairInfo, Tier } from '@shared/protocol';
+import type { HelloResult, HostState, FileMetadata, InputProfileInfo, PairInfo, Tier } from '@shared/protocol';
 import {
   type FeatureGate,
   type FilmParams,
@@ -130,6 +130,8 @@ export interface SessionState extends ViewSliceState, ClipboardState, PagesState
   metadata: FileMetadata | null;
   /** The open frame's kind as the host decoded it (`raw`, `tiff`, …); null until it lands. */
   frameKind: string | null;
+  /** Non-RAW input colour profile provenance reported by the host (`embedded-icc`, `assumed-linear-prophoto`, etc.). */
+  inputProfile: InputProfileInfo | null;
   /** A decode-setting change (white balance) is being re-decoded. */
   redecoding: boolean;
   imageVersion: number;
@@ -187,6 +189,7 @@ const INITIAL: SessionState = {
   nativeSize: null,
   metadata: null,
   frameKind: null,
+  inputProfile: null,
   redecoding: false,
   imageVersion: 0,
   badge: null,
@@ -1435,8 +1438,12 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   const s = get();
   const sid = s.engineSession;
   if (!sid || !s.selection) { resumePreviewsWhenIdle(); return; }
-  const wire = decodeWire(s.sidecar.decode, isRawFrame());
-  const key = JSON.stringify(wire);
+  const raw = isRawFrame();
+  const baseWire = decodeWire(s.sidecar.decode, raw);
+  const key = JSON.stringify(baseWire);
+  const wire = baseWire ?? (!raw && sentDecode !== null && sentDecode.includes('input_color_space_override')
+    ? { input_color_space_override: 'auto' as const }
+    : null);
   if (!wire || key === sentDecode || !hostRedecodes(s.hello?.methods)) {
     void requestPrint();
     return;
@@ -1459,7 +1466,12 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
     if (gen !== redecodeGen || get().engineSession !== sid) return;
     sentDecode = key;
     detectedSubjectKeys.clear();
-    set({ nativeSize: { width: r.width, height: r.height }, metadata: r.metadata ?? get().metadata, status: '' });
+    set({
+      nativeSize: { width: r.width, height: r.height },
+      metadata: r.metadata ?? get().metadata,
+      inputProfile: r.input_profile ?? null,
+      status: '',
+    });
     lastOriginalKey = null;
     const cur = get();
     if (
@@ -1851,7 +1863,7 @@ export async function removeFrames(paths: readonly string[]) {
     for (const path of gone) thumbs.invalidate(path);
     set({
       frames, picked, selection: null, pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false,
-      nativeSize: null, metadata: null, frameKind: null, badge: null, developing: false, redecoding: false,
+      nativeSize: null, metadata: null, frameKind: null, inputProfile: null, badge: null, developing: false, redecoding: false,
       undo: [], redo: [], showingOriginal: false, tool: 'select', cropSnapshot: null,
       imageVersion: get().imageVersion + 1, thumbVersion: get().thumbVersion + 1,
       status: next ? get().status : tz('The roll is empty.', '工作台已清空。'),
@@ -2244,6 +2256,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     nativeSize: null,
     metadata: null,
     frameKind: null,
+    inputProfile: null,
     badge: null,
     developing: true,
     undo: [],
@@ -2498,7 +2511,14 @@ async function develop(path: string, gen: number) {
     if (staged && (r.full_resolution || r.timings_ms?.prefetch_hit)) staged = false;
     pendingFullDecode = staged ? r.session : null;
     sentDecode = staged ? null : JSON.stringify(decode);
-    set({ engineSession: r.session, nativeSize: { width: r.width, height: r.height }, metadata: r.metadata, pairInfo: r.pair_info ?? null, frameKind: r.kind ?? (isRawPath(path) ? 'raw' : null) });
+    set({
+      engineSession: r.session,
+      nativeSize: { width: r.width, height: r.height },
+      metadata: r.metadata,
+      pairInfo: r.pair_info ?? null,
+      frameKind: r.kind ?? (isRawPath(path) ? 'raw' : null),
+      inputProfile: r.input_profile ?? null,
+    });
     if (openingPair) notePairExposure(get());
     if (openTrace?.generation === gen) {
       openTrace.session = r.session;

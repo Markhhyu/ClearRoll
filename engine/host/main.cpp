@@ -762,6 +762,13 @@ DecodeOptions decode_options(const Json& decode) {
         } else if (kv.first == "lens_correction") {
             if(!kv.second.is_bool())throw HostError{"bad_request","lens_correction must be boolean"};
             options.lens_correction=kv.second.as_bool(false);
+        } else if (kv.first == "input_color_space_override") {
+            if (!kv.second.is_string()) throw HostError{"bad_request", "input_color_space_override must be string"};
+            const std::string ov = kv.second.as_string();
+            if (ov != "auto" && ov != "srgb" && ov != "display-p3" && ov != "adobe-rgb" && ov != "linear-prophoto") {
+                throw HostError{"bad_request", "decode.input_color_space_override must be auto, srgb, display-p3, adobe-rgb, or linear-prophoto"};
+            }
+            options.input_color_space_override = ov;
         } else {
             throw HostError{"unsupported", "decode." + kv.first + " is not supported by this host"};
         }
@@ -965,12 +972,14 @@ struct PrefetchKey {
     std::string raw_mode = "compatible16";
     std::optional<double> temperature_k, tint;
     bool lens_correction = false;
+    std::string input_color_space_override = "auto";
     std::string file_revision;
 
     bool operator==(const PrefetchKey& o) const {
         return path == o.path && raw_mode == o.raw_mode &&
                temperature_k == o.temperature_k && tint == o.tint &&
                lens_correction == o.lens_correction &&
+               input_color_space_override == o.input_color_space_override &&
                file_revision == o.file_revision;
     }
 };
@@ -983,6 +992,7 @@ bool make_prefetch_key(const fs::path& path, const DecodeOptions& opts, Prefetch
     out.temperature_k = opts.temperature_k;
     out.tint = opts.tint;
     out.lens_correction = opts.lens_correction;
+    out.input_color_space_override = opts.input_color_space_override;
     return true;
 }
 
@@ -1320,6 +1330,14 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
     r.set("metadata", metadata_json(d.probe.metadata));
     r.set("params", opened.at("params"));
     r.set("detected_input", opened.at("detected_input"));
+    if (d.frame.input_profile) {
+        Json ip = Json::object();
+        ip.set("source", str(d.frame.input_profile->source));
+        if (!d.frame.input_profile->profile_name.empty()) {
+            ip.set("profile_name", str(d.frame.input_profile->profile_name));
+        }
+        r.set("input_profile", std::move(ip));
+    }
     r.set("output_color_space", str(s.output_space));
     r.set("full_resolution", Json(full_resolution));
     // Additive (protocol 1): the DIR amount the engine's build applied, as a
@@ -1455,6 +1473,9 @@ Json pair_decode_wire(const Json& settings) {
     Json wire = Json::object();
     if (settings.has("rawMode")) wire.set("raw_mode", settings.at("rawMode"));
     if (settings.has("lensCorrection")) wire.set("lens_correction", settings.at("lensCorrection"));
+    if (settings.has("inputColorSpaceOverride") && settings.at("inputColorSpaceOverride").is_string()) {
+        wire.set("input_color_space_override", settings.at("inputColorSpaceOverride"));
+    }
     const std::string mode = optional_string(settings, "whiteBalance", "As Shot");
     Json wb = Json::object(); wb.set("mode", str(mode == "As Shot" ? "as_shot" : "custom"));
     if (mode != "As Shot") {
@@ -1675,7 +1696,8 @@ Json m_redecode(const Request& q) {
         s->decode.raw_mode == options.raw_mode &&
         s->decode.temperature_k == options.temperature_k &&
         s->decode.tint == options.tint &&
-        s->decode.lens_correction == options.lens_correction;
+        s->decode.lens_correction == options.lens_correction &&
+        s->decode.input_color_space_override == options.input_color_space_override;
     // Upgrading a half-size RAW preview (>= 1024 px long edge) to full
     // resolution feeds the same 1024 px sRGB input into subject segmentation;
     // keep the cached subject matte so opening a RAW with a subject mask does
@@ -2311,6 +2333,9 @@ uint64_t decode_fingerprint(const spkhost::DecodeOptions& d) {
     }
     const uint8_t lens = d.lens_correction ? 1u : 0u;
     mix(&lens, 1);
+    const uint32_t ov_len = uint32_t(d.input_color_space_override.size());
+    mix(&ov_len, sizeof(ov_len));
+    if (ov_len) mix(d.input_color_space_override.data(), ov_len);
     return h;
 }
 
@@ -3162,7 +3187,8 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         if (q.params.has("decode")) {
             const auto requested = decode_options(q.params.at("decode"));
             if (requested.raw_mode != s->decode.raw_mode || requested.temperature_k != s->decode.temperature_k ||
-                requested.tint != s->decode.tint || requested.lens_correction != s->decode.lens_correction) {
+                requested.tint != s->decode.tint || requested.lens_correction != s->decode.lens_correction ||
+                requested.input_color_space_override != s->decode.input_color_space_override) {
                 // A pending UI redecode must not silently export older white balance.
                 // Keep the editor's session intact and render the frozen decode privately.
                 source_path = s->path;

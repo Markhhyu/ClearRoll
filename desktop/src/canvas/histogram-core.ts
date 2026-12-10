@@ -8,10 +8,23 @@ export interface Histogram {
   g: Uint32Array;
   b: Uint32Array;
   y: Uint32Array;
+  /** Deduplicated count of pixels with at least one RGB channel at 0. */
+  clippedLowAny?: number;
+  /** Deduplicated count of pixels with at least one RGB channel at 255. */
+  clippedHighAny?: number;
 }
 
 export function computeHistogram(px: Uint8Array): Histogram {
-  const h = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
+  const h: Histogram = {
+    r: new Uint32Array(256),
+    g: new Uint32Array(256),
+    b: new Uint32Array(256),
+    y: new Uint32Array(256),
+    clippedLowAny: 0,
+    clippedHighAny: 0,
+  };
+  let lowAny = 0;
+  let highAny = 0;
   for (let i = 0; i < px.length; i += 4) {
     const r = px[i]!;
     const g = px[i + 1]!;
@@ -20,7 +33,11 @@ export function computeHistogram(px: Uint8Array): Histogram {
     h.g[g]!++;
     h.b[b]!++;
     h.y[Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b)]!++;
+    if (r === 0 || g === 0 || b === 0) lowAny++;
+    if (r === 255 || g === 255 || b === 255) highAny++;
   }
+  h.clippedLowAny = lowAny;
+  h.clippedHighAny = highAny;
   return h;
 }
 
@@ -104,23 +121,60 @@ export function histogramPeak(values: Iterable<number>, quantile = 0.995): numbe
   return Math.max(1, sorted[Math.floor(sorted.length * quantile)] ?? 1);
 }
 
+export type ClipChannelCombo = 'none' | 'r' | 'g' | 'b' | 'rg' | 'rb' | 'gb' | 'rgb';
+
+export interface ChannelClipSummary {
+  r: boolean;
+  g: boolean;
+  b: boolean;
+  /** Deduplicated share (0..1) of pixels with at least one clipped RGB channel. */
+  any: number;
+}
+
 export interface HistogramStats {
   mean: number;
   clippedLow: number;
   clippedHigh: number;
+  lowChannels: ChannelClipSummary;
+  highChannels: ChannelClipSummary;
   total: number;
 }
 
-/** Mean luma (0..1) and the share of pixels pinned at either end. */
-export function histogramStats(h: Histogram): HistogramStats {
+export function clipCombination(c: Pick<ChannelClipSummary, 'r' | 'g' | 'b'>): ClipChannelCombo {
+  const key = `${c.r ? 'r' : ''}${c.g ? 'g' : ''}${c.b ? 'b' : ''}`;
+  return (key || 'none') as ClipChannelCombo;
+}
+
+const DEFAULT_CLIP_THRESHOLD = 0.0005;
+
+/** Mean luma (0..1) and per-channel / deduplicated shares pinned at either end. */
+export function histogramStats(h: Histogram, threshold = DEFAULT_CLIP_THRESHOLD): HistogramStats {
   const total = h.y.reduce((a, b) => a + b, 0);
-  if (!total) return { mean: 0, clippedLow: 0, clippedHigh: 0, total: 0 };
+  if (!total) {
+    const empty: ChannelClipSummary = { r: false, g: false, b: false, any: 0 };
+    return { mean: 0, clippedLow: 0, clippedHigh: 0, lowChannels: empty, highChannels: { ...empty }, total: 0 };
+  }
   let weighted = 0;
   for (let i = 0; i < h.y.length; i++) weighted += i * h.y[i]!;
+  const last = h.y.length - 1;
+  const lowAnyCount = h.clippedLowAny ?? Math.min(total, Math.max(h.r[0] ?? 0, h.g[0] ?? 0, h.b[0] ?? 0, h.y[0] ?? 0));
+  const highAnyCount = h.clippedHighAny ?? Math.min(total, Math.max(h.r[last] ?? 0, h.g[last] ?? 0, h.b[last] ?? 0, h.y[last] ?? 0));
   return {
     mean: weighted / total / 255,
     clippedLow: (h.y[0] ?? 0) / total,
-    clippedHigh: (h.y[h.y.length - 1] ?? 0) / total,
+    clippedHigh: (h.y[last] ?? 0) / total,
+    lowChannels: {
+      r: (h.r[0] ?? 0) / total > threshold,
+      g: (h.g[0] ?? 0) / total > threshold,
+      b: (h.b[0] ?? 0) / total > threshold,
+      any: lowAnyCount / total,
+    },
+    highChannels: {
+      r: (h.r[last] ?? 0) / total > threshold,
+      g: (h.g[last] ?? 0) / total > threshold,
+      b: (h.b[last] ?? 0) / total > threshold,
+      any: highAnyCount / total,
+    },
     total,
   };
 }

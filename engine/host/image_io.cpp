@@ -219,6 +219,20 @@ RgbSpace display_p3_space() {
     return s;
 }
 
+RgbSpace adobe_rgb_space() {
+    // Official ICC AdobeRGB1998.icc D50 (Bradford-adapted) colorants + gamma 563/256.
+    RgbSpace s;
+    s.to_xyz_d50 = {0.6097412, 0.2052765, 0.1491852,
+                    0.3111115, 0.6256714, 0.0632172,
+                    0.0194702, 0.0608673, 0.7445679};
+    Trc g;
+    g.kind = Trc::Kind::Gamma;
+    g.gamma = 563.0 / 256.0;
+    s.trc = {g, g, g};
+    s.description = "Adobe RGB (1998)";
+    return s;
+}
+
 RgbSpace linear_prophoto_space() {
     RgbSpace s;
     s.to_xyz_d50 = {0.7976749, 0.1351917, 0.0313534,
@@ -828,7 +842,18 @@ bool decode_linear_prophoto(const fs::path& path, const DecodeOptions& options, 
         error=std::string(kUnsupportedPrefix)+"half_size applies to RAW files only";
         return false;
     }
-    if (probe.kind == FileKind::Heic || probe.kind == FileKind::Exr) return decode_extra(path, probe.kind, out, probe, error);
+    const bool has_override = !options.input_color_space_override.empty() && options.input_color_space_override != "auto";
+    if (has_override && (probe.kind == FileKind::Raw || probe.kind == FileKind::Heic || probe.kind == FileKind::Exr)) {
+        error = std::string(kUnsupportedPrefix) + "input_color_space_override applies to TIFF/PNG/JPEG sources only";
+        return false;
+    }
+    if (probe.kind == FileKind::Heic || probe.kind == FileKind::Exr) {
+        if (!decode_extra(path, probe.kind, out, probe, error)) return false;
+        out.input_profile = probe.kind == FileKind::Exr
+            ? InputProfileInfo{"embedded-icc", "OpenEXR Linear"}
+            : InputProfileInfo{"embedded-icc", "HEIC"};
+        return true;
+    }
     if (probe.kind == FileKind::Raw) {
         spk::io::DecodedRaw decoded;
         std::array<float, 4> mul{};
@@ -852,16 +877,49 @@ bool decode_linear_prophoto(const fs::path& path, const DecodeOptions& options, 
         out.clipped_pixels = std::move(decoded.clipped_pixels);
         out.raw_timings = decoded.timings;
         out.raw_metadata = std::move(decoded.metadata);
+        out.input_profile.reset();
         if(options.lens_correction && !correct_lens(out,probe,error))return false;
         return true;
     }
     Raster r;
     if (!read_raster(path, probe.kind, r, false, error)) return false;
-    std::string note;
-    const RgbSpace space = raster_space(r, &note);
-    if (!note.empty()) {
-        if (!icc_to_linear_prophoto(r.icc, r.rgb, r.codes, error)) return false;
-    } else encoded_to_linear_prophoto(space, r.rgb, r.codes);
+    InputProfileInfo profile_info;
+    if (has_override) {
+        RgbSpace override_space;
+        if (options.input_color_space_override == "srgb") {
+            override_space = srgb_space();
+            profile_info = {"user-override", "sRGB"};
+        } else if (options.input_color_space_override == "display-p3") {
+            override_space = display_p3_space();
+            profile_info = {"user-override", "Display P3"};
+        } else if (options.input_color_space_override == "adobe-rgb") {
+            override_space = adobe_rgb_space();
+            profile_info = {"user-override", "Adobe RGB (1998)"};
+        } else if (options.input_color_space_override == "linear-prophoto") {
+            override_space = linear_prophoto_space();
+            profile_info = {"user-override", "Linear ProPhoto RGB"};
+        } else {
+            error = "unknown input_color_space_override: " + options.input_color_space_override;
+            return false;
+        }
+        encoded_to_linear_prophoto(override_space, r.rgb, r.codes);
+    } else if (!r.icc.empty()) {
+        RgbSpace parsed;
+        std::string why;
+        if (parse_icc(r.icc, parsed, why)) {
+            encoded_to_linear_prophoto(parsed, r.rgb, r.codes);
+            profile_info = {"embedded-icc", parsed.description.empty() ? "Embedded ICC" : parsed.description};
+        } else {
+            if (!icc_to_linear_prophoto(r.icc, r.rgb, r.codes, error)) return false;
+            profile_info = {"embedded-icc", "Embedded ICC"};
+        }
+    } else if (r.codes != 256) {
+        encoded_to_linear_prophoto(linear_prophoto_space(), r.rgb, r.codes);
+        profile_info = {"assumed-linear-prophoto", "Linear ProPhoto RGB"};
+    } else {
+        encoded_to_linear_prophoto(srgb_space(), r.rgb, r.codes);
+        profile_info = {"assumed-srgb", "sRGB"};
+    }
     uint32_t w = r.width, h = r.height;
     apply_orientation(r.rgb, w, h, 3, r.meta.orientation);
     out.width = w;
@@ -869,6 +927,7 @@ bool decode_linear_prophoto(const fs::path& path, const DecodeOptions& options, 
     out.rgb = std::move(r.rgb);
     out.raw_timings.reset();
     out.raw_metadata.reset();
+    out.input_profile = std::move(profile_info);
     return true;
 }
 

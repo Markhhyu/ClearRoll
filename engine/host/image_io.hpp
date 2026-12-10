@@ -61,12 +61,20 @@ struct Probe {
 };
 bool probe_file(const std::filesystem::path& path, Probe& out, std::string& error);
 
+// Input colour profile provenance for non-RAW files.
+struct InputProfileInfo {
+    // "embedded-icc" | "assumed-linear-prophoto" | "assumed-srgb" | "user-override"
+    std::string source;
+    std::string profile_name;
+};
+
 // A 3-channel float image, top row first, tightly packed.
 struct FloatImage {
     uint32_t width = 0, height = 0;
     std::vector<float> rgb;
     std::optional<spk::io::RawDecodeTimings> raw_timings;
     std::optional<spk::io::RawMetadata> raw_metadata;
+    std::optional<InputProfileInfo> input_profile;
     std::vector<std::uint32_t> clipped_pixels;
 
     // Require evidence on both sides of a fractional sampling coordinate.
@@ -96,6 +104,8 @@ struct DecodeOptions {
     // A first, low-latency RAW look: LibRaw's fast half-resolution output (no
     // demosaic). The session is re-decoded at full resolution afterwards.
     bool half_size = false;
+    // Non-RAW input colour space override: "auto" | "srgb" | "display-p3" | "adobe-rgb" | "linear-prophoto".
+    std::string input_color_space_override = "auto";
 };
 // Thrown as a plain error string prefixed "unsupported:" when a decode option
 // cannot be honoured for this file.
@@ -143,6 +153,7 @@ struct RgbSpace {
 bool parse_icc(const std::vector<uint8_t>& icc, RgbSpace& out, std::string& error);
 RgbSpace srgb_space();
 RgbSpace display_p3_space();
+RgbSpace adobe_rgb_space();
 RgbSpace linear_prophoto_space();
 // Encoded values (any range) -> linear ProPhoto, in place, 3 channels.
 void to_linear_prophoto(const RgbSpace& space, std::vector<float>& rgb);
