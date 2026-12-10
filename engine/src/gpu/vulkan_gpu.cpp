@@ -149,6 +149,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_view_grade", 5, kWorkgroup},
     {"spk_view_grade_float", 5, kWorkgroup},
     {"spk_view_grade_di", 6, kWorkgroup},
+    {"spk_view_grade_linear", 5, kWorkgroup},
     {"spk_view_geometry", 4, kWorkgroup},
     {"spk_view_pack", 4, kWorkgroup},
     {"spk_view_cam16", 8, kWorkgroup},
@@ -182,6 +183,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_overscan_light", 4, kWorkgroup},
     {"spk_view_pair", 6, kWorkgroup},
     {"spk_view_local_adjust", 4, kWorkgroup},
+    {"spk_view_local_linear", 4, kWorkgroup},
     // RFC-024's contrast mask (ported from the Metal core).
     {"spk_mask_reduce", 7, kWorkgroup},
     {"spk_mask_epilogue", 8, kWorkgroup},
@@ -225,12 +227,8 @@ constexpr KernelSpec kKernels[] = {
 const KernelSpec* find_kernel(const char* name) {
     if (!name) return nullptr;
 #ifdef SPK_LAYER2_SPIKE
-    static constexpr KernelSpec layer2_kernels[] = {
-        {"spk_layer2_spike", 4, 64},
-        {"spk_view_grade_linear", 5, kWorkgroup},
-        {"spk_view_local_linear", 4, kWorkgroup},
-    };
-    for (const auto& spec : layer2_kernels) if (std::strcmp(spec.name, name) == 0) return &spec;
+    static constexpr KernelSpec layer2_spike{"spk_layer2_spike", 4, 64};
+    if (std::strcmp(layer2_spike.name, name) == 0) return &layer2_spike;
 #endif
     for (const auto& spec : kKernels) if (std::strcmp(spec.name, name) == 0) return &spec;
     return nullptr;

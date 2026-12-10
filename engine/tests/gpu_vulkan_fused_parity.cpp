@@ -703,6 +703,63 @@ void test_end_to_end_pipeline(const std::string& resources, double& worst_e2e_er
     std::printf("  e2e %-22s max_unorm16_delta=%d\n", "view_process_convert", max_view_diff);
 }
 
+void test_linear_view(const std::string& resources) {
+    using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
+    using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
+    Engine engine(spk_engine_create(resources.c_str(), nullptr), spk_engine_destroy);
+    require(bool(engine), spk_last_error(nullptr));
+    constexpr uint32_t width = 97, height = 71;
+    std::vector<float> data(size_t(width) * height * 3);
+    for (size_t i = 0; i < data.size(); ++i) data[i] = 0.002f + float(i % 97) / 27.0f;
+    spk_image input{data.data(), width, height, 3};
+    const char* config = R"({"grain_active":false,"halation_active":false,"glare_active":false,"auto_exposure":false})";
+    Session session(spk_open(engine.get(), &input, config, nullptr), spk_session_release);
+    require(bool(session), spk_last_error(engine.get()));
+
+    spk::view::Request req;
+    req.target_space = "Display P3";
+    req.adjustments.set("enabled", spk::Json(true));
+    req.adjustments.set("exposure", spk::Json(-0.5));
+    auto render = [&] {
+        std::string err;
+        spk::view::Result result;
+        require(spk::view::render(session.get(), req, result, err), err);
+        require(result.width == width && result.height == height, "unexpected PV output shape");
+        return result;
+    };
+
+    const auto legacy = render();
+    req.process_version = spk::view::ProcessVersion::Linear;
+    const auto unmasked = render();
+    require(!unmasked.print_cached && unmasked.pixels != legacy.pixels, "PV2 reused the PV1 print");
+
+    spk::view::LocalLayer mask;
+    mask.kind = 0;
+    mask.exposure_ev = 0.75f;
+    req.local_layers.push_back(mask);
+    const auto preview = render();
+    require(preview.print_cached && preview.pixels != unmasked.pixels, "PV2 mask did not reuse and grade the print");
+    req.export_intent = true;
+    const auto file = render();
+    require(file.pixels == preview.pixels, "PV2 file and matching preview differ");
+    req.proof_display = req.target_space;
+    req.proof_long_edge = width;
+    require(render().pixels == file.pixels, "PV2 file and matching soft proof differ");
+
+    req.process_version = spk::view::ProcessVersion::Encoded;
+    req.export_intent = false;
+    req.proof_long_edge = 0;
+    req.local_layers.clear();
+    const auto restored = render();
+    require(!restored.print_cached && restored.pixels == legacy.pixels, "PV1 reused the PV2 print");
+
+    req.process_version = spk::view::ProcessVersion::Linear;
+    req.no_film = true;
+    const auto linear_source = render();
+    require(!linear_source.print_cached && linear_source.pixels != unmasked.pixels, "PV2 No Film did not use the decode");
+    std::printf("  linear view and file match at %ux%u; both process versions have independent print reuse\n", width, height);
+}
+
 void benchmark_pointwise_1mp(const std::string& resources) {
     EnvGuard force_opt("SPK_V2_REFERENCE_OPTICAL", "1");
     constexpr uint32_t w = 1024, h = 1024;
@@ -774,6 +831,7 @@ int main(int argc, char** argv) {
 
         double worst_e2e_err = 0.0;
         test_end_to_end_pipeline(resources, worst_e2e_err);
+        test_linear_view(resources);
         benchmark_pointwise_1mp(resources);
 
         std::printf("vulkan_fused_parity: all 7 kernels + e2e OK (max_kernel_err=%.3e, max_e2e_err=%.3e)\n",

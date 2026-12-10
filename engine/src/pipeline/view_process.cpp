@@ -76,7 +76,11 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
              const gpu::BufferRef& di_lut,uint32_t di_lut_size,Image* device_output) {
     const auto started=Clock::now();
     try {
-        if(!print.valid()||(print.c!=2&&print.c!=3)){error="view: expected device RGBA16 or encoded RGB float input";return false;}
+        const bool working_linear = req.process_version == ProcessVersion::Linear;
+        if(!print.valid()||(working_linear ? print.c!=3 : (print.c!=2&&print.c!=3))){
+            error="view: invalid device image for the requested process version";return false;
+        }
+        if(working_linear&&req.proof_local_fallback){error="view: linear proofing requires prepared GPU masks";return false;}
         if(print.c==3&&di_lut){error="view: DI lookup requires packed negative codes";return false;}
         if(req.output_channels!=3&&req.output_channels!=4){error="view: output_channels must be 3 or 4";return false;}
         if(device_output&&(!req.rgba16||req.output_channels!=4||req.proof_long_edge)){error="view: device output requires RGBA16";return false;}
@@ -118,7 +122,8 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             uint32_t gm[]={uint32_t(print.pixels()),print.w,print.h,di_lut_size};
             std::vector<Arg> grade_args={Arg::buf(print.buf),Arg::inline_bytes(u.data(),u.size()),Arg::buf(curves),Arg::inline_bytes(gm,di_lut?4:3),Arg::buf(current.buf)};
             if(di_lut)grade_args.push_back(Arg::buf(di_lut));
-            const char* grade_kernel=di_lut?"spk_view_grade_di":print.c==3?"spk_view_grade_float":"spk_view_grade";
+            const char* grade_kernel=working_linear?"spk_view_grade_linear":
+                di_lut?"spk_view_grade_di":print.c==3?"spk_view_grade_float":"spk_view_grade";
             if(!gpu->dispatch(grade_kernel,grade_args,print.pixels(),error)||!gpu->node_barrier(error))return false;
             // Args borrow raw pointers; end their scope and release the curve
             // table only after the dispatch that uses them has completed.
@@ -132,14 +137,26 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             if(!resample(gpu,current,w,h,p,0,0,error))return false;}
         auto stats=gpu->alloc_zeroed(12,error);if(!stats)return false;
         uint32_t encode_mode=4;
-        auto convert=[&](const Json& transform,bool compress)->bool {
+        auto convert=[&](const Json& transform,bool compress,bool source_linear = false)->bool {
         const bool identity=transform.at("source_color_space").as_string()==transform.at("target_color_space").as_string();
+        const bool apply_gamut=compress&&transform.at("gamut_compress").at("algorithm").as_string()=="cam16ucs";
         encode_mode=4;
-        if(!identity||(compress&&transform.at("gamut_compress").at("algorithm").as_string()=="cam16ucs")){
+        if(!identity||apply_gamut||source_linear){
+            encode_mode=uint32_t(transform.at("target_cctf_mode").as_int());
+            if(encode_mode>3){error="view: unsupported target transfer function";return false;}
+        }
+        if(!identity||apply_gamut){
             auto row=floats(transform.at("matrix"),9);std::array<float,9> transpose{};
             for(size_t r=0;r<3;++r)for(size_t c=0;c<3;++c)transpose[r*3+c]=row[c*3+r];
             uint32_t count=uint32_t(current.pixels());
             Image next;
+            if (source_linear) {
+                if (!identity) {
+                    next=allocate(gpu,w,h,error);if(!next.valid())return false;
+                    if(!gpu->dispatch("spk_matmul3",{Arg::buf(current.buf),Arg::inline_bytes(transpose.data(),9),Arg::inline_bytes(&count,1),Arg::buf(next.buf)},count,error)||!gpu->node_barrier(error))return false;
+                    current=std::move(next);
+                }
+            } else
 #if defined(SPK_VULKAN_BACKEND)
             if(pointwise_fusion_enabled()){
                 next=allocate(gpu,w,h,error);if(!next.valid())return false;
@@ -157,7 +174,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
                 current=std::move(next);
             }
             const Json& gc=transform.at("gamut_compress");
-            if(compress&&gc.at("algorithm").as_string()=="cam16ucs"){
+            if(apply_gamut){
                 uint32_t rows=uint32_t(gc.at("cmax_rows").as_int()),cols=uint32_t(gc.at("cmax_cols").as_int());
                 if(!cmax||uint64_t(rows)*cols!=cmax_count||rows<2||cols<2){error="view: invalid C_max table";return false;}
                 auto mx=floats(gc.at("m_to_xyz"),9),mr=floats(gc.at("m_to_rgb"),9),k=floats(gc.at("k"),22);
@@ -169,12 +186,9 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
                 if(!gpu->dispatch(req.proof_long_edge?"spk_view_cam16":"spk_cam16ucs_compress",args,count,error)||!gpu->node_barrier(error))return false;
                 current=std::move(next);
             }
-            encode_mode=uint32_t(transform.at("target_cctf_mode").as_int());
-            if(encode_mode>3){error="view: unsupported target transfer function";return false;}
         }
         return true;
         };
-        if(!convert(transform,req.export_intent))return false;
         result.file_width=w;result.file_height=h;
         uint32_t output_channels=req.output_channels,bits=req.rgba16?16u:8u;
         auto linearize_target = [&]() -> bool {
@@ -192,9 +206,10 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             uint32_t qm[]={w*h,encode_mode,bits,0,count_clipping?1u:0u};
             return gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(qm,5),Arg::buf(current.buf),Arg::buf(stats)},current.pixels(),error)&&gpu->node_barrier(error);
         };
-        if(!req.local_layers.empty()&&!device_output){
+        auto apply_local = [&]() -> bool {
+            if(req.local_layers.empty()||device_output)return true;
             const auto local_started=Clock::now();
-            if(!linearize_target())return false;
+            if(!working_linear&&!linearize_target())return false;
             constexpr size_t kLayerStride=24;
             std::vector<float> layer_data(req.local_layers.size()*kLayerStride,0.0f);
             std::vector<float> mask_data;
@@ -228,9 +243,15 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             auto masks_buf=gpu->upload(mask_data.data(),mask_data.size()*sizeof(float),error);
             if(!masks_buf)return false;
             uint32_t lm[]={w,h,uint32_t(req.local_layers.size()),0u};
-            if(!gpu->dispatch("spk_view_local_adjust",{Arg::buf(current.buf),Arg::inline_bytes(lm,4),Arg::buf(layers_buf),Arg::buf(masks_buf)},current.pixels(),error)||!gpu->node_barrier(error))return false;
+            if(!gpu->dispatch(working_linear?"spk_view_local_linear":"spk_view_local_adjust",
+                {Arg::buf(current.buf),Arg::inline_bytes(lm,working_linear?3:4),Arg::buf(layers_buf),Arg::buf(masks_buf)},
+                current.pixels(),error)||!gpu->node_barrier(error))return false;
             result.local_ms=ms(local_started);
-        }
+            return true;
+        };
+        if(working_linear&&!apply_local())return false;
+        if(!convert(transform,req.export_intent||working_linear,working_linear))return false;
+        if(!working_linear&&!apply_local())return false;
         if(req.proof_long_edge){
             if(!req.export_intent||!transform.at("proof").is_object()){error="view: missing proof display transform";return false;}
             if(req.proof_local_fallback){

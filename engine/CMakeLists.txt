@@ -200,6 +200,18 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
 
         set(vulkan_resource_dir "${CMAKE_CURRENT_BINARY_DIR}/resources")
         set(vulkan_shader_dir "${vulkan_resource_dir}/vulkan")
+        set(layer2_source "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/shared/layer2_linear.slang")
+        file(READ "${layer2_source}" layer2_text)
+        string(REPLACE "\r\n" "\n" layer2_text "${layer2_text}")
+        string(SHA256 layer2_hash "${layer2_text}")
+        foreach(layer2_kernel IN ITEMS spk_view_grade_linear spk_view_local_linear)
+            set(layer2_glsl "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan/${layer2_kernel}.comp")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${layer2_source}" "${layer2_glsl}")
+            file(STRINGS "${layer2_glsl}" layer2_header LIMIT_COUNT 3)
+            if(NOT "// Source SHA256: ${layer2_hash}" IN_LIST layer2_header)
+                message(FATAL_ERROR "Regenerate ${layer2_kernel}.comp with engine/tools/bake_layer2.py")
+            endif()
+        endforeach()
         set(SPEKTRALAB_VULKAN_KERNELS
             spk_math_probe spk_split_probe spk_take_rgb spk_matmul3 spk_stride_sample
             spk_affine3 spk_tc_b spk_lut2d_cubic spk_sep_fir_acc spk_iir_df_acc
@@ -209,6 +221,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_print_exposure spk_cam16ucs_compress
             spk_cctf_encode_matrix spk_to_rgba16
             spk_view_grade spk_view_grade_float spk_view_grade_di spk_view_geometry spk_view_pack spk_view_cam16 spk_view_pair spk_view_local_adjust
+            spk_view_grade_linear spk_view_local_linear
             spk_grain_layers spk_grain_layer_one spk_grain_layer_delta spk_grain_boolean_disc spk_grain_simple spk_print_grain
             spk_lognormal_field spk_rng_probe spk_mul spk_glare_add spk_saunderson spk_reciprocity
             spk_reduce_max spk_boost spk_highlight_headroom spk_bw_correct spk_edr spk_cctf_decode
