@@ -149,7 +149,7 @@ What a file is decoded *to* (the engine develops linear ProPhoto RGB, top row fi
 | `get_params` | `{session}` | `{params}` |
 | `solve` | `{session, target}` | `<spk_solve JSON>` |
 | `render` | `{session, tier: "live"\|"preview"\|"full", reprint?: bool, format: "rgba8"\|"rgba16", display?: "srgb"\|"display-p3"\|"prophoto", progress_id?}` | `{image, tier, reprinted: bool, negative_was_cached: bool, engine_progress_id, timings_ms: {engine, render, transform}}` + pixels |
-| `render_view` | `{session, tier, adjustments, geometry, display: "srgb"\|"display-p3", format?: "rgba8"\|"rgba16", long_edge?: 0, generation, progress_id?}` | `{image, tier, print_cached, generation, timings_ms: {print, post, readback, total}}` + requested display pixels |
+| `render_view` | `{session, tier, adjustments, geometry, display: "srgb"\|"display-p3", format?: "rgba8"\|"rgba16", long_edge?: 0, export_intent?: bool, color_space?: "sRGB"\|"display-p3"\|"prophoto"\|"adobe-rgb"\|"rec2020", generation, progress_id?}` | `{image, tier, print_cached, generation, proof_stats?, proof_color_space?, timings_ms: {print, post, readback, total}}` + requested display pixels |
 | `scene_latitude` | `{session, request: {...}}` | `<spk_scene_latitude JSON>` |
 | `overscan_geometry` | `{session}` | `<spk_overscan_geometry JSON>` |
 | `preview_stock_lut` | `{session, print_stock, tier?: "preview", format, display?}` | `{image, lut: <spk_preview_stock_lut JSON>}` + pixels; the LUT's own output space (catalog `output_color_space`) is the source of the transform |
@@ -227,6 +227,18 @@ rotation in `geometry` still determine the output. `source_geometry` is ignored
 for these requests, leaving the dormant film/date crop untouched. Film edge,
 date exposure, scene-placement fit and the film's DI-view LUT are not applied.
 Other supplied `params` are still validated/applied as the frozen film settings.
+
+#### Live Develop-canvas target soft-proofing (`export_intent`, 2026-12-10)
+
+`hello.view_options` includes `"export_intent"` when `render_view` supports live
+target-space soft-proofing. When `render_view` receives `export_intent: true` and
+optional `color_space` (`"sRGB"` | `"display-p3"` | `"prophoto"` | `"adobe-rgb"` |
+`"rec2020"`, defaulting to `display`), the host runs the same CAM16-UCS output
+gamut compression, 8-bit target quantisation, proof statistics, and
+`target_space -> display` conversion as `render_proof`, returning RGBA8 pixels
+in `display` together with `proof_stats: {pixels, moved_fraction, clipped_fraction,
+outside_fraction}` and `proof_color_space`. This is pure view state and never
+mutates session parameters or Sidecars.
 
 Bypass never populates or replaces the film-print cache and reports
 `print_cached: false`. Turning it off can reuse the existing random film result.

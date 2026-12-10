@@ -26,6 +26,7 @@ import {
 import { newHole } from '@shared/pair';
 import { encodeSceneCurve, type FilmParams } from '@shared/params';
 import { BUILTIN_FILM_PRESETS } from '@shared/presets';
+import type { ProofStats, TargetColorSpace } from '@shared/protocol';
 import type { CanvasSurround, ThemeId } from '@shared/theme';
 import { sidecarProcessVersion, type DecodeSettings, type Sidecar } from '@shared/sidecar';
 import { computeHistogram, histogramStats } from '../canvas/histogram-core';
@@ -109,9 +110,11 @@ import {
   setOriginal,
   setPages,
   setParams,
+  setSoftProof,
   solveNow,
   toggleCompare,
   toggleNoFilm,
+  type SoftProofState,
   undo,
   updatePair,
   zoomToFit,
@@ -247,6 +250,11 @@ export interface ClearRollTestStateSnapshot {
     zoom: number;
     fit: boolean;
     tool: string;
+  };
+  softProof: {
+    enabled: boolean;
+    targetColorSpace: TargetColorSpace;
+    stats: ProofStats | null;
   };
   catalogSummary: {
     totalStocks: number;
@@ -411,6 +419,7 @@ export interface ClearRollTestBridge {
   sampleFrameStats(roi?: NormalizedRoi): FramePixelStats | null;
   sampleOutputStats(roi?: NormalizedRoi): FramePixelStats | null;
   getHistogramStats(): ClearRollHistogramSummary | null;
+  setSoftProof(patch: Partial<SoftProofState>): SoftProofState;
   clearErrors(): void;
 }
 
@@ -589,6 +598,11 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
       zoom: s.view.zoom,
       fit: s.view.fit,
       tool: s.tool,
+    },
+    softProof: {
+      enabled: s.softProof.enabled,
+      targetColorSpace: s.softProof.targetColorSpace,
+      stats: s.softProofStats ? { ...s.softProofStats } : null,
     },
     catalogSummary: {
       totalStocks: s.catalog.stocks.length,
@@ -1220,6 +1234,10 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
         total: analytics.sampleCount,
         meanRgb: analytics.meanRgb,
       };
+    },
+    setSoftProof(patch) {
+      setSoftProof(patch);
+      return { ...sessionStore.getState().softProof };
     },
     clearErrors: () => clearRuntimeErrors(),
   };

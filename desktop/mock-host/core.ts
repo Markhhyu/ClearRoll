@@ -425,7 +425,7 @@ export class MockHost {
             export_spaces: ['sRGB', 'display-p3', 'prophoto', 'adobe-rgb', 'rec2020'],
             tiff_options: ['lzw', 'preview-page'],
             thumbnail_options: ['embedded-only'],
-            view_options: this.opts.supportsNoFilm ? ['no_film'] : [],
+            view_options: this.opts.supportsNoFilm ? ['no_film', 'export_intent'] : ['export_intent'],
             ai_runtime: this.aiCapabilitiesPayload(),
             frame_options: [
               ...(this.opts.supportsNoFilm ? ['no-film'] : []),
@@ -588,6 +588,12 @@ export class MockHost {
         const tier = String(p.tier ?? 'live');
         const display = String(p.display ?? 'srgb');
         if (display !== 'srgb' && display !== 'display-p3') throw new HostError('bad_request', 'preview display must be srgb or display-p3');
+        if ('export_intent' in p && typeof p.export_intent !== 'boolean')
+          throw new HostError('bad_request', 'export_intent must be a boolean');
+        const exportIntent = p.export_intent === true;
+        const proofColorSpace = exportIntent ? String(p.color_space ?? (display === 'display-p3' ? 'display-p3' : 'sRGB')) : '';
+        if (exportIntent && !['sRGB', 'display-p3', 'prophoto', 'adobe-rgb', 'rec2020'].includes(proofColorSpace))
+          throw new HostError('bad_request', 'unsupported target colour space');
         const cached = !noFilm && s.viewPrints.has(tier);
         let print = noFilm ? undefined : s.viewPrints.get(tier);
         if (!print) {
@@ -601,11 +607,29 @@ export class MockHost {
         if (this.opts.renderDelayMs) await sleep(tier === 'full' ? this.opts.renderDelayMs * 3 : this.opts.renderDelayMs);
         const view = mockView(print.data, print.width, print.height, p.adjustments as Adjustments | undefined,
           p.geometry as Geometry | undefined, display, Number(p.long_edge ?? 0));
+        let proofStats: { pixels: number; moved_fraction: number; outside_fraction: number; clipped_fraction: number } | undefined;
+        if (exportIntent) {
+          const pixels = view.width * view.height;
+          let clipped = 0;
+          for (let i = 0; i < view.data.length; i += 4) {
+            const r = view.data[i]!, g = view.data[i + 1]!, b = view.data[i + 2]!;
+            if (r === 0 || g === 0 || b === 0 || r === 255 || g === 255 || b === 255) clipped++;
+          }
+          const clippedFraction = pixels > 0 ? clipped / pixels : 0;
+          proofStats = {
+            pixels,
+            moved_fraction: proofColorSpace === 'prophoto' ? 0 : Math.min(1, clippedFraction * 0.5),
+            outside_fraction: proofColorSpace === 'prophoto' ? 0 : Math.min(1, clippedFraction * 0.25),
+            clipped_fraction: clippedFraction,
+          };
+        }
         return {
           result: { image: { ...imageInfo(view.width, view.height), color_space: display === 'display-p3' ? 'Display P3' : 'sRGB', processed: true,
             source_width: outputSize(noFilm ? GEOMETRY_DEFAULT : s.sourceGeometry ?? GEOMETRY_DEFAULT, s).width,
             source_height: outputSize(noFilm ? GEOMETRY_DEFAULT : s.sourceGeometry ?? GEOMETRY_DEFAULT, s).height },
-            tier, print_cached: cached, generation: p.generation, pair_info: s.pairInfo, timings_ms: { mock_view: 5 } },
+            tier, print_cached: cached, generation: p.generation, pair_info: s.pairInfo,
+            ...(proofStats ? { proof_stats: proofStats, proof_color_space: proofColorSpace } : {}),
+            timings_ms: { mock_view: 5 } },
           payload: view.data,
         };
       }

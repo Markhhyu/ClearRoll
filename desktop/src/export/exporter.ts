@@ -6,12 +6,11 @@ import { type Geometry, GEOMETRY_DEFAULT, isIdentity, outputSize, sourcePoint } 
 import { canvasGeometryFor, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import type { FileMetadata, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
-import { type FilmParams, type FeatureGate, filmFormatMM, fullDelta, normalizeStockPair } from '@shared/params';
-import { wireRetouchOps, type RetouchOp } from '@shared/retouch';
+import { type FilmParams, type FeatureGate, filmFormatMM, normalizeStockPair } from '@shared/params';
+import type { RetouchOp } from '@shared/retouch';
 import { type DecodeSettings, type PackRef, type PackRefs, type Sidecar, decodeSidecar, newSidecar } from '@shared/sidecar';
 import { packLabel } from '@shared/packRefs';
-import { decodeWire, isRawPath } from '@shared/whiteBalance';
-import { StockCatalog } from '@shared/stocks';
+import type { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
 import { latitudeRequest } from '@shared/latitude';
 import { buildInstantCaption, framePaperStyle, instantFrameFamily, instantFrameRequest, type InstantCaptionOptions } from '@shared/instantFrame';
@@ -19,38 +18,14 @@ import { tz } from '../i18n';
 import { host } from '../host/client';
 import type { Transport } from '../host/transport';
 import { baseName, dirName, joinPath, platform } from '../platform';
-import { packPort } from '../ports/packs';
+import { catalogForRecipe, prepareSessionForRecipe } from './recipePrep';
 import { type ExportRecipe, extensionOf, hostFormat, resolveTarget, stem, stockToken } from './recipes';
-
-/** The active picker does not describe a retained version of the same stock.
- * Use no inferred metadata rather than sending a different version's mode,
- * grain or paper choice with the frame's correct native profile roots. */
-function catalogForFrame(catalog: StockCatalog, params: FilmParams, packs?: PackRefs): StockCatalog {
-  if (!packs?.film && !packs?.print) return catalog;
-  const incompatible = (stock: StockCatalog['stocks'][number], id: string, pin?: PackRef) =>
-    !!pin && stock.id === id && (stock.pack?.id !== pin.id || stock.pack?.version !== pin.version);
-  const usable = catalog.stocks.filter((stock) => !incompatible(stock, params.filmStock, packs.film) &&
-    !incompatible(stock, params.printStock, packs.print));
-  return usable.length === catalog.stocks.length ? catalog : new StockCatalog(usable);
-}
 
 function normalizeFrameStocks(sidecar: Sidecar, catalog: StockCatalog): FilmParams {
   const p = sidecar.params;
   if (!sidecar.packs?.film && !sidecar.packs?.print) return normalizeStockPair(p, catalog);
   // The stored paper is part of the pinned recipe, not a recommendation.
   return !p.scanFilm && catalog.isPositive(p.filmStock) ? { ...p, scanFilm: true } : p;
-}
-
-/** The exact pack versions a frame names, resolved to host profile roots. */
-async function profileRootsFor(packs: PackRefs | undefined): Promise<string[]> {
-  const refs: PackRef[] = [packs?.film, packs?.print].filter((ref): ref is PackRef => !!ref);
-  if (!refs.length) return [];
-  const roots = await packPort().profileRoots(refs);
-  if (roots.length < refs.length) {
-    throw new Error(tz(`Pinned content pack unavailable: ${packLabel(refs)}. Install a compatible version or re-link before exporting.`,
-      `锁定的内容包不可用：${packLabel(refs)}。请先安装兼容版本，或重新链接这张照片后再导出。`));
-  }
-  return roots;
 }
 
 export interface FrameToExport {
@@ -165,7 +140,7 @@ export async function captureExportFrames(
       const sidecar = active?.sidecar ?? structuredClone(saved == null
         ? isPairPath(path) ? newSidecar() : newPhotoSidecar(catalog, defaults)
         : decodeSidecar(saved));
-      const frameCatalog = catalogForFrame(catalog, sidecar.params, sidecar.packs);
+      const frameCatalog = catalogForRecipe(catalog, sidecar.params, sidecar.packs);
       if (isPairPath(path)) {
         const pair = active?.pair ?? decodePair(await platform().pairLoad(path));
         if (!pair) throw new Error(tz('The half-frame pair recipe cannot be read.', '无法读取半格拼接配方。'));
@@ -407,7 +382,7 @@ export async function exportFrame(
     if (cancelled()) return { kind: 'cancelled' };
     const instant = instantRequest(r, f, control);
     const watermark = watermarkRequest(r, control.frameOptions);
-    const roots = await profileRootsFor(f.packs);
+    const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, syncSession: false });
     const view = recipeView(r, f, control);
     if (f.pair && !methods?.includes('open_pair')) throw new Error(tz('This engine cannot export half-frame pairs. Update the engine.', '此引擎无法导出半格拼接，请更新引擎。'));
     if ((r.format === 'tiff' || r.format === 'di') &&
@@ -425,16 +400,14 @@ export async function exportFrame(
     const extension = extensionOf(r);
     const firstPath = joinPath(dir, `${base}.${extension}`);
     const reserved = r.existing === 'addSuffix' ? control.targets : undefined;
-    const params = fullDelta(f.params, f.gate, catalogForFrame(catalog, f.params, f.packs));
-    const decode = decodeWire(f.decode, isRawPath(f.path));
     // Session IDs are local to the interactive host, not portable to a pool
     // worker. A worker must decode this job's source using the frozen recipe.
     const session = control.transport ? undefined : f.session;
     const transport = control.transport ?? host().transport;
     const request = {
-      session, source_path: f.path, params, decode: decode ?? undefined, profile_roots: roots,
+      session, source_path: f.path, params: prepared.params, decode: prepared.decode, profile_roots: prepared.profileRoots,
       adjustments: wireAdjustments(f.adjustments), ...view,
-      ...(f.retouch?.length ? { retouch: wireRetouchOps(f.retouch) } : {}),
+      ...(prepared.retouch.length ? { retouch: prepared.retouch } : {}),
       pair: f.pair, instant_frame: instant, watermark,
       format: hostFormat(r), quality: r.format === 'jpeg' ? r.quality : undefined,
       tiff_compression: r.format === 'tiff' || r.format === 'di' ? r.tiffCompression ?? 'none' : undefined,
@@ -500,7 +473,7 @@ export async function renderProof(
   const r = structuredClone(recipe), f = structuredClone(frame);
   const instant = instantRequest(r, f, control);
   const watermark = watermarkRequest(r, control.frameOptions);
-  const roots = await profileRootsFor(f.packs);
+  const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, syncSession: false });
   const view = recipeView(r, f, control);
   if (f.pair && !methods.includes('open_pair')) throw new Error(tz('This engine cannot soft-proof half-frame pairs. Update the engine.', '此引擎无法对半格拼接进行软打样，请更新引擎。'));
   const job = { session: f.session ?? '', progressId: `proof-${Date.now()}-${++exportSerial}` };
@@ -508,11 +481,11 @@ export async function renderProof(
   control.active?.(job);
   try {
     const proof = await host().renderProof({
-      session: f.session, source_path: f.path, params: fullDelta(f.params, f.gate, catalogForFrame(catalog, f.params, f.packs)),
-      profile_roots: roots,
-      decode: decodeWire(f.decode, isRawPath(f.path)) ?? undefined,
+      session: f.session, source_path: f.path, params: prepared.params,
+      profile_roots: prepared.profileRoots,
+      decode: prepared.decode,
       adjustments: wireAdjustments(f.adjustments), ...view, format: r.format === 'di' ? 'di' : hostFormat(r),
-      ...(f.retouch?.length ? { retouch: wireRetouchOps(f.retouch) } : {}),
+      ...(prepared.retouch.length ? { retouch: prepared.retouch } : {}),
       pair: f.pair,
       instant_frame: instant,
       watermark,

@@ -584,7 +584,7 @@ Json m_hello(const Request&) {
     r.set("methods", std::move(methods));
     Json view_formats = Json::array(); view_formats.push(str("rgba8")); view_formats.push(str("rgba16"));
     r.set("view_formats", std::move(view_formats));
-    Json view_options = Json::array(); view_options.push(str("no_film"));
+    Json view_options = Json::array(); view_options.push(str("no_film")); view_options.push(str("export_intent"));
     r.set("view_options", std::move(view_options));
     Json frame_options = Json::array(); frame_options.push(str("no-film"));
     frame_options.push(str("instant-card"));
@@ -2172,6 +2172,25 @@ spk::view::Request view_request(const Json& p, bool exporting) {
     const int edge = p.at("long_edge").as_int(0);
     if (edge < 0 || edge > 65536) throw HostError{"bad_request", "long_edge must be between 0 and 65536"};
     r.long_edge = uint32_t(edge);
+    if (!exporting && p.has("export_intent") && !p.at("export_intent").is_bool())
+        throw HostError{"bad_request", "export_intent must be a boolean"};
+    const bool soft_proof = !exporting && p.at("export_intent").as_bool(false);
+    if (soft_proof) {
+        const std::string display_space = engine_space_name(optional_string(p, "display", "srgb"));
+        if (display_space != "sRGB" && display_space != "Display P3")
+            throw HostError{"bad_request", "unsupported output colour space"};
+        r.target_space = engine_space_name(optional_string(p, "color_space", optional_string(p, "display", "srgb")));
+        if (r.target_space.empty())
+            throw HostError{"bad_request", "unsupported target colour space"};
+        r.export_intent = true;
+        r.rgba16 = false;
+        r.proof_display = display_space;
+        // Reuse the same CAM16-UCS gamut compression, target 8-bit quantisation,
+        // proof stats, and target->display conversion as render_proof while keeping
+        // the live view's requested long_edge sizing.
+        r.proof_long_edge = r.long_edge ? r.long_edge : 65535u;
+        return r;
+    }
     r.target_space = engine_space_name(optional_string(p, exporting ? "color_space" : "display", "srgb"));
     if (r.target_space.empty() || (!exporting && r.target_space != "sRGB" && r.target_space != "Display P3"))
         throw HostError{"bad_request", "unsupported output colour space"};
@@ -2494,8 +2513,11 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     const auto started = Clock::now();
     auto s = find_session(q.params);
     auto req = view_request(q.params, false);
-    const std::string format = optional_string(q.params, "format", "rgba8");
-    if (format != "rgba8" && format != "rgba16") throw HostError{"bad_request", "view format must be rgba8 or rgba16"};
+    const std::string requested_format = optional_string(q.params, "format", "rgba8");
+    if (requested_format != "rgba8" && requested_format != "rgba16") throw HostError{"bad_request", "view format must be rgba8 or rgba16"};
+    // Live soft-proofing runs the 8-bit proof quantisation & display transform,
+    // which always produces RGBA8 in `req.proof_display`.
+    const std::string format = req.proof_long_edge ? "rgba8" : requested_format;
     req.rgba16 = format == "rgba16";
     const std::vector<spkhost::LocalLayer> local_layers = local_layers_or_throw(q.params);
     if (req.no_film && (s->pair_source || q.params.has("pair") || q.params.at("params").at("overscan_pair").as_bool()))
@@ -2553,12 +2575,23 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     Json img = Json::object();
     img.set("width", number(v.width)); img.set("height", number(v.height));
     img.set("source_width", number(v.source_width)); img.set("source_height", number(v.source_height));
+    const std::string output_space = req.proof_long_edge ? req.proof_display : req.target_space;
     img.set("row_bytes", number(double(v.width) * (req.rgba16 ? 8 : 4))); img.set("format", str(format));
-    img.set("color_space", str(req.target_space)); img.set("processed", Json(true));
+    img.set("color_space", str(output_space)); img.set("processed", Json(true));
     img.set("geometry", req.geometry);
     Json r = Json::object(); r.set("image", std::move(img));
     r.set("tier", str(req.tier)); r.set("print_cached", Json(v.print_cached));
     r.set("generation", q.params.at("generation"));
+    if (req.proof_long_edge) {
+        const double total_px = std::max(1.0, double(v.file_width) * double(v.file_height));
+        Json proof_stats = Json::object();
+        proof_stats.set("pixels", number(double(v.file_width) * double(v.file_height)));
+        proof_stats.set("moved_fraction", number(double(v.moved_pixels) / total_px));
+        proof_stats.set("clipped_fraction", number(double(v.clipped_pixels) / total_px));
+        proof_stats.set("outside_fraction", number(double(v.outside_pixels) / total_px));
+        r.set("proof_stats", std::move(proof_stats));
+        r.set("proof_color_space", str(req.target_space));
+    }
     if (s->pair_source) r.set("pair_info", pair_display_info(*s));
     const double render_ms = ms_since(started);
     payload = std::move(v.pixels);
@@ -2566,7 +2599,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
         if (gpu_local) {
             local.grade_ms = v.local_ms;
         } else {
-            grade_rgba_pixels(transform(req.target_space, req.target_space), local_layers, v.width, v.height,
+            grade_rgba_pixels(transform(output_space, output_space), local_layers, v.width, v.height,
                               req.rgba16, payload, subject_mask_cache_key(*s, subject_layout),
                               subject_source.rgb ? &subject_source : nullptr, &local);
         }
