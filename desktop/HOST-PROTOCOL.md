@@ -268,6 +268,21 @@ prepared, the host reports the mask error. Unsupported or malformed version
 values return `bad_request` before opening a source, changing a session, or
 queueing a file export. `schemaVersion` continues to identify the sidecar format.
 
+#### Linear print for interactive grading
+
+`render_linear_print` returns the live-tier PV2 print immediately after print
+EDR. The payload has three little-endian float32 channels per pixel in linear
+ProPhoto RGB, with `row_bytes = 12 × width` and no row padding. Signed and
+above-white values carry through to the consumer. The viewport applies the
+post-develop grade and its geometry after acquiring this snapshot.
+
+Send the session, generation, and current film/print snapshot. `no_film: true`
+captures the linear decoded image. The response echoes the generation, reports
+the source and capture dimensions, and indicates whether it reused the print.
+The method is listed in `hello.methods` when the PV2 shaders are installed.
+It accepts a single-photo live recipe and bounds the payload to one default
+WebGPU storage binding. [WebGPU resource limits](https://www.w3.org/TR/webgpu/#dom-supported-limits-maxstoragebufferbindingsize)
+
 #### Per-frame film bypass (`no_film`, 2026-10-28)
 
 `hello.frame_options` includes `"no-film"` for export/proof.
