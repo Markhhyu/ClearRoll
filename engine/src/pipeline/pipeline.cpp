@@ -4189,14 +4189,17 @@ bool Pipeline::print_glare(Chain in, Chain& out, std::string& error) {
 bool Pipeline::print_linear(Chain in, Chain& out, std::string& error) {
     if (di_active_) { out = std::move(in); return true; }   // the DI is already its own encoded output
     Image cur = std::move(in.cur), next;
+    const bool configured_output = in.print_output == PrintOutput::Configured;
 #if defined(SPK_VULKAN_BACKEND)
-    if (params_.io.output_gamut_compress.algorithm != "off" && pointwise_fusion_enabled()) {
+    if (configured_output && params_.io.output_gamut_compress.algorithm != "off" && pointwise_fusion_enabled()) {
         SPK_NODE(advance_if_ok(node_xyz_to_rgb_gamut(cur, next, error), cur, next));
     } else
 #endif
     {
         SPK_NODE(advance_if_ok(node_xyz_to_rgb(cur, next, error), cur, next));
-        SPK_NODE(advance_if_ok(node_gamut_compress(cur, next, error), cur, next));
+        if (configured_output) {
+            SPK_NODE(advance_if_ok(node_gamut_compress(cur, next, error), cur, next));
+        }
     }
     out = std::move(in);
     out.cur = std::move(cur);
@@ -4227,7 +4230,7 @@ bool Pipeline::print_output(Chain in, Chain& out, std::string& error) {
     // spatial scanner corrections so those stages cannot bend its joins or
     // reduce its requested tail separation, and immediately before encoding.
 #if defined(SPK_VULKAN_BACKEND)
-    if (params_.print_render.edr_enabled && !params_.io.scan_film &&
+    if (in.print_output == PrintOutput::Configured && params_.print_render.edr_enabled && !params_.io.scan_film &&
         params_.io.output_cctf_encoding && pointwise_fusion_enabled()) {
         out = std::move(in);
         Image cur = std::move(out.cur);
@@ -4238,6 +4241,10 @@ bool Pipeline::print_output(Chain in, Chain& out, std::string& error) {
     Image cur = std::move(in.cur), next;
     SPK_NODE(advance_if_ok(node_edr(cur, next, error), cur, next));
     out = std::move(in);
+    if (out.print_output == PrintOutput::WorkingLinear) {
+        out.cur = std::move(cur);
+        return true;
+    }
     // `cctf` writes into the destination, exactly as it did when it was the
     // segment's last call -- the destination is the caller's `out.cur`, not a
     // scratch buffer, and `node_cctf` allocates it.
@@ -4408,9 +4415,11 @@ bool Pipeline::run_stages_striped(const Stage* stages, size_t count, Chain& chai
             // also the extra plane §4.4's nine-plane table does not know about.
             const uint32_t frame_h = chain.cur.h;
             Chain plane_out;
+            plane_out.print_output = chain.print_output;
             for (const StripSpan& span : plan) {
                 BandRead read;
                 Chain band_in;
+                band_in.print_output = chain.print_output;
                 if (!band_from(chain.cur, span, halo, read, band_in.cur, error)) return false;
                 if (chain.log_e_film.buf &&
                     !band_from(chain.log_e_film, span, halo, read, band_in.log_e_film, error)) return false;
@@ -4562,7 +4571,11 @@ bool Pipeline::run_film_striped(const Image& in, Image& out, Progress* progress,
     return true;
 }
 
-bool Pipeline::print_prefix(const Image& negative, bool striped, std::string& error) {
+bool Pipeline::print_prefix(const Image& negative, bool striped, PrintOutput output, std::string& error) {
+    if (output == PrintOutput::WorkingLinear && di_active_) {
+        error = "the encoded Digital Intermediate cannot be returned as linear RGB";
+        return false;
+    }
     // Film upsampling leaves one- and two-channel planes in the pool. Their
     // combined capacity is another RGB plane, but neither can serve a print
     // allocation. Keep reusable RGB storage and small tables; large jobs also
@@ -4587,9 +4600,10 @@ bool Pipeline::print_prefix(const Image& negative, bool striped, std::string& er
     return true;
 }
 
-bool Pipeline::print_segment(const Image& cmy, Image& out, std::string& error) {
+bool Pipeline::print_segment(const Image& cmy, Image& out, PrintOutput output, std::string& error) {
     Chain cur;
     cur.cur = cmy;
+    cur.print_output = output;
     for (size_t i = 0; i < kPrintStageCount; ++i) {
         Chain next;
         // Same GCC UBSan `-fsanitize=bounds` workaround as `film_segment`.
@@ -4602,7 +4616,8 @@ bool Pipeline::print_segment(const Image& cmy, Image& out, std::string& error) {
     return true;
 }
 
-bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::string& error) {
+bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::string& error,
+                         PrintOutput output) {
     if (!built_) { error = "pipeline was not built"; return false; }
     progress_ = progress;
     if (pixel_size_um_ <= 0.0) {
@@ -4612,9 +4627,9 @@ bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::
         error = "run_print was called before any run_film, so the film's pixel pitch is unknown";
         return false;
     }
-    if (!print_prefix(cmy, false, error)) { progress_ = nullptr; return false; }
+    if (!print_prefix(cmy, false, output, error)) { progress_ = nullptr; return false; }
     if (!prepare_contrast_mask(cmy, error)) { progress_ = nullptr; return false; }
-    const bool ok = print_segment(cmy, out, error);
+    const bool ok = print_segment(cmy, out, output, error);
     release_contrast_mask();
     if (!ok) return false;
     if (progress_) progress_->done = true;
@@ -4625,18 +4640,19 @@ bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::
 }
 
 bool Pipeline::run_print_striped(const Image& cmy, Image& out, Progress* progress,
-                                 std::string& error) {
+                                 std::string& error, PrintOutput output) {
     if (!built_) { error = "pipeline was not built"; return false; }
     progress_ = progress;
     if (pixel_size_um_ <= 0.0) {
         error = "run_print was called before any run_film, so the film's pixel pitch is unknown";
         return false;
     }
-    if (!print_prefix(cmy, true, error)) { progress_ = nullptr; return false; }
+    if (!print_prefix(cmy, true, output, error)) { progress_ = nullptr; return false; }
     if (!prepare_contrast_mask(cmy, error)) { progress_ = nullptr; return false; }
 
     Chain chain;
     chain.cur = cmy;
+    chain.print_output = output;
     Progress::StripRun report;
     report.stage = "print";
     report.plan = strip_plan(cmy.h);

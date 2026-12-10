@@ -324,6 +324,12 @@ struct OverscanLayout {
     double wall_scatter = 0.02;           // light scattered in the base widens the wall, mm
 };
 
+enum class PrintOutput {
+    Configured,
+    // Scanner-linear working RGB after EDR. The consumer owns gamut and CCTF.
+    WorkingLinear,
+};
+
 class Pipeline {
 public:
     Pipeline(gpu::Gpu* gpu, const Colour* colour, const Blob* blob, SetupCache* cache)
@@ -374,7 +380,8 @@ public:
     // `Tap.RGB_IN` -> `Tap.CMY_FILM`. `out` is the developed negative.
     bool run_film(const Image& in, Image& out, Progress* progress, std::string& error);
     // `Tap.CMY_FILM` -> `Tap.RGB_OUT`.
-    bool run_print(const Image& cmy, Image& out, Progress* progress, std::string& error);
+    bool run_print(const Image& cmy, Image& out, Progress* progress, std::string& error,
+                   PrintOutput output = PrintOutput::Configured);
 
     // The reference's per-input meter: what `preprocess.auto_exposure` does
     // when no session EV was set (a standalone pipeline, `warm_up`), on a
@@ -435,6 +442,7 @@ public:
     struct Chain {
         Image cur;         // the running image: each stage's input and output
         Image log_e_film;  // film only: live from `log_and_curves` to `couplers`
+        PrintOutput print_output = PrintOutput::Configured;
     };
 
     // **A step 6 consequence, written down where the crossings are.** At the
@@ -583,7 +591,8 @@ public:
     /// strip-outer within segments, with whole-frame nodes materialised once
     /// per run at a segment boundary -- step 5's shape, not this one.
     bool run_film_striped(const Image& in, Image& out, Progress* progress, std::string& error);
-    bool run_print_striped(const Image& cmy, Image& out, Progress* progress, std::string& error);
+    bool run_print_striped(const Image& cmy, Image& out, Progress* progress, std::string& error,
+                           PrintOutput output = PrintOutput::Configured);
 
     // The film's pixel pitch for the frame most recently run through
     // `run_film`, in micrometres. Grain, halation and the DIR-coupler
@@ -634,8 +643,8 @@ private:
     /// constants, which are host constants rather than pixels, and its segment
     /// is dimension-preserving from end to end -- so the strips cut the
     /// negative's own rows.
-    bool print_prefix(const Image& negative, bool striped, std::string& error);
-    bool print_segment(const Image& cmy, Image& out, std::string& error);
+    bool print_prefix(const Image& negative, bool striped, PrintOutput output, std::string& error);
+    bool print_segment(const Image& cmy, Image& out, PrintOutput output, std::string& error);
 
     // --- what a neighbourhood stage needs from a boundary ----------------
     // One demand per `Neighbourhood` stage, computed from **the same parameter

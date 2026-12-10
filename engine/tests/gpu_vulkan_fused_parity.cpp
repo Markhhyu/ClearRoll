@@ -514,6 +514,77 @@ void test_cctf_decode_matmul3(Gpu* gpu, double& worst_err) {
     }
 }
 
+void test_linear_print(Gpu* gpu, const spk::Colour& colour, const spk::Blob& blob,
+                       spk::SetupCache& cache, const std::string& resources) {
+    EnvGuard force_opt("SPK_V2_REFERENCE_OPTICAL", "1");
+    std::string err;
+    spk::Params params;
+    require(spk::init_params(resources, "kodak_portra_400", "kodak_portra_endura",
+                             spk::Json::object(), params, err), err);
+    params.film_render.grain.active = false;
+    params.film_render.halation.active = false;
+    params.print_render.print_grain.amount = 0.0;
+    params.print_render.glare.active = false;
+    params.print_render.edr_enabled = true;
+    params.camera.auto_exposure = false;
+    params.settings.strip_rows = 17;
+
+    spk::Pipeline view(gpu, &colour, &blob, &cache);
+    spk::Pipeline reference(gpu, &colour, &blob, &cache);
+    require(view.build(params, err), err);
+    params.io.output_gamut_compress.algorithm = "off";
+    params.io.output_cctf_encoding = false;
+    require(reference.build(params, err), err);
+
+    spk::Image input, negative;
+    input.w = 89;
+    input.h = 67;
+    std::vector<float> pixels(input.elements());
+    for (uint32_t y = 0; y < input.h; ++y) {
+        for (uint32_t x = 0; x < input.w; ++x) {
+            const size_t i = (size_t(y) * input.w + x) * 3;
+            pixels[i] = 0.002f + 4.0f * x / input.w;
+            pixels[i + 1] = 0.002f + 3.0f * y / input.h;
+            pixels[i + 2] = 0.002f + 2.0f * ((x + y) % input.w) / input.w;
+        }
+    }
+    input.buf = gpu->upload(pixels.data(), input.bytes(), err);
+    require(input.valid(), err);
+    view.set_source_shape(input.w, input.h, input.w, input.h);
+    reference.set_source_shape(input.w, input.h, input.w, input.h);
+    require(view.run_film(input, negative, nullptr, err), err);
+    auto read_print = [&](spk::Pipeline& pipeline, bool striped,
+                          spk::PrintOutput output = spk::PrintOutput::Configured) {
+        spk::Image result;
+        if (striped) {
+            require(pipeline.run_print_striped(negative, result, nullptr, err, output), err);
+        } else {
+            require(pipeline.run_print(negative, result, nullptr, err, output), err);
+        }
+        require(result.w == input.w && result.h == input.h && result.c == 3, "unexpected print shape");
+        std::vector<float> values(result.elements());
+        require(gpu->read(result.buf.get(), 0, values.data(), result.bytes(), err), err);
+        return values;
+    };
+    const auto legacy = read_print(view, false);
+    for (const bool striped : {false, true}) {
+        const auto expected = read_print(reference, striped);
+        const auto actual = read_print(view, striped, spk::PrintOutput::WorkingLinear);
+        require(actual != legacy, "linear print returned configured output codes");
+        float max_error = 0.0f;
+        for (size_t i = 0; i < actual.size(); ++i) {
+            require(std::isfinite(actual[i]) && std::isfinite(expected[i]), "non-finite linear print sample");
+            max_error = std::max(max_error, std::abs(actual[i] - expected[i]));
+        }
+        require(max_error <= 1e-5f, "linear print deviates from the unencoded reference");
+        const auto [min, max] = std::minmax_element(actual.begin(), actual.end());
+        require(*min < 0.0f && *max > 1.0f, "linear print lost intermediate gamut or highlight range");
+        std::printf("  linear print %-7s range=[%.6f, %.6f] max_abs_delta=%.3e\n",
+                    striped ? "striped" : "whole", *min, *max, max_error);
+    }
+    require(read_print(view, false) == legacy, "linear print changed the next configured output");
+}
+
 void test_end_to_end_pipeline(const std::string& resources, double& worst_e2e_err) {
     // Force the optical print path so spk_print_expose_develop, spk_upsample_expose,
     // spk_log_curves, spk_xyz_to_rgb_cam16, and spk_edr_cctf all execute end-to-end.
@@ -694,6 +765,7 @@ int main(int argc, char** argv) {
         test_xyz_to_rgb_cam16(gpu.get(), colour, cache, worst_kernel_err);
         test_edr_cctf(gpu.get(), worst_kernel_err);
         test_cctf_decode_matmul3(gpu.get(), worst_kernel_err);
+        test_linear_print(gpu.get(), colour, blob, cache, resources);
         const auto audit = gpu->pool_stats().audit;
         require(!audit.pending_held && !audit.over_releases &&
                     !audit.reclaim_while_encoding && !audit.live_underflows,
