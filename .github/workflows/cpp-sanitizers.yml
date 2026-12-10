@@ -33,32 +33,52 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build nasm glslang-tools \
+            libvulkan1 mesa-vulkan-drivers python3 pkg-config
 
-      - name: Configure core tests with ASan + UBSan
+      - uses: actions/cache@v6
+        with:
+          path: build/deps
+          key: engine-deps-${{ runner.os }}-native-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
+
+      - name: Prepare pinned engine and host dependencies
         run: |
+          deps="$PWD/build/deps"
+          engine/setup-deps.sh "$deps" >/dev/null
+          python3 engine/setup-input-codecs.py --sources "$deps/input-codecs" \
+            --build "$PWD/build/asan-input-codecs" --install "$deps/input-codecs/install-linux" --generator Ninja
+          python3 engine/setup-lens-codecs.py --sources "$deps/lens-codecs" \
+            --build "$PWD/build/asan-lens-codecs" --install "$deps/lens-codecs/install-linux"
+
+      - name: Configure core and host tests with ASan + UBSan
+        run: |
+          deps="$PWD/build/deps"
           cmake -S . -B build/asan-ubsan -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DSPEKTRALAB_ENABLE_LTO=OFF \
-            -DSPEKTRALAB_BUILD_HOST=OFF \
-            -DSPEKTRALAB_BUILD_NATIVE_RAW=OFF \
-            -DSPEKTRALAB_REQUIRE_VULKAN=OFF \
+            -DSPEKTRALAB_STATIC_RUNTIME=OFF \
+            -DSPEKTRALAB_BUILD_HOST=ON \
+            -DSPEKTRALAB_BUILD_NATIVE_RAW=ON \
+            -DSPEKTRALAB_REQUIRE_VULKAN=ON \
+            -DSPEKTRALAB_INPUT_CODEC_PREFIX="$deps/input-codecs/install-linux" \
+            -DSPEKTRALAB_LENS_PREFIX="$deps/lens-codecs/install-linux" \
             -DBUILD_TESTING=ON \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
 
-      - name: Build and run core CTest under ASan + UBSan
+      - name: Build and run core + host CTest under ASan + UBSan
         env:
           ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
         run: |
           cmake --build build/asan-ubsan --parallel
-          listing="$(ctest --test-dir build/asan-ubsan -N)"
+          listing="$(ctest --test-dir build/asan-ubsan -E '_workflow$' -N)"
           echo "$listing"
           total="$(echo "$listing" | sed -n 's/.*Total Tests: \([0-9][0-9]*\).*/\1/p')"
-          if [[ -z "$total" || "$total" -lt 5 ]]; then
-            echo "ERROR: expected >= 5 core C++ tests under sanitizers, got '${total:-0}'" >&2
+          if [[ -z "$total" || "$total" -lt 20 ]]; then
+            echo "ERROR: expected >= 20 core + host C++ tests under sanitizers, got '${total:-0}'" >&2
             exit 1
           fi
-          ctest --test-dir build/asan-ubsan --output-on-failure -j4
+          ctest --test-dir build/asan-ubsan -E '_workflow$' --output-on-failure -j4

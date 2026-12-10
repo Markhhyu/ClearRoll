@@ -39,6 +39,7 @@
 #include <windows.h>
 #endif
 
+#include "cancel_queue.hpp"
 #include "image_io.hpp"
 #include "instant_caption.hpp"
 #include "instant_finish.hpp"
@@ -237,7 +238,7 @@ struct State {
     std::mutex cancel_mutex;
     std::string running_session, running_requested_session, running_progress;
     bool running_active = false;
-    std::set<std::pair<std::string, std::string>> cancelled;   // (session, progress_id) not yet started
+    spkhost::BoundedCancelSet cancelled{1024};   // (session, progress_id) not yet started
     std::atomic<bool> running_cancelled{false};
     spkhost::RetouchDiskCache retouch_cache;
 } g;
@@ -248,7 +249,7 @@ void sync_session_retouch_ops(Session& s,
                               RetouchSyncSummary* summary = nullptr,
                               const std::string& progress_id = {});
 
-std::mutex g_gpu_mutex;
+std::timed_mutex g_gpu_mutex;
 bool g_pipeline_enabled = false;
 
 std::shared_ptr<Session> find_session(const Json& params, bool restore_pixels = true) {
@@ -543,7 +544,7 @@ void check_cancelled() {
 void check_progress_cancelled(const std::string& progress) {
     if (progress.empty()) return;
     std::lock_guard<std::mutex> lock(g.cancel_mutex);
-    if (g.cancelled.count({"", progress}) > 0) throw HostError{"cancelled", "operation cancelled"};
+    if (g.cancelled.contains({"", progress})) throw HostError{"cancelled", "operation cancelled"};
 }
 
 // --- methods -------------------------------------------------------------------
@@ -3839,7 +3840,7 @@ ExportStage2Item pipeline_decode_export(Request& q) {
 }
 
 ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
-    std::lock_guard<std::mutex> gpu_lock(g_gpu_mutex);
+    std::lock_guard<std::timed_mutex> gpu_lock(g_gpu_mutex);
     need_engine();
     apply_profile_roots(item.q.params);
     Running running("", item.prep.progress);
@@ -4006,10 +4007,11 @@ void worker() {
     auto last_active = Clock::now();
     bool idle_trimmed = false;
     auto trim_if_idle = [&] {
-        std::lock_guard<std::mutex> gpu_lock(g_gpu_mutex);
+        std::lock_guard<std::timed_mutex> gpu_lock(g_gpu_mutex);
         if (!idle_trimmed && (Clock::now() - last_active >= std::chrono::seconds(5) || memory_pressure())) {
             const auto freed = spk::view::trim_idle_memory(g.engine);
             log_line(2, "idle memory trim: " + std::to_string(freed) + " device scratch bytes");
+            if (g.engine && !spk_device_lost(g.engine)) spk_engine_persist_caches(g.engine);
             idle_trimmed = true;
         }
         const size_t ai_freed = memory_pressure()
@@ -4035,7 +4037,7 @@ void worker() {
         }
         const auto t0 = Clock::now();
         try {
-            std::lock_guard<std::mutex> gpu_lock(g_gpu_mutex);
+            std::lock_guard<std::timed_mutex> gpu_lock(g_gpu_mutex);
             if (!idle_trimmed && (Clock::now() - last_active >= std::chrono::seconds(5) || memory_pressure())) {
                 const auto freed = spk::view::trim_idle_memory(g.engine);
                 log_line(2, "idle memory trim: " + std::to_string(freed) + " device scratch bytes");
@@ -4077,8 +4079,7 @@ void handle_cancel(const Request& q) {
             (progress.empty() || g.running_progress == progress);
         if (running) g.running_cancelled = true;
         if (!running && !progress.empty()) {
-            // Bound late/stale cancel entries so memory cannot grow indefinitely.
-            if (g.cancelled.size() >= 256) g.cancelled.clear();
+            // Bounded FIFO (capacity 1024) evicts only the oldest stale entry.
             g.cancelled.insert({session, progress});
         }
         if (running) {
@@ -4094,6 +4095,14 @@ void handle_cancel(const Request& q) {
     respond_ok(q.id, std::move(r));
 }
 
+void persist_caches_before_exit() {
+    std::unique_lock<std::timed_mutex> gpu_lock(g_gpu_mutex, std::chrono::seconds(2));
+    if (!gpu_lock.owns_lock()) return;
+    if (g.engine && !spk_device_lost(g.engine)) {
+        spk_engine_persist_caches(g.engine);
+    }
+}
+
 [[noreturn]] void quit(int code) {
     std::fflush(stdout);
     std::fflush(stderr);
@@ -4105,7 +4114,11 @@ void handle_cancel(const Request& q) {
 void reader() {
     for (;;) {
         uint8_t prefix[8];
-        if (!read_exact(prefix, 8)) { log_line(1, "stdin closed; exiting"); quit(0); }
+        if (!read_exact(prefix, 8)) {
+            log_line(1, "stdin closed; exiting");
+            persist_caches_before_exit();
+            quit(0);
+        }
         uint32_t h = 0, p = 0;
         for (int i = 0; i < 4; ++i) { h |= uint32_t(prefix[i]) << (8 * i); p |= uint32_t(prefix[4 + i]) << (8 * i); }
         constexpr uint32_t kMaxPayload = 512u << 20;
@@ -4121,7 +4134,11 @@ void reader() {
         Json header;
         std::string error;
         if (!Json::parse(text, header, error) || !header.is_object()) {
-            log_line(0, "unparsable request header: " + error);
+            const std::string detail = error.empty()
+                ? "unparsable request header"
+                : "unparsable request header: " + error;
+            log_line(0, detail);
+            respond_error(0, "bad_request", detail);
             continue;
         }
         q.id = uint32_t(header.at("id").as_double(0));
@@ -4160,6 +4177,7 @@ void reader() {
             continue;
         }
         if (q.method == "shutdown") {
+            persist_caches_before_exit();
             respond_ok(q.id, Json::object());
             log_line(1, "shutdown requested");
             quit(0);
