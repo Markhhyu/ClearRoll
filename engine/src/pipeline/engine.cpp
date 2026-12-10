@@ -2233,6 +2233,10 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     }
     std::lock_guard<std::mutex> guard(session->lock);
     const bool working_linear = request.process_version == ProcessVersion::Linear;
+    if (request.capture_linear_print && (!working_linear || request.tier != "live")) {
+        error = "view: linear print capture requires PV2 at the live tier";
+        return false;
+    }
     const bool di_view = !request.no_film && session->params.io.digital_intermediate &&
                          !session->params.io.scan_film && !session->params.film.info.is_positive();
     if (working_linear && (request.cineon || !request.pair.is_null() ||
@@ -2348,6 +2352,34 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     }
     view_stamp("print_total");
     result.print_ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+    if (request.capture_linear_print) {
+        // A live print fits in one storage binding at WebGPU's default limit.
+        // Canvas uploads happen before an interaction begins.
+        constexpr size_t max_storage_bytes = 128u * 1024u * 1024u;
+        const size_t bytes = print.bytes();
+        if (bytes > max_storage_bytes) {
+            error = "view: live linear print exceeds the WebGPU storage binding limit";
+            return false;
+        }
+        const auto read_started = std::chrono::steady_clock::now();
+        uint8_t* target = request.pixel_sink ? request.pixel_sink(request.pixel_sink_ctx, bytes, bytes) : nullptr;
+        if (target) {
+            result.used_pixel_sink = true;
+        } else {
+            result.pixels.resize(bytes);
+            target = result.pixels.data();
+        }
+        if (!gpu->read(print.buf.get(), 0, target, bytes, error)) return false;
+        result.width = print.w;
+        result.height = print.h;
+        result.source_width = full_w;
+        result.source_height = full_h;
+        result.pixel_bytes = bytes;
+        result.readback_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - read_started).count();
+        session->progress.done = true;
+        return true;
+    }
     Json transform = Json::object(); const float* cmax = nullptr; uint32_t count = 0;
     auto display_transform = [&](const std::string& src, const std::string& dst, Json& transform)->bool {
         const Colour& colour = session->engine->colour;

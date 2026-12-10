@@ -327,7 +327,7 @@ export interface RenderTrace {
   stages: Partial<Record<'film' | 'print' | 'view' | 'pack' | 'readback', number>>;
 }
 
-/** Cached film print -> encoded ProPhoto grade -> geometry -> size -> display. */
+/** Display pixels from the cached print, recipe adjustments and geometry. */
 export interface RenderViewResult {
   image: ImageInfo;
   tier: Tier;
@@ -348,6 +348,23 @@ export interface RenderViewResult {
     local_unpack?: number; local_linear?: number; local_mask?: number;
     local_grade?: number; local_encode?: number; local_pack?: number;
   };
+}
+
+/** Tightly packed little-endian RGB float32 from the PV2 live print. */
+export interface LinearPrintResult {
+  image: {
+    width: number;
+    height: number;
+    source_width: number;
+    source_height: number;
+    row_bytes: number;
+    format: 'rgb32f';
+    color_space: 'ProPhoto RGB';
+    linear: true;
+  };
+  generation: number;
+  print_cached: boolean;
+  process_version: 2;
 }
 
 /** File-resolution processing and selected-depth quantisation precede the

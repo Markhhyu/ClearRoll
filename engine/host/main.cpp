@@ -609,6 +609,7 @@ Json m_hello(const Request&) {
                           "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model", "configure_ai_models", "configure_ai_runtime", "ai_runtime_status", "ai_unload", "retouch_apply", "retouch_sync"})
         methods.push(str(m));
     if (!g_pipeline_enabled) methods.push(str("prefetch"));
+    if (g.linear_view_available) methods.push(str("render_linear_print"));
     r.set("methods", std::move(methods));
     Json view_formats = Json::array(); view_formats.push(str("rgba8")); view_formats.push(str("rgba16"));
     r.set("view_formats", std::move(view_formats));
@@ -2567,6 +2568,47 @@ Json m_retouch_sync(const Request& q) {
     return r;
 }
 
+Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
+                           spkhost::ShmSlotGuard& prewritten_shm) {
+    const auto s = find_session(q.params);
+    auto req = view_request(q.params, false, s->process_version);
+    if (req.process_version != ProcessVersion::Linear || req.tier != "live" || req.proof_long_edge || s->pair_source)
+        throw HostError{"bad_request", "render_linear_print requires a single-frame PV2 live recipe"};
+    req.capture_linear_print = true;
+    req.pixel_sink = [](void* ctx, size_t bytes, size_t padded_bytes) {
+        return static_cast<spkhost::ShmSlotGuard*>(ctx)->reserve(bytes, padded_bytes);
+    };
+    req.pixel_sink_ctx = &prewritten_shm;
+    Running running(s->id, optional_string(q.params, "progress_id"));
+    apply_snapshot(s, q.params, req.no_film);
+    check_cancelled();
+    spk::view::Result view;
+    std::string error;
+    if (!spk::view::render(s->handle, req, view, error)) {
+        check_cancelled();
+        throw HostError{"engine_error", error};
+    }
+    check_cancelled();
+    if (!view.used_pixel_sink) prewritten_shm.abort();
+    payload = std::move(view.pixels);
+
+    Json image = Json::object();
+    image.set("width", number(view.width));
+    image.set("height", number(view.height));
+    image.set("source_width", number(view.source_width));
+    image.set("source_height", number(view.source_height));
+    image.set("row_bytes", number(double(view.width) * 3 * sizeof(float)));
+    image.set("format", str("rgb32f"));
+    image.set("color_space", str("ProPhoto RGB"));
+    image.set("linear", Json(true));
+    Json result = Json::object();
+    result.set("image", std::move(image));
+    result.set("print_cached", Json(view.print_cached));
+    result.set("process_version", number(int(req.process_version)));
+    result.set("generation", q.params.at("generation"));
+    return result;
+}
+
 Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
                    spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
     const auto started = Clock::now();
@@ -3728,6 +3770,7 @@ void dispatch(const Request& q) {
     else if (m == "get_params") result = m_get_params(q);
     else if (m == "solve") result = m_solve(q);
     else if (m == "render") result = m_render(q, payload);
+    else if (m == "render_linear_print") result = m_render_linear_print(q, payload, prewritten_shm);
     else if (m == "render_view") result = m_render_view(q, payload, &prewritten_shm);
     else if (m == "render_source") result = m_render_source(q, payload);
     else if (m == "pick_neutral") result = m_pick_neutral(q);
