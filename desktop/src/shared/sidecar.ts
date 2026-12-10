@@ -102,6 +102,14 @@ export interface PhotoVariant {
 export interface PhotoDocument {
   activeVariantId: string;
   variants: PhotoVariant[];
+  snapshots: PhotoSnapshot[];
+  unknownVariants?: unknown[];
+  unknownSnapshots?: unknown[];
+}
+
+export interface PhotoSnapshot extends PhotoVariant {
+  variantId: string;
+  createdAt: string;
 }
 
 export interface Sidecar extends PhotoRecipe {
@@ -275,22 +283,40 @@ function decodePhotoRecipe(raw: unknown): PhotoRecipe {
   };
 }
 
+function decodeNamedRecipe(row: unknown): PhotoVariant | null {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  const { id, name, recipe: value, ...extra } = row as Record<string, unknown>;
+  if (typeof id !== 'string' || !id || !value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return { id, name: typeof name === 'string' ? name : '', recipe: decodePhotoRecipe(variantPayload(value as Record<string, unknown>)), raw: extra };
+}
+
+function decodeEntries<T extends PhotoVariant>(rows: unknown, decode: (row: unknown) => T | null) {
+  const entries: T[] = [];
+  const unknown: unknown[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(rows)) for (const row of rows) {
+    const item = decode(row);
+    if (item && !seen.has(item.id)) {
+      seen.add(item.id);
+      entries.push(item);
+    } else unknown.push(row);
+  }
+  return { entries, unknown, seen };
+}
+
 export function decodeSidecar(raw: unknown): Sidecar {
   const recipe = decodePhotoRecipe(raw);
-  const entries = recipe.raw.variants;
-  if (!Array.isArray(entries)) return recipe;
-  const seen = new Set<string>();
-  const variants = entries.flatMap((row): PhotoVariant[] => {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) return [];
-    const { id, name, recipe: value, ...extra } = row as Record<string, unknown>;
-    if (typeof id !== 'string' || !id || seen.has(id) || !value || typeof value !== 'object' || Array.isArray(value)) return [];
-    seen.add(id);
-    return [{ id, name: typeof name === 'string' ? name : '', recipe: decodePhotoRecipe(variantPayload(value as Record<string, unknown>)), raw: extra }];
-  });
+  const { entries: variants, unknown: unknownVariants, seen } = decodeEntries(recipe.raw.variants, decodeNamedRecipe);
   if (!variants.length) return recipe;
+  const { entries: snapshots, unknown: unknownSnapshots } = decodeEntries(recipe.raw.snapshots, (row): PhotoSnapshot | null => {
+    const item = decodeNamedRecipe(row);
+    const { variantId, createdAt } = item?.raw ?? {};
+    return item && typeof variantId === 'string' && seen.has(variantId) && typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt))
+      ? { ...item, variantId, createdAt } : null;
+  });
   const stored = recipe.raw.activeVariantId;
   const activeVariantId = typeof stored === 'string' && seen.has(stored) ? stored : variants[0]!.id;
-  return { ...recipe, document: { activeVariantId, variants } };
+  return { ...recipe, document: { activeVariantId, variants, snapshots, unknownVariants, unknownSnapshots } };
 }
 
 /** Carry newer nested keys inside params, decode, and adjustments without putting
@@ -352,15 +378,23 @@ function encodePhotoRecipe(s: PhotoRecipe, options?: { allowFutureOverwrite?: bo
 export function encodeSidecar(s: Sidecar, options?: { allowFutureOverwrite?: boolean }): Record<string, unknown> {
   const out = encodePhotoRecipe(s, options);
   if (!s.document || (isFutureSchemaSidecar(s) && !options?.allowFutureOverwrite)) return out;
-  const { activeVariantId, variants } = s.document;
+  const { activeVariantId, variants, snapshots, unknownVariants, unknownSnapshots } = s.document;
   const active = variantPayload(out);
   out.activeVariantId = activeVariantId;
-  out.variants = variants.map((variant) => ({
+  out.variants = [...variants.map((variant) => ({
     ...variant.raw,
     id: variant.id,
     name: variant.name,
     recipe: variant.id === activeVariantId ? active : variantPayload(encodePhotoRecipe(variant.recipe)),
-  }));
+  })), ...(unknownVariants ?? [])];
+  if (snapshots.length || unknownSnapshots?.length) out.snapshots = [...snapshots.map((snapshot) => ({
+    ...snapshot.raw,
+    id: snapshot.id,
+    name: snapshot.name,
+    variantId: snapshot.variantId,
+    createdAt: snapshot.createdAt,
+    recipe: variantPayload(encodePhotoRecipe(snapshot.recipe)),
+  })), ...(unknownSnapshots ?? [])];
   return out;
 }
 
@@ -368,19 +402,35 @@ function capturePhotoRecipe({ document: _document, ...recipe }: Sidecar): PhotoR
   return structuredClone({ ...recipe, raw: variantPayload(recipe.raw) });
 }
 
-function storeActiveRecipe(sidecar: Sidecar, recipe: PhotoRecipe): PhotoVariant[] {
-  const document = sidecar.document;
-  if (!document) return [{ id: ORIGINAL_VARIANT_ID, name: '', recipe }];
+function currentDocument(sidecar: Sidecar, recipe: PhotoRecipe): PhotoDocument {
+  return sidecar.document ?? {
+    activeVariantId: ORIGINAL_VARIANT_ID,
+    variants: [{ id: ORIGINAL_VARIANT_ID, name: '', recipe }],
+    snapshots: [],
+    unknownVariants: Array.isArray(sidecar.raw.variants) ? sidecar.raw.variants : undefined,
+    unknownSnapshots: Array.isArray(sidecar.raw.snapshots) ? sidecar.raw.snapshots : undefined,
+  };
+}
+
+function storeActiveRecipe(document: PhotoDocument, recipe: PhotoRecipe): PhotoVariant[] {
   return document.variants.map((variant) => variant.id === document.activeVariantId ? { ...variant, recipe } : variant);
 }
 
 export function copyPhotoVariant(sidecar: Sidecar, id: string, name: string): Sidecar {
   const recipe = capturePhotoRecipe(sidecar);
+  const document = currentDocument(sidecar, recipe);
   return { ...sidecar, document: {
-    ...sidecar.document,
+    ...document,
     activeVariantId: id,
-    variants: [...storeActiveRecipe(sidecar, recipe), { id, name, recipe: structuredClone(recipe) }],
+    variants: [...storeActiveRecipe(document, recipe), { id, name, recipe: structuredClone(recipe) }],
   } };
+}
+
+export function capturePhotoSnapshot(sidecar: Sidecar, id: string, name: string, createdAt: string): Sidecar {
+  const recipe = capturePhotoRecipe(sidecar);
+  const document = currentDocument(sidecar, recipe);
+  const snapshot = { id, name, createdAt, variantId: document.activeVariantId, recipe: structuredClone(recipe) };
+  return { ...sidecar, document: { ...document, snapshots: [...document.snapshots, snapshot] } };
 }
 
 export function activatePhotoVariant(sidecar: Sidecar, id: string): Sidecar | null {
@@ -388,7 +438,18 @@ export function activatePhotoVariant(sidecar: Sidecar, id: string): Sidecar | nu
   if (!document || document.activeVariantId === id) return null;
   const target = document.variants.find((variant) => variant.id === id);
   if (!target) return null;
-  const recipe = structuredClone(target.recipe);
+  return applyDocumentRecipe(sidecar, document, id, target.recipe);
+}
+
+export function restorePhotoSnapshot(sidecar: Sidecar, id: string): Sidecar | null {
+  const document = sidecar.document;
+  const snapshot = document?.snapshots.find((entry) => entry.id === id);
+  if (!document || !snapshot) return null;
+  return applyDocumentRecipe(sidecar, document, snapshot.variantId, snapshot.recipe);
+}
+
+function applyDocumentRecipe(sidecar: Sidecar, document: PhotoDocument, variantId: string, target: PhotoRecipe): Sidecar {
+  const recipe = structuredClone(target);
   const raw = {
     ...recipe.raw,
     source: sidecar.raw.source,
@@ -398,6 +459,6 @@ export function activatePhotoVariant(sidecar: Sidecar, id: string): Sidecar | nu
   return {
     ...recipe,
     raw,
-    document: { ...document, activeVariantId: id, variants: storeActiveRecipe(sidecar, capturePhotoRecipe(sidecar)) },
+    document: { ...document, activeVariantId: variantId, variants: storeActiveRecipe(document, capturePhotoRecipe(sidecar)) },
   };
 }
