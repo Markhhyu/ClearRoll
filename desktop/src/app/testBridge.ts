@@ -213,7 +213,12 @@ export interface ClearRollTestStateSnapshot {
     temperature: number;
     tint: number;
     lensCorrection: boolean;
+    inputColorSpaceOverride: string;
   };
+  inputProfile: {
+    source: string;
+    profile_name?: string;
+  } | null;
   localMaskCount: number;
   comparing: boolean;
   showingOriginal: boolean;
@@ -561,7 +566,9 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
       temperature: s.sidecar.decode.temperature,
       tint: s.sidecar.decode.tint,
       lensCorrection: s.sidecar.decode.lensCorrection,
+      inputColorSpaceOverride: s.sidecar.decode.inputColorSpaceOverride ?? 'auto',
     },
+    inputProfile: s.inputProfile ? { ...s.inputProfile } : null,
     localMaskCount: s.sidecar.adjustments.local?.length ?? 0,
     comparing: s.comparing,
     showingOriginal: s.showingOriginal,

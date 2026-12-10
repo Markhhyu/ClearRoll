@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ADJUSTMENTS_DEFAULT } from '@shared/adjustments';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
+import { computeHistogram, histogramStats } from './histogram-core';
 import { createCanvasRenderer } from './renderer';
 import {
   P3_TO_SRGB,
@@ -54,11 +55,13 @@ function makeMockGpu(opts?: {
   const textureCopyCalls: Array<{ width: number; height: number }> = [];
   const computeDispatches: Array<[number, number, number]> = [];
   const destroyed = { value: false };
-  const histBins = new Uint32Array(1024);
+  const histBins = new Uint32Array(1028);
   histBins[10] = 3;
   histBins[256 + 20] = 3;
   histBins[512 + 30] = 3;
   histBins[768 + 19] = 3;
+  histBins[1024] = 0;
+  histBins[1025] = 0;
 
   const rbW = opts?.readbackWidth ?? 3;
   const rbH = opts?.readbackHeight ?? 2;
@@ -85,7 +88,7 @@ function makeMockGpu(opts?: {
   });
 
   const makeBuf = (size: number): GpuBufferLike => {
-    const ab = size === 4096 && opts?.withCompute
+    const ab = size === 4112 && opts?.withCompute
       ? histBins.buffer.slice(0)
       : (stagingData.buffer.byteLength >= size ? stagingData.buffer : new ArrayBuffer(size));
     return {
@@ -532,6 +535,46 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
     expect(both.pixels!.byteLength).toBe(32 * 16 * 4);
     expect(both.histogram).not.toBeNull();
     expect(h.textureCopyCalls).toEqual([{ width: 32, height: 16 }]);
+  });
+
+  it('matches Worker computeHistogram deduplicated RGB clipping across (255,120,80), (255,255,80), and (255,255,255)', async () => {
+    expect(WGSL_HISTOGRAM_SHADER).toContain('atomicAdd(&localBins[1024u], 1u)');
+    expect(WGSL_HISTOGRAM_SHADER).toContain('atomicAdd(&localBins[1025u], 1u)');
+
+    const cases: Array<[number, number, number]> = [
+      [255, 120, 80],
+      [255, 255, 80],
+      [255, 255, 255],
+    ];
+    for (const [rr, gg, bb] of cases) {
+      const px = new Uint8Array([rr, gg, bb, 255, 100, 100, 100, 255]);
+      const workerHist = computeHistogram(px);
+      const workerStats = histogramStats(workerHist);
+
+      // Simulate the WGSL 1028-u32 readback buffer using the exact WGSL indexing rules.
+      const gpuBins = new Uint32Array(1028);
+      for (let i = 0; i < px.length; i += 4) {
+        const r = px[i]!;
+        const g = px[i + 1]!;
+        const b = px[i + 2]!;
+        const y = Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b);
+        gpuBins[r]!++;
+        gpuBins[256 + g]!++;
+        gpuBins[512 + b]!++;
+        gpuBins[768 + y]!++;
+        if (r === 0 || g === 0 || b === 0) gpuBins[1024]!++;
+        if (r === 255 || g === 255 || b === 255) gpuBins[1025]!++;
+      }
+      const gpuHist = {
+        r: gpuBins.slice(0, 256),
+        g: gpuBins.slice(256, 512),
+        b: gpuBins.slice(512, 768),
+        y: gpuBins.slice(768, 1024),
+        clippedLowAny: gpuBins[1024]!,
+        clippedHighAny: gpuBins[1025]!,
+      };
+      expect(histogramStats(gpuHist)).toEqual(workerStats);
+    }
   });
 
   it('notifies onLost and halts draws when WebGPU device is lost', async () => {

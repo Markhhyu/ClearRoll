@@ -263,6 +263,22 @@ export interface PairInfo {
   gates?: { x: number; y: number; width: number; height: number }[];
 }
 
+export type InputColorSpaceOverride = 'auto' | 'srgb' | 'display-p3' | 'adobe-rgb' | 'linear-prophoto';
+export const INPUT_COLOR_SPACE_OVERRIDES: readonly InputColorSpaceOverride[] = [
+  'auto',
+  'srgb',
+  'display-p3',
+  'adobe-rgb',
+  'linear-prophoto',
+];
+
+export type InputProfileSource = 'embedded-icc' | 'assumed-linear-prophoto' | 'assumed-srgb' | 'user-override';
+
+export interface InputProfileInfo {
+  source: InputProfileSource;
+  profile_name?: string;
+}
+
 export interface OpenResult {
   session: string;
   width: number;
@@ -277,6 +293,8 @@ export interface OpenResult {
     input_cctf_decoding?: boolean;
     input_color_space_source?: string;
   };
+  /** Non-RAW raster input colour profile provenance reported by the host decoder. */
+  input_profile?: InputProfileInfo;
   /** Engine working/output colour space (read this; never hardcode — Trap 28). */
   output_color_space?: string;
   pair_info?: PairInfo;

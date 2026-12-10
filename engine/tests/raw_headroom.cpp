@@ -3,6 +3,7 @@
 #include "io/raw_decoder.hpp"
 #include "io/raw_headroom.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -205,6 +206,100 @@ void highlight_reconstruction() {
     }
 }
 
+void parallel_bit_exact() {
+    // 128x96 = 12288 pixels (>= 4096 OpenMP threshold) with scattered clipped
+    // R/G/B highlights, non-identity matrix, and flip=5: verify bit-exact
+    // equivalence against an independent scalar reference.
+    constexpr std::uint32_t W = 128;
+    constexpr std::uint32_t H = 96;
+    constexpr std::size_t N = std::size_t(W) * H;
+    constexpr Matrix mat{1.15f, -0.20f, 0.05f, 0.0f,
+                         -0.10f, 1.25f, -0.15f, 0.0f,
+                         0.05f, -0.15f, 1.10f, 0.0f};
+    constexpr double restore = 1.75;
+    constexpr int flip = 5;
+
+    std::vector<std::uint16_t> camera(N * 4);
+    for (std::uint32_t y = 0; y < H; ++y) {
+        for (std::uint32_t x = 0; x < W; ++x) {
+            const std::size_t i = (std::size_t(y) * W + x) * 4;
+            std::uint16_t r = static_cast<std::uint16_t>(8000 + ((x * 251 + y * 131) % 40000));
+            std::uint16_t g = static_cast<std::uint16_t>(10000 + ((x * 173 + y * 211) % 38000));
+            std::uint16_t b = static_cast<std::uint16_t>(6000 + ((x * 197 + y * 157) % 36000));
+            if ((x % 17 == 3) && (y % 11 == 5)) r = 65535;
+            if ((x % 19 == 7) && (y % 13 == 4)) g = 65535;
+            if ((x % 23 == 9) && (y % 7 == 2)) { r = 65535; b = 65535; }
+            camera[i + 0] = r;
+            camera[i + 1] = g;
+            camera[i + 2] = b;
+            camera[i + 3] = 0;
+        }
+    }
+
+    // Independent serial oracle mirroring the original std::vector algorithm.
+    std::vector<float> oracle_f(N * 4);
+    for (std::size_t i = 0; i < N * 4; ++i) oracle_f[i] = camera[i];
+    for (std::uint32_t row = 0; row < H; ++row) {
+        for (std::uint32_t col = 0; col < W; ++col) {
+            const auto* src = camera.data() + (std::size_t(row) * W + col) * 4;
+            float* dst = oracle_f.data() + (std::size_t(row) * W + col) * 4;
+            int clipped = 0, ref = -1;
+            float ref_val = 0.0f;
+            for (int c = 0; c < 3; ++c) {
+                if (src[c] >= 65535.0f) ++clipped;
+                else if (src[c] > ref_val) { ref_val = src[c]; ref = c; }
+            }
+            if (clipped == 0 || clipped == 3 || ref < 0 || !(ref_val > 0.0f)) continue;
+            for (int c = 0; c < 3; ++c) {
+                if (src[c] < 65535.0f) continue;
+                std::vector<float> ratios;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    const int yy = int(row) + dy;
+                    if (yy < 0 || yy >= int(H)) continue;
+                    for (int dx = -2; dx <= 2; ++dx) {
+                        if (dx == 0 && dy == 0) continue;
+                        const int xx = int(col) + dx;
+                        if (xx < 0 || xx >= int(W)) continue;
+                        const auto* nb = camera.data() + (std::size_t(yy) * W + std::size_t(xx)) * 4;
+                        if (nb[c] >= 65535.0f || !(nb[ref] > 0.0f) || nb[ref] >= 65535.0f) continue;
+                        ratios.push_back(nb[c] / nb[ref]);
+                    }
+                }
+                if (ratios.empty()) continue;
+                auto mid = ratios.begin() + ratios.size() / 2;
+                std::nth_element(ratios.begin(), mid, ratios.end());
+                dst[c] = ref_val * *mid;
+            }
+        }
+    }
+    const std::uint32_t ow = H, oh = W;
+    std::vector<float> oracle_rgb(N * 3);
+    const double scale = restore / 65535.0;
+    for (std::uint32_t row = 0; row < oh; ++row) {
+        for (std::uint32_t col = 0; col < ow; ++col) {
+            std::uint32_t sr = col;
+            std::uint32_t sc = W - 1 - row;
+            const auto* px = oracle_f.data() + (std::size_t(sr) * W + sc) * 4;
+            auto* dst = oracle_rgb.data() + (std::size_t(row) * ow + col) * 3;
+            for (unsigned ch = 0; ch < 3; ++ch) {
+                const float v = mat[ch * 4] * px[0] + mat[ch * 4 + 1] * px[1] + mat[ch * 4 + 2] * px[2];
+                dst[ch] = static_cast<float>(static_cast<double>(v) * scale);
+            }
+        }
+    }
+
+    std::vector<float> actual;
+    std::uint32_t actual_w = 0, actual_h = 0;
+    std::string error;
+    require(spk::io::detail::convert_camera_rgb_headroom(camera.data(), N, W, H, flip, mat, restore,
+            actual, actual_w, actual_h, error), "parallel headroom conversion failed");
+    require(actual_w == ow && actual_h == oh, "parallel headroom dimensions");
+    require(actual.size() == oracle_rgb.size(), "parallel headroom size");
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+        require(actual[i] == oracle_rgb[i], "parallel headroom bit-exact mismatch");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -212,6 +307,7 @@ int main(int argc, char** argv) {
         orientations();
         colour_and_scale();
         highlight_reconstruction();
+        parallel_bit_exact();
         rejection();
         if (argc == 2) {
             // The fixture is 128x96, displayed 90 degrees clockwise. Only

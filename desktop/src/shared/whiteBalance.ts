@@ -14,6 +14,7 @@
 // With no As Shot pair known yet (no decode has landed) the boxes read
 // unticked and do nothing.
 
+import type { InputColorSpaceOverride } from './protocol.ts';
 import type { DecodeSettings } from './sidecar.ts';
 import { matchesImportFormat } from './fileTypes.ts';
 
@@ -90,13 +91,19 @@ export function isRawPath(path: string): boolean {
 }
 
 export interface WireDecode {
-  white_balance: { mode: 'as_shot' } | { mode: 'custom'; temperature_k: number; tint: number };
+  white_balance?: { mode: 'as_shot' } | { mode: 'custom'; temperature_k: number; tint: number };
   lens_correction?: boolean;
+  input_color_space_override?: InputColorSpaceOverride;
 }
 
-/** `open.decode` / `redecode.decode` for a RAW; null for anything else (the host refuses it there). */
+/** `open.decode` / `redecode.decode` for RAW or explicit non-RAW input overrides; null otherwise. */
 export function decodeWire(d: DecodeSettings, isRaw: boolean): WireDecode | null {
-  if (!isRaw) return null;
+  if (!isRaw) {
+    if (d.inputColorSpaceOverride && d.inputColorSpaceOverride !== 'auto') {
+      return { input_color_space_override: d.inputColorSpaceOverride };
+    }
+    return null;
+  }
   const lens = d.lensCorrection ? { lens_correction: true } : {};
   if (modeOf(d) === 'As Shot') return { white_balance: { mode: 'as_shot' }, ...lens };
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));

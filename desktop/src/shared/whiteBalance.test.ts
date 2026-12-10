@@ -50,4 +50,14 @@ describe('the wire', () => {
     expect(isRawPath('/a/B.CR2')).toBe(true);
     expect(isRawPath('/a/b.tif')).toBe(false);
   });
+
+  it('encodes explicit non-RAW inputColorSpaceOverride while keeping auto as null', () => {
+    expect(decodeWire({ ...DECODE_DEFAULT, inputColorSpaceOverride: 'auto' }, false)).toBeNull();
+    expect(decodeWire({ ...DECODE_DEFAULT, inputColorSpaceOverride: 'srgb' }, false)).toEqual({
+      input_color_space_override: 'srgb',
+    });
+    expect(decodeWire({ ...DECODE_DEFAULT, inputColorSpaceOverride: 'adobe-rgb' }, false)).toEqual({
+      input_color_space_override: 'adobe-rgb',
+    });
+  });
 });

@@ -402,6 +402,10 @@ public:
     // restart the engine instead of answering errors on a dead device.
     virtual bool device_lost() const { return false; }
 
+    // Flush any lazy on-disk GPU caches (e.g. Vulkan VkPipelineCache) without
+    // tearing down the device. Idempotent and safe when clean or device-lost.
+    virtual void persist_caches() {}
+
     // A texture over `b`'s memory, RGBA16Unorm, `width` x `height`, rows
     // `row_stride_px` pixels apart. Zero copy, and returned **+1: the caller
     // owns it**.

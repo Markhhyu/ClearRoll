@@ -57,13 +57,18 @@ endif()
 if(BUILD_TESTING)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
-        foreach(workflow source proof cineon film_edge pair no_film no_film_upstream exposure_hold cube_delivery retouch_cache)
+        foreach(workflow source proof cineon film_edge pair no_film no_film_upstream exposure_hold cube_delivery retouch_cache vk_cache)
             add_test(NAME spk_host_${workflow}_workflow COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../tests/host_${workflow}.py"
                 --host "$<TARGET_FILE:clearroll-host>" --resources "${CMAKE_CURRENT_BINARY_DIR}/../resources")
             set_tests_properties(spk_host_${workflow}_workflow PROPERTIES TIMEOUT 180 RESOURCE_LOCK spektralab_gpu
                 ENVIRONMENT "PYTHONIOENCODING=utf-8")
         endforeach()
+        add_test(NAME spk_host_tiff_input_profile_workflow COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../tests/host_tiff_input_profile.py"
+            --host "$<TARGET_FILE:clearroll-host>" --resources "${CMAKE_CURRENT_BINARY_DIR}/../resources")
+        set_tests_properties(spk_host_tiff_input_profile_workflow PROPERTIES TIMEOUT 180 RESOURCE_LOCK spektralab_gpu
+            ENVIRONMENT "PYTHONIOENCODING=utf-8")
     endif()
     add_executable(spk_host_lens ../tests/host_lens.cpp lens_correction.cpp lens_db.cpp platform.cpp)
     target_compile_features(spk_host_lens PRIVATE cxx_std_20)
@@ -82,6 +87,10 @@ if(BUILD_TESTING)
     target_compile_features(spk_host_instant_frame PRIVATE cxx_std_20)
     target_include_directories(spk_host_instant_frame PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME spk_host_instant_frame COMMAND spk_host_instant_frame)
+    add_executable(spk_host_cancel_queue ../tests/host_cancel_queue.cpp)
+    target_compile_features(spk_host_cancel_queue PRIVATE cxx_std_20)
+    target_include_directories(spk_host_cancel_queue PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME spk_host_cancel_queue COMMAND spk_host_cancel_queue)
     add_executable(spk_host_instant_mtf ../tests/host_instant_mtf.cpp)
     target_compile_features(spk_host_instant_mtf PRIVATE cxx_std_20)
     target_include_directories(spk_host_instant_mtf PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

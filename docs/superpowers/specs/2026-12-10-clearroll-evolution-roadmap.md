@@ -165,11 +165,11 @@ flowchart TD
 
 | WP | 阶段 | 状态 | 名称 | PR / Commit | 完成日期 | 深度验证摘要 |
 | --- | :---: | :---: | --- | --- | :---: | --- |
-| `WP-1A` | P1 | `[ ] 待开工` | Vulkan 缓存落盘 + Host 安全网 + Headroom 优化 | — | — | — |
+| `WP-1A` | P1 | `[x] 已完成` | Vulkan 缓存落盘 + Host 安全网 + Headroom 优化 | `fix/engine-vk-cache-and-sanitizers` | 2026-12-10 | Windows 引擎+宿主 CTest 82/82 全绿；真机隔离 `LOCALAPPDATA` 实测 `shutdown` 与 `EOF` 均退出 0 且写出 327,877 B `vulkan-pipeline-cache-*.bin`；`spk_raw_headroom` 37,098 项 bit-exact 校验通过；`spk_host_cancel_queue` 通过；`cpp-sanitizers.yml` 覆盖 `BUILD_HOST=ON` |
 | `WP-1B` | P1 | `[x] 已完成` | `FrameTransport` 去克隆 + WebGPU 纹理复用 + SQLite 复用 | `perf/frame-transport-webgpu-and-sqlite` | 2026-12-10 | `cargo test --locked --lib`（106 passed / 1 ignored，含 3 项新单测）+ `npm run check`（`vitest` 894 passed / 2 skipped，含 WebGPU 复用红→绿单测）+ `check-versions/hygiene` 全绿 |
 | `WP-1C` | P1 | `[x] 已完成` | `PhotoDocument` 契约：`processVersion` + 未来版本保护 + 模型哈希 + 剪贴板补全 | `feat/photo-document-versioning-and-clipboard` | 2026-12-10 | `npm run check`（`vitest` 902 passed / 2 skipped，含 9 项新红→绿测试）+ `build:agent` + `editor.spec.ts` 21/21 + `check-versions/hygiene` 全绿 |
 | `WP-1D` | P1 | `[x] 已完成` | 画布 GPU 丢失重建 + `ScrubSlider` 节流 + 中性灰审片背景 | `fix/canvas-recovery-hotpath-and-surround` | 2026-12-10 | 红→绿 6 新单测 + `npm run check`（899/899 passed, 2 skipped）+ Playwright E2E 31/31（含真机 Chromium `WEBGL_lose_context` 恢复与 3 主题中性灰锁定） |
-| `WP-1E` | P1 | `[ ] 待开工` | 直方图分通道角标 + 无标签 16-bit TIFF 显式输入配置 | — | — | — |
+| `WP-1E` | P1 | `[x] 已完成` | 直方图分通道角标 + 无标签 16-bit TIFF 显式输入配置 | `feat/histogram-channel-clip-and-tiff-input` | 2026-12-10 | 红→绿分通道去重与 WebGPU/Worker 一致性单测 + `npm run check`（915 passed / 2 skipped）+ `build:agent` + `editor.spec.ts` 22/22 + 真机 `clearroll-host` 实测无 ICC 16-bit TIFF（32768）从 `(187,188,188)` 精确变为 `(127,128,127)` + 宿主 5/5 CTest 全绿 |
 | `WP-1F` | P1 | `[x] 已完成` | 统一作品准备边界 + 修试片台漏消除 + 显影画布软打样 | `feat/recipe-prep-boundary-and-live-softproof` | 2026-12-10 | 红→绿 5 新单测 + `npm run check`（916 passed / 2 skipped）+ `build:agent` + Playwright E2E 25/25（含 `soft-proof.spec.ts` 零 Sidecar 变更）+ 真机 Vulkan `host_soft_proof.py`（sRGB 主画布软打样 == `render_proof` == 导出 TIFF8，最大码值差 `0`，5 色域全绿）+ 宿主 CTest 26/26 全绿 |
 | `WP-1G` | P1 | `[x] 已完成` | 协议 / MCP 版本 / 文档漂移与零引用依赖清理 | `chore/sync-protocol-mcp-and-deps` | 2026-12-10 | 红→绿 3 项回归单测 + `npm run check`（895 passed, 2 skipped）+ `npm run build:agent` + 实测 `agent.mjs` MCP `serverInfo.version === 3.5.0` + `check-versions` / `check-hygiene` 全绿 |
 | `WP-2A` | P2 | `[ ] 待开工` | `Schema SSOT` 代码生成骨架 + 4 段 P95 性能仪表盘 | — | — | — |
@@ -197,7 +197,9 @@ flowchart TD
 
 > **阶段目标**：不改旧作品像素、不动引擎整体拓扑；5–7 个小 PR 快速清除所有实锤 Bug，并立好 `PhotoDocument`/`processVersion`/统一准备边界，为 Phase 2 换心提供坚固安全网。
 
-### `WP-1A` — Vulkan 管线缓存真实落盘 + Host 安全网 + Headroom 去堆分配
+### `WP-1A` — Vulkan 管线缓存真实落盘 + Host 安全网 + Headroom 去堆分配 ✅ 已完成
+
+> **完成记录**：分支 `fix/engine-vk-cache-and-sanitizers`（2026-12-10）；验证：Windows 引擎 + `clearroll-host` 全量 CTest **82/82** 全绿（含新增 `spk_host_vk_cache_workflow`、`spk_host_cancel_queue` 与 `spk_raw_headroom` 128×96 OpenMP 并行 bit-exact 37,098 项校验）；隔离 `LOCALAPPDATA` 真机实测 `shutdown` 与 stdin EOF 均以退出码 `0` 写出 `vulkan-pipeline-cache-10de-2820-9a0e0000.bin`（327,877 B），非法 JSON 头返回显式 `bad_request`；`check-versions` / `check-hygiene` 全绿。
 
 - **分支**：`fix/engine-vk-cache-and-sanitizers`
 - **实锤依据**：
@@ -260,7 +262,9 @@ flowchart TD
 
 ---
 
-### `WP-1E` — 直方图分通道 RGB 溢出角标 + 无标签 16-bit TIFF 显式输入配置
+### `WP-1E` — 直方图分通道 RGB 溢出角标 + 无标签 16-bit TIFF 显式输入配置 ✅ 已完成
+
+> **完成记录**：分支 `feat/histogram-channel-clip-and-tiff-input`（2026-12-10）；验证：红→绿直方图分通道去重与 WebGPU WGSL / Worker 一致性单测（覆盖 `(255,120,80)` / `(255,255,80)` / `(255,255,255)`）+ `desktop: npm run check`（915 passed / 2 skipped）+ `build:agent` + Playwright `editor.spec.ts` 22/22 + 真机 `clearroll-host` 实测无 ICC 16-bit 灰块 TIFF（32768）覆盖为 `srgb` 后软打样精确从 `(187,188,188)` 变为 `(127,128,127)` + 宿主 5/5 CTest + `check-versions/hygiene` 全绿。
 
 - **分支**：`feat/histogram-channel-clip-and-tiff-input`
 - **读写范围**：`engine/host/image_io.cpp`、`engine/host/image_io.hpp`、`desktop/src/canvas/histogram-core.ts`、`desktop/src/canvas/HistogramPlot.tsx`、`desktop/src/canvas/HistogramPlot.test.tsx`、`desktop/src/panels/OutputHistogram.tsx`、`desktop/src/canvas/webgpuRenderer.ts`（同步 WGSL 统计）、`desktop/src/shared/protocol.ts`、`desktop/HOST-PROTOCOL.md`。

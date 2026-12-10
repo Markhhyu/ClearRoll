@@ -500,6 +500,9 @@ public:
     bool device_lost() const override {
         return device_lost_.load(std::memory_order_acquire);
     }
+    void persist_caches() override {
+        save_pipeline_cache();
+    }
     uint64_t device_heap_capacity_bytes() const override {
         if (properties_.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) return 0;
         uint64_t capacity = 0;
@@ -1832,7 +1835,7 @@ private:
         return true;
     }
 
-    void save_pipeline_cache() const {
+    void save_pipeline_cache() {
         if (!pipeline_cache_ || pipeline_cache_path_.empty() || !pipeline_cache_dirty_ ||
             device_lost_.load(std::memory_order_acquire))
             return;
@@ -1870,11 +1873,16 @@ private:
 #ifdef _WIN32
         if (!MoveFileExW(tmp.c_str(), pipeline_cache_path_.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             std::filesystem::remove(tmp, ec);
+            return;
         }
 #else
         std::filesystem::rename(tmp, pipeline_cache_path_, ec);
-        if (ec) std::filesystem::remove(tmp, ec);
+        if (ec) {
+            std::filesystem::remove(tmp, ec);
+            return;
+        }
 #endif
+        pipeline_cache_dirty_ = false;
     }
 
     ComputePipeline* get_pipeline(const KernelSpec& spec, std::string& error) {

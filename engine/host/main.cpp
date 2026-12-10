@@ -39,6 +39,7 @@
 #include <windows.h>
 #endif
 
+#include "cancel_queue.hpp"
 #include "image_io.hpp"
 #include "instant_caption.hpp"
 #include "instant_finish.hpp"
@@ -237,7 +238,7 @@ struct State {
     std::mutex cancel_mutex;
     std::string running_session, running_requested_session, running_progress;
     bool running_active = false;
-    std::set<std::pair<std::string, std::string>> cancelled;   // (session, progress_id) not yet started
+    spkhost::BoundedCancelSet cancelled{1024};   // (session, progress_id) not yet started
     std::atomic<bool> running_cancelled{false};
     spkhost::RetouchDiskCache retouch_cache;
 } g;
@@ -248,7 +249,7 @@ void sync_session_retouch_ops(Session& s,
                               RetouchSyncSummary* summary = nullptr,
                               const std::string& progress_id = {});
 
-std::mutex g_gpu_mutex;
+std::timed_mutex g_gpu_mutex;
 bool g_pipeline_enabled = false;
 
 std::shared_ptr<Session> find_session(const Json& params, bool restore_pixels = true) {
@@ -543,7 +544,7 @@ void check_cancelled() {
 void check_progress_cancelled(const std::string& progress) {
     if (progress.empty()) return;
     std::lock_guard<std::mutex> lock(g.cancel_mutex);
-    if (g.cancelled.count({"", progress}) > 0) throw HostError{"cancelled", "operation cancelled"};
+    if (g.cancelled.contains({"", progress})) throw HostError{"cancelled", "operation cancelled"};
 }
 
 // --- methods -------------------------------------------------------------------
@@ -762,6 +763,13 @@ DecodeOptions decode_options(const Json& decode) {
         } else if (kv.first == "lens_correction") {
             if(!kv.second.is_bool())throw HostError{"bad_request","lens_correction must be boolean"};
             options.lens_correction=kv.second.as_bool(false);
+        } else if (kv.first == "input_color_space_override") {
+            if (!kv.second.is_string()) throw HostError{"bad_request", "input_color_space_override must be string"};
+            const std::string ov = kv.second.as_string();
+            if (ov != "auto" && ov != "srgb" && ov != "display-p3" && ov != "adobe-rgb" && ov != "linear-prophoto") {
+                throw HostError{"bad_request", "decode.input_color_space_override must be auto, srgb, display-p3, adobe-rgb, or linear-prophoto"};
+            }
+            options.input_color_space_override = ov;
         } else {
             throw HostError{"unsupported", "decode." + kv.first + " is not supported by this host"};
         }
@@ -965,12 +973,14 @@ struct PrefetchKey {
     std::string raw_mode = "compatible16";
     std::optional<double> temperature_k, tint;
     bool lens_correction = false;
+    std::string input_color_space_override = "auto";
     std::string file_revision;
 
     bool operator==(const PrefetchKey& o) const {
         return path == o.path && raw_mode == o.raw_mode &&
                temperature_k == o.temperature_k && tint == o.tint &&
                lens_correction == o.lens_correction &&
+               input_color_space_override == o.input_color_space_override &&
                file_revision == o.file_revision;
     }
 };
@@ -983,6 +993,7 @@ bool make_prefetch_key(const fs::path& path, const DecodeOptions& opts, Prefetch
     out.temperature_k = opts.temperature_k;
     out.tint = opts.tint;
     out.lens_correction = opts.lens_correction;
+    out.input_color_space_override = opts.input_color_space_override;
     return true;
 }
 
@@ -1320,6 +1331,14 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
     r.set("metadata", metadata_json(d.probe.metadata));
     r.set("params", opened.at("params"));
     r.set("detected_input", opened.at("detected_input"));
+    if (d.frame.input_profile) {
+        Json ip = Json::object();
+        ip.set("source", str(d.frame.input_profile->source));
+        if (!d.frame.input_profile->profile_name.empty()) {
+            ip.set("profile_name", str(d.frame.input_profile->profile_name));
+        }
+        r.set("input_profile", std::move(ip));
+    }
     r.set("output_color_space", str(s.output_space));
     r.set("full_resolution", Json(full_resolution));
     // Additive (protocol 1): the DIR amount the engine's build applied, as a
@@ -1455,6 +1474,9 @@ Json pair_decode_wire(const Json& settings) {
     Json wire = Json::object();
     if (settings.has("rawMode")) wire.set("raw_mode", settings.at("rawMode"));
     if (settings.has("lensCorrection")) wire.set("lens_correction", settings.at("lensCorrection"));
+    if (settings.has("inputColorSpaceOverride") && settings.at("inputColorSpaceOverride").is_string()) {
+        wire.set("input_color_space_override", settings.at("inputColorSpaceOverride"));
+    }
     const std::string mode = optional_string(settings, "whiteBalance", "As Shot");
     Json wb = Json::object(); wb.set("mode", str(mode == "As Shot" ? "as_shot" : "custom"));
     if (mode != "As Shot") {
@@ -1675,7 +1697,8 @@ Json m_redecode(const Request& q) {
         s->decode.raw_mode == options.raw_mode &&
         s->decode.temperature_k == options.temperature_k &&
         s->decode.tint == options.tint &&
-        s->decode.lens_correction == options.lens_correction;
+        s->decode.lens_correction == options.lens_correction &&
+        s->decode.input_color_space_override == options.input_color_space_override;
     // Upgrading a half-size RAW preview (>= 1024 px long edge) to full
     // resolution feeds the same 1024 px sRGB input into subject segmentation;
     // keep the cached subject matte so opening a RAW with a subject mask does
@@ -2330,6 +2353,9 @@ uint64_t decode_fingerprint(const spkhost::DecodeOptions& d) {
     }
     const uint8_t lens = d.lens_correction ? 1u : 0u;
     mix(&lens, 1);
+    const uint32_t ov_len = uint32_t(d.input_color_space_override.size());
+    mix(&ov_len, sizeof(ov_len));
+    if (ov_len) mix(d.input_color_space_override.data(), ov_len);
     return h;
 }
 
@@ -3195,7 +3221,8 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         if (q.params.has("decode")) {
             const auto requested = decode_options(q.params.at("decode"));
             if (requested.raw_mode != s->decode.raw_mode || requested.temperature_k != s->decode.temperature_k ||
-                requested.tint != s->decode.tint || requested.lens_correction != s->decode.lens_correction) {
+                requested.tint != s->decode.tint || requested.lens_correction != s->decode.lens_correction ||
+                requested.input_color_space_override != s->decode.input_color_space_override) {
                 // A pending UI redecode must not silently export older white balance.
                 // Keep the editor's session intact and render the frozen decode privately.
                 source_path = s->path;
@@ -3872,7 +3899,7 @@ ExportStage2Item pipeline_decode_export(Request& q) {
 }
 
 ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
-    std::lock_guard<std::mutex> gpu_lock(g_gpu_mutex);
+    std::lock_guard<std::timed_mutex> gpu_lock(g_gpu_mutex);
     need_engine();
     apply_profile_roots(item.q.params);
     Running running("", item.prep.progress);
@@ -4039,10 +4066,11 @@ void worker() {
     auto last_active = Clock::now();
     bool idle_trimmed = false;
     auto trim_if_idle = [&] {
-        std::lock_guard<std::mutex> gpu_lock(g_gpu_mutex);
+        std::lock_guard<std::timed_mutex> gpu_lock(g_gpu_mutex);
         if (!idle_trimmed && (Clock::now() - last_active >= std::chrono::seconds(5) || memory_pressure())) {
             const auto freed = spk::view::trim_idle_memory(g.engine);
             log_line(2, "idle memory trim: " + std::to_string(freed) + " device scratch bytes");
+            if (g.engine && !spk_device_lost(g.engine)) spk_engine_persist_caches(g.engine);
             idle_trimmed = true;
         }
         const size_t ai_freed = memory_pressure()
@@ -4068,7 +4096,7 @@ void worker() {
         }
         const auto t0 = Clock::now();
         try {
-            std::lock_guard<std::mutex> gpu_lock(g_gpu_mutex);
+            std::lock_guard<std::timed_mutex> gpu_lock(g_gpu_mutex);
             if (!idle_trimmed && (Clock::now() - last_active >= std::chrono::seconds(5) || memory_pressure())) {
                 const auto freed = spk::view::trim_idle_memory(g.engine);
                 log_line(2, "idle memory trim: " + std::to_string(freed) + " device scratch bytes");
@@ -4110,8 +4138,7 @@ void handle_cancel(const Request& q) {
             (progress.empty() || g.running_progress == progress);
         if (running) g.running_cancelled = true;
         if (!running && !progress.empty()) {
-            // Bound late/stale cancel entries so memory cannot grow indefinitely.
-            if (g.cancelled.size() >= 256) g.cancelled.clear();
+            // Bounded FIFO (capacity 1024) evicts only the oldest stale entry.
             g.cancelled.insert({session, progress});
         }
         if (running) {
@@ -4127,6 +4154,14 @@ void handle_cancel(const Request& q) {
     respond_ok(q.id, std::move(r));
 }
 
+void persist_caches_before_exit() {
+    std::unique_lock<std::timed_mutex> gpu_lock(g_gpu_mutex, std::chrono::seconds(2));
+    if (!gpu_lock.owns_lock()) return;
+    if (g.engine && !spk_device_lost(g.engine)) {
+        spk_engine_persist_caches(g.engine);
+    }
+}
+
 [[noreturn]] void quit(int code) {
     std::fflush(stdout);
     std::fflush(stderr);
@@ -4138,7 +4173,11 @@ void handle_cancel(const Request& q) {
 void reader() {
     for (;;) {
         uint8_t prefix[8];
-        if (!read_exact(prefix, 8)) { log_line(1, "stdin closed; exiting"); quit(0); }
+        if (!read_exact(prefix, 8)) {
+            log_line(1, "stdin closed; exiting");
+            persist_caches_before_exit();
+            quit(0);
+        }
         uint32_t h = 0, p = 0;
         for (int i = 0; i < 4; ++i) { h |= uint32_t(prefix[i]) << (8 * i); p |= uint32_t(prefix[4 + i]) << (8 * i); }
         constexpr uint32_t kMaxPayload = 512u << 20;
@@ -4154,7 +4193,11 @@ void reader() {
         Json header;
         std::string error;
         if (!Json::parse(text, header, error) || !header.is_object()) {
-            log_line(0, "unparsable request header: " + error);
+            const std::string detail = error.empty()
+                ? "unparsable request header"
+                : "unparsable request header: " + error;
+            log_line(0, detail);
+            respond_error(0, "bad_request", detail);
             continue;
         }
         q.id = uint32_t(header.at("id").as_double(0));
@@ -4193,6 +4236,7 @@ void reader() {
             continue;
         }
         if (q.method == "shutdown") {
+            persist_caches_before_exit();
             respond_ok(q.id, Json::object());
             log_line(1, "shutdown requested");
             quit(0);

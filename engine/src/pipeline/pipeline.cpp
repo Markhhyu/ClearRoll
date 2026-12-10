@@ -4283,9 +4283,13 @@ bool Pipeline::film_segment(Image in, Image& out, std::string& error) {
     for (size_t i = 0; i < kFilmStageCount; ++i) {
         Chain next;
         const auto stage_started = std::chrono::steady_clock::now();
-        if (!(this->*kFilmStages[i].run)(std::move(cur), next, error)) return false;
+        // Bind the member pointer outside `(this->*...)` to avoid GCC UBSan
+        // `-fsanitize=bounds` misinstrumentation on direct array-of-struct PMF calls.
+        const Stage& stage = kFilmStages[i];
+        const auto run_stage = stage.run;
+        if (!(this->*run_stage)(std::move(cur), next, error)) return false;
         if (std::getenv("SPEKTRAFILM_NODE_TIMINGS")) {
-            std::fprintf(stderr, "{\"film_segment_stage\":\"%s\",\"ms\":%.2f}\n", kFilmStages[i].name,
+            std::fprintf(stderr, "{\"film_segment_stage\":\"%s\",\"ms\":%.2f}\n", stage.name,
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stage_started).count());
         }
         cur = std::move(next);
@@ -4586,7 +4590,10 @@ bool Pipeline::print_segment(const Image& cmy, Image& out, std::string& error) {
     cur.cur = cmy;
     for (size_t i = 0; i < kPrintStageCount; ++i) {
         Chain next;
-        if (!(this->*kPrintStages[i].run)(std::move(cur), next, error)) return false;
+        // Same GCC UBSan `-fsanitize=bounds` workaround as `film_segment`.
+        const Stage& stage = kPrintStages[i];
+        const auto run_stage = stage.run;
+        if (!(this->*run_stage)(std::move(cur), next, error)) return false;
         cur = std::move(next);
     }
     out = std::move(cur.cur);
