@@ -1,6 +1,7 @@
 // Trap 32: a single-key shortcut must not fire from inside a text field.
 import { describe, expect, it, vi } from 'vitest';
 import { chord, isTypingKey, webviewOwnsMenuKeys, installKeys } from './keys';
+import { SHORTCUT_GROUPS } from './shortcuts';
 
 const field = { tagName: 'INPUT', type: 'text', isContentEditable: false } as unknown as EventTarget;
 const checkbox = { tagName: 'INPUT', type: 'checkbox', isContentEditable: false } as unknown as EventTarget;
@@ -193,4 +194,11 @@ it('blocks editor shortcuts while LibraryView is open and guards Delete/Escape f
     libraryStore.setState({ open: false });
     sessionStore.setState({ frames: [], picked: [], selection: null, brushMaskId: null, retouchActive: false, settingsOpen: false });
   }
+});
+
+it('documents Ctrl+H, Ctrl+0, and brush size brackets in SHORTCUT_GROUPS', () => {
+  const keys = SHORTCUT_GROUPS.flatMap((group) => group.items.map((item) => item.keys));
+  expect(keys.some((k) => k.includes('Ctrl+H'))).toBe(true);
+  expect(keys.some((k) => k.includes('Ctrl+0'))).toBe(true);
+  expect(keys.some((k) => k.includes('[') && k.includes(']') && !k.includes('Alt'))).toBe(true);
 });

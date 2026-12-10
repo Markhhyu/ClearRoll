@@ -15,7 +15,7 @@ describe('standalone CLI build', () => {
     try {
       const fixture = join(root, 'desktop');
       mkdirSync(join(fixture, 'scripts'), { recursive: true });
-      for (const path of ['agent', 'src', 'tsconfig.base.json', 'scripts/build-agent.mjs']) {
+      for (const path of ['agent', 'src', 'package.json', 'tsconfig.base.json', 'scripts/build-agent.mjs']) {
         cpSync(join(desktop, path), join(fixture, path), { recursive: true });
       }
       const catalog = join(root, catalogPath);

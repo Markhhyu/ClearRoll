@@ -32,6 +32,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: 'Ctrl+Z', en: 'Undo', zh: '撤销' },
       { keys: 'Ctrl+Shift+Z', en: 'Redo', zh: '重做' },
+      { keys: 'Ctrl+H', en: 'History', zh: '历史记录' },
       { keys: 'Ctrl+Shift+C', en: 'Copy settings', zh: '拷贝设置' },
       { keys: 'Ctrl+Shift+V', en: 'Paste settings', zh: '粘贴设置' },
       { keys: 'Ctrl+A', en: 'Select all photographs', zh: '选择全部照片' },
@@ -43,7 +44,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: 'Ctrl+=', en: 'Zoom in', zh: '放大' },
       { keys: 'Ctrl+-', en: 'Zoom out', zh: '缩小' },
-      { keys: ',', en: 'Fit to window', zh: '适合窗口' },
+      { keys: ', / Ctrl+0', en: 'Fit to window', zh: '适合窗口' },
       { keys: '.', en: 'Zoom 100 %', zh: '缩放到 100%' },
       { keys: 'Y', en: 'Before / after', zh: '前后对比' },
       { keys: 'Space (hold)', en: 'Show the decoded original', zh: '按住看原图' },
@@ -68,6 +69,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: 'V', en: 'Select', zh: '选择' },
       { keys: 'H', en: 'Hand', zh: '抓手' },
       { keys: 'C', en: 'Crop', zh: '裁剪' },
+      { keys: '[ / ]', en: 'Decrease / increase brush size', zh: '缩小 / 放大笔刷半径' },
       { keys: 'Esc', en: 'Leave the tool / close a page', zh: '退出工具 / 关闭页面' },
     ],
   },

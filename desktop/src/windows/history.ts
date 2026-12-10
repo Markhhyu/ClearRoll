@@ -8,7 +8,7 @@ import { tz } from '../i18n';
 import { localAdjustmentLabel, type LocalAdjustment } from '../shared/localAdjust';
 import type { UndoEntry } from '../state/session';
 
-type Snapshot = Pick<UndoEntry, 'noFilm' | 'params' | 'adjustments' | 'geometry' | 'decode'>;
+type Snapshot = Pick<UndoEntry, 'noFilm' | 'params' | 'adjustments' | 'geometry' | 'decode' | 'retouch'>;
 
 const PARAM_FIELDS: { key: keyof Snapshot['params']; en: string; zh: string; unit?: string }[] = [
   { key: 'exposureCompensationEV', en: 'Exposure compensation', zh: '曝光补偿', unit: ' EV' },
@@ -51,7 +51,8 @@ function localLayerLabel(layer: LocalAdjustment, index: number): string {
   if (layer.kind === 'subject') {
     return `${layer.invert ? tz('Background', '背景') : tz('Subject', '主体')} ${index + 1}`;
   }
-  return tz(localAdjustmentLabel(layer, index), `${layer.kind === 'radial' ? '径向' : '线性'} ${index + 1}`);
+  const zhKind = layer.kind === 'radial' ? '径向' : layer.kind === 'brush' ? '笔刷' : '线性';
+  return tz(localAdjustmentLabel(layer, index), `${zhKind} ${index + 1}`);
 }
 
 /** A short, human line for the step that moved `before` to `after`. */
@@ -119,6 +120,20 @@ export function describeChange(before: Snapshot | null, after: Snapshot, stockNa
   }
   if (before.decode.temperature !== after.decode.temperature || before.decode.tint !== after.decode.tint) {
     return tz('White balance', '白平衡');
+  }
+  const oldRetouch = before.retouch ?? [];
+  const newRetouch = after.retouch ?? [];
+  if (changed(oldRetouch, newRetouch)) {
+    if (newRetouch.length > oldRetouch.length) {
+      const added = newRetouch[newRetouch.length - 1];
+      return added?.mode === 'smart'
+        ? tz('Smart object removal', '智能移除')
+        : tz('Fast object removal', '快速移除');
+    }
+    if (newRetouch.length < oldRetouch.length) {
+      return tz('Remove retouch step', '删除消除步骤');
+    }
+    return tz('Object removal', '物体消除');
   }
   return tz('Edit', '编辑');
 }

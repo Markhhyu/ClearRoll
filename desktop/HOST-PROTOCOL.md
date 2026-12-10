@@ -716,7 +716,8 @@ camera and compression variant still depends on the bundled decoder. Unsupported
 variants return a decode error rather than being treated as a supported format.
 
 The bundled agent layer is a distinct user protocol, documented in
-`AGENTS-CLI.md`. It exposes the pinned Mac's twelve strict tools and edit schema,
+`AGENTS-CLI.md`. It exposes fourteen strict tools (including `analyze_image`
+and `compare_preview`) and the edit schema,
 reuses TypeScript snapshot/wire/export helpers, and uses this native host for
 all image operations. A persistent MCP workspace retains one host/session.
 The app's `--agent-files` mode reuses the native SidecarStore and serves only
