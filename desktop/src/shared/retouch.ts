@@ -19,6 +19,15 @@ export interface RetouchStroke {
   erase?: boolean;
 }
 
+export interface RetouchModelRef {
+  /** Model pack id or local model identifier. */
+  id: string;
+  /** Optional semantic version of the installed model pack. */
+  version?: string;
+  /** Optional lowercase SHA-256 hex digest of the weights file for exact reproducibility. */
+  sha256?: string;
+}
+
 export interface RetouchOp {
   id: string;
   enabled: boolean;
@@ -28,6 +37,8 @@ export interface RetouchOp {
   feather: number;
   /** Optional subject-edge protection using active subject segmentation. */
   protectSubject?: boolean;
+  /** Optional AI model provenance recorded when the patch was produced. */
+  model?: RetouchModelRef;
   strokes: RetouchStroke[];
 }
 
@@ -39,15 +50,32 @@ function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
+function sanitizeModelRef(raw: unknown): RetouchModelRef | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const id = typeof o.id === 'string' ? o.id.trim() : '';
+  if (!id) return undefined;
+  const version = typeof o.version === 'string' && o.version.trim() ? o.version.trim() : undefined;
+  const rawSha = typeof o.sha256 === 'string' ? o.sha256.trim().toLowerCase() : '';
+  const sha256 = /^[0-9a-f]{16,128}$/.test(rawSha) ? rawSha : undefined;
+  return {
+    id,
+    ...(version ? { version } : {}),
+    ...(sha256 ? { sha256 } : {}),
+  };
+}
+
 export function createRetouchOp(input: {
   id?: string;
   mode?: RetouchMode;
   feather?: number;
   seed?: number;
   protectSubject?: boolean;
+  model?: RetouchModelRef;
   strokes: RetouchStroke[];
 }): RetouchOp {
   const id = input.id?.trim() || `retouch-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const model = sanitizeModelRef(input.model);
   return clampRetouchOp({
     id,
     enabled: true,
@@ -55,6 +83,7 @@ export function createRetouchOp(input: {
     seed: input.seed ?? Math.floor(Math.random() * 0x7fffffff),
     feather: input.feather ?? 0.25,
     ...(input.protectSubject ? { protectSubject: true } : {}),
+    ...(model ? { model } : {}),
     strokes: input.strokes,
   });
 }
@@ -87,6 +116,7 @@ function clampStrokes(raw: unknown): RetouchStroke[] {
 export function clampRetouchOp(op: RetouchOp): RetouchOp {
   const mode: RetouchMode = op.mode === 'smart' ? 'smart' : 'fast';
   const seed = Number.isFinite(op.seed) ? Math.max(0, Math.round(op.seed)) : 0;
+  const model = sanitizeModelRef(op.model);
   return {
     id: op.id.trim() || 'retouch-1',
     enabled: op.enabled !== false,
@@ -94,6 +124,7 @@ export function clampRetouchOp(op: RetouchOp): RetouchOp {
     seed,
     feather: clamp(num(op.feather, 0.25), 0, 1),
     ...(op.protectSubject ? { protectSubject: true } : {}),
+    ...(model ? { model } : {}),
     strokes: clampStrokes(op.strokes),
   };
 }
@@ -106,6 +137,7 @@ export function decodeRetouchOps(raw: unknown): RetouchOp[] | undefined {
     const id = typeof o.id === 'string' && o.id.trim() ? o.id.trim() : `retouch-${out.length + 1}`;
     const strokes = clampStrokes(o.strokes);
     if (!strokes.some((s) => !s.erase)) continue;
+    const model = sanitizeModelRef(o.model);
     out.push(clampRetouchOp({
       id,
       enabled: o.enabled !== false,
@@ -113,6 +145,7 @@ export function decodeRetouchOps(raw: unknown): RetouchOp[] | undefined {
       seed: num(o.seed, 0),
       feather: num(o.feather, 0.25),
       protectSubject: o.protectSubject === true,
+      ...(model ? { model } : {}),
       strokes,
     }));
   }

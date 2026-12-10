@@ -167,7 +167,7 @@ flowchart TD
 | --- | :---: | :---: | --- | --- | :---: | --- |
 | `WP-1A` | P1 | `[ ] 待开工` | Vulkan 缓存落盘 + Host 安全网 + Headroom 优化 | — | — | — |
 | `WP-1B` | P1 | `[x] 已完成` | `FrameTransport` 去克隆 + WebGPU 纹理复用 + SQLite 复用 | `perf/frame-transport-webgpu-and-sqlite` | 2026-12-10 | `cargo test --locked --lib`（106 passed / 1 ignored，含 3 项新单测）+ `npm run check`（`vitest` 894 passed / 2 skipped，含 WebGPU 复用红→绿单测）+ `check-versions/hygiene` 全绿 |
-| `WP-1C` | P1 | `[ ] 待开工` | `PhotoDocument` 契约：`processVersion` + 未来版本保护 + 模型哈希 + 剪贴板补全 | — | — | — |
+| `WP-1C` | P1 | `[x] 已完成` | `PhotoDocument` 契约：`processVersion` + 未来版本保护 + 模型哈希 + 剪贴板补全 | `feat/photo-document-versioning-and-clipboard` | 2026-12-10 | `npm run check`（`vitest` 902 passed / 2 skipped，含 9 项新红→绿测试）+ `build:agent` + `editor.spec.ts` 21/21 + `check-versions/hygiene` 全绿 |
 | `WP-1D` | P1 | `[ ] 待开工` | 画布 GPU 丢失重建 + `ScrubSlider` 节流 + 中性灰审片背景 | — | — | — |
 | `WP-1E` | P1 | `[ ] 待开工` | 直方图分通道角标 + 无标签 16-bit TIFF 显式输入配置 | — | — | — |
 | `WP-1F` | P1 | `[ ] 待开工` | 统一作品准备边界 + 修试片台漏消除 + 显影画布软打样 | — | — | — |
@@ -229,7 +229,9 @@ flowchart TD
 
 ---
 
-### `WP-1C` — `PhotoDocument` 契约立柱：Sidecar 未来版本保护 + `processVersion` + 模型哈希 + 剪贴板补全 + 单图拍立得数据
+### `WP-1C` — `PhotoDocument` 契约立柱：Sidecar 未来版本保护 + `processVersion` + 模型哈希 + 剪贴板补全 + 单图拍立得数据 ✅ 已完成
+
+> **完成记录**：2026-12-10（分支 `feat/photo-document-versioning-and-clipboard`）— 已落地 `CURRENT_SCHEMA_VERSION`/`DEFAULT_PROCESS_VERSION`、`processVersion`、高版本 Sidecar 只读保护与显式副本降级、`decode`/`adjustments` 未知嵌套保留、`RetouchOp.model` 模型溯源、`Sidecar.instant` 单图覆盖、12 组剪贴板（9 组默认含 `postGrade`/`scannerAndMask`，3 组 opt-in）及图库同步补全；通过 `npm run check`（`vitest` 902/902）、`build:agent`、`editor.spec.ts` 21/21 与 `check-versions/hygiene`。
 
 - **分支**：`feat/photo-document-versioning-and-clipboard`
 - **读写范围**：`desktop/src/shared/sidecar.ts`、`desktop/src/shared/retouch.ts`、`desktop/src/shared/clipboard.ts`、`desktop/src/shared/instantFrame.ts`、对应 `*.test.ts`、以及调用 `CLIPBOARD_GROUPS` 的复制弹窗文本。**禁触**：`engine/`、`session.ts`、`Canvas.tsx`。

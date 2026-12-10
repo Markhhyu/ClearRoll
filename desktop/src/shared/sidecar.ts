@@ -9,10 +9,26 @@
 
 import { type Adjustments, ADJUSTMENTS_DEFAULT, decodeAdjustments } from './adjustments.ts';
 import { type Geometry, GEOMETRY_DEFAULT, decodeGeometry, encodeGeometry } from './geometry.ts';
-import { type FilmParams, FILM_PARAMS_DEFAULT, decodeFilmParams } from './params.ts';
+import { type InstantCaptionOptions, type InstantDateStyle } from './instantFrame.ts';
+import { type FilmParams, FILM_PARAMS_DEFAULT, clamp, decodeFilmParams } from './params.ts';
 import { decodeRetouchOps, encodeRetouchOps, type RetouchOp } from './retouch.ts';
 
+/** Current sidecar file-format version written by this build. */
+export const CURRENT_SCHEMA_VERSION = 3;
+
+/** Default imaging process version when omitted in legacy/v1 sidecars. */
+export const DEFAULT_PROCESS_VERSION = 1;
+
 export type FrameState = 'unprocessed' | 'processed' | 'stale';
+
+/** Per-photograph instant-print appearance overrides; absent fields fall back to app defaults. */
+export interface InstantOverrides {
+  captionEnabled?: boolean;
+  captionText?: string;
+  captionFields?: InstantCaptionOptions;
+  development?: number;
+  gloss?: number;
+}
 
 export interface DecodeSettings {
   whiteBalance: string;
@@ -37,6 +53,10 @@ export type PackRefs = Partial<Record<'film' | 'print' | 'preset' | 'lut' | 'bor
 
 export interface Sidecar {
   schemaVersion: number;
+  /** Imaging algorithm version (`1` when omitted); separated from file-format `schemaVersion`. */
+  processVersion?: number;
+  /** Set when opened from a newer `schemaVersion > CURRENT_SCHEMA_VERSION` (read-only protection). */
+  futureSchemaVersion?: number;
   decoder: string;
   decode: DecodeSettings;
   params: FilmParams;
@@ -51,6 +71,8 @@ export interface Sidecar {
   packs?: PackRefs;
   /** The instant card's paper border; absent uses the app's default style. */
   border?: string;
+  /** Per-photograph instant-print caption/development/gloss overrides. */
+  instant?: InstantOverrides;
   /** Non-destructive pre-film object removal strokes (source coordinates). */
   retouch?: RetouchOp[];
   state: FrameState;
@@ -60,7 +82,7 @@ export interface Sidecar {
 
 export function newSidecar(): Sidecar {
   return {
-    schemaVersion: 3,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     decoder: 'libraw',
     decode: DECODE_DEFAULT,
     params: FILM_PARAMS_DEFAULT,
@@ -71,6 +93,29 @@ export function newSidecar(): Sidecar {
     placementNeedsFit: false,
     state: 'unprocessed',
     raw: {},
+  };
+}
+
+export function sidecarProcessVersion(s: Pick<Sidecar, 'processVersion'>): number {
+  return typeof s.processVersion === 'number' && Number.isInteger(s.processVersion) && s.processVersion >= 1
+    ? s.processVersion
+    : DEFAULT_PROCESS_VERSION;
+}
+
+export function isFutureSchemaSidecar(s: Pick<Sidecar, 'schemaVersion' | 'futureSchemaVersion'>): boolean {
+  return (s.futureSchemaVersion ?? s.schemaVersion) > CURRENT_SCHEMA_VERSION;
+}
+
+export function canSaveSidecar(s: Pick<Sidecar, 'schemaVersion' | 'futureSchemaVersion'>): boolean {
+  return !isFutureSchemaSidecar(s);
+}
+
+/** Create an explicitly writable current-schema copy of a future-version sidecar. */
+export function cloneAsCurrentSchema(s: Sidecar): Sidecar {
+  const { futureSchemaVersion: _ignored, ...rest } = structuredClone(s);
+  return {
+    ...rest,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
   };
 }
 
@@ -97,6 +142,36 @@ function decodeState(v: unknown): FrameState {
   return 'unprocessed';
 }
 
+function decodeInstantCaptionFields(value: unknown): InstantCaptionOptions | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const o = value as Record<string, unknown>;
+  const out: InstantCaptionOptions = {};
+  for (const key of ['date', 'film', 'shutter', 'aperture', 'iso'] as const) {
+    if (typeof o[key] === 'boolean') out[key] = o[key];
+  }
+  if (o.dateStyle === 'space' || o.dateStyle === 'dash' || o.dateStyle === 'dot') {
+    out.dateStyle = o.dateStyle as InstantDateStyle;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function decodeInstantOverrides(value: unknown): InstantOverrides | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const o = value as Record<string, unknown>;
+  const out: InstantOverrides = {};
+  if (typeof o.captionEnabled === 'boolean') out.captionEnabled = o.captionEnabled;
+  if (typeof o.captionText === 'string') out.captionText = o.captionText;
+  const fields = decodeInstantCaptionFields(o.captionFields);
+  if (fields) out.captionFields = fields;
+  if (typeof o.development === 'number' && Number.isFinite(o.development)) out.development = clamp(o.development, 0, 1);
+  if (typeof o.gloss === 'number' && Number.isFinite(o.gloss)) out.gloss = clamp(o.gloss, 0, 1);
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function encodeInstantOverrides(value: InstantOverrides | undefined): InstantOverrides | undefined {
+  return decodeInstantOverrides(value);
+}
+
 export function decodeSidecar(raw: unknown): Sidecar {
   const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const d = o.decode && typeof o.decode === 'object' ? (o.decode as Record<string, unknown>) : {};
@@ -104,8 +179,18 @@ export function decodeSidecar(raw: unknown): Sidecar {
   if (o.geometry) geometry = decodeGeometry(o.geometry);
   else if (o.crop) geometry = decodeGeometry({ crop: o.crop });
   const retouch = decodeRetouchOps(o.retouch);
+  const instant = decodeInstantOverrides(o.instant);
+  const rawSchema = typeof o.schemaVersion === 'number' && Number.isInteger(o.schemaVersion) && o.schemaVersion >= 1
+    ? o.schemaVersion
+    : CURRENT_SCHEMA_VERSION;
+  const futureSchemaVersion = rawSchema > CURRENT_SCHEMA_VERSION ? rawSchema : undefined;
+  const processVersion = typeof o.processVersion === 'number' && Number.isInteger(o.processVersion) && o.processVersion >= 1
+    ? o.processVersion
+    : undefined;
   return {
-    schemaVersion: 3,
+    schemaVersion: futureSchemaVersion ?? CURRENT_SCHEMA_VERSION,
+    ...(processVersion != null ? { processVersion } : {}),
+    ...(futureSchemaVersion != null ? { futureSchemaVersion } : {}),
     decoder: typeof o.decoder === 'string' ? o.decoder : 'coreimage',
     decode: {
       whiteBalance: typeof d.whiteBalance === 'string' ? d.whiteBalance : DECODE_DEFAULT.whiteBalance,
@@ -122,32 +207,41 @@ export function decodeSidecar(raw: unknown): Sidecar {
     placementNeedsFit: o.placementNeedsFit === true,
     packs: decodePackRefs(o.packs),
     border: typeof o.border === 'string' && o.border ? o.border : undefined,
+    ...(instant ? { instant } : {}),
     ...(retouch ? { retouch } : {}),
     state: decodeState(o.state),
     raw: o,
   };
 }
 
-/** Carry newer parameter keys without putting them on the engine wire.
- * Current modeled values always win, including false, null and whole arrays.
- * This is deliberately limited to params: optional geometry/state keys have
- * explicit deletion semantics below and must not be revived from raw. */
-function preserveUnknownParams(raw: unknown, current: unknown): unknown {
+/** Carry newer nested keys inside params, decode, and adjustments without putting
+ * them on the engine wire. Current modeled values always win, including false,
+ * null and whole arrays. Top-level optional keys with explicit deletion semantics
+ * (heldCrop, solvedEV, border, instant, retouch, packs) are handled explicitly below. */
+function preserveUnknownNested(raw: unknown, current: unknown): unknown {
   if (!current || typeof current !== 'object' || Array.isArray(current)) return current;
   const old = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   const out: Record<string, unknown> = { ...old, ...current };
-  for (const [key, value] of Object.entries(current)) out[key] = preserveUnknownParams(old[key], value);
+  for (const [key, value] of Object.entries(current)) out[key] = preserveUnknownNested(old[key], value);
   return out;
 }
 
-export function encodeSidecar(s: Sidecar): Record<string, unknown> {
+export function encodeSidecar(s: Sidecar, options?: { allowFutureOverwrite?: boolean }): Record<string, unknown> {
+  if (isFutureSchemaSidecar(s) && !options?.allowFutureOverwrite) {
+    return structuredClone(s.raw);
+  }
   const out: Record<string, unknown> = { ...s.raw };
   delete out.crop; // legacy key, superseded by geometry
-  out.schemaVersion = 3;
+  out.schemaVersion = CURRENT_SCHEMA_VERSION;
+  if (s.processVersion != null && (s.processVersion >= 2 || s.raw.processVersion != null)) {
+    out.processVersion = s.processVersion;
+  } else {
+    delete out.processVersion;
+  }
   out.decoder = s.decoder;
-  out.decode = s.decode;
-  out.params = preserveUnknownParams(s.raw.params, s.params);
-  out.adjustments = s.adjustments;
+  out.decode = preserveUnknownNested(s.raw.decode, s.decode);
+  out.params = preserveUnknownNested(s.raw.params, s.params);
+  out.adjustments = preserveUnknownNested(s.raw.adjustments, s.adjustments);
   out.geometry = encodeGeometry(s.geometry);
   if (s.noFilm) out.noFilm = true;
   else delete out.noFilm;
@@ -161,6 +255,9 @@ export function encodeSidecar(s: Sidecar): Record<string, unknown> {
   else delete out.packs;
   if (s.border) out.border = s.border;
   else delete out.border;
+  const instant = encodeInstantOverrides(s.instant);
+  if (instant) out.instant = instant;
+  else delete out.instant;
   const retouch = encodeRetouchOps(s.retouch);
   if (retouch) out.retouch = retouch;
   else delete out.retouch;
