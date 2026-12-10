@@ -34,6 +34,8 @@ import {
   applyCrop,
   cancelCrop,
   resetCropToOriginal,
+  cycleReviewLights,
+  toggleClippingWarnings,
 } from '../state/session';
 import { forgetRecentFolders, settingsStore } from '../state/settings';
 import { setLibraryOpen } from '../state/library';
@@ -180,6 +182,8 @@ async function rebuild(): Promise<void> {
     await item(tz('Zoom Out', '缩小'), () => zoomStep(-1, currentFitZoom), 'CmdOrCtrl+-'),
     await item(tz('Zoom to Fit  ( , )', '适合窗口  ( , )'), zoomToFit, 'CmdOrCtrl+0'),
     await item(tz('Zoom to 100 %  ( . )', '缩放到 100 %  ( . )'), () => zoomTo(1)),
+    await item(tz('Cycle Lights Out  (L)', '切换关灯审片（L）'), cycleReviewLights),
+    await item(tz('Toggle Clipping Warnings  (J)', '切换高光与阴影裁切警示（J）'), toggleClippingWarnings),
     await sep(),
     await item(
       tz('Toggle Side Panels', '显示/隐藏侧栏'),

@@ -14,6 +14,8 @@ export interface SoftProofState {
   targetColorSpace: TargetColorSpace;
 }
 
+export type ReviewLights = 'on' | 'dim' | 'off';
+
 export interface ViewState {
   /** Fit the output to the canvas; when false, `zoom` is native px → device px. */
   fit: boolean;
@@ -32,6 +34,8 @@ export interface ViewSliceState {
   comparing: boolean;
   comparePosition: number;
   displaySpace: 'srgb' | 'display-p3';
+  reviewLights: ReviewLights;
+  clippingWarnings: boolean;
   /** Pure view state for live Develop-canvas soft-proofing; never written to Sidecar. */
   softProof: SoftProofState;
   softProofStats: ProofStats | null;
@@ -45,6 +49,8 @@ export const VIEW_INITIAL: ViewSliceState = {
   comparing: false,
   comparePosition: 0.5,
   displaySpace: 'srgb',
+  reviewLights: 'on',
+  clippingWarnings: false,
   softProof: { enabled: false, targetColorSpace: 'sRGB' },
   softProofStats: null,
 };

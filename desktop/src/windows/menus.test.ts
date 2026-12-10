@@ -81,7 +81,8 @@ vi.mock('../state/session', () => ({
   pasteSettings: vi.fn(), redo: vi.fn(), resetAdjustments: vi.fn(), resetCrop: vi.fn(), resetParams: vi.fn(),
   applyCrop: vi.fn(), cancelCrop: vi.fn(), resetCropToOriginal: vi.fn(),
   selectAllFrames: vi.fn(), selectRelative: vi.fn(), setGeometry: vi.fn(), setPages: vi.fn(), setTool: vi.fn(),
-  syncSettings: vi.fn(), toggleCompare: vi.fn(), undo: vi.fn(), zoomStep: vi.fn(), zoomTo: vi.fn(), zoomToFit: vi.fn(),
+  syncSettings: vi.fn(), cycleReviewLights: vi.fn(), toggleClippingWarnings: vi.fn(), toggleCompare: vi.fn(),
+  undo: vi.fn(), zoomStep: vi.fn(), zoomTo: vi.fn(), zoomToFit: vi.fn(),
 }));
 
 import { installMenu, installedMenu, refreshRecentMenu } from './menus';

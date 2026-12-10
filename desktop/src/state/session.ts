@@ -2843,6 +2843,19 @@ export function setComparePosition(p: number) {
   setComparePositionState(set, get, p);
 }
 
+export function cycleReviewLights() {
+  const next = { on: 'dim', dim: 'off', off: 'on' } as const;
+  set({ reviewLights: next[get().reviewLights] });
+}
+
+export function restoreReviewLights() {
+  set({ reviewLights: 'on' });
+}
+
+export function toggleClippingWarnings() {
+  set({ clippingWarnings: !get().clippingWarnings });
+}
+
 export function setPages(p: PagePatch) {
   applyPagePatch(p, { get, set, pairComplete, foregroundWork, resumePreviewsWhenIdle });
 }
