@@ -85,6 +85,18 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
                 assert cli_preview.read_bytes()[:2] == b'\xff\xd8'
                 linear_export = good('export_image', {'path': str(image), 'folder': str(root/'linear-export')})
                 assert len(linear_export['files']) == 1 and Path(linear_export['files'][0]).is_file()
+                recipes = data/'Export/recipes.json'
+                recipes.parent.mkdir(parents=True, exist_ok=True)
+                recipes.write_text(json.dumps([{'id':'smoke-png16','name':'PNG16 smoke','format':'png','bitDepth':16}]), encoding='utf-8')
+                try:
+                    png16_mcp = good('export_image', {'path': str(image), 'recipe': 'PNG16 smoke', 'folder': str(root/'png16-mcp')})
+                    png16_cli = cli('export', str(image), '--recipe', 'PNG16 smoke', '--to', str(root/'png16-cli'))
+                    for result in (png16_mcp, png16_cli):
+                        assert len(result['files']) == 1
+                        output = Path(result['files'][0]).read_bytes()
+                        assert output.startswith(b'\x89PNG\r\n\x1a\n') and output[24:26] == bytes([16, 2])
+                finally:
+                    recipes.unlink()
                 assert sidecar.read_bytes() == linear_bytes
                 sidecar.write_bytes(saved)
                 good('process_image',{'path':str(image),'preview':False})

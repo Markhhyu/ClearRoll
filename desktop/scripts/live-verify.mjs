@@ -687,6 +687,16 @@ async function main() {
         if (result.kind !== 'written') throw new Error(`PV2 TIFF export failed: ${JSON.stringify(result)}`);
         return { ...picked, width: result.width, height: result.height, bytes: checkImageMagic(result.path, 'tiff') };
       });
+      await record('Export the PV2 RAW as 16-bit PNG', 'pv2', async () => {
+        const result = await page.evaluate(
+          (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'png', bitDepth: 16, colorSpace: 'prophoto' }), exportDir,
+        );
+        if (result.kind !== 'written') throw new Error(`PNG16 export failed: ${JSON.stringify(result)}`);
+        const bytes = checkImageMagic(result.path, 'png');
+        const png = readFileSync(result.path);
+        if (png[24] !== 16 || png[25] !== 2) throw new Error(`Expected RGB16 PNG, got ${png[24]} bit / type ${png[25]}`);
+        return { width: result.width, height: result.height, bytes };
+      });
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
       return;

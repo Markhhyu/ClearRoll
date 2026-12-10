@@ -89,17 +89,21 @@ void png_write(png_structp png, png_bytep p, png_size_t n) {
 }
 void png_flush(png_structp) {}
 
-bool png_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h,
+bool png_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h, unsigned depth,
             const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
             const uint8_t* alpha) {
+    const size_t sample_bytes = depth / 8;
+    const size_t pixel_bytes = sample_bytes * (alpha ? 4 : 3);
     if (!rgb || !w || !h || w > PNG_UINT_31_MAX || h > PNG_UINT_31_MAX ||
-        uint64_t(w) * h * (alpha ? 4 : 3) > std::numeric_limits<size_t>::max() ||
+        uint64_t(w) * h > std::numeric_limits<size_t>::max() / pixel_bytes ||
         icc.size() > PNG_UINT_31_MAX) {
         error = "invalid PNG image dimensions or profile"; return false;
     }
     // C libraries report errors with longjmp. All C++ owned objects are made
     // before setjmp; callbacks cannot throw through the C codec.
     const auto block = exif ? exif_block(*exif, w, h) : std::vector<uint8_t>{};
+    const bool pack_row = alpha || depth == 16;
+    std::vector<uint8_t> row(pack_row ? size_t(w) * pixel_bytes : 0);
     auto state = std::make_unique<PngState>();
     state->sink = sink;
     png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, state.get(), png_failure, png_warning_ignored);
@@ -112,23 +116,25 @@ bool png_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h,
         return false;
     }
     png_set_write_fn(png, state.get(), png_write, png_flush);
-    png_set_IHDR(png, info, w, h, 8, alpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
+    png_set_IHDR(png, info, w, h, depth, alpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
                  PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
     png_set_compression_level(png, 3); // lossless, favour interactive export speed
     if (!icc.empty()) png_set_iCCP(png, info, "ICC Profile", PNG_COMPRESSION_TYPE_BASE,
                                    icc.data(), png_uint_32(icc.size()));
     if (!block.empty()) png_set_eXIf_1(png, info, png_uint_32(block.size()), const_cast<png_bytep>(block.data()));
     png_write_info(png, info);
-    if (alpha) {
-        std::vector<uint8_t> row(size_t(w) * 4);
+    if (pack_row) {
         for (uint32_t y = 0; y < h; ++y) {
-            const uint8_t* src = rgb + size_t(y) * w * 3;
-            const uint8_t* a = alpha + size_t(y) * w;
+            const uint8_t* src = rgb + size_t(y) * w * 3 * sample_bytes;
+            const uint8_t* a = alpha ? alpha + size_t(y) * w : nullptr;
             for (uint32_t x = 0; x < w; ++x) {
-                row[size_t(x) * 4 + 0] = src[size_t(x) * 3 + 0];
-                row[size_t(x) * 4 + 1] = src[size_t(x) * 3 + 1];
-                row[size_t(x) * 4 + 2] = src[size_t(x) * 3 + 2];
-                row[size_t(x) * 4 + 3] = a[x];
+                auto* pixel = row.data() + size_t(x) * pixel_bytes;
+                const auto* in = src + size_t(x) * 3 * sample_bytes;
+                for (size_t c = 0; c < 3; ++c) {
+                    for (size_t b = 0; b < sample_bytes; ++b)
+                        pixel[c * sample_bytes + b] = in[c * sample_bytes + sample_bytes - 1 - b];
+                }
+                if (a) std::fill_n(pixel + 3 * sample_bytes, sample_bytes, a[x]);
             }
             png_write_row(png, row.data());
         }
@@ -215,7 +221,11 @@ bool jpeg_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h, int quality,
 
 bool encode_png8(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<uint8_t>& icc,
                  std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
-    out.clear(); return png_to({nullptr, &out}, rgb, w, h, icc, error, exif, alpha);
+    out.clear(); return png_to({nullptr, &out}, rgb, w, h, 8, icc, error, exif, alpha);
+}
+bool encode_png16(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<uint8_t>& icc,
+                  std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
+    out.clear(); return png_to({nullptr, &out}, rgb, w, h, 16, icc, error, exif, alpha);
 }
 bool encode_jpeg(const uint8_t* rgb, uint32_t w, uint32_t h, int quality, const std::vector<uint8_t>& icc,
                  std::vector<uint8_t>& out, std::string& error, const Exif* exif) {
@@ -225,7 +235,13 @@ bool encode_png8_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
                       const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
                       const uint8_t* alpha) {
     if (!f) { error = "PNG output file is null"; return false; }
-    return png_to({f, nullptr}, rgb, w, h, icc, error, exif, alpha);
+    return png_to({f, nullptr}, rgb, w, h, 8, icc, error, exif, alpha);
+}
+bool encode_png16_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
+                       const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+                       const uint8_t* alpha) {
+    if (!f) { error = "PNG output file is null"; return false; }
+    return png_to({f, nullptr}, rgb, w, h, 16, icc, error, exif, alpha);
 }
 bool encode_jpeg_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h, int quality,
                       const std::vector<uint8_t>& icc, std::string& error, const Exif* exif) {

@@ -4,7 +4,7 @@
 import { type Adjustments, curveTables, isNeutral, layer2Pixel, layer2Uniforms, wireAdjustments } from '@shared/adjustments';
 import { type Geometry, GEOMETRY_DEFAULT, isIdentity, outputSize, sourcePoint } from '@shared/geometry';
 import { canvasGeometryFor, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
-import type { FileMetadata, PairInfo } from '@shared/protocol';
+import type { FileMetadata, OutputFormat, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
 import { type FilmParams, type FeatureGate, filmFormatMM, normalizeStockPair } from '@shared/params';
 import type { RetouchOp } from '@shared/retouch';
@@ -267,6 +267,7 @@ export interface ExportJob {
 export interface ExportControl {
   tiffOptions?: readonly string[];
   frameOptions?: readonly string[];
+  outputFormats?: readonly OutputFormat[];
   cancelled?: () => boolean;
   active?: (job: ExportJob | null) => void;
   /** Where to send the job. A batch lane passes one of its pool workers;
@@ -276,6 +277,15 @@ export interface ExportControl {
   targets?: ExportTargets;
 }
 let exportSerial = 0;
+
+function checkedHostFormat(recipe: ExportRecipe, outputFormats: ExportControl['outputFormats']): OutputFormat {
+  const format = hostFormat(recipe);
+  if (format === 'png16' && !outputFormats?.includes(format)) {
+    throw new Error(tz('This engine does not support 16-bit PNG. Update the engine or select 8 bit.',
+      '此引擎不支持 16 位 PNG，请更新引擎或选择 8 位。'));
+  }
+  return format;
+}
 
 function exportPathKey(path: string): string {
   if (!/^(?:[a-z]:|\\\\)/i.test(path)) return path;
@@ -396,6 +406,7 @@ export async function exportFrame(
     } else if (!hostWrites(methods)) {
       throw new Error(tz('This engine does not support complete frame export (export_frame). Update the engine before exporting.', '此引擎不支持完整画面导出（export_frame），请更新引擎后再导出。'));
     }
+    const format = checkedHostFormat(r, control.outputFormats);
     const { dir, base } = await targetFor(r, f, catalog);
     await platform().ensureDir(dir);
     const extension = extensionOf(r);
@@ -411,7 +422,7 @@ export async function exportFrame(
       adjustments: wireAdjustments(f.adjustments), ...view,
       ...(prepared.retouch.length ? { retouch: prepared.retouch } : {}),
       pair: f.pair, instant_frame: instant, watermark,
-      format: hostFormat(r), quality: r.format === 'jpeg' ? r.quality : undefined,
+      format, quality: r.format === 'jpeg' ? r.quality : undefined,
       tiff_compression: r.format === 'tiff' || r.format === 'di' ? r.tiffCompression ?? 'none' : undefined,
       embed_preview: r.format === 'tiff' ? r.embedsPreview ?? false : undefined,
       color_space: r.colorSpace, long_edge: r.format === 'di' ? 0 : r.longEdge,
@@ -441,7 +452,7 @@ export async function exportFrame(
             throw new Error(tz('The engine returned invalid export dimensions.', '引擎返回的导出尺寸无效。'));
           const totalMs = Math.round(performance.now() - started);
           if (!control.transport || totalMs >= 5000) {
-            platform().log('info', `export (${hostFormat(r)}, ${width}x${height}) host ms: ${JSON.stringify(timings_ms ?? {})} · TOTAL ${totalMs}`);
+            platform().log('info', `export (${format}, ${width}x${height}) host ms: ${JSON.stringify(timings_ms ?? {})} · TOTAL ${totalMs}`);
           }
           return { kind: 'written', path, width, height, carriesEdits: r.format !== 'di' };
         } catch (error) {
@@ -473,6 +484,7 @@ export async function renderProof(
   if (!methods?.includes('render_proof')) throw new Error(tz('This engine does not support export soft proofing. Update the engine.', '此引擎不支持导出软打样，请更新引擎。'));
   if (recipe.format === 'di' && !methods.includes('export_cineon')) throw new Error(tz('Cineon Digital Intermediate proofing is not available on this engine.', '此引擎不支持 Cineon 数字中间片软打样。'));
   const r = structuredClone(recipe), f = structuredClone(frame);
+  const format = r.format === 'di' ? 'di' : checkedHostFormat(r, control.outputFormats);
   const instant = instantRequest(r, f, control);
   const watermark = watermarkRequest(r, control.frameOptions);
   const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, syncSession: false });
@@ -487,7 +499,7 @@ export async function renderProof(
       process_version: prepared.processVersion,
       profile_roots: prepared.profileRoots,
       decode: prepared.decode,
-      adjustments: wireAdjustments(f.adjustments), ...view, format: r.format === 'di' ? 'di' : hostFormat(r),
+      adjustments: wireAdjustments(f.adjustments), ...view, format,
       ...(prepared.retouch.length ? { retouch: prepared.retouch } : {}),
       pair: f.pair,
       instant_frame: instant,

@@ -9,8 +9,8 @@ import tempfile
 from host_smoke import Host, write_png
 
 
-def good(host, method, params=None):
-    header, pixels = host.call(method, params)
+def good(host, method, params=None, payload=b""):
+    header, pixels = host.call(method, params, payload)
     assert header.get("ok"), (method, header)
     return header["result"], pixels
 
@@ -26,6 +26,19 @@ def tiff_pixels(path):
     offset, count = fields[273][2], fields[279][2]
     assert fields[259][2] == 1
     return data[offset:offset + count]
+
+
+def png_chunks(path):
+    png = path.read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    offset = 8
+    chunks = {}
+    while offset < len(png):
+        length, label = struct.unpack_from(">I4s", png, offset)
+        chunks.setdefault(label, bytearray()).extend(png[offset + 8:offset + 8 + length])
+        offset += length + 12
+    assert offset == len(png) and b"IEND" in chunks
+    return chunks
 
 
 def exercise_local_clipping(host, directory):
@@ -62,6 +75,7 @@ def exercise(host, directory):
     assert "render_proof" in hello["methods"]
     spaces = ["sRGB", "display-p3", "prophoto", "adobe-rgb", "rec2020"]
     assert hello["export_spaces"] == spaces
+    assert "png16" in hello["output_formats"]
     params = {"auto_exposure": False, "grain_active": False, "halation_active": False, "glare_active": False}
     opened, _ = good(host, "open", {"path": str(source), "params": params})
     sid = opened["session"]
@@ -97,6 +111,24 @@ def exercise(host, directory):
             assert max(small["image"]["width"], small["image"]["height"]) == 17
             assert small["stats"] == proof["stats"], "statistics used preview-sized pixels"
             assert len(thumb) <= 17 * 17 * 4
+    png_path = directory / "display-p3-16.png"
+    png_options = {**base, "color_space": "display-p3", "format": "png16", "path": str(png_path)}
+    written, payload = good(host, "export_frame", png_options)
+    assert not payload and written["width"] * written["height"] > 0
+    proof, png_proof = good(host, "render_proof", png_options)
+    reference_proof, tiff_proof = good(host, "render_proof", {**png_options, "format": "tiff16"})
+    assert proof["bit_depth"] == reference_proof["bit_depth"] == 16 and png_proof == tiff_proof
+    png = png_chunks(png_path)
+    assert png[b"IHDR"][8:10] == bytes([16, 2]) and png[b"iCCP"] and png[b"eXIf"]
+    # Hand the TIFF16's exact RGB codes back to write_image. Identical IDAT
+    # bytes from the same encoder establish parity with the native export.
+    raw = tiff_pixels(directory / "display-p3-tiff16.tif")
+    rgba = b"".join(raw[i:i + 6] + b"\xff\xff" for i in range(0, len(raw), 6))
+    written_path = directory / "written-16.png"
+    reply, payload = good(host, "write_image", {**png_options, "path": str(written_path),
+        "width": written["width"], "height": written["height"], "source_path": str(source)}, rgba)
+    assert not payload and reply["exif_copied"]
+    assert png_chunks(written_path)[b"IDAT"] == png[b"IDAT"]
     _, after = good(host, "render_view", view)
     assert before == after, "proof/export changed editor film result"
     for bad in ({"proof_long_edge": 0}, {"proof_long_edge": 1.5}, {"proof_long_edge": 4097},
@@ -193,6 +225,10 @@ def exercise(host, directory):
     png = card_png.read_bytes()
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR", "PNG header"
     assert png[24] == 8 and png[25] == 6, "PNG is 8-bit RGBA for rounded corners"
+    card_png16 = directory / "card-rounded16.png"
+    good(host, "export_frame", {**card_base, "format": "png16", "path": str(card_png16),
+        "instant_frame": {"family": "polaroid600", "paper": "classic"}})
+    assert png_chunks(card_png16)[b"IHDR"][8:10] == bytes([16, 6]), "PNG16 preserves the rounded-corner alpha channel"
 
     good(host, "close", {"session": sid})
     print("proof host: five output spaces, 8/16-bit saved-file equality, full-file stats, bounded display payload, "

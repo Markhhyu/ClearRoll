@@ -576,6 +576,9 @@ Json m_hello(const Request&) {
     Json spaces = Json::array();
     for (const auto& space : spk::param_schema::targetColorSpace) spaces.push(str(std::string(space.wire)));
     r.set("export_spaces", std::move(spaces));
+    Json output_formats = Json::array();
+    for (const auto& format : spk::param_schema::outputFormat) output_formats.push(str(std::string(format)));
+    r.set("output_formats", std::move(output_formats));
     Json tiff_options = Json::array();
     tiff_options.push(str("lzw")); tiff_options.push(str("deflate")); tiff_options.push(str("preview-page"));
     r.set("tiff_options", std::move(tiff_options));
@@ -2943,12 +2946,15 @@ void encode_file(const OutputTransform& t, std::vector<float>& lin, uint32_t w, 
                  const std::string& format, int quality, const std::vector<uint8_t>& icc, std::vector<uint8_t>& out,
                  const Exif* exif) {
     std::string error;
-    if (format == "tiff16") {
+    if (format == "tiff16" || format == "png16") {
         std::vector<uint16_t> rgba;
         t.encode_rgba16(lin, rgba);
         std::vector<uint16_t> rgb(size_t(w) * h * 3);
         for (size_t p = 0; p < size_t(w) * h; ++p) for (int c = 0; c < 3; ++c) rgb[p * 3 + c] = rgba[p * 4 + c];
-        if (!encode_tiff(rgb.data(), w, h, 16, icc, out, error, exif)) throw HostError{"io_error", error};
+        const bool encoded = format == "png16"
+            ? encode_png16(reinterpret_cast<const uint8_t*>(rgb.data()), w, h, icc, out, error, exif)
+            : encode_tiff(rgb.data(), w, h, 16, icc, out, error, exif);
+        if (!encoded) throw HostError{"io_error", error};
         return;
     }
     std::vector<uint8_t> rgba;
@@ -2959,14 +2965,14 @@ void encode_file(const OutputTransform& t, std::vector<float>& lin, uint32_t w, 
     if (format == "tiff8") ok = encode_tiff(rgb.data(), w, h, 8, icc, out, error, exif);
     else if (format == "png") ok = encode_png8(rgb.data(), w, h, icc, out, error, exif);
     else if (format == "jpeg") ok = encode_jpeg(rgb.data(), w, h, quality, icc, out, error, exif);
-    else throw HostError{"bad_request", "format must be tiff16, tiff8, jpeg or png"};
+    else throw HostError{"bad_request", "format must be tiff16, tiff8, jpeg, png or png16"};
     if (!ok) throw HostError{"io_error", error};
 }
 
 void check_format(const std::string& format) {
     const auto& formats = spk::param_schema::outputFormat;
     if (std::find(formats.begin(), formats.end(), format) == formats.end())
-        throw HostError{"bad_request", "format must be tiff16, tiff8, jpeg or png"};
+        throw HostError{"bad_request", "format must be tiff16, tiff8, jpeg, png or png16"};
 }
 
 void shrink_to(std::vector<float>& lin, uint32_t& w, uint32_t& h, uint32_t long_edge) {
@@ -3174,7 +3180,7 @@ ExportPrepared parse_export_request(const Request& q, bool has_proof, bool cineo
     if (prep.req.no_film && (q.params.has("pair") || q.params.at("params").at("overscan_pair").as_bool()))
         throw HostError{"bad_request", "no_film is unavailable for a half-frame pair"};
     prep.req.output_channels = 3;
-    prep.req.rgba16 = prep.cineon || prep.format == "tiff16";
+    prep.req.rgba16 = prep.cineon || prep.format == "tiff16" || prep.format == "png16";
     prep.local_layers = local_layers_or_throw(q.params);
     if (prep.cineon && !prep.local_layers.empty())
         throw HostError{"bad_request", "local adjustments are unavailable for a Digital Intermediate export"};
@@ -3250,7 +3256,7 @@ Json finish_export_write(ExportRendered& job, bool pipelined) {
     // channel through libpng; JPEG and TIFF stay square rather than showing a
     // white fake corner.
     std::vector<uint8_t> corner_alpha;
-    if (prep.instant_frame_active && prep.format == "png")
+    if (prep.instant_frame_active && (prep.format == "png" || prep.format == "png16"))
         corner_alpha = spkhost::instant_corner_alpha(v.width, v.height);
     if (prep.watermark_active && !spkhost::draw_watermark(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, prep.watermark,
                                                           g.resources / "fonts" / prep.watermark_font))
@@ -3289,6 +3295,8 @@ Json finish_export_write(ExportRendered& job, bool pipelined) {
         else if (prep.format == "jpeg") encoded = encode_jpeg_file(file, v.pixels.data(), v.width, v.height,
             prep.quality, icc, why, &exif);
         else if (prep.format == "png") encoded = encode_png8_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
+            corner_alpha.empty() ? nullptr : corner_alpha.data());
+        else if (prep.format == "png16") encoded = encode_png16_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
             corner_alpha.empty() ? nullptr : corner_alpha.data());
         else encoded = encode_tiff_file(file, v.pixels.data(),
             v.width, v.height, prep.format == "tiff16" ? 16 : 8, icc, prep.tiff_options, why, &exif);
@@ -3638,10 +3646,12 @@ Json m_write_image(const Request& q) {
     const size_t pixels = size_t(w) * h;
     auto sample = [&](size_t i) { return uint16_t(q.payload[2 * i] | (q.payload[2 * i + 1] << 8)); };
     bool ok;
-    if (format == "tiff16") {
+    if (format == "tiff16" || format == "png16") {
         std::vector<uint16_t> rgb(pixels * 3);
         for (size_t p = 0; p < pixels; ++p) for (int c = 0; c < 3; ++c) rgb[p * 3 + c] = sample(p * 4 + c);
-        ok = encode_tiff(rgb.data(), uint32_t(w), uint32_t(h), 16, icc, bytes, error, ex);
+        ok = format == "png16"
+            ? encode_png16(reinterpret_cast<const uint8_t*>(rgb.data()), uint32_t(w), uint32_t(h), icc, bytes, error, ex)
+            : encode_tiff(rgb.data(), uint32_t(w), uint32_t(h), 16, icc, bytes, error, ex);
     } else {
         std::vector<uint8_t> rgb(pixels * 3);
         for (size_t p = 0; p < pixels; ++p)
