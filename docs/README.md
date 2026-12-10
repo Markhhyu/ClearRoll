@@ -25,6 +25,7 @@
 | [`CONTRACT-frontend-backend.md`](../CONTRACT-frontend-backend.md) | §1 wire 兼容与版本协商规则 |
 | [`ARCHITECTURE.md`](../ARCHITECTURE.md) | **仅参考 §1–§3（光谱物理模型与管线）与 §7.7（表面一致性）**；其余 §0/§7 为上游 macOS SwiftUI/Metal 实现 |
 | [`WINDOWS-PORT.md`](../WINDOWS-PORT.md) | Windows 移植架构变更、验收摘要与已知边界 |
+| [`superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md`](superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md) | 终极架构规划与多 Agent 并行技术规格书（锁定 F2 + 5 大支柱 · Phase 1–3 共 23 个 WP、热点锁表与派单模板） |
 
 ---
 

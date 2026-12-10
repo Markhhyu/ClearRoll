@@ -11,7 +11,8 @@ A desktop darkroom: spectral film, paper and scan rendering on the GPU, for Wind
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="../../releases/latest">Download</a> ·
   <a href="../../releases">Release notes</a> ·
-  <a href="ARCHITECTURE.md">How it is built</a> ·
+  <a href="#roadmap">Roadmap</a> ·
+  <a href="docs/README.md">Docs</a> ·
   <a href="../../issues">Issues</a> ·
   <a href="#community">Community</a>
 </p>
@@ -45,13 +46,13 @@ science is theirs and stays credited; the Vulkan port, the desktop application a
 under [what this build adds](#what-this-build-adds) are this repository's.
 [Sourcing and credits](#credits-and-origins) names every contribution.
 
-## What's new in 3.4
+## What's new in 3.5 & recent updates
 
-- **Non-destructive pre-film Object Removal (Fast & Smart):** brush-based removal applied before film emulation so healed pixels receive authentic film color, grain, and halation while unmasked pixels stay bit-identical. Choose **Fast Removal** (Big-LaMa FP16) for everyday distractions or **Smart Removal** (isolated SD 1.5 Inpaint Q8 worker) for complex scenes, with live progress, cancellation, `↻` seed regeneration, optional subject-edge protection, distinct Fast/Smart badges & brush colors, and automatic temporary film bypass while painting.
-- **Signed one-click AI model packs & local AI runtime:** install optional signed packs (Ed25519 + SHA-256) in one click from *Settings → Content packs* — **ISNet Subject Segmentation (FP16)**, **Big-LaMa Fast Object Removal (FP16)**, and **Smart Object Removal (SD 1.5 Inpaint Q8)** — via a streaming 2 GiB installer, or configure local `sd-cli` / `.gguf` / `.safetensors` weights; choose execution backends (`Auto`, `DirectML`, `CUDA`, `TensorRT`, `OpenVINO`, `CPU`), idle VRAM auto-unload, and one-click *Release AI VRAM* in *Settings → Memory*.
-- **Physical film, 11-pair Minilab LUTs & modeled lab scanners:** dual-radius DIR coupler acutance, B&W Callier Q-factor & warm/cool/selenium silver spectra, an **11-pair** 65³ Minilab LUT catalog (including Pro 400H × Crystal Archive Type II and Vision3 50D/250D × 2383), AMPAS camera SSF adaptation, Fujifilm 4th cyan layer, Saunderson paper surfaces, Veiling Glare, CTA/PET halation, Boolean random-disc grain (`boolean_disc`), and modeled **Noritsu HS-1800** / **Frontier SP-3000** scanners with a `0%–100%` intensity slider.
-- **Fixed-ratio crop & rotatable radial masks:** cropping defaults to the photo's original aspect ratio with an aspect picker (`Original`, `1:1`, `3:2`, `4:3`, `16:9`, `5:4`, `7:5`) and Portrait toggle right on the floating canvas crop toolbar; radial masks rotate directly on the canvas (top handle or outer-ring drag with `Shift` 15° snap and live angle readout) alongside a Rotation slider.
-- **End-to-end GPU acceleration, HDR canvas & smoother zooming:** WebGPU 10-bit/HDR canvas (automatic WebGL2 fallback), GPU Bayer demosaic + native C++20 GPU optical lens correction, GPU output color transform, optimized high-zoom shared-memory transport with scroll-wheel zoom debounce and retouch cache reuse, Clean Light / Warm Paper / Darkroom Dark themes, and an indexed virtualized Library. See the [content pack guide](desktop/docs/PACKS.md) and [release history](RELEASES.md).
+- **Upgraded AI Subject Masks (BiRefNet + multi-subject retention + fine brush refinement):** Subject segmentation auto-detects both **ISNet** and **BiRefNet** models, preserves small distant subjects and multi-person scenes, and adds **on-canvas add/erase brush edge refinement** down to ultra-fine tips using a zero-jank viewport-clipped 2D canvas path with responsive zoomed local sliders.
+- **Lightroom-style docked RGB histogram & redesigned latitude plot:** The output RGB histogram now docks cleanly above the *Parameters* rail so it never obscures the photo, using soft solid additive channel overlap, 5 tonal zone dividers, and clipping indicators; the scene latitude EV plot has also been redesigned for quick readability.
+- **Task-oriented Content Packs UI & signed one-click AI packs:** *Settings → Content packs* organizes packs by clear photography tasks (*Subject Segmentation*, *Fast Removal*, *Smart Removal*) with streaming 2 GiB Ed25519 + SHA-256 verification (ISNet FP16, Big-LaMa FP16, SD 1.5 Inpaint Q8) or local `sd-cli` / `.gguf` / `.safetensors` weights, selectable execution backends (`Auto`, `DirectML`, `CUDA`, `TensorRT`, `OpenVINO`, `CPU`), and one-click *Release AI VRAM*.
+- **Large-library responsiveness, Windows GPU TDR protection & reliability hardening:** Paged startup catalog loading, remembered last library group, and windowed filmstrip virtualization; adaptive Vulkan submission batching keeps renders inside Windows' 2 s TDR window on slower or low-VRAM GPUs; every child process is bound to a Windows Job Object / Linux `PR_SET_PDEATHSIG` to prevent orphans; rAF-coalesced hot paths for curves/wheels/panels and bounded disk LRU caches (1 GiB retouch, 512 MiB thumbnails).
+- **Physical darkroom core & workflows:** Non-destructive pre-film Object Removal (Big-LaMa Fast & isolated SD 1.5 Smart with automatic film bypass while painting), dual-radius DIR couplers, B&W Callier Q & warm/cool/selenium silver spectra, **11-pair** 65³ Minilab LUTs, AMPAS camera SSF adaptation, Fujifilm 4th cyan layer, Saunderson surfaces, CTA/PET halation, Boolean random-disc grain (`boolean_disc`), modeled **Noritsu HS-1800 / Frontier SP-3000** lab scanners (`0%–100%`), fixed-ratio crop & rotatable radial masks, and an opt-in local **Agent CLI / MCP** interface. See the [content pack guide](desktop/docs/PACKS.md), [documentation index](docs/README.md), and [release history](RELEASES.md).
 
 ## About
 
@@ -110,10 +111,10 @@ file's path and reopened with it.
 | **Develop** | 35 films on 9 papers: colour negative, colour reversal, four black-and-white films printed on Ilford Multigrade IV RC, and the Polaroid / Instax family. Push and pull in ⅓ stops, developer temperature, scan and viewing light. |
 | **Print** | Kodak, Fujifilm and Ilford papers with print exposure, balance and tone controls, pre-flash, tone masking, an 11-pair 65³ Minilab LUT catalog, modeled Noritsu HS-1800 / Frontier SP-3000 scanners (`0%–100%`), and a 3D LUT of the finished print |
 | **Retouch** | Non-destructive pre-film Object Removal: **Fast Removal** (Big-LaMa) and **Smart Removal** (isolated SD 1.5 Inpaint worker) with eraser, stroke undo, `↻` seed regeneration, optional subject-edge protection, and automatic film bypass while painting |
-| **Local work** | Subject and background masks from an ISNet segmentation model, plus linear-gradient, **rotatable radial**, and brush masks — up to 16 layers of exposure, contrast, highlights, shadows, saturation, temperature, tint, feather and invert |
+| **Local work** | Subject and background masks from **ISNet / BiRefNet** segmentation (preserving small and multi-person subjects with **on-canvas add/erase brush refinement**), plus linear-gradient, **rotatable radial**, and brush masks — up to 16 layers of exposure, contrast, highlights, shadows, saturation, temperature, tint, feather and invert |
 | **Compose** | Fixed-ratio crop (`Original`, `1:1`, `3:2`, `4:3`, `16:9`, `5:4`, `7:5` + Portrait toggle right on the canvas toolbar; Enter commits, Esc cancels), auto level, before-and-after, half-frame pairs, instant print cards cropped to their real image window and rounded like the paper, 31 paper borders, a customisable handwritten foot, and a collage of the picked prints |
-| **Library** | Import, rate, flag, label, sort by capture time, rename, browse the filmstrip, and batch-export through up to four render hosts |
-| **Export** | JPEG and PNG at 8 bits, TIFF at 8 or 16 bits with optional deflate, Cineon DI, and a `.cube` LUT of the print stock with a manifest and an OCIO NamedTransform |
+| **Library** | Paged indexed virtual library, remembered last group, windowed filmstrip, import, rate, flag, label, sort by capture time, rename, and pipelined batch export |
+| **Export & automation** | JPEG and PNG at 8 bits, TIFF at 8 or 16 bits with optional deflate, Cineon DI, a `.cube` LUT of the print stock with a manifest and an OCIO NamedTransform, plus an opt-in local **CLI / MCP Agent** interface |
 
 ## Films and papers
 
@@ -142,7 +143,7 @@ built from. [RAW formats and cameras](RAW-SUPPORT-20261029.md).
 | Placing exposure on 50D or E100 | The auto-exposure guard uses the selected stock's characteristic curve; E100 layer exposure is checked against daylight grey-wedge densities |
 | Rendering lamps and signs on CineStill 800T | On supported Bayer RAWs, the renderer checks which sensor channels clipped before white balance when deciding where to reconstruct a light core |
 | Inspecting texture at 100 % | VISION3 stocks carry individual grain calibrations; on 50D the spread of fine detail also follows Kodak's published red, green and blue MTF curves |
-| Cutting a subject out | The mask comes from a segmentation model run on the cropped, rotated frame, so trunks, rocks and sky are no longer caught by a colour test |
+| Cutting a subject out | The mask comes from an **ISNet / BiRefNet** segmentation model run on the cropped, rotated frame (keeping small/distant and multi-person subjects) with fine add/erase brush refinement, so trunks, rocks and sky are no longer caught by a colour test |
 | Editing a shoot | Rate and flag photos, stack mask layers, and batch-export a selection; edits are stored separately from the RAW |
 | Printing an instant photo | Real image windows, rounded paper, 31 borders and a handwritten foot, with the print band limited to its physical 7–10 lp/mm resolution |
 | Removing objects without breaking film grain | Pre-film Fast (Big-LaMa) and Smart (isolated SD 1.5 Inpaint) brush removal runs before emulsion exposure so healed spots inherit real film color and grain; film effects bypass automatically while painting, and optional AI packs install in one click with Ed25519 + SHA-256 checks |
@@ -185,6 +186,25 @@ Earlier measurements on the development machine (RTX 5070 Ti, 32.95 MP RAW); the
 | Open to a visible frame | ~0.45 s (half decode first, then the full one) |
 | 16-bit TIFF export | 217 ms |
 | Batch of three 32.95 MP TIFFs | 18.1 s → 5.8 s (3.1×) with the render pool |
+
+## Roadmap
+
+ClearRoll keeps its core **Tauri 2 + React / Rust shell / C++20 Vulkan 81-band spectral engine** stack and evolves across three structured phases without throwing away validated film physics (full multi-agent technical specification and completion ledger: [Evolution Roadmap & Spec](docs/superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md)):
+
+### Phase 1 — Trusted colour baseline & zero-risk fixes
+- **Live target soft-proofing & lockable neutral surround:** Toggle delivery-gamut soft-proofing right on the Develop canvas (sharing export's CAM16-UCS gamut compression) and lock a neutral grey canvas surround independent of light/dark UI themes.
+- **Transparent readouts & untagged TIFF handling:** Lightroom-style per-channel RGB clipping indicators on the histogram, plus explicit input-profile badges and per-photo override for untagged 16-bit TIFFs.
+- **Recipe integrity & hot-path fixes:** Unify recipe session preparation (fixing Film Trials dropping pre-film retouch ops), complete Copy/Sync Settings with post-dev grading & per-photo instant-print overrides, separate `processVersion` from `schemaVersion` with read-only protection for future sidecars, persist `VkPipelineCache` cleanly on host exit, remove redundant frame clones, reuse WebGPU textures & SQLite connections, and complete canvas GPU context-loss recovery.
+
+### Phase 2 — Foundation upgrade (strangler-fig steps, holding all 22 upstream parity cases green)
+- **Vulkan 1.2 + declarative `RenderGraph` with viewport ROI:** Adopt Push Constants, `VkImage` hardware LUT sampling, and double-buffered async staging; refactor the imperative pipeline into a node-cached declarative graph with absolute-coordinate deterministic grain and a 1600 px global proxy so **100%–400% zoomed work computes only the visible viewport + halo**.
+- **Single-source shaders (`Slang`, fallback `WGSL + naga`) + real-time WebGPU Layer 2 + OS ICC LUT:** Author Layer 2 grading and masks once (compiling to both Vulkan SPIR-V and WebGPU WGSL with `< 1e-4` pixel parity), move `processVersion: 2` local masks to unified linear ProPhoto without highlight clipping, and load the active OS monitor ICC via LittleCMS 2 as a 33³ WebGPU display 3D LUT.
+- **Runtime & cross-platform consolidation:** Move the local CLI / MCP server into the native Rust binary to drop the ~91 MB bundled `node.exe` (converging to WebView2 + Rust + C++), generate shared schema/enums from a single source, tokenize CSS, decouple legacy `modern_UI/` assets, add Linux ONNX Runtime loading, and move smart inpainting to in-memory `ggml-vulkan`.
+
+### Phase 3 — Professional darkroom workflow & RAW image quality
+- **Darkroom UX & colour tools:** Reorganize the right rail into 4 clear darkroom tabs (*Prepare → Film & Print → Colour & Tone → Masks & Framing*) with Solo Mode, Lights Out (`L`), and Clipping overlay (`J`); add **Lock-Film / Compare-Paper** & print exposure test strips in Film Trials, **Virtual Copies**, persistent **Snapshots**, and **Optical Enlarger Dodge & Burn**; add on-canvas linear-gradient handles, `O` mask overlay, **Luminance & Colour Range masks**, **8-channel HSL mixer**, simultaneous 3-way colour wheels, and parametric curve / TAT controls.
+- **RAW front-end & modern output:** GPU **RCD demosaic**, GPU **Guided-Laplacian / Inpaint-Opposed highlight recovery**, lightweight GPU chroma denoise & defringe, classic spot heal/clone brush with Visualize Spots; **DNG dual-illuminant & Adobe `.dcp`** camera profiles, embedded mirrorless lens opcodes & manual lens picker; Mitchell/Lanczos3 downscaling and **16-bit PNG / WebP / AVIF / JPEG XL / OpenEXR** export.
+- **Library DAM & spectral research:** Full SQLite EXIF indexing (camera, lens, focal length, aperture, ISO, stock), instant embedded-preview **Loupe (`E`)**, Compare (`C`), Survey (`N`), Reference View, opt-in standard `.xmp` metadata sync, consumer support for signed L1 3D LUT packs, and a physics-based **camera-scanned film negative inversion** spike built on ClearRoll's 81-band dye spectra.
 
 ## Build from source
 
