@@ -62,13 +62,17 @@ bool compute_retouch_roi(const RetouchOp& op,
 void prophoto_linear_to_srgb(const float* linear_rgb, size_t pixel_count, float* srgb_out);
 void srgb_to_prophoto_linear(const float* srgb_rgb, size_t pixel_count, float* linear_out);
 
-/// Simple disk cache (`CRRP` v1/v2 binary format) storing pre-film RGBA float32 patches.
+/// Simple bounded LRU disk cache (`CRRP` v1/v2 binary format) storing pre-film RGBA float32 patches.
 class RetouchDiskCache {
 public:
-    explicit RetouchDiskCache(std::string root_dir = {}) : root_dir_(std::move(root_dir)) {}
+    static constexpr uint64_t kDefaultMaxBytes = 1024ull << 20;  // 1 GiB
+
+    explicit RetouchDiskCache(std::string root_dir = {}, uint64_t max_bytes = kDefaultMaxBytes)
+        : root_dir_(std::move(root_dir)), max_bytes_(max_bytes) {}
 
     void set_root_dir(std::string dir) { root_dir_ = std::move(dir); }
     const std::string& root_dir() const { return root_dir_; }
+    void set_max_bytes(uint64_t max_bytes) { max_bytes_ = max_bytes; }
 
     bool load(const std::string& key, spk::view::RetouchPatch& out) const;
     bool store(const std::string& key, const spk::view::RetouchPatch& patch) const;
@@ -78,9 +82,11 @@ public:
     bool store_with_source(const std::string& key, const spk::view::RetouchPatch& patch,
                            uint32_t src_w, uint32_t src_h) const;
     bool peek_source_dims(const std::string& key, uint32_t& src_w, uint32_t& src_h) const;
+    void prune_if_needed(const std::string& keep_filename = {}) const;
 
 private:
     std::string root_dir_;
+    uint64_t max_bytes_ = kDefaultMaxBytes;
 };
 
 /// Bilinearly downsamples a cached higher-resolution retouch patch to a smaller source resolution.

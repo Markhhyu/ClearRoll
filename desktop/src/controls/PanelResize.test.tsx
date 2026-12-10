@@ -28,3 +28,30 @@ it('supports keyboard resizing in the correct direction and double-click reset',
   await act(async () => left!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
   expect(left!.getAttribute('aria-valuenow')).toBe('254');
 });
+it('coalesces high-frequency pointermove drags via requestAnimationFrame and flushes on pointerup', async () => {
+  const rafQueue: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    rafQueue.push(cb);
+    return rafQueue.length;
+  });
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+  await act(async () => root.render(<PanelResize side="left" />));
+  const sep = div.querySelector('[role=separator]') as HTMLDivElement;
+  let updates = 0;
+  const unsub = settingsStore.subscribe(() => { updates += 1; });
+  await act(async () => {
+    sep.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 254 }));
+    for (let i = 1; i <= 20; i += 1) {
+      sep.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 254 + i }));
+    }
+  });
+  // Zero synchronous store writes before the animation frame fires.
+  expect(updates).toBe(0);
+  expect(rafQueue).toHaveLength(1);
+  await act(async () => {
+    sep.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 274 }));
+  });
+  unsub();
+  expect(updates).toBe(1);
+  expect(settingsStore.getState().leftWidth).toBe(274);
+});

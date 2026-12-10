@@ -287,11 +287,29 @@ export class GLRenderer implements CanvasRenderer {
   private fboTex: WebGLTexture | null = null;
   private fboSize = { width: 0, height: 0 };
   readonly maxTexture: number;
+  private readonly canvas: HTMLCanvasElement | OffscreenCanvas;
+  private contextLost = false;
+  private readonly onContextLost?: (e: Event) => void;
+  private readonly onContextRestored?: () => void;
 
-  constructor(canvas: HTMLCanvasElement | OffscreenCanvas) {
+  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, onLost?: (reason: string) => void) {
+    this.canvas = canvas;
     const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true }) as WebGL2RenderingContext | null;
     if (!gl) throw new Error('WebGL2 is not available in this webview');
     this.gl = gl;
+    if (typeof (canvas as HTMLCanvasElement).addEventListener === 'function') {
+      this.onContextLost = (e: Event) => {
+        // Calling preventDefault() is mandatory for Chromium to restore WebGL2 after a TDR.
+        e.preventDefault();
+        this.contextLost = true;
+        onLost?.('WebGL2 context lost');
+      };
+      this.onContextRestored = () => {
+        this.contextLost = false;
+      };
+      (canvas as HTMLCanvasElement).addEventListener('webglcontextlost', this.onContextLost);
+      (canvas as HTMLCanvasElement).addEventListener('webglcontextrestored', this.onContextRestored);
+    }
     this.floatCanvas = typeof (gl as WebGL2RenderingContext & { drawingBufferStorage?: unknown }).drawingBufferStorage === 'function'
       && !!gl.getExtension('EXT_color_buffer_float');
     this.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
@@ -428,6 +446,7 @@ export class GLRenderer implements CanvasRenderer {
   }
 
   clear(width: number, height: number, surround: number): void {
+    if (this.contextLost || this.gl.isContextLost?.()) return;
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
@@ -436,6 +455,10 @@ export class GLRenderer implements CanvasRenderer {
   }
 
   destroy(): void {
+    if (typeof (this.canvas as HTMLCanvasElement).removeEventListener === 'function') {
+      if (this.onContextLost) (this.canvas as HTMLCanvasElement).removeEventListener('webglcontextlost', this.onContextLost);
+      if (this.onContextRestored) (this.canvas as HTMLCanvasElement).removeEventListener('webglcontextrestored', this.onContextRestored);
+    }
     const gl = this.gl;
     if (this.fbo) gl.deleteFramebuffer(this.fbo);
     if (this.fboTex) gl.deleteTexture(this.fboTex);
@@ -534,6 +557,7 @@ export class GLRenderer implements CanvasRenderer {
   }
 
   draw(s: DrawState) {
+    if (this.contextLost || this.gl.isContextLost?.()) return;
     const gl = this.gl;
     this.drawingBuffer(s.viewport.width, s.viewport.height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -548,6 +572,7 @@ export class GLRenderer implements CanvasRenderer {
    * histogram's picture.
    */
   renderOutput(s: DrawState, width: number, height: number): Uint8Array | null {
+    if (this.contextLost || this.gl.isContextLost?.()) return null;
     if (!this.hasImage && !(s.compare === 2 && this.hasOriginal)) return null;
     const gl = this.gl;
     if (!this.fbo || this.fboSize.width !== width || this.fboSize.height !== height) {

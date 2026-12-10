@@ -116,6 +116,8 @@ export interface HelloResult {
   mock?: boolean;
   /** True when the interactive host runs a background adjacent-photo pre-decoder. */
   prefetch?: boolean;
+  /** True when this host runs the multi-stage batch export pipeline. */
+  export_pipeline?: boolean;
   /** Optional centralized AI runtime capabilities (Phase 1A+). */
   ai_runtime?: AiRuntimeCapabilities;
 }
@@ -261,6 +263,14 @@ export interface OpenResult {
   kind?: string;
   metadata: FileMetadata;
   params: WireParams;
+  /** Engine-detected input colour space and transfer decoding metadata. */
+  detected_input?: {
+    input_color_space?: string;
+    input_cctf_decoding?: boolean;
+    input_color_space_source?: string;
+  };
+  /** Engine working/output colour space (read this; never hardcode — Trap 28). */
+  output_color_space?: string;
   pair_info?: PairInfo;
   /** True when an initial `half_size` request was promoted to full-res (e.g. from prefetch). */
   full_resolution?: boolean;

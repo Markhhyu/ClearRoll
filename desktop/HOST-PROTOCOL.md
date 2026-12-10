@@ -86,6 +86,23 @@ P3 and the browser manages the monitor. It is not export gamut soft-proofing.
 | `params_schema` | `{}` | `<spk_params_schema JSON>` |
 | `print_lut_catalog` | `{}` | `<spk_print_lut_catalog JSON>` |
 | `memory_report` | `{}` | `<spk_memory_report JSON>` |
+| `warm_up` | `{film_stock?, print_stock?}` | `{steps: [...], elapsed_ms}` — idempotent stock-pair setup warm-up (tc_lut, CAM16 C_max, shader pipelines) |
+| `set_profile_roots` | `{roots: string[]}` | `{}` — update per-frame content-pack profile search roots |
+| `prefetch` | `{items: [{path, decode?}]}` | `{queued}` — background adjacent-photo pre-decode (interactive host only; `unsupported` on pipeline pool workers) |
+
+### AI runtime & Object Removal (Retouch)
+| method | params | result |
+|---|---|---|
+| `set_segmentation_model` | `{path}` | `{ok, status}` — legacy single-path setter for subject segmentation model |
+| `configure_ai_models` | `{models: [{task, model_path, backend?, precision?, input_size?, pack_id?, cli_path?}]}` | `{ai: <AiRuntimeStatus>}` — register installed model packs (`subject-segmentation`, `inpaint-fast`, `inpaint-smart`) |
+| `configure_ai_runtime` | `{ep_preference?, idle_timeout_secs?, device_id?, intra_threads?, smart_worker_path?, smart_cli_path?, smart_model_path?}` | `{ai: <AiRuntimeStatus>}` — configure ONNX Runtime execution provider and smart removal worker |
+| `ai_runtime_status` | `{}` | `<AiRuntimeStatus>` — live ORT providers, per-task model status, and smart worker state |
+| `ai_unload` | `{task?}` | `{unloaded, ai: <AiRuntimeStatus>}` — unload one or all idle/resident AI sessions |
+| `retouch_apply` | `{session, op, ops?, progress_id?}` | `{op_id, bbox, backend_used, elapsed_ms, cache_hit, applied_count}` — run non-destructive pre-film object removal and cache patch |
+| `retouch_sync` | `{session, ops, progress_id?}` | `{applied_count, cache_hits, elapsed_ms}` — synchronize a session's active retouch stack (reusing bounded disk patch cache) |
+
+### Zero-copy shared-memory pixel transport (`_shm`)
+When the Rust core provisions a shared-memory ring (`CLEARROLL_SHM_NAME`, `CLEARROLL_SHM_SLOTS`, `CLEARROLL_SHM_SLOT_BYTES`), the host may write large `render_view` pixel payloads directly into an available ring slot and reply with `payload_len = 0` plus `result._shm: {slot, len, width, height, format, color_space}`. The Rust core atomically claims the slot (`STATE_READY -> STATE_LEASED`), materializes or serves the bytes to the webview, and releases the slot (`STATE_FREE`) on drop. Frames exceeding `kMaxPayload` (512 MiB) are rejected on both ends.
 
 The Windows/Linux engine also reports `suspended_bytes` for exact image-cache
 bytes held in temporary disk storage. This is **not** resident GPU memory and
@@ -620,7 +637,7 @@ Native commands `diagnostics_get`, `diagnostics_set({settings})`,
 `diagnostics_clear_logs` and `diagnostics_save_bundle({path,summary,includePaths})`
 back these controls. Settings are `{level:"error"|"info"|"debug",per_node,
 export_job_log,days,megabytes,files,directory}`. Retention defaults to 7 days,
-100 MB and 20 files; supported ranges are 1–365 days, 10–10000 MB and 1–500
+50 MB and 15 files; supported ranges are 1–365 days, 10–10000 MB and 1–500
 files. The oldest owned files are removed at startup, after changes and every
 60 seconds while the host is idle. The exact active log is preserved; older
 rotations can be removed. Only regular owned files are candidates; foreign

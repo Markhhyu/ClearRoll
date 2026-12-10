@@ -591,7 +591,67 @@ bool RetouchDiskCache::store_with_source(const std::string& key, const spk::view
         fs::remove(tmp, ec);
         return false;
     }
+    prune_if_needed(key + ".crrp");
     return true;
+}
+
+void RetouchDiskCache::prune_if_needed(const std::string& keep_filename) const {
+    if (root_dir_.empty()) return;
+    uint64_t limit = max_bytes_;
+    if (const char* env = std::getenv("CLEARROLL_RETOUCH_CACHE_MAX_MB"); env && *env) {
+        char* end = nullptr;
+        const unsigned long long mb = std::strtoull(env, &end, 10);
+        if (end != env && mb >= 16ull && mb <= 65536ull) {
+            limit = mb << 20;
+        }
+    }
+    if (limit == 0) return;
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = ai::detail::utf8_fs(root_dir_);
+    if (!fs::is_directory(root, ec)) return;
+
+    struct Entry {
+        fs::path path;
+        uint64_t size = 0;
+        fs::file_time_type mtime{};
+    };
+    std::vector<Entry> entries;
+    uint64_t total_bytes = 0;
+    const auto now = fs::file_time_type::clock::now();
+    for (const auto& de : fs::directory_iterator(root, ec)) {
+        if (ec) break;
+        std::error_code sec;
+        if (!de.is_regular_file(sec) || sec) continue;
+        const fs::path p = de.path();
+        const std::string ext = p.extension().string();
+        if (ext == ".tmp") {
+            const auto mt = de.last_write_time(sec);
+            if (!sec && (now - mt) > std::chrono::minutes(10)) {
+                fs::remove(p, sec);
+            }
+            continue;
+        }
+        if (ext != ".crrp") continue;
+        const uint64_t sz = de.file_size(sec);
+        if (sec) continue;
+        const auto mt = de.last_write_time(sec);
+        total_bytes += sz;
+        entries.push_back(Entry{p, sz, sec ? fs::file_time_type{} : mt});
+    }
+    if (total_bytes <= limit) return;
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        return a.mtime < b.mtime;
+    });
+    for (const auto& e : entries) {
+        if (total_bytes <= limit) break;
+        if (!keep_filename.empty() && e.path.filename().string() == keep_filename) continue;
+        std::error_code rec;
+        if (fs::remove(e.path, rec) && !rec) {
+            total_bytes = total_bytes > e.size ? total_bytes - e.size : 0;
+        }
+    }
 }
 
 bool resample_retouch_patch(const spk::view::RetouchPatch& src_patch,

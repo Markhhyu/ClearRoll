@@ -480,4 +480,81 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
     expect(both.histogram).not.toBeNull();
     expect(h.textureCopyCalls).toEqual([{ width: 32, height: 16 }]);
   });
+
+  it('notifies onLost and halts draws when WebGPU device is lost', async () => {
+    let resolveLost!: (info: { reason: string; message: string }) => void;
+    const lost = new Promise<{ reason: string; message: string }>((r) => { resolveLost = r; });
+    const h = makeMockGpu();
+    const origAdapter = h.nav.requestAdapter;
+    h.nav.requestAdapter = async (opts) => {
+      const adapter = await origAdapter(opts);
+      if (!adapter) return null;
+      return {
+        requestDevice: async () => {
+          const dev = await adapter.requestDevice();
+          return { ...dev, lost };
+        },
+      };
+    };
+    const onLost = vi.fn();
+    const r = await WebGPURenderer.create(h.canvas, h.nav, onLost);
+    expect(r).not.toBeNull();
+    resolveLost({ reason: 'destroyed', message: 'GPU TDR reset' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onLost).toHaveBeenCalledWith('GPU TDR reset');
+    const beforeDraws = h.drawCounts.length;
+    r!.draw({
+      viewport: { width: 100, height: 80 },
+      offset: { x: 0, y: 0 },
+      outSize: { width: 100, height: 80 },
+      display: GEOMETRY_DEFAULT,
+      editingCrop: null,
+      sourceSize: { width: 4, height: 4 },
+      adjustments: ADJUSTMENTS_DEFAULT,
+      compare: 0,
+      split: 0.5,
+      surround: 0.09,
+    });
+    expect(h.drawCounts.length).toBe(beforeDraws);
+  });
+
+  it('prevents default on webglcontextlost and cleans up listeners on GLRenderer destroy', async () => {
+    const listeners = new Map<string, Set<(e: Event) => void>>();
+    const fakeGl = {
+      VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+      ARRAY_BUFFER: 5, STATIC_DRAW: 6, FLOAT: 7, TEXTURE_2D: 8, LINEAR: 9, NEAREST: 10,
+      TEXTURE_MIN_FILTER: 11, TEXTURE_MAG_FILTER: 12, TEXTURE_WRAP_S: 13, TEXTURE_WRAP_T: 14,
+      CLAMP_TO_EDGE: 15, RGBA16UI: 16, RGBA8: 17, RGBA_INTEGER: 18, RGBA: 19,
+      UNSIGNED_SHORT: 20, UNSIGNED_BYTE: 21, MAX_TEXTURE_SIZE: 22,
+      createShader: () => ({}), shaderSource: () => {}, compileShader: () => {},
+      getShaderParameter: () => true, createProgram: () => ({}), attachShader: () => {},
+      linkProgram: () => {}, getProgramParameter: () => true, getExtension: () => null,
+      getParameter: () => 8192, createBuffer: () => ({}), bindBuffer: () => {},
+      bufferData: () => {}, createVertexArray: () => ({}), bindVertexArray: () => {},
+      getAttribLocation: () => 0, enableVertexAttribArray: () => {}, vertexAttribPointer: () => {},
+      createTexture: () => ({}), bindTexture: () => {}, texParameteri: () => {},
+      texImage2D: () => {}, getUniformLocation: () => ({}),
+      deleteTexture: () => {}, deleteBuffer: () => {}, deleteVertexArray: () => {}, deleteProgram: () => {},
+    };
+    const canvas = {
+      getContext: (kind: string) => (kind === 'webgl2' ? fakeGl : null),
+      addEventListener: (type: string, cb: (e: Event) => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(cb);
+      },
+      removeEventListener: (type: string, cb: (e: Event) => void) => {
+        listeners.get(type)?.delete(cb);
+      },
+    } as unknown as HTMLCanvasElement;
+    const onLost = vi.fn();
+    const renderer = await createCanvasRenderer(canvas, { onLost });
+    expect(renderer.backend).toBe('webgl2');
+    const preventDefault = vi.fn();
+    for (const cb of listeners.get('webglcontextlost') ?? []) cb({ preventDefault } as unknown as Event);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(onLost).toHaveBeenCalledWith('WebGL2 context lost');
+    renderer.destroy();
+    expect(listeners.get('webglcontextlost')?.size ?? 0).toBe(0);
+  });
 });

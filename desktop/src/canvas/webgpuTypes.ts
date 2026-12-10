@@ -130,6 +130,7 @@ export interface GpuQueueLike {
 export interface GpuDeviceLike {
   readonly queue: GpuQueueLike;
   readonly limits: { readonly maxTextureDimension2D: number };
+  readonly lost?: Promise<{ reason?: string; message?: string }>;
   createShaderModule(descriptor: { code: string }): GpuShaderModuleLike;
   createBuffer(descriptor: { size: number; usage: number }): GpuBufferLike;
   createTexture(descriptor: {
