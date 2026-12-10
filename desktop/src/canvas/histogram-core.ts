@@ -42,6 +42,67 @@ export function smoothBins(bins: Uint32Array, radius = 2): number[] {
   return out;
 }
 
+/** Gaussian-weighted smoothing over histogram bins: removes boxcar stair-steps
+ *  while preserving peak heights and edge mass. */
+export function smoothBinsGaussian(bins: Uint32Array, radius = 3): number[] {
+  const n = bins.length;
+  if (n === 0) return [];
+  const sigma = Math.max(0.8, radius * 0.55);
+  const kernel: number[] = [];
+  for (let d = -radius; d <= radius; d++) {
+    kernel.push(Math.exp(-(d * d) / (2 * sigma * sigma)));
+  }
+  const out = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    let weight = 0;
+    for (let d = -radius; d <= radius; d++) {
+      const idx = i + d;
+      if (idx >= 0 && idx < n) {
+        const w = kernel[d + radius]!;
+        sum += bins[idx]! * w;
+        weight += w;
+      }
+    }
+    out[i] = weight > 0 ? sum / weight : 0;
+  }
+  return out;
+}
+
+/** Build smooth SVG paths (closed fill + open contour) for a single histogram
+ *  channel, linearly interpolated from Gaussian-smoothed bins at dense `L`
+ *  samples so the curve renders smoothly while preserving `/L[\d.]+ ([\d.]+)/g`
+ *  sample inspection in E2E tests. */
+export function histogramCurvePaths(
+  bins: Uint32Array,
+  peak: number,
+  width: number,
+  height: number,
+  padTop = 6,
+  samples = 180,
+): { area: string; stroke: string } {
+  const values = smoothBinsGaussian(bins, 3);
+  const n = values.length;
+  if (n === 0) return { area: '', stroke: '' };
+  const safePeak = Math.max(1e-9, peak);
+  const usableH = Math.max(1, height - padTop);
+  const count = Math.max(2, Math.min(samples, Math.max(64, Math.round(width))));
+  let stroke = '';
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    const fIdx = t * (n - 1);
+    const i0 = Math.floor(fIdx);
+    const i1 = Math.min(n - 1, i0 + 1);
+    const frac = fIdx - i0;
+    const v = (values[i0] ?? 0) * (1 - frac) + (values[i1] ?? 0) * frac;
+    const x = t * width;
+    const y = height - (Math.min(v, safePeak) / safePeak) * usableH;
+    stroke += (i === 0 ? 'M' : ' L') + `${x.toFixed(1)} ${y.toFixed(2)}`;
+  }
+  const area = `${stroke} L${width} ${height} L0 ${height} Z`;
+  return { area, stroke };
+}
+
 /** The ceiling the drawing uses: the 99.5th percentile bin, so a single spike
  *  does not flatten everything else. */
 export function histogramPeak(values: Iterable<number>, quantile = 0.995): number {

@@ -980,8 +980,8 @@ export function Canvas() {
       )}
       <div className="canvas-corner">
         {histogram && (histogramVisible
-          ? <HistogramOverlay h={histogram} />
-          : <button className="histogram-toggle" data-testid="histogram-toggle" title={tz('Show histogram', '显示直方图')}
+          ? <HistogramOverlay h={histogram} onHide={() => settingsStore.getState().set('histogramVisible', false)} />
+          : <button type="button" className="histogram-toggle" data-testid="histogram-toggle" title={tz('Show histogram', '显示直方图')}
               onClick={() => settingsStore.getState().set('histogramVisible', true)}>▤</button>)}
         {textureLimited && <span className="caption" data-testid="preview-limit" style={{ maxWidth: 280 }}>
           {tz(`Display detail is limited to ${maxTextureSize} pixels. Export keeps the chosen resolution.`,
