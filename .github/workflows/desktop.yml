@@ -150,6 +150,16 @@ jobs:
           engine/build-linux.sh --test
           ccache -s
 
+      - name: Native ONNX Runtime inference through the Linux loader
+        run: |
+          archive="$RUNNER_TEMP/onnxruntime-linux-x64-1.24.4.tgz"
+          curl -fsSL --retry 3 -o "$archive" https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-linux-x64-1.24.4.tgz
+          printf '%s  %s\n' '3a211fbea252c1e66290658f1b735b772056149f28321e71c308942cdb54b747' "$archive" | sha256sum --check -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          runtime="$RUNNER_TEMP/onnxruntime-linux-x64-1.24.4/lib"
+          python3 engine/tests/host_ort_smoke.py --runner build/linux/engine/host/spk_host_ort_smoke --runtime "$runtime"
+          LD_LIBRARY_PATH="$runtime" python3 engine/tests/host_ort_smoke.py --runner build/linux/engine/host/spk_host_ort_smoke
+
       - uses: actions/setup-node@v7
         with:
           node-version: 24.23.0

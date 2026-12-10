@@ -12,31 +12,24 @@ import os from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { engineStageFields, renderPhaseFields, timingGroups, timingStats } from './render-timing.mjs';
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(desktopDir, '..');
 const ALL_SUITES = ['smoke', 'film', 'geometry', 'masks', 'batch', 'library', 'presets', 'creative', 'system', 'perf'];
 
-const renderPhaseFields = ['schedule_ms', 'engine_ms', 'transport_ms', 'present_ms'];
-const engineStageFields = ['film', 'print', 'view', 'pack', 'readback'];
-
-function p95(readings) {
-  const ms = readings.filter(value => Number.isFinite(value) && value >= 0).sort((a, b) => a - b);
-  return { samples: ms.length, p95_ms: ms.length ? ms[Math.ceil(ms.length * 0.95) - 1] : null };
-}
-
 function summarizeRenderTiming({ telemetry, memoryReport }, mockWeb) {
   const rendered = telemetry.recentRenders ?? [];
   const phases = Object.fromEntries(['live', 'full'].map(tier => {
     const displayed = rendered.filter(event => event.tier === tier && event.status === 'presented');
-    const totals = Object.fromEntries(renderPhaseFields.map(key => [key, p95(displayed.map(event => event[key]))]));
+    const totals = Object.fromEntries(renderPhaseFields.map(key => [key, timingStats(displayed.map(event => event[key]))]));
     const stages = Object.fromEntries(engineStageFields.map(key =>
-      [key, p95(displayed.map(event => event.engine_stages_ms?.[key]))]));
+      [key, timingStats(displayed.map(event => event.engine_stages_ms?.[key]))]));
     return [tier, { ...totals, engine_stages: stages }];
   }));
   return {
     ...phases,
-    decode: p95(mockWeb ? [] : (telemetry.decodeMs ?? [])),
+    decode: timingStats(mockWeb ? [] : (telemetry.decodeMs ?? [])),
     staleDrops: telemetry.staleDrops ?? null,
     peak_vram_bytes: memoryReport?.peak_vram_bytes ?? null,
     peak_host_rss_bytes: memoryReport?.process_peak_rss_bytes ?? null,
@@ -59,6 +52,23 @@ function renderTimingMarkdown(timing) {
     `- Superseded frames returned by host: ${timing.staleDrops ?? 'unavailable'}`,
     `- Peak device-local Vulkan allocations: ${timing.peak_vram_bytes ?? 'unavailable'} bytes`,
     `- Peak host RSS: ${timing.peak_host_rss_bytes ?? 'unavailable'} bytes`,
+    '',
+  ];
+}
+
+function scenarioTimingMarkdown(scenarios) {
+  if (!scenarios.length) return [];
+  const cell = stats => stats.p95_ms === null ? '—' : stats.p95_ms.toFixed(2);
+  return [
+    '## Render scenarios',
+    '',
+    '| Scenario | Tier and pixels | Print cache | n | Total P50 ms | Total P95 ms | T2 P95 ms | T3 P95 ms |',
+    '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |',
+    ...scenarios.flatMap(({ name, groups }) => groups.length ? groups.map(g =>
+      `| ${name} | ${g.tier} ${g.width}×${g.height} ${g.format} | ${g.printCache} | ${g.presented} | ${g.total.p50_ms?.toFixed(2) ?? '—'} | ${cell(g.total)} | ${cell(g.timings.engine_ms)} | ${cell(g.timings.transport_ms)} |`)
+      : [`| ${name} | — | — | 0 | — | — | — | — |`]),
+    '',
+    'Each total is the percentile of complete per-frame traces. A resident pan may submit no host frame.',
     '',
   ];
 }
@@ -116,6 +126,7 @@ function parseArgs(argv) {
   --suite full-view-transport Native 100% zoom and desktop RAM; requires --exe and --photo <33 MP RAW>
   --suite layer2-spike   Windows WebView2/Vulkan shader probe; requires --exe,
                         --layer2-spike-host <test host> and --layer2-spike-dir <build output>
+  --suite perf-scenes    Native render baseline for grade, film, print, zoom, pan and switching RAW frames
   --audit-commit <sha> Git commit SHA recorded in acceptance-measurements.json
   --mock-web           Run against Vite mock-web (?testBridge=1) instead of native exe
   --keep-data          Preserve isolated temp AppData/WebView2 directory after exit`);
@@ -152,6 +163,11 @@ function parseArgs(argv) {
       throw new Error('The layer2-spike suite requires Windows and explicit --exe, --layer2-spike-host and --layer2-spike-dir.');
     }
     opts.suites = new Set(['layer2-spike']);
+  } else if (opts.suiteRaw === 'perf-scenes') {
+    if (opts.mockWeb || !opts.exe || !opts.photo) {
+      throw new Error('The perf-scenes suite requires an explicit native --exe and --photo <RAW>.');
+    }
+    opts.suites = new Set(['perf', 'perf-scenes']);
   } else {
     opts.suites = parseSuites(opts.suiteRaw);
   }
@@ -452,6 +468,8 @@ async function main() {
 
   const steps = [];
   const perfMetrics = {};
+  const renderScenarios = [];
+  let postExposureTelemetry = null;
   const record = async (name, suite, fn) => {
     const t0 = Date.now();
     try {
@@ -544,6 +562,7 @@ async function main() {
       `- **Runtime Errors**: ${finalTelemetry?.telemetry?.errorCount ?? 0}`,
       '',
       ...renderTimingMarkdown(perfMetrics.render_timing),
+      ...scenarioTimingMarkdown(renderScenarios),
       '## Checks',
       '| Suite | Step | Status | Duration |',
       '| :--- | :--- | :---: | ---: |',
@@ -794,7 +813,7 @@ async function main() {
     if (!opts.mockWeb) {
       photoPath = opts.photo ? resolve(opts.photo) : join(profileDir, 'synthetic-chart-0.tif');
       if (!opts.photo) writeSyntheticTiff(photoPath, 0);
-      const sameSizeBatch = opts.photo && opts.suites.has('batch') && opts.suites.has('perf');
+      const sameSizeBatch = opts.photo && (opts.suites.has('perf-scenes') || opts.suites.has('batch') && opts.suites.has('perf'));
       const suffix = sameSizeBatch ? extname(photoPath) : '.tif';
       const p1 = join(profileDir, `benchmark-frame-1${suffix}`);
       const p2 = join(profileDir, `benchmark-frame-2${suffix}`);
@@ -833,6 +852,9 @@ async function main() {
         ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
         [beforeVer, opts.timeoutMs],
       );
+      if (opts.suites.has('perf-scenes') && state.frameKind !== 'raw') {
+        throw new Error(`Expected a RAW for perf-scenes; decoded ${state.frameKind}.`);
+      }
       perfMetrics.open_to_live_ms = Date.now() - tOpen;
       if (state.print?.ms != null) perfMetrics.live_render_ms = state.print.ms;
       initialStats = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
@@ -1666,25 +1688,92 @@ async function main() {
     }
 
     if (opts.suites.has('perf')) {
-      await record('Sample Live Render Timing', 'perf', async () => {
-        await page.evaluate(() => {
-          globalThis.__CLEARROLL_TEST__.showModule('develop');
-          globalThis.__CLEARROLL_TEST__.zoomToFit();
-        });
+      const snapshot = () => page.evaluate(() => globalThis.__CLEARROLL_TEST__.getTelemetry());
+      const measure = async (name, run) => record(name, 'perf', async () => {
         await waitForIdleRender(page, opts.timeoutMs);
+        const before = await snapshot();
+        const detail = await run();
+        await waitForIdleRender(page, opts.timeoutMs);
+        const after = await snapshot();
+        const delta = timingGroups(before.telemetry.recentRenders, after.telemetry.recentRenders);
+        const scenario = {
+          name, ...delta,
+          drawCount: after.telemetry.canvasDrawCount - before.telemetry.canvasDrawCount,
+          discarded: after.telemetry.staleDrops - before.telemetry.staleDrops,
+          ...detail,
+        };
+        const livePresented = delta.groups.filter(group => group.tier === 'live')
+          .reduce((frames, group) => frames + group.presented, 0);
+        if (detail?.edits && livePresented < 15) {
+          throw new Error(`${name} presented only ${livePresented} live frames for ${detail.edits} edits.`);
+        }
+        if (!scenario.drawCount) throw new Error(`${name} did not submit a canvas draw.`);
+        renderScenarios.push(scenario);
+        perfMetrics.render_scenarios = renderScenarios;
+        if (name === 'Post-develop exposure') postExposureTelemetry = after;
+        return { ...detail, hostFrames: delta.frames.length, drawCount: scenario.drawCount };
+      });
+      await page.evaluate(() => {
+        globalThis.__CLEARROLL_TEST__.showModule('develop');
+        globalThis.__CLEARROLL_TEST__.zoomToFit();
+      });
+      const adjust = async (name, edit) => measure(name, async () => {
         let version = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
         const started = Date.now();
         for (let sample = 0; sample < 20; sample += 1) {
-          version = await page.evaluate(async ({ previous, ev, timeout }) => {
+          version = await page.evaluate(async ({ previous, ev, timeout, edit }) => {
             const bridge = globalThis.__CLEARROLL_TEST__;
-            bridge.setExposure(ev);
+            if (edit === 'film') bridge.setFilmExposure(ev);
+            else if (edit === 'print') bridge.setParams({ printBrightnessStops: ev });
+            else bridge.setExposure(ev);
             return (await bridge.waitForRender(previous, timeout)).imageVersion;
-          }, { previous: version, ev: sample % 2 ? -0.25 : 0.25, timeout: opts.timeoutMs });
+          }, { previous: version, ev: sample % 2 ? -0.25 : 0.25, timeout: opts.timeoutMs, edit });
         }
-        perfMetrics.slider_fit_ms = (Date.now() - started) / 20;
-        await waitForIdleRender(page, opts.timeoutMs);
-        return { edits: 20, lastImageVersion: version };
+        const actionMs = (Date.now() - started) / 20;
+        if (edit === 'grade') perfMetrics.slider_fit_ms = actionMs;
+        return { edits: 20, lastImageVersion: version, meanActionMs: actionMs };
       });
+      await adjust('Post-develop exposure', 'grade');
+
+      if (opts.suites.has('perf-scenes')) {
+        await adjust('Film exposure', 'film');
+        await adjust('Print exposure', 'print');
+        await measure('Zoom to 100%', async () => {
+          await page.getByTestId('canvas').hover();
+          await page.keyboard.press('.');
+          await page.waitForFunction(() => {
+            const { view } = globalThis.__CLEARROLL_TEST__.getState();
+            return !view.fit && view.zoom === 1;
+          }, undefined, { timeout: opts.timeoutMs });
+        });
+        await measure('Pan at 100%', async () => {
+          const canvas = await page.getByTestId('canvas').boundingBox();
+          if (!canvas || canvas.width < 150) throw new Error('Develop canvas unavailable for pan sampling.');
+          const x = canvas.x + canvas.width / 2;
+          const y = canvas.y + canvas.height / 2;
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          try {
+            await page.mouse.move(x + 50, y + 25, { steps: 8 });
+            await page.mouse.move(x - 50, y - 25, { steps: 8 });
+          } finally {
+            await page.mouse.up();
+          }
+        });
+        await measure('Open and switch RAW', async () => {
+          await page.evaluate(() => globalThis.__CLEARROLL_TEST__.zoomToFit());
+          for (const path of batchPaths.slice(1)) {
+            await page.evaluate(async ({ path, timeout }) => {
+              const bridge = globalThis.__CLEARROLL_TEST__;
+              const previous = bridge.getState().imageVersion;
+              await bridge.openPaths([path]);
+              await bridge.waitForRender(previous, timeout);
+            }, { path, timeout: opts.timeoutMs });
+            await waitForIdleRender(page, opts.timeoutMs);
+          }
+          return { opens: batchPaths.length - 1 };
+        });
+      }
     }
 
     await record('Runtime Errors & Telemetry Health', 'smoke', async () => {
@@ -1706,7 +1795,12 @@ async function main() {
       await record('Emit Performance Budget Measurements', 'perf', async () => {
         const state = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState());
         const scope = opts.mockWeb ? 'mock-web' : 'installed-ui';
-        const timing = summarizeRenderTiming(finalTelemetry, opts.mockWeb);
+        const actualVulkan = state.hostState?.hello?.capabilities?.backend?.vulkan_api_version ?? null;
+        if (opts.suites.has('perf-scenes') && !['1.0', '1.2'].includes(actualVulkan)) {
+          throw new Error('The native performance scenarios require a host with observable Vulkan negotiation.');
+        }
+        perfMetrics.vulkan_api_version = actualVulkan;
+        const timing = summarizeRenderTiming(postExposureTelemetry ?? finalTelemetry, opts.mockWeb);
         perfMetrics.render_timing = timing;
         const required = opts.mockWeb ? ['schedule_ms', 'present_ms'] : renderPhaseFields;
         if (required.some((phase) => timing.live[phase].samples < 15)) {
@@ -1739,6 +1833,7 @@ async function main() {
           system: {
             os: `${os.type()} ${os.release()}`,
             gpu: state.hello?.device ?? 'mock',
+            vulkan_api_version: actualVulkan,
             width: state.nativeSize?.width ?? 640,
             height: state.nativeSize?.height ?? 480,
             source_format: opts.photo ? opts.photo.split('.').pop()?.toLowerCase() ?? 'unknown' : 'tif',

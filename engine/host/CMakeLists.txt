@@ -10,6 +10,9 @@ add_library(spk_host_ai STATIC
     ai/ai_runtime.cpp
 )
 target_compile_features(spk_host_ai PUBLIC cxx_std_20)
+if(CMAKE_DL_LIBS)
+    target_link_libraries(spk_host_ai PRIVATE ${CMAKE_DL_LIBS})
+endif()
 target_include_directories(spk_host_ai PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../include"
@@ -220,6 +223,13 @@ if(BUILD_TESTING)
         target_link_options(spk_host_ai_runtime PRIVATE -static)
     endif()
     add_test(NAME spk_host_ai_runtime COMMAND spk_host_ai_runtime)
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(spk_host_ort_smoke ../tests/host_ort_smoke.cpp)
+        target_link_libraries(spk_host_ort_smoke PRIVATE spk_host_ai)
+        if(MINGW AND SPEKTRALAB_STATIC_RUNTIME)
+            target_link_options(spk_host_ort_smoke PRIVATE -static)
+        endif()
+    endif()
     add_executable(spk_host_inpaint_worker ../tests/host_inpaint_worker.cpp ../src/core/json.cpp)
     target_compile_features(spk_host_inpaint_worker PRIVATE cxx_std_20)
     target_link_libraries(spk_host_inpaint_worker PRIVATE spk_host_ai)
