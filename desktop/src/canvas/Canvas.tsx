@@ -1,5 +1,5 @@
 // Canvas.tsx — the picture: WebGL2 draw, fit / 100 % / zoom / pan, the crop
-// tool's overlay, the before/after split, the histogram and the tier badge.
+// tool's overlay, the before/after split and the tier badge.
 //
 // Gestures (Capture One's, as the Mac app has them): wheel zooms about the
 // pointer; drag pans with the Hand tool (H), with the middle button, or with
@@ -80,7 +80,7 @@ import {
   resetCropToOriginal,
 } from '../state/session';
 import { PillMenu } from '../controls/controls';
-import { HistogramOverlay, histogramOf, type Histogram } from './histogram';
+import { histogramOf, type Histogram } from './histogram';
 import { hasOutputSubscribers, publishHistogram, publishOutput } from './output';
 import { useI18n } from '../i18n';
 import { settingsStore, useSettings } from '../state/settings';
@@ -110,7 +110,6 @@ export function Canvas() {
   const outputSeq = useRef(0);
   const [size, setSize] = useState({ width: 0, height: 0, dpr: 1 });
   const [glError, setGlError] = useState<string | null>(null);
-  const [histogram, setHistogram] = useState<Histogram | null>(null);
   const [straightenLine, setStraightenLine] = useState<{ from: Point; to: Point } | null>(null);
   const [pairMenu, setPairMenu] = useState<{ x: number; y: number; side: PairSide } | null>(null);
   const uploaded = useRef({ print: null as unknown, original: null as unknown });
@@ -426,7 +425,6 @@ export function Canvas() {
     if (!r || !native || (!frameImages.print && !originalFallback)) {
       publishOutput(null);
       publishHistogram(null);
-      setHistogram(null);
       return;
     }
     let cancelled = false;
@@ -435,7 +433,6 @@ export function Canvas() {
       if (!wantPixels && !histogramVisible) {
         publishOutput(null);
         publishHistogram(null);
-        setHistogram(null);
         return;
       }
       const outputGeometry = framing ? geometry : canvasGeometry;
@@ -465,18 +462,15 @@ export function Canvas() {
         if (precomputedHist) {
           recordHistogramSource(true);
           publishHistogram(precomputedHist);
-          setHistogram(precomputedHist);
         } else if (px) {
           recordHistogramSource(false);
           void histogramOf(px).then((hist) => {
             if (!cancelled && outputSeq.current === seq) {
               publishHistogram(hist);
-              setHistogram(hist);
             }
           });
         } else {
           publishHistogram(null);
-          setHistogram(null);
         }
         // `renderOutput` in WebGL2 leaves its internal FBO state; redraw canvas viewport.
         if (r.backend === 'webgl2' && layout) {
@@ -994,10 +988,6 @@ export function Canvas() {
         </div>
       )}
       <div className="canvas-corner">
-        {histogram && (histogramVisible
-          ? <HistogramOverlay h={histogram} onHide={() => settingsStore.getState().set('histogramVisible', false)} />
-          : <button type="button" className="histogram-toggle" data-testid="histogram-toggle" title={tz('Show histogram', '显示直方图')}
-              onClick={() => settingsStore.getState().set('histogramVisible', true)}>▤</button>)}
         {textureLimited && <span className="caption" data-testid="preview-limit" style={{ maxWidth: 280 }}>
           {tz(`Display detail is limited to ${maxTextureSize} pixels. Export keeps the chosen resolution.`,
             `当前显示最多 ${maxTextureSize} 像素；导出仍使用所选分辨率。`)}

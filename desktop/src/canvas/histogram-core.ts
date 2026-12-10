@@ -69,25 +69,19 @@ export function smoothBinsGaussian(bins: Uint32Array, radius = 3): number[] {
   return out;
 }
 
-/** Build smooth SVG paths (closed fill + open contour) for a single histogram
- *  channel, linearly interpolated from Gaussian-smoothed bins at dense `L`
- *  samples so the curve renders smoothly while preserving `/L[\d.]+ ([\d.]+)/g`
- *  sample inspection in E2E tests. */
-export function histogramCurvePaths(
-  bins: Uint32Array,
+/** Build a filled histogram from linearly interpolated bin heights. */
+export function histogramAreaPath(
+  values: readonly number[],
   peak: number,
   width: number,
   height: number,
-  padTop = 6,
-  samples = 180,
-): { area: string; stroke: string } {
-  const values = smoothBinsGaussian(bins, 3);
+): string {
   const n = values.length;
-  if (n === 0) return { area: '', stroke: '' };
+  if (n === 0) return '';
   const safePeak = Math.max(1e-9, peak);
-  const usableH = Math.max(1, height - padTop);
-  const count = Math.max(2, Math.min(samples, Math.max(64, Math.round(width))));
-  let stroke = '';
+  const usableH = Math.max(1, height - 6);
+  const count = Math.min(180, Math.max(64, Math.round(width)));
+  let edge = '';
   for (let i = 0; i < count; i++) {
     const t = i / (count - 1);
     const fIdx = t * (n - 1);
@@ -97,10 +91,9 @@ export function histogramCurvePaths(
     const v = (values[i0] ?? 0) * (1 - frac) + (values[i1] ?? 0) * frac;
     const x = t * width;
     const y = height - (Math.min(v, safePeak) / safePeak) * usableH;
-    stroke += (i === 0 ? 'M' : ' L') + `${x.toFixed(1)} ${y.toFixed(2)}`;
+    edge += (i === 0 ? 'M' : ' L') + `${x.toFixed(1)} ${y.toFixed(2)}`;
   }
-  const area = `${stroke} L${width} ${height} L0 ${height} Z`;
-  return { area, stroke };
+  return `${edge} L${width} ${height} L0 ${height} Z`;
 }
 
 /** The ceiling the drawing uses: the 99.5th percentile bin, so a single spike

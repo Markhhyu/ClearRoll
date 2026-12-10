@@ -2,7 +2,6 @@
 // Layer 2 applied — AGENTS.md trap 33), off the main thread.
 
 import { computeHistogram, type Histogram } from './histogram-core';
-export { HistogramOverlay } from './HistogramOverlay';
 export { computeHistogram, type Histogram };
 
 let worker: Worker | null = null;
