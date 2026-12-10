@@ -1,8 +1,8 @@
-# ClearRoll 长期架构终极规划与多 Agent 并行技术规格书（F2 顶配底座先行版）
+# ClearRoll 长期架构路线图（F2 增量实施）
 
-> **文档状态**：Master Architecture Spec & Multi-Agent Execution Playbook（v2 · 已锁定终极架构 `F2` + 5 大正交支柱）
-> **基线提交**：`main` @ `7374c88`（ClearRoll `v3.5.0`，一手代码约 147.7k 行）
-> **设计目标**：面向未来 **3–5 年无需推倒重来**，一次建成顶配暗房引擎底座，同时保证每一步改造可独立合入 `main`、全程由 22 组上游 parity + 67 CTest + 893 前端单测 + 28 E2E 护航。
+> **文档状态**：主路线图 v3，2026-12-10 复评。沿用 F2 技术栈，按契约、用户价值与可复现实测调整实施依赖。
+> **复评基线**：`main` @ `b1a21f4`（WP-2C Step 0，[#109](https://github.com/Markhhyu/ClearRoll/pull/109)）。原 F2 基线为 `7374c88`。
+> **设计目标**：保护既有作品与光谱模型，分批交付可验证的暗房功能；进度和回归基准见完成台账。
 > **协作入口**：任何新开 Agent（Antigravity / Codex / Claude Code 等）在承接任意工作包（`WP-*`）前，**必须先看 `§1.4` 全局完成台账**（跳过所有已标记 `[x] 已完成` 的章节，严禁重复阅读与重复验证），再通读根目录 `AGENTS.md`、本文件 `§0–§1` 及所认领的 `WP-*` 章节。
 
 ---
@@ -16,7 +16,7 @@
 | 流派 | 架构概述 | 综合评判与决策 |
 | --- | --- | --- |
 | `F1` | 当前基线小修小补（Vulkan 1.0 命令式 + 4 份重复 Layer 2 + 5 运行时） | 短期可用，但 1–2 年内会撞上大图缩放显存/耗时与代码耦合墙 → **升级演进** |
-| **`F2`（已锁定）** | **Tauri 2 + React 19 / WebGPU + 纯 Rust 壳层 + C++20 Vulkan 1.2/1.3 声明式 `RenderGraph` ROI + 单源着色器（`Slang` / 保底 `WGSL+naga`）+ 3 运行时收敛** | **全局综合最优（9.4/10）**：拿到原生 98% 性能与 100% 色彩精度，彻底避开 OS 窗口合成黑洞，100% 保留 5.4 万行前端与 893 单测 / 28 E2E / `testBridge`，预留 `FrameSink` 逃生口 → **最终拍板方案** |
+| **`F2`（采用）** | Tauri + React/WebGPU + Rust 壳 + 独立 C++20 Vulkan 1.2/1.0 宿主 | 保留光谱链、前端和测试资产；共享显示数学、图、ROI 和运行时调整各自按证据推进 |
 | `F3` | Tauri + React 面板 + Win32 DirectComposition / Wayland 原生 Vulkan 子画布 | 仅比 F2 视口 ROI 省 ~1–2 ms 拷贝，却陷入 Airspace 空域穿透、透明合成、多屏 DPI 与双 OS 合成器泥潭，脱离 DOM 自动化测试 → **否决**（但在 F2 的 `FrameSink` 留接口） |
 | `F4` | 换 Electron / CEF 替代 Tauri 2 | 需重写 9,500 行 Rust 壳层且包体 +100 MB、内存 +200 MB，对 Windows 主力（WebView2 本身即 Chromium）负收益 → **否决** |
 | `F5` | 全面迁至 Qt 6 Quick/QML + `QRhi` 原生 Vulkan 场景图（对标 Capture One / Resolve） | 理论三端原生天花板，但须扔掉 5.4 万行 React 前端与全部 Playwright 测试重做 4–6 个月，AI 写 QML 迭代效率远低于 React → **否决** |
@@ -24,31 +24,18 @@
 
 ### 0.2 锁定 5 大底层正交支柱
 
-1. **支柱 1 · 独立子进程隔离（坚决保留 `clearroll-host`，不做同进程 FFI）**
-   - 独立进程是抗 Windows 2s TDR（`VK_ERROR_DEVICE_LOST`）、LibRaw 异常 RAW 崩溃和 DirectML 驱动崩坏的唯一防线，且保持 MinGW C++ 与 MSVC Rust 的 ABI 零耦合；启用视口 ROI 后单帧传输降至 ~8–16 MB（SHM 拷贝 `< 1–2 ms`），进程隔离近乎零性能代价。
-2. **支柱 2 · 唯一着色器真源（优先 `Slang`，保底 `WGSL + Rust naga → SPIR-V`）**
-   - 彻底消灭当前 Vulkan GLSL / WebGL2 GLSL / WebGPU WGSL / TS CPU 四份手写漂移。
-   - **优先方案**：Khronos / NVIDIA 开源 **`Slang`**（Apache 2.0），一套 `.slang` 模块化源码编译出 Vulkan 1.2 `.spv` + WebGPU `.wgsl`（+ 未来 macOS `.metal`），由 1 天验证 Spike 确认 WebView2 WebGPU 产出合规。
-   - **无缝保底**：若 `slangc -> WGSL` 在 WebView2 遇到边缘兼容问题，立刻落位为 **`.wgsl` 真源 + Rust `naga`（Cargo 已有）编译 Vulkan `.spv`**。两种路径对上层构建与 `< 1e-4` 跨后端像素 parity 门禁完全一致。
-3. **支柱 3 · 声明式 `RenderGraph` + 1600 px 全局代理 + 视口 ROI + 可插拔 `FrameSink`**
-   - 将命令式 `pipeline.cpp` (4.6k) + `engine.cpp` (3.9k) 演进为 `vkdt` 风格声明式节点图：每个 `RenderNode` 显式声明输入/输出、`NodeScope (Pointwise / Halo / GlobalProxy)` 与缓存 Hash。
-   - 全局统计（自动曝光、高光峰值、大半径光晕低频基底、RFC-024 反差蒙版基底）统一冻结在 **1600 px 代理图**；100%–400% 缩放时仅算「可见视口 + 累积 Halo」（颗粒按原图绝对物理坐标 `(abs_x, abs_y)` 确定性播种零接缝）。
-   - 渲染输出经 `FrameSink` 接口解耦：当前接 WebGPU Sink 与全尺寸 Export Sink，未来随时可无痛挂接原生 Vulkan Swapchain Sink，引擎代码零重写。
-4. **支柱 4 · 摄影级色彩管理黄金组合**
-   - 保留 81 波段（380–780 nm）光谱物理链 + 场景线性 ProPhoto RGB 工作空间（绝不用 3 通道 OCIO 替换光谱核）。
-   - `processVersion >= 2` 将全局后期、HSL、局部蒙版与范围蒙版统一收拢到**线性 ProPhoto RGB（不截断 `>1.0` 高光）**，最后一步再做目标色域变换 + CAM16-UCS 压缩，彻底实现 **预览 == 软打样 == 导出（WYSIWYG）**。
-   - 用仓库已链接的 **LittleCMS 2 (`lcms2`)** 读取 Windows WCS / Linux `colord` 当前显示器 ICC Profile，生成 33³ 3D 显示 LUT 挂入 WebGPU 末段，解决浏览器广色域校色偏差。
-5. **支柱 5 · 运行时与 AI 栈收敛（5 运行时 → 3 运行时）**
-   - **WebView2 (React 19 / TS / WebGPU)**：纯交互、状态视图与实时 Layer 2 展示层（经 `ports/` + `CommandRegistry`，样式纯语义 Token 化）；
-   - **Rust (Tauri 2)**：唯一系统控制面（进程监督、SHM、持久 SQLite、Ed25519 内容包、OS ICC 读取，并**原生承载 14 个 CLI/MCP 工具彻底卸载 91 MB `node.exe`**）；
-   - **C++20 (`clearroll-host`)**：纯化为高性能光谱 / Vulkan 1.2 `RenderGraph` / 跨平台 AI 计算引擎（补齐 Linux `dlopen("libonnxruntime.so")`，`stable-diffusion.cpp` + `ggml-vulkan` 内存直传淘汰 `%TEMP%` PNG 落盘）。
+1. **保留独立宿主与双 Vulkan 档**。保留现有进程隔离、光谱链、Vulkan 1.2 与 1.0 回退。
+2. **共享显示数学**。Slang 优先，正式启用前验证 Vulkan 1.0 兼容产物、1.2、WebGPU WGSL 与 WebGL2 宿主帧回退；现有胶片/打印 shader 继续复用。
+3. **阶段与输出边界**。先明确现有阶段的输入、缓存与输出；以缩放、显存与像素误差实测决定 ROI 和图结构投入。
+4. **作品与色彩契约**。文件版本独立于成像版本，成像版本随变体与冻结配方保存。PV2 在浮点印相边界保留高光，使用线性 ProPhoto 调色和蒙版，最后到各目标输出。显示 ICC 独立验收。
+5. **运行时按收益维护**。保留 Node Agent 与隔离 AI worker；包体、资产、Linux ORT 和 AI 传输独立验证。
 
 ### 0.3 4 道「3–5 年绝不推倒重来」架构防火墙
 
-1. **`RenderGraph` + `FrameSink` 防火墙**：引擎与呈现壳彻底解耦，换壳/换 Swapchain 不动核心物理与图节点。
+1. **渲染阶段与输出边界**：让像素语义可回归，呈现与输出逐步解耦。
 2. **单源着色器防火墙**：`Slang`（或 `WGSL+naga`）+ 跨后端像素 parity CI 门禁，杜绝预览/导出分叉。
 3. **`PhotoDocument` + `processVersion` + `Schema SSOT` 防火墙**：作品文件格式（`schemaVersion`）、成像算法版本（`processVersion`）、跨端参数定义三者分离，算法再迭代也不坏老照片、不漂移协议。
-4. **插件化 `RenderNode` + 3 运行时防火墙**：所有新功能以独立 `RenderNode` / 单源着色器模块 / 独立面板插件形态接入，阻止上帝文件再生。
+4. **模块职责**：按实际功能提取宿主、状态、渲染和面板边界，每步独立验证。
 
 ### 0.4 全局 8 条不可违背工程不变量（所有 WP 必须遵守）
 
@@ -65,66 +52,23 @@
 
 ## §1 三阶段施工拓扑与多 Agent 并行协同规范
 
-### 1.1 全局依赖 DAG（3 大阶段 · 23 个独立工作包）
+### 1.1 实施依赖
 
 ```mermaid
 flowchart TD
-    subgraph P1["Phase 1：基础契约立柱与零风险止血（高度并行）"]
-        WP1A["WP-1A\nVulkan缓存落盘 + Host安全网 + Headroom优化"]
-        WP1B["WP-1B\nFrameTransport去克隆 + WebGPU纹理复用 + SQLite复用"]
-        WP1C["WP-1C\nPhotoDocument契约: processVersion + 未来版本保护 + 模型哈希 + 剪贴板补全"]
-        WP1D["WP-1D\n画布丢失重建 + ScrubSlider节流 + 中性灰审片背景"]
-        WP1E["WP-1E\n直方图分通道角标 + 无标签TIFF输入说明"]
-        WP1F["WP-1F\n统一作品准备边界 + 修试片台丢消除 + 显影画布软打样"]
-        WP1G["WP-1G\n协议/MCP版本/文档漂移与死依赖清理"]
-    end
-
-    subgraph P2["Phase 2：F2 顶配底座分步换心（绞杀榕 6 步法，每步保 parity 全绿）"]
-        WP2A["WP-2A\nSchema SSOT 最小生成器 + 4段P95性能仪表盘"]
-        WP2B["WP-2B\nVulkan 1.2 硬件加速底座: PushConstants / VkImage LUT / AsyncStaging"]
-        WP2C["WP-2C\n单源着色器(Slang/naga) + WebGPU实时Layer 2 + PV2线性蒙版 + OS ICC 3D LUT"]
-        WP2D["WP-2D\n声明式 RenderGraph + pipeline/engine逐节点迁出 + 颗粒绝对坐标化 + FrameSink"]
-        WP2E["WP-2E\n1600px全局代理 + 100%视口ROI局部计算 + 节点级自动缓存"]
-        WP2F["WP-2F\n3运行时收敛(Rust替91MB Node) + 拆剩余上帝文件 + 解耦modern_UI + CSS Token + AI栈统一"]
-    end
-
-    subgraph P3["Phase 3：新底座上全速并行长功能（高并发零返工）"]
-        WP3A["WP-3A\n右侧4标签页暗房心智 + Solo Mode + 关灯L + J警示 + 拍立得单图UI"]
-        WP3B["WP-3B\n锁胶片比相纸 + 印放试条 + 虚拟副本Variants + 持久化快照"]
-        WP3C["WP-3C\n线性渐变手柄 + O蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版"]
-        WP3D["WP-3D\n8通道HSL混色器 + 三向同屏色轮 + 参数化曲线/TAT吸管"]
-        WP3E["WP-3E\n放大机物理级局部加光/减淡 OpticalDodgeBurnNode"]
-        WP3F["WP-3F\n图库EXIF索引 + 秒开Loupe + 对比/参考视图 + 可选XMP + 大库懒加载"]
-        WP3G["WP-3G\nMitchell/Lanczos3缩图 + Mipmap + 16-bit PNG/AVIF/JXL/EXR导出"]
-        WP3H["WP-3H\nGPU RCD去马赛克 + Guided-Laplacian高光恢复 + 轻量色度降噪 + 传统修复画笔"]
-        WP3I["WP-3I\nDNG双光源/DCP输入 + 无反内嵌镜头Opcode + 手动选镜"]
-        WP3J["WP-3J\n消费L1 LUT包 + 真HDR评估 + 物理级真底片翻拍反转Spike"]
-    end
-
-    WP1C --> WP1F
-    WP1A --> WP2B
-    WP1B --> WP2A
-    WP1C --> WP2A
-    WP1D --> WP2C
-    WP1F --> WP2C
-    WP2A --> WP2C
-    WP2B --> WP2D
-    WP2D --> WP2E
-    WP2C --> WP2F
-    WP2E --> WP2F
-
-    WP2F --> WP3A
-    WP2C --> WP3C
-    WP2C --> WP3D
-    WP2E --> WP3E
-    WP2E --> WP3G
-    WP2E --> WP3H
-    WP1E --> WP3I
-    WP2E --> WP3I
-    WP2F --> WP3B
-    WP2F --> WP3F
-    WP2E --> WP3J
+  Base["Phase 1、WP-2A、WP-2B、WP-2C Step 0 已合并"]
+  Base --> V["WP-2C-1 成像版本与 PV1 回归"]
+  Base --> M["WP-2A-1 场景化性能基线"]
+  V --> C["WP-2C-2 浮点印相与 PV2 成片"]
+  V --> Doc["WP-3B 变体与持久快照"]
+  C --> L["WP-2C-3 WebGPU 实时调色"]
+  C --> Grade["WP-3C/3D 改变像素的蒙版和调色工具"]
+  M --> T["传输分解、缓存验证与全帧缩放数据"]
+  T --> ROI["WP-2E 视口 ROI 可行性"]
+  ROI --> Graph["按已验证需求扩大 WP-2D"]
 ```
+
+WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、WP-3F 图库浏览、WP-3G 16-bit PNG 各自推进。WP-3C 的手柄和叠层可复用已有蒙版数学。
 
 ### 1.2 热点文件冲突锁表（多 Agent 并行铁律）
 
@@ -141,17 +85,12 @@ flowchart TD
 | `desktop/src/panels/RightRail.tsx` | **Phase 1 不改** | **Phase 2 不改** | **`WP-3A` 率先拆为 `panels/rail/*` 4 子目录**，随后 `3B/3C/3D/3E/3I` 零冲突并行 |
 | `desktop/src/styles/theme.css` | 仅允许末尾追加独立段 | `WP-2F` 统一 Token 化与组件 CSS 拆分 | 新组件一律独立 CSS Modules，零硬编码色值 |
 
-### 1.3 各阶段最优并行编排建议
+### 1.3 下一批施工顺序
 
-- **Phase 1（最快启动，支持 5 Agent 并发）**：
-  - 第 1 批同时跑：**`WP-1A`**、**`WP-1B`**、**`WP-1C`**、**`WP-1D`**、**`WP-1G`**（文件完全无重叠）；
-  - `WP-1C` 合入 `main` 后，第 2 批同时跑：**`WP-1E`**、**`WP-1F`**。
-- **Phase 2（底座换心期，保持 2 条独立主线并行，严控复杂度）**：
-  - 引擎线串行：**`WP-2B`（Vulkan 1.2）→ `WP-2D`（RenderGraph + 拆节点 + 绝对颗粒）→ `WP-2E`（1600px 代理 + 视口 ROI）**；
-  - 前端/工具链线并行：**`WP-2A`（Schema SSOT + 4 段埋点）→ `WP-2C`（单源 Slang/naga + WebGPU Layer 2 + OS ICC LUT）**；
-  - 两线会师后收口：**`WP-2F`（Rust 替 91 MB Node + 拆剩余上帝文件 + 解耦 `modern_UI/` + CSS Token + AI 栈统一）**。
-- **Phase 3（新底座红利全面爆发，支持 4–6 Agent 同时并发）**：
-  - 先合 **`WP-3A`**（把 `RightRail.tsx` 拆出 4 个独立标签页插槽），随后引擎节点（`WP-3E`/`3G`/`3H`/`3I`/`3J`）、单源调色/蒙版（`WP-3C`/`3D`）、图库/试片（`WP-3B`/`3F`）全面零冲突并行推进！
+1. 先做成像版本保护和场景化性能基线，修改同一热点的 PR 按依赖串行。
+2. 交付 PV2 宿主成片和输出一致性，再按真实拖拽收益接入 WebGPU。
+3. 日常审片、试片、图库浏览与编码器按独立契约交付。持久变体和快照跟随作品版本模型。
+4. 图结构、ROI 和运行时按复现的需求逐步投入。
 
 ### 1.4 全局完成台账与防重复读取/验证协议（WP Completion Ledger）
 
@@ -174,10 +113,15 @@ flowchart TD
 | `WP-1G` | P1 | `[x] 已完成` | 协议 / MCP 版本 / 文档漂移与零引用依赖清理 | `chore/sync-protocol-mcp-and-deps` | 2026-12-10 | 红→绿 3 项回归单测 + `npm run check`（895 passed, 2 skipped）+ `npm run build:agent` + 实测 `agent.mjs` MCP `serverInfo.version === 3.5.0` + `check-versions` / `check-hygiene` 全绿 |
 | `WP-2A` | P2 | `[x] 已完成` | `Schema SSOT` 代码生成骨架 + 4 段 P95 性能仪表盘 | `arch/schema-ssot-and-e2e-telemetry` | 2026-12-10 | Schema 枚举漂移红→绿，前端 921 项、Rust 106 项、CTest 83/83、公开上游对照 22/22；隔离运行 NSIS 包内应用，RTX 4070 Laptop 渲染 7028×4688 ARW，20 个 Live 样本 T1/T2/T3/T4 P95 为 32.40/7.05/129.87/2.40 ms |
 | `WP-2B` | P2 | `[x] 已完成` | Vulkan 1.2 硬件加速底座（PushConstants / VkImage LUT / AsyncStaging） | `arch/vulkan12-push-constants-and-image-luts` | 2026-12-10 | Windows CTest 84/84，Vulkan 1.0/1.2 各通过上游 22/22；33 MP 原尺寸 RGBA16 差 0 码值；同机 Live 整帧 P95 下降 5.51%，T2 P95 下降 1.74% |
-| `WP-2C` | P2 | `[ ] 待开工` | 单源着色器（Slang/naga）+ WebGPU 实时 Layer 2 + PV2 线性蒙版 + OS ICC 3D LUT | — | — | — |
-| `WP-2D` | P2 | `[ ] 待开工` | 声明式 `RenderGraph` + 拆 `pipeline/engine` + 颗粒绝对坐标化 + `FrameSink` | — | — | — |
-| `WP-2E` | P2 | `[ ] 待开工` | 1600 px 全局代理 + 100% 视口 ROI 局部渲染 + 节点级自动缓存 | — | — | — |
-| `WP-2F-1` | P2 | `[ ] 待开工` | Rust 原生承载 CLI/MCP，彻底移除 91 MB `node.exe`（3 运行时收敛） | — | — | — |
+| `WP-2A-1` | P2 | `[ ] 待开工` | 性能场景与缓存命中分组 | — | — | — |
+| `WP-2C Step 0` | P2 | `[x] 已完成` | Slang 跨端试验 | [#109](https://github.com/Markhhyu/ClearRoll/pull/109) | 2026-12-10 | 257 个 RGBA32F 像素跨端逐值一致；33 MP 旧路径四种输出逐字节一致 |
+| `WP-2C-1` | P2 | `[ ] 待开工` | 成像版本贯穿配方与宿主；PV1 回归 | — | — | — |
+| `WP-2C-2` | P2 | `[ ] 待开工` | 浮点印相、线性 Layer 2 与蒙版单源 | — | — | — |
+| `WP-2C-3` | P2 | `[ ] 待开工` | WebGPU 实时 Layer 2 | — | — | — |
+| `WP-2C-4` | P2 | `[ ] 待开工` | OS 显示 ICC 和合成验证 | — | — | — |
+| `WP-2D` | P2 | `[ ] 待开工` | 渲染阶段、缓存依赖与输出边界 | — | — | — |
+| `WP-2E` | P2 | `[ ] 待开工` | 全帧缓存缩放基线与 ROI 可行性 | — | — | — |
+| `WP-2F-1` | P2 | `[ ] 待立项` | Rust CLI/MCP 迁移的包体和兼容性评估 | — | — | — |
 | `WP-2F-2` | P2 | `[ ] 待开工` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | — | — | — |
 | `WP-2F-3` | P2 | `[ ] 待开工` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | — | — | — |
 | `WP-3A` | P3 | `[ ] 待开工` | 右侧 4 标签页暗房心智 + Solo Mode + 关灯 `L` + 裁切 `J` + 拍立得单图 UI | — | — | — |
@@ -337,107 +281,53 @@ flowchart TD
 
 ---
 
-### `WP-2C` — 单源着色器（`Slang` / 保底 `WGSL+naga`）+ WebGPU 实时 Layer 2 + `processVersion: 2` + OS ICC 3D LUT
+### `WP-2A-1` — 场景化性能基线
 
-- **分支**：`arch/single-source-shader-webgpu-l2-and-icc`
-- **前置**：`WP-1D`、`WP-1F`、`WP-2A`
-- **详细技术方案**：
-  1. **Step 0 · 1 天架构 Spike（先验后建）**：
-     - 编写最小化 `engine/src/shaders/shared/layer2.slang`，实测 `slangc` 同时产出 Vulkan 1.2 `.spv`（加载进 `clearroll-host`）与 WebGPU `.wgsl`（加载进真实 Windows WebView2 WebGPU 管线），跑 1 组像素比对确认无语法/对齐问题。
-     - **保底机制**：若 `slangc -> wgsl` 在 WebView2 出现任何编译/驱动兼容问题，立刻切换为 **`engine/src/shaders/shared/layer2.wgsl` + Rust `naga` CLI 编译输出 Vulkan `.spv`**，不耽误工期。
-  2. **统一 Layer 2 + 局部蒙版单源数学与 `processVersion: 2`**：
-     - 将基础调色（曝光/对比度/高光阴影/黑白场/白平衡/饱和度/暗角/曲线 LUT/色轮）与局部蒙版（线性/径向/画笔贴图/主体 SDF 贴图）全部迁入单源着色器，并预留 `HSL` / `RangeMask` / `Lut3D` 插槽供 Phase 3 直接填充。
-     - **`processVersion: 2` 色彩根治**：局部蒙版在**统一线性 ProPhoto RGB（不截断 `>1.0` 高光，使用 ProPhoto 精确亮度系数）**执行，位于全局 Layer 2 之后、目标色域变换 + CAM16-UCS 压缩之前；历史 `processVersion: 1` 作品仍走兼容旧路径零变色。
-  3. **前端 WebGPU 0 ms / 120 FPS 实时拖拽状态机**：
-     - 宿主机在 Layer 1 完成后，将 `view_print`（16-bit 编码/线性 ProPhoto 纹理）及当前静态蒙版贴图（AI 主体 SDF + 画笔栅格，仅在蒙版笔画变动时增量传）上传给前端 WebGPU 驻留。
-     - **拖拽期间**：前端直接更新 Uniform Buffer 跑同源 WGSL（含目标软打样 CAM16-UCS 变换与 OS ICC 3D LUT），**0 次 IPC、0 次像素回读**；**抬笔 / 导出**：参数同步宿主，全尺寸导出跑同一源码编译的 `.spv`。
-     - WebGL2 回退路径简化为直接显示宿主处理帧（不再维护第 3 份重复 Layer 2 着色器）。
-  4. **OS 显示器 ICC 校色直通（LittleCMS 2）**：
-     - Rust 壳层按窗口所在显示器查询 Windows WCS（`WcsGetDefaultColorProfile`）或 Linux `colord` 激活 ICC，交由 LittleCMS 2（可放 Rust 绑定或宿主 RPC `build_display_lut`）生成 33³ RGB16F 3D LUT 传给前端 WebGPU 末段采样；支持窗口跨屏移动自动刷新与一键关闭开关（`settings.osMonitorIcc`）。
-- **验收门禁**：
-  1. 自动化 **Vulkan vs Chromium WebGPU 跨后端像素 Parity 测试**：覆盖全局调色 + 4 类蒙版 + sRGB/P3 软打样，断言 `max_abs_err < 1e-4`；
-  2. `processVersion: 1` 老夹具像素差 `=== 0`；
-  3. 安装版 45 MP 连续拖动滑块 3 秒：`T1+T4` P95 `< 16.7 ms`、`staleDrops == 0`、拖动期间宿主 IPC `=== 0`；
-  4. 替换已知测试 ICC 文件，验证 WebGPU 输出按 3D LUT 精确响应且跨屏切换自动重算。
+- 分开记录后期曝光、胶片曝光、相纸、缩放/平移和打开/切图；记录样张、尺寸、格式、实际执行档位、是否重跑胶片与印相缓存、丢帧与内存。由逐帧耗时求分位数。
+- WP-2A 与 WP-2B 均调用后期 `setExposure`。WP-2B 每轮 21 个 Live 样本混入两个胶片重算帧。印相缓存命中且 `film = 0` 的每侧 38 帧中，整帧 P95 134.00 → 136.30 ms，T2 11.71 → 12.05 ms，T3 119.32 → 120.23 ms。WP-2B 台账继续保留混合样本结果。
+- T3 是宿主往返扣除宿主计时后的差额；分解排队、帧交接和 WebView 取帧后再定位瓶颈。T4 当前止于画布首次提交。扩大 SHM 槽以单独的大图回退基线和内存预算为依据。
+- **验收**：合成轨迹验证首帧与重算混入 P95 的情形；真实 RAW 所采数据标识场景和缓存状态，并能追溯至各帧。
 
----
+### `WP-2C Step 0` — Slang 跨端可行性试验 ✅ 已完成
 
-### `WP-2D` — 引擎核心：声明式 `RenderGraph` + 拆解 `pipeline.cpp`/`engine.cpp` + 颗粒绝对坐标化 + `FrameSink`
+> **完成记录**：2026-12-10，PR #109；Vulkan 1.2 与真实 WebView2 在 257 个 RGBA32F 像素上逐值一致，故意改错 alpha 时门禁报错。33 MP 预览、软打样与导出四类旧输出逐字节一致。
 
-- **分支**：`arch/declarative-render-graph-and-abs-grain`
-- **前置**：`WP-2B`
-- **核心 C++20 接口契约（新增 `engine/src/graph/` 目录）**：
-  ```cpp
-  namespace spk::graph {
+### `WP-2C-1` — 成像版本贯穿配方与宿主
 
-  struct RoiRect {
-    int32_t x = 0, y = 0, w = 0, h = 0; // 原图或当前 tier 像素坐标
-    float scale = 1.0f;                 // 相对全尺寸比例
-  };
+- 缺省与显式 `1` 均走 PV1，宿主 `hello` 声明支持值，未知版本与无效类型明确拒绝。版本随配方传入显影、试片、软打样、导出、批处理与 CLI/MCP。未来变体可各自选择版本；命名快照保存不可变配方或修订。
+- **验收**：旧宿主接受未知版本的行为可复现；新宿主拒绝，拒绝后会话仍可用，拒绝的导出无文件落盘；33 MP PV1 四路输出零差异。
 
-  enum class NodeScope {
-    Pointwise,    // 逐像素：roi_in == roi_out
-    Halo,         // 空间局部：roi_in == expand(roi_out, halo_px)
-    GlobalProxy,  // 需全局统计/长尾低频场：消费 1600px Proxy 输出
-  };
+### `WP-2C-2` — 浮点印相与 PV2 宿主成片
 
-  struct NodeContext {
-    gpu::Backend& gpu;
-    const SetupCache& setup;
-    const ProxyBundle& proxy;  // 1600px 全局测光/高光峰值/低频光晕基底
-    RoiRect full_bounds;
-    RoiRect active_roi;
-    bool roi_mode = false;     // WP-2D 默认 false（全图），WP-2E 启用 true
-  };
+- **前置**：`WP-2C-1`。在印相边界保留未裁切的浮点线性 ProPhoto 数据，再执行全局、局部调色、目标色域和交付编码。曲线、负值、高光、CAM16 和软打样交付位深各有明确域和验证。
+- Slang 产物与编译器固定版本，验收 Vulkan 1.0、1.2、WebGPU 和宿主帧回退；沿用现有胶片与打印算法。
+- **验收**：旧图零差异；逆光与高饱和、肤色、四类蒙版、同目标和尺寸的预览/打样/导出通过。中间浮点跨端误差门限 `1e-4`，最终像素另按顺序、位深和目标空间对拍。
 
-  class RenderNode {
-   public:
-    virtual ~RenderNode() = default;
-    virtual const char* name() const noexcept = 0;
-    virtual NodeScope scope() const noexcept = 0;
-    virtual int32_t halo_px(const NodeParams& p) const noexcept { return 0; }
-    virtual uint64_t cache_key(const NodeParams& p, uint64_t input_hash) const = 0;
-    virtual RoiRect compute_roi_in(RoiRect roi_out, const NodeParams& p) const;
-    virtual bool execute(const NodeContext& ctx, const NodeInputs& in, NodeOutputs& out, std::string* err) = 0;
-  };
+### `WP-2C-3` — WebGPU 实时 Layer 2
 
-  class FrameSink {
-   public:
-    virtual ~FrameSink() = default;
-    virtual bool present(const gpu::BufferRef& packed, const FrameDesc& desc, std::string* err) = 0;
-  };
+- **前置**：`WP-2C-2`。在视口内驻留对应印相和蒙版数据，拖拽更新前端 GPU 调色参数，抬笔同步冻结配方。无 WebGPU 时用宿主帧。
+- **验收**：45 MP 连续拖动 3 秒，拖动期间宿主渲染 IPC 和像素回读均为 0，分别记录输入到提交 P95、实际帧率、显存。抬笔后同目标同尺寸的输出对拍，过期帧不会覆盖。
 
-  } // namespace spk::graph
-  ```
-- **详细技术方案**：
-  1. 搭建 `RenderGraph` 执行引擎（拓扑排序 + 显存引用计数回收 + 节点级计时收集 + `FrameSink` 出口：实现 `ShmFrameSink`、`BufferFrameSink` 与导出 `ExportFrameSink`，为未来原生 Vulkan Swapchain 留出洁净抽象）。
-  2. **逐节点迁出 `pipeline.cpp` (4,647 行) 与 `engine.cpp` (3,935 行)** 至 `engine/src/graph/nodes/`：
-     - `RawDecodeNode`、`LensCorrectionNode`、`RetouchBlendNode`、`FilmExposeNode`、`HalationNode`、`DirCouplersNode`、`GrainNode`、`EnlargerPrintNode`、`ScannerNode`、`Layer2GradeNode`、`ColorOutputNode`。
-  3. **颗粒绝对坐标确定性化**：将 3 子层颗粒（`spk_grain_layers`）与 Boolean-Disc 颗粒（`spk_grain_boolean_disc.comp`）的 RNG 哈希输入统一改为**原图绝对物理坐标 `(roi.x + local_x, roi.y + local_y)` + 帧级 seed**，保证任意视口裁切下颗粒纹样与全图完全重合！
-  4. 本 WP 暂以 `roi_mode = false`（全图模式）合入，确保架构拆分与 ROI 算法解耦验证。
-- **验收门禁**：`parity_upstream.py` 全 22 组通过 `3e-5`；颗粒 3 阶偏度（skewness）parity 全绿；验证同一物理区域用不同 `roi.x / roi.y` 偏移跑 `GrainNode` 产出 bit-exact 一致颗粒；`pipeline.cpp` 与 `engine.cpp` 均降至 `< 800` 行瘦调度层。
+### `WP-2C-4` — OS 显示器 ICC
+
+- 验证 Windows WCS、Linux 配置与 WebView/系统合成边界，确立单次显示器转换的责任，覆盖跨屏、无 ICC 和配置失效。
+- **验收**：已知 ICC 的 LUT 样值与误差可复跑；跨屏刷新显示；目标软打样及导出像素保持一致。
+
+### `WP-2D` — 渲染阶段、缓存依赖与输出边界
+
+- 在 `WP-2A-1` 定位具体瓶颈后，复用现有阶段表，核对真实缓存输入、失效与输出所有权。保留 `SPK_NODE` 边界与执行顺序；按观察到的需求逐步提取帧交接和调度。
+- **验收**：双档上游 parity、33 MP 旧图逐字节一致、相同场景时延及内存对照。
+
+### `WP-2E` — 全帧缓存缩放与 ROI 可行性
+
+- 复用已有 1600 px 测光帧与可配置 live 分辨率。先测全帧缓存下的 100% 平移，再试需全局统计或长尾 IIR 光晕的场景；覆盖裁切、旋转与颗粒绝对坐标。
+- **继续条件**：四角及中心与全尺寸裁切对拍，精确结果绝对误差 < `1e-4` 且无接缝，实测收益至少 30%。未通过时保留全帧缓存与精确导出路径。
 
 ---
 
-### `WP-2E` — 1600 px 全局代理 + 100% 缩放视口 ROI 局部渲染 + 节点级自动缓存
+### `WP-2F` — 条件性的运行时、工程维护与跨平台工作
 
-- **分支**：`arch/viewport-roi-proxy-and-node-cache`
-- **前置**：`WP-2D`
-- **详细技术方案**：
-  1. **1600 px 全局代理通路（`ProxyBundle`）**：打开照片或变更前胶片/胶片曝光参数时，在 1600 px 代理图上计算并冻结：① 7 种测光模式 `auto_exposure` 标量；② `film_boost` 全局 `device_max`；③ `node_halation` / `node_diffusion_filter` 的超宽低频分量场；④ RFC-024 反差蒙版基底（同时把 `contrast_mask.cpp` 的导向/高斯基底迁上 Vulkan Compute 消除 CPU 同步点）。
-  2. **视口 ROI 反向推导与执行**：
-     - 在 `spk::view::Request` 与 `HOST-PROTOCOL.md` 增加可选 `viewport_roi?: { x: number; y: number; width: number; height: number; output_width: number; output_height: number }`。
-     - 当用户在画布缩放 `> Fit`（如 100%–400% 查看颗粒或修边）时，前端仅请求当前可见视口坐标；`RenderGraph` 从终点 `ColorOutputNode` 反向调用 `compute_roi_in()` 累加各节点 `halo_px`（满足 Trap 9 对模糊/DIR/锐化留足边界 halo），只分配并计算视口尺寸显存缓冲，最终裁掉 halo 精确输出屏幕视口（约 8–16 MB，SHM 传输 `< 1–2 ms`！）。
-  3. **细粒度节点级 Hash 缓存（`GraphCache`）**：按 `(node_name, cache_key_hash, roi_key)` 在可控 VRAM 预算内 LRU 缓存关键节点产物（`source`、`negative`、`view_print` 及高频变动前驱），改颗粒直接复用前序全部节点、改相纸直接复用底片、改扫描仪直接复用放相结果。
-- **验收门禁**：
-  1. **ROI 精度铁门禁**：关闭随机 glare、锁定颗粒坐标种子，对 45 MP 图像取 5 个随机 100% 视口（含四角与中心），对比「整图全尺寸渲染后裁切」vs「ROI 直算」，断言 `max_abs_err < 1e-4`、相邻两块视口拼合边界零接缝；
-  2. 对比 `WP-2A` 基线，45 MP / 102 MP 放大 100% 平移与调胶片参数的 `T2+T3` 耗时与峰值 VRAM 显著下降，8 GB 显存机无 OOM / 无 TDR。
-
----
-
-### `WP-2F` — 3 运行时极致收敛 + 工程全面去债（Rust 替 91 MB Node / 拆剩余上帝文件 / 解耦 `modern_UI/` / CSS Token / AI 统一）
-
-- **分支**：可按 3 个独立子 PR 依次合入，避免单 PR 过大：
+- **实施顺序**：从正在修改的职责边界和架构守卫做起。CLI/MCP 迁移由包体、启动与能力对照决定；资产搬迁、Linux ORT 与 AI 直传各自立项。
   - `WP-2F-1` (`arch/rust-native-agent-cli-mcp`)：将 `desktop/agent/` 的 14 个 CLI/MCP 工具迁入 Rust `clearroll` 二进制（`clearroll --mcp` / `clearroll-cli`），直接复用 `host.rs`、`files.rs`、`packs.rs`、`workspace.rs`（顺手打通 L1 已安装 `profile` 包可见性），从 `package.mjs` 移除 91 MB 独立 `node.exe`，用现有 `desktop/agent/smoke.py` 100% 回归验通！
   - `WP-2F-2` (`refactor/split-godfiles-and-css-tokens`)：
     - 拆解 `engine/host/main.cpp`（4,283 行 → `HostContext` + `rpc_router.cpp` + `session/export/retouch/mask_handlers.cpp`，消灭 `m_export_frame` 与 `pipeline_gpu_export` 重复逻辑）；
@@ -456,7 +346,7 @@ flowchart TD
 
 ## §4 Phase 3：新底座上全速并行长出全部专业修图、RAW 画质与暗房能力（`WP-3A` ~ `WP-3J`）
 
-> **阶段红利**：底座已彻底完成 `RenderGraph` + 单源着色器 + `PhotoDocument` + 3 运行时收敛。**先合 `WP-3A` 拆好右侧 4 标签页插槽后，其余 9 个工作包可在多 Agent 间高度并行、零返工！**
+> **依赖**：审片交互、试片比较、图库与独立编码器可以提前通过各自验收。变体与快照依赖作品版本模型；改变成片的蒙版/调色依赖 PV2 共用数学；研究项遵循各自像素与性能门槛。
 
 | WP | 分支建议 | 核心能力与新底座接入点 | 量化验收门禁 |
 | --- | --- | --- | --- |
