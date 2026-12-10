@@ -1,0 +1,433 @@
+import { useEffect, useState } from 'react';
+import { PillMenu, ScrubSlider, Section, ToggleRow, signed, useSectionState } from '../../../controls/controls';
+import { HelpTip } from '../../../controls/HelpTip';
+import { INSTANT_PAPER_GROUPS, instantFrameFamily, instantPaperStyle } from '@shared/instantFrame';
+import { usePaperStyles } from '../../../state/borders';
+import { tz } from '../../../i18n';
+import {
+  commitAdjustments,
+  editRadialMask,
+  editBrushMask,
+  shownAdjustments,
+  setAdjustments,
+  setFrameBorder,
+  setPages,
+  useSession,
+} from '../../../state/session';
+import { settingsStore, useSettings } from '../../../state/settings';
+import { InstantCaptionEditor } from '../../InstantCaptionEditor';
+import { InstantPrintFit } from '../../InstantPrintFit';
+import {
+  brushSliderToRadius,
+  createLocalAdjustment,
+  formatBrushRadius,
+  LOCAL_GRADE_RANGE,
+  parseBrushRadiusToSlider,
+  radiusToBrushSlider,
+  type LocalAdjustment,
+  type LocalMaskKind,
+} from '@shared/localAdjust';
+import { edgeEffective } from '@shared/filmEdge';
+
+export function MasksAndFrameTab() {
+  return (
+    <>
+      <LocalAdjustmentsSection />
+      <InstantCardSection />
+    </>
+  );
+}
+
+function localLayerLabel(layer: LocalAdjustment, index: number): string {
+  const name =
+    layer.kind === 'radial'
+      ? tz('Radial', '径向')
+      : layer.kind === 'subject'
+        ? layer.invert
+          ? tz('Background', '背景')
+          : tz('Subject', '主体')
+        : layer.kind === 'brush'
+          ? tz('Brush', '笔刷')
+          : tz('Linear', '线性');
+  return `${name} ${index + 1}`;
+}
+
+function LocalAdjustmentsSection() {
+  const adjustments = useSession((s) => shownAdjustments(s));
+  const layers = adjustments.local ?? [];
+  const activeMask = useSession((s) => s.radialMaskId);
+  const activeBrush = useSession((s) => s.brushMaskId);
+  const pair = useSession((s) => !!s.pair);
+  const modelInstalled = useSession((s) => s.segmentationModelInstalled);
+  const subjectDetecting = useSession((s) => s.subjectDetecting);
+  const canPlace = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && (!s.pair || s.pairLayer === 'film'));
+  const { collapsed } = useSectionState('local');
+  useEffect(() => () => { editRadialMask(null); editBrushMask(null); }, [collapsed, canPlace]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = layers.find((l) => l.id === selectedId) ?? layers[0];
+
+  const update = (patch: Partial<LocalAdjustment>) => {
+    if (!selected) return;
+    setAdjustments((a) => ({
+      ...a,
+      local: (a.local ?? []).map((l) => (l.id === selected.id ? { ...l, ...patch } : l)),
+    }), { full: false });
+  };
+  // UI-only brush tool settings (size/softness/add-erase mode) change future
+  // strokes without altering rendered pixels: skip GPU renders completely.
+  const updateTool = (patch: Partial<LocalAdjustment>) => {
+    if (!selected) return;
+    setAdjustments((a) => ({
+      ...a,
+      local: (a.local ?? []).map((l) => (l.id === selected.id ? { ...l, ...patch } : l)),
+    }), { coalesce: true, render: false });
+  };
+  // Subject/background masks are separated by the host from the finished
+  // frame: they carry no client-side geometry and never drive the canvas
+  // radial handle (`radialMaskId`).
+  const add = (kind: LocalMaskKind, invert = false) => {
+    if (layers.length >= 16) return;
+    const layer = createLocalAdjustment(kind);
+    if (kind === 'radial') Object.assign(layer, { radius: 0.13, radiusY: 0.2, feather: 0.9 });
+    // The host's subject edge is a short-side distance, so the radial default
+    // (0.35 -> a 17.5 % soft band) would halo a cut-out. 0.05 is a crisp edge
+    // that still hides the segmentation's stair-stepping.
+    if (kind === 'subject') Object.assign(layer, { feather: 0.05, brushRadius: 0.015 });
+    if (kind === 'brush') Object.assign(layer, { radius: 0.03, feather: 0.5, strokes: [] });
+    if (invert) layer.invert = true;
+    // A brand-new subject/background mask has zero grade: keep its initial
+    // segmentation on the live tier instead of triggering an extra full render.
+    setAdjustments((a) => ({ ...a, local: [...(a.local ?? []), layer] }), kind === 'subject' ? { full: false } : undefined);
+    setSelectedId(layer.id);
+    editRadialMask(kind === 'radial' && canPlace ? layer.id : null);
+    editBrushMask(kind === 'brush' && canPlace ? layer.id : null);
+  };
+  const remove = (id: string) => {
+    setAdjustments((a) => ({ ...a, local: (a.local ?? []).filter((l) => l.id !== id) }));
+    if (activeMask === id) editRadialMask(null);
+    if (activeBrush === id) editBrushMask(null);
+    if (selectedId === id) setSelectedId(null);
+  };
+
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+  return (
+    <Section
+      id="local"
+      title={tz('Local Adjustments · Masks', '局部调整 · 蒙版')}
+      help={tz(
+        'Local adjustments are masked grades applied after printing and never alter film or paper curves. Masks are placed in the cropped frame.',
+        '局部调整在印片完成后施加于蒙版区域，不改变负片与相纸曲线。蒙版基于裁剪后的成片定位，调整裁剪会同步移动蒙版。',
+      )}
+      onReset={() => { editRadialMask(null); editBrushMask(null); setAdjustments((a) => ({ ...a, local: [] })); }}
+      resetHelp={tz('Remove all local adjustments', '移除全部局部调整')}
+      resetEnabled={layers.length > 0}
+    >
+      <div className="local-add-row">
+        <button className="btn" disabled={layers.length >= 16} data-testid="local-add-linear" onClick={() => add('linear')}>{tz('+ Linear gradient', '＋线性渐变')}</button>
+        <button className="btn" disabled={layers.length >= 16} data-testid="local-add-radial" onClick={() => add('radial')}>{tz('+ Radial mask', '＋径向蒙版')}</button>
+        <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-brush" onClick={() => add('brush')}>{tz('+ Brush', '＋笔刷')}</button>
+      </div>
+      <div className="local-add-row">
+        <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-subject" title={pair ? tz('Unavailable for a half-frame pair', '半格拼接不适用') : undefined} onClick={() => add('subject')}>{tz('+ Subject mask', '＋主体蒙版')}</button>
+        <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-background" title={pair ? tz('Unavailable for a half-frame pair', '半格拼接不适用') : undefined} onClick={() => add('subject', true)}>{tz('+ Background mask', '＋背景蒙版')}</button>
+      </div>
+      {!pair && !modelInstalled && (
+        <div className="inline-action-tip" style={{ marginBottom: 6 }}>
+          <button
+            className="btn"
+            data-testid="local-install-model-pack"
+            onClick={() => {
+              settingsStore.getState().set('settingsPage', 'packs');
+              setPages({ settingsOpen: true, packsAutoCheck: true });
+            }}
+          >
+            {tz('Install model pack', '安装模型包')}
+          </button>
+          <HelpTip
+            text={tz(
+              'AI subject segmentation is an optional pack (~88 MB FP16); until installed, subject masks use colour separation.',
+              'AI 主体分割为可选内容包（约 88 MB FP16）；安装前将使用颜色分离回退。',
+            )}
+          />
+        </div>
+      )}
+      {pair && <p className="caption">{tz('Subject/background masks are unavailable for half-frame pairs.', '半格拼接不支持主体/背景蒙版。')}</p>}
+      {layers.length > 0 && (
+        <>
+          <div className="local-list" data-testid="local-list">
+            {layers.map((layer, index) => (
+              <button
+                key={layer.id}
+                className={'local-chip' + (layer.id === selected?.id ? ' is-active' : '')}
+                data-testid={'local-layer-' + index}
+                onClick={() => {
+                  setSelectedId(layer.id);
+                  editRadialMask(layer.kind === 'radial' && canPlace ? layer.id : null);
+                  editBrushMask(layer.kind === 'brush' && canPlace ? layer.id : null);
+                }}
+              >
+                <span className="local-chip-label">{localLayerLabel(layer, index)}</span>
+                <span
+                  className="local-chip-remove"
+                  title={tz('Remove', '移除')}
+                  onClick={(e) => { e.stopPropagation(); remove(layer.id); }}
+                >✕</span>
+              </button>
+            ))}
+          </div>
+          {selected && (
+            <>
+              {selected.kind === 'radial' && canPlace && (
+                <button type="button" className="btn" data-testid="local-place" aria-pressed={activeMask === selected.id}
+                  onClick={() => editRadialMask(activeMask === selected.id ? null : selected.id)}>
+                  {activeMask === selected.id ? tz('Done placing', '完成定位') : tz('Place on photo', '在照片上定位')}
+                </button>
+              )}
+              {selected.kind === 'subject' && (
+                <>
+                  {subjectDetecting && (
+                    <p className="caption" data-testid="local-subject-detecting">
+                      {tz('Detecting subject…', '正在识别主体…')}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    data-testid="local-subject-refine"
+                    aria-pressed={activeBrush === selected.id}
+                    disabled={!canPlace}
+                    onClick={() => editBrushMask(activeBrush === selected.id ? null : selected.id)}
+                  >
+                    {activeBrush === selected.id
+                      ? tz('Done refining', '完成修边')
+                      : tz('Refine with brush', '笔刷增减修边')}
+                  </button>
+                  {(activeBrush === selected.id || (selected.strokes?.length ?? 0) > 0) && (
+                    <>
+                      <div className="local-add-row">
+                        <button
+                          type="button"
+                          className={'btn' + (!selected.brushErase ? ' is-active' : '')}
+                          data-testid="local-subject-add"
+                          aria-pressed={!selected.brushErase}
+                          disabled={!canPlace}
+                          onClick={() => {
+                            updateTool({ brushErase: false });
+                            if (activeBrush !== selected.id && canPlace) editBrushMask(selected.id);
+                          }}
+                        >
+                          {tz('+ Add', '＋补画')}
+                        </button>
+                        <button
+                          type="button"
+                          className={'btn' + (selected.brushErase ? ' is-active' : '')}
+                          data-testid="local-subject-erase"
+                          aria-pressed={!!selected.brushErase}
+                          disabled={!canPlace}
+                          onClick={() => {
+                            updateTool({ brushErase: true });
+                            if (activeBrush !== selected.id && canPlace) editBrushMask(selected.id);
+                          }}
+                        >
+                          {tz('- Subtract', '－擦除')}
+                        </button>
+                      </div>
+                      <ScrubSlider
+                        label={tz('Brush size', '笔刷大小')}
+                        value={radiusToBrushSlider(selected.brushRadius ?? 0.015)}
+                        range={[0, 1]}
+                        zero={radiusToBrushSlider(0.015)}
+                        snap={0.02}
+                        format={(t) => formatBrushRadius(brushSliderToRadius(t))}
+                        parse={parseBrushRadiusToSlider}
+                        onChange={(t) => updateTool({ brushRadius: brushSliderToRadius(t) })}
+                        testId="local-subject-brush-size"
+                      />
+                      <ScrubSlider
+                        label={tz('Brush softness', '笔刷柔度')}
+                        value={selected.brushFeather ?? 0.5}
+                        range={[0.05, 1]}
+                        snap={0.05}
+                        format={pct}
+                        onChange={(v) => updateTool({ brushFeather: v })}
+                        testId="local-subject-brush-softness"
+                      />
+                      {(selected.strokes?.length ?? 0) > 0 && (
+                        <div className="local-add-row">
+                          <button
+                            type="button"
+                            className="btn"
+                            data-testid="local-subject-undo-stroke"
+                            onClick={() => { update({ strokes: (selected.strokes ?? []).slice(0, -1) }); commitAdjustments(); }}
+                          >
+                            {tz(`Undo stroke (${selected.strokes?.length ?? 0})`, `撤销一笔 (${selected.strokes?.length ?? 0})`)}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            data-testid="local-subject-clear-strokes"
+                            onClick={() => { update({ strokes: [] }); commitAdjustments(); }}
+                          >
+                            {tz('Clear refinements', '清除修边')}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+              {selected.kind === 'brush' && (
+                <>
+                  <button type="button" className="btn" data-testid="local-brush-place" aria-pressed={activeBrush === selected.id}
+                    disabled={!canPlace}
+                    onClick={() => editBrushMask(activeBrush === selected.id ? null : selected.id)}>
+                    {activeBrush === selected.id ? tz('Done painting', '完成绘制') : tz('Paint on photo', '在照片上绘制')}
+                  </button>
+                  <ScrubSlider
+                    label={tz('Brush size', '笔刷大小')}
+                    value={radiusToBrushSlider(selected.radius)}
+                    range={[0, 1]}
+                    zero={radiusToBrushSlider(0.03)}
+                    snap={0.02}
+                    format={(t) => formatBrushRadius(brushSliderToRadius(t))}
+                    parse={parseBrushRadiusToSlider}
+                    onChange={(t) => updateTool({ radius: brushSliderToRadius(t) })}
+                  />
+                  <ScrubSlider label={tz('Brush softness', '笔刷柔度')} value={selected.feather} range={[0.05, 1]} snap={0.05} format={pct} onChange={(v) => updateTool({ feather: v })} />
+                  <ToggleRow on={selected.brushErase === true} label={tz('Erase', '擦除')}
+                    onChange={(on) => updateTool({ brushErase: on })} testId="local-brush-erase" />
+                </>
+              )}
+              <ScrubSlider
+                label={tz('Exposure', '曝光')}
+                value={selected.exposure}
+                range={LOCAL_GRADE_RANGE.exposure}
+                snap={0.05}
+                format={signed(2)}
+                onChange={(v) => update({ exposure: v })}
+                onCommit={commitAdjustments}
+                testId="local-exposure"
+              />
+              <ScrubSlider label={tz('Contrast', '对比度')} value={selected.contrast} range={[-100, 100]} snap={5} format={signed(0)} onChange={(v) => update({ contrast: v })} onCommit={commitAdjustments} testId="local-contrast" />
+              <ScrubSlider label={tz('Highlights', '高光')} value={selected.highlights} range={[-100, 100]} snap={5} format={signed(0)} onChange={(v) => update({ highlights: v })} onCommit={commitAdjustments} testId="local-highlights" />
+              <ScrubSlider label={tz('Shadows', '阴影')} value={selected.shadows} range={[-100, 100]} snap={5} format={signed(0)} onChange={(v) => update({ shadows: v })} onCommit={commitAdjustments} testId="local-shadows" />
+              <ScrubSlider label={tz('Saturation', '饱和度')} value={selected.saturation} range={[-100, 100]} snap={5} format={signed(0)} onChange={(v) => update({ saturation: v })} onCommit={commitAdjustments} testId="local-saturation" />
+              <ScrubSlider label={tz('Temperature', '色温')} value={selected.temperature} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#5d7de8,#bbb,#e8c04e)" onChange={(v) => update({ temperature: v })} onCommit={commitAdjustments} testId="local-temperature" />
+              <ScrubSlider label={tz('Tint', '色调')} value={selected.tint} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#62c462,#bbb,#d05bd0)" onChange={(v) => update({ tint: v })} onCommit={commitAdjustments} testId="local-tint" />
+              {selected.kind !== 'brush' && (
+                <ScrubSlider
+                  label={tz('Feather', '羽化')}
+                  value={selected.feather * 100}
+                  range={[0, 100]}
+                  snap={5}
+                  format={(v) => `${Math.round(v)}%`}
+                  onChange={(v) => update({ feather: v / 100 })}
+                  onCommit={commitAdjustments}
+                  testId="local-feather"
+                />
+              )}
+              <ToggleRow label={tz('Invert mask', '反转蒙版')} on={selected.invert} onChange={(v) => { update({ invert: v }); commitAdjustments(); }} testId="local-invert" />
+              {selected.kind === 'linear' && (
+                <>
+                  <ScrubSlider label={tz('Start X', '起点 X')} value={selected.x0} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ x0: v })} onCommit={commitAdjustments} testId="local-x0" />
+                  <ScrubSlider label={tz('Start Y', '起点 Y')} value={selected.y0} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ y0: v })} onCommit={commitAdjustments} testId="local-y0" />
+                  <ScrubSlider label={tz('End X', '终点 X')} value={selected.x1} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ x1: v })} onCommit={commitAdjustments} testId="local-x1" />
+                  <ScrubSlider label={tz('End Y', '终点 Y')} value={selected.y1} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ y1: v })} onCommit={commitAdjustments} testId="local-y1" />
+                </>
+              )}
+              {selected.kind === 'radial' && (
+                <>
+                  <ScrubSlider label={tz('Centre X', '中心 X')} value={selected.cx} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ cx: v })} onCommit={commitAdjustments} testId="local-cx" />
+                  <ScrubSlider label={tz('Centre Y', '中心 Y')} value={selected.cy} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ cy: v })} onCommit={commitAdjustments} testId="local-cy" />
+                  <ScrubSlider label={selected.radiusY === undefined ? tz('Radius', '半径') : tz('Horizontal radius', '横向半径')} value={selected.radius * 100} range={[2, 200]} snap={1} format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ radius: v / 100 })} onCommit={commitAdjustments} testId="local-radius" />
+                  {selected.radiusY !== undefined && <ScrubSlider label={tz('Vertical radius', '纵向半径')} value={selected.radiusY * 100} range={[2, 200]} snap={1} format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ radiusY: v / 100 })} onCommit={commitAdjustments} testId="local-radius-y" />}
+                  <ScrubSlider label={tz('Rotation', '旋转')} value={selected.angle ?? 0} range={[-180, 180]} zero={0} snap={1} format={(v) => `${Math.round(v)}°`} onChange={(v) => update({ angle: v })} onCommit={commitAdjustments} testId="local-angle" />
+                </>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
+function InstantCardSection() {
+  const p = useSession((s) => s.sidecar.params);
+  const gate = useSession((s) => s.gate);
+  const noFilm = useSession((s) => s.sidecar.noFilm);
+  const cardVisible = useSettings((s) => s.instantCardVisible);
+  const development = useSettings((s) => s.instantDevelopment);
+  const gloss = useSettings((s) => s.instantGloss);
+  const setting = useSettings((s) => s.instantPaper);
+  const frameBorder = useSession((s) => s.sidecar.border);
+  const paper = frameBorder ?? setting;
+  const paperStyles = usePaperStyles((s) => s.styles);
+  const developmentRun = useSettings((s) => s.instantDevelopmentRun);
+  const instant = instantFrameFamily(p.filmStock);
+  const heldFrame = edgeEffective(p.filmEdge, gate);
+  const cardHeldReason = noFilm
+    ? tz('Film simulation is bypassed.', '当前不应用胶片模拟。')
+    : heldFrame ? tz('Film Edge replaces the card.', '片边模式会替代相纸卡片。') : undefined;
+  const captionHeldReason = !cardVisible
+    ? tz('Turn the print card on first.', '请先打开相纸卡片。')
+    : cardHeldReason;
+  if (!instant) return null;
+  return (
+    <Section id="instantCard" title={tz('Instant print', '拍立得相纸')}>
+      <ToggleRow
+        label={tz('Instant print card', '拍立得相纸卡片')}
+        on={cardVisible}
+        disabled={!!cardHeldReason}
+        reason={cardHeldReason}
+        onChange={(v) => settingsStore.getState().set('instantCardVisible', v)}
+        testId="instant-card-toggle"
+      />
+      <InstantPrintFit compact />
+      <InstantCaptionEditor compact disabled={!!captionHeldReason} reason={captionHeldReason} />
+      <PillMenu
+        label={tz('Paper border', '相纸边框')}
+        value={paper}
+        scrollable
+        options={paperStyles.map((style) => ({
+          value: style.id,
+          label: tz(style.name.en, style.name.zh),
+          group: tz(INSTANT_PAPER_GROUPS.find((g) => g.id === style.group)?.name.en ?? 'Classic',
+            INSTANT_PAPER_GROUPS.find((g) => g.id === style.group)?.name.zh ?? '经典'),
+        }))}
+        onChange={(v) => { setFrameBorder(v); if (!instantPaperStyle(v).pack) settingsStore.getState().set('instantPaper', v); }}
+        testId="instant-paper"
+        disabled={!!cardHeldReason}
+        reason={cardHeldReason}
+      />
+      <ScrubSlider
+        label={tz('Development', '显影')}
+        value={Math.round(development * 100)}
+        range={[0, 100]}
+        zero={100}
+        snap={1}
+        format={(v) => `${Math.round(v)}%`}
+        onChange={(v) => settingsStore.getState().set('instantDevelopment', Math.max(0, Math.min(1, v / 100)))}
+        testId="instant-development"
+      />
+      <button
+        className="btn"
+        data-testid="instant-develop-again"
+        onClick={() => settingsStore.getState().set('instantDevelopmentRun', developmentRun + 1)}
+      >
+        {tz('Develop again', '重新显影')}
+      </button>
+      <ScrubSlider
+        label={tz('Surface gloss', '表面光泽')}
+        value={Math.round(gloss * 100)}
+        range={[0, 100]}
+        zero={35}
+        snap={1}
+        format={(v) => `${Math.round(v)}%`}
+        onChange={(v) => settingsStore.getState().set('instantGloss', Math.max(0, Math.min(1, v / 100)))}
+        testId="instant-gloss"
+      />
+    </Section>
+  );
+}

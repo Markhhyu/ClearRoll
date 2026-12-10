@@ -30,6 +30,7 @@ test('negative input keeps its sign on Enter, blur, unchanged focus, and undo', 
 
 test('film edge locks format controls and releases the saved custom dimensions', async ({ page }) => {
   await openRoll(page, true);
+  await page.getByTestId('right-rail').getByRole('tab', { name: 'Film & Print', exact: true }).click();
   const size = page.getByTestId('film-format-size');
   const section = page.locator('[data-section=filmFormat]');
   const field = section.locator('.unit-field');
@@ -62,15 +63,16 @@ for (const language of ['english', 'simplifiedChinese'] as const) {
         settings.set('rightWidth', 268);
       }, { language, scale });
       await expect(page.locator('.panel-resize.right')).toHaveAttribute('aria-valuenow', '280');
+      const rail = page.getByTestId('right-rail');
+      const tabs = rail.getByRole('tablist', { name: language === 'english' ? 'Parameters' : '参数' }).getByRole('tab');
+      await expect(tabs).toHaveCount(4);
+      await tabs.nth(1).click();
       await expect(page.getByTestId('film-format-size')).toBeVisible();
       const inside = await page.getByTestId('film-format-size').evaluate((el) => {
         const control = el.getBoundingClientRect(), rail = el.closest('aside')!.getBoundingClientRect();
         return control.right <= rail.right && control.left >= rail.left;
       });
       expect(inside).toBe(true);
-      const rail = page.getByTestId('right-rail');
-      const tabs = rail.getByRole('tab');
-      await expect(tabs).toHaveCount(2);
       for (const tab of await tabs.all()) {
         expect(await tab.evaluate(el => {
           const rail = el.closest('aside')!.getBoundingClientRect();
@@ -82,7 +84,7 @@ for (const language of ['english', 'simplifiedChinese'] as const) {
             text.right <= button.right && button.right <= rail.right;
         })).toBe(true);
       }
-      await tabs.last().click();
+      await tabs.nth(2).click();
       await expect(rail.getByTestId('adj-exposure')).toBeVisible();
       await tabs.first().click();
       await expect(rail.getByTestId('film-exposure')).toBeVisible();

@@ -68,7 +68,7 @@ it('offers a shutter-time field for long-exposure reciprocity', () => {
 });
 
 it('adds a brush layer and opens its paint mode', async () => {
-  await act(async () => { settingsStore.setState({ parametersTab: 'postDev' }); });
+  await act(async () => { settingsStore.setState({ parametersTab: 'masks' }); });
   const add = div.querySelector('[data-testid=local-add-brush]')!;
   await act(async () => { add.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
   const local = sessionStore.getState().sidecar.adjustments.local ?? [];
@@ -87,7 +87,7 @@ it('adds a brush layer and opens its paint mode', async () => {
 });
 
 it('adds a subject layer and exposes brush add/subtract refinement controls', async () => {
-  await act(async () => { settingsStore.setState({ parametersTab: 'postDev' }); });
+  await act(async () => { settingsStore.setState({ parametersTab: 'masks' }); });
   const addSubj = div.querySelector('[data-testid=local-add-subject]')!;
   await act(async () => { addSubj.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
   const local = sessionStore.getState().sidecar.adjustments.local ?? [];

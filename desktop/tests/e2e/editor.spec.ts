@@ -22,7 +22,7 @@ test('the window: two rails, the bar, the canvas, the filmstrip', async ({ page 
   await expect(page.getByTestId('navigator').locator('canvas')).toBeVisible();
 });
 
-test('the histogram stays above Parameters on both tabs and scales with the sidebar', async ({ page }) => {
+test('the histogram stays above Parameters on all four tabs and scales with the sidebar', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 960 });
   await openRoll(page);
   const rail = page.getByTestId('right-rail');
@@ -32,11 +32,13 @@ test('the histogram stays above Parameters on both tabs and scales with the side
   const header = rail.locator('.rail-header');
   await expect(plot).toBeVisible();
   await expect(page.getByTestId('canvas').getByTestId('histogram')).toHaveCount(0);
-  await rail.getByRole('tab', { name: 'Pre-Dev' }).click();
+  await rail.getByRole('tab', { name: 'Negative', exact: true }).click();
   await expect(rail.getByTestId('latitude-plot')).toBeVisible();
-  await rail.getByRole('tab', { name: 'Post-Dev' }).click();
-  await expect(rail.getByTestId('latitude-plot')).toHaveCount(0);
-  await expect(plot).toBeVisible();
+  for (const name of ['Film & Print', 'Masks & Frame', 'Grade']) {
+    await rail.getByRole('tab', { name, exact: true }).click();
+    await expect(rail.getByTestId('latitude-plot')).toHaveCount(0);
+    await expect(plot).toBeVisible();
+  }
   const dimensions = async () => ({
     card: (await card.boundingBox())!,
     plot: (await plot.boundingBox())!,
@@ -230,7 +232,7 @@ test('Escape cancels a slider draft without adding history; Enter and blur commi
 
 test('Escape cancels a unit draft without adding history; Enter and blur commit', async ({ page }) => {
   await openRoll(page);
-  await page.getByRole('button', { name: 'Film exposure (EV)', exact: true }).click();
+  await page.getByTestId('right-rail').getByRole('tab', { name: 'Film & Print', exact: true }).click();
   const section = page.locator('[data-section="filmFormat"]');
   await section.getByRole('button', { name: '135', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Custom', exact: true }).click();

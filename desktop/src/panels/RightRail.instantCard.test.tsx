@@ -27,7 +27,7 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('React', React);
   setLanguage('english');
-  settingsStore.setState({ collapsedSections: {}, parametersTab: 'preDev', sideUnit: 'mm', instantCardVisible: true,
+  settingsStore.setState({ collapsedSections: {}, parametersTab: 'masks', sideUnit: 'mm', instantCardVisible: true,
     instantDevelopmentRun: 0, instantDevelopment: 1, instantGloss: 0.35, instantPaper: 'auto' });
   const sidecar = structuredClone(newSidecar());
   sidecar.params.filmStock = 'polaroid_600';
