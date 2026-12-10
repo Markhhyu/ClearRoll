@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import { pairSnapshotFor } from '@shared/pair';
-import { fullDelta, pickedFilmParams } from '@shared/params';
+import { fullDelta, jsonEqual, pickedFilmParams } from '@shared/params';
 import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
 import { paintOutput } from '../image/colorSpace';
 import { captureExportFrames, renderProof, type ExportJob } from '../export/exporter';
@@ -12,10 +12,17 @@ import { DEFAULT_RECIPES } from '../export/recipes';
 import { hostPort } from '../ports/host';
 import type { DisplayImage } from '@shared/displayImage';
 import { tz } from '../i18n';
-import { selectFilmStock, sessionStore, useSession } from '../state/session';
+import { selectFilmStock, sessionStore, setParams, useSession, type SessionState } from '../state/session';
 import { settingsStore } from '../state/settings';
 
 type Sample = DisplayImage | { error: string };
+type TrialMode = 'film' | 'paper';
+
+function canComparePaper({ sidecar, catalog }: SessionState): boolean {
+  const { filmStock, scanFilm, digitalIntermediate } = sidecar.params;
+  return !sidecar.noFilm && !scanFilm && !digitalIntermediate && !catalog.isPositive(filmStock)
+    && catalog.papers.some((paper) => catalog.canPrint(filmStock, paper.id));
+}
 
 function TrialImage({ sample }: { sample?: Sample }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -32,9 +39,32 @@ const SAMPLE_EDGE = 800;
 
 function TrialSheet({ close }: { close: () => void }) {
   const [source] = useState(() => sessionStore.getState());
+  const [mode, changeMode] = useState<TrialMode>('film');
+  const paperAvailable = canComparePaper(source);
+  return <Dialog.Portal>
+    <Dialog.Overlay className="dialog-overlay trial-overlay" />
+    <Dialog.Content className="dialog trial-sheet" data-testid="film-trials-dialog" aria-describedby={undefined} onKeyDown={(e) => e.stopPropagation()}>
+      <Dialog.Title>{tz('Film contact sheet', '胶片试片台')}</Dialog.Title>
+      <div className="trial-tools" role="group" aria-label={tz('Compare material', '选择试片材料')}>
+        <button type="button" className="btn" aria-pressed={mode === 'film'} onClick={() => changeMode('film')}>
+          {tz('Compare films', '比较胶片')}
+        </button>
+        <button type="button" className="btn" aria-pressed={mode === 'paper'} disabled={!paperAvailable}
+          title={paperAvailable ? undefined : tz('Choose a negative film and paper to compare papers.', '选择负片与相纸后才能比较相纸。')}
+          onClick={() => changeMode('paper')}>
+          {tz('Compare papers · lock film', '锁胶片比相纸')}
+        </button>
+      </div>
+      <TrialSamples key={mode} mode={mode} source={source} close={close} />
+    </Dialog.Content>
+  </Dialog.Portal>;
+}
+
+function TrialSamples({ mode, source, close }: { mode: TrialMode; source: SessionState; close: () => void }) {
   const { sidecar, selection, catalog, gate, nativeSize, metadata, pair, pairInfo, hello } = source;
   const [trialSession, setTrialSession] = useState('');
   const [openError, setOpenError] = useState('');
+  const [applyError, setApplyError] = useState('');
   useEffect(() => {
     if (!selection) return;
     // Rendering a candidate installs its stock on the supplied session.
@@ -56,7 +86,7 @@ function TrialSheet({ close }: { close: () => void }) {
       }).catch(() => {});
     };
   }, [selection, sidecar, gate, catalog, pair, hello]);
-  const initial = sidecar.params.filmStock;
+  const initial = mode === 'paper' ? sidecar.params.printStock : sidecar.params.filmStock;
   const [pinned, pin] = useState(initial);
   const [candidate, choose] = useState(initial);
   const [query, search] = useState('');
@@ -65,9 +95,12 @@ function TrialSheet({ close }: { close: () => void }) {
   const cache = useRef<Record<string, Sample>>({});
   const stocks = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return [...catalog.films].sort((a, b) => Number(b.id === initial) - Number(a.id === initial))
+    const choices = mode === 'paper'
+      ? catalog.papers.filter((paper) => catalog.canPrint(sidecar.params.filmStock, paper.id))
+      : catalog.films;
+    return choices.sort((a, b) => Number(b.id === initial) - Number(a.id === initial))
       .filter((stock) => stock.name.toLowerCase().includes(q) || stock.id.includes(q));
-  }, [query, catalog, initial]);
+  }, [query, catalog, initial, mode, sidecar.params.filmStock]);
   const visible = useMemo(() => stocks.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), [stocks, page]);
   useEffect(() => {
     if (!selection || !hello || !trialSession) return;
@@ -76,8 +109,19 @@ function TrialSheet({ close }: { close: () => void }) {
     const recalculate = settingsStore.getState().recalculateEffectsAfterCrop;
     async function fill(id: string): Promise<Sample> {
       const trial = structuredClone(sidecar);
-      trial.noFilm = false;
-      trial.params = pickedFilmParams(trial.params, id, catalog, true);
+      if (mode === 'paper') {
+        trial.params.printStock = id;
+        if (id !== initial) {
+          const packs = { ...trial.packs };
+          const paperPack = catalog.stock(id)?.pack;
+          if (paperPack) packs.print = paperPack;
+          else delete packs.print;
+          trial.packs = packs;
+        }
+      } else {
+        trial.noFilm = false;
+        trial.params = pickedFilmParams(trial.params, id, catalog, true);
+      }
       const [item] = await captureExportFrames([selection!], {
         path: selection!, session: trialSession, sidecar: trial,
         native: nativeSize ?? undefined, metadata, pair, pairInfo,
@@ -130,18 +174,18 @@ function TrialSheet({ close }: { close: () => void }) {
       obsolete = true;
       if (job) void hostPort().cancel(job.session, job.progressId).catch(() => {});
     };
-  }, [trialSession, pinned, candidate, visible, selection, hello, sidecar, catalog, gate, nativeSize, metadata, pair, pairInfo, source.displaySpace]);
+  }, [trialSession, pinned, candidate, visible, selection, hello, sidecar, catalog, gate, nativeSize, metadata, pair, pairInfo, source.displaySpace, initial, mode]);
 
   function label(id: string) {
+    if (mode === 'paper') return (catalog.stock(sidecar.params.filmStock)?.name ?? sidecar.params.filmStock)
+      + ' · ' + (catalog.stock(id)?.name ?? id);
     const params = pickedFilmParams(sidecar.params, id, catalog, true);
     const paper = params.scanFilm ? tz('Direct scan', '直接扫描') : catalog.stock(params.printStock)?.name ?? params.printStock;
     return (catalog.stock(id)?.name ?? id) + ' · ' + paper;
   }
   const ready = samples[candidate] && !('error' in samples[candidate]);
-  return <Dialog.Portal>
-    <Dialog.Overlay className="dialog-overlay trial-overlay" />
-    <Dialog.Content className="dialog trial-sheet" data-testid="film-trials-dialog" aria-describedby={undefined} onKeyDown={(e) => e.stopPropagation()}>
-      <Dialog.Title>{tz('Film contact sheet', '胶片试片台')}</Dialog.Title>
+  const searchLabel = mode === 'paper' ? tz('Search papers', '搜索相纸') : tz('Search films', '搜索胶片');
+  return <>
       {openError && <div role="alert">{openError}</div>}
       <div className="trial-compare">
         {[pinned, candidate].map((id, i) => <figure key={i}>
@@ -150,28 +194,36 @@ function TrialSheet({ close }: { close: () => void }) {
         </figure>)}
       </div>
       <div className="trial-tools">
-        <input type="search" className="stock-search" aria-label={tz('Search films', '搜索胶片')} placeholder={tz('Search films…', '搜索胶片…')}
+        <input type="search" className="stock-search" aria-label={searchLabel} placeholder={`${searchLabel}…`}
           value={query} onChange={(e) => { search(e.target.value); turn(0); }} />
         <button className="btn" disabled={page === 0} onClick={() => turn(page - 1)}>{tz('Previous', '上一页')}</button>
         <button className="btn" disabled={(page + 1) * PAGE_SIZE >= stocks.length} onClick={() => turn(page + 1)}>{tz('Next', '下一页')}</button>
       </div>
       <div className="trial-grid">
-        {!visible.length && <span>{tz('No matching film', '没有匹配的胶片')}</span>}
-        {visible.map((stock) => <button key={stock.id} data-testid={`film-trials-stock-${stock.id}`} aria-label={stock.name} aria-pressed={stock.id === candidate} onClick={() => choose(stock.id)}>
+        {!visible.length && <span>{mode === 'paper' ? tz('No matching paper', '没有匹配的相纸') : tz('No matching film', '没有匹配的胶片')}</span>}
+        {visible.map((stock) => <button key={stock.id} data-testid={`film-trials-${mode === 'paper' ? 'paper' : 'stock'}-${stock.id}`} aria-label={stock.name} aria-pressed={stock.id === candidate} onClick={() => choose(stock.id)}>
           <div className="trial-image"><TrialImage sample={openError ? { error: openError } : samples[stock.id]} /></div>
           <span>{catalog.coverURL(stock.id) && <img src={catalog.coverURL(stock.id)!} alt="" />}{stock.name}</span>
         </button>)}
       </div>
+      {applyError && <div role="alert">{applyError}</div>}
       <div className="dialog-actions">
         <button className="btn" disabled={!ready || candidate === pinned} onClick={() => pin(candidate)}>{tz('Pin B as A', '将 B 固定为 A')}</button>
         <Dialog.Close asChild><button className="btn" data-testid="film-trials-cancel">{tz('Cancel', '取消')}</button></Dialog.Close>
         <button className="btn primary" data-testid="film-trials-apply" disabled={!ready} onClick={() => {
-          if (sessionStore.getState().selection === selection) selectFilmStock(candidate, true);
+          const current = sessionStore.getState();
+          if (mode === 'paper') {
+            if (current.selection !== selection || !canComparePaper(current) || current.sidecar.params.filmStock !== sidecar.params.filmStock
+              || !jsonEqual(current.sidecar.packs?.film, sidecar.packs?.film)) {
+              setApplyError(tz('The photograph or film changed. Reopen the contact sheet to compare papers.', '照片或胶片已变化，请重新打开试片台后再比较相纸。'));
+              return;
+            }
+            setParams((p) => ({ ...p, printStock: candidate }));
+          } else if (current.selection === selection) selectFilmStock(candidate, true);
           close();
         }}>{tz('Apply B', '采用 B')}</button>
       </div>
-    </Dialog.Content>
-  </Dialog.Portal>;
+  </>;
 }
 
 export function FilmTrials() {

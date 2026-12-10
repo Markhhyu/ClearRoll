@@ -125,7 +125,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport`、`refactor/l1-pack-boundaries`、`refactor/desktop-native-ports` | 2026-12-11 | RPC 传输、L1 包模块、界面端口及首个接线命令已验证。CTest 89/89、Rust 107、前端 934 项通过，严格分层守卫零违规 |
 | `WP-2F-3` | P2 | `[~] 进行中` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | `feat/dev-cmake-host-discovery`、`feat/linux-onnx-runtime` | 2026-12-11 | Windows Debug 自动发现 CMake 宿主及 33 MP 保存重开通过；Linux 动态加载与真实 ONNX CPU 推理通过；资产、内存直传和热重载仍在推进 |
 | `WP-3A` | P3 | `[x] 已完成` | 暗房四页右栏、Solo Mode、`L`/`J` 审片、Radix 右键和拍立得单图设置 | `feat/per-photo-instant-appearance` | 2026-12-11 | 90 项桌面 E2E 通过，33 MP RAW 的两套拍立得配方重开、打样和单张/批量 PNG16 像素验收通过 |
-| `WP-3B` | P3 | `[ ] 待开工` | 锁胶片比相纸 + 印放试条 + 虚拟副本（Variants）+ 持久化快照 | — | — | — |
+| `WP-3B` | P3 | `[~] 进行中` | 锁胶片比相纸 + 印放试条 + 虚拟副本（Variants）+ 持久化快照 | `feat/film-trials-paper-lock` | 2026-12-11 | 33 MP RAW 锁 Portra 400 对比两种相纸，采用仅改 `printStock`，单步撤销恢复，原片目录零新增 |
 | `WP-3C` | P3 | `[ ] 待开工` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | — | — | — |
 | `WP-3D` | P3 | `[ ] 待开工` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | — | — | — |
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
@@ -406,6 +406,8 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 右栏已拆为底片准备、胶片与冲印、调色精修、蒙版与画幅四个标签页。Solo Mode 记住启用状态，切回常规模式时恢复已有折叠设置。中英文在 280 px 右栏宽度、100%/115%/130% 界面比例下通过布局检查，方向键切换标签保持键盘焦点。胶片条和半格画布右键菜单改用 Radix，实际键盘验收覆盖星级设置、Escape 关闭以及选中正确半格的裁切。
 
 拍立得配文、配文字段、相纸、显影程度、光泽及卡片显示按照片保存。以同一 Sony A7 IV 7028×4688 RAW 的两份隔离样本验证了两套配方，重开恢复各自设置，两张打样像素不同，每张 2204×1850 ProPhoto PNG16 的单张导出和批量导出 IDAT 解压哈希一致。全套桌面 E2E 90 项通过，前端单测 936 项通过、2 项跳过，原生打样及现有 CLI/MCP 冒烟通过。
+
+`WP-3B` 已验收锁胶片比相纸。Windows 桌面用 Sony A7 IV 7028×4688 RAW 锁定 Portra 400，Portra Endura 和 Kodak 2383 的 800×533 试片像素哈希不同。预览期间编辑配方保持原值，采用后只修改 `printStock`，单步撤销恢复。原始文件哈希和目录内容相同。印放试条、同步局部放大、虚拟副本和持久化快照仍在推进。
 
 `WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。缩放、Mipmap 和其余编码器继续按台账推进。
 
