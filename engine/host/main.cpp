@@ -161,7 +161,7 @@ struct HostError : std::runtime_error {
 Json number(double v) { return Json(v); }
 Json str(const std::string& s) { return Json(s); }
 
-constexpr int kProcessVersion = 1;
+using spk::view::ProcessVersion;
 
 void respond_ok(uint32_t id, Json result, const void* payload = nullptr, size_t n = 0,
                 spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
@@ -197,6 +197,7 @@ struct Session {
     Metadata metadata;
     std::optional<spk::io::RawMetadata> raw_metadata;
     std::string output_space = "ProPhoto RGB";
+    ProcessVersion process_version = ProcessVersion::Encoded;
     DecodeOptions decode;
     std::unique_ptr<PairSource> pair_source;
     Json pair, pair_info;
@@ -233,6 +234,7 @@ struct Session {
 struct State {
     fs::path resources;
     spk_engine* engine = nullptr;
+    bool linear_view_available = false;
     std::string engine_error;
     std::map<std::string, std::shared_ptr<Session>> sessions;
     std::mutex sessions_mutex;   // the reader thread reads `sessions` for cancel
@@ -320,6 +322,19 @@ void suspend_excess_editors(std::size_t reserve = 0) {
 
 void need_engine() {
     if (!g.engine) throw HostError{"engine_error", "the engine did not start: " + g.engine_error};
+}
+
+ProcessVersion request_process_version(const Json& params,
+                                       ProcessVersion fallback = ProcessVersion::Encoded) {
+    if (!params.has("process_version")) return fallback;
+    const auto& value = params.at("process_version");
+    if (value.is_number()) {
+        if (value.as_double() == int(ProcessVersion::Encoded)) return ProcessVersion::Encoded;
+        if (g.linear_view_available && value.as_double() == int(ProcessVersion::Linear)) return ProcessVersion::Linear;
+    }
+    throw HostError{"bad_request", g.linear_view_available
+        ? "unsupported process_version; this host supports versions 1 and 2"
+        : "unsupported process_version; this host supports version 1"};
 }
 
 bool memory_pressure() {
@@ -561,7 +576,8 @@ Json m_hello(const Request&) {
     Json r = Json::object();
     r.set("protocol", number(kProtocol));
     Json process_versions = Json::array();
-    process_versions.push(number(kProcessVersion));
+    process_versions.push(number(int(ProcessVersion::Encoded)));
+    if (g.linear_view_available) process_versions.push(number(int(ProcessVersion::Linear)));
     r.set("process_versions", std::move(process_versions));
     r.set("host_version", str(CLEARROLL_HOST_VERSION));
     r.set("build_info", str(spk_build_info()));
@@ -1336,6 +1352,7 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
                 bool prefetch_hit = false, bool full_resolution = true) {
     Json r = Json::object();
     r.set("session", str(s.id));
+    r.set("process_version", number(int(s.process_version)));
     r.set("width", number(d.frame.width));
     r.set("height", number(d.frame.height));
     r.set("kind", str(kind_name(d.probe.kind)));
@@ -1376,6 +1393,7 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
 
 Json m_open(const Request& q) {
     need_engine();
+    const auto process_version = request_process_version(q.params);
     // P0-3: make room before the decoder and the engine allocate the new
     // editor's device cache.
     suspend_excess_editors(1);
@@ -1444,6 +1462,7 @@ Json m_open(const Request& q) {
 
     auto s = std::make_shared<Session>();
     s->handle = handle;
+    s->process_version = process_version;
     s->path = path_utf8(path);
     s->decoded_file_revision = std::move(staged.file_revision);
     s->width = d.frame.width;
@@ -1501,6 +1520,7 @@ Json m_pair(const Request& q, bool updating, bool parent_running = false) {
     // P0-3: a new pair builds its own session; keep the resident budget.
     if (!updating) suspend_excess_editors(1);
     auto s = updating ? find_session(q.params, false) : std::make_shared<Session>();
+    if (!updating) s->process_version = request_process_version(q.params);
     if (updating && !s->pair_source) throw HostError{"bad_request", "update_pair requires a pair session"};
     const std::string path = updating ? s->path : require_string(q.params,"path");
     Json recipe = q.params.has("pair") ? q.params.at("pair") : read_pair(utf8_path(path));
@@ -2192,8 +2212,10 @@ void grade_rgb_pixels(const OutputTransform& t, const std::vector<spkhost::Local
     }
 }
 
-spk::view::Request view_request(const Json& p, bool exporting) {
+spk::view::Request view_request(const Json& p, bool exporting,
+                                ProcessVersion fallback = ProcessVersion::Encoded) {
     spk::view::Request r;
+    r.process_version = request_process_version(p, fallback);
     r.tier = exporting ? "full" : optional_string(p, "tier", "live");
     if (r.tier != "live" && r.tier != "preview" && r.tier != "full")
         throw HostError{"bad_request", "tier must be live, preview or full"};
@@ -2549,7 +2571,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
                    spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
     const auto started = Clock::now();
     auto s = find_session(q.params);
-    auto req = view_request(q.params, false);
+    auto req = view_request(q.params, false, s->process_version);
     const std::string requested_format = optional_string(q.params, "format", "rgba8");
     if (requested_format != "rgba8" && requested_format != "rgba16") throw HostError{"bad_request", "view format must be rgba8 or rgba16"};
     // Live soft-proofing runs the 8-bit proof quantisation & display transform,
@@ -2589,8 +2611,9 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
                                req.long_edge ? req.long_edge : 2048u, approx_w, approx_h);
         gpu_local = spkhost::prepare_gpu_local_layers(
             local_layers, approx_w, approx_h, subject_mask_cache_key(*s, subject_layout),
-            subject_source.rgb ? &subject_source : nullptr, req.local_layers, &local.mask_ms);
-        if (gpu_local) local.mask_ms += 0.0;
+            subject_source.rgb ? &subject_source : nullptr, req.local_layers, &local.mask_ms, req.process_version);
+        if (!gpu_local && req.process_version == ProcessVersion::Linear)
+            throw HostError{"engine_error", "could not prepare local masks for process_version 2"};
     }
     // Check cancellation after subject segmentation so a cancel that arrived
     // during BiRefNet/ISNet aborts immediately before starting Vulkan render.
@@ -2618,6 +2641,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     img.set("geometry", req.geometry);
     Json r = Json::object(); r.set("image", std::move(img));
     r.set("tier", str(req.tier)); r.set("print_cached", Json(v.print_cached));
+    r.set("process_version", number(int(req.process_version)));
     r.set("generation", q.params.at("generation"));
     if (req.proof_long_edge) {
         const double total_px = std::max(1.0, double(v.file_width) * double(v.file_height));
@@ -3239,6 +3263,7 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         // A different decode snapshot needs a private source. Inspect only
         // metadata first, so an already suspended editor stays on disk.
         s = find_session(q.params, false);
+        req.process_version = request_process_version(q.params, s->process_version);
         if (req.no_film && s->pair_source)
             throw HostError{"bad_request", "no_film is unavailable for a half-frame pair"};
         if (q.params.has("decode")) {
@@ -3282,6 +3307,7 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         check_cancelled();
         Request open = q;
         open.params.set("path", str(source_path));
+        open.params.set("process_version", number(int(req.process_version)));
         const auto opened = q.params.has("pair") ? m_pair(open, false, true) : m_open(open);
         open_timings = opened.at("timings_ms");
         Json identity = Json::object(); identity.set("session", opened.at("session"));
@@ -3368,7 +3394,9 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
                                req.long_edge ? req.long_edge : 4096u, approx_w, approx_h);
         gpu_local = spkhost::prepare_gpu_local_layers(
             local_layers, approx_w, approx_h, subject_mask_cache_key(*s, subject_layout),
-            subject_source.rgb ? &subject_source : nullptr, req.local_layers, &pre_local.mask_ms);
+            subject_source.rgb ? &subject_source : nullptr, req.local_layers, &pre_local.mask_ms, req.process_version);
+        if (!gpu_local && req.process_version == ProcessVersion::Linear)
+            throw HostError{"engine_error", "could not prepare local masks for process_version 2"};
         if (proof_payload && !gpu_local) {
             req.proof_local_fallback = [&](float* linear, uint32_t width, uint32_t height) {
                 spkhost::LocalGradeTiming timing;
@@ -3952,6 +3980,7 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
 
     auto s = std::make_shared<Session>();
     s->handle = handle;
+    s->process_version = item.prep.req.process_version;
     s->path = item.prep.source_path;
     s->decoded_file_revision = std::move(item.staged.file_revision);
     s->decode = decode_options(item.q.params.at("decode"));
@@ -4035,7 +4064,10 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
                                rendered.prep.req.long_edge ? rendered.prep.req.long_edge : 4096u, approx_w, approx_h);
         rendered.gpu_local = spkhost::prepare_gpu_local_layers(
             rendered.prep.local_layers, approx_w, approx_h, subject_mask_cache_key(*s, subject_layout),
-            subject_source.rgb ? &subject_source : nullptr, rendered.prep.req.local_layers, &rendered.pre_local.mask_ms);
+            subject_source.rgb ? &subject_source : nullptr, rendered.prep.req.local_layers,
+            &rendered.pre_local.mask_ms, rendered.prep.req.process_version);
+        if (!rendered.gpu_local && rendered.prep.req.process_version == ProcessVersion::Linear)
+            throw HostError{"engine_error", "could not prepare local masks for process_version 2"};
     }
     check_cancelled();
     std::string error;
@@ -4230,9 +4262,10 @@ void reader() {
         // Validate before either the interactive or pipelined dispatcher can
         // open a source, mutate a session, or write an export destination.
         if (q.params.has("process_version")) {
-            const Json& version = q.params.at("process_version");
-            if (!version.is_number() || version.as_double() != kProcessVersion) {
-                respond_error(q.id, "bad_request", "unsupported process_version; this host supports version 1");
+            try {
+                (void)request_process_version(q.params);
+            } catch (const HostError& error) {
+                respond_error(q.id, error.code, error.message);
                 continue;
             }
         }
@@ -4360,6 +4393,10 @@ int main(int argc, char** argv) {
         g.engine_error = spk_last_error(nullptr);
         log_line(0, "engine did not start: " + g.engine_error);
     } else {
+        std::error_code ec;
+        const auto shader_dir = g.resources / "vulkan";
+        g.linear_view_available = fs::is_regular_file(shader_dir / "spk_view_grade_linear.spv", ec) &&
+                                  fs::is_regular_file(shader_dir / "spk_view_local_linear.spv", ec);
         Json caps = parse_json(spk_capabilities(g.engine));
         log_line(1, "engine up in " + std::to_string(int(ms_since(t0))) + " ms on " +
                         caps.at("backend").at("gpu").as_string() + " (" +

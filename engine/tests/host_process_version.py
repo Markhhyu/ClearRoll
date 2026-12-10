@@ -24,7 +24,7 @@ def exercise(host, directory):
     }}
     reject(host, "open", {**open_args, "process_version": 99})
     hello, _ = good(host, "hello")
-    assert hello["process_versions"] == [1], hello
+    assert hello["process_versions"] == [1, 2], hello
     opened, _ = good(host, "open", {**open_args, "process_version": 1})
     session = opened["session"]
     view = {"session": session, "tier": "full", "display": "srgb", "format": "rgba16"}

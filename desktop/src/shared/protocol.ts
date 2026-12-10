@@ -287,6 +287,8 @@ export interface InputProfileInfo {
 
 export interface OpenResult {
   session: string;
+  /** Photograph process version selected for this session. */
+  process_version?: number;
   width: number;
   height: number;
   /** `raw` | `tiff` | `jpeg` | `png` | `heic` | `exr`. */
@@ -331,6 +333,8 @@ export interface RenderViewResult {
   tier: Tier;
   generation: number;
   print_cached: boolean;
+  /** Effective photograph process version for this frame. */
+  process_version?: number;
   pair_info?: PairInfo;
   proof_stats?: ProofStats;
   proof_color_space?: string;

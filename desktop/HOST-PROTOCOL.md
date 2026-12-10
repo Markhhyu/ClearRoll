@@ -251,13 +251,22 @@ use shared system memory.
 #### Photograph process version
 
 `hello.process_versions` lists the integer photograph process versions this
-host executes. It currently returns `[1]`. Older hosts without the list are
-usable only for version 1. Clients carry the version from the frozen recipe
-as an optional top-level `process_version` on open/redecode, pair requests,
-`render_view`, soft proof and export. Omission selects version 1. The host
-returns `bad_request` for unsupported or malformed explicit values before
-opening a source, changing a session, or queueing a file export. The sidecar's
-`schemaVersion` controls its document format separately.
+host executes. A host with the linear grading shaders lists `[1, 2]`. Clients
+can assume version 1 when an older host omits the list. The frozen recipe
+supplies an optional top-level `process_version` on open/redecode, pair
+requests, `render_view`, soft proof and export. A new session or a standalone
+export defaults to 1. A render or export through an existing session defaults
+to the version selected on open. An explicit recipe selects a version for
+its own render or export. Open and rendered-view replies report the version
+as `process_version`.
+
+Version 2 uses a floating-point linear ProPhoto print with local and global
+grading before the target colour transform. Its host workflow supports
+single-image film and No Film recipes. Paired half-frames and Digital
+Intermediate recipes use version 1. If a version 2 local mask cannot be
+prepared, the host reports the mask error. Unsupported or malformed version
+values return `bad_request` before opening a source, changing a session, or
+queueing a file export. `schemaVersion` continues to identify the sidecar format.
 
 #### Per-frame film bypass (`no_film`, 2026-10-28)
 
