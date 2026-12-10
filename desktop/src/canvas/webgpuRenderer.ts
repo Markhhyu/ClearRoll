@@ -27,22 +27,23 @@ import {
 
 export const UNIFORM_FLOATS = 84; // 21 x vec4<f32> = 336 bytes
 const HISTOGRAM_BINS = 256;
-const HISTOGRAM_U32_COUNT = HISTOGRAM_BINS * 4;
+// 1024 RGBY bins + 4 extra slots (1024 = clippedLowAny, 1025 = clippedHighAny; 16-byte aligned).
+const HISTOGRAM_U32_COUNT = HISTOGRAM_BINS * 4 + 4;
 const HISTOGRAM_BYTES = HISTOGRAM_U32_COUNT * 4;
 const ZERO_HIST_BINS = new Uint32Array(HISTOGRAM_U32_COUNT);
 
 export const WGSL_HISTOGRAM_SHADER = /* wgsl */ `
 @group(0) @binding(0) var srcTex: texture_2d<f32>;
-@group(0) @binding(1) var<storage, read_write> globalBins: array<atomic<u32>, 1024>;
+@group(0) @binding(1) var<storage, read_write> globalBins: array<atomic<u32>, 1028>;
 
-var<workgroup> localBins: array<atomic<u32>, 1024>;
+var<workgroup> localBins: array<atomic<u32>, 1028>;
 
 @compute @workgroup_size(16, 16)
 fn cs_main(
   @builtin(global_invocation_id) gid: vec3<u32>,
   @builtin(local_invocation_index) lid: u32,
 ) {
-  for (var i = lid; i < 1024u; i += 256u) {
+  for (var i = lid; i < 1028u; i += 256u) {
     atomicStore(&localBins[i], 0u);
   }
   workgroupBarrier();
@@ -58,10 +59,16 @@ fn cs_main(
     atomicAdd(&localBins[256u + g], 1u);
     atomicAdd(&localBins[512u + b], 1u);
     atomicAdd(&localBins[768u + y], 1u);
+    if (r == 0u || g == 0u || b == 0u) {
+      atomicAdd(&localBins[1024u], 1u);
+    }
+    if (r == 255u || g == 255u || b == 255u) {
+      atomicAdd(&localBins[1025u], 1u);
+    }
   }
   workgroupBarrier();
 
-  for (var i = lid; i < 1024u; i += 256u) {
+  for (var i = lid; i < 1028u; i += 256u) {
     let count = atomicLoad(&localBins[i]);
     if (count > 0u) {
       atomicAdd(&globalBins[i], count);
@@ -1073,6 +1080,8 @@ export class WebGPURenderer implements CanvasRenderer {
               g: bins.slice(256, 512),
               b: bins.slice(512, 768),
               y: bins.slice(768, 1024),
+              clippedLowAny: bins[1024] ?? 0,
+              clippedHighAny: bins[1025] ?? 0,
             };
           } finally {
             try { rb.unmap(); } catch { /* Buffer may already be destroyed on unmount. */ }

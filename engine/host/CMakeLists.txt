@@ -64,6 +64,11 @@ if(BUILD_TESTING)
             set_tests_properties(spk_host_${workflow}_workflow PROPERTIES TIMEOUT 180 RESOURCE_LOCK spektralab_gpu
                 ENVIRONMENT "PYTHONIOENCODING=utf-8")
         endforeach()
+        add_test(NAME spk_host_tiff_input_profile_workflow COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../tests/host_tiff_input_profile.py"
+            --host "$<TARGET_FILE:clearroll-host>" --resources "${CMAKE_CURRENT_BINARY_DIR}/../resources")
+        set_tests_properties(spk_host_tiff_input_profile_workflow PROPERTIES TIMEOUT 180 RESOURCE_LOCK spektralab_gpu
+            ENVIRONMENT "PYTHONIOENCODING=utf-8")
     endif()
     add_executable(spk_host_lens ../tests/host_lens.cpp lens_correction.cpp lens_db.cpp platform.cpp)
     target_compile_features(spk_host_lens PRIVATE cxx_std_20)

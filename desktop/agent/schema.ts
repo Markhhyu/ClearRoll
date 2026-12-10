@@ -40,6 +40,7 @@ import {
 import { newSidecar, type Sidecar } from '../src/shared/sidecar';
 import type { StockCatalog } from '../src/shared/stocks';
 import { WB_MODES } from '../src/shared/whiteBalance';
+import { INPUT_COLOR_SPACE_OVERRIDES } from '../src/shared/protocol';
 
 export class Refused extends Error {
   readonly refused = true;
@@ -261,6 +262,7 @@ export function fields(catalog: StockCatalog): Field[] {
   add('decode.whiteBalance', 'string', undefined, WB_MODES);
   numbers('decode', { temperature: [2000, 12000], tint: [-150, 150] });
   bools('decode', 'lensCorrection');
+  add('decode.inputColorSpaceOverride', 'string', undefined, [...INPUT_COLOR_SPACE_OVERRIDES]);
 
   function walk(v: unknown, path: string) {
     if (out.has(path)) return;

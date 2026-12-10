@@ -111,6 +111,7 @@ import { OutputHistogram } from './OutputHistogram';
 import { unsupportedReason } from './gate';
 import { type PlacementSide, placementMessage } from '@shared/latitude';
 import { edgeEffective, edgeFormat } from '@shared/filmEdge';
+import { INPUT_COLOR_SPACE_OVERRIDES, type InputColorSpaceOverride, type InputProfileInfo } from '@shared/protocol';
 
 export function RightRail() {
   const tab = useSettings((s) => s.parametersTab);
@@ -183,6 +184,8 @@ function CameraSection() {
     gate: s.gate,
     engineSession: s.engineSession,
     selection: s.selection,
+    frameKind: s.frameKind,
+    inputProfile: s.inputProfile,
     redecoding: s.redecoding,
     exposureReadings: s.exposureReadings,
     helloMethods: s.hello?.methods,
@@ -309,9 +312,46 @@ function CameraSection() {
         display={cameraSsfProfileLabel(p.cameraSsfProfile)}
         testId="camera-ssf-profile"
       />
+      {!slice.pair && slice.frameKind && slice.frameKind !== 'raw' && (
+        <>
+          <PillMenu
+            label={tz('Input colour profile', '输入色彩配置')}
+            value={(slice.decode.inputColorSpaceOverride ?? 'auto') as InputColorSpaceOverride}
+            options={INPUT_COLOR_SPACE_OVERRIDES.map((v) => ({ value: v, label: inputColorSpaceOverrideLabel(v) }))}
+            onChange={(v) => setDecode((d) => ({ ...d, inputColorSpaceOverride: v === 'auto' ? undefined : v }))}
+            disabled={!slice.helloMethods?.includes('redecode') || slice.batchExporting || slice.frameKind === 'exr' || slice.frameKind === 'heic'}
+            testId="input-color-space-override"
+          />
+          {slice.inputProfile && (
+            <p className="caption" data-testid="input-profile-source">
+              {inputProfileSourceLabel(slice.inputProfile)}
+            </p>
+          )}
+        </>
+      )}
       <p className="caption" data-testid="lens-profile">{lensReady ? `${lens?.profile ?? ''}${lensParts ? ` · ${lensParts}` : ''}` : lensReason}</p>
     </Section>
   );
+}
+
+function inputColorSpaceOverrideLabel(v: InputColorSpaceOverride): string {
+  switch (v) {
+    case 'auto': return tz('Auto (ICC / format)', '自动（检测 ICC / 格式）');
+    case 'srgb': return 'sRGB';
+    case 'display-p3': return 'Display P3';
+    case 'adobe-rgb': return 'Adobe RGB (1998)';
+    case 'linear-prophoto': return tz('Linear ProPhoto RGB', '线性 ProPhoto RGB');
+  }
+}
+
+function inputProfileSourceLabel(info: InputProfileInfo): string {
+  const name = info.profile_name ? ` · ${info.profile_name}` : '';
+  switch (info.source) {
+    case 'embedded-icc': return tz(`Source: Embedded ICC${name}`, `来源：内嵌 ICC${name}`);
+    case 'assumed-linear-prophoto': return tz('Source: Assumed Linear ProPhoto (untagged 16-bit/float)', '来源：假定线性 ProPhoto（无 ICC 16-bit/浮点）');
+    case 'assumed-srgb': return tz('Source: Assumed sRGB (untagged 8-bit)', '来源：假定 sRGB（无 ICC 8-bit）');
+    case 'user-override': return tz(`Source: Manual override${name}`, `来源：手动覆盖${name}`);
+  }
 }
 
 /** "As Shot ☐" — the second line under Temperature and Tint (`AsShotLine`). */

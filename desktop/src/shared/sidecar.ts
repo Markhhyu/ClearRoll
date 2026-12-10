@@ -12,6 +12,7 @@ import { type Geometry, GEOMETRY_DEFAULT, decodeGeometry, encodeGeometry } from 
 import { type InstantCaptionOptions, type InstantDateStyle } from './instantFrame.ts';
 import { type FilmParams, FILM_PARAMS_DEFAULT, clamp, decodeFilmParams } from './params.ts';
 import { decodeRetouchOps, encodeRetouchOps, type RetouchOp } from './retouch.ts';
+import { INPUT_COLOR_SPACE_OVERRIDES, type InputColorSpaceOverride } from './protocol.ts';
 
 /** Current sidecar file-format version written by this build. */
 export const CURRENT_SCHEMA_VERSION = 3;
@@ -35,6 +36,12 @@ export interface DecodeSettings {
   temperature: number;
   tint: number;
   lensCorrection: boolean;
+  /** Optional non-RAW input colour space override (`auto` / omitted = detect ICC or format). */
+  inputColorSpaceOverride?: InputColorSpaceOverride;
+}
+
+export function isInputColorSpaceOverride(value: unknown): value is InputColorSpaceOverride {
+  return typeof value === 'string' && (INPUT_COLOR_SPACE_OVERRIDES as readonly string[]).includes(value);
 }
 export const DECODE_DEFAULT: DecodeSettings = {
   whiteBalance: 'As Shot',
@@ -197,6 +204,9 @@ export function decodeSidecar(raw: unknown): Sidecar {
       temperature: typeof d.temperature === 'number' ? d.temperature : DECODE_DEFAULT.temperature,
       tint: typeof d.tint === 'number' ? d.tint : DECODE_DEFAULT.tint,
       lensCorrection: d.lensCorrection === true,
+      ...(isInputColorSpaceOverride(d.inputColorSpaceOverride) && d.inputColorSpaceOverride !== 'auto'
+        ? { inputColorSpaceOverride: d.inputColorSpaceOverride }
+        : {}),
     },
     params: o.params ? decodeFilmParams(o.params) : FILM_PARAMS_DEFAULT,
     adjustments: o.adjustments ? decodeAdjustments(o.adjustments) : ADJUSTMENTS_DEFAULT,
@@ -239,7 +249,11 @@ export function encodeSidecar(s: Sidecar, options?: { allowFutureOverwrite?: boo
     delete out.processVersion;
   }
   out.decoder = s.decoder;
-  out.decode = preserveUnknownNested(s.raw.decode, s.decode);
+  const encodedDecode = preserveUnknownNested(s.raw.decode, s.decode) as Record<string, unknown>;
+  if (!s.decode.inputColorSpaceOverride || s.decode.inputColorSpaceOverride === 'auto') {
+    delete encodedDecode.inputColorSpaceOverride;
+  }
+  out.decode = encodedDecode;
   out.params = preserveUnknownNested(s.raw.params, s.params);
   out.adjustments = preserveUnknownNested(s.raw.adjustments, s.adjustments);
   out.geometry = encodeGeometry(s.geometry);

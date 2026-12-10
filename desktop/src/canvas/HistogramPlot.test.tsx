@@ -107,4 +107,22 @@ describe('HistogramPlot', () => {
     expect(area.startsWith('M0.0')).toBe(true);
     expect(area.endsWith('L216 74 L0 74 Z')).toBe(true);
   });
+
+  it('colours highlight clipping wedges by active RGB channel combination even when luma is unclipped', async () => {
+    const cases: Array<{ pixel: [number, number, number]; combo: string; label: string }> = [
+      { pixel: [255, 120, 80], combo: 'r', label: 'R' },
+      { pixel: [255, 255, 80], combo: 'rg', label: 'RG' },
+      { pixel: [255, 255, 255], combo: 'rgb', label: 'RGB' },
+    ];
+    for (const c of cases) {
+      const h = computeHistogram(makePixels([c.pixel, [120, 120, 120]]));
+      await act(async () => root.render(<HistogramPlot h={h} />));
+      const high = div.querySelector('[data-testid="histogram-clip-high"]');
+      expect(high, c.combo).not.toBeNull();
+      expect(high?.getAttribute('data-clip-channels')).toBe(c.combo);
+      const title = high?.querySelector('title')?.textContent ?? '';
+      expect(title).toContain(c.label);
+      expect(title).toContain('50.0%');
+    }
+  });
 });
