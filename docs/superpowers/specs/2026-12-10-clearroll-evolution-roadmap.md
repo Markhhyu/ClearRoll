@@ -113,7 +113,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-1G` | P1 | `[x] 已完成` | 协议 / MCP 版本 / 文档漂移与零引用依赖清理 | `chore/sync-protocol-mcp-and-deps` | 2026-12-10 | 红→绿 3 项回归单测 + `npm run check`（895 passed, 2 skipped）+ `npm run build:agent` + 实测 `agent.mjs` MCP `serverInfo.version === 3.5.0` + `check-versions` / `check-hygiene` 全绿 |
 | `WP-2A` | P2 | `[x] 已完成` | `Schema SSOT` 代码生成骨架 + 4 段 P95 性能仪表盘 | `arch/schema-ssot-and-e2e-telemetry` | 2026-12-10 | Schema 枚举漂移红→绿，前端 921 项、Rust 106 项、CTest 83/83、公开上游对照 22/22；隔离运行 NSIS 包内应用，RTX 4070 Laptop 渲染 7028×4688 ARW，20 个 Live 样本 T1/T2/T3/T4 P95 为 32.40/7.05/129.87/2.40 ms |
 | `WP-2B` | P2 | `[x] 已完成` | Vulkan 1.2 硬件加速底座（PushConstants / VkImage LUT / AsyncStaging） | `arch/vulkan12-push-constants-and-image-luts` | 2026-12-10 | Windows CTest 84/84，Vulkan 1.0/1.2 各通过上游 22/22；33 MP 原尺寸 RGBA16 差 0 码值；同机 Live 整帧 P95 下降 5.51%，T2 P95 下降 1.74% |
-| `WP-2A-1` | P2 | `[ ] 待开工` | 性能场景与缓存命中分组 | — | — | — |
+| `WP-2A-1` | P2 | `[x] 已完成` | 性能场景与缓存命中分组 | `perf/render-scenario-baseline` | 2026-12-10 | RTX 4070 Laptop / Vulkan 1.2 / 33 MP RAW 实机 10/10；后期（缓存命中，19 帧）、胶片（20 帧）、相纸（20 帧）整帧 P95 分别为 217.20、306.20、165.00 ms；100% 平移 16 次画布提交、0 个宿主帧；合成轨迹 2/2 和旧 Mock 性能套件通过 |
 | `WP-2C Step 0` | P2 | `[x] 已完成` | Slang 跨端试验 | [#109](https://github.com/Markhhyu/ClearRoll/pull/109) | 2026-12-10 | 257 个 RGBA32F 像素跨端逐值一致；33 MP 旧路径四种输出逐字节一致 |
 | `WP-2C-1` | P2 | `[x] 已完成` | 成像版本贯穿配方与宿主；PV1 回归 | `feat/process-version-render-contract` | 2026-12-10 | 拒绝未知或无效版本且不落盘；33 MP PV1 四路逐字节相同；CTest 85/85、前端 924、双 Vulkan 档各 22/22、真实 CLI/MCP 通过 |
 | `WP-2C-2` | P2 | `[ ] 待开工` | 浮点印相、线性 Layer 2 与蒙版单源 | — | — | — |
@@ -281,7 +281,9 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 ---
 
-### `WP-2A-1` — 场景化性能基线
+### `WP-2A-1` — 场景化性能基线 ✅ 已完成
+
+> **完成记录**（2026-12-10）：真机报告保留每帧轨迹、执行尺寸和格式、印相缓存命中、胶片计时及过期帧计数，并记录会话级 GPU 分配和宿主 RSS 峰值。7028×4688 原尺寸缩放只有 1 个完整样本，实测 947.60 ms。复跑命令见 [验证清单](../../VERIFY-CHECKLIST.md)。
 
 - 分开记录后期曝光、胶片曝光、相纸、缩放/平移和打开/切图；记录样张、尺寸、格式、实际执行档位、是否重跑胶片与印相缓存、丢帧与内存。由逐帧耗时求分位数。
 - WP-2A 与 WP-2B 均调用后期 `setExposure`。WP-2B 每轮 21 个 Live 样本混入两个胶片重算帧。印相缓存命中且 `film = 0` 的每侧 38 帧中，整帧 P95 134.00 → 136.30 ms，T2 11.71 → 12.05 ms，T3 119.32 → 120.23 ms。WP-2B 台账继续保留混合样本结果。
