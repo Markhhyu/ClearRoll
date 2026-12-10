@@ -51,6 +51,8 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
                 assert tool('get_schema')['isError']
                 access.parent.mkdir(parents=True,exist_ok=True);access.write_text('{"enabled":true}')
                 schema=good('get_schema');assert len(schema['fields'])>100
+                stocks=good('list_stocks');assert stocks['films'] and stocks['papers']
+                assert good('list_recipes')['recipes']
                 # Existing invalid preferences must not silently use different pixels.
                 rendering=access.parent/'rendering.json';rendering.write_text('{bad')
                 assert tool('get_schema')['isError']
@@ -111,6 +113,9 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
                 f=Lines([str(app_exe),'--agent-files'],env,log);assert f.send('begin')['ok']
                 assert tool('get_edit',{'path':str(image)})['isError'];f.p.kill();f.p.wait(timeout=10)
                 assert good('get_edit',{'path':str(image)})['adjustments']['exposure']==.25
+                good('reset_edit',{'path':str(image),'preview':False})
+                reset=good('get_edit',{'path':str(image)})
+                assert reset['adjustments']['exposure']==0 and reset['decode']==old['decode']
                 access.write_text('{"enabled":false}');assert tool('get_edit',{'path':str(image)})['isError']
             finally:
                 m.stop()

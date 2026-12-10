@@ -121,7 +121,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2C-4` | P2 | `[~] 进行中` | OS 显示 ICC 和合成验证 | `feat/display-profile-verification` | 2026-12-11 | Windows WCS、已知 ICC 参考与目标隔离通过，待不同 ICC 的真实双屏及 Linux 桌面合成验收 |
 | `WP-2D` | P2 | `[x] 已完成` | 渲染阶段、缓存依赖与输出边界 | `perf/view-tier-cache-boundary` | 2026-12-11 | 33 MP 更改 live 分辨率后全幅印相命中 0/20→20/20；原尺寸放大桌面驻留峰值减少 125.8 MiB；双 Vulkan 上游对照各 22/22，PV1 四路字节相同 |
 | `WP-2E` | P2 | `[x] 评估完成` | 全帧缓存缩放基线与 ROI 可行性 | `test/full-view-roi-feasibility` | 2026-12-11 | 原尺寸平移 16 次画布绘制、0 次宿主渲染。ROI 节省 92% 以上，现有几何裁切超出 `1e-4` 像素门槛，保留全帧 |
-| `WP-2F-1` | P2 | `[ ] 待立项` | Rust CLI/MCP 迁移的包体和兼容性评估 | — | — | — |
+| `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate` | 2026-12-11 | NSIS 压缩对照差 23,811,312 B，现有 CLI/MCP 14 工具实测全过；原生迁移与替换验收待完成 |
 | `WP-2F-2` | P2 | `[ ] 待开工` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | — | — | — |
 | `WP-2F-3` | P2 | `[ ] 待开工` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | — | — | — |
 | `WP-3A` | P3 | `[ ] 待开工` | 右侧 4 标签页暗房心智 + Solo Mode + 关灯 `L` + 裁切 `J` + 拍立得单图 UI | — | — | — |
@@ -357,6 +357,10 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 - **实施顺序**：从正在修改的职责边界和架构守卫做起。CLI/MCP 迁移由包体、启动与能力对照决定；资产搬迁、Linux ORT 与 AI 直传各自立项。
   - `WP-2F-1` (`arch/rust-native-agent-cli-mcp`)：将 `desktop/agent/` 的 14 个 CLI/MCP 工具迁入 Rust `clearroll` 二进制（`clearroll --mcp` / `clearroll-cli`），直接复用 `host.rs`、`files.rs`、`packs.rs`、`workspace.rs`（顺手打通 L1 已安装 `profile` 包可见性），从 `package.mjs` 移除 91 MB 独立 `node.exe`，用现有 `desktop/agent/smoke.py` 100% 回归验通！
+    - **迁移基线（2026-12-11）**：已打包 Node v24.23.0 为 91,011,912 B。同一解包内容以 NSIS 3.13 Solid LZMA 压缩，含 Node 63,943,830 B，排除 Node 的体积对照 40,132,518 B，差 23,811,312 B。对照只检验压缩成本，发行包仍使用现有 Node。
+    - **启动及能力基线**：隔离配置下每项启动 20 次。CLI `status` P95 75.71 ms，已有 Rust `--agent-files` 的状态 RPC P95 11.86 ms，Node MCP 初始化和枚举工具 P95 62.49 ms。已覆盖 14 个工具的真实 CLI/MCP smoke 通过，包含 PV2、真实 33 MP RAW、访问撤销和原图保护。
+    - **替换验收**：包体和启动数据支持继续迁移。移除运行时前需用完整 Rust 实现复跑同一工具、配方、已验签 L1 profile 包、跨进程租约和错误契约，再做真实 NSIS 包及安装验收。
+
   - `WP-2F-2` (`refactor/split-godfiles-and-css-tokens`)：
     - 拆解 `engine/host/main.cpp`（4,283 行 → `HostContext` + `rpc_router.cpp` + `session/export/retouch/mask_handlers.cpp`，消灭 `m_export_frame` 与 `pipeline_gpu_export` 重复逻辑）；
     - 拆解 `desktop/src/state/session.ts`（2,918 行 → `SessionRuntime` 类 + `hostLifecycle` / `renderScheduler` / `sidecarPersistence` / `pairController`）与 `desktop/src-tauri/src/packs.rs`（2,572 行 → `pack_validate` / `pack_install` / `pack_registry`）；
