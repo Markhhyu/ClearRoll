@@ -1,0 +1,55 @@
+import { expect, test } from '@playwright/test';
+
+test('darkroom tabs organize controls and maintain keyboard focus', async ({ page }) => {
+  await page.goto('/?open=');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  const rail = page.getByTestId('right-rail');
+  const tabs = rail.getByRole('tablist', { name: 'Parameters' }).getByRole('tab');
+  const panel = rail.getByRole('tabpanel');
+  await expect(tabs).toHaveCount(4);
+  await rail.getByRole('tab', { name: 'Negative' }).click();
+  await expect(panel.locator('[data-section="takingLens"]')).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(rail.getByRole('tab', { name: 'Film & Print' })).toBeFocused();
+  await expect(panel.getByTestId('darkroom-film-stock')).toBeVisible();
+  await expect(panel.getByTestId('darkroom-print-stock')).toBeVisible();
+  await expect(panel.getByTestId('film-format-size')).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(rail.getByRole('tab', { name: 'Grade' })).toBeFocused();
+  await expect(panel.getByTestId('adj-exposure')).toBeVisible();
+  await page.keyboard.press('End');
+  await expect(rail.getByRole('tab', { name: 'Masks & Frame' })).toBeFocused();
+  await expect(panel.locator('[data-section="local"]')).toBeVisible();
+  await page.reload();
+  await expect(rail.getByRole('tab', { name: 'Masks & Frame' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('solo mode only opens one right-rail section and restores saved folds', async ({ page }) => {
+  await page.goto('/?open=');
+  const rail = page.getByTestId('right-rail');
+  await rail.getByRole('tab', { name: 'Grade' }).click();
+  const exposure = rail.locator('[data-section="exposure2"]');
+  const whiteBalance = rail.locator('[data-section="wb2"]');
+  await whiteBalance.locator('.disclosure').click();
+  await expect(whiteBalance.locator('.section-body')).toHaveCount(0);
+  const solo = rail.getByRole('button', { name: 'Solo', exact: true });
+  await solo.click();
+  await expect(solo).toHaveAttribute('aria-pressed', 'true');
+  await expect(rail.locator('.section-body')).toHaveCount(1);
+  await whiteBalance.locator('.disclosure').click();
+  await expect(whiteBalance.locator('.section-body')).toBeVisible();
+  await expect(exposure.locator('.section-body')).toHaveCount(0);
+  await expect(page.getByTestId('navigator')).toBeVisible();
+  await page.getByRole('button', { name: 'Film exposure (EV)', exact: true }).click();
+  await expect(rail.getByRole('tab', { name: 'Negative', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(rail.getByTestId('film-exposure')).toBeVisible();
+  await expect(rail.locator('.section-body')).toHaveCount(1);
+  await rail.getByRole('tab', { name: 'Grade', exact: true }).click();
+  await expect(whiteBalance.locator('.section-body')).toBeVisible();
+  await page.reload();
+  await page.getByTestId('module-develop').click();
+  await expect(solo).toHaveAttribute('aria-pressed', 'true');
+  await solo.click();
+  await expect(exposure.locator('.section-body')).toBeVisible();
+  await expect(whiteBalance.locator('.section-body')).toHaveCount(0);
+});

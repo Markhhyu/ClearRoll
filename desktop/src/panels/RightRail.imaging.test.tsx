@@ -14,7 +14,8 @@ import { RightRail } from './RightRail';
 
 let root: Root, div: HTMLDivElement;
 const button = (id: string) => div.querySelector(`[data-testid=${id}]`) as HTMLButtonElement;
-const section = () => div.querySelector('[data-section=imaging]') as HTMLElement;
+const section = (id: 'imaging' | 'takingLens') => div.querySelector(`[data-section=${id}]`) as HTMLElement;
+const showTab = (parametersTab: 'preDev' | 'film') => act(async () => settingsStore.setState({ parametersTab }));
 beforeEach(async () => {
   vi.useFakeTimers(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('React', React);
   setLanguage('english');
@@ -31,38 +32,40 @@ afterEach(async () => {
 });
 
 it('exposes the shoot and print path detail the engine already had', async () => {
-  expect(section()).not.toBeNull();
   expect(button('camera-filter').textContent).toContain('None');
-  expect(button('overscan-carrier').textContent).toContain('No carrier');
-  // The two toggles start off, exactly as the engine defaults.
-  expect(button('scanner-white').getAttribute('aria-checked')).toBe('false');
-  expect(button('scanner-black').getAttribute('aria-checked')).toBe('false');
-  expect(section().textContent).toContain('Density curve gamma');
-  // Inert without the film edge, so it must not look adjustable.
-  expect(button('overscan-carrier').disabled).toBe(true);
   // The diffusion filter (柔光镜, macOS 2.x) starts off with its family inert.
   expect(button('diffusion-active').getAttribute('aria-checked')).toBe('false');
   expect(button('diffusion-family').disabled).toBe(true);
   expect(button('diffusion-family').textContent).toContain('Black Pro-Mist');
-  expect(section().textContent).toContain('Diffusion strength');
+  expect(section('takingLens').textContent).toContain('Diffusion strength');
   // The lens character (macOS 2.x) starts off with its LoCA sign inert.
   expect(button('lens-character-active').getAttribute('aria-checked')).toBe('false');
   expect(button('lens-loca-sign').disabled).toBe(true);
-  expect(section().textContent).toContain('Field curvature');
+  expect(section('takingLens').textContent).toContain('Field curvature');
+  await showTab('film');
+  expect(button('overscan-carrier').textContent).toContain('No carrier');
+  expect(button('overscan-carrier').disabled).toBe(true);
+  expect(button('scanner-white').getAttribute('aria-checked')).toBe('false');
+  expect(button('scanner-black').getAttribute('aria-checked')).toBe('false');
+  expect(section('imaging').textContent).toContain('Density curve gamma');
 });
 
 it('lets the carrier be chosen once the film edge is on', async () => {
+  await showTab('film');
   await act(async () => setParams((p) => ({ ...p, filmEdge: { ...p.filmEdge, active: true, format: '135' } })));
   expect(button('overscan-carrier').disabled).toBe(false);
 });
 
-it('shows a saved filter and carrier, and resets them with the section', async () => {
+it('resets the saved taking lens and print controls in their own tabs', async () => {
   await act(async () => setParams((p) => ({ ...p, cameraFilter: 'w25', overscanCarrier: 'open',
     scannerWhiteCorrection: true, densityCurveGamma: 1.5 })));
   expect(button('camera-filter').textContent).toContain('No. 25');
+  await act(async () => section('takingLens').querySelector('.section-header button[title]')!
+    .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  await showTab('film');
   expect(button('overscan-carrier').textContent).toContain('Open carrier');
   expect(button('scanner-white').getAttribute('aria-checked')).toBe('true');
-  await act(async () => section().querySelector('.section-header button[title]')!
+  await act(async () => section('imaging').querySelector('.section-header button[title]')!
     .dispatchEvent(new MouseEvent('click', { bubbles: true })));
   const p = sessionStore.getState().sidecar.params;
   expect([p.cameraFilter, p.overscanCarrier, p.scannerWhiteCorrection, p.densityCurveGamma])
@@ -122,7 +125,7 @@ it('shows the Decode curve, sends its table, and resets to the identity', async 
 });
 
 it('shows the scan sharpening off by default, and files it under the print layer', async () => {
-  await act(async () => settingsStore.getState().set('parametersTab', 'postDev'));
+  await showTab('film');
   const scan = () => div.querySelector('[data-section=scan]') as HTMLElement;
   expect(scan()).not.toBeNull();
   expect(scan().textContent).toContain('Lab scanner & sharpening');
@@ -153,6 +156,7 @@ it('shows the scan sharpening off by default, and files it under the print layer
 });
 
 it('keeps the source highlights by default (H-3), and files the flag under shoot', async () => {
+  await showTab('film');
   // The product sends renormalize=false, so the visible toggle "keeps
   // highlights intact" starts checked -- the source is not dimmed by the halo.
   expect(button('halation-keep-highlights').getAttribute('aria-checked')).toBe('true');
@@ -166,6 +170,7 @@ it('keeps the source highlights by default (H-3), and files the flag under shoot
 });
 
 it('shows measured D-76 times for 135 Tri-X and disables the generic push while selected', async () => {
+  await showTab('film');
   expect(button('trix-d76-minutes')).toBeNull();
   await act(async () => setParams((p) => ({
     ...p, filmStock: 'kodak_tri_x_400', filmFrame: '135',

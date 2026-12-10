@@ -1,6 +1,6 @@
 // controls.tsx — the rails' building blocks (`Controls/*.swift`):
 // a collapsible section, the one slider (ScrubSlider), a toggle row, a pill
-// menu, a unit field and the Pre-Dev / Post-Dev switch.
+// menu, a unit field and the darkroom tabs.
 //
 // ScrubSlider semantics, as on the Mac: drag anywhere on the track; Alt for
 // ×0.25 sensitivity; Shift snaps to `snap`; double-click resets to `zero`; the
@@ -8,7 +8,7 @@
 // while dragging; `onCommit` on release.
 
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import { createContext, Fragment, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { clamp } from '@shared/params';
 import { settingsStore, useSettings } from '../state/settings';
 import { beginGesture } from '../state/session';
@@ -31,15 +31,29 @@ export interface SectionProps {
   unsupported?: string | null;
 }
 
+export const SoloSections = createContext<{
+  activeSection: string | null;
+  toggle(id: string): void;
+} | null>(null);
+
+export function useSectionState(id: string) {
+  const solo = useContext(SoloSections);
+  const savedCollapse = useSettings((s) => !!s.collapsedSections[id]);
+  return {
+    collapsed: solo ? solo.activeSection !== id : savedCollapse,
+    toggle: () => solo ? solo.toggle(id) : settingsStore.getState().toggleSection(id),
+  };
+}
+
 export function Section({ id, title, help, children, trailing, onReset, resetHelp, resetEnabled = true, menu, unsupported }: SectionProps) {
-  const collapsed = useSettings((s) => !!s.collapsedSections[id]);
+  const { collapsed, toggle } = useSectionState(id);
   return (
     <section className={'section' + (unsupported ? ' unsupported' : '')} data-section={id}>
       <div className="section-header">
-        <button className={'disclosure' + (collapsed ? ' closed' : '')} onClick={() => settingsStore.getState().toggleSection(id)} aria-label={title}>
+        <button className={'disclosure' + (collapsed ? ' closed' : '')} onClick={toggle} aria-label={title} aria-expanded={!collapsed}>
           <Disclosure />
         </button>
-        <span className="title" onDoubleClick={() => settingsStore.getState().toggleSection(id)}>
+        <span className="title" onDoubleClick={toggle}>
           {title}
         </span>
         {help && <HelpTip text={help} />}
@@ -423,11 +437,35 @@ export function NumberField(p: { value: number; decimals: number; onCommit: (v: 
 
 // ----------------------------------------------------------- SegmentedSwitch
 
-export function SegmentedSwitch<T extends string>(p: { options: { value: T; label: string; marked?: boolean; markHelp?: string }[]; value: T; onChange: (v: T) => void }) {
+export function SegmentedSwitch<T extends string>(p: {
+  id: string;
+  label: string;
+  options: { value: T; label: string; marked?: boolean; markHelp?: string }[];
+  value: T;
+  onChange: (v: T) => void;
+}) {
+  const tabs = useRef<HTMLDivElement>(null);
   return (
-    <div className="segmented" role="tablist">
-      {p.options.map((o) => (
-        <button key={o.value} className={o.value === p.value ? 'on' : ''} role="tab" aria-selected={o.value === p.value} onClick={() => p.onChange(o.value)}>
+    <div className="segmented" role="tablist" aria-label={p.label} ref={tabs}>
+      {p.options.map((o, index) => (
+        <button key={o.value} id={`${p.id}-${o.value}`} className={o.value === p.value ? 'on' : ''} role="tab"
+          aria-selected={o.value === p.value} aria-controls={`${p.id}-panel`} tabIndex={o.value === p.value ? 0 : -1}
+          onClick={() => p.onChange(o.value)}
+          onKeyDown={(event) => {
+            const last = p.options.length - 1;
+            let next: number;
+            switch (event.key) {
+              case 'ArrowLeft': next = index === 0 ? last : index - 1; break;
+              case 'ArrowRight': next = index === last ? 0 : index + 1; break;
+              case 'Home': next = 0; break;
+              case 'End': next = last; break;
+              default: return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            p.onChange(p.options[next]!.value);
+            tabs.current?.querySelectorAll('button')[next]?.focus();
+          }}>
           {o.label}
           {o.marked && <span className="mark" title={o.markHelp} />}
         </button>

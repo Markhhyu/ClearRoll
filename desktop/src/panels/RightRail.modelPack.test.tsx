@@ -25,7 +25,7 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('React', React);
   setLanguage('english');
-  settingsStore.setState({ collapsedSections: {}, parametersTab: 'postDev', settingsPage: 'general' });
+  settingsStore.setState({ collapsedSections: {}, parametersTab: 'masks', settingsPage: 'general' });
   sessionStore.setState({
     sidecar: structuredClone(newSidecar()),
     selection: null,

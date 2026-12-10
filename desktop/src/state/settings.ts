@@ -28,6 +28,8 @@ export const AI_EP_PREFERENCES: readonly AiEpPreference[] = ['auto', 'dml', 'cud
 export const AI_IDLE_TIMEOUT_OPTIONS: readonly number[] = [0, 30, 60, 120, 300, 600];
 
 export type InterfaceScale = 100 | 115 | 130;
+export type ParametersTab = 'preDev' | 'film' | 'postDev' | 'masks';
+const PARAMETERS_TABS: readonly ParametersTab[] = ['preDev', 'film', 'postDev', 'masks'];
 export const INTERFACE_SCALES: InterfaceScale[] = [100, 115, 130];
 export const PREVIEW_EDGES = [3840, 2560, 1920, 1080] as const;
 // Declared before loadSettings runs for the module's own store below: a
@@ -51,7 +53,8 @@ export interface Settings extends NewPhotoDefaults {
   decoupleEffects: boolean;
   recalculateEffectsAfterCrop: boolean;
   diBlueCompensation: boolean;
-  parametersTab: 'preDev' | 'postDev';
+  parametersTab: ParametersTab;
+  railSoloMode: boolean;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
   filmstripCollapsed: boolean;
@@ -116,6 +119,7 @@ export const SETTINGS_DEFAULT: Settings = {
   decoupleEffects: false,
   ...RENDER_PREFERENCES_DEFAULT,
   parametersTab: 'postDev',
+  railSoloMode: false,
   leftCollapsed: false,
   rightCollapsed: false,
   filmstripCollapsed: false,
@@ -170,7 +174,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     if (!INTERFACE_SCALES.includes(s.interfaceScale)) s.interfaceScale = SETTINGS_DEFAULT.interfaceScale;
     if (!(PREVIEW_EDGES as readonly number[]).includes(s.previewLongEdge)) s.previewLongEdge = SETTINGS_DEFAULT.previewLongEdge;
     if (!(['auto', 'srgb', 'display-p3'] as const).includes(s.previewGamut)) s.previewGamut = SETTINGS_DEFAULT.previewGamut;
-    if (s.parametersTab !== 'preDev') s.parametersTab = 'postDev';
+    if (!PARAMETERS_TABS.includes(s.parametersTab)) s.parametersTab = SETTINGS_DEFAULT.parametersTab;
     s.leftWidth = boundedPanelWidth('leftWidth', s.leftWidth);
     s.rightWidth = boundedPanelWidth('rightWidth', s.rightWidth);
     if (!Number.isInteger(s.filmEdgeBodySeed) || s.filmEdgeBodySeed < 0 || s.filmEdgeBodySeed > 2147483647) s.filmEdgeBodySeed = 0;
@@ -207,11 +211,17 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
 export interface SettingsStore extends Settings {
   set<K extends keyof Settings>(key: K, value: Settings[K]): void;
   toggleSection(key: string): void;
+  soloSections: Partial<Record<ParametersTab, string | null>>;
+  setSoloSection(tab: ParametersTab, section: string | null): void;
 }
 
 export function createSettingsStore(storage: Pick<Storage, 'getItem' | 'setItem'> | null): StoreApi<SettingsStore> {
   return createStore<SettingsStore>((set, get) => ({
     ...loadSettings(storage),
+    soloSections: {},
+    setSoloSection(tab, section) {
+      set({ soloSections: { ...get().soloSections, [tab]: section } });
+    },
     set(key, value) {
       if (key === 'leftWidth' || key === 'rightWidth') value = boundedPanelWidth(key, value as number) as Settings[typeof key];
       set({ [key]: value } as Partial<SettingsStore>);

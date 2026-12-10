@@ -20,7 +20,7 @@ import { RightRail } from './RightRail';
 // 1.3.4's Film Format rows for a film with no anti-halation layer (ParameterSections.swift).
 let root: Root, div: HTMLDivElement;
 async function mount(filmStock: string, decoupleEffects = false) {
-  settingsStore.setState({ collapsedSections: {}, parametersTab: 'preDev', decoupleEffects });
+  settingsStore.setState({ collapsedSections: {}, parametersTab: 'film', decoupleEffects });
   const sidecar = structuredClone(newSidecar());
   sidecar.params.filmStock = filmStock;
   sidecar.params.printStock = 'kodak_2383';

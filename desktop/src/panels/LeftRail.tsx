@@ -275,11 +275,13 @@ function ClipboardSection() {
 
 // --------------------------------------------------------------------- Film
 
-function showFilmControl(section: string) {
+function showFilmControl(section: 'camera' | 'development') {
   const settings = settingsStore.getState();
   settings.set('rightCollapsed', false);
-  settings.set('parametersTab', 'preDev');
-  if (settings.collapsedSections[section]) settings.toggleSection(section);
+  const tab = section === 'camera' ? 'preDev' : 'film';
+  settings.set('parametersTab', tab);
+  if (settings.railSoloMode) settings.setSoloSection(tab, section);
+  else if (settings.collapsedSections[section]) settings.toggleSection(section);
   requestAnimationFrame(() => document.querySelector(`[data-section="${section}"]`)?.scrollIntoView({ block: 'nearest' }));
 }
 

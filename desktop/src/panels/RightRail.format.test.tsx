@@ -18,7 +18,7 @@ const button = (id: string) => div.querySelector(`[data-testid=${id}]`) as HTMLB
 beforeEach(async () => {
   vi.useFakeTimers(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('React', React);
   setLanguage('english');
-  settingsStore.setState({ collapsedSections: {}, parametersTab: 'preDev', sideUnit: 'mm' });
+  settingsStore.setState({ collapsedSections: {}, parametersTab: 'film', sideUnit: 'mm' });
   sessionStore.setState({ sidecar: structuredClone(newSidecar()), selection: null, engineSession: null,
     latitude: { reply: null, failure: null, refusal: null, session: null, frame: null, stamp: null },
     gate: ALL_FEATURES, nativeSize: { width: 6, height: 4 }, batchExporting: false,

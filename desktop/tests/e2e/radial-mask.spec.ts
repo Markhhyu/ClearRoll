@@ -4,6 +4,7 @@ import type { sessionStore } from '../../src/state/session';
 test('draw, move, save and reopen a radial exposure mask', async ({ page }) => {
   await page.goto('/?open=');
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 30_000 });
+  await page.getByTestId('right-rail').getByRole('tab', { name: 'Masks & Frame', exact: true }).click();
   await page.getByTestId('local-add-radial').click();
   const overlay = page.getByTestId('radial-mask-overlay');
   const drag = async (x: number, y: number, toX: number, toY: number) => {

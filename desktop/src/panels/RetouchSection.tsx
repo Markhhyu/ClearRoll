@@ -3,7 +3,7 @@
 
 import { useEffect } from 'react';
 import type { RetouchOp } from '@shared/retouch';
-import { ScrubSlider, Section, ToggleRow } from '../controls/controls';
+import { ScrubSlider, Section, ToggleRow, useSectionState } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
 import { useI18n } from '../i18n';
 import { settingsStore, useSettings } from '../state/settings';
@@ -42,7 +42,7 @@ export function RetouchSection() {
   const noFilm = useSession((s) => s.sidecar.noFilm);
   const gateNoFilm = useSession((s) => s.gate.noFilm);
   const aiSmartModelPath = useSettings((s) => s.aiSmartModelPath);
-  const collapsed = useSettings((s) => !!s.collapsedSections.retouch);
+  const { collapsed } = useSectionState('retouch');
   useEffect(() => () => { setRetouchActive(false); }, [collapsed, canRetouch]);
   const smartReady = smartInstalled || Boolean(aiSmartModelPath.trim()) || Boolean(hello?.ai_runtime?.smart_worker_configured);
 
