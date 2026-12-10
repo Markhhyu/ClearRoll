@@ -367,6 +367,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
     - 拆解 `desktop/src/state/session.ts`（2,918 行 → `SessionRuntime` 类 + `hostLifecycle` / `renderScheduler` / `sidecarPersistence` / `pairController`）与 `desktop/src-tauri/src/packs.rs`（2,572 行 → `pack_validate` / `pack_install` / `pack_registry`）；
       - L1 校验、流式安装事务和已安装登记已分别落到 `packs/pack_validate.rs`、`pack_install.rs` 和 `pack_registry.rs`。Tauri 命令保持原接口，现有签名索引、拒绝、安装取消、精确版本固定与依赖卸载回归均通过。
     - 升级 `arch-check.mjs` 封堵 `panels/windows/canvas/export` 直连 `src/host/*` 与 `@tauri-apps/api/*`，正式接线 `desktop/src/app/commands.ts`；
+      - 桌面 HostPort 已补齐打开、半格打开/更新和重新解码的成像版本转发。适配器回归逐项核对 PV2 形参，`npm run check` 通过。
     - 重整 `desktop/src/styles/theme.css`（3,386 行 / 280 硬编码色值 / 222 浅色反补丁）为纯语义 Design Tokens，清理硬编码暗色泄漏。
   - `WP-2F-3` (`chore/decouple-modern-ui-ai-and-devex`)：
     - 将 6 个脚本依赖的共享资产（`StockCatalog.json`、`FilmCovers/`、`Resources/DI/`、`Licenses/`、图标 SVG、i18n JSON）迁至顶层 `assets/`，i18n 彻底收口为纯 JSON 单源（淘汰 Swift 正则抽取与散落 `tz()` 混写），正式解除 `modern_UI/` 硬耦合与清理废弃 `windows_UI/`；
