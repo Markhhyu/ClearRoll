@@ -1,4 +1,4 @@
-// ort_session.hpp -- dynamic ONNX Runtime DLL loader and multi-IO session wrapper.
+// ort_session.hpp -- dynamic ONNX Runtime loader and multi-IO session wrapper.
 #pragma once
 
 #include <chrono>
@@ -25,8 +25,7 @@ struct OrtDllInfo {
     std::vector<std::string> available_providers;
 };
 
-/// Process-wide dynamic loader for `onnxruntime.dll` (and co-located `DirectML.dll`).
-/// Safe across MinGW GCC and MSVC builds; never links directly against onnxruntime.lib.
+/// Process-wide dynamic loader for onnxruntime.dll (Windows) or libonnxruntime.so (Linux).
 class OrtDllLoader {
 public:
     static OrtDllLoader& instance();
@@ -166,9 +165,6 @@ private:
     int threads_ = 1;
     int device_id_ = 0;
     std::string model_utf8_;
-#ifdef _WIN32
-    std::wstring model_wide_;
-#endif
     Clock::time_point last_used_{};
 };
 
