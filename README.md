@@ -224,6 +224,10 @@ npm run dev          # tauri dev
 npm run package:win  # NSIS installer with a matching .sha256
 ```
 
+On Windows, the debug app can launch the CMake host from `build/windows/engine/host/`
+with resources from `build/windows/engine/resources/`. `CLEARROLL_HOST_DIR`
+still selects an explicitly staged host.
+
 Details: [engine/WINDOWS.md](engine/WINDOWS.md) for the host and its dependencies,
 [engine/LINUX_WINDOWS.md](engine/LINUX_WINDOWS.md) for the Linux and cross build,
 [desktop/docs/WINDOWS-INSTALLER.md](desktop/docs/WINDOWS-INSTALLER.md) for packaging.

@@ -1042,15 +1042,41 @@ fn platform_dir() -> &'static str {
     }
 }
 
-fn launch_in_dir(dir: &Path, origin: &str) -> Option<Launch> {
-    let program = host_binary_in(dir)?;
-    let resources = dir.join("engine");
+fn launch_with_resources(program: PathBuf, resources: PathBuf, origin: &str) -> Launch {
     let mut args = vec!["--resources".to_string(), resources.display().to_string()];
     if let Some(device) = env_first("CLEARROLL_HOST_DEVICE", "SPEKTRALAB_HOST_DEVICE") {
         args.push("--device".into());
         args.push(device);
     }
-    Some(Launch { program, args, mock: false, origin: origin.into() })
+    Launch { program, args, mock: false, origin: origin.into() }
+}
+
+fn launch_in_dir(dir: &Path, origin: &str) -> Option<Launch> {
+    Some(launch_with_resources(host_binary_in(dir)?, dir.join("engine"), origin))
+}
+
+fn checkout_launch(start: &Path, use_cmake_build: bool) -> Option<Launch> {
+    for checkout in start.ancestors() {
+        let build = checkout.join("build");
+        if use_cmake_build {
+            let engine = build.join("windows").join("engine");
+            let resources = engine.join("resources");
+            if resources.join("profiles").is_dir() && resources.join("vulkan").is_dir() {
+                let host_dir = engine.join("host");
+                let program = host_binary_in(&host_dir).or_else(|| {
+                    ["Debug", "RelWithDebInfo", "Release", "MinSizeRel"].into_iter()
+                        .find_map(|configuration| host_binary_in(&host_dir.join(configuration)))
+                });
+                if let Some(program) = program {
+                    return Some(launch_with_resources(program, resources, "checkout CMake build"));
+                }
+            }
+        }
+        if let Some(staged) = launch_in_dir(&build.join(platform_dir()), "checkout build/") {
+            return Some(staged);
+        }
+    }
+    None
 }
 
 /// Where the host is, in order:
@@ -1060,7 +1086,8 @@ fn launch_in_dir(dir: &Path, origin: &str) -> Option<Launch> {
 /// 2. `CLEARROLL_HOST_DIR` (or `SPEKTRALAB_HOST_DIR`) — a staged host directory (development).
 /// 3. The bundled sidecar: `clearroll-host[.exe]` beside the app's own
 ///    executable (Tauri `externalBin`), resources at `<resource_dir>/host/engine`.
-/// 4. A checkout's `build/host-<os>-x64/` above the executable (a dev build).
+/// 4. For a Windows debug app, a checkout's CMake host under `build/windows/engine/host/`.
+/// 5. A checkout's staged `build/host-<os>-x64/` above the executable.
 ///
 /// Only bundled resources are passed at launch. Content-pack versions are
 /// per-request inputs, so an active version cannot shadow a frame's pin.
@@ -1091,20 +1118,10 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
                 .resource_dir()
                 .map(|r| r.join("host").join("engine"))
                 .unwrap_or_else(|_| dir.join("engine"));
-            let mut args = vec!["--resources".to_string(), resources.display().to_string()];
-            if let Some(device) = env_first("CLEARROLL_HOST_DEVICE", "SPEKTRALAB_HOST_DEVICE") {
-                args.push("--device".into());
-                args.push(device);
-            }
-            return Ok(Launch { program, args, mock: false, origin: "bundled sidecar".into() });
+            return Ok(launch_with_resources(program, resources, "bundled sidecar"));
         }
-        // Development: walk up to a checkout that has staged the host.
-        let mut cur = Some(dir.as_path());
-        while let Some(d) = cur {
-            if let Some(l) = launch_in_dir(&d.join("build").join(platform_dir()), "checkout build/") {
-                return Ok(l);
-            }
-            cur = d.parent();
+        if let Some(launch) = checkout_launch(dir, cfg!(all(windows, debug_assertions))) {
+            return Ok(launch);
         }
     }
     Err(format!(
@@ -1116,6 +1133,37 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_checkout_uses_complete_cmake_build_before_staged_host() {
+        use std::fs::{create_dir_all, remove_dir_all, write};
+
+        let (root, _) = workspace();
+        let app_dir = root.join("desktop/src-tauri/target/debug");
+        let staged = root.join("build").join(platform_dir());
+        let engine = root.join("build/windows/engine");
+        let host_dir = engine.join("host");
+        let resources = engine.join("resources");
+        for dir in [&app_dir, &staged, &host_dir.join("Debug"), &resources.join("profiles")] {
+            create_dir_all(dir).unwrap();
+        }
+        let staged_host = staged.join(exe_name());
+        let multi_config_host = host_dir.join("Debug").join(exe_name());
+        let single_config_host = host_dir.join(exe_name());
+        write(&staged_host, []).unwrap();
+        write(&multi_config_host, []).unwrap();
+
+        assert_eq!(checkout_launch(&app_dir, true).unwrap().program, staged_host);
+        create_dir_all(resources.join("vulkan")).unwrap();
+        let launch = checkout_launch(&app_dir, true).unwrap();
+        assert_eq!(launch.program, multi_config_host);
+        assert_eq!(launch.args[0], "--resources");
+        assert_eq!(Path::new(&launch.args[1]), resources);
+        write(&single_config_host, []).unwrap();
+        assert_eq!(checkout_launch(&app_dir, true).unwrap().program, single_config_host);
+        assert_eq!(checkout_launch(&app_dir, false).unwrap().program, staged_host);
+        remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn classify_host_stderr_maps_current_and_legacy_prefixes() {

@@ -123,7 +123,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2E` | P2 | `[x] 评估完成` | 全帧缓存缩放基线与 ROI 可行性 | `test/full-view-roi-feasibility` | 2026-12-11 | 原尺寸平移 16 次画布绘制、0 次宿主渲染。ROI 节省 92% 以上，现有几何裁切超出 `1e-4` 像素门槛，保留全帧 |
 | `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate` | 2026-12-11 | NSIS 压缩对照差 23,811,312 B，现有 CLI/MCP 14 工具实测全过；原生迁移与替换验收待完成 |
 | `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport`、`refactor/l1-pack-boundaries`、`refactor/desktop-native-ports` | 2026-12-11 | RPC 传输、L1 包模块、界面端口及首个接线命令已验证。CTest 89/89、Rust 107、前端 934 项通过，严格分层守卫零违规 |
-| `WP-2F-3` | P2 | `[ ] 待开工` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | — | — | — |
+| `WP-2F-3` | P2 | `[~] 进行中` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | `feat/dev-cmake-host-discovery` | 2026-12-11 | Windows Debug 自动发现并启动 CMake 宿主，33 MP RAW 保存、导出和退出重开通过；资产、AI 运行时和热重载仍在推进 |
 | `WP-3A` | P3 | `[ ] 待开工` | 右侧 4 标签页暗房心智 + Solo Mode + 关灯 `L` + 裁切 `J` + 拍立得单图 UI | — | — | — |
 | `WP-3B` | P3 | `[ ] 待开工` | 锁胶片比相纸 + 印放试条 + 虚拟副本（Variants）+ 持久化快照 | — | — | — |
 | `WP-3C` | P3 | `[ ] 待开工` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | — | — | — |
@@ -378,6 +378,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
     - `inpaint_worker_main.cpp` 改为内存直接调用 `stable-diffusion.cpp` + `ggml-vulkan`（消除 `%TEMP%` 临时 PNG 落盘，Windows & Linux 通用 GPU 加速）；
     - 内容包签名索引（`pack_repository.rs`）支持任务描述与本地化文案元信息，新包 ID 零改前端代码即可识别；
     - `host.rs` Dev 模式自动发现 `build/windows/engine/host/` + Debug 模式 Shader 热重载（监听 `.slang/.comp` 自动重编重建 `VkPipeline`）。
+      - Windows Debug 应用已支持单配置及多配置 CMake 输出；日志确认两次启动均使用 `build/windows/engine/host/clearroll-host.exe` 和同次构建的资源。显式宿主优先，缺少 CMake 资源时仍可使用 staged 目录。Rust 108 项、Debug 33 MP 测试通过。
 - **验收门禁**：`agent/smoke.py`、`npm run check`、`cargo test --locked`、`ctest`、Windows NSIS 本地打包实测安装包体积显著下降且静默安装 + `host_hello.py` 全绿；`arch-check --strict` 0 违规。
 
 ---

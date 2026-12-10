@@ -712,22 +712,29 @@ async function main() {
       const exposure = 0.75;
       await record('Exposure changes pixels and writes TIFF', 'installed', async () => {
         await waitForIdleRender(page, opts.timeoutMs);
-        const edit = await page.evaluate(async ({ exposure, timeout }) => {
+        const { before, version } = await page.evaluate((ev) => {
           const bridge = globalThis.__CLEARROLL_TEST__;
           const before = bridge.sampleFrameStats();
           const version = bridge.getState().imageVersion;
-          bridge.setExposure(exposure);
-          await bridge.waitForRender(version, timeout);
-          return { before, after: bridge.sampleFrameStats() };
-        }, { exposure, timeout: opts.timeoutMs });
-        if (!edit.before || !edit.after || edit.after.meanLuma <= edit.before.meanLuma) {
-          throw new Error(`Exposure did not brighten the RAW preview: ${JSON.stringify(edit)}`);
-        }
+          bridge.setExposure(ev);
+          return { before, version };
+        }, exposure);
+        if (!before) throw new Error('The RAW had no pixels before editing.');
+        // A deferred detail frame can advance imageVersion while the edited
+        // preview is still queued. Wait for the actual exposure change.
+        const landed = await page.waitForFunction(({ version, meanLuma }) => {
+          const bridge = globalThis.__CLEARROLL_TEST__;
+          if (bridge.getState().imageVersion <= version) return false;
+          const pixels = bridge.sampleFrameStats();
+          return pixels && pixels.meanLuma > meanLuma + 0.001 ? pixels : false;
+        }, { version, meanLuma: before.meanLuma }, { timeout: opts.timeoutMs });
+        const after = await landed.jsonValue();
+        await landed.dispose();
         const result = await page.evaluate(
           (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'tiff', bitDepth: 16 }), exportDir,
         );
         if (result.kind !== 'written') throw new Error(`TIFF export failed: ${JSON.stringify(result)}`);
-        return { ...edit, width: result.width, height: result.height, bytes: checkImageMagic(result.path, 'tiff') };
+        return { before, after, width: result.width, height: result.height, bytes: checkImageMagic(result.path, 'tiff') };
       });
       await record('Close and reopen the packaged application', 'installed', async () => {
         const sidecarPath = await page.evaluate(
