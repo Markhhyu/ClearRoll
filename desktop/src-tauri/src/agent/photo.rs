@@ -1,5 +1,5 @@
 use super::Failure;
-use crate::{files, host, pairs};
+use crate::{files, frame_transport::FramePayload, host, pairs};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -44,6 +44,15 @@ impl PhotoHost {
     }
 
     pub(super) fn request(&self, method: &str, params: Value) -> Result<Value, Failure> {
+        self.request_payload(method, params)
+            .map(|(result, _)| result)
+    }
+
+    pub(super) fn request_payload(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<(Value, FramePayload), Failure> {
         let reply = self.runtime.block_on(self.manager.request(
             method,
             params,
@@ -52,7 +61,9 @@ impl PhotoHost {
             None,
         ));
         match reply {
-            Ok((header, _)) if header["ok"] == true => Ok(header["result"].clone()),
+            Ok((header, payload)) if header["ok"] == true => {
+                Ok((header["result"].clone(), payload))
+            }
             Ok((header, _)) => Err(Failure::failed(
                 header["error"]["message"]
                     .as_str()

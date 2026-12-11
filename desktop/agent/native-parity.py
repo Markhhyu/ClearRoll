@@ -13,7 +13,7 @@ from smoke import Lines, png
 
 
 TOOLS = {"schema": "get_schema", "stocks": "list_stocks", "recipes": "list_recipes"}
-MIGRATED = {*TOOLS.values(), "describe_image", "get_edit", "preview_image"}
+MIGRATED = {*TOOLS.values(), "describe_image", "get_edit", "preview_image", "analyze_image"}
 
 
 def save_json(path, value):
@@ -193,6 +193,17 @@ def run(exe, reference, host, resources, node, raw=None):
                 pinned["packs"] = {"film": stock_pin}
                 save_json(saved_path, pinned)
                 compare_preview(image, "pinned")
+                for target in [image, complete_pair] + ([source] if raw else []):
+                    arguments = {"path": str(target), "long_edge": 128}
+                    left_result, right_result = both("tools/call", {"name": "analyze_image", "arguments": arguments})
+                    analytics = []
+                    for reply in (left_result, right_result):
+                        assert not reply["result"]["isError"], reply
+                        body = json.loads(reply["result"]["content"][0]["text"])
+                        assert body["tier"] == "preview" and body["analytics"]["sampleCount"] > 100
+                        analytics.append(body["analytics"])
+                    equal_fields(*analytics, at=f"analytics/{target.name}")
+                    equal_fields(cli(native, "analyze", str(target), "--long-edge", "128")["analytics"], analytics[0])
                 a, b = both("tools/call", {"name": "preview_image", "arguments": {"path": str(image), "long_edge": 64}})
                 assert not a["result"]["isError"] and not b["result"]["isError"], (a, b)
                 assert a["result"]["content"][1] == b["result"]["content"][1]
@@ -224,8 +235,9 @@ def run(exe, reference, host, resources, node, raw=None):
                 left.stop()
                 right.stop()
         assert all(hashlib.sha256(path.read_bytes()).hexdigest() == digest for path, digest in hashes.items())
-        print(f"Rust/Node parity: 6 CLI/MCP tools, {len(photos)} read fixtures, "
-              "JPEG bytes, L1 pins, legacy recipes and sidecars, workspace lease, live revocation and source protection PASS")
+        print(f"Rust/Node parity: {len(MIGRATED)} CLI/MCP tools, {len(photos)} read fixtures, "
+              "JPEG bytes, pixel statistics, L1 pins, legacy recipes and sidecars, workspace lease, "
+              "live revocation and source protection PASS")
 
 
 if __name__ == "__main__":
