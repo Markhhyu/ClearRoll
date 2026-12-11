@@ -39,16 +39,70 @@ fn brush(raw: &Value) -> Vec<Value> {
         .collect()
 }
 
+fn kind(value: &Value) -> Option<&str> {
+    value.as_str().filter(|kind| {
+        CONTRACT["maskKinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == *kind)
+    })
+}
+
+fn set_shape_coordinates(out: &mut Value, raw: &Value) {
+    for (key, default) in [
+        ("x0", 0.5),
+        ("x1", 0.5),
+        ("y0", 0.0),
+        ("y1", 1.0),
+        ("cx", 0.5),
+        ("cy", 0.5),
+    ] {
+        out[key] = json!(number(&raw[key], default).clamp(-1.0, 2.0));
+    }
+}
+
+fn set_optional_range(out: &mut Value, raw: &Value, key: &str, min: f64, max: f64) {
+    if let Some(value) = raw[key].as_f64() {
+        out[key] = json!(value.clamp(min, max));
+    }
+}
+
+fn components(raw: &[Value]) -> Vec<Value> {
+    raw.iter()
+        .filter_map(|saved| {
+            let kind = kind(&saved["kind"])?;
+            let op = saved["op"]
+                .as_str()
+                .filter(|op| matches!(*op, "union" | "intersect" | "subtract"))?;
+            let mut shape = json!({
+                "kind": kind,
+                "op": op,
+                "radius": number(&saved["radius"], 0.3).clamp(0.02, 2.0),
+                "feather": number(&saved["feather"], 0.15).clamp(0.0, 2.0),
+            });
+            set_shape_coordinates(&mut shape, saved);
+            set_optional_range(&mut shape, saved, "radiusY", 0.02, 2.0);
+            set_optional_range(&mut shape, saved, "angle", -180.0, 180.0);
+            if saved["invert"] == true {
+                shape["invert"] = json!(true);
+            }
+            if matches!(kind, "brush" | "subject") {
+                let strokes = brush(&saved["strokes"]);
+                if !strokes.is_empty() {
+                    shape["strokes"] = json!(strokes);
+                }
+            }
+            Some(shape)
+        })
+        .take(4)
+        .collect()
+}
+
 pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
     let mut layers = Vec::new();
     for sidecar in raw.as_array().into_iter().flatten() {
-        let Some(kind) = sidecar["kind"].as_str().filter(|kind| {
-            CONTRACT["maskKinds"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|v| v == *kind)
-        }) else {
+        let Some(kind) = kind(&sidecar["kind"]) else {
             continue;
         };
         let id = sidecar["id"]
@@ -62,16 +116,30 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
             });
         *next = next.saturating_add(1); // createLocalAdjustment also advances the identifier.
         let mut layer = json!({"id": id, "kind": kind, "invert": sidecar["invert"] == true});
-        for (key, default) in [
-            ("x0", 0.5),
-            ("x1", 0.5),
-            ("y0", 0.0),
-            ("y1", 1.0),
-            ("cx", 0.5),
-            ("cy", 0.5),
-        ] {
-            layer[key] = json!(number(&sidecar[key], default).clamp(-1.0, 2.0));
+        if let Some(name) = sidecar["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            let name: String = name
+                .chars()
+                .scan(0, |len, ch| {
+                    *len += ch.len_utf16();
+                    (*len <= 64).then_some(ch)
+                })
+                .collect();
+            layer["name"] = json!(name);
         }
+        if sidecar["enabled"].is_boolean() {
+            layer["enabled"] = sidecar["enabled"].clone();
+        }
+        if let Some(shapes) = sidecar["components"]
+            .as_array()
+            .filter(|shapes| !shapes.is_empty())
+        {
+            layer["components"] = json!(components(shapes));
+        }
+        set_shape_coordinates(&mut layer, sidecar);
         let (min, max) = if kind == "brush" {
             (0.0005, 0.3)
         } else {
@@ -102,9 +170,7 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
             ("colorTolerance", 0.0, 180.0),
             ("colorSaturation", 0.0, 1.0),
         ] {
-            if let Some(value) = sidecar[key].as_f64() {
-                layer[key] = json!(value.clamp(min, max));
-            }
+            set_optional_range(&mut layer, sidecar, key, min, max);
         }
         if kind == "brush"
             || kind == "subject" && sidecar["strokes"].as_array().is_some_and(|s| !s.is_empty())
@@ -137,4 +203,33 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
         }
     }
     json!(layers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_saved_mask_names_visibility_and_components() {
+        let raw = json!([{
+            "id": "local-7", "kind": "radial", "name": "  草地  ", "enabled": false,
+            "components": [
+                {"kind": "radial", "op": "subtract", "cx": 0.8, "radius": 4, "invert": true},
+                {"kind": "linear", "op": "unsupported"},
+                {"kind": "brush", "op": "union", "strokes": [{"points": [[0.2, 0.6]]}]}
+            ],
+        }]);
+        let mut next = 1;
+        let saved = decode(&raw, &mut next);
+        let layer = &saved[0];
+        assert_eq!(layer["name"], "草地");
+        assert_eq!(layer["enabled"], false);
+        let components = layer["components"].as_array().unwrap();
+        assert_eq!(components.len(), 2);
+        assert_eq!(components[0]["op"], "subtract");
+        assert_eq!(components[0]["radius"].as_f64(), Some(2.0));
+        assert_eq!(components[0]["invert"], true);
+        assert_eq!(components[1]["strokes"][0]["points"], json!([[0.2, 0.6]]));
+        assert_eq!(decode(&saved, &mut next), saved);
+    }
 }
