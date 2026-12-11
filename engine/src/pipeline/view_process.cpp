@@ -183,7 +183,12 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(device_output&&(!req.rgba16||req.output_channels!=4||req.proof_long_edge)){error="view: device output requires RGBA16";return false;}
         if(!req.adjustments.is_object()||!req.geometry.is_object()){error="view: adjustments and geometry must be objects";return false;}
         if(req.local_layers.size()>16){error="view: local_layers supports at most 16 layers";return false;}
-        const Json& a=req.adjustments;std::array<float,32> u{};
+        // 64 floats: 0..31 are the pre-WP-3D block in its original order, 32..55
+        // the eight-band mixer in band-major order, 56..63 reserved zeros. The
+        // mixer half is what keeps an all-zero mixer bit-exact: the kernel's
+        // early-out reads exactly these 24 values (LAYER2_SETTINGS_FLOATS in
+        // adjustments.ts is the same layout).
+        const Json& a=req.adjustments;std::array<float,64> u{};
         using namespace param_schema::layer2;
         u[0]=a.at("enabled").as_bool(enabled)?1.f:0.f;
         double t=number(a,temperature)/100,g=number(a,tint)/100;
@@ -199,6 +204,19 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         for(size_t z=0;z<4;++z){const Json& q=a.at("colorBalance").at(zones[z]);double hue=number(q,"hue",0,-360,360)*pi/180,s=number(q,"saturation",0,-1,1)*.25;
             for(size_t c=0;c<3;++c)u[16+z*3+c]=float(std::cos(hue-2*pi*c/3)*s);
             u[28+z]=float(number(q,"luminance",0,-1,1)*.25);
+        }
+        // The mixer, clamped to +-HSL_RANGE and split by 100 into -1..1, matching
+        // `hslUniformValues` in adjustments.ts. An absent, short or malformed
+        // band list reads as zero, so a document written before WP-3D keeps the
+        // kernel's bypass instead of failing the request.
+        const Json& hsl=a.at("hsl");
+        const char* hslChannels[]={"hue","sat","lum"};
+        for(size_t band=0;band<8;++band){
+            for(size_t channel=0;channel<3;++channel){
+                const auto& list=hsl.at(hslChannels[channel]).items();
+                const double value=band<list.size()?list[band].as_double(0.0):0.0;
+                u[32+band*3+channel]=std::isfinite(value)?float(std::clamp(value,-100.0,100.0)/100.0):0.0f;
+            }
         }
         std::array<float,1280> table{};const char* channels[]={"rgb","luma","red","green","blue"};
         for(size_t row=0;row<5;++row){auto p=points(a.at("curves").at(channels[row]));

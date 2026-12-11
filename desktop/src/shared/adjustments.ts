@@ -38,6 +38,65 @@ export type CurveChannel = 'rgb' | 'luma' | 'red' | 'green' | 'blue';
 export const CURVE_CHANNELS: CurveChannel[] = ['rgb', 'luma', 'red', 'green', 'blue'];
 export type CurveSet = Record<CurveChannel, Curve>;
 
+// ------------------------------------------------------------- HSL mixer
+//
+// WP-3D Layer 2 hue-band mixer: eight named hue bands, each with an
+// independent hue rotation, saturation and luminance offset in percent. The
+// wire shape is `adjustments.hsl = { hue, sat, lum }`, three `-100…100` arrays
+// in band order below; a missing array, slot or whole mixer reads as zero.
+//
+// The band order *is* the uniform order: `settings[32 + band * 3 + {0,1,2}]`
+// in `layer2Settings`. Placement of the mixer in the kernel's step order and
+// the Oklch window live in the single source
+// (`engine/src/shaders/shared/layer2_linear.slang`); this module owns the wire
+// values, the clamping and the uniform slots, so kernel and client cannot
+// drift apart. `layer2Tone` below is still the port of the pre-mixer steps: an
+// all-zero mixer is a no-op there, which is what keeps old documents exact.
+
+/** The eight hue bands, in uniform order. Renaming or reordering a band moves
+ *  every stored mixer value, so this list is a wire contract, not a UI label. */
+export const HSL_BANDS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'magenta'] as const;
+export type HslBand = (typeof HSL_BANDS)[number];
+/** Eight bands × three channels is the 24 floats the kernel reads. */
+export const HSL_BAND_COUNT = HSL_BANDS.length;
+/** Wire range of every mixer value, in percent (`-HSL_RANGE…HSL_RANGE`). */
+export const HSL_RANGE = 100;
+
+/**
+ * The wire mixer. Every array is exactly {@link HSL_BAND_COUNT} long after
+ * decoding (`normalizeHsl`): missing slots are 0 and extra ones are dropped.
+ * All 24 zeros is the bypass, and it is what documents written before the
+ * mixer existed decode to.
+ */
+export interface HslMix {
+  hue: number[];
+  sat: number[];
+  lum: number[];
+}
+
+/** A fresh all-zero mixer: the default, and the state an old document keeps. */
+export function hslNeutral(): HslMix {
+  return { hue: hslBands(), sat: hslBands(), lum: hslBands() };
+}
+
+function hslBands(): number[] {
+  return new Array<number>(HSL_BAND_COUNT).fill(0);
+}
+
+const hslBandList = (values: unknown): unknown[] => (Array.isArray(values) ? values : []);
+
+const hslBandsNeutral = (values: unknown): boolean => !Array.isArray(values) || values.every((v) => v === 0);
+
+/**
+ * True when the mixer is absent or every one of its 24 values is zero — the
+ * state that must stay bit-exact for older documents. An absent mixer has to
+ * read as neutral: presets and sidecars written before WP-3D carry no `hsl`,
+ * and a preset applies its adjustments wholesale.
+ */
+export function hslIsNeutral(hsl: HslMix | null | undefined): boolean {
+  return !hsl || (hslBandsNeutral(hsl.hue) && hslBandsNeutral(hsl.sat) && hslBandsNeutral(hsl.lum));
+}
+
 export interface Adjustments {
   enabled: boolean;
   temperature: number;
@@ -50,6 +109,8 @@ export interface Adjustments {
   shadows: number;
   blackPoint: number;
   whitePoint: number;
+  /** WP-3D hue-band mixer; eight bands of `-100…100`, zeros = bypass. */
+  hsl: HslMix;
   curves: CurveSet;
   colorBalance: ColorBalance;
   vignette: Vignette;
@@ -73,6 +134,7 @@ export const CURVES_IDENTITY: CurveSet = {
 };
 export const ADJUSTMENTS_DEFAULT: Adjustments = {
   ...LAYER2_DEFAULTS,
+  hsl: hslNeutral(),
   curves: CURVES_IDENTITY,
   colorBalance: { master: ZONE, shadows: ZONE, midtones: ZONE, highlights: ZONE },
   vignette: { amount: 0, midpoint: 50 },
@@ -96,6 +158,7 @@ export function isNeutral(a: Adjustments): boolean {
     a.shadows === 0 &&
     a.blackPoint === 0 &&
     a.whitePoint === 0 &&
+    hslIsNeutral(a.hsl) &&
     curvesIdentity(a.curves) &&
     zoneNeutral(a.colorBalance.master) &&
     zoneNeutral(a.colorBalance.shadows) &&
@@ -225,6 +288,9 @@ export interface Layer2Uniforms {
   cbMidtones: [number, number, number];
   cbHighlights: [number, number, number];
   cbLum: [number, number, number, number];
+  /** 24 mixer values in uniform order: `hsl[band * 3 + {0,1,2}]` is hue,
+   *  sat, lum of `HSL_BANDS[band]`, each `/ 100`. */
+  hsl: number[];
   vignetteAmount: number;
   vignetteMidpoint: number;
   midGrey: number;
@@ -236,6 +302,45 @@ function zoneOffset(z: ColorZone): [number, number, number] {
   const h = (z.hue * Math.PI) / 180;
   const s = z.saturation * 0.25;
   return [Math.cos(h) * s, Math.cos(h - (2 * Math.PI) / 3) * s, Math.cos(h + (2 * Math.PI) / 3) * s];
+}
+
+const hslValue = (values: unknown, band: number): number => {
+  const source = hslBandList(values);
+  return clamp(num(source[band], 0), -HSL_RANGE, HSL_RANGE) / HSL_RANGE;
+};
+
+/**
+ * The mixer as the kernel reads it: 24 band-major values in `-1…1`. Missing
+ * or malformed input yields zeros, so an old document's block is all zero even
+ * though its `adjustments` never had an `hsl` key.
+ */
+export function hslUniformValues(hsl: HslMix | null | undefined): number[] {
+  const out = new Array<number>(HSL_BAND_COUNT * 3).fill(0);
+  for (let band = 0; band < HSL_BAND_COUNT; band++) {
+    out[band * 3] = hslValue(hsl?.hue, band);
+    out[band * 3 + 1] = hslValue(hsl?.sat, band);
+    out[band * 3 + 2] = hslValue(hsl?.lum, band);
+  }
+  return out;
+}
+
+/**
+ * One wire band list → exactly {@link HSL_BAND_COUNT} values in
+ * `-HSL_RANGE…HSL_RANGE`. Missing slots read as 0 and extra ones are dropped,
+ * so a short, long or malformed array can never shift a band into another
+ * hue or leak a non-finite value into the uniform block.
+ */
+export function normalizeHslBands(values: unknown): number[] {
+  const source = hslBandList(values);
+  const out = new Array<number>(HSL_BAND_COUNT);
+  for (let i = 0; i < HSL_BAND_COUNT; i++) out[i] = clamp(num(source[i], 0), -HSL_RANGE, HSL_RANGE);
+  return out;
+}
+
+/** The whole wire mixer, clamped and padded; absent or junk decodes to zeros. */
+export function normalizeHsl(value: unknown): HslMix {
+  const o = obj(value);
+  return { hue: normalizeHslBands(o.hue), sat: normalizeHslBands(o.sat), lum: normalizeHslBands(o.lum) };
 }
 
 /**
@@ -262,12 +367,44 @@ export function layer2Uniforms(a: Adjustments, midGrey = SRGB_MID_GREY): Layer2U
     cbMidtones: zoneOffset(cb.midtones),
     cbHighlights: zoneOffset(cb.highlights),
     cbLum: [cb.master.luminance * 0.25, cb.shadows.luminance * 0.25, cb.midtones.luminance * 0.25, cb.highlights.luminance * 0.25],
+    hsl: hslUniformValues(a.hsl),
     vignetteAmount: a.vignette.amount / 100,
     vignetteMidpoint: a.vignette.midpoint / 100,
     midGrey,
     curvesActive: !curvesIdentity(a.curves),
     enabled: a.enabled,
   };
+}
+
+/** Floats in one Layer 2 settings block. */
+export const LAYER2_SETTINGS_FLOATS = 64;
+/** Where the 24 mixer values start inside that block. */
+export const LAYER2_HSL_OFFSET = 32;
+/** First reserved float after the mixer (`settings[56…63]` stay zero). */
+export const LAYER2_RESERVED_OFFSET = 56;
+
+/**
+ * The settings block the Layer 2 compute kernels read — the WebGPU live grade
+ * (`spk_view_grade_linear.wgsl`) and the host's `layer2_linear.slang`.
+ *
+ *  0…31  the pre-WP-3D block in its original order, so an all-zero mixer
+ *        reproduces the old floats exactly;
+ * 32…55  the mixer: `settings[32 + band * 3 + {0,1,2}]` = hue, sat, lum of
+ *        `HSL_BANDS[band]`, each `/ 100` (`-1…1`);
+ * 56…63  reserved zeros, kept at 0 so a later mixer channel can join without
+ *        moving the block again.
+ */
+export function layer2Settings(a: Adjustments, midGrey = SRGB_MID_GREY): Float32Array {
+  const u = layer2Uniforms(a, midGrey);
+  const out = new Float32Array(LAYER2_SETTINGS_FLOATS);
+  out.set([
+    +u.enabled, ...u.wbGain, u.exposureGain, u.contrast, u.brightness, u.saturation,
+    u.highlights, u.shadows, u.blackPoint, u.whitePoint, 0, u.vignetteAmount,
+    u.vignetteMidpoint, +u.curvesActive, ...u.cbMaster, ...u.cbShadows, ...u.cbMidtones,
+    ...u.cbHighlights, ...u.cbLum,
+  ]);
+  out.set(u.hsl, LAYER2_HSL_OFFSET);
+  return out;
 }
 
 const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -453,6 +590,7 @@ export function decodeAdjustments(raw: unknown): Adjustments {
     shadows: num(o.shadows, d.shadows),
     blackPoint: num(o.blackPoint, d.blackPoint),
     whitePoint: num(o.whitePoint, d.whitePoint),
+    hsl: normalizeHsl(o.hsl),
     curves: {
       rgb: decodeCurve(c.rgb),
       luma: decodeCurve(c.luma),

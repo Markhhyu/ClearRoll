@@ -466,6 +466,22 @@ from the baked colour-space primaries, not merely different profile labels.
 `params` is a complete engine parameter snapshot in the existing flat wire
 format, including the enabled feature gate. `adjustments` and `geometry` use
 the desktop sidecar schema (camelCase); omitted fields receive neutral defaults.
+
+Layer 2's settings block is 64 floats on the wire as of the 8-band HSL mixer:
+`0..31` keep their previous meaning, `32 + band*3 + {0, 1, 2}` carry that
+band's hue, saturation and luminance (each a UI value in `-100..100` divided by
+100), and `56..63` are reserved zero. The bands are, in order, red, orange,
+yellow, green, cyan, blue, purple and magenta. `adjustments.hsl` supplies them
+as `{ hue: number[8], sat: number[8], lum: number[8] }`; a missing array, a
+wrong length or a non-finite entry reads as zero, never as an error. With all
+24 values zero the mixer does not run at all, so the pixels are bit-identical to
+the kernel before it existed. Bands are weighted by OkLch chroma: at or below
+0.01 the mixer is skipped outright and 0.01..0.02 fades the weights in, so a
+neutral pixel is returned untouched (bit for bit) by every band, while a
+saturated colour keeps its full weight. A cast that the film and paper genuinely
+push past 0.01 is treated as colour, which is what the mask of a hue band should
+do. When a pixel's bands cancel out, the original value is returned as well
+instead of a round-tripped one.
 `format` is `jpeg`, `png`, `tiff8` or `tiff16`. A session can be omitted if
 `source_path` is supplied; the host decodes and opens one private session,
 exports without a preview, and releases it on success, cancellation or error.

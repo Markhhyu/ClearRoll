@@ -8,6 +8,7 @@ import { type Adjustments, type ColorZone, type CurveChannel, CURVE_CHANNELS } f
 import { CurveEditor } from '../../CurveEditor';
 import { HueWheel } from '../../HueWheel';
 import { CHANNEL_LABEL } from '../curveChannels';
+import { HslMixerSection } from './HslMixerSection';
 
 export function GradeTab() {
   return (
@@ -17,6 +18,7 @@ export function GradeTab() {
       <GradePresets />
       <CurveSection />
       <ColorBalanceSection />
+      <HslMixerSection />
     </>
   );
 }

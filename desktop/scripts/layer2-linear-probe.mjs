@@ -62,13 +62,24 @@ function makeLayer(kind, mixed) {
 }
 
 function fixtures() {
-  const neutral = Array.from({ length: 32 }, () => 0);
-  neutral.splice(0, 8, 1, 1, 1, 1, 1, 0, 0, 1);
+  // One Layer 2 settings block, the same 64 floats the kernel reads: 0…31 the
+  // pre-WP-3D settings, 32…55 the WP-3D hue mixer (`32 + band * 3 + {0,1,2}` =
+  // hue, sat, lum, each / 100) and 56…63 reserved zeros. Must match
+  // `layer2Settings()` in desktop/src/shared/adjustments.ts.
+  const settings = values => [...values, ...Array(64 - values.length).fill(0)];
+  const neutral = settings([1, 1, 1, 1, 1, 0, 0, 1]);
   const exposure = [...neutral];
   exposure[4] = 0.5;
-  const combined = [1, 1.1, 0.95, 1.05, 0.8, 0.4, 0.2, 1.2, 0.2, -0.1, 0.03, -0.05,
+  const combined = settings([1, 1.1, 0.95, 1.05, 0.8, 0.4, 0.2, 1.2, 0.2, -0.1, 0.03, -0.05,
     0, -0.2, 0.5, 1, 0.01, -0.01, 0.02, 0.03, -0.01, 0.02, 0.01, 0.02,
-    0.03, 0.04, 0.01, -0.02, -0.01, 0.03, 0.02, 0.01];
+    0.03, 0.04, 0.01, -0.02, -0.01, 0.03, 0.02, 0.01]);
+  // WP-3D band isolation: changing one band's chroma and another's hue, with
+  // every other band zero, so a value landing on the wrong band — or a mixer
+  // that does not run at all — moves a pixel this case would otherwise leave
+  // alone. Green is `HSL_BANDS[3]`, orange `HSL_BANDS[1]`.
+  const hsl = [...neutral];
+  hsl[32 + 3 * 3 + 1] = -1; // green saturation -100 %
+  hsl[32 + 1 * 3 + 0] = 0.5; // orange hue +50 %
   return [
     { name: 'neutral', settings: neutral, layers: [] },
     { name: 'exposure', settings: exposure, layers: [] },
@@ -78,6 +89,7 @@ function fixtures() {
       layers: makeLayer(kind, false),
     })),
     { name: 'combined', settings: combined, layers: [0, 1, 2, 3].flatMap(kind => makeLayer(kind, true)) },
+    { name: 'hsl', settings: hsl, layers: [] },
   ];
 }
 

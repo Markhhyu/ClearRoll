@@ -197,6 +197,18 @@ python engine/tools/bake_layer2.py --slangc <slangc 路径> --check
 
 `spk_local_grade_parity` 的八组夹具覆盖不透明度、亮度/颜色窗口、局部黑白、布尔组件（并/交/差）、清晰度 ±，全部 `< 1e-4`（实测最差 `1.07e-6`）。`spk_host_local_adjust` 另外断言：并/交/差在左中右三点的权重、组件上限 4 个、清晰度 +100% 把一像素棋盘的反差从 0.200 抬到 0.397、−100% 压到 0.003、蒙版外逐位不变。改了 `layer2_linear.slang` 必须重烘焙；`spk_clarity_grid`、`spk_view_local_linear` 与 `spk_view_grade_linear` 都来自同一份源。
 
+### WP-3D 8 段 HSL 混色器
+
+HSL 混色器是 PV2 Layer 2 的调色步骤，接在色彩平衡之后、曲线之前。settings 从 32 float 扩到 64：`32 + band*3 + {hue, sat, lum}`，波段顺序 red/orange/yellow/green/cyan/blue/purple/magenta，值域 -100..100 除以 100；`56..63` 保留。线协议是 `adjustments.hsl = { hue[8], sat[8], lum[8] }`。
+
+```powershell
+ctest --test-dir build/windows -R "spk_vulkan_hsl_mixer|spk_host_local_adjust" --output-on-failure
+node desktop/scripts/layer2-vulkan-check.mjs --host build\wp3d-spike\engine\host\clearroll-host.exe `
+  --shaders build\wp3d-spike\engine\host\layer2-spike
+cd desktop && npx playwright test tests/e2e/hsl-mixer.spec.ts
+```
+
+判据：全零混色器必须与关闭状态**逐字节相同**（GPU A/B 49152 B 两次均等，且与改造前内核一致）；真中性灰在 8 段 × hue/sat/lum × ±100 共 48 组推力下逐位不变；绿段 sat=-100 时橙块与蓝块 0/768，橙段 hue=+50 时绿块与蓝块 0/768；命中块按数千码变化。混色器对 chroma ≤ 0.01 的像素直接短路、0.01–0.02 渐入——片基与配方把最暗几级真的染到 0.0109–0.0204 时，它们算彩色，会响应 yellow/green/cyan，这是设计而不是泄漏。
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
 

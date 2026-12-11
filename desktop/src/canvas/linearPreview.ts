@@ -1,4 +1,4 @@
-import { type Adjustments, curveTables, layer2Uniforms } from '@shared/adjustments';
+import { type Adjustments, LAYER2_SETTINGS_FLOATS, curveTables, layer2Settings } from '@shared/adjustments';
 import type { DisplaySpace } from '@shared/protocol';
 import type { LinearPreviewInput, LinearSize as Size } from '@shared/linearViewport';
 import gamutShader from './shaders/spk_view_gamut_linear.wgsl?raw';
@@ -34,16 +34,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     vec4<u32>(encode(source[base]), encode(source[base + 1]), encode(source[base + 2]), 65535u));
 }
 `;
-
-function gradeSettings(a: Adjustments): Float32Array {
-  const u = layer2Uniforms(a, 0.18);
-  return new Float32Array([
-    +u.enabled, ...u.wbGain, u.exposureGain, u.contrast, u.brightness, u.saturation,
-    u.highlights, u.shadows, u.blackPoint, u.whitePoint, 0, u.vignetteAmount,
-    u.vignetteMidpoint, +u.curvesActive, ...u.cbMaster, ...u.cbShadows, ...u.cbMidtones,
-    ...u.cbHighlights, ...u.cbLum,
-  ]);
-}
 
 interface Dispatch {
   pipeline: GpuComputePipelineLike;
@@ -107,7 +97,9 @@ export class LinearPreview {
           groups: Math.ceil(size.width * size.height / 256),
         });
       };
-      this.settings = buffer(32 * 4);
+      // The block is `layer2Settings`' to size: never allocate a byte count
+      // here, or a kernel that grows the layout would silently overrun it.
+      this.settings = buffer(LAYER2_SETTINGS_FLOATS * 4);
       this.curves = buffer(5 * 256 * 4);
       const { width, height } = input;
       dispatch(gradeShader, input, {
@@ -206,7 +198,7 @@ export class LinearPreview {
 
   encode(encoder: GpuCommandEncoderLike, adjustments: Adjustments): void {
     if (!encoder.beginComputePass) throw new Error('WebGPU compute pass is unavailable');
-    this.device.queue.writeBuffer(this.settings, 0, gradeSettings(adjustments));
+    this.device.queue.writeBuffer(this.settings, 0, layer2Settings(adjustments, 0.18));
     if (this.curveSource !== adjustments.curves) {
       this.device.queue.writeBuffer(this.curves, 0, curveTables(adjustments.curves));
       this.curveSource = adjustments.curves;
