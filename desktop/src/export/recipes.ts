@@ -5,7 +5,7 @@
 import { TARGET_COLOR_SPACES } from '@shared/params.generated';
 import type { OutputFormat, TargetColorSpace } from '@shared/protocol';
 
-export type ExportFormat = 'jpeg' | 'png' | 'tiff' | 'di';
+export type ExportFormat = 'jpeg' | 'png' | 'tiff' | 'di' | 'webp';
 export type ExportSpace = TargetColorSpace;
 export const EXPORT_SPACES = TARGET_COLOR_SPACES.map(({ value, label }) => ({ value, label }));
 export type NameToken = 'originalName' | 'filmStock' | 'printStock' | 'date';
@@ -55,11 +55,11 @@ export const DEFAULT_RECIPES: ExportRecipe[] = [
   { id: 'di', name: 'HDR — Cineon DI (wide latitude)', format: 'di', bitDepth: 16, colorSpace: 'display-p3', quality: 100, longEdge: 0, instantFrame: false, folder: { kind: 'besideOriginal' }, subfolder: '_prints', existing: 'addSuffix', naming: naming() },
 ];
 
-export const extensionOf = (r: ExportRecipe) => (r.format === 'jpeg' ? 'jpg' : r.format === 'png' ? 'png' : 'tif');
+export const extensionOf = (r: ExportRecipe) => (r.format === 'jpeg' ? 'jpg' : r.format === 'tiff' || r.format === 'di' ? 'tif' : r.format);
 
 /** The host's `format` for a recipe. The legacy `png` name still means 8 bit. */
 export function hostFormat(r: ExportRecipe): OutputFormat {
-  if (r.format === 'jpeg') return 'jpeg';
+  if (r.format === 'jpeg' || r.format === 'webp') return r.format;
   if (r.format === 'png') return r.bitDepth === 16 ? 'png16' : 'png';
   return r.bitDepth === 8 ? 'tiff8' : 'tiff16';
 }
@@ -128,6 +128,7 @@ export function decodeRecipes(raw: unknown): ExportRecipe[] {
     out.push({
       ...base,
       ...o,
+      ...(o.format === 'webp' ? { bitDepth: 8 } as const : {}),
       id: typeof o.id === 'string' ? o.id : `r${out.length}`,
       ...(o.tiffCompression !== undefined ? { tiffCompression: o.tiffCompression === 'lzw' || o.tiffCompression === 'deflate' ? o.tiffCompression : 'none' } : {}),
       ...(o.embedsPreview !== undefined ? { embedsPreview: o.embedsPreview === true } : {}),

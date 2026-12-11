@@ -11,6 +11,8 @@
 #include <jpeglib.h>
 #include <jerror.h>
 #include <png.h>
+#include <webp/encode.h>
+#include <webp/mux.h>
 #include "stb_image_write.h"
 
 namespace spkhost {
@@ -147,6 +149,75 @@ bool png_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h, unsigned dept
     return true;
 }
 
+bool webp_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h,
+             const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+             const uint8_t* alpha) {
+    if (!rgb || !w || !h || w > WEBP_MAX_DIMENSION || h > WEBP_MAX_DIMENSION) {
+        error = "WebP requires image dimensions from 1 to 16383 pixels";
+        return false;
+    }
+    WebPConfig config{};
+    WebPPicture picture{};
+    if (!WebPConfigInit(&config) || !WebPConfigLosslessPreset(&config, 4) ||
+        !WebPPictureInit(&picture)) {
+        error = "WebP codec initialization failed";
+        return false;
+    }
+    config.exact = 1; // Preserve RGB even below fully transparent instant-frame corners.
+    picture.use_argb = 1;
+    picture.width = int(w);
+    picture.height = int(h);
+    const auto release_picture = std::unique_ptr<WebPPicture, decltype(&WebPPictureFree)>(&picture, WebPPictureFree);
+    if (!WebPPictureAlloc(&picture)) {
+        error = "WebP pixel allocation failed";
+        return false;
+    }
+    for (uint32_t y = 0; y < h; ++y) {
+        auto* dst = picture.argb + size_t(y) * picture.argb_stride;
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t p = size_t(y) * w + x;
+            const auto* src = rgb + p * 3;
+            dst[x] = (uint32_t(alpha ? alpha[p] : 255) << 24) |
+                     (uint32_t(src[0]) << 16) | (uint32_t(src[1]) << 8) | uint32_t(src[2]);
+        }
+    }
+    WebPMemoryWriter writer{};
+    WebPMemoryWriterInit(&writer);
+    const auto release_writer = std::unique_ptr<WebPMemoryWriter, decltype(&WebPMemoryWriterClear)>(&writer, WebPMemoryWriterClear);
+    picture.writer = WebPMemoryWrite;
+    picture.custom_ptr = &writer;
+    if (!WebPEncode(&config, &picture)) {
+        error = "WebP compression failed (code " + std::to_string(picture.error_code) + ")";
+        return false;
+    }
+
+    const WebPData image{writer.mem, writer.size};
+    const auto block = exif ? exif_block(*exif, w, h) : std::vector<uint8_t>{};
+    if (icc.empty() && block.empty()) {
+        if (sink.write(image.bytes, image.size)) return true;
+        error = "WebP output write failed";
+        return false;
+    }
+    auto mux = std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)>(WebPMuxNew(), WebPMuxDelete);
+    const WebPData profile{icc.data(), icc.size()};
+    const WebPData metadata{block.data(), block.size()};
+    if (!mux || WebPMuxSetImage(mux.get(), &image, 0) != WEBP_MUX_OK ||
+        (!icc.empty() && WebPMuxSetChunk(mux.get(), "ICCP", &profile, 0) != WEBP_MUX_OK) ||
+        (!block.empty() && WebPMuxSetChunk(mux.get(), "EXIF", &metadata, 0) != WEBP_MUX_OK)) {
+        error = "WebP metadata multiplexing failed";
+        return false;
+    }
+    WebPData file{};
+    const auto release_file = std::unique_ptr<WebPData, decltype(&WebPDataClear)>(&file, WebPDataClear);
+    if (WebPMuxAssemble(mux.get(), &file) != WEBP_MUX_OK) {
+        error = "WebP container assembly failed";
+        return false;
+    }
+    if (sink.write(file.bytes, file.size)) return true;
+    error = "WebP output write failed";
+    return false;
+}
+
 struct JpegError { jpeg_error_mgr base; std::jmp_buf jump; char message[JMSG_LENGTH_MAX]{}; };
 void jpeg_failure(j_common_ptr codec) {
     auto* e = reinterpret_cast<JpegError*>(codec->err);
@@ -227,6 +298,10 @@ bool encode_png16(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<
                   std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
     out.clear(); return png_to({nullptr, &out}, rgb, w, h, 16, icc, error, exif, alpha);
 }
+bool encode_webp(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<uint8_t>& icc,
+                 std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
+    out.clear(); return webp_to({nullptr, &out}, rgb, w, h, icc, error, exif, alpha);
+}
 bool encode_jpeg(const uint8_t* rgb, uint32_t w, uint32_t h, int quality, const std::vector<uint8_t>& icc,
                  std::vector<uint8_t>& out, std::string& error, const Exif* exif) {
     out.clear(); return jpeg_to({nullptr, &out}, rgb, w, h, quality, icc, error, exif);
@@ -242,6 +317,12 @@ bool encode_png16_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
                        const uint8_t* alpha) {
     if (!f) { error = "PNG output file is null"; return false; }
     return png_to({f, nullptr}, rgb, w, h, 16, icc, error, exif, alpha);
+}
+bool encode_webp_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
+                      const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+                      const uint8_t* alpha) {
+    if (!f) { error = "WebP output file is null"; return false; }
+    return webp_to({f, nullptr}, rgb, w, h, icc, error, exif, alpha);
 }
 bool encode_jpeg_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h, int quality,
                       const std::vector<uint8_t>& icc, std::string& error, const Exif* exif) {

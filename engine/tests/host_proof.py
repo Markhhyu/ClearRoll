@@ -75,7 +75,7 @@ def exercise(host, directory):
     assert "render_proof" in hello["methods"]
     spaces = ["sRGB", "display-p3", "prophoto", "adobe-rgb", "rec2020"]
     assert hello["export_spaces"] == spaces
-    assert "png16" in hello["output_formats"]
+    assert {"png16", "webp"} <= set(hello["output_formats"])
     params = {"auto_exposure": False, "grain_active": False, "halation_active": False, "glare_active": False}
     opened, _ = good(host, "open", {"path": str(source), "params": params})
     sid = opened["session"]
@@ -129,6 +129,23 @@ def exercise(host, directory):
         "width": written["width"], "height": written["height"], "source_path": str(source)}, rgba)
     assert not payload and reply["exif_copied"]
     assert png_chunks(written_path)[b"IDAT"] == png[b"IDAT"]
+    webp_path = directory / "srgb-lossless.webp"
+    webp_options = {**base, "color_space": "sRGB", "format": "webp", "path": str(webp_path)}
+    webp_result, payload = good(host, "export_frame", webp_options)
+    assert not payload
+    webp_proof, pixels = good(host, "render_proof", webp_options)
+    reference, rgb8 = good(host, "render_proof", {**webp_options, "format": "tiff8"})
+    assert webp_proof["bit_depth"] == 8 and pixels == rgb8
+    assert (webp_result["width"], webp_result["height"]) == (reference["file_width"], reference["file_height"])
+    webp = webp_path.read_bytes()
+    assert webp[:4] == b"RIFF" and webp[8:12] == b"WEBP"
+    chunks = {}
+    offset = 12
+    while offset < len(webp):
+        label, length = struct.unpack_from("<4sI", webp, offset)
+        chunks[label] = webp[offset + 8:offset + 8 + length]
+        offset += 8 + length + (length & 1)
+    assert offset == len(webp) and all(chunks[label] for label in (b"ICCP", b"EXIF", b"VP8L"))
     _, after = good(host, "render_view", view)
     assert before == after, "proof/export changed editor film result"
     for bad in ({"proof_long_edge": 0}, {"proof_long_edge": 1.5}, {"proof_long_edge": 4097},

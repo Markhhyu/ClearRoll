@@ -91,6 +91,7 @@ Bundled third-party components:
   libjpeg-turbo 3.2.1   IJG and BSD-3-Clause, statically linked
   libpng 1.6.59        PNG Reference Library License v2, statically linked
   zlib-ng 2.3.3        zlib license, statically linked
+  libwebp 1.6.0       BSD-3-Clause and WebM patent grant, statically linked
   libheif 1.23.7      LGPL-3.0, statically linked, HEVC input only
   libde265 1.1.3      LGPL-3.0, statically linked
   OpenEXR 3.5.5      BSD-3-Clause, statically linked (plus embedded

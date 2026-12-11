@@ -70,14 +70,15 @@ void encode_file(const OutputTransform& t, std::vector<float>& lin, uint32_t w, 
     if (format == "tiff8") ok = encode_tiff(rgb.data(), w, h, 8, icc, out, error, exif);
     else if (format == "png") ok = encode_png8(rgb.data(), w, h, icc, out, error, exif);
     else if (format == "jpeg") ok = encode_jpeg(rgb.data(), w, h, quality, icc, out, error, exif);
-    else throw HostError{"bad_request", "format must be tiff16, tiff8, jpeg, png or png16"};
+    else if (format == "webp") ok = encode_webp(rgb.data(), w, h, icc, out, error, exif);
+    else throw HostError{"bad_request", "format must be tiff16, tiff8, jpeg, png, png16 or webp"};
     if (!ok) throw HostError{"io_error", error};
 }
 
 void check_format(const std::string& format) {
     const auto& formats = spk::param_schema::outputFormat;
     if (std::find(formats.begin(), formats.end(), format) == formats.end())
-        throw HostError{"bad_request", "format must be tiff16, tiff8, jpeg, png or png16"};
+        throw HostError{"bad_request", "format must be tiff16, tiff8, jpeg, png, png16 or webp"};
 }
 
 void shrink_to(std::vector<float>& lin, uint32_t& w, uint32_t& h, uint32_t long_edge) {
@@ -357,11 +358,8 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
                                           host.resources / "fonts" / "MaShanZheng-Regular.ttf");
         spkhost::apply_instant_gloss(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, prep.instant_gloss);
     }
-    // PNG is the one lossless RGB format here that also carries an alpha
-    // channel through libpng; JPEG and TIFF stay square rather than showing a
-    // white fake corner.
     std::vector<uint8_t> corner_alpha;
-    if (prep.instant_frame_active && (prep.format == "png" || prep.format == "png16"))
+    if (prep.instant_frame_active && (prep.format == "png" || prep.format == "png16" || prep.format == "webp"))
         corner_alpha = spkhost::instant_corner_alpha(v.width, v.height);
     if (prep.watermark_active && !spkhost::draw_watermark(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, prep.watermark,
                                                           host.resources / "fonts" / prep.watermark_font))
@@ -402,6 +400,8 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
         else if (prep.format == "png") encoded = encode_png8_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
             corner_alpha.empty() ? nullptr : corner_alpha.data());
         else if (prep.format == "png16") encoded = encode_png16_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
+            corner_alpha.empty() ? nullptr : corner_alpha.data());
+        else if (prep.format == "webp") encoded = encode_webp_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
             corner_alpha.empty() ? nullptr : corner_alpha.data());
         else encoded = encode_tiff_file(file, v.pixels.data(),
             v.width, v.height, prep.format == "tiff16" ? 16 : 8, icc, prep.tiff_options, why, &exif);
@@ -764,6 +764,7 @@ Json m_write_image(HostContext& host, const Request& q) {
             for (int c = 0; c < 3; ++c) rgb[p * 3 + c] = uint8_t((uint32_t(sample(p * 4 + c)) * 255 + 32767) / 65535);
         if (format == "tiff8") ok = encode_tiff(rgb.data(), uint32_t(w), uint32_t(h), 8, icc, bytes, error, ex);
         else if (format == "png") ok = encode_png8(rgb.data(), uint32_t(w), uint32_t(h), icc, bytes, error, ex);
+        else if (format == "webp") ok = encode_webp(rgb.data(), uint32_t(w), uint32_t(h), icc, bytes, error, ex);
         else ok = encode_jpeg(rgb.data(), uint32_t(w), uint32_t(h), quality, icc, bytes, error, ex);
     }
     if (!ok) throw HostError{"io_error", error};

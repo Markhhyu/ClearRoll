@@ -606,6 +606,19 @@ it('requires explicit PNG16 support and keeps export and proof on the same wire 
   expect(fake.renderProof.mock.calls[0]?.[0]).toMatchObject({ format: 'png16' });
 });
 
+it('uses lossless WebP for both export and proof when the host advertises support', async () => {
+  const webp = { ...recipe(), format: 'webp' as const, bitDepth: 8 as const };
+  expect(await exportFrame(webp, frame(), catalog, ['export_frame']))
+    .toMatchObject({ kind: 'failed', message: expect.stringContaining('WebP') });
+  expect(fake.request).not.toHaveBeenCalled();
+  const control = { outputFormats: ['webp'] as const };
+  expect(await exportFrame(webp, frame(), catalog, ['export_frame'], control)).toMatchObject({ kind: 'written' });
+  expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'webp', path: expect.stringMatching(/\.webp$/) });
+  fake.renderProof.mockResolvedValue({ proof: { generation: 1 } });
+  await renderProof(webp, frame(), catalog, ['render_proof'], 'srgb', 512, 1, control);
+  expect(fake.renderProof.mock.calls[0]?.[0]).toMatchObject({ format: 'webp' });
+});
+
 it('gates Deflate TIFF independently from LZW and forwards it to export_frame', async () => {
   const r = { ...recipe(), format: 'tiff' as const, tiffCompression: 'deflate' as const, embedsPreview: false };
   expect(await exportFrame(r, frame(), catalog, ['export_frame'], { tiffOptions: ['lzw', 'preview-page'] })).toMatchObject({ kind: 'failed', message: expect.stringContaining('TIFF') });

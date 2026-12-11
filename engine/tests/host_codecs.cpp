@@ -9,6 +9,8 @@
 #include <jpeglib.h>
 #include <lcms2.h>
 #include <zlib.h>
+#include <webp/decode.h>
+#include <webp/mux.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -135,6 +137,53 @@ static void png16_roundtrip(const std::filesystem::path& dir, const std::vector<
             if (transparent) require(decoded.get()[p * 4 + 3] == uint16_t(alpha[p]) * 257, "PNG16 alpha code changed");
         }
     }
+}
+
+static void webp_roundtrip(const std::filesystem::path& dir, const std::vector<uint8_t>& icc,
+                           const spkhost::Exif& exif) {
+    const int w = 23, h = 13;
+    std::vector<uint8_t> rgb(size_t(w) * h * 3), alpha(size_t(w) * h);
+    for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = uint8_t(i * 113 + 19);
+    for (size_t i = 0; i < alpha.size(); ++i) alpha[i] = uint8_t(i * 23);
+    for (bool transparent : {false, true}) {
+        std::vector<uint8_t> bytes, streamed;
+        std::string error;
+        const uint8_t* coverage = transparent ? alpha.data() : nullptr;
+        require(spkhost::encode_webp(rgb.data(), w, h, icc, bytes, error, &exif, coverage), "WebP encode");
+        require(bytes.size() > 12 && !std::memcmp(bytes.data(), "RIFF", 4) &&
+                !std::memcmp(bytes.data() + 8, "WEBP", 4), "WebP RIFF signature");
+        WebPBitstreamFeatures info{};
+        require(WebPGetFeatures(bytes.data(), bytes.size(), &info) == VP8_STATUS_OK &&
+                info.width == w && info.height == h && info.format == 2 && bool(info.has_alpha) == transparent,
+                "WebP must be 8-bit VP8L with the requested alpha");
+        const WebPData data{bytes.data(), bytes.size()};
+        const auto mux = std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)>(WebPMuxCreate(&data, 0), WebPMuxDelete);
+        require(bool(mux), "WebP container unreadable");
+        const auto expected_exif = spkhost::exif_block(exif, w, h);
+        for (const auto& [tag, expected] : {std::pair{"ICCP", &icc}, std::pair{"EXIF", &expected_exif}}) {
+            WebPData chunk{};
+            require(WebPMuxGetChunk(mux.get(), tag, &chunk) == WEBP_MUX_OK &&
+                    chunk.size == expected->size() && std::equal(expected->begin(), expected->end(), chunk.bytes),
+                    "WebP metadata changed");
+        }
+        int width = 0, height = 0;
+        const auto pixels = std::unique_ptr<uint8_t, decltype(&WebPFree)>(
+            WebPDecodeRGBA(bytes.data(), bytes.size(), &width, &height), WebPFree);
+        require(pixels && width == w && height == h, "WebP pixel readback failed");
+        for (size_t i = 0; i < alpha.size(); ++i) {
+            require(std::equal(rgb.data() + i * 3, rgb.data() + i * 3 + 3, pixels.get() + i * 4), "WebP RGB changed");
+            require(pixels.get()[i * 4 + 3] == (transparent ? alpha[i] : 255), "WebP alpha changed");
+        }
+        const auto path = dir / "lossless.webp";
+        auto* file = spkhost::open_file(path, "wb");
+        require(file, "open WebP regression fixture");
+        const bool written = spkhost::encode_webp_file(file, rgb.data(), w, h, icc, error, &exif, coverage);
+        require(std::fclose(file) == 0 && written, "WebP file output failed");
+        require(spkhost::read_file(path, streamed, error) && streamed == bytes, "WebP file and buffer encodings differ");
+    }
+    std::vector<uint8_t> invalid;
+    std::string error;
+    require(!spkhost::encode_webp(rgb.data(), 16384, h, icc, invalid, error), "oversized WebP accepted");
 }
 
 static void tiff_contents(const std::vector<uint8_t>& bytes, uint32_t w, uint32_t h, uint32_t bits,
@@ -531,6 +580,7 @@ int main(int argc, char** argv) {
             require(spkhost::encode_png8_file(f, rgb.data(), w, h, icc, error, &exif), error.c_str()); require(!fclose(f), "PNG close");
             std::vector<uint8_t> streamed; require(spkhost::read_file(dir / "stream.png", streamed, error) && streamed == png, "PNG streaming differs");
             png16_roundtrip(dir, icc, exif);
+            webp_roundtrip(dir, icc, exif);
             tiff_streaming(dir, icc, exif);
             tiff_options(dir, icc, exif);
             for (int q : {50, 80, 90, 91, 95, 96, 97, 98, 99, 100}) {

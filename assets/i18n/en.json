@@ -377,6 +377,7 @@
  "exporter.thisEngineCannotSoftProofHalfFrame": "This engine cannot soft-proof half-frame pairs. Update the engine.",
  "exporter.thisEngineCannotUseTheSelectedWatermark": "This engine cannot use the selected watermark font. Update the engine or use Sans.",
  "exporter.thisEngineDoesNotSupport16Bit": "This engine does not support 16-bit PNG. Update the engine or select 8 bit.",
+ "exporter.thisEngineDoesNotSupportFormat": "This engine does not support {{format}}. Update the engine or choose another export format.",
  "exporter.thisEngineDoesNotSupportCompleteFrame": "This engine does not support complete frame export (export_frame). Update the engine before exporting.",
  "exporter.thisEngineDoesNotSupportExportSoft": "This engine does not support export soft proofing. Update the engine.",
  "exporter.thisEngineDoesNotSupportTheSelected": "This engine does not support the selected TIFF compression or preview page. Update the engine.",

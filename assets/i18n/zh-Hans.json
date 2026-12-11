@@ -377,6 +377,7 @@
  "exporter.thisEngineCannotSoftProofHalfFrame": "此引擎无法对半格拼接进行软打样，请更新引擎。",
  "exporter.thisEngineCannotUseTheSelectedWatermark": "当前引擎不支持所选水印字体。请更新引擎，或改用无衬线字体。",
  "exporter.thisEngineDoesNotSupport16Bit": "此引擎不支持 16 位 PNG，请更新引擎或选择 8 位。",
+ "exporter.thisEngineDoesNotSupportFormat": "此引擎不支持 {{format}}，请更新引擎或选择其他导出格式。",
  "exporter.thisEngineDoesNotSupportCompleteFrame": "此引擎不支持完整画面导出（export_frame），请更新引擎后再导出。",
  "exporter.thisEngineDoesNotSupportExportSoft": "此引擎不支持导出软打样，请更新引擎。",
  "exporter.thisEngineDoesNotSupportTheSelected": "此引擎不支持所选的 TIFF 压缩或预览页，请更新引擎。",

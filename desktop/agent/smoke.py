@@ -179,7 +179,10 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                 assert len(linear_export['files']) == 1 and Path(linear_export['files'][0]).is_file()
                 recipes = data/'Export/recipes.json'
                 recipes.parent.mkdir(parents=True, exist_ok=True)
-                recipes.write_text(json.dumps([{'id':'smoke-png16','name':'PNG16 smoke','format':'png','bitDepth':16}]), encoding='utf-8')
+                recipes.write_text(json.dumps([
+                    {'id':'smoke-png16','name':'PNG16 smoke','format':'png','bitDepth':16},
+                    {'id':'smoke-webp','name':'WebP smoke','format':'webp','bitDepth':8},
+                ]), encoding='utf-8')
                 try:
                     png16_mcp = good('export_image', {'path': str(image), 'recipe': 'PNG16 smoke', 'folder': str(root/'png16-mcp')})
                     png16_cli = cli('export', str(image), '--recipe', 'PNG16 smoke', '--to', str(root/'png16-cli'))
@@ -187,6 +190,13 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                         assert len(result['files']) == 1
                         output = Path(result['files'][0]).read_bytes()
                         assert output.startswith(b'\x89PNG\r\n\x1a\n') and output[24:26] == bytes([16, 2])
+                    webp_mcp = good('export_image', {'path': str(image), 'recipe': 'WebP smoke', 'folder': str(root/'webp-mcp')})
+                    webp_cli = cli('export', str(image), '--recipe', 'WebP smoke', '--to', str(root/'webp-cli'))
+                    for result in (webp_mcp, webp_cli):
+                        assert len(result['files']) == 1
+                        path = Path(result['files'][0])
+                        webp_data = path.read_bytes()
+                        assert path.suffix == '.webp' and webp_data[:4] == b'RIFF' and webp_data[8:12] == b'WEBP'
                 finally:
                     recipes.unlink()
                 assert sidecar.read_bytes() == linear_bytes
