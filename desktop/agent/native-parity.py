@@ -14,7 +14,7 @@ from smoke import Lines, png
 
 TOOLS = {"schema": "get_schema", "stocks": "list_stocks", "recipes": "list_recipes"}
 MIGRATED = {*TOOLS.values(), "describe_image", "get_edit", "preview_image", "analyze_image", "compare_preview",
-            "edit_image", "reset_edit"}
+            "edit_image", "reset_edit", "process_image", "measure_latitude", "place_scene"}
 
 
 def save_json(path, value):
@@ -259,6 +259,31 @@ def run(exe, reference, host, resources, node, raw=None):
                 }})
                 assert a == b and a["result"]["isError"], (a, b)
                 assert saved_path.read_bytes() == future_bytes
+                for operation, flags in (
+                    ("process", ()),
+                    ("latitude", ()),
+                    ("place", ("--highlight", "0", "--shadow", "0")),
+                ):
+                    answers, recipes = [], []
+                    for runtime in (baseline, native):
+                        saved_path.write_bytes(raw_sidecar)
+                        answers.append(cli(runtime, operation, str(image), *flags))
+                        recipes.append(json.loads(saved_path.read_bytes()))
+                        if operation == "latitude":
+                            assert saved_path.read_bytes() == raw_sidecar
+                    equal_fields(*answers, at=operation)
+                    equal_fields(*recipes, at=f"persisted/{operation}")
+                    if operation == "process":
+                        assert recipes[1]["state"] == {"processed": {}}
+                        assert isinstance(recipes[1]["solvedEV"], (int, float))
+                    if operation == "place":
+                        assert answers[1]["fit"]["valid"]
+                saved_path.write_bytes(raw_sidecar)
+                before_refusal = saved_path.read_bytes()
+                args = {"path": str(image), "highlight": 0, "shadow": 6, "preview": False}
+                a, b = both("tools/call", {"name": "place_scene", "arguments": args})
+                assert a == b and a["result"]["isError"], (a, b)
+                assert saved_path.read_bytes() == before_refusal
                 with_variants = json.loads(raw_sidecar)
                 with_variants["activeVariantId"] = "active"
                 with_variants["variants"] = [

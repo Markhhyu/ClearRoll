@@ -144,20 +144,60 @@ pub(super) fn writable(raw: &Value) -> Result<(), Failure> {
     Ok(())
 }
 
+pub(super) struct PhotoTask<'a> {
+    pub(super) root: &'a Path,
+    pub(super) path: &'a Path,
+    pub(super) info: &'a Value,
+    pub(super) host: &'a photo::PhotoHost,
+    pub(super) preferences: &'a RenderPreferences,
+}
+
+impl PhotoTask<'_> {
+    pub(super) fn prepare(&self, raw: &Value, edit: &Value) -> Result<render::Prepared, Failure> {
+        render::prepare(
+            self.root,
+            self.path,
+            raw,
+            edit,
+            self.info,
+            &self.host.hello(),
+            self.preferences,
+        )
+    }
+
+    pub(super) fn finish(
+        &self,
+        body: Value,
+        request: Value,
+        args: &Value,
+    ) -> Result<ToolOutput, Failure> {
+        if args["preview"] == false {
+            return Ok(body.into());
+        }
+        let preview = render::preview(self.host, request, &json!({}), self.path)?;
+        Ok(ToolOutput {
+            body,
+            preview: Some(preview),
+        })
+    }
+}
+
 pub(super) fn apply(
-    root: &Path,
-    path: &Path,
+    task: &PhotoTask<'_>,
     raw: &Value,
     edit: &Value,
-    info: &Value,
-    host: &photo::PhotoHost,
-    preferences: &RenderPreferences,
     name: &str,
     args: &Value,
 ) -> Result<ToolOutput, Failure> {
-    let hello = host.hello();
     let (raw, mut edit, mut body, state) = if name == "edit_image" {
-        let candidate = edit_patch::apply(root, raw, edit, &args["patch"], info, &hello)?;
+        let candidate = edit_patch::apply(
+            task.root,
+            raw,
+            edit,
+            &args["patch"],
+            task.info,
+            &task.host.hello(),
+        )?;
         let body = json!({"written": candidate.leaves, "edit": candidate.edit});
         (candidate.raw, candidate.edit, body, "stale")
     } else {
@@ -173,19 +213,12 @@ pub(super) fn apply(
         let body = json!({"edit": defaults});
         (raw, defaults, body, "unprocessed")
     };
-    let prepared = render::prepare(root, path, &raw, &edit, info, &hello, preferences)?;
+    let prepared = task.prepare(&raw, &edit)?;
     edit["params"] = prepared.params;
     body["edit"] = edit.clone();
     let request = prepared.request;
     writable(&raw)?;
-    render::pixels(host, request.clone(), 64)?;
-    persist(root, path, &raw, &edit, state)?;
-    if args["preview"] == false {
-        return Ok(body.into());
-    }
-    let preview = render::preview(host, request, &json!({}), path)?;
-    Ok(ToolOutput {
-        body,
-        preview: Some(preview),
-    })
+    render::pixels(task.host, request.clone(), 64)?;
+    persist(task.root, task.path, &raw, &edit, state)?;
+    task.finish(body, request, args)
 }

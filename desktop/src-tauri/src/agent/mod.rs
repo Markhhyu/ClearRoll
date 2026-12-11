@@ -2,6 +2,7 @@
 //! both implementations pass the full compatibility suite.
 
 mod curve;
+mod develop;
 mod edit_patch;
 mod frame;
 mod local_recipe;
@@ -23,7 +24,7 @@ static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
         .expect("generated agent contract")
 });
 
-const TOOLS: [&str; 10] = [
+const TOOLS: [&str; 13] = [
     "get_schema",
     "list_stocks",
     "list_recipes",
@@ -34,6 +35,9 @@ const TOOLS: [&str; 10] = [
     "compare_preview",
     "edit_image",
     "reset_edit",
+    "process_image",
+    "measure_latitude",
+    "place_scene",
 ];
 
 #[derive(Debug)]
@@ -180,19 +184,21 @@ impl<'a> Workspace<'a> {
             return match name {
                 "get_edit" => Ok(edit.into()),
                 "describe_image" => Ok(photo::describe(&raw, &edit, &path, info).into()),
-                "edit_image" | "reset_edit" => {
+                "edit_image" | "reset_edit" | "process_image" | "measure_latitude"
+                | "place_scene" => {
                     let host = self.photo.as_ref().unwrap();
-                    let result = save::apply(
-                        self.root,
-                        &path,
-                        &raw,
-                        &edit,
-                        &info,
+                    let task = save::PhotoTask {
+                        root: self.root,
+                        path: &path,
+                        info: &info,
                         host,
-                        &preferences,
-                        name,
-                        args,
-                    );
+                        preferences: &preferences,
+                    };
+                    let result = match name {
+                        "edit_image" | "reset_edit" => save::apply(&task, &raw, &edit, name, args),
+                        "process_image" => develop::process(&task, raw, edit, args),
+                        _ => develop::latitude(&task, raw, edit, name, args),
+                    };
                     if host.stopped() {
                         self.photo = None;
                     }
@@ -258,7 +264,7 @@ pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
         println!(
-            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get|analyze|reset FILE | preview FILE -o OUT.jpg | compare|edit FILE --patch JSON|@FILE|- | mcp"
+            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get|analyze|reset|process|latitude FILE | place FILE --highlight EV --shadow EV | preview FILE -o OUT.jpg | compare|edit FILE --patch JSON|@FILE|- | mcp"
         );
         return 0;
     }
@@ -299,9 +305,16 @@ pub fn run(args: Vec<String>) -> i32 {
                         arguments["output"] = json!(value)
                     }
                     ("compare" | "edit", "--patch") => arguments["patch"] = cli_patch(value)?,
-                    ("compare" | "edit" | "reset", "--preview") => {
+                    ("compare" | "edit" | "reset" | "process" | "place", "--preview") => {
                         preview_out = Some(photo::absolute(value)?);
                         arguments["preview"] = json!(true);
+                    }
+                    ("place", "--highlight" | "--shadow") => {
+                        let key = &flag[2..];
+                        arguments[key] =
+                            json!(recipe::javascript_number(&json!(value)).ok_or_else(|| {
+                                Failure::refused(format!("Invalid {key}: expected number."))
+                            })?);
                     }
                     ("preview" | "analyze" | "compare", "--long-edge") => {
                         let number = recipe::javascript_number(&json!(value)).ok_or_else(|| {
@@ -320,7 +333,8 @@ pub fn run(args: Vec<String>) -> i32 {
             if command == "preview" && arguments["output"].is_null() {
                 return Err(Failure::refused("preview needs -o OUT.jpg"));
             }
-            if matches!(command, "compare" | "edit" | "reset") && arguments.get("preview").is_none()
+            if matches!(command, "compare" | "edit" | "reset" | "process" | "place")
+                && arguments.get("preview").is_none()
             {
                 arguments["preview"] = json!(false);
             }
