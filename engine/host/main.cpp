@@ -325,6 +325,7 @@ Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
     };
     req.pixel_sink_ctx = &prewritten_shm;
     Running running(g, s->id, optional_string(q.params, "progress_id"));
+    ensure_bayer_process_version(g, s, req.process_version);
     apply_snapshot(g, s, q.params, req.no_film);
     g.check_cancelled();
     spk::view::Result view;
@@ -407,6 +408,7 @@ Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
     }
     const auto local_layers = local_layers_or_throw(q.params);
     Running running(g, s->id, optional_string(q.params, "progress_id"));
+    ensure_bayer_process_version(g, s, req.process_version);
     apply_snapshot(g, s, q.params, req.no_film);
     LocalPassTiming timing;
     prepare_view_local(s, q.params, local_layers, req, timing);
@@ -484,6 +486,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
         req.pair = pair_view_recipe(*s, &recipe);
     }
     Running running(g, s->id, optional_string(q.params, "progress_id"));
+    ensure_bayer_process_version(g, s, req.process_version);
     apply_snapshot(g, s, q.params, req.no_film);
     LocalPassTiming local;
     const auto [subject_layout, subject_source, gpu_local] = prepare_view_local(s, q.params, local_layers, req, local);
@@ -637,6 +640,7 @@ Json m_render(const Request& q, std::vector<uint8_t>& payload) {
     const bool want_reprint = q.params.at("reprint").as_bool(false);
     const std::string progress_id = optional_string(q.params, "progress_id");
     Running running(g, s->id, progress_id);
+    ensure_bayer_process_version(g, s, s->process_version);
     progress_event(*s, progress_id, 0.0, "render");
     const auto t0 = Clock::now();
     EngineRenderResult result;

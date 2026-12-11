@@ -232,6 +232,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_lens_vignette spk_lens_warp
             spk_pyr_down_h spk_pyr_down_v spk_pyr_up_acc
             spk_scene_curve spk_bayer_demosaic
+            spk_bayer_rcd_direction spk_bayer_rcd_green spk_bayer_rcd_opposite spk_bayer_rcd_finish
             spk_upsample_expose spk_log_curves spk_print_expose_develop
             spk_di_fused spk_xyz_to_rgb_cam16 spk_edr_cctf spk_cctf_decode_matmul3
             spk_scanner_backend spk_retouch_blend
@@ -252,6 +253,9 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             if(kernel STREQUAL "spk_view_geometry_linear")
                 set(shader_name "spk_view_geometry")
                 list(APPEND shader_flags -DSPK_LINEAR_GEOMETRY=1)
+            elseif(kernel MATCHES "^spk_bayer_rcd_(direction|green|opposite|finish)$")
+                set(shader_name "spk_bayer_rcd")
+                list(APPEND shader_flags -DRCD_${CMAKE_MATCH_1})
             elseif(kernel MATCHES "_image(_linear)?$")
                 string(REGEX REPLACE "_image(_linear)?$" "" shader_name "${kernel}")
                 list(APPEND shader_flags -DSPK_LUT_IMAGE=1)

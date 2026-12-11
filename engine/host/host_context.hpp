@@ -68,6 +68,9 @@ struct Session {
     std::vector<float> retouch_subject_prob;
     uint32_t retouch_subject_pw = 0, retouch_subject_ph = 0;
     uint64_t retouch_subject_rev = UINT64_MAX;
+    // The current source may have been selected by an explicit render
+    // version. The open-time process_version is still the RPC default.
+    std::optional<ProcessVersion> bayer_process_version;
     // P2-2: retained packed Bayer metadata for zero-redecode GPU WB.
     std::array<uint8_t, 4> bayer_cfa{0, 1, 1, 2};
     float bayer_inv_span = 1.0f;

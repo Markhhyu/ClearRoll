@@ -385,6 +385,69 @@ void test_session_live_wb_and_residency(const std::string& resources) {
                 rb_initial, rb_warm, r_restored.pixels.size());
 }
 
+void test_rcd_strips_and_orientation(const std::string& resources) {
+    using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
+    using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
+    Engine engine(spk_engine_create(resources.c_str(), nullptr), spk_engine_destroy);
+    check(bool(engine), spk_last_error(nullptr));
+
+    constexpr uint32_t w = 39, h = 537;
+    spk::view::BayerInput in;
+    in.width = w;
+    in.height = h;
+    in.scale.fill(1.0f / 16384.0f);
+    in.camera_to_output = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    in.headroom = true;
+    in.process_version = spk::view::ProcessVersion::Linear;
+    std::vector<uint16_t> samples(w * h);
+    in.bayer = samples.data();
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            samples[y * w + x] = uint16_t(3000 + 400 * (y % 16) +
+                                          18000 * ((x + (y % 16) / 2) % 7 < 3));
+        }
+    }
+
+    std::vector<float> upright;
+    std::string error;
+    for (int flip = 0; flip < 8; ++flip) {
+        in.flip = flip;
+        Session session(spk::view::open_bayer(engine.get(), in, nullptr, 0, nullptr, nullptr),
+                        spk_session_release);
+        check(bool(session), spk_last_error(engine.get()));
+        const uint32_t out_w = (flip & 4) ? h : w;
+        const uint32_t out_h = (flip & 4) ? w : h;
+        std::vector<float> actual;
+        check(spk::view::read_source_roi(session.get(), 0, 0, out_w, out_h, false, actual, error), error);
+        if (!flip) upright = actual;
+        for (uint32_t y = 0; y < h; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                uint32_t dx = (flip & 1) ? w - 1 - x : x;
+                uint32_t dy = (flip & 2) ? h - 1 - y : y;
+                if (flip & 4) std::swap(dx, dy);
+                const auto dst = 3u * (dy * out_w + dx);
+                const auto c = in.cfa[2u * (y & 1u) + (x & 1u)];
+                check(actual[dst + c] == samples[y * w + x] * in.scale[c],
+                      "RCD changed a measured photosite or lost headroom");
+                for (uint32_t k = 0; k < 3; ++k) {
+                    check(std::isfinite(actual[dst + k]) &&
+                          std::abs(actual[dst + k] - upright[3u * (y * w + x) + k]) <= 1e-6f,
+                          "RCD orientation changed a pixel");
+                }
+            }
+        }
+    }
+
+    // Identical periodic data in a strip's interior and around its seam.
+    for (uint32_t y = 251; y <= 261; ++y) {
+        for (uint32_t x = 0; x < 3 * w; ++x) {
+            check(upright[y * 3 * w + x] == upright[(y - 128) * 3 * w + x],
+                  "RCD strip boundary changed a repeated pixel");
+        }
+    }
+    std::puts("RCD Bayer samples, headroom, strip overlap and all eight orientations passed.");
+}
+
 void benchmark_24mp_bayer(const std::string& resources) {
     using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
     using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
@@ -445,6 +508,7 @@ int main(int argc, char** argv) {
         const std::string resources = argv[1];
         test_kernel_parity(resources);
         test_session_live_wb_and_residency(resources);
+        test_rcd_strips_and_orientation(resources);
         benchmark_24mp_bayer(resources);
         return 0;
     } catch (const std::exception& ex) {

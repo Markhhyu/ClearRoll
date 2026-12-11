@@ -1,0 +1,223 @@
+#version 450
+// Ratio Corrected Demosaicing by Luis Sanz Rodrigues (GPL-3.0).
+// Algorithm: https://github.com/LuisSR/RCD-Demosaicing
+// The factorized directional filter follows RawTherapee's rcd_demosaic.cc.
+// GLSL implementation uses reflected Bayer borders and retains RAW headroom.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Bayer { uint values[]; } bayer;
+layout(set = 0, binding = 1, std430) readonly buffer Params { float values[]; } params;
+layout(set = 0, binding = 2, std430) readonly buffer Meta {
+    uint width, height, output_width, flip, cfa;
+    uint headroom, scratch_start, first_row, end_row;
+} meta;
+#ifdef RCD_direction
+layout(set = 0, binding = 3, std430) writeonly buffer Direction { vec2 values[]; } direction;
+#else
+layout(set = 0, binding = 3, std430) readonly buffer Direction { vec2 values[]; } direction;
+#ifdef RCD_green
+layout(set = 0, binding = 4, std430) writeonly buffer Green { float values[]; } green;
+#else
+layout(set = 0, binding = 4, std430) readonly buffer Green { float values[]; } green;
+#ifdef RCD_opposite
+layout(set = 0, binding = 5, std430) writeonly buffer Opposite { float values[]; } opposite;
+#else
+layout(set = 0, binding = 5, std430) readonly buffer Opposite { float values[]; } opposite;
+layout(set = 0, binding = 6, std430) writeonly buffer Output { float values[]; } output_data;
+#endif
+#endif
+#endif
+
+const float epsilon = 1e-5;
+const ivec2 horizontal = ivec2(1, 0);
+const ivec2 vertical = ivec2(0, 1);
+const ivec2 descending = ivec2(1, 1);
+const ivec2 ascending = ivec2(-1, 1);
+
+ivec2 reflect_bayer(ivec2 p) {
+    // Reflect around the first or last photosite, preserving CFA parity.
+    return min(abs(p), 2 * (ivec2(meta.width, meta.height) - 1) - abs(p));
+}
+
+uint cfa_slot(ivec2 p) {
+    return (uint(p.x) & 1u) | ((uint(p.y) & 1u) << 1u);
+}
+
+uint channel(ivec2 p) {
+    return (meta.cfa >> (8u * cfa_slot(p))) & 255u;
+}
+
+float signal(ivec2 p) {
+    p = reflect_bayer(p);
+    uint index = uint(p.y) * meta.width + uint(p.x);
+    uint raw = (bayer.values[index >> 1u] >> (16u * (index & 1u))) & 65535u;
+    uint slot = cfa_slot(p);
+    float value = max(float(raw) - params.values[slot], 0.0) * params.values[4u + slot];
+    return meta.headroom != 0u ? value : min(value, 1.0);
+}
+
+uint strip_index(ivec2 p) {
+    p = reflect_bayer(p);
+    return (uint(p.y) - meta.scratch_start) * meta.width + uint(p.x);
+}
+
+#ifdef RCD_direction
+float highpass_energy(ivec2 p, ivec2 axis) {
+    float outer = signal(p - 3 * axis) + signal(p + 3 * axis);
+    float middle = signal(p - 2 * axis) + signal(p + 2 * axis);
+    float inner = signal(p - axis) + signal(p + axis);
+    float response = (outer - inner) + 6.0 * signal(p) - 3.0 * middle;
+    return response * response;
+}
+
+float directional_energy(ivec2 p, ivec2 axis) {
+    return max(epsilon * epsilon, highpass_energy(p - axis, axis) +
+               highpass_energy(p, axis) + highpass_energy(p + axis, axis));
+}
+
+void process(ivec2 p) {
+    float v = directional_energy(p, vertical);
+    float h = directional_energy(p, horizontal);
+    float diagonal = 0.5;
+    if (channel(p) != 1u) {
+        float a = directional_energy(p, descending);
+        float b = directional_energy(p, ascending);
+        diagonal = a / (a + b);
+    }
+    direction.values[strip_index(p)] = vec2(v / (v + h), diagonal);
+}
+#else
+float direction_weight(ivec2 p, int axis) {
+    float center = direction.values[strip_index(p)][axis];
+    float neighbors = 0.25 * (
+        direction.values[strip_index(p - descending)][axis] +
+        direction.values[strip_index(p + descending)][axis] +
+        direction.values[strip_index(p - ascending)][axis] +
+        direction.values[strip_index(p + ascending)][axis]);
+    return abs(center - 0.5) < abs(neighbors - 0.5) ? neighbors : center;
+}
+
+float weighted_pair(vec2 values, vec2 gradients) {
+    return dot(values, gradients.yx) / (gradients.x + gradients.y);
+}
+#ifdef RCD_green
+float lowpass(ivec2 p) {
+    float cardinal = signal(p - horizontal) + signal(p + horizontal) +
+                     signal(p - vertical) + signal(p + vertical);
+    float diagonal = signal(p - descending) + signal(p + descending) +
+                     signal(p - ascending) + signal(p + ascending);
+    return 0.25 * signal(p) + 0.125 * cardinal + 0.0625 * diagonal;
+}
+
+float green_ratio(ivec2 p, ivec2 step, float center) {
+    float nearby = lowpass(p + 2 * step);
+    return signal(p + step) * (1.0 + (center - nearby) / (epsilon + center + nearby));
+}
+
+float green_gradient(ivec2 p, ivec2 step, float center, float across) {
+    float second = signal(p + 2 * step);
+    return epsilon + across + abs(center - second) +
+           abs(signal(p + step) - signal(p + 3 * step)) +
+           abs(second - signal(p + 4 * step));
+}
+
+float green_axis(ivec2 p, ivec2 axis, float filtered, float center) {
+    float across = abs(signal(p - axis) - signal(p + axis));
+    return weighted_pair(vec2(green_ratio(p, -axis, filtered), green_ratio(p, axis, filtered)),
+                         vec2(green_gradient(p, -axis, center, across),
+                              green_gradient(p, axis, center, across)));
+}
+
+void process(ivec2 p) {
+    float center = signal(p);
+    if (channel(p) == 1u) {
+        green.values[strip_index(p)] = center;
+        return;
+    }
+    float filtered = lowpass(p);
+    green.values[strip_index(p)] =
+        mix(green_axis(p, vertical, filtered, center), green_axis(p, horizontal, filtered, center),
+            direction_weight(p, 0));
+}
+#else
+float green_at(ivec2 p) {
+    return green.values[strip_index(p)];
+}
+
+#ifdef RCD_opposite
+float chroma_at(ivec2 p, uint c) {
+    // All diagonal neighbors of a red or blue site have the wanted color.
+    return signal(p);
+}
+#else
+float chroma_at(ivec2 p, uint c) {
+    return channel(p) == c ? signal(p) : opposite.values[strip_index(p)];
+}
+#endif
+
+float chroma_gradient(ivec2 p, ivec2 step, float g, uint c, float near, float across) {
+    return epsilon + across + abs(g - green_at(p + 2 * step)) +
+           abs(near - chroma_at(p + 3 * step, c));
+}
+
+float chroma_axis(ivec2 p, ivec2 axis, float g, uint c) {
+    vec2 near = vec2(chroma_at(p - axis, c), chroma_at(p + axis, c));
+    vec2 difference = near - vec2(green_at(p - axis), green_at(p + axis));
+    float across = abs(near.x - near.y);
+    return weighted_pair(difference, vec2(chroma_gradient(p, -axis, g, c, near.x, across),
+                                         chroma_gradient(p, axis, g, c, near.y, across)));
+}
+
+#ifdef RCD_opposite
+void process(ivec2 p) {
+    uint c = channel(p);
+    if (c == 1u) return;
+    float g = green_at(p);
+    opposite.values[strip_index(p)] =
+        g + mix(chroma_axis(p, descending, g, 2u - c), chroma_axis(p, ascending, g, 2u - c),
+                direction_weight(p, 1));
+}
+#else
+float output_primary(vec3 rgb, uint row) {
+    uint start = 8u + 3u * row;
+    return (rgb.r * params.values[start] + rgb.g * params.values[start + 1u] +
+            rgb.b * params.values[start + 2u]) * params.values[17];
+}
+
+void process(ivec2 p) {
+    uint c = channel(p);
+    float g = green_at(p);
+    vec3 rgb;
+    if (c == 1u) {
+        float weight = direction_weight(p, 0);
+        rgb = vec3(g + mix(chroma_axis(p, vertical, g, 0u), chroma_axis(p, horizontal, g, 0u), weight),
+                   g,
+                   g + mix(chroma_axis(p, vertical, g, 2u), chroma_axis(p, horizontal, g, 2u), weight));
+    } else {
+        rgb.g = g;
+        rgb[c] = signal(p);
+        rgb[2u - c] = opposite.values[strip_index(p)];
+    }
+    rgb = max(rgb, vec3(0.0));
+    if (meta.headroom == 0u) rgb = min(rgb, vec3(1.0));
+    vec3 output_rgb = vec3(output_primary(rgb, 0u), output_primary(rgb, 1u), output_primary(rgb, 2u));
+    if (meta.headroom == 0u) output_rgb = clamp(output_rgb, vec3(0.0), vec3(1.0));
+
+    uvec2 pixel = uvec2(p);
+    if ((meta.flip & 1u) != 0u) pixel.x = meta.width - 1u - pixel.x;
+    if ((meta.flip & 2u) != 0u) pixel.y = meta.height - 1u - pixel.y;
+    if ((meta.flip & 4u) != 0u) pixel = pixel.yx;
+    uint target = 3u * (pixel.y * meta.output_width + pixel.x);
+    output_data.values[target] = output_rgb.r;
+    output_data.values[target + 1u] = output_rgb.g;
+    output_data.values[target + 2u] = output_rgb.b;
+}
+#endif
+#endif
+#endif
+
+void main() {
+    uint index = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) +
+                 gl_GlobalInvocationID.x;
+    uint row = meta.first_row + index / meta.width;
+    if (row < meta.end_row) process(ivec2(index % meta.width, row));
+}

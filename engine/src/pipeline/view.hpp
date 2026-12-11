@@ -157,13 +157,15 @@ struct BayerInput {
     float exposure_restore = 1.0f;
     bool headroom = false;
     bool half_size = false;
+    ProcessVersion process_version = ProcessVersion::Encoded;
 };
 spk_session* open_bayer(spk_engine* engine, const BayerInput& input,
                         const uint32_t* clipped, uint32_t clipped_words,
                         const char* params_delta_json, char** out_json);
 bool has_bayer(spk_session* session);
 bool rebalance_bayer(spk_session* session, const std::array<float, 4>& scale,
-                     float exposure_restore, bool headroom, std::string& error);
+                     float exposure_restore, bool headroom, std::string& error,
+                     ProcessVersion process_version = ProcessVersion::Encoded);
 
 // P2-4: GPU optical lens correction (PA vignetting, distortion, TCA, auto-scale).
 struct LensCorrectParams {
