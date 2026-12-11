@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <semaphore>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -37,6 +38,8 @@ void test_overlap_serialization_and_backpressure() {
     std::atomic<int> gpu_active{0}, gpu_peak{0};
     std::atomic<int> encode_active{0}, encode_peak{0};
     std::atomic<int> finished{0}, failed{0};
+    std::atomic<int> encode_started{0};
+    std::binary_semaphore second_encode{0};
     std::mutex results_mu;
     std::vector<int> seen;
 
@@ -64,7 +67,12 @@ void test_overlap_serialization_and_backpressure() {
         },
         [&](Rendered& r) {
             bump_peak(encode_active, encode_peak);
-            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            // A slow GPU stage can space jobs farther apart than a fixed sleep.
+            // Hold the first encoder until a second worker is active. On a
+            // serial regression, time out and let the peak assertion report it.
+            const int order = encode_started.fetch_add(1);
+            if (order == 0) second_encode.try_acquire_for(std::chrono::seconds(2));
+            if (order == 1) second_encode.release();
             encode_active.fetch_sub(1);
             if (r.fail_stage == 3) throw std::runtime_error("encode boom");
             {

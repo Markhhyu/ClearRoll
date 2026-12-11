@@ -153,7 +153,8 @@ if(BUILD_TESTING)
 
     add_executable(spk_phase2_core tests/phase2_core.cpp)
     target_link_libraries(spk_phase2_core PRIVATE spektralab_core)
-    add_test(NAME spk_phase2_core COMMAND spk_phase2_core "${CMAKE_CURRENT_SOURCE_DIR}/resources")
+    add_test(NAME spk_phase2_core COMMAND spk_phase2_core
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources" "${CMAKE_CURRENT_SOURCE_DIR}/resources_product")
 
     add_executable(spk_phase3_core tests/phase3_core.cpp)
     target_link_libraries(spk_phase3_core PRIVATE spektralab_core)
