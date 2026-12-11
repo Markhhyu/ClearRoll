@@ -208,41 +208,8 @@ tests/di_test/
 tests/baseline/out/
 
 ################################################################################
-# Xcode / Swift — modern_UI/Spektrafilm
-#
-# The .xcodeproj is tracked (it is the project definition), but everything
-# inside it that is per-user or per-machine is not: window positions, the
-# selected scheme, breakpoints, and the last-opened-file state all churn on
-# every launch and belong to nobody but the machine that wrote them.
-
-# Per-user project state. `xcschememanagement.plist` and `.xcuserstate` are
-# rewritten by Xcode on almost every open, so tracking them means a dirty tree
-# after simply looking at the project.
-xcuserdata/
-*.xcuserstate
-*.xcuserdatad/
-
-# Build products and derived data. `build/` is already ignored above for
-# Python packaging and catches an in-tree Xcode build dir too; these cover the
-# rest.
-DerivedData/
-*.xcarchive
-*.ipa
-*.dSYM.zip
-*.dSYM
-
-# Xcode 26 moved the Metal compiler to a downloadable component; its cache
-# lands here when a .metal target is built.
+# Generated Metal reference library.
 *.metallib
-
-# Swift Package Manager, if a dependency is ever added.
-.build/
-.swiftpm/
-Package.resolved
-
-# Resolved by the toolchain, never authored.
-*.moved-aside
-*.hmap
 
 # ---------------------------------------------------------------------------
 # Local test material and design sources
@@ -252,9 +219,7 @@ Package.resolved
 # failing — see README "Test fixtures" for what to drop there.
 tests/Test_image/
 
-# The Illustrator source of the drawing. The exported PNG that the layout is
-# actually measured against lives at
-# `modern_UI/reference_layout/sample_frontend.png` and is tracked.
+# Local Illustrator layout drawing.
 sample_frontend.ai
 sample_frontend.png
 
@@ -285,10 +250,6 @@ engine/build/
 # build, with the two math flags (RFC-014 §5.1 trap 1) kept next to the reason
 # for them. Committing it would add a way for the kernels to go stale against
 # their own source.
-
-# The engine resources `engine/build.sh bundle` rsyncs into the app bundle.
-# Generated from `engine/resources/`, and checked by the app's pre-build phase.
-modern_UI/Spektrafilm/Spektrafilm/Resources/engine/
 
 # The camera fixtures live in the spektrafilm fork, not here (see the
 # `tests/Test_image/` rule above). Each checkout and each worktree links to
@@ -331,16 +292,8 @@ modern_UI/Spektrafilm/Spektrafilm/Resources/engine/
 /research/
 /reference_film/
 /usage-guide/
-/modern_UI/*
-!/modern_UI/Spektrafilm/
 
-# The Illustrator drawing the icon came out of. The icon itself is **tracked**
-# and is not here: it is `modern_UI/Spektrafilm/Spektrafilm/SpektraLab.icon`,
-# an Icon Composer document that `actool` builds into the bundle
-# (`ASSETCATALOG_COMPILER_APPICON_NAME`, which must keep matching its base
-# name). It lives with the target because it is a build input, not a sketch —
-# open it from there, or the app builds from a copy nobody edited. The empty
-# `AppIcon.appiconset` it replaced is gone.
+# Local Illustrator drawing; the tracked layers are in assets/icons/.
 /app_icon/
 
 # Local build output: packaged apps, snapshots, full-size screenshots.

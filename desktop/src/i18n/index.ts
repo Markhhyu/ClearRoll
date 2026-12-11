@@ -1,15 +1,10 @@
-// i18n — English and 简体中文, from the macOS string table.
-//
-// `en.json` / `zh-Hans.json` are generated from `Localization/Strings.swift`
-// by `npm run gen:strings`. `t(key)` is the table; `tz(en, zh)` is the Mac
-// app's `L(_:zh:)` — a string kept at its point of use, both languages side
-// by side. Names (films, papers, cameras, formats, units, CINE/RAW/EV…) stay
-// English, as the Mac's localisation spec says.
+// The English and simplified Chinese JSON tables define the keyed strings.
+// tz() serves existing inline translations in both languages.
 
 import i18next from 'i18next';
 import { initReactI18next, useTranslation } from 'react-i18next';
-import en from './en.json';
-import zh from './zh-Hans.json';
+import en from '../../../assets/i18n/en.json';
+import zh from '../../../assets/i18n/zh-Hans.json';
 
 export type StringKey = keyof typeof en;
 export type LanguageSetting = 'system' | 'english' | 'simplifiedChinese';

@@ -1,6 +1,6 @@
 # The Linux / Windows desktop app: engine + host, the Tauri frontend, installers.
 #
-# build.yml stays the macOS gate. This one covers what the port added:
+# Builds and verifies the Windows and Linux desktop app:
 #
 #   engine-linux          CMake + CTest on lavapipe (Mesa's CPU Vulkan), then
 #                         host smoke and TypeScript export against the staged host.

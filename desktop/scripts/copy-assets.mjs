@@ -18,9 +18,7 @@ rmSync(resolve(out, 'licenses'), { recursive: true, force: true });
 mkdirSync(resolve(out, 'licenses'), { recursive: true });
 for (const f of readdirSync(licences)) {
   if (!f.endsWith('.txt')) continue;
-  // The GPL text is the product's own licence; ship it under the product's name.
-  const name = f === 'SpektraLab-GPL-3.0.txt' ? 'ClearRoll-GPL-3.0.txt' : f;
-  cpSync(resolve(licences, f), resolve(out, 'licenses', name));
+  cpSync(resolve(licences, f), resolve(out, 'licenses', f));
 }
 
 // Instant-print caption fonts: single source of truth under engine/resources_product/fonts/.

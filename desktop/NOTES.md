@@ -91,10 +91,9 @@ What the finish-up pass added on top of the first pass below:
   `host/licenses/**`, `WebView2Loader.dll`).
 - CI notes: `cargo test` needs no `dist/` (a debug build does not embed the
   frontend; checked by a clean crate rebuild with `dist/` moved away).
-  Playwright needs the Vite dev server it starts itself (`npm run dev:web`,
-  which copies assets from `modern_UI/…/Resources`), so `modern_UI/` must be
-  in the checkout; `/opt/pw-browsers` is optional (Playwright's own Chromium
-  is used when it is absent).
+  Playwright starts Vite with `npm run dev:web`. Shared build assets are in
+  the repository's `assets/` directory. `/opt/pw-browsers` is optional
+  (Playwright uses its own Chromium when it is absent).
 
 ## Status (2026-10-06, end of the first frontend pass)
 

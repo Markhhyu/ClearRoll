@@ -133,47 +133,11 @@ build_tests() {
   done
 }
 
-# Sync the baked resources into the app's own Resources folder, which
-# `Tools/gen-project.py` already ships as a folder reference -- so the engine's
-# constants, profiles and metallib end up in the bundle without the project
-# generator having to know about any of them.
-#
-# The metallib is copied rather than compiled by Xcode on purpose. The app
-# target sets `MTL_FAST_MATH = YES` for its own canvas shader, and inheriting
-# that for the engine's kernels is exactly RFC-014 §5.1 trap 1. Building it
-# here keeps the math flags in one place, next to the reason for them.
-bundle_resources() {
-  local app="$here/../modern_UI/Spektrafilm/Spektrafilm/Resources/engine"
-  if [[ ! -f "$here/resources/spektrafilm_constants.bin" ]]; then
-    # `engine/resources/` is *tracked* in this repository, so this means the
-    # checkout is damaged -- not that anything needs baking. Re-baking needs the
-    # Python reference tree, which is deliberately not here; see README,
-    # "Rebaking the engine resources".
-    echo "build.sh: engine/resources is missing, and it is a tracked directory." >&2
-    echo "    Restore it:  git checkout -- engine/resources" >&2
-    exit 1
-  fi
-  mkdir -p "$app"
-  rsync -a --delete "$here/resources/" "$app/"
-  # The product's own profiles (black and white; `resources_product/NOTICE.md`)
-  # go in beside spektrafilm's, because the engine opens a stock from one
-  # `profiles/` directory. They are not spektrafilm's and the notice travels
-  # with them. The app lists them only where `FeatureFlags.blackAndWhite` is on.
-  if [[ -d "$here/resources_product/profiles" ]]; then
-    cp "$here/resources_product/profiles/"*.json "$app/profiles/"
-    cp "$here/resources_product/NOTICE.md" "$app/PRODUCT_PROFILES_NOTICE.md"
-  fi
-  local size
-  size=$(du -sh "$app" | cut -f1)
-  echo "bundle     -> $app ($size)"
-}
-
 case "${1:-all}" in
   metallib) build_metallib ;;
   lib)      build_metallib; build_lib ;;
   dylib)    build_metallib; build_dylib ;;
   tests)    build_tests ;;
-  bundle)   build_metallib; bundle_resources ;;
-  all)      build_metallib; build_lib; build_dylib; build_tests; bundle_resources ;;
-  *) echo "usage: build.sh [all|lib|dylib|tests|metallib|bundle]" >&2; exit 2 ;;
+  all)      build_metallib; build_lib; build_dylib; build_tests ;;
+  *) echo "usage: build.sh [all|lib|dylib|tests|metallib]" >&2; exit 2 ;;
 esac

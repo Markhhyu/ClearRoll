@@ -2,16 +2,14 @@
 """Build assets/FilmStocks/StockCatalog.json and assets/FilmStocks/FilmCovers/ from the engine's
 profile library, so the app never parses the 5.6 MB of sensitometric JSON.
 
-    Tools/gen-catalog.py
+    python scripts/gen-stock-catalog.py
 """
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parents[1]
-REPO = HERE.parents[1]
+REPO = Path(__file__).resolve().parents[1]
 
 # Read from the engine's own baked resources, not from the Python reference
 # tree under `src/`. This is the difference the standalone repo makes: `src/`
@@ -21,29 +19,10 @@ REPO = HERE.parents[1]
 # wrote. Deriving the catalog from the engine's inputs means the catalog cannot
 # disagree with what the engine will actually load.
 PROFILES = REPO / "engine/resources/profiles"
-# The product's own profiles (black and white), which `engine/build.sh bundle`
-# lays into the same directory in the app. Listed here with `monochrome` set,
-# and offered only where `FeatureFlags.blackAndWhite` is on.
+# The product-specific profiles staged alongside the base profiles by CMake.
 PRODUCT_PROFILES = REPO / "engine/resources_product/profiles"
 PRINT_LUTS = REPO / "engine/resources/print_luts.json"
-COVERS_SRC = REPO / "modern_UI/film_covers"
 OUT = REPO / "assets/FilmStocks"
-
-# stock id -> substring of the cover filename
-COVERS = {
-    "kodak_portra_400": "Kodak_Portra_400",
-    "kodak_portra_160": "Kodak_Portra_160",
-    "kodak_portra_800": "Kodak_Portra_800",
-    "kodak_portra_800_push1": "Kodak_Portra_800",
-    "kodak_portra_800_push2": "Kodak_Portra_800",
-    "kodak_gold_200": "Kodak_Gold_200",
-    "kodak_ektachrome_100": "Kodak_Ektachrome_100",
-    "kodak_ultramax_400": "Kodak_UltraMax_400",
-    "fujifilm_provia_100f": "Fujifilm_Provia_100F",
-    "fujifilm_velvia_100": "Fujifilm_Velvia_100",
-    "fujifilm_xtra_400": "Fujifilm_Color_400",
-}
-
 
 # Film stock -> the film gauges its manufacturer made it in, ever (current or
 # discontinued; third-party respooling does not count), from a sourced
@@ -87,11 +66,10 @@ FORMATS = {
 
 
 def main() -> None:
-    (OUT / "FilmCovers").mkdir(parents=True, exist_ok=True)
-    luts = json.loads(PRINT_LUTS.read_text())
+    luts = json.loads(PRINT_LUTS.read_text(encoding="utf-8"))
     stocks = []
     for path in sorted([*PROFILES.glob("*.json"), *PRODUCT_PROFILES.glob("*.json")], key=lambda f: f.stem):
-        doc = json.loads(path.read_text())
+        doc = json.loads(path.read_text(encoding="utf-8"))
         info = doc["info"]
         if "derived_from" in doc:
             # An alias (CineStill 800T): the base's info with the alias's own
@@ -103,17 +81,10 @@ def main() -> None:
                                      PRODUCT_PROFILES / f"{doc['derived_from']}.json") if p.exists()), None)
             if base is None:
                 raise SystemExit(f"{path.name}: derived_from {doc['derived_from']!r} has no base profile")
-            info = {**json.loads(base.read_text())["info"], **info}
+            info = {**json.loads(base.read_text(encoding="utf-8"))["info"], **info}
         sid = path.stem
-        cover = None
-        if sid in COVERS:
-            src = next(COVERS_SRC.glob(f"*{COVERS[sid]}*"), None)
-            if src:
-                cover = f"{sid}.jpg"
-                dst = OUT / "FilmCovers" / cover
-                if not dst.exists():
-                    subprocess.run(["sips", "-Z", "160", str(src), "--out", str(dst)],
-                                   check=True, capture_output=True)
+        # The checked-in thumbnails are the catalog's cover sources.
+        cover = f"{sid}.jpg"
         entry = {
             "id": sid,
             "name": info.get("name", sid),
@@ -123,7 +94,7 @@ def main() -> None:
             "targetPrint": info.get("target_print"),
             "hasPreviewLUT": sid in luts,
             "pairedFilm": luts[sid]["paired_film"] if sid in luts else None,
-            "cover": cover,
+            "cover": cover if (OUT / "FilmCovers" / cover).is_file() else None,
         }
         if info.get("channel_model") == "bw":
             entry["monochrome"] = True         # one silver emulsion (a film) or a silver paper
@@ -132,7 +103,7 @@ def main() -> None:
         if sid in FORMATS:
             entry["formats"] = FORMATS[sid]
         stocks.append(entry)
-    (OUT / "StockCatalog.json").write_text(json.dumps({"stocks": stocks}, indent=1))
+    (OUT / "StockCatalog.json").write_text(json.dumps({"stocks": stocks}, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {len(stocks)} stocks")
 
 

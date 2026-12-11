@@ -1,6 +1,6 @@
 # Engine parity against the public Python reference: whole-image, in CI.
 #
-# build.yml is the macOS gate; desktop.yml builds the port and runs CTest and
+# desktop.yml builds the desktop app and runs CTest and
 # the host smoke test. Neither compares the *whole image* with the numba
 # reference, so a pipeline that renders the wrong picture could still be green
 # (ARCHITECTURE.md §8.6, AGENTS.md trap 23). This job is that comparison, run

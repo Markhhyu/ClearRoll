@@ -21,6 +21,7 @@ describe('standalone CLI build', () => {
       const catalog = join(root, catalogPath);
       mkdirSync(dirname(catalog), { recursive: true });
       cpSync(resolve(desktop, '..', catalogPath), catalog);
+      cpSync(resolve(desktop, '../assets/i18n'), join(root, 'assets/i18n'), { recursive: true });
       if (assets === 'stale') {
         mkdirSync(join(fixture, 'public/assets'), { recursive: true });
         writeFileSync(join(fixture, 'public/assets/StockCatalog.json'), '{"stocks":[]}');

@@ -76,7 +76,7 @@ const PrintLut* PrintLutLibrary::get(const Blob& blob, const std::string& stock,
     if (meta == index_.end()) {
         if (index_.empty()) {
             error = "no print-preview LUTs are bundled (print_luts.json is missing); "
-                    "run engine/tools/bake_resources.py and engine/build.sh bundle";
+                    "run engine/tools/bake_resources.py and rebuild the engine resources";
         } else {
             error = "no shipped print-preview LUT for print stock '" + stock +
                     "'; available: " + available();

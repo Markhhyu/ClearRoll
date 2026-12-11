@@ -5,7 +5,7 @@ area. **ported** = the behaviour is here; **partial** = present with a stated
 gap; **stub** = the controls are drawn and disabled with the reason;
 **skipped** = deliberately not carried, with why.
 
-Source integration refreshed 2026-10-29: upstream PR #23 (`1e727cd`) merged with local memory milestone `bbf536d` and saved alignment/noFilm work `ec59666`. macOS 1.3.4 sources are included. See `../docs/archive/PR23-INTEGRATION-20261029.md` for current validation and intentional differences.
+Source integration refreshed 2026-10-29: upstream PR #23 (`1e727cd`) merged with local memory milestone `bbf536d` and saved alignment/noFilm work `ec59666`. The macOS 1.3.4 sources were subsequently retired from this repository. See `../docs/archive/PR23-INTEGRATION-20261029.md` for current validation and intentional differences.
 The 2026-10-06 refusal list is historical: scene placement, Cineon, film
 edge, date back and pairs now have native implementations. Capability gates
 still omit unsupported wire fields when an older host is used. Saved noFilm
@@ -27,7 +27,7 @@ work are in [the alignment checklist](../docs/archive/MACOS-MAIN-ALIGNMENT-CHECK
 | `Windows/SettingsWindow.swift` | `windows/Dialogs.tsx`, `SettingsPages.tsx`, `DiagnosticSettings.tsx` | ported | General, Rendering, Memory/cache, Diagnostics and Agents settings; diagnostic ZIP, retention and manual update check. An in-window dialog shares the session store. |
 | `Windows/AboutWindow.swift` | `Dialogs.tsx` `AboutDialog` | ported | GPL + CC BY-SA attribution texts (copied from the Mac bundle by `scripts/copy-assets.mjs`). |
 | `Windows/BootWindow.swift` | `HostFailure` banner/dialog | partial | No boot window; the canvas says "waiting for the engine", the failure dialog names the reason, shows the host's stderr tail and a Vulkan hint. |
-| `Localization/Strings.swift` (264 keys, en + zh-Hans) | `i18n/en.json`, `zh-Hans.json` via `scripts/extract-strings.mjs` | ported | Generated, not hand-copied. Point-of-use `L(_, zh:)` pairs are `tz(en, zh)` and were translated where the port shows them. |
+| `Localization/Strings.swift` (264 keys, en + zh-Hans) | `assets/i18n/en.json` and `zh-Hans.json` | ported | The JSON files define the keyed strings. Existing inline pairs use `tz(en, zh)`. |
 | `Theme/Theme.swift` | `styles/theme.css` | partial | Shared visual vocabulary with Windows system fonts. Exact rows, spacing, dimensions and bilingual scaling still require comparison with the running Mac app. |
 | `Model/Params.swift` (FilmParams, wire, delta, layers) | `shared/params.ts`, `shared/sidecar.ts` + tests | partial | Wire names pinned against the engine's `kFields`; gates drop refused rows. Unknown nested params survive saving, but CineStill/highlightHeadroom behavior is not yet implemented. |
 | `Model/Adjustments.swift`, `CurveMath.swift`, `Shaders.metal` `layer2` | `shared/adjustments.ts`, `canvas/glRenderer.ts`, native `view` | ported | Native render_view/export_frame own production grading, geometry and output conversion; the frontend handles already-processed host images and legacy/mock paths. CPU twins support fallback/reference tests. Masks remain hidden. |
