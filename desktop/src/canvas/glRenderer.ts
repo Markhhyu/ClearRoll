@@ -21,6 +21,7 @@ import type { DisplaySpace } from '@shared/protocol';
 import type { DisplayImage } from '@shared/displayImage';
 import { previewSpace } from '../image/colorSpace';
 import type { CanvasRenderer } from './renderer';
+import { GLIntegerMipmaps } from './glMipmaps';
 
 /** Source UV → the geometry already baked into a host frame, column-major. */
 export function processedImageMap(g: Geometry | undefined, native: { width: number; height: number }): Float32Array {
@@ -50,6 +51,8 @@ uniform sampler2D uOriginal;
 uniform usampler2D uImage16;
 uniform usampler2D uOriginal16;
 uniform bool uImageWide;
+uniform int uImageMaxMip;
+uniform int uOriginalMaxMip;
 uniform bool uOriginalWide;
 uniform sampler2D uCurves;
 uniform bool uHasImage;
@@ -109,15 +112,29 @@ uniform bool lCurves;
 
 // RGBA16UI is core WebGL2. Four exact integer fetches retain all 16 source
 // bits, then interpolate in float; no full-image Uint16-to-Float32 CPU copy.
-vec3 sample16(usampler2D image, vec2 uv) {
-  ivec2 size = textureSize(image, 0);
+vec3 sample16Level(usampler2D image, vec2 uv, int level) {
+  ivec2 size = textureSize(image, level);
   vec2 p = uv * vec2(size) - 0.5;
   ivec2 lo = ivec2(floor(p)); vec2 f = fract(p);
-  vec3 a = vec3(texelFetch(image, clamp(lo, ivec2(0), size-1), 0).rgb);
-  vec3 b = vec3(texelFetch(image, clamp(lo+ivec2(1,0), ivec2(0), size-1), 0).rgb);
-  vec3 c = vec3(texelFetch(image, clamp(lo+ivec2(0,1), ivec2(0), size-1), 0).rgb);
-  vec3 d = vec3(texelFetch(image, clamp(lo+ivec2(1,1), ivec2(0), size-1), 0).rgb);
+  vec3 a = vec3(texelFetch(image, clamp(lo, ivec2(0), size-1), level).rgb);
+  vec3 b = vec3(texelFetch(image, clamp(lo+ivec2(1,0), ivec2(0), size-1), level).rgb);
+  vec3 c = vec3(texelFetch(image, clamp(lo+ivec2(0,1), ivec2(0), size-1), level).rgb);
+  vec3 d = vec3(texelFetch(image, clamp(lo+ivec2(1,1), ivec2(0), size-1), level).rgb);
   return mix(mix(a,b,f.x), mix(c,d,f.x), f.y) / 65535.0;
+}
+
+vec3 sample16(usampler2D image, vec2 uv, float lod, int maxMip) {
+  int level = int(floor(lod));
+  vec3 base = sample16Level(image, uv, level);
+  float blend = fract(lod);
+  if (blend == 0.0 || level == maxMip) return base;
+  return mix(base, sample16Level(image, uv, level + 1), blend);
+}
+
+float mipLod(vec2 dx, vec2 dy, ivec2 size, int maxMip) {
+  if (uOffscreen || maxMip == 0) return 0.0;
+  vec2 scale = vec2(size);
+  return clamp(log2(max(1.0, max(length(dx * scale), length(dy * scale)))), 0.0, float(maxMip));
 }
 
 vec2 geometryMap(vec2 uv) {
@@ -212,27 +229,34 @@ void main() {
   } else {
     vec2 px = vUv * uViewport;
     ouv = (px - uOffset) / uOutSize;
-    if (ouv.x < 0.0 || ouv.y < 0.0 || ouv.x > 1.0 || ouv.y > 1.0) {
-      outColor = vec4(vec3(uSurround), 1.0);
-      return;
-    }
   }
   vec2 suv = geometryMap(ouv);
-  if (suv.x < 0.0 || suv.y < 0.0 || suv.x > 1.0 || suv.y > 1.0) {
+  vec2 imageUv = (uImageMap * vec3(suv, 1.0)).xy;
+  // Compute the footprints before clipping or branching on the compare divider.
+  vec2 sourceDx = dFdx(suv);
+  vec2 sourceDy = dFdy(suv);
+  vec2 imageDx = dFdx(imageUv);
+  vec2 imageDy = dFdy(imageUv);
+  if ((!uOffscreen && (any(lessThan(ouv, vec2(0.0))) || any(greaterThan(ouv, vec2(1.0)))))
+      || any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) {
     outColor = vec4(vec3(uSurround), 1.0);
     return;
   }
   bool before = uCompare == 2 || (uCompare == 1 && ouv.x < uSplit);
   vec3 c;
   if (before && uHasOriginal) {
-    c = displayConvert(uOriginalWide ? sample16(uOriginal16, suv) : texture(uOriginal, suv).rgb, uOriginalSpace);
+    ivec2 size = uOriginalWide ? textureSize(uOriginal16, 0) : textureSize(uOriginal, 0);
+    float lod = mipLod(sourceDx, sourceDy, size, uOriginalMaxMip);
+    vec3 original = uOriginalWide ? sample16(uOriginal16, suv, lod, uOriginalMaxMip) : textureLod(uOriginal, suv, lod).rgb;
+    c = displayConvert(original, uOriginalSpace);
   } else if (uHasImage) {
-    vec2 imageUv = (uImageMap * vec3(suv, 1.0)).xy;
     if (any(lessThan(imageUv, vec2(0.0))) || any(greaterThan(imageUv, vec2(1.0)))) {
       outColor = vec4(vec3(uSurround), 1.0);
       return;
     }
-    c = uImageWide ? sample16(uImage16, imageUv) : texture(uImage, imageUv).rgb;
+    ivec2 size = uImageWide ? textureSize(uImage16, 0) : textureSize(uImage, 0);
+    float lod = mipLod(imageDx, imageDy, size, uImageMaxMip);
+    c = uImageWide ? sample16(uImage16, imageUv, lod, uImageMaxMip) : textureLod(uImage, imageUv, lod).rgb;
     if (!uImageProcessed) c = layer2(c, suv);
     c = displayConvert(c, uImageSpace);
   } else {
@@ -281,6 +305,9 @@ export class GLRenderer implements CanvasRenderer {
   private original16!: WebGLTexture;
   private imageWide = false;
   private originalWide = false;
+  private imageMaxMip = 0;
+  private originalMaxMip = 0;
+  private integerMipmaps: GLIntegerMipmaps | null = null;
   private floatCanvas = false;
   private bufferSize = { width: 0, height: 0 };
   displayPrecision: 'float16' | 'unorm8' = 'unorm8';
@@ -339,6 +366,9 @@ export class GLRenderer implements CanvasRenderer {
     this.hasOriginal = false;
     this.imageWide = false;
     this.originalWide = false;
+    this.imageMaxMip = 0;
+    this.originalMaxMip = 0;
+    this.integerMipmaps = null;
     this.imageInfo = null;
     this.floatCanvas = typeof (gl as WebGL2RenderingContext & { drawingBufferStorage?: unknown }).drawingBufferStorage === 'function'
       && !!gl.getExtension('EXT_color_buffer_float');
@@ -397,6 +427,8 @@ export class GLRenderer implements CanvasRenderer {
   private clearTexture(tex: WebGLTexture, wide: boolean) {
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 0);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, wide ? gl.NEAREST : gl.LINEAR);
     gl.texImage2D(gl.TEXTURE_2D, 0, wide ? gl.RGBA16UI : gl.RGBA8, 1, 1, 0,
       wide ? gl.RGBA_INTEGER : gl.RGBA, wide ? gl.UNSIGNED_SHORT : gl.UNSIGNED_BYTE, null);
   }
@@ -406,7 +438,7 @@ export class GLRenderer implements CanvasRenderer {
     const wide = img?.format === 'rgba16';
     this.clearTexture(wide ? tex : integer, !wide);
     if (!img) { this.clearTexture(tex, false); return false; }
-    if (img.width > this.maxTexture || img.height > this.maxTexture) return false;
+    if (img.width <= 0 || img.height <= 0 || img.width > this.maxTexture || img.height > this.maxTexture) return false;
     if (img.data.byteLength !== img.width * img.height * (wide ? 8 : 4)) return false;
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, wide ? integer : tex);
@@ -416,6 +448,29 @@ export class GLRenderer implements CanvasRenderer {
       wide ? gl.RGBA_INTEGER : gl.RGBA, wide ? gl.UNSIGNED_SHORT : gl.UNSIGNED_BYTE,
       wide ? new Uint16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2) : bytes);
     return true;
+  }
+
+  private buildMipmaps(texture: WebGLTexture, img: DisplayImage): number {
+    const gl = this.gl;
+    const level = Math.floor(Math.log2(Math.max(img.width, img.height)));
+    if (level === 0) return 0;
+    if (img.format === 'rgba16') {
+      try {
+        this.integerMipmaps ??= new GLIntegerMipmaps(gl);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+        if (this.integerMipmaps.generate(texture, img.width, img.height, level)) return level;
+      } catch {
+        // Preserve the base preview if integer mip resources are unavailable.
+      }
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 0);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      return 0;
+    }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, level);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    return level;
   }
 
   setImage(img: DisplayImage | null) {
@@ -428,6 +483,7 @@ export class GLRenderer implements CanvasRenderer {
     this.hasImage = this.upload(this.image, this.image16, img);
     this.imageWide = img?.format === 'rgba16';
     this.imageInfo = img;
+    this.imageMaxMip = this.hasImage && img ? this.buildMipmaps(this.imageWide ? this.image16 : this.image, img) : 0;
   }
   setOriginal(img: DisplayImage | null) {
     if (this.contextLost || this.gl.isContextLost?.()) {
@@ -439,6 +495,7 @@ export class GLRenderer implements CanvasRenderer {
     this.hasOriginal = this.upload(this.original, this.original16, img);
     this.originalWide = img?.format === 'rgba16';
     this.originalSpace = previewSpace(img?.colorSpace);
+    this.originalMaxMip = this.hasOriginal && img ? this.buildMipmaps(this.originalWide ? this.original16 : this.original, img) : 0;
   }
 
   private drawingBuffer(width: number, height: number) {
@@ -505,6 +562,7 @@ export class GLRenderer implements CanvasRenderer {
     const gl = this.gl;
     if (this.fbo) gl.deleteFramebuffer(this.fbo);
     if (this.fboTex) gl.deleteTexture(this.fboTex);
+    this.integerMipmaps?.destroy();
     gl.deleteTexture(this.image);
     gl.deleteTexture(this.original);
     gl.deleteTexture(this.image16);
@@ -557,6 +615,8 @@ export class GLRenderer implements CanvasRenderer {
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.image16); gl.uniform1i(this.u('uImage16'), 3);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.original16); gl.uniform1i(this.u('uOriginal16'), 4);
     gl.uniform1i(this.u('uImageWide'), this.imageWide ? 1 : 0);
+    gl.uniform1i(this.u('uImageMaxMip'), this.imageMaxMip);
+    gl.uniform1i(this.u('uOriginalMaxMip'), this.originalMaxMip);
     gl.uniform1i(this.u('uOriginalWide'), this.originalWide ? 1 : 0);
     gl.uniform1i(this.u('uHasImage'), this.hasImage ? 1 : 0);
     gl.uniform1i(this.u('uHasOriginal'), this.hasOriginal ? 1 : 0);

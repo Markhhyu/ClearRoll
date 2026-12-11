@@ -134,7 +134,7 @@ function makeMockGpu(opts?: {
     createPipelineLayout: () => ({}),
     createBindGroup: () => { bindGroupsCreated.value++; return {}; },
     createRenderPipeline: () => ({}),
-    ...(opts?.withCompute ? { createComputePipeline: () => ({}) } : {}),
+    ...(opts?.withCompute ? { createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }) } : {}),
     createCommandEncoder: () => ({
       beginRenderPass: () => ({
         setPipeline: () => {},
@@ -520,6 +520,7 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
       surround: 0.09,
     };
 
+    expect(h.computeDispatches.splice(0)).toEqual([[1, 1, 1], [1, 1, 1]]);
     const histOnly = await r!.renderOutputWithHistogram(state, 32, 16, false);
     expect(histOnly.pixels).toBeNull();
     expect(histOnly.histogram).not.toBeNull();

@@ -7,6 +7,7 @@ import { processedImageMap, type DrawState } from './glRenderer';
 import type { Histogram } from './histogram-core';
 import type { CanvasRenderer } from './renderer';
 import { LinearPreview } from './linearPreview';
+import { mipLevelCount, WebGPUMipmaps } from './webgpuMipmaps';
 import type { LinearPreviewInput } from '@shared/linearViewport';
 import {
   GPU_BUFFER_USAGE,
@@ -149,17 +150,31 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
   return out;
 }
 
-fn sample16(tex: texture_2d<u32>, uv: vec2<f32>) -> vec3<f32> {
-  let size = vec2<i32>(textureDimensions(tex, 0));
+fn sample16Level(tex: texture_2d<u32>, uv: vec2<f32>, level: i32) -> vec3<f32> {
+  let size = vec2<i32>(textureDimensions(tex, level));
   let maxCoord = size - vec2<i32>(1, 1);
   let p = uv * vec2<f32>(size) - 0.5;
   let lo = vec2<i32>(floor(p));
   let f = fract(p);
-  let a = vec3<f32>(textureLoad(tex, clamp(lo, vec2<i32>(0, 0), maxCoord), 0).rgb);
-  let b = vec3<f32>(textureLoad(tex, clamp(lo + vec2<i32>(1, 0), vec2<i32>(0, 0), maxCoord), 0).rgb);
-  let c = vec3<f32>(textureLoad(tex, clamp(lo + vec2<i32>(0, 1), vec2<i32>(0, 0), maxCoord), 0).rgb);
-  let d = vec3<f32>(textureLoad(tex, clamp(lo + vec2<i32>(1, 1), vec2<i32>(0, 0), maxCoord), 0).rgb);
+  let a = vec3<f32>(textureLoad(tex, clamp(lo, vec2<i32>(0, 0), maxCoord), level).rgb);
+  let b = vec3<f32>(textureLoad(tex, clamp(lo + vec2<i32>(1, 0), vec2<i32>(0, 0), maxCoord), level).rgb);
+  let c = vec3<f32>(textureLoad(tex, clamp(lo + vec2<i32>(0, 1), vec2<i32>(0, 0), maxCoord), level).rgb);
+  let d = vec3<f32>(textureLoad(tex, clamp(lo + vec2<i32>(1, 1), vec2<i32>(0, 0), maxCoord), level).rgb);
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y) / 65535.0;
+}
+
+fn sample16(tex: texture_2d<u32>, uv: vec2<f32>, lod: f32) -> vec3<f32> {
+  let level = i32(floor(lod));
+  let base = sample16Level(tex, uv, level);
+  let blend = fract(lod);
+  if (blend == 0.0) { return base; }
+  return mix(base, sample16Level(tex, uv, level + 1), blend);
+}
+
+fn mipLod(dx: vec2<f32>, dy: vec2<f32>, size: vec2<u32>, levels: u32, offscreen: bool) -> f32 {
+  if (offscreen || levels == 1) { return 0.0; }
+  let scale = vec2<f32>(size);
+  return clamp(log2(max(1.0, max(length(dx * scale), length(dy * scale)))), 0.0, f32(levels - 1));
 }
 
 fn geometryMap(uv: vec2<f32>) -> vec2<f32> {
@@ -307,12 +322,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   } else {
     let px = in.uv * u.u0.xy;
     ouv = (px - u.u0.zw) / u.u1.xy;
-    if (ouv.x < 0.0 || ouv.y < 0.0 || ouv.x > 1.0 || ouv.y > 1.0) {
-      return vec4<f32>(vec3<f32>(u.u1.w), 1.0);
-    }
   }
   let suv = geometryMap(ouv);
-  if (suv.x < 0.0 || suv.y < 0.0 || suv.x > 1.0 || suv.y > 1.0) {
+  let imgMap = mat3x3<f32>(u.u5.xyz, u.u6.xyz, u.u7.xyz);
+  let imageUv = (imgMap * vec3<f32>(suv, 1.0)).xy;
+  let sourceDx = dpdx(suv);
+  let sourceDy = dpdy(suv);
+  let imageDx = dpdx(imageUv);
+  let imageDy = dpdy(imageUv);
+  if ((!offscreen && (any(ouv < vec2<f32>(0.0)) || any(ouv > vec2<f32>(1.0))))
+      || any(suv < vec2<f32>(0.0)) || any(suv > vec2<f32>(1.0))) {
     return vec4<f32>(vec3<f32>(u.u1.w), 1.0);
   }
 
@@ -320,23 +339,26 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   let before = cmpMode == 2 || (cmpMode == 1 && ouv.x < u.u4.y);
   var c: vec3<f32>;
   if (before && u.u2.y > 0.5) {
-    let origC = select(
-      textureSampleLevel(uOriginal, uLinearSampler, suv, 0.0).rgb,
-      sample16(uOriginal16, suv),
-      u.u2.w > 0.5
-    );
-    c = displayConvert(origC, u.u3.z);
+    if (u.u2.w > 0.5) {
+      let lod = mipLod(sourceDx, sourceDy, textureDimensions(uOriginal16), textureNumLevels(uOriginal16), offscreen);
+      c = sample16(uOriginal16, suv, lod);
+    } else {
+      let lod = mipLod(sourceDx, sourceDy, textureDimensions(uOriginal), textureNumLevels(uOriginal), offscreen);
+      c = textureSampleLevel(uOriginal, uLinearSampler, suv, lod).rgb;
+    }
+    c = displayConvert(c, u.u3.z);
   } else if (u.u2.x > 0.5) {
-    let imgMap = mat3x3<f32>(u.u5.xyz, u.u6.xyz, u.u7.xyz);
-    let imageUv = (imgMap * vec3<f32>(suv, 1.0)).xy;
     if (any(imageUv < vec2<f32>(0.0)) || any(imageUv > vec2<f32>(1.0))) {
       return vec4<f32>(vec3<f32>(u.u1.w), 1.0);
     }
-    var sampled = select(
-      textureSampleLevel(uImage, uLinearSampler, imageUv, 0.0).rgb,
-      sample16(uImage16, imageUv),
-      u.u2.z > 0.5
-    );
+    var sampled: vec3<f32>;
+    if (u.u2.z > 0.5) {
+      let lod = mipLod(imageDx, imageDy, textureDimensions(uImage16), textureNumLevels(uImage16), offscreen);
+      sampled = sample16(uImage16, imageUv, lod);
+    } else {
+      let lod = mipLod(imageDx, imageDy, textureDimensions(uImage), textureNumLevels(uImage), offscreen);
+      sampled = textureSampleLevel(uImage, uLinearSampler, imageUv, lod).rgb;
+    }
     if (u.u3.x < 0.5) {
       sampled = layer2(sampled, suv);
     }
@@ -535,6 +557,7 @@ export class WebGPURenderer implements CanvasRenderer {
     this.sampler = device.createSampler({
       magFilter: 'linear',
       minFilter: 'linear',
+      mipmapFilter: 'linear',
       addressModeU: 'clamp-to-edge',
       addressModeV: 'clamp-to-edge',
     });
@@ -784,6 +807,8 @@ export class WebGPURenderer implements CanvasRenderer {
     }
   }
 
+  private readonly imageMipmaps = new WeakMap<GpuTextureLike, WebGPUMipmaps>();
+
   private uploadImagePair(
     img: DisplayImage | null,
     old8: GpuTextureLike | null,
@@ -826,11 +851,16 @@ export class WebGPURenderer implements CanvasRenderer {
       old8?.destroy();
       old16?.destroy();
       this.bindGroup = null;
+      const format = wide ? 'rgba16uint' : 'rgba8unorm';
+      const levels = this.device.createComputePipeline ? mipLevelCount(img.width, img.height) : 1;
       tex = this.device.createTexture({
         size: { width: img.width, height: img.height, depthOrArrayLayers: 1 },
-        format: wide ? 'rgba16uint' : 'rgba8unorm',
-        usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
+        format,
+        mipLevelCount: levels,
+        usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST
+          | (levels > 1 ? GPU_TEXTURE_USAGE.STORAGE_BINDING : 0),
       });
+      if (levels > 1) this.imageMipmaps.set(tex, new WebGPUMipmaps(this.device, tex, format, levels));
     }
     const payload = img.data.byteOffset % 2 === 0
       ? img.data
@@ -841,6 +871,12 @@ export class WebGPURenderer implements CanvasRenderer {
       { offset: 0, bytesPerRow: img.width * (wide ? 8 : 4), rowsPerImage: img.height },
       { width: img.width, height: img.height, depthOrArrayLayers: 1 },
     );
+    const mipmaps = this.imageMipmaps.get(tex);
+    if (mipmaps) {
+      const encoder = this.device.createCommandEncoder();
+      mipmaps.encode(encoder);
+      this.device.queue.submit([encoder.finish()]);
+    }
     return {
       ok: true,
       wide,
