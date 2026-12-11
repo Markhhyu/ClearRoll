@@ -5,6 +5,7 @@
 //! `store_write` commands. The originals are never touched.
 
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
@@ -18,10 +19,50 @@ use tauri::AppHandle;
 const THUMBS_MAX_BYTES: u64 = 512 * 1024 * 1024;
 const THUMBS_MAX_FILES: usize = 10_000;
 const THUMBS_PRUNE_INTERVAL: usize = 64;
+const MAX_XMP_BYTES: usize = 1024 * 1024;
 static THUMB_SAVE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn catalog_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::resolve_app_data_dir(app)?.join("Catalog"))
+}
+
+fn xmp_path(path: &str) -> Result<&Path, String> {
+    let path = Path::new(path);
+    if !path.is_absolute() || !path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("xmp"))
+        || path.file_name().is_some_and(|name| name.to_string_lossy().contains(':'))
+    {
+        return Err("Choose an absolute .xmp file path".into());
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+pub fn catalog_xmp_read(path: String) -> Result<String, String> {
+    let file = fs::File::open(xmp_path(&path)?).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_XMP_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() > MAX_XMP_BYTES {
+        return Err("XMP exceeds 1 MiB".into());
+    }
+    String::from_utf8(bytes).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn catalog_xmp_write(path: String, text: String) -> Result<(), String> {
+    let target = xmp_path(&path)?;
+    if text.is_empty() || text.len() > MAX_XMP_BYTES {
+        return Err("XMP must have 1 byte to 1 MiB of data".into());
+    }
+    // A sidecar from another editor can carry fields this app does not own.
+    // create_new also rejects an existing symlink or hard link.
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(target).map_err(|error| error.to_string())?;
+    let result = file.write_all(text.as_bytes()).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = result {
+        let _ = fs::remove_file(target);
+        return Err(error.to_string());
+    }
+    Ok(())
 }
 
 /// Evict the oldest cached `.jpg` thumbnails when the directory exceeds
@@ -129,6 +170,24 @@ pub fn catalog_thumb_clear(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xmp_writes_new_sidecars_without_replacing_existing_files() {
+        let root = std::env::temp_dir().join(format!("clearroll-xmp-{}-{:?}", std::process::id(), std::thread::current().id()))
+            .with_extension("fixture");
+        fs::create_dir_all(&root).unwrap();
+        let sidecar = root.join("test.XMP").to_string_lossy().into_owned();
+        let photo = root.join("test.ARW").to_string_lossy().into_owned();
+        fs::write(&photo, b"original").unwrap();
+        catalog_xmp_write(sidecar.clone(), "ä &amp; <test/>".into()).unwrap();
+        assert!(catalog_xmp_write(sidecar.clone(), "overwrite".into()).is_err());
+        assert_eq!(catalog_xmp_read(sidecar.clone()).unwrap(), "ä &amp; <test/>");
+        assert!(catalog_xmp_write(photo.clone(), "data".into()).is_err());
+        assert_eq!(fs::read(&photo).unwrap(), b"original");
+        fs::write(sidecar, vec![b'a'; MAX_XMP_BYTES + 1]).unwrap();
+        assert!(catalog_xmp_read(root.join("test.XMP").to_string_lossy().into_owned()).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn prune_thumbs_dir_enforces_byte_and_file_caps_without_touching_foreign_files() {

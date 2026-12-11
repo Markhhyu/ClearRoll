@@ -48,6 +48,7 @@ import { thumbs } from './thumbs';
 import { settingsStore } from './settings';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
+import { decodeXmp, encodeXmp } from '@shared/xmp';
 import { applyClip, DEFAULT_CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
 import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar, type Sidecar } from '@shared/sidecar';
 import { tz } from '../i18n';
@@ -817,6 +818,36 @@ export async function setEntryMetadata(
     : entry.keywords;
   set({ catalog: updateEntries(store().catalog, [path], { ...patch, keywords }) });
   await persistEntries([path]);
+}
+
+export async function importCatalogXmp(path: string, source?: string): Promise<boolean> {
+  try {
+    const text = source ? await platform().readXmp(source) : await platform().pickXmp(tz('Import XMP metadata', '导入 XMP 元数据'));
+    if (text === null || !store().catalog.entries.some((entry) => entry.path === path)) return false;
+    const fields = decodeXmp(text);
+    if (!Object.keys(fields).length) throw new Error(tz('No supported metadata fields', '未找到受支持的元数据字段'));
+    set({ catalog: updateEntries(store().catalog, [path], fields) });
+    await persistEntries([path]);
+    return true;
+  } catch (error) {
+    set({ error: tz(`Could not import XMP: ${String(error)}`, `无法导入 XMP：${String(error)}`) });
+    return false;
+  }
+}
+
+export async function exportCatalogXmp(path: string, destination?: string): Promise<boolean> {
+  const entry = store().catalog.entries.find((item) => item.path === path);
+  if (!entry) return false;
+  try {
+    const filename = entry.name.replace(/\.[^.]+$/, '') + '.xmp';
+    const target = destination ?? await platform().pickSave(tz('Export XMP metadata', '导出 XMP 元数据'), filename, 'xmp');
+    if (!target) return false;
+    await platform().writeXmp(target, encodeXmp(entry));
+    return true;
+  } catch (error) {
+    set({ error: tz(`Could not save a new XMP file: ${String(error)}`, `无法保存新 XMP 文件：${String(error)}`) });
+    return false;
+  }
 }
 
 export async function createCollectionFromSelection(name: string, paths: string[] = store().selection): Promise<void> {

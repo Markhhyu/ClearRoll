@@ -95,6 +95,12 @@ export function tauriPlatform(): Platform {
       const path = await open({ multiple: false, title, filters: [{ name: 'ZIP', extensions: ['zip', 'ZIP'] }] });
       return typeof path === 'string' ? path : null;
     },
+    async pickXmp(title) {
+      const path = await open({ multiple: false, title, filters: [{ name: 'XMP', extensions: ['xmp', 'XMP'] }] });
+      return typeof path === 'string' ? invoke<string>('catalog_xmp_read', { path }) : null;
+    },
+    readXmp: (path) => invoke<string>('catalog_xmp_read', { path }),
+    writeXmp: (path, text) => invoke<void>('catalog_xmp_write', { path, text }),
     async pickSave(title, defaultPath, ext) {
       const r = await save({ title, defaultPath, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
       return r ?? null;

@@ -1504,6 +1504,29 @@ async function main() {
         await page.evaluate(() => globalThis.__CLEARROLL_TEST__.showModule('develop'));
         return { indexedFilm: expected, matched: matched.length };
       });
+      if (!opts.mockWeb) await record('Library XMP interchange', 'library', async () => {
+        const source = join(profileDir, 'import.xmp');
+        const target = join(profileDir, 'export.xmp');
+        writeFileSync(source, '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" ' +
+          'xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">' +
+          '<rdf:Description xmp:Rating="4"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">人像 &amp; 光</rdf:li></rdf:Alt></dc:title>' +
+          '<dc:description><rdf:Alt><rdf:li xml:lang="x-default">Caption from XMP</rdf:li></rdf:Alt></dc:description>' +
+          '<dc:subject><rdf:Bag><rdf:li>portrait</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF>', 'utf8');
+        const result = await page.evaluate(async ({ photo, from, to }) => {
+          const api = globalThis.__CLEARROLL_TEST__;
+          const imported = await api.libraryImportXmp(photo, from);
+          const entry = api.libraryGetEntries().visible.find((item) => item.path === photo);
+          const exported = await api.libraryExportXmp(photo, to);
+          const overwrite = await api.libraryExportXmp(photo, to);
+          return { imported, exported, overwrite, rating: entry?.rating, hasKeyword: entry?.keywords.includes('portrait') };
+        }, { photo: batchPaths[0], from: source, to: target });
+        const output = readFileSync(target, 'utf8');
+        if (!result.imported || !result.exported || result.overwrite || result.rating !== 4 || !result.hasKeyword
+            || !output.includes('人像 &amp; 光') || !output.includes('Caption from XMP')) {
+          throw new Error(`Library XMP round trip failed: ${JSON.stringify(result)}`);
+        }
+        return result;
+      });
     }
 
     if (opts.suites.has('presets')) {

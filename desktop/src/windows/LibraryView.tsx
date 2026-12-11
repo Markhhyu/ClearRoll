@@ -28,6 +28,8 @@ import {
   createSmartCollectionFromFilters,
   deleteCollectionById,
   deleteSmartCollectionById,
+  exportCatalogXmp,
+  importCatalogXmp,
   cancelImport,
   importPaths,
   openSelection,
@@ -288,6 +290,12 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
           {tz('Rename on disk…', '重命名文件…')}
         </button>
         <HelpTip text={tz('Renames the original file in place; sidecar edits and the preview follow it.', '就地重命名原文件；修改记录与预览会随文件迁移。')} />
+      </div>
+      <div className="library-xmp-actions">
+        <button type="button" className="library-btn" data-testid="library-xmp-import"
+          onClick={() => void importCatalogXmp(single.path)}>{tz('Import XMP…', '导入 XMP…')}</button>
+        <button type="button" className="library-btn" data-testid="library-xmp-export"
+          onClick={() => void exportCatalogXmp(single.path)}>{tz('Export XMP…', '导出 XMP…')}</button>
       </div>
       <label className="library-meta-field">
         {tz('Title', '标题')}

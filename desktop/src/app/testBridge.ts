@@ -58,6 +58,8 @@ import { packPort, type InstalledPack } from '../ports/packs';
 import { frameImages } from '../state/frames';
 import {
   importPaths,
+  importCatalogXmp,
+  exportCatalogXmp,
   libraryStore,
   createCollectionFromSelection,
   createSmartCollectionFromFilters,
@@ -398,6 +400,8 @@ export interface ClearRollTestBridge {
   libraryImport(paths: string[], format?: ImportFormat): Promise<void>;
   librarySelect(paths: string[]): void;
   libraryGetEntries(): ClearRollTestLibrarySnapshot;
+  libraryImportXmp(path: string, source: string): Promise<boolean>;
+  libraryExportXmp(path: string, destination: string): Promise<boolean>;
   librarySetRating(rating: Rating, paths?: string[]): Promise<void>;
   librarySetFlag(flag: Flag, paths?: string[]): Promise<void>;
   librarySetColorLabel(label: ColorLabel, paths?: string[]): Promise<void>;
@@ -1182,6 +1186,8 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       };
     },
     librarySetRating: (rating, paths) => setRating(rating, paths),
+    libraryImportXmp: (path, source) => importCatalogXmp(path, source),
+    libraryExportXmp: (path, destination) => exportCatalogXmp(path, destination),
     librarySetFlag: (flag, paths) => setFlag(flag, paths),
     librarySetColorLabel: (label, paths) => setColorLabel(label, paths),
     libraryToggleKeyword: (keyword, paths) => toggleKeyword(keyword, paths),

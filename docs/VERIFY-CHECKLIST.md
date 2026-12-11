@@ -97,6 +97,7 @@
 - Rust `catalog_db::tests::migrates_v2_without_rewriting_catalog_entries` 对照迁移前后的行号、星级和原始 JSON。运行 `cargo test --locked --lib filters_six_thousand_entries_by_indexed_lens_and_iso -- --nocapture`，核对查询计划、命中张数及耗时。
 - `npx playwright test library-import.spec.ts library-large-catalog.spec.ts` 覆盖导入、图库重开、镜头＋ISO 联合筛选和虚拟滚动。既有记录可重新导入所在文件夹补录 EXIF，已缓存的预览继续复用。
 - 在隔离目录准备真实 RAW 副本，再运行 `node desktop/scripts/live-verify.mjs --suite library --exe <clearroll.exe> --photo <RAW 副本>`。报告的 `indexedSource` 记录宿主读取的元数据，筛选断言验证选中镜头和 ISO 均匹配。
+- 在图库选中一张照片，使用元数据栏的「导入 XMP」或「导出 XMP」。支持 UTF-8 文件中的标题、说明、关键词和 0–5 星。导出使用选择的新 `.xmp` 路径，若文件已存在则保留该文件。原生 `library` 套件用隔离路径验证往返与拒绝覆盖。[Dublin Core](https://developer.adobe.com/xmp/docs/xmp-namespaces/dc/) · [XMP Basic](https://developer.adobe.com/xmp/docs/xmp-namespaces/xmp/)
 
 #### 参数契约与渲染基线
 

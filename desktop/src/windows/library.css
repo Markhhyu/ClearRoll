@@ -225,6 +225,12 @@
 
 button.library-folder-disclosure { cursor: pointer; }
 
+.library-xmp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .library-grid {
   flex: 1;
   display: grid;
