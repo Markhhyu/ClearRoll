@@ -26,27 +26,34 @@ class Lines:
 
 def check_pinned_profiles(data, resources, sidecar, root, image, cli, tool, good):
     pack_id, stock = 'org.example.agent-profile', 'agent_pinned_fixture'
+    paper = 'agent_paper_fixture'
     packs_root = data/'Packs'
     versions = {'1.0.0': 'kodak_portra_400', '2.0.0': 'kodak_ektar_100'}
     for version, bundled in versions.items():
         installed = packs_root/pack_id/version
-        profiles = installed/'files'/'profiles'
-        profiles.mkdir(parents=True)
+        (installed/'files'/'profiles').mkdir(parents=True)
         # Reuse existing measured profiles. Only the stock identity is changed.
-        profile = json.loads((resources/'profiles'/f'{bundled}.json').read_text(encoding='utf-8'))
-        profile['info']['stock'] = stock
-        (profiles/f'{stock}.json').write_text(json.dumps(profile), encoding='utf-8')
+        files = []
+        for renamed, source in ((stock, bundled), (paper, 'kodak_endura_premier')):
+            profile = json.loads((resources/'profiles'/f'{source}.json').read_text(encoding='utf-8'))
+            profile['info']['stock'] = renamed
+            rel = f'files/profiles/{renamed}.json'
+            (installed/rel).write_text(json.dumps(profile), encoding='utf-8')
+            files.append({'path': rel})
         (installed/'manifest.json').write_text(json.dumps({
-            'id': pack_id, 'version': version, 'kind': 'profile', 'app': '>=3.5.0',
+            'id': pack_id, 'version': version, 'kind': 'profile', 'app': '>=3.5.0', 'files': files,
         }), encoding='utf-8')
-    (packs_root/'index.json').write_text(json.dumps({'schemaVersion': 1, 'packs': {
+    index = packs_root/'index.json'
+    pack_state = {'schemaVersion': 1, 'packs': {
         pack_id: {'active': '2.0.0', 'installed': [{'version': version} for version in versions]},
-    }}), encoding='utf-8')
+    }}
+    index.write_text(json.dumps(pack_state), encoding='utf-8')
 
     original = sidecar.read_bytes()
     pinned = json.loads(original)
     pinned['params']['filmStock'] = stock
-    pinned['packs'] = {'film': {'id': pack_id, 'version': '1.0.0'}}
+    pinned['params']['printStock'] = paper
+    pinned['packs'] = {kind: {'id': pack_id, 'version': '1.0.0'} for kind in ('film', 'print')}
     args = {'path': str(image), 'long_edge': 64}
     try:
         sidecar.write_text(json.dumps(pinned), encoding='utf-8')
@@ -59,20 +66,43 @@ def check_pinned_profiles(data, resources, sidecar, root, image, cli, tool, good
         old_export = good('export_image', {'path': str(image), 'folder': str(root/'old-pack-export')})
         assert len(old_export['files']) == 1 and Path(old_export['files'][0]).is_file()
 
-        pinned['packs']['film']['version'] = '2.0.0'
+        for ref in pinned['packs'].values():
+            ref['version'] = '2.0.0'
         sidecar.write_text(json.dumps(pinned), encoding='utf-8')
         active_preview = root/'active-pack.jpg'
         good('preview_image', {**args, 'output': str(active_preview)})
         active_pixels = good('analyze_image', args)['analytics']['checksum']
         assert active_pixels != old_pixels, 'retained pin rendered as the active profile'
 
-        pinned['packs']['film']['version'] = '9.0.0'
+        sidecar.write_bytes(original)
+        active = {'id': pack_id, 'version': '2.0.0'}
+        listed = good('list_stocks')
+        assert next(film['pack'] for film in listed['films'] if film['id'] == stock) == active
+        assert next(print_stock['pack'] for print_stock in cli('stocks')['papers'] if print_stock['id'] == paper) == active
+        fields = {field['path']: field for field in good('get_schema')['fields']}
+        assert stock in fields['params.filmStock']['enum'] and paper in fields['params.printStock']['enum']
+        patch = {'params': {'filmStock': stock, 'printStock': paper}}
+        cli('edit', str(image), '--patch', json.dumps(patch))
+        assert json.loads(sidecar.read_bytes())['packs'] == {'film': active, 'print': active}
+        assert good('analyze_image', args)['analytics']['checksum'] == active_pixels
+
+        pack_state['packs'][pack_id]['disabled'] = True
+        index.write_text(json.dumps(pack_state), encoding='utf-8')
+        assert all(film['id'] != stock for film in good('list_stocks')['films'])
+        disabled_bytes = sidecar.read_bytes()
+        assert tool('edit_image', {'path': str(image), 'patch': patch, 'preview': False})['isError']
+        assert sidecar.read_bytes() == disabled_bytes
+        pack_state['packs'][pack_id]['disabled'] = False
+        index.write_text(json.dumps(pack_state), encoding='utf-8')
+
+        for ref in pinned['packs'].values():
+            ref['version'] = '9.0.0'
         sidecar.write_text(json.dumps(pinned), encoding='utf-8')
         missing, saved = root/'missing-pack.jpg', sidecar.read_bytes()
         failure = tool('preview_image', {**args, 'output': str(missing)})
         assert failure['isError'] and 'Pinned content pack unavailable' in failure['content'][0]['text'], failure
         assert not missing.exists() and sidecar.read_bytes() == saved
-        print(f'Exact L1 profile pixels: retained CLI/MCP {old_pixels}, active MCP {active_pixels}')
+        print(f'L1 film/paper selection and exact pins: retained CLI/MCP {old_pixels}, active MCP {active_pixels}')
     finally:
         sidecar.write_bytes(original)
 

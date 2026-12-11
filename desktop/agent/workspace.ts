@@ -4,12 +4,13 @@ import { join, resolve } from 'node:path';
 import { captureExportFrames, exportFrame, type FrameToExport } from '../src/export/exporter';
 import { decodeRecipes, type ExportRecipe } from '../src/export/recipes';
 import { catalogForRecipe, resolveRecipeProfileRoots } from '../src/export/recipePrep';
-import { installPackPort, packPort } from '../src/ports/packs';
+import { installPackPort, packPort, type PackStock } from '../src/ports/packs';
 import { curveTables } from '../src/shared/adjustments';
 import { gateFramed, edgeEffective } from '../src/shared/filmEdge';
 import { fitted } from '../src/shared/geometry';
 import { analyzePixels, diffPixels, type ImageAnalytics, type PixelBufferLike } from '../src/shared/imageStats';
 import { applyLatitudeFit, latitudeRequest, type LatitudeReply } from '../src/shared/latitude';
+import { packRefsFor } from '../src/shared/packRefs';
 import { decodePair, isPairPath, pairFitRegion, type HalfFramePair } from '../src/shared/pair';
 import {
   encodeSceneCurve,
@@ -21,7 +22,7 @@ import {
 } from '../src/shared/params';
 import type { HelloResult, OpenResult, ProbeResult, RenderViewResult } from '../src/shared/protocol';
 import { RENDER_PREFERENCES_DEFAULT, renderPreferences, type RenderPreferences } from '../src/shared/renderPreferences';
-import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar, renderProcessVersion, type Sidecar } from '../src/shared/sidecar';
+import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar, renderProcessVersion, type PackRef, type Sidecar } from '../src/shared/sidecar';
 import { StockCatalog } from '../src/shared/stocks';
 import { decodeWire, isRawPath, WB_KELVIN } from '../src/shared/whiteBalance';
 import { setHost } from './host';
@@ -40,6 +41,7 @@ export class Workspace {
   files = new FileService();
   engine: NativeHost | null = null;
   catalog: StockCatalog | null = null;
+  private builtinCatalog: StockCatalog | null = null;
   hello!: HelloResult;
   gate!: FeatureGate;
   path = '';
@@ -100,6 +102,25 @@ export class Workspace {
     this.path = path; // Read-only inspection also works for a partially filled pair.
   }
 
+  private async refreshProfileStocks() {
+    const active = await this.files.call<Array<PackStock & { pack: PackRef }>>('profile_stocks');
+    if (!active.length) return;
+    const builtin = this.builtinCatalog!;
+    const builtinIds = new Set(builtin.stocks.map((stock) => stock.id));
+    const appended = active.filter((stock) => !builtinIds.has(stock.id)).map((stock) => ({
+      id: stock.id,
+      name: stock.name ?? stock.id,
+      stage: stock.stage ?? 'filming',
+      use: stock.use ?? 'still',
+      type: stock.type ?? null,
+      targetPrint: stock.targetPrint ?? null,
+      monochrome: stock.monochrome === true,
+      hasPreviewLUT: false,
+      pack: { id: stock.pack.id, version: stock.pack.version },
+    }));
+    this.catalog = new StockCatalog([...builtin.stocks, ...appended]);
+  }
+
   async prepareFor(sidecar: Sidecar): Promise<FrameToExport> {
     const [item] = await captureExportFrames(
       [this.path],
@@ -133,6 +154,12 @@ export class Workspace {
     }
     if (noFilm && !this.gate.noFilm) {
       throw new Refused('This engine cannot develop without film simulation. Update the engine or select a film stock.');
+    }
+    const { film, print } = frame.packs ?? {};
+    // The host searches a shared root list by bare stock ID. Versions of one
+    // pack can contain both names, so mixed roots can shadow either pin.
+    if (film && print && film.id === print.id && film.version !== print.version) {
+      throw new Refused('Film and paper pin different versions of the same profile pack. Re-link both in the desktop stock picker.');
     }
     const profile_roots = await resolveRecipeProfileRoots(frame.packs);
     const profileKey = JSON.stringify(profile_roots);
@@ -240,10 +267,13 @@ export class Workspace {
     const has = (prefix: string) => leaves.some((k) => k === prefix || k.startsWith(prefix + '.'));
     const want = merge(document(baseSidecar), patch);
     const p = want.params;
-    if (this.catalog!.isPositive(p.filmStock) && (has('params.printStock') || (has('params.scanFilm') && !p.scanFilm))) {
+    const filmPin = p.filmStock === baseSidecar.params.filmStock ? baseSidecar.packs?.film : undefined;
+    const printPin = p.printStock === baseSidecar.params.printStock ? baseSidecar.packs?.print : undefined;
+    const frameCatalog = catalogForRecipe(this.catalog!, p, { film: filmPin, print: printPin });
+    if (frameCatalog.isPositive(p.filmStock) && (has('params.printStock') || (has('params.scanFilm') && !p.scanFilm))) {
       throw new Refused('Slide films are scanned and take no paper.');
     }
-    if (has('params.printStock') && !this.catalog!.canPrint(p.filmStock, p.printStock)) {
+    if (has('params.printStock') && !frameCatalog.canPrint(p.filmStock, p.printStock)) {
       throw new Refused('Film and paper emulsion types must match.');
     }
     for (const [active, supported, label] of [
@@ -259,9 +289,9 @@ export class Workspace {
     if (has('geometry.crop') && (want.geometry.crop.width <= 0.01 || want.geometry.crop.height <= 0.01)) {
       throw new Refused('Crop must exceed1% on both sides.');
     }
-    if (has('params.filmStock')) {
-      p.scanFilm = this.catalog!.isPositive(p.filmStock);
-      if (!has('params.printStock')) p.printStock = this.catalog!.stock(p.filmStock)?.targetPrint ?? p.printStock;
+    if (has('params.filmStock') && !filmPin) {
+      p.scanFilm = frameCatalog.isPositive(p.filmStock);
+      if (!has('params.printStock')) p.printStock = frameCatalog.stock(p.filmStock)?.targetPrint ?? p.printStock;
     }
     if (has('params.filmFrame') || has('params.filmSide')) {
       const f = filmFrameNamed(p.filmFrame);
@@ -275,7 +305,7 @@ export class Workspace {
       const k = WB_KELVIN[want.decode.whiteBalance as keyof typeof WB_KELVIN];
       if (k) want.decode.temperature = k;
     }
-    want.params = normalizeStockPair(p, this.catalog!);
+    want.params = normalizeStockPair(p, frameCatalog);
     if (has('geometry')) {
       if (has('geometry.crop')) {
         want.geometry.intendedSize = { width: want.geometry.crop.width, height: want.geometry.crop.height };
@@ -296,8 +326,10 @@ export class Workspace {
     if (nextNoFilm && !this.gate.noFilm) {
       throw new Refused('This engine cannot run without film simulation.');
     }
-    const film = want.params.filmStock === baseSidecar.params.filmStock ? baseSidecar.packs?.film : undefined;
-    const print = want.params.printStock === baseSidecar.params.printStock ? baseSidecar.packs?.print : undefined;
+    const chosen = packRefsFor(want.params, this.catalog!);
+    const film = filmPin ?? (has('params.filmStock') ? chosen?.film : undefined);
+    const printChanged = want.params.printStock !== baseSidecar.params.printStock;
+    const print = printChanged ? chosen?.print : printPin ?? (has('params.printStock') ? chosen?.print : undefined);
     const next: Sidecar = {
       ...baseSidecar,
       params: want.params,
@@ -366,6 +398,9 @@ export class Workspace {
     try {
       this.rendering = renderPreferences(await this.files.call('rendering'));
       await this.start();
+      this.catalog = this.builtinCatalog ??= this.catalog!;
+      const choosesStocks = name === 'get_schema' || name === 'list_stocks' || name === 'edit_image' || name === 'compare_preview';
+      if (choosesStocks) await this.refreshProfileStocks();
       this.gate = featureGate(
         this.hello.capabilities?.backend?.unsupported_features,
         this.rendering.diBlueCompensation,
@@ -384,6 +419,7 @@ export class Workspace {
       if (name === 'list_recipes') return { body: { recipes: decodeRecipes(await this.files.call('recipes')) } };
       if (name === 'edit_image' || name === 'compare_preview') validate(args.patch, this.catalog!);
       await this.load(args.path!);
+      if (!choosesStocks && this.sidecar.packs) await this.refreshProfileStocks();
       let body: unknown;
       if (name === 'describe_image') {
         return {

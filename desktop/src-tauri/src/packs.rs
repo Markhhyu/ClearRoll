@@ -28,6 +28,7 @@ use pack_registry::{
     uninstall_version,
 };
 pub use pack_registry::{ActiveAiModel, active_ai_models, list};
+pub(crate) use pack_registry::active_profile_stocks;
 use pack_validate::text;
 pub(crate) use pack_validate::{valid_id, version_matches};
 use serde_json::Value;
