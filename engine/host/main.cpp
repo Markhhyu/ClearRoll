@@ -56,6 +56,10 @@
 #include "retouch_pipeline.hpp"
 #include "ai/ai_runtime.hpp"
 #include "export_pipeline.hpp"
+#include "host_context.hpp"
+#include "rpc_common.hpp"
+#include "rpc_handlers.hpp"
+#include "rpc_router.hpp"
 #include "rpc_transport.hpp"
 #include "output.hpp"
 #include "platform.hpp"
@@ -77,7 +81,7 @@ using spk::Json;
 namespace fs = std::filesystem;
 using namespace spkhost;
 
-namespace {
+namespace spkhost::app {
 
 constexpr int kProtocol = 1;
 
@@ -101,12 +105,6 @@ void log_line(int level, const std::string& text) {
 // --- framing -------------------------------------------------------------------
 
 spkhost::RpcTransport g_rpc(stdin, stdout);
-
-struct HostError : std::runtime_error {
-    std::string code, message;
-    HostError(std::string c, std::string m)
-        : std::runtime_error(m), code(std::move(c)), message(std::move(m)) {}
-};
 
 Json number(double v) { return Json(v); }
 Json str(const std::string& s) { return Json(s); }
@@ -139,69 +137,7 @@ void emit_event(Json event) { g_rpc.write(std::move(event)); }
 
 // --- state ---------------------------------------------------------------------
 
-struct Session {
-    std::string id;
-    spk_session* handle = nullptr;
-    std::string path;
-    uint32_t width = 0, height = 0;
-    Metadata metadata;
-    std::optional<spk::io::RawMetadata> raw_metadata;
-    std::string output_space = "ProPhoto RGB";
-    ProcessVersion process_version = ProcessVersion::Encoded;
-    DecodeOptions decode;
-    std::unique_ptr<PairSource> pair_source;
-    Json pair, pair_info;
-    std::string pair_signature;
-    std::array<std::optional<spk::io::RawMetadata>, 2> pair_raw_metadata;
-    std::array<double, 2> pair_gains{1., 1.};
-    // A display-encoded source view in the output crop/rotation, used by the
-    // optional subject model.  It is cached per geometry: sliders reuse it.
-    std::mutex subject_source_mutex;
-    std::string subject_source_key;
-    std::vector<float> subject_source_rgb;
-    uint32_t subject_source_width = 0, subject_source_height = 0;
-    uint64_t source_revision = 0;
-    // Increments only when decode appearance/geometry changes (WB, lens
-    // correction, file revision, retouch), not on a pure half-res -> full-res
-    // upgrade whose 1024 px segmentation input is unchanged.
-    uint64_t subject_source_revision = 0;
-    Json source_geometry = Json::object();
-    std::string decoded_file_revision;
-    std::vector<spkhost::RetouchOp> retouch_ops;
-    std::vector<float> retouch_subject_prob;
-    uint32_t retouch_subject_pw = 0, retouch_subject_ph = 0;
-    uint64_t retouch_subject_rev = UINT64_MAX;
-    // P2-2: retained packed Bayer metadata for zero-redecode GPU WB.
-    std::array<uint8_t, 4> bayer_cfa{0, 1, 1, 2};
-    float bayer_inv_span = 1.0f;
-    bool bayer_half_size = false;
-    std::array<float, 4> bayer_as_shot_wb{1.0f, 1.0f, 1.0f, 1.0f};
-    // P0-3: LRU stamp for the host's resident-editor budget. Bumped by
-    // find_session, i.e. every request that actually touches this editor.
-    uint64_t last_used = 0;
-};
-
-struct State {
-    fs::path resources;
-    spk_engine* engine = nullptr;
-    bool linear_view_available = false;
-    std::string engine_error;
-    std::map<std::string, std::shared_ptr<Session>> sessions;
-    std::mutex sessions_mutex;   // the reader thread reads `sessions` for cancel
-    uint64_t next_session = 1;
-    std::map<std::string, OutputTransform> transforms;
-    std::mutex transforms_mutex;
-    // P0-3: monotonically increasing recency clock for the editor budget.
-    uint64_t use_clock = 0;
-
-    // cancellation
-    std::mutex cancel_mutex;
-    std::string running_session, running_requested_session, running_progress;
-    bool running_active = false;
-    spkhost::BoundedCancelSet cancelled{1024};   // (session, progress_id) not yet started
-    std::atomic<bool> running_cancelled{false};
-    spkhost::RetouchDiskCache retouch_cache;
-} g;
+HostContext g;
 
 struct RetouchSyncSummary;
 void sync_session_retouch_ops(Session& s,
@@ -320,11 +256,6 @@ const std::string& require_string(const Json& params, const char* key) {
     const Json& v = params.at(key);
     if (!v.is_string() || v.as_string().empty()) throw HostError{"bad_request", std::string("missing string '") + key + "'"};
     return v.as_string();
-}
-
-std::string optional_string(const Json& params, const char* key, const std::string& fallback = {}) {
-    const Json& v = params.at(key);
-    return v.is_string() ? v.as_string() : fallback;
 }
 
 std::string iso_datetime(const std::string& exif) {
@@ -607,11 +538,6 @@ Json m_warm_up(const Request& q) {
 }
 
 
-bool pair_path(const fs::path& path) {
-    auto ext = path.extension().wstring();
-    std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
-    return ext == L".spektrapair";
-}
 Json read_pair(const fs::path& path) {
     std::error_code ec;
     const auto size = fs::file_size(path, ec);
@@ -3836,170 +3762,13 @@ Json m_export_di(const Request& q) {
     return r;
 }
 
-void dispatch(const Request& q) {
-    std::vector<uint8_t> payload;
-    spkhost::ShmSlotGuard prewritten_shm(&g_rpc.shared_memory());
-    Json result;
-    const std::string& m = q.method;
-    const auto dispatch_started = Clock::now();
-    log_line(2, "request #" + std::to_string(q.id) + " " + m + " start");
-    if (m == "hello") result = m_hello(q);
-    else if (m == "params_schema") result = m_params_schema(q);
-    else if (m == "print_lut_catalog") result = m_print_lut_catalog(q);
-    else if (m == "memory_report") result = m_memory_report(q);
-    else if (m == "warm_up") result = m_warm_up(q);
-    else if (m == "probe") result = m_probe(q);
-    else if (m == "thumbnail") result = m_thumbnail(q, payload);
-    else if (m == "open") result = pair_path(utf8_path(q.params.at("path").as_string())) ? m_pair(q, false) : m_open(q);
-    else if (m == "open_pair") result = m_pair(q, false);
-    else if (m == "update_pair") result = m_pair(q, true);
-    else if (m == "close") result = m_close(q);
-    else if (m == "redecode") result = m_redecode(q);
-    else if (m == "set_params") result = m_set_params(q);
-    else if (m == "get_params") result = m_get_params(q);
-    else if (m == "solve") result = m_solve(q);
-    else if (m == "render") result = m_render(q, payload);
-    else if (m == "render_linear_print") result = m_render_linear_print(q, payload, prewritten_shm);
-    else if (m == "prepare_linear_view") result = m_prepare_linear_view(q, payload);
-    else if (m == "mask_preview") result = m_mask_preview(q, payload);
-    else if (m == "render_view") result = m_render_view(q, payload, &prewritten_shm);
-    else if (m == "render_source") result = m_render_source(q, payload);
-    else if (m == "pick_neutral") result = m_pick_neutral(q);
-    else if (m == "export_frame") result = m_export_frame(q);
-    else if (m == "export_cineon") result = m_export_frame(q, nullptr, true);
-    else if (m == "render_proof") result = m_export_frame(q, &payload);
-    else if (m == "scene_latitude") result = m_scene_latitude(q);
-    else if (m == "overscan_geometry") result = m_overscan_geometry(q);
-    else if (m == "preview_stock_lut") result = m_preview_stock_lut(q, payload);
-    else if (m == "progress") result = m_progress(q);
-    else if (m == "export_image") result = m_export_image(q);
-    else if (m == "write_image") result = m_write_image(q);
-    else if (m == "export_cube") result = m_export_cube(q);
-    else if (m == "export_di") result = m_export_di(q);
-    else if (m == "set_segmentation_model") {
-        const std::string model_path = optional_string(q.params, "path", "");
-        spkhost::configure_subject_segmenter_model(model_path);
-        spkhost::clear_subject_mask_cache();
-        {
-            std::lock_guard<std::mutex> lock(g.sessions_mutex);
-            for (auto& [_, sess] : g.sessions) {
-                sess->retouch_subject_prob.clear();
-                sess->retouch_subject_rev = UINT64_MAX;
-            }
-        }
-        result = Json::object();
-    }
-    else if (m == "configure_ai_models") {
-        std::vector<spkhost::ai::AiModelSpec> specs;
-        const Json& models = q.params.at("models");
-        if (models.is_object()) {
-            for (const auto& [task, val] : models.fields()) {
-                spkhost::ai::AiModelSpec spec;
-                spec.task = task;
-                if (val.is_string()) {
-                    spec.model_path = val.as_string();
-                } else if (val.is_object()) {
-                    spec.model_path = optional_string(val, "path", "");
-                    spec.backend = optional_string(val, "backend", "onnx");
-                    spec.precision = optional_string(val, "precision", "");
-                    spec.pack_id = optional_string(val, "pack_id", "");
-                    spec.runtime_dir = optional_string(val, "runtime_dir", "");
-                    spec.cli_path = optional_string(val, "cli_path", "");
-                    if (val.has("input_size") && val.at("input_size").is_number()) {
-                        spec.input_size = std::clamp(val.at("input_size").as_int(1024), 64, 4096);
-                    } else if (val.has("inputSize") && val.at("inputSize").is_number()) {
-                        spec.input_size = std::clamp(val.at("inputSize").as_int(1024), 64, 4096);
-                    }
-                    const auto read_triple = [&](const char* key, std::array<float, 3>& dst, bool positive) -> bool {
-                        if (!val.has(key) || !val.at(key).is_array() || val.at(key).items().size() != 3) return false;
-                        std::array<float, 3> tmp{};
-                        for (size_t i = 0; i < 3; ++i) {
-                            if (!val.at(key).items()[i].is_number()) return false;
-                            const double v = val.at(key).items()[i].as_double(0.0);
-                            if (!std::isfinite(v) || (positive && !(v > 1e-6))) return false;
-                            tmp[i] = float(v);
-                        }
-                        dst = tmp;
-                        return true;
-                    };
-                    std::array<float, 3> mean_v{}, std_v{};
-                    const bool got_mean = read_triple("mean", mean_v, false);
-                    const bool got_std = read_triple("std", std_v, true);
-                    if (got_mean || got_std) {
-                        spec.has_norm = true;
-                        if (got_mean) spec.mean = mean_v;
-                        if (got_std) spec.std = std_v;
-                    }
-                    const std::string act = optional_string(val, "activation", "");
-                    if (act == "minmax" || act == "sigmoid") spec.activation = act;
-                }
-                if (!spec.model_path.empty()) specs.push_back(std::move(spec));
-            }
-        } else if (!models.is_null()) {
-            throw HostError{"bad_request", "models must be an object"};
-        }
-        const std::string runtime_dir = optional_string(q.params, "runtime_dir", "");
-        const std::string worker_path = optional_string(q.params, "worker_path", "");
-        const std::string prev_seg_model = spkhost::ai::AiRuntime::instance().task_model_path("subject-segmentation");
-        spkhost::ai::AiRuntime::instance().apply_models_config(specs, runtime_dir, worker_path);
-        const std::string next_seg_model = spkhost::ai::AiRuntime::instance().task_model_path("subject-segmentation");
-        if (prev_seg_model != next_seg_model) {
-            spkhost::clear_subject_mask_cache();
-            std::lock_guard<std::mutex> lock(g.sessions_mutex);
-            for (auto& [_, sess] : g.sessions) {
-                sess->retouch_subject_prob.clear();
-                sess->retouch_subject_rev = UINT64_MAX;
-            }
-        }
-        const Json caps = spkhost::ai::AiRuntime::instance().capabilities_json();
-        log_line(1, "configure_ai_models: configured=" + std::to_string(specs.size()) +
-                        " smart_worker=" + std::string(caps.at("smart_worker_configured").as_bool(false) ? "ready" : "none"));
-        result = Json::object();
-        result.set("ai_runtime", caps);
-    }
-    else if (m == "configure_ai_runtime") {
-        spkhost::ai::AiRuntimeConfig cfg;
-        cfg.ep_preference = optional_string(q.params, "ep_preference", "");
-        if (q.params.has("idle_timeout_secs") && q.params.at("idle_timeout_secs").is_number()) {
-            cfg.idle_timeout_secs = q.params.at("idle_timeout_secs").as_int(-1);
-        }
-        if (q.params.has("device_id") && q.params.at("device_id").is_number()) {
-            cfg.device_id = q.params.at("device_id").as_int(-1);
-        }
-        if (q.params.has("intra_threads") && q.params.at("intra_threads").is_number()) {
-            cfg.intra_threads = q.params.at("intra_threads").as_int(-1);
-        }
-        cfg.smart_worker_path = optional_string(q.params, "smart_worker_path", "");
-        if (q.params.has("smart_cli_path") && q.params.at("smart_cli_path").is_string()) {
-            cfg.update_smart_cli = true;
-            cfg.smart_cli_path = q.params.at("smart_cli_path").as_string();
-        }
-        if (q.params.has("smart_model_path") && q.params.at("smart_model_path").is_string()) {
-            cfg.update_smart_model = true;
-            cfg.smart_model_path = q.params.at("smart_model_path").as_string();
-        }
-        spkhost::ai::AiRuntime::instance().configure_runtime(cfg);
-        result = Json::object();
-        result.set("ai", spkhost::ai::AiRuntime::instance().status_json());
-        result.set("ai_runtime", spkhost::ai::AiRuntime::instance().capabilities_json());
-    }
-    else if (m == "ai_runtime_status") {
-        result = spkhost::ai::AiRuntime::instance().status_json();
-    }
-    else if (m == "ai_unload") {
-        const std::string task = optional_string(q.params, "task", "");
-        size_t count = 0;
-        if (task.empty()) count = spkhost::ai::AiRuntime::instance().unload_all();
-        else if (spkhost::ai::AiRuntime::instance().unload_task(task)) count = 1;
-        result = Json::object();
-        result.set("unloaded", number(double(count)));
-        result.set("ai", spkhost::ai::AiRuntime::instance().status_json());
-    }
-    else if (m == "retouch_apply") result = m_retouch_apply(q);
-    else if (m == "retouch_sync") result = m_retouch_sync(q);
-    else throw HostError{"unsupported", "unknown method '" + m + "'"};
-    respond_ok(q.id, std::move(result), payload.data(), payload.size(), &prewritten_shm);
-    log_line(2, "request #" + std::to_string(q.id) + " " + m + " " + std::to_string(ms_since(dispatch_started)) + " ms");
+void dispatch(const Request& q, const RpcMethod& method) {
+    RpcOutput output(&g_rpc.shared_memory());
+    const auto started = Clock::now();
+    log_line(2, "request #" + std::to_string(q.id) + " " + q.method + " start");
+    Json result = method.invoke(g, q, output);
+    respond_ok(q.id, std::move(result), output.payload.data(), output.payload.size(), &output.prewritten);
+    log_line(2, "request #" + std::to_string(q.id) + " " + q.method + " " + std::to_string(ms_since(started)) + " ms");
 }
 
 // --- threads ---------------------------------------------------------------------
@@ -4075,7 +3844,7 @@ std::unique_ptr<spkhost::CpuWorkPool<Request>> g_cpu_pool;
 
 ExportStage2Item pipeline_decode_export(Request& q) {
     const auto started = Clock::now();
-    ExportPrepared prep = parse_export_request(q, false, q.method == "export_cineon");
+    ExportPrepared prep = parse_export_request(q, false, find_rpc_method(q.method).lane == RpcLane::ExportCineon);
     prep.source_path = require_string(q.params, "source_path");
     check_progress_cancelled(prep.progress);
     const DecodeOptions opts = decode_options(q.params.at("decode"));
@@ -4141,25 +3910,6 @@ void pipeline_encode_export(ExportRendered& rendered) {
                     std::to_string(ms_since(rendered.started)) + " ms (pipelined)");
 }
 
-bool is_pipelined_export(const Request& q) {
-    if (!g_export_pipeline) return false;
-    if (q.method != "export_frame" && q.method != "export_cineon") return false;
-    if (!optional_string(q.params, "session").empty()) return false;
-    const std::string src = optional_string(q.params, "source_path");
-    if (src.empty() || q.params.has("pair")) return false;
-    return !pair_path(utf8_path(src));
-}
-
-bool is_cpu_pool_request(const Request& q) {
-    if (!g_cpu_pool) return false;
-    if (q.method == "probe") return true;
-    if (q.method == "thumbnail") {
-        const std::string path = optional_string(q.params, "path");
-        return !path.empty() && !pair_path(utf8_path(path));
-    }
-    return false;
-}
-
 void worker() {
     auto last_active = Clock::now();
     bool idle_trimmed = false;
@@ -4192,7 +3942,7 @@ void worker() {
             q = std::move(g_queue.front());
             g_queue.pop_front();
         }
-        const auto t0 = Clock::now();
+        const auto& method = find_rpc_method(q.method);
         try {
             std::lock_guard<std::timed_mutex> gpu_lock(g_gpu_mutex);
             if (!idle_trimmed && (Clock::now() - last_active >= std::chrono::seconds(5) || memory_pressure())) {
@@ -4206,7 +3956,7 @@ void worker() {
                 spkhost::ai::AiRuntime::instance().unload_all();
             }
             apply_profile_roots(q.params);
-            dispatch(q);
+            dispatch(q, method);
         } catch (...) {
             dispatch_error(q.id, std::current_exception());
         }
@@ -4214,10 +3964,7 @@ void worker() {
         // this one waited must end the process rather than the next request.
         exit_if_device_lost();
         // Diagnostics polling must not keep a frame-sized pool alive forever.
-        const bool metadata_only = q.method == "memory_report" || q.method == "hello" ||
-            q.method == "capabilities" || q.method == "params_schema" || q.method == "print_lut_catalog" ||
-            q.method == "get_params" || q.method == "progress" || q.method == "overscan_geometry";
-        if (!metadata_only) {
+        if (method.lane != RpcLane::Metadata) {
             last_active = Clock::now();
             idle_trimmed = false;
         }
@@ -4298,12 +4045,13 @@ void reader() {
                 continue;
             }
         }
-        if (q.method == "ping") { respond_ok(q.id, Json::object()); continue; }
-        if (q.method == "cancel") {
+        const auto lane = select_rpc_lane(find_rpc_method(q.method), q, bool(g_cpu_pool), bool(g_export_pipeline));
+        if (lane == RpcLane::Ping) { respond_ok(q.id, Json::object()); continue; }
+        if (lane == RpcLane::Cancel) {
             try { handle_cancel(q); } catch (const std::exception& e) { respond_error(q.id, "internal", e.what()); }
             continue;
         }
-        if (q.method == "prefetch") {
+        if (lane == RpcLane::Prefetch) {
             if (g_pipeline_enabled) {
                 respond_error(q.id, "unsupported", "prefetch is unavailable on pipeline worker hosts");
                 continue;
@@ -4329,18 +4077,18 @@ void reader() {
             }
             continue;
         }
-        if (q.method == "shutdown") {
+        if (lane == RpcLane::Shutdown) {
             persist_caches_before_exit();
             respond_ok(q.id, Json::object());
             log_line(1, "shutdown requested");
             quit(0);
         }
-        if (is_pipelined_export(q)) {
+        if (lane == RpcLane::ExportFrame || lane == RpcLane::ExportCineon) {
             const uint32_t id = q.id;
             g_export_pipeline->submit(id, std::move(q));
             continue;
         }
-        if (is_cpu_pool_request(q)) {
+        if (lane == RpcLane::Probe || lane == RpcLane::Thumbnail) {
             const uint32_t id = q.id;
             g_cpu_pool->submit(id, std::move(q));
             continue;
@@ -4361,9 +4109,10 @@ void usage() {
                  "Speaks desktop/HOST-PROTOCOL.md on stdin/stdout.\n");
 }
 
-}  // namespace
+} // namespace spkhost::app
 
 int main(int argc, char** argv) {
+    using namespace spkhost::app;
     set_binary_stdio();
     const std::vector<std::string> args = utf8_args(argc, argv);
 #ifdef SPK_LAYER2_SPIKE
@@ -4438,9 +4187,9 @@ int main(int argc, char** argv) {
     g_cpu_pool = std::make_unique<spkhost::CpuWorkPool<Request>>(
         cpu_workers,
         [](Request& req) {
-            std::vector<uint8_t> payload;
-            Json r = req.method == "probe" ? m_probe(req) : m_thumbnail(req, payload);
-            respond_ok(req.id, std::move(r), payload.data(), payload.size());
+            RpcOutput output;
+            Json result = find_rpc_method(req.method).invoke(g, req, output);
+            respond_ok(req.id, std::move(result), output.payload.data(), output.payload.size());
         },
         dispatch_error);
     if (g_pipeline_enabled) {

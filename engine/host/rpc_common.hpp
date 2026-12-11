@@ -1,0 +1,24 @@
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "json.hpp"
+
+namespace spkhost::app {
+
+using spk::Json;
+
+struct HostError : std::runtime_error {
+    std::string code, message;
+    HostError(std::string c, std::string m)
+        : std::runtime_error(m), code(std::move(c)), message(std::move(m)) {}
+};
+
+inline std::string optional_string(const Json& params, const char* key, const std::string& fallback = {}) {
+    const Json& v = params.at(key);
+    return v.is_string() ? v.as_string() : fallback;
+}
+
+} // namespace spkhost::app

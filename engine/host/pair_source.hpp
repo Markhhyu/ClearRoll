@@ -7,6 +7,8 @@
 #include <memory>
 
 namespace spkhost {
+
+bool pair_path(const std::filesystem::path& path);
 // A pair is a source recipe: render each hole in linear ProPhoto, quantize to
 // binary16 as PairComposer.render does, then apply its exposure into one strip.
 // Cached and uncached paths share that boundary. Only the current decode is

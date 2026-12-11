@@ -8,6 +8,13 @@
 #include <stdexcept>
 
 namespace spkhost {
+
+bool pair_path(const std::filesystem::path& path) {
+    auto ext = path.extension().wstring();
+    std::transform(ext.begin(), ext.end(), ext.begin(), std::towlower);
+    return ext == L".spektrapair";
+}
+
 namespace {
 using spk::Json;
 constexpr const char* sides[] = {"left", "right"};
