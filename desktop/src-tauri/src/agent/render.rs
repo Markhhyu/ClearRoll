@@ -323,22 +323,37 @@ pub(super) fn open(host: &photo::PhotoHost, request: &Value) -> Result<String, F
         .ok_or_else(|| Failure::failed("Engine open response has no session"))
 }
 
-pub(super) fn pixels(
+pub(super) fn with_session<T>(
     host: &photo::PhotoHost,
-    mut request: Value,
-    long_edge: u64,
-) -> Result<(Value, super::pixels::Pixels), Failure> {
-    let session = open(host, &request)?;
+    request: &Value,
+    call: impl FnOnce(&str) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let session = open(host, request)?;
+    let result = call(&session);
+    // Dispose of the session even if the operation fails.
+    let closed = host.request("close", json!({"session": session}));
+    let result = result?;
+    closed?;
+    Ok(result)
+}
+
+pub(super) fn view(mut request: Value, session: &str, long_edge: u64) -> Value {
     request["session"] = json!(session);
     request["display"] = json!("srgb");
     request["tier"] = json!("preview");
     request["long_edge"] = json!(long_edge);
     request["generation"] = json!(1);
-    let result = host.request_payload("render_view", request);
-    // Each operation owns one session. Dispose of it even if render fails.
-    let closed = host.request("close", json!({"session": session}));
-    let (reply, payload) = result?;
-    closed?;
+    request
+}
+
+pub(super) fn pixels(
+    host: &photo::PhotoHost,
+    request: Value,
+    long_edge: u64,
+) -> Result<(Value, super::pixels::Pixels), Failure> {
+    let (reply, payload) = with_session(host, &request, |session| {
+        host.request_payload("render_view", view(request.clone(), session, long_edge))
+    })?;
     let pixels = super::pixels::Pixels::new(&reply["image"], payload.into_vec())?;
     Ok((reply, pixels))
 }

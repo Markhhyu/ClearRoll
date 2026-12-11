@@ -118,8 +118,8 @@ pub(super) fn load_sidecar(root: &Path, path: &Path) -> Value {
     .unwrap_or(Value::Null)
 }
 
-pub(super) fn describe(raw: &Value, edit: &Value, path: &Path, mut info: Value) -> Value {
-    let state = raw["state"]
+pub(super) fn state(raw: &Value) -> &str {
+    raw["state"]
         .as_str()
         .or_else(|| {
             raw["state"]
@@ -128,9 +128,12 @@ pub(super) fn describe(raw: &Value, edit: &Value, path: &Path, mut info: Value) 
                 .map(String::as_str)
         })
         .filter(|state| matches!(*state, "unprocessed" | "processed" | "stale"))
-        .unwrap_or("unprocessed");
+        .unwrap_or("unprocessed")
+}
+
+pub(super) fn describe(raw: &Value, edit: &Value, path: &Path, mut info: Value) -> Value {
     info["path"] = json!(path);
-    info["state"] = json!(state);
+    info["state"] = json!(state(raw));
     info["noFilm"] = edit["noFilm"].clone();
     info["film"] = edit["params"]["filmStock"].clone();
     info["paper"] = if edit["params"]["scanFilm"] == true {
