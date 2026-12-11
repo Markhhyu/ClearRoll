@@ -20,6 +20,11 @@ Json handle_payload(HostContext&, const Request& q, RpcOutput& output) {
     return Handler(q, output.payload);
 }
 
+template<Json (*Handler)(HostContext&, const Request&)>
+Json handle_context(HostContext& host, const Request& q, RpcOutput&) {
+    return Handler(host, q);
+}
+
 const std::unordered_map<std::string_view, RpcMethod> methods{
     {"hello", {handle<m_hello>, RpcLane::Metadata}},
     {"params_schema", {handle<m_params_schema>, RpcLane::Metadata}},
@@ -47,7 +52,9 @@ const std::unordered_map<std::string_view, RpcMethod> methods{
         return m_render_linear_print(q, output.payload, output.prewritten);
     }}},
     {"prepare_linear_view", {handle_payload<m_prepare_linear_view>}},
-    {"mask_preview", {handle_payload<m_mask_preview>}},
+    {"mask_preview", {[](HostContext& host, const Request& q, RpcOutput& output) {
+        return m_mask_preview(host, q, output.payload);
+    }}},
     {"render_view", {[](HostContext&, const Request& q, RpcOutput& output) {
         return m_render_view(q, output.payload, &output.prewritten);
     }}},
@@ -70,14 +77,10 @@ const std::unordered_map<std::string_view, RpcMethod> methods{
     {"write_image", {handle<m_write_image>}},
     {"export_cube", {handle<m_export_cube>}},
     {"export_di", {handle<m_export_di>}},
-    {"retouch_apply", {handle<m_retouch_apply>}},
-    {"retouch_sync", {handle<m_retouch_sync>}},
-    {"set_segmentation_model", {[](HostContext& host, const Request& q, RpcOutput&) {
-        return m_set_segmentation_model(host, q);
-    }}},
-    {"configure_ai_models", {[](HostContext& host, const Request& q, RpcOutput&) {
-        return m_configure_ai_models(host, q);
-    }}},
+    {"retouch_apply", {handle_context<m_retouch_apply>}},
+    {"retouch_sync", {handle_context<m_retouch_sync>}},
+    {"set_segmentation_model", {handle_context<m_set_segmentation_model>}},
+    {"configure_ai_models", {handle_context<m_configure_ai_models>}},
     {"configure_ai_runtime", {handle<m_configure_ai_runtime>}},
     {"ai_runtime_status", {handle<m_ai_runtime_status>}},
     {"ai_unload", {handle<m_ai_unload>}},
