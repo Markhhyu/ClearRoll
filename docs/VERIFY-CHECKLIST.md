@@ -92,6 +92,12 @@
    ```
    窗口标题应为 `ClearRoll`。完整走通并截图放进汇报：**图库导入 RAW（出现缩略图）→ 进编辑改片种/曝光（画面随滑块实时变化）→ 导出得到文件 → 回到图库仍能正常选中该照片**（真机也可配合 `live-verify.mjs --suite all --audit-commit` 收集真实主机渲染的 `acceptance-measurements.json`）。
 
+#### 图库 EXIF 索引
+
+- Rust `catalog_db::tests::migrates_v2_without_rewriting_catalog_entries` 对照迁移前后的行号、星级和原始 JSON。运行 `cargo test --locked --lib filters_six_thousand_entries_by_indexed_lens_and_iso -- --nocapture`，核对查询计划、命中张数及耗时。
+- `npx playwright test library-import.spec.ts library-large-catalog.spec.ts` 覆盖导入、图库重开、镜头＋ISO 联合筛选和虚拟滚动。既有记录可重新导入所在文件夹补录 EXIF，已缓存的预览继续复用。
+- 在隔离目录准备真实 RAW 副本，再运行 `node desktop/scripts/live-verify.mjs --suite library --exe <clearroll.exe> --photo <RAW 副本>`。报告的 `indexedSource` 记录宿主读取的元数据，筛选断言验证选中镜头和 ISO 均匹配。
+
 #### 参数契约与渲染基线
 
 - 修改 `schema/params.schema.json` 后运行 `node scripts/gen-schema.mjs`。用

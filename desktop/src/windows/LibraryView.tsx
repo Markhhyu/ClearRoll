@@ -264,6 +264,17 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
         <div><span>{tz('Size', '大小')}</span><b>{formatBytes(single.size)}</b></div>
         <div><span>{tz('Modified', '修改时间')}</span><b>{formatDate(single.mtimeMs)}</b></div>
         <div><span>{tz('Imported', '导入时间')}</span><b>{formatDate(single.importedAt)}</b></div>
+        {single.shooting?.camera && <div><span>{tz('Camera', '相机')}</span><b>{single.shooting.camera}</b></div>}
+        {single.shooting?.lens && <div><span>{tz('Lens', '镜头')}</span><b>{single.shooting.lens}</b></div>}
+        {single.shooting?.focalMm && <div><span>{tz('Focal length', '焦距')}</span><b>{Number(single.shooting.focalMm.toPrecision(4))} mm</b></div>}
+        {single.shooting?.aperture && <div><span>{tz('Aperture', '光圈')}</span><b>f/{Number(single.shooting.aperture.toPrecision(3))}</b></div>}
+        {single.shooting?.shutterSeconds && <div><span>{tz('Shutter', '快门')}</span><b>{
+          single.shooting.shutterSeconds < 0.25
+            ? `1/${Math.round(1 / single.shooting.shutterSeconds)} s`
+            : `${Number(single.shooting.shutterSeconds.toPrecision(3))} s`
+        }</b></div>}
+        {single.shooting?.iso && <div><span>ISO</span><b>{single.shooting.iso}</b></div>}
+        {single.shooting?.fileFormat && <div><span>{tz('Format', '格式')}</span><b>{single.shooting.fileFormat}</b></div>}
       </div>
       <div className="inline-action-tip">
         <button className="library-btn library-meta-wide" data-testid="library-rename" onClick={() => { setRenameName(single.name); setRenaming(true); }}>
@@ -445,6 +456,18 @@ export function LibraryView() {
   const sort = useLibrary((s) => s.sort);
   const persistedCatalog = useLibrary((s) => s.persistedCatalog);
   const entries = useLibrary(visibleEntries);
+  const { lenses, isoValues } = useMemo(() => {
+    const lensSet = new Set<string>();
+    const isoSet = new Set<number>();
+    for (const { shooting } of catalog.entries) {
+      if (shooting?.lens) lensSet.add(shooting.lens);
+      if (shooting?.iso) isoSet.add(shooting.iso);
+    }
+    return {
+      lenses: [...lensSet].sort((a, b) => a.localeCompare(b)),
+      isoValues: [...isoSet].sort((a, b) => a - b),
+    };
+  }, [catalog.entries]);
   const selection = useLibrary((s) => s.selection);
   const busy = useLibrary((s) => s.busy);
   const progress = useLibrary((s) => s.progress);
@@ -689,6 +712,24 @@ export function LibraryView() {
             <option value="all">{tz('All', '全部')}</option>
             {LABELS.filter((l) => l.value !== 'none').map((l) => <option key={l.value} value={l.value}>{tz(l.en, l.zh)}</option>)}
             <option value="none">{tz('None', '无')}</option>
+          </select>
+        </label>
+        <label className="library-filter">
+          {tz('Lens', '镜头')}
+          <select className="library-lens-filter" value={filters.lens ?? ''} onChange={(e) => setFilters({ lens: e.target.value || undefined })}
+            disabled={!lenses.length && !filters.lens} data-testid="library-lens-filter">
+            <option value="">{tz('Any', '不限')}</option>
+            {filters.lens && !lenses.includes(filters.lens) && <option value={filters.lens}>{filters.lens}</option>}
+            {lenses.map((lens) => <option key={lens} value={lens}>{lens}</option>)}
+          </select>
+        </label>
+        <label className="library-filter">
+          ISO
+          <select value={filters.iso ?? ''} onChange={(e) => setFilters({ iso: e.target.value ? Number(e.target.value) : undefined })}
+            disabled={!isoValues.length && filters.iso === undefined} data-testid="library-iso-filter">
+            <option value="">{tz('Any', '不限')}</option>
+            {filters.iso !== undefined && !isoValues.includes(filters.iso) && <option value={filters.iso}>{filters.iso}</option>}
+            {isoValues.map((iso) => <option key={iso} value={iso}>{iso}</option>)}
           </select>
         </label>
         <label className="library-filter">

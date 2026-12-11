@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { settingsStore } from '../../src/state/settings';
+import type { Catalog } from '../../src/shared/catalog';
 
 for (const [format, count] of [['raw', 6], ['all', 8]] as const) {
   test(`folder import with ${format} filter`, async ({ page }) => {
@@ -81,4 +82,29 @@ test('library thumbnail progress never occupies the edit canvas', async ({ page 
   await expect(page.getByTestId('preview-build-status')).toHaveCount(0);
   await page.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Library' }).click();
   await expect(page.getByTestId('preview-build-status')).toContainText('Library thumbnails paused');
+});
+
+test('imports shooting metadata and filters by lens and ISO after restart', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Import folder…', exact: true }).click();
+  await page.getByTestId('library-import-start').click();
+  await expect(page.getByTestId('library-cell').locator('img')).toHaveCount(8);
+  const readCatalog = () => page.evaluate((): Catalog | null => {
+    const text = localStorage.getItem('store:Catalog/catalog.json');
+    return text ? JSON.parse(text) as Catalog : null;
+  });
+  await expect.poll(async () => (await readCatalog())?.entries.filter((entry) => entry.shooting?.iso).length).toBe(8);
+  const catalog = (await readCatalog())!;
+  const { lens, iso } = catalog.entries[0]!.shooting!;
+  const expected = catalog.entries.filter((entry) => entry.shooting?.lens === lens && entry.shooting?.iso === iso);
+  expect(expected.length).toBeGreaterThan(0);
+  expect(expected.length).toBeLessThan(catalog.entries.length);
+  await page.reload();
+  await page.getByTestId('library-lens-filter').selectOption(lens!);
+  await page.getByTestId('library-iso-filter').selectOption(String(iso));
+  await expect(page.getByTestId('library-count')).toHaveText(`${expected.length} / 8`);
+  const cell = page.getByTestId('library-cell').first();
+  await cell.click();
+  await expect(page.getByTestId('library-meta')).toContainText(lens!);
+  await expect(page.getByTestId('library-meta')).toContainText(String(iso));
 });

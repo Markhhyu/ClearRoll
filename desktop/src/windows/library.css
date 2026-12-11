@@ -423,9 +423,11 @@
 .library { background: var(--ground); }
 
 .library-toolbar {
-  height: calc(46px * var(--ui-scale));
-  padding: 0 14px;
-  gap: 10px;
+  min-height: calc(46px * var(--ui-scale));
+  height: auto;
+  flex-wrap: wrap;
+  padding: 6px 14px;
+  gap: 6px 10px;
   background: linear-gradient(180deg, var(--card), color-mix(in srgb, var(--card) 88%, #000));
   border-bottom: 1px solid var(--border);
 }
@@ -513,6 +515,7 @@
 }
 .library-filter select:hover { border-color: var(--border-strong); }
 .library-filter select:focus { outline: none; border-color: var(--accent); }
+.library-lens-filter { max-width: min(165px, 25vw); }
 
 .library-filter input[type="range"] {
   width: calc(96px * var(--ui-scale));

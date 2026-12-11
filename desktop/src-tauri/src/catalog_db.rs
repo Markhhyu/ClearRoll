@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
 
-const SCHEMA_VERSION: &str = "2";
+const SCHEMA_VERSION: &str = "3";
 
 struct CachedConn {
     path: PathBuf,
@@ -93,6 +93,15 @@ fn open_at(path: &Path) -> Result<Connection, String> {
 }
 
 fn create_schema(conn: &Connection) -> Result<(), String> {
+    if schema_version(conn)?.as_deref() == Some(SCHEMA_VERSION) {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    migrate_schema(&tx)?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn migrate_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS entries (
@@ -114,7 +123,7 @@ fn create_schema(conn: &Connection) -> Result<(), String> {
 
     let mut existing_cols = HashSet::new();
     {
-        let mut stmt = conn.prepare("PRAGMA table_info(entries)").map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("PRAGMA table_xinfo(entries)").map_err(|e| e.to_string())?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(1)).map_err(|e| e.to_string())?;
         for col in rows {
             existing_cols.insert(col.map_err(|e| e.to_string())?);
@@ -167,13 +176,40 @@ fn create_schema(conn: &Connection) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     }
 
+    // Derive searchable values from the existing entry JSON without replacing
+    // legacy rows or touching the original files. Indexes track every upsert.
+    for (column, key, data_type) in [
+        ("camera", "camera", "TEXT"),
+        ("lens", "lens", "TEXT"),
+        ("focal_mm", "focalMm", "REAL"),
+        ("aperture", "aperture", "REAL"),
+        ("shutter_seconds", "shutterSeconds", "REAL"),
+        ("iso", "iso", "REAL"),
+        ("file_format", "fileFormat", "TEXT"),
+    ] {
+        if existing_cols.contains(column) { continue; }
+        let value = format!("json_extract(json, '$.shooting.{key}')");
+        let valid = if data_type == "TEXT" { format!("typeof({value}) = 'text'") }
+            else { format!("typeof({value}) IN ('real', 'integer') AND {value} > 0") };
+        conn.execute_batch(&format!(
+            "ALTER TABLE entries ADD COLUMN {column} {data_type} GENERATED ALWAYS AS
+             (CASE WHEN json_valid(json) THEN CASE WHEN {valid} THEN {value} END END) VIRTUAL;",
+        )).map_err(|e| e.to_string())?;
+    }
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS entries_folder ON entries(folder);
          CREATE INDEX IF NOT EXISTS entries_rating ON entries(rating);
          CREATE INDEX IF NOT EXISTS entries_flag ON entries(flag);
          CREATE INDEX IF NOT EXISTS entries_label ON entries(label);
          CREATE INDEX IF NOT EXISTS entries_edited ON entries(edited);
-         CREATE INDEX IF NOT EXISTS entries_captured_at ON entries(captured_at);",
+         CREATE INDEX IF NOT EXISTS entries_captured_at ON entries(captured_at);
+         CREATE INDEX IF NOT EXISTS entries_camera ON entries(camera);
+         CREATE INDEX IF NOT EXISTS entries_lens_iso_path ON entries(lens, iso, path);
+         CREATE INDEX IF NOT EXISTS entries_iso_path ON entries(iso, path);
+         CREATE INDEX IF NOT EXISTS entries_focal_mm ON entries(focal_mm);
+         CREATE INDEX IF NOT EXISTS entries_aperture ON entries(aperture);
+         CREATE INDEX IF NOT EXISTS entries_shutter_seconds ON entries(shutter_seconds);
+         CREATE INDEX IF NOT EXISTS entries_file_format ON entries(file_format);",
     )
     .map_err(|e| e.to_string())?;
     conn.execute(
@@ -435,6 +471,8 @@ pub struct CatalogQuery {
     label: Option<String>,
     edited_only: Option<bool>,
     collection_id: Option<String>,
+    lens: Option<String>,
+    iso: Option<f64>,
     after: Option<String>,
     limit: Option<u32>,
 }
@@ -450,6 +488,9 @@ fn query_entries(conn: &Connection, q: &CatalogQuery) -> Result<CatalogPage, Str
     let limit = q.limit.unwrap_or(200);
     if !(1..=1000).contains(&limit) { return Err("catalog query limit must be 1–1000".into()); }
     if q.rating_min.is_some_and(|rating| rating > 5) { return Err("catalog rating must be 0–5".into()); }
+    if q.iso.is_some_and(|iso| !iso.is_finite() || iso <= 0.0) {
+        return Err("catalog ISO must be positive and finite".into());
+    }
     let flag_filter = match q.flag.as_deref() {
         Some(raw) => Some(normalize_flag(Some(raw)).ok_or_else(|| "invalid catalog flag filter".to_string())?),
         None => None,
@@ -502,6 +543,14 @@ fn query_entries(conn: &Connection, q: &CatalogQuery) -> Result<CatalogPage, Str
     }
     if q.edited_only == Some(true) {
         sql.push_str(" AND e.edited = 1");
+    }
+    if let Some(lens) = q.lens.as_ref().filter(|lens| !lens.is_empty()) {
+        let idx = push_arg(SqlValue::Text(lens.clone()));
+        sql.push_str(&format!(" AND e.lens = ?{idx}"));
+    }
+    if let Some(iso) = q.iso {
+        let idx = push_arg(SqlValue::Real(iso));
+        sql.push_str(&format!(" AND e.iso = ?{idx}"));
     }
     if let Some(collection_id) = &q.collection_id {
         let idx = push_arg(SqlValue::Text(collection_id.clone()));
@@ -781,7 +830,66 @@ mod tests {
         let version: String = conn
             .query_row("SELECT value FROM meta WHERE key='schema_version'", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, "2");
+        assert_eq!(version, "3");
+    }
+
+    #[test]
+    fn migrates_v2_without_rewriting_catalog_entries() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta VALUES ('schema_version', '2');
+             CREATE TABLE entries (
+                path TEXT PRIMARY KEY, folder TEXT NOT NULL, name TEXT NOT NULL,
+                rating INTEGER NOT NULL DEFAULT 0, flag TEXT NOT NULL DEFAULT 'none',
+                label TEXT NOT NULL DEFAULT 'none', captured_at TEXT NOT NULL DEFAULT '',
+                edited INTEGER NOT NULL DEFAULT 0, json TEXT NOT NULL
+             );",
+        ).unwrap();
+        let original = r#" { "path":"/photos/a.ARW","rating":4,"future":{"keep":true} } "#;
+        conn.execute(
+            "INSERT INTO entries(path,folder,name,rating,json) VALUES ('/photos/a.ARW','/photos','a.ARW',4,?1)",
+            [original],
+        ).unwrap();
+        assert!(ensure_read_schema(&conn).unwrap());
+        assert_eq!(schema_version(&conn).unwrap().as_deref(), Some("3"));
+        assert_eq!(conn.query_row("SELECT rowid, rating, json FROM entries", [], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
+        }).unwrap(), (1, 4, original.to_string()));
+    }
+
+    #[test]
+    fn filters_six_thousand_entries_by_indexed_lens_and_iso() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let mut catalog = sample(6000);
+        for (index, row) in catalog["entries"].as_array_mut().unwrap().iter_mut().enumerate() {
+            row["shooting"] = json!({
+                "lens": if index % 4 == 0 { "FE 35mm F1.4 GM" } else { "FE 85mm F1.8" },
+                "iso": if index % 5 == 0 { 800 } else { 100 },
+                "camera": "Sony ILCE-7M4", "focalMm": 35, "aperture": 1.4,
+                "shutterSeconds": 0.004, "fileFormat": "ARW",
+            });
+        }
+        save_into(&mut conn, &catalog).unwrap();
+        let q = serde_json::from_value(json!({ "lens": "FE 35mm F1.4 GM", "iso": 800, "limit": 500 })).unwrap();
+        let plan: String = conn.query_row(
+            "EXPLAIN QUERY PLAN SELECT path FROM entries WHERE lens = 'FE 35mm F1.4 GM' AND iso = 800 ORDER BY path",
+            [], |row| row.get(3),
+        ).unwrap();
+        assert!(plan.contains("entries_lens_iso_path"), "{plan}");
+        let mut elapsed = Vec::new();
+        for _ in 0..15 {
+            let started = std::time::Instant::now();
+            let page = query_entries(&conn, &q).unwrap();
+            elapsed.push(started.elapsed());
+            assert_eq!(page.entries.len(), 300);
+            assert!(page.next_cursor.is_none());
+            assert!(page.entries.iter().all(|row| {
+                row["shooting"]["lens"] == "FE 35mm F1.4 GM" && row["shooting"]["iso"] == 800
+            }));
+        }
+        elapsed.sort_unstable();
+        eprintln!("6000 catalog entries, 300 results: median {:?}, maximum {:?}", elapsed[7], elapsed[14]);
     }
 
     #[test]

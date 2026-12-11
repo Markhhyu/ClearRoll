@@ -8,7 +8,7 @@
 // inspect ClearRoll end-to-end without touching real user data.
 
 import { curveTables, type Adjustments } from '@shared/adjustments';
-import type { ColorLabel, Flag, LibraryFilters, Rating, SortSetting } from '@shared/catalog';
+import type { ColorLabel, Flag, LibraryFilters, Rating, ShootingMetadata, SortSetting } from '@shared/catalog';
 import type { ImportFormat } from '@shared/fileTypes';
 import type { Geometry } from '@shared/geometry';
 import {
@@ -298,6 +298,7 @@ export interface ClearRollTestLibrarySnapshot {
     colorLabel: string;
     keywords: string[];
     edited: boolean;
+    shooting?: ShootingMetadata;
   }[];
   selection: string[];
   collections: { id: string; name: string; count: number }[];
@@ -1164,6 +1165,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
           colorLabel: e.label,
           keywords: [...e.keywords],
           edited: e.edited,
+          ...(e.shooting && { shooting: { ...e.shooting } }),
         })),
         selection: [...lib.selection],
         collections: lib.catalog.collections.map((c) => ({
