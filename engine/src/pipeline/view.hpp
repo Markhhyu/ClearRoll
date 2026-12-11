@@ -14,6 +14,22 @@
 namespace spk::view {
 enum class ProcessVersion : uint32_t { Encoded = 1, Linear = 2 };
 
+// One boolean component of a PV2 mask. The operator lives in `combine`:
+// 1 union, 2 intersect, 3 subtract (0 or absent = unused slot). It reuses the
+// same 16-field shape record the primary mask uses, so linear, radial and brush
+// components share one evaluator in the shader.
+struct LocalComponent {
+    uint32_t combine = 0;
+    uint32_t kind = 0;
+    bool invert = false;
+    float x0 = 0.5f, y0 = 0.0f, x1 = 0.5f, y1 = 1.0f;
+    float cx = 0.5f, cy = 0.5f, radius = 0.5f, radius_y = 0.0f;
+    float angle = 0.0f;
+    float feather = 0.35f;
+    uint32_t mask_w = 0, mask_h = 0;
+    std::vector<float> mask_data;
+};
+
 struct LocalLayer {
     uint32_t kind = 0; // 0=linear, 1=radial, 2=subject (SDF), 3=brush (weight)
     float x0 = 0.5f, y0 = 0.0f, x1 = 0.5f, y1 = 1.0f;
@@ -40,6 +56,7 @@ struct LocalLayer {
     float color_hue = 0.0f, color_tolerance = 0.0f, color_saturation = 0.0f;
     uint32_t mask_w = 0, mask_h = 0;
     std::vector<float> mask_data;
+    std::vector<LocalComponent> components;
 };
 struct Request {
     ProcessVersion process_version = ProcessVersion::Encoded;

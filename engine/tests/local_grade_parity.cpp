@@ -87,6 +87,23 @@ std::vector<spk::view::LocalLayer> to_gpu(const std::vector<spkhost::LocalLayer>
         dst.color_hue = float(src.color_hue);
         dst.color_tolerance = float(src.color_tolerance);
         dst.color_saturation = float(src.color_saturation);
+        for (const auto& component : src.components) {
+            spk::view::LocalComponent target;
+            target.combine = uint32_t(component.op);
+            target.kind = uint32_t(component.kind);
+            target.invert = component.invert;
+            target.x0 = float(component.x0);
+            target.y0 = float(component.y0);
+            target.x1 = float(component.x1);
+            target.y1 = float(component.y1);
+            target.cx = float(component.cx);
+            target.cy = float(component.cy);
+            target.radius = float(component.radius);
+            target.radius_y = float(component.radius_y);
+            target.angle = float(component.angle);
+            target.feather = float(component.feather);
+            dst.components.push_back(std::move(target));
+        }
         out.push_back(dst);
     }
     return out;
@@ -165,6 +182,41 @@ int main(int argc, char** argv) {
             l.set("grayscale", spk::Json(40.0));
             l.set("temperature", spk::Json(15.0));
             cases.push_back({"combined", l});
+        }
+        {
+            // Boolean components: one radial primary, then a union, an
+            // intersect and a subtract, so every operator runs on the same
+            // mask and the single grade applies to the combined weight.
+            spk::Json l = layer("radial", 0.8);
+            l.set("cx", spk::Json(0.4));
+            l.set("cy", spk::Json(0.5));
+            l.set("radius", spk::Json(0.45));
+            l.set("radiusY", spk::Json(0.35));
+            l.set("feather", spk::Json(0.2));
+            spk::Json components = spk::Json::array();
+            const struct { const char* op; const char* kind; double cx, cy, radius, feather; } shapes[] = {
+                {"union", "radial", 0.75, 0.35, 0.3, 0.25},
+                {"intersect", "linear", 0.0, 0.0, 0.0, 0.3},
+                {"subtract", "radial", 0.35, 0.7, 0.25, 0.1},
+            };
+            for (const auto& shape : shapes) {
+                spk::Json c = spk::Json::object();
+                c.set("kind", spk::Json(std::string(shape.kind)));
+                c.set("op", spk::Json(std::string(shape.op)));
+                c.set("cx", spk::Json(shape.cx));
+                c.set("cy", spk::Json(shape.cy));
+                c.set("radius", spk::Json(shape.radius));
+                c.set("feather", spk::Json(shape.feather));
+                // The linear component's half-frame split: everything to the
+                // right of x = 0.2 is inside it.
+                c.set("x0", spk::Json(0.2));
+                c.set("y0", spk::Json(0.5));
+                c.set("x1", spk::Json(0.2));
+                c.set("y1", spk::Json(0.5));
+                components.push(std::move(c));
+            }
+            l.set("components", std::move(components));
+            cases.push_back({"components", l});
         }
 
         std::string error;

@@ -3,6 +3,7 @@ import { PillMenu, ScrubSlider, Section, ToggleRow, signed, useSectionState } fr
 import { HelpTip } from '../../../controls/HelpTip';
 import { INSTANT_PAPER_GROUPS, instantFrameFamily } from '@shared/instantFrame';
 import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
+import { createMaskComponent, type LocalMaskComponent, type MaskCombine } from '@shared/localAdjust';
 import { usePaperStyles } from '../../../state/borders';
 import { tz } from '../../../i18n';
 import {
@@ -98,7 +99,26 @@ function LocalAdjustmentsSection() {
     }));
     commitAdjustments();
   };
-  const [renaming, setRenaming] = useState<string | null>(null);
+  // Boolean components fold extra shapes into the selected mask.
+  const addComponent = (op: MaskCombine) => {
+    if (!selected) return;
+    const components = [...(selected.components ?? [])];
+    if (components.length >= 4) return;
+    components.push(createMaskComponent('radial', op));
+    undoBoundary();
+    update({ components });
+  };
+  const updateComponent = (index: number, patch: Partial<LocalMaskComponent>) => {
+    if (!selected) return;
+    const components = (selected.components ?? []).map((component, i) => (i === index ? { ...component, ...patch } : component));
+    update({ components });
+  };
+  const removeComponent = (index: number) => {
+    if (!selected) return;
+    const components = (selected.components ?? []).filter((_, i) => i !== index);
+    undoBoundary();
+    update({ components: components.length > 0 ? components : undefined });
+  };  const [renaming, setRenaming] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const startRename = (layer: LocalAdjustment) => {
     setRenaming(layer.id);
@@ -430,6 +450,55 @@ function LocalAdjustmentsSection() {
                     format={(v) => `${Math.round(v)}°`} onChange={(v) => update({ colorHue: v })} onCommit={commitAdjustments} testId="local-color-hue" />
                   <ScrubSlider label={tz('Colour saturation floor', '颜色饱和度下限')} value={(selected.colorSaturation ?? 0) * 100} range={[0, 100]} snap={5}
                     format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ colorSaturation: v / 100 })} onCommit={commitAdjustments} testId="local-color-saturation" />
+                </>
+              )}
+              {linearPipeline && (
+                <>
+                  {/* Boolean components: extra shapes folded into this mask, so
+                      one grade covers "the sky minus the sun". */}
+                  <div className="local-add-row" data-testid="local-component-add-row">
+                    {(['union', 'intersect', 'subtract'] as const).map((op) => (
+                      <button key={op} type="button" className="btn" data-testid={'local-component-add-' + op}
+                        onClick={() => addComponent(op)}>
+                        {op === 'union' ? tz('+ Union', '＋并集') : op === 'intersect' ? tz('+ Intersect', '＋交集') : tz('+ Subtract', '＋差集')}
+                      </button>
+                    ))}
+                  </div>
+                  {(selected.components ?? []).map((component, index) => (
+                    <div className="local-component" key={index} data-testid={'local-component-' + index}>
+                      <div className="local-add-row">
+                        <PillMenu<MaskCombine> value={component.op}
+                          onChange={(op) => updateComponent(index, { op })}
+                          options={[
+                            { value: 'union', label: tz('Union', '并集') },
+                            { value: 'intersect', label: tz('Intersect', '交集') },
+                            { value: 'subtract', label: tz('Subtract', '差集') },
+                          ]}
+                          testId={'local-component-op-' + index} />
+                        <button type="button" className="btn" data-testid={'local-component-remove-' + index}
+                          onClick={() => removeComponent(index)}>✕</button>
+                      </div>
+                      {component.kind === 'radial' ? (
+                        <>
+                          <ScrubSlider label={tz('Centre X', '中心 X')} value={component.cx} range={[-0.2, 1.2]} snap={0.01} format={pct}
+                            onChange={(v) => updateComponent(index, { cx: v })} onCommit={commitAdjustments} testId={'local-component-cx-' + index} />
+                          <ScrubSlider label={tz('Centre Y', '中心 Y')} value={component.cy} range={[-0.2, 1.2]} snap={0.01} format={pct}
+                            onChange={(v) => updateComponent(index, { cy: v })} onCommit={commitAdjustments} testId={'local-component-cy-' + index} />
+                          <ScrubSlider label={tz('Radius', '半径')} value={component.radius} range={[0.02, 1.5]} snap={0.01} format={pct}
+                            onChange={(v) => updateComponent(index, { radius: v })} onCommit={commitAdjustments} testId={'local-component-radius-' + index} />
+                        </>
+                      ) : (
+                        <>
+                          <ScrubSlider label={tz('Start X', '起点 X')} value={component.x0} range={[-0.2, 1.2]} snap={0.01} format={pct}
+                            onChange={(v) => updateComponent(index, { x0: v })} onCommit={commitAdjustments} testId={'local-component-x0-' + index} />
+                          <ScrubSlider label={tz('End X', '终点 X')} value={component.x1} range={[-0.2, 1.2]} snap={0.01} format={pct}
+                            onChange={(v) => updateComponent(index, { x1: v })} onCommit={commitAdjustments} testId={'local-component-x1-' + index} />
+                        </>
+                      )}
+                      <ScrubSlider label={tz('Feather', '羽化')} value={component.feather} range={[0, 1.5]} snap={0.05} format={pct}
+                        onChange={(v) => updateComponent(index, { feather: v })} onCommit={commitAdjustments} testId={'local-component-feather-' + index} />
+                    </div>
+                  ))}
                 </>
               )}
               {selected.kind === 'linear' && (

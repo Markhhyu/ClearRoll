@@ -103,9 +103,11 @@ GeometryPlan prepare_geometry(uint32_t width, uint32_t height, const Request& re
 }
 
 PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers, bool linear) {
-    // PV2 must match `layerStride` in shaders/shared/layer2_linear.slang; the
-    // encoded shader still strides 24 floats and ignores the WP-3C fields.
-    const size_t kLayerStride = linear ? 32u : 24u;
+    // PV2 must match `layerStride` in shaders/shared/layer2_linear.slang: 32
+    // floats per mask plus four boolean components of 24, each using the same
+    // shape record as an encoded layer. The encoded shader still strides 24
+    // floats and ignores every PV2-only field.
+    const size_t kLayerStride = linear ? 128u : 24u;
     PackedLocalLayers packed;
     packed.layers.resize(local_layers.size()*kLayerStride,0.0f);
     for(size_t li=0;li<local_layers.size();++li){
@@ -136,6 +138,29 @@ PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers,
             dst[24]=l.grayscale;
             dst[25]=l.luma_low;dst[26]=l.luma_high;dst[27]=l.luma_feather;
             dst[28]=l.color_hue;dst[29]=l.color_tolerance;dst[30]=l.color_saturation;
+            for(size_t ci=0;ci<l.components.size()&&ci<4;++ci){
+                const LocalComponent& c=l.components[ci];
+                if(c.kind>3)throw std::runtime_error("view: invalid local mask component kind");
+                if((c.kind==2||c.kind==3)&&c.mask_w>0&&c.mask_h>0&&c.mask_data.size()!=size_t(c.mask_w)*c.mask_h){
+                    throw std::runtime_error("view: invalid local component mask dimensions");
+                }
+                const uint32_t offset=uint32_t(packed.masks.size());
+                if(!c.mask_data.empty()&&c.mask_w>0&&c.mask_h>0)
+                    packed.masks.insert(packed.masks.end(),c.mask_data.begin(),c.mask_data.end());
+                float* cdst=dst+32+ci*24;
+                // The operator rides in the high byte of the kind word.
+                cdst[0]=std::bit_cast<float>((c.combine<<8)|c.kind);
+                cdst[1]=std::bit_cast<float>(c.invert?1u:0u);
+                cdst[2]=std::bit_cast<float>(offset);
+                cdst[3]=std::bit_cast<float>(c.mask_w);
+                cdst[4]=std::bit_cast<float>(c.mask_h);
+                cdst[5]=c.x0;cdst[6]=c.y0;cdst[7]=c.x1;cdst[8]=c.y1;
+                cdst[9]=c.cx;cdst[10]=c.cy;cdst[11]=c.radius;cdst[12]=c.radius_y;
+                cdst[13]=c.feather;
+                const double crad=double(c.angle)*(3.14159265358979323846/180.0);
+                cdst[21]=float(std::cos(crad));
+                cdst[22]=float(std::sin(crad));
+            }
         }
     }
     if(packed.masks.empty())packed.masks.push_back(0.0f);
