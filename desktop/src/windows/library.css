@@ -70,6 +70,57 @@
 
 .library-count { margin-left: auto; color: var(--dim); }
 
+.library-review-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 51;
+  background: var(--ground);
+}
+
+.library-review {
+  position: fixed;
+  z-index: 52;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding: 12px;
+  gap: 12px;
+  color: var(--text);
+  background: var(--ground);
+}
+
+.library-review-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.library-review-header h2 {
+  font-size: var(--fs-body);
+  margin: 0 auto 0 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-review-picture {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  color: var(--dim);
+  background: var(--well);
+}
+
+.library-review-picture :is(img, canvas) {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
 .library-body {
   display: flex;
   flex: 1;

@@ -1308,6 +1308,31 @@ async function main() {
           }
           await page.evaluate(() => globalThis.__CLEARROLL_TEST__.librarySetFilters({ lens: undefined, iso: undefined }));
         }
+        const previousModule = await page.evaluate((path) => {
+          const api = globalThis.__CLEARROLL_TEST__;
+          const previous = api.getState().module;
+          api.showModule('library');
+          api.librarySelect([path]);
+          return previous;
+        }, p0);
+        const previewStarted = performance.now();
+        await page.getByTestId('library-open-loupe').click();
+        const loupe = page.getByTestId('library-loupe');
+        const loupePixels = loupe.locator('[data-testid="library-review-preview"][data-quality="preview"] canvas');
+        await loupePixels.waitFor({ state: 'visible', timeout: opts.timeoutMs });
+        const loupePreview = await loupePixels.evaluate((canvas) => ({
+          width: canvas.width, height: canvas.height,
+          alpha: canvas.getContext('2d').getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data[3],
+        }));
+        loupePreview.ms = Math.round(performance.now() - previewStarted);
+        if (loupePreview.width <= 0 || loupePreview.height <= 0 || loupePreview.alpha !== 255) {
+          throw new Error(`Library Loupe has no visible preview: ${JSON.stringify(loupePreview)}`);
+        }
+        await page.keyboard.press('Escape');
+        await loupe.waitFor({ state: 'hidden', timeout: opts.timeoutMs });
+        const afterLoupe = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.libraryGetEntries());
+        if (afterLoupe.selection[0] !== p0) throw new Error('Leaving the Loupe changed the library selection');
+        await page.evaluate((module) => globalThis.__CLEARROLL_TEST__.showModule(module), previousModule);
         await page.evaluate(async (target) => {
           const api = globalThis.__CLEARROLL_TEST__;
           await api.librarySetRating(5, [target]);
@@ -1363,6 +1388,7 @@ async function main() {
         return {
           importedTotal: imported.total,
           indexedSource: shooting,
+          loupePreview,
           filteredCount: filtered.visible.length,
           collectionCreated: colId,
           smartCollectionCreated: smartId,

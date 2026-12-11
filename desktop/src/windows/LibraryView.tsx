@@ -4,8 +4,9 @@
 // catalog and the preview thumbnails. Double-clicking a photograph opens it in
 // the editor exactly like File › Open, with the visible page in the filmstrip.
 
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
+import * as Dialog from '@radix-ui/react-dialog';
 import type { ImportFormat } from '@shared/fileTypes';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { tz } from '../i18n';
@@ -15,6 +16,7 @@ import { HelpTip } from '../controls/HelpTip';
 import { baseName, platform } from '../platform';
 import { importPreviews, useSession } from '../state/session';
 import { PreviewBuildStatus } from './PreviewBuildStatus';
+import { LibraryReviewPreview } from './LibraryReviewPreview';
 import { settingsStore, useSettings } from '../state/settings';
 import {
   addSelectionToCollection,
@@ -479,6 +481,10 @@ export function LibraryView() {
   const [collectionDraft, setCollectionDraft] = useState<string | null>(null);
   const [smartDraft, setSmartDraft] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState<{ kind: 'collection' | 'smart'; id: string; name: string } | null>(null);
+  const [loupeOpen, setLoupeOpen] = useState(false);
+  const loupeIndex = loupeOpen ? entries.findIndex((entry) => entry.path === selection.at(-1)) : -1;
+  const loupeEntry = entries[loupeIndex];
+  const loupeButton = useRef<HTMLButtonElement>(null);
 
   // Virtual grid layout metrics: only visible rows + overscan stay mounted in the DOM.
   const [gridMetrics, setGridMetrics] = useState({
@@ -594,47 +600,53 @@ export function LibraryView() {
     void refreshCatalogBrowse();
   }, [catalog, filters, persistedCatalog]);
 
+  const moveSelection = useCallback((delta: number) => {
+    const list = visibleEntries();
+    const index = list.findIndex((entry) => entry.path === selection.at(-1));
+    const next = Math.max(0, Math.min(list.length - 1, index < 0 ? 0 : index + delta));
+    const entry = list[next];
+    if (!entry) return;
+    selectOnly(entry.path);
+    const el = gridRef.current;
+    if (!el) return;
+    const targetTop = scrollTopForIndex(next, columns, rowHeight, gridMetrics.gap, gridMetrics.paddingTop, el.scrollTop, gridMetrics.height);
+    if (targetTop !== null) {
+      el.scrollTop = targetTop;
+      setScrollTop(targetTop);
+    }
+  }, [selection, columns, rowHeight, gridMetrics]);
+
+  const openLoupe = useCallback(() => {
+    const list = visibleEntries();
+    if (!list[0]) return;
+    if (!list.some((entry) => entry.path === selection.at(-1))) moveSelection(0);
+    setLoupeOpen(true);
+  }, [selection, moveSelection]);
+
   // Keyboard: arrows move the selection, 1–5 rate, P/X/U flag, Delete removes
   // from the catalog, Enter opens, Esc returns to the editor.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (importOpen || document.querySelector('.library-marks-popup')) return;
+      if (event.defaultPrevented || importOpen || document.querySelector('.library-marks-popup, .library-modal-backdrop')) return;
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
-      const list = visibleEntries();
-      const anchor = selection[selection.length - 1] ?? null;
-      const index = anchor ? list.findIndex((e) => e.path === anchor) : -1;
-      const move = (delta: number) => {
-        if (list.length === 0) return;
-        const next = Math.max(0, Math.min(list.length - 1, index < 0 ? 0 : index + delta));
-        const nextEntry = list[next];
-        if (!nextEntry) return;
-        selectOnly(nextEntry.path);
-        const el = gridRef.current;
-        if (el) {
-          const targetTop = scrollTopForIndex(
-            next,
-            columns,
-            rowHeight,
-            gridMetrics.gap,
-            gridMetrics.paddingTop,
-            el.scrollTop,
-            gridMetrics.height,
-          );
-          if (targetTop !== null) {
-            el.scrollTop = targetTop;
-            setScrollTop(targetTop);
-          }
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'e') {
+        if (!event.repeat) {
+          if (loupeOpen) setLoupeOpen(false);
+          else openLoupe();
         }
-      };
+        event.preventDefault();
+        return;
+      }
       if (event.key === 'Escape') {
+        if (loupeOpen) { setLoupeOpen(false); return; }
         clearSelection();
         if (editorHasPhoto) setLibraryOpen(false);
-      } else if (event.key === 'ArrowRight') move(1);
-      else if (event.key === 'ArrowLeft') move(-1);
-      else if (event.key === 'ArrowDown') move(columns);
-      else if (event.key === 'ArrowUp') move(-columns);
-      else if (event.key === 'Enter') void openSelection(undefined, selection[selection.length - 1]);
+      } else if (event.key === 'ArrowRight') moveSelection(1);
+      else if (event.key === 'ArrowLeft') moveSelection(-1);
+      else if (event.key === 'ArrowDown') moveSelection(loupeOpen ? 1 : columns);
+      else if (event.key === 'ArrowUp') moveSelection(loupeOpen ? -1 : -columns);
+      else if (event.key === 'Enter' && target?.tagName !== 'BUTTON') void openSelection(undefined, selection.at(-1));
       else if (/^[0-5]$/.test(event.key)) void setRating(Number(event.key) as Rating);
       else if (event.key === 'p' || event.key === 'P') void setFlag('pick');
       else if (event.key === 'x' || event.key === 'X') void setFlag('reject');
@@ -646,7 +658,7 @@ export function LibraryView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selection, editorHasPhoto, importOpen, columns, rowHeight, gridMetrics.gap, gridMetrics.paddingTop, gridMetrics.height]);
+  }, [selection, editorHasPhoto, importOpen, columns, loupeOpen, moveSelection, openLoupe]);
 
   const doubleClickSet = useRef<string[]>([]);
   const onCellClick = (event: ReactMouseEvent, path: string) => {
@@ -684,6 +696,8 @@ export function LibraryView() {
         <button className="library-btn" onClick={() => setImportOpen(true)} data-testid="library-import">
           <Import /> {tz('Import…', '导入…')}
         </button>
+        <button ref={loupeButton} type="button" className="library-btn" disabled={!entries.length}
+          title="E" onClick={openLoupe} data-testid="library-open-loupe">{tz('Loupe', '放大预览')}</button>
         <input
           className="library-search"
           placeholder={tz('Search name, folder, title or caption', '搜索文件名、文件夹、标题或说明')}
@@ -960,6 +974,25 @@ export function LibraryView() {
         {error && <button className="library-error" onClick={clearError}>{error} ✕</button>}
       </div>
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
+      <Dialog.Root open={!!loupeEntry} onOpenChange={setLoupeOpen}>
+        {loupeEntry && <Dialog.Portal>
+          <Dialog.Overlay className="library-review-scrim" />
+          <Dialog.Content className="library-review" data-testid="library-loupe"
+            onCloseAutoFocus={(event) => { event.preventDefault(); loupeButton.current?.focus(); }}>
+            <div className="library-review-header">
+              <Dialog.Title title={loupeEntry.path}>{loupeEntry.name}</Dialog.Title>
+              <Dialog.Description hidden>{tz('Library photo preview', '图库照片预览')}</Dialog.Description>
+              <button type="button" className="library-btn" aria-label={tz('Previous photograph', '上一张照片')}
+                disabled={loupeIndex === 0} onClick={() => moveSelection(-1)}>←</button>
+              <span>{loupeIndex + 1} / {entries.length}</span>
+              <button type="button" className="library-btn" aria-label={tz('Next photograph', '下一张照片')}
+                disabled={loupeIndex + 1 === entries.length} onClick={() => moveSelection(1)}>→</button>
+              <Dialog.Close className="library-btn">{tz('Close', '关闭')}</Dialog.Close>
+            </div>
+            <LibraryReviewPreview key={loupeEntry.path} entry={loupeEntry} />
+          </Dialog.Content>
+        </Dialog.Portal>}
+      </Dialog.Root>
     </div>
   );
 }

@@ -129,7 +129,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-3C` | P3 | `[~] 进行中` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | `feat/linear-mask-canvas-handles`、`feat/mask-coverage-overlay` | 2026-12-11 | 线性手柄绘制和平移热路径零会话写入，松手一笔撤销。`O` 叠加按选中蒙版向宿主取 `mask_preview` 覆盖率（CTest 两处覆盖径向/线性/笔刷/主体、invert 互补与改曝光零变化；RTX 4070 真机宿主协议对拍 255/0/0/255，畸形请求 `bad_request` 后会话仍可用；Playwright 断言红色 140 alpha、Alpha 黑白、对比视图隐藏、照片零改动）。布尔与范围蒙版待做 |
 | `WP-3D` | P3 | `[ ] 待开工` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | — | — | — |
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
-| `WP-3F` | P3 | `[~] 进行中` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | `feat/library-exif-index` | 2026-12-11 | SQLite v2→v3 保留已有行，6,000 条目录镜头＋ISO 联合查询中位数 3.3 ms，最慢 3.7 ms；33 MP A7 IV 通过桌面导入与筛选验收 |
+| `WP-3F` | P3 | `[~] 进行中` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)、`feat/library-loupe` | 2026-12-11 | SQLite v2→v3 保留已有行，6,000 条目录镜头＋ISO 查询最慢 3.7 ms；33 MP A7 IV 通过导入、筛选和 1600×1069 Loupe 实机验收 |
 | `WP-3G` | P3 | `[~] 进行中` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export` | 2026-12-11 | 16 位 PNG 接通打样、桌面和 CLI/MCP；同一 33 MP ProPhoto 配方与 TIFF16 全幅色码零差，CTest 89/89、前端 935 项通过 |
 | `WP-3H` | P3 | `[ ] 待开工` | GPU RCD 去马赛克 + Guided-Laplacian 高光恢复 + 轻量色度降噪 + 传统修复画笔 | — | — | — |
 | `WP-3I` | P3 | `[ ] 待开工` | DNG 双光源 / Adobe `.dcp` 输入 + 无反内嵌镜头 Opcode + 手动选镜 | — | — | — |
@@ -419,7 +419,9 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 `O` 蒙版叠加已验收。宿主新增只读的 `mask_preview`：给定会话和单个蒙版返回 1..1024 见方的 UNORM8 覆盖率，权重与调色同源，主体蒙版复用分割缓存与修饰笔画。引擎用例断言径向中心 255 / 角落 0、线性两端饱和、笔刷笔画内外、主体中心与四角、invert 互补、改变分辨率后平台区不变、改 `exposure` 一个字节都不动。RTX 4070 Laptop 真机宿主按协议实测同样四组读数，0 尺寸与双层请求都返回 `bad_request` 且随后同一会话仍能取到逐字节相同的覆盖率。桌面按选中蒙版绘制红色（0.55 alpha）或黑白叠加，`O` 在输入框聚焦时不抢键，前后对比视图下自动隐藏，覆盖率请求去抖 100 ms 且不写 Sidecar、不进撤销栈。Playwright 实测红色 `(255,0,0,140)`、Alpha `(255,255,255,255)`、`(0,0,0,0)` 透明区、`sidecar.adjustments` 与撤销栈前后相同。布尔蒙版与亮度/颜色范围蒙版继续推进。
 
-`WP-3F` 已验收原片 EXIF 索引与镜头/ISO 筛选。SQLite v2→v3 保留已有条目的行号、标记与 JSON，写入索引随条目更新。在 6,000 条目中联合筛出 300 项，15 次 SQLite 查询中位数 3.3 ms，最慢 3.7 ms。Windows 原生桌面从 7028×4688 A7 IV RAW 读取 FE 50mm F2.5 G 与 ISO 250，筛选结果正确，原片目录内容和 RAW SHA-256 一致。既有目录可再次导入以补录索引，既有缩略图复用。所用胶卷索引、Loupe、对比与参考、树状目录、XMP 和首屏懒加载策略待推进。
+`WP-3F` 已验收原片 EXIF 索引与镜头/ISO 筛选。SQLite v2→v3 保留已有条目的行号、标记与 JSON，写入索引随条目更新。在 6,000 条目中联合筛出 300 项，15 次 SQLite 查询中位数 3.3 ms，最慢 3.7 ms。Windows 原生桌面从 7028×4688 A7 IV RAW 读取 FE 50mm F2.5 G 与 ISO 250，筛选结果正确，原片目录内容和 RAW SHA-256 一致。既有目录可再次导入以补录索引，既有缩略图复用。
+
+`E` Loupe 先显示当前已载入的图库缩略图，再读取内嵌预览。Chromium 验证输入框保留字母 E，方向键换片后画布像素变化，Esc 返回时保留选中照片。Windows 用同一 33 MP A7 IV RAW 读出 1600×1069 预览，自动化从触发到取样 903 ms，原片目录与 SHA-256 一致。所用胶卷索引、对比与参考、树状目录、XMP 和首屏懒加载策略继续推进。
 
 `WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。缩放、Mipmap 和其余编码器继续按台账推进。
 
