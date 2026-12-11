@@ -90,6 +90,7 @@ pub(super) fn run(
     }
     let (format, ext) = match recipe["format"].as_str() {
         Some("jpeg") => ("jpeg", "jpg"),
+        Some("webp") => ("webp", "webp"),
         Some("png") => (
             if recipe["bitDepth"] == 16 {
                 "png16"
@@ -143,6 +144,11 @@ pub(super) fn run(
     if format == "png16" && !includes(&hello["output_formats"], "png16") {
         return Err(Failure::failed(
             "This engine does not support 16-bit PNG. Update the engine or select 8 bit.",
+        ));
+    }
+    if format == "webp" && !includes(&hello["output_formats"], format) {
+        return Err(Failure::failed(
+            "This engine does not support WebP. Update the engine or choose another export format.",
         ));
     }
     if raw["placementNeedsFit"] == true && request["no_film"] != true {

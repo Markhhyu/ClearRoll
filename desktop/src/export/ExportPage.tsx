@@ -646,14 +646,15 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                   options={[
                     { value: 'jpeg', label: 'JPEG' },
                     { value: 'png', label: 'PNG' },
+                    { value: 'webp', label: 'WebP', disabled: !hello?.output_formats?.includes('webp') },
                     { value: 'tiff', label: 'TIFF' },
                     { value: 'di', label: t('exportPage.cineonDiHdr'), disabled: !sessionStore.getState().gate.digitalIntermediate },
                   ]}
-                  onChange={(v) => edit({ format: v, bitDepth: v === 'jpeg' || (v === 'png' && !supportsPng16) ? 8 : r.bitDepth })}
+                  onChange={(v) => edit({ format: v, bitDepth: v === 'jpeg' || v === 'webp' || (v === 'png' && !supportsPng16) ? 8 : r.bitDepth })}
                 />
                 <PillMenu
                   value={r.bitDepth}
-                  disabled={r.format === 'jpeg' || r.format === 'di' || (r.format === 'png' && !supportsPng16)}
+                  disabled={r.format === 'jpeg' || r.format === 'webp' || r.format === 'di' || (r.format === 'png' && !supportsPng16)}
                   reason={r.format === 'png' ? t('exportPage.thisEngineSupports8BitPng') : undefined}
                   options={[
                     { value: 8, label: t('exportPage.8Bit') },

@@ -8,6 +8,7 @@ $pins = @(
     @('libjpeg-turbo-3.2.1', 'libjpeg-turbo-3.2.1.tar.gz', 'https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.1/libjpeg-turbo-3.2.1.tar.gz', 'c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f'),
     @('libpng-1.6.59', 'libpng-1.6.59.tar.xz', 'https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz', 'd80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389'),
     @('zlib-ng-2.3.3', 'zlib-ng-2.3.3.tar.gz', 'https://codeload.github.com/zlib-ng/zlib-ng/tar.gz/refs/tags/2.3.3', 'f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1'),
+    @('libwebp-1.6.0', 'libwebp-1.6.0.tar.gz', 'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz', 'e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564'),
     @('nasm-2.16.03', 'nasm-2.16.03-win64.zip', 'https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip', '3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6')
 )
 foreach ($pin in $pins) {

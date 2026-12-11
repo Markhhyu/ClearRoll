@@ -81,6 +81,10 @@ bool encode_png8(const uint8_t* rgb, uint32_t width, uint32_t height, const std:
 bool encode_png16(const uint8_t* rgb, uint32_t width, uint32_t height, const std::vector<uint8_t>& icc,
                   std::vector<uint8_t>& out, std::string& error, const Exif* exif = nullptr,
                   const uint8_t* alpha = nullptr);
+// Lossless 8-bit RGB, with an optional separate alpha plane.
+bool encode_webp(const uint8_t* rgb, uint32_t width, uint32_t height, const std::vector<uint8_t>& icc,
+                 std::vector<uint8_t>& out, std::string& error, const Exif* exif = nullptr,
+                 const uint8_t* alpha = nullptr);
 bool encode_jpeg(const uint8_t* rgb, uint32_t width, uint32_t height, int quality,
                  const std::vector<uint8_t>& icc, std::vector<uint8_t>& out, std::string& error,
                  const Exif* exif = nullptr);
@@ -104,6 +108,9 @@ bool encode_png8_file(std::FILE* file, const uint8_t* rgb, uint32_t width, uint3
 bool encode_png16_file(std::FILE* file, const uint8_t* rgb, uint32_t width, uint32_t height,
                        const std::vector<uint8_t>& icc, std::string& error, const Exif* exif = nullptr,
                        const uint8_t* alpha = nullptr);
+bool encode_webp_file(std::FILE* file, const uint8_t* rgb, uint32_t width, uint32_t height,
+                      const std::vector<uint8_t>& icc, std::string& error, const Exif* exif = nullptr,
+                      const uint8_t* alpha = nullptr);
 bool encode_jpeg_file(std::FILE* file, const uint8_t* rgb, uint32_t width, uint32_t height, int quality,
                       const std::vector<uint8_t>& icc, std::string& error, const Exif* exif = nullptr);
 // A complete little-endian TIFF-structured EXIF block (JPEG APP1 after
