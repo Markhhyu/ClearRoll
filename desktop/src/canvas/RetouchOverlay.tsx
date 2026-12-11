@@ -88,7 +88,7 @@ export function RetouchOverlay({
   geometry: Geometry;
   sourceSize: Size;
 }) {
-  const { tz } = useI18n();
+  const { t } = useI18n();
   const draft = useSession((s) => s.retouchDraft);
   const busy = useSession((s) => s.retouchBusy);
   const highlightId = useSession((s) => s.retouchHighlightId);
@@ -136,11 +136,11 @@ export function RetouchOverlay({
   const inkOpacity = isSmart ? 0.52 : 0.55;
   const cursorColor = isSmart ? 'rgba(192, 132, 252, 0.95)' : 'rgba(248, 113, 113, 0.95)';
   const positiveStrokes = draft.strokes.filter((s) => !s.erase).length;
-  const modeLabel = isSmart ? tz('Smart erase', '智能移除') : tz('Fast erase', '快速移除');
+  const modeLabel = isSmart ? t('retouchOverlay.smartErase') : t('retouchOverlay.fastErase');
   const countLabel = positiveStrokes > 0
-    ? ` · ${positiveStrokes} ${tz(positiveStrokes === 1 ? 'stroke' : 'strokes', '笔')}`
+    ? ` · ${t(positiveStrokes === 1 ? 'retouchOverlay.oneStroke' : 'retouchOverlay.strokes', { strokes: positiveStrokes })}`
     : '';
-  const eraserLabel = draft.erase ? ` · ${tz('Eraser', '橡皮擦')}` : '';
+  const eraserLabel = draft.erase ? ` · ${t('retouchOverlay.eraser')}` : '';
 
   const positionCursor = (x: number, y: number, radiusPx: number) => {
     const el = cursorRef.current;
@@ -301,7 +301,7 @@ export function RetouchOverlay({
     <div
       ref={rootRef}
       data-testid="retouch-overlay"
-      aria-label={tz('Retouch brush canvas overlay', '涂抹消除画布')}
+      aria-label={t('retouchOverlay.retouchBrushCanvasOverlay')}
       style={{
         position: 'absolute',
         left,

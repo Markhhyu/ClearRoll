@@ -1,3 +1,4 @@
+import zh from '../../../assets/i18n/zh-Hans.json';
 import { describe, expect, it } from 'vitest';
 import {
   buildInstantCaption,
@@ -28,7 +29,7 @@ describe('instant print cards', () => {
       base: [240, 230, 220], accent: [230, 220, 210], ink: [70, 60, 50],
       pattern: 'solid', frequency: 0, duty: 0, pack: { id: 'org.example.papers', version: '1.0.0' },
     }]);
-    expect(instantPaperStyle('pack-paper').name.en).toBe('Pack paper');
+    expect(instantPaperStyle('pack-paper').name).toEqual({ en: 'Pack paper', zh: '包相纸' });
     const request = instantFrameRequest('polaroid_600', true, undefined, { paper: 'pack-paper' });
     expect(request).not.toHaveProperty('paper');
     expect(request?.paper_style).toMatchObject({ base: [240, 230, 220], pattern: 'solid' });
@@ -119,7 +120,8 @@ describe('instant print cards', () => {
     expect(INSTANT_PAPER_STYLES.length).toBeGreaterThanOrEqual(24);
     expect(new Set(INSTANT_PAPER_STYLES.map((style) => style.id)).size).toBe(INSTANT_PAPER_STYLES.length);
     expect(instantPaperStyle('nope').id).toBe('auto');
-    expect(instantPaperStyle('black').name.zh).toBe('曜石黑');
+    const obsidianName = instantPaperStyle('black').name;
+    expect(typeof obsidianName === 'string' && zh[obsidianName]).toBe('曜石黑');
     expect(instantPaperBase(instantPaperStyle('auto'), 'instax_mini')).toEqual([250, 250, 249]);
     expect(instantPaperBase(instantPaperStyle('auto'), 'polaroid600')).toEqual([247, 243, 235]);
     expect(instantPaperInk(instantPaperStyle('auto'), 'instax_mini')).toEqual([74, 68, 58]);

@@ -1,4 +1,4 @@
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import {
   clipCombination,
   histogramAreaPath,
@@ -74,7 +74,7 @@ export function HistogramPlot({ h, onHide }: HistogramPlotProps) {
         height={PLOT_HEIGHT}
         viewBox={`0 0 ${PLOT_WIDTH} ${PLOT_HEIGHT}`}
         role="img"
-        aria-label={tz('Output RGB histogram', '成片 RGB 直方图')}
+        aria-label={t('histogramPlot.outputRgbHistogram')}
         data-testid="histogram"
       >
         {TONE_DIVIDERS.map((fraction) => (
@@ -107,10 +107,7 @@ export function HistogramPlot({ h, onHide }: HistogramPlotProps) {
         {clipLow && lowStyle && (
           <g className="hist-clip-group" data-testid="histogram-clip-low" data-clip-channels={lowCombo}>
             <title>
-              {tz(
-                `Shadow clipping (${lowStyle.label}): ${lowPct}% · preview sample`,
-                `暗部裁切（${lowStyle.label}）：${lowPct}% · 预览采样`,
-              )}
+              {t('histogramPlot.shadowClippingPreviewSample', { label: lowStyle.label, lowPct })}
             </title>
             <path
               className="hist-clip"
@@ -132,10 +129,7 @@ export function HistogramPlot({ h, onHide }: HistogramPlotProps) {
         {clipHigh && highStyle && (
           <g className="hist-clip-group" data-testid="histogram-clip-high" data-clip-channels={highCombo}>
             <title>
-              {tz(
-                `Highlight clipping (${highStyle.label}): ${highPct}% · preview sample`,
-                `高光裁切（${highStyle.label}）：${highPct}% · 预览采样`,
-              )}
+              {t('histogramPlot.highlightClippingPreviewSample', { label: highStyle.label, highPct })}
             </title>
             <path
               className="hist-clip"
@@ -162,8 +156,8 @@ export function HistogramPlot({ h, onHide }: HistogramPlotProps) {
           type="button"
           className="histogram-hide"
           data-testid="histogram-hide"
-          title={tz('Hide histogram', '收起直方图')}
-          aria-label={tz('Hide histogram', '收起直方图')}
+          title={t('histogramPlot.hideHistogram')}
+          aria-label={t('histogramPlot.hideHistogram')}
           onClick={onHide}
         >
           ×

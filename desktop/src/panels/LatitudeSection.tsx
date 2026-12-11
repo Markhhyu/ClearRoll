@@ -5,7 +5,7 @@
 import { useId } from 'react';
 import type { LatitudeReply } from '@shared/latitude';
 import { Section } from '../controls/controls';
-import { t, tz } from '../i18n';
+import { t } from '../i18n';
 import { placeScene, useSession } from '../state/session';
 
 const PLOT_W = 276;
@@ -137,7 +137,7 @@ export function LatitudeSection() {
       id="latitude"
       title={t('sectionLatitude')}
       trailing={`${name(film)} · ${name(paper)}`}
-      unsupported={noFilm ? tz('Film simulation is bypassed.', '当前不应用胶片模拟。') : failure}
+      unsupported={noFilm ? t('latitudeSection.filmSimulationIsBypassed') : failure}
     >
       <LatitudePlot reply={reply} />
       {reply?.suggested?.valid && (reply.suggested.highlight_pull_back > 0 || reply.suggested.shadow_pull_back > 0) && (
@@ -150,7 +150,7 @@ export function LatitudeSection() {
             if (reply.suggested.shadow_pull_back > 0) placeScene('shadow', reply.suggested.shadow_pull_back);
           }}
         >
-          {tz('Apply suggested placement', '应用建议置位')}
+          {t('latitudeSection.applySuggestedPlacement')}
           <span className="num"> (+{reply.suggested.highlight_pull_back.toFixed(1)} / +{reply.suggested.shadow_pull_back.toFixed(1)} EV)</span>
         </button>
       )}
@@ -334,10 +334,7 @@ export function LatitudePlot({ reply }: { reply: LatitudeReply | null }) {
       </div>
 
       <div className="caption latitude-color-note" data-testid="latitude-color-note">
-        {tz(
-          'The bars are tonal latitude. Colour is narrower: about 4.2–4.4 stops, and below about −3.5 EV the film keeps no usable colour, so shadows recover as grey.',
-          '上面的条是色调宽容度。色彩更窄：约 4.2–4.4 档；低于约 −3.5 EV 时负片已没有可用色彩，提亮后仍是灰的。',
-        )}
+        {t('latitudeSection.theBarsAreTonalLatitudeColourIs')}
       </div>
     </>
   );

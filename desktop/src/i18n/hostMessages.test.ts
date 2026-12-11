@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { setLanguage } from './index';
+import { localizedName, setLanguage, t } from './index';
 import { hostMessage } from './hostMessages';
 
 afterEach(() => setLanguage('english'));
+
+it('formats interpolated messages in both languages without expanding the file name', () => {
+  const sourceName = 'A & B {{groups}}.ARW';
+  expect(t('clipboard.copiedGroups', { groups: 2, sourceName })).toBe('Copied 2 groups from A & B {{groups}}.ARW.');
+  setLanguage('simplifiedChinese');
+  expect(t('clipboard.copiedGroups', { groups: 2, sourceName })).toBe('已从 A & B {{groups}}.ARW 拷贝 2 组设置。');
+  expect(localizedName({ en: sourceName, zh: '' })).toBe(sourceName);
+});
 
 describe('hostMessage', () => {
   it('returns the host text unchanged in English', () => {

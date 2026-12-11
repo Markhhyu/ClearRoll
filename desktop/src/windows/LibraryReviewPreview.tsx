@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CatalogEntry } from '@shared/catalog';
 import { isRawPath } from '@shared/whiteBalance';
 import { paintOutput } from '../image/colorSpace';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { hostPort, type HostImage } from '../ports/host';
 import { useLibrary } from '../state/library';
 
@@ -39,7 +39,7 @@ export function LibraryReviewPreview({ entry }: { entry: CatalogEntry }) {
       {!ready && thumb && <img src={thumb} alt={entry.name} draggable={false} />}
       <canvas ref={canvas} aria-label={entry.name} role="img" hidden={!ready} />
       {!thumb && !ready && (
-        <span role="status">{unavailable ? tz('Preview unavailable', '预览不可用') : tz('Loading preview…', '正在读取预览…')}</span>
+        <span role="status">{unavailable ? t('libraryReviewPreview.previewUnavailable') : t('libraryReviewPreview.loadingPreview')}</span>
       )}
     </div>
   );

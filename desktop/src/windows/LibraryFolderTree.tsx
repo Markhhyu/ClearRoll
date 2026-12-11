@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { folderContains, folderKey, type CatalogFolderNode } from '@shared/catalog';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 
 interface Props {
   nodes: readonly CatalogFolderNode[];
@@ -19,7 +19,7 @@ function FolderBranch({ node, depth, current, onSelect }: Omit<Props, 'nodes'> &
       <div className="library-folder-row">
         {hasChildren ? (
           <button type="button" className="library-folder-disclosure" aria-expanded={expanded}
-            aria-label={expanded ? tz(`Collapse ${node.name}`, `折叠 ${node.name}`) : tz(`Expand ${node.name}`, `展开 ${node.name}`)}
+            aria-label={expanded ? t('libraryFolderTree.collapse', { name: node.name }) : t('libraryFolderTree.expand', { name: node.name })}
             onClick={() => setExpandedByUser(!expanded)}>{expanded ? '▾' : '▸'}</button>
         ) : <span className="library-folder-disclosure" aria-hidden="true" />}
         <button type="button" className={`library-side-row${active ? ' is-active' : ''}`}
@@ -41,7 +41,7 @@ function FolderBranch({ node, depth, current, onSelect }: Omit<Props, 'nodes'> &
 
 export function LibraryFolderTree({ nodes, current, onSelect }: Props) {
   return (
-    <ul className="library-folder-tree" aria-label={tz('Folders', '文件夹')} data-testid="library-folder-tree">
+    <ul className="library-folder-tree" aria-label={t('libraryFolderTree.folders')} data-testid="library-folder-tree">
       {nodes.map((node) => <FolderBranch key={node.path} node={node} depth={0} current={current} onSelect={onSelect} />)}
     </ul>
   );

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BUILTIN_FILM_PRESETS } from '@shared/presets';
 import { Section } from '../controls/controls';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { applyBuiltinPreset, applyPreset, deletePreset, renamePreset, saveCurrentPreset, usePresets } from '../state/presets';
 import { useSession } from '../state/session';
 
@@ -15,7 +15,7 @@ export function PresetSection({ id = 'presets' }: { id?: string }) {
 
   if (!ready) return null;
   const save = () => {
-    const trimmed = name.trim() || tz(`Preset ${presets.length + 1}`, `预设 ${presets.length + 1}`);
+    const trimmed = name.trim() || t('presetSection.preset', { value: presets.length + 1 });
     if (!hasPhoto) return;
     void saveCurrentPreset(trimmed).then((id) => { if (id) setName(''); });
   };
@@ -23,27 +23,24 @@ export function PresetSection({ id = 'presets' }: { id?: string }) {
   return (
     <Section
       id={id}
-      title={tz('Presets', '预设')}
-      help={tz(
-        'Applying a preset changes this photograph, not the saved preset.',
-        '应用预设会修改当前照片，不会修改已保存的预设。',
-      )}
+      title={t('presetSection.presets')}
+      help={t('presetSection.applyingAPresetChangesThisPhotographNot')}
     >
       <div className="preset-save">
         <input
           className="preset-name-input"
           data-testid="preset-name"
-          aria-label={tz('Preset name', '预设名称')}
+          aria-label={t('presetSection.presetName')}
           value={name}
-          placeholder={tz('Preset name', '预设名称')}
+          placeholder={t('presetSection.presetName')}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') save(); }}
         />
-        <button className="btn" data-testid="preset-save" disabled={!hasPhoto} onClick={save}>{tz('Save current', '保存当前')}</button>
+        <button className="btn" data-testid="preset-save" disabled={!hasPhoto} onClick={save}>{t('presetSection.saveCurrent')}</button>
       </div>
       {error && <p className="caption caption-error" role="alert">{error}</p>}
       {presets.length === 0 ? (
-        <p className="caption">{tz('No presets yet.', '暂无预设')}</p>
+        <p className="caption">{t('presetSection.noPresetsYet')}</p>
       ) : (
         <ul className="preset-list" data-testid="preset-list">
           {presets.map((preset) => (
@@ -65,30 +62,30 @@ export function PresetSection({ id = 'presets' }: { id?: string }) {
                 <button
                   className="preset-name"
                   data-testid="preset-apply"
-                  title={preset.pack ? `${preset.pack.id} ${preset.pack.version}` : tz('Apply preset', '应用预设')}
+                  title={preset.pack ? `${preset.pack.id} ${preset.pack.version}` : t('presetSection.applyPreset')}
                   disabled={!hasPhoto}
                   onClick={() => applyPreset(preset.id)}
-                >{preset.name}{preset.pack && <span className="caption"> · {tz('pack', '包')}</span>}</button>
+                >{preset.name}{preset.pack && <span className="caption"> · {t('presetSection.pack')}</span>}</button>
               )}
               {!preset.pack && <>
-                <button className="preset-icon" aria-label={tz('Rename', '重命名')} onClick={() => setRenaming({ id: preset.id, name: preset.name })}>✎</button>
-                <button className="preset-icon" aria-label={tz('Delete', '删除')} onClick={() => void deletePreset(preset.id)}>✕</button>
+                <button className="preset-icon" aria-label={t('presetSection.rename')} onClick={() => setRenaming({ id: preset.id, name: preset.name })}>✎</button>
+                <button className="preset-icon" aria-label={t('presetSection.delete')} onClick={() => void deletePreset(preset.id)}>✕</button>
               </>}
             </li>
           ))}
         </ul>
       )}
-      <div className="preset-group-label">{tz('Curated Film Looks', '精选胶片风格')}</div>
+      <div className="preset-group-label">{t('presetSection.curatedFilmLooks')}</div>
       <ul className="preset-list preset-builtin-list" data-testid="builtin-preset-list">
         {BUILTIN_FILM_PRESETS.map((preset) => (
           <li className="preset-row" key={preset.id}>
             <button
               className="preset-name"
               data-testid="builtin-preset-apply"
-              title={tz(preset.descriptionEn, preset.descriptionZh)}
+              title={t(preset.description)}
               disabled={!hasPhoto}
               onClick={() => applyBuiltinPreset(preset.id)}
-            >{tz(preset.nameEn, preset.nameZh)}</button>
+            >{t(preset.name)}</button>
           </li>
         ))}
       </ul>

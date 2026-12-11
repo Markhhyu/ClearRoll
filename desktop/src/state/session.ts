@@ -59,7 +59,7 @@ import { makeThumbFromPrint, THUMB_EDGE } from '../image/thumbnail';
 import { thumbs } from './thumbs';
 import { frameOrder } from './frameOrder';
 import { displayCacheKey, forgetDisplayMemoryCache, peekDisplayCache, readDisplayCache, writeDisplayCache, type DisplayCacheDescriptor } from './displayCache';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
 import { clampZoom, steppedZoom } from '@shared/zoom';
 import {
@@ -576,7 +576,7 @@ export function notePreviewDrawn(showingPrint = true) {
 function noteError(op: string, e: unknown) {
   const msg = e instanceof HostCallError ? `${hostMessage(e.message)} (${e.code})` : e instanceof Error ? hostMessage(e.message) : String(e);
   platform().log('error', `${op}: ${msg}`);
-  set({ lastError: `${op}: ${msg}`, status: tz(`${op} failed: ${msg}`, `${op} 失败：${msg}`) });
+  set({ lastError: `${op}: ${msg}`, status: t('session.failed', { op, msg }) });
 }
 
 function previewEdge() {
@@ -686,7 +686,7 @@ async function warmDisplayFromCache(path: string, generation: number) {
       noteVisible('film-cache');
       const source = (image as typeof image & { cachedSourceSize?: SessionState['nativeSize'] }).cachedSourceSize;
       set({ imageVersion: get().imageVersion + 1, nativeSize: get().nativeSize ?? source ?? image.nativeSize ?? null,
-        status: tz('Showing cached preview while the engine opens this photograph…', '正在显示缓存预览，引擎继续载入照片…') });
+        status: t('session.showingCachedPreviewWhileTheEngineOpens') });
     } else if (lastOriginalKey === null) {
       if (!frameImages.print) noteVisible('source-cache');
       frameImages.original = image; set({ imageVersion: get().imageVersion + 1 });
@@ -737,7 +737,7 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, sc
                              longEdgeOverride?: number) {
   const s = get();
   if (s.sidecar.noFilm && (s.pair || !s.gate.noFilm || !hostViews()))
-    throw new Error(tz('This engine or half-frame pair cannot bypass film simulation.', '此引擎或半格拼接不支持不应用胶片模拟。'));
+    throw new Error(t('session.thisEngineOrHalfFramePairCannot'));
   if (!hostViews()) return hostPort().render(sid, tier, { reprint });
   if (tier === 'full' && s.pair) await flushSave();
   const descriptor = cachedDisplayDescriptor('print', s, tier);
@@ -824,8 +824,7 @@ async function resolveProfileRoots(refs: PackRef[]) {
 }
 
 function reportStaleProfiles(stale: PackRef[]) {
-  set({ stalePacks: stale, status: tz(`The pinned content pack version ${packLabel(stale)} is unavailable. Install a compatible version or re-link if offered.`,
-    `这张照片锁定的内容包版本 ${packLabel(stale)} 不可用。请安装兼容版本，或在可用时重新链接。`) });
+  set({ stalePacks: stale, status: t('session.thePinnedContentPackVersionIsUnavailable', { value: packLabel(stale) }) });
 }
 
 let detailedGeneration = -1;
@@ -931,7 +930,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
       const subjectKey = hasSubjectMask ? subjectDetectionKey(sid, s) : null;
       const detectingSubject = !!subjectKey && !detectedSubjectKeys.has(subjectKey);
       if (detectingSubject) {
-        set({ subjectDetecting: true, status: tz('Detecting subject…', '正在识别主体…') });
+        set({ subjectDetecting: true, status: t('masksAndFrameTab.detectingSubject') });
       }
       const r = await renderForView(sid, detail ? 'full' : 'live', gen, scheduledAt, reprint, detail ? edge : reqOpts.longEdge);
       if (get().engineSession !== sid) {
@@ -962,7 +961,7 @@ export async function requestPrint(opts: { full?: boolean; longEdge?: number } =
     }
   } catch (e) {
     if (get().subjectDetecting) set({ subjectDetecting: false });
-    if (get().engineSession === sid && attemptedGen === renderScheduler.current) noteError(tz('Render', '渲染'), e);
+    if (get().engineSession === sid && attemptedGen === renderScheduler.current) noteError(t('session.render'), e);
   } finally {
     if (get().subjectDetecting) set({ subjectDetecting: false });
     renderScheduler.inFlight = false;
@@ -1213,7 +1212,7 @@ async function renderFull(gen: number, scheduledAt = performance.now()) {
     await refreshThumb();
     scheduleLatitudeRefresh();
   } catch (e) {
-    if (gen === renderScheduler.current && get().engineSession === sid) noteError(tz('Full render', '全尺寸渲染'), e);
+    if (gen === renderScheduler.current && get().engineSession === sid) noteError(t('session.fullRender'), e);
   } finally {
     renderScheduler.inFlight = false;
     resumePreviewsWhenIdle();
@@ -1335,8 +1334,8 @@ export async function reloadExternalEdits(): Promise<void> {
   if (activeWrite) await activeWrite;
   const s = get();
   if (!s.selection || s.batchExporting || s.developing || s.redecoding) return;
-  if (s.externalEditConflict && !await platform().confirm(tz('Reload external edits', '重新加载外部编辑'),
-    tz('Reload the saved version? This discards the unsaved edits currently shown for this photo.', '重新加载已保存的版本？这会丢弃这张照片当前未保存的编辑。'))) return;
+  if (s.externalEditConflict && !await platform().confirm(t('session.reloadExternalEdits'),
+    t('session.reloadTheSavedVersionThisDiscardsThe'))) return;
   if (get().selection !== s.selection || get().sidecar !== s.sidecar || get().pair !== s.pair) return;
   sidecarPersistence.discardPendingWrites();
   await select(s.selection, { externalReload: true });
@@ -1612,8 +1611,8 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   set({
     redecoding: true,
     status: fullResolution
-      ? tz('Decoding the full resolution…', '正在解码完整分辨率…')
-      : tz('Decoding with the new white balance…', '正在以新的白平衡解码…'),
+      ? t('session.decodingTheFullResolution')
+      : t('session.decodingWithTheNewWhiteBalance'),
   });
   clearLatitude();
   try {
@@ -1644,7 +1643,7 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
       needsRequestPrint = true;
     }
   } catch (e) {
-    if (gen === redecodeGen && get().engineSession === sid) noteError(tz('White balance', '白平衡'), e);
+    if (gen === redecodeGen && get().engineSession === sid) noteError(t('session.whiteBalance'), e);
   } finally {
     redecodeInFlight = false;
     const isCurrent = gen === redecodeGen && get().engineSession === sid;
@@ -1717,7 +1716,7 @@ function restore(e: UndoEntry) {
     renderScheduler.invalidate();
     void syncRetouchWithCancel(get().engineSession!, wireRetouchOps(e.retouch))
       .then(() => requestPrint())
-      .catch((err) => noteError(tz('Retouch sync', '消除同步'), err));
+      .catch((err) => noteError(t('session.retouchSync'), err));
   } else void requestPrint();
 }
 
@@ -1808,7 +1807,7 @@ export async function makePair(enter = false) {
     set({ frames, picked: [entry.path] }); saveFrameOrder();
     await select(entry.path);
     if (get().selection === entry.path && pair.left && !pair.right) setPairLayer('right');
-  } catch (e) { noteError(tz('Creating half-frame pair', '创建半格拼接'), e); }
+  } catch (e) { noteError(t('session.creatingHalfFramePair'), e); }
 }
 
 function adoptPairMeterReadings(requested: HalfFramePair, info: PairInfo | undefined, requestedMethod: FilmParams['autoExposureMethod']) {
@@ -1864,7 +1863,7 @@ async function refreshExposureReading(gen: number) {
     const solved = result.solved_params as Record<string, unknown> | undefined;
     rememberExposure(key, solved?.exposure_compensation_ev);
   } catch (e) {
-    if (gen === renderScheduler.current && exposureKey(get()) === key) noteError(tz('Exposure meter', '曝光测光'), e);
+    if (gen === renderScheduler.current && exposureKey(get()) === key) noteError(t('session.exposureMeter'), e);
   }
 }
 export function cameraExposureBaseline(s = get()): number | null {
@@ -1920,7 +1919,7 @@ export function commitPairPlacement() {
   if (renderScheduler.pairPending()) { renderScheduler.clearPair(); void requestPrint(); }
 }
 export async function choosePairHole(side: PairSide) {
-  const path = (await platform().pickFiles(tz('Choose a half-frame photograph', '选择半格照片')))[0];
+  const path = (await platform().pickFiles(t('session.chooseAHalfFramePhotograph')))[0];
   if (path) await setPairHole(side, path);
 }
 export function togglePairPlacing() {
@@ -1950,7 +1949,7 @@ export async function setPairHole(side: PairSide, path: string | null) {
     const sc = get().sidecar, key = (side === 'right') === sc.params.placementIsRight ? 'sceneLatitude' : 'sceneLatitudeOther';
     set({ sidecar: { ...sc, params: { ...sc.params, [key]: { ...SCENE_LATITUDE_DEFAULT } } }, pairLayer: side, pairPlacing: false });
     scheduleSave(); void requestPrint();
-  } catch (e) { noteError(tz('Replacing pair frame', '替换半格照片'), e); }
+  } catch (e) { noteError(t('session.replacingPairFrame'), e); }
 }
 export function swapPairHoles() {
   updatePair((p) => ({ ...p, left: p.right, right: p.left }), { step: true });
@@ -1979,7 +1978,7 @@ export async function removePair() {
     set({ frames, selection: null, picked: [], pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false,
       autoLevelStatus: { phase: 'idle' } });
     if (frames[0]) await select(frames[0].path);
-  } catch (e) { noteError(tz('Removing pair', '移除半格拼接'), e); }
+  } catch (e) { noteError(t('session.removingPair'), e); }
 }
 
 /** Take frames off the roll for this session. The files and their settings
@@ -2008,7 +2007,7 @@ export async function removeFrames(paths: readonly string[]) {
     // not saved, or that sits on an external edit conflict, stays.
     if (!await flushSave()) {
       const why = get().lastError;
-      set({ status: why ? tz(`Not removed — ${why}`, `未移除 — ${why}`) : tz('Not removed: the open photo has unsaved settings.', '未移除：当前照片的设置尚未保存。') });
+      set({ status: why ? t('session.notRemoved', { why }) : t('session.notRemovedTheOpenPhotoHasUnsaved') });
       return;
     }
     // The canvas moved on while the save ran: this command is stale.
@@ -2024,12 +2023,12 @@ export async function removeFrames(paths: readonly string[]) {
       nativeSize: null, metadata: null, frameKind: null, inputProfile: null, badge: null, developing: false, redecoding: false,
       undo: [], redo: [], showingOriginal: false, tool: 'select', cropSnapshot: null,
       imageVersion: get().imageVersion + 1, thumbVersion: get().thumbVersion + 1,
-      status: next ? get().status : tz('The roll is empty.', '工作台已清空。'),
+      status: next ? get().status : t('session.theRollIsEmpty'),
     });
     saveFrameOrder();
     if (next) await select(next.path);
     else if (get().folder) void platform().setTitle(`ClearRoll — ${baseName(get().folder!)}`);
-  } catch (e) { noteError(tz('Removing from the roll', '从工作台移除'), e); }
+  } catch (e) { noteError(t('session.removingFromTheRoll'), e); }
 }
 
 /** The frames a menu command removes: the picked set, else the open frame. */
@@ -2090,13 +2089,13 @@ export async function openFolder(dir: string) {
     const first = get().frames[0];
     if (first) await select(first.path);
   } catch (e) {
-    noteError(tz('Opening the folder', '打开文件夹'), e);
+    noteError(t('session.openingTheFolder'), e);
     // A folder that is gone (moved, deleted, a drive unplugged) leaves the
     // recent list rather than failing again on every visit.
     const there = await Promise.resolve().then(() => platform().pathExists(dir)).catch(() => true);
     if (!there) {
       forgetRecentFolder(dir);
-      set({ status: tz(`${baseName(dir)} is no longer there; it left Open Recent.`, `${baseName(dir)} 已不存在，已从最近打开中移除。`) });
+      set({ status: t('session.isNoLongerThereItLeftOpen', { value: baseName(dir) }) });
     }
   }
 }
@@ -2107,7 +2106,7 @@ export async function openPaths(paths: string[]) {
   try {
     let entries = await platform().expandPaths(paths);
     if (!entries.length) {
-      set({ status: tz('Nothing there ClearRoll can open.', '没有 ClearRoll 能打开的文件。') });
+      set({ status: t('session.nothingThereClearrollCanOpen') });
       return;
     }
     // expandPaths expands only explicitly supplied directories. Opening a
@@ -2128,7 +2127,7 @@ export async function openPaths(paths: string[]) {
     entries = await Promise.all(entries.map(async (entry) => {
       if (!isPairPath(entry.path)) return entry;
       const pair = decodePair(await platform().pairLoad(entry.path));
-      if (!pair) throw new Error(tz('The pair recipe is missing or invalid.', '半格拼接文件不存在或格式无效。'));
+      if (!pair) throw new Error(t('session.thePairRecipeIsMissingOrInvalid'));
       const own = await platform().pairList(pair.folder);
       const samePath = (p: string) => p.replaceAll('\\', '/').toLocaleLowerCase();
       if (own.some((f) => samePath(f.path) === samePath(entry.path))) return entry;
@@ -2150,9 +2149,9 @@ export async function openPaths(paths: string[]) {
       setPages({ exportOpen: false });
     }
     await select(get().frames[0]!.path);
-    if (copiedPair) set({ status: tz('Imported an editable copy of the pair; the shared recipe was kept.', '已导入可编辑的半格副本，原拼接文件已保留。') });
+    if (copiedPair) set({ status: t('session.importedAnEditableCopyOfThePair') });
   } catch (e) {
-    noteError(tz('Opening', '打开'), e);
+    noteError(t('session.opening'), e);
   }
 }
 
@@ -2166,7 +2165,7 @@ async function setLibrary(
   importPreviews.cancel();
   files = frameOrder.apply(folder, files);
   if (!await flushSave()) throw new Error(get().lastError ??
-    tz('The current photo has unsaved settings.', '当前照片的设置尚未保存。'));
+    t('session.theCurrentPhotoHasUnsavedSettings'));
   // Re-entering the same library page must not throw away thumbnails that are
   // already decoded: that made the strip visibly rebuild itself every time.
   const sameSet = get().folder === folder &&
@@ -2251,10 +2250,10 @@ export async function openCollection(folder: string, files: FileEntry[], focusPa
       await select(target);
     }
     if (files.length > 1) {
-      set({ status: tz(`Filmstrip: ${files.length} photos from the library.`, `胶片条：图库中的 ${files.length} 张照片。`) });
+      set({ status: t('session.filmstripPhotosFromTheLibrary', { value: files.length }) });
     }
   } catch (e) {
-    noteError(tz('Opening from the library', '从图库打开'), e);
+    noteError(t('session.openingFromTheLibrary'), e);
   }
 }
 
@@ -2413,7 +2412,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
   });
   if (gen !== frameOpen.current || draft.kind === 'obsolete') return;
   if (draft.kind === 'invalid-pair') {
-    noteError(tz('Opening pair', '打开半格拼接'), new Error(tz('The pair recipe is missing or invalid.', '半格拼接文件不存在或格式无效。')));
+    noteError(t('session.openingPair'), new Error(t('session.thePairRecipeIsMissingOrInvalid')));
     return;
   }
   const { raw, loaded, pair, sources, pairDocument } = draft;
@@ -2472,7 +2471,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     cropSnapshot: null,
     // A measured horizon belongs to the frame that was open, not the next one.
     autoLevelStatus: { phase: 'idle' },
-    status: tz(`Opening ${baseName(path)}…`, `正在打开 ${baseName(path)}…`),
+    status: t('session.opening2', { value: baseName(path) }),
   });
   if (sidecar !== loaded) scheduleSave();
   await seedFilmEdge(path, gen);
@@ -2616,7 +2615,7 @@ export function startNeutralPick() {
   neutralPairSide = pairFocus();
   set({ pairPlacing: false });
   setTool('neutral');
-  set({ showingOriginal: true, status: tz('Click a neutral area in the original; Escape cancels.', '请在原图中点击中性灰区域；按 Esc 取消。') });
+  set({ showingOriginal: true, status: t('session.clickANeutralAreaInTheOriginal') });
   void refreshOriginal();
 }
 
@@ -2628,35 +2627,34 @@ export async function pickNeutralAt(x: number, y: number): Promise<void> {
   if (s.pair && side) {
     const rect = pairRects(s.pair)[side];
     if (x < rect.x || y < rect.y || x > rect.x + rect.width || y > rect.y + rect.height) {
-      set({ status: tz('Pick a neutral area inside the selected frame.', '请在当前选中的半格内吸取中性灰。') }); return;
+      set({ status: t('session.pickANeutralAreaInsideTheSelected') }); return;
     }
   }
   const gen = renderScheduler.bumpNeutral();
   const current = () => gen === renderScheduler.currentNeutral && get().engineSession === sid && get().selection === frame
     && get().tool === 'neutral' && JSON.stringify(get().sidecar.decode) === decode && JSON.stringify(get().pair) === pair && neutralPairSide === side;
-  set({ status: tz('Measuring neutral white balance…', '正在测量中性白平衡…') });
+  set({ status: t('session.measuringNeutralWhiteBalance') });
   try {
     const wb = side ? await hostPort().pickNeutral(sid, x, y, side) : await hostPort().pickNeutral(sid, x, y);
     if (!current()) return;
     if (!Number.isFinite(wb.temperature_k) || !Number.isFinite(wb.tint)
       || wb.temperature_k < 2000 || wb.temperature_k > 50000 || Math.abs(wb.tint) > 150)
-      throw new Error(tz('The neutral measurement is outside the supported white balance range.', '中性区域测量超出了白平衡支持范围。'));
+      throw new Error(t('session.theNeutralMeasurementIsOutsideTheSupported'));
     setTool('select');
     resetUndoCoalescing(0);
     setDecode((d) => ({ ...d, whiteBalance: 'Custom', temperature: wb.temperature_k, tint: wb.tint }));
   } catch (e) {
-    if (current()) noteError(tz('Neutral white balance', '中性白平衡'), e);
+    if (current()) noteError(t('session.neutralWhiteBalance'), e);
   }
 }
 
 async function develop(path: string, gen: number) {
   if (get().hostState.phase !== 'ready') {
-    set({ status: tz('Waiting for the engine…', '正在等待引擎…') });
+    set({ status: t('session.waitingForTheEngine') });
     return;
   }
   if (hasUnsupportedProcessVersion(get().sidecar, hostProcessVersions())) {
-    const message = tz('This photograph uses an unsupported process version. Update ClearRoll to develop it.',
-      '这张照片使用了当前不支持的成像版本。请更新 ClearRoll 后再显影。');
+    const message = t('session.thisPhotographUsesAnUnsupportedProcessVersion');
     set({ developing: false, lastError: message, status: message });
     return;
   }
@@ -2698,7 +2696,7 @@ async function develop(path: string, gen: number) {
     let r;
     try {
       if (openingPair) {
-        if (!get().hello?.methods?.includes('open_pair')) throw new Error(tz('This engine does not support half-frame pairs.', '此引擎不支持半格拼接。'));
+        if (!get().hello?.methods?.includes('open_pair')) throw new Error(t('session.thisEngineDoesNotSupportHalfFrame'));
         r = await hostPort().openPair(path, wireParams(params), openingPair, processVersion);
       } else r = await hostPort().open(path, wireParams(params), halfDecode ?? decode, processVersion);
     } catch (e) {
@@ -2764,7 +2762,7 @@ async function develop(path: string, gen: number) {
       scheduleSave();
     }
   } catch (e) {
-    if (gen === frameOpen.current) noteError(tz(`Opening ${baseName(path)}`, `打开 ${baseName(path)}`), e);
+    if (gen === frameOpen.current) noteError(t('session.opening3', { value: baseName(path) }), e);
   } finally {
     if (gen === frameOpen.current) { set({ developing: false }); resumePreviewsWhenIdle(); }
   }
@@ -2780,16 +2778,16 @@ export async function solveNow() {
     if (get().engineSession !== s.engineSession || profileRefKey(profileRefs(get().sidecar)) !== profileRefKey(refs) ||
         configuredProfileRefKey !== profileRefKey(refs)) return;
   }
-  set({ developing: true, status: tz('Solving…', '正在配光…') });
+  set({ developing: true, status: t('session.solving') });
   try {
     await hostPort().solve(s.engineSession, 'both');
     // The pack is the engine's now; the user's shifts return to neutral.
     sentParams = null;
     setParams((p) => ({ ...p, yFilterShift: 0, mFilterShift: 0 }));
     void requestPrint();
-    set({ status: tz('Solved.', '配光完成。') });
+    set({ status: t('session.solved') });
   } catch (e) {
-    noteError(tz('Process', '配光'), e);
+    noteError(t('session.process'), e);
   } finally {
     set({ developing: false });
   }
@@ -3031,14 +3029,14 @@ export async function refreshPackCatalog() {
     else if (get().stalePacks.length) set({ stalePacks: [] });
   } catch (e) {
     if (get().selection === s.selection && profileRefKey(profileRefs(get().sidecar)) === profileRefKey(refs))
-      noteError(tz('Checking pinned profiles', '正在检查锁定的胶片 / 相纸配置'), e);
+      noteError(t('session.checkingPinnedProfiles'), e);
   }
 }
 
 export async function prepareWindowClose(): Promise<boolean> {
   if (await flushSave()) return true;
-  await platform().message(tz('Edits could not be saved', '编辑未能保存'), get().lastError ??
-    tz('Your edits are still open. Try closing again to retry saving.', '当前编辑仍在窗口中。再次关闭窗口可重试保存。'), 'warning');
+  await platform().message(t('session.editsCouldNotBeSaved'), get().lastError ??
+    t('session.yourEditsAreStillOpenTryClosing'), 'warning');
   return false;
 }
 

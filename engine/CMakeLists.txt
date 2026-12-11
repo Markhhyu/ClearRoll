@@ -243,7 +243,9 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
         set(vulkan_generated "${CMAKE_CURRENT_BINARY_DIR}/generated/vulkan")
         file(MAKE_DIRECTORY "${vulkan_generated}")
         set(vulkan_push_entries "")
-        file(GLOB vulkan_includes "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan/*.glsl")
+        set(SPEKTRALAB_VULKAN_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan"
+            CACHE PATH "Vulkan shader sources (the Debug watcher uses a private copy)")
+        file(GLOB vulkan_includes CONFIGURE_DEPENDS "${SPEKTRALAB_VULKAN_SOURCE_DIR}/*.glsl")
         foreach(kernel ${SPEKTRALAB_VULKAN_KERNELS})
             set(shader_name "${kernel}")
             set(shader_flags)
@@ -257,12 +259,12 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                     list(APPEND shader_flags -DSPK_LUT_LINEAR=1)
                 endif()
             endif()
-            set(shader "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan/${shader_name}.comp")
+            set(shader "${SPEKTRALAB_VULKAN_SOURCE_DIR}/${shader_name}.comp")
             set(spirv "${vulkan_shader_dir}/${kernel}.spv")
             add_custom_command(OUTPUT "${spirv}"
                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${vulkan_shader_dir}"
                 COMMAND "${SPEKTRALAB_GLSLANG}" -V --target-env vulkan1.0 ${shader_flags}
-                        "-I${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan"
+                        "-I${SPEKTRALAB_VULKAN_SOURCE_DIR}"
                         -o "${spirv}" "${shader}"
                 DEPENDS "${shader}" ${vulkan_includes}
                 VERBATIM)
@@ -284,7 +286,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                 add_custom_command(OUTPUT "${push_spirv}"
                     COMMAND "${CMAKE_COMMAND}" -E make_directory "${vulkan_shader_dir}"
                     COMMAND "${SPEKTRALAB_GLSLANG}" -V --target-env vulkan1.2 ${shader_flags}
-                            "-I${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan"
+                            "-I${SPEKTRALAB_VULKAN_SOURCE_DIR}"
                             -o "${push_spirv}" "${push_source}"
                     DEPENDS "${push_source}" ${vulkan_includes}
                     VERBATIM)
@@ -293,6 +295,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
         endforeach()
         file(CONFIGURE OUTPUT "${vulkan_generated}/vulkan_push_layout.inc" CONTENT "${vulkan_push_entries}" @ONLY)
         set(SPEKTRALAB_VULKAN_SPIRV ${vulkan_spirv} CACHE INTERNAL "")
+        add_custom_target(spektralab_vulkan_shaders DEPENDS ${vulkan_spirv})
         add_custom_target(spektralab_vulkan_resources
             COMMAND "${CMAKE_COMMAND}" -E copy_directory
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources" "${vulkan_resource_dir}"
@@ -337,6 +340,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             $<TARGET_OBJECTS:spektralab_pipeline>
             src/gpu/vulkan_gpu.cpp)
         target_compile_features(spektralab_engine PUBLIC cxx_std_20)
+        target_compile_definitions(spektralab_engine PRIVATE "$<$<CONFIG:Debug>:CLEARROLL_DEV_SHADER_RELOAD>")
         target_include_directories(spektralab_engine PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -438,6 +442,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             set_target_properties(spektralab_engine_shared PROPERTIES
                 OUTPUT_NAME spektrafilm_engine PREFIX "")
             target_compile_features(spektralab_engine_shared PUBLIC cxx_std_20)
+            target_compile_definitions(spektralab_engine_shared PRIVATE "$<$<CONFIG:Debug>:CLEARROLL_DEV_SHADER_RELOAD>")
             target_include_directories(spektralab_engine_shared PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/include"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -452,6 +457,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
 
         if(BUILD_TESTING)
             add_executable(spk_vulkan_smoke tests/gpu_vulkan_smoke.cpp)
+            target_compile_definitions(spk_vulkan_smoke PRIVATE "$<$<CONFIG:Debug>:CLEARROLL_DEV_SHADER_RELOAD>")
             target_include_directories(spk_vulkan_smoke PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/include"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src")

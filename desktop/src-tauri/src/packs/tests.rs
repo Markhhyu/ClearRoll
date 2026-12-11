@@ -755,6 +755,31 @@ fn model_packs_support_multiple_tasks_and_smart_backends() {
 }
 
 #[test]
+fn smart_inpaint_pack_accepts_the_named_linux_vulkan_libraries() {
+    let root = temp_root("smart-pack-linux");
+    let mut elf = b"\x7fELF".to_vec();
+    elf.resize(2048, 0);
+    let weight = vec![0x42u8; 2048];
+    let desc = br#"{"task":"inpaint-smart","backend":"sd-worker","file":"model.gguf","precision":"q8"}"#;
+    let zip = model_zip_with_files(
+        "app.clearroll.model.smart-linux",
+        &[
+            ("files/model.json", desc),
+            ("files/model.gguf", &weight),
+            ("files/libstable-diffusion.so", &elf),
+            ("files/libggml.so", &elf),
+            ("files/libggml-base.so", &elf),
+            ("files/libggml-vulkan.so", &elf),
+            ("files/libggml-cpu-x64.so", &elf),
+        ],
+    );
+    install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+    let active = active_ai_models(&root);
+    assert_eq!(active.len(), 1);
+    assert!(active[0].cli_path.is_none());
+}
+
+#[test]
 fn smart_inpaint_pack_accepts_allowlisted_cli_and_ggml_dll_and_rejects_unlisted_exe() {
     let root = temp_root("smart-pack");
     let mut pe_stub = b"MZ\x90\x00".to_vec();

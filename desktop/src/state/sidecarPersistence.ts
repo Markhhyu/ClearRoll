@@ -1,6 +1,6 @@
 import { encodePair } from '@shared/pair';
 import { type DecodeSettings, decodeSidecar, encodeSidecar } from '@shared/sidecar';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { platform } from '../platform';
 import { notifyLibraryRecipeSaved } from '../app/libraryActions';
 import type { SessionState } from './session';
@@ -86,7 +86,7 @@ export function createSidecarPersistence({
         return true;
       } catch (e) {
         if (String(e).includes('EXTERNAL_EDIT_CONFLICT')) markExternalConflict();
-        else noteError(tz('Saving settings', '保存设置'), e);
+        else noteError(t('sidecarPersistence.savingSettings'), e);
         return false;
       }
     }).finally(() => {
@@ -98,8 +98,7 @@ export function createSidecarPersistence({
 
   function markExternalConflict() {
     clearSaveTimer();
-    const message = tz('This photo was edited externally. Your current edits are kept; automatic saving is paused. Reload to use the saved external edits.',
-      '这张照片已被外部修改。当前编辑已保留，自动保存已暂停；重新加载可使用外部保存的设置。');
+    const message = t('sidecarPersistence.thisPhotoWasEditedExternallyYourCurrent');
     set({ externalEditConflict: true, status: message, lastError: message });
   }
 

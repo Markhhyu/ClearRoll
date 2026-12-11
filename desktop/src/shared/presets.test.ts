@@ -1,5 +1,7 @@
 // presets.test.ts — create, encode/decode round trip and tolerance.
 
+import en from '../../../assets/i18n/en.json';
+import zh from '../../../assets/i18n/zh-Hans.json';
 import { describe, expect, it } from 'vitest';
 import schema from '../../mock-host/schema-fields.json';
 import stockData from '../../../assets/FilmStocks/StockCatalog.json';
@@ -65,10 +67,10 @@ describe('presets', () => {
     for (const preset of BUILTIN_FILM_PRESETS) {
       expect(ids.has(preset.id), preset.id).toBe(false);
       ids.add(preset.id);
-      expect(preset.nameEn.trim()).not.toBe('');
-      expect(preset.nameZh.trim()).not.toBe('');
-      expect(preset.descriptionEn.trim()).not.toBe('');
-      expect(preset.descriptionZh.trim()).not.toBe('');
+      expect(en[preset.name].trim()).not.toBe('');
+      expect(zh[preset.name].trim()).not.toBe('');
+      expect(en[preset.description].trim()).not.toBe('');
+      expect(zh[preset.description].trim()).not.toBe('');
       expect(catalog.stock(preset.params.filmStock), preset.params.filmStock).toBeDefined();
       expect(catalog.stock(preset.params.printStock), preset.params.printStock).toBeDefined();
       expect(catalog.canPrint(preset.params.filmStock, preset.params.printStock), preset.id).toBe(true);
