@@ -398,8 +398,11 @@ input {
 }
 .topbar-group {
   /* A single group can be wider than the centre column at 1100 px, 130 %
-     interface scale and both rails wide. Let its own controls wrap inside the
-     bar instead of pushing the last one past the right edge. */
+     interface scale and both rails wide. `flex: none` keeps the group at its
+     content width, so it overflows the bar; allowing it to shrink lets the
+     group wrap its own controls instead of pushing the last one past the
+     right edge. */
+  flex: 0 1 auto;
   flex-wrap: wrap;
   min-width: 0;
 }
