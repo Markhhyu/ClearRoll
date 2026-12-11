@@ -719,6 +719,8 @@ pub fn run() {
             pair_list,
             pair_delete,
             files::save_image,
+            catalog::catalog_xmp_read,
+            catalog::catalog_xmp_write,
             catalog::catalog_thumb_save,
             catalog::catalog_thumb_read,
             catalog::catalog_thumb_remove,

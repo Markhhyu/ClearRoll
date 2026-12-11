@@ -129,7 +129,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-3C` | P3 | `[~] 进行中` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | `feat/linear-mask-canvas-handles`、`feat/mask-coverage-overlay` | 2026-12-11 | 线性手柄绘制和平移热路径零会话写入，松手一笔撤销。`O` 叠加按选中蒙版向宿主取 `mask_preview` 覆盖率（CTest 两处覆盖径向/线性/笔刷/主体、invert 互补与改曝光零变化；RTX 4070 真机宿主协议对拍 255/0/0/255，畸形请求 `bad_request` 后会话仍可用；Playwright 断言红色 140 alpha、Alpha 黑白、对比视图隐藏、照片零改动）。布尔与范围蒙版待做 |
 | `WP-3D` | P3 | `[ ] 待开工` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | — | — | — |
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
-| `WP-3F` | P3 | `[~] 进行中` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)、[#148](https://github.com/Markhhyu/ClearRoll/pull/148)、[#149](https://github.com/Markhhyu/ClearRoll/pull/149)、[#150](https://github.com/Markhhyu/ClearRoll/pull/150)、`feat/library-film-stock-index` | 2026-12-11 | 6,000 条目录联合查询最慢 3.7 ms；33 MP RAW 通过 Loupe、对比、参考和胶卷筛选；Windows 两级目录分别命中 2、1 张 |
+| `WP-3F` | P3 | `[~] 进行中` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)、[#148](https://github.com/Markhhyu/ClearRoll/pull/148)、[#149](https://github.com/Markhhyu/ClearRoll/pull/149)、[#150](https://github.com/Markhhyu/ClearRoll/pull/150)、[#151](https://github.com/Markhhyu/ClearRoll/pull/151)、`feat/library-xmp` | 2026-12-11 | 6,000 条目录联合查询最慢 3.7 ms；33 MP RAW 通过 Loupe、对比、参考、胶卷筛选及 XMP 四类元数据往返；Windows 两级目录分别命中 2、1 张 |
 | `WP-3G` | P3 | `[~] 进行中` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export` | 2026-12-11 | 16 位 PNG 接通打样、桌面和 CLI/MCP；同一 33 MP ProPhoto 配方与 TIFF16 全幅色码零差，CTest 89/89、前端 935 项通过 |
 | `WP-3H` | P3 | `[ ] 待开工` | GPU RCD 去马赛克 + Guided-Laplacian 高光恢复 + 轻量色度降噪 + 传统修复画笔 | — | — | — |
 | `WP-3I` | P3 | `[ ] 待开工` | DNG 双光源 / Adobe `.dcp` 输入 + 无反内嵌镜头 Opcode + 手动选镜 | — | — | — |
@@ -427,7 +427,9 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 图库文件夹树已验收。上级节点汇总下级照片，点击后筛选整棵分支，重启还原所选层级。Windows 样本的父、子目录分别匹配 2、1 张，同名前缀的相邻目录保持独立；Rust 111 项覆盖斜线混用和查询边界。
 
-已保存胶卷配方进入图库索引。旧 v3 加索引保留原行，打开图库后台读取已有侧车，保存或同步后更新，关闭胶片模拟会清掉胶卷索引。Windows 同一 33 MP RAW 实测保存 Kodak Gold 200 后筛出 1 张，原片和目录保持一致；Rust 112 项与前端 941 项通过。XMP 和首屏懒加载策略继续推进。
+已保存胶卷配方进入图库索引。旧 v3 加索引保留原行，打开图库后台读取已有侧车，保存或同步后更新，关闭胶片模拟会清掉胶卷索引。Windows 同一 33 MP RAW 实测保存 Kodak Gold 200 后筛出 1 张，原片和目录保持一致；Rust 112 项与前端 941 项通过。
+
+图库显式 XMP 导入和导出已验收。Windows 用 33 MP RAW 验证 UTF-8 标题、说明、关键词和 0–5 星往返，已有 XMP 拒绝覆盖，原片目录和 RAW SHA-256 一致。Chromium 实测文件选择和下载，前端 944 项与 Rust 113 项通过。首屏懒加载策略继续推进。
 
 `WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。缩放、Mipmap 和其余编码器继续按台账推进。
 

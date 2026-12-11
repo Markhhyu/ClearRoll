@@ -75,6 +75,9 @@ export interface Platform {
   pickFolder(title: string): Promise<string | null>;
   pickFiles(title: string, format?: ImportFormat): Promise<string[]>;
   pickPackArchive(title: string): Promise<string | null>;
+  pickXmp(title: string): Promise<string | null>;
+  readXmp(path: string): Promise<string>;
+  writeXmp(path: string, text: string): Promise<void>;
   pickSave(title: string, defaultPath: string, ext: string): Promise<string | null>;
   /** Write encoded image bytes to a path returned by pickSave. */
   saveImage(path: string, data: Uint8Array): Promise<void>;

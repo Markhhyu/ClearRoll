@@ -122,6 +122,28 @@ export function browserPlatform(): Platform {
     pickFolder: async () => ROLL,
     pickFiles: async (_title, format = 'all') => entries(ROLL).filter((e) => matchesImportFormat(e.path, format)).slice(0, 3).map((e) => e.path),
     pickPackArchive: async () => null,
+    pickXmp: () => new Promise<string | null>((resolve, reject) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.xmp';
+      input.addEventListener('cancel', () => resolve(null), { once: true });
+      input.addEventListener('change', () => {
+        const file = input.files?.[0];
+        if (!file) resolve(null);
+        else if (file.size > 1024 * 1024) reject(new Error('XMP exceeds 1 MiB'));
+        else void file.text().then(resolve, reject);
+      }, { once: true });
+      input.click();
+    }),
+    readXmp: async () => { throw new Error('Use the file picker in the browser'); },
+    async writeXmp(path, text) {
+      const url = URL.createObjectURL(new Blob([text], { type: 'application/rdf+xml' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = path.split(/[\\/]/).pop() || 'photo.xmp';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
     pickSave: async (_t, defaultPath) => defaultPath,
     async saveImage(path, data) {
       const type = /\.jpe?g$/i.test(path) ? 'image/jpeg' : 'image/png';
