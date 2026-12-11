@@ -1,6 +1,8 @@
 #include "gpu/gpu.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <bit>
 #include <cstdint>
 #include <cstdio>
@@ -36,7 +38,7 @@ int run_layer2_linear_probe(const std::string& shaders) {
     std::vector<float> pixels(size_t(pixel_count) * 3);
     std::array<float, 32> settings{};
     std::array<float, 5 * 256> curves{};
-    std::vector<float> layers(size_t(frame.layer_count) * 32);
+    std::vector<float> layers(size_t(frame.layer_count) * 128);
     std::vector<float> masks(frame.mask_count);
     if (!read_items(pixels.data(), pixels.size()) || !read_items(settings.data(), settings.size()) ||
         !read_items(curves.data(), curves.size()) || !read_items(layers.data(), layers.size()) ||
@@ -44,13 +46,27 @@ int run_layer2_linear_probe(const std::string& shaders) {
         return fail("truncated frame");
     }
     for (uint32_t i = 0; i < frame.layer_count; ++i) {
-        const auto* layer = layers.data() + size_t(i) * 32;
+        const auto* layer = layers.data() + size_t(i) * 128;
         const uint32_t kind = std::bit_cast<uint32_t>(layer[0]);
         const uint32_t offset = std::bit_cast<uint32_t>(layer[2]);
         const uint32_t width = std::bit_cast<uint32_t>(layer[3]);
         const uint32_t height = std::bit_cast<uint32_t>(layer[4]);
         if (kind > 3 || (kind >= 2 && uint64_t(offset) + uint64_t(width) * height > frame.mask_count))
             return fail("invalid local mask plane");
+        // Boolean components carry their own planes in the same 24-float
+        // record; validate them the same way (the operator is the high byte).
+        for (uint32_t c = 0; c < 4; ++c) {
+            const auto* component = layer + 32 + size_t(c) * 24;
+            const uint32_t code = std::bit_cast<uint32_t>(component[0]);
+            if ((code >> 8) == 0) continue;
+            const uint32_t component_kind = code & 0xFFu;
+            const uint64_t component_offset = std::bit_cast<uint32_t>(component[2]);
+            const uint64_t component_w = std::bit_cast<uint32_t>(component[3]);
+            const uint64_t component_h = std::bit_cast<uint32_t>(component[4]);
+            if (component_kind > 3 ||
+                (component_kind >= 2 && component_offset + component_w * component_h > frame.mask_count))
+                return fail("invalid local component plane");
+        }
     }
     if (masks.empty()) masks.push_back(0.0f); // storage buffer binding
 
@@ -82,9 +98,48 @@ int run_layer2_linear_probe(const std::string& shaders) {
         if (!layer_data) return fail(error);
         const auto mask_data = gpu->upload(masks.data(), masks.size() * sizeof(float), error);
         if (!mask_data) return fail(error);
-        const uint32_t local_meta[] = {frame.width, frame.height, frame.layer_count};
-        if (!gpu->dispatch("spk_view_local_linear", {Arg::buf(output), Arg::inline_bytes(local_meta, 3),
-                           Arg::buf(layer_data), Arg::buf(mask_data)}, pixel_count, error) ||
+        // Local clarity needs the blurred luma plane: three dispatches of the
+        // shared clarity kernel, same constants as view_process.cpp.
+        bool want_clarity = false;
+        for (uint32_t i = 0; i < frame.layer_count; ++i)
+            if (layers[size_t(i) * 128 + 31] != 0.0f) want_clarity = true;
+        uint32_t grid_w = 0, grid_h = 0;
+        spk::gpu::BufferRef grid;
+        if (want_clarity) {
+            const uint32_t long_edge = std::max(frame.width, frame.height);
+            const uint32_t grid_long = std::min<uint32_t>(1024u, long_edge);
+            const double scale = double(grid_long) / double(long_edge);
+            grid_w = std::max<uint32_t>(1u, uint32_t(std::lround(double(frame.width) * scale)));
+            grid_h = std::max<uint32_t>(1u, uint32_t(std::lround(double(frame.height) * scale)));
+            const float sigma = std::max(0.75f, 0.0015f * float(grid_long));
+            const uint32_t radius = uint32_t(std::ceil(3.0 * double(sigma)));
+            const size_t plane_bytes = size_t(grid_w) * size_t(grid_h) * sizeof(float);
+            auto plane_a = gpu->alloc(plane_bytes, error);
+            auto plane_b = gpu->alloc(plane_bytes, error);
+            if (!plane_a || !plane_b) return fail(error);
+            const uint32_t sigma_bits = std::bit_cast<uint32_t>(sigma);
+            const auto run_grid = [&](const spk::gpu::BufferRef& from, const spk::gpu::BufferRef& to,
+                                      uint32_t src_w, uint32_t src_h, uint32_t mode) {
+                uint32_t gm[] = {src_w, src_h, grid_w, grid_h, mode, radius, sigma_bits, 0u};
+                return gpu->dispatch("spk_clarity_grid", {Arg::buf(from), Arg::inline_bytes(gm, 8), Arg::buf(to)},
+                                     size_t(grid_w) * grid_h, error) &&
+                       gpu->node_barrier(error);
+            };
+            if (!run_grid(output, plane_a, frame.width, frame.height, 0) ||
+                !run_grid(plane_a, plane_b, grid_w, grid_h, 1) ||
+                !run_grid(plane_b, plane_a, grid_w, grid_h, 2)) {
+                return fail(error);
+            }
+            grid = plane_a;
+        }
+        if (!grid) {
+            const float empty = 0.0f;
+            grid = gpu->upload(&empty, sizeof(empty), error);
+            if (!grid) return fail(error);
+        }
+        const uint32_t local_meta[] = {frame.width, frame.height, frame.layer_count, grid_w, grid_h};
+        if (!gpu->dispatch("spk_view_local_linear", {Arg::buf(output), Arg::inline_bytes(local_meta, 5),
+                           Arg::buf(layer_data), Arg::buf(mask_data), Arg::buf(grid)}, pixel_count, error) ||
             !gpu->read(output.get(), 0, pixels.data(), bytes, error)) {
             return fail(error);
         }

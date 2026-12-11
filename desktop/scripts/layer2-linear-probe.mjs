@@ -114,6 +114,33 @@ function runNative(host, shaders, version, cases, timeout) {
   });
 }
 
+/**
+ * The Vulkan half of the probe only: both API tiers against each other, with no
+ * browser involved. Useful on a machine where WebGPU has no hardware adapter
+ * (an automated browser profile, a CI runner), and as a quick check after a
+ * shader change: the fixtures include the WP-3C range windows, boolean
+ * components and local clarity.
+ */
+export function runVulkanLayer2Probe(host, shaders, timeout = 120_000) {
+  const cases = fixtures();
+  const runs = ['1.0', '1.2'].map((version) => ({
+    version,
+    results: runNative(host, resolve(shaders, version === '1.0' ? 'vulkan-1.0' : 'vulkan'), version, cases, timeout),
+  }));
+  const [legacy, current] = runs;
+  const lines = [];
+  let worst = 0;
+  cases.forEach((testCase, index) => {
+    const a = legacy.results[index];
+    const b = current.results[index];
+    for (const stage of ['global', 'local']) {
+      const error = checkPixels(a[stage], b[stage], `${testCase.name} ${stage} (Vulkan 1.0 vs 1.2)`);
+      lines.push(`${testCase.name} ${stage}: ${error.toExponential(2)}`);
+      worst = Math.max(worst, error);
+    }
+  });
+  return { worst, lines };
+}
 export async function runLinearLayer2Probe(page, host, shaders, timeout) {
   const cases = fixtures();
   const vulkan = ['1.0', '1.2'].map(version => ({
@@ -135,6 +162,7 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
         };
         const grade = await prepare(input.grade);
         const local = await prepare(input.local);
+        const clarity = await prepare(input.clarity);
         const results = [];
         for (const { settings, layers } of input.cases) {
           const make = (data) => {
@@ -162,8 +190,46 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
             make(new Uint32Array([w * h, w, h])), work]);
           encoder.copyBufferToBuffer(work, 0, output, 0, byteSize);
           if (layers.length) {
-            dispatch(local, [work, make(new Uint32Array([w, h, layers.length / input.layerStride])),
-              make(new Uint32Array(layers)), make(new Float32Array(input.masks))]);
+            // Local clarity: the same three-step plane the renderer builds.
+            const stride = input.layerStride;
+            let wantClarity = false;
+            for (let layer = 0; (layer + 1) * stride <= layers.length; layer++) {
+              if (layers[layer * stride + 31] !== 0) wantClarity = true;
+            }
+            let gridWidth = 0, gridHeight = 0;
+            let grid = make(new Float32Array(1));
+            if (wantClarity) {
+              const longEdge = Math.max(w, h);
+              const gridLong = Math.min(1024, longEdge);
+              const gridScale = gridLong / longEdge;
+              gridWidth = Math.max(1, Math.round(w * gridScale));
+              gridHeight = Math.max(1, Math.round(h * gridScale));
+              const sigma = Math.max(0.75, 0.0015 * gridLong);
+              const radius = Math.ceil(3 * sigma);
+              const sigmaBits = new Uint32Array(new Float32Array([sigma]).buffer)[0];
+              const planeA = device.createBuffer({ size: gridWidth * gridHeight * 4, usage: usage.STORAGE | usage.COPY_SRC });
+              const planeB = device.createBuffer({ size: gridWidth * gridHeight * 4, usage: usage.STORAGE | usage.COPY_SRC });
+              const gridPass = (from, to, sourceWidth, sourceHeight, mode) => {
+                const pass = encoder.beginComputePass();
+                pass.setPipeline(clarity);
+                pass.setBindGroup(0, device.createBindGroup({
+                  layout: clarity.getBindGroupLayout(0),
+                  entries: [
+                    { binding: 0, resource: { buffer: from } },
+                    { binding: 1, resource: { buffer: make(new Uint32Array([sourceWidth, sourceHeight, gridWidth, gridHeight, mode, radius, sigmaBits, 0])) } },
+                    { binding: 2, resource: { buffer: to } },
+                  ],
+                }));
+                pass.dispatchWorkgroups(Math.ceil(gridWidth * gridHeight / 256));
+                pass.end();
+              };
+              gridPass(work, planeA, w, h, 0);
+              gridPass(planeA, planeB, gridWidth, gridHeight, 1);
+              gridPass(planeB, planeA, gridWidth, gridHeight, 2);
+              grid = planeA;
+            }
+            dispatch(local, [work, make(new Uint32Array([w, h, layers.length / stride, gridWidth, gridHeight])),
+              make(new Uint32Array(layers)), make(new Float32Array(input.masks)), grid]);
           }
           encoder.copyBufferToBuffer(work, 0, output, byteSize, byteSize);
           device.queue.submit([encoder.finish()]);
@@ -189,6 +255,7 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
     cases,
     grade: readFileSync(join(shaders, 'spk_view_grade_linear.wgsl'), 'utf8'),
     local: readFileSync(join(shaders, 'spk_view_local_linear.wgsl'), 'utf8'),
+    clarity: readFileSync(join(shaders, 'spk_clarity_grid.wgsl'), 'utf8'),
     pixels: Array.from(pixels),
     curves: Array.from(curves),
     masks: Array.from(masks),

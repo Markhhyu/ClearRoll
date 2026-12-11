@@ -90,6 +90,9 @@ if(SPEKTRALAB_LAYER2_SPIKE_COMPILER)
     spk_layer2_probe_shader(spk_layer2_spike layer2.slang layer2)
     spk_layer2_probe_shader(spk_view_grade_linear layer2_linear.slang spk_view_grade_linear)
     spk_layer2_probe_shader(spk_view_local_linear layer2_linear.slang spk_view_local_linear -DSPK_LAYER2_LOCAL=1)
+    # Local clarity: the probe builds the same blurred luma plane the renderer
+    # does, from the same source.
+    spk_layer2_probe_shader(spk_clarity_grid layer2_linear.slang spk_clarity_grid -DSPK_LAYER2_CLARITY=1)
     # The normal Vulkan loader runs these two precision probes at startup.
     add_custom_target(spk_layer2_spike_shaders
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
