@@ -148,6 +148,7 @@ describe('Agent edit contract', () => {
       { params: { filmFormatMM: 36 } },
       { params: { sceneLatitude: { active: true } } },
       { adjustments: { local: [{ id: '', kind: 'radial' }] } },
+      { adjustments: { curves: { parametric: { highlights: 101 } } } },
       { geometry: null },
       { decode: { temperature: 50000 } },
       { adjustments: { exposure: Infinity } },
@@ -198,6 +199,36 @@ describe('Agent edit contract', () => {
     // It is a sibling of the zones, not a fourth zone-shaped object.
     expect(validate({ adjustments: { colorBalance: { shadows: { hue: 210, saturation: 0.2, luminance: -0.1 } } } }, catalog))
       .toHaveLength(3);
+  });
+
+  it('lets the agent write the four parametric tone sliders and refuses values outside -100..100', () => {
+    const byPath = new Map(fields(catalog).map((f) => [f.path, f]));
+    for (const key of ['highlights', 'lights', 'darks', 'shadows']) {
+      const field = byPath.get(`adjustments.curves.parametric.${key}`);
+      expect(field).toMatchObject({ type: 'number', min: -100, max: 100 });
+      expect(field?.readOnly).toBeUndefined();
+    }
+    for (const [key, value] of [
+      ['highlights', 60],
+      ['lights', -20],
+      ['darks', 35],
+      ['shadows', -100],
+    ] as const) {
+      expect(validate({ adjustments: { curves: { parametric: { [key]: value } } } }, catalog)).toEqual([
+        `adjustments.curves.parametric.${key}`,
+      ]);
+    }
+    // A full record is four leaves, not a read-only derived object.
+    expect(
+      validate({ adjustments: { curves: { parametric: { highlights: 100, lights: -100, darks: 0, shadows: 0 } } } }, catalog),
+    ).toHaveLength(4);
+    for (const key of ['highlights', 'lights', 'darks', 'shadows']) {
+      for (const bad of [-101, 101, Infinity, '60']) {
+        expect(() => validate({ adjustments: { curves: { parametric: { [key]: bad } } } }, catalog)).toThrow(
+          `adjustments.curves.parametric.${key}`,
+        );
+      }
+    }
   });
 
   it('shares pixel-affecting GUI preferences and refuses malformed saved settings', () => {

@@ -497,6 +497,14 @@ values outside `-100..100` are clamped) supplies slot 56: it moves the shadow /
 midtone / highlight split toward the shadows (`-1`) or the highlights (`+1`).
 At `0` the split is exactly where it was before the slider existed, so a
 document that never touched it renders bit for bit as before.
+`adjustments.curves` carries the five tone curves (`rgb`, `luma`, `red`,
+`green`, `blue`) as `{ points }` arrays. Its sibling `curves.parametric`
+(`{ highlights, lights, darks, shadows }`, each `-100..100`) is a client-side
+slider record, not a second pixel path: the desktop panel derives the luma
+points from it deterministically. A host never reads `parametric` and only
+samples `curves.<channel>.points`, so preview and export share the one curve
+table; when every slider is `0` the panel writes back the exact two-point
+identity curve and the host takes its bit-exact bypass.
 `format` is `jpeg`, `png`, `tiff8` or `tiff16`. A session can be omitted if
 `source_path` is supplied; the host decodes and opens one private session,
 exports without a preview, and releases it on success, cancellation or error.

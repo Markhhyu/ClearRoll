@@ -52,6 +52,21 @@ describe('presets', () => {
     expect(decoded.presets.map((p) => p.id)).toEqual([good.id]);
   });
 
+  it('decodes an older preset (no hsl, no parametric record) into the complete live shape', () => {
+    const good = createPreset('Old', FILM_PARAMS_DEFAULT, ADJUSTMENTS_DEFAULT, 1);
+    const raw = JSON.parse(JSON.stringify(good)) as {
+      adjustments: { curves: Record<string, unknown>; hsl?: unknown };
+    };
+    delete raw.adjustments.curves.parametric;
+    delete raw.adjustments.hsl;
+    raw.adjustments.curves.luma = { points: [[0, 0], [0.5, 0.8], [1, 1]] };
+    const [preset] = decodePresets({ presets: [raw] }).presets;
+    expect(preset!.adjustments.curves.parametric).toEqual({ highlights: 0, lights: 0, darks: 0, shadows: 0 });
+    // Zeros never derive: the user's manual luma curve survives the reopen.
+    expect(preset!.adjustments.curves.luma.points).toEqual([[0, 0], [0.5, 0.8], [1, 1]]);
+    expect(preset!.adjustments.hsl.hue).toHaveLength(8);
+  });
+
   it('exposes a detached patch and deterministic ids', () => {
     const preset = createPreset('P', FILM_PARAMS_DEFAULT, ADJUSTMENTS_DEFAULT, 1);
     const patch = patchFromPreset(preset);

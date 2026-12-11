@@ -11,7 +11,7 @@
 // coalesced to at most one store commit per animation frame and flushed on up.
 
 import { useEffect, useMemo, useRef } from 'react';
-import { type Curve, type CurveChannel, evaluateCurve, insertPoint, movePoint, removePoint } from '@shared/adjustments';
+import { type Curve, type CurveChannel, clearParametric, evaluateCurve, insertPoint, movePoint, removePoint } from '@shared/adjustments';
 import { beginGesture, commitAdjustments, setAdjustments, shownAdjustments, useSession } from '../state/session';
 import { useHistogram } from '../canvas/output';
 import { t } from '../i18n';
@@ -34,13 +34,19 @@ interface CachedRect {
 
 const GRID_LINES = [0.25, 0.5, 0.75];
 
-export function CurveEditor({ channel, value, onChange, histogram = true }: {
+export function CurveEditor({ channel, value, onChange, histogram = true, guides }: {
   channel: CurveChannel;
   /** Controlled mode: the curve to draw (the Decode curve's). Omit for Layer 2. */
   value?: Curve;
   onChange?: (c: Curve) => void;
   /** Draw the output histogram behind the plot (Layer 2 only). */
   histogram?: boolean;
+  /**
+   * Vertical partition markers, in curve-x (`0…1`). The parametric tone panel
+   * passes its three zone boundaries so the four sliders line up with the plot;
+   * the point editor passes nothing and keeps the plain grid.
+   */
+  guides?: readonly number[];
 }) {
   const sessionCurve = useSession((s) => shownAdjustments(s).curves[channel]);
   const curve = value ?? sessionCurve;
@@ -86,7 +92,15 @@ export function CurveEditor({ channel, value, onChange, histogram = true }: {
       return;
     }
     setAdjustments(
-      (a) => ({ ...a, curves: { ...a.curves, [channel]: fn(a.curves[channel]) } }),
+      (a) => {
+        const curves = { ...a.curves, [channel]: fn(a.curves[channel]) };
+        // The four parametric sliders are a record of the luma points they
+        // generated. A manual luma edit makes that record describe a shape the
+        // curve no longer has, so zero it: reopening then shows neutral sliders
+        // beside the dragged curve instead of positions that would re-derive
+        // over it. Other channels never feed the sliders, so they keep it.
+        return { ...a, curves: channel === 'luma' ? clearParametric(curves) : curves };
+      },
       { ...(coalesce ? { coalesce: true } : {}), full },
     );
   };
@@ -228,6 +242,19 @@ export function CurveEditor({ channel, value, onChange, histogram = true }: {
           </g>
         ))}
         {hist && <path d={hist} fill={STROKE[channel]} fillOpacity={0.15} />}
+        {guides?.map((g) => (
+          <line
+            key={`guide-${g}`}
+            data-testid="curve-guide"
+            x1={g * S}
+            y1={0}
+            x2={g * S}
+            y2={S}
+            stroke="var(--dim)"
+            strokeWidth={0.8}
+            strokeDasharray="3 3"
+          />
+        ))}
         <line x1={0} y1={S} x2={S} y2={0} stroke="var(--plot-mid-grey)" strokeWidth={0.5} />
         <path d={line} fill="none" stroke={STROKE[channel]} strokeWidth={1.4} />
         {curve.points.map(([x, y], i) => (

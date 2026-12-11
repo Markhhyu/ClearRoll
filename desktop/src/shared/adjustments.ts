@@ -43,7 +43,34 @@ export interface Curve {
 }
 export type CurveChannel = 'rgb' | 'luma' | 'red' | 'green' | 'blue';
 export const CURVE_CHANNELS: CurveChannel[] = ['rgb', 'luma', 'red', 'green', 'blue'];
-export type CurveSet = Record<CurveChannel, Curve>;
+/**
+ * WP-3D parametric tone sliders: four zones over the fixed
+ * `0 / 0.25 / 0.5 / 0.75 / 1` partition, each `-100…100` (`0` = neutral).
+ *
+ * They are a *record*, not a second pixel path: the panel derives
+ * `curves.luma.points` from them with {@link parametricLumaPoints}, so the
+ * host, the shaders and the curve table keep reading one curve. A non-neutral
+ * record always re-derives the luma points on decode (and
+ * {@link syncParametric} does the same for an agent patch), while an all-zero
+ * record leaves the stored points alone: zeros mean "manual curve / sliders
+ * untouched", which is exactly what a document written before WP-3D decodes
+ * to.
+ */
+export interface ParametricCurves {
+  highlights: number;
+  lights: number;
+  darks: number;
+  shadows: number;
+}
+export interface CurveSet {
+  rgb: Curve;
+  luma: Curve;
+  red: Curve;
+  green: Curve;
+  blue: Curve;
+  /** Slider bookkeeping for the four parametric zones; see {@link ParametricCurves}. */
+  parametric: ParametricCurves;
+}
 
 // ------------------------------------------------------------- HSL mixer
 //
@@ -138,6 +165,7 @@ export const CURVES_IDENTITY: CurveSet = {
   red: CURVE_IDENTITY,
   green: CURVE_IDENTITY,
   blue: CURVE_IDENTITY,
+  parametric: { highlights: 0, lights: 0, darks: 0, shadows: 0 },
 };
 export const ADJUSTMENTS_DEFAULT: Adjustments = {
   ...LAYER2_DEFAULTS,
@@ -150,6 +178,8 @@ export const ADJUSTMENTS_DEFAULT: Adjustments = {
 
 export const curveIsIdentity = (c: Curve) =>
   c.points.length === 2 && c.points[0]![0] === 0 && c.points[0]![1] === 0 && c.points[1]![0] === 1 && c.points[1]![1] === 1;
+/** Pixel identity. `curves.parametric` is only the slider record (the panel
+ *  derives the points from it), so it cannot make an identity curve active. */
 export const curvesIdentity = (s: CurveSet) => CURVE_CHANNELS.every((k) => curveIsIdentity(s[k]));
 export const zoneNeutral = (z: ColorZone) => z.saturation === 0 && z.luminance === 0;
 
@@ -237,7 +267,7 @@ export const CURVE_TABLE_SIZE = 256;
 
 /** Five rows: rgb, luma, red, green, blue (the shader's layout, and the Decode
  *  curve's wire order). `size` defaults to the Layer 2 kernel's table. */
-export function curveTables(s: CurveSet, size = CURVE_TABLE_SIZE): Float32Array {
+export function curveTables(s: Record<CurveChannel, Curve>, size = CURVE_TABLE_SIZE): Float32Array {
   const out = new Float32Array(size * 5);
   CURVE_CHANNELS.forEach((ch, row) => {
     for (let i = 0; i < size; i++) out[row * size + i] = evaluateCurve(s[ch], i / (size - 1));
@@ -272,6 +302,166 @@ export function movePoint(c: Curve, i: number, x: number, y: number): Curve {
 export function removePoint(c: Curve, i: number): Curve {
   if (c.points.length <= 2 || i <= 0 || i >= c.points.length - 1) return c;
   return { points: c.points.filter((_, j) => j !== i) };
+}
+
+// ------------------------------------------------------- parametric curves
+//
+// The four zone sliders never touch a pixel path: they are converted here into
+// a deterministic list of `curves.luma.points`, so the host kernel, the WebGPU
+// preview and the export all keep using the one existing curve table. That is
+// what makes preview and export agree without changing the engine.
+
+/** Wire range of every parametric slider, in percent (`-PARAMETRIC_RANGE…PARAMETRIC_RANGE`). */
+export const PARAMETRIC_RANGE = 100;
+/** The fixed zone boundaries, in curve-x. Three splits make four zones. */
+export const PARAMETRIC_SPLITS = [0, 0.25, 0.5, 0.75, 1] as const;
+/** Largest y displacement a full-scale slider can request, before clamping.
+ *  `amount / PARAMETRIC_RANGE * PARAMETRIC_SHIFT` matches the wire formula
+ *  `amount / 100 * 0.25`. */
+export const PARAMETRIC_SHIFT = 0.25;
+
+/** A fresh all-zero record: the default, and the state an old document keeps. */
+export function parametricNeutral(): ParametricCurves {
+  return { highlights: 0, lights: 0, darks: 0, shadows: 0 };
+}
+
+/** True when every slider is zero (or the record is missing). */
+export function parametricIsNeutral(p: ParametricCurves | null | undefined): boolean {
+  return !p || (p.highlights === 0 && p.lights === 0 && p.darks === 0 && p.shadows === 0);
+}
+
+/**
+ * One wire record, clamped to `-100…100`. Missing, non-finite or non-numeric
+ * values read as `0`, so a malformed document cannot leak into a control point.
+ */
+export function decodeParametric(value: unknown): ParametricCurves {
+  const o = obj(value);
+  const amount = (v: unknown) => clamp(num(v, 0), -PARAMETRIC_RANGE, PARAMETRIC_RANGE);
+  return {
+    highlights: amount(o.highlights),
+    lights: amount(o.lights),
+    darks: amount(o.darks),
+    shadows: amount(o.shadows),
+  };
+}
+
+/**
+ * Per-zone weights at curve-x `x`, reusing Layer 2's low / middle / high shape
+ * (`low = (1-x)^2`, `high = x^2`, `middle = max(1-low-high, 0)`, the exact
+ * split `layer2Tone` uses for colour balance). Layer 2 has three shapes and the
+ * parametric curve has four zones, so the middle weight is handed to darks and
+ * lights by x; the four weights still sum to the same partition of unity:
+ *
+ *   shadows = low, darks = middle * (1 - x),
+ *   lights = middle * x, highlights = high
+ *
+ * Order: shadows, darks, lights, highlights — the same order as
+ * {@link ParametricCurves}' fields and {@link PARAMETRIC_SPLITS}' four segments.
+ */
+function parametricWeights(x: number): [number, number, number, number] {
+  const low = (1 - x) * (1 - x);
+  const high = x * x;
+  const middle = Math.max(1 - low - high, 0);
+  return [low, middle * (1 - x), middle * x, high];
+}
+
+/**
+ * The deterministic luma curve behind the four zone sliders.
+ *
+ * At each fixed partition point the four sliders are mixed by their normalised
+ * Layer-2-shaped weights and clamped:
+ *
+ *   y = clamp(x + (Σ wᵢ·amountᵢ / Σwᵢ) / 100 * 0.25, 0, 1)
+ *
+ * The two ends are then pinned to exactly `(0, 0)` and `(1, 1)`, and a
+ * Fritsch–Carlson monotone cubic (the same arithmetic as {@link evaluateCurve})
+ * is sampled at 256 points. `PARAMETRIC_SPLITS` is an ordered partition and the
+ * weights are bounded, so the control points stay strictly increasing for every
+ * combination of sliders; Fritsch–Carlson then keeps the sampled curve
+ * monotone.
+ *
+ * All four sliders zero returns the legacy two-point identity curve — the exact
+ * `{ points: [[0, 0], [1, 1]] }` the editor had before this control, so the
+ * host's `curvesActive` test still takes its bit-exact bypass. Everything else
+ * returns 256 points, the same table size the kernel samples.
+ */
+export function parametricLumaPoints(p: ParametricCurves): CurvePoint[] {
+  const record = decodeParametric(p);
+  if (parametricIsNeutral(record)) {
+    // A copy, so a caller mutating the result cannot corrupt CURVE_IDENTITY.
+    return CURVE_IDENTITY.points.map(([x, y]): CurvePoint => [x, y]);
+  }
+  const amounts = [record.shadows, record.darks, record.lights, record.highlights];
+  const control: CurvePoint[] = PARAMETRIC_SPLITS.map((x, i) => {
+    if (i === 0) return [x, 0];
+    if (i === PARAMETRIC_SPLITS.length - 1) return [x, 1];
+    const weights = parametricWeights(x);
+    const sumW = weights.reduce((sum, w) => sum + w, 0);
+    const weighted = weights.reduce((sum, w, j) => sum + w * amounts[j]!, 0);
+    // Same operation order as the wire formula `(w/sumW) * amount/100 * 0.25`:
+    // a full-scale slider lands on exactly 0.25, not a rounded 0.25000000000000006.
+    return [x, clamp(x + ((weighted / sumW) / PARAMETRIC_RANGE) * PARAMETRIC_SHIFT, 0, 1)];
+  });
+  const controlCurve: Curve = { points: control };
+  const points: CurvePoint[] = [];
+  let prev = 0;
+  for (let i = 0; i < CURVE_TABLE_SIZE; i++) {
+    const x = i / (CURVE_TABLE_SIZE - 1);
+    let y = evaluateCurve(controlCurve, x);
+    // The per-zone formula caps every control point at ±0.25 from the
+    // diagonal; a Hermite segment can still bulge a little past its endpoints'
+    // values, so hold the samples to the same band. Both bounds rise with x,
+    // so this cannot break monotonicity.
+    y = clamp(y, x - PARAMETRIC_SHIFT, x + PARAMETRIC_SHIFT);
+    if (i === 0) y = 0;
+    else if (i === CURVE_TABLE_SIZE - 1) y = 1;
+    // Fritsch–Carlson is monotone in exact arithmetic; this only discards a
+    // possible last-bit inversion so callers can rely on a non-decreasing table.
+    if (y < prev) y = prev;
+    points.push([x, y]);
+    prev = y;
+  }
+  return points;
+}
+
+/**
+ * Write the slider record and the curve it derives in one step — the panel's
+ * only entry point. `curves.luma.points` stays the single thing the host reads.
+ */
+export function withParametricLuma(a: Adjustments, p: ParametricCurves): Adjustments {
+  const record = decodeParametric(p);
+  return { ...a, curves: { ...a.curves, parametric: record, luma: { points: parametricLumaPoints(record) } } };
+}
+
+/**
+ * Apply the derivation rule to a curve set: a non-neutral record re-derives
+ * the luma points, zeros leave them alone.
+ */
+export function syncParametricCurves(curves: CurveSet): CurveSet {
+  const current = curves.parametric;
+  const record = decodeParametric(current);
+  if (parametricIsNeutral(record)) {
+    const clean = current && current.highlights === 0 && current.lights === 0 && current.darks === 0 && current.shadows === 0;
+    return clean ? curves : { ...curves, parametric: record };
+  }
+  return { ...curves, parametric: record, luma: { points: parametricLumaPoints(record) } };
+}
+
+/** {@link syncParametricCurves} as an adjustments edit, for decode and agent patches. */
+export function syncParametric(a: Adjustments): Adjustments {
+  const curves = syncParametricCurves(a.curves);
+  return curves === a.curves ? a : { ...a, curves };
+}
+
+/**
+ * Zero the parametric record without touching any points: what a manual point
+ * edit does. The sliders are a record of the shape they generated, so once the
+ * user drags a handle the record no longer describes the curve; zeroing it
+ * keeps reopening honest (neutral sliders next to the manual curve) instead of
+ * restoring a non-zero record that would re-derive over the user's edit.
+ */
+export function clearParametric(curves: CurveSet): CurveSet {
+  return parametricIsNeutral(curves.parametric) ? curves : { ...curves, parametric: parametricNeutral() };
 }
 
 // ---------------------------------------------------------------- uniforms
@@ -611,13 +801,19 @@ export function decodeAdjustments(raw: unknown): Adjustments {
     blackPoint: num(o.blackPoint, d.blackPoint),
     whitePoint: num(o.whitePoint, d.whitePoint),
     hsl: normalizeHsl(o.hsl),
-    curves: {
+    // A non-neutral `parametric` record is the slider input and re-derives
+    // `curves.luma.points` on load; zeros (including a document written before
+    // WP-3D, which has no such key) keep the persisted points exactly. The
+    // derivation is deterministic, so a document the panel wrote round-trips
+    // bit for bit.
+    curves: syncParametricCurves({
       rgb: decodeCurve(c.rgb),
       luma: decodeCurve(c.luma),
       red: decodeCurve(c.red),
       green: decodeCurve(c.green),
       blue: decodeCurve(c.blue),
-    },
+      parametric: decodeParametric(c.parametric),
+    }),
     colorBalance: {
       master: decodeZone(cb.master),
       shadows: decodeZone(cb.shadows),
