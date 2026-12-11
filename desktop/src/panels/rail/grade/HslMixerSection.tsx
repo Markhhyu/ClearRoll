@@ -11,21 +11,10 @@ import { useState } from 'react';
 import { HSL_BANDS, HSL_RANGE, hslNeutral, normalizeHsl, type Adjustments, type HslBand } from '@shared/adjustments';
 import { clamp } from '@shared/params';
 import { ScrubSlider, Section, signed } from '../../../controls/controls';
-import { t, tz } from '../../../i18n';
+import { t } from '../../../i18n';
 import { commitLinearAdjustment, previewLinearAdjustment, setAdjustments, shownAdjustments, useSession } from '../../../state/session';
 
 type HslChannel = 'hue' | 'sat' | 'lum';
-
-const BAND_LABEL: Record<HslBand, readonly [english: string, chinese: string]> = {
-  red: ['Red', '红'],
-  orange: ['Orange', '橙'],
-  yellow: ['Yellow', '黄'],
-  green: ['Green', '绿'],
-  cyan: ['Cyan', '青'],
-  blue: ['Blue', '蓝'],
-  purple: ['Purple', '紫'],
-  magenta: ['Magenta', '品红'],
-};
 
 /** A band's own swatch, so the selector reads as a hue ring, not eight words. */
 const BAND_SWATCH: Record<HslBand, string> = {
@@ -66,8 +55,8 @@ export function HslMixerSection() {
   return (
     <Section
       id="hslMixer"
-      title={tz('HSL Mixer', 'HSL 混色')}
-      help={tz('Eight hue bands; all zeros is the bypass.', '八段色相带；全零即绕过。')}
+      title={t('hslMixer.title')}
+      help={t('hslMixer.help')}
       onReset={() => setAdjustments((q) => ({ ...q, hsl: hslNeutral() }))}
       resetHelp={t('helpReset')}
     >
@@ -84,13 +73,13 @@ export function HslMixerSection() {
             onClick={() => setBand(b)}
           >
             <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 4, background: BAND_SWATCH[b] }} />
-            {tz(BAND_LABEL[b][0], BAND_LABEL[b][1])}
+            {t(('hslMixer.band.' + b) as Parameters<typeof t>[0])}
           </button>
         ))}
       </div>
-      <ScrubSlider label={tz('Hue', '色相')} value={value('hue')} range={[-HSL_RANGE, HSL_RANGE]} snap={5} format={signed(0)} testId="hsl-hue" {...slider('hue')} />
+      <ScrubSlider label={t('gradeTab.hue')} value={value('hue')} range={[-HSL_RANGE, HSL_RANGE]} snap={5} format={signed(0)} testId="hsl-hue" {...slider('hue')} />
       <ScrubSlider label={t('exposureSaturation')} value={value('sat')} range={[-HSL_RANGE, HSL_RANGE]} snap={5} format={signed(0)} testId="hsl-sat" {...slider('sat')} />
-      <ScrubSlider label={tz('Lightness', '明度')} value={value('lum')} range={[-HSL_RANGE, HSL_RANGE]} snap={5} format={signed(0)} testId="hsl-lum" {...slider('lum')} />
+      <ScrubSlider label={t('hslMixer.lightness')} value={value('lum')} range={[-HSL_RANGE, HSL_RANGE]} snap={5} format={signed(0)} testId="hsl-lum" {...slider('lum')} />
     </Section>
   );
 }
