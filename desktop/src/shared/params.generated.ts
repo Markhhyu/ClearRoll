@@ -99,7 +99,8 @@ export const OUTPUT_FORMATS = [
   "tiff8",
   "tiff16",
   "webp",
-  "avif"
+  "avif",
+  "jxl"
 ] as const;
 export const TARGET_COLOR_SPACES = [
   {

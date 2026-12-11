@@ -3,6 +3,7 @@
 #include "output.hpp"
 
 #include <algorithm>
+#include <array>
 #include <csetjmp>
 #include <cstring>
 #include <limits>
@@ -12,6 +13,7 @@
 #include <jerror.h>
 #include <png.h>
 #include <avif/avif.h>
+#include <jxl/encode.h>
 #include <webp/encode.h>
 #include <webp/mux.h>
 #include "stb_image_write.h"
@@ -147,6 +149,85 @@ bool png_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h, unsigned dept
     }
     png_write_end(png, info);
     png_destroy_write_struct(&png, &info);
+    return true;
+}
+
+bool jxl_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h,
+            const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+            const uint8_t* alpha) {
+    const size_t stride = alpha ? 8 : 6;
+    if (!rgb || !w || !h || uint64_t(w) * h > std::numeric_limits<size_t>::max() / stride) {
+        error = "invalid JPEG XL image dimensions";
+        return false;
+    }
+    const auto encoder = std::unique_ptr<JxlEncoder, decltype(&JxlEncoderDestroy)>(
+        JxlEncoderCreate(nullptr), JxlEncoderDestroy);
+    if (!encoder) { error = "JPEG XL allocation failed"; return false; }
+    const auto check = [&](JxlEncoderStatus status) {
+        if (status == JXL_ENC_SUCCESS) return true;
+        error = "JPEG XL encoding failed (code " + std::to_string(JxlEncoderGetError(encoder.get())) + ")";
+        return false;
+    };
+    JxlBasicInfo image;
+    JxlEncoderInitBasicInfo(&image);
+    image.xsize = w;
+    image.ysize = h;
+    image.bits_per_sample = 16;
+    image.uses_original_profile = JXL_TRUE;
+    if (alpha) {
+        image.num_extra_channels = 1;
+        image.alpha_bits = 16;
+    }
+    if (!check(JxlEncoderUseContainer(encoder.get(), JXL_TRUE)) ||
+        !check(JxlEncoderSetBasicInfo(encoder.get(), &image))) return false;
+    if (icc.empty()) {
+        JxlColorEncoding color;
+        JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
+        if (!check(JxlEncoderSetColorEncoding(encoder.get(), &color))) return false;
+    } else if (!check(JxlEncoderSetICCProfile(encoder.get(), icc.data(), icc.size()))) return false;
+    const int level = JxlEncoderGetRequiredCodestreamLevel(encoder.get());
+    if (level < 0 || !check(JxlEncoderSetCodestreamLevel(encoder.get(), level))) {
+        if (level < 0) error = "image exceeds JPEG XL codestream limits";
+        return false;
+    }
+    if (exif) {
+        const auto tiff = exif_block(*exif, w, h);
+        if (!tiff.empty()) {
+            // Exif box starts with the relative TIFF header offset (zero).
+            std::vector<uint8_t> box(4, 0);
+            box.insert(box.end(), tiff.begin(), tiff.end());
+            if (!check(JxlEncoderUseBoxes(encoder.get())) ||
+                !check(JxlEncoderAddBox(encoder.get(), "Exif", box.data(), box.size(), JXL_FALSE))) return false;
+        }
+    }
+    auto* frame = JxlEncoderFrameSettingsCreate(encoder.get(), nullptr);
+    if (!frame || !check(JxlEncoderSetFrameLossless(frame, JXL_TRUE)) ||
+        !check(JxlEncoderFrameSettingsSetOption(frame, JXL_ENC_FRAME_SETTING_EFFORT, 3))) {
+        if (!frame) error = "JPEG XL frame allocation failed";
+        return false;
+    }
+    if (alpha && !check(JxlEncoderFrameSettingsSetOption(frame, JXL_ENC_FRAME_SETTING_KEEP_INVISIBLE, 1))) return false;
+    const size_t count = size_t(w) * h;
+    std::vector<uint8_t> rgba;
+    if (alpha) {
+        rgba.resize(count * stride);
+        for (size_t i = 0; i < count; ++i) {
+            std::copy_n(rgb + i * 6, 6, rgba.data() + i * stride);
+            rgba[i * stride + 6] = rgba[i * stride + 7] = alpha[i];
+        }
+    }
+    const JxlPixelFormat format{alpha ? 4u : 3u, JXL_TYPE_UINT16, JXL_LITTLE_ENDIAN, 0};
+    if (!check(JxlEncoderAddImageFrame(frame, &format, alpha ? rgba.data() : rgb, count * stride))) return false;
+    JxlEncoderCloseInput(encoder.get());
+    std::array<uint8_t, 65536> chunk{};
+    JxlEncoderStatus status;
+    do {
+        uint8_t* next = chunk.data();
+        size_t available = chunk.size();
+        status = JxlEncoderProcessOutput(encoder.get(), &next, &available);
+        if (status != JXL_ENC_NEED_MORE_OUTPUT && !check(status)) return false;
+        if (!sink.write(chunk.data(), chunk.size() - available)) { error = "JPEG XL output write failed"; return false; }
+    } while (status == JXL_ENC_NEED_MORE_OUTPUT);
     return true;
 }
 
@@ -361,6 +442,10 @@ bool encode_png16(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<
                   std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
     out.clear(); return png_to({nullptr, &out}, rgb, w, h, 16, icc, error, exif, alpha);
 }
+bool encode_jxl(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<uint8_t>& icc,
+                std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
+    out.clear(); return jxl_to({nullptr, &out}, rgb, w, h, icc, error, exif, alpha);
+}
 bool encode_avif(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<uint8_t>& icc,
                  std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
     out.clear(); return avif_to({nullptr, &out}, rgb, w, h, icc, error, exif, alpha);
@@ -384,6 +469,12 @@ bool encode_png16_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
                        const uint8_t* alpha) {
     if (!f) { error = "PNG output file is null"; return false; }
     return png_to({f, nullptr}, rgb, w, h, 16, icc, error, exif, alpha);
+}
+bool encode_jxl_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
+                     const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+                     const uint8_t* alpha) {
+    if (!f) { error = "JPEG XL output file is null"; return false; }
+    return jxl_to({f, nullptr}, rgb, w, h, icc, error, exif, alpha);
 }
 bool encode_avif_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
                       const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,

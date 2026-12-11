@@ -648,17 +648,18 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                     { value: 'png', label: 'PNG' },
                     { value: 'webp', label: 'WebP', disabled: !hello?.output_formats?.includes('webp') },
                     { value: 'avif', label: 'AVIF', disabled: !hello?.output_formats?.includes('avif') },
+                    { value: 'jxl', label: 'JPEG XL', disabled: !hello?.output_formats?.includes('jxl') },
                     { value: 'tiff', label: 'TIFF' },
                     { value: 'di', label: t('exportPage.cineonDiHdr'), disabled: !sessionStore.getState().gate.digitalIntermediate },
                   ]}
                   onChange={(v) => {
                     const depth = v === 'jpeg' || v === 'webp' || (v === 'png' && !supportsPng16) ? 8 : r.bitDepth === 12 ? 16 : r.bitDepth;
-                    edit({ format: v, bitDepth: v === 'avif' ? 12 : depth });
+                    edit({ format: v, bitDepth: v === 'avif' ? 12 : v === 'jxl' ? 16 : depth });
                   }}
                 />
                 <PillMenu
                   value={r.bitDepth}
-                  disabled={r.format === 'jpeg' || r.format === 'webp' || r.format === 'avif' || r.format === 'di' || (r.format === 'png' && !supportsPng16)}
+                  disabled={r.format === 'jpeg' || r.format === 'webp' || r.format === 'avif' || r.format === 'jxl' || r.format === 'di' || (r.format === 'png' && !supportsPng16)}
                   reason={r.format === 'png' ? t('exportPage.thisEngineSupports8BitPng') : undefined}
                   options={r.format === 'avif' ? [{ value: 12, label: t('exportPage.12Bit') }] : [
                     { value: 8, label: t('exportPage.8Bit') },

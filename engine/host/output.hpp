@@ -82,6 +82,9 @@ bool encode_png16(const uint8_t* rgb, uint32_t width, uint32_t height, const std
                   std::vector<uint8_t>& out, std::string& error, const Exif* exif = nullptr,
                   const uint8_t* alpha = nullptr);
 // Lossless 8-bit RGB, with an optional separate alpha plane.
+bool encode_jxl(const uint8_t* rgb16_le, uint32_t width, uint32_t height, const std::vector<uint8_t>& icc,
+                std::vector<uint8_t>& out, std::string& error, const Exif* exif = nullptr,
+                const uint8_t* alpha = nullptr);
 bool encode_avif(const uint8_t* rgb16_le, uint32_t width, uint32_t height, const std::vector<uint8_t>& icc,
                  std::vector<uint8_t>& out, std::string& error, const Exif* exif = nullptr,
                  const uint8_t* alpha = nullptr);
@@ -111,6 +114,9 @@ bool encode_png8_file(std::FILE* file, const uint8_t* rgb, uint32_t width, uint3
 bool encode_png16_file(std::FILE* file, const uint8_t* rgb, uint32_t width, uint32_t height,
                        const std::vector<uint8_t>& icc, std::string& error, const Exif* exif = nullptr,
                        const uint8_t* alpha = nullptr);
+bool encode_jxl_file(std::FILE* file, const uint8_t* rgb16_le, uint32_t width, uint32_t height,
+                     const std::vector<uint8_t>& icc, std::string& error, const Exif* exif = nullptr,
+                     const uint8_t* alpha = nullptr);
 bool encode_avif_file(std::FILE* file, const uint8_t* rgb16_le, uint32_t width, uint32_t height,
                       const std::vector<uint8_t>& icc, std::string& error, const Exif* exif = nullptr,
                       const uint8_t* alpha = nullptr);
