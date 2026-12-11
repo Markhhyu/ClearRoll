@@ -29,23 +29,23 @@ const std::unordered_map<std::string_view, RpcMethod> methods{
     {"hello", {handle<m_hello>, RpcLane::Metadata}},
     {"params_schema", {handle<m_params_schema>, RpcLane::Metadata}},
     {"print_lut_catalog", {handle<m_print_lut_catalog>, RpcLane::Metadata}},
-    {"memory_report", {handle<m_memory_report>, RpcLane::Metadata}},
+    {"memory_report", {handle_context<m_memory_report>, RpcLane::Metadata}},
     {"warm_up", {handle<m_warm_up>}},
     {"probe", {handle<m_probe>, RpcLane::Probe}},
     {"thumbnail", {handle_payload<m_thumbnail>, RpcLane::Thumbnail}},
-    {"open", {[](HostContext&, const Request& q, RpcOutput&) {
-        return pair_path(utf8_path(q.params.at("path").as_string())) ? m_pair(q, false, false) : m_open(q);
+    {"open", {[](HostContext& host, const Request& q, RpcOutput&) {
+        return pair_path(utf8_path(q.params.at("path").as_string())) ? m_pair(host, q, false, false) : m_open(host, q);
     }}},
-    {"open_pair", {[](HostContext&, const Request& q, RpcOutput&) {
-        return m_pair(q, false, false);
+    {"open_pair", {[](HostContext& host, const Request& q, RpcOutput&) {
+        return m_pair(host, q, false, false);
     }}},
-    {"update_pair", {[](HostContext&, const Request& q, RpcOutput&) {
-        return m_pair(q, true, false);
+    {"update_pair", {[](HostContext& host, const Request& q, RpcOutput&) {
+        return m_pair(host, q, true, false);
     }}},
-    {"close", {handle<m_close>}},
-    {"redecode", {handle<m_redecode>}},
-    {"set_params", {handle<m_set_params>}},
-    {"get_params", {handle<m_get_params>, RpcLane::Metadata}},
+    {"close", {handle_context<m_close>}},
+    {"redecode", {handle_context<m_redecode>}},
+    {"set_params", {handle_context<m_set_params>}},
+    {"get_params", {handle_context<m_get_params>, RpcLane::Metadata}},
     {"solve", {handle<m_solve>}},
     {"render", {handle_payload<m_render>}},
     {"render_linear_print", {[](HostContext&, const Request& q, RpcOutput& output) {

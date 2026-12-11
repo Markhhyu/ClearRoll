@@ -75,6 +75,10 @@ struct Session {
 struct HostContext {
     std::shared_ptr<Session> find_session(const Json& params, bool restore_pixels = true);
     void check_cancelled();
+    void suspend_excess_editors(std::size_t reserve);
+    [[noreturn]] void engine_fail(spk_status status, const std::string& what) const;
+    void need_engine() const;
+    ProcessVersion request_process_version(const Json& params, ProcessVersion fallback = ProcessVersion::Encoded) const;
 
     fs::path resources;
     spk_engine* engine = nullptr;
@@ -109,6 +113,11 @@ public:
 private:
     HostContext& host_;
 };
+
+Json parse_json(const char* text);
+Json take_json(char* text);
+std::string output_space_of(const Json& params);
+bool memory_pressure();
 
 void progress_event(const Session& session, const std::string& progress_id, double fraction, const char* stage);
 void log_line(int level, const std::string& text);

@@ -74,7 +74,7 @@ int run_layer2_linear_probe(const std::string& shaders);
 #include "spektrafilm/spk_engine.h"
 #include "pipeline/view.hpp"
 #include "pipeline/view_process.hpp"
-#include "residency.hpp"
+#include "session_handlers.hpp"
 
 #ifndef CLEARROLL_HOST_VERSION
 #define CLEARROLL_HOST_VERSION "0.1.0"
@@ -137,61 +137,6 @@ HostContext g;
 std::timed_mutex g_gpu_mutex;
 bool g_pipeline_enabled = false;
 
-// P0-3: bound the resident editor caches. The policy lives in residency.hpp so
-// it can be tested without a GPU; this is the part that needs the engine.
-// `reserve` slots are left free for editors that are about to be opened: the
-// policy runs before the new session exists, so asking it to keep the limit
-// resident as-is would leave one extra cache behind on every open.
-void suspend_excess_editors(std::size_t reserve = 0) {
-    std::vector<std::shared_ptr<Session>> editors;
-    {
-        std::lock_guard<std::mutex> lock(g.sessions_mutex);
-        editors.reserve(g.sessions.size());
-        for (const auto& entry : g.sessions) editors.push_back(entry.second);
-    }
-    std::vector<spkhost::EditorResidency> residency;
-    residency.reserve(editors.size());
-    for (const auto& editor : editors)
-        residency.push_back({editor->last_used, spk::view::suspended(editor->handle)});
-    const std::size_t limit = spkhost::resident_editor_limit();
-    const std::size_t keep = limit > reserve ? limit - reserve : 0;
-    const std::vector<std::size_t> victims = spkhost::editors_to_suspend(residency, keep);
-    if (victims.empty()) return;
-    for (const std::size_t index : victims) {
-        std::string why;
-        if (!spk::view::suspend(editors[index]->handle, why))
-            throw HostError{"io_error", "cannot suspend editor cache: " + why};
-    }
-    spk::view::trim_idle_memory(g.engine);
-    spkhost::ai::AiRuntime::instance().unload_all();
-}
-
-[[noreturn]] void engine_fail(spk_status status, const std::string& what) {
-    const std::string message = what + ": " + spk_last_error(g.engine);
-    if (status == SPK_ERR_CANCELLED) throw HostError{"cancelled", message};
-    if (status == SPK_ERR_UNSUPPORTED) throw HostError{"unsupported", message};
-    if (status == SPK_ERR_INVALID_ARG || status == SPK_ERR_USER) throw HostError{"bad_request", message};
-    if (status == SPK_ERR_IO) throw HostError{"io_error", message};
-    throw HostError{"engine_error", message};
-}
-
-void need_engine() {
-    if (!g.engine) throw HostError{"engine_error", "the engine did not start: " + g.engine_error};
-}
-
-ProcessVersion request_process_version(const Json& params,
-                                       ProcessVersion fallback = ProcessVersion::Encoded) {
-    if (!params.has("process_version")) return fallback;
-    const auto& value = params.at("process_version");
-    if (value.is_number()) {
-        if (value.as_double() == int(ProcessVersion::Encoded)) return ProcessVersion::Encoded;
-        if (g.linear_view_available && value.as_double() == int(ProcessVersion::Linear)) return ProcessVersion::Linear;
-    }
-    throw HostError{"bad_request", g.linear_view_available
-        ? "unsupported process_version; this host supports versions 1 and 2"
-        : "unsupported process_version; this host supports version 1"};
-}
-
 bool memory_pressure() {
 #ifdef _WIN32
     MEMORYSTATUSEX m{};
@@ -203,71 +148,6 @@ bool memory_pressure() {
 #else
     return false;
 #endif
-}
-
-Json parse_json(const char* text) {
-    Json out;
-    std::string error;
-    if (!text || !Json::parse(text, out, error)) throw HostError{"internal", "engine returned unparsable JSON: " + error};
-    return out;
-}
-
-Json take_json(char* text) {
-    Json out;
-    std::string error;
-    const bool ok = text && Json::parse(text, out, error);
-    if (text) spk_string_free(text);
-    if (!ok) throw HostError{"internal", "engine returned unparsable JSON: " + error};
-    return out;
-}
-
-const std::string& require_string(const Json& params, const char* key) {
-    const Json& v = params.at(key);
-    if (!v.is_string() || v.as_string().empty()) throw HostError{"bad_request", std::string("missing string '") + key + "'"};
-    return v.as_string();
-}
-
-std::string iso_datetime(const std::string& exif) {
-    // "YYYY:MM:DD HH:MM:SS" -> "YYYY-MM-DDTHH:MM:SS"
-    if (exif.size() >= 19 && exif[4] == ':' && exif[7] == ':') {
-        std::string s = exif.substr(0, 19);
-        s[4] = '-'; s[7] = '-'; s[10] = 'T';
-        return s;
-    }
-    return exif;
-}
-
-Json metadata_json(const Metadata& m) {
-    Json j = Json::object();
-    if (!m.make.empty()) j.set("make", str(m.make));
-    if (!m.model.empty()) j.set("model", str(m.model));
-    if (!m.lens.empty()) j.set("lens", str(m.lens));
-    if (m.iso) j.set("iso", number(*m.iso));
-    if (m.shutter_s) j.set("shutter_s", number(*m.shutter_s));
-    if (m.aperture) j.set("aperture", number(*m.aperture));
-    if (m.focal_mm) j.set("focal_mm", number(*m.focal_mm));
-    if(m.lens_correction) {
-        const auto& lens=*m.lens_correction;Json info=Json::object();
-        info.set("available",Json(lens.available));info.set("applied",Json(lens.applied));
-        info.set("profile",str(lens.profile));info.set("reason",str(lens.reason));
-        info.set("distortion",Json(lens.distortion));info.set("tca",Json(lens.tca));info.set("vignetting",Json(lens.vignetting));
-        info.set("scale",number(lens.scale));
-        info.set("focus_distance_m",number(lens.focus_distance_m));
-        info.set("focus_distance_assumed",Json(lens.focus_distance_assumed));
-        j.set("lens_correction",std::move(info));
-    }
-    if (m.exposure_program) j.set("exposure_program", number(*m.exposure_program));
-    if (m.exposure_bias_ev) j.set("exposure_bias_ev", number(*m.exposure_bias_ev));
-    if (m.focal_35mm) j.set("focal_35mm", number(*m.focal_35mm));
-    if (!m.datetime_original.empty()) j.set("datetime_original", str(iso_datetime(m.datetime_original)));
-    j.set("orientation", number(m.orientation));
-    if (m.as_shot_temperature_k && m.as_shot_tint) {
-        Json a = Json::object();
-        a.set("temperature_k", number(std::round(*m.as_shot_temperature_k)));
-        a.set("tint", number(std::round(*m.as_shot_tint * 10) / 10));
-        j.set("as_shot", std::move(a));
-    }
-    return j;
 }
 
 Exif exif_of(const Metadata& m) {
@@ -283,14 +163,6 @@ Exif exif_of(const Metadata& m) {
     e.exposure_program = m.exposure_program; e.exposure_bias_ev = m.exposure_bias_ev; e.focal_35mm = m.focal_35mm;
     e.extra = m.extra_exif;
     return e;
-}
-
-std::string output_space_of(const Json& params) {
-    const Json& nested = params.path("io.output_color_space");
-    if (nested.is_string()) return nested.as_string();
-    const Json& flat = params.at("output_color_space");
-    if (flat.is_string()) return flat.as_string();
-    return "ProPhoto RGB";
 }
 
 const OutputTransform& transform(const std::string& src, const std::string& dst) {
@@ -456,1183 +328,24 @@ Json m_hello(const Request&) {
     return r;
 }
 
-Json m_params_schema(const Request&) { need_engine(); return parse_json(spk_params_schema(g.engine)); }
-Json m_print_lut_catalog(const Request&) { need_engine(); return parse_json(spk_print_lut_catalog(g.engine)); }
+Json m_params_schema(const Request&) { g.need_engine(); return parse_json(spk_params_schema(g.engine)); }
+Json m_print_lut_catalog(const Request&) { g.need_engine(); return parse_json(spk_print_lut_catalog(g.engine)); }
 
 // RFC-013 §3: pay the per-stock-pair setup (tc_lut contraction, C_max
 // bisection, every kernel's first pipeline state) while the user is not
 // waiting for a frame. Idempotent; the desktop calls it when the chosen
 // stock pair changes, and once at boot for the default pair.
 Json m_warm_up(const Request& q) {
-    need_engine();
+    g.need_engine();
     const std::string film = q.params.has("film_stock") ? require_string(q.params, "film_stock") : std::string();
     const std::string print = q.params.has("print_stock") ? require_string(q.params, "print_stock") : std::string();
     char* reply = nullptr;
     const spk_status st = spk_warm_up(g.engine, film.empty() ? nullptr : film.c_str(),
                                       print.empty() ? nullptr : print.c_str(), &reply);
-    if (st != SPK_OK) { if (reply) spk_string_free(reply); engine_fail(st, "warm_up"); }
+    if (st != SPK_OK) { if (reply) spk_string_free(reply); g.engine_fail(st, "warm_up"); }
     return take_json(reply);
 }
 
-
-Json read_pair(const fs::path& path) {
-    std::error_code ec;
-    const auto size = fs::file_size(path, ec);
-    if (ec) throw HostError{"not_found", "cannot read half-frame pair: " + path_utf8(path)};
-    if (size > (1u << 20)) throw HostError{"bad_request", "pair recipe exceeds 1 MiB"};
-    std::vector<uint8_t> bytes; std::string error;
-    if (!read_file(path, bytes, error)) throw HostError{"io_error", error};
-    Json pair;
-    if (!Json::parse(std::string(bytes.begin(), bytes.end()), pair, error)) throw HostError{"bad_request", "invalid pair JSON: " + error};
-    return pair;
-}
-Json pair_info(const PairSource::Description& d, const std::array<std::optional<double>,2>& metered = {}) {
-    Json info = Json::object(); const char* sides[] = {"left", "right"};
-    for (size_t i = 0; i < 2; ++i) {
-        const auto& probe = d.probes[i]; Json hole = Json::object();
-        hole.set("width", number(probe.width)); hole.set("height", number(probe.height));
-        hole.set("kind", str(kind_name(probe.kind))); hole.set("metadata", metadata_json(probe.metadata));
-        hole.set("available", Json(d.available[i]));
-        if (!d.errors[i].empty()) hole.set("error", str(d.errors[i]));
-        if (metered[i]) { hole.set("metered_ev", number(*metered[i])); hole.set("metered_for", str(d.meter_keys[i])); }
-        info.set(sides[i], std::move(hole));
-    }
-    info.set("gates", d.gates); return info;
-}
-Json pair_view_recipe(const Session& session, const Json* snapshot = nullptr) {
-    Json recipe = snapshot ? *snapshot : session.pair;
-    Json gates = Json::array();
-    for (const auto& rect : session.pair_info.at("gates").items()) {
-        Json gate = Json::array();
-        const double x = rect.at("x").as_double(), y = rect.at("y").as_double();
-        gate.push(number(x)); gate.push(number(y));
-        gate.push(number(x + rect.at("width").as_double())); gate.push(number(y + rect.at("height").as_double()));
-        gates.push(std::move(gate));
-    }
-    recipe.set("gates", std::move(gates)); return recipe;
-}
-
-Json m_probe(const Request& q) {
-    Probe p;
-    std::string error;
-    const fs::path path = utf8_path(require_string(q.params, "path"));
-    if (pair_path(path)) {
-        const auto description = PairSource::describe(read_pair(path));
-        Json r = Json::object(); r.set("kind", str("pair"));
-        r.set("width", number(description.width)); r.set("height", number(description.height));
-        const size_t first = description.available[0] ? 0 : 1;
-        r.set("metadata", metadata_json(description.probes[first].metadata));
-        r.set("pair_info", pair_info(description)); return r;
-    }
-    if (!probe_file(path, p, error)) {
-        std::error_code ec;
-        throw HostError{fs::exists(path, ec) ? "decode_failed" : "not_found", error};
-    }
-    Json r = Json::object();
-    r.set("kind", str(kind_name(p.kind)));
-    r.set("width", number(p.width));
-    r.set("height", number(p.height));
-    r.set("metadata", metadata_json(p.metadata));
-    return r;
-}
-
-Json m_thumbnail(const Request& q, std::vector<uint8_t>& payload) {
-    const fs::path path = utf8_path(require_string(q.params, "path"));
-    const uint32_t long_edge = uint32_t(std::max(1, q.params.at("long_edge").as_int(256)));
-    if (q.params.has("embedded_only") && !q.params.at("embedded_only").is_bool())
-        throw HostError{"bad_request", "embedded_only must be boolean"};
-    const bool embedded_only = q.params.at("embedded_only").as_bool(false);
-    Rgba8 t;
-    std::string source, error;
-    std::error_code ec;
-    if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
-    if (pair_path(path)) {
-        if (embedded_only) throw HostError{"unsupported", "embedded_only thumbnails require a RAW file"};
-        Json recipe=read_pair(path);
-        for (const char* side : {"left","right"}) if(recipe.at(side).is_object()) {
-            Json hole=recipe.at(side);hole.set("autoExposure",Json(false));hole.set("exposureEV",number(0));recipe.set(side,std::move(hole));
-        }
-        PairSource composer;FloatImage pixels;PairSource::Description description;std::array<std::optional<double>,2> metered;
-        auto decode=[&](const fs::path& file,const Json&,FloatImage& image,Probe& probe,std::string& why) {
-            Rgba8 preview;std::string origin;
-            if(!spkhost::thumbnail(file,std::min(8192u,long_edge*2),preview,origin,why))return false;
-            if(!probe_file(file,probe,why))return false;
-            image.width=preview.width;image.height=preview.height;image.rgb.resize(size_t(image.width)*image.height*3);
-            for(size_t p=0;p<size_t(image.width)*image.height;++p)for(size_t c=0;c<3;++c)image.rgb[p*3+c]=preview.rgba[p*4+c]/255.f;
-            return true;
-        };
-        if(!composer.compose(recipe,Json::object(),pixels,description,metered,decode,[](const FloatImage&,const std::string&){return 0.;},[]{},error,std::min(4096u,long_edge)))
-            throw HostError{"decode_failed",error};
-        t.width=pixels.width;t.height=pixels.height;t.rgba.resize(size_t(t.width)*t.height*4);
-        for(size_t p=0;p<size_t(t.width)*t.height;++p){for(size_t c=0;c<3;++c)t.rgba[p*4+c]=uint8_t(std::lround(std::clamp(pixels.rgb[p*3+c],0.f,1.f)*255));t.rgba[p*4+3]=255;}
-        source="pair-previews";
-    } else if (!thumbnail(path, long_edge, t, source, error, embedded_only)) {
-        if (error.rfind(kUnsupportedPrefix, 0) == 0)
-            throw HostError{"unsupported", error.substr(std::strlen(kUnsupportedPrefix))};
-        throw HostError{"decode_failed", error};
-    }
-    Json image = Json::object();
-    image.set("width", number(t.width));
-    image.set("height", number(t.height));
-    image.set("format", str("rgba8"));
-    image.set("color_space", str("sRGB"));
-    image.set("row_bytes", number(double(t.width) * 4));
-    Json r = Json::object();
-    r.set("image", std::move(image));
-    r.set("source", str(source));
-    r.set("orientation_applied", Json(true));
-    payload = std::move(t.rgba);
-    return r;
-}
-
-DecodeOptions decode_options(const Json& decode) {
-    DecodeOptions options;
-    if (decode.is_null()) return options;
-    if (!decode.is_object()) throw HostError{"bad_request", "decode must be an object"};
-    options.raw_mode = optional_string(decode, "raw_mode", "compatible16");
-    if (options.raw_mode != "compatible16" && options.raw_mode != "headroom")
-        throw HostError{"bad_request", "decode.raw_mode must be compatible16 or headroom"};
-    for (const auto& kv : decode.fields()) {
-        if (kv.first == "raw_mode") continue;
-        if (kv.first == "half_size") {
-            if (!kv.second.is_bool()) throw HostError{"bad_request", "half_size must be boolean"};
-            options.half_size = kv.second.as_bool(false);
-        } else if (kv.first == "white_balance") {
-            const Json& wb = kv.second;
-            const std::string mode = optional_string(wb, "mode", "as_shot");
-            if (mode == "as_shot") continue;
-            if (mode != "custom") throw HostError{"bad_request", "white_balance.mode must be as_shot or custom"};
-            const double t = wb.at("temperature_k").as_double(0);
-            if (!(t >= 2000 && t <= 50000)) throw HostError{"bad_request", "white_balance.temperature_k must be 2000..50000"};
-            const double tint = wb.at("tint").as_double(0);
-            if (!(tint >= -150 && tint <= 150)) throw HostError{"bad_request", "white_balance.tint must be -150..150"};
-            options.temperature_k = t;
-            options.tint = tint;
-        } else if (kv.first == "lens_correction") {
-            if(!kv.second.is_bool())throw HostError{"bad_request","lens_correction must be boolean"};
-            options.lens_correction=kv.second.as_bool(false);
-        } else if (kv.first == "input_color_space_override") {
-            if (!kv.second.is_string()) throw HostError{"bad_request", "input_color_space_override must be string"};
-            const std::string ov = kv.second.as_string();
-            if (ov != "auto" && ov != "srgb" && ov != "display-p3" && ov != "adobe-rgb" && ov != "linear-prophoto") {
-                throw HostError{"bad_request", "decode.input_color_space_override must be auto, srgb, display-p3, adobe-rgb, or linear-prophoto"};
-            }
-            options.input_color_space_override = ov;
-        } else {
-            throw HostError{"unsupported", "decode." + kv.first + " is not supported by this host"};
-        }
-    }
-    return options;
-}
-
-struct Decoded {
-    FloatImage frame;
-    Probe probe;
-    double decode_ms = 0;
-};
-
-bool gpu_demosaic_enabled() {
-#if defined(SPK_VULKAN_BACKEND)
-    const char* v = std::getenv("SPEKTRAFILM_GPU_DEMOSAIC");
-    return !v || (std::strcmp(v, "0") != 0 && std::strcmp(v, "false") != 0);
-#else
-    return false;
-#endif
-}
-
-struct BayerScaleResult {
-    std::array<float, 4> wb_norm{};
-    std::array<float, 4> scale{};
-    double exposure_restore = 1.0;
-};
-
-BayerScaleResult compute_bayer_scale(const std::array<float, 4>& mul,
-                                     const std::array<uint8_t, 4>& cfa,
-                                     float inv_span, bool headroom) {
-    double dmin = std::numeric_limits<double>::max();
-    double dmax = 0.0;
-    for (int c = 0; c < 4; ++c) {
-        dmin = std::min(dmin, double(mul[c]));
-        dmax = std::max(dmax, double(mul[c]));
-    }
-    const double norm_div = headroom ? dmax : dmin;
-    BayerScaleResult r;
-    r.exposure_restore = headroom ? (dmax / dmin) : 1.0;
-    for (int c = 0; c < 4; ++c) r.wb_norm[c] = float(double(mul[c]) / norm_div);
-    for (int slot = 0; slot < 4; ++slot)
-        r.scale[slot] = float(double(r.wb_norm[cfa[slot]]) * double(inv_span));
-    return r;
-}
-
-Decoded decode_frame_cpu(const fs::path& path, const DecodeOptions& options) {
-    std::error_code ec;
-    if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
-    const auto t0 = Clock::now();
-    Decoded d;
-    std::string error;
-    if (!decode_linear_prophoto(path, options, d.frame, d.probe, error)) {
-        const std::string prefix = kUnsupportedPrefix;
-        if (error.rfind(prefix, 0) == 0) throw HostError{"unsupported", error.substr(prefix.size())};
-        throw HostError{"decode_failed", error};
-    }
-    d.decode_ms = ms_since(t0);
-    return d;
-}
-
-Decoded decode_frame(const fs::path& path, const DecodeOptions& options) {
-    // Do this before LibRaw allocates, not only later in engine_open. Cached
-    // session planes remain alive; only unused GPU scratch/staging is reclaimed.
-    spk::view::trim_idle_memory(g.engine);
-    return decode_frame_cpu(path, options);
-}
-
-bool gpu_lens_enabled() {
-#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
-    const char* v = std::getenv("SPEKTRAFILM_GPU_LENS");
-    return !v || (std::strcmp(v, "0") != 0 && std::strcmp(v, "false") != 0);
-#else
-    return false;
-#endif
-}
-
-struct StagedDecode {
-    Decoded decoded;
-    std::optional<spk::io::UnpackedBayerRaw> bayer;
-    std::optional<spkhost::GpuLensPlan> gpu_lens;
-    std::string file_revision;
-};
-
-StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions& options, bool trim_gpu) {
-    std::error_code ec;
-    if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
-
-    StagedDecode staged;
-    const bool want_gpu_lens = options.lens_correction && gpu_lens_enabled();
-    const bool try_gpu_bayer = gpu_demosaic_enabled() && (!options.lens_correction || want_gpu_lens);
-
-    if (try_gpu_bayer) {
-        if (trim_gpu) spk::view::trim_idle_memory(g.engine);
-        Probe probe;
-        std::string probe_err;
-        if (probe_file(path, probe, probe_err) && probe.kind == FileKind::Raw) {
-            if (want_gpu_lens) {
-                const auto& info = probe.metadata.lens_correction;
-                if (!info || !info->available) {
-                    const std::string reason = info && !info->reason.empty()
-                                                   ? info->reason
-                                                   : "lens profile unavailable";
-                    throw HostError{"unsupported", "lens correction: " + reason};
-                }
-            }
-            const auto t_bayer = Clock::now();
-            std::array<float, 4> user_mul{};
-            bool have_mul = true;
-            if (options.temperature_k.has_value()) {
-                auto wb_raw = std::make_unique<spk::io::detail::CameraLibRaw>();
-                std::string wb_err;
-                if (wb_raw->open_file(path.c_str()) != 0 ||
-                    !multipliers_for(*wb_raw, *options.temperature_k, options.tint.value_or(0.0), user_mul, wb_err)) {
-                    throw HostError{"unsupported", wb_err.empty() ? "RAW open failed for white balance" : wb_err};
-                }
-            } else {
-                have_mul = false;
-            }
-            bool supported = false;
-            std::string unpack_err;
-            spk::io::UnpackedBayerRaw bayer_raw;
-            const bool headroom = (options.raw_mode == "headroom");
-            if (spk::io::unpack_bayer_raw(path, have_mul ? &user_mul : nullptr,
-                                          headroom, options.half_size, supported, bayer_raw, unpack_err)) {
-                staged.decoded.frame.width = bayer_raw.output_width;
-                staged.decoded.frame.height = bayer_raw.output_height;
-                staged.decoded.frame.raw_timings = bayer_raw.timings;
-                staged.decoded.frame.raw_metadata = bayer_raw.metadata;
-                staged.decoded.probe = std::move(probe);
-                staged.decoded.decode_ms = ms_since(t_bayer);
-                if (want_gpu_lens) {
-                    Probe lens_probe = staged.decoded.probe;
-                    lens_probe.width = staged.decoded.frame.width;
-                    lens_probe.height = staged.decoded.frame.height;
-                    spkhost::GpuLensPlan plan;
-                    std::string err;
-                    if (!spkhost::prepare_lens_gpu(lens_probe, &*staged.decoded.frame.raw_metadata, plan, err)) {
-                        const std::string prefix = kUnsupportedPrefix;
-                        if (err.rfind(prefix, 0) == 0) throw HostError{"unsupported", err.substr(prefix.size())};
-                        throw HostError{"decode_failed", err};
-                    }
-                    staged.gpu_lens = std::move(plan);
-                }
-                staged.bayer = std::move(bayer_raw);
-                return staged;
-            } else if (!unpack_err.empty()) {
-                throw HostError{"decode_failed", unpack_err};
-            }
-        }
-    }
-
-    if (want_gpu_lens) {
-        Probe probe;
-        std::string err;
-        if (probe_file(path, probe, err) && probe.kind == FileKind::Raw) {
-            const auto& info = probe.metadata.lens_correction;
-            if (!info || !info->available) {
-                const std::string reason = info && !info->reason.empty()
-                                               ? info->reason
-                                               : "lens profile unavailable";
-                throw HostError{"unsupported", "lens correction: " + reason};
-            }
-            DecodeOptions cpu_opts = options;
-            cpu_opts.lens_correction = false;
-            staged.decoded = trim_gpu ? decode_frame(path, cpu_opts) : decode_frame_cpu(path, cpu_opts);
-            Probe lens_probe = staged.decoded.probe;
-            lens_probe.width = staged.decoded.frame.width;
-            lens_probe.height = staged.decoded.frame.height;
-            spkhost::GpuLensPlan plan;
-            const auto* raw_meta = staged.decoded.frame.raw_metadata
-                                       ? &*staged.decoded.frame.raw_metadata
-                                       : nullptr;
-            if (!spkhost::prepare_lens_gpu(lens_probe, raw_meta, plan, err)) {
-                const std::string prefix = kUnsupportedPrefix;
-                if (err.rfind(prefix, 0) == 0) throw HostError{"unsupported", err.substr(prefix.size())};
-                throw HostError{"decode_failed", err};
-            }
-            staged.gpu_lens = std::move(plan);
-            return staged;
-        }
-    }
-    staged.decoded = trim_gpu ? decode_frame(path, options) : decode_frame_cpu(path, options);
-    return staged;
-}
-
-StagedDecode decode_frame_staged(const fs::path& path, const DecodeOptions& options, bool trim_gpu) {
-    auto revision = spkhost::source_file_revision(path);
-    auto staged = decode_frame_staged_impl(path, options, trim_gpu);
-    // Bind the identity to the decoded pixels. A replacement during the read
-    // must never let one revision populate the next revision's patch cache.
-    if (!revision.empty() && revision == spkhost::source_file_revision(path))
-        staged.file_revision = std::move(revision);
-    return staged;
-}
-
-// --- adjacent-photo background pre-decode -------------------------------------
-
-struct PrefetchKey {
-    std::string path;
-    std::string raw_mode = "compatible16";
-    std::optional<double> temperature_k, tint;
-    bool lens_correction = false;
-    std::string input_color_space_override = "auto";
-    std::string file_revision;
-
-    bool operator==(const PrefetchKey& o) const {
-        return path == o.path && raw_mode == o.raw_mode &&
-               temperature_k == o.temperature_k && tint == o.tint &&
-               lens_correction == o.lens_correction &&
-               input_color_space_override == o.input_color_space_override &&
-               file_revision == o.file_revision;
-    }
-};
-
-bool make_prefetch_key(const fs::path& path, const DecodeOptions& opts, PrefetchKey& out) {
-    out.file_revision = spkhost::source_file_revision(path);
-    if (out.file_revision.empty()) return false;
-    out.path = path_utf8(path);
-    out.raw_mode = opts.raw_mode;
-    out.temperature_k = opts.temperature_k;
-    out.tint = opts.tint;
-    out.lens_correction = opts.lens_correction;
-    out.input_color_space_override = opts.input_color_space_override;
-    return true;
-}
-
-class PrefetchManager {
-public:
-    static constexpr size_t kMaxEntries = 2;
-    static constexpr size_t kMaxBytes = 220ull << 20;
-
-    struct Target {
-        fs::path path;
-        DecodeOptions decode;
-    };
-
-    void start() {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (started_) return;
-        enabled_ = true;
-        started_ = true;
-        std::thread([this] { worker_loop(); }).detach();
-    }
-
-    size_t set_targets(std::vector<Target> targets) {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (!enabled_) return 0;
-        ++generation_;
-        pending_.clear();
-        if (targets.empty()) {
-            clear_cache_locked();
-            return 0;
-        }
-        if (memory_pressure()) {
-            clear_cache_locked();
-            return 0;
-        }
-        for (auto& t : targets) {
-            if (pending_.size() >= kMaxEntries) break;
-            if (pair_path(t.path)) continue;
-            t.decode.half_size = false;
-            PrefetchKey key;
-            if (!make_prefetch_key(t.path, t.decode, key)) continue;
-            // Already resident? Promote to MRU back and skip re-decoding.
-            bool resident = false;
-            for (auto it = cache_.begin(); it != cache_.end(); ++it) {
-                if (it->key == key) {
-                    Entry hit = std::move(*it);
-                    cache_.erase(it);
-                    cache_.push_back(std::move(hit));
-                    resident = true;
-                    break;
-                }
-            }
-            if (resident) continue;
-            if (has_in_flight_ && in_flight_key_ == key) continue;
-            pending_.push_back(std::move(t));
-        }
-        const size_t queued = pending_.size();
-        if (queued > 0) cv_.notify_one();
-        return queued;
-    }
-
-    void clear_if_pressure() {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (!cache_.empty()) {
-            clear_cache_locked();
-            log_line(2, "prefetch cache cleared on memory pressure");
-        }
-    }
-
-    struct TakeResult {
-        bool hit = false;
-        StagedDecode staged;
-    };
-
-    struct ForegroundGuard {
-        PrefetchManager* mgr = nullptr;
-        ~ForegroundGuard() {
-            if (mgr) mgr->end_foreground();
-        }
-    };
-
-    TakeResult begin_open(const fs::path& path, const DecodeOptions& options, ForegroundGuard& guard) {
-        std::unique_lock<std::mutex> lock(mu_);
-        if (!enabled_) return {};
-        PrefetchKey key;
-        const bool have_key = make_prefetch_key(path, options, key);
-        if (have_key) {
-            if (auto hit = pop_cache_locked(key)) {
-                ++hits_;
-                return {true, std::move(*hit)};
-            }
-            if (has_in_flight_ && in_flight_key_ == key) {
-                // Join the in-flight background decode rather than starting a duplicate LibRaw unpack.
-                const uint64_t wait_gen = generation_;
-                done_cv_.wait(lock, [&] {
-                    return !has_in_flight_ || !(in_flight_key_ == key) || generation_ != wait_gen;
-                });
-                if (auto hit = pop_cache_locked(key)) {
-                    ++hits_;
-                    return {true, std::move(*hit)};
-                }
-            }
-        }
-        ++misses_;
-        ++generation_;
-        pending_.clear();
-        foreground_active_ = true;
-        guard.mgr = this;
-        return {};
-    }
-
-    struct Stats {
-        size_t bytes = 0;
-        size_t entries = 0;
-        uint64_t hits = 0;
-        uint64_t misses = 0;
-    };
-
-    Stats stats() const {
-        std::lock_guard<std::mutex> lock(mu_);
-        return {total_bytes_, cache_.size(), hits_, misses_};
-    }
-
-private:
-    struct Entry {
-        PrefetchKey key;
-        StagedDecode staged;
-        size_t bytes = 0;
-    };
-
-    static size_t estimate_bytes(const StagedDecode& s) {
-        size_t n = s.decoded.frame.rgb.size() * sizeof(float);
-        if (s.bayer) {
-            n += s.bayer->bayer.size() * sizeof(uint16_t);
-            n += s.bayer->clipped_pixels.size() * sizeof(uint32_t);
-        }
-        return n;
-    }
-
-    void end_foreground() {
-        std::lock_guard<std::mutex> lock(mu_);
-        foreground_active_ = false;
-        cv_.notify_one();
-    }
-
-    void clear_cache_locked() {
-        cache_.clear();
-        total_bytes_ = 0;
-    }
-
-    std::optional<StagedDecode> pop_cache_locked(const PrefetchKey& key) {
-        for (auto it = cache_.begin(); it != cache_.end(); ++it) {
-            if (it->key == key) {
-                total_bytes_ -= it->bytes;
-                StagedDecode staged = std::move(it->staged);
-                cache_.erase(it);
-                return staged;
-            }
-        }
-        return std::nullopt;
-    }
-
-    void worker_loop() {
-        for (;;) {
-            Target target;
-            PrefetchKey key;
-            uint64_t job_gen = 0;
-            {
-                std::unique_lock<std::mutex> lock(mu_);
-                cv_.wait(lock, [&] { return !foreground_active_ && !pending_.empty(); });
-                target = std::move(pending_.front());
-                pending_.pop_front();
-                if (memory_pressure()) {
-                    clear_cache_locked();
-                    pending_.clear();
-                    continue;
-                }
-                if (!make_prefetch_key(target.path, target.decode, key)) continue;
-                bool already = false;
-                for (const auto& e : cache_) {
-                    if (e.key == key) { already = true; break; }
-                }
-                if (already) continue;
-                has_in_flight_ = true;
-                in_flight_key_ = key;
-                job_gen = generation_;
-            }
-
-            StagedDecode staged;
-            bool ok = false;
-            try {
-                staged = decode_frame_staged(target.path, target.decode, false);
-                ok = staged.file_revision == key.file_revision;
-            } catch (const std::exception& e) {
-                log_line(2, "prefetch skipped for " + key.path + ": " + e.what());
-            } catch (...) {
-            }
-
-            const size_t bytes = ok ? estimate_bytes(staged) : 0;
-            {
-                std::lock_guard<std::mutex> lock(mu_);
-                if (ok && job_gen == generation_ && !memory_pressure() && bytes > 0 && bytes <= kMaxBytes) {
-                    // Remove any duplicate before inserting as MRU back.
-                    (void)pop_cache_locked(key);
-                    while (!cache_.empty() &&
-                           (cache_.size() >= kMaxEntries || total_bytes_ + bytes > kMaxBytes)) {
-                        total_bytes_ -= cache_.front().bytes;
-                        cache_.pop_front();
-                    }
-                    cache_.push_back(Entry{key, std::move(staged), bytes});
-                    total_bytes_ += bytes;
-                    log_line(2, "prefetch cached " + key.path + " (" +
-                                    std::to_string(bytes >> 20) + " MiB)");
-                }
-                has_in_flight_ = false;
-                done_cv_.notify_all();
-            }
-        }
-    }
-
-    mutable std::mutex mu_;
-    std::condition_variable cv_, done_cv_;
-    bool enabled_ = false;
-    bool started_ = false;
-    bool foreground_active_ = false;
-    bool has_in_flight_ = false;
-    PrefetchKey in_flight_key_;
-    uint64_t generation_ = 0;
-    std::deque<Target> pending_;
-    std::deque<Entry> cache_;
-    size_t total_bytes_ = 0;
-    uint64_t hits_ = 0;
-    uint64_t misses_ = 0;
-} g_prefetch;
-
-Json m_memory_report(const Request&) {
-    need_engine();
-    Json r = parse_json(spk_memory_report(g.engine));
-    const auto st = g_prefetch.stats();
-    Json pf = Json::object();
-    pf.set("cache_bytes", number(double(st.bytes)));
-    pf.set("cache_entries", number(double(st.entries)));
-    pf.set("hits", number(double(st.hits)));
-    pf.set("misses", number(double(st.misses)));
-    r.set("prefetch", std::move(pf));
-    r.set("ai", spkhost::ai::AiRuntime::instance().status_json());
-    return r;
-}
-
-bool apply_gpu_lens_if_requested(spk_session* handle, const spkhost::GpuLensParams& p, std::string& error) {
-    spk::view::LensCorrectParams gp;
-    gp.orientation = p.orientation;
-    gp.dist_model = p.dist_model;
-    gp.tca_model = p.tca_model;
-    gp.vig_model = p.vig_model;
-    gp.norm_scale = p.norm_scale;
-    gp.norm_unscale = p.norm_unscale;
-    gp.center_x = p.center_x;
-    gp.center_y = p.center_y;
-    gp.inv_scale = p.inv_scale;
-    gp.dist_terms = p.dist_terms;
-    gp.tca_terms = p.tca_terms;
-    gp.vig_terms = p.vig_terms;
-    gp.to_camera = p.to_camera;
-    gp.to_working = p.to_working;
-    return spk::view::correct_lens_gpu(handle, gp, error);
-}
-
-spk_session* engine_open(const FloatImage& frame, const std::string& delta, Json& opened, double& open_ms) {
-    const auto t1 = Clock::now();
-    spk_image image{frame.rgb.data(), frame.width, frame.height, 3};
-    char* reply = nullptr;
-    spk_session* handle = spk_open_raw(g.engine, &image,
-        frame.clipped_pixels.empty() ? nullptr : frame.clipped_pixels.data(),
-        uint32_t(frame.clipped_pixels.size()), delta.empty() ? nullptr : delta.c_str(), &reply);
-    if (!handle) {
-        if (reply) spk_string_free(reply);
-        throw HostError{"engine_error", std::string("open: ") + spk_last_error(g.engine)};
-    }
-    opened = take_json(reply);
-    open_ms = ms_since(t1);
-    return handle;
-}
-
-spk_session* engine_open_staged(StagedDecode& staged, const std::string& delta, Json& opened, double& open_ms) {
-    const auto t0 = Clock::now();
-    spk_session* handle = nullptr;
-    if (staged.bayer) {
-        const auto& bayer_raw = *staged.bayer;
-        spk::view::BayerInput input;
-        input.bayer = bayer_raw.bayer.data();
-        input.width = bayer_raw.width;
-        input.height = bayer_raw.height;
-        input.flip = bayer_raw.flip;
-        input.cfa = bayer_raw.cfa;
-        input.black = bayer_raw.black;
-        input.scale = bayer_raw.scale;
-        input.camera_to_output = bayer_raw.camera_to_output;
-        input.exposure_restore = float(bayer_raw.exposure_restore);
-        input.headroom = bayer_raw.headroom;
-        input.half_size = bayer_raw.half_size;
-        char* reply = nullptr;
-        handle = spk::view::open_bayer(
-            g.engine, input,
-            bayer_raw.clipped_pixels.empty() ? nullptr : bayer_raw.clipped_pixels.data(),
-            uint32_t(bayer_raw.clipped_pixels.size()),
-            delta.empty() ? nullptr : delta.c_str(), &reply);
-        if (!handle) {
-            if (reply) spk_string_free(reply);
-            throw HostError{"engine_error", std::string("open: ") + spk_last_error(g.engine)};
-        }
-        opened = take_json(reply);
-    } else {
-        double raw_open_ms = 0;
-        handle = engine_open(staged.decoded.frame, delta, opened, raw_open_ms);
-    }
-    if (staged.gpu_lens) {
-        std::string lens_err;
-        if (!apply_gpu_lens_if_requested(handle, staged.gpu_lens->params, lens_err)) {
-            spk_session_release(handle);
-            throw HostError{"engine_error", "gpu lens: " + lens_err};
-        }
-        staged.decoded.probe.metadata.lens_correction = staged.gpu_lens->info;
-    }
-    open_ms = ms_since(t0);
-    return handle;
-}
-
-Json open_reply(const Session& s, const Decoded& d, const Json& opened, double open_ms,
-                bool prefetch_hit = false, bool full_resolution = true) {
-    Json r = Json::object();
-    r.set("session", str(s.id));
-    r.set("process_version", number(int(s.process_version)));
-    r.set("width", number(d.frame.width));
-    r.set("height", number(d.frame.height));
-    r.set("kind", str(kind_name(d.probe.kind)));
-    r.set("metadata", metadata_json(d.probe.metadata));
-    r.set("params", opened.at("params"));
-    r.set("detected_input", opened.at("detected_input"));
-    if (d.frame.input_profile) {
-        Json ip = Json::object();
-        ip.set("source", str(d.frame.input_profile->source));
-        if (!d.frame.input_profile->profile_name.empty()) {
-            ip.set("profile_name", str(d.frame.input_profile->profile_name));
-        }
-        r.set("input_profile", std::move(ip));
-    }
-    r.set("output_color_space", str(s.output_space));
-    r.set("full_resolution", Json(full_resolution));
-    // Additive (protocol 1): the DIR amount the engine's build applied, as a
-    // fraction of the requested value. Absent from a host that predates it.
-    if (opened.has("coupler_monotone_scale"))
-        r.set("coupler_scale", opened.at("coupler_monotone_scale"));
-    Json timings = Json::object();
-    timings.set("decode", number(d.decode_ms));
-    timings.set("open", number(open_ms));
-    timings.set("prefetch_hit", Json(prefetch_hit));
-    if (d.frame.raw_timings) {
-        const auto& t = *d.frame.raw_timings;
-        Json raw = Json::object();
-        raw.set("open", number(t.open_ms)); raw.set("unpack", number(t.unpack_ms));
-        raw.set("process", number(t.process_ms)); raw.set("convert", number(t.convert_ms));
-        raw.set("fused_pack", Json(t.fused_pack));
-        raw.set("total", number(t.total_ms));
-        raw.set("openmp_enabled", Json(t.openmp_enabled)); raw.set("workers", number(t.workers));
-        timings.set("raw", std::move(raw));
-    }
-    r.set("timings_ms", std::move(timings));
-    return r;
-}
-
-Json m_open(const Request& q) {
-    need_engine();
-    const auto process_version = request_process_version(q.params);
-    // P0-3: make room before the decoder and the engine allocate the new
-    // editor's device cache.
-    suspend_excess_editors(1);
-    const fs::path path = utf8_path(require_string(q.params, "path"));
-    const DecodeOptions options = decode_options(q.params.at("decode"));
-    const Json& params = q.params.at("params");
-    PrefetchManager::ForegroundGuard fg_guard;
-    auto pre = g_prefetch.begin_open(path, options, fg_guard);
-    const bool prefetch_hit = pre.hit;
-    DecodeOptions effective_options = options;
-
-    std::string delta;
-    if (params.is_object()) delta = params.dump();
-
-    StagedDecode staged;
-    if (prefetch_hit) {
-        staged = std::move(pre.staged);
-        staged.decoded.decode_ms = 0.0;
-        effective_options.half_size = false;
-        // Clear any pending/idle scratch before creating the new GPU session.
-        spk::view::trim_idle_memory(g.engine);
-    } else {
-        // P1-3': decoding is about a second of CPU work that leaves the GPU idle,
-        // so the user's first render pays the GPU's boost-clock wake-up (measured
-        // ~180 ms cold against ~20 ms warm). Overlap a single warm-up with decode
-        // instead of busy-looping and competing with LibRaw OpenMP threads.
-        std::string warm_film, warm_print;
-        if (params.is_object()) {
-            warm_film = optional_string(params, "film_stock");
-            warm_print = optional_string(params, "print_stock");
-        }
-        std::thread warmer([&]() {
-            char* reply = nullptr;
-            spk_warm_up(g.engine, warm_film.empty() ? nullptr : warm_film.c_str(),
-                        warm_print.empty() ? nullptr : warm_print.c_str(), &reply);
-            if (reply) spk_string_free(reply);
-        });
-        struct JoinWarmer {
-            std::thread& th;
-            void finish() {
-                if (th.joinable()) th.join();
-            }
-            ~JoinWarmer() { finish(); }
-        } join_warmer{warmer};
-        staged = decode_frame_staged(path, options, true);
-        join_warmer.finish();
-    }
-    Json opened;
-    double open_ms = 0;
-    std::string delta_with_hint = delta;
-    {
-        const std::string& mk = staged.decoded.probe.metadata.make;
-        const std::string& md = staged.decoded.probe.metadata.model;
-        if (!mk.empty() || !md.empty()) {
-            Json dj = Json::object();
-            if (!delta.empty()) {
-                std::string perr;
-                if (!Json::parse(delta, dj, perr) || !dj.is_object()) dj = Json::object();
-            }
-            dj.set("camera_model_hint", str(mk + " " + md));
-            delta_with_hint = dj.dump();
-        }
-    }
-    spk_session* handle = engine_open_staged(staged, delta_with_hint, opened, open_ms);
-    Decoded& d = staged.decoded;
-
-    auto s = std::make_shared<Session>();
-    s->handle = handle;
-    s->process_version = process_version;
-    s->path = path_utf8(path);
-    s->decoded_file_revision = std::move(staged.file_revision);
-    s->width = d.frame.width;
-    s->height = d.frame.height;
-    s->metadata = d.probe.metadata;
-    s->raw_metadata = std::move(d.frame.raw_metadata);
-    s->decode = effective_options;
-    s->output_space = output_space_of(opened.at("params"));
-    if (staged.bayer) {
-        s->bayer_cfa = staged.bayer->cfa;
-        s->bayer_inv_span = staged.bayer->inv_span;
-        s->bayer_half_size = staged.bayer->half_size;
-        s->bayer_as_shot_wb = staged.bayer->as_shot_wb;
-    }
-    {
-        std::lock_guard<std::mutex> lock(g.sessions_mutex);
-        s->id = "s" + std::to_string(g.next_session++);
-        g.sessions[s->id] = s;
-    }
-    std::string raw_threads;
-    if (!staged.bayer && d.frame.raw_timings)
-        raw_threads = " openmp " + std::string(d.frame.raw_timings->openmp_enabled ? "on" : "off") +
-                      " workers " + std::to_string(d.frame.raw_timings->workers);
-    const char* mode_label = staged.bayer
-                                 ? (staged.gpu_lens ? " gpu-bayer+gpu-lens unpack " : " gpu-bayer unpack ")
-                                 : " decode ";
-    log_line(1, "open " + s->id + " " + s->path + " " + std::to_string(d.frame.width) + "x" +
-                    std::to_string(d.frame.height) + mode_label + std::to_string(int(d.decode_ms)) +
-                    " ms, open " + std::to_string(int(open_ms)) + " ms" +
-                    (prefetch_hit ? " (prefetch hit)" : "") + raw_threads);
-    const bool full_resolution = staged.bayer ? !staged.bayer->half_size : !effective_options.half_size;
-    return open_reply(*s, d, opened, open_ms, prefetch_hit, full_resolution);
-}
-
-
-// Hole settings are the persisted pair schema, not the flat host decode wire.
-// Translate once, then use the same validation and decoder as an ordinary RAW.
-Json pair_decode_wire(const Json& settings) {
-    Json wire = Json::object();
-    if (settings.has("rawMode")) wire.set("raw_mode", settings.at("rawMode"));
-    if (settings.has("lensCorrection")) wire.set("lens_correction", settings.at("lensCorrection"));
-    if (settings.has("inputColorSpaceOverride") && settings.at("inputColorSpaceOverride").is_string()) {
-        wire.set("input_color_space_override", settings.at("inputColorSpaceOverride"));
-    }
-    const std::string mode = optional_string(settings, "whiteBalance", "As Shot");
-    Json wb = Json::object(); wb.set("mode", str(mode == "As Shot" ? "as_shot" : "custom"));
-    if (mode != "As Shot") {
-        wb.set("temperature_k", settings.at("temperature")); wb.set("tint", settings.at("tint"));
-    }
-    wire.set("white_balance", std::move(wb)); return wire;
-}
-void apply_snapshot(const std::shared_ptr<Session>& s, const Json& p, bool ignore_source_geometry = false);
-Json m_pair(const Request& q, bool updating, bool parent_running = false) {
-    need_engine();
-    // P0-3: a new pair builds its own session; keep the resident budget.
-    if (!updating) suspend_excess_editors(1);
-    auto s = updating ? g.find_session(q.params, false) : std::make_shared<Session>();
-    if (!updating) s->process_version = request_process_version(q.params);
-    if (updating && !s->pair_source) throw HostError{"bad_request", "update_pair requires a pair session"};
-    const std::string path = updating ? s->path : require_string(q.params,"path");
-    Json recipe = q.params.has("pair") ? q.params.at("pair") : read_pair(utf8_path(path));
-    Json params = q.params.at("params");
-    if (!params.is_object()) params = Json::object();
-    // Exposure is measured/applied per hole. Film compensation still applies
-    // to the entire piece in the normal pipeline, including its unexposed gap.
-    params.set("auto_exposure", Json(false));
-    params.set("exposure_baseline_ev", number(0));
-    recipe=PairSource::carry_meter_readings(recipe,params,s->pair);
-    const auto signature = PairSource::signature(recipe, params);
-    if (updating && signature == s->pair_signature) {
-        Json snapshot = Json::object(); snapshot.set("params", params);
-        apply_snapshot(s, snapshot);
-        s->pair=recipe;
-        Json r=Json::object(); r.set("session",str(s->id));r.set("width",number(s->width));r.set("height",number(s->height));
-        r.set("kind",str("pair"));r.set("metadata",metadata_json(s->metadata));r.set("pair_info",s->pair_info);
-        char* current=nullptr;if(spk_get_params(s->handle,&current)!=SPK_OK)engine_fail(SPK_ERR_INTERNAL,"pair parameters");
-        r.set("params",take_json(current));return r;
-    }
-    std::unique_ptr<Running> running;
-    if (!parent_running) running=std::make_unique<Running>(g, updating?s->id:std::string{},optional_string(q.params,"progress_id"));
-    g.check_cancelled();
-    const auto started=Clock::now();
-    if(!s->pair_source)s->pair_source=std::make_unique<PairSource>();
-    Decoded decoded;PairSource::Description description;std::array<std::optional<double>,2> metered;
-    std::string error;
-    auto decode=[&](const fs::path& file,const Json& settings,FloatImage& image,Probe& probe,std::string& why) {
-        g.check_cancelled();spk::view::trim_idle_memory(g.engine);
-        const auto options=decode_options(pair_decode_wire(settings));
-        return decode_linear_prophoto(file,options,image,probe,why);
-    };
-    auto meter=[&](const FloatImage& image,const std::string& method) {
-        Json probe=params;probe.set("auto_exposure",Json(true));probe.set("auto_exposure_method",str(method));
-        probe.set("exposure_compensation_ev",number(0));probe.set("overscan_active",Json(false));probe.set("date_imprint_active",Json(false));
-        probe.set("film_format_mm",number(24));
-        Json opened;double ms=0;spk_session* temporary=engine_open(image,probe.dump(),opened,ms);
-        struct Release{spk_session* value;~Release(){spk_session_release(value);}}release{temporary};
-        char* text=nullptr;const auto status=spk_solve(temporary,"exposure",&text);
-        if(status!=SPK_OK){if(text)spk_string_free(text);engine_fail(status,"pair exposure meter");}
-        const auto value=take_json(text).at("solved_params").at("exposure_compensation_ev");
-        if(!value.is_number())throw HostError{"engine_error","pair meter returned no exposure"};
-        return value.as_double();
-    };
-    if(!s->pair_source->compose(recipe,params,decoded.frame,description,metered,decode,meter,[] { g.check_cancelled(); },error))
-        throw HostError{"decode_failed",error};
-    decoded.decode_ms=ms_since(started);const size_t first=description.available[0]?0:1;
-    decoded.probe.width=decoded.frame.width;decoded.probe.height=decoded.frame.height;decoded.probe.metadata=description.probes[first].metadata;
-    decoded.probe.metadata.as_shot_temperature_k.reset();decoded.probe.metadata.as_shot_tint.reset();
-    g.check_cancelled();Json opened;double open_ms=0;spk_session* handle=engine_open(decoded.frame,params.dump(),opened,open_ms);
-    spk_session* old=nullptr;
-    {
-        std::lock_guard<std::mutex> lock(g.sessions_mutex);old=s->handle;s->handle=handle;
-        if(!updating){s->id="s"+std::to_string(g.next_session++);g.sessions[s->id]=s;}
-    }
-    if(old)spk_session_release(old);
-    s->path=path;s->width=decoded.frame.width;s->height=decoded.frame.height;s->metadata=decoded.probe.metadata;s->raw_metadata.reset();
-    // Canonical source signature includes the actual applied readings now, so
-    // receiving these computed fields back from the UI does not redevelop grain.
-    for (size_t i=0;i<2;++i) if(metered[i]) {
-        const char* side=i?"right":"left";auto hole=recipe.at(side);
-        hole.set("meteredEV",number(*metered[i]));hole.set("meteredFor",str(description.meter_keys[i]));recipe.set(side,std::move(hole));
-    }
-    s->output_space=output_space_of(opened.at("params"));s->pair=recipe;s->pair_signature=PairSource::signature(recipe,params);s->pair_info=pair_info(description,metered);
-    s->pair_raw_metadata=description.raw_metadata;s->pair_gains=description.gains;
-    Json r=open_reply(*s,decoded,opened,open_ms);r.set("kind",str("pair"));r.set("pair_info",s->pair_info);return r;
-}
-
-// R2: decode the session's file again with other decode settings, keeping its
-// id and its params. The engine session is replaced (a new source means a new
-// negative); on any failure the old one is untouched.
-Json m_redecode(const Request& q) {
-    auto s = g.find_session(q.params, false);
-    const DecodeOptions options = decode_options(q.params.at("decode"));
-    // P2-2 + P3-1: Real-time GPU white balance / raw_mode / lens-correction switch
-    // directly on the resident Bayer buffer without reopening LibRaw or CPU decode.
-    if (spk::view::has_bayer(s->handle) && !spk::view::suspended(s->handle) &&
-        s->raw_metadata && (!options.lens_correction || gpu_lens_enabled()) &&
-        options.half_size == s->bayer_half_size && gpu_demosaic_enabled()) {
-        std::error_code ec;
-        if (!fs::exists(utf8_path(s->path), ec))
-            throw HostError{"not_found", "not found: " + s->path};
-
-        std::optional<spkhost::GpuLensPlan> lens_plan;
-        if (options.lens_correction) {
-            const auto& info = s->metadata.lens_correction;
-            if (!info || !info->available) {
-                const std::string reason = info && !info->reason.empty()
-                                               ? info->reason
-                                               : "lens profile unavailable";
-                throw HostError{"unsupported", "lens correction: " + reason};
-            }
-            Probe lens_probe;
-            lens_probe.kind = FileKind::Raw;
-            lens_probe.width = s->width;
-            lens_probe.height = s->height;
-            lens_probe.metadata = s->metadata;
-            spkhost::GpuLensPlan plan;
-            std::string lens_err;
-            if (!spkhost::prepare_lens_gpu(lens_probe, &*s->raw_metadata, plan, lens_err)) {
-                const std::string prefix = kUnsupportedPrefix;
-                if (lens_err.rfind(prefix, 0) == 0)
-                    throw HostError{"unsupported", lens_err.substr(prefix.size())};
-                throw HostError{"decode_failed", lens_err};
-            }
-            lens_plan = std::move(plan);
-        }
-
-        std::array<float, 4> mul = s->bayer_as_shot_wb;
-        if (options.temperature_k.has_value()) {
-            std::string wb_err;
-            if (!multipliers_for_matrix(s->raw_metadata->camera_from_xyz,
-                                        *options.temperature_k, options.tint.value_or(0.0),
-                                        mul, wb_err)) {
-                throw HostError{"unsupported", wb_err};
-            }
-        }
-        const bool headroom = (options.raw_mode == "headroom");
-        const auto bs = compute_bayer_scale(mul, s->bayer_cfa, s->bayer_inv_span, headroom);
-
-        const auto t1 = Clock::now();
-        std::string reb_err;
-        if (!spk::view::rebalance_bayer(s->handle, bs.scale, float(bs.exposure_restore),
-                                        headroom, reb_err)) {
-            throw HostError{"engine_error", reb_err};
-        }
-        if (lens_plan) {
-            std::string lens_err;
-            if (!apply_gpu_lens_if_requested(s->handle, lens_plan->params, lens_err)) {
-                throw HostError{"engine_error", "gpu lens: " + lens_err};
-            }
-            s->metadata.lens_correction = lens_plan->info;
-        } else if (s->metadata.lens_correction) {
-            s->metadata.lens_correction->applied = false;
-        }
-        const double rebalance_ms = ms_since(t1);
-
-        char* current = nullptr;
-        const spk_status st = spk_get_params(s->handle, &current);
-        if (st != SPK_OK) engine_fail(st, "get_params");
-        Json params = take_json(current);
-        Json opened = Json::object();
-        opened.set("params", std::move(params));
-        Json det = Json::object();
-        det.set("input_color_space", str("ProPhoto RGB"));
-        det.set("input_cctf_decoding", Json(false));
-        det.set("input_color_space_source", str("caller"));
-        opened.set("detected_input", std::move(det));
-
-        s->raw_metadata->post_scale_pre_mul = bs.wb_norm;
-        s->raw_metadata->headroom_enabled = headroom;
-        s->raw_metadata->white_balance_exposure_restore = bs.exposure_restore;
-        s->decode = options;
-        ++s->source_revision;
-        ++s->subject_source_revision;
-        {
-            std::lock_guard<std::mutex> lock(s->subject_source_mutex);
-            s->subject_source_key.clear();
-            s->subject_source_rgb.clear();
-            s->subject_source_width = s->subject_source_height = 0;
-        }
-        s->retouch_subject_prob.clear();
-        s->retouch_subject_rev = UINT64_MAX;
-        if (!s->retouch_ops.empty()) {
-            const auto existing_ops = s->retouch_ops;
-            try { sync_session_retouch_ops(g, *s, existing_ops); }
-            catch (const std::exception& e) {
-                log_line(1, std::string("redecode retouch resync skipped: ") + e.what());
-            }
-        }
-
-        Decoded d;
-        d.frame.width = s->width;
-        d.frame.height = s->height;
-        d.frame.raw_metadata = s->raw_metadata;
-        d.probe.kind = FileKind::Raw;
-        d.probe.width = s->width;
-        d.probe.height = s->height;
-        d.probe.metadata = s->metadata;
-        d.decode_ms = 0.0;
-        log_line(1, "redecode " + s->id +
-                        (lens_plan ? " gpu-bayer rebalance+gpu-lens " : " gpu-bayer rebalance ") +
-                        std::to_string(rebalance_ms) + " ms");
-        return open_reply(*s, d, opened, rebalance_ms, false, !options.half_size);
-    }
-
-    StagedDecode staged = decode_frame_staged(utf8_path(s->path), options, true);
-    char* current = nullptr;
-    const spk_status st = spk_get_params(s->handle, &current);
-    if (st != SPK_OK) engine_fail(st, "get_params");
-    Json params = take_json(current);
-    Json opened;
-    double open_ms = 0;
-    spk_session* handle = engine_open_staged(staged, params.dump(), opened, open_ms);
-    Decoded& d = staged.decoded;
-    spk_session* old = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(g.sessions_mutex);
-        old = s->handle;
-        s->handle = handle;
-    }
-    spk_session_release(old);
-    const bool same_appearance =
-        s->decoded_file_revision == staged.file_revision &&
-        s->decode.raw_mode == options.raw_mode &&
-        s->decode.temperature_k == options.temperature_k &&
-        s->decode.tint == options.tint &&
-        s->decode.lens_correction == options.lens_correction &&
-        s->decode.input_color_space_override == options.input_color_space_override;
-    // Upgrading a half-size RAW preview (>= 1024 px long edge) to full
-    // resolution feeds the same 1024 px sRGB input into subject segmentation;
-    // keep the cached subject matte so opening a RAW with a subject mask does
-    // not run BiRefNet / ISNet a second time.
-    const bool resolution_only_upgrade =
-        same_appearance && s->decode.half_size && !options.half_size &&
-        std::max(s->width, s->height) >= 1024;
-    s->width = d.frame.width;
-    s->height = d.frame.height;
-    s->metadata = d.probe.metadata;
-    s->raw_metadata = std::move(d.frame.raw_metadata);
-    s->decode = options;
-    s->output_space = output_space_of(opened.at("params"));
-    s->decoded_file_revision = std::move(staged.file_revision);
-    if (staged.bayer) {
-        s->bayer_cfa = staged.bayer->cfa;
-        s->bayer_inv_span = staged.bayer->inv_span;
-        s->bayer_half_size = staged.bayer->half_size;
-        s->bayer_as_shot_wb = staged.bayer->as_shot_wb;
-    }
-    ++s->source_revision;
-    if (!resolution_only_upgrade) {
-        ++s->subject_source_revision;
-        {
-            std::lock_guard<std::mutex> lock(s->subject_source_mutex);
-            s->subject_source_key.clear();
-            s->subject_source_rgb.clear();
-            s->subject_source_width = s->subject_source_height = 0;
-        }
-        s->retouch_subject_prob.clear();
-        s->retouch_subject_rev = UINT64_MAX;
-    }
-    if (!s->retouch_ops.empty()) {
-        const auto existing_ops = s->retouch_ops;
-        try { sync_session_retouch_ops(g, *s, existing_ops); }
-        catch (const std::exception& e) {
-            log_line(1, std::string("redecode retouch resync skipped: ") + e.what());
-        }
-    }
-    return open_reply(*s, d, opened, open_ms, false, !options.half_size);
-}
-
-Json m_close(const Request& q) {
-    std::shared_ptr<Session> s;
-    {
-        std::lock_guard<std::mutex> lock(g.sessions_mutex);
-        const std::string id = q.params.at("session").as_string();
-        auto it = g.sessions.find(id);
-        if (it == g.sessions.end()) throw HostError{"not_found", "no session '" + id + "'"};
-        s = it->second;
-        g.sessions.erase(it);
-    }
-    spk_session_release(s->handle);
-    s->handle = nullptr;
-    return Json::object();
-}
-
-Json m_set_params(const Request& q) {
-    auto s = g.find_session(q.params);
-    const Json& delta = q.params.at("delta");
-    if (!delta.is_object()) throw HostError{"bad_request", "delta must be an object"};
-    char* reply = nullptr;
-    const spk_status st = spk_set_params(s->handle, delta.dump().c_str(), &reply);
-    if (st != SPK_OK) { if (reply) spk_string_free(reply); engine_fail(st, "set_params"); }
-    Json out = take_json(reply);
-    s->output_space = output_space_of(out.at("params"));
-    Json r = Json::object();
-    r.set("params", out.at("params"));
-    if (out.has("invalidated")) r.set("invalidated", out.at("invalidated"));
-    if (out.has("coupler_monotone_scale")) r.set("coupler_scale", out.at("coupler_monotone_scale"));
-    return r;
-}
-
-Json m_get_params(const Request& q) {
-    auto s = g.find_session(q.params, false);
-    char* reply = nullptr;
-    const spk_status st = spk_get_params(s->handle, &reply);
-    if (st != SPK_OK) engine_fail(st, "get_params");
-    Json r = Json::object();
-    r.set("params", take_json(reply));
-    return r;
-}
 
 Json view_timings(const spk::view::Result& v, double total) {
     Json t = Json::object();
@@ -1799,7 +512,7 @@ void grade_rgb_pixels(const OutputTransform& t, const std::vector<spkhost::Local
 spk::view::Request view_request(const Json& p, bool exporting,
                                 ProcessVersion fallback) {
     spk::view::Request r;
-    r.process_version = request_process_version(p, fallback);
+    r.process_version = g.request_process_version(p, fallback);
     r.tier = exporting ? "full" : optional_string(p, "tier", "live");
     if (r.tier != "live" && r.tier != "preview" && r.tier != "full")
         throw HostError{"bad_request", "tier must be live, preview or full"};
@@ -1838,60 +551,10 @@ spk::view::Request view_request(const Json& p, bool exporting,
     return r;
 }
 
-void apply_snapshot(const std::shared_ptr<Session>& s, const Json& p, bool ignore_source_geometry) {
-    if (!p.has("params") && (ignore_source_geometry || !p.has("source_geometry"))) return;
-    if (p.has("params") && !p.at("params").is_object()) throw HostError{"bad_request", "params must be an object"};
-    Json requested = p.has("params") ? p.at("params") : Json::object();
-    if (!ignore_source_geometry && p.has("source_geometry")) {
-        const Json& g = p.at("source_geometry");
-        if (!g.is_object() || (g.has("crop") && !g.at("crop").is_object()))
-            throw HostError{"bad_request", "source_geometry must contain a geometry object"};
-        const Json& crop = g.at("crop");
-        auto coordinate = [&](const Json& obj, const char* key, double fallback) {
-            if (!obj.has(key)) return fallback;
-            const auto& v = obj.at(key);
-            if (!v.is_number() || !std::isfinite(v.as_double()))
-                throw HostError{"bad_request", std::string("invalid source_geometry ") + key};
-            return v.as_double();
-        };
-        requested.set("geometry_crop_x", number(coordinate(crop, "x", 0)));
-        requested.set("geometry_crop_y", number(coordinate(crop, "y", 0)));
-        requested.set("geometry_crop_w", number(coordinate(crop, "width", 1)));
-        requested.set("geometry_crop_h", number(coordinate(crop, "height", 1)));
-        requested.set("geometry_rotation_deg", number(coordinate(g, "angle", 0)));
-        const double turns = coordinate(g, "quarterTurns", 0);
-        if (turns != std::trunc(turns) || turns < -1000 || turns > 1000)
-            throw HostError{"bad_request", "invalid source_geometry quarterTurns"};
-        requested.set("geometry_quarter_turns", number((int(turns) % 4 + 4) % 4));
-        for (const auto& pair : {std::pair{"flipH", "geometry_flip_h"}, std::pair{"flipV", "geometry_flip_v"}}) {
-            if (g.has(pair.first) && !g.at(pair.first).is_bool())
-                throw HostError{"bad_request", std::string("invalid source_geometry ") + pair.first};
-            requested.set(pair.second, Json(g.at(pair.first).as_bool()));
-        }
-        s->source_geometry = g;
-    }
-    char* reply = nullptr;
-    auto st = spk_get_params(s->handle, &reply);
-    if (st != SPK_OK) { if (reply) spk_string_free(reply); engine_fail(st, "read frame snapshot"); }
-    const Json current = take_json(reply);
-    Json delta = Json::object();
-    // A frozen full snapshot is common during export. Resending unchanged
-    // stock keys would rebuild the film and regenerate stochastic grain.
-    // Unknown keys still reach engine validation instead of being discarded.
-    for (const auto& kv : requested.fields())
-        if (!current.has(kv.first) || current.at(kv.first).dump() != kv.second.dump())
-            delta.set(kv.first, kv.second);
-    if (delta.fields().empty()) return;
-    reply = nullptr;
-    st = spk_set_params(s->handle, delta.dump().c_str(), &reply);
-    if (st != SPK_OK) { if (reply) spk_string_free(reply); engine_fail(st, "apply frame snapshot"); }
-    s->output_space = output_space_of(take_json(reply).at("params"));
-}
-
 Json pair_display_info(const Session& s) {
     Json info=s.pair_info;
     char* reply=nullptr;const auto status=spk_overscan_geometry(s.handle,&reply);
-    if(status!=SPK_OK){if(reply)spk_string_free(reply);engine_fail(status,"pair gate layout");}
+    if(status!=SPK_OK){if(reply)spk_string_free(reply);g.engine_fail(status,"pair gate layout");}
     const auto layout=take_json(reply);
     if(layout.at("valid").as_bool()&&layout.at("gates").items().size()==2) {
         std::vector<Json> rectangles;
@@ -1927,7 +590,7 @@ Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
     };
     req.pixel_sink_ctx = &prewritten_shm;
     Running running(g, s->id, optional_string(q.params, "progress_id"));
-    apply_snapshot(s, q.params, req.no_film);
+    apply_snapshot(g, s, q.params, req.no_film);
     g.check_cancelled();
     spk::view::Result view;
     std::string error;
@@ -2009,7 +672,7 @@ Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
     }
     const auto local_layers = local_layers_or_throw(q.params);
     Running running(g, s->id, optional_string(q.params, "progress_id"));
-    apply_snapshot(s, q.params, req.no_film);
+    apply_snapshot(g, s, q.params, req.no_film);
     LocalPassTiming timing;
     prepare_view_local(s, q.params, local_layers, req, timing);
     g.check_cancelled();
@@ -2026,7 +689,7 @@ Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
                                              &text, &cmax, &cmax_count);
     if (status != SPK_OK) {
         if (text) spk_string_free(text);
-        engine_fail(status, "prepare linear viewport display transform");
+        g.engine_fail(status, "prepare linear viewport display transform");
     }
     const Json transform = take_json(text);
     if (!cmax || !cmax_count || transform.at("target_cctf_mode").as_int() != 0)
@@ -2085,7 +748,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
         req.pair = pair_view_recipe(*s, &recipe);
     }
     Running running(g, s->id, optional_string(q.params, "progress_id"));
-    apply_snapshot(s, q.params, req.no_film);
+    apply_snapshot(g, s, q.params, req.no_film);
     LocalPassTiming local;
     const auto [subject_layout, subject_source, gpu_local] = prepare_view_local(s, q.params, local_layers, req, local);
     // Check cancellation after subject segmentation so a cancel that arrived
@@ -2222,7 +885,7 @@ Json m_solve(const Request& q) {
     }
     char* reply = nullptr;
     const spk_status st = spk_solve(s->handle, target.c_str(), &reply);
-    if (st != SPK_OK) engine_fail(st, "solve");
+    if (st != SPK_OK) g.engine_fail(st, "solve");
     return take_json(reply);
 }
 
@@ -2246,12 +909,12 @@ Json m_render(const Request& q, std::vector<uint8_t>& payload) {
     if (want_reprint) {
         st = spk_reprint(s->handle, tier.c_str(), &result.r);
         reprinted = st == SPK_OK;
-        if (st == SPK_ERR_CANCELLED) engine_fail(st, "reprint");
+        if (st == SPK_ERR_CANCELLED) g.engine_fail(st, "reprint");
     }
     if (!reprinted) {
         result.r = spk_result{};
         st = spk_render(s->handle, tier.c_str(), &result.r);
-        if (st != SPK_OK) engine_fail(st, "render");
+        if (st != SPK_OK) g.engine_fail(st, "render");
     }
     const double render_ms = ms_since(t0);
     progress_event(*s, progress_id, 0.9, "transform");
@@ -2275,12 +938,12 @@ Json m_render(const Request& q, std::vector<uint8_t>& payload) {
 
 Json m_scene_latitude(const Request& q) {
     auto s = g.find_session(q.params);
-    apply_snapshot(s, q.params);
+    apply_snapshot(g, s, q.params);
     const Json& request = q.params.at("request");
     const std::string text = request.is_object() ? request.dump() : std::string();
     char* reply = nullptr;
     const spk_status st = spk_scene_latitude(s->handle, text.empty() ? nullptr : text.c_str(), &reply);
-    if (st != SPK_OK) engine_fail(st, "scene_latitude");
+    if (st != SPK_OK) g.engine_fail(st, "scene_latitude");
     return take_json(reply);
 }
 
@@ -2288,7 +951,7 @@ Json m_overscan_geometry(const Request& q) {
     auto s = g.find_session(q.params, false);
     char* reply = nullptr;
     const spk_status st = spk_overscan_geometry(s->handle, &reply);
-    if (st != SPK_OK) engine_fail(st, "overscan_geometry");
+    if (st != SPK_OK) g.engine_fail(st, "overscan_geometry");
     return take_json(reply);
 }
 
@@ -2308,7 +971,7 @@ Json m_preview_stock_lut(const Request& q, std::vector<uint8_t>& payload) {
     Result result;
     char* reply = nullptr;
     const spk_status st = spk_preview_stock_lut(s->handle, stock.c_str(), tier.c_str(), &result.r, &reply);
-    if (st != SPK_OK) { if (reply) spk_string_free(reply); engine_fail(st, "preview_stock_lut"); }
+    if (st != SPK_OK) { if (reply) spk_string_free(reply); g.engine_fail(st, "preview_stock_lut"); }
     Json info = take_json(reply);
     Json image;
     package_pixels(result.r, space, q.params, image, payload);
@@ -2323,7 +986,7 @@ Json m_progress(const Request& q) {
     const std::string id = optional_string(q.params, "engine_progress_id");
     char* reply = nullptr;
     const spk_status st = spk_progress(s->handle, id.empty() ? nullptr : id.c_str(), &reply);
-    if (st != SPK_OK) engine_fail(st, "progress");
+    if (st != SPK_OK) g.engine_fail(st, "progress");
     return take_json(reply);
 }
 
@@ -2751,7 +1414,7 @@ void render_export_view(const std::shared_ptr<Session>& s, const Json& params, E
     const auto& local_layers = prep.local_layers;
     const auto& progress = prep.progress;
     // Bypass exports must not apply dormant film params to a resident editor.
-    if (!req.no_film) apply_snapshot(s, params);
+    if (!req.no_film) apply_snapshot(g, s, params);
     if (rendered.private_session && params.has("retouch")) {
         std::vector<spkhost::RetouchOp> retouch_ops;
         std::string rerr;
@@ -2782,7 +1445,7 @@ void render_export_view(const std::shared_ptr<Session>& s, const Json& params, E
         if (!intent.is_object()) throw HostError{"bad_request", "scene_placement must be an object"};
         char* text = nullptr;
         const auto status = spk_scene_latitude(s->handle, intent.dump().c_str(), &text);
-        if (status != SPK_OK) { if (text) spk_string_free(text); engine_fail(status, "fit export scene placement"); }
+        if (status != SPK_OK) { if (text) spk_string_free(text); g.engine_fail(status, "fit export scene placement"); }
         const Json fit = take_json(text).at("fit");
         const Json& delta = fit.at("params_delta");
         if (!fit.at("valid").as_bool() || !delta.is_object())
@@ -2805,7 +1468,7 @@ void render_export_view(const std::shared_ptr<Session>& s, const Json& params, E
                 fitted.set(key, kv.second);
             }
         }
-        Json snapshot = Json::object(); snapshot.set("params", fitted); apply_snapshot(s, snapshot);
+        Json snapshot = Json::object(); snapshot.set("params", fitted); apply_snapshot(g, s, snapshot);
     }
     if (!local_layers.empty() && !prep.cineon) {
         uint32_t approx_w = 0, approx_h = 0;
@@ -2862,7 +1525,7 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         // A different decode snapshot needs a private source. Inspect only
         // metadata first, so an already suspended editor stays on disk.
         s = g.find_session(q.params, false);
-        req.process_version = request_process_version(q.params, s->process_version);
+        req.process_version = g.request_process_version(q.params, s->process_version);
         if (req.no_film && s->pair_source)
             throw HostError{"bad_request", "no_film is unavailable for a half-frame pair"};
         if (q.params.has("decode")) {
@@ -2893,7 +1556,7 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         Request open = q;
         open.params.set("path", str(source_path));
         open.params.set("process_version", number(int(req.process_version)));
-        const auto opened = q.params.has("pair") ? m_pair(open, false, true) : m_open(open);
+        const auto opened = q.params.has("pair") ? m_pair(g, open, false, true) : m_open(g, open);
         open_timings = opened.at("timings_ms");
         Json identity = Json::object(); identity.set("session", opened.at("session"));
         s = g.find_session(identity); private_session = true;
@@ -3069,13 +1732,13 @@ std::string fnv1a_hex(const void* data, size_t count) {
 }
 
 Json m_export_cube(const Request& q) {
-    need_engine();
+    g.need_engine();
     const std::string stock = require_string(q.params, "print_stock");
     const fs::path path = utf8_path(require_string(q.params, "path"));
     const float* table = nullptr;
     uint32_t size = 0;
     const spk_status st = spk_print_lut_table(g.engine, stock.c_str(), &table, &size);
-    if (st != SPK_OK) engine_fail(st, "print_lut_table");
+    if (st != SPK_OK) g.engine_fail(st, "print_lut_table");
     const std::string text = cube_text(table, size, "ClearRoll print LUT " + stock);
     std::string error;
     if (!write_file_atomic(path, std::vector<uint8_t>(text.begin(), text.end()), q.params.at("overwrite").as_bool(false), error))
@@ -3181,7 +1844,7 @@ Json m_export_di(const Request& q) {
     Result result;
     char* reply = nullptr;
     const spk_status st = spk_export_di(s->handle, stock.empty() ? nullptr : stock.c_str(), &result.r, &reply);
-    if (st != SPK_OK) { if (reply) spk_string_free(reply); engine_fail(st, "export_di"); }
+    if (st != SPK_OK) { if (reply) spk_string_free(reply); g.engine_fail(st, "export_di"); }
     Json info = take_json(reply);
     const uint32_t w = result.r.width, h = result.r.height, stride = result.r.row_stride_px ? result.r.row_stride_px : w;
     std::vector<uint16_t> rgb(size_t(w) * h * 3);
@@ -3284,13 +1947,13 @@ ExportStage2Item pipeline_decode_export(Request& q) {
     prep.source_path = require_string(q.params, "source_path");
     check_progress_cancelled(prep.progress);
     const DecodeOptions opts = decode_options(q.params.at("decode"));
-    StagedDecode staged = decode_frame_staged(utf8_path(prep.source_path), opts, false);
+    StagedDecode staged = decode_frame_staged(utf8_path(prep.source_path), opts);
     return ExportStage2Item{std::move(q), std::move(prep), std::move(staged), started};
 }
 
 ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     std::lock_guard<std::timed_mutex> gpu_lock(g_gpu_mutex);
-    need_engine();
+    g.need_engine();
     apply_profile_roots(item.q.params);
     Running running(g, "", item.prep.progress);
 
@@ -3300,7 +1963,7 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     const std::string delta = params.is_object() ? params.dump() : std::string{};
     Json opened;
     double open_ms = 0;
-    spk_session* handle = engine_open_staged(item.staged, delta, opened, open_ms);
+    spk_session* handle = engine_open_staged(g, item.staged, delta, opened, open_ms);
     Decoded& decoded_ref = item.staged.decoded;
     std::vector<float>().swap(decoded_ref.frame.rgb);
     item.staged.bayer.reset();
@@ -3388,7 +2051,7 @@ void worker() {
             }
             if (memory_pressure()) {
                 spk::view::trim_idle_memory(g.engine);
-                g_prefetch.clear_if_pressure();
+                trim_session_prefetch();
                 spkhost::ai::AiRuntime::instance().unload_all();
             }
             apply_profile_roots(q.params);
@@ -3475,7 +2138,7 @@ void reader() {
         // open a source, mutate a session, or write an export destination.
         if (q.params.has("process_version")) {
             try {
-                (void)request_process_version(q.params);
+                (void)g.request_process_version(q.params);
             } catch (const HostError& error) {
                 respond_error(q.id, error.code, error.message);
                 continue;
@@ -3493,19 +2156,7 @@ void reader() {
                 continue;
             }
             try {
-                const Json& items = q.params.at("items");
-                if (!items.is_array()) throw HostError{"bad_request", "items must be an array"};
-                std::vector<PrefetchManager::Target> targets;
-                for (const Json& item : items.items()) {
-                    if (!item.is_object()) throw HostError{"bad_request", "prefetch item must be an object"};
-                    const fs::path path = utf8_path(require_string(item, "path"));
-                    const DecodeOptions opts = decode_options(item.at("decode"));
-                    targets.push_back({path, opts});
-                }
-                const size_t queued = g_prefetch.set_targets(std::move(targets));
-                Json res = Json::object();
-                res.set("queued", number(double(queued)));
-                respond_ok(q.id, std::move(res));
+                respond_ok(q.id, request_session_prefetch(q));
             } catch (const HostError& e) {
                 respond_error(q.id, e.code, e.message);
             } catch (const std::exception& e) {
@@ -3638,7 +2289,7 @@ int main(int argc, char** argv) {
         log_line(1, "pipelined batch mode enabled (2 decode, 1 GPU, 2 encode, " +
                         std::to_string(cpu_workers) + " cpu pool)");
     } else {
-        g_prefetch.start();
+        start_session_prefetch();
         log_line(1, "interactive cpu pool enabled (" + std::to_string(cpu_workers) + " workers)");
     }
     std::thread work(worker);
