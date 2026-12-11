@@ -121,7 +121,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2C-4` | P2 | `[~] 进行中` | OS 显示 ICC 和合成验证 | `feat/display-profile-verification` | 2026-12-11 | Windows WCS、已知 ICC 参考与目标隔离通过，待不同 ICC 的真实双屏及 Linux 桌面合成验收 |
 | `WP-2D` | P2 | `[x] 已完成` | 渲染阶段、缓存依赖与输出边界 | `perf/view-tier-cache-boundary` | 2026-12-11 | 33 MP 更改 live 分辨率后全幅印相命中 0/20→20/20；原尺寸放大桌面驻留峰值减少 125.8 MiB；双 Vulkan 上游对照各 22/22，PV1 四路字节相同 |
 | `WP-2E` | P2 | `[x] 评估完成` | 全帧缓存缩放基线与 ROI 可行性 | `test/full-view-roi-feasibility` | 2026-12-11 | 原尺寸平移 16 次画布绘制、0 次宿主渲染。ROI 节省 92% 以上，现有几何裁切超出 `1e-4` 像素门槛，保留全帧 |
-| `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate`、`feat/agent-installed-profile-packs` | 2026-12-11 | NSIS 压缩对照差 23,811,312 B，现有 CLI/MCP 14 工具实测全过；已锁定的 L1 profile 按版本渲染，CLI/MCP 像素校验和一致，换版输出变化，缺包零写入。原生迁移与替换验收待完成 |
+| `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate`、[#154](https://github.com/Markhhyu/ClearRoll/pull/154)、`feat/agent-select-installed-stocks` | 2026-12-11 | NSIS 压缩对照差 23,811,312 B，14 工具实测全过；已接通 L1 胶片、相纸枚举与选片并写入版本锁，旧版 CLI/MCP 像素校验和一致，缺包零写入。原生迁移与替换验收待完成 |
 | `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport`、`refactor/l1-pack-boundaries`、`refactor/desktop-native-ports` | 2026-12-11 | RPC 传输、L1 包模块、界面端口及首个接线命令已验证。CTest 89/89、Rust 107、前端 934 项通过，严格分层守卫零违规 |
 | `WP-2F-3` | P2 | `[~] 进行中` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | `feat/dev-cmake-host-discovery`、`feat/linux-onnx-runtime` | 2026-12-11 | Windows Debug 自动发现 CMake 宿主及 33 MP 保存重开通过；Linux 动态加载与真实 ONNX CPU 推理通过；资产、内存直传和热重载仍在推进 |
 | `WP-3A` | P3 | `[x] 已完成` | 暗房四页右栏、Solo Mode、`L`/`J` 审片、Radix 右键和拍立得单图设置 | `feat/per-photo-instant-appearance` | 2026-12-11 | 90 项桌面 E2E 通过，33 MP RAW 的两套拍立得配方重开、打样和单张/批量 PNG16 像素验收通过 |
@@ -359,7 +359,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
   - `WP-2F-1` (`arch/rust-native-agent-cli-mcp`)：将 `desktop/agent/` 的 14 个 CLI/MCP 工具迁入 Rust `clearroll` 二进制（`clearroll --mcp` / `clearroll-cli`），直接复用 `host.rs`、`files.rs`、`packs.rs`、`workspace.rs`（顺手打通 L1 已安装 `profile` 包可见性），从 `package.mjs` 移除 91 MB 独立 `node.exe`，用现有 `desktop/agent/smoke.py` 100% 回归验通！
     - **迁移基线（2026-12-11）**：已打包 Node v24.23.0 为 91,011,912 B。同一解包内容以 NSIS 3.13 Solid LZMA 压缩，含 Node 63,943,830 B，排除 Node 的体积对照 40,132,518 B，差 23,811,312 B。对照只检验压缩成本，发行包仍使用现有 Node。
     - **启动及能力基线**：隔离配置下每项启动 20 次。CLI `status` P95 75.71 ms，已有 Rust `--agent-files` 的状态 RPC P95 11.86 ms，Node MCP 初始化和枚举工具 P95 62.49 ms。已覆盖 14 个工具的真实 CLI/MCP smoke 通过，包含 PV2、真实 33 MP RAW、访问撤销和原图保护。
-    - **已锁定 L1 profile 兼容（2026-12-11）**：与桌面复用 Rust 包注册表，按照片锁定版本发送渲染资源路径。Windows 真机的隔离双版本 fixture 验证了保留版本的 CLI/MCP 像素校验和一致、同一 MCP 会话切换版本后输出变化、缺包拒绝且零写入。33 MP RAW 冒烟通过，原片副本 SHA-256 一致。CLI/MCP 的主动选片与完整 Rust 运行时迁移仍待完成。
+    - **L1 profile 兼容与选片（2026-12-11）**：与桌面复用 Rust 包注册表，按照片锁定版本发送渲染资源路径。`stocks` 与 schema 枚举已启用的胶片和相纸，选片写入两者对应的版本锁。Windows 真机验证了保留版本的 CLI/MCP 像素校验和一致、同一 MCP 会话切换版本后输出变化、禁用和缺包拒绝且零写入。33 MP RAW 冒烟通过，原片副本 SHA-256 一致。完整 Rust 运行时迁移仍待完成。
     - **替换验收**：包体和启动数据支持继续迁移。移除运行时前需用完整 Rust 实现复跑同一工具、配方、已验签 L1 profile 包、跨进程租约和错误契约，再做真实 NSIS 包及安装验收。
 
   - `WP-2F-2` (`refactor/split-godfiles-and-css-tokens`)：

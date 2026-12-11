@@ -136,6 +136,7 @@ pub fn serve() -> i32 {
             if lease.is_none(){return Err("A workspace operation lease is required".into())}
             match method {
                 "rendering" => serde_json::to_value(rendering_preferences(&root)?).map_err(|e|e.to_string()),
+                "profile_stocks" => Ok(json!(packs::active_profile_stocks(&root.join("Packs"))?)),
                 "profile_roots" => {
                     let refs: Vec<PackRefInput> = serde_json::from_value(p["refs"].clone())
                         .map_err(|e| format!("Invalid profile pack references: {e}"))?;

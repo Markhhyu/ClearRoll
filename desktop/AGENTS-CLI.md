@@ -64,8 +64,12 @@ source holes; pair-hole edits remain in the window.
 A photo saved by the desktop with an L1 film or paper pin can be developed,
 analyzed, previewed and exported by both CLI and MCP. The exact installed
 version must be usable, including retained versions behind the active release.
-Missing or disabled pins produce an error before rendering. Select or re-link
-L1 stocks in the desktop stock picker.
+Missing or disabled pins produce an error before rendering. `stocks` and
+`list_stocks` include active L1 films and papers. Select one by its stock ID
+in an edit patch to pin the active version to the photograph. Use the desktop
+stock picker to re-link a photo to a newer version of the same stock ID.
+If film and paper come from the same pack, re-link both to the same version
+so the host can resolve each stock without ambiguity.
 
 ## Build and validation
 

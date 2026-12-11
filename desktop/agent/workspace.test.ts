@@ -36,6 +36,7 @@ beforeEach(() => {
   saved.adjustments.exposure = .75;
   fake.call.mockImplementation(async (method: string) => {
     if (method === 'rendering') return { recalculateEffectsAfterCrop: false, diBlueCompensation: false };
+    if (method === 'profile_stocks') return [];
     if (method === 'sidecar_load') return encodeSidecar(saved);
     if (method === 'recipes') return DEFAULT_RECIPES;
     return undefined;
@@ -51,6 +52,23 @@ beforeEach(() => {
 });
 
 describe('agent saved display mode', () => {
+  it('discovers active pack stocks and saves the selected profile version', async () => {
+    const pin = { id: 'org.example.stock', version: '2.0.0' };
+    const packed = { id: 'pack_film', name: 'Pack film', stage: 'filming', pack: pin };
+    const previous = fake.call.getMockImplementation()!;
+    fake.call.mockImplementation((method, params) => {
+      if (method === 'profile_stocks') return Promise.resolve([packed]);
+      if (method === 'profile_roots') return Promise.resolve(['D:/packs/org.example.stock/2.0.0/files']);
+      return previous(method, params);
+    });
+    const w = workspace();
+    const listed = await w.call('list_stocks', {});
+    expect(listed.body).toMatchObject({ films: expect.arrayContaining([expect.objectContaining(packed)]) });
+    await w.call('edit_image', { path, patch: { params: { filmStock: packed.id } }, preview: false });
+    expect(fake.call).toHaveBeenCalledWith('profile_roots', { refs: [pin] });
+    expect(fake.call.mock.calls.find(([method]) => method === 'sidecar_save')?.[1].value.packs).toEqual({ film: pin });
+  });
+
   it('uses the exact saved profile version for develop, preview and export', async () => {
     const pin = { id: 'org.example.stock', version: '1.0.0' };
     const roots = ['D:/packs/org.example.stock/1.0.0/files'];
@@ -81,6 +99,12 @@ describe('agent saved display mode', () => {
     await expect(workspace().call('preview_image', { path, output: 'D:/out/preview.jpg' })).rejects.toThrow(/Pinned content pack unavailable/);
     expect(fake.result.mock.calls.some(([method]) => method === 'open' || method === 'render_view' || method === 'export_frame')).toBe(false);
     expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+  });
+
+  it('refuses mixed pins that could shadow either profile in the host root list', async () => {
+    saved.packs = { film: { id: 'org.example.stock', version: '1.0.0' }, print: { id: 'org.example.stock', version: '2.0.0' } };
+    await expect(workspace().call('preview_image', { path, output: 'D:/out/preview.jpg' })).rejects.toThrow(/different versions of the same profile pack/);
+    expect(fake.result.mock.calls.some(([method]) => method === 'open' || method === 'export_frame')).toBe(false);
   });
 
   it('retains a profile pin during exposure edits and clears it when a built-in replaces the stock', async () => {

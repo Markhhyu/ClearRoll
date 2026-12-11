@@ -251,6 +251,20 @@ fn stocks_of(dir: &Path, manifest: &Value, id: &str, version: &str) -> Vec<Value
     out
 }
 
+pub(crate) fn active_profile_stocks(root: &Path) -> Result<Vec<Value>, String> {
+    let index = read_index(root)?;
+    let packs = index["packs"].as_object().ok_or("index.json: packs is not an object")?;
+    let mut stocks = Vec::new();
+    for (id, entry) in packs {
+        let Some(version) = text(entry, "active") else { continue; };
+        let Ok(manifest) = installed_manifest_if_usable(root, packs, id, version) else { continue; };
+        if text(&manifest, "kind") == Some("profile") {
+            stocks.extend(stocks_of(&root.join(id).join(version), &manifest, id, version));
+        }
+    }
+    Ok(stocks)
+}
+
 /** Active JSON payloads use the same pack identity envelope across kinds. */
 pub(super) fn active_json_payloads(root: &Path, kind: &str, filename: &str) -> Result<Vec<Value>, String> {
     let index = read_index(root)?;
