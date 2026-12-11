@@ -311,6 +311,7 @@ endif()
 
 add_executable(clearroll-inpaint-worker
     inpaint_worker_main.cpp
+    ai/sd_inpaint.cpp
     platform.cpp
     stb_impl.cpp
     ../src/core/json.cpp
@@ -324,6 +325,8 @@ target_include_directories(clearroll-inpaint-worker PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
 if(WIN32)
     target_link_libraries(clearroll-inpaint-worker PRIVATE shell32)
+else()
+    target_link_libraries(clearroll-inpaint-worker PRIVATE ${CMAKE_DL_LIBS})
 endif()
 if(SPEKTRALAB_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_link_options(clearroll-inpaint-worker PRIVATE -static-libstdc++ -static-libgcc)

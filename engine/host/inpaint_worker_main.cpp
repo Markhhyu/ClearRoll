@@ -4,8 +4,9 @@
 //   [uint32 LE hlen][uint32 LE plen][UTF-8 JSON header][optional payload]
 // Supports:
 //   - hello       -> protocol capabilities
-//   - inpaint_roi -> production `sd-cli` (GGUF / safetensors) or `--test-driver`
+//   - inpaint_roi -> Vulkan in-memory, legacy sd-cli, or the test driver
 //   - cancel / shutdown
+#include "ai/sd_inpaint.hpp"
 #include "json.hpp"
 #include "platform.hpp"
 #include "stb_image.h"
@@ -453,33 +454,30 @@ bool run_sd_cli_subprocess(const fs::path& cli_path,
 }
 
 bool run_sd_cli_driver(const fs::path& worker_dir,
-                       const spk::Json& params,
+                       const std::string& cli_utf8,
+                       const spkhost::SdInpaintRequest& request,
                        uint32_t w,
                        uint32_t h,
-                       const float* rgb_in,
-                       const uint8_t* mask,
                        std::vector<float>& out,
                        std::string& error) {
-    const std::string model_utf8 = params.at("model_path").as_string();
-    const std::string cli_utf8 = params.at("cli_path").as_string();
-    const fs::path model_path = spkhost::utf8_path(model_utf8);
-    std::error_code ec;
-    if (model_utf8.empty() || !fs::is_regular_file(model_path, ec)) {
-        error = "smart inpaint model not found: " + model_utf8;
-        return false;
-    }
-    const fs::path cli_path = find_sd_cli(cli_utf8, worker_dir, model_path);
+    const fs::path cli_path = find_sd_cli(cli_utf8, worker_dir, request.model);
     if (cli_path.empty()) {
-        error = "smart removal engine executable (sd-cli) is not configured or installed";
+        error = "The smart removal pack needs a compatible Vulkan library or sd-cli executable";
         return false;
     }
 
-    const uint32_t dw = (w >= h) ? align64(std::max<uint32_t>(512u, w)) : align64(uint32_t(double(w) / double(h) * 512.0));
-    const uint32_t dh = (h >= w) ? align64(std::max<uint32_t>(512u, h)) : align64(uint32_t(double(h) / double(w) * 512.0));
-
+    std::error_code ec;
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path tmp_dir = fs::temp_directory_path(ec) / ("clearroll-sd-" + std::to_string(stamp));
-    fs::create_directories(tmp_dir, ec);
+    const fs::path temp_root = fs::temp_directory_path(ec);
+    if (ec) {
+        error = "cannot locate a temporary directory for the legacy smart removal executable";
+        return false;
+    }
+    const fs::path tmp_dir = temp_root / ("clearroll-sd-" + std::to_string(stamp));
+    if (!fs::create_directory(tmp_dir, ec)) {
+        error = "cannot create a temporary directory for the legacy smart removal executable";
+        return false;
+    }
     struct Cleanup {
         fs::path dir;
         ~Cleanup() { std::error_code e; fs::remove_all(dir, e); }
@@ -488,74 +486,47 @@ bool run_sd_cli_driver(const fs::path& worker_dir,
     const fs::path in_png = tmp_dir / "init.png";
     const fs::path msk_png = tmp_dir / "mask.png";
     const fs::path out_png = tmp_dir / "out.png";
-
-    const auto in_u8 = resize_rgb_to_u8(rgb_in, w, h, dw, dh);
-    const auto msk_u8 = resize_mask_to_u8(mask, w, h, dw, dh);
-    if (!stbi_write_png(spkhost::path_utf8(in_png).c_str(), int(dw), int(dh), 3, in_u8.data(), int(dw * 3u)) ||
-        !stbi_write_png(spkhost::path_utf8(msk_png).c_str(), int(dw), int(dh), 1, msk_u8.data(), int(dw))) {
+    const auto dw = request.width;
+    const auto dh = request.height;
+    if (!stbi_write_png(spkhost::path_utf8(in_png).c_str(), int(dw), int(dh), 3, request.rgb.data(), int(dw * 3u)) ||
+        !stbi_write_png(spkhost::path_utf8(msk_png).c_str(), int(dw), int(dh), 1, request.mask.data(), int(dw))) {
         error = "failed writing temporary ROI PNGs for sd-cli";
         return false;
     }
 
-    const uint32_t seed = uint32_t(std::max(0.0, params.at("seed").as_double(1)));
-    const int steps = std::clamp(params.at("steps").as_int(20), 4, 80);
-    const float cfg = std::clamp(float(params.at("cfg_scale").as_double(6.5)), 1.0f, 20.0f);
-    std::string prompt = params.at("prompt").as_string();
-    if (prompt.empty()) prompt = "clean natural seamless background continuation matching surrounding lighting and texture";
-    std::string neg = params.at("negative_prompt").as_string();
-    if (neg.empty()) neg = "extra objects, people, trash, text, watermark, artifacts, seam, blurry, distorted";
-
     std::vector<std::string> args;
-    const fs::path model_dir = model_path.parent_path();
-    fs::path split_vae;
-    for (const char* cand : {"ae.safetensors", "vae.safetensors", "sdxl_vae.safetensors"}) {
-        if (fs::is_regular_file(model_dir / cand, ec)) { split_vae = model_dir / cand; break; }
-    }
-    if (!split_vae.empty()) {
-        args.push_back("--diffusion-model");
-        args.push_back(spkhost::path_utf8(model_path));
-        args.push_back("--vae");
-        args.push_back(spkhost::path_utf8(split_vae));
-        if (fs::is_regular_file(model_dir / "clip_l.safetensors", ec)) {
-            args.push_back("--clip_l");
-            args.push_back(spkhost::path_utf8(model_dir / "clip_l.safetensors"));
-        }
-        for (const auto& ent : fs::directory_iterator(model_dir, ec)) {
-            const std::string n = lower_str(spkhost::path_utf8(ent.path().filename()));
-            if (n.rfind("t5xxl", 0) == 0 && (n.ends_with(".gguf") || n.ends_with(".safetensors"))) {
-                args.push_back("--t5xxl");
-                args.push_back(spkhost::path_utf8(ent.path()));
-                break;
-            }
-        }
+    if (request.vae.empty()) {
+        args = {"-m", spkhost::path_utf8(request.model)};
     } else {
-        args.push_back("-m");
-        args.push_back(spkhost::path_utf8(model_path));
+        args = {"--diffusion-model", spkhost::path_utf8(request.model), "--vae", spkhost::path_utf8(request.vae)};
+        if (!request.clip.empty()) {
+            args.push_back("--clip_l");
+            args.push_back(spkhost::path_utf8(request.clip));
+        }
+        if (!request.t5.empty()) {
+            args.push_back("--t5xxl");
+            args.push_back(spkhost::path_utf8(request.t5));
+        }
     }
-
-    const std::string lora_utf8 = params.at("lora_path").as_string();
-    if (!lora_utf8.empty()) {
+    if (!request.lora.empty()) {
         args.push_back("--lora-model-dir");
-        args.push_back(spkhost::path_utf8(spkhost::utf8_path(lora_utf8).parent_path()));
+        args.push_back(spkhost::path_utf8(request.lora.parent_path()));
     }
 
     args.insert(args.end(), {
         "--init-img", spkhost::path_utf8(in_png),
         "--mask", spkhost::path_utf8(msk_png),
         "-o", spkhost::path_utf8(out_png),
-        "-p", prompt,
-        "-n", neg,
-        "--seed", std::to_string(seed),
-        "--steps", std::to_string(steps),
-        "--cfg-scale", std::to_string(cfg),
+        "-p", request.prompt,
+        "-n", request.negative_prompt,
+        "--seed", std::to_string(request.seed),
+        "--steps", std::to_string(request.steps),
+        "--cfg-scale", std::to_string(request.cfg),
         "--strength", "1.0",
         "-W", std::to_string(dw),
         "-H", std::to_string(dh),
     });
-
-    if (!run_sd_cli_subprocess(cli_path, args, steps, error)) {
-        return false;
-    }
+    if (!run_sd_cli_subprocess(cli_path, args, request.steps, error)) return false;
 
     int ow = 0, oh = 0, oc = 0;
     uint8_t* loaded = stbi_load(spkhost::path_utf8(out_png).c_str(), &ow, &oh, &oc, 3);
@@ -566,8 +537,80 @@ bool run_sd_cli_driver(const fs::path& worker_dir,
     }
     out = resize_u8_to_float(loaded, uint32_t(ow), uint32_t(oh), w, h);
     stbi_image_free(loaded);
+    return true;
+}
 
-    // Guarantee unmasked pixels remain bit-identical to input even inside ROI payload.
+bool run_smart_inpaint(const fs::path& worker_dir,
+                       const spk::Json& params,
+                       uint32_t w,
+                       uint32_t h,
+                       const float* rgb_in,
+                       const uint8_t* mask,
+                       std::vector<float>& out,
+                       std::string& backend,
+                       std::string& error) {
+    spkhost::SdInpaintRequest request{};
+    const std::string model_utf8 = params.at("model_path").as_string();
+    request.model = spkhost::utf8_path(model_utf8);
+    std::error_code ec;
+    if (model_utf8.empty() || !fs::is_regular_file(request.model, ec)) {
+        error = "smart inpaint model not found: " + model_utf8;
+        return false;
+    }
+    const fs::path model_dir = request.model.parent_path();
+    for (const char* name : {"ae.safetensors", "vae.safetensors", "sdxl_vae.safetensors"}) {
+        if (fs::is_regular_file(model_dir / name, ec)) {
+            request.vae = model_dir / name;
+            break;
+        }
+    }
+    if (!request.vae.empty()) {
+        if (fs::is_regular_file(model_dir / "clip_l.safetensors", ec))
+            request.clip = model_dir / "clip_l.safetensors";
+        for (const auto& entry : fs::directory_iterator(model_dir, ec)) {
+            const std::string name = lower_str(spkhost::path_utf8(entry.path().filename()));
+            if (name.starts_with("t5xxl") && (name.ends_with(".gguf") || name.ends_with(".safetensors"))) {
+                request.t5 = entry.path();
+                break;
+            }
+        }
+    }
+    request.lora = spkhost::utf8_path(params.at("lora_path").as_string());
+    request.seed = uint32_t(std::max(0.0, params.at("seed").as_double(1)));
+    request.steps = std::clamp(params.at("steps").as_int(20), 4, 80);
+    request.cfg = std::clamp(float(params.at("cfg_scale").as_double(6.5)), 1.0f, 20.0f);
+    request.prompt = params.at("prompt").as_string();
+    if (request.prompt.empty())
+        request.prompt = "clean natural seamless background continuation matching surrounding lighting and texture";
+    request.negative_prompt = params.at("negative_prompt").as_string();
+    if (request.negative_prompt.empty())
+        request.negative_prompt = "extra objects, people, trash, text, watermark, artifacts, seam, blurry, distorted";
+    request.width = (w >= h) ? align64(std::max<uint32_t>(512u, w)) : align64(uint32_t(double(w) / h * 512.0));
+    request.height = (h >= w) ? align64(std::max<uint32_t>(512u, h)) : align64(uint32_t(double(h) / w * 512.0));
+    const auto input = resize_rgb_to_u8(rgb_in, w, h, request.width, request.height);
+    const auto selection = resize_mask_to_u8(mask, w, h, request.width, request.height);
+    request.rgb = input;
+    request.mask = selection;
+
+    std::vector<uint8_t> generated;
+    const char* explicit_cli = std::getenv("CLEARROLL_SD_CLI");
+    const auto result = explicit_cli && *explicit_cli ? spkhost::SdInpaintResult::unavailable
+        : spkhost::sd_inpaint_vulkan(request, emit_progress, generated, error);
+    switch (result) {
+        case spkhost::SdInpaintResult::failed:
+            return false;
+        case spkhost::SdInpaintResult::complete:
+            out = resize_u8_to_float(generated.data(), request.width, request.height, w, h);
+            backend = "sd-worker:ggml-vulkan";
+            break;
+        case spkhost::SdInpaintResult::unavailable:
+            if (!run_sd_cli_driver(worker_dir, params.at("cli_path").as_string(), request, w, h, out, error))
+                return false;
+            backend = "sd-worker:sd-cli";
+            break;
+    }
+
+    // Preserve the original float samples wherever the mask is zero.
     const size_t pixels = size_t(w) * size_t(h);
     for (size_t i = 0; i < pixels; ++i) {
         if (mask[i] == 0) {
@@ -628,6 +671,7 @@ int main(int argc, char** argv) {
             res.set("worker", spk::Json(std::string("clearroll-inpaint-worker")));
             res.set("test_driver", spk::Json(test_driver));
             spk::Json drivers = spk::Json::array();
+            drivers.push(spk::Json(std::string("ggml-vulkan")));
             drivers.push(spk::Json(std::string("sd-cli")));
             drivers.push(spk::Json(std::string("test")));
             res.set("drivers", std::move(drivers));
@@ -669,8 +713,7 @@ int main(int argc, char** argv) {
                 ok = run_test_driver(w, h, seed, rgb_in.data(), mask, out_rgb);
                 backend_used = "sd-worker:test";
             } else {
-                ok = run_sd_cli_driver(worker_dir, params, w, h, rgb_in.data(), mask, out_rgb, error);
-                backend_used = "sd-worker:sd-cli";
+                ok = run_smart_inpaint(worker_dir, params, w, h, rgb_in.data(), mask, out_rgb, backend_used, error);
             }
             if (!ok) {
                 respond_error(id, "worker_error", error.empty() ? "smart inpaint failed" : error);
