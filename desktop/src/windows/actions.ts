@@ -2,19 +2,19 @@
 
 import { showModule } from './ModuleBar';
 import { libraryStore, setImportOpen } from '../state/library';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { platform } from '../platform';
 import { flushSave, openFolder, openPaths, sessionStore } from '../state/session';
 
 export async function openDialog() {
   if (sessionStore.getState().batchExporting) return;
-  const dir = await platform().pickFolder(tz('Open a folder of photographs', '打开照片文件夹'));
+  const dir = await platform().pickFolder(t('actions.openAFolderOfPhotographs'));
   if (dir) await openFolder(dir);
 }
 
 export async function openFilesDialog() {
   if (sessionStore.getState().batchExporting) return;
-  const files = await platform().pickFiles(tz('Open photographs', '打开照片'));
+  const files = await platform().pickFiles(t('actions.openPhotographs'));
   if (files.length) await openPaths(files);
 }
 

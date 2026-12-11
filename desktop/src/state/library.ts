@@ -51,7 +51,7 @@ import { isRawPath } from '@shared/whiteBalance';
 import { decodeXmp, encodeXmp } from '@shared/xmp';
 import { applyClip, DEFAULT_CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
 import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar, type Sidecar } from '@shared/sidecar';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 
 /** Long edge of the preview thumbnails the grid shows. */
 const THUMB_EDGE = 512;
@@ -398,14 +398,14 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
   if (paths.length === 0 || importing) return;
   importing = true;
   importCancelled = false;
-  set({ busy: tz('Importing…', '正在导入…'), progress: null, error: null, failures: [] });
+  set({ busy: t('library.importing'), progress: null, error: null, failures: [] });
   let poolWorkers = 0;
   try {
     await bootTask;
     const files = (await platform().expandPaths(paths)).filter((file) => matchesImportFormat(file.path, format));
     if (files.length === 0) {
-      set({ error: format === 'all' ? tz('No supported photos found.', '所选位置没有支持的照片。')
-        : tz(`No ${format.toUpperCase()} photos found.`, `所选位置没有 ${format.toUpperCase()} 照片。`) });
+      set({ error: format === 'all' ? t('library.noSupportedPhotosFound')
+        : t('library.noPhotosFound', { value: format.toUpperCase() }) });
       return;
     }
     const first = files[0];
@@ -417,7 +417,7 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
     const pending = catalog.entries.filter((entry) => requested.has(entry.path.toLowerCase())
       && (!entry.shooting || (!entry.thumb && !store().thumbs[entry.path])));
     const total = pending.length;
-    const progressText = (done: number) => tz(`Reading previews (${done}/${total})…`, `正在读取预览（${done}/${total}）…`);
+    const progressText = (done: number) => t('library.readingPreviews', { done, total });
     set({ catalog, busy: progressText(0), progress: { done: 0, total } });
     const wantPool = total >= IMPORT_POOL_MIN && poolPort().available();
     if (wantPool) {
@@ -783,15 +783,15 @@ export async function setEntryMetadata(
 
 export async function importCatalogXmp(path: string, source?: string): Promise<boolean> {
   try {
-    const text = source ? await platform().readXmp(source) : await platform().pickXmp(tz('Import XMP metadata', '导入 XMP 元数据'));
+    const text = source ? await platform().readXmp(source) : await platform().pickXmp(t('library.importXmpMetadata'));
     if (text === null || !store().catalog.entries.some((entry) => entry.path === path)) return false;
     const fields = decodeXmp(text);
-    if (!Object.keys(fields).length) throw new Error(tz('No supported metadata fields', '未找到受支持的元数据字段'));
+    if (!Object.keys(fields).length) throw new Error(t('library.noSupportedMetadataFields'));
     set({ catalog: updateEntries(store().catalog, [path], fields) });
     await persistEntries([path]);
     return true;
   } catch (error) {
-    set({ error: tz(`Could not import XMP: ${String(error)}`, `无法导入 XMP：${String(error)}`) });
+    set({ error: t('library.couldNotImportXmp', { value: String(error) }) });
     return false;
   }
 }
@@ -801,12 +801,12 @@ export async function exportCatalogXmp(path: string, destination?: string): Prom
   if (!entry) return false;
   try {
     const filename = entry.name.replace(/\.[^.]+$/, '') + '.xmp';
-    const target = destination ?? await platform().pickSave(tz('Export XMP metadata', '导出 XMP 元数据'), filename, 'xmp');
+    const target = destination ?? await platform().pickSave(t('library.exportXmpMetadata'), filename, 'xmp');
     if (!target) return false;
     await platform().writeXmp(target, encodeXmp(entry));
     return true;
   } catch (error) {
-    set({ error: tz(`Could not save a new XMP file: ${String(error)}`, `无法保存新 XMP 文件：${String(error)}`) });
+    set({ error: t('library.couldNotSaveANewXmpFile', { value: String(error) }) });
     return false;
   }
 }
@@ -867,21 +867,21 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
   const source = paths[paths.length - 1];
   if (paths.length < 2 || !source || store().busy) return;
   const targets = [...new Set(paths.filter((path) => path !== source))];
-  const progress = (done: number) => tz(`Syncing settings (${done}/${targets.length})…`, `正在同步设置（${done}/${targets.length}）…`);
+  const progress = (done: number) => t('library.syncingSettings', { done, value: targets.length });
   set({ busy: progress(0), error: null });
   const saved = new Map<string, string | null>();
   const failed: string[] = [];
   try {
     const rawSource = await platform().sidecarLoad(source);
     if (!rawSource) {
-      set({ error: tz('The anchor photograph has no saved edits to sync.', '最后选中的照片没有已保存的编辑可供同步。') });
+      set({ error: t('library.theAnchorPhotographHasNoSavedEdits') });
       return;
     }
     const settings = decodeSidecar(rawSource);
     const hostState = await hostPort().state().catch(() => null);
     const versions = (hostState?.phase === 'ready' ? hostState.hello.process_versions : undefined) ?? legacyProcessVersions;
     if (!canSaveSidecar(settings, versions)) {
-      set({ error: tz('Cannot sync settings from an unsupported sidecar or process version.', '无法从不支持的编辑文件或成像版本同步设置。') });
+      set({ error: t('library.cannotSyncSettingsFromAnUnsupportedSidecar') });
       return;
     }
     const clip: SettingsClip = { groups: [...DEFAULT_CLIPBOARD_GROUPS], settings, sourceName: baseName(source) };
@@ -890,7 +890,7 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
         const raw = await platform().sidecarLoad(path);
         const target = raw ? decodeSidecar(raw) : newSidecar();
         if (!canSaveSidecar(target, versions)) {
-          failed.push(`${baseName(path)} (${tz('unsupported sidecar or process version', '不支持此编辑文件或成像版本')})`);
+          failed.push(`${baseName(path)} (${t('library.unsupportedSidecarOrProcessVersion')})`);
           set({ busy: progress(index + 1) });
           continue;
         }
@@ -913,13 +913,11 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
     if (saved.size) await persistRecipeIndex(saved);
     if (failed.length) {
       const details = failed.join(' · ');
-      const message = tz(`Synced ${saved.size} of ${targets.length} photographs. Failed: ${details}`,
-        `已同步 ${saved.size}/${targets.length} 张照片。失败：${details}`);
+      const message = t('library.syncedOfPhotographsFailed', { size: saved.size, value: targets.length, details });
       set({ error: [store().error, message].filter(Boolean).join(' · ') });
     }
   } catch (error) {
-    set({ error: tz(`Could not read saved edits from ${baseName(source)} (${String(error)}).`,
-      `无法读取 ${baseName(source)} 已保存的编辑（${String(error)}）。`) });
+    set({ error: t('library.couldNotReadSavedEditsFrom', { value: baseName(source), valueNext: String(error) }) });
   } finally {
     set({ busy: null });
   }

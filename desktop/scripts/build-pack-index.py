@@ -34,7 +34,11 @@ MODEL_RUNTIME_DLLS = {
     "files/ggml-vulkan.dll",
     "files/ggml-cpu.dll",
     "files/ggml-cuda.dll",
+    "files/libstable-diffusion.so",
     "files/libggml.so",
+    "files/libggml-base.so",
+    "files/libggml-vulkan.so",
+    "files/libggml-cpu.so",
     "files/libwebp.dll",
     "files/libwebpdemux.dll",
     "files/libwebpmux.dll",
@@ -57,7 +61,7 @@ def is_model_binary(path):
         return False
     name = low[len("files/"):]
     return "/" not in name and (
-        name in SMART_CLI_NAMES or (name.startswith("ggml-cpu-") and name.endswith((".dll", ".so")))
+        name in SMART_CLI_NAMES or (name.startswith(("ggml-cpu-", "libggml-cpu-")) and name.endswith((".dll", ".so")))
     )
 ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)*")
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?")

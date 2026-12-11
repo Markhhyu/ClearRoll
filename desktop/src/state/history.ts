@@ -10,7 +10,7 @@ import type { FilmParams } from '@shared/params';
 import type { HalfFramePair } from '@shared/pair';
 import type { DecodeSettings, PackRefs, Sidecar } from '@shared/sidecar';
 import type { RetouchOp } from '@shared/retouch';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 
 export interface UndoEntry {
   noFilm?: boolean;
@@ -81,7 +81,7 @@ export function createHistoryActions<S extends HistoryState>(deps: HistoryAction
     deps.set({ undo: s.undo.slice(0, -1), redo: [...s.redo, cur] } as Partial<S>);
     lastUndoAt = 0;
     deps.restore(prev);
-    deps.status(tz(`Undo — ${deps.get().undo.length} steps left.`, `撤销 — 还剩 ${deps.get().undo.length} 步。`));
+    deps.status(t('history.undoStepsLeft', { value: deps.get().undo.length }));
   }
 
   function redo() {
@@ -106,7 +106,7 @@ export function createHistoryActions<S extends HistoryState>(deps: HistoryAction
     deps.set({ undo: s.undo.slice(0, index), redo: [...s.redo, cur, ...s.undo.slice(index + 1).reverse()] } as Partial<S>);
     lastUndoAt = 0;
     deps.restore(target);
-    deps.status(tz(`History — ${index + 1} of ${index + 1} steps applied.`, `历史 — 已应用第 ${index + 1} 步。`));
+    deps.status(t('history.stepsApplied', { step: index + 1 }));
   }
 
   return { pushUndo, undo, redo, historyJump };

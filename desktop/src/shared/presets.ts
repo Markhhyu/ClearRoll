@@ -1,3 +1,4 @@
+import type { StringKey } from './translationKeys';
 // presets.ts — a preset is a small JSON document holding the film parameters and
 // the adjustment layers of one photograph. Applying it is non-destructive: it
 // only writes the sidecar of the open photograph, exactly like an edit.
@@ -100,29 +101,23 @@ export function patchFromPreset(preset: Preset): PresetPatch {
 
 export interface BuiltinPreset {
   id: string;
-  nameEn: string;
-  nameZh: string;
-  descriptionEn: string;
-  descriptionZh: string;
+  name: StringKey;
+  description: StringKey;
   params: FilmParams;
   adjustments: Adjustments;
 }
 
 function builtinLook(
   id: string,
-  nameEn: string,
-  nameZh: string,
-  descriptionEn: string,
-  descriptionZh: string,
+  name: StringKey,
+  description: StringKey,
   patch: Partial<FilmParams>,
   adjustments: Partial<Adjustments> = {},
 ): BuiltinPreset {
   return {
     id,
-    nameEn,
-    nameZh,
-    descriptionEn,
-    descriptionZh,
+    name,
+    description,
     params: clone({ ...FILM_PARAMS_DEFAULT, ...patch }),
     adjustments: clone({ ...ADJUSTMENTS_DEFAULT, ...adjustments }),
   };
@@ -132,10 +127,8 @@ function builtinLook(
 export const BUILTIN_FILM_PRESETS: readonly BuiltinPreset[] = [
   builtinLook(
     'builtin:portra-minilab-soft',
-    'Noritsu Portrait Soft',
-    '诺日士人像柔扫',
-    'Portra 400 on Portra Endura with EDR highlight roll-off, modeled Noritsu HS-1800 minilab separation, subtle 1/8 Black Pro-Mist, and gentle scanner optics.',
-    'Portra 400 配 Portra Endura 相纸，开启 EDR 高光展宽、诺日士 HS-1800 物理建模扫描后端、1/8 黑柔与柔和扫描微柔，适合人像与日常抓拍。',
+    'presets.portraMinilabSoft.name',
+    'presets.portraMinilabSoft.description',
     {
       filmStock: 'kodak_portra_400',
       printStock: 'kodak_portra_endura',
@@ -148,10 +141,8 @@ export const BUILTIN_FILM_PRESETS: readonly BuiltinPreset[] = [
   ),
   builtinLook(
     'builtin:fuji-sp3000-airy',
-    'Fuji SP3000 Airy',
-    '富士 SP3000 通透日系',
-    'Pro 400H on Crystal Archive Type II (+1/3 EV overexposed, +0.45 print stops), modeled Frontier SP-3000 Hyper-Tone/Hyper-Sharpness backend, and 1/8 Glimmerglass.',
-    'Pro 400H 配富士 Crystal Archive 相纸，适度过曝并提升扩印亮度（+0.45 档），结合富士 Frontier SP-3000 物理建模扫描后端与 1/8 闪柔，呈现通透日系质感。',
+    'presets.fujiSp3000Airy.name',
+    'presets.fujiSp3000Airy.description',
     {
       filmStock: 'fujifilm_pro_400h',
       printStock: 'fujifilm_crystal_archive_typeii',
@@ -166,10 +157,8 @@ export const BUILTIN_FILM_PRESETS: readonly BuiltinPreset[] = [
   ),
   builtinLook(
     'builtin:gold-200-vintage',
-    'Kodak Gold Vintage Lens',
-    '柯达 Gold 暖阳老镜',
-    'Gold 200 on Portra Endura with warm yellow filter balance, gentle field curvature, spherical glow, and classic lens CA.',
-    'Gold 200 配暖黄偏置与老镜头微场曲、球差柔晕和自然色散，还原暖阳消费卷的生活感。',
+    'presets.gold200Vintage.name',
+    'presets.gold200Vintage.description',
     {
       filmStock: 'kodak_gold_200',
       printStock: 'kodak_portra_endura',
@@ -189,10 +178,8 @@ export const BUILTIN_FILM_PRESETS: readonly BuiltinPreset[] = [
   ),
   builtinLook(
     'builtin:cinestill-800t-glow',
-    'CineStill 800T Cinema Glow',
-    'CineStill 800T 电影柔光',
-    'CineStill 800T on Vision 2383 print film with physical red back-reflection halation and 1/4 Black Pro-Mist.',
-    'CineStill 800T 配 Kodak 2383 电影拷贝相纸、无防光晕红晕与 1/4 黑柔滤镜，突出夜景与逆光电影氛围。',
+    'presets.cinestill800tGlow.name',
+    'presets.cinestill800tGlow.description',
     {
       filmStock: 'cinestill_800t',
       printStock: 'kodak_2383',
@@ -203,10 +190,8 @@ export const BUILTIN_FILM_PRESETS: readonly BuiltinPreset[] = [
   ),
   builtinLook(
     'builtin:vision3-250d-cinema',
-    'Vision3 250D Cinema',
-    'Vision3 250D 电影胶片',
-    'Kodak Vision3 250D printed to 2383 cinema print stock with clean scanner optics and 1/8 Glimmerglass highlight polish.',
-    'Vision3 250D 电影负片印制到 2383 电影发行正片，结合柔和扫描光学与 1/8 闪柔高光柔化。',
+    'presets.vision3250dCinema.name',
+    'presets.vision3250dCinema.description',
     {
       filmStock: 'kodak_vision3_250d',
       printStock: 'kodak_2383',
@@ -217,10 +202,8 @@ export const BUILTIN_FILM_PRESETS: readonly BuiltinPreset[] = [
   ),
   builtinLook(
     'builtin:trix-400-darkroom',
-    'Tri-X 400 Darkroom',
-    'Tri-X 400 经典暗房',
-    'Kodak Tri-X 400 pushed +1 stop onto Ilford Multigrade IV RC paper with crisp silver-halide grain and optical glare.',
-    'Tri-X 400 迫冲 +1 档印制在 Ilford 多级黑白相纸上，配合有机银盐颗粒质感与暗房防光晕柔化。',
+    'presets.trix400Darkroom.name',
+    'presets.trix400Darkroom.description',
     {
       filmStock: 'kodak_tri_x_400',
       printStock: 'ilford_multigrade_iv_rc',

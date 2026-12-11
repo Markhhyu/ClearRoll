@@ -18,7 +18,7 @@ const railTabs = {
 } satisfies Record<ParametersTab, { panel: () => ReactNode; first: string }>;
 
 export function RightRail() {
-  const { t, tz } = useI18n();
+  const { t } = useI18n();
   const tab = useSettings((s) => s.parametersTab);
   const solo = useSettings((s) => s.railSoloMode);
   const current = railTabs[tab];
@@ -34,9 +34,9 @@ export function RightRail() {
       <div className="rail-header">
         {t('railParameters')}
         <button type="button" className="btn rail-solo" aria-pressed={solo}
-          title={tz('Keep one section open in this panel', '每个标签页只展开一个参数组')}
+          title={t('rightRail.keepOneSectionOpenInThisPanel')}
           onClick={() => settingsStore.getState().set('railSoloMode', !solo)}>
-          {tz('Solo', '独显')}
+          {t('rightRail.solo')}
         </button>
       </div>
       <SegmentedSwitch<ParametersTab>
@@ -45,10 +45,10 @@ export function RightRail() {
         value={tab}
         onChange={(v) => settingsStore.getState().set('parametersTab', v)}
         options={[
-          { value: 'preDev', label: tz('Negative', '底片准备') },
-          { value: 'film', label: tz('Film & Print', '胶片与冲印') },
-          { value: 'postDev', label: tz('Grade', '调色精修'), marked: edited, markHelp: tz('Output adjustments applied', '已应用成片调整') },
-          { value: 'masks', label: tz('Masks & Frame', '蒙版与画幅') },
+          { value: 'preDev', label: t('rightRail.negative') },
+          { value: 'film', label: t('rightRail.filmPrint') },
+          { value: 'postDev', label: t('rightRail.grade'), marked: edited, markHelp: t('rightRail.outputAdjustmentsApplied') },
+          { value: 'masks', label: t('rightRail.masksFrame') },
         ]}
       />
       <div className="hairline" />

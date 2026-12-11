@@ -19,7 +19,7 @@ interface Props {
 }
 
 export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, left, top, width, height }: Props) {
-  const { tz } = useI18n();
+  const { t } = useI18n();
   const canvas = useRef<HTMLCanvasElement>(null);
   const mode = useSession((s) => s.maskOverlayMode);
   const params = useSession((s) => s.sidecar.params);
@@ -88,7 +88,7 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
       <canvas ref={canvas} data-testid="mask-coverage" data-mode={mode} aria-hidden="true"
         width={pixelWidth} height={pixelHeight}
         style={{ position: 'absolute', left, top, width, height, pointerEvents: 'none', visibility: pixels ? 'visible' : 'hidden' }} />
-      {current && !pixels && !detectingSubject && !hidden && <div className="canvas-message" role="status">{tz('Mask preview unavailable', '蒙版预览暂不可用')}</div>}
+      {current && !pixels && !detectingSubject && !hidden && <div className="canvas-message" role="status">{t('maskCoverageOverlay.maskPreviewUnavailable')}</div>}
     </>
   );
 }

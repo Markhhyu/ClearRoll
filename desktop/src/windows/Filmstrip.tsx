@@ -14,7 +14,7 @@ import { installFrameDrag } from './frameDrag';
 import { thumbs } from '../state/thumbs';
 import { type Geometry, GEOMETRY_DEFAULT } from '@shared/geometry';
 import { thumbnailGeometryPlan } from '@shared/surfaces';
-import { t, tz } from '../i18n';
+import { t } from '../i18n';
 import { platform } from '../platform';
 import { setColorLabel, setFlag, setRating, useLibrary } from '../state/library';
 import { FILMSTRIP_FILTER_DEFAULT, type FilmstripFilter, type FrameMark, frameMatchesMark } from '@shared/filmstripFilter';
@@ -141,35 +141,35 @@ export function Filmstrip() {
         <select
           value={filter.ratingMin}
           onChange={(e) => setFilter({ ...filter, ratingMin: Number(e.target.value) as Rating })}
-          title={tz('Minimum rating', '最低星级')}
+          title={t('filmstrip.minimumRating')}
           data-testid="filmstrip-rating-filter"
         >
-          {([0, 1, 2, 3, 4, 5] as Rating[]).map((r) => <option key={r} value={r}>{r === 0 ? tz('Any', '不限') : `${r}★+`}</option>)}
+          {([0, 1, 2, 3, 4, 5] as Rating[]).map((r) => <option key={r} value={r}>{r === 0 ? t('filmstrip.any') : `${r}★+`}</option>)}
         </select>
         <select
           value={filter.flag}
           onChange={(e) => setFilter({ ...filter, flag: e.target.value as Flag | 'all' })}
-          title={tz('Flag', '旗标')}
+          title={t('filmstrip.flag')}
           data-testid="filmstrip-flag-filter"
         >
-          <option value="all">{tz('Any flag', '旗标不限')}</option>
-          <option value="pick">{tz('Pick', '保留')}</option>
-          <option value="reject">{tz('Reject', '废弃')}</option>
-          <option value="none">{tz('Unflagged', '无旗标')}</option>
+          <option value="all">{t('filmstrip.anyFlag')}</option>
+          <option value="pick">{t('filmstrip.pick')}</option>
+          <option value="reject">{t('filmstrip.reject')}</option>
+          <option value="none">{t('filmstrip.unflagged')}</option>
         </select>
         <select
           value={filter.label}
           onChange={(e) => setFilter({ ...filter, label: e.target.value as ColorLabel | 'all' })}
-          title={tz('Colour label', '颜色标签')}
+          title={t('filmstrip.colourLabel')}
           data-testid="filmstrip-label-filter"
         >
-          <option value="all">{tz('Any label', '颜色不限')}</option>
-          <option value="red">{tz('Red', '红')}</option>
-          <option value="yellow">{tz('Yellow', '黄')}</option>
-          <option value="green">{tz('Green', '绿')}</option>
-          <option value="blue">{tz('Blue', '蓝')}</option>
-          <option value="purple">{tz('Purple', '紫')}</option>
-          <option value="none">{tz('No label', '无颜色')}</option>
+          <option value="all">{t('filmstrip.anyLabel')}</option>
+          <option value="red">{t('curveRed')}</option>
+          <option value="yellow">{t('leftRail.yellow')}</option>
+          <option value="green">{t('curveGreen')}</option>
+          <option value="blue">{t('curveBlue')}</option>
+          <option value="purple">{t('filmstrip.purple')}</option>
+          <option value="none">{t('filmstrip.noLabel')}</option>
         </select>
       </div>
       <button className="strip-chevron" onClick={() => selectRelative(-1)} disabled={batch} aria-label="Previous">
@@ -181,7 +181,7 @@ export function Filmstrip() {
         {range.start > 0 && <div style={{ flex: 'none', width: Math.max(0, (offsets[range.start] ?? 0) - CELL_GAP) }} />}
 
         {frames.length === 0 && <span className="caption">{t('statusEmptyFilmstrip').replace('⌘O', 'Ctrl+O')}</span>}
-        {frames.length > 0 && shown.length === 0 && <span className="caption">{tz('No frames match the filmstrip filter.', '没有符合胶片条筛选的照片。')}</span>}
+        {frames.length > 0 && shown.length === 0 && <span className="caption">{t('filmstrip.noFramesMatchTheFilmstripFilter')}</span>}
         {visible.map((f) => {
           const active = f.path === selection;
           const marked = picked.includes(f.path);
@@ -233,34 +233,34 @@ function FilmstripMenu({ path, targets }: { path: string; targets: string[] }) {
     <ContextMenu.Portal>
       <ContextMenu.Content className="menu photo-context-menu filmstrip-menu" data-testid="filmstrip-menu" sideOffset={4}
         onKeyDown={(event) => event.stopPropagation()}>
-        <ContextMenu.Group className="menu-row filmstrip-mark-row" aria-label={tz('Rating', '星级')}>
+        <ContextMenu.Group className="menu-row filmstrip-mark-row" aria-label={t('filmstrip.rating')}>
           {([1, 2, 3, 4, 5] as Rating[]).map((r) => (
-            <ContextMenu.Item key={r} className="filmstrip-mark" aria-label={tz(`${r} star${r > 1 ? 's' : ''}`, `${r} 星`)}
+            <ContextMenu.Item key={r} className="filmstrip-mark" aria-label={t(r > 1 ? 'filmstrip.stars' : 'filmstrip.oneStar', { rating: r })}
               data-testid={`filmstrip-rating-${r}`} onSelect={() => { void setRating(r, targets); }}>{'★'.repeat(r)}</ContextMenu.Item>
           ))}
-          <ContextMenu.Item className="filmstrip-mark" aria-label={tz('Clear rating', '清除星级')}
+          <ContextMenu.Item className="filmstrip-mark" aria-label={t('filmstrip.clearRating')}
             data-testid="filmstrip-rating-0" onSelect={() => { void setRating(0, targets); }}>0</ContextMenu.Item>
         </ContextMenu.Group>
-        <ContextMenu.Group className="menu-row filmstrip-mark-row" aria-label={tz('Flag', '旗标')}>
+        <ContextMenu.Group className="menu-row filmstrip-mark-row" aria-label={t('filmstrip.flag')}>
           {( ['pick', 'reject', 'none'] as Flag[]).map((f) => (
             <ContextMenu.Item key={f} className={'filmstrip-mark' + (f === 'pick' ? ' is-pick' : f === 'reject' ? ' is-reject' : '')}
               data-testid={`filmstrip-flag-${f}`} onSelect={() => { void setFlag(f, targets); }}>
-              {f === 'pick' ? tz('Pick', '保留') : f === 'reject' ? tz('Reject', '废弃') : tz('Unflag', '无旗标')}
+              {f === 'pick' ? t('filmstrip.pick') : f === 'reject' ? t('filmstrip.reject') : t('filmstrip.unflag')}
             </ContextMenu.Item>
           ))}
         </ContextMenu.Group>
-        <ContextMenu.Group className="menu-row filmstrip-mark-row" aria-label={tz('Colour label', '颜色标签')}>
+        <ContextMenu.Group className="menu-row filmstrip-mark-row" aria-label={t('filmstrip.colourLabel')}>
           {( ['red', 'yellow', 'green', 'blue', 'purple', 'none'] as ColorLabel[]).map((c) => (
             <ContextMenu.Item key={c} className={'filmstrip-mark filmstrip-swatch' + (c === 'none' ? ' is-none' : ` is-${c}`)}
-              aria-label={c === 'none' ? tz('No label', '无颜色') : tz(c, { red: '红', yellow: '黄', green: '绿', blue: '蓝', purple: '紫' }[c])}
+              aria-label={t(c === 'none' ? 'filmstrip.noLabel' : `filmstrip.color.${c}`)}
               data-testid={`filmstrip-label-${c}`} onSelect={() => { void setColorLabel(c, targets); }} />
           ))}
         </ContextMenu.Group>
         <ContextMenu.Separator className="menu-sep" />
         <ContextMenu.Item className="menu-item" onSelect={() => { void removeFrames(targets); }}>
-          {targets.length > 1 ? tz(`Remove ${targets.length} photos from the roll`, `从工作台移除 ${targets.length} 张照片`) : tz('Remove from the roll', '从工作台移除')}
+          {targets.length > 1 ? t('filmstrip.removePhotosFromTheRoll', { value: targets.length }) : t('filmstrip.removeFromTheRoll')}
         </ContextMenu.Item>
-        <ContextMenu.Item className="menu-item" onSelect={() => { void platform().reveal(path); }}>{tz('Show in folder', '在文件夹中显示')}</ContextMenu.Item>
+        <ContextMenu.Item className="menu-item" onSelect={() => { void platform().reveal(path); }}>{t('exportPage.showInFolder')}</ContextMenu.Item>
       </ContextMenu.Content>
     </ContextMenu.Portal>
   );

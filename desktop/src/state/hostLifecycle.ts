@@ -1,6 +1,6 @@
 import type { HelloResult, HostState } from '@shared/protocol';
 import { featureGate } from '@shared/params';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { platform } from '../platform';
 import { hostPort } from '../ports/host';
 import { settingsStore } from './settings';
@@ -41,7 +41,7 @@ export function createHostLifecycle({
         retouchProgress: null,
         retouchActiveProgressId: null,
         subjectDetecting: false,
-        hostState: { phase: 'failed', reason: st.hello.backend.error || tz('The engine has no GPU device to render on.', '引擎没有可用于渲染的 GPU 设备。'), detail: st.hello.build_info },
+        hostState: { phase: 'failed', reason: st.hello.backend.error || t('hostLifecycle.theEngineHasNoGpuDeviceTo'), detail: st.hello.build_info },
       });
       return;
     }
@@ -71,7 +71,7 @@ export function createHostLifecycle({
         retouchBusy: false,
         retouchProgress: null,
         retouchActiveProgressId: null,
-        status: st.phase === 'failed' ? st.reason : tz('Restarting the engine…', '正在重启引擎…'),
+        status: st.phase === 'failed' ? st.reason : t('hostLifecycle.restartingTheEngine'),
       });
       resetSentParams();
     }
@@ -90,7 +90,7 @@ export function createHostLifecycle({
       if (stateEvents === 0) takeHostState(initial);
       platform().log('info', `session: startup host state ${get().hostState.phase}`);
     } catch (error) {
-      const reason = `${tz('Could not connect to the engine', '无法连接引擎')}: ${String(error)}`;
+      const reason = `${t('hostLifecycle.couldNotConnectToTheEngine')}: ${String(error)}`;
       if (stateEvents === 0) takeHostState({ phase: 'failed', reason });
       platform().log('error', reason);
     }
