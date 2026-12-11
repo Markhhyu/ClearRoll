@@ -32,7 +32,6 @@
 // Windows target, so on macOS rustup's proxies are put first on PATH.
 
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -215,15 +214,6 @@ function stage() {
     const src = join(t.hostDir, name);
     if (shouldStageHostDll(name, { bundleOnnx }) && statSync(src).isFile()) cpSync(src, join(staging, name));
   }
-  // The user command needs no separately installed Node/npm. The same native
-  // app provides the locked sidecar service used by the GUI and by the CLI.
-  // A Windows installer built elsewhere carries Windows' node.exe, not this machine's node.
-  const agentArgs = [join(here, 'build-agent.mjs'), staging, '--runtime'];
-  if (which === 'windows' && !onWindows) {
-    env.CLEARROLL_NODE_RUNTIME = envFirst('CLEARROLL_NODE_RUNTIME', 'SPEKTRALAB_NODE_RUNTIME') ?? windowsNode();
-    agentArgs.push('--target=win32');
-  }
-  execFileSync(process.execPath, agentArgs, { stdio: 'inherit', windowsHide: true, env });
   if (which === 'windows') {
     // The DirectML onnxruntime.dll imports MSVCP140, MSVCP140_1, VCRUNTIME140,
     // VCRUNTIME140_1 and DirectML.dll. DirectML.dll is already beside it. On
@@ -246,9 +236,13 @@ function stage() {
   const resources = {
     'host-staging/engine': 'host/engine',
     'host-staging/licenses': 'host/licenses',
-    'host-staging/agents': 'agents',
     [`host-staging/${smartWorkerName}`]: `host/${smartWorkerName}`,
   };
+  if (which === 'windows') {
+    const alias = 'clearroll-cli.cmd';
+    writeFileSync(join(staging, alias), '@echo off\r\nsetlocal DisableDelayedExpansion\r\n"%~dp0clearroll-cli.exe" %*\r\n');
+    resources['host-staging/' + alias] = alias;
+  }
   for (const name of readdirSync(staging)) {
     const path = join(staging, name);
     if (!name.toLowerCase().endsWith('.dll') || !statSync(path).isFile()) continue;
@@ -264,22 +258,6 @@ function stage() {
   const confPath = join(tauriDir, 'tauri.bundle.json');
   writeFileSync(confPath, JSON.stringify(conf, null, 2));
   return confPath;
-}
-
-/** Node v24.23.0's win-x64 node.exe for the bundled CLI, cached in desktop/.cache/ and checked
- * against the SHA-256 nodejs.org publishes (build-agent.mjs checks it again). */
-function windowsNode() {
-  const url = 'https://nodejs.org/dist/v24.23.0/win-x64/node.exe';
-  const sha256 = '1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25';
-  const file = join(desktop, '.cache', 'node-v24.23.0-win-x64', 'node.exe');
-  const ok = () => existsSync(file) && createHash('sha256').update(readFileSync(file)).digest('hex') === sha256;
-  if (!ok()) {
-    mkdirSync(dirname(file), { recursive: true });
-    console.log(`package: fetching ${url}`);
-    execFileSync('curl', ['-fsSL', '--retry', '3', '-o', file, url], { stdio: 'inherit' });
-    if (!ok()) { rmSync(file, { force: true }); die(`${url} did not match its published SHA-256`); }
-  }
-  return file;
 }
 
 function collect() {

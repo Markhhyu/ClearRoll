@@ -611,6 +611,9 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             diagnostics::initialize(&handle)?;
+            if let Err(err) = agent_files::refresh_managed_cli() {
+                log::warn!(target: "agent", "Could not update the installed CLI wrapper: {err}");
+            }
             let prev_hook = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
                 let loc = info

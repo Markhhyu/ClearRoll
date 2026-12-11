@@ -120,6 +120,9 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
             for prefix in ('CLEARROLL', 'SPEKTRALAB'):
                 for suffix in ('AGENT_HOST', 'AGENT_RESOURCES', 'HOST_DIR'):
                     env.pop(f'{prefix}_{suffix}', None)
+            if os.name == 'nt':
+                windows = Path(env.get('SystemRoot', r'C:\Windows'))
+                env['PATH'] = os.pathsep.join((str(windows/'System32'), str(windows)))
             cmd=[str(launcher)]
         else:
             env.update(CLEARROLL_AGENT_HOST=str(host),CLEARROLL_AGENT_RESOURCES=str(resources))
@@ -130,7 +133,7 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
         assert cli('status')['enabled'] is False
         assert cli('schema',code=2)['refused']
         with (root/'stderr.log').open('w',encoding='utf-8') as log:
-            m=Lines(cmd+['mcp'],env,log)
+            m=Lines(cmd+(['--mcp'] if launcher else ['mcp']),env,log)
             try:
                 assert m.send('initialize',{'protocolVersion':'2025-06-18'},True)['result']['capabilities']['tools']=={}
                 assert len(m.send('tools/list',rpc=True)['result']['tools'])==14

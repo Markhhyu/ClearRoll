@@ -83,23 +83,20 @@ fn legacy_installed_path() -> Result<PathBuf, String> {
     let home = std::env::var_os(if cfg!(windows) {"USERPROFILE"} else {"HOME"}).ok_or("Home directory unavailable")?;
     Ok(PathBuf::from(home).join(".local/bin").join(if cfg!(windows) {"spektralab.cmd"} else {"spektralab"}))
 }
-fn runtime() -> Result<(PathBuf, PathBuf), String> {
+fn launcher() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = exe.parent().ok_or("Application directory unavailable")?;
-    let dir = root.join("agents");
-    #[cfg(target_os="linux")] let dir = if dir.is_dir() { dir } else {
-        let prefix=std::env::var_os("APPDIR").map(PathBuf::from).unwrap_or_else(||PathBuf::from("/"));
-        ["clearroll","ClearRoll","app.clearroll.desktop","spektralab","SpektraLab","app.spektralab.desktop"].iter().map(|name|prefix.join("usr/lib").join(name).join("agents"))
-            .find(|p|p.is_dir()).unwrap_or(dir)
-    };
-    Ok((dir.join(if cfg!(windows) {"node.exe"} else {"node"}), dir.join("agent.mjs")))
+    Ok(root.join(if cfg!(windows) { "clearroll-cli.exe" } else { "clearroll-cli" }))
 }
+
 pub fn status(root: &Path) -> Result<Value, String> {
-    let (node, script) = runtime()?;
+    let cli = launcher()?;
     let installed = installed_path()?;
-    Ok(json!({"enabled":enabled(root),"runtime_available":node.is_file()&&script.is_file(),
-        "executable":installed,"command":format!("\"{}\" \"{}\"",node.display(),script.display()),
-        "mcp_config":{"mcpServers":{"clearroll":{"command":node,"args":[script,"mcp"]}}}}))
+    Ok(json!({
+        "enabled": enabled(root), "runtime_available": cli.is_file(),
+        "executable": installed, "command": format!("\"{}\"", cli.display()),
+        "mcp_config": {"mcpServers": {"clearroll": {"command": cli, "args": ["--mcp"]}}}
+    }))
 }
 #[tauri::command]
 pub fn agent_access_get(app: AppHandle) -> Result<Value, String> { status(&crate::resolve_app_data_dir(&app)?) }
@@ -114,15 +111,57 @@ const LEGACY_MARKER: &str = "SpektraLab managed CLI wrapper";
 fn is_managed_wrapper(text: &str) -> bool {
     text.contains(MARKER) || text.contains(LEGACY_MARKER)
 }
+fn write_wrapper(target: &Path, cli: &Path) -> Result<(), String> {
+    let path = cli.to_string_lossy();
+    let text = if cfg!(windows) {
+        format!("@echo off\r\nsetlocal DisableDelayedExpansion\r\nrem {MARKER}\r\n\"{}\" %*\r\n", path.replace('%', "%%"))
+    } else {
+        format!("#!/bin/sh\n# {MARKER}\nexec '{}' \"$@\"\n", path.replace('\'', "'\\''"))
+    };
+    files::write_atomic(target, text.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(target, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn refresh_managed_cli() -> Result<(), String> {
+    let cli = launcher()?;
+    if !cli.is_file() {
+        return Ok(());
+    }
+    let target = installed_path()?;
+    let current = match fs::read_to_string(&target) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.to_string()),
+    };
+    let former_script = cli.with_file_name("agents").join("agent.mjs");
+    let path = former_script.to_string_lossy();
+    let from_this_install = if cfg!(windows) {
+        current.to_lowercase().contains(&path.replace('%', "%%").to_lowercase())
+    } else {
+        current.contains(&path.replace('\'', "'\\''"))
+    };
+    if is_managed_wrapper(&current) && from_this_install {
+        write_wrapper(&target, &cli)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn agent_cli_install() -> Result<String,String> {
-    let (node,script)=runtime()?; if !node.is_file()||!script.is_file(){return Err("This build does not include the agent runtime.".into())}
-    let target=installed_path()?;
-    if target.exists()&&!is_managed_wrapper(&fs::read_to_string(&target).map_err(|e|e.to_string())?){return Err("The command path contains another program; it was left unchanged.".into())}
-    let text=if cfg!(windows){format!("@echo off\r\nsetlocal DisableDelayedExpansion\r\nrem {MARKER}\r\n\"{}\" \"{}\" %*\r\n",node.display().to_string().replace('%',"%%"),script.display().to_string().replace('%',"%%"))}
-        else {format!("#!/bin/sh\n# {MARKER}\nexec '{}' '{}' \"$@\"\n",node.display().to_string().replace('\'',"'\\''"),script.display().to_string().replace('\'',"'\\''"))};
-    files::write_atomic(&target,text.as_bytes())?;
-    #[cfg(unix)] {use std::os::unix::fs::PermissionsExt; fs::set_permissions(&target,fs::Permissions::from_mode(0o755)).map_err(|e|e.to_string())?;}
+    let cli = launcher()?;
+    if !cli.is_file() {
+        return Err("This build does not include the agent runtime.".into());
+    }
+    let target = installed_path()?;
+    if target.exists() && !is_managed_wrapper(&fs::read_to_string(&target).map_err(|e| e.to_string())?) {
+        return Err("The command path contains another program; it was left unchanged.".into());
+    }
+    write_wrapper(&target, &cli)?;
     Ok(target.display().to_string())
 }
 #[tauri::command]

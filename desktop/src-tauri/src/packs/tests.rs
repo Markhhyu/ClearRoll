@@ -38,7 +38,7 @@ use zip::write::SimpleFileOptions;
 const VALID_PRESET: &[u8] =
     br#"{"schemaVersion":1,"kind":"edit","name":"Valid look","params":{}}"#;
 
-fn valid_profile(stock: &str) -> Vec<u8> {
+pub(super) fn valid_profile(stock: &str) -> Vec<u8> {
     let mut value: Value = serde_json::from_slice(include_bytes!(
         "../../../../engine/resources/profiles/kodak_gold_200.json"
     )).unwrap();
@@ -80,7 +80,7 @@ fn pack_zip(payload: &[u8], declared_hash: Option<String>) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
-fn profile_zip(id: &str, rel: &str, payload: &[u8]) -> Vec<u8> {
+pub(super) fn profile_zip(id: &str, rel: &str, payload: &[u8]) -> Vec<u8> {
     let manifest = json!({
         "schemaVersion": 1, "id": id, "name": "Profile pack", "version": "1.0.0",
         "kind": "profile", "app": ">=3 <4", "license": "CC0-1.0",

@@ -5,8 +5,7 @@
     ],
     "resources": {
       "host-staging/engine": "host/engine",
-      "host-staging/licenses": "host/licenses",
-      "host-staging/agents": "agents"
+      "host-staging/licenses": "host/licenses"
     },
     "windows": {
       "nsis": {

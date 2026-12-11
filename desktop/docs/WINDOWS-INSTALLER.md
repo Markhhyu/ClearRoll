@@ -107,7 +107,6 @@ The same script runs natively on Windows when the toolchain is MinGW rather than
 ```powershell
 $env:PATH = "$env:USERPROFILE\.cargo\bin;C:\Program Files (x86)\NSIS;" + $env:PATH
 $env:CLEARROLL_WIN_TOOLCHAIN = 'gnu'                                    # otherwise it asks for MSVC (legacy: SPEKTRALAB_WIN_TOOLCHAIN)
-$env:CLEARROLL_NODE_RUNTIME = '...\node-v24.23.0-win-x64\node.exe'      # build-agent verifies this exact version (legacy: SPEKTRALAB_NODE_RUNTIME)
 npm run package:win -- --host-dir ..\build\host-win-x64
 ```
 
@@ -238,7 +237,7 @@ larger).
 I=release/windows/ClearRoll-2.3.0-x64-setup.exe  # replace 2.3.0 with the tested version
 file "$I"                                # PE32 ... Nullsoft Installer self-extracting archive
 7zz l "$I"                               # Type = Nsis; spektralab.exe, spektralab-host.exe,
-                                         # WebView2Loader.dll, host/engine/**, agents/node.exe
+                                         # WebView2Loader.dll, host/engine/**, clearroll-cli.exe
 7zz x -oout "$I" && file out/spektralab.exe          # PE32+ executable (GUI) x86-64
 x86_64-w64-mingw32-objdump -p out/spektralab.exe | grep 'DLL Name'   # system DLLs + WebView2Loader.dll
 x86_64-w64-mingw32-objdump -p out/spektralab-host.exe | grep 'DLL Name'  # system DLLs only

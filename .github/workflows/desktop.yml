@@ -659,6 +659,15 @@ jobs:
           if (-not $app) { throw "the app exe is not installed" }
           if (-not $hostExe) { throw "clearroll-host.exe is not installed" }
           if (-not $engine) { throw "the engine resources are not installed" }
+          $cli = Join-Path $app.DirectoryName 'clearroll-cli.exe'
+          if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) { throw "the native CLI is not installed" }
+          if (-not (Test-Path -LiteralPath (Join-Path $app.DirectoryName 'clearroll-cli.cmd') -PathType Leaf)) { throw "the CLI alias is not installed" }
+          if (Test-Path -LiteralPath (Join-Path $app.DirectoryName 'agents')) { throw "the legacy agent runtime is still in the installer" }
+          $status = & $cli status | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $status.runtime_available -or $status.mcp_config.mcpServers.clearroll.args[0] -cne '--mcp') { throw "installed native CLI status failed" }
+          $request = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+          $tools = $request | & $cli --mcp | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $tools.result.tools.Count -ne 14) { throw "installed native MCP tool discovery failed" }
           "app:    $($app.FullName)"
           "host:   $($hostExe.FullName)"
           "engine: $($engine.FullName)"
