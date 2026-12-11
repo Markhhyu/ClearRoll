@@ -11,6 +11,12 @@
 #include <zlib.h>
 #include <avif/avif.h>
 #include <jxl/decode.h>
+#include <OpenEXR/ImfBytesAttribute.h>
+#include <OpenEXR/ImfChannelList.h>
+#include <OpenEXR/ImfFrameBuffer.h>
+#include <OpenEXR/ImfHeader.h>
+#include <OpenEXR/ImfInputFile.h>
+#include <OpenEXR/ImfStandardAttributes.h>
 #include <webp/decode.h>
 #include <webp/mux.h>
 #include <algorithm>
@@ -139,6 +145,58 @@ static void png16_roundtrip(const std::filesystem::path& dir, const std::vector<
             if (transparent) require(decoded.get()[p * 4 + 3] == uint16_t(alpha[p]) * 257, "PNG16 alpha code changed");
         }
     }
+}
+
+static void exr_roundtrip(const std::filesystem::path& dir, const std::filesystem::path& resources,
+                          const std::string& space, const spkhost::Exif& exif) {
+    const uint32_t w = 13, h = 11;
+    std::vector<float> rgb(size_t(w) * h * 3), restored(rgb.size());
+    for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = float(int(i % 193) - 45) / 17.0f;
+    spkhost::ExrColor color;
+    std::string error;
+    require(spkhost::exr_color_for(space, resources, color, error), "OpenEXR color encoding");
+    const auto path = dir / "linear.exr";
+    auto* file = spkhost::open_file(path, "wb");
+    require(file, "OpenEXR output file");
+    const bool encoded = spkhost::encode_exr_file(file, rgb.data(), w, h, color, error, &exif);
+    require(std::fclose(file) == 0 && encoded, "OpenEXR write failed");
+
+    std::vector<uint8_t> bytes;
+    require(spkhost::read_file(path, bytes, error) && bytes.size() > 8 &&
+            !std::memcmp(bytes.data(), "\x76\x2f\x31\x01", 4), "OpenEXR magic");
+    Imf::InputFile decoder(spkhost::path_utf8(path).c_str());
+    const auto& header = decoder.header();
+    const auto& range = header.dataWindow();
+    require(range.min.x == 0 && range.min.y == 0 && range.max.x == int(w - 1) && range.max.y == int(h - 1),
+            "OpenEXR dimensions");
+    require(Imf::hasChromaticities(header) && header.compression() == Imf::ZIP_COMPRESSION, "OpenEXR color metadata or compression");
+    const auto& xy = Imf::chromaticities(header);
+    require(xy.red.x == color.xy[0] && xy.green.y == color.xy[3] && xy.blue.x == color.xy[4] &&
+            xy.white.x == color.xy[6] && xy.white.y == color.xy[7], "OpenEXR chromaticities drift");
+    const auto* icc = header.findTypedAttribute<Imf::BytesAttribute>("iccProfile");
+    const auto* camera = header.findTypedAttribute<Imf::BytesAttribute>("exif");
+    require(icc && icc->size() == color.icc.size() && std::equal(color.icc.begin(), color.icc.end(), &icc->data()[0]),
+            "OpenEXR ICC changed");
+    auto profile = cmsOpenProfileFromMem(color.icc.data(), cmsUInt32Number(color.icc.size()));
+    require(profile, "OpenEXR ICC unreadable");
+    const auto* trc = static_cast<const cmsToneCurve*>(cmsReadTag(profile, cmsSigRedTRCTag));
+    const bool linear_icc = trc && cmsIsToneCurveLinear(trc);
+    cmsCloseProfile(profile);
+    require(linear_icc, "OpenEXR ICC transfer must be linear");
+    const auto expected_exif = spkhost::exif_block(exif, w, h);
+    require(camera && camera->size() == expected_exif.size() &&
+            std::equal(expected_exif.begin(), expected_exif.end(), &camera->data()[0]), "OpenEXR EXIF changed");
+    Imf::FrameBuffer frame;
+    const char* names[] = {"R", "G", "B"};
+    for (size_t c = 0; c < 3; ++c) {
+        const auto* channel = header.channels().findChannel(names[c]);
+        require(channel && channel->type == Imf::FLOAT, "OpenEXR must have 32-bit float RGB channels");
+        frame.insert(names[c], Imf::Slice(Imf::FLOAT, reinterpret_cast<char*>(restored.data() + c),
+                                          3 * sizeof(float), size_t(w) * 3 * sizeof(float)));
+    }
+    decoder.setFrameBuffer(frame);
+    decoder.readPixels(0, int(h) - 1);
+    require(restored == rgb, "OpenEXR roundtrip clipped or quantized signed and over-white float samples");
 }
 
 static void jxl_roundtrip(const std::vector<uint8_t>& icc, const spkhost::Exif& exif) {
@@ -705,6 +763,7 @@ int main(int argc, char** argv) {
             webp_roundtrip(dir, icc, exif);
             avif_roundtrip(icc, exif);
             jxl_roundtrip(icc, exif);
+            exr_roundtrip(dir, spkhost::utf8_path(argv[1]), space, exif);
             tiff_streaming(dir, icc, exif);
             tiff_options(dir, icc, exif);
             for (int q : {50, 80, 90, 91, 95, 96, 97, 98, 99, 100}) {

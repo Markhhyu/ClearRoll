@@ -24,6 +24,7 @@ pub(super) fn run(
     };
     let recipe = selected.ok_or_else(|| Failure::refused("No export recipe with that name"))?;
     let di = recipe["format"] == "di";
+    let exr = recipe["format"] == "exr";
     if di && edit["noFilm"] == true {
         return Err(Failure::failed(
             "Enable film simulation before exporting a Digital Intermediate.",
@@ -62,15 +63,19 @@ pub(super) fn run(
         None
     };
     let (dir, stem) = target(task.path, recipe, args, &params, &stock_name, date_taken)?;
-    let instant = export_effects::instant(
-        recipe,
-        raw,
-        &params["filmStock"],
-        stock_name("filmStock"),
-        primary,
-    )?;
+    let instant = if exr {
+        None
+    } else {
+        export_effects::instant(
+            recipe,
+            raw,
+            &params["filmStock"],
+            stock_name("filmStock"),
+            primary,
+        )?
+    };
     let watermark = &recipe["watermark"];
-    if !di
+    if !di && !exr
         && watermark["text"]
             .as_str()
             .is_some_and(|text| !text.is_empty())
@@ -93,6 +98,7 @@ pub(super) fn run(
         Some("webp") => ("webp", "webp"),
         Some("avif") => ("avif", "avif"),
         Some("jxl") => ("jxl", "jxl"),
+        Some("exr") => ("exr", "exr"),
         Some("png") => (
             if recipe["bitDepth"] == 16 {
                 "png16"
@@ -152,6 +158,7 @@ pub(super) fn run(
         "webp" => Some("WebP"),
         "avif" => Some("AVIF"),
         "jxl" => Some("JPEG XL"),
+        "exr" => Some("OpenEXR"),
         _ => None,
     };
     if let Some(label) = label {

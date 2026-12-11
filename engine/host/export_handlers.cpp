@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -289,7 +290,10 @@ ExportPrepared parse_export_request(HostContext& host, const Request& q, bool ha
         throw HostError{"bad_request", "no_film is unavailable for a half-frame pair"};
     prep.req.output_channels = 3;
     prep.req.rgba16 = prep.cineon || prep.format == "tiff16" || prep.format == "png16" || prep.format == "avif" || prep.format == "jxl";
-    prep.req.proof_bit_depth = prep.format == "avif" ? 12 : 0;
+    prep.req.linear_output = !prep.cineon && prep.format == "exr";
+    prep.req.proof_bit_depth = prep.req.linear_output ? 32 : (!prep.cineon && prep.format == "avif" ? 12 : 0);
+    if (prep.req.linear_output && (prep.instant_frame_active || prep.watermark_active))
+        throw HostError{"bad_request", "OpenEXR requires the instant frame and watermark to be disabled"};
     prep.local_layers = local_layers_or_throw(q.params);
     if (prep.cineon && !prep.local_layers.empty())
         throw HostError{"bad_request", "local adjustments are unavailable for a Digital Intermediate export"};
@@ -325,10 +329,14 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
     auto& v = job.v;
     std::string error;
     std::vector<uint8_t> icc;
-    if (!icc_for(prep.cineon ? "sRGB" : prep.req.target_space, host.resources, icc, error))
-        throw HostError{"io_error", error};
+    ExrColor exr_color;
+    const bool has_profile = prep.req.linear_output
+        ? exr_color_for(prep.req.target_space, host.resources, exr_color, error)
+        : icc_for(prep.cineon ? "sRGB" : prep.req.target_space, host.resources, icc, error);
+    if (!has_profile) throw HostError{"io_error", error};
     const auto exif = exif_of(job.metadata);
-    if (v.pixels.size() != size_t(v.width) * v.height * (prep.req.rgba16 ? 6 : 3))
+    const size_t rgb_bytes = prep.req.linear_output ? 3 * sizeof(float) : (prep.req.rgba16 ? 6 : 3);
+    if (v.pixels.size() != size_t(v.width) * v.height * rgb_bytes)
         throw HostError{"internal", "GPU export returned invalid RGB size"};
     LocalPassTiming export_local;
     if (!prep.local_layers.empty()) {
@@ -342,9 +350,20 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
                 src.width = job.subject_source_w;
                 src.height = job.subject_source_h;
             }
-            grade_rgb_pixels(job.local_transform, prep.local_layers, v.width, v.height,
-                             prep.req.rgba16, v.pixels, job.mask_key,
-                             src.rgb ? &src : nullptr, &export_local);
+            if (prep.req.linear_output) {
+                std::vector<float> linear(v.pixels.size() / sizeof(float));
+                std::memcpy(linear.data(), v.pixels.data(), v.pixels.size());
+                spkhost::LocalGradeTiming timing;
+                spkhost::apply_local_layers(linear.data(), v.width, v.height, prep.local_layers,
+                    job.mask_key, src.rgb ? &src : nullptr, &timing);
+                std::memcpy(v.pixels.data(), linear.data(), v.pixels.size());
+                export_local.mask_ms = timing.mask_ms;
+                export_local.grade_ms = timing.grade_ms;
+            } else {
+                grade_rgb_pixels(job.local_transform, prep.local_layers, v.width, v.height,
+                                 prep.req.rgba16, v.pixels, job.mask_key,
+                                 src.rgb ? &src : nullptr, &export_local);
+            }
         }
     }
     if (prep.instant_frame_active) {
@@ -404,6 +423,8 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
             corner_alpha.empty() ? nullptr : corner_alpha.data());
         else if (prep.format == "png16") encoded = encode_png16_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
             corner_alpha.empty() ? nullptr : corner_alpha.data());
+        else if (prep.req.linear_output)
+            encoded = encode_exr_file(file, v.pixels.data(), v.width, v.height, exr_color, why, &exif);
         else if (prep.format == "jxl") encoded = encode_jxl_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
             corner_alpha.empty() ? nullptr : corner_alpha.data());
         else if (prep.format == "avif") encoded = encode_avif_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
@@ -426,6 +447,7 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
     r.set("timings_ms", std::move(timings)); r.set("print_cached", Json(v.print_cached));
     if (prep.has_generation) r.set("generation", prep.generation);
     r.set("exif_copied", Json(true));
+    if (prep.req.linear_output) r.set("encoding", str("linear"));
     if (prep.cineon) {
         r.set("encoding", str("cineon")); r.set("primaries", str("ProPhoto RGB"));
         r.set("color_space", str("untagged Cineon")); r.set("view_luts", std::move(lut_paths));
@@ -556,7 +578,8 @@ void render_export_view(HostContext& host, const std::shared_ptr<Session>& s, co
     log_node_timings(s->handle);
     host.check_cancelled();
     if (!local_layers.empty() && !rendered.gpu_local && !proof_timing) {
-        rendered.local_transform = host.transform(rendered.prep.req.target_space, rendered.prep.req.target_space);
+        if (!req.linear_output)
+            rendered.local_transform = host.transform(req.target_space, req.target_space);
         rendered.mask_key = subject_mask_cache_key(*s, subject_layout);
         if (subject_source.rgb) {
             std::lock_guard<std::mutex> lock(s->subject_source_mutex);
@@ -684,6 +707,7 @@ Json m_export_frame(HostContext& host, const Request& q, std::vector<uint8_t>* p
             ? proof_request.proof_bit_depth : (proof_request.rgba16 ? 16 : 8)));
         r.set("compression_simulated", Json(false)); r.set("print_cached", Json(v.print_cached));
         if (rendered.prep.cineon) r.set("encoding", str("cineon"));
+        if (proof_request.linear_output) r.set("encoding", str("linear"));
         r.set("generation", q.params.at("generation"));
         Json proof_timings = view_timings(v, ms_since(started));
         note_local_timings(proof_timings, proof_local);
@@ -746,7 +770,7 @@ Json m_write_image(HostContext& host, const Request& q) {
     const int quality = q.params.at("quality").as_int(92);
     std::vector<uint8_t> icc, bytes;
     std::string error;
-    if (!icc_for(space, host.resources, icc, error)) throw HostError{"io_error", error};
+    if (format != "exr" && !icc_for(space, host.resources, icc, error)) throw HostError{"io_error", error};
     // R1: the shooting data of the photograph the pixels came from.
     std::optional<Exif> exif;
     const std::string source = optional_string(q.params, "source_path");
@@ -759,6 +783,26 @@ Json m_write_image(HostContext& host, const Request& q) {
     const Exif* ex = exif ? &*exif : nullptr;
     const size_t pixels = size_t(w) * h;
     auto sample = [&](size_t i) { return uint16_t(q.payload[2 * i] | (q.payload[2 * i + 1] << 8)); };
+    if (format == "exr") {
+        ExrColor color;
+        if (!exr_color_for(space, host.resources, color, error)) throw HostError{"io_error", error};
+        const uint32_t cctf = space == "ProPhoto RGB" ? 1u : space == "Adobe RGB (1998)" ? 2u
+            : space == "ITU-R BT.2020" ? 3u : 0u;
+        std::vector<float> linear(pixels * 3);
+        for (size_t p = 0; p < pixels; ++p)
+            for (size_t c = 0; c < 3; ++c)
+                linear[p * 3 + c] = cctf_decode_mode(float(sample(p * 4 + c)) / 65535.0f, cctf);
+        const bool saved = write_file_atomic(path, [&](std::FILE* file, std::string& why) {
+            return encode_exr_file(file, linear.data(), uint32_t(w), uint32_t(h), color, why, ex);
+        }, overwrite, error);
+        if (!saved) throw HostError{"io_error", error};
+        std::error_code ec;
+        const auto size = fs::file_size(path, ec);
+        if (ec) throw HostError{"io_error", "cannot stat written OpenEXR"};
+        Json result = written(path, uint32_t(w), uint32_t(h), size_t(size), space);
+        result.set("encoding", str("linear")); result.set("exif_copied", Json(ex != nullptr));
+        return result;
+    }
     bool ok;
     if (format == "tiff16" || format == "png16" || format == "avif" || format == "jxl") {
         std::vector<uint16_t> rgb(pixels * 3);

@@ -247,6 +247,7 @@
  "errorBoundary.theErrorDetailsWereWrittenToThe": "The error details were written to the application log. Reloading restores the window without touching your photographs.",
  "exportPage.12Bit": "12 bit",
  "exportPage.16Bit": "16 bit",
+ "exportPage.32BitFloat": "32-bit float",
  "exportPage.1Photo": "1 photo",
  "exportPage.8Bit": "8 bit",
  "exportPage.aPolaroidOrInstaxFilmGetsIts": "A Polaroid or Instax film gets its card at the film’s own proportions, wearing the border chosen in the Polaroid tab; other films and the Digital Intermediate ignore it.",

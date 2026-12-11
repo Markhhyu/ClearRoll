@@ -637,6 +637,17 @@ it('routes lossless 16-bit JPEG XL through the advertised host format', async ()
   expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'jxl', path: expect.stringMatching(/\.jxl$/) });
 });
 
+it('exports float OpenEXR with the host capability and a .exr filename', async () => {
+  const exr = { ...recipe(), format: 'exr' as const, bitDepth: 32 as const,
+    watermark: { text: 'Draft', position: 'center' as const, opacity: .5, size: .05 } };
+  expect(await exportFrame(exr, frame(), catalog, ['export_frame']))
+    .toMatchObject({ kind: 'failed', message: expect.stringContaining('OpenEXR') });
+  const control = { outputFormats: ['exr'] as const };
+  expect(await exportFrame(exr, frame(), catalog, ['export_frame'], control)).toMatchObject({ kind: 'written' });
+  expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'exr', path: expect.stringMatching(/\.exr$/) });
+  expect(fake.request.mock.calls[0]?.[1]?.watermark).toBeUndefined();
+});
+
 it('gates Deflate TIFF independently from LZW and forwards it to export_frame', async () => {
   const r = { ...recipe(), format: 'tiff' as const, tiffCompression: 'deflate' as const, embedsPreview: false };
   expect(await exportFrame(r, frame(), catalog, ['export_frame'], { tiffOptions: ['lzw', 'preview-page'] })).toMatchObject({ kind: 'failed', message: expect.stringContaining('TIFF') });

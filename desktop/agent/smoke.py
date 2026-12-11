@@ -184,6 +184,7 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                     {'id':'smoke-webp','name':'WebP smoke','format':'webp','bitDepth':8},
                     {'id':'smoke-avif','name':'AVIF smoke','format':'avif','bitDepth':12},
                     {'id':'smoke-jxl','name':'JPEG XL smoke','format':'jxl','bitDepth':16},
+                    {'id':'smoke-exr','name':'EXR smoke','format':'exr','bitDepth':32},
                 ]), encoding='utf-8')
                 try:
                     png16_mcp = good('export_image', {'path': str(image), 'recipe': 'PNG16 smoke', 'folder': str(root/'png16-mcp')})
@@ -211,6 +212,12 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                         assert len(result['files']) == 1
                         path = Path(result['files'][0])
                         assert path.suffix == '.jxl' and path.read_bytes()[:12] == b'\0\0\0\x0cJXL \r\n\x87\n'
+                    exr_mcp = good('export_image', {'path': str(image), 'recipe': 'EXR smoke', 'folder': str(root/'exr-mcp')})
+                    exr_cli = cli('export', str(image), '--recipe', 'EXR smoke', '--to', str(root/'exr-cli'))
+                    for result in (exr_mcp, exr_cli):
+                        assert len(result['files']) == 1
+                        path = Path(result['files'][0])
+                        assert path.suffix == '.exr' and path.read_bytes()[:4] == bytes.fromhex('762f3101')
                 finally:
                     recipes.unlink()
                 assert sidecar.read_bytes() == linear_bytes

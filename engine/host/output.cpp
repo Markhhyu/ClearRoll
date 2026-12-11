@@ -5,10 +5,19 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <mutex>
+#include <stdexcept>
 #include <zlib.h>
 #include <ctime>
 #include <thread>
+#include <OpenEXR/ImfBytesAttribute.h>
+#include <OpenEXR/ImfChannelList.h>
+#include <OpenEXR/ImfFrameBuffer.h>
+#include <OpenEXR/ImfHeader.h>
+#include <OpenEXR/ImfIO.h>
+#include <OpenEXR/ImfOutputFile.h>
+#include <OpenEXR/ImfStandardAttributes.h>
 
 #include "image_io.hpp"
 #include "colour.hpp"
@@ -494,6 +503,25 @@ bool icc_for(const std::string& space, const std::filesystem::path& resources, s
     return false;
 }
 
+bool exr_color_for(const std::string& space, const std::filesystem::path& resources,
+                   ExrColor& color, std::string& error) {
+    spk::Blob blob;
+    spk::Colour colour;
+    const spk::Colour::Colourspace* profile = nullptr;
+    spk::Mat3 matrix;
+    const double d50[] = {0.3457, 0.3585};
+    if (!blob.open(path_utf8(resources / "spektrafilm_constants.bin"), error) ||
+        !colour.init(blob, error) || !colour.colourspace(space, profile, error) ||
+        !colour.matrix_RGB_to_XYZ(space, d50, "Bradford", matrix, error)) return false;
+    for (size_t i = 0; i < 6; ++i) color.xy[i] = float(profile->primaries[i]);
+    color.xy[6] = float(profile->whitepoint[0]);
+    color.xy[7] = float(profile->whitepoint[1]);
+    std::array<double, 9> xyz{};
+    matrix.to_row_major(xyz.data());
+    color.icc = make_icc("Linear " + space, xyz, 4);
+    return true;
+}
+
 // --- writers -------------------------------------------------------------------
 
 // A little-endian IFD with its out-of-line values, laid out at a known file
@@ -808,20 +836,78 @@ static bool deflate_strip(std::FILE* file, const uint8_t* input, size_t bytes, s
     return true;
 }
 
-static int64_t tiff_position(std::FILE* file) {
+static int64_t image_file_position(std::FILE* file) {
 #ifdef _WIN32
     return _ftelli64(file);
 #else
     return ftello(file);
 #endif
 }
-static bool tiff_seek(std::FILE* file, uint64_t at) {
+static bool image_file_seek(std::FILE* file, uint64_t at) {
 #ifdef _WIN32
     return _fseeki64(file, int64_t(at), SEEK_SET)==0;
 #else
     return fseeko(file, off_t(at), SEEK_SET)==0;
 #endif
 }
+class ExrFileStream final : public Imf::OStream {
+public:
+    explicit ExrFileStream(std::FILE* file) : Imf::OStream("ClearRoll export"), file_(file) {}
+    void write(const char* data, int size) override {
+        if (std::fwrite(data, 1, size_t(size), file_) != size_t(size))
+            throw std::runtime_error("OpenEXR file write failed");
+    }
+    uint64_t tellp() override {
+        const auto at = image_file_position(file_);
+        if (at < 0) throw std::runtime_error("OpenEXR file position failed");
+        return uint64_t(at);
+    }
+    void seekp(uint64_t at) override {
+        if (at > uint64_t(std::numeric_limits<int64_t>::max()) || !image_file_seek(file_, at))
+            throw std::runtime_error("OpenEXR file seek failed");
+    }
+private:
+    std::FILE* file_;
+};
+
+bool encode_exr_file(std::FILE* file, const void* rgb32, uint32_t w, uint32_t h,
+                     const ExrColor& color, std::string& error, const Exif* exif) {
+    const size_t pixel_bytes = 3 * sizeof(float);
+    if (!file || !rgb32 || !w || !h || w > uint32_t(INT32_MAX) || h > uint32_t(INT32_MAX) ||
+        uint64_t(w) * h > std::numeric_limits<size_t>::max() / pixel_bytes) {
+        error = "invalid OpenEXR file or image dimensions";
+        return false;
+    }
+    try {
+        Imf::Header header(int(w), int(h), 1.0f, Imath::V2f(0.0f), 1.0f, Imf::INCREASING_Y, Imf::ZIP_COMPRESSION);
+        const auto& xy = color.xy;
+        Imf::addChromaticities(header, Imf::Chromaticities({xy[0], xy[1]}, {xy[2], xy[3]},
+                                                         {xy[4], xy[5]}, {xy[6], xy[7]}));
+        header.insert("iccProfile", Imf::BytesAttribute(color.icc.size(), color.icc.data(), "application/vnd.iccprofile"));
+        if (exif) {
+            const auto block = exif_block(*exif, w, h);
+            header.insert("exif", Imf::BytesAttribute(block.size(), block.data(), "image/tiff"));
+        }
+        Imf::FrameBuffer frame;
+        const auto* pixels = static_cast<const char*>(rgb32);
+        const char* names[] = {"R", "G", "B"};
+        for (size_t c = 0; c < 3; ++c) {
+            header.channels().insert(names[c], Imf::Channel(Imf::FLOAT));
+            // The OpenEXR output FrameBuffer reads from these slices.
+            frame.insert(names[c], Imf::Slice(Imf::FLOAT, const_cast<char*>(pixels + c * sizeof(float)),
+                                               pixel_bytes, size_t(w) * pixel_bytes));
+        }
+        ExrFileStream stream(file);
+        Imf::OutputFile output(stream, header);
+        output.setFrameBuffer(frame);
+        output.writePixels(int(h));
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
 static void patch_tiff(std::vector<uint8_t>& prefix,size_t origin,uint16_t tag,const std::vector<uint32_t>& values) {
     const size_t n=size_t(prefix[8])|(size_t(prefix[9])<<8);
     for(size_t i=0;i<n;++i){const size_t entry=10+12*i;
@@ -836,7 +922,7 @@ static void patch_tiff(std::vector<uint8_t>& prefix,size_t origin,uint16_t tag,c
 static bool write_tiff_page(std::FILE* file,const void* rgb,uint32_t w,uint32_t h,uint32_t bits,
                             const std::vector<uint8_t>& icc,const Exif* exif,bool cineon,bool reduced,const TiffOptions& options,
                             uint64_t& next_pointer,std::string& error) {
-    const int64_t position=tiff_position(file);
+    const int64_t position=image_file_position(file);
     if(position<0||uint64_t(position)>UINT32_MAX){error="TIFF file position is invalid";return false;}
     const size_t origin=size_t(position);std::vector<uint8_t> prefix;size_t image_bytes=0;
     if(!tiff_prefix(w,h,bits,icc,prefix,image_bytes,error,exif,cineon,reduced,origin,options.deflate))return false;
@@ -897,11 +983,11 @@ static bool write_tiff_page(std::FILE* file,const void* rgb,uint32_t w,uint32_t 
             for(auto& worker:pool)worker.join();
             for(size_t k=a;k<b;++k){
                 if(!errors[k-a].empty()){error=errors[k-a];return false;}
-                const auto start=tiff_position(file);
+                const auto start=image_file_position(file);
                 if(start<0||uint64_t(start)>UINT32_MAX){error="compressed image exceeds classic TIFF limits";return false;}
                 const auto& payload=ready[k-a];
                 if(!payload.empty()&&std::fwrite(payload.data(),1,payload.size(),file)!=payload.size()){error="TIFF strip write failed";return false;}
-                const auto stop=tiff_position(file);
+                const auto stop=image_file_position(file);
                 if(stop<start||uint64_t(stop)>UINT32_MAX){error="compressed image exceeds classic TIFF limits";return false;}
                 offsets.push_back(uint32_t(start));counts.push_back(uint32_t(stop-start));
             }
@@ -911,31 +997,31 @@ static bool write_tiff_page(std::FILE* file,const void* rgb,uint32_t w,uint32_t 
         if constexpr(std::endian::native!=std::endian::little)if(bits==16)converted.resize(row_bytes*rows);
         for(size_t y=0;y<h;y+=rows){
             const size_t bytes=row_bytes*std::min(rows,h-y);
-            const auto start=tiff_position(file);
+            const auto start=image_file_position(file);
             if(start<0||uint64_t(start)>UINT32_MAX){error="compressed image exceeds classic TIFF limits";return false;}
             const uint8_t* data=input+y*row_bytes;
             if(!converted.empty()){for(size_t i=0;i<bytes;i+=2){uint16_t v;std::memcpy(&v,data+i,2);converted[i]=uint8_t(v);converted[i+1]=uint8_t(v>>8);}data=converted.data();}
             if(options.lzw){if(!lzw_strip(file,data,bytes,error))return false;}
             else if(std::fwrite(data,1,bytes,file)!=bytes){error="TIFF strip write failed";return false;}
-            const auto stop=tiff_position(file);
+            const auto stop=image_file_position(file);
             if(stop<start||uint64_t(stop)>UINT32_MAX){error="compressed image exceeds classic TIFF limits";return false;}
             offsets.push_back(uint32_t(start));counts.push_back(uint32_t(stop-start));
         }
     }
 
-    const auto end=tiff_position(file);patch_tiff(prefix,origin,273,offsets);patch_tiff(prefix,origin,279,counts);
-    if(!tiff_seek(file,origin)||std::fwrite(prefix.data(),1,prefix.size(),file)!=prefix.size()||!tiff_seek(file,uint64_t(end))){error="TIFF directory update failed";return false;}
+    const auto end=image_file_position(file);patch_tiff(prefix,origin,273,offsets);patch_tiff(prefix,origin,279,counts);
+    if(!image_file_seek(file,origin)||std::fwrite(prefix.data(),1,prefix.size(),file)!=prefix.size()||!image_file_seek(file,uint64_t(end))){error="TIFF directory update failed";return false;}
     return true;
 }
 static bool link_tiff_page(std::FILE* file,uint64_t pointer,uint64_t page,std::string& error){
-    const auto end=tiff_position(file);uint8_t bytes[4];for(unsigned i=0;i<4;++i)bytes[i]=uint8_t(page>>(8*i));
-    if(page>UINT32_MAX||end<0||!tiff_seek(file,pointer)||std::fwrite(bytes,1,4,file)!=4||!tiff_seek(file,uint64_t(end))){error="TIFF page link failed";return false;}return true;
+    const auto end=image_file_position(file);uint8_t bytes[4];for(unsigned i=0;i<4;++i)bytes[i]=uint8_t(page>>(8*i));
+    if(page>UINT32_MAX||end<0||!image_file_seek(file,pointer)||std::fwrite(bytes,1,4,file)!=4||!image_file_seek(file,uint64_t(end))){error="TIFF page link failed";return false;}return true;
 }
 
 // TIFF directories must start on a word boundary, including after an odd
 // compressed strip. Padding is outside either page's pixel data.
 static int64_t next_tiff_page(std::FILE* file, std::string& error) {
-    auto at = tiff_position(file);
+    auto at = image_file_position(file);
     if (at >= 0 && (at & 1)) {
         if (std::fputc(0, file) == EOF) { error = "TIFF page alignment write failed"; return -1; }
         ++at;
