@@ -396,6 +396,13 @@ input {
   gap: 4px;
   flex: none;
 }
+.topbar-group {
+  /* A single group can be wider than the centre column at 1100 px, 130 %
+     interface scale and both rails wide. Let its own controls wrap inside the
+     bar instead of pushing the last one past the right edge. */
+  flex-wrap: wrap;
+  min-width: 0;
+}
 .topbar-group > button {
   flex: none;
   white-space: nowrap;
