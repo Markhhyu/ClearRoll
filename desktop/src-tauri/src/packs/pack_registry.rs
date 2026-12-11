@@ -47,6 +47,9 @@ pub(super) struct LockFile {
     _file: fs::File,
 }
 
+/// OS-owned exclusive lock on `Packs/.lock`: process exit or crash releases it
+/// automatically (matching `agent_files::acquire`), preventing permanent pack
+/// lockouts if the app is killed mid-install.
 pub(super) fn acquire_lock(root: &Path) -> Result<LockFile, String> {
     fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let path = root.join(".lock");

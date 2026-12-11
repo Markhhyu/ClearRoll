@@ -9,6 +9,10 @@ function currentFrame(page: Page) {
 }
 
 test('two virtual copies keep independent recipes on the same RAW across restart', async ({ page }) => {
+  // Every version switch re-opens the document and re-renders the live frame;
+  // on a software raster that costs seconds per switch, so the default 60 s
+  // budget is not enough for this case's switches plus the reload.
+  test.setTimeout(240_000);
   await page.goto('/?open=');
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
   const source = await currentFrame(page);
@@ -29,7 +33,7 @@ test('two virtual copies keep independent recipes on the same RAW across restart
   const adjust = async (value: string) => {
     await exposure.fill(value);
     await exposure.press('Enter');
-    await expect.poll(async () => (await currentFrame(page)).exposure).toBe(Number(value));
+    await expect.poll(async () => (await currentFrame(page)).exposure, { timeout: 30_000 }).toBe(Number(value));
   };
   await create('Bright print');
   await adjust('0.5');
@@ -39,19 +43,19 @@ test('two virtual copies keep independent recipes on the same RAW across restart
   await page.keyboard.press('Control+h');
   await expect(versions.locator('option')).toHaveText(['Original', 'Bright print', 'Dark print']);
   await versions.selectOption({ label: 'Original' });
-  await expect.poll(() => currentFrame(page)).toEqual(source);
+  await expect.poll(() => currentFrame(page), { timeout: 30_000 }).toEqual(source);
   await versions.selectOption({ label: 'Bright print' });
-  await expect.poll(() => currentFrame(page)).toEqual({ ...source, exposure: .5 });
+  await expect.poll(() => currentFrame(page), { timeout: 30_000 }).toEqual({ ...source, exposure: .5 });
   await versions.selectOption({ label: 'Dark print' });
-  await expect.poll(() => currentFrame(page)).toEqual({ ...source, exposure: -.5 });
+  await expect.poll(() => currentFrame(page), { timeout: 30_000 }).toEqual({ ...source, exposure: -.5 });
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
 
   await page.reload();
   await page.getByTestId('module-develop').click();
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
-  await expect.poll(() => currentFrame(page)).toEqual({ ...source, exposure: -.5 });
+  await expect.poll(() => currentFrame(page), { timeout: 30_000 }).toEqual({ ...source, exposure: -.5 });
   await page.keyboard.press('Control+h');
   await expect(versions.locator('option:checked')).toHaveText('Dark print');
   await versions.selectOption({ label: 'Bright print' });
-  await expect.poll(() => currentFrame(page)).toEqual({ ...source, exposure: .5 });
+  await expect.poll(() => currentFrame(page), { timeout: 30_000 }).toEqual({ ...source, exposure: .5 });
 });

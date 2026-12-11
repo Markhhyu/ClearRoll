@@ -9,6 +9,10 @@ function current(page: Page) {
 }
 
 test('a named snapshot restores the saved recipe and version after restart', async ({ page }) => {
+  // Every version switch re-opens the document and re-renders the live frame;
+  // on a software raster that costs seconds per switch, so the default 60 s
+  // budget is not enough for the six switches this case performs.
+  test.setTimeout(240_000);
   await page.goto('/?open=');
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
   const before = await current(page);
@@ -19,7 +23,7 @@ test('a named snapshot restores the saved recipe and version after restart', asy
     const exposure = page.getByTestId('adj-exposure').locator('input');
     await exposure.fill(value);
     await exposure.press('Enter');
-    await expect.poll(async () => (await current(page)).exposure).toBe(Number(value));
+    await expect.poll(async () => (await current(page)).exposure, { timeout: 30_000 }).toBe(Number(value));
   };
   await page.keyboard.press('Control+h');
   await expect(history.getByRole('button', { name: 'Save snapshot', exact: true })).toBeVisible();
@@ -41,7 +45,7 @@ test('a named snapshot restores the saved recipe and version after restart', asy
 
   await page.keyboard.press('Control+h');
   await versions.selectOption({ label: 'Original' });
-  await expect.poll(() => current(page)).toEqual(before);
+  await expect.poll(() => current(page), { timeout: 30_000 }).toEqual(before);
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
   await page.reload();
   await page.getByTestId('module-develop').click();
@@ -51,8 +55,8 @@ test('a named snapshot restores the saved recipe and version after restart', asy
   await expect(saved.locator('option:checked')).toHaveText('Approved look');
   await history.getByRole('button', { name: 'Restore snapshot', exact: true }).click();
   await expect(versions.locator('option:checked')).toHaveText('Paper proof');
-  await expect.poll(() => current(page)).toEqual(reference);
+  await expect.poll(() => current(page), { timeout: 30_000 }).toEqual(reference);
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
   await versions.selectOption({ label: 'Original' });
-  await expect.poll(() => current(page)).toEqual(before);
+  await expect.poll(() => current(page), { timeout: 30_000 }).toEqual(before);
 });
