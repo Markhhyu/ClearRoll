@@ -208,6 +208,16 @@ node desktop/scripts/layer2-vulkan-check.mjs --host build\wp3d-spike\engine\host
 cd desktop && npx playwright test tests/e2e/hsl-mixer.spec.ts
 ```
 
+### WP-3D 参数化曲线（四区滑块）
+
+四个区域滑块（高光/亮部/暗部/阴影，-100..100）不新增像素路径：它们只按确定性公式生成亮度曲线控制点，写进既有的 `curves.luma.points`，宿主与着色器因此无需改动，导出与预览天然一致。`curves.parametric` 是客户端记录，宿主只读 points；非零 parametric 在 decode 与 agent patch 时重算 points，全零视为手动曲线、绝不重算，手拖 luma 点会清掉 parametric。
+
+```powershell
+cd desktop && npx vitest run src/shared/parametric.test.ts src/panels/rail/grade/ParametricCurveSection.test.tsx
+cd desktop && npx playwright test tests/e2e/parametric-curve.spec.ts
+```
+
+判据：全零返回两点恒等曲线（与 `CURVE_IDENTITY` 逐点相同）；625 组滑块组合、159,744 个采样点单调断点 0、端点精确、`max|y−x| = 0.25 + 舍入`；`highlights=+60` 在 x=0.25/0.5/0.75 得 0.259375/0.5375/0.834375；真实宿主用同一份 points 导出时，与前端曲线表预测的最大差 2 码、均值 0.906 码（216 列 ≤1 码），identity 两次导出逐字节相同。
 ### WP-3D 平衡滑块（三向色轮）
 
 平衡滑块是渲染参数：`settings[56] = colorBalance.balance / 100`（`-1..1`），把 `tonePosition` 的灰区划分整体平移 `balance * 0.35`，`balance == 0` 时走三元短路，与滑块引入前逐位一致。

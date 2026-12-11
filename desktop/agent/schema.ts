@@ -227,6 +227,16 @@ export function fields(catalog: StockCatalog): Field[] {
   numbers('adjustments', LAYER2_RANGES);
   numbers('adjustments.vignette', { amount: [-100, 100], midpoint: [0, 100] });
   for (const c of ['rgb', 'luma', 'red', 'green', 'blue']) add(`adjustments.curves.${c}.points`, 'points');
+  // WP-3D parametric curve: four -100..100 zone sliders. The desktop tone panel
+  // writes them together with the `curves.luma.points` they derive; a patch may
+  // also set a non-zero slider on its own, because decode/agent merge re-derive
+  // the luma points from it. The host never reads `parametric` — it is the
+  // slider record, not a second pixel path.
+  for (const key of ['highlights', 'lights', 'darks', 'shadows']) {
+    const path = `adjustments.curves.parametric.${key}`;
+    add(path, 'number', [-100, 100]);
+    out.get(path)!.doc = 'Parametric tone slider -100..100. A non-zero record re-derives curves.luma.points; all zeros keeps the stored curve.';
+  }
   for (const z of ['master', 'shadows', 'midtones', 'highlights']) {
     numbers(`adjustments.colorBalance.${z}`, { hue: [0, 360], saturation: [0, 1], luminance: [-1, 1] });
   }

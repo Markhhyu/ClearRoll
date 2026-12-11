@@ -6,7 +6,7 @@ import type { StringKey } from './translationKeys';
 // Presets live in one store entry (`Presets/presets.json`), next to the catalog.
 
 import type { Adjustments } from './adjustments';
-import { ADJUSTMENTS_DEFAULT } from './adjustments';
+import { ADJUSTMENTS_DEFAULT, decodeAdjustments } from './adjustments';
 import {
   type FilmParams,
   DEVELOPMENT_DEFAULT,
@@ -78,7 +78,10 @@ export function decodePresets(raw: unknown): PresetsFile {
       name: p.name,
       createdAt: typeof p.createdAt === 'number' ? p.createdAt : 0,
       params: clone(p.params as FilmParams),
-      adjustments: clone(p.adjustments as Adjustments),
+      // Decode through the live schema: a preset saved before a newer control
+      // existed (WP-3D's HSL mixer or `curves.parametric`) must apply as a
+      // complete `Adjustments`, not leave the panel reading undefined fields.
+      adjustments: decodeAdjustments(p.adjustments),
       ...(pack ? { pack } : {}),
     });
   }
