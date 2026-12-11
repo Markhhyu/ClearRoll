@@ -25,6 +25,11 @@ export interface BrushStroke {
 
 export interface LocalAdjustment {
   id: string;
+  /** User-facing name; absent means the kind's label. */
+  name?: string;
+  /** A hidden layer is not rendered and its mask preview is empty. Absent
+   *  means visible. */
+  enabled?: boolean;
   /** `subject` is separated by the host from the rendered frame; `invert`
    *  selects the background. Its x0/../radius fields are unused. */
   kind: LocalMaskKind;
@@ -202,6 +207,8 @@ function clampBrush(raw: unknown): BrushStroke[] {
 export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
   return {
     ...a,
+    ...(typeof a.name === 'string' && a.name.trim() ? { name: a.name.trim().slice(0, 64) } : {}),
+    ...(typeof a.enabled === 'boolean' ? { enabled: a.enabled } : {}),
     x0: clamp(a.x0, -1, 2),
     y0: clamp(a.y0, -1, 2),
     x1: clamp(a.x1, -1, 2),
@@ -255,6 +262,8 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
       clampLocalAdjustment({
         ...base,
         id,
+        ...(typeof o.name === 'string' && o.name.trim() ? { name: o.name } : {}),
+        ...(typeof o.enabled === 'boolean' && { enabled: o.enabled }),
         x0: num(o.x0, base.x0),
         y0: num(o.y0, base.y0),
         x1: num(o.x1, base.x1),

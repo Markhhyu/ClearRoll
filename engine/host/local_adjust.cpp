@@ -440,7 +440,7 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
     const auto started = std::chrono::steady_clock::now();
     bool has_subject = false;
     for (const LocalLayer& layer : layers)
-        if (layer.kind == 2) has_subject = true;
+        if (layer.enabled && layer.kind == 2) has_subject = true;
 
     SubjectMask subject;
     if (has_subject) {
@@ -456,6 +456,7 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
     const uint32_t bw = std::max(1u, approx_w);
     const uint32_t bh = std::max(1u, approx_h);
     for (const LocalLayer& src : layers) {
+        if (!src.enabled) continue;  // the eye hides the layer without a cost
         spk::view::LocalLayer dst;
         dst.kind = uint32_t(src.kind);
         dst.x0 = float(src.x0);
@@ -553,6 +554,7 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
             return false;
         }
         layer.kind = match->code;
+        layer.enabled = bool_field(raw, "enabled", true, error, name.c_str());
         layer.x0 = number_field(raw, "x0", 0.5, -1.0, 2.0, error, name.c_str());
         layer.y0 = number_field(raw, "y0", 0.0, -1.0, 2.0, error, name.c_str());
         layer.x1 = number_field(raw, "x1", 0.5, -1.0, 2.0, error, name.c_str());
@@ -629,6 +631,9 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
 
 std::vector<uint8_t> mask_coverage(const LocalLayer& layer, uint32_t w, uint32_t h,
                                    const SubjectMask& subject) {
+    // A hidden mask draws nothing, and skipping the matte build keeps the eye
+    // cheap on subject layers.
+    if (!layer.enabled) return std::vector<uint8_t>(size_t(w) * h, 0);
     BrushMask brush;
     if (layer.kind == 3) brush = build_brush_mask(layer, w, h);
     else if (layer.kind == 2 && !layer.strokes.empty()) brush = build_refined_subject_mask(layer, subject, w, h);
@@ -651,7 +656,7 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
     const auto started = std::chrono::steady_clock::now();
     bool has_subject = false;
     for (const LocalLayer& layer : layers)
-        if (layer.kind == 2) has_subject = true;
+        if (layer.enabled && layer.kind == 2) has_subject = true;
     // A subject mask must see the ungraded frame, so it is built once, before
     // the first layer touches a pixel. Building it inside the loop would make
     // one layer's weight depend on the layers before it.
@@ -678,6 +683,7 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
                 float* pixel = row + size_t(x) * 3;
                 for (size_t li = 0; li < layers.size(); ++li) {
                     const LocalLayer& layer = layers[li];
+                    if (!layer.enabled) continue;
                     // Restrictions narrow the visible mask and opacity only
                     // scales the grade, exactly as the single-source shader
                     // does; both read the pixel before this layer's grade.

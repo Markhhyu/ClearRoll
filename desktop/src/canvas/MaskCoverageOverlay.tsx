@@ -29,23 +29,25 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
   const version = useSession((s) => renderProcessVersion(s.sidecar, s.hello?.process_versions ?? legacyProcessVersions));
   const segmentationInstalled = useSession((s) => layer.kind === 'subject' && s.segmentationModelInstalled);
   const detectingSubject = useSession((s) => layer.kind === 'subject' && s.subjectDetecting);
-  const { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes } = layer;
+  const { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled } = layer;
+  const hidden = enabled === false;
   // Neither zoom/pan nor colour sliders change the saved mask coverage.
   const scale = 1024 / Math.max(1, frameWidth, frameHeight);
   const pixelWidth = Math.max(1, Math.round(frameWidth * scale));
   const pixelHeight = Math.max(1, Math.round(frameHeight * scale));
   const request = useMemo<MaskPreviewOptions>(() => ({
     width: pixelWidth, height: pixelHeight,
-    layer: { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes },
+    layer: { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled },
     geometry: canvasGeometryFor(params, geometry, gate, noFilm),
     source_geometry: sourceGeometryFor(params, geometry, gate, noFilm) ?? GEOMETRY_DEFAULT,
     process_version: version,
     no_film: noFilm,
-  }), [pixelWidth, pixelHeight, kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, params, geometry, gate, noFilm, version]);
+  }), [pixelWidth, pixelHeight, kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled, params, geometry, gate, noFilm, version]);
   const [result, setResult] = useState<{ request: MaskPreviewOptions; installed: boolean; pixels: Uint8Array | null }>();
 
   useEffect(() => {
-    if (detectingSubject) return;
+    // A hidden layer draws nothing: skip the round trip entirely.
+    if (detectingSubject || hidden) return;
     let cancelled = false;
     // Feather sliders can send many updates. Request coverage once motion pauses.
     const timer = window.setTimeout(() => {
@@ -57,10 +59,10 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
       );
     }, 100);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [session, request, segmentationInstalled, detectingSubject]);
+  }, [session, request, segmentationInstalled, detectingSubject, hidden]);
 
   const current = result?.request === request && result.installed === segmentationInstalled ? result : undefined;
-  const pixels = current?.pixels;
+  const pixels = hidden ? undefined : current?.pixels;
   useEffect(() => {
     const context = canvas.current?.getContext('2d');
     if (!context || !pixels) return;
@@ -86,7 +88,7 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
       <canvas ref={canvas} data-testid="mask-coverage" data-mode={mode} aria-hidden="true"
         width={pixelWidth} height={pixelHeight}
         style={{ position: 'absolute', left, top, width, height, pointerEvents: 'none', visibility: pixels ? 'visible' : 'hidden' }} />
-      {current && !pixels && !detectingSubject && <div className="canvas-message" role="status">{tz('Mask preview unavailable', '蒙版预览暂不可用')}</div>}
+      {current && !pixels && !detectingSubject && !hidden && <div className="canvas-message" role="status">{tz('Mask preview unavailable', '蒙版预览暂不可用')}</div>}
     </>
   );
 }

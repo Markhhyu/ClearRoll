@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { PillMenu, ScrubSlider, Section, ToggleRow, signed, useSectionState } from '../../../controls/controls';
 import { HelpTip } from '../../../controls/HelpTip';
 import { INSTANT_PAPER_GROUPS, instantFrameFamily } from '@shared/instantFrame';
@@ -8,6 +8,7 @@ import { tz } from '../../../i18n';
 import {
   commitAdjustments,
   editShapeMask,
+  undoBoundary,
   editBrushMask,
   selectLocalMask,
   setMaskOverlayMode,
@@ -55,7 +56,7 @@ function localLayerLabel(layer: LocalAdjustment, index: number): string {
         : layer.kind === 'brush'
           ? tz('Brush', '笔刷')
           : tz('Linear', '线性');
-  return `${name} ${index + 1}`;
+  return layer.name?.trim() ? layer.name.trim() : `${name} ${index + 1}`;
 }
 
 function LocalAdjustmentsSection() {
@@ -85,6 +86,34 @@ function LocalAdjustmentsSection() {
       ...a,
       local: (a.local ?? []).map((l) => (l.id === selected.id ? { ...l, ...patch } : l)),
     }), { full: false });
+  };
+  // The eye is a full edit (the pixels change) but it targets one layer. It is
+  // a discrete action, not a slider drag, so it gets its own undo entry instead
+  // of coalescing into the edit that happened in the previous 500 ms.
+  const toggleLayer = (layer: LocalAdjustment) => {
+    undoBoundary();
+    setAdjustments((a) => ({
+      ...a,
+      local: (a.local ?? []).map((l) => (l.id === layer.id ? { ...l, enabled: l.enabled === false } : l)),
+    }));
+    commitAdjustments();
+  };
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState('');
+  const startRename = (layer: LocalAdjustment) => {
+    setRenaming(layer.id);
+    setDraftName(layer.name ?? '');
+  };
+  const commitRename = () => {
+    if (!renaming) return;
+    const name = draftName.trim().slice(0, 64);
+    undoBoundary();
+    setAdjustments((a) => ({
+      ...a,
+      local: (a.local ?? []).map((l) => (l.id === renaming ? (name ? { ...l, name } : { ...l, name: undefined }) : l)),
+    }), { render: false });
+    setRenaming(null);
+    setDraftName('');
   };
   // UI-only brush tool settings (size/softness/add-erase mode) change future
   // strokes without altering rendered pixels: skip GPU renders completely.
@@ -170,23 +199,52 @@ function LocalAdjustmentsSection() {
         <>
           <div className="local-list" data-testid="local-list">
             {layers.map((layer, index) => (
-              <button
-                key={layer.id}
+              <span className="local-chip-row" key={layer.id}>
+                <button
                 className={'local-chip' + (layer.id === selected?.id ? ' is-active' : '')}
                 data-testid={'local-layer-' + index}
+                data-hidden={layer.enabled === false ? 'true' : undefined}
                 onClick={() => {
                   selectLocalMask(layer.id);
                   editShapeMask((layer.kind === 'radial' || layer.kind === 'linear') && canPlace ? layer.id : null);
                   editBrushMask(layer.kind === 'brush' && canPlace ? layer.id : null);
                 }}
               >
-                <span className="local-chip-label">{localLayerLabel(layer, index)}</span>
+                <span
+                  className="local-chip-eye"
+                  data-testid={'local-layer-eye-' + index}
+                  role="checkbox"
+                  aria-checked={layer.enabled !== false}
+                  title={layer.enabled === false ? tz('Show this mask', '显示该蒙版') : tz('Hide this mask', '隐藏该蒙版')}
+                  onClick={(e) => { e.stopPropagation(); toggleLayer(layer); }}
+                >{layer.enabled === false ? '◌' : '●'}</span>
+                <span className="local-chip-label" title={tz('Double-click to rename', '双击重命名')}
+                  onDoubleClick={(e) => { e.stopPropagation(); startRename(layer); }}>
+                  {localLayerLabel(layer, index)}
+                </span>
                 <span
                   className="local-chip-remove"
                   title={tz('Remove', '移除')}
                   onClick={(e) => { e.stopPropagation(); remove(layer.id); }}
                 >✕</span>
-              </button>
+                </button>
+                {renaming === layer.id && (
+                  <input
+                    className="text-input"
+                    data-testid={'local-rename-' + index}
+                    aria-label={tz('Mask name', '蒙版名称')}
+                    autoFocus
+                    value={draftName}
+                    placeholder={localLayerLabel(layer, index)}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    onBlur={commitRename}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitRename();
+                      else if (e.key === 'Escape') { setRenaming(null); setDraftName(''); }
+                    }}
+                  />
+                )}
+              </span>
             ))}
           </div>
           {selected && (

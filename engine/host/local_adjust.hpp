@@ -32,6 +32,9 @@ struct BrushStroke {
 
 struct LocalLayer {
     int kind = 0;  // 0 = linear, 1 = radial, 2 = subject, 3 = brush
+    // A disabled layer is not rendered at all (the GPU keeps its slots free)
+    // and its mask preview is empty, so the eye is an exact off switch.
+    bool enabled = true;
     // Linear gradient: the mask ramps from 0 at (x0,y0) to 1 at (x1,y1).
     double x0 = 0.5, y0 = 0.0, x1 = 0.5, y1 = 1.0;
     // Normalised centre and horizontal radius. A missing vertical radius uses the legacy aspect rule.

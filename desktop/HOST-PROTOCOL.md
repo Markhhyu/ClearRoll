@@ -529,6 +529,13 @@ defaults (full luma span, no hue window) select everything. The encoded path
 an existing photograph cannot drift; `mask_preview` reports the geometric
 mask only, not a restriction, because a restriction is a pixel test.
 
+Every layer also accepts `enabled` (boolean, default `true`) and `name`
+(string, a panel label the host ignores). A disabled layer is not graded on
+either pipeline — the GPU side never fills its slots — and `mask_preview`
+answers an all-zero grid for it, so the `O` overlay cannot draw a hidden mask.
+Both are plain sidecar edits: the pixels change only because a layer stopped
+contributing, and the host needs no extra state.
+
 `render_view` uses ordinary display conversion. `long_edge`
 limits the final cropped result; zero keeps its native dimensions. The print
 cache depends on session, source size and film/print parameters. Grade,

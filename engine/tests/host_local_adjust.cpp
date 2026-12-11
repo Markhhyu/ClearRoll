@@ -442,6 +442,29 @@ void test_range_and_monochrome() {
               << dim[0] << ", monochrome " << flat[0] << "\n";
 }
 
+// The eye is an exact off switch: a hidden layer is not graded, on either
+// pipeline, and its mask preview is empty so `O` cannot draw a stale mask.
+void test_layer_visibility() {
+    const uint32_t w = 8, h = 8;
+    const Image bright = make_flat(w, h, 0.5, 0.5, 0.5);
+    spk::Json hidden = full_frame_mask();
+    hidden.set("enabled", spk::Json(false));
+    const std::vector<spkhost::LocalLayer> hidden_layers = parse_layers(make_adjustments(std::move(hidden)));
+    require(graded(bright, hidden_layers) == bright.rgb, "a hidden layer does not grade the encoded path");
+    require(graded_linear(bright, hidden_layers) == bright.rgb, "a hidden layer does not grade the linear path");
+    const std::vector<uint8_t> coverage = spkhost::mask_coverage(hidden_layers[0], w, h, {});
+    require(coverage.size() == size_t(w) * h, "a hidden mask still reports a grid");
+    for (uint8_t value : coverage) require(value == 0, "a hidden mask previews as empty");
+
+    // The same layer, visible, is graded and previews as full coverage.
+    const std::vector<spkhost::LocalLayer> shown = parse_layers(make_adjustments(full_frame_mask()));
+    require(graded_linear(bright, shown) != bright.rgb, "a visible layer grades the linear path");
+    const std::vector<uint8_t> visible = spkhost::mask_coverage(shown[0], w, h, {});
+    for (uint8_t value : visible) require(value == 255, "a visible full-frame mask previews as full");
+    std::cout << "layer visibility: hidden leaves " << bright.rgb[0] << ", visible grades to "
+              << graded_linear(bright, shown)[0] << "\n";
+}
+
 void test_determinism() {
     const Image img = make_scene(512, 384);
     const spkhost::SubjectMask first = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h);
@@ -851,6 +874,7 @@ int main() {
         test_subject_brush_refinement();
         test_mask_coverage();
         test_range_and_monochrome();
+        test_layer_visibility();
         test_determinism();
         test_resolution_independence();
         test_fallbacks();
