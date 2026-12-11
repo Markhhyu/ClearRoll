@@ -1,9 +1,11 @@
 //! Headless CLI/MCP. The installed launcher uses the existing runtime until
 //! both implementations pass the full compatibility suite.
 
+mod local_recipe;
 mod metadata;
 mod photo;
 mod protocol;
+mod recipe;
 
 use crate::agent_files;
 use serde_json::{Value, json};
@@ -14,11 +16,12 @@ static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
         .expect("generated agent contract")
 });
 
-const TOOLS: [&str; 4] = [
+const TOOLS: [&str; 5] = [
     "get_schema",
     "list_stocks",
     "list_recipes",
     "describe_image",
+    "get_edit",
 ];
 
 #[derive(Debug)]
@@ -110,11 +113,16 @@ fn validate_args(tool: &Value, args: &Value) -> Result<(), Failure> {
 struct Workspace<'a> {
     root: &'a Path,
     photo: Option<photo::PhotoHost>,
+    next_local_id: u64,
 }
 
 impl<'a> Workspace<'a> {
     fn new(root: &'a Path) -> Self {
-        Self { root, photo: None }
+        Self {
+            root,
+            photo: None,
+            next_local_id: 1,
+        }
     }
 
     fn call(&mut self, name: &str, args: &Value) -> Result<Value, Failure> {
@@ -129,8 +137,10 @@ impl<'a> Workspace<'a> {
         }
         let _lease = agent_files::acquire(self.root).map_err(Failure::refused)?;
         agent_files::rendering_preferences(self.root).map_err(Failure::refused)?;
-        if name == "describe_image" {
+        if matches!(name, "describe_image" | "get_edit") {
             let path = photo::absolute_photo(args["path"].as_str().unwrap())?;
+            let raw = photo::load_sidecar(self.root, &path);
+            let edit = recipe::editable(&raw, &mut self.next_local_id);
             if self.photo.is_none() {
                 self.photo = Some(photo::PhotoHost::start()?);
             }
@@ -139,7 +149,12 @@ impl<'a> Workspace<'a> {
             if host.stopped() {
                 self.photo = None;
             }
-            return Ok(photo::describe(self.root, &path, probed?));
+            let info = probed?;
+            return Ok(if name == "get_edit" {
+                edit
+            } else {
+                photo::describe(&raw, &edit, &path, info)
+            });
         }
         metadata::call(self.root, name)
     }
@@ -148,7 +163,7 @@ impl<'a> Workspace<'a> {
 pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
-        println!("ClearRoll Rust agent: status | schema | stocks | recipes | info FILE | mcp");
+        println!("ClearRoll Rust agent: status | schema | stocks | recipes | info|get FILE | mcp");
         return 0;
     }
 

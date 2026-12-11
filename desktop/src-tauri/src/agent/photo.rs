@@ -1,4 +1,4 @@
-use super::{CONTRACT, Failure};
+use super::Failure;
 use crate::{files, host, pairs};
 use serde_json::{Value, json};
 use std::{
@@ -87,13 +87,15 @@ pub(super) fn absolute_photo(raw: &str) -> Result<PathBuf, Failure> {
     Ok(path)
 }
 
-pub(super) fn describe(root: &Path, path: &Path, mut info: Value) -> Value {
-    let raw = files::SidecarStore {
+pub(super) fn load_sidecar(root: &Path, path: &Path) -> Value {
+    files::SidecarStore {
         dir: root.join("Sidecars"),
     }
     .load(path)
-    .unwrap_or(Value::Null);
-    let defaults = &CONTRACT["photoDefaults"]["params"];
+    .unwrap_or(Value::Null)
+}
+
+pub(super) fn describe(raw: &Value, edit: &Value, path: &Path, mut info: Value) -> Value {
     let state = raw["state"]
         .as_str()
         .or_else(|| {
@@ -106,20 +108,12 @@ pub(super) fn describe(root: &Path, path: &Path, mut info: Value) -> Value {
         .unwrap_or("unprocessed");
     info["path"] = json!(path);
     info["state"] = json!(state);
-    info["noFilm"] = json!(raw["noFilm"] == true);
-    info["film"] = json!(
-        raw["params"]["filmStock"]
-            .as_str()
-            .unwrap_or_else(|| defaults["filmStock"].as_str().unwrap())
-    );
-    info["paper"] = if raw["params"]["scanFilm"] == true {
+    info["noFilm"] = edit["noFilm"].clone();
+    info["film"] = edit["params"]["filmStock"].clone();
+    info["paper"] = if edit["params"]["scanFilm"] == true {
         Value::Null
     } else {
-        json!(
-            raw["params"]["printStock"]
-                .as_str()
-                .unwrap_or_else(|| defaults["printStock"].as_str().unwrap())
-        )
+        edit["params"]["printStock"].clone()
     };
     info
 }

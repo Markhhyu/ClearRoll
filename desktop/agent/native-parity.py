@@ -13,12 +13,25 @@ from smoke import Lines, png
 
 
 TOOLS = {"schema": "get_schema", "stocks": "list_stocks", "recipes": "list_recipes"}
-MIGRATED = {*TOOLS.values(), "describe_image"}
+MIGRATED = {*TOOLS.values(), "describe_image", "get_edit"}
 
 
 def save_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def equal_fields(native, baseline, at="edit"):
+    if isinstance(native, dict) and isinstance(baseline, dict):
+        assert native.keys() == baseline.keys(), (at, native.keys() ^ baseline.keys())
+        for key in native:
+            equal_fields(native[key], baseline[key], f"{at}.{key}")
+    elif isinstance(native, list) and isinstance(baseline, list):
+        assert len(native) == len(baseline), (at, len(native), len(baseline))
+        for i, (left, right) in enumerate(zip(native, baseline)):
+            equal_fields(left, right, f"{at}[{i}]")
+    else:
+        assert native == baseline, (at, native, baseline)
 
 
 def stock_pack(data):
@@ -77,8 +90,10 @@ def run(exe, reference, host, resources, node, raw=None):
         hashes = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in photos}
         for path in photos:
             assert cli(native, "info", str(path)) == cli(baseline, "info", str(path)), path
+            equal_fields(cli(native, "get", str(path)), cli(baseline, "get", str(path)))
         missing = str(root / "missing.png")
         assert cli(native, "info", missing, code=2) == cli(baseline, "info", missing, code=2)
+        assert not list((data / "Sidecars").glob("*.spektra.json"))
         with (root / "agent.log").open("w", encoding="utf-8") as log:
             left, right = (Lines(command + ["mcp"], env, log) for command in (baseline, native))
             try:
@@ -109,6 +124,37 @@ def run(exe, reference, host, resources, node, raw=None):
                 report = cli(native, "info", str(pair))
                 assert report["pair_info"]["left"]["available"]
 
+                sidecar_service = Lines([str(exe), "--agent-files"], env, log)
+                try:
+                    assert sidecar_service.send("begin")["ok"]
+                    saved = sidecar_service.send("sidecar_save", {
+                        "path": str(image),
+                        "value": {
+                            "schemaVersion": 1,
+                            "crop": {"x": 0.1, "y": 0.2, "width": 0.7, "height": 0.6},
+                            "params": {"filmStock": "kodak_portra_400", "cameraFilter": "old",
+                                       "filmEdge": {"frameSeed": 9},
+                                       "lensCharacter": {"sphericalUm": 290, "sharpRadius": 2}},
+                            "decode": {"temperature": 5100, "inputColorSpaceOverride": "display-p3"},
+                            "adjustments": {"curves": {"rgb": {}, "red": {"points": [
+                                {"x": 0, "y": 0.1}, [1, 1],
+                            ]}}, "local": [{"kind": "radial", "id": "local-4", "radius": 99}]},
+                            "state": {"stale": {}}, "futureOption": {"keep": True},
+                        },
+                    })
+                    assert saved["ok"], saved
+                    saved_path = Path(saved["result"])
+                finally:
+                    sidecar_service.stop()
+                raw_sidecar = saved_path.read_bytes()
+                a, b = both("tools/call", {"name": "get_edit", "arguments": {"path": str(image)}})
+                assert not a["result"]["isError"] and not b["result"]["isError"], (a, b)
+                a, b = (json.loads(reply["result"]["content"][0]["text"]) for reply in (a, b))
+                equal_fields(b, a)
+                assert b["geometry"]["crop"]["width"] == 0.7 and b["params"]["autoExposureMethod"] is None
+                equal_fields(cli(native, "get", str(image)), cli(baseline, "get", str(image)))
+                assert saved_path.read_bytes() == raw_sidecar
+
                 lease = Lines([str(exe), "--agent-files"], env, log)
                 try:
                     assert lease.send("begin")["ok"]
@@ -123,9 +169,8 @@ def run(exe, reference, host, resources, node, raw=None):
                 left.stop()
                 right.stop()
         assert all(hashlib.sha256(path.read_bytes()).hexdigest() == digest for path, digest in hashes.items())
-        assert not list((data / "Sidecars").glob("*.spektra.json"))
-        print(f"Rust/Node parity: 4 CLI/MCP tools, {len(photos)} input fixtures, "
-              "active L1 stock, legacy recipes, cross-process exclusion, live revocation and source protection PASS")
+        print(f"Rust/Node parity: 5 CLI/MCP tools, {len(photos)} input fixtures, "
+              "active L1 stock, legacy recipes and sidecars, workspace lease, live revocation and source protection PASS")
 
 
 if __name__ == "__main__":

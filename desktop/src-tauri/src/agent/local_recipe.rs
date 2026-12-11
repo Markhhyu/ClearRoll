@@ -1,0 +1,235 @@
+use super::{CONTRACT, recipe::javascript_number};
+use serde_json::{Value, json};
+
+fn number(value: &Value, fallback: f64) -> f64 {
+    value.as_f64().unwrap_or(fallback)
+}
+
+fn brush(raw: &Value) -> Vec<Value> {
+    raw.as_array()
+        .into_iter()
+        .flatten()
+        .take(128)
+        .filter_map(|stroke| {
+            let points: Vec<_> = stroke["points"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(4096)
+                .filter_map(|point| {
+                    let p = point.as_array()?;
+                    let x = javascript_number(p.first()?)?.clamp(0.0, 1.0);
+                    let y = javascript_number(p.get(1)?)?.clamp(0.0, 1.0);
+                    Some(json!([x, y]))
+                })
+                .collect();
+            if points.is_empty() {
+                return None;
+            }
+            let mut out = json!({
+                "points": points,
+                "radius": number(&stroke["radius"], 0.04).clamp(0.0005, 0.5),
+                "feather": number(&stroke["feather"], 0.5).clamp(0.01, 1.0),
+            });
+            if stroke["erase"] == true {
+                out["erase"] = json!(true);
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+fn kind(value: &Value) -> Option<&str> {
+    value.as_str().filter(|kind| {
+        CONTRACT["maskKinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == *kind)
+    })
+}
+
+fn set_shape_coordinates(out: &mut Value, raw: &Value) {
+    for (key, default) in [
+        ("x0", 0.5),
+        ("x1", 0.5),
+        ("y0", 0.0),
+        ("y1", 1.0),
+        ("cx", 0.5),
+        ("cy", 0.5),
+    ] {
+        out[key] = json!(number(&raw[key], default).clamp(-1.0, 2.0));
+    }
+}
+
+fn set_optional_range(out: &mut Value, raw: &Value, key: &str, min: f64, max: f64) {
+    if let Some(value) = raw[key].as_f64() {
+        out[key] = json!(value.clamp(min, max));
+    }
+}
+
+fn components(raw: &[Value]) -> Vec<Value> {
+    raw.iter()
+        .filter_map(|saved| {
+            let kind = kind(&saved["kind"])?;
+            let op = saved["op"]
+                .as_str()
+                .filter(|op| matches!(*op, "union" | "intersect" | "subtract"))?;
+            let mut shape = json!({
+                "kind": kind,
+                "op": op,
+                "radius": number(&saved["radius"], 0.3).clamp(0.02, 2.0),
+                "feather": number(&saved["feather"], 0.15).clamp(0.0, 2.0),
+            });
+            set_shape_coordinates(&mut shape, saved);
+            set_optional_range(&mut shape, saved, "radiusY", 0.02, 2.0);
+            set_optional_range(&mut shape, saved, "angle", -180.0, 180.0);
+            if saved["invert"] == true {
+                shape["invert"] = json!(true);
+            }
+            if matches!(kind, "brush" | "subject") {
+                let strokes = brush(&saved["strokes"]);
+                if !strokes.is_empty() {
+                    shape["strokes"] = json!(strokes);
+                }
+            }
+            Some(shape)
+        })
+        .take(4)
+        .collect()
+}
+
+pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
+    let mut layers = Vec::new();
+    for sidecar in raw.as_array().into_iter().flatten() {
+        let Some(kind) = kind(&sidecar["kind"]) else {
+            continue;
+        };
+        let id = sidecar["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let id = format!("local-{next}");
+                *next = next.saturating_add(1);
+                id
+            });
+        *next = next.saturating_add(1); // createLocalAdjustment also advances the identifier.
+        let mut layer = json!({"id": id, "kind": kind, "invert": sidecar["invert"] == true});
+        if let Some(name) = sidecar["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            let name: String = name
+                .chars()
+                .scan(0, |len, ch| {
+                    *len += ch.len_utf16();
+                    (*len <= 64).then_some(ch)
+                })
+                .collect();
+            layer["name"] = json!(name);
+        }
+        if sidecar["enabled"].is_boolean() {
+            layer["enabled"] = sidecar["enabled"].clone();
+        }
+        if let Some(shapes) = sidecar["components"]
+            .as_array()
+            .filter(|shapes| !shapes.is_empty())
+        {
+            layer["components"] = json!(components(shapes));
+        }
+        set_shape_coordinates(&mut layer, sidecar);
+        let (min, max) = if kind == "brush" {
+            (0.0005, 0.3)
+        } else {
+            (0.02, 2.0)
+        };
+        layer["radius"] = json!(number(&sidecar["radius"], 0.5).clamp(min, max));
+        layer["feather"] = json!(number(&sidecar["feather"], 0.35).clamp(0.0, 2.0));
+        layer["exposure"] = json!(number(&sidecar["exposure"], 0.0).clamp(-4.0, 4.0));
+        for key in [
+            "contrast",
+            "saturation",
+            "temperature",
+            "tint",
+            "highlights",
+            "shadows",
+        ] {
+            layer[key] = json!(number(&sidecar[key], 0.0).clamp(-100.0, 100.0));
+        }
+        for (key, min, max) in [
+            ("radiusY", 0.02, 2.0),
+            ("angle", -180.0, 180.0),
+            ("opacity", 0.0, 1.0),
+            ("grayscale", 0.0, 100.0),
+            ("lumaLow", -0.5, 1.5),
+            ("lumaHigh", -0.5, 1.5),
+            ("lumaFeather", 0.0, 0.5),
+            ("colorHue", 0.0, 360.0),
+            ("colorTolerance", 0.0, 180.0),
+            ("colorSaturation", 0.0, 1.0),
+        ] {
+            set_optional_range(&mut layer, sidecar, key, min, max);
+        }
+        if kind == "brush"
+            || kind == "subject" && sidecar["strokes"].as_array().is_some_and(|s| !s.is_empty())
+        {
+            layer["strokes"] = json!(brush(&sidecar["strokes"]));
+        }
+        if matches!(kind, "brush" | "subject") && sidecar["brushErase"] == true {
+            layer["brushErase"] = json!(true);
+        }
+        if kind == "subject" {
+            for (key, min, max) in [("brushRadius", 0.0005, 0.3), ("brushFeather", 0.05, 1.0)] {
+                if let Some(value) = sidecar[key].as_f64() {
+                    layer[key] = json!(value.clamp(min, max));
+                }
+            }
+        }
+        layers.push(layer);
+        if layers.len() == 16 {
+            break;
+        }
+    }
+    for layer in &layers {
+        if let Some(suffix) = layer["id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix("local-"))
+            && suffix.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(id) = suffix.parse::<u64>()
+        {
+            *next = (*next).max(id.saturating_add(1));
+        }
+    }
+    json!(layers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_saved_mask_names_visibility_and_components() {
+        let raw = json!([{
+            "id": "local-7", "kind": "radial", "name": "  草地  ", "enabled": false,
+            "components": [
+                {"kind": "radial", "op": "subtract", "cx": 0.8, "radius": 4, "invert": true},
+                {"kind": "linear", "op": "unsupported"},
+                {"kind": "brush", "op": "union", "strokes": [{"points": [[0.2, 0.6]]}]}
+            ],
+        }]);
+        let mut next = 1;
+        let saved = decode(&raw, &mut next);
+        let layer = &saved[0];
+        assert_eq!(layer["name"], "草地");
+        assert_eq!(layer["enabled"], false);
+        let components = layer["components"].as_array().unwrap();
+        assert_eq!(components.len(), 2);
+        assert_eq!(components[0]["op"], "subtract");
+        assert_eq!(components[0]["radius"].as_f64(), Some(2.0));
+        assert_eq!(components[0]["invert"], true);
+        assert_eq!(components[1]["strokes"][0]["points"], json!([[0.2, 0.6]]));
+        assert_eq!(decode(&saved, &mut next), saved);
+    }
+}
