@@ -129,7 +129,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-3C` | P3 | `[~] 进行中` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | `feat/linear-mask-canvas-handles`、`feat/mask-coverage-overlay` | 2026-12-11 | 线性手柄绘制和平移热路径零会话写入，松手一笔撤销。`O` 叠加按选中蒙版向宿主取 `mask_preview` 覆盖率（CTest 两处覆盖径向/线性/笔刷/主体、invert 互补与改曝光零变化；RTX 4070 真机宿主协议对拍 255/0/0/255，畸形请求 `bad_request` 后会话仍可用；Playwright 断言红色 140 alpha、Alpha 黑白、对比视图隐藏、照片零改动）。布尔与范围蒙版待做 |
 | `WP-3D` | P3 | `[ ] 待开工` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | — | — | — |
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
-| `WP-3F` | P3 | `[~] 进行中` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)、[#148](https://github.com/Markhhyu/ClearRoll/pull/148)、[#149](https://github.com/Markhhyu/ClearRoll/pull/149)、[#150](https://github.com/Markhhyu/ClearRoll/pull/150)、[#151](https://github.com/Markhhyu/ClearRoll/pull/151)、`feat/library-xmp` | 2026-12-11 | 6,000 条目录联合查询最慢 3.7 ms；33 MP RAW 通过 Loupe、对比、参考、胶卷筛选及 XMP 四类元数据往返；Windows 两级目录分别命中 2、1 张 |
+| `WP-3F` | P3 | `[x] 开发与自动化验收完成` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)–[#153](https://github.com/Markhhyu/ClearRoll/pull/153) | 2026-12-11 | 镜头＋ISO 查询最慢 3.7 ms，33 MP RAW 通过全套原生图库与原片保护；1 万条冷库回归只处理 4 项视区请求，Windows 5 万条缓存首屏 2.05–2.08 s |
 | `WP-3G` | P3 | `[~] 进行中` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export` | 2026-12-11 | 16 位 PNG 接通打样、桌面和 CLI/MCP；同一 33 MP ProPhoto 配方与 TIFF16 全幅色码零差，CTest 89/89、前端 935 项通过 |
 | `WP-3H` | P3 | `[ ] 待开工` | GPU RCD 去马赛克 + Guided-Laplacian 高光恢复 + 轻量色度降噪 + 传统修复画笔 | — | — | — |
 | `WP-3I` | P3 | `[ ] 待开工` | DNG 双光源 / Adobe `.dcp` 输入 + 无反内嵌镜头 Opcode + 手动选镜 | — | — | — |
@@ -395,7 +395,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | **`WP-3C`** | `feat/masks-linear-overlay-and-range` | 新增 `LinearMaskOverlay.tsx` 画布手柄（热路径 0 store 写）；**`O` 键全类型蒙版红罩/Alpha 叠加**；单层蒙版不透明度/开关眼/重命名/布尔交并差；**亮度范围（Luma Range）+ 颜色范围（Color Range）蒙版**直接写入单源着色器（自动 120 FPS WebGPU + 同源导出） | `LinearMaskOverlay` 高频移动 0 store 更新；Vulkan vs WebGPU 范围蒙版 parity `< 1e-4`；补齐局部黑白/清晰度 |
 | **`WP-3D`** | `feat/hsl-3way-wheels-and-curve-tat` | **8 通道 HSL 混色器**（Oklch 平滑余弦窗）直接写入单源着色器；`HueWheel` 升级为 **阴影/中间调/高光三向同屏色轮 + 平衡滑块 + 双击复位**；曲线编辑器加 **参数化四区滑块 + 键盘微调/删点 + 画布吸管拖拽（TAT）** | HSL 全零输入 bit-exact；纯橙/绿/蓝测试块通道隔离无串色；三主题下色轮对比度达标 |
 | **`WP-3E`** | `feat/optical-dodge-burn-node` | 新增 `OpticalDodgeBurnNode` 插入 `RenderGraph` 相纸曝光前（对标真实暗房挡光/加光，沿相纸 H&D 曲线趾部/肩部自然滚落） | 同一逆光人像输出「后期局部曝光 vs 放大机光学加光减淡」+ 换两款相纸 A/B 对比图，维护者目视验收 |
-| **`WP-3F`** | `feat/library-exif-loupe-compare-xmp` | SQLite v3 索引相机/镜头/焦段/光圈/快门/ISO/文件格式/所用胶卷；图库秒开内嵌预览 **Loupe（`E`）** + **并排对比（`C`）/ 筛选（`N`）/ 定调参考视图（Reference）** + `Shift` 连选 + 树状文件夹 + 按 `WP-2A` 万库实测决定首屏懒加载；提供**用户显式触发的标准 `.xmp` 导入/导出**（严守 Trap 35 不静默写原图目录） | `cargo test` 覆盖 v2→v3 无损迁移；5,000+ 条目镜头+ISO 过滤 `< 50 ms`；默认浏览原图目录零新增文件 |
+| **`WP-3F` ✅ 已完成** | `feat/library-exif-loupe-compare-xmp` | SQLite v3 索引相机/镜头/焦段/光圈/快门/ISO/文件格式/所用胶卷；图库秒开内嵌预览 **Loupe（`E`）** + **并排对比（`C`）/ 筛选（`N`）/ 定调参考视图（Reference）** + `Shift` 连选 + 树状文件夹 + 按 `WP-2A` 万库实测决定首屏懒加载；提供**用户显式触发的标准 `.xmp` 导入/导出**（严守 Trap 35 不静默写原图目录） | `cargo test` 覆盖 v2→v3 无损迁移；5,000+ 条目镜头+ISO 过滤 `< 50 ms`；默认浏览原图目录零新增文件 |
 | **`WP-3G`** | `feat/lanczos-mipmap-and-modern-export` | 升级 `ColorOutputNode`/缩放算子为可分离 **Mitchell-Netravali（预览）/ Lanczos3（导出）** + 前端 Mipmap 链消除颗粒闪烁；新增 **16-bit PNG / WebP / AVIF / JPEG XL / OpenEXR** 导出（严格遵守 GPL-3.0 兼容许可与 Q96–100 JPEG PSNR 门禁） | 4× 缩小颗粒合成图混叠显著下降；所有新格式通过魔数/位深/ICC/EXIF/像素回读自动测试 |
 | **`WP-3H`** | `feat/gpu-rcd-highlights-denoise-heal` | 往 `RenderGraph` 前段插入：GPU **`RcdDemosaicNode`**（`processVersion >= 2` 默认，保留 Malvar 兼容）、GPU **Inpaint Opposed + Guided Laplacian 高光恢复**、轻量级 **GPU 色度降噪与去紫边**；新增不依赖大 AI 的 **传统源→目标仿制/泊松修复画笔 + 高反差污点可视化** | 高感/过曝/逆光紫边真实难片输出 A/B 对比与量化指标；旧 `processVersion: 1` 像素零变动 |
 | **`WP-3I`** | `feat/dcp-calibration-and-embedded-lens` | 先测实拍相机（如 A7 IV）日光/暖光色卡 $\Delta E_{00}$ 基线；落地 **DNG 双光源 `ColorMatrix1/2` + Adobe `.dcp`（`HueSatMap`/`LookTable`）**；解析无反 RAW 内嵌畸变/暗角 Opcode；镜头面板升级为畸变/暗角/TCA 独立开关微调 + 手动选镜 | 日光/暖光色卡中位数与 P95 $\Delta E_{00}$ 收敛；原报 `unsupported` 的无反镜头自动或手动生效 |
@@ -429,7 +429,9 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 已保存胶卷配方进入图库索引。旧 v3 加索引保留原行，打开图库后台读取已有侧车，保存或同步后更新，关闭胶片模拟会清掉胶卷索引。Windows 同一 33 MP RAW 实测保存 Kodak Gold 200 后筛出 1 张，原片和目录保持一致；Rust 112 项与前端 941 项通过。
 
-图库显式 XMP 导入和导出已验收。Windows 用 33 MP RAW 验证 UTF-8 标题、说明、关键词和 0–5 星往返，已有 XMP 拒绝覆盖，原片目录和 RAW SHA-256 一致。Chromium 实测文件选择和下载，前端 944 项与 Rust 113 项通过。首屏懒加载策略继续推进。
+图库显式 XMP 导入和导出已验收。Windows 用 33 MP RAW 验证 UTF-8 标题、说明、关键词和 0–5 星往返，已有 XMP 拒绝覆盖，原片目录和 RAW SHA-256 一致。Chromium 实测文件选择和下载，前端 944 项与 Rust 113 项通过。
+
+既有 SQLite 分页与虚拟列表继续负责目录读取和渲染，缓存读取和未缓存缩略图生成统一由视区请求，每次最多 3 个。1 万条无预览标记的回归夹具在旧版启动时触发 10,000 次宿主请求，新版首次视区请求后只读取测试指定的 4 项。Windows 使用同一组有 JPEG 缓存的 SQLite 合成目录和独立 WebView2 配置，每档各运行两次。1 万条新版首屏 1.22–1.24 s，旧版 1.16–1.24 s；5 万条新版 2.05–2.08 s，旧版 2.08–2.19 s。计时包括应用启动，暖缓存数据用于检查既有首屏表现。前端 945 项、图库 Chromium 10 项和真实 33 MP RAW 完整图库套件通过，隔离原片目录和哈希一致。PR 串留待维护者验收。
 
 `WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。缩放、Mipmap 和其余编码器继续按台账推进。
 

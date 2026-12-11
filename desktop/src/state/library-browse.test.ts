@@ -1,7 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { addImportedFiles, emptyCatalog, FILTERS_DEFAULT, type Catalog } from '@shared/catalog';
 
-const fake = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), query: vi.fn(), thumbRead: vi.fn(), native: true, opened: vi.fn() }));
+const fake = vi.hoisted(() => ({
+  load: vi.fn(), save: vi.fn(), query: vi.fn(), thumbRead: vi.fn(), thumbnail: vi.fn(),
+  native: true, opened: vi.fn(),
+}));
 vi.mock('../ports/catalog', () => ({
   catalogPort: () => ({
     supportsNativeQuery: () => fake.native,
@@ -10,6 +13,7 @@ vi.mock('../ports/catalog', () => ({
   }),
 }));
 vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: fake.opened }));
+vi.mock('../ports/host', () => ({ hostPort: () => ({ thumbnail: fake.thumbnail }) }));
 
 import {
   bootLibrary, libraryStore, loadVisibleThumbnails, openSelection, refreshCatalogBrowse, selectAll, selectRange, setFilters, setRating, showAllPhotographs, visibleEntries,
@@ -23,6 +27,7 @@ beforeEach(async () => {
   fake.native = true;
   fake.query.mockReset();
   fake.thumbRead.mockReset().mockResolvedValue('fixture-preview');
+  fake.thumbnail.mockReset().mockRejectedValue(new Error('No preview'));
   fake.save.mockReset().mockResolvedValue(undefined);
   fake.opened.mockReset();
   catalog = addImportedFiles(emptyCatalog(), '/photos', ['10', '2', '1'].map((name, i) => ({
@@ -59,6 +64,21 @@ it('replaces queued viewport work without publishing obsolete reads', async () =
   for (const resolve of settle.slice(1)) resolve('fixture-preview');
   await vi.waitFor(() => expect(Object.keys(libraryStore.getState().thumbs)).toEqual([entries[4]!.path]));
   expect(fake.thumbRead).toHaveBeenCalledTimes(4);
+  loadVisibleThumbnails([]);
+});
+
+it('limits preview generation to the requested viewport in a 10,000-entry cold catalog', async () => {
+  const entries = Array.from({ length: 10_000 }, (_, index) => ({
+    ...catalog.entries[0]!, path: path(`cold-${index}`), thumb: false,
+  }));
+  fake.load.mockResolvedValue({ ...catalog, entries });
+  fake.thumbRead.mockResolvedValue(null);
+  await bootLibrary();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(fake.thumbnail).not.toHaveBeenCalled();
+  loadVisibleThumbnails(entries.slice(20, 24));
+  await vi.waitFor(() => expect(fake.thumbnail).toHaveBeenCalledTimes(4));
+  expect(fake.thumbnail.mock.calls.map(([photo]) => photo)).toEqual(entries.slice(20, 24).map((entry) => entry.path));
   loadVisibleThumbnails([]);
 });
 
