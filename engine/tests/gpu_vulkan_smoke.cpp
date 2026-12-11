@@ -630,7 +630,49 @@ bool check_pipeline_cache_persistence(const std::string& shader_dir, std::string
 
 }  // namespace
 
+#ifdef CLEARROLL_DEV_SHADER_RELOAD
+static int shader_reload_probe(const std::string& resource_dir) {
+    using namespace spk::gpu;
+    std::string error;
+    std::unique_ptr<Gpu> gpu(Gpu::create_vulkan(resource_dir + "/vulkan", error));
+    if (!gpu) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    const float x = 2.0f, y = 3.0f;
+    const uint32_t count = 1;
+    auto lhs = gpu->upload(&x, sizeof(x), error);
+    auto rhs = gpu->upload(&y, sizeof(y), error);
+    auto length = gpu->upload(&count, sizeof(count), error);
+    auto output = gpu->alloc(sizeof(float), error);
+    if (!lhs || !rhs || !length || !output) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    char command[16];
+    while (std::fgets(command, sizeof(command), stdin)) {
+        if (!gpu->dispatch("spk_mul", {Arg::buf(lhs), Arg::buf(rhs), Arg::buf(length), Arg::buf(output)}, 1, error)) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        if (command[0] == 'q') {
+            std::puts("queued");
+        } else {
+            std::vector<float> value;
+            if (!read_test_buffer(gpu.get(), output, value, error)) return 1;
+            std::printf("%.0f\n", value.front());
+        }
+        std::fflush(stdout);
+    }
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef CLEARROLL_DEV_SHADER_RELOAD
+    if (argc == 3 && std::strcmp(argv[2], "--shader-reload-probe") == 0)
+        return shader_reload_probe(argv[1]);
+#endif
     if (argc != 2) { std::fprintf(stderr, "usage: spk_vulkan_smoke <resources>\n"); return 2; }
     const std::string resources = argv[1];
     std::string error;
