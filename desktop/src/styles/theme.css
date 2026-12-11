@@ -2166,6 +2166,13 @@ textarea.instant-caption-input {
 .local-chip-label { white-space: nowrap; }
 .local-chip-remove { padding: 0 3px; opacity: 0.65; border-radius: 50%; }
 .local-chip-remove:hover { opacity: 1; background: var(--rule); }
+/* The eye is its own target, separate from the chip's select action. */
+.local-chip-eye { padding: 0 2px; font-size: 9px; line-height: 1; opacity: 0.7; }
+.local-chip-eye:hover { opacity: 1; }
+.local-chip[data-hidden='true'] .local-chip-label { opacity: 0.55; text-decoration: line-through; }
+/* Renaming puts a field beside the chip, in the same row. */
+.local-chip-row { display: inline-flex; align-items: center; gap: 4px; }
+.local-chip-row .text-input { height: 22px; width: 120px; }
 
 /* First-frame skeleton (UX review D1) and the foldable histogram (E2). */
 .canvas-loading {

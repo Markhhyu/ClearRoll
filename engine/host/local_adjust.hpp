@@ -30,8 +30,26 @@ struct BrushStroke {
     bool erase = false;
 };
 
+// One boolean component of a mask: the same shape fields the primary mask uses
+// plus the operator that folds it into the layer's weight (1 union, 2
+// intersect, 3 subtract). The layer keeps a single grade, so the components
+// describe one region rather than a second adjustment.
+struct LocalComponent {
+    int op = 0;
+    int kind = 0;
+    bool invert = false;
+    double x0 = 0.5, y0 = 0.0, x1 = 0.5, y1 = 1.0;
+    double cx = 0.5, cy = 0.5, radius = 0.5, radius_y = 0.0;
+    double angle = 0.0;
+    double feather = 0.35;
+    std::vector<BrushStroke> strokes;  // brush strokes, or subject refinement strokes
+};
+
 struct LocalLayer {
     int kind = 0;  // 0 = linear, 1 = radial, 2 = subject, 3 = brush
+    // A disabled layer is not rendered at all (the GPU keeps its slots free)
+    // and its mask preview is empty, so the eye is an exact off switch.
+    bool enabled = true;
     // Linear gradient: the mask ramps from 0 at (x0,y0) to 1 at (x1,y1).
     double x0 = 0.5, y0 = 0.0, x1 = 0.5, y1 = 1.0;
     // Normalised centre and horizontal radius. A missing vertical radius uses the legacy aspect rule.
@@ -62,6 +80,7 @@ struct LocalLayer {
     double color_hue = 0.0;          // degrees, 0..360
     double color_tolerance = 0.0;    // degrees of hue width, 0 = off
     double color_saturation = 0.0;   // saturation floor, 0..1
+    std::vector<LocalComponent> components;  // up to four, folded into the mask
     std::vector<BrushStroke> strokes;  // brush strokes or optional subject/background refinement strokes
 };
 

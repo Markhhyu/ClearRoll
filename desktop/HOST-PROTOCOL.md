@@ -529,6 +529,24 @@ defaults (full luma span, no hue window) select everything. The encoded path
 an existing photograph cannot drift; `mask_preview` reports the geometric
 mask only, not a restriction, because a restriction is a pixel test.
 
+Every layer also accepts `enabled` (boolean, default `true`) and `name`
+(string, a panel label the host ignores). A disabled layer is not graded on
+either pipeline — the GPU side never fills its slots — and `mask_preview`
+answers an all-zero grid for it, so the `O` overlay cannot draw a hidden mask.
+Both are plain sidecar edits: the pixels change only because a layer stopped
+contributing, and the host needs no extra state.
+
+A PV2 layer may also carry `components`: up to four extra shapes folded into
+its mask, each `{kind, op, ...shape fields, invert?, strokes?}` where `op` is
+`"union"`, `"intersect"` or `"subtract"`. Union is a soft screen blend
+(`a + b - a*b`) so feathered edges stay smooth, intersect multiplies, subtract
+takes the complement; components apply in array order after the layer's own
+invert, and the layer keeps a single grade for the combined region. Each
+component uses the same shape record the primary mask uses, so `linear`,
+`radial`, `brush` and `subject` components share one evaluator, with the
+operator in the high byte of the wire's shape word. `mask_preview` reports the
+combined mask, so the `O` overlay and the render agree.
+
 `render_view` uses ordinary display conversion. `long_edge`
 limits the final cropped result; zero keeps its native dimensions. The print
 cache depends on session, source size and film/print parameters. Grade,

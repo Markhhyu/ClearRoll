@@ -68,7 +68,7 @@ export interface MaskPreviewOptions {
   readonly width: number;
   readonly height: number;
   readonly layer: Pick<LocalAdjustment, 'kind' | 'x0' | 'y0' | 'x1' | 'y1' | 'cx' | 'cy' | 'radius'
-    | 'radiusY' | 'angle' | 'feather' | 'invert' | 'strokes'>;
+    | 'radiusY' | 'angle' | 'feather' | 'invert' | 'strokes' | 'enabled' | 'components'>;
   readonly geometry: Geometry;
   readonly source_geometry: Geometry;
   readonly process_version: number;

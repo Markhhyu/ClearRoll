@@ -442,6 +442,117 @@ void test_range_and_monochrome() {
               << dim[0] << ", monochrome " << flat[0] << "\n";
 }
 
+// The eye is an exact off switch: a hidden layer is not graded, on either
+// pipeline, and its mask preview is empty so `O` cannot draw a stale mask.
+void test_layer_visibility() {
+    const uint32_t w = 8, h = 8;
+    const Image bright = make_flat(w, h, 0.5, 0.5, 0.5);
+    spk::Json hidden = full_frame_mask();
+    hidden.set("enabled", spk::Json(false));
+    const std::vector<spkhost::LocalLayer> hidden_layers = parse_layers(make_adjustments(std::move(hidden)));
+    require(graded(bright, hidden_layers) == bright.rgb, "a hidden layer does not grade the encoded path");
+    require(graded_linear(bright, hidden_layers) == bright.rgb, "a hidden layer does not grade the linear path");
+    const std::vector<uint8_t> coverage = spkhost::mask_coverage(hidden_layers[0], w, h, {});
+    require(coverage.size() == size_t(w) * h, "a hidden mask still reports a grid");
+    for (uint8_t value : coverage) require(value == 0, "a hidden mask previews as empty");
+
+    // The same layer, visible, is graded and previews as full coverage.
+    const std::vector<spkhost::LocalLayer> shown = parse_layers(make_adjustments(full_frame_mask()));
+    require(graded_linear(bright, shown) != bright.rgb, "a visible layer grades the linear path");
+    const std::vector<uint8_t> visible = spkhost::mask_coverage(shown[0], w, h, {});
+    for (uint8_t value : visible) require(value == 255, "a visible full-frame mask previews as full");
+    std::cout << "layer visibility: hidden leaves " << bright.rgb[0] << ", visible grades to "
+              << graded_linear(bright, shown)[0] << "\n";
+}
+
+// A component shape folded into one mask: union covers both shapes, intersect
+// keeps only the overlap, subtract carves the second shape out. The layer keeps
+// a single grade, so the numbers below are the same +1 EV everywhere.
+spk::Json component(const char* kind, const char* op, double cx, double cy, double radius) {
+    spk::Json c = spk::Json::object();
+    c.set("kind", spk::Json(std::string(kind)));
+    c.set("op", spk::Json(std::string(op)));
+    c.set("cx", spk::Json(cx));
+    c.set("cy", spk::Json(cy));
+    c.set("radius", spk::Json(radius));
+    c.set("feather", spk::Json(0.05));
+    return c;
+}
+
+void test_boolean_components() {
+    const uint32_t w = 32, h = 16;
+    const Image flat = make_flat(w, h, 0.2, 0.2, 0.2);
+    // A primary gradient covering the right half, so the second shape can add
+    // to it (union), overlap it (intersect) or cut it (subtract).
+    const auto build = [](const char* op) {
+        spk::Json layer = make_layer("linear", false, 0.02, 1.0);
+        layer.set("x0", spk::Json(0.5));
+        layer.set("y0", spk::Json(0.5));
+        layer.set("x1", spk::Json(0.5));
+        layer.set("y1", spk::Json(0.5));
+        spk::Json list = spk::Json::array();
+        list.push(component("radial", op, 0.5, 0.5, 0.3));
+        layer.set("components", std::move(list));
+        return layer;
+    };
+    // Left quarter, right quarter (inside the gradient) and centre (inside the
+    // radial). Values are read back as weight = log2(gain).
+    const auto weight_at = [&](const std::vector<float>& out, uint32_t x) {
+        return std::log2(double(out[size_t(8) * w * 3 + size_t(x) * 3]) / 0.2);
+    };
+    const auto checked = [&](const char* op, double left, double right, double centre) {
+        const std::vector<spkhost::LocalLayer> layers = parse_layers(make_adjustments(build(op)));
+        const std::vector<float> out = graded_linear(flat, layers);
+        require(std::abs(weight_at(out, 2) - left) < 0.02, (std::string(op) + ": left quarter").c_str());
+        require(std::abs(weight_at(out, 30) - right) < 0.02, (std::string(op) + ": right quarter").c_str());
+        require(std::abs(weight_at(out, 16) - centre) < 0.02, (std::string(op) + ": centre").c_str());
+        return out;
+    };
+    // The degenerate gradient covers x >= 0.5 at weight 1, x < 0.5 at 0.
+    checked("union", 0.0, 1.0, 1.0);
+    checked("intersect", 0.0, 0.0, 1.0);
+    checked("subtract", 0.0, 1.0, 0.0);
+
+    // Make the overlap visible: a radial primary covering everything plus a
+    // radial component in the centre.
+    const auto overlap = [](const char* op) {
+        spk::Json layer = make_layer("radial", false, 0.05, 1.0);
+        layer.set("cx", spk::Json(0.5));
+        layer.set("cy", spk::Json(0.5));
+        layer.set("radius", spk::Json(1.6));
+        layer.set("radiusY", spk::Json(1.6));
+        spk::Json list = spk::Json::array();
+        list.push(component("radial", op, 0.5, 0.5, 0.25));
+        layer.set("components", std::move(list));
+        return layer;
+    };
+    const auto overlap_weight = [&](const char* op, uint32_t x) {
+        const std::vector<spkhost::LocalLayer> layers = parse_layers(make_adjustments(overlap(op)));
+        const std::vector<float> out = graded_linear(flat, layers);
+        return std::log2(double(out[size_t(8) * w * 3 + size_t(x) * 3]) / 0.2);
+    };
+    require(std::abs(overlap_weight("subtract", 16)) < 0.02, "subtract removes the component area");
+    require(overlap_weight("subtract", 1) > 0.9, "subtract keeps the rest at full weight");
+    require(std::abs(overlap_weight("intersect", 16) - 1.0) < 0.05, "intersect keeps the overlap at full weight");
+    require(std::abs(overlap_weight("intersect", 1)) < 0.02, "intersect drops the rest");
+
+    // The combined mask is what `O` previews, and the component count is capped.
+    const std::vector<spkhost::LocalLayer> unioned = parse_layers(make_adjustments(overlap("union")));
+    const std::vector<uint8_t> coverage = spkhost::mask_coverage(unioned[0], w, h, {});
+    require(coverage[size_t(8) * w + 16] == 255, "union previews the centre at full coverage");
+    require(coverage[size_t(8) * w + 1] == 255, "union previews the primary area");
+    spk::Json too_many = overlap("union");
+    spk::Json five = spk::Json::array();
+    for (int i = 0; i < 5; ++i) five.push(component("radial", "union", 0.5, 0.5, 0.2));
+    too_many.set("components", std::move(five));
+    std::vector<spkhost::LocalLayer> rejected;
+    std::string error;
+    require(!spkhost::parse_local_layers(make_adjustments(too_many), rejected, error),
+            "more than four components is a bad request");
+    std::cout << "boolean components: subtract centre " << overlap_weight("subtract", 16) << ", edge "
+              << overlap_weight("subtract", 1) << "\n";
+}
+
 void test_determinism() {
     const Image img = make_scene(512, 384);
     const spkhost::SubjectMask first = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h);
@@ -851,6 +962,8 @@ int main() {
         test_subject_brush_refinement();
         test_mask_coverage();
         test_range_and_monochrome();
+        test_layer_visibility();
+        test_boolean_components();
         test_determinism();
         test_resolution_independence();
         test_fallbacks();

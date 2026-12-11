@@ -53,7 +53,8 @@ double luminance(const float* rgb) {
     return 0.2627 * rgb[0] + 0.6780 * rgb[1] + 0.0593 * rgb[2];
 }
 
-double linear_weight(const LocalLayer& layer, double x, double y) {
+template <typename Shape>
+double linear_weight(const Shape& layer, double x, double y) {
     const double dx = layer.x1 - layer.x0;
     const double dy = layer.y1 - layer.y0;
     const double len2 = dx * dx + dy * dy;
@@ -65,7 +66,8 @@ double linear_weight(const LocalLayer& layer, double x, double y) {
     return smooth01((t - (1.0 - fe) / 2.0) / fe);
 }
 
-double radial_weight(const LocalLayer& layer, double x, double y, double aspect) {
+template <typename Shape>
+double radial_weight(const Shape& layer, double x, double y, double aspect) {
     const double safe_aspect = std::max(aspect, 1e-4);
     const double rx = std::max(layer.radius, 1e-3);
     const double eff_ry = layer.radius_y > 0.0 ? std::max(layer.radius_y, 1e-3) : rx / safe_aspect;
@@ -87,7 +89,8 @@ double radial_weight(const LocalLayer& layer, double x, double y, double aspect)
 // host is grading a 192 px preview or a 24 MP export -- the working grid is
 // fixed by the frame, not by the output size. `feather/4` is the transition
 // half-width: the default 0.35 spans 0.175 of the short side from 0 to 1.
-double subject_weight(const LocalLayer& layer, const SubjectMask& mask, double nx, double ny) {
+template <typename Shape>
+double subject_weight(const Shape& layer, const SubjectMask& mask, double nx, double ny) {
     const double edge = std::max(layer.feather, 1e-3) * 0.25;
     const double sdf = double(mask.sample(nx, ny));
     const double weight = smooth01(0.5 + sdf / (2.0 * edge));
@@ -163,7 +166,8 @@ double apply_prepared_brush_strokes(double base_weight,
     return weight;
 }
 
-double brush_weight(const LocalLayer& layer, double x, double y, double inv_aspect = 1.0) {
+template <typename Shape>
+double brush_weight(const Shape& layer, double x, double y, double inv_aspect = 1.0) {
     const auto prepared = prepare_brush_strokes(layer.strokes, inv_aspect);
     return apply_prepared_brush_strokes(0.0, prepared, x, y, inv_aspect);
 }
@@ -232,7 +236,8 @@ unsigned local_thread_count(uint32_t rows, uint32_t cols) {
 // grid (long edge capped at 1024 so fine 0.05%-0.2% edge-refinement strokes
 // stay sharp around hair/contours) with per-stroke AABB culling, then
 // bilinearly sample it on the GPU or CPU grade pass.
-BrushMask build_brush_mask(const LocalLayer& layer, uint32_t w, uint32_t h) {
+template <typename Shape>
+BrushMask build_brush_mask(const Shape& layer, uint32_t w, uint32_t h) {
     BrushMask mask;
     if (layer.strokes.empty() || w == 0 || h == 0) return mask;
     const double scale = std::min(1.0, 1024.0 / double(std::max(w, h)));
@@ -257,7 +262,8 @@ BrushMask build_brush_mask(const LocalLayer& layer, uint32_t w, uint32_t h) {
 // add/subtract refinement strokes onto the <= 1024 px weight grid.
 // `subject_weight` already applies `feather` and `invert`, so add/erase
 // strokes always act in the user's visible mask space.
-BrushMask build_refined_subject_mask(const LocalLayer& layer, const SubjectMask& subject, uint32_t w, uint32_t h) {
+template <typename Shape>
+BrushMask build_refined_subject_mask(const Shape& layer, const SubjectMask& subject, uint32_t w, uint32_t h) {
     BrushMask mask;
     if (w == 0 || h == 0) return mask;
     const double scale = std::min(1.0, 1024.0 / double(std::max(w, h)));
@@ -281,25 +287,49 @@ BrushMask build_refined_subject_mask(const LocalLayer& layer, const SubjectMask&
     return mask;
 }
 
-double mask_weight(const LocalLayer& layer, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+// One shape's own weight, invert included. `baked` is the brush or refined
+// subject grid when the caller prepared one; without it a brush shape is
+// rasterised on the fly, which only the tests do.
+template <typename Shape>
+double shape_weight(const Shape& shape, int kind, const BrushMask& baked, const SubjectMask& subject,
+                    uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     const double nx = (double(x) + 0.5) / double(w);
     const double ny = (double(y) + 0.5) / double(h);
-    const double aspect = double(w) / double(h);
-    double weight = layer.kind == 1 ? radial_weight(layer, nx, ny, aspect)
-                                   : layer.kind == 3 ? brush_weight(layer, nx, ny, double(h) / double(w))
-                                                     : linear_weight(layer, nx, ny);
-    return layer.invert ? 1.0 - weight : weight;
+    if (kind == 2) {
+        // subject_weight already applies feather and invert.
+        return shape.strokes.empty() ? subject_weight(shape, subject, nx, ny) : double(baked.sample(nx, ny));
+    }
+    double weight = 0.0;
+    if (kind == 3) {
+        weight = baked.w > 0 ? double(baked.sample(nx, ny))
+                             : brush_weight(shape, nx, ny, double(h) / double(w));
+    } else if (kind == 1) {
+        weight = radial_weight(shape, nx, ny, double(w) / double(h));
+    } else {
+        weight = linear_weight(shape, nx, ny);
+    }
+    return shape.invert ? 1.0 - weight : weight;
 }
 
+// The layer's whole mask: its primary shape, then each boolean component in
+// order. Mirrors maskWeight() in the single-source shader: union is the screen
+// blend so feathered edges stay smooth, intersect multiplies, subtract takes the
+// complement.
 double prepared_mask_weight(const LocalLayer& layer, const SubjectMask& subject, const BrushMask& brush,
+                            const std::vector<BrushMask>& component_masks,
                             uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    if (layer.kind != 2 && layer.kind != 3) return mask_weight(layer, x, y, w, h);
-    const double nx = (double(x) + 0.5) / double(w);
-    const double ny = (double(y) + 0.5) / double(h);
-    if (layer.kind == 2)
-        return layer.strokes.empty() ? subject_weight(layer, subject, nx, ny) : double(brush.sample(nx, ny));
-    const double weight = brush.sample(nx, ny);
-    return layer.invert ? 1.0 - weight : weight;
+    double weight = shape_weight(layer, layer.kind, brush, subject, x, y, w, h);
+    for (size_t i = 0; i < layer.components.size(); ++i) {
+        const LocalComponent& component = layer.components[i];
+        if (component.op == 0) continue;
+        static const BrushMask empty;
+        const BrushMask& baked = i < component_masks.size() ? component_masks[i] : empty;
+        const double other = shape_weight(component, component.kind, baked, subject, x, y, w, h);
+        if (component.op == 1) weight = weight + other - weight * other;
+        else if (component.op == 2) weight *= other;
+        else weight *= 1.0 - other;
+    }
+    return clamp01(weight);
 }
 
 // The shader's `luminance()` is the D50 ProPhoto Y row, not the Rec. 2020 luma
@@ -440,7 +470,10 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
     const auto started = std::chrono::steady_clock::now();
     bool has_subject = false;
     for (const LocalLayer& layer : layers)
-        if (layer.kind == 2) has_subject = true;
+        if (layer.enabled && (layer.kind == 2 ||
+                              std::any_of(layer.components.begin(), layer.components.end(),
+                                          [](const LocalComponent& c) { return c.op != 0 && c.kind == 2; })))
+            has_subject = true;
 
     SubjectMask subject;
     if (has_subject) {
@@ -456,6 +489,7 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
     const uint32_t bw = std::max(1u, approx_w);
     const uint32_t bh = std::max(1u, approx_h);
     for (const LocalLayer& src : layers) {
+        if (!src.enabled) continue;  // the eye hides the layer without a cost
         spk::view::LocalLayer dst;
         dst.kind = uint32_t(src.kind);
         dst.x0 = float(src.x0);
@@ -505,6 +539,45 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
             dst.mask_h = bm.h;
             dst.mask_data = std::move(bm.data);
         }
+        // Boolean components keep their own shape record; brush and refined
+        // subject shapes are baked into a grid, exactly like the primary.
+        for (const LocalComponent& component : src.components) {
+            if (component.op == 0) continue;
+            spk::view::LocalComponent target;
+            target.combine = uint32_t(component.op);
+            target.kind = uint32_t(component.kind);
+            target.invert = component.invert;
+            target.x0 = float(component.x0);
+            target.y0 = float(component.y0);
+            target.x1 = float(component.x1);
+            target.y1 = float(component.y1);
+            target.cx = float(component.cx);
+            target.cy = float(component.cy);
+            target.radius = float(component.radius);
+            target.radius_y = float(component.radius_y);
+            target.angle = float(component.angle);
+            target.feather = float(component.feather);
+            if (component.kind == 2) {
+                if (component.strokes.empty()) {
+                    target.mask_w = subject.w;
+                    target.mask_h = subject.h;
+                    target.mask_data = subject.sdf;
+                } else {
+                    BrushMask refined = build_refined_subject_mask(component, subject, bw, bh);
+                    target.kind = 3;
+                    target.invert = false;
+                    target.mask_w = refined.w;
+                    target.mask_h = refined.h;
+                    target.mask_data = std::move(refined.data);
+                }
+            } else if (component.kind == 3) {
+                BrushMask bm = build_brush_mask(component, bw, bh);
+                target.mask_w = bm.w;
+                target.mask_h = bm.h;
+                target.mask_data = std::move(bm.data);
+            }
+            dst.components.push_back(std::move(target));
+        }
         out.push_back(std::move(dst));
     }
     if (mask_ms) {
@@ -516,6 +589,48 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
 
 unsigned local_worker_count(uint32_t rows, uint32_t cols) {
     return local_thread_count(rows, cols);
+}
+
+// Brush strokes are shared by brush layers, subject refinement and boolean
+// components, so the wire rules live here once.
+bool parse_strokes(const Json& source, std::vector<BrushStroke>& out, std::string& error,
+                   const std::string& where) {
+    const Json& strokes = source.at("strokes");
+    if (!strokes.is_array() || strokes.items().size() > 128) {
+        error = where + ".strokes must be an array of at most 128 strokes";
+        return false;
+    }
+    for (size_t s = 0; s < strokes.items().size(); ++s) {
+        const Json& entry = strokes.items()[s];
+        if (!entry.is_object()) {
+            error = where + ".strokes must contain objects";
+            return false;
+        }
+        BrushStroke stroke;
+        const Json& points = entry.at("points");
+        if (!points.is_array() || points.items().empty() || points.items().size() > 4096) {
+            error = where + ".strokes[].points must be a non-empty array of at most 4096 points";
+            return false;
+        }
+        for (const Json& point : points.items()) {
+            if (!point.is_array() || point.items().size() != 2) {
+                error = where + ".strokes[].points must contain [x, y]";
+                return false;
+            }
+            const double x = point.items()[0].as_double(-1.0);
+            const double y = point.items()[1].as_double(-1.0);
+            if (x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 || !std::isfinite(x) || !std::isfinite(y)) {
+                error = where + ".strokes[].points must be normalised to 0..1";
+                return false;
+            }
+            stroke.points.emplace_back(x, y);
+        }
+        stroke.radius = number_field(entry, "radius", 0.04, 0.0005, 0.5, error, where.c_str());
+        stroke.feather = number_field(entry, "feather", 0.5, 0.01, 1.0, error, where.c_str());
+        stroke.erase = bool_field(entry, "erase", false, error, where.c_str());
+        out.push_back(std::move(stroke));
+    }
+    return true;
 }
 
 bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, std::string& error) {
@@ -553,6 +668,7 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
             return false;
         }
         layer.kind = match->code;
+        layer.enabled = bool_field(raw, "enabled", true, error, name.c_str());
         layer.x0 = number_field(raw, "x0", 0.5, -1.0, 2.0, error, name.c_str());
         layer.y0 = number_field(raw, "y0", 0.0, -1.0, 2.0, error, name.c_str());
         layer.x1 = number_field(raw, "x1", 0.5, -1.0, 2.0, error, name.c_str());
@@ -583,43 +699,61 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
         layer.color_hue = number_field(raw, "colorHue", 0.0, 0.0, 360.0, error, name.c_str());
         layer.color_tolerance = number_field(raw, "colorTolerance", 0.0, 0.0, 180.0, error, name.c_str());
         layer.color_saturation = number_field(raw, "colorSaturation", 0.0, 0.0, 1.0, error, name.c_str());
-        if (layer.kind == 3 || (layer.kind == 2 && raw.has("strokes") && !raw.at("strokes").is_null())) {
-            const Json& strokes = raw.at("strokes");
-            if (!strokes.is_array() || strokes.items().size() > 128) {
-                error = name + ".strokes must be an array of at most 128 strokes";
+        // Boolean components: `op` folds a second shape into this mask (1
+        // union, 2 intersect, 3 subtract). The layer keeps one grade.
+        if (raw.has("components") && !raw.at("components").is_null()) {
+            const Json& components = raw.at("components");
+            if (!components.is_array() || components.items().size() > 4) {
+                error = name + ".components must be an array of at most 4 shapes";
                 return false;
             }
-            for (size_t s = 0; s < strokes.items().size(); ++s) {
-                const Json& source = strokes.items()[s];
-                if (!source.is_object()) {
-                    error = name + ".strokes must contain objects";
+            for (size_t ci = 0; ci < components.items().size(); ++ci) {
+                const Json& entry = components.items()[ci];
+                const std::string where = name + ".components[" + std::to_string(ci) + "]";
+                if (!entry.is_object()) {
+                    error = where + " must be an object";
                     return false;
                 }
-                BrushStroke stroke;
-                const Json& points = source.at("points");
-                if (!points.is_array() || points.items().empty() || points.items().size() > 4096) {
-                    error = name + ".strokes[].points must be a non-empty array of at most 4096 points";
+                LocalComponent component;
+                const std::string op = entry.at("op").is_string() ? entry.at("op").as_string() : std::string();
+                const int op_code = entry.at("op").is_number() ? entry.at("op").as_int(0) : 0;
+                if (op == "union" || op_code == 1) component.op = 1;
+                else if (op == "intersect" || op_code == 2) component.op = 2;
+                else if (op == "subtract" || op_code == 3) component.op = 3;
+                else {
+                    error = where + ".op must be \"union\", \"intersect\" or \"subtract\"";
                     return false;
                 }
-                for (const Json& point : points.items()) {
-                    if (!point.is_array() || point.items().size() != 2) {
-                        error = name + ".strokes[].points must contain [x, y]";
-                        return false;
-                    }
-                    const double x = point.items()[0].as_double(-1.0);
-                    const double y = point.items()[1].as_double(-1.0);
-                    if (x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 ||
-                        !std::isfinite(x) || !std::isfinite(y)) {
-                        error = name + ".strokes[].points must be normalised to 0..1";
-                        return false;
-                    }
-                    stroke.points.emplace_back(x, y);
+                const Json& component_kind = entry.at("kind");
+                const auto& known = spk::param_schema::localMaskKind;
+                const auto found = std::find_if(known.begin(), known.end(), [&](const auto& candidate) {
+                    if (component_kind.is_string()) return candidate.name == component_kind.as_string();
+                    return component_kind.is_number() && candidate.code == component_kind.as_int();
+                });
+                if (found == known.end()) {
+                    error = where + ".kind is unsupported";
+                    return false;
                 }
-                stroke.radius = number_field(source, "radius", 0.04, 0.0005, 0.5, error, name.c_str());
-                stroke.feather = number_field(source, "feather", 0.5, 0.01, 1.0, error, name.c_str());
-                stroke.erase = bool_field(source, "erase", false, error, name.c_str());
-                layer.strokes.push_back(std::move(stroke));
+                component.kind = found->code;
+                component.invert = bool_field(entry, "invert", false, error, where.c_str());
+                component.x0 = number_field(entry, "x0", 0.5, -1.0, 2.0, error, where.c_str());
+                component.y0 = number_field(entry, "y0", 0.0, -1.0, 2.0, error, where.c_str());
+                component.x1 = number_field(entry, "x1", 0.5, -1.0, 2.0, error, where.c_str());
+                component.y1 = number_field(entry, "y1", 1.0, -1.0, 2.0, error, where.c_str());
+                component.cx = number_field(entry, "cx", 0.5, -1.0, 2.0, error, where.c_str());
+                component.cy = number_field(entry, "cy", 0.5, -1.0, 2.0, error, where.c_str());
+                component.radius = number_field(entry, "radius", 0.5, 0.01, 2.0, error, where.c_str());
+                if (entry.has("radiusY")) component.radius_y = number_field(entry, "radiusY", 0.5, 0.02, 2.0, error, where.c_str());
+                if (entry.has("angle")) component.angle = number_field(entry, "angle", 0.0, -360.0, 360.0, error, where.c_str());
+                component.feather = number_field(entry, "feather", 0.35, 0.0, 2.0, error, where.c_str());
+                if (component.kind == 3 || (component.kind == 2 && entry.has("strokes"))) {
+                    if (!parse_strokes(entry, component.strokes, error, where)) return false;
+                }
+                layer.components.push_back(std::move(component));
             }
+        }
+        if (layer.kind == 3 || (layer.kind == 2 && raw.has("strokes") && !raw.at("strokes").is_null())) {
+            if (!parse_strokes(raw, layer.strokes, error, name)) return false;
         }
         if (!error.empty()) return false;
         out.push_back(layer);
@@ -629,14 +763,25 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
 
 std::vector<uint8_t> mask_coverage(const LocalLayer& layer, uint32_t w, uint32_t h,
                                    const SubjectMask& subject) {
+    // A hidden mask draws nothing, and skipping the matte build keeps the eye
+    // cheap on subject layers.
+    if (!layer.enabled) return std::vector<uint8_t>(size_t(w) * h, 0);
     BrushMask brush;
     if (layer.kind == 3) brush = build_brush_mask(layer, w, h);
     else if (layer.kind == 2 && !layer.strokes.empty()) brush = build_refined_subject_mask(layer, subject, w, h);
+    std::vector<BrushMask> component_masks(layer.components.size());
+    for (size_t i = 0; i < layer.components.size(); ++i) {
+        const LocalComponent& component = layer.components[i];
+        if (component.op == 0) continue;
+        if (component.kind == 3) component_masks[i] = build_brush_mask(component, w, h);
+        else if (component.kind == 2 && !component.strokes.empty())
+            component_masks[i] = build_refined_subject_mask(component, subject, w, h);
+    }
     std::vector<uint8_t> coverage(size_t(w) * h);
     parallel_rows(h, local_thread_count(h, w), [&](uint32_t y0, uint32_t y1) {
         for (uint32_t y = y0; y < y1; ++y) {
             for (uint32_t x = 0; x < w; ++x) {
-                const double weight = prepared_mask_weight(layer, subject, brush, x, y, w, h);
+                const double weight = prepared_mask_weight(layer, subject, brush, component_masks, x, y, w, h);
                 coverage[size_t(y) * w + x] = uint8_t(std::lround(clamp01(weight) * 255.0));
             }
         }
@@ -651,17 +796,30 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
     const auto started = std::chrono::steady_clock::now();
     bool has_subject = false;
     for (const LocalLayer& layer : layers)
-        if (layer.kind == 2) has_subject = true;
+        if (layer.enabled && layer.kind == 2) has_subject = true;
     // A subject mask must see the ungraded frame, so it is built once, before
     // the first layer touches a pixel. Building it inside the loop would make
     // one layer's weight depend on the layers before it.
     SubjectMask subject;
     if (has_subject) subject = build_subject_mask(rgb, w, h, mask_key, source);
     std::vector<BrushMask> brush_masks(layers.size());
+    // One baked grid per boolean component that needs one (brush, or a subject
+    // component with refinement strokes). Linear and radial components are
+    // evaluated analytically.
+    std::vector<std::vector<BrushMask>> component_masks(layers.size());
     for (size_t li = 0; li < layers.size(); ++li) {
         if (layers[li].kind == 3) brush_masks[li] = build_brush_mask(layers[li], w, h);
         else if (layers[li].kind == 2 && !layers[li].strokes.empty())
             brush_masks[li] = build_refined_subject_mask(layers[li], subject, w, h);
+        const auto& components = layers[li].components;
+        component_masks[li].resize(components.size());
+        for (size_t ci = 0; ci < components.size(); ++ci) {
+            const LocalComponent& component = components[ci];
+            if (component.op == 0) continue;
+            if (component.kind == 3) component_masks[li][ci] = build_brush_mask(component, w, h);
+            else if (component.kind == 2 && !component.strokes.empty())
+                component_masks[li][ci] = build_refined_subject_mask(component, subject, w, h);
+        }
     }
     const auto graded = std::chrono::steady_clock::now();
     if (timing) timing->mask_ms = std::chrono::duration<double, std::milli>(graded - started).count();
@@ -678,11 +836,12 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
                 float* pixel = row + size_t(x) * 3;
                 for (size_t li = 0; li < layers.size(); ++li) {
                     const LocalLayer& layer = layers[li];
+                    if (!layer.enabled) continue;
                     // Restrictions narrow the visible mask and opacity only
                     // scales the grade, exactly as the single-source shader
                     // does; both read the pixel before this layer's grade.
                     const double strength = linear ? range_weight(layer, pixel) * layer.opacity : 1.0;
-                    const double weight = prepared_mask_weight(layer, subject, brush_masks[li], x, y, w, h) * strength;
+                    const double weight = prepared_mask_weight(layer, subject, brush_masks[li], component_masks[li], x, y, w, h) * strength;
                     if (precise) grade_pixel<double>(pixel, layer, weight, linear);
                     else grade_pixel<float>(pixel, layer, float(weight), linear);
                 }

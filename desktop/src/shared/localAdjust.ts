@@ -25,6 +25,11 @@ export interface BrushStroke {
 
 export interface LocalAdjustment {
   id: string;
+  /** User-facing name; absent means the kind's label. */
+  name?: string;
+  /** A hidden layer is not rendered and its mask preview is empty. Absent
+   *  means visible. */
+  enabled?: boolean;
   /** `subject` is separated by the host from the rendered frame; `invert`
    *  selects the background. Its x0/../radius fields are unused. */
   kind: LocalMaskKind;
@@ -67,6 +72,9 @@ export interface LocalAdjustment {
   colorTolerance?: number;
   /** Saturation floor that gates the hue window, 0..1. */
   colorSaturation?: number;
+  /** Up to four boolean shapes folded into this mask (union/intersect/
+   *  subtract). The layer keeps one grade for the combined region. */
+  components?: LocalMaskComponent[];
   /** Brush strokes (for `brush` layers) or optional Add/Subtract refinement strokes (for `subject` layers). */
   strokes?: BrushStroke[];
   /** Brush UI mode: new strokes subtract coverage. */
@@ -202,6 +210,8 @@ function clampBrush(raw: unknown): BrushStroke[] {
 export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
   return {
     ...a,
+    ...(typeof a.name === 'string' && a.name.trim() ? { name: a.name.trim().slice(0, 64) } : {}),
+    ...(typeof a.enabled === 'boolean' ? { enabled: a.enabled } : {}),
     x0: clamp(a.x0, -1, 2),
     y0: clamp(a.y0, -1, 2),
     x1: clamp(a.x1, -1, 2),
@@ -230,6 +240,7 @@ export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
       ? { colorTolerance: clamp(a.colorTolerance, 0, 180) } : {}),
     ...(typeof a.colorSaturation === 'number' && Number.isFinite(a.colorSaturation)
       ? { colorSaturation: clamp(a.colorSaturation, 0, 1) } : {}),
+    ...(Array.isArray(a.components) && a.components.length > 0 ? { components: clampComponents(a.components) } : {}),
     ...(a.kind === 'brush' && { strokes: clampBrush(a.strokes) }),
     ...(a.kind === 'subject' && Array.isArray(a.strokes) && a.strokes.length > 0 && { strokes: clampBrush(a.strokes) }),
     ...((a.kind === 'brush' || a.kind === 'subject') && a.brushErase === true ? { brushErase: true } : {}),
@@ -255,6 +266,8 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
       clampLocalAdjustment({
         ...base,
         id,
+        ...(typeof o.name === 'string' && o.name.trim() ? { name: o.name } : {}),
+        ...(typeof o.enabled === 'boolean' && { enabled: o.enabled }),
         x0: num(o.x0, base.x0),
         y0: num(o.y0, base.y0),
         x1: num(o.x1, base.x1),
@@ -281,6 +294,7 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
         ...(typeof o.colorHue === 'number' && Number.isFinite(o.colorHue) && { colorHue: o.colorHue }),
         ...(typeof o.colorTolerance === 'number' && Number.isFinite(o.colorTolerance) && { colorTolerance: o.colorTolerance }),
         ...(typeof o.colorSaturation === 'number' && Number.isFinite(o.colorSaturation) && { colorSaturation: o.colorSaturation }),
+        ...(Array.isArray(o.components) && o.components.length > 0 && { components: clampComponents(o.components) }),
         ...(kind === 'brush' && { strokes: clampBrush(o.strokes) }),
         ...(kind === 'subject' && Array.isArray(o.strokes) && o.strokes.length > 0 && { strokes: clampBrush(o.strokes) }),
         ...((kind === 'brush' || kind === 'subject') && o.brushErase === true ? { brushErase: true } : {}),
@@ -304,20 +318,107 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+// Boolean components: at most four, geometry clamped like a layer's, unknown
+// operators and kinds dropped rather than poisoning the photo's edit state.
+function clampComponents(raw: unknown): LocalMaskComponent[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LocalMaskComponent[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const o = entry as Record<string, unknown>;
+    const kind = LOCAL_MASK_KINDS.find((value) => value === o.kind);
+    const op = (['union', 'intersect', 'subtract'] as const).find((value) => value === o.op);
+    if (!kind || !op) continue;
+    const num = (value: unknown, fallback: number) =>
+      typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+    const component: LocalMaskComponent = {
+      op,
+      kind,
+      x0: clamp(num(o.x0, 0.5), -1, 2),
+      y0: clamp(num(o.y0, 0), -1, 2),
+      x1: clamp(num(o.x1, 0.5), -1, 2),
+      y1: clamp(num(o.y1, 1), -1, 2),
+      cx: clamp(num(o.cx, 0.5), -1, 2),
+      cy: clamp(num(o.cy, 0.5), -1, 2),
+      radius: clamp(num(o.radius, 0.3), 0.02, 2),
+      feather: clamp(num(o.feather, 0.15), 0, 2),
+    };
+    if (typeof o.radiusY === 'number' && Number.isFinite(o.radiusY)) component.radiusY = clamp(o.radiusY, 0.02, 2);
+    if (typeof o.angle === 'number' && Number.isFinite(o.angle)) component.angle = clamp(o.angle, -180, 180);
+    if (o.invert === true) component.invert = true;
+    if (kind === 'brush' || kind === 'subject') {
+      const strokes = clampBrush(o.strokes);
+      if (strokes.length > 0) component.strokes = strokes;
+    }
+    out.push(component);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
 function smooth01(v: number): number {
   const t = clamp01(v);
   return t * t * (3 - 2 * t);
 }
 
+/** How a boolean component folds into its mask. */
+export type MaskCombine = 'union' | 'intersect' | 'subtract';
+
+/** One extra shape in a mask: the layer keeps a single grade for the combined
+ *  region. `subject` and `brush` components are supported, but the panel only
+ *  offers the two geometric kinds. */
+export interface LocalMaskComponent {
+  op: MaskCombine;
+  kind: LocalMaskKind;
+  invert?: boolean;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  cx: number;
+  cy: number;
+  radius: number;
+  radiusY?: number;
+  angle?: number;
+  feather: number;
+  strokes?: BrushStroke[];
+}
+
+/** A component with a sane default: a centred ellipse, or a vertical gradient. */
+export function createMaskComponent(kind: LocalMaskKind, op: MaskCombine = 'subtract'): LocalMaskComponent {
+  return {
+    op,
+    kind,
+    x0: 0.5, y0: 0.0, x1: 0.5, y1: 1.0,
+    cx: 0.5, cy: 0.5, radius: 0.3,
+    feather: 0.15,
+  };
+}
+
 // Client-side mask weight, mirroring engine/host/local_adjust.cpp. Used by the
 // tests and by the panel's position readout; the host stays authoritative.
 export function maskWeight(a: LocalAdjustment, x: number, y: number, aspect = 1): number {
+  let weight = shapeWeight(a, a.kind, x, y, aspect);
+  for (const component of a.components ?? []) {
+    const other = shapeWeight(component, component.kind, x, y, aspect);
+    if (component.op === 'union') weight = weight + other - weight * other;
+    else if (component.op === 'intersect') weight *= other;
+    else weight *= 1 - other;
+  }
+  return clamp01(weight);
+}
+
+// One shape's own weight, invert included, for the primary mask or a component.
+function shapeWeight(
+  a: Pick<LocalAdjustment, 'x0' | 'y0' | 'x1' | 'y1' | 'cx' | 'cy' | 'radius' | 'radiusY' | 'angle' | 'feather' | 'strokes'> & { invert?: boolean },
+  kind: LocalMaskKind, x: number, y: number, aspect: number,
+): number {
   // The host owns the subject/background segmentation (engine/host/subject_mask.cpp);
   // there is no client-side shape to evaluate, and guessing one would make the
   // panel disagree with the rendered frame. Report full weight — `invert` is the
   // host's to apply — so this never crashes or invents a mask.
-  if (a.kind === 'subject') return 1;
-  if (a.kind === 'brush') {
+  if (kind === 'subject') return 1;
+  if (kind === 'brush') {
     let weight = 0;
     const invAspect = 1 / Math.max(aspect, 1e-4);
     for (const stroke of a.strokes ?? []) {
@@ -341,7 +442,7 @@ export function maskWeight(a: LocalAdjustment, x: number, y: number, aspect = 1)
     return a.invert ? 1 - weight : weight;
   }
   let weight: number;
-  if (a.kind === 'radial') {
+  if (kind === 'radial') {
     const safeAspect = Math.max(aspect, 1e-4);
     const rx = Math.max(a.radius, 1e-3);
     const effRy = a.radiusY !== undefined ? Math.max(a.radiusY, 1e-3) : rx / safeAspect;

@@ -207,8 +207,8 @@ export class Host {
     if (transform.target_cctf_mode !== 0 || display !== opts.display || gamut.algorithm !== 'cam16ucs' ||
         header.width !== final.width || header.height !== final.height ||
         cmax_bytes <= 0 || cmax_bytes !== gamut.cmax_rows * gamut.cmax_cols * 4 ||
-        // 32 floats per layer: see `layerStride` in layer2_linear.slang.
-        layer_count < 0 || layer_count > 16 || layer_bytes !== layer_count * 32 * 4 ||
+        // 128 floats per mask: see `layerStride` in layer2_linear.slang.
+        layer_count < 0 || layer_count > 16 || layer_bytes !== layer_count * 128 * 4 ||
         mask_bytes < (layer_count ? 4 : 0) || mask_bytes % 4 ||
         plan.payload.byteLength !== cmax_bytes + layer_bytes + mask_bytes) {
       throw new HostCallError('prepare_linear_view', 'internal', 'invalid linear viewport plan');

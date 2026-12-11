@@ -667,6 +667,8 @@ export class MockHost {
         const layer = layers[0]!;
         if (layer.kind === 'subject') throw new HostError('unsupported', 'subject preview requires the native host');
         const coverage = new Uint8Array(width * height);
+        // A hidden layer previews as empty, exactly like the native host.
+        if (layer.enabled === false) return { result: { width, height }, payload: coverage };
         for (let y = 0; y < height; y++) {
           for (let x = 0; x < width; x++) {
             coverage[y * width + x] = Math.round(255 * maskWeight(layer, (x + .5) / width, (y + .5) / height, width / height));
