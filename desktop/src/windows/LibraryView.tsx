@@ -18,6 +18,7 @@ import { importPreviews, useSession } from '../state/session';
 import { PreviewBuildStatus } from './PreviewBuildStatus';
 import { LibraryReviewPreview } from './LibraryReviewPreview';
 import { LibraryCompareDialog, type LibraryReviewMode } from './LibraryCompareDialog';
+import { LibraryFolderTree } from './LibraryFolderTree';
 import { settingsStore, useSettings } from '../state/settings';
 import {
   addSelectionToCollection,
@@ -61,7 +62,7 @@ import {
   visibleEntries,
 } from '../state/library';
 import {
-  folderGroups,
+  folderTree,
   keywordGroups,
   type CatalogEntry,
   type ColorLabel,
@@ -582,7 +583,7 @@ export function LibraryView() {
     });
   };
   const selected = useMemo(() => new Set(selection), [selection]);
-  const folders = useMemo(() => folderGroups(catalog.entries), [catalog.entries]);
+  const folders = useMemo(() => folderTree(catalog.entries), [catalog.entries]);
   const keywords = useMemo(() => keywordGroups(catalog.entries), [catalog.entries]);
   const collections = useMemo(
     () => {
@@ -842,17 +843,7 @@ export function LibraryView() {
           </button>
 
           <div className="library-side-title">{tz('Folders', '文件夹')}</div>
-          {folders.map((folder) => (
-            <button
-              key={folder.path}
-              className={`library-side-row${currentFolder === folder.path ? ' is-active' : ''}`}
-              title={folder.path}
-              onClick={() => showFolder(folder.path)}
-              data-testid="library-folder"
-            >
-              {folder.name} <span>{folder.count}</span>
-            </button>
-          ))}
+          <LibraryFolderTree nodes={folders} current={currentFolder} onSelect={showFolder} />
 
           <div className="library-side-title">
             {tz('Collections', '集合')}

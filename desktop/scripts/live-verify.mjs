@@ -1442,6 +1442,45 @@ async function main() {
           afterRemoveTotal: afterOps.total,
         };
       });
+      if (!opts.mockWeb) await record('Library Folder Tree', 'library', async () => {
+        const root = join(profileDir, 'folders-fixture');
+        const island = 'Folder tree island';
+        const paths = [
+          join(root, island, 'Day 1', 'one.tif'),
+          join(root, island, 'Day 2', 'two.tif'),
+          join(root, island + ' Annex', 'three.tif'),
+        ];
+        for (const [i, path] of paths.entries()) {
+          mkdirSync(dirname(path), { recursive: true });
+          writeSyntheticTiff(path, i);
+        }
+        const previousModule = await page.evaluate(async (photos) => {
+          const api = globalThis.__CLEARROLL_TEST__;
+          const previous = api.getState().module;
+          api.showModule('library');
+          await api.libraryImport(photos);
+          return previous;
+        }, paths);
+        const tree = page.getByTestId('library-folder-tree');
+        const parent = tree.getByTestId('library-folder').filter({ hasText: /^Folder tree island\s+2$/ });
+        await parent.click();
+        const subtree = (await page.evaluate(() => globalThis.__CLEARROLL_TEST__.libraryGetEntries())).visible.map((entry) => entry.path);
+        if (subtree.length !== 2 || !paths.slice(0, 2).every((path) => subtree.includes(path))) {
+          throw new Error(`Library folder tree leaked an adjacent directory: ${JSON.stringify(subtree)}`);
+        }
+        const child = tree.getByTestId('library-folder').filter({ hasText: /^Day 2/ });
+        await child.click();
+        const leaf = (await page.evaluate(() => globalThis.__CLEARROLL_TEST__.libraryGetEntries())).visible.map((entry) => entry.path);
+        if (leaf.length !== 1 || leaf[0] !== paths[1]) throw new Error(`Wrong Library folder leaf: ${JSON.stringify(leaf)}`);
+        await page.evaluate(async ({ photos, module }) => {
+          const api = globalThis.__CLEARROLL_TEST__;
+          await api.libraryRemove(photos);
+          api.librarySetFilters({ folder: null });
+          api.showModule(module);
+        }, { photos: paths, module: previousModule });
+        if (!paths.every((path) => existsSync(path))) throw new Error('Removing test catalogue entries altered source files');
+        return { parentCount: subtree.length, leafCount: leaf.length, sourcesKept: true };
+      });
     }
 
     if (opts.suites.has('presets')) {

@@ -129,7 +129,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-3C` | P3 | `[~] 进行中` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | `feat/linear-mask-canvas-handles` | 2026-12-11 | 线性手柄绘制和平移热路径零会话写入，松手一笔撤销。33 MP RAW PV2 局部曝光和原像素校验值重开通过 |
 | `WP-3D` | P3 | `[ ] 待开工` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | — | — | — |
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
-| `WP-3F` | P3 | `[~] 进行中` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)、[#148](https://github.com/Markhhyu/ClearRoll/pull/148)、`feat/library-review-modes` | 2026-12-11 | SQLite v2→v3 保留已有行，6,000 条目录镜头＋ISO 查询最慢 3.7 ms；33 MP RAW 通过 Loupe、并排对比、三张筛选和参考图固定实机验收 |
+| `WP-3F` | P3 | `[~] 进行中` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)、[#148](https://github.com/Markhhyu/ClearRoll/pull/148)、[#149](https://github.com/Markhhyu/ClearRoll/pull/149)、`feat/library-folder-tree` | 2026-12-11 | 6,000 条目录联合查询最慢 3.7 ms；33 MP RAW 通过 Loupe、对比、筛选和参考图固定；Windows 两级目录分别命中 2、1 张，重开恢复通过 |
 | `WP-3G` | P3 | `[~] 进行中` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export` | 2026-12-11 | 16 位 PNG 接通打样、桌面和 CLI/MCP；同一 33 MP ProPhoto 配方与 TIFF16 全幅色码零差，CTest 89/89、前端 935 项通过 |
 | `WP-3H` | P3 | `[ ] 待开工` | GPU RCD 去马赛克 + Guided-Laplacian 高光恢复 + 轻量色度降噪 + 传统修复画笔 | — | — | — |
 | `WP-3I` | P3 | `[ ] 待开工` | DNG 双光源 / Adobe `.dcp` 输入 + 无反内嵌镜头 Opcode + 手动选镜 | — | — | — |
@@ -421,7 +421,9 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 `E` Loupe 先显示当前已载入的图库缩略图，再读取内嵌预览。Chromium 验证输入框保留字母 E，方向键换片后画布像素变化，Esc 返回时保留选中照片。Windows 用同一 33 MP A7 IV RAW 读出 1600×1069 预览，自动化从触发到取样 903 ms，原片目录与 SHA-256 一致。
 
-`C` 并排对比、`N` 筛选和固定参考图已验收。Chromium 验证 Shift 选择三个连续条目、从筛选排除候选但保留图库条目，以及 8 张照片按 6 张和 2 张分页。Windows 实机并排读出 1600×1069 RAW 内嵌预览和 640×480 TIFF，两张画布取样不同；换候选时参考 RAW 保持不变，三张筛选及 RAW 原片保护通过。所用胶卷索引、树状目录、XMP 和首屏懒加载策略继续推进。
+`C` 并排对比、`N` 筛选和固定参考图已验收。Chromium 验证 Shift 选择三个连续条目、从筛选排除候选但保留图库条目，以及 8 张照片按 6 张和 2 张分页。Windows 实机并排读出 1600×1069 RAW 内嵌预览和 640×480 TIFF，两张画布取样不同；换候选时参考 RAW 保持不变，三张筛选及 RAW 原片保护通过。
+
+图库文件夹树已验收。上级节点汇总下级照片，点击后筛选整棵分支，重启还原所选层级。Windows 样本的父、子目录分别匹配 2、1 张，同名前缀的相邻目录保持独立；Rust 111 项覆盖斜线混用和查询边界。所用胶卷索引、XMP 和首屏懒加载策略继续推进。
 
 `WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。缩放、Mipmap 和其余编码器继续按台账推进。
 

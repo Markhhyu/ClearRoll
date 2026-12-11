@@ -198,6 +198,33 @@
 .library-side-row.is-active { background: var(--rule); color: var(--text); }
 .library-side-row span { color: var(--dim); }
 
+.library-folder-tree,
+.library-folder-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.library-folder-children { margin-inline-start: 12px; }
+
+.library-folder-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+
+.library-folder-row .library-side-row { flex: 1; min-width: 0; }
+
+.library-folder-disclosure {
+  flex: 0 0 16px;
+  padding: 0;
+  color: var(--dim);
+  background: transparent;
+  border: 0;
+}
+
+button.library-folder-disclosure { cursor: pointer; }
+
 .library-grid {
   flex: 1;
   display: grid;

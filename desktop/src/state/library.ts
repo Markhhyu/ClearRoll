@@ -383,7 +383,9 @@ function persistLibraryScope() {
 function resolveLibraryScope(catalog: Catalog, raw: string): Partial<LibraryFilters> | null {
   if (raw.startsWith('folder:')) {
     const folder = raw.slice('folder:'.length);
-    return catalog.folders.some((f) => f.path === folder) ? { folder, collectionId: null, smartId: null } : null;
+    const exists = !!folder && (catalog.folders.some((f) => f.path === folder)
+      || catalog.entries.some((entry) => folderContains(folder, entry.folder)));
+    return exists ? { folder, collectionId: null, smartId: null } : null;
   }
   if (raw.startsWith('collection:')) {
     const id = raw.slice('collection:'.length);
