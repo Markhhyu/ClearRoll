@@ -24,6 +24,58 @@ class Lines:
     def stop(self):
         self.p.stdin.close();self.p.wait(timeout=30);assert self.p.returncode==0
 
+def check_pinned_profiles(data, resources, sidecar, root, image, cli, tool, good):
+    pack_id, stock = 'org.example.agent-profile', 'agent_pinned_fixture'
+    packs_root = data/'Packs'
+    versions = {'1.0.0': 'kodak_portra_400', '2.0.0': 'kodak_ektar_100'}
+    for version, bundled in versions.items():
+        installed = packs_root/pack_id/version
+        profiles = installed/'files'/'profiles'
+        profiles.mkdir(parents=True)
+        # Reuse existing measured profiles. Only the stock identity is changed.
+        profile = json.loads((resources/'profiles'/f'{bundled}.json').read_text(encoding='utf-8'))
+        profile['info']['stock'] = stock
+        (profiles/f'{stock}.json').write_text(json.dumps(profile), encoding='utf-8')
+        (installed/'manifest.json').write_text(json.dumps({
+            'id': pack_id, 'version': version, 'kind': 'profile', 'app': '>=3.5.0',
+        }), encoding='utf-8')
+    (packs_root/'index.json').write_text(json.dumps({'schemaVersion': 1, 'packs': {
+        pack_id: {'active': '2.0.0', 'installed': [{'version': version} for version in versions]},
+    }}), encoding='utf-8')
+
+    original = sidecar.read_bytes()
+    pinned = json.loads(original)
+    pinned['params']['filmStock'] = stock
+    pinned['packs'] = {'film': {'id': pack_id, 'version': '1.0.0'}}
+    args = {'path': str(image), 'long_edge': 64}
+    try:
+        sidecar.write_text(json.dumps(pinned), encoding='utf-8')
+        old_preview, cli_preview = root/'old-pack.jpg', root/'old-pack-cli.jpg'
+        good('preview_image', {**args, 'output': str(old_preview)})
+        cli('preview', str(image), '-o', str(cli_preview), '--long-edge', '64')
+        assert all(path.read_bytes().startswith(b'\xff\xd8') for path in (old_preview, cli_preview))
+        old_pixels = good('analyze_image', args)['analytics']['checksum']
+        assert cli('analyze', str(image), '--long-edge', '64')['analytics']['checksum'] == old_pixels
+        old_export = good('export_image', {'path': str(image), 'folder': str(root/'old-pack-export')})
+        assert len(old_export['files']) == 1 and Path(old_export['files'][0]).is_file()
+
+        pinned['packs']['film']['version'] = '2.0.0'
+        sidecar.write_text(json.dumps(pinned), encoding='utf-8')
+        active_preview = root/'active-pack.jpg'
+        good('preview_image', {**args, 'output': str(active_preview)})
+        active_pixels = good('analyze_image', args)['analytics']['checksum']
+        assert active_pixels != old_pixels, 'retained pin rendered as the active profile'
+
+        pinned['packs']['film']['version'] = '9.0.0'
+        sidecar.write_text(json.dumps(pinned), encoding='utf-8')
+        missing, saved = root/'missing-pack.jpg', sidecar.read_bytes()
+        failure = tool('preview_image', {**args, 'output': str(missing)})
+        assert failure['isError'] and 'Pinned content pack unavailable' in failure['content'][0]['text'], failure
+        assert not missing.exists() and sidecar.read_bytes() == saved
+        print(f'Exact L1 profile pixels: retained CLI/MCP {old_pixels}, active MCP {active_pixels}')
+    finally:
+        sidecar.write_bytes(original)
+
 def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
     with tempfile.TemporaryDirectory(prefix='clearroll-agent-smoke-') as temp:
         root=Path(temp);image=root/'源图.png';png(image);digest=hashlib.sha256(image.read_bytes()).hexdigest()
@@ -98,6 +150,7 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
                 finally:
                     recipes.unlink()
                 assert sidecar.read_bytes() == linear_bytes
+                check_pinned_profiles(data, resources, sidecar, root, image, cli, tool, good)
                 sidecar.write_bytes(saved)
                 good('process_image',{'path':str(image),'preview':False})
                 measured=good('measure_latitude',{'path':str(image)});assert 'medium'in measured and 'fit'in measured
@@ -134,7 +187,7 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
         assert hashlib.sha256(image.read_bytes()).hexdigest()==digest
         assert list(root.glob('*.spektra.json'))==[],'Agent wrote sidecar beside photograph'
         assert old['decode']==edited['decode']
-    print(f'Agent actual CLI/MCP: opt-in/revocation, preferences, schemas, sidecars, Process/Fit, preview/export, complete/partial pairs, {len(extra_inputs)} extra input formats, Unicode paths, source protection and killed-process lease recovery PASS')
+    print(f'Agent actual CLI/MCP: opt-in/revocation, preferences, schemas, sidecars, Process/Fit, preview/export, exact profile pins, complete/partial pairs, {len(extra_inputs)} extra input formats, Unicode paths, source protection and killed-process lease recovery PASS')
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--app',type=Path,required=True);p.add_argument('--host',type=Path,required=True);p.add_argument('--resources',type=Path,required=True);p.add_argument('--agents',type=Path,default=None);p.add_argument('--exe',type=Path,default=None);p.add_argument('--extra-input',type=Path,action='append',default=[]);a=p.parse_args();run(a.app,a.host,a.resources,a.agents,a.exe,a.extra_input)

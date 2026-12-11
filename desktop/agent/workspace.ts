@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { captureExportFrames, exportFrame, type FrameToExport } from '../src/export/exporter';
 import { decodeRecipes, type ExportRecipe } from '../src/export/recipes';
+import { catalogForRecipe, resolveRecipeProfileRoots } from '../src/export/recipePrep';
+import { installPackPort, packPort } from '../src/ports/packs';
 import { curveTables } from '../src/shared/adjustments';
 import { gateFramed, edgeEffective } from '../src/shared/filmEdge';
 import { fitted } from '../src/shared/geometry';
@@ -48,11 +50,16 @@ export class Workspace {
   opened!: OpenResult;
   frame!: FrameToExport;
   decodeKey = '';
+  profileKey = '';
   sourceStamp = '';
   rendering: RenderPreferences = { ...RENDER_PREFERENCES_DEFAULT };
 
   constructor() {
     setFiles(this.files);
+    installPackPort({
+      ...packPort(),
+      profileRoots: (refs) => this.files.call<string[]>('profile_roots', { refs }),
+    });
   }
 
   async status() {
@@ -127,7 +134,15 @@ export class Workspace {
     if (noFilm && !this.gate.noFilm) {
       throw new Refused('This engine cannot develop without film simulation. Update the engine or select a film stock.');
     }
-    const params = fullDelta(frame.params, this.gate, this.catalog!);
+    const profile_roots = await resolveRecipeProfileRoots(frame.packs);
+    const profileKey = JSON.stringify(profile_roots);
+    // A newer version can reuse the same stock ID. Reopen so a warm session
+    // cannot keep the emulsion loaded from the previous root.
+    if (this.sid && profileKey !== this.profileKey) {
+      await this.engine!.result('close', { session: this.sid });
+      this.sid = '';
+    }
+    const params = fullDelta(frame.params, this.gate, catalogForRecipe(this.catalog!, frame.params, frame.packs));
     const decode = decodeWire(sidecar.decode, isRawPath(this.path));
     const key = JSON.stringify(decode);
     if (!this.sid) {
@@ -135,6 +150,7 @@ export class Workspace {
         path: this.path,
         process_version,
         params,
+        profile_roots,
         pair: frame.pair,
         decode: decode ?? undefined,
       });
@@ -144,28 +160,32 @@ export class Workspace {
         session: this.sid,
         process_version,
         params,
+        profile_roots,
         pair: frame.pair,
       });
     } else if (key !== this.decodeKey) {
       this.opened = await this.engine!.result<OpenResult>('redecode', {
         session: this.sid,
         process_version,
+        profile_roots,
         decode: decode ?? undefined,
       });
     }
     this.decodeKey = key;
+    this.profileKey = profileKey;
     frame.session = this.sid;
-    return { params, noFilm, process_version };
+    return { params, noFilm, process_version, profile_roots };
   }
 
   async develop(filmOnly = false) {
     await this.prepare();
-    const { params, noFilm, process_version } = await this.ensureSession(this.sidecar, this.frame, filmOnly);
+    const { params, noFilm, process_version, profile_roots } = await this.ensureSession(this.sidecar, this.frame, filmOnly);
     // DI prepares the film negative even when ordinary output bypasses it.
     await this.engine!.result('render_view', {
       session: this.sid,
       process_version,
       params,
+      profile_roots,
       adjustments: this.frame.adjustments,
       ...(noFilm ? { no_film: true } : {}),
       geometry: filmOnly ? this.frame.filmGeometry : this.frame.geometry,
@@ -175,6 +195,7 @@ export class Workspace {
       long_edge: 64,
       generation: 1,
     });
+    return profile_roots;
   }
 
   async renderPixelsFor(sidecar: Sidecar, longEdge = 512): Promise<{
@@ -183,11 +204,12 @@ export class Workspace {
     buffer: PixelBufferLike;
   }> {
     const frame = await this.prepareFor(sidecar);
-    const { params, noFilm, process_version } = await this.ensureSession(sidecar, frame, false);
+    const { params, noFilm, process_version, profile_roots } = await this.ensureSession(sidecar, frame, false);
     const reply = await this.engine!.request('render_view', {
       session: this.sid,
       process_version,
       params,
+      profile_roots,
       adjustments: frame.adjustments,
       ...(noFilm ? { no_film: true } : {}),
       geometry: frame.geometry,
@@ -274,6 +296,8 @@ export class Workspace {
     if (nextNoFilm && !this.gate.noFilm) {
       throw new Refused('This engine cannot run without film simulation.');
     }
+    const film = want.params.filmStock === baseSidecar.params.filmStock ? baseSidecar.packs?.film : undefined;
+    const print = want.params.printStock === baseSidecar.params.printStock ? baseSidecar.packs?.print : undefined;
     const next: Sidecar = {
       ...baseSidecar,
       params: want.params,
@@ -281,6 +305,7 @@ export class Workspace {
       geometry: want.geometry,
       decode: want.decode,
       noFilm: nextNoFilm,
+      packs: film || print ? { film, print } : undefined,
       border: want.border ? want.border : undefined,
       state: 'stale',
     };
@@ -304,7 +329,7 @@ export class Workspace {
   }
 
   async previewFor(sidecar: Sidecar, frame: FrameToExport, output?: string, longEdge = 1024): Promise<Result> {
-    const { params, noFilm, process_version } = await this.ensureSession(sidecar, frame, false);
+    const { params, noFilm, process_version, profile_roots } = await this.ensureSession(sidecar, frame, false);
     const temporary = output ? undefined : await mkdtemp(join(tmpdir(), 'clearroll-agent-'));
     const path = output ? absolute(output) : join(temporary!, 'preview.jpg');
     if (resolve(path).toLowerCase() === resolve(this.path).toLowerCase()) {
@@ -316,6 +341,7 @@ export class Workspace {
       source_path: this.path,
       pair: frame.pair,
       params,
+      profile_roots,
       adjustments: frame.adjustments,
       ...(noFilm ? { no_film: true } : {}),
       geometry: frame.geometry,
@@ -416,6 +442,7 @@ export class Workspace {
           geometry: defaults.geometry,
           placementNeedsFit: false,
           noFilm: false,
+          packs: undefined,
           border: undefined,
           state: 'unprocessed',
         };
@@ -423,9 +450,10 @@ export class Workspace {
         await this.save();
         body = { edit: document(this.sidecar) };
       } else if (name === 'process_image') {
-        await this.develop();
+        const profile_roots = await this.develop();
         const solved = await this.engine!.result<{ solved_params?: { exposure_compensation_ev?: number } }>('solve', {
           session: this.sid,
+          profile_roots,
           target: 'both',
         });
         this.sidecar.params.yFilterShift = 0;
@@ -438,7 +466,7 @@ export class Workspace {
         await this.save();
         body = { info: this.info, state: this.sidecar.state };
       } else if (name === 'measure_latitude' || name === 'place_scene') {
-        await this.develop();
+        const profile_roots = await this.develop();
         const settings = structuredClone(this.sidecar.params.sceneLatitude);
         if (name === 'place_scene') {
           settings.highlightPullBack = args.highlight!;
@@ -450,6 +478,7 @@ export class Workspace {
         };
         const result: LatitudeReply = await this.engine!.result<LatitudeReply>('scene_latitude', {
           session: this.sid,
+          profile_roots,
           request,
         });
         if (name === 'measure_latitude') return { body: result };
