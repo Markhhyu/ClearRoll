@@ -20,7 +20,6 @@ import {
   type FilmSide,
   ALL_FEATURES,
   FILM_FRAME_CUSTOM,
-  delta as paramsDelta,
   filmFormatMM,
   filmFrameNamed,
   fullDelta,
@@ -34,7 +33,7 @@ import { type Geometry, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@s
 import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
 import { wireRetouchOps } from '@shared/retouch';
 import { createRetouchActions, RETOUCH_DRAFT_DEFAULT, RETOUCH_INITIAL, type RetouchState } from './retouch';
-import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
+import { canvasGeometryFor, edgeEffective, gateFramed, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
 import {
@@ -57,7 +56,7 @@ import { frameImages } from './frames';
 import { makeThumbFromPrint, THUMB_EDGE } from '../image/thumbnail';
 import { thumbs } from './thumbs';
 import { frameOrder } from './frameOrder';
-import { displayCacheKey, forgetDisplayMemoryCache, peekDisplayCache, readDisplayCache, writeDisplayCache, type DisplayCacheDescriptor } from './displayCache';
+import { displayCacheKey, forgetDisplayMemoryCache, readDisplayCache, writeDisplayCache, type DisplayCacheDescriptor } from './displayCache';
 import { t } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
 import { clampZoom, steppedZoom } from '@shared/zoom';
@@ -77,11 +76,13 @@ import { createPairController, type PairController } from './pairController';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 import { createMaskActions, MASK_INITIAL, type MaskState } from './masks';
 import { createSidecarPersistence, sidecarContent } from './sidecarPersistence';
+import { createSessionRuntime, effectiveNoFilm, profileRefKey, profileRefs, type PrintOptions, type RenderSyncState } from './sessionRuntime';
+export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
 import { createFrameOpenLifecycle, readFrameDraft } from './frameOpen';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
 import { createHistoryActions, markUndoBoundary, resetUndoCoalescing, type HistoryActions, type UndoEntry } from './history';
-import { finishRender, nextRenderTraceId, recordDecode, recordRender } from './telemetry';
+import { finishRender, recordDecode } from './telemetry';
 export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
@@ -314,7 +315,7 @@ const {
   invalidateView: () => renderScheduler.invalidate(),
   clearMaskEditing,
   selectTool: () => setTool('select'),
-  onRetouchApplied: () => detectedSubjectKeys.clear(),
+  onRetouchApplied: () => sessionRuntime.clearSubjectCache(),
   translateMessage: hostMessage,
 });
 export {
@@ -381,7 +382,7 @@ function pairActions(): PairController {
 let adjustmentActionsCache: AdjustmentActions | null = null;
 function adjustments(): AdjustmentActions {
   adjustmentActionsCache ??= createAdjustmentActions({
-    get, set, pushUndo, scheduleSave, hostViews, scheduleLocalFull,
+    get, set, pushUndo, scheduleSave, hostViews, scheduleLocalFull: () => sessionRuntime.scheduleLocalFull(),
     requestPrint: (opts) => { void requestPrint(opts); },
     updatePair,
   });
@@ -397,18 +398,10 @@ function historyActions(): HistoryActions {
   return historyActionsCache;
 }
 
-// ------------------------------------------------------------ the scheduler
-//
-// "Sent vs wanted" (`RenderScheduler.swift`): one render in flight; edits
-// made while it runs only move what is wanted, and the loop catches up with
-// the newest state when it lands. The original-resolution render starts
-// 400 ms after the last edit and is dropped if anything moved meanwhile.
+// ------------------------------------------------------------ preview queue
 
-let sentParams: FilmParams | null = null;
-let sentPair: string | null = null;
 const pendingPairDecodes = new Map<string, DecodeSettings>();
 const frameOpen = createFrameOpenLifecycle();
-let liveDisplayKey: { session: string; key: string } | null = null;
 const cameraDescriptor = (path: string): DisplayCacheDescriptor => ({ kind: 'original', sources: [path],
   configuration: { version: 1, embeddedCameraPreview: true, longEdge: IMPORT_PREVIEW_LONG_EDGE, display: 'srgb', format: 'rgba8' } });
 
@@ -590,11 +583,6 @@ function wireParams(p: FilmParams) {
 
 export function hostViews(): boolean { return !!get().hello?.methods?.includes('render_view'); }
 
-/** While object-removal brushing is active on a single photo, bypass film simulation temporarily without mutating sidecar.noFilm. */
-export const effectiveNoFilm = (
-  s: Pick<SessionState, 'sidecar' | 'pair' | 'retouchActive' | 'gate'>,
-): boolean => !s.pair && s.gate.noFilm && (s.sidecar.noFilm || s.retouchActive);
-
 function viewFormatFor(
   s: Pick<SessionState, 'hello' | 'view'>,
   tier: 'live' | 'full',
@@ -734,66 +722,6 @@ export function toggleSoftProof() {
   setSoftProof({ enabled: !get().softProof.enabled });
 }
 
-async function renderForView(sid: string, tier: 'live' | 'full', gen: number, scheduledAt: number, reprint = false,
-                             longEdgeOverride?: number) {
-  const s = get();
-  if (s.sidecar.noFilm && (s.pair || !s.gate.noFilm || !hostViews()))
-    throw new Error(t('session.thisEngineOrHalfFramePairCannot'));
-  if (!hostViews()) return hostPort().render(sid, tier, { reprint });
-  if (tier === 'full' && s.pair) await flushSave();
-  const descriptor = cachedDisplayDescriptor('print', s, tier);
-  const keyTask = descriptor ? displayCacheKey(descriptor) : Promise.resolve(null);
-  const fullDescriptor = tier === 'live' ? cachedDisplayDescriptor('print', s) : null;
-  const [cacheKey, fullKey, cameraKey] = await Promise.all([keyTask,
-    fullDescriptor ? displayCacheKey(fullDescriptor) : keyTask,
-    tier === 'full' && !s.pair && s.selection ? displayCacheKey(cameraDescriptor(s.selection)) : null]);
-  if (gen !== renderScheduler.current || get().engineSession !== sid) throw new Error('Superseded display request');
-  const traceId = nextRenderTraceId();
-  const bypassFilm = effectiveNoFilm(s);
-  const edge = longEdgeOverride ?? viewLongEdge(s);
-  const softProofActive = s.softProof.enabled && !!s.hello?.view_options?.includes('export_intent');
-  const renderStarted = performance.now();
-  const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments, trace_id: traceId,
-    process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
-    cache_display_frame: tier === 'full' && cacheKey !== null,
-    ...(bypassFilm ? { no_film: true } : {}),
-    ...(softProofActive ? { export_intent: true, color_space: s.softProof.targetColorSpace } : {}),
-    geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
-    source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT,
-    display: s.displaySpace, generation: gen, long_edge: edge,
-    format: softProofActive ? 'rgba8' : viewFormatFor(s, tier, edge) });
-  const received = performance.now();
-  const requestMs = Math.round(received - renderStarted);
-  const trace = image.trace;
-  recordRender({
-    tier, width: image.width, height: image.height, format: image.format, ms: image.ms,
-    reprinted: image.reprinted, requestMs, at: Date.now(), traceId, status: 'ready',
-    schedule_ms: renderStarted - scheduledAt,
-    ...(trace ? { engine_ms: trace.engineMs, transport_ms: trace.transportMs, engine_stages_ms: trace.stages } : {}),
-  }, image, received);
-  if (tier === 'full') {
-    platform().log('info', `session: render_view full ${image.width}x${image.height} request ${requestMs} ms`);
-  } else if (requestMs >= 1000) {
-    platform().log('warn', `session: slow render_view ${tier} ${image.width}x${image.height} request ${requestMs} ms`);
-  }
-  if (gen === renderScheduler.current && get().engineSession === sid) {
-    const updates: Partial<SessionState> = {};
-    if (image.pairInfo) updates.pairInfo = image.pairInfo;
-    const nextStats = softProofActive ? (image.proofStats ?? null) : null;
-    if (get().softProofStats !== nextStats) updates.softProofStats = nextStats;
-    if (Object.keys(updates).length) set(updates);
-  }
-  if (gen === renderScheduler.current && get().engineSession === sid) {
-    if (tier === 'full' && liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
-    if (tier === 'full') forgetDisplayMemoryCache(cameraKey);
-    if (tier === 'live' && cacheKey) liveDisplayKey = { session: sid, key: cacheKey };
-    // A resident full image with this exact edit/source/display key already
-    // covers a revisit. A different edited snapshot still needs its live view.
-    cacheDisplay(cacheKey, image, s.nativeSize, tier === 'full' || !peekDisplayCache(fullKey));
-  }
-  return image;
-}
-
 /**
  * As Shot keeps the camera's pair in the sidecar too, once a decode reported
  * it (the Mac does the same when the decode lands). Derived: no undo step.
@@ -807,11 +735,6 @@ function noteAsShot() {
   set({ sidecar: { ...s.sidecar, decode: { ...d, temperature: shot.temperature_k, tint: shot.tint } } });
   scheduleSave();
 }
-
-const profileRefs = (sidecar: Sidecar) => [sidecar.packs?.film, sidecar.packs?.print]
-  .filter((ref): ref is PackRef => !!ref);
-const profileRefKey = (refs: PackRef[]) => refs.map(({ id, version }) => `${id}@${version}`).join('|');
-let configuredProfileRefKey: string | null = '';
 
 async function resolveProfileRoots(refs: PackRef[]) {
   const roots: string[] = [];
@@ -828,154 +751,25 @@ function reportStaleProfiles(stale: PackRef[]) {
   set({ stalePacks: stale, status: t('session.thePinnedContentPackVersionIsUnavailable', { value: packLabel(stale) }) });
 }
 
-let detailedGeneration = -1;
-let pendingPrintOpts: { full?: boolean; longEdge?: number } = {};
-let commitFullPending = false;
-const detectedSubjectKeys = new Set<string>();
+const renderSync: RenderSyncState = {
+  sentParams: null, sentPair: null, configuredProfileRefKey: '', pendingFullDecode: null,
+};
 
-function subjectDetectionKey(sid: string, s: Pick<SessionState, 'sidecar' | 'gate' | 'retouchActive' | 'pair' | 'tool'>): string {
-  const bypassFilm = effectiveNoFilm(s);
-  const geometry = s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm);
-  return `${sid}|${JSON.stringify(geometry)}`;
-}
+const sessionRuntime = createSessionRuntime({
+  get, set, sync: renderSync, hostViews, hostProcessVersions, viewLongEdge, viewFormatFor, previewEdge,
+  cameraDescriptor, cachedDisplayDescriptor, cacheDisplay, wireParams, resolveProfileRoots, reportStaleProfiles,
+  foregroundWork, resumePreviewsWhenIdle, flushSave, resolveCurrentFilmEdge, adoptPairMeterReadings,
+  refreshOriginal: () => {
+    lastOriginalKey = null;
+    void refreshOriginal();
+  },
+  noteFirstViewCommitted, notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement,
+  upgradeDecode: () => { void redecodeNow('full-resolution'); },
+  refreshThumb, scheduleLatitudeRefresh,
+});
 
-let printScheduledAt = 0;
-
-export async function requestPrint(opts: { full?: boolean; longEdge?: number } = {}, scheduledAt = performance.now()): Promise<void> {
-  pendingPrintOpts = opts;
-  printScheduledAt = scheduledAt;
-  if (opts.full === false) commitFullPending = false;
-  renderScheduler.invalidate();
-  renderScheduler.clearFull();
-  if (get().tool === 'crop' && geometryInNegative(get().sidecar.params, get().gate, get().sidecar.noFilm)) return;
-  if (renderScheduler.inFlight) return;
-  const sid = get().engineSession;
-  if (!sid) return;
-  foregroundWork();
-  renderScheduler.inFlight = true;
-  let attemptedGen = renderScheduler.current;
-  let lastReqOpts = opts;
-  let triggeredFullDecode = false;
-  try {
-    for (;;) {
-      const gen = renderScheduler.current;
-      attemptedGen = gen;
-      const reqOpts = pendingPrintOpts;
-      const scheduledAt = printScheduledAt;
-      lastReqOpts = reqOpts;
-      const current = get();
-      if (current.engineSession !== sid) return;
-      if (current.tool === 'crop' && geometryInNegative(current.sidecar.params, current.gate, current.sidecar.noFilm)) return;
-      const refs = profileRefs(current.sidecar);
-      const key = profileRefKey(refs);
-      const reloadProfiles = key !== configuredProfileRefKey;
-      if (reloadProfiles) {
-        const { roots, missing } = await resolveProfileRoots(refs);
-        if (get().engineSession !== sid) return;
-        if (gen !== renderScheduler.current) continue;
-        if (missing.length) { reportStaleProfiles(missing); return; }
-        // Any subsequent stock load must reinstall the right roots if this
-        // transaction loses its generation or the native rebuild fails.
-        configuredProfileRefKey = null;
-        await hostPort().setProfileRoots?.(roots);
-        if (get().engineSession !== sid) return;
-        if (gen !== renderScheduler.current) continue;
-      }
-      // A blocked profile must not cause unrelated render-time sidecar edits.
-      resolveCurrentFilmEdge();
-      const s = get();
-      const want = s.sidecar.params;
-      if (s.pair && JSON.stringify(pairSnapshotFor(s.pair, want)) !== sentPair) {
-        const snapshot = pairSnapshotFor(s.pair, want);
-        const result = await hostPort().updatePair(sid, snapshot, wireParams(want),
-          renderProcessVersion(get().sidecar, hostProcessVersions()));
-        if (get().engineSession !== sid) return;
-        sentPair = JSON.stringify(pairWithMeterReadings(snapshot, snapshot, result.pair_info, want.autoExposureMethod));
-        adoptPairMeterReadings(snapshot, result.pair_info, want.autoExposureMethod);
-        sentParams = want;
-        if (gen !== renderScheduler.current) continue;
-        set({ nativeSize: { width: result.width, height: result.height }, pairInfo: result.pair_info ?? null, metadata: result.metadata });
-        lastOriginalKey = null;
-        void refreshOriginal();
-      }
-      const d = sentParams ? paramsDelta(want, sentParams, s.gate, s.catalog) : { delta: wireParams(want), layers: new Set(['shoot']) };
-      if (reloadProfiles) {
-        // The native set_params checks for the presence of stock keys (not
-        // a different ID) to reload roots. film_stock also drops cached
-        // negatives, so a same-name version pin can't take the reprint path.
-        Object.assign(d.delta, { film_stock: want.filmStock, print_stock: want.printStock });
-        d.layers.add('shoot');
-      }
-      if (Object.keys(d.delta).length) {
-        await hostPort().setParams(sid, d.delta);
-        if (get().engineSession !== sid) return;
-        sentParams = want;
-        if (reloadProfiles) {
-          // A failed or superseded roots write is not a rebuilt pipeline.
-          configuredProfileRefKey = key;
-          if (get().stalePacks.length) set({ stalePacks: [] });
-        }
-      }
-      const reprint = d.layers.size === 1 && d.layers.has('print');
-      const interactive = reqOpts.full === false;
-      const edge = viewLongEdge(s);
-      // Once an image is visible, a zoom change must not replace it with the
-      // host's bounded live raster. Active slider drags (`full: false`)
-      // deliberately run on the fast live tier so zoomed adjustments stay
-      // responsive (~10-25 ms/frame instead of 350-600 ms 33 MP full readbacks),
-      // then settle back to full detail on release or after quiet.
-      const detail = !interactive && hostViews() && !!frameImages.print && pendingFullDecode !== sid
-        && !s.view.fit && s.tool !== 'crop' && !!s.nativeSize
-        && (edge === 0 ? Math.max(s.nativeSize.width, s.nativeSize.height) > previewEdge() : edge > previewEdge());
-      const hasSubjectMask = (s.sidecar.adjustments.local ?? []).some((l) => l.kind === 'subject');
-      const subjectKey = hasSubjectMask ? subjectDetectionKey(sid, s) : null;
-      const detectingSubject = !!subjectKey && !detectedSubjectKeys.has(subjectKey);
-      if (detectingSubject) {
-        set({ subjectDetecting: true, status: t('masksAndFrameTab.detectingSubject') });
-      }
-      const r = await renderForView(sid, detail ? 'full' : 'live', gen, scheduledAt, reprint, detail ? edge : reqOpts.longEdge);
-      if (get().engineSession !== sid) {
-        finishRender(r, 'stale');
-        if (get().subjectDetecting) set({ subjectDetecting: false });
-        return;
-      }
-      if (gen === renderScheduler.current) {
-        if (subjectKey) {
-          detectedSubjectKeys.add(subjectKey);
-          if (detectedSubjectKeys.size > 64) detectedSubjectKeys.clear();
-        }
-        frameImages.print = r;
-        if (detail) detailedGeneration = gen;
-        set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '', subjectDetecting: false });
-        noteFirstViewCommitted(sid, r.width, r.height, r.ms);
-        if (pendingFullDecode === sid) {
-          pendingFullDecode = null;
-          triggeredFullDecode = true;
-          setTimeout(() => { void redecodeNow('full-resolution'); }, 0);
-        }
-        if (s.pair) notePairExposure(get());
-        else await refreshExposureReading(gen);
-      } else {
-        finishRender(r, 'stale');
-      }
-      if (gen === renderScheduler.current) break;
-    }
-  } catch (e) {
-    if (get().subjectDetecting) set({ subjectDetecting: false });
-    if (get().engineSession === sid && attemptedGen === renderScheduler.current) noteError(t('session.render'), e);
-  } finally {
-    if (get().subjectDetecting) set({ subjectDetecting: false });
-    renderScheduler.inFlight = false;
-    resumePreviewsWhenIdle();
-    // An obsolete failure must neither overwrite the new frame's status nor
-    // lose an edit which arrived while that failed request was in flight.
-    if ((attemptedGen !== renderScheduler.current || get().engineSession !== sid) && get().engineSession && !get().batchExporting)
-      void requestPrint(pendingPrintOpts, printScheduledAt);
-  }
-  if (await resolvePendingPlacement()) return;
-  const shouldScheduleFull = commitFullPending || lastReqOpts.full !== false || detailedGeneration === renderScheduler.current;
-  commitFullPending = false;
-  if (!triggeredFullDecode && shouldScheduleFull) scheduleFull();
+export function requestPrint(opts?: PrintOptions, scheduledAt?: number): Promise<void> {
+  return sessionRuntime.requestPrint(opts, scheduledAt);
 }
 
 /** PACKS.md §10.4: the instant card's border belongs to the frame. */
@@ -1040,24 +834,8 @@ export async function relinkPacks(): Promise<void> {
   if (profileRelinked && get().selection === s.selection) await select(s.selection, { externalReload: true });
 }
 
-function scheduleLocalFull() {
-  renderScheduler.scheduleLocalFull(() => {
-    if (!renderScheduler.inFlight && !get().batchExporting) scheduleFull();
-  });
-}
-
-/** Release an interactive slider's live-tier hold so zoomed or fitted views sharpen promptly on pointer-up. */
 export function commitAdjustments(): void {
-  if (!hostViews() || get().batchExporting) return;
-  const wasLocal = renderScheduler.localEditActive;
-  renderScheduler.clearLocalFull();
-  if (!wasLocal) return;
-  if (renderScheduler.inFlight) {
-    commitFullPending = true;
-    return;
-  }
-  commitFullPending = false;
-  scheduleFull();
+  sessionRuntime.commitAdjustments();
 }
 
 interface LinearViewportRequest {
@@ -1161,66 +939,6 @@ export function commitLinearAdjustment(update: (a: Adjustments) => Adjustments):
   setAdjustments(update, { coalesce: true, longEdge: gesture.request.options.long_edge });
   if (receiver) receiver({ session: gesture.request.session, options: gesture.request.options, image: gesture.sample() });
   resumePreviewsWhenIdle();
-}
-
-function scheduleFull() {
-  // A local mask edit is a live-tier interaction. Starting the full frame
-  // while the user is still dragging makes the next slider step wait for that
-  // render; keep full off until the edit window has been quiet for five
-  // seconds.
-  if (renderScheduler.localEditActive) {
-    scheduleLocalFull();
-    return;
-  }
-  renderScheduler.clearFull();
-  // An export run renders the frame itself, at the file's own resolution.
-  if (get().batchExporting) return;
-  const scheduledAt = performance.now();
-  renderScheduler.scheduleFull((gen) => void renderFull(gen, scheduledAt));
-}
-
-async function renderFull(gen: number, scheduledAt = performance.now()) {
-  const s = get();
-  const sid = s.engineSession;
-  if (!sid || renderScheduler.inFlight || s.redecoding || gen !== renderScheduler.current || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
-  const refs = profileRefs(s.sidecar);
-  if (s.stalePacks.length || (refs.length && configuredProfileRefKey !== profileRefKey(refs))) return;
-  if (detailedGeneration === gen) {
-    await refreshThumb();
-    if (gen === renderScheduler.current) scheduleLatitudeRefresh();
-    return;
-  }
-  const native = s.nativeSize;
-  // A frame no larger than the preview edge is already at its own size.
-  if (native && Math.max(native.width, native.height) <= previewEdge()) {
-    set({ badge: 'full' });
-    await refreshThumb();
-    scheduleLatitudeRefresh();
-    return;
-  }
-  renderScheduler.inFlight = true;
-  foregroundWork();
-  try {
-    const t0 = performance.now();
-    const r = await renderForView(sid, 'full', gen, scheduledAt);
-    if (gen !== renderScheduler.current || get().engineSession !== sid) {
-      finishRender(r, 'stale');
-      return;
-    }
-    frameImages.print = r;
-    platform().log('info', `session: full render ${r.width}x${r.height} landed in ${Math.round(performance.now() - t0)} ms`);
-    set({ imageVersion: get().imageVersion + 1, badge: 'full' });
-    await refreshThumb();
-    scheduleLatitudeRefresh();
-  } catch (e) {
-    if (gen === renderScheduler.current && get().engineSession === sid) noteError(t('session.fullRender'), e);
-  } finally {
-    renderScheduler.inFlight = false;
-    resumePreviewsWhenIdle();
-    if (gen !== renderScheduler.current && get().engineSession && !get().batchExporting) {
-      void requestPrint(pendingPrintOpts, printScheduledAt);
-    }
-  }
 }
 
 async function refreshThumb() {
@@ -1564,7 +1282,6 @@ let sentDecode: string | null = null;
  * When the open used a half-resolution first look, this holds the session that
  * still needs its full-resolution re-decode once the first live frame lands.
  */
-let pendingFullDecode: string | null = null;
 
 function scheduleRedecode() {
   foregroundWork();
@@ -1621,7 +1338,7 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
     if (gen !== redecodeGen || get().engineSession !== sid) return;
     recordDecode(r.timings_ms?.decode);
     sentDecode = key;
-    detectedSubjectKeys.clear();
+    sessionRuntime.clearSubjectCache();
     set({
       nativeSize: { width: r.width, height: r.height },
       metadata: r.metadata ?? get().metadata,
@@ -1655,7 +1372,7 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
       void redecodeNow(queued);
     } else {
       if (isCurrent) {
-        if (upgradeToFullGen !== null) void renderFull(upgradeToFullGen);
+        if (upgradeToFullGen !== null) void sessionRuntime.renderFull(upgradeToFullGen);
         else if (needsRequestPrint) void requestPrint();
         void refreshOriginal();
       }
@@ -2185,7 +1902,7 @@ async function closeEngineSession() {
   cancelAdjacentPrefetch();
   redecodeGen++;
   pendingRedecodeReason = null;
-  detectedSubjectKeys.clear();
+  sessionRuntime.clearSubjectCache();
   set({
     engineSession: null,
     redecoding: false,
@@ -2194,8 +1911,8 @@ async function closeEngineSession() {
     retouchProgress: null,
     retouchActiveProgressId: null,
   });
-  sentParams = null;
-  sentPair = null;
+  renderSync.sentParams = null;
+  renderSync.sentPair = null;
   sidecarPersistence.clearSavedPair();
   pairActions().invalidatePairHoles();
   renderScheduler.clearPair();
@@ -2508,7 +2225,7 @@ export async function refreshOriginal(): Promise<void> {
 export function canPickNeutral(): boolean {
   const s = get();
   const side = pairFocus(s), raw = s.pair ? !!side && s.pairInfo?.[side]?.kind === 'raw' && s.pairInfo[side]?.available === true : isRawFrame();
-  const sourceReady = s.pair ? !renderScheduler.pairPending() && JSON.stringify(pairSnapshotFor(s.pair, s.sidecar.params)) === sentPair
+  const sourceReady = s.pair ? !renderScheduler.pairPending() && JSON.stringify(pairSnapshotFor(s.pair, s.sidecar.params)) === renderSync.sentPair
     : !sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm);
   return sourceReady && !!s.engineSession && !!s.selection && raw && !s.batchExporting && !s.developing
     && !s.redecoding && !renderScheduler.decodePending() && !!s.hello?.methods?.includes('pick_neutral') && hostRedecodes(s.hello.methods);
@@ -2572,7 +2289,7 @@ async function develop(path: string, gen: number) {
   if (missing.length) { reportStaleProfiles(missing); return; }
   if (get().stalePacks.length) set({ stalePacks: [] });
   await hostPort().setProfileRoots?.(roots);
-  configuredProfileRefKey = profileRefKey(refs);
+  renderSync.configuredProfileRefKey = profileRefKey(refs);
   if (gen !== frameOpen.current) return;
   set({ developing: true, lastError: null });
   try {
@@ -2597,7 +2314,7 @@ async function develop(path: string, gen: number) {
       ? { ...decode, half_size: true }
       : null;
     let staged = !!halfDecode;
-    pendingFullDecode = null;
+    renderSync.pendingFullDecode = null;
     const openStarted = performance.now();
     let r;
     try {
@@ -2621,11 +2338,11 @@ async function develop(path: string, gen: number) {
       return;
     }
     recordDecode(r.timings_ms?.decode);
-    sentParams = params;
-    sentPair = openingPair ? JSON.stringify(pairWithMeterReadings(openingPair, openingPair, r.pair_info, params.autoExposureMethod)) : null;
+    renderSync.sentParams = params;
+    renderSync.sentPair = openingPair ? JSON.stringify(pairWithMeterReadings(openingPair, openingPair, r.pair_info, params.autoExposureMethod)) : null;
     if (openingPair) adoptPairMeterReadings(openingPair, r.pair_info, params.autoExposureMethod);
     if (staged && (r.full_resolution || r.timings_ms?.prefetch_hit)) staged = false;
-    pendingFullDecode = staged ? r.session : null;
+    renderSync.pendingFullDecode = staged ? r.session : null;
     sentDecode = staged ? null : JSON.stringify(decode);
     set({
       engineSession: r.session,
@@ -2679,16 +2396,16 @@ export async function solveNow() {
   const s = get();
   if (s.batchExporting || !s.engineSession || s.developing || s.stalePacks.length) return;
   const refs = profileRefs(s.sidecar);
-  if (refs.length && configuredProfileRefKey !== profileRefKey(refs)) {
+  if (refs.length && renderSync.configuredProfileRefKey !== profileRefKey(refs)) {
     await requestPrint();
     if (get().engineSession !== s.engineSession || profileRefKey(profileRefs(get().sidecar)) !== profileRefKey(refs) ||
-        configuredProfileRefKey !== profileRefKey(refs)) return;
+        renderSync.configuredProfileRefKey !== profileRefKey(refs)) return;
   }
   set({ developing: true, status: t('session.solving') });
   try {
     await hostPort().solve(s.engineSession, 'both');
     // The pack is the engine's now; the user's shifts return to neutral.
-    sentParams = null;
+    renderSync.sentParams = null;
     setParams((p) => ({ ...p, yFilterShift: 0, mFilterShift: 0 }));
     void requestPrint();
     set({ status: t('session.solved') });
@@ -2866,7 +2583,7 @@ const hostLifecycle = createHostLifecycle({
   get,
   set,
   foregroundWork,
-  clearSubjectCache: () => detectedSubjectKeys.clear(),
+  clearSubjectCache: () => sessionRuntime.clearSubjectCache(),
   queueImportPreviews,
   resumePreviewsWhenIdle,
   reopenSelection() {
@@ -2874,7 +2591,7 @@ const hostLifecycle = createHostLifecycle({
     if (!selection) return;
     if (engineSession) {
       set({ engineSession: null });
-      sentParams = null;
+      renderSync.sentParams = null;
     }
     const generation = frameOpen.begin();
     void develop(selection, generation);
@@ -2883,7 +2600,7 @@ const hostLifecycle = createHostLifecycle({
     redecodeGen++;
     pendingRedecodeReason = null;
   },
-  resetSentParams: () => { sentParams = null; },
+  resetSentParams: () => { renderSync.sentParams = null; },
 });
 
 export async function refreshPackCatalog() {
@@ -2915,7 +2632,7 @@ export async function refreshPackCatalog() {
   set({ catalog: await loadCatalog(packStocks), segmentationModelInstalled, inpaintFastModelInstalled, inpaintSmartModelInstalled });
   const s = get();
   if (segmentationModelInstalled !== prevSegmentationInstalled) {
-    detectedSubjectKeys.clear();
+    sessionRuntime.clearSubjectCache();
     const hasSubjectMask = (s.sidecar.adjustments.local ?? []).some((l) => l.kind === 'subject');
     if (hasSubjectMask && hostViews() && s.engineSession && !s.batchExporting) {
       void requestPrint();
@@ -2926,7 +2643,7 @@ export async function refreshPackCatalog() {
   // Installing, disabling or removing a version may invalidate the native
   // roots without changing the pinned sidecar ids. Preserve the last pixels,
   // but force subsequent engine work to revalidate that exact selection.
-  configuredProfileRefKey = null;
+  renderSync.configuredProfileRefKey = null;
   renderScheduler.invalidate();
   try {
     const { missing } = await resolveProfileRoots(refs);
