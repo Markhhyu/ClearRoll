@@ -73,6 +73,8 @@ export interface LibraryState {
   selection: string[];
   /** Last clicked path: target of Shift ranges and of the keyboard commands. */
   anchor: string | null;
+  /** Pinned comparison reference for this app session. */
+  referencePath: string | null;
   /** Non-null while an import runs; the value is a human-readable status. */
   busy: string | null;
   progress: { done: number; total: number } | null;
@@ -95,6 +97,7 @@ const initial = (): LibraryState => ({
   sort: SORT_DEFAULT,
   selection: [],
   anchor: null,
+  referencePath: null,
   busy: null,
   progress: null,
   ready: false,
@@ -662,6 +665,10 @@ export function selectAll() {
 
 export function clearSelection() {
   set({ selection: [], anchor: null });
+}
+
+export function setLibraryReference(path: string | null) {
+  if (path === null || store().catalog.entries.some((entry) => entry.path === path)) set({ referencePath: path });
 }
 
 export function setFilters(patch: Partial<LibraryFilters>) {

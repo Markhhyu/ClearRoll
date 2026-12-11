@@ -9,7 +9,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
-import { dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { engineStageFields, renderPhaseFields, timingGroups, timingStats } from './render-timing.mjs';
@@ -1332,6 +1332,52 @@ async function main() {
         await loupe.waitFor({ state: 'hidden', timeout: opts.timeoutMs });
         const afterLoupe = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.libraryGetEntries());
         if (afterLoupe.selection[0] !== p0) throw new Error('Leaving the Loupe changed the library selection');
+        await page.evaluate((paths) => {
+          const api = globalThis.__CLEARROLL_TEST__;
+          api.librarySetFilters({ folder: null });
+          api.librarySelect(paths);
+        }, [p0, p1]);
+        await page.keyboard.press('c');
+        const compare = page.getByTestId('library-compare');
+        const comparePanels = compare.locator('[data-testid="library-review-preview"][data-quality="preview"] canvas');
+        await comparePanels.nth(1).waitFor({ state: 'visible', timeout: opts.timeoutMs });
+        const comparison = await comparePanels.evaluateAll((canvases) => canvases.map((canvas) => ({
+          width: canvas.width, height: canvas.height,
+          rgba: Array.from(canvas.getContext('2d').getImageData(canvas.width >> 1, Math.floor(canvas.height / 10), 1, 1).data),
+        })));
+        if (comparison.length !== 2 || comparison.some((image) => image.rgba[3] !== 255)
+            || JSON.stringify(comparison[0]) === JSON.stringify(comparison[1])) {
+          throw new Error(`Library Compare did not show two distinct photographs: ${JSON.stringify(comparison)}`);
+        }
+        await page.keyboard.press('Escape');
+        await compare.waitFor({ state: 'hidden', timeout: opts.timeoutMs });
+        await page.evaluate((paths) => globalThis.__CLEARROLL_TEST__.librarySelect(paths), batchPaths);
+        await page.keyboard.press('n');
+        const survey = page.getByTestId('library-survey');
+        await survey.waitFor({ state: 'visible', timeout: opts.timeoutMs });
+        const count = await survey.getByTestId('library-review-caption').count();
+        if (count !== batchPaths.length) throw new Error(`Library Survey expected ${batchPaths.length} previews, got ${count}`);
+        await page.keyboard.press('Escape');
+        await survey.waitFor({ state: 'hidden', timeout: opts.timeoutMs });
+        await page.evaluate((path) => globalThis.__CLEARROLL_TEST__.librarySelect([path]), p0);
+        await page.getByTestId('library-review-menu').click();
+        await page.getByTestId('library-review-pin').click();
+        const candidates = (await page.evaluate(() => globalThis.__CLEARROLL_TEST__.libraryGetEntries())).visible
+          .filter((entry) => entry.path === p1 || entry.path === p2);
+        await page.evaluate((path) => globalThis.__CLEARROLL_TEST__.librarySelect([path]), candidates[0].path);
+        await page.getByTestId('library-review-menu').click();
+        await page.getByTestId('library-reference-open').click();
+        const reference = page.getByTestId('library-reference');
+        const captions = reference.getByTestId('library-review-caption');
+        const namesBefore = await captions.allTextContents();
+        await page.keyboard.press('ArrowRight');
+        const namesAfter = await captions.allTextContents();
+        if (namesBefore[0] !== basename(p0) || namesAfter[0] !== basename(p0)
+            || namesBefore[1] !== candidates[0].name || namesAfter[1] !== candidates[1].name) {
+          throw new Error(`Library reference moved with the candidate: ${JSON.stringify({namesBefore, namesAfter})}`);
+        }
+        await page.keyboard.press('Escape');
+        await reference.waitFor({ state: 'hidden', timeout: opts.timeoutMs });
         await page.evaluate((module) => globalThis.__CLEARROLL_TEST__.showModule(module), previousModule);
         await page.evaluate(async (target) => {
           const api = globalThis.__CLEARROLL_TEST__;
@@ -1389,6 +1435,7 @@ async function main() {
           importedTotal: imported.total,
           indexedSource: shooting,
           loupePreview,
+          review: { comparison, surveyCount: count, reference: namesBefore[0] },
           filteredCount: filtered.visible.length,
           collectionCreated: colId,
           smartCollectionCreated: smartId,

@@ -82,6 +82,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: 'P / X / U', en: 'Pick / reject / unflag', zh: '保留 / 废弃 / 取消旗标' },
       { keys: '← / →', en: 'Move the selection', zh: '移动选中' },
       { keys: 'E', en: 'Toggle Loupe preview', zh: '切换放大预览' },
+      { keys: 'C', en: 'Compare two selected photographs', zh: '并排对比两张选中照片' },
+      { keys: 'N', en: 'Survey selected photographs', zh: '筛选已选照片' },
       { keys: 'Ctrl+A', en: 'Select all shown', zh: '全选当前筛选' },
       { keys: 'Enter / double-click', en: 'Open in Develop', zh: '在修改中打开' },
       { keys: 'Delete', en: 'Remove from the catalog', zh: '从图库移除' },
