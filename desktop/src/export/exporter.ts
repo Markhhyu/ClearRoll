@@ -282,14 +282,14 @@ export interface ExportControl {
 }
 let exportSerial = 0;
 
-const modernFormatLabels = { webp: 'WebP', avif: 'AVIF', jxl: 'JPEG XL' } as const;
+const modernFormatLabels = { webp: 'WebP', avif: 'AVIF', jxl: 'JPEG XL', exr: 'OpenEXR' } as const;
 
 function checkedHostFormat(recipe: ExportRecipe, outputFormats: ExportControl['outputFormats']): OutputFormat {
   const format = hostFormat(recipe);
   if (format === 'png16' && !outputFormats?.includes(format)) {
     throw new Error(t('exporter.thisEngineDoesNotSupport16Bit'));
   }
-  if ((format === 'webp' || format === 'avif' || format === 'jxl') && !outputFormats?.includes(format)) {
+  if ((format === 'webp' || format === 'avif' || format === 'jxl' || format === 'exr') && !outputFormats?.includes(format)) {
     throw new Error(t('exporter.thisEngineDoesNotSupportFormat', { format: modernFormatLabels[format] }));
   }
   return format;
@@ -361,7 +361,7 @@ export function missingBorderMessage(ref: PackRef): string {
 }
 
 function instantRequest(recipe: ExportRecipe, frame: FrameToExport, control: ExportControl) {
-  if (recipe.format === 'di' || frame.noFilm || !recipe.instantFrame || !instantFrameFamily(frame.params.filmStock)) return undefined;
+  if (recipe.format === 'di' || recipe.format === 'exr' || frame.noFilm || !recipe.instantFrame || !instantFrameFamily(frame.params.filmStock)) return undefined;
   const ref = frame.packs?.border;
   const style = framePaperStyle(frame.paper, ref);
   if (!style && ref) throw new Error(missingBorderMessage(ref));
@@ -375,6 +375,7 @@ function instantRequest(recipe: ExportRecipe, frame: FrameToExport, control: Exp
 }
 
 function watermarkRequest(recipe: ExportRecipe, options: readonly string[] | undefined) {
+  if (recipe.format === 'exr') return undefined;
   if (recipe.format === 'di' || !recipe.watermark?.text) return undefined;
   const font = recipe.watermark.font;
   if (font && font !== 'sans' && !options?.includes('watermark-font')) {

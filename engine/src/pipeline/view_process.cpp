@@ -181,7 +181,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(working_linear&&req.proof_local_fallback){error="view: linear proofing requires prepared GPU masks";return false;}
         if(print.c==3&&di_lut){error="view: DI lookup requires packed negative codes";return false;}
         if(req.output_channels!=3&&req.output_channels!=4){error="view: output_channels must be 3 or 4";return false;}
-        if(device_output&&(!req.rgba16||req.output_channels!=4||req.proof_long_edge)){error="view: device output requires RGBA16";return false;}
+        if(device_output&&(!req.rgba16||req.linear_output||req.output_channels!=4||req.proof_long_edge)){error="view: device output requires RGBA16";return false;}
         if(!req.adjustments.is_object()||!req.geometry.is_object()){error="view: adjustments and geometry must be objects";return false;}
         if(req.local_layers.size()>16){error="view: local_layers supports at most 16 layers";return false;}
         // 64 floats: 0..31 are the pre-WP-3D block in its original order, 32..55
@@ -312,7 +312,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         return true;
         };
         result.file_width=w;result.file_height=h;
-        uint32_t output_channels=req.output_channels,bits=req.rgba16?16u:8u;
+        uint32_t output_channels=req.output_channels,bits=req.linear_output?32u:(req.rgba16?16u:8u);
         auto linearize_target = [&]() -> bool {
             if(encode_mode!=4)return true;
             const uint32_t cctf_mode=uint32_t(transform.at("target_cctf_mode").as_int());
@@ -394,12 +394,15 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(working_linear&&!apply_local())return false;
         if(!convert(transform,req.export_intent||working_linear,working_linear))return false;
         if(!working_linear&&!apply_local())return false;
+        if(req.linear_output&&!linearize_target())return false;
         if(req.proof_long_edge){
             if(!req.export_intent||!transform.at("proof").is_object()){error="view: missing proof display transform";return false;}
             if(req.proof_local_fallback){
-                if(!quantize_proof(false))return false;
-                encode_mode=4;
-                if(!linearize_target())return false;
+                if(!req.linear_output){
+                    if(!quantize_proof(false))return false;
+                    encode_mode=4;
+                    if(!linearize_target())return false;
+                }
                 std::vector<float> pixels(current.elements());
                 if(!gpu->read(current.buf.get(),0,pixels.data(),current.bytes(),error))return false;
                 req.proof_local_fallback(pixels.data(),w,h);
@@ -408,14 +411,14 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             }
             // Measure the actual export clipping in the target color space.
             // Resizing and conversion to the monitor space are display-only.
-            if(!quantize_proof(true))return false;
+            if(!req.linear_output&&!quantize_proof(true))return false;
             if(req.proof_long_edge<std::max(w,h)){
                 double scale=double(req.proof_long_edge)/std::max(w,h);
                 w=std::max(1u,uint32_t(std::lround(w*scale)));h=std::max(1u,uint32_t(std::lround(h*scale)));
                 const float p[]={.5f,.5f,1,1,1,0,float(current.h)/current.w};
-                if(!resample(gpu,current,w,h,p,0,0,false,error))return false;
+                if(!resample(gpu,current,w,h,p,0,0,req.linear_output,error))return false;
             }
-            if(!convert(transform.at("proof"),false))return false;
+            if(!convert(transform.at("proof"),false,req.linear_output))return false;
             uint32_t counts[3]{};
             if(!gpu->read(stats.get(),0,counts,sizeof(counts),error))return false;
             result.moved_pixels=counts[0];result.clipped_pixels=counts[1];result.outside_pixels=counts[2];
@@ -427,10 +430,16 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         // Vulkan storage writes and buffer copies operate on complete words.
         // RGB8/RGB16 can have a partial final word; only its live bytes escape.
         const size_t padded_bytes=(bytes+3)&~size_t(3);
-        auto packed=gpu->alloc(padded_bytes,error);if(!packed)return false;
-        uint32_t pm[]={w*h,encode_mode,bits,output_channels,0};
-        const size_t jobs=output_channels==3?padded_bytes/4:size_t(w)*h;
-        if(!gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(pm,5),Arg::buf(packed),Arg::buf(stats)},jobs,error)||!gpu->flush(error))return false;
+        gpu::BufferRef packed;
+        if(bits==32){
+            packed=current.buf;
+        }else{
+            packed=gpu->alloc(padded_bytes,error);if(!packed)return false;
+            uint32_t pm[]={w*h,encode_mode,bits,output_channels,0};
+            const size_t jobs=output_channels==3?padded_bytes/4:size_t(w)*h;
+            if(!gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(pm,5),Arg::buf(packed),Arg::buf(stats)},jobs,error))return false;
+        }
+        if(!gpu->flush(error))return false;
         // Only the packed result is needed from here. Drop the final float
         // plane before allocating its CPU output; the pool may reuse it, while
         // device_output keeps ownership of packed without a readback.

@@ -130,7 +130,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-3D` | P3 | `[~] 进行中` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | `feat/hsl-mixer-8-band` | 2026-12-11 | 8 段 HSL 混色器落到单源 PV2 着色器（settings 32→64 float）。全零与改造前内核逐字节相同（49152 B，含与 HEAD 的 A/B）；真中性灰 48 组单滑块推力 48/48 逐位不变；绿段 sat=-100 时橙/蓝块 0/768、橙段 hue=+50 时绿/蓝块 0/768，命中块峰值 9k–51k 码；chroma ≤0.01 硬短路、0.01–0.02 渐入，净权重恒等时原样返回。CTest 93/93（新增 `spk_vulkan_hsl_mixer` 含 1.0 档）、前端 967 通过、Rust 116 通过。第二步把色轮做成三向同屏（阴影/中间调/高光各自一个轮，双击复位一笔撤销，浅/深主题轮盘与描边对比度 ≥3:1 有单测），并落地真实渲染参数「平衡」：颜色平衡四区之后按「调色精修」滑块 -100..100 → settings[56] 平移 `tonePosition` 分区 ±0.35，零值走三元短路。balance=0 与滑块前内核逐字节相同（键缺失/无 balance/显式 0 三种写法）；+100 暗部变化 528 码、亮部 91 码（5.8 倍），-100 反向 860/2443；探针 `balance 0/+100/-100` 在 Vulkan 1.0/1.2 上最差 5.96e-8 且非空转（+100 相对 0 为 26610.8 码）。CTest 95/95（新增 `spk_vulkan_color_balance` 两档）、前端 993 通过、Rust 117 通过。参数化曲线/TAT 吸管与 agent 可写 HSL 波段待做 |
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
 | `WP-3F` | P3 | `[x] 开发与自动化验收完成` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)–[#153](https://github.com/Markhhyu/ClearRoll/pull/153) | 2026-12-11 | 镜头＋ISO 查询最慢 3.7 ms，33 MP RAW 通过全套原生图库与原片保护；1 万条冷库回归只处理 4 项视区请求，Windows 5 万条缓存首屏 2.05–2.08 s |
-| `WP-3G` | P3 | `[~] 进行中` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export`、`feat/wp-3g-resampling`、`feat/wp-3g-canvas-mipmaps`、`feat/wp-3g-webp-export`、`feat/wp-3g-avif-export`、`feat/wp-3g-jxl-export` | 2026-12-11 | 16 位 PNG 接通打样、桌面和 CLI/MCP；同一 33 MP ProPhoto 配方与 TIFF16 全幅色码零差，CTest 89/89、前端 935 项通过。缩放已验收，4× 缩小相位差预览 53→0 码值、导出 13,485→27 码值，Windows CTest 94/94 通过。画布 WebGL2/WebGPU Mipmap 已验收，4× 缩小合成条纹相位差 127→0 个 8 位码值。无损 8 位 WebP 已验收，33 MP 回读与 PNG8 的 RGB 字节一致，完成 ICC、EXIF 和 CLI/MCP 验证。无损 12 位 AVIF 已通过原生 RGB/透明度、打样、元数据和 CLI/MCP 验证。无损 16 位 JPEG XL 已验收，33 MP 回读与 TIFF16 全幅 RGB 零差 |
+| `WP-3G` | P3 | `[x] 已完成` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export`、`feat/wp-3g-resampling`、`feat/wp-3g-canvas-mipmaps`、`feat/wp-3g-webp-export`、`feat/wp-3g-avif-export`、`feat/wp-3g-jxl-export`、`feat/wp-3g-exr-export` | 2026-12-11 | 缩放和画布 Mipmap 已验收，4× 缩小相位差 127→0，五种新格式的魔数、位深、ICC、EXIF 与像素回读通过，Windows CTest 94/94、前端 975 项、真实 Rust CLI/MCP 冒烟和 JPEG Q96–100 回归通过 |
 | `WP-3H` | P3 | `[ ] 待开工` | GPU RCD 去马赛克 + Guided-Laplacian 高光恢复 + 轻量色度降噪 + 传统修复画笔 | — | — | — |
 | `WP-3I` | P3 | `[ ] 待开工` | DNG 双光源 / Adobe `.dcp` 输入 + 无反内嵌镜头 Opcode + 手动选镜 | — | — | — |
 | `WP-3J` | P3 | `[ ] 待开工` | 消费 L1 LUT 包 + 真 HDR 评估 + 物理级真底片翻拍反转 Spike | — | — | — |
@@ -469,7 +469,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 既有 SQLite 分页与虚拟列表继续负责目录读取和渲染，缓存读取和未缓存缩略图生成统一由视区请求，每次最多 3 个。1 万条无预览标记的回归夹具在旧版启动时触发 10,000 次宿主请求，新版首次视区请求后只读取测试指定的 4 项。Windows 使用同一组有 JPEG 缓存的 SQLite 合成目录和独立 WebView2 配置，每档各运行两次。1 万条新版首屏 1.22–1.24 s，旧版 1.16–1.24 s；5 万条新版 2.05–2.08 s，旧版 2.08–2.19 s。计时包括应用启动，暖缓存数据用于检查既有首屏表现。前端 945 项、图库 Chromium 10 项和真实 33 MP RAW 完整图库套件通过，隔离原片目录和哈希一致。PR 串留待维护者验收。
 
-`WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。缩放、Mipmap 和其余编码器继续按台账推进。
+`WP-3G` 已验收 16 位 PNG 子项。桌面 7028×4688 RAW 在相同 ProPhoto 配方下独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致。两种文件的 ICC 除生成时间字段外相同，PNG 保留 Sony A7 IV EXIF。彩色样本测试覆盖 16 位 RGB/RGBA、流式写入、打样与透明圆角。
 `WP-3G` 的缩放已验收。预览用 Mitchell–Netravali，导出和打样文件尺寸用 Lanczos3，现有打样缩略图保留对量化文件像素的双线性插值。33 MP RAW 的全幅旋转预览与基线逐字节一致，Vulkan 1.0/1.2 的四倍缩小预览和打样逐像素相同。WebGPU 同一 WGSL 已在 RTX 4070 Laptop 验证分离通道计算结果，前端 971 项通过。
 
 `WP-3G` 的画布 Mipmap 已验收。WebGL2 与 WebGPU 根据屏幕像素对应的图像覆盖范围选择层级，应用于当前预览、原图对照和 WebGPU 即时预览。Chromium 实测 4× 缩小与滚轮交互，RTX 4070 Laptop 实测 RGBA8/RGBA16 分相位读回，4× 缩小相位差从 127 降为 0 个 8 位码值，1:1 采样一致，奇数尺寸的积分覆盖正确。打样、直方图和导航读回保留基准采样。
@@ -479,6 +479,8 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 `WP-3G` 的 AVIF 已验收。全范围 12 位 RGB 使用 4:4:4 恒等矩阵，导出和打样应用相同量化。Windows CTest 94/94、前端 973 项以及真实 Rust CLI/MCP 冒烟通过。33 MP RAW 旋转后独立回读抽查 978,632 个 RGB 通道，显示码值误差为零，ICC（除生成时间字段）与 Sony A7 IV EXIF 保留，缩小打样与文件显示码值一致。该样片无损全幅文件约 115 MB，编码和写入约 45 秒。
 
 `WP-3G` 的 JPEG XL 已验收。ProPhoto RGB 的 4688×7028 RAW 文件独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致，打样一致并保留 Sony A7 IV EXIF。原生测试覆盖五种 ICC、EXIF 盒和透明像素。MinGW GCC 沿用 SSE4.2，解决 AVX2 栈对齐崩溃。Windows CTest 94/94、前端 974 项和真实 Rust CLI/MCP 冒烟通过。
+
+`WP-3G` 的 OpenEXR 已验收。原生导出将调色和目标色域转换后的线性 RGB32F 直接写入 ZIP 压缩的浮点通道，保留色度坐标、线性 ICC 和 EXIF。自动测试对负值和超白浮点像素逐样本核对，覆盖五种目标色域以及桌面打样和旧版写入入口。旋转后的 33 MP RAW 经独立解码，抽查 978,632 个通道与 TIFF16 的最大显示色码偏差为 1，缩小打样最大偏差为 1 个 8 位码值。EXR 导出关闭即时相框和水印。
 
 ---
 

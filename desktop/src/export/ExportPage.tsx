@@ -179,7 +179,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     watermark: r.watermark,
   }), [r.format, r.bitDepth, r.colorSpace, r.longEdge, r.instantFrame, r.watermark]);
   const supportsWatermarkFont = hello?.frame_options?.includes('watermark-font') ?? false;
-  const missingBorder = pinnedBorder && !cardPaper && proofRecipe.instantFrame && proofRecipe.format !== 'di'
+  const missingBorder = pinnedBorder && !cardPaper && proofRecipe.instantFrame && proofRecipe.format !== 'di' && proofRecipe.format !== 'exr'
     && !sidecar.noFilm && instantFrameFamily(params.filmStock) ? missingBorderMessage(pinnedBorder) : '';
   const proofNoFilm = proofRecipe.format !== 'di' && sidecar.noFilm === true;
   const bypassRefusal = sidecar.noFilm && proofRecipe.format === 'di' ? t('exportPage.enableFilmSimulationBeforeExportingADigital') : !proofNoFilm ? null
@@ -649,19 +649,22 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                     { value: 'webp', label: 'WebP', disabled: !hello?.output_formats?.includes('webp') },
                     { value: 'avif', label: 'AVIF', disabled: !hello?.output_formats?.includes('avif') },
                     { value: 'jxl', label: 'JPEG XL', disabled: !hello?.output_formats?.includes('jxl') },
+                    { value: 'exr', label: 'OpenEXR', disabled: !hello?.output_formats?.includes('exr') },
                     { value: 'tiff', label: 'TIFF' },
                     { value: 'di', label: t('exportPage.cineonDiHdr'), disabled: !sessionStore.getState().gate.digitalIntermediate },
                   ]}
                   onChange={(v) => {
-                    const depth = v === 'jpeg' || v === 'webp' || (v === 'png' && !supportsPng16) ? 8 : r.bitDepth === 12 ? 16 : r.bitDepth;
-                    edit({ format: v, bitDepth: v === 'avif' ? 12 : v === 'jxl' ? 16 : depth });
+                    const depth = v === 'jpeg' || v === 'webp' || (v === 'png' && !supportsPng16) ? 8 : r.bitDepth === 8 ? 8 : 16;
+                    const fixedDepth = v === 'exr' ? 32 : v === 'avif' ? 12 : v === 'jxl' ? 16 : undefined;
+                    edit({ format: v, bitDepth: fixedDepth ?? depth });
                   }}
                 />
                 <PillMenu
                   value={r.bitDepth}
-                  disabled={r.format === 'jpeg' || r.format === 'webp' || r.format === 'avif' || r.format === 'jxl' || r.format === 'di' || (r.format === 'png' && !supportsPng16)}
+                  disabled={r.format === 'jpeg' || r.format === 'webp' || r.format === 'avif' || r.format === 'jxl' || r.format === 'exr' || r.format === 'di' || (r.format === 'png' && !supportsPng16)}
                   reason={r.format === 'png' ? t('exportPage.thisEngineSupports8BitPng') : undefined}
-                  options={r.format === 'avif' ? [{ value: 12, label: t('exportPage.12Bit') }] : [
+                  options={r.format === 'avif' ? [{ value: 12, label: t('exportPage.12Bit') }]
+                    : r.format === 'exr' ? [{ value: 32, label: t('exportPage.32BitFloat') }] : [
                     { value: 8, label: t('exportPage.8Bit') },
                     { value: 16, label: t('exportPage.16Bit') },
                   ]}
@@ -693,6 +696,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                 {r.longEdge > 0 && <NumberField value={r.longEdge} decimals={0} onCommit={(v) => edit({ longEdge: Math.max(16, Math.round(v)) })} />}
                 <span className="caption num">{size ? `${size.width} × ${size.height}` : ''}</span>
               </div>
+              {r.format !== 'exr' && <>
               <div className="row">
                 <span className="row-label">{t('exportPage.card')}</span>
                 <Checkbox
@@ -714,8 +718,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                   {t('exportPage.theProofShowsThePhysicalCardS')}
                 </div>
               )}
+              </>}
             </Section>
-            <Section id="exp-watermark" title={t('exportPage.watermark')}>
+            {r.format !== 'exr' && <Section id="exp-watermark" title={t('exportPage.watermark')}>
               {watermarkTemplates.length > 0 && (
                 <PillMenu label={t('exportPage.template')} value=""
                   options={[{ value: '', label: t('exportPage.applyATemplate') }, ...watermarkTemplates.map(({ key, name, settings }) => ({
@@ -762,7 +767,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               <ScrubSlider label={t('exportPage.opacity')} value={r.watermark?.opacity ?? 0.75} range={[0.05, 1]} zero={0.75} snap={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right' as const, size: 0.045 }), opacity: v } })} />
               <ScrubSlider label={t('exportPage.size')} value={r.watermark?.size ?? 0.045} range={[0.01, 0.2]} zero={0.045} snap={0.005} format={(v) => `${(v * 100).toFixed(1)}%`} onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right' as const, opacity: 0.75 }), size: v } })} />
               <div className="caption">{t('exportPage.theWatermarkIsDrawnIntoTheExported')}</div>
-            </Section>
+            </Section>}
             <Section id="exp-summary" title={t('exportPage.summary')}>
               {!spaceSupported && <div className="caption">{t('exportPage.updateTheEngineToExportThisColour')}</div>}
               {bypassRefusal && <div className="caption">{bypassRefusal}</div>}

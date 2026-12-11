@@ -84,7 +84,7 @@ P3 and the browser manages the monitor. It is not export gamut soft-proofing.
 | Capability | Values |
 | --- | --- |
 | Export color space | `sRGB`, `display-p3`, `prophoto`, `adobe-rgb`, `rec2020` |
-| Raster export format | `jpeg`, `png`, `png16`, `tiff8`, `tiff16`, `webp`, `avif`, `jxl` |
+| Raster export format | `jpeg`, `png`, `png16`, `tiff8`, `tiff16`, `webp`, `avif`, `jxl`, `exr` |
 | Local mask kind | `linear`, `radial`, `subject`, `brush` |
 | Camera SSF | `off`, `auto`, `sony_a7m4`, `sony_a7r2`, `canon_5d_mk2`, `canon_r5`, `nikon_d810`, `nikon_z7`, `fujifilm_xt4`, `leica_m11`, `panasonic_s1h`, `arri_alexa` |
 | Scanner model | `off`, `noritsu_hs1800`, `frontier_sp3000` |
@@ -198,7 +198,7 @@ show what the engine actually applied.
 ### Export
 | method | params | result |
 |---|---|---|
-| `export_image` | `{session, path, format: "tiff16"\|"tiff8"\|"jpeg"\|"png"\|"png16"\|"webp"\|"avif"\|"jxl", quality?: 92, color_space?: "sRGB"\|"display-p3"\|"prophoto", long_edge?, overwrite?: false, progress_id?}` | `{path, width, height, bytes, color_space}` |
+| `export_image` | `{session, path, format: "tiff16"\|"tiff8"\|"jpeg"\|"png"\|"png16"\|"webp"\|"avif"\|"jxl"\|"exr", quality?: 92, color_space?: "sRGB"\|"display-p3"\|"prophoto", long_edge?, overwrite?: false, progress_id?}` | `{path, width, height, bytes, color_space}` |
 | `write_image` | `{path, format, quality?, color_space, width, height, source_path?, overwrite?: false}` + rgba16 LE payload (top row first, encoded in `color_space`) | `{path, width, height, bytes, color_space, exif_copied}` (R1) |
 
 `hello.output_formats` lists the raster formats accepted by `export_image`,
@@ -207,6 +207,7 @@ show what the engine actually applied.
 `webp` selects lossless 8-bit WebP with ICC, EXIF and rounded instant-frame alpha. It accepts up to 16,383 pixels per axis.
 `avif` selects 12-bit full-range lossless RGB (4:4:4 identity matrix) with ICC, EXIF and optional alpha. Proof quantizes to 12 bits before display conversion.
 `jxl` selects lossless 16-bit JPEG XL with ICC, an Exif box and optional alpha.
+`exr` exports linear RGB in 32-bit float channels with ZIP compression and target chromaticities. It embeds a linear ICC profile and available EXIF in byte attributes. File export and proof use the current geometry and grade. OpenEXR requires the instant frame and watermark to be disabled.
 `export_frame` preserves instant-print corner transparency in both PNG depths.
 | `export_cube` | `{print_stock, path, overwrite?}` | `{path, manifest_path, ocio_path, size}` — the baked print LUT (`spk_print_lut_table`), domain 0..1 of normalised negative density; a sibling `.manifest.json` records the LUT/profile FNV-1a 64 and host version, and a sibling `.ocio` exposes it as a NamedTransform (not a scene-linear colour space) |
 | `export_di` | `{session, print_stock?, path, overwrite?}` | `{path, width, height, bytes, di: <spk_export_di JSON>}` — 16-bit TIFF of normalised negative density, no ICC (it is not a colour space) |

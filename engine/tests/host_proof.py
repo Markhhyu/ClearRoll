@@ -75,7 +75,7 @@ def exercise(host, directory):
     assert "render_proof" in hello["methods"]
     spaces = ["sRGB", "display-p3", "prophoto", "adobe-rgb", "rec2020"]
     assert hello["export_spaces"] == spaces
-    assert {"png16", "webp", "avif", "jxl"} <= set(hello["output_formats"])
+    assert {"png16", "webp", "avif", "jxl", "exr"} <= set(hello["output_formats"])
     params = {"auto_exposure": False, "grain_active": False, "halation_active": False, "glare_active": False}
     opened, _ = good(host, "open", {"path": str(source), "params": params})
     sid = opened["session"]
@@ -160,6 +160,17 @@ def exercise(host, directory):
     jxl_proof, jxl_pixels = good(host, "render_proof", jxl)
     assert jxl_proof["bit_depth"] == 16 and jxl_pixels == png_proof
     assert jxl_path.read_bytes()[:12] == b"\0\0\0\x0cJXL \r\n\x87\n"
+    exr_path = directory / "linear.exr"
+    exr = {**base, "color_space": "sRGB", "format": "exr", "path": str(exr_path)}
+    exr_result, _ = good(host, "export_frame", exr)
+    exr_proof, pixels = good(host, "render_proof", exr)
+    assert exr_result["encoding"] == "linear" and exr_proof["encoding"] == "linear"
+    assert exr_proof["bit_depth"] == 32 and exr_proof["stats"]["clipped_fraction"] == 0
+    assert exr_path.read_bytes()[:4] == bytes.fromhex("762f3101") and len(pixels) == exr_result["width"] * exr_result["height"] * 4
+    legacy = directory / "linear-from-rgba16.exr"
+    receipt, _ = good(host, "write_image", {**exr, "path": str(legacy), "color_space": "display-p3",
+        "width": written["width"], "height": written["height"]}, rgba)
+    assert receipt["encoding"] == "linear" and legacy.read_bytes()[:4] == bytes.fromhex("762f3101")
     _, after = good(host, "render_view", view)
     assert before == after, "proof/export changed editor film result"
     for bad in ({"proof_long_edge": 0}, {"proof_long_edge": 1.5}, {"proof_long_edge": 4097},

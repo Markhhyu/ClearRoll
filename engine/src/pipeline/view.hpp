@@ -74,6 +74,7 @@ struct Request {
     std::string target_space = "sRGB";
     bool export_intent = false; // CAM16 for files; matrix-only for display
     bool rgba16 = false;
+    bool linear_output = false; // RGB32F file output, or a display proof of that output.
     uint32_t output_channels = 4; // 3: encoder RGB; 4: display/public-style RGBA
     // A proof runs the exact file-size chain above before quantising to its
     // chosen depth, then downsamples on the GPU and converts for the display.

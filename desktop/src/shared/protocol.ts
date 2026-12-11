@@ -396,11 +396,11 @@ export interface LinearViewPlanResult {
 /** File-resolution processing and selected-depth quantisation precede the
  * GPU proof downsample. The payload contains only display-ready RGBA8. */
 export interface RenderProofResult {
-  encoding?: 'cineon';
+  encoding?: 'cineon' | 'linear';
   image: ImageInfo;
   generation: number;
   file_width: number; file_height: number;
-  color_space: string; bit_depth: 8 | 12 | 16;
+  color_space: string; bit_depth: 8 | 12 | 16 | 32;
   compression_simulated: false;
   print_cached: boolean;
   stats: ProofStats;
