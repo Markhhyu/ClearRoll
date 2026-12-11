@@ -287,8 +287,8 @@ function checkedHostFormat(recipe: ExportRecipe, outputFormats: ExportControl['o
   if (format === 'png16' && !outputFormats?.includes(format)) {
     throw new Error(t('exporter.thisEngineDoesNotSupport16Bit'));
   }
-  if (format === 'webp' && !outputFormats?.includes(format)) {
-    throw new Error(t('exporter.thisEngineDoesNotSupportFormat', { format: 'WebP' }));
+  if ((format === 'webp' || format === 'avif') && !outputFormats?.includes(format)) {
+    throw new Error(t('exporter.thisEngineDoesNotSupportFormat', { format: format === 'webp' ? 'WebP' : 'AVIF' }));
   }
   return format;
 }

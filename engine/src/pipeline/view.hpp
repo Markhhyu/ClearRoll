@@ -79,6 +79,7 @@ struct Request {
     // chosen depth, then downsamples on the GPU and converts for the display.
     // Zero disables proofing. The proof itself always returns RGBA8.
     uint32_t proof_long_edge = 0;
+    uint32_t proof_bit_depth = 0; // 0 derives depth from the packed export type.
     std::string proof_display = "sRGB";
     bool cineon = false; // dedicated untagged DI: no Post-Dev or RGB output transform
     bool capture_linear_print = false; // live RGB32F before geometry and Layer 2

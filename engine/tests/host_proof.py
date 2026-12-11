@@ -75,7 +75,7 @@ def exercise(host, directory):
     assert "render_proof" in hello["methods"]
     spaces = ["sRGB", "display-p3", "prophoto", "adobe-rgb", "rec2020"]
     assert hello["export_spaces"] == spaces
-    assert {"png16", "webp"} <= set(hello["output_formats"])
+    assert {"png16", "webp", "avif"} <= set(hello["output_formats"])
     params = {"auto_exposure": False, "grain_active": False, "halation_active": False, "glare_active": False}
     opened, _ = good(host, "open", {"path": str(source), "params": params})
     sid = opened["session"]
@@ -146,6 +146,14 @@ def exercise(host, directory):
         chunks[label] = webp[offset + 8:offset + 8 + length]
         offset += 8 + length + (length & 1)
     assert offset == len(webp) and all(chunks[label] for label in (b"ICCP", b"EXIF", b"VP8L"))
+    avif_path = directory / "p3-lossless.avif"
+    avif = {**base, "color_space": "display-p3", "format": "avif", "path": str(avif_path)}
+    avif_result, _ = good(host, "export_frame", avif)
+    avif_proof, avif_pixels = good(host, "render_proof", avif)
+    assert avif_proof["bit_depth"] == 12 and not avif_proof["compression_simulated"]
+    assert avif_path.read_bytes()[4:12] == b"ftypavif"
+    assert avif_proof["image"]["width"] == avif_result["width"] and avif_proof["image"]["height"] == avif_result["height"]
+    assert len(avif_pixels) == avif_result["width"] * avif_result["height"] * 4
     _, after = good(host, "render_view", view)
     assert before == after, "proof/export changed editor film result"
     for bad in ({"proof_long_edge": 0}, {"proof_long_edge": 1.5}, {"proof_long_edge": 4097},

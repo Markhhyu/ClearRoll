@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pinned source dependencies. The system supplies CMake, a compiler and NASM.
+# Pinned source dependencies. The system supplies CMake, a compiler, NASM and Perl.
 set -euo pipefail
 # GNU coreutils on Linux; macOS before 14 has only shasum.
 command -v sha256sum >/dev/null || sha256sum() { shasum -a 256 "$@"; }
@@ -36,3 +36,9 @@ fetch zlib-ng-2.3.3 zlib-ng-2.3.3.tar.gz \
 fetch libwebp-1.6.0 libwebp-1.6.0.tar.gz \
  https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz \
  e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564
+fetch libavif-1.4.2 libavif-1.4.2.tar.gz \
+ https://codeload.github.com/AOMediaCodec/libavif/tar.gz/refs/tags/v1.4.2 \
+ 2b645287340ba5a631d268b551dc2d72bd73ac33335962dd36dcdb6d8366921d
+fetch libaom-3.15.3 libaom-3.15.3.tar.gz \
+ https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz \
+ 12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04

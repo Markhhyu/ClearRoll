@@ -116,7 +116,8 @@
     "png16",
     "tiff8",
     "tiff16",
-    "webp"
+    "webp",
+    "avif"
   ],
   "localMaskKind": {
     "linear": 0,

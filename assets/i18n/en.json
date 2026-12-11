@@ -250,6 +250,7 @@
  "errorBoundary.clearrollRanIntoAnUnexpectedInterfaceError": "ClearRoll ran into an unexpected interface error.",
  "errorBoundary.reloadWindow": "Reload window",
  "errorBoundary.theErrorDetailsWereWrittenToThe": "The error details were written to the application log. Reloading restores the window without touching your photographs.",
+ "exportPage.12Bit": "12 bit",
  "exportPage.16Bit": "16 bit",
  "exportPage.1Photo": "1 photo",
  "exportPage.8Bit": "8 bit",

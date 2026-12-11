@@ -182,6 +182,7 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                 recipes.write_text(json.dumps([
                     {'id':'smoke-png16','name':'PNG16 smoke','format':'png','bitDepth':16},
                     {'id':'smoke-webp','name':'WebP smoke','format':'webp','bitDepth':8},
+                    {'id':'smoke-avif','name':'AVIF smoke','format':'avif','bitDepth':12},
                 ]), encoding='utf-8')
                 try:
                     png16_mcp = good('export_image', {'path': str(image), 'recipe': 'PNG16 smoke', 'folder': str(root/'png16-mcp')})
@@ -197,6 +198,12 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                         path = Path(result['files'][0])
                         webp_data = path.read_bytes()
                         assert path.suffix == '.webp' and webp_data[:4] == b'RIFF' and webp_data[8:12] == b'WEBP'
+                    avif_mcp = good('export_image', {'path': str(image), 'recipe': 'AVIF smoke', 'folder': str(root/'avif-mcp')})
+                    avif_cli = cli('export', str(image), '--recipe', 'AVIF smoke', '--to', str(root/'avif-cli'))
+                    for result in (avif_mcp, avif_cli):
+                        assert len(result['files']) == 1
+                        path = Path(result['files'][0])
+                        assert path.suffix == '.avif' and path.read_bytes()[4:12] == b'ftypavif'
                 finally:
                     recipes.unlink()
                 assert sidecar.read_bytes() == linear_bytes
