@@ -60,23 +60,23 @@ const std::unordered_map<std::string_view, RpcMethod> methods{
     }}},
     {"render_source", {handle_payload<m_render_source>}},
     {"pick_neutral", {handle<m_pick_neutral>}},
-    {"export_frame", {[](HostContext&, const Request& q, RpcOutput&) {
-        return m_export_frame(q, nullptr, false);
+    {"export_frame", {[](HostContext& host, const Request& q, RpcOutput&) {
+        return m_export_frame(host, q, nullptr, false);
     }, RpcLane::ExportFrame}},
-    {"export_cineon", {[](HostContext&, const Request& q, RpcOutput&) {
-        return m_export_frame(q, nullptr, true);
+    {"export_cineon", {[](HostContext& host, const Request& q, RpcOutput&) {
+        return m_export_frame(host, q, nullptr, true);
     }, RpcLane::ExportCineon}},
-    {"render_proof", {[](HostContext&, const Request& q, RpcOutput& output) {
-        return m_export_frame(q, &output.payload, false);
+    {"render_proof", {[](HostContext& host, const Request& q, RpcOutput& output) {
+        return m_export_frame(host, q, &output.payload, false);
     }}},
     {"scene_latitude", {handle<m_scene_latitude>}},
     {"overscan_geometry", {handle<m_overscan_geometry>, RpcLane::Metadata}},
     {"preview_stock_lut", {handle_payload<m_preview_stock_lut>}},
     {"progress", {handle<m_progress>, RpcLane::Metadata}},
-    {"export_image", {handle<m_export_image>}},
-    {"write_image", {handle<m_write_image>}},
-    {"export_cube", {handle<m_export_cube>}},
-    {"export_di", {handle<m_export_di>}},
+    {"export_image", {handle_context<m_export_image>}},
+    {"write_image", {handle_context<m_write_image>}},
+    {"export_cube", {handle_context<m_export_cube>}},
+    {"export_di", {handle_context<m_export_di>}},
     {"retouch_apply", {handle_context<m_retouch_apply>}},
     {"retouch_sync", {handle_context<m_retouch_sync>}},
     {"set_segmentation_model", {handle_context<m_set_segmentation_model>}},

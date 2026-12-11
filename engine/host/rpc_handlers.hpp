@@ -36,11 +36,11 @@ Json m_scene_latitude(const Request& q);
 Json m_overscan_geometry(const Request& q);
 Json m_preview_stock_lut(const Request& q, std::vector<uint8_t>& payload);
 Json m_progress(const Request& q);
-Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload, bool cineon);
-Json m_export_image(const Request& q);
-Json m_write_image(const Request& q);
-Json m_export_cube(const Request& q);
-Json m_export_di(const Request& q);
+Json m_export_frame(HostContext& host, const Request& q, std::vector<uint8_t>* proof_payload = nullptr, bool cineon = false);
+Json m_export_image(HostContext& host, const Request& q);
+Json m_write_image(HostContext& host, const Request& q);
+Json m_export_cube(HostContext& host, const Request& q);
+Json m_export_di(HostContext& host, const Request& q);
 
 Json m_set_segmentation_model(HostContext& host, const Request& q);
 Json m_configure_ai_models(HostContext& host, const Request& q);

@@ -136,4 +136,36 @@ void HostContext::check_cancelled() {
     if (running_cancelled) throw HostError{"cancelled", "operation cancelled"};
 }
 
+const OutputTransform& HostContext::transform(const std::string& src, const std::string& dst) {
+    const std::string key = src + "->" + dst;
+    {
+        std::lock_guard<std::mutex> lock(transforms_mutex);
+        auto it = transforms.find(key);
+        if (it != transforms.end()) return it->second;
+    }
+    OutputTransform t;
+    std::string error;
+    if (!t.fetch(engine, src, dst, error)) throw HostError{"engine_error", "output transform " + key + ": " + error};
+    std::lock_guard<std::mutex> lock(transforms_mutex);
+    return transforms.emplace(key, std::move(t)).first->second;
+}
+
+void HostContext::apply_profile_roots(const Json& params) {
+    if (!engine) return;
+    std::vector<std::string> owned;
+    for (const auto& item : params.at("profile_roots").items()) {
+        if (item.is_string()) owned.push_back(item.as_string());
+    }
+    std::vector<const char*> raw;
+    raw.reserve(owned.size());
+    for (const auto& s : owned) raw.push_back(s.c_str());
+    spk_engine_set_profile_roots(engine, raw.data(), raw.size());
+}
+
+void HostContext::check_progress_cancelled(const std::string& progress) {
+    if (progress.empty()) return;
+    std::lock_guard<std::mutex> lock(cancel_mutex);
+    if (cancelled.contains({"", progress})) throw HostError{"cancelled", "operation cancelled"};
+}
+
 } // namespace spkhost::app
