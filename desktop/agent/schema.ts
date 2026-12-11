@@ -230,6 +230,9 @@ export function fields(catalog: StockCatalog): Field[] {
   for (const z of ['master', 'shadows', 'midtones', 'highlights']) {
     numbers(`adjustments.colorBalance.${z}`, { hue: [0, 360], saturation: [0, 1], luminance: [-1, 1] });
   }
+  // WP-3D balance: a sibling of the four zones, so it is added beside that
+  // loop instead of inside it (the loop's entries are zone-shaped).
+  add('adjustments.colorBalance.balance', 'number', [-100, 100]);
   add('adjustments.local', 'local_masks');
 
   numbers('geometry.crop', { x: [0, 1], y: [0, 1], width: [0, 1], height: [0, 1] });

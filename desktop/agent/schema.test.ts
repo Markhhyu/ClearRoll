@@ -184,6 +184,22 @@ describe('Agent edit contract', () => {
     ).toThrow('2–256');
   });
 
+  it('lets the agent write the WP-3D balance and refuses values outside its range', () => {
+    for (const balance of [-100, -40, 0, 37, 100]) {
+      expect(validate({ adjustments: { colorBalance: { balance } } }, catalog)).toEqual([
+        'adjustments.colorBalance.balance',
+      ]);
+    }
+    for (const balance of [-101, 101, Infinity, '50']) {
+      expect(() => validate({ adjustments: { colorBalance: { balance } } }, catalog)).toThrow(
+        'adjustments.colorBalance.balance',
+      );
+    }
+    // It is a sibling of the zones, not a fourth zone-shaped object.
+    expect(validate({ adjustments: { colorBalance: { shadows: { hue: 210, saturation: 0.2, luminance: -0.1 } } } }, catalog))
+      .toHaveLength(3);
+  });
+
   it('shares pixel-affecting GUI preferences and refuses malformed saved settings', () => {
     expect(renderPreferences(RENDER_PREFERENCES_DEFAULT)).toEqual({
       recalculateEffectsAfterCrop: false,

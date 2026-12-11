@@ -38,6 +38,9 @@
   --export-chip: #3a3c40;
   --selection-frame: #f7f4ee;
   --knob: #f6f3ec;
+  /* The wheel knob is drawn light-on-dark in every theme; a dark ring keeps
+     it at 3:1 against the bright wedges (see HueWheel.contrast.test.ts). */
+  --wheel-knob-outline: #101114;
   --navigator-well: #101113;
   --latitude-inside: #9c9c9a;
   --latitude-inside-edge: #d8d5cf;
@@ -1070,6 +1073,63 @@ input {
   font-variant-numeric: tabular-nums;
   padding: 0 2px;
   user-select: text;
+}
+
+/* WP-3D colour balance: three tonal wheels share one row so a grade reads at
+   a glance; the six zone sliders sit in a compact caption/slider grid below,
+   and the master zone keeps its own group. The wheels are 78 px wide, so all
+   three fit the default 288 px rail and wrap only when the rail is narrower. */
+.color-balance-wheels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+}
+.color-balance-wheel {
+  display: flex;
+  flex: 1 1 78px;
+  min-width: 78px;
+  max-width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.color-balance-wheel .caption {
+  line-height: 1.1;
+  text-align: center;
+}
+.color-balance-grid {
+  display: grid;
+  grid-template-columns: max-content repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 2px 6px;
+}
+.color-balance-grid .row {
+  gap: 3px;
+}
+/* The caption column names the parameter; the slider's own label would not
+   fit three columns, so it stays as the control's accessible name only. */
+.color-balance-grid .row-label {
+  display: none;
+}
+.color-balance-grid .value-field {
+  width: calc(30px * var(--ui-scale));
+  padding: 0;
+}
+.color-balance-grid .scrub {
+  min-width: 16px;
+}
+.color-balance-master {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.color-balance-master .color-balance-grid {
+  grid-template-columns: max-content minmax(0, 1fr);
 }
 
 /* pills, toggles, fields */
@@ -3027,6 +3087,7 @@ body,
   --export-chip: #e5e8ef;
   --selection-frame: #2c6be8;
   --knob: #ffffff;
+  --wheel-knob-outline: #101114;
   --navigator-well: #e3e6ec;
   --latitude-inside: #6c7684;
   --latitude-inside-edge: #39424e;
@@ -3076,6 +3137,7 @@ body,
   --export-chip: #e6e2d9;
   --selection-frame: #357666;
   --knob: #fcfbf8;
+  --wheel-knob-outline: #101114;
   --navigator-well: #e0ddd5;
   --latitude-inside: #756e62;
   --latitude-inside-edge: #3e382f;

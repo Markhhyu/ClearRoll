@@ -185,10 +185,11 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(!req.adjustments.is_object()||!req.geometry.is_object()){error="view: adjustments and geometry must be objects";return false;}
         if(req.local_layers.size()>16){error="view: local_layers supports at most 16 layers";return false;}
         // 64 floats: 0..31 are the pre-WP-3D block in its original order, 32..55
-        // the eight-band mixer in band-major order, 56..63 reserved zeros. The
-        // mixer half is what keeps an all-zero mixer bit-exact: the kernel's
-        // early-out reads exactly these 24 values (LAYER2_SETTINGS_FLOATS in
-        // adjustments.ts is the same layout).
+        // the eight-band mixer in band-major order, 56 the colour-balance
+        // balance, 57..63 reserved zeros. The mixer half is what keeps an
+        // all-zero mixer bit-exact: the kernel's early-out reads exactly these
+        // 24 values (LAYER2_SETTINGS_FLOATS in adjustments.ts is the same
+        // layout, LAYER2_BALANCE_OFFSET names slot 56).
         const Json& a=req.adjustments;std::array<float,64> u{};
         using namespace param_schema::layer2;
         u[0]=a.at("enabled").as_bool(enabled)?1.f:0.f;
@@ -206,6 +207,16 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             for(size_t c=0;c<3;++c)u[16+z*3+c]=float(std::cos(hue-2*pi*c/3)*s);
             u[28+z]=float(number(q,"luminance",0,-1,1)*.25);
         }
+        // WP-3D balance: the offset of the tone-zone split, `balance / 100` in
+        // -1..1. Same wire field and range as `COLOR_BALANCE_RANGE` in
+        // adjustments.ts: an absent, short or malformed value reads as zero,
+        // and out of range clamps instead of failing the request, because the
+        // kernel only ever wants the -1..1 the slider produces. Zero is the
+        // identity — the kernel then takes its plain `tonePosition` branch — so
+        // a document written before the slider keeps its pixels.
+        const Json& balance=a.at("colorBalance").at("balance");
+        const double balanceValue=balance.as_double(0.0);
+        u[56]=std::isfinite(balanceValue)?float(std::clamp(balanceValue,-100.0,100.0)/100.0):0.0f;
         // The mixer, clamped to +-HSL_RANGE and split by 100 into -1..1, matching
         // `hslUniformValues` in adjustments.ts. An absent, short or malformed
         // band list reads as zero, so a document written before WP-3D keeps the
