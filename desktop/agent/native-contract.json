@@ -235,6 +235,19 @@
   "effectRanges": {"grain":[0,2],"halation":[0,4],"scatter":[0,1],"highlightBoost":[0,8],"highlightHeadroom":[0,8],"couplers":[0,1.5],"glare":[0,30]},
   "edrCalibration": {"fujifilm_crystal_archive_typeii":"kodak_portra_400","kodak_2383":"kodak_portra_400","kodak_2393":"kodak_portra_400","kodak_ektacolor_edge":"kodak_portra_400","kodak_endura_premier":"kodak_portra_400","kodak_portra_endura":"kodak_portra_400","kodak_supra_endura":"kodak_portra_400","kodak_ultra_endura":"kodak_portra_400"},
   "stockGrain": {"fujifilm_neopan_acros_100_ii":0.64,"ilford_hp5_plus_400":1.49,"kodak_tmax_100":0.74,"kodak_tri_x_400":1.7},
+  "filmFrames": [
+    {"id":"Super 8","short":4.01,"long":5.79,"isCine":true},
+    {"id":"16mm","short":7.49,"long":10.26,"isCine":true},
+    {"id":"Super 16","short":7.41,"long":12.52,"isCine":true},
+    {"id":"Super 35","short":14,"long":24.89,"isCine":true},
+    {"id":"65mm","short":23.01,"long":52.63,"isCine":true},
+    {"id":"110","short":13,"long":17,"isCine":false},
+    {"id":"APS","short":16.7,"long":30.2,"isCine":false},
+    {"id":"135","short":24,"long":36,"isCine":false},
+    {"id":"120","short":56,"long":56,"isCine":false},
+    {"id":"Custom","short":24,"long":36,"isCine":false}
+  ],
+  "whiteBalanceKelvin": {"Daylight":5500,"Cloudy":6500,"Shade":7500,"Tungsten":3200,"Fluorescent":4000},
   "defaultRecipes": [
     {"id":"jpeg-p3","name":"JPEG — Display P3","format":"jpeg","bitDepth":8,"colorSpace":"display-p3","quality":92,"longEdge":0,"instantFrame":true,"folder":{"kind":"besideOriginal"},"subfolder":"ClearRoll","existing":"addSuffix","naming":{"order":["originalName","filmStock","printStock","date"],"tokens":["originalName","filmStock","printStock"],"separator":"_"}},
     {"id":"tiff-prophoto","name":"TIFF 16-bit — ProPhoto","format":"tiff","bitDepth":16,"colorSpace":"prophoto","quality":100,"longEdge":0,"instantFrame":true,"folder":{"kind":"besideOriginal"},"subfolder":"ClearRoll","existing":"addSuffix","naming":{"order":["originalName","filmStock","printStock","date"],"tokens":["originalName","filmStock","printStock"],"separator":"_"}},

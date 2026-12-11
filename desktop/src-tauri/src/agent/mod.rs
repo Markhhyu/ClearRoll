@@ -1,6 +1,8 @@
 //! Headless CLI/MCP. The installed launcher uses the existing runtime until
 //! both implementations pass the full compatibility suite.
 
+mod curve;
+mod edit_patch;
 mod frame;
 mod local_recipe;
 mod metadata;
@@ -20,7 +22,7 @@ static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
         .expect("generated agent contract")
 });
 
-const TOOLS: [&str; 7] = [
+const TOOLS: [&str; 8] = [
     "get_schema",
     "list_stocks",
     "list_recipes",
@@ -28,6 +30,7 @@ const TOOLS: [&str; 7] = [
     "get_edit",
     "preview_image",
     "analyze_image",
+    "compare_preview",
 ];
 
 #[derive(Debug)]
@@ -174,29 +177,50 @@ impl<'a> Workspace<'a> {
             return match name {
                 "get_edit" => Ok(edit.into()),
                 "describe_image" => Ok(photo::describe(&raw, &edit, &path, info).into()),
-                "preview_image" | "analyze_image" => {
+                "preview_image" | "analyze_image" | "compare_preview" => {
                     let host = self.photo.as_ref().unwrap();
-                    let frame = render::request(
-                        self.root,
-                        &path,
-                        &raw,
-                        &edit,
-                        &info,
-                        &host.hello(),
-                        &preferences,
-                    )?;
-                    let result = if name == "preview_image" {
-                        render::preview(host, frame, args, &path).map(|preview| ToolOutput {
-                            body: json!({"preview": preview.path}),
-                            preview: Some(preview),
-                        })
-                    } else {
-                        render::pixels(host, frame, args["long_edge"].as_u64().unwrap_or(512))
-                            .map(|(result, pixels)| json!({
+                    let hello = host.hello();
+                    let prepare = |raw: &Value, edit: &Value| {
+                        render::request(self.root, &path, raw, edit, &info, &hello, &preferences)
+                    };
+                    let result = (|| {
+                        if name == "preview_image" {
+                            let preview =
+                                render::preview(host, prepare(&raw, &edit)?, args, &path)?;
+                            return Ok(ToolOutput {
+                                body: json!({"preview": preview.path}),
+                                preview: Some(preview),
+                            });
+                        }
+                        let edge = args["long_edge"].as_f64().unwrap_or(512.0) as u64;
+                        if name == "analyze_image" {
+                            let (result, pixels) =
+                                render::pixels(host, prepare(&raw, &edit)?, edge)?;
+                            return Ok(json!({
                                 "path": path, "tier": result["tier"], "timings_ms": result["timings_ms"],
                                 "analytics": pixels.analytics(),
-                            }).into())
-                    };
+                            }).into());
+                        }
+                        let candidate = edit_patch::apply(
+                            self.root,
+                            &raw,
+                            &edit,
+                            &args["patch"],
+                            &info,
+                            &hello,
+                        )?;
+                        let baseline = prepare(&raw, &edit)?;
+                        let candidate_request = prepare(&candidate.raw, &candidate.edit)?;
+                        render::compare(
+                            host,
+                            baseline,
+                            candidate_request,
+                            args,
+                            &path,
+                            candidate.leaves,
+                            edge,
+                        )
+                    })();
                     if host.stopped() {
                         self.photo = None;
                     }
@@ -213,7 +237,7 @@ pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
         println!(
-            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get|analyze FILE | preview FILE -o OUT.jpg | mcp"
+            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get|analyze FILE | preview FILE -o OUT.jpg | compare FILE --patch JSON|@FILE|- | mcp"
         );
         return 0;
     }
@@ -236,6 +260,7 @@ pub fn run(args: Vec<String>) -> i32 {
                 .ok_or_else(|| Failure::refused("Unknown command. Use help."))?;
             let mut rest = &args[1..];
             let mut arguments = json!({});
+            let mut preview_out = None;
             if tool["inputSchema"]["properties"].get("path").is_some() {
                 let path = rest
                     .first()
@@ -249,8 +274,15 @@ pub fn run(args: Vec<String>) -> i32 {
                     .get(1)
                     .ok_or_else(|| Failure::refused(format!("{flag} requires a value")))?;
                 match (command, flag.as_str()) {
-                    ("preview", "-o" | "--output") => arguments["output"] = json!(value),
-                    ("preview" | "analyze", "--long-edge") => {
+                    ("preview" | "compare", "-o" | "--output") => {
+                        arguments["output"] = json!(value)
+                    }
+                    ("compare", "--patch") => arguments["patch"] = cli_patch(value)?,
+                    ("compare", "--preview") => {
+                        preview_out = Some(photo::absolute(value)?);
+                        arguments["preview"] = json!(true);
+                    }
+                    ("preview" | "analyze" | "compare", "--long-edge") => {
                         let number = recipe::javascript_number(&json!(value)).ok_or_else(|| {
                             Failure::refused("Invalid long_edge: expected integer.")
                         })?;
@@ -267,9 +299,16 @@ pub fn run(args: Vec<String>) -> i32 {
             if command == "preview" && arguments["output"].is_null() {
                 return Err(Failure::refused("preview needs -o OUT.jpg"));
             }
-            Workspace::new(&root)
-                .call(tool["name"].as_str().unwrap(), &arguments)?
-                .body
+            if command == "compare" && arguments.get("preview").is_none() {
+                arguments["preview"] = json!(false);
+            }
+            let mut output =
+                Workspace::new(&root).call(tool["name"].as_str().unwrap(), &arguments)?;
+            if let (Some(destination), Some(preview)) = (preview_out, output.preview.as_ref()) {
+                preview.copy_to(&destination)?;
+                output.body["preview"] = json!(destination);
+            }
+            output.body
         };
         body["ok"] = json!(true);
         Ok(Some(body))
@@ -289,4 +328,27 @@ pub fn run(args: Vec<String>) -> i32 {
             error.exit_code()
         }
     }
+}
+
+fn cli_patch(input: &str) -> Result<Value, Failure> {
+    use std::io::Read;
+    const LIMIT: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    if input == "-" {
+        io::stdin()
+            .lock()
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| Failure::failed(err.to_string()))?;
+    } else if let Some(path) = input.strip_prefix('@') {
+        std::fs::File::open(photo::absolute(path)?)
+            .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+            .map_err(|err| Failure::failed(err.to_string()))?;
+    } else {
+        bytes.extend_from_slice(input.as_bytes());
+    }
+    if bytes.len() as u64 > LIMIT {
+        return Err(Failure::refused("Patch exceeds1MiB"));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| Failure::refused("Patch is not valid JSON"))
 }

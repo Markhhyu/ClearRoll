@@ -15,6 +15,8 @@ const { outputFiles: [bundle] } = await build({
       "export { LOCAL_MASK_KINDS as maskKinds } from './src/shared/params.generated';",
       "export { EDGE_FORMATS as edgeFormats, edgeText } from './src/shared/filmEdge';",
       "export { EFFECT_RANGES as effectRanges, edrCalibrationFilm, ownGrain } from './src/shared/params';",
+      "export { FILM_FRAMES as filmFrames } from './src/shared/params';",
+      "export { WB_KELVIN as whiteBalanceKelvin } from './src/shared/whiteBalance';",
       "export { DEFAULT_RECIPES, NAME_TOKENS } from './src/export/recipes';",
       'export const editFields = fields(EMPTY_CATALOG);',
       'export const photoDefaults = document(newSidecar());',
@@ -28,7 +30,7 @@ const { outputFiles: [bundle] } = await build({
   tsconfig: join(desktop, 'tsconfig.base.json'),
 });
 const { tools, editPrompt, instructions, editFields, photoDefaults, maskKinds, edgeFormats, edgeText,
-  effectRanges, edrCalibrationFilm, ownGrain, DEFAULT_RECIPES, NAME_TOKENS } = await import(
+  effectRanges, edrCalibrationFilm, ownGrain, filmFrames, whiteBalanceKelvin, DEFAULT_RECIPES, NAME_TOKENS } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.contents).toString('base64')
 );
 const rows = (values) => '[\n' + values.map((value) => '    ' + JSON.stringify(value)).join(',\n') + '\n  ]';
@@ -55,6 +57,8 @@ const contract = ['{',
   '  "effectRanges": ' + JSON.stringify(effectRanges) + ',',
   '  "edrCalibration": ' + JSON.stringify(edrCalibration) + ',',
   '  "stockGrain": ' + JSON.stringify(stockGrain) + ',',
+  '  "filmFrames": ' + rows(filmFrames) + ',',
+  '  "whiteBalanceKelvin": ' + JSON.stringify(whiteBalanceKelvin) + ',',
   '  "defaultRecipes": ' + rows(DEFAULT_RECIPES) + ',',
   '  "nameTokens": ' + JSON.stringify(NAME_TOKENS),
   '}',

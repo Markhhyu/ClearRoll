@@ -121,7 +121,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-2C-4` | P2 | `[~] 进行中` | OS 显示 ICC 和合成验证 | `feat/display-profile-verification` | 2026-12-11 | Windows WCS、已知 ICC 参考与目标隔离通过，待不同 ICC 的真实双屏及 Linux 桌面合成验收 |
 | `WP-2D` | P2 | `[x] 已完成` | 渲染阶段、缓存依赖与输出边界 | `perf/view-tier-cache-boundary` | 2026-12-11 | 33 MP 更改 live 分辨率后全幅印相命中 0/20→20/20；原尺寸放大桌面驻留峰值减少 125.8 MiB；双 Vulkan 上游对照各 22/22，PV1 四路字节相同 |
 | `WP-2E` | P2 | `[x] 评估完成` | 全帧缓存缩放基线与 ROI 可行性 | `test/full-view-roi-feasibility` | 2026-12-11 | 原尺寸平移 16 次画布绘制、0 次宿主渲染。ROI 节省 92% 以上，现有几何裁切超出 `1e-4` 像素门槛，保留全帧 |
-| `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate`、[#154](https://github.com/Markhhyu/ClearRoll/pull/154)、[#155](https://github.com/Markhhyu/ClearRoll/pull/155)、[#158](https://github.com/Markhhyu/ClearRoll/pull/158)、[#159](https://github.com/Markhhyu/ClearRoll/pull/159)、[#160](https://github.com/Markhhyu/ClearRoll/pull/160)、[#161](https://github.com/Markhhyu/ClearRoll/pull/161)、`feat/rust-agent-analyze` | 2026-12-11 | 7/14 工具已迁入 Rust。固定颗粒种子后，33 MP RAW、半格、锁定 L1 profile 的 JPEG 及像素统计通过同机对照。其余工具迁移及替换验收待完成 |
+| `WP-2F-1` | P2 | `[~] 进行中` | Rust CLI/MCP 迁移的包体和兼容性评估 | `docs/native-agent-runtime-gate`、[#154](https://github.com/Markhhyu/ClearRoll/pull/154)、[#155](https://github.com/Markhhyu/ClearRoll/pull/155)、[#158](https://github.com/Markhhyu/ClearRoll/pull/158)、[#159](https://github.com/Markhhyu/ClearRoll/pull/159)、[#160](https://github.com/Markhhyu/ClearRoll/pull/160)、[#161](https://github.com/Markhhyu/ClearRoll/pull/161)、[#162](https://github.com/Markhhyu/ClearRoll/pull/162)、`feat/rust-agent-compare` | 2026-12-11 | 8/14 工具已迁入 Rust。33 MP RAW、半格、锁定 L1 profile 的 JPEG 及像素统计通过同机对照；非破坏 A/B 输出与旧入口一致，侧车零写入。其余工具迁移及替换验收待完成 |
 | `WP-2F-2` | P2 | `[~] 进行中` | 拆 `main.cpp`/`session.ts`/`packs.rs` + 封堵 `arch-check` + CSS Token 化 | `refactor/host-rpc-transport`、`refactor/l1-pack-boundaries`、`refactor/desktop-native-ports` | 2026-12-11 | RPC 传输、L1 包模块、界面端口及首个接线命令已验证。CTest 89/89、Rust 107、前端 934 项通过，严格分层守卫零违规 |
 | `WP-2F-3` | P2 | `[~] 进行中` | 解耦 `modern_UI/` + Linux ORT + `ggml-vulkan` 内存直传 + Shader 热重载 | `feat/dev-cmake-host-discovery`、`feat/linux-onnx-runtime` | 2026-12-11 | Windows Debug 自动发现 CMake 宿主及 33 MP 保存重开通过；Linux 动态加载与真实 ONNX CPU 推理通过；资产、内存直传和热重载仍在推进 |
 | `WP-3A` | P3 | `[x] 已完成` | 暗房四页右栏、Solo Mode、`L`/`J` 审片、Radix 右键和拍立得单图设置 | `feat/per-photo-instant-appearance` | 2026-12-11 | 90 项桌面 E2E 通过，33 MP RAW 的两套拍立得配方重开、打样和单张/批量 PNG16 像素验收通过 |
@@ -366,6 +366,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
     - **Rust 编辑读取（2026-12-11）**：`get_edit` 复用原生侧车身份，按现有配方默认值返回编辑字段。Windows A/B 对照覆盖无侧车、旧版顶层裁切、Swift 曲线控制点、解码覆盖与局部蒙版，返回字段一致，侧车字节及源图哈希一致。
     - **Rust 原生预览（2026-12-11）**：`preview_image` 使用原生宿主导出 JPEG。Windows 同机固定颗粒种子对照覆盖旧版裁切与蒙版、PV1 双孔半格、PV2 33 MP RAW 和锁定 L1 profile，JPEG 字节一致。MCP 预览附件一致，临时文件正常清理。
     - **Rust 像素分析（2026-12-11）**：`analyze_image` 直接读取宿主 RGBA 帧。锁定 L1 profile、PV1 半格与 PV2 33 MP RAW 三组场景，CLI/MCP 的采样计数、像素校验和、通道统计和亮度分位数均与 Node 一致。
+    - **Rust 非破坏比较（2026-12-11）**：`compare_preview` 按原契约校验输入并保留补丁字段顺序。Windows 同机比较了曝光和裁切，基线、候选像素统计和差值字段均一致；越界、只读字段和畸形曲线的拒绝结果一致，侧车保持逐字节一致。
 
   - `WP-2F-2` (`refactor/split-godfiles-and-css-tokens`)：
     - 拆解 `engine/host/main.cpp`（4,283 行 → `HostContext` + `rpc_router.cpp` + `session/export/retouch/mask_handlers.cpp`，消灭 `m_export_frame` 与 `pipeline_gpu_export` 重复逻辑）；

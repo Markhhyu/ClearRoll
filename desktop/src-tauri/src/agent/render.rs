@@ -14,6 +14,22 @@ pub(super) struct Preview {
 }
 
 impl Preview {
+    pub(super) fn copy_to(&self, destination: &Path) -> Result<(), Failure> {
+        let mut source =
+            fs::File::open(&self.path).map_err(|err| Failure::failed(err.to_string()))?;
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(destination)
+            .map_err(|err| Failure::failed(err.to_string()))?;
+        if let Err(err) = std::io::copy(&mut source, &mut out) {
+            drop(out);
+            let _ = fs::remove_file(destination);
+            return Err(Failure::failed(err.to_string()));
+        }
+        Ok(())
+    }
+
     pub(super) fn target(output: &Value) -> Result<Self, Failure> {
         if let Some(path) = output.as_str() {
             return Ok(Self {
@@ -48,7 +64,7 @@ impl Drop for Preview {
     }
 }
 
-fn stock<'a>(catalog: &'a [Value], id: &Value, pin: &Value) -> &'a Value {
+pub(super) fn stock<'a>(catalog: &'a [Value], id: &Value, pin: &Value) -> &'a Value {
     catalog
         .iter()
         .find(|s| {
@@ -59,10 +75,38 @@ fn stock<'a>(catalog: &'a [Value], id: &Value, pin: &Value) -> &'a Value {
         .unwrap_or(&Value::Null)
 }
 
-fn can_print(film: &Value, paper: &Value) -> bool {
+pub(super) fn can_print(film: &Value, paper: &Value) -> bool {
     film.is_null()
         || paper.is_null()
         || enabled(&film["monochrome"]) == enabled(&paper["monochrome"])
+}
+
+pub(super) fn normalize_paper<'a>(
+    params: &mut Value,
+    catalog: &'a [Value],
+    film: &Value,
+    pin: &Value,
+) -> &'a Value {
+    let paper = stock(catalog, &params["printStock"], pin);
+    if can_print(film, paper) {
+        return paper;
+    }
+    let preferred = stock(catalog, &film["targetPrint"], &Value::Null);
+    let default = stock(
+        catalog,
+        &CONTRACT["photoDefaults"]["params"]["printStock"],
+        &Value::Null,
+    );
+    if let Some(new) = [preferred, default]
+        .into_iter()
+        .filter(|s| !s.is_null())
+        .chain(catalog.iter().filter(|stock| stock["stage"] == "printing"))
+        .find(|s| can_print(film, s))
+    {
+        params["printStock"] = new["id"].clone();
+        return new;
+    }
+    paper
 }
 
 fn profile_roots(root: &Path, raw: &Value) -> Result<Vec<String>, Failure> {
@@ -169,27 +213,12 @@ pub(super) fn request(
     let film_pin = &raw["packs"]["film"];
     let paper_pin = &raw["packs"]["print"];
     let film = stock(&catalog, &p["filmStock"], film_pin);
-    let mut paper = stock(&catalog, &p["printStock"], paper_pin);
     p["scanFilm"] = json!(enabled(&p["scanFilm"]) || film["type"] == "positive");
-    if film_pin.is_null() && paper_pin.is_null() && !can_print(film, paper) {
-        let preferred = stock(&catalog, &film["targetPrint"], &Value::Null);
-        let default = stock(
-            &catalog,
-            &CONTRACT["photoDefaults"]["params"]["printStock"],
-            &Value::Null,
-        );
-        if !preferred.is_null() && can_print(film, preferred) {
-            paper = preferred;
-        } else if !default.is_null() && can_print(film, default) {
-            paper = default;
-        } else if let Some(compatible) = catalog
-            .iter()
-            .find(|s| s["stage"] == "printing" && can_print(film, s))
-        {
-            paper = compatible;
-        }
-        p["printStock"] = paper["id"].clone();
-    }
+    let paper = if film_pin.is_null() && paper_pin.is_null() {
+        normalize_paper(&mut p, &catalog, film, paper_pin)
+    } else {
+        stock(&catalog, &p["printStock"], paper_pin)
+    };
     let pair = pair_snapshot(path, info, &p["printEffects"])?;
     let no_film = enabled(&edit["noFilm"]);
     if no_film && (!pair.is_null() || enabled(&p["filmEdge"]["pair"])) {
@@ -295,4 +324,34 @@ pub(super) fn pixels(
     closed?;
     let pixels = super::pixels::Pixels::new(&reply["image"], payload.into_vec())?;
     Ok((reply, pixels))
+}
+
+pub(super) fn compare(
+    host: &photo::PhotoHost,
+    baseline: Value,
+    candidate: Value,
+    args: &Value,
+    path: &Path,
+    leaves: Vec<String>,
+    edge: u64,
+) -> Result<super::ToolOutput, Failure> {
+    let (baseline_result, before) = pixels(host, baseline, edge)?;
+    let (candidate_result, after) = pixels(host, candidate.clone(), edge)?;
+    let mut body = json!({
+        "path": path, "candidateLeaves": leaves,
+        "baseline": {"timings_ms": baseline_result["timings_ms"], "analytics": before.analytics()},
+        "candidate": {"timings_ms": candidate_result["timings_ms"], "analytics": after.analytics()},
+        "diff": before.diff(&after),
+    });
+    if args["preview"] == false && args["output"].is_null() {
+        return Ok(body.into());
+    }
+    let mut output_args = args.clone();
+    output_args["long_edge"] = json!(args["long_edge"].as_f64().unwrap_or(1024.0) as u64);
+    let preview = preview(host, candidate, &output_args, path)?;
+    body["preview"] = json!(preview.path);
+    Ok(super::ToolOutput {
+        body,
+        preview: Some(preview),
+    })
 }

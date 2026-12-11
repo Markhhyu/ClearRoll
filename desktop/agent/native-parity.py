@@ -13,7 +13,7 @@ from smoke import Lines, png
 
 
 TOOLS = {"schema": "get_schema", "stocks": "list_stocks", "recipes": "list_recipes"}
-MIGRATED = {*TOOLS.values(), "describe_image", "get_edit", "preview_image", "analyze_image"}
+MIGRATED = {*TOOLS.values(), "describe_image", "get_edit", "preview_image", "analyze_image", "compare_preview"}
 
 
 def save_json(path, value):
@@ -204,6 +204,37 @@ def run(exe, reference, host, resources, node, raw=None):
                         analytics.append(body["analytics"])
                     equal_fields(*analytics, at=f"analytics/{target.name}")
                     equal_fields(cli(native, "analyze", str(target), "--long-edge", "128")["analytics"], analytics[0])
+                before = saved_path.read_bytes()
+                patch = {"adjustments": {"saturation": -30, "exposure": 0.8},
+                         "geometry": {"crop": {"x": 0.15, "width": 0.6}}}
+                arguments = {"path": str(image), "patch": patch, "long_edge": 128, "preview": False}
+                a, b = both("tools/call", {"name": "compare_preview", "arguments": arguments})
+                results = []
+                for reply in (a, b):
+                    assert not reply["result"]["isError"], reply
+                    body = json.loads(reply["result"]["content"][0]["text"])
+                    for name in ("baseline", "candidate"):
+                        body[name].pop("timings_ms")
+                    results.append(body)
+                equal_fields(*results)
+                assert results[1]["candidateLeaves"] == [
+                    "adjustments.saturation", "adjustments.exposure", "geometry.crop.x", "geometry.crop.width",
+                ]
+                assert results[1]["baseline"]["analytics"]["checksum"] != results[1]["candidate"]["analytics"]["checksum"]
+                patch_file = root / "comparison.json"
+                save_json(patch_file, {"adjustments": {"exposure": 0.8}})
+                reports = [cli(runtime, "compare", str(image), "--patch", f"@{patch_file}", "--long-edge", "128")
+                           for runtime in (baseline, native)]
+                for report in reports:
+                    for name in ("baseline", "candidate"):
+                        report[name].pop("timings_ms")
+                    assert report["diff"]["sameDimensions"] and report["diff"]["changedPixelFraction"] > 0.2
+                equal_fields(*reports)
+                for invalid in ({"params": {"filmFormatMM": 24}}, {"adjustments": {"exposure": 30}},
+                                {"adjustments": {"curves": {"red": {"points": [[0, 0], [0, 1]]}}}}):
+                    a, b = both("tools/call", {"name": "compare_preview", "arguments": {**arguments, "patch": invalid}})
+                    assert a == b and b["result"]["isError"], (a, b)
+                assert saved_path.read_bytes() == before
                 a, b = both("tools/call", {"name": "preview_image", "arguments": {"path": str(image), "long_edge": 64}})
                 assert not a["result"]["isError"] and not b["result"]["isError"], (a, b)
                 assert a["result"]["content"][1] == b["result"]["content"][1]
