@@ -43,7 +43,8 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
 - **桌面目标**：Windows 和 Linux。macOS 应用、Xcode 工程和专用 CI 已退役，共享引擎中的 Metal 代码用于历史参考和可选引擎对比。
 - **资源与宿主查找顺序**：
   - `engine/resources/` 已入库（15 MB 预烘焙数据），编译无需 Python；CMake 自动叠加 `engine/resources_product/profiles`（含黑白胶片与 Ilford Multigrade IV RC，`camera_filter` 见 `API-SPEC-callable-render-service.md` §15）。
-  - `desktop/src-tauri/src/host.rs` 按顺序查找宿主：`CLEARROLL_HOST_DIR`（兼容 `SPEKTRALAB_HOST_DIR`）→ 打包内嵌 sidecar（`clearroll-host[.exe]`）→ `build/host-win-x64/`。注意 `build\windows\engine\host\` **不会**被桌面端自动发现。
+  - `desktop/src-tauri/src/host.rs` 按顺序查找宿主：`CLEARROLL_HOST_DIR`（兼容 `SPEKTRALAB_HOST_DIR`）→ 打包内嵌 sidecar（`clearroll-host[.exe]`）→ `build/host-win-x64/`。Windows Debug 桌面还会回退到当前检出的 `build/windows/engine/host/`。
+- **Debug Shader 热重载**：`engine/tools/watch_vulkan_shaders.py` 监听 GLSL、Slang，发布到独立构建目录。调试宿主通过 `CLEARROLL_SHADER_RELOAD_DIR` 启用。复跑入口见 `docs/VERIFY-CHECKLIST.md`。
 - **协议同步**：`API-SPEC-callable-render-service.md` 与 `desktop/HOST-PROTOCOL.md` 是活契约，改动 wire 字段必须在同一提交同步更新文档与 `desktop/src/shared/protocol.ts`。
 
 ---

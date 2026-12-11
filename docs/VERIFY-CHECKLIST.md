@@ -206,6 +206,12 @@ python engine/tools/bake_layer2.py --slangc <slangc 路径> --check
 
 在 Windows 运行 `py -3 engine/tests/smart_inpaint_memory.py --worker <clearroll-inpaint-worker.exe> --model <model.gguf> --compare-cli <sd-cli.exe>`。测试使用合成区域、隔离临时目录和固定种子，检查同一工作进程的重复请求、未选区域逐字节、临时文件以及 CLI 对照。
 
+### WP-2F-3 Debug Vulkan Shader 热重载
+
+1. 先完成 CMake Debug 宿主构建。运行 `py -3 engine/tools/watch_vulkan_shaders.py --build-dir <Debug 构建目录> --slangc <slangc>`。使用仓库固定版本的 Slang。仅修改 `.comp` 和 `.glsl` 时可沿用现有生成文件。
+2. 把监听器输出的路径设为 `CLEARROLL_SHADER_RELOAD_DIR`，再启动 Debug 宿主。下一次使用相关着色器时，宿主提交现有命令缓冲区后替换 Vulkan 管线。改动描述符、工作组大小或推常量布局后需重建宿主。源码编译失败时继续使用最近一次通过的着色器。
+3. 构建 `spk_vulkan_smoke` 后运行 `py -3 engine/tests/shader_reload_checks.py --build-dir <Debug 构建目录>`。可分别设 `SPEKTRAFILM_VULKAN_API=1.2` 和 `1.0` 复测，覆盖同进程像素变化、无效 SPIR-V 和恢复原管线。
+
 ### 4. 改动 GPU、ONNX Runtime 或主体分割模型
 1. **应用内 DirectML 与 CPU 回退双路径实测**（主体模型在首次使用主体图层时懒加载）：
    - 默认（`SPEKTRALAB_ORT_EP=auto`）添加一次主体蒙版，检查应用日志（默认 `%APPDATA%\app.spektralab.desktop\logs\spektralab-*.log`），确认出现：

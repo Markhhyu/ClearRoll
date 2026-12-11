@@ -52,6 +52,8 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -263,11 +265,63 @@ const PushLayout* push_layout(const KernelSpec& kernel, const std::vector<Arg>& 
     return nullptr;
 }
 
+#ifdef CLEARROLL_DEV_SHADER_RELOAD
+class ShaderReload {
+public:
+    ShaderReload() {
+        if (const char* path = std::getenv("CLEARROLL_SHADER_RELOAD_DIR"); path && *path)
+            directory_ = path;
+    }
+
+    std::string shader(const char* variant) {
+        if (directory_.empty()) return {};
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= next_poll_) {
+            next_poll_ = now + std::chrono::milliseconds(100);
+            read_manifest();
+        }
+        const auto found = overrides_.find(variant);
+        return found == overrides_.end() ? std::string{} : directory_ + "/" + found->second + ".spv";
+    }
+
+private:
+    void read_manifest() {
+        const auto file = file_path(directory_ + "/manifest.txt");
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(file, ec);
+        if (ec || size > 64 * 1024) return;
+        std::ifstream manifest(file);
+        if (!manifest) return;
+
+        std::unordered_map<std::string, std::string> updated;
+        std::string line;
+        while (std::getline(manifest, line)) {
+            std::istringstream entry(line);
+            std::string kernel, digest, extra;
+            if (!(entry >> kernel >> digest) || (entry >> extra) || digest.size() != 64 ||
+                digest.find_first_not_of("0123456789abcdef") != std::string::npos)
+                return;
+            updated.emplace(std::move(kernel), std::move(digest));
+        }
+        if (manifest.bad()) return;
+        overrides_ = std::move(updated);
+    }
+
+    std::string directory_;
+    std::chrono::steady_clock::time_point next_poll_{};
+    std::unordered_map<std::string, std::string> overrides_;
+};
+#endif
+
 struct ComputePipeline {
     VkDescriptorSetLayout descriptors = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
     std::vector<VkAccessFlags> buffer_access;
+#ifdef CLEARROLL_DEV_SHADER_RELOAD
+    std::string shader_override;
+    std::optional<std::string> rejected_override;
+#endif
 };
 
 class VulkanGpu final : public Gpu {
@@ -326,9 +380,7 @@ public:
             for (Buffer* b : buffers_) { destroy_buffer(b); delete b; }
             for (const auto& [name, p] : pipelines_) {
                 (void)name;
-                if (p.pipeline) vkDestroyPipeline(device_, p.pipeline, nullptr);
-                if (p.layout) vkDestroyPipelineLayout(device_, p.layout, nullptr);
-                if (p.descriptors) vkDestroyDescriptorSetLayout(device_, p.descriptors, nullptr);
+                destroy_pipeline(p);
             }
             if (descriptor_pool_) vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
             if (timeline_) vkDestroySemaphore(device_, timeline_, nullptr);
@@ -2455,31 +2507,81 @@ private:
         pipeline_cache_dirty_ = false;
     }
 
+    void destroy_pipeline(const ComputePipeline& p) {
+        if (p.pipeline) vkDestroyPipeline(device_, p.pipeline, nullptr);
+        if (p.layout) vkDestroyPipelineLayout(device_, p.layout, nullptr);
+        if (p.descriptors) vkDestroyDescriptorSetLayout(device_, p.descriptors, nullptr);
+    }
+
     ComputePipeline* get_pipeline(const KernelSpec& spec, const PushLayout* push, std::string& error) {
         const char* variant = push ? push->variant : spec.name;
         auto found = pipelines_.find(variant);
+#ifdef CLEARROLL_DEV_SHADER_RELOAD
+        const std::string requested = shader_reload_.shader(variant);
+        if (found != pipelines_.end() &&
+            (found->second.shader_override == requested || found->second.rejected_override == requested))
+            return &found->second;
+
+        // Command buffers may still reference the old pipeline and its layout.
+        if (batch_recording_ && !finish_batch(error)) return nullptr;
+
+        const std::string built_in = shader_dir_ + "/" + variant + ".spv";
+        auto next = build_pipeline(spec, push, requested.empty() ? built_in : requested, error);
+        if (!next) {
+            if (found == pipelines_.end() && requested.empty()) return nullptr;
+            std::fprintf(stderr, "Vulkan shader reload rejected %s: %s\n", variant, error.c_str());
+            error.clear();
+            if (found != pipelines_.end()) {
+                found->second.rejected_override = requested;
+                return &found->second;
+            }
+            next = build_pipeline(spec, push, built_in, error);
+            if (!next) return nullptr;
+            next->rejected_override = requested;
+        } else {
+            next->shader_override = requested;
+        }
+        if (found != pipelines_.end()) {
+            destroy_pipeline(found->second);
+            found->second = std::move(*next);
+            std::fprintf(stderr, "Vulkan shader reloaded %s\n", variant);
+            return &found->second;
+        }
+#else
         if (found != pipelines_.end()) return &found->second;
+        auto next = build_pipeline(spec, push, shader_dir_ + "/" + variant + ".spv", error);
+        if (!next) return nullptr;
+#endif
+        return &pipelines_.emplace(variant, std::move(*next)).first->second;
+    }
+
+    std::optional<ComputePipeline> build_pipeline(const KernelSpec& spec, const PushLayout* push,
+                                                  const std::string& path, std::string& error) {
+        const char* variant = push ? push->variant : spec.name;
         // First dispatch of a kernel pays the driver's pipeline compile here,
         // on the CPU, while no GPU work is outstanding. It never shows up in a
         // node's GPU timestamp, so time it separately for the first-frame
         // budget (P1-3').
         const Clock::time_point pipeline_started = diagnostic_start();
-        const std::string path = shader_dir_ + "/" + variant + ".spv";
         std::ifstream in(file_path(path), std::ios::binary | std::ios::ate);
-        if (!in) { error = "cannot open Vulkan shader " + path; return nullptr; }
+        if (!in) { error = "cannot open Vulkan shader " + path; return std::nullopt; }
         const std::streamsize size = in.tellg();
-        if (size <= 0 || size % 4) { error = "invalid SPIR-V file " + path; return nullptr; }
+        if (size <= 0 || size % 4) { error = "invalid SPIR-V file " + path; return std::nullopt; }
         std::vector<uint32_t> code(size_t(size) / 4);
         in.seekg(0);
         if (!in.read(reinterpret_cast<char*>(code.data()), size)) {
             error = "cannot read Vulkan shader " + path;
-            return nullptr;
+            return std::nullopt;
+        }
+        if (code.size() < 5 || code[0] != 0x07230203u) {
+            error = "invalid SPIR-V header " + path;
+            return std::nullopt;
         }
         ComputePipeline p;
         p.buffer_access.assign(spec.bindings, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         if (modern_ && !reflect_buffer_access(code, p.buffer_access)) {
             error = "invalid Vulkan shader access metadata " + path;
-            return nullptr;
+            return std::nullopt;
         }
         VkShaderModuleCreateInfo shader_create{};
         shader_create.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
@@ -2487,7 +2589,7 @@ private:
         shader_create.pCode = code.data();
         VkShaderModule shader = VK_NULL_HANDLE;
         VkResult result = vkCreateShaderModule(device_, &shader_create, nullptr, &shader);
-        if (result != VK_SUCCESS) { error = vk_error("vkCreateShaderModule", result); return nullptr; }
+        if (result != VK_SUCCESS) { error = vk_error("vkCreateShaderModule", result); return std::nullopt; }
 
         std::vector<VkDescriptorSetLayoutBinding> bindings;
         bindings.reserve(spec.bindings);
@@ -2540,10 +2642,8 @@ private:
         vkDestroyShaderModule(device_, shader, nullptr);
         if (result != VK_SUCCESS) {
             error = vk_error("Vulkan compute pipeline", result);
-            if (p.pipeline) vkDestroyPipeline(device_, p.pipeline, nullptr);
-            if (p.layout) vkDestroyPipelineLayout(device_, p.layout, nullptr);
-            if (p.descriptors) vkDestroyDescriptorSetLayout(device_, p.descriptors, nullptr);
-            return nullptr;
+            destroy_pipeline(p);
+            return std::nullopt;
         }
         pipeline_cache_dirty_ = true;
         if (transfer_timings_ && pipeline_started != Clock::time_point{}) {
@@ -2553,7 +2653,7 @@ private:
                 "{\"vulkan_pipeline\":\"%s\",\"bindings\":%u,\"create_ms\":%.2f}\n",
                 variant, uint32_t(bindings.size()), create_ms);
         }
-        return &pipelines_.emplace(variant, std::move(p)).first->second;
+        return p;
     }
 
     bool is_device_heap(uint32_t type) const {
@@ -2645,6 +2745,9 @@ private:
     static constexpr size_t kInlineArenaBytes = size_t(1) << 20;
     static constexpr size_t kMaxBindings = 16;
     std::unordered_map<std::string, ComputePipeline> pipelines_;
+#ifdef CLEARROLL_DEV_SHADER_RELOAD
+    ShaderReload shader_reload_;
+#endif
     mutable std::mutex buffers_mutex_;
     std::mutex dispatch_mutex_;
     Buffer inline_arena_;
