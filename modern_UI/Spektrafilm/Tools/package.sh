@@ -175,7 +175,7 @@ if ! $dry; then
   ln -s /Applications "$staging/Applications"
   # The licence texts are inside the bundle, where the obligation is met; a
   # copy at the top of the DMG is so somebody can read them before installing.
-  cp -R "$app/Contents/Resources/Resources/Licenses" "$staging/Licences"
+  cp -R "$app/Contents/Resources/Licenses" "$staging/Licences"
   hdiutil create -volname "SpektraLab $version" -srcfolder "$staging" \
       -ov -format UDZO "$dmg" >/dev/null
   rm -rf "$staging"

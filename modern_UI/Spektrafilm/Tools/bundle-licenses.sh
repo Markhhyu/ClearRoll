@@ -1,6 +1,6 @@
 #!/bin/bash
 # bundle-licenses.sh -- put the licence texts the .app is obliged to carry
-# into `Spektrafilm/Resources/Licenses/`, from their canonical copies.
+# into the repository's shared `assets/Licenses/` from their canonical copies.
 #
 # HANDOFF-DISTRIBUTION §2.3. Three obligations, and the second is the one that
 # is easy to miss:
@@ -26,7 +26,7 @@ set -euo pipefail
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../../.." && pwd)     # the repository
-out="$here/../Spektrafilm/Resources/Licenses"
+out="$root/assets/Licenses"
 mkdir -p "$out"
 
 # The GPL's written offer: where the source of *this binary* is. It must match

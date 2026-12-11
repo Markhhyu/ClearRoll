@@ -34,7 +34,7 @@ they stay put; new material goes in new subsections.
   │  │  pipeline/  the node sequence, the session, the C ABI           │   │
   │  └─────────────────────────────────────────────────────────────────┘   │
   │  Resources/engine/    baked constants, 28 profiles, 8 print LUTs      │
-  │  Resources/Licenses/  four licence texts, shown in About              │
+  │  Licenses/ (shared)   four licence texts, shown in About              │
   └───────────────────────────────────────────────────────────────────────┘
 ```
 

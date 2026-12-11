@@ -68,8 +68,7 @@ struct AboutWindow: View {
     /// unit-test target is standalone, so `Bundle.main` is Xcode's test agent
     /// and every lookup misses.
     static var licenceDirectory: URL? {
-        Bundle(for: BundleToken.self).url(forResource: "Licenses", withExtension: nil,
-                                          subdirectory: "Resources")
+        Bundle(for: BundleToken.self).url(forResource: "Licenses", withExtension: nil)
     }
     private final class BundleToken {}
 

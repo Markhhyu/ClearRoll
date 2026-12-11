@@ -1,8 +1,7 @@
 #!/bin/sh
 # check-bundle-resources.sh -- a pre-build check, run by the app target.
 #
-# Two things must be in `Spektrafilm/Resources/` before a build is worth
-# shipping, and both are produced by a script rather than by Xcode:
+# Check the engine and licence sources before Xcode copies them into the app.
 #
 #   engine/    the baked constants, the film profiles, the print-preview LUT
 #              index and the Metal library -- `engine/build.sh bundle`.
@@ -12,7 +11,7 @@
 #              is *tracked* in this repository, so the inputs are always here;
 #              only the rsync into the app folder has to happen.
 #
-#   Licenses/  the GPL-3.0, CC BY-SA 4.0 and Apache-2.0 texts the .app is
+#   assets/Licenses/  the GPL-3.0, CC BY-SA 4.0 and Apache-2.0 texts the .app is
 #              obliged to carry -- `Tools/bundle-licenses.sh`. This is
 #              checked here rather than trusted because a bundle that ships
 #              without them is not licensed to ship, and nothing else in a
@@ -24,6 +23,7 @@
 set -eu
 root=${SRCROOT:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}
 res="$root/Spektrafilm/Resources"
+licence_dir="$root/../../assets/Licenses"
 
 missing=""
 for f in spektrafilm_constants.bin spektrafilm.metallib neutral_print_filters.json print_luts.json; do
@@ -42,7 +42,7 @@ fi
 licences=""
 for f in README.txt SpektraLab-GPL-3.0.txt Profiles-and-LUTs-CC-BY-SA-4.0.txt \
          Profiles-and-LUTs-CHANGELOG.txt metal-cpp-Apache-2.0.txt; do
-  [ -f "$res/Licenses/$f" ] || licences="$licences $f"
+  [ -f "$licence_dir/$f" ] || licences="$licences $f"
 done
 
 if [ -n "$licences" ]; then
