@@ -111,7 +111,12 @@ void main(uint3 thread : SV_DispatchThreadID)
 [[vk::binding(1, 0)]] StructuredBuffer<uint> frame;
 [[vk::binding(2, 0)]] StructuredBuffer<float> layers;
 [[vk::binding(3, 0)]] StructuredBuffer<float> masks;
-static const uint layerStride = 24;
+static const uint layerStride = 32;
+
+// A luma restriction compares log2(Y / midGrey) with a slider pair mapped
+// over these stops, so the UI numbers read as "stops around mid grey".
+static const float rangeStopsLow = -6.0;
+static const float rangeStopsSpan = 10.0;
 
 float sampleMask(uint offset, uint width, uint height, float2 uv)
 {
@@ -162,6 +167,48 @@ float maskWeight(uint base, float2 uv, float aspect)
     return kind == 2 ? smoothstep(-edge, edge, grid) : saturate(grid);
 }
 
+// Luma and colour range restrictions narrow any mask to the pixels the user
+// picked. They read the pixel *before* this layer's grade, so the selection
+// does not move while the sliders next to it change the picture.
+float rangeWeight(uint base, float3 rgb)
+{
+    float inside = 1.0;
+    const float low = layers[base + 25];
+    const float high = layers[base + 26];
+    const float feather = layers[base + 27];
+    if (low > 0.0 || high < 1.0 || feather > 0.0)
+    {
+        const float ev = log2(max(luminance(rgb), 1e-6) / midGrey);
+        const float t = saturate((ev - rangeStopsLow) / rangeStopsSpan);
+        const float soft = max(feather, 1e-4);
+        inside *= smoothstep(low - soft, low + soft, t) * (1.0 - smoothstep(high - soft, high + soft, t));
+    }
+    const float tolerance = layers[base + 29];
+    if (tolerance > 0.0)
+    {
+        const float top = max(max(rgb.r, rgb.g), rgb.b);
+        const float bottom = min(min(rgb.r, rgb.g), rgb.b);
+        const float delta = top - bottom;
+        float hue = 0.0;
+        if (delta > 1e-6)
+        {
+            if (top == rgb.r) hue = 60.0 * ((rgb.g - rgb.b) / delta);
+            else if (top == rgb.g) hue = 60.0 * ((rgb.b - rgb.r) / delta + 2.0);
+            else hue = 60.0 * ((rgb.r - rgb.g) / delta + 4.0);
+            if (hue < 0.0) hue += 360.0;
+        }
+        const float distance = abs(hue - layers[base + 28]);
+        const float circular = min(distance, 360.0 - distance);
+        const float edge = max(tolerance * 0.5, 1e-3);
+        const float soft = max(edge * 0.15, 1e-3);
+        inside *= 1.0 - smoothstep(edge - soft, edge + soft, circular);
+        const float floorSat = layers[base + 30];
+        const float saturation = top > 1e-6 ? delta / top : 0.0;
+        inside *= smoothstep(floorSat - 0.02, floorSat + 0.02, saturation);
+    }
+    return saturate(inside);
+}
+
 float3 gradeLocal(float3 rgb, uint base, float weight)
 {
     if (weight <= 1e-6)
@@ -180,10 +227,21 @@ float3 gradeLocal(float3 rgb, uint base, float weight)
     const float high = saturate((beforeTone - midGrey) / (1 - midGrey));
     rgb *= (1 + layers[base + 19] * amount * high) * (1 + layers[base + 20] * amount * low);
     const float saturation = layers[base + 16];
-    if (saturation == 0)
-        return rgb;
-    const float y = luminance(rgb);
-    return y + (rgb - y) * (1 + saturation * amount);
+    if (saturation != 0)
+    {
+        const float y = luminance(rgb);
+        rgb = y + (rgb - y) * (1 + saturation * amount);
+    }
+    const float grayscale = layers[base + 24];
+    if (grayscale > 0)
+    {
+        const float y = luminance(rgb);
+        // `mix`'s x*(1-a) + y*a form, not x + (y-x)*a: at full strength the
+        // channels must become the luma bit for bit, not a rounding apart.
+        const float amount = saturate(grayscale * weight);
+        rgb = rgb * (1 - amount) + float3(y) * amount;
+    }
+    return rgb;
 }
 
 [shader("compute")]
@@ -201,8 +259,12 @@ void main(uint3 thread : SV_DispatchThreadID)
     for (uint layer = 0; layer < frame[2]; ++layer)
     {
         const uint base = layer * layerStride;
-        const float weight = maskWeight(base, uv, aspect);
-        rgb = gradeLocal(rgb, base, asuint(layers[base + 1]) != 0 ? 1 - weight : weight);
+        float weight = maskWeight(base, uv, aspect);
+        if (asuint(layers[base + 1]) != 0)
+            weight = 1 - weight;
+        // Restrictions narrow the visible mask; opacity only scales the grade.
+        weight = saturate(weight * rangeWeight(base, rgb) * layers[base + 23]);
+        rgb = gradeLocal(rgb, base, weight);
     }
     image[pixel] = rgb.r;
     image[pixel + 1] = rgb.g;

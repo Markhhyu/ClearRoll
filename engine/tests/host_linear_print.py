@@ -52,7 +52,7 @@ def exercise(host, photo, preview_edge):
     assert transform["target_color_space"] == "Display P3" and transform["target_cctf_mode"] == 0
     assert gamut["algorithm"] == "cam16ucs" and gamut["lightness_compression_active"]
     assert plan["cmax_bytes"] == 4 * gamut["cmax_rows"] * gamut["cmax_cols"]
-    assert plan["layer_count"] == 1 and plan["layer_bytes"] == 24 * 4 and plan["mask_bytes"] == 4
+    assert plan["layer_count"] == 1 and plan["layer_bytes"] == 32 * 4 and plan["mask_bytes"] == 4
     assert len(tables) == plan["cmax_bytes"] + plan["layer_bytes"] + plan["mask_bytes"]
     output, _ = good(host, "render_view", plan_params)
     assert (plan["width"], plan["height"]) == (output["image"]["width"], output["image"]["height"])

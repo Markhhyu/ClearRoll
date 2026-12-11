@@ -36,7 +36,7 @@ int run_layer2_linear_probe(const std::string& shaders) {
     std::vector<float> pixels(size_t(pixel_count) * 3);
     std::array<float, 32> settings{};
     std::array<float, 5 * 256> curves{};
-    std::vector<float> layers(size_t(frame.layer_count) * 24);
+    std::vector<float> layers(size_t(frame.layer_count) * 32);
     std::vector<float> masks(frame.mask_count);
     if (!read_items(pixels.data(), pixels.size()) || !read_items(settings.data(), settings.size()) ||
         !read_items(curves.data(), curves.size()) || !read_items(layers.data(), layers.size()) ||
@@ -44,7 +44,7 @@ int run_layer2_linear_probe(const std::string& shaders) {
         return fail("truncated frame");
     }
     for (uint32_t i = 0; i < frame.layer_count; ++i) {
-        const auto* layer = layers.data() + size_t(i) * 24;
+        const auto* layer = layers.data() + size_t(i) * 32;
         const uint32_t kind = std::bit_cast<uint32_t>(layer[0]);
         const uint32_t offset = std::bit_cast<uint32_t>(layer[2]);
         const uint32_t width = std::bit_cast<uint32_t>(layer[3]);

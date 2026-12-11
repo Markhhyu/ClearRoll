@@ -302,13 +302,69 @@ double prepared_mask_weight(const LocalLayer& layer, const SubjectMask& subject,
     return layer.invert ? 1.0 - weight : weight;
 }
 
+// The shader's `luminance()` is the D50 ProPhoto Y row, not the Rec. 2020 luma
+// the tone shaping uses below. A range window has to agree with the GPU weight,
+// so it gets its own function instead of redefining the grade's luma.
+double prophoto_y(double r, double g, double b) {
+    return 0.2880 * r + 0.7119 * g + 0.0001 * b;
+}
+
+double smoothstep01(double edge0, double edge1, double x) {
+    const double t = clamp01((x - edge0) / (edge1 - edge0));
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// Mirrors rangeWeight() in engine/src/shaders/shared/layer2_linear.slang: the
+// luma window is compared against log2(Y / midGrey) mapped over [-6, +4]
+// stops, and the colour window is a circular hue band gated by a saturation
+// floor. The defaults (full luma span, zero tolerance) return 1 for every
+// pixel, so a layer written before WP-3C grades exactly as it did.
+double range_weight(const LocalLayer& layer, const float* rgb) {
+    double inside = 1.0;
+    if (layer.luma_low > 0.0 || layer.luma_high < 1.0 || layer.luma_feather > 0.0) {
+        const double y = prophoto_y(double(rgb[0]), double(rgb[1]), double(rgb[2]));
+        const double ev = std::log2(std::max(y, 1e-6) / kMidGrey);
+        const double t = clamp01((ev + 6.0) / 10.0);
+        const double soft = std::max(layer.luma_feather, 1e-4);
+        inside *= smoothstep01(layer.luma_low - soft, layer.luma_low + soft, t) *
+                  (1.0 - smoothstep01(layer.luma_high - soft, layer.luma_high + soft, t));
+    }
+    if (layer.color_tolerance > 0.0) {
+        const double red = double(rgb[0]), green = double(rgb[1]), blue = double(rgb[2]);
+        const double top = std::max(std::max(red, green), blue);
+        const double bottom = std::min(std::min(red, green), blue);
+        const double delta = top - bottom;
+        double hue = 0.0;
+        if (delta > 1e-6) {
+            if (top == red) hue = 60.0 * ((green - blue) / delta);
+            else if (top == green) hue = 60.0 * ((blue - red) / delta + 2.0);
+            else hue = 60.0 * ((red - green) / delta + 4.0);
+            if (hue < 0.0) hue += 360.0;
+        }
+        const double distance = std::abs(hue - layer.color_hue);
+        const double circular = std::min(distance, 360.0 - distance);
+        const double edge = std::max(layer.color_tolerance * 0.5, 1e-3);
+        const double soft = std::max(edge * 0.15, 1e-3);
+        inside *= 1.0 - smoothstep01(edge - soft, edge + soft, circular);
+        const double saturation = top > 1e-6 ? delta / top : 0.0;
+        inside *= smoothstep01(layer.color_saturation - 0.02, layer.color_saturation + 0.02, saturation);
+    }
+    return clamp01(inside);
+}
+
 // T is double for the previous path and float for the default. The formulas
 // are the same; only the colour arithmetic narrows. Mask weights stay double
 // and are converted once, at the call.
 template <typename T>
-void grade_pixel(float* rgb, const LocalLayer& layer, T weight) {
+void grade_pixel(float* rgb, const LocalLayer& layer, T weight, bool linear) {
     if (weight <= T(1e-6)) return;
     const T w = weight;
+    // The single-source shader shapes tone with the D50 ProPhoto Y row. The
+    // encoded path keeps the Rec. 2020 luma it has always used, so PV1 pixels
+    // stay put; the linear reference follows the shader exactly.
+    const auto luma_of = [&](const float* p) -> T {
+        return linear ? T(prophoto_y(double(p[0]), double(p[1]), double(p[2]))) : T(luminance(p));
+    };
 
     if (layer.exposure_ev != 0.0) {
         const float gain = float(std::exp2(T(layer.exposure_ev) * w));
@@ -326,7 +382,7 @@ void grade_pixel(float* rgb, const LocalLayer& layer, T weight) {
         for (int c = 0; c < 3; ++c) rgb[c] = float(T(kMidGrey) + (T(rgb[c]) - T(kMidGrey)) * factor);
     }
     if (layer.highlights != 0.0 || layer.shadows != 0.0) {
-        const T luma = T(luminance(rgb));
+        const T luma = luma_of(rgb);
         const T highlight = T(clamp01((double(luma) - kMidGrey) / (1.0 - kMidGrey)));
         const T shadow = T(1.0 - clamp01(double(luma) / kMidGrey));
         const T factor = (T(1) + T(layer.highlights / 100.0) * w * highlight) *
@@ -334,12 +390,25 @@ void grade_pixel(float* rgb, const LocalLayer& layer, T weight) {
         for (int c = 0; c < 3; ++c) rgb[c] = float(T(rgb[c]) * factor);
     }
     if (layer.saturation != 0.0) {
-        const T luma = T(luminance(rgb));
+        const T luma = luma_of(rgb);
         const T factor = T(1) + T(layer.saturation / 100.0) * w;
         for (int c = 0; c < 3; ++c) rgb[c] = float(luma + (T(rgb[c]) - luma) * factor);
     }
-    for (int c = 0; c < 3; ++c)
-        if (rgb[c] < 0.0f) rgb[c] = 0.0f;
+    if (linear && layer.grayscale > 0.0) {
+        const T y = luma_of(rgb);
+        const T amount = T(clamp01(layer.grayscale * double(w)));
+        // x*(1-a) + y*a matches the shader's `mix` form, so a full-strength
+        // conversion lands on exactly the luma in both implementations.
+        const T keep = T(1) - amount;
+        for (int c = 0; c < 3; ++c) rgb[c] = float(T(rgb[c]) * keep + y * amount);
+    }
+    // The encoded path grades display-referred pixels, which cannot go below
+    // black. The linear (PV2) reference keeps signed values the way
+    // layer2_linear.slang does: delivery owns the clip, and clamping here would
+    // make the reference disagree with the GPU on out-of-gamut pixels.
+    if (!linear)
+        for (int c = 0; c < 3; ++c)
+            if (rgb[c] < 0.0f) rgb[c] = 0.0f;
 }
 
 bool local_grade_is_double() {
@@ -407,6 +476,14 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
         dst.tint = float(src.tint);
         dst.highlights = float(src.highlights);
         dst.shadows = float(src.shadows);
+        dst.opacity = float(src.opacity);
+        dst.grayscale = float(src.grayscale);
+        dst.luma_low = float(src.luma_low);
+        dst.luma_high = float(src.luma_high);
+        dst.luma_feather = float(src.luma_feather);
+        dst.color_hue = float(src.color_hue);
+        dst.color_tolerance = float(src.color_tolerance);
+        dst.color_saturation = float(src.color_saturation);
         if (src.kind == 2) {
             if (src.strokes.empty()) {
                 dst.mask_w = subject.w;
@@ -494,6 +571,18 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
         layer.tint = number_field(raw, "tint", 0.0, -100.0, 100.0, error, name.c_str());
         layer.highlights = number_field(raw, "highlights", 0.0, -100.0, 100.0, error, name.c_str());
         layer.shadows = number_field(raw, "shadows", 0.0, -100.0, 100.0, error, name.c_str());
+        layer.opacity = number_field(raw, "opacity", 1.0, 0.0, 1.0, error, name.c_str());
+        layer.grayscale = number_field(raw, "grayscale", 0.0, 0.0, 100.0, error, name.c_str()) / 100.0;
+        // A range restriction narrows the mask to the pixels the user picked.
+        // The sliders are fractions of log2(Y / midGrey) over [-6, +4] stops.
+        // Omitted sliders keep the "select everything" window.
+        layer.luma_low = number_field(raw, "lumaLow", -0.25, -0.5, 1.5, error, name.c_str());
+        layer.luma_high = number_field(raw, "lumaHigh", 1.25, -0.5, 1.5, error, name.c_str());
+        layer.luma_feather = number_field(raw, "lumaFeather", 0.0, 0.0, 0.5, error, name.c_str());
+        if (layer.luma_low > layer.luma_high) std::swap(layer.luma_low, layer.luma_high);
+        layer.color_hue = number_field(raw, "colorHue", 0.0, 0.0, 360.0, error, name.c_str());
+        layer.color_tolerance = number_field(raw, "colorTolerance", 0.0, 0.0, 180.0, error, name.c_str());
+        layer.color_saturation = number_field(raw, "colorSaturation", 0.0, 0.0, 1.0, error, name.c_str());
         if (layer.kind == 3 || (layer.kind == 2 && raw.has("strokes") && !raw.at("strokes").is_null())) {
             const Json& strokes = raw.at("strokes");
             if (!strokes.is_array() || strokes.items().size() > 128) {
@@ -556,7 +645,8 @@ std::vector<uint8_t> mask_coverage(const LocalLayer& layer, uint32_t w, uint32_t
 }
 
 void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
-                        const std::string& mask_key, const SubjectSource* source, LocalGradeTiming* timing) {
+                        const std::string& mask_key, const SubjectSource* source, LocalGradeTiming* timing,
+                        bool linear) {
     if (layers.empty() || w == 0 || h == 0) return;
     const auto started = std::chrono::steady_clock::now();
     bool has_subject = false;
@@ -588,9 +678,13 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
                 float* pixel = row + size_t(x) * 3;
                 for (size_t li = 0; li < layers.size(); ++li) {
                     const LocalLayer& layer = layers[li];
-                    const double weight = prepared_mask_weight(layer, subject, brush_masks[li], x, y, w, h);
-                    if (precise) grade_pixel<double>(pixel, layer, weight);
-                    else grade_pixel<float>(pixel, layer, float(weight));
+                    // Restrictions narrow the visible mask and opacity only
+                    // scales the grade, exactly as the single-source shader
+                    // does; both read the pixel before this layer's grade.
+                    const double strength = linear ? range_weight(layer, pixel) * layer.opacity : 1.0;
+                    const double weight = prepared_mask_weight(layer, subject, brush_masks[li], x, y, w, h) * strength;
+                    if (precise) grade_pixel<double>(pixel, layer, weight, linear);
+                    else grade_pixel<float>(pixel, layer, float(weight), linear);
                 }
             }
         }

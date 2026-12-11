@@ -158,6 +158,25 @@ cd desktop && npx playwright test tests/e2e/mask-coverage.spec.ts
 
 Playwright 用例在 mock host 上按 `O` 断言红色叠加中心为 `(255,0,0,140)`、角落透明，切 Alpha 后为黑白，聚焦输入框时不抢键，切到对比视图时隐藏，并比对前后 `sidecar.adjustments` 与撤销栈证明没有改动照片。
 
+### WP-3C 范围蒙版与局部黑白
+
+`opacity`、`grayscale`、亮度窗口与颜色窗口写在 `layer2_linear.slang` 里，只有 PV2 使用；PV1 保持每层 24 float 的旧布局与旧数学，因此老作品逐像素不变。两套环境变量可以复跑：
+
+```powershell
+ctest --test-dir build/windows -R "spk_local_grade_parity|spk_host_local_adjust" --output-on-failure
+```
+
+`spk_local_grade_parity` 把同一批像素同时喂给显存的 `spk_view_local_linear` 与 CPU 参考实现 `spkhost::apply_local_layers(..., linear = true)`，覆盖不透明度、亮度窗口、颜色窗口、局部黑白和「径向 + 全部限制」五组夹具，门禁是 `max|gpu-cpu| < 1e-4`（实测最差 7.15e-7）。`spk_host_local_adjust` 另外断言：亮度窗口只改动它选中的亮部、颜色窗口放过中性灰、`opacity 0.5` 让 +1 EV 变成 1.414×、100% 黑白三通道完全相等，以及 PV1 路径对这些字段全部无反应。
+
+同一份 Slang 源经 `bake_layer2.py` 生成 Vulkan GLSL 与 WebGPU WGSL；改完必须重跑：
+
+```powershell
+python engine/tools/bake_layer2.py --slangc <slangc 路径> --check
+node desktop/scripts/live-verify.mjs --suite layer2-spike ...
+```
+
+`layer2-spike` 套件会在真实 WebView2 上比对 Vulkan 与 WebGPU 的浮点输出，沿用同一个 `1e-4` 门限。
+
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
 

@@ -20,7 +20,11 @@ struct PackedLocalLayers {
 
 // Shared by the native view and the WebGPU viewport plan.
 GeometryPlan prepare_geometry(uint32_t width, uint32_t height, const Request& request);
-PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& layers);
+// Packs one layer per `stride` floats. PV2 uses the stride the single-source
+// shader declares (32, which carries opacity, monochrome and the range
+// restrictions); the encoded path keeps its original 24-float layout so a
+// PV1 photograph renders exactly the pixels it did before WP-3C.
+PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& layers, bool linear);
 
 // The engine owns both input and transform data. This routine never uploads an
 // image: only uniforms, the curve LUT and small colour-management tables.

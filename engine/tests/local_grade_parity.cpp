@@ -1,0 +1,215 @@
+// local_grade_parity.cpp -- the PV2 local grade on Vulkan against its CPU
+// reference.
+//
+// WP-3C added opacity, a luma window, a colour window and local monochrome to
+// the single-source linear shader. Those controls change the *mask weight*, so
+// a translation slip would quietly grade the wrong pixels; this compares the
+// dispatched `spk_view_local_linear` kernel with
+// spkhost::apply_local_layers(..., linear = true) on the same float pixels.
+//
+// The shader works in float and the reference in double, so the tolerance is
+// the WP-3C acceptance gate (1e-4) rather than bit equality. Frames keep an
+// odd width so the tail of the last workgroup is covered.
+
+#include "gpu/gpu.hpp"
+#include "local_adjust.hpp"
+#include "pipeline/view.hpp"
+#include "pipeline/view_process.hpp"
+
+#include <cstdio>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct Case {
+    const char* name;
+    spk::Json adjustments;
+};
+
+void require(bool ok, const std::string& message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+spk::Json layer(const std::string& kind, double exposure) {
+    spk::Json l = spk::Json::object();
+    l.set("kind", spk::Json(kind));
+    l.set("exposure", spk::Json(exposure));
+    // A full-frame linear gradient: x0 is off the left edge, so every pixel's
+    // t is 1 and the geometric weight is 1.
+    l.set("x0", spk::Json(-1.0));
+    l.set("y0", spk::Json(0.0));
+    l.set("x1", spk::Json(-1.0));
+    l.set("y1", spk::Json(0.0));
+    l.set("feather", spk::Json(0.35));
+    return l;
+}
+
+std::vector<spkhost::LocalLayer> parse(const spk::Json& layer) {
+    spk::Json list = spk::Json::array();
+    list.push(layer);
+    spk::Json adjustments = spk::Json::object();
+    adjustments.set("localAdjustments", std::move(list));
+    std::vector<spkhost::LocalLayer> out;
+    std::string error;
+    require(spkhost::parse_local_layers(adjustments, out, error), error);
+    require(!out.empty(), "the fixture did not parse into a layer");
+    return out;
+}
+
+// Same field copy prepare_gpu_local_layers performs, without the subject/brush
+// matte machinery: these fixtures only use the analytic masks.
+std::vector<spk::view::LocalLayer> to_gpu(const std::vector<spkhost::LocalLayer>& layers) {
+    std::vector<spk::view::LocalLayer> out;
+    for (const auto& src : layers) {
+        spk::view::LocalLayer dst;
+        dst.kind = uint32_t(src.kind);
+        dst.x0 = float(src.x0); dst.y0 = float(src.y0); dst.x1 = float(src.x1); dst.y1 = float(src.y1);
+        dst.cx = float(src.cx); dst.cy = float(src.cy);
+        dst.radius = float(src.radius); dst.radius_y = float(src.radius_y);
+        dst.angle = float(src.angle);
+        dst.feather = float(src.feather);
+        dst.invert = src.invert;
+        dst.exposure_ev = float(src.exposure_ev);
+        dst.contrast = float(src.contrast);
+        dst.saturation = float(src.saturation);
+        dst.temperature = float(src.temperature);
+        dst.tint = float(src.tint);
+        dst.highlights = float(src.highlights);
+        dst.shadows = float(src.shadows);
+        dst.opacity = float(src.opacity);
+        dst.grayscale = float(src.grayscale);
+        dst.luma_low = float(src.luma_low);
+        dst.luma_high = float(src.luma_high);
+        dst.luma_feather = float(src.luma_feather);
+        dst.color_hue = float(src.color_hue);
+        dst.color_tolerance = float(src.color_tolerance);
+        dst.color_saturation = float(src.color_saturation);
+        out.push_back(dst);
+    }
+    return out;
+}
+
+// A frame that spans tone and hue: neutral bands, saturated red/green/blue and
+// a few values outside [0, 1] so the linear working space is exercised.
+std::vector<float> make_pixels(uint32_t w, uint32_t h) {
+    std::vector<float> pixels(size_t(w) * h * 3);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            float* p = &pixels[(size_t(y) * w + x) * 3];
+            const double nx = (double(x) + 0.5) / double(w);
+            const double ny = (double(y) + 0.5) / double(h);
+            const double tone = 0.01 + 0.9 * nx;
+            if (ny < 0.25) { p[0] = float(tone); p[1] = float(tone); p[2] = float(tone); }
+            else if (ny < 0.5) { p[0] = float(tone); p[1] = float(tone * 0.05); p[2] = float(tone * 0.05); }
+            else if (ny < 0.75) { p[0] = float(tone * 0.05); p[1] = float(tone); p[2] = float(tone * 0.1); }
+            else { p[0] = float(tone * 0.1); p[1] = float(tone * 0.2); p[2] = float(tone * 1.4 - 0.2); }
+        }
+    }
+    return pixels;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        const std::string shaders = argc > 1 ? argv[1] : "resources/vulkan";
+        const uint32_t w = 45, h = 31;
+        const auto pixels_in = make_pixels(w, h);
+
+        std::vector<Case> cases;
+        {
+            spk::Json l = layer("linear", 1.0);
+            l.set("opacity", spk::Json(0.5));
+            cases.push_back({"opacity", l});
+        }
+        {
+            spk::Json l = layer("linear", 1.5);
+            l.set("lumaLow", spk::Json(0.55));
+            l.set("lumaHigh", spk::Json(0.8));
+            l.set("lumaFeather", spk::Json(0.12));
+            cases.push_back({"luma window", l});
+        }
+        {
+            spk::Json l = layer("linear", -1.0);
+            l.set("colorHue", spk::Json(120.0));
+            l.set("colorTolerance", spk::Json(60.0));
+            l.set("colorSaturation", spk::Json(0.3));
+            l.set("contrast", spk::Json(40.0));
+            cases.push_back({"colour window", l});
+        }
+        {
+            spk::Json l = layer("linear", 0.35);
+            l.set("grayscale", spk::Json(100.0));
+            l.set("saturation", spk::Json(-40.0));
+            cases.push_back({"monochrome", l});
+        }
+        {
+            // Everything at once, plus a radial mask, so the restriction and
+            // the geometry share the same weight.
+            spk::Json l = layer("radial", 0.8);
+            l.set("cx", spk::Json(0.45));
+            l.set("cy", spk::Json(0.5));
+            l.set("radius", spk::Json(0.4));
+            l.set("radiusY", spk::Json(0.3));
+            l.set("angle", spk::Json(25.0));
+            l.set("opacity", spk::Json(0.75));
+            l.set("lumaLow", spk::Json(0.3));
+            l.set("lumaHigh", spk::Json(0.95));
+            l.set("lumaFeather", spk::Json(0.2));
+            l.set("colorHue", spk::Json(20.0));
+            l.set("colorTolerance", spk::Json(90.0));
+            l.set("colorSaturation", spk::Json(0.1));
+            l.set("grayscale", spk::Json(40.0));
+            l.set("temperature", spk::Json(15.0));
+            cases.push_back({"combined", l});
+        }
+
+        std::string error;
+        std::unique_ptr<spk::gpu::Gpu> gpu(spk::gpu::Gpu::create_vulkan(shaders, error));
+        if (!gpu) require(false, error);
+        std::printf("local grade parity on Vulkan %s (%s), %ux%u\n", gpu->vulkan_api_version(),
+                    gpu->device_name().c_str(), w, h);
+
+        double worst = 0.0;
+        for (const Case& c : cases) {
+            const auto layers = parse(c.adjustments);
+            const auto gpu_layers = to_gpu(layers);
+            const auto packed = spk::view::pack_local_layers(gpu_layers, true);
+            const size_t bytes = pixels_in.size() * sizeof(float);
+            const auto image = gpu->upload(pixels_in.data(), bytes, error);
+            require(bool(image), error);
+            const auto layer_buf = gpu->upload(packed.layers.data(), packed.layers.size() * sizeof(float), error);
+            require(bool(layer_buf), error);
+            const auto mask_buf = gpu->upload(packed.masks.data(), packed.masks.size() * sizeof(float), error);
+            require(bool(mask_buf), error);
+            const uint32_t meta[] = {w, h, uint32_t(layers.size())};
+            require(gpu->dispatch("spk_view_local_linear",
+                                  {spk::gpu::Arg::buf(image), spk::gpu::Arg::inline_bytes(meta, 3),
+                                   spk::gpu::Arg::buf(layer_buf), spk::gpu::Arg::buf(mask_buf)},
+                                  size_t(w) * h, error) &&
+                        gpu->node_barrier(error), error);
+            std::vector<float> from_gpu(pixels_in.size());
+            require(gpu->read(image.get(), 0, from_gpu.data(), bytes, error), error);
+
+            std::vector<float> from_cpu = pixels_in;
+            spkhost::apply_local_layers(from_cpu.data(), w, h, layers, {}, nullptr, nullptr, true);
+
+            double peak = 0.0;
+            for (size_t i = 0; i < from_gpu.size(); ++i) {
+                require(std::isfinite(from_gpu[i]), "shader produced a non-finite channel");
+                peak = std::max(peak, std::fabs(double(from_gpu[i]) - double(from_cpu[i])));
+            }
+            std::printf("  %-14s layers=%zu max|gpu-cpu|=%.3e\n", c.name, layers.size(), peak);
+            require(peak < 1e-4, std::string(c.name) + " exceeded the 1e-4 parity gate: " + std::to_string(peak));
+            worst = std::max(worst, peak);
+        }
+        std::printf("local grade parity passed, worst %.3e\n", worst);
+        return 0;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "local grade parity: %s\n", e.what());
+        return 1;
+    }
+}

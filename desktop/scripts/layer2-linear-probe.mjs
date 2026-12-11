@@ -6,7 +6,8 @@ const width = 23;
 const height = 19;
 const pixelCount = width * height;
 const tolerance = 1e-4;
-const layerStride = 24;
+// Must match `layerStride` in engine/src/shaders/shared/layer2_linear.slang.
+const layerStride = 32;
 const pixels = Float32Array.from({ length: pixelCount * 3 }, (_, i) => ((i % 71) - 25) / 16);
 const curves = Float32Array.from({ length: 5 * 256 }, (_, i) => {
   const x = (i % 256) / 255;

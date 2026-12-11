@@ -216,6 +216,26 @@ if(BUILD_TESTING)
         target_link_options(spk_host_local_adjust PRIVATE -static)
     endif()
     add_test(NAME spk_host_local_adjust COMMAND spk_host_local_adjust)
+
+    # WP-3C: the PV2 local grade (opacity, luma/colour windows, monochrome)
+    # dispatched on Vulkan against the host's CPU reference. Lives here because
+    # it needs both the engine and the host's AI-linked local_adjust.cpp.
+    add_executable(spk_local_grade_parity ../tests/local_grade_parity.cpp
+        local_adjust.cpp subject_mask.cpp segmentation_model.cpp ../src/core/json.cpp)
+    target_compile_features(spk_local_grade_parity PRIVATE cxx_std_20)
+    target_include_directories(spk_local_grade_parity PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include")
+    target_link_libraries(spk_local_grade_parity PRIVATE spk_host_ai spektralab_engine)
+    add_dependencies(spk_local_grade_parity spektralab_vulkan_resources)
+    if(MINGW AND SPEKTRALAB_STATIC_RUNTIME)
+        target_link_options(spk_local_grade_parity PRIVATE -static)
+    endif()
+    add_test(NAME spk_local_grade_parity COMMAND spk_local_grade_parity
+        "${CMAKE_CURRENT_BINARY_DIR}/../resources/vulkan")
     add_executable(spk_host_ai_runtime ../tests/host_ai_runtime.cpp ../src/core/json.cpp)
     target_compile_features(spk_host_ai_runtime PRIVATE cxx_std_20)
     target_link_libraries(spk_host_ai_runtime PRIVATE spk_host_ai)

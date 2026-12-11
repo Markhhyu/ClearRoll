@@ -28,6 +28,16 @@ struct LocalLayer {
     float tint = 0.0f;
     float highlights = 0.0f;
     float shadows = 0.0f;
+    // Grade strength (1 = as drawn) and local monochrome.
+    float opacity = 1.0f;
+    float grayscale = 0.0f;
+    // Range restrictions in the shader's units (see rangeWeight in
+    // layer2_linear.slang): a luma window over log2(Y / midGrey) mapped
+    // through [-6, +4] stops, and a circular hue window in degrees gated by a
+    // saturation floor. The defaults select every pixel, so a layer written
+    // before WP-3C keeps its previous behaviour.
+    float luma_low = -0.25f, luma_high = 1.25f, luma_feather = 0.0f;
+    float color_hue = 0.0f, color_tolerance = 0.0f, color_saturation = 0.0f;
     uint32_t mask_w = 0, mask_h = 0;
     std::vector<float> mask_data;
 };

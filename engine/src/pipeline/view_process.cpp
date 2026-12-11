@@ -102,8 +102,10 @@ GeometryPlan prepare_geometry(uint32_t width, uint32_t height, const Request& re
     return plan;
 }
 
-PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers) {
-    constexpr size_t kLayerStride=24;
+PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers, bool linear) {
+    // PV2 must match `layerStride` in shaders/shared/layer2_linear.slang; the
+    // encoded shader still strides 24 floats and ignores the WP-3C fields.
+    const size_t kLayerStride = linear ? 32u : 24u;
     PackedLocalLayers packed;
     packed.layers.resize(local_layers.size()*kLayerStride,0.0f);
     for(size_t li=0;li<local_layers.size();++li){
@@ -129,6 +131,12 @@ PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers)
         const double rad=double(l.angle)*(3.14159265358979323846/180.0);
         dst[21]=float(std::cos(rad));
         dst[22]=float(std::sin(rad));
+        if (linear) {
+            dst[23]=l.opacity;
+            dst[24]=l.grayscale;
+            dst[25]=l.luma_low;dst[26]=l.luma_high;dst[27]=l.luma_feather;
+            dst[28]=l.color_hue;dst[29]=l.color_tolerance;dst[30]=l.color_saturation;
+        }
     }
     if(packed.masks.empty())packed.masks.push_back(0.0f);
     return packed;
@@ -265,7 +273,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             if(req.local_layers.empty()||device_output)return true;
             const auto local_started=Clock::now();
             if(!working_linear&&!linearize_target())return false;
-            const auto packed = pack_local_layers(req.local_layers);
+            const auto packed = pack_local_layers(req.local_layers, working_linear);
             auto layers_buf=gpu->upload(packed.layers.data(),packed.layers.size()*sizeof(float),error);
             if(!layers_buf)return false;
             auto masks_buf=gpu->upload(packed.masks.data(),packed.masks.size()*sizeof(float),error);

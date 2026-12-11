@@ -118,6 +118,14 @@ std::vector<float> graded(const Image& img, const std::vector<spkhost::LocalLaye
     return out;
 }
 
+// PV2 semantics: the same weights plus opacity, the range restrictions and the
+// monochrome control, which the encoded path deliberately ignores.
+std::vector<float> graded_linear(const Image& img, const std::vector<spkhost::LocalLayer>& layers) {
+    std::vector<float> out = img.rgb;
+    spkhost::apply_local_layers(out.data(), img.w, img.h, layers, {}, nullptr, nullptr, true);
+    return out;
+}
+
 // A single +1 EV subject/background layer multiplies by 2^weight, so the
 // weight can be read back out of the graded frame at any pixel.
 double recovered_weight(const Image& img, const std::vector<float>& out, uint32_t x, uint32_t y, double ev) {
@@ -341,6 +349,97 @@ void test_mask_coverage() {
               << ", corner " << int(coverage_at(coverage, w, h, 0.02, 0.02)) << ", subject centre "
               << int(coverage_at(matte, w, h, 0.5, 0.5)) << ", corner "
               << int(coverage_at(matte, w, h, 0.02, 0.02)) << "\n";
+}
+
+// A flat colour patch at a chosen linear value, wide enough for the "every
+// pixel" linear mask below.
+Image make_flat(uint32_t w, uint32_t h, double r, double g, double b) {
+    Image img;
+    img.w = w;
+    img.h = h;
+    img.rgb.resize(size_t(w) * h * 3);
+    for (size_t i = 0; i < size_t(w) * h; ++i) {
+        img.rgb[i * 3 + 0] = float(r);
+        img.rgb[i * 3 + 1] = float(g);
+        img.rgb[i * 3 + 2] = float(b);
+    }
+    return img;
+}
+
+// A mask that covers the whole frame: the linear gradient from (0,0) to (0,0)
+// degenerates to "to the right of x0", and x0 = -1 is off the frame.
+spk::Json full_frame_mask(const std::string& grade = "exposure") {
+    spk::Json layer = make_layer("linear", false, 0.35, grade == "exposure" ? 1.0 : 0.0);
+    layer.set("x0", spk::Json(-1.0));
+    layer.set("y0", spk::Json(0.0));
+    layer.set("x1", spk::Json(-1.0));
+    layer.set("y1", spk::Json(0.0));
+    return layer;
+}
+
+// The three WP-3C controls share one source with the GPU shader: they must
+// narrow the *mask*, not only the grade, and the encoded path must ignore them
+// so an old PV1 photograph keeps its pixels.
+void test_range_and_monochrome() {
+    const uint32_t w = 8, h = 8;
+    // log2(Y / 0.18) is -1.85 at 0.05 and +1.47 at 0.50, i.e. tone 0.415 and
+    // 0.747 after the [-6, +4] stop mapping.
+    const Image dark = make_flat(w, h, 0.05, 0.05, 0.05);
+    const Image bright = make_flat(w, h, 0.5, 0.5, 0.5);
+
+    spk::Json luma = full_frame_mask();
+    luma.set("lumaLow", spk::Json(0.6));
+    luma.set("lumaHigh", spk::Json(1.0));
+    const std::vector<spkhost::LocalLayer> window = parse_layers(make_adjustments(std::move(luma)));
+    const std::vector<float> lit = graded_linear(bright, window);
+    const std::vector<float> kept = graded_linear(dark, window);
+    require(std::abs(double(lit[0]) / 0.5 - 2.0) < 1e-5, "a luma window grades the band it selects");
+    require(kept == dark.rgb, "a luma window leaves the rest of the frame untouched");
+
+    // Colour range: a red patch is inside a 30-degree window around 0 degrees,
+    // a neutral patch is not (its saturation floor fails).
+    const Image red = make_flat(w, h, 0.5, 0.02, 0.02);
+    const Image grey = make_flat(w, h, 0.2, 0.2, 0.2);
+    spk::Json colour = full_frame_mask();
+    colour.set("colorHue", spk::Json(0.0));
+    colour.set("colorTolerance", spk::Json(30.0));
+    colour.set("colorSaturation", spk::Json(0.25));
+    const std::vector<spkhost::LocalLayer> hue = parse_layers(make_adjustments(std::move(colour)));
+    const std::vector<float> red_lit = graded_linear(red, hue);
+    const std::vector<float> grey_kept = graded_linear(grey, hue);
+    require(std::abs(double(red_lit[0]) / 0.5 - 2.0) < 1e-5, "a hue window grades the hue it selects");
+    require(grey_kept == grey.rgb, "a hue window leaves neutrals alone");
+
+    // Opacity scales the weight: half strength on a +1 EV layer is a 1.414x
+    // gain, not a 2x one.
+    spk::Json half = full_frame_mask();
+    half.set("opacity", spk::Json(0.5));
+    const std::vector<spkhost::LocalLayer> dimmed = parse_layers(make_adjustments(std::move(half)));
+    const std::vector<float> dim = graded_linear(bright, dimmed);
+    require(std::abs(double(dim[0]) / 0.5 - std::sqrt(2.0)) < 1e-5, "opacity scales the grade weight");
+
+    // Monochrome: every channel becomes the mask-weighted luma.
+    spk::Json mono = full_frame_mask("none");
+    mono.set("grayscale", spk::Json(100.0));
+    const std::vector<spkhost::LocalLayer> photo = parse_layers(make_adjustments(std::move(mono)));
+    const std::vector<float> flat = graded_linear(red, photo);
+    require(flat[0] == flat[1] && flat[1] == flat[2], "100 % monochrome removes the channel difference");
+
+    // The encoded path (PV1) ignores the three new fields: the same layer
+    // grades exactly like a layer without them, so an old photograph cannot
+    // drift even if a sidecar carries the fields.
+    const std::vector<spkhost::LocalLayer> untouched = parse_layers(make_adjustments(full_frame_mask()));
+    require(graded(bright, window) == graded(bright, untouched), "the encoded path ignores a luma window");
+    require(graded(red, hue) == graded(red, untouched), "the encoded path ignores a hue window");
+    require(graded(bright, dimmed) == graded(bright, untouched), "the encoded path ignores opacity");
+    require(graded(red, photo) == red.rgb, "the encoded path ignores monochrome");
+
+    // Coverage is geometry only, so the overlay and the grade cannot disagree.
+    const std::vector<uint8_t> plain = spkhost::mask_coverage(window[0], w, h, {});
+    for (uint8_t value : plain) require(value == 255, "a full-frame mask covers every cell");
+
+    std::cout << "range masks: luma band " << lit[0] << ", hue band " << red_lit[0] << ", opacity "
+              << dim[0] << ", monochrome " << flat[0] << "\n";
 }
 
 void test_determinism() {
@@ -751,6 +850,7 @@ int main() {
         test_model_probability_small_and_multi_subjects();
         test_subject_brush_refinement();
         test_mask_coverage();
+        test_range_and_monochrome();
         test_determinism();
         test_resolution_independence();
         test_fallbacks();

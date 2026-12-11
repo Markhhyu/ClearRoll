@@ -2623,7 +2623,8 @@ Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
     LocalPassTiming timing;
     prepare_view_local(s, q.params, local_layers, req, timing);
     check_cancelled();
-    const auto packed = spk::view::pack_local_layers(req.local_layers);
+    // prepare_linear_view only serves PV2, whose shader strides 32 floats.
+    const auto packed = spk::view::pack_local_layers(req.local_layers, true);
     const size_t layer_bytes = packed.layers.size() * sizeof(float);
     const size_t mask_bytes = packed.masks.size() * sizeof(float);
     if (mask_bytes > binding_limit) throw HostError{"bad_request", "viewport masks exceed the WebGPU binding limit"};
