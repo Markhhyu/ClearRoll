@@ -193,4 +193,38 @@ describe('local adjustments', () => {
     expect(maskWeight(diag, 0.6, 0.65, 1.5)).toBeGreaterThan(0.9);
     expect(maskWeight(diag, 0.6, 0.35, 1.5)).toBeLessThan(0.05);
   });
+
+  it('round-trips the WP-3C range controls and clamps them to the host ranges', () => {
+    const decoded = decodeLocalAdjustments([{
+      kind: 'linear', id: 'local-7',
+      opacity: 0.5, grayscale: 60,
+      lumaLow: 0.2, lumaHigh: 1.4, lumaFeather: 0.3,
+      colorHue: 120, colorTolerance: 45, colorSaturation: 0.4,
+    }]);
+    expect(decoded[0]).toMatchObject({
+      opacity: 0.5, grayscale: 60,
+      lumaLow: 0.2, lumaHigh: 1.4, lumaFeather: 0.3,
+      colorHue: 120, colorTolerance: 45, colorSaturation: 0.4,
+    });
+    // Out of range values are clamped, not dropped, and an older sidecar keeps
+    // the neutral defaults (no opacity/grayscale/window keys at all).
+    const clamped = decodeLocalAdjustments([{
+      kind: 'radial', id: 'local-8',
+      opacity: 3, grayscale: -20, lumaLow: -9, lumaHigh: 9, lumaFeather: 4,
+      colorHue: 400, colorTolerance: 999, colorSaturation: 7,
+    }]);
+    expect(clamped[0]).toMatchObject({
+      opacity: 1, grayscale: 0,
+      lumaLow: -0.5, lumaHigh: 1.5, lumaFeather: 0.5,
+      colorHue: 360, colorTolerance: 180, colorSaturation: 1,
+    });
+    const legacy = decodeLocalAdjustments([{ kind: 'linear', id: 'local-9' }]);
+    expect(legacy[0]).not.toHaveProperty('opacity');
+    expect(legacy[0]).not.toHaveProperty('colorTolerance');
+    // The mask weight itself stays geometry-only: the overlay and the grade
+    // share it, and a restriction is a pixel test the host owns.
+    const plain = createLocalAdjustment('linear');
+    expect(maskWeight({ ...plain, x0: 0.5, y0: 0, x1: 0.5, y1: 1, opacity: 0.25, lumaLow: 0.9 }, 0.5, 0.5))
+      .toBeCloseTo(maskWeight(plain, 0.5, 0.5), 6);
+  });
 });

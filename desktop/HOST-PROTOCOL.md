@@ -515,6 +515,20 @@ of the post-`feather`, post-`invert` subject weight so users can add
 (`erase: false`) or subtract (`erase: true`) regions in the visible mask space. The matte is built once per frame and crop and cached
 across local-grade renders, so a slider move does not rerun the network.
 
+Process-version 2 layers also accept the WP-3C controls: `opacity` (`0..1`,
+default `1`) scales the grade without changing the mask, `grayscale`
+(`0..100`) mixes the graded pixel towards its luma, and two restrictions
+narrow the mask itself. `lumaLow`/`lumaHigh` are fractions of
+`log2(Y / 0.18)` mapped through `[-6, +4]` stops, with `lumaFeather` as the
+transition width in the same units; `colorHue` (degrees), `colorTolerance`
+(degrees of hue width, `0` disables the window) and `colorSaturation`
+(`0..1` floor) select a hue band. Both read the pixel *before* that layer's
+grade, so moving the grade sliders does not move the selection, and their
+defaults (full luma span, no hue window) select everything. The encoded path
+(`process_version` 1) keeps its previous pixels and ignores these fields, so
+an existing photograph cannot drift; `mask_preview` reports the geometric
+mask only, not a restriction, because a restriction is a pixel test.
+
 `render_view` uses ordinary display conversion. `long_edge`
 limits the final cropped result; zero keeps its native dimensions. The print
 cache depends on session, source size and film/print parameters. Grade,

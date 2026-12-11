@@ -51,6 +51,22 @@ export interface LocalAdjustment {
   tint: number;
   highlights: number;
   shadows: number;
+  /** Grade strength, 1 = as drawn. Absent means 1. */
+  opacity?: number;
+  /** Local monochrome, 0..100 UI units. Absent means 0. */
+  grayscale?: number;
+  /** Luma restriction window over log2(Y / midGrey) mapped through [-6, +4]
+   *  stops, so the sliders read 0..1 across ten stops around mid grey. The
+   *  defaults leave every pixel selected. */
+  lumaLow?: number;
+  lumaHigh?: number;
+  /** Window softness as a fraction of the same stop range. */
+  lumaFeather?: number;
+  /** Circular hue window in degrees; a tolerance of 0 disables it. */
+  colorHue?: number;
+  colorTolerance?: number;
+  /** Saturation floor that gates the hue window, 0..1. */
+  colorSaturation?: number;
   /** Brush strokes (for `brush` layers) or optional Add/Subtract refinement strokes (for `subject` layers). */
   strokes?: BrushStroke[];
   /** Brush UI mode: new strokes subtract coverage. */
@@ -203,6 +219,17 @@ export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
     tint: clamp(a.tint, -100, 100),
     highlights: clamp(a.highlights, -100, 100),
     shadows: clamp(a.shadows, -100, 100),
+    ...(typeof a.opacity === 'number' && Number.isFinite(a.opacity) ? { opacity: clamp(a.opacity, 0, 1) } : {}),
+    ...(typeof a.grayscale === 'number' && Number.isFinite(a.grayscale) ? { grayscale: clamp(a.grayscale, 0, 100) } : {}),
+    ...(typeof a.lumaLow === 'number' && Number.isFinite(a.lumaLow) ? { lumaLow: clamp(a.lumaLow, -0.5, 1.5) } : {}),
+    ...(typeof a.lumaHigh === 'number' && Number.isFinite(a.lumaHigh) ? { lumaHigh: clamp(a.lumaHigh, -0.5, 1.5) } : {}),
+    ...(typeof a.lumaFeather === 'number' && Number.isFinite(a.lumaFeather)
+      ? { lumaFeather: clamp(a.lumaFeather, 0, 0.5) } : {}),
+    ...(typeof a.colorHue === 'number' && Number.isFinite(a.colorHue) ? { colorHue: clamp(a.colorHue, 0, 360) } : {}),
+    ...(typeof a.colorTolerance === 'number' && Number.isFinite(a.colorTolerance)
+      ? { colorTolerance: clamp(a.colorTolerance, 0, 180) } : {}),
+    ...(typeof a.colorSaturation === 'number' && Number.isFinite(a.colorSaturation)
+      ? { colorSaturation: clamp(a.colorSaturation, 0, 1) } : {}),
     ...(a.kind === 'brush' && { strokes: clampBrush(a.strokes) }),
     ...(a.kind === 'subject' && Array.isArray(a.strokes) && a.strokes.length > 0 && { strokes: clampBrush(a.strokes) }),
     ...((a.kind === 'brush' || a.kind === 'subject') && a.brushErase === true ? { brushErase: true } : {}),
@@ -246,6 +273,14 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
         tint: num(o.tint, 0),
         highlights: num(o.highlights, 0),
         shadows: num(o.shadows, 0),
+        ...(typeof o.opacity === 'number' && Number.isFinite(o.opacity) && { opacity: o.opacity }),
+        ...(typeof o.grayscale === 'number' && Number.isFinite(o.grayscale) && { grayscale: o.grayscale }),
+        ...(typeof o.lumaLow === 'number' && Number.isFinite(o.lumaLow) && { lumaLow: o.lumaLow }),
+        ...(typeof o.lumaHigh === 'number' && Number.isFinite(o.lumaHigh) && { lumaHigh: o.lumaHigh }),
+        ...(typeof o.lumaFeather === 'number' && Number.isFinite(o.lumaFeather) && { lumaFeather: o.lumaFeather }),
+        ...(typeof o.colorHue === 'number' && Number.isFinite(o.colorHue) && { colorHue: o.colorHue }),
+        ...(typeof o.colorTolerance === 'number' && Number.isFinite(o.colorTolerance) && { colorTolerance: o.colorTolerance }),
+        ...(typeof o.colorSaturation === 'number' && Number.isFinite(o.colorSaturation) && { colorSaturation: o.colorSaturation }),
         ...(kind === 'brush' && { strokes: clampBrush(o.strokes) }),
         ...(kind === 'subject' && Array.isArray(o.strokes) && o.strokes.length > 0 && { strokes: clampBrush(o.strokes) }),
         ...((kind === 'brush' || kind === 'subject') && o.brushErase === true ? { brushErase: true } : {}),

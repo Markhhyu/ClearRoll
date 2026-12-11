@@ -51,6 +51,17 @@ struct LocalLayer {
     double tint = 0.0;         // positive = magenta
     double highlights = 0.0;
     double shadows = 0.0;
+    // Grade strength and local monochrome, 0..1.
+    double opacity = 1.0;
+    double grayscale = 0.0;
+    // Range restrictions. `luma_low`/`luma_high`/`luma_feather` are fractions
+    // of log2(Y / midGrey) over [-6, +4] stops, so the defaults (-0.25..1.25
+    // with no feather) select every pixel and an older sidecar keeps its
+    // previous result. `color_tolerance` of 0 disables the hue window.
+    double luma_low = -0.25, luma_high = 1.25, luma_feather = 0.0;
+    double color_hue = 0.0;          // degrees, 0..360
+    double color_tolerance = 0.0;    // degrees of hue width, 0 = off
+    double color_saturation = 0.0;   // saturation floor, 0..1
     std::vector<BrushStroke> strokes;  // brush strokes or optional subject/background refinement strokes
 };
 
@@ -77,9 +88,13 @@ struct LocalGradeTiming {
     double grade_ms = 0;
 };
 
+// `linear` selects the PV2 semantics: opacity, the range restrictions and the
+// monochrome control are part of the single-source linear shader, and this
+// function is its CPU reference. The default (false) is the encoded path the
+// desktop still uses for PV1, which keeps its pre-WP-3C pixels exactly.
 void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
                         const std::string& mask_key = {}, const SubjectSource* source = nullptr,
-                        LocalGradeTiming* timing = nullptr);
+                        LocalGradeTiming* timing = nullptr, bool linear = false);
 
 // Prepares GPU-side layer uniforms and pre-built subject/brush mask grids for
 // spk::view::Request::local_layers. Returns false when the caller should fall

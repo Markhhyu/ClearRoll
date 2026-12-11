@@ -472,9 +472,10 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                 add_test(NAME spk_vulkan_${probe}
                     COMMAND spk_vulkan_${probe} "${vulkan_resource_dir}")
             endforeach()
-            add_test(NAME spk_vulkan_transfer_1_0
-                COMMAND spk_vulkan_transfer "${vulkan_resource_dir}")
-            set_tests_properties(spk_vulkan_transfer_1_0 PROPERTIES ENVIRONMENT "SPEKTRAFILM_VULKAN_API=1.0")
+                add_test(NAME spk_vulkan_transfer_1_0
+                    COMMAND spk_vulkan_transfer "${vulkan_resource_dir}")
+                set_tests_properties(spk_vulkan_transfer_1_0 PROPERTIES ENVIRONMENT "SPEKTRAFILM_VULKAN_API=1.0")
+
 
             add_executable(spk_imprint_raster tests/imprint_raster.cpp)
             target_include_directories(spk_imprint_raster PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

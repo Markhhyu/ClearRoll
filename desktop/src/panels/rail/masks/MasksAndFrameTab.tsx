@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { PillMenu, ScrubSlider, Section, ToggleRow, signed, useSectionState } from '../../../controls/controls';
 import { HelpTip } from '../../../controls/HelpTip';
 import { INSTANT_PAPER_GROUPS, instantFrameFamily } from '@shared/instantFrame';
+import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
 import { usePaperStyles } from '../../../state/borders';
 import { tz } from '../../../i18n';
 import {
@@ -72,6 +73,10 @@ function LocalAdjustmentsSection() {
   const overlaySupported = useSession((s) => s.hello?.methods?.includes('mask_preview'));
   const overlay = useSession((s) => s.maskOverlay);
   const overlayMode = useSession((s) => s.maskOverlayMode);
+  // Opacity, monochrome and the range restrictions live in the PV2
+  // single-source shader; an encoded (PV1) render keeps its previous pixels and
+  // ignores them, so the panel does not offer them there.
+  const linearPipeline = useSession((s) => renderProcessVersion(s.sidecar, s.hello?.process_versions ?? legacyProcessVersions) >= 2);
   const selected = layers.find((l) => l.id === selectedId) ?? layers[0];
 
   const update = (patch: Partial<LocalAdjustment>) => {
@@ -347,6 +352,28 @@ function LocalAdjustmentsSection() {
                 />
               )}
               <ToggleRow label={tz('Invert mask', '反转蒙版')} on={selected.invert} onChange={(v) => { update({ invert: v }); commitAdjustments(); }} testId="local-invert" />
+              {linearPipeline && (
+                <>
+                  <ScrubSlider label={tz('Mask strength', '蒙版强度')} value={(selected.opacity ?? 1) * 100} range={[0, 100]} snap={5}
+                    format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ opacity: v / 100 })} onCommit={commitAdjustments} testId="local-opacity" />
+                  <ScrubSlider label={tz('Black & white', '局部黑白')} value={selected.grayscale ?? 0} range={[0, 100]} snap={5}
+                    format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ grayscale: v })} onCommit={commitAdjustments} testId="local-grayscale" />
+                  {/* The luma window is measured in the shader's own units:
+                      log2(Y / midGrey) mapped through [-6, +4] stops. */}
+                  <ScrubSlider label={tz('Luminance from', '亮度下限')} value={(selected.lumaLow ?? -0.25) * 100} range={[0, 100]} snap={5}
+                    format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ lumaLow: v / 100 })} onCommit={commitAdjustments} testId="local-luma-low" />
+                  <ScrubSlider label={tz('Luminance to', '亮度上限')} value={(selected.lumaHigh ?? 1.25) * 100} range={[0, 100]} snap={5}
+                    format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ lumaHigh: v / 100 })} onCommit={commitAdjustments} testId="local-luma-high" />
+                  <ScrubSlider label={tz('Luminance feather', '亮度过渡')} value={(selected.lumaFeather ?? 0) * 100} range={[0, 50]} snap={5}
+                    format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ lumaFeather: v / 100 })} onCommit={commitAdjustments} testId="local-luma-feather" />
+                  <ScrubSlider label={tz('Colour range', '颜色范围')} value={selected.colorTolerance ?? 0} range={[0, 180]} snap={5}
+                    format={(v) => (v === 0 ? tz('off', '关') : `${Math.round(v)}°`)} onChange={(v) => update({ colorTolerance: v })} onCommit={commitAdjustments} testId="local-color-tolerance" />
+                  <ScrubSlider label={tz('Colour hue', '颜色色相')} value={selected.colorHue ?? 0} range={[0, 360]} snap={5}
+                    format={(v) => `${Math.round(v)}°`} onChange={(v) => update({ colorHue: v })} onCommit={commitAdjustments} testId="local-color-hue" />
+                  <ScrubSlider label={tz('Colour saturation floor', '颜色饱和度下限')} value={(selected.colorSaturation ?? 0) * 100} range={[0, 100]} snap={5}
+                    format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ colorSaturation: v / 100 })} onCommit={commitAdjustments} testId="local-color-saturation" />
+                </>
+              )}
               {selected.kind === 'linear' && (
                 <>
                   <ScrubSlider label={tz('Start X', '起点 X')} value={selected.x0} range={[-0.2, 1.2]} snap={0.01} format={pct} onChange={(v) => update({ x0: v })} onCommit={commitAdjustments} testId="local-x0" />

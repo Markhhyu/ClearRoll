@@ -6,7 +6,8 @@ const width = 23;
 const height = 19;
 const pixelCount = width * height;
 const tolerance = 1e-4;
-const layerStride = 24;
+// Must match `layerStride` in engine/src/shaders/shared/layer2_linear.slang.
+const layerStride = 32;
 const pixels = Float32Array.from({ length: pixelCount * 3 }, (_, i) => ((i % 71) - 25) / 16);
 const curves = Float32Array.from({ length: 5 * 256 }, (_, i) => {
   const x = (i % 256) / 255;
@@ -30,6 +31,16 @@ function makeLayer(kind, mixed) {
     values.set([0.2, 10, -15, 20, 15, 10, -10], 14);
     values[21] = 0.8;
     values[22] = 0.6;
+    // WP-3C: 75 % strength, 40 % monochrome, a mid-tone luma window and a
+    // 90-degree hue band around 120 degrees.
+    values[23] = 0.75;
+    values[24] = 0.4;
+    values[25] = 0.35;
+    values[26] = 0.9;
+    values[27] = 0.15;
+    values[28] = 120;
+    values[29] = 90;
+    values[30] = 0.2;
   }
   return Array.from(words);
 }
