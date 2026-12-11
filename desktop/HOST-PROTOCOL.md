@@ -123,7 +123,7 @@ path for comparisons. Setting it to `1.2` requires the modern path to initialize
 | `configure_ai_runtime` | `{ep_preference?, idle_timeout_secs?, device_id?, intra_threads?, smart_worker_path?, smart_cli_path?, smart_model_path?}` | `{ai: <AiRuntimeStatus>}` — configure ONNX Runtime execution provider and smart removal worker |
 | `ai_runtime_status` | `{}` | `<AiRuntimeStatus>` — live ORT providers, per-task model status, and smart worker state |
 | `ai_unload` | `{task?}` | `{unloaded, ai: <AiRuntimeStatus>}` — unload one or all idle/resident AI sessions |
-| `retouch_apply` | `{session, op, ops?, progress_id?}` | `{op_id, bbox, backend_used, elapsed_ms, cache_hit, applied_count}` — run non-destructive pre-film object removal and cache patch |
+| `retouch_apply` | `{session, op, ops?, progress_id?}` | `{op_id, bbox, backend_used, elapsed_ms, cache_hit, applied_count}` — run non-destructive pre-film object removal and cache patch. Smart removal reports `sd-worker:ggml-vulkan` for in-memory inference or `sd-worker:sd-cli` for a legacy pack. |
 | `retouch_sync` | `{session, ops, progress_id?}` | `{applied_count, cache_hits, elapsed_ms}` — synchronize a session's active retouch stack (reusing bounded disk patch cache) |
 
 ### Zero-copy shared-memory pixel transport (`_shm`)

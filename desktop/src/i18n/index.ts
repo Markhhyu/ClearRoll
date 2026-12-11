@@ -1,12 +1,13 @@
-// The English and simplified Chinese JSON tables define the keyed strings.
-// tz() serves existing inline translations in both languages.
+// English and simplified Chinese messages are maintained in assets/i18n.
 
 import i18next from 'i18next';
 import { initReactI18next, useTranslation } from 'react-i18next';
 import en from '../../../assets/i18n/en.json';
 import zh from '../../../assets/i18n/zh-Hans.json';
 
-export type StringKey = keyof typeof en;
+import type { StringKey } from '@shared/translationKeys';
+
+export type { StringKey } from '@shared/translationKeys';
 export type LanguageSetting = 'system' | 'english' | 'simplifiedChinese';
 
 export function resolveLanguage(setting: LanguageSetting, navigatorLanguages: readonly string[]): 'en' | 'zh-Hans' {
@@ -31,15 +32,23 @@ export function setLanguage(setting: LanguageSetting) {
   document.documentElement.lang = lng;
 }
 
-export const t = (key: StringKey): string => i18next.t(key);
-export const tz = (english: string, chinese: string): string =>
-  i18next.language === 'zh-Hans' && chinese ? chinese : english;
+export function t(key: StringKey, values?: Record<string, unknown>): string {
+  if (!values) return i18next.t(key);
+  const replace = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, String(value)]));
+  return i18next.t(key, { replace });
+}
 export const isChinese = () => i18next.language === 'zh-Hans';
 
-/** Re-render on a language change; returns the two lookups. */
+/** Built-in names use keys; installed content packs supply their own text. */
+export function localizedName(name: StringKey | { en: string; zh: string }): string {
+  if (typeof name === 'string') return t(name);
+  return isChinese() && name.zh ? name.zh : name.en;
+}
+
+/** Re-render on a language change. */
 export function useI18n() {
   const { i18n } = useTranslation();
-  return { t, tz, lang: i18n.language };
+  return { t, lang: i18n.language };
 }
 
 export default i18next;

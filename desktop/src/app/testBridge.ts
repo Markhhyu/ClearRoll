@@ -7,6 +7,7 @@
 // analytics, and Tauri/host log tails so automated verification can drive and
 // inspect ClearRoll end-to-end without touching real user data.
 
+import en from '../../../assets/i18n/en.json';
 import { curveTables, type Adjustments } from '@shared/adjustments';
 import type { ColorLabel, Flag, LibraryFilters, Rating, ShootingMetadata, SortSetting } from '@shared/catalog';
 import type { ImportFormat } from '@shared/fileTypes';
@@ -1227,7 +1228,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
         name: p.name,
         ...(p.pack ? { pack: { ...p.pack } } : {}),
       }));
-      const builtin = BUILTIN_FILM_PRESETS.map((b) => ({ id: b.id, name: b.nameEn }));
+      const builtin = BUILTIN_FILM_PRESETS.map((b) => ({ id: b.id, name: en[b.name] }));
       return { user, builtin };
     },
     savePreset: (name) => saveCurrentPreset(name),

@@ -26,7 +26,7 @@ import {
 const EMPTY_OPS: RetouchOp[] = [];
 
 export function RetouchSection() {
-  const { tz } = useI18n();
+  const { t } = useI18n();
   const pair = useSession((s) => !!s.pair);
   const canRetouch = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && !s.pair);
   const ops = useSession((s) => s.sidecar.retouch) ?? EMPTY_OPS;
@@ -52,19 +52,16 @@ export function RetouchSection() {
   return (
     <Section
       id="retouch"
-      title={tz('Object Removal · Retouch', '涂抹消除 · 物体移除')}
-      help={tz(
-        'Non-destructive AI object removal runs linearly before film simulation so removed areas receive authentic film colour and grain, while pixels outside your strokes stay bit-identical.',
-        '非破坏性 AI 消除会在胶片模拟之前运行：消除区域自动融入胶片色彩与颗粒，且涂抹范围外 100% 保留原图画质，随时可开关与撤销。',
-      )}
+      title={t('retouchSection.objectRemovalRetouch')}
+      help={t('retouchSection.nonDestructiveAiObjectRemovalRunsLinearly')}
       trailing={ops.length > 0 ? String(ops.filter((o) => o.enabled).length) : undefined}
       onReset={() => { void clearAllRetouchOps(); }}
-      resetHelp={tz('Remove all retouch edits', '清除全部消除记录')}
+      resetHelp={t('retouchSection.removeAllRetouchEdits')}
       resetEnabled={ops.length > 0 && !busy}
     >
       {pair ? (
         <p className="caption" data-testid="retouch-pair-hint">
-          {tz('Object removal is available for single photos only.', '涂抹消除仅支持单张照片，请在单张原图上使用。')}
+          {t('retouchSection.objectRemovalIsAvailableForSinglePhotos')}
         </p>
       ) : (
         <>
@@ -78,7 +75,7 @@ export function RetouchSection() {
               disabled={busy}
               onClick={() => updateRetouchDraft({ mode: 'fast' })}
             >
-              {tz('Fast erase', '快速移除')}
+              {t('retouchOverlay.fastErase')}
             </button>
             <button
               type="button"
@@ -87,10 +84,10 @@ export function RetouchSection() {
               className={draft.mode === 'smart' ? 'on' : ''}
               data-testid="retouch-mode-smart"
               disabled={busy}
-              title={tz('Generative complex removal (crowds, shadows)', '复杂场景生成移除（人群/大垃圾堆/去阴影）')}
+              title={t('retouchSection.generativeComplexRemovalCrowdsShadows')}
               onClick={() => updateRetouchDraft({ mode: 'smart' })}
             >
-              {tz('Smart erase', '智能移除')}
+              {t('retouchOverlay.smartErase')}
             </button>
           </div>
 
@@ -105,13 +102,10 @@ export function RetouchSection() {
                   setPages({ settingsOpen: true, packsAutoCheck: true });
                 }}
               >
-                {tz('Install removal model', '安装消除模型包')}
+                {t('retouchSection.installRemovalModel')}
               </button>
               <HelpTip
-                text={tz(
-                  'Big-LaMa FP16 (~100 MB) runs locally on your GPU without hallucinating extra objects.',
-                  'Big-LaMa FP16（约 100 MB）可在本机显卡毫秒级运行，不会额外脑补无关物体。',
-                )}
+                text={t('retouchSection.bigLamaFp16100MbRunsLocally')}
               />
             </div>
           )}
@@ -127,13 +121,10 @@ export function RetouchSection() {
                   setPages({ settingsOpen: true });
                 }}
               >
-                {tz('Configure smart engine', '配置智能引擎')}
+                {t('retouchSection.configureSmartEngine')}
               </button>
               <HelpTip
-                text={tz(
-                  'Install an inpaint-smart GGUF model pack or set your local sd-cli + GGUF model path in Settings → Rendering.',
-                  '在「设置 → 渲染」配置本地 sd-cli 与 GGUF/safetensors 权重，或在「插件包」安装智能移除模型包。',
-                )}
+                text={t('retouchSection.installAnInpaintSmartGgufModelPack')}
               />
             </div>
           )}
@@ -147,7 +138,7 @@ export function RetouchSection() {
               disabled={!canRetouch || busy}
               onClick={() => setRetouchActive(!active)}
             >
-              {active ? tz('Exit brush', '退出涂抹') : tz('Paint to remove', '开始涂抹')}
+              {active ? t('retouchSection.exitBrush') : t('retouchSection.paintToRemove')}
             </button>
             <button
               type="button"
@@ -157,19 +148,16 @@ export function RetouchSection() {
               onClick={() => { void applyRetouchDraft(); }}
             >
               {busy
-                ? (draft.mode === 'smart' ? tz('Smart removing…', '智能消除中…') : tz('Fast removing…', '快速消除中…'))
+                ? (draft.mode === 'smart' ? t('retouchSection.smartRemoving') : t('retouchSection.fastRemoving'))
                 : (draft.mode === 'smart'
-                    ? tz(`Apply Smart (${positiveStrokes})`, `应用智能消除 (${positiveStrokes})`)
-                    : tz(`Apply Fast (${positiveStrokes})`, `应用快速消除 (${positiveStrokes})`))}
+                    ? t('retouchSection.applySmart', { positiveStrokes })
+                    : t('retouchSection.applyFast', { positiveStrokes }))}
             </button>
           </div>
 
           {active && !noFilm && gateNoFilm && (
             <p className="caption" data-testid="retouch-nofilm-hint" style={{ marginBottom: 6 }}>
-              {tz(
-                'Film simulation is temporarily bypassed while retouching; exit brush to restore your film look.',
-                '涂抹消除期间已自动暂时关闭胶片效果，退出涂抹后自动恢复胶片模拟。',
-              )}
+              {t('retouchSection.filmSimulationIsTemporarilyBypassedWhileRetouching')}
             </p>
           )}
 
@@ -177,7 +165,7 @@ export function RetouchSection() {
             <div className="local-add-row" data-testid="retouch-progress-row" style={{ marginBottom: 6, alignItems: 'center', gap: 6 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="caption" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {progress?.stage || tz('Removing…', '正在移除…')} {progress ? `${Math.round(progress.fraction * 100)}%` : ''}
+                  {progress?.stage || t('retouchSection.removing')} {progress ? `${Math.round(progress.fraction * 100)}%` : ''}
                 </div>
                 <div style={{ height: 4, background: 'var(--bg-subtle, rgba(255,255,255,0.12))', borderRadius: 2, overflow: 'hidden', marginTop: 2 }}>
                   <div style={{ width: `${Math.round((progress?.fraction ?? 0) * 100)}%`, height: '100%', background: 'var(--accent, #3b82f6)' }} />
@@ -189,7 +177,7 @@ export function RetouchSection() {
                 data-testid="retouch-cancel"
                 onClick={() => { void cancelRetouch(); }}
               >
-                {tz('Cancel', '取消')}
+                {t('canvas.cancel')}
               </button>
             </div>
           )}
@@ -202,7 +190,7 @@ export function RetouchSection() {
               disabled={busy || draft.strokes.length === 0}
               onClick={() => undoRetouchDraftStroke()}
             >
-              {tz('Undo stroke', '撤销一笔')}
+              {t('retouchSection.undoStroke')}
             </button>
             <button
               type="button"
@@ -211,12 +199,12 @@ export function RetouchSection() {
               disabled={busy || draft.strokes.length === 0}
               onClick={() => clearRetouchDraft()}
             >
-              {tz('Clear strokes', '清空草稿')}
+              {t('retouchSection.clearStrokes')}
             </button>
           </div>
 
           <ScrubSlider
-            label={tz('Brush size', '笔刷大小')}
+            label={t('retouchSection.brushSize')}
             value={draft.radius}
             range={[0.005, 0.2]}
             zero={0.03}
@@ -227,7 +215,7 @@ export function RetouchSection() {
             testId="retouch-radius"
           />
           <ScrubSlider
-            label={tz('Feather', '边缘羽化')}
+            label={t('retouchSection.feather')}
             value={draft.feather}
             range={[0, 1]}
             zero={0.25}
@@ -239,21 +227,21 @@ export function RetouchSection() {
           />
           <ToggleRow
             on={draft.erase}
-            label={tz('Eraser (subtract stroke)', '橡皮擦（减去涂抹）')}
+            label={t('retouchSection.eraserSubtractStroke')}
             disabled={busy}
             onChange={(on) => updateRetouchDraft({ erase: on })}
             testId="retouch-erase"
           />
           <ToggleRow
             on={draft.protectSubject}
-            label={tz('Protect subject edges', '保护主体边缘')}
+            label={t('retouchSection.protectSubjectEdges')}
             disabled={busy}
             onChange={(on) => updateRetouchDraft({ protectSubject: on })}
             testId="retouch-protect-subject"
           />
           {!segInstalled && (
             <p className="caption">
-              {tz('Install the subject model pack for smarter edge protection.', '安装主体分割模型包后可更好保护人物边缘。')}
+              {t('retouchSection.installTheSubjectModelPackForSmarter')}
             </p>
           )}
 
@@ -277,7 +265,7 @@ export function RetouchSection() {
                     type="button"
                     className="icon-btn"
                     data-testid={`retouch-op-toggle-${op.id}`}
-                    title={op.enabled ? tz('Hide this removal', '暂时关闭对比') : tz('Enable this removal', '重新启用')}
+                    title={op.enabled ? t('retouchSection.hideThisRemoval') : t('retouchSection.enableThisRemoval')}
                     disabled={busy}
                     onClick={() => { void toggleRetouchOp(op.id); }}
                     style={{ width: 20, height: 18 }}
@@ -285,14 +273,14 @@ export function RetouchSection() {
                     {op.enabled ? '👁' : '○'}
                   </button>
                   <span className="local-chip-label">
-                    {`#${index + 1} ${op.mode === 'smart' ? tz('Smart', '智能') : tz('Fast', '快速')} (${op.strokes.filter((s) => !s.erase).length})`}
+                    {`#${index + 1} ${op.mode === 'smart' ? t('retouchSection.smart') : t('retouchSection.fast')} (${op.strokes.filter((s) => !s.erase).length})`}
                   </span>
                   {op.mode === 'smart' && (
                     <button
                       type="button"
                       className="icon-btn"
                       data-testid={`retouch-op-regen-${op.id}`}
-                      title={tz('Try a different fill (new seed)', '换一个生成结果（新随机种子）')}
+                      title={t('retouchSection.tryADifferentFillNewSeed')}
                       disabled={busy}
                       onClick={() => { void regenerateRetouchOp(op.id); }}
                       style={{ width: 20, height: 18 }}
@@ -303,7 +291,7 @@ export function RetouchSection() {
                   <span
                     className="local-chip-remove"
                     data-testid={`retouch-op-delete-${op.id}`}
-                    title={tz('Delete', '删除')}
+                    title={t('presetSection.delete')}
                     onClick={() => { if (!busy) void deleteRetouchOp(op.id); }}
                   >✕</span>
                 </div>

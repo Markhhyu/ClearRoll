@@ -5,7 +5,7 @@ import { type ClipboardGroup, type SettingsClip, DEFAULT_CLIPBOARD_GROUPS, apply
 import { jsonEqual } from '@shared/params';
 import { canSaveSidecar, decodeSidecar, encodeSidecar, type PackRef, type Sidecar } from '@shared/sidecar';
 import { type HalfFramePair } from '@shared/pair';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { baseName, platform } from '../platform';
 
 export interface ClipboardState {
@@ -68,7 +68,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
       const sourceName = baseName(s.selection);
       set({
         clipboard: { groups: s.clipboardGroups, settings: s.sidecar, sourceName },
-        status: tz(`Copied ${s.clipboardGroups.length} groups from ${sourceName}.`, `已从 ${sourceName} 拷贝 ${s.clipboardGroups.length} 组设置。`),
+        status: t('clipboard.copiedGroups', { groups: s.clipboardGroups.length, sourceName }),
       } as Partial<S>);
     },
 
@@ -99,8 +99,8 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
       }
       set({
         status: written === 0
-          ? tz('Nothing to paste — the frames already have these settings.', '无需粘贴——这些照片已经是这些设置。')
-          : tz(`Pasted ${clip.groups.length} groups onto ${written} frames.`, `已将 ${clip.groups.length} 组设置粘贴到 ${written} 张照片。`),
+          ? t('clipboard.nothingToPasteTheFramesAlreadyHave')
+          : t('clipboard.pastedGroupsOntoFrames', { value: clip.groups.length, written }),
       } as Partial<S>);
     },
 
@@ -110,7 +110,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
       const clip = { groups, settings: s.sidecar, sourceName: baseName(s.selection) };
       let written = 0;
       for (const p of s.picked) if (p !== s.selection && (await pasteOffline(clip, p))) written++;
-      set({ status: tz(`Synced to ${written} frames.`, `已同步到 ${written} 张照片。`) } as Partial<S>);
+      set({ status: t('clipboard.syncedToFrames', { written }) } as Partial<S>);
     },
   };
 }

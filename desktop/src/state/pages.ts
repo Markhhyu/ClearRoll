@@ -1,7 +1,7 @@
 // Modal page flags and their preview-scheduling boundary. Keep the editor's
 // export/pair guard with the transition, not in any one calling button.
 
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import type { ClipboardState } from './clipboard';
 
 export interface PagesState {
@@ -39,7 +39,7 @@ interface PageActionsDeps {
 
 export function applyPagePatch(patch: PagePatch, deps: PageActionsDeps): void {
   if (patch.exportOpen && !deps.pairComplete()) {
-    deps.set({ status: tz('Fill both frames before exporting this pair.', '请先在两格中都放入照片，再导出拼接。') });
+    deps.set({ status: t('pages.fillBothFramesBeforeExportingThisPair') });
     return;
   }
   deps.set(patch);

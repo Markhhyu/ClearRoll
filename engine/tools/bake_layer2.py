@@ -60,7 +60,7 @@ def scalar_storage_glsl(source):
     return source.replace("atan(bb, a)", "atan2(bb, a)")
 
 
-def bake(compiler, check):
+def bake(compiler, check, *, vulkan_dir=None):
     version = subprocess.run([compiler, "-version"], capture_output=True, text=True, check=True)
     if (version.stdout + version.stderr).strip() != SLANG_VERSION:
         raise SystemExit(f"bake_layer2 requires slangc {SLANG_VERSION}")
@@ -73,10 +73,15 @@ def bake(compiler, check):
             version_line, separator, body = glsl.partition("\n")
             if not separator or not version_line.startswith("#version "):
                 raise SystemExit(f"{name}: missing GLSL version directive")
-            write_generated(SHADERS / "vulkan" / f"{name}.comp", body, source, check, version_line + "\n")
+            native_dir = vulkan_dir if vulkan_dir is not None else SHADERS / "vulkan"
+            write_generated(native_dir / f"{name}.comp", body, source, check, version_line + "\n")
+            if vulkan_dir is not None:
+                continue
             output = f"{name}.wgsl"
             wgsl = compile_shader(compiler, SOURCE, temporary / output, "wgsl", defines)
             write_generated(WEBGPU / output, wgsl, source, check)
+        if vulkan_dir is not None:
+            return
         for name, (filename, defines) in WEBGPU_GLSL.items():
             original = (SHADERS / "vulkan" / filename).read_text(encoding="utf-8")
             portable = temporary / f"{name}.comp"

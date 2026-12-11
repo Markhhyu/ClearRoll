@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PreviewQueue } from '../state/previewQueue';
 import { PreviewBuildStatus } from './PreviewBuildStatus';
 
-vi.mock('../i18n', () => ({ useI18n: () => ({ tz: (en: string) => en }) }));
 let root: Root, div: HTMLDivElement;
 const queues: PreviewQueue[] = [];
 beforeEach(() => {

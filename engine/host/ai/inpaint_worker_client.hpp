@@ -78,6 +78,7 @@ private:
 
     mutable std::mutex mutex_;
     std::string worker_exe_path_;
+    std::string running_model_path_;
     std::string default_model_path_;
     std::string default_cli_path_;
     std::string status_ = "not configured";

@@ -37,7 +37,6 @@ check "shared runtime licence" "assets/Licenses/Profiles-and-LUTs-CC-BY-SA-4.0.t
 check "shared Cineon LUT" "assets/DI/SpektraLab DI view, Cineon to ProPhoto RGB.cube" $'frontend=false\nsafety_net=true'
 check "shared translations" "assets/i18n/zh-Hans.json" $'frontend=true\nsafety_net=false'
 check "shared icon art" "assets/icons/Assets/1.background.svg" $'frontend=false\nsafety_net=true'
-check "windows ui only" "windows_UI/CMakeLists.txt" $'frontend=false\nsafety_net=false'
 check "empty" "" $'frontend=false\nsafety_net=false'
 
 if [[ "$fail" -ne 0 ]]; then

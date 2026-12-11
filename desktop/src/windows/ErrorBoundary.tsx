@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { platform } from '../platform';
 import { recordRuntimeError } from '../state/telemetry';
 
@@ -44,20 +44,20 @@ export class ErrorBoundary extends Component<Props, State> {
         }}
       >
         <h2 style={{ margin: 0, fontSize: 16 }}>
-          {tz('ClearRoll ran into an unexpected interface error.', 'ClearRoll 遇到了意外的界面错误。')}
+          {t('errorBoundary.clearrollRanIntoAnUnexpectedInterfaceError')}
         </h2>
         <p style={{ margin: 0, opacity: 0.75, maxWidth: 520, fontSize: 13 }}>
           {this.state.error.message || String(this.state.error)}
         </p>
         <p style={{ margin: 0, opacity: 0.6, maxWidth: 520, fontSize: 12 }}>
-          {tz('The error details were written to the application log. Reloading restores the window without touching your photographs.', '错误详情已写入应用日志。重新加载窗口不会影响你的原图文件。')}
+          {t('errorBoundary.theErrorDetailsWereWrittenToThe')}
         </p>
         <button
           className="btn"
           onClick={() => window.location.reload()}
           style={{ marginTop: 4 }}
         >
-          {tz('Reload window', '重新加载窗口')}
+          {t('errorBoundary.reloadWindow')}
         </button>
       </div>
     );

@@ -13,7 +13,6 @@ vi.mock('../platform', () => ({ platform: () => ({
   diagnosticsSaveBundle: (path: string, summary: unknown, includePaths: boolean) => mocks.invoke('diagnostics_save_bundle', { path, summary, includePaths }),
   diagnosticsClearLogs: () => mocks.invoke('diagnostics_clear_logs'),
 }) }));
-vi.mock('../i18n', () => ({ tz: (s: string) => s }));
 vi.mock('../controls/controls', () => ({
   ToggleRow: (p: { label: string; disabled: boolean; on: boolean; onChange: (v: boolean) => void }) => <button disabled={p.disabled} onClick={() => p.onChange(!p.on)}>{p.label}</button>,
   PillMenu: () => <div />,

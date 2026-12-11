@@ -6,7 +6,7 @@
 
 import { webviewOwnsMenuKeys } from './keys';
 import { createAction, createMenu, createSeparator, createSubmenu, type ActionHandle, type MenuEntry, type MenuHandle, type SubmenuHandle } from '../platform/menu';
-import { t, tz } from '../i18n';
+import { t } from '../i18n';
 import { openDialog, openExport, openFilesDialog, restartHost, revealSettings } from './actions';
 import {
   setAdjustments,
@@ -125,8 +125,8 @@ const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.
 const recentSubmenu = async (): Promise<Pick<Installed, 'recent' | 'folders' | 'shown'>> => {
   const shown = settingsStore.getState().recentFolders;
   const folders = await Promise.all(shown.map(folderEntry));
-  const tail = [await sep(), await item(tz('Clear Menu', '清除列表'), forgetRecentFolders)];
-  const recent = await submenu(tz('Open Recent', '最近打开'), [...folders, ...tail]);
+  const tail = [await sep(), await item(t('topBar.clearMenu'), forgetRecentFolders)];
+  const recent = await submenu(t('topBar.openRecent'), [...folders, ...tail]);
   await recent.setEnabled(shown.length > 0);
   return { recent, folders, shown };
 };
@@ -155,38 +155,38 @@ async function applyRecent(): Promise<void> {
 async function rebuild(): Promise<void> {
   made = [];
   const { recent, folders, shown } = await recentSubmenu();
-  const file = await submenu(tz('&File', '文件(&F)'), [
-    await item(tz('Open Folder…', '打开文件夹…'), () => void openDialog(), 'CmdOrCtrl+O'),
-    await item(tz('Open Photographs…', '打开照片…'), () => void openFilesDialog(), 'CmdOrCtrl+Shift+O'),
-    await item(tz('Library…', '图库…'), () => setLibraryOpen(true), 'CmdOrCtrl+Shift+L'),
+  const file = await submenu(t('menus.file'), [
+    await item(t('menus.openFolder'), () => void openDialog(), 'CmdOrCtrl+O'),
+    await item(t('menus.openPhotographs'), () => void openFilesDialog(), 'CmdOrCtrl+Shift+O'),
+    await item(t('menus.library'), () => setLibraryOpen(true), 'CmdOrCtrl+Shift+L'),
     recent,
-    await item(tz('Export…', '导出…'), openExport, 'CmdOrCtrl+E'),
+    await item(t('menus.export'), openExport, 'CmdOrCtrl+E'),
     await sep(),
-    await item(tz('Settings…', '设置…'), () => setPages({ settingsOpen: true }), 'CmdOrCtrl+,'),
+    await item(t('menus.settings'), () => setPages({ settingsOpen: true }), 'CmdOrCtrl+,'),
     await sep(),
-    await item(tz('Quit', '退出'), () => void platform().closeWindow(), 'CmdOrCtrl+Q'),
+    await item(t('menus.quit'), () => void platform().closeWindow(), 'CmdOrCtrl+Q'),
   ]);
-  const edit = await submenu(tz('&Edit', '编辑(&E)'), [
-    await item(tz('Undo', '撤销'), undo, 'CmdOrCtrl+Z'),
-    await item(tz('Redo', '重做'), redo, 'CmdOrCtrl+Shift+Z'),
-    await item(tz('History…', '历史记录…'), () => setPages({ historyOpen: true }), 'CmdOrCtrl+H'),
+  const edit = await submenu(t('menus.edit'), [
+    await item(t('menus.undo'), undo, 'CmdOrCtrl+Z'),
+    await item(t('menus.redo'), redo, 'CmdOrCtrl+Shift+Z'),
+    await item(t('menus.history'), () => setPages({ historyOpen: true }), 'CmdOrCtrl+H'),
     await sep(),
-    await item(tz('Copy Settings', '拷贝设置'), copySettings, 'CmdOrCtrl+Shift+C'),
-    await item(tz('Paste Settings', '粘贴设置'), () => void pasteSettings(), 'CmdOrCtrl+Shift+V'),
+    await item(t('menus.copySettings'), copySettings, 'CmdOrCtrl+Shift+C'),
+    await item(t('menus.pasteSettings'), () => void pasteSettings(), 'CmdOrCtrl+Shift+V'),
     await sep(),
-    await item(tz('Select All Photos', '选择全部照片'), selectAllFrames, 'CmdOrCtrl+A'),
-    await item(tz('Sync Settings', '同步设置'), () => void syncSettings()),
+    await item(t('menus.selectAllPhotos'), selectAllFrames, 'CmdOrCtrl+A'),
+    await item(t('menus.syncSettings'), () => void syncSettings()),
   ]);
-  const view = await submenu(tz('&View', '显示(&V)'), [
-    await item(tz('Zoom In', '放大'), () => zoomStep(1, currentFitZoom), 'CmdOrCtrl+='),
-    await item(tz('Zoom Out', '缩小'), () => zoomStep(-1, currentFitZoom), 'CmdOrCtrl+-'),
-    await item(tz('Zoom to Fit  ( , )', '适合窗口  ( , )'), zoomToFit, 'CmdOrCtrl+0'),
-    await item(tz('Zoom to 100 %  ( . )', '缩放到 100 %  ( . )'), () => zoomTo(1)),
-    await item(tz('Cycle Lights Out  (L)', '切换关灯审片（L）'), cycleReviewLights),
-    await item(tz('Toggle Clipping Warnings  (J)', '切换高光与阴影裁切警示（J）'), toggleClippingWarnings),
+  const view = await submenu(t('menus.view'), [
+    await item(t('menus.zoomIn'), () => zoomStep(1, currentFitZoom), 'CmdOrCtrl+='),
+    await item(t('menus.zoomOut'), () => zoomStep(-1, currentFitZoom), 'CmdOrCtrl+-'),
+    await item(t('menus.zoomToFit'), zoomToFit, 'CmdOrCtrl+0'),
+    await item(t('menus.zoomTo100'), () => zoomTo(1)),
+    await item(t('menus.cycleLightsOutL'), cycleReviewLights),
+    await item(t('menus.toggleClippingWarningsJ'), toggleClippingWarnings),
     await sep(),
     await item(
-      tz('Toggle Side Panels', '显示/隐藏侧栏'),
+      t('menus.toggleSidePanels'),
       () => {
         const s = settingsStore.getState();
         const c = !(s.leftCollapsed && s.rightCollapsed);
@@ -195,50 +195,50 @@ async function rebuild(): Promise<void> {
       },
       'CmdOrCtrl+B',
     ),
-    await item(tz('Toggle Filmstrip', '显示/隐藏胶片条'), () => settingsStore.getState().set('filmstripCollapsed', !settingsStore.getState().filmstripCollapsed), 'CmdOrCtrl+Shift+F'),
-    await item(tz('Full Screen', '全屏'), () => void platform().toggleFullscreen(), 'F11'),
+    await item(t('menus.toggleFilmstrip'), () => settingsStore.getState().set('filmstripCollapsed', !settingsStore.getState().filmstripCollapsed), 'CmdOrCtrl+Shift+F'),
+    await item(t('menus.fullScreen'), () => void platform().toggleFullscreen(), 'F11'),
     await sep(),
     await item(
-      tz('Bypass / Restore Adjustments', '停用 / 恢复调整'),
+      t('menus.bypassRestoreAdjustments'),
       () => {
         setAdjustments((a) => ({ ...a, enabled: !a.enabled }));
       },
       'CmdOrCtrl+Shift+B',
     ),
-    await item(tz('Before / After  (Y)', '前后对比  (Y)'), toggleCompare),
+    await item(t('menus.beforeAfterY'), toggleCompare),
     await sep(),
-    await item(tz('Restart Render Service', '重启渲染服务'), () => void restartHost(), 'CmdOrCtrl+Alt+R'),
+    await item(t('menus.restartRenderService'), () => void restartHost(), 'CmdOrCtrl+Alt+R'),
   ]);
-  const frame = await submenu(tz('F&rame', '照片(&R)'), [
-    await item(tz('Previous  (←)', '上一张  (←)'), () => selectRelative(-1)),
-    await item(tz('Next  (→)', '下一张  (→)'), () => selectRelative(1)),
-    await item(tz('Remove from Roll', '从工作台移除'), () => void removeSelectedFrames()),
-    await item(tz('New Photo Pair (Half Frame)', '新建双图拼接（半格）'), () => void makePair(), 'CmdOrCtrl+J'),
+  const frame = await submenu(t('menus.fRame'), [
+    await item(t('menus.previous'), () => selectRelative(-1)),
+    await item(t('menus.next'), () => selectRelative(1)),
+    await item(t('menus.removeFromRoll'), () => void removeSelectedFrames()),
+    await item(t('menus.newPhotoPairHalfFrame'), () => void makePair(), 'CmdOrCtrl+J'),
     await sep(),
-    await item(tz('Reset Film, Paper, Camera and Enlarger', '重置胶片、相纸、相机与放大机'), resetParams),
-    await item(tz('Reset Adjustments', '重置调整'), resetAdjustments),
-    await item(tz('Reveal Settings in File Manager', '在文件管理器中显示设置'), () => void revealSettings()),
+    await item(t('menus.resetFilmPaperCameraAndEnlarger'), resetParams),
+    await item(t('menus.resetAdjustments'), resetAdjustments),
+    await item(t('menus.revealSettingsInFileManager'), () => void revealSettings()),
   ]);
-  const crop = await submenu(tz('&Frame geometry', '画幅(&C)'), [
-    await item(tz('Done cropping  (Enter)', '完成裁剪  (Enter)'), applyCrop),
-    await item(tz('Cancel cropping  (Esc)', '取消裁剪  (Esc)'), cancelCrop),
+  const crop = await submenu(t('menus.frameGeometry'), [
+    await item(t('menus.doneCroppingEnter'), applyCrop),
+    await item(t('menus.cancelCroppingEsc'), cancelCrop),
     await sep(),
-    await item(tz('Rotate Left', '向左旋转'), () => setGeometry((g) => turned(g, -1)), 'CmdOrCtrl+Alt+['),
-    await item(tz('Rotate Right', '向右旋转'), () => setGeometry((g) => turned(g, 1)), 'CmdOrCtrl+Alt+]'),
-    await item(tz('Flip Horizontally', '水平翻转'), () => setGeometry((g) => ({ ...g, flipH: !g.flipH }))),
-    await item(tz('Flip Vertically', '垂直翻转'), () => setGeometry((g) => ({ ...g, flipV: !g.flipV }))),
+    await item(t('menus.rotateLeft'), () => setGeometry((g) => turned(g, -1)), 'CmdOrCtrl+Alt+['),
+    await item(t('menus.rotateRight'), () => setGeometry((g) => turned(g, 1)), 'CmdOrCtrl+Alt+]'),
+    await item(t('leftRail.flipHorizontally'), () => setGeometry((g) => ({ ...g, flipH: !g.flipH }))),
+    await item(t('leftRail.flipVertically'), () => setGeometry((g) => ({ ...g, flipV: !g.flipV }))),
     await sep(),
-    await item(tz('Restore Original Frame', '复原为原图'), resetCropToOriginal),
+    await item(t('menus.restoreOriginalFrame'), resetCropToOriginal),
   ]);
-  const tool = await submenu(tz('&Tool', '工具(&T)'), [
-    await item(tz('Select  (V)', '选择  (V)'), () => setTool('select')),
-    await item(tz('Hand  (H)', '抓手  (H)'), () => setTool('hand')),
-    await item(tz('Crop  (C)', '裁剪  (C)'), () => setTool('crop')),
+  const tool = await submenu(t('menus.tool'), [
+    await item(t('menus.selectV'), () => setTool('select')),
+    await item(t('menus.handH'), () => setTool('hand')),
+    await item(t('menus.cropC'), () => setTool('crop')),
   ]);
-  const help = await submenu(tz('&Help', '帮助(&H)'), [
-    await item(tz('Keyboard Shortcuts…', '键盘快捷键…'), () => setPages({ shortcutsOpen: true }), 'CmdOrCtrl+/'),
-    await item(tz('About ClearRoll', '关于 ClearRoll'), () => setPages({ aboutOpen: true })),
-    await item(tz('Show Logs', '显示日志'), () => void platform().appPaths().then((p) => platform().reveal(p.logs))),
+  const help = await submenu(t('menus.help'), [
+    await item(t('menus.keyboardShortcuts'), () => setPages({ shortcutsOpen: true }), 'CmdOrCtrl+/'),
+    await item(t('menus.aboutClearroll'), () => setPages({ aboutOpen: true })),
+    await item(t('menus.showLogs'), () => void platform().appPaths().then((p) => platform().reveal(p.logs))),
   ]);
   const menu = await createMenu([file, edit, view, frame, crop, tool, help]);
   // The previous app menu comes back as one more handle; it goes with the rest.

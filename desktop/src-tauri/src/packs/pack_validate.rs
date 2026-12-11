@@ -13,7 +13,7 @@ const MAX_PROFILE: u64 = 4 * 1024 * 1024; // minilab.cpp's read_bytes limit
 const MAX_PREVIEW: u64 = 1024 * 1024;
 const MAX_PATH: usize = 180;
 
-const MODEL_RUNTIME_DLLS: [&str; 17] = [
+const MODEL_RUNTIME_DLLS: [&str; 21] = [
     "files/onnxruntime.dll",
     "files/directml.dll",
     "files/msvcp140.dll",
@@ -26,7 +26,11 @@ const MODEL_RUNTIME_DLLS: [&str; 17] = [
     "files/ggml-vulkan.dll",
     "files/ggml-cpu.dll",
     "files/ggml-cuda.dll",
+    "files/libstable-diffusion.so",
     "files/libggml.so",
+    "files/libggml-base.so",
+    "files/libggml-vulkan.so",
+    "files/libggml-cpu.so",
     "files/libwebp.dll",
     "files/libwebpdemux.dll",
     "files/libwebpmux.dll",
@@ -42,7 +46,7 @@ fn is_model_runtime_dll(path: &str) -> bool {
     }
     lower.strip_prefix("files/").is_some_and(|name| {
         !name.contains('/')
-            && name.starts_with("ggml-cpu-")
+            && (name.starts_with("ggml-cpu-") || name.starts_with("libggml-cpu-"))
             && (name.ends_with(".dll") || name.ends_with(".so"))
     })
 }

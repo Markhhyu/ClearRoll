@@ -14,7 +14,6 @@ vi.mock('../state/session', () => ({
   useSession: <T,>(selector: (state: typeof fake.state) => T) => selector(fake.state),
 }));
 vi.mock('./frameDrag', () => ({ installFrameDrag: () => () => {} }));
-vi.mock('../i18n', () => ({ t: (key: string) => key, tz: (english: string) => english }));
 vi.mock('../platform', () => ({ platform: () => ({ reveal: fake.reveal }) }));
 vi.mock('../state/library', () => ({ useLibrary: () => [] }));
 

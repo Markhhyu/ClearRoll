@@ -23,7 +23,6 @@ const SKIP_CONTENT_RE = [
   /^engine\/resources\//,
   /^engine\/resources_product\//,
   /^desktop\/agent\/licenses\//,
-  /^windows_UI\/dependencies\//,
   /^scripts\/check-hygiene\.mjs$/,
   /^scripts\/guardrails\.test\.mjs$/,
   /\.(png|jpg|jpeg|webp|ico|icns|svg|ttf|otf|woff2|bin|cube|lut3d|onnx|icc|zip|exe|dll)$/i,

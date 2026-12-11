@@ -1,6 +1,6 @@
 import { HistogramPlot } from '../canvas/HistogramPlot';
 import { useHistogram } from '../canvas/output';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { useSession } from '../state/session';
 import { settingsStore, useSettings } from '../state/settings';
 
@@ -10,7 +10,7 @@ export function OutputHistogram() {
   const histogram = useHistogram();
   if (!hasPhoto || (visible && !histogram)) return null;
 
-  const showLabel = tz('Show histogram', '显示直方图');
+  const showLabel = t('outputHistogram.showHistogram');
   return (
     <div className="rail-histogram" onKeyDown={(event) => {
       // The focused histogram button handles Enter before the crop shortcut.
