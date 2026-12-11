@@ -238,10 +238,6 @@ pub(super) fn validate_manifest(manifest: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// OS-owned exclusive lock on `Packs/.lock`: process exit or crash releases it
-/// automatically (matching `agent_files::acquire`), preventing permanent pack
-/// lockouts if the app is killed mid-install.
-
 pub(super) fn stock_id_of(path: &str) -> Option<String> {
     let rest = path.strip_prefix("files/")?;
     let stem = rest.strip_suffix(".json")?;
