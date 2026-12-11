@@ -2,9 +2,9 @@
 
 The Windows port uses the existing C++20 film/print pipeline with a Vulkan
 compute backend. It includes a native RAW-to-TIFF command-line host and a
-minimal Win32 viewer, plus a Qt Quick editor. These executables do not require Python at runtime. The
-macOS `build.sh`, Metal implementation and Xcode frontend retain their own
-build paths.
+minimal Win32 viewer. Both run without Python. The current desktop app
+uses Tauri and the same Vulkan host. The optional `build.sh` script builds
+the Metal engine for reference comparisons.
 
 The port began at `8a3187434ced21253940f84c746b94128860a2f8` and is integrated
 with the author's `Windows_Port` starting point, `61bfc49a38e92b9d7915754982de3af13245403f`.
@@ -14,7 +14,7 @@ Python film-model reference.
 
 - [Native RAW and TIFF contracts](WINDOWS_NATIVE_RAW.md)
 - [Minimal Win32 viewer](WINDOWS_DESKTOP.md)
-- [Qt Quick editor and its separate build](../windows_UI/README.md)
+- [ClearRoll Tauri desktop build and packaging](../docs/RELEASE-RUNBOOK.md)
 - [Implemented and tested feature coverage](../docs/archive/WINDOWS_FEATURE_COVERAGE.md)
 - [ProPhoto preview, parallel RAW and direct-export validation](../docs/archive/WINDOWS_WIDE_GAMUT.md)
 

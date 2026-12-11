@@ -27,8 +27,7 @@
 *.dll binary
 
 # GitHub Linguist classification:
-# Exclude the legacy UI tree and vendored third-party code from language stats.
-windows_UI/** linguist-vendored
+# Exclude vendored third-party code from language stats.
 engine/third_party/** linguist-vendored
 docs/archive/** linguist-documentation
 
