@@ -73,6 +73,14 @@ so the host can resolve each stock without ambiguity.
 
 ## Build and validation
 
+The phased Rust port can be exercised with the development entry
+`clearroll --agent-native schema`, `stocks`, `recipes`, or `mcp`. This
+entry advertises the three migrated tools. The installed wrapper continues to
+use the reference runtime through the rest of the migration. Regenerate
+`agent/native-contract.json` with `node scripts/gen-native-agent-contract.mjs`
+after changing tool descriptors or edit fields. `agent/native-parity.py`
+compares the two entry points with separate processes and isolated app data.
+
 `npm run build:agent` produces the bundled script without requiring a separately
 installed runtime. `node scripts/build-agent.mjs APP_DIRECTORY --runtime` stages
 the portable runtime, license, exact version and SHA-256 manifest. Packaging

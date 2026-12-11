@@ -16,6 +16,7 @@ pub mod pool;
 pub mod shm_ring;
 pub mod frame_cache;
 pub mod agent_files;
+pub mod agent;
 pub mod workspace;
 pub mod diagnostics;
 mod display_profile;
