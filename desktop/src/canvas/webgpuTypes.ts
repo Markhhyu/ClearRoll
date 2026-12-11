@@ -28,7 +28,7 @@ export interface GpuTextureViewLike {
 export interface GpuTextureLike {
   readonly width: number;
   readonly height: number;
-  createView(): GpuTextureViewLike;
+  createView(descriptor?: { baseMipLevel: number; mipLevelCount: number }): GpuTextureViewLike;
   destroy(): void;
 }
 
@@ -142,10 +142,12 @@ export interface GpuDeviceLike {
     size: { width: number; height: number; depthOrArrayLayers?: number };
     format: string;
     usage: number;
+    mipLevelCount?: number;
   }): GpuTextureLike;
   createSampler(descriptor: {
     magFilter: 'nearest' | 'linear';
     minFilter: 'nearest' | 'linear';
+    mipmapFilter?: 'nearest' | 'linear';
     addressModeU?: 'clamp-to-edge';
     addressModeV?: 'clamp-to-edge';
   }): GpuSamplerLike;

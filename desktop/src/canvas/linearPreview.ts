@@ -6,6 +6,7 @@ import clarityShader from './shaders/spk_clarity_grid.wgsl?raw';
 import geometryShader from './shaders/spk_view_geometry_linear.wgsl?raw';
 import resizeShader from './shaders/spk_view_resize.wgsl?raw';
 import { previewResizeTaps } from './previewResize';
+import { mipLevelCount, mipPixelCount, WebGPUMipmaps } from './webgpuMipmaps';
 import gradeShader from './shaders/spk_view_grade_linear.wgsl?raw';
 import localShader from './shaders/spk_view_local_linear.wgsl?raw';
 import {
@@ -50,6 +51,7 @@ export class LinearPreview {
   readonly allocatedBytes: number;
   private readonly settings: GpuBufferLike;
   private readonly curves: GpuBufferLike;
+  private readonly mipmaps?: WebGPUMipmaps;
   private readonly passes: Dispatch[] = [];
   private readonly buffers: GpuBufferLike[] = [];
   private curveSource: Adjustments['curves'] | undefined;
@@ -64,13 +66,15 @@ export class LinearPreview {
         final.width > device.limits.maxTextureDimension2D || final.height > device.limits.maxTextureDimension2D) {
       throw new Error('Linear preview exceeds WebGPU image limits');
     }
+    const levels = mipLevelCount(final.width, final.height);
     this.display = input.target.display;
     this.texture = device.createTexture({
       size: { width: final.width, height: final.height },
       format: 'rgba16uint',
+      mipLevelCount: levels,
       usage: GPU_TEXTURE_USAGE.STORAGE_BINDING | GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_SRC,
     });
-    let bytes = final.width * final.height * 8;
+    let bytes = mipPixelCount(final.width, final.height) * 8;
     const buffer = (value: number | ArrayBufferView) => {
       const size = typeof value === 'number' ? value : value.byteLength;
       if (!size || size % 4 || size > bufferLimit) throw new Error('Invalid linear preview buffer size');
@@ -184,7 +188,8 @@ export class LinearPreview {
         4: floats(t.constants), 5: uints([final.width * final.height, t.rows, t.columns, +t.lightness]),
         6: scratch[1 - index]!, 7: floats(transpose),
       });
-      dispatch(packShader, final, { 0: scratch[1 - index]!, 1: uints([final.width, final.height]) }, this.texture.createView());
+      dispatch(packShader, final, { 0: scratch[1 - index]!, 1: uints([final.width, final.height]) }, this.texture.createView({ baseMipLevel: 0, mipLevelCount: 1 }));
+      if (levels > 1) this.mipmaps = new WebGPUMipmaps(device, this.texture, 'rgba16uint', levels);
       this.allocatedBytes = bytes;
     } catch (error) {
       this.destroy();
@@ -229,6 +234,7 @@ export class LinearPreview {
       pass.dispatchWorkgroups(groups);
     }
     pass.end();
+    this.mipmaps?.encode(encoder);
   }
 
   /** Called by the native verification bridge after the drag measurement. */
