@@ -26,7 +26,6 @@ import {
   fullDelta,
   normalizeStockPair,
 
-  SCENE_LATITUDE_DEFAULT,
   jsonEqual,
   clamp,
 } from '@shared/params';
@@ -37,7 +36,7 @@ import { wireRetouchOps } from '@shared/retouch';
 import { createRetouchActions, RETOUCH_DRAFT_DEFAULT, RETOUCH_INITIAL, type RetouchState } from './retouch';
 import { canvasGeometryFor, edgeEffective, gateFramed, geometryInNegative, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
-  decodePair, encodePair, isPairPath, newHole, newPair, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
+  decodePair, encodePair, isPairPath, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
 import {
   type DecodeSettings, type InstantOverrides, type PackRef, type Sidecar, LINEAR_PROCESS_VERSION,
   activatePhotoVariant, canSaveSidecar, capturePhotoSnapshot, copyPhotoVariant, decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, isFutureSchemaSidecar, isKnownProcessVersion,
@@ -74,7 +73,7 @@ import { createFilmActions, type FilmActions } from './filmActions';
 import { CLIPBOARD_INITIAL, createClipboardActions, type ClipboardActions, type ClipboardState } from './clipboard';
 import { applyPagePatch, PAGES_INITIAL, type PagePatch, type PagesState } from './pages';
 import { createGeometryActions, type GeometryActions } from './geometry';
-import { createPairActions, type PairActions } from './pair';
+import { createPairController, type PairController } from './pairController';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 import { createMaskActions, MASK_INITIAL, type MaskState } from './masks';
 import { createSidecarPersistence, sidecarContent } from './sidecarPersistence';
@@ -358,10 +357,13 @@ function geometryActions(): GeometryActions {
   return geometryActionsCache;
 }
 
-let pairActionsCache: PairActions | null = null;
-function pairActions(): PairActions {
-  pairActionsCache ??= createPairActions({
+let pairActionsCache: PairController | null = null;
+function pairActions(): PairController {
+  pairActionsCache ??= createPairController({
     get, set, pushUndo, scheduleSave, resolveCurrentFilmEdge,
+    flushSave, newEditorSidecar, select, saveFrameOrder, setTool, noteError,
+    scheduleLatitudeRefresh, closeEngineSession, hostProcessVersions,
+    pairSourceSidecars, pendingPairDecodes,
     resetUndoCoalescing: () => resetUndoCoalescing(0),
     markStale: () => {
       renderScheduler.invalidate();
@@ -404,7 +406,6 @@ function historyActions(): HistoryActions {
 
 let sentParams: FilmParams | null = null;
 let sentPair: string | null = null;
-const pairHoleGeneration = { left: 0, right: 0 };
 const pendingPairDecodes = new Map<string, DecodeSettings>();
 const frameOpen = createFrameOpenLifecycle();
 let liveDisplayKey: { session: string; key: string } | null = null;
@@ -1771,63 +1772,21 @@ function derived(side: FilmSide, mm: number) {
 // -------------------------------------------------------------- half frames
 
 export function canMakePair(): boolean {
-  const s = get();
-  return !s.batchExporting && !!s.hello?.methods?.includes('open_pair') && !!s.hello?.methods?.includes('update_pair')
-    && s.frames.some((f) => !isPairPath(f.path));
+  return pairActions().canMakePair();
 }
 export async function makePair(enter = false) {
-  if (!canMakePair()) return;
-  if (!await flushSave()) return;
-  const s = get(), picked = enter && s.selection ? [s.selection] : s.frames.filter((f) => s.picked.includes(f.path) && !isPairPath(f.path)).slice(0, 2).map((f) => f.path);
-  const anchor = picked[0] ?? s.frames.find((f) => !isPairPath(f.path))?.path;
-  if (!anchor) return;
-  try {
-    const hole = async (path: string) => {
-      const raw = path === s.selection ? encodeSidecar(s.sidecar) : await platform().sidecarLoad(path);
-      const own = raw ? decodeSidecar(raw) : newEditorSidecar(path);
-      return { ...newHole(path), decode: own.decode, geometry: own.geometry };
-    };
-    const ownRaw = anchor === s.selection ? encodeSidecar(s.sidecar) : await platform().sidecarLoad(anchor);
-    const own = ownRaw ? decodeSidecar(ownRaw) : newEditorSidecar(anchor);
-    const size = anchor === s.selection ? s.nativeSize : await hostPort().probe(anchor).then((r) => ({ width: r.width, height: r.height })).catch(() => null);
-    const pair = { ...newPair(dirName(anchor)), left: picked[0] ? await hole(picked[0]) : null, right: picked[1] ? await hole(picked[1]) : null,
-      turned: size ? outputSize(own.geometry, size).width > outputSize(own.geometry, size).height : false,
-      onStrip: enter && edgeEffective(own.params.filmEdge, s.gate) };
-    const sidecar: Sidecar = { ...newSidecar(), state: 'stale', params: { ...own.params, autoExposure: false, exposureCompensationEV: 0,
-      filmFrame: FILM_FRAME_CUSTOM.id, filmSide: 'long', sideLengthMM: 24,
-      filmEdge: { ...(enter ? own.params.filmEdge : newSidecar().params.filmEdge), pair: true, format: '135_half', seeded: false },
-      dateBack: { ...own.params.dateBack, textB: '' }, sceneLatitude: { ...SCENE_LATITUDE_DEFAULT }, sceneLatitudeOther: { ...SCENE_LATITUDE_DEFAULT }, placementIsRight: false,
-    } };
-    sidecar.params = resolvePairParams(sidecar.params, pair, null, null, s.catalog);
-    const entry = await platform().pairCreate(pair.folder, encodePair(pair));
-    await platform().sidecarSave(entry.path, encodeSidecar(sidecar));
-    if (get().selection !== s.selection || get().folder !== s.folder) return;
-    const frames = [...get().frames], at = frames.findIndex((f) => f.path === anchor);
-    frames.splice(at < 0 ? frames.length : at + 1, 0, entry);
-    set({ frames, picked: [entry.path] }); saveFrameOrder();
-    await select(entry.path);
-    if (get().selection === entry.path && pair.left && !pair.right) setPairLayer('right');
-  } catch (e) { noteError(t('session.creatingHalfFramePair'), e); }
+  await pairActions().makePair(enter);
 }
 
 function adoptPairMeterReadings(requested: HalfFramePair, info: PairInfo | undefined, requestedMethod: FilmParams['autoExposureMethod']) {
-  const s = get(); if (!s.pair) return;
-  const pair = pairWithMeterReadings(s.pair, requested, info, s.sidecar.params.autoExposureMethod, requestedMethod);
-  if (pair !== s.pair) { set({ pair }); scheduleSave(); }
+  pairActions().adoptPairMeterReadings(requested, info, requestedMethod);
 }
 
 export function updatePair(fn: (pair: HalfFramePair) => HalfFramePair, opts: { step?: boolean; defer?: boolean; params?: FilmParams; coalesce?: boolean } = {}) {
   pairActions().updatePair(fn, opts);
 }
 export function setPairLayer(pairLayer: PairLayer) {
-  const s = get(); if (!s.pair || s.pairLayer === pairLayer) return;
-  if (s.tool === 'neutral') setTool('select');
-  set({ pairLayer, pairPlacing: false });
-  if (pairLayer !== 'film' && s.sidecar.params.placementIsRight !== (pairLayer === 'right')) {
-    const p = s.sidecar.params;
-    set({ sidecar: { ...s.sidecar, params: { ...p, sceneLatitude: p.sceneLatitudeOther, sceneLatitudeOther: p.sceneLatitude, placementIsRight: pairLayer === 'right' } } });
-    scheduleSave(); scheduleLatitudeRefresh(); // only the selected UI curve changes; the wire stays identical
-  }
+  pairActions().setPairLayer(pairLayer);
 }
 export function pairFocus(s = get()): PairSide | null {
   return filmPairFocus(s);
@@ -1895,90 +1854,37 @@ export function resetEnlarger() {
   filmActions().resetEnlarger();
 }
 async function writePairDecode(path: string, decode: DecodeSettings): Promise<void> {
-  // Keep each hole's original revision token. A fresh background read must
-  // not authorize this older editing snapshot to overwrite an external edit.
-  let own = pairSourceSidecars.get(path);
-  if (!own) { const raw = await platform().sidecarLoad(path); own = raw ? decodeSidecar(raw) : newEditorSidecar(path); }
-  renderProcessVersion(own, hostProcessVersions());
-  const next = { ...own, decode, state: own.state === 'processed' ? 'stale' as const : own.state };
-  await platform().sidecarSave(path, encodeSidecar(next));
-  pairSourceSidecars.set(path, next);
+  await pairActions().writePairDecode(path, decode);
 }
 async function setPairDecode(fn: (d: DecodeSettings) => DecodeSettings) {
-  const s = get(), side = pairFocus(s), hole = side ? s.pair?.[side] : null;
-  if (!hole || !side || s.batchExporting) return;
-  const next = fn(hole.decode); if (jsonEqual(next, hole.decode)) return;
-  updatePair((p) => ({ ...p, [side]: { ...p[side]!, decode: next } }), { defer: true });
-  pendingPairDecodes.set(hole.path, next);
-  await flushSave();
+  await pairActions().setPairDecode(fn);
 }
 export function setPairPlacement(side: PairSide, fn: (p: PairPlacement) => PairPlacement, defer = true, coalesce = false) {
-  updatePair((p) => p[side] ? { ...p, [side]: { ...p[side], placement: fn(p[side]!.placement) } } : p, { defer, coalesce });
+  pairActions().setPairPlacement(side, fn, defer, coalesce);
 }
 export function commitPairPlacement() {
-  if (renderScheduler.pairPending()) { renderScheduler.clearPair(); void requestPrint(); }
+  pairActions().commitPairPlacement();
 }
 export async function choosePairHole(side: PairSide) {
-  const path = (await platform().pickFiles(t('session.chooseAHalfFramePhotograph')))[0];
-  if (path) await setPairHole(side, path);
+  await pairActions().choosePairHole(side);
 }
 export function togglePairPlacing() {
-  const s = get(); if (!s.pair || s.batchExporting) return;
-  if (s.pairPlacing) {
-    set({ pairPlacing: false });
-    if (renderScheduler.pairPending()) { renderScheduler.clearPair(); void requestPrint(); }
-    return;
-  }
-  const side = pairFocus(); if (!side || s.pairInfo?.[side]?.available === false) return;
-  setPairLayer(side); set({ pairPlacing: true, tool: 'select' });
+  pairActions().togglePairPlacing();
 }
 export async function setPairHole(side: PairSide, path: string | null) {
-  const s = get(); if (!s.pair || s.batchExporting || (path && isPairPath(path))) return;
-  const generation = ++pairHoleGeneration[side];
-  try {
-    let hole = null;
-    let sourceSidecar: Sidecar | null = null;
-    if (path) {
-      const raw = await platform().sidecarLoad(path); const own = raw ? decodeSidecar(raw) : newEditorSidecar(path);
-      sourceSidecar = own;
-      hole = { ...newHole(path), decode: own.decode, geometry: own.geometry };
-    }
-    if (get().selection !== s.selection || generation !== pairHoleGeneration[side]) return;
-    if (path && sourceSidecar) pairSourceSidecars.set(path, sourceSidecar);
-    updatePair((p) => ({ ...p, [side]: hole }), { step: true });
-    const sc = get().sidecar, key = (side === 'right') === sc.params.placementIsRight ? 'sceneLatitude' : 'sceneLatitudeOther';
-    set({ sidecar: { ...sc, params: { ...sc.params, [key]: { ...SCENE_LATITUDE_DEFAULT } } }, pairLayer: side, pairPlacing: false });
-    scheduleSave(); void requestPrint();
-  } catch (e) { noteError(t('session.replacingPairFrame'), e); }
+  await pairActions().setPairHole(side, path);
 }
 export function swapPairHoles() {
-  updatePair((p) => ({ ...p, left: p.right, right: p.left }), { step: true });
-  const s = get(), p = s.sidecar.params;
-  if (s.pair) { set({ sidecar: { ...s.sidecar, params: { ...p, sceneLatitude: p.sceneLatitudeOther, sceneLatitudeOther: p.sceneLatitude } } }); scheduleSave(); void requestPrint(); }
+  pairActions().swapPairHoles();
 }
 export function pairCanvasRects() {
-  const s = get(); if (!s.pair) return null;
-  if (edgeEffective(s.sidecar.params.filmEdge, s.gate)) {
-    const gates = s.pairInfo?.gates;
-    if (gates?.length !== 2) return null;
-    const [left, right] = [...gates].sort((a, b) => s.pair!.turned ? a.y - b.y : a.x - b.x);
-    return { left: left!, right: right! };
-  }
-  return pairRects(s.pair);
+  return pairActions().pairCanvasRects();
 }
 export function pairComplete(s = get()) {
-  return !s.pair || PAIR_SIDES.every((side) => !!s.pair![side] && s.pairInfo?.[side]?.available === true);
+  return pairActions().pairComplete(s);
 }
 export async function removePair() {
-  const s = get(); if (!s.pair || !s.selection || s.batchExporting) return;
-  try {
-    if (!await flushSave()) return;
-    await platform().pairDelete(s.selection); await closeEngineSession();
-    const frames = get().frames.filter((f) => f.path !== s.selection);
-    set({ frames, selection: null, picked: [], pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false,
-      autoLevelStatus: { phase: 'idle' } });
-    if (frames[0]) await select(frames[0].path);
-  } catch (e) { noteError(t('session.removingPair'), e); }
+  await pairActions().removePair();
 }
 
 /** Take frames off the roll for this session. The files and their settings
@@ -2291,7 +2197,7 @@ async function closeEngineSession() {
   sentParams = null;
   sentPair = null;
   sidecarPersistence.clearSavedPair();
-  pairHoleGeneration.left++; pairHoleGeneration.right++;
+  pairActions().invalidatePairHoles();
   renderScheduler.clearPair();
   clearLatitude();
   renderScheduler.bumpOriginal();
