@@ -7,7 +7,7 @@
 
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import type { CSSProperties } from 'react';
-import { tz } from '../i18n';
+import { t, type StringKey } from '../i18n';
 import { CANVAS_SURROUND_LIST, DEFAULT_CANVAS_SURROUND, THEME_LIST, THEMES } from '@shared/theme';
 import { settingsStore, useSettings } from '../state/settings';
 import { sessionStore, setPages, useSession } from '../state/session';
@@ -16,10 +16,10 @@ import { libraryStore, openSelection, setLibraryOpen, useLibrary } from '../stat
 
 type Module = 'library' | 'develop' | 'export';
 
-const MODULES: { id: Module; en: string; zh: string; hint: string; hintZh: string }[] = [
-  { id: 'library', en: 'Library', zh: '图库', hint: 'Browse and cull imported photographs (Ctrl+Shift+L)', hintZh: '浏览与筛选已导入的照片（Ctrl+Shift+L）' },
-  { id: 'develop', en: 'Edit', zh: '编辑', hint: 'Edit the selected photograph', hintZh: '调整选中的照片' },
-  { id: 'export', en: 'Export', zh: '导出', hint: 'Render the selected photographs to files (Ctrl+E)', hintZh: '把选中的照片渲染为文件（Ctrl+E）' },
+const MODULES: { id: Module; label: StringKey; hint: StringKey }[] = [
+  { id: 'library', label: 'topBar.library', hint: 'moduleBar.browseAndCullImportedPhotographsCtrlShift' },
+  { id: 'develop', label: 'history.edit', hint: 'moduleBar.editTheSelectedPhotograph' },
+  { id: 'export', label: 'helpExport', hint: 'moduleBar.renderTheSelectedPhotographsToFilesCtrl' },
 ];
 
 /** The currently visible module, derived from the existing page flags. */
@@ -71,8 +71,8 @@ export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const activeTheme = THEMES[theme];
   const canExport = libraryOpen ? pickedInLibrary > 0 || !!selection : !!selection;
   return (
-    <nav className="module-bar" data-testid="module-bar" data-review-lights={lights} aria-label={tz('Modules', '模块')}>
-      <span className="module-bar-title">{tz('ClearRoll', 'ClearRoll')}</span>
+    <nav className="module-bar" data-testid="module-bar" data-review-lights={lights} aria-label={t('moduleBar.modules')}>
+      <span className="module-bar-title">{t('moduleBar.clearroll')}</span>
       <div className="module-bar-tabs">
         {MODULES.map((m) => (
           <button
@@ -80,12 +80,12 @@ export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
             type="button"
             className={'module-tab' + (module === m.id ? ' is-active' : '')}
             aria-current={module === m.id ? 'page' : undefined}
-            title={tz(m.hint, m.hintZh)}
+            title={t(m.hint)}
             disabled={busy || (m.id === 'export' && !canExport)}
             onClick={() => showModule(m.id)}
             data-testid={'module-' + m.id}
           >
-            {tz(m.en, m.zh)}
+            {t(m.label)}
           </button>
         ))}
       </div>
@@ -95,8 +95,8 @@ export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
           <button
             type="button"
             className="theme-switcher"
-            title={tz('Switch colour theme', '切换界面主题')}
-            aria-label={tz('Switch colour theme', '切换界面主题')}
+            title={t('moduleBar.switchColourTheme')}
+            aria-label={t('moduleBar.switchColourTheme')}
             data-testid="theme-switcher"
           >
             <span
@@ -104,7 +104,7 @@ export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
               style={{ background: activeTheme.swatch, '--swatch-accent': activeTheme.accent } as CSSProperties}
               aria-hidden="true"
             />
-            <span>{tz(activeTheme.en, activeTheme.zh)}</span>
+            <span>{t(activeTheme.label)}</span>
             <span className="theme-caret" aria-hidden="true">▾</span>
           </button>
         </DropdownMenu.Trigger>
@@ -122,12 +122,12 @@ export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
                   style={{ background: item.swatch, '--swatch-accent': item.accent } as CSSProperties}
                   aria-hidden="true"
                 />
-                <span>{tz(item.en, item.zh)}</span>
+                <span>{t(item.label)}</span>
                 {theme === item.id && <span className="theme-menu-check" aria-hidden="true">✓</span>}
               </DropdownMenu.Item>
             ))}
             <DropdownMenu.Separator className="menu-sep" />
-            <DropdownMenu.Label className="menu-label">{tz('Canvas surround', '审片背景灰度')}</DropdownMenu.Label>
+            <DropdownMenu.Label className="menu-label">{t('dialogs.canvasSurround')}</DropdownMenu.Label>
             {CANVAS_SURROUND_LIST.map((item) => (
               <DropdownMenu.Item
                 key={item.id}
@@ -140,7 +140,7 @@ export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
                   style={{ background: item.swatch } as CSSProperties}
                   aria-hidden="true"
                 />
-                <span>{tz(item.en, item.zh)}</span>
+                <span>{t(item.label)}</span>
                 {canvasSurround === item.id && <span className="theme-menu-check" aria-hidden="true">✓</span>}
               </DropdownMenu.Item>
             ))}

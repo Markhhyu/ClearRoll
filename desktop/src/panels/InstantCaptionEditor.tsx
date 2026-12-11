@@ -13,7 +13,7 @@ import {
   instantCaptionFontCss,
 } from '@shared/instantFrame';
 import { PillMenu, ToggleRow } from '../controls/controls';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { setFrameInstant, useFrameInstant, useSession } from '../state/session';
 
 export function InstantCaptionEditor({ compact = false, disabled = false, reason, testIdPrefix = '' }: {
@@ -39,18 +39,18 @@ export function InstantCaptionEditor({ compact = false, disabled = false, reason
     custom: captionText,
   }, captionFields);
   const fields = [
-    { key: 'date', label: tz('Date', '日期'), on: date },
-    { key: 'film', label: tz('Film', '胶片'), on: film },
-    { key: 'shutter', label: tz('Shutter', '快门'), on: shutter },
-    { key: 'aperture', label: tz('Aperture', '光圈'), on: aperture },
-    { key: 'iso', label: tz('ISO', 'ISO'), on: iso },
+    { key: 'date', label: t('dateDate'), on: date },
+    { key: 'film', label: t('sectionFilm'), on: film },
+    { key: 'shutter', label: t('instantCaptionEditor.shutter'), on: shutter },
+    { key: 'aperture', label: t('instantCaptionEditor.aperture'), on: aperture },
+    { key: 'iso', label: t('instantCaptionEditor.iso'), on: iso },
   ] as const;
   const unavailable = disabled || !selection;
 
   return (
     <div className={'caption-editor' + (compact ? ' compact' : '')} data-testid={id('instant-caption-editor')}>
       <ToggleRow
-        label={tz('Handwritten foot', '底边手写')}
+        label={t('instantCaptionEditor.handwrittenFoot')}
         on={captionOn}
         disabled={unavailable}
         reason={reason}
@@ -59,7 +59,7 @@ export function InstantCaptionEditor({ compact = false, disabled = false, reason
       />
       {captionOn && (
         <>
-          <div className="caption-fields" role="group" aria-label={tz('Foot text fields', '底边文字字段')}>
+          <div className="caption-fields" role="group" aria-label={t('instantCaptionEditor.footTextFields')}>
             {fields.map((field) => (
               <button
                 key={field.key}
@@ -76,14 +76,14 @@ export function InstantCaptionEditor({ compact = false, disabled = false, reason
             ))}
           </div>
           <PillMenu
-            label={tz('Date style', '日期格式')}
+            label={t('instantCaptionEditor.dateStyle')}
             value={dateStyle}
             disabled={unavailable || (!date && !captionText.includes('{date}'))}
-            reason={reason ?? tz('The date field is off.', '日期字段已关闭。')}
+            reason={reason ?? t('instantCaptionEditor.theDateFieldIsOff')}
             scrollable
             options={INSTANT_DATE_STYLES.map((style) => ({
               value: style.id,
-              label: tz(style.label.en, style.label.zh),
+              label: t(style.label),
             }))}
             onChange={(v) => setFrameInstant({ captionFields: { dateStyle: v } }, selection)}
             testId={id('instant-caption-date-style')}
@@ -95,21 +95,15 @@ export function InstantCaptionEditor({ compact = false, disabled = false, reason
             maxLength={200}
             value={captionText}
             disabled={unavailable}
-            placeholder={tz(
-              'Custom line(s) — Chinese supported; max 4 lines / 200 bytes. Blank uses the fields above. Tokens: {date} {film} {shutter} {aperture} {iso}',
-              '自定义内容——支持中文；最多 4 行 / 200 字节。留空则使用上面的字段。可用占位符：{date} {film} {shutter} {aperture} {iso}',
-            )}
+            placeholder={t('instantCaptionEditor.customLineSChineseSupportedMax4')}
             onChange={(e) => setFrameInstant({ captionText: e.target.value }, selection)}
           />
           <div className="caption">
-            {tz(
-              `${instantCaptionBytes(captionText)} / ${MAX_CAPTION_BYTES} bytes`,
-              `${instantCaptionBytes(captionText)} / ${MAX_CAPTION_BYTES} 字节`,
-            )}
+            {t('instantCaptionEditor.bytes', { value: instantCaptionBytes(captionText), MAX_CAPTION_BYTES })}
           </div>
           <div className="caption-preview" data-testid={id('instant-caption-preview')}
             style={{ fontFamily: instantCaptionFontCss(preview) }}>
-            {preview || tz('No caption content with the current fields.', '当前字段没有可写的底边内容。')}
+            {preview || t('instantCaptionEditor.noCaptionContentWithTheCurrentFields')}
           </div>
         </>
       )}

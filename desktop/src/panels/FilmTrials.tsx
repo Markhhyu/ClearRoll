@@ -12,7 +12,7 @@ import { instantCaptionSettings } from '../export/captionSettings';
 import { DEFAULT_RECIPES } from '../export/recipes';
 import { hostPort } from '../ports/host';
 import type { DisplayImage } from '@shared/displayImage';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { selectFilmStock, sessionStore, setParams, useSession, type SessionState } from '../state/session';
 import { settingsStore } from '../state/settings';
 
@@ -30,7 +30,7 @@ function TrialImage({ sample, inspection }: { sample?: Sample; inspection?: Poin
   useLayoutEffect(() => {
     if (ref.current && sample && !('error' in sample)) paintOutput(ref.current, sample);
   }, [sample]);
-  if (!sample) return <span role="status">{tz('Preparing…', '正在生成…')}</span>;
+  if (!sample) return <span role="status">{t('filmTrials.preparing')}</span>;
   if ('error' in sample) return <span className="trial-error" title={sample.error}>{sample.error}</span>;
   return <canvas ref={ref} style={inspection ? {
     transform: 'scale(2)',
@@ -52,20 +52,20 @@ function TrialSheet({ close }: { close: () => void }) {
   return <Dialog.Portal>
     <Dialog.Overlay className="dialog-overlay trial-overlay" />
     <Dialog.Content className="dialog trial-sheet" data-testid="film-trials-dialog" aria-describedby={undefined} onKeyDown={(e) => e.stopPropagation()}>
-      <Dialog.Title>{tz('Film contact sheet', '胶片试片台')}</Dialog.Title>
-      <div className="trial-tools" role="group" aria-label={tz('Compare material', '选择试片材料')}>
+      <Dialog.Title>{t('filmTrials.filmContactSheet')}</Dialog.Title>
+      <div className="trial-tools" role="group" aria-label={t('filmTrials.compareMaterial')}>
         <button type="button" className="btn" aria-pressed={mode === 'film'} onClick={() => changeMode('film')}>
-          {tz('Compare films', '比较胶片')}
+          {t('filmTrials.compareFilms')}
         </button>
         <button type="button" className="btn" aria-pressed={mode === 'paper'} disabled={!paperAvailable}
-          title={paperAvailable ? undefined : tz('Choose a negative film and paper to compare papers.', '选择负片与相纸后才能比较相纸。')}
+          title={paperAvailable ? undefined : t('filmTrials.chooseANegativeFilmAndPaperTo')}
           onClick={() => changeMode('paper')}>
-          {tz('Compare papers · lock film', '锁胶片比相纸')}
+          {t('filmTrials.comparePapersLockFilm')}
         </button>
         <button type="button" className="btn" aria-pressed={mode === 'strip'} disabled={!paperAvailable || !!source.pair}
-          title={tz('Compare enlarger exposure on one negative with the same paper.', '保持底片与相纸，比较放大机曝光。')}
+          title={t('filmTrials.compareEnlargerExposureOnOneNegativeWith')}
           onClick={() => changeMode('strip')}>
-          {tz('Test strip · lock materials', '锁材料看印放试条')}
+          {t('filmTrials.testStripLockMaterials')}
         </button>
       </div>
       <TrialSamples key={mode} mode={mode} source={source} close={close} />
@@ -155,7 +155,7 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
       }, catalog, gate, recalculate, () => obsolete, settingsStore.getState(),
       instantCaptionSettings(),
       { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper: sidecar.border ?? settingsStore.getState().instantPaper });
-      if (!item || 'error' in item) throw Error(item?.error ?? tz('Cancelled', '已取消'));
+      if (!item || 'error' in item) throw Error(item?.error ?? t('filmTrials.cancelled'));
       const frame = item.frame;
       const display = source.displaySpace ?? 'srgb';
       if (!frame.pair && !frame.scenePlacement && hello?.methods?.includes('render_view')) {
@@ -169,7 +169,7 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
             progressId,
             applyProfileRoots: true,
           });
-          if (obsolete) throw Error(tz('Cancelled', '已取消'));
+          if (obsolete) throw Error(t('filmTrials.cancelled'));
           return await hostPort().renderView(trialSession, 'live', {
             adjustments: frame.adjustments, geometry: frame.geometry, source_geometry: prepared.sourceGeometry,
             process_version: prepared.processVersion,
@@ -182,7 +182,7 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
       const proof = await renderProof(recipe, item.frame, catalog, hello!.methods, display, SAMPLE_EDGE, 1, {
         frameOptions: hello!.frame_options, cancelled: () => obsolete, active: (value) => { job = value; },
       });
-      if (!proof) throw Error(tz('Cancelled', '已取消'));
+      if (!proof) throw Error(t('filmTrials.cancelled'));
       return proof;
     }
     void (async () => {
@@ -211,7 +211,7 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
     if (mode === 'paper') return (catalog.stock(sidecar.params.filmStock)?.name ?? sidecar.params.filmStock)
       + ' · ' + (catalog.stock(id)?.name ?? id);
     const params = pickedFilmParams(sidecar.params, id, catalog, true);
-    const paper = params.scanFilm ? tz('Direct scan', '直接扫描') : catalog.stock(params.printStock)?.name ?? params.printStock;
+    const paper = params.scanFilm ? t('filmTrials.directScan') : catalog.stock(params.printStock)?.name ?? params.printStock;
     return (catalog.stock(id)?.name ?? id) + ' · ' + paper;
   }
 
@@ -238,7 +238,7 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
       && jsonEqual(current.sidecar.packs?.print, sidecar.packs?.print);
     if (current.selection !== selection || !canComparePaper(current) || !filmMatches
       || (mode === 'strip' && (!paperMatches || !!current.pair))) {
-      setApplyError(tz('The photograph or locked material changed. Reopen the contact sheet to compare again.', '照片或锁定的材料已变化，请重新打开试片台。'));
+      setApplyError(t('filmTrials.thePhotographOrLockedMaterialChangedReopen'));
       return;
     }
     if (mode === 'strip') setParams((p) => ({ ...p, printBrightnessStops: Number(candidate) }));
@@ -247,7 +247,7 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
   }
 
   const ready = samples[candidate] && !('error' in samples[candidate]);
-  const searchLabel = mode === 'paper' ? tz('Search papers', '搜索相纸') : tz('Search films', '搜索胶片');
+  const searchLabel = mode === 'paper' ? t('filmTrials.searchPapers') : t('filmTrials.searchFilms');
   return <>
       {openError && <div role="alert">{openError}</div>}
       <div className="trial-compare">
@@ -262,15 +262,15 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
         {mode !== 'strip' && <>
           <input type="search" className="stock-search" aria-label={searchLabel} placeholder={`${searchLabel}…`}
             value={query} onChange={(e) => { search(e.target.value); turn(0); }} />
-          <button className="btn" disabled={page === 0} onClick={() => turn(page - 1)}>{tz('Previous', '上一页')}</button>
-          <button className="btn" disabled={(page + 1) * PAGE_SIZE >= options.length} onClick={() => turn(page + 1)}>{tz('Next', '下一页')}</button>
+          <button className="btn" disabled={page === 0} onClick={() => turn(page - 1)}>{t('filmTrials.previous')}</button>
+          <button className="btn" disabled={(page + 1) * PAGE_SIZE >= options.length} onClick={() => turn(page + 1)}>{t('filmTrials.next')}</button>
         </>}
         <button className="btn" aria-pressed={inspection !== null} onClick={() => inspect(inspection ? null : { x: .5, y: .5 })}>
-          {tz('Inspect at 2×', '同步放大 2×')}
+          {t('filmTrials.inspectAt2')}
         </button>
       </div>
       <div className="trial-grid" data-trial-mode={mode}>
-        {!visible.length && <span>{mode === 'paper' ? tz('No matching paper', '没有匹配的相纸') : tz('No matching film', '没有匹配的胶片')}</span>}
+        {!visible.length && <span>{mode === 'paper' ? t('filmTrials.noMatchingPaper') : t('filmTrials.noMatchingFilm')}</span>}
         {visible.map((stock) => <button key={stock.id} data-testid={`film-trials-${mode === 'film' ? 'stock' : mode === 'paper' ? 'paper' : 'exposure'}-${stock.id}`} aria-label={stock.name} aria-pressed={stock.id === candidate} onClick={() => choose(stock.id)}>
           <div className="trial-image"><TrialImage sample={openError ? { error: openError } : samples[stock.id]} /></div>
           <span>{catalog.coverURL(stock.id) && <img src={catalog.coverURL(stock.id)!} alt="" />}{stock.name}</span>
@@ -278,9 +278,9 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
       </div>
       {applyError && <div role="alert">{applyError}</div>}
       <div className="dialog-actions">
-        <button className="btn" disabled={!ready || candidate === pinned} onClick={() => pin(candidate)}>{tz('Pin B as A', '将 B 固定为 A')}</button>
-        <Dialog.Close asChild><button className="btn" data-testid="film-trials-cancel">{tz('Cancel', '取消')}</button></Dialog.Close>
-        <button className="btn primary" data-testid="film-trials-apply" disabled={!ready} onClick={applyCandidate}>{tz('Apply B', '采用 B')}</button>
+        <button className="btn" disabled={!ready || candidate === pinned} onClick={() => pin(candidate)}>{t('filmTrials.pinBAsA')}</button>
+        <Dialog.Close asChild><button className="btn" data-testid="film-trials-cancel">{t('canvas.cancel')}</button></Dialog.Close>
+        <button className="btn primary" data-testid="film-trials-apply" disabled={!ready} onClick={applyCandidate}>{t('filmTrials.applyB')}</button>
       </div>
   </>;
 }
@@ -289,7 +289,7 @@ export function FilmTrials() {
   const [open, setOpen] = useState(false);
   const ready = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && !s.developing && !s.redecoding && !!s.hello?.methods?.includes('render_proof'));
   return <Dialog.Root open={open && ready} onOpenChange={setOpen}>
-    <Dialog.Trigger asChild><button className="btn trial-trigger" data-testid="film-trials-trigger" disabled={!ready}>{tz('Compare films on this photo…', '用这张照片试胶片…')}</button></Dialog.Trigger>
+    <Dialog.Trigger asChild><button className="btn trial-trigger" data-testid="film-trials-trigger" disabled={!ready}>{t('filmTrials.compareFilmsOnThisPhoto')}</button></Dialog.Trigger>
     {open && ready && <TrialSheet close={() => setOpen(false)} />}
   </Dialog.Root>;
 }

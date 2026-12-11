@@ -26,7 +26,6 @@ vi.mock('../state/settings', () => ({
   settingsStore: { getState: () => ({ theme: fake.theme, set: fake.setSetting }) },
   useSettings: <T,>(selector: (state: { theme: 'light' | 'paper' | 'dark' }) => T) => selector({ theme: fake.theme }),
 }));
-vi.mock('../i18n', () => ({ tz: (english: string) => english }));
 
 import { ModuleBar, currentModule, showModule } from './ModuleBar';
 

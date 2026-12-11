@@ -4,14 +4,14 @@
 // arrives as a finished instant card (development, gloss and handwriting
 // included), so the collage never re-implements the engine or the card.
 
-import { tz } from '../i18n';
+import { t } from '../i18n';
 
 export type CollageStyle = 'grid' | 'strip' | 'scrapbook';
 
 export const COLLAGE_STYLES: { id: CollageStyle; label: () => string }[] = [
-  { id: 'grid', label: () => tz('Grid', '网格') },
-  { id: 'strip', label: () => tz('Strip', '条带') },
-  { id: 'scrapbook', label: () => tz('Scrapbook', '手账') },
+  { id: 'grid', label: () => t('collage.grid') },
+  { id: 'strip', label: () => t('collage.strip') },
+  { id: 'scrapbook', label: () => t('collage.scrapbook') },
 ];
 
 export interface CollageSlot {

@@ -3,9 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StockList, type StockRow } from './StockList';
-import { tz } from '../i18n';
 
-vi.mock('../i18n', () => ({ tz: (english: string) => english }));
 
 const rows: StockRow[] = [
   { id: '__gNeg', name: 'Negative', header: true },
@@ -27,7 +25,7 @@ function mount(selected: string, onSelect: (id: string) => void) {
 }
 
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('React', React); });
-afterEach(() => { act(() => root.unmount()); div.remove(); void tz; });
+afterEach(() => { act(() => root.unmount()); div.remove(); });
 
 describe('stock list', () => {
   it('filters by name and drops empty group headers', () => {

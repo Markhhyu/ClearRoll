@@ -11,7 +11,7 @@
 // The JSON keys of `FilmParams` are the Swift `Codable` keys, so a sidecar
 // written by the macOS app opens here and the other way round.
 
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { CAMERA_SSF_PROFILES, PARAMETERS, SCANNER_MODELS } from './params.generated.ts';
 export { CAMERA_SSF_PROFILES, SCANNER_MODELS } from './params.generated.ts';
 import type { StockCatalog } from './stocks.ts';
@@ -202,19 +202,19 @@ export const DEVELOPMENT_TEMPERATURE_RANGE: [number, number] = [18, 24];
 export const ILLUMINANTS = ['', 'D50', 'D55', 'D65', 'A', 'TH-KG3', 'BB3200'] as const;
 export type Illuminant = (typeof ILLUMINANTS)[number];
 export function illuminantLabel(value: string): string {
-  if (value === '') return tz('Stock default', '片基默认');
-  if (value === 'A') return tz('A (tungsten)', 'A（钨丝灯）');
-  if (value === 'TH-KG3') return tz('TH-KG3 (enlarger)', 'TH-KG3（放大机）');
-  if (value.startsWith('BB')) return tz(`${value.slice(2)} K black body`, `${value.slice(2)} K 黑体`);
+  if (value === '') return t('filmTab.stockDefault');
+  if (value === 'A') return t('params.aTungsten');
+  if (value === 'TH-KG3') return t('params.thKg3Enlarger');
+  if (value.startsWith('BB')) return t('params.kBlackBody', { value: value.slice(2) });
   return value;
 }
 
 export const OVERSCAN_CARRIERS = ['none', 'black', 'open'] as const;
 
 export function carrierLabel(value: string): string {
-  if (value === 'black') return tz('Black carrier', '黑色片夹');
-  if (value === 'open') return tz('Open carrier', '开口片夹');
-  return tz('No carrier', '无片夹');
+  if (value === 'black') return t('params.blackCarrier');
+  if (value === 'open') return t('params.openCarrier');
+  return t('params.noCarrier');
 }
 
 /** Wratten filters the engine bakes (`engine/src/core/camera_filters.hpp`). */
@@ -222,15 +222,15 @@ export const CAMERA_FILTERS = ['', 'w8', 'w11', 'w12', 'w15', 'w21', 'w25', 'w47
 
 export function cameraFilterLabel(value: string): string {
   switch (value) {
-    case 'w8': return tz('No. 8 · yellow', '8号 · 黄');
-    case 'w11': return tz('No. 11 · yellow-green', '11号 · 黄绿');
-    case 'w12': return tz('No. 12 · deep yellow', '12号 · 深黄');
-    case 'w15': return tz('No. 15 · deep yellow', '15号 · 深黄');
-    case 'w21': return tz('No. 21 · orange', '21号 · 橙');
-    case 'w25': return tz('No. 25 · red', '25号 · 红');
-    case 'w47': return tz('No. 47 · blue', '47号 · 蓝');
-    case 'w58': return tz('No. 58 · green', '58号 · 绿');
-    default: return tz('None', '无');
+    case 'w8': return t('params.no8Yellow');
+    case 'w11': return t('params.no11YellowGreen');
+    case 'w12': return t('params.no12DeepYellow');
+    case 'w15': return t('params.no15DeepYellow');
+    case 'w21': return t('params.no21Orange');
+    case 'w25': return t('params.no25Red');
+    case 'w47': return t('params.no47Blue');
+    case 'w58': return t('params.no58Green');
+    default: return t('exportPage.none2');
   }
 }
 
@@ -245,10 +245,10 @@ export const ENLARGER_DICHROICS = ['custom', 'durst_digital_light', 'edmund_opti
 export type EnlargerDichroics = (typeof ENLARGER_DICHROICS)[number];
 export function enlargerDichroicsLabel(value: string): string {
   switch (value) {
-    case 'durst_digital_light': return tz('Durst Digital Light', 'Durst 测量滤片');
-    case 'edmund_optics': return tz('Edmund Optics', 'Edmund Optics 测量滤片');
-    case 'thorlabs': return tz('Thorlabs', 'Thorlabs 测量滤片');
-    default: return tz('Custom (default)', '默认分色头');
+    case 'durst_digital_light': return t('params.durstDigitalLight');
+    case 'edmund_optics': return t('params.edmundOptics');
+    case 'thorlabs': return t('params.thorlabs');
+    default: return t('params.customDefault');
   }
 }
 
@@ -257,11 +257,11 @@ export const PAPER_SURFACES = ['off', 'glossy', 'baryta', 'lustre', 'matte'] as 
 export type PaperSurface = (typeof PAPER_SURFACES)[number];
 export function paperSurfaceLabel(value: string): string {
   switch (value) {
-    case 'glossy': return tz('Glossy resin', '光面涂塑');
-    case 'baryta': return tz('Baryta fiber', '钡地纸基');
-    case 'lustre': return tz('Lustre semi-gloss', '半光面微绒');
-    case 'matte': return tz('Matte cotton', '纯绒面棉纸');
-    default: return tz('Off (raw paper curve)', '关（原始曲线）');
+    case 'glossy': return t('params.glossyResin');
+    case 'baryta': return t('params.barytaFiber');
+    case 'lustre': return t('params.lustreSemiGloss');
+    case 'matte': return t('params.matteCotton');
+    default: return t('params.offRawPaperCurve');
   }
 }
 
@@ -269,8 +269,8 @@ export const GLARE_MODELS = ['veiling_psf', 'legacy'] as const;
 export type GlareModel = (typeof GLARE_MODELS)[number];
 export function glareModelLabel(value: string): string {
   switch (value) {
-    case 'legacy': return tz('Legacy uniform veil', '经典均匀杂光');
-    default: return tz('Veiling glare PSF', '物理减光眩光 PSF');
+    case 'legacy': return t('params.legacyUniformVeil');
+    default: return t('params.veilingGlarePsf');
   }
 }
 
@@ -278,9 +278,9 @@ export const HALATION_BASE_MATERIALS = ['auto', 'cta', 'pet'] as const;
 export type HalationBaseMaterial = (typeof HALATION_BASE_MATERIALS)[number];
 export function halationBaseMaterialLabel(value: string): string {
   switch (value) {
-    case 'cta': return tz('CTA acetate (n = 1.48)', 'CTA 醋酸纤维 (n=1.48)');
-    case 'pet': return tz('PET Estar (n = 1.65)', 'PET 聚酯片基 (n=1.65)');
-    default: return tz('Auto (stock/format)', '自动（按片种/画幅）');
+    case 'cta': return t('params.ctaAcetateN148');
+    case 'pet': return t('params.petEstarN165');
+    default: return t('params.autoStockFormat');
   }
 }
 
@@ -293,17 +293,17 @@ export const BW_SILVER_TONES = ['neutral', 'warm_chlorobromide', 'cool_chloride'
 export type BwSilverTone = (typeof BW_SILVER_TONES)[number];
 export function bwSilverToneLabel(value: string): string {
   switch (value) {
-    case 'warm_chlorobromide': return tz('Warm chlorobromide', '暖调氯溴银');
-    case 'cool_chloride': return tz('Cool chloride', '冷调氯银');
-    case 'selenium_split': return tz('Selenium split', '硒调分裂影调');
-    default: return tz('Neutral bromide', '中性溴银（默认）');
+    case 'warm_chlorobromide': return t('params.warmChlorobromide');
+    case 'cool_chloride': return t('params.coolChloride');
+    case 'selenium_split': return t('params.seleniumSplit');
+    default: return t('params.neutralBromide');
   }
 }
 
 export type CameraSsfProfile = (typeof CAMERA_SSF_PROFILES)[number];
 export function cameraSsfProfileLabel(value: string): string {
   switch (value) {
-    case 'auto': return tz('Auto (EXIF camera match)', '自动（匹配机身 EXIF）');
+    case 'auto': return t('params.autoExifCameraMatch');
     case 'sony_a7m4': return 'Sony A7 IV / Exmor R';
     case 'sony_a7r2': return 'Sony A7R II (AMPAS SSF)';
     case 'canon_5d_mk2': return 'Canon 5D Mk II (AMPAS SSF)';
@@ -314,7 +314,7 @@ export function cameraSsfProfileLabel(value: string): string {
     case 'leica_m11': return 'Leica M11 / SL3';
     case 'panasonic_s1h': return 'Panasonic S1H';
     case 'arri_alexa': return 'ARRI Alexa (AMPAS SSF)';
-    default: return tz('Off (generic matrix)', '关（通用色彩矩阵）');
+    default: return t('params.offGenericMatrix');
   }
 }
 
@@ -322,9 +322,9 @@ export const FUJI_FOURTH_LAYER_MODES = ['auto', 'off', 'on'] as const;
 export type FujiFourthLayerMode = (typeof FUJI_FOURTH_LAYER_MODES)[number];
 export function fujiFourthLayerLabel(value: string): string {
   switch (value) {
-    case 'on': return tz('Always active (4th cyan layer)', '强制开启（第四青色感色层）');
-    case 'off': return tz('Off (3-layer only)', '关（仅三基色层）');
-    default: return tz('Auto (Fujifilm stocks)', '自动（富士四层胶片）');
+    case 'on': return t('params.alwaysActive4thCyanLayer');
+    case 'off': return t('params.off3LayerOnly');
+    default: return t('params.autoFujifilmStocks');
   }
 }
 
@@ -332,8 +332,8 @@ export const GRAIN_MODELS = ['physical_layers', 'boolean_disc'] as const;
 export type GrainModel = (typeof GRAIN_MODELS)[number];
 export function grainModelLabel(value: string): string {
   switch (value) {
-    case 'boolean_disc': return tz('Boolean random discs (2017)', '布尔随机圆盘颗粒（高精）');
-    default: return tz('Physical sublayers (NPS)', '物理分层颗粒（标准）');
+    case 'boolean_disc': return t('params.booleanRandomDiscs2017');
+    default: return t('params.physicalSublayersNps');
   }
 }
 
@@ -341,9 +341,9 @@ export type ScannerModel = (typeof SCANNER_MODELS)[number];
 export const SCANNER_AMOUNT_RANGE: [number, number] = [...PARAMETERS.scannerAmount.range];
 export function scannerModelLabel(value: string): string {
   switch (value) {
-    case 'noritsu_hs1800': return tz('Noritsu HS-1800 (modeled)', '诺日士 HS-1800（物理建模）');
-    case 'frontier_sp3000': return tz('Frontier SP-3000 (modeled)', '富士 Frontier SP-3000（物理建模）');
-    default: return tz('Off (Direct optical)', '关（直出光学扩印）');
+    case 'noritsu_hs1800': return t('params.noritsuHs1800Modeled');
+    case 'frontier_sp3000': return t('params.frontierSp3000Modeled');
+    default: return t('params.offDirectOptical');
   }
 }
 
@@ -353,11 +353,11 @@ export const DIFFUSION_FILTER_FAMILIES = ['glimmerglass', 'black_pro_mist', 'pro
 
 export function diffusionFilterLabel(value: string): string {
   switch (value) {
-    case 'glimmerglass': return tz('Glimmerglass', '闪柔');
-    case 'pro_mist': return tz('Pro-Mist', '白柔');
-    case 'cinebloom': return tz('CineBloom', '晕柔');
-    case 'black_pro_mist': return tz('Black Pro-Mist', '黑柔');
-    default: return tz('Black Pro-Mist', '黑柔');
+    case 'glimmerglass': return t('params.glimmerglass');
+    case 'pro_mist': return t('params.proMist');
+    case 'cinebloom': return t('params.cinebloom');
+    case 'black_pro_mist': return t('params.blackProMist');
+    default: return t('params.blackProMist');
   }
 }
 
@@ -418,7 +418,7 @@ export const LENS_LOCA_RANGE: [number, number] = [0, 30];
 export const LENS_GLOW_RANGE: [number, number] = [0, 0.6];
 
 export function locaSignLabel(value: string): string {
-  return value === 'green' ? tz('Green soft', '绿通道柔化') : tz('Purple soft', '紫边柔化');
+  return value === 'green' ? t('params.greenSoft') : t('params.purpleSoft');
 }
 
 /** The Decode curve (API-SPEC §17, macOS 2.x, ported): five curves on the

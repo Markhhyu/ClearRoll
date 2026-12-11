@@ -14,7 +14,6 @@ vi.mock('../platform', () => ({ platform: () => ({
   agentCliInstall: () => mocks.invoke('agent_cli_install'),
   agentCliUninstall: () => mocks.invoke('agent_cli_uninstall'),
 }) }));
-vi.mock('../i18n', () => ({ tz: (s: string) => s }));
 vi.mock('../controls/controls', () => ({ ToggleRow: (p: { label: string; disabled: boolean; on: boolean; onChange: (v: boolean) => void }) =>
   <button disabled={p.disabled} aria-pressed={p.on} onClick={() => p.onChange(!p.on)}>{p.label}</button> }));
 import { AgentsSettings, MemorySettings, UpdateSettings, formatBytes } from './SettingsPages';

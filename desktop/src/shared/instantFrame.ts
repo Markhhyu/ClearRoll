@@ -20,6 +20,7 @@ export type InstantFrameFamily =
   | 'instax_wide';
 
 import type { PackRef } from './sidecar';
+import type { StringKey } from './translationKeys';
 
 export type InstantPaperGroup = 'classic' | 'color' | 'pattern' | 'metal';
 export type InstantPaperPattern = 'solid' | 'gradient' | 'stripes' | 'rainbow' | 'dots' | 'checker' | 'pinstripe';
@@ -27,7 +28,7 @@ export type Rgb = readonly [number, number, number];
 
 export interface InstantPaperStyle {
   id: string;
-  name: { en: string; zh: string };
+  name: StringKey | { en: string; zh: string };
   group: InstantPaperGroup;
   base: Rgb;
   accent: Rgb;
@@ -44,11 +45,11 @@ export interface InstantPaperStyle {
 }
 
 /** The border picker's order; groups are the filter chips. */
-export const INSTANT_PAPER_GROUPS: { id: InstantPaperGroup; name: { en: string; zh: string } }[] = [
-  { id: 'classic', name: { en: 'Classic', zh: '经典' } },
-  { id: 'color', name: { en: 'Colour', zh: '彩色' } },
-  { id: 'pattern', name: { en: 'Pattern', zh: '图案' } },
-  { id: 'metal', name: { en: 'Metallic', zh: '金属' } },
+export const INSTANT_PAPER_GROUPS: { id: InstantPaperGroup; name: StringKey }[] = [
+  { id: 'classic', name: 'instantFrame.classic' },
+  { id: 'color', name: 'instantFrame.colour' },
+  { id: 'pattern', name: 'instantFrame.pattern' },
+  { id: 'metal', name: 'instantFrame.metallic' },
 ];
 
 /**
@@ -61,73 +62,73 @@ export const INSTANT_PAPER_GROUPS: { id: InstantPaperGroup; name: { en: string; 
  */
 export const INSTANT_PAPER_STYLES: InstantPaperStyle[] = [
   // Classic papers ---------------------------------------------------------
-  { id: 'auto', name: { en: 'Stock White', zh: '原厂白' }, group: 'classic',
+  { id: 'auto', name: 'instantFrame.stockWhite', group: 'classic',
     base: [247, 243, 235], accent: [247, 243, 235], ink: [74, 68, 58], pattern: 'solid', frequency: 0, duty: 0, auto: true },
-  { id: 'classic', name: { en: 'Classic White', zh: '经典白' }, group: 'classic',
+  { id: 'classic', name: 'instantFrame.classicWhite', group: 'classic',
     base: [247, 243, 235], accent: [247, 243, 235], ink: [74, 68, 58], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'pure', name: { en: 'Pure White', zh: '纯白' }, group: 'classic',
+  { id: 'pure', name: 'instantFrame.pureWhite', group: 'classic',
     base: [250, 250, 249], accent: [250, 250, 249], ink: [74, 68, 58], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'ivory', name: { en: 'Warm Ivory', zh: '暖象牙' }, group: 'classic',
+  { id: 'ivory', name: 'instantFrame.warmIvory', group: 'classic',
     base: [245, 236, 218], accent: [245, 236, 218], ink: [82, 70, 55], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'cream', name: { en: 'Cream', zh: '奶油' }, group: 'classic',
+  { id: 'cream', name: 'instantFrame.cream', group: 'classic',
     base: [243, 229, 204], accent: [243, 229, 204], ink: [84, 70, 52], pattern: 'solid', frequency: 0, duty: 0 },
 
   // Coloured papers --------------------------------------------------------
-  { id: 'black', name: { en: 'Obsidian', zh: '曜石黑' }, group: 'color',
+  { id: 'black', name: 'instantFrame.obsidian', group: 'color',
     base: [24, 24, 26], accent: [24, 24, 26], ink: [214, 210, 202], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'charcoal', name: { en: 'Charcoal', zh: '炭灰' }, group: 'color',
+  { id: 'charcoal', name: 'instantFrame.charcoal', group: 'color',
     base: [47, 47, 50], accent: [47, 47, 50], ink: [214, 210, 202], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'blush', name: { en: 'Blush', zh: '樱粉' }, group: 'color',
+  { id: 'blush', name: 'instantFrame.blush', group: 'color',
     base: [246, 214, 214], accent: [246, 214, 214], ink: [94, 64, 64], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'rose', name: { en: 'Rose', zh: '玫瑰' }, group: 'color',
+  { id: 'rose', name: 'instantFrame.rose', group: 'color',
     base: [233, 167, 173], accent: [233, 167, 173], ink: [93, 48, 56], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'peach', name: { en: 'Peach', zh: '蜜桃' }, group: 'color',
+  { id: 'peach', name: 'instantFrame.peach', group: 'color',
     base: [248, 206, 178], accent: [248, 206, 178], ink: [96, 63, 42], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'butter', name: { en: 'Butter', zh: '奶油黄' }, group: 'color',
+  { id: 'butter', name: 'instantFrame.butter', group: 'color',
     base: [247, 232, 168], accent: [247, 232, 168], ink: [84, 72, 38], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'mint', name: { en: 'Mint', zh: '薄荷' }, group: 'color',
+  { id: 'mint', name: 'instantFrame.mint', group: 'color',
     base: [197, 228, 211], accent: [197, 228, 211], ink: [47, 79, 66], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'sage', name: { en: 'Sage', zh: '鼠尾草' }, group: 'color',
+  { id: 'sage', name: 'instantFrame.sage', group: 'color',
     base: [207, 219, 194], accent: [207, 219, 194], ink: [61, 74, 51], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'sky', name: { en: 'Sky', zh: '晴空' }, group: 'color',
+  { id: 'sky', name: 'instantFrame.sky', group: 'color',
     base: [198, 221, 239], accent: [198, 221, 239], ink: [44, 68, 88], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'ice', name: { en: 'Ice', zh: '冰川' }, group: 'color',
+  { id: 'ice', name: 'instantFrame.ice', group: 'color',
     base: [218, 235, 242], accent: [218, 235, 242], ink: [50, 74, 84], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'lilac', name: { en: 'Lilac', zh: '丁香' }, group: 'color',
+  { id: 'lilac', name: 'instantFrame.lilac', group: 'color',
     base: [221, 209, 234], accent: [221, 209, 234], ink: [70, 55, 85], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'lavender', name: { en: 'Lavender', zh: '薰衣草' }, group: 'color',
+  { id: 'lavender', name: 'instantFrame.lavender', group: 'color',
     base: [197, 184, 223], accent: [197, 184, 223], ink: [60, 45, 88], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'coral', name: { en: 'Coral', zh: '珊瑚' }, group: 'color',
+  { id: 'coral', name: 'instantFrame.coral', group: 'color',
     base: [242, 162, 149], accent: [242, 162, 149], ink: [96, 46, 38], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'navy', name: { en: 'Navy', zh: '藏青' }, group: 'color',
+  { id: 'navy', name: 'instantFrame.navy', group: 'color',
     base: [35, 52, 79], accent: [35, 52, 79], ink: [216, 220, 228], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'emerald', name: { en: 'Emerald', zh: '翡翠' }, group: 'color',
+  { id: 'emerald', name: 'instantFrame.emerald', group: 'color',
     base: [31, 92, 74], accent: [31, 92, 74], ink: [214, 226, 220], pattern: 'solid', frequency: 0, duty: 0 },
-  { id: 'wine', name: { en: 'Wine', zh: '酒红' }, group: 'color',
+  { id: 'wine', name: 'instantFrame.wine', group: 'color',
     base: [92, 35, 46], accent: [92, 35, 46], ink: [230, 214, 214], pattern: 'solid', frequency: 0, duty: 0 },
 
   // Gradients and printed patterns ----------------------------------------
-  { id: 'sunset', name: { en: 'Sunset Ombre', zh: '落日渐变' }, group: 'pattern',
+  { id: 'sunset', name: 'instantFrame.sunsetOmbre', group: 'pattern',
     base: [250, 199, 150], accent: [214, 126, 152], ink: [86, 50, 52], pattern: 'gradient', frequency: 0, duty: 0 },
-  { id: 'aurora', name: { en: 'Aurora', zh: '极光' }, group: 'pattern',
+  { id: 'aurora', name: 'instantFrame.aurora', group: 'pattern',
     base: [176, 226, 222], accent: [168, 180, 232], ink: [43, 63, 72], pattern: 'gradient', frequency: 0, duty: 0 },
-  { id: 'rainbow', name: { en: 'Rainbow', zh: '彩虹' }, group: 'pattern',
+  { id: 'rainbow', name: 'instantFrame.rainbow', group: 'pattern',
     base: [247, 243, 235], accent: [230, 77, 60], ink: [74, 68, 58], pattern: 'rainbow', frequency: 5, duty: 0 },
-  { id: 'candy', name: { en: 'Candy Stripe', zh: '糖果条' }, group: 'pattern',
+  { id: 'candy', name: 'instantFrame.candyStripe', group: 'pattern',
     base: [250, 244, 240], accent: [240, 150, 164], ink: [90, 55, 62], pattern: 'stripes', frequency: 14, duty: 0.5 },
-  { id: 'pinstripe', name: { en: 'Pinstripe', zh: '细条纹' }, group: 'pattern',
+  { id: 'pinstripe', name: 'instantFrame.pinstripe', group: 'pattern',
     base: [246, 243, 236], accent: [72, 88, 112], ink: [70, 64, 54], pattern: 'pinstripe', frequency: 40, duty: 0.22 },
-  { id: 'polka', name: { en: 'Polka Dot', zh: '波点' }, group: 'pattern',
+  { id: 'polka', name: 'instantFrame.polkaDot', group: 'pattern',
     base: [250, 247, 240], accent: [60, 60, 64], ink: [70, 64, 54], pattern: 'dots', frequency: 6, duty: 0.16 },
-  { id: 'checker', name: { en: 'Checker', zh: '棋盘' }, group: 'pattern',
+  { id: 'checker', name: 'instantFrame.checker', group: 'pattern',
     base: [248, 246, 241], accent: [38, 38, 42], ink: [74, 68, 58], pattern: 'checker', frequency: 16, duty: 0.5 },
 
   // Metallic papers --------------------------------------------------------
-  { id: 'gold', name: { en: 'Champagne Gold', zh: '香槟金' }, group: 'metal',
+  { id: 'gold', name: 'instantFrame.champagneGold', group: 'metal',
     base: [237, 212, 148], accent: [189, 150, 76], ink: [70, 55, 25], pattern: 'gradient', frequency: 0, duty: 0 },
-  { id: 'silver', name: { en: 'Silver', zh: '银' }, group: 'metal',
+  { id: 'silver', name: 'instantFrame.silver', group: 'metal',
     base: [230, 232, 234], accent: [172, 177, 183], ink: [60, 60, 62], pattern: 'gradient', frequency: 0, duty: 0 },
-  { id: 'copper', name: { en: 'Copper', zh: '古铜' }, group: 'metal',
+  { id: 'copper', name: 'instantFrame.copper', group: 'metal',
     base: [218, 158, 116], accent: [151, 88, 51], ink: [246, 235, 222], pattern: 'gradient', frequency: 0, duty: 0 },
 ];
 
@@ -456,10 +457,10 @@ export interface CaptionSource {
 
 export type InstantDateStyle = 'space' | 'dash' | 'dot';
 
-export const INSTANT_DATE_STYLES: { id: InstantDateStyle; label: { en: string; zh: string } }[] = [
-  { id: 'space', label: { en: '2026 11 28', zh: '2026 11 28' } },
-  { id: 'dash', label: { en: '2026-11-28', zh: '2026-11-28' } },
-  { id: 'dot', label: { en: '2026.11.28', zh: '2026.11.28' } },
+export const INSTANT_DATE_STYLES: { id: InstantDateStyle; label: StringKey }[] = [
+  { id: 'space', label: 'instantFrame.dateStyle.space' },
+  { id: 'dash', label: 'instantFrame.dateStyle.dash' },
+  { id: 'dot', label: 'instantFrame.dateStyle.dot' },
 ];
 
 /** What the auto caption includes. Absent means "on". */

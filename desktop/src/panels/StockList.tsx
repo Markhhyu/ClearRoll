@@ -5,7 +5,7 @@
 // this session, so a long catalogue stays navigable without scrolling.
 
 import { useMemo, useState } from 'react';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 
 export interface StockRow {
   id: string;
@@ -89,14 +89,14 @@ export function StockList({ rows, selected, onSelect, testId, searchPlaceholder 
         className="stock-search"
         type="search"
         value={query}
-        placeholder={searchPlaceholder ?? tz('Search…', '搜索…')}
-        aria-label={searchPlaceholder ?? tz('Search…', '搜索…')}
+        placeholder={searchPlaceholder ?? t('stockList.search')}
+        aria-label={searchPlaceholder ?? t('stockList.search')}
         onChange={(e) => setQuery(e.target.value)}
         data-testid={testId ? `${testId}-search` : undefined}
       />
       {recentRows.length > 0 && (
         <div className="stock-recent" data-testid={testId ? `${testId}-recent` : undefined}>
-          <span className="stock-recent-label">{tz('Recent', '最近')}</span>
+          <span className="stock-recent-label">{t('stockList.recent')}</span>
           {recentRows.map((r) => (
             <button
               key={r.id}
