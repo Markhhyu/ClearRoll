@@ -8,7 +8,7 @@
 // characters, arrows and delete to a focused editable element. Ctrl/Alt
 // combinations and Return/Enter/Esc/Tab are not typing keys.
 
-import { makePair, setAdjustments, setGeometry, selectRelative, setOriginal, setTool, toggleCompare, undo, redo, zoomStep, zoomTo, zoomToFit, currentFitZoom, copySettings, pasteSettings, selectAllFrames, removeSelectedFrames, sessionStore, setPages, applyCrop, cancelCrop, clearRetouchDraft, setRetouchActive, cycleReviewLights, restoreReviewLights, toggleClippingWarnings } from '../state/session';
+import { makePair, setAdjustments, setGeometry, selectRelative, setOriginal, setTool, toggleCompare, undo, redo, zoomStep, zoomTo, zoomToFit, currentFitZoom, copySettings, pasteSettings, selectAllFrames, removeSelectedFrames, sessionStore, setPages, applyCrop, cancelCrop, clearRetouchDraft, setRetouchActive, cycleReviewLights, restoreReviewLights, toggleClippingWarnings, toggleMaskOverlay } from '../state/session';
 import { BRUSH_RADIUS_MIN, BRUSH_SLIDER_MAX } from '@shared/localAdjust';
 import { turned } from '@shared/geometry';
 import { openDialog, openFilesDialog, openExport, restartHost } from './actions';
@@ -131,6 +131,7 @@ export function shortcutTable(): Record<string, Action> {
     y: toggleCompare,
     l: cycleReviewLights,
     j: toggleClippingWarnings,
+    o: toggleMaskOverlay,
     ',': zoomToFit,
     '.': () => zoomTo(1),
     '[': () => stepActiveBrushRadius(0.8),
@@ -187,7 +188,7 @@ export function installKeys(menuOwns: Set<string> = new Set()): () => void {
     // Pages over the editor take only their own keys (and Escape).
     const s = sessionStore.getState();
     const c = chord(e);
-    if (e.repeat && (c === 'l' || c === 'j')) return;
+    if (e.repeat && (c === 'l' || c === 'j' || c === 'o')) return;
     const modalOpen = s.exportOpen || s.settingsOpen || s.aboutOpen || s.shortcutsOpen || s.historyOpen;
     // LibraryView owns its own keyboard shortcuts (0-5, P/X/U, Delete, arrows,
     // Ctrl+A, Escape). Never leak editor shortcuts onto the hidden Develop frame.

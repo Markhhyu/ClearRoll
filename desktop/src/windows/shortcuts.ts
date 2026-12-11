@@ -49,6 +49,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: 'Y', en: 'Before / after', zh: '前后对比' },
       { keys: 'L', en: 'Cycle Lights Out', zh: '切换关灯审片' },
       { keys: 'J', en: 'Toggle clipping warnings', zh: '切换裁切警示' },
+      { keys: 'O', en: 'Toggle the selected mask overlay', zh: '显示或隐藏选中蒙版的叠加预览' },
       { keys: 'Space (hold)', en: 'Show the decoded original', zh: '按住看原图' },
       { keys: 'F11', en: 'Full screen', zh: '全屏' },
       { keys: 'Ctrl+B', en: 'Toggle both panels', zh: '收起两侧面板' },

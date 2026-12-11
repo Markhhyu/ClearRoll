@@ -10,6 +10,7 @@ import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { LinearPreviewInput } from '@shared/linearViewport';
 import type { HalfFramePair } from '@shared/pair';
+import type { LocalAdjustment } from '@shared/localAdjust';
 import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RenderTrace, RetouchApplyResult, RetouchSyncResult, TargetColorSpace, Tier, WireParams } from '@shared/protocol';
 
 /** The one error a port call throws: the host's code, for callers to branch on. */
@@ -63,6 +64,17 @@ export interface RenderReply extends HostImage {
   readonly trace?: RenderTrace;
 }
 
+export interface MaskPreviewOptions {
+  readonly width: number;
+  readonly height: number;
+  readonly layer: Pick<LocalAdjustment, 'kind' | 'x0' | 'y0' | 'x1' | 'y1' | 'cx' | 'cy' | 'radius'
+    | 'radiusY' | 'angle' | 'feather' | 'invert' | 'strokes'>;
+  readonly geometry: Geometry;
+  readonly source_geometry: Geometry;
+  readonly process_version: number;
+  readonly no_film: boolean;
+}
+
 /**
  * The calls the application layer may make. Adding one is a contract change
  * for every host implementation (Tauri, browser mock, future plugin host), so
@@ -87,6 +99,7 @@ export interface HostPort {
   render(session: string, tier: Tier, opts?: RenderOptions): Promise<RenderReply>;
   renderView(session: string, tier: Tier, opts: RenderViewOptions): Promise<RenderReply>;
   prepareLinearPreview?(session: string, opts: RenderViewOptions, isCurrent: () => boolean): Promise<LinearPreviewInput>;
+  maskPreview?(session: string, options: MaskPreviewOptions): Promise<Uint8Array>;
   renderSource(session: string, opts: { long_edge: number; display: DisplaySpace; generation: number }): Promise<HostImage>;
   updatePair(session: string, pair: HalfFramePair, params: WireParams, processVersion?: number): Promise<OpenResult>;
   setParams(session: string, delta: WireParams): Promise<WireParams>;

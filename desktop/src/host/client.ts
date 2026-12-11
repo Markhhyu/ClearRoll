@@ -36,7 +36,7 @@ import { wireAdjustments } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { LinearPreviewInput } from '@shared/linearViewport';
-import type { RenderViewOptions } from '../ports/host';
+import type { MaskPreviewOptions, RenderViewOptions } from '../ports/host';
 import type { ProofReply } from '../ports/exportHost';
 import type { HalfFramePair } from '@shared/pair';
 
@@ -149,6 +149,15 @@ export class Host {
         i.row_bytes !== i.width * 4 || r.payload.byteLength !== i.width * i.height * 4)
       throw new HostCallError('render_source', 'internal', 'invalid or outdated decoded source response');
     return displayImage(i, r.payload);
+  }
+  async maskPreview(session: string, options: MaskPreviewOptions): Promise<Uint8Array> {
+    const { layer, ...view } = options;
+    const r = await this.call<{ width: number; height: number }>(
+      'mask_preview', { session, ...view, adjustments: { localAdjustments: [layer] } }, 180_000,
+    );
+    if (r.result.width !== view.width || r.result.height !== view.height || r.payload.byteLength !== view.width * view.height)
+      throw new HostCallError('mask_preview', 'internal', 'invalid mask coverage payload');
+    return r.payload;
   }
   async pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }> {
     return (await this.call<{ temperature_k: number; tint: number }>('pick_neutral', { session, x, y, ...(side ? { side } : {}) }, 30_000)).result;

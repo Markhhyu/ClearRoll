@@ -109,6 +109,9 @@ import {
   setDecode,
   setFrameBorder,
   setGeometry,
+  setMaskOverlay,
+  setMaskOverlayMode,
+  selectLocalMask,
   setOriginal,
   setPages,
   setParams,
@@ -171,6 +174,8 @@ export interface ClearRollTestStateSnapshot {
   badge: string | null;
   developing: boolean;
   subjectDetecting: boolean;
+  /** `O` overlay state: which mask is drawn and in which style. */
+  maskOverlay: { enabled: boolean; mode: 'red' | 'alpha'; selected: string | null };
   redecoding: boolean;
   batchExporting: boolean;
   savingEdits: boolean;
@@ -378,6 +383,8 @@ export interface ClearRollTestBridge {
   updateLocalMask(id: string, patch: Partial<LocalAdjustment>): boolean;
   removeLocalMask(id: string): boolean;
   clearLocalMasks(): void;
+  /** `O` overlay for the Develop canvas: enable, restyle or focus one mask. */
+  setMaskOverlay(patch: { enabled?: boolean; mode?: 'red' | 'alpha'; selected?: string | null }): void;
   toggleCompare(): void;
   setOriginal(on: boolean): void;
   setComparePosition(pos: number): void;
@@ -522,6 +529,7 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     badge: s.badge,
     developing: s.developing,
     subjectDetecting: s.subjectDetecting,
+    maskOverlay: { enabled: s.maskOverlay, mode: s.maskOverlayMode, selected: s.selectedMaskId },
     redecoding: s.redecoding,
     batchExporting: s.batchExporting,
     savingEdits: s.savingEdits,
@@ -913,6 +921,11 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     },
     clearLocalMasks() {
       setAdjustments((a) => ({ ...a, local: [] }));
+    },
+    setMaskOverlay(patch) {
+      if (patch.mode) setMaskOverlayMode(patch.mode);
+      if (patch.selected !== undefined) selectLocalMask(patch.selected);
+      if (patch.enabled !== undefined) setMaskOverlay(patch.enabled);
     },
     toggleCompare: () => toggleCompare(),
     setOriginal: (on) => setOriginal(on),

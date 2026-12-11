@@ -97,6 +97,7 @@ import { watchDisplayProfile } from '../image/displayProfile';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
 import { LinearMaskOverlay } from './LinearMaskOverlay';
+import { MaskCoverageOverlay } from './MaskCoverageOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
 import { RetouchOverlay } from './RetouchOverlay';
 import { clampZoom } from '@shared/zoom';
@@ -148,10 +149,13 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const noFilm = useSession((s) => s.sidecar.noFilm);
   const gate = useSession((s) => s.gate);
   const adjustments = useSession((s) => s.sidecar.adjustments);
+  const maskOverlay = useSession((s) => s.maskOverlay && s.hello?.methods?.includes('mask_preview'));
+  const selectedMaskId = useSession((s) => s.selectedMaskId);
   const shapeMaskId = useSession((s) => s.shapeMaskId);
   const shapeMask = shapeMaskId ? adjustments.local?.find((l) => l.id === shapeMaskId && (l.kind === 'radial' || l.kind === 'linear')) : null;
   const brushMaskId = useSession((s) => s.brushMaskId);
   const brushMask = brushMaskId ? adjustments.local?.find((l) => l.id === brushMaskId && (l.kind === 'brush' || l.kind === 'subject')) : null;
+  const overlayMask = adjustments.local?.find((layer) => layer.id === selectedMaskId) ?? adjustments.local?.[0];
   const retouchActive = useSession((s) => s.retouchActive);
   const nativeSize = useSession((s) => s.nativeSize);
   const view = useSession((s) => s.view);
@@ -1002,6 +1006,12 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
           </div>
         );
       })()}
+      {maskOverlay && overlayMask && layout && maskViewport && engineSession && frameImages.print && !redecoding
+        && !showingOriginal && !comparing && !batch && !exportOpen && !retouchActive && !pairPlacing
+        && (tool === 'select' || tool === 'hand') && (!pair || pairLayer === 'film') && (
+          <MaskCoverageOverlay key={`${engineSession}/${overlayMask.id}`} session={engineSession} layer={overlayMask}
+            {...maskViewport} frameWidth={layout.out.width} frameHeight={layout.out.height} />
+        )}
       {maskViewport && shapeMask && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
         && tool === 'select' && (!pair || pairLayer === 'film') && (shapeMask.kind === 'linear'
           ? <LinearMaskOverlay key={selection + shapeMask.id} layer={shapeMask} {...maskViewport} onCommit={(gradient) => {

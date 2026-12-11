@@ -1,0 +1,92 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { GEOMETRY_DEFAULT } from '@shared/geometry';
+import { canvasGeometryFor, sourceGeometryFor } from '@shared/filmEdge';
+import type { LocalAdjustment } from '@shared/localAdjust';
+import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
+import { useI18n } from '../i18n';
+import { hostPort, type MaskPreviewOptions } from '../ports/host';
+import { useSession } from '../state/session';
+
+interface Props {
+  session: string;
+  layer: LocalAdjustment;
+  frameWidth: number;
+  frameHeight: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, left, top, width, height }: Props) {
+  const { tz } = useI18n();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const mode = useSession((s) => s.maskOverlayMode);
+  const params = useSession((s) => s.sidecar.params);
+  const geometry = useSession((s) => s.sidecar.geometry);
+  const gate = useSession((s) => s.gate);
+  const noFilm = useSession((s) => !s.pair && s.gate.noFilm && s.sidecar.noFilm);
+  const version = useSession((s) => renderProcessVersion(s.sidecar, s.hello?.process_versions ?? legacyProcessVersions));
+  const segmentationInstalled = useSession((s) => layer.kind === 'subject' && s.segmentationModelInstalled);
+  const detectingSubject = useSession((s) => layer.kind === 'subject' && s.subjectDetecting);
+  const { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes } = layer;
+  // Neither zoom/pan nor colour sliders change the saved mask coverage.
+  const scale = 1024 / Math.max(1, frameWidth, frameHeight);
+  const pixelWidth = Math.max(1, Math.round(frameWidth * scale));
+  const pixelHeight = Math.max(1, Math.round(frameHeight * scale));
+  const request = useMemo<MaskPreviewOptions>(() => ({
+    width: pixelWidth, height: pixelHeight,
+    layer: { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes },
+    geometry: canvasGeometryFor(params, geometry, gate, noFilm),
+    source_geometry: sourceGeometryFor(params, geometry, gate, noFilm) ?? GEOMETRY_DEFAULT,
+    process_version: version,
+    no_film: noFilm,
+  }), [pixelWidth, pixelHeight, kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, params, geometry, gate, noFilm, version]);
+  const [result, setResult] = useState<{ request: MaskPreviewOptions; installed: boolean; pixels: Uint8Array | null }>();
+
+  useEffect(() => {
+    if (detectingSubject) return;
+    let cancelled = false;
+    // Feather sliders can send many updates. Request coverage once motion pauses.
+    const timer = window.setTimeout(() => {
+      const port = hostPort();
+      if (!port.maskPreview) return;
+      void port.maskPreview(session, request).then(
+        (pixels) => { if (!cancelled) setResult({ request, installed: segmentationInstalled, pixels }); },
+        () => { if (!cancelled) setResult({ request, installed: segmentationInstalled, pixels: null }); },
+      );
+    }, 100);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [session, request, segmentationInstalled, detectingSubject]);
+
+  const current = result?.request === request && result.installed === segmentationInstalled ? result : undefined;
+  const pixels = current?.pixels;
+  useEffect(() => {
+    const context = canvas.current?.getContext('2d');
+    if (!context || !pixels) return;
+    const image = context.createImageData(pixelWidth, pixelHeight);
+    for (let i = 0; i < pixels.length; ++i) {
+      const weight = pixels[i]!;
+      const offset = 4 * i;
+      if (mode === 'red') {
+        image.data[offset] = 255;
+        image.data[offset + 3] = Math.round(weight * 0.55);
+      } else {
+        image.data[offset] = weight;
+        image.data[offset + 1] = weight;
+        image.data[offset + 2] = weight;
+        image.data[offset + 3] = 255;
+      }
+    }
+    context.putImageData(image, 0, 0);
+  }, [pixels, mode, pixelWidth, pixelHeight]);
+
+  return (
+    <>
+      <canvas ref={canvas} data-testid="mask-coverage" data-mode={mode} aria-hidden="true"
+        width={pixelWidth} height={pixelHeight}
+        style={{ position: 'absolute', left, top, width, height, pointerEvents: 'none', visibility: pixels ? 'visible' : 'hidden' }} />
+      {current && !pixels && !detectingSubject && <div className="canvas-message" role="status">{tz('Mask preview unavailable', '蒙版预览暂不可用')}</div>}
+    </>
+  );
+}

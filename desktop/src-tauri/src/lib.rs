@@ -51,7 +51,7 @@ struct AppState {
 /// so skipping retention eliminates an unconditional full-frame memcpy (up to
 /// 144 MiB per frame) and up to 288 MiB of 15-second RSS overhang.
 fn should_retain_frame_for_cache(method: &str, params: &Value, header: &Value) -> bool {
-    if matches!(method, "render_proof" | "preview_image") {
+    if matches!(method, "render_proof" | "preview_image" | "mask_preview") {
         return false;
     }
     if method == "render_view" && params.get("cache_display_frame").and_then(Value::as_bool) == Some(false) {

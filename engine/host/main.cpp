@@ -558,6 +558,7 @@ Json m_hello(const Request&) {
                           "scene_latitude", "overscan_geometry", "preview_stock_lut", "cancel", "progress", "open_pair", "update_pair",
                           "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model", "configure_ai_models", "configure_ai_runtime", "ai_runtime_status", "ai_unload", "retouch_apply", "retouch_sync"})
         methods.push(str(m));
+    methods.push(str("mask_preview"));
     if (!g_pipeline_enabled) methods.push(str("prefetch"));
     if (g.linear_view_available) {
         methods.push(str("render_linear_print"));
@@ -2672,6 +2673,34 @@ Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
     return result;
 }
 
+Json m_mask_preview(const Request& q, std::vector<uint8_t>& payload) {
+    const auto s = find_session(q.params);
+    const auto layers = local_layers_or_throw(q.params);
+    const int w = q.params.at("width").as_int(0), h = q.params.at("height").as_int(0);
+    if (layers.size() != 1 || w < 1 || h < 1 || w > 1024 || h > 1024)
+        throw HostError{"bad_request", "mask_preview requires one layer and dimensions within 1..1024"};
+    Running running(s->id, optional_string(q.params, "progress_id"));
+    spkhost::SubjectMask subject;
+    if (layers.front().kind == 2) {
+        const auto req = view_request(q.params, false, s->process_version);
+        const auto layout = resolve_subject_frame_layout(*s, req, &q.params.at("source_geometry"));
+        std::string error;
+        if (!ensure_subject_source(*s, req, error, nullptr, &layout))
+            throw HostError{"engine_error", error.empty() ? "subject mask source is unavailable" : error};
+        const auto source = subject_source_of(*s);
+        subject = spkhost::build_subject_mask(nullptr, source.width, source.height,
+            subject_mask_cache_key(*s, layout), &source, req.process_version == ProcessVersion::Linear);
+        if (subject.sdf.empty()) throw HostError{"engine_error", "subject mask is unavailable"};
+    }
+    check_cancelled();
+    payload = spkhost::mask_coverage(layers.front(), uint32_t(w), uint32_t(h), subject);
+    check_cancelled();
+    Json result = Json::object();
+    result.set("width", number(w));
+    result.set("height", number(h));
+    return result;
+}
+
 Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
                    spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
     const auto started = Clock::now();
@@ -3831,6 +3860,7 @@ void dispatch(const Request& q) {
     else if (m == "render") result = m_render(q, payload);
     else if (m == "render_linear_print") result = m_render_linear_print(q, payload, prewritten_shm);
     else if (m == "prepare_linear_view") result = m_prepare_linear_view(q, payload);
+    else if (m == "mask_preview") result = m_mask_preview(q, payload);
     else if (m == "render_view") result = m_render_view(q, payload, &prewritten_shm);
     else if (m == "render_source") result = m_render_source(q, payload);
     else if (m == "pick_neutral") result = m_pick_neutral(q);

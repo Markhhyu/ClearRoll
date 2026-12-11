@@ -10,11 +10,11 @@ it('switches mask tools without keeping compare active or clearing the wrong mas
     selectTool: choose,
   });
   actions.editShapeMask('radial');
-  expect(state).toEqual({ shapeMaskId: 'radial', brushMaskId: null, showingOriginal: false, comparing: false });
+  expect(state).toEqual({ ...MASK_INITIAL, shapeMaskId: 'radial', selectedMaskId: 'radial', showingOriginal: false, comparing: false });
   actions.editBrushMask('brush');
   actions.editShapeMask(null);
   expect(state).toMatchObject({ shapeMaskId: null, brushMaskId: 'brush' });
   expect(choose).toHaveBeenCalledTimes(2);
   actions.clearMaskEditing();
-  expect(state).toMatchObject(MASK_INITIAL);
+  expect(state).toMatchObject({ ...MASK_INITIAL, selectedMaskId: 'brush' });
 });
