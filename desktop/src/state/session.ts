@@ -2343,6 +2343,12 @@ export function selectRelative(delta: number) {
   if (i >= 0 && j !== i) click(s.frames[j]!.path);
 }
 
+/** A discrete edit (an eye toggle, a rename) starts its own undo step
+ *  instead of coalescing into the drag that happened in the previous 500 ms. */
+export function undoBoundary() {
+  resetUndoCoalescing(-Infinity);
+}
+
 export function canEditPhotoVariants(s: SessionState): boolean {
   return !!s.selection && !!s.engineSession && !s.pair && !s.batchExporting && !s.developing && !s.redecoding
     && !s.retouchBusy && !s.externalEditConflict && canSaveSidecar(s.sidecar, hostProcessVersions(s));

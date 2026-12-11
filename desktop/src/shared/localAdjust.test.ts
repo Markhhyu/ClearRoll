@@ -227,4 +227,22 @@ describe('local adjustments', () => {
     expect(maskWeight({ ...plain, x0: 0.5, y0: 0, x1: 0.5, y1: 1, opacity: 0.25, lumaLow: 0.9 }, 0.5, 0.5))
       .toBeCloseTo(maskWeight(plain, 0.5, 0.5), 6);
   });
+
+  it('keeps a mask name and its eye across the wire, with the host defaults', () => {
+    const decoded = decodeLocalAdjustments([
+      { kind: 'radial', id: 'local-a', name: '  Face  ', enabled: false },
+      { kind: 'linear', id: 'local-b', name: '   ', enabled: true },
+    ]);
+    expect(decoded[0]).toMatchObject({ name: 'Face', enabled: false });
+    // A blank name falls back to the generated label, and only an explicit
+    // `false` hides a layer: an older sidecar has neither key and stays visible.
+    expect(decoded[1]).not.toHaveProperty('name');
+    expect(decoded[1]).toMatchObject({ enabled: true });
+    const legacy = decodeLocalAdjustments([{ kind: 'brush', id: 'local-c' }]);
+    expect(legacy[0]).not.toHaveProperty('enabled');
+    expect(legacy[0]).not.toHaveProperty('name');
+    // Long names are cut to the panel's budget rather than rejected.
+    const long = decodeLocalAdjustments([{ kind: 'linear', id: 'local-d', name: 'x'.repeat(90) }]);
+    expect(long[0]!.name).toHaveLength(64);
+  });
 });
