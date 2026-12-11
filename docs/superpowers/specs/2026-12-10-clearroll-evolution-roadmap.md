@@ -129,7 +129,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-3C` | P3 | `[~] 进行中` | 线性渐变手柄 + `O` 蒙版叠加 + 布尔蒙版 + 亮度/颜色范围蒙版 | `feat/linear-mask-canvas-handles` | 2026-12-11 | 线性手柄绘制和平移热路径零会话写入，松手一笔撤销。33 MP RAW PV2 局部曝光和原像素校验值重开通过 |
 | `WP-3D` | P3 | `[ ] 待开工` | 8 通道 HSL 混色器 + 三向同屏色轮 + 参数化曲线 / TAT 吸管 | — | — | — |
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
-| `WP-3F` | P3 | `[x] 开发与自动化验收完成` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)–[#152](https://github.com/Markhhyu/ClearRoll/pull/152)、`perf/library-demand-driven-preview` | 2026-12-11 | 镜头＋ISO 查询最慢 3.7 ms，33 MP RAW 通过全套原生图库与原片保护；1 万条冷库回归只处理 4 项视区请求，Windows 5 万条缓存首屏 2.05–2.08 s |
+| `WP-3F` | P3 | `[x] 开发与自动化验收完成` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)–[#153](https://github.com/Markhhyu/ClearRoll/pull/153) | 2026-12-11 | 镜头＋ISO 查询最慢 3.7 ms，33 MP RAW 通过全套原生图库与原片保护；1 万条冷库回归只处理 4 项视区请求，Windows 5 万条缓存首屏 2.05–2.08 s |
 | `WP-3G` | P3 | `[~] 进行中` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export` | 2026-12-11 | 16 位 PNG 接通打样、桌面和 CLI/MCP；同一 33 MP ProPhoto 配方与 TIFF16 全幅色码零差，CTest 89/89、前端 935 项通过 |
 | `WP-3H` | P3 | `[ ] 待开工` | GPU RCD 去马赛克 + Guided-Laplacian 高光恢复 + 轻量色度降噪 + 传统修复画笔 | — | — | — |
 | `WP-3I` | P3 | `[ ] 待开工` | DNG 双光源 / Adobe `.dcp` 输入 + 无反内嵌镜头 Opcode + 手动选镜 | — | — | — |
