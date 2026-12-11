@@ -111,7 +111,14 @@ void main(uint3 thread : SV_DispatchThreadID)
 [[vk::binding(1, 0)]] StructuredBuffer<uint> frame;
 [[vk::binding(2, 0)]] StructuredBuffer<float> layers;
 [[vk::binding(3, 0)]] StructuredBuffer<float> masks;
-static const uint layerStride = 32;
+// 32 floats describe the mask: its primary shape, its grade, its WP-3C range
+// restrictions. Up to four boolean components follow, each using the 24-float
+// shape record below, so one evaluator serves the primary and every component.
+// A mask can then be "linear minus a radial plus a brush" with a single grade.
+static const uint layerStride = 128;
+static const uint componentBase = 32;
+static const uint componentStride = 24;
+static const uint componentCount = 4;
 
 // A luma restriction compares log2(Y / midGrey) with a slider pair mapped
 // over these stops, so the UI numbers read as "stops around mid grey".
@@ -131,9 +138,14 @@ float sampleMask(uint offset, uint width, uint height, float2 uv)
                 lerp(masks[nextRow + cell.x], masks[nextRow + next.x], blend.x), blend.y);
 }
 
-float maskWeight(uint base, float2 uv, float aspect)
+// One shape's own weight. `base` points at the fields this kind reads: the
+// primary shape at the layer's base, a boolean component at its own offset.
+float shapeWeight(uint base, float2 uv, float aspect)
 {
-    const uint kind = asuint(layers[base]);
+    // A boolean component carries its operator in the high byte of the same
+    // word, so the shape code is the low byte for both the primary and a
+    // component.
+    const uint kind = asuint(layers[base]) & 0xFFu;
     const float feather = layers[base + 13];
     if (kind == 0)
     {
@@ -165,6 +177,35 @@ float maskWeight(uint base, float2 uv, float aspect)
     const float grid = sampleMask(asuint(layers[base + 2]), width, height, uv);
     const float edge = max(feather, 1e-3) * 0.25;
     return kind == 2 ? smoothstep(-edge, edge, grid) : saturate(grid);
+}
+
+// The mask a layer sees: its primary shape, then each boolean component. A
+// component's `kind` word carries the operator in its high byte (1 union,
+// 2 intersect, 3 subtract), so the layer keeps one grade for the combined mask.
+// Union is a soft screen blend so feathered edges stay smooth.
+float maskWeight(uint base, float2 uv, float aspect)
+{
+    float weight = shapeWeight(base, uv, aspect);
+    if (asuint(layers[base + 1]) != 0)
+        weight = 1 - weight;
+    for (uint i = 0; i < componentCount; ++i)
+    {
+        const uint component = base + componentBase + i * componentStride;
+        const uint code = asuint(layers[component]);
+        const uint operatorKind = code >> 8;
+        if (operatorKind == 0)
+            continue;
+        float other = shapeWeight(component, uv, aspect);
+        if (asuint(layers[component + 1]) != 0)
+            other = 1 - other;
+        if (operatorKind == 1)
+            weight = weight + other - weight * other;
+        else if (operatorKind == 2)
+            weight *= other;
+        else
+            weight *= 1 - other;
+    }
+    return saturate(weight);
 }
 
 // Luma and colour range restrictions narrow any mask to the pixels the user
@@ -259,9 +300,8 @@ void main(uint3 thread : SV_DispatchThreadID)
     for (uint layer = 0; layer < frame[2]; ++layer)
     {
         const uint base = layer * layerStride;
+        // maskWeight already applies the layer's invert and its components.
         float weight = maskWeight(base, uv, aspect);
-        if (asuint(layers[base + 1]) != 0)
-            weight = 1 - weight;
         // Restrictions narrow the visible mask; opacity only scales the grade.
         weight = saturate(weight * rangeWeight(base, rgb) * layers[base + 23]);
         rgb = gradeLocal(rgb, base, weight);

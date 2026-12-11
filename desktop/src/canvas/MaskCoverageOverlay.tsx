@@ -29,7 +29,7 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
   const version = useSession((s) => renderProcessVersion(s.sidecar, s.hello?.process_versions ?? legacyProcessVersions));
   const segmentationInstalled = useSession((s) => layer.kind === 'subject' && s.segmentationModelInstalled);
   const detectingSubject = useSession((s) => layer.kind === 'subject' && s.subjectDetecting);
-  const { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled } = layer;
+  const { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled, components } = layer;
   const hidden = enabled === false;
   // Neither zoom/pan nor colour sliders change the saved mask coverage.
   const scale = 1024 / Math.max(1, frameWidth, frameHeight);
@@ -37,12 +37,12 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
   const pixelHeight = Math.max(1, Math.round(frameHeight * scale));
   const request = useMemo<MaskPreviewOptions>(() => ({
     width: pixelWidth, height: pixelHeight,
-    layer: { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled },
+    layer: { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled, components },
     geometry: canvasGeometryFor(params, geometry, gate, noFilm),
     source_geometry: sourceGeometryFor(params, geometry, gate, noFilm) ?? GEOMETRY_DEFAULT,
     process_version: version,
     no_film: noFilm,
-  }), [pixelWidth, pixelHeight, kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled, params, geometry, gate, noFilm, version]);
+  }), [pixelWidth, pixelHeight, kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled, components, params, geometry, gate, noFilm, version]);
   const [result, setResult] = useState<{ request: MaskPreviewOptions; installed: boolean; pixels: Uint8Array | null }>();
 
   useEffect(() => {

@@ -7,7 +7,7 @@ const height = 19;
 const pixelCount = width * height;
 const tolerance = 1e-4;
 // Must match `layerStride` in engine/src/shaders/shared/layer2_linear.slang.
-const layerStride = 32;
+const layerStride = 128;
 const pixels = Float32Array.from({ length: pixelCount * 3 }, (_, i) => ((i % 71) - 25) / 16);
 const curves = Float32Array.from({ length: 5 * 256 }, (_, i) => {
   const x = (i % 256) / 255;
@@ -41,6 +41,22 @@ function makeLayer(kind, mixed) {
     values[28] = 120;
     values[29] = 90;
     values[30] = 0.2;
+    // Two boolean components: a union ellipse in the upper right, then a
+    // subtract ellipse over the centre.
+    const component = (index, op, kind, cx, cy, radius) => {
+      const at = 32 + index * 24;
+      values[at] = kind;            // the shader reads the operator from bits 8+
+      values[at + 1] = 0;
+      values[at + 5] = 0.5; values[at + 6] = 0.0; values[at + 7] = 0.5; values[at + 8] = 1.0;
+      values[at + 9] = cx; values[at + 10] = cy;
+      values[at + 11] = radius; values[at + 12] = 0;
+      values[at + 13] = 0.25;
+      values[at + 21] = 1; values[at + 22] = 0;
+      // Operator in the high byte, shape code in the low byte.
+      values[at] = op * 256 + kind;
+    };
+    component(0, 1, 1, 0.75, 0.35, 0.3);
+    component(1, 3, 1, 0.35, 0.7, 0.25);
   }
   return Array.from(words);
 }

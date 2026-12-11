@@ -5,6 +5,7 @@ import {
   BRUSH_RADIUS_MIN,
   brushSliderToRadius,
   createLocalAdjustment,
+  createMaskComponent,
   decodeLocalAdjustments,
   formatBrushRadius,
   LOCAL_GRADE_DEFAULT,
@@ -228,6 +229,47 @@ describe('local adjustments', () => {
       .toBeCloseTo(maskWeight(plain, 0.5, 0.5), 6);
   });
 
+  it('folds boolean components into one mask weight and clamps them on the wire', () => {
+    // A full-frame gradient (everything selected) plus an ellipse in the middle:
+    // union keeps 1, intersect keeps the ellipse, subtract removes it.
+    const base = { ...createLocalAdjustment('linear'), x0: -1, y0: 0.5, x1: -1, y1: 0.5, feather: 0.02 };
+    const ellipse = { ...createMaskComponent('radial', 'subtract'), cx: 0.5, cy: 0.5, radius: 0.25, feather: 0.05 };
+    const inside = (layer: ReturnType<typeof createLocalAdjustment>) => maskWeight(layer, 0.5, 0.5);
+    const outside = (layer: ReturnType<typeof createLocalAdjustment>) => maskWeight(layer, 0.95, 0.05);
+
+    const subtract = { ...base, components: [{ ...ellipse, op: 'subtract' as const }] };
+    expect(inside(subtract)).toBeLessThan(0.05);
+    expect(outside(subtract)).toBeGreaterThan(0.95);
+    const intersect = { ...base, components: [{ ...ellipse, op: 'intersect' as const }] };
+    expect(inside(intersect)).toBeGreaterThan(0.95);
+    expect(outside(intersect)).toBeLessThan(0.05);
+    // Intersecting with an ellipse that is nowhere near a pixel drops it.
+    const union = { ...base, components: [{ ...ellipse, op: 'union' as const, cx: 0.1, cy: 0.1 }] };
+    expect(inside(union)).toBeGreaterThan(0.95);
+
+    const decoded = decodeLocalAdjustments([{
+      kind: 'radial', id: 'local-20',
+      components: [
+        { op: 'union', kind: 'radial', cx: 0.2, cy: 0.3, radius: 0.4, feather: 0.2 },
+        { op: 'subtract', kind: 'linear', x0: 0.1, x1: 0.9 },
+        { op: 'bogus', kind: 'radial' },
+        { op: 'intersect', kind: 'nope' },
+      ],
+    }]);
+    const components = decoded[0]!.components!;
+    expect(components).toHaveLength(2);
+    expect(components[0]).toMatchObject({ op: 'union', kind: 'radial', cx: 0.2, cy: 0.3, radius: 0.4 });
+    expect(components[1]).toMatchObject({ op: 'subtract', kind: 'linear', x0: 0.1, x1: 0.9 });
+    // Five components are cut to four, and an out-of-range radius is clamped.
+    const many = decodeLocalAdjustments([{
+      kind: 'radial', id: 'local-21',
+      components: Array.from({ length: 5 }, () => ({ op: 'union', kind: 'radial', radius: 9 })),
+    }]);
+    expect(many[0]!.components).toHaveLength(4);
+    expect(many[0]!.components![0]!.radius).toBe(2);
+    // A layer without components keeps no key at all.
+    expect(decodeLocalAdjustments([{ kind: 'linear', id: 'local-22' }])[0]).not.toHaveProperty('components');
+  });
   it('keeps a mask name and its eye across the wire, with the host defaults', () => {
     const decoded = decodeLocalAdjustments([
       { kind: 'radial', id: 'local-a', name: '  Face  ', enabled: false },
