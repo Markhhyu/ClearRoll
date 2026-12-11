@@ -11,6 +11,7 @@ mod pixels;
 mod protocol;
 mod recipe;
 mod render;
+mod save;
 mod wire;
 
 use crate::agent_files;
@@ -22,7 +23,7 @@ static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
         .expect("generated agent contract")
 });
 
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 10] = [
     "get_schema",
     "list_stocks",
     "list_recipes",
@@ -31,6 +32,8 @@ const TOOLS: [&str; 8] = [
     "preview_image",
     "analyze_image",
     "compare_preview",
+    "edit_image",
+    "reset_edit",
 ];
 
 #[derive(Debug)]
@@ -177,6 +180,24 @@ impl<'a> Workspace<'a> {
             return match name {
                 "get_edit" => Ok(edit.into()),
                 "describe_image" => Ok(photo::describe(&raw, &edit, &path, info).into()),
+                "edit_image" | "reset_edit" => {
+                    let host = self.photo.as_ref().unwrap();
+                    let result = save::apply(
+                        self.root,
+                        &path,
+                        &raw,
+                        &edit,
+                        &info,
+                        host,
+                        &preferences,
+                        name,
+                        args,
+                    );
+                    if host.stopped() {
+                        self.photo = None;
+                    }
+                    result
+                }
                 "preview_image" | "analyze_image" | "compare_preview" => {
                     let host = self.photo.as_ref().unwrap();
                     let hello = host.hello();
@@ -237,7 +258,7 @@ pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
         println!(
-            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get|analyze FILE | preview FILE -o OUT.jpg | compare FILE --patch JSON|@FILE|- | mcp"
+            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get|analyze|reset FILE | preview FILE -o OUT.jpg | compare|edit FILE --patch JSON|@FILE|- | mcp"
         );
         return 0;
     }
@@ -277,8 +298,8 @@ pub fn run(args: Vec<String>) -> i32 {
                     ("preview" | "compare", "-o" | "--output") => {
                         arguments["output"] = json!(value)
                     }
-                    ("compare", "--patch") => arguments["patch"] = cli_patch(value)?,
-                    ("compare", "--preview") => {
+                    ("compare" | "edit", "--patch") => arguments["patch"] = cli_patch(value)?,
+                    ("compare" | "edit" | "reset", "--preview") => {
                         preview_out = Some(photo::absolute(value)?);
                         arguments["preview"] = json!(true);
                     }
@@ -299,7 +320,8 @@ pub fn run(args: Vec<String>) -> i32 {
             if command == "preview" && arguments["output"].is_null() {
                 return Err(Failure::refused("preview needs -o OUT.jpg"));
             }
-            if command == "compare" && arguments.get("preview").is_none() {
+            if matches!(command, "compare" | "edit" | "reset") && arguments.get("preview").is_none()
+            {
                 arguments["preview"] = json!(false);
             }
             let mut output =

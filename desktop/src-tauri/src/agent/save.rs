@@ -1,0 +1,191 @@
+use super::{CONTRACT, Failure, ToolOutput, edit_patch, photo, render};
+use crate::{
+    agent_files::{self, RenderPreferences},
+    files::SidecarStore,
+};
+use serde_json::{Value, json};
+use std::path::Path;
+
+fn without_document_keys(raw: &Value) -> Value {
+    let mut value = raw.as_object().unwrap().clone();
+    for key in [
+        "source",
+        "_spkRevision",
+        "variants",
+        "activeVariantId",
+        "snapshots",
+    ] {
+        value.shift_remove(key);
+    }
+    Value::Object(value)
+}
+
+fn update_variant(saved: &mut Value) {
+    let Some(variants) = saved["variants"].as_array() else {
+        return;
+    };
+    let ids: Vec<_> = variants
+        .iter()
+        .filter(|variant| {
+            variant["recipe"].is_object() && variant["id"].as_str().is_some_and(|id| !id.is_empty())
+        })
+        .filter_map(|variant| variant["id"].as_str())
+        .collect();
+    let Some(first) = ids.first() else {
+        return;
+    };
+    let active = saved["activeVariantId"]
+        .as_str()
+        .filter(|id| ids.contains(id))
+        .unwrap_or(first)
+        .to_owned();
+    let snapshot = without_document_keys(saved);
+    saved["activeVariantId"] = json!(active);
+    if let Some(variant) = saved["variants"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|variant| variant["id"] == active && variant["recipe"].is_object())
+    {
+        variant["recipe"] = snapshot;
+        if !variant["name"].is_string() {
+            variant["name"] = json!("");
+        }
+    }
+}
+
+pub(super) fn encode(raw: &Value, edit: &Value, state: &str) -> Value {
+    let mut saved = raw
+        .as_object()
+        .cloned()
+        .map_or_else(|| json!({}), Value::Object);
+    saved.as_object_mut().unwrap().shift_remove("crop");
+    saved["schemaVersion"] = json!(3);
+    saved["decoder"] = json!(raw["decoder"].as_str().unwrap_or("coreimage"));
+    for key in ["params", "adjustments", "decode"] {
+        edit_patch::merge(&mut saved[key], &edit[key]);
+    }
+    if edit["decode"]["inputColorSpaceOverride"].is_null()
+        || edit["decode"]["inputColorSpaceOverride"] == "auto"
+    {
+        saved["decode"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("inputColorSpaceOverride");
+    }
+    let geometry = &edit["geometry"];
+    let mut encoded = geometry.as_object().unwrap().clone();
+    let intended = encoded.shift_remove("intendedSize").unwrap_or(Value::Null);
+    if intended.is_object() {
+        encoded.insert(
+            "intendedSize".into(),
+            json!([intended["width"], intended["height"]]),
+        );
+    }
+    if geometry["lockedRatio"].is_null() {
+        encoded.shift_remove("lockedRatio");
+    }
+    saved["geometry"] = Value::Object(encoded);
+    saved["state"] = json!({ state: {} });
+    for (key, on) in [
+        ("noFilm", edit["noFilm"] == true),
+        (
+            "border",
+            edit["border"].as_str().is_some_and(|v| !v.is_empty()),
+        ),
+    ] {
+        if on {
+            saved[key] = edit[key].clone();
+        } else {
+            saved.as_object_mut().unwrap().shift_remove(key);
+        }
+    }
+    if !saved["packs"].as_object().is_some_and(|v| !v.is_empty()) {
+        saved.as_object_mut().unwrap().shift_remove("packs");
+    }
+    for key in ["heldCrop", "solvedEV", "placementNeedsFit"] {
+        if saved[key].is_null() || saved[key] == false {
+            saved.as_object_mut().unwrap().shift_remove(key);
+        }
+    }
+    update_variant(&mut saved);
+    saved
+}
+
+pub(super) fn persist(
+    root: &Path,
+    path: &Path,
+    raw: &Value,
+    edit: &Value,
+    state: &str,
+) -> Result<(), Failure> {
+    if !agent_files::enabled(root) {
+        return Err(Failure::refused(
+            "Command line and agent access is off. Enable Settings > Agents.",
+        ));
+    }
+    let store = SidecarStore {
+        dir: root.join("Sidecars"),
+    };
+    agent_files::save_agent_sidecar(root, &store, path, &encode(raw, edit, state))
+        .map(|_| ())
+        .map_err(Failure::refused)
+}
+
+pub(super) fn writable(raw: &Value) -> Result<(), Failure> {
+    if raw["schemaVersion"]
+        .as_f64()
+        .is_some_and(|version| version.fract() == 0.0 && version > 3.0)
+    {
+        return Err(Failure::refused(
+            "Unsupported sidecar or photograph process version. Update ClearRoll to save this photograph.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn apply(
+    root: &Path,
+    path: &Path,
+    raw: &Value,
+    edit: &Value,
+    info: &Value,
+    host: &photo::PhotoHost,
+    preferences: &RenderPreferences,
+    name: &str,
+    args: &Value,
+) -> Result<ToolOutput, Failure> {
+    let hello = host.hello();
+    let (raw, mut edit, mut body, state) = if name == "edit_image" {
+        let candidate = edit_patch::apply(root, raw, edit, &args["patch"], info, &hello)?;
+        let body = json!({"written": candidate.leaves, "edit": candidate.edit});
+        (candidate.raw, candidate.edit, body, "stale")
+    } else {
+        let mut raw = raw
+            .as_object()
+            .cloned()
+            .map_or_else(|| json!({}), Value::Object);
+        let mut defaults = CONTRACT["photoDefaults"].clone();
+        defaults["decode"] = edit["decode"].clone();
+        for key in ["packs", "placementNeedsFit"] {
+            raw.as_object_mut().unwrap().shift_remove(key);
+        }
+        let body = json!({"edit": defaults});
+        (raw, defaults, body, "unprocessed")
+    };
+    let prepared = render::prepare(root, path, &raw, &edit, info, &hello, preferences)?;
+    edit["params"] = prepared.params;
+    body["edit"] = edit.clone();
+    let request = prepared.request;
+    writable(&raw)?;
+    render::pixels(host, request.clone(), 64)?;
+    persist(root, path, &raw, &edit, state)?;
+    if args["preview"] == false {
+        return Ok(body.into());
+    }
+    let preview = render::preview(host, request, &json!({}), path)?;
+    Ok(ToolOutput {
+        body,
+        preview: Some(preview),
+    })
+}

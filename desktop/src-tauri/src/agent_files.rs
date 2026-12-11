@@ -27,6 +27,25 @@ pub(crate) fn saved_recipes(root: &Path) -> Value {
     fs::read(root.join("Export/recipes.json")).ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Value::Null)
 }
+
+/// Called while holding the OS workspace lease, including by the native
+/// agent. The GUI uses the journal to pick up external sidecar updates.
+pub(crate) fn save_agent_sidecar(root: &Path, store: &SidecarStore, path: &Path, value: &Value) -> Result<PathBuf, String> {
+    if !value.is_object() { return Err("Sidecar must be an object".into()); }
+    let dest = store.save(path, value)?;
+    let journal = root.join("Agents/changed.json");
+    let prior = fs::read(&journal).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
+    let mut paths = prior["paths"].as_array().cloned().unwrap_or_default();
+    let current = json!(path);
+    paths.retain(|v| v != &current);
+    paths.push(current);
+    let overflow = prior["all"].as_bool().unwrap_or(false) || paths.len() > 64;
+    if paths.len() > 64 { paths.drain(..paths.len() - 64); }
+    let revision = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
+    let record = serde_json::to_vec(&json!({"paths": paths, "all": overflow, "revision": revision})).map_err(|e| e.to_string())?;
+    files::write_atomic(&journal, &record)?;
+    Ok(dest)
+}
 #[tauri::command]
 pub fn agent_rendering_set(app: AppHandle, preferences: RenderPreferences) -> Result<(), String> {
     let root = crate::resolve_app_data_dir(&app)?;
@@ -153,15 +172,7 @@ pub fn serve() -> i32 {
                     let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
                     if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}
                     if method=="sidecar_load" {Ok(store.load(&path).unwrap_or(Value::Null))}
-                    else {let v=&p["value"];if !v.is_object(){return Err("Sidecar must be an object".into())}let dest=store.save(&path,v)?;
-                        let journal=root.join("Agents/changed.json");
-                        let prior=fs::read(&journal).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
-                        let mut paths:Vec<Value>=prior["paths"].as_array().cloned().unwrap_or_default();
-                        let current=json!(path);paths.retain(|v|v!=&current);paths.push(current);
-                        let overflow=prior["all"].as_bool().unwrap_or(false)||paths.len()>64;
-                        if paths.len()>64 {paths.drain(..paths.len()-64);}
-                        files::write_atomic(&journal,&serde_json::to_vec(&json!({"paths":paths,"all":overflow,"revision":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_string()})).unwrap())?;
-                        Ok(json!(dest))}
+                    else {Ok(json!(save_agent_sidecar(&root, &store, &path, &p["value"])?))}
                 },
                 "recipes" => Ok(saved_recipes(&root)),
                 _=>Err("Unknown agent file operation".into())
