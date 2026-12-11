@@ -5,6 +5,7 @@ mod frame;
 mod local_recipe;
 mod metadata;
 mod photo;
+mod pixels;
 mod protocol;
 mod recipe;
 mod render;
@@ -19,13 +20,14 @@ static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
         .expect("generated agent contract")
 });
 
-const TOOLS: [&str; 6] = [
+const TOOLS: [&str; 7] = [
     "get_schema",
     "list_stocks",
     "list_recipes",
     "describe_image",
     "get_edit",
     "preview_image",
+    "analyze_image",
 ];
 
 #[derive(Debug)]
@@ -172,7 +174,7 @@ impl<'a> Workspace<'a> {
             return match name {
                 "get_edit" => Ok(edit.into()),
                 "describe_image" => Ok(photo::describe(&raw, &edit, &path, info).into()),
-                "preview_image" => {
+                "preview_image" | "analyze_image" => {
                     let host = self.photo.as_ref().unwrap();
                     let frame = render::request(
                         self.root,
@@ -183,15 +185,22 @@ impl<'a> Workspace<'a> {
                         &host.hello(),
                         &preferences,
                     )?;
-                    let result = render::preview(host, frame, args, &path);
+                    let result = if name == "preview_image" {
+                        render::preview(host, frame, args, &path).map(|preview| ToolOutput {
+                            body: json!({"preview": preview.path}),
+                            preview: Some(preview),
+                        })
+                    } else {
+                        render::pixels(host, frame, args["long_edge"].as_u64().unwrap_or(512))
+                            .map(|(result, pixels)| json!({
+                                "path": path, "tier": result["tier"], "timings_ms": result["timings_ms"],
+                                "analytics": pixels.analytics(),
+                            }).into())
+                    };
                     if host.stopped() {
                         self.photo = None;
                     }
-                    let preview = result?;
-                    Ok(ToolOutput {
-                        body: json!({"preview": preview.path}),
-                        preview: Some(preview),
-                    })
+                    result
                 }
                 _ => Err(Failure::refused(format!("Unknown tool: {name}"))),
             };
@@ -204,7 +213,7 @@ pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
         println!(
-            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get FILE | preview FILE -o OUT.jpg | mcp"
+            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get|analyze FILE | preview FILE -o OUT.jpg | mcp"
         );
         return 0;
     }
@@ -241,7 +250,7 @@ pub fn run(args: Vec<String>) -> i32 {
                     .ok_or_else(|| Failure::refused(format!("{flag} requires a value")))?;
                 match (command, flag.as_str()) {
                     ("preview", "-o" | "--output") => arguments["output"] = json!(value),
-                    ("preview", "--long-edge") => {
+                    ("preview" | "analyze", "--long-edge") => {
                         let number = recipe::javascript_number(&json!(value)).ok_or_else(|| {
                             Failure::refused("Invalid long_edge: expected integer.")
                         })?;

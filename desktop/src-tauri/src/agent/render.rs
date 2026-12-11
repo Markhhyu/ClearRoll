@@ -258,3 +258,41 @@ pub(super) fn preview(
     host.request("export_frame", request)?;
     Ok(output)
 }
+
+pub(super) fn open(host: &photo::PhotoHost, request: &Value) -> Result<String, Failure> {
+    let is_pair = !request["pair"].is_null();
+    let mut open = json!({
+        "path": request["source_path"], "process_version": request["process_version"],
+        "params": request["params"], "profile_roots": request["profile_roots"],
+    });
+    if is_pair {
+        open["pair"] = request["pair"].clone();
+    } else if let Some(decode) = request.get("decode") {
+        open["decode"] = decode.clone();
+    }
+    let reply = host.request(if is_pair { "open_pair" } else { "open" }, open)?;
+    reply["session"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Failure::failed("Engine open response has no session"))
+}
+
+pub(super) fn pixels(
+    host: &photo::PhotoHost,
+    mut request: Value,
+    long_edge: u64,
+) -> Result<(Value, super::pixels::Pixels), Failure> {
+    let session = open(host, &request)?;
+    request["session"] = json!(session);
+    request["display"] = json!("srgb");
+    request["tier"] = json!("preview");
+    request["long_edge"] = json!(long_edge);
+    request["generation"] = json!(1);
+    let result = host.request_payload("render_view", request);
+    // Each operation owns one session. Dispose of it even if render fails.
+    let closed = host.request("close", json!({"session": session}));
+    let (reply, payload) = result?;
+    closed?;
+    let pixels = super::pixels::Pixels::new(&reply["image"], payload.into_vec())?;
+    Ok((reply, pixels))
+}
