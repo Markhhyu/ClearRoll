@@ -508,12 +508,10 @@ fn query_entries(conn: &Connection, q: &CatalogQuery) -> Result<CatalogPage, Str
         Ok(ctx.get::<String>(0)?.to_lowercase())
     }).map_err(|e| e.to_string())?;
     conn.create_scalar_function("catalog_folder_contains", 2, flags, |ctx| {
-        let folder = ctx.get::<String>(0)?.to_lowercase();
-        let entry = ctx.get::<String>(1)?.to_lowercase();
-        let descendant = |separator: char| entry.strip_prefix(&folder).is_some_and(|rest| rest.starts_with(separator));
-        Ok(entry == folder || ((folder.ends_with('/') || folder.ends_with('\\')) && entry.starts_with(&folder))
-            || (!folder.ends_with('/') && !folder.ends_with('\\') && descendant('\\'))
-            || (!folder.ends_with('/') && descendant('/')))
+        let key = |path: String| path.replace('\\', "/").trim_end_matches('/').to_lowercase();
+        let folder = key(ctx.get(0)?);
+        let entry = key(ctx.get(1)?);
+        Ok(entry == folder || entry.strip_prefix(&folder).is_some_and(|rest| rest.starts_with('/')))
     }).map_err(|e| e.to_string())?;
 
     // Page on the indexed original path, not OFFSET. Folder, rating, flag,
@@ -749,6 +747,21 @@ mod tests {
         assert_eq!(page.entries.len(), 1);
         assert_eq!(page.entries[0]["path"], "/Älbum/day/c.ARW");
         assert_eq!(page.next_cursor, None);
+    }
+
+    #[test]
+    fn folder_filters_match_mixed_windows_separators_at_subtree_boundaries() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let mut catalog = sample(4);
+        for (row, folder) in catalog["entries"].as_array_mut().unwrap().iter_mut().zip([
+            r"D:\Trips\Island", "d:/trips/Island/Day 1", r"D:\Trips\Island\Day 2", r"D:\Trips\Island Annex",
+        ]) {
+            row["folder"] = json!(folder);
+        }
+        save_into(&mut conn, &catalog).unwrap();
+        let result = query_entries(&conn, &CatalogQuery { folder: Some(r"d:\TRIPS\ISLAND\".into()), ..Default::default() }).unwrap();
+        assert_eq!(result.entries.len(), 3);
+        assert!(!result.entries.iter().any(|row| row["folder"] == r"D:\Trips\Island Annex"));
     }
 
     #[test]

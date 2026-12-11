@@ -356,9 +356,13 @@ export function normalizeFilters(value: unknown): LibraryFilters {
 }
 
 export function folderContains(folder: string, entryFolder: string): boolean {
-  const f = folder.toLowerCase();
-  const e = entryFolder.toLowerCase();
-  return e === f || e.startsWith(f.endsWith('\\') || f.endsWith('/') ? f : `${f}\\`) || e.startsWith(f.endsWith('/') ? f : `${f}/`);
+  const f = folderKey(folder);
+  const e = folderKey(entryFolder);
+  return e === f || e.startsWith(f + '/');
+}
+
+export function folderKey(folder: string): string {
+  return folder.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
 }
 
 export function filterEntries(entries: readonly CatalogEntry[], filters: LibraryFilters): CatalogEntry[] {
@@ -441,6 +445,46 @@ export function folderGroups(entries: readonly CatalogEntry[]): { path: string; 
   return [...map.entries()]
     .map(([path, count]) => ({ path, name: baseNameOf(path) || path, count }))
     .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export interface CatalogFolderNode {
+  path: string;
+  name: string;
+  count: number;
+  children: CatalogFolderNode[];
+}
+
+export function folderTree(entries: readonly CatalogEntry[]): CatalogFolderNode[] {
+  const nodes = new Map<string, CatalogFolderNode>();
+  for (const group of folderGroups(entries)) {
+    let path = group.path;
+    for (;;) {
+      const key = folderKey(path);
+      let node = nodes.get(key);
+      if (!node) {
+        node = { path, name: baseNameOf(path) || path, count: 0, children: [] };
+        nodes.set(key, node);
+      }
+      node.count += group.count;
+      const parent = dirNameOf(path);
+      if (folderKey(parent) === key) break;
+      path = parent;
+    }
+  }
+  const roots: CatalogFolderNode[] = [];
+  for (const [key, node] of nodes) {
+    const parent = nodes.get(folderKey(dirNameOf(node.path)));
+    if (parent && folderKey(parent.path) !== key) parent.children.push(node);
+    else roots.push(node);
+  }
+  const sort = (a: CatalogFolderNode, b: CatalogFolderNode) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
+  const compact = (node: CatalogFolderNode): CatalogFolderNode => {
+    node.children = node.children.map(compact).sort(sort);
+    const only = node.children[0];
+    return only && node.children.length === 1 && node.count === only.count ? only : node;
+  };
+  // An unbranched ancestor without photos would repeat the same filter.
+  return roots.map(compact).sort(sort);
 }
 
 export function keywordGroups(entries: readonly CatalogEntry[]): { word: string; count: number }[] {
