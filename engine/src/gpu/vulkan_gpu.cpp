@@ -177,6 +177,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_cctf_decode", 3, kWorkgroup},
     {"spk_zoom_bilinear_mirror", 3, kWorkgroup},
     {"spk_geometry_resample_df", 4, kWorkgroup},
+    {"spk_view_resize", 5, kWorkgroup},
     {"spk_lut3d_trilinear", 6, kWorkgroup},
     {"spk_di_normalise", 5, kWorkgroup},
     {"spk_di_encode", 4, kWorkgroup},

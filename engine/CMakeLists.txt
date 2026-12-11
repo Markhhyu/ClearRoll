@@ -112,7 +112,7 @@ if(NOT SPEKTRALAB_PORTABLE_BACKEND)
     target_sources(spektralab_pipeline PRIVATE
         src/pipeline/contrast_mask.cpp src/pipeline/overscan.cpp)
 else()
-    target_sources(spektralab_pipeline PRIVATE src/pipeline/contrast_mask.cpp src/pipeline/view_process.cpp
+    target_sources(spektralab_pipeline PRIVATE src/pipeline/contrast_mask.cpp src/pipeline/view_process.cpp src/pipeline/view_resize.cpp
         src/pipeline/overscan.cpp src/pipeline/imprint_raster.cpp)
     include(cmake/ImprintFonts.cmake)
 endif()
@@ -223,7 +223,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_grain_layers spk_grain_layer_one spk_grain_layer_delta spk_grain_boolean_disc spk_grain_simple spk_print_grain
             spk_lognormal_field spk_rng_probe spk_mul spk_glare_add spk_saunderson spk_reciprocity
             spk_reduce_max spk_boost spk_highlight_headroom spk_bw_correct spk_edr spk_cctf_decode
-            spk_zoom_bilinear_mirror spk_geometry_resample_df
+            spk_zoom_bilinear_mirror spk_geometry_resample_df spk_view_resize
             spk_lut3d_trilinear spk_di_normalise spk_di_encode spk_scene_latitude
             spk_overscan_canvas spk_overscan_add_mask spk_overscan_film_present spk_overscan_light
             spk_mask_reduce spk_mask_epilogue

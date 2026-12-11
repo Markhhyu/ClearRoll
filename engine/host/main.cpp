@@ -447,6 +447,7 @@ Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
         obj.set("turns", number(step.turns));
         obj.set("flips", number(step.flips));
         obj.set("parameters", std::move(parameters));
+        if (step.resize) obj.set("resize_filter", str("mitchell"));
         steps.push(std::move(obj));
     }
     Json result = Json::object();

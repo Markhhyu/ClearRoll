@@ -2432,6 +2432,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         }
         Request preview = raw; preview.rgba16 = false;
         preview.long_edge = request.proof_long_edge ? request.proof_long_edge : 2048;
+        preview.resize_filter = ResizeFilter::Mitchell;
         preview.target_space = request.proof_long_edge ? request.proof_display : "sRGB";
         preview.output_channels = request.proof_long_edge ? 4 : 3;
         Json display;
