@@ -2,6 +2,7 @@
 //! both implementations pass the full compatibility suite.
 
 mod metadata;
+mod photo;
 mod protocol;
 
 use crate::agent_files;
@@ -13,7 +14,12 @@ static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
         .expect("generated agent contract")
 });
 
-const TOOLS: [&str; 3] = ["get_schema", "list_stocks", "list_recipes"];
+const TOOLS: [&str; 4] = [
+    "get_schema",
+    "list_stocks",
+    "list_recipes",
+    "describe_image",
+];
 
 #[derive(Debug)]
 struct Failure {
@@ -54,30 +60,95 @@ fn tool_descriptors() -> impl Iterator<Item = &'static Value> {
     })
 }
 
-fn call(root: &Path, name: &str, args: &Value) -> Result<Value, Failure> {
-    if !TOOLS.contains(&name) {
-        return Err(Failure::refused(format!("Unknown tool: {name}")));
-    }
+fn validate_args(tool: &Value, args: &Value) -> Result<(), Failure> {
     let args = args
         .as_object()
         .ok_or_else(|| Failure::refused("Arguments must be an object."))?;
-    if let Some(key) = args.keys().next() {
-        return Err(Failure::refused(format!("Unknown argument: {key}")));
+    let schema = &tool["inputSchema"];
+    for required in schema["required"].as_array().unwrap() {
+        let key = required.as_str().unwrap();
+        if !args.contains_key(key) {
+            return Err(Failure::refused(format!(
+                "{} needs {key}.",
+                tool["name"].as_str().unwrap()
+            )));
+        }
     }
-    if !agent_files::enabled(root) {
-        return Err(Failure::refused(
-            "Command line and agent access is off. Enable Settings > Agents.",
-        ));
+    for (key, value) in args {
+        let property = &schema["properties"][key];
+        let kind = property["type"]
+            .as_str()
+            .ok_or_else(|| Failure::refused(format!("Unknown argument: {key}")))?;
+        let number = value.as_f64();
+        let valid = match kind {
+            "object" => value.is_object(),
+            "boolean" => value.is_boolean(),
+            "string" => value.is_string(),
+            "integer" => number.is_some_and(|n| n.fract() == 0.0),
+            "number" => number.is_some(),
+            _ => false,
+        };
+        if !valid {
+            return Err(Failure::refused(format!("Invalid {key}: expected {kind}.")));
+        }
+        if let Some(n) = number
+            && (property["minimum"].as_f64().is_some_and(|min| n < min)
+                || property["maximum"].as_f64().is_some_and(|max| n > max))
+        {
+            return Err(Failure::refused(format!("Invalid range for {key}.")));
+        }
+        if value
+            .as_str()
+            .is_some_and(|value| value.is_empty() || value.contains('\0'))
+        {
+            return Err(Failure::refused(format!("Invalid {key}.")));
+        }
     }
-    let _lease = agent_files::acquire(root).map_err(Failure::refused)?;
-    agent_files::rendering_preferences(root).map_err(Failure::refused)?;
-    metadata::call(root, name)
+    Ok(())
+}
+
+struct Workspace<'a> {
+    root: &'a Path,
+    photo: Option<photo::PhotoHost>,
+}
+
+impl<'a> Workspace<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self { root, photo: None }
+    }
+
+    fn call(&mut self, name: &str, args: &Value) -> Result<Value, Failure> {
+        let tool = tool_descriptors()
+            .find(|tool| tool["name"] == name)
+            .ok_or_else(|| Failure::refused(format!("Unknown tool: {name}")))?;
+        validate_args(tool, args)?;
+        if !agent_files::enabled(self.root) {
+            return Err(Failure::refused(
+                "Command line and agent access is off. Enable Settings > Agents.",
+            ));
+        }
+        let _lease = agent_files::acquire(self.root).map_err(Failure::refused)?;
+        agent_files::rendering_preferences(self.root).map_err(Failure::refused)?;
+        if name == "describe_image" {
+            let path = photo::absolute_photo(args["path"].as_str().unwrap())?;
+            if self.photo.is_none() {
+                self.photo = Some(photo::PhotoHost::start()?);
+            }
+            let host = self.photo.as_ref().unwrap();
+            let probed = host.probe(&path);
+            if host.stopped() {
+                self.photo = None;
+            }
+            return Ok(photo::describe(self.root, &path, probed?));
+        }
+        metadata::call(self.root, name)
+    }
 }
 
 pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
-        println!("ClearRoll Rust agent: status | schema | stocks | recipes | mcp");
+        println!("ClearRoll Rust agent: status | schema | stocks | recipes | info FILE | mcp");
         return 0;
     }
 
@@ -97,14 +168,24 @@ pub fn run(args: Vec<String>) -> i32 {
             let tool = tool_descriptors()
                 .find(|tool| tool["command"] == command)
                 .ok_or_else(|| Failure::refused("Unknown command. Use help."))?;
-            if let Some(flag) = args.get(1) {
-                return Err(Failure::refused(if args.len() == 2 {
+            let mut rest = &args[1..];
+            let mut arguments = json!({});
+            if tool["inputSchema"]["properties"].get("path").is_some() {
+                let path = rest
+                    .first()
+                    .filter(|path| !path.starts_with('-'))
+                    .ok_or_else(|| Failure::refused("A photograph path is required"))?;
+                arguments["path"] = json!(path);
+                rest = &rest[1..];
+            }
+            if let Some(flag) = rest.first() {
+                return Err(Failure::refused(if rest.len() == 1 {
                     format!("{flag} requires a value")
                 } else {
                     format!("Unknown option: {flag}")
                 }));
             }
-            call(&root, tool["name"].as_str().unwrap(), &json!({}))?
+            Workspace::new(&root).call(tool["name"].as_str().unwrap(), &arguments)?
         };
         body["ok"] = json!(true);
         Ok(Some(body))

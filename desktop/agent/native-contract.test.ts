@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RECIPES, NAME_TOKENS } from '../src/export/recipes';
 import { EMPTY_CATALOG } from '../src/shared/stocks';
-import { fields } from './schema';
+import { newSidecar } from '../src/shared/sidecar';
+import { document, fields } from './schema';
 import { editPrompt, instructions, tools } from './tools';
 
 describe('native agent contract', () => {
@@ -13,6 +14,7 @@ describe('native agent contract', () => {
       prompt: editPrompt,
       instructions,
       fields: fields(EMPTY_CATALOG),
+      photoDefaults: document(newSidecar()),
       defaultRecipes: DEFAULT_RECIPES,
       nameTokens: NAME_TOKENS,
     });

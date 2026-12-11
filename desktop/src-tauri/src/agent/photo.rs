@@ -1,0 +1,125 @@
+use super::{CONTRACT, Failure};
+use crate::{files, host, pairs};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::runtime::Runtime;
+
+pub(super) struct PhotoHost {
+    runtime: Runtime,
+    manager: Arc<host::HostManager>,
+}
+
+impl PhotoHost {
+    pub(super) fn stopped(&self) -> bool {
+        self.manager.state()["phase"] == "failed"
+    }
+
+    pub(super) fn start() -> Result<Self, Failure> {
+        let launch = host::resolve_agent_launch().map_err(Failure::failed)?;
+        let runtime = Runtime::new().map_err(|err| Failure::failed(err.to_string()))?;
+        let manager = host::HostManager::new_agent(launch);
+        runtime.block_on(manager.start());
+        let state = manager.state();
+        if state["phase"] != "ready" {
+            runtime.block_on(manager.shutdown());
+            return Err(Failure::failed(
+                state["reason"]
+                    .as_str()
+                    .unwrap_or("ClearRoll service exited."),
+            ));
+        }
+        Ok(Self { runtime, manager })
+    }
+
+    pub(super) fn probe(&self, path: &Path) -> Result<Value, Failure> {
+        let reply = self.runtime.block_on(self.manager.request(
+            "probe",
+            json!({"path": path}),
+            Vec::new(),
+            Duration::from_secs(300),
+            None,
+        ));
+        match reply {
+            Ok((header, _)) if header["ok"] == true => Ok(header["result"].clone()),
+            Ok((header, _)) => Err(Failure::failed(
+                header["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Service failed"),
+            )),
+            Err(error) => {
+                // Hold the caller's workspace lease until the child is reaped.
+                self.runtime.block_on(self.manager.shutdown());
+                Err(Failure::failed(error.message))
+            }
+        }
+    }
+}
+
+impl Drop for PhotoHost {
+    fn drop(&mut self) {
+        if self.manager.state()["phase"] != "failed" {
+            self.runtime.block_on(self.manager.shutdown());
+        }
+    }
+}
+
+pub(super) fn absolute_photo(raw: &str) -> Result<PathBuf, Failure> {
+    let path = if let Some(tail) = raw.strip_prefix("~/") {
+        std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map_or_else(
+                || PathBuf::from(tail),
+                |home| PathBuf::from(home).join(tail),
+            )
+    } else {
+        PathBuf::from(raw)
+    };
+    let path = std::path::absolute(path).map_err(|err| Failure::refused(err.to_string()))?;
+    if !path.is_file() || !(files::is_image(&path) || pairs::is_pair(&path)) {
+        return Err(Failure::refused(
+            "An existing absolute image path is required",
+        ));
+    }
+    Ok(path)
+}
+
+pub(super) fn describe(root: &Path, path: &Path, mut info: Value) -> Value {
+    let raw = files::SidecarStore {
+        dir: root.join("Sidecars"),
+    }
+    .load(path)
+    .unwrap_or(Value::Null);
+    let defaults = &CONTRACT["photoDefaults"]["params"];
+    let state = raw["state"]
+        .as_str()
+        .or_else(|| {
+            raw["state"]
+                .as_object()
+                .and_then(|fields| fields.keys().next())
+                .map(String::as_str)
+        })
+        .filter(|state| matches!(*state, "unprocessed" | "processed" | "stale"))
+        .unwrap_or("unprocessed");
+    info["path"] = json!(path);
+    info["state"] = json!(state);
+    info["noFilm"] = json!(raw["noFilm"] == true);
+    info["film"] = json!(
+        raw["params"]["filmStock"]
+            .as_str()
+            .unwrap_or_else(|| defaults["filmStock"].as_str().unwrap())
+    );
+    info["paper"] = if raw["params"]["scanFilm"] == true {
+        Value::Null
+    } else {
+        json!(
+            raw["params"]["printStock"]
+                .as_str()
+                .unwrap_or_else(|| defaults["printStock"].as_str().unwrap())
+        )
+    };
+    info
+}

@@ -241,8 +241,23 @@ async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, frame: &[u8], deadli
     }).await.unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "engine host stopped accepting requests")))
 }
 
+#[derive(Clone)]
+enum HostClient {
+    Desktop(AppHandle<Wry>),
+    Agent(Launch),
+}
+
+impl HostClient {
+    fn app(&self) -> Option<&AppHandle<Wry>> {
+        match self {
+            Self::Desktop(app) => Some(app),
+            Self::Agent(_) => None,
+        }
+    }
+}
+
 pub struct HostManager {
-    app: AppHandle<Wry>,
+    client: HostClient,
     /// Distinguishes the interactive host from a render-pool worker in logs
     /// and diagnostics; it never reaches the engine protocol.
     label: String,
@@ -332,7 +347,11 @@ fn cancel_params(params: &Value) -> Option<Value> {
 
 impl HostManager {
     pub fn new(app: AppHandle<Wry>) -> Arc<Self> {
-        Self::new_named(app, "host", false, Arc::default(), Arc::default())
+        Self::new_named(HostClient::Desktop(app), "host", false, Arc::default(), Arc::default())
+    }
+
+    pub(crate) fn new_agent(launch: Launch) -> Arc<Self> {
+        Self::new_named(HostClient::Agent(launch), "agent", true, Arc::default(), Arc::default())
     }
 
     /// A second host process for the render pool. It shares resolution, AI
@@ -340,7 +359,7 @@ impl HostManager {
     /// host but stays out of the UI's state stream.
     pub fn new_render_worker(&self) -> Arc<Self> {
         Self::new_named(
-            self.app.clone(),
+            self.client.clone(),
             "pool-0",
             true,
             Arc::clone(&self.ai_models),
@@ -349,7 +368,7 @@ impl HostManager {
     }
 
     fn new_named(
-        app: AppHandle<Wry>,
+        client: HostClient,
         label: &str,
         quiet: bool,
         ai_models: Arc<Mutex<Vec<crate::packs::ActiveAiModel>>>,
@@ -357,7 +376,7 @@ impl HostManager {
     ) -> Arc<Self> {
         let (state_tx, _) = watch::channel(json!({"phase": "starting"}));
         Arc::new(Self {
-            app,
+            client,
             label: label.to_string(),
             quiet,
             conn: tokio::sync::Mutex::new(None),
@@ -397,7 +416,7 @@ impl HostManager {
     fn resolve_worker_path(&self) -> Option<PathBuf> {
         let name = worker_exe_name();
         let candidates = [
-            self.app.path().resource_dir().ok().map(|r| r.join("host").join(name)),
+            self.client.app().and_then(|app| app.path().resource_dir().ok()).map(|r| r.join("host").join(name)),
             self.launch.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|l| l.program.parent().map(|d| d.join(name))),
             std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name))),
         ];
@@ -443,8 +462,8 @@ impl HostManager {
     fn set_state(&self, v: Value) {
         log::info!(target: "host", "{} state -> {}", self.label, v["phase"]);
         self.state_tx.send_replace(v.clone());
-        if !self.quiet {
-            let _ = self.app.emit("host-state", v);
+        if let Some(app) = self.client.app().filter(|_| !self.quiet) {
+            let _ = app.emit("host-state", v);
         }
     }
 
@@ -482,7 +501,11 @@ impl HostManager {
 
     async fn start_inner(self: &Arc<Self>) {
         if self.shutting_down.load(Ordering::SeqCst) { return; }
-        let launch = match resolve_launch(&self.app) {
+        let resolved = match &self.client {
+            HostClient::Desktop(app) => resolve_launch(app),
+            HostClient::Agent(launch) => Ok(launch.clone()),
+        };
+        let launch = match resolved {
             Ok(l) => l,
             Err(reason) => {
                 self.set_state(json!({"phase": "failed", "reason": reason, "detail": ""}));
@@ -520,9 +543,9 @@ impl HostManager {
             cmd.env(k, v);
         }
         if !launch.mock {
-            let config = crate::diagnostics::configuration(&self.app);
+            let config = self.client.app().map(crate::diagnostics::configuration).unwrap_or_default();
             cmd.args(["--log-level", &config.level]);
-            if self.quiet {
+            if self.quiet && self.client.app().is_some() {
                 cmd.arg("--pipeline");
             }
             if config.per_node { cmd.env("SPEKTRAFILM_NODE_TIMINGS", "1"); }
@@ -605,6 +628,9 @@ impl HostManager {
                             let line = String::from_utf8_lossy(&buf).into_owned();
                             let level = classify_host_stderr(&line);
                             log::log!(target: "host", level, "[{}] {line}", me.label);
+                            if me.client.app().is_none() {
+                                eprintln!("{line}");
+                            }
                             let mut tail = me.stderr_tail.lock().unwrap_or_else(|e| e.into_inner());
                             if tail.len() >= STDERR_TAIL {
                                 tail.pop_front();
@@ -770,7 +796,9 @@ impl HostManager {
                     _ => log::info!(target: "host", "{msg}"),
                 }
             }
-            let _ = self.app.emit("host-event", header);
+            if let Some(app) = self.client.app() {
+                let _ = app.emit("host-event", header);
+            }
         } else {
             log::warn!(target: "host", "frame with neither id nor event");
         }
@@ -884,7 +912,8 @@ impl HostManager {
         .await
         .unwrap_or_else(|_| Err(HostError::new("timeout", "the engine host did not become ready")));
         ready?;
-        let job = matches!(method, "export_frame" | "export_cineon") && crate::diagnostics::configuration(&self.app).export_job_log;
+        let job = matches!(method, "export_frame" | "export_cineon")
+            && self.client.app().is_some_and(|app| crate::diagnostics::configuration(app).export_job_log);
         let snapshot = if job { Some(params.clone()) } else { None };
         let started = Instant::now();
         let reply = self.request_inner(method, params, payload, timeout, lease.clone()).await;
@@ -1053,6 +1082,29 @@ fn launch_with_resources(program: PathBuf, resources: PathBuf, origin: &str) -> 
 
 fn launch_in_dir(dir: &Path, origin: &str) -> Option<Launch> {
     Some(launch_with_resources(host_binary_in(dir)?, dir.join("engine"), origin))
+}
+
+/// The headless launcher uses the existing agent overrides and packaged paths.
+/// It never selects the development Node mock.
+pub(crate) fn resolve_agent_launch() -> Result<Launch, String> {
+    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+    let exe_dir = exe.parent().ok_or("Application directory unavailable")?;
+    let dir = env_first("CLEARROLL_HOST_DIR", "SPEKTRALAB_HOST_DIR").map(PathBuf::from);
+    let dir = dir.as_deref().unwrap_or(exe_dir);
+    let program = env_first("CLEARROLL_AGENT_HOST", "SPEKTRALAB_AGENT_HOST").map(PathBuf::from)
+        .or_else(|| host_binary_in(dir)).ok_or_else(|| format!("Missing engine host in {}", dir.display()))?;
+    let mut candidates = vec![dir.join("engine"), dir.join("host/engine")];
+    #[cfg(target_os = "linux")]
+    {
+        let prefix = std::env::var_os("APPDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+        for name in ["clearroll", "ClearRoll", "app.clearroll.desktop", "spektralab", "SpektraLab", "app.spektralab.desktop"] {
+            candidates.push(prefix.join("usr/lib").join(name).join("host/engine"));
+        }
+    }
+    let resources = env_first("CLEARROLL_AGENT_RESOURCES", "SPEKTRALAB_AGENT_RESOURCES").map(PathBuf::from)
+        .or_else(|| candidates.drain(..).find(|path| path.is_dir()))
+        .ok_or("Engine resources are missing. Reinstall the complete application.")?;
+    Ok(launch_with_resources(program, resources, "agent"))
 }
 
 fn checkout_launch(start: &Path, use_cmake_build: bool) -> Option<Launch> {

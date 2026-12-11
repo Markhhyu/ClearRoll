@@ -1,4 +1,4 @@
-use super::{CONTRACT, call, tool_descriptors};
+use super::{CONTRACT, Workspace, tool_descriptors};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
@@ -28,7 +28,7 @@ pub(super) fn display_value(value: &Value) -> String {
     }
 }
 
-fn route(root: &Path, request: Value) -> Option<Value> {
+fn route(workspace: &mut Workspace<'_>, request: Value) -> Option<Value> {
     if !request.is_object() {
         return Some(error(&Value::Null, -32600, "Invalid Request"));
     }
@@ -67,7 +67,7 @@ fn route(root: &Path, request: Value) -> Option<Value> {
                 .get("arguments")
                 .filter(|v| !v.is_null())
                 .unwrap_or(&default);
-            let (text, is_error) = match call(root, name, args) {
+            let (text, is_error) = match workspace.call(name, args) {
                 Ok(value) => (value.to_string(), false),
                 Err(error) => (error.tool_text(), true),
             };
@@ -107,6 +107,7 @@ pub(super) fn serve(
     mut output: impl Write,
 ) -> io::Result<()> {
     let mut line = Vec::new();
+    let mut workspace = Workspace::new(root);
     loop {
         line.clear();
         if (&mut input)
@@ -128,7 +129,7 @@ pub(super) fn serve(
             None
         } else {
             match serde_json::from_slice(content) {
-                Ok(request) => route(root, request),
+                Ok(request) => route(&mut workspace, request),
                 Err(_) => Some(error(&Value::Null, -32700, "Parse error")),
             }
         };
