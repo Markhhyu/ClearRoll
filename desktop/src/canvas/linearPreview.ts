@@ -2,6 +2,7 @@ import { type Adjustments, curveTables, layer2Uniforms } from '@shared/adjustmen
 import type { DisplaySpace } from '@shared/protocol';
 import type { LinearPreviewInput, LinearSize as Size } from '@shared/linearViewport';
 import gamutShader from './shaders/spk_view_gamut_linear.wgsl?raw';
+import clarityShader from './shaders/spk_clarity_grid.wgsl?raw';
 import geometryShader from './shaders/spk_view_geometry_linear.wgsl?raw';
 import gradeShader from './shaders/spk_view_grade_linear.wgsl?raw';
 import localShader from './shaders/spk_view_local_linear.wgsl?raw';
@@ -124,9 +125,44 @@ export class LinearPreview {
         previous = step;
       }
       if (input.local) {
+        // Local clarity reads a blurred luma plane. Build it exactly like the
+        // engine does: box downsample to a grid at most 1024 px on the long
+        // edge, then a separable Gaussian whose sigma is 0.15 % of the grid, so
+        // a drag and a full export see the same neighbourhood.
+        const layers = new Float32Array(input.local.layers.buffer, input.local.layers.byteOffset,
+          input.local.layers.byteLength / 4);
+        const layerStride = 128;
+        let wantClarity = false;
+        for (let layer = 0; layer * layerStride + 31 < layers.length; layer++) {
+          if (layers[layer * layerStride + 31] !== 0) wantClarity = true;
+        }
+        let gridWidth = 0, gridHeight = 0, grid: GpuBufferLike | undefined;
+        if (wantClarity) {
+          const longEdge = Math.max(final.width, final.height);
+          const gridLong = Math.min(1024, longEdge);
+          const scale = gridLong / longEdge;
+          gridWidth = Math.max(1, Math.round(final.width * scale));
+          gridHeight = Math.max(1, Math.round(final.height * scale));
+          const sigma = Math.max(0.75, 0.0015 * gridLong);
+          const radius = Math.ceil(3 * sigma);
+          const sigmaBits = new Uint32Array(new Float32Array([sigma]).buffer)[0]!;
+          const planeA = buffer(Math.max(4, gridWidth * gridHeight * 4));
+          const planeB = buffer(Math.max(4, gridWidth * gridHeight * 4));
+          const pass = (source: GpuBufferLike, target: GpuBufferLike, sourceWidth: number, sourceHeight: number, mode: number) =>
+            dispatch(clarityShader, { width: gridWidth, height: gridHeight }, {
+              0: source,
+              1: uints([sourceWidth, sourceHeight, gridWidth, gridHeight, mode, radius, sigmaBits, 0]),
+              2: target,
+            });
+          pass(scratch[index]!, planeA, final.width, final.height, 0);
+          pass(planeA, planeB, gridWidth, gridHeight, 1);
+          pass(planeB, planeA, gridWidth, gridHeight, 2);
+          grid = planeA;
+        }
+        if (!grid) grid = buffer(new Float32Array(1));
         dispatch(localShader, final, {
-          0: scratch[index]!, 1: uints([final.width, final.height, input.local.count]),
-          2: buffer(input.local.layers), 3: buffer(input.local.masks),
+          0: scratch[index]!, 1: uints([final.width, final.height, input.local.count, gridWidth, gridHeight]),
+          2: buffer(input.local.layers), 3: buffer(input.local.masks), 4: grid,
         });
       }
       const t = input.target;

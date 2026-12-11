@@ -138,6 +138,7 @@ PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers,
             dst[24]=l.grayscale;
             dst[25]=l.luma_low;dst[26]=l.luma_high;dst[27]=l.luma_feather;
             dst[28]=l.color_hue;dst[29]=l.color_tolerance;dst[30]=l.color_saturation;
+            dst[31]=l.clarity;
             for(size_t ci=0;ci<l.components.size()&&ci<4;++ci){
                 const LocalComponent& c=l.components[ci];
                 if(c.kind>3)throw std::runtime_error("view: invalid local mask component kind");
@@ -303,9 +304,56 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             if(!layers_buf)return false;
             auto masks_buf=gpu->upload(packed.masks.data(),packed.masks.size()*sizeof(float),error);
             if(!masks_buf)return false;
-            uint32_t lm[]={w,h,uint32_t(req.local_layers.size()),0u};
-            if(!gpu->dispatch(working_linear?"spk_view_local_linear":"spk_view_local_adjust",
-                {Arg::buf(current.buf),Arg::inline_bytes(lm,working_linear?3:4),Arg::buf(layers_buf),Arg::buf(masks_buf)},
+            // Local clarity reads a blurred luma plane at most 1024 px on the
+            // long edge. Building it costs three tiny dispatches and only
+            // happens when a layer actually asks for clarity.
+            uint32_t grid_w=0,grid_h=0;
+            gpu::BufferRef grid_buf;
+            bool want_clarity=false;
+            if(working_linear){
+                for(const auto& layer:req.local_layers)
+                    if(layer.clarity!=0.0f)want_clarity=true;
+            }
+            if(want_clarity){
+                const uint32_t long_edge=std::max(w,h);
+                const uint32_t grid_long=std::min<uint32_t>(1024u,long_edge);
+                const double grid_scale=double(grid_long)/double(long_edge);
+                grid_w=std::max<uint32_t>(1u,uint32_t(std::lround(double(w)*grid_scale)));
+                grid_h=std::max<uint32_t>(1u,uint32_t(std::lround(double(h)*grid_scale)));
+                const float sigma=std::max(0.75f,0.0015f*float(grid_long));
+                const uint32_t radius=uint32_t(std::ceil(3.0*double(sigma)));
+                const size_t plane_bytes=size_t(grid_w)*size_t(grid_h)*sizeof(float);
+                auto plane_a=gpu->alloc(plane_bytes,error);
+                auto plane_b=gpu->alloc(plane_bytes,error);
+                if(!plane_a||!plane_b)return false;
+                const uint32_t sigma_bits=std::bit_cast<uint32_t>(sigma);
+                const auto run_grid=[&](const gpu::BufferRef& source,gpu::BufferRef& target,
+                                        uint32_t src_w,uint32_t src_h,uint32_t mode)->bool{
+                    uint32_t gm[]={src_w,src_h,grid_w,grid_h,mode,radius,sigma_bits,0u};
+                    return gpu->dispatch("spk_clarity_grid",
+                        {Arg::buf(source),Arg::inline_bytes(gm,8),Arg::buf(target)},
+                        size_t(grid_w)*size_t(grid_h),error)&&gpu->node_barrier(error);
+                };
+                // Downsample the print, then a separable Gaussian.
+                if(!run_grid(current.buf,plane_a,w,h,0))return false;
+                if(!run_grid(plane_a,plane_b,grid_w,grid_h,1))return false;
+                if(!run_grid(plane_b,plane_a,grid_w,grid_h,2))return false;
+                grid_buf=plane_a;
+            }
+            if(!grid_buf){
+                const float empty[1]={0.0f};
+                grid_buf=gpu->upload(empty,sizeof(empty),error);
+                if(!grid_buf)return false;
+            }
+            uint32_t lm[]={w,h,uint32_t(req.local_layers.size()),grid_w,grid_h};
+            // The clarity plane only exists for the linear pipeline: the encoded
+            // kernel keeps its four bindings, so pass the fifth only there.
+            const std::vector<Arg> local_args = working_linear
+                ? std::vector<Arg>{Arg::buf(current.buf),Arg::inline_bytes(lm,5),Arg::buf(layers_buf),
+                                   Arg::buf(masks_buf),Arg::buf(grid_buf)}
+                : std::vector<Arg>{Arg::buf(current.buf),Arg::inline_bytes(lm,4),Arg::buf(layers_buf),
+                                   Arg::buf(masks_buf)};
+            if(!gpu->dispatch(working_linear?"spk_view_local_linear":"spk_view_local_adjust",local_args,
                 current.pixels(),error)||!gpu->node_barrier(error))return false;
             result.local_ms=ms(local_started);
             return true;

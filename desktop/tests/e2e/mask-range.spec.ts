@@ -13,7 +13,7 @@ function local(page: Page) {
     const layer = state.sidecar.adjustments.local?.[0];
     return layer
       ? {
-          opacity: layer.opacity, grayscale: layer.grayscale,
+          opacity: layer.opacity, grayscale: layer.grayscale, clarity: layer.clarity,
           lumaLow: layer.lumaLow, lumaHigh: layer.lumaHigh, lumaFeather: layer.lumaFeather,
           colorHue: layer.colorHue, colorTolerance: layer.colorTolerance, colorSaturation: layer.colorSaturation,
           undo: state.undo.length,
@@ -57,6 +57,7 @@ test('mask strength, monochrome and range windows land on the PV2 wire shape', a
 
   await setValue(page, 'local-opacity', '50');
   await setValue(page, 'local-grayscale', '70');
+  await setValue(page, 'local-clarity', '45');
   await setValue(page, 'local-luma-low', '30');
   await setValue(page, 'local-luma-high', '80');
   await setValue(page, 'local-luma-feather', '10');
@@ -66,7 +67,7 @@ test('mask strength, monochrome and range windows land on the PV2 wire shape', a
 
   const after = (await local(page))!;
   expect(after).toMatchObject({
-    opacity: 0.5, grayscale: 70,
+    opacity: 0.5, grayscale: 70, clarity: 45,
     lumaLow: 0.3, lumaHigh: 0.8, lumaFeather: 0.1,
     colorHue: 120, colorTolerance: 60, colorSaturation: 0.25,
   });

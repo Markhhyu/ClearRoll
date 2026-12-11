@@ -54,6 +54,9 @@ struct LocalLayer {
     // before WP-3C keeps its previous behaviour.
     float luma_low = -0.25f, luma_high = 1.25f, luma_feather = 0.0f;
     float color_hue = 0.0f, color_tolerance = 0.0f, color_saturation = 0.0f;
+    // Local clarity, -1..1: how much of the detail the clarity plane removed is
+    // added back inside the mask.
+    float clarity = 0.0f;
     uint32_t mask_w = 0, mask_h = 0;
     std::vector<float> mask_data;
     std::vector<LocalComponent> components;

@@ -80,6 +80,9 @@ struct LocalLayer {
     double color_hue = 0.0;          // degrees, 0..360
     double color_tolerance = 0.0;    // degrees of hue width, 0 = off
     double color_saturation = 0.0;   // saturation floor, 0..1
+    // Local clarity, -1..1: how much of the detail a blurred copy of the frame
+    // removed is added back inside the mask. Part of the PV2 pipeline.
+    double clarity = 0.0;
     std::vector<LocalComponent> components;  // up to four, folded into the mask
     std::vector<BrushStroke> strokes;  // brush strokes or optional subject/background refinement strokes
 };

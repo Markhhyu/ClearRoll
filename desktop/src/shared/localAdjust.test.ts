@@ -270,6 +270,18 @@ describe('local adjustments', () => {
     // A layer without components keeps no key at all.
     expect(decodeLocalAdjustments([{ kind: 'linear', id: 'local-22' }])[0]).not.toHaveProperty('components');
   });
+  it('round-trips local clarity and clamps it to the host range', () => {
+    const decoded = decodeLocalAdjustments([{ kind: 'linear', id: 'local-30', clarity: -35 }]);
+    expect(decoded[0]!.clarity).toBe(-35);
+    const clamped = decodeLocalAdjustments([
+      { kind: 'linear', id: 'local-31', clarity: 400 },
+      { kind: 'linear', id: 'local-32', clarity: -400 },
+    ]);
+    expect(clamped[0]!.clarity).toBe(100);
+    expect(clamped[1]!.clarity).toBe(-100);
+    // An older sidecar keeps no key: the host defaults to no clarity.
+    expect(decodeLocalAdjustments([{ kind: 'linear', id: 'local-33' }])[0]).not.toHaveProperty('clarity');
+  });
   it('keeps a mask name and its eye across the wire, with the host defaults', () => {
     const decoded = decodeLocalAdjustments([
       { kind: 'radial', id: 'local-a', name: '  Face  ', enabled: false },

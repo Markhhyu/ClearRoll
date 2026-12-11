@@ -150,6 +150,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_view_grade_float", 5, kWorkgroup},
     {"spk_view_grade_di", 6, kWorkgroup},
     {"spk_view_grade_linear", 5, kWorkgroup},
+    {"spk_clarity_grid", 3, kWorkgroup},
     {"spk_view_geometry", 4, kWorkgroup},
     {"spk_view_geometry_linear", 4, kWorkgroup},
     {"spk_view_pack", 4, kWorkgroup},
@@ -184,7 +185,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_overscan_light", 4, kWorkgroup},
     {"spk_view_pair", 6, kWorkgroup},
     {"spk_view_local_adjust", 4, kWorkgroup},
-    {"spk_view_local_linear", 4, kWorkgroup},
+    {"spk_view_local_linear", 5, kWorkgroup},
     // RFC-024's contrast mask (ported from the Metal core).
     {"spk_mask_reduce", 7, kWorkgroup},
     {"spk_mask_epilogue", 8, kWorkgroup},
