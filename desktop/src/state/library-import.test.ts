@@ -3,6 +3,7 @@
 // and report files whose preview could not be read.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FileMetadata } from '@shared/protocol';
 
 const m = vi.hoisted(() => {
   const picture = () => ({ width: 2, height: 1, data: new Uint8Array(8), format: 'rgba8' as const, colorSpace: 'sRGB' });
@@ -10,7 +11,7 @@ const m = vi.hoisted(() => {
     poolThumb: vi.fn(async () => picture()),
     poolProbe: vi.fn(async () => ({ metadata: {} })),
     hostThumb: vi.fn(async () => picture()),
-    hostProbe: vi.fn(async () => ({ metadata: {} })),
+    hostProbe: vi.fn(async () => ({ metadata: {} as FileMetadata })),
     poolEnsure: vi.fn(async () => ({ workers: 3 })),
     poolShutdown: vi.fn(async () => {}),
   };
@@ -70,6 +71,38 @@ describe('importPaths previews', () => {
     await importPaths(['D:/Mixed']);
     expect(m.hostThumb).toHaveBeenCalledWith('D:/Mixed/b.JPG', 512, false);
     expect(m.hostThumb).toHaveBeenCalledWith('D:/Mixed/a.ARW', 512, true);
+  });
+
+  it('retains shooting metadata even when an embedded preview is unavailable', async () => {
+    expanded = filesFor(1, 'D:/Metadata');
+    m.hostThumb.mockRejectedValueOnce(new Error('No embedded preview'));
+    m.hostProbe.mockResolvedValueOnce({ metadata: {
+      make: 'Sony', model: 'ILCE-7M4', lens: 'FE 35mm F1.4 GM', iso: 800,
+      focal_mm: 35, aperture: 2.8, shutter_s: 1 / 250, datetime_original: '2026:12:10 14:30:00',
+    } });
+    await importPaths(['D:/Metadata']);
+    expect(libraryStore.getState().catalog.entries.find((entry) => entry.folder === 'D:/Metadata')).toMatchObject({
+      capturedAt: '2026:12:10 14:30:00', thumb: false,
+      shooting: { camera: 'Sony ILCE-7M4', lens: 'FE 35mm F1.4 GM', iso: 800,
+        focalMm: 35, aperture: 2.8, shutterSeconds: 1 / 250, fileFormat: 'ARW' },
+    });
+  });
+
+  it('backfills a reimported catalogue entry without discarding marks or making a new preview', async () => {
+    expanded = filesFor(1, 'D:/Legacy');
+    await importPaths(['D:/Legacy']);
+    const path = expanded[0]!.path;
+    libraryStore.setState((s) => ({ catalog: { ...s.catalog, entries: s.catalog.entries.map((entry) =>
+      entry.path === path ? { ...entry, shooting: undefined, thumb: true, rating: 5, title: 'Keep' } : entry) } }));
+    m.hostThumb.mockClear();
+    m.hostProbe.mockResolvedValueOnce({ metadata: { lens: 'Legacy lens', iso: 400 } });
+    await importPaths(['D:/Legacy']);
+    expect(m.hostThumb).not.toHaveBeenCalled();
+    const entries = libraryStore.getState().catalog.entries.filter((entry) => entry.path === path);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      rating: 5, title: 'Keep', thumb: true, shooting: { lens: 'Legacy lens', iso: 400 },
+    });
   });
 
   it('filters before catalog insertion and preview generation, including mixed-case JPEG extensions', async () => {

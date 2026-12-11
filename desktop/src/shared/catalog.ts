@@ -14,6 +14,16 @@ export type Flag = 'none' | 'pick' | 'reject';
 export type ColorLabel = 'none' | 'red' | 'yellow' | 'green' | 'blue' | 'purple';
 export type LibraryView = 'library' | 'editor';
 
+export interface ShootingMetadata {
+  camera?: string;
+  lens?: string;
+  focalMm?: number;
+  aperture?: number;
+  shutterSeconds?: number;
+  iso?: number;
+  fileFormat?: string;
+}
+
 export interface CatalogEntry {
   /** Absolute path of the original. */
   path: string;
@@ -34,6 +44,8 @@ export interface CatalogEntry {
   label: ColorLabel;
   /** EXIF DateTimeOriginal, e.g. `2026:05:01 12:34:56`; absent when unreadable. */
   capturedAt?: string;
+  /** Read-only source metadata collected by the host's probe. */
+  shooting?: ShootingMetadata;
   /** Free-text metadata edited in the library (never written into the RAW). */
   title: string;
   caption: string;
@@ -109,6 +121,25 @@ function num(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+export function positiveNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function decodeShooting(value: unknown): ShootingMetadata | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const o = value as Record<string, unknown>;
+  const result: ShootingMetadata = {};
+  for (const key of ['camera', 'lens', 'fileFormat'] as const) {
+    const text = str(o[key]).trim();
+    if (text) result[key] = text;
+  }
+  for (const key of ['focalMm', 'aperture', 'shutterSeconds', 'iso'] as const) {
+    const number = positiveNumber(o[key]);
+    if (number !== undefined) result[key] = number;
+  }
+  return result;
+}
+
 /** Path helpers shared with the platform layer (Windows separators included). */
 export function dirNameOf(path: string): string {
   const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
@@ -124,6 +155,7 @@ function entryOf(value: unknown, now: number): CatalogEntry | null {
   const o = value as Record<string, unknown>;
   const path = str(o.path).trim();
   if (!path) return null;
+  const shooting = decodeShooting(o.shooting);
   return {
     path,
     name: str(o.name) || baseNameOf(path),
@@ -138,6 +170,7 @@ function entryOf(value: unknown, now: number): CatalogEntry | null {
     thumb: o.thumb === true,
     label: labelOf(o.label),
     ...(str(o.capturedAt) ? { capturedAt: str(o.capturedAt) } : {}),
+    ...(shooting && { shooting }),
     title: str(o.title),
     caption: str(o.caption),
   };
@@ -281,6 +314,8 @@ export interface LibraryFilters {
   editedOnly: boolean;
   /** Case-insensitive substring of the file or folder name. */
   search: string;
+  lens?: string;
+  iso?: number;
   /** Restrict to a user collection (id), or null for the whole catalog. */
   collectionId: string | null;
   /** Restrict to a smart collection (id), or null. */
@@ -303,6 +338,8 @@ export const FILTERS_DEFAULT: LibraryFilters = {
 export function normalizeFilters(value: unknown): LibraryFilters {
   if (!value || typeof value !== 'object') return { ...FILTERS_DEFAULT };
   const o = value as Record<string, unknown>;
+  const lens = str(o.lens).trim();
+  const iso = positiveNumber(o.iso);
   return {
     folder: typeof o.folder === 'string' ? o.folder : null,
     label: LABELS.includes(o.label as ColorLabel) ? (o.label as ColorLabel) : 'all',
@@ -311,6 +348,8 @@ export function normalizeFilters(value: unknown): LibraryFilters {
     keyword: typeof o.keyword === 'string' ? o.keyword : null,
     editedOnly: o.editedOnly === true,
     search: typeof o.search === 'string' ? o.search : '',
+    ...(lens && { lens }),
+    ...(iso !== undefined && { iso }),
     collectionId: typeof o.collectionId === 'string' ? o.collectionId : null,
     smartId: typeof o.smartId === 'string' ? o.smartId : null,
   };
@@ -331,7 +370,13 @@ export function filterEntries(entries: readonly CatalogEntry[], filters: Library
     && (filters.flag === 'all' || e.flag === filters.flag)
     && (!filters.keyword || e.keywords.includes(filters.keyword))
     && (!filters.editedOnly || e.edited)
+    && matchesShooting(e, filters)
     && (!needle || e.name.toLowerCase().includes(needle) || e.folder.toLowerCase().includes(needle) || e.title.toLowerCase().includes(needle) || e.caption.toLowerCase().includes(needle)));
+}
+
+export function matchesShooting(entry: CatalogEntry, filters: Pick<LibraryFilters, 'lens' | 'iso'>): boolean {
+  return (!filters.lens || entry.shooting?.lens === filters.lens)
+    && (filters.iso === undefined || entry.shooting?.iso === filters.iso);
 }
 
 /**

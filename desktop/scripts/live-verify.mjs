@@ -1295,6 +1295,19 @@ async function main() {
         const p0 = batchPaths[0];
         const p1 = batchPaths[1];
         const p2 = batchPaths[2];
+        const shooting = imported.visible.find((entry) => entry.path === p0)?.shooting;
+        if (!shooting?.fileFormat || shooting.fileFormat !== extname(p0).slice(1).toUpperCase()) {
+          throw new Error(`Library indexed source format mismatch: ${JSON.stringify(shooting)}`);
+        }
+        if (shooting.lens && shooting.iso) {
+          await page.evaluate(({ lens, iso }) => globalThis.__CLEARROLL_TEST__.librarySetFilters({ lens, iso }), shooting);
+          const lensAndIso = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.libraryGetEntries().visible);
+          if (!lensAndIso.some((entry) => entry.path === p0) || !lensAndIso.every((entry) =>
+            entry.shooting?.lens === shooting.lens && entry.shooting?.iso === shooting.iso)) {
+            throw new Error(`Library lens and ISO filter mismatch: ${JSON.stringify(lensAndIso)}`);
+          }
+          await page.evaluate(() => globalThis.__CLEARROLL_TEST__.librarySetFilters({ lens: undefined, iso: undefined }));
+        }
         await page.evaluate(async (target) => {
           const api = globalThis.__CLEARROLL_TEST__;
           await api.librarySetRating(5, [target]);
@@ -1349,6 +1362,7 @@ async function main() {
 
         return {
           importedTotal: imported.total,
+          indexedSource: shooting,
           filteredCount: filtered.visible.length,
           collectionCreated: colId,
           smartCollectionCreated: smartId,

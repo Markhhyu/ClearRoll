@@ -25,6 +25,7 @@ import {
   emptyCatalog,
   filterEntries,
   folderContains,
+  positiveNumber,
   removeEntries,
   renameEntry,
   renameCollection,
@@ -218,28 +219,44 @@ async function readThumb(entry: CatalogEntry, worker: number | null = null): Pro
   return bytesToDataUrl(jpeg);
 }
 
-/** Read one file's EXIF capture time through the same transport as its preview.
- *  A file the host cannot probe keeps no `capturedAt`; sorting falls back to mtime. */
-async function readCapturedAt(worker: number | null, path: string): Promise<string | null> {
+type IndexedMetadata = Pick<CatalogEntry, 'capturedAt' | 'shooting'>;
+
+/** The host can probe metadata even when the embedded preview is missing. */
+async function readShootingMetadata(worker: number | null, path: string): Promise<IndexedMetadata | null> {
   try {
     const reply: ProbeResult = worker !== null
       ? await poolPort().probe(worker, path)
       : await hostPort().probe(path);
-    const metadata = reply.metadata;
-    const raw = metadata?.datetime_original;
-    return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+    const metadata = reply.metadata ?? {};
+    const make = metadata.make?.trim();
+    const model = metadata.model?.trim();
+    const camera = model && make && !model.toLowerCase().startsWith(make.toLowerCase())
+      ? `${make} ${model}` : model || make;
+    const capturedAt = metadata.datetime_original?.trim();
+    return {
+      ...(capturedAt && { capturedAt }),
+      shooting: {
+        camera,
+        lens: metadata.lens?.trim() || undefined,
+        iso: positiveNumber(metadata.iso),
+        focalMm: positiveNumber(metadata.focal_mm),
+        aperture: positiveNumber(metadata.aperture),
+        shutterSeconds: positiveNumber(metadata.shutter_s),
+        fileFormat: /\.([a-z0-9]+)$/i.exec(baseName(path))?.[1]?.toUpperCase(),
+      },
+    };
   } catch {
     return null;
   }
 }
 
-function recordPreview(path: string, url: string | null, capturedAt?: string | null) {
+function recordPreview(path: string, url: string | null, metadata?: IndexedMetadata | null) {
   const { catalog, thumbs } = store();
   if (!catalog.entries.some((entry) => entry.path === path)) return;
   set({
     ...(url && { thumbs: retainThumbnail(thumbs, path, url) }),
     catalog: { ...catalog, entries: catalog.entries.map((entry) => entry.path === path
-      ? { ...entry, ...(url && { thumb: true }), ...(capturedAt && { capturedAt }) } : entry) },
+      ? { ...entry, ...(url && { thumb: true }), ...metadata } : entry) },
   });
 }
 
@@ -431,7 +448,8 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
     const before = store().catalog;
     const { catalog, added } = addImportedFiles(before, folder, files);
     const requested = new Set(files.map((file) => file.path.toLowerCase()));
-    const pending = catalog.entries.filter((entry) => requested.has(entry.path.toLowerCase()) && !entry.thumb && !store().thumbs[entry.path]);
+    const pending = catalog.entries.filter((entry) => requested.has(entry.path.toLowerCase())
+      && (!entry.shooting || (!entry.thumb && !store().thumbs[entry.path])));
     const total = pending.length;
     const progressText = (done: number) => tz(`Reading previews (${done}/${total})…`, `正在读取预览（${done}/${total}）…`);
     set({ catalog, busy: progressText(0), progress: { done: 0, total } });
@@ -459,10 +477,11 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
         if (!entry) return;
         attempted.add(entry.path);
         try {
-          const url = await readThumb(entry, laneWorker);
-          const capturedAt = await readCapturedAt(laneWorker, entry.path);
-          recordPreview(entry.path, url, capturedAt);
-          if (!url) failures.push(entry.path);
+          const needsPreview = !entry.thumb && !store().thumbs[entry.path];
+          const url = needsPreview ? await readThumb(entry, laneWorker).catch(() => null) : null;
+          const metadata = entry.shooting ? null : await readShootingMetadata(laneWorker, entry.path);
+          recordPreview(entry.path, url, metadata);
+          if (needsPreview && !url) failures.push(entry.path);
         } catch {
           // A file the host cannot preview stays in the catalog without a thumb.
           failures.push(entry.path);
@@ -668,10 +687,10 @@ export async function refreshCatalogBrowse(): Promise<void> {
   const port = catalogPort();
   if (!open || catalog !== persistedCatalog || !port.supportsNativeQuery?.()) return;
   if (filters.smartId || filters.keyword || filters.search.trim()) return;
-  const { folder, ratingMin, collectionId, flag, label, editedOnly } = filters;
+  const { folder, ratingMin, collectionId, flag, label, editedOnly, lens, iso } = filters;
   const hasFlag = flag !== 'all';
   const hasLabel = label !== 'all';
-  if (!folder && !ratingMin && !collectionId && !hasFlag && !hasLabel && !editedOnly) return;
+  if (!folder && !ratingMin && !collectionId && !hasFlag && !hasLabel && !editedOnly && !lens && iso === undefined) return;
   if (collectionId && !catalog.collections.some((collection) => collection.id === collectionId)) return;
   const query: CatalogQuery = { limit: 500,
     ...(folder ? { folder } : {}),
@@ -680,6 +699,8 @@ export async function refreshCatalogBrowse(): Promise<void> {
     ...(hasLabel ? { label } : {}),
     ...(editedOnly ? { editedOnly: true } : {}),
     ...(collectionId ? { collectionId } : {}),
+    ...(lens ? { lens } : {}),
+    ...(iso !== undefined ? { iso } : {}),
   };
   const current = () => {
     const live = store();
