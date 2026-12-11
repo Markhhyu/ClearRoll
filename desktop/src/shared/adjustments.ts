@@ -25,7 +25,14 @@ export interface ColorBalance {
   shadows: ColorZone;
   midtones: ColorZone;
   highlights: ColorZone;
+  /** WP-3D balance: shifts Layer 2's shadow/midtone/highlight split toward the
+   *  shadows (`-100`) or the highlights (`+100`). `0` is the identity, so a
+   *  document written before the slider renders bit for bit as before. Wire
+   *  range `-100…100`, carried as `settings[56] = balance / 100`. */
+  balance: number;
 }
+/** Wire range of `ColorBalance.balance`, in percent (`-COLOR_BALANCE_RANGE…COLOR_BALANCE_RANGE`). */
+export const COLOR_BALANCE_RANGE = 100;
 export interface Vignette {
   amount: number;
   midpoint: number;
@@ -136,7 +143,7 @@ export const ADJUSTMENTS_DEFAULT: Adjustments = {
   ...LAYER2_DEFAULTS,
   hsl: hslNeutral(),
   curves: CURVES_IDENTITY,
-  colorBalance: { master: ZONE, shadows: ZONE, midtones: ZONE, highlights: ZONE },
+  colorBalance: { master: ZONE, shadows: ZONE, midtones: ZONE, highlights: ZONE, balance: 0 },
   vignette: { amount: 0, midpoint: 50 },
   local: [],
 };
@@ -164,6 +171,7 @@ export function isNeutral(a: Adjustments): boolean {
     zoneNeutral(a.colorBalance.shadows) &&
     zoneNeutral(a.colorBalance.midtones) &&
     zoneNeutral(a.colorBalance.highlights) &&
+    a.colorBalance.balance === 0 &&
     a.vignette.amount === 0 &&
     (a.local?.length ?? 0) === 0
   );
@@ -347,6 +355,10 @@ export function normalizeHsl(value: unknown): HslMix {
  * The per-frame uniform block. `midGrey` follows the encoding of the pixels
  * the grade runs on: the canvas shows sRGB-encoded frames (the host's
  * `display: "srgb"`), an export grades the recipe's space.
+ *
+ * The block stops at the pre-WP-3D layout plus the mixer array; the
+ * colour-balance `balance` is a single scalar, so it lives in
+ * `settings[56]` (`layer2Settings`) instead of gaining a member here.
  */
 export function layer2Uniforms(a: Adjustments, midGrey = SRGB_MID_GREY): Layer2Uniforms {
   const t = a.temperature / 100;
@@ -380,8 +392,10 @@ export function layer2Uniforms(a: Adjustments, midGrey = SRGB_MID_GREY): Layer2U
 export const LAYER2_SETTINGS_FLOATS = 64;
 /** Where the 24 mixer values start inside that block. */
 export const LAYER2_HSL_OFFSET = 32;
-/** First reserved float after the mixer (`settings[56…63]` stay zero). */
-export const LAYER2_RESERVED_OFFSET = 56;
+/** Slot of the colour-balance balance (`-1…1`, 0 = the pre-slider split). */
+export const LAYER2_BALANCE_OFFSET = 56;
+/** First reserved float after the balance (`settings[57…63]` stay zero). */
+export const LAYER2_RESERVED_OFFSET = 57;
 
 /**
  * The settings block the Layer 2 compute kernels read — the WebGPU live grade
@@ -391,7 +405,9 @@ export const LAYER2_RESERVED_OFFSET = 56;
  *        reproduces the old floats exactly;
  * 32…55  the mixer: `settings[32 + band * 3 + {0,1,2}]` = hue, sat, lum of
  *        `HSL_BANDS[band]`, each `/ 100` (`-1…1`);
- * 56…63  reserved zeros, kept at 0 so a later mixer channel can join without
+ * 56     the colour-balance `balance / 100` (`-1…1`), so 0 keeps the old
+ *        shadow/midtone/highlight split exactly;
+ * 57…63  reserved zeros, kept at 0 so a later control can join without
  *        moving the block again.
  */
 export function layer2Settings(a: Adjustments, midGrey = SRGB_MID_GREY): Float32Array {
@@ -404,6 +420,10 @@ export function layer2Settings(a: Adjustments, midGrey = SRGB_MID_GREY): Float32
     ...u.cbHighlights, ...u.cbLum,
   ]);
   out.set(u.hsl, LAYER2_HSL_OFFSET);
+  // Clamped here as well as in `decodeAdjustments`: a caller that hands over a
+  // raw or edited document must still land inside the kernel's `-1…1`.
+  out[LAYER2_BALANCE_OFFSET] =
+    clamp(num(a.colorBalance.balance, 0), -COLOR_BALANCE_RANGE, COLOR_BALANCE_RANGE) / COLOR_BALANCE_RANGE;
   return out;
 }
 
@@ -603,6 +623,7 @@ export function decodeAdjustments(raw: unknown): Adjustments {
       shadows: decodeZone(cb.shadows),
       midtones: decodeZone(cb.midtones),
       highlights: decodeZone(cb.highlights),
+      balance: clamp(num(cb.balance, 0), -COLOR_BALANCE_RANGE, COLOR_BALANCE_RANGE),
     },
     vignette: { amount: num(v.amount, 0), midpoint: num(v.midpoint, 50) },
     local: decodeLocalAdjustments(o.local),

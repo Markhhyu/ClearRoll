@@ -208,6 +208,16 @@ node desktop/scripts/layer2-vulkan-check.mjs --host build\wp3d-spike\engine\host
 cd desktop && npx playwright test tests/e2e/hsl-mixer.spec.ts
 ```
 
+### WP-3D 平衡滑块（三向色轮）
+
+平衡滑块是渲染参数：`settings[56] = colorBalance.balance / 100`（`-1..1`），把 `tonePosition` 的灰区划分整体平移 `balance * 0.35`，`balance == 0` 时走三元短路，与滑块引入前逐位一致。
+
+```powershell
+ctest --test-dir build/windows -R "spk_vulkan_color_balance" --output-on-failure
+node desktop/scripts/layer2-vulkan-check.mjs --host <spike host> --shaders <layer2-spike>
+```
+
+判据：`balance = 0` 与滑块前内核**逐字节相同**（键缺失、无 balance、显式 0 三种写法均同）；`+100` 时暗部变化 528 码 / 亮部 91 码（5.8 倍），`-100` 反向 860 / 2443；探针夹具 `balance 0/+100/-100` 在 Vulkan 1.0 与 1.2 上差 `< 1e-4` 且非空转（+100 vs 0 = 26610.8 码）。
 判据：全零混色器必须与关闭状态**逐字节相同**（GPU A/B 49152 B 两次均等，且与改造前内核一致）；真中性灰在 8 段 × hue/sat/lum × ±100 共 48 组推力下逐位不变；绿段 sat=-100 时橙块与蓝块 0/768，橙段 hue=+50 时绿块与蓝块 0/768；命中块按数千码变化。混色器对 chroma ≤ 0.01 的像素直接短路、0.01–0.02 渐入——片基与配方把最暗几级真的染到 0.0109–0.0204 时，它们算彩色，会响应 yellow/green/cyan，这是设计而不是泄漏。
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
