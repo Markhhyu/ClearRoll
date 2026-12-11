@@ -2,8 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--agent-files") {
-        std::process::exit(clearroll_lib::agent_files::serve());
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("--agent-files") => std::process::exit(clearroll_lib::agent_files::serve()),
+        Some("--agent-native") => std::process::exit(clearroll_lib::agent::run(args.collect())),
+        _ => clearroll_lib::run(),
     }
-    clearroll_lib::run()
 }

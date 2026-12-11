@@ -14,13 +14,18 @@ pub struct RenderPreferences {
     recalculate_effects_after_crop: bool,
     di_blue_compensation: bool,
 }
-fn rendering_preferences(root: &Path) -> Result<RenderPreferences, String> {
+pub(crate) fn rendering_preferences(root: &Path) -> Result<RenderPreferences, String> {
     let bytes = match fs::read(root.join("Agents/rendering.json")) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(RenderPreferences::default()),
         Err(e) => return Err(format!("Cannot read saved rendering preferences: {e}")),
     };
     serde_json::from_slice(&bytes).map_err(|e| format!("Invalid saved rendering preferences: {e}"))
+}
+
+pub(crate) fn saved_recipes(root: &Path) -> Value {
+    fs::read(root.join("Export/recipes.json")).ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Value::Null)
 }
 #[tauri::command]
 pub fn agent_rendering_set(app: AppHandle, preferences: RenderPreferences) -> Result<(), String> {
@@ -158,7 +163,7 @@ pub fn serve() -> i32 {
                         files::write_atomic(&journal,&serde_json::to_vec(&json!({"paths":paths,"all":overflow,"revision":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_string()})).unwrap())?;
                         Ok(json!(dest))}
                 },
-                "recipes" => Ok(fs::read(root.join("Export/recipes.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null)),
+                "recipes" => Ok(saved_recipes(&root)),
                 _=>Err("Unknown agent file operation".into())
             }
         })();
