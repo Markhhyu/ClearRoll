@@ -39,11 +39,10 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
 - **双进程隔离**：`desktop/`（Tauri 2）不直接渲染胶片，而是通过管道驱动 `clearroll-host`（C++20 Vulkan）。运行时**没有 Python**。引擎只返回像素与查找表，JPEG / PNG / TIFF / Cineon 文件写入全部归 `engine/host/`。
 - **没有第二条 CPU 胶片渲染器**：胶片管线只有 Vulkan Compute（`engine/src/pipeline/pipeline.cpp`）。CI Linux 无显卡时用 Mesa `lavapipe` 跑同一条 Vulkan 管线。主体分割是独立模块：ONNX Runtime 默认 `auto`（Windows 优先 DirectML，失败退 CPU；`CLEARROLL_ORT_EP=cpu` 强制 CPU，兼容 `SPEKTRALAB_ORT_EP`），日志行为 `subject segmenter: isnet-general-use ready (DirectML|CPU, N intra-op threads)`。
 - **胶片目录与封面单源**：`assets/FilmStocks/` 由 `modern_UI/Spektrafilm/Tools/gen-catalog.py` 生成。桌面、CLI/MCP 和 macOS 工程都读取这份资产。
+- **许可证打包来源**：`assets/Licenses/` 由 `modern_UI/Spektrafilm/Tools/bundle-licenses.sh` 更新，桌面、宿主和 macOS 使用同一份授权文本及变更记录。
 - **`modern_UI/` 目前禁止删除或移动**：Windows 构建仍从该目录读取其余共用资源：
-  - `desktop/scripts/copy-assets.mjs`（`Resources/Licenses`）
   - `desktop/scripts/extract-strings.mjs`（`Localization/Strings.swift`）
   - `desktop/scripts/gen-icons.mjs`（`SpektraLab.icon/Assets`）
-  - `engine/stage-host.sh`（两份 CC BY-SA 许可文本）
   - `engine/CMakeLists.txt`（`Resources/DI` 复制进 Vulkan 资源目录）
 - **资源与宿主查找顺序**：
   - `engine/resources/` 已入库（15 MB 预烘焙数据），编译无需 Python；CMake 自动叠加 `engine/resources_product/profiles`（含黑白胶片与 Ilford Multigrade IV RC，`camera_filter` 见 `API-SPEC-callable-render-service.md` §15）。

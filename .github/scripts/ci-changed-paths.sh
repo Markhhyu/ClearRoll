@@ -20,7 +20,7 @@ classify() {
     # Prose does not change the host or the tests. Licence texts do: the
     # installer copies license/third-party and the shared runtime assets.
     case "$f" in
-      assets/FilmStocks/*|"$shared"/Licenses/*)
+      assets/FilmStocks/*|assets/Licenses/*)
         frontend=true
         safety=true
         continue

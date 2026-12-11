@@ -48,7 +48,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT.parents[1] / "engine"
-FILM_STOCKS = ROOT.parents[1] / "assets/FilmStocks"
+SHARED_RESOURCES = [ROOT.parents[1] / "assets" / name for name in ("FilmStocks", "Licenses")]
 
 # `APP` is the *source directory and target name*, and it is deliberately still
 # "Spektrafilm": the target name is what `Spektrafilm.xcscheme` and
@@ -191,10 +191,14 @@ def build() -> str:
     tools_files: list[tuple[str, Path]] = []
     tools_group = p.group(ROOT / "Tools", tools_files)
 
-    stock_folder = uid("file:" + relative_to_project(FILM_STOCKS))
-    p.add(stock_folder, f"{{isa = PBXFileReference; lastKnownFileType = folder; "
-                        f"path = \"{relative_to_project(FILM_STOCKS)}\"; sourceTree = SOURCE_ROOT; }}", FILM_STOCKS.name)
-    app_files.append((stock_folder, FILM_STOCKS))
+    shared_refs = []
+    for folder in SHARED_RESOURCES:
+        relative = relative_to_project(folder)
+        fid = uid("file:" + relative)
+        p.add(fid, f"{{isa = PBXFileReference; lastKnownFileType = folder; "
+                   f"path = \"{relative}\"; sourceTree = SOURCE_ROOT; }}", folder.name)
+        shared_refs.append(fid)
+        app_files.append((fid, folder))
 
     # The engine's translation units, as references outside the project tree.
     engine_files: list[tuple[str, Path]] = []
@@ -218,7 +222,8 @@ def build() -> str:
     products = uid("group:products")
     p.add(products, f"{{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{app_product},\n\t\t\t\t{test_product}\n\t\t\t);\n\t\t\tname = Products;\n\t\t\tsourceTree = \"<group>\";\n\t\t}}", "Products")
     main_group = uid("group:main")
-    p.add(main_group, f"{{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{app_group},\n\t\t\t\t{engine_group},\n\t\t\t\t{test_group},\n\t\t\t\t{tools_group},\n\t\t\t\t{stock_folder},\n\t\t\t\t{products}\n\t\t\t);\n\t\t\tsourceTree = \"<group>\";\n\t\t}}")
+    shared_children = "".join(f"\n\t\t\t\t{fid}," for fid in shared_refs)
+    p.add(main_group, f"{{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{app_group},\n\t\t\t\t{engine_group},\n\t\t\t\t{test_group},\n\t\t\t\t{tools_group},{shared_children}\n\t\t\t\t{products}\n\t\t\t);\n\t\t\tsourceTree = \"<group>\";\n\t\t}}")
 
     def phase(kind: str, files: list[tuple[str, Path]], pred, tag: str) -> str:
         ids = []
@@ -232,7 +237,7 @@ def build() -> str:
         return pid
 
     is_src = lambda q: q.suffix in (".swift", ".metal", ".cpp")
-    is_res = lambda q: q.suffix in (".xcassets", ".icon") or q.name == "Resources" or q == FILM_STOCKS
+    is_res = lambda q: q.suffix in (".xcassets", ".icon") or q.name == "Resources" or q in SHARED_RESOURCES
     app_sources = phase("PBXSourcesBuildPhase", app_files + engine_files, is_src, "app-sources")
     app_resources = phase("PBXResourcesBuildPhase", app_files, is_res, "app-resources")
     app_frameworks = phase("PBXFrameworksBuildPhase", [], lambda q: False, "app-frameworks")

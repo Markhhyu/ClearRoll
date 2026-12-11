@@ -34,7 +34,7 @@ check "shipped licence markdown" "license/third-party/openexr-3.5.5-LICENSE.md" 
 shared='modern_UI/Spektrafilm/Spektrafilm/Resources'
 check "shared stock catalog" "assets/FilmStocks/StockCatalog.json" $'frontend=true\nsafety_net=true'
 check "shared film cover" "assets/FilmStocks/FilmCovers/fujifilm_provia_100f.jpg" $'frontend=true\nsafety_net=true'
-check "shared runtime licence" "$shared/Licenses/Profiles-and-LUTs-CC-BY-SA-4.0.txt" $'frontend=true\nsafety_net=true'
+check "shared runtime licence" "assets/Licenses/Profiles-and-LUTs-CC-BY-SA-4.0.txt" $'frontend=true\nsafety_net=true'
 check "shared Cineon LUT" "$shared/DI/SpektraLab DI view, Cineon to ProPhoto RGB.cube" $'frontend=false\nsafety_net=true'
 check "macOS UI only" "modern_UI/Spektrafilm/Spektrafilm/ContentView.swift" $'frontend=false\nsafety_net=false'
 check "windows ui only" "windows_UI/CMakeLists.txt" $'frontend=false\nsafety_net=false'
