@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SessionState } from '../state/session';
 import type { SettingsStore } from '../state/settings';
 import type * as SettingsModule from '../state/settings';
-import stockData from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json';
+import stockData from '../../../assets/FilmStocks/StockCatalog.json';
 import { StockCatalog } from '@shared/stocks';
 import { newSidecar } from '@shared/sidecar';
 import { featureGate } from '@shared/params';

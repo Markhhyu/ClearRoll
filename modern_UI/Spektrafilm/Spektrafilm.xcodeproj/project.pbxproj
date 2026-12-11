@@ -256,6 +256,7 @@
 			sourceTree = "<group>";
 		};
 		84CF9EF6E2C9FE2AE285B578 /* Resources */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Resources; sourceTree = "<group>"; };
+		FD2487C524D4950001F62886 /* FilmStocks */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../assets/FilmStocks"; sourceTree = SOURCE_ROOT; };
 		FE486EFAAFCD8BEF3A8D71D6 /* EngineClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EngineClient.swift"; sourceTree = "<group>"; };
 		4C57EB1895B5E1FE0824358E /* EngineMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EngineMessage.swift"; sourceTree = "<group>"; };
 		2570445CCC905A6DD29D02F1 /* Methods.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Methods.swift"; sourceTree = "<group>"; };
@@ -589,6 +590,7 @@
 				6E206BF4A16CC067140F0164,
 				6C750F429B304AF107F89FFD,
 				B023CA8F0F68491740229B47,
+				FD2487C524D4950001F62886,
 				00C45FD35CB0F9C5F764F070
 			);
 			sourceTree = "<group>";
@@ -874,6 +876,7 @@
 		};
 		29265CB1EFE378BC3507BDBC /* Assets.xcassets */ = {isa = PBXBuildFile; fileRef = 3375270C81BEA0B1B8896473; };
 		5BC84AF57D2EE77582E8F6F3 /* Resources */ = {isa = PBXBuildFile; fileRef = 84CF9EF6E2C9FE2AE285B578; };
+		29233525F595C9CB4040671A /* FilmStocks */ = {isa = PBXBuildFile; fileRef = FD2487C524D4950001F62886; };
 		5A7569683773F58959082B96 /* SpektraLab.icon */ = {isa = PBXBuildFile; fileRef = 10EF18222161F212EEF63649; };
 		C831EECBAB01524E02C71B42 /* app-resources */ = {
 			isa = PBXResourcesBuildPhase;
@@ -881,6 +884,7 @@
 			files = (
 				29265CB1EFE378BC3507BDBC /* Assets.xcassets */,
 				5BC84AF57D2EE77582E8F6F3 /* Resources */,
+				29233525F595C9CB4040671A /* FilmStocks */,
 				5A7569683773F58959082B96 /* SpektraLab.icon */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1282,6 +1286,7 @@
 		};
 		3BCF59DCB1F31E7D7BCB9E44 /* Assets.xcassets */ = {isa = PBXBuildFile; fileRef = 3375270C81BEA0B1B8896473; };
 		AD4B9035FC275B589CE3FEFF /* Resources */ = {isa = PBXBuildFile; fileRef = 84CF9EF6E2C9FE2AE285B578; };
+		4E27C239D97BDE827796A260 /* FilmStocks */ = {isa = PBXBuildFile; fileRef = FD2487C524D4950001F62886; };
 		762A444DA3A9BE2604F6C18D /* SpektraLab.icon */ = {isa = PBXBuildFile; fileRef = 10EF18222161F212EEF63649; };
 		201E3014E52B86C5F3284B5C /* test-resources */ = {
 			isa = PBXResourcesBuildPhase;
@@ -1289,6 +1294,7 @@
 			files = (
 				3BCF59DCB1F31E7D7BCB9E44 /* Assets.xcassets */,
 				AD4B9035FC275B589CE3FEFF /* Resources */,
+				4E27C239D97BDE827796A260 /* FilmStocks */,
 				762A444DA3A9BE2604F6C18D /* SpektraLab.icon */
 			);
 			runOnlyForDeploymentPostprocessing = 0;

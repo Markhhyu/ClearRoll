@@ -10,7 +10,7 @@ import { registerPackPaperStyles, type InstantPaperStyle } from '@shared/instant
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { newHole, newPair, pairFitRegion } from '@shared/pair';
 import type * as PlatformModule from '../platform';
-import stockData from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json';
+import stockData from '../../../assets/FilmStocks/StockCatalog.json';
 
 const fake = vi.hoisted(() => ({
   request: vi.fn(), renderProof: vi.fn(), open: vi.fn(), close: vi.fn(), probe: vi.fn(),

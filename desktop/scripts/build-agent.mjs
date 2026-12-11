@@ -15,5 +15,5 @@ await build({entryPoints:[join(desktop,'agent/main.ts')],outfile:join(out,'agent
     });
   }}]});
 // Use the tracked catalogue so the reference works without a web build.
-cpSync(resolve(desktop,'../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json'),join(out,'StockCatalog.json'));
+cpSync(resolve(desktop,'../assets/FilmStocks/StockCatalog.json'),join(out,'StockCatalog.json'));
 console.log(`Agent reference staged at ${out}`);

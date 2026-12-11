@@ -1,5 +1,5 @@
 // stocks.ts — the film and paper catalogue (`Model/StockCatalog.swift`),
-// read from the Mac app's `StockCatalog.json` (copied to public/assets).
+// read from the shared `assets/FilmStocks/StockCatalog.json` (copied to public/assets).
 
 import type { PackRef } from './sidecar';
 

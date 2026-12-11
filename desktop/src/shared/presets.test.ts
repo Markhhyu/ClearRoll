@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import schema from '../../mock-host/schema-fields.json';
-import stockData from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json';
+import stockData from '../../../assets/FilmStocks/StockCatalog.json';
 import { ADJUSTMENTS_DEFAULT } from './adjustments';
 import { ALL_FEATURES, FILM_PARAMS_DEFAULT, wire } from './params';
 import {

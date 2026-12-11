@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{env, fs, path::Path};
 
 const BUILTIN_STOCKS: &str =
-    include_str!("../../../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json");
+    include_str!("../../../../assets/FilmStocks/StockCatalog.json");
 
 fn string_or<'a>(value: &'a Value, fallback: &'a str) -> &'a str {
     value.as_str().unwrap_or(fallback)
