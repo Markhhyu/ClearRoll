@@ -2,12 +2,12 @@ import { useState } from 'react';
 import { ScrubSlider, Section, signed } from '../../../controls/controls';
 import { t } from '../../../i18n';
 import { commitLinearAdjustment, previewLinearAdjustment } from '../../../state/session';
-import { commitAdjustments, shownAdjustments, setAdjustments, useSession } from '../../../state/session';
+import { shownAdjustments, setAdjustments, useSession } from '../../../state/session';
 import { PresetSection } from '../../PresetSection';
-import { type Adjustments, type ColorZone, type CurveChannel, CURVE_CHANNELS } from '@shared/adjustments';
+import { type Adjustments, type CurveChannel, CURVE_CHANNELS } from '@shared/adjustments';
 import { CurveEditor } from '../../CurveEditor';
-import { HueWheel } from '../../HueWheel';
 import { CHANNEL_LABEL } from '../curveChannels';
+import { ColorBalanceSection } from './ColorBalanceSection';
 import { HslMixerSection } from './HslMixerSection';
 
 export function GradeTab() {
@@ -91,42 +91,3 @@ function CurveSection() {
     </Section>
   );
 }
-
-const ZONES: { key: 'master' | 'shadows' | 'midtones' | 'highlights'; label: () => string }[] = [
-  { key: 'master', label: () => t('gradeTab.master') },
-  { key: 'shadows', label: () => t('exposureShadows') },
-  { key: 'midtones', label: () => t('balanceMidtones') },
-  { key: 'highlights', label: () => t('exposureHighlights') },
-];
-
-function ColorBalanceSection() {
-  const cb = useSession((s) => shownAdjustments(s).colorBalance);
-  const [zone, setZone] = useState<(typeof ZONES)[number]['key']>('master');
-  const z = cb[zone];
-  const updateZone = (q: Adjustments, patch: Partial<ColorZone>) =>
-    ({ ...q, colorBalance: { ...q.colorBalance, [zone]: { ...q.colorBalance[zone], ...patch } } });
-  const setZ = (patch: Partial<ColorZone>, coalesce = false) =>
-    setAdjustments((q) => updateZone(q, patch), { full: false, ...(coalesce ? { coalesce: true } : {}) });
-  return (
-    <Section
-      id="colorbalance"
-      title={t('sectionColorBalance')}
-      onReset={() => setAdjustments((q) => ({ ...q, colorBalance: { master: zero, shadows: zero, midtones: zero, highlights: zero } }))}
-      resetHelp={t('helpReset')}
-    >
-      <div className="row" style={{ gap: 4 }}>
-        {ZONES.map((zz) => (
-          <button key={zz.key} className={'btn' + (zz.key === zone ? ' primary' : '')} style={{ height: 18, padding: '0 8px', fontSize: 'var(--fs-small)' }} onClick={() => setZone(zz.key)}>
-            {zz.label()}
-          </button>
-        ))}
-      </div>
-      <HueWheel zone={z} onChange={setZ} onCommit={commitAdjustments} />
-      <ScrubSlider label={t('gradeTab.hue')} value={z.hue} range={[0, 360]} snap={15} format={(v) => v.toFixed(0) + '°'} gradient="linear-gradient(90deg,#e8524e,#e8c04e,#62c462,#4ec0e8,#5d7de8,#d05bd0,#e8524e)" {...gradeSlider((q, v) => updateZone(q, { hue: v }))} />
-      <ScrubSlider label={t('exposureSaturation')} value={z.saturation} range={[0, 1]} snap={0.05} {...gradeSlider((q, v) => updateZone(q, { saturation: v }))} />
-      <ScrubSlider label={t('gradeTab.luminance')} value={z.luminance} range={[-1, 1]} snap={0.05} format={signed(2)} {...gradeSlider((q, v) => updateZone(q, { luminance: v }))} />
-    </Section>
-  );
-}
-
-const zero: ColorZone = { hue: 0, saturation: 0, luminance: 0 };

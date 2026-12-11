@@ -64,8 +64,9 @@ function makeLayer(kind, mixed) {
 function fixtures() {
   // One Layer 2 settings block, the same 64 floats the kernel reads: 0…31 the
   // pre-WP-3D settings, 32…55 the WP-3D hue mixer (`32 + band * 3 + {0,1,2}` =
-  // hue, sat, lum, each / 100) and 56…63 reserved zeros. Must match
-  // `layer2Settings()` in desktop/src/shared/adjustments.ts.
+  // hue, sat, lum, each / 100), 56 the colour-balance balance (`/ 100`) and
+  // 57…63 reserved zeros. Must match `layer2Settings()` in
+  // desktop/src/shared/adjustments.ts.
   const settings = values => [...values, ...Array(64 - values.length).fill(0)];
   const neutral = settings([1, 1, 1, 1, 1, 0, 0, 1]);
   const exposure = [...neutral];
@@ -80,6 +81,19 @@ function fixtures() {
   const hsl = [...neutral];
   hsl[32 + 3 * 3 + 1] = -1; // green saturation -100 %
   hsl[32 + 1 * 3 + 0] = 0.5; // orange hue +50 %
+  // WP-3D colour balance: `settings[56]` moves the tonePosition split the
+  // shadow / midtone / highlight wheels grade through. A `neutral` block would
+  // hide it — every wheel is zero there, so the shifted split multiplies zeros
+  // — so the base block carries the shadows wheel's luminance at +100 %
+  // (`settings[29] = 0.25`, `cbLum[1]` in adjustments.ts) and only slot 56
+  // changes: 0 is the pre-slider split, ±1 the two ends of the slider.
+  const balanced = [...neutral];
+  balanced[29] = 0.25;
+  const withBalance = balance => {
+    const block = [...balanced];
+    block[56] = balance;
+    return block;
+  };
   return [
     { name: 'neutral', settings: neutral, layers: [] },
     { name: 'exposure', settings: exposure, layers: [] },
@@ -90,6 +104,12 @@ function fixtures() {
     })),
     { name: 'combined', settings: combined, layers: [0, 1, 2, 3].flatMap(kind => makeLayer(kind, true)) },
     { name: 'hsl', settings: hsl, layers: [] },
+    // The balance fixtures are a triple: without the 0 case the two ends could
+    // both be ignored (or both land on the same wrong split) and still agree
+    // across tiers, which is what `checkBalanceMoved` below rules out.
+    { name: 'balance 0', settings: withBalance(0), layers: [] },
+    { name: 'balance +100', settings: withBalance(1), layers: [] },
+    { name: 'balance -100', settings: withBalance(-1), layers: [] },
   ];
 }
 
@@ -101,6 +121,40 @@ function checkPixels(left, right, label) {
   const error = left.reduce((peak, value, i) => Math.max(peak, Math.abs(value - right[i])), 0);
   if (error >= tolerance) throw new Error(`${label} max delta ${error} >= ${tolerance}`);
   return error;
+}
+
+// A balance fixture is only evidence if slot 56 actually reaches a pixel: the
+// 1.0-vs-1.2 gate below would be equally green for a kernel that ignored the
+// slot. Each end is measured against the *same* block at balance 0, so the
+// shadows wheel lift cancels and only the moved split is left. The floor is
+// 100 of 65535 codes — measured deltas are in the thousands (see the printed
+// lines), so this catches a dead slot without being float-noise sensitive.
+const balanceFloorCodes = 100;
+const balanceCases = ['balance -100', 'balance +100'];
+
+function checkBalanceMoved(cases, results, label) {
+  const indexOf = name => {
+    const index = cases.findIndex(fixture => fixture.name === name);
+    if (index < 0) throw new Error(`${label}: the ${name} fixture is missing`);
+    return index;
+  };
+  const zero = indexOf('balance 0');
+  return balanceCases.map((name) => {
+    const end = indexOf(name);
+    let peak = 0;
+    for (const stage of ['global', 'local']) {
+      const left = results[zero][stage];
+      const right = results[end][stage];
+      if (left.length !== right.length) throw new Error(`${label}: ${name} ${stage} length differs`);
+      for (let i = 0; i < left.length; i++) peak = Math.max(peak, Math.abs(left[i] - right[i]));
+    }
+    const maxCodes = peak * 65535;
+    if (!(maxCodes >= balanceFloorCodes)) {
+      throw new Error(`${label}: ${name} moved ${maxCodes.toFixed(1)} of 65535 codes against balance 0, ` +
+        `expected at least ${balanceFloorCodes} (settings[56] is not reaching the kernel)`);
+    }
+    return { name, maxCodes };
+  });
 }
 
 function runNative(host, shaders, version, cases, timeout) {
@@ -151,7 +205,17 @@ export function runVulkanLayer2Probe(host, shaders, timeout = 120_000) {
       worst = Math.max(worst, error);
     }
   });
-  return { worst, lines };
+  // Both tiers have to show the slider moving pixels, by the same peak: the
+  // per-case peak is the "not a no-op" evidence the fixture exists for.
+  const legacyBalance = checkBalanceMoved(cases, legacy.results, 'Vulkan 1.0');
+  const currentBalance = checkBalanceMoved(cases, current.results, 'Vulkan 1.2');
+  const balance = legacyBalance.map((entry, index) => {
+    const other = currentBalance[index];
+    lines.push(`${entry.name} vs balance 0: ${entry.maxCodes.toFixed(1)} / ${other.maxCodes.toFixed(1)}` +
+      ' of 65535 codes (Vulkan 1.0 / 1.2)');
+    return { name: entry.name, maxCodes: Math.min(entry.maxCodes, other.maxCodes) };
+  });
+  return { worst, lines, balance };
 }
 export async function runLinearLayer2Probe(page, host, shaders, timeout) {
   const cases = fixtures();
@@ -298,6 +362,7 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
   return {
     pixelCount,
     tolerance,
+    balance: checkBalanceMoved(cases, web, 'WebGPU'),
     cases: cases.map(({ name }, i) => ({
       name,
       vulkan: vulkan.map(({ version, results }) => ({

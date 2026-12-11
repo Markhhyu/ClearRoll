@@ -274,7 +274,23 @@ float3 grade(float3 rgb, float2 uv)
     const float y = luminance(rgb);
     if (settings[7] != 1)
         rgb = y + (rgb - y) * settings[7];
-    const float position = tonePosition(y);
+    // WP-3D balance: the three colour wheels below split the print at
+    // `position`, and the slider moves that split towards the shadows (`-100`)
+    // or the highlights (`+100`), so the same wheels grade a different range.
+    // It is a rendering parameter, not a display control, so 0 has to be the
+    // identity: the zero case branches straight back to `tonePosition(y)` — a
+    // product plus a clamp would be the same value here, but the state has to
+    // be provably the pre-slider one, and a document that never touched it has
+    // to render bit for bit as before. 0.35 is the full travel at +-100 %:
+    // enough that the three zones clearly act on different ranges, short of
+    // pushing one band off the scale at either end.
+    //
+    // `settings[56]` is `LAYER2_BALANCE_OFFSET` in adjustments.ts: the
+    // colour-balance `balance / 100`, clamped to -1..1 by the host.
+    const float balance = settings[56];
+    const float position = balance == 0.0
+        ? tonePosition(y)
+        : clamp(tonePosition(y) + balance * 0.35, 0.0, 1.0);
     const float low = (1 - position) * (1 - position);
     const float high = position * position;
     const float middle = max(1 - low - high, 0.0);
