@@ -4,6 +4,8 @@
 mod curve;
 mod develop;
 mod edit_patch;
+mod export;
+mod export_effects;
 mod frame;
 mod local_recipe;
 mod metadata;
@@ -24,7 +26,7 @@ static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
         .expect("generated agent contract")
 });
 
-const TOOLS: [&str; 13] = [
+const TOOLS: [&str; 14] = [
     "get_schema",
     "list_stocks",
     "list_recipes",
@@ -38,12 +40,14 @@ const TOOLS: [&str; 13] = [
     "process_image",
     "measure_latitude",
     "place_scene",
+    "export_image",
 ];
 
 #[derive(Debug)]
 struct Failure {
     refused: bool,
     message: String,
+    code: Option<String>,
 }
 
 impl Failure {
@@ -51,6 +55,7 @@ impl Failure {
         Self {
             refused: true,
             message: message.into(),
+            code: None,
         }
     }
 
@@ -58,6 +63,7 @@ impl Failure {
         Self {
             refused: false,
             message: message.into(),
+            code: None,
         }
     }
 
@@ -185,7 +191,7 @@ impl<'a> Workspace<'a> {
                 "get_edit" => Ok(edit.into()),
                 "describe_image" => Ok(photo::describe(&raw, &edit, &path, info).into()),
                 "edit_image" | "reset_edit" | "process_image" | "measure_latitude"
-                | "place_scene" => {
+                | "place_scene" | "export_image" => {
                     let host = self.photo.as_ref().unwrap();
                     let task = save::PhotoTask {
                         root: self.root,
@@ -197,6 +203,7 @@ impl<'a> Workspace<'a> {
                     let result = match name {
                         "edit_image" | "reset_edit" => save::apply(&task, &raw, &edit, name, args),
                         "process_image" => develop::process(&task, raw, edit, args),
+                        "export_image" => export::run(&task, &raw, &edit, args),
                         _ => develop::latitude(&task, raw, edit, name, args),
                     };
                     if host.stopped() {
@@ -264,7 +271,7 @@ pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
         println!(
-            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get|analyze|reset|process|latitude FILE | place FILE --highlight EV --shadow EV | preview FILE -o OUT.jpg | compare|edit FILE --patch JSON|@FILE|- | mcp"
+            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get|analyze|reset|process|latitude FILE | place FILE --highlight EV --shadow EV | preview FILE -o OUT.jpg | compare|edit FILE --patch JSON|@FILE|- | export FILE [--recipe NAME] [--to FOLDER] | mcp"
         );
         return 0;
     }
@@ -309,6 +316,8 @@ pub fn run(args: Vec<String>) -> i32 {
                         preview_out = Some(photo::absolute(value)?);
                         arguments["preview"] = json!(true);
                     }
+                    ("export", "--recipe") => arguments["recipe"] = json!(value),
+                    ("export", "--to") => arguments["folder"] = json!(value),
                     ("place", "--highlight" | "--shadow") => {
                         let key = &flag[2..];
                         arguments[key] =

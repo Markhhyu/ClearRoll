@@ -14,7 +14,7 @@ from smoke import Lines, png
 
 TOOLS = {"schema": "get_schema", "stocks": "list_stocks", "recipes": "list_recipes"}
 MIGRATED = {*TOOLS.values(), "describe_image", "get_edit", "preview_image", "analyze_image", "compare_preview",
-            "edit_image", "reset_edit", "process_image", "measure_latitude", "place_scene"}
+            "edit_image", "reset_edit", "process_image", "measure_latitude", "place_scene", "export_image"}
 
 
 def save_json(path, value):
@@ -33,6 +33,21 @@ def equal_fields(native, baseline, at="edit"):
             equal_fields(left, right, f"{at}[{i}]")
     else:
         assert native == baseline, (at, native, baseline)
+
+
+def export_digest(payload):
+    # The host generates a fresh ICC creation date for Display P3 and ProPhoto.
+    # Check the entire file after clearing only that date in each ICC header.
+    data = bytearray(payload)
+    signature = bytes.fromhex("6d6e74725247422058595a20")  # display RGB, XYZ PCS
+    offset = 36
+    while (offset := data.find(b"acsp", offset)) != -1:
+        start = offset - 36
+        length = int.from_bytes(data[start:start + 4], "big")
+        if length >= 132 and start + length <= len(data) and data[start + 12:start + 24] == signature:
+            data[start + 24:offset] = bytes(12)
+        offset += 4
+    return hashlib.sha256(data).hexdigest()
 
 
 def stock_pack(data, resources):
@@ -318,6 +333,61 @@ def run(exe, reference, host, resources, node, raw=None):
                     baseline, "preview", str(image), "-o", str(occupied), code=1,
                 )
                 assert occupied.read_bytes() == original_jpeg
+                saved_path.write_bytes(raw_sidecar)
+
+                saved_recipes = data / "Export" / "recipes.json"
+                export_fixture = json.loads(raw_sidecar)
+                export_fixture["retouch"] = [{
+                    "id": "dust", "mode": "fast", "seed": 149, "feather": 0.25,
+                    "strokes": [{"points": [[0.45, 0.37]], "radius": 0.06}],
+                }]
+                save_json(saved_path, export_fixture)
+                export_bytes = saved_path.read_bytes()
+                configs = [
+                    {"name": "JPEG", "format": "jpeg", "quality": 92, "existing": "addSuffix",
+                     "watermark": {"text": "ClearRoll", "opacity": 0.5, "size": 0.18}},
+                    {"name": "PNG 16", "format": "png", "bitDepth": 16, "existing": "skip"},
+                    {"name": "TIFF", "format": "tiff", "bitDepth": 8,
+                     "tiffCompression": "deflate", "embedsPreview": True, "existing": "overwrite"},
+                    {"name": "DI", "format": "di", "tiffCompression": "lzw", "existing": "addSuffix"},
+                ]
+                save_json(saved_recipes, configs)
+                for recipe in configs:
+                    name = recipe["name"]
+                    if name == "DI":
+                        # Cineon carries the exposed negative with no print-stage adjustments.
+                        clean = json.loads(raw_sidecar)
+                        clean.pop("adjustments")
+                        save_json(saved_path, clean)
+                        export_bytes = saved_path.read_bytes()
+                    results = []
+                    for runtime, label in ((baseline, "node"), (native, "rust")):
+                        dest = root / f"export-{name}-{label}"
+                        flags = ("--recipe", name, "--to", str(dest))
+                        first = cli(runtime, "export", str(image), *flags)
+                        written = Path(first["files"][0])
+                        assert written.parent == dest and first["outcome"]["kind"] == "written"
+                        payload = written.read_bytes()
+                        if name == "PNG 16":
+                            assert payload[24:26] == bytes([16, 2])
+                        second = cli(runtime, "export", str(image), *flags)
+                        if recipe["existing"] == "skip":
+                            assert second["outcome"]["kind"] == "skipped" and not second["files"]
+                        else:
+                            next_file = Path(second["files"][0])
+                            assert (next_file == written) == (recipe["existing"] == "overwrite")
+                        first["files"] = [written.name]
+                        first["outcome"]["path"] = written.name
+                        results.append((first, export_digest(payload)))
+                    equal_fields(*[item[0] for item in results], at=f"export/{name}")
+                    assert results[0][1] == results[1][1], (name, results)
+                    assert saved_path.read_bytes() == export_bytes
+                failure = cli(native, "export", str(image), "--recipe", "Missing", code=2)
+                assert failure == cli(baseline, "export", str(image), "--recipe", "Missing", code=2)
+                protected = dict(configs[1], name="Protect source", bitDepth=8, existing="overwrite")
+                save_json(saved_recipes, [protected])
+                denied = cli(native, "export", str(image), "--to", str(root), code=2)
+                assert "source photograph" in denied["error"]
                 saved_path.write_bytes(raw_sidecar)
 
                 lease = Lines([str(exe), "--agent-files"], env, log)

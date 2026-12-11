@@ -53,22 +53,31 @@ impl PhotoHost {
         method: &str,
         params: Value,
     ) -> Result<(Value, FramePayload), Failure> {
-        let reply = self.runtime.block_on(self.manager.request(
-            method,
-            params,
-            Vec::new(),
-            Duration::from_secs(300),
-            None,
-        ));
+        self.request_with_timeout(method, params, Duration::from_secs(300))
+    }
+
+    pub(super) fn request_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<(Value, FramePayload), Failure> {
+        let reply =
+            self.runtime.block_on(
+                self.manager
+                    .request(method, params, Vec::new(), timeout, None),
+            );
         match reply {
             Ok((header, payload)) if header["ok"] == true => {
                 Ok((header["result"].clone(), payload))
             }
-            Ok((header, _)) => Err(Failure::failed(
-                header["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Service failed"),
-            )),
+            Ok((header, _)) => {
+                let error = &header["error"];
+                Err(Failure {
+                    code: error["code"].as_str().map(str::to_owned),
+                    ..Failure::failed(error["message"].as_str().unwrap_or("Service failed"))
+                })
+            }
             Err(error) => {
                 // Hold the caller's workspace lease until the child is reaped.
                 self.runtime.block_on(self.manager.shutdown());

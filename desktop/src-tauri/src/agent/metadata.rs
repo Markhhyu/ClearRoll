@@ -70,7 +70,7 @@ pub(super) fn call(root: &Path, name: &str) -> Result<Value, Failure> {
     }))
 }
 
-fn decode_recipes(saved: &Value) -> Vec<Value> {
+pub(super) fn decode_recipes(saved: &Value) -> Vec<Value> {
     let defaults = CONTRACT["defaultRecipes"].as_array().unwrap();
     let tokens = CONTRACT["nameTokens"].as_array().unwrap();
     let Some(saved) = saved.as_array() else {

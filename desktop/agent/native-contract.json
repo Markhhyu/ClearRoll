@@ -254,5 +254,7 @@
     {"id":"png-srgb","name":"PNG 8-bit — sRGB","format":"png","bitDepth":8,"colorSpace":"sRGB","quality":100,"longEdge":0,"instantFrame":true,"folder":{"kind":"besideOriginal"},"subfolder":"ClearRoll","existing":"addSuffix","naming":{"order":["originalName","filmStock","printStock","date"],"tokens":["originalName","filmStock","printStock"],"separator":"_"}},
     {"id":"di","name":"HDR — Cineon DI (wide latitude)","format":"di","bitDepth":16,"colorSpace":"display-p3","quality":100,"longEdge":0,"instantFrame":false,"folder":{"kind":"besideOriginal"},"subfolder":"_prints","existing":"addSuffix","naming":{"order":["originalName","filmStock","printStock","date"],"tokens":["originalName","filmStock","printStock"],"separator":"_"}}
   ],
-  "nameTokens": ["originalName","filmStock","printStock","date"]
+  "nameTokens": ["originalName","filmStock","printStock","date"],
+  "instantFrameFamilies": {"fujifilm_instax_mini":"instax_mini","fujifilm_instax_square":"instax_square","fujifilm_instax_wide":"instax_wide","polaroid_600":"polaroid600","polaroid_itype":"polaroid600","polaroid_spectra":"polaroid_spectra","polaroid_sx70":"polaroid600"},
+  "instantPapers": ["classic","pure","ivory","cream","black","charcoal","blush","rose","peach","butter","mint","sage","sky","ice","lilac","lavender","coral","navy","emerald","wine","sunset","aurora","rainbow","candy","pinstripe","polka","checker","gold","silver","copper"]
 }

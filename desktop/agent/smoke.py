@@ -106,7 +106,7 @@ def check_pinned_profiles(data, resources, sidecar, root, image, cli, tool, good
     finally:
         sidecar.write_bytes(original)
 
-def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
+def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,launcher=None):
     with tempfile.TemporaryDirectory(prefix='clearroll-agent-smoke-') as temp:
         root=Path(temp);image=root/'源图.png';png(image);digest=hashlib.sha256(image.read_bytes()).hexdigest()
         profile=root/'profile';data=profile/'app.clearroll.desktop';access=data/'Agents/access.json'
@@ -115,8 +115,15 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
         if not node_bin.is_file():
             resolved_node=shutil.which('node')
             if resolved_node:node_bin=Path(resolved_node)
-        env=dict(os.environ,APPDATA=str(profile),XDG_DATA_HOME=str(profile),CLEARROLL_AGENT_APP=str(app_exe),CLEARROLL_AGENT_HOST=str(host),CLEARROLL_AGENT_RESOURCES=str(resources))
-        cmd=[str(node_bin),str(agents_dir/'agent.mjs')]
+        env=dict(os.environ,APPDATA=str(profile),LOCALAPPDATA=str(root/'local'),XDG_DATA_HOME=str(profile),CLEARROLL_AGENT_APP=str(app_exe))
+        if launcher:
+            for prefix in ('CLEARROLL', 'SPEKTRALAB'):
+                for suffix in ('AGENT_HOST', 'AGENT_RESOURCES', 'HOST_DIR'):
+                    env.pop(f'{prefix}_{suffix}', None)
+            cmd=[str(launcher)]
+        else:
+            env.update(CLEARROLL_AGENT_HOST=str(host),CLEARROLL_AGENT_RESOURCES=str(resources))
+            cmd=[str(app_exe),'--agent-native'] if native else [str(node_bin),str(agents_dir/'agent.mjs')]
         def cli(*args,code=0):
             p=subprocess.run(cmd+list(args),env=env,text=True,encoding='utf-8',capture_output=True,timeout=120)
             assert p.returncode==code,(args,p.returncode,p.stdout,p.stderr);return json.loads(p.stdout)
@@ -220,4 +227,9 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=()):
     print(f'Agent actual CLI/MCP: opt-in/revocation, preferences, schemas, sidecars, Process/Fit, preview/export, exact profile pins, complete/partial pairs, {len(extra_inputs)} extra input formats, Unicode paths, source protection and killed-process lease recovery PASS')
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--app',type=Path,required=True);p.add_argument('--host',type=Path,required=True);p.add_argument('--resources',type=Path,required=True);p.add_argument('--agents',type=Path,default=None);p.add_argument('--exe',type=Path,default=None);p.add_argument('--extra-input',type=Path,action='append',default=[]);a=p.parse_args();run(a.app,a.host,a.resources,a.agents,a.exe,a.extra_input)
+    p=argparse.ArgumentParser();p.add_argument('--app',type=Path,required=True);p.add_argument('--host',type=Path,required=True);p.add_argument('--resources',type=Path,required=True);p.add_argument('--agents',type=Path,default=None);p.add_argument('--exe',type=Path,default=None);p.add_argument('--extra-input',type=Path,action='append',default=[])
+    runtime=p.add_mutually_exclusive_group()
+    runtime.add_argument('--native',action='store_true',help='Use the development Rust entry point.')
+    runtime.add_argument('--launcher',type=Path,help='Use the installed CLI and discover its bundled engine.')
+    a=p.parse_args()
+    run(a.app,a.host,a.resources,a.agents,a.exe,a.extra_input,a.native,a.launcher)
