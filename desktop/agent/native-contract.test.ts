@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RECIPES, NAME_TOKENS } from '../src/export/recipes';
 import { EDGE_FORMATS, edgeText } from '../src/shared/filmEdge';
-import { EFFECT_RANGES, edrCalibrationFilm, ownGrain } from '../src/shared/params';
+import { EFFECT_RANGES, FILM_FRAMES, edrCalibrationFilm, ownGrain } from '../src/shared/params';
+import { WB_KELVIN } from '../src/shared/whiteBalance';
 import { EMPTY_CATALOG, type Stock } from '../src/shared/stocks';
 import { newSidecar } from '../src/shared/sidecar';
 import { LOCAL_MASK_KINDS } from '../src/shared/params.generated';
@@ -28,6 +29,8 @@ describe('native agent contract', () => {
       effectRanges: EFFECT_RANGES,
       edrCalibration: Object.fromEntries(stocks.map(({ id }) => [id, edrCalibrationFilm(id)]).filter(([, val]) => val)),
       stockGrain: Object.fromEntries(stocks.map(({ id }) => [id, ownGrain(id)]).filter(([, val]) => val !== 1)),
+      filmFrames: FILM_FRAMES,
+      whiteBalanceKelvin: WB_KELVIN,
       defaultRecipes: DEFAULT_RECIPES,
       nameTokens: NAME_TOKENS,
     });

@@ -11,6 +11,39 @@ pub(super) struct Pixels {
 }
 
 impl Pixels {
+    pub(super) fn diff(&self, candidate: &Self) -> Value {
+        let same = self.width == candidate.width
+            && self.height == candidate.height
+            && self.width > 0
+            && self.height > 0;
+        let area = if same {
+            (self.width * self.height) as usize
+        } else {
+            0
+        };
+        let (mut count, mut changed) = (0, 0);
+        let (mut sum, mut max, mut luma_delta) = ([0.0; 3], [0.0_f64; 3], 0.0);
+        for index in (0..area).step_by((area / 8192).max(1)) {
+            let (Some(a), Some(b)) = (self.read(index), candidate.read(index)) else {
+                break;
+            };
+            let diffs = std::array::from_fn::<_, 3, _>(|i| (b[i] - a[i]).abs());
+            for (i, diff) in diffs.into_iter().enumerate() {
+                sum[i] += diff;
+                max[i] = max[i].max(diff);
+            }
+            luma_delta += luma(b) - luma(a);
+            count += 1;
+            changed += usize::from(diffs.into_iter().any(|diff| diff > 1.0 / 255.0));
+        }
+        let inv = 1.0 / count.max(1) as f64;
+        json!({
+            "width": candidate.width, "height": candidate.height, "sameDimensions": same, "sampleCount": count,
+            "meanAbsDiffRgb": sum.map(|n| n * inv), "maxAbsDiffRgb": max,
+            "meanLumaDelta": luma_delta * inv, "changedPixelFraction": changed as f64 * inv,
+        })
+    }
+
     pub(super) fn new(image: &Value, bytes: Vec<u8>) -> Result<Self, Failure> {
         let width = image["width"].as_u64().unwrap_or(0);
         let height = image["height"].as_u64().unwrap_or(0);

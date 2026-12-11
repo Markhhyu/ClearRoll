@@ -4,6 +4,96 @@ use super::{
 };
 use serde_json::{Value, json};
 
+pub(super) fn fit_crop(geometry: &mut Value, photo: &Value) {
+    let dimensions = [n(&photo["width"]).max(1.0), n(&photo["height"]).max(1.0)];
+    let crop = &geometry["crop"];
+    let size = [n(&crop["width"]), n(&crop["height"])];
+    let center = [
+        (n(&crop["x"]) + size[0] / 2.0).clamp(0.0, 1.0),
+        (n(&crop["y"]) + size[1] / 2.0).clamp(0.0, 1.0),
+    ];
+    let angle = n(&geometry["angle"]);
+    let (sin, cos) = (angle * std::f64::consts::PI / 180.0).sin_cos();
+    let fits = |scale: f64| {
+        [-1.0, 1.0].into_iter().all(|x| {
+            [-1.0, 1.0].into_iter().all(|y| {
+                let px = x * size[0] * scale / 2.0 * dimensions[0];
+                let py = y * size[1] * scale / 2.0 * dimensions[1];
+                let u = center[0] + (px * cos - py * sin) / dimensions[0];
+                let v = center[1] + (px * sin + py * cos) / dimensions[1];
+                (-1e-6..=1.0 + 1e-6).contains(&u) && (-1e-6..=1.0 + 1e-6).contains(&v)
+            })
+        })
+    };
+    let scale = if fits(1.0) {
+        1.0
+    } else {
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..40 {
+            let mid = (lo + hi) / 2.0;
+            if fits(mid) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    let mut fitted = [size[0] * scale, size[1] * scale];
+    let mut origin = [center[0] - fitted[0] / 2.0, center[1] - fitted[1] / 2.0];
+    if angle == 0.0 {
+        for i in 0..2 {
+            if origin[i] < 0.0 && origin[i] > -1e-5 {
+                fitted[i] += origin[i];
+                origin[i] = 0.0;
+            }
+            let edge = origin[i] + fitted[i];
+            if edge > 1.0 && edge < 1.0 + 1e-5 {
+                fitted[i] = 1.0 - origin[i];
+            }
+        }
+    }
+    geometry["crop"] =
+        json!({"x": origin[0], "y": origin[1], "width": fitted[0], "height": fitted[1]});
+}
+
+pub(super) fn frame_gate(edit: &mut Value, photo: &Value) {
+    let width = n(&photo["width"]);
+    let height = n(&photo["height"]);
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let edge = &edit["params"]["filmEdge"];
+    let film = format(&edge["format"]);
+    let (along, across) = if enabled(&edge["pair"]) {
+        (37.0, 24.0)
+    } else {
+        (n(&film["long"]), n(&film["short"]))
+    };
+    let crop = &edit["geometry"]["crop"];
+    let w = n(&crop["width"]);
+    let h = n(&crop["height"]);
+    let ratio = if w * width >= h * height {
+        along / across
+    } else {
+        across / along
+    };
+    let new_width = ((w * width * h * height).max(1.0) * ratio).sqrt();
+    let new_height = new_width / ratio;
+    let nw = new_width / width;
+    let nh = new_height / height;
+    let fitted = json!({
+        "x": n(&crop["x"]) + w / 2.0 - nw / 2.0, "y": n(&crop["y"]) + h / 2.0 - nh / 2.0,
+        "width": nw, "height": nh,
+    });
+    edit["geometry"]["lockedRatio"] = json!(ratio);
+    edit["geometry"]["crop"] = fitted;
+    fit_crop(&mut edit["geometry"], photo);
+    edit["geometry"]["intendedSize"] = json!({
+        "width": edit["geometry"]["crop"]["width"], "height": edit["geometry"]["crop"]["height"],
+    });
+}
+
 pub(super) fn format(id: &Value) -> &'static Value {
     CONTRACT["edgeFormats"]
         .as_array()
