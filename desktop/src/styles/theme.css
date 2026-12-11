@@ -61,6 +61,23 @@
   --border: rgba(255, 255, 255, 0.1);
   --border-strong: rgba(255, 255, 255, 0.16);
   --row-hover: rgba(255, 255, 255, 0.035);
+  /* Dialogs, tooltips, shortcuts, focus and host error feedback. */
+  --dialog-scrim: rgba(5, 5, 6, 0.62);
+  --collage-scrim: rgba(12, 11, 10, 0.62);
+  --collage-surface: var(--panel);
+  --collage-border: var(--rule-region);
+  --collage-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+  --collage-stage-surface: #161412;
+  --shortcut-key-surface: var(--border-subtle);
+  --shortcut-key-border: rgba(255, 255, 255, 0.09);
+  --tooltip-surface: #111;
+  --tooltip-border: none;
+  --tooltip-shadow: none;
+  --host-error-surface: #4a2a24;
+  --host-error-border: #a5513f;
+  --host-error-text: var(--text);
+  --focus-ring-color: rgba(227, 169, 97, 0.55);
+
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
@@ -133,8 +150,9 @@ input {
   font: inherit;
 }
 :focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .num {
@@ -1511,7 +1529,8 @@ input {
 .dialog-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--dialog-scrim);
+  backdrop-filter: blur(2px);
   z-index: 40;
 }
 .dialog {
@@ -1520,9 +1539,9 @@ input {
   top: 50%;
   transform: translate(-50%, -50%);
   background: var(--card);
-  border: 1px solid var(--rule-region);
-  border-radius: 10px;
-  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
   z-index: 41;
   width: min(560px, 92vw);
   max-height: 86vh;
@@ -1573,8 +1592,9 @@ input {
   color: var(--dim);
 }
 .tabs button.on {
-  background: #444443;
-  color: var(--text);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: var(--active-tab-weight, inherit);
 }
 .settings-group {
   margin: 8px 0 14px;
@@ -1692,9 +1712,9 @@ input {
   left: 50%;
   top: 12px;
   transform: translateX(-50%);
-  background: #4a2a24;
-  border: 1px solid #a5513f;
-  color: var(--text);
+  background: var(--host-error-surface);
+  border: 1px solid var(--host-error-border);
+  color: var(--host-error-text);
   border-radius: 8px;
   padding: 8px 12px;
   max-width: 80%;
@@ -1706,7 +1726,9 @@ input {
 
 /* tooltips */
 .tooltip {
-  background: #111;
+  background: var(--tooltip-surface);
+  border: var(--tooltip-border);
+  box-shadow: var(--tooltip-shadow);
   color: var(--text);
   font-size: var(--fs-small);
   padding: 4px 7px;
@@ -1784,7 +1806,7 @@ input {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(12, 11, 10, 0.62);
+  background: var(--collage-scrim);
   backdrop-filter: blur(3px);
 }
 
@@ -1795,11 +1817,11 @@ input {
   flex-direction: column;
   gap: 12px;
   padding: 16px;
-  background: var(--panel);
+  background: var(--collage-surface);
   color: var(--text);
-  border: 1px solid var(--rule-region);
+  border: 1px solid var(--collage-border);
   border-radius: 10px;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--collage-shadow);
 }
 
 .collage-head,
@@ -1821,7 +1843,7 @@ input {
   justify-content: center;
   padding: 10px;
   overflow: hidden;
-  background: #161412;
+  background: var(--collage-stage-surface);
   border-radius: 6px;
 }
 
@@ -2045,8 +2067,8 @@ input {
   font-family: var(--font-mono);
   font-size: calc(var(--fs-small) - 1px);
   color: var(--text);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: var(--shortcut-key-surface);
+  border: 1px solid var(--shortcut-key-border);
   border-bottom-width: 2px;
   border-radius: 3px;
   padding: 1px 5px;
@@ -2670,14 +2692,6 @@ body,
   gap: calc(12px * var(--ui-scale));
 }
 
-/* ------------------------------------------------------------- focus */
-
-:focus-visible {
-  outline: 2px solid rgba(227, 169, 97, 0.55);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
 /* Empty canvas: title above the actions so the bare viewport reads as a
    deliberate start screen instead of a blank grey field. */
 .canvas-empty-head {
@@ -2722,26 +2736,11 @@ body,
     repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 34px);
 }
 
-/* Dialogs sit on the dark card scale: a slightly blurred scrim so the picture
-   behind does not compete with the settings, and a rule under the title. */
-.dialog-overlay {
-  background: rgba(5, 5, 6, 0.62);
-  backdrop-filter: blur(2px);
-}
-.dialog {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-3);
-}
 .dialog h2 {
   padding-bottom: calc(12px * var(--ui-scale));
   border-bottom: 1px solid var(--border-subtle);
   font-weight: 650;
   letter-spacing: 0.01em;
-}
-.tabs button.on {
-  background: var(--accent-soft);
-  color: #f3c88d;
 }
 .settings-group h3 {
   letter-spacing: 0.02em;
@@ -2946,6 +2945,25 @@ body,
   --shadow-1: 0 1px 2px rgba(45, 38, 28, 0.06);
   --shadow-2: 0 6px 18px rgba(45, 38, 28, 0.09);
   --shadow-3: 0 16px 40px rgba(45, 38, 28, 0.14);
+}
+
+:root:is([data-theme='light'], [data-theme='paper']) {
+  --dialog-scrim: rgba(15, 23, 42, 0.24);
+  --collage-scrim: var(--dialog-scrim);
+  --collage-surface: var(--card);
+  --collage-border: var(--border);
+  --collage-shadow: var(--shadow-3);
+  --collage-stage-surface: var(--well);
+  --active-tab-weight: 600;
+  --shortcut-key-surface: var(--well);
+  --shortcut-key-border: var(--border);
+  --tooltip-surface: var(--pill);
+  --tooltip-border: 1px solid var(--border);
+  --tooltip-shadow: var(--shadow-2);
+  --host-error-surface: #fdf2f2;
+  --host-error-border: #e5a3a3;
+  --host-error-text: #7f1d1d;
+  --focus-ring-color: var(--accent);
 }
 
 /* ---------------- Light & Paper surface overrides (replace dark literals) */
@@ -3331,56 +3349,10 @@ body,
   background: var(--border-subtle);
 }
 
-:root[data-theme='light'] .dialog-overlay,
-:root[data-theme='paper'] .dialog-overlay,
-:root[data-theme='light'] .collage-backdrop,
-:root[data-theme='paper'] .collage-backdrop {
-  background: rgba(15, 23, 42, 0.24);
-}
-:root[data-theme='light'] .dialog,
-:root[data-theme='paper'] .dialog,
-:root[data-theme='light'] .collage-dialog,
-:root[data-theme='paper'] .collage-dialog {
-  background: var(--card);
-  border-color: var(--border);
-  box-shadow: var(--shadow-3);
-}
-:root[data-theme='light'] .collage-stage,
-:root[data-theme='paper'] .collage-stage {
-  background: var(--well);
-}
-:root[data-theme='light'] .tabs button.on,
-:root[data-theme='paper'] .tabs button.on {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-:root[data-theme='light'] .shortcut-row kbd,
-:root[data-theme='paper'] .shortcut-row kbd {
-  background: var(--well);
-  border-color: var(--border);
-}
-:root[data-theme='light'] .tooltip,
-:root[data-theme='paper'] .tooltip {
-  background: var(--pill);
-  color: var(--text);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-2);
-}
-:root[data-theme='light'] .host-banner,
-:root[data-theme='paper'] .host-banner {
-  background: #fdf2f2;
-  border-color: #e5a3a3;
-  color: #7f1d1d;
-}
 :root[data-theme='light'] .local-chip.is-active,
 :root[data-theme='paper'] .local-chip.is-active {
   background: var(--accent-soft);
   color: var(--accent-text);
-}
-:root[data-theme='light'] :focus-visible,
-:root[data-theme='paper'] :focus-visible {
-  outline-color: var(--accent);
 }
 
 /* =====================================================================
