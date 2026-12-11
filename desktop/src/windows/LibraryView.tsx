@@ -190,6 +190,7 @@ function formatDate(ms: number): string {
 
 /** The metadata side panel: file facts plus catalogue metadata for the selection. */
 function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; selection: string[] }) {
+  const stocks = useSession((s) => s.catalog);
   const selected = useMemo(() => {
     const wanted = new Set(selection);
     return entries.filter((e) => wanted.has(e.path));
@@ -280,6 +281,7 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
         }</b></div>}
         {single.shooting?.iso && <div><span>ISO</span><b>{single.shooting.iso}</b></div>}
         {single.shooting?.fileFormat && <div><span>{tz('Format', '格式')}</span><b>{single.shooting.fileFormat}</b></div>}
+        {single.filmStock && <div><span>{tz('Film stock', '胶卷')}</span><b>{stocks.stock(single.filmStock)?.name ?? single.filmStock}</b></div>}
       </div>
       <div className="inline-action-tip">
         <button className="library-btn library-meta-wide" data-testid="library-rename" onClick={() => { setRenameName(single.name); setRenaming(true); }}>
@@ -461,18 +463,22 @@ export function LibraryView() {
   const sort = useLibrary((s) => s.sort);
   const persistedCatalog = useLibrary((s) => s.persistedCatalog);
   const entries = useLibrary(visibleEntries);
-  const { lenses, isoValues } = useMemo(() => {
+  const stocks = useSession((s) => s.catalog);
+  const { lenses, isoValues, filmStocks } = useMemo(() => {
     const lensSet = new Set<string>();
     const isoSet = new Set<number>();
-    for (const { shooting } of catalog.entries) {
+    const films = new Set<string>();
+    for (const { shooting, filmStock } of catalog.entries) {
       if (shooting?.lens) lensSet.add(shooting.lens);
       if (shooting?.iso) isoSet.add(shooting.iso);
+      if (filmStock) films.add(filmStock);
     }
     return {
       lenses: [...lensSet].sort((a, b) => a.localeCompare(b)),
       isoValues: [...isoSet].sort((a, b) => a - b),
+      filmStocks: [...films].map((id) => ({ id, name: stocks.stock(id)?.name ?? id })).sort((a, b) => a.name.localeCompare(b.name)),
     };
-  }, [catalog.entries]);
+  }, [catalog.entries, stocks]);
   const selection = useLibrary((s) => s.selection);
   const referencePath = useLibrary((s) => s.referencePath);
   const busy = useLibrary((s) => s.busy);
@@ -808,6 +814,15 @@ export function LibraryView() {
             <option value="">{tz('Any', '不限')}</option>
             {filters.iso !== undefined && !isoValues.includes(filters.iso) && <option value={filters.iso}>{filters.iso}</option>}
             {isoValues.map((iso) => <option key={iso} value={iso}>{iso}</option>)}
+          </select>
+        </label>
+        <label className="library-filter">
+          {tz('Film stock', '胶卷')}
+          <select className="library-lens-filter" value={filters.filmStock ?? ''} onChange={(e) => setFilters({ filmStock: e.target.value || undefined })}
+            disabled={!filmStocks.length && !filters.filmStock} data-testid="library-film-stock-filter">
+            <option value="">{tz('Any', '不限')}</option>
+            {filters.filmStock && !filmStocks.some(({ id }) => id === filters.filmStock) && <option value={filters.filmStock}>{filters.filmStock}</option>}
+            {filmStocks.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
         <label className="library-filter">

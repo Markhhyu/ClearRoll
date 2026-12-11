@@ -49,7 +49,7 @@ import { settingsStore } from './settings';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
 import { applyClip, DEFAULT_CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
-import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar } from '@shared/sidecar';
+import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar, type Sidecar } from '@shared/sidecar';
 import { tz } from '../i18n';
 
 /** Long edge of the preview thumbnails the grid shows. */
@@ -506,6 +506,7 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
     });
     await persist();
     if (added.length > 0) showFolder(folder);
+    if (store().open) void refreshEditedBadges();
   } catch (e) {
     set({ error: `Import failed: ${String(e)}` });
   } finally {
@@ -619,19 +620,39 @@ export async function markEdited(paths: string[] = store().selection): Promise<v
 
 let refreshingEditedBadges = false;
 
-/** Check sidecars in bounded groups so background badge reads cannot flood IPC. */
+function recipeFilm(recipe: Sidecar): string | null {
+  return recipe.noFilm || recipe.futureSchemaVersion ? null : recipe.params.filmStock || null;
+}
+
+function persistRecipeIndex(films: ReadonlyMap<string, string | null>, onlyMissing = false): Promise<void> {
+  const { catalog } = store();
+  const paths: string[] = [];
+  const entries = catalog.entries.map((entry) => {
+    const filmStock = films.get(entry.path);
+    if (filmStock === undefined || (onlyMissing && entry.filmStock !== undefined)
+        || (entry.edited && entry.filmStock === filmStock)) return entry;
+    paths.push(entry.path);
+    return { ...entry, filmStock, edited: true };
+  });
+  if (!paths.length) return Promise.resolve();
+  set({ catalog: { ...catalog, entries } });
+  return persistEntries(paths);
+}
+
+/** Check older sidecars in bounded groups without blocking first paint. */
 export async function refreshEditedBadges(): Promise<void> {
   if (refreshingEditedBadges || !store().open) return;
   refreshingEditedBadges = true;
-  const pending = store().catalog.entries.filter((entry) => !entry.edited);
-  const edited: string[] = [];
+  const pending = store().catalog.entries.filter((entry) => entry.filmStock === undefined);
+  const films = new Map<string, string | null>();
   try {
     for (let offset = 0; offset < pending.length && store().open; offset += THUMB_CONCURRENCY) {
       await Promise.all(pending.slice(offset, offset + THUMB_CONCURRENCY).map(async ({ path }) => {
-        if (await platform().sidecarLoad(path).catch(() => null)) edited.push(path);
+        const raw = await platform().sidecarLoad(path).catch(() => null);
+        if (raw) films.set(path, recipeFilm(decodeSidecar(raw)));
       }));
     }
-    if (edited.length) set({ catalog: updateEntries(store().catalog, edited, { edited: true }) });
+    if (films.size) await persistRecipeIndex(films, true);
   } finally {
     refreshingEditedBadges = false;
   }
@@ -696,10 +717,10 @@ export async function refreshCatalogBrowse(): Promise<void> {
   const port = catalogPort();
   if (!open || catalog !== persistedCatalog || !port.supportsNativeQuery?.()) return;
   if (filters.smartId || filters.keyword || filters.search.trim()) return;
-  const { folder, ratingMin, collectionId, flag, label, editedOnly, lens, iso } = filters;
+  const { folder, ratingMin, collectionId, flag, label, editedOnly, lens, iso, filmStock } = filters;
   const hasFlag = flag !== 'all';
   const hasLabel = label !== 'all';
-  if (!folder && !ratingMin && !collectionId && !hasFlag && !hasLabel && !editedOnly && !lens && iso === undefined) return;
+  if (!folder && !ratingMin && !collectionId && !hasFlag && !hasLabel && !editedOnly && !lens && iso === undefined && !filmStock) return;
   if (collectionId && !catalog.collections.some((collection) => collection.id === collectionId)) return;
   const query: CatalogQuery = { limit: 500,
     ...(folder ? { folder } : {}),
@@ -710,6 +731,7 @@ export async function refreshCatalogBrowse(): Promise<void> {
     ...(collectionId ? { collectionId } : {}),
     ...(lens ? { lens } : {}),
     ...(iso !== undefined ? { iso } : {}),
+    ...(filmStock ? { filmStock } : {}),
   };
   const current = () => {
     const live = store();
@@ -855,7 +877,7 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
   const targets = [...new Set(paths.filter((path) => path !== source))];
   const progress = (done: number) => tz(`Syncing settings (${done}/${targets.length})…`, `正在同步设置（${done}/${targets.length}）…`);
   set({ busy: progress(0), error: null });
-  const saved: string[] = [];
+  const saved = new Map<string, string | null>();
   const failed: string[] = [];
   try {
     const rawSource = await platform().sidecarLoad(source);
@@ -890,20 +912,17 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
           else delete sidecar[key];
         }
         await platform().sidecarSave(path, sidecar);
-        saved.push(path);
+        saved.set(path, recipeFilm(decodeSidecar(sidecar)));
       } catch (error) {
         failed.push(`${baseName(path)} (${String(error)})`);
       }
       set({ busy: progress(index + 1) });
     }
-    if (saved.length) {
-      set({ catalog: updateEntries(store().catalog, saved, { edited: true }) });
-      await persistEntries(saved);
-    }
+    if (saved.size) await persistRecipeIndex(saved);
     if (failed.length) {
       const details = failed.join(' · ');
-      const message = tz(`Synced ${saved.length} of ${targets.length} photographs. Failed: ${details}`,
-        `已同步 ${saved.length}/${targets.length} 张照片。失败：${details}`);
+      const message = tz(`Synced ${saved.size} of ${targets.length} photographs. Failed: ${details}`,
+        `已同步 ${saved.size}/${targets.length} 张照片。失败：${details}`);
       set({ error: [store().error, message].filter(Boolean).join(' · ') });
     }
   } catch (error) {
@@ -982,4 +1001,7 @@ export function entryName(entry: CatalogEntry): string {
   return entry.name || baseName(entry.path);
 }
 
-registerLibraryActions({ registerOpened, setLibraryOpen });
+registerLibraryActions({
+  registerOpened, setLibraryOpen,
+  indexSavedRecipe: (path, recipe) => persistRecipeIndex(new Map([[path, recipeFilm(recipe)]])),
+});

@@ -4,7 +4,7 @@
 // an entry query, the catalogue document, and one cached JPEG per photograph.
 // The desktop adapter uses SQLite; the browser preserves its JSON fallback.
 
-import { CATALOG_STORE_AREA, CATALOG_STORE_NAME, decodeCatalog, encodeCatalog, folderContains, matchesShooting, type Catalog, type CatalogEntry, type ColorLabel, type Flag, type Rating } from '@shared/catalog';
+import { CATALOG_STORE_AREA, CATALOG_STORE_NAME, decodeCatalog, encodeCatalog, folderContains, matchesCatalogMetadata, type Catalog, type CatalogEntry, type ColorLabel, type Flag, type Rating } from '@shared/catalog';
 import { platform } from '../platform';
 
 export interface CatalogQuery {
@@ -16,6 +16,7 @@ export interface CatalogQuery {
   collectionId?: string;
   lens?: string;
   iso?: number;
+  filmStock?: string;
   /** The preceding page's cursor, with the same filters. */
   after?: string;
   /** Default 200; range 1–1000. */
@@ -60,7 +61,7 @@ export function createPlatformCatalogPort(): CatalogPort {
         .filter((entry) => entry.path > (q.after ?? '') && (q.folder === undefined || folderContains(q.folder, entry.folder))
           && entry.rating >= (q.ratingMin ?? 0) && (q.flag === undefined || entry.flag === q.flag)
           && (q.label === undefined || entry.label === q.label) && (!q.editedOnly || entry.edited)
-          && matchesShooting(entry, q)
+          && matchesCatalogMetadata(entry, q)
           && (!collection || collection.has(entry.path.toLowerCase())))
         .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
       const entries = rows.slice(0, limit);

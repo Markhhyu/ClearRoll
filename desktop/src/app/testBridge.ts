@@ -304,6 +304,7 @@ export interface ClearRollTestLibrarySnapshot {
     keywords: string[];
     edited: boolean;
     shooting?: ShootingMetadata;
+    filmStock?: string | null;
   }[];
   selection: string[];
   collections: { id: string; name: string; count: number }[];
@@ -1179,6 +1180,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
           keywords: [...e.keywords],
           edited: e.edited,
           ...(e.shooting && { shooting: { ...e.shooting } }),
+          ...(e.filmStock !== undefined && { filmStock: e.filmStock }),
         })),
         selection: [...lib.selection],
         collections: lib.catalog.collections.map((c) => ({
