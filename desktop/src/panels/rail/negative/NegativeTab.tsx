@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, ToggleRow, signed } from '../../../controls/controls';
-import { isChinese, t, tz } from '../../../i18n';
+import { isChinese, t } from '../../../i18n';
 import { hostMessage } from '../../../i18n/hostMessages';
 import {
   cameraParams,
@@ -114,8 +114,8 @@ function CameraSection() {
   const span = Math.max(hole ? 5 : 8, Math.ceil(Math.abs(total ?? 0)));
   const lens = (focus ? slice.pairInfo?.[focus]?.metadata : slice.metadata)?.lens_correction;
   const lensReady = lens?.available === true && !!slice.helloMethods?.includes(slice.pair ? 'update_pair' : 'redecode') && !slice.batchExporting;
-  const lensReason = lens?.reason ? hostMessage(lens.reason) : tz('No matching lens profile is available for this photograph.', '此照片没有匹配的镜头配置文件。');
-  const lensParts = lens ? [lens.distortion && tz('distortion', '畸变'), lens.tca && tz('colour fringing', '横向色差'), lens.vignetting && tz('vignetting', '暗角')].filter(Boolean).join(' · ') : '';
+  const lensReason = lens?.reason ? hostMessage(lens.reason) : t('negativeTab.noMatchingLensProfileIsAvailableFor');
+  const lensParts = lens ? [lens.distortion && t('negativeTab.distortion'), lens.tca && t('negativeTab.colourFringing'), lens.vignetting && t('negativeTab.vignetting')].filter(Boolean).join(' · ') : '';
   const wb = useWhiteBalance();
   const options: { value: AEMethod; label: string; disabled?: boolean }[] = [
     { value: 'custom', label: t('meteringCustom'), disabled: baseline === null },
@@ -130,10 +130,7 @@ function CameraSection() {
     <Section
       id="camera"
       title={t('sectionCamera')}
-      help={tz(
-        'Solve suggests a metering exposure (EV) and this paper’s neutral filter pack; the slider keeps your own exposure until you drag it.',
-        '配光只给出测光 EV 建议与这张相纸的中性滤色片包；曝光滑块仍按你的设置，拖动后才改变。',
-      )}
+      help={t('negativeTab.solveSuggestsAMeteringExposureEvAnd')}
       onReset={() => { resetCameraExposure(); setParams((q) => ({ ...q, cameraSsfProfile: 'off' })); }}
       resetHelp={t('helpResetFilmExposure')}
       menu={[
@@ -148,8 +145,8 @@ function CameraSection() {
       ]}
     >
       <PillMenu label={t('cameraMetering')} value={ae} options={options} fill onChange={setCameraMetering} testId="metering" />
-      {hole && focus && <PillMenu label={tz('Exposure scope', '曝光范围')} value={hole.exposureScope}
-        options={[{ value: 'frame', label: tz('Frame', '这一格') }, { value: 'film', label: tz('+ Film', '+ 胶片') }]}
+      {hole && focus && <PillMenu label={t('negativeTab.exposureScope')} value={hole.exposureScope}
+        options={[{ value: 'frame', label: t('leftRail.frame2') }, { value: 'film', label: t('leftRail.film') }]}
         onChange={(v) => updatePair((p) => ({ ...p, [focus]: { ...p[focus]!, exposureScope: v } }))} />}
       <ScrubSlider
         label={t('cameraFilmExposure')}
@@ -162,17 +159,17 @@ function CameraSection() {
         value={total ?? p.exposureCompensationEV}
         range={[Math.max(-span, p.exposureCompensationEV - 64), Math.min(span, p.exposureCompensationEV + 64)]}
         disabled={total === null}
-        reason={tz('Waiting for this photograph’s exposure reading.', '正在获取此照片的测光结果。')}
+        reason={t('negativeTab.waitingForThisPhotographSExposureReading')}
         snap={1 / 3}
         format={signed(1)}
         onChange={setCameraExposureTotal}
         testId="film-exposure"
       />
       {p.autoExposure && <div className="caption num" data-testid="automatic-exposure">
-        {baseline === null ? tz('Metering…', '正在测光…') : tz(`Auto ${signed(2)(baseline)} EV · slider shows total`, `自动补偿 ${signed(2)(baseline)} EV · 滑条显示总曝光`)}
+        {baseline === null ? t('negativeTab.metering') : t('negativeTab.autoEvSliderShowsTotal', { value: signed(2)(baseline) })}
       </div>}
       <div className="row" data-testid="exposure-time">
-        <span className="row-label">{tz('Shutter (s)', '快门（秒）')}</span>
+        <span className="row-label">{t('negativeTab.shutterS')}</span>
         <NumberField
           value={p.exposureTimeS}
           decimals={3}
@@ -181,8 +178,8 @@ function CameraSection() {
         />
         <span className="caption">
           {p.exposureTimeS > 0
-            ? tz('Simulates stock reciprocity failure (shadow loss & colour shift).', '模拟该片种的长曝光倒易律失效（暗部衰减与色偏）。')
-            : tz('0 = unknown', '0 = 未知')}
+            ? t('negativeTab.simulatesStockReciprocityFailureShadowLossColour')
+            : t('negativeTab.0Unknown')}
         </span>
       </div>
       <ScrubSlider
@@ -214,11 +211,11 @@ function CameraSection() {
         testId="wb-tint"
       />
       <button className="pill" disabled={!pickerReady} onClick={startNeutralPick} aria-pressed={tool === 'neutral'} data-testid="pick-neutral">
-        {tool === 'neutral' ? tz('Cancel neutral picker', '取消中性灰取样') : tz('Pick neutral white balance', '吸取中性灰白平衡')}
+        {tool === 'neutral' ? t('negativeTab.cancelNeutralPicker') : t('negativeTab.pickNeutralWhiteBalance')}
       </button>
       <ToggleRow label={t('cameraLensCorrection')} on={selectedDecode(state).lensCorrection} onChange={(v) => setDecode((d) => ({ ...d, lensCorrection: v }))} disabled={!lensReady} reason={!lensReady ? lensReason : undefined} testId="lens-correction" />
       <PillMenu
-        label={tz('Camera SSF', '机身光谱校准')}
+        label={t('negativeTab.cameraSsf')}
         value={p.cameraSsfProfile}
         scrollable
         options={CAMERA_SSF_PROFILES.map((v) => ({ value: v, label: cameraSsfProfileLabel(v) }))}
@@ -229,7 +226,7 @@ function CameraSection() {
       {!slice.pair && slice.frameKind && slice.frameKind !== 'raw' && (
         <>
           <PillMenu
-            label={tz('Input colour profile', '输入色彩配置')}
+            label={t('negativeTab.inputColourProfile')}
             value={(slice.decode.inputColorSpaceOverride ?? 'auto') as InputColorSpaceOverride}
             options={INPUT_COLOR_SPACE_OVERRIDES.map((v) => ({ value: v, label: inputColorSpaceOverrideLabel(v) }))}
             onChange={(v) => setDecode((d) => ({ ...d, inputColorSpaceOverride: v === 'auto' ? undefined : v }))}
@@ -250,21 +247,21 @@ function CameraSection() {
 
 function inputColorSpaceOverrideLabel(v: InputColorSpaceOverride): string {
   switch (v) {
-    case 'auto': return tz('Auto (ICC / format)', '自动（检测 ICC / 格式）');
+    case 'auto': return t('negativeTab.autoIccFormat');
     case 'srgb': return 'sRGB';
     case 'display-p3': return 'Display P3';
     case 'adobe-rgb': return 'Adobe RGB (1998)';
-    case 'linear-prophoto': return tz('Linear ProPhoto RGB', '线性 ProPhoto RGB');
+    case 'linear-prophoto': return t('negativeTab.linearProphotoRgb');
   }
 }
 
 function inputProfileSourceLabel(info: InputProfileInfo): string {
   const name = info.profile_name ? ` · ${info.profile_name}` : '';
   switch (info.source) {
-    case 'embedded-icc': return tz(`Source: Embedded ICC${name}`, `来源：内嵌 ICC${name}`);
-    case 'assumed-linear-prophoto': return tz('Source: Assumed Linear ProPhoto (untagged 16-bit/float)', '来源：假定线性 ProPhoto（无 ICC 16-bit/浮点）');
-    case 'assumed-srgb': return tz('Source: Assumed sRGB (untagged 8-bit)', '来源：假定 sRGB（无 ICC 8-bit）');
-    case 'user-override': return tz(`Source: Manual override${name}`, `来源：手动覆盖${name}`);
+    case 'embedded-icc': return t('negativeTab.sourceEmbeddedIcc', { name });
+    case 'assumed-linear-prophoto': return t('negativeTab.sourceAssumedLinearProphotoUntagged16Bit');
+    case 'assumed-srgb': return t('negativeTab.sourceAssumedSrgbUntagged8Bit');
+    case 'user-override': return t('negativeTab.sourceManualOverride', { name });
   }
 }
 
@@ -288,7 +285,7 @@ function useWhiteBalance() {
   let reason: string | null = null;
   if (selection && !isRaw) reason = t('reasonDecodeWBDisabled');
   else if (!hostRedecodes(methods))
-    reason = tz('This engine host cannot change white balance at decode (it has no `redecode`).', '此引擎进程不能在解码时更改白平衡（没有 `redecode`）。');
+    reason = t('negativeTab.thisEngineHostCannotChangeWhiteBalance');
   return { mode: modeOf(decode), shown: shownDecode(decode, asShot), boxes: boxesOf(decode, asShot), asShot, reason };
 }
 
@@ -306,9 +303,9 @@ function ScenePlacementSection() {
   const sl = s.params.sceneLatitude, l = s.latitude;
   const unsupported = unsupportedReason('scene_latitude_mapping', s.gateSceneLatitude);
   const ready = placementReady();
-  const reason = unsupported ?? (s.noFilm ? tz('Scene placement is unavailable while film simulation is bypassed.', '不应用胶片模拟时不使用场景置位。') : s.params.digitalIntermediate && !s.params.scanFilm
-    ? tz('Scene placement is unavailable in Digital Intermediate mode.', '数字中间片模式不使用场景置位。')
-    : ready ? null : l.failure ?? tz('Waiting for the scene latitude measurement…', '正在等待场景宽容度测量…'));
+  const reason = unsupported ?? (s.noFilm ? t('negativeTab.scenePlacementIsUnavailableWhileFilmSimulation') : s.params.digitalIntermediate && !s.params.scanFilm
+    ? t('negativeTab.scenePlacementIsUnavailableInDigitalIntermediate')
+    : ready ? null : l.failure ?? t('negativeTab.waitingForTheSceneLatitudeMeasurement'));
   const row = (side: PlacementSide) => {
     const window = currentPlacementWindow(side);
     const why = placementMessage(l.refusal ?? (window?.span === null ? window.below : null), side, l.reply, isChinese());
@@ -336,13 +333,10 @@ function DecodeCurveSection() {
   return (
     <Section
       id="decodecurve"
-      title={tz('Decode curve', '解码曲线')}
-      help={tz(
-        "A tone curve on the scene before the film, on the latitude plot's axis (stops about mid-grey).",
-        '胶片之前的场景色调曲线，横轴与宽容度图一致（相对中灰的档位）。',
-      )}
+      title={t('negativeTab.decodeCurve')}
+      help={t('negativeTab.aToneCurveOnTheSceneBefore')}
       onReset={() => set(DECODE_CURVE_IDENTITY)}
-      resetHelp={tz('Back to the identity: the scene as decoded.', '恢复为恒等：解码后的场景原样。')}
+      resetHelp={t('negativeTab.backToTheIdentityTheSceneAs')}
     >
       <div className="row" style={{ gap: 4 }}>
         {CURVE_CHANNELS.map((c) => (
@@ -381,13 +375,13 @@ function LensSection() {
   return (
     <Section
       id="takingLens"
-      title={tz('Taking lens', '拍摄镜头')}
-      help={tz('Judge lens blur on a full render or export.', '请在整幅渲染或导出时判断镜头模糊。')}
+      title={t('negativeTab.takingLens')}
+      help={t('negativeTab.judgeLensBlurOnAFullRender')}
       onReset={() => set({ cameraFilter: '', lensBlurUm: 0, diffusionFilter: DIFFUSION_FILTER_DEFAULT, lensCharacter: LENS_CHARACTER_DEFAULT })}
       resetHelp={t('helpReset')}
     >
       <PillMenu
-        label={tz('Camera filter', '镜头滤镜')}
+        label={t('negativeTab.cameraFilter')}
         value={p.cameraFilter}
         options={CAMERA_FILTERS.map((v) => ({ value: v, label: cameraFilterLabel(v) }))}
         onChange={(v) => set({ cameraFilter: v })}
@@ -395,111 +389,111 @@ function LensSection() {
         testId="camera-filter"
       />
       <ToggleRow
-        label={tz('Diffusion filter', '柔光镜')}
+        label={t('negativeTab.diffusionFilter')}
         on={p.diffusionFilter.active}
         onChange={(v) => set({ diffusionFilter: { ...p.diffusionFilter, active: v } })}
         testId="diffusion-active"
       />
       <PillMenu
-        label={tz('Diffusion family', '柔光镜类型')}
+        label={t('negativeTab.diffusionFamily')}
         value={p.diffusionFilter.family}
         options={DIFFUSION_FILTER_FAMILIES.map((v) => ({ value: v, label: diffusionFilterLabel(v) }))}
         onChange={(v) => set({ diffusionFilter: { ...p.diffusionFilter, family: v } })}
         display={diffusionFilterLabel(p.diffusionFilter.family)}
         disabled={!p.diffusionFilter.active}
-        reason={tz('Turn the diffusion filter on first.', '先打开柔光镜。')}
+        reason={t('negativeTab.turnTheDiffusionFilterOnFirst')}
         testId="diffusion-family"
       />
       <ScrubSlider
-        label={tz('Diffusion strength', '柔光强度')}
+        label={t('negativeTab.diffusionStrength')}
         value={p.diffusionFilter.strength}
         range={[0, 2]}
         snap={0.125}
         format={diffusionStrengthLabel}
         disabled={!p.diffusionFilter.active}
-        reason={tz('Turn the diffusion filter on first.', '先打开柔光镜。')}
+        reason={t('negativeTab.turnTheDiffusionFilterOnFirst')}
         onChange={(v) => set({ diffusionFilter: { ...p.diffusionFilter, strength: v } })}
         testId="diffusion-strength"
       />
-      <p className="caption">{tz('Lens character', '镜头性格')}</p>
+      <p className="caption">{t('negativeTab.lensCharacter')}</p>
       <ToggleRow
-        label={tz('Lens aberrations', '镜头像差')}
+        label={t('negativeTab.lensAberrations')}
         on={p.lensCharacter.active}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, active: v } })}
         testId="lens-character-active"
       />
       <ScrubSlider
-        label={tz('Field curvature', '场曲')}
+        label={t('negativeTab.fieldCurvature')}
         value={p.lensCharacter.fieldCurvatureUm}
         range={[...LENS_CURVATURE_RANGE] as [number, number]}
         snap={1}
         format={(v) => v.toFixed(0) + ' µm'}
         disabled={!p.lensCharacter.active}
-        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
+        reason={t('negativeTab.turnTheLensAberrationsOnFirst')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, fieldCurvatureUm: v } })}
         testId="lens-curvature"
       />
       <ScrubSlider
-        label={tz('Astigmatism', '像散')}
+        label={t('negativeTab.astigmatism')}
         value={p.lensCharacter.astigmatismUm}
         range={[...LENS_ASTIGMATISM_RANGE] as [number, number]}
         zero={0}
         snap={1}
         format={(v) => v.toFixed(0) + ' µm'}
         disabled={!p.lensCharacter.active}
-        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
+        reason={t('negativeTab.turnTheLensAberrationsOnFirst')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, astigmatismUm: v } })}
         testId="lens-astigmatism"
       />
       <ScrubSlider
-        label={tz('Coma', '彗差')}
+        label={t('negativeTab.coma')}
         value={p.lensCharacter.comaUm}
         range={[...LENS_COMA_RANGE] as [number, number]}
         zero={0}
         snap={1}
         format={(v) => v.toFixed(0) + ' µm'}
         disabled={!p.lensCharacter.active}
-        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
+        reason={t('negativeTab.turnTheLensAberrationsOnFirst')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, comaUm: v } })}
         testId="lens-coma"
       />
       <ScrubSlider
-        label={tz('Lateral CA · red', '横向色差 · 红')}
+        label={t('negativeTab.lateralCaRed')}
         value={p.lensCharacter.lateralCaR}
         range={[...LENS_CA_RANGE] as [number, number]}
         zero={0}
         snap={0.05}
         format={(v) => v.toFixed(2)}
         disabled={!p.lensCharacter.active}
-        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
+        reason={t('negativeTab.turnTheLensAberrationsOnFirst')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, lateralCaR: v } })}
         testId="lens-ca-r"
       />
       <ScrubSlider
-        label={tz('Lateral CA · blue', '横向色差 · 蓝')}
+        label={t('negativeTab.lateralCaBlue')}
         value={p.lensCharacter.lateralCaB}
         range={[...LENS_CA_RANGE] as [number, number]}
         zero={0}
         snap={0.05}
         format={(v) => v.toFixed(2)}
         disabled={!p.lensCharacter.active}
-        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
+        reason={t('negativeTab.turnTheLensAberrationsOnFirst')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, lateralCaB: v } })}
         testId="lens-ca-b"
       />
       <ScrubSlider
-        label={tz('Longitudinal CA', '纵向色差')}
+        label={t('negativeTab.longitudinalCa')}
         value={p.lensCharacter.locaUm}
         range={[...LENS_LOCA_RANGE] as [number, number]}
         snap={0.5}
         format={(v) => v.toFixed(1) + ' µm'}
         disabled={!p.lensCharacter.active}
-        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
+        reason={t('negativeTab.turnTheLensAberrationsOnFirst')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, locaUm: v } })}
         testId="lens-loca"
       />
       <PillMenu
-        label={tz('LoCA soft side', '纵向色差柔化侧')}
+        label={t('negativeTab.locaSoftSide')}
         value={p.lensCharacter.locaSign}
         options={[
           { value: 'purple', label: locaSignLabel('purple') },
@@ -508,22 +502,22 @@ function LensSection() {
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, locaSign: v } })}
         display={locaSignLabel(p.lensCharacter.locaSign)}
         disabled={!p.lensCharacter.active}
-        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
+        reason={t('negativeTab.turnTheLensAberrationsOnFirst')}
         testId="lens-loca-sign"
       />
       <ScrubSlider
-        label={tz('Spherical glow', '球面光晕')}
+        label={t('negativeTab.sphericalGlow')}
         value={p.lensCharacter.sphericalAmount}
         range={[...LENS_GLOW_RANGE] as [number, number]}
         snap={0.01}
         format={(v) => v.toFixed(2)}
         disabled={!p.lensCharacter.active}
-        reason={tz('Turn the lens aberrations on first.', '先打开镜头像差。')}
+        reason={t('negativeTab.turnTheLensAberrationsOnFirst')}
         onChange={(v) => set({ lensCharacter: { ...p.lensCharacter, sphericalAmount: v } })}
         testId="lens-glow"
       />
       <ScrubSlider
-        label={tz('Lens diffraction', '镜头衍射')}
+        label={t('negativeTab.lensDiffraction')}
         value={p.lensBlurUm}
         range={[...LENS_BLUR_RANGE] as [number, number]}
         snap={1}

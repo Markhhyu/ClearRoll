@@ -18,7 +18,6 @@ vi.mock('../platform', () => ({ platform: () => ({ pickFiles: mocks.pick, pickPa
 vi.mock('../state/borders', () => ({ bootPackBorders: mocks.bootPackBorders }));
 vi.mock('../state/presets', () => ({ refreshPackPresets: mocks.refreshPackPresets }));
 vi.mock('../state/session', () => ({ refreshPackCatalog: mocks.refreshPackCatalog }));
-vi.mock('../i18n', () => ({ tz: (en: string) => en }));
 import { PACK_INSTALL_CANCELLED } from '../ports/packs';
 import { PacksSettings } from './PacksSettings';
 

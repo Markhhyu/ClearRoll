@@ -7,7 +7,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ScrubSlider, Section, ToggleRow, PillMenu, Checkbox, signed } from '../controls/controls';
 import { FlipH, FlipV, RotateLeft, RotateRight } from '../controls/icons';
-import { t, tz, useI18n } from '../i18n';
+import { t, localizedName, useI18n } from '../i18n';
 import {
   copySettings,
   pasteSettings,
@@ -195,7 +195,7 @@ function NavigatorSection() {
       >
         <canvas ref={ref} key={out?.colorSpace ?? 'srgb'} />
         {vis && out && <NavigatorBox vis={vis} aspect={out.width / out.height} />}
-        <button className="navigator-fit" onClick={zoomToFit} title={tz('Fit (,)', '适合窗口（,）')}>
+        <button className="navigator-fit" onClick={zoomToFit} title={t('leftRail.fit')}>
           {view.fit ? t('helpFit') : `${Math.round(view.zoom * 100)} %`}
         </button>
       </div>
@@ -228,17 +228,17 @@ function NavigatorBox({ vis, aspect }: { vis: { x: number; y: number; w: number;
 
 const GROUP_LABEL: Record<ClipboardGroup, () => string> = {
   filmAndPaper: () => t('clipFilmAndPaper'),
-  development: () => tz('Development', '显影设置'),
+  development: () => t('leftRail.development'),
   exposure: () => t('clipExposure'),
   whiteBalance: () => t('clipWhiteBalance'),
   filmEffects: () => t('clipFilmEffects'),
   printEffects: () => t('clipPrintEffects'),
-  scannerAndMask: () => tz('Scanner & optics', '扫描与光学路径'),
+  scannerAndMask: () => t('leftRail.scannerOptics'),
   scenePlacement: () => t('clipScenePlacement'),
-  postGrade: () => tz('Post-dev grade', '成片调色'),
-  localMasks: () => tz('Local masks', '局部蒙版'),
-  geometry: () => tz('Crop & geometry', '裁切与几何'),
-  framing: () => tz('Borders & framing', '边框与画幅'),
+  postGrade: () => t('leftRail.postDevGrade'),
+  localMasks: () => t('leftRail.localMasks'),
+  geometry: () => t('leftRail.cropGeometry'),
+  framing: () => t('leftRail.bordersFraming'),
 };
 
 function ClipboardSection() {
@@ -268,7 +268,7 @@ function ClipboardSection() {
           {others > 0 ? t('clipSyncTo').replace('%d', String(others)) : t('clipSync')}
         </button>
       </div>
-      <div className="caption">{clip ? tz(`Holds: ${clip.sourceName} · ${clip.groups.length} groups`, `内容：${clip.sourceName} · ${clip.groups.length} 组`) : t('clipEmpty')}</div>
+      <div className="caption">{clip ? t('leftRail.holdsGroups', { sourceName: clip.sourceName, value: clip.groups.length }) : t('clipEmpty')}</div>
     </Section>
   );
 }
@@ -314,7 +314,7 @@ function FilmSection() {
     .map((g) => ({ ...g, films: g.films.filter((f) => !instantFrameFamily(f.id)) }))
     .filter((g) => g.films.length > 0)
     .flatMap((g) => [
-      { id: '__g' + g.title, name: g.title === 'Positive' ? t('filmGroupPositive') : g.title === 'Black & White' ? tz('Black & White', '黑白') : t('filmGroupNegative'), header: true },
+      { id: '__g' + g.title, name: g.title === 'Positive' ? t('filmGroupPositive') : g.title === 'Black & White' ? t('leftRail.blackWhite') : t('filmGroupNegative'), header: true },
       ...g.films.map((f) => ({ id: f.id, name: f.name, cine: f.use === 'cine', cover: catalog.coverURL(f.id) })),
     ]);
   const instantRows = (() => {
@@ -326,7 +326,7 @@ function FilmSection() {
       return rows.length ? [{ id: `__g${title}`, name: title, header: true }, ...rows] : [];
     };
     return [
-      ...group(tz('Polaroid', '宝丽来'), (id) => id.startsWith('polaroid_')),
+      ...group(t('leftRail.polaroid'), (id) => id.startsWith('polaroid_')),
       ...group('Instax', (id) => id.startsWith('fujifilm_instax_')),
     ];
   })();
@@ -337,7 +337,7 @@ function FilmSection() {
   }, [picked, trialPath]);
   const paperSupported = !hello || !hello.frame_options || hello.frame_options.includes('instant-paper');
   // The header's arrow and the menu item say the same thing in words (FilmSection.swift, §8.3).
-  const resetHelp = tz('Reset the film stock to Portra 400', '将胶片重置为 Portra 400');
+  const resetHelp = t('leftRail.resetTheFilmStockToPortra400');
   return (
     <Section
       id="film"
@@ -345,10 +345,10 @@ function FilmSection() {
       onReset={resetFilmStock}
       resetHelp={resetHelp}
       menu={[
-        { label: tz("Don't Apply Film Simulation", '不应用胶片模拟'), checked: noFilm,
+        { label: t('leftRail.donTApplyFilmSimulation'), checked: noFilm,
           disabled: !canBypass, onSelect: toggleNoFilm, testId: 'no-film-toggle' },
         ...(hello?.process_versions?.includes(LINEAR_PROCESS_VERSION) ? [{
-          label: tz('Linear Image Processing (PV2)', '线性成像（PV2）'), checked: linearProcess,
+          label: t('leftRail.linearImageProcessingPv2'), checked: linearProcess,
           disabled: !canChooseProcess,
           onSelect: () => setProcessVersion(linearProcess ? DEFAULT_PROCESS_VERSION : LINEAR_PROCESS_VERSION),
           testId: 'linear-process-toggle',
@@ -365,7 +365,7 @@ function FilmSection() {
       ]}
     >
       <FilmTrials key={trialPath} />
-      <div className="film-tabs" role="tablist" aria-label={tz('Film and instant', '胶片与拍立得')}>
+      <div className="film-tabs" role="tablist" aria-label={t('leftRail.filmAndInstant')}>
         <button
           role="tab"
           aria-selected={tab === 'film'}
@@ -373,7 +373,7 @@ function FilmSection() {
           data-testid="film-tab-film"
           onClick={() => setTab('film')}
         >
-          {tz('Film', '胶片')}
+          {t('sectionFilm')}
         </button>
         <button
           role="tab"
@@ -382,45 +382,45 @@ function FilmSection() {
           data-testid="film-tab-instant"
           onClick={() => setTab('instant')}
         >
-          {tz('Instant', '拍立得')}
+          {t('leftRail.instant')}
           {instantRows.some((row) => !('header' in row)) && <span className="film-tab-count">{instantRows.filter((row) => !('header' in row)).length}</span>}
         </button>
       </div>
       {tab === 'film' ? (
         <>
-          <StockList rows={filmRows} selected={film} onSelect={selectFilmStock} testId="film-list" searchPlaceholder={tz('Search films…', '搜索胶片…')} />
+          <StockList rows={filmRows} selected={film} onSelect={selectFilmStock} testId="film-list" searchPlaceholder={t('leftRail.searchFilms')} />
           {!noFilm && <div className="film-actions">
-            <button className="btn" onClick={() => showFilmControl('camera')}>{tz('Film exposure (EV)', '胶片曝光（EV）')}</button>
+            <button className="btn" onClick={() => showFilmControl('camera')}>{t('leftRail.filmExposureEv')}</button>
             {others > 0 && <button className="btn" onClick={() => void syncSettings(['filmAndPaper', 'development'])}>
-              {tz(`Sync film, paper and development to ${others}`, `将胶片、相纸和显影同步到其余 ${others} 张`)}
+              {t('leftRail.syncFilmPaperAndDevelopmentTo', { others })}
             </button>}
-            {d76 && <button className="btn" onClick={() => showFilmControl('development')}>{tz('D-76 development', 'D-76 显影')}</button>}
+            {d76 && <button className="btn" onClick={() => showFilmControl('development')}>{t('leftRail.d76Development')}</button>}
           </div>}
         </>
       ) : (
         <>
-          <StockList rows={instantRows} selected={film} onSelect={selectFilmStock} testId="instant-film-list" searchPlaceholder={tz('Search instant film…', '搜索拍立得胶片…')} />
+          <StockList rows={instantRows} selected={film} onSelect={selectFilmStock} testId="instant-film-list" searchPlaceholder={t('leftRail.searchInstantFilm')} />
           <InstantPrintFit testIdPrefix="tab-" />
           <InstantCaptionEditor testIdPrefix="tab-" />
           <PaperPicker family={instant} paperSupported={paperSupported} />
           {!noFilm && <div className="film-actions">
-            <button className="btn" onClick={() => showFilmControl('camera')}>{tz('Film exposure (EV)', '胶片曝光（EV）')}</button>
+            <button className="btn" onClick={() => showFilmControl('camera')}>{t('leftRail.filmExposureEv')}</button>
             <button
               className="btn"
               data-testid="open-instant-collage"
               disabled={collageFrames.length < 2}
-              title={collageFrames.length < 2 ? tz('Pick at least two frames in the Library first.', '请先在 Library 中挑选至少两张照片。') : undefined}
+              title={collageFrames.length < 2 ? t('exportPage.pickAtLeastTwoFramesInThe') : undefined}
               onClick={() => setCollageOpen(true)}
             >
-              {tz('Instant collage…', '拍立得拼图…')}
+              {t('exportPage.instantCollage')}
             </button>
           </div>}
           <p className="caption">
             {collageFrames.length < 2
-              ? tz('To make a collage, multi-select two or more frames in the Library, then come back here.', '做拼图前，先在 Library 中多选两张以上照片，再回到这里。')
-              : tz(`${collageFrames.length} frames ready for a collage.`, `已就绪 ${collageFrames.length} 张，可以拼图。`)}
+              ? t('leftRail.toMakeACollageMultiSelectTwo')
+              : t('leftRail.framesReadyForACollage', { value: collageFrames.length })}
           </p>
-          {!paperSupported && <p className="caption">{tz('Update the engine to write the chosen paper border into the file.', '请更新引擎，才能把所选相纸边框写进文件。')}</p>}
+          {!paperSupported && <p className="caption">{t('leftRail.updateTheEngineToWriteTheChosen')}</p>}
         </>
       )}
       {collageOpen && (
@@ -429,8 +429,8 @@ function FilmSection() {
         </Suspense>
       )}
       {noFilm && <p className="caption" data-testid="no-film-state">{supportsBypass
-        ? tz('Film simulation is off. Post-processing and crop still apply.', '已关闭胶片模拟，后期调整与裁剪仍然生效。')
-        : tz('This engine cannot show this saved source view. Choose a film to restore simulation.', '当前引擎无法显示保存的无胶片视图，请选择胶片以恢复模拟。')}</p>}
+        ? t('leftRail.filmSimulationIsOffPostProcessingAnd')
+        : t('leftRail.thisEngineCannotShowThisSavedSource')}</p>}
     </Section>
   );
 }
@@ -454,8 +454,8 @@ function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | 
   return (
     <div className="paper-picker" data-testid="instant-paper-picker">
       <div className="paper-picker-head">
-        <span className="paper-picker-title">{tz('Paper border', '相纸边框')}</span>
-        <span className="caption">{tz(`${allStyles.length} styles`, `${allStyles.length} 款`)}</span>
+        <span className="paper-picker-title">{t('leftRail.paperBorder')}</span>
+        <span className="caption">{t('leftRail.styles', { value: allStyles.length })}</span>
       </div>
       <div className="paper-groups">
         {INSTANT_PAPER_GROUPS.map((g) => (
@@ -465,14 +465,14 @@ function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | 
             aria-pressed={g.id === group}
             onClick={() => setGroup(g.id)}
           >
-            {tz(g.name.en, g.name.zh)}
+            {t(g.name)}
           </button>
         ))}
       </div>
-      <div className="paper-grid" role="listbox" aria-label={tz('Paper border', '相纸边框')}>
+      <div className="paper-grid" role="listbox" aria-label={t('leftRail.paperBorder')}>
         {styles.map((style) => {
           const paint = instantPaperPaint(style, swatchFamily);
-          const name = tz(style.name.en, style.name.zh);
+          const name = localizedName(style.name);
           const selected = current?.id === style.id && current.pack?.id === style.pack?.id
             && current.pack?.version === style.pack?.version;
           return (
@@ -493,8 +493,8 @@ function PaperPicker({ family, paperSupported }: { family: InstantFrameFamily | 
           );
         })}
       </div>
-      {current?.auto && <p className="caption">{tz('Stock White uses the paper that belongs to the selected film.', '原厂白会使用当前拍立得胶片自带的相纸颜色。')}</p>}
-      {!paperSupported && <p className="caption">{tz('Preview only: this engine cannot export a custom border yet.', '仅预览：当前引擎还不能导出自定义边框。')}</p>}
+      {current?.auto && <p className="caption">{t('leftRail.stockWhiteUsesThePaperThatBelongs')}</p>}
+      {!paperSupported && <p className="caption">{t('leftRail.previewOnlyThisEngineCannotExportA')}</p>}
     </div>
   );
 }
@@ -518,7 +518,7 @@ function FilmEdgeSection() {
         label={t('edgeFormat')}
         value={fe.format}
         disabled={off || !!pair}
-        options={EDGE_FORMATS.map((v) => ({ value: v.id, label: v.id === '135_half' ? tz('Half frame', '半格') : v.label, group: v.gauge, disabled: !stockSupportsEdge(stock, v.id) }))}
+        options={EDGE_FORMATS.map((v) => ({ value: v.id, label: v.id === '135_half' ? t('leftRail.halfFrame') : v.label, group: v.gauge, disabled: !stockSupportsEdge(stock, v.id) }))}
         onChange={(v) => set({ format: v })}
         testId="film-edge-format"
       />
@@ -532,19 +532,19 @@ function FilmEdgeSection() {
         ]}
         onChange={(v) => set({ view: v })}
       />
-      {!pair && <div className="row"><span className="row-label">{tz('Framing', '取景')}</span>
-        <button className="pill-menu" disabled={off || !selection} onClick={() => setTool(tool === 'crop' ? 'select' : 'crop')}>{tool === 'crop' ? tz('Done', '完成') : tz('Frame', '取景')}</button>
-        <button className="icon-btn" disabled={off || !selection} onClick={flipFilmGate} title={tz('Swap gate orientation', '切换片窗横竖方向')}>↔</button></div>}
-      {!pair && fe.format === '135_half' && <button className="pill-menu" disabled={off || !canMakePair()} onClick={() => void makePair(true)}>{tz('Add a second half frame…', '添加第二张半格照片…')}</button>}
-      <PillMenu label={tz('Gate', '片窗')} value={fe.gate} disabled={off} options={[
-        ['auto', tz('Camera', '跟随机身')], ['square', tz('Square', '直角')], ['rounded', tz('Rounded', '圆角')], ['eared', tz('Eared', '耳形')], ['shouldered', tz('Shouldered', '肩形')], ['kicked', tz('Kicked', '偏斜')],
+      {!pair && <div className="row"><span className="row-label">{t('leftRail.framing')}</span>
+        <button className="pill-menu" disabled={off || !selection} onClick={() => setTool(tool === 'crop' ? 'select' : 'crop')}>{tool === 'crop' ? t('leftRail.done') : t('leftRail.frame')}</button>
+        <button className="icon-btn" disabled={off || !selection} onClick={flipFilmGate} title={t('leftRail.swapGateOrientation')}>↔</button></div>}
+      {!pair && fe.format === '135_half' && <button className="pill-menu" disabled={off || !canMakePair()} onClick={() => void makePair(true)}>{t('leftRail.addASecondHalfFrame')}</button>}
+      <PillMenu label={t('leftRail.gate')} value={fe.gate} disabled={off} options={[
+        ['auto', t('leftRail.camera')], ['square', t('leftRail.square')], ['rounded', t('edgeGateRounded')], ['eared', t('leftRail.eared')], ['shouldered', t('leftRail.shouldered')], ['kicked', t('leftRail.kicked')],
       ].map(([value, label]) => ({ value: value!, label: label! }))} onChange={(v) => set({ gate: v })} />
-      <PillMenu label={tz('Perforations', '齿孔')} value={fe.holes} disabled={off} options={[{ value: 'white', label: tz('White', '白色') }, { value: 'black', label: tz('Black', '黑色') }]} onChange={(v) => set({ holes: v })} />
-      <div className="row"><span className="row-label">{tz('Camera body', '机身')} <span className="num">{fe.cameraSeed}</span></span><button className="pill-menu" disabled={off} onClick={changeFilmBody}>{tz('Another', '换一台')}</button></div>
-      <div className="row"><span className="row-label">{tz('Film advance', '过片')}</span><button className="pill-menu" disabled={off} onClick={advanceFilm}>{tz('Another', '再过一格')}</button></div>
-      <ScrubSlider label={tz('Frame number', '帧号')} sublabel={tz('0 = automatic', '0 = 自动')} value={fe.frameNumber} disabled={off} range={[0, 99]} snap={1} format={(v) => String(Math.round(v))} onChange={(v) => set({ frameNumber: Math.round(v) })} />
+      <PillMenu label={t('leftRail.perforations')} value={fe.holes} disabled={off} options={[{ value: 'white', label: t('edgeHolesWhite') }, { value: 'black', label: t('edgeHolesBlack') }]} onChange={(v) => set({ holes: v })} />
+      <div className="row"><span className="row-label">{t('leftRail.cameraBody')} <span className="num">{fe.cameraSeed}</span></span><button className="pill-menu" disabled={off} onClick={changeFilmBody}>{t('edgeAnother')}</button></div>
+      <div className="row"><span className="row-label">{t('leftRail.filmAdvance')}</span><button className="pill-menu" disabled={off} onClick={advanceFilm}>{t('leftRail.another')}</button></div>
+      <ScrubSlider label={t('leftRail.frameNumber')} sublabel={t('leftRail.0Automatic')} value={fe.frameNumber} disabled={off} range={[0, 99]} snap={1} format={(v) => String(Math.round(v))} onChange={(v) => set({ frameNumber: Math.round(v) })} />
       <ScrubSlider label={t('edgeFog')} value={fe.fog} disabled={off} range={[0, 4]} zero={1} onChange={(v) => set({ fog: v })} />
-      <ScrubSlider label={tz('Lens falloff', '镜头失光')} value={fe.falloff} disabled={off} range={[0, 1.5]} zero={0} snap={0.05} format={(v) => v.toFixed(2)} onChange={(v) => set({ falloff: v })} testId="edge-falloff" />
+      <ScrubSlider label={t('leftRail.lensFalloff')} value={fe.falloff} disabled={off} range={[0, 1.5]} zero={0} snap={0.05} format={(v) => v.toFixed(2)} onChange={(v) => set({ falloff: v })} testId="edge-falloff" />
       <ScrubSlider label={t('edgeLeaks')} value={fe.leaks} disabled={off} range={[0, 4]} onChange={(v) => set({ leaks: v })} />
       {fe.active && <p className="caption">{fe.edgeText}{fe.fNumber > 0 ? ` · f/${fe.fNumber}` : ''}</p>}
     </Section>
@@ -574,9 +574,9 @@ function DateBackSection() {
         ].map((v) => ({ ...v, disabled: !datePrints(v.value, d, edge, gate) }))}
         onChange={(v) => set({ face: v })}
       />
-      <PillMenu label={tz('Date order', '日期顺序')} value={d.order} disabled={off || d.face === 'data'} options={[{ value: 'japan', label: tz('Year month day', '年 月 日') }, { value: 'us', label: tz('Month day year', '月 日 年') }]} onChange={(v) => set({ order: v })} />
-      <ToggleRow label={tz('Shooting data', '拍摄数据')} on={d.withData} disabled={off || d.face === 'data' || !datePrints('data', d, edge, gate)} onChange={(v) => set({ withData: v })} />
-      <PillMenu label={tz('Placement', '位置')} value={d.placement} disabled={off || medium || d.face === 'data'} options={[{ value: 'frame', label: tz('In picture', '画面内') }, { value: 'rebate', label: tz('Film margin', '片边'), disabled: !edgeEffective(edge, gate) }]} onChange={(v) => set({ placement: v })} />
+      <PillMenu label={t('leftRail.dateOrder')} value={d.order} disabled={off || d.face === 'data'} options={[{ value: 'japan', label: t('leftRail.yearMonthDay') }, { value: 'us', label: t('leftRail.monthDayYear') }]} onChange={(v) => set({ order: v })} />
+      <ToggleRow label={t('dateWithData')} on={d.withData} disabled={off || d.face === 'data' || !datePrints('data', d, edge, gate)} onChange={(v) => set({ withData: v })} />
+      <PillMenu label={t('leftRail.placement')} value={d.placement} disabled={off || medium || d.face === 'data'} options={[{ value: 'frame', label: t('leftRail.inPicture') }, { value: 'rebate', label: t('leftRail.filmMargin'), disabled: !edgeEffective(edge, gate) }]} onChange={(v) => set({ placement: v })} />
       {!medium && d.face !== 'data' && <PillMenu
         label={t('dateCorner')}
         value={d.corner}
@@ -586,7 +586,7 @@ function DateBackSection() {
       />}
       <ScrubSlider label={t('dateSize')} value={d.size} disabled={off} range={[0.4, camera?.id === '135_half' && d.face === 'data' ? 1 : 3]} zero={1} onChange={(v) => set({ size: v })} />
       <ScrubSlider label={t('dateBrightness')} sublabel={t('dateStops')} value={d.brightnessEV} disabled={off} range={[-2, 8]} zero={3.5} onChange={(v) => set({ brightnessEV: v })} />
-      {d.active && <p className="caption">{!effective ? tz('This camera/placement needs a compatible Film Edge. Panoramic formats have no date back.', '此机型或位置需要兼容的片边；全景画幅没有日期后背。') : d.text || tz('No capture date or shooting data in this file.', '文件没有拍摄日期或拍摄数据。')}{medium && effective ? tz(' · Prints on the film margin', ' · 印在片边') : ''}</p>}
+      {d.active && <p className="caption">{!effective ? t('leftRail.thisCameraPlacementNeedsACompatibleFilm') : d.text || t('leftRail.noCaptureDateOrShootingDataIn')}{medium && effective ? t('leftRail.printsOnTheFilmMargin') : ''}</p>}
     </Section>
   );
 }
@@ -608,13 +608,13 @@ function PrintSection() {
   const edrScanOrDi = p.scanFilm || positive || p.digitalIntermediate;
   const edrDisabled = edrScanOrDi || silverPaper || edrMismatch !== null;
   const edrReason = silverPaper
-    ? tz('EDR is not calibrated for silver paper.', '银盐相纸尚无 EDR 标定。')
+    ? t('leftRail.edrIsNotCalibratedForSilverPaper')
     : edrScanOrDi
       ? t('reasonEDRDisabledInScanFilm')
-      : tz(`EDR on this paper is calibrated for ${edrCalName} only.`, `当前相纸的 EDR 仅针对 ${edrCalName} 标定。`);
+      : t('leftRail.edrOnThisPaperIsCalibratedFor', { edrCalName });
   const linearProcess = useSession((s) => sidecarProcessVersion(s.sidecar) === LINEAR_PROCESS_VERSION);
   const diReason = linearProcess
-    ? tz('Digital Intermediate uses process version 1.', '数字中间片使用成像版本 1。')
+    ? t('leftRail.digitalIntermediateUsesProcessVersion1')
     : unsupportedReason('digital_intermediate', gate.digitalIntermediate);
   const rows = [
     ...catalog.paperGroups().flatMap((g) =>
@@ -624,15 +624,15 @@ function PrintSection() {
             ...g.papers.map((s) => ({ id: s.id, name: s.name, cine: s.use === 'cine',
               disabled: positive || !catalog.canPrint(p.filmStock, s.id),
               reason: positive ? positiveReason : s.monochrome
-                ? tz('A black-and-white paper. Choose a black-and-white film to print on it.', '黑白相纸，需要选择黑白胶片。')
-                : tz('A colour paper. A black-and-white film prints on a black-and-white paper.', '彩色相纸；黑白胶片需印放在黑白相纸上。'),
+                ? t('leftRail.aBlackAndWhitePaperChooseA')
+                : t('leftRail.aColourPaperABlackAndWhite'),
             })),
           ]
         : [],
     ),
     { id: '__gDigital', name: t('printGroupDigital'), header: true },
     { id: DIGITAL_ID, name: t('printDigitalIntermediate'), disabled: positive || !!diReason, reason: diReason ?? positiveReason },
-    { id: '__gPositive', name: tz('Positive', '正片'), header: true },
+    { id: '__gPositive', name: t('filmGroupPositive'), header: true },
     { id: POSITIVE_ID, name: t('printNone') },
   ];
   const selected = p.scanFilm || positive ? POSITIVE_ID : p.digitalIntermediate && gate.digitalIntermediate ? DIGITAL_ID : p.printStock;
@@ -642,7 +642,7 @@ function PrintSection() {
         rows={rows}
         selected={selected}
         testId="paper-list"
-        searchPlaceholder={tz('Search papers…', '搜索相纸…')}
+        searchPlaceholder={t('leftRail.searchPapers')}
         onSelect={(id) => {
           if (id === POSITIVE_ID) setParams((q) => ({ ...q, scanFilm: true, digitalIntermediate: false }));
           else if (id === DIGITAL_ID) setParams((q) => ({ ...q, scanFilm: false, digitalIntermediate: true }));
@@ -675,10 +675,10 @@ function CropSection() {
   const out = native ? outputSize(g, native) : null;
   const portrait = cropIsPortrait(g, size);
   const aspectFallback = gateHeld
-    ? tz('Film format', '片边画幅')
+    ? t('canvas.filmFormat')
     : g.lockedRatio != null
-      ? tz('Fixed ratio', '固定比例')
-      : tz('Current ratio', '当前比例');
+      ? t('canvas.fixedRatio')
+      : t('canvas.currentRatio');
   if (pair) return null;
   return (
     <Section
@@ -696,7 +696,7 @@ function CropSection() {
         <PillMenu<CropAspect>
           fill
           disabled={gateHeld}
-          reason={tz('The film format holds the framing ratio. Change it in Film Edge.', '片边画幅限定取景比例，请在片边中调整。')}
+          reason={t('canvas.theFilmFormatHoldsTheFramingRatio')}
           value={aspectCanonical(g.aspect)}
           display={g.aspect === 'free' ? aspectFallback : undefined}
           options={CROP_ASPECT_PICKER.map((a) => ({ value: a, label: a === 'original' ? t('cropAspectOriginal') : aspectLabel(a) }))}
@@ -706,13 +706,13 @@ function CropSection() {
         <Checkbox
           on={portrait}
           disabled={gateHeld || g.lockedRatio != null || !aspectHasOrientation(g.aspect)}
-          label={tz('Portrait', '竖向')}
+          label={t('canvas.portrait')}
           onChange={() => setGeometry((q) => withAspect(q, aspectTransposed(q.aspect), size))}
         />
       </div>
       <ScrubSlider
         label={t('cropStraighten')}
-        sublabel={tz('Ctrl-drag a horizon or vertical on the canvas', '按住 Ctrl 拖动画布上的水平线或垂直线')}
+        sublabel={t('leftRail.ctrlDragAHorizonOrVerticalOn')}
         value={g.angle}
         range={[-45, 45]}
         snap={0.5}
@@ -724,17 +724,17 @@ function CropSection() {
         className="btn"
         data-testid="auto-level"
         disabled={!native || gateHeld}
-        title={gateHeld ? tz('Auto level needs the full-frame crop view; Film Edge holds this frame to its own gates.', '自动水平需要全幅裁切视图；片边会按自身片窗约束这张画面。') : undefined}
+        title={gateHeld ? t('leftRail.autoLevelNeedsTheFullFrameCrop') : undefined}
         onClick={() => requestAutoLevel()}
       >
-        {tz('Auto level', '自动水平')}
+        {t('leftRail.autoLevel')}
       </button>
       {autoLevel?.phase === 'pending' && (
-        <div className="caption" data-testid="auto-level-status">{tz('Finding a horizon…', '正在寻找水平线…')}</div>
+        <div className="caption" data-testid="auto-level-status">{t('leftRail.findingAHorizon')}</div>
       )}
       {autoLevel?.phase === 'level' && (
         <div className="caption num" data-testid="auto-level-status">
-          {tz('Already level', '画面已经水平') + ' · ' + Math.round(autoLevel.confidence * 100) + ' %'}
+          {t('leftRail.alreadyLevel') + ' · ' + Math.round(autoLevel.confidence * 100) + ' %'}
         </div>
       )}
       {autoLevel?.phase === 'done' && (
@@ -744,21 +744,21 @@ function CropSection() {
       )}
       {autoLevel?.phase === 'failed' && autoLevel.reason !== 'cancelled' && (
         <div className="caption caption-error" data-testid="auto-level-status">
-          {tz('No clear horizon found', '未找到清晰的水平线')}
+          {t('leftRail.noClearHorizonFound')}
         </div>
       )}
       <div className="row">
         <span className="row-label">{t('cropRotate')}</span>
-        <button className="icon-btn" title={tz('Rotate Left (Ctrl+Alt+[)', '向左旋转（Ctrl+Alt+[）')} onClick={() => setGeometry((q) => turned(q, -1))}>
+        <button className="icon-btn" title={t('leftRail.rotateLeftCtrlAlt')} onClick={() => setGeometry((q) => turned(q, -1))}>
           <RotateLeft />
         </button>
-        <button className="icon-btn" title={tz('Rotate Right (Ctrl+Alt+])', '向右旋转（Ctrl+Alt+]）')} onClick={() => setGeometry((q) => turned(q, 1))} data-testid="rotate-right">
+        <button className="icon-btn" title={t('leftRail.rotateRightCtrlAlt')} onClick={() => setGeometry((q) => turned(q, 1))} data-testid="rotate-right">
           <RotateRight />
         </button>
-        <button className="icon-btn" title={tz('Flip Horizontally', '水平翻转')} onClick={() => setGeometry((q) => ({ ...q, flipH: !q.flipH }))}>
+        <button className="icon-btn" title={t('leftRail.flipHorizontally')} onClick={() => setGeometry((q) => ({ ...q, flipH: !q.flipH }))}>
           <FlipH />
         </button>
-        <button className="icon-btn" title={tz('Flip Vertically', '垂直翻转')} onClick={() => setGeometry((q) => ({ ...q, flipV: !q.flipV }))}>
+        <button className="icon-btn" title={t('leftRail.flipVertically')} onClick={() => setGeometry((q) => ({ ...q, flipV: !q.flipV }))}>
           <FlipV />
         </button>
       </div>
@@ -789,12 +789,12 @@ function EnlargerSection() {
       onReset={resetEnlarger}
       resetHelp={t('helpResetEnlarger')}
     >
-      {side && hole && <PillMenu label={tz('Print scope', '印放范围')} value={hole.printScope}
-        options={[{ value: 'frame', label: tz('Frame', '这一格') }, { value: 'film', label: tz('+ Film', '+ 胶片') }]}
+      {side && hole && <PillMenu label={t('leftRail.printScope')} value={hole.printScope}
+        options={[{ value: 'frame', label: t('leftRail.frame2') }, { value: 'film', label: t('leftRail.film') }]}
         onChange={(v) => updatePair((p) => ({ ...p, [side]: { ...p[side]!, printScope: v } }))} />}
       <ScrubSlider
-        label={tz('Print brightness', '印放亮度')}
-        sublabel={tz('stops', '档')}
+        label={t('leftRail.printBrightness')}
+        sublabel={t('dateStops')}
         value={p.printBrightnessStops}
         range={[-3, 3]}
         snap={0.25}
@@ -803,8 +803,8 @@ function EnlargerSection() {
         testId="enlarger-brightness"
       />
       <ScrubSlider
-        label={tz('Yellow', '黄')}
-        sublabel={tz('→ blue', '→ 蓝')}
+        label={t('leftRail.yellow')}
+        sublabel={t('leftRail.blue')}
         value={p.yFilterShift}
         range={[-1, 1]}
         snap={0.05}
@@ -813,8 +813,8 @@ function EnlargerSection() {
         onChange={(v) => setEnlarger((q) => ({ ...q, yFilterShift: v }))}
       />
       <ScrubSlider
-        label={tz('Magenta', '品红')}
-        sublabel={tz('→ green', '→ 绿')}
+        label={t('leftRail.magenta')}
+        sublabel={t('leftRail.green')}
         value={p.mFilterShift}
         range={[-1, 1]}
         snap={0.05}

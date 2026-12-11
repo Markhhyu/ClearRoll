@@ -14,7 +14,7 @@ import type { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
 import { latitudeRequest } from '@shared/latitude';
 import { buildInstantCaption, framePaperStyle, instantFrameFamily, instantFrameRequest, type InstantCaptionOptions } from '@shared/instantFrame';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { exportHostPort, type ExportEndpoint } from '../ports/exportHost';
 import { baseName, dirName, joinPath, platform } from '../platform';
 import { catalogForRecipe, prepareSessionForRecipe } from './recipePrep';
@@ -154,14 +154,14 @@ export async function captureExportFrames(
       const frameCatalog = catalogForRecipe(catalog, sidecar.params, sidecar.packs);
       if (isPairPath(path)) {
         const pair = active?.pair ?? decodePair(await platform().pairLoad(path));
-        if (!pair) throw new Error(tz('The half-frame pair recipe cannot be read.', '无法读取半格拼接配方。'));
+        if (!pair) throw new Error(t('exporter.theHalfFramePairRecipeCannotBe'));
         const shots: PairInfo = {};
         for (const side of ['left', 'right'] as const) {
           const hole = pair[side];
-          if (!hole) throw new Error(tz('Fill both half-frame holes before exporting.', '导出半格拼接前，请先填满两格。'));
+          if (!hole) throw new Error(t('exporter.fillBothHalfFrameHolesBeforeExporting'));
           const known = active?.pairInfo?.[side];
           shots[side] = known ?? { ...(await exportHostPort().probe(hole.path)), available: true };
-          if (!shots[side]?.available) throw new Error(shots[side]?.error ?? tz('A half-frame photograph cannot be read.', '无法读取半格中的照片。'));
+          if (!shots[side]?.available) throw new Error(shots[side]?.error ?? t('exporter.aHalfFramePhotographCannotBeRead'));
         }
         const native = sourcePairLayout(pair, { left: shots.left, right: shots.right }).size;
         const params = resolvePairParams(normalizeFrameStocks(sidecar, frameCatalog), pair,
@@ -179,7 +179,7 @@ export async function captureExportFrames(
       }
       const info = active?.native && active.metadata !== undefined ? null : await exportHostPort().probe(path);
       const native = active?.native ?? (info ? { width: info.width, height: info.height } : undefined);
-      if (!native || native.width <= 0 || native.height <= 0) throw new Error(tz('The photograph has no usable dimensions.', '这张照片没有可用的尺寸。'));
+      if (!native || native.width <= 0 || native.height <= 0) throw new Error(t('exporter.thePhotographHasNoUsableDimensions'));
       let params = { ...normalizeFrameStocks(sidecar, frameCatalog) };
       const size = recalculateEffectsAfterCrop ? outputSize(sidecar.geometry, native) : native;
       const aspect = Math.max(size.width, size.height) / Math.max(1, Math.min(size.width, size.height));
@@ -285,8 +285,7 @@ let exportSerial = 0;
 function checkedHostFormat(recipe: ExportRecipe, outputFormats: ExportControl['outputFormats']): OutputFormat {
   const format = hostFormat(recipe);
   if (format === 'png16' && !outputFormats?.includes(format)) {
-    throw new Error(tz('This engine does not support 16-bit PNG. Update the engine or select 8 bit.',
-      '此引擎不支持 16 位 PNG，请更新引擎或选择 8 位。'));
+    throw new Error(t('exporter.thisEngineDoesNotSupport16Bit'));
   }
   return format;
 }
@@ -353,10 +352,7 @@ function recipeView(r: ExportRecipe, f: FrameToExport, control: ExportControl) {
 
 export function missingBorderMessage(ref: PackRef): string {
   const label = packLabel([ref]);
-  return tz(
-    `Missing border pack ${label}. Install it, re-link the frame, or turn off the instant card to export without it.`,
-    `缺少边框包 ${label}。请安装或重新链接，或关闭拍立得卡片后导出。`,
-  );
+  return t('exporter.missingBorderPackInstallItReLink', { label });
 }
 
 function instantRequest(recipe: ExportRecipe, frame: FrameToExport, control: ExportControl) {
@@ -366,8 +362,7 @@ function instantRequest(recipe: ExportRecipe, frame: FrameToExport, control: Exp
   if (!style && ref) throw new Error(missingBorderMessage(ref));
   const supportsPaper = !control.frameOptions || control.frameOptions.includes('instant-paper');
   if (ref && !supportsPaper) {
-    throw new Error(tz('This engine cannot export the pinned border. Update the engine or turn off the instant card.',
-      '当前引擎无法导出锁定边框。请更新引擎，或关闭拍立得卡片后导出。'));
+    throw new Error(t('exporter.thisEngineCannotExportThePinnedBorder'));
   }
   return instantFrameRequest(frame.params.filmStock, true, frame.caption, {
     development: frame.development, gloss: frame.gloss, paperStyle: supportsPaper ? style : undefined,
@@ -378,8 +373,7 @@ function watermarkRequest(recipe: ExportRecipe, options: readonly string[] | und
   if (recipe.format === 'di' || !recipe.watermark?.text) return undefined;
   const font = recipe.watermark.font;
   if (font && font !== 'sans' && !options?.includes('watermark-font')) {
-    throw new Error(tz('This engine cannot use the selected watermark font. Update the engine or use Sans.',
-      '当前引擎不支持所选水印字体。请更新引擎，或改用无衬线字体。'));
+    throw new Error(t('exporter.thisEngineCannotUseTheSelectedWatermark'));
   }
   return recipe.watermark;
 }
@@ -399,16 +393,16 @@ export async function exportFrame(
     const watermark = watermarkRequest(r, control.frameOptions);
     const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, syncSession: false });
     const view = recipeView(r, f, control);
-    if (f.pair && !methods?.includes('open_pair')) throw new Error(tz('This engine cannot export half-frame pairs. Update the engine.', '此引擎无法导出半格拼接，请更新引擎。'));
+    if (f.pair && !methods?.includes('open_pair')) throw new Error(t('exporter.thisEngineCannotExportHalfFramePairs'));
     if ((r.format === 'tiff' || r.format === 'di') &&
         ((r.tiffCompression && r.tiffCompression !== 'none' && !control.tiffOptions?.includes(r.tiffCompression)) ||
          (r.format === 'tiff' && r.embedsPreview && !control.tiffOptions?.includes('preview-page'))))
-      throw new Error(tz('This engine does not support the selected TIFF compression or preview page. Update the engine.', '此引擎不支持所选的 TIFF 压缩或预览页，请更新引擎。'));
+      throw new Error(t('exporter.thisEngineDoesNotSupportTheSelected'));
     if (r.format === 'di') {
       if (!methods?.includes('export_cineon') || !f.gate.digitalIntermediate)
-        throw new Error(tz('This engine cannot export Cineon Digital Intermediate files.', '此引擎无法导出 Cineon 数字中间片文件。'));
+        throw new Error(t('exporter.thisEngineCannotExportCineonDigitalIntermediate'));
     } else if (!hostWrites(methods)) {
-      throw new Error(tz('This engine does not support complete frame export (export_frame). Update the engine before exporting.', '此引擎不支持完整画面导出（export_frame），请更新引擎后再导出。'));
+      throw new Error(t('exporter.thisEngineDoesNotSupportCompleteFrame'));
     }
     const format = checkedHostFormat(r, control.outputFormats);
     const { dir, base } = await targetFor(r, f, catalog);
@@ -450,10 +444,10 @@ export async function exportFrame(
           const res = await transport.request(r.format === 'di' ? 'export_cineon' : 'export_frame', {
             ...request, path: target.path, overwrite: target.overwrite, progress_id: job.progressId,
           }, { timeoutMs: 1_800_000 });
-          if (res.payload.byteLength) throw new Error(tz('export_frame unexpectedly returned image data.', 'export_frame 意外返回了图像数据。'));
+          if (res.payload.byteLength) throw new Error(t('exporter.exportFrameUnexpectedlyReturnedImageData'));
           const { path, width, height, timings_ms } = res.result;
           if (typeof path !== 'string' || typeof width !== 'number' || typeof height !== 'number' || width <= 0 || height <= 0)
-            throw new Error(tz('The engine returned invalid export dimensions.', '引擎返回的导出尺寸无效。'));
+            throw new Error(t('exporter.theEngineReturnedInvalidExportDimensions'));
           const totalMs = Math.round(performance.now() - started);
           if (!control.transport || totalMs >= 5000) {
             platform().log('info', `export (${format}, ${width}x${height}) host ms: ${JSON.stringify(timings_ms ?? {})} · TOTAL ${totalMs}`);
@@ -485,15 +479,15 @@ export async function renderProof(
   recipe: ExportRecipe, frame: FrameToExport, catalog: StockCatalog, methods: readonly string[] | undefined,
   display: 'srgb' | 'display-p3', edge: number, generation: number, control: ExportControl = {},
 ) {
-  if (!methods?.includes('render_proof')) throw new Error(tz('This engine does not support export soft proofing. Update the engine.', '此引擎不支持导出软打样，请更新引擎。'));
-  if (recipe.format === 'di' && !methods.includes('export_cineon')) throw new Error(tz('Cineon Digital Intermediate proofing is not available on this engine.', '此引擎不支持 Cineon 数字中间片软打样。'));
+  if (!methods?.includes('render_proof')) throw new Error(t('exporter.thisEngineDoesNotSupportExportSoft'));
+  if (recipe.format === 'di' && !methods.includes('export_cineon')) throw new Error(t('exporter.cineonDigitalIntermediateProofingIsNotAvailable'));
   const r = structuredClone(recipe), f = structuredClone(frame);
   const format = r.format === 'di' ? 'di' : checkedHostFormat(r, control.outputFormats);
   const instant = instantRequest(r, f, control);
   const watermark = watermarkRequest(r, control.frameOptions);
   const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, syncSession: false });
   const view = recipeView(r, f, control);
-  if (f.pair && !methods.includes('open_pair')) throw new Error(tz('This engine cannot soft-proof half-frame pairs. Update the engine.', '此引擎无法对半格拼接进行软打样，请更新引擎。'));
+  if (f.pair && !methods.includes('open_pair')) throw new Error(t('exporter.thisEngineCannotSoftProofHalfFrame'));
   const job = { session: f.session ?? '', progressId: `proof-${Date.now()}-${++exportSerial}` };
   if (control.cancelled?.()) return null;
   control.active?.(job);

@@ -7,7 +7,7 @@
 
 import { outputSize } from '@shared/geometry';
 import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { fitInstantPrint, useSession } from '../state/session';
 
 const ratioText = (ratio: number) =>
@@ -33,7 +33,7 @@ export function InstantPrintFit({ compact = false, testIdPrefix = '' }: {
   return (
     <div className={'instant-fit' + (compact ? ' compact' : '')} data-testid={id('instant-fit')}>
       <div className="instant-fit-row">
-        <span className="instant-fit-title">{tz('Print ratio', '相纸画幅')}</span>
+        <span className="instant-fit-title">{t('instantPrintFit.printRatio')}</span>
         <span className="caption num" data-testid={id('instant-fit-ratio')}>
           {ratioText(current)} → {ratioText(target)}
         </span>
@@ -41,19 +41,16 @@ export function InstantPrintFit({ compact = false, testIdPrefix = '' }: {
           className="btn"
           data-testid={id('instant-fit-crop')}
           disabled={!mismatch || batch}
-          title={!native ? undefined : tz('Crop to the image window of this instant card.', '裁切到这款拍立得相纸的像区比例。')}
+          title={!native ? undefined : t('instantPrintFit.cropToTheImageWindowOfThis')}
           onClick={fitInstantPrint}
         >
-          {mismatch ? tz('Crop to print', '按拍立得画幅裁切') : tz('Print ratio matched', '画幅已匹配')}
+          {mismatch ? t('instantPrintFit.cropToPrint') : t('instantPrintFit.printRatioMatched')}
         </button>
       </div>
       <p className="caption" data-testid={id('instant-fit-note')}>
         {mismatch
-          ? tz(
-            `The current frame is ${ratioText(current)}; this card needs ${ratioText(target)}. Left uncropped, the card would have a shape no real print has.`,
-            `当前画面 ${ratioText(current)}，这款相纸应为 ${ratioText(target)}；不裁切会出现真实拍立得没有的卡片形状。`,
-          )
-          : tz('The frame already fills the print window.', '画面比例已符合这款拍立得相纸。')}
+          ? t('instantPrintFit.theCurrentFrameIsThisCardNeeds', { value: ratioText(current), valueNext: ratioText(target) })
+          : t('instantPrintFit.theFrameAlreadyFillsThePrintWindow')}
       </p>
     </div>
   );

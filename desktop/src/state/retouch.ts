@@ -9,7 +9,7 @@ import {
   type RetouchStroke,
 } from '@shared/retouch';
 import type { Sidecar } from '@shared/sidecar';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { HostCallError, hostPort } from '../ports/host';
 
 export interface RetouchDraft {
@@ -183,7 +183,7 @@ export function createRetouchActions(deps: RetouchDeps) {
     const s = deps.get();
     if (s.retouchBusy || s.pair || !s.selection || !s.engineSession || s.batchExporting) return;
     if (!s.retouchDraft.strokes.some((st) => !st.erase)) {
-      deps.set({ retouchError: tz('Paint over an object before applying removal.', '请先在需要消除的物体上涂抹至少一笔。') });
+      deps.set({ retouchError: t('retouch.paintOverAnObjectBeforeApplyingRemoval') });
       return;
     }
     const existing = s.sidecar.retouch ?? [];
@@ -201,12 +201,12 @@ export function createRetouchActions(deps: RetouchDeps) {
       retouchProgress: {
         fraction: 0,
         stage: s.retouchDraft.mode === 'smart'
-          ? tz('Starting smart removal…', '正在启动智能移除…')
-          : tz('Removing brushed area…', '正在移除涂抹区域…'),
+          ? t('retouch.startingSmartRemoval')
+          : t('retouch.removingBrushedArea'),
       },
       retouchActiveProgressId: progressId,
       retouchError: null,
-      status: tz('Removing brushed area…', '正在移除涂抹区域…'),
+      status: t('retouch.removingBrushedArea'),
     });
     const session = s.engineSession;
     const selection = s.selection;
@@ -214,7 +214,7 @@ export function createRetouchActions(deps: RetouchDeps) {
     try {
       const api = hostPort();
       if (!api.retouchApply) {
-        throw new Error(tz('Engine does not support retouch removal.', '当前引擎不支持涂抹消除。'));
+        throw new Error(t('retouch.engineDoesNotSupportRetouchRemoval'));
       }
       unsubProgress = api.onEvent?.((ev) => {
         if (ev.event !== 'progress' || ev.progress_id !== progressId) return;
@@ -243,7 +243,7 @@ export function createRetouchActions(deps: RetouchDeps) {
         retouchProgress: null,
         retouchActiveProgressId: null,
         retouchError: null,
-        status: tz('Object removed non-destructively.', '已完成非破坏性消除。'),
+        status: t('retouch.objectRemovedNonDestructively'),
       });
       deps.onRetouchApplied?.();
       deps.scheduleSave();
@@ -257,7 +257,7 @@ export function createRetouchActions(deps: RetouchDeps) {
           retouchProgress: null,
           retouchActiveProgressId: null,
           retouchError: errorText(e),
-          status: tz('Retouch failed.', '消除失败。'),
+          status: t('retouch.retouchFailed'),
         });
       } else if (token === activeOpToken && cur.retouchBusy) {
         deps.set({

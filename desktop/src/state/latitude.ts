@@ -8,7 +8,7 @@ import type { Sidecar } from '@shared/sidecar';
 import { applyLatitudeFit, fitPlacement, latitudeRequest, measuredFromReply, placementIntent, placementLanding, placementWindow,
   type LatitudeReply, type PlacementIssue, type PlacementSide, type PlacementWindow } from '@shared/latitude';
 import { hostPort } from '../ports/host';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
 
 export interface LatitudeState {
@@ -99,15 +99,15 @@ export function createLatitudeActions({ get, set, decodePending, pairPending, re
       }) as unknown as LatitudeReply;
       if (!current()) return null;
       if (!measuredFromReply(reply) || !reply.medium || !Array.isArray(reply.scene?.histogram?.fractions))
-        throw new Error(tz('The engine returned an incomplete latitude measurement.', '引擎返回的宽容度测量不完整。'));
+        throw new Error(t('latitude.theEngineReturnedAnIncompleteLatitudeMeasurement'));
       set({ latitude: { ...get().latitude, reply, session: sid, frame, stamp, failure: null } });
       return reply;
     } catch (e) {
       if (!current()) return null;
       const text = e instanceof Error ? e.message : String(e);
       const failure = text.includes('boundaries do not lie inside')
-        ? tz('This film/paper pair has no measurable latitude inside the probe range.', '此胶片与相纸组合的宽容度超出测量范围。')
-        : text.includes('no positive pixels') ? tz('This frame contains no positive light to measure.', '此照片没有可测量的正光照像素。') : hostMessage(text);
+        ? t('latitude.thisFilmPaperPairHasNoMeasurable')
+        : text.includes('no positive pixels') ? t('latitude.thisFrameContainsNoPositiveLightTo') : hostMessage(text);
       set({ latitude: { ...get().latitude, reply: null, session: sid, frame, stamp, failure } });
       return null;
     }
@@ -182,7 +182,7 @@ export function createLatitudeActions({ get, set, decodePending, pairPending, re
       const placed = reply ? applyLatitudeFit(want, reply.fit) : null;
       const resolved = placed ?? { ...placementIntent(want), highlightPullBack: 0, shadowPullBack: 0 };
       const refusal = placed ? null : reply?.fit.issues[0] ?? { code: 'measurement_failed', side: 'both',
-        message: now.latitude.failure ?? tz('The placement could not be fitted.', '场景置位无法拟合。') };
+        message: now.latitude.failure ?? t('latitude.thePlacementCouldNotBeFitted') };
       // This is the second half of Paste, not a new undo step. The existing undo
       // snapshot and the target's sidecar stay authoritative throughout the RPC.
       set({ sidecar: { ...now.sidecar, params: { ...now.sidecar.params, sceneLatitude: resolved }, placementNeedsFit: false },

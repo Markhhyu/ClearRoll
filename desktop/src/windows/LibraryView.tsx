@@ -9,7 +9,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu';
 import * as Dialog from '@radix-ui/react-dialog';
 import type { ImportFormat } from '@shared/fileTypes';
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import { tz } from '../i18n';
+import { t, type StringKey } from '../i18n';
 import { importFolderDialog, openFilesDialog } from './actions';
 import { Import } from '../controls/icons';
 import { HelpTip } from '../controls/HelpTip';
@@ -81,13 +81,13 @@ import {
 } from './virtualGrid';
 
 const RATING_OPTIONS: Rating[] = [0, 1, 2, 3, 4, 5];
-const LABELS: { value: ColorLabel; en: string; zh: string }[] = [
-  { value: 'none', en: 'None', zh: '无' },
-  { value: 'red', en: 'Red', zh: '红' },
-  { value: 'yellow', en: 'Yellow', zh: '黄' },
-  { value: 'green', en: 'Green', zh: '绿' },
-  { value: 'blue', en: 'Blue', zh: '蓝' },
-  { value: 'purple', en: 'Purple', zh: '紫' },
+const LABELS: { value: ColorLabel; label: StringKey }[] = [
+  { value: 'none', label: 'exportPage.none2' },
+  { value: 'red', label: 'curveRed' },
+  { value: 'yellow', label: 'leftRail.yellow' },
+  { value: 'green', label: 'curveGreen' },
+  { value: 'blue', label: 'curveBlue' },
+  { value: 'purple', label: 'filmstrip.purple' },
 ];
 
 /** Five clickable stars; clicking the current value clears the rating. */
@@ -96,25 +96,25 @@ function RatingButtons({ value, onChange, label }: { value: number | null; onCha
     <span className="mark-stars" role="group" aria-label={label}>
       {([1, 2, 3, 4, 5] as const).map((n) => (
         <button key={n} type="button" className={`mark-star${value !== null && n <= value ? ' is-on' : ''}`}
-          aria-label={tz(`${n} star`, `${n} 星`)} aria-pressed={value !== null && n <= value}
+          aria-label={t('libraryView.star', { value: n })} aria-pressed={value !== null && n <= value}
           onClick={() => onChange((value === n ? 0 : n) as Rating)}>★</button>
       ))}
     </span>
   );
 }
 
-const FLAGS: { value: Flag; en: string; zh: string }[] = [
-  { value: 'pick', en: 'Pick', zh: '留用' },
-  { value: 'reject', en: 'Reject', zh: '排除' },
-  { value: 'none', en: 'None', zh: '无' },
+const FLAGS: { value: Flag; label: StringKey }[] = [
+  { value: 'pick', label: 'libraryView.pick' },
+  { value: 'reject', label: 'libraryView.reject' },
+  { value: 'none', label: 'exportPage.none2' },
 ];
 function FlagButtons({ value, onChange }: { value: Flag | null; onChange: (next: Flag) => void }) {
   return (
     <span className="mark-flags">
       {FLAGS.map((o) => (
         <button key={o.value} type="button" className={`mark-flag is-${o.value}${value === o.value ? ' is-on' : ''}`}
-          aria-pressed={value === o.value} title={tz(o.en, o.zh)}
-          onClick={() => onChange(o.value)}>{tz(o.en, o.zh)}</button>
+          aria-pressed={value === o.value} title={t(o.label)}
+          onClick={() => onChange(o.value)}>{t(o.label)}</button>
       ))}
     </span>
   );
@@ -127,7 +127,7 @@ function LabelSwatches({ value, onChange }: { value: ColorLabel | null; onChange
         <button key={l.value} type="button"
           className={`mark-swatch${value === l.value ? ' is-on' : ''}${l.value === 'none' ? ' is-none' : ''}`}
           style={l.value === 'none' ? undefined : { ['--swatch' as string]: labelColor(l.value) }}
-          aria-label={tz(l.en, l.zh)} aria-pressed={value === l.value} title={tz(l.en, l.zh)}
+          aria-label={t(l.label)} aria-pressed={value === l.value} title={t(l.label)}
           onClick={() => onChange(l.value)} />
       ))}
     </span>
@@ -136,26 +136,26 @@ function LabelSwatches({ value, onChange }: { value: ColorLabel | null; onChange
 
 const PhotoMarksMenu = memo(function PhotoMarksMenu({ entry }: { entry: CatalogEntry }) {
   useSettings((s) => s.language);
-  const label = tz(`Mark ${entry.name}`, `标记 ${entry.name}`);
+  const label = t('libraryView.mark', { name: entry.name });
   return <div className="library-mark-menu" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
     onKeyDown={(e) => e.stopPropagation()}>
     <Menu.Root>
       <Menu.Trigger asChild><button type="button" className="library-more" aria-label={label} title={label}>⋯</button></Menu.Trigger>
       <Menu.Portal><Menu.Content className="menu library-marks-popup" align="end" sideOffset={4} collisionPadding={8}
         onEscapeKeyDown={(event) => event.stopPropagation()}>
-        <Menu.Label className="menu-label">{tz('Flag', '旗标')}</Menu.Label>
+        <Menu.Label className="menu-label">{t('filmstrip.flag')}</Menu.Label>
         <Menu.RadioGroup value={entry.flag} onValueChange={(value) => void setFlag(value as Flag, [entry.path])}>
           {FLAGS.map((flag) => <Menu.RadioItem className="menu-item" key={flag.value} value={flag.value}>
-            <Menu.ItemIndicator>✓ </Menu.ItemIndicator>{tz(flag.en, flag.zh)}
+            <Menu.ItemIndicator>✓ </Menu.ItemIndicator>{t(flag.label)}
           </Menu.RadioItem>)}
         </Menu.RadioGroup>
         <Menu.Separator className="menu-sep" />
-        <Menu.Label className="menu-label">{tz('Colour label', '色标')}</Menu.Label>
+        <Menu.Label className="menu-label">{t('libraryView.colourLabel')}</Menu.Label>
         <Menu.RadioGroup value={entry.label} onValueChange={(value) => void setColorLabel(value as ColorLabel, [entry.path])}>
           {LABELS.map((item) => <Menu.RadioItem className="menu-item" key={item.value} value={item.value}>
             <Menu.ItemIndicator>✓ </Menu.ItemIndicator>
             <span className="library-menu-swatch" style={{ backgroundColor: labelColor(item.value) }} />
-            {tz(item.en, item.zh)}
+            {t(item.label)}
           </Menu.RadioItem>)}
         </Menu.RadioGroup>
       </Menu.Content></Menu.Portal>
@@ -229,7 +229,7 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
   if (selected.length === 0) {
     return (
       <aside className="library-meta" data-testid="library-meta">
-        <div className="library-meta-empty">{tz('Select a photograph to see its metadata.', '选择一张照片查看元数据。')}</div>
+        <div className="library-meta-empty">{t('libraryView.selectAPhotographToSeeItsMetadata')}</div>
       </aside>
     );
   }
@@ -241,24 +241,24 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
     const sharedLabel = selected.every((e) => e.label === first.label) ? first.label : null;
     return (
       <aside className="library-meta" data-testid="library-meta">
-        <div className="library-meta-title">{selected.length} {tz('photographs selected', '张照片已选')}</div>
+        <div className="library-meta-title">{selected.length} {t('libraryView.photographsSelected')}</div>
         <div className="library-meta-row" data-testid="library-meta-rating">
-          <span>{tz('Rating', '星级')}</span>
-          <RatingButtons value={sharedRating} onChange={(r) => void setRating(r)} label={tz('Rating', '星级')} />
+          <span>{t('filmstrip.rating')}</span>
+          <RatingButtons value={sharedRating} onChange={(r) => void setRating(r)} label={t('filmstrip.rating')} />
         </div>
         <div className="library-meta-row" data-testid="library-meta-flag">
-          <span>{tz('Flag', '旗标')}</span>
+          <span>{t('filmstrip.flag')}</span>
           <FlagButtons value={sharedFlag} onChange={(f) => void setFlag(f)} />
         </div>
         <div className="library-meta-row" data-testid="library-meta-label">
-          <span>{tz('Label', '颜色')}</span>
+          <span>{t('libraryView.label')}</span>
           <LabelSwatches value={sharedLabel} onChange={(l) => void setColorLabel(l)} />
         </div>
         <div className="inline-action-tip">
           <button className="library-btn library-meta-wide" onClick={() => void syncDevelopSettings()} data-testid="library-sync">
-            {tz('Sync Settings', '同步修改设置')}
+            {t('libraryView.syncSettings')}
           </button>
-          <HelpTip text={tz('Copies develop settings from the last-selected photograph and keeps each target’s crop, masks and object removal.', '同步最后选中照片的显影设置，保留每张目标照片的裁剪、蒙版和消除。')} />
+          <HelpTip text={t('libraryView.copiesDevelopSettingsFromTheLastSelected')} />
         </div>
       </aside>
     );
@@ -269,51 +269,51 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
       <div className="library-meta-title" title={single.path}>{single.name || baseName(single.path)}</div>
       <div className="library-meta-sub">{single.folder}</div>
       <div className="library-meta-facts">
-        <div><span>{tz('Size', '大小')}</span><b>{formatBytes(single.size)}</b></div>
-        <div><span>{tz('Modified', '修改时间')}</span><b>{formatDate(single.mtimeMs)}</b></div>
-        <div><span>{tz('Imported', '导入时间')}</span><b>{formatDate(single.importedAt)}</b></div>
-        {single.shooting?.camera && <div><span>{tz('Camera', '相机')}</span><b>{single.shooting.camera}</b></div>}
-        {single.shooting?.lens && <div><span>{tz('Lens', '镜头')}</span><b>{single.shooting.lens}</b></div>}
-        {single.shooting?.focalMm && <div><span>{tz('Focal length', '焦距')}</span><b>{Number(single.shooting.focalMm.toPrecision(4))} mm</b></div>}
-        {single.shooting?.aperture && <div><span>{tz('Aperture', '光圈')}</span><b>f/{Number(single.shooting.aperture.toPrecision(3))}</b></div>}
-        {single.shooting?.shutterSeconds && <div><span>{tz('Shutter', '快门')}</span><b>{
+        <div><span>{t('dateSize')}</span><b>{formatBytes(single.size)}</b></div>
+        <div><span>{t('libraryView.modified')}</span><b>{formatDate(single.mtimeMs)}</b></div>
+        <div><span>{t('libraryView.imported')}</span><b>{formatDate(single.importedAt)}</b></div>
+        {single.shooting?.camera && <div><span>{t('pairSection.camera')}</span><b>{single.shooting.camera}</b></div>}
+        {single.shooting?.lens && <div><span>{t('libraryView.lens')}</span><b>{single.shooting.lens}</b></div>}
+        {single.shooting?.focalMm && <div><span>{t('libraryView.focalLength')}</span><b>{Number(single.shooting.focalMm.toPrecision(4))} mm</b></div>}
+        {single.shooting?.aperture && <div><span>{t('instantCaptionEditor.aperture')}</span><b>f/{Number(single.shooting.aperture.toPrecision(3))}</b></div>}
+        {single.shooting?.shutterSeconds && <div><span>{t('instantCaptionEditor.shutter')}</span><b>{
           single.shooting.shutterSeconds < 0.25
             ? `1/${Math.round(1 / single.shooting.shutterSeconds)} s`
             : `${Number(single.shooting.shutterSeconds.toPrecision(3))} s`
         }</b></div>}
         {single.shooting?.iso && <div><span>ISO</span><b>{single.shooting.iso}</b></div>}
-        {single.shooting?.fileFormat && <div><span>{tz('Format', '格式')}</span><b>{single.shooting.fileFormat}</b></div>}
-        {single.filmStock && <div><span>{tz('Film stock', '胶卷')}</span><b>{stocks.stock(single.filmStock)?.name ?? single.filmStock}</b></div>}
+        {single.shooting?.fileFormat && <div><span>{t('exportPage.format')}</span><b>{single.shooting.fileFormat}</b></div>}
+        {single.filmStock && <div><span>{t('libraryView.filmStock')}</span><b>{stocks.stock(single.filmStock)?.name ?? single.filmStock}</b></div>}
       </div>
       <div className="inline-action-tip">
         <button className="library-btn library-meta-wide" data-testid="library-rename" onClick={() => { setRenameName(single.name); setRenaming(true); }}>
-          {tz('Rename on disk…', '重命名文件…')}
+          {t('libraryView.renameOnDisk')}
         </button>
-        <HelpTip text={tz('Renames the original file in place; sidecar edits and the preview follow it.', '就地重命名原文件；修改记录与预览会随文件迁移。')} />
+        <HelpTip text={t('libraryView.renamesTheOriginalFileInPlaceSidecar')} />
       </div>
       <div className="library-xmp-actions">
         <button type="button" className="library-btn" data-testid="library-xmp-import"
-          onClick={() => void importCatalogXmp(single.path)}>{tz('Import XMP…', '导入 XMP…')}</button>
+          onClick={() => void importCatalogXmp(single.path)}>{t('libraryView.importXmp')}</button>
         <button type="button" className="library-btn" data-testid="library-xmp-export"
-          onClick={() => void exportCatalogXmp(single.path)}>{tz('Export XMP…', '导出 XMP…')}</button>
+          onClick={() => void exportCatalogXmp(single.path)}>{t('libraryView.exportXmp')}</button>
       </div>
       <label className="library-meta-field">
-        {tz('Title', '标题')}
+        {t('libraryView.title')}
         <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => { if (e.key === 'Enter') saveTitle(); }} data-testid="library-meta-title" />
       </label>
       <label className="library-meta-field">
-        {tz('Caption', '说明')}
+        {t('libraryView.caption')}
         <textarea value={caption} onChange={(e) => setCaption(e.target.value)} onBlur={saveCaption} rows={3} data-testid="library-meta-caption" />
       </label>
       <div className="library-meta-field">
-        {tz('Keywords', '关键字')}
+        {t('libraryView.keywords')}
         <div className="library-keywords">
-          {single.keywords.length === 0 && <span className="library-meta-hint">{tz('None', '无')}</span>}
+          {single.keywords.length === 0 && <span className="library-meta-hint">{t('exportPage.none2')}</span>}
           {single.keywords.map((word) => (
             <button
               key={word}
               className="library-keyword"
-              title={tz('Remove keyword', '移除关键字')}
+              title={t('libraryView.removeKeyword')}
               onClick={() => void setEntryMetadata(single.path, { keywords: single.keywords.filter((k) => k !== word) })}
             >
               {word} ✕
@@ -323,7 +323,7 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
         <div className="library-keyword-add">
           <input
             value={keyword}
-            placeholder={tz('Add keyword…', '添加关键字…')}
+            placeholder={t('libraryView.addKeyword')}
             onChange={(e) => setKeyword(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') addKeyword(); }}
             data-testid="library-meta-keyword"
@@ -333,25 +333,25 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
       </div>
       <div className="library-meta-marks">
         <div className="library-meta-row" data-testid="library-meta-rating">
-          <span>{tz('Rating', '星级')}</span>
-          <RatingButtons value={single.rating} onChange={(r) => void setRating(r, [single.path])} label={tz('Rating', '星级')} />
+          <span>{t('filmstrip.rating')}</span>
+          <RatingButtons value={single.rating} onChange={(r) => void setRating(r, [single.path])} label={t('filmstrip.rating')} />
         </div>
         <div className="library-meta-row" data-testid="library-meta-flag">
-          <span>{tz('Flag', '旗标')}</span>
+          <span>{t('filmstrip.flag')}</span>
           <FlagButtons value={single.flag} onChange={(f) => void setFlag(f, [single.path])} />
         </div>
         <div className="library-meta-row" data-testid="library-meta-label">
-          <span>{tz('Label', '颜色')}</span>
+          <span>{t('libraryView.label')}</span>
           <LabelSwatches value={single.label} onChange={(l) => void setColorLabel(l, [single.path])} />
         </div>
       </div>
       <button className="library-btn library-meta-wide" disabled={selection.length < 2} onClick={() => void syncDevelopSettings()} data-testid="library-sync">
-        {tz('Sync Settings', '同步修改设置')}
+        {t('libraryView.syncSettings')}
       </button>
       {renaming && (
         <div className="library-modal-backdrop" data-testid="library-rename-dialog" onClick={() => setRenaming(false)}>
           <div className="library-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="library-modal-title">{tz('Rename photograph', '重命名照片')}</div>
+            <div className="library-modal-title">{t('libraryView.renamePhotograph')}</div>
             <div className="library-modal-body">
               <input
                 className="library-rename-input"
@@ -361,12 +361,12 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
                 onKeyDown={(e) => { if (e.key === 'Enter') { void renameEntryFile(single.path, renameName); setRenaming(false); } }}
                 data-testid="library-rename-input"
               />
-              <div className="library-meta-hint">{tz('The extension is kept when you leave it out.', '不写扩展名时沿用原扩展名。')}</div>
+              <div className="library-meta-hint">{t('libraryView.theExtensionIsKeptWhenYouLeave')}</div>
             </div>
             <div className="library-modal-actions">
-              <button className="library-btn" onClick={() => setRenaming(false)}>{tz('Cancel', '取消')}</button>
+              <button className="library-btn" onClick={() => setRenaming(false)}>{t('canvas.cancel')}</button>
               <button className="library-btn is-primary" data-testid="library-rename-confirm" onClick={() => { void renameEntryFile(single.path, renameName); setRenaming(false); }}>
-                {tz('Rename', '重命名')}
+                {t('presetSection.rename')}
               </button>
             </div>
           </div>
@@ -391,7 +391,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
     if (locked) return;
     setPicking(true);
     try {
-      const title = kind === 'folder' ? tz('Import Folder…', '导入文件夹…') : tz('Import Photos…', '导入照片…');
+      const title = kind === 'folder' ? t('libraryView.importFolder') : t('libraryView.importPhotos');
       const folder = kind === 'folder' ? await platform().pickFolder(title) : null;
       const paths = kind === 'files' ? await platform().pickFiles(title, format) : folder ? [folder] : [];
       if (paths.length === 0) return;
@@ -399,7 +399,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
       const result = libraryStore.getState();
       if (!result.error && !result.failures.length) onClose();
     } catch (e) {
-      libraryStore.setState({ error: tz(`Could not choose photos: ${String(e)}`, `无法选择照片：${String(e)}`) });
+      libraryStore.setState({ error: t('libraryView.couldNotChoosePhotos', { value: String(e) }) });
     } finally {
       setPicking(false);
     }
@@ -407,56 +407,53 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="library-modal-backdrop" data-testid="library-import-dialog" onClick={onClose}>
-      <div className="library-modal" role="dialog" aria-modal="true" aria-label={tz('Import photographs', '导入照片')}
+      <div className="library-modal" role="dialog" aria-modal="true" aria-label={t('libraryView.importPhotographs')}
         onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') onClose(); }}>
-        <div className="library-modal-title">{tz('Import photographs', '导入照片')}</div>
+        <div className="library-modal-title">{t('libraryView.importPhotographs')}</div>
         <div className="library-modal-body">
           <label className="library-radio">
             <input type="radio" disabled={locked} checked={kind === 'folder'} onChange={() => setKind('folder')} />
-            {tz('Folder (includes sub-folders)', '文件夹（含子文件夹）')}
+            {t('libraryView.folderIncludesSubFolders')}
           </label>
           <label className="library-radio">
             <input type="radio" disabled={locked} checked={kind === 'files'} onChange={() => setKind('files')} />
-            {tz('Individual photographs', '单张照片')}
+            {t('libraryView.individualPhotographs')}
           </label>
           <label className="library-import-format">
-            {tz('File type', '文件类型')}
+            {t('libraryView.fileType')}
             <select value={format} disabled={locked} onChange={(e) => setFormat(e.target.value as ImportFormat)} data-testid="library-import-format">
-              <option value="all">{tz('All supported photos', '全部支持的照片')}</option>
-              <option value="raw">{tz('RAW only', '仅 RAW')}</option>
-              <option value="jpeg">{tz('JPEG only (.jpg, .jpeg)', '仅 JPEG（.jpg、.jpeg）')}</option>
+              <option value="all">{t('libraryView.allSupportedPhotos')}</option>
+              <option value="raw">{t('libraryView.rawOnly')}</option>
+              <option value="jpeg">{t('libraryView.jpegOnlyJpgJpeg')}</option>
             </select>
           </label>
           {error && <div role="alert">{error}</div>}
           <div className="library-meta-hint">
-            {tz('Photos are referenced in place; originals are never copied or modified.', '照片按原位置引用，不会复制或修改原图。')}
+            {t('libraryView.photosAreReferencedInPlaceOriginalsAre')}
           </div>
           {busy && (
             <div className="library-progress" data-testid="library-import-progress">
               <span>{busy}{progress ? ` ${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%` : ''}</span>
               <button className="library-btn" onClick={() => cancelImport()} data-testid="library-import-stop">
-                {tz('Stop', '停止')}
+                {t('exportPage.stop')}
               </button>
             </div>
           )}
           {!busy && failures.length > 0 && (
             <div className="library-import-failures" data-testid="library-import-failures">
               <span>
-                {tz(
-                  `${failures.length} file(s) had no readable preview.`,
-                  `${failures.length} 个文件没有可读的预览。`,
-                )}
+                {t('libraryView.fileSHadNoReadablePreview', { value: failures.length })}
               </span>
               <button className="library-btn" onClick={() => void importPaths(failures)} data-testid="library-import-retry">
-                {tz('Retry', '重试')}
+                {t('libraryView.retry')}
               </button>
             </div>
           )}
         </div>
         <div className="library-modal-actions">
-          <button className="library-btn" onClick={onClose}>{tz('Cancel', '取消')}</button>
+          <button className="library-btn" onClick={onClose}>{t('canvas.cancel')}</button>
           <button className="library-btn is-primary" disabled={locked} onClick={() => void start()} data-testid="library-import-start">
-            {tz('Choose…', '选择…')}
+            {t('libraryView.choose')}
           </button>
         </div>
       </div>
@@ -748,69 +745,69 @@ export function LibraryView() {
     <div className="library" data-testid="library">
       <div className="library-toolbar">
         <button className="library-btn" onClick={() => setImportOpen(true)} data-testid="library-import">
-          <Import /> {tz('Import…', '导入…')}
+          <Import /> {t('libraryView.import')}
         </button>
         <button ref={loupeButton} type="button" className="library-btn" disabled={!entries.length}
-          title="E" onClick={openLoupe} data-testid="library-open-loupe">{tz('Loupe', '放大预览')}</button>
+          title="E" onClick={openLoupe} data-testid="library-open-loupe">{t('libraryView.loupe')}</button>
         <Menu.Root>
           <Menu.Trigger asChild>
-            <button ref={reviewButton} type="button" className="library-btn" data-testid="library-review-menu">{tz('Review', '审片')}</button>
+            <button ref={reviewButton} type="button" className="library-btn" data-testid="library-review-menu">{t('libraryView.review')}</button>
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Content className="menu library-marks-popup" align="start" sideOffset={4}>
               <Menu.Item className="menu-item" disabled={selection.length < 2} onSelect={() => openReview('compare')}>
-                {tz('Compare', '并排对比')} <kbd>C</kbd>
+                {t('libraryCompareDialog.compare')} <kbd>C</kbd>
               </Menu.Item>
               <Menu.Item className="menu-item" disabled={selection.length < 2} onSelect={() => openReview('survey')}>
-                {tz('Survey', '筛选视图')} <kbd>N</kbd>
+                {t('libraryCompareDialog.survey')} <kbd>N</kbd>
               </Menu.Item>
               <Menu.Separator className="menu-sep" />
               <Menu.Item className="menu-item" disabled={!selection.length} data-testid="library-review-pin"
                 onSelect={() => setLibraryReference(selection.at(-1) ?? null)}>
-                {tz('Set as reference', '设为参考图')}
+                {t('libraryView.setAsReference')}
               </Menu.Item>
               <Menu.Item className="menu-item" data-testid="library-reference-open"
                 disabled={!reference || !entries.some((entry) => entry.path !== referencePath)}
-                onSelect={() => openReview('reference')}>{tz('Reference view', '参考视图')}</Menu.Item>
-              {reference && <Menu.Item className="menu-item" onSelect={() => setLibraryReference(null)}>{tz('Clear reference', '清除参考图')}</Menu.Item>}
+                onSelect={() => openReview('reference')}>{t('libraryCompareDialog.referenceView')}</Menu.Item>
+              {reference && <Menu.Item className="menu-item" onSelect={() => setLibraryReference(null)}>{t('libraryView.clearReference')}</Menu.Item>}
             </Menu.Content>
           </Menu.Portal>
         </Menu.Root>
         <input
           className="library-search"
-          placeholder={tz('Search name, folder, title or caption', '搜索文件名、文件夹、标题或说明')}
+          placeholder={t('libraryView.searchNameFolderTitleOrCaption')}
           value={filters.search}
           onChange={(e) => setFilters({ search: e.target.value })}
           data-testid="library-search"
         />
         <label className="library-filter">
-          {tz('Stars', '星级')}
+          {t('libraryView.stars')}
           <select value={filters.ratingMin} onChange={(e) => setFilters({ ratingMin: Number(e.target.value) as Rating })} data-testid="library-rating-filter">
-            {RATING_OPTIONS.map((r) => <option key={r} value={r}>{r === 0 ? tz('Any', '不限') : `${r}★+`}</option>)}
+            {RATING_OPTIONS.map((r) => <option key={r} value={r}>{r === 0 ? t('filmstrip.any') : `${r}★+`}</option>)}
           </select>
         </label>
         <label className="library-filter">
-          {tz('Flag', '旗标')}
+          {t('filmstrip.flag')}
           <select value={filters.flag} onChange={(e) => setFilters({ flag: e.target.value as LibraryFilters['flag'] })} data-testid="library-flag-filter">
-            <option value="all">{tz('All', '全部')}</option>
-            <option value="pick">{tz('Picked', '留用')}</option>
-            <option value="reject">{tz('Rejected', '排除')}</option>
-            <option value="none">{tz('Unflagged', '未标')}</option>
+            <option value="all">{t('libraryView.all')}</option>
+            <option value="pick">{t('libraryView.picked')}</option>
+            <option value="reject">{t('libraryView.rejected')}</option>
+            <option value="none">{t('libraryView.unflagged')}</option>
           </select>
         </label>
         <label className="library-filter">
-          {tz('Label', '颜色')}
+          {t('libraryView.label')}
           <select value={filters.label} onChange={(e) => setFilters({ label: e.target.value as LibraryFilters['label'] })} data-testid="library-label-filter">
-            <option value="all">{tz('All', '全部')}</option>
-            {LABELS.filter((l) => l.value !== 'none').map((l) => <option key={l.value} value={l.value}>{tz(l.en, l.zh)}</option>)}
-            <option value="none">{tz('None', '无')}</option>
+            <option value="all">{t('libraryView.all')}</option>
+            {LABELS.filter((l) => l.value !== 'none').map((l) => <option key={l.value} value={l.value}>{t(l.label)}</option>)}
+            <option value="none">{t('exportPage.none2')}</option>
           </select>
         </label>
         <label className="library-filter">
-          {tz('Lens', '镜头')}
+          {t('libraryView.lens')}
           <select className="library-lens-filter" value={filters.lens ?? ''} onChange={(e) => setFilters({ lens: e.target.value || undefined })}
             disabled={!lenses.length && !filters.lens} data-testid="library-lens-filter">
-            <option value="">{tz('Any', '不限')}</option>
+            <option value="">{t('filmstrip.any')}</option>
             {filters.lens && !lenses.includes(filters.lens) && <option value={filters.lens}>{filters.lens}</option>}
             {lenses.map((lens) => <option key={lens} value={lens}>{lens}</option>)}
           </select>
@@ -819,41 +816,41 @@ export function LibraryView() {
           ISO
           <select value={filters.iso ?? ''} onChange={(e) => setFilters({ iso: e.target.value ? Number(e.target.value) : undefined })}
             disabled={!isoValues.length && filters.iso === undefined} data-testid="library-iso-filter">
-            <option value="">{tz('Any', '不限')}</option>
+            <option value="">{t('filmstrip.any')}</option>
             {filters.iso !== undefined && !isoValues.includes(filters.iso) && <option value={filters.iso}>{filters.iso}</option>}
             {isoValues.map((iso) => <option key={iso} value={iso}>{iso}</option>)}
           </select>
         </label>
         <label className="library-filter">
-          {tz('Film stock', '胶卷')}
+          {t('libraryView.filmStock')}
           <select className="library-lens-filter" value={filters.filmStock ?? ''} onChange={(e) => setFilters({ filmStock: e.target.value || undefined })}
             disabled={!filmStocks.length && !filters.filmStock} data-testid="library-film-stock-filter">
-            <option value="">{tz('Any', '不限')}</option>
+            <option value="">{t('filmstrip.any')}</option>
             {filters.filmStock && !filmStocks.some(({ id }) => id === filters.filmStock) && <option value={filters.filmStock}>{filters.filmStock}</option>}
             {filmStocks.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
         <label className="library-filter">
-          {tz('Size', '大小')}
+          {t('dateSize')}
           <input type="range" min={96} max={240} step={8} value={thumbSize} title={`${thumbSize}px`}
             onChange={(e) => settingsStore.getState().set('libraryThumbSize', Number(e.target.value))}
             data-testid="library-thumb-size" />
         </label>
         <label className="library-filter">
-          {tz('Sort', '排序')}
+          {t('libraryView.sort')}
           <select value={`${sort.key}:${sort.descending ? 'desc' : 'asc'}`} onChange={(e) => {
             const [key, dir] = e.target.value.split(':');
             setSort({ key: key as typeof sort.key, descending: dir === 'desc' });
           }} data-testid="library-sort">
-            <option value="captured:desc">{tz('Captured ↓', '拍摄时间 ↓')}</option>
-            <option value="captured:asc">{tz('Captured ↑', '拍摄时间 ↑')}</option>
-            <option value="date:desc">{tz('Date ↓', '日期 ↓')}</option>
-            <option value="date:asc">{tz('Date ↑', '日期 ↑')}</option>
-            <option value="imported:desc">{tz('Imported ↓', '导入 ↓')}</option>
-            <option value="name:asc">{tz('Name ↑', '名称 ↑')}</option>
-            <option value="name:desc">{tz('Name ↓', '名称 ↓')}</option>
-            <option value="rating:desc">{tz('Stars ↓', '星级 ↓')}</option>
-            <option value="folder:asc">{tz('Folder ↑', '文件夹 ↑')}</option>
+            <option value="captured:desc">{t('libraryView.captured')}</option>
+            <option value="captured:asc">{t('libraryView.captured2')}</option>
+            <option value="date:desc">{t('libraryView.date')}</option>
+            <option value="date:asc">{t('libraryView.date2')}</option>
+            <option value="imported:desc">{t('libraryView.imported2')}</option>
+            <option value="name:asc">{t('libraryView.name')}</option>
+            <option value="name:desc">{t('libraryView.name2')}</option>
+            <option value="rating:desc">{t('libraryView.stars2')}</option>
+            <option value="folder:asc">{t('libraryView.folder')}</option>
           </select>
         </label>
         <span className="library-count" data-testid="library-count">{entries.length} / {total}</span>
@@ -862,22 +859,22 @@ export function LibraryView() {
       <div className="library-body">
         <aside className="library-side">
           <button className={`library-side-row${!currentFolder && !currentCollection && !currentSmart ? ' is-active' : ''}`} onClick={showAllPhotographs} data-testid="library-all">
-            {tz('All Photographs', '所有照片')} <span>{total}</span>
+            {t('libraryView.allPhotographs')} <span>{total}</span>
           </button>
 
-          <div className="library-side-title">{tz('Folders', '文件夹')}</div>
+          <div className="library-side-title">{t('libraryFolderTree.folders')}</div>
           <LibraryFolderTree nodes={folders} current={currentFolder} onSelect={showFolder} />
 
           <div className="library-side-title">
-            {tz('Collections', '集合')}
-            <button className="library-side-add" title={tz('New collection from selection', '用所选照片新建集合')} onClick={() => setCollectionDraft('')} data-testid="library-new-collection">＋</button>
+            {t('libraryView.collections')}
+            <button className="library-side-add" title={t('libraryView.newCollectionFromSelection')} onClick={() => setCollectionDraft('')} data-testid="library-new-collection">＋</button>
           </div>
           {collectionDraft !== null && (
             <div className="library-draft">
               <input
                 autoFocus
                 value={collectionDraft}
-                placeholder={tz('Collection name', '集合名称')}
+                placeholder={t('libraryView.collectionName')}
                 onChange={(e) => setCollectionDraft(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') submitCollection(); if (e.key === 'Escape') setCollectionDraft(null); }}
                 data-testid="library-collection-name"
@@ -903,23 +900,23 @@ export function LibraryView() {
                 </button>
               )}
               <span className="library-side-tools">
-                <button title={tz('Remove selection from collection', '从集合中移除所选')} onClick={() => void removeSelectionFromCollection(collection.id)}>−</button>
-                <button title={tz('Rename', '重命名')} onClick={() => setRenameDraft({ kind: 'collection', id: collection.id, name: collection.name })} data-testid="library-rename-collection">✎</button>
-                <button title={tz('Delete collection', '删除集合')} onClick={() => void deleteCollectionById(collection.id)}>✕</button>
+                <button title={t('libraryView.removeSelectionFromCollection')} onClick={() => void removeSelectionFromCollection(collection.id)}>−</button>
+                <button title={t('presetSection.rename')} onClick={() => setRenameDraft({ kind: 'collection', id: collection.id, name: collection.name })} data-testid="library-rename-collection">✎</button>
+                <button title={t('libraryView.deleteCollection')} onClick={() => void deleteCollectionById(collection.id)}>✕</button>
               </span>
             </div>
           ))}
 
           <div className="library-side-title">
-            {tz('Smart Collections', '智能集合')}
-            <button className="library-side-add" title={tz('Save current filters as a smart collection', '把当前筛选保存为智能集合')} onClick={() => setSmartDraft('')} data-testid="library-new-smart">＋</button>
+            {t('libraryView.smartCollections')}
+            <button className="library-side-add" title={t('libraryView.saveCurrentFiltersAsASmartCollection')} onClick={() => setSmartDraft('')} data-testid="library-new-smart">＋</button>
           </div>
           {smartDraft !== null && (
             <div className="library-draft">
               <input
                 autoFocus
                 value={smartDraft}
-                placeholder={tz('Smart collection name', '智能集合名称')}
+                placeholder={t('libraryView.smartCollectionName')}
                 onChange={(e) => setSmartDraft(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') submitSmart(); if (e.key === 'Escape') setSmartDraft(null); }}
                 data-testid="library-smart-name"
@@ -945,13 +942,13 @@ export function LibraryView() {
                 </button>
               )}
               <span className="library-side-tools">
-                <button title={tz('Rename', '重命名')} onClick={() => setRenameDraft({ kind: 'smart', id: smart.id, name: smart.name })} data-testid="library-rename-smart">✎</button>
-                <button title={tz('Delete smart collection', '删除智能集合')} onClick={() => void deleteSmartCollectionById(smart.id)}>✕</button>
+                <button title={t('presetSection.rename')} onClick={() => setRenameDraft({ kind: 'smart', id: smart.id, name: smart.name })} data-testid="library-rename-smart">✎</button>
+                <button title={t('libraryView.deleteSmartCollection')} onClick={() => void deleteSmartCollectionById(smart.id)}>✕</button>
               </span>
             </div>
           ))}
 
-          {keywords.length > 0 && <div className="library-side-title">{tz('Keywords', '关键字')}</div>}
+          {keywords.length > 0 && <div className="library-side-title">{t('libraryView.keywords')}</div>}
           {keywords.map((keyword) => (
             <button
               key={keyword.word}
@@ -962,9 +959,9 @@ export function LibraryView() {
             </button>
           ))}
 
-          <div className="library-side-title">{tz('Quick filters', '快捷筛选')}</div>
+          <div className="library-side-title">{t('libraryView.quickFilters')}</div>
           <button className={`library-side-row${filters.editedOnly ? ' is-active' : ''}`} onClick={() => setFilters({ editedOnly: !filters.editedOnly })}>
-            {tz('Edited only', '仅已修改')}
+            {t('libraryView.editedOnly')}
           </button>
         </aside>
 
@@ -980,12 +977,12 @@ export function LibraryView() {
         >
           {inCollection && selection.length > 0 && (
             <div className="library-collection-bar">
-              {tz('Collection', '集合')}: {inCollection.name}
+              {t('libraryView.collection')}: {inCollection.name}
               <button className="library-btn" onClick={() => void addSelectionToCollection(inCollection.id)} data-testid="library-add-to-collection">
-                ＋ {tz('Add selection', '加入所选')}
+                ＋ {t('libraryView.addSelection')}
               </button>
               <button className="library-btn" disabled={selection.length < 2} onClick={() => void syncDevelopSettings()} data-testid="library-sync-inline">
-                {tz('Sync Settings', '同步修改设置')}
+                {t('libraryView.syncSettings')}
               </button>
             </div>
           )}
@@ -1004,14 +1001,14 @@ export function LibraryView() {
               <div className="library-thumb">
                 {thumbs[entry.path]
                   ? <img src={thumbs[entry.path]} alt={entry.name} draggable={false} />
-                  : <div className="library-thumb-missing">{tz('No preview', '无预览')}</div>}
-                {entry.flag === 'pick' && <span className="library-flag library-flag-pick">{tz('Pick', '留用')}</span>}
-                {entry.flag === 'reject' && <span className="library-flag library-flag-reject">{tz('Reject', '排除')}</span>}
-                {entry.edited && <span className="library-flag library-flag-edited">{tz('Edited', '已修改')}</span>}
+                  : <div className="library-thumb-missing">{t('libraryView.noPreview')}</div>}
+                {entry.flag === 'pick' && <span className="library-flag library-flag-pick">{t('libraryView.pick')}</span>}
+                {entry.flag === 'reject' && <span className="library-flag library-flag-reject">{t('libraryView.reject')}</span>}
+                {entry.edited && <span className="library-flag library-flag-edited">{t('libraryView.edited')}</span>}
                 <div className={'library-rating' + (entry.rating ? ' has-rating' : '')}
                   onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}>
-                  <RatingButtons value={entry.rating} onChange={(r) => void setRating(r, [entry.path])} label={tz('Rating', '星级')} />
+                  <RatingButtons value={entry.rating} onChange={(r) => void setRating(r, [entry.path])} label={t('filmstrip.rating')} />
                 </div>
               </div>
               <div className="library-cell-footer">
@@ -1026,16 +1023,16 @@ export function LibraryView() {
           )}
           {entries.length === 0 && (
             <div className="library-empty">
-              <div className="library-empty-title">{tz('No photographs', '没有照片')}</div>
+              <div className="library-empty-title">{t('libraryView.noPhotographs')}</div>
               <div className="library-empty-hint">
                 {total === 0
-                  ? tz('Open a photo to edit, or import a folder to browse a shoot.', '打开照片开始编辑，或导入文件夹挑选一组照片。')
-                  : tz('Nothing matches the current filters.', '没有照片匹配当前筛选。')}
+                  ? t('libraryView.openAPhotoToEditOrImport')
+                  : t('libraryView.nothingMatchesTheCurrentFilters')}
               </div>
               {total === 0 && (
                 <div className="empty-actions">
-                  <button className="library-btn is-primary" onClick={() => void openFilesDialog()}>{tz('Open photos…', '打开照片…')}</button>
-                  <button className="library-btn" onClick={() => void importFolderDialog()} data-testid="library-empty-import">{tz('Import a folder…', '导入文件夹…')}</button>
+                  <button className="library-btn is-primary" onClick={() => void openFilesDialog()}>{t('canvas.openPhotos')}</button>
+                  <button className="library-btn" onClick={() => void importFolderDialog()} data-testid="library-empty-import">{t('libraryView.importAFolder')}</button>
                 </div>
               )}
             </div>
@@ -1045,9 +1042,9 @@ export function LibraryView() {
         <MetadataPanel entries={catalog.entries} selection={selection} />
       </div>
       <div className="library-footer">
-        <span>{selection.length > 0 ? `${selection.length} ${tz('selected', '项已选')}` : tz('Nothing selected', '未选择')}</span>
+        <span>{selection.length > 0 ? `${selection.length} ${t('libraryView.selected')}` : t('libraryView.nothingSelected')}</span>
         {busy && <span className="library-busy">{busy}{progress ? ` ${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%` : ''}</span>}
-        <span className="library-hint">{tz('Double-click to develop · 1–5 rate · P/X/U flag · Delete removes from catalog', '双击进入编辑 · 1–5 打分 · P/X/U 旗标 · Delete 从图库移除')}</span>
+        <span className="library-hint">{t('libraryView.doubleClickToDevelop15Rate')}</span>
         {error && <button className="library-error" onClick={clearError}>{error} ✕</button>}
       </div>
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
@@ -1058,13 +1055,13 @@ export function LibraryView() {
             onCloseAutoFocus={(event) => { event.preventDefault(); loupeButton.current?.focus(); }}>
             <div className="library-review-header">
               <Dialog.Title title={loupeEntry.path}>{loupeEntry.name}</Dialog.Title>
-              <Dialog.Description hidden>{tz('Library photo preview', '图库照片预览')}</Dialog.Description>
-              <button type="button" className="library-btn" aria-label={tz('Previous photograph', '上一张照片')}
+              <Dialog.Description hidden>{t('libraryView.libraryPhotoPreview')}</Dialog.Description>
+              <button type="button" className="library-btn" aria-label={t('libraryView.previousPhotograph')}
                 disabled={loupeIndex === 0} onClick={() => moveSelection(-1)}>←</button>
               <span>{loupeIndex + 1} / {entries.length}</span>
-              <button type="button" className="library-btn" aria-label={tz('Next photograph', '下一张照片')}
+              <button type="button" className="library-btn" aria-label={t('libraryView.nextPhotograph')}
                 disabled={loupeIndex + 1 === entries.length} onClick={() => moveSelection(1)}>→</button>
-              <Dialog.Close className="library-btn">{tz('Close', '关闭')}</Dialog.Close>
+              <Dialog.Close className="library-btn">{t('collageDialog.close')}</Dialog.Close>
             </div>
             <LibraryReviewPreview key={loupeEntry.path} entry={loupeEntry} />
           </Dialog.Content>

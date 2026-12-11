@@ -1,6 +1,8 @@
 // Scene Placement's local fit and admissible range, ported from upstream
 // f1440bd1 Model/Latitude.swift. The engine's latitude_fit.cpp is the oracle.
 // A measurement is immutable; dragging a slider never waits for another RPC.
+import en from '../../../assets/i18n/en.json';
+import zh from '../../../assets/i18n/zh-Hans.json';
 import { SCENE_LATITUDE_DEFAULT, type SceneLatitudeSettings } from './params.ts';
 
 export type PlacementSide = 'highlight' | 'shadow';
@@ -195,20 +197,20 @@ export function placementLanding(window: PlacementWindow, asked: number): { valu
 
 export function placementMessage(why: PlacementIssue | null, side: PlacementSide, reply: LatitudeReply | null, chinese = false): string | null {
   if (!why || (why.side !== side && why.side !== 'both')) return null;
-  const words = (en: string, zh: string) => chinese ? zh : en;
+  const words = chinese ? zh : en;
   switch (why.code) {
     case 'pull_back_below_minimum': {
       const min = reply?.fit?.[side]?.minimum_pull_back;
       return min && min > 0
-        ? words(`Pull back more than ${min.toFixed(2)} stops to bring this extreme inside the latitude.`, `回拉需大于 ${min.toFixed(2)} 档，才能将场景极值拉回宽容度之内。`)
-        : words('Pull back further: this extreme is still past the latitude edge.', '回拉不足，场景极值仍在宽容度边界之外。');
+        ? words['latitude.pullBackMoreThan'].replace('{{stops}}', min.toFixed(2))
+        : words['latitude.belowEdge'];
     }
-    case 'room_below_minimum': return words('Pull back a little more: the transition would turn too sharply.', '回拉再多一些，否则过渡会过于生硬。');
-    case 'no_window': return words('No pull-back can bring this side inside the latitude.', '这一侧没有可用的回拉量，无法拉回宽容度之内。');
-    case 'out_of_range': return words('Pull back less: this is beyond the curve’s reach.', '回拉过多，已超出曲线可达的范围。');
-    case 'pull_back_exceeds_max_lift': return words('Pull back less: this exceeds the shadow lift limit.', '回拉过多，已超出阴影可提升的上限。');
-    case 'knee_past_midgrey': return words('Pulling back further would flatten the whole frame: the knee has crossed mid-grey. Stopped at the last value that still only compresses this side.', '再回拉会把整幅画面压平（膝点已越过中灰）。已停在仍只压缩这一侧的最后一档。');
-    case 'knees_cross': return words('The highlight and shadow curves would cross; reduce one side.', '高光与阴影曲线会交叉，请减少其中一侧的回拉。');
-    default: return why.message || words('The placement could not be fitted to this frame.', '此场景置位无法拟合到当前照片。');
+    case 'room_below_minimum': return words['latitude.transitionTooSharp'];
+    case 'no_window': return words['latitude.noWindow'];
+    case 'out_of_range': return words['latitude.outOfRange'];
+    case 'pull_back_exceeds_max_lift': return words['latitude.shadowLiftLimit'];
+    case 'knee_past_midgrey': return words['latitude.midGreyKnee'];
+    case 'knees_cross': return words['latitude.kneesCross'];
+    default: return why.message || words['latitude.noFit'];
   }
 }

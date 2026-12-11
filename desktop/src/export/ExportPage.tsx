@@ -9,7 +9,7 @@ import { useFramePaperStyle } from '../state/borders';
 
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section } from '../controls/controls';
-import { t, tz } from '../i18n';
+import { t } from '../i18n';
 import { platform, baseName } from '../platform';
 import { sessionStore, setPages, useSession } from '../state/session';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -31,10 +31,10 @@ import { instantCaptionSettings } from './captionSettings';
 import { poolPort } from '../ports/pool';
 
 const TOKEN_LABEL: Record<NameToken, () => string> = {
-  originalName: () => tz('Org. Name', '原文件名'),
-  filmStock: () => tz('Film', '胶片'),
-  printStock: () => tz('Print', '相纸'),
-  date: () => tz('Date', '日期'),
+  originalName: () => t('exportPage.orgName'),
+  filmStock: () => t('sectionFilm'),
+  printStock: () => t('exportPage.print'),
+  date: () => t('dateDate'),
 };
 
 export interface ExportProgress {
@@ -48,10 +48,10 @@ export interface ExportProgress {
 }
 
 const STAGE_LABEL: Record<string, () => string> = {
-  render: () => tz('rendering', '渲染中'),
-  transform: () => tz('encoding', '编码中'),
-  encode: () => tz('encoding', '编码中'),
-  done: () => tz('done', '完成'),
+  render: () => t('exportPage.rendering'),
+  transform: () => t('exportPage.encoding'),
+  encode: () => t('exportPage.encoding'),
+  done: () => t('exportPage.done'),
 };
 
 /** Whole-batch completion in percent: finished frames plus the active one. */
@@ -61,8 +61,8 @@ export function progressPercent(p: ExportProgress): number {
 }
 
 export function progressText(p: ExportProgress): string {
-  const base = tz(`${p.done} of ${p.total} processed`, `已处理 ${p.done} / ${p.total}`);
-  if (p.stopped) return `${base} · ${tz('stopped', '已停止')}`;
+  const base = t('exportPage.ofProcessed', { done: p.done, total: p.total });
+  if (p.stopped) return `${base} · ${t('exportPage.stopped')}`;
   if (p.done >= p.total || !p.stage) return base;
   return `${base} · ${(STAGE_LABEL[p.stage] ?? (() => p.stage!))()} ${Math.round(p.fraction * 100)}%`;
 }
@@ -182,11 +182,11 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const missingBorder = pinnedBorder && !cardPaper && proofRecipe.instantFrame && proofRecipe.format !== 'di'
     && !sidecar.noFilm && instantFrameFamily(params.filmStock) ? missingBorderMessage(pinnedBorder) : '';
   const proofNoFilm = proofRecipe.format !== 'di' && sidecar.noFilm === true;
-  const bypassRefusal = sidecar.noFilm && proofRecipe.format === 'di' ? tz('Enable film simulation before exporting a Digital Intermediate.', '请启用胶片模拟后再导出数字中间片。') : !proofNoFilm ? null
+  const bypassRefusal = sidecar.noFilm && proofRecipe.format === 'di' ? t('exportPage.enableFilmSimulationBeforeExportingADigital') : !proofNoFilm ? null
     : pair || (selection && isPairPath(selection)) || params.filmEdge.pair
-      ? tz('Export without film simulation is unavailable for half-frame pairs. Enable film simulation.', '半格拼接不能关闭胶片模拟，请启用胶片模拟后导出。')
+      ? t('exportPage.exportWithoutFilmSimulationIsUnavailableFor')
       : !gate.noFilm
-        ? tz('This engine cannot export without film simulation. Update the engine or enable film simulation.', '此引擎不支持不应用胶片模拟的导出。请更新引擎或启用胶片模拟。')
+        ? t('exportPage.thisEngineCannotExportWithoutFilmSimulation')
         : null;
   // A pending recipe may keep the same photograph and film mode's last
   // proof. Neither a new photograph nor a bypass toggle inherits old pixels.
@@ -239,14 +239,14 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       setProofResult(null); setProofStatus(bypassRefusal ?? missingBorder); return;
     }
     if (!open || !selection || batch || developing || !engineSession) {
-      setProofStatus(open && selection ? tz('Waiting for the image…', '正在等待照片…') : '');
+      setProofStatus(open && selection ? t('exportPage.waitingForTheImage') : '');
       return;
     }
     if (!hello?.methods?.includes('render_proof') || (proofRecipe.format === 'di' && !hello.methods.includes('export_cineon'))) {
       setProofResult(null);
       setProofStatus(proofRecipe.format === 'di'
-        ? tz('Digital Intermediate proofing is unavailable.', '数字中间片软打样尚不可用。')
-        : tz('Update the engine to use export soft proofing.', '请更新引擎以使用导出软打样。'));
+        ? t('exportPage.digitalIntermediateProofingIsUnavailable')
+        : t('exportPage.updateTheEngineToUseExportSoft'));
       return;
     }
     let obsolete = false;
@@ -288,7 +288,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const supported = !bypassRefusal && (r.format === 'di' ? gate.digitalIntermediate && !!hello?.methods?.includes('export_cineon') : writesEdits && spaceSupported);
   const size = native ? outputFor(r, geometry, native) : null;
   const proofMessage = proofBusy
-    ? proofImage ? tz('Updating export proof…', '正在更新导出软打样…') : tz('Preparing export proof…', '正在生成导出软打样…')
+    ? proofImage ? t('exportPage.updatingExportProof') : t('exportPage.preparingExportProof')
     : proofStatus;
 
   const run = async (paths = [...frames]) => {
@@ -416,7 +416,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       platform().log('error', `export batch: ${message}`);
-      setLog((l) => [...l, { name: tz('Batch', '批量导出'), outcome: { kind: 'failed', message } }]);
+      setLog((l) => [...l, { name: t('exportPage.batch'), outcome: { kind: 'failed', message } }]);
       outcomes.push({ kind: 'failed', message });
     } finally {
       unsubscribe?.();
@@ -434,15 +434,15 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const failures = outcomes.filter((item) => item.kind === 'failed');
     const skipped = outcomes.filter((item) => item.kind === 'skipped').length;
     if (failures.length) {
-      const summary = tz(`${written.length} written, ${skipped} skipped, ${failures.length} failed.`, `已写入 ${written.length} 张，跳过 ${skipped} 张，失败 ${failures.length} 张。`);
-      await platform().message(tz('Export finished', '导出完成'), summary + '\n' + failures[0]!.message, 'warning');
+      const summary = t('exportPage.writtenSkippedFailed', { value: written.length, skipped, valueNext: failures.length });
+      await platform().message(t('exportPage.exportFinished'), summary + '\n' + failures[0]!.message, 'warning');
     } else if (written.length || skipped) {
       if (written.length) {
         setLastRecipe(recipe);
         await platform().storeWrite('Export', 'last-used.json', recipe.id).catch(() => {});
       }
-      setNotice({ message: tz(`${written.length} exported`, `已导出 ${written.length} 张`) +
-        (skipped ? tz(` · ${skipped} skipped`, ` · 跳过 ${skipped} 张`) : ''), path: written[0]?.path });
+      setNotice({ message: t('exportPage.exported', { value: written.length }) +
+        (skipped ? t('exportPage.skipped', { skipped }) : ''), path: written[0]?.path });
       if (open && fromEditor.current) setPages({ exportOpen: false });
     }
   };
@@ -460,8 +460,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     }
   };
 
-  const currentLabel = tz('Export current photo', '导出当前照片');
-  const selectedLabel = tz(`Export ${picked.length} selected`, `导出选中的 ${picked.length} 张`);
+  const currentLabel = t('exportPage.exportCurrentPhoto');
+  const selectedLabel = t('exportPage.exportSelected', { value: picked.length });
   const configure = (next: typeof scope) => {
     fromEditor.current = true;
     setScope(next);
@@ -473,23 +473,23 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   };
   const result = notice && <div className="export-notice" role="status">
     {notice.message}
-    {notice.path && <button className="btn" onClick={() => void platform().reveal(notice.path!)}>{tz('Open folder', '打开文件夹')}</button>}
-    <button className="icon-btn" aria-label={tz('Dismiss', '关闭提示')} onClick={() => setNotice(null)}>×</button>
+    {notice.path && <button className="btn" onClick={() => void platform().reveal(notice.path!)}>{t('exportPage.openFolder')}</button>}
+    <button className="icon-btn" aria-label={t('exportPage.dismiss')} onClick={() => setNotice(null)}>×</button>
   </div>;
   if (!open) {
     if (!editorVisible || !selection) return null;
     const disabled = !recipesReady || (!!pair && (!pairInfo?.left?.available || !pairInfo?.right?.available));
-    const destination = r.folder.kind === 'fixed' ? r.folder.path : tz('Beside original', '原图旁');
+    const destination = r.folder.kind === 'fixed' ? r.folder.path : t('exportPage.besideOriginal');
     const summary = [r.format.toUpperCase(), r.colorSpace, [destination, r.subfolder].filter(Boolean).join('/')].join(' · ');
     return <><div className="quick-export">
-      {batch ? <><span role="status">{progress ? progressText(progress) : tz('Exporting…', '正在导出…')}</span><button className="btn" onClick={cancel}>{tz('Stop', '停止')}</button></> : <>
+      {batch ? <><span role="status">{progress ? progressText(progress) : t('exportPage.exporting')}</span><button className="btn" onClick={cancel}>{t('exportPage.stop')}</button></> : <>
         {lastRecipe && <span className="quick-summary" title={summary}>{summary}</span>}
         <button className="btn" disabled={disabled} onClick={() => quick('current')} data-testid="quick-current">{currentLabel}</button>
         <DropdownMenu.Root><DropdownMenu.Trigger asChild>
-          <button className="btn" disabled={disabled} aria-label={tz('Export options', '导出选项')}>▾</button>
+          <button className="btn" disabled={disabled} aria-label={t('exportPage.exportOptions')}>▾</button>
         </DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu" align="end">
           {picked.length > 1 && <DropdownMenu.Item className="menu-item" onSelect={() => quick('selected')}>{selectedLabel}</DropdownMenu.Item>}
-          <DropdownMenu.Item className="menu-item" onSelect={() => configure('selected')}>{tz('Export settings…', '导出设置…')}</DropdownMenu.Item>
+          <DropdownMenu.Item className="menu-item" onSelect={() => configure('selected')}>{t('exportPage.exportSettings')}</DropdownMenu.Item>
         </DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
       </>}
     </div>{result}</>;
@@ -503,18 +503,18 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           {progress ? progressText(progress) : ''}
         </span>
         <span className="pill-menu" style={{ marginRight: 12 }}>
-          {picked.length > 1 ? <select aria-label={tz('Export scope', '导出范围')} value={scope} disabled={batch} onChange={(e) => setScope(e.target.value as typeof scope)}>
+          {picked.length > 1 ? <select aria-label={t('exportPage.exportScope')} value={scope} disabled={batch} onChange={(e) => setScope(e.target.value as typeof scope)}>
             <option value="current">{currentLabel}</option><option value="selected">{selectedLabel}</option>
-          </select> : tz('1 photo', '1 张照片')}
+          </select> : t('exportPage.1Photo')}
         </span>
         {batch ? (
           <button className="btn" onClick={cancel}>
-            {tz('Stop', '停止')}
+            {t('exportPage.stop')}
           </button>
         ) : (
           <>
             <button className="btn" onClick={() => setPages({ exportOpen: false })} style={{ marginRight: 8 }}>
-              {tz('Close', '关闭')}
+              {t('collageDialog.close')}
             </button>
             <button className="btn primary" disabled={!recipesReady || !frames.length || !supported} onClick={() => void run()} data-testid="export-run">
               {frames.length > 1 ? selectedLabel : currentLabel}
@@ -523,7 +523,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         )}
       </div>
       {progress && (
-        <div className="export-progress" role="progressbar" aria-label={tz('Export progress', '导出进度')}
+        <div className="export-progress" role="progressbar" aria-label={t('exportPage.exportProgress')}
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent(progress)} data-testid="export-progress">
           <div className="export-progress-fill" style={{ width: `${progressPercent(progress)}%` }} />
         </div>
@@ -533,18 +533,18 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           <div className="rail-scroll">
             <Section
               id="exp-recipes"
-              title={tz('Export Formula', '导出配方')}
+              title={t('exportPage.exportFormula')}
               menu={[
-                { label: tz('Restore the built-in recipes', '恢复内置配方'), onSelect: () => { save(DEFAULT_RECIPES); setCurrent(0); } },
+                { label: t('exportPage.restoreTheBuiltInRecipes'), onSelect: () => { save(DEFAULT_RECIPES); setCurrent(0); } },
                 {
-                label: tz('Export the print as a .cube LUT + manifest + OCIO…', '将相纸导出为 .cube LUT + manifest + OCIO…'),
+                label: t('exportPage.exportThePrintAsACubeLut'),
                   onSelect: () => void exportCube(params.printStock, `${params.printStock}.cube`).catch((e) => platform().message('ClearRoll', String(e), 'error')),
                 },
               ]}
             >
               {importedRecipes.length > 0 && (
-                <PillMenu label={tz('Pack presets', '包预设')} value=""
-                  options={[{ value: '', label: tz('Copy a preset…', '复制预设…') }, ...importedRecipes.map(({ key, recipe }) => ({ value: key, label: recipe.name }))]}
+                <PillMenu label={t('exportPage.packPresets')} value=""
+                  options={[{ value: '', label: t('exportPage.copyAPreset') }, ...importedRecipes.map(({ key, recipe }) => ({ value: key, label: recipe.name }))]}
                   onChange={(key) => {
                     const choice = importedRecipes.find((entry) => entry.key === key);
                     if (!choice) return;
@@ -560,61 +560,61 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                 ))}
               </div>
               <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                <button className="icon-btn" title={tz('Add a recipe', '新建配方')} onClick={() => save([...recipes, { ...r, id: 'r' + Date.now(), name: r.name + ' ' + tz('copy', '副本') }])}>
+                <button className="icon-btn" title={t('exportPage.addARecipe')} onClick={() => save([...recipes, { ...r, id: 'r' + Date.now(), name: r.name + ' ' + t('exportPage.copy') }])}>
                   +
                 </button>
-                <button className="icon-btn" title={tz('Remove this recipe', '删除此配方')} disabled={recipes.length <= 1} onClick={() => { save(recipes.filter((_, i) => i !== current)); setCurrent(0); }}>
+                <button className="icon-btn" title={t('exportPage.removeThisRecipe')} disabled={recipes.length <= 1} onClick={() => { save(recipes.filter((_, i) => i !== current)); setCurrent(0); }}>
                   −
                 </button>
               </div>
               <div className="row">
-                <span className="row-label">{tz('Name', '名称')}</span>
+                <span className="row-label">{t('exportPage.name')}</span>
                 <input className="unit-field" style={{ flex: 1, textAlign: 'left', padding: '0 6px' }} value={r.name} onChange={(e) => edit({ name: e.target.value })} />
               </div>
             </Section>
-            <Section id="exp-location" title={tz('Location', '位置')}>
+            <Section id="exp-location" title={t('exportPage.location')}>
               <div className="row">
-                <span className="row-label">{tz('Folder', '文件夹')}</span>
+                <span className="row-label">{t('exportPage.folder')}</span>
                 <button
                   className="pill-menu fill"
                   title={r.folder.kind === 'fixed' ? r.folder.path : undefined}
                   onClick={async () => {
-                    const p = await platform().pickFolder(tz('Export to…', '导出到…'));
+                    const p = await platform().pickFolder(t('exportPage.exportTo'));
                     if (p) edit({ folder: { kind: 'fixed', path: p } });
                   }}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.folder.kind === 'fixed' ? r.folder.path : tz('Beside the original', '原图旁')}</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.folder.kind === 'fixed' ? r.folder.path : t('exportPage.besideTheOriginal')}</span>
                 </button>
                 {r.folder.kind === 'fixed' && (
-                  <button className="icon-btn" title={tz('Beside the original', '原图旁')} onClick={() => edit({ folder: { kind: 'besideOriginal' } })}>
+                  <button className="icon-btn" title={t('exportPage.besideTheOriginal')} onClick={() => edit({ folder: { kind: 'besideOriginal' } })}>
                     ×
                   </button>
                 )}
               </div>
               <div className="row">
-                <span className="row-label">{tz('Subfolder', '子文件夹')}</span>
+                <span className="row-label">{t('exportPage.subfolder')}</span>
                 <input className="unit-field" style={{ flex: 1, textAlign: 'left', padding: '0 6px' }} value={r.subfolder} onChange={(e) => edit({ subfolder: e.target.value.replace(/[\\/:]/g, '-') })} />
               </div>
               <PillMenu
-                label={tz('Existing File', '已有文件')}
+                label={t('exportPage.existingFile')}
                 value={r.existing}
                 fill
                 options={[
-                  { value: 'addSuffix', label: tz('Add a number', '添加后缀') },
-                  { value: 'overwrite', label: tz('Overwrite', '覆盖') },
-                  { value: 'skip', label: tz('Keep (skip)', '跳过') },
+                  { value: 'addSuffix', label: t('exportPage.addANumber') },
+                  { value: 'overwrite', label: t('exportPage.overwrite') },
+                  { value: 'skip', label: t('exportPage.keepSkip') },
                 ]}
                 onChange={(v) => edit({ existing: v })}
               />
             </Section>
-            <Section id="exp-naming" title={tz('Naming', '命名')}>
+            <Section id="exp-naming" title={t('exportPage.naming')}>
               <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
-                <span className="row-label">{tz('Format', '格式')}</span>
+                <span className="row-label">{t('exportPage.format')}</span>
                 {r.naming.order.map((tok, i) => (
                   <button
                     key={tok}
                     className={'chip' + (r.naming.tokens.includes(tok) ? ' on' : '')}
-                    title={tz('Click to include; Alt-click to move left', '点击加入；按住 Alt 点击左移')}
+                    title={t('exportPage.clickToIncludeAltClickToMove')}
                     onClick={(e) => {
                       if (e.altKey && i > 0) {
                         const order = [...r.naming.order];
@@ -631,66 +631,66 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                 ))}
               </div>
               <div className="row">
-                <span className="row-label">{tz('Sample', '示例')}</span>
+                <span className="row-label">{t('exportPage.sample')}</span>
                 <span className="caption" style={{ userSelect: 'text' }} data-testid="export-sample">
                   {sample}
                 </span>
               </div>
             </Section>
-            <Section id="exp-format" title={tz('Format and Size', '格式与尺寸')}>
+            <Section id="exp-format" title={t('exportPage.formatAndSize')}>
               <div className="caption" data-testid="recipe-summary">{recipeSummary(r)}</div>
               <div className="row">
-                <span className="row-label">{tz('Format', '格式')}</span>
+                <span className="row-label">{t('exportPage.format')}</span>
                 <PillMenu
                   value={r.format}
                   options={[
                     { value: 'jpeg', label: 'JPEG' },
                     { value: 'png', label: 'PNG' },
                     { value: 'tiff', label: 'TIFF' },
-                    { value: 'di', label: tz('Cineon DI / HDR', 'Cineon DI / HDR'), disabled: !sessionStore.getState().gate.digitalIntermediate },
+                    { value: 'di', label: t('exportPage.cineonDiHdr'), disabled: !sessionStore.getState().gate.digitalIntermediate },
                   ]}
                   onChange={(v) => edit({ format: v, bitDepth: v === 'jpeg' || (v === 'png' && !supportsPng16) ? 8 : r.bitDepth })}
                 />
                 <PillMenu
                   value={r.bitDepth}
                   disabled={r.format === 'jpeg' || r.format === 'di' || (r.format === 'png' && !supportsPng16)}
-                  reason={r.format === 'png' ? tz('This engine supports 8-bit PNG.', '此引擎支持 8 位 PNG。') : undefined}
+                  reason={r.format === 'png' ? t('exportPage.thisEngineSupports8BitPng') : undefined}
                   options={[
-                    { value: 8, label: tz('8 bit', '8 位') },
-                    { value: 16, label: tz('16 bit', '16 位') },
+                    { value: 8, label: t('exportPage.8Bit') },
+                    { value: 16, label: t('exportPage.16Bit') },
                   ]}
                   onChange={(v) => edit({ bitDepth: v })}
                 />
               </div>
               <PillMenu
-                label={tz('Color Space', '色彩空间')}
+                label={t('exportPage.colorSpace')}
                 value={r.colorSpace}
                 fill
                 disabled={r.format === 'di'}
                 options={EXPORT_SPACES}
                 onChange={(v) => edit({ colorSpace: v })}
               />
-              <ScrubSlider label={tz('Quality', '质量')} value={r.quality} range={[10, 100]} zero={92} snap={5} format={(v) => v.toFixed(0)} disabled={r.format !== 'jpeg'} onChange={(v) => edit({ quality: Math.round(v) })} />
+              <ScrubSlider label={t('exportPage.quality')} value={r.quality} range={[10, 100]} zero={92} snap={5} format={(v) => v.toFixed(0)} disabled={r.format !== 'jpeg'} onChange={(v) => edit({ quality: Math.round(v) })} />
               {(r.format === 'tiff' || r.format === 'di') && <>
-                <PillMenu label={tz('Compression', '压缩')} value={r.tiffCompression ?? 'none'}
-                  options={[{ value: 'none', label: tz('None', '无压缩') }, { value: 'lzw', label: tz('LZW (lossless)', 'LZW（无损）'), disabled: !hello?.tiff_options?.includes('lzw') },
-                    { value: 'deflate', label: tz('Deflate (lossless, smaller)', 'Deflate（无损，更小）'), disabled: !hello?.tiff_options?.includes('deflate') }]}
+                <PillMenu label={t('exportPage.compression')} value={r.tiffCompression ?? 'none'}
+                  options={[{ value: 'none', label: t('exportPage.none') }, { value: 'lzw', label: t('exportPage.lzwLossless'), disabled: !hello?.tiff_options?.includes('lzw') },
+                    { value: 'deflate', label: t('exportPage.deflateLosslessSmaller'), disabled: !hello?.tiff_options?.includes('deflate') }]}
                   onChange={(v) => edit({ tiffCompression: v })} />
-                <Checkbox label={tz('Embed preview page', '嵌入预览页')} on={r.format === 'di' || !!r.embedsPreview}
+                <Checkbox label={t('exportPage.embedPreviewPage')} on={r.format === 'di' || !!r.embedsPreview}
                   disabled={r.format === 'di' || !hello?.tiff_options?.includes('preview-page')}
                   onChange={(v) => edit({ embedsPreview: v })} />
               </>}
               <div className="row">
-                <span className="row-label">{tz('Long Edge', '长边')}</span>
-                <Checkbox on={r.longEdge === 0} label={tz('Original size', '原始尺寸')} onChange={(v) => edit({ longEdge: v ? 0 : 3000 })} />
-                <span className="caption">{tz('Original', '原始')}</span>
+                <span className="row-label">{t('exportPage.longEdge')}</span>
+                <Checkbox on={r.longEdge === 0} label={t('exportPage.originalSize')} onChange={(v) => edit({ longEdge: v ? 0 : 3000 })} />
+                <span className="caption">{t('exportPage.original')}</span>
                 {r.longEdge > 0 && <NumberField value={r.longEdge} decimals={0} onCommit={(v) => edit({ longEdge: Math.max(16, Math.round(v)) })} />}
                 <span className="caption num">{size ? `${size.width} × ${size.height}` : ''}</span>
               </div>
               <div className="row">
-                <span className="row-label">{tz('Card', '相纸边框')}</span>
+                <span className="row-label">{t('exportPage.card')}</span>
                 <Checkbox
-                  label={tz('Instant print frame', '拍立得相框')}
+                  label={t('exportPage.instantPrintFrame')}
                   on={r.format !== 'di' && !!r.instantFrame}
                   disabled={r.format === 'di' || !hello?.frame_options?.includes('instant-card')}
                   onChange={(v) => edit({ instantFrame: v })}
@@ -698,27 +698,21 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               </div>
               <div className="caption">
                 {!hello?.frame_options?.includes('instant-card')
-                  ? tz('Update the engine to write instant-print cards.', '请更新引擎以写入拍立得相框。')
+                  ? t('exportPage.updateTheEngineToWriteInstantPrint')
                   : !hello?.frame_options?.includes('instant-paper')
-                  ? tz('Update the engine to write a chosen paper border; this host writes the stock paper.', '请更新引擎以写入所选相纸边框；当前引擎只会写原厂相纸。')
-                  : tz(
-                    'A Polaroid or Instax film gets its card at the film’s own proportions, wearing the border chosen in the Polaroid tab; other films and the Digital Intermediate ignore it.',
-                    '拍立得/Instax 胶片会按该相纸的真实比例加上相纸卡片，并使用「拍立得」标签页里选好的边框；其它胶片与数字中间片不使用。',
-                )}
+                  ? t('exportPage.updateTheEngineToWriteAChosen')
+                  : t('exportPage.aPolaroidOrInstaxFilmGetsIts')}
               </div>
               {hello?.frame_options?.includes('instant-card') && r.format !== 'di' && r.instantFrame && (
                 <div className="caption">
-                  {tz(
-                    'The proof shows the physical card’s rounded cut-out. PNG keeps the transparent corners. JPEG and TIFF export square corners.',
-                    '软打样会显示相纸的圆角切口。PNG 保留透明圆角，JPEG 和 TIFF 导出直角。',
-                  )}
+                  {t('exportPage.theProofShowsThePhysicalCardS')}
                 </div>
               )}
             </Section>
-            <Section id="exp-watermark" title={tz('Watermark', '水印')}>
+            <Section id="exp-watermark" title={t('exportPage.watermark')}>
               {watermarkTemplates.length > 0 && (
-                <PillMenu label={tz('Template', '模板')} value=""
-                  options={[{ value: '', label: tz('Apply a template…', '应用模板…') }, ...watermarkTemplates.map(({ key, name, settings }) => ({
+                <PillMenu label={t('exportPage.template')} value=""
+                  options={[{ value: '', label: t('exportPage.applyATemplate') }, ...watermarkTemplates.map(({ key, name, settings }) => ({
                     value: key, label: name, disabled: !!settings.font && settings.font !== 'sans' && !supportsWatermarkFont,
                   }))]}
                   onChange={(key) => {
@@ -727,57 +721,57 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                   }} />
               )}
               <div className="row">
-                <span className="row-label">{tz('Text', '文字')}</span>
+                <span className="row-label">{t('exportPage.text')}</span>
                 <input
                   className="unit-field"
                   style={{ flex: 1, textAlign: 'left', padding: '0 6px' }}
                   value={r.watermark?.text ?? ''}
                   maxLength={200}
-                  placeholder={tz('None', '无')}
+                  placeholder={t('exportPage.none2')}
                   onChange={(e) => edit({ watermark: { ...(r.watermark ?? { position: 'bottom-right' as const, opacity: 0.75, size: 0.045 }), text: e.target.value } })}
                 />
               </div>
               <PillMenu<WatermarkFont>
-                label={tz('Font', '字体')}
+                label={t('exportPage.font')}
                 value={r.watermark?.font ?? 'sans'}
                 options={[
-                  { value: 'sans', label: tz('Sans', '无衬线') },
-                  { value: 'hand', label: tz('Handwritten', '手写体'), disabled: !supportsWatermarkFont },
-                  { value: 'cjk', label: tz('Chinese brush', '中文毛笔体'), disabled: !supportsWatermarkFont },
+                  { value: 'sans', label: t('exportPage.sans') },
+                  { value: 'hand', label: t('exportPage.handwritten'), disabled: !supportsWatermarkFont },
+                  { value: 'cjk', label: t('exportPage.chineseBrush'), disabled: !supportsWatermarkFont },
                 ]}
                 onChange={(font) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right', opacity: 0.75, size: 0.045 }), font } })}
               />
               <PillMenu
-                label={tz('Position', '位置')}
+                label={t('exportPage.position')}
                 value={r.watermark?.position ?? 'bottom-right'}
                 options={[
-                  { value: 'bottom-right', label: tz('Bottom right', '右下') },
-                  { value: 'bottom-left', label: tz('Bottom left', '左下') },
-                  { value: 'top-right', label: tz('Top right', '右上') },
-                  { value: 'top-left', label: tz('Top left', '左上') },
-                  { value: 'center', label: tz('Center', '居中') },
+                  { value: 'bottom-right', label: t('exportPage.bottomRight') },
+                  { value: 'bottom-left', label: t('exportPage.bottomLeft') },
+                  { value: 'top-right', label: t('exportPage.topRight') },
+                  { value: 'top-left', label: t('exportPage.topLeft') },
+                  { value: 'center', label: t('exportPage.center') },
                 ]}
                 onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', opacity: 0.75, size: 0.045 }), position: v as never } })}
               />
-              <ScrubSlider label={tz('Opacity', '不透明度')} value={r.watermark?.opacity ?? 0.75} range={[0.05, 1]} zero={0.75} snap={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right' as const, size: 0.045 }), opacity: v } })} />
-              <ScrubSlider label={tz('Size', '字号')} value={r.watermark?.size ?? 0.045} range={[0.01, 0.2]} zero={0.045} snap={0.005} format={(v) => `${(v * 100).toFixed(1)}%`} onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right' as const, opacity: 0.75 }), size: v } })} />
-              <div className="caption">{tz('The watermark is drawn into the exported file; it is not shown on the canvas.', '水印写入导出文件，画布上不显示。')}</div>
+              <ScrubSlider label={t('exportPage.opacity')} value={r.watermark?.opacity ?? 0.75} range={[0.05, 1]} zero={0.75} snap={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right' as const, size: 0.045 }), opacity: v } })} />
+              <ScrubSlider label={t('exportPage.size')} value={r.watermark?.size ?? 0.045} range={[0.01, 0.2]} zero={0.045} snap={0.005} format={(v) => `${(v * 100).toFixed(1)}%`} onChange={(v) => edit({ watermark: { ...(r.watermark ?? { text: '', position: 'bottom-right' as const, opacity: 0.75 }), size: v } })} />
+              <div className="caption">{t('exportPage.theWatermarkIsDrawnIntoTheExported')}</div>
             </Section>
-            <Section id="exp-summary" title={tz('Summary', '摘要')}>
-              {!spaceSupported && <div className="caption">{tz('Update the engine to export this colour space.', '请更新引擎以导出此色彩空间。')}</div>}
+            <Section id="exp-summary" title={t('exportPage.summary')}>
+              {!spaceSupported && <div className="caption">{t('exportPage.updateTheEngineToExportThisColour')}</div>}
               {bypassRefusal && <div className="caption">{bypassRefusal}</div>}
               <div className="caption">
                 {r.format === 'di'
-                  ? tz('Cineon log, 16-bit, untagged, wide latitude: this is the negative, not the print, so 50D keeps about +9.5 EV beyond print white. Includes crop and rotation; Post-Dev is excluded. A view preview and both view LUTs accompany the file.', 'Cineon 对数、16 位、不嵌入 ICC，宽宽容度：这是负片而不是印片，50D 在印片白点之外仍保留约 +9.5 EV。保留裁剪和旋转，不包含显影后调整；文件附带视图预览和两个显示 LUT。')
+                  ? t('exportPage.cineonLog16BitUntaggedWideLatitude')
                   : sidecar.noFilm
-                  ? tz('The decoded photograph is exported with Post-Dev, crop and output colour conversion. Film simulation, Film Edge and Date Back do not apply.', '导出解码后的照片，保留显影后调整、裁剪和输出色彩转换，不应用胶片模拟、片边和日期后背。')
+                  ? t('exportPage.theDecodedPhotographIsExportedWithPost')
                   : writesEdits
-                  ? tz('The file is the canvas’s frame: crop, rotation and Post-Dev included.', '文件即画布上的画面：包含裁剪、旋转与显影后调整。')
-                  : tz('This engine cannot export the complete frame. Update the engine to export.', '此引擎不支持完整画面导出，请更新引擎后再导出。')}
+                  ? t('exportPage.theFileIsTheCanvasSFrame')
+                  : t('exportPage.thisEngineCannotExportTheCompleteFrame')}
               </div>
               {log.map((l, i) => (
                 <div key={i} className="caption mono" style={{ color: l.outcome.kind === 'failed' ? 'var(--hist-r)' : undefined }}>
-                  {l.name}: {l.outcome.kind === 'written' ? `→ ${l.outcome.path}` : l.outcome.kind === 'skipped' ? tz(`skipped (${l.outcome.path} exists)`, `已跳过（${l.outcome.path} 已存在）`) : l.outcome.kind === 'cancelled' ? tz('cancelled', '已取消') : hostMessage(l.outcome.message)}
+                  {l.name}: {l.outcome.kind === 'written' ? `→ ${l.outcome.path}` : l.outcome.kind === 'skipped' ? t('exportPage.skippedExists', { path: l.outcome.path }) : l.outcome.kind === 'cancelled' ? t('exportPage.cancelled') : hostMessage(l.outcome.message)}
                 </div>
               ))}
               {log.some((l) => l.outcome.kind === 'written') && (
@@ -788,7 +782,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                     if (w && w.outcome.kind === 'written') void platform().reveal(w.outcome.path);
                   }}
                 >
-                  {tz('Show in folder', '在文件夹中显示')}
+                  {t('exportPage.showInFolder')}
                 </button>
               )}
             </Section>
@@ -798,29 +792,29 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           <canvas ref={proof} data-testid="export-proof" style={{ display: proofImage ? undefined : 'none' }} />
           {proofMessage && <div className="caption" role="status">{proofMessage}</div>}
           {proofImage && <div className="caption" data-testid="proof-stats">
-            {tz('Export proof', '导出软打样')} · {proofImage.proof.file_width} × {proofImage.proof.file_height}
+            {t('exportPage.exportProof')} · {proofImage.proof.file_width} × {proofImage.proof.file_height}
             {proofImage.proof.image && (proofImage.proof.image.width !== proofImage.proof.file_width || proofImage.proof.image.height !== proofImage.proof.file_height)
-              ? <> → {tz('card', '相框')} {proofImage.proof.image.width} × {proofImage.proof.image.height}</> : null}
+              ? <> → {t('exportPage.card2')} {proofImage.proof.image.width} × {proofImage.proof.image.height}</> : null}
             {' '}· {proofImage.proof.color_space} · {proofImage.proof.bit_depth} bit<br />
             {proofImage.proof.encoding === 'cineon'
-              ? tz('Cineon shown through the supplied DI view LUT; the file retains its untagged log codes.', '使用配套 DI 视图 LUT 显示；文件保留未标记色彩空间的对数码值。')
-              : <>{tz('Outside target gamut', '超出目标色域')} {(100 * proofImage.proof.stats.outside_fraction).toFixed(2)}% · {tz('Gamut mapping applied', '色域映射作用')} {(100 * proofImage.proof.stats.moved_fraction).toFixed(2)}% · {tz('Clipped', '夹限')} {(100 * proofImage.proof.stats.clipped_fraction).toFixed(2)}%</>}
-            {proofResult?.format === 'jpeg' && <><br />{tz('Before JPEG compression; compression artifacts are not simulated.', '显示 JPEG 压缩前的结果，不模拟压缩伪影。')}</>}
+              ? t('exportPage.cineonShownThroughTheSuppliedDiView')
+              : <>{t('exportPage.outsideTargetGamut')} {(100 * proofImage.proof.stats.outside_fraction).toFixed(2)}% · {t('exportPage.gamutMappingApplied')} {(100 * proofImage.proof.stats.moved_fraction).toFixed(2)}% · {t('exportPage.clipped')} {(100 * proofImage.proof.stats.clipped_fraction).toFixed(2)}%</>}
+            {proofResult?.format === 'jpeg' && <><br />{t('exportPage.beforeJpegCompressionCompressionArtifactsAreNot')}</>}
           </div>}
         </main>
         <aside className="export-strip">
           <div className="export-strip-head">
-            <span>{tz('Batch', '批次')}</span>
+            <span>{t('exportPage.batch2')}</span>
             <button
               className="chip"
               data-testid="open-collage"
               disabled={frames.length < 2 || batch}
               title={frames.length < 2
-                ? tz('Pick at least two frames in the Library first.', '请先在 Library 中挑选至少两张照片。')
-                : tz('Lay the picked frames out as instant prints.', '把已选照片排成拍立得拼贴。')}
+                ? t('exportPage.pickAtLeastTwoFramesInThe')
+                : t('exportPage.layThePickedFramesOutAsInstant')}
               onClick={() => setCollageOpen(true)}
             >
-              {tz('Instant collage…', '拍立得拼图…')}
+              {t('exportPage.instantCollage')}
             </button>
           </div>
           {frames.map((p) => (

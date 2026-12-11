@@ -6,7 +6,7 @@
 // drag and scale each print before saving it.
 
 import { useEffect, useRef, useState } from 'react';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import { platform } from '../platform';
 import type { ProofReply } from '../ports/exportHost';
 import { sessionStore, useSession } from '../state/session';
@@ -46,7 +46,7 @@ function proofCanvas(image: ProofReply): HTMLCanvasElement {
   return canvas;
 }
 
-const title = () => tz('SPEKTRA · INSTANT', '拍立得拼图');
+const title = () => t('collageDialog.spektraInstant');
 
 export function CollageDialog({ frames, onClose }: { frames: readonly string[]; onClose: () => void }) {
   const catalog = useSession((s) => s.catalog);
@@ -86,7 +86,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
     proofs.current = null;
     setBusy(true);
     setReady(false);
-    setStatus(tz('Rendering the proofs…', '正在渲染软打样…'));
+    setStatus(t('collageDialog.renderingTheProofs'));
     const gen = ++generation.current;
     try {
       const paths = frames.slice(0, 9);
@@ -112,7 +112,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
       for (const [index, item] of prepared.entries()) {
         if (cancelled.current || gen !== generation.current) return;
         if ('error' in item) { skipped += 1; continue; }
-        setStatus(tz(`Rendering ${index + 1} of ${prepared.length}…`, `正在渲染 ${index + 1} / ${prepared.length}…`));
+        setStatus(t('collageDialog.renderingOf', { value: index + 1, valueNext: prepared.length }));
         const proof = await renderProof(recipe, item.frame, catalog, hello?.methods, 'srgb', 1600, gen,
           { frameOptions, cancelled: () => cancelled.current || gen !== generation.current });
         if (!proof) continue;
@@ -122,12 +122,12 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
         });
       }
       if (cancelled.current || gen !== generation.current) return;
-      if (!images.length) throw new Error(tz('No frame could be rendered for the collage.', '没有可用的画面可以拼贴。'));
+      if (!images.length) throw new Error(t('collageDialog.noFrameCouldBeRenderedForThe'));
       proofs.current = images;
       compose(nextStyle);
       setStatus(skipped
-        ? tz(`${images.length} prints · ${skipped} skipped`, `${images.length} 张 · 跳过 ${skipped} 张`)
-        : tz(`${images.length} prints`, `${images.length} 张`));
+        ? t('collageDialog.printsSkipped', { value: images.length, skipped })
+        : t('collageDialog.prints', { value: images.length }));
     } catch (error) {
       if (gen === generation.current) {
         setReady(false);
@@ -227,13 +227,13 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
     out.width = COLLAGE_WIDTH;
     out.height = COLLAGE_HEIGHT;
     drawCollage(out, proofs.current, style, transforms, -1, title());
-    const path = await platform().pickSave(tz('Save the collage', '保存拼图'), 'instant-collage.jpg', 'jpg');
+    const path = await platform().pickSave(t('collageDialog.saveTheCollage'), 'instant-collage.jpg', 'jpg');
     if (!path) return;
     const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/jpeg', 0.92));
-    if (!blob) { setStatus(tz('The JPEG could not be encoded.', '无法编码 JPEG。')); return; }
+    if (!blob) { setStatus(t('collageDialog.theJpegCouldNotBeEncoded')); return; }
     try {
       await platform().saveImage(path, new Uint8Array(await blob.arrayBuffer()));
-      setStatus(tz(`Saved ${path}`, `已保存 ${path}`));
+      setStatus(t('collageDialog.saved', { path }));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -247,11 +247,11 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
   const current = selected !== null ? transforms[selected] : undefined;
   return (
     <div className="collage-backdrop" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="collage-dialog" role="dialog" aria-modal="true" aria-label={tz('Instant collage', '拍立得拼图')}>
+      <div className="collage-dialog" role="dialog" aria-modal="true" aria-label={t('collageDialog.instantCollage')}>
         <div className="collage-head">
-          <strong>{tz('Instant collage', '拍立得拼图')}</strong>
-          <span className="caption">{tz(`${frames.length} picked`, `已选 ${frames.length} 张`)}</span>
-          <button className="icon-btn" aria-label={tz('Close', '关闭')} onClick={onClose}>×</button>
+          <strong>{t('collageDialog.instantCollage')}</strong>
+          <span className="caption">{t('collageDialog.picked', { value: frames.length })}</span>
+          <button className="icon-btn" aria-label={t('collageDialog.close')} onClick={onClose}>×</button>
         </div>
         <div className="collage-tools">
           {COLLAGE_STYLES.map((choice) => (
@@ -277,13 +277,13 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
             onPointerUp={onPointerUp}
             onPointerCancel={() => { drag.current = null; }}
           />
-          {!ready && <div className="collage-placeholder">{busy ? tz('Building the collage…', '正在生成拼图…') : status}</div>}
+          {!ready && <div className="collage-placeholder">{busy ? t('collageDialog.buildingTheCollage') : status}</div>}
         </div>
         {current && selected !== null && (
           <div className="collage-selection" data-testid="collage-selection">
-            <span className="caption">{tz(`Print ${selected + 1}`, `第 ${selected + 1} 张`)}</span>
+            <span className="caption">{t('collageDialog.print', { value: selected + 1 })}</span>
             <ScrubSlider
-              label={tz('Size', '大小')}
+              label={t('dateSize')}
               value={Math.round(current.scale * 100)}
               range={[25, 400]}
               zero={100}
@@ -293,7 +293,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
               testId="collage-scale"
             />
             <ScrubSlider
-              label={tz('Rotate', '旋转')}
+              label={t('cropRotate')}
               value={Math.round(current.rotation)}
               range={[-180, 180]}
               zero={0}
@@ -302,14 +302,14 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
               onChange={(v) => updateSelected({ rotation: v })}
               testId="collage-rotate"
             />
-            <button className="btn" onClick={resetSelected}>{tz('Reset print', '还原这一张')}</button>
+            <button className="btn" onClick={resetSelected}>{t('collageDialog.resetPrint')}</button>
           </div>
         )}
         <div className="collage-actions">
-          <span className="caption">{tz('Drag to move; select one, then wheel or use the sliders to scale.', '拖动照片移动；点选后用滚轮或滑块缩放、旋转。切换排版会重置手动位置。')}</span>
-          <button className="btn" disabled={busy} onClick={() => void generate(style, true)}>{tz('Rebuild', '重新生成')}</button>
+          <span className="caption">{t('collageDialog.dragToMoveSelectOneThenWheel')}</span>
+          <button className="btn" disabled={busy} onClick={() => void generate(style, true)}>{t('collageDialog.rebuild')}</button>
           <button className="btn primary" data-testid="collage-save" disabled={busy || !ready} onClick={() => void save()}>
-            {tz('Save JPEG…', '保存 JPEG…')}
+            {t('collageDialog.saveJpeg')}
           </button>
         </div>
       </div>

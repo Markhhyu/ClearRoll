@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { tz } from '../i18n';
+import { t } from '../i18n';
 import type { InstalledPack, RepositoryPack } from '../ports/packs';
 
 type PackInfo = Pick<InstalledPack, 'id' | 'name' | 'kind' | 'license' | 'provenance'>
@@ -18,19 +18,16 @@ function packPurpose(pack: PackInfo) {
   const task = pack.kind === 'model' ? pack.modelTask ?? repositoryModelTasks.get(pack.id) : undefined;
   switch (task) {
     case 'inpaint-fast': return {
-      title: tz('Fast removal', '快速移除'),
-      description: tz('Fills brushed areas after removing small distractions such as wires, dust, or small objects.',
-        '用于快速擦除电线、灰尘和小物体，并填补涂抹区域。'),
+      title: t('packCards.fastRemoval'),
+      description: t('packCards.fillsBrushedAreasAfterRemovingSmallDistractions'),
     };
     case 'subject-segmentation': return {
-      title: tz('AI subject masks', 'AI 主体分割'),
-      description: tz('Creates a subject mask to separate a person or object from the background.',
-        '创建主体蒙版，自动分离人物或物体与背景。'),
+      title: t('packCards.aiSubjectMasks'),
+      description: t('packCards.createsASubjectMaskToSeparateA'),
     };
     case 'inpaint-smart': return {
-      title: tz('Smart removal', '智能移除'),
-      description: tz('Generatively fills the space left by people or large objects in complex backgrounds.',
-        '用于移除路人或大物体，并生成补全复杂背景。'),
+      title: t('packCards.smartRemoval'),
+      description: t('packCards.generativelyFillsTheSpaceLeftByPeople'),
     };
   }
   return { title: null, description: pack.description?.trim() || kindPurpose(pack.kind) };
@@ -38,22 +35,22 @@ function packPurpose(pack: PackInfo) {
 
 function kindPurpose(kind: string | null) {
   switch (kind) {
-    case 'profile': return tz('Adds film or paper profiles to the editor.', '为编辑器添加胶片或相纸配置。');
-    case 'preset': return tz('Adds a preset for editing or export.', '添加编辑或导出预设。');
-    case 'border': return tz('Adds a paper border style for photos.', '添加照片可用的相纸边框样式。');
-    case 'watermark-template': return tz('Adds a watermark template to the export panel.', '为导出面板添加水印模板。');
-    case 'lut': return tz('A color lookup table that can be installed and listed in this version.', '色彩查找表，当前版本可安装和查看。');
-    case 'model': return tz('Adds an AI model to the editor.', '为编辑器添加 AI 模型。');
+    case 'profile': return t('packCards.addsFilmOrPaperProfilesToThe');
+    case 'preset': return t('packCards.addsAPresetForEditingOrExport');
+    case 'border': return t('packCards.addsAPaperBorderStyleForPhotos');
+    case 'watermark-template': return t('packCards.addsAWatermarkTemplateToTheExport');
+    case 'lut': return t('packCards.aColorLookupTableThatCanBe');
+    case 'model': return t('packCards.addsAnAiModelToTheEditor');
     default: return null;
   }
 }
 
 function provenanceLabel(value: string) {
   switch (value) {
-    case 'measured': return tz('Measured', '实测');
-    case 'estimated': return tz('Estimated', '估算');
-    case 'community': return tz('Community', '社区');
-    case 'unsourced': return tz('Unspecified source', '未注明来源');
+    case 'measured': return t('packCards.measured');
+    case 'estimated': return t('packCards.estimated');
+    case 'community': return t('packCards.community');
+    case 'unsourced': return t('packCards.unspecifiedSource');
     default: return value;
   }
 }
@@ -81,14 +78,14 @@ function PackCard({ pack, version, extra, state, action, management, children }:
       <details className="pack-details">
         <summary>
           <span className="pack-metadata">{metadata}</span>
-          <span className="pack-disclosure">{management ? tz('Manage', '管理') : tz('Details', '详情')}</span>
+          <span className="pack-disclosure">{management ? t('packCards.manage') : t('packCards.details')}</span>
         </summary>
         <div className="pack-details-body">
           {(pack.provenance || pack.license || pack.modelBackend) && (
             <dl className="pack-facts">
-              {pack.provenance && <><dt>{tz('Provenance', '来源标记')}</dt><dd>{provenanceLabel(pack.provenance)}</dd></>}
-              {pack.license && <><dt>{tz('License', '许可证')}</dt><dd>{pack.license}</dd></>}
-              {pack.modelBackend && <><dt>{tz('Model backend', '推理后端')}</dt><dd>{pack.modelBackend}</dd></>}
+              {pack.provenance && <><dt>{t('packCards.provenance')}</dt><dd>{provenanceLabel(pack.provenance)}</dd></>}
+              {pack.license && <><dt>{t('packCards.license')}</dt><dd>{pack.license}</dd></>}
+              {pack.modelBackend && <><dt>{t('packCards.modelBackend')}</dt><dd>{pack.modelBackend}</dd></>}
             </dl>
           )}
           {children}
@@ -107,9 +104,9 @@ export function RepositoryPackCard({ pack, size, busy, onInstall, onIgnore }: {
 }) {
   return (
     <PackCard pack={pack} version={pack.version} extra={[size, pack.author].filter(Boolean).join(' · ')}
-      action={<button className="btn" type="button" disabled={busy} onClick={onInstall}>{tz('Install', '安装')}</button>}>
+      action={<button className="btn" type="button" disabled={busy} onClick={onInstall}>{t('packCards.install')}</button>}>
       {onIgnore && <div className="pack-actions"><button className="btn" type="button" disabled={busy} onClick={onIgnore}>
-        {tz('Ignore this version', '忽略此更新')}
+        {t('packCards.ignoreThisVersion')}
       </button></div>}
     </PackCard>
   );
@@ -124,30 +121,30 @@ export function InstalledPackCard({ pack, busy, onActivate, onRemove, onUnignore
   confirmation: ReactNode;
 }) {
   const active = pack.active === undefined ? pack.version : pack.active;
-  const status = active ? tz('Enabled', '已启用') : pack.disabled ? tz('Disabled', '已禁用') : pack.outOfRange
-    ? tz('Incompatible', '不兼容') : pack.blocked ? tz('Unavailable', '无法启用') : tz('Not enabled', '未启用');
+  const status = active ? t('packCards.enabled') : pack.disabled ? t('packCards.disabled') : pack.outOfRange
+    ? t('packCards.incompatible') : pack.blocked ? t('packCards.unavailable') : t('packCards.notEnabled');
   const versions = pack.installed ?? [{ version: pack.version }];
   return (
     <PackCard pack={pack} version={active ?? pack.version} state={status} management>
       <div className="pack-actions">
-        {active && <button className="btn" type="button" disabled={busy} onClick={() => onActivate(null)}>{tz('Disable', '禁用')}</button>}
-        <button className="btn" type="button" disabled={busy} onClick={() => onRemove()}>{tz('Uninstall…', '卸载…')}</button>
+        {active && <button className="btn" type="button" disabled={busy} onClick={() => onActivate(null)}>{t('packCards.disable')}</button>}
+        <button className="btn" type="button" disabled={busy} onClick={() => onRemove()}>{t('packCards.uninstall')}</button>
       </div>
       {pack.activationError && !active && <p className="pack-message">{pack.activationError}</p>}
       {(versions.length > 1 || !active) && (
-        <div className="pack-versions" role="group" aria-label={tz('Installed versions', '已安装版本')}>
+        <div className="pack-versions" role="group" aria-label={t('packCards.installedVersions')}>
           {versions.map(({ version }) => (
             <div className="pack-version" key={version}>
-              <span>v{version}{active === version && tz(' · Current', ' · 当前版本')}</span>
+              <span>v{version}{active === version && t('packCards.current')}</span>
               <div className="pack-actions">
                 {active !== version && (
                   <button className="btn" type="button" disabled={busy} onClick={() => onActivate(version)}>
-                    {active ? tz('Switch to this version', '切换到此版本') : tz('Enable this version', '启用此版本')}
+                    {active ? t('packCards.switchToThisVersion') : t('packCards.enableThisVersion')}
                   </button>
                 )}
                 {versions.length > 1 && (
                   <button className="btn" type="button" disabled={busy} onClick={() => onRemove(version)}>
-                    {tz('Remove version…', '移除此版本…')}
+                    {t('packCards.removeVersion')}
                   </button>
                 )}
               </div>
@@ -157,8 +154,8 @@ export function InstalledPackCard({ pack, busy, onActivate, onRemove, onUnignore
       )}
       {(pack.ignoredVersions ?? []).map((version) => (
         <div className="pack-version" key={version}>
-          <span>v{version}{tz(' · Update ignored', ' · 已忽略更新')}</span>
-          <button className="btn" type="button" disabled={busy} onClick={() => onUnignore(version)}>{tz('Stop ignoring', '取消忽略')}</button>
+          <span>v{version}{t('packCards.updateIgnored')}</span>
+          <button className="btn" type="button" disabled={busy} onClick={() => onUnignore(version)}>{t('packCards.stopIgnoring')}</button>
         </div>
       ))}
       {confirmation}

@@ -112,7 +112,7 @@ import type { ReviewLights } from '../state/view';
 const AUTO_LEVEL_WAIT_MS = 4000;
 
 export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
-  const { t, tz } = useI18n();
+  const { t, t: translate } = useI18n();
   const theme = useSettings((s) => s.theme);
   const canvasSurround = useSettings((s) => s.canvasSurround);
   const normalSurround = resolveCanvasSurround(theme, canvasSurround);
@@ -436,10 +436,10 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const cropSize = nativeSize ?? layout?.native ?? { width: 3000, height: 2000 };
   const cropPortrait = cropIsPortrait(geometry, cropSize);
   const cropAspectFallback = cropGateHeld
-    ? tz('Film format', '片边画幅')
+    ? translate('canvas.filmFormat')
     : geometry.lockedRatio != null
-      ? tz('Fixed ratio', '固定比例')
-      : tz('Current ratio', '当前比例');
+      ? translate('canvas.fixedRatio')
+      : translate('canvas.currentRatio');
   const layoutFitZoom = layout?.fitZoom ?? null;
   const layoutViewportWidth = layout?.viewport.width ?? 0;
   const layoutViewportHeight = layout?.viewport.height ?? 0;
@@ -1047,38 +1047,38 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
             {!pair[side] && <text x={x + width / 2} y={y + height / 2} fill="var(--text)" fontSize={36} textAnchor="middle">+</text>}</g>;
         })}
       </svg>}
-      {glError && <div className="canvas-message">{tz('This display cannot draw the picture (WebGL2): ', '此显示无法绘制画面（WebGL2）：') + glError}</div>}
+      {glError && <div className="canvas-message">{translate('canvas.thisDisplayCannotDrawThePictureWebgl2') + glError}</div>}
       {selection && !engineSession && !lastError && !glError && (
         // A new frame decodes for ~1.1 s; show a skeleton instead of a stale
         // picture so the wait reads as work in progress (UX review D1).
         <div className="canvas-loading" data-testid="canvas-loading" role="status" aria-live="polite">
           <div className="canvas-loading-card">
             <span className="canvas-loading-shimmer" aria-hidden="true" />
-            <span className="caption">{redecoding ? tz('Re-decoding with the new settings…', '正在按新设置重新解码…')
-              : tz('Opening photograph…', '正在打开照片…')}</span>
+            <span className="caption">{redecoding ? translate('canvas.reDecodingWithTheNewSettings')
+              : translate('canvas.openingPhotograph')}</span>
           </div>
         </div>
       )}
       {!selection && !glError && <div className="canvas-message canvas-empty" data-testid="canvas-empty">
         <div className="canvas-empty-head">
-          <span className="canvas-empty-title">{tz('No photograph open', '还没有打开照片')}</span>
-          <span className="canvas-empty-hint">{tz('A RAW, TIFF or JPEG on its own, or a whole folder to browse.', '可以打开单张 RAW / TIFF / JPEG，也可以打开整个文件夹浏览。')}</span>
+          <span className="canvas-empty-title">{translate('canvas.noPhotographOpen')}</span>
+          <span className="canvas-empty-hint">{translate('canvas.aRawTiffOrJpegOnIts')}</span>
         </div>
         <div className="canvas-empty-actions" onPointerDown={(e) => e.stopPropagation()}
           onKeyDown={(e) => { if (e.code === 'Space') e.stopPropagation(); }}>
           <button className="btn primary" disabled={batch} onClick={() => void openFilesDialog()} title="Ctrl+Shift+O">
-            {tz('Open photos…', '打开照片…')}
+            {translate('canvas.openPhotos')}
           </button>
-          <button className="btn" disabled={batch} onClick={() => void importFolderDialog()}>{tz('Import folder…', '导入文件夹…')}</button>
+          <button className="btn" disabled={batch} onClick={() => void importFolderDialog()}>{translate('canvas.importFolder')}</button>
         </div>
-        <span>{tz('You can also drag photographs or a folder here.', '也可以将图片或文件夹拖到这里。')}</span>
+        <span>{translate('canvas.youCanAlsoDragPhotographsOrA')}</span>
       </div>}
       {layout && cropping && <CropOverlay layout={layout} geometry={geometry} dpr={size.dpr} line={straightenLine} />}
       {cropping && (
-        <div className="crop-actions" role="toolbar" aria-label={tz('Crop actions', '裁剪操作')} onPointerDown={(e) => e.stopPropagation()}>
+        <div className="crop-actions" role="toolbar" aria-label={translate('canvas.cropActions')} onPointerDown={(e) => e.stopPropagation()}>
           <PillMenu<CropAspect>
             disabled={cropGateHeld}
-            reason={tz('The film format holds the framing ratio. Change it in Film Edge.', '片边画幅限定取景比例，请在片边中调整。')}
+            reason={translate('canvas.theFilmFormatHoldsTheFramingRatio')}
             value={aspectCanonical(geometry.aspect)}
             display={geometry.aspect === 'free' ? cropAspectFallback : undefined}
             options={CROP_ASPECT_PICKER.map((a) => ({ value: a, label: a === 'original' ? t('cropAspectOriginal') : aspectLabel(a) }))}
@@ -1092,19 +1092,19 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
             onClick={() => setGeometry((q) => withAspect(q, aspectTransposed(q.aspect), cropSize))}
             data-testid="crop-toolbar-portrait"
           >
-            {tz('Portrait', '竖向')}
+            {translate('canvas.portrait')}
           </button>
           <span className="crop-actions-sep" aria-hidden="true" />
           <button className="btn primary" onClick={applyCrop} data-testid="crop-done">
-            {tz('Done cropping', '完成裁剪')}
+            {translate('canvas.doneCropping')}
           </button>
           <button className="btn" onClick={cancelCrop} data-testid="crop-cancel">
-            {tz('Cancel', '取消')}
+            {translate('canvas.cancel')}
           </button>
           <button className="btn" onClick={resetCropToOriginal} data-testid="crop-original">
-            {tz('Restore original', '复原为原图')}
+            {translate('canvas.restoreOriginal')}
           </button>
-          <span className="caption">{tz('Enter to keep · Esc to cancel', 'Enter 完成 · Esc 取消')}</span>
+          <span className="caption">{translate('canvas.enterToKeepEscToCancel')}</span>
         </div>
       )}
       {layout && comparing && !cropping && (
@@ -1117,23 +1117,22 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
             drag.current = { kind: 'split' };
           }}
         >
-          <span className="compare-label left">{tz('Before', '之前')}</span>
-          <span className="compare-label right">{tz('After', '之后')}</span>
+          <span className="compare-label left">{translate('canvas.before')}</span>
+          <span className="compare-label right">{translate('canvas.after')}</span>
           <span className="compare-handle" />
         </div>
       )}
       <div className="canvas-corner">
         {textureLimited && <span className="caption" data-testid="preview-limit" style={{ maxWidth: 280 }}>
-          {tz(`Display detail is limited to ${maxTextureSize} pixels. Export keeps the chosen resolution.`,
-            `当前显示最多 ${maxTextureSize} 像素；导出仍使用所选分辨率。`)}
+          {translate('canvas.displayDetailIsLimitedToPixelsExport', { maxTextureSize })}
         </span>}
         {originalFallback && selection && <span className="tier-badge preview" data-testid="camera-preview-badge">
-          {developing ? tz('Camera preview · loading film effect', '原图预览 · 正在加载胶片效果')
-            : lastError ? tz('Camera preview · film effect failed to load', '原图预览 · 胶片效果加载失败')
-              : tz('Camera preview', '原图预览')}
+          {developing ? translate('canvas.cameraPreviewLoadingFilmEffect')
+            : lastError ? translate('canvas.cameraPreviewFilmEffectFailedToLoad')
+              : translate('canvas.cameraPreview')}
         </span>}
         {!originalFallback && badge && selection && (
-          <span className={'tier-badge ' + badge} data-testid="tier-badge" title={badge === 'full' ? tz('Rendered from the full-resolution source; display detail follows zoom', '已完成原尺寸渲染；显示精细度随缩放调整') : tz('Preview resolution — the frame’s own is on its way', '预览分辨率——全尺寸正在渲染')}>
+          <span className={'tier-badge ' + badge} data-testid="tier-badge" title={badge === 'full' ? translate('canvas.renderedFromTheFullResolutionSourceDisplay') : translate('canvas.previewResolutionTheFrameSOwnIs')}>
             {badge === 'full' ? 'full' : 'preview'}
           </span>
         )}
@@ -1160,12 +1159,12 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       {pairMenuSide && contextEnabled && (
         <ContextMenu.Portal>
           <ContextMenu.Content className="menu photo-context-menu" data-testid="pair-context-menu" onKeyDown={(event) => event.stopPropagation()}>
-            <ContextMenu.Item className="menu-item" onSelect={() => { void choosePairHole(pairMenuSide); }}>{tz('Replace frame…', '替换照片…')}</ContextMenu.Item>
+            <ContextMenu.Item className="menu-item" onSelect={() => { void choosePairHole(pairMenuSide); }}>{translate('canvas.replaceFrame')}</ContextMenu.Item>
             {contextHole && <>
-              <ContextMenu.Item className="menu-item" onSelect={togglePairPlacing}>{tz('Crop this frame', '裁剪这一格')}</ContextMenu.Item>
-              <ContextMenu.Item className="menu-item" onSelect={() => setPairPlacement(pairMenuSide, () => ({ ...PLACEMENT_DEFAULT }), false)}>{tz('Reset crop', '重置裁剪')}</ContextMenu.Item>
-              <ContextMenu.Item className="menu-item" onSelect={() => click(contextHole.path)}>{tz('Open frame alone', '单独打开照片')}</ContextMenu.Item>
-              <ContextMenu.Item className="menu-item" onSelect={() => { void setPairHole(pairMenuSide, null); }}>{tz('Remove frame', '移除照片')}</ContextMenu.Item>
+              <ContextMenu.Item className="menu-item" onSelect={togglePairPlacing}>{translate('canvas.cropThisFrame')}</ContextMenu.Item>
+              <ContextMenu.Item className="menu-item" onSelect={() => setPairPlacement(pairMenuSide, () => ({ ...PLACEMENT_DEFAULT }), false)}>{translate('helpResetCrop')}</ContextMenu.Item>
+              <ContextMenu.Item className="menu-item" onSelect={() => click(contextHole.path)}>{translate('canvas.openFrameAlone')}</ContextMenu.Item>
+              <ContextMenu.Item className="menu-item" onSelect={() => { void setPairHole(pairMenuSide, null); }}>{translate('canvas.removeFrame')}</ContextMenu.Item>
             </>}
           </ContextMenu.Content>
         </ContextMenu.Portal>
