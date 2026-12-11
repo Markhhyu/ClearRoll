@@ -173,8 +173,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
 
     # Headers: the pinned Khronos tree when setup-deps.sh fetched it, else an
     # installed SDK or the system's. Only headers -- volk loads the loader.
-    # build-windows.ps1 and windows_UI/build.ps1 pass the older
-    # SPEKTRALAB_VULKAN_INCLUDE_DIR spelling; accept it as an alias.
+    # Accept the older SPEKTRALAB_VULKAN_INCLUDE_DIR cache option.
     if(SPEKTRALAB_VULKAN_INCLUDE_DIR AND NOT SPEKTRALAB_VULKAN_HEADERS)
         set(SPEKTRALAB_VULKAN_HEADERS "${SPEKTRALAB_VULKAN_INCLUDE_DIR}" CACHE PATH
             "Vulkan headers directory" FORCE)
