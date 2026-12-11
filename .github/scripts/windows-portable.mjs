@@ -18,7 +18,7 @@ const name = windowsPackageStem(version) + '-x64-portable';
 const target = join(repo, 'desktop/release/windows', name);
 if (existsSync(target)) throw Error('Portable destination already exists');
 const required = ['clearroll.exe', 'clearroll-host.exe', 'host/engine/spektrafilm_constants.bin',
-  'agents/node.exe', 'agents/agent.mjs', 'agents/NODE-LICENSE.txt'];
+  'clearroll-cli.exe', 'clearroll-cli.cmd'];
 for (const name of required) if (!existsSync(join(source, name))) throw Error('Installed app lacks ' + name);
 mkdirSync(target, { recursive: true });
 for (const entry of readdirSync(source, { withFileTypes: true })) {
@@ -36,8 +36,6 @@ execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPoli
 cpSync(join(repo, 'license'), join(target, 'licenses/project'), { recursive: true });
 for (const name of ['Cargo.lock', 'Cargo.toml']) cpSync(join(repo, 'desktop/src-tauri', name), join(target, 'licenses', name));
 cpSync(join(repo, 'desktop/package-lock.json'), join(target, 'licenses/package-lock.json'));
-cpSync(join(repo, 'desktop/agent/licenses/node-v24.23.0-LICENSE.txt'), join(target, 'licenses/Node-LICENSE.txt'));
-writeFileSync(join(target, 'clearroll-cli.cmd'), '@echo off\r\n"%~dp0agents\\node.exe" "%~dp0agents\\agent.mjs" %*\r\n');
 writeFileSync(join(target, 'README.txt'), [
   'ClearRoll Windows ' + version,
   'Extract the complete ZIP and run clearroll.exe. Do not mix files from older versions.',

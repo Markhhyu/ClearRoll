@@ -413,6 +413,59 @@ mod tests {
     }
 
     #[test]
+    fn signed_profile_install_is_visible_to_the_native_agent_registry() {
+        use serde_json::json;
+        let origin = origin();
+        let id = "org.example.cli-profile";
+        let stock = "agent_signed_profile";
+        let archive = packs::profile_fixture(id, stock);
+        let archive_sha = digest(&archive);
+        let bytes = serde_json::to_vec(&json!({
+            "schemaVersion": 1, "packs": [{
+                "id": id, "name": "Profile pack", "version": "1.0.0", "kind": "profile",
+                "app": ">=3 <4", "license": "CC0-1.0", "author": "Tests",
+                "provenance": "estimated", "status": "active",
+                "url": "fixture.zip", "sha256": archive_sha, "size": archive.len(),
+            }]
+        })).unwrap();
+        let signing = SigningKey::from_bytes(&[43; 32]);
+        let signature = signing.sign(&bytes).to_bytes();
+        let index = verified_index(&bytes, &signature, &signing.verifying_key()).unwrap();
+        let eligible = eligible_packs(index, &origin, &json!([])).unwrap();
+        let entry = &eligible[0];
+        assert!(verify_download_meta(archive.len() as u64, &digest(b"tampered"), entry.size, &entry.sha256).is_err());
+        verify_download_meta(archive.len() as u64, &archive_sha, entry.size, &entry.sha256).unwrap();
+
+        let path = std::env::temp_dir().join(format!(
+            "clearroll-signed-profile-{}-{}", std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir(&path).unwrap();
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        }
+        let fixture = Fixture(path);
+        let download = fixture.0.join("fixture.zip");
+        let root = fixture.0.join("Packs");
+        fs::write(&download, &archive).unwrap();
+        packs::install_repository_file(
+            &root, &download, entry.size, &entry.sha256, origin.as_str(),
+            &HashSet::new(), (&entry.id, &entry.version, &entry.kind), &InstallControl::default(),
+        ).unwrap();
+
+        let stocks = packs::active_profile_stocks(&root).unwrap();
+        assert_eq!(stocks[0]["id"], stock);
+        assert_eq!(stocks[0]["pack"]["id"], id);
+        assert_eq!(stocks[0]["pack"]["version"], "1.0.0");
+        let paths = packs::profile_roots(&root, &[packs::PackRefInput {
+            id: id.into(), version: "1.0.0".into(),
+        }]).unwrap();
+        assert_eq!(paths.len(), 1);
+        assert!(PathBuf::from(&paths[0]).join(format!("{stock}.json")).is_file());
+    }
+
+    #[test]
     fn restricts_remote_downloads_to_configured_origin() {
         let original = origin();
         for url in [

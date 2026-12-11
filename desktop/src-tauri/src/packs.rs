@@ -12,6 +12,11 @@ mod pack_validate;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) fn profile_fixture(id: &str, stock: &str) -> Vec<u8> {
+    tests::profile_zip(id, &format!("files/{stock}.json"), &tests::valid_profile(stock))
+}
+
 use crate::pack_install_job::{self, CancelStatus, InstallJob, InstallProgress};
 use pack_install::{hash_local_archive, install_archive_file};
 pub(crate) use pack_install::install_repository_file;

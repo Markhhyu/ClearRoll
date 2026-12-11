@@ -1,9 +1,9 @@
 # User command line and local agents
 
-Windows builds include `clearroll-cli.cmd` plus `agents/node.exe` and the
-bundled application code. Users do not install Node, npm, Python or Vulkan SDK.
-Enable **Settings → Agents** before use. Access starts off and is checked for
-every tool call, including calls on an already running MCP server.
+Windows installers and portable builds include the native `clearroll-cli.exe`
+console launcher and `clearroll-cli.cmd` alias. Linux packages install
+`clearroll-cli` beside the application. Both launch the bundled engine and use
+the same app data, opt-in settings and workspace lease as the editor.
 
 The Settings page shows the exact command and MCP configuration. “Install
 command” writes the owned wrapper to `~/.local/bin/clearroll.cmd`; it does not
@@ -73,29 +73,20 @@ so the host can resolve each stock without ambiguity.
 
 ## Build and validation
 
-The phased Rust port can be exercised with the development entry
-`clearroll --agent-native schema`, `stocks`, `recipes`, `info FILE`, `get FILE`,
-`preview FILE -o OUT.jpg`, `analyze FILE`, `compare FILE --patch JSON|@FILE|-`,
-`edit FILE --patch JSON|@FILE|-`, `reset FILE`, `process FILE`, `latitude FILE`,
-`place FILE --highlight EV --shadow EV`, `export FILE [--recipe NAME] [--to FOLDER]`
-or `mcp`. This entry advertises all 14 tools.
-The installed wrapper continues to use the reference runtime through the rest of the migration. Regenerate
+The Rust binaries expose all 14 tools. Run `clearroll-cli --mcp` for MCP over
+stdio (`mcp` still works). The desktop binary also accepts `--mcp` when launched
+by an MCP client with stdio pipes. On upgrade, opening ClearRoll refreshes a
+managed shell wrapper that points into the same installation. Replace any
+saved MCP configuration using the current command from Settings > Agents.
+
+Build the Node reference with `npm run build:agent` and run
+`agent/native-parity.py` against `clearroll --agent-native` to compare client
+contracts, sidecars, and rendered files in isolated app data. Regenerate
 `agent/native-contract.json` with `node scripts/gen-native-agent-contract.mjs`
-after changing tool descriptors or edit fields. `agent/native-parity.py`
-compares the two entry points with separate processes and isolated app data.
+after changing tool descriptors, edit fields or built-in export choices.
 
-`npm run build:agent` produces the bundled script without requiring a separately
-installed runtime. `node scripts/build-agent.mjs APP_DIRECTORY --runtime` stages
-the portable runtime, license, exact version and SHA-256 manifest. Packaging
-requires Node **24.23.0**, with the full version-matched upstream license; the
-source bundle itself targets Node 24. The installer staging script includes
-the same `agents` resources. Release builders must retain the runtime manifest
-and `NODE-LICENSE.txt`.
-
-`tsconfig.agent.json`, `agent/schema.test.ts`, and `agent/smoke.py` cover strict
-schema/merge rules, MCP errors, opt-in and live revocation, real sidecars,
-Process/Fit, Unicode JPEG/export paths, retained and missing L1 profile pins,
-source protection and process-death lock recovery. The native smoke requires
-an actual built app and engine. Windows
-RTX testing does not establish Metal pixel parity or Linux package layout;
-those remain separate platform checks.
+For acceptance, use `agent/smoke.py --launcher <installed/clearroll-cli.exe>`
+with the installed app, host and resources directories. The launcher discovers
+the bundled host without environment overrides. The smoke needs a real Vulkan
+device and verifies opt-in, revocation, Unicode paths, L1 pins, source
+protection, output formats, and process-death lock recovery.

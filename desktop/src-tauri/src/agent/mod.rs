@@ -1,5 +1,4 @@
-//! Headless CLI/MCP. The installed launcher uses the existing runtime until
-//! both implementations pass the full compatibility suite.
+//! Headless Rust CLI and MCP over stdio.
 
 mod curve;
 mod develop;
@@ -271,7 +270,7 @@ pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
         println!(
-            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get|analyze|reset|process|latitude FILE | place FILE --highlight EV --shadow EV | preview FILE -o OUT.jpg | compare|edit FILE --patch JSON|@FILE|- | export FILE [--recipe NAME] [--to FOLDER] | mcp"
+            "ClearRoll agent: status | schema | stocks | recipes | info|get|analyze|reset|process|latitude FILE | place FILE --highlight EV --shadow EV | preview FILE -o OUT.jpg | compare|edit FILE --patch JSON|@FILE|- | export FILE [--recipe NAME] [--to FOLDER] | mcp"
         );
         return 0;
     }
@@ -279,7 +278,7 @@ pub fn run(args: Vec<String>) -> i32 {
     let result = (|| {
         let _ = crate::legacy_migration::migrate_default_app_dirs();
         let root = agent_files::data_dir().map_err(Failure::refused)?;
-        if command == "mcp" {
+        if matches!(command, "mcp" | "--mcp") {
             protocol::serve(&root, io::stdin().lock(), io::stdout().lock())
                 .map_err(|err| Failure::failed(err.to_string()))?;
             return Ok(None);
