@@ -28,6 +28,7 @@ add_executable(clearroll-host
     retouch_handlers.cpp
     rpc_router.cpp
     rpc_transport.cpp
+    session_handlers.cpp
     pair_source.cpp
     image_io.cpp
     instant_caption.cpp
