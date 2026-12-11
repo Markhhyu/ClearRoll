@@ -11,8 +11,8 @@ use tauri::AppHandle;
 #[derive(Debug, Default, serde::Deserialize, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenderPreferences {
-    recalculate_effects_after_crop: bool,
-    di_blue_compensation: bool,
+    pub(crate) recalculate_effects_after_crop: bool,
+    pub(crate) di_blue_compensation: bool,
 }
 pub(crate) fn rendering_preferences(root: &Path) -> Result<RenderPreferences, String> {
     let bytes = match fs::read(root.join("Agents/rendering.json")) {

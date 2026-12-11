@@ -1,11 +1,14 @@
 //! Headless CLI/MCP. The installed launcher uses the existing runtime until
 //! both implementations pass the full compatibility suite.
 
+mod frame;
 mod local_recipe;
 mod metadata;
 mod photo;
 mod protocol;
 mod recipe;
+mod render;
+mod wire;
 
 use crate::agent_files;
 use serde_json::{Value, json};
@@ -16,12 +19,13 @@ static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
         .expect("generated agent contract")
 });
 
-const TOOLS: [&str; 5] = [
+const TOOLS: [&str; 6] = [
     "get_schema",
     "list_stocks",
     "list_recipes",
     "describe_image",
     "get_edit",
+    "preview_image",
 ];
 
 #[derive(Debug)]
@@ -116,6 +120,20 @@ struct Workspace<'a> {
     next_local_id: u64,
 }
 
+struct ToolOutput {
+    body: Value,
+    preview: Option<render::Preview>,
+}
+
+impl From<Value> for ToolOutput {
+    fn from(body: Value) -> Self {
+        Self {
+            body,
+            preview: None,
+        }
+    }
+}
+
 impl<'a> Workspace<'a> {
     fn new(root: &'a Path) -> Self {
         Self {
@@ -125,7 +143,7 @@ impl<'a> Workspace<'a> {
         }
     }
 
-    fn call(&mut self, name: &str, args: &Value) -> Result<Value, Failure> {
+    fn call(&mut self, name: &str, args: &Value) -> Result<ToolOutput, Failure> {
         let tool = tool_descriptors()
             .find(|tool| tool["name"] == name)
             .ok_or_else(|| Failure::refused(format!("Unknown tool: {name}")))?;
@@ -136,8 +154,9 @@ impl<'a> Workspace<'a> {
             ));
         }
         let _lease = agent_files::acquire(self.root).map_err(Failure::refused)?;
-        agent_files::rendering_preferences(self.root).map_err(Failure::refused)?;
-        if matches!(name, "describe_image" | "get_edit") {
+        let preferences =
+            agent_files::rendering_preferences(self.root).map_err(Failure::refused)?;
+        if tool["inputSchema"]["properties"].get("path").is_some() {
             let path = photo::absolute_photo(args["path"].as_str().unwrap())?;
             let raw = photo::load_sidecar(self.root, &path);
             let edit = recipe::editable(&raw, &mut self.next_local_id);
@@ -150,20 +169,43 @@ impl<'a> Workspace<'a> {
                 self.photo = None;
             }
             let info = probed?;
-            return Ok(if name == "get_edit" {
-                edit
-            } else {
-                photo::describe(&raw, &edit, &path, info)
-            });
+            return match name {
+                "get_edit" => Ok(edit.into()),
+                "describe_image" => Ok(photo::describe(&raw, &edit, &path, info).into()),
+                "preview_image" => {
+                    let host = self.photo.as_ref().unwrap();
+                    let frame = render::request(
+                        self.root,
+                        &path,
+                        &raw,
+                        &edit,
+                        &info,
+                        &host.hello(),
+                        &preferences,
+                    )?;
+                    let result = render::preview(host, frame, args, &path);
+                    if host.stopped() {
+                        self.photo = None;
+                    }
+                    let preview = result?;
+                    Ok(ToolOutput {
+                        body: json!({"preview": preview.path}),
+                        preview: Some(preview),
+                    })
+                }
+                _ => Err(Failure::refused(format!("Unknown tool: {name}"))),
+            };
         }
-        metadata::call(self.root, name)
+        metadata::call(self.root, name).map(ToolOutput::from)
     }
 }
 
 pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
-        println!("ClearRoll Rust agent: status | schema | stocks | recipes | info|get FILE | mcp");
+        println!(
+            "ClearRoll Rust agent: status | schema | stocks | recipes | info|get FILE | preview FILE -o OUT.jpg | mcp"
+        );
         return 0;
     }
 
@@ -193,14 +235,32 @@ pub fn run(args: Vec<String>) -> i32 {
                 arguments["path"] = json!(path);
                 rest = &rest[1..];
             }
-            if let Some(flag) = rest.first() {
-                return Err(Failure::refused(if rest.len() == 1 {
-                    format!("{flag} requires a value")
-                } else {
-                    format!("Unknown option: {flag}")
-                }));
+            while let Some(flag) = rest.first() {
+                let value = rest
+                    .get(1)
+                    .ok_or_else(|| Failure::refused(format!("{flag} requires a value")))?;
+                match (command, flag.as_str()) {
+                    ("preview", "-o" | "--output") => arguments["output"] = json!(value),
+                    ("preview", "--long-edge") => {
+                        let number = recipe::javascript_number(&json!(value)).ok_or_else(|| {
+                            Failure::refused("Invalid long_edge: expected integer.")
+                        })?;
+                        arguments["long_edge"] = if number.fract() == 0.0 && number >= 0.0 {
+                            json!(number as u64)
+                        } else {
+                            json!(number)
+                        };
+                    }
+                    _ => return Err(Failure::refused(format!("Unknown option: {flag}"))),
+                }
+                rest = &rest[2..];
             }
-            Workspace::new(&root).call(tool["name"].as_str().unwrap(), &arguments)?
+            if command == "preview" && arguments["output"].is_null() {
+                return Err(Failure::refused("preview needs -o OUT.jpg"));
+            }
+            Workspace::new(&root)
+                .call(tool["name"].as_str().unwrap(), &arguments)?
+                .body
         };
         body["ok"] = json!(true);
         Ok(Some(body))
