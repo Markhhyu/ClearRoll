@@ -434,6 +434,8 @@ function LocalAdjustmentsSection() {
                 <>
                   <ScrubSlider label={tz('Mask strength', '蒙版强度')} value={(selected.opacity ?? 1) * 100} range={[0, 100]} snap={5}
                     format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ opacity: v / 100 })} onCommit={commitAdjustments} testId="local-opacity" />
+                  <ScrubSlider label={tz('Clarity', '清晰度')} value={selected.clarity ?? 0} range={[-100, 100]} snap={5} format={signed(0)}
+                    onChange={(v) => update({ clarity: v })} onCommit={commitAdjustments} testId="local-clarity" />
                   <ScrubSlider label={tz('Black & white', '局部黑白')} value={selected.grayscale ?? 0} range={[0, 100]} snap={5}
                     format={(v) => `${Math.round(v)}%`} onChange={(v) => update({ grayscale: v })} onCommit={commitAdjustments} testId="local-grayscale" />
                   {/* The luma window is measured in the shader's own units:

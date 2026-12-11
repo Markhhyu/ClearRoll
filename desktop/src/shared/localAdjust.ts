@@ -72,6 +72,9 @@ export interface LocalAdjustment {
   colorTolerance?: number;
   /** Saturation floor that gates the hue window, 0..1. */
   colorSaturation?: number;
+  /** Local clarity, -100..100 UI units: adds back the detail a blurred copy of
+   *  the frame removed, inside the mask. Part of the PV2 pipeline. */
+  clarity?: number;
   /** Up to four boolean shapes folded into this mask (union/intersect/
    *  subtract). The layer keeps one grade for the combined region. */
   components?: LocalMaskComponent[];
@@ -240,6 +243,7 @@ export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
       ? { colorTolerance: clamp(a.colorTolerance, 0, 180) } : {}),
     ...(typeof a.colorSaturation === 'number' && Number.isFinite(a.colorSaturation)
       ? { colorSaturation: clamp(a.colorSaturation, 0, 1) } : {}),
+    ...(typeof a.clarity === 'number' && Number.isFinite(a.clarity) ? { clarity: clamp(a.clarity, -100, 100) } : {}),
     ...(Array.isArray(a.components) && a.components.length > 0 ? { components: clampComponents(a.components) } : {}),
     ...(a.kind === 'brush' && { strokes: clampBrush(a.strokes) }),
     ...(a.kind === 'subject' && Array.isArray(a.strokes) && a.strokes.length > 0 && { strokes: clampBrush(a.strokes) }),
@@ -294,6 +298,7 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
         ...(typeof o.colorHue === 'number' && Number.isFinite(o.colorHue) && { colorHue: o.colorHue }),
         ...(typeof o.colorTolerance === 'number' && Number.isFinite(o.colorTolerance) && { colorTolerance: o.colorTolerance }),
         ...(typeof o.colorSaturation === 'number' && Number.isFinite(o.colorSaturation) && { colorSaturation: o.colorSaturation }),
+        ...(typeof o.clarity === 'number' && Number.isFinite(o.clarity) && { clarity: o.clarity }),
         ...(Array.isArray(o.components) && o.components.length > 0 && { components: clampComponents(o.components) }),
         ...(kind === 'brush' && { strokes: clampBrush(o.strokes) }),
         ...(kind === 'subject' && Array.isArray(o.strokes) && o.strokes.length > 0 && { strokes: clampBrush(o.strokes) }),

@@ -16,6 +16,7 @@ SLANG_VERSION = "2026.23.1"
 KERNELS = {
     "spk_view_grade_linear": [],
     "spk_view_local_linear": ["-DSPK_LAYER2_LOCAL=1"],
+    "spk_clarity_grid": ["-DSPK_LAYER2_CLARITY=1"],
 }
 WEBGPU_GLSL = {
     "spk_view_geometry_linear": ("spk_view_geometry.comp", ["-DSPK_LINEAR_GEOMETRY=1"]),

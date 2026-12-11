@@ -547,6 +547,15 @@ component uses the same shape record the primary mask uses, so `linear`,
 operator in the high byte of the wire's shape word. `mask_preview` reports the
 combined mask, so the `O` overlay and the render agree.
 
+`clarity` (`-100..100`, PV2 only) adds local contrast inside the mask. The
+renderer builds a blurred luma plane for the frame — a box downsample to at
+most 1024 px on the long edge, then a separable Gaussian with sigma at 0.15 %
+of that grid — and every layer adds `(Y - blur(Y)) * clarity * weight` back,
+scaling all three channels by the luminance ratio so hue is preserved. Because
+sigma is defined in grid pixels, a live viewport and a full export see the same
+neighbourhood. The `spk_clarity_grid` kernel runs the three steps with one
+entry point; the encoded path has no plane and ignores the field.
+
 `render_view` uses ordinary display conversion. `long_edge`
 limits the final cropped result; zero keeps its native dimensions. The print
 cache depends on session, source size and film/print parameters. Grade,

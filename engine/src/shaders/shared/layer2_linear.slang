@@ -14,6 +14,78 @@ uint pixelIndex(uint3 thread)
     return thread.x + thread.y * WorkgroupCount().x * workgroupSize;
 }
 
+#ifdef SPK_LAYER2_CLARITY
+
+// Local clarity needs a blurred luma plane: `Y - blur(Y)` is the detail the
+// slider adds. The plane is built at most 1024 px on the long edge, so the
+// Gaussian is cheap and, because its sigma is defined in *grid* pixels, the
+// result is resolution independent: a preview and a full export see the same
+// neighbourhood.
+//
+// The same entry point runs all three steps so one baked kernel serves Vulkan
+// and WebGPU: mode 0 downsamples the linear print into the grid, mode 1 blurs
+// horizontally, mode 2 vertically.
+[[vk::binding(0, 0)]] StructuredBuffer<float> source;
+[[vk::binding(1, 0)]] StructuredBuffer<uint> frame;
+[[vk::binding(2, 0)]] RWStructuredBuffer<float> outputImage;
+
+// Sigma as a fraction of the grid's long edge: 0.15 % of the picture is a
+// photographic "local contrast" neighbourhood rather than a sharpen.
+static const float claritySigmaFraction = 0.0015;
+static const uint claritySampleTaps = 4;
+
+float gaussianWeight(float offset, float sigma)
+{
+    return exp(-0.5 * (offset / sigma) * (offset / sigma));
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void main(uint3 thread : SV_DispatchThreadID)
+{
+    const uint srcWidth = frame[0], srcHeight = frame[1];
+    const uint dstWidth = frame[2], dstHeight = frame[3];
+    const uint mode = frame[4], radius = frame[5];
+    const float sigma = asfloat(frame[6]);
+    const uint i = pixelIndex(thread);
+    if (i >= dstWidth * dstHeight)
+        return;
+    const uint x = i % dstWidth, y = i / dstWidth;
+    if (mode == 0)
+    {
+        // Stratified 4x4 box inside the source window this grid cell covers.
+        const float spanX = float(srcWidth) / float(dstWidth);
+        const float spanY = float(srcHeight) / float(dstHeight);
+        float total = 0.0;
+        for (uint sy = 0; sy < claritySampleTaps; ++sy)
+        {
+            const uint py = min(srcHeight - 1, uint((float(y) + (float(sy) + 0.5) / float(claritySampleTaps)) * spanY));
+            for (uint sx = 0; sx < claritySampleTaps; ++sx)
+            {
+                const uint px = min(srcWidth - 1, uint((float(x) + (float(sx) + 0.5) / float(claritySampleTaps)) * spanX));
+                const uint at = (py * srcWidth + px) * 3;
+                total += luminance(float3(source[at], source[at + 1], source[at + 2]));
+            }
+        }
+        outputImage[i] = total / float(claritySampleTaps * claritySampleTaps);
+        return;
+    }
+    // Separable Gaussian pass. Mode 1 walks x, mode 2 walks y.
+    float weighted = 0.0, sum = 0.0;
+    for (uint step = 0; step <= radius * 2u; ++step)
+    {
+        const int offset = int(step) - int(radius);
+        const int tx = mode == 1 ? clamp(int(x) + offset, 0, int(dstWidth) - 1) : int(x);
+        const int ty = mode == 2 ? clamp(int(y) + offset, 0, int(dstHeight) - 1) : int(y);
+        const float weight = gaussianWeight(float(offset), max(sigma, 1e-3));
+        weighted += source[uint(ty) * dstWidth + uint(tx)] * weight;
+        sum += weight;
+    }
+    outputImage[i] = sum > 0.0 ? weighted / sum : 0.0;
+}
+
+#else
+
 #ifndef SPK_LAYER2_LOCAL
 [[vk::binding(0, 0)]] StructuredBuffer<float> source;
 [[vk::binding(1, 0)]] StructuredBuffer<float> settings;
@@ -111,6 +183,22 @@ void main(uint3 thread : SV_DispatchThreadID)
 [[vk::binding(1, 0)]] StructuredBuffer<uint> frame;
 [[vk::binding(2, 0)]] StructuredBuffer<float> layers;
 [[vk::binding(3, 0)]] StructuredBuffer<float> masks;
+// Blurred luma plane for local clarity, at most 1024 px on the long edge. An
+// empty grid (frame[3] == 0) means no layer asks for clarity this frame.
+[[vk::binding(4, 0)]] StructuredBuffer<float> clarityGrid;
+
+float sampleClarity(float2 uv, uint width, uint height)
+{
+    const uint2 bound = uint2(width - 1, height - 1);
+    const float2 coord = clamp(uv * float2(width, height) - 0.5, float2(0), float2(bound));
+    const uint2 cell = uint2(coord);
+    const uint2 next = min(cell + uint2(1), bound);
+    const float2 blend = frac(coord);
+    const uint row = cell.y * width;
+    const uint nextRow = next.y * width;
+    return lerp(lerp(clarityGrid[row + cell.x], clarityGrid[row + next.x], blend.x),
+                lerp(clarityGrid[nextRow + cell.x], clarityGrid[nextRow + next.x], blend.x), blend.y);
+}
 // 32 floats describe the mask: its primary shape, its grade, its WP-3C range
 // restrictions. Up to four boolean components follow, each using the 24-float
 // shape record below, so one evaluator serves the primary and every component.
@@ -285,6 +373,24 @@ float3 gradeLocal(float3 rgb, uint base, float weight)
     return rgb;
 }
 
+// Local clarity: add back the detail the Gaussian removed, scaled by the mask
+// weight, and keep the pixel's colour by scaling all three channels with the
+// luminance ratio. Near black the ratio is unstable, so the detail is added
+// equally instead of multiplied.
+float3 applyClarity(float3 rgb, uint base, float weight, float2 uv, uint gridWidth, uint gridHeight)
+{
+    const float clarity = layers[base + 31];
+    if (clarity == 0.0 || gridWidth <= 0 || gridHeight <= 0)
+        return rgb;
+    const float baseLuma = sampleClarity(uv, gridWidth, gridHeight);
+    const float luma = luminance(rgb);
+    const float detail = luma - baseLuma;
+    const float target = luma + detail * clarity * weight;
+    if (luma > 1e-4)
+        return rgb * (target / luma);
+    return rgb + float3((target - luma) / 3.0);
+}
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void main(uint3 thread : SV_DispatchThreadID)
@@ -305,9 +411,11 @@ void main(uint3 thread : SV_DispatchThreadID)
         // Restrictions narrow the visible mask; opacity only scales the grade.
         weight = saturate(weight * rangeWeight(base, rgb) * layers[base + 23]);
         rgb = gradeLocal(rgb, base, weight);
+        rgb = applyClarity(rgb, base, weight, uv, frame[3], frame[4]);
     }
     image[pixel] = rgb.r;
     image[pixel + 1] = rgb.g;
     image[pixel + 2] = rgb.b;
 }
+#endif
 #endif

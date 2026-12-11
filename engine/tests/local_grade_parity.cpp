@@ -87,6 +87,7 @@ std::vector<spk::view::LocalLayer> to_gpu(const std::vector<spkhost::LocalLayer>
         dst.color_hue = float(src.color_hue);
         dst.color_tolerance = float(src.color_tolerance);
         dst.color_saturation = float(src.color_saturation);
+        dst.clarity = float(src.clarity);
         for (const auto& component : src.components) {
             spk::view::LocalComponent target;
             target.combine = uint32_t(component.op);
@@ -218,6 +219,19 @@ int main(int argc, char** argv) {
             l.set("components", std::move(components));
             cases.push_back({"components", l});
         }
+        {
+            // Local clarity needs the blurred luma plane the renderer builds
+            // next to the layer buffer; the fixture exercises both signs.
+            spk::Json l = layer("linear", 0.0);
+            l.set("clarity", spk::Json(70.0));
+            cases.push_back({"clarity +", l});
+            spk::Json negative = layer("radial", 0.0);
+            negative.set("cx", spk::Json(0.5));
+            negative.set("cy", spk::Json(0.5));
+            negative.set("radius", spk::Json(0.6));
+            negative.set("clarity", spk::Json(-45.0));
+            cases.push_back({"clarity -", negative});
+        }
 
         std::string error;
         std::unique_ptr<spk::gpu::Gpu> gpu(spk::gpu::Gpu::create_vulkan(shaders, error));
@@ -237,10 +251,51 @@ int main(int argc, char** argv) {
             require(bool(layer_buf), error);
             const auto mask_buf = gpu->upload(packed.masks.data(), packed.masks.size() * sizeof(float), error);
             require(bool(mask_buf), error);
-            const uint32_t meta[] = {w, h, uint32_t(layers.size())};
+            // Local clarity: replicate the renderer's three clarity dispatches
+            // (downsample, horizontal, vertical). Same constants as
+            // view_process.cpp, so the fixture exercises the real plane.
+            bool want_clarity = false;
+            for (const auto& layer : gpu_layers)
+                if (layer.clarity != 0.0f) want_clarity = true;
+            uint32_t grid_w = 0, grid_h = 0;
+            spk::gpu::BufferRef grid_buf;
+            if (want_clarity) {
+                const uint32_t long_edge = std::max(w, h);
+                const uint32_t grid_long = std::min<uint32_t>(1024u, long_edge);
+                const double grid_scale = double(grid_long) / double(long_edge);
+                grid_w = std::max<uint32_t>(1u, uint32_t(std::lround(double(w) * grid_scale)));
+                grid_h = std::max<uint32_t>(1u, uint32_t(std::lround(double(h) * grid_scale)));
+                const float sigma = std::max(0.75f, 0.0015f * float(grid_long));
+                const uint32_t radius = uint32_t(std::ceil(3.0 * double(sigma)));
+                const size_t plane_bytes = size_t(grid_w) * size_t(grid_h) * sizeof(float);
+                auto plane_a = gpu->alloc(plane_bytes, error);
+                auto plane_b = gpu->alloc(plane_bytes, error);
+                require(bool(plane_a) && bool(plane_b), error);
+                const uint32_t sigma_bits = std::bit_cast<uint32_t>(sigma);
+                const auto run_grid = [&](const spk::gpu::BufferRef& source, const spk::gpu::BufferRef& target,
+                                          uint32_t src_w, uint32_t src_h, uint32_t mode) {
+                    uint32_t gm[] = {src_w, src_h, grid_w, grid_h, mode, radius, sigma_bits, 0u};
+                    require(gpu->dispatch("spk_clarity_grid",
+                                          {spk::gpu::Arg::buf(source), spk::gpu::Arg::inline_bytes(gm, 8),
+                                           spk::gpu::Arg::buf(target)},
+                                          size_t(grid_w) * grid_h, error) &&
+                                gpu->node_barrier(error), error);
+                };
+                run_grid(image, plane_a, w, h, 0);
+                run_grid(plane_a, plane_b, grid_w, grid_h, 1);
+                run_grid(plane_b, plane_a, grid_w, grid_h, 2);
+                grid_buf = plane_a;
+            }
+            if (!grid_buf) {
+                const float empty = 0.0f;
+                grid_buf = gpu->upload(&empty, sizeof(empty), error);
+                require(bool(grid_buf), error);
+            }
+            const uint32_t meta[] = {w, h, uint32_t(layers.size()), grid_w, grid_h};
             require(gpu->dispatch("spk_view_local_linear",
-                                  {spk::gpu::Arg::buf(image), spk::gpu::Arg::inline_bytes(meta, 3),
-                                   spk::gpu::Arg::buf(layer_buf), spk::gpu::Arg::buf(mask_buf)},
+                                  {spk::gpu::Arg::buf(image), spk::gpu::Arg::inline_bytes(meta, 5),
+                                   spk::gpu::Arg::buf(layer_buf), spk::gpu::Arg::buf(mask_buf),
+                                   spk::gpu::Arg::buf(grid_buf)},
                                   size_t(w) * h, error) &&
                         gpu->node_barrier(error), error);
             std::vector<float> from_gpu(pixels_in.size());

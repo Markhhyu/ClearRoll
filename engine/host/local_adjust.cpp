@@ -518,6 +518,7 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
         dst.color_hue = float(src.color_hue);
         dst.color_tolerance = float(src.color_tolerance);
         dst.color_saturation = float(src.color_saturation);
+        dst.clarity = float(src.clarity);
         if (src.kind == 2) {
             if (src.strokes.empty()) {
                 dst.mask_w = subject.w;
@@ -699,6 +700,7 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
         layer.color_hue = number_field(raw, "colorHue", 0.0, 0.0, 360.0, error, name.c_str());
         layer.color_tolerance = number_field(raw, "colorTolerance", 0.0, 0.0, 180.0, error, name.c_str());
         layer.color_saturation = number_field(raw, "colorSaturation", 0.0, 0.0, 1.0, error, name.c_str());
+        layer.clarity = number_field(raw, "clarity", 0.0, -100.0, 100.0, error, name.c_str()) / 100.0;
         // Boolean components: `op` folds a second shape into this mask (1
         // union, 2 intersect, 3 subtract). The layer keeps one grade.
         if (raw.has("components") && !raw.at("components").is_null()) {
@@ -789,6 +791,109 @@ std::vector<uint8_t> mask_coverage(const LocalLayer& layer, uint32_t w, uint32_t
     return coverage;
 }
 
+// Mirrors spk_clarity_grid in the single-source shader: a box downsample of the
+// linear print into a grid at most 1024 px on the long edge, then a separable
+// Gaussian whose sigma is a fraction of the *grid* (0.15 % of its long edge), so
+// a preview and a full export see the same neighbourhood.
+struct ClarityGrid {
+    uint32_t w = 0, h = 0;
+    std::vector<float> data;
+
+    // Bilinear sample in normalised frame coordinates, matching sampleMask().
+    double sample(double nx, double ny) const {
+        if (w == 0 || h == 0 || data.empty()) return 0.0;
+        const double bx = double(w - 1), by = double(h - 1);
+        const double cx = std::clamp(nx * double(w) - 0.5, 0.0, bx);
+        const double cy = std::clamp(ny * double(h) - 0.5, 0.0, by);
+        const uint32_t x0 = uint32_t(cx), y0 = uint32_t(cy);
+        const uint32_t x1 = std::min<uint32_t>(x0 + 1, w - 1), y1 = std::min<uint32_t>(y0 + 1, h - 1);
+        const double fx = cx - double(x0), fy = cy - double(y0);
+        const auto at = [&](uint32_t x, uint32_t y) { return double(data[size_t(y) * w + x]); };
+        return (at(x0, y0) * (1 - fx) + at(x1, y0) * fx) * (1 - fy) +
+               (at(x0, y1) * (1 - fx) + at(x1, y1) * fx) * fy;
+    }
+};
+
+ClarityGrid build_clarity_grid(const float* rgb, uint32_t w, uint32_t h) {
+    ClarityGrid grid;
+    if (rgb == nullptr || w == 0 || h == 0) return grid;
+    const uint32_t long_edge = std::max(w, h);
+    const uint32_t grid_long = std::min<uint32_t>(1024u, long_edge);
+    const double scale = double(grid_long) / double(long_edge);
+    grid.w = std::max(1u, uint32_t(std::lround(double(w) * scale)));
+    grid.h = std::max(1u, uint32_t(std::lround(double(h) * scale)));
+    const double sigma = std::max(0.75, 0.0015 * double(grid_long));
+    const uint32_t radius = uint32_t(std::ceil(3.0 * sigma));
+    // Pass 0: stratified 4x4 box of the source window each grid cell covers.
+    constexpr uint32_t taps = 4;
+    const double span_x = double(w) / double(grid.w);
+    const double span_y = double(h) / double(grid.h);
+    std::vector<float> plane(size_t(grid.w) * grid.h);
+    for (uint32_t y = 0; y < grid.h; ++y) {
+        for (uint32_t x = 0; x < grid.w; ++x) {
+            double total = 0.0;
+            for (uint32_t sy = 0; sy < taps; ++sy) {
+                const uint32_t py = std::min(h - 1, uint32_t((double(y) + (double(sy) + 0.5) / taps) * span_y));
+                for (uint32_t sx = 0; sx < taps; ++sx) {
+                    const uint32_t px = std::min(w - 1, uint32_t((double(x) + (double(sx) + 0.5) / taps) * span_x));
+                    const float* p = rgb + (size_t(py) * w + px) * 3;
+                    total += prophoto_y(double(p[0]), double(p[1]), double(p[2]));
+                }
+            }
+            plane[size_t(y) * grid.w + x] = float(total / double(taps * taps));
+        }
+    }
+    // Passes 1 and 2: separable Gaussian with edge clamping and a normalised
+    // weight sum, exactly like the shader.
+    std::vector<double> weights(size_t(radius) * 2 + 1);
+    double sum = 0.0;
+    for (uint32_t i = 0; i <= radius * 2; ++i) {
+        const double offset = double(int(i) - int(radius));
+        weights[i] = std::exp(-0.5 * (offset / sigma) * (offset / sigma));
+        sum += weights[i];
+    }
+    for (double& weight : weights) weight /= sum;
+    std::vector<float> horizontal(plane.size());
+    for (uint32_t y = 0; y < grid.h; ++y) {
+        for (uint32_t x = 0; x < grid.w; ++x) {
+            double acc = 0.0;
+            for (uint32_t i = 0; i <= radius * 2; ++i) {
+                const int tx = std::clamp(int(x) + int(i) - int(radius), 0, int(grid.w) - 1);
+                acc += double(plane[size_t(y) * grid.w + uint32_t(tx)]) * weights[i];
+            }
+            horizontal[size_t(y) * grid.w + x] = float(acc);
+        }
+    }
+    grid.data.resize(plane.size());
+    for (uint32_t y = 0; y < grid.h; ++y) {
+        for (uint32_t x = 0; x < grid.w; ++x) {
+            double acc = 0.0;
+            for (uint32_t i = 0; i <= radius * 2; ++i) {
+                const int ty = std::clamp(int(y) + int(i) - int(radius), 0, int(grid.h) - 1);
+                acc += double(horizontal[size_t(uint32_t(ty)) * grid.w + x]) * weights[i];
+            }
+            grid.data[size_t(y) * grid.w + x] = float(acc);
+        }
+    }
+    return grid;
+}
+
+// The shader's applyClarity: add the detail the blur removed, scaled by the
+// layer's clarity and its mask weight, keeping the pixel's chroma by scaling all
+// channels with the luminance ratio (an additive fallback near black).
+void apply_clarity(float* rgb, double clarity, double weight, double base_luma, bool linear) {
+    if (!linear || clarity == 0.0) return;
+    const double y = prophoto_y(double(rgb[0]), double(rgb[1]), double(rgb[2]));
+    const double target = y + (y - base_luma) * clarity * weight;
+    if (y > 1e-4) {
+        const double ratio = target / y;
+        for (int c = 0; c < 3; ++c) rgb[c] = float(double(rgb[c]) * ratio);
+    } else {
+        const double add = (target - y) / 3.0;
+        for (int c = 0; c < 3; ++c) rgb[c] = float(double(rgb[c]) + add);
+    }
+}
+
 void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
                         const std::string& mask_key, const SubjectSource* source, LocalGradeTiming* timing,
                         bool linear) {
@@ -824,6 +929,16 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
     const auto graded = std::chrono::steady_clock::now();
     if (timing) timing->mask_ms = std::chrono::duration<double, std::milli>(graded - started).count();
     const bool precise = local_grade_is_double();
+    // One blurred luma plane per frame, built from the ungraded pixels the way
+    // the engine's spk_clarity_grid pass does.
+    ClarityGrid clarity;
+    if (linear) {
+        for (const LocalLayer& layer : layers)
+            if (layer.enabled && layer.clarity != 0.0) {
+                clarity = build_clarity_grid(rgb, w, h);
+                break;
+            }
+    }
     // One row range per thread. Pixels do not read their neighbours, and each
     // layer still runs in order on its own pixel, so the bytes match the
     // single-threaded loop. The mask grids above are finished before any grade
@@ -844,6 +959,11 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
                     const double weight = prepared_mask_weight(layer, subject, brush_masks[li], component_masks[li], x, y, w, h) * strength;
                     if (precise) grade_pixel<double>(pixel, layer, weight, linear);
                     else grade_pixel<float>(pixel, layer, float(weight), linear);
+                    if (layer.clarity != 0.0 && clarity.w > 0) {
+                        const double nx = (double(x) + 0.5) / double(w);
+                        const double ny = (double(y) + 0.5) / double(h);
+                        apply_clarity(pixel, layer.clarity, weight, clarity.sample(nx, ny), linear);
+                    }
                 }
             }
         }

@@ -177,6 +177,17 @@ node desktop/scripts/live-verify.mjs --suite layer2-spike ...
 
 `layer2-spike` 套件会在真实 WebView2 上比对 Vulkan 与 WebGPU 的浮点输出，沿用同一个 `1e-4` 门限。
 
+### WP-3C 布尔蒙版与局部清晰度
+
+布尔组件与清晰度都只存在于 PV2 的 128 float 层布局里；PV1 保持 24 float 旧布局、旧内核与旧像素。
+
+```powershell
+ctest --test-dir build/windows -R "spk_local_grade_parity|spk_host_local_adjust" --output-on-failure
+python engine/tools/bake_layer2.py --slangc <slangc 路径> --check
+```
+
+`spk_local_grade_parity` 的八组夹具覆盖不透明度、亮度/颜色窗口、局部黑白、布尔组件（并/交/差）、清晰度 ±，全部 `< 1e-4`（实测最差 `1.07e-6`）。`spk_host_local_adjust` 另外断言：并/交/差在左中右三点的权重、组件上限 4 个、清晰度 +100% 把一像素棋盘的反差从 0.200 抬到 0.397、−100% 压到 0.003、蒙版外逐位不变。改了 `layer2_linear.slang` 必须重烘焙；`spk_clarity_grid`、`spk_view_local_linear` 与 `spk_view_grade_linear` 都来自同一份源。
+
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
 

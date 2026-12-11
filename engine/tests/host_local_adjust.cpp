@@ -553,6 +553,51 @@ void test_boolean_components() {
               << overlap_weight("subtract", 1) << "\n";
 }
 
+// Local clarity adds back the detail a blurred copy removed, inside the mask
+// and scaled by its weight. The plane is built from the frame, so the test uses
+// a one-pixel checkerboard the Gaussian flattens.
+void test_clarity() {
+    const uint32_t w = 32, h = 16;
+    Image img = make_flat(w, h, 0.18, 0.18, 0.18);
+    // Detail only on the right half; the mask selects the same half, so the left
+    // half has to stay exactly at mid grey.
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = w / 2; x < w; ++x) {
+            const double value = ((x + y) & 1u) ? 0.30 : 0.10;
+            float* p = &img.rgb[(size_t(y) * w + x) * 3];
+            p[0] = p[1] = p[2] = float(value);
+        }
+    const auto layer = [](double clarity) {
+        spk::Json l = make_layer("linear", false, 0.02, 0.0);
+        l.set("x0", spk::Json(0.5));
+        l.set("y0", spk::Json(0.0));
+        l.set("x1", spk::Json(0.5));
+        l.set("y1", spk::Json(0.0));
+        l.set("clarity", spk::Json(clarity));
+        return l;
+    };
+    // Contrast between two neighbours on the checkerboard row.
+    const auto contrast = [&](const std::vector<float>& out) {
+        const size_t row = size_t(8) * w;
+        return std::abs(double(out[(row + 20) * 3]) - double(out[(row + 21) * 3]));
+    };
+    const auto left = [&](const std::vector<float>& out) {
+        return double(out[(size_t(8) * w + 4) * 3]);
+    };
+    const double base = contrast(img.rgb);
+    const std::vector<float> boosted = graded_linear(img, parse_layers(make_adjustments(layer(100.0))));
+    const std::vector<float> softened = graded_linear(img, parse_layers(make_adjustments(layer(-100.0))));
+    require(contrast(boosted) > base * 1.2, "positive clarity adds local contrast inside the mask");
+    require(contrast(softened) < base * 0.8, "negative clarity removes local contrast inside the mask");
+    require(left(boosted) == left(img.rgb) && left(softened) == left(img.rgb),
+            "clarity leaves the pixels outside the mask alone");
+    // The encoded path has no clarity plane; the field must not leak into PV1.
+    require(graded(img, parse_layers(make_adjustments(layer(100.0)))) == img.rgb,
+            "the encoded path ignores local clarity");
+    std::cout << "clarity: base " << base << ", +100 " << contrast(boosted) << ", -100 " << contrast(softened)
+              << "\n";
+}
+
 void test_determinism() {
     const Image img = make_scene(512, 384);
     const spkhost::SubjectMask first = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h);
@@ -964,6 +1009,7 @@ int main() {
         test_range_and_monochrome();
         test_layer_visibility();
         test_boolean_components();
+        test_clarity();
         test_determinism();
         test_resolution_independence();
         test_fallbacks();

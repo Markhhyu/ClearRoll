@@ -204,7 +204,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
         file(READ "${layer2_source}" layer2_text)
         string(REPLACE "\r\n" "\n" layer2_text "${layer2_text}")
         string(SHA256 layer2_hash "${layer2_text}")
-        foreach(layer2_kernel IN ITEMS spk_view_grade_linear spk_view_local_linear)
+        foreach(layer2_kernel IN ITEMS spk_view_grade_linear spk_view_local_linear spk_clarity_grid)
             set(layer2_glsl "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/vulkan/${layer2_kernel}.comp")
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${layer2_source}" "${layer2_glsl}")
             file(STRINGS "${layer2_glsl}" layer2_header LIMIT_COUNT 3)
@@ -221,7 +221,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_print_exposure spk_cam16ucs_compress
             spk_cctf_encode_matrix spk_to_rgba16
             spk_view_grade spk_view_grade_float spk_view_grade_di spk_view_geometry spk_view_pack spk_view_cam16 spk_view_pair spk_view_local_adjust
-            spk_view_grade_linear spk_view_geometry_linear spk_view_local_linear
+            spk_view_grade_linear spk_view_geometry_linear spk_view_local_linear spk_clarity_grid
             spk_grain_layers spk_grain_layer_one spk_grain_layer_delta spk_grain_boolean_disc spk_grain_simple spk_print_grain
             spk_lognormal_field spk_rng_probe spk_mul spk_glare_add spk_saunderson spk_reciprocity
             spk_reduce_max spk_boost spk_highlight_headroom spk_bw_correct spk_edr spk_cctf_decode
