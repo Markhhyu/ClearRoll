@@ -297,9 +297,14 @@ WebGPU storage binding. [WebGPU resource limits](https://www.w3.org/TR/webgpu/#d
 output dimensions, geometry steps in execution order, and the native target
 matrix and CAM16-UCS parameters for sRGB or Display P3. The binary payload
 contains the little-endian float32 `C_max` table, then packed local layers
-with 24 four-byte words per layer, then mask planes. `cmax_bytes`, `layer_bytes`
+with 128 four-byte words per PV2 layer, then mask planes. `cmax_bytes`, `layer_bytes`
 and `mask_bytes` delimit the sections. The native view and the viewport plan
-share geometry rounding and mask preparation.
+share geometry rounding and mask preparation. A pure downscale step may
+include `resize_filter: "mitchell"`. When that field is absent, clients apply
+the existing geometry kernel. Mitchell–Netravali is used for preview size
+limits, while Lanczos3 serves file size limits in `export_frame` and
+`render_proof`. A smaller proof thumbnail keeps bilinear interpolation of the quantized file samples.
+Native-size outputs skip the resize passes.
 
 #### Per-frame film bypass (`no_film`, 2026-10-28)
 

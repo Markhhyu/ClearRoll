@@ -4,6 +4,8 @@ import type { LinearPreviewInput, LinearSize as Size } from '@shared/linearViewp
 import gamutShader from './shaders/spk_view_gamut_linear.wgsl?raw';
 import clarityShader from './shaders/spk_clarity_grid.wgsl?raw';
 import geometryShader from './shaders/spk_view_geometry_linear.wgsl?raw';
+import resizeShader from './shaders/spk_view_resize.wgsl?raw';
+import { previewResizeTaps } from './previewResize';
 import gradeShader from './shaders/spk_view_grade_linear.wgsl?raw';
 import localShader from './shaders/spk_view_local_linear.wgsl?raw';
 import {
@@ -107,7 +109,24 @@ export class LinearPreview {
       });
       let index = 0;
       let previous: Size = input;
+      const resize = (size: Size, horizontal: boolean) => {
+        const sourceSize = horizontal ? previous.width : previous.height;
+        const targetSize = horizontal ? size.width : size.height;
+        if (sourceSize === targetSize) return;
+        const taps = previewResizeTaps(sourceSize, targetSize);
+        dispatch(resizeShader, size, {
+          0: scratch[index]!, 1: uints([previous.width, size.width, size.height, +horizontal]),
+          2: buffer(taps.ranges), 3: buffer(taps.weights), 4: scratch[1 - index]!,
+        });
+        index = 1 - index;
+        previous = size;
+      };
       for (const step of input.geometry) {
+        if (step.resize_filter === 'mitchell') {
+          resize({ width: step.width, height: previous.height }, true);
+          resize(step, false);
+          continue;
+        }
         dispatch(geometryShader, step, {
           0: scratch[index]!, 1: floats(step.parameters),
           2: uints([previous.width, previous.height, step.width, step.height, step.turns, step.flips]),

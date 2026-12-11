@@ -14,6 +14,7 @@ spk::view::Request view_request(const HostContext& host, const Json& p, bool exp
     spk::view::Request r;
     r.process_version = host.request_process_version(p, fallback);
     r.tier = exporting ? "full" : optional_string(p, "tier", "live");
+    if (exporting) r.resize_filter = spk::view::ResizeFilter::Lanczos3;
     if (r.tier != "live" && r.tier != "preview" && r.tier != "full")
         throw HostError{"bad_request", "tier must be live, preview or full"};
     if (p.has("adjustments") && !p.at("adjustments").is_object()) throw HostError{"bad_request", "adjustments must be an object"};

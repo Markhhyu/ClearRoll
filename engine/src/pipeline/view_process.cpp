@@ -1,4 +1,5 @@
 #include "view_process.hpp"
+#include "view_resize.hpp"
 #include "params_schema_generated.hpp"
 #include <algorithm>
 #include <array>
@@ -97,7 +98,7 @@ GeometryPlan prepare_geometry(uint32_t width, uint32_t height, const Request& re
         const float aspect = float(plan.height) / plan.width;
         plan.width = std::max(1u, uint32_t(std::lround(plan.width * scale)));
         plan.height = std::max(1u, uint32_t(std::lround(plan.height * scale)));
-        plan.steps.push_back({plan.width, plan.height, 0, 0, {.5f, .5f, 1, 1, 1, 0, aspect}});
+        plan.steps.push_back({plan.width, plan.height, 0, 0, {.5f, .5f, 1, 1, 1, 0, aspect}, true});
     }
     return plan;
 }
@@ -239,8 +240,11 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             // table only after the dispatch that uses them has completed.
         }
         for (const auto& step : geometry.steps) {
-            if (!resample(gpu, current, step.width, step.height, step.parameters.data(),
-                          step.turns, step.flips, working_linear, error)) return false;
+            const bool ok = step.resize
+                ? resize_view(gpu, current, step.width, step.height, req.resize_filter, error)
+                : resample(gpu, current, step.width, step.height, step.parameters.data(),
+                           step.turns, step.flips, working_linear, error);
+            if (!ok) return false;
         }
         auto stats=gpu->alloc_zeroed(12,error);if(!stats)return false;
         uint32_t encode_mode=4;

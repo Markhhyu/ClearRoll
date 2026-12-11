@@ -372,7 +372,7 @@ export interface LinearViewPlanResult {
   width: number;
   height: number;
   generation: number;
-  geometry: Array<{ width: number; height: number; turns: number; flips: number; parameters: number[] }>;
+  geometry: Array<{ width: number; height: number; turns: number; flips: number; parameters: number[]; resize_filter?: 'mitchell' }>;
   transform: {
     target_cctf_mode: 0;
     target_color_space: 'sRGB' | 'Display P3';

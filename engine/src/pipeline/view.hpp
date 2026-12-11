@@ -61,7 +61,10 @@ struct LocalLayer {
     std::vector<float> mask_data;
     std::vector<LocalComponent> components;
 };
+enum class ResizeFilter { Mitchell, Lanczos3 };
+
 struct Request {
+    ResizeFilter resize_filter = ResizeFilter::Mitchell;
     ProcessVersion process_version = ProcessVersion::Encoded;
     std::string tier = "full";
     Json adjustments = Json::object();

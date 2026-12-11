@@ -1,0 +1,28 @@
+#version 450
+
+// One separable RGB32F pass. Each output coordinate reuses a normalized tap
+// list across the perpendicular axis, without per-pixel sinc evaluation.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Source { float source[]; };
+layout(set = 0, binding = 1, std430) readonly buffer Shape { uint source_width; uint width; uint height; uint horizontal; };
+layout(set = 0, binding = 2, std430) readonly buffer Ranges { uint ranges[]; };
+layout(set = 0, binding = 3, std430) readonly buffer Weights { float weights[]; };
+layout(set = 0, binding = 4, std430) writeonly buffer Target { float target[]; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+    if (i >= width * height) return;
+    uint x = i % width, y = i / width;
+    bool along_x = horizontal != 0u;
+    uint range = 3u * (along_x ? x : y);
+    uint first = ranges[range], offset = ranges[range + 1u], count = ranges[range + 2u];
+    uint at = 3u * (along_x ? y * source_width + first : first * source_width + x);
+    uint stride = along_x ? 3u : 3u * source_width;
+    vec3 color = vec3(0.0);
+    for (uint tap = 0u; tap < count; ++tap, at += stride) {
+        color += weights[offset + tap] * vec3(source[at], source[at + 1u], source[at + 2u]);
+    }
+    target[3u * i] = color.x;
+    target[3u * i + 1u] = color.y;
+    target[3u * i + 2u] = color.z;
+}
