@@ -190,7 +190,7 @@ fn windows_file_identity(image: &Path) -> Option<(String, String)> {
     Some((format!("{:016x}", info.volume_serial_number), id))
 }
 
-fn source_matches(a: &Value, b: &Value) -> bool {
+pub(crate) fn source_matches(a: &Value, b: &Value) -> bool {
     let keys = if b.get("windowsFileID").is_some() {
         ["windowsFileID", "windowsVolumeID", "size"]
     } else {

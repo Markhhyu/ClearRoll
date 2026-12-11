@@ -1,0 +1,386 @@
+use super::{
+    Failure, ToolOutput, develop, export_effects, metadata, photo, render, save::PhotoTask, wire,
+};
+use crate::{agent_files, files};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+pub(super) fn run(
+    task: &PhotoTask<'_>,
+    raw: &Value,
+    edit: &Value,
+    args: &Value,
+) -> Result<ToolOutput, Failure> {
+    let recipes = metadata::decode_recipes(&agent_files::saved_recipes(task.root));
+    let selected = if let Some(name) = args["recipe"].as_str() {
+        recipes.iter().find(|recipe| recipe["name"] == name)
+    } else {
+        recipes.first()
+    };
+    let recipe = selected.ok_or_else(|| Failure::refused("No export recipe with that name"))?;
+    let di = recipe["format"] == "di";
+    if di && edit["noFilm"] == true {
+        return Err(Failure::failed(
+            "Enable film simulation before exporting a Digital Intermediate.",
+        ));
+    }
+
+    let prepared = task.prepare(raw, edit)?;
+    let hello = task.host.hello();
+    let params = prepared.params;
+    let development = prepared.request;
+    let mut request = development.clone();
+    let pair = request["pair"].clone();
+    let pair_paths: Vec<PathBuf> = ["left", "right"]
+        .into_iter()
+        .filter_map(|side| pair[side]["path"].as_str().map(PathBuf::from))
+        .collect();
+    let primary = if pair.is_null() {
+        &task.info["metadata"]
+    } else {
+        &task.info["pair_info"]["left"]["metadata"]
+    };
+    let catalog = metadata::stock_catalog(task.root)?;
+    let stock_name = |key: &str| -> &str {
+        let id = params[key].as_str().unwrap_or_default();
+        render::stock(&catalog, &params[key], &Value::Null)["name"]
+            .as_str()
+            .unwrap_or(id)
+    };
+    let date_taken = if !pair.is_null() {
+        primary["datetime_original"]
+            .as_str()
+            .or(task.info["pair_info"]["right"]["metadata"]["datetime_original"].as_str())
+    } else {
+        // For the old agent the active photograph has no separate dateTaken;
+        // captureExportFrames only uses metadata dates for unselected files.
+        None
+    };
+    let (dir, stem) = target(task.path, recipe, args, &params, &stock_name, date_taken)?;
+    let instant = export_effects::instant(
+        recipe,
+        raw,
+        &params["filmStock"],
+        stock_name("filmStock"),
+        primary,
+    )?;
+    let watermark = &recipe["watermark"];
+    if !di
+        && watermark["text"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    {
+        if watermark["font"]
+            .as_str()
+            .is_some_and(|font| font != "sans")
+        {
+            return Err(Failure::failed(
+                "This engine cannot use the selected watermark font. Update the engine or use Sans.",
+            ));
+        }
+        request["watermark"] = watermark.clone();
+    }
+    if let Some(instant) = instant {
+        request["instant_frame"] = instant;
+    }
+    let (format, ext) = match recipe["format"].as_str() {
+        Some("jpeg") => ("jpeg", "jpg"),
+        Some("png") => (
+            if recipe["bitDepth"] == 16 {
+                "png16"
+            } else {
+                "png"
+            },
+            "png",
+        ),
+        _ => (
+            if recipe["bitDepth"] == 8 {
+                "tiff8"
+            } else {
+                "tiff16"
+            },
+            "tif",
+        ),
+    };
+    if !pair_paths.is_empty() && !includes(&hello["methods"], "open_pair") {
+        return Err(Failure::failed(
+            "This engine cannot export half-frame pairs. Update the engine.",
+        ));
+    }
+    if recipe["format"] == "tiff" || di {
+        let compression = recipe["tiffCompression"].as_str().unwrap_or("none");
+        let embeds = recipe["format"] == "tiff" && recipe["embedsPreview"] == true;
+        if (compression != "none" && !includes(&hello["tiff_options"], compression))
+            || (embeds && !includes(&hello["tiff_options"], "preview-page"))
+        {
+            return Err(Failure::failed(
+                "This engine does not support the selected TIFF compression or preview page. Update the engine.",
+            ));
+        }
+        request["tiff_compression"] = json!(compression);
+        if !di {
+            request["embed_preview"] = json!(embeds);
+        }
+    }
+    if di
+        && (!includes(&hello["methods"], "export_cineon")
+            || !wire::capability(&hello, "digital_intermediate"))
+    {
+        return Err(Failure::failed(
+            "This engine cannot export Cineon Digital Intermediate files.",
+        ));
+    }
+    if !di && !includes(&hello["methods"], "export_frame") {
+        return Err(Failure::failed(
+            "This engine does not support complete frame export (export_frame). Update the engine before exporting.",
+        ));
+    }
+    if format == "png16" && !includes(&hello["output_formats"], "png16") {
+        return Err(Failure::failed(
+            "This engine does not support 16-bit PNG. Update the engine or select 8 bit.",
+        ));
+    }
+    if raw["placementNeedsFit"] == true && request["no_film"] != true {
+        let right = params["placementIsRight"] == true;
+        let settings = if pair.is_null() && right {
+            &params["sceneLatitudeOther"]
+        } else {
+            &params["sceneLatitude"]
+        };
+        let mut placement = develop::latitude_request(settings);
+        if !pair.is_null() {
+            placement["region"] = develop::pair_region(&pair, right);
+            if right {
+                request["scene_placement_side"] = json!("right");
+            }
+        }
+        request["scene_placement"] = placement;
+    }
+    if pair_paths.is_empty() {
+        let retouch = export_effects::retouch(&raw["retouch"]);
+        if !retouch.is_empty() {
+            request["retouch"] = json!(retouch);
+        }
+    }
+    let adjustments = request["adjustments"].as_object_mut().unwrap();
+    let local = adjustments
+        .shift_remove("local")
+        .unwrap_or_else(|| json!([]));
+    adjustments.insert("localAdjustments".into(), local);
+    request["format"] = json!(format);
+    request["color_space"] = recipe["colorSpace"].clone();
+    request["long_edge"] = if di {
+        json!(0)
+    } else {
+        recipe["longEdge"].clone()
+    };
+    if format == "jpeg" {
+        request["quality"] = recipe["quality"].clone();
+    }
+    let method = if di { "export_cineon" } else { "export_frame" };
+    render::with_session(task.host, &development, |session| {
+        task.host.request(
+            "render_view",
+            render::view(development.clone(), session, 64),
+        )?;
+        request["session"] = json!(session);
+        write_export(task, request, method, &dir, &stem, ext, &pair_paths, recipe)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_export(
+    task: &PhotoTask<'_>,
+    mut request: Value,
+    method: &str,
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+    pair_paths: &[PathBuf],
+    recipe: &Value,
+) -> Result<ToolOutput, Failure> {
+    fs::create_dir_all(dir).map_err(|err| Failure::failed(err.to_string()))?;
+    let first = dir.join(format!("{stem}.{ext}"));
+    let sources = std::iter::once(task.path)
+        .chain(pair_paths.iter().map(PathBuf::as_path))
+        .map(|path| (path, files::identity(path)))
+        .collect::<Vec<_>>();
+    let policy = recipe["existing"].as_str().unwrap_or("addSuffix");
+    let mut conflicts = 0;
+    let mut number = 1;
+    while number < 10000 {
+        let path = if number == 1 {
+            first.clone()
+        } else {
+            dir.join(format!("{stem}-{number}.{ext}"))
+        };
+        let exists = path.exists();
+        if exists && policy == "skip" {
+            break;
+        }
+        if exists && policy != "overwrite" {
+            number += 1;
+            continue;
+        }
+        let overwrite = exists && policy == "overwrite";
+        if overwrite {
+            let identity = files::identity(&path);
+            let normalized = files::standardized(&path);
+            if sources.iter().any(|(source, prior)| {
+                let a = normalized.to_string_lossy();
+                let b = source.to_string_lossy();
+                a == b
+                    || cfg!(windows) && a.eq_ignore_ascii_case(&b)
+                    || files::source_matches(&identity, prior)
+            }) {
+                return Err(Failure::refused(
+                    "The source photograph cannot be overwritten.",
+                ));
+            }
+        }
+        request["path"] = json!(path);
+        request["overwrite"] = json!(overwrite);
+        match task
+            .host
+            .request_with_timeout(method, request.clone(), Duration::from_secs(1800))
+        {
+            Ok((reply, payload)) => {
+                if !payload.is_empty() {
+                    return Err(Failure::failed(
+                        "export_frame unexpectedly returned image data.",
+                    ));
+                }
+                if !reply["path"].is_string()
+                    || ["width", "height"]
+                        .iter()
+                        .any(|key| reply[key].as_u64().unwrap_or(0) == 0)
+                {
+                    return Err(Failure::failed(
+                        "The engine returned invalid export dimensions.",
+                    ));
+                }
+                return Ok(json!({"files": [reply["path"]], "outcome": {
+                    "kind": "written", "path": reply["path"], "width": reply["width"],
+                    "height": reply["height"], "carriesEdits": method != "export_cineon",
+                }})
+                .into());
+            }
+            Err(err) if !overwrite && conflicts < 8 && destination_exists(&err) => {
+                if policy == "skip" {
+                    break;
+                }
+                conflicts += 1;
+                if policy != "overwrite" {
+                    number += 1;
+                }
+                // For overwrite, retry this same name with the source guard.
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(json!({"files": [], "outcome": {"kind": "skipped", "path": first}}).into())
+}
+
+fn destination_exists(error: &Failure) -> bool {
+    error.code.as_deref() == Some("destination_exists")
+        || (error.code.as_deref() == Some("io_error")
+            && error.message.starts_with("destination exists: "))
+}
+
+fn includes(array: &Value, value: &str) -> bool {
+    array
+        .as_array()
+        .is_some_and(|list| list.iter().any(|item| item == value))
+}
+
+fn stock_token(name: &str) -> String {
+    let name = ["Kodak", "Fujifilm", "Fuji"]
+        .iter()
+        .find_map(|maker| {
+            name.strip_prefix(maker)
+                .filter(|rest| rest.starts_with(char::is_whitespace))
+        })
+        .map_or(name, |rest| {
+            let rest = rest.trim_start();
+            rest.strip_prefix("Professional")
+                .filter(|v| v.starts_with(char::is_whitespace))
+                .map_or(rest, str::trim_start)
+        });
+    name.split_whitespace().collect::<Vec<_>>().join("_")
+}
+
+fn date_stamp(date: Option<&str>) -> String {
+    let local = date
+        .and_then(|date| {
+            DateTime::parse_from_rfc3339(date)
+                .ok()
+                .map(|date| date.with_timezone(&Local).date_naive())
+                .or_else(|| {
+                    NaiveDateTime::parse_from_str(date, "%Y-%m-%dT%H:%M:%S%.f")
+                        .ok()
+                        .map(|date| date.date())
+                })
+                .or_else(|| {
+                    NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                        .ok()
+                        .and_then(|date| date.and_hms_opt(0, 0, 0))
+                        .map(|date| date.and_utc().with_timezone(&Local).date_naive())
+                })
+        })
+        .unwrap_or_else(|| Local::now().date_naive());
+    local.format("%Y-%m-%d").to_string()
+}
+
+fn target<'a>(
+    source: &Path,
+    r: &Value,
+    args: &Value,
+    params: &Value,
+    stock_name: &impl Fn(&str) -> &'a str,
+    date_taken: Option<&str>,
+) -> Result<(PathBuf, String), Failure> {
+    let filename = source.file_name().unwrap_or_default().to_string_lossy();
+    let original = filename
+        .rsplit_once('.')
+        .filter(|(_, ext)| !ext.is_empty())
+        .map_or(filename.as_ref(), |(base, _)| base);
+    let naming = &r["naming"];
+    let tokens = naming["tokens"].as_array().unwrap();
+    let parts = naming["order"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|value| tokens.contains(value))
+        .filter_map(|value| match value.as_str()? {
+            "originalName" => Some(original.to_owned()),
+            "filmStock" => Some(stock_token(stock_name("filmStock"))),
+            "printStock" if params["scanFilm"] == true => Some("Scan".into()),
+            "printStock" => Some(stock_token(stock_name("printStock"))),
+            "date" => Some(date_stamp(date_taken)),
+            _ => None,
+        })
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
+    let name = parts.join(naming["separator"].as_str().unwrap_or("_"));
+    let stem = if name.is_empty() { original } else { &name }.replace(['/', '\\', ':'], "-");
+    let dir = if let Some(folder) = args["folder"].as_str() {
+        photo::absolute(folder)?
+    } else {
+        let dir = if r["folder"]["kind"] == "fixed" {
+            let value = r["folder"]["path"]
+                .as_str()
+                .ok_or_else(|| Failure::failed("Invalid export folder"))?;
+            photo::absolute(value)?
+        } else {
+            source.parent().unwrap_or(Path::new(".")).to_path_buf()
+        };
+        let subfolder = r["subfolder"].as_str().unwrap_or_default().trim();
+        dir.join(subfolder.trim_start_matches(['/', '\\']))
+    };
+    Ok((dir, stem))
+}
