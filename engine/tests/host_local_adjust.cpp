@@ -96,6 +96,22 @@ std::vector<spkhost::LocalLayer> parse_layers(const spk::Json& adjustments) {
     return layers;
 }
 
+// One-point brush stroke in normalised coordinates, shared by the brush and
+// refined-subject cases.
+spk::Json make_stroke(double x, double y, double radius, bool erase) {
+    spk::Json pt = spk::Json::array();
+    pt.push(spk::Json(x));
+    pt.push(spk::Json(y));
+    spk::Json pts = spk::Json::array();
+    pts.push(std::move(pt));
+    spk::Json s = spk::Json::object();
+    s.set("points", std::move(pts));
+    s.set("radius", spk::Json(radius));
+    s.set("feather", spk::Json(0.2));
+    if (erase) s.set("erase", spk::Json(true));
+    return s;
+}
+
 std::vector<float> graded(const Image& img, const std::vector<spkhost::LocalLayer>& layers) {
     std::vector<float> out = img.rgb;
     spkhost::apply_local_layers(out.data(), img.w, img.h, layers);
@@ -240,6 +256,91 @@ void test_subject_scene() {
               << inverted_corner << "\n";
     require(inverted_centre < 0.2, "invert turns the centre into background");
     require(inverted_corner > 0.8, "invert turns the corner into subject");
+}
+
+// The Develop overlay draws `mask_preview`, which must be the very weights the
+// grade uses -- same geometry, same matte, same feather -- quantised once to
+// UNORM8 and nothing else. A second, overlay-only mask model would let the
+// painted region disagree with the graded pixels.
+uint8_t coverage_at(const std::vector<uint8_t>& coverage, uint32_t w, uint32_t h, double nx,
+                    double ny) {
+    const uint32_t x = std::min<uint32_t>(w - 1, uint32_t(nx * double(w)));
+    const uint32_t y = std::min<uint32_t>(h - 1, uint32_t(ny * double(h)));
+    return coverage[size_t(y) * w + x];
+}
+
+void test_mask_coverage() {
+    const Image img = make_scene(512, 384);
+    const uint32_t w = 256, h = 192;
+    const spkhost::SubjectMask subject = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h);
+
+    // Radial: full at the centre, empty in the corner; invert is the complement.
+    const std::vector<spkhost::LocalLayer> radial =
+        parse_layers(make_adjustments(make_layer("radial", false, 0.35, 1.0)));
+    const std::vector<uint8_t> coverage = spkhost::mask_coverage(radial[0], w, h, subject);
+    require(coverage.size() == size_t(w) * h, "coverage is exactly one byte per cell");
+    require(coverage_at(coverage, w, h, 0.5, 0.5) == 255, "radial coverage is full at the centre");
+    require(coverage_at(coverage, w, h, 0.02, 0.02) == 0, "radial coverage is empty in the corner");
+    const std::vector<spkhost::LocalLayer> radial_inverted =
+        parse_layers(make_adjustments(make_layer("radial", true, 0.35, 1.0)));
+    const std::vector<uint8_t> inverted = spkhost::mask_coverage(radial_inverted[0], w, h, subject);
+    require(coverage_at(inverted, w, h, 0.5, 0.5) == 0, "inverted radial is empty at the centre");
+    require(coverage_at(inverted, w, h, 0.02, 0.02) == 255, "inverted radial is full in the corner");
+
+    // Coverage is geometry only: a different exposure must not move a byte.
+    const std::vector<spkhost::LocalLayer> graded_layer =
+        parse_layers(make_adjustments(make_layer("radial", false, 0.35, -2.5)));
+    require(spkhost::mask_coverage(graded_layer[0], w, h, subject) == coverage,
+            "coverage ignores the layer's colour grade");
+
+    // Linear gradient: both plateaus are saturated, so any grid size agrees.
+    spk::Json linear_layer = make_layer("linear", false, 0.35, 1.0);
+    linear_layer.set("x0", spk::Json(0.2));
+    linear_layer.set("y0", spk::Json(0.5));
+    linear_layer.set("x1", spk::Json(0.8));
+    linear_layer.set("y1", spk::Json(0.5));
+    const std::vector<spkhost::LocalLayer> linear = parse_layers(make_adjustments(std::move(linear_layer)));
+    const std::vector<uint8_t> gradient = spkhost::mask_coverage(linear[0], w, h, subject);
+    require(coverage_at(gradient, w, h, 0.95, 0.5) == 255, "linear gradient saturates after its end");
+    require(coverage_at(gradient, w, h, 0.05, 0.5) == 0, "linear gradient saturates before its start");
+    const std::vector<uint8_t> coarse = spkhost::mask_coverage(linear[0], w / 2, h / 2, subject);
+    require(coverage_at(coarse, w / 2, h / 2, 0.95, 0.5) == 255 &&
+                coverage_at(coarse, w / 2, h / 2, 0.05, 0.5) == 0,
+            "linear plateaus are grid-size independent");
+
+    // Brush strokes are defined in normalised coordinates, so the preview and
+    // the full render cover the same image region.
+    spk::Json brush_layer = make_layer("brush", false, 0.35, 1.0);
+    spk::Json strokes = spk::Json::array();
+    strokes.push(make_stroke(0.5, 0.5, 0.1, false));
+    brush_layer.set("strokes", std::move(strokes));
+    const std::vector<spkhost::LocalLayer> brush = parse_layers(make_adjustments(std::move(brush_layer)));
+    const std::vector<uint8_t> painted = spkhost::mask_coverage(brush[0], w, h, subject);
+    require(coverage_at(painted, w, h, 0.5, 0.5) > 250, "a brush stroke covers its centre");
+    require(coverage_at(painted, w, h, 0.95, 0.95) == 0, "a brush stroke leaves the corner empty");
+
+    // Subject/background: the preview reuses the segmented matte, so the head
+    // is covered and the corners are not.
+    const std::vector<spkhost::LocalLayer> person =
+        parse_layers(make_adjustments(make_layer("subject", false, 0.35, 1.0)));
+    const std::vector<uint8_t> matte = spkhost::mask_coverage(person[0], w, h, subject);
+    require(coverage_at(matte, w, h, 0.5, 0.5) > 200, "the matte covers the subject's centre");
+    require(coverage_at(matte, w, h, 0.02, 0.02) < 20, "the matte leaves the corner as background");
+    require(coverage_at(matte, w, h, 0.98, 0.5) < 20, "the matte leaves the side as background");
+    // Background is the same matte inverted, not a second segmentation.
+    const std::vector<spkhost::LocalLayer> background =
+        parse_layers(make_adjustments(make_layer("subject", true, 0.35, 1.0)));
+    const std::vector<uint8_t> outside = spkhost::mask_coverage(background[0], w, h, subject);
+    require(coverage_at(outside, w, h, 0.5, 0.5) < 20, "inverted subject is empty at the centre");
+    require(coverage_at(outside, w, h, 0.02, 0.02) > 200, "inverted subject covers the corner");
+
+    // The preview is a read-only view: repeating it is bit-exact.
+    require(spkhost::mask_coverage(person[0], w, h, subject) == matte,
+            "coverage repeat is bit-exact");
+    std::cout << "mask coverage: radial centre " << int(coverage_at(coverage, w, h, 0.5, 0.5))
+              << ", corner " << int(coverage_at(coverage, w, h, 0.02, 0.02)) << ", subject centre "
+              << int(coverage_at(matte, w, h, 0.5, 0.5)) << ", corner "
+              << int(coverage_at(matte, w, h, 0.02, 0.02)) << "\n";
 }
 
 void test_determinism() {
@@ -568,20 +669,6 @@ void test_model_probability_small_and_multi_subjects() {
 
 void test_subject_brush_refinement() {
     const Image img = make_scene(256, 192);
-    auto make_stroke = [](double x, double y, double radius, bool erase) {
-        spk::Json pt = spk::Json::array();
-        pt.push(spk::Json(x));
-        pt.push(spk::Json(y));
-        spk::Json pts = spk::Json::array();
-        pts.push(std::move(pt));
-        spk::Json s = spk::Json::object();
-        s.set("points", std::move(pts));
-        s.set("radius", spk::Json(radius));
-        s.set("feather", spk::Json(0.2));
-        if (erase) s.set("erase", spk::Json(true));
-        return s;
-    };
-
     // Subject mask: add stroke on top-left background (0.08, 0.08), erase stroke on subject centre (0.5, 0.5).
     spk::Json layer = make_layer("subject", false, 0.05, 1.0);
     spk::Json strokes = spk::Json::array();
@@ -663,6 +750,7 @@ int main() {
         test_subject_scene();
         test_model_probability_small_and_multi_subjects();
         test_subject_brush_refinement();
+        test_mask_coverage();
         test_determinism();
         test_resolution_independence();
         test_fallbacks();

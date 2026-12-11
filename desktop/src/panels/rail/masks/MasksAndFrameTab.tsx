@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { PillMenu, ScrubSlider, Section, ToggleRow, signed, useSectionState } from '../../../controls/controls';
 import { HelpTip } from '../../../controls/HelpTip';
 import { INSTANT_PAPER_GROUPS, instantFrameFamily } from '@shared/instantFrame';
@@ -8,6 +8,9 @@ import {
   commitAdjustments,
   editShapeMask,
   editBrushMask,
+  selectLocalMask,
+  setMaskOverlayMode,
+  toggleMaskOverlay,
   shownAdjustments,
   setAdjustments,
   setFrameBorder,
@@ -65,7 +68,10 @@ function LocalAdjustmentsSection() {
   const canPlace = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && (!s.pair || s.pairLayer === 'film'));
   const { collapsed } = useSectionState('local');
   useEffect(() => () => { editShapeMask(null); editBrushMask(null); }, [collapsed, canPlace]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedId = useSession((s) => s.selectedMaskId);
+  const overlaySupported = useSession((s) => s.hello?.methods?.includes('mask_preview'));
+  const overlay = useSession((s) => s.maskOverlay);
+  const overlayMode = useSession((s) => s.maskOverlayMode);
   const selected = layers.find((l) => l.id === selectedId) ?? layers[0];
 
   const update = (patch: Partial<LocalAdjustment>) => {
@@ -100,7 +106,7 @@ function LocalAdjustmentsSection() {
     // A brand-new subject/background mask has zero grade: keep its initial
     // segmentation on the live tier instead of triggering an extra full render.
     setAdjustments((a) => ({ ...a, local: [...(a.local ?? []), layer] }), kind === 'subject' ? { full: false } : undefined);
-    setSelectedId(layer.id);
+    selectLocalMask(layer.id);
     editShapeMask((kind === 'radial' || kind === 'linear') && canPlace ? layer.id : null);
     editBrushMask(kind === 'brush' && canPlace ? layer.id : null);
   };
@@ -108,7 +114,7 @@ function LocalAdjustmentsSection() {
     setAdjustments((a) => ({ ...a, local: (a.local ?? []).filter((l) => l.id !== id) }));
     if (activeMask === id) editShapeMask(null);
     if (activeBrush === id) editBrushMask(null);
-    if (selectedId === id) setSelectedId(null);
+    if (selectedId === id) selectLocalMask(null);
   };
 
   const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -164,7 +170,7 @@ function LocalAdjustmentsSection() {
                 className={'local-chip' + (layer.id === selected?.id ? ' is-active' : '')}
                 data-testid={'local-layer-' + index}
                 onClick={() => {
-                  setSelectedId(layer.id);
+                  selectLocalMask(layer.id);
                   editShapeMask((layer.kind === 'radial' || layer.kind === 'linear') && canPlace ? layer.id : null);
                   editBrushMask(layer.kind === 'brush' && canPlace ? layer.id : null);
                 }}
@@ -180,6 +186,17 @@ function LocalAdjustmentsSection() {
           </div>
           {selected && (
             <>
+              {overlaySupported && (
+                <div className="local-add-row">
+                  <button type="button" className="btn" data-testid="local-mask-overlay-toggle" aria-pressed={overlay}
+                    disabled={!canPlace} onClick={toggleMaskOverlay} title="O">
+                    {tz('Mask overlay', '蒙版叠加')}
+                  </button>
+                  {overlay && <PillMenu<'red' | 'alpha'> value={overlayMode} onChange={setMaskOverlayMode}
+                    options={[{ value: 'red', label: tz('Red overlay', '红色叠加') }, { value: 'alpha', label: tz('Alpha', '黑白蒙版') }]}
+                    testId="local-mask-overlay-mode" />}
+                </div>
+              )}
               {(selected.kind === 'radial' || selected.kind === 'linear') && canPlace && (
                 <button type="button" className="btn" data-testid="local-place" aria-pressed={activeMask === selected.id}
                   onClick={() => editShapeMask(activeMask === selected.id ? null : selected.id)}>

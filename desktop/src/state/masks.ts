@@ -3,9 +3,14 @@
 export interface MaskState {
   shapeMaskId: string | null;
   brushMaskId?: string | null;
+  selectedMaskId: string | null;
+  maskOverlay: boolean;
+  maskOverlayMode: 'red' | 'alpha';
 }
 
-export const MASK_INITIAL: MaskState = { shapeMaskId: null, brushMaskId: null };
+export const MASK_INITIAL: MaskState = {
+  shapeMaskId: null, brushMaskId: null, selectedMaskId: null, maskOverlay: false, maskOverlayMode: 'red',
+};
 
 interface MaskDeps {
   get(): MaskState;
@@ -14,10 +19,10 @@ interface MaskDeps {
 }
 
 export function createMaskActions({ get, set, selectTool }: MaskDeps) {
-  function edit(kind: keyof MaskState, id: string | null) {
+  function edit(kind: 'shapeMaskId' | 'brushMaskId', id: string | null) {
     if (id) {
       selectTool();
-      set({ ...MASK_INITIAL, [kind]: id, showingOriginal: false, comparing: false });
+      set({ shapeMaskId: null, brushMaskId: null, [kind]: id, selectedMaskId: id, showingOriginal: false, comparing: false });
     } else if (get()[kind]) {
       set({ [kind]: null });
     }

@@ -58,6 +58,10 @@ struct LocalLayer {
 // list (the caller then skips the pass). Malformed layers are a bad request.
 bool parse_local_layers(const spk::Json& adjustments, std::vector<LocalLayer>& out, std::string& error);
 
+// Top-first UNORM8 coverage of one mask, independent of its colour grade.
+std::vector<uint8_t> mask_coverage(const LocalLayer& layer, uint32_t w, uint32_t h,
+                                   const SubjectMask& subject);
+
 // Applies the layers to a w*h*3 linear-light RGB buffer in place.  A non-empty
 // `mask_key` lets the subject matte be reused across renders of the same frame
 // and crop instead of rerunning the segmentation model for every slider move.

@@ -169,6 +169,7 @@ What a file is decoded *to* (the engine develops linear ProPhoto RGB, top row fi
 | `redecode` | `{session, decode}` | as `open` (same `session` id, params kept): decode the session's file again with other decode settings. The engine session is replaced; on failure the old one is untouched (R2) |
 | `close` | `{session}` | `{}` |
 | `render_source` | `{session,display:"srgb"\|"display-p3",long_edge?,generation?}` | `{image,generation,source:"decoded"}` + RGBA8 of the current decoded source; film/grade edits do not affect it |
+| `mask_preview` | `{session, width, height, adjustments: {localAdjustments: [layer]}, geometry?, source_geometry?, process_version?, no_film?}` | `{width,height}` + top-first UNORM8 mask coverage with exactly `width * height` bytes |
 | `pick_neutral` | `{session,x,y,side?:"left"\|"right"}` | `{temperature_k,tint}` from calibrated RAW source, normalized whole-source coordinates and 5×5 patch. Pair requires `side`, rejects gap/edge/other-hole samples, removes that hole's exposure gain, and retains calibration on cache hits. Non-RAW is unsupported. |
 | `set_params` | `{session, delta: {...}}` | `{params, coupler_scale?: 0…1}` (the delta is applied transactionally: on error the session is unchanged; `coupler_scale` follows the rebuild) |
 | `get_params` | `{session}` | `{params}` |
@@ -239,6 +240,8 @@ write failures are `io_error`. The legacy `export_image` method reports an
 occupied destination as `io_error` as before.
 
 #### Render timing (`trace_id`)
+
+`mask_preview` is advertised in `hello.methods`. The caller sizes its coverage grid to the aspect of the rendered frame, with each dimension between 1 and 1024. Subject/background masks use the source geometry and segmentation cache from `render_view`, including refinement strokes. The reply does not include the image's colour grade and is consumed by the Develop overlay only.
 
 `render_view` accepts an optional opaque `trace_id` of up to 64 UTF-8 bytes.
 The reply echoes it and includes `trace_stages_ms` with `film`, `print`,

@@ -17,6 +17,7 @@ import { mockView } from './view.ts';
 import type { Adjustments } from '../src/shared/adjustments.ts';
 import type { Geometry } from '../src/shared/geometry.ts';
 import { GEOMETRY_DEFAULT, outputSize } from '../src/shared/geometry.ts';
+import { decodeLocalAdjustments, maskWeight } from '../src/shared/localAdjust.ts';
 import { decodePair, sourcePairLayout, type HalfFramePair } from '../src/shared/pair.ts';
 import type { PairInfo } from '../src/shared/protocol.ts';
 
@@ -153,7 +154,7 @@ interface Session {
 const METHODS = [
   'hello', 'ping', 'shutdown', 'cancel', 'prefetch', 'params_schema', 'print_lut_catalog', 'memory_report', 'probe', 'thumbnail',
   'open', 'open_pair', 'update_pair', 'redecode', 'close', 'set_params', 'get_params', 'solve', 'render', 'render_view', 'scene_latitude', 'overscan_geometry',
-  'render_source', 'preview_stock_lut', 'progress', 'export_image', 'export_frame', 'export_cineon', 'render_proof', 'export_cube', 'export_di',
+  'render_source', 'mask_preview', 'preview_stock_lut', 'progress', 'export_image', 'export_frame', 'export_cineon', 'render_proof', 'export_cube', 'export_di',
   'configure_ai_models', 'configure_ai_runtime', 'ai_runtime_status', 'ai_unload', 'retouch_apply', 'retouch_sync',
 ];
 
@@ -655,6 +656,23 @@ export class MockHost {
           compression_simulated: false, print_cached: false,
           stats: { pixels: file.width * file.height, moved_fraction: 0, clipped_fraction: 0, outside_fraction: 0 },
           timings_ms: { print: 0, post: 0, readback: 0, total: 0 }, mock: true }, payload: view.data };
+      }
+      case 'mask_preview': {
+        this.session(p);
+        const width = Number(p.width), height = Number(p.height);
+        const layers = decodeLocalAdjustments((p.adjustments as { localAdjustments?: unknown } | undefined)?.localAdjustments);
+        if (layers.length !== 1 || !Number.isInteger(width) || !Number.isInteger(height)
+          || width < 1 || height < 1 || width > 1024 || height > 1024)
+          throw new HostError('bad_request', 'mask_preview requires one layer and dimensions within 1..1024');
+        const layer = layers[0]!;
+        if (layer.kind === 'subject') throw new HostError('unsupported', 'subject preview requires the native host');
+        const coverage = new Uint8Array(width * height);
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            coverage[y * width + x] = Math.round(255 * maskWeight(layer, (x + .5) / width, (y + .5) / height, width / height));
+          }
+        }
+        return { result: { width, height }, payload: coverage };
       }
       case 'render_source': {
         // The decoded source, before film, grade and crop: the synthetic picture without a print.

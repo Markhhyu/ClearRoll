@@ -262,6 +262,32 @@ const { editShapeMask, editBrushMask, clearMaskEditing } = createMaskActions({
 });
 export { editShapeMask, editBrushMask };
 
+export function selectLocalMask(id: string | null) {
+  set({ selectedMaskId: id });
+}
+
+export function toggleMaskOverlay() {
+  const s = get();
+  if (s.hello?.methods?.includes('mask_preview') && s.sidecar.adjustments.local?.length)
+    set({ maskOverlay: !s.maskOverlay });
+}
+
+export function setMaskOverlayMode(mode: MaskState['maskOverlayMode']) {
+  set({ maskOverlayMode: mode });
+}
+
+// Test bridge and panel switch: same gate as the `O` key, so an agent cannot
+// leave the overlay on for a host that has no `mask_preview` or a photo with
+// no local masks.
+export function setMaskOverlay(enabled: boolean) {
+  const s = get();
+  if (!s.hello?.methods?.includes('mask_preview') || !s.sidecar.adjustments.local?.length) {
+    if (enabled) set({ maskOverlay: false });
+    return;
+  }
+  if (s.maskOverlay !== enabled) set({ maskOverlay: enabled });
+}
+
 const {
   setRetouchActive,
   updateRetouchDraft,

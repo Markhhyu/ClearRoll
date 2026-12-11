@@ -291,6 +291,17 @@ double mask_weight(const LocalLayer& layer, uint32_t x, uint32_t y, uint32_t w, 
     return layer.invert ? 1.0 - weight : weight;
 }
 
+double prepared_mask_weight(const LocalLayer& layer, const SubjectMask& subject, const BrushMask& brush,
+                            uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    if (layer.kind != 2 && layer.kind != 3) return mask_weight(layer, x, y, w, h);
+    const double nx = (double(x) + 0.5) / double(w);
+    const double ny = (double(y) + 0.5) / double(h);
+    if (layer.kind == 2)
+        return layer.strokes.empty() ? subject_weight(layer, subject, nx, ny) : double(brush.sample(nx, ny));
+    const double weight = brush.sample(nx, ny);
+    return layer.invert ? 1.0 - weight : weight;
+}
+
 // T is double for the previous path and float for the default. The formulas
 // are the same; only the colour arithmetic narrows. Mask weights stay double
 // and are converted once, at the call.
@@ -527,6 +538,23 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
     return true;
 }
 
+std::vector<uint8_t> mask_coverage(const LocalLayer& layer, uint32_t w, uint32_t h,
+                                   const SubjectMask& subject) {
+    BrushMask brush;
+    if (layer.kind == 3) brush = build_brush_mask(layer, w, h);
+    else if (layer.kind == 2 && !layer.strokes.empty()) brush = build_refined_subject_mask(layer, subject, w, h);
+    std::vector<uint8_t> coverage(size_t(w) * h);
+    parallel_rows(h, local_thread_count(h, w), [&](uint32_t y0, uint32_t y1) {
+        for (uint32_t y = y0; y < y1; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                const double weight = prepared_mask_weight(layer, subject, brush, x, y, w, h);
+                coverage[size_t(y) * w + x] = uint8_t(std::lround(clamp01(weight) * 255.0));
+            }
+        }
+    });
+    return coverage;
+}
+
 void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<LocalLayer>& layers,
                         const std::string& mask_key, const SubjectSource* source, LocalGradeTiming* timing) {
     if (layers.empty() || w == 0 || h == 0) return;
@@ -560,21 +588,7 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
                 float* pixel = row + size_t(x) * 3;
                 for (size_t li = 0; li < layers.size(); ++li) {
                     const LocalLayer& layer = layers[li];
-                    double weight;
-                    if (layer.kind == 2) {
-                        const double nx = (double(x) + 0.5) / double(w);
-                        const double ny = (double(y) + 0.5) / double(h);
-                        weight = layer.strokes.empty()
-                            ? subject_weight(layer, subject, nx, ny)
-                            : double(brush_masks[li].sample(nx, ny));
-                    } else if (layer.kind == 3) {
-                        const double nx = (double(x) + 0.5) / double(w);
-                        const double ny = (double(y) + 0.5) / double(h);
-                        weight = brush_masks[li].sample(nx, ny);
-                        if (layer.invert) weight = 1.0 - weight;
-                    } else {
-                        weight = mask_weight(layer, x, y, w, h);
-                    }
+                    const double weight = prepared_mask_weight(layer, subject, brush_masks[li], x, y, w, h);
                     if (precise) grade_pixel<double>(pixel, layer, weight);
                     else grade_pixel<float>(pixel, layer, float(weight));
                 }
