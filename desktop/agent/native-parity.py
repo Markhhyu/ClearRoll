@@ -13,7 +13,8 @@ from smoke import Lines, png
 
 
 TOOLS = {"schema": "get_schema", "stocks": "list_stocks", "recipes": "list_recipes"}
-MIGRATED = {*TOOLS.values(), "describe_image", "get_edit", "preview_image", "analyze_image", "compare_preview"}
+MIGRATED = {*TOOLS.values(), "describe_image", "get_edit", "preview_image", "analyze_image", "compare_preview",
+            "edit_image", "reset_edit"}
 
 
 def save_json(path, value):
@@ -235,6 +236,48 @@ def run(exe, reference, host, resources, node, raw=None):
                     a, b = both("tools/call", {"name": "compare_preview", "arguments": {**arguments, "patch": invalid}})
                     assert a == b and b["result"]["isError"], (a, b)
                 assert saved_path.read_bytes() == before
+                patch_file = root / "edit.json"
+                save_json(patch_file, {"adjustments": {"exposure": 0.75}, "params": {"filmStock": stock}})
+                for operation, arguments in (("edit", ("--patch", f"@{patch_file}")), ("reset", ())):
+                    answers, recipes = [], []
+                    for runtime in (baseline, native):
+                        saved_path.write_bytes(raw_sidecar)
+                        answers.append(cli(runtime, operation, str(image), *arguments))
+                        recipes.append(json.loads(saved_path.read_bytes()))
+                    equal_fields(*answers)
+                    equal_fields(*recipes, at=f"persisted/{operation}")
+                    assert recipes[1]["futureOption"] == {"keep": True}
+                    if operation == "edit":
+                        assert recipes[1]["packs"]["film"] == stock_pin
+                        assert recipes[1]["adjustments"]["exposure"] == 0.75
+                future = json.loads(raw_sidecar)
+                future["schemaVersion"] = 999
+                save_json(saved_path, future)
+                future_bytes = saved_path.read_bytes()
+                a, b = both("tools/call", {"name": "edit_image", "arguments": {
+                    "path": str(image), "patch": {"adjustments": {"exposure": 0.5}}, "preview": False,
+                }})
+                assert a == b and a["result"]["isError"], (a, b)
+                assert saved_path.read_bytes() == future_bytes
+                with_variants = json.loads(raw_sidecar)
+                with_variants["activeVariantId"] = "active"
+                with_variants["variants"] = [
+                    {"id": "active", "name": "Active", "recipe": {"schemaVersion": 3}},
+                    {"id": "other", "name": "Other", "recipe": {"schemaVersion": 3, "noFilm": True}},
+                ]
+                with_variants["snapshots"] = [{"id": "saved", "variantId": "active",
+                                               "createdAt": "2026-12-11T00:00:00Z", "recipe": {"schemaVersion": 3}}]
+                save_json(saved_path, with_variants)
+                _, revision = both("tools/call", {"name": "get_edit", "arguments": {"path": str(image)}})
+                assert not revision["result"]["isError"]
+                cli(native, "edit", str(image), "--patch", f"@{patch_file}")
+                updated = json.loads(saved_path.read_bytes())
+                assert updated["variants"][0]["recipe"]["adjustments"]["exposure"] == 0.75
+                assert updated["variants"][1] == with_variants["variants"][1]
+                assert updated["snapshots"] == with_variants["snapshots"]
+                changes = json.loads((data / "Agents" / "changed.json").read_bytes())
+                assert str(image) in changes["paths"]
+                saved_path.write_bytes(before)
                 a, b = both("tools/call", {"name": "preview_image", "arguments": {"path": str(image), "long_edge": 64}})
                 assert not a["result"]["isError"] and not b["result"]["isError"], (a, b)
                 assert a["result"]["content"][1] == b["result"]["content"][1]

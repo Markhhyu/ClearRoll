@@ -197,7 +197,12 @@ fn pair_snapshot(path: &Path, info: &Value, print_effects: &Value) -> Result<Val
     Ok(pair)
 }
 
-pub(super) fn request(
+pub(super) struct Prepared {
+    pub(super) request: Value,
+    pub(super) params: Value,
+}
+
+pub(super) fn prepare(
     root: &Path,
     path: &Path,
     raw: &Value,
@@ -205,7 +210,7 @@ pub(super) fn request(
     info: &Value,
     hello: &Value,
     preferences: &RenderPreferences,
-) -> Result<Value, Failure> {
+) -> Result<Prepared, Failure> {
     let version = process_version(raw, hello)?;
     let catalog = metadata::stock_catalog(root)?;
     let roots = profile_roots(root, raw)?;
@@ -260,7 +265,19 @@ pub(super) fn request(
             request["decode"] = decode;
         }
     }
-    Ok(request)
+    Ok(Prepared { request, params: p })
+}
+
+pub(super) fn request(
+    root: &Path,
+    path: &Path,
+    raw: &Value,
+    edit: &Value,
+    info: &Value,
+    hello: &Value,
+    preferences: &RenderPreferences,
+) -> Result<Value, Failure> {
+    Ok(prepare(root, path, raw, edit, info, hello, preferences)?.request)
 }
 
 pub(super) fn preview(

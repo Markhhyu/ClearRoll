@@ -75,10 +75,10 @@ so the host can resolve each stock without ambiguity.
 
 The phased Rust port can be exercised with the development entry
 `clearroll --agent-native schema`, `stocks`, `recipes`, `info FILE`, `get FILE`,
-`preview FILE -o OUT.jpg`, `analyze FILE`, `compare FILE --patch JSON|@FILE|-`
-or `mcp`. This entry advertises the eight migrated tools.
-The installed wrapper continues to
-use the reference runtime through the rest of the migration. Regenerate
+`preview FILE -o OUT.jpg`, `analyze FILE`, `compare FILE --patch JSON|@FILE|-`,
+`edit FILE --patch JSON|@FILE|-`, `reset FILE`,
+or `mcp`. This entry advertises the ten migrated tools.
+The installed wrapper continues to use the reference runtime through the rest of the migration. Regenerate
 `agent/native-contract.json` with `node scripts/gen-native-agent-contract.mjs`
 after changing tool descriptors or edit fields. `agent/native-parity.py`
 compares the two entry points with separate processes and isolated app data.
