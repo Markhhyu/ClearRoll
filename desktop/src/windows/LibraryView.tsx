@@ -17,6 +17,7 @@ import { baseName, platform } from '../platform';
 import { importPreviews, useSession } from '../state/session';
 import { PreviewBuildStatus } from './PreviewBuildStatus';
 import { LibraryReviewPreview } from './LibraryReviewPreview';
+import { LibraryCompareDialog, type LibraryReviewMode } from './LibraryCompareDialog';
 import { settingsStore, useSettings } from '../state/settings';
 import {
   addSelectionToCollection,
@@ -44,6 +45,7 @@ import {
   setFlag,
   setFilters,
   setLibraryOpen,
+  setLibraryReference,
   libraryStore,
   loadVisibleThumbnails,
   setImportOpen,
@@ -471,6 +473,7 @@ export function LibraryView() {
     };
   }, [catalog.entries]);
   const selection = useLibrary((s) => s.selection);
+  const referencePath = useLibrary((s) => s.referencePath);
   const busy = useLibrary((s) => s.busy);
   const progress = useLibrary((s) => s.progress);
   const error = useLibrary((s) => s.error);
@@ -485,6 +488,8 @@ export function LibraryView() {
   const loupeIndex = loupeOpen ? entries.findIndex((entry) => entry.path === selection.at(-1)) : -1;
   const loupeEntry = entries[loupeIndex];
   const loupeButton = useRef<HTMLButtonElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const [reviewMode, setReviewMode] = useState<LibraryReviewMode | null>(null);
 
   // Virtual grid layout metrics: only visible rows + overscan stay mounted in the DOM.
   const [gridMetrics, setGridMetrics] = useState({
@@ -600,10 +605,11 @@ export function LibraryView() {
     void refreshCatalogBrowse();
   }, [catalog, filters, persistedCatalog]);
 
-  const moveSelection = useCallback((delta: number) => {
+  const moveSelection = useCallback((delta: number, skip?: string) => {
     const list = visibleEntries();
     const index = list.findIndex((entry) => entry.path === selection.at(-1));
-    const next = Math.max(0, Math.min(list.length - 1, index < 0 ? 0 : index + delta));
+    let next = Math.max(0, Math.min(list.length - 1, index < 0 ? 0 : index + delta));
+    if (skip && list[next]?.path === skip) next += Math.sign(delta);
     const entry = list[next];
     if (!entry) return;
     selectOnly(entry.path);
@@ -623,6 +629,21 @@ export function LibraryView() {
     setLoupeOpen(true);
   }, [selection, moveSelection]);
 
+  const openReview = useCallback((mode: LibraryReviewMode) => {
+    const list = visibleEntries();
+    if (mode === 'reference') {
+      if (!referencePath || !catalog.entries.some((entry) => entry.path === referencePath)) return;
+      const candidate = list.find((entry) => entry.path === selection.at(-1) && entry.path !== referencePath)
+        ?? list.find((entry) => entry.path !== referencePath);
+      if (!candidate) return;
+      selectOnly(candidate.path);
+    } else {
+      const selectedPaths = new Set(selection);
+      if (list.filter((entry) => selectedPaths.has(entry.path)).length < 2) return;
+    }
+    setReviewMode(mode);
+  }, [catalog.entries, selection, referencePath]);
+
   // Keyboard: arrows move the selection, 1–5 rate, P/X/U flag, Delete removes
   // from the catalog, Enter opens, Esc returns to the editor.
   useEffect(() => {
@@ -630,6 +651,20 @@ export function LibraryView() {
       if (event.defaultPrevented || importOpen || document.querySelector('.library-marks-popup, .library-modal-backdrop')) return;
       const target = event.target as HTMLElement | null;
       if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
+      const key = event.key.toLowerCase();
+      const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+      if (reviewMode) {
+        if (plain && !event.repeat && (reviewMode === 'compare' && key === 'c' || reviewMode === 'survey' && key === 'n')) {
+          event.preventDefault();
+          setReviewMode(null);
+        }
+        return;
+      }
+      if (plain && !loupeOpen && (key === 'c' || key === 'n')) {
+        if (!event.repeat) openReview(key === 'c' ? 'compare' : 'survey');
+        event.preventDefault();
+        return;
+      }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'e') {
         if (!event.repeat) {
           if (loupeOpen) setLoupeOpen(false);
@@ -658,7 +693,7 @@ export function LibraryView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selection, editorHasPhoto, importOpen, columns, loupeOpen, moveSelection, openLoupe]);
+  }, [selection, editorHasPhoto, importOpen, columns, loupeOpen, moveSelection, openLoupe, openReview, reviewMode]);
 
   const doubleClickSet = useRef<string[]>([]);
   const onCellClick = (event: ReactMouseEvent, path: string) => {
@@ -690,6 +725,10 @@ export function LibraryView() {
   };
 
   const total = catalog.entries.length;
+  const reference = referencePath ? catalog.entries.find((entry) => entry.path === referencePath) : undefined;
+  const compareEntries = reviewMode === 'reference'
+    ? [reference, entries.find((entry) => entry.path === selection.at(-1))].filter((entry) => entry !== undefined)
+    : reviewMode ? entries.filter((entry) => selected.has(entry.path)) : [];
   return (
     <div className="library" data-testid="library">
       <div className="library-toolbar">
@@ -698,6 +737,30 @@ export function LibraryView() {
         </button>
         <button ref={loupeButton} type="button" className="library-btn" disabled={!entries.length}
           title="E" onClick={openLoupe} data-testid="library-open-loupe">{tz('Loupe', '放大预览')}</button>
+        <Menu.Root>
+          <Menu.Trigger asChild>
+            <button ref={reviewButton} type="button" className="library-btn" data-testid="library-review-menu">{tz('Review', '审片')}</button>
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Content className="menu library-marks-popup" align="start" sideOffset={4}>
+              <Menu.Item className="menu-item" disabled={selection.length < 2} onSelect={() => openReview('compare')}>
+                {tz('Compare', '并排对比')} <kbd>C</kbd>
+              </Menu.Item>
+              <Menu.Item className="menu-item" disabled={selection.length < 2} onSelect={() => openReview('survey')}>
+                {tz('Survey', '筛选视图')} <kbd>N</kbd>
+              </Menu.Item>
+              <Menu.Separator className="menu-sep" />
+              <Menu.Item className="menu-item" disabled={!selection.length} data-testid="library-review-pin"
+                onSelect={() => setLibraryReference(selection.at(-1) ?? null)}>
+                {tz('Set as reference', '设为参考图')}
+              </Menu.Item>
+              <Menu.Item className="menu-item" data-testid="library-reference-open"
+                disabled={!reference || !entries.some((entry) => entry.path !== referencePath)}
+                onSelect={() => openReview('reference')}>{tz('Reference view', '参考视图')}</Menu.Item>
+              {reference && <Menu.Item className="menu-item" onSelect={() => setLibraryReference(null)}>{tz('Clear reference', '清除参考图')}</Menu.Item>}
+            </Menu.Content>
+          </Menu.Portal>
+        </Menu.Root>
         <input
           className="library-search"
           placeholder={tz('Search name, folder, title or caption', '搜索文件名、文件夹、标题或说明')}
@@ -993,6 +1056,12 @@ export function LibraryView() {
           </Dialog.Content>
         </Dialog.Portal>}
       </Dialog.Root>
+      {reviewMode && (
+        <LibraryCompareDialog key={reviewMode} mode={reviewMode} entries={reviewMode === 'compare' ? compareEntries.slice(0, 2) : compareEntries}
+          onClose={() => setReviewMode(null)} onReturnFocus={() => reviewButton.current?.focus()}
+          onExclude={(path) => { toggleSelection(path); if (compareEntries.length <= 1) setReviewMode(null); }}
+          onMoveCandidate={(delta) => moveSelection(delta, referencePath ?? undefined)} />
+      )}
     </div>
   );
 }
