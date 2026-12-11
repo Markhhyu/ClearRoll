@@ -1,6 +1,7 @@
 //! Narrow file service for the bundled CLI. Shares sidecar identity/migration
 //! with the GUI; it never accepts an arbitrary write destination.
 use crate::files::{self, SidecarStore};
+use crate::packs::{self, PackRefInput};
 use serde_json::{json, Value};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, Write};
@@ -135,6 +136,13 @@ pub fn serve() -> i32 {
             if lease.is_none(){return Err("A workspace operation lease is required".into())}
             match method {
                 "rendering" => serde_json::to_value(rendering_preferences(&root)?).map_err(|e|e.to_string()),
+                "profile_roots" => {
+                    let refs: Vec<PackRefInput> = serde_json::from_value(p["refs"].clone())
+                        .map_err(|e| format!("Invalid profile pack references: {e}"))?;
+                    // A recipe references at most one film and one paper.
+                    if refs.len() > 2 { return Err("At most two profile pack references are allowed".into()); }
+                    Ok(json!(packs::profile_roots(&root.join("Packs"), &refs)?))
+                }
                 "sidecar_load"|"sidecar_save" => {
                     let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
                     if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}

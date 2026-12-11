@@ -150,11 +150,15 @@ pub fn pack_borders(app: AppHandle) -> Result<Vec<Value>, String> {
 #[tauri::command]
 pub fn pack_profile_roots(app: AppHandle, refs: Vec<PackRefInput>) -> Result<Vec<String>, String> {
     let root = packs_root(&app)?;
-    let index = read_index(&root)?;
+    profile_roots(&root, &refs)
+}
+
+pub(crate) fn profile_roots(root: &Path, refs: &[PackRefInput]) -> Result<Vec<String>, String> {
+    let index = read_index(root)?;
     let packs = index["packs"].as_object().ok_or("index.json: packs is not an object")?;
     let mut out = Vec::new();
     for r in refs {
-        let Ok(manifest) = installed_manifest_if_usable(&root, packs, &r.id, &r.version) else { continue; };
+        let Ok(manifest) = installed_manifest_if_usable(root, packs, &r.id, &r.version) else { continue; };
         if text(&manifest, "kind") != Some("profile") { continue; }
         let files = root.join(&r.id).join(&r.version).join("files");
         let dir = if files.join("profiles").is_dir() { files.join("profiles") } else { files };

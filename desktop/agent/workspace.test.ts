@@ -51,6 +51,57 @@ beforeEach(() => {
 });
 
 describe('agent saved display mode', () => {
+  it('uses the exact saved profile version for develop, preview and export', async () => {
+    const pin = { id: 'org.example.stock', version: '1.0.0' };
+    const roots = ['D:/packs/org.example.stock/1.0.0/files'];
+    saved.packs = { film: pin };
+    saved.params.filmStock = 'pack_film';
+    saved.noFilm = false;
+    const previous = fake.call.getMockImplementation()!;
+    fake.call.mockImplementation((method, params) => method === 'profile_roots' ? Promise.resolve(roots) : previous(method, params));
+
+    await workspace().call('preview_image', { path, output: 'D:/out/preview.jpg' });
+    await workspace().call('export_image', { path });
+
+    expect(fake.call).toHaveBeenCalledWith('profile_roots', { refs: [pin] });
+    for (const method of ['open', 'render_view', 'export_frame']) {
+      expect(fake.result.mock.calls.find(([name]) => name === method)?.[1]).toMatchObject({
+        profile_roots: roots, params: { film_stock: 'pack_film' },
+      });
+    }
+    expect(fake.request).toHaveBeenCalledWith('export_frame', expect.objectContaining({ profile_roots: roots }), expect.anything());
+  });
+
+  it('refuses a missing saved profile before opening or writing the frame', async () => {
+    saved.packs = { film: { id: 'org.example.stock', version: '1.0.0' } };
+    saved.params.filmStock = 'pack_film';
+    const previous = fake.call.getMockImplementation()!;
+    fake.call.mockImplementation((method, params) => method === 'profile_roots' ? Promise.resolve([]) : previous(method, params));
+
+    await expect(workspace().call('preview_image', { path, output: 'D:/out/preview.jpg' })).rejects.toThrow(/Pinned content pack unavailable/);
+    expect(fake.result.mock.calls.some(([method]) => method === 'open' || method === 'render_view' || method === 'export_frame')).toBe(false);
+    expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+  });
+
+  it('retains a profile pin during exposure edits and clears it when a built-in replaces the stock', async () => {
+    const pin = { id: 'org.example.stock', version: '1.0.0' };
+    saved.packs = { film: pin };
+    saved.params.filmStock = 'pack_film';
+    const previous = fake.call.getMockImplementation()!;
+    fake.call.mockImplementation((method, params) => method === 'profile_roots'
+      ? Promise.resolve(['D:/packs/org.example.stock/1.0.0/files']) : previous(method, params));
+
+    const w = workspace();
+    await w.call('edit_image', { path, patch: { adjustments: { exposure: 1 } }, preview: false });
+    expect(fake.call.mock.calls.find(([method]) => method === 'sidecar_save')?.[1].value.packs).toEqual({ film: pin });
+
+    fake.call.mockClear();
+    await w.call('edit_image', { path, patch: { params: { filmStock: 'film' } }, preview: false });
+    expect(fake.call.mock.calls.find(([method]) => method === 'sidecar_save')?.[1].value).not.toHaveProperty('packs');
+    expect(fake.result.mock.calls.filter(([method]) => method === 'render_view').at(-1)?.[1]).toMatchObject({ profile_roots: [] });
+    expect(fake.result).toHaveBeenCalledWith('close', { session: 'agent' });
+  });
+
   it('reads capability and carries saved bypass, post grade and photo geometry through develop and preview', async () => {
     const w = workspace(); await w.start(); expect(w.gate.noFilm).toBe(true);
     await w.call('preview_image', { path, output: 'D:/out/preview.jpg' });

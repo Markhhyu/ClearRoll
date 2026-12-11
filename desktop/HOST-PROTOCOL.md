@@ -839,9 +839,13 @@ and `compare_preview`) and the edit schema,
 reuses TypeScript snapshot/wire/export helpers, and uses this native host for
 all image operations. A persistent MCP workspace retains one host/session.
 The app's `--agent-files` mode reuses the native SidecarStore and serves only
-status, access-checked begin/end, sidecar load/save, saved recipe reads, and
-the two pixel-affecting app rendering preferences. Each tool freezes the latter
-once; only a missing preference file permits the shared defaults.
+status, access-checked begin/end, sidecar load/save, saved recipe reads,
+profile-root resolution, and the two pixel-affecting app rendering preferences.
+Each tool freezes the preferences once. Only a missing preference file permits
+the shared defaults. `profile_roots` takes `refs` with up to two `{id, version}`
+entries under an active workspace lease. It resolves usable installed profile
+versions from the same registry as the desktop. Agent image requests carry those
+roots explicitly and refuse a saved pin that the registry cannot resolve.
 An OS lease excludes simultaneous GUI batches/agent operations and dies with
 the owner process. A UI timeout ends only its wait: the native operation keeps
 the lease until its reply or confirmed child exit. Restart kills and reaps the

@@ -61,6 +61,12 @@ unreadable or malformed existing file is an error, never a silent alternate
 render. Partial pairs may be inspected, but image processing requires both
 source holes; pair-hole edits remain in the window.
 
+A photo saved by the desktop with an L1 film or paper pin can be developed,
+analyzed, previewed and exported by both CLI and MCP. The exact installed
+version must be usable, including retained versions behind the active release.
+Missing or disabled pins produce an error before rendering. Select or re-link
+L1 stocks in the desktop stock picker.
+
 ## Build and validation
 
 `npm run build:agent` produces the bundled script without requiring a separately
@@ -73,7 +79,8 @@ and `NODE-LICENSE.txt`.
 
 `tsconfig.agent.json`, `agent/schema.test.ts`, and `agent/smoke.py` cover strict
 schema/merge rules, MCP errors, opt-in and live revocation, real sidecars,
-Process/Fit, Unicode JPEG/export paths, source protection and process-death lock
-recovery. The native smoke requires an actual built app and engine. Windows
+Process/Fit, Unicode JPEG/export paths, retained and missing L1 profile pins,
+source protection and process-death lock recovery. The native smoke requires
+an actual built app and engine. Windows
 RTX testing does not establish Metal pixel parity or Linux package layout;
 those remain separate platform checks.
