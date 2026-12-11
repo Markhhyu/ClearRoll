@@ -9,6 +9,8 @@ $pins = @(
     @('libpng-1.6.59', 'libpng-1.6.59.tar.xz', 'https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz', 'd80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389'),
     @('zlib-ng-2.3.3', 'zlib-ng-2.3.3.tar.gz', 'https://codeload.github.com/zlib-ng/zlib-ng/tar.gz/refs/tags/2.3.3', 'f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1'),
     @('libwebp-1.6.0', 'libwebp-1.6.0.tar.gz', 'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz', 'e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564'),
+    @('libavif-1.4.2', 'libavif-1.4.2.tar.gz', 'https://codeload.github.com/AOMediaCodec/libavif/tar.gz/refs/tags/v1.4.2', '2b645287340ba5a631d268b551dc2d72bd73ac33335962dd36dcdb6d8366921d'),
+    @('libaom-3.15.3', 'libaom-3.15.3.tar.gz', 'https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz', '12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04'),
     @('nasm-2.16.03', 'nasm-2.16.03-win64.zip', 'https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip', '3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6')
 )
 foreach ($pin in $pins) {

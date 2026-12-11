@@ -9,6 +9,7 @@
 #include <jpeglib.h>
 #include <lcms2.h>
 #include <zlib.h>
+#include <avif/avif.h>
 #include <webp/decode.h>
 #include <webp/mux.h>
 #include <algorithm>
@@ -135,6 +136,56 @@ static void png16_roundtrip(const std::filesystem::path& dir, const std::vector<
                 require(decoded.get()[p * channels + c] == uint16_t(rgb[i] | (rgb[i + 1] << 8)), "PNG16 RGB code changed");
             }
             if (transparent) require(decoded.get()[p * 4 + 3] == uint16_t(alpha[p]) * 257, "PNG16 alpha code changed");
+        }
+    }
+}
+
+static void avif_roundtrip(const std::vector<uint8_t>& icc, const spkhost::Exif& exif) {
+    const int w = 29, h = 19;
+    std::vector<uint8_t> rgb(size_t(w) * h * 6), alpha(size_t(w) * h);
+    for (size_t i = 0; i < rgb.size() / 2; ++i) {
+        const uint16_t code = uint16_t(i * 1939 + 5);
+        rgb[i * 2] = uint8_t(code);
+        rgb[i * 2 + 1] = uint8_t(code >> 8);
+    }
+    for (size_t i = 0; i < alpha.size(); ++i) alpha[i] = uint8_t(i * 23);
+    const auto expected_exif = spkhost::exif_block(exif, w, h);
+    for (bool transparent : {false, true}) {
+        std::vector<uint8_t> bytes;
+        std::string error;
+        require(spkhost::encode_avif(rgb.data(), w, h, icc, bytes, error, &exif,
+                transparent ? alpha.data() : nullptr), "AVIF encode");
+        require(bytes.size() >= 12 && std::memcmp(bytes.data() + 4, "ftypavif", 8) == 0, "AVIF file type box");
+        const auto decoder = std::unique_ptr<avifDecoder, decltype(&avifDecoderDestroy)>(
+            avifDecoderCreate(), avifDecoderDestroy);
+        const auto image = std::unique_ptr<avifImage, decltype(&avifImageDestroy)>(
+            avifImageCreateEmpty(), avifImageDestroy);
+        require(decoder && image && avifDecoderReadMemory(decoder.get(), image.get(), bytes.data(), bytes.size()) == AVIF_RESULT_OK,
+                "AVIF decode");
+        require(image->width == w && image->height == h && image->depth == 12 &&
+                image->yuvFormat == AVIF_PIXEL_FORMAT_YUV444 && image->yuvRange == AVIF_RANGE_FULL &&
+                image->matrixCoefficients == AVIF_MATRIX_COEFFICIENTS_IDENTITY &&
+                bool(image->alphaPlane) == transparent, "AVIF depth, matrix, range or alpha changed");
+        require(image->icc.size == icc.size() && std::equal(icc.begin(), icc.end(), image->icc.data), "AVIF ICC changed");
+        require(image->exif.size == expected_exif.size() &&
+                std::equal(expected_exif.begin(), expected_exif.end(), image->exif.data), "AVIF EXIF changed");
+        for (uint32_t y = 0; y < h; ++y) {
+            const auto* g = reinterpret_cast<const uint16_t*>(image->yuvPlanes[0] + size_t(y) * image->yuvRowBytes[0]);
+            const auto* b = reinterpret_cast<const uint16_t*>(image->yuvPlanes[1] + size_t(y) * image->yuvRowBytes[1]);
+            const auto* r = reinterpret_cast<const uint16_t*>(image->yuvPlanes[2] + size_t(y) * image->yuvRowBytes[2]);
+            for (uint32_t x = 0; x < w; ++x) {
+                const size_t p = size_t(y) * w + x;
+                const auto expected = [&](size_t c) {
+                    const size_t i = p * 6 + c * 2;
+                    const uint32_t code = rgb[i] | (uint32_t(rgb[i + 1]) << 8);
+                    return (4095u * code + 32767u) / 65535u;
+                };
+                require(r[x] == expected(0) && g[x] == expected(1) && b[x] == expected(2), "AVIF lossless RGB changed");
+                if (transparent) {
+                    const auto* a = reinterpret_cast<const uint16_t*>(image->alphaPlane + size_t(y) * image->alphaRowBytes);
+                    require(a[x] == (4095u * alpha[p] + 127u) / 255u, "AVIF alpha changed");
+                }
+            }
         }
     }
 }
@@ -581,6 +632,7 @@ int main(int argc, char** argv) {
             std::vector<uint8_t> streamed; require(spkhost::read_file(dir / "stream.png", streamed, error) && streamed == png, "PNG streaming differs");
             png16_roundtrip(dir, icc, exif);
             webp_roundtrip(dir, icc, exif);
+            avif_roundtrip(icc, exif);
             tiff_streaming(dir, icc, exif);
             tiff_options(dir, icc, exif);
             for (int q : {50, 80, 90, 91, 95, 96, 97, 98, 99, 100}) {

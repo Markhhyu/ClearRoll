@@ -245,6 +245,7 @@
  "errorBoundary.clearrollRanIntoAnUnexpectedInterfaceError": "ClearRoll 遇到了意外的界面错误。",
  "errorBoundary.reloadWindow": "重新加载窗口",
  "errorBoundary.theErrorDetailsWereWrittenToThe": "错误详情已写入应用日志。重新加载窗口不会影响你的原图文件。",
+ "exportPage.12Bit": "12 位",
  "exportPage.16Bit": "16 位",
  "exportPage.1Photo": "1 张照片",
  "exportPage.8Bit": "8 位",

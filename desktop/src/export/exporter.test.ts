@@ -619,6 +619,15 @@ it('uses lossless WebP for both export and proof when the host advertises suppor
   expect(fake.renderProof.mock.calls[0]?.[0]).toMatchObject({ format: 'webp' });
 });
 
+it('requires native AVIF capability and writes the .avif extension', async () => {
+  const avif = { ...recipe(), format: 'avif' as const, bitDepth: 12 as const };
+  const disabled = await exportFrame(avif, frame(), catalog, ['export_frame'], { outputFormats: ['webp'] });
+  expect(disabled).toMatchObject({ kind: 'failed', message: expect.stringContaining('AVIF') });
+  const control = { outputFormats: ['avif'] as const };
+  expect(await exportFrame(avif, frame(), catalog, ['export_frame'], control)).toMatchObject({ kind: 'written' });
+  expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'avif', path: expect.stringMatching(/\.avif$/) });
+});
+
 it('gates Deflate TIFF independently from LZW and forwards it to export_frame', async () => {
   const r = { ...recipe(), format: 'tiff' as const, tiffCompression: 'deflate' as const, embedsPreview: false };
   expect(await exportFrame(r, frame(), catalog, ['export_frame'], { tiffOptions: ['lzw', 'preview-page'] })).toMatchObject({ kind: 'failed', message: expect.stringContaining('TIFF') });

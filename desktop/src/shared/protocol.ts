@@ -400,7 +400,7 @@ export interface RenderProofResult {
   image: ImageInfo;
   generation: number;
   file_width: number; file_height: number;
-  color_space: string; bit_depth: 8 | 16;
+  color_space: string; bit_depth: 8 | 12 | 16;
   compression_simulated: false;
   print_cached: boolean;
   stats: ProofStats;

@@ -314,7 +314,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             return true;
         };
         auto quantize_proof = [&](bool count_clipping) -> bool {
-            uint32_t qm[]={w*h,encode_mode,bits,0,count_clipping?1u:0u};
+            uint32_t qm[]={w*h,encode_mode,req.proof_bit_depth?req.proof_bit_depth:bits,0,count_clipping?1u:0u};
             return gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(qm,5),Arg::buf(current.buf),Arg::buf(stats)},current.pixels(),error)&&gpu->node_barrier(error);
         };
         auto apply_local = [&]() -> bool {
