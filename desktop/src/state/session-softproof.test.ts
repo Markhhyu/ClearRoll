@@ -5,7 +5,7 @@ import { encodeSidecar, newSidecar } from '@shared/sidecar';
 import { StockCatalog } from '@shared/stocks';
 import type * as SessionModule from './session';
 import type { DisplayCacheDescriptor } from './displayCache';
-import stockData from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json';
+import stockData from '../../../assets/FilmStocks/StockCatalog.json';
 
 const fake = vi.hoisted(() => ({
   render: vi.fn(),

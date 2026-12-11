@@ -37,7 +37,7 @@ const { tools, editPrompt, instructions, editFields, photoDefaults, maskKinds, e
 );
 const rows = (values) => '[\n' + values.map((value) => '    ' + JSON.stringify(value)).join(',\n') + '\n  ]';
 const { stocks } = JSON.parse(await readFile(
-  join(desktop, '../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json'), 'utf8',
+  join(desktop, '../assets/FilmStocks/StockCatalog.json'), 'utf8',
 ));
 const forStocks = (calculate, keep) => Object.fromEntries(stocks
   .map((stock) => [stock.id, calculate(stock)]).filter(([, value]) => keep(value)));

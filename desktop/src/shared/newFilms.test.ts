@@ -1,7 +1,7 @@
 // The three Fujifilm colour negatives added in 1.13.3 must be visible to the
 // stock picker, pair with their target paper, and offer 135/120.
 import { describe, expect, it } from 'vitest';
-import stockData from '../../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json';
+import stockData from '../../../assets/FilmStocks/StockCatalog.json';
 import { StockCatalog } from './stocks';
 import { FILM_PARAMS_DEFAULT, pickedFilmParams } from './params';
 

@@ -18,9 +18,9 @@ classify() {
   while IFS= read -r f || [[ -n "${f:-}" ]]; do
     [[ -z "${f:-}" ]] && continue
     # Prose does not change the host or the tests. Licence texts do: the
-    # installer copies license/third-party and the shared macOS assets.
+    # installer copies license/third-party and the shared runtime assets.
     case "$f" in
-      "$shared"/StockCatalog.json|"$shared"/FilmCovers/*|"$shared"/Licenses/*)
+      assets/FilmStocks/*|"$shared"/Licenses/*)
         frontend=true
         safety=true
         continue

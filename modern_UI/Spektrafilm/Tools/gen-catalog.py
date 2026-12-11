@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Resources/StockCatalog.json and Resources/FilmCovers/ from the engine's
+"""Build assets/FilmStocks/StockCatalog.json and assets/FilmStocks/FilmCovers/ from the engine's
 profile library, so the app never parses the 5.6 MB of sensitometric JSON.
 
     Tools/gen-catalog.py
@@ -27,7 +27,7 @@ PROFILES = REPO / "engine/resources/profiles"
 PRODUCT_PROFILES = REPO / "engine/resources_product/profiles"
 PRINT_LUTS = REPO / "engine/resources/print_luts.json"
 COVERS_SRC = REPO / "modern_UI/film_covers"
-OUT = HERE / "Spektrafilm/Resources"
+OUT = REPO / "assets/FilmStocks"
 
 # stock id -> substring of the cover filename
 COVERS = {

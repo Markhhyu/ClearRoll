@@ -42,3 +42,8 @@ jobs:
         run: |
           xcodebuild -project Spektrafilm.xcodeproj -scheme Spektrafilm \
             -configuration Debug -derivedDataPath build/DerivedData build
+
+      - name: Check the shared stock assets in the macOS bundle
+        run: |
+          diff -r assets/FilmStocks \
+            modern_UI/Spektrafilm/build/DerivedData/Build/Products/Debug/SpektraLab.app/Contents/Resources/FilmStocks

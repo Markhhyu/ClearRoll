@@ -14,7 +14,7 @@ import { editPrompt, instructions, tools } from './tools';
 describe('native agent contract', () => {
   it('matches the existing CLI and MCP contract', () => {
     const file = new URL('./native-contract.json', import.meta.url);
-    const catalog = new URL('../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json', import.meta.url);
+    const catalog = new URL('../../assets/FilmStocks/StockCatalog.json', import.meta.url);
     const { stocks } = JSON.parse(readFileSync(catalog, 'utf8')) as { stocks: Stock[] };
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
       tools,

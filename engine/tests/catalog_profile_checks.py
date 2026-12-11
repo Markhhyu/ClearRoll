@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = ROOT / 'engine/resources_product/profiles'
-CATALOG = ROOT / 'modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json'
+CATALOG = ROOT / 'assets/FilmStocks/StockCatalog.json'
 FILTERS = ROOT / 'engine/resources/neutral_print_filters.json'
 IDS = ('fujifilm_pro_160s', 'fujifilm_pro_800z', 'fujifilm_reala_ace')
 

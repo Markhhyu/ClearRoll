@@ -374,7 +374,7 @@ other; if two need to agree, that belongs in `Session`.
   `uniforms`, add the uniform to *both* `Layer2Uniforms` (Swift and Metal, same
   order), apply it in the `layer2` kernel, add a slider.
 - **A new film stock:** drop the profile in the engine, run
-  `Tools/gen-catalog.py` (covers go in `Resources/FilmCovers/<id>.jpg`).
+  `Tools/gen-catalog.py` (catalog and covers are shared from `assets/FilmStocks/`).
 - **A new file:** run `Tools/gen-project.py`; the project lists files
   explicitly and the generator is deterministic.
 
