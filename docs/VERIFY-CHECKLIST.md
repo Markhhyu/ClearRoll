@@ -175,7 +175,16 @@ python engine/tools/bake_layer2.py --slangc <slangc 路径> --check
 node desktop/scripts/live-verify.mjs --suite layer2-spike ...
 ```
 
-`layer2-spike` 套件会在真实 WebView2 上比对 Vulkan 与 WebGPU 的浮点输出，沿用同一个 `1e-4` 门限。
+`layer2-spike` 套件会在真实 WebView2 上比对 Vulkan 与 WebGPU 的浮点输出，沿用同一个 `1e-4` 门限。夹具覆盖 WP-3C 的亮度/颜色窗口、布尔组件与局部清晰度。
+
+只有原生那一半也能单独跑（自动化浏览器拿不到硬件 WebGPU 适配器时尤其有用）：
+
+```powershell
+node desktop/scripts/layer2-vulkan-check.mjs --host build/windows-spike/engine/host/clearroll-host.exe `
+  --shaders build/windows-spike/engine/host/layer2-spike
+```
+
+它逐组打印 Vulkan 1.0 与 1.2 的最大差；RTX 4070 Laptop 上 16 项全部 `0`，`combined`（带范围/组件/清晰度）为 `5.96e-8`，超过 `1e-4` 时退出码为 1。WebGPU 那一半仍需真实 WebView2：Playwright 启动的系统 Chrome/Edge 在本机 `navigator.gpu.requestAdapter()` 返回 `null`，无法替代。
 
 ### WP-3C 布尔蒙版与局部清晰度
 
