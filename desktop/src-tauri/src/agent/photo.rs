@@ -36,9 +36,17 @@ impl PhotoHost {
     }
 
     pub(super) fn probe(&self, path: &Path) -> Result<Value, Failure> {
+        self.request("probe", json!({"path": path}))
+    }
+
+    pub(super) fn hello(&self) -> Value {
+        self.manager.state()["hello"].clone()
+    }
+
+    pub(super) fn request(&self, method: &str, params: Value) -> Result<Value, Failure> {
         let reply = self.runtime.block_on(self.manager.request(
-            "probe",
-            json!({"path": path}),
+            method,
+            params,
             Vec::new(),
             Duration::from_secs(300),
             None,
@@ -68,6 +76,16 @@ impl Drop for PhotoHost {
 }
 
 pub(super) fn absolute_photo(raw: &str) -> Result<PathBuf, Failure> {
+    let path = absolute(raw)?;
+    if !path.is_file() || !(files::is_image(&path) || pairs::is_pair(&path)) {
+        return Err(Failure::refused(
+            "An existing absolute image path is required",
+        ));
+    }
+    Ok(path)
+}
+
+pub(super) fn absolute(raw: &str) -> Result<PathBuf, Failure> {
     let path = if let Some(tail) = raw.strip_prefix("~/") {
         std::env::var_os("USERPROFILE")
             .or_else(|| std::env::var_os("HOME"))
@@ -78,13 +96,7 @@ pub(super) fn absolute_photo(raw: &str) -> Result<PathBuf, Failure> {
     } else {
         PathBuf::from(raw)
     };
-    let path = std::path::absolute(path).map_err(|err| Failure::refused(err.to_string()))?;
-    if !path.is_file() || !(files::is_image(&path) || pairs::is_pair(&path)) {
-        return Err(Failure::refused(
-            "An existing absolute image path is required",
-        ));
-    }
-    Ok(path)
+    std::path::absolute(path).map_err(|err| Failure::refused(err.to_string()))
 }
 
 pub(super) fn load_sidecar(root: &Path, path: &Path) -> Value {

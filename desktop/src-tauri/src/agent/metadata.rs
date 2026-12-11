@@ -10,7 +10,7 @@ fn string_or<'a>(value: &'a Value, fallback: &'a str) -> &'a str {
     value.as_str().unwrap_or(fallback)
 }
 
-fn stock_catalog(root: &Path) -> Result<Vec<Value>, Failure> {
+pub(super) fn stock_catalog(root: &Path) -> Result<Vec<Value>, Failure> {
     let path = env::var_os("CLEARROLL_AGENT_CATALOG")
         .filter(|p| !p.is_empty())
         .or_else(|| env::var_os("SPEKTRALAB_AGENT_CATALOG").filter(|p| !p.is_empty()));

@@ -1,0 +1,260 @@
+use super::{CONTRACT, Failure, frame, metadata, photo, recipe, wire::enabled};
+use crate::{agent_files::RenderPreferences, files, packs, pairs};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub(super) struct Preview {
+    pub(super) path: PathBuf,
+    temporary: Option<PathBuf>,
+}
+
+impl Preview {
+    pub(super) fn target(output: &Value) -> Result<Self, Failure> {
+        if let Some(path) = output.as_str() {
+            return Ok(Self {
+                path: photo::absolute(path)?,
+                temporary: None,
+            });
+        }
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!(
+            "clearroll-agent-{}-{stamp}-{serial}",
+            std::process::id()
+        ));
+        fs::create_dir(&folder).map_err(|err| Failure::failed(err.to_string()))?;
+        Ok(Self {
+            path: folder.join("preview.jpg"),
+            temporary: Some(folder),
+        })
+    }
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        if let Some(folder) = &self.temporary {
+            let _ = fs::remove_file(&self.path);
+            let _ = fs::remove_dir(folder);
+        }
+    }
+}
+
+fn stock<'a>(catalog: &'a [Value], id: &Value, pin: &Value) -> &'a Value {
+    catalog
+        .iter()
+        .find(|s| {
+            &s["id"] == id
+                && (pin.is_null()
+                    || s["pack"]["id"] == pin["id"] && s["pack"]["version"] == pin["version"])
+        })
+        .unwrap_or(&Value::Null)
+}
+
+fn can_print(film: &Value, paper: &Value) -> bool {
+    film.is_null()
+        || paper.is_null()
+        || enabled(&film["monochrome"]) == enabled(&paper["monochrome"])
+}
+
+fn profile_roots(root: &Path, raw: &Value) -> Result<Vec<String>, Failure> {
+    let film = &raw["packs"]["film"];
+    let paper = &raw["packs"]["print"];
+    let pins: Vec<packs::PackRefInput> = [film, paper]
+        .iter()
+        .filter_map(|pin| {
+            let id = pin["id"].as_str().filter(|s| !s.is_empty())?;
+            let version = pin["version"].as_str().filter(|s| !s.is_empty())?;
+            Some(packs::PackRefInput {
+                id: id.to_owned(),
+                version: version.to_owned(),
+            })
+        })
+        .collect();
+    if pins.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let [film, paper] = pins.as_slice()
+        && film.id == paper.id
+        && film.version != paper.version
+    {
+        return Err(Failure::refused(
+            "Film and paper pin different versions of the same profile pack. Re-link both in the desktop stock picker.",
+        ));
+    }
+    let roots = packs::profile_roots(&root.join("Packs"), &pins).map_err(Failure::refused)?;
+    if roots.len() != pins.len() {
+        let refs: Vec<_> = pins
+            .iter()
+            .map(|r| format!("{} {}", r.id, r.version))
+            .collect();
+        return Err(Failure::failed(format!(
+            "Pinned content pack unavailable: {}. Install a compatible version or re-link before exporting.",
+            refs.join(", ")
+        )));
+    }
+    Ok(roots)
+}
+
+fn process_version(sidecar: &Value, hello: &Value) -> Result<u64, Failure> {
+    let refused =
+        "Unsupported photograph process version. Update ClearRoll to develop this photograph.";
+    let version = match sidecar.get("processVersion") {
+        None => 1,
+        Some(value) if value == 1 || value.as_f64() == Some(1.0) => 1,
+        Some(value) if value == 2 || value.as_f64() == Some(2.0) => 2,
+        _ => return Err(Failure::refused(refused)),
+    };
+    if !hello["process_versions"]
+        .as_array()
+        .map_or(version == 1, |versions| {
+            versions.iter().any(|v| v == version)
+        })
+    {
+        return Err(Failure::failed(refused));
+    }
+    Ok(version)
+}
+
+fn pair_snapshot(path: &Path, info: &Value, print_effects: &Value) -> Result<Value, Failure> {
+    if !pairs::is_pair(path) {
+        return Ok(Value::Null);
+    }
+    let mut pair = pairs::PairStore::load(path)
+        .map_err(Failure::refused)?
+        .ok_or_else(|| Failure::refused("Invalid half-frame pair document"))?;
+    for side in ["left", "right"] {
+        if pair[side].is_null() {
+            return Err(Failure::refused(
+                "Fill both half-frame holes before exporting.",
+            ));
+        }
+        if !enabled(&info["pair_info"][side]["available"]) {
+            return Err(Failure::refused(
+                info["pair_info"][side]["error"]
+                    .as_str()
+                    .unwrap_or("A half-frame photograph cannot be read."),
+            ));
+        }
+        let holder = json!({"decode": pair[side]["decode"], "geometry": pair[side]["geometry"]});
+        let parsed = recipe::editable(&holder, &mut 1);
+        pair[side]["decode"] = parsed["decode"].clone();
+        pair[side]["geometry"] = parsed["geometry"].clone();
+    }
+    pair["printEffects"] = print_effects.clone();
+    Ok(pair)
+}
+
+pub(super) fn request(
+    root: &Path,
+    path: &Path,
+    raw: &Value,
+    edit: &Value,
+    info: &Value,
+    hello: &Value,
+    preferences: &RenderPreferences,
+) -> Result<Value, Failure> {
+    let version = process_version(raw, hello)?;
+    let catalog = metadata::stock_catalog(root)?;
+    let roots = profile_roots(root, raw)?;
+    let mut p = edit["params"].clone();
+    let film_pin = &raw["packs"]["film"];
+    let paper_pin = &raw["packs"]["print"];
+    let film = stock(&catalog, &p["filmStock"], film_pin);
+    let mut paper = stock(&catalog, &p["printStock"], paper_pin);
+    p["scanFilm"] = json!(enabled(&p["scanFilm"]) || film["type"] == "positive");
+    if film_pin.is_null() && paper_pin.is_null() && !can_print(film, paper) {
+        let preferred = stock(&catalog, &film["targetPrint"], &Value::Null);
+        let default = stock(
+            &catalog,
+            &CONTRACT["photoDefaults"]["params"]["printStock"],
+            &Value::Null,
+        );
+        if !preferred.is_null() && can_print(film, preferred) {
+            paper = preferred;
+        } else if !default.is_null() && can_print(film, default) {
+            paper = default;
+        } else if let Some(compatible) = catalog
+            .iter()
+            .find(|s| s["stage"] == "printing" && can_print(film, s))
+        {
+            paper = compatible;
+        }
+        p["printStock"] = paper["id"].clone();
+    }
+    let pair = pair_snapshot(path, info, &p["printEffects"])?;
+    let no_film = enabled(&edit["noFilm"]);
+    if no_film && (!pair.is_null() || enabled(&p["filmEdge"]["pair"])) {
+        return Err(Failure::refused(
+            "Developing without film simulation is unavailable for half-frame pairs. Enable film simulation.",
+        ));
+    }
+    if no_film
+        && !hello["view_options"]
+            .as_array()
+            .is_some_and(|flags| flags.iter().any(|f| f == "no_film"))
+    {
+        return Err(Failure::refused(
+            "This engine cannot develop without film simulation. Update the engine or select a film stock.",
+        ));
+    }
+    p = if pair.is_null() {
+        frame::photo_params(
+            p,
+            &edit["geometry"],
+            info,
+            film,
+            preferences.recalculate_effects_after_crop,
+        )
+    } else {
+        frame::pair_params(p, &pair, info, film)
+    };
+    let (geometry, source_geometry) = frame::geometry_for(edit, &p, hello);
+    let mut request = json!({
+        "source_path": path, "params": super::wire::encode(&p, hello, film, paper, preferences.di_blue_compensation),
+        "adjustments": edit["adjustments"], "process_version": version, "profile_roots": roots,
+        "no_film": no_film, "geometry": geometry, "source_geometry": source_geometry,
+    });
+    if !pair.is_null() {
+        request["pair"] = pair;
+    } else {
+        let decode = super::wire::decode(&edit["decode"], info["kind"] == "raw");
+        if !decode.is_null() {
+            request["decode"] = decode;
+        }
+    }
+    Ok(request)
+}
+
+pub(super) fn preview(
+    host: &photo::PhotoHost,
+    mut request: Value,
+    args: &Value,
+    source: &Path,
+) -> Result<Preview, Failure> {
+    let output = Preview::target(&args["output"])?;
+    if files::standardized(&output.path)
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&files::standardized(source).to_string_lossy())
+    {
+        return Err(Failure::refused(
+            "The source photograph cannot be overwritten.",
+        ));
+    }
+    request["path"] = json!(output.path);
+    request["format"] = json!("jpeg");
+    request["quality"] = json!(92);
+    request["color_space"] = json!("srgb");
+    request["long_edge"] = json!(args["long_edge"].as_u64().unwrap_or(1024));
+    request["overwrite"] = json!(false);
+    host.request("export_frame", request)?;
+    Ok(output)
+}

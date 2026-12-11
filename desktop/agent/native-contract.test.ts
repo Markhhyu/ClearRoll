@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RECIPES, NAME_TOKENS } from '../src/export/recipes';
-import { EMPTY_CATALOG } from '../src/shared/stocks';
+import { EDGE_FORMATS, edgeText } from '../src/shared/filmEdge';
+import { EFFECT_RANGES, edrCalibrationFilm, ownGrain } from '../src/shared/params';
+import { EMPTY_CATALOG, type Stock } from '../src/shared/stocks';
 import { newSidecar } from '../src/shared/sidecar';
 import { LOCAL_MASK_KINDS } from '../src/shared/params.generated';
 import { document, fields } from './schema';
@@ -10,6 +12,8 @@ import { editPrompt, instructions, tools } from './tools';
 describe('native agent contract', () => {
   it('matches the existing CLI and MCP contract', () => {
     const file = new URL('./native-contract.json', import.meta.url);
+    const catalog = new URL('../../modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json', import.meta.url);
+    const { stocks } = JSON.parse(readFileSync(catalog, 'utf8')) as { stocks: Stock[] };
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
       tools,
       prompt: editPrompt,
@@ -17,6 +21,13 @@ describe('native agent contract', () => {
       fields: fields(EMPTY_CATALOG),
       photoDefaults: document(newSidecar()),
       maskKinds: LOCAL_MASK_KINDS,
+      edgeFormats: EDGE_FORMATS,
+      edgeLabels: Object.fromEntries(stocks.map((stock) => [stock.id, ['135', '120_645']
+        .map((format) => edgeText({ ...stock, name: 'FALLBACK' }, format))] as const)
+        .filter(([, [label]]) => label !== 'FALLBACK')),
+      effectRanges: EFFECT_RANGES,
+      edrCalibration: Object.fromEntries(stocks.map(({ id }) => [id, edrCalibrationFilm(id)]).filter(([, val]) => val)),
+      stockGrain: Object.fromEntries(stocks.map(({ id }) => [id, ownGrain(id)]).filter(([, val]) => val !== 1)),
       defaultRecipes: DEFAULT_RECIPES,
       nameTokens: NAME_TOKENS,
     });

@@ -1,4 +1,5 @@
-use super::{CONTRACT, Workspace, tool_descriptors};
+use super::{CONTRACT, Failure, ToolOutput, Workspace, tool_descriptors};
+use base64::Engine;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
@@ -67,11 +68,12 @@ fn route(workspace: &mut Workspace<'_>, request: Value) -> Option<Value> {
                 .get("arguments")
                 .filter(|v| !v.is_null())
                 .unwrap_or(&default);
-            let (text, is_error) = match workspace.call(name, args) {
-                Ok(value) => (value.to_string(), false),
-                Err(error) => (error.tool_text(), true),
-            };
-            json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+            match workspace.call(name, args).and_then(content) {
+                Ok(content) => json!({"content": content, "isError": false}),
+                Err(error) => {
+                    json!({"content": [{"type": "text", "text": error.tool_text()}], "isError": true})
+                }
+            }
         }
         "prompts/list" => json!({"prompts": [CONTRACT["prompt"]]}),
         "prompts/get" => {
@@ -99,6 +101,24 @@ fn route(workspace: &mut Workspace<'_>, request: Value) -> Option<Value> {
         _ => return Some(error(id, -32601, "Method not found")),
     };
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+fn content(output: ToolOutput) -> Result<Vec<Value>, Failure> {
+    let mut content = vec![json!({"type": "text", "text": output.body.to_string()})];
+    if let Some(preview) = output.preview {
+        const MAX_PREVIEW: u64 = 32 * 1024 * 1024;
+        let file =
+            std::fs::File::open(&preview.path).map_err(|err| Failure::failed(err.to_string()))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_PREVIEW + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| Failure::failed(err.to_string()))?;
+        if bytes.len() as u64 > MAX_PREVIEW {
+            return Err(Failure::failed("Preview exceeds32MiB"));
+        }
+        content.push(json!({"type": "image", "mimeType": "image/jpeg", "data": base64::engine::general_purpose::STANDARD.encode(bytes)}));
+    }
+    Ok(content)
 }
 
 pub(super) fn serve(

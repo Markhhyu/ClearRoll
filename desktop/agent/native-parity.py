@@ -13,7 +13,7 @@ from smoke import Lines, png
 
 
 TOOLS = {"schema": "get_schema", "stocks": "list_stocks", "recipes": "list_recipes"}
-MIGRATED = {*TOOLS.values(), "describe_image", "get_edit"}
+MIGRATED = {*TOOLS.values(), "describe_image", "get_edit", "preview_image"}
 
 
 def save_json(path, value):
@@ -34,12 +34,14 @@ def equal_fields(native, baseline, at="edit"):
         assert native == baseline, (at, native, baseline)
 
 
-def stock_pack(data):
+def stock_pack(data, resources):
     pack_id, version, stock = "org.example.agent-parity", "1.0.0", "parity_film"
     packs = data / "Packs"
     installed = packs / pack_id / version
     file = f"files/{stock}.json"
-    save_json(installed / file, {"info": {"stock": stock, "name": "Parity film", "stage": "filming"}})
+    profile = json.loads((resources / "profiles" / "kodak_portra_400.json").read_text(encoding="utf-8"))
+    profile["info"].update({"stock": stock, "name": "Parity film"})
+    save_json(installed / file, profile)
     save_json(installed / "manifest.json", {
         "id": pack_id, "version": version, "app": ">=3.5.0", "kind": "profile",
         "files": [{"path": file}],
@@ -47,7 +49,7 @@ def stock_pack(data):
     save_json(packs / "index.json", {"schemaVersion": 1, "packs": {
         pack_id: {"active": version, "installed": [{"version": version}]},
     }})
-    return stock
+    return stock, {"id": pack_id, "version": version}
 
 
 def run(exe, reference, host, resources, node, raw=None):
@@ -72,7 +74,7 @@ def run(exe, reference, host, resources, node, raw=None):
             save_json(access, {"enabled": True})
             assert cli(native, command) == cli(baseline, command), command
 
-        stock = stock_pack(data)
+        stock, stock_pin = stock_pack(data, resources)
         save_json(data / "Export" / "recipes.json", [
             {"id": "tiff-prophoto", "name": "Old TIFF", "tiffCompression": "unexpected"},
             {"id": "custom-png", "format": "png", "bitDepth": 16,
@@ -94,6 +96,17 @@ def run(exe, reference, host, resources, node, raw=None):
         missing = str(root / "missing.png")
         assert cli(native, "info", missing, code=2) == cli(baseline, "info", missing, code=2)
         assert not list((data / "Sidecars").glob("*.spektra.json"))
+
+        def compare_preview(path, name):
+            rendered = []
+            for runtime, suffix in ((baseline, "node"), (native, "rust")):
+                dest = root / f"{name}-{suffix}.jpg"
+                result = cli(runtime, "preview", str(path), "-o", str(dest), "--long-edge", "64")
+                assert Path(result["preview"]) == dest
+                jpeg = dest.read_bytes()
+                assert jpeg[:2] == b"\xff\xd8"
+                rendered.append(hashlib.sha256(jpeg).hexdigest())
+            assert rendered[0] == rendered[1], (name, rendered)
         with (root / "agent.log").open("w", encoding="utf-8") as log:
             left, right = (Lines(command + ["mcp"], env, log) for command in (baseline, native))
             try:
@@ -132,7 +145,7 @@ def run(exe, reference, host, resources, node, raw=None):
                         "value": {
                             "schemaVersion": 1,
                             "crop": {"x": 0.1, "y": 0.2, "width": 0.7, "height": 0.6},
-                            "params": {"filmStock": "kodak_portra_400", "cameraFilter": "old",
+                            "params": {"filmStock": "kodak_portra_400", "filmSeed": 17, "cameraFilter": "old",
                                        "filmEdge": {"frameSeed": 9},
                                        "lensCharacter": {"sphericalUm": 290, "sharpRadius": 2}},
                             "decode": {"temperature": 5100, "inputColorSpaceOverride": "display-p3"},
@@ -155,6 +168,48 @@ def run(exe, reference, host, resources, node, raw=None):
                 equal_fields(cli(native, "get", str(image)), cli(baseline, "get", str(image)))
                 assert saved_path.read_bytes() == raw_sidecar
 
+                complete_pair = root / "双孔.spektrapair"
+                save_json(complete_pair, {"schemaVersion": 1, "folder": str(root),
+                                         "left": {"path": str(image)}, "right": {"path": str(image)}})
+                # A zero seed intentionally gives each stochastic render fresh grain.
+                fixture_service = Lines([str(exe), "--agent-files"], env, log)
+                try:
+                    assert fixture_service.send("begin")["ok"]
+                    for path in [complete_pair] + ([source] if raw else []):
+                        reply = fixture_service.send("sidecar_save", {
+                            "path": str(path),
+                            "value": {"processVersion": 1 if path == complete_pair else 2,
+                                      "params": {"filmSeed": 17}},
+                        })
+                        assert reply["ok"], reply
+                finally:
+                    fixture_service.stop()
+                compare_preview(image, "legacy")
+                compare_preview(complete_pair, "pair")
+                if raw:
+                    compare_preview(source, "raw")
+                pinned = json.loads(raw_sidecar)
+                pinned["params"]["filmStock"] = stock
+                pinned["packs"] = {"film": stock_pin}
+                save_json(saved_path, pinned)
+                compare_preview(image, "pinned")
+                a, b = both("tools/call", {"name": "preview_image", "arguments": {"path": str(image), "long_edge": 64}})
+                assert not a["result"]["isError"] and not b["result"]["isError"], (a, b)
+                assert a["result"]["content"][1] == b["result"]["content"][1]
+                for response in (a, b):
+                    preview = Path(json.loads(response["result"]["content"][0]["text"])["preview"])
+                    assert not preview.exists(), preview
+                assert cli(native, "preview", str(image), "-o", str(image), code=2) == cli(
+                    baseline, "preview", str(image), "-o", str(image), code=2,
+                )
+                occupied = root / "pinned-node.jpg"
+                original_jpeg = occupied.read_bytes()
+                assert cli(native, "preview", str(image), "-o", str(occupied), code=1) == cli(
+                    baseline, "preview", str(image), "-o", str(occupied), code=1,
+                )
+                assert occupied.read_bytes() == original_jpeg
+                saved_path.write_bytes(raw_sidecar)
+
                 lease = Lines([str(exe), "--agent-files"], env, log)
                 try:
                     assert lease.send("begin")["ok"]
@@ -169,8 +224,8 @@ def run(exe, reference, host, resources, node, raw=None):
                 left.stop()
                 right.stop()
         assert all(hashlib.sha256(path.read_bytes()).hexdigest() == digest for path, digest in hashes.items())
-        print(f"Rust/Node parity: 5 CLI/MCP tools, {len(photos)} input fixtures, "
-              "active L1 stock, legacy recipes and sidecars, workspace lease, live revocation and source protection PASS")
+        print(f"Rust/Node parity: 6 CLI/MCP tools, {len(photos)} read fixtures, "
+              "JPEG bytes, L1 pins, legacy recipes and sidecars, workspace lease, live revocation and source protection PASS")
 
 
 if __name__ == "__main__":
