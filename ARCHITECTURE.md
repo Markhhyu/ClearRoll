@@ -1,5 +1,9 @@
 # ARCHITECTURE.md
 
+This document describes the upstream SwiftUI/Metal architecture. The macOS
+application and its Xcode build commands are historical. The current desktop
+architecture is documented in [ARCHITECTURE-RULES.md](desktop/docs/ARCHITECTURE-RULES.md).
+
 How SpektraLab is put together: a SwiftUI app with a C++ Metal render engine
 compiled into it. Written for someone about to change the pipeline, the app or
 the release. Current as of **1.3.0, 2026-10-04**.

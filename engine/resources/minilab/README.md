@@ -53,7 +53,7 @@ invalid `minilab/index.json` makes **engine creation fail** with an error — it
 does not silently fall back to the optical path. Both bundle steps copy the
 whole `engine/resources/` tree, so the catalog ships with it:
 
-- `engine/build.sh bundle` — `rsync -a --delete engine/resources/ <app>/Resources/engine/`
+- CMake's `spektralab_vulkan_resources` target stages `engine/resources/` for the desktop host.
 - `app/SpektraLab/tools/build_engine_mac.sh` — `rsync -a --exclude '*.metallib' --exclude '*.metalar' engine/resources/ $res/` (`$res` is `build/engine-macosx/EngineResources`)
 
 The app's engine identity also hashes `engine/resources`, so a catalog change

@@ -4,7 +4,7 @@
 |---|---|
 | **Why this exists** | Two agents are editing this repo simultaneously: one rewriting the render engine to be GPU-native, one fixing the SwiftUI frontend. They must not read each other's code to make progress, and they must not both edit one file. This document is the only thing they share. |
 | **Parties** | **FE** — `modern_UI/Spektrafilm/**` (Swift). **BE** — `src/spektrafilm/**`, `tests/**`, `rfc/**` (Python → Metal). |
-| **Status** | Binding for both sides from 2026-09-09 until superseded. A change to *this file* is the only change that requires both sides to agree. |
+| **Status** | Historical contract for the retired SwiftUI app. A change to *this file* is the only change that requires both sides to agree. |
 | **Date** | 2026-09-09 |
 
 ---

@@ -53,7 +53,7 @@ the profile preparation is ClearRoll's, released under CC BY-SA 4.0 with attribu
 Fujifilm, Andrea Volpato (spektrafilm method) and Noah Haasis (Negs extraction).
 
 **In the macOS app, every build since 1.3.3** (2026-10-09; Debug only before that). The engine loads a profile from
-`<resources>/profiles/<stock>.json`, so `engine/build.sh bundle` copies these profiles and this
+`<resources>/profiles/<stock>.json`, so CMake stages these profiles and this
 notice into the app's `Resources/engine/`; the app lists them only where
 `FeatureFlags.blackAndWhite` is on. `engine/tests/bw_checks.py` renders them from a scratch
 resources directory that overlays this one on `engine/resources/`. The engine does not read `paper_grades.json` or this

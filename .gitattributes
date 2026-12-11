@@ -27,9 +27,7 @@
 *.dll binary
 
 # GitHub Linguist classification:
-# Exclude archived/legacy UI trees and vendored third-party code from
-# repository language stats (modern_UI/ is still kept for shared build assets).
-modern_UI/** linguist-vendored
+# Exclude the legacy UI tree and vendored third-party code from language stats.
 windows_UI/** linguist-vendored
 engine/third_party/** linguist-vendored
 docs/archive/** linguist-documentation

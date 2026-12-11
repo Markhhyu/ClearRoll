@@ -14,7 +14,6 @@ set -euo pipefail
 
 classify() {
   local frontend=false safety=false f
-  local shared='modern_UI/Spektrafilm/Spektrafilm/Resources'
   while IFS= read -r f || [[ -n "${f:-}" ]]; do
     [[ -z "${f:-}" ]] && continue
     # Prose does not change the host or the tests. Licence texts do: the
@@ -25,7 +24,15 @@ classify() {
         safety=true
         continue
         ;;
-      "$shared"/DI/*)
+      assets/DI/*)
+        safety=true
+        continue
+        ;;
+      assets/i18n/*)
+        frontend=true
+        continue
+        ;;
+      assets/icons/*|scripts/gen-stock-catalog.py|scripts/bundle-licenses.sh)
         safety=true
         continue
         ;;

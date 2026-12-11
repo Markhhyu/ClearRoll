@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // The webview bundle. Tauri serves `dist/` in production and this dev server
@@ -14,6 +14,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     host: '127.0.0.1',
+    fs: { allow: [searchForWorkspaceRoot(import.meta.dirname), resolve(import.meta.dirname, '../assets/i18n')] },
     watch: {
       ignored: ['**/src-tauri/**', '**/release/**', '**/.cache/**', '**/agent-dist/**', '**/test-results/**'],
     },

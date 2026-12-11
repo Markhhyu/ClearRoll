@@ -14,7 +14,6 @@
 #    names: clearroll-host, engine/ (baked resources, vulkan/*.spv,
 #    io/sRGB.icc) and licenses/.
 #
-# The macOS build (engine/build.sh, Xcode) does not read anything here.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

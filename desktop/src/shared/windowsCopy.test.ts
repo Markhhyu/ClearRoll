@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import en from '../i18n/en.json';
-import zhHans from '../i18n/zh-Hans.json';
+import en from '../../../assets/i18n/en.json';
+import zhHans from '../../../assets/i18n/zh-Hans.json';
 
 /** The Windows build must never teach macOS key symbols (UX review F1). */
 describe('Windows copy', () => {

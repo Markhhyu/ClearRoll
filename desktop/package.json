@@ -27,7 +27,6 @@
     "arch": "node scripts/arch-check.mjs --strict",
     "deadcode": "knip --include files",
     "deadcode:report": "knip --reporter compact",
-    "gen:strings": "node scripts/extract-strings.mjs",
     "gen:icons": "node scripts/gen-icons.mjs",
     "gen:assets": "node scripts/copy-assets.mjs",
     "package:linux": "node scripts/package.mjs linux",

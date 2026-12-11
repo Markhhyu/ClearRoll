@@ -1,7 +1,5 @@
-# The engine outside macOS: the portable setup/pipeline sources plus the
-# Vulkan backend, on Linux and Windows (native MinGW/MSVC or cross-compiled
-# MinGW-w64). The macOS application continues to use build.sh/Xcode and
-# nothing here is read by them.
+# The portable engine and Vulkan backend for Linux and Windows.
+# Windows builds may use native MinGW/MSVC or cross-compiled MinGW-w64.
 #
 # Dependencies (all pinned, all fetched into the gitignored build/deps by
 # engine/setup-deps.sh, none downloaded by CMake itself):
@@ -11,7 +9,7 @@
 #   SPEKTRALAB_LIBRAW_SOURCE    LibRaw 0.22.3 source tree (RAW decode)
 # The Vulkan loader is never linked: engine/third_party/volk opens it at run
 # time. glslangValidator compiles the kernels to SPIR-V at build time.
-# macOS normally builds the engine with build.sh/Xcode (Metal). For parity
+# The Metal reference engine builds with build.sh. For parity
 # work only, SPEKTRALAB_VULKAN_ON_APPLE=ON builds the Vulkan backend on macOS
 # through MoltenVK: every source then takes the portable (non-Apple) path,
 # selected by SPK_VULKAN_BACKEND, so the Mac can grade Vulkan against Metal on
@@ -331,7 +329,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/segmentation/NOTICE.md" "${vulkan_resource_dir}/segmentation/NOTICE.md"
             COMMAND "${CMAKE_COMMAND}" -E copy_directory
-                    "${CMAKE_CURRENT_SOURCE_DIR}/../modern_UI/Spektrafilm/Spektrafilm/Resources/DI" "${vulkan_resource_dir}/DI"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/../assets/DI" "${vulkan_resource_dir}/DI"
             DEPENDS ${vulkan_spirv}
             VERBATIM)
 

@@ -1,5 +1,5 @@
-// gen-icons.mjs — the app icon from the macOS Icon Composer document
-// (`SpektraLab.icon/Assets/*.svg` + icon.json): a white rounded square with
+// gen-icons.mjs — the app icon from the shared source artwork
+// (`assets/icons/Assets/*.svg` + icon.json): a white rounded square with
 // the C, M, Y pills and the dark K pill (资源 1, translated 252 pt down).
 // Rendered with rsvg-convert (librsvg2-bin) and composited with ImageMagick,
 // then handed to `tauri icon`, which writes every size Tauri bundles
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const A = resolve(here, '../../modern_UI/Spektrafilm/Spektrafilm/SpektraLab.icon/Assets');
+const A = resolve(here, '../../assets/icons/Assets');
 const work = resolve(tmpdir(), 'spektralab-icon-' + process.pid);
 mkdirSync(work, { recursive: true });
 const S = 1024;

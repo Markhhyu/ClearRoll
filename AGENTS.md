@@ -38,12 +38,9 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
 
 - **双进程隔离**：`desktop/`（Tauri 2）不直接渲染胶片，而是通过管道驱动 `clearroll-host`（C++20 Vulkan）。运行时**没有 Python**。引擎只返回像素与查找表，JPEG / PNG / TIFF / Cineon 文件写入全部归 `engine/host/`。
 - **没有第二条 CPU 胶片渲染器**：胶片管线只有 Vulkan Compute（`engine/src/pipeline/pipeline.cpp`）。CI Linux 无显卡时用 Mesa `lavapipe` 跑同一条 Vulkan 管线。主体分割是独立模块：ONNX Runtime 默认 `auto`（Windows 优先 DirectML，失败退 CPU；`CLEARROLL_ORT_EP=cpu` 强制 CPU，兼容 `SPEKTRALAB_ORT_EP`），日志行为 `subject segmenter: isnet-general-use ready (DirectML|CPU, N intra-op threads)`。
-- **胶片目录与封面单源**：`assets/FilmStocks/` 由 `modern_UI/Spektrafilm/Tools/gen-catalog.py` 生成。桌面、CLI/MCP 和 macOS 工程都读取这份资产。
-- **许可证打包来源**：`assets/Licenses/` 由 `modern_UI/Spektrafilm/Tools/bundle-licenses.sh` 更新，桌面、宿主和 macOS 使用同一份授权文本及变更记录。
-- **`modern_UI/` 目前禁止删除或移动**：Windows 构建仍从该目录读取其余共用资源：
-  - `desktop/scripts/extract-strings.mjs`（`Localization/Strings.swift`）
-  - `desktop/scripts/gen-icons.mjs`（`SpektraLab.icon/Assets`）
-  - `engine/CMakeLists.txt`（`Resources/DI` 复制进 Vulkan 资源目录）
+- **共享资产**：`assets/FilmStocks/` 是桌面和 CLI/MCP 的胶片目录与封面单源，由 `scripts/gen-stock-catalog.py` 从引擎 profiles 和入库封面生成。`scripts/bundle-licenses.sh` 更新 `assets/Licenses/`，供桌面和宿主打包。
+- **Cineon、图标和翻译**：CMake 从 `assets/DI/` 打包 Cineon LUT；`desktop/scripts/gen-icons.mjs` 从 `assets/icons/` 读取图标图层；双语 keyed 文案维护在 `assets/i18n/`。
+- **桌面目标**：Windows 和 Linux。macOS 应用、Xcode 工程和专用 CI 已退役，共享引擎中的 Metal 代码用于历史参考和可选引擎对比。
 - **资源与宿主查找顺序**：
   - `engine/resources/` 已入库（15 MB 预烘焙数据），编译无需 Python；CMake 自动叠加 `engine/resources_product/profiles`（含黑白胶片与 Ilford Multigrade IV RC，`camera_filter` 见 `API-SPEC-callable-render-service.md` §15）。
   - `desktop/src-tauri/src/host.rs` 按顺序查找宿主：`CLEARROLL_HOST_DIR`（兼容 `SPEKTRALAB_HOST_DIR`）→ 打包内嵌 sidecar（`clearroll-host[.exe]`）→ `build/host-win-x64/`。注意 `build\windows\engine\host\` **不会**被桌面端自动发现。
@@ -157,7 +154,6 @@ cd desktop && npm run dev
 - **不“修复” `kMidgrayProbeColourSpace`**（Trap 21）；不改动 81 × 5 nm 光谱网格、实测 profile 数组和对数曝光轴。
 - **不把整图 parity 门槛收紧到 float32 epsilon**（`parity_upstream.py` 门槛为 `FLOAT_TOLERANCE = 3e-5`、`COUNT_OUTLIER_FRACTION = 1e-5`）。
 - **不引入与 GPL-3.0-or-later 不兼容的依赖**；`engine/resources/profiles/` 遵守 CC BY-SA 4.0 独立署名。
-- **在共用资源搬家前，不删除或移动 `modern_UI/`。**
 - **不合入“Agent 无法理解或无法自动化接管测试”的新核心功能**：新增模块、参数或宿主能力必须按本手册 `§1.3` 同步暴露状态自省、接管接口与可量化测试。
 - **不把高频交互原型直接合入主干**：画布或面板的 `pointermove` / `wheel` / 连续拖拽热路径，**禁止**每帧触发 React `setState`、全局 Zustand 写入、未缓存的 `getBoundingClientRect()` 或整张 SVG `<path>` 重建；必须使用 2D Canvas / DOM `transform` + 抬笔或节流提交，并附带「高频移动期间零 store 更新」回归单测。
 - **不凭单测或单张近景图验收 AI 视觉能力**：涉及分割、消除、自动调色等 AI 模型或后处理改动，必须用一组真实难片（远景小主体、多人、杂乱背景、逆光、高像素 RAW）输出可视化对比图给维护者目视确认，严禁只靠合成图或单测过关。

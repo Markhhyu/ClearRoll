@@ -188,7 +188,7 @@ ClearRoll 将坚持保留 **「Tauri 2 + React / Rust 壳层 / C++20 Vulkan 81 �
 ### 阶段二：顶配渲染与工程底座平滑换心（每步保持 22 组上游数值 parity 全绿）
 - **Vulkan 1.2 + 声明式 `RenderGraph` 与视口 ROI**：升级 Push Constants、`VkImage` 硬件 LUT 采样与双缓冲异步传输；将命令式管线拆迁为节点级自动缓存的声明式渲染图，颗粒改按原图绝对物理坐标确定性生成，配合 1600 px 全局代理实现 **100%–400% 缩放仅算可见视口（ROI）**，大幅降低 45–100 MP 显存与耗时。
 - **单源着色器（`Slang` / 保底 `WGSL + naga`）+ 前端 WebGPU 实时 Layer 2 + 显示器 ICC 校色**：后期调色与局部蒙版只维护一份着色器源码（同时编译为 Vulkan SPIR-V 与 WebGPU WGSL，消灭预览/导出漂移），`processVersion: 2` 将局部蒙版迁回统一线性 ProPhoto 工作空间不截断高光；接入 LittleCMS 2 读取系统当前显示器 ICC 生成 33³ 3D LUT 挂入前端 WebGPU。
-- **运行时瘦身与跨平台收敛**：用 Rust 原生承载 CLI / MCP 卸载约 91 MB 打包 `node.exe`（收敛为 WebView2 + Rust + C++ 三套运行时）；参数 Schema 单源生成、样式纯语义 Token 化、解除历史 `modern_UI/` 耦合，并补齐 Linux ONNX Runtime 与 `ggml-vulkan` 内存直传推理。
+- **运行时瘦身与跨平台收敛**：用 Rust 原生承载 CLI / MCP 卸载约 91 MB 打包 `node.exe`（收敛为 WebView2 + Rust + C++ 三套运行时）；参数 Schema 单源生成、样式纯语义 Token 化、在 `assets/` 维护共享运行资源，并补齐 Linux ONNX Runtime 与 `ggml-vulkan` 内存直传推理。
 
 ### 阶段三：专业暗房创作力与 RAW 画质全面跃升
 - **专业调色与暗房交互**：右侧面板按「底片准备 → 胶片与冲印 → 调色精修 → 蒙版与画幅」重整为 4 标签页（配 Solo Mode 与 `L` 关灯/`J` 裁切警示）；试片台新增**锁胶片比相纸**与**印放曝光试条**；支持**虚拟副本**、**持久化快照**与**放大机物理级局部加光/减淡**；补齐线性渐变画布手柄、`O` 键蒙版叠加、**亮度/颜色范围蒙版**、**8 通道 HSL 混色器**、三向同屏色轮与参数化曲线/吸管拖拽。
