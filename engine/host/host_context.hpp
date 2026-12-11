@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -23,6 +24,11 @@ namespace spkhost::app {
 using spk::Json;
 using spk::view::ProcessVersion;
 namespace fs = std::filesystem;
+
+using Clock = std::chrono::steady_clock;
+inline double ms_since(Clock::time_point t) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - t).count();
+}
 
 struct Session {
     std::string id;
@@ -67,6 +73,9 @@ struct Session {
 };
 
 struct HostContext {
+    std::shared_ptr<Session> find_session(const Json& params, bool restore_pixels = true);
+    void check_cancelled();
+
     fs::path resources;
     spk_engine* engine = nullptr;
     bool linear_view_available = false;
@@ -88,6 +97,20 @@ struct HostContext {
     spkhost::RetouchDiskCache retouch_cache;
 };
 
+// Marks the session/progress pair in flight and clears it on every exit.
+class Running {
+public:
+    Running(HostContext& host, const std::string& session, const std::string& progress);
+    ~Running();
+    Running(const Running&) = delete;
+    Running& operator=(const Running&) = delete;
+    void bind(const std::string& session);
+
+private:
+    HostContext& host_;
+};
+
+void progress_event(const Session& session, const std::string& progress_id, double fraction, const char* stage);
 void log_line(int level, const std::string& text);
 
 } // namespace spkhost::app

@@ -10,6 +10,9 @@ namespace spkhost::app {
 
 using spk::Json;
 
+inline Json number(double v) { return Json(v); }
+inline Json str(const std::string& s) { return Json(s); }
+
 struct HostError : std::runtime_error {
     std::string code, message;
     HostError(std::string c, std::string m)

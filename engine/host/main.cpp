@@ -57,6 +57,9 @@
 #include "ai/ai_runtime.hpp"
 #include "export_pipeline.hpp"
 #include "host_context.hpp"
+#include "mask_handlers.hpp"
+#include "retouch_handlers.hpp"
+#include "view_request.hpp"
 #include "rpc_common.hpp"
 #include "rpc_handlers.hpp"
 #include "rpc_router.hpp"
@@ -85,11 +88,6 @@ namespace spkhost::app {
 
 constexpr int kProtocol = 1;
 
-using Clock = std::chrono::steady_clock;
-double ms_since(Clock::time_point t) {
-    return std::chrono::duration<double, std::milli>(Clock::now() - t).count();
-}
-
 // --- logging -------------------------------------------------------------------
 
 int g_log_level = 1;   // 0 error, 1 info, 2 debug
@@ -105,9 +103,6 @@ void log_line(int level, const std::string& text) {
 // --- framing -------------------------------------------------------------------
 
 spkhost::RpcTransport g_rpc(stdin, stdout);
-
-Json number(double v) { return Json(v); }
-Json str(const std::string& s) { return Json(s); }
 
 using spk::view::ProcessVersion;
 
@@ -139,34 +134,8 @@ void emit_event(Json event) { g_rpc.write(std::move(event)); }
 
 HostContext g;
 
-struct RetouchSyncSummary;
-void sync_session_retouch_ops(Session& s,
-                              const std::vector<spkhost::RetouchOp>& ops,
-                              RetouchSyncSummary* summary = nullptr,
-                              const std::string& progress_id = {});
-
 std::timed_mutex g_gpu_mutex;
 bool g_pipeline_enabled = false;
-
-std::shared_ptr<Session> find_session(const Json& params, bool restore_pixels = true) {
-    const std::string id = params.at("session").as_string();
-    std::shared_ptr<Session> session;
-    {
-        std::lock_guard<std::mutex> lock(g.sessions_mutex);
-        auto it = g.sessions.find(id);
-        if (it == g.sessions.end()) throw HostError{"not_found", "no session '" + id + "'"};
-        session = it->second;
-    }
-    // P0-3: every request that reaches an editor makes it the most recent
-    // candidate to stay resident.
-    session->last_used = ++g.use_clock;
-    // Only the worker changes residency. Keep the registry available to the
-    // cancellation reader while restoring a potentially large cached frame.
-    std::string error;
-    if (restore_pixels && !spk::view::resume(session->handle, error))
-        throw HostError{"io_error", "cannot restore editor cache: " + error};
-    return session;
-}
 
 // P0-3: bound the resident editor caches. The policy lives in residency.hpp so
 // it can be tested without a GPU; this is the part that needs the engine.
@@ -411,38 +380,6 @@ void progress_event_id(const std::string& session_id, const std::string& progres
 
 void progress_event(const Session& s, const std::string& progress_id, double fraction, const char* stage) {
     progress_event_id(s.id, progress_id, fraction, stage);
-}
-
-// Marks the session/progress pair as the one in flight; throws if it was
-// cancelled while queued.
-struct Running {
-    Running(const std::string& session, const std::string& progress) {
-        std::lock_guard<std::mutex> lock(g.cancel_mutex);
-        if (!progress.empty() && (g.cancelled.erase({session, progress}) || g.cancelled.erase({"", progress})))
-            throw HostError{"cancelled", "cancelled before it started"};
-        g.running_session = session;
-        g.running_requested_session = session;
-        g.running_progress = progress;
-        g.running_active = true;
-        g.running_cancelled = false;
-    }
-    ~Running() {
-        std::lock_guard<std::mutex> lock(g.cancel_mutex);
-        g.running_session.clear();
-        g.running_requested_session.clear();
-        g.running_progress.clear();
-        g.running_active = false;
-        g.running_cancelled = false;
-    }
-    void bind(const std::string& session) {
-        std::lock_guard<std::mutex> lock(g.cancel_mutex);
-        g.running_session = session;
-    }
-};
-
-void check_cancelled() {
-    std::lock_guard<std::mutex> lock(g.cancel_mutex);
-    if (g.running_cancelled) throw HostError{"cancelled", "operation cancelled"};
 }
 
 void check_progress_cancelled(const std::string& progress) {
@@ -1403,7 +1340,7 @@ Json m_pair(const Request& q, bool updating, bool parent_running = false) {
     need_engine();
     // P0-3: a new pair builds its own session; keep the resident budget.
     if (!updating) suspend_excess_editors(1);
-    auto s = updating ? find_session(q.params, false) : std::make_shared<Session>();
+    auto s = updating ? g.find_session(q.params, false) : std::make_shared<Session>();
     if (!updating) s->process_version = request_process_version(q.params);
     if (updating && !s->pair_source) throw HostError{"bad_request", "update_pair requires a pair session"};
     const std::string path = updating ? s->path : require_string(q.params,"path");
@@ -1426,14 +1363,14 @@ Json m_pair(const Request& q, bool updating, bool parent_running = false) {
         r.set("params",take_json(current));return r;
     }
     std::unique_ptr<Running> running;
-    if (!parent_running) running=std::make_unique<Running>(updating?s->id:std::string{},optional_string(q.params,"progress_id"));
-    check_cancelled();
+    if (!parent_running) running=std::make_unique<Running>(g, updating?s->id:std::string{},optional_string(q.params,"progress_id"));
+    g.check_cancelled();
     const auto started=Clock::now();
     if(!s->pair_source)s->pair_source=std::make_unique<PairSource>();
     Decoded decoded;PairSource::Description description;std::array<std::optional<double>,2> metered;
     std::string error;
     auto decode=[&](const fs::path& file,const Json& settings,FloatImage& image,Probe& probe,std::string& why) {
-        check_cancelled();spk::view::trim_idle_memory(g.engine);
+        g.check_cancelled();spk::view::trim_idle_memory(g.engine);
         const auto options=decode_options(pair_decode_wire(settings));
         return decode_linear_prophoto(file,options,image,probe,why);
     };
@@ -1449,12 +1386,12 @@ Json m_pair(const Request& q, bool updating, bool parent_running = false) {
         if(!value.is_number())throw HostError{"engine_error","pair meter returned no exposure"};
         return value.as_double();
     };
-    if(!s->pair_source->compose(recipe,params,decoded.frame,description,metered,decode,meter,check_cancelled,error))
+    if(!s->pair_source->compose(recipe,params,decoded.frame,description,metered,decode,meter,[] { g.check_cancelled(); },error))
         throw HostError{"decode_failed",error};
     decoded.decode_ms=ms_since(started);const size_t first=description.available[0]?0:1;
     decoded.probe.width=decoded.frame.width;decoded.probe.height=decoded.frame.height;decoded.probe.metadata=description.probes[first].metadata;
     decoded.probe.metadata.as_shot_temperature_k.reset();decoded.probe.metadata.as_shot_tint.reset();
-    check_cancelled();Json opened;double open_ms=0;spk_session* handle=engine_open(decoded.frame,params.dump(),opened,open_ms);
+    g.check_cancelled();Json opened;double open_ms=0;spk_session* handle=engine_open(decoded.frame,params.dump(),opened,open_ms);
     spk_session* old=nullptr;
     {
         std::lock_guard<std::mutex> lock(g.sessions_mutex);old=s->handle;s->handle=handle;
@@ -1477,7 +1414,7 @@ Json m_pair(const Request& q, bool updating, bool parent_running = false) {
 // id and its params. The engine session is replaced (a new source means a new
 // negative); on any failure the old one is untouched.
 Json m_redecode(const Request& q) {
-    auto s = find_session(q.params, false);
+    auto s = g.find_session(q.params, false);
     const DecodeOptions options = decode_options(q.params.at("decode"));
     // P2-2 + P3-1: Real-time GPU white balance / raw_mode / lens-correction switch
     // directly on the resident Bayer buffer without reopening LibRaw or CPU decode.
@@ -1570,7 +1507,7 @@ Json m_redecode(const Request& q) {
         s->retouch_subject_rev = UINT64_MAX;
         if (!s->retouch_ops.empty()) {
             const auto existing_ops = s->retouch_ops;
-            try { sync_session_retouch_ops(*s, existing_ops); }
+            try { sync_session_retouch_ops(g, *s, existing_ops); }
             catch (const std::exception& e) {
                 log_line(1, std::string("redecode retouch resync skipped: ") + e.what());
             }
@@ -1648,7 +1585,7 @@ Json m_redecode(const Request& q) {
     }
     if (!s->retouch_ops.empty()) {
         const auto existing_ops = s->retouch_ops;
-        try { sync_session_retouch_ops(*s, existing_ops); }
+        try { sync_session_retouch_ops(g, *s, existing_ops); }
         catch (const std::exception& e) {
             log_line(1, std::string("redecode retouch resync skipped: ") + e.what());
         }
@@ -1672,7 +1609,7 @@ Json m_close(const Request& q) {
 }
 
 Json m_set_params(const Request& q) {
-    auto s = find_session(q.params);
+    auto s = g.find_session(q.params);
     const Json& delta = q.params.at("delta");
     if (!delta.is_object()) throw HostError{"bad_request", "delta must be an object"};
     char* reply = nullptr;
@@ -1688,7 +1625,7 @@ Json m_set_params(const Request& q) {
 }
 
 Json m_get_params(const Request& q) {
-    auto s = find_session(q.params, false);
+    auto s = g.find_session(q.params, false);
     char* reply = nullptr;
     const spk_status st = spk_get_params(s->handle, &reply);
     if (st != SPK_OK) engine_fail(st, "get_params");
@@ -1708,243 +1645,6 @@ Json view_timings(const spk::view::Result& v, double total) {
 // Layer 2 already ran on the GPU inside spk::view::render, so this pass keeps
 // the engine ABI, the parameter schema and the macOS behaviour untouched. An
 // empty or absent list is an exact bypass (no decode/re-encode round trip).
-std::vector<spkhost::LocalLayer> local_layers_or_throw(const Json& params) {
-    std::vector<spkhost::LocalLayer> layers;
-    const Json& adjustments = params.at("adjustments");
-    if (!adjustments.is_object()) return layers;
-    std::string error;
-    if (!spkhost::parse_local_layers(adjustments, layers, error)) throw HostError{"bad_request", error};
-    return layers;
-}
-
-bool geometry_is_identity(const Json& g) {
-    if (!g.is_object()) return true;
-    const Json& crop = g.at("crop");
-    if (crop.is_object()) {
-        if (std::abs(crop.at("x").as_double(0.0)) > 1e-6) return false;
-        if (std::abs(crop.at("y").as_double(0.0)) > 1e-6) return false;
-        if (std::abs(crop.at("width").as_double(1.0) - 1.0) > 1e-6) return false;
-        if (std::abs(crop.at("height").as_double(1.0) - 1.0) > 1e-6) return false;
-    }
-    if (std::abs(g.at("angle").as_double(0.0)) > 1e-6) return false;
-    const int turns = int(std::llround(g.at("quarterTurns").as_double(0.0)));
-    if (((turns % 4) + 4) % 4 != 0) return false;
-    if (g.at("flipH").as_bool(false) || g.at("flipV").as_bool(false)) return false;
-    return true;
-}
-
-struct SubjectFrameLayout {
-    Json effective_geometry = Json::object();
-    Json view_geometry = Json::object();
-    bool has_overscan = false;
-    uint32_t overscan_w = 0, overscan_h = 0;
-    double gate_x0 = 0.0, gate_y0 = 0.0, gate_x1 = 1.0, gate_y1 = 1.0;
-    std::string cache_tag;
-};
-
-SubjectFrameLayout resolve_subject_frame_layout(const Session& session, const spk::view::Request& req,
-                                                const Json* explicit_source_geom = nullptr) {
-    SubjectFrameLayout out;
-    out.view_geometry = req.geometry.is_object() ? req.geometry : Json::object();
-    const Json src_geom = (!req.no_film && explicit_source_geom && explicit_source_geom->is_object())
-        ? *explicit_source_geom
-        : (!req.no_film && session.source_geometry.is_object() ? session.source_geometry : Json::object());
-    const bool req_id = geometry_is_identity(out.view_geometry);
-    const bool src_id = geometry_is_identity(src_geom);
-    out.effective_geometry = (req_id && !src_id) ? src_geom : out.view_geometry;
-
-    if (!req.no_film && session.handle && !session.pair_source) {
-        char* reply = nullptr;
-        if (spk_overscan_geometry(session.handle, &reply) == SPK_OK && reply) {
-            Json layout;
-            std::string perr;
-            const bool parsed = Json::parse(reply, layout, perr);
-            spk_string_free(reply);
-            if (parsed && layout.is_object() && layout.at("valid").as_bool(false)) {
-                const uint32_t cw = uint32_t(std::max(0.0, layout.at("canvas_w").as_double(0.0)));
-                const uint32_t ch = uint32_t(std::max(0.0, layout.at("canvas_h").as_double(0.0)));
-                const Json& gates = layout.at("gates");
-                if (cw > 0 && ch > 0 && gates.is_array() && gates.items().size() == 1) {
-                    const Json& gate = gates.items()[0];
-                    if (gate.is_array() && gate.items().size() >= 4 && gate.items().size() % 2 == 0) {
-                        double x0 = 1.0, y0 = 1.0, x1 = 0.0, y1 = 0.0;
-                        for (size_t i = 0; i + 1 < gate.items().size(); i += 2) {
-                            const double gx = gate.items()[i].as_double(0.0);
-                            const double gy = gate.items()[i + 1].as_double(0.0);
-                            x0 = std::min(x0, gx); x1 = std::max(x1, gx);
-                            y0 = std::min(y0, gy); y1 = std::max(y1, gy);
-                        }
-                        if (x0 >= 0.0 && y0 >= 0.0 && x1 <= 1.0 && y1 <= 1.0 && x1 > x0 && y1 > y0 &&
-                            (x0 > 1e-4 || y0 > 1e-4 || x1 < 1.0 - 1e-4 || y1 < 1.0 - 1e-4)) {
-                            out.has_overscan = true;
-                            out.overscan_w = cw;
-                            out.overscan_h = ch;
-                            out.gate_x0 = x0; out.gate_y0 = y0;
-                            out.gate_x1 = x1; out.gate_y1 = y1;
-                        }
-                    }
-                }
-            }
-        } else if (reply) {
-            spk_string_free(reply);
-        }
-    }
-
-    out.cache_tag = out.view_geometry.dump() + "|" + src_geom.dump();
-    if (out.has_overscan) {
-        char buf[160];
-        std::snprintf(buf, sizeof(buf), "|os:%ux%u:%.6f,%.6f,%.6f,%.6f",
-                      out.overscan_w, out.overscan_h, out.gate_x0, out.gate_y0, out.gate_x1, out.gate_y1);
-        out.cache_tag += buf;
-    }
-    return out;
-}
-
-// Render-view frames are RGBA (8- or 16-bit) in the target space.
-// A subject matte depends on the frame, source/view geometry and film-edge
-// overscan layout, not on the local grade being dragged.
-std::string subject_mask_cache_key(const Session& session, const SubjectFrameLayout& layout) {
-    const std::string model = spkhost::ai::AiRuntime::instance().task_model_path("subject-segmentation");
-    return session.id + "|" + std::to_string(session.subject_source_revision) + "|" + model + "|" + layout.cache_tag;
-}
-
-// Render a small, display-encoded source view in the same crop/rotation/overscan
-// layout as the finished frame.  The semantic model was trained on ordinary sRGB
-// pictures; handing it the film print's colour cast loses the subject.  Cached
-// per layout so moving a local-grade slider does not re-render the source.
-bool ensure_subject_source(Session& session, const spk::view::Request& req, std::string& error,
-                           bool* built_new = nullptr, const SubjectFrameLayout* explicit_layout = nullptr) {
-    if (built_new) *built_new = false;
-    if (session.pair_source || !session.handle) return false;
-    const SubjectFrameLayout layout = explicit_layout ? *explicit_layout : resolve_subject_frame_layout(session, req);
-    const std::string key = std::to_string(session.subject_source_revision) + "|" + layout.cache_tag;
-    {
-        std::lock_guard<std::mutex> lock(session.subject_source_mutex);
-        if (session.subject_source_key == key && !session.subject_source_rgb.empty())
-            return true;
-    }
-    spk::view::Request source;
-    source.tier = "preview";
-    source.adjustments = Json::object();
-    source.geometry = layout.effective_geometry;
-    source.long_edge = 1024;
-    source.target_space = "sRGB";
-    source.export_intent = false;
-    source.rgba16 = false;
-    source.output_channels = 4;
-    source.no_film = true;
-    spk::view::Result view;
-    if (!spk::view::render(session.handle, source, view, error)) return false;
-    if (view.width == 0 || view.height == 0 || view.pixels.size() != size_t(view.width) * view.height * 4) {
-        error = "subject source returned an invalid image";
-        return false;
-    }
-    std::vector<float> rgb;
-    uint32_t out_w = view.width;
-    uint32_t out_h = view.height;
-    if (layout.has_overscan && layout.overscan_w > 0 && layout.overscan_h > 0) {
-        // Embed the cropped/rotated sRGB gate into the exact overscan canvas
-        // aspect ratio so BiRefNet/ISNet produces a matte aligned to the film
-        // edge frame rather than stretched across the sprocket border.
-        const double scale = 1024.0 / double(std::max(layout.overscan_w, layout.overscan_h));
-        out_w = std::max(1u, uint32_t(std::lround(double(layout.overscan_w) * scale)));
-        out_h = std::max(1u, uint32_t(std::lround(double(layout.overscan_h) * scale)));
-        rgb.assign(size_t(out_w) * size_t(out_h) * 3u, 0.0f);
-        const double gw = std::max(1e-6, layout.gate_x1 - layout.gate_x0);
-        const double gh = std::max(1e-6, layout.gate_y1 - layout.gate_y0);
-        for (uint32_t y = 0; y < out_h; ++y) {
-            const double ny = (double(y) + 0.5) / double(out_h);
-            if (ny < layout.gate_y0 || ny > layout.gate_y1) continue;
-            const double gy = std::clamp((ny - layout.gate_y0) / gh, 0.0, 1.0);
-            const double fy = gy * double(view.height) - 0.5;
-            int y0 = int(std::floor(fy));
-            double wy = fy - double(y0);
-            if (y0 < 0) { y0 = 0; wy = 0.0; }
-            const int y1 = std::min<int>(int(view.height) - 1, y0 + 1);
-            for (uint32_t x = 0; x < out_w; ++x) {
-                const double nx = (double(x) + 0.5) / double(out_w);
-                if (nx < layout.gate_x0 || nx > layout.gate_x1) continue;
-                const double gx = std::clamp((nx - layout.gate_x0) / gw, 0.0, 1.0);
-                const double fx = gx * double(view.width) - 0.5;
-                int x0 = int(std::floor(fx));
-                double wx = fx - double(x0);
-                if (x0 < 0) { x0 = 0; wx = 0.0; }
-                const int x1 = std::min<int>(int(view.width) - 1, x0 + 1);
-                const uint8_t* p00 = view.pixels.data() + (size_t(y0) * view.width + x0) * 4u;
-                const uint8_t* p10 = view.pixels.data() + (size_t(y0) * view.width + x1) * 4u;
-                const uint8_t* p01 = view.pixels.data() + (size_t(y1) * view.width + x0) * 4u;
-                const uint8_t* p11 = view.pixels.data() + (size_t(y1) * view.width + x1) * 4u;
-                const size_t dst = (size_t(y) * out_w + x) * 3u;
-                for (int c = 0; c < 3; ++c) {
-                    const double top = double(p00[c]) * (1.0 - wx) + double(p10[c]) * wx;
-                    const double bot = double(p01[c]) * (1.0 - wx) + double(p11[c]) * wx;
-                    rgb[dst + size_t(c)] = float((top * (1.0 - wy) + bot * wy) / 255.0);
-                }
-            }
-        }
-    } else {
-        rgb.resize(size_t(view.width) * view.height * 3u);
-        for (size_t i = 0, n = size_t(view.width) * view.height; i < n; ++i) {
-            rgb[i * 3 + 0] = float(view.pixels[i * 4 + 0]) / 255.0f;
-            rgb[i * 3 + 1] = float(view.pixels[i * 4 + 1]) / 255.0f;
-            rgb[i * 3 + 2] = float(view.pixels[i * 4 + 2]) / 255.0f;
-        }
-    }
-    {
-        std::lock_guard<std::mutex> lock(session.subject_source_mutex);
-        session.subject_source_key = key;
-        session.subject_source_rgb = std::move(rgb);
-        session.subject_source_width = out_w;
-        session.subject_source_height = out_h;
-    }
-    if (built_new) *built_new = true;
-    return true;
-}
-
-void approx_view_dimensions(const Session& session, const SubjectFrameLayout& layout,
-                            const spkhost::SubjectSource* subject_source,
-                            uint32_t approx_long_edge, uint32_t& out_w, uint32_t& out_h) {
-    double w = 0.0, h = 0.0;
-    if (subject_source && subject_source->width > 0 && subject_source->height > 0) {
-        w = double(subject_source->width);
-        h = double(subject_source->height);
-    } else if (layout.has_overscan && layout.overscan_w > 0 && layout.overscan_h > 0) {
-        w = double(layout.overscan_w);
-        h = double(layout.overscan_h);
-    } else {
-        w = double(session.width);
-        h = double(session.height);
-        const Json& geometry = layout.effective_geometry;
-        if (geometry.is_object() && w > 0 && h > 0) {
-            const Json& crop = geometry.at("crop");
-            if (crop.is_object()) {
-                const double cw = std::clamp(crop.at("width").as_double(1.0), 1e-4, 1.0);
-                const double ch = std::clamp(crop.at("height").as_double(1.0), 1e-4, 1.0);
-                w *= cw;
-                h *= ch;
-            }
-            const int turns = int(geometry.at("quarterTurns").as_double(0.0));
-            if (((turns % 4) + 4) % 2 == 1) std::swap(w, h);
-        }
-    }
-    if (w <= 0 || h <= 0) {
-        out_w = out_h = std::max(1u, approx_long_edge);
-        return;
-    }
-    const double scale = double(std::max(1u, approx_long_edge)) / std::max(w, h);
-    out_w = std::max(1u, uint32_t(std::lround(w * scale)));
-    out_h = std::max(1u, uint32_t(std::lround(h * scale)));
-}
-
-spkhost::SubjectSource subject_source_of(Session& session) {
-    std::lock_guard<std::mutex> lock(session.subject_source_mutex);
-    spkhost::SubjectSource source;
-    source.rgb = session.subject_source_rgb.data();
-    source.width = session.subject_source_width;
-    source.height = session.subject_source_height;
-    return source;
-}
-
 struct LocalPassTiming {
     double unpack_ms = 0, linear_ms = 0, mask_ms = 0, grade_ms = 0, encode_ms = 0, pack_ms = 0;
 };
@@ -2097,7 +1797,7 @@ void grade_rgb_pixels(const OutputTransform& t, const std::vector<spkhost::Local
 }
 
 spk::view::Request view_request(const Json& p, bool exporting,
-                                ProcessVersion fallback = ProcessVersion::Encoded) {
+                                ProcessVersion fallback) {
     spk::view::Request r;
     r.process_version = request_process_version(p, fallback);
     r.tier = exporting ? "full" : optional_string(p, "tier", "live");
@@ -2215,245 +1915,9 @@ void log_node_timings(spk_session* session) {
     if (reply) spk_string_free(reply);
 }
 
-struct RetouchSyncSummary {
-    size_t applied_count = 0;
-    size_t cache_hits = 0;
-    double elapsed_ms = 0.0;
-    std::string last_backend;
-    spk::view::RetouchPatch last_patch;
-};
-
-void ensure_retouch_subject_prob(Session& s) {
-    if (s.retouch_subject_rev == s.subject_source_revision && !s.retouch_subject_prob.empty()) return;
-    spk::view::Request src_req;
-    src_req.geometry = Json::object();
-    src_req.no_film = true;
-    std::string why;
-    bool built_new = false;
-    if (!ensure_subject_source(s, src_req, why, &built_new)) return;
-    if (built_new && g.engine) spk::view::trim_idle_memory(g.engine);
-    const auto src = subject_source_of(s);
-    if (!src.rgb || src.width == 0 || src.height == 0) return;
-    std::vector<float> prob;
-    uint32_t pw = 0, ph = 0;
-    if (spkhost::predict_subject_probability(src.rgb, src.width, src.height, prob, pw, ph, why, true)) {
-        s.retouch_subject_prob = std::move(prob);
-        s.retouch_subject_pw = pw;
-        s.retouch_subject_ph = ph;
-        s.retouch_subject_rev = s.subject_source_revision;
-    }
-}
-
-uint64_t decode_fingerprint(const spkhost::DecodeOptions& d) {
-    uint64_t h = 14695981039346656037ull;
-    auto mix = [&](const void* data, size_t n) {
-        const auto* b = static_cast<const uint8_t*>(data);
-        for (size_t i = 0; i < n; ++i) {
-            h ^= b[i];
-            h *= 1099511628211ull;
-        }
-    };
-    const uint32_t mode_len = uint32_t(d.raw_mode.size());
-    mix(&mode_len, sizeof(mode_len));
-    if (mode_len) mix(d.raw_mode.data(), mode_len);
-    const uint8_t has_temp = d.temperature_k.has_value() ? 1u : 0u;
-    mix(&has_temp, 1);
-    if (has_temp) {
-        const int64_t k = llround(*d.temperature_k * 100.0);
-        mix(&k, sizeof(k));
-    }
-    const uint8_t has_tint = d.tint.has_value() ? 1u : 0u;
-    mix(&has_tint, 1);
-    if (has_tint) {
-        const int64_t t = llround(*d.tint * 100.0);
-        mix(&t, sizeof(t));
-    }
-    const uint8_t lens = d.lens_correction ? 1u : 0u;
-    mix(&lens, 1);
-    const uint32_t ov_len = uint32_t(d.input_color_space_override.size());
-    mix(&ov_len, sizeof(ov_len));
-    if (ov_len) mix(d.input_color_space_override.data(), ov_len);
-    return h;
-}
-
-void sync_session_retouch_ops(Session& s,
-                              const std::vector<spkhost::RetouchOp>& ops,
-                              RetouchSyncSummary* summary,
-                              const std::string& progress_id) {
-    if (s.pair_source || !s.handle) {
-        if (!ops.empty()) throw HostError{"bad_request", "retouch is only supported on single-photo sessions"};
-        return;
-    }
-    const auto t0 = Clock::now();
-    std::vector<spk::view::RetouchPatch> patches;
-    std::string chain_hash;
-    size_t cache_hits = 0;
-    std::string last_backend;
-    spk::view::RetouchPatch last_patch;
-    bool gpu_dirty = !s.retouch_ops.empty();
-
-    auto invalidate_subject_caches = [&]() {
-        ++s.subject_source_revision;
-        {
-            std::lock_guard<std::mutex> lock(s.subject_source_mutex);
-            s.subject_source_key.clear();
-            s.subject_source_rgb.clear();
-            s.subject_source_width = s.subject_source_height = 0;
-        }
-        s.retouch_subject_prob.clear();
-        s.retouch_subject_rev = UINT64_MAX;
-    };
-
-    std::string error;
-    if (ops.empty()) {
-        const bool had_ops = !s.retouch_ops.empty();
-        if (!spk::view::set_retouch_patches(s.handle, patches, error)) throw HostError{"engine_error", error};
-        s.retouch_ops.clear();
-        if (had_ops) invalidate_subject_caches();
-        if (summary) summary->elapsed_ms = ms_since(t0);
-        return;
-    }
-
-    auto read_roi = [&](uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-                        std::vector<float>& out_rgb, std::string& err) -> bool {
-        if (gpu_dirty) {
-            if (!spk::view::set_retouch_patches(s.handle, patches, err)) return false;
-            gpu_dirty = false;
-        }
-        return spk::view::read_source_roi(s.handle, x, y, w, h, !patches.empty(), out_rgb, err);
-    };
-    auto subject_reader = [&](uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh,
-                              std::vector<float>& prob_out) -> bool {
-        ensure_retouch_subject_prob(s);
-        if (s.retouch_subject_prob.empty() || s.retouch_subject_pw == 0 || s.retouch_subject_ph == 0 ||
-            s.width == 0 || s.height == 0) {
-            return false;
-        }
-        prob_out.resize(size_t(rw) * size_t(rh));
-        for (uint32_t py = 0; py < rh; ++py) {
-            const double ny = (double(ry + py) + 0.5) / double(s.height);
-            const uint32_t sy = std::min<uint32_t>(s.retouch_subject_ph - 1,
-                uint32_t(std::clamp(ny * double(s.retouch_subject_ph), 0.0, double(s.retouch_subject_ph - 1))));
-            for (uint32_t px = 0; px < rw; ++px) {
-                const double nx = (double(rx + px) + 0.5) / double(s.width);
-                const uint32_t sx = std::min<uint32_t>(s.retouch_subject_pw - 1,
-                    uint32_t(std::clamp(nx * double(s.retouch_subject_pw), 0.0, double(s.retouch_subject_pw - 1))));
-                prob_out[size_t(py) * rw + px] = s.retouch_subject_prob[size_t(sy) * s.retouch_subject_pw + sx];
-            }
-        }
-        return true;
-    };
-
-    const auto& rt = spkhost::ai::AiRuntime::instance();
-    const uint64_t decode_fp = decode_fingerprint(s.decode);
-    const std::string cache_source = s.decoded_file_revision + "|" + s.path;
-    const auto* disk_cache = s.decoded_file_revision.empty() ? nullptr : &g.retouch_cache;
-    for (const auto& op : ops) {
-        if (!op.enabled) continue;
-        check_cancelled();
-        const std::string task = op.mode == "smart" ? std::string("inpaint-smart") : std::string("inpaint-fast");
-        std::string model_id = rt.task_model_path(task);
-        if (op.protect_subject) {
-            model_id += "|seg:" + rt.task_model_path("subject-segmentation");
-        }
-        auto inpainter = [&](const spkhost::RetouchOp& cur, uint32_t w, uint32_t h,
-                             const std::vector<float>& srgb_in, const std::vector<uint8_t>& hard_mask,
-                             std::vector<float>& srgb_out, std::string& backend_used, std::string& err) -> bool {
-            // Reclaim idle Vulkan scratch before DirectML/SD inpainting loads model weights.
-            if (g.engine) spk::view::trim_idle_memory(g.engine);
-            return spkhost::default_retouch_inpainter(
-                cur, w, h, srgb_in, hard_mask, srgb_out, backend_used, err,
-                [&](float frac, const std::string& stage) {
-                    if (!progress_id.empty()) progress_event(s, progress_id, frac, stage.c_str());
-                },
-                &g.running_cancelled);
-        };
-        spkhost::RetouchEvalOutcome outcome;
-        if (!spkhost::evaluate_retouch_op(op, cache_source, decode_fp, s.width, s.height,
-                                          chain_hash, model_id, disk_cache,
-                                          read_roi, inpainter, subject_reader, outcome, error)) {
-            check_cancelled();
-            throw HostError{"engine_error", error};
-        }
-        chain_hash = outcome.chain_hash;
-        if (outcome.cache_hit) ++cache_hits;
-        else gpu_dirty = true;
-        last_backend = outcome.backend_used;
-        last_patch = outcome.patch;
-        patches.push_back(std::move(outcome.patch));
-    }
-
-    if (!spk::view::set_retouch_patches(s.handle, patches, error)) {
-        throw HostError{"engine_error", error};
-    }
-    s.retouch_ops = ops;
-    invalidate_subject_caches();
-    if (summary) {
-        summary->applied_count = patches.size();
-        summary->cache_hits = cache_hits;
-        summary->elapsed_ms = ms_since(t0);
-        summary->last_backend = std::move(last_backend);
-        summary->last_patch = std::move(last_patch);
-    }
-}
-
-Json m_retouch_apply(const Request& q) {
-    auto s = find_session(q.params);
-    if (s->pair_source) throw HostError{"bad_request", "retouch is only supported on single-photo sessions"};
-    Running running(s->id, optional_string(q.params, "progress_id"));
-    spkhost::RetouchOp op;
-    std::string error;
-    if (!spkhost::parse_retouch_op(q.params.at("op"), op, error)) throw HostError{"bad_request", error};
-
-    std::vector<spkhost::RetouchOp> ops;
-    if (q.params.has("ops")) {
-        if (!spkhost::parse_retouch_ops(q.params.at("ops"), ops, error)) throw HostError{"bad_request", error};
-    } else {
-        ops = s->retouch_ops;
-    }
-    ops.push_back(op);
-
-    RetouchSyncSummary summary;
-    sync_session_retouch_ops(*s, ops, &summary, optional_string(q.params, "progress_id"));
-
-    Json bbox = Json::object();
-    bbox.set("x", number(double(summary.last_patch.x)));
-    bbox.set("y", number(double(summary.last_patch.y)));
-    bbox.set("w", number(double(summary.last_patch.w)));
-    bbox.set("h", number(double(summary.last_patch.h)));
-
-    Json r = Json::object();
-    r.set("op_id", str(op.id));
-    r.set("bbox", std::move(bbox));
-    r.set("backend_used", str(summary.last_backend));
-    r.set("elapsed_ms", number(summary.elapsed_ms));
-    r.set("cache_hit", Json(summary.cache_hits == summary.applied_count && summary.applied_count > 0));
-    r.set("applied_count", number(double(summary.applied_count)));
-    return r;
-}
-
-Json m_retouch_sync(const Request& q) {
-    auto s = find_session(q.params);
-    if (s->pair_source) throw HostError{"bad_request", "retouch is only supported on single-photo sessions"};
-    const std::string progress_id = optional_string(q.params, "progress_id");
-    Running running(s->id, progress_id);
-    std::vector<spkhost::RetouchOp> ops;
-    std::string error;
-    if (!spkhost::parse_retouch_ops(q.params.at("ops"), ops, error)) throw HostError{"bad_request", error};
-
-    RetouchSyncSummary summary;
-    sync_session_retouch_ops(*s, ops, &summary, progress_id);
-
-    Json r = Json::object();
-    r.set("applied_count", number(double(summary.applied_count)));
-    r.set("cache_hits", number(double(summary.cache_hits)));
-    r.set("elapsed_ms", number(summary.elapsed_ms));
-    return r;
-}
-
 Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
                            spkhost::ShmSlotGuard& prewritten_shm) {
-    const auto s = find_session(q.params);
+    const auto s = g.find_session(q.params);
     auto req = view_request(q.params, false, s->process_version);
     if (req.process_version != ProcessVersion::Linear || req.tier != "live" || req.proof_long_edge || s->pair_source)
         throw HostError{"bad_request", "render_linear_print requires a single-frame PV2 live recipe"};
@@ -2462,16 +1926,16 @@ Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
         return static_cast<spkhost::ShmSlotGuard*>(ctx)->reserve(bytes, padded_bytes);
     };
     req.pixel_sink_ctx = &prewritten_shm;
-    Running running(s->id, optional_string(q.params, "progress_id"));
+    Running running(g, s->id, optional_string(q.params, "progress_id"));
     apply_snapshot(s, q.params, req.no_film);
-    check_cancelled();
+    g.check_cancelled();
     spk::view::Result view;
     std::string error;
     if (!spk::view::render(s->handle, req, view, error)) {
-        check_cancelled();
+        g.check_cancelled();
         throw HostError{"engine_error", error};
     }
-    check_cancelled();
+    g.check_cancelled();
     if (!view.used_pixel_sink) prewritten_shm.abort();
     payload = std::move(view.pixels);
 
@@ -2528,7 +1992,7 @@ PreparedViewLocal prepare_view_local(const std::shared_ptr<Session>& s, const Js
 }
 
 Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
-    const auto s = find_session(q.params);
+    const auto s = g.find_session(q.params);
     auto req = view_request(q.params, false, s->process_version);
     if (req.process_version != ProcessVersion::Linear || req.tier != "live" || req.proof_long_edge || s->pair_source)
         throw HostError{"bad_request", "prepare_linear_view requires a single-frame PV2 live recipe"};
@@ -2544,11 +2008,11 @@ Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
         throw HostError{"bad_request", error.what()};
     }
     const auto local_layers = local_layers_or_throw(q.params);
-    Running running(s->id, optional_string(q.params, "progress_id"));
+    Running running(g, s->id, optional_string(q.params, "progress_id"));
     apply_snapshot(s, q.params, req.no_film);
     LocalPassTiming timing;
     prepare_view_local(s, q.params, local_layers, req, timing);
-    check_cancelled();
+    g.check_cancelled();
     // prepare_linear_view only serves PV2, whose shader strides 32 floats.
     const auto packed = spk::view::pack_local_layers(req.local_layers, true);
     const size_t layer_bytes = packed.layers.size() * sizeof(float);
@@ -2600,38 +2064,10 @@ Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
     return result;
 }
 
-Json m_mask_preview(const Request& q, std::vector<uint8_t>& payload) {
-    const auto s = find_session(q.params);
-    const auto layers = local_layers_or_throw(q.params);
-    const int w = q.params.at("width").as_int(0), h = q.params.at("height").as_int(0);
-    if (layers.size() != 1 || w < 1 || h < 1 || w > 1024 || h > 1024)
-        throw HostError{"bad_request", "mask_preview requires one layer and dimensions within 1..1024"};
-    Running running(s->id, optional_string(q.params, "progress_id"));
-    spkhost::SubjectMask subject;
-    if (layers.front().kind == 2) {
-        const auto req = view_request(q.params, false, s->process_version);
-        const auto layout = resolve_subject_frame_layout(*s, req, &q.params.at("source_geometry"));
-        std::string error;
-        if (!ensure_subject_source(*s, req, error, nullptr, &layout))
-            throw HostError{"engine_error", error.empty() ? "subject mask source is unavailable" : error};
-        const auto source = subject_source_of(*s);
-        subject = spkhost::build_subject_mask(nullptr, source.width, source.height,
-            subject_mask_cache_key(*s, layout), &source, req.process_version == ProcessVersion::Linear);
-        if (subject.sdf.empty()) throw HostError{"engine_error", "subject mask is unavailable"};
-    }
-    check_cancelled();
-    payload = spkhost::mask_coverage(layers.front(), uint32_t(w), uint32_t(h), subject);
-    check_cancelled();
-    Json result = Json::object();
-    result.set("width", number(w));
-    result.set("height", number(h));
-    return result;
-}
-
 Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
                    spkhost::ShmSlotGuard* prewritten_shm = nullptr) {
     const auto started = Clock::now();
-    auto s = find_session(q.params);
+    auto s = g.find_session(q.params);
     auto req = view_request(q.params, false, s->process_version);
     const std::string requested_format = optional_string(q.params, "format", "rgba8");
     if (requested_format != "rgba8" && requested_format != "rgba16") throw HostError{"bad_request", "view format must be rgba8 or rgba16"};
@@ -2648,13 +2084,13 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
             throw HostError{"bad_request", "update_pair must install the requested pair source before rendering"};
         req.pair = pair_view_recipe(*s, &recipe);
     }
-    Running running(s->id, optional_string(q.params, "progress_id"));
+    Running running(g, s->id, optional_string(q.params, "progress_id"));
     apply_snapshot(s, q.params, req.no_film);
     LocalPassTiming local;
     const auto [subject_layout, subject_source, gpu_local] = prepare_view_local(s, q.params, local_layers, req, local);
     // Check cancellation after subject segmentation so a cancel that arrived
     // during BiRefNet/ISNet aborts immediately before starting Vulkan render.
-    check_cancelled();
+    g.check_cancelled();
     if (prewritten_shm && (local_layers.empty() || gpu_local)) {
         req.pixel_sink = [](void* ctx, size_t bytes, size_t padded_bytes) -> uint8_t* {
             return static_cast<spkhost::ShmSlotGuard*>(ctx)->reserve(bytes, padded_bytes);
@@ -2664,10 +2100,10 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     spk::view::Result v;
     std::string error;
     if (!spk::view::render(s->handle, req, v, error)) {
-        check_cancelled(); throw HostError{"engine_error", error};
+        g.check_cancelled(); throw HostError{"engine_error", error};
     }
     log_node_timings(s->handle);
-    check_cancelled();
+    g.check_cancelled();
     if (!v.used_pixel_sink && prewritten_shm) prewritten_shm->abort();
     Json img = Json::object();
     img.set("width", number(v.width)); img.set("height", number(v.height));
@@ -2721,7 +2157,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
 }
 
 Json m_render_source(const Request& q, std::vector<uint8_t>& payload) {
-    auto s = find_session(q.params);
+    auto s = g.find_session(q.params);
     const auto req = view_request(q.params, false);
     spk::view::Result v;
     std::string error;
@@ -2738,7 +2174,7 @@ Json m_render_source(const Request& q, std::vector<uint8_t>& payload) {
 }
 
 Json m_pick_neutral(const Request& q) {
-    auto s = find_session(q.params);
+    auto s = g.find_session(q.params);
     const Json& x = q.params.at("x"); const Json& y = q.params.at("y");
     if (!x.is_number() || !y.is_number()) throw HostError{"bad_request", "x and y must be normalized source coordinates"};
     const auto* raw=&s->raw_metadata;
@@ -2774,7 +2210,7 @@ Json m_pick_neutral(const Request& q) {
 }
 
 Json m_solve(const Request& q) {
-    auto s = find_session(q.params);
+    auto s = g.find_session(q.params);
     std::string target = optional_string(q.params, "target", "both");
     if (s->pair_source) {
         // The pair source already contains each hole's own meter/exposure.
@@ -2797,11 +2233,11 @@ std::string tier_of(const Json& params, const char* fallback) {
 }
 
 Json m_render(const Request& q, std::vector<uint8_t>& payload) {
-    auto s = find_session(q.params);
+    auto s = g.find_session(q.params);
     const std::string tier = tier_of(q.params, "preview");
     const bool want_reprint = q.params.at("reprint").as_bool(false);
     const std::string progress_id = optional_string(q.params, "progress_id");
-    Running running(s->id, progress_id);
+    Running running(g, s->id, progress_id);
     progress_event(*s, progress_id, 0.0, "render");
     const auto t0 = Clock::now();
     Result result;
@@ -2838,7 +2274,7 @@ Json m_render(const Request& q, std::vector<uint8_t>& payload) {
 }
 
 Json m_scene_latitude(const Request& q) {
-    auto s = find_session(q.params);
+    auto s = g.find_session(q.params);
     apply_snapshot(s, q.params);
     const Json& request = q.params.at("request");
     const std::string text = request.is_object() ? request.dump() : std::string();
@@ -2849,7 +2285,7 @@ Json m_scene_latitude(const Request& q) {
 }
 
 Json m_overscan_geometry(const Request& q) {
-    auto s = find_session(q.params, false);
+    auto s = g.find_session(q.params, false);
     char* reply = nullptr;
     const spk_status st = spk_overscan_geometry(s->handle, &reply);
     if (st != SPK_OK) engine_fail(st, "overscan_geometry");
@@ -2865,7 +2301,7 @@ std::string lut_output_space(const std::string& stock) {
 }
 
 Json m_preview_stock_lut(const Request& q, std::vector<uint8_t>& payload) {
-    auto s = find_session(q.params);
+    auto s = g.find_session(q.params);
     const std::string stock = require_string(q.params, "print_stock");
     const std::string tier = tier_of(q.params, "preview");
     const std::string space = lut_output_space(stock);
@@ -2883,7 +2319,7 @@ Json m_preview_stock_lut(const Request& q, std::vector<uint8_t>& payload) {
 }
 
 Json m_progress(const Request& q) {
-    auto s = find_session(q.params, false);
+    auto s = g.find_session(q.params, false);
     const std::string id = optional_string(q.params, "engine_progress_id");
     char* reply = nullptr;
     const spk_status st = spk_progress(s->handle, id.empty() ? nullptr : id.c_str(), &reply);
@@ -3165,7 +2601,7 @@ ExportPrepared parse_export_request(const Request& q, bool has_proof, bool cineo
 Json finish_export_write(ExportRendered& job, bool pipelined) {
     auto cancel_check = [&]() {
         if (pipelined) check_progress_cancelled(job.prep.progress);
-        else check_cancelled();
+        else g.check_cancelled();
     };
     cancel_check();
     const auto& prep = job.prep;
@@ -3287,13 +2723,13 @@ void suspend_editor_caches_for_export() {
     // Preserve the exact random film result. Re-decoding/re-rendering an
     // editor to save memory would change its grain after batch export.
     for (const auto& editor : editors) {
-        check_cancelled();
+        g.check_cancelled();
         std::string why;
         if (!spk::view::suspend(editor->handle, why))
             throw HostError{"io_error", "cannot suspend editor cache: " + why};
     }
     spk::view::trim_idle_memory(g.engine);
-    check_cancelled();
+    g.check_cancelled();
 }
 
 struct ScopedExportSession {
@@ -3321,7 +2757,7 @@ void render_export_view(const std::shared_ptr<Session>& s, const Json& params, E
         std::string rerr;
         if (!spkhost::parse_retouch_ops(params.at("retouch"), retouch_ops, rerr))
             throw HostError{"bad_request", rerr};
-        if (!retouch_ops.empty()) sync_session_retouch_ops(*s, retouch_ops);
+        if (!retouch_ops.empty()) sync_session_retouch_ops(g, *s, retouch_ops);
     }
     const Json* explicit_src_geom = params.has("source_geometry") ? &params.at("source_geometry") : nullptr;
     const SubjectFrameLayout subject_layout = resolve_subject_frame_layout(*s, req, explicit_src_geom);
@@ -3390,14 +2826,14 @@ void render_export_view(const std::shared_ptr<Session>& s, const Json& params, E
             };
         }
     }
-    check_cancelled();
+    g.check_cancelled();
     std::string error;
     if (!spk::view::render(s->handle, req, rendered.v, error)) {
-        check_cancelled(); throw HostError{"engine_error", error};
+        g.check_cancelled(); throw HostError{"engine_error", error};
     }
     req.proof_local_fallback = {};
     log_node_timings(s->handle);
-    check_cancelled();
+    g.check_cancelled();
     if (!local_layers.empty() && !rendered.gpu_local && !proof_timing) {
         rendered.local_transform = transform(rendered.prep.req.target_space, rendered.prep.req.target_space);
         rendered.mask_key = subject_mask_cache_key(*s, subject_layout);
@@ -3418,14 +2854,14 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
     ExportPrepared prep = parse_export_request(q, proof_payload != nullptr, cineon);
     auto& req = prep.req;
     const auto& progress = prep.progress;
-    Running running(optional_string(q.params, "session"), progress);
+    Running running(g, optional_string(q.params, "session"), progress);
     std::shared_ptr<Session> s;
     bool private_session = false;
     std::string source_path;
     if (!optional_string(q.params, "session").empty()) {
         // A different decode snapshot needs a private source. Inspect only
         // metadata first, so an already suspended editor stays on disk.
-        s = find_session(q.params, false);
+        s = g.find_session(q.params, false);
         req.process_version = request_process_version(q.params, s->process_version);
         if (req.no_film && s->pair_source)
             throw HostError{"bad_request", "no_film is unavailable for a half-frame pair"};
@@ -3460,15 +2896,15 @@ Json m_export_frame(const Request& q, std::vector<uint8_t>* proof_payload = null
         const auto opened = q.params.has("pair") ? m_pair(open, false, true) : m_open(open);
         open_timings = opened.at("timings_ms");
         Json identity = Json::object(); identity.set("session", opened.at("session"));
-        s = find_session(identity); private_session = true;
+        s = g.find_session(identity); private_session = true;
     }
     ScopedExportSession close{s, private_session};
     running.bind(s->id);
-    check_cancelled();
+    g.check_cancelled();
     std::string error;
     if (!spk::view::resume(s->handle, error))
         throw HostError{"io_error", "cannot restore editor cache: " + error};
-    check_cancelled();
+    g.check_cancelled();
     ExportRendered rendered;
     rendered.prep = std::move(prep);
     rendered.private_session = private_session;
@@ -3739,7 +3175,7 @@ Json m_export_cube(const Request& q) {
 }
 
 Json m_export_di(const Request& q) {
-    auto s = find_session(q.params);
+    auto s = g.find_session(q.params);
     const fs::path path = utf8_path(require_string(q.params, "path"));
     const std::string stock = optional_string(q.params, "print_stock");
     Result result;
@@ -3856,7 +3292,7 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     std::lock_guard<std::timed_mutex> gpu_lock(g_gpu_mutex);
     need_engine();
     apply_profile_roots(item.q.params);
-    Running running("", item.prep.progress);
+    Running running(g, "", item.prep.progress);
 
     suspend_editor_caches_for_export();
 
@@ -3887,7 +3323,7 @@ ExportRendered pipeline_gpu_export(ExportStage2Item& item) {
     }
     ScopedExportSession close{s, true};
     running.bind(s->id);
-    check_cancelled();
+    g.check_cancelled();
 
     ExportRendered rendered;
     rendered.id = item.q.id;
