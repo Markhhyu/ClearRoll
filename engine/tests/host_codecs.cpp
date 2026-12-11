@@ -10,6 +10,7 @@
 #include <lcms2.h>
 #include <zlib.h>
 #include <avif/avif.h>
+#include <jxl/decode.h>
 #include <webp/decode.h>
 #include <webp/mux.h>
 #include <algorithm>
@@ -136,6 +137,76 @@ static void png16_roundtrip(const std::filesystem::path& dir, const std::vector<
                 require(decoded.get()[p * channels + c] == uint16_t(rgb[i] | (rgb[i + 1] << 8)), "PNG16 RGB code changed");
             }
             if (transparent) require(decoded.get()[p * 4 + 3] == uint16_t(alpha[p]) * 257, "PNG16 alpha code changed");
+        }
+    }
+}
+
+static void jxl_roundtrip(const std::vector<uint8_t>& icc, const spkhost::Exif& exif) {
+    const uint32_t w = 27, h = 15;
+    std::vector<uint8_t> rgb(size_t(w) * h * 6), alpha(size_t(w) * h);
+    for (size_t i = 0; i < rgb.size() / 2; ++i) {
+        const uint16_t code = uint16_t(i * 1939 + 5);
+        rgb[i * 2] = uint8_t(code);
+        rgb[i * 2 + 1] = uint8_t(code >> 8);
+    }
+    for (size_t i = 0; i < alpha.size(); ++i) alpha[i] = uint8_t(i * 23);
+    const auto expected_exif = spkhost::exif_block(exif, w, h);
+    for (bool transparent : {false, true}) {
+        std::vector<uint8_t> bytes;
+        std::string error;
+        const bool encoded = spkhost::encode_jxl(rgb.data(), w, h, icc, bytes, error, &exif,
+                transparent ? alpha.data() : nullptr);
+        require(encoded, error.c_str());
+        require(JxlSignatureCheck(bytes.data(), bytes.size()) == JXL_SIG_CONTAINER, "JPEG XL box signature");
+        bool exif_found = false;
+        auto be32 = [](const uint8_t* p) {
+            return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+        };
+        for (size_t p = 0; p + 8 <= bytes.size();) {
+            const uint32_t n = be32(bytes.data() + p);
+            if (n == 0) break;
+            require(n >= 8 && n <= bytes.size() - p, "JPEG XL invalid box size");
+            if (std::memcmp(bytes.data() + p + 4, "Exif", 4) == 0) {
+                require(n == 12 + expected_exif.size() && be32(bytes.data() + p + 8) == 0 &&
+                        std::equal(expected_exif.begin(), expected_exif.end(), bytes.data() + p + 12),
+                        "JPEG XL raw EXIF changed");
+                exif_found = true;
+            }
+            p += n;
+        }
+        require(exif_found, "JPEG XL EXIF box absent");
+        const auto decoder = std::unique_ptr<JxlDecoder, decltype(&JxlDecoderDestroy)>(
+            JxlDecoderCreate(nullptr), JxlDecoderDestroy);
+        require(bool(decoder), "JPEG XL decoder allocation");
+        const int events = JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING | JXL_DEC_FULL_IMAGE;
+        require(JxlDecoderSubscribeEvents(decoder.get(), events) == JXL_DEC_SUCCESS &&
+                JxlDecoderSetInput(decoder.get(), bytes.data(), bytes.size()) == JXL_DEC_SUCCESS, "JPEG XL reader setup");
+        JxlDecoderCloseInput(decoder.get());
+        require(JxlDecoderProcessInput(decoder.get()) == JXL_DEC_BASIC_INFO, "JPEG XL basic info missing");
+        JxlBasicInfo info{};
+        require(JxlDecoderGetBasicInfo(decoder.get(), &info) == JXL_DEC_SUCCESS &&
+                info.xsize == w && info.ysize == h && info.bits_per_sample == 16 &&
+                info.exponent_bits_per_sample == 0 && info.alpha_bits == (transparent ? 16u : 0u),
+                "JPEG XL bit depth, size or alpha changed");
+        require(JxlDecoderProcessInput(decoder.get()) == JXL_DEC_COLOR_ENCODING, "JPEG XL ICC missing");
+        size_t n = 0;
+        require(JxlDecoderGetICCProfileSize(decoder.get(), JXL_COLOR_PROFILE_TARGET_DATA, &n) == JXL_DEC_SUCCESS && n == icc.size(),
+                "JPEG XL ICC length changed");
+        std::vector<uint8_t> profile(n);
+        require(JxlDecoderGetColorAsICCProfile(decoder.get(), JXL_COLOR_PROFILE_TARGET_DATA, profile.data(), profile.size())
+                == JXL_DEC_SUCCESS && profile == icc, "JPEG XL ICC changed");
+        const JxlPixelFormat format{transparent ? 4u : 3u, JXL_TYPE_UINT16, JXL_LITTLE_ENDIAN, 0};
+        require(JxlDecoderProcessInput(decoder.get()) == JXL_DEC_NEED_IMAGE_OUT_BUFFER &&
+                JxlDecoderImageOutBufferSize(decoder.get(), &format, &n) == JXL_DEC_SUCCESS, "JPEG XL reader output size");
+        std::vector<uint8_t> pixels(n);
+        require(JxlDecoderSetImageOutBuffer(decoder.get(), &format, pixels.data(), pixels.size()) == JXL_DEC_SUCCESS &&
+                JxlDecoderProcessInput(decoder.get()) == JXL_DEC_FULL_IMAGE, "JPEG XL readback failed");
+        const size_t stride = transparent ? 8 : 6;
+        require(n == size_t(w)*h*stride, "JPEG XL output dimensions");
+        for (size_t i = 0; i < alpha.size(); ++i) {
+            require(std::equal(rgb.data() + i * 6, rgb.data() + i * 6 + 6, pixels.data() + i * stride), "JPEG XL RGB changed");
+            if (transparent)
+                require(pixels[i * stride + 6] == alpha[i] && pixels[i * stride + 7] == alpha[i], "JPEG XL alpha changed");
         }
     }
 }
@@ -633,6 +704,7 @@ int main(int argc, char** argv) {
             png16_roundtrip(dir, icc, exif);
             webp_roundtrip(dir, icc, exif);
             avif_roundtrip(icc, exif);
+            jxl_roundtrip(icc, exif);
             tiff_streaming(dir, icc, exif);
             tiff_options(dir, icc, exif);
             for (int q : {50, 80, 90, 91, 95, 96, 97, 98, 99, 100}) {

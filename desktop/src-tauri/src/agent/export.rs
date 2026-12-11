@@ -92,6 +92,7 @@ pub(super) fn run(
         Some("jpeg") => ("jpeg", "jpg"),
         Some("webp") => ("webp", "webp"),
         Some("avif") => ("avif", "avif"),
+        Some("jxl") => ("jxl", "jxl"),
         Some("png") => (
             if recipe["bitDepth"] == 16 {
                 "png16"
@@ -147,11 +148,18 @@ pub(super) fn run(
             "This engine does not support 16-bit PNG. Update the engine or select 8 bit.",
         ));
     }
-    if matches!(format, "webp" | "avif") && !includes(&hello["output_formats"], format) {
-        let label = if format == "webp" { "WebP" } else { "AVIF" };
-        return Err(Failure::failed(format!(
-            "This engine does not support {label}. Update the engine or choose another export format.",
-        )));
+    let label = match format {
+        "webp" => Some("WebP"),
+        "avif" => Some("AVIF"),
+        "jxl" => Some("JPEG XL"),
+        _ => None,
+    };
+    if let Some(label) = label {
+        if !includes(&hello["output_formats"], format) {
+            return Err(Failure::failed(format!(
+                "This engine does not support {label}. Update the engine or choose another export format.",
+            )));
+        }
     }
     if raw["placementNeedsFit"] == true && request["no_film"] != true {
         let right = params["placementIsRight"] == true;

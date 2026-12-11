@@ -628,6 +628,15 @@ it('requires native AVIF capability and writes the .avif extension', async () =>
   expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'avif', path: expect.stringMatching(/\.avif$/) });
 });
 
+it('routes lossless 16-bit JPEG XL through the advertised host format', async () => {
+  const jxl = { ...recipe(), format: 'jxl' as const, bitDepth: 16 as const };
+  expect(await exportFrame(jxl, frame(), catalog, ['export_frame']))
+    .toMatchObject({ kind: 'failed', message: expect.stringContaining('JPEG XL') });
+  const control = { outputFormats: ['jxl'] as const };
+  expect(await exportFrame(jxl, frame(), catalog, ['export_frame'], control)).toMatchObject({ kind: 'written' });
+  expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'jxl', path: expect.stringMatching(/\.jxl$/) });
+});
+
 it('gates Deflate TIFF independently from LZW and forwards it to export_frame', async () => {
   const r = { ...recipe(), format: 'tiff' as const, tiffCompression: 'deflate' as const, embedsPreview: false };
   expect(await exportFrame(r, frame(), catalog, ['export_frame'], { tiffOptions: ['lzw', 'preview-page'] })).toMatchObject({ kind: 'failed', message: expect.stringContaining('TIFF') });

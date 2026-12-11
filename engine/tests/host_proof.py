@@ -75,7 +75,7 @@ def exercise(host, directory):
     assert "render_proof" in hello["methods"]
     spaces = ["sRGB", "display-p3", "prophoto", "adobe-rgb", "rec2020"]
     assert hello["export_spaces"] == spaces
-    assert {"png16", "webp", "avif"} <= set(hello["output_formats"])
+    assert {"png16", "webp", "avif", "jxl"} <= set(hello["output_formats"])
     params = {"auto_exposure": False, "grain_active": False, "halation_active": False, "glare_active": False}
     opened, _ = good(host, "open", {"path": str(source), "params": params})
     sid = opened["session"]
@@ -154,6 +154,12 @@ def exercise(host, directory):
     assert avif_path.read_bytes()[4:12] == b"ftypavif"
     assert avif_proof["image"]["width"] == avif_result["width"] and avif_proof["image"]["height"] == avif_result["height"]
     assert len(avif_pixels) == avif_result["width"] * avif_result["height"] * 4
+    jxl_path = directory / "16bit-lossless.jxl"
+    jxl = {**png_options, "format": "jxl", "path": str(jxl_path)}
+    good(host, "export_frame", jxl)
+    jxl_proof, jxl_pixels = good(host, "render_proof", jxl)
+    assert jxl_proof["bit_depth"] == 16 and jxl_pixels == png_proof
+    assert jxl_path.read_bytes()[:12] == b"\0\0\0\x0cJXL \r\n\x87\n"
     _, after = good(host, "render_view", view)
     assert before == after, "proof/export changed editor film result"
     for bad in ({"proof_long_edge": 0}, {"proof_long_edge": 1.5}, {"proof_long_edge": 4097},

@@ -45,7 +45,7 @@ inline constexpr std::array<double, 2> scannerAmountRange{0, 1};
 
 inline constexpr std::array<std::string_view, 12> cameraSsf{"off", "auto", "sony_a7m4", "sony_a7r2", "canon_5d_mk2", "canon_r5", "nikon_d810", "nikon_z7", "fujifilm_xt4", "leica_m11", "panasonic_s1h", "arri_alexa"};
 inline constexpr std::array<std::string_view, 3> scannerModel{"off", "noritsu_hs1800", "frontier_sp3000"};
-inline constexpr std::array<std::string_view, 7> outputFormat{"jpeg", "png", "png16", "tiff8", "tiff16", "webp", "avif"};
+inline constexpr std::array<std::string_view, 8> outputFormat{"jpeg", "png", "png16", "tiff8", "tiff16", "webp", "avif", "jxl"};
 struct MaskKind { std::string_view name; int code; };
 inline constexpr std::array localMaskKind{MaskKind{"linear", 0}, MaskKind{"radial", 1}, MaskKind{"subject", 2}, MaskKind{"brush", 3}};
 struct TargetSpace { std::string_view wire, engine; };

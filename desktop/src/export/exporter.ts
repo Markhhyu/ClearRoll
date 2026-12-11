@@ -282,13 +282,15 @@ export interface ExportControl {
 }
 let exportSerial = 0;
 
+const modernFormatLabels = { webp: 'WebP', avif: 'AVIF', jxl: 'JPEG XL' } as const;
+
 function checkedHostFormat(recipe: ExportRecipe, outputFormats: ExportControl['outputFormats']): OutputFormat {
   const format = hostFormat(recipe);
   if (format === 'png16' && !outputFormats?.includes(format)) {
     throw new Error(t('exporter.thisEngineDoesNotSupport16Bit'));
   }
-  if ((format === 'webp' || format === 'avif') && !outputFormats?.includes(format)) {
-    throw new Error(t('exporter.thisEngineDoesNotSupportFormat', { format: format === 'webp' ? 'WebP' : 'AVIF' }));
+  if ((format === 'webp' || format === 'avif' || format === 'jxl') && !outputFormats?.includes(format)) {
+    throw new Error(t('exporter.thisEngineDoesNotSupportFormat', { format: modernFormatLabels[format] }));
   }
   return format;
 }

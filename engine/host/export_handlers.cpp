@@ -51,13 +51,14 @@ void encode_file(const OutputTransform& t, std::vector<float>& lin, uint32_t w, 
                  const std::string& format, int quality, const std::vector<uint8_t>& icc, std::vector<uint8_t>& out,
                  const Exif* exif) {
     std::string error;
-    if (format == "tiff16" || format == "png16" || format == "avif") {
+    if (format == "tiff16" || format == "png16" || format == "avif" || format == "jxl") {
         std::vector<uint16_t> rgba;
         t.encode_rgba16(lin, rgba);
         std::vector<uint16_t> rgb(size_t(w) * h * 3);
         for (size_t p = 0; p < size_t(w) * h; ++p) for (int c = 0; c < 3; ++c) rgb[p * 3 + c] = rgba[p * 4 + c];
-        const bool encoded = format == "avif"
-            ? encode_avif(reinterpret_cast<const uint8_t*>(rgb.data()), w, h, icc, out, error, exif)
+        const bool encoded = format == "jxl"
+            ? encode_jxl(reinterpret_cast<const uint8_t*>(rgb.data()), w, h, icc, out, error, exif)
+            : format == "avif" ? encode_avif(reinterpret_cast<const uint8_t*>(rgb.data()), w, h, icc, out, error, exif)
             : format == "png16" ? encode_png16(reinterpret_cast<const uint8_t*>(rgb.data()), w, h, icc, out, error, exif)
             : encode_tiff(rgb.data(), w, h, 16, icc, out, error, exif);
         if (!encoded) throw HostError{"io_error", error};
@@ -287,7 +288,7 @@ ExportPrepared parse_export_request(HostContext& host, const Request& q, bool ha
     if (prep.req.no_film && (q.params.has("pair") || q.params.at("params").at("overscan_pair").as_bool()))
         throw HostError{"bad_request", "no_film is unavailable for a half-frame pair"};
     prep.req.output_channels = 3;
-    prep.req.rgba16 = prep.cineon || prep.format == "tiff16" || prep.format == "png16" || prep.format == "avif";
+    prep.req.rgba16 = prep.cineon || prep.format == "tiff16" || prep.format == "png16" || prep.format == "avif" || prep.format == "jxl";
     prep.req.proof_bit_depth = prep.format == "avif" ? 12 : 0;
     prep.local_layers = local_layers_or_throw(q.params);
     if (prep.cineon && !prep.local_layers.empty())
@@ -361,7 +362,7 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
         spkhost::apply_instant_gloss(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, prep.instant_gloss);
     }
     std::vector<uint8_t> corner_alpha;
-    if (prep.instant_frame_active && (prep.format == "png" || prep.format == "png16" || prep.format == "webp" || prep.format == "avif"))
+    if (prep.instant_frame_active && (prep.format == "png" || prep.format == "png16" || prep.format == "webp" || prep.format == "avif" || prep.format == "jxl"))
         corner_alpha = spkhost::instant_corner_alpha(v.width, v.height);
     if (prep.watermark_active && !spkhost::draw_watermark(v.pixels, v.width, v.height, prep.req.rgba16 ? 6 : 3, prep.watermark,
                                                           host.resources / "fonts" / prep.watermark_font))
@@ -402,6 +403,8 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
         else if (prep.format == "png") encoded = encode_png8_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
             corner_alpha.empty() ? nullptr : corner_alpha.data());
         else if (prep.format == "png16") encoded = encode_png16_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
+            corner_alpha.empty() ? nullptr : corner_alpha.data());
+        else if (prep.format == "jxl") encoded = encode_jxl_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
             corner_alpha.empty() ? nullptr : corner_alpha.data());
         else if (prep.format == "avif") encoded = encode_avif_file(file, v.pixels.data(), v.width, v.height, icc, why, &exif,
             corner_alpha.empty() ? nullptr : corner_alpha.data());
@@ -757,11 +760,12 @@ Json m_write_image(HostContext& host, const Request& q) {
     const size_t pixels = size_t(w) * h;
     auto sample = [&](size_t i) { return uint16_t(q.payload[2 * i] | (q.payload[2 * i + 1] << 8)); };
     bool ok;
-    if (format == "tiff16" || format == "png16" || format == "avif") {
+    if (format == "tiff16" || format == "png16" || format == "avif" || format == "jxl") {
         std::vector<uint16_t> rgb(pixels * 3);
         for (size_t p = 0; p < pixels; ++p) for (int c = 0; c < 3; ++c) rgb[p * 3 + c] = sample(p * 4 + c);
-        ok = format == "avif"
-            ? encode_avif(reinterpret_cast<const uint8_t*>(rgb.data()), uint32_t(w), uint32_t(h), icc, bytes, error, ex)
+        ok = format == "jxl"
+            ? encode_jxl(reinterpret_cast<const uint8_t*>(rgb.data()), uint32_t(w), uint32_t(h), icc, bytes, error, ex)
+            : format == "avif" ? encode_avif(reinterpret_cast<const uint8_t*>(rgb.data()), uint32_t(w), uint32_t(h), icc, bytes, error, ex)
             : format == "png16" ? encode_png16(reinterpret_cast<const uint8_t*>(rgb.data()), uint32_t(w), uint32_t(h), icc, bytes, error, ex)
             : encode_tiff(rgb.data(), uint32_t(w), uint32_t(h), 16, icc, bytes, error, ex);
     } else {
