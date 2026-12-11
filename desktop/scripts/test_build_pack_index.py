@@ -154,6 +154,7 @@ class BuildPackIndexTests(unittest.TestCase):
         shutil.rmtree(self.packs)
         gguf = b"GGUF" + b"\x00" * 2048
         pe = b"MZ\x90\x00" + b"\x00" * 2044
+        elf = b"\x7fELF" + b"\x00" * 2044
         model_json = json.dumps({
             "task": "inpaint-smart",
             "backend": "sd-worker",
@@ -173,6 +174,8 @@ class BuildPackIndexTests(unittest.TestCase):
                 {"path": "files/sd15-q8.gguf", "size": len(gguf), "sha256": hashlib.sha256(gguf).hexdigest()},
                 {"path": "files/sd-cli.exe", "size": len(pe), "sha256": hashlib.sha256(pe).hexdigest()},
                 {"path": "files/stable-diffusion.dll", "size": len(pe), "sha256": hashlib.sha256(pe).hexdigest()},
+                {"path": "files/libstable-diffusion.so", "size": len(elf), "sha256": hashlib.sha256(elf).hexdigest()},
+                {"path": "files/libggml-vulkan.so", "size": len(elf), "sha256": hashlib.sha256(elf).hexdigest()},
             ],
         }
         ext_zip = self.root.parent / "ClearRoll-model-smart-q8.zip"
@@ -182,6 +185,8 @@ class BuildPackIndexTests(unittest.TestCase):
             z.writestr("files/sd15-q8.gguf", gguf)
             z.writestr("files/sd-cli.exe", pe)
             z.writestr("files/stable-diffusion.dll", pe)
+            z.writestr("files/libstable-diffusion.so", elf)
+            z.writestr("files/libggml-vulkan.so", elf)
         smart_url = "/Markhhyu/ClearRoll/releases/download/v3.4.1/ClearRoll-model-smart-q8.zip"
         self.run_tool("build", self.root, "--signing-key", self.private, "--preserve-existing", "--pack", str(ext_zip), smart_url)
         packs = json.loads((self.root / "index.json").read_text(encoding="utf-8"))["packs"]

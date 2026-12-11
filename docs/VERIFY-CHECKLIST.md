@@ -200,6 +200,12 @@ python engine/tools/bake_layer2.py --slangc <slangc 路径> --check
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
 
+### WP-2F-3 智能移除的 Vulkan 内存传输
+
+使用已安装的 da1c031 Vulkan 模型包。Windows 运行库为 `stable-diffusion.dll`，Linux 为 `libstable-diffusion.so`，均从模型所在目录加载同包的 GGML 后端。当前兼容版本通过内存传递 RGB、蒙版和输出。旧 CLI 包和显式设置 `CLEARROLL_SD_CLI` 的配置沿用旧流程。
+
+在 Windows 运行 `py -3 engine/tests/smart_inpaint_memory.py --worker <clearroll-inpaint-worker.exe> --model <model.gguf> --compare-cli <sd-cli.exe>`。测试使用合成区域、隔离临时目录和固定种子，检查同一工作进程的重复请求、未选区域逐字节、临时文件以及 CLI 对照。
+
 ### 4. 改动 GPU、ONNX Runtime 或主体分割模型
 1. **应用内 DirectML 与 CPU 回退双路径实测**（主体模型在首次使用主体图层时懒加载）：
    - 默认（`SPEKTRALAB_ORT_EP=auto`）添加一次主体蒙版，检查应用日志（默认 `%APPDATA%\app.spektralab.desktop\logs\spektralab-*.log`），确认出现：
