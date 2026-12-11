@@ -23,12 +23,15 @@ target_include_directories(spk_host_ai PUBLIC
 add_executable(clearroll-host
     main.cpp
     ai_handlers.cpp
+    export_handlers.cpp
+    local_grade.cpp
     host_context.cpp
     mask_handlers.cpp
     retouch_handlers.cpp
     rpc_router.cpp
     rpc_transport.cpp
     session_handlers.cpp
+    view_request.cpp
     pair_source.cpp
     image_io.cpp
     instant_caption.cpp

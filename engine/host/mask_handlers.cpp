@@ -249,7 +249,7 @@ Json m_mask_preview(HostContext& host, const Request& q, std::vector<uint8_t>& p
     Running running(host, s->id, optional_string(q.params, "progress_id"));
     spkhost::SubjectMask subject;
     if (layers.front().kind == 2) {
-        const auto req = view_request(q.params, false, s->process_version);
+        const auto req = view_request(host, q.params, false, s->process_version);
         const auto layout = resolve_subject_frame_layout(*s, req, &q.params.at("source_geometry"));
         std::string error;
         if (!ensure_subject_source(*s, req, error, nullptr, &layout))

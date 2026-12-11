@@ -19,7 +19,13 @@
 #include "pair_source.hpp"
 #include "retouch_pipeline.hpp"
 
+#ifndef CLEARROLL_HOST_VERSION
+#define CLEARROLL_HOST_VERSION "0.1.0"
+#endif
+
 namespace spkhost::app {
+
+inline constexpr char kHostVersion[] = CLEARROLL_HOST_VERSION;
 
 using spk::Json;
 using spk::view::ProcessVersion;
@@ -75,6 +81,9 @@ struct Session {
 struct HostContext {
     std::shared_ptr<Session> find_session(const Json& params, bool restore_pixels = true);
     void check_cancelled();
+    void check_progress_cancelled(const std::string& progress);
+    void apply_profile_roots(const Json& params);
+    const OutputTransform& transform(const std::string& source, const std::string& target);
     void suspend_excess_editors(std::size_t reserve);
     [[noreturn]] void engine_fail(spk_status status, const std::string& what) const;
     void need_engine() const;
@@ -82,6 +91,7 @@ struct HostContext {
 
     fs::path resources;
     spk_engine* engine = nullptr;
+    std::timed_mutex gpu_mutex;
     bool linear_view_available = false;
     std::string engine_error;
     std::map<std::string, std::shared_ptr<Session>> sessions;
@@ -119,6 +129,7 @@ Json take_json(char* text);
 std::string output_space_of(const Json& params);
 bool memory_pressure();
 
+void progress_event_id(const std::string& session, const std::string& progress_id, double fraction, const char* stage);
 void progress_event(const Session& session, const std::string& progress_id, double fraction, const char* stage);
 void log_line(int level, const std::string& text);
 
