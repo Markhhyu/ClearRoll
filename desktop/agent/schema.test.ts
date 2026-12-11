@@ -13,6 +13,9 @@ const catalog = new StockCatalog([
 ]);
 
 const EXPECTED_READ_ONLY = new Set([
+  'adjustments.hsl.hue',
+  'adjustments.hsl.sat',
+  'adjustments.hsl.lum',
   'params.filmFormatMM',
   'params.decodeCurveText',
   'params.placementIsRight',

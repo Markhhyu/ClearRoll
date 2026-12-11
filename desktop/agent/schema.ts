@@ -74,6 +74,11 @@ export function document(s: Sidecar): Document {
 }
 
 const READ_ONLY_DOCS: Record<string, string> = {
+  // WP-3D's 8-band HSL mixer: the Darkroom panel owns these until the agent
+  // surface grows an array-of-bands field type.
+  'adjustments.hsl.hue': 'WP-3D mixer: the Darkroom panel owns it until the agent surface follows.',
+  'adjustments.hsl.sat': 'WP-3D mixer: the Darkroom panel owns it until the agent surface follows.',
+  'adjustments.hsl.lum': 'WP-3D mixer: the Darkroom panel owns it until the agent surface follows.',
   'params.filmFormatMM': 'Derived by frame size and crop.',
   'params.decodeCurveText': 'Derived from params.decodeCurve control points.',
   'params.placementIsRight': 'Internal half-frame pair placement side.',

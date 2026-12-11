@@ -466,7 +466,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             add_test(NAME spk_vulkan_smoke
                 COMMAND spk_vulkan_smoke "${vulkan_resource_dir}")
 
-            foreach(probe film_response stock_exposure grain pointwise resample transfer device_lost geometry lut_di view no_film bw scene_latitude overscan pair di_encode headroom mask fused_parity bayer_demosaic lens_correct blur_tiled)
+            foreach(probe film_response stock_exposure grain pointwise resample transfer device_lost geometry lut_di view no_film bw scene_latitude overscan pair di_encode headroom mask fused_parity bayer_demosaic lens_correct blur_tiled hsl_mixer)
                 add_executable(spk_vulkan_${probe} tests/gpu_vulkan_${probe}.cpp)
                 target_include_directories(spk_vulkan_${probe} PRIVATE
                     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -479,6 +479,11 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                 add_test(NAME spk_vulkan_transfer_1_0
                     COMMAND spk_vulkan_transfer "${vulkan_resource_dir}")
                 set_tests_properties(spk_vulkan_transfer_1_0 PROPERTIES ENVIRONMENT "SPEKTRAFILM_VULKAN_API=1.0")
+                # WP-3D: the mixer must behave the same on the Vulkan 1.0 tier,
+                # whose SPIR-V comes from the GLSL emitter rather than slangc.
+                add_test(NAME spk_vulkan_hsl_mixer_1_0
+                    COMMAND spk_vulkan_hsl_mixer "${vulkan_resource_dir}")
+                set_tests_properties(spk_vulkan_hsl_mixer_1_0 PROPERTIES ENVIRONMENT "SPEKTRAFILM_VULKAN_API=1.0")
 
 
             add_executable(spk_imprint_raster tests/imprint_raster.cpp)

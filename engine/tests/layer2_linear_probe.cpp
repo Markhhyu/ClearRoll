@@ -16,6 +16,13 @@ struct Frame {
     uint32_t width, height, layer_count, mask_count;
 };
 
+// Floats in one Layer 2 settings block. Must match `LAYER2_SETTINGS_FLOATS` in
+// desktop/src/shared/adjustments.ts, the fixture layout in
+// desktop/scripts/layer2-linear-probe.mjs and the Slang kernel: 0…31 the
+// pre-WP-3D settings, 32…55 the WP-3D hue mixer (`32 + band * 3 + {0,1,2}` =
+// hue, sat, lum, each divided by 100) and 56…63 reserved zeros.
+constexpr size_t kLayer2SettingsFloats = 64;
+
 template<typename T>
 bool read_items(T* values, size_t count) {
     return count == 0 || std::fread(values, sizeof(T), count, stdin) == count;
@@ -36,7 +43,8 @@ int run_layer2_linear_probe(const std::string& shaders) {
     }
     const uint32_t pixel_count = frame.width * frame.height;
     std::vector<float> pixels(size_t(pixel_count) * 3);
-    std::array<float, 32> settings{};
+    // All 64 arrive on stdin so one fixture can drive a single band.
+    std::array<float, kLayer2SettingsFloats> settings{};
     std::array<float, 5 * 256> curves{};
     std::vector<float> layers(size_t(frame.layer_count) * 128);
     std::vector<float> masks(frame.mask_count);

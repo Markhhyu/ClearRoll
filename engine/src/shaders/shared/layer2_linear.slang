@@ -116,6 +116,143 @@ float applyCurve(float value, uint row)
            (value - bounded);
 }
 
+// WP-3D: the eight-band hue mixer. It is the one Layer 2 step that is not a
+// per-channel or luma-weighted operation, so it works in Oklch: the pixel's hue
+// picks the bands, and inside them its hue turns while its chroma and lightness
+// scale. The bands are `HSL_BANDS` in adjustments.ts and the uniform order *is*
+// that list: `settings[32 + band * 3 + {0,1,2}]` is hue, sat, lum in -1..1.
+//
+// Oklab is defined for XYZ under D65: Ottosson's M1 takes D65 tristimulus, and
+// colour-science's `XYZ_to_Oklab` states the same ("input CIE XYZ tristimulus
+// values must be adapted to D65"), as does this repository's `negative_hue.cpp`
+// ("Oklab is defined at D65"). Linear ProPhoto's white is D50, so `hslRgbToLms`
+// is colour-science's ProPhoto(D50) -> XYZ matrix followed by a CAT02 D50 -> D65
+// adaptation, then Ottosson's XYZ -> LMS; `hslLmsToLab` is his M2 and the two
+// other matrices are their exact inverses (built and checked with colour 0.4.7 /
+// numpy: the composition matches `colour.XYZ_to_Oklab` to 4.4e-16 over 67
+// patches, and a white point round trips to chroma 1.1e-4).
+//
+// Measured 2026-12-11 (RTX 4070 Laptop, this kernel): with the adaptation a
+// neutral ramp stays within chroma 1.1e-4; without it (feeding D50 straight into
+// M1) every grey would sit at chroma 0.047 / hue 77 degrees, where the orange
+// band's weight is 0.80, so its saturation slider would tint every neutral.
+static const float hslPi = 3.14159265358979323846;
+// `settings[32 + band * 3 + channel]` is where the mixer lives in the block;
+// adjustments.ts names the same slots LAYER2_HSL_OFFSET / HSL_BAND_COUNT.
+static const uint hslOffset = 32;
+static const uint hslBandCount = 8;
+// Hue centres of the eight bands in degrees: red, orange, yellow, green, cyan,
+// blue, purple, magenta. Renaming or reordering a band moves stored values, so
+// this list is a wire contract exactly as HSL_BANDS is.
+static const float hslCentre[8] = {29.0, 60.0, 110.0, 142.0, 195.0, 264.0, 310.0, 340.0};
+// Raised cosine over +-60 degrees: 1 at the centre, 0 from 60 degrees on, and
+// no crease where a band ends.
+static const float hslHalfWidth = 60.0;
+// A hue slider at 100 % turns the pixel 30 degrees where the band is full: far
+// enough to reshape a colour, short of swapping it with its neighbour.
+static const float hslHuePerUnit = 30.0;
+// A near-neutral pixel must come out of the mixer untouched, bit for bit. Two
+// measurements (2026-12-11, this kernel) shape the gate: the film/paper print of
+// a neutral ramp is not achromatic (Oklab chroma median 0.0027, maximum 0.0058,
+// hue 282 degrees), and the Oklch round trip alone shifts the low bits of
+// anything it touches. So a pixel at or below `hslNeutralChroma` is returned as
+// it came in, with no conversion at all, and the band weight ramps in over
+// 0.01..0.02 — a step at the gate would show as a seam in a gradient leaving a
+// neutral area.
+//
+// 0.01 is ~1/26 of a saturated sRGB red's Oklab chroma (0.257) and ~1.7x the
+// strongest neutral cast the print itself shows, so it covers the pipeline's own
+// neutral and still lets every colour a user would call coloured reach full
+// weight. The ramp deliberately does not reach down to zero: a weight that only
+// asymptotes would still move a grey by a code. The four darkest levels of that
+// ramp do respond (graded chroma up to 0.0204 at hue ~170) — the print and the
+// recipe colour them, they are not neutral, and only the green and cyan bands
+// touch them.
+static const float hslNeutralChroma = 0.01;
+static const float hslFullChroma = 0.02;
+// Rows of linear ProPhoto -> LMS and back (see the note above).
+static const float3x3 hslRgbToLms = float3x3(
+    0.7177822757, 0.3450091771, -0.0629534383,
+    0.2766661774, 0.6618871788, 0.0614572849,
+    0.1095779438, 0.1946031207, 0.6961222764);
+static const float3x3 hslLmsToRgb = float3x3(
+    1.7315261703, -0.9738774860, 0.2425685799,
+    -0.7170761847, 1.9544046117, -0.2373933689,
+    -0.0721020081, -0.3930598882, 1.4647100930);
+// Ottosson's M2 (LMS' -> Lab, rows) and its exact inverse.
+static const float3x3 hslLmsToLab = float3x3(
+    0.2104542553, 0.7936177850, -0.0040720468,
+    1.9779984951, -2.4285922050, 0.4505937099,
+    0.0259040371, 0.7827717662, -0.8086757660);
+static const float3x3 hslLabToLms = float3x3(
+    0.9999999985, 0.3963377922, 0.2158037581,
+    1.0000000089, -0.1055613423, -0.0638541748,
+    1.0000000547, -0.0894841821, -1.2914855379);
+
+// Signed cube root. The working gamut lets ProPhoto channels run below zero, so
+// the cone response must carry the sign instead of clamping: a negative LMS has
+// a real cube root and the round trip stays exact, while max(v, 0) would fold
+// every out-of-gamut pixel onto zero and destroy its colour.
+float3 hslCubeRoot(float3 v)
+{
+    return sign(v) * pow(abs(v), 1.0 / 3.0);
+}
+
+// All 24 zeros is the bypass: nothing below runs, so a document that never
+// touched the mixer takes no colour-space conversion and renders bit for bit as
+// it did before WP-3D.
+bool hslActive()
+{
+    for (uint i = 0; i < hslBandCount * 3; ++i)
+        if (settings[hslOffset + i] != 0.0)
+            return true;
+    return false;
+}
+
+float3 hslMix(float3 rgb)
+{
+    const float3 lab = mul(hslLmsToLab, hslCubeRoot(mul(hslRgbToLms, rgb)));
+    // `max` keeps a NaN here from turning the comparison below into a coin flip;
+    // a genuine length is never negative.
+    const float chroma = max(length(lab.yz), 0.0);
+    // Below the neutral chroma the mixer is skipped outright: no hue, no scale,
+    // and no round trip, so the caller's `rgb` comes back bit for bit.
+    if (chroma <= hslNeutralChroma)
+        return rgb;
+    // chroma > 0 here, so atan2(0, 0) — undefined in GLSL — cannot happen.
+    float hue = atan2(lab.z, lab.y) * (180.0 / hslPi);
+    if (hue < 0.0)
+        hue += 360.0;
+    const float reach = smoothstep(hslNeutralChroma, hslFullChroma, chroma);
+    // Bands add their hue turn and multiply their chroma and lightness: two
+    // overlapping windows are the same as applying the two bands in turn.
+    float turned = hue;
+    float chromaScale = 1.0;
+    float lightnessScale = 1.0;
+    for (uint band = 0; band < hslBandCount; ++band)
+    {
+        float away = abs(hue - hslCentre[band]);
+        away = min(away, 360.0 - away);
+        const float weight = reach * (0.5 + 0.5 * cos(hslPi * min(1.0, away / hslHalfWidth)));
+        turned += settings[hslOffset + band * 3] * hslHuePerUnit * weight;
+        chromaScale *= 1.0 + settings[hslOffset + band * 3 + 1] * weight;
+        lightnessScale *= 1.0 + settings[hslOffset + band * 3 + 2] * weight;
+    }
+    // Nothing moved: no band this pixel's hue reaches carries a slider (or the
+    // ones that do cancel exactly). Return the caller's own rgb rather than a
+    // reconstruction — the Oklch round trip alone leaves 1-2 ULP, which is a
+    // 0.02-0.05 code difference here, and "this pixel is not in that band" has
+    // to mean bit for bit, not "within a code". -0.0 == 0.0 in GLSL, so the
+    // comparisons are safe for a hue that came back as -0.
+    if (turned == hue && chromaScale == 1.0 && lightnessScale == 1.0)
+        return rgb;
+    const float radians = turned * (hslPi / 180.0);
+    const float3 mixed = float3(lab.x * lightnessScale, chroma * chromaScale * cos(radians),
+                                chroma * chromaScale * sin(radians));
+    const float3 lms = mul(hslLabToLms, mixed);
+    return mul(hslLmsToRgb, lms * lms * lms);
+}
+
 float3 grade(float3 rgb, float2 uv)
 {
     rgb *= settingRGB(1) * settings[4];
@@ -143,6 +280,11 @@ float3 grade(float3 rgb, float2 uv)
     const float middle = max(1 - low - high, 0.0);
     rgb += settingRGB(16) + settingRGB(19) * low + settingRGB(22) * middle + settingRGB(25) * high;
     rgb *= 1 + settings[28] + settings[29] * low + settings[30] * middle + settings[31] * high;
+    // The mixer sits with the other colour steps: after the per-zone balance,
+    // so the bands read the colour the balance produced, and before the curves,
+    // so a curve still shapes the mixed result. Its all-zero bypass is inside.
+    if (hslActive())
+        rgb = hslMix(rgb);
     if (settings[15] != 0)
     {
         const float before = luminance(rgb);
