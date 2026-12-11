@@ -2,6 +2,7 @@ import { encodePair } from '@shared/pair';
 import { type DecodeSettings, decodeSidecar, encodeSidecar } from '@shared/sidecar';
 import { tz } from '../i18n';
 import { platform } from '../platform';
+import { notifyLibraryRecipeSaved } from '../app/libraryActions';
 import type { SessionState } from './session';
 
 type PersistenceState = Pick<SessionState,
@@ -76,6 +77,7 @@ export function createSidecarPersistence({
               savedPair = { path, value };
             }
           }
+          void notifyLibraryRecipeSaved(path, s.sidecar);
           if (revision === saveRevision) savePending = false;
           set({ savedGeometry: { ...get().savedGeometry, [path]: s.sidecar.geometry } });
         }

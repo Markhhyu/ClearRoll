@@ -1481,6 +1481,29 @@ async function main() {
         if (!paths.every((path) => existsSync(path))) throw new Error('Removing test catalogue entries altered source files');
         return { parentCount: subtree.length, leafCount: leaf.length, sourcesKept: true };
       });
+      if (!opts.mockWeb) await record('Library film stock from saved recipe', 'library', async () => {
+        const expected = 'kodak_gold_200';
+        const beforeRender = await page.evaluate(async ({ path, film }) => {
+          const api = globalThis.__CLEARROLL_TEST__;
+          await api.openPaths([path]);
+          const version = api.getState().imageVersion;
+          api.selectFilmStock(film);
+          return version;
+        }, { path: batchPaths[0], film: expected });
+        await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [beforeRender, opts.timeoutMs]);
+        await page.waitForFunction(({ path, film }) => globalThis.__CLEARROLL_TEST__.libraryGetEntries().visible
+          .some((entry) => entry.path === path && entry.filmStock === film), { path: batchPaths[0], film: expected }, { timeout: opts.timeoutMs });
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.showModule('library'));
+        const filter = page.getByTestId('library-film-stock-filter');
+        await filter.selectOption(expected);
+        const matched = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.libraryGetEntries().visible);
+        if (matched.length !== 1 || matched[0].path !== batchPaths[0]) {
+          throw new Error(`Saved film stock filter returned ${JSON.stringify(matched)}`);
+        }
+        await filter.selectOption('');
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.showModule('develop'));
+        return { indexedFilm: expected, matched: matched.length };
+      });
     }
 
     if (opts.suites.has('presets')) {

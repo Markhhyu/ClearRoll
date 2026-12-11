@@ -1,10 +1,12 @@
 // libraryActions.ts — tiny registry decoupling session actions from library store so
 // importing session never drags LibraryView / SQLite catalog into static graphs or cycles.
 import type { FileEntry } from '../platform';
+import type { Sidecar } from '@shared/sidecar';
 
 interface LibraryActions {
   registerOpened: (files: FileEntry[], folder: string) => Promise<void>;
   setLibraryOpen: (open: boolean) => void;
+  indexSavedRecipe: (path: string, recipe: Sidecar) => Promise<void>;
 }
 
 let actions: LibraryActions | null = null;
@@ -19,4 +21,8 @@ export function notifyLibraryOpened(files: FileEntry[], folder: string): Promise
 
 export function closeLibraryView(): void {
   actions?.setLibraryOpen(false);
+}
+
+export function notifyLibraryRecipeSaved(path: string, recipe: Sidecar): Promise<void> {
+  return actions?.indexSavedRecipe(path, recipe) ?? Promise.resolve();
 }

@@ -18,6 +18,7 @@ const fake = vi.hoisted(() => ({
 vi.mock('@shared/stocks', async (original) => ({ ...(await original<typeof StocksModule>()), loadCatalog: fake.loadCatalog }));
 vi.mock('../app/libraryActions', () => ({
   notifyLibraryOpened: vi.fn(async () => {}),
+  notifyLibraryRecipeSaved: vi.fn(async () => {}),
   closeLibraryView: vi.fn(),
   registerLibraryActions: vi.fn(),
 }));

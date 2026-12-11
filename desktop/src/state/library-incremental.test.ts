@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addImportedFiles, emptyCatalog, FILTERS_DEFAULT, type Catalog } from '@shared/catalog';
+import { notifyLibraryRecipeSaved } from '../app/libraryActions';
+import { newSidecar } from '@shared/sidecar';
 
 const fake = vi.hoisted(() => ({
   load: vi.fn(),
@@ -98,5 +100,22 @@ describe('incremental library persistence', () => {
       limit: 500,
     });
     expect(visibleEntries().map((e) => e.path)).toEqual([target.path]);
+  });
+
+  it('indexes the saved film recipe and clears it for a film-bypass save', async () => {
+    const photo = entryPath('a');
+    const sidecar = newSidecar();
+    sidecar.params = { ...sidecar.params, filmStock: 'kodak_gold_200' };
+    await notifyLibraryRecipeSaved(photo, sidecar);
+    expect(fake.upsertEntries).toHaveBeenLastCalledWith([
+      expect.objectContaining({ path: photo, filmStock: 'kodak_gold_200', edited: true }),
+    ], expect.any(Number));
+    setFilters({ filmStock: 'kodak_gold_200' });
+    expect(visibleEntries().map((entry) => entry.path)).toEqual([photo]);
+    await notifyLibraryRecipeSaved(photo, { ...sidecar, noFilm: true });
+    expect(fake.upsertEntries).toHaveBeenLastCalledWith([
+      expect.objectContaining({ path: photo, filmStock: null, edited: true }),
+    ], expect.any(Number));
+    expect(visibleEntries()).toEqual([]);
   });
 });

@@ -93,12 +93,19 @@ fn open_at(path: &Path) -> Result<Connection, String> {
 }
 
 fn create_schema(conn: &Connection) -> Result<(), String> {
-    if schema_version(conn)?.as_deref() == Some(SCHEMA_VERSION) {
+    if schema_version(conn)?.as_deref() == Some(SCHEMA_VERSION) && has_film_index(conn)? {
         return Ok(());
     }
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     migrate_schema(&tx)?;
     tx.commit().map_err(|e| e.to_string())
+}
+
+fn has_film_index(conn: &Connection) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='entries_film_stock_path')",
+        [], |row| row.get(0),
+    ).map_err(|e| e.to_string())
 }
 
 fn migrate_schema(conn: &Connection) -> Result<(), String> {
@@ -179,16 +186,17 @@ fn migrate_schema(conn: &Connection) -> Result<(), String> {
     // Derive searchable values from the existing entry JSON without replacing
     // legacy rows or touching the original files. Indexes track every upsert.
     for (column, key, data_type) in [
-        ("camera", "camera", "TEXT"),
-        ("lens", "lens", "TEXT"),
-        ("focal_mm", "focalMm", "REAL"),
-        ("aperture", "aperture", "REAL"),
-        ("shutter_seconds", "shutterSeconds", "REAL"),
-        ("iso", "iso", "REAL"),
-        ("file_format", "fileFormat", "TEXT"),
+        ("camera", "shooting.camera", "TEXT"),
+        ("lens", "shooting.lens", "TEXT"),
+        ("focal_mm", "shooting.focalMm", "REAL"),
+        ("aperture", "shooting.aperture", "REAL"),
+        ("shutter_seconds", "shooting.shutterSeconds", "REAL"),
+        ("iso", "shooting.iso", "REAL"),
+        ("file_format", "shooting.fileFormat", "TEXT"),
+        ("film_stock", "filmStock", "TEXT"),
     ] {
         if existing_cols.contains(column) { continue; }
-        let value = format!("json_extract(json, '$.shooting.{key}')");
+        let value = format!("json_extract(json, '$.{key}')");
         let valid = if data_type == "TEXT" { format!("typeof({value}) = 'text'") }
             else { format!("typeof({value}) IN ('real', 'integer') AND {value} > 0") };
         conn.execute_batch(&format!(
@@ -209,7 +217,8 @@ fn migrate_schema(conn: &Connection) -> Result<(), String> {
          CREATE INDEX IF NOT EXISTS entries_focal_mm ON entries(focal_mm);
          CREATE INDEX IF NOT EXISTS entries_aperture ON entries(aperture);
          CREATE INDEX IF NOT EXISTS entries_shutter_seconds ON entries(shutter_seconds);
-         CREATE INDEX IF NOT EXISTS entries_file_format ON entries(file_format);",
+         CREATE INDEX IF NOT EXISTS entries_file_format ON entries(file_format);
+         CREATE INDEX IF NOT EXISTS entries_film_stock_path ON entries(film_stock, path) WHERE film_stock IS NOT NULL;",
     )
     .map_err(|e| e.to_string())?;
     conn.execute(
@@ -239,7 +248,7 @@ fn schema_ready(conn: &Connection) -> Result<bool, String> {
 fn ensure_read_schema(conn: &Connection) -> Result<bool, String> {
     match schema_version(conn)? {
         None => Ok(false),
-        Some(v) if v == SCHEMA_VERSION => Ok(true),
+        Some(v) if v == SCHEMA_VERSION && has_film_index(conn)? => Ok(true),
         Some(_) => {
             create_schema(conn)?;
             Ok(true)
@@ -473,6 +482,7 @@ pub struct CatalogQuery {
     collection_id: Option<String>,
     lens: Option<String>,
     iso: Option<f64>,
+    film_stock: Option<String>,
     after: Option<String>,
     limit: Option<u32>,
 }
@@ -549,6 +559,10 @@ fn query_entries(conn: &Connection, q: &CatalogQuery) -> Result<CatalogPage, Str
     if let Some(iso) = q.iso {
         let idx = push_arg(SqlValue::Real(iso));
         sql.push_str(&format!(" AND e.iso = ?{idx}"));
+    }
+    if let Some(film_stock) = q.film_stock.as_ref().filter(|stock| !stock.is_empty()) {
+        let idx = push_arg(SqlValue::Text(film_stock.clone()));
+        sql.push_str(&format!(" AND e.film_stock = ?{idx}"));
     }
     if let Some(collection_id) = &q.collection_id {
         let idx = push_arg(SqlValue::Text(collection_id.clone()));
@@ -869,6 +883,20 @@ mod tests {
         assert_eq!(conn.query_row("SELECT rowid, rating, json FROM entries", [], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
         }).unwrap(), (1, 4, original.to_string()));
+    }
+
+    #[test]
+    fn adds_the_film_index_to_an_existing_v3_catalog_and_tracks_upserts() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let mut catalog = sample(2);
+        catalog["entries"][0]["filmStock"] = json!("kodak_gold_200");
+        save_into(&mut conn, &catalog).unwrap();
+        conn.execute_batch("DROP INDEX entries_film_stock_path; ALTER TABLE entries DROP COLUMN film_stock;").unwrap();
+        let query = CatalogQuery { film_stock: Some("kodak_gold_200".into()), ..Default::default() };
+        assert_eq!(query_entries(&conn, &query).unwrap().entries, vec![catalog["entries"][0].clone()]);
+        catalog["entries"][0]["filmStock"] = Value::Null;
+        upsert_entries_into(&mut conn, &catalog["entries"].as_array().unwrap()[..1], 2).unwrap();
+        assert!(query_entries(&conn, &query).unwrap().entries.is_empty());
     }
 
     #[test]

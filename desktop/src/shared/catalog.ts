@@ -46,6 +46,8 @@ export interface CatalogEntry {
   capturedAt?: string;
   /** Read-only source metadata collected by the host's probe. */
   shooting?: ShootingMetadata;
+  /** Active saved film recipe. Null records a deliberate film bypass. */
+  filmStock?: string | null;
   /** Free-text metadata edited in the library (never written into the RAW). */
   title: string;
   caption: string;
@@ -171,6 +173,7 @@ function entryOf(value: unknown, now: number): CatalogEntry | null {
     label: labelOf(o.label),
     ...(str(o.capturedAt) ? { capturedAt: str(o.capturedAt) } : {}),
     ...(shooting && { shooting }),
+    ...(o.filmStock === null ? { filmStock: null } : str(o.filmStock).trim() ? { filmStock: str(o.filmStock).trim() } : {}),
     title: str(o.title),
     caption: str(o.caption),
   };
@@ -316,6 +319,7 @@ export interface LibraryFilters {
   search: string;
   lens?: string;
   iso?: number;
+  filmStock?: string;
   /** Restrict to a user collection (id), or null for the whole catalog. */
   collectionId: string | null;
   /** Restrict to a smart collection (id), or null. */
@@ -340,6 +344,7 @@ export function normalizeFilters(value: unknown): LibraryFilters {
   const o = value as Record<string, unknown>;
   const lens = str(o.lens).trim();
   const iso = positiveNumber(o.iso);
+  const filmStock = str(o.filmStock).trim();
   return {
     folder: typeof o.folder === 'string' ? o.folder : null,
     label: LABELS.includes(o.label as ColorLabel) ? (o.label as ColorLabel) : 'all',
@@ -350,6 +355,7 @@ export function normalizeFilters(value: unknown): LibraryFilters {
     search: typeof o.search === 'string' ? o.search : '',
     ...(lens && { lens }),
     ...(iso !== undefined && { iso }),
+    ...(filmStock && { filmStock }),
     collectionId: typeof o.collectionId === 'string' ? o.collectionId : null,
     smartId: typeof o.smartId === 'string' ? o.smartId : null,
   };
@@ -374,13 +380,14 @@ export function filterEntries(entries: readonly CatalogEntry[], filters: Library
     && (filters.flag === 'all' || e.flag === filters.flag)
     && (!filters.keyword || e.keywords.includes(filters.keyword))
     && (!filters.editedOnly || e.edited)
-    && matchesShooting(e, filters)
+    && matchesCatalogMetadata(e, filters)
     && (!needle || e.name.toLowerCase().includes(needle) || e.folder.toLowerCase().includes(needle) || e.title.toLowerCase().includes(needle) || e.caption.toLowerCase().includes(needle)));
 }
 
-export function matchesShooting(entry: CatalogEntry, filters: Pick<LibraryFilters, 'lens' | 'iso'>): boolean {
+export function matchesCatalogMetadata(entry: CatalogEntry, filters: Pick<LibraryFilters, 'lens' | 'iso' | 'filmStock'>): boolean {
   return (!filters.lens || entry.shooting?.lens === filters.lens)
-    && (filters.iso === undefined || entry.shooting?.iso === filters.iso);
+    && (filters.iso === undefined || entry.shooting?.iso === filters.iso)
+    && (!filters.filmStock || entry.filmStock === filters.filmStock);
 }
 
 /**
