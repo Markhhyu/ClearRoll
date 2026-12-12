@@ -700,10 +700,20 @@ export class WebGPURenderer implements CanvasRenderer {
     });
   }
 
+  private configureCanvas(config: GpuCanvasConfigurationLike): void {
+    this.ctx.configure(config);
+    // Some WebViews accept the option but retain an sRGB drawing buffer.
+    // Reject that candidate before the shader starts producing P3 values.
+    if (config.colorSpace === 'display-p3' && this.ctx.getConfiguration &&
+        this.ctx.getConfiguration()?.colorSpace !== 'display-p3') {
+      throw new Error('WebGPU canvas did not apply Display P3');
+    }
+  }
+
   private probeDisplayP3(): boolean {
     for (const fmt of ['rgba16float', this.preferredFormat]) {
       try {
-        this.ctx.configure({
+        this.configureCanvas({
           device: this.device,
           format: fmt,
           colorSpace: 'display-p3',
@@ -731,7 +741,7 @@ export class WebGPURenderer implements CanvasRenderer {
     };
 
     try {
-      this.ctx.configure({ ...baseFloat, toneMapping: { mode: wantTone } });
+      this.configureCanvas({ ...baseFloat, toneMapping: { mode: wantTone } });
       this.canvasFormat = 'rgba16float';
       this.displayPrecision = 'float16';
       this.hdrMode = wantTone;
@@ -742,7 +752,7 @@ export class WebGPURenderer implements CanvasRenderer {
     }
 
     try {
-      this.ctx.configure(baseFloat);
+      this.configureCanvas(baseFloat);
       this.canvasFormat = 'rgba16float';
       this.displayPrecision = 'float16';
       this.hdrMode = 'standard';
@@ -753,7 +763,7 @@ export class WebGPURenderer implements CanvasRenderer {
     }
 
     try {
-      this.ctx.configure({
+      this.configureCanvas({
         device: this.device,
         format: this.preferredFormat,
         colorSpace,
@@ -769,7 +779,7 @@ export class WebGPURenderer implements CanvasRenderer {
       // Final safe configuration: sRGB on preferred format.
     }
 
-    this.ctx.configure({
+    this.configureCanvas({
       device: this.device,
       format: this.preferredFormat,
       colorSpace: 'srgb',

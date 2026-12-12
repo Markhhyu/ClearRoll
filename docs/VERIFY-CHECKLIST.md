@@ -160,7 +160,8 @@ node --test desktop/scripts/display-profile.test.mjs
 node desktop/scripts/live-verify.mjs --suite display-profile --exe $appExe --photo $raw --out build/display-profile
 ```
 
-- 先核对同屏 sRGB 和 Display P3 画布。固定打样和导出目标后，打样缓冲、TIFF16 尺寸、像素及嵌入 ICC 应一致。比较 ICC 时仅归零生成时间。
+- 第一步的 `detail.canvases` 应分别读到 `srgb` 和 `display-p3`，同时核对 `detail.display` 的宿主标签。WebGPU 读取 `getConfiguration().colorSpace`，WebGL2 读取 `drawingBufferColorSpace`。运行时无法读回时，脚本不会将其记为 P3 通过。画布标签不代表物理屏幕已覆盖 P3。
+- 固定打样和导出目标后，打样缓冲、TIFF16 尺寸、像素及嵌入 ICC 应一致。比较 ICC 时仅归零生成时间。
 - 查看 `report.json` 的第二步。每次移动都应有新的画布重绘序号，显示器和配置指纹应与 Windows WCS 读数相符。到达另一屏和返回原屏时分别比对固定输出，回到原屏后再核对原始 ICC。
 - 单屏或从起始屏找不到不同的有效 ICC 时，跨屏项记录为 `SKIP`，不能据此判定双屏通过。只有两步均为 `PASS` 才满足这项 Windows 自动检查。另需实机确认系统合成后的显示效果。
 

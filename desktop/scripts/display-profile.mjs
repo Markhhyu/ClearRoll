@@ -49,6 +49,25 @@ const take = (page, dir) => page.evaluate(async (dir) => {
   return { proof, path: tiff.path, width: tiff.width, height: tiff.height, display: bridge.getState().print?.colorSpace };
 }, dir);
 
+// Read the active drawing surface independently of the host's preview tag.
+async function canvasConfiguration(page, expected) {
+  return page.evaluate(async (expected) => {
+    const { renderer } = (await globalThis.__CLEARROLL_TEST__.getTelemetry()).telemetry;
+    const canvas = globalThis.document.querySelector('[data-testid="canvas"] canvas.canvas-gl');
+    if (!canvas || !renderer) throw new Error('Develop canvas unavailable');
+    const { backend, displayPrecision } = renderer;
+    const context = canvas.getContext(backend);
+    if (!context) throw new Error(`Missing active ${backend} context`);
+    const colorSpace = backend === 'webgpu'
+      ? context.getConfiguration?.()?.colorSpace
+      : context.drawingBufferColorSpace;
+    if (colorSpace !== expected) {
+      throw new Error(`Expected ${expected} on the ${backend} canvas, read ${colorSpace ?? 'unknown'}`);
+    }
+    return { backend, displayPrecision, colorSpace };
+  }, expected);
+}
+
 /** Observe the native WCS result and check that a viewport gamut change
  * stays separate from the explicitly requested proof/export transform. */
 export async function verifyDisplayProfile(page, photo, folders, timeout) {
@@ -73,6 +92,7 @@ export async function verifyDisplayProfile(page, photo, folders, timeout) {
 
   await page.waitForFunction(() =>
     globalThis.__CLEARROLL_TEST__.getState().print?.colorSpace?.toLowerCase() === 'srgb', null, { timeout });
+  const srgbCanvas = await canvasConfiguration(page, 'srgb');
   const srgb = await take(page, folders[0]);
   await page.evaluate(() => {
     globalThis.__CLEARROLL_TEST__.setSettings({ previewGamut: 'display-p3' });
@@ -82,6 +102,7 @@ export async function verifyDisplayProfile(page, photo, folders, timeout) {
     const display = globalThis.__CLEARROLL_TEST__.getState().print?.colorSpace?.toLowerCase();
     return display === 'display-p3' || display === 'display p3';
   }, null, { timeout });
+  const p3Canvas = await canvasConfiguration(page, 'display-p3');
   const p3 = await take(page, folders[1]);
   const a = tiffPixelsAndProfile(srgb.path), b = tiffPixelsAndProfile(p3.path);
   if (p3.width !== srgb.width || p3.height !== srgb.height ||
@@ -90,7 +111,7 @@ export async function verifyDisplayProfile(page, photo, folders, timeout) {
       size: [srgb.width, srgb.height, p3.width, p3.height], proof: p3.proof === srgb.proof, pixels: a.pixels === b.pixels, icc: a.icc === b.icc,
     })}`);
   }
-  return { ...before, sizes: [p3.width, p3.height], display: [srgb.display, p3.display],
+  return { ...before, canvases: [srgbCanvas, p3Canvas], sizes: [p3.width, p3.height], display: [srgb.display, p3.display],
     proofSha256: p3.proof, tiffPixelsSha256: a.pixels, tiffIccSha256: a.icc };
 }
 

@@ -200,6 +200,7 @@ export interface GpuCanvasConfigurationLike {
 
 export interface GpuCanvasContextLike {
   configure(config: GpuCanvasConfigurationLike): void;
+  getConfiguration?(): GpuCanvasConfigurationLike | null;
   unconfigure?(): void;
   getCurrentTexture(): GpuTextureLike;
 }

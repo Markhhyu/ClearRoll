@@ -330,6 +330,53 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
     expect(h.destroyed).toBe(true);
   });
 
+  it('does not advertise P3 when configure silently keeps the canvas in sRGB', async () => {
+    const h = makeMockGpu();
+    const read = vi.fn(() => ({ ...h.configs.at(-1), colorSpace: 'srgb' }));
+    Object.assign(h.canvas.getContext('webgpu')!, { getConfiguration: read });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    expect(r!.supportsP3()).toBe(false);
+    expect(r!.setDisplaySpace('display-p3')).toBe('srgb');
+    expect(r!.displayPrecision).toBe('float16');
+    const probes = read.mock.calls.length;
+    r!.setDisplaySpace('srgb');
+    expect(read).toHaveBeenCalledTimes(probes);
+    r!.destroy();
+  });
+
+  it('tries the preferred format when only the float canvas ignores P3', async () => {
+    const h = makeMockGpu();
+    Object.assign(h.canvas.getContext('webgpu')!, {
+      getConfiguration: () => {
+        const actual = h.configs.at(-1)!;
+        return actual.format === 'rgba16float' ? { ...actual, colorSpace: 'srgb' } : actual;
+      },
+    });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    expect(r!.supportsP3()).toBe(true);
+    expect(r!.setDisplaySpace('display-p3')).toBe('display-p3');
+    expect(r!.displayPrecision).toBe('unorm8');
+    expect(h.configs.at(-1)).toMatchObject({ format: 'bgra8unorm', colorSpace: 'display-p3' });
+    expect(r!.setDisplaySpace('srgb')).toBe('srgb');
+    expect(r!.displayPrecision).toBe('float16');
+    r!.destroy();
+  });
+
+  it('rechecks P3 after a successful probe when the active configuration disappears', async () => {
+    const h = makeMockGpu();
+    let reject = false;
+    Object.assign(h.canvas.getContext('webgpu')!, {
+      getConfiguration: () => reject ? null : h.configs.at(-1),
+    });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    expect(r!.setDisplaySpace('display-p3')).toBe('display-p3');
+    reject = true;
+    r!.setHdr(true);
+    expect(r!.displaySpace).toBe('srgb');
+    expect(h.configs.at(-1)?.colorSpace).toBe('srgb');
+    r!.destroy();
+  });
+
   it('degrades toneMapping first, then rgba16float to preferred 8-bit format cleanly', async () => {
     const noTone = makeMockGpu({ rejectToneMapping: true });
     const r1 = await WebGPURenderer.create(noTone.canvas, noTone.nav);
