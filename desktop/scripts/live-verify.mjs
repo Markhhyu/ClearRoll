@@ -125,6 +125,7 @@ function parseArgs(argv) {
   --suite linear-view / linear-view-masked
                       Native WebGPU drag and pixel parity; requires --exe and --photo <45 MP RAW>
   --suite linear-view-hdr Native experimental WebGPU highlights; requires --exe and --photo <bright RAW>
+  --suite embedded-profile Native DNG camera profile, requires --exe and --photo <embedded.dng>
   --suite display-profile Native Windows display ICC and proof isolation; requires --exe
   --suite full-view-transport Native 100% zoom and desktop RAM; requires --exe and --photo <33 MP RAW>
   --suite lens           Manual lens pick / independent sub-switches / DNG opcodes on the native host
@@ -156,6 +157,11 @@ function parseArgs(argv) {
   } else if (opts.suiteRaw === 'linear-view' || opts.suiteRaw === 'linear-view-masked' || opts.suiteRaw === 'linear-view-hdr') {
     if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
       throw new Error('The linear-view suites require Windows, --exe and --photo <RAW>.');
+    }
+    opts.suites = new Set([opts.suiteRaw]);
+  } else if (opts.suiteRaw === 'embedded-profile') {
+    if (opts.mockWeb || !opts.exe || process.platform !== 'win32' || !/\.dng$/i.test(opts.photo ?? '')) {
+      throw new Error('The embedded-profile suite requires Windows, --exe and --photo <embedded.dng>.');
     }
     opts.suites = new Set([opts.suiteRaw]);
   } else if (opts.suiteRaw === 'display-profile') {
@@ -651,6 +657,16 @@ async function main() {
         measureFullViewTransport(page, photo, appProc.pid, opts.timeoutMs, waitForIdleRender));
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
+      return;
+    }
+
+    if (opts.suites.has('embedded-profile')) {
+      const photo = join(profileDir, 'embedded.dng');
+      copyFileSync(resolve(opts.photo), photo);
+      const { verifyEmbeddedProfile } = await import('./embedded-profile.mjs');
+      await record('Apply embedded DNG tables, reload and restore default pixels', opts.suiteRaw, () =>
+        verifyEmbeddedProfile(page, photo, opts.timeoutMs, waitForIdleRender));
+      writeReports();
       return;
     }
 

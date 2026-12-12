@@ -443,6 +443,13 @@ def build(out: Path) -> dict:
               cal1=IDENTITY_CAL, cal2=IDENTITY_CAL)
     record(dual)
 
+    embedded = out / "embedded.dng"
+    write_dng(embedded, cm2=A7IV_CM2, illuminant2=ILLUMINANT_D65,
+              cal1=IDENTITY_CAL, cal2=IDENTITY_CAL, width=512, height=384,
+              profile={"name": "Embedded HS", "hs_dims": SPEC["profile_hs_dims"],
+                       "hs": SPEC["profile_hs"]})
+    record(embedded)
+
     single = out / "single.dng"
     write_dng(single, cm1=A7IV_CM1)
     record(single)
