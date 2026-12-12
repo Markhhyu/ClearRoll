@@ -198,11 +198,6 @@ pub(super) fn run(
             request["retouch"] = json!(retouch);
         }
     }
-    let adjustments = request["adjustments"].as_object_mut().unwrap();
-    let local = adjustments
-        .shift_remove("local")
-        .unwrap_or_else(|| json!([]));
-    adjustments.insert("localAdjustments".into(), local);
     request["format"] = json!(format);
     request["color_space"] = recipe["colorSpace"].clone();
     request["long_edge"] = if di {

@@ -163,6 +163,7 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
             ("angle", -180.0, 180.0),
             ("opacity", 0.0, 1.0),
             ("grayscale", 0.0, 100.0),
+            ("clarity", -100.0, 100.0),
             ("lumaLow", -0.5, 1.5),
             ("lumaHigh", -0.5, 1.5),
             ("lumaFeather", 0.0, 0.5),

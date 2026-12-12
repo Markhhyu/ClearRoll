@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import pkg from '../package.json';
 import { newSidecar } from '../src/shared/sidecar';
 import { StockCatalog } from '../src/shared/stocks';
-import { createDodgeBurnLayer, DODGE_BURN_MAX_LAYERS } from '../src/shared/localAdjust';
+import { createDodgeBurnLayer, createLocalAdjustment, DODGE_BURN_MAX_LAYERS } from '../src/shared/localAdjust';
 import { parse } from './cli';
 import { Refused, document, fields, merge, validate } from './schema';
 import { checkTool, mcp, tools } from './tools';
@@ -181,6 +181,13 @@ describe('Agent edit contract', () => {
     expect(() =>
       validate({ adjustments: { curves: { rgb: { points: Array.from({ length: 257 }, (_, i) => [i / 256, i / 256]) } } } }, catalog),
     ).toThrow('2–256');
+  });
+
+  it('accepts local clarity at UI limits and refuses out-of-range values', () => {
+    const layer = createLocalAdjustment('linear');
+    const patch = (clarity: unknown) => ({ adjustments: { local: [{ ...layer, clarity }] } });
+    for (const amount of [-100, 0, 100]) expect(validate(patch(amount), catalog)).toContain('adjustments.local');
+    for (const bad of [-101, 101, null]) expect(() => validate(patch(bad), catalog)).toThrow(Refused);
   });
 
   it('validates print-side dodge/burn layers instead of clamping them', () => {
