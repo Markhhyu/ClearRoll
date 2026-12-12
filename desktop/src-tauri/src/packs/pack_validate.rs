@@ -442,61 +442,6 @@ pub(super) fn validate_border(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn lut_triple(mut values: std::str::SplitAsciiWhitespace<'_>) -> Option<[f64; 3]> {
-    let mut out = [0.0_f64; 3];
-    for value in &mut out { *value = values.next()?.parse().ok()?; }
-    (values.next().is_none() && out.iter().all(|v| v.is_finite())).then_some(out)
-}
-
-fn validate_cube(bytes: &[u8]) -> Result<(), String> {
-    let source = std::str::from_utf8(bytes).map_err(|e| format!("invalid cube text: {e}"))?;
-    let mut size: Option<usize> = None;
-    let mut samples = 0;
-    for raw in source.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        let mut words = line.split_ascii_whitespace();
-        let Some(first) = words.next() else { continue; };
-        match first {
-            "TITLE" if samples == 0 && words.next().is_some() => {}
-            "DOMAIN_MIN" | "DOMAIN_MAX" if samples == 0 && lut_triple(words.clone()).is_some() => {}
-            "LUT_3D_SIZE" if samples == 0 && size.is_none() => {
-                size = words.next().and_then(|n| n.parse().ok()).filter(|n| matches!(n, 17 | 33 | 65));
-                if size.is_none() || words.next().is_some() { return Err("LUT_3D_SIZE must be 17, 33 or 65".into()); }
-            }
-            _ => {
-                let side = size.ok_or("cube needs LUT_3D_SIZE before any samples")?;
-                if lut_triple(line.split_ascii_whitespace()).is_none() {
-                    return Err("cube sample must be three finite numbers".into());
-                }
-                samples += 1;
-                if samples > side.pow(3) { return Err(format!("cube must contain exactly {} samples", side.pow(3))); }
-            }
-        }
-    }
-    let expected = size.ok_or("cube is missing LUT_3D_SIZE")?.pow(3);
-    if samples != expected { return Err(format!("cube contains {samples} samples; expected {expected}")); }
-    Ok(())
-}
-
-fn validate_lut_descriptor(value: &Value) -> Result<(), String> {
-    if text(value, "kind") != Some("lut") || value["schemaVersion"].as_u64() != Some(1) {
-        return Err("LUT descriptor must have kind 'lut' and schemaVersion 1".into());
-    }
-    required_text(value, "title", "LUT descriptor")?;
-    for key in ["input", "output"] {
-        if !matches!(text(value, key), Some("srgb" | "display-p3" | "prophoto" | "linear" | "cineon" | "log3")) {
-            return Err(format!("unknown LUT descriptor {key} encoding"));
-        }
-    }
-    let triple = |key: &str| value[key].as_array().filter(|a| a.len() == 3 && a.iter().all(Value::is_number));
-    if !triple("domainMin").zip(triple("domainMax")).is_some_and(|(lo, hi)| {
-        lo.iter().zip(hi).all(|(lo, hi)| lo.as_f64() < hi.as_f64())
-    }) {
-        return Err("LUT descriptor domains must be increasing numeric triples".into());
-    }
-    Ok(())
-}
-
 pub(super) fn validate_model_descriptor(value: &Value) -> Result<(), String> {
     let task = required_text(value, "task", "model descriptor")?;
     if !matches!(task, "subject-segmentation" | "inpaint-fast" | "inpaint-smart") {
@@ -585,7 +530,6 @@ pub(super) fn validate_binary_or_weight_head(kind: &str, path: &str, head: &[u8]
 }
 
 pub(super) fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
-    if kind == "lut" && path != "files/lut.json" { return validate_cube(bytes); }
     if validate_binary_or_weight_head(kind, path, bytes, bytes.len() as u64)? {
         return Ok(());
     }
@@ -605,7 +549,6 @@ pub(super) fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(
         "preset" => validate_preset(&value),
         "border" => validate_border(&value),
         "watermark-template" => validate_watermark(&value),
-        "lut" => validate_lut_descriptor(&value),
         "model" => validate_model_descriptor(&value),
         _ => unreachable!(),
     }

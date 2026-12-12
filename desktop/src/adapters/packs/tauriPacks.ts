@@ -2,7 +2,29 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { inTauri } from '../../host/transport';
+import { decodeFrame } from '../../shared/framing';
+import { LUT_ENCODINGS, type PackLut } from '../../ports/packs';
 import type { PackBorder, PackInstallCancel, PackInstallOptions, PackInstallProgress, PackInstallResult, PackPort, PackPreset, RepositoryPack, InstalledPack } from '../../ports/packs';
+
+function domain(value: unknown): value is PackLut['domainMin'] {
+  return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+}
+
+function readLut(buffer: ArrayBuffer, id: string, version: string): PackLut {
+  const { header, payload } = decodeFrame(new Uint8Array(buffer));
+  const meta = header as Omit<PackLut, 'rgb'> | null;
+  if (!meta || meta.id !== id || meta.version !== version || typeof meta.title !== 'string'
+    || !LUT_ENCODINGS.includes(meta.input) || !LUT_ENCODINGS.includes(meta.output)
+    || !domain(meta.domainMin) || !domain(meta.domainMax)
+    || !meta.domainMin.every((lo, i) => lo < meta.domainMax[i]!)
+    || ![17, 33, 65].includes(meta.size) || payload.byteLength !== 12 * meta.size ** 3) {
+    throw new Error('invalid LUT frame');
+  }
+  // JSON headers can end at an unaligned byte offset. Both desktop targets are little-endian.
+  const rgb = new Float32Array(payload.slice().buffer);
+  if (!rgb.every(Number.isFinite)) throw new Error('non-finite LUT sample');
+  return { ...meta, rgb };
+}
 
 function trackedArguments(options: PackInstallOptions) {
   const progress = new Channel<PackInstallProgress>();
@@ -51,6 +73,10 @@ export function createTauriPackPort(): PackPort {
       return options
         ? invoke<PackInstallResult>('pack_repository_install_tracked', { id, version, ...trackedArguments(options) })
         : invoke<PackInstallResult>('pack_repository_install', { id, version });
+    },
+    async lut({ id, version }) {
+      if (!inTauri()) throw new Error('content packs require the desktop app');
+      return readLut(await invoke<ArrayBuffer>('pack_lut', { id, version }), id, version);
     },
     async profileRoots(refs) {
       if (!inTauri()) return [];

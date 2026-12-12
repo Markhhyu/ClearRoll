@@ -412,17 +412,19 @@ mod tests {
         assert!(verified_index(data, &sig[..63], &key.verifying_key()).is_err());
     }
 
-    #[test]
-    fn signed_profile_install_is_visible_to_the_native_agent_registry() {
+    struct Fixture(PathBuf);
+
+    impl Drop for Fixture {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    fn install_signed_fixture(id: &str, kind: &str, archive: Vec<u8>) -> Fixture {
         use serde_json::json;
         let origin = origin();
-        let id = "org.example.cli-profile";
-        let stock = "agent_signed_profile";
-        let archive = packs::profile_fixture(id, stock);
         let archive_sha = digest(&archive);
         let bytes = serde_json::to_vec(&json!({
             "schemaVersion": 1, "packs": [{
-                "id": id, "name": "Profile pack", "version": "1.0.0", "kind": "profile",
+                "id": id, "name": "Fixture pack", "version": "1.0.0", "kind": kind,
                 "app": ">=3 <4", "license": "CC0-1.0", "author": "Tests",
                 "provenance": "estimated", "status": "active",
                 "url": "fixture.zip", "sha256": archive_sha, "size": archive.len(),
@@ -437,14 +439,10 @@ mod tests {
         verify_download_meta(archive.len() as u64, &archive_sha, entry.size, &entry.sha256).unwrap();
 
         let path = std::env::temp_dir().join(format!(
-            "clearroll-signed-profile-{}-{}", std::process::id(),
+            "clearroll-signed-{kind}-{}-{}", std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
         ));
         fs::create_dir(&path).unwrap();
-        struct Fixture(PathBuf);
-        impl Drop for Fixture {
-            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
-        }
         let fixture = Fixture(path);
         let download = fixture.0.join("fixture.zip");
         let root = fixture.0.join("Packs");
@@ -454,6 +452,48 @@ mod tests {
             &HashSet::new(), (&entry.id, &entry.version, &entry.kind), &InstallControl::default(),
         ).unwrap();
 
+        fixture
+    }
+
+    #[test]
+    fn signed_lut_preserves_file_order_and_rechecks_installed_bytes() {
+        let id = "org.example.lut";
+        let cube = format!("TITLE \"signed\"\n# test\nDOMAIN_MIN -1 0 0\nLUT_3D_SIZE 17\n\
+            -0.5 0.25 1.5 # origin\n1 0 0\n{}", "0 0 0\n".repeat(17usize.pow(3) - 2));
+        let descriptor = br#"{"schemaVersion":1,"kind":"lut","title":"Example","input":"linear",
+            "output":"srgb","domainMin":[-1,0,0],"domainMax":[1,1,1]}"#;
+        let archive = packs::versioned_lut("1.0.0", cube.as_bytes(), descriptor);
+        let fixture = install_signed_fixture(id, "lut", archive);
+        let root = fixture.0.join("Packs");
+        let read = || packs::resolve_lut(&root, id, "1.0.0");
+        let bytes = read().unwrap();
+        let (header, payload) = crate::framing::decode_one(&bytes).unwrap();
+        assert_eq!(header["id"], id);
+        assert_eq!(header["input"], "linear");
+        assert_eq!(header["output"], "srgb");
+        assert_eq!(header["domainMin"][0], -1.0);
+        let expected = [-0.5_f32, 0.25, 1.5, 1.0, 0.0, 0.0].map(f32::to_le_bytes);
+        assert_eq!(&payload[..24], expected.as_flattened());
+        for file in ["files/lut.json", "files/sample.cube", "manifest.json"] {
+            let path = root.join(id).join("1.0.0").join(file);
+            let original = fs::read(&path).unwrap();
+            let mut altered = original.clone();
+            altered[0] ^= 1;
+            fs::write(&path, altered).unwrap();
+            assert!(read().unwrap_err().contains("mismatch"));
+            fs::remove_file(&path).unwrap();
+            assert!(read().is_err());
+            fs::write(&path, original).unwrap();
+        }
+        assert_eq!(read().unwrap(), bytes);
+    }
+
+    #[test]
+    fn signed_profile_install_is_visible_to_the_native_agent_registry() {
+        let id = "org.example.cli-profile";
+        let stock = "agent_signed_profile";
+        let fixture = install_signed_fixture(id, "profile", packs::profile_fixture(id, stock));
+        let root = fixture.0.join("Packs");
         let stocks = packs::active_profile_stocks(&root).unwrap();
         assert_eq!(stocks[0]["id"], stock);
         assert_eq!(stocks[0]["pack"]["id"], id);
