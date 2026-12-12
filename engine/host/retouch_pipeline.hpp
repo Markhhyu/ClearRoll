@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,7 +27,8 @@ struct RetouchStroke {
 struct RetouchOp {
     std::string id;
     bool enabled = true;
-    std::string mode = "fast";  // "fast" | "smart"
+    std::string mode = "fast";  // "fast" | "smart" | "clone"
+    std::optional<std::pair<double, double>> source;  // normalized donor anchor
     uint32_t seed = 0;
     double feather = 0.25;      // 0..1 fraction of brush radius
     bool protect_subject = false;

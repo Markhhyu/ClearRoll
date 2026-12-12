@@ -8,7 +8,22 @@
 import { outputPoint, sourcePoint, type Geometry, type Point, type Size } from './geometry.ts';
 import { clamp } from './params.ts';
 
-export type RetouchMode = 'fast' | 'smart';
+export type RetouchMode = 'fast' | 'smart' | 'clone';
+
+function retouchMode(raw: unknown): RetouchMode {
+  return raw === 'smart' || raw === 'clone' ? raw : 'fast';
+}
+
+export function isSampledRetouch(mode: RetouchMode): boolean {
+  return mode === 'clone';
+}
+
+function sourcePointTuple(raw: unknown): [number, number] | undefined {
+  if (!Array.isArray(raw) || raw.length !== 2) return undefined;
+  const [x, y] = raw;
+  if (typeof x !== 'number' || typeof y !== 'number' || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return undefined;
+  return [x, y];
+}
 
 export interface RetouchStroke {
   /** Normalised source-image coordinates in stroke order ([0, 1]). */
@@ -32,6 +47,8 @@ export interface RetouchOp {
   id: string;
   enabled: boolean;
   mode: RetouchMode;
+  /** Donor point in source coordinates, aligned with the first positive stroke point. */
+  source?: [number, number];
   seed: number;
   /** 0..1 feather softness as a fraction of the brush radius. */
   feather: number;
@@ -68,6 +85,7 @@ function sanitizeModelRef(raw: unknown): RetouchModelRef | undefined {
 export function createRetouchOp(input: {
   id?: string;
   mode?: RetouchMode;
+  source?: [number, number];
   feather?: number;
   seed?: number;
   protectSubject?: boolean;
@@ -80,6 +98,7 @@ export function createRetouchOp(input: {
     id,
     enabled: true,
     mode: input.mode ?? 'fast',
+    ...(input.source ? { source: input.source } : {}),
     seed: input.seed ?? Math.floor(Math.random() * 0x7fffffff),
     feather: input.feather ?? 0.25,
     ...(input.protectSubject ? { protectSubject: true } : {}),
@@ -114,13 +133,15 @@ function clampStrokes(raw: unknown): RetouchStroke[] {
 }
 
 export function clampRetouchOp(op: RetouchOp): RetouchOp {
-  const mode: RetouchMode = op.mode === 'smart' ? 'smart' : 'fast';
+  const mode = retouchMode(op.mode);
+  const source = isSampledRetouch(mode) ? sourcePointTuple(op.source) : undefined;
   const seed = Number.isFinite(op.seed) ? Math.max(0, Math.round(op.seed)) : 0;
   const model = sanitizeModelRef(op.model);
   return {
     id: op.id.trim() || 'retouch-1',
     enabled: op.enabled !== false,
     mode,
+    ...(source ? { source } : {}),
     seed,
     feather: clamp(num(op.feather, 0.25), 0, 1),
     ...(op.protectSubject ? { protectSubject: true } : {}),
@@ -137,11 +158,15 @@ export function decodeRetouchOps(raw: unknown): RetouchOp[] | undefined {
     const id = typeof o.id === 'string' && o.id.trim() ? o.id.trim() : `retouch-${out.length + 1}`;
     const strokes = clampStrokes(o.strokes);
     if (!strokes.some((s) => !s.erase)) continue;
+    const mode = retouchMode(o.mode);
+    const source = sourcePointTuple(o.source);
+    if (isSampledRetouch(mode) && !source) continue;
     const model = sanitizeModelRef(o.model);
     out.push(clampRetouchOp({
       id,
       enabled: o.enabled !== false,
-      mode: o.mode === 'smart' ? 'smart' : 'fast',
+      mode,
+      ...(source ? { source } : {}),
       seed: num(o.seed, 0),
       feather: num(o.feather, 0.25),
       protectSubject: o.protectSubject === true,
@@ -154,16 +179,17 @@ export function decodeRetouchOps(raw: unknown): RetouchOp[] | undefined {
 
 export function encodeRetouchOps(ops: readonly RetouchOp[] | undefined): RetouchOp[] | undefined {
   if (!ops?.length) return undefined;
-  const cleaned = ops.map(clampRetouchOp).filter((op) => op.strokes.some((s) => !s.erase));
+  const cleaned = ops.map(clampRetouchOp).filter((op) =>
+    (!isSampledRetouch(op.mode) || op.source) && op.strokes.some((s) => !s.erase));
   return cleaned.length ? cleaned : undefined;
 }
 
 export function wireRetouchOps(ops: readonly RetouchOp[] | undefined): Record<string, unknown>[] {
-  if (!ops?.length) return [];
-  return ops.map(clampRetouchOp).filter((op) => op.strokes.some((s) => !s.erase)).map((op) => ({
+  return (encodeRetouchOps(ops) ?? []).map((op) => ({
     id: op.id,
     enabled: op.enabled,
     mode: op.mode,
+    ...(op.source ? { source: op.source } : {}),
     seed: op.seed,
     feather: op.feather,
     ...(op.protectSubject ? { protectSubject: true } : {}),

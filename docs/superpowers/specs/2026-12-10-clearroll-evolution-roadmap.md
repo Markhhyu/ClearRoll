@@ -131,7 +131,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
 | `WP-3F` | P3 | `[x] 开发与自动化验收完成` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)–[#153](https://github.com/Markhhyu/ClearRoll/pull/153) | 2026-12-11 | 镜头＋ISO 查询最慢 3.7 ms，33 MP RAW 通过全套原生图库与原片保护；1 万条冷库回归只处理 4 项视区请求，Windows 5 万条缓存首屏 2.05–2.08 s |
 | `WP-3G` | P3 | `[x] 已完成` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export`、`feat/wp-3g-resampling`、`feat/wp-3g-canvas-mipmaps`、`feat/wp-3g-webp-export`、`feat/wp-3g-avif-export`、`feat/wp-3g-jxl-export`、`feat/wp-3g-exr-export` | 2026-12-11 | 缩放和画布 Mipmap 已验收，4× 缩小相位差 127→0，五种新格式的魔数、位深、ICC、EXIF 与像素回读通过，Windows CTest 94/94、前端 975 项、真实 Rust CLI/MCP 冒烟和 JPEG Q96–100 回归通过 |
-| `WP-3H` | P3 | `[~] 进行中` | GPU RCD 去马赛克 + 高光恢复 + 轻量色度降噪 + 传统修复画笔 | [RCD #198](https://github.com/Markhhyu/ClearRoll/pull/198)、[Inpaint Opposed #199](https://github.com/Markhhyu/ClearRoll/pull/199)、[Guided Laplacian #200](https://github.com/Markhhyu/ClearRoll/pull/200)、[色度降噪 #201](https://github.com/Markhhyu/ClearRoll/pull/201)、`feat/wp-3h-defringe` | 2026-12-12 | RCD 和两项高光恢复已合并。GPU 色度降噪和去紫边通过本机验收。传统仿制与修复待开发 |
+| `WP-3H` | P3 | `[~] 进行中` | GPU RCD 去马赛克 + 高光恢复 + 轻量色度降噪 + 传统修复画笔 | [RCD #198](https://github.com/Markhhyu/ClearRoll/pull/198)、[Inpaint Opposed #199](https://github.com/Markhhyu/ClearRoll/pull/199)、[Guided Laplacian #200](https://github.com/Markhhyu/ClearRoll/pull/200)、[色度降噪 #201](https://github.com/Markhhyu/ClearRoll/pull/201)、[去紫边 #202](https://github.com/Markhhyu/ClearRoll/pull/202)、`feat/wp-3h-clone-brush` | 2026-12-12 | #198–#202 已合并。仿制画笔通过本机验收，泊松修复及污点预览待完成 |
 | `WP-3I` | P3 | `[ ] 待开工` | DNG 双光源 / Adobe `.dcp` 输入 + 无反内嵌镜头 Opcode + 手动选镜 | — | — | — |
 | `WP-3J` | P3 | `[ ] 待开工` | 消费 L1 LUT 包 + 真 HDR 评估 + 物理级真底片翻拍反转 Spike | — | — | — |
 
@@ -491,6 +491,8 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 `WP-3H` 的 GPU 色度降噪在全尺寸 PV2 Bayer 图的线性 ProPhoto RGB 上使用亮度和色度共同约束的 3×3 双边滤波。合成 Bayer 图的色度均方误差下降 43.9%，线性亮度最大偏差为 1.2e−7。33 MP RAW 使用同一台 RTX 4070 Laptop GPU、同一相机配方和独立缓存，基线与候选各交错重解码四轮。裁剪区内 108,860 对低亮度梯度像素的相邻色度差 RMS 从 2.32 降至 1.78 个 8 位码值。Vulkan 1.0 和 1.2 的对照图一致，两种模式的 PV1 全尺寸源图、预览、软打样及 TIFF16 像素与 #200 逐字节一致。Windows CTest 97/97，真机通过 PV2 切换和 TIFF16、PNG16 导出。
 
 `WP-3H` 的 GPU 去紫边在同一 PV2 色度滤波通道内沿四个方向检查明暗边缘两侧的颜色，仅抑制窄紫色峰值。合成窄紫边的正向洋红残差从 0.12000 降至 0.00000（五位小数），平坦紫色块和普通明暗边缘的测试像素逐字节一致。以 #201 宿主为基线，33 MP RAW 的同机 A/B 各交错重解码四轮。选定逆光裁剪区 5,904 个亮像素的平均洋红偏差从 0.82 降至 0.47 个 8 位码值。Vulkan 1.0 和 1.2 的对照图一致，PV1 全分辨率源图、预览、软打样和 TIFF16 像素均与 #201 逐字节一致。Windows CTest 97/97，真机通过 PV2 切换、TIFF16 和 PNG16 导出。[去紫边方法参考](https://rawpedia.rawtherapee.com/Defringe)
+
+`WP-3H` 的仿制画笔将原图取样点与首个正向笔划对齐，在胶片模拟前复制线性 ProPhoto RGB。连续取样可读取之前的补丁，边界外不复制。Windows CTest 97/97，覆盖负值、超白、边缘裁切、多层取样和缓存。用 7028×4688 Sony A7 IV RAW 与 #202 同机对照，Vulkan 1.0、1.2 下未编辑的 PV1、PV2 全尺寸源图、预览、软打样、1024 长边 TIFF16 像素均一致。应用固定笔划后预览分别改变 3,177 和 3,175 个像素，两种 Vulkan 模式的结果相同。禁用后预览和 TIFF16 像素恢复。Windows 真机 `retouch-clone` 验证取样、配方落盘、完整预览恢复及全尺寸 TIFF16 导出。
 
 ---
 
