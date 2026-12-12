@@ -94,6 +94,13 @@ def compare(app, folder, target):
     return results
 
 
+def analyze(args, folder, target):
+    if args.stages_only:
+        from hdr_peak_stages import evaluate
+        return dict(stages=evaluate(args.uhdr, folder, target))
+    return dict(results=compare(args.uhdr, folder, target))
+
+
 def run_raw(args, photo, exposure, root):
     from host_hdr_full import capture_pair, digest
 
@@ -103,23 +110,25 @@ def run_raw(args, photo, exposure, root):
     w, h = capture["stock"]["size"]
     target = np.memmap(folder / "pre-gamut.rgb32f", mode="r", dtype="<f4", shape=(h, w, 3))
     try:
-        results = compare(args.uhdr, folder, target)
+        report = analyze(args, folder, target)
     finally:
         del target
     assert initial == digest(photo) == digest(root / ("input" + photo.suffix))
-    return dict(exposure=exposure, capture=capture, results=results)
+    return dict(exposure=exposure, capture=capture, **report)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--uhdr", type=Path, required=True)
+    parser.add_argument("--stages-only", action="store_true",
+                        help="compare Q95 and Q100 gain JPEGs and both readers without applying feedback")
     for key in ("host", "probe", "resources", "raw"):
         parser.add_argument("--" + key, type=Path)
     args = parser.parse_args()
     if sys.platform != "win32" or not __debug__:
         parser.error("use Windows Python with assertions enabled")
     for key, path in vars(args).items():
-        if path is not None:
+        if isinstance(path, Path):
             setattr(args, key, path.resolve(strict=True))
     sys.path.append(str(Path(__file__).resolve().parents[1] / "engine" / "tests"))
     if args.raw is not None:
@@ -138,7 +147,7 @@ def main():
             with TemporaryDirectory(prefix="clearroll-hdr-edge-") as tmp:
                 plane = edge_chart(phase)
                 write_base(Path(tmp) / "base.jpg", plane)
-                result = dict(phase=phase, results=compare(args.uhdr, Path(tmp), plane))
+                result = dict(phase=phase, **analyze(args, Path(tmp), plane))
             print(json.dumps(result, allow_nan=False), flush=True)
 
 
