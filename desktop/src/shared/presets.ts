@@ -15,7 +15,7 @@ import {
   FILM_PARAMS_DEFAULT,
   LENS_CHARACTER_DEFAULT,
 } from './params';
-import type { PackRef } from './sidecar';
+import { DEFAULT_PROCESS_VERSION, LINEAR_PROCESS_VERSION, sidecarProcessVersion, type PackRef, type Sidecar } from './sidecar';
 
 export const PRESETS_STORE_AREA = 'Presets';
 export const PRESETS_STORE_NAME = 'presets.json';
@@ -25,6 +25,8 @@ export interface Preset {
   id: string;
   name: string;
   createdAt: number;
+  /** Source only. Applying a preset never changes the target process. */
+  processVersion?: number;
   params: FilmParams;
   adjustments: Adjustments;
   /** Present on a preset that ships in a content pack; those are read-only. */
@@ -48,13 +50,25 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-export function createPreset(name: string, params: FilmParams, adjustments: Adjustments, now = Date.now()): Preset {
+// Missing means a pre-versioning preset. An explicitly malformed version
+// must not gain legacy permission to install a look on a linear photo.
+export function presetProcessVersion(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : DEFAULT_PROCESS_VERSION;
+}
+
+export function createPreset(name: string, source: Pick<Sidecar, 'params' | 'adjustments' | 'processVersion'>, now = Date.now()): Preset {
+  const processVersion = sidecarProcessVersion(source);
+  const adjustments = clone(source.adjustments);
+  // PV1 keeps a dormant selection for switching back to PV2 on this photo.
+  if (processVersion !== LINEAR_PROCESS_VERSION) delete adjustments.lookLut;
   return {
     id: presetId(now),
     name: name.trim() || 'Preset',
     createdAt: now,
-    params: clone(params),
-    adjustments: clone(adjustments),
+    processVersion,
+    params: clone(source.params),
+    adjustments,
   };
 }
 
@@ -77,6 +91,7 @@ export function decodePresets(raw: unknown): PresetsFile {
       id: p.id,
       name: p.name,
       createdAt: typeof p.createdAt === 'number' ? p.createdAt : 0,
+      processVersion: presetProcessVersion(p.processVersion),
       params: clone(p.params as FilmParams),
       // Decode through the live schema: a preset saved before a newer control
       // existed (WP-3D's HSL mixer or `curves.parametric`) must apply as a
