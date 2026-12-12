@@ -4,7 +4,8 @@
 // the decimated stroke is committed to sessionStore once on pointerup.
 import { useCallback, useEffect, useRef } from 'react';
 import { beginGesture, setAdjustments } from '../state/session';
-import type { BrushStroke, LocalAdjustment } from '@shared/localAdjust';
+import { patchMaskLayer, type MaskBrushLayer, type MaskTarget } from '../state/masks';
+import type { BrushStroke } from '@shared/localAdjust';
 
 interface CachedRect {
   left: number;
@@ -18,9 +19,13 @@ const SUBJECT_ERASE_INK = '#e05c5c';
 const MAX_CANVAS_BACKING_EDGE = 4096;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export function BrushMaskOverlay({ layer, left, top, width, height, viewportWidth, viewportHeight }: {
-  layer: LocalAdjustment; left: number; top: number; width: number; height: number;
+export function BrushMaskOverlay({ layer, left, top, width, height, viewportWidth, viewportHeight, target = 'local', erase }: {
+  layer: MaskBrushLayer; left: number; top: number; width: number; height: number;
   viewportWidth?: number; viewportHeight?: number;
+  /** Which list a finished stroke commits into: a local grade or a dodge/burn layer. */
+  target?: MaskTarget;
+  /** Add/Subtract for a print-side dodge/burn layer, which stores no `brushErase`. */
+  erase?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -43,7 +48,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height, viewportWidt
     1,
     Math.max(0.01, isSubjectRefine ? (layer.brushFeather ?? 0.5) : (layer.feather ?? 0.5)),
   );
-  const erase = !!layer.brushErase;
+  const erasing = erase ?? !!layer.brushErase;
   const cursorDiameterPx = Math.max(4, radius * width * 2);
 
   // Clip the 2D backing canvas to the visible viewport intersection so 400% zoom
@@ -288,12 +293,9 @@ export function BrushMaskOverlay({ layer, left, top, width, height, viewportWidt
         ...(stroke.erase ? { erase: true } : {}),
       };
       setAdjustments(
-        (a) => ({
-          ...a,
-          local: (a.local ?? []).map((l) =>
-            l.id !== layer.id ? l : { ...l, strokes: [...(l.strokes ?? []), committed] },
-          ),
-        }),
+        (a) => patchMaskLayer(a, target, layer.id, (current) => ({
+          strokes: [...(current.strokes ?? []), committed],
+        })),
         { full: false },
       );
     } else {
@@ -336,7 +338,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height, viewportWidt
           points: [norm],
           radius,
           feather,
-          ...(erase ? { erase: true } : {}),
+          ...(erasing ? { erase: true } : {}),
         };
         drawingRef.current = true;
         pointerIdRef.current = event.pointerId;
@@ -403,7 +405,7 @@ export function BrushMaskOverlay({ layer, left, top, width, height, viewportWidt
           width: cursorDiameterPx,
           height: cursorDiameterPx,
           borderRadius: '50%',
-          border: erase
+          border: erasing
             ? (isSubjectRefine ? `1.5px dashed ${SUBJECT_ERASE_INK}` : '1.5px dashed rgba(255,255,255,0.92)')
             : '1.5px solid var(--accent)',
           boxShadow: '0 0 0 1px rgba(0,0,0,0.45)',

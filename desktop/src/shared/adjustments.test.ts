@@ -22,8 +22,11 @@ import {
   layer2Uniforms,
   tonePosition,
   wireAdjustments,
+  withDodgeBurn,
 } from './adjustments';
+import { createDodgeBurnLayer, type DodgeBurnLayer } from './localAdjust';
 import { createLocalAdjustment } from './localAdjust';
+import { decodeSidecar, encodeSidecar, newSidecar } from './sidecar';
 
 describe('layer 2', () => {
   it('is the identity at its defaults', () => {
@@ -216,5 +219,66 @@ describe('layer 2 HSL mixer', () => {
     const moved = { ...ADJUSTMENTS_DEFAULT, hsl: { ...hslNeutral(), sat: [0, 0, 0, 0, 0, 0, 0, 5] } };
     expect(hslIsNeutral(moved.hsl)).toBe(false);
     expect(isNeutral(moved)).toBe(false);
+  });
+});
+
+describe('print-side optical dodge/burn (WP-3E)', () => {
+  const burned: DodgeBurnLayer = { ...createDodgeBurnLayer('radial'), ev: 2 };
+
+  it('decodes an old document to an empty list and clamps what it finds', () => {
+    // A sidecar written before WP-3E has no `dodgeBurn` at all.
+    expect(decodeAdjustments({}).dodgeBurn).toEqual([]);
+    expect(decodeAdjustments({ exposure: 0.5 }).dodgeBurn).toEqual([]);
+    const decoded = decodeAdjustments({
+      dodgeBurn: [
+        { ...burned, ev: 9 },
+        { kind: 'no_such_shape', ev: 1 },
+        { ...burned, id: 'dodge-b', ev: -1 },
+      ],
+    });
+    // The unknown kind is dropped; the rest keep their order and are clamped.
+    expect(decoded.dodgeBurn?.map((layer) => layer.id)).toEqual([burned.id, 'dodge-b']);
+    expect(decoded.dodgeBurn?.map((layer) => layer.ev)).toEqual([4, -1]);
+  });
+
+  it('sends only a list that can still change a pixel, under the host key', () => {
+    // Nothing to inject: the payload is the one a pre-WP-3E document sends.
+    const plain = wireAdjustments(ADJUSTMENTS_DEFAULT);
+    expect(plain).not.toHaveProperty('opticalDodgeBurn');
+    expect(plain.localAdjustments).toEqual([]);
+    // A hidden layer and a layer at 0 EV also change no pixel.
+    for (const quiet of [{ ...burned, ev: 0 }, { ...burned, enabled: false }]) {
+      expect(wireAdjustments({ ...ADJUSTMENTS_DEFAULT, dodgeBurn: [quiet] }))
+        .not.toHaveProperty('opticalDodgeBurn');
+    }
+    const wired = wireAdjustments({ ...ADJUSTMENTS_DEFAULT, dodgeBurn: [burned] });
+    expect(wired.opticalDodgeBurn).toEqual([burned]);
+    // `dodgeBurn` is the sidecar key; the host reads `opticalDodgeBurn`.
+    expect(wired).not.toHaveProperty('dodgeBurn');
+  });
+
+  it('is not neutral when the only change is a dodge/burn layer', () => {
+    expect(isNeutral(ADJUSTMENTS_DEFAULT)).toBe(true);
+    expect(isNeutral({ ...ADJUSTMENTS_DEFAULT, dodgeBurn: [burned] })).toBe(false);
+    // Removing the last layer drops the key instead of leaving an empty array,
+    // so the document returns to its pre-WP-3E shape.
+    const cleared = withDodgeBurn({ ...ADJUSTMENTS_DEFAULT, dodgeBurn: [burned] }, []);
+    expect(cleared).not.toHaveProperty('dodgeBurn');
+    expect(isNeutral(cleared)).toBe(true);
+  });
+
+  it('round-trips through the sidecar without growing an empty key', () => {
+    const withLayer = { ...newSidecar(), adjustments: { ...ADJUSTMENTS_DEFAULT, dodgeBurn: [burned] } };
+    const back = decodeSidecar(JSON.parse(JSON.stringify(encodeSidecar(withLayer))));
+    expect(back.adjustments.dodgeBurn).toEqual([burned]);
+    expect(wireAdjustments(back.adjustments).opticalDodgeBurn).toEqual([burned]);
+
+    // A new document never writes the key; an old file keeps its exact shape.
+    expect(encodeSidecar(newSidecar()).adjustments).not.toHaveProperty('dodgeBurn');
+    const old = decodeSidecar({ adjustments: { exposure: 0.2 } });
+    expect(old.adjustments.dodgeBurn).toEqual([]);
+    const encoded = encodeSidecar(old).adjustments as Record<string, unknown>;
+    expect(encoded).not.toHaveProperty('dodgeBurn');
+    expect(encoded.exposure).toBe(0.2);
   });
 });

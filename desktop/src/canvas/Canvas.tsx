@@ -48,6 +48,8 @@ import { draggedPlacement, pairAspect, pairRects, PAIR_SIDES, PLACEMENT_DEFAULT,
 import { createCanvasRenderer, type CanvasRenderer } from './renderer';
 import type { DrawState } from './glRenderer';
 import type { LinearPreview } from './linearPreview';
+import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
+import { dodgeBurnCanvasVisible, patchMaskLayer, resolveCanvasMasks } from '../state/masks';
 import { useFramePaperStyle } from '../state/borders';
 import { frameImages } from '../state/frames';
 import { libraryStore } from '../state/library';
@@ -152,10 +154,19 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const maskOverlay = useSession((s) => s.maskOverlay && s.hello?.methods?.includes('mask_preview'));
   const selectedMaskId = useSession((s) => s.selectedMaskId);
   const shapeMaskId = useSession((s) => s.shapeMaskId);
-  const shapeMask = shapeMaskId ? adjustments.local?.find((l) => l.id === shapeMaskId && (l.kind === 'radial' || l.kind === 'linear')) : null;
   const brushMaskId = useSession((s) => s.brushMaskId);
-  const brushMask = brushMaskId ? adjustments.local?.find((l) => l.id === brushMaskId && (l.kind === 'brush' || l.kind === 'subject')) : null;
-  const overlayMask = adjustments.local?.find((layer) => layer.id === selectedMaskId) ?? adjustments.local?.[0];
+  // Print-side dodge/burn layers get the same handles and the same O overlay as
+  // a local grade — but only where the print stage can actually run (PV2, a host
+  // that advertises the capability, and film that is not bypassed).
+  const dodgeBrushErase = useSession((s) => s.dodgeBrushErase);
+  const dodgeBurnVisible = useSession((s) => dodgeBurnCanvasVisible({
+    processVersion: renderProcessVersion(s.sidecar, s.hello?.process_versions ?? legacyProcessVersions),
+    viewOptions: s.hello?.view_options,
+    noFilm: s.sidecar.noFilm,
+  }));
+  const {
+    shapeMask, shapeTarget, brushMask, brushTarget, overlayMask,
+  } = resolveCanvasMasks(adjustments, { shapeMaskId, brushMaskId: brushMaskId ?? null, selectedMaskId }, { dodgeBurnVisible });
   const retouchActive = useSession((s) => s.retouchActive);
   const nativeSize = useSession((s) => s.nativeSize);
   const view = useSession((s) => s.view);
@@ -1016,13 +1027,15 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         && tool === 'select' && (!pair || pairLayer === 'film') && (shapeMask.kind === 'linear'
           ? <LinearMaskOverlay key={selection + shapeMask.id} layer={shapeMask} {...maskViewport} onCommit={(gradient) => {
             beginGesture();
-            setAdjustments((a) => ({ ...a, local: a.local?.map((l) => l.id === shapeMask.id ? { ...l, ...gradient } : l) }), { coalesce: true });
+            setAdjustments((a) => patchMaskLayer(a, shapeTarget, shapeMask.id, gradient), { coalesce: true });
           }} />
-          : <RadialMaskOverlay key={selection + shapeMask.id} layer={shapeMask} {...maskViewport} />
+          : <RadialMaskOverlay key={selection + shapeMask.id} layer={shapeMask} target={shapeTarget} {...maskViewport} />
         )}
       {maskViewport && brushMask && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen
         && tool === 'select' && (!pair || pairLayer === 'film') && (
-          <BrushMaskOverlay key={selection + brushMask.id} layer={brushMask} {...maskViewport}
+          <BrushMaskOverlay key={selection + brushMask.id} layer={brushMask} target={brushTarget} {...maskViewport}
+            // A dodge/burn layer stores no brush mode; the panel's Add/Subtract lives in the session.
+            {...(brushTarget === 'dodgeBurn' ? { erase: dodgeBrushErase } : {})}
             viewportWidth={size.width} viewportHeight={size.height} />
         )}
       {layout && retouchActive && !pair && selection && engineSession && !originalFallback && !showingOriginal && !comparing && !batch && !exportOpen

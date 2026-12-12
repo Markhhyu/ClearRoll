@@ -119,6 +119,10 @@ bool transform_rgba16(spk_engine* engine, const uint16_t* rgba16,
                       bool rgba16_out, std::vector<uint8_t>& out_pixels, std::string& error);
 // Current decoded source, before the film. No embedded camera JPEG and no
 // display-space reinterpretation. The source stays resident on the device.
+// WP-3E §5.2/§5.5: refused (`engine_error` at the host) while any tier carries
+// an active dodge/burn grid -- this path precedes the paper curve, so the local
+// exposure cannot be applied and must not be silently dropped. Clearing the
+// maps restores the endpoint; a PV1 view never reaches it with a grid.
 bool render_source(spk_session* session, uint32_t long_edge, const std::string& display,
                    Result& result, std::string& error);
 struct SourceSample {
@@ -187,6 +191,28 @@ struct RetouchPatch {
 bool set_retouch_patches(spk_session* session,
                          const std::vector<RetouchPatch>& patches,
                          std::string& error);
+// WP-3E: the print-side optical dodge/burn map. One float32 EV grid per tier,
+// in the visible frame's normalised coordinates -- crop, rotation, pair layout
+// and flips already applied, exactly the frame a mask is drawn on. The engine
+// keeps a persistent GPU copy; the next print of that tier samples it between
+// print_exposure and print_curves, so the paper's own H&D curve rolls the
+// modulated exposure off.
+//
+// A null `ev`, a zero `gw` or a grid with no non-zero cell clears the tier's
+// map: "no local exposure" is not an active node, and the print keeps its fused
+// exposure+develop path (byte-identical to a render with no dodge/burn at all).
+// `gw, gh` are in 1..8192, every value must be finite (host clamps to +-4 EV;
+// the engine still refuses a non-finite grid rather than paint NaN), and a grid
+// identical to the one already stored is a no-op -- it does not throw away the
+// tier's cached print.
+// A grid that does change invalidates that tier's print cache but keeps the
+// negative: the film did not change, so its grain is not re-rolled (Trap 1).
+//
+// There is no public C ABI for this: it is an internal spk::view entry, the
+// same shape as set_retouch_patches.
+bool set_print_exposure_map(spk_session* session, const char* tier,
+                            const float* ev, uint32_t gw, uint32_t gh,
+                            std::string& error);
 bool read_source_roi(spk_session* session,
                      uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                      bool include_retouch,

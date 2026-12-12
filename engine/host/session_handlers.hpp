@@ -27,6 +27,11 @@ Json open_reply(const Session& session, const Decoded& decoded, const Json& open
 Json pair_view_recipe(const Session& session, const Json* snapshot = nullptr);
 void apply_snapshot(HostContext& host, const std::shared_ptr<Session>& session, const Json& params,
                     bool ignore_source_geometry = false);
+// WP-3E: `io.preview_long_edge` mirrored on the session, and the per-tier
+// optical dodge/burn injection cache dropped when the engine session is
+// replaced (a redecode loses the engine's grids).
+void remember_preview_long_edge(Session& session, const Json& params);
+void clear_print_exposure_maps(Session& session);
 void start_session_prefetch();
 void trim_session_prefetch();
 Json request_session_prefetch(const Request& q);

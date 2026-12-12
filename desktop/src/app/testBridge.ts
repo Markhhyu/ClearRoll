@@ -8,7 +8,7 @@
 // inspect ClearRoll end-to-end without touching real user data.
 
 import en from '../../../assets/i18n/en.json';
-import { curveTables, type Adjustments } from '@shared/adjustments';
+import { curveTables, withDodgeBurn, type Adjustments } from '@shared/adjustments';
 import type { ColorLabel, Flag, LibraryFilters, Rating, ShootingMetadata, SortSetting } from '@shared/catalog';
 import type { ImportFormat } from '@shared/fileTypes';
 import type { Geometry } from '@shared/geometry';
@@ -19,8 +19,11 @@ import {
 } from '@shared/imageStats';
 import { instantFrameFamily } from '@shared/instantFrame';
 import {
+  clampDodgeBurnLayer,
   clampLocalAdjustment,
+  createDodgeBurnLayer,
   createLocalAdjustment,
+  type DodgeBurnLayer,
   type LocalAdjustment,
   type LocalMaskKind,
 } from '@shared/localAdjust';
@@ -231,6 +234,15 @@ export interface ClearRollTestStateSnapshot {
     profile_name?: string;
   } | null;
   localMaskCount: number;
+  /**
+   * WP-3E print-side optical dodge/burn: the layer count and a read-only
+   * serialisation of every layer's shape kind, visibility and EV. The full
+   * records live in `getFullSidecar().adjustments.dodgeBurn`.
+   */
+  dodgeBurn: {
+    count: number;
+    layers: { id: string; kind: LocalMaskKind; name: string | null; enabled: boolean; invert: boolean; ev: number }[];
+  };
   comparing: boolean;
   showingOriginal: boolean;
   pairActive: boolean;
@@ -388,6 +400,10 @@ export interface ClearRollTestBridge {
   updateLocalMask(id: string, patch: Partial<LocalAdjustment>): boolean;
   removeLocalMask(id: string): boolean;
   clearLocalMasks(): void;
+  addDodgeBurnLayer(kind: LocalMaskKind, patch?: Partial<DodgeBurnLayer>): string;
+  updateDodgeBurnLayer(id: string, patch: Partial<DodgeBurnLayer>): boolean;
+  removeDodgeBurnLayer(id: string): boolean;
+  clearDodgeBurn(): void;
   /** `O` overlay for the Develop canvas: enable, restyle or focus one mask. */
   setMaskOverlay(patch: { enabled?: boolean; mode?: 'red' | 'alpha'; selected?: string | null }): void;
   toggleCompare(): void;
@@ -594,6 +610,17 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     },
     inputProfile: s.inputProfile ? { ...s.inputProfile } : null,
     localMaskCount: s.sidecar.adjustments.local?.length ?? 0,
+    dodgeBurn: {
+      count: s.sidecar.adjustments.dodgeBurn?.length ?? 0,
+      layers: (s.sidecar.adjustments.dodgeBurn ?? []).map((layer) => ({
+        id: layer.id,
+        kind: layer.kind,
+        name: layer.name ?? null,
+        enabled: layer.enabled !== false,
+        invert: layer.invert === true,
+        ev: layer.ev,
+      })),
+    },
     comparing: s.comparing,
     showingOriginal: s.showingOriginal,
     pairActive: s.pair !== null,
@@ -928,6 +955,34 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     },
     clearLocalMasks() {
       setAdjustments((a) => ({ ...a, local: [] }));
+    },
+    addDodgeBurnLayer(kind, patch = {}) {
+      const base = createDodgeBurnLayer(kind);
+      const layer = clampDodgeBurnLayer({ ...base, ...patch, id: base.id, kind });
+      setAdjustments((a) => withDodgeBurn(a, [...(a.dodgeBurn ?? []), layer]));
+      return layer.id;
+    },
+    updateDodgeBurnLayer(id, patch) {
+      let found = false;
+      setAdjustments((a) => withDodgeBurn(a, (a.dodgeBurn ?? []).map((layer) => {
+        if (layer.id !== id) return layer;
+        found = true;
+        return clampDodgeBurnLayer({ ...layer, ...patch, id: layer.id });
+      })));
+      return found;
+    },
+    removeDodgeBurnLayer(id) {
+      let removed = false;
+      setAdjustments((a) => {
+        const prev = a.dodgeBurn ?? [];
+        const next = prev.filter((layer) => layer.id !== id);
+        removed = next.length !== prev.length;
+        return removed ? withDodgeBurn(a, next) : a;
+      });
+      return removed;
+    },
+    clearDodgeBurn() {
+      setAdjustments((a) => withDodgeBurn(a, []));
     },
     setMaskOverlay(patch) {
       if (patch.mode) setMaskOverlayMode(patch.mode);

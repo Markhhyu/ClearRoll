@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import pkg from '../package.json';
 import { newSidecar } from '../src/shared/sidecar';
 import { StockCatalog } from '../src/shared/stocks';
+import { createDodgeBurnLayer, DODGE_BURN_MAX_LAYERS } from '../src/shared/localAdjust';
 import { parse } from './cli';
 import { Refused, document, fields, merge, validate } from './schema';
 import { checkTool, mcp, tools } from './tools';
@@ -182,6 +183,33 @@ describe('Agent edit contract', () => {
     expect(() =>
       validate({ adjustments: { curves: { rgb: { points: Array.from({ length: 257 }, (_, i) => [i / 256, i / 256]) } } } }, catalog),
     ).toThrow('2–256');
+  });
+
+  it('validates print-side dodge/burn layers instead of clamping them', () => {
+    const layer = { ...createDodgeBurnLayer('radial'), ev: 1.5 };
+    expect(validate({ adjustments: { dodgeBurn: [layer] } }, catalog)).toContain('adjustments.dodgeBurn');
+    expect(validate({
+      adjustments: { dodgeBurn: [{ ...layer, ev: 0, enabled: false, name: 'Sky' }] },
+    }, catalog)).toContain('adjustments.dodgeBurn');
+    const merged = merge(document(newSidecar()), { adjustments: { dodgeBurn: [layer] } });
+    expect(merged.adjustments.dodgeBurn).toEqual([layer]);
+    for (const bad of [
+      // The paper exposure limit is the wire's own: the host would refuse it.
+      { adjustments: { dodgeBurn: [{ ...layer, ev: 5 }] } },
+      // A dodge/burn layer has no grade fields: EV is the only strength.
+      { adjustments: { dodgeBurn: [{ ...layer, contrast: 20 }] } },
+      { adjustments: { dodgeBurn: [{ ...layer, kind: 'circle' }] } },
+      { adjustments: { dodgeBurn: [{ ...layer, id: '' }] } },
+      { adjustments: { dodgeBurn: [{ ...layer, feather: 3 }] } },
+      { adjustments: { dodgeBurn: [{ ...layer, enabled: 'no' }] } },
+      {
+        adjustments: {
+          dodgeBurn: Array.from({ length: DODGE_BURN_MAX_LAYERS + 1 }, (_, i) => ({ ...layer, id: `dodge-${i}` })),
+        },
+      },
+    ]) {
+      expect(() => validate(bad, catalog)).toThrow(Refused);
+    }
   });
 
   it('shares pixel-affecting GUI preferences and refuses malformed saved settings', () => {

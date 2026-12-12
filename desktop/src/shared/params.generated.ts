@@ -132,6 +132,7 @@ export const CLIPBOARD_GROUPS = [
   "scenePlacement",
   "postGrade",
   "localMasks",
+  "printDodgeBurn",
   "geometry",
   "framing"
 ] as const;
@@ -224,6 +225,9 @@ export const GROUP_PATHS = {
   ],
   "localMasks": [
     "adjustments.local"
+  ],
+  "printDodgeBurn": [
+    "adjustments.dodgeBurn"
   ],
   "geometry": [
     "geometry"

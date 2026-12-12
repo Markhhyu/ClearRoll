@@ -209,6 +209,32 @@ cd desktop && npx playwright test tests/e2e/hsl-mixer.spec.ts
 ```
 
 判据：全零混色器必须与关闭状态**逐字节相同**（GPU A/B 49152 B 两次均等，且与改造前内核一致）；真中性灰在 8 段 × hue/sat/lum × ±100 共 48 组推力下逐位不变；绿段 sat=-100 时橙块与蓝块 0/768，橙段 hue=+50 时绿块与蓝块 0/768；命中块按数千码变化。混色器对 chroma ≤ 0.01 的像素直接短路、0.01–0.02 渐入——片基与配方把最暗几级真的染到 0.0109–0.0204 时，它们算彩色，会响应 yellow/green/cyan，这是设计而不是泄漏。
+### WP-3E 光学加光/减淡（`OpticalDodgeBurnNode`）
+
+`adjustments.opticalDodgeBurn` 是**印相曝光前**的局部曝光：host 把 `dEV = clamp(Σ ev_i·w_i, −4, +4)` 按 tier 栅格化成 float32 EV 网格（长边上限 4096；full 33 MP 时 4096×2732 = 44,761,088 B），引擎在 `spk_print_exposure` 与 `spk_curves` 之间双线性采样，因此滚落来自相纸自己的 H&D 曲线。零值（无字段 / `[]` / 全 `enabled:false` / `ev == 0` / 全部 `w == 0`）必须逐位恒等；PV1 不解析、不注入；catalogued minilab 对在 active map 时会**整帧**从合格表切到物理放大机链（§0.1 E.2 的已知代价，不是局部效果）。
+
+```powershell
+# 引擎/宿主门禁：Vulkan 1.2、Vulkan 1.0（同一 SPIR-V）与 host 解析/栅格化
+ctest --test-dir build/windows -R "optical_dodge_burn" --output-on-failure
+
+# 4096 长边硬边压力（33 MP 平面 + 4096×2732 网格；feather=0 的 linear/radial、
+# 37° 斜边、与 live 1600 / preview 3400 网格对比）。t11 起两条 CTest 已注册：
+ctest --test-dir build/windows -R "optical_dodge_burn_edgestress" --output-on-failure
+
+# 桌面端：面板控件、侧车往返、零值不写侧车、O 叠加、剪贴板 opt-in 组
+cd desktop && npm run check
+npx playwright test tests/e2e/dodge-burn.spec.ts
+```
+
+判据：
+- 零值：全零网格、稀疏零、画面外像素与 `memcmp` 相等；active map 时 `printing.expose.optical_dodge_burn` 计时器必须出现，catalogued 对的 `printing.minilab` 必须消失；清空后回到合格表且与 no-map **像素哈希**相同。
+- 硬边：全分辨率 4096 长边网格上，5-95% 过渡带 ≤ 一个网格单元 + 1 印相像素（7028/4096 = 1.716 px）；37°/圆边的 50% 等值线相对解析边界的偏差 ≤ 一个网格单元；覆盖不越出 `[0,1]`（无振铃），且 GPU 与 CPU 双线性参考 < 1e-4 EV（平滑网格实测 9.5e-8；二值硬边因 float32 网格坐标 1 ulp 约 5e-4 EV）。
+- 33 MP A/B：`node build/wp3e/t5-verify/tools/ab-dodge-burn.mjs` 在隔离目录里驱动真实 `clearroll-host`（`grain_active=false`、`glare_active=false`，Trap 1），做非 minilab 对（Ektar 100 + Portra Endura）的「后期局部曝光 vs 光学加光」、Endura vs Ilford、默认 minilab 对的换链代价、印相曝光扫描与硬边端到端；输出 `build/wp3e/t5-verify/out/t5/` 的 TIFF16 与 `panels/` 的对比图，`report.md`/`report.json` 记录全部数与未决风险。**整文件 TIFF 哈希不稳定**（内嵌 ICC profile 头带生成时间戳），像素级恒等断言一律用解码后的像素哈希。
+- 侧车：`encodeSidecar` 丢弃空 `dodgeBurn`（旧侧车与「删完最后一层」回到改造前文件形状）；wire 只在存在 enabled 且 `ev ≠ 0` 的层时写 `opticalDodgeBurn`。
+- 未在本清单自动化：维护者目视 A/B（§7.4）与打包后的 `desktop/scripts/live-verify.mjs` 真机套件；后者需已安装的 `ClearRoll.exe`，本工作树未构建，改用 mock host 的 Playwright spec 覆盖接线。
+
+实测（2026-12-12，本工作树，RTX 4070 Laptop / Vulkan 1.2）：CTest 96/96（WP-3E 子集 3/3）；硬边压力轴向 ESF 2.01 px（一个单元 1.716 px）、37° 斜边 50% 等值线 0.895 px、圆边 1.008 px、无振铃；`npm run check` 151 文件 / 1003 用例（2 realhost 跳过）；Playwright 2 passed；`cargo test --locked` 117 passed / 1 ignored；check-versions / check-hygiene / guardrails 全绿；33 MP A/B 门 44/44（非 minilab 对掩膜外 P99 0 / max 3 codes；默认 minilab 对掩膜外 mean 721.8 / P99 2,503 / max 5,203 codes 的换链代价；`optical(p)==base(4p)` 25 组最大 0 codes；相纸双图哈希互异）。完整数字与未决项见 `build/wp3e/t5-verify/report.md`。
+
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
 

@@ -91,9 +91,32 @@ struct LocalLayer {
 // list (the caller then skips the pass). Malformed layers are a bad request.
 bool parse_local_layers(const spk::Json& adjustments, std::vector<LocalLayer>& out, std::string& error);
 
+// WP-3E: parses `adjustments.opticalDodgeBurn` into the same LocalLayer record
+// the local grade uses. The wire `ev` lands in `exposure_ev`; the grade-only
+// fields (opacity, grayscale, luma/colour windows, clarity) are not read at
+// all -- at this stage the pixels are log10(paper exposure) and have no luma or
+// hue a window could gate on (design §4.1). Missing/empty is an empty list,
+// malformed input is a bad request, and an `ev` that is not a finite number is
+// rejected rather than silently zeroed (§5.5).
+bool parse_dodge_burn_layers(const spk::Json& adjustments, std::vector<LocalLayer>& out,
+                             std::string& error);
+
 // Top-first UNORM8 coverage of one mask, independent of its colour grade.
 std::vector<uint8_t> mask_coverage(const LocalLayer& layer, uint32_t w, uint32_t h,
                                    const SubjectMask& subject);
+
+// WP-3E: rasterises the print-side optical dodge/burn EV grid -- one float32
+// cell per visible-frame sample, `gw`x`gh`, visible-frame normalised
+// coordinates. It reuses prepared_mask_weight(), so linear/radial/brush/
+// subject shapes, feather, invert and boolean components are the same math as
+// the local grade and mask_coverage() (design §4.1/§3.3). Cells are the
+// double-precision sum of `ev_i * w_i` in layer order, clamped to +-4 EV and
+// rounded to float32 once (§3.2/§3.6). Layers that are disabled or at `ev == 0`
+// contribute nothing. Independent cells make the bytes identical for any
+// worker count; `SPEKTRALAB_LOCAL_THREADS=1` forces the serial path.
+void rasterize_print_exposure_grid(const std::vector<LocalLayer>& layers,
+                                   const SubjectMask& subject, uint32_t gw, uint32_t gh,
+                                   std::vector<float>& out);
 
 // Applies the layers to a w*h*3 linear-light RGB buffer in place.  A non-empty
 // `mask_key` lets the subject matte be reused across renders of the same frame

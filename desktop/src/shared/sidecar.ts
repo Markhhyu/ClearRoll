@@ -350,7 +350,14 @@ function encodePhotoRecipe(s: PhotoRecipe, options?: { allowFutureOverwrite?: bo
   }
   out.decode = encodedDecode;
   out.params = preserveUnknownNested(s.raw.params, s.params);
-  out.adjustments = preserveUnknownNested(s.raw.adjustments, s.adjustments);
+  const encodedAdjustments = preserveUnknownNested(s.raw.adjustments, s.adjustments) as Record<string, unknown>;
+  // An empty print-side dodge/burn list is the sidecar's "absent" state: a file
+  // written before WP-3E (or one whose last layer was deleted) must keep its
+  // exact bytes instead of growing an empty array on every save.
+  if (Array.isArray(encodedAdjustments.dodgeBurn) && encodedAdjustments.dodgeBurn.length === 0) {
+    delete encodedAdjustments.dodgeBurn;
+  }
+  out.adjustments = encodedAdjustments;
   out.geometry = encodeGeometry(s.geometry);
   if (s.noFilm) out.noFilm = true;
   else delete out.noFilm;

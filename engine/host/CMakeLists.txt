@@ -40,6 +40,7 @@ add_executable(clearroll-host
     lens_correction.cpp
     lens_db.cpp
     local_adjust.cpp
+    optical_dodge_burn.cpp
     retouch_pipeline.cpp
     subject_mask.cpp
     segmentation_model.cpp
@@ -228,6 +229,25 @@ if(BUILD_TESTING)
         target_link_options(spk_host_local_adjust PRIVATE -static)
     endif()
     add_test(NAME spk_host_local_adjust COMMAND spk_host_local_adjust)
+
+    # WP-3E: the print-side optical dodge/burn map (parse, coverage raster,
+    # per-tier cache). Same dependency set as spk_host_local_adjust -- no
+    # engine, Vulkan or ONNX needed; the engine setter is exercised by
+    # spk_vulkan_optical_dodge_burn and the real-host workflow.
+    add_executable(spk_host_optical_dodge_burn ../tests/host_optical_dodge_burn.cpp
+        local_adjust.cpp subject_mask.cpp segmentation_model.cpp optical_dodge_burn.cpp ../src/core/json.cpp)
+    target_compile_features(spk_host_optical_dodge_burn PRIVATE cxx_std_20)
+    target_link_libraries(spk_host_optical_dodge_burn PRIVATE spk_host_ai)
+    target_include_directories(spk_host_optical_dodge_burn PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include")
+    if(MINGW AND SPEKTRALAB_STATIC_RUNTIME)
+        target_link_options(spk_host_optical_dodge_burn PRIVATE -static)
+    endif()
+    add_test(NAME spk_host_optical_dodge_burn COMMAND spk_host_optical_dodge_burn)
 
     # WP-3C: the PV2 local grade (opacity, luma/colour windows, monochrome)
     # dispatched on Vulkan against the host's CPU reference. Lives here because

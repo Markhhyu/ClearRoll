@@ -327,6 +327,15 @@ struct spk_session {
         Image view_print;
         view::ProcessVersion view_print_version = view::ProcessVersion::Encoded;
 #endif
+        // WP-3E: this tier's optical dodge/burn EV grid -- float32, one value
+        // per visible-frame cell, owned per tier because a grid is rasterised
+        // at the tier's print density. `map_hash` is the content hash of the
+        // bytes last uploaded: a host that re-sends the same grid must not
+        // throw away the cached print (that would reprint the whole picture on
+        // every render).
+        gpu::BufferRef print_exposure_map;
+        uint32_t map_gw = 0, map_gh = 0;
+        uint64_t map_hash = 0;
         /// RFC-032 §27: the frame `negative`'s film canvas was laid out for,
         /// so a reprint can lay it out again. Zero without overscan.
         uint32_t overscan_frame_w = 0, overscan_frame_h = 0;
@@ -528,21 +537,27 @@ struct spk_engine {
         // The per-session part of `persistent`: the source every tier reads
         // from and the cached negative every reprint returns. These are the
         // two holdings RFC-020 §1 names as living inside a session, and the
-        // ones a frame switch is supposed to give back.
+        // ones a frame switch is supposed to give back. WP-3E adds a third,
+        // the per-tier optical dodge/burn EV grid (up to 44.8 MB at the full
+        // tier, §4.6 of its design), reported separately so an agent can see
+        // it rather than infer it from the total.
         Json session_rows = Json::array();
         size_t source_bytes = 0, negative_bytes = 0;
-        size_t view_bytes = 0, suspended_bytes = 0;
+        size_t view_bytes = 0, suspended_bytes = 0, map_bytes = 0;
         int negative_count = 0;
         for (spk_session* s : sessions) {
             size_t source = 0;
             if (gpu && s->source.buf) source = gpu->size_bytes(s->source.buf.get());
             size_t negatives = 0;
             size_t views = 0;
+            size_t maps = 0;
             int count = 0;
             for (const auto& kv : s->tiers) {
 #ifndef __APPLE__
                 if (gpu && kv.second.view_print.buf) views += gpu->size_bytes(kv.second.view_print.buf.get());
 #endif
+                if (gpu && kv.second.print_exposure_map)
+                    maps += gpu->size_bytes(kv.second.print_exposure_map.get());
                 if (!kv.second.has_negative || !kv.second.negative.buf || !gpu) continue;
                 negatives += gpu->size_bytes(kv.second.negative.buf.get());
                 ++count;
@@ -550,12 +565,14 @@ struct spk_engine {
             source_bytes += source;
             negative_bytes += negatives;
             view_bytes += views;
+            map_bytes += maps;
             negative_count += count;
             Json row = Json::object();
             row.set("session_id", Json(s->session_id));
             row.set("source_bytes", Json(double(source)));
             row.set("cached_negative_bytes", Json(double(negatives)));
             row.set("cached_view_bytes", Json(double(views)));
+            row.set("print_exposure_map_bytes", Json(double(maps)));
 #ifndef __APPLE__
             size_t on_disk = 0;
             if (s->residency) for (const auto& plane : s->residency->planes) on_disk += plane.bytes;
@@ -582,6 +599,7 @@ struct spk_engine {
         persistent.set("source_bytes", Json(double(source_bytes)));
         persistent.set("cached_negative_bytes", Json(double(negative_bytes)));
         persistent.set("cached_view_bytes", Json(double(view_bytes)));
+        persistent.set("print_exposure_map_bytes", Json(double(map_bytes)));
         persistent.set("negatives", Json(double(negative_count)));
         persistent.set("sessions", std::move(session_rows));
 
@@ -1700,6 +1718,17 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
     return ok;
 }
 
+// WP-3E: does any tier carry an optical dodge/burn grid? The four paths that
+// have no paper curve to modulate -- the legacy `spk_render`/`spk_reprint`, the
+// stock-LUT preview and both Digital Intermediates -- ask this and fail rather
+// than silently drop the local exposure. A map that quietly did nothing would
+// look applied in the panel and not be in the file.
+static bool any_print_exposure_map(const spk_session* session) {
+    for (const auto& entry : session->tiers)
+        if (entry.second.print_exposure_map) return true;
+    return false;
+}
+
 spk_status render_tier(spk_session* session, const char* tier_name, bool use_reprint,
                        spk_result* out) {
     if (!session || !out) { g_error = "session or result is null"; return SPK_ERR_INVALID_ARG; }
@@ -1712,6 +1741,14 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
     std::lock_guard<std::mutex> guard(session->lock);
     g_error.clear();
     std::memset(out, 0, sizeof *out);
+    // WP-3E: the legacy render has no view geometry, so it cannot say which
+    // visible-frame point a print pixel came from -- the grid could not be
+    // sampled correctly. Fail rather than silently drop the local exposure.
+    if (any_print_exposure_map(session)) {
+        g_error = "optical dodge/burn is a print-side effect and needs the view render path; "
+                  "spk_render/spk_reprint cannot apply it";
+        return SPK_ERR_USER;
+    }
 
     gpu::Gpu* gpu = session->engine->gpu;
     const auto started = std::chrono::steady_clock::now();
@@ -2005,6 +2042,18 @@ bool spk::view::render_source(spk_session* session, uint32_t long_edge, const st
     }
     if (!resume(session, error)) return false;
     std::lock_guard<std::mutex> guard(session->lock);
+    // WP-3E §5.2/§5.5: this path returns the *developed negative* -- before the
+    // paper's exposure and curves -- so an active dodge/burn grid has nowhere to
+    // apply. Refuse rather than answer with a picture the panel says is burned;
+    // the host's existing error mapping turns this into an `engine_error`.
+    // Clearing the maps restores the endpoint. (PV1 view renders are a different
+    // path: the engine clears the grid for an encoded render, so they never
+    // reach here with one.)
+    if (any_print_exposure_map(session)) {
+        error = "source: optical dodge/burn is a print-side effect and render_source precedes the "
+                "paper curve; clear it before reading the source";
+        return false;
+    }
     if (session->params.io.input_color_space != "ProPhoto RGB" || session->params.io.input_cctf_decoding) {
         error = "source: expected the desktop linear ProPhoto input"; return false;
     }
@@ -2220,6 +2269,44 @@ static bool pair_layers(spk_session* session, const Tier& tier, const Image& sou
     } catch(const std::exception& e){error=std::string("view: ")+e.what();return false;}
 }
 
+// WP-3E: attach this run's grid to the print pipeline. The grid is the visible
+// frame's; the print plane is `print_w x print_h`. `prepare_geometry` is the
+// very call `view::process` makes on that plane and that request, so the
+// inverse the node applies is the forward mapping the view resample will use
+// afterwards -- one definition of the geometry, not a second guess at it.
+// Without a map the pipeline's node is cleared, so a stale grid from an earlier
+// render cannot leak into this one.
+static bool attach_print_exposure_map(spk_session* session, const char* tier_name,
+                                      const Json& geometry, uint32_t print_w,
+                                      uint32_t print_h, std::string& error) {
+    spk_session::TierState& state = session->tiers[tier_name];
+    if (!state.print_exposure_map) {
+        session->pipeline->clear_print_exposure_map();
+        return true;
+    }
+    std::array<float, 7> parameters{0.5f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+    uint32_t turns = 0, flips = 0;
+    try {
+        view::Request geometry_request;
+        geometry_request.geometry = geometry;
+        const view::GeometryPlan plan = view::prepare_geometry(print_w, print_h, geometry_request);
+        // Only the crop/rotation/flip step changes normalised coordinates; a
+        // resolution step after it is a uniform scale of the same picture.
+        if (!plan.steps.empty()) {
+            turns = plan.steps.front().turns;
+            flips = plan.steps.front().flips;
+            parameters = plan.steps.front().parameters;
+        }
+    } catch (const std::exception& e) {
+        error = std::string("view: dodge/burn geometry: ") + e.what();
+        return false;
+    }
+    session->pipeline->set_print_exposure_map(state.print_exposure_map, state.map_gw,
+                                              state.map_gh, turns, flips, parameters.data(),
+                                              print_w, print_h);
+    return true;
+}
+
 bool spk::view::render(spk_session* session, const Request& request, Result& result,
                        std::string& error) {
     result = Result{};
@@ -2242,6 +2329,13 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     if (working_linear && (request.cineon || !request.pair.is_null() ||
                            session->params.film_render.overscan.pair || di_view)) {
         error = "view: this recipe uses encoded Digital Intermediate or half-frame compositing";
+        return false;
+    }
+    // WP-3E: a Digital Intermediate is the negative before the paper, so there
+    // is no H&D curve for the local exposure to modulate. With an active grid
+    // this is an error rather than a silently unapplied burn.
+    if ((request.cineon || di_view) && any_print_exposure_map(session)) {
+        error = "view: optical dodge/burn is a print-side effect; a Digital Intermediate has no paper curve";
         return false;
     }
     if (request.no_film && request.cineon) { error = "view: no_film cannot write a Digital Intermediate"; return false; }
@@ -2307,6 +2401,18 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         const auto print_started = std::chrono::steady_clock::now();
         result.film_ms = std::chrono::duration<double, std::milli>(print_started - film_started).count();
         view_stamp("negative");
+        // WP-3E: attach the tier's dodge/burn grid to the print pipeline, now
+        // that the plane the print will run on is known (`negative.w/h`, and
+        // the print chain preserves them). PV1 does not parse or inject this
+        // map (design §6.1); clearing it here makes that structural rather
+        // than a promise from one caller, so a PV1 render cannot move a pixel
+        // even if a map is still sitting in the session.
+        if (working_linear) {
+            if (!attach_print_exposure_map(session, tier->name, request.geometry,
+                                           negative.w, negative.h, error)) return false;
+        } else {
+            session->pipeline->clear_print_exposure_map();
+        }
         if (request.cineon) {
             if (session->params.film.info.is_positive()) { error = "a slide film has no Digital Intermediate"; return false; }
             Params params = session->params; params.io.digital_intermediate = true; params.io.scan_film = false;
@@ -2805,6 +2911,14 @@ spk_status spk_preview_stock_lut(spk_session* session, const char* print_stock,
     std::string error;
     Image negative, rgb;
     gpu::BufferRef table;
+    // WP-3E: a print-preview LUT is a pointwise table of the print+scan chain
+    // and cannot express a curve-before modulation. An active grid is refused
+    // rather than approximated away.
+    if (any_print_exposure_map(session)) {
+        gpu->end_frame();
+        g_error = "optical dodge/burn cannot be previewed through a stock LUT; render the print instead";
+        return SPK_ERR_USER;
+    }
     const PrintLut* lut = prepare_lut(session, print_stock, *tier, negative, table, error);
     bool ok = lut != nullptr;
 
@@ -2877,6 +2991,14 @@ spk_status spk_export_di(spk_session* session, const char* print_stock, spk_resu
     std::string error;
     Image negative, di;
     gpu::BufferRef table;
+    // WP-3E: this is the negative tap -- it precedes the paper, so there is no
+    // exposure and no curve for a dodge/burn map to modulate. Refuse instead of
+    // exporting a file that quietly lacks the local exposure.
+    if (any_print_exposure_map(session)) {
+        gpu->end_frame();
+        g_error = "optical dodge/burn is a print-side effect; a Digital Intermediate has no paper curve";
+        return SPK_ERR_USER;
+    }
     // Full tier: the DI file is the deliverable, not a preview.
     const PrintLut* lut = prepare_lut(session, print_stock, kTiers[2], negative, table, error);
     bool ok = lut != nullptr;
@@ -2929,6 +3051,12 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     if (session->params.film.info.is_positive()) {
         g_error = "a slide film has no orange mask and no negative to reverse, so it has no "
                   "Digital Intermediate";
+        return SPK_ERR_USER;
+    }
+    // WP-3E: no paper curve here either (design §2.7) -- an active grid would
+    // be dropped silently if this exported.
+    if (any_print_exposure_map(session)) {
+        g_error = "optical dodge/burn is a print-side effect; a Digital Intermediate has no paper curve";
         return SPK_ERR_USER;
     }
 
@@ -3909,6 +4037,90 @@ bool spk::view::correct_lens_gpu(spk_session* session, const LensCorrectParams& 
 #else
     (void)session; (void)params;
     error = "GPU lens correction is only supported on Vulkan";
+    return false;
+#endif
+}
+
+namespace {
+// FNV-1a over the grid's float bytes. The host re-rasterises the same layers on
+// every render, so the setter needs content identity: without it every send
+// would look like a new grid and drop the tier's cached print.
+uint64_t print_exposure_map_hash(const float* ev, size_t count) {
+    const auto* bytes = reinterpret_cast<const unsigned char*>(ev);
+    uint64_t hash = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < count * sizeof(float); ++i) {
+        hash ^= bytes[i];
+        hash *= 0x100000001b3ull;
+    }
+    return hash;
+}
+}  // namespace
+
+bool spk::view::set_print_exposure_map(spk_session* session, const char* tier_name,
+                                       const float* ev, uint32_t gw, uint32_t gh,
+                                       std::string& error) {
+#if defined(SPK_VULKAN_BACKEND)
+    if (!session) { error = "dodge/burn: session is null"; return false; }
+    if (!resume(session, error)) return false;
+    const Tier* tier = find_tier(tier_name);
+    if (!tier) {
+        error = "dodge/burn: unknown tier '" + std::string(tier_name ? tier_name : "(null)") +
+                "'; expected live, preview or full";
+        return false;
+    }
+    std::lock_guard<std::mutex> guard(session->lock);
+    spk_session::TierState& state = session->tiers[tier->name];
+    auto drop = [&]() {
+        const bool had_map = static_cast<bool>(state.print_exposure_map);
+        state.print_exposure_map.reset();
+        state.map_gw = state.map_gh = 0;
+        state.map_hash = 0;
+        if (had_map) state.view_print = Image{};   // the print is stale only if it had one
+        if (session->pipeline) session->pipeline->clear_print_exposure_map();
+    };
+    if (!ev || gw == 0 || gh == 0) { drop(); return true; }
+    if (gw > 8192 || gh > 8192) {
+        error = "dodge/burn: the exposure map is " + std::to_string(gw) + "x" + std::to_string(gh) +
+                "; each side must be 1..8192";
+        return false;
+    }
+    const size_t count = size_t(gw) * size_t(gh);
+    bool any_coverage = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (!std::isfinite(ev[i])) {
+            error = "dodge/burn: the exposure map contains a non-finite value";
+            return false;
+        }
+        any_coverage = any_coverage || ev[i] != 0.0f;
+    }
+    // A grid with no non-zero cell asks the paper for no change at all. Treat
+    // it as a clear rather than as an active map: the print then keeps the
+    // fused exposure+develop path, and the render is byte-identical to one with
+    // no dodge/burn at all -- the design's `dEV == 0` promise at the whole
+    // render, not only inside the kernel. The host is expected to make this
+    // decision itself (§3.5); doing it here as well means a caller that sends
+    // the no-op grid cannot cost the picture its last bits.
+    if (!any_coverage) { drop(); return true; }
+    const uint64_t hash = print_exposure_map_hash(ev, count);
+    if (state.print_exposure_map && gw == state.map_gw && gh == state.map_gh && hash == state.map_hash)
+        return true;   // the same grid: the tier's cached print stays valid
+    auto uploaded = session->engine->gpu->upload_persistent(ev, count * sizeof(float), error);
+    if (!uploaded) {
+        error = "dodge/burn: cannot upload the exposure map (" + error + ")";
+        return false;
+    }
+    state.print_exposure_map = std::move(uploaded);
+    state.map_gw = gw;
+    state.map_gh = gh;
+    state.map_hash = hash;
+    // The print is stale; the negative is not. Dropping only `view_print` is
+    // what keeps the cached negative and its grain realisation (Trap 1).
+    state.view_print = Image{};
+    if (session->pipeline) session->pipeline->clear_print_exposure_map();
+    return true;
+#else
+    (void)session; (void)tier_name; (void)ev; (void)gw; (void)gh;
+    error = "Optical dodge/burn is only supported on Vulkan";
     return false;
 #endif
 }

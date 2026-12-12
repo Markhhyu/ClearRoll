@@ -14,12 +14,23 @@
 
 #include "ai/ai_runtime.hpp"
 #include "host_context.hpp"
+#include "optical_dodge_burn.hpp"
 #include "platform.hpp"
 #include "retouch_handlers.hpp"
 #include "rpc_common.hpp"
 #include "white_balance.hpp"
 
 namespace spkhost::app {
+
+void remember_preview_long_edge(Session& session, const Json& params) {
+    const uint32_t edge = spkhost::preview_long_edge_of(params);
+    if (edge > 0) session.preview_long_edge = edge;
+}
+
+void clear_print_exposure_maps(Session& session) {
+    session.print_exposure_map_key = {};
+    session.print_exposure_map_active = {};
+}
 
 std::string iso_datetime(const std::string& exif) {
     // "YYYY:MM:DD HH:MM:SS" -> "YYYY-MM-DDTHH:MM:SS"
@@ -887,6 +898,7 @@ Json m_open(HostContext& host, const Request& q) {
     s->raw_metadata = std::move(d.frame.raw_metadata);
     s->decode = effective_options;
     s->output_space = output_space_of(opened.at("params"));
+    remember_preview_long_edge(*s, opened.at("params"));
     if (staged.bayer) {
         s->bayer_cfa = staged.bayer->cfa;
         s->bayer_inv_span = staged.bayer->inv_span;
@@ -992,6 +1004,9 @@ Json m_pair(HostContext& host, const Request& q, bool updating, bool parent_runn
         if(!updating){s->id="s"+std::to_string(host.next_session++);host.sessions[s->id]=s;}
     }
     if(old)spk_session_release(old);
+    // WP-3E: a new engine session has no grids; drop the host's cache so the
+    // next print re-injects instead of trusting a key the engine forgot.
+    clear_print_exposure_maps(*s);
     s->path=path;s->width=decoded.frame.width;s->height=decoded.frame.height;s->metadata=decoded.probe.metadata;s->raw_metadata.reset();
     // Canonical source signature includes the actual applied readings now, so
     // receiving these computed fields back from the UI does not redevelop grain.
@@ -999,7 +1014,7 @@ Json m_pair(HostContext& host, const Request& q, bool updating, bool parent_runn
         const char* side=i?"right":"left";auto hole=recipe.at(side);
         hole.set("meteredEV",number(*metered[i]));hole.set("meteredFor",str(description.meter_keys[i]));recipe.set(side,std::move(hole));
     }
-    s->output_space=output_space_of(opened.at("params"));s->pair=recipe;s->pair_signature=PairSource::signature(recipe,params);s->pair_info=pair_info(description,metered);
+    s->output_space=output_space_of(opened.at("params"));remember_preview_long_edge(*s, opened.at("params"));s->pair=recipe;s->pair_signature=PairSource::signature(recipe,params);s->pair_info=pair_info(description,metered);
     s->pair_raw_metadata=description.raw_metadata;s->pair_gains=description.gains;
     Json r=open_reply(*s,decoded,opened,open_ms);r.set("kind",str("pair"));r.set("pair_info",s->pair_info);return r;
 }
@@ -1077,6 +1092,7 @@ Json m_redecode(HostContext& host, const Request& q) {
         const spk_status st = spk_get_params(s->handle, &current);
         if (st != SPK_OK) host.engine_fail(st, "get_params");
         Json params = take_json(current);
+        remember_preview_long_edge(*s, params);
         Json opened = Json::object();
         opened.set("params", std::move(params));
         Json det = Json::object();
@@ -1138,6 +1154,8 @@ Json m_redecode(HostContext& host, const Request& q) {
         s->handle = handle;
     }
     spk_session_release(old);
+    // WP-3E: the replaced engine session holds no optical grids.
+    clear_print_exposure_maps(*s);
     const bool same_appearance =
         s->decoded_file_revision == staged.file_revision &&
         s->decode.raw_mode == options.raw_mode &&
@@ -1158,6 +1176,7 @@ Json m_redecode(HostContext& host, const Request& q) {
     s->raw_metadata = std::move(d.frame.raw_metadata);
     s->decode = options;
     s->output_space = output_space_of(opened.at("params"));
+    remember_preview_long_edge(*s, opened.at("params"));
     s->decoded_file_revision = std::move(staged.file_revision);
     if (staged.bayer) {
         s->bayer_cfa = staged.bayer->cfa;
@@ -1211,6 +1230,7 @@ Json m_set_params(HostContext& host, const Request& q) {
     if (st != SPK_OK) { if (reply) spk_string_free(reply); host.engine_fail(st, "set_params"); }
     Json out = take_json(reply);
     s->output_space = output_space_of(out.at("params"));
+    remember_preview_long_edge(*s, out.at("params"));
     Json r = Json::object();
     r.set("params", out.at("params"));
     if (out.has("invalidated")) r.set("invalidated", out.at("invalidated"));
@@ -1264,6 +1284,7 @@ void apply_snapshot(HostContext& host, const std::shared_ptr<Session>& s, const 
     auto st = spk_get_params(s->handle, &reply);
     if (st != SPK_OK) { if (reply) spk_string_free(reply); host.engine_fail(st, "read frame snapshot"); }
     const Json current = take_json(reply);
+    remember_preview_long_edge(*s, current);
     Json delta = Json::object();
     // A frozen full snapshot is common during export. Resending unchanged
     // stock keys would rebuild the film and regenerate stochastic grain.

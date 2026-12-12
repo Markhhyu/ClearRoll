@@ -1252,3 +1252,77 @@ Other values are rejected. For Tri-X, a selected curve takes precedence over
 generic push and temperature. Other stocks ignore this setting. A change
 invalidates the cached negative. The desktop sends 0 outside the 135 Tri-X
 combination and stores the selection in the photograph's development settings.
+
+## 20. Optical dodge/burn — the print-side local exposure map (2026-12-12, WP-3E)
+
+WP-3E adds the enlarger's local exposure change *before* the paper's H&D curve:
+the host parses `adjustments.opticalDodgeBurn`, rasterises `dEV = clamp(sum(ev_i *
+w_i), -4, +4)` into a tier-sized float32 grid in the visible frame, and the
+engine applies `L' = L + dEV * log10(2)` to `log10(paper exposure)` between
+`node_print_exposure` and `node_print_curves`. The paper's own curve then rolls
+the modulated exposure off; this is not a layer-2 grade and never scales
+channels differently.
+
+**The public C ABI is unchanged.** There is no new `spk_engine.h` entry and no
+new `params_schema` field. The host↔engine boundary is the internal
+`spk::view::set_print_exposure_map(session, tier, ev, gw, gh, error)`
+(`engine/src/pipeline/view.hpp`), the same shape as `set_retouch_patches`. It is
+documented for hosts, not offered to external callers.
+
+| layer | parameter | detail |
+|---|---|---|
+| host wire | `adjustments.opticalDodgeBurn` | array of at most 16 layers on `render_view`, `render_linear_print`, `export_frame` and `render_proof`; accepted on `prepare_linear_view`'s request object but only the print consumes it |
+| layer shape | `kind`, `enabled`, `invert`, `x0/y0/x1/y1`, `cx/cy/radius/radiusY/angle`, `feather`, `strokes`, `components` | the WP-3C mask record — one coverage evaluator, not a second one |
+| optical-only | `ev` | paper net exposure change in stops, `-4..+4`; negative dodges, positive burns; non-number/non-finite is `bad_request`, finite out-of-range is clamped |
+| not read | `opacity`, `grayscale`, `contrast/saturation/temperature/tint/highlights/shadows`, luma/colour windows, `clarity` | at this stage the pixels are `log10(H)`; there is no displayed luma or hue to gate on |
+
+- Capability: `hello.view_options` includes `"optical_dodge_burn"`. An older
+  host omits it; the desktop hides the control and keeps the sidecar field.
+- Coverage: `subject` layers reuse `ensure_subject_source` +
+  `build_subject_mask` (same cache key and matte as the local grade). A failed
+  matte is `engine_error` ("subject mask is unavailable") and aborts the render
+  — never a silent full-frame or zero-coverage dodge.
+- Grid: visible-frame normalised, one float32 EV per cell, long edge
+  `min(4096, tier print long edge, visible frame long edge)`. `live` follows
+  `io.preview_long_edge` (default 1600), `preview` is 3400, `full` is the
+  frame's own long edge. The engine samples it with the inverse of
+  `spk_view_geometry` (bilinear, `ev = 0` outside the frame) and copies
+  untouched pixels bit for bit.
+- Zero/no-op is structural: no field, an empty array, every layer disabled or
+  `ev == 0` → no map, the fused exposure+develop path stays in place, and the
+  render is byte-identical to the same recipe without this feature. A grid with
+  no non-zero cell is treated as "no map" by both sides.
+- PV1: `process_version: 1` does not parse or inject this field; its pixels are
+  byte-identical to the pre-WP-3E baseline. `render_source` returns the decoded
+  negative; while any tier's map is active it is refused (`engine_error`)
+  instead of returning a source the print cannot reflect. `no_film` renders do
+  not inject.
+- Minilab pairs: a catalogued qualified table (`engine/resources/minilab/`) is
+  a fixed look and cannot represent a pre-curve local exposure, so an active
+  layer set falls back to the physical enlarger chain for that print; the grid
+  then applies as usual. The fallback changes the whole frame's print path (the
+  mask is not a partial LUT edit), which the render reply makes visible through
+  the same `optical_dodge_burn` stats rather than hiding.
+- Rejections: an active layer set on a half-frame pair, a Cineon/DI export, or
+  `render`/`reprint`/`preview_stock_lut`/`export_di` while a tier's map is
+  active → `bad_request`/`SPK_ERR_USER` ("optical dodge/burn is a print-side
+  effect; a Digital Intermediate has no paper curve" and the legacy-view
+  message). The engine's legacy C calls return `SPK_ERR_USER` because they have
+  no view geometry to map the visible frame onto the print plane.
+- Memory: one persistent grid per tier; `spk_memory_report` (and the host's
+  `memory_report`) reports `persistent.print_exposure_map_bytes`, additive.
+  `render_view`/`render_linear_print`/export replies report
+  `optical_dodge_burn: {active, width, height, bytes, uploaded, ms}`.
+- Caching: the host caches the grid per tier by layer JSON + subject-matte
+  identity + dimensions; an identical grid is a no-op in the engine (content
+  hash), so a slider that returns to the same value keeps the cached print and
+  its grain. A changed grid invalidates only that tier's print, not the
+  negative.
+- Tests/evidence: `spk_host_optical_dodge_burn` (this host gate, no GPU),
+  `spk_vulkan_optical_dodge_burn` + `_1_0` (kernel/node/curve gate), the
+  byte-parity A/B in the task record, and the 33 MP maintainer A/B for the
+  visual roll-off. Measured on a 16.6 MP source (5000×3333, PV2 full tier,
+  RTX 4070): the full-tier grid is 4096×2730 = 44,728,320 B, rasterised in
+  ≈59 ms (single radial layer, host CPU), reused for an identical export, and
+  `memory_report.persistent.print_exposure_map_bytes` returns to 0 when the
+  layer is cleared.

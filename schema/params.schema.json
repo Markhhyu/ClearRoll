@@ -357,6 +357,12 @@
         "adjustments.local"
       ]
     },
+    "printDodgeBurn": {
+      "default": false,
+      "paths": [
+        "adjustments.dodgeBurn"
+      ]
+    },
     "geometry": {
       "default": false,
       "paths": [

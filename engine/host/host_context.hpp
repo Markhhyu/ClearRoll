@@ -62,6 +62,16 @@ struct Session {
     // correction, file revision, retouch), not on a pure half-res -> full-res
     // upgrade whose 1024 px segmentation input is unchanged.
     uint64_t subject_source_revision = 0;
+    // WP-3E: the engine's `io.preview_long_edge`, mirrored here so the optical
+    // dodge/burn grid can be sized like the live print without asking the
+    // engine for its parameters on every frame. Updated whenever the host sees
+    // a parameter snapshot; 0 until then (the grid code falls back to 1600).
+    uint32_t preview_long_edge = 0;
+    // What the host last injected per tier (live/preview/full). The engine owns
+    // the grid; this is the cache key, so an unchanged grid is neither
+    // re-rasterised nor re-hashed, and a removed layer clears the map once.
+    std::array<std::string, 3> print_exposure_map_key;
+    std::array<bool, 3> print_exposure_map_active{};
     Json source_geometry = Json::object();
     std::string decoded_file_revision;
     std::vector<spkhost::RetouchOp> retouch_ops;
