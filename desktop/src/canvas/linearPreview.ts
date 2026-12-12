@@ -1,6 +1,8 @@
 import { type Adjustments, LAYER2_SETTINGS_FLOATS, curveTables, layer2Settings } from '@shared/adjustments';
 import type { DisplaySpace } from '@shared/protocol';
 import type { LinearPreviewInput, LinearSize as Size } from '@shared/linearViewport';
+import type { PackLut } from '../ports/packs';
+import { Lut3DNode } from './lookLut';
 import gamutShader from './shaders/spk_view_gamut_linear.wgsl?raw';
 import clarityShader from './shaders/spk_clarity_grid.wgsl?raw';
 import geometryShader from './shaders/spk_view_geometry_linear.wgsl?raw';
@@ -51,12 +53,13 @@ export class LinearPreview {
   readonly allocatedBytes: number;
   private readonly settings: GpuBufferLike;
   private readonly curves: GpuBufferLike;
+  private readonly look?: Lut3DNode;
   private readonly mipmaps?: WebGPUMipmaps;
   private readonly passes: Dispatch[] = [];
   private readonly buffers: GpuBufferLike[] = [];
   private curveSource: Adjustments['curves'] | undefined;
 
-  private constructor(private readonly device: GpuDeviceLike, input: LinearPreviewInput) {
+  private constructor(private readonly device: GpuDeviceLike, input: LinearPreviewInput, table?: PackLut) {
     const largest = 12 * Math.max(input.width * input.height, ...input.geometry.map((s) => s.width * s.height));
     const final = input.geometry.at(-1) ?? input;
     const bindingLimit = device.limits.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
@@ -106,7 +109,10 @@ export class LinearPreview {
       // The block is `layer2Settings`' to size: never allocate a byte count
       // here, or a kernel that grows the layout would silently overrun it.
       this.settings = buffer(LAYER2_SETTINGS_FLOATS * 4);
-      this.curves = buffer(5 * 256 * 4);
+      const curveBytes = 5 * 256 * 4;
+      if (table) this.look = new Lut3DNode(table);
+      this.curves = buffer(curveBytes + (this.look?.suffix.byteLength ?? 0));
+      if (this.look) device.queue.writeBuffer(this.curves, curveBytes, this.look.suffix);
       const { width, height } = input;
       dispatch(gradeShader, input, {
         0: source, 1: this.settings, 2: this.curves, 3: uints([width * height, width, height]), 4: scratch[0]!,
@@ -197,7 +203,7 @@ export class LinearPreview {
     }
   }
 
-  static async create(device: GpuDeviceLike, input: LinearPreviewInput): Promise<LinearPreview> {
+  static async create(device: GpuDeviceLike, input: LinearPreviewInput, table?: PackLut): Promise<LinearPreview> {
     if (!device.createComputePipeline || !device.pushErrorScope || !device.popErrorScope) {
       throw new Error('WebGPU compute is unavailable');
     }
@@ -206,7 +212,7 @@ export class LinearPreview {
     let result: LinearPreview | undefined;
     let failure: unknown;
     try {
-      result = new LinearPreview(device, input);
+      result = new LinearPreview(device, input, table);
     } catch (error) {
       failure = error;
     }
@@ -220,9 +226,12 @@ export class LinearPreview {
     return result;
   }
 
-  encode(encoder: GpuCommandEncoderLike, adjustments: Adjustments): void {
+  encode(encoder: GpuCommandEncoderLike, adjustments: Adjustments, strength = 0): void {
     if (!encoder.beginComputePass) throw new Error('WebGPU compute pass is unavailable');
-    this.device.queue.writeBuffer(this.settings, 0, layer2Settings(adjustments, 0.18));
+    const settings = layer2Settings(adjustments, 0.18);
+    if (strength !== 0 && !this.look) throw new Error('Missing LUT for linear preview');
+    this.look?.bind(settings, strength);
+    this.device.queue.writeBuffer(this.settings, 0, settings);
     if (this.curveSource !== adjustments.curves) {
       this.device.queue.writeBuffer(this.curves, 0, curveTables(adjustments.curves));
       this.curveSource = adjustments.curves;

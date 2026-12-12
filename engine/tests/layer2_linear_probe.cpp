@@ -20,7 +20,7 @@ struct Frame {
 // desktop/src/shared/adjustments.ts, the fixture layout in
 // desktop/scripts/layer2-linear-probe.mjs and the Slang kernel: 0…31 the
 // pre-WP-3D settings, 32…55 the WP-3D hue mixer (`32 + band * 3 + {0,1,2}` =
-// hue, sat, lum, each divided by 100) and 56…63 reserved zeros.
+// hue, sat, lum, each divided by 100) 56 balance, 57…60 look LUT, 61…63 reserved.
 constexpr size_t kLayer2SettingsFloats = 64;
 
 template<typename T>
@@ -45,11 +45,17 @@ int run_layer2_linear_probe(const std::string& shaders) {
     std::vector<float> pixels(size_t(pixel_count) * 3);
     // All 64 arrive on stdin so one fixture can drive a single band.
     std::array<float, kLayer2SettingsFloats> settings{};
-    std::array<float, 5 * 256> curves{};
+    std::vector<float> curves(5 * 256);
     std::vector<float> layers(size_t(frame.layer_count) * 128);
     std::vector<float> masks(frame.mask_count);
-    if (!read_items(pixels.data(), pixels.size()) || !read_items(settings.data(), settings.size()) ||
-        !read_items(curves.data(), curves.size()) || !read_items(layers.data(), layers.size()) ||
+    if (!read_items(pixels.data(), pixels.size()) || !read_items(settings.data(), settings.size()))
+        return fail("truncated grade");
+    if (settings[57] > 0) {
+        if (settings[58] != 17 && settings[58] != 33 && settings[58] != 65) return fail("invalid LUT edge");
+        const size_t n = size_t(settings[58]);
+        curves.resize(curves.size() + 6 + 3 * n * n * n);
+    }
+    if (!read_items(curves.data(), curves.size()) || !read_items(layers.data(), layers.size()) ||
         !read_items(masks.data(), masks.size())) {
         return fail("truncated frame");
     }
@@ -88,7 +94,7 @@ int run_layer2_linear_probe(const std::string& shaders) {
     if (!source) return fail(error);
     const auto uniforms = gpu->upload(settings.data(), sizeof(settings), error);
     if (!uniforms) return fail(error);
-    const auto tone = gpu->upload(curves.data(), sizeof(curves), error);
+    const auto tone = gpu->upload(curves.data(), curves.size() * sizeof(float), error);
     if (!tone) return fail(error);
     const auto output = gpu->alloc(bytes, error);
     if (!output) return fail(error);
