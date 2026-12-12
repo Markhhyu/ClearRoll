@@ -1,5 +1,6 @@
 // Offline patch sampling only. The scan is an explicitly prepared sRGB
 // reference. Never use display RGB or demosaiced ProPhoto for the capture.
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include "compare.hpp"
@@ -58,15 +59,42 @@ double linear(const Bayer& raw, size_t index, unsigned slot, const char* problem
     return (value - black) / (white - black);
 }
 
+// Relative standard error of a channel mean under independent sampling.
+// Track the quantity actually averaged, including per-site flat correction.
+struct Sampling {
+    std::array<size_t, 3> count{};
+    Triple mean{}, m2{};
+
+    void add(unsigned c, double value) {
+        const double delta = value - mean[c];
+        mean[c] += delta / double(++count[c]);
+        m2[c] += delta * (value - mean[c]);
+    }
+
+    Json report() const {
+        Json result = Json::object(), sites = Json::array(), sem = Json::array();
+        for (int c = 0; c < 3; ++c) {
+            const double n = double(count[c]);
+            sites.push(Json(n));
+            // A single Bayer cell contains only one red and one blue site.
+            if (n < 2) sem.push(Json());
+            else sem.push(Json(std::sqrt(m2[c] / (n - 1) / n) / mean[c]));
+        }
+        result.set("sites", std::move(sites));
+        result.set("relative_sem", std::move(sem));
+        return result;
+    }
+};
+
 struct Sample {
     Triple raw{}, divided{};
+    Sampling sampling;
 };
 
 Sample capture_mean(const Bayer& raw, const Bayer* flat, const Json& area) {
     const Rect r = rectangle(area, raw.output_width, raw.output_height);
     require(r.w % 2 == 0 && r.h % 2 == 0, "use even RAW width and height for complete Bayer cells");
     Sample sample;
-    size_t count[3]{};
     for (uint32_t y = r.y; y < r.y + r.h; ++y) {
         for (uint32_t x = r.x; x < r.x + r.w; ++x) {
             // Same inverse orientation as raw_decoder.cpp::rgb16_source_index.
@@ -82,15 +110,19 @@ Sample capture_mean(const Bayer& raw, const Bayer* flat, const Json& area) {
             sample.raw[c] += signal;
             // Divide before averaging so unequal sensitivities across the
             // two green slots or within a patch don't weight the mean.
-            if (flat)
-                sample.divided[c] += signal / linear(*flat, index, slot, "black or clipped flat-field sample");
-            ++count[c];
+            double value = signal;
+            if (flat) {
+                value /= linear(*flat, index, slot, "black or clipped flat-field sample");
+                sample.divided[c] += value;
+            }
+            sample.sampling.add(c, value);
         }
     }
     for (int c = 0; c < 3; ++c) {
-        require(count[c] > 0, "missing Bayer channel");
-        sample.raw[c] /= double(count[c]);
-        sample.divided[c] /= double(count[c]);
+        const auto n = sample.sampling.count[c];
+        require(n > 0, "missing Bayer channel");
+        sample.raw[c] /= double(n);
+        sample.divided[c] /= double(n);
     }
     return sample;
 }
@@ -161,6 +193,7 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
         manifest.set("capture_size", dimensions(raw.output_width, raw.output_height));
         const auto base = capture_mean(raw, flat.get(), manifest.at("base_rect"));
         manifest.set("base", array(base.raw));
+        manifest.set("base_sampling", base.sampling.report());
         if (manifest.has("check_base_rect")) {
             const auto& check = manifest.at("check_base_rect");
             const auto a = rectangle(manifest.at("base_rect"), raw.output_width, raw.output_height);
@@ -168,6 +201,7 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
             require(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y,
                     "check_base_rect must not overlap base_rect");
             const auto edge = capture_mean(raw, flat.get(), check);
+            manifest.set("check_base_sampling", edge.sampling.report());
             // Use the second edge only as a diagnostic, never to fit the data.
             manifest.set("check_base_relative", array(flat ? relative(edge.divided, base.divided)
                                                            : relative(edge.raw, base.raw)));
@@ -178,6 +212,7 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
             try {
                 const auto sample = capture_mean(raw, flat.get(), patch.at("raw_rect"));
                 patch.set("raw", array(sample.raw));
+                patch.set("sampling", sample.sampling.report());
                 if (flat) {
                     // An unknown per-channel exposure scale on the reference
                     // cancels against the unexposed border of this same frame.
