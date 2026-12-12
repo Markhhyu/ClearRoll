@@ -756,7 +756,7 @@ spk_session* engine_open_staged(HostContext& host, StagedDecode& staged, const s
         input.headroom = bayer_raw.headroom;
         input.half_size = bayer_raw.half_size;
         input.process_version = process_version;
-        input.clean_chroma = true;
+        input.chroma_mode = spk::view::BayerChromaMode::DenoiseAndDefringe;
         char* reply = nullptr;
         handle = spk::view::open_bayer(
             host.engine, input,

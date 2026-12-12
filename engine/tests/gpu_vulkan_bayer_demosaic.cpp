@@ -645,10 +645,11 @@ void test_bayer_chroma_denoise(const std::string& resources) {
         }
     }
 
-    const auto run = [&](const auto& mosaic, bool enable, int flip, spk::view::ProcessVersion version) {
+    using ChromaMode = spk::view::BayerChromaMode;
+    const auto run = [&](const auto& mosaic, ChromaMode mode, int flip, spk::view::ProcessVersion version) {
         auto recipe = input;
         recipe.bayer = mosaic.data();
-        recipe.clean_chroma = enable;
+        recipe.chroma_mode = mode;
         recipe.flip = flip;
         recipe.process_version = version;
         Session session(spk::view::open_bayer(engine.get(), recipe, nullptr, 0, nullptr, nullptr),
@@ -662,19 +663,24 @@ void test_bayer_chroma_denoise(const std::string& resources) {
     };
     const auto pv1 = spk::view::ProcessVersion::Encoded;
     const auto pv2 = spk::view::ProcessVersion::Linear;
-    check(run(noisy, false, 0, pv1) == run(noisy, true, 0, pv1), "chroma filter changed PV1");
-    const auto expected = run(clean, false, 0, pv2);
-    const auto raw = run(noisy, false, 0, pv2);
-    const auto filtered = run(noisy, true, 0, pv2);
-    const auto rotated = run(noisy, true, 6, pv2);
+    check(run(noisy, ChromaMode::Off, 0, pv1) == run(noisy, ChromaMode::DenoiseAndDefringe, 0, pv1),
+          "chroma cleanup changed PV1");
+    const auto expected = run(clean, ChromaMode::Off, 0, pv2);
+    const auto raw = run(noisy, ChromaMode::Off, 0, pv2);
+    const auto filtered = run(noisy, ChromaMode::Denoise, 0, pv2);
+    const auto rotated = run(noisy, ChromaMode::Denoise, 6, pv2);
+    const auto both = run(noisy, ChromaMode::DenoiseAndDefringe, 0, pv2);
+    const auto both_rotated = run(noisy, ChromaMode::DenoiseAndDefringe, 6, pv2);
     const auto luma = [](const float* p) { return 0.2880f * p[0] + 0.7119f * p[1] + 0.0001f * p[2]; };
     double before = 0.0, after = 0.0, max_luma_error = 0.0;
     for (uint32_t y = 0; y < h; ++y) {
         for (uint32_t x = 0; x < w; ++x) {
             const size_t i = 3u * (y * w + x);
             const size_t j = 3u * (x * h + (h - 1 - y));
-            for (uint32_t k = 0; k < 3; ++k)
+            for (uint32_t k = 0; k < 3; ++k) {
                 check(std::abs(filtered[i+k] - rotated[j+k]) <= 1e-6f, "color strip orientation changed pixels");
+                check(std::abs(both[i+k] - both_rotated[j+k]) <= 1e-6f, "defringe strip orientation changed pixels");
+            }
             max_luma_error = std::max(max_luma_error, double(std::abs(luma(&raw[i]) - luma(&filtered[i]))));
             if (std::abs(int(x) - int(w / 2)) < 6 || x < 4 || x + 4 >= w) continue;
             for (uint32_t k : {0u, 2u}) {
@@ -690,6 +696,62 @@ void test_bayer_chroma_denoise(const std::string& resources) {
     check(after < 0.8 * before, "chroma filter did not reduce opponent variance against clean Bayer");
     std::printf("RAW chroma: opponent squared error ratio %.5f, maximum linear Y difference %.3e\n",
                 after / before, max_luma_error);
+}
+
+void test_bayer_defringe(const std::string& resources) {
+    std::string error;
+    std::unique_ptr<spk::gpu::Gpu> gpu(spk::gpu::Gpu::create_vulkan(resources + "/vulkan", error));
+    check(bool(gpu), error);
+    constexpr uint32_t w = 47, h = 29, edge = 23;
+    constexpr std::array<float, 3> y_weights{0.2880f, 0.7119f, 0.0001f};
+    std::vector<float> strip(3 * w * h);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const float level = x < edge ? 0.18f : 0.62f;
+            const bool halo = x == edge - 1 && y >= 5 && y < 24;
+            const bool purple_subject = x >= 4 && x < 15 && y >= 6 && y < 21;
+            const float purple = halo || purple_subject ? 0.12f : 0.0f;
+            const float base = level - purple * (y_weights[0] + y_weights[2]);
+            const size_t i = 3u * (y * w + x);
+            strip[i] = base + purple;
+            strip[i + 1] = base;
+            strip[i + 2] = base + purple;
+        }
+    }
+    gpu->begin_frame();
+    const auto input = gpu->upload(strip.data(), strip.size() * sizeof(float), error);
+    check(bool(input), error);
+    const auto buffer = gpu->alloc(strip.size() * sizeof(float), error);
+    check(bool(buffer), error);
+    const uint32_t meta[] = {w, h, w, 0, 1, 0, 0, h};
+    const auto run = [&](const char* kernel) {
+        std::vector<float> output(strip.size());
+        check(gpu->dispatch(kernel, {spk::gpu::Arg::buf(input), spk::gpu::Arg::inline_bytes(meta, 8),
+                                     spk::gpu::Arg::buf(buffer)}, size_t(w) * h, error), error);
+        check(gpu->read(buffer.get(), 0, output.data(), output.size() * sizeof(float), error), error);
+        return output;
+    };
+    const auto before = run("spk_bayer_chroma_denoise");
+    const auto after = run("spk_bayer_chroma_defringe");
+    gpu->end_frame();
+
+    const auto luma = [&](const float* v) { return v[0]*y_weights[0] + v[1]*y_weights[1] + v[2]*y_weights[2]; };
+    for (size_t i = 0; i < before.size(); i += 3)
+        check(std::abs(luma(&after[i]) - luma(&before[i])) < 2e-6f, "defringe changed linear luminance");
+    const auto purple = [](const float* v) { return std::min(v[0], v[2]) - v[1]; };
+    const size_t subject = 3u * (14 * w + 10);
+    const size_t normal_edge = 3u * (2 * w + edge - 1);
+    const size_t fringe = 3u * (14 * w + edge - 1);
+    for (uint32_t k = 0; k < 3; ++k) {
+        check(before[subject+k] == after[subject+k], "defringe desaturated a flat purple subject");
+        check(before[normal_edge+k] == after[normal_edge+k], "defringe colored a neutral luminance edge");
+    }
+    const float baseline = purple(&before[fringe]);
+    const float corrected = purple(&after[fringe]);
+    check(baseline > 0.10f && std::abs(corrected) < 0.13f * baseline,
+          "defringe did not suppress the narrow purple halo");
+    std::printf("RAW defringe: narrow purple halo %.5f -> %.5f, flat purple and neutral edge exact\n",
+                baseline, corrected);
 }
 
 void benchmark_24mp_bayer(const std::string& resources) {
@@ -756,6 +818,7 @@ int main(int argc, char** argv) {
         test_highlight_reconstruction(resources);
         test_guided_highlight_reconstruction(resources);
         test_bayer_chroma_denoise(resources);
+        test_bayer_defringe(resources);
         benchmark_24mp_bayer(resources);
         return 0;
     } catch (const std::exception& ex) {
