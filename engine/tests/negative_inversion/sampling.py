@@ -72,6 +72,42 @@ def verify(stats, rect, capture, flat=None):
             assert math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-13), (actual, expected)
 
 
+def verify_ratio(stats, base):
+    # Each individual SEM was checked against the DNG codes by verify().
+    assert "transmission_relative_sem" in stats, "missing transmission uncertainty"
+    errors = stats["transmission_relative_sem"]
+    shares = stats["base_variance_fraction"]
+    assert len(errors) == len(shares) == 3
+    for c, (error, share) in enumerate(zip(errors, shares)):
+        numerator, border = stats["relative_sem"][c], base["relative_sem"][c]
+        if numerator is None or border is None:
+            assert error is None and share is None
+        else:
+            assert math.isclose(error, math.hypot(numerator, border))
+            if error == 0:
+                assert share is None
+            else:
+                assert math.isclose(share * error**2, border**2)
+
+
+def check_shared_border(rows):
+    # Enumerate all eight equally likely sign combinations for two patch
+    # perturbations and one shared border. Divide before measuring covariance.
+    a, b = [row["sampling"] for row in rows[:2]]
+    for c in range(3):
+        ea, eb = a["relative_sem"][c], b["relative_sem"][c]
+        shared = a["base_variance_fraction"][c] * a["transmission_relative_sem"][c]**2
+        border = math.sqrt(shared)
+        pairs = [((1 + x*ea)/(1 + z*border), (1 + y*eb)/(1 + z*border))
+                 for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+        u, v = zip(*pairs)
+        mu, mv = statistics.mean(u), statistics.mean(v)
+        covariance = statistics.mean((x-mu)*(y-mv) for x, y in pairs)
+        assert math.isclose(covariance, shared, rel_tol=.001)
+        assert math.isclose(statistics.pstdev(u), a["transmission_relative_sem"][c], rel_tol=.001)
+        assert math.isclose(statistics.pstdev(v), b["transmission_relative_sem"][c], rel_tol=.001)
+
+
 def spatial_step(row):
     # A separation check for these 16x16 synthetic fixtures only.
     stats = row["sampling"]
@@ -128,10 +164,13 @@ def check(run, folder, film):
         assert "base_sampling" in report, "the report must quantify border sampling"
         verify(report["base_sampling"], manifest["base_rect"], capture, flat)
         verify(report["check_base_sampling"], manifest["check_base_rect"], capture, flat)
+        verify_ratio(report["check_base_sampling"], report["base_sampling"])
+        assert "transmission_relative_sem" not in report["base_sampling"]
         rows = report["patches"]
         assert len(rows) == 40 * repeats
         for row, region in zip(rows, manifest["patches"]):
             verify(row["sampling"], region["raw_rect"], capture, flat)
+            verify_ratio(row["sampling"], report["base_sampling"])
         summary = report["patch_uniformity"]
         if size == 2:
             assert summary == dict(eligible=0, max_relative_range=None, worst_patch=None)
@@ -146,6 +185,31 @@ def check(run, folder, film):
     capture = make_capture(0)
     small = measure(4, capture)
     large = measure(16, capture)
+    manifest["base_rect"] = [0, 0, 4, 4]
+    tiny_border = measure(16, capture)
+    medians = []
+    for rows, label in ((tiny_border, "4x4"), (large, "64x16")):
+        check_shared_border(rows)
+        errors = [v for row in rows for v in row["sampling"]["transmission_relative_sem"]]
+        shares = [v for row in rows for v in row["sampling"]["base_variance_fraction"]]
+        error, share = statistics.median(errors), statistics.median(shares)
+        medians.append((error, share))
+        print(f"{film} border={label} median transmission SEM={error:.6%} median shared fraction={share:.6%}")
+    # Regression for this fixed, uniform border and noise seed only.
+    assert all(small_area > large_area for small_area, large_area in zip(*medians))
+    assert all(a["sampling"]["relative_sem"] == b["sampling"]["relative_sem"]
+               for a, b in zip(tiny_border, large))
+    if film == "kodak_portra_400":
+        manifest["base_rect"] = [0, 0, 2, 2]
+        measure(16, capture)
+        # A patch sharing pixels with the border breaks the independence model.
+        manifest["base_rect"] = [0, 0, 8, 18]
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        overlap = run("--images", path.name, raw.name, scan.name)["patches"]
+        for key in ("transmission_relative_sem", "base_variance_fraction"):
+            assert overlap[0]["sampling"][key] == [None, None, None]
+            assert all(v is not None for v in overlap[1]["sampling"][key])
+    manifest["base_rect"] = [0, 0, 64, 16]
     # No displaced reference here. Quantify how often the clean synthetic
     # chart's separation threshold would also pick up ordinary noise.
     scores = [max(row["sampling"]["quadrant_relative_range"]) for row in large]

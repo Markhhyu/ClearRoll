@@ -236,7 +236,11 @@ def check(exe, resources, folder):
     orientation, pattern, white = 6, patterns[0], 65535
     # With identical greens there is no variance to decompose.
     capture(lambda x, y: pixel(x, y, green_offset=0))
-    rows = compare()["base_sampling"]["green_rows"]
+    uniform = compare()
+    for patch in uniform["patches"]:
+        assert patch["sampling"]["transmission_relative_sem"] == [0, 0, 0]
+        assert patch["sampling"]["base_variance_fraction"] == [None, None, None]
+    rows = uniform["base_sampling"]["green_rows"]
     assert rows["relative_difference"] == 0 and rows["variance_fraction"] is None
     capture(pixel)
     # Neutral brightness errors cancel in both R-G and B-G. Catch those
