@@ -410,7 +410,7 @@ describe('sidecar', () => {
       expect(encoded.decode).not.toHaveProperty('lensOpcodes');
     });
 
-  it('keeps unknown sub-keys inside lensEffects and the rest of the decode', () => {
+    it('keeps unknown sub-keys inside lensEffects and the rest of the decode', () => {
       const raw = { ...mac, decode: { ...mac.decode,
         lensEffects: { tca: false, futureSharpness: 0.4 }, lensSelection: { lens: 'L', futureSerial: '1234' },
         futureDcpProfile: 'sony.dcp' } };
@@ -419,7 +419,8 @@ describe('sidecar', () => {
       expect(encoded.decode).toMatchObject({
         temperature: 6400,
         futureDcpProfile: 'sony.dcp',
-      lensEffects: { tca: false, futureSharpness: 0.4 },
+        lensEffects: { tca: false, futureSharpness: 0.4 },
+      });
     });
   });
 
