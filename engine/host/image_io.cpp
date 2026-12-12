@@ -1,4 +1,7 @@
 #include "image_io.hpp"
+#include "camera_profile.hpp"
+#include "color_calibration.hpp"
+#include "dng_opcodes.hpp"
 #include "input_formats.hpp"
 #include "lens_correction.hpp"
 
@@ -799,6 +802,157 @@ static void oriented_size(uint32_t& w, uint32_t& h, int orientation) {
     if (orientation >= 5) std::swap(w, h);
 }
 
+// WP-3I: everything `probe` can honestly say about the DNG sidecars without
+// decoding: the opcode inventory from the already opened LibRaw (it copies the
+// three OpcodeList tags during open_file) and the embedded profile's shape from
+// a file-backed IFD0 read. Nothing here changes pixels.
+static void dng_sidecar_metadata(const fs::path& path, LibRaw* raw, Metadata& meta) {
+    const bool is_dng = raw && raw->imgdata.idata.dng_version != 0;
+
+    LensOpcodeInfo opcodes;
+    opcodes.requested = "ignore";
+    std::array<std::vector<uint8_t>, 3> storage;
+    std::array<OpcodeListBytes, 3> lists{};
+    if (is_dng) {
+        for (int i = 0; i < 3; ++i) {
+            const auto& source = raw->imgdata.color.dng_levels.rawopcodes[i];
+            if (!source.len || !source.data) continue;
+            const auto* bytes = static_cast<const uint8_t*>(source.data);
+            storage[std::size_t(i)].assign(bytes, bytes + source.len);
+            lists[std::size_t(i)] = {storage[std::size_t(i)].data(), storage[std::size_t(i)].size()};
+        }
+    }
+    if (!is_dng) {
+        opcodes.reason = "this file is not a DNG; no embedded opcode lists";
+    } else {
+        OpcodeList parsed;
+        std::string why;
+        if (!parse_opcode_lists(lists, true, opcodes, parsed, why)) {
+            opcodes.present = true;
+            opcodes.reason = why;
+        } else if (!opcodes.present) {
+            opcodes.reason = "the DNG carries no opcode lists";
+        } else if (opcodes.lists[2] == 0 && (opcodes.lists[0] > 0 || opcodes.lists[1] > 0)) {
+            opcodes.reason = "OpcodeList1/2 apply before demosaic; not supported by this decode stage";
+        }
+    }
+    meta.lens_opcodes = std::move(opcodes);
+
+    ProfileInfo profile;
+    profile.source = "embedded";
+    if (!is_dng) {
+        profile.reason = "this file is not a DNG; no embedded camera profile";
+    } else {
+        CameraProfile parsed;
+        std::string why;
+        if (!load_camera_profile(path, /*embedded=*/true, /*metadata_only=*/true, parsed, why)) {
+            profile.reason = why;
+        } else {
+            profile = std::move(parsed.info);
+        }
+        if (!profile.present && profile.reason.empty()) profile.reason = "DNG has no profile tables";
+    }
+    meta.profile = std::move(profile);
+}
+
+// WP-3I design §4.7: the two sidecar pixel stages run on the decoded float
+// frame, after LibRaw's camera->ProPhoto matrix and before the frame reaches
+// the engine: camera profile tables first, then the DNG opcodes. Both are
+// opt-in; with the decode options absent this function only mirrors the
+// probe-time metadata it already computed.
+static bool apply_decode_sidecars(const fs::path& path, const DecodeOptions& options, FloatImage& out,
+                                  Probe& probe, std::string& error) {
+    probe.lens_selection = options.lens_selection;
+    probe.lens_effects = options.lens_effects;
+    const bool default_effects = options.lens_effects.distortion && options.lens_effects.tca &&
+                                 options.lens_effects.vignetting;
+    if (options.lens_selection || !default_effects) probe.metadata.lens_correction = inspect_lens(probe);
+
+    if (options.apply_lens_opcodes) {
+        LensOpcodeInfo info;
+        info.requested = "apply";
+        OpcodeList list;
+        std::array<std::vector<uint8_t>, 3> storage;
+        std::array<OpcodeListBytes, 3> lists{};
+        bool is_dng = false;
+        if (probe.kind == FileKind::Raw) {
+            auto raw = std::make_unique<CameraLibRaw>();
+            std::string why;
+            if (!raw_open(*raw, path, why)) {
+                error = std::string(kUnsupportedPrefix) + why;
+                return false;
+            }
+            is_dng = raw->imgdata.idata.dng_version != 0;
+            if (is_dng) {
+                for (int i = 0; i < 3; ++i) {
+                    const auto& source = raw->imgdata.color.dng_levels.rawopcodes[i];
+                    if (!source.len || !source.data) continue;
+                    const auto* bytes = static_cast<const uint8_t*>(source.data);
+                    storage[std::size_t(i)].assign(bytes, bytes + source.len);
+                    lists[std::size_t(i)] = {storage[std::size_t(i)].data(),
+                                             storage[std::size_t(i)].size()};
+                }
+            }
+        }
+        if (!is_dng) {
+            // Design §5.1: say so instead of pretending anything was corrected.
+            info.reason = "this file is not a DNG; no embedded opcode lists";
+        } else {
+            std::string why;
+            if (!parse_opcode_lists(lists, /*metadata_only=*/false, info, list, why)) {
+                error = std::string(kUnsupportedPrefix) + why;
+                return false;
+            }
+            const bool any = !list.warps.empty() || !list.vignettes.empty();
+            if (!info.present) {
+                info.reason = "the DNG carries no opcode lists";
+            } else if (!any && info.lists[2] == 0 &&
+                       (info.lists[0] > 0 || info.lists[1] > 0)) {
+                info.reason = "OpcodeList1/2 apply before demosaic; not supported by this decode stage";
+            } else if (any && options.half_size) {
+                // Design §5.5: the normalised radii of a half-size frame do not
+                // match the opcode's full-size coordinates.
+                info.deferred_full_size = true;
+                info.reason = "half_size decode defers DNG opcodes to the full-resolution redecode";
+            } else if (any) {
+                const int flip = out.raw_metadata ? out.raw_metadata->raw_flip : 0;
+                const double aspect = out.raw_metadata
+                                          ? out.raw_metadata->sizes_before_postprocess.pixel_aspect
+                                          : 1.0;
+                std::string why2;
+                if (!apply_lens_opcodes(out, flip, aspect, list, info, why2)) {
+                    error = std::string(kUnsupportedPrefix) + why2;
+                    return false;
+                }
+            }
+        }
+        probe.metadata.lens_opcodes = std::move(info);
+    }
+
+    if (options.camera_profile_requested) {
+        CameraProfile profile;
+        std::string why;
+        const bool embedded = options.camera_profile_embedded;
+        const fs::path source = embedded ? path : utf8_path(options.camera_profile_path);
+        if (!load_camera_profile(source, embedded, /*metadata_only=*/false, profile, why)) {
+            error = std::string(kUnsupportedPrefix) + why;
+            return false;
+        }
+        profile.info.requested = true;
+        profile.info.source = embedded ? "embedded" : "file";
+        if (!embedded) profile.info.path = options.camera_profile_path;
+        double white_cct = 0.0;
+        if (options.temperature_k) white_cct = *options.temperature_k;
+        else if (probe.metadata.as_shot_temperature_k) white_cct = *probe.metadata.as_shot_temperature_k;
+        if (!apply_camera_profile(out, profile, white_cct)) {
+            error = std::string(kUnsupportedPrefix) + "camera profile cannot be applied to this frame";
+            return false;
+        }
+        probe.metadata.profile = std::move(profile.info);
+    }
+    return true;
+}
+
 bool probe_file(const fs::path& path, Probe& out, std::string& error) {
     out = Probe{};
     std::error_code ec;
@@ -813,6 +967,16 @@ bool probe_file(const fs::path& path, Probe& out, std::string& error) {
         out.width = raw->imgdata.sizes.width;
         out.height = raw->imgdata.sizes.height;
         oriented_size(out.width, out.height, out.metadata.orientation);
+        dng_sidecar_metadata(path, raw.get(), out.metadata);
+        {
+            // WP-3I §3: report whether this DNG could be interpolated, without
+            // changing the decode path (requested = "decoder" at probe time).
+            ColorCalibrationInfo info;
+            describe_color_calibration(dng_calibration_snapshot(*raw),
+                                       out.metadata.as_shot_temperature_k.value_or(0.0),
+                                       out.metadata.as_shot_tint.value_or(0.0), false, info);
+            out.metadata.color_calibration = std::move(info);
+        }
         out.metadata.lens_correction=inspect_lens(out);
         return true;
     }
@@ -822,6 +986,7 @@ bool probe_file(const fs::path& path, Probe& out, std::string& error) {
     out.width = r.width;
     out.height = r.height;
     oriented_size(out.width, out.height, out.metadata.orientation);
+    dng_sidecar_metadata(path, nullptr, out.metadata);
     return true;
 }
 
@@ -842,6 +1007,11 @@ bool decode_linear_prophoto(const fs::path& path, const DecodeOptions& options, 
         error=std::string(kUnsupportedPrefix)+"half_size applies to RAW files only";
         return false;
     }
+    if (options.color_calibration == "dng-dual" && probe.kind != FileKind::Raw) {
+        error = std::string(kUnsupportedPrefix) +
+                "decode.color_calibration=dng-dual requires a DNG with two calibration illuminants";
+        return false;
+    }
     const bool has_override = !options.input_color_space_override.empty() && options.input_color_space_override != "auto";
     if (has_override && (probe.kind == FileKind::Raw || probe.kind == FileKind::Heic || probe.kind == FileKind::Exr)) {
         error = std::string(kUnsupportedPrefix) + "input_color_space_override applies to TIFF/PNG/JPEG sources only";
@@ -852,6 +1022,7 @@ bool decode_linear_prophoto(const fs::path& path, const DecodeOptions& options, 
         out.input_profile = probe.kind == FileKind::Exr
             ? InputProfileInfo{"embedded-icc", "OpenEXR Linear"}
             : InputProfileInfo{"embedded-icc", "HEIC"};
+        if (!apply_decode_sidecars(path, options, out, probe, error)) return false;
         return true;
     }
     if (probe.kind == FileKind::Raw) {
@@ -860,7 +1031,13 @@ bool decode_linear_prophoto(const fs::path& path, const DecodeOptions& options, 
         if (custom_wb) {
             auto raw = std::make_unique<CameraLibRaw>();
             if (!raw_open(*raw, path, error)) return false;
-            if (!multipliers_for(*raw, *options.temperature_k, options.tint.value_or(0.0), mul, error)) {
+            const bool ok = options.color_calibration == "dng-dual"
+                                ? dual_white_balance(dng_calibration_snapshot(*raw),
+                                                     *options.temperature_k,
+                                                     options.tint.value_or(0.0), mul, error)
+                                : multipliers_for(*raw, *options.temperature_k,
+                                                  options.tint.value_or(0.0), mul, error);
+            if (!ok) {
                 error = kUnsupportedPrefix + error;
                 return false;
             }
@@ -878,7 +1055,28 @@ bool decode_linear_prophoto(const fs::path& path, const DecodeOptions& options, 
         out.raw_timings = decoded.timings;
         out.raw_metadata = std::move(decoded.metadata);
         out.input_profile.reset();
-        if(options.lens_correction && !correct_lens(out,probe,error))return false;
+        if (options.color_calibration == "dng-dual") {
+            // Design §3.6: one camera->ProPhoto re-derivation over the decoded
+            // frame. The white point is the user's when a custom WB was decoded,
+            // otherwise the as-shot neutral (design §3.7).
+            ColorCalibrationInfo info;
+            const double temperature = options.temperature_k.value_or(0.0);
+            if (!apply_dual_calibration(out, *out.raw_metadata, temperature,
+                                        options.tint.value_or(0.0), info, error)) {
+                error = std::string(kUnsupportedPrefix) + error;
+                return false;
+            }
+            if (!custom_wb && info.white_temperature_k > 0.0) {
+                // The iterative as-shot white is what the panel should show for
+                // this decode (design §3.7's stated difference from HEAD).
+                probe.metadata.as_shot_temperature_k = info.white_temperature_k;
+                probe.metadata.as_shot_tint = info.white_tint;
+            }
+            probe.metadata.color_calibration = info;
+        }
+        if (!apply_decode_sidecars(path, options, out, probe, error)) return false;
+        if (options.lens_correction && !options.lens_effects_all_off() &&
+            !correct_lens(out, probe, error)) return false;
         return true;
     }
     Raster r;
@@ -928,6 +1126,7 @@ bool decode_linear_prophoto(const fs::path& path, const DecodeOptions& options, 
     out.raw_timings.reset();
     out.raw_metadata.reset();
     out.input_profile = std::move(profile_info);
+    if (!apply_decode_sidecars(path, options, out, probe, error)) return false;
     return true;
 }
 

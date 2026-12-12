@@ -355,10 +355,13 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
 
         if(SPEKTRALAB_BUILD_NATIVE_RAW)
             include(cmake/LibRaw.cmake)
-            add_library(spk_image_io STATIC src/io/raw_decoder.cpp src/io/raw_headroom.cpp src/io/image_writer.cpp)
+            add_library(spk_image_io STATIC src/io/raw_decoder.cpp src/io/raw_headroom.cpp src/io/image_writer.cpp
+                src/io/dng_color_calibration.cpp)
             target_compile_features(spk_image_io PUBLIC cxx_std_20)
             target_include_directories(spk_image_io PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-            target_link_libraries(spk_image_io PRIVATE spk_libraw)
+            # The DNG calibration maths uses spk::Mat3 and the row_major /
+            # transposed marshalling helpers from core/numeric.hpp.
+            target_link_libraries(spk_image_io PRIVATE spk_libraw spektralab_core)
             if(WIN32)
                 # Win32-only RAW-to-TIFF tool; engine/host is the portable host.
                 add_executable(spk_raw_render tools/raw_render.cpp)
@@ -428,6 +431,86 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                 add_executable(spk_raw_threads tests/raw_threads.cpp)
                 target_link_libraries(spk_raw_threads PRIVATE spk_image_io spk_libraw)
                 add_test(NAME spk_raw_threads COMMAND spk_raw_threads)
+                # WP-3I: the DNG dual-illuminant maths (interpolation weight,
+                # MapWhiteMatrix, NeutralToXY, PCS/camera matrices, gain) with
+                # synthetic matrices; no RAW fixture and no pixel path.
+                add_executable(spk_dual_illuminant tests/gpu_dual_illuminant.cpp)
+                target_link_libraries(spk_dual_illuminant PRIVATE spk_image_io)
+                add_test(NAME spk_dual_illuminant COMMAND spk_dual_illuminant)
+                # WP-3I independent verification (t5), registered here so it no
+                # longer depends on the one-off runner under build/wp3i/.
+                # `wp3i_math_verify.cpp` re-derives every expected value from
+                # the frozen contract with an independent float64 reference and
+                # compares it with the product's own functions; it links the
+                # host's .dcp/opcode/colour sources directly (the same subset
+                # spk_host_dng_opcodes uses) so no host binary is needed.
+                add_executable(spk_wp3i_math_verify tests/wp3i_math_verify.cpp
+                    host/camera_profile.cpp host/color_calibration.cpp
+                    host/decode_wire.cpp host/dng_opcodes.cpp
+                    host/lens_correction.cpp host/lens_db.cpp host/platform.cpp
+                    host/white_balance.cpp src/core/json.cpp)
+                target_compile_features(spk_wp3i_math_verify PRIVATE cxx_std_20)
+                target_include_directories(spk_wp3i_math_verify PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/host"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/core")
+                target_link_libraries(spk_wp3i_math_verify PRIVATE spk_image_io spk_libraw)
+                if(WIN32)
+                    target_link_libraries(spk_wp3i_math_verify PRIVATE shell32)
+                endif()
+                if(MINGW AND SPEKTRALAB_STATIC_RUNTIME)
+                    target_link_options(spk_wp3i_math_verify PRIVATE -static)
+                endif()
+                # The fixtures are deterministic (no timestamps/randomness) and
+                # written by tests/wp3i_fixtures.py; the math suite consumes the
+                # directory.
+                set(spk_wp3i_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/wp3i-fixtures")
+                if(Python3_Interpreter_FOUND)
+                    add_test(NAME spk_wp3i_fixtures COMMAND "${Python3_EXECUTABLE}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/wp3i_fixtures.py"
+                        --out "${spk_wp3i_fixture_dir}")
+                    set_tests_properties(spk_wp3i_fixtures PROPERTIES
+                        FIXTURES_SETUP spk_wp3i_fixtures)
+                    add_test(NAME spk_wp3i_math_verify COMMAND spk_wp3i_math_verify
+                        "${spk_wp3i_fixture_dir}")
+                    set_tests_properties(spk_wp3i_math_verify PROPERTIES
+                        FIXTURES_REQUIRED spk_wp3i_fixtures)
+                    # `tests/wp3i_verify.py` is the host-IPC half of the same
+                    # verification (metadata blocks, opt-in pixel effects,
+                    # default-path identity). t15 left it unregistered because
+                    # clearroll-host twice closed stdout (2/9 runs) while opening
+                    # `dual_warm.dng` with `color_calibration=dng-dual`; t16
+                    # could not reproduce it in 600 runs and gave the host a
+                    # fatal-error report (stderr exception code + opt-in
+                    # minidump entry, `CLEARROLL_HOST_CRASH_DUMP_DIR`) so the
+                    # next occurrence is diagnosable instead of a bare EOF.
+                    # RESOURCE_LOCK keeps it serial with the other GPU tests
+                    # (the t5 flake was observed while the machine was loaded).
+                    add_test(NAME spk_wp3i_host_verify COMMAND
+                        "${Python3_EXECUTABLE}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/wp3i_verify.py"
+                        --host "$<TARGET_FILE:clearroll-host>"
+                        --resources "${vulkan_resource_dir}"
+                        --fixtures "${spk_wp3i_fixture_dir}"
+                        --out "${CMAKE_CURRENT_BINARY_DIR}/wp3i-verify")
+                    set_tests_properties(spk_wp3i_host_verify PROPERTIES
+                        FIXTURES_REQUIRED spk_wp3i_fixtures
+                        TIMEOUT 300
+                        RESOURCE_LOCK spektralab_gpu
+                        ENVIRONMENT "PYTHONIOENCODING=utf-8")
+                    # Its HEAD-vs-current A/B needs a second host build, so that
+                    # section stays a PM-level artifact (the script skips it when
+                    # --head-* is absent).
+                else()
+                    # Explicit skip, never a silent pass: the fixtures generator
+                    # and the runner are Python scripts.
+                    foreach(spk_wp3i_test IN ITEMS spk_wp3i_fixtures spk_wp3i_math_verify)
+                        add_test(NAME ${spk_wp3i_test} COMMAND "${CMAKE_COMMAND}" -E echo
+                            "SKIPPED: Python3 interpreter not found; WP-3I verification needs engine/tests/wp3i_fixtures.py")
+                        set_tests_properties(${spk_wp3i_test} PROPERTIES
+                            SKIP_REGULAR_EXPRESSION "SKIPPED:")
+                    endforeach()
+                endif()
             endif()
         endif()
 

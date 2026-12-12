@@ -29,7 +29,17 @@ import { encodeSceneCurve, type FilmParams } from '@shared/params';
 import { BUILTIN_FILM_PRESETS } from '@shared/presets';
 import type { ProofStats, TargetColorSpace } from '@shared/protocol';
 import type { CanvasSurround, ThemeId } from '@shared/theme';
-import { hasUnsupportedProcessVersion, legacyProcessVersions, sidecarProcessVersion, type DecodeSettings, type Sidecar } from '@shared/sidecar';
+import {
+  hasUnsupportedProcessVersion,
+  legacyProcessVersions,
+  sidecarProcessVersion,
+  type CameraProfileSetting,
+  type ColorCalibrationMode,
+  type DecodeSettings,
+  type LensOpcodesMode,
+  type LensSelection,
+  type Sidecar,
+} from '@shared/sidecar';
 import { computeHistogram, histogramStats } from '../canvas/histogram-core';
 import { getCurrentHistogram, getCurrentOutput } from '../canvas/output';
 import { runBatch } from '../export/batchRunner';
@@ -57,6 +67,8 @@ import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTranspor
 import { platform, type TestBridgeLogs } from '../platform';
 import { packPort, type InstalledPack } from '../ports/packs';
 import { frameImages } from '../state/frames';
+import { cameraProfileOf, colorCalibrationOf, withCameraProfile, withColorCalibration } from '../state/calibration';
+import { effectiveLensEffects, lensOpcodesOf, lensSelectionOf, withLensEffects, withLensOpcodes, withLensSelection } from '../state/lens';
 import {
   importPaths,
   importCatalogXmp,
@@ -225,6 +237,16 @@ export interface ClearRollTestStateSnapshot {
     tint: number;
     lensCorrection: boolean;
     inputColorSpaceOverride: string;
+    /** WP-3I §6.3: the switches as they apply (a missing sidecar key means on). */
+    lensEffects: { distortion: boolean; tca: boolean; vignetting: boolean };
+    /** WP-3I §6.2: the manual pick, or null for automatic EXIF matching. */
+    lensSelection: LensSelection | null;
+    /** WP-3I §2.1-3: `ignore` unless the sidecar opted into the DNG opcodes. */
+    lensOpcodes: LensOpcodesMode;
+    /** WP-3I §2.1-1: `decoder` unless the sidecar opted into the DNG's dual matrices. */
+    colorCalibration: ColorCalibrationMode;
+    /** WP-3I §2.1-2: the chosen profile source, or null for none. */
+    cameraProfile: CameraProfileSetting | null;
   };
   inputProfile: {
     source: string;
@@ -378,6 +400,16 @@ export interface ClearRollTestBridge {
   resetCrop(): void;
   setDecode(patch: Partial<DecodeSettings>): void;
   setLensCorrection(enabled: boolean): void;
+  /** WP-3I §6.3: flip single Lensfun corrections; an omitted key is left alone. */
+  setLensEffects(patch: Partial<{ distortion: boolean; tca: boolean; vignetting: boolean }>): void;
+  /** WP-3I §6.2: pin a manual lens pick; `null` returns to automatic matching. */
+  setLensSelection(selection: LensSelection | null): void;
+  /** WP-3I §2.1-3: consume the file's embedded lens opcodes. */
+  setLensOpcodes(mode: LensOpcodesMode): void;
+  /** WP-3I §2.1-1: interpolate the DNG's two ColorMatrix/CalibrationIlluminant pairs. */
+  setColorCalibration(mode: ColorCalibrationMode): void;
+  /** WP-3I §2.1-2: pin a `.dcp` or the embedded profile; `null` clears it. */
+  setCameraProfile(profile: CameraProfileSetting | null): void;
   solveNow(): Promise<void>;
   resetParams(): void;
   resetAdjustments(): void;
@@ -591,6 +623,11 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
       tint: s.sidecar.decode.tint,
       lensCorrection: s.sidecar.decode.lensCorrection,
       inputColorSpaceOverride: s.sidecar.decode.inputColorSpaceOverride ?? 'auto',
+      lensEffects: effectiveLensEffects(s.sidecar.decode),
+      lensSelection: lensSelectionOf(s.sidecar.decode) ?? null,
+      lensOpcodes: lensOpcodesOf(s.sidecar.decode),
+      colorCalibration: colorCalibrationOf(s.sidecar.decode),
+      cameraProfile: cameraProfileOf(s.sidecar.decode) ?? null,
     },
     inputProfile: s.inputProfile ? { ...s.inputProfile } : null,
     localMaskCount: s.sidecar.adjustments.local?.length ?? 0,
@@ -887,6 +924,21 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     },
     setLensCorrection: (enabled) => {
       setDecode((d) => ({ ...d, lensCorrection: enabled }));
+    },
+    setLensEffects: (patch) => {
+      setDecode((d) => withLensEffects(d, patch));
+    },
+    setLensSelection: (selection) => {
+      setDecode((d) => withLensSelection(d, selection));
+    },
+    setLensOpcodes: (mode) => {
+      setDecode((d) => withLensOpcodes(d, mode));
+    },
+    setColorCalibration: (mode) => {
+      setDecode((d) => withColorCalibration(d, mode));
+    },
+    setCameraProfile: (profile) => {
+      setDecode((d) => withCameraProfile(d, profile));
     },
     solveNow: () => solveNow(),
     resetParams: () => resetParams(),

@@ -16,7 +16,7 @@ import { engineStageFields, renderPhaseFields, timingGroups, timingStats } from 
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(desktopDir, '..');
-const ALL_SUITES = ['smoke', 'film', 'geometry', 'masks', 'batch', 'library', 'presets', 'creative', 'system', 'perf'];
+const ALL_SUITES = ['smoke', 'film', 'geometry', 'lens', 'masks', 'batch', 'library', 'presets', 'creative', 'system', 'perf'];
 
 function summarizeRenderTiming({ telemetry, memoryReport }, mockWeb) {
   const rendered = telemetry.recentRenders ?? [];
@@ -124,6 +124,8 @@ function parseArgs(argv) {
                       Native WebGPU drag and pixel parity; requires --exe and --photo <45 MP RAW>
   --suite display-profile Native Windows display ICC and proof isolation; requires --exe
   --suite full-view-transport Native 100% zoom and desktop RAM; requires --exe and --photo <33 MP RAW>
+  --suite lens           Manual lens pick / independent sub-switches / DNG opcodes on the native host
+                         (requires --exe and a real RAW/DNG; not available with --mock-web)
   --suite layer2-spike   Windows WebView2/Vulkan shader probe; requires --exe,
                         --layer2-spike-host <test host> and --layer2-spike-dir <build output>
   --suite perf-scenes    Native render baseline for grade, film, print, zoom, pan and switching RAW frames
@@ -1178,6 +1180,144 @@ async function main() {
           croppedChecksum: afterData.frame.checksum,
           outputPresent: Boolean(afterData.output),
           histogramSource: afterData.hist.source,
+        };
+      });
+    }
+
+    // WP-3I §6: the manual lens pick, the three independent Lensfun switches
+    // and the DNG opcode switch, through the real host. The mock transport has
+    // no Lensfun database, so this suite refuses `--mock-web` instead of
+    // pretending a synthetic reply is pixel evidence (AGENTS.md §3.5).
+    if (opts.suites.has('lens')) {
+      await record('Manual Lens Pick, Independent Lens Switches & DNG Opcodes', 'lens', async () => {
+        await waitForIdleRender(page, opts.timeoutMs);
+        const initial = await page.evaluate(() => {
+          const s = globalThis.__CLEARROLL_TEST__.getState();
+          const sidecar = globalThis.__CLEARROLL_TEST__.getFullSidecar();
+          const metadata = globalThis.__spk?.sessionStore?.getState?.().metadata ?? null;
+          return { selection: s.selection, hello: s.hello, decode: s.decode, sidecar, metadata };
+        });
+        if (!initial.selection) {
+          throw new Error('lens suite needs an open photograph; pass --photo <RAW or DNG>');
+        }
+        if (initial.hello?.device === 'Mock GPU' || initial.hello?.api === 'mock' ||
+            !initial.metadata?.lens_correction) {
+          throw new Error('lens suite needs the native clearroll-host with its Lensfun database '
+            + '(no --mock-web; rebuild/point CLEARROLL_HOST_DIR at the host build)');
+        }
+        if (initial.sidecar.decode.lensEffects !== undefined ||
+            initial.sidecar.decode.lensSelection !== undefined ||
+            initial.sidecar.decode.lensOpcodes !== undefined) {
+          throw new Error('default sidecar already carries a WP-3I lens key');
+        }
+
+        const beforeVersion = await page.evaluate(
+          () => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await page.evaluate(() => {
+          globalThis.__CLEARROLL_TEST__.setLensCorrection(true);
+          globalThis.__CLEARROLL_TEST__.setLensEffects({ tca: false });
+        });
+        await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [beforeVersion, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const on = await page.evaluate(() => {
+          const sidecar = globalThis.__CLEARROLL_TEST__.getFullSidecar();
+          const metadata = globalThis.__spk?.sessionStore?.getState?.().metadata ?? null;
+          return { sidecar, lens: metadata?.lens_correction ?? null,
+            opcodes: metadata?.lens_opcodes ?? null, state: globalThis.__CLEARROLL_TEST__.getState() };
+        });
+        if (on.sidecar.decode.lensCorrection !== true ||
+            on.sidecar.decode.lensEffects?.tca !== false) {
+          throw new Error('the sidecar did not persist lensCorrection/lensEffects.tca');
+        }
+        if (!on.lens || !('available' in on.lens) || !('applied' in on.lens) ||
+            on.lens.tca !== false) {
+          throw new Error('metadata.lens_correction did not echo the request');
+        }
+        if (on.lens.available !== true && !on.lens.reason) {
+          throw new Error('an unavailable lens profile must report a reason');
+        }
+
+        // A manual name the database does not contain is a refusal, not a
+        // silent fall-through to automatic matching (§6.2-3).
+        const refusalVersion = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.setLensSelection({ lens: '__t5_manual_probe__' });
+          return v;
+        });
+        await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [refusalVersion, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const refused = await page.evaluate(() => {
+          const metadata = globalThis.__spk?.sessionStore?.getState?.().metadata ?? null;
+          return { lens: metadata?.lens_correction ?? null,
+            sidecar: globalThis.__CLEARROLL_TEST__.getFullSidecar() };
+        });
+        if (refused.sidecar.decode.lensSelection?.lens !== '__t5_manual_probe__') {
+          throw new Error('the manual selection was not persisted');
+        }
+        if (refused.lens?.available !== false ||
+            !String(refused.lens.reason ?? '').includes('not in the lens database')) {
+          throw new Error('a manual lens outside the database must be explicitly unavailable: '
+            + JSON.stringify(refused.lens));
+        }
+
+        // DNG opcodes: on a non-DNG the host must say present:false; on a DNG
+        // it must list what it applied or why it applied nothing.
+        const opcodeVersion = await page.evaluate(() => {
+          const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.setLensSelection(null);
+          globalThis.__CLEARROLL_TEST__.setLensCorrection(false);
+          globalThis.__CLEARROLL_TEST__.setLensOpcodes('apply');
+          return v;
+        });
+        await page.evaluate(
+          ([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t),
+          [opcodeVersion, opts.timeoutMs],
+        );
+        await waitForIdleRender(page, opts.timeoutMs);
+        const opcodes = await page.evaluate(() => {
+          const metadata = globalThis.__spk?.sessionStore?.getState?.().metadata ?? null;
+          return { opcodes: metadata?.lens_opcodes ?? null,
+            sidecar: globalThis.__CLEARROLL_TEST__.getFullSidecar() };
+        });
+        if (opcodes.sidecar.decode.lensOpcodes !== 'apply' || !opcodes.opcodes ||
+            opcodes.opcodes.requested !== 'apply' || typeof opcodes.opcodes.present !== 'boolean') {
+          throw new Error('metadata.lens_opcodes did not echo requested=apply');
+        }
+        if (!opcodes.opcodes.present && !opcodes.opcodes.reason) {
+          throw new Error('a file without opcode lists must report a reason');
+        }
+        if (opcodes.opcodes.present && opcodes.opcodes.applied &&
+            !(opcodes.opcodes.applied_ids ?? []).length) {
+          throw new Error('applied opcodes must list their ids');
+        }
+
+        // Restore the pre-suite decode so the next suite sees the same pixels.
+        await page.evaluate(() => {
+          globalThis.__CLEARROLL_TEST__.setLensOpcodes('ignore');
+          globalThis.__CLEARROLL_TEST__.setLensEffects({ distortion: true, tca: true, vignetting: true });
+        });
+        await waitForIdleRender(page, opts.timeoutMs);
+        const restored = await page.evaluate(
+          () => globalThis.__CLEARROLL_TEST__.getFullSidecar());
+        if (restored.decode.lensEffects !== undefined ||
+            restored.decode.lensSelection !== undefined ||
+            restored.decode.lensOpcodes !== undefined) {
+          throw new Error('the WP-3I lens keys were not removed again');
+        }
+        return {
+          profile: on.lens.profile ?? '',
+          available: on.lens.available,
+          selection: on.lens.selection,
+          opcode_present: opcodes.opcodes.present,
+          applied_ids: opcodes.opcodes.applied_ids ?? [],
+          manual_refusal: refused.lens.reason,
+          checksum_changed: beforeVersion !== opcodeVersion,
         };
       });
     }

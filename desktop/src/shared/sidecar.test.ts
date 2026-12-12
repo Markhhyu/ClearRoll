@@ -344,4 +344,131 @@ describe('sidecar', () => {
     expect(encoded.snapshots).toContainEqual(opaqueSnapshot);
     expect(activatePhotoVariant(restored, 'branch')?.adjustments.exposure).toBe(1);
   });
+
+  // WP-3I §2.1: the lens group (manual pick, sub-switches, DNG opcodes) is an
+  // explicit opt-in, so a sidecar that predates it — or one this build never
+  // touched — must read and write exactly the same `decode` object as HEAD.
+  describe('the WP-3I lens group is opt-in', () => {
+    it('writes no lens key for a sidecar this build never touched', () => {
+      const encoded = encodeSidecar(newSidecar());
+      expect(encoded.decode).toEqual({ whiteBalance: 'As Shot', temperature: 5500, tint: 0, lensCorrection: false });
+    });
+
+    it('reads an older sidecar back with the same decode shape', () => {
+      const decoded = decodeSidecar(mac);
+      expect(decoded.decode).toEqual(mac.decode);
+      expect(encodeSidecar(decoded).decode).toEqual(mac.decode);
+    });
+
+    it('round-trips a manual pick, the switched-off corrections and the opcode opt-in', () => {
+      const raw = {
+        ...mac,
+        decode: {
+          ...mac.decode,
+          lensEffects: { distortion: false, tca: true, vignetting: false },
+          lensSelection: { camera: ' ILCE-7M4 ', lens: ' FE 50mm f/2.5 G ', focalMm: 50, aperture: 2.5 },
+          lensOpcodes: 'apply',
+        },
+      };
+      const decoded = decodeSidecar(raw);
+      // Only the off switches are stored: `tca: true` is what absence already means.
+      expect(decoded.decode.lensEffects).toEqual({ distortion: false, vignetting: false });
+      expect(decoded.decode.lensSelection).toEqual({ camera: 'ILCE-7M4', lens: 'FE 50mm f/2.5 G', focalMm: 50, aperture: 2.5 });
+      expect(decoded.decode.lensOpcodes).toBe('apply');
+      const encoded = encodeSidecar(decoded);
+      // Names are trimmed on the way in: the host matches Lensfun strings exactly.
+      expect(encoded.decode).toMatchObject({ ...raw.decode, lensSelection: {
+        camera: 'ILCE-7M4', lens: 'FE 50mm f/2.5 G', focalMm: 50, aperture: 2.5 } });
+      expect(decodeSidecar(JSON.parse(JSON.stringify(encoded))).decode).toEqual(decoded.decode);
+    });
+
+    it('refuses malformed lens values instead of forwarding them to the host', () => {
+      const decoded = decodeSidecar({ ...mac, decode: {
+        ...mac.decode,
+        lensEffects: { distortion: 'no', tca: false, sharpness: false },
+        lensSelection: { lens: '   ', camera: 7, focalMm: -3, aperture: Number.NaN },
+        lensOpcodes: 'apply-all',
+      } });
+      expect(decoded.decode.lensEffects).toEqual({ tca: false });
+      expect(decoded.decode.lensSelection).toBeUndefined();
+      expect(decoded.decode.lensOpcodes).toBeUndefined();
+      expect(encodeSidecar(decoded).decode).not.toHaveProperty('lensSelection');
+      expect(encodeSidecar(decoded).decode).not.toHaveProperty('lensOpcodes');
+    });
+
+    it('drops the lens keys again when the switches go back to their defaults', () => {
+      const raw = { ...mac, decode: { ...mac.decode,
+        lensEffects: { distortion: false }, lensSelection: { lens: 'FE 50mm f/2.5 G' }, lensOpcodes: 'apply' } };
+      const reset = { ...decodeSidecar(raw), decode: newSidecar().decode };
+      const encoded = encodeSidecar(reset);
+      expect(encoded.decode).not.toHaveProperty('lensEffects');
+      expect(encoded.decode).not.toHaveProperty('lensSelection');
+      expect(encoded.decode).not.toHaveProperty('lensOpcodes');
+    });
+
+  it('keeps unknown sub-keys inside lensEffects and the rest of the decode', () => {
+      const raw = { ...mac, decode: { ...mac.decode,
+        lensEffects: { tca: false, futureSharpness: 0.4 }, lensSelection: { lens: 'L', futureSerial: '1234' },
+        futureDcpProfile: 'sony.dcp' } };
+      const edited = { ...decodeSidecar(raw), decode: { ...decodeSidecar(raw).decode, temperature: 6400 } };
+      const encoded = encodeSidecar(edited);
+      expect(encoded.decode).toMatchObject({
+        temperature: 6400,
+        futureDcpProfile: 'sony.dcp',
+      lensEffects: { tca: false, futureSharpness: 0.4 },
+    });
+  });
+
+  // WP-3I §2.1-1/2: the dual-illuminant matrix switch and a `.dcp` path are opt-in too.
+  describe('the WP-3I colour calibration is opt-in', () => {
+    it('writes neither key for a sidecar this build never touched', () => {
+      const encoded = encodeSidecar(newSidecar());
+      expect(encoded.decode).not.toHaveProperty('colorCalibration');
+      expect(encoded.decode).not.toHaveProperty('cameraProfile');
+      expect(encodeSidecar(decodeSidecar(mac)).decode).toEqual(mac.decode);
+    });
+
+    it('round-trips dng-dual and both profile sources', () => {
+      const decoded = decodeSidecar({ ...mac, decode: {
+        ...mac.decode, colorCalibration: 'dng-dual',
+        cameraProfile: { source: 'file', path: '  C:/profiles/a7m4.dcp  ' },
+      } });
+      expect(decoded.decode.colorCalibration).toBe('dng-dual');
+      expect(decoded.decode.cameraProfile).toEqual({ source: 'file', path: 'C:/profiles/a7m4.dcp' });
+      const encoded = encodeSidecar(decoded);
+      expect(encoded.decode).toMatchObject({ colorCalibration: 'dng-dual',
+        cameraProfile: { source: 'file', path: 'C:/profiles/a7m4.dcp' } });
+      expect(decodeSidecar(JSON.parse(JSON.stringify(encoded))).decode).toEqual(decoded.decode);
+
+      const embedded = decodeSidecar({ ...mac, decode: { ...mac.decode, cameraProfile: { source: 'embedded' } } });
+      expect(embedded.decode.cameraProfile).toEqual({ source: 'embedded' });
+      expect(encodeSidecar(embedded).decode).toMatchObject({ cameraProfile: { source: 'embedded' } });
+    });
+
+    it('never stores the default mode or a profile without a usable source', () => {
+      for (const decode of [
+        { ...mac.decode, colorCalibration: 'decoder', cameraProfile: { source: 'file', path: '' } },
+        { ...mac.decode, colorCalibration: 'dng', cameraProfile: { source: 'file', path: '   ' } },
+        { ...mac.decode, colorCalibration: 2, cameraProfile: { source: 'dng' } },
+        { ...mac.decode, colorCalibration: 2, cameraProfile: { path: 'C:/a.dcp' } },
+        { ...mac.decode, colorCalibration: 2, cameraProfile: 'C:/a.dcp' },
+      ]) {
+        const decoded = decodeSidecar({ ...mac, decode });
+        expect(decoded.decode).not.toHaveProperty('colorCalibration');
+        expect(decoded.decode).not.toHaveProperty('cameraProfile');
+        const encoded = encodeSidecar(decoded);
+        expect(encoded.decode).not.toHaveProperty('colorCalibration');
+        expect(encoded.decode).not.toHaveProperty('cameraProfile');
+      }
+    });
+
+    it('deletes both keys when the switches go back to their defaults', () => {
+      const raw = { ...mac, decode: { ...mac.decode, colorCalibration: 'dng-dual', cameraProfile: 'C:/a.dcp' } };
+      const reset = { ...decodeSidecar(raw), decode: newSidecar().decode };
+      const encoded = encodeSidecar(reset);
+      expect(encoded.decode).not.toHaveProperty('colorCalibration');
+      expect(encoded.decode).not.toHaveProperty('cameraProfile');
+    });
+  });
+});
 });

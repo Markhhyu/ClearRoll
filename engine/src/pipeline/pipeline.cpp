@@ -18,32 +18,11 @@
 
 namespace spk {
 
-// --- the two matrix conventions the kernels use, named so they cannot be
-// confused again.
-//
-// The transferred MSL kernels do not agree with each other, and both spellings
-// are correct for the Python call site each came from:
-//
-//   `spk_tc_b`, `spk_cam16ucs_compress`   out[i] = sum_j m[3i + j] * x[j]
-//        -- plain row-major M. Their Python callers pass a matrix that has
-//           already been transposed once (`tc_b_matrix` returns
-//           `RGB_to_XYZ(eye).T`), so what arrives is plain M.
-//
-//   `spk_matmul3`, `spk_cctf_encode_matrix`   out[i] = sum_j m[3j + i] * x[j]
-//        -- M **transposed**. Their Python callers pass `XYZ_to_RGB(eye)` and
-//           `RGB_to_RGB(eye, cs, cs)` straight through, and evaluating those
-//           on the identity yields M.T, not M.
-//
-// Getting this wrong is not a crash and not obviously wrong on screen: it
-// shifted the red channel's mean by +0.14 and the blue's by -0.08, which looks
-// like a grading decision. Hence two named helpers instead of a comment.
-//
-// These two live at namespace scope rather than in the anonymous namespace
-// below because `spk_output_transform` marshals the same CAM16 block out over
-// the ABI and calls them from `engine.cpp` -- one definition of the
-// orientation, not two (pipeline.hpp declares them).
-void row_major(const Mat3& m, double out[9]) { m.to_row_major(out); }
-void transposed(const Mat3& m, double out[9]) { m.transposed().to_row_major(out); }
+// The two matrix conventions the kernels use (`row_major` / `transposed`) are
+// defined in `core/numeric.hpp` beside the comment that says why there are two.
+// They used to live here; moving them to the numeric vocabulary lets the
+// host-side DNG calibration maths marshal matrices with the same definition
+// instead of re-spelling the orientation (AGENTS.md Trap 20).
 
 uint32_t cctf_mode_for(const std::string& cs) {
     if (cs == "sRGB" || cs == "Display P3") return 0;

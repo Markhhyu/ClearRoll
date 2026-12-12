@@ -61,3 +61,83 @@ describe('the wire', () => {
     });
   });
 });
+
+// WP-3I §2.1: the lens group is opt-in, so the wire must not grow a key a sidecar
+// never asked for — that is what keeps the default decode byte-identical to HEAD.
+describe('the WP-3I lens group on the wire', () => {
+  it('adds nothing for a sidecar that never opted in', () => {
+    expect(decodeWire(DECODE_DEFAULT, true)).toEqual({ white_balance: { mode: 'as_shot' } });
+    expect(decodeWire({ ...DECODE_DEFAULT, lensCorrection: true }, true))
+      .toEqual({ white_balance: { mode: 'as_shot' }, lens_correction: true });
+  });
+  it('sends only the corrections that were switched off', () => {
+    expect(decodeWire({ ...DECODE_DEFAULT, lensCorrection: true, lensEffects: { tca: false } }, true))
+      .toEqual({ white_balance: { mode: 'as_shot' }, lens_correction: true, lens_effects: { tca: false } });
+    // The three defaults are not a request: they are what absence already means.
+    expect(decodeWire({ ...DECODE_DEFAULT, lensCorrection: true, lensEffects: { distortion: true, tca: true, vignetting: true } }, true))
+      .toEqual({ white_balance: { mode: 'as_shot' }, lens_correction: true });
+    // Sub-switches only exist under `lens_correction` (§2.3-3), so nothing is sent alone.
+    expect(decodeWire({ ...DECODE_DEFAULT, lensEffects: { tca: false } }, true))
+      .toEqual({ white_balance: { mode: 'as_shot' } });
+  });
+  it('maps the manual pick to snake_case and sends it even while the master switch is off', () => {
+    expect(decodeWire({ ...DECODE_DEFAULT, lensSelection: { lens: 'FE 50mm f/2.5 G' } }, true)).toEqual({
+      white_balance: { mode: 'as_shot' },
+      lens_selection: { lens: 'FE 50mm f/2.5 G' },
+    });
+    expect(decodeWire({ ...DECODE_DEFAULT, lensSelection: {
+      camera: 'ILCE-7M4', lens: 'FE 50mm f/2.5 G', focalMm: 50, aperture: 2.5,
+    } }, true)).toEqual({
+      white_balance: { mode: 'as_shot' },
+      lens_selection: { camera: 'ILCE-7M4', lens: 'FE 50mm f/2.5 G', focal_mm: 50, aperture: 2.5 },
+    });
+  });
+  it('carries the DNG opcode opt-in and combines with the white balance', () => {
+    expect(decodeWire({ ...DECODE_DEFAULT, lensOpcodes: 'apply' }, true))
+      .toEqual({ white_balance: { mode: 'as_shot' }, lens_opcodes: 'apply' });
+    expect(decodeWire({ ...DECODE_DEFAULT, lensOpcodes: 'ignore' }, true))
+      .toEqual({ white_balance: { mode: 'as_shot' } });
+    expect(decodeWire({ ...DECODE_DEFAULT, whiteBalance: 'Custom', temperature: 5200, tint: 3, lensOpcodes: 'apply',
+      lensSelection: { lens: 'L' } }, true)).toEqual({
+      white_balance: { mode: 'custom', temperature_k: 5200, tint: 3 },
+      lens_selection: { lens: 'L' },
+      lens_opcodes: 'apply',
+    });
+  });
+  it('leaves raster inputs on the input-profile path', () => {
+    expect(decodeWire({ ...DECODE_DEFAULT, lensOpcodes: 'apply', lensSelection: { lens: 'L' } }, false)).toBeNull();
+  });
+
+  // WP-3I §2.1-1/2: the dual-illuminant matrix and a `.dcp` profile are decode opt-ins.
+  it('sends the dual-illuminant request only when it was chosen', () => {
+    expect(decodeWire({ ...DECODE_DEFAULT, colorCalibration: 'dng-dual' }, true))
+      .toEqual({ white_balance: { mode: 'as_shot' }, color_calibration: 'dng-dual' });
+    expect(decodeWire({ ...DECODE_DEFAULT, colorCalibration: 'decoder' }, true))
+      .toEqual({ white_balance: { mode: 'as_shot' } });
+    // The host refuses a dual matrix on a raster source, so it is a RAW/DNG request.
+    expect(decodeWire({ ...DECODE_DEFAULT, colorCalibration: 'dng-dual' }, false)).toBeNull();
+  });
+
+  it('sends a .dcp profile path for RAW and raster inputs alike', () => {
+    const file = { source: 'file' as const, path: '  C:/profiles/a7m4.dcp ' };
+    expect(decodeWire({ ...DECODE_DEFAULT, cameraProfile: file }, true)).toEqual({
+      white_balance: { mode: 'as_shot' },
+      camera_profile: { source: 'file', path: 'C:/profiles/a7m4.dcp' },
+    });
+    // The host applies profile tables on the raster path too (§2.1-2), so the file is
+    // sent there as well — and a raster keeps its input-profile override alongside it.
+    expect(decodeWire({ ...DECODE_DEFAULT, cameraProfile: { source: 'file', path: 'C:/a.dcp' } }, false))
+      .toEqual({ camera_profile: { source: 'file', path: 'C:/a.dcp' } });
+    expect(decodeWire({ ...DECODE_DEFAULT, cameraProfile: { source: 'file', path: 'C:/a.dcp' },
+      inputColorSpaceOverride: 'srgb' }, false))
+      .toEqual({ input_color_space_override: 'srgb', camera_profile: { source: 'file', path: 'C:/a.dcp' } });
+    expect(decodeWire({ ...DECODE_DEFAULT, cameraProfile: { source: 'file', path: '   ' } }, false)).toBeNull();
+  });
+
+  it('sends the DNG’s own profile as the host’s embedded object', () => {
+    expect(decodeWire({ ...DECODE_DEFAULT, cameraProfile: { source: 'embedded' } }, true)).toEqual({
+      white_balance: { mode: 'as_shot' },
+      camera_profile: { source: 'embedded' },
+    });
+  });
+});

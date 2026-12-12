@@ -19,7 +19,7 @@ import type { Geometry } from '../src/shared/geometry.ts';
 import { GEOMETRY_DEFAULT, outputSize } from '../src/shared/geometry.ts';
 import { decodeLocalAdjustments, maskWeight } from '../src/shared/localAdjust.ts';
 import { decodePair, sourcePairLayout, type HalfFramePair } from '../src/shared/pair.ts';
-import type { PairInfo } from '../src/shared/protocol.ts';
+import { INPUT_COLOR_SPACE_OVERRIDES, type FileMetadata, type PairInfo } from '../src/shared/protocol.ts';
 
 export interface MockRequest {
   id: number;
@@ -148,6 +148,161 @@ interface Session {
   sourceGeometry?: Geometry;
   pair?: HalfFramePair;
   pairInfo?: PairInfo;
+}
+
+/**
+ * WP-3I §6.2/§6.3 + §2.1-3: the lens half of a decode request. Absent fields mean
+ * HEAD (`auto` match, every correction on, opcodes ignored), and `present` says
+ * whether the request named any of them — only then may the reply echo a lens block,
+ * so a plain `open` reply stays byte-identical to the one this mock sent before.
+ */
+interface LensRequest {
+  correction: boolean;
+  effects: { distortion: boolean; tca: boolean; vignetting: boolean };
+  selection?: { camera?: string; lens: string; focal_mm?: number; aperture?: number };
+  opcodes: 'ignore' | 'apply';
+  present: boolean;
+}
+
+/** The synthetic Lensfun entry the mock pretends to ship for every frame. */
+const MOCK_LENS_PROFILE = 'Mock Lens 50mm f/1.8';
+
+/** The synthetic camera profile every `.dng` stands in as carrying. */
+const MOCK_CAMERA_PROFILE = 'Mock Standard';
+
+/** A `decode.camera_profile` request (§4/§7.1). */
+interface CameraProfileRequest {
+  source: 'embedded' | 'file';
+  path?: string;
+}
+
+/**
+ * One validated decode request. `lens` is always present (absent fields mean HEAD);
+ * `profile` and `color` exist only when the request named them, so a default decode
+ * still produces the HEAD reply.
+ */
+interface DecodeRequest {
+  key: string;
+  lens: LensRequest;
+  profile?: CameraProfileRequest;
+  color?: 'decoder' | 'dng-dual';
+}
+
+function readLensEffects(value: unknown, effects: LensRequest['effects']): void {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new HostError('bad_request', 'lens_effects must be an object');
+  for (const [key, flag] of Object.entries(value as Record<string, unknown>)) {
+    if (key !== 'distortion' && key !== 'tca' && key !== 'vignetting')
+      throw new HostError('bad_request', `decode.lens_effects.${key} is not supported`);
+    if (typeof flag !== 'boolean')
+      throw new HostError('bad_request', `decode.lens_effects.${key} must be boolean`);
+    effects[key] = flag;
+  }
+}
+
+function readLensSelection(value: unknown): NonNullable<LensRequest['selection']> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new HostError('bad_request', 'lens_selection must be an object');
+  const chosen: NonNullable<LensRequest['selection']> = { lens: '' };
+  for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+    if (key === 'camera') {
+      if (typeof field !== 'string')
+        throw new HostError('bad_request', 'decode.lens_selection.camera must be a string');
+      chosen.camera = field;
+    } else if (key === 'lens') {
+      if (typeof field !== 'string' || field.length === 0)
+        throw new HostError('bad_request', 'decode.lens_selection.lens must be a non-empty string');
+      chosen.lens = field;
+    } else if (key === 'focal_mm' || key === 'aperture') {
+      const limit = key === 'focal_mm' ? 100000 : 1000;
+      if (typeof field !== 'number' || !Number.isFinite(field) || !(field > 0 && field <= limit))
+        throw new HostError('bad_request', `decode.lens_selection.${key} must be a positive number`);
+      chosen[key] = field;
+    } else {
+      throw new HostError('bad_request', `decode.lens_selection.${key} is not supported`);
+    }
+  }
+  if (!chosen.lens) throw new HostError('bad_request', 'decode.lens_selection.lens is required');
+  return chosen;
+}
+
+function readLensOpcodes(value: unknown): LensRequest['opcodes'] {
+  if (typeof value !== 'string') throw new HostError('bad_request', 'lens_opcodes must be a string');
+  if (value !== 'ignore' && value !== 'apply')
+    throw new HostError('bad_request', 'decode.lens_opcodes must be ignore or apply');
+  return value;
+}
+
+function readColorCalibration(value: unknown): 'decoder' | 'dng-dual' {
+  if (typeof value !== 'string') throw new HostError('bad_request', 'color_calibration must be a string');
+  if (value !== 'decoder' && value !== 'dng-dual')
+    throw new HostError('bad_request', 'decode.color_calibration must be decoder or dng-dual');
+  return value;
+}
+
+function readCameraProfile(value: unknown): CameraProfileRequest {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new HostError('bad_request', 'camera_profile must be an object');
+  let source: string | undefined;
+  let path: string | undefined;
+  for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+    if (key === 'source') {
+      if (typeof field !== 'string')
+        throw new HostError('bad_request', 'decode.camera_profile.source must be a string');
+      source = field;
+    } else if (key === 'path') {
+      if (typeof field !== 'string')
+        throw new HostError('bad_request', 'decode.camera_profile.path must be a string');
+      path = field;
+    } else {
+      throw new HostError('bad_request', `decode.camera_profile.${key} is not supported`);
+    }
+  }
+  if (source !== 'embedded' && source !== 'file')
+    throw new HostError('bad_request', 'decode.camera_profile.source must be embedded or file');
+  return { source, ...(path === undefined ? {} : { path }) };
+}
+
+function readInputColorSpace(value: unknown): string {
+  if (typeof value !== 'string') throw new HostError('bad_request', 'input_color_space_override must be string');
+  if (!INPUT_COLOR_SPACE_OVERRIDES.includes(value as (typeof INPUT_COLOR_SPACE_OVERRIDES)[number]))
+    throw new HostError('bad_request', 'decode.input_color_space_override must be auto, srgb, display-p3, adobe-rgb, or linear-prophoto');
+  return value;
+}
+
+/**
+ * `engine/host/decode_wire.cpp::pair_decode_wire()`: a half-frame hole persists the
+ * sidecar schema, not the flat decode wire, so it is translated here before the same
+ * validation a single frame gets. Nested objects only rename their own keys — an
+ * unknown sub-field must reach the validator and be refused there, never vanish in
+ * the translation.
+ */
+export function pairDecodeWire(settings: Record<string, unknown>): Record<string, unknown> {
+  const wire: Record<string, unknown> = {};
+  for (const [camel, name] of [
+    ['rawMode', 'raw_mode'],
+    ['lensCorrection', 'lens_correction'],
+    ['lensOpcodes', 'lens_opcodes'],
+    ['colorCalibration', 'color_calibration'],
+  ] as const) {
+    if (camel in settings) wire[name] = settings[camel];
+  }
+  const nested = (camel: string, name: string, renames: Record<string, string> = {}) => {
+    const value = settings[camel];
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+    wire[name] = Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .map(([key, field]) => [renames[key] ?? key, field]));
+  };
+  nested('lensEffects', 'lens_effects');
+  nested('lensSelection', 'lens_selection', { focalMm: 'focal_mm' });
+  nested('cameraProfile', 'camera_profile');
+  if (typeof settings.inputColorSpaceOverride === 'string') wire.input_color_space_override = settings.inputColorSpaceOverride;
+  // `as_shot` is what an absent white balance already means. The host writes it anyway;
+  // skipping it keeps a default hole's wire free of a key that changes nothing.
+  if (typeof settings.whiteBalance === 'string' && settings.whiteBalance !== 'As Shot') {
+    wire.white_balance = { mode: 'custom', temperature_k: settings.temperature, tint: settings.tint };
+  }
+  return wire;
 }
 
 /** What `hello.methods` lists: every method `dispatch` answers. */
@@ -330,18 +485,87 @@ export class MockHost {
     return 'raw';
   }
 
-  /** The real host's rule: white balance at decode is RAW-only, and lens correction is refused. */
-  private checkDecode(path: string, decode: unknown) {
-    if (!decode || typeof decode !== 'object') return;
-    const d = decode as Record<string, unknown>;
-    for (const k of Object.keys(d)) if (k !== 'raw_mode' && k !== 'white_balance' && !(k === 'lens_correction' && d[k] === false)) throw new HostError('unsupported', `decode.${k} is not supported`);
-    if (d.white_balance && this.kind(path) !== 'raw') throw new HostError('unsupported', 'white balance at decode needs a RAW file');
+  /**
+   * The decode request, validated the way the real host validates it
+   * (`decode_options()`): the same codes and messages for the WP-3I keys, because a mock
+   * that accepts what the host refuses gives `dev:mock`, the Playwright shim and the
+   * agent smoke test a wrong lesson. White balance keeps HEAD's lenient handling — only
+   * the RAW-only rule is enforced here.
+   */
+  private readDecode(path: string, decode: unknown): DecodeRequest {
+    const lens: LensRequest = {
+      correction: false,
+      effects: { distortion: true, tca: true, vignetting: true },
+      opcodes: 'ignore',
+      present: false,
+    };
+    const d = decode && typeof decode === 'object' ? decode as Record<string, unknown> : null;
+    if (!d) return { key: this.decodeKey(null, lens), lens };
+    let profile: CameraProfileRequest | undefined;
+    let color: DecodeRequest['color'];
+    for (const k of Object.keys(d)) {
+      if (k === 'raw_mode' || k === 'white_balance') continue;
+      if (k === 'lens_correction') {
+        if (typeof d[k] !== 'boolean') throw new HostError('bad_request', 'lens_correction must be boolean');
+        lens.correction = d[k] === true;
+        if (lens.correction) lens.present = true;
+      } else if (k === 'lens_effects') {
+        readLensEffects(d[k], lens.effects);
+        lens.present = true;
+      } else if (k === 'lens_selection') {
+        lens.selection = readLensSelection(d[k]);
+        lens.present = true;
+      } else if (k === 'lens_opcodes') {
+        lens.opcodes = readLensOpcodes(d[k]);
+        lens.present = true;
+      } else if (k === 'color_calibration') {
+        color = readColorCalibration(d[k]);
+      } else if (k === 'camera_profile') {
+        profile = readCameraProfile(d[k]);
+      } else if (k === 'input_color_space_override') {
+        readInputColorSpace(d[k]);
+      } else {
+        throw new HostError('unsupported', `decode.${k} is not supported`);
+      }
+    }
+    if (d.white_balance && this.kind(path) !== 'raw')
+      throw new HostError('unsupported', 'white balance at decode needs a RAW file');
+    // §2.3-1: the profile and the file's own opcodes would correct distortion and
+    // vignetting twice, so the host refuses the pair instead of guessing.
+    if (lens.correction && lens.opcodes === 'apply')
+      throw new HostError('bad_request', 'decode.lens_correction and decode.lens_opcodes cannot both be enabled: '
+        + 'the lens profile and the DNG opcodes would correct distortion and vignetting twice');
+    return {
+      key: this.decodeKey(d, lens, profile, color),
+      lens,
+      ...(profile ? { profile } : {}),
+      ...(color ? { color } : {}),
+    };
   }
 
-  private decodeKey(decode: unknown): string {
-    const d = (decode ?? {}) as Record<string, unknown>;
-    const wb = (d.white_balance ?? {}) as Record<string, unknown>;
-    return JSON.stringify([d.raw_mode ?? 'compatible16', wb.mode === 'custom' ? [wb.temperature_k, wb.tint ?? 0] : 'as_shot']);
+  /**
+   * A hole's persisted decode is the sidecar schema, not the flat decode wire, so it is
+   * translated (`pair_decode_wire()`) and then validated exactly like a single frame.
+   */
+  private holeRequest(path: string, settings: unknown): DecodeRequest | null {
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
+    return this.readDecode(path, pairDecodeWire(settings as Record<string, unknown>));
+  }
+
+  /** A decode identity: a request must not alias a frame decoded without it. */
+  private decodeKey(decode: Record<string, unknown> | null, lens: LensRequest,
+    profile?: CameraProfileRequest, color?: DecodeRequest['color']): string {
+    const wb = (decode?.white_balance ?? {}) as Record<string, unknown>;
+    return JSON.stringify([
+      decode?.raw_mode ?? 'compatible16',
+      wb.mode === 'custom' ? [wb.temperature_k, wb.tint ?? 0] : 'as_shot',
+      lens.correction,
+      lens.opcodes,
+      lens.selection ?? null,
+      lens.effects,
+      profile ?? null,
+      color ?? null,
+    ]);
   }
 
   private snapshot(s: Session, params: Record<string, Value>) {
@@ -362,29 +586,180 @@ export class MockHost {
     return active;
   }
 
-  private metadata(path: string) {
+  /**
+   * `metadata` as `probe`/`open`/`redecode` report it. `profile` is always there because
+   * the host has always answered "does this file carry tables of its own?" at probe time;
+   * every other WP-3I block appears only when the request named the field it describes.
+   */
+  private metadata(path: string, request?: DecodeRequest): FileMetadata {
     const h = hash(path);
     const raw = this.kind(path) === 'raw';
+    const model = 'Synthetic ' + (100 + (h % 900));
+    const ownLens = '50mm f/1.8';
     return {
       ...(raw ? { as_shot: { temperature_k: 4800 + (h % 9) * 100, tint: (h % 7) - 3 } } : {}),
       make: 'Mock',
-      model: 'Synthetic ' + (100 + (h % 900)),
-      lens: '50mm f/1.8',
+      model,
+      lens: ownLens,
       iso: [100, 200, 400, 800][h % 4],
       shutter_s: [1 / 60, 1 / 125, 1 / 250][h % 3],
       aperture: [2, 2.8, 4, 5.6][h % 4],
       focal_mm: 50,
+      ...this.decodeEcho(path, model, ownLens, request),
       datetime_original: '2026:09:' + String(10 + (h % 18)).padStart(2, '0') + ' 12:34:56',
       orientation: 1,
     };
   }
 
-  private pairDescription(pair: HalfFramePair) {
+  /**
+   * WP-3I §7.1: the `lens_correction` / `profile` / `lens_opcodes` /
+   * `color_calibration` blocks, in the host's order. `profile` is the probe-time answer
+   * about the file itself; the other three appear only when the request named them, so a
+   * default decode keeps the shape this mock has always sent apart from `profile`.
+   */
+  private decodeEcho(path: string, model: string, ownLens: string, request?: DecodeRequest): Partial<FileMetadata> {
+    return {
+      ...(request?.lens.present ? this.lensCorrectionEcho(model, ownLens, request.lens) : {}),
+      profile: this.profileEcho(path, model, request?.profile),
+      ...(request?.lens.present ? { lens_opcodes: this.opcodeEcho(path, request.lens) } : {}),
+      ...(request?.color ? { color_calibration: this.colorEcho(path, request.color) } : {}),
+    };
+  }
+
+  /**
+   * The synthetic Lensfun face. The mock ships no database, so it pretends every frame
+   * has one profile and matches a manual pick against the frame's own EXIF names (or
+   * that profile name). That is enough for `dev:mock` to show the "manual" marker and
+   * for a wrong manual name to land on the host's refusal path.
+   */
+  private lensCorrectionEcho(model: string, ownLens: string, lens: LensRequest): Pick<FileMetadata, 'lens_correction'> {
+    const requested = lens.selection;
+    let reason = '';
+    if (requested?.camera && requested.camera !== model) reason = 'manually selected camera is not in the lens database';
+    else if (requested && requested.lens !== ownLens && requested.lens !== MOCK_LENS_PROFILE) reason = 'manually selected lens is not in the lens database';
+    const available = reason === '';
+    // §6.3: a switch turned off subtracts that correction; with all three off the
+    // profile stays available and nothing is applied — not an error (§6.3-3).
+    const effectsOff = !lens.effects.distortion && !lens.effects.tca && !lens.effects.vignetting;
+    const applied = lens.correction && available && !effectsOff;
+    return {
+      lens_correction: {
+        available,
+        applied,
+        profile: available ? MOCK_LENS_PROFILE : '',
+        reason,
+        distortion: available && lens.effects.distortion,
+        tca: available && lens.effects.tca,
+        vignetting: available && lens.effects.vignetting,
+        scale: applied && (lens.effects.distortion || lens.effects.tca) ? 1.01 : 1,
+        focus_distance_m: 0,
+        focus_distance_assumed: true,
+        selection: requested ? 'manual' : 'auto',
+        ...(requested ? { requested: {
+          ...(requested.camera ? { camera: requested.camera } : {}),
+          lens: requested.lens,
+          ...(requested.focal_mm ? { focal_mm: requested.focal_mm } : {}),
+          ...(requested.aperture ? { aperture: requested.aperture } : {}),
+        } } : {}),
+      },
+    };
+  }
+
+  /** The DNG inventory is synthetic: a `.dng` stands in as a file with one FixVignetteRadial. */
+  private opcodeEcho(path: string, lens: LensRequest): NonNullable<FileMetadata['lens_opcodes']> {
+    const isDng = this.kind(path) === 'raw' && /\.dng$/i.test(path);
+    const applied = lens.opcodes === 'apply' && isDng;
+    return {
+      requested: lens.opcodes,
+      present: isDng,
+      applied,
+      lists: { '1': 0, '2': 0, '3': isDng ? 1 : 0 },
+      applied_ids: applied ? [3] : [],
+      skipped_optional: [],
+      skipped_unsupported: [],
+      deferred_full_size: false,
+      ...(isDng ? {} : { reason: 'this file is not a DNG; no embedded opcode lists' }),
+    };
+  }
+
+  /**
+   * `metadata.profile` (design §4.2/§7.1). The host answers "what profile tables would
+   * follow the matrix" on every probe, so this block is always present: a `.dng` stands in
+   * as a file with one synthetic profile (the `dev:mock` embedded switch needs something
+   * to offer), while every other input says why it carries none. A `.dcp` request is
+   * reported honestly — the mock has no filesystem, so it cannot read one.
+   */
+  private profileEcho(path: string, model: string, requested?: CameraProfileRequest): NonNullable<FileMetadata['profile']> {
+    const isDng = this.kind(path) === 'raw' && /\.dng$/i.test(path);
+    const file = requested?.source === 'file';
+    const source = requested?.source ?? 'embedded';
+    if (!isDng || file) {
+      return {
+        requested: requested !== undefined,
+        applied: false,
+        source,
+        present: false,
+        ...(requested?.source === 'file' && requested.path ? { path: requested.path } : {}),
+        encoding_ignored_for_2_5d: false,
+        weight_g: 1,
+        white_point_k: 6504,
+        ignored: [],
+        reason: file
+          ? 'the mock host does not read profile files'
+          : 'this file is not a DNG; no embedded camera profile',
+      };
+    }
+    return {
+      requested: requested !== undefined,
+      applied: requested !== undefined,
+      source: 'embedded',
+      present: true,
+      name: MOCK_CAMERA_PROFILE,
+      copyright: 'mock host (desktop/mock-host)',
+      calibration_signature: 'com.mock',
+      unique_camera_model: model,
+      hue_sat_map: { hue: 90, sat: 30, val: 1, encoding: 'linear', interpolated: false },
+      look_table: { hue: 32, sat: 16, val: 1, encoding: 'sRGB' },
+      encoding_ignored_for_2_5d: false,
+      weight_g: 1,
+      white_point_k: 6504,
+      ignored: [],
+    };
+  }
+
+  /** `metadata.color_calibration`: the mock has no dual-illuminant matrices to interpolate. */
+  private colorEcho(path: string, mode: 'decoder' | 'dng-dual'): NonNullable<FileMetadata['color_calibration']> {
+    const isDng = this.kind(path) === 'raw' && /\.dng$/i.test(path);
+    return {
+      requested: mode,
+      available: false,
+      illuminant1_k: 0,
+      illuminant2_k: 0,
+      weight_g: 0,
+      white_point: { temperature_k: 0, tint: 0 },
+      reason: isDng ? 'the mock host has no dual-illuminant calibration' : 'this file is not a DNG; no dual-illuminant calibration',
+    };
+  }
+
+  /**
+   * Per-hole metadata. A hole's persisted decode goes through the same translation and
+   * validation as a single frame (`holeRequest`), so its metadata echo is identical in
+   * shape: `selection`/`requested`, the three sub-switches and the opcode inventory.
+   * `rawPair` is the recipe exactly as the client wrote it: the real host reads the pair
+   * as JSON, so a hole is validated as written rather than as `decodePair()` rounded it.
+   */
+  private pairDescription(pair: HalfFramePair, rawPair?: unknown) {
+    const raw = rawPair && typeof rawPair === 'object' && !Array.isArray(rawPair) ? rawPair as Record<string, unknown> : {};
     const info: PairInfo = {};
     for (const side of ['left', 'right'] as const) {
       const hole = pair[side];
+      const stored = raw[side];
+      const storedDecode = stored && typeof stored === 'object' && !Array.isArray(stored)
+        ? (stored as Record<string, unknown>).decode
+        : undefined;
       if (hole && !this.opts.missing?.(hole.path)) info[side] = { ...this.dims(hole.path), kind: this.kind(hole.path) as 'raw',
-        available: true, metadata: this.metadata(hole.path), ...(hole.autoExposure ? { metered_ev: 0 } : {}) };
+        available: true, metadata: this.metadata(hole.path, this.holeRequest(hole.path, storedDecode ?? hole.decode) ?? undefined),
+        ...(hole.autoExposure ? { metered_ev: 0 } : {}) };
       else info[side] = { width: 0, height: 0, available: false, error: hole ? 'Synthetic missing photograph' : 'Empty hole' };
     }
     const layout = sourcePairLayout(pair, { left: info.left?.available ? info.left : undefined, right: info.right?.available ? info.right : undefined });
@@ -483,17 +858,17 @@ export class MockHost {
         const incoming = (p.params ?? {}) as Record<string, unknown>;
         this.validate(incoming);
         Object.assign(params, incoming);
-        this.checkDecode(path, p.decode);
+        const decode = this.readDecode(path, p.decode);
         const id = 's' + this.next++;
         const { width, height } = this.dims(path);
-        this.sessions.set(id, { id, path, width, height, params, seed: hash(path), decodeKey: this.decodeKey(p.decode), viewPrints: new Map() });
+        this.sessions.set(id, { id, path, width, height, params, seed: hash(path), decodeKey: decode.key, viewPrints: new Map() });
         return {
           result: {
             session: id,
             width,
             height,
             kind: this.kind(path),
-            metadata: this.metadata(path),
+            metadata: this.metadata(path, decode),
             params,
             timings_ms: { decode: 12, open: 3 },
           },
@@ -508,18 +883,18 @@ export class MockHost {
         const incoming = (p.params ?? {}) as Record<string, Value>; this.validate(incoming);
         const params: Record<string, Value> = old ? { ...old.params } : Object.fromEntries(FIELDS.map(f => [f.name, defaultFor(f)]));
         Object.assign(params, incoming, { auto_exposure: false });
-        const { info, layout } = this.pairDescription(pair), id = old?.id ?? 's' + this.next++;
+        const { info, layout } = this.pairDescription(pair, p.pair), id = old?.id ?? 's' + this.next++;
         const s: Session = { id, path, ...layout.size, params, seed: hash(path), decodeKey: '', viewPrints: new Map(), pair, pairInfo: info };
         this.sessions.set(id, s);
         return { result: { session: id, ...layout.size, kind: 'pair', metadata: info.left?.metadata ?? info.right?.metadata ?? {}, pair_info: info, params, timings_ms: { decode: 0, open: 0 } } };
       }
       case 'redecode': {
         const s = this.session(p);
-        this.checkDecode(s.path, p.decode);
+        const decode = this.readDecode(s.path, p.decode);
         s.viewPrints.clear();
-        s.decodeKey = this.decodeKey(p.decode);
+        s.decodeKey = decode.key;
         return {
-          result: { session: s.id, width: s.width, height: s.height, kind: this.kind(s.path), metadata: this.metadata(s.path), params: s.params, timings_ms: { decode: 12, open: 3 } },
+          result: { session: s.id, width: s.width, height: s.height, kind: this.kind(s.path), metadata: this.metadata(s.path, decode), params: s.params, timings_ms: { decode: 12, open: 3 } },
         };
       }
       case 'close':
@@ -719,8 +1094,8 @@ export class MockHost {
         if (!sourcePath || !p.path) throw new HostError('bad_request', 'export needs source_path or session and path');
         if (this.opts.missing?.(sourcePath)) throw new HostError('not_found', `${sourcePath}: no such file`);
         if (!['jpeg', 'png', 'tiff8', 'tiff16'].includes(String(p.format ?? 'tiff16'))) throw new HostError('bad_request', 'unsupported export format');
-        this.checkDecode(sourcePath, p.decode);
-        const editor = s && (p.decode === undefined || this.decodeKey(p.decode) === s.decodeKey) ? s : null;
+        const decode = this.readDecode(sourcePath, p.decode);
+        const editor = s && (p.decode === undefined || decode.key === s.decodeKey) ? s : null;
         if (p.params) {
           this.validate(p.params as Record<string, unknown>);
           if (editor) this.snapshot(editor, p.params as Record<string, Value>);

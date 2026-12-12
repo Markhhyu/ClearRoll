@@ -24,6 +24,10 @@ target_include_directories(spk_host_ai PUBLIC
 add_executable(clearroll-host
     main.cpp
     ai_handlers.cpp
+    camera_profile.cpp
+    color_calibration.cpp
+    decode_wire.cpp
+    dng_opcodes.cpp
     export_handlers.cpp
     local_grade.cpp
     host_context.cpp
@@ -150,6 +154,26 @@ if(BUILD_TESTING)
         target_link_options(spk_host_lens PRIVATE -static)
     endif()
     add_test(NAME spk_host_lens COMMAND spk_host_lens "${CMAKE_CURRENT_BINARY_DIR}/lens-tests")
+    # WP-3I: the DNG opcode subset (WarpRectilinear / FixVignetteRadial), the
+    # .dcp HueSatMap/LookTable reader, and manual lens selection with its
+    # independent sub-switches. All fixtures are synthesized here, so the test
+    # needs no camera samples.
+    add_executable(spk_host_dng_opcodes ../tests/host_dng_opcodes.cpp
+        camera_profile.cpp color_calibration.cpp decode_wire.cpp dng_opcodes.cpp lens_correction.cpp
+        lens_db.cpp platform.cpp white_balance.cpp ../src/core/json.cpp)
+    target_compile_features(spk_host_dng_opcodes PRIVATE cxx_std_20)
+    target_include_directories(spk_host_dng_opcodes PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src" "${CMAKE_CURRENT_SOURCE_DIR}/../src/core")
+    # color_calibration.cpp consumes the engine's DNG maths (spk_image_io) and
+    # white_balance.cpp opens LibRaw for its multiplier helpers.
+    target_link_libraries(spk_host_dng_opcodes PRIVATE spk_lens spk_image_io spk_libraw)
+    if(WIN32)
+        target_link_libraries(spk_host_dng_opcodes PRIVATE shell32)
+    endif()
+    if(MINGW AND SPEKTRALAB_STATIC_RUNTIME)
+        target_link_options(spk_host_dng_opcodes PRIVATE -static)
+    endif()
+    add_test(NAME spk_host_dng_opcodes COMMAND spk_host_dng_opcodes "${CMAKE_CURRENT_BINARY_DIR}/dng-opcode-tests")
     # The instant-print card is header-only so its geometry and pixel copy can
     # be exercised without the engine, LibRaw, Vulkan or ONNX.
     add_executable(spk_host_instant_frame ../tests/host_instant_frame.cpp)
@@ -192,7 +216,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME spk_host_export_pipeline COMMAND spk_host_export_pipeline "${CMAKE_CURRENT_BINARY_DIR}/export-pipeline-tests")
     add_executable(spk_host_inputs ../tests/host_inputs.cpp image_io.cpp input_formats.cpp lens_correction.cpp lens_db.cpp platform.cpp
-        stb_impl.cpp tiff_ifd.cpp white_balance.cpp)
+        camera_profile.cpp color_calibration.cpp dng_opcodes.cpp stb_impl.cpp tiff_ifd.cpp white_balance.cpp)
     target_compile_features(spk_host_inputs PRIVATE cxx_std_20)
     target_include_directories(spk_host_inputs PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../src"
         "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
@@ -293,7 +317,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME spk_host_pair_source COMMAND spk_host_pair_source)
     add_executable(spk_host_codecs ../tests/host_codecs.cpp output.cpp output_codecs.cpp platform.cpp stb_impl.cpp
-        image_io.cpp input_formats.cpp lens_correction.cpp lens_db.cpp tiff_ifd.cpp white_balance.cpp)
+        image_io.cpp input_formats.cpp lens_correction.cpp lens_db.cpp camera_profile.cpp color_calibration.cpp
+        dng_opcodes.cpp tiff_ifd.cpp white_balance.cpp)
     target_compile_features(spk_host_codecs PRIVATE cxx_std_20)
     target_include_directories(spk_host_codecs PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")

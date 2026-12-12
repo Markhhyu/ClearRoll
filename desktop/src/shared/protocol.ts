@@ -236,7 +236,37 @@ export interface ParamsSchema {
 }
 
 export interface FileMetadata {
-  lens_correction?: { available: boolean; applied: boolean; profile?: string; reason?: string; distortion: boolean; tca: boolean; vignetting: boolean; scale: number };
+  lens_correction?: {
+    available: boolean;
+    applied: boolean;
+    profile?: string;
+    reason?: string;
+    distortion: boolean;
+    tca: boolean;
+    vignetting: boolean;
+    scale: number;
+    focus_distance_m?: number;
+    focus_distance_assumed?: boolean;
+    /** WP-3I: how the profile was chosen — the EXIF match or `decode.lensSelection`. */
+    selection?: 'auto' | 'manual';
+    /** WP-3I: the manual request the host honoured, echoed for the panel. */
+    requested?: { camera?: string; lens: string; focal_mm?: number; aperture?: number };
+  };
+  /**
+   * WP-3I: what the host did with the camera profile (`.dcp` or a DNG's own
+   * profile tables). Absent on a host that predates the capability; treat a
+   * missing block as "not enabled".
+   */
+  profile?: CameraProfileMetadata;
+  /** WP-3I: the DNG OpcodeList1/2/3 inventory and what was applied. */
+  lens_opcodes?: LensOpcodesMetadata;
+  /**
+   * WP-3I: DNG dual-illuminant colour calibration. Absent when the host does
+   * not implement `decode.colorCalibration`; `available` is false for a file
+   * that cannot be interpolated (no second ColorMatrix, or an unknown
+   * CalibrationIlluminant2).
+   */
+  color_calibration?: ColorCalibrationMetadata;
   make?: string;
   model?: string;
   lens?: string;
@@ -251,6 +281,72 @@ export interface FileMetadata {
   orientation?: number;
   /** The camera's white balance (R2): RAW only. */
   as_shot?: { temperature_k: number; tint: number };
+}
+
+/** `metadata.profile` (HOST-PROTOCOL.md, WP-3I §4.2/§7.1). */
+export type ProfileEncoding = 'linear' | 'sRGB' | 'unsupported';
+export interface ProfileTableMetadata {
+  hue: number;
+  sat: number;
+  val: number;
+  encoding: ProfileEncoding;
+}
+export interface CameraProfileMetadata {
+  requested: boolean;
+  applied: boolean;
+  source: 'embedded' | 'file';
+  present: boolean;
+  path?: string;
+  name?: string;
+  copyright?: string;
+  calibration_signature?: string;
+  unique_camera_model?: string;
+  hue_sat_map?: ProfileTableMetadata & { interpolated: boolean };
+  look_table?: ProfileTableMetadata;
+  encoding_ignored_for_2_5d: boolean;
+  weight_g: number;
+  white_point_k: number;
+  ignored: string[];
+  reason?: string;
+}
+
+/** `metadata.lens_opcodes` (WP-3I §5.6/§7.1). */
+export interface LensOpcodesMetadata {
+  requested: 'ignore' | 'apply';
+  present: boolean;
+  applied: boolean;
+  lists: { '1': number; '2': number; '3': number };
+  applied_ids: number[];
+  skipped_optional: number[];
+  skipped_unsupported: number[];
+  unsupported_names?: string[];
+  deferred_full_size: boolean;
+  reason?: string;
+}
+
+/** `metadata.color_calibration` (WP-3I §3/§7.1). */
+export interface ColorCalibrationMetadata {
+  requested: 'decoder' | 'dng-dual';
+  available: boolean;
+  illuminant1_k: number;
+  illuminant2_k: number;
+  weight_g: number;
+  white_point: { temperature_k: number; tint: number };
+  reason?: string;
+  /**
+   * Read-only measurement interface, present **only** when `color_calibration:
+   * "dng-dual"` was applied to this frame. Row-major 3×3 (`[r0c0, r0c1, r0c2,
+   * r1c0, …]`): the decoder matrix that produced the pixels (M_old, taken from
+   * `RawMetadata::camera_to_output`).
+   */
+  camera_to_output?: number[];
+  /**
+   * Only with `camera_to_output`: row-major 3×3 of the gain this decode actually
+   * applied, G = M_new · M_old⁻¹ (same convention as `camera_to_output`).
+   */
+  gain?: number[];
+  /** Only when the matrices are present; names where M_old came from. */
+  matrices_from?: 'camera_to_output';
 }
 
 export interface ProbeResult {

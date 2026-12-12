@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, ToggleRow, signed } from '../../../controls/controls';
 import { isChinese, t } from '../../../i18n';
-import { hostMessage } from '../../../i18n/hostMessages';
 import {
   cameraParams,
   cameraExposureBaseline,
@@ -65,6 +64,8 @@ import {
 } from '@shared/whiteBalance';
 import { CurveEditor } from '../../CurveEditor';
 import { LatitudeSection } from '../../LatitudeSection';
+import { CalibrationRows } from './CalibrationRows';
+import { LensCorrectionRows } from './LensCorrectionRows';
 import { unsupportedReason } from '../../gate';
 import { type PlacementSide, placementMessage } from '@shared/latitude';
 import { INPUT_COLOR_SPACE_OVERRIDES, type InputColorSpaceOverride, type InputProfileInfo } from '@shared/protocol';
@@ -89,8 +90,6 @@ function CameraSection() {
   const slice = useSession(useShallow((s) => ({
     pair: s.pair,
     pairLayer: s.pairLayer,
-    pairInfo: s.pairInfo,
-    metadata: s.metadata,
     params: s.sidecar.params,
     decode: s.sidecar.decode,
     geometry: s.sidecar.geometry,
@@ -112,10 +111,6 @@ function CameraSection() {
   // Keep the track fixed while ordinary values move. Expand only for an
   // existing exposure outside the normal range; the baseline itself moves.
   const span = Math.max(hole ? 5 : 8, Math.ceil(Math.abs(total ?? 0)));
-  const lens = (focus ? slice.pairInfo?.[focus]?.metadata : slice.metadata)?.lens_correction;
-  const lensReady = lens?.available === true && !!slice.helloMethods?.includes(slice.pair ? 'update_pair' : 'redecode') && !slice.batchExporting;
-  const lensReason = lens?.reason ? hostMessage(lens.reason) : t('negativeTab.noMatchingLensProfileIsAvailableFor');
-  const lensParts = lens ? [lens.distortion && t('negativeTab.distortion'), lens.tca && t('negativeTab.colourFringing'), lens.vignetting && t('negativeTab.vignetting')].filter(Boolean).join(' · ') : '';
   const wb = useWhiteBalance();
   const options: { value: AEMethod; label: string; disabled?: boolean }[] = [
     { value: 'custom', label: t('meteringCustom'), disabled: baseline === null },
@@ -213,7 +208,8 @@ function CameraSection() {
       <button className="pill" disabled={!pickerReady} onClick={startNeutralPick} aria-pressed={tool === 'neutral'} data-testid="pick-neutral">
         {tool === 'neutral' ? t('negativeTab.cancelNeutralPicker') : t('negativeTab.pickNeutralWhiteBalance')}
       </button>
-      <ToggleRow label={t('cameraLensCorrection')} on={selectedDecode(state).lensCorrection} onChange={(v) => setDecode((d) => ({ ...d, lensCorrection: v }))} disabled={!lensReady} reason={!lensReady ? lensReason : undefined} testId="lens-correction" />
+      <LensCorrectionRows />
+      <CalibrationRows />
       <PillMenu
         label={t('negativeTab.cameraSsf')}
         value={p.cameraSsfProfile}
@@ -240,7 +236,6 @@ function CameraSection() {
           )}
         </>
       )}
-      <p className="caption" data-testid="lens-profile">{lensReady ? `${lens?.profile ?? ''}${lensParts ? ` · ${lensParts}` : ''}` : lensReason}</p>
     </Section>
   );
 }

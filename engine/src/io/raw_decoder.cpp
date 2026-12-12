@@ -144,6 +144,50 @@ bool legacy_pack_requested() {
     return value && value[0] == '1' && value[1] == '\0';
 }
 
+// LibRaw only keeps one OpcodeList payload per stage, capped at 4 MiB
+// (`metadata/tiff.cpp`), and frees the pointer with the LibRaw instance; the
+// bytes are copied here before the decoder is released.
+void capture_opcode_list(const libraw_dng_rawopcode_t& opcode, std::vector<std::uint8_t>& out) {
+    out.clear();
+    if (!opcode.data || opcode.len == 0) return;
+    const auto* bytes = static_cast<const std::uint8_t*>(opcode.data);
+    out.assign(bytes, bytes + opcode.len);
+}
+
+void capture_dng_calibration(const libraw_colordata_t& color, RawMetadata& metadata) {
+    for (unsigned i = 0; i < 2; ++i) {
+        const libraw_dng_color_t& source = color.dng_color[i];
+        RawDngCalibration& target = metadata.dng_calibration[i];
+        // 0xffff is LibRaw's "tag was not parsed" sentinel; DNG's own unknown
+        // illuminant is 0, and both mean "not interpolatable".
+        target.illuminant = source.illuminant == 0xffff ? 0 : source.illuminant;
+        target.has_color_matrix = detail::dng_floats_present(&source.colormatrix[0][0], 12);
+        target.has_forward_matrix = detail::dng_floats_present(&source.forwardmatrix[0][0], 12);
+        target.has_camera_calibration = detail::dng_floats_present(&source.calibration[0][0], 16);
+        // DNG's optional companions default to "absent": CameraCalibration is
+        // the identity when tag 50723/50724 is missing, ForwardMatrix is none.
+        // LibRaw leaves a missing tag as zeros, so copy only what was parsed
+        // and keep `RawDngCalibration`'s identity default for the rest; copying
+        // the zero array would turn a legal DNG *without* CameraCalibration1/2
+        // into a non-identity calibration and block `dng-dual` (verify V-1).
+        for (unsigned row = 0; row < 3; ++row) {
+            for (unsigned col = 0; col < 3; ++col) {
+                target.camera_from_xyz[row * 3 + col] = source.colormatrix[row][col];
+                if (target.has_forward_matrix)
+                    target.xyz_from_camera[row * 3 + col] = source.forwardmatrix[row][col];
+                if (target.has_camera_calibration)
+                    target.camera_calibration[row * 3 + col] = source.calibration[row][col];
+            }
+        }
+    }
+    metadata.dng_has_dual_calibration = metadata.dng_calibration[0].has_color_matrix &&
+                                        metadata.dng_calibration[1].has_color_matrix;
+    for (unsigned c = 0; c < 4; ++c)
+        metadata.dng_analog_balance[c] = color.dng_levels.analogbalance[c];
+    for (unsigned stage = 0; stage < 3; ++stage)
+        capture_opcode_list(color.dng_levels.rawopcodes[stage], metadata.dng_opcode_lists[stage]);
+}
+
 bool capture_source_metadata(const LibRaw& raw, RawMetadata& metadata,
                              std::string& error) {
     const auto& data = raw.imgdata;
@@ -183,6 +227,7 @@ bool capture_source_metadata(const LibRaw& raw, RawMetadata& metadata,
     for (unsigned row = 0; row < 3; ++row)
         for (unsigned col = 0; col < 3; ++col)
             metadata.camera_from_xyz[row * 3 + col] = color.cam_xyz[row][col];
+    capture_dng_calibration(color, metadata);
     metadata.as_shot_wb_applied = color.as_shot_wb_applied != 0;
     metadata.black = color.black;
     metadata.white_level = color.maximum;
@@ -410,6 +455,18 @@ protected:
 }  // namespace
 
 namespace detail {
+
+bool dng_floats_present(const float* values, std::size_t count) noexcept {
+    for (std::size_t i = 0; i < count; ++i) {
+        // NaN is present, not absent (review finding R-6): a broken
+        // calibration must reach DualIlluminant::validate() as
+        // non_finite_matrix instead of degrading the file to single_illuminant.
+        if (std::isnan(values[i])) return true;
+        // Also catches +/-Inf and any ordinary non-zero value.
+        if (values[i] != 0.0f) return true;
+    }
+    return false;
+}
 
 namespace {
 

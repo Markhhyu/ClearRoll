@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <filesystem>
 #include <limits>
 #include <map>
@@ -31,6 +32,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dbghelp.h>
 #endif
 
 #include "cancel_queue.hpp"
@@ -752,6 +754,7 @@ bool g_queue_closed = false;
 // Staying alive would answer every request with the same engine_error until the
 // user restarted the engine by hand.
 constexpr int kExitDeviceLost = 3;
+constexpr int kExitTerminate = 5;
 
 [[noreturn]] void exit_device_lost() {
     const char* diagnosis = spk_last_error(g.engine);
@@ -766,6 +769,95 @@ constexpr int kExitDeviceLost = 3;
 void exit_if_device_lost() {
     if (g.engine && spk_device_lost(g.engine)) exit_device_lost();
 }
+
+// --- fatal-error reporting -----------------------------------------------------
+// A process that dies without a word is indistinguishable from "the host closed
+// the pipe" for a client: the desktop supervises this sidecar, and the Python
+// harnesses read stdout and classify a short read as EOF. Report the exception
+// code and faulting address (Windows) and the active C++ exception on stderr
+// before the process dies, so a death leaves evidence instead of a bare EOF.
+// The existing exit codes stay distinct: 0/2/3 unchanged; a terminate is 5.
+// A hardware fault keeps the OS/WER handling (EXCEPTION_CONTINUE_SEARCH), so a
+// configured crash dump still lands; the exit code is the exception code.
+[[noreturn]] void report_terminate() {
+    std::string message = "no active exception";
+    if (const std::exception_ptr active = std::current_exception()) {
+        try {
+            std::rethrow_exception(active);
+        } catch (const std::exception& e) {
+            message = e.what();
+        } catch (...) {
+            message = "non-standard exception";
+        }
+    }
+    std::fprintf(stderr, "clearroll-host fatal: std::terminate (%s); exiting\n", message.c_str());
+    std::fflush(stderr);
+    std::fflush(stdout);
+    std::_Exit(kExitTerminate);
+}
+
+#ifdef _WIN32
+// Best-effort minidump entry for the next occurrence: only when the caller asks
+// for one (CLEARROLL_HOST_CRASH_DUMP_DIR), so a crash loop cannot fill a disk.
+// dbghelp is loaded at crash time instead of being imported: the desktop
+// package's DLL allow-list (build-windows.ps1) admits only system DLLs, and a
+// static import would put dbghelp.dll in the import table of every launch.
+void write_crash_dump(EXCEPTION_POINTERS* info) {
+    wchar_t directory[1024] = {};
+    const DWORD length =
+        GetEnvironmentVariableW(L"CLEARROLL_HOST_CRASH_DUMP_DIR", directory, 1024);
+    if (length == 0 || length >= 1024) return;
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    wchar_t path[1400] = {};
+    _snwprintf(path, 1400,
+               L"%ls\\clearroll-host-%lu-%04u%02u%02u-%02u%02u%02u.dmp", directory,
+               GetCurrentProcessId(), now.wYear, now.wMonth, now.wDay, now.wHour,
+               now.wMinute, now.wSecond);
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    using mini_dump_write_dump = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE,
+                                                PMINIDUMP_EXCEPTION_INFORMATION,
+                                                PMINIDUMP_USER_STREAM_INFORMATION,
+                                                PMINIDUMP_CALLBACK_INFORMATION);
+    HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll");
+    if (!dbghelp) {
+        CloseHandle(file);
+        return;
+    }
+    const auto write_dump = reinterpret_cast<mini_dump_write_dump>(
+        reinterpret_cast<void*>(GetProcAddress(dbghelp, "MiniDumpWriteDump")));
+    if (!write_dump) {
+        FreeLibrary(dbghelp);
+        CloseHandle(file);
+        return;
+    }
+    MINIDUMP_EXCEPTION_INFORMATION exception{};
+    exception.ThreadId = GetCurrentThreadId();
+    exception.ExceptionPointers = info;
+    exception.ClientPointers = FALSE;
+    write_dump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal,
+               info ? &exception : nullptr, nullptr, nullptr);
+    FreeLibrary(dbghelp);
+    CloseHandle(file);
+}
+
+LONG WINAPI report_unhandled_exception(EXCEPTION_POINTERS* info) {
+    const unsigned long code =
+        info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0ul;
+    const void* address = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionAddress
+                                                        : nullptr;
+    std::fprintf(stderr,
+                 "clearroll-host fatal: unhandled exception 0x%08lx at %p; "
+                 "handing to the system crash handler\n",
+                 code, address);
+    std::fflush(stderr);
+    std::fflush(stdout);
+    write_crash_dump(info);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
 
 void dispatch_error(uint32_t id, std::exception_ptr ep) {
     try {
@@ -976,6 +1068,11 @@ void usage() {
 int main(int argc, char** argv) {
     using namespace spkhost::app;
     set_binary_stdio();
+    // WP-3I t16: make a fatal death diagnosable (see report_terminate()).
+    std::set_terminate(report_terminate);
+#ifdef _WIN32
+    SetUnhandledExceptionFilter(report_unhandled_exception);
+#endif
     const std::vector<std::string> args = utf8_args(argc, argv);
 #ifdef SPK_LAYER2_SPIKE
     if (args.size() == 3 && args[1] == "--layer2-spike")
