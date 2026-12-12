@@ -201,6 +201,13 @@ node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo
 - 通过测试桥读取 `getState().settings.hdrPreview` 查看本机选择，读取 `getState().hdrPreviewActive` 查看当前实际显示状态。普通构建也可保留偏好，实际显示状态始终为假。
 - 在 `desktop` 中分别以 `VITE_CLEARROLL_HDR_PREVIEW=0` 和 `1` 启动独立的 Playwright 开发服务器，复跑 `tests/e2e/preview-controls.spec.ts` 与 `tests/e2e/toolbar-feedback.spec.ts`。模拟宿主仅验证控件、偏好与布局，实际高光需在真机测量。
 
+### WP-3J② HDR 预览裁切警示
+
+1. 在 `desktop` 下运行 `npx playwright test tests/e2e/darkroom-review.spec.ts`。其中 WebGPU 用例向画布传入固定的 16 位纹理，直接检查警示颜色，无需 HDR 显示器。
+2. 按上节启用实验 HDR 预览，打开 PV2 照片，确认菜单显示 HDR。提高曝光并按 `J`，超过参考白但仍有层次的高光应保留。再次按 `J` 应关闭警示。
+3. 只要有一个通道达到 HDR 预览上限（4 倍参考白，对应半幅编码的 59794），就显示红色。59793 不触发高光警示。通道为零时显示蓝色，同一像素同时触及两端时显示品红色。
+4. 切回 SDR，普通预览仍按 65535 判断高光裁切。此规则只针对画布上的预览纹理，直方图和导出沿用各自的处理流程。
+
 ### WP-2C-4 Linux 的 WebKitGTK 画布验证
 
 在 Ubuntu 24.04 安装桌面 CI 的 `TAURI_APT` 依赖以及 `xvfb xauth weston dbus-daemon python3-gi-cairo gir1.2-webkit2-4.1`。在 `desktop` 下执行 `npm ci`，再运行以下命令。

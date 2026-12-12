@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { GpuCanvasContextLike } from '../../src/canvas/webgpuTypes';
 
 test('Lights Out cycles without moving zoom focus or changing the frame', async ({ page }) => {
   await page.goto('/?open=');
@@ -87,4 +88,76 @@ test('clipping warnings change the presented canvas and stay out of typing', asy
   await expect(page.locator('#review-typing-test')).toHaveValue('lj');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('editor')).toHaveAttribute('data-review-lights', 'on');
+});
+
+// The layout suite normally runs with WebGPU disabled by Chromium's
+// software adapter policy. Opt in only for this local shader fixture.
+const gpuTest = test.extend({
+  launchOptions: async ({ launchOptions }, provide) => {
+    await provide({ ...launchOptions, args: [...(launchOptions.args ?? []), '--enable-unsafe-webgpu'] });
+  },
+});
+
+gpuTest('WebGPU J warnings follow the packed HDR ceiling and keep SDR endpoints', async ({ page }) => {
+  await page.goto('/');
+  const samples = await page.evaluate(async () => {
+    if (!globalThis.navigator.gpu) throw new Error('WebGPU is required');
+    const load = (path: string) => import(path);
+    const { WebGPURenderer } = await load('/src/canvas/webgpuRenderer.ts');
+    const { GEOMETRY_DEFAULT } = await load('/src/shared/geometry.ts');
+    const { ADJUSTMENTS_DEFAULT } = await load('/src/shared/adjustments.ts');
+    const canvas = document.createElement('canvas');
+    canvas.width = 8;
+    canvas.height = 1;
+    const renderer = await WebGPURenderer.create(canvas);
+    if (!renderer) throw new Error('Missing WebGPU adapter');
+    renderer.setHdr(true);
+    if (renderer.hdrMode !== 'extended') {
+      renderer.destroy();
+      throw new Error('Missing extended WebGPU canvas');
+    }
+    const context = canvas.getContext('webgpu') as GpuCanvasContextLike | null;
+    const device = context?.getConfiguration?.()?.device;
+    if (!device) throw new Error('Missing configured WebGPU device');
+    const { GPU_TEXTURE_USAGE } = await load('/src/canvas/webgpuTypes.ts');
+    const size = { width: 8, height: 1 };
+    const texture = device.createTexture({
+      size, format: 'rgba16uint', usage: GPU_TEXTURE_USAGE.COPY_DST | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
+    });
+    // Inject the final draft codes to test the production sampler and warning
+    // overlay independently of exposure, gamut mapping and the monitor.
+    // 59794 = round(sRGB(4) * 65535 / 2). One code below must remain white.
+    const codes = new Uint16Array([
+      32768, 32768, 32768, 65535, 40000, 40000, 40000, 65535,
+      59793, 59793, 59793, 65535, 59794, 40000, 40000, 65535,
+      40000, 0, 40000, 65535, 40000, 0, 59794, 65535,
+      1, 1, 1, 65535, 65535, 65535, 65535, 65535,
+    ]);
+    device.queue.writeTexture({ texture }, codes, { bytesPerRow: 64 }, { ...size, depthOrArrayLayers: 1 });
+    const ctx = new OffscreenCanvas(8, 1).getContext('2d')!;
+    const sample = (extended: boolean, clippingWarnings: boolean) => {
+      const ok = renderer.drawLinearPreview({
+        viewport: size, outSize: size, sourceSize: size, offset: { x: 0, y: 0 },
+        display: GEOMETRY_DEFAULT, editingCrop: null, compare: 0, split: 0.5,
+        surround: 0, adjustments: ADJUSTMENTS_DEFAULT, clippingWarnings,
+      }, { texture, display: 'srgb', extended, encode() {} }, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT);
+      if (!ok) throw new Error('Draft refused');
+      ctx.drawImage(canvas, 0, 0);
+      const bytes = ctx.getImageData(0, 0, 8, 1).data;
+      return Array.from({ length: 8 }, (_, i) => Array.from(bytes.slice(4 * i, 4 * i + 3)));
+    };
+    try {
+      return { plain: sample(true, false), hdr: sample(true, true), sdr: sample(false, true) };
+    } finally {
+      texture.destroy();
+      renderer.destroy();
+    }
+  });
+  const { plain, hdr, sdr } = samples;
+  const white = [255, 255, 255], red = [255, 61, 41], blue = [31, 115, 255], magenta = [237, 56, 219];
+  expect(plain[3]).toEqual(white);
+  expect(hdr).toEqual([white, white, white, red, blue, magenta, [0, 0, 0], red]);
+  expect(sdr[7]).toEqual(red);
+  expect(sdr[4]).toEqual(blue);
+  expect(sdr[3]).not.toEqual(red);
 });
