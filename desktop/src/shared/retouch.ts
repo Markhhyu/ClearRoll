@@ -8,14 +8,14 @@
 import { outputPoint, sourcePoint, type Geometry, type Point, type Size } from './geometry.ts';
 import { clamp } from './params.ts';
 
-export type RetouchMode = 'fast' | 'smart' | 'clone';
+export type RetouchMode = 'fast' | 'smart' | 'clone' | 'heal';
 
 function retouchMode(raw: unknown): RetouchMode {
-  return raw === 'smart' || raw === 'clone' ? raw : 'fast';
+  return raw === 'smart' || raw === 'clone' || raw === 'heal' ? raw : 'fast';
 }
 
 export function isSampledRetouch(mode: RetouchMode): boolean {
-  return mode === 'clone';
+  return mode === 'clone' || mode === 'heal';
 }
 
 function sourcePointTuple(raw: unknown): [number, number] | undefined {

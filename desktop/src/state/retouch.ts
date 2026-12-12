@@ -17,6 +17,7 @@ export interface RetouchDraft {
   mode: RetouchMode;
   source?: [number, number] | undefined;
   pickSource?: boolean | undefined;
+  spotPreview?: boolean | undefined;
   radius: number;
   feather: number;
   erase: boolean;
@@ -103,7 +104,7 @@ export function createRetouchActions(deps: RetouchDeps) {
     } else if (s.retouchActive) {
       deps.set({
         retouchActive: false,
-        retouchDraft: { ...s.retouchDraft, pickSource: false },
+        retouchDraft: { ...s.retouchDraft, pickSource: false, spotPreview: false },
         retouchError: null,
       });
       if (!s.sidecar.noFilm) {

@@ -177,7 +177,7 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
         const bool sampled = op.source.has_value();
         const auto version = s.bayer_process_version.value_or(s.process_version);
         std::string model_id = sampled
-            ? "clone-v1|pv:" + std::to_string(static_cast<int>(version))
+            ? op.mode + "-v1|pv:" + std::to_string(static_cast<int>(version))
             : rt.task_model_path(op.mode == "smart" ? "inpaint-smart" : "inpaint-fast");
         if (op.protect_subject) {
             model_id += "|seg:" + rt.task_model_path("subject-segmentation");
@@ -198,7 +198,7 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
         if (!spkhost::evaluate_retouch_op(op, cache_source, decode_fp, s.width, s.height,
                                           chain_hash, model_id, disk_cache,
                                           sampled ? read_sample : RetouchRoiReader(read_roi),
-                                          inpainter, subject_reader, outcome, error)) {
+                                          inpainter, subject_reader, outcome, error, &host.running_cancelled)) {
             host.check_cancelled();
             throw HostError{"engine_error", error};
         }
@@ -210,6 +210,7 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
         patches.push_back(std::move(outcome.patch));
     }
 
+    host.check_cancelled();
     if (!spk::view::set_retouch_patches(s.handle, patches, error)) {
         throw HostError{"engine_error", error};
     }

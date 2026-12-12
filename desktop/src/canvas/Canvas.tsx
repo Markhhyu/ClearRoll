@@ -7,7 +7,7 @@
 // *native* pixels per device pixel, so "100 %" is the frame's own pixels
 // whatever tier is on the canvas (§7.3: zoom selects no tier).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import { importFolderDialog, openFilesDialog } from '../windows/actions';
 import {
@@ -193,6 +193,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const pair = useSession((s) => s.pair), pairLayer = useSession((s) => s.pairLayer), pairPlacing = useSession((s) => s.pairPlacing), pairInfo = useSession((s) => s.pairInfo);
   const pairGates = showingOriginal && pair ? pairRects(pair) : pairCanvasRects();
   const effectiveNoFilm = !pair && gate.noFilm && (noFilm || retouchActive);
+  const spotPreview = useSession((s) => !!s.retouchDraft.spotPreview);
+  const spotFilterId = 'retouch-spots-' + useId();
   const framing = cropping && geometryInNegative(params, gate, effectiveNoFilm);
   const filmCanvas = !originalFallback && !cropping && !showingOriginal && !!sourceGeometryFor(params, geometry, gate, effectiveNoFilm);
   const canvasGeometry = useMemo(
@@ -918,6 +920,11 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const textureLimited = maxTextureSize !== null && layout && !view.fit && !cropping && view.zoom >= 1
     && Math.max(layout.out.width, layout.out.height) > maxTextureSize;
 
+  const showSpots = spotPreview && retouchActive && !pair && !originalFallback && !showingOriginal && !comparing
+    && !batch && !exportOpen && tool === 'select';
+  const previewBlur = mtfBlurCss > 0.01 ? 'blur(' + mtfBlurCss.toFixed(3) + 'px)' : '';
+  const previewFilter = [previewBlur, showSpots ? 'url(#' + spotFilterId + ')' : ''].filter(Boolean).join(' ');
+
   const picture = (
     <div
       ref={wrap}
@@ -938,10 +945,27 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       }}
       data-testid="canvas"
     >
+      {showSpots && (
+        <svg aria-hidden="true" width="0" height="0" style={{ position: 'absolute' }}>
+          <defs>
+            <filter id={spotFilterId} colorInterpolationFilters="sRGB">
+              <feColorMatrix type="saturate" values="0" result="gray" />
+              <feGaussianBlur in="gray" stdDeviation="4" edgeMode="duplicate" result="smooth" />
+              <feBlend in="gray" in2="smooth" mode="difference" />
+              <feComponentTransfer>
+                <feFuncR type="linear" slope="6" intercept="0.1" />
+                <feFuncG type="linear" slope="6" intercept="0.1" />
+                <feFuncB type="linear" slope="6" intercept="0.1" />
+              </feComponentTransfer>
+              <feComposite in2="SourceAlpha" operator="in" />
+            </filter>
+          </defs>
+        </svg>
+      )}
       <canvas
         ref={canvas}
         className="canvas-gl"
-        style={mtfBlurCss > 0.01 ? { filter: `blur(${mtfBlurCss.toFixed(3)}px)` } : undefined}
+        style={previewFilter ? { filter: previewFilter } : undefined}
       />
       {layout?.card && (() => {
         const card = layout.card;

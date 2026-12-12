@@ -153,6 +153,56 @@ void test_clone_sampling(const std::filesystem::path& tmp_root) {
             "moving the donor invalidates the cache key");
 }
 
+void test_poisson_healing() {
+    spkhost::RetouchOp op;
+    op.id = "heal-gradient";
+    op.mode = "heal";
+    op.source.emplace(0.25, 0.5);
+    op.strokes.push_back({{{0.75, 0.5}}, 0.12, false});
+    constexpr uint32_t edge = 128;
+    const auto target = [](int x, int y) {
+        return 1.5f + 0.004f * float(x - 96) + 0.002f * float(y - 64);
+    };
+    const spkhost::RetouchRoiReader reader = [&](uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                                                 std::vector<float>& rgb, std::string&) {
+        rgb.resize(size_t(w) * h * 3u);
+        for (uint32_t row = 0; row < h; ++row) {
+            for (uint32_t col = 0; col < w; ++col) {
+                const int px = int(x + col), py = int(y + row);
+                const float detail = px == 32 && py == 64 ? 0.35f : 0.0f;
+                const float value = px < 64 ? 0.25f - 0.003f * float(py - 64) + detail : target(px, py);
+                const size_t i = (size_t(row) * w + col) * 3u;
+                rgb[i] = value;
+                rgb[i + 1] = -value;
+                rgb[i + 2] = 0.5f * value;
+            }
+        }
+        return true;
+    };
+
+    spkhost::RetouchEvalOutcome result;
+    std::string error;
+    std::atomic<bool> cancelled{false};
+    auto run = [&] {
+        return spkhost::evaluate_retouch_op(op, "art", 1, edge, edge, "", "heal-v1",
+                                          nullptr, reader, {}, {}, result, error, &cancelled);
+    };
+    require(run() && result.backend_used == "heal-poisson", "healing works without an inpainter");
+    const auto& patch = result.patch;
+    const auto pixel = [&](uint32_t x, uint32_t y, size_t c) {
+        return patch.rgba[(size_t(y - patch.y) * patch.w + x - patch.x) * 4u + c];
+    };
+    require(pixel(96, 64, 3) == 1.0f && pixel(96, 65, 3) == 1.0f, "test points are inside the painted core");
+    require(std::abs(pixel(96, 64, 0) - (target(96, 64) + 0.35f)) < 0.002f,
+            "Poisson healing transfers donor detail onto the destination's HDR tone");
+    require(std::abs(pixel(96, 65, 0) - target(96, 65)) < 0.002f &&
+            std::abs(pixel(96, 65, 1) + target(96, 65)) < 0.002f,
+            "the destination's gradient and signed values are preserved");
+    require(patch.rgba[3] == 0.0f, "the exterior remains untouched");
+    cancelled = true;
+    require(!run(), "healing honors cancellation");
+}
+
 void test_parse_validation() {
     spk::Json good;
     std::string err;
@@ -308,6 +358,7 @@ int main(int argc, char** argv) {
         test_cache_and_evaluation(tmp);
         test_parse_validation();
         test_clone_sampling(tmp);
+        test_poisson_healing();
         test_scaled_disk_cache(tmp);
         test_protect_subject_degraded_skips_cache(tmp);
         std::cout << "host_retouch tests passed\n";

@@ -2083,6 +2083,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
       erase: RETOUCH_DRAFT_DEFAULT.erase,
       source: undefined,
       pickSource: false,
+      spotPreview: false,
     },
     retouchBusy: false,
     retouchProgress: null,
