@@ -40,6 +40,8 @@ struct Printer {
     InterpTables curves;
     Mat3 to_rgb;
     Params params;
+    Vec lut;
+    size_t side = 0;
 
     Printer(const std::string& res, const Colour& colour, const Blob& blob,
             const std::string& film, const std::string& paper) {
@@ -50,8 +52,7 @@ struct Printer {
         require(filters.at(paper).at(params.enlarger.illuminant).at(film).items().size() == 3,
                 "missing neutral filter pack");
         // The engine balances its enlarger using a stock-specific midgrey probe.
-        Vec sensitivity, lut;
-        size_t side = 0;
+        Vec sensitivity;
         require(film_sensitivity(colour, blob, stock, params.camera, sensitivity, err), err);
         require(build_tc_lut(colour, blob, stock, params.settings, params.io.input_gamut_compress,
                              sensitivity, lut, side, err), err);

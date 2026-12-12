@@ -13,18 +13,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from host_smoke import write_dng_without_preview
 
 
-def write_scan(path, samples, bits):
+def write_scan(path, samples, bits, columns=3):
     def chunk(name, data):
         return (struct.pack(">I", len(data)) + name + data
                 + struct.pack(">I", zlib.crc32(name + data)))
 
-    header = struct.pack(">IIBBBBB", 60, 24, bits, 2, 0, 0, 0)
+    assert len(samples) % columns == 0
+    width, height = 20 * columns, 24 * (len(samples) // columns)
+    header = struct.pack(">IIBBBBB", width, height, bits, 2, 0, 0, 0)
     pixels = bytearray()
     maximum = (1 << bits) - 1
-    for y in range(24):
+    for y in range(height):
         pixels.append(0)
-        for x in range(60):
-            for channel in samples[x // 20]:
+        for x in range(width):
+            for channel in samples[(y // 24) * columns + x // 20]:
                 pixels.extend(round(channel * maximum).to_bytes(bits // 8, "big"))
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
                      + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
