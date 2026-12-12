@@ -164,6 +164,20 @@ node desktop/scripts/live-verify.mjs --suite display-profile --exe $appExe --pho
 - 查看 `report.json` 的第二步。每次移动都应有新的画布重绘序号，显示器和配置指纹应与 Windows WCS 读数相符。到达另一屏和返回原屏时分别比对固定输出，回到原屏后再核对原始 ICC。
 - 单屏或从起始屏找不到不同的有效 ICC 时，跨屏项记录为 `SKIP`，不能据此判定双屏通过。只有两步均为 `PASS` 才满足这项 Windows 自动检查。另需实机确认系统合成后的显示效果。
 
+### WP-2C-4 Linux 的 WebKitGTK 画布验证
+
+在 Ubuntu 24.04 安装桌面 CI 的 `TAURI_APT` 依赖以及 `xvfb xauth weston dbus-daemon python3-gi-cairo gir1.2-webkit2-4.1`。在 `desktop` 下执行 `npm ci`，再运行以下命令。
+
+```bash
+dbus-run-session -- bash scripts/display-webkit/check.sh
+```
+
+脚本在 Xvfb 和无头 Weston 中分别启动 WebKitGTK，核实实际 GDK 后端为 `GdkX11Display` 和 `GdkWaylandDisplay`。用应用的 `paintOutput` 画出 Display P3 (180, 120, 80) 与等色 sRGB 样本，和 CSS 参考块并排显示。在虚拟默认色域中，页面快照各块中心的 RGB 都应落在 (190, 117, 72) 每通道 ±2 以内。
+
+支持 WebGL2 时还要检查 `GLRenderer` 从 sRGB 切到请求 P3 再切回 sRGB 时的实际色域和缓冲读数，并比较最后一帧的可见色块。查看日志中的 `renderer`、`tag` 与 `pixels`。当 WebGL2 不可用时，该路径单列 `[SKIP]`，2D 快照仍必须通过。P3 请求回退 sRGB 不能记为原生 P3 通过。
+
+以上检查覆盖 WebKitGTK 页面快照。物理屏幕还需要核对实际 ICC 配置、桌面合成器输出和显示效果。真机的屏幕截图可能已做显示转换，应对照同页 CSS 参考块，不能直接套用虚拟屏幕的固定码值。
+
 ### WP-3H Bayer RAW 去马赛克
 
 运行 `ctest --test-dir build/windows -R "bayer_(demosaic|rcd)" --output-on-failure`。
