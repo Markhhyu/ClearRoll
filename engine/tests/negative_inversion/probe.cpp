@@ -1,0 +1,238 @@
+// WP-3J offline feasibility check. Read-only captures or pre-sampled patches.
+#include <algorithm>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+
+#include "compare.hpp"
+
+using namespace negative;
+
+namespace {
+double peak(const Batch& a, const Batch& b) {
+    require(!a.empty() && a.size() == b.size(), "bad patch count");
+    double result = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        for (int c = 0; c < 3; ++c) {
+            const double delta = std::abs(a[i][c] - b[i][c]);
+            require(std::isfinite(delta), "non-finite difference");
+            result = std::max(result, delta);
+        }
+    }
+    return result;
+}
+
+// Exercise the same paired-patch input and metric path used for measured data.
+// Labels here only route the test, neither patch represents a measured skin tone.
+Json fixture(const Printer& p, const Colour& colour, const SpectralConstants& sensor,
+             const Batch& raw, const Batch& xyz) {
+    Json input = Json::object(), response = Json::array(), patches = Json::array();
+    for (size_t w = 0; w < kNumWavelengths; ++w) {
+        const auto* v = &sensor.illum_x_sens[3*w];
+        response.push(array({v[0], v[1], v[2]}));
+    }
+    const Triple base{0.8, 0.7, 0.6};
+    for (int i : {31, 62, 67}) {
+        Triple sample;
+        for (int c = 0; c < 3; ++c) sample[c] = base[c] * raw[i][c] / raw[0][c];
+        Json patch = Json::object();
+        patch.set("kind", Json(std::string(i == 67 ? "skin" : "gray")));
+        patch.set("raw", array(sample));
+        patch.set("scan_srgb", array(srgb(colour, p, xyz[i])));
+        patches.push(std::move(patch));
+    }
+    input.set("source", Json(std::string("synthetic")));
+    input.set("film", Json(p.params.film.info.stock));
+    input.set("base", array(base));
+    input.set("response", std::move(response));
+    input.set("patches", std::move(patches));
+    return input;
+}
+
+void verify_pairs(gpu::Gpu& gpu, const Printer& p, const Colour& colour, Json input) {
+    auto check = [&](double gray, double skin) {
+        const auto report = compare(gpu, p, colour, input);
+        require(std::abs(report.at("gray_axis_peak_255").as_double(-1) - gray) < .01 &&
+                std::abs(report.at("skin_channel_peak_255").as_double(-1) - skin) < .01,
+                "paired comparison drift");
+    };
+    check(0, 0);
+    auto patches = input.at("patches");
+    for (auto& patch : patches.items()) {
+        auto ref = triple(patch.at("scan_srgb"), false);
+        ref[0] += (ref[0] < .5 ? 1 : -1) *
+                  (patch.at("kind").as_string() == "gray" ? 7 : 13) / 255.;
+        patch.set("scan_srgb", array(ref));
+    }
+    input.set("patches", patches);
+    check(7, 13);
+
+    auto reject = [&](const Json& bad, const std::string& expected) {
+        try {
+            compare(gpu, p, colour, bad);
+        } catch (const std::runtime_error& e) {
+            if (e.what() == expected) return;
+            throw;
+        }
+        throw std::runtime_error("accepted invalid input: " + expected);
+    };
+    Json bad = input;
+    bad.set("base", array({.8, 0, .6}));
+    reject(bad, "black or clipped capture");
+    bad.set("base", array({.8, 1, .6}));
+    reject(bad, "black or clipped capture");
+    bad = input;
+    auto invalid = patches;
+    invalid.items()[0].set("raw", array({.2, .3, 1}));
+    bad.set("patches", invalid);
+    reject(bad, "black or clipped capture");
+    invalid.items()[0].set("raw", array({1e-12, 1e-12, 1e-12}));
+    bad.set("patches", invalid);
+    reject(bad, "capture outside fitted dye range or no convergence");
+    bad = input;
+    Json mono = Json::array();
+    for (size_t i = 0; i < kNumWavelengths; ++i) mono.push(array({1, 1, 1}));
+    bad.set("response", mono);
+    reject(bad, "degenerate sensor response");
+    mono.items().pop_back();
+    bad.set("response", mono);
+    reject(bad, "expected 81x3 sensor response");
+    patches.items().pop_back();
+    bad = input;
+    bad.set("patches", patches);
+    reject(bad, "both gray and skin patches are required");
+}
+
+SpectralConstants observer(const Profile& film, const Vec& light, const Colour& colour) {
+    // Baked CMF interpolation leaves zeros as small as -1.2e-21. Only the
+    // synthetic sensor gets this roundoff correction, never an external table.
+    auto cmfs = colour.cmfs_1931_2deg();
+    for (double& v : cmfs) {
+        require(v >= -1e-15, "unexpected negative CMF");
+        v = std::max(0., v);
+    }
+    SpectralConstants sensor;
+    prepare_spectral_constants(film.data.channel_density, film.data.base_density,
+                               light, cmfs, 1, sensor);
+    return sensor;
+}
+
+void stress(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const Blob& blob,
+            const SpectralConstants& sensor, const Batch& raw, const Batch& reference) {
+    const auto& film = p.params.film;
+    Vec light;
+    std::string err;
+    require(standard_illuminant(colour, blob, "D50", light, err), err);
+    const auto wrong = observer(film, light, colour);
+    Batch expected, quantised, mismatch;
+    const Triple clear{13000, 11000, 9000};
+    for (size_t i = 0; i < raw.size(); ++i) {
+        // Interior of the 5x5x5 cube: no zero-dye boundary to clip a noisy sample.
+        if (i/25 == 0 || i/5%5 == 0 || i%5 == 0) continue;
+        Triple sample;
+        for (int c = 0; c < 3; ++c)
+            sample[c] = std::round(clear[c] * raw[i][c] / raw.front()[c]);
+        expected.push_back(reference[i]);
+        quantised.push_back(invert(sensor, film, sample, clear));
+        mismatch.push_back(invert(wrong, film, raw[i], raw.front()));
+    }
+    const double quant = peak(expected, print_xyz(gpu, p, quantised));
+    const double bias = peak(expected, print_xyz(gpu, p, mismatch));
+    std::cout << "  interior=" << expected.size() << " quantised_xyz=" << quant
+              << " wrong_light_xyz=" << bias << '\n';
+    require(expected.size() == 64 && quant > 0 && quant < .002 && bias > 10 * quant, "stress test did not engage");
+}
+
+void synthetic(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const Blob& blob, bool example) {
+    // D65 + standard observer is an explicit surrogate, not a camera calibration.
+    std::string err;
+    Vec light;
+    require(standard_illuminant(colour, blob, "D65", light, err), err);
+    const auto& film = p.params.film;
+    const auto sensor = observer(film, light, colour);
+    Batch truth;
+    for (int i = 0; i < 125; ++i)
+        truth.push_back({film.density_max[0] * (i/25) / 5,
+                         film.density_max[1] * (i/5%5) / 5,
+                         film.density_max[2] * (i%5) / 5});
+    // Generate the simulated capture independently with the GPU, including
+    // the unexposed strip at index zero. Channel gains cancel in the ratio.
+    const auto raw = expose(gpu, sensor, truth);
+    Batch recovered, baseline;
+    for (const auto& patch : raw) {
+        recovered.push_back(invert(sensor, film, patch, raw.front()));
+        Triple naive;
+        for (int c = 0; c < 3; ++c) naive[c] = -std::log10(patch[c] / raw.front()[c]);
+        baseline.push_back(naive);
+    }
+    const auto reference = print_xyz(gpu, p, truth);
+    const auto pairs = fixture(p, colour, sensor, raw, reference);
+    if (example) {
+        std::cout << pairs.dump() << '\n';
+        return;
+    }
+    const double naive_xyz = peak(reference, print_xyz(gpu, p, baseline));
+    const double dye = peak(truth, recovered);
+    const double xyz = peak(reference, print_xyz(gpu, p, recovered));
+    std::cout << film.info.stock << " patches=" << truth.size()
+              << " naive_xyz=" << naive_xyz << " max_cmy=" << dye << " max_print_xyz=" << xyz << '\n';
+    require(reference.back()[1] > reference.front()[1] + 0.1, "flat or reversed print");
+    require(naive_xyz > 1e-2 && dye < 1e-4 && xyz < 1e-4, "round trip failed");
+    verify_pairs(gpu, p, colour, pairs);
+    stress(gpu, p, colour, blob, sensor, raw, reference);
+}
+} // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** args) try {
+    // file_path consumes UTF-8. The Windows narrow argv may use a legacy code page.
+    std::vector<std::string> argv;
+    for (int i = 0; i < argc; ++i) {
+        const auto s = std::filesystem::path(args[i]).u8string();
+        argv.emplace_back(s.begin(), s.end());
+    }
+#else
+int main(int argc, char** argv) try {
+#endif
+    const bool flat = argc == 8 && std::string(argv[6]) == "--flat-field";
+    const bool images = (argc == 6 || flat) && std::string(argv[2]) == "--images";
+    if (flat) require(!std::string(argv[7]).empty(), "expected flat-field RAW path");
+    require(images || argc == 3,
+            "usage: negative_probe resources (--synthetic | --example | pairs.json | --images regions.json capture.raw scan.png [--flat-field light.raw])");
+    const std::string res = argv[1];
+    std::string err;
+    Blob blob;
+    Colour colour;
+    require(blob.open(res + "/spektrafilm_constants.bin", err), err);
+    require(colour.init(blob, err), err);
+    std::unique_ptr<gpu::Gpu> gpu(gpu::Gpu::create_vulkan(res + "/vulkan", err));
+    require(bool(gpu), err);
+    std::cerr << gpu->device_name() << " Vulkan " << gpu->vulkan_api_version() << '\n';
+    const std::string mode = argv[2];
+    const std::array<std::string, 3> stocks{"kodak_portra_400", "kodak_gold_200", "fujifilm_c200"};
+    const std::string paper = "kodak_portra_endura";
+    if (mode == "--synthetic" || mode == "--example") {
+        for (const auto& stock : stocks) {
+            Printer p(res, colour, blob, stock, paper);
+            synthetic(*gpu, p, colour, blob, mode == "--example");
+            if (mode == "--example") break;
+        }
+    } else {
+        auto input = read_json(images ? argv[3] : mode);
+        if (images) {
+#ifdef NEGATIVE_IMAGE_PAIRS
+            input = sample_images(std::move(input), argv[4], argv[5], flat ? argv[7] : "");
+#else
+            throw std::runtime_error("configure with SPEKTRALAB_BUILD_NATIVE_RAW=ON");
+#endif
+        }
+        const auto& stock = input.at("film").as_string();
+        require(std::find(stocks.begin(), stocks.end(), stock) != stocks.end(), "unsupported film");
+        Printer p(res, colour, blob, stock, paper);
+        std::cout << compare(*gpu, p, colour, input, images).dump() << '\n';
+    }
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << "negative_probe: " << e.what() << '\n';
+    return 1;
+}
