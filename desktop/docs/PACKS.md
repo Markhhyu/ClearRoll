@@ -7,7 +7,7 @@
 > 5. 安装是事务：校验 → 暂存 → 原子切换 → 写索引；失败回滚，旧版本继续可用，索引是唯一的提交点。
 > 6. 安装位置 `%AppData%\app.spektralab.desktop\Packs\<id>\<version>\`，本地索引是同目录的 index.json。
 > 7. 缺包时提示并保留原编辑，绝不静默换成别的 profile；sidecar 记录 pack id + version。
-> 8. 未配置可信仓库的构建仍可从本地 ZIP 安装。来自已验签仓库的 LUT 可按精确版本读取，尚未进入渲染链。
+> 8. 未配置可信仓库的构建仍可从本地 ZIP 安装。来自已验签仓库的 LUT 可按精确版本读取。PV2 渲染器可显式接收 LUT，选包、配方和导出流程尚待接入。
 
 ## 0. Status
 
@@ -162,6 +162,29 @@ The header contains `id`, `version`, `title`, `input`, `output`, `domainMin`,
 red index fastest. The port returns these as `rgb: Float32Array`. Resolve
 on selection or reopen, outside the per-frame path. The reader does not
 convert colour spaces or apply a look. The existing DI view is unchanged.
+
+**PV2 renderer contract.** Pass the resolved table to
+`LinearPreview.create(device, input, table)` and the strength in percent to
+`encode(encoder, adjustments, strength)`. WebGPU uploads the table once per
+preview. Changing strength only updates settings. For native rendering, pass a
+borrowed `spk::view::Lut3DNode` to `view::process` for the duration of the call.
+Zero strength bypasses sampling. PV1 rejects an active look. The interactive
+picker, recipe pin and host protocol for proof and export are still pending.
+
+The shared linear shader applies the look after global grading and before
+geometry and local masks. It converts linear ProPhoto into the declared input
+space, clamps coordinates to the CUBE domain, interpolates trilinearly, then
+converts the result from the output space back to linear ProPhoto for mixing.
+Values outside 0–1 survive the mix. Both ends support `linear` (linear ProPhoto),
+`prophoto`, `srgb` and `display-p3`. The renderer rejects `cineon` and `log3`
+because the descriptor does not identify their primaries.
+
+Settings 57–60 hold the normalized mix, edge length, input and output codes
+(0–3 in the order above). Binding 2 keeps the original 1,280 curve floats,
+optionally followed by the two domain triples and the RGB samples. Test the
+native path with `ctest -R spk_vulkan_view` in a Vulkan build. Run
+`node desktop/scripts/layer2-vulkan-check.mjs --help` for the Vulkan 1.0/1.2
+probe options. The live `layer2-spike` suite also compares WebView2.
 
 **Verification.** Run `cargo test --locked --lib lut` from `desktop/src-tauri`
 and `npm exec -- vitest run src/adapters/packs/tauriPacks.test.ts` from

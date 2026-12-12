@@ -26,6 +26,11 @@ function makeLayer(kind, mixed) {
   }
   values.set([0.25, 0, 0.75, 0, 0.5, 0.5, 0.4, 0.3, 0.25, 1], 5);
   values[21] = 1;
+  // Match LocalLayer defaults. Zero-filled opacity and luma limits would
+  // turn the full-weight mask fixtures into a no-op on both backends.
+  values[23] = 1;
+  values[25] = -0.25;
+  values[26] = 1.25;
   if (mixed) {
     words[1] = kind % 2;
     values.set([0.2, 10, -15, 20, 15, 10, -10], 14);
@@ -61,11 +66,39 @@ function makeLayer(kind, mixed) {
   return Array.from(words);
 }
 
+// CUBE file order is red-fastest. Unequal domain intervals and channel
+// permutation let the analytic oracle catch axis swaps and clipping.
+function lookCases(neutral) {
+  const table = [-1, 0, -2, 2, 1, 2];
+  for (let b = 0; b < 17; b++) for (let g = 0; g < 17; g++) for (let r = 0; r < 17; r++) {
+    table.push(b / 8 - 0.5, r / 16, g / 8);
+  }
+  return [[0.37, 0, 0], [1, 0, 0], [1, 2, 3], [0.55, 3, 1], [0.7, 1, 2]].map(([strength, input, output]) => {
+    const block = [...neutral];
+    block.splice(57, 4, strength, 17, input, output);
+    return { name: `look ${strength} ${input}->${output}`, settings: block, layers: [], table };
+  });
+}
+
+function checkLooks(cases, results) {
+  const clamp = x => Math.max(0, Math.min(x, 1));
+  for (const [index, fixture] of cases.entries()) {
+    if (!fixture.table || fixture.settings[59] || fixture.settings[60]) continue;
+    const expected = pixels.map((v, i) => {
+      const at = i - i % 3;
+      const mapped = [2 * clamp((pixels[at + 2] + 2) / 4) - 0.5,
+        clamp((pixels[at] + 1) / 3), 2 * clamp(pixels[at + 1])][i % 3];
+      return v + (mapped - v) * fixture.settings[57];
+    });
+    checkPixels(results[index].global, expected, fixture.name + ' analytic RGB');
+  }
+}
+
 function fixtures() {
   // One Layer 2 settings block, the same 64 floats the kernel reads: 0…31 the
   // pre-WP-3D settings, 32…55 the WP-3D hue mixer (`32 + band * 3 + {0,1,2}` =
   // hue, sat, lum, each / 100), 56 the colour-balance balance (`/ 100`) and
-  // 57…63 reserved zeros. Must match `layer2Settings()` in
+  // 57…60 LUT controls, 61…63 reserved zeros. Must match `layer2Settings()` in
   // desktop/src/shared/adjustments.ts.
   const settings = values => [...values, ...Array(64 - values.length).fill(0)];
   const neutral = settings([1, 1, 1, 1, 1, 0, 0, 1]);
@@ -110,6 +143,7 @@ function fixtures() {
     { name: 'balance 0', settings: withBalance(0), layers: [] },
     { name: 'balance +100', settings: withBalance(1), layers: [] },
     { name: 'balance -100', settings: withBalance(-1), layers: [] },
+    ...lookCases(neutral),
   ];
 }
 
@@ -158,12 +192,12 @@ function checkBalanceMoved(cases, results, label) {
 }
 
 function runNative(host, shaders, version, cases, timeout) {
-  return cases.map(({ settings, layers }) => {
+  const results = cases.map(({ settings, layers, table }) => {
     const buffers = [
       new Uint32Array([width, height, layers.length / layerStride, masks.length]),
       pixels,
       new Float32Array(settings),
-      curves,
+      table ? new Float32Array([...curves, ...table]) : curves,
       new Uint32Array(layers),
       masks,
     ];
@@ -178,6 +212,8 @@ function runNative(host, shaders, version, cases, timeout) {
     const result = Array.from({ length: pixels.length * 2 }, (_, i) => bytes.readFloatLE(i * 4));
     return { global: result.slice(0, pixels.length), local: result.slice(pixels.length) };
   });
+  checkLooks(cases, results);
+  return results;
 }
 
 /**
@@ -240,7 +276,7 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
         const local = await prepare(input.local);
         const clarity = await prepare(input.clarity);
         const results = [];
-        for (const { settings, layers } of input.cases) {
+        for (const { settings, layers, table } of input.cases) {
           const make = (data) => {
             const buffer = device.createBuffer({ size: data.byteLength, usage: usage.STORAGE | usage.COPY_DST });
             device.queue.writeBuffer(buffer, 0, data);
@@ -262,7 +298,7 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
             pass.dispatchWorkgroups(1, Math.ceil(w * h / 256));
             pass.end();
           };
-          dispatch(grade, [make(values), make(new Float32Array(settings)), make(new Float32Array(input.curves)),
+          dispatch(grade, [make(values), make(new Float32Array(settings)), make(new Float32Array(table ? [...input.curves, ...table] : input.curves)),
             make(new Uint32Array([w * h, w, h])), work]);
           encoder.copyBufferToBuffer(work, 0, output, 0, byteSize);
           if (layers.length) {
@@ -341,6 +377,7 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
     timeout,
   });
 
+  checkLooks(cases, web);
   checkPixels(web[0].local, pixels, 'neutral controls');
   checkPixels(web[1].global, pixels.map(value => 0.5 * value), 'linear one-stop recovery');
   const bottomRight = (pixelCount - 1) * 3;
