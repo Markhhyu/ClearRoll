@@ -83,6 +83,7 @@
      node scripts/agent-verify.mjs --mode full --build-dir <engine-build-dir> --host-dir <host-dir> --live-exe <clearroll.exe> --out <out-dir>
      python engine/tools/film_ab_review.py --library <spektrafilm_engine.dll> --resources <resources> --out <out-dir>
      ```
+   - WP-3C 局部清晰度验证见 `desktop/agent/smoke.py` 的 `check_local_grade`。PV2 仅改蒙版清晰度时，对比图的像素校验值应变化，CLI 保存后 MCP 重读数值一致，重新分析应与对比图一致。预览、分析和导出统一发送 `localAdjustments`。
    - Headless Agent CLI / MCP 现已与 `FilmParams`（含 `noFilm`、`border`、`adjustments.local` 等）同步，并提供只读 `analyze` / `analyze_image` 与非破坏 `compare` / `compare_preview` 工具用于前后对比。
 3. **真机端到端走查（不可只用 `CLEARROLL_MOCK_HOST=1` / `SPEKTRALAB_MOCK_HOST=1`）**：
    ```powershell

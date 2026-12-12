@@ -281,7 +281,7 @@ pub(super) fn prepare(
             request["decode"] = decode;
         }
     }
-    super::wire::print_adjustments(&mut request["adjustments"]);
+    super::wire::host_adjustments(&mut request["adjustments"]);
     Ok(Prepared { request, params: p })
 }
 

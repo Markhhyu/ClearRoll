@@ -381,6 +381,7 @@ function validateLocalMasks(v: unknown, path: string): void {
     'shadows',
     'strokes',
     'brushErase',
+    'clarity',
   ]);
   for (let i = 0; i < v.length; i++) {
     const m = v[i];
@@ -406,6 +407,7 @@ function validateLocalMasks(v: unknown, path: string): void {
     for (const [gk, [lo, hi]] of Object.entries(LOCAL_GRADE_RANGE)) {
       validateNumberIn(obj[gk], `${p}.${gk}`, lo, hi);
     }
+    if (obj.clarity !== undefined) validateNumberIn(obj.clarity, `${p}.clarity`, -100, 100);
     if (obj.brushErase !== undefined && typeof obj.brushErase !== 'boolean') {
       throw new Refused(`${p}.brushErase must be boolean.`);
     }

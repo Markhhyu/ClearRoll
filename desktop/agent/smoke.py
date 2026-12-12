@@ -24,6 +24,20 @@ class Lines:
     def stop(self):
         self.p.stdin.close();self.p.wait(timeout=30);assert self.p.returncode==0
 
+def check_local_grade(image, cli, good):
+    args = {'path': str(image), 'long_edge': 64}
+    before = good('analyze_image', args)['analytics']['checksum']
+    layer = dict(id='detail', kind='radial', cx=.5, cy=.5, x0=.5, y0=0, x1=.5, y1=1,
+                 radius=1, feather=.1, invert=False, exposure=0, contrast=0, saturation=0,
+                 temperature=0, tint=0, highlights=0, shadows=0, clarity=100)
+    patch = {'adjustments': {'local': [layer]}}
+    comparison = good('compare_preview', {**args, 'patch': patch, 'preview': False})
+    changed = comparison['candidate']['analytics']['checksum']
+    assert changed != before and comparison['baseline']['analytics']['checksum'] == before
+    cli('edit', str(image), '--patch', json.dumps(patch))
+    assert good('get_edit', {'path': str(image)})['adjustments']['local'][0]['clarity'] == 100
+    assert cli('analyze', str(image), '--long-edge', '64')['analytics']['checksum'] == changed
+
 def check_pinned_profiles(data, resources, sidecar, root, image, cli, tool, good):
     pack_id, stock = 'org.example.agent-profile', 'agent_pinned_fixture'
     paper = 'agent_paper_fixture'
@@ -221,6 +235,8 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                 finally:
                     recipes.unlink()
                 assert sidecar.read_bytes() == linear_bytes
+                check_local_grade(image, cli, good)
+                sidecar.write_bytes(linear_bytes)
                 check_pinned_profiles(data, resources, sidecar, root, image, cli, tool, good)
                 sidecar.write_bytes(saved)
                 good('process_image',{'path':str(image),'preview':False})

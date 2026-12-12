@@ -88,7 +88,15 @@ fn bound(p: &Value, key: &str) -> f64 {
 
 // Keep the persisted key out of host requests. Inactive layers must leave
 // the print cache and the legacy payload unchanged.
-pub(super) fn print_adjustments(out: &mut Value) {
+pub(super) fn host_adjustments(out: &mut Value) {
+    // Map sidecar keys once for preview, analysis, comparison and export.
+    // render_view silently ignores the persisted "local" key.
+    let adjustments = out.as_object_mut().unwrap();
+    let local = adjustments
+        .shift_remove("local")
+        .unwrap_or_else(|| json!([]));
+    adjustments.insert("localAdjustments".into(), local);
+
     if let Some(layers) = out
         .as_object_mut()
         .and_then(|a| a.shift_remove("dodgeBurn"))

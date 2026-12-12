@@ -57,7 +57,8 @@ fn masks(value: &Value, path: &str, optical: bool) -> Result<(), Failure> {
                 && !(if optical {
                     matches!(key.as_str(), "ev" | "angle" | "name" | "enabled")
                 } else {
-                    GRADE.contains(&key.as_str()) || key == "brushErase"
+                    GRADE.contains(&key.as_str())
+                        || matches!(key.as_str(), "brushErase" | "clarity")
                 })
                 && !matches!(
                     key.as_str(),
@@ -109,6 +110,9 @@ fn masks(value: &Value, path: &str, optical: bool) -> Result<(), Failure> {
         for key in GRADE.into_iter().filter(|_| !optical) {
             let limit = if key == "exposure" { 4.0 } else { 100.0 };
             number(&layer[key], &format!("{path}.{key}"), -limit, limit)?;
+        }
+        if let Some(value) = layer.get("clarity") {
+            number(value, &format!("{path}.clarity"), -100.0, 100.0)?;
         }
         if layer.get("brushErase").is_some_and(|v| !v.is_boolean()) {
             return Err(Failure::refused(format!(
@@ -468,6 +472,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn local_clarity_survives_reopening_and_uses_the_host_mask_key() {
+        let path = "adjustments.local";
+        let field = recipe::field(path).unwrap();
+        let mut layers = json!([{"kind":"linear","id":"a","x0":0,"x1":1,"y0":0,"y1":1,
+            "cx":0.5,"cy":0.5,"radius":0.4,"feather":0.1,"invert":false,"exposure":0,
+            "contrast":0,"saturation":0,"temperature":0,"tint":0,"highlights":0,"shadows":0}]);
+        for amount in [-100, 0, 100, 101] {
+            layers[0]["clarity"] = json!(amount);
+            assert_eq!(
+                validate_leaf(field, &layers, path, &[]).is_ok(),
+                amount <= 100
+            );
+            let raw = json!({"adjustments":{"local":layers}});
+            let edit = recipe::editable(&raw, &mut 0);
+            let mut host = edit["adjustments"].clone();
+            super::super::wire::host_adjustments(&mut host);
+            assert_eq!(
+                host["localAdjustments"][0]["clarity"],
+                f64::from(amount.min(100))
+            );
+            assert!(host.get("local").is_none());
+            assert!(edit["adjustments"].get("local").is_some());
+        }
+    }
+
+    #[test]
     fn optical_layers_validate_and_reach_the_host_only_when_active() {
         let path = "adjustments.dodgeBurn";
         let field = recipe::field(path).unwrap();
@@ -477,7 +507,7 @@ mod tests {
         let raw = json!({"adjustments":{"dodgeBurn":layers}});
         let edit = recipe::editable(&raw, &mut 0);
         let mut host = edit["adjustments"].clone();
-        super::super::wire::print_adjustments(&mut host);
+        super::super::wire::host_adjustments(&mut host);
         assert_eq!(host["opticalDodgeBurn"], layers);
         assert!(host.get("dodgeBurn").is_none());
         for (key, bad) in [
@@ -491,7 +521,7 @@ mod tests {
         }
         layers[0]["enabled"] = json!(false);
         let mut host = json!({"dodgeBurn":layers});
-        super::super::wire::print_adjustments(&mut host);
+        super::super::wire::host_adjustments(&mut host);
         assert!(host.get("opticalDodgeBurn").is_none());
     }
 
