@@ -161,7 +161,25 @@ export async function runLinearView(page, photo, timeout, { masked = false, hdr 
     const state = bridge.getState();
     return (!hdr || (state.hdrPreviewActive && !state.redecoding && !state.developing && state.print?.tier === 'full'))
       && bridge.linearViewportState().linearPreview !== null;
-  }, hdr, { timeout });
+  }, hdr, { timeout }).catch(async (error) => {
+    if (!hdr) throw error;
+    const detail = await page.evaluate(async () => {
+      const api = globalThis.__CLEARROLL_TEST__;
+      const state = api.getState();
+      const { telemetry } = await api.getTelemetry();
+      return {
+        high: globalThis.matchMedia('(dynamic-range: high)').matches,
+        requested: state.settings.hdrPreview,
+        active: state.hdrPreviewActive,
+        tier: state.print?.tier,
+        renderer: telemetry.renderer,
+        extended: api.linearViewportState().linearPreview?.extended,
+      };
+    });
+    await page.getByTestId('preview-gamut').click({ timeout: 5000 });
+    const status = await page.locator('#preview-hdr-status').textContent({ timeout: 2500 }).catch(() => null);
+    throw new Error('HDR not ready: ' + JSON.stringify({ ...detail, status }), { cause: error });
+  });
   const box = await slider.boundingBox();
   if (!box) throw new Error('Exposure slider is not visible');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -215,11 +233,72 @@ export async function runLinearView(page, photo, timeout, { masked = false, hdr 
   const confirmation = hdr ? await confirmHdrView(page, timeout, before) : await confirmStandardView(page, timeout, before);
   const latencies = dragged.recentLinearDraws.slice(-submitted).map((draw) => draw.inputMs).sort((a, b) => a - b);
   return {
-    source: input, elapsedMs: elapsed, renderRequestsDuringDrag: hostRequests, pixelMapsDuringDrag: dragged.maps,
+    source: hdr ? await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().nativeSize) : input,
+    elapsedMs: elapsed, renderRequestsDuringDrag: hostRequests, pixelMapsDuringDrag: dragged.maps,
     submitted, completed: dragged.completed, completedFps: dragged.completed * 1000 / elapsed,
     inputToSubmitP95Ms: latencies[Math.ceil(latencies.length * 0.95) - 1],
     viewport: before.linearPreview, vramBefore, vramAfter, ...confirmation,
   };
+}
+
+// Run after the active HDR path was positively verified. Never change system HDR.
+export async function verifyHdrRestart(page, photo, timeout, restart) {
+  const read = (target) => target.evaluate(() => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const state = bridge.getState();
+    const doc = bridge.getFullSidecar();
+    return {
+      exposure: doc.adjustments.exposure,
+      processVersion: state.sidecarVersion.processVersion,
+      output: state.print?.colorSpace,
+      active: state.hdrPreviewActive,
+      requested: state.settings.hdrPreview,
+    };
+  });
+  const before = await read(page);
+  if (!before.active || !before.requested || before.processVersion !== 2) {
+    throw new Error('An active PV2 HDR preview is required before restart');
+  }
+  const selectedGamut = (target) => target.getByRole('menuitem')
+    .filter({ has: target.locator('.check', { hasText: '✓' }) }).innerText({ timeout });
+  const menu = page.getByTestId('preview-gamut');
+  await menu.click();
+  before.gamut = await selectedGamut(page);
+  await page.getByTestId('preview-hdr').click();
+  await page.waitForFunction(() => {
+    const api = globalThis.__CLEARROLL_TEST__;
+    const state = api.getState();
+    return !state.hdrPreviewActive && !state.settings.hdrPreview && !state.savingEdits
+      && api.linearViewportState().linearPreview?.extended === false;
+  }, null, { timeout });
+
+  const reopened = await restart();
+  await reopened.evaluate(async ({ photo, timeout }) => {
+    const api = globalThis.__CLEARROLL_TEST__;
+    await api.waitForHostReady(timeout);
+    await api.openPaths([photo]);
+    api.showModule('develop');
+    await api.waitForRender(0, timeout);
+  }, { photo, timeout });
+  await reopened.waitForFunction(() => {
+    const api = globalThis.__CLEARROLL_TEST__;
+    const state = api.getState();
+    return !state.redecoding && !state.developing && api.linearViewportState().linearPreview?.extended === false;
+  }, null, { timeout });
+  const after = await read(reopened);
+  const button = reopened.getByTestId('preview-gamut');
+  const label = await button.innerText({ timeout });
+  await button.click();
+  after.gamut = await selectedGamut(reopened);
+  const checked = await reopened.getByTestId('preview-hdr').getAttribute('aria-checked');
+  const status = await reopened.locator('#preview-hdr-status').innerText({ timeout });
+  if (!before.output || after.output !== before.output || !before.gamut || after.active || after.requested
+      || checked !== 'false' || label.includes('HDR')
+      || !/HDR is off|HDR 已关闭/i.test(status) || after.exposure !== before.exposure
+      || after.processVersion !== before.processVersion || after.gamut !== before.gamut) {
+    throw new Error('Unexpected restored preview: ' + JSON.stringify({ before, after, checked, label, status }));
+  }
+  return { before, after, checked, label, status };
 }
 
 export async function runLinearViewFallback(page, photo, timeout) {

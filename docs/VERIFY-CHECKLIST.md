@@ -198,6 +198,9 @@ node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo
 
 两分钟真机核对。在 HDR 测试版中打开一张有中性高光的 RAW，将曝光拖至约 +2 EV。关掉再打开菜单里的 HDR 选项，检查标记消失、恢复，曝光和色域选择保持不变。进入软打样，确认菜单提示「请关闭软打样」。退出后放大到 100%，确认提示变为「请切换到适合窗口」。回到适合窗口后应恢复 HDR 标记，期间偏好始终保持勾选。关闭 HDR 后重新打开应用，菜单应保留上次选择。
 
+`linear-view-hdr` 在本轮切换后再次用菜单关闭 HDR，等待保存和 SDR 纹理准备完成，正常退出并重启独立的桌面进程。查看报告第二步的 `before` 和 `after`。前者应为已请求且生效，后者两项均为 false。应保留 PV2、曝光值、菜单选中的色域和实际显示色域。若首个 HDR 帧超时，检查错误中的屏幕动态范围、渲染器模式、画质层级和菜单提示。实测使用测试目录里的照片副本，不切换系统 HDR 设置。
+
+
 - `node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo` 会依次点击 `preview-gamut`、`preview-hdr` 和 `soft-proof-toggle`，对比切换前后的预览峰值及完整编辑配方。随后切换到 100% 再回到适合窗口。检查报告中 `toggle` 下的 `restoredPeak`、`proofStatus`、`restoredStatus`、`zoomStatus` 和 `recipeUnchanged`。
 - 通过测试桥读取 `getState().settings.hdrPreview` 查看本机选择，读取 `getState().hdrPreviewActive` 查看当前实际显示状态。普通构建也可保留偏好，实际显示状态始终为假。
 - 在 `desktop` 中分别以 `VITE_CLEARROLL_HDR_PREVIEW=0` 和 `1` 启动独立的 Playwright 开发服务器，复跑 `tests/e2e/preview-controls.spec.ts` 与 `tests/e2e/toolbar-feedback.spec.ts`。模拟宿主仅验证控件、偏好与布局，实际高光需在真机测量。

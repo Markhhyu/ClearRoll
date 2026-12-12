@@ -543,6 +543,17 @@ async function main() {
       throw new Error(`Expected the packaged WebView, received ${page.url()}`);
     }
   };
+  const closeDesktop = async () => {
+    await page.evaluate(() => {
+      void globalThis.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' });
+    }).catch(() => {});
+    const deadline = Date.now() + opts.timeoutMs;
+    while (appProc.exitCode === null && appProc.signalCode === null && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (appProc.exitCode !== 0) throw new Error('The packaged application did not close normally.');
+    await browser.close().catch(() => {});
+  };
   const sourceRevision = { commit: resolveGitCommit(opts.auditCommit) };
   if (!opts.auditCommit && sourceRevision.commit) {
     sourceRevision.workingTreeDirty = execFileSync('git', ['-C', repoRoot, 'status', '--porcelain'], {
@@ -673,9 +684,15 @@ async function main() {
     if (opts.suites.has('linear-view-hdr')) {
       const photo = join(profileDir, 'hdr-view' + extname(opts.photo));
       copyFileSync(resolve(opts.photo), photo);
-      const { runLinearView } = await import('./linear-view.mjs');
+      const { runLinearView, verifyHdrRestart } = await import('./linear-view.mjs');
       await record('Measure PV2 HDR highlights after exposure settles', opts.suiteRaw, () =>
         runLinearView(page, photo, opts.timeoutMs, { hdr: true }));
+      await record('Keep SDR preference and image edits after restarting the desktop', opts.suiteRaw, () =>
+        verifyHdrRestart(page, photo, opts.timeoutMs, async () => {
+          await closeDesktop();
+          await launchDesktop();
+          return page;
+        }));
       writeReports();
       return;
     }
@@ -909,17 +926,9 @@ async function main() {
           if (Date.now() >= saveDeadline) throw new Error('The exposure edit did not reach disk.');
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        await page.evaluate(() => {
-          void globalThis.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' });
-        }).catch(() => {});
-        const deadline = Date.now() + opts.timeoutMs;
-        while (appProc.exitCode === null && appProc.signalCode === null && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-        if (appProc.exitCode !== 0) throw new Error('The packaged application did not close normally.');
+        await closeDesktop();
         const afterClose = JSON.parse(readFileSync(sidecarPath, 'utf8')).adjustments?.exposure;
         if (afterClose !== exposure) throw new Error(`Expected ${exposure} EV at process exit, got ${afterClose}`);
-        await browser.close().catch(() => {});
         await launchDesktop();
         await openRaw();
         const reopened = await page.evaluate(async (photo) => {
