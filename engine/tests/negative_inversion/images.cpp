@@ -42,14 +42,14 @@ void unpack(const std::string& path, Bayer& raw) {
         throw std::runtime_error(error.empty() ? "unsupported Bayer RAW" : error);
 }
 
-void check_layout(const Bayer& raw, const Bayer& flat) {
+void check_layout(const Bayer& raw, const Bayer& flat, const std::string& name) {
     const auto& a = raw.metadata.sizes_before_postprocess;
     const auto& b = flat.metadata.sizes_before_postprocess;
     require(raw.width == flat.width && raw.height == flat.height && raw.flip == flat.flip &&
             raw.cfa == flat.cfa && a.left_margin == b.left_margin && a.top_margin == b.top_margin &&
             a.raw_width == b.raw_width && a.raw_height == b.raw_height &&
             raw.metadata.make == flat.metadata.make && raw.metadata.model == flat.metadata.model,
-            "flat-field sensor layout or camera differs from capture");
+            name + " sensor layout or camera differs from capture");
 }
 
 double linear(const Bayer& raw, size_t index, unsigned slot, const char* problem) {
@@ -118,6 +118,7 @@ struct Offset {
     std::array<Slots, 4> levels{};
     std::array<Rect, 4> corners{};
     bool spatial = false;
+    const Bayer* dark = nullptr;
 
     // The centre of the sites of the requested parity, in displayed coordinates.
     // Even-sized rectangles have equal counts but distinct centres per parity.
@@ -125,7 +126,16 @@ struct Offset {
         return start + size/2 - 1 + ((site ^ start) & 1u);
     }
 
-    double at(unsigned slot, uint32_t x, uint32_t y) const {
+    double at(size_t index, unsigned slot, uint32_t x, uint32_t y) const {
+        if (dark) {
+            // Keep negative residuals around metadata black. Clamping them
+            // would bias the mean even for a zero-mean readout fluctuation.
+            const double black = dark->black[slot], white = dark->white[slot];
+            const double code = dark->bayer[index];
+            require(white > black, "invalid dark Bayer metadata");
+            require(code > 0 && code < white, "clipped dark reference sample");
+            return (code - black) / (white - black);
+        }
         if (!spatial) return levels[0][slot];
         const auto& tl = corners[0];
         const auto& tr = corners[1];
@@ -168,6 +178,8 @@ struct Offset {
 
     void measure(const Bayer& raw, Json& manifest, const std::string& prefix) {
         const auto single = prefix + "opaque_rect", grid = prefix + "opaque_grid";
+        require(!dark || (!manifest.has(single) && !manifest.has(grid)),
+                "dark frame conflicts with " + single + " or " + grid);
         spatial = manifest.has(grid);
         auto rect = [&](const Json& area) {
             return rectangle(area, raw.output_width, raw.output_height);
@@ -215,11 +227,11 @@ struct Calibration {
             result.raw[c] += signal;
             // Remove each residual pedestal before dividing. The two green
             // slots can have different offsets and flat-field intensities.
-            double value = signal - capture.at(slot, x, y);
+            double value = signal - capture.at(index, slot, x, y);
             require(value > 0, "non-positive capture after offset subtraction");
             if (flat) {
                 const double reference = linear(*flat, index, slot, "black or clipped flat-field sample")
-                                       - light.at(slot, x, y);
+                                       - light.at(index, slot, x, y);
                 require(reference > 0, "non-positive flat after offset subtraction");
                 value /= reference;
             }
@@ -283,24 +295,41 @@ Json dimensions(double w, double h) {
 } // namespace
 
 Json sample_images(Json manifest, const std::string& capture, const std::string& scan_path,
-                   const std::string& flat_path) {
+                   const ImageReferences& refs) {
     auto patches = manifest.at("patches");
     require(!patches.items().empty() && patches.items().size() <= 4096, "expected 1..4096 regions");
-    // Release both sensor planes before loading the scan.
+    // Release all sensor planes before loading the scan.
     {
         Bayer raw;
         unpack(capture, raw);
         std::unique_ptr<Bayer> flat;
-        if (!flat_path.empty()) {
-            require(!std::filesystem::equivalent(file_path(capture), file_path(flat_path)),
+        if (!refs.flat.empty()) {
+            require(!std::filesystem::equivalent(file_path(capture), file_path(refs.flat)),
                     "capture and flat-field must be different files");
             flat = std::make_unique<Bayer>();
-            unpack(flat_path, *flat);
-            check_layout(raw, *flat);
+            unpack(refs.flat, *flat);
+            check_layout(raw, *flat, "flat-field");
         }
         require(flat || !manifest.has("flat_opaque_rect"), "flat_opaque_rect requires --flat-field");
         require(flat || !manifest.has("flat_opaque_grid"), "flat_opaque_grid requires --flat-field");
         Calibration calibration{{}, {}, flat.get()};
+        auto load_dark = [&](const std::string& path) -> std::unique_ptr<Bayer> {
+            if (path.empty()) return {};
+            const auto file = file_path(path);
+            require(!std::filesystem::equivalent(file, file_path(capture)) &&
+                    (!flat || !std::filesystem::equivalent(file, file_path(refs.flat))),
+                    "dark reference and signal must be different files");
+            auto dark = std::make_unique<Bayer>();
+            unpack(path, *dark);
+            check_layout(raw, *dark, "dark reference");
+            return dark;
+        };
+        const auto dark = load_dark(refs.dark);
+        const auto flat_dark = load_dark(refs.flat_dark);
+        calibration.capture.dark = dark.get();
+        calibration.light.dark = flat_dark.get();
+        manifest.set("dark_frame", Json(bool(dark)));
+        manifest.set("flat_dark_frame", Json(bool(flat_dark)));
         calibration.capture.measure(raw, manifest, "");
         if (flat) calibration.light.measure(*flat, manifest, "flat_");
         manifest.set("flat_field", Json(bool(flat)));
@@ -326,7 +355,7 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
                 const auto sample = calibration.sample(raw, patch.at("raw_rect"));
                 patch.set("raw", array(sample.raw));
                 patch.set("sampling", sample.sampling.report());
-                if (flat || manifest.has("opaque_rect") || calibration.capture.spatial) {
+                if (flat || dark || manifest.has("opaque_rect") || calibration.capture.spatial) {
                     // An unknown per-channel exposure scale on the reference
                     // cancels against the unexposed border of this same frame.
                     patch.set("relative_transmission", array(relative(sample.corrected, base.corrected)));
