@@ -40,8 +40,11 @@ foreach(api IN ITEMS 1.0 1.2)
         add_test(NAME negative_offset_${api} COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/offset.py"
             "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources")
+        add_test(NAME negative_spatial_offset_${api} COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/spatial_offset.py"
+            "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources")
         set_tests_properties(negative_images_${api} negative_flat_field_${api}
-            negative_chart_${api} negative_sampling_${api} negative_offset_${api}
+            negative_chart_${api} negative_sampling_${api} negative_offset_${api} negative_spatial_offset_${api}
             PROPERTIES TIMEOUT 90
             ENVIRONMENT "SPEKTRAFILM_VULKAN_API=${api};SPEKTRAFILM_VULKAN_PIPELINE_CACHE=off")
     endif()

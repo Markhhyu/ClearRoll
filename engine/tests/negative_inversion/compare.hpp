@@ -43,7 +43,7 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
     require(!patches.empty() && patches.size() <= 4096, "expected 1..4096 paired patches");
     const auto base = triple(input.at("base"), true);
     const bool flat = images && input.at("flat_field").as_bool();
-    const bool calibrated = flat || (images && input.has("opaque_rect"));
+    const bool calibrated = flat || (images && (input.has("opaque_rect") || input.has("opaque_grid")));
     Vec response;
     size_t rows, cols;
     require(json_to_mat(input.at("response"), response, rows, cols)
@@ -111,6 +111,14 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
         report.set("check_base_relative", input.at("check_base_relative"));
     }
     if (flat) report.set("flat_field", Json(true));
+    if (images && input.has("opaque_grid")) {
+        report.set("opaque_grid", input.at("opaque_grid"));
+        report.set("opaque_offsets", input.at("opaque_offsets"));
+    }
+    if (flat && input.has("flat_opaque_grid")) {
+        report.set("flat_opaque_grid", input.at("flat_opaque_grid"));
+        report.set("flat_opaque_offsets", input.at("flat_opaque_offsets"));
+    }
     if (images && input.has("opaque_rect")) {
         report.set("opaque_rect", input.at("opaque_rect"));
         report.set("opaque_offset", input.at("opaque_offset"));
