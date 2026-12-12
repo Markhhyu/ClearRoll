@@ -15,8 +15,7 @@ async function savedLook(page: Page) {
 
 // The browser fixture exercises pin selection and persistence. Actual pixels
 // are covered by the WebView2, Vulkan and host proof checks.
-test('the PV2 picker clears both saved fields and Paste restores the retained look and HSL', async ({ page }) => {
-  test.slow();
+async function openWithLooks(page: Page) {
   await page.goto('/?open=');
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
   await page.evaluate(async () => {
@@ -46,6 +45,11 @@ test('the PV2 picker clears both saved fields and Paste restores the retained lo
     });
   });
   await page.evaluate(() => (window as unknown as App).__spk.sessionStore.setState({ settingsOpen: false }));
+}
+
+test('the PV2 picker clears both saved fields and Paste restores the retained look and HSL', async ({ page }) => {
+  test.slow();
+  await openWithLooks(page);
   const picker = page.getByTestId('look-lut-select');
   await picker.click();
   const entries = page.getByRole('menuitem');
@@ -72,4 +76,48 @@ test('the PV2 picker clears both saved fields and Paste restores the retained lo
   await expect.poll(() => savedLook(page), { timeout: 25_000 }).toEqual([null, null, Array(8).fill(0)]);
   await buttons.nth(1).click();
   await expect.poll(() => savedLook(page), { timeout: 25_000 }).toEqual(saved);
+});
+
+test('presets keep the target LUT across process changes and restore it on PV2', async ({ page }) => {
+  test.slow();
+  await openWithLooks(page);
+  const picker = page.getByTestId('look-lut-select');
+  const presets = page.locator('[data-section=presets]');
+  const toggleVersion = async () => {
+    await page.locator('[data-section=film]').getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByTestId('linear-process-toggle').click();
+  };
+  const save = async (name: string) => {
+    await presets.getByTestId('preset-name').fill(name);
+    await presets.getByTestId('preset-save').click();
+    const button = presets.getByTestId('preset-apply').filter({ hasText: name });
+    await expect(button).toBeVisible();
+    return button;
+  };
+  const choose = async (version: string) => {
+    await picker.click();
+    await page.getByRole('menuitem').filter({ hasText: version }).click();
+    await expect(picker).toContainText(version);
+  };
+
+  await choose('2.0.0');
+  const disclosure = presets.locator('.disclosure');
+  if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+  const linear = await save('Linear source');
+  await toggleVersion();
+  await expect(picker).toBeHidden();
+  const legacy = await save('Legacy source');
+  await toggleVersion();
+  await choose('3.0.0');
+  await legacy.click();
+  await expect(picker).toContainText('3.0.0');
+  await toggleVersion();
+  await expect(picker).toBeHidden();
+  await linear.click();
+  await toggleVersion();
+  await expect(picker).toContainText('3.0.0');
+  await linear.click();
+  await expect(picker).toContainText('2.0.0');
+  const pin = { id: 'org.example.look', version: '2.0.0' };
+  await expect.poll(() => savedLook(page), { timeout: 25_000 }).toEqual([{ ...pin, strength: 100 }, pin, Array(8).fill(0)]);
 });
