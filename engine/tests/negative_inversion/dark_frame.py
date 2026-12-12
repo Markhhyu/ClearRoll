@@ -14,7 +14,7 @@ from spatial_offset import oriented
 from sampling import spatial_step
 
 
-def check(run, folder, film):
+def fixture(run, folder, film):
     raw, flat, dark, flat_dark, scan, spec = (folder / name for name in
         ("capture.dng", "flat.dng", "翻拍 暗场.dng", "flat-dark.dng", "print.png", "regions.json"))
     chart = run("--chart", film)
@@ -26,8 +26,9 @@ def check(run, folder, film):
                                   scan_rect=[20*(i%8)+2, 24*(i//8)+2, 16, 20])
                              for i, p in enumerate(patches)])
 
-    def write(path, *, gradient=False, noisy=False, shift=0, orientation=6, bad=None):
-        rng = random.Random(314159)
+    def write(path, *, gradient=False, noisy=False, shift=0, orientation=6, bad=None,
+              level=1., seed=314159, local_gain=1., drift=0):
+        rng = random.Random(seed)
         light = path in (flat, flat_dark)
         blocked = path in (dark, flat_dark)
         # Deliberately different metadata. Residual offsets may straddle
@@ -39,10 +40,11 @@ def check(run, folder, film):
                 return bad
             slot = 2*(y % 2) + x % 2
             offset = (32, -65, 125, 0)[slot]
+            hotspot = 80+shift <= x < 112+shift and 64 <= y < 96
             if light:
                 offset += 2600 if 48+shift <= x < 96+shift and 80 <= y < 128 else 0
-            elif 80+shift <= x < 112+shift and 64 <= y < 96:
-                offset += 400
+            elif hotspot:
+                offset += 400 + drift
             signal = 0
             if not blocked:
                 c = (0, 1, 1, 2)[slot]
@@ -53,6 +55,7 @@ def check(run, folder, film):
                     signal = .85
                 if gradient:
                     signal *= (.98 - .25*x/191 - .1*y/159) * (1, .74, 1, .87)[slot]
+                signal *= level * (local_gain if hotspot else 1.)
                 if noisy:
                     signal += rng.gauss(0, math.sqrt(signal) / 256) + rng.gauss(0, 3 / 65535)
             return black + round((signal + offset/65535) * (white - black))
@@ -75,6 +78,13 @@ def check(run, folder, film):
         result = run("--images", spec.name, raw.name, scan.name, *options, error=error)
         assert digests() == before
         return result
+
+    return chart, raw, flat, dark, flat_dark, write, measure
+
+
+def check(run, folder, film):
+    chart, raw, flat, dark, flat_dark, write, measure = fixture(run, folder, film)
+    patches = chart["patches"]
 
     def verify(result, baseline, with_flat):
         assert result["dark_frame"] is True
