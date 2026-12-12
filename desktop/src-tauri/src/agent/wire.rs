@@ -86,6 +86,24 @@ fn bound(p: &Value, key: &str) -> f64 {
     n(&p[key]).clamp(n(&field["min"]), n(&field["max"]))
 }
 
+// Keep the persisted key out of host requests. Inactive layers must leave
+// the print cache and the legacy payload unchanged.
+pub(super) fn print_adjustments(edit: &Value) -> Value {
+    let mut out = edit.clone();
+    if let Some(layers) = out
+        .as_object_mut()
+        .and_then(|a| a.shift_remove("dodgeBurn"))
+        && layers.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|layer| layer["enabled"] != false && n(&layer["ev"]) != 0.0)
+        })
+    {
+        out["opticalDodgeBurn"] = layers;
+    }
+    out
+}
+
 pub(super) fn decode(decode: &Value, raw: bool) -> Value {
     if !raw {
         return if let Some(space) = decode["inputColorSpaceOverride"].as_str() {
