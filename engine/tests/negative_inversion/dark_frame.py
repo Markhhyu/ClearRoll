@@ -119,6 +119,14 @@ def check(run, folder, film):
     assert not baseline.get("dark_frame") and not baseline.get("flat_dark_frame")
     direct = measure(*capture_ref)
     verify(direct, baseline, False)
+
+    def green_gap(report):
+        regions = [p["sampling"] for p in report["patches"]]
+        regions.extend([report["base_sampling"], report["check_base_sampling"]])
+        return max(abs(s["green_rows"]["relative_difference"]) for s in regions)
+
+    uncorrected_gap, direct_gap = green_gap(baseline), green_gap(direct)
+    assert direct_gap < uncorrected_gap
     # The wrong residual can be constant across whole 16x16 patches. A
     # uniform-looking patch alone cannot validate the dark reference.
     write(dark, shift=16)
@@ -141,6 +149,10 @@ def check(run, folder, film):
     partial = measure(*capture_ref, *field)
     corrected = measure(*light_ref, *field, *capture_ref)
     verify(corrected, partial, True)
+    partial_gap, corrected_gap = green_gap(partial), green_gap(corrected)
+    assert corrected_gap < partial_gap
+    print(f"{film} green rows: raw={uncorrected_gap:.6%} dark={direct_gap:.6%} "
+          f"flat_only_capture_dark={partial_gap:.6%} both_darks={corrected_gap:.6%}")
     assert not partial.get("flat_dark_frame")
     assert partial["dark_frame"] and partial["flat_field"]
     write(dark, shift=8)

@@ -34,6 +34,7 @@
 
 | 文档 | 说明 |
 | --- | --- |
+| [WP-3J 负片翻拍反转实验](superpowers/specs/2026-12-12-wp-3j-negative-inversion.md) | 离线合成验证、RAW 与扫描图配对采样、暗场和平场校正、Bayer 两组绿色读数诊断 |
 | [`desktop/docs/PACKS.md`](../desktop/docs/PACKS.md) | L1 内容包规格，§3.2 说明已验签 LUT 的精确版本读取与回归测试 |
 | [`desktop/docs/PERFORMANCE.md`](../desktop/docs/PERFORMANCE.md) | 性能预算、参考机实测基线与测量方法 |
 | [`desktop/docs/WINDOWS-INSTALLER.md`](../desktop/docs/WINDOWS-INSTALLER.md) | Windows NSIS 安装包构建、依赖收集与 DLL 检查 |
