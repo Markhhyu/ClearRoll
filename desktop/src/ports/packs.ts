@@ -28,7 +28,7 @@ export interface InstalledPack {
   readonly modelTask?: string | null;
   readonly modelBackend?: string | null;
   readonly active?: string | null;
-  readonly installed?: readonly { readonly version: string }[];
+  readonly installed?: readonly { readonly version: string; readonly source?: { readonly kind?: string } }[];
   readonly ignoredVersions?: readonly string[];
   readonly disabled?: boolean;
   readonly blocked?: boolean;

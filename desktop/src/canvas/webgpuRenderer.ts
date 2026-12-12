@@ -8,6 +8,7 @@ import type { Histogram } from './histogram-core';
 import type { CanvasRenderer } from './renderer';
 import { LinearPreview } from './linearPreview';
 import { mipLevelCount, WebGPUMipmaps } from './webgpuMipmaps';
+import type { PackLut } from '../ports/packs';
 import type { LinearPreviewInput } from '@shared/linearViewport';
 import {
   GPU_BUFFER_USAGE,
@@ -980,9 +981,9 @@ export class WebGPURenderer implements CanvasRenderer {
     this.device.queue.submit([enc.finish()]);
   }
 
-  async prepareLinearPreview(input: LinearPreviewInput): Promise<LinearPreview> {
+  async prepareLinearPreview(input: LinearPreviewInput, table?: PackLut): Promise<LinearPreview> {
     if (this.destroyed || this.deviceLost) throw new Error('WebGPU device is unavailable');
-    const draft = await LinearPreview.create(this.device, input);
+    const draft = await LinearPreview.create(this.device, input, table);
     if (this.destroyed || this.deviceLost) {
       draft.destroy();
       throw new Error('WebGPU device is unavailable');
@@ -994,7 +995,7 @@ export class WebGPURenderer implements CanvasRenderer {
                     geometry: NonNullable<DisplayImage['processedGeometry']>): boolean {
     if (this.destroyed || this.deviceLost) return false;
     const enc = this.device.createCommandEncoder();
-    draft.encode(enc, grade);
+    draft.encode(enc, grade, grade.enabled ? grade.lookLut?.strength : 0);
     this.writeStateUniforms(s, false, { colorSpace: draft.display, processedGeometry: geometry });
     const original = this.original16Tex ?? this.originalTex;
     if (this.draftBindGroup?.texture !== draft.texture || this.draftBindGroup.original !== original) {

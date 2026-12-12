@@ -131,7 +131,21 @@ export function hslIsNeutral(hsl: HslMix | null | undefined): boolean {
   return !hsl || (hslBandsNeutral(hsl.hue) && hslBandsNeutral(hsl.sat) && hslBandsNeutral(hsl.lum));
 }
 
+export interface LookPin {
+  id: string;
+  version: string;
+  strength: number;
+}
+
+function decodeLookPin(raw: unknown): LookPin | undefined {
+  const { id, version, strength } = obj(raw);
+  if (typeof id !== 'string' || !id.trim() || typeof version !== 'string' || !version.trim() ||
+      typeof strength !== 'number' || !Number.isFinite(strength) || strength < 0 || strength > 100) return;
+  return { id, version, strength };
+}
+
 export interface Adjustments {
+  lookLut?: LookPin;
   enabled: boolean;
   temperature: number;
   tint: number;
@@ -195,6 +209,7 @@ export function isNeutral(a: Adjustments): boolean {
     a.shadows === 0 &&
     a.blackPoint === 0 &&
     a.whitePoint === 0 &&
+    !a.lookLut?.strength &&
     hslIsNeutral(a.hsl) &&
     curvesIdentity(a.curves) &&
     zoneNeutral(a.colorBalance.master) &&
@@ -218,6 +233,14 @@ export function isNeutral(a: Adjustments): boolean {
 export function wireAdjustments(a: Adjustments): Record<string, unknown> {
   const { local, ...rest } = a;
   return { ...rest, localAdjustments: local ?? [] };
+}
+
+/** Only native delivery resolves a pin. The linear viewport prepares its
+ * ungraded source separately and binds the same pack on the GPU. */
+export function gradeRequest(a: Adjustments, processVersion?: number) {
+  const { lookLut, ...grade } = a;
+  const active = processVersion === 2 && grade.enabled && lookLut && lookLut.strength > 0;
+  return { adjustments: wireAdjustments(grade), ...(active ? { look_lut: lookLut } : {}) };
 }
 
 // ------------------------------------------------------------------ curves
@@ -790,6 +813,7 @@ export function decodeAdjustments(raw: unknown): Adjustments {
   const v = obj(o.vignette);
   return {
     enabled: typeof o.enabled === 'boolean' ? o.enabled : true,
+    lookLut: decodeLookPin(o.lookLut),
     temperature: num(o.temperature, d.temperature),
     tint: num(o.tint, d.tint),
     exposure: num(o.exposure, d.exposure),

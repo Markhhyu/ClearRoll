@@ -1,7 +1,7 @@
 // Export immutable frame settings. The host grades, crops, converts colour
 // and writes atomically; full-resolution pixels never enter the webview.
 
-import { type Adjustments, curveTables, isNeutral, layer2Pixel, layer2Uniforms, wireAdjustments } from '@shared/adjustments';
+import { type Adjustments, curveTables, isNeutral, layer2Pixel, layer2Uniforms, gradeRequest } from '@shared/adjustments';
 import { type Geometry, GEOMETRY_DEFAULT, isIdentity, outputSize, sourcePoint } from '@shared/geometry';
 import { canvasGeometryFor, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import type { FileMetadata, OutputFormat, PairInfo } from '@shared/protocol';
@@ -423,7 +423,7 @@ export async function exportFrame(
     const request = {
       session, source_path: f.path, params: prepared.params, decode: prepared.decode, profile_roots: prepared.profileRoots,
       process_version: prepared.processVersion,
-      adjustments: wireAdjustments(f.adjustments), ...view,
+      ...gradeRequest(f.adjustments, r.format === 'di' ? undefined : prepared.processVersion), ...view,
       ...(prepared.retouch.length ? { retouch: prepared.retouch } : {}),
       pair: f.pair, instant_frame: instant, watermark,
       format, quality: r.format === 'jpeg' ? r.quality : undefined,
@@ -503,7 +503,7 @@ export async function renderProof(
       process_version: prepared.processVersion,
       profile_roots: prepared.profileRoots,
       decode: prepared.decode,
-      adjustments: wireAdjustments(f.adjustments), ...view, format,
+      ...gradeRequest(f.adjustments, r.format === 'di' ? undefined : prepared.processVersion), ...view, format,
       ...(prepared.retouch.length ? { retouch: prepared.retouch } : {}),
       pair: f.pair,
       instant_frame: instant,

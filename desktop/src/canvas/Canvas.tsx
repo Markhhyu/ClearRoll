@@ -97,6 +97,7 @@ import { resolveDisplaySpace } from '../image/colorSpace';
 import { watchDisplayProfile } from '../image/displayProfile';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
+import { packPort } from '../ports/packs';
 import { LinearMaskOverlay } from './LinearMaskOverlay';
 import { MaskCoverageOverlay } from './MaskCoverageOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
@@ -319,7 +320,9 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       );
     };
 
-    initRenderer();
+    // StrictMode can remount this canvas before the first adapter resolves.
+    // A stale renderer would then unconfigure the new renderer's context.
+    queueMicrotask(() => { if (!cancelled) initRenderer(); });
     return () => {
       cancelled = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
@@ -529,7 +532,10 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       if (!current()) return;
       void host.prepareLinearPreview!(request.session, request.options, current).then(async (input) => {
         if (!current()) return;
-        const prepared = await renderer.prepareLinearPreview!(input);
+        const pin = request.options.adjustments.lookLut;
+        const table = pin ? await packPort().lut(pin) : undefined;
+        if (!current()) return;
+        const prepared = await renderer.prepareLinearPreview!(input, table);
         if (!current()) {
           prepared.destroy();
           return;

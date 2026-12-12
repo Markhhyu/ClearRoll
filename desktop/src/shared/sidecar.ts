@@ -360,7 +360,19 @@ function encodePhotoRecipe(s: PhotoRecipe, options?: { allowFutureOverwrite?: bo
   else delete out.solvedEV;
   if (s.placementNeedsFit) out.placementNeedsFit = true;
   else delete out.placementNeedsFit;
-  if (s.packs && Object.keys(s.packs).length) out.packs = s.packs;
+  // Pin the selected version in the dependency list as well. A legacy
+  // packs.lut pin alone has no strength and must never activate a look.
+  const packs = { ...s.packs };
+  const pin = s.adjustments.lookLut;
+  if (pin) {
+    packs.lut = { id: pin.id, version: pin.version };
+    // Never copy a raw descriptor or sample payload into a saved look.
+    (out.adjustments as Record<string, unknown>).lookLut = { ...packs.lut, strength: pin.strength };
+  } else if (s.raw.adjustments && typeof s.raw.adjustments === 'object' && 'lookLut' in s.raw.adjustments) {
+    delete packs.lut;
+    delete (out.adjustments as Record<string, unknown>).lookLut;
+  }
+  if (Object.keys(packs).length) out.packs = packs;
   else delete out.packs;
   if (s.border) out.border = s.border;
   else delete out.border;

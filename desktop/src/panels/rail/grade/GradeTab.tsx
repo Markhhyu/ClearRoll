@@ -21,6 +21,7 @@ import {
 import { CurveEditor } from '../../CurveEditor';
 import { CHANNEL_LABEL } from '../curveChannels';
 import { ColorBalanceSection } from './ColorBalanceSection';
+import { LookLutSection } from './LookLutSection';
 import { HslMixerSection } from './HslMixerSection';
 
 export function GradeTab() {
@@ -29,6 +30,7 @@ export function GradeTab() {
       <ExposureSection />
       <WhiteBalanceSection />
       <GradePresets />
+      <LookLutSection />
       <CurveSection />
       <ColorBalanceSection />
       <HslMixerSection />
