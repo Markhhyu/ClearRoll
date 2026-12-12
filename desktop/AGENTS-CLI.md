@@ -30,6 +30,17 @@ through the engine Fit. Decode changes use the same LibRaw/Lensfun path, and
 exports use the same immutable snapshot, ProPhoto/GPU processing and native
 encoders as the window. JPEG previews are sRGB; actual export follows its recipe.
 
+The native CLI and MCP use the Look LUT selected in the desktop for PV2
+previews, pixel analysis, comparisons and ordinary exports. Inspect
+`adjustments.lookLut` with `get` or `get_edit`. Select the look and strength
+in the desktop. Other edits retain the exact version and strength. Reset
+clears the look along with the other adjustments.
+
+An active look needs the exact installed repository version. If unavailable,
+restore it or bypass the look in the desktop before rendering. PV1, disabled
+adjustments and zero strength do not load the table. Cineon DI exports the
+PV1 negative without the look. The engine does not support PV2 Cineon DI.
+
 For the eight-band HSL mixer, use `adjustments.hsl.hue` (hue),
 `adjustments.hsl.sat` (saturation) or `adjustments.hsl.lum` (luminance).
 Each supplied channel replaces all eight values in this order — red, orange,
@@ -97,7 +108,8 @@ saved MCP configuration using the current command from Settings > Agents.
 
 Build the Node reference with `npm run build:agent` and run
 `agent/native-parity.py` against `clearroll --agent-native` to compare client
-contracts, sidecars, and rendered files in isolated app data. Regenerate
+contracts, sidecars, and rendered files in isolated app data. The LUT checks
+use two synthetic packs with the native client and a LUT-capable host. Regenerate
 `agent/native-contract.json` with `node scripts/gen-native-agent-contract.mjs`
 after changing tool descriptors, edit fields or built-in export choices.
 

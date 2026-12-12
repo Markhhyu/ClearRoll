@@ -244,14 +244,14 @@ async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, frame: &[u8], deadli
 #[derive(Clone)]
 enum HostClient {
     Desktop(AppHandle<Wry>),
-    Agent(Launch),
+    Agent { launch: Launch, packs_root: PathBuf },
 }
 
 impl HostClient {
     fn app(&self) -> Option<&AppHandle<Wry>> {
         match self {
             Self::Desktop(app) => Some(app),
-            Self::Agent(_) => None,
+            Self::Agent { .. } => None,
         }
     }
 }
@@ -350,8 +350,8 @@ impl HostManager {
         Self::new_named(HostClient::Desktop(app), "host", false, Arc::default(), Arc::default())
     }
 
-    pub(crate) fn new_agent(launch: Launch) -> Arc<Self> {
-        Self::new_named(HostClient::Agent(launch), "agent", true, Arc::default(), Arc::default())
+    pub(crate) fn new_agent(launch: Launch, packs_root: PathBuf) -> Arc<Self> {
+        Self::new_named(HostClient::Agent { launch, packs_root }, "agent", true, Arc::default(), Arc::default())
     }
 
     /// A second host process for the render pool. It shares resolution, AI
@@ -503,7 +503,7 @@ impl HostManager {
         if self.shutting_down.load(Ordering::SeqCst) { return; }
         let resolved = match &self.client {
             HostClient::Desktop(app) => resolve_launch(app),
-            HostClient::Agent(launch) => Ok(launch.clone()),
+            HostClient::Agent { launch, .. } => Ok(launch.clone()),
         };
         let launch = match resolved {
             Ok(l) => l,
@@ -917,12 +917,14 @@ impl HostManager {
         let snapshot = if job { Some(params.clone()) } else { None };
         let started = Instant::now();
         let (params, payload) = if params.get("look_lut").is_some() {
-            let app = self.client.app().cloned()
-                .ok_or_else(|| HostError::new("bad_request", "look_lut requires the desktop pack registry"))?;
+            let client = self.client.clone();
             let name = method.to_owned();
             tauri::async_runtime::spawn_blocking(move || {
                 let mut params = params;
-                let root = crate::packs::packs_root(&app)?;
+                let root = match client {
+                    HostClient::Desktop(app) => crate::packs::packs_root(&app)?,
+                    HostClient::Agent { packs_root, .. } => packs_root,
+                };
                 let rgb = crate::packs::render_lut(&root, &name, &mut params, &payload)?;
                 Ok::<_, String>((params, rgb))
             }).await.map_err(|e| HostError::new("internal", e.to_string()))?

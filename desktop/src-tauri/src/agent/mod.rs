@@ -178,7 +178,7 @@ impl<'a> Workspace<'a> {
             let raw = photo::load_sidecar(self.root, &path)?;
             let edit = recipe::editable(&raw, &mut self.next_local_id);
             if self.photo.is_none() {
-                self.photo = Some(photo::PhotoHost::start()?);
+                self.photo = Some(photo::PhotoHost::start(self.root)?);
             }
             let host = self.photo.as_ref().unwrap();
             let probed = host.probe(&path);

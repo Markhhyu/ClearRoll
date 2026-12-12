@@ -65,6 +65,22 @@ pub(super) fn encode(raw: &Value, edit: &Value, state: &str) -> Value {
     for key in ["params", "adjustments", "decode"] {
         edit_patch::merge(&mut saved[key], &edit[key]);
     }
+    // Recursive merge alone would preserve stale samples or revive a reset look.
+    if let Some(pin) = edit["adjustments"].get("lookLut") {
+        saved["adjustments"]["lookLut"] = pin.clone();
+        if !saved["packs"].is_object() {
+            saved["packs"] = json!({});
+        }
+        saved["packs"]["lut"] = json!({"id": pin["id"], "version": pin["version"]});
+    } else if raw["adjustments"].get("lookLut").is_some() {
+        saved["adjustments"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("lookLut");
+        if let Some(packs) = saved["packs"].as_object_mut() {
+            packs.shift_remove("lut");
+        }
+    }
     if edit["decode"]["inputColorSpaceOverride"].is_null()
         || edit["decode"]["inputColorSpaceOverride"] == "auto"
     {
