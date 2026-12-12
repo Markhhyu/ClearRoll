@@ -156,6 +156,7 @@ Layer 2 的白平衡吸管读的是「调色前」的线性印相。用 `python 
 在 Windows 扩展桌面上，用本分支构建的应用和真实 RAW 运行以下检查。两块屏幕需要已绑定内容不同的有效 ICC。脚本只移动隔离测试窗口，不写系统配置。
 
 ```powershell
+cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib display_profile::windows
 node --test desktop/scripts/display-profile.test.mjs
 node desktop/scripts/live-verify.mjs --suite display-profile --exe $appExe --photo $raw --out build/display-profile
 ```
@@ -163,6 +164,7 @@ node desktop/scripts/live-verify.mjs --suite display-profile --exe $appExe --pho
 - 第一步的 `detail.canvases` 应分别读到 `srgb` 和 `display-p3`，同时核对 `detail.display` 的宿主标签。WebGPU 读取 `getConfiguration().colorSpace`，WebGL2 读取 `drawingBufferColorSpace`。运行时无法读回时，脚本不会将其记为 P3 通过。画布标签不代表物理屏幕已覆盖 P3。
 - 如果请求 P3 后仍为 sRGB，脚本将在独立的 1×1 画布上核实支持情况。独立画布支持 P3 而显影画布未切换时，检查失败。两者都只支持 sRGB 时，仍须比对两次固定输出，一致后第一步才会标为 `SKIP` 并保留哈希，跨屏检查继续执行。缺少色域属性的旧版 WebGL2 会额外标记 `legacy: true`。
 - 固定打样和导出目标后，打样缓冲、TIFF16 尺寸、像素及嵌入 ICC 应一致。比较 ICC 时仅归零生成时间。
+- Windows 的 Rust 测试模拟在 ICC 读取过程中移动、断开或更换相同几何尺寸的设备。设备变化时只再读一次，仍未稳定时应丢弃这次结果。模拟测试不能代替实机双屏。
 - 查看 `report.json` 的第二步。每次移动都应有新的画布重绘序号，显示器和配置指纹应与 Windows WCS 读数相符。到达另一屏和返回原屏时分别比对固定输出，回到原屏后再核对原始 ICC。
 - 单屏或从起始屏找不到不同的有效 ICC 时，跨屏项记录为 `SKIP`，不能据此判定双屏通过。只有两步均为 `PASS` 才满足这项 Windows 自动检查。另需实机确认系统合成后的显示效果。
 
