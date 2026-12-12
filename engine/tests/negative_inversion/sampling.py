@@ -17,17 +17,33 @@ def channel(x, y):
 def verify(stats, rect, capture, flat=None):
     left, top, w, h = rect
     samples = [[], [], []]
+    greens = [[], []]
     tiles = [[[] for _ in range(3)] for _ in range(4)]
     for y in range(top, top + h):
         for x in range(left, left + w):
             value = capture[y][x] / (flat[y][x] if flat else 65535)
             c = channel(x, y)
             samples[c].append(value)
+            if c == 1:
+                greens[y % 2].append(value)  # RGGB sensor, even when the rectangle starts on an odd row
             # Right/bottom halves receive any extra 2x2 cell.
             tile = 2*((y-top)//2 >= h//4) + ((x-left)//2 >= w//4)
             tiles[tile][c].append(value)
     assert stats["sites"] == [len(values) for values in samples]
     assert len(stats["relative_sem"]) == 3
+    assert "green_rows" in stats, "missing green row diagnostic"
+    rows = stats["green_rows"]
+    red, blue = map(statistics.mean, greens)
+    assert math.isclose(rows["red_row_mean"], red)
+    assert math.isclose(rows["blue_row_mean"], blue)
+    pooled = statistics.mean(samples[1])
+    assert math.isclose(rows["relative_difference"], (red-blue)/pooled, abs_tol=1e-12)
+    total_green = sum((v-pooled)**2 for v in samples[1])
+    if len(greens[0]) == 1 or total_green == 0:
+        assert rows["variance_fraction"] is None
+    else:
+        within_green = sum((v-m)**2 for group, m in zip(greens, (red, blue)) for v in group)
+        assert math.isclose(rows["variance_fraction"], 1 - within_green/total_green, abs_tol=1e-9)
     assert "quadrant_relative_range" in stats, "missing within-patch ranges"
     spread = stats["quadrant_relative_range"]
     assert "quadrant_variance_fraction" in stats, "missing between-quadrant variance"

@@ -70,8 +70,17 @@ struct Sampling {
     std::array<std::array<size_t, 3>, 4> quadrant_count{};
     std::optional<Triple> relative_range;
     Triple between{};
+    // Green sites are identified in the unrotated sensor mosaic. The two
+    // groups have equal size because rectangles contain complete CFA cells.
+    std::array<double, 2> green_mean{};
+    std::array<size_t, 2> green_count{};
 
-    void add(unsigned c, double value, unsigned quadrant) {
+    void add(unsigned c, double value, unsigned quadrant, unsigned neighbor) {
+        if (c == 1) {
+            require(neighbor == 0 || neighbor == 2, "invalid green Bayer row");
+            const unsigned group = neighbor / 2;
+            green_mean[group] += (value - green_mean[group]) / double(++green_count[group]);
+        }
         sums[quadrant][c] += value;
         ++quadrant_count[quadrant][c];
         const double delta = value - mean[c];
@@ -109,6 +118,19 @@ struct Sampling {
         }
         result.set("sites", std::move(sites));
         result.set("relative_sem", std::move(sem));
+        require(green_count[0] == green_count[1] && green_count[0] > 0, "unbalanced green Bayer rows");
+        const double gap = green_mean[0] - green_mean[1];
+        Json rows = Json::object();
+        rows.set("red_row_mean", Json(green_mean[0]));
+        rows.set("blue_row_mean", Json(green_mean[1]));
+        rows.set("relative_difference", Json(gap / mean[1]));
+        // Each group mean is half the signed gap from the pooled mean.
+        // A lone pair cannot show whether the difference repeats.
+        Json share;
+        if (green_count[0] > 1 && m2[1] > 0)
+            share = Json(std::clamp(double(count[1]) * gap * gap / (4 * m2[1]), 0., 1.));
+        rows.set("variance_fraction", std::move(share));
+        result.set("green_rows", std::move(rows));
         result.set("quadrant_relative_range", relative_range ? array(*relative_range) : Json());
         // Between-quadrant sum of squares / total sum of squares. A constant
         // channel has no variance to explain. Clamp only for roundoff.
@@ -275,7 +297,8 @@ struct Calibration {
                 value /= reference;
             }
             result.corrected[c] += value;
-            result.sampling.add(c, value, 2 * (y >= mid_y) + (x >= mid_x));
+            // Flip the column bit to get the horizontal neighbor in this CFA cell.
+            result.sampling.add(c, value, 2 * (y >= mid_y) + (x >= mid_x), raw.cfa[slot ^ 1u]);
         });
         for (int c = 0; c < 3; ++c) {
             const auto n = result.sampling.count[c];

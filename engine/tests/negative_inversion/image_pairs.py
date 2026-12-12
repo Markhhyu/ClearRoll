@@ -57,11 +57,11 @@ def check(exe, resources, folder):
     orientation, pattern = 6, patterns[0]
     black, white = 512, 65535
 
-    def pixel(x, y):
+    def pixel(x, y, green_offset=115):
         slot = 2 * (y % 2) + x % 2
         band_y = (y, y, 127-y, 127-y, x, x, 127-x, 127-x)[orientation - 1]
         level = samples[band_y // 32][pattern[slot]]
-        offset = (1 if slot < 2 else -1) * 115 if pattern[slot] == 1 else 0
+        offset = (1 if slot < 2 else -1) * green_offset if pattern[slot] == 1 else 0
         return black + round(level * (white - black)) + offset
 
     raw = folder / "翻拍 01.dng"
@@ -127,8 +127,25 @@ def check(exe, resources, folder):
             for expected, actual in zip(samples, [p["raw"] for p in report["patches"]] + [report["base"]]):
                 assert math.dist(actual, expected) < 1 / (white - black), (orientation, pattern, actual)
             assert max(report["gray_axis_peak_255"], report["skin_channel_peak_255"]) < .25
+            # The two green offsets cancel in the pooled RGB and in each
+            # quadrant. Identify their sensor rows independently of EXIF.
+            regions = [p["sampling"] for p in report["patches"]] + [report["base_sampling"]]
+            for target, stats in zip(samples, regions):
+                assert "green_rows" in stats, "missing green row diagnostic"
+                rows = stats["green_rows"]
+                center = round(target[1] * (white - black))
+                delta = 115 if 0 in pattern[:2] else -115
+                assert math.isclose(rows["red_row_mean"], (center+delta)/(white-black))
+                assert math.isclose(rows["blue_row_mean"], (center-delta)/(white-black))
+                assert math.isclose(rows["relative_difference"], 2*delta/center)
+                assert math.isclose(rows["variance_fraction"], 1)
+                assert stats["quadrant_relative_range"][1] < 1e-12
     print("32/32 orientation and Bayer combinations passed, inputs unchanged")
     orientation, pattern, white = 6, patterns[0], 65535
+    # With identical greens there is no variance to decompose.
+    capture(lambda x, y: pixel(x, y, green_offset=0))
+    rows = compare()["base_sampling"]["green_rows"]
+    assert rows["relative_difference"] == 0 and rows["variance_fraction"] is None
     capture(pixel)
     # Neutral brightness errors cancel in both R-G and B-G. Catch those
     # separately while keeping the chromatic and skin controls independent.
