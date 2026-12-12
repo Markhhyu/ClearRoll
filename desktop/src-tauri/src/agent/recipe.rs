@@ -221,6 +221,21 @@ fn adjustments(raw: &Value, defaults: &Value, next_local_id: &mut u64) -> Value 
             defaults["curves"][channel].clone()
         };
     }
+    // Match the desktop's tolerant read of older sidecars. New patches are
+    // validated strictly before merge, including the exact band count.
+    for (key, bands) in current["hsl"].as_object_mut().unwrap() {
+        let spec = field(&format!("adjustments.hsl.{key}")).unwrap();
+        let (lo, hi) = (spec["min"].as_f64().unwrap(), spec["max"].as_f64().unwrap());
+        let values = bands.as_array_mut().unwrap();
+        values.resize(spec["bands"].as_array().unwrap().len(), json!(0));
+        for value in values {
+            match value.as_f64() {
+                Some(n) if (lo..=hi).contains(&n) => {}
+                Some(n) => *value = json!(n.clamp(lo, hi)),
+                None => *value = json!(0),
+            }
+        }
+    }
     current["local"] = super::local_recipe::decode(&raw["local"], next_local_id);
     current
 }
@@ -271,4 +286,21 @@ pub(super) fn editable(raw: &Value, next_local_id: &mut u64) -> Value {
         "noFilm": raw["noFilm"] == true,
         "border": raw["border"].as_str().unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_mixer_keeps_band_positions_and_fills_missing_values() {
+        let raw = json!({"adjustments":{"hsl":{
+            "sat":[150, null, "1", -120, 0.25], "lum":[1,2,3,4,5,6,7,8,9]
+        }}});
+        let edit = editable(&raw, &mut 0);
+        let hsl = &edit["adjustments"]["hsl"];
+        assert_eq!(hsl["hue"], json!([0, 0, 0, 0, 0, 0, 0, 0]));
+        assert_eq!(hsl["sat"], json!([100.0, 0, 0, -100.0, 0.25, 0, 0, 0]));
+        assert_eq!(hsl["lum"], json!([1, 2, 3, 4, 5, 6, 7, 8]));
+    }
 }

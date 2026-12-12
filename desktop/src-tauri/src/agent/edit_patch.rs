@@ -165,6 +165,20 @@ fn validate_leaf(
     }
     let kind = field["type"].as_str().unwrap_or_default();
     match kind {
+        "hsl_bands" => {
+            let count = field["bands"].as_array().unwrap().len();
+            let values = value
+                .as_array()
+                .filter(|v| v.len() == count)
+                .ok_or_else(|| {
+                    Failure::refused(format!("{path} must contain exactly {count} numbers."))
+                })?;
+            let (lo, hi) = (n(&field["min"]), n(&field["max"]));
+            for (index, band) in values.iter().enumerate() {
+                number(band, &format!("{path}[{index}]"), lo, hi)?;
+            }
+            return Ok(());
+        }
         "points" => return points(value, path),
         "local_masks" => return masks(value, path),
         "number" | "integer" => {
@@ -433,4 +447,44 @@ pub(super) fn apply(
         raw: candidate_raw,
         leaves,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hsl_channels_are_fixed_size_and_replace_only_the_patched_channel() {
+        let mut edit = CONTRACT["photoDefaults"].clone();
+        edit["adjustments"]["hsl"]["lum"][5] = json!(35);
+        let sat = json!([-100, -70, -40, 0, 2.5, 30, 75, 100]);
+        let patch = json!({"adjustments":{"hsl":{"sat":sat}}});
+        let mut leaves = Vec::new();
+        validate_object(patch.as_object().unwrap(), "", &[], &mut leaves).unwrap();
+        assert_eq!(leaves, ["adjustments.hsl.sat"]);
+        merge(&mut edit, &patch);
+        assert_eq!(edit["adjustments"]["hsl"]["sat"], sat);
+        assert_eq!(edit["adjustments"]["hsl"]["lum"][5], 35);
+    }
+
+    #[test]
+    fn hsl_rejects_wrong_lengths_and_reports_the_bad_band() {
+        let path = "adjustments.hsl.hue";
+        let field = recipe::field(path).unwrap();
+        for value in [json!({}), json!([0]), json!([0, 0, 0, 0, 0, 0, 0, 0, 0])] {
+            let err = validate_leaf(field, &value, path, &[]).unwrap_err();
+            assert!(err.refused && err.message.contains("exactly 8"));
+        }
+        for bad in [
+            json!(-101),
+            json!(100.01),
+            json!(null),
+            json!(true),
+            json!("1"),
+        ] {
+            let value = json!([0, 0, 0, bad, 0, 0, 0, 0]);
+            let err = validate_leaf(field, &value, path, &[]).unwrap_err();
+            assert!(err.refused && err.message.contains("adjustments.hsl.hue[3]"));
+        }
+    }
 }
