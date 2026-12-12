@@ -852,7 +852,13 @@ interface LinearViewportRequest {
 }
 
 type DrawLinearGrade = (adjustments: Adjustments, inputAt: number) => boolean;
-let linearViewport: { request: LinearViewportRequest; draw: DrawLinearGrade; sample: () => Promise<HostImage> } | undefined;
+type ReadHighlights = () => Promise<{ peakLinear: number; aboveWhite: number; allAboveWhite: number }>;
+let linearViewport: {
+  request: LinearViewportRequest;
+  draw: DrawLinearGrade;
+  sample: () => Promise<HostImage>;
+  highlights?: ReadHighlights;
+} | undefined;
 let linearGesture: typeof linearViewport;
 type LinearDraftSample = { session: string; options: RenderViewOptions; image: Promise<HostImage> };
 let sampleOnLinearCommit: ((sample: LinearDraftSample) => void) | undefined;
@@ -896,15 +902,25 @@ export function linearViewportRequest(): LinearViewportRequest | null {
 }
 
 export function registerLinearViewport(request: LinearViewportRequest, draw: DrawLinearGrade,
-                                       sample: () => Promise<HostImage>): () => void {
-  const entry = { request, draw, sample };
+                                       sample: () => Promise<HostImage>, highlights?: ReadHighlights): () => void {
+  const entry = { request, draw, sample, highlights };
   linearViewport = entry;
   return () => { if (linearViewport === entry) linearViewport = undefined; };
+}
+
+/** Explicit verification only. Never read pixels during a slider gesture. */
+export async function measureLinearHighlights() {
+  const entry = linearViewport;
+  if (!entry?.highlights || !entry.request.current() || linearGesture) throw new Error('No settled HDR preview');
+  const result = await entry.highlights();
+  if (entry !== linearViewport || !entry.request.current() || linearGesture) throw new Error('HDR preview changed');
+  return result;
 }
 
 /** Arm one readback for the opt-in verification bridge. */
 export function sampleNextLinearCommit(receive: (sample: LinearDraftSample) => void): void {
   if (!linearGesture?.request.current()) throw new Error('There is no current linear viewport gesture');
+  if (linearGesture.highlights) throw new Error('SDR host parity requires a standard linear preview');
   sampleOnLinearCommit = receive;
 }
 

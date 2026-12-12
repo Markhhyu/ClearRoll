@@ -104,7 +104,7 @@ struct Uniforms {
   u3: vec4<f32>,  // imageProcessed, imageSpace, originalSpace, outputSpace
   u4: vec4<f32>,  // compare, split, editingCrop, hdrExtended
   u5: vec4<f32>,  // imageMap col 0
-  u6: vec4<f32>,  // imageMap col 1
+  u6: vec4<f32>,  // imageMap col 1, extended linear draft
   u7: vec4<f32>,  // imageMap col 2
   u8: vec4<f32>,  // gCentre.xy, gHalf.xy
   u9: vec4<f32>,  // gCosSin.xy, gPixelRatio.xy
@@ -356,6 +356,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (u.u2.z > 0.5) {
       let lod = mipLod(imageDx, imageDy, textureDimensions(uImage16), textureNumLevels(uImage16), offscreen);
       sampled = sample16(uImage16, imageUv, lod);
+      if (u.u6.w > 0.5) { sampled *= 2.0; }
     } else {
       let lod = mipLod(imageDx, imageDy, textureDimensions(uImage), textureNumLevels(uImage), offscreen);
       sampled = textureSampleLevel(uImage, uLinearSampler, imageUv, lod).rgb;
@@ -981,7 +982,7 @@ export class WebGPURenderer implements CanvasRenderer {
   }
 
   private writeStateUniforms(s: DrawState, offscreen: boolean,
-                             draft?: Pick<DisplayImage, 'colorSpace' | 'processedGeometry'>): void {
+                             draft?: Pick<DisplayImage, 'colorSpace' | 'processedGeometry'> & { extended: boolean }): void {
     if (!draft) this.setCurves(s.adjustments);
     const info = draft ?? this.imageInfo;
     const data = packUniforms(s, {
@@ -997,6 +998,9 @@ export class WebGPURenderer implements CanvasRenderer {
       outputSpace: this.displaySpace,
       hdrExtended: !offscreen && this.displayPrecision === 'float16' && this.hdrMode === 'extended',
     });
+    // Only the resident draft uses half-range codes. Originals, host
+    // frames and offscreen output always keep their ordinary UNORM scale.
+    data[27] = draft?.extended ? 1 : 0;
     this.device.queue.writeBuffer(this.uniformBuffer, 0, data);
   }
 
@@ -1008,9 +1012,13 @@ export class WebGPURenderer implements CanvasRenderer {
     this.device.queue.submit([enc.finish()]);
   }
 
-  async prepareLinearPreview(input: LinearPreviewInput, table?: PackLut): Promise<LinearPreview> {
+  private canDisplayExtended(space: DisplaySpace): boolean {
+    return this.hdrMode === 'extended' && this.displayPrecision === 'float16' && this.displaySpace === space;
+  }
+
+  async prepareLinearPreview(input: LinearPreviewInput, table?: PackLut, requestHdr = false): Promise<LinearPreview> {
     if (this.destroyed || this.deviceLost) throw new Error('WebGPU device is unavailable');
-    const draft = await LinearPreview.create(this.device, input, table);
+    const draft = await LinearPreview.create(this.device, input, table, requestHdr && this.canDisplayExtended(input.target.display));
     if (this.destroyed || this.deviceLost) {
       draft.destroy();
       throw new Error('WebGPU device is unavailable');
@@ -1021,9 +1029,10 @@ export class WebGPURenderer implements CanvasRenderer {
   drawLinearPreview(s: DrawState, draft: LinearPreview, grade: Adjustments,
                     geometry: NonNullable<DisplayImage['processedGeometry']>): boolean {
     if (this.destroyed || this.deviceLost) return false;
+    if (draft.extended && (!this.canDisplayExtended(draft.display) || s.compare !== 0 || s.editingCrop)) return false;
     const enc = this.device.createCommandEncoder();
     draft.encode(enc, grade, grade.enabled ? grade.lookLut?.strength : 0);
-    this.writeStateUniforms(s, false, { colorSpace: draft.display, processedGeometry: geometry });
+    this.writeStateUniforms(s, false, { colorSpace: draft.display, processedGeometry: geometry, extended: draft.extended });
     const original = this.original16Tex ?? this.originalTex;
     if (this.draftBindGroup?.texture !== draft.texture || this.draftBindGroup.original !== original) {
       this.draftBindGroup = { texture: draft.texture, original, bindings: this.imageBindGroup(draft.texture) };

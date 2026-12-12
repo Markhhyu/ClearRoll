@@ -12,7 +12,42 @@ function gpuMemory() {
   }
 }
 
-export async function runLinearView(page, photo, timeout, { masked = false } = {}) {
+async function confirmHdrView(page, timeout, before) {
+  await page.mouse.up();
+  const presented = await page.evaluate(async ({ version, timeout }) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const rendered = await bridge.waitForRender(version, timeout);
+    return rendered.imageVersion;
+  }, { version: before.version, timeout });
+  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.linearViewportState().linearPreview?.extended,
+    null, { timeout });
+  const result = await page.evaluate(async () => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    return { exposure: bridge.getFullSidecar().adjustments.exposure, ...await bridge.measureLinearHighlights() };
+  });
+  if (result.exposure === before.exposure || !(result.peakLinear > 1.01 && result.peakLinear < 4.001 && result.allAboveWhite > 0)) {
+    throw new Error(`Missing or invalid HDR highlights: ${JSON.stringify(result)}`);
+  }
+  return { presented, ...result };
+}
+
+async function confirmStandardView(page, timeout, before) {
+  // Arm capture for pointer-up so the readback starts after the drag commits.
+  await page.evaluate(() => globalThis.__CLEARROLL_TEST__.captureLinearViewport());
+  await page.mouse.up();
+  const confirmation = await page.evaluate(async ({ version, timeout }) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const presented = await bridge.waitForRender(version, timeout);
+    return { presented: presented.imageVersion, exposure: bridge.getFullSidecar().adjustments.exposure, diff: await bridge.compareLinearViewport() };
+  }, { version: before.version, timeout });
+  if (confirmation.exposure === before.exposure || confirmation.diff.maxByteDelta > 1 ||
+      confirmation.diff.maxCodeDelta > 32 || confirmation.diff.meanCodeDelta > 0.25) {
+    throw new Error(`Host confirmation failed: ${JSON.stringify(confirmation)}`);
+  }
+  return confirmation;
+}
+
+export async function runLinearView(page, photo, timeout, { masked = false, hdr = false } = {}) {
   await page.evaluate(async ({ photo, timeout }) => {
     const bridge = globalThis.__CLEARROLL_TEST__;
     await bridge.waitForHostReady(timeout);
@@ -20,10 +55,10 @@ export async function runLinearView(page, photo, timeout, { masked = false } = {
     await bridge.openPaths([photo]);
     await bridge.waitForRender(0, timeout);
   }, { photo, timeout });
-  await page.waitForFunction(() => {
+  await page.waitForFunction((hdr) => {
     const state = globalThis.__CLEARROLL_TEST__.getState();
-    return state.frameKind === 'raw' && state.nativeSize?.width * state.nativeSize?.height >= 44e6;
-  }, null, { timeout });
+    return state.frameKind === 'raw' && (hdr || state.nativeSize?.width * state.nativeSize?.height >= 44e6);
+  }, hdr, { timeout });
   const input = await page.evaluate(async (timeout) => {
     const bridge = globalThis.__CLEARROLL_TEST__;
     const opened = bridge.getState();
@@ -85,6 +120,7 @@ export async function runLinearView(page, photo, timeout, { masked = false } = {
     globalThis.__linearViewProbe = probe;
     return { ...bridge.linearViewportState(), version: bridge.getState().imageVersion, exposure: bridge.getFullSidecar().adjustments.exposure };
   });
+  if (before.linearPreview?.extended !== hdr) throw new Error('Linear preview mode does not match the requested suite');
   const vramBefore = gpuMemory();
   const started = performance.now();
   await page.mouse.down();
@@ -94,7 +130,7 @@ export async function runLinearView(page, photo, timeout, { masked = false } = {
     await page.mouse.move(x, box.y + box.height / 2);
     await delay(12);
   }
-  await page.mouse.move(box.x + box.width * 0.625, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width * (hdr ? 5 / 6 : 0.625), box.y + box.height / 2);
   await delay(40);
   const elapsed = performance.now() - started;
   const dragged = await page.evaluate(() => {
@@ -111,18 +147,7 @@ export async function runLinearView(page, photo, timeout, { masked = false } = {
     throw new Error(`Drag gate failed: ${JSON.stringify({ hostRequests, maps: dragged.maps, submitted, completed: dragged.completed, beforeExposure: before.exposure, exposure: dragged.exposure })}`);
   }
 
-  // Arm capture for pointer-up so the readback starts after the drag commits.
-  await page.evaluate(() => globalThis.__CLEARROLL_TEST__.captureLinearViewport());
-  await page.mouse.up();
-  const confirmation = await page.evaluate(async ({ version, timeout }) => {
-    const bridge = globalThis.__CLEARROLL_TEST__;
-    const presented = await bridge.waitForRender(version, timeout);
-    return { presented: presented.imageVersion, exposure: bridge.getFullSidecar().adjustments.exposure, diff: await bridge.compareLinearViewport() };
-  }, { version: before.version, timeout });
-  if (confirmation.exposure === before.exposure || confirmation.diff.maxByteDelta > 1 ||
-      confirmation.diff.maxCodeDelta > 32 || confirmation.diff.meanCodeDelta > 0.25) {
-    throw new Error(`Host confirmation failed: ${JSON.stringify(confirmation)}`);
-  }
+  const confirmation = hdr ? await confirmHdrView(page, timeout, before) : await confirmStandardView(page, timeout, before);
   const latencies = dragged.recentLinearDraws.slice(-submitted).map((draw) => draw.inputMs).sort((a, b) => a - b);
   return {
     source: input, elapsedMs: elapsed, renderRequestsDuringDrag: hostRequests, pixelMapsDuringDrag: dragged.maps,

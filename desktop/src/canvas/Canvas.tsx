@@ -47,7 +47,7 @@ import {
 import { draggedPlacement, pairAspect, pairRects, PAIR_SIDES, PLACEMENT_DEFAULT, zoomedPlacement, type PairPlacement, type PairRect, type PairSide } from '@shared/pair';
 import { createCanvasRenderer, type CanvasRenderer } from './renderer';
 import type { DrawState } from './glRenderer';
-import type { LinearPreview } from './linearPreview';
+import { draftHighlights, type LinearPreview } from './linearPreview';
 import { useFramePaperStyle } from '../state/borders';
 import { frameImages } from '../state/frames';
 import { libraryStore } from '../state/library';
@@ -125,6 +125,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<CanvasRenderer | null>(null);
   const [rendererReady, setRendererReady] = useState(0);
+  const [hdrDisplay, setHdrDisplay] = useState(false);
+  const redrawHdr = useRef<((state: DrawState) => boolean) | null>(null);
   const [displayProfile, setDisplayProfile] = useState<DisplayProfile | null>(null);
   const outputSeq = useRef(0);
   const [size, setSize] = useState({ width: 0, height: 0, dpr: 1 });
@@ -185,6 +187,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const engineSession = useSession((s) => s.engineSession);
   const redecoding = useSession((s) => s.redecoding);
   const batch = useSession((s) => s.batchExporting);
+  const proofing = useSession((s) => s.softProof.enabled);
   const exportOpen = useSession((s) => s.exportOpen);
   const displaySpace = useSession((s) => s.displaySpace);
   const maxTextureSize = useSession((s) => s.maxTextureSize);
@@ -192,6 +195,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const originalFallback = !frameImages.print && !!frameImages.original;
   const cropping = tool === 'crop' && !originalFallback;
   const pair = useSession((s) => s.pair), pairLayer = useSession((s) => s.pairLayer), pairPlacing = useSession((s) => s.pairPlacing), pairInfo = useSession((s) => s.pairInfo);
+  const hdrPreview = hdrDisplay && !proofing && !batch && !redecoding && !retouchActive &&
+    !pair && !exportOpen && view.fit;
   const pairGates = showingOriginal && pair ? pairRects(pair) : pairCanvasRects();
   const effectiveNoFilm = !pair && gate.noFilm && (noFilm || retouchActive);
   const spotPreview = useSession((s) => !!s.retouchDraft.spotPreview);
@@ -347,6 +352,9 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     const refresh = () => {
       renderer.setHdr(hdr.matches);
       noteDisplaySpace(renderer.setDisplaySpace(resolveDisplaySpace(previewGamut, p3, gamut.matches)));
+      if (import.meta.env.VITE_CLEARROLL_HDR_PREVIEW === '1') {
+        setHdrDisplay(renderer.hdrMode === 'extended' && renderer.displayPrecision === 'float16');
+      }
       recordRenderer({
         backend: renderer.backend,
         displayPrecision: renderer.displayPrecision,
@@ -511,11 +519,15 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       }
     }
     draftForFrame.current = null;
+    if (hdrPreview && redrawHdr.current?.(state)) {
+      recordCanvasDraw();
+      return;
+    }
     r.draw(state);
     recordDisplayDraw(displayProfile);
     recordCanvasDraw();
     notePreviewDrawn(state.compare !== 2);
-  }, [rendererReady, imageVersion, displaySpace, displayProfile, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+  }, [rendererReady, hdrPreview, imageVersion, displaySpace, displayProfile, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -535,13 +547,23 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         const pin = request.options.adjustments.lookLut;
         const table = pin ? await packPort().lut(pin) : undefined;
         if (!current()) return;
-        const prepared = await renderer.prepareLinearPreview!(input, table);
+        const prepared = await renderer.prepareLinearPreview!(input, table, hdrPreview);
         if (!current()) {
           prepared.destroy();
           return;
         }
         draft = prepared;
-        recordLinearPreview({ width: prepared.texture.width, height: prepared.texture.height, bytes: prepared.allocatedBytes });
+        recordLinearPreview({
+          width: prepared.texture.width, height: prepared.texture.height,
+          bytes: prepared.allocatedBytes, extended: prepared.extended,
+        });
+        if (prepared.extended) {
+          // Only replace the settled fit view while its exact host request is
+          // current. Drag updates below continue to use the same resident GPU data.
+          redrawHdr.current = (state) => current() && renderer.drawLinearPreview!(
+            state, prepared, request.options.adjustments, request.options.geometry);
+          if (drawState.current && redrawHdr.current(drawState.current)) recordCanvasDraw();
+        }
         unregister = registerLinearViewport(request, (grade, inputAt) => {
           const state = drawState.current;
           if (!state || state.compare !== 0 || !current()) return false;
@@ -554,7 +576,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         }, async () => ({
           width: prepared.texture.width, height: prepared.texture.height, format: 'rgba16',
           colorSpace: prepared.display, data: await prepared.readPixels(),
-        }));
+        }), prepared.extended ? async () => draftHighlights(await prepared.readPixels()) : undefined);
       }).catch((error: unknown) => {
         if (current()) platform().log('warn', `Linear preview unavailable: ${String(error)}`);
       });
@@ -563,11 +585,15 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       cancelled = true;
       clearTimeout(timer);
       unregister?.();
+      if (draft?.extended) {
+        redrawHdr.current = null;
+        draftForFrame.current = null;
+      }
       if (draft) redrawDraft.current = null;
       draft?.destroy();
       if (draft) recordLinearPreview(null);
     };
-  }, [rendererReady, imageVersion, engineSession, displaySpace, comparing, showingOriginal, cropping, exportOpen, view.fit]);
+  }, [rendererReady, hdrPreview, imageVersion, engineSession, displaySpace, comparing, showingOriginal, cropping, exportOpen, view.fit]);
 
   // The output, small: navigator and histogram (the canvas's frame, trap 33).
   useEffect(() => {

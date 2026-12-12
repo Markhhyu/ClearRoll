@@ -3,6 +3,7 @@ import { ADJUSTMENTS_DEFAULT } from '@shared/adjustments';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { computeHistogram, histogramStats } from './histogram-core';
 import { createCanvasRenderer } from './renderer';
+import { draftHighlights } from './linearPreview';
 import {
   P3_TO_SRGB,
   SRGB_TO_P3,
@@ -118,6 +119,8 @@ function makeMockGpu(opts?: {
       },
       submit: () => {},
     },
+    pushErrorScope: () => {},
+    popErrorScope: async () => null,
     createShaderModule: () => ({}),
     createBuffer: (desc) => makeBuf(desc.size),
     createTexture: (desc) => {
@@ -203,6 +206,98 @@ function makeMockGpu(opts?: {
     canvas,
   };
 }
+
+describe('opt-in WebGPU HDR linear preview', () => {
+  const input = {
+    width: 1, height: 1, geometry: [], pixels: new Uint8Array(12),
+    target: {
+      display: 'srgb' as const, lightness: true, constants: Array(22).fill(0) as number[],
+      matrix: [1,0,0,0,1,0,0,0,1], toXyz: [1], toRgb: [1],
+      rows: 2, columns: 2, cmax: new Uint8Array(16),
+    },
+  };
+  const state = {
+    viewport: { width: 100, height: 80 }, offset: { x: 0, y: 0 }, outSize: { width: 100, height: 80 },
+    display: GEOMETRY_DEFAULT, editingCrop: null, sourceSize: { width: 1, height: 1 },
+    adjustments: ADJUSTMENTS_DEFAULT, compare: 0 as const, split: 0.5, surround: 0.09,
+  };
+  it('counts RGB highlights at 1.01 white without treating alpha or a single channel as neutral', () => {
+    const words = new Uint16Array([
+      0, 0, 0, 65535,
+      32768, 32768, 32768, 65535,
+      40000, 0, 0, 65535,
+      40000, 40000, 40000, 65535,
+    ]);
+    const stats = draftHighlights(new Uint8Array(words.buffer, 8));
+    expect(stats.aboveWhite).toBe(2);
+    expect(stats.allAboveWhite).toBe(1);
+    expect(stats.peakLinear).toBeCloseTo(1.575, 2);
+    expect(draftHighlights(new Uint8Array(words.buffer, 0, 8)).peakLinear).toBe(0);
+    expect(() => draftHighlights(new Uint8Array(7))).toThrow();
+  });
+
+  async function setup(rejectToneMapping = false) {
+    const h = makeMockGpu({ withCompute: true, rejectToneMapping });
+    Object.assign(h.canvas.getContext('webgpu')!, { getConfiguration: () => h.configs.at(-1) });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    if (!r) throw new Error('No renderer');
+    r.setHdr(true);
+    return { r, h };
+  }
+
+  it('keeps SDR by default and reuses the same resources during an extended drag', async () => {
+    const { r, h } = await setup();
+    const standard = await r.prepareLinearPreview(input);
+    const draft = await r.prepareLinearPreview(input, undefined, true);
+    expect(standard.extended).toBe(false);
+    expect(draft.extended).toBe(true);
+    expect(draft.allocatedBytes).toBe(standard.allocatedBytes);
+    const count = h.texturesCreated.length;
+    for (const exposure of [0, 1, 2]) {
+      expect(r.drawLinearPreview(state, draft, { ...ADJUSTMENTS_DEFAULT, exposure }, GEOMETRY_DEFAULT)).toBe(true);
+      expect(h.bufferWrites.at(-1)!.data[27]).toBe(1);
+    }
+    expect(h.texturesCreated.length).toBe(count);
+    expect(h.computeDispatches).toHaveLength(9); // grade, gamut and pack per frame
+    expect(h.textureCopyCalls).toHaveLength(0);
+    expect(r.drawLinearPreview(state, standard, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT)).toBe(true);
+    expect(h.bufferWrites.at(-1)!.data[27]).toBe(0);
+    r.draw(state);
+    expect(h.bufferWrites.at(-1)!.data[27]).toBe(0);
+    standard.destroy();
+    draft.destroy();
+    r.destroy();
+  });
+
+  it('refuses stale extended codes after display changes and outside the edit view', async () => {
+    const { r, h } = await setup();
+    const draft = await r.prepareLinearPreview(input, undefined, true);
+    for (const invalid of [{ ...state, compare: 1 as const }, { ...state, editingCrop: GEOMETRY_DEFAULT }]) {
+      expect(r.drawLinearPreview(invalid, draft, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT)).toBe(false);
+    }
+    r.setDisplaySpace('display-p3');
+    expect(r.drawLinearPreview(state, draft, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT)).toBe(false);
+    const mismatch = await r.prepareLinearPreview(input, undefined, true);
+    expect(mismatch.extended).toBe(false);
+    r.setDisplaySpace('srgb');
+    r.setHdr(false);
+    expect(r.drawLinearPreview(state, draft, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT)).toBe(false);
+    expect(h.computeDispatches).toHaveLength(0);
+    mismatch.destroy();
+    draft.destroy();
+    r.destroy();
+  });
+
+  it('uses ordinary UNORM packing when the floating point context rejects extended mode', async () => {
+    const { r, h } = await setup(true);
+    const draft = await r.prepareLinearPreview(input, undefined, true);
+    expect(draft.extended).toBe(false);
+    expect(r.drawLinearPreview(state, draft, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT)).toBe(true);
+    expect(h.bufferWrites.at(-1)!.data[27]).toBe(0);
+    draft.destroy();
+    r.destroy();
+  });
+});
 
 describe('webgpuRenderer uniform packing and color matrices', () => {
   it('inverts D65 P3 <-> sRGB color matrices accurately', () => {

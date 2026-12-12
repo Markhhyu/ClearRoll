@@ -42,7 +42,7 @@ export interface TelemetrySnapshot {
   cpuHistogramCount: number;
   canvasDrawCount: number;
   renderCount: number;
-  linearPreview: { width: number; height: number; bytes: number } | null;
+  linearPreview: { width: number; height: number; bytes: number; extended: boolean } | null;
   linearDrawCount: number;
   recentLinearDraws: Array<{ submitAt: number; inputMs: number }>;
   staleDrops: number;

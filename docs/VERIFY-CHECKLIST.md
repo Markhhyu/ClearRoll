@@ -170,6 +170,25 @@ node desktop/scripts/live-verify.mjs --suite display-profile --exe $appExe --pho
 - 查看 `report.json` 的第二步。每次移动都应有新的画布重绘序号，显示器和配置指纹应与 Windows WCS 读数相符。到达另一屏和返回原屏时分别比对固定输出，回到原屏后再核对原始 ICC。
 - 单屏或从起始屏找不到不同的有效 ICC 时，跨屏项记录为 `SKIP`，不能据此判定双屏通过。只有两步均为 `PASS` 才满足这项 Windows 自动检查。另需实机确认系统合成后的显示效果。
 
+### WP-3J② 实验性 PV2 HDR 编辑预览
+
+默认关闭。仅在需要评估时为前端构建设置 `VITE_CLEARROLL_HDR_PREVIEW=1`。该值在构建时写入，退出实验需用未设置该变量或设为 `0` 的环境重建。应用不改变 Windows 的 HDR 开关。
+
+- 在支持 HDR 的屏幕上打开 PV2 照片并适应窗口。只有实际回读为扩展模式的 WebGPU 浮点画布，且缓存的目标色域与画布匹配，才使用扩展预览。首帧和重新准备期间可能短暂显示 SDR。对比、打样、裁剪、非适应窗口缩放和不兼容的显示器走原路径。导航图、直方图、导出及普通宿主帧仍按原有方式生成。
+- 沿用线性调色、几何、局部处理、CAM16 色度压缩与当前显示矩阵，实验中跳过 SDR 明度压缩。与[线性印相实验](superpowers/specs/2026-12-12-wp-3j-hdr-linear.md)相同，目标线性 RGB 限在 0 至 4。采用扩展 sRGB 传递函数后除以 2 存入原 RGBA16 整数纹理，仅在绘制该纹理时还原倍率。此举交换了部分量化精度和高光范围，4 倍上限只用于实验。未做逐屏亮度映射，色度压缩可能使高光变淡。
+- Windows x64 两分钟复核。在已准备好原生宿主、资源和依赖的 `desktop` 目录中，用以下命令构建验证版。使用有明亮中性区域的 RAW 样张。脚本复制原片并使用隔离的应用和 WebView2 配置。
+
+```powershell
+$env:VITE_CLEARROLL_HDR_PREVIEW = '1'
+npm run build:web
+cargo build --locked --manifest-path src-tauri/Cargo.toml --bin clearroll --features tauri/custom-protocol
+node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo
+```
+
+`$exe` 指向刚构建的 `clearroll.exe`，可用 `CLEARROLL_HOST_DIR` 指定包含宿主程序与 `engine` 资源子目录的暂存目录。脚本拖动曝光三秒至约 +2 EV，确认拖动期间没有宿主渲染请求和 GPU 像素读回，松手并等候新帧后再测量。检查 `report.json` 中 `viewport.extended`、`peakLinear`、`aboveWhite` 以及 `allAboveWhite`。后两者按任一通道和全部通道超过参考白的 1.01 倍计数。暗片可能没有这类高光。
+
+测试桥可通过 `linearViewportState().linearPreview?.extended` 查看准备状态，`await window.__CLEARROLL_TEST__.measureLinearHighlights()` 只对仍有效的静止 HDR 预览执行一次读回。读数来自预览纹理，不能代替窗口合成结果或面板亮度。切回普通构建后使用 45 MP RAW 复跑 `--suite linear-view` 核对 SDR 宿主像素一致性、过期帧和 WebGL2 回退。
+
 ### WP-2C-4 Linux 的 WebKitGTK 画布验证
 
 在 Ubuntu 24.04 安装桌面 CI 的 `TAURI_APT` 依赖以及 `xvfb xauth weston dbus-daemon python3-gi-cairo gir1.2-webkit2-4.1`。在 `desktop` 下执行 `npm ci`，再运行以下命令。

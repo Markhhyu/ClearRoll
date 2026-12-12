@@ -53,7 +53,7 @@ import {
 } from '../export/recipes';
 import { host } from '../host/client';
 import { renderRequestCount } from '../host/tauriTransport';
-import { sampleNextLinearCommit } from '../state/session';
+import { measureLinearHighlights, sampleNextLinearCommit } from '../state/session';
 import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
 import { platform, type TestBridgeLogs } from '../platform';
 import { packPort, type InstalledPack } from '../ports/packs';
@@ -343,6 +343,7 @@ export interface ClearRollTestBridge {
   getFullSidecar(): Sidecar;
   displayDraw: typeof displayDrawSnapshot;
   linearViewportState(): Pick<TelemetrySnapshot, 'linearPreview' | 'linearDrawCount' | 'recentLinearDraws' | 'staleDrops'> & { renderRequests: number };
+  measureLinearHighlights: typeof measureLinearHighlights;
   captureLinearViewport(): void;
   compareLinearViewport(): Promise<{ width: number; height: number; maxCodeDelta: number; meanCodeDelta: number; maxByteDelta: number; changedChannels: number }>;
   getTelemetry(): Promise<{
@@ -772,6 +773,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       const { linearPreview, linearDrawCount, recentLinearDraws, staleDrops } = getTelemetrySnapshot();
       return { linearPreview, linearDrawCount, recentLinearDraws, staleDrops, renderRequests: renderRequestCount() };
     },
+    measureLinearHighlights,
     captureLinearViewport() {
       sampleNextLinearCommit((sample) => { linearSample = sample; });
     },
