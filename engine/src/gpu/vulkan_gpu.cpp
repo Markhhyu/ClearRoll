@@ -224,6 +224,11 @@ constexpr KernelSpec kKernels[] = {
     // P2-2: GPU Bayer demosaic + white balance + matrix.
     {"spk_bayer_demosaic", 4, kWorkgroup},
     {"spk_bayer_highlights", 4, kWorkgroup},
+    {"spk_bayer_highlights_guided", 5, kWorkgroup},
+    {"spk_bayer_guide_seed", 4, kWorkgroup},
+    {"spk_bayer_guide_reduce", 3, kWorkgroup},
+    {"spk_bayer_guide_init", 4, kWorkgroup},
+    {"spk_bayer_guide_relax", 4, kWorkgroup},
     {"spk_bayer_rcd_direction", 4, kWorkgroup},
     {"spk_bayer_rcd_green", 5, kWorkgroup},
     {"spk_bayer_rcd_opposite", 6, kWorkgroup},

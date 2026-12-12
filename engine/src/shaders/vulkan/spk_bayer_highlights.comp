@@ -13,6 +13,9 @@ layout(set = 0, binding = 2, std430) readonly buffer Meta {
     uint width, height, cfa, headroom, first_row, end_row;
 } meta;
 layout(set = 0, binding = 3, std430) writeonly buffer Recovered { float values[]; } recovered;
+#ifdef SPK_GUIDED_HIGHLIGHTS
+layout(set = 0, binding = 4, std430) readonly buffer Guide { vec4 values[]; } guide;
+#endif
 
 uint slot_at(ivec2 p) {
     return (uint(p.x) & 1u) | ((uint(p.y) & 1u) << 1u);
@@ -86,6 +89,58 @@ float local_residual(ivec2 p, uint slot, float white) {
     return 0.0;
 }
 
+#ifdef SPK_GUIDED_HIGHLIGHTS
+bool fully_clipped_cell(ivec2 p) {
+    ivec2 origin = (p / 2) * 2;
+    if (any(greaterThanEqual(origin + 1, ivec2(meta.width, meta.height)))) return false;
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 2; ++x) {
+            ivec2 q = origin + ivec2(x, y);
+            if (raw_at(q) < params.values[18u + slot_at(q)]) return false;
+        }
+    }
+    return true;
+}
+
+vec3 guide_at(ivec2 pos) {
+    ivec2 size = ivec2((meta.width + 3u) / 4u, (meta.height + 3u) / 4u);
+    vec2 cell_pos = (vec2(pos) + 0.5) / 4.0 - 0.5;
+    ivec2 first = ivec2(floor(cell_pos));
+    vec2 t = fract(cell_pos);
+    vec3 rgb = vec3(0.0);
+    float support = 0.0;
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 2; ++x) {
+            ivec2 q = clamp(first + ivec2(x, y), ivec2(0), size - 1);
+            vec4 cell = guide.values[q.y * size.x + q.x];
+            float w = (x == 0 ? 1.0 - t.x : t.x) * (y == 0 ? 1.0 - t.y : t.y) * cell.a;
+            rgb += w * cell.rgb;
+            support += w;
+        }
+    }
+    return rgb / max(support, 1e-8);
+}
+
+bool reconstruct_guided(ivec2 p, uint slot, inout float value) {
+    if (!fully_clipped_cell(p)) return false;
+    vec3 estimated = guide_at(p);
+    float peak = max(estimated.r, max(estimated.g, estimated.b));
+    if (peak <= 1e-6) return false;
+
+    // The camera's saturated readings still constrain the solution. Choose
+    // the lowest luminance consistent with those bounds and the guided hue.
+    // Bound chroma so tiny guide components cannot imply unbounded exposure.
+    vec3 chroma = max(estimated / peak, vec3(0.25));
+    float amplitude = peak;
+    for (uint cfa_slot = 0u; cfa_slot < 4u; ++cfa_slot) {
+        float floor_value = linear_signal(params.values[18u + cfa_slot], cfa_slot);
+        amplitude = max(amplitude, floor_value / chroma[color_at(cfa_slot)]);
+    }
+    value = max(value, amplitude * chroma[color_at(slot)]);
+    return true;
+}
+#endif
+
 void main() {
     uint i = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) +
              gl_GlobalInvocationID.x;
@@ -97,10 +152,15 @@ void main() {
     float value = linear_signal(raw, slot);
     float white = params.values[18u + slot];
     if (raw >= white) {
-        int clipped, usable;
-        float estimate = opposing_signal(p, color_at(slot), clipped, usable);
-        // With no unclipped opponent there is no measured detail to transfer.
-        if (usable > 0) value = max(value, estimate + local_residual(p, slot, white));
+        bool restored = false;
+#ifdef SPK_GUIDED_HIGHLIGHTS
+        restored = reconstruct_guided(p, slot, value);
+#endif
+        if (!restored) {
+            int clipped, usable;
+            float estimate = opposing_signal(p, color_at(slot), clipped, usable);
+            if (usable > 0) value = max(value, estimate + local_residual(p, slot, white));
+        }
     }
     recovered.values[i] = meta.headroom != 0u ? value : min(value, 1.0);
 }

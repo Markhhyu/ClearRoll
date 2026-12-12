@@ -102,6 +102,7 @@ set(SPEKTRALAB_DEPS_DIR "${SPEKTRALAB_REPO_ROOT}/build/deps" CACHE PATH
 # These translation units are platform-neutral, but linking them into a
 # runnable engine still requires an implementation of gpu::Gpu.
 add_library(spektralab_pipeline OBJECT
+    src/pipeline/bayer_highlight_guide.cpp
     src/pipeline/blur.cpp
     src/pipeline/engine.cpp
     src/pipeline/pipeline.cpp
@@ -231,7 +232,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_lens_tca spk_lens_loca_share spk_lens_loca_mix spk_lens_down2 spk_lens_line
             spk_lens_vignette spk_lens_warp
             spk_pyr_down_h spk_pyr_down_v spk_pyr_up_acc
-            spk_scene_curve spk_bayer_demosaic spk_bayer_highlights
+            spk_scene_curve spk_bayer_demosaic spk_bayer_highlights spk_bayer_highlights_guided
+            spk_bayer_guide_seed spk_bayer_guide_reduce spk_bayer_guide_init spk_bayer_guide_relax
             spk_bayer_rcd_direction spk_bayer_rcd_green spk_bayer_rcd_opposite spk_bayer_rcd_finish
             spk_upsample_expose spk_log_curves spk_print_expose_develop
             spk_di_fused spk_xyz_to_rgb_cam16 spk_edr_cctf spk_cctf_decode_matmul3
@@ -253,6 +255,12 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             if(kernel STREQUAL "spk_view_geometry_linear")
                 set(shader_name "spk_view_geometry")
                 list(APPEND shader_flags -DSPK_LINEAR_GEOMETRY=1)
+            elseif(kernel STREQUAL "spk_bayer_highlights_guided")
+                set(shader_name "spk_bayer_highlights")
+                list(APPEND shader_flags -DSPK_GUIDED_HIGHLIGHTS=1)
+            elseif(kernel MATCHES "^spk_bayer_guide_(seed|reduce|init|relax)$")
+                set(shader_name "spk_bayer_guide")
+                list(APPEND shader_flags -DGUIDE_${CMAKE_MATCH_1})
             elseif(kernel MATCHES "^spk_bayer_rcd_(direction|green|opposite|finish)$")
                 set(shader_name "spk_bayer_rcd")
                 list(APPEND shader_flags -DRCD_${CMAKE_MATCH_1})
