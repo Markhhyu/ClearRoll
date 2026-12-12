@@ -1,11 +1,12 @@
-// Offline patch sampling only. The scan is an explicitly prepared sRGB
-// reference. Never use display RGB or demosaiced ProPhoto for the capture.
+// Offline patch sampling only. Scan patches are compared in sRGB.
+// Never use display RGB or demosaiced ProPhoto for the capture.
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include "compare.hpp"
+#include "scan_color.hpp"
 #include "io/raw_decoder.hpp"
 
 #define STBI_ONLY_PNG
@@ -293,6 +294,7 @@ Triple relative(const Triple& signal, const Triple& base) {
 }
 
 struct Scan {
+    std::string color;
     int w = 0, h = 0, bits = 0;
     std::unique_ptr<stbi_us, decltype(&stbi_image_free)> pixels{nullptr, stbi_image_free};
 
@@ -311,6 +313,7 @@ struct Scan {
         bits = bytes[24];
         pixels.reset(stbi_load_16_from_memory(bytes.data(), int(n), &w, &h, &channels, 0));
         require(pixels && channels == 3, "cannot decode RGB PNG");
+        color = scan_color(bytes, pixels.get(), size_t(w) * h);
     }
 
     Triple mean(const Json& area) const {
@@ -422,6 +425,7 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
     const Scan scan(scan_path);
     manifest.set("scan_size", dimensions(scan.w, scan.h));
     manifest.set("scan_bits", Json(double(scan.bits)));
+    manifest.set("scan_color", Json(scan.color));
     for (size_t i = 0; i < patches.items().size(); ++i) {
         auto& patch = patches.items()[i];
         try {

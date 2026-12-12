@@ -108,12 +108,43 @@ ctest --test-dir build/negative --no-tests=error -V
 
 - 每个矩形为 `[左, 上, 宽, 高]`，从图像左上角 (0,0) 起算，单位为整数像素。两幅图可有不同尺寸、裁切与方向，需要分别指定对应位置，工具不会自动配准。
 - RAW 坐标使用有效成像区按文件方向旋转、翻转后的全尺寸图。片边和每块的宽高必须为正偶数，保证每种 CFA 槽位等量采样。调用 `unpack_bayer_raw` 后按各槽位黑白电平归一，两个绿色槽位合并求均值。跳过白平衡、去马赛克和输出矩阵。单个感光点达到黑电平或饱和即拒绝该块，不接受已去马赛克 DNG 或 X-Trans。
-- 扫描图请先转到 sRGB 并将方向应用到像素，保存成无透明通道的 RGB PNG（8 或 16 位，最大 120 MP、文件不超过 512 MiB）。直接按文件行列读取编码值，不执行 ICC 转换或 EXIF 旋转。
+- 扫描图需将方向应用到像素，保存成无透明通道的 RGB PNG（8 或 16 位，最大 120 MP、文件不超过 512 MiB）。默认构建接受已转到 sRGB 的无 ICC 文件。保留嵌入的 RGB ICC 时按下节启用转换。工具不执行 EXIF 旋转。
 - 输入按只读方式打开。标准输出为 JSON，包含两图尺寸、扫描位深、片边和每块坐标、采样均值及反算对照。诊断信息写到标准错误流。
 
 ```powershell
 & $probe $res --images build/negative/regions.json "翻拍.dng" "扫描.png" > build/negative/report.json
 ```
+
+### 带 ICC 的扫描参考图
+
+在已启用 LibRaw 的独立实验目录中，使用仓库输入编解码器提供的 Little CMS 2 和 zlib 兼容库（1.2.9 或更新）。下面两个路径分别指向包含 `include` 和 `lib` 的安装目录。
+
+```powershell
+cmake -S engine/tests/negative_inversion -B build/negative -DNEGATIVE_SCAN_ICC=ON `
+  "-DSPEKTRALAB_INPUT_CODEC_PREFIX=<deps>/input-codecs/install" `
+  "-DZLIB_ROOT=<desktop-build>/engine/host/codec-install"
+cmake --build build/negative --target negative_probe --parallel 3
+ctest --test-dir build/negative -R negative_images --no-tests=error -V
+```
+
+检查 `--images` 报告中的 `scan_color`。
+
+| 值 | 参考色块的处理 |
+| --- | --- |
+| `icc-to-srgb` | 解压 PNG 的 iCCP，按相对色度将每个像素转换到 sRGB，再求编码值均值。使用 RGB16 中间值，超出 sRGB 的颜色会受输出范围限制。 |
+| `srgb` | 有 sRGB 标记，直接采样。 |
+| `assumed-srgb` | 未读到 iCCP 或 sRGB，沿用原来的 sRGB 假设。请先核对来源，本实验不解析其他颜色元数据。 |
+
+未启用转换时，遇到 iCCP 会报错。此时可先用外部工具转到 sRGB 再保存无 ICC 的副本，不要直接删除原配置。启用后，解压的 ICC 上限为 16 MiB，拒绝校验和错误、冲突标记、被截断的测试配置和非 RGB 配置。没有改动 RAW 采样、染料反算或应用的正常导入流程。
+
+使用仓库 sRGB 矩阵和单位传递曲线构造线性 RGB 测试图。忽略配置时，PNG8 采样与原始 sRGB 色块相差最多 73.128273 码。转换后，Vulkan 1.0 和 1.2 的结果如下，单位为 0–255 码值。
+
+| 参考图 | 相对量化前色块的最大偏差 | 相对文件实际码值经解析 sRGB 编码的最大偏差 |
+| --- | ---: | ---: |
+| PNG8 | 2.060673 | 0.003412 |
+| PNG16 | 0.010089 | 0.002233 |
+
+第一列包含将暗部线性信号存成整数的量化误差。第二列单独核对颜色转换。等面积黑白选区均值为 0.5（容差 0.0001），验证先转换再平均。以上都是合成输入，仍需同卷实片和专业扫描验收灰轴与肤色。
 
 ### 2026-12-12 合成图验证
 
