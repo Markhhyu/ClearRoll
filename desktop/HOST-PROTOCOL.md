@@ -277,8 +277,11 @@ Version 2 uses GPU Ratio Corrected Demosaicing (RCD) for supported full-size
 Bayer RAWs. With valid sensor white levels it first reconstructs clipped
 photosites using the opposing colors in the Bayer neighborhood. When all four
 photosites of a Bayer cell are clipped, a coarse-to-fine guided Laplacian uses
-surrounding measured color and luminance gradients to estimate the cell. The
-measured photosites below their sensor saturation levels pass through. Version 1 keeps
+surrounding measured color and luminance gradients to estimate the cell. Both
+reconstruction passes retain the measured photosites below sensor saturation.
+A 3×3 edge-aware chroma filter then smooths small opponent-color differences in
+linear ProPhoto RGB while carrying the original luminance into the pipeline.
+Version 1 keeps
 the Malvar demosaic, and both versions keep the 2×2 half-size RAW preview. A render or redecode can switch a resident Bayer
 source without reopening LibRaw. A proof or export with a different version
 uses a private decoded source so the editor keeps its current pixels.

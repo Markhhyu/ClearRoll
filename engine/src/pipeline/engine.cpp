@@ -291,6 +291,7 @@ struct spk_session {
         std::array<float, 9> camera_to_output{};
         bool half_size = false;
         view::ProcessVersion process_version = view::ProcessVersion::Encoded;
+        bool clean_chroma = false;
         std::vector<uint32_t> clipped_pixels;
     } bayer;
 #endif
@@ -987,10 +988,18 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
                         std::string& error) {
     // Finish reads opposite chroma three rows away, which reads green two
     // rows away, which reads directions one row away. Work in sensor order
-    // so the same six-row overlap applies to rotated and mirrored outputs.
+    // so the same overlap applies to rotated and mirrored outputs.
+    // Chroma denoise needs one additional row from the demosaiced strip.
     constexpr uint32_t rows_per_strip = 256;
-    constexpr uint32_t halo = 6;
+    const uint32_t chroma_halo = bayer.clean_chroma ? 1u : 0u;
+    const uint32_t halo = 6 + chroma_halo;
     const auto w = bayer.src_w, h = bayer.src_h;
+    gpu::BufferRef color_strip;
+    if (chroma_halo != 0) {
+        color_strip = gpu->alloc(size_t(w) * std::min(h, rows_per_strip + 2 * chroma_halo) *
+                                 3 * sizeof(float), error);
+        if (!color_strip) return false;
+    }
     const size_t scratch_pixels = size_t(w) * std::min(h, rows_per_strip + 2 * halo);
     const auto directions = gpu->alloc(scratch_pixels * 2 * sizeof(float), error);
     if (!directions) return false;
@@ -1000,7 +1009,7 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
     if (!opposite) return false;
     // The direction pass samples the original mosaic up to four rows outside
     // its own output. Keep the recovery strip wide enough for those reads.
-    constexpr uint32_t mosaic_halo = halo + 4;
+    const uint32_t mosaic_halo = halo + 4;
     const bool can_recover = std::all_of(bayer.white.begin(), bayer.white.end(),
                                         [](float white) { return white > 0.0f; });
     gpu::BufferRef guide;
@@ -1049,10 +1058,22 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
         const auto g = gpu::Arg::buf(green);
         const auto opp = gpu::Arg::buf(opposite);
         if (!pass("spk_bayer_rcd_direction", halo, {dir}) ||
-            !pass("spk_bayer_rcd_green", 5, {dir, g}) ||
-            !pass("spk_bayer_rcd_opposite", 3, {dir, g, opp}) ||
-            !pass("spk_bayer_rcd_finish", 0, {dir, g, opp, gpu::Arg::buf(rgb.buf)}) ||
-            !gpu->flush(error)) return false;
+            !pass("spk_bayer_rcd_green", 5 + chroma_halo, {dir, g}) ||
+            !pass("spk_bayer_rcd_opposite", 3 + chroma_halo, {dir, g, opp})) return false;
+        if (color_strip) {
+            if (!pass("spk_bayer_rcd_rgb_strip", chroma_halo,
+                      {dir, g, opp, gpu::Arg::buf(color_strip)})) return false;
+            const uint32_t first = start > chroma_halo ? start - chroma_halo : 0;
+            const uint32_t meta[] = {
+                w, h, bayer.out_w, uint32_t(bayer.flip), uint32_t(headroom), first, start, end,
+            };
+            if (!gpu->dispatch("spk_bayer_chroma_denoise",
+                               {gpu::Arg::buf(color_strip), gpu::Arg::inline_bytes(meta, 8),
+                                gpu::Arg::buf(rgb.buf)}, size_t(w) * (end - start), error)) return false;
+        } else if (!pass("spk_bayer_rcd_finish", 0, {dir, g, opp, gpu::Arg::buf(rgb.buf)})) {
+            return false;
+        }
+        if (!gpu->flush(error)) return false;
     }
     return true;
 }
@@ -1303,6 +1324,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
                 bs.camera_to_output = bi.camera_to_output;
                 bs.half_size = bi.half_size;
                 bs.process_version = bi.process_version;
+                bs.clean_chroma = bi.clean_chroma;
                 bs.clipped_pixels = session->clipped_pixels;
                 if (!dispatch_bayer_demosaic(engine->gpu, bs, bi.scale, bi.exposure_restore,
                                              bi.headroom, bi.process_version,
