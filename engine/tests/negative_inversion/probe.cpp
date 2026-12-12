@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "compare.hpp"
+#include "digital_intermediate.hpp"
 
 using namespace negative;
 
@@ -22,24 +23,29 @@ double peak(const Batch& a, const Batch& b) {
     return result;
 }
 
-// Exercise the same paired-patch input and metric path used for measured data.
-// Labels here only route the test, neither patch represents a measured skin tone.
 Json fixture(const Printer& p, const Colour& colour, const SpectralConstants& sensor,
-             const Batch& raw, const Batch& xyz) {
+             const Batch& raw, const Batch& xyz, bool chart = false) {
     Json input = Json::object(), response = Json::array(), patches = Json::array();
     for (size_t w = 0; w < kNumWavelengths; ++w) {
         const auto* v = &sensor.illum_x_sens[3*w];
         response.push(array({v[0], v[1], v[2]}));
     }
     const Triple base{0.8, 0.7, 0.6};
-    for (int i : {31, 62, 67}) {
+    auto add = [&](size_t i, bool skin) {
         Triple sample;
         for (int c = 0; c < 3; ++c) sample[c] = base[c] * raw[i][c] / raw[0][c];
         Json patch = Json::object();
-        patch.set("kind", Json(std::string(i == 67 ? "skin" : "gray")));
+        patch.set("kind", Json(std::string(skin ? "skin" : "gray")));
+        if (chart) patch.set("ev", Json(double((i - 1) / 8) - 2));
         patch.set("raw", array(sample));
         patch.set("scan_srgb", array(srgb(colour, p, xyz[i])));
         patches.push(std::move(patch));
+    };
+    if (chart) {
+        for (size_t i = 1; i < raw.size(); ++i) add(i, (i - 1) % 8 < 2);
+    } else {
+        // The three arbitrary cube samples only test metric routing.
+        for (int i : {31, 62, 67}) add(i, i == 67);
     }
     input.set("source", Json(std::string("synthetic")));
     input.set("film", Json(p.params.film.info.stock));
@@ -115,6 +121,36 @@ SpectralConstants observer(const Profile& film, const Vec& light, const Colour& 
     prepare_spectral_constants(film.data.channel_density, film.data.base_density,
                                light, cmfs, 1, sensor);
     return sensor;
+}
+
+Json exposure_chart(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const Blob& blob) {
+    // ColorChecker Classic sRGB codes from CHECKER in ../parity_metal_vulkan.py.
+    // Two skin patches followed by six neutrals. Scale light, not encoded RGB.
+    constexpr Triple codes[] = {
+        {115, 82, 68}, {194, 150, 130}, {243, 243, 242}, {200, 200, 200},
+        {160, 160, 160}, {122, 122, 121}, {85, 85, 85}, {52, 52, 52}
+    };
+    Vec rgb;
+    for (int ev = -2; ev <= 2; ++ev)
+        for (const auto& patch : codes)
+            for (double code : patch)
+                rgb.push_back(colour.cctf_decode(code / 255., "sRGB") * std::exp2(ev));
+
+    std::string err;
+    const auto& film = p.params.film;
+    Mat3 matrix;
+    require(tc_b_matrix(colour, blob, "sRGB", film.info.reference_illuminant, matrix, err), err);
+    Vec cmy(rgb.size());
+    film_host_develop(p.params, p.lut, p.side, matrix, rgb.data(), rgb.size()/3, cmy.data());
+    Batch truth{{0, 0, 0}}; // Unexposed border, separate from the darkest patch.
+    for (size_t i = 0; i < cmy.size(); i += 3)
+        truth.push_back({cmy[i], cmy[i+1], cmy[i+2]});
+
+    Vec light;
+    require(standard_illuminant(colour, blob, "D65", light, err), err);
+    const auto sensor = observer(film, light, colour);
+    const auto raw = expose(gpu, sensor, truth);
+    return fixture(p, colour, sensor, raw, print_xyz(gpu, p, truth), true);
 }
 
 void stress(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const Blob& blob,
@@ -197,8 +233,9 @@ int main(int argc, char** argv) try {
     const bool flat = argc == 8 && std::string(argv[6]) == "--flat-field";
     const bool images = (argc == 6 || flat) && std::string(argv[2]) == "--images";
     if (flat) require(!std::string(argv[7]).empty(), "expected flat-field RAW path");
-    require(images || argc == 3,
-            "usage: negative_probe resources (--synthetic | --example | pairs.json | --images regions.json capture.raw scan.png [--flat-field light.raw])");
+    const bool chart = argc == 4 && std::string(argv[2]) == "--chart";
+    require(images || chart || argc == 3,
+            "usage: negative_probe resources (--synthetic | --example | --chart film | pairs.json | --images regions.json capture.raw scan.png [--flat-field light.raw])");
     const std::string res = argv[1];
     std::string err;
     Blob blob;
@@ -218,7 +255,8 @@ int main(int argc, char** argv) try {
             if (mode == "--example") break;
         }
     } else {
-        auto input = read_json(images ? argv[3] : mode);
+        auto input = chart ? Json::object() : read_json(images ? argv[3] : mode);
+        if (chart) input.set("film", Json(std::string(argv[3])));
         if (images) {
 #ifdef NEGATIVE_IMAGE_PAIRS
             input = sample_images(std::move(input), argv[4], argv[5], flat ? argv[7] : "");
@@ -229,7 +267,9 @@ int main(int argc, char** argv) try {
         const auto& stock = input.at("film").as_string();
         require(std::find(stocks.begin(), stocks.end(), stock) != stocks.end(), "unsupported film");
         Printer p(res, colour, blob, stock, paper);
-        std::cout << compare(*gpu, p, colour, input, images).dump() << '\n';
+        const auto result = chart ? exposure_chart(*gpu, p, colour, blob)
+                                  : compare(*gpu, p, colour, input, images);
+        std::cout << result.dump() << '\n';
     }
     return 0;
 } catch (const std::exception& e) {
