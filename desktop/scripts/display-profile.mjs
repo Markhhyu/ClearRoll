@@ -211,7 +211,8 @@ export async function checkDisplayRoute({ monitors, start, move, capture }) {
     if (draw.monitor !== target || !(draw.sequence > previous.sequence)) {
       throw new Error('Expected a fresh canvas draw on the target monitor');
     }
-    if (target === start.monitor && (draw.status !== start.status || draw.sha256 !== start.sha256)) {
+    const prior = route.find(entry => entry.monitor === target);
+    if (prior && (draw.status !== prior.status || draw.sha256 !== prior.sha256)) {
       throw new Error('The original display profile changed during verification');
     }
     const current = await capture(route.length);
@@ -221,10 +222,19 @@ export async function checkDisplayRoute({ monitors, start, move, capture }) {
     route.push(draw);
     return draw;
   };
+  // The launch display may have no usable ICC. In that case keep the
+  // first valid display as the starting point for subsequent round trips.
+  let anchor = start.status === 'icc' ? start : null;
+  let distinct = false;
   for (const target of destinations) {
-    let other;
     try {
-      other = await visit(target);
+      const other = await visit(target);
+      if (!anchor) {
+        if (other.status === 'icc') anchor = other;
+        continue;
+      }
+      distinct = other.status === 'icc' && other.sha256 !== anchor.sha256;
+      if (anchor !== start) await visit(anchor.monitor);
     } catch (error) {
       // Preserve the first failure even if the original display was unplugged.
       try { await move(start.monitor, 0); } catch (restore) {
@@ -232,12 +242,12 @@ export async function checkDisplayRoute({ monitors, start, move, capture }) {
       }
       throw error;
     }
-    await visit(start.monitor);
-    if (start.status === 'icc' && other.status === 'icc' && start.sha256 !== other.sha256) {
-      return { route, baseline };
-    }
+    if (anchor === start) await visit(start.monitor);
+    if (distinct) break;
   }
-  return { route, baseline, skipReason: 'No pair with distinct valid ICC profiles from this monitor' };
+  if (anchor !== start) await visit(start.monitor);
+  if (distinct) return { route, baseline };
+  return { route, baseline, skipReason: 'No pair with distinct valid ICC profiles' };
 }
 
 export async function verifyDisplayRoundTrip(page, exportDir, timeout) {

@@ -74,6 +74,83 @@ test('retain both the verification error and a failed restore', async () => {
   await assert.rejects(checkDisplayRoute(options), /move failed.*disconnected/);
 });
 
+function unavailableStart(status, monitors = ['A', 'B', 'C']) {
+  const options = fixture(monitors);
+  options.start = { monitor: 'A', sequence: 1, status };
+  const move = options.move;
+  options.move = (monitor, previous) => {
+    const draw = move(monitor, previous);
+    return monitor === 'A' ? { ...options.start, sequence: draw.sequence } : draw;
+  };
+  return options;
+}
+
+test('use two valid displays even if the launch display lacks a usable ICC', async () => {
+  for (const status of ['missing', 'invalid']) {
+    const options = unavailableStart(status, ['A', 'B', 'B', 'C', 'D']);
+    const captures = [];
+    options.capture = index => { captures.push(index); return options.output; };
+    const result = await checkDisplayRoute(options);
+    assert.equal(result.skipReason, undefined);
+    assert.deepEqual(result.route.map(draw => draw.monitor), ['A', 'B', 'C', 'B', 'A']);
+    assert.deepEqual(captures, [0, 1, 2, 3, 4]);
+  }
+});
+
+test('a lone usable ICC or identical ICCs still skip and restore the launch display', async () => {
+  for (const monitors of [['A', 'B'], ['A', 'C', 'D']]) {
+    const options = unavailableStart('missing', monitors);
+    assert.match((await checkDisplayRoute(options)).skipReason, /distinct valid/);
+    assert.equal(options.moves.at(-1), 'A');
+  }
+});
+
+test('detect a changed intermediate ICC and restore the launch display', async () => {
+  const options = unavailableStart('invalid');
+  const move = options.move;
+  options.move = (monitor, previous) => {
+    const draw = move(monitor, previous);
+    if (monitor === 'B' && previous > 1) draw.sha256 = 'replaced';
+    return draw;
+  };
+  await assert.rejects(checkDisplayRoute(options), /display profile changed/);
+  assert.deepEqual(options.moves, ['B', 'C', 'B', 'A']);
+});
+
+test('verify fixed output on every leg including the return from the usable pair', async () => {
+  for (const leg of [1, 2, 3, 4]) {
+    const options = unavailableStart('missing');
+    options.capture = index => index === leg ? { ...options.output, pixels: 'changed' } : options.output;
+    await assert.rejects(checkDisplayRoute(options), /fixed output: pixels/);
+    assert.equal(options.moves.at(-1), 'A');
+  }
+});
+
+test('complete a distinct round trip exactly when one exists across one to five displays', async () => {
+  const profiles = [
+    { status: 'invalid' }, { status: 'missing' },
+    ...['one', 'two', 'three'].map(sha256 => ({ status: 'icc', sha256 })),
+  ];
+  for (let count = 1; count <= 5; count++) {
+    const monitors = Array.from({ length: count }, (_, i) => String(i));
+    // Each digit in base five represents the profile on one screen.
+    for (let code = 0; code < profiles.length ** count; code++) {
+      const screens = monitors.map((_, i) => profiles[Math.floor(code / profiles.length ** i) % profiles.length]);
+      const hashes = new Set(screens.filter(p => p.status === 'icc').map(p => p.sha256));
+      const options = fixture(monitors);
+      options.start = { monitor: '0', sequence: 1, ...screens[0] };
+      options.move = (monitor, previous) => ({ monitor, sequence: previous + 1, ...screens[monitor] });
+      const { route, skipReason } = await checkDisplayRoute(options);
+      assert.equal(route.at(-1).monitor, '0');
+      assert.equal(!skipReason, hashes.size >= 2);
+      if (!skipReason) {
+        assert.ok(route.some((first, i) => first.status === 'icc' && route[i + 1]?.status === 'icc' &&
+          first.sha256 !== route[i + 1].sha256 && route[i + 2]?.monitor === first.monitor));
+      }
+    }
+  }
+});
+
 function scratch(t, context) {
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'document');
   t.after(() => {
