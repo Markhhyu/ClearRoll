@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkDisplayRoute, supportsP3OnScratchCanvas } from './display-profile.mjs';
+import { checkDisplayRoute, readCanvasConfiguration, supportsP3OnScratchCanvas } from './display-profile.mjs';
 
 function fixture(monitors = ['A', 'B']) {
   const moves = [];
@@ -125,4 +125,35 @@ test('WebGPU scratch probe checks both formats and fails on unreadable configura
   gpu.getConfiguration = () => null;
   assert.throws(() => supportsP3OnScratchCanvas('webgpu'), /Unreadable/);
   assert.equal(released, 3);
+});
+
+test('verify WebGPU HDR and precision against the active Develop canvas', async (t) => {
+  const renderer = { backend: 'webgpu', displayPrecision: 'float16', hdrMode: 'extended' };
+  const config = { format: 'rgba16float', colorSpace: 'srgb', toneMapping: { mode: 'extended' } };
+  const context = { getConfiguration: () => config };
+  t.mock.method(context, 'getConfiguration');
+  const globals = {
+    document: { querySelector: () => ({ getContext: () => context }) },
+    __CLEARROLL_TEST__: { getTelemetry: () => ({ telemetry: { renderer } }) },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => {
+      if (saved) Object.defineProperty(globalThis, key, saved);
+      else delete globalThis[key];
+    });
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+  }
+  const actual = await readCanvasConfiguration();
+  assert.equal(context.getConfiguration.mock.callCount(), 1);
+  assert.equal(actual.toneMapping, 'extended');
+  assert.equal(actual.format, 'rgba16float');
+  config.format = 'bgra8unorm';
+  await assert.rejects(readCanvasConfiguration(), /disagrees/);
+  renderer.displayPrecision = 'unorm8';
+  await assert.rejects(readCanvasConfiguration(), /disagrees/);
+  delete config.toneMapping;
+  await assert.rejects(readCanvasConfiguration(), /disagrees/);
+  renderer.hdrMode = 'standard';
+  assert.equal((await readCanvasConfiguration()).toneMapping, 'standard');
 });

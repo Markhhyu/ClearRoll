@@ -162,6 +162,8 @@ node desktop/scripts/live-verify.mjs --suite display-profile --exe $appExe --pho
 ```
 
 - 第一步的 `detail.canvases` 应分别读到 `srgb` 和 `display-p3`，同时核对 `detail.display` 的宿主标签。WebGPU 读取 `getConfiguration().colorSpace`，WebGL2 读取 `drawingBufferColorSpace`。运行时无法读回时，脚本不会将其记为 P3 通过。画布标签不代表物理屏幕已覆盖 P3。
+- WebGPU 的 `detail.canvases` 同时记录上下文回读的 `format`、`toneMapping`，并核对同一时刻的渲染器精度与 `hdrMode`。只有 `rgba16float` 和 `extended` 同时生效才可记为扩展模式。仅有浮点画布或 Windows HDR 已开启均不足以确认。无法读回扩展模式时，渲染器会回退至标准模式，优先保留浮点精度与已验证的色域。完全缺少配置读取接口的旧运行时不能完成本项真机核验。
+- 单屏快速复测可在 `desktop` 下运行 `npm test -- src/canvas/webgpuRenderer.test.ts` 和 `node --test scripts/display-profile.test.mjs`。真机用开启测试桥的当前版本打开 RAW，在预览色域中切换 sRGB → Display P3 → sRGB，检查上述两项与 `getTelemetry()` 一致。若平台忽略扩展模式，预期 `hdrMode` 为 `standard`。数值大于参考白的色域转换分量与真实场景高光不同，普通 `render_view` 的 RGBA16 帧仍是归一化预览。增益图成品显示另见 [WebView2 窗口验证](superpowers/specs/2026-12-12-wp-3j-hdr-display.md)。
 - 如果请求 P3 后仍为 sRGB，脚本将在独立的 1×1 画布上核实支持情况。独立画布支持 P3 而显影画布未切换时，检查失败。两者都只支持 sRGB 时，仍须比对两次固定输出，一致后第一步才会标为 `SKIP` 并保留哈希，跨屏检查继续执行。缺少色域属性的旧版 WebGL2 会额外标记 `legacy: true`。
 - 固定打样和导出目标后，打样缓冲、TIFF16 尺寸、像素及嵌入 ICC 应一致。比较 ICC 时仅归零生成时间。
 - Windows 的 Rust 测试模拟在 ICC 读取过程中移动、断开或更换相同几何尺寸的设备。设备变化时只再读一次，仍未稳定时应丢弃这次结果。模拟测试不能代替实机双屏。

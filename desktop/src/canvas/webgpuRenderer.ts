@@ -702,11 +702,28 @@ export class WebGPURenderer implements CanvasRenderer {
 
   private configureCanvas(config: GpuCanvasConfigurationLike): void {
     this.ctx.configure(config);
-    // Some WebViews accept the option but retain an sRGB drawing buffer.
-    // Reject that candidate before the shader starts producing P3 values.
-    if (config.colorSpace === 'display-p3' && this.ctx.getConfiguration &&
-        this.ctx.getConfiguration()?.colorSpace !== 'display-p3') {
+    // A successful configure() can still leave the canvas in standard mode.
+    // Read once per configuration, never in the draw loop.
+    const extended = config.toneMapping?.mode === 'extended';
+    const p3 = config.colorSpace === 'display-p3';
+    if (!this.ctx.getConfiguration && !extended) return;
+
+    let actual: GpuCanvasConfigurationLike | null | undefined;
+    try {
+      actual = this.ctx.getConfiguration?.();
+    } catch (error) {
+      // Keep the legacy sRGB SDR path usable when readback is unavailable.
+      if (p3 || extended) throw error;
+      return;
+    }
+    if (actual && actual.format !== config.format) {
+      throw new Error('WebGPU canvas did not apply the requested texture format');
+    }
+    if (p3 && actual?.colorSpace !== 'display-p3') {
       throw new Error('WebGPU canvas did not apply Display P3');
+    }
+    if (extended && actual?.toneMapping?.mode !== 'extended') {
+      throw new Error('WebGPU canvas did not apply extended tone mapping');
     }
   }
 
