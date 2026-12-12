@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 function tiffPixelsAndProfile(path) {
   const file = readFileSync(path);
@@ -27,6 +28,27 @@ function tiffPixelsAndProfile(path) {
   };
 }
 
+const take = (page, dir) => page.evaluate(async (dir) => {
+  const bridge = globalThis.__CLEARROLL_TEST__;
+  const invoke = globalThis.__TAURI_INTERNALS__.invoke;
+  const session = bridge.getState().engineSession;
+  const args = { session, tier: 'full', process_version: 2, generation: 1, long_edge: 240,
+    proof_long_edge: 240, format: 'tiff16', color_space: 'display-p3', display: 'srgb' };
+  const packet = await invoke('host_request', { method: 'render_proof', params: args, timeoutMs: 60_000 });
+  const metadata = new DataView(packet);
+  const headerLength = metadata.getUint32(0, true);
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(packet, 8, headerLength)));
+  const data = packet.slice(8 + headerLength);
+  if (!header.ok || data.byteLength !== header.result.image.width * header.result.image.height * 4) {
+    throw new Error(`No fixed-target proof payload: ${JSON.stringify(header)}`);
+  }
+  const hash = await globalThis.crypto.subtle.digest('SHA-256', data);
+  const proof = [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  const tiff = await bridge.exportCurrent({ dir, format: 'tiff', bitDepth: 16, longEdge: 240, colorSpace: 'Display P3' });
+  if (tiff.kind !== 'written') throw new Error(`Export failed: ${JSON.stringify(tiff)}`);
+  return { proof, path: tiff.path, width: tiff.width, height: tiff.height, display: bridge.getState().print?.colorSpace };
+}, dir);
+
 /** Observe the native WCS result and check that a viewport gamut change
  * stays separate from the explicitly requested proof/export transform. */
 export async function verifyDisplayProfile(page, photo, folders, timeout) {
@@ -42,33 +64,16 @@ export async function verifyDisplayProfile(page, photo, folders, timeout) {
     await bridge.openPaths([photo]);
     await bridge.waitForRender(0, timeout);
     const version = bridge.getState().imageVersion;
-    bridge.setProcessVersion(2);
-    await bridge.waitForRender(version, timeout);
+    if (bridge.getState().sidecarVersion.processVersion !== 2) {
+      bridge.setProcessVersion(2);
+      await bridge.waitForRender(version, timeout);
+    }
     return profile;
   }, { photo, timeout });
 
-  const take = (dir) => page.evaluate(async (dir) => {
-    const bridge = globalThis.__CLEARROLL_TEST__;
-    const invoke = globalThis.__TAURI_INTERNALS__.invoke;
-    const session = bridge.getState().engineSession;
-    const args = { session, tier: 'full', process_version: 2, generation: 1, long_edge: 240,
-      proof_long_edge: 240, format: 'tiff16', color_space: 'display-p3', display: 'srgb' };
-    const packet = await invoke('host_request', { method: 'render_proof', params: args, timeoutMs: 60_000 });
-    const metadata = new DataView(packet);
-    const headerLength = metadata.getUint32(0, true);
-    const header = JSON.parse(new TextDecoder().decode(new Uint8Array(packet, 8, headerLength)));
-    const data = packet.slice(8 + headerLength);
-    if (!header.ok || data.byteLength !== header.result.image.width * header.result.image.height * 4) {
-      throw new Error(`No fixed-target proof payload: ${JSON.stringify(header)}`);
-    }
-    const hash = await globalThis.crypto.subtle.digest('SHA-256', data);
-    const proof = [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-    const tiff = await bridge.exportCurrent({ dir, format: 'tiff', bitDepth: 16, longEdge: 240, colorSpace: 'Display P3' });
-    if (tiff.kind !== 'written') throw new Error(`Export failed: ${JSON.stringify(tiff)}`);
-    return { proof, path: tiff.path, width: tiff.width, height: tiff.height, display: bridge.getState().print?.colorSpace };
-  }, dir);
-
-  const srgb = await take(folders[0]);
+  await page.waitForFunction(() =>
+    globalThis.__CLEARROLL_TEST__.getState().print?.colorSpace?.toLowerCase() === 'srgb', null, { timeout });
+  const srgb = await take(page, folders[0]);
   await page.evaluate(() => {
     globalThis.__CLEARROLL_TEST__.setSettings({ previewGamut: 'display-p3' });
     globalThis.dispatchEvent(new Event('focus'));
@@ -77,13 +82,96 @@ export async function verifyDisplayProfile(page, photo, folders, timeout) {
     const display = globalThis.__CLEARROLL_TEST__.getState().print?.colorSpace?.toLowerCase();
     return display === 'display-p3' || display === 'display p3';
   }, null, { timeout });
-  const p3 = await take(folders[1]);
+  const p3 = await take(page, folders[1]);
   const a = tiffPixelsAndProfile(srgb.path), b = tiffPixelsAndProfile(p3.path);
-  if (p3.proof !== srgb.proof || a.pixels !== b.pixels || a.icc !== b.icc) {
+  if (p3.width !== srgb.width || p3.height !== srgb.height ||
+      p3.proof !== srgb.proof || a.pixels !== b.pixels || a.icc !== b.icc) {
     throw new Error(`Viewport gamut changed the fixed target: ${JSON.stringify({
-      proof: p3.proof === srgb.proof, pixels: a.pixels === b.pixels, icc: a.icc === b.icc,
+      size: [srgb.width, srgb.height, p3.width, p3.height], proof: p3.proof === srgb.proof, pixels: a.pixels === b.pixels, icc: a.icc === b.icc,
     })}`);
   }
   return { ...before, sizes: [p3.width, p3.height], display: [srgb.display, p3.display],
     proofSha256: p3.proof, tiffPixelsSha256: a.pixels, tiffIccSha256: a.icc };
+}
+
+// A redraw must follow the actual window move. No synthetic focus/resize
+// events here. The native WCS reading is independent of the canvas observer.
+async function waitForDraw(page, monitor, after, timeout) {
+  await page.waitForFunction(({ monitor, after }) => {
+    const draw = globalThis.__CLEARROLL_TEST__.displayDraw();
+    return draw.sequence > after && draw.display?.monitor === monitor;
+  }, { monitor, after }, { timeout });
+  return page.evaluate(async () => {
+    const native = await globalThis.__TAURI_INTERNALS__.invoke('display_profile');
+    const { display, sequence } = globalThis.__CLEARROLL_TEST__.displayDraw();
+    const { status, sha256 } = native.profile;
+    if (native.monitor !== display?.monitor || status !== display.profile.status ||
+        sha256 !== display.profile.sha256 || !['icc', 'missing', 'invalid'].includes(status) ||
+        (status === 'icc' && !/^[a-f0-9]{64}$/.test(sha256))) {
+      throw new Error('Canvas identity disagrees with the current WCS profile');
+    }
+    return { monitor: native.monitor, sequence, status, sha256 };
+  });
+}
+
+export async function checkDisplayRoute({ monitors, start, move, capture }) {
+  if (!monitors.includes(start.monitor)) throw new Error('Starting monitor disconnected');
+  const route = [start];
+  const destinations = [...new Set(monitors)].filter(key => key !== start.monitor);
+  if (!destinations.length) return { route, skipReason: 'Only one display detected' };
+  const baseline = await capture(0);
+  const visit = async (target) => {
+    const previous = route.at(-1);
+    const draw = await move(target, previous.sequence);
+    if (draw.monitor !== target || !(draw.sequence > previous.sequence)) {
+      throw new Error('Expected a fresh canvas draw on the target monitor');
+    }
+    if (target === start.monitor && (draw.status !== start.status || draw.sha256 !== start.sha256)) {
+      throw new Error('The original display profile changed during verification');
+    }
+    const current = await capture(route.length);
+    for (const key of ['proof', 'pixels', 'icc', 'width', 'height']) {
+      if (current[key] !== baseline[key]) throw new Error(`Monitor move changed fixed output: ${key}`);
+    }
+    route.push(draw);
+    return draw;
+  };
+  for (const target of destinations) {
+    let other;
+    try {
+      other = await visit(target);
+    } catch (error) {
+      // Preserve the first failure even if the original display was unplugged.
+      try { await move(start.monitor, 0); } catch (restore) {
+        throw new AggregateError([error, restore], `${error.message}. Restore failed: ${restore.message}`, { cause: restore });
+      }
+      throw error;
+    }
+    await visit(start.monitor);
+    if (start.status === 'icc' && other.status === 'icc' && start.sha256 !== other.sha256) {
+      return { route, baseline };
+    }
+  }
+  return { route, baseline, skipReason: 'No pair with distinct valid ICC profiles from this monitor' };
+}
+
+export async function verifyDisplayRoundTrip(page, exportDir, timeout) {
+  const position = (target) => page.evaluate(target =>
+    globalThis.__TAURI_INTERNALS__.invoke('test_display_monitor', { target }), target);
+  const monitors = await position(null);
+  const { monitor } = await page.evaluate(() => globalThis.__TAURI_INTERNALS__.invoke('display_profile'));
+  const start = await waitForDraw(page, monitor, 0, timeout);
+  return checkDisplayRoute({
+    monitors, start,
+    async move(target, after) {
+      await position(target);
+      return waitForDraw(page, target, after, timeout);
+    },
+    async capture(index) {
+      const dir = join(exportDir, `monitor-${index}`);
+      mkdirSync(dir, { recursive: true });
+      const { proof, path, width, height } = await take(page, dir);
+      return { proof, width, height, ...tiffPixelsAndProfile(path) };
+    },
+  });
 }

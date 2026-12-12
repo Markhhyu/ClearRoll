@@ -94,7 +94,7 @@ import { hasOutputSubscribers, publishHistogram, publishOutput } from './output'
 import { useI18n } from '../i18n';
 import { useSettings } from '../state/settings';
 import { resolveDisplaySpace } from '../image/colorSpace';
-import { watchDisplayProfile } from '../image/displayProfile';
+import { recordDisplayDraw, watchDisplayProfile } from '../image/displayProfile';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
 import { packPort } from '../ports/packs';
@@ -106,7 +106,7 @@ import { clampZoom } from '@shared/zoom';
 import { alignLayoutToTexture, cardStrips, computeLayout, type Layout } from './layout';
 import { recordCanvasDraw, recordHistogramSource, recordLinearPreview, recordRenderer } from '../state/telemetry';
 import { hostPort } from '../ports/host';
-import { platform } from '../platform';
+import { platform, type DisplayProfile } from '../platform';
 import { resolveCanvasSurround, resolveCanvasSurroundCss } from '@shared/theme';
 import type { ReviewLights } from '../state/view';
 
@@ -125,7 +125,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<CanvasRenderer | null>(null);
   const [rendererReady, setRendererReady] = useState(0);
-  const [displayRevision, setDisplayRevision] = useState(0);
+  const [displayProfile, setDisplayProfile] = useState<DisplayProfile | null>(null);
   const outputSeq = useRef(0);
   const [size, setSize] = useState({ width: 0, height: 0, dpr: 1 });
   const [glError, setGlError] = useState<string | null>(null);
@@ -343,8 +343,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     const hdr = window.matchMedia('(dynamic-range: high)');
     const p3 = renderer.supportsP3();
     const readProfile = platform().displayProfile;
-    const profile = readProfile && watchDisplayProfile(readProfile,
-      () => setDisplayRevision((revision) => revision + 1));
+    const profile = readProfile && watchDisplayProfile(readProfile, setDisplayProfile);
     const refresh = () => {
       renderer.setHdr(hdr.matches);
       noteDisplaySpace(renderer.setDisplaySpace(resolveDisplaySpace(previewGamut, p3, gamut.matches)));
@@ -513,9 +512,10 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     }
     draftForFrame.current = null;
     r.draw(state);
+    recordDisplayDraw(displayProfile);
     recordCanvasDraw();
     notePreviewDrawn(state.compare !== 2);
-  }, [rendererReady, imageVersion, displaySpace, displayRevision, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+  }, [rendererReady, imageVersion, displaySpace, displayProfile, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   useEffect(() => {
     const renderer = rendererRef.current;

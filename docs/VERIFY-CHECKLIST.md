@@ -151,6 +151,19 @@ Layer 2 的白平衡吸管读的是「调色前」的线性印相。用 `python 
 
 桌面端入口是「调色精修 › 白平衡 › 吸取中性灰」（`data-testid=layer2-neutral-pick`）：点按钮后画布进入取色模式，点一下画布即写入色温/色调（`temperature`/`tint`）并只记一笔撤销，结果同时出现在状态栏和按钮下方的说明里（越界截断时说明会讲清 ±100）。PV1、宿主缺 `sample_linear_print`、半格拼片或显影中时按钮禁用并在 tooltip 给出原因；反解拒绝（过暗 / 无红蓝平衡 / 过饱和）只提示、绝不写 adjustments。桌面侧验证：`desktop/src/panels/RightRail.layer2Neutral.test.tsx`（按钮门控、93/23 写入与撤销、截断提示、拒绝路径）与 `desktop/tests/e2e/layer2-neutral.spec.ts`（PV2 取色写入、PV1 禁用、中文文案不丢键）；反解数学与模型对齐在 `desktop/src/shared/neutralPicker.test.ts`。
 
+### WP-2C-4 Windows 显示 ICC 与输出隔离
+
+在 Windows 扩展桌面上，用本分支构建的应用和真实 RAW 运行以下检查。两块屏幕需要已绑定内容不同的有效 ICC。脚本只移动隔离测试窗口，不写系统配置。
+
+```powershell
+node --test desktop/scripts/display-profile.test.mjs
+node desktop/scripts/live-verify.mjs --suite display-profile --exe $appExe --photo $raw --out build/display-profile
+```
+
+- 先核对同屏 sRGB 和 Display P3 画布。固定打样和导出目标后，打样缓冲、TIFF16 尺寸、像素及嵌入 ICC 应一致。比较 ICC 时仅归零生成时间。
+- 查看 `report.json` 的第二步。每次移动都应有新的画布重绘序号，显示器和配置指纹应与 Windows WCS 读数相符。到达另一屏和返回原屏时分别比对固定输出，回到原屏后再核对原始 ICC。
+- 单屏或从起始屏找不到不同的有效 ICC 时，跨屏项记录为 `SKIP`，不能据此判定双屏通过。只有两步均为 `PASS` 才满足这项 Windows 自动检查。另需实机确认系统合成后的显示效果。
+
 ### WP-3H Bayer RAW 去马赛克
 
 运行 `ctest --test-dir build/windows -R "bayer_(demosaic|rcd)" --output-on-failure`。
