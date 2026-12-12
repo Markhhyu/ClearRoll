@@ -6,7 +6,7 @@ import { previewSpace } from '../image/colorSpace';
 import { processedImageMap, type DrawState } from './glRenderer';
 import type { Histogram } from './histogram-core';
 import type { CanvasRenderer } from './renderer';
-import { LinearPreview } from './linearPreview';
+import { HDR_PREVIEW_MAX_CODE, LinearPreview } from './linearPreview';
 import { mipLevelCount, WebGPUMipmaps } from './webgpuMipmaps';
 import type { PackLut } from '../ports/packs';
 import type { LinearPreviewInput } from '@shared/linearViewport';
@@ -370,8 +370,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   }
 
   if (u.u5.w > 0.5 && (u.u2.x > 0.5 || (before && u.u2.y > 0.5))) {
-    let high = any(c >= vec3<f32>(1.0 - 0.5 / 65535.0));
-    let low = any(c <= vec3<f32>(0.5 / 65535.0));
+    // Match the half-code tolerance to the sampled texture. Extended
+    // swapchains can still be showing ordinary SDR or original frames.
+    let extendedDraft = u.u6.w > 0.5;
+    let halfCode = select(0.5, 1.0, extendedDraft) / 65535.0;
+    let ceiling = select(1.0, 2.0 * ${HDR_PREVIEW_MAX_CODE}.0 / 65535.0, extendedDraft);
+    let high = any(c >= vec3<f32>(ceiling - halfCode));
+    let low = any(c <= vec3<f32>(halfCode));
     if (high && low) { c = vec3<f32>(0.93, 0.22, 0.86); }
     else if (high) { c = vec3<f32>(1.0, 0.24, 0.16); }
     else if (low) { c = vec3<f32>(0.12, 0.45, 1.0); }

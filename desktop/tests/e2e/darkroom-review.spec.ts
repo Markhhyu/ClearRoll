@@ -1,4 +1,6 @@
+/// <reference lib="es2025.float16" />
 import { expect, test } from '@playwright/test';
+import type { GpuCanvasContextLike } from '../../src/canvas/webgpuTypes';
 
 test('Lights Out cycles without moving zoom focus or changing the frame', async ({ page }) => {
   await page.goto('/?open=');
@@ -87,4 +89,90 @@ test('clipping warnings change the presented canvas and stay out of typing', asy
   await expect(page.locator('#review-typing-test')).toHaveValue('lj');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('editor')).toHaveAttribute('data-review-lights', 'on');
+});
+
+// ANGLE's SwiftShader setting covers WebGL only. Request Dawn's software
+// adapter explicitly for this fixture on headless runners without a GPU.
+const gpuTest = test.extend({
+  launchOptions: async ({ launchOptions }, provide) => {
+    const args = [...(launchOptions.args ?? []), '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'];
+    if (process.platform === 'linux') args.push('--enable-features=Vulkan', '--use-vulkan=swiftshader', '--disable-vulkan-surface');
+    await provide({ ...launchOptions, args });
+  },
+});
+
+gpuTest('WebGPU J warnings follow the packed HDR ceiling and keep SDR endpoints', async ({ page }) => {
+  await page.goto('/');
+  const samples = await page.evaluate(async () => {
+    if (!globalThis.navigator.gpu) throw new Error('WebGPU is required');
+    const load = (path: string) => import(path);
+    const { WebGPURenderer } = await load('/src/canvas/webgpuRenderer.ts');
+    const { GEOMETRY_DEFAULT } = await load('/src/shared/geometry.ts');
+    const { ADJUSTMENTS_DEFAULT } = await load('/src/shared/adjustments.ts');
+    const canvas = document.createElement('canvas');
+    canvas.width = 8;
+    canvas.height = 1;
+    const renderer = await WebGPURenderer.create(canvas);
+    if (!renderer) throw new Error('Missing WebGPU adapter');
+    renderer.setHdr(true);
+    if (renderer.hdrMode !== 'extended') {
+      renderer.destroy();
+      throw new Error('Missing extended WebGPU canvas');
+    }
+    const context = canvas.getContext('webgpu') as GpuCanvasContextLike | null;
+    const config = context?.getConfiguration?.();
+    if (!context || config?.format !== 'rgba16float') throw new Error('Missing HDR float canvas');
+    const { device } = config;
+    const { GPU_TEXTURE_USAGE, GPU_BUFFER_USAGE, GPU_MAP_MODE } = await load('/src/canvas/webgpuTypes.ts');
+    // Read the float swapchain itself. A headless 2D canvas can return black
+    // when importing an extended-range WebGPU frame on Linux.
+    context.configure({ ...config, usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.COPY_SRC });
+    const size = { width: 8, height: 1 };
+    const texture = device.createTexture({
+      size, format: 'rgba16uint', usage: GPU_TEXTURE_USAGE.COPY_DST | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
+    });
+    // Inject the final draft codes to test the production sampler and warning
+    // overlay independently of exposure, gamut mapping and the monitor.
+    // 59794 = round(sRGB(4) * 65535 / 2). One code below must remain white.
+    const codes = new Uint16Array([
+      32768, 32768, 32768, 65535, 40000, 40000, 40000, 65535,
+      59793, 59793, 59793, 65535, 59794, 40000, 40000, 65535,
+      40000, 0, 40000, 65535, 40000, 0, 59794, 65535,
+      1, 1, 1, 65535, 65535, 65535, 65535, 65535,
+    ]);
+    device.queue.writeTexture({ texture }, codes, { bytesPerRow: 64 }, { ...size, depthOrArrayLayers: 1 });
+    const buffer = device.createBuffer({ size: 256, usage: GPU_BUFFER_USAGE.COPY_DST | GPU_BUFFER_USAGE.MAP_READ });
+    const sample = async (extended: boolean, clippingWarnings: boolean) => {
+      const ok = renderer.drawLinearPreview({
+        viewport: size, outSize: size, sourceSize: size, offset: { x: 0, y: 0 },
+        display: GEOMETRY_DEFAULT, editingCrop: null, compare: 0, split: 0.5,
+        surround: 0, adjustments: ADJUSTMENTS_DEFAULT, clippingWarnings,
+      }, { texture, display: 'srgb', extended, encode() {} }, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT);
+      if (!ok) throw new Error('Draft refused');
+      const encoder = device.createCommandEncoder();
+      encoder.copyTextureToBuffer({ texture: context.getCurrentTexture() }, { buffer, bytesPerRow: 256 },
+        { ...size, depthOrArrayLayers: 1 });
+      device.queue.submit([encoder.finish()]);
+      await buffer.mapAsync(GPU_MAP_MODE.READ);
+      const pixels = new Float16Array(buffer.getMappedRange());
+      const rgb = Array.from({ length: size.width }, (_, i) =>
+        [0, 1, 2].map((channel) => Math.round(Math.min(1, pixels[4 * i + channel]!) * 255)));
+      buffer.unmap();
+      return rgb;
+    };
+    try {
+      return { plain: await sample(true, false), hdr: await sample(true, true), sdr: await sample(false, true) };
+    } finally {
+      buffer.destroy();
+      texture.destroy();
+      renderer.destroy();
+    }
+  });
+  const { plain, hdr, sdr } = samples;
+  const white = [255, 255, 255], red = [255, 61, 41], blue = [31, 115, 255], magenta = [237, 56, 219];
+  expect(plain[3]).toEqual(white);
+  expect(hdr).toEqual([white, white, white, red, blue, magenta, [0, 0, 0], red]);
+  expect(sdr[7]).toEqual(red);
+  expect(sdr[4]).toEqual(blue);
+  expect(sdr[3]).not.toEqual(red);
 });

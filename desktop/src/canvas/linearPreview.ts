@@ -17,6 +17,11 @@ import {
   type GpuComputePipelineLike, type GpuDeviceLike, type GpuTextureLike, type GpuTextureViewLike,
 } from './webgpuTypes';
 
+const HDR_LINEAR_LIMIT = 4;
+// Share the actual integer endpoint with the clipping overlay. Reference
+// white is inside the extended range, and 65535 is beyond its packed peak.
+export const HDR_PREVIEW_MAX_CODE = Math.round((1.055 * HDR_LINEAR_LIMIT ** (1 / 2.4) - 0.055) * 65535 / 2);
+
 // Extended drafts reserve half of each integer channel for values above
 // reference white. Keep transfer-encoded mip filtering and the same 8 B/px.
 // Specialize once, without another dispatch or per-frame settings upload.
@@ -25,8 +30,8 @@ const packShader = (extended: boolean) => /* wgsl */ `
 @group(0) @binding(1) var<storage, read> shape: array<u32>;
 @group(0) @binding(2) var outputImage: texture_storage_2d<rgba16uint, write>;
 
-fn encode(linear: f32) -> u32 {
-  let value = ${extended ? 'min(linear, 4.0)' : 'linear'};
+fn encode(value: f32) -> u32 {
+  ${extended ? `if (value >= ${HDR_LINEAR_LIMIT}.0) { return ${HDR_PREVIEW_MAX_CODE}u; }` : ''}
   var encoded = value * 12.92;
   if value > 0.0031308 {
     encoded = 1.055 * pow(value, 1.0 / 2.4) - 0.055;
