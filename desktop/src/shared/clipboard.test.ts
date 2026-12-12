@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyClip, clipChanges, GROUP_PATHS, type SettingsClip, CLIPBOARD_GROUPS, DEFAULT_CLIPBOARD_GROUPS } from './clipboard';
-import { createLocalAdjustment } from './localAdjust';
+import { createDodgeBurnLayer, createLocalAdjustment } from './localAdjust';
 import { decodeSidecar, encodeSidecar, newSidecar, type Sidecar } from './sidecar';
 
 describe('settings clipboard', () => {
@@ -109,8 +109,19 @@ describe('settings clipboard', () => {
   const grade = (settings: Sidecar): SettingsClip => ({ groups: ['postGrade'], settings, sourceName: 'grade' });
 
   it('includes every global adjustment in postGrade, including optional look pins', () => {
-    const keys = Object.keys({ ...newSidecar().adjustments, lookLut: undefined }).filter((k) => k !== 'local');
+    const keys = Object.keys({ ...newSidecar().adjustments, lookLut: undefined }).filter((k) => k !== 'local' && k !== 'dodgeBurn');
     expect([...GROUP_PATHS.postGrade].sort()).toEqual(keys.map((k) => 'adjustments.' + k).sort());
+  });
+
+  it('keeps optical exposure separate from global grading and local masks', () => {
+    const source = newSidecar();
+    source.adjustments = { ...source.adjustments, dodgeBurn: [{ ...createDodgeBurnLayer('linear'), ev: 1 }] };
+    const target = newSidecar();
+    const clip = grade(source);
+    expect(clipChanges(clip, target)).toBe(false);
+    expect(applyClip({ ...clip, groups: ['postGrade', 'localMasks'] }, target).adjustments.dodgeBurn).toEqual([]);
+    expect(applyClip({ ...clip, groups: ['printDodgeBurn'] }, target).adjustments.dodgeBurn)
+      .toEqual(source.adjustments.dodgeBurn);
   });
 
   it('detects and copies all 24 HSL values independently of local masks', () => {
