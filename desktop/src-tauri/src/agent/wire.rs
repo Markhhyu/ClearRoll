@@ -105,14 +105,52 @@ pub(super) fn print_adjustments(edit: &Value) -> Value {
 }
 
 pub(super) fn decode(decode: &Value, raw: bool) -> Value {
-    if !raw {
-        return if let Some(space) = decode["inputColorSpaceOverride"].as_str() {
-            json!({"input_color_space_override": space})
-        } else {
-            Value::Null
-        };
+    let mut out = json!({});
+    let profile = &decode["cameraProfile"];
+    if profile["source"] == "embedded" {
+        out["camera_profile"] = json!({"source": "embedded"});
+    } else if profile["source"] == "file"
+        && let Some(path) = profile["path"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        out["camera_profile"] = json!({"source":"file","path":path});
     }
-    let mut out = json!({"white_balance": {"mode": "as_shot"}});
+    if !raw {
+        if let Some(space) = decode["inputColorSpaceOverride"].as_str() {
+            out["input_color_space_override"] = json!(space);
+        }
+        return if out == json!({}) { Value::Null } else { out };
+    }
+    out["white_balance"] = json!({"mode": "as_shot"});
+    if decode["colorCalibration"] == "dng-dual" {
+        out["color_calibration"] = json!("dng-dual");
+    }
+    if decode["lensOpcodes"] == "apply" {
+        out["lens_opcodes"] = json!("apply");
+    }
+    let selection = &decode["lensSelection"];
+    if let Some(lens) = selection["lens"]
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        let mut selected = json!({"lens":lens});
+        if let Some(camera) = selection["camera"]
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            selected["camera"] = json!(camera);
+        }
+        for (key, wire) in [("focalMm", "focal_mm"), ("aperture", "aperture")] {
+            if selection[key].is_number() {
+                selected[wire] = selection[key].clone();
+            }
+        }
+        out["lens_selection"] = selected;
+    }
     if matches!(
         decode["whiteBalance"].as_str(),
         Some("Daylight" | "Cloudy" | "Shade" | "Tungsten" | "Fluorescent" | "Custom")
@@ -122,6 +160,11 @@ pub(super) fn decode(decode: &Value, raw: bool) -> Value {
     }
     if enabled(&decode["lensCorrection"]) {
         out["lens_correction"] = json!(true);
+        for key in ["distortion", "tca", "vignetting"] {
+            if decode["lensEffects"][key] == false {
+                out["lens_effects"][key] = json!(false);
+            }
+        }
     }
     out
 }
@@ -289,4 +332,42 @@ pub(super) fn encode(p: &Value, hello: &Value, film: &Value, paper: &Value, blue
     }
     super::frame::edge_delta(&mut out, p, hello);
     out
+}
+
+#[cfg(test)]
+mod calibration_tests {
+    use super::*;
+
+    #[test]
+    fn optional_decode_settings_survive_native_recipe_and_use_host_keys() {
+        let raw = json!({"decode": {
+            "lensCorrection": true, "lensEffects": {"tca":false},
+            "lensSelection": {"lens":"Example", "focalMm":35},
+            "cameraProfile":{"source":"file","path":"example.dcp"},
+            "colorCalibration":"dng-dual"
+        }});
+        let edit = super::super::recipe::editable(&raw, &mut 0);
+        let mut settings = edit["decode"].clone();
+        let wire = decode(&settings, true);
+        assert_eq!(wire["lens_effects"], json!({"tca": false}));
+        assert_eq!(
+            wire["lens_selection"],
+            json!({"lens":"Example","focal_mm":35})
+        );
+        assert_eq!(wire["camera_profile"], raw["decode"]["cameraProfile"]);
+        assert_eq!(wire["color_calibration"], "dng-dual");
+        assert_eq!(
+            decode(&settings, false),
+            json!({"camera_profile":raw["decode"]["cameraProfile"]})
+        );
+        settings["lensCorrection"] = json!(false);
+        settings["lensOpcodes"] = json!("apply");
+        let wire = decode(&settings, true);
+        assert_eq!(wire["lens_opcodes"], "apply");
+        assert!(wire.get("lens_effects").is_none());
+        assert_eq!(
+            decode(&json!({}), true),
+            json!({"white_balance":{"mode":"as_shot"}})
+        );
+    }
 }

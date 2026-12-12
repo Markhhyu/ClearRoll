@@ -269,6 +269,18 @@ pub(super) fn geometry(raw: &Value, defaults: &Value) -> Value {
 pub(super) fn editable(raw: &Value, next_local_id: &mut u64) -> Value {
     let defaults = &CONTRACT["photoDefaults"];
     let mut decode = compatible_shape(&raw["decode"], &defaults["decode"]);
+    // Optional calibration settings do not appear in photoDefaults. Keep
+    // their sidecar spelling here, converting to host keys only in wire.
+    for key in ["cameraProfile", "lensSelection", "lensEffects"] {
+        if raw["decode"][key].is_object() {
+            decode[key] = raw["decode"][key].clone();
+        }
+    }
+    for key in ["lensOpcodes", "colorCalibration"] {
+        if enumerated(&raw["decode"][key], &format!("decode.{key}")) {
+            decode[key] = raw["decode"][key].clone();
+        }
+    }
     let input_space = &raw["decode"]["inputColorSpaceOverride"];
     if input_space != "auto" && enumerated(input_space, "decode.inputColorSpaceOverride") {
         decode["inputColorSpaceOverride"] = input_space.clone();
