@@ -89,7 +89,7 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
         }
         Json row = Json::object();
         if (images) {
-            for (auto key : {"raw_rect", "scan_rect", "raw", "scan_srgb"})
+            for (auto key : {"raw_rect", "scan_rect", "raw", "scan_srgb", "sampling"})
                 row.set(key, patches[i].at(key));
         }
         if (calibrated) row.set("relative_transmission", patches[i].at("relative_transmission"));
@@ -101,11 +101,12 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
     }
     Json report = Json::object();
     if (images) {
-        for (auto key : {"capture_size", "scan_size", "scan_bits", "base", "base_rect"})
+        for (auto key : {"capture_size", "scan_size", "scan_bits", "base", "base_rect", "base_sampling"})
             report.set(key, input.at(key));
     }
     if (images && input.has("check_base_rect")) {
         report.set("check_base_rect", input.at("check_base_rect"));
+        report.set("check_base_sampling", input.at("check_base_sampling"));
         report.set("check_base_relative", input.at("check_base_relative"));
     }
     if (calibrated) report.set("flat_field", Json(true));
