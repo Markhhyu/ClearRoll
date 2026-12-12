@@ -491,32 +491,21 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                         "${spk_wp3i_fixture_dir}")
                     set_tests_properties(spk_wp3i_math_verify PROPERTIES
                         FIXTURES_REQUIRED spk_wp3i_fixtures)
-                    # `tests/wp3i_verify.py` is the host-IPC half of the same
-                    # verification (metadata blocks, opt-in pixel effects,
-                    # default-path identity). t15 left it unregistered because
-                    # clearroll-host twice closed stdout (2/9 runs) while opening
-                    # `dual_warm.dng` with `color_calibration=dng-dual`; t16
-                    # could not reproduce it in 600 runs and gave the host a
-                    # fatal-error report (stderr exception code + opt-in
-                    # minidump entry, `CLEARROLL_HOST_CRASH_DUMP_DIR`) so the
-                    # next occurrence is diagnosable instead of a bare EOF.
-                    # RESOURCE_LOCK keeps it serial with the other GPU tests
-                    # (the t5 flake was observed while the machine was loaded).
-                    add_test(NAME spk_wp3i_host_verify COMMAND
-                        "${Python3_EXECUTABLE}"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/wp3i_verify.py"
-                        --host "$<TARGET_FILE:clearroll-host>"
-                        --resources "${vulkan_resource_dir}"
-                        --fixtures "${spk_wp3i_fixture_dir}"
-                        --out "${CMAKE_CURRENT_BINARY_DIR}/wp3i-verify")
-                    set_tests_properties(spk_wp3i_host_verify PROPERTIES
-                        FIXTURES_REQUIRED spk_wp3i_fixtures
-                        TIMEOUT 300
-                        RESOURCE_LOCK spektralab_gpu
-                        ENVIRONMENT "PYTHONIOENCODING=utf-8")
-                    # Its HEAD-vs-current A/B needs a second host build, so that
-                    # section stays a PM-level artifact (the script skips it when
-                    # --head-* is absent).
+                    # Engine-only builds can run the math checks without the IPC host.
+                    if(TARGET clearroll-host)
+                        add_test(NAME spk_wp3i_host_verify COMMAND
+                            "${Python3_EXECUTABLE}"
+                            "${CMAKE_CURRENT_SOURCE_DIR}/tests/wp3i_verify.py"
+                            --host "$<TARGET_FILE:clearroll-host>"
+                            --resources "${vulkan_resource_dir}"
+                            --fixtures "${spk_wp3i_fixture_dir}"
+                            --out "${CMAKE_CURRENT_BINARY_DIR}/wp3i-verify")
+                        set_tests_properties(spk_wp3i_host_verify PROPERTIES
+                            FIXTURES_REQUIRED spk_wp3i_fixtures
+                            TIMEOUT 300
+                            RESOURCE_LOCK spektralab_gpu
+                            ENVIRONMENT "PYTHONIOENCODING=utf-8")
+                    endif()
                 else()
                     # Explicit skip, never a silent pass: the fixtures generator
                     # and the runner are Python scripts.
