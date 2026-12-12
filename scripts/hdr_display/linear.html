@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+canvas { display: block }
+body { overflow: hidden; margin: 0; background: black }
+header { display: flex; height: 32px }
+i { flex: 1 }
+i:first-child { background: white }
+i:nth-child(2) { background: #808080 }
+@media (dynamic-range: high) { i:nth-child(3) { background: white } }
+</style>
+<header><i></i><i></i><i></i><i id="ready"></i></header>
+<canvas></canvas>
+<script>
+const shader = `
+@group(0) @binding(0) var<storage,read> preview: array<u32>;
+@group(0) @binding(1) var<storage,read> printRGB: array<f32>;
+@group(0) @binding(2) var<storage,read> params: array<f32>;
+
+@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = array(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
+  return vec4f(p[i],0,1);
+}
+
+fn row(i: u32) -> vec3f {
+  return vec3f(params[i], params[i+1], params[i+2]);
+}
+
+@fragment fn pixel(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let width = u32(params[0]);
+  let x = u32(pos.x);
+  let i = u32(pos.y) * width + x % width;
+  if x < width {
+    let rg = unpack2x16unorm(preview[2*i]);
+    let ba = unpack2x16unorm(preview[2*i+1]);
+    return vec4f(rg, ba.x, 1);
+  }
+  // Same exposure-only recipe as the float reference. No SDR UNORM packing.
+  let rgb = params[1] * vec3f(printRGB[3*i], printRGB[3*i+1], printRGB[3*i+2]);
+  let lin = clamp(vec3f(dot(row(2),rgb), dot(row(5),rgb), dot(row(8),rgb)), vec3f(0), vec3f(4));
+  let high = 1.055 * pow(lin, vec3f(1.0/2.4)) - 0.055;
+  return vec4f(select(12.92*lin, high, lin > vec3f(.0031308)), 1);
+}
+`;
+
+async function draw() {
+  const canvas = document.querySelector('canvas');
+  canvas.width = 2 * __WIDTH__;
+  canvas.height = __HEIGHT__;
+  document.body.style.zoom = 1 / devicePixelRatio;
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  const device = await adapter.requestDevice();
+  device.pushErrorScope('validation');
+  const ctx = canvas.getContext('webgpu');
+  const format = 'rgba16float';
+  ctx.configure({ device, format, colorSpace: 'srgb', alphaMode: 'opaque', toneMapping: { mode: 'extended' } });
+  const cfg = ctx.getConfiguration();
+  if (cfg?.toneMapping?.mode !== 'extended' || cfg.format !== format || cfg.colorSpace !== 'srgb') {
+    throw new Error('extended sRGB unavailable');
+  }
+  const module = device.createShaderModule({ code: shader });
+  const pipeline = await device.createRenderPipelineAsync({
+    layout: 'auto', vertex: { module, entryPoint: 'vertex' },
+    fragment: { module, entryPoint: 'pixel', targets: [{ format }] },
+  });
+  const inputs = ['__PREVIEW__', '__PRINT__', '__PARAMS__'];
+  const entries = inputs.map((text, binding) => {
+    const bytes = Uint8Array.from(atob(text), ch => ch.charCodeAt(0));
+    const buffer = device.createBuffer({ size: bytes.length, usage: GPUBufferUsage.STORAGE, mappedAtCreation: true });
+    new Uint8Array(buffer.getMappedRange()).set(bytes);
+    buffer.unmap();
+    return { binding, resource: { buffer } };
+  });
+  const encoder = device.createCommandEncoder();
+  const pass = encoder.beginRenderPass({ colorAttachments: [{
+    view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
+    clearValue: [0, 0, 0, 1],
+  }] });
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries }));
+  pass.draw(3);
+  pass.end();
+  device.queue.submit([encoder.finish()]);
+  await device.queue.onSubmittedWorkDone();
+  const failure = await device.popErrorScope();
+  if (failure) throw failure;
+  document.querySelector('#ready').style.background = 'white';
+}
+draw().then(() => requestAnimationFrame(() => requestAnimationFrame(() => chrome.webview.postMessage('ready'))))
+  .catch(error => chrome.webview.postMessage(String(error)));
+</script>
