@@ -8,7 +8,7 @@ layout(set = 0, binding = 0, std430) readonly buffer Bayer { uint values[]; } ba
 layout(set = 0, binding = 1, std430) readonly buffer Params { float values[]; } params;
 layout(set = 0, binding = 2, std430) readonly buffer Meta {
     uint width, height, output_width, flip, cfa;
-    uint headroom, scratch_start, first_row, end_row;
+    uint headroom, scratch_start, first_row, end_row, recovered_start_plus_one;
 } meta;
 #ifdef RCD_direction
 layout(set = 0, binding = 3, std430) writeonly buffer Direction { vec2 values[]; } direction;
@@ -48,6 +48,10 @@ uint channel(ivec2 p) {
 
 float signal(ivec2 p) {
     p = reflect_bayer(p);
+    if (meta.recovered_start_plus_one != 0u) {
+        uint row = uint(p.y) + 1u - meta.recovered_start_plus_one;
+        return uintBitsToFloat(bayer.values[row * meta.width + uint(p.x)]);
+    }
     uint index = uint(p.y) * meta.width + uint(p.x);
     uint raw = (bayer.values[index >> 1u] >> (16u * (index & 1u))) & 65535u;
     uint slot = cfa_slot(p);

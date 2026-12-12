@@ -231,7 +231,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_lens_tca spk_lens_loca_share spk_lens_loca_mix spk_lens_down2 spk_lens_line
             spk_lens_vignette spk_lens_warp
             spk_pyr_down_h spk_pyr_down_v spk_pyr_up_acc
-            spk_scene_curve spk_bayer_demosaic
+            spk_scene_curve spk_bayer_demosaic spk_bayer_highlights
             spk_bayer_rcd_direction spk_bayer_rcd_green spk_bayer_rcd_opposite spk_bayer_rcd_finish
             spk_upsample_expose spk_log_curves spk_print_expose_develop
             spk_di_fused spk_xyz_to_rgb_cam16 spk_edr_cctf spk_cctf_decode_matmul3

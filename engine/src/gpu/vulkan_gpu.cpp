@@ -223,6 +223,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_cctf_decode_matmul3", 4, kWorkgroup},
     // P2-2: GPU Bayer demosaic + white balance + matrix.
     {"spk_bayer_demosaic", 4, kWorkgroup},
+    {"spk_bayer_highlights", 4, kWorkgroup},
     {"spk_bayer_rcd_direction", 4, kWorkgroup},
     {"spk_bayer_rcd_green", 5, kWorkgroup},
     {"spk_bayer_rcd_opposite", 6, kWorkgroup},

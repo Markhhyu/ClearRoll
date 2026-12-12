@@ -152,6 +152,7 @@ struct BayerInput {
     int flip = 0;
     std::array<uint8_t, 4> cfa{0, 1, 1, 2};
     std::array<float, 4> black{};
+    std::array<float, 4> white{};
     std::array<float, 4> scale{};
     std::array<float, 9> camera_to_output{};
     float exposure_restore = 1.0f;
