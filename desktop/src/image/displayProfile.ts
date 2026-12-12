@@ -1,5 +1,7 @@
 import type { DisplayProfile } from '../platform';
 
+const SETTLE_MS = 120;
+
 /** Coalesce window notifications and reject a reply from a previous display. */
 export function watchDisplayProfile(read: () => Promise<DisplayProfile>, changed: (value: DisplayProfile | null) => void) {
   let current: string | undefined;
@@ -9,10 +11,16 @@ export function watchDisplayProfile(read: () => Promise<DisplayProfile>, changed
   const refresh = () => {
     const latest = ++generation;
     clearTimeout(timer);
-    timer = setTimeout(() => {
+    const sample = (canRetry: boolean) => {
       void read().then((value) => {
         const { monitor, profile } = value;
         if (latest !== generation) return;
+        // Windows can lose the target during a move even after its native
+        // retry. There may be no more events once the window comes to rest.
+        if (canRetry && monitor === null && profile.status === 'missing') {
+          timer = setTimeout(() => sample(false), SETTLE_MS);
+          return;
+        }
         const fingerprint = profile.status === 'icc' ? profile.sha256 : profile.status;
         const key = `${monitor ?? ''}|${fingerprint}`;
         if (current === key) return;
@@ -23,7 +31,8 @@ export function watchDisplayProfile(read: () => Promise<DisplayProfile>, changed
         current = undefined;
         changed(null);
       });
-    }, 120);
+    };
+    timer = setTimeout(() => sample(true), SETTLE_MS);
   };
 
   return {
