@@ -476,7 +476,8 @@ mod tests {
         validate_leaf(field, &layers, path, &[]).unwrap();
         let raw = json!({"adjustments":{"dodgeBurn":layers}});
         let edit = recipe::editable(&raw, &mut 0);
-        let host = super::super::wire::print_adjustments(&edit["adjustments"]);
+        let mut host = edit["adjustments"].clone();
+        super::super::wire::print_adjustments(&mut host);
         assert_eq!(host["opticalDodgeBurn"], layers);
         assert!(host.get("dodgeBurn").is_none());
         for (key, bad) in [
@@ -489,7 +490,8 @@ mod tests {
             assert!(validate_leaf(field, &invalid, path, &[]).is_err());
         }
         layers[0]["enabled"] = json!(false);
-        let host = super::super::wire::print_adjustments(&json!({"dodgeBurn":layers}));
+        let mut host = json!({"dodgeBurn":layers});
+        super::super::wire::print_adjustments(&mut host);
         assert!(host.get("opticalDodgeBurn").is_none());
     }
 

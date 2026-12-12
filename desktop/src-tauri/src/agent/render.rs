@@ -254,7 +254,7 @@ pub(super) fn prepare(
     let (geometry, source_geometry) = frame::geometry_for(edit, &p, hello);
     let mut request = json!({
         "source_path": path, "params": super::wire::encode(&p, hello, film, paper, preferences.di_blue_compensation),
-        "adjustments": super::wire::print_adjustments(&edit["adjustments"]), "process_version": version, "profile_roots": roots,
+        "adjustments": edit["adjustments"], "process_version": version, "profile_roots": roots,
         "no_film": no_film, "geometry": geometry, "source_geometry": source_geometry,
     });
     if !pair.is_null() {
@@ -265,6 +265,7 @@ pub(super) fn prepare(
             request["decode"] = decode;
         }
     }
+    super::wire::print_adjustments(&mut request["adjustments"]);
     Ok(Prepared { request, params: p })
 }
 
