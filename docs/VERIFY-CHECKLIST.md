@@ -151,6 +151,35 @@ Layer 2 的白平衡吸管读的是「调色前」的线性印相。用 `python 
 
 桌面端入口是「调色精修 › 白平衡 › 吸取中性灰」（`data-testid=layer2-neutral-pick`）：点按钮后画布进入取色模式，点一下画布即写入色温/色调（`temperature`/`tint`）并只记一笔撤销，结果同时出现在状态栏和按钮下方的说明里（越界截断时说明会讲清 ±100）。PV1、宿主缺 `sample_linear_print`、半格拼片或显影中时按钮禁用并在 tooltip 给出原因；反解拒绝（过暗 / 无红蓝平衡 / 过饱和）只提示、绝不写 adjustments。桌面侧验证：`desktop/src/panels/RightRail.layer2Neutral.test.tsx`（按钮门控、93/23 写入与撤销、截断提示、拒绝路径）与 `desktop/tests/e2e/layer2-neutral.spec.ts`（PV2 取色写入、PV1 禁用、中文文案不丢键）；反解数学与模型对齐在 `desktop/src/shared/neutralPicker.test.ts`。
 
+### WP-3H Bayer RAW 去马赛克
+
+运行 `ctest --test-dir build/windows -R "bayer_(demosaic|rcd)" --output-on-failure`。
+合成 Bayer 用例核对已采样通道、超白值、分条接缝与八种方向。宿主用例覆盖同一会话切换
+处理版本、TIFF16 导出和独立软打样，并验证切回版本 1 时源图与预览逐字节一致。
+
+在改动前的宿主上用 `engine/tests/host_bayer_rcd.py --host <旧宿主> --resources <旧资源> --photo <RAW> --record-baseline <路径>` 记录
+像素摘要。候选宿主用 `--compare-baseline <路径>` 替换最后一个参数。
+分别设置 `SPEKTRAFILM_VULKAN_API=1.0` 和 `SPEKTRAFILM_VULKAN_API=1.2` 运行。
+自定义白平衡的用例需要 LibRaw 支持该相机的转换矩阵。桌面验收沿用上面的 `--suite pv2`，
+打开同一张 RAW，切换处理版本后检查画布并导出 16 位 PNG。
+
+同一 Bayer 用例还验证 Inpaint Opposed 高光恢复。它对已知线性信号人为剪切两个绿色槽位，
+测量恢复前后剪切通道的误差，并校验未剪切的采样值和 PV1 输出。实片对照使用同一 RAW
+和白平衡，分别打开恢复前后宿主的 PV2 解码图，再用 PV1 全分辨率解码图的 SHA-256
+检查兼容性。Guided Laplacian 用例以未剪切的合成原图为真值，验证全通道剪切区域内
+的线性误差和色偏，并覆盖 RCD 分条边界和整帧缺少引导样本的情况。实片比较先预热两个
+宿主，再在同一设备上按基线、候选顺序交错重解码四轮。全分辨率 PV1 解码图与 PV1 预览、
+打样、TIFF16 像素分别核对。
+
+色度降噪用例在双色 Bayer 图注入确定性色噪，针对未加噪声的原图测量色度均方误差，
+并核对线性亮度、传感器边界和旋转后的分条。真实 RAW 的无胶片 RGBA8 解码图使用相同的
+裁剪区，按基线的相邻亮度差选取像素对，比较两版的相邻色度差 RMS。
+
+去紫边用例在明暗边缘加入窄紫边，并同时保留平坦的紫色块和中性明暗边缘。验证
+紫边残差下降、线性亮度一致、紫色块和中性边缘逐像素一致。真实 RAW 以已通过验收的
+色度降噪宿主为基线，比较同一逆光裁剪区的亮像素正向洋红偏差。
+
+
 ### WP-3C 蒙版叠加（`O`）
 
 `mask_preview` 是只读视图调用：给定会话与单个蒙版，返回 `width * height` 字节的 UNORM8 覆盖率，不含任何调色。引擎侧用例 `spk_host_local_adjust` 校验覆盖率与调色权重同源（径向中心 255 / 角落 0、线性两端饱和、笔刷笔画内外、主体蒙版中心和四角、invert 为互补、换分辨率后平台区一致），并断言改变 `exposure` 不改变一个字节。

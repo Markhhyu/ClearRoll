@@ -385,6 +385,375 @@ void test_session_live_wb_and_residency(const std::string& resources) {
                 rb_initial, rb_warm, r_restored.pixels.size());
 }
 
+void test_rcd_strips_and_orientation(const std::string& resources) {
+    using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
+    using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
+    Engine engine(spk_engine_create(resources.c_str(), nullptr), spk_engine_destroy);
+    check(bool(engine), spk_last_error(nullptr));
+
+    constexpr uint32_t w = 39, h = 537;
+    spk::view::BayerInput in;
+    in.width = w;
+    in.height = h;
+    in.scale.fill(1.0f / 16384.0f);
+    in.camera_to_output = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    in.headroom = true;
+    in.process_version = spk::view::ProcessVersion::Linear;
+    std::vector<uint16_t> samples(w * h);
+    in.bayer = samples.data();
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            samples[y * w + x] = uint16_t(3000 + 400 * (y % 16) +
+                                          18000 * ((x + (y % 16) / 2) % 7 < 3));
+        }
+    }
+
+    std::vector<float> upright;
+    std::string error;
+    for (int flip = 0; flip < 8; ++flip) {
+        in.flip = flip;
+        Session session(spk::view::open_bayer(engine.get(), in, nullptr, 0, nullptr, nullptr),
+                        spk_session_release);
+        check(bool(session), spk_last_error(engine.get()));
+        const uint32_t out_w = (flip & 4) ? h : w;
+        const uint32_t out_h = (flip & 4) ? w : h;
+        std::vector<float> actual;
+        check(spk::view::read_source_roi(session.get(), 0, 0, out_w, out_h, false, actual, error), error);
+        if (!flip) upright = actual;
+        for (uint32_t y = 0; y < h; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                uint32_t dx = (flip & 1) ? w - 1 - x : x;
+                uint32_t dy = (flip & 2) ? h - 1 - y : y;
+                if (flip & 4) std::swap(dx, dy);
+                const auto dst = 3u * (dy * out_w + dx);
+                const auto c = in.cfa[2u * (y & 1u) + (x & 1u)];
+                check(actual[dst + c] == samples[y * w + x] * in.scale[c],
+                      "RCD changed a measured photosite or lost headroom");
+                for (uint32_t k = 0; k < 3; ++k) {
+                    check(std::isfinite(actual[dst + k]) &&
+                          std::abs(actual[dst + k] - upright[3u * (y * w + x) + k]) <= 1e-6f,
+                          "RCD orientation changed a pixel");
+                }
+            }
+        }
+    }
+
+    // Identical periodic data in a strip's interior and around its seam.
+    for (uint32_t y = 251; y <= 261; ++y) {
+        for (uint32_t x = 0; x < 3 * w; ++x) {
+            check(upright[y * 3 * w + x] == upright[(y - 128) * 3 * w + x],
+                  "RCD strip boundary changed a repeated pixel");
+        }
+    }
+    std::puts("RCD Bayer samples, headroom, strip overlap and all eight orientations passed.");
+}
+
+void test_highlight_reconstruction(const std::string& resources) {
+    using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
+    using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
+    Engine engine(spk_engine_create(resources.c_str(), nullptr), spk_engine_destroy);
+    check(bool(engine), spk_last_error(nullptr));
+
+    constexpr uint32_t w = 57, h = 529;
+    spk::view::BayerInput input;
+    input.width = w;
+    input.height = h;
+    input.flip = 6;
+    input.black = {64, 512, 1024, 256};
+    input.scale = {1.f / 40000.f, 1.f / 25000.f, 1.f / 25000.f, 1.f / 40000.f};
+    input.camera_to_output = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    input.headroom = true;
+    input.process_version = spk::view::ProcessVersion::Linear;
+    const std::array<float, 4> white{60064, 20512, 21024, 60256};
+    std::vector<uint16_t> reference(w * h), clipped(w * h);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const auto slot = 2u * (y & 1u) + (x & 1u);
+            const auto channel = input.cfa[slot];
+            const float scene = 0.32f + 0.015f * x + 0.0004f * (y % 16);
+            reference[y * w + x] = uint16_t(input.black[slot] +
+                (scene + 0.04f * (1.0f - float(channel))) / input.scale[slot]);
+            clipped[y * w + x] = std::min(reference[y * w + x], uint16_t(white[slot]));
+        }
+    }
+
+    const auto run = [&](const std::vector<uint16_t>& mosaic, const std::array<float, 4>& levels,
+                         spk::view::ProcessVersion process_version) {
+        auto recipe = input;
+        recipe.bayer = mosaic.data();
+        recipe.white = levels;
+        recipe.process_version = process_version;
+        Session session(spk::view::open_bayer(engine.get(), recipe, nullptr, 0, nullptr, nullptr),
+                        spk_session_release);
+        check(bool(session), spk_last_error(engine.get()));
+        std::vector<float> values;
+        std::string error;
+        check(spk::view::read_source_roi(session.get(), 0, 0, h, w, false, values, error), error);
+        return values;
+    };
+    const auto pv2 = spk::view::ProcessVersion::Linear;
+    const auto pv1 = spk::view::ProcessVersion::Encoded;
+    const auto expected = run(reference, {}, pv2);
+    check(run(reference, {60064, 50512, 51024, 60256}, pv2) == expected,
+          "uncut mosaic changed when sensor whites were supplied");
+    check(run(clipped, white, pv1) == run(clipped, {}, pv1),
+          "sensor highlight reconstruction changed PV1");
+    const auto unrecovered = run(clipped, {}, pv2);
+    const auto recovered = run(clipped, white, pv2);
+
+    double before = 0, after = 0;
+    size_t count = 0;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t index = 3u * (x * h + (h - 1 - y));
+            const auto slot = 2u * (y & 1u) + (x & 1u);
+            const auto channel = input.cfa[slot];
+            check(std::isfinite(recovered[index + channel]), "non-finite reconstructed photosite");
+            if (clipped[y * w + x] < white[slot]) {
+                check(recovered[index + channel] == unrecovered[index + channel],
+                      "reconstruction changed a valid photosite");
+            } else if (x >= 35 && x < w - 2) {
+                before += std::abs(expected[index + channel] - unrecovered[index + channel]);
+                after += std::abs(expected[index + channel] - recovered[index + channel]);
+                ++count;
+            }
+        }
+    }
+    check(count > 0 && after < 0.2 * before, "opposed estimate did not recover the clipped green ramp");
+    std::printf("RAW highlights: %zu recovered photosites, mean linear error %.5f -> %.5f\n",
+                count, before / count, after / count);
+}
+
+void test_guided_highlight_reconstruction(const std::string& resources) {
+    using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
+    using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
+    Engine engine(spk_engine_create(resources.c_str(), nullptr), spk_engine_destroy);
+    check(bool(engine), spk_last_error(nullptr));
+
+    // The neutral overexposed spot crosses the RCD strip seam at row 256.
+    constexpr uint32_t w = 95, h = 527;
+    spk::view::BayerInput input;
+    input.width = w;
+    input.height = h;
+    input.black = {64, 512, 1024, 256};
+    input.scale.fill(1.0f / 40000.f);
+    input.white = {36064, 30112, 30624, 33056};
+    input.camera_to_output = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    input.headroom = true;
+    std::vector<uint16_t> clipped(w * h), intact(w * h);
+    std::vector<uint32_t> clipping((w * h + 31) / 32);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const auto slot = 2u * (y & 1u) + (x & 1u);
+            const float dx = (float(x) - 47.f) / 20.f;
+            const float dy = (float(y) - 256.f) / 14.f;
+            const float scene = 0.44f + 0.65f * std::exp(-0.5f * (dx * dx + dy * dy));
+            const auto idx = y * w + x;
+            intact[idx] = uint16_t(input.black[slot] + scene / input.scale[slot]);
+            clipped[idx] = std::min(intact[idx], uint16_t(input.white[slot]));
+        }
+    }
+    for (uint32_t y = 0; y + 1 < h; y += 2) {
+        for (uint32_t x = 0; x + 1 < w; x += 2) {
+            const auto i = y * w + x;
+            if (clipped[i] < input.white[0] || clipped[i+1] < input.white[1] ||
+                clipped[i+w] < input.white[2] || clipped[i+w+1] < input.white[3]) continue;
+            for (uint32_t j : {i, i + 1, i + w, i + w + 1})
+                clipping[j / 32] |= 1u << (j % 32);
+        }
+    }
+
+    const auto run = [&](const auto& mosaic, const uint32_t* mask, spk::view::ProcessVersion version,
+                         bool calibrated = true) {
+        auto recipe = input;
+        recipe.process_version = version;
+        recipe.bayer = mosaic.data();
+        if (!calibrated) recipe.white.fill(0.0f);
+        Session session(spk::view::open_bayer(engine.get(), recipe, mask,
+                            mask ? uint32_t(clipping.size()) : 0u, nullptr, nullptr),
+                        spk_session_release);
+        check(bool(session), spk_last_error(nullptr));
+        std::vector<float> values;
+        std::string error;
+        check(spk::view::read_source_roi(session.get(), 0, 0, w, h, false, values, error), error);
+        return values;
+    };
+    const auto pv1 = spk::view::ProcessVersion::Encoded;
+    const auto pv2 = spk::view::ProcessVersion::Linear;
+    check(run(clipped, clipping.data(), pv1) == run(clipped, nullptr, pv1),
+          "full sensor clipping changed PV1");
+    const auto opposed = run(clipped, nullptr, pv2);
+    const auto guided = run(clipped, clipping.data(), pv2);
+    const auto expected = run(intact, nullptr, pv2, false);
+    double before = 0.0, after = 0.0, before_chroma = 0.0, after_chroma = 0.0;
+    size_t count = 0;
+    for (uint32_t i = 0; i < w * h; ++i) {
+        const auto slot = 2u * ((i / w) & 1u) + ((i % w) & 1u);
+        const auto c = input.cfa[slot];
+        check(std::isfinite(guided[3u * i + c]), "non-finite Guided Laplacian photosite");
+        if (clipped[i] < input.white[slot])
+            check(guided[3u * i + c] == opposed[3u * i + c], "guided solver changed a measured photosite");
+        if ((clipping[i / 32] & (1u << (i % 32))) == 0) continue;
+        for (uint32_t k = 0; k < 3; ++k) {
+            before += std::abs(expected[3u * i + k] - opposed[3u * i + k]);
+            after += std::abs(expected[3u * i + k] - guided[3u * i + k]);
+        }
+        before_chroma += std::abs(opposed[3u * i] - opposed[3u * i + 1]);
+        after_chroma += std::abs(guided[3u * i] - guided[3u * i + 1]);
+        ++count;
+    }
+    check(count > 100 && after < 0.85 * before && after_chroma < 0.3 * before_chroma,
+          "guided solver did not reconstruct the neutral all-channel clipping spot");
+    std::vector<uint16_t> saturated(w * h);
+    for (uint32_t i = 0; i < w * h; ++i) {
+        const auto slot = 2u * ((i / w) & 1u) + ((i % w) & 1u);
+        saturated[i] = uint16_t(input.white[slot]);
+    }
+    std::fill(clipping.begin(), clipping.end(), ~uint32_t(0));
+    check(run(saturated, clipping.data(), pv2) == run(saturated, nullptr, pv2),
+          "fully clipped frame without measured support changed");
+    std::printf("Guided Laplacian: %zu fully clipped pixels, mean linear error %.5f -> %.5f, red-green %.5f -> %.5f\n",
+                count, before / (3 * count), after / (3 * count), before_chroma / count, after_chroma / count);
+}
+
+void test_bayer_chroma_denoise(const std::string& resources) {
+    using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
+    using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
+    Engine engine(spk_engine_create(resources.c_str(), nullptr), spk_engine_destroy);
+    check(bool(engine), spk_last_error(nullptr));
+
+    // A noisy two-tone color chart exercises flat color, the hard vertical
+    // edge and RCD seams at rows 256 and 512 (also after rotation).
+    constexpr uint32_t w = 63, h = 533;
+    const std::array<float, 3> left{0.191f, 0.160f, 0.214f}, right{0.631f, 0.466f, 0.442f};
+    spk::view::BayerInput input;
+    input.width = w;
+    input.height = h;
+    input.scale.fill(1.f / 32768.f);
+    input.camera_to_output = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    input.headroom = true;
+    std::vector<uint16_t> clean(w * h), noisy(w * h);
+    uint32_t rng = 37;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint32_t color = input.cfa[2u * (y & 1u) + (x & 1u)];
+            const auto level = (x < w / 2 ? left : right)[color];
+            rng = 1664525u * rng + 1013904223u;
+            const float perturb = color == 1 ? 0.f : (float(rng >> 16u) / 65535.f - 0.5f) * 0.020f;
+            clean[y * w + x] = uint16_t(level / input.scale[color]);
+            noisy[y * w + x] = uint16_t((level + perturb) / input.scale[color]);
+        }
+    }
+
+    using ChromaMode = spk::view::BayerChromaMode;
+    const auto run = [&](const auto& mosaic, ChromaMode mode, int flip, spk::view::ProcessVersion version) {
+        auto recipe = input;
+        recipe.bayer = mosaic.data();
+        recipe.chroma_mode = mode;
+        recipe.flip = flip;
+        recipe.process_version = version;
+        Session session(spk::view::open_bayer(engine.get(), recipe, nullptr, 0, nullptr, nullptr),
+                        spk_session_release);
+        check(bool(session), spk_last_error(nullptr));
+        std::vector<float> pixels;
+        std::string error;
+        check(spk::view::read_source_roi(session.get(), 0, 0, flip & 4 ? h : w, flip & 4 ? w : h,
+                                         false, pixels, error), error);
+        return pixels;
+    };
+    const auto pv1 = spk::view::ProcessVersion::Encoded;
+    const auto pv2 = spk::view::ProcessVersion::Linear;
+    check(run(noisy, ChromaMode::Off, 0, pv1) == run(noisy, ChromaMode::DenoiseAndDefringe, 0, pv1),
+          "chroma cleanup changed PV1");
+    const auto expected = run(clean, ChromaMode::Off, 0, pv2);
+    const auto raw = run(noisy, ChromaMode::Off, 0, pv2);
+    const auto filtered = run(noisy, ChromaMode::Denoise, 0, pv2);
+    const auto rotated = run(noisy, ChromaMode::Denoise, 6, pv2);
+    const auto both = run(noisy, ChromaMode::DenoiseAndDefringe, 0, pv2);
+    const auto both_rotated = run(noisy, ChromaMode::DenoiseAndDefringe, 6, pv2);
+    const auto luma = [](const float* p) { return 0.2880f * p[0] + 0.7119f * p[1] + 0.0001f * p[2]; };
+    double before = 0.0, after = 0.0, max_luma_error = 0.0;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = 3u * (y * w + x);
+            const size_t j = 3u * (x * h + (h - 1 - y));
+            for (uint32_t k = 0; k < 3; ++k) {
+                check(std::abs(filtered[i+k] - rotated[j+k]) <= 1e-6f, "color strip orientation changed pixels");
+                check(std::abs(both[i+k] - both_rotated[j+k]) <= 1e-6f, "defringe strip orientation changed pixels");
+            }
+            max_luma_error = std::max(max_luma_error, double(std::abs(luma(&raw[i]) - luma(&filtered[i]))));
+            if (std::abs(int(x) - int(w / 2)) < 6 || x < 4 || x + 4 >= w) continue;
+            for (uint32_t k : {0u, 2u}) {
+                const double ideal = expected[i+k] - expected[i+1];
+                const double a = (raw[i+k] - raw[i+1]) - ideal;
+                const double b = (filtered[i+k] - filtered[i+1]) - ideal;
+                before += a * a;
+                after += b * b;
+            }
+        }
+    }
+    check(max_luma_error < 2e-6, "chroma filter changed scene luminance");
+    check(after < 0.8 * before, "chroma filter did not reduce opponent variance against clean Bayer");
+    std::printf("RAW chroma: opponent squared error ratio %.5f, maximum linear Y difference %.3e\n",
+                after / before, max_luma_error);
+}
+
+void test_bayer_defringe(const std::string& resources) {
+    std::string error;
+    std::unique_ptr<spk::gpu::Gpu> gpu(spk::gpu::Gpu::create_vulkan(resources + "/vulkan", error));
+    check(bool(gpu), error);
+    constexpr uint32_t w = 47, h = 29, edge = 23;
+    constexpr std::array<float, 3> y_weights{0.2880f, 0.7119f, 0.0001f};
+    std::vector<float> strip(3 * w * h);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const float level = x < edge ? 0.18f : 0.62f;
+            const bool halo = x == edge - 1 && y >= 5 && y < 24;
+            const bool purple_subject = x >= 4 && x < 15 && y >= 6 && y < 21;
+            const float purple = halo || purple_subject ? 0.12f : 0.0f;
+            const float base = level - purple * (y_weights[0] + y_weights[2]);
+            const size_t i = 3u * (y * w + x);
+            strip[i] = base + purple;
+            strip[i + 1] = base;
+            strip[i + 2] = base + purple;
+        }
+    }
+    gpu->begin_frame();
+    const auto input = gpu->upload(strip.data(), strip.size() * sizeof(float), error);
+    check(bool(input), error);
+    const auto buffer = gpu->alloc(strip.size() * sizeof(float), error);
+    check(bool(buffer), error);
+    const uint32_t meta[] = {w, h, w, 0, 1, 0, 0, h};
+    const auto run = [&](const char* kernel) {
+        std::vector<float> output(strip.size());
+        check(gpu->dispatch(kernel, {spk::gpu::Arg::buf(input), spk::gpu::Arg::inline_bytes(meta, 8),
+                                     spk::gpu::Arg::buf(buffer)}, size_t(w) * h, error), error);
+        check(gpu->read(buffer.get(), 0, output.data(), output.size() * sizeof(float), error), error);
+        return output;
+    };
+    const auto before = run("spk_bayer_chroma_denoise");
+    const auto after = run("spk_bayer_chroma_defringe");
+    gpu->end_frame();
+
+    const auto luma = [&](const float* v) { return v[0]*y_weights[0] + v[1]*y_weights[1] + v[2]*y_weights[2]; };
+    for (size_t i = 0; i < before.size(); i += 3)
+        check(std::abs(luma(&after[i]) - luma(&before[i])) < 2e-6f, "defringe changed linear luminance");
+    const auto purple = [](const float* v) { return std::min(v[0], v[2]) - v[1]; };
+    const size_t subject = 3u * (14 * w + 10);
+    const size_t normal_edge = 3u * (2 * w + edge - 1);
+    const size_t fringe = 3u * (14 * w + edge - 1);
+    for (uint32_t k = 0; k < 3; ++k) {
+        check(before[subject+k] == after[subject+k], "defringe desaturated a flat purple subject");
+        check(before[normal_edge+k] == after[normal_edge+k], "defringe colored a neutral luminance edge");
+    }
+    const float baseline = purple(&before[fringe]);
+    const float corrected = purple(&after[fringe]);
+    check(baseline > 0.10f && std::abs(corrected) < 0.13f * baseline,
+          "defringe did not suppress the narrow purple halo");
+    std::printf("RAW defringe: narrow purple halo %.5f -> %.5f, flat purple and neutral edge exact\n",
+                baseline, corrected);
+}
+
 void benchmark_24mp_bayer(const std::string& resources) {
     using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
     using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
@@ -445,6 +814,11 @@ int main(int argc, char** argv) {
         const std::string resources = argv[1];
         test_kernel_parity(resources);
         test_session_live_wb_and_residency(resources);
+        test_rcd_strips_and_orientation(resources);
+        test_highlight_reconstruction(resources);
+        test_guided_highlight_reconstruction(resources);
+        test_bayer_chroma_denoise(resources);
+        test_bayer_defringe(resources);
         benchmark_24mp_bayer(resources);
         return 0;
     } catch (const std::exception& ex) {

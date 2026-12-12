@@ -274,6 +274,21 @@ to the version selected on open. An explicit recipe selects a version for
 its own render or export. Open and rendered-view replies report the version
 as `process_version`.
 
+Version 2 uses GPU Ratio Corrected Demosaicing (RCD) for supported full-size
+Bayer RAWs. With valid sensor white levels it first reconstructs clipped
+photosites using the opposing colors in the Bayer neighborhood. When all four
+photosites of a Bayer cell are clipped, a coarse-to-fine guided Laplacian uses
+surrounding measured color and luminance gradients to estimate the cell. Both
+reconstruction passes retain the measured photosites below sensor saturation.
+A 3×3 edge-aware chroma filter then smooths small opponent-color differences in
+linear ProPhoto RGB while carrying the original luminance into the pipeline.
+The same pass suppresses narrow purple overshoots across strong luminance edges
+using neighboring colors on both sides of the edge.
+Version 1 keeps
+the Malvar demosaic, and both versions keep the 2×2 half-size RAW preview. A render or redecode can switch a resident Bayer
+source without reopening LibRaw. A proof or export with a different version
+uses a private decoded source so the editor keeps its current pixels.
+
 Version 2 uses a floating-point linear ProPhoto print with local and global
 grading before the target colour transform. Its host workflow supports
 single-image film and No Film recipes. Paired half-frames and Digital

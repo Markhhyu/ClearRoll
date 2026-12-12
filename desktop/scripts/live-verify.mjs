@@ -687,14 +687,23 @@ async function main() {
           const before = bridge.getState();
           if (before.frameKind !== 'raw' || before.sidecarVersion.processVersion !== 1) throw new Error('Expected an unedited RAW');
           const pixelsBefore = bridge.sampleFrameStats();
+          if (!pixelsBefore) throw new Error('Expected native pixels before selecting PV2');
           bridge.setProcessVersion(2);
-          const after = await bridge.waitForRender(before.imageVersion, timeout);
-          const pixelsAfter = bridge.sampleFrameStats();
-          if (after.sidecarVersion.processVersion !== 2 || !after.sidecarVersion.processVersionSupported || !pixelsBefore || !pixelsAfter ||
-              pixelsAfter.meanLuma === pixelsBefore.meanLuma) {
-            throw new Error('Selecting PV2 did not present different native pixels');
+          const deadline = Date.now() + timeout;
+          let imageVersion = before.imageVersion;
+
+          // Selecting the process version can advance imageVersion with the
+          // old print before the native RAW source has finished updating.
+          while (Date.now() < deadline) {
+            const after = await bridge.waitForRender(imageVersion, Math.max(1, deadline - Date.now()));
+            imageVersion = after.imageVersion;
+            const pixelsAfter = bridge.sampleFrameStats();
+            const changed = pixelsAfter && pixelsAfter.meanRgb.some((value, i) => value !== pixelsBefore.meanRgb[i]);
+            if (after.sidecarVersion.processVersion === 2 && after.sidecarVersion.processVersionSupported && changed) {
+              return { before: pixelsBefore.meanLuma, after: pixelsAfter.meanLuma };
+            }
           }
-          return { before: pixelsBefore.meanLuma, after: pixelsAfter.meanLuma };
+          throw new Error('Selecting PV2 did not present different native pixels');
         }, opts.timeoutMs);
         await page.waitForFunction(async (image) => {
           const sidecar = await globalThis.__TAURI_INTERNALS__.invoke('sidecar_load', { image });

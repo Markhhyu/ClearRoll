@@ -161,24 +161,30 @@ bool suspend(spk_session* session, std::string& error);
 bool resume(spk_session* session, std::string& error);
 
 // P2-2: packed uint16 Bayer input for Vulkan GPU demosaic + live white balance.
+enum class BayerChromaMode { Off, Denoise, DenoiseAndDefringe };
+
 struct BayerInput {
     const uint16_t* bayer = nullptr;
     uint32_t width = 0, height = 0;
     int flip = 0;
     std::array<uint8_t, 4> cfa{0, 1, 1, 2};
     std::array<float, 4> black{};
+    std::array<float, 4> white{};
     std::array<float, 4> scale{};
     std::array<float, 9> camera_to_output{};
     float exposure_restore = 1.0f;
     bool headroom = false;
     bool half_size = false;
+    ProcessVersion process_version = ProcessVersion::Encoded;
+    BayerChromaMode chroma_mode = BayerChromaMode::Off;
 };
 spk_session* open_bayer(spk_engine* engine, const BayerInput& input,
                         const uint32_t* clipped, uint32_t clipped_words,
                         const char* params_delta_json, char** out_json);
 bool has_bayer(spk_session* session);
 bool rebalance_bayer(spk_session* session, const std::array<float, 4>& scale,
-                     float exposure_restore, bool headroom, std::string& error);
+                     float exposure_restore, bool headroom, std::string& error,
+                     ProcessVersion process_version = ProcessVersion::Encoded);
 
 // P2-4: GPU optical lens correction (PA vignetting, distortion, TCA, auto-scale).
 struct LensCorrectParams {

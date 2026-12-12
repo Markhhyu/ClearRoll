@@ -131,7 +131,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
 | `WP-3F` | P3 | `[x] 开发与自动化验收完成` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)–[#153](https://github.com/Markhhyu/ClearRoll/pull/153) | 2026-12-11 | 镜头＋ISO 查询最慢 3.7 ms，33 MP RAW 通过全套原生图库与原片保护；1 万条冷库回归只处理 4 项视区请求，Windows 5 万条缓存首屏 2.05–2.08 s |
 | `WP-3G` | P3 | `[x] 已完成` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export`、`feat/wp-3g-resampling`、`feat/wp-3g-canvas-mipmaps`、`feat/wp-3g-webp-export`、`feat/wp-3g-avif-export`、`feat/wp-3g-jxl-export`、`feat/wp-3g-exr-export` | 2026-12-11 | 缩放和画布 Mipmap 已验收，4× 缩小相位差 127→0，五种新格式的魔数、位深、ICC、EXIF 与像素回读通过，Windows CTest 94/94、前端 975 项、真实 Rust CLI/MCP 冒烟和 JPEG Q96–100 回归通过 |
-| `WP-3H` | P3 | `[ ] 待开工` | GPU RCD 去马赛克 + Guided-Laplacian 高光恢复 + 轻量色度降噪 + 传统修复画笔 | — | — | — |
+| `WP-3H` | P3 | `[~] 进行中` | GPU RCD 去马赛克 + 高光恢复 + 轻量色度降噪 + 传统修复画笔 | [RCD #198](https://github.com/Markhhyu/ClearRoll/pull/198)、[Inpaint Opposed #199](https://github.com/Markhhyu/ClearRoll/pull/199)、[Guided Laplacian #200](https://github.com/Markhhyu/ClearRoll/pull/200)、[色度降噪 #201](https://github.com/Markhhyu/ClearRoll/pull/201)、`feat/wp-3h-defringe` | 2026-12-12 | RCD 和两项高光恢复已合并。GPU 色度降噪和去紫边通过本机验收。传统仿制与修复待开发 |
 | `WP-3I` | P3 | `[ ] 待开工` | DNG 双光源 / Adobe `.dcp` 输入 + 无反内嵌镜头 Opcode + 手动选镜 | — | — | — |
 | `WP-3J` | P3 | `[ ] 待开工` | 消费 L1 LUT 包 + 真 HDR 评估 + 物理级真底片翻拍反转 Spike | — | — | — |
 
@@ -481,6 +481,16 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 `WP-3G` 的 JPEG XL 已验收。ProPhoto RGB 的 4688×7028 RAW 文件独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致，打样一致并保留 Sony A7 IV EXIF。原生测试覆盖五种 ICC、EXIF 盒和透明像素。MinGW GCC 沿用 SSE4.2，解决 AVX2 栈对齐崩溃。Windows CTest 94/94、前端 974 项和真实 Rust CLI/MCP 冒烟通过。
 
 `WP-3G` 的 OpenEXR 已验收。原生导出将调色和目标色域转换后的线性 RGB32F 直接写入 ZIP 压缩的浮点通道，保留色度坐标、线性 ICC 和 EXIF。自动测试对负值和超白浮点像素逐样本核对，覆盖五种目标色域以及桌面打样和旧版写入入口。旋转后的 33 MP RAW 经独立解码，抽查 978,632 个通道与 TIFF16 的最大显示色码偏差为 1，缩小打样最大偏差为 1 个 8 位码值。EXR 导出关闭即时相框和水印。
+
+`WP-3H` 的 GPU RCD 已通过本机验收。全尺寸 Bayer RAW 在处理版本 2 下使用 RCD，版本 1 保留 Malvar，两版的半幅预览沿用 2×2 阶段。合成 Bayer 用例覆盖八种方向、超白值及分条边界。7028×4688 的 Sony A7 IV RAW 在 Vulkan 1.0、1.2 上通过 1400 像素长边解码图和 1024 像素长边 RGBA16 预览的改动前 SHA-256 对照，也通过切换版本、白平衡、打样及 TIFF16 像素比对。Windows 真机通过版本选择、TIFF16 与 PNG16 导出。RTX 4070 Laptop GPU 在同一已预热会话交错重解码四轮，Malvar 与 RCD 的宿主阶段中位数分别为 13.3 ms 和 30.7 ms，采样前 GPU 利用率为 0%。本次实片为一张逆光 RAW，其余难片覆盖随后续子项扩展。
+
+`WP-3H` 的 GPU Inpaint Opposed 使用传感器白点在 RCD 前恢复剪切感光点，临近其他通道给出亮度估计，附近未剪切样本提供色偏修正。合成样张的 5,290 个剪切感光点平均线性误差从 0.19048 降至 0.00058，未剪切的实测通道值保持一致。Sony A7 IV 的 33 MP 逆光 RAW 中，选定裁剪区的 5,963 个亮像素平均洋红偏差从 29.87 降至 8.44 个 8 位码值，以 `max(0, min(R, B) - G)` 计算。Vulkan 1.0 和 1.2 的结果一致，PV1 全分辨率 RGBA8 解码图与 #198 逐字节一致。Windows CTest 97/97，隔离 Windows 真机通过 PV2 切换、TIFF16 和 PNG16 导出。[Inpaint Opposed 参考实现](https://github.com/darktable-org/darktable/blob/master/src/iop/hlreconstruct/opposed.c)
+
+`WP-3H` 的 GPU Guided Laplacian 用最多五层网格将周围有读数的实测亮度和色度向全通道剪切区域传播。合成样张的 592 个全剪切像素平均线性误差从 0.16811 降至 0.05397。以 #199 宿主作基线，在同一台 RTX 4070 Laptop GPU 上用同一 7028×4688 RAW 隔离缓存并交错重解码四轮。Vulkan 1.0 和 1.2 的对照图一致，局部 5,901 个亮像素的平均洋红偏差从 8.49 降至 0.81 个 8 位码值。两种模式的 PV1 全分辨率解码图、sRGB 与 Display P3 预览、软打样和 TIFF16 像素均逐字节一致。Windows CTest 97/97，隔离 Windows 桌面通过 PV2 切换、TIFF16 和 PNG16 导出。[Guided Laplacian 方法参考](https://docs.darktable.org/usermanual/5.8/en/module-reference/processing-modules/highlight-reconstruction/)
+
+`WP-3H` 的 GPU 色度降噪在全尺寸 PV2 Bayer 图的线性 ProPhoto RGB 上使用亮度和色度共同约束的 3×3 双边滤波。合成 Bayer 图的色度均方误差下降 43.9%，线性亮度最大偏差为 1.2e−7。33 MP RAW 使用同一台 RTX 4070 Laptop GPU、同一相机配方和独立缓存，基线与候选各交错重解码四轮。裁剪区内 108,860 对低亮度梯度像素的相邻色度差 RMS 从 2.32 降至 1.78 个 8 位码值。Vulkan 1.0 和 1.2 的对照图一致，两种模式的 PV1 全尺寸源图、预览、软打样及 TIFF16 像素与 #200 逐字节一致。Windows CTest 97/97，真机通过 PV2 切换和 TIFF16、PNG16 导出。
+
+`WP-3H` 的 GPU 去紫边在同一 PV2 色度滤波通道内沿四个方向检查明暗边缘两侧的颜色，仅抑制窄紫色峰值。合成窄紫边的正向洋红残差从 0.12000 降至 0.00000（五位小数），平坦紫色块和普通明暗边缘的测试像素逐字节一致。以 #201 宿主为基线，33 MP RAW 的同机 A/B 各交错重解码四轮。选定逆光裁剪区 5,904 个亮像素的平均洋红偏差从 0.82 降至 0.47 个 8 位码值。Vulkan 1.0 和 1.2 的对照图一致，PV1 全分辨率源图、预览、软打样和 TIFF16 像素均与 #201 逐字节一致。Windows CTest 97/97，真机通过 PV2 切换、TIFF16 和 PNG16 导出。[去紫边方法参考](https://rawpedia.rawtherapee.com/Defringe)
 
 ---
 
