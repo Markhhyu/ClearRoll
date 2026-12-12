@@ -27,7 +27,7 @@ struct RetouchStroke {
 struct RetouchOp {
     std::string id;
     bool enabled = true;
-    std::string mode = "fast";  // "fast" | "smart" | "clone"
+    std::string mode = "fast";  // "fast" | "smart" | "clone" | "heal"
     std::optional<std::pair<double, double>> source;  // normalized donor anchor
     uint32_t seed = 0;
     double feather = 0.25;      // 0..1 fraction of brush radius
@@ -134,7 +134,8 @@ bool evaluate_retouch_op(const RetouchOp& op,
                          const RetouchInpainter& inpainter,
                          const RetouchSubjectReader& subject_reader,
                          RetouchEvalOutcome& out,
-                         std::string& error);
+                         std::string& error,
+                         const std::atomic<bool>* cancel_flag = nullptr);
 
 /// Default production inpainter routing `"fast"` -> Big-LaMa ORT and `"smart"` -> WorkerClient.
 bool default_retouch_inpainter(const RetouchOp& op,

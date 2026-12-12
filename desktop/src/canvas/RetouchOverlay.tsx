@@ -143,7 +143,7 @@ export function RetouchOverlay({
   const positiveStrokes = draft.strokes.filter((s) => !s.erase).length;
   const modeLabel = pickingSource
     ? t('retouchOverlay.clickToPickSource')
-    : sampled ? t('retouchOverlay.cloneBrush')
+    : sampled ? t(draft.mode === 'heal' ? 'retouchOverlay.healBrush' : 'retouchOverlay.cloneBrush')
       : isSmart ? t('retouchOverlay.smartErase') : t('retouchOverlay.fastErase');
   const countLabel = positiveStrokes > 0
     ? ` · ${t(positiveStrokes === 1 ? 'retouchOverlay.oneStroke' : 'retouchOverlay.strokes', { strokes: positiveStrokes })}`

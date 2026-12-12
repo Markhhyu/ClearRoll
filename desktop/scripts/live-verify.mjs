@@ -120,7 +120,8 @@ function parseArgs(argv) {
   --suite <csv|all>    Comma-separated suites: ${ALL_SUITES.join(',')},all (default: smoke)
   --suite installed   Windows package acceptance; requires --exe and --photo <RAW>
   --suite pv2         Native photo process selection; requires --exe and --photo <RAW>
-  --suite retouch-clone  Native clone brush on a real RAW; requires --exe and --photo <RAW>
+  --suite retouch-clone / retouch-heal
+                      Native retouch brush; requires --exe and --photo <RAW>
   --suite linear-view / linear-view-masked
                       Native WebGPU drag and pixel parity; requires --exe and --photo <45 MP RAW>
   --suite display-profile Native Windows display ICC and proof isolation; requires --exe
@@ -144,9 +145,9 @@ function parseArgs(argv) {
       throw new Error('The pv2 suite requires Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set(['pv2']);
-  } else if (opts.suiteRaw === 'retouch-clone') {
+  } else if (opts.suiteRaw === 'retouch-clone' || opts.suiteRaw === 'retouch-heal') {
     if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
-      throw new Error('The retouch-clone suite requires Windows, --exe and --photo <RAW>.');
+      throw new Error('The retouch suites require Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set([opts.suiteRaw]);
   } else if (opts.suiteRaw === 'linear-view' || opts.suiteRaw === 'linear-view-masked') {
@@ -676,10 +677,11 @@ async function main() {
       return;
     }
 
-    if (opts.suites.has('retouch-clone')) {
+    if (opts.suites.has('retouch-clone') || opts.suites.has('retouch-heal')) {
+      const mode = opts.suites.has('retouch-heal') ? 'heal' : 'clone';
       const photo = join(profileDir, 'sampled-retouch' + extname(opts.photo));
       copyFileSync(resolve(opts.photo), photo);
-      await record('Pick a donor, paint, save and disable a native clone brush', opts.suiteRaw, async () => {
+      await record('Pick a donor, paint, save and disable a native ' + mode + ' brush', opts.suiteRaw, async () => {
         await page.evaluate(async ({ photo, timeout }) => {
           const bridge = globalThis.__CLEARROLL_TEST__;
           await bridge.waitForHostReady(timeout);
@@ -696,7 +698,7 @@ async function main() {
         await panel.locator('#darkroom-preDev').click();
         const disclosure = panel.locator('[data-section="retouch"] .disclosure');
         if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
-        await panel.getByTestId('retouch-mode-clone').click();
+        await panel.getByTestId('retouch-mode-' + mode).click();
         const version = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
         await panel.getByTestId('retouch-pick-source').click();
         const overlay = page.getByTestId('retouch-overlay');
@@ -710,6 +712,22 @@ async function main() {
         const sample = () => page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
         const before = await sample();
         if (!before) throw new Error('Expected native pixels before applying the brush');
+        if (mode === 'heal') {
+          const spots = panel.getByTestId('retouch-spot-preview');
+          const picture = page.locator('.canvas-gl');
+          const normal = await picture.screenshot({ path: join(outDir, 'retouch-normal.png') });
+          await spots.click();
+          await page.waitForFunction(() =>
+            globalThis.getComputedStyle(globalThis.document.querySelector('.canvas-gl')).filter.includes('retouch-spots-'));
+          const enhanced = await picture.screenshot({ path: join(outDir, 'retouch-spots.png') });
+          if (normal.equals(enhanced)) throw new Error('Spot visualization did not change the canvas display');
+          if ((await sample())?.checksum !== before.checksum) {
+            throw new Error('Spot visualization altered native preview pixels');
+          }
+          await spots.click();
+          await page.waitForFunction(() =>
+            !globalThis.getComputedStyle(globalThis.document.querySelector('.canvas-gl')).filter.includes('retouch-spots-'));
+        }
         const box = await overlay.boundingBox();
         if (!box) throw new Error('Expected a visible brush overlay');
         await overlay.click({ position: { x: box.width * 0.48, y: box.height * 0.25 } });
@@ -725,7 +743,7 @@ async function main() {
             const sidecar = await globalThis.__TAURI_INTERNALS__.invoke('sidecar_load', { image });
             return sidecar?.retouch?.[0];
           }, photo);
-          if (op?.mode === 'clone' && op.enabled && op.source?.length === 2 && typeof op.id === 'string') break;
+          if (op?.mode === mode && op.enabled && op.source?.length === 2 && typeof op.id === 'string') break;
           if (Date.now() >= saveDeadline) throw new Error('The painted brush did not reach the saved recipe');
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
@@ -736,7 +754,7 @@ async function main() {
         const exported = await page.evaluate(
           (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'tiff', bitDepth: 16 }), exportDir,
         );
-        if (exported.kind !== 'written') throw new Error('Cloned TIFF export failed: ' + JSON.stringify(exported));
+        if (exported.kind !== 'written') throw new Error('Retouched TIFF export failed: ' + JSON.stringify(exported));
         const appliedVersion = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
         await panel.getByTestId('retouch-op-toggle-' + op.id).click();
         await waitForFull(appliedVersion);

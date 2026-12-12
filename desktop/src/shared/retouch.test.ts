@@ -35,16 +35,16 @@ describe('retouch shared model & coordinate mapping', () => {
     expect(wireRetouchOps(decoded)).toHaveLength(1);
   });
 
-  it('keeps a normalized clone anchor in the recipe and host request', () => {
+  it.each(['clone', 'heal'] as const)('keeps a normalized %s anchor in the recipe and host request', (mode) => {
     const op = createRetouchOp({
       id: 'clone-1',
-      mode: 'clone',
+      mode,
       source: [0.25, 0.75],
       strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }],
     });
     const decoded = decodeSidecar(encodeSidecar({ ...newSidecar(), retouch: [op] }));
     expect(decoded.retouch).toEqual([op]);
-    expect(wireRetouchOps(decoded.retouch)[0]).toMatchObject({ mode: 'clone', source: [0.25, 0.75] });
+    expect(wireRetouchOps(decoded.retouch)[0]).toMatchObject({ mode, source: [0.25, 0.75] });
     expect(decodeRetouchOps([{ ...op, source: undefined }])).toBeUndefined();
     expect(decodeRetouchOps([{ ...op, source: [1.2, 0] }])).toBeUndefined();
   });

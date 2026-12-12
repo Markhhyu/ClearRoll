@@ -95,6 +95,43 @@ def exercise_clone(host, root):
     print("clone: exact donor, prior patch sampling, cache and baseline restoration passed", flush=True)
 
 
+def exercise_heal(host, root):
+    side = 128
+    source = root / "heal.tif"
+    write_tiff16(source, side, side)
+    # Two different flat tones and a bright defect at the destination.
+    rgb = bytearray()
+    for y in range(side):
+        for x in range(side):
+            level = 8192 if x < 64 else 16384
+            if abs(x - 96) <= 2 and abs(y - 64) <= 2:
+                level = 60000
+            rgb.extend(struct.pack("<HHH", level, level, level))
+    source.write_bytes(source.read_bytes()[:-len(rgb)] + rgb)
+    opened, _ = good(host, "open", {"path": str(source)})
+    session = opened["session"]
+    view = {"session": session, "no_film": True, "tier": "full", "display": "srgb"}
+    op = {"id": "heal-a", "mode": "heal", "source": [0.25, 0.5],
+          "strokes": [{"points": [[0.75, 0.5]], "radius": 0.07}]}
+    _, before = good(host, "render_view", {**view, "generation": 1})
+    result, _ = good(host, "retouch_apply", {"session": session, "op": op, "ops": []})
+    assert result["backend_used"] == "heal-poisson", result
+    _, healed = good(host, "render_view", {**view, "generation": 2})
+    stride = len(before) // (side * side)
+    assert stride in (4, 8)
+    center = (64 * side + 96) * stride
+    neighbor = center + 20 * stride
+    assert healed[center:center + stride] != before[center:center + stride]
+    assert healed[center:center + stride] == before[neighbor:neighbor + stride]
+    assert healed[:32 * side * stride] == before[:32 * side * stride]
+    result, _ = good(host, "retouch_sync", {"session": session, "ops": [op]})
+    assert result["cache_hits"] == 1
+    good(host, "retouch_sync", {"session": session, "ops": []})
+    _, restored = good(host, "render_view", {**view, "generation": 3})
+    assert restored == before
+    good(host, "close", {"session": session})
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", required=True)
@@ -108,6 +145,7 @@ def main():
         try:
             exercise(host, root)
             exercise_clone(host, root)
+            exercise_heal(host, root)
         finally:
             if host.p.poll() is None:
                 good(host, "shutdown")
