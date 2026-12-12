@@ -34,6 +34,8 @@ export interface ViewSliceState {
   comparing: boolean;
   comparePosition: number;
   displaySpace: 'srgb' | 'display-p3';
+  /** Output reported by the current display and canvas, before any photo is drawn. */
+  hdrOutput: 'unknown' | 'sdr' | 'standardCanvas' | 'extended';
   /** Last submitted edit frame, independent of the display's capabilities. */
   hdrPreviewActive: boolean;
   reviewLights: ReviewLights;
@@ -51,6 +53,7 @@ export const VIEW_INITIAL: ViewSliceState = {
   comparing: false,
   comparePosition: 0.5,
   displaySpace: 'srgb',
+  hdrOutput: 'unknown',
   hdrPreviewActive: false,
   reviewLights: 'on',
   clippingWarnings: false,

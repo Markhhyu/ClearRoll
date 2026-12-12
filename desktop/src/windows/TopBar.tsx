@@ -6,7 +6,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { BeforeAfter, Crop, Cursor, Export, Import, SidebarLeft, SidebarRight, ZoomIn, ZoomOut } from '../controls/icons';
 import { t } from '../i18n';
-import { canMakePair, makePair, currentFitZoom, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setSoftProof, setTool, solveNow, toggleClippingWarnings, toggleCompare, toggleSoftProof, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
+import { canMakePair, makePair, currentFitZoom, hdrPreviewStatus, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setSoftProof, setTool, solveNow, toggleClippingWarnings, toggleCompare, toggleSoftProof, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
 import { forgetRecentFolders, settingsStore, useSettings } from '../state/settings';
 import { openDialog } from './actions';
 import { baseName } from '../platform';
@@ -18,6 +18,13 @@ import { packLabel } from '@shared/packRefs';
 import { EXPORT_SPACES } from '../export/recipes';
 import { useHistogram } from '../canvas/output';
 import { histogramStats } from '../canvas/histogram-core';
+
+function HdrStatus({ requested }: { requested: boolean }) {
+  const status = useSession(hdrPreviewStatus);
+  return <DropdownMenu.Label id="preview-hdr-status" className="menu-label">
+    {requested ? t(`topBar.hdr${status}`) : t('topBar.hdrDisabled')}
+  </DropdownMenu.Label>;
+}
 
 export function TopBar() {
   const leftCollapsed = useSettings((s) => s.leftCollapsed);
@@ -85,8 +92,6 @@ export function TopBar() {
       : t('topBar.softProof', { softProofSpaceLabel });
   const previewLabel = previewGamut === 'auto' ? `${t('edgeGateAuto')} · ${displayLabel}`
     : previewGamut === 'display-p3' && displaySpace !== 'display-p3' ? 'P3 → sRGB' : displayLabel;
-  const hdrStatus = !hdrRequested ? t('topBar.hdrDisabled')
-    : hdrActive ? t('topBar.hdrActive') : t('topBar.hdrWaiting');
   const previewHelp = t('topBar.previewGamutOnlyInternalWorkingSpaceProphoto');
   const saveLabel = savingEdits ? t('topBar.saving')
     : lastSavedAt ? t('diagnosticSettings.saved') : t('topBar.notSavedYet');
@@ -223,7 +228,7 @@ export function TopBar() {
                     <DropdownMenu.ItemIndicator className="check">✓</DropdownMenu.ItemIndicator>
                     {t('topBar.hdrPreview')}
                   </DropdownMenu.CheckboxItem>
-                  <DropdownMenu.Label id="preview-hdr-status" className="menu-label">{hdrStatus}</DropdownMenu.Label>
+                  <HdrStatus requested={hdrRequested} />
                 </>}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>

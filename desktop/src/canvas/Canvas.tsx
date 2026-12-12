@@ -65,6 +65,7 @@ import {
   noteFitZoom,
   noteCanvasPx,
   noteDisplaySpace,
+  noteHdrOutput,
   noteHdrPreview,
   noteTextureLimit,
   notePreviewDrawn,
@@ -126,7 +127,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<CanvasRenderer | null>(null);
   const [rendererReady, setRendererReady] = useState(0);
-  const [hdrDisplay, setHdrDisplay] = useState(false);
+  const hdrDisplay = useSession((s) => s.hdrOutput === 'extended');
   const redrawHdr = useRef<((state: DrawState) => boolean) | null>(null);
   const [displayProfile, setDisplayProfile] = useState<DisplayProfile | null>(null);
   const outputSeq = useRef(0);
@@ -273,6 +274,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         onLost: (reason) => {
           if (cancelled) return;
           clearUploaded();
+          noteHdrOutput('unknown');
           noteHdrPreview(false);
           platform().log('warn', `canvas: renderer context lost (${reason})`);
           if (instance?.backend === 'webgpu') {
@@ -334,6 +336,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     return () => {
       cancelled = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
+      noteHdrOutput('unknown');
       noteHdrPreview(false);
       if (instance) {
         instance.destroy();
@@ -357,7 +360,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       renderer.setHdr(hdr.matches);
       noteDisplaySpace(renderer.setDisplaySpace(resolveDisplaySpace(previewGamut, p3, gamut.matches)));
       if (import.meta.env.VITE_CLEARROLL_HDR_PREVIEW === '1') {
-        setHdrDisplay(renderer.hdrMode === 'extended' && renderer.displayPrecision === 'float16');
+        const extended = renderer.hdrMode === 'extended' && renderer.displayPrecision === 'float16';
+        noteHdrOutput(extended ? 'extended' : hdr.matches ? 'standardCanvas' : 'sdr');
       }
       recordRenderer({
         backend: renderer.backend,
