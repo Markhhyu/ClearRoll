@@ -19,6 +19,20 @@ if(SPEKTRALAB_BUILD_NATIVE_RAW)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
 endif()
 
+option(NEGATIVE_SCAN_ICC "Convert embedded RGB ICC profiles on PNG scan input" OFF)
+if(NEGATIVE_SCAN_ICC)
+    if(NOT SPEKTRALAB_BUILD_NATIVE_RAW)
+        message(FATAL_ERROR "NEGATIVE_SCAN_ICC requires SPEKTRALAB_BUILD_NATIVE_RAW")
+    endif()
+    find_package(ZLIB 1.2.9 REQUIRED)
+    find_path(NEGATIVE_LCMS_INCLUDE lcms2.h HINTS "${SPEKTRALAB_INPUT_CODEC_PREFIX}/include" REQUIRED)
+    find_library(NEGATIVE_LCMS_LIBRARY NAMES lcms2 HINTS "${SPEKTRALAB_INPUT_CODEC_PREFIX}/lib" REQUIRED)
+    target_include_directories(negative_probe PRIVATE "${NEGATIVE_LCMS_INCLUDE}")
+    target_link_libraries(negative_probe PRIVATE "${NEGATIVE_LCMS_LIBRARY}" ZLIB::ZLIB)
+    target_compile_definitions(negative_probe PRIVATE NEGATIVE_SCAN_ICC)
+    set(scan_args --icc)
+endif()
+
 foreach(api IN ITEMS 1.0 1.2)
     add_test(NAME negative_roundtrip_${api}
         COMMAND negative_probe "${CMAKE_CURRENT_BINARY_DIR}/engine/resources" --synthetic)
@@ -27,7 +41,7 @@ foreach(api IN ITEMS 1.0 1.2)
     if(SPEKTRALAB_BUILD_NATIVE_RAW)
         add_test(NAME negative_images_${api} COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/image_pairs.py"
-            "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources")
+            "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources" ${scan_args})
         add_test(NAME negative_flat_field_${api} COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/flat_field.py"
             "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources")
