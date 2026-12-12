@@ -179,3 +179,30 @@ test('dev:mock accepts the WP-3I lens keys, shows manual/opcode markers and keep
   expect(arw?.applied).toBe(false);
   expect(arw?.reason).toBe('this file is not a DNG; no embedded opcode lists');
 });
+
+test('embedded camera profile tracks the decode and clears on a different source', async ({ page }) => {
+  test.slow();
+  await page.goto('/?open=&testBridge=1');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  const embedded = page.getByTestId('camera-profile-embedded');
+  const report = () => page.evaluate(() => (
+    window as unknown as { __CLEARROLL_TEST__: { getState(): { cameraProfileReport: unknown } } }
+  ).__CLEARROLL_TEST__.getState().cameraProfileReport);
+  await openPhoto(page, '/mock/WP3I/embedded.DNG');
+  await openLensPanel(page);
+  await expect.poll(report).toMatchObject({ present: true, requested: false, applied: false });
+  await embedded.click();
+  await expect.poll(report, { timeout: 25_000 })
+    .toMatchObject({ source: 'embedded', requested: true, applied: true });
+  await expect(page.getByTestId('camera-profile-path')).toContainText('applied');
+  expect((await fullSidecar(page)).decode.cameraProfile).toEqual({ source: 'embedded' });
+  await openPhoto(page, '/mock/WP3I/no-tables.ARW');
+  await expect(embedded).toHaveAttribute('aria-disabled', 'true');
+  await expect.poll(report).toMatchObject({ present: false, requested: false, applied: false });
+  expect((await fullSidecar(page)).decode).not.toHaveProperty('cameraProfile');
+  await openPhoto(page, '/mock/WP3I/embedded.DNG');
+  await expect.poll(report, { timeout: 25_000 }).toMatchObject({ requested: true, applied: true });
+  await page.getByTestId('camera-profile-clear').click();
+  await expect.poll(report, { timeout: 25_000 }).toMatchObject({ requested: false, applied: false });
+  expect((await fullSidecar(page)).decode).not.toHaveProperty('cameraProfile');
+});

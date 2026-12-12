@@ -30,7 +30,7 @@ import {
 import { newHole } from '@shared/pair';
 import { encodeSceneCurve, type FilmParams } from '@shared/params';
 import { BUILTIN_FILM_PRESETS } from '@shared/presets';
-import type { ProofStats, TargetColorSpace } from '@shared/protocol';
+import type { CameraProfileMetadata, ProofStats, TargetColorSpace } from '@shared/protocol';
 import type { CanvasSurround, ThemeId } from '@shared/theme';
 import {
   hasUnsupportedProcessVersion,
@@ -253,6 +253,7 @@ export interface ClearRollTestStateSnapshot {
     /** WP-3I §2.1-2: the chosen profile source, or null for none. */
     cameraProfile: CameraProfileSetting | null;
   };
+  cameraProfileReport: CameraProfileMetadata | null;
   inputProfile: {
     source: string;
     profile_name?: string;
@@ -651,6 +652,7 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
       colorCalibration: colorCalibrationOf(s.sidecar.decode),
       cameraProfile: cameraProfileOf(s.sidecar.decode) ?? null,
     },
+    cameraProfileReport: s.metadata?.profile ? structuredClone(s.metadata.profile) : null,
     inputProfile: s.inputProfile ? { ...s.inputProfile } : null,
     localMaskCount: s.sidecar.adjustments.local?.length ?? 0,
     dodgeBurn: {

@@ -413,7 +413,7 @@ cd desktop
 $env:PW_BASE_URL = 'http://127.0.0.1:5199'
 $env:PW_DEV_SERVER = 'npx vite --host 127.0.0.1 --port 5199 --strictPort'
 npx playwright test tests/e2e/lens-wp3i.spec.ts --reporter=list
-# 期望 1 passed：默认 sidecar 无 WP-3I 键；三子开关/手选/内嵌 opcode 均回写 sidecar 与
+# 期望 2 passed：内嵌配置切图隔离、重开和清除；默认 sidecar 无 WP-3I 键；三子开关/手选/内嵌 opcode 均回写 sidecar 与
 # metadata.lens_correction / lens_opcodes；非 DNG 报 present:false + reason。
 ```
 
@@ -428,7 +428,16 @@ node desktop/scripts/live-verify.mjs --exe <clearroll.exe> --photo <sample.dng> 
 # 本轮仓库无打包应用，未运行；`--mock-web` 会被 lens suite 明确拒绝（无 Lensfun DB）。
 ```
 
-**未做 / 维护者补拍**：仓库内没有 A7 IV 日光/暖光色卡实拍，ΔE00 只给了合成代理（`build/wp3i/t5-verify/host_verify.json` 的 `delta_e00`，标 `proxy`）；真实收敛验收需按设计 §8.3 补 **S-1 日光色卡、S-2 暖光色卡、S-3 带 OpcodeList3 的 DNG**；`camera_profile.source='embedded'` 的 UI 端到端待 t14。
+**未做 / 维护者补拍**：仓库内没有 A7 IV 日光/暖光色卡实拍，ΔE00 只给了合成代理（`build/wp3i/t5-verify/host_verify.json` 的 `delta_e00`，标 `proxy`）；真实收敛验收需按设计 §8.3 补 **S-1 日光色卡、S-2 暖光色卡、S-3 带 OpcodeList3 的 DNG**。
+
+**内嵌配置原生回归**。在仓库根目录运行以下命令，`$exe` 指向该工作树构建的 Windows 桌面程序。
+
+```powershell
+py -3 engine/tests/wp3i_fixtures.py --out build/wp3i/fixtures
+node desktop/scripts/live-verify.mjs --suite embedded-profile --exe $exe --photo build/wp3i/fixtures/embedded.dng
+```
+
+脚本在隔离副本上点击内嵌配置，核对 `getState().cameraProfileReport` 中的来源、可用性、请求与应用状态，再读取磁盘配方。重载 WebView 后重新打开并清除配置。检查报告中解码源 RGBA8 的 SHA-256，要求 `before != applied`、`applied == reopened`、`cleared == before`。这张合成 DNG 只验证界面与解码链路，S-1 至 S-3 仍需实拍。
 
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
