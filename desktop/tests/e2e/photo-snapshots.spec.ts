@@ -60,3 +60,40 @@ test('a named snapshot restores the saved recipe and version after restart', asy
   await versions.selectOption({ label: 'Original' });
   await expect.poll(() => current(page), { timeout: 30_000 }).toEqual(before);
 });
+
+test('editing the working photo keeps inactive and frozen recipes through restart', async ({ page }) => {
+  test.slow();
+  const key = 'sidecar:/mock/Roll 01/DSC_0001.NEF';
+  const lut = { id: 'org.example.print', version: '2.0.0' };
+  const recipe = {
+    processVersion: 2,
+    adjustments: { local: [{ kind: 'future-mask', weights: [1, 2] }], lookLut: { ...lut, strength: 37 } },
+    packs: { lut, custom: { note: 'retain' } },
+  };
+  const inactive = { id: 'dark', name: 'Dark', recipe };
+  const snapshots = [null, { id: 'proof', name: 'Proof', variantId: 'dark', createdAt: '2026-12-10T00:00:00Z', recipe }];
+  const original = {
+    activeVariantId: 'work',
+    variants: [inactive, null, { id: 'work', name: 'Work', recipe: {} }],
+    snapshots,
+  };
+  await page.addInitScript(({ key, original }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(original));
+  }, { key, original });
+  await page.goto('/?open=');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  const exposure = page.getByTestId('adj-exposure').locator('input');
+  await exposure.fill('0.75');
+  await exposure.press('Enter');
+  const read = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}'), key);
+  await expect.poll(async () => (await read()).adjustments?.exposure, { timeout: 20_000 }).toBe(0.75);
+  await page.reload();
+  await page.getByTestId('module-develop').click();
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  expect((await current(page)).exposure).toBe(0.75);
+  const saved = await read();
+  expect(saved.variants[0]).toEqual(inactive);
+  expect(saved.variants[1]).toBeNull();
+  expect(saved.variants[2].recipe.adjustments.exposure).toBe(0.75);
+  expect(saved.snapshots).toEqual(snapshots);
+});
