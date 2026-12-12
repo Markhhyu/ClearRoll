@@ -88,8 +88,7 @@ fn bound(p: &Value, key: &str) -> f64 {
 
 // Keep the persisted key out of host requests. Inactive layers must leave
 // the print cache and the legacy payload unchanged.
-pub(super) fn print_adjustments(edit: &Value) -> Value {
-    let mut out = edit.clone();
+pub(super) fn print_adjustments(out: &mut Value) {
     if let Some(layers) = out
         .as_object_mut()
         .and_then(|a| a.shift_remove("dodgeBurn"))
@@ -101,7 +100,6 @@ pub(super) fn print_adjustments(edit: &Value) -> Value {
     {
         out["opticalDodgeBurn"] = layers;
     }
-    out
 }
 
 pub(super) fn decode(decode: &Value, raw: bool) -> Value {

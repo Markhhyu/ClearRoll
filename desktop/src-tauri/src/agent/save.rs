@@ -65,6 +65,14 @@ pub(super) fn encode(raw: &Value, edit: &Value, state: &str) -> Value {
     for key in ["params", "adjustments", "decode"] {
         edit_patch::merge(&mut saved[key], &edit[key]);
     }
+    if edit["decode"]["inputColorSpaceOverride"].is_null()
+        || edit["decode"]["inputColorSpaceOverride"] == "auto"
+    {
+        saved["decode"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("inputColorSpaceOverride");
+    }
     if saved["adjustments"]["dodgeBurn"]
         .as_array()
         .is_some_and(Vec::is_empty)
@@ -73,14 +81,6 @@ pub(super) fn encode(raw: &Value, edit: &Value, state: &str) -> Value {
             .as_object_mut()
             .unwrap()
             .shift_remove("dodgeBurn");
-    }
-    if edit["decode"]["inputColorSpaceOverride"].is_null()
-        || edit["decode"]["inputColorSpaceOverride"] == "auto"
-    {
-        saved["decode"]
-            .as_object_mut()
-            .unwrap()
-            .shift_remove("inputColorSpaceOverride");
     }
     let geometry = &edit["geometry"];
     let mut encoded = geometry.as_object().unwrap().clone();
