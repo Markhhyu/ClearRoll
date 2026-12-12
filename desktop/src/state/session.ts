@@ -2043,8 +2043,18 @@ export async function select(path: string, options: { externalReload?: boolean; 
     readPair: (file) => platform().pairLoad(file),
     newEditorSidecar, filmStageSidecar, gate: () => get().gate,
     current: () => gen === frameOpen.current,
+  }).catch((error: unknown) => {
+    if (gen !== frameOpen.current) return null;
+    // A filmstrip click highlights its target before the read completes.
+    // Don't leave batch actions pointing at a photo that failed to open.
+    const { selection, picked } = get();
+    if (picked.length === 1 && picked[0] === path && selection !== path) {
+      set({ picked: selection ? [selection] : [] });
+    }
+    noteError(t('session.opening3', { value: baseName(path) }), error);
+    return null;
   });
-  if (gen !== frameOpen.current || draft.kind === 'obsolete') return;
+  if (!draft || gen !== frameOpen.current || draft.kind === 'obsolete') return;
   if (draft.kind === 'invalid-pair') {
     noteError(t('session.openingPair'), new Error(t('session.thePairRecipeIsMissingOrInvalid')));
     return;
