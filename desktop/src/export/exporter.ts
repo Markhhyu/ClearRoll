@@ -269,6 +269,7 @@ export interface ExportJob {
   progressId: string;
 }
 export interface ExportControl {
+  processVersions?: readonly number[];
   tiffOptions?: readonly string[];
   frameOptions?: readonly string[];
   outputFormats?: readonly OutputFormat[];
@@ -397,7 +398,7 @@ export async function exportFrame(
     if (cancelled()) return { kind: 'cancelled' };
     const instant = instantRequest(r, f, control);
     const watermark = watermarkRequest(r, control.frameOptions);
-    const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, syncSession: false });
+    const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, processVersions: control.processVersions, syncSession: false });
     const view = recipeView(r, f, control);
     if (f.pair && !methods?.includes('open_pair')) throw new Error(t('exporter.thisEngineCannotExportHalfFramePairs'));
     if ((r.format === 'tiff' || r.format === 'di') &&
@@ -491,7 +492,7 @@ export async function renderProof(
   const format = r.format === 'di' ? 'di' : checkedHostFormat(r, control.outputFormats);
   const instant = instantRequest(r, f, control);
   const watermark = watermarkRequest(r, control.frameOptions);
-  const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, syncSession: false });
+  const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, processVersions: control.processVersions, syncSession: false });
   const view = recipeView(r, f, control);
   if (f.pair && !methods.includes('open_pair')) throw new Error(t('exporter.thisEngineCannotSoftProofHalfFrame'));
   const job = { session: f.session ?? '', progressId: `proof-${Date.now()}-${++exportSerial}` };

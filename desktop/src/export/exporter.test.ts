@@ -59,12 +59,28 @@ it('delivers the frozen PV2 LUT pin to both proof and export outside the ordinar
   const f = frame();
   f.processVersion = 2;
   f.adjustments = { ...f.adjustments, lookLut };
-  await exportFrame(recipe(), f, catalog, ['export_frame']);
-  await renderProof(recipe(), f, catalog, ['render_proof'], 'srgb', 512, 1);
+  const control = { processVersions: [1, 2] };
+  await exportFrame(recipe(), f, catalog, ['export_frame'], control);
+  await renderProof(recipe(), f, catalog, ['render_proof'], 'srgb', 512, 1, control);
   for (const req of [fake.request.mock.calls[0]![1], fake.renderProof.mock.calls[0]![0]]) {
     expect(req).toMatchObject({ process_version: 2, look_lut: lookLut });
     expect(req).not.toHaveProperty('adjustments.lookLut');
   }
+});
+
+it.each([
+  { processVersions: undefined }, { processVersions: [1] }, { processVersions: [] },
+])('rejects PV2 before proof or export on a host reporting $processVersions', async (control) => {
+  const f = { ...frame(), processVersion: 2 };
+  const worker = { request: vi.fn() };
+  expect(await exportFrame(recipe(), f, catalog, ['export_frame'], { ...control, transport: worker }))
+    .toMatchObject({ kind: 'failed', message: expect.stringMatching(/process version/i) });
+  await expect(renderProof(recipe(), f, catalog, ['render_proof'], 'srgb', 512, 1, control))
+    .rejects.toThrow(/process version/i);
+  expect(fake.ensureDir).not.toHaveBeenCalled();
+  expect(fake.pathExists).not.toHaveBeenCalled();
+  expect(worker.request).not.toHaveBeenCalled();
+  expect(fake.renderProof).not.toHaveBeenCalled();
 });
 
 it('refuses an unsupported frozen process version before export touches the destination', async () => {

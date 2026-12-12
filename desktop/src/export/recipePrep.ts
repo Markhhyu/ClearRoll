@@ -9,7 +9,7 @@ import type { HalfFramePair } from '@shared/pair';
 import { fullDelta, type FeatureGate, type FilmParams } from '@shared/params';
 import type { RetouchSyncResult, WireParams } from '@shared/protocol';
 import { wireRetouchOps, type RetouchOp } from '@shared/retouch';
-import { DEFAULT_PROCESS_VERSION, isKnownProcessVersion, type DecodeSettings, type PackRef, type PackRefs } from '@shared/sidecar';
+import { DEFAULT_PROCESS_VERSION, isKnownProcessVersion, legacyProcessVersions, type DecodeSettings, type PackRef, type PackRefs } from '@shared/sidecar';
 import { StockCatalog } from '@shared/stocks';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import { t } from '../i18n';
@@ -37,6 +37,8 @@ export interface RecipePrepHost {
 export interface PrepareRecipeOptions {
   catalog: StockCatalog;
   methods?: readonly string[];
+  /** From hello.process_versions. An older host only guarantees PV1. */
+  processVersions?: readonly number[];
   paramOverrides?: WireParams;
   progressId?: string;
   /** When false, compute wire fields only without mutating a live session. */
@@ -119,7 +121,10 @@ export async function prepareSessionForRecipe(
   opts: PrepareRecipeOptions,
 ): Promise<PreparedRecipe> {
   const processVersion = snapshot.processVersion ?? DEFAULT_PROCESS_VERSION;
-  if (!isKnownProcessVersion(processVersion)) throw new Error(t('recipePrep.unsupportedPhotographProcessVersion'));
+  const supported: readonly number[] = opts.processVersions ?? legacyProcessVersions;
+  if (!isKnownProcessVersion(processVersion) || !supported.includes(processVersion)) {
+    throw new Error(t('recipePrep.unsupportedPhotographProcessVersion'));
+  }
   const profileRoots = await resolveRecipeProfileRoots(snapshot.packs);
   const frameCatalog = catalogForRecipe(opts.catalog, snapshot.params, snapshot.packs);
   const params: WireParams = {

@@ -544,6 +544,7 @@ export class Workspace {
         }
         const written = await exportFrame(recipe, this.frame, this.catalog!, this.hello.methods, {
           tiffOptions: this.hello.tiff_options,
+          processVersions: this.hello.process_versions,
           outputFormats: this.hello.output_formats,
         });
         if (written.kind === 'failed') throw new Error(written.message);
