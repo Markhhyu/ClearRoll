@@ -86,9 +86,13 @@ struct Sampling {
     }
 };
 
+void check_cells(Rect r) {
+    require(r.w % 2 == 0 && r.h % 2 == 0, "use even RAW width and height for complete Bayer cells");
+}
+
 template<class Visitor>
 void for_sites(const Bayer& raw, Rect r, Visitor visit) {
-    require(r.w % 2 == 0 && r.h % 2 == 0, "use even RAW width and height for complete Bayer cells");
+    check_cells(r);
     for (uint32_t y = r.y; y < r.y + r.h; ++y) {
         for (uint32_t x = r.x; x < r.x + r.w; ++x) {
             // Same inverse orientation as raw_decoder.cpp::rgb16_source_index.
@@ -100,7 +104,7 @@ void for_sites(const Bayer& raw, Rect r, Visitor visit) {
             const auto c = raw.cfa[slot];
             const size_t index = size_t(row) * raw.width + col;
             require(c < 3, "invalid Bayer metadata");
-            visit(index, slot, c);
+            visit(index, slot, c, x, y);
         }
     }
 }
@@ -110,12 +114,33 @@ bool separate(Rect a, Rect b) {
 }
 
 struct Offset {
-    std::array<double, 4> level{};
+    using Slots = std::array<double, 4>;
+    std::array<Slots, 4> levels{};
+    std::array<Rect, 4> corners{};
+    bool spatial = false;
 
-    void measure(const Bayer& raw, Json& manifest, const std::string& prefix) {
-        const auto key = prefix + "opaque_rect";
-        if (!manifest.has(key)) return;
-        const auto area = rectangle(manifest.at(key), raw.output_width, raw.output_height);
+    // The centre of the sites of the requested parity, in displayed coordinates.
+    // Even-sized rectangles have equal counts but distinct centres per parity.
+    static double centre(uint32_t start, uint32_t size, uint32_t site) {
+        return start + size/2 - 1 + ((site ^ start) & 1u);
+    }
+
+    double at(unsigned slot, uint32_t x, uint32_t y) const {
+        if (!spatial) return levels[0][slot];
+        const auto& tl = corners[0];
+        const auto& tr = corners[1];
+        const auto& bl = corners[2];
+        const double left = centre(tl.x, tl.w, x), right = centre(tr.x, tr.w, x);
+        const double top = centre(tl.y, tl.h, y), bottom = centre(bl.y, bl.h, y);
+        require(x >= left && x <= right && y >= top && y <= bottom,
+                "sample outside opaque grid");
+        const double u = (x - left) / (right - left), v = (y - top) / (bottom - top);
+        return std::lerp(std::lerp(levels[0][slot], levels[1][slot], u),
+                         std::lerp(levels[2][slot], levels[3][slot], u), v);
+    }
+
+    static Json read_area(const Bayer& raw, const Json& manifest, const std::string& key,
+                          Rect area, Slots& level) {
         // Reject a misplaced reference before its offset can spoil a different region.
         auto check = [&](const Json& region) {
             require(separate(area, rectangle(region, raw.output_width, raw.output_height)),
@@ -127,7 +152,7 @@ struct Offset {
         // Average in sensor codes before normalising to keep an exact tie
         // with a sample at the cutoff, even for nonzero metadata black.
         std::array<uint64_t, 4> sum{};
-        for_sites(raw, area, [&](size_t index, unsigned slot, unsigned) {
+        for_sites(raw, area, [&](size_t index, unsigned slot, unsigned, uint32_t, uint32_t) {
             linear(raw, index, slot, "black or clipped opaque reference");
             sum[slot] += raw.bayer[index];
         });
@@ -138,7 +163,38 @@ struct Offset {
             level[i] = (double(sum[i]) / n - black) / (raw.white[i] - black);
             values.push(Json(level[i]));
         }
-        manifest.set(prefix + "opaque_offset", std::move(values));
+        return values;
+    }
+
+    void measure(const Bayer& raw, Json& manifest, const std::string& prefix) {
+        const auto single = prefix + "opaque_rect", grid = prefix + "opaque_grid";
+        spatial = manifest.has(grid);
+        auto rect = [&](const Json& area) {
+            return rectangle(area, raw.output_width, raw.output_height);
+        };
+        if (!spatial) {
+            if (manifest.has(single))
+                manifest.set(prefix + "opaque_offset",
+                             read_area(raw, manifest, single, rect(manifest.at(single)), levels[0]));
+            return;
+        }
+        require(!manifest.has(single), "choose one of " + single + " and " + grid);
+        const auto& areas = manifest.at(grid).items();
+        require(areas.size() == 4, grid + " requires four rectangles");
+        for (size_t i = 0; i < corners.size(); ++i) {
+            const auto r = rect(areas[i]);
+            check_cells(r);
+            corners[i] = r;
+        }
+        const auto& [tl, tr, bl, br] = corners;
+        require(tl.x == bl.x && tl.w == bl.w && tr.x == br.x && tr.w == br.w &&
+                tl.y == tr.y && tl.h == tr.h && bl.y == br.y && bl.h == br.h &&
+                tl.x + tl.w <= tr.x && tl.y + tl.h <= bl.y,
+                grid + " must be aligned and ordered TL, TR, BL, BR");
+        Json offsets = Json::array();
+        for (size_t i = 0; i < corners.size(); ++i)
+            offsets.push(read_area(raw, manifest, grid, corners[i], levels[i]));
+        manifest.set(prefix + "opaque_offsets", std::move(offsets));
     }
 };
 
@@ -154,16 +210,16 @@ struct Calibration {
     Sample sample(const Bayer& raw, const Json& area) const {
         const Rect r = rectangle(area, raw.output_width, raw.output_height);
         Sample result;
-        for_sites(raw, r, [&](size_t index, unsigned slot, unsigned c) {
+        for_sites(raw, r, [&](size_t index, unsigned slot, unsigned c, uint32_t x, uint32_t y) {
             const double signal = linear(raw, index, slot, "black or clipped sensor sample");
             result.raw[c] += signal;
             // Remove each residual pedestal before dividing. The two green
             // slots can have different offsets and flat-field intensities.
-            double value = signal - capture.level[slot];
+            double value = signal - capture.at(slot, x, y);
             require(value > 0, "non-positive capture after offset subtraction");
             if (flat) {
                 const double reference = linear(*flat, index, slot, "black or clipped flat-field sample")
-                                       - light.level[slot];
+                                       - light.at(slot, x, y);
                 require(reference > 0, "non-positive flat after offset subtraction");
                 value /= reference;
             }
@@ -243,6 +299,7 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
             check_layout(raw, *flat);
         }
         require(flat || !manifest.has("flat_opaque_rect"), "flat_opaque_rect requires --flat-field");
+        require(flat || !manifest.has("flat_opaque_grid"), "flat_opaque_grid requires --flat-field");
         Calibration calibration{{}, {}, flat.get()};
         calibration.capture.measure(raw, manifest, "");
         if (flat) calibration.light.measure(*flat, manifest, "flat_");
@@ -269,7 +326,7 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
                 const auto sample = calibration.sample(raw, patch.at("raw_rect"));
                 patch.set("raw", array(sample.raw));
                 patch.set("sampling", sample.sampling.report());
-                if (flat || manifest.has("opaque_rect")) {
+                if (flat || manifest.has("opaque_rect") || calibration.capture.spatial) {
                     // An unknown per-channel exposure scale on the reference
                     // cancels against the unexposed border of this same frame.
                     patch.set("relative_transmission", array(relative(sample.corrected, base.corrected)));
