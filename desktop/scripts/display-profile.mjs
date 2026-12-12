@@ -50,25 +50,32 @@ const take = (page, dir) => page.evaluate(async (dir) => {
 }, dir);
 
 // Read the active drawing surface independently of the host's preview tag.
-async function canvasConfiguration(page) {
-  return page.evaluate(async () => {
-    const { renderer } = (await globalThis.__CLEARROLL_TEST__.getTelemetry()).telemetry;
-    const canvas = globalThis.document.querySelector('[data-testid="canvas"] canvas.canvas-gl');
-    if (!canvas || !renderer) throw new Error('Develop canvas unavailable');
-    const { backend, displayPrecision } = renderer;
-    const context = canvas.getContext(backend);
-    if (!context || context.isContextLost?.()) throw new Error(`Missing active ${backend} context`);
-    const colorSpace = backend === 'webgpu'
-      ? context.getConfiguration?.()?.colorSpace
-      : context.drawingBufferColorSpace;
-    if (backend === 'webgl2' && !('drawingBufferColorSpace' in context)) {
-      return { backend, displayPrecision, colorSpace: 'srgb', legacy: true };
+export async function readCanvasConfiguration() {
+  const { renderer } = (await globalThis.__CLEARROLL_TEST__.getTelemetry()).telemetry;
+  const canvas = globalThis.document.querySelector('[data-testid="canvas"] canvas.canvas-gl');
+  if (!canvas || !renderer) throw new Error('Develop canvas unavailable');
+  const { backend, displayPrecision, hdrMode } = renderer;
+  const context = canvas.getContext(backend);
+  if (!context || context.isContextLost?.()) throw new Error(`Missing active ${backend} context`);
+  if (backend === 'webgl2' && !('drawingBufferColorSpace' in context)) {
+    return { backend, displayPrecision, colorSpace: 'srgb', legacy: true };
+  }
+  const config = backend === 'webgpu' ? context.getConfiguration?.() : null;
+  const colorSpace = backend === 'webgpu' ? config?.colorSpace : context.drawingBufferColorSpace;
+  if (colorSpace !== 'srgb' && colorSpace !== 'display-p3') {
+    throw new Error(`Unreadable ${backend} canvas colour space`);
+  }
+  if (config) {
+    const { format } = config;
+    const toneMapping = config.toneMapping?.mode ?? 'standard';
+    const precision = format === 'rgba16float' ? 'float16' : 'unorm8';
+    if (precision !== displayPrecision || hdrMode !== toneMapping ||
+        (hdrMode === 'extended' && precision !== 'float16')) {
+      throw new Error(`WebGPU canvas ${format}/${toneMapping} disagrees with renderer ${displayPrecision}/${hdrMode}`);
     }
-    if (colorSpace !== 'srgb' && colorSpace !== 'display-p3') {
-      throw new Error(`Unreadable ${backend} canvas colour space`);
-    }
-    return { backend, displayPrecision, colorSpace };
-  });
+    return { backend, displayPrecision, colorSpace, format, toneMapping };
+  }
+  return { backend, displayPrecision, colorSpace };
 }
 
 // Only classify an unchanged sRGB canvas as a fallback after an independent
@@ -135,7 +142,7 @@ export async function verifyDisplayProfile(page, photo, folders, timeout) {
 
   await page.waitForFunction(() =>
     globalThis.__CLEARROLL_TEST__.getState().print?.colorSpace?.toLowerCase() === 'srgb', null, { timeout });
-  const srgbCanvas = await canvasConfiguration(page);
+  const srgbCanvas = await page.evaluate(readCanvasConfiguration);
   if (srgbCanvas.colorSpace !== 'srgb') throw new Error('Expected an sRGB canvas before the P3 request');
   const srgb = await take(page, folders[0]);
   const previous = await page.evaluate(async () => {
@@ -150,7 +157,7 @@ export async function verifyDisplayProfile(page, photo, folders, timeout) {
     const { renderer } = (await globalThis.__CLEARROLL_TEST__.getTelemetry()).telemetry;
     return renderer?.updatedAt > previous;
   }, previous, { timeout, polling: 100 });
-  const p3Canvas = await canvasConfiguration(page);
+  const p3Canvas = await page.evaluate(readCanvasConfiguration);
   const fallback = p3Canvas.colorSpace === 'srgb';
   if (fallback && await page.evaluate(supportsP3OnScratchCanvas, p3Canvas.backend)) {
     throw new Error(`${p3Canvas.backend} supports Display P3 but the Develop canvas stayed in sRGB`);

@@ -303,6 +303,7 @@ describe('webgpuRenderer uniform packing and color matrices', () => {
 describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
   it('configures rgba16float + extended toneMapping and handles HDR & P3 toggles', async () => {
     const h = makeMockGpu();
+    Object.assign(h.canvas.getContext('webgpu')!, { getConfiguration: () => h.configs.at(-1) });
     const r = await WebGPURenderer.create(h.canvas, h.nav);
     expect(r).not.toBeNull();
     expect(r!.backend).toBe('webgpu');
@@ -328,6 +329,74 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
 
     r!.destroy();
     expect(h.destroyed).toBe(true);
+  });
+
+  it.each(['standard', 'missing mode', 'null', 'no getter', 'throws'] as const)(
+    'keeps the shader in SDR when extended tone mapping cannot be confirmed (%s)', async (response) => {
+      const h = makeMockGpu();
+      const ctx = h.canvas.getContext('webgpu')!;
+      if (response !== 'no getter') {
+        Object.assign(ctx, {
+          getConfiguration: () => {
+            const current = h.configs.at(-1)!;
+            if (current.toneMapping?.mode !== 'extended') return current;
+            if (response === 'throws') throw new TypeError('configuration unavailable');
+            if (response === 'null') return null;
+            return { ...current, toneMapping: response === 'standard' ? { mode: 'standard' } : undefined };
+          },
+        });
+      }
+      const r = await WebGPURenderer.create(h.canvas, h.nav);
+      r!.setDisplaySpace('display-p3');
+      r!.setHdr(true);
+      expect(r!.hdrMode).toBe('standard');
+      expect(r!.displayPrecision).toBe('float16');
+      expect(r!.displaySpace).toBe('display-p3');
+      expect(h.configs.at(-1)?.toneMapping).toBeUndefined();
+      const size = { width: 100, height: 80 };
+      r!.draw({ viewport: size, offset: { x: 0, y: 0 }, outSize: size, display: GEOMETRY_DEFAULT,
+        editingCrop: null, sourceSize: size, adjustments: ADJUSTMENTS_DEFAULT, compare: 0, split: 0.5, surround: 0 });
+      expect(h.bufferWrites.at(-1)!.data[19]).toBe(0);
+      r!.destroy();
+    },
+  );
+
+  it('rechecks extended mode after a gamut change and keeps the original HDR request', async () => {
+    const h = makeMockGpu();
+    Object.assign(h.canvas.getContext('webgpu')!, {
+      getConfiguration: () => {
+        const actual = h.configs.at(-1)!;
+        return actual.colorSpace === 'display-p3' ? { ...actual, toneMapping: { mode: 'standard' } } : actual;
+      },
+    });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    r!.setHdr(true);
+    expect(r!.hdrMode).toBe('extended');
+    r!.setDisplaySpace('display-p3');
+    expect(r!.hdrMode).toBe('standard');
+    r!.setDisplaySpace('srgb');
+    expect(r!.hdrMode).toBe('extended');
+    r!.setHdr(false);
+    expect(r!.hdrMode).toBe('standard');
+    r!.destroy();
+  });
+
+  it('does not use the float pipeline if HDR configuration silently selects an 8-bit canvas', async () => {
+    const h = makeMockGpu();
+    let force8 = false;
+    Object.assign(h.canvas.getContext('webgpu')!, {
+      getConfiguration: () => {
+        const actual = h.configs.at(-1)!;
+        return force8 ? { ...actual, format: 'bgra8unorm' } : actual;
+      },
+    });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    force8 = true;
+    r!.setHdr(true);
+    expect(r!.displayPrecision).toBe('unorm8');
+    expect(r!.hdrMode).toBe('standard');
+    expect(h.configs.at(-1)?.format).toBe('bgra8unorm');
+    r!.destroy();
   });
 
   it('does not advertise P3 when configure silently keeps the canvas in sRGB', async () => {
