@@ -31,12 +31,14 @@ def check(run, folder, film):
     references = [oriented(*rect) for rect in corners]
     flat_references = [oriented(*rect) for rect in light_corners]
 
+    dark = folder / "hotspot-dark.dng"
+
     def write(path, uniform=False, hot=False):
         def pixel(x, y):
             slot = 2*(y % 2) + x % 2
             u, v = x/191, y/159
             # Deliberately different, non-separable fields on the two frames.
-            if path == raw:
+            if path != flat:
                 offset = 150 + (730, 150, 480, 240)[slot]*u + 180*v + 230*u*v
             else:
                 offset = 380 + (310, 3300, 1000, 690)[slot]*v + 800*u*(1-v)
@@ -49,9 +51,13 @@ def check(run, folder, film):
             field = 1 if uniform else (.98 - .25*u - .1*v) * (1, .74, 1, .87)[slot]
             if hot and 80 <= x < 112 and 64 <= y < 96:
                 offset += 400
+            if path == dark:
+                return round(offset)
             return round(offset + 65535 * field * (signal if path == raw else .85))
 
         write_dng_without_preview(path, 192, 160, sample=pixel, orientation=6)
+        if path == dark:
+            return
         means = []
         for x, y, w, h in (corners if path == raw else light_corners):
             values = [[], [], [], []]
@@ -61,11 +67,13 @@ def check(run, folder, film):
             means.append([sum(v)/len(v)/65535 for v in values])
         return means
 
-    def measure(with_flat=False, error=None, **options):
+    def measure(with_flat=False, error=None, with_dark=False, **options):
         spec.write_text(json.dumps({**manifest, **options}), encoding="utf-8")
         args = ["--images", spec.name, raw.name, scan.name]
         if with_flat:
             args.extend(["--flat-field", flat.name])
+        if with_dark:
+            args.extend(["--dark-frame", dark.name])
         return run(*args, error=error)
 
     def verify(report, expected, key="opaque"):
@@ -103,8 +111,15 @@ def check(run, folder, film):
     hotspot = measure(True, **both)
     assert peak(hotspot) > 1
     assert hotspot["check_base_relative"] == corrected["check_base_relative"]
+    # Same hot capture and same flat grid. Only the capture correction changes.
+    write(dark, hot=True)
+    matched = measure(True, with_dark=True, flat_opaque_grid=flat_references)
+    verify_print(matched)
+    assert matched["dark_frame"] and not matched.get("flat_dark_frame")
+    assert matched["base"] == hotspot["base"]
     print(f"{film} single={peak(single):.6f} grid={peak(direct):.6f} "
-          f"mixed={peak(mixed):.6f} both={peak(corrected):.6f} hotspot={peak(hotspot):.6f}")
+          f"mixed={peak(mixed):.6f} both={peak(corrected):.6f} hotspot={peak(hotspot):.6f} "
+          f"matched={peak(matched):.6f}")
 
     if film == "kodak_portra_400":
         measure(error="requires --flat-field", flat_opaque_grid=references)

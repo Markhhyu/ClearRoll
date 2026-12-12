@@ -5,9 +5,13 @@
 #include "delta_e.hpp"
 
 namespace negative {
+struct ImageReferences {
+    std::string flat, dark, flat_dark;
+};
+
 #ifdef NEGATIVE_IMAGE_PAIRS
 Json sample_images(Json manifest, const std::string& capture, const std::string& scan_path,
-                   const std::string& flat_path);
+                   const ImageReferences& refs);
 #endif
 
 inline Json array(const Triple& v) {
@@ -44,7 +48,8 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
     require(!patches.empty() && patches.size() <= 4096, "expected 1..4096 paired patches");
     const auto base = triple(input.at("base"), true);
     const bool flat = images && input.at("flat_field").as_bool();
-    const bool calibrated = flat || (images && (input.has("opaque_rect") || input.has("opaque_grid")));
+    const bool dark = images && input.at("dark_frame").as_bool();
+    const bool calibrated = flat || dark || (images && (input.has("opaque_rect") || input.has("opaque_grid")));
     Vec response;
     size_t rows, cols;
     require(json_to_mat(input.at("response"), response, rows, cols)
@@ -117,6 +122,8 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
         report.set("check_base_relative", input.at("check_base_relative"));
     }
     if (flat) report.set("flat_field", Json(true));
+    if (dark) report.set("dark_frame", Json(true));
+    if (flat && input.at("flat_dark_frame").as_bool()) report.set("flat_dark_frame", Json(true));
     if (images && input.has("opaque_grid")) {
         report.set("opaque_grid", input.at("opaque_grid"));
         report.set("opaque_offsets", input.at("opaque_offsets"));

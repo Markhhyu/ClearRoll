@@ -255,12 +255,27 @@ int wmain(int argc, wchar_t** args) try {
 #else
 int main(int argc, char** argv) try {
 #endif
-    const bool flat = argc == 8 && std::string(argv[6]) == "--flat-field";
-    const bool images = (argc == 6 || flat) && std::string(argv[2]) == "--images";
-    if (flat) require(!std::string(argv[7]).empty(), "expected flat-field RAW path");
+    const bool images = argc >= 6 && std::string(argv[2]) == "--images";
+    ImageReferences refs;
+    if (images) {
+        for (int i = 6; i < argc; i += 2) {
+            const std::string option = argv[i];
+            auto assign = [&](std::string& path) {
+                require(path.empty(), "duplicate " + option);
+                require(i+1 < argc && !std::string(argv[i+1]).empty(), "expected RAW path for " + option);
+                path = argv[i+1];
+            };
+            if (option == "--flat-field") assign(refs.flat);
+            else if (option == "--dark-frame") assign(refs.dark);
+            else if (option == "--flat-dark-frame") assign(refs.flat_dark);
+            else throw std::runtime_error("unknown image option " + option);
+        }
+        require(refs.flat_dark.empty() || !refs.flat.empty(), "--flat-dark-frame requires --flat-field");
+    }
     const bool chart = argc == 4 && std::string(argv[2]) == "--chart";
     require(images || chart || argc == 3,
-            "usage: negative_probe resources (--synthetic | --example | --chart film | pairs.json | --images regions.json capture.raw scan.png [--flat-field light.raw])");
+            "usage: negative_probe resources (--synthetic | --example | --chart film | pairs.json | --images regions.json capture.raw scan.png "
+            "[--dark-frame dark.raw] [--flat-field light.raw [--flat-dark-frame light-dark.raw]])");
     const std::string res = argv[1];
     std::string err;
     Blob blob;
@@ -285,7 +300,7 @@ int main(int argc, char** argv) try {
         if (chart) input.set("film", Json(std::string(argv[3])));
         if (images) {
 #ifdef NEGATIVE_IMAGE_PAIRS
-            input = sample_images(std::move(input), argv[4], argv[5], flat ? argv[7] : "");
+            input = sample_images(std::move(input), argv[4], argv[5], refs);
 #else
             throw std::runtime_error("configure with SPEKTRALAB_BUILD_NATIVE_RAW=ON");
 #endif
