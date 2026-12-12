@@ -30,6 +30,22 @@ through the engine Fit. Decode changes use the same LibRaw/Lensfun path, and
 exports use the same immutable snapshot, ProPhoto/GPU processing and native
 encoders as the window. JPEG previews are sRGB; actual export follows its recipe.
 
+For the eight-band HSL mixer, use `adjustments.hsl.hue` (hue),
+`adjustments.hsl.sat` (saturation) or `adjustments.hsl.lum` (luminance).
+Each supplied channel replaces all eight values in this order — red, orange,
+yellow, green, cyan, blue, purple, magenta. Values range from -100 to 100
+inclusive and may be fractional. Zero is neutral. The CLI `schema` and MCP
+`get_schema` report this order in `bands` for fields of type `hsl_bands`.
+
+```json
+{"adjustments":{"hsl":{"sat":[0,0,0,28,0,0,0,0]}}}
+```
+
+This patch sets green saturation to 28 and resets the other seven saturation
+bands to neutral. Hue and luminance stay unchanged. To change only one band,
+read the channel with `get` or `get_edit`, replace that entry and send the full
+array. An invalid length or value rejects the entire patch before saving.
+
 CLI stdout contains one JSON response. Exit codes are 0 success, 1 processing
 failure, 2 refused request (including disabled access). `--patch -` reads JSON
 from stdin; `get`, `reset`, `preview -o` and `recipes` are also available.

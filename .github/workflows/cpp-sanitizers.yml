@@ -26,7 +26,10 @@ jobs:
   asan-ubsan:
     name: Core C++20 CTest (ASan + UBSan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The core build grew with the Bayer demosaic, denoise, defringe and EXR
+    # work; a cold sanitizer build plus the full CTest now needs more than the
+    # old 20 minutes and was being cancelled mid-run.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
 

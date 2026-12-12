@@ -27,7 +27,7 @@ describe('presets', () => {
   it('creates a deep copy of the live settings', () => {
     const params = { ...FILM_PARAMS_DEFAULT, filmStock: 'kodak_portra_800' };
     const adjustments = { ...ADJUSTMENTS_DEFAULT, contrast: 12 };
-    const preset = createPreset('Warm street', params, adjustments, 1000);
+    const preset = createPreset('Warm street', { params, adjustments }, 1000);
     expect(preset.name).toBe('Warm street');
     expect(preset.id).toMatch(/^preset-/);
     params.filmStock = 'velvia_100';
@@ -37,23 +37,48 @@ describe('presets', () => {
   });
 
   it('round-trips through the store encoding', () => {
-    const preset = createPreset('Look', FILM_PARAMS_DEFAULT, ADJUSTMENTS_DEFAULT, 1000);
+    const preset = createPreset('Look', { params: FILM_PARAMS_DEFAULT, adjustments: ADJUSTMENTS_DEFAULT }, 1000);
     const file = encodePresets({ schemaVersion: PRESETS_SCHEMA_VERSION, presets: [preset] });
     const decoded = decodePresets(JSON.parse(JSON.stringify(file)));
     expect(decoded.presets).toHaveLength(1);
     expect(decoded.presets[0]).toEqual(preset);
   });
 
+  it('keeps pre-versioning presets distinct from malformed or unsupported process versions', () => {
+    const data = { name: 'Look', params: {}, adjustments: { lookLut: { id: 'look', version: '2.0.0', strength: 12 } } };
+    const file = decodePresets({ presets: [
+      { ...data, id: 'old' }, { ...data, id: 'invalid', processVersion: '2' }, { ...data, id: 'future', processVersion: 99 },
+    ] });
+    const stored = decodePresets(JSON.parse(JSON.stringify(encodePresets(file))));
+    expect(stored.presets.map((p) => p.processVersion)).toEqual([undefined, 1, 99]);
+    expect(stored.presets[0]?.adjustments.lookLut).toEqual(data.adjustments.lookLut);
+  });
+
   it('decodes tolerantly', () => {
     expect(decodePresets(null).presets).toEqual([]);
     expect(decodePresets({ presets: 'nope' }).presets).toEqual([]);
-    const good = createPreset('One', FILM_PARAMS_DEFAULT, ADJUSTMENTS_DEFAULT, 1);
+    const good = createPreset('One', { params: FILM_PARAMS_DEFAULT, adjustments: ADJUSTMENTS_DEFAULT }, 1);
     const decoded = decodePresets({ presets: [good, { id: good.id, name: 'dupe' }, null, { id: 'x' }, { ...good, id: 'two', name: 42 }] });
     expect(decoded.presets.map((p) => p.id)).toEqual([good.id]);
   });
 
+  it('decodes an older preset (no hsl, no parametric record) into the complete live shape', () => {
+    const good = createPreset('Old', { params: FILM_PARAMS_DEFAULT, adjustments: ADJUSTMENTS_DEFAULT }, 1);
+    const raw = JSON.parse(JSON.stringify(good)) as {
+      adjustments: { curves: Record<string, unknown>; hsl?: unknown };
+    };
+    delete raw.adjustments.curves.parametric;
+    delete raw.adjustments.hsl;
+    raw.adjustments.curves.luma = { points: [[0, 0], [0.5, 0.8], [1, 1]] };
+    const [preset] = decodePresets({ presets: [raw] }).presets;
+    expect(preset!.adjustments.curves.parametric).toEqual({ highlights: 0, lights: 0, darks: 0, shadows: 0 });
+    // Zeros never derive: the user's manual luma curve survives the reopen.
+    expect(preset!.adjustments.curves.luma.points).toEqual([[0, 0], [0.5, 0.8], [1, 1]]);
+    expect(preset!.adjustments.hsl.hue).toHaveLength(8);
+  });
+
   it('exposes a detached patch and deterministic ids', () => {
-    const preset = createPreset('P', FILM_PARAMS_DEFAULT, ADJUSTMENTS_DEFAULT, 1);
+    const preset = createPreset('P', { params: FILM_PARAMS_DEFAULT, adjustments: ADJUSTMENTS_DEFAULT }, 1);
     const patch = patchFromPreset(preset);
     patch.params.filmStock = 'changed';
     expect(preset.params.filmStock).toBe(FILM_PARAMS_DEFAULT.filmStock);

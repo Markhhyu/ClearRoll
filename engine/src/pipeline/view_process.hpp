@@ -1,11 +1,13 @@
 #pragma once
 #include "view.hpp"
+#include "look_lut.hpp"
 #include "image.hpp"
 
 namespace spk::view {
 struct GeometryStep {
     uint32_t width, height, turns, flips;
     std::array<float, 7> parameters;
+    bool resize = false;
 };
 
 struct GeometryPlan {

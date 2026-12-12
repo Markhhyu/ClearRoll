@@ -5,6 +5,7 @@ import {
   CURVES_IDENTITY,
   HSL_BAND_COUNT,
   HSL_BANDS,
+  LAYER2_BALANCE_OFFSET,
   LAYER2_HSL_OFFSET,
   LAYER2_RESERVED_OFFSET,
   LAYER2_SETTINGS_FLOATS,
@@ -97,6 +98,7 @@ const RICH: Adjustments = {
     shadows: { hue: 200, saturation: -0.15, luminance: -0.05 },
     midtones: { hue: 120, saturation: 0.1, luminance: 0.02 },
     highlights: { hue: 60, saturation: 0.05, luminance: 0.03 },
+    balance: 0,
   },
   vignette: { amount: -18, midpoint: 42 },
   local: [],
@@ -125,9 +127,10 @@ describe('layer 2 HSL mixer', () => {
     expect(LAYER2_SETTINGS_FLOATS).toBe(64);
     expect(settings).toHaveLength(64);
     expect(LAYER2_HSL_OFFSET).toBe(32);
-    expect(LAYER2_RESERVED_OFFSET).toBe(56);
+    expect(LAYER2_BALANCE_OFFSET).toBe(56);
+    expect(LAYER2_RESERVED_OFFSET).toBe(57);
     expect(Array.from(settings.slice(LAYER2_HSL_OFFSET))).toEqual(new Array<number>(32).fill(0));
-    expect(Array.from(settings.slice(LAYER2_RESERVED_OFFSET))).toEqual(new Array<number>(8).fill(0));
+    expect(Array.from(settings.slice(LAYER2_RESERVED_OFFSET))).toEqual(new Array<number>(7).fill(0));
     expect(layer2Uniforms(ADJUSTMENTS_DEFAULT).hsl).toEqual(new Array<number>(24).fill(0));
   });
 
@@ -170,7 +173,7 @@ describe('layer 2 HSL mixer', () => {
     expect(settings[LAYER2_HSL_OFFSET + 7 * 3 + 1]).toBe(-0.25);
     expect(settings[LAYER2_HSL_OFFSET + 6 * 3 + 2]).toBe(0.75);
     // Exactly three of the 24 values moved: no band leaks into its neighbours.
-    expect(Array.from(settings.slice(LAYER2_HSL_OFFSET, LAYER2_RESERVED_OFFSET)).filter((v) => v !== 0)).toHaveLength(3);
+    expect(Array.from(settings.slice(LAYER2_HSL_OFFSET, LAYER2_BALANCE_OFFSET)).filter((v) => v !== 0)).toHaveLength(3);
   });
 
   it('keeps the band order through the host wire and the decode', () => {
@@ -219,6 +222,68 @@ describe('layer 2 HSL mixer', () => {
     const moved = { ...ADJUSTMENTS_DEFAULT, hsl: { ...hslNeutral(), sat: [0, 0, 0, 0, 0, 0, 0, 5] } };
     expect(hslIsNeutral(moved.hsl)).toBe(false);
     expect(isNeutral(moved)).toBe(false);
+  });
+
+});
+
+describe('layer 2 colour balance', () => {
+  const withBalance = (balance: number): Adjustments => ({
+    ...ADJUSTMENTS_DEFAULT,
+    colorBalance: { ...ADJUSTMENTS_DEFAULT.colorBalance, balance },
+  });
+
+  it('packs balance alone at slot 56 and leaves the reserved tail at zero', () => {
+    const atDefault = layer2Settings(ADJUSTMENTS_DEFAULT, SRGB_MID_GREY);
+    expect(atDefault[LAYER2_BALANCE_OFFSET]).toBe(0);
+    expect(layer2Settings(withBalance(100), SRGB_MID_GREY)[LAYER2_BALANCE_OFFSET]).toBe(1);
+    expect(layer2Settings(withBalance(-100), SRGB_MID_GREY)[LAYER2_BALANCE_OFFSET]).toBe(-1);
+    expect(layer2Settings(withBalance(37), SRGB_MID_GREY)[LAYER2_BALANCE_OFFSET]).toBeCloseTo(0.37, 6);
+    // Exactly one slot moves: the balance does not shift or rescale the block,
+    // and the reserved tail stays zero.
+    const moved = [...layer2Settings(withBalance(100), SRGB_MID_GREY)]
+      .flatMap((v, i) => (v === atDefault[i] ? [] : [i]));
+    expect(moved).toEqual([LAYER2_BALANCE_OFFSET]);
+    expect(Array.from(layer2Settings(withBalance(100), SRGB_MID_GREY).slice(LAYER2_RESERVED_OFFSET)))
+      .toEqual(new Array<number>(7).fill(0));
+  });
+
+  it('clamps to ±100, reads junk as 0 and stays inside the uniform range', () => {
+    const decoded = (balance: unknown) => decodeAdjustments({ colorBalance: { balance } }).colorBalance.balance;
+    expect(decoded(150)).toBe(100);
+    expect(decoded(-150)).toBe(-100);
+    expect(decoded(100)).toBe(100);
+    expect(decoded(-100)).toBe(-100);
+    expect(decoded(Infinity)).toBe(0);
+    expect(decoded(NaN)).toBe(0);
+    expect(decoded('50')).toBe(0);
+    expect(decoded(null)).toBe(0);
+    // An absent `colorBalance`, or junk at that level, is the neutral zero.
+    expect(decodeAdjustments({}).colorBalance.balance).toBe(0);
+    expect(decodeAdjustments({ colorBalance: 'red' }).colorBalance.balance).toBe(0);
+    // The uniform clamps even when a caller skips the decode.
+    const skipped = withBalance(1000);
+    expect(layer2Settings(skipped, SRGB_MID_GREY)[LAYER2_BALANCE_OFFSET]).toBe(1);
+  });
+
+  it('keeps a document written before balance at the old settings, bit for bit', () => {
+    const oldWire = structuredClone(wireAdjustments(RICH)) as Record<string, unknown>;
+    delete (oldWire.colorBalance as Record<string, unknown>).balance;
+    const decoded = decodeAdjustments(oldWire);
+    expect(decoded.colorBalance.balance).toBe(0);
+    expect(Array.from(layer2Settings(decoded, SRGB_MID_GREY)))
+      .toEqual(Array.from(layer2Settings(RICH, SRGB_MID_GREY)));
+    expect(layer2Settings(RICH, SRGB_MID_GREY)[LAYER2_BALANCE_OFFSET]).toBe(0);
+  });
+
+  it('carries the value on the host wire and survives the round trip', () => {
+    const wired = wireAdjustments(withBalance(-40));
+    expect((wired.colorBalance as { balance: number }).balance).toBe(-40);
+    expect(decodeAdjustments(wired).colorBalance.balance).toBe(-40);
+  });
+
+  it('is not neutral once balance moves, so the layer runs', () => {
+    expect(isNeutral(ADJUSTMENTS_DEFAULT)).toBe(true);
+    for (const balance of [1, -1, 100, -100]) expect(isNeutral(withBalance(balance))).toBe(false);
   });
 });
 

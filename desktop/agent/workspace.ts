@@ -5,7 +5,7 @@ import { captureExportFrames, exportFrame, type FrameToExport } from '../src/exp
 import { decodeRecipes, type ExportRecipe } from '../src/export/recipes';
 import { catalogForRecipe, resolveRecipeProfileRoots } from '../src/export/recipePrep';
 import { installPackPort, packPort, type PackStock } from '../src/ports/packs';
-import { curveTables } from '../src/shared/adjustments';
+import { curveTables, syncParametric } from '../src/shared/adjustments';
 import { gateFramed, edgeEffective } from '../src/shared/filmEdge';
 import { fitted } from '../src/shared/geometry';
 import { analyzePixels, diffPixels, type ImageAnalytics, type PixelBufferLike } from '../src/shared/imageStats';
@@ -266,6 +266,11 @@ export class Workspace {
     const leaves = validate(patch, this.catalog!);
     const has = (prefix: string) => leaves.some((k) => k === prefix || k.startsWith(prefix + '.'));
     const want = merge(document(baseSidecar), patch);
+    // A parametric slider patch must move pixels, not just the UI record: the
+    // four values are the slider state and `curves.luma.points` is what the
+    // host actually samples, so derive it exactly as decode and the panel do.
+    // All-zero sliders keep the stored points (the manual-curve state).
+    want.adjustments = syncParametric(want.adjustments);
     const p = want.params;
     const filmPin = p.filmStock === baseSidecar.params.filmStock ? baseSidecar.packs?.film : undefined;
     const printPin = p.printStock === baseSidecar.params.printStock ? baseSidecar.packs?.print : undefined;
@@ -539,6 +544,7 @@ export class Workspace {
         }
         const written = await exportFrame(recipe, this.frame, this.catalog!, this.hello.methods, {
           tiffOptions: this.hello.tiff_options,
+          processVersions: this.hello.process_versions,
           outputFormats: this.hello.output_formats,
         });
         if (written.kind === 'failed') throw new Error(written.message);

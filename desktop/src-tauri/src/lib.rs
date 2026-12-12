@@ -695,6 +695,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             display_profile::display_profile,
+            display_profile::test_display_monitor,
             host_request,
             host_request_upload,
             host_state,
@@ -749,6 +750,7 @@ pub fn run() {
             packs::pack_set_active,
             packs::pack_set_ignored,
             packs::pack_borders,
+            packs::pack_lut,
             frame_cache_key,
             frame_cache_read,
             frame_cache_write,

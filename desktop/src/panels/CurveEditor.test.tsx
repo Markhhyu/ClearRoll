@@ -2,7 +2,7 @@
 import React, { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ADJUSTMENTS_DEFAULT, type Curve } from '@shared/adjustments';
+import { ADJUSTMENTS_DEFAULT, type Adjustments, type Curve } from '@shared/adjustments';
 
 const beginGestureMock = vi.fn();
 const setAdjustmentsMock = vi.fn();
@@ -122,5 +122,60 @@ describe('CurveEditor', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     const updated = onChange.mock.calls[0]?.[0] as Curve;
     expect(updated.points[1]?.[1]).toBeCloseTo(0.7, 2);
+  });
+
+  it('clears the parametric slider record when the luma curve is edited by hand', async () => {
+    await act(async () => {
+      root.render(<CurveEditor channel="luma" histogram={false} />);
+    });
+    const svg = div.querySelector('[data-testid=curve-editor]') as SVGSVGElement;
+    svg.getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 200, height: 200,
+      right: 200, bottom: 200, x: 0, y: 0, toJSON: () => ({}),
+    });
+
+    await act(async () => {
+      svg.dispatchEvent(pointerEvent('pointerdown', 100, 40));
+    });
+
+    expect(setAdjustmentsMock).toHaveBeenCalledTimes(1);
+    const update = setAdjustmentsMock.mock.calls[0]?.[0] as (a: Adjustments) => Adjustments;
+    const before: Adjustments = {
+      ...ADJUSTMENTS_DEFAULT,
+      curves: {
+        ...ADJUSTMENTS_DEFAULT.curves,
+        luma: { points: [[0, 0], [0.5, 0.9], [1, 1]] },
+        parametric: { highlights: 60, lights: -10, darks: 0, shadows: 25 },
+      },
+    };
+    const after = update(before);
+    expect(after.curves.parametric).toEqual({ highlights: 0, lights: 0, darks: 0, shadows: 0 });
+    // The manual edit itself is kept: clearing the record must not touch points.
+    expect(after.curves.luma.points.length).toBe(3);
+    expect(after.curves.luma.points[0]).toEqual([0, 0]);
+    expect(after.curves.luma.points[2]).toEqual([1, 1]);
+  });
+
+  it('keeps the parametric record when another channel is edited', async () => {
+    await act(async () => {
+      root.render(<CurveEditor channel="rgb" histogram={false} />);
+    });
+    const svg = div.querySelector('[data-testid=curve-editor]') as SVGSVGElement;
+    svg.getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 200, height: 200,
+      right: 200, bottom: 200, x: 0, y: 0, toJSON: () => ({}),
+    });
+
+    await act(async () => {
+      svg.dispatchEvent(pointerEvent('pointerdown', 100, 40));
+    });
+
+    const update = setAdjustmentsMock.mock.calls[0]?.[0] as (a: Adjustments) => Adjustments;
+    const record = { highlights: 60, lights: -10, darks: 0, shadows: 25 };
+    const after = update({
+      ...ADJUSTMENTS_DEFAULT,
+      curves: { ...ADJUSTMENTS_DEFAULT.curves, parametric: record },
+    });
+    expect(after.curves.parametric).toEqual(record);
   });
 });

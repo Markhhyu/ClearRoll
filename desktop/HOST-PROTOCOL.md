@@ -84,7 +84,7 @@ P3 and the browser manages the monitor. It is not export gamut soft-proofing.
 | Capability | Values |
 | --- | --- |
 | Export color space | `sRGB`, `display-p3`, `prophoto`, `adobe-rgb`, `rec2020` |
-| Raster export format | `jpeg`, `png`, `png16`, `tiff8`, `tiff16` |
+| Raster export format | `jpeg`, `png`, `png16`, `tiff8`, `tiff16`, `webp`, `avif`, `jxl`, `exr` |
 | Local mask kind | `linear`, `radial`, `subject`, `brush` |
 | Camera SSF | `off`, `auto`, `sony_a7m4`, `sony_a7r2`, `canon_5d_mk2`, `canon_r5`, `nikon_d810`, `nikon_z7`, `fujifilm_xt4`, `leica_m11`, `panasonic_s1h`, `arri_alexa` |
 | Scanner model | `off`, `noritsu_hs1800`, `frontier_sp3000` |
@@ -123,7 +123,7 @@ path for comparisons. Setting it to `1.2` requires the modern path to initialize
 | `configure_ai_runtime` | `{ep_preference?, idle_timeout_secs?, device_id?, intra_threads?, smart_worker_path?, smart_cli_path?, smart_model_path?}` | `{ai: <AiRuntimeStatus>}` — configure ONNX Runtime execution provider and smart removal worker |
 | `ai_runtime_status` | `{}` | `<AiRuntimeStatus>` — live ORT providers, per-task model status, and smart worker state |
 | `ai_unload` | `{task?}` | `{unloaded, ai: <AiRuntimeStatus>}` — unload one or all idle/resident AI sessions |
-| `retouch_apply` | `{session, op, ops?, progress_id?}` | `{op_id, bbox, backend_used, elapsed_ms, cache_hit, applied_count}` — run non-destructive pre-film object removal and cache patch. Smart removal reports `sd-worker:ggml-vulkan` for in-memory inference or `sd-worker:sd-cli` for a legacy pack. |
+| `retouch_apply` | `{session, op, ops?, progress_id?}` | `{op_id, bbox, backend_used, elapsed_ms, cache_hit, applied_count}` — apply and cache a non-destructive pre-film retouch patch. Clone uses `mode: "clone"` with normalized `source: [x, y]` aligned to the first positive stroke point and reports `backend_used: "clone"` on a cache miss. Poisson healing uses `mode: "heal"` with the same source geometry and reports `backend_used: "heal-poisson"`. Smart removal reports `sd-worker:ggml-vulkan` for in-memory inference or `sd-worker:sd-cli` for a legacy pack. |
 | `retouch_sync` | `{session, ops, progress_id?}` | `{applied_count, cache_hits, elapsed_ms}` — synchronize a session's active retouch stack (reusing bounded disk patch cache) |
 
 ### Zero-copy shared-memory pixel transport (`_shm`)
@@ -171,6 +171,7 @@ What a file is decoded *to* (the engine develops linear ProPhoto RGB, top row fi
 | `render_source` | `{session,display:"srgb"\|"display-p3",long_edge?,generation?}` | `{image,generation,source:"decoded"}` + RGBA8 of the current decoded source; film/grade edits do not affect it |
 | `mask_preview` | `{session, width, height, adjustments: {localAdjustments: [layer]}, geometry?, source_geometry?, process_version?, no_film?}` | `{width,height}` + top-first UNORM8 mask coverage with exactly `width * height` bytes |
 | `pick_neutral` | `{session,x,y,side?:"left"\|"right"}` | `{temperature_k,tint}` from calibrated RAW source, normalized whole-source coordinates and 5×5 patch. Pair requires `side`, rejects gap/edge/other-hole samples, removes that hole's exposure gain, and retains calibration on cache hits. Non-RAW is unsupported. |
+| `sample_linear_print` | `{session,x,y,radius?}` | `{rgb:[r,g,b],width,height,radius}` — the mean of one small patch of the **live-tier PV2 linear print**, before Layer 2 and before the display transform (see below). `x`/`y` are normalized whole-source coordinates (0..1, top-left origin), `radius` a print-pixel radius (0..8, default 2 = the 5×5 mean). `rgb` is linear ProPhoto float, signed and unclamped; `width`/`height` are the print's own dimensions. PV2 only (`unsupported`), and out-of-range coordinates, an invalid radius or an unknown session are `bad_request`. |
 | `set_params` | `{session, delta: {...}}` | `{params, coupler_scale?: 0…1}` (the delta is applied transactionally: on error the session is unchanged; `coupler_scale` follows the rebuild) |
 | `get_params` | `{session}` | `{params}` |
 | `solve` | `{session, target}` | `<spk_solve JSON>` |
@@ -198,12 +199,16 @@ show what the engine actually applied.
 ### Export
 | method | params | result |
 |---|---|---|
-| `export_image` | `{session, path, format: "tiff16"\|"tiff8"\|"jpeg"\|"png"\|"png16", quality?: 92, color_space?: "sRGB"\|"display-p3"\|"prophoto", long_edge?, overwrite?: false, progress_id?}` | `{path, width, height, bytes, color_space}` |
+| `export_image` | `{session, path, format: "tiff16"\|"tiff8"\|"jpeg"\|"png"\|"png16"\|"webp"\|"avif"\|"jxl"\|"exr", quality?: 92, color_space?: "sRGB"\|"display-p3"\|"prophoto", long_edge?, overwrite?: false, progress_id?}` | `{path, width, height, bytes, color_space}` |
 | `write_image` | `{path, format, quality?, color_space, width, height, source_path?, overwrite?: false}` + rgba16 LE payload (top row first, encoded in `color_space`) | `{path, width, height, bytes, color_space, exif_copied}` (R1) |
 
 `hello.output_formats` lists the raster formats accepted by `export_image`,
 `write_image`, `export_frame` and `render_proof`. `png` selects 8-bit PNG.
 `png16` selects lossless 16-bit PNG with the selected ICC profile and EXIF.
+`webp` selects lossless 8-bit WebP with ICC, EXIF and rounded instant-frame alpha. It accepts up to 16,383 pixels per axis.
+`avif` selects 12-bit full-range lossless RGB (4:4:4 identity matrix) with ICC, EXIF and optional alpha. Proof quantizes to 12 bits before display conversion.
+`jxl` selects lossless 16-bit JPEG XL with ICC, an Exif box and optional alpha.
+`exr` exports linear RGB in 32-bit float channels with ZIP compression and target chromaticities. It embeds a linear ICC profile and available EXIF in byte attributes. File export and proof use the current geometry and grade. OpenEXR requires the instant frame and watermark to be disabled.
 `export_frame` preserves instant-print corner transparency in both PNG depths.
 | `export_cube` | `{print_stock, path, overwrite?}` | `{path, manifest_path, ocio_path, size}` — the baked print LUT (`spk_print_lut_table`), domain 0..1 of normalised negative density; a sibling `.manifest.json` records the LUT/profile FNV-1a 64 and host version, and a sibling `.ocio` exposes it as a NamedTransform (not a scene-linear colour space) |
 | `export_di` | `{session, print_stock?, path, overwrite?}` | `{path, width, height, bytes, di: <spk_export_di JSON>}` — 16-bit TIFF of normalised negative density, no ICC (it is not a colour space) |
@@ -243,6 +248,22 @@ occupied destination as `io_error` as before.
 
 `mask_preview` is advertised in `hello.methods`. The caller sizes its coverage grid to the aspect of the rendered frame, with each dimension between 1 and 1024. Subject/background masks use the source geometry and segmentation cache from `render_view`, including refinement strokes. The reply does not include the image's colour grade and is consumed by the Develop overlay only.
 
+**PV2 look LUT.** The desktop accepts an optional
+`look_lut: { id, version, strength }` on `render_view`, `render_proof` and
+`export_frame`. Strength is a percentage from 0 to 100. At zero the desktop
+omits the field and sends no table. A positive value requires explicit
+`process_version: 2` and a retained, enabled repository LUT at that exact
+version. DI output is excluded. The desktop rejects caller-supplied table
+bytes and resolves the installed pack before dispatch, including pool jobs.
+
+On the native wire `look_lut` contains the resolved descriptor from
+[PACKS §3.2](docs/PACKS.md) plus positive `strength`. The required fields
+are `size` (17, 33 or 65), `input`, `output`, `domainMin`, `domainMax` and
+`strength`. The payload is exactly `12 * size ** 3` bytes of little-endian
+float32 RGB samples in red-fastest order. Invalid domains, non-finite samples
+and unsupported spaces fail the request. Each request owns its table.
+Omitting the field and payload leaves the frame ungraded by a LUT.
+
 `render_view` accepts an optional opaque `trace_id` of up to 64 UTF-8 bytes.
 The reply echoes it and includes `trace_stages_ms` with `film`, `print`,
 `view`, `pack` and `readback` wall-clock durations. A skipped cached stage
@@ -268,6 +289,21 @@ export defaults to 1. A render or export through an existing session defaults
 to the version selected on open. An explicit recipe selects a version for
 its own render or export. Open and rendered-view replies report the version
 as `process_version`.
+
+Version 2 uses GPU Ratio Corrected Demosaicing (RCD) for supported full-size
+Bayer RAWs. With valid sensor white levels it first reconstructs clipped
+photosites using the opposing colors in the Bayer neighborhood. When all four
+photosites of a Bayer cell are clipped, a coarse-to-fine guided Laplacian uses
+surrounding measured color and luminance gradients to estimate the cell. Both
+reconstruction passes retain the measured photosites below sensor saturation.
+A 3×3 edge-aware chroma filter then smooths small opponent-color differences in
+linear ProPhoto RGB while carrying the original luminance into the pipeline.
+The same pass suppresses narrow purple overshoots across strong luminance edges
+using neighboring colors on both sides of the edge.
+Version 1 keeps
+the Malvar demosaic, and both versions keep the 2×2 half-size RAW preview. A render or redecode can switch a resident Bayer
+source without reopening LibRaw. A proof or export with a different version
+uses a private decoded source so the editor keeps its current pixels.
 
 Version 2 uses a floating-point linear ProPhoto print with local and global
 grading before the target colour transform. Its host workflow supports
@@ -360,14 +396,54 @@ The method is listed in `hello.methods` when the PV2 shaders are installed.
 It accepts a single-photo live recipe and bounds the payload to one default
 WebGPU storage binding. [WebGPU resource limits](https://www.w3.org/TR/webgpu/#dom-supported-limits-maxstoragebufferbindingsize)
 
+`sample_linear_print` is Layer 2's white-balance eyedropper: it reads **one
+small patch of that same print** so the client never pays for a whole-frame
+readback on a click. `x` and `y` are normalized coordinates of the source frame
+the client clicked (0..1, top-left origin) — the whole source, not the cropped,
+rotated or graded output — and `radius` is a radius in **print** pixels: 0 is
+the single nearest pixel, 2 (the default) the 5×5 mean, 8 the 17×17 ceiling.
+The patch is clamped to the print edge, so a corner sample is the mean of the
+pixels that exist there instead of a refusal. The reply echoes the effective
+`radius` and the print's own `width`/`height`, which is what `x`/`y` were
+resolved against and what a client needs to map a canvas coordinate back to a
+pixel. The print is the whole source at the live tier's long edge
+(`io.preview_long_edge`, or the source itself when the source is smaller), so a
+normalized source coordinate names the same point on the canvas.
+
+This is the print **before** Layer 2 and **before** any target colour
+transform: never converted to a display space, never quantized to 8/16-bit, and
+never clamped, so signed and above-white values reach the client exactly as the
+engine holds them (`rgb` is linear ProPhoto RGB). Because it is pre-grade, the
+sample does not depend on `adjustments`, and it is always the film print — a
+`no_film` decode is never sampled, so a client showing the bypass view must not
+promise the eyedropper that pixel. The method reuses the print
+`render_linear_print` already cached for the viewport: a click after a viewport
+frame costs one small transfer (measured 0.5–0.7 ms warm on a 45 MP frame,
+RTX 4070 Laptop). When no live print of the current recipe is cached — first
+interaction, or a print-layer edit since the last frame — it is developed once
+(measured 107–125 ms cold on the same frame) and cached, so the next click is
+again the warm cost. It is listed in `hello.methods` when the PV2 shaders are
+installed.
+
+The method serves `process_version` 2 sessions only. A version 1 session, a
+half-frame pair, or an explicit `process_version: 1` returns `unsupported`.
+Coordinates outside 0..1, a `radius` outside 0..8 or one that is not a whole
+number, and an unknown session id are readable `bad_request` refusals — no
+value is clamped silently, and a refusal leaves the session untouched.
+
 `prepare_linear_view` accepts the same live recipe plus `print_width` and
 `print_height` from the snapshot. The reply echoes the generation and supplies
 output dimensions, geometry steps in execution order, and the native target
 matrix and CAM16-UCS parameters for sRGB or Display P3. The binary payload
 contains the little-endian float32 `C_max` table, then packed local layers
-with 24 four-byte words per layer, then mask planes. `cmax_bytes`, `layer_bytes`
+with 128 four-byte words per PV2 layer, then mask planes. `cmax_bytes`, `layer_bytes`
 and `mask_bytes` delimit the sections. The native view and the viewport plan
-share geometry rounding and mask preparation.
+share geometry rounding and mask preparation. A pure downscale step may
+include `resize_filter: "mitchell"`. When that field is absent, clients apply
+the existing geometry kernel. Mitchell–Netravali is used for preview size
+limits, while Lanczos3 serves file size limits in `export_frame` and
+`render_proof`. A smaller proof thumbnail keeps bilinear interpolation of the quantized file samples.
+Native-size outputs skip the resize passes.
 
 #### Per-frame film bypass (`no_film`, 2026-10-28)
 
@@ -538,18 +614,32 @@ the desktop sidecar schema (camelCase); omitted fields receive neutral defaults.
 Layer 2's settings block is 64 floats on the wire as of the 8-band HSL mixer:
 `0..31` keep their previous meaning, `32 + band*3 + {0, 1, 2}` carry that
 band's hue, saturation and luminance (each a UI value in `-100..100` divided by
-100), and `56..63` are reserved zero. The bands are, in order, red, orange,
-yellow, green, cyan, blue, purple and magenta. `adjustments.hsl` supplies them
-as `{ hue: number[8], sat: number[8], lum: number[8] }`; a missing array, a
-wrong length or a non-finite entry reads as zero, never as an error. With all
-24 values zero the mixer does not run at all, so the pixels are bit-identical to
-the kernel before it existed. Bands are weighted by OkLch chroma: at or below
-0.01 the mixer is skipped outright and 0.01..0.02 fades the weights in, so a
-neutral pixel is returned untouched (bit for bit) by every band, while a
-saturated colour keeps its full weight. A cast that the film and paper genuinely
-push past 0.01 is treated as colour, which is what the mask of a hue band should
-do. When a pixel's bands cancel out, the original value is returned as well
-instead of a round-tripped one.
+100), `56` carries the colour balance's `balance` (a UI value in `-100..100`
+divided by 100, so `-1..1`), and `57..63` are reserved zero. The bands are, in
+order, red, orange, yellow, green, cyan, blue, purple and magenta.
+`adjustments.hsl` supplies them as `{ hue: number[8], sat: number[8],
+lum: number[8] }`; a missing array, a wrong length or a non-finite entry reads
+as zero, never as an error. With all 24 values zero the mixer does not run at
+all, so the pixels are bit-identical to the kernel before it existed. Bands are
+weighted by OkLch chroma: at or below 0.01 the mixer is skipped outright and
+0.01..0.02 fades the weights in, so a neutral pixel is returned untouched (bit
+for bit) by every band, while a saturated colour keeps its full weight. A cast
+that the film and paper genuinely push past 0.01 is treated as colour, which is
+what the mask of a hue band should do. When a pixel's bands cancel out, the
+original value is returned as well instead of a round-tripped one.
+`adjustments.colorBalance.balance` (a missing or non-finite value reads as `0`,
+values outside `-100..100` are clamped) supplies slot 56: it moves the shadow /
+midtone / highlight split toward the shadows (`-1`) or the highlights (`+1`).
+At `0` the split is exactly where it was before the slider existed, so a
+document that never touched it renders bit for bit as before.
+`adjustments.curves` carries the five tone curves (`rgb`, `luma`, `red`,
+`green`, `blue`) as `{ points }` arrays. Its sibling `curves.parametric`
+(`{ highlights, lights, darks, shadows }`, each `-100..100`) is a client-side
+slider record, not a second pixel path: the desktop panel derives the luma
+points from it deterministically. A host never reads `parametric` and only
+samples `curves.<channel>.points`, so preview and export share the one curve
+table; when every slider is `0` the panel writes back the exact two-point
+identity curve and the host takes its bit-exact bypass.
 `format` is `jpeg`, `png`, `tiff8` or `tiff16`. A session can be omitted if
 `source_path` is supplied; the host decodes and opens one private session,
 exports without a preview, and releases it on success, cancellation or error.

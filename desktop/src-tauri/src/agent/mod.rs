@@ -175,7 +175,7 @@ impl<'a> Workspace<'a> {
             agent_files::rendering_preferences(self.root).map_err(Failure::refused)?;
         if tool["inputSchema"]["properties"].get("path").is_some() {
             let path = photo::absolute_photo(args["path"].as_str().unwrap())?;
-            let raw = photo::load_sidecar(self.root, &path);
+            let raw = photo::load_sidecar(self.root, &path)?;
             let edit = recipe::editable(&raw, &mut self.next_local_id);
             if self.photo.is_none() {
                 self.photo = Some(photo::PhotoHost::start()?);

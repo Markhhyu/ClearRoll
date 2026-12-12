@@ -147,6 +147,104 @@ node desktop/scripts/live-verify.mjs --suite layer2-spike --exe $appExe --layer2
 PV2 的桌面入口位于「胶片」的更多菜单。用 `node desktop/scripts/live-verify.mjs --suite pv2 --exe <应用程序> --photo <RAW>` 检查切换后的原生画面、落盘的 `processVersion: 2` 和 TIFF16 文件。用 `python engine/tests/host_pv2.py --host <宿主> --resources <资源目录> --photo <RAW> --vulkan-api 1.0 --long-edge 4096` 校验相同目标和尺寸的预览、打样与导出，再切到 Vulkan 1.2 重跑。`--long-edge 0` 检查原尺寸交付，`--subject-mask` 加测主体蒙版。
 - 2D LUT 通过纹理取样保留原 Mitchell–Netravali 权重。3D Minilab 会按设备采样精度和 LUT 相邻值的变化量评估线性过滤，精度不足时仍从纹理取值并用原三线性权重计算。
 
+Layer 2 的白平衡吸管读的是「调色前」的线性印相。用 `python engine/tests/host_linear_sample.py --host <宿主> --resources <资源目录> --photo <RAW>` 校验 `sample_linear_print`：取样值必须等于整帧 `render_linear_print` 同一窗口的均值（画布与吸管同源）、缓存命中不漂移、改 `print_exposure` 后必须重新显影、越界坐标 / 非法 `radius` / 未知会话为可读 `bad_request`、PV1 会话为 `unsupported`。加 `--timing-edge 8192` 另测 45 MP 帧上单击的冷热耗时。引擎侧同一断言在 `ctest -R spk_vulkan_view` 中复跑。
+
+桌面端入口是「调色精修 › 白平衡 › 吸取中性灰」（`data-testid=layer2-neutral-pick`）：点按钮后画布进入取色模式，点一下画布即写入色温/色调（`temperature`/`tint`）并只记一笔撤销，结果同时出现在状态栏和按钮下方的说明里（越界截断时说明会讲清 ±100）。PV1、宿主缺 `sample_linear_print`、半格拼片或显影中时按钮禁用并在 tooltip 给出原因；反解拒绝（过暗 / 无红蓝平衡 / 过饱和）只提示、绝不写 adjustments。桌面侧验证：`desktop/src/panels/RightRail.layer2Neutral.test.tsx`（按钮门控、93/23 写入与撤销、截断提示、拒绝路径）与 `desktop/tests/e2e/layer2-neutral.spec.ts`（PV2 取色写入、PV1 禁用、中文文案不丢键）；反解数学与模型对齐在 `desktop/src/shared/neutralPicker.test.ts`。
+
+### WP-2C-4 Windows 显示 ICC 与输出隔离
+
+在 Windows 扩展桌面上，用本分支构建的应用和真实 RAW 运行以下检查。两块屏幕需要已绑定内容不同的有效 ICC。脚本只移动隔离测试窗口，不写系统配置。
+
+```powershell
+cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib display_profile::windows
+node --test desktop/scripts/display-profile.test.mjs
+node desktop/scripts/live-verify.mjs --suite display-profile --exe $appExe --photo $raw --out build/display-profile
+```
+
+- 第一步的 `detail.canvases` 应分别读到 `srgb` 和 `display-p3`，同时核对 `detail.display` 的宿主标签。WebGPU 读取 `getConfiguration().colorSpace`，WebGL2 读取 `drawingBufferColorSpace`。运行时无法读回时，脚本不会将其记为 P3 通过。画布标签不代表物理屏幕已覆盖 P3。
+- WebGPU 的 `detail.canvases` 同时记录上下文回读的 `format`、`toneMapping`，并核对同一时刻的渲染器精度与 `hdrMode`。只有 `rgba16float` 和 `extended` 同时生效才可记为扩展模式。仅有浮点画布或 Windows HDR 已开启均不足以确认。无法读回扩展模式时，渲染器会回退至标准模式，优先保留浮点精度与已验证的色域。完全缺少配置读取接口的旧运行时不能完成本项真机核验。
+- 单屏快速复测可在 `desktop` 下运行 `npm test -- src/canvas/webgpuRenderer.test.ts` 和 `node --test scripts/display-profile.test.mjs`。真机用开启测试桥的当前版本打开 RAW，在预览色域中切换 sRGB → Display P3 → sRGB，检查上述两项与 `getTelemetry()` 一致。若平台忽略扩展模式，预期 `hdrMode` 为 `standard`。数值大于参考白的色域转换分量与真实场景高光不同，普通 `render_view` 的 RGBA16 帧仍是归一化预览。增益图成品显示另见 [WebView2 窗口验证](superpowers/specs/2026-12-12-wp-3j-hdr-display.md)。
+- 如果请求 P3 后仍为 sRGB，脚本将在独立的 1×1 画布上核实支持情况。独立画布支持 P3 而显影画布未切换时，检查失败。两者都只支持 sRGB 时，仍须比对两次固定输出，一致后第一步才会标为 `SKIP` 并保留哈希，跨屏检查继续执行。缺少色域属性的旧版 WebGL2 会额外标记 `legacy: true`。
+- 固定打样和导出目标后，打样缓冲、TIFF16 尺寸、像素及嵌入 ICC 应一致。比较 ICC 时仅归零生成时间。
+- Windows 的 Rust 测试模拟在 ICC 读取过程中移动、断开或更换相同几何尺寸的设备。设备变化时只再读一次，仍未稳定时应丢弃这次结果。模拟测试不能代替实机双屏。
+- 查看 `report.json` 的第二步。每次移动都应有新的画布重绘序号，显示器和配置指纹应与 Windows WCS 读数相符。到达另一屏和返回原屏时分别比对固定输出，回到原屏后再核对原始 ICC。
+- 若启动屏 A 的配置缺失或损坏，另两块屏 B 和 C 有不同的有效 ICC，检查 `detail.route` 是否记录 A → B → C → B → A。回到 B 时应与首次在 B 读到的指纹一致，回到 A 时也应恢复原状态。
+- 单屏或所有屏幕中找不到一对内容不同的有效 ICC 时，跨屏项记录为 `SKIP`，不能据此判定双屏通过。只有两步均为 `PASS` 才满足这项 Windows 自动检查。另需实机确认系统合成后的显示效果。
+
+### WP-3J② 实验性 PV2 HDR 编辑预览
+
+默认关闭。仅在需要评估时为前端构建设置 `VITE_CLEARROLL_HDR_PREVIEW=1`。该值在构建时写入，退出实验需用未设置该变量或设为 `0` 的环境重建。应用不改变 Windows 的 HDR 开关。
+
+- 在支持 HDR 的屏幕上打开 PV2 照片并适应窗口。只有实际回读为扩展模式的 WebGPU 浮点画布，且缓存的目标色域与画布匹配，才使用扩展预览。首帧和重新准备期间可能短暂显示 SDR。对比、打样、裁剪、非适应窗口缩放和不兼容的显示器走原路径。导航图、直方图、导出及普通宿主帧仍按原有方式生成。
+- 沿用线性调色、几何、局部处理、CAM16 色度压缩与当前显示矩阵，实验中跳过 SDR 明度压缩。与[线性印相实验](superpowers/specs/2026-12-12-wp-3j-hdr-linear.md)相同，目标线性 RGB 限在 0 至 4。采用扩展 sRGB 传递函数后除以 2 存入原 RGBA16 整数纹理，仅在绘制该纹理时还原倍率。此举交换了部分量化精度和高光范围，4 倍上限只用于实验。未做逐屏亮度映射，色度压缩可能使高光变淡。
+- Windows x64 两分钟复核。在已准备好原生宿主、资源和依赖的 `desktop` 目录中，用以下命令构建验证版。使用有明亮中性区域的 RAW 样张。脚本复制原片并使用隔离的应用和 WebView2 配置。
+
+```powershell
+$env:VITE_CLEARROLL_HDR_PREVIEW = '1'
+npm run build:web
+cargo build --locked --manifest-path src-tauri/Cargo.toml --bin clearroll --features tauri/custom-protocol
+node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo
+```
+
+`$exe` 指向刚构建的 `clearroll.exe`，可用 `CLEARROLL_HOST_DIR` 指定包含宿主程序与 `engine` 资源子目录的暂存目录。脚本拖动曝光三秒至约 +2 EV，确认拖动期间没有宿主渲染请求和 GPU 像素读回，松手并等候新帧后再测量。检查 `report.json` 中 `viewport.extended`、`peakLinear`、`aboveWhite` 以及 `allAboveWhite`。后两者按任一通道和全部通道超过参考白的 1.01 倍计数。暗片可能没有这类高光。
+
+测试桥可通过 `linearViewportState().linearPreview?.extended` 查看准备状态，`await window.__CLEARROLL_TEST__.measureLinearHighlights()` 只对仍有效的静止 HDR 预览执行一次读回。读数来自预览纹理，不能代替窗口合成结果或面板亮度。切回普通构建后使用 45 MP RAW 复跑 `--suite linear-view` 核对 SDR 宿主像素一致性、过期帧和 WebGL2 回退。
+
+### WP-3J② 在同一张照片上切换 HDR 和 SDR
+
+实验构建中，打开显影工具栏的预览色域菜单，勾选或取消「HDR 高光预览（实验）」。初次使用实验版时默认勾选，后续保留本机选择。普通构建隐藏该选项并沿用原预览流程。切换不会改动 Windows 的 HDR 设置、照片配方、预览色域或导出目标。
+
+菜单勾选表示偏好。只有实际提交扩展预览时，工具栏才显示 `HDR · sRGB` 或 `HDR · Display P3`。关闭开关、进入打样、查看原图或等待线性预览时，工具栏显示原来的色域标签。若始终没有出现 HDR 标记，请确认系统开启 HDR、WebGPU 支持扩展模式、使用 PV2 且处于适应窗口视图。
+
+两分钟真机核对。在 HDR 测试版中打开一张有中性高光的 RAW，将曝光拖至约 +2 EV。关掉再打开菜单里的 HDR 选项，检查标记消失、恢复，曝光和色域选择保持不变。进入打样再退出，检查标记再次恢复。关闭 HDR 后重新打开应用，菜单应保留上次选择。
+
+- `node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo` 会依次点击 `preview-gamut`、`preview-hdr` 和 `soft-proof-toggle`，对比切换前后的预览峰值及完整编辑配方。查看报告中的 `toggle.restoredPeak`、`proofReturned` 和 `recipeUnchanged`。
+- 通过测试桥读取 `getState().settings.hdrPreview` 查看本机选择，读取 `getState().hdrPreviewActive` 查看当前实际显示状态。普通构建也可保留偏好，实际显示状态始终为假。
+- 在 `desktop` 中分别以 `VITE_CLEARROLL_HDR_PREVIEW=0` 和 `1` 启动独立的 Playwright 开发服务器，复跑 `tests/e2e/preview-controls.spec.ts` 与 `tests/e2e/toolbar-feedback.spec.ts`。模拟宿主仅验证控件、偏好与布局，实际高光需在真机测量。
+
+### WP-2C-4 Linux 的 WebKitGTK 画布验证
+
+在 Ubuntu 24.04 安装桌面 CI 的 `TAURI_APT` 依赖以及 `xvfb xauth weston dbus-daemon python3-gi-cairo gir1.2-webkit2-4.1`。在 `desktop` 下执行 `npm ci`，再运行以下命令。
+
+```bash
+dbus-run-session -- bash scripts/display-webkit/check.sh
+```
+
+脚本在 Xvfb 和无头 Weston 中分别启动 WebKitGTK，核实实际 GDK 后端为 `GdkX11Display` 和 `GdkWaylandDisplay`。用应用的 `paintOutput` 画出 Display P3 (180, 120, 80) 与等色 sRGB 样本，和 CSS 参考块并排显示。在虚拟默认色域中，页面快照各块中心的 RGB 都应落在 (190, 117, 72) 每通道 ±2 以内。
+
+支持 WebGL2 时还要检查 `GLRenderer` 从 sRGB 切到请求 P3 再切回 sRGB 时的实际色域和缓冲读数，并比较最后一帧的可见色块。查看日志中的 `renderer`、`tag` 与 `pixels`。当 WebGL2 不可用时，该路径单列 `[SKIP]`，2D 快照仍必须通过。P3 请求回退 sRGB 不能记为原生 P3 通过。
+
+以上检查覆盖 WebKitGTK 页面快照。物理屏幕还需要核对实际 ICC 配置、桌面合成器输出和显示效果。真机的屏幕截图可能已做显示转换，应对照同页 CSS 参考块，不能直接套用虚拟屏幕的固定码值。
+
+### WP-3H Bayer RAW 去马赛克
+
+运行 `ctest --test-dir build/windows -R "bayer_(demosaic|rcd)" --output-on-failure`。
+合成 Bayer 用例核对已采样通道、超白值、分条接缝与八种方向。宿主用例覆盖同一会话切换
+处理版本、TIFF16 导出和独立软打样，并验证切回版本 1 时源图与预览逐字节一致。
+
+在改动前的宿主上用 `engine/tests/host_bayer_rcd.py --host <旧宿主> --resources <旧资源> --photo <RAW> --record-baseline <路径>` 记录
+像素摘要。候选宿主用 `--compare-baseline <路径>` 替换最后一个参数。
+分别设置 `SPEKTRAFILM_VULKAN_API=1.0` 和 `SPEKTRAFILM_VULKAN_API=1.2` 运行。
+自定义白平衡的用例需要 LibRaw 支持该相机的转换矩阵。桌面验收沿用上面的 `--suite pv2`，
+打开同一张 RAW，切换处理版本后检查画布并导出 16 位 PNG。
+
+同一 Bayer 用例还验证 Inpaint Opposed 高光恢复。它对已知线性信号人为剪切两个绿色槽位，
+测量恢复前后剪切通道的误差，并校验未剪切的采样值和 PV1 输出。实片对照使用同一 RAW
+和白平衡，分别打开恢复前后宿主的 PV2 解码图，再用 PV1 全分辨率解码图的 SHA-256
+检查兼容性。Guided Laplacian 用例以未剪切的合成原图为真值，验证全通道剪切区域内
+的线性误差和色偏，并覆盖 RCD 分条边界和整帧缺少引导样本的情况。实片比较先预热两个
+宿主，再在同一设备上按基线、候选顺序交错重解码四轮。全分辨率 PV1 解码图与 PV1 预览、
+打样、TIFF16 像素分别核对。
+
+色度降噪用例在双色 Bayer 图注入确定性色噪，针对未加噪声的原图测量色度均方误差，
+并核对线性亮度、传感器边界和旋转后的分条。真实 RAW 的无胶片 RGBA8 解码图使用相同的
+裁剪区，按基线的相邻亮度差选取像素对，比较两版的相邻色度差 RMS。
+
+去紫边用例在明暗边缘加入窄紫边，并同时保留平坦的紫色块和中性明暗边缘。验证
+紫边残差下降、线性亮度一致、紫色块和中性边缘逐像素一致。真实 RAW 以已通过验收的
+色度降噪宿主为基线，比较同一逆光裁剪区的亮像素正向洋红偏差。
+
+
 ### WP-3C 蒙版叠加（`O`）
 
 `mask_preview` 是只读视图调用：给定会话与单个蒙版，返回 `width * height` 字节的 UNORM8 覆盖率，不含任何调色。引擎侧用例 `spk_host_local_adjust` 校验覆盖率与调色权重同源（径向中心 255 / 角落 0、线性两端饱和、笔刷笔画内外、主体蒙版中心和四角、invert 为互补、换分辨率后平台区一致），并断言改变 `exposure` 不改变一个字节。
@@ -208,6 +306,37 @@ node desktop/scripts/layer2-vulkan-check.mjs --host build\wp3d-spike\engine\host
 cd desktop && npx playwright test tests/e2e/hsl-mixer.spec.ts
 ```
 
+### WP-3D Layer 2 白平衡吸管（TAT）
+
+点画布取「调色前」的线性印相像素，按 Layer 2 的 WB 模型反解 temperature/tint。宿主走 `sample_linear_print`（读缓存的 live 线性印相，冷路径按需显影一次）。
+
+```powershell
+py -3 engine/tests/host_linear_sample.py --host build\windows\engine\host\clearroll-host.exe --resources build\windows\engine\resources
+cd desktop && npx vitest run src/shared/neutralPicker.test.ts
+cd desktop && npx playwright test tests/e2e/layer2-neutral.spec.ts
+```
+
+判据：暖光灰卡印相 `[0.228979, 0.213214, 0.207080]` 反解得 temperature −28 / tint −17，写入后再渲染，该面极差/均值从 **18.605% 降到 0.177%**（8-bit 码 8.486% → 0.082%）；卡片外 16391 像素亮度最大差 **0.737 码**、>1 码 **0 个**；写入是绝对值（先拨 −40/−12 再点同一张卡，after 帧 sha256 相同）；精确中性样本解出 0/0；46 MP 帧上冷启动 124.9 ms、热 0.6–0.7 ms。
+### WP-3D 参数化曲线（四区滑块）
+
+四个区域滑块（高光/亮部/暗部/阴影，-100..100）不新增像素路径：它们只按确定性公式生成亮度曲线控制点，写进既有的 `curves.luma.points`，宿主与着色器因此无需改动，导出与预览天然一致。`curves.parametric` 是客户端记录，宿主只读 points；非零 parametric 在 decode 与 agent patch 时重算 points，全零视为手动曲线、绝不重算，手拖 luma 点会清掉 parametric。
+
+```powershell
+cd desktop && npx vitest run src/shared/parametric.test.ts src/panels/rail/grade/ParametricCurveSection.test.tsx
+cd desktop && npx playwright test tests/e2e/parametric-curve.spec.ts
+```
+
+判据：全零返回两点恒等曲线（与 `CURVE_IDENTITY` 逐点相同）；625 组滑块组合、159,744 个采样点单调断点 0、端点精确、`max|y−x| = 0.25 + 舍入`；`highlights=+60` 在 x=0.25/0.5/0.75 得 0.259375/0.5375/0.834375；真实宿主用同一份 points 导出时，与前端曲线表预测的最大差 2 码、均值 0.906 码（216 列 ≤1 码），identity 两次导出逐字节相同。
+### WP-3D 平衡滑块（三向色轮）
+
+平衡滑块是渲染参数：`settings[56] = colorBalance.balance / 100`（`-1..1`），把 `tonePosition` 的灰区划分整体平移 `balance * 0.35`，`balance == 0` 时走三元短路，与滑块引入前逐位一致。
+
+```powershell
+ctest --test-dir build/windows -R "spk_vulkan_color_balance" --output-on-failure
+node desktop/scripts/layer2-vulkan-check.mjs --host <spike host> --shaders <layer2-spike>
+```
+
+判据：`balance = 0` 与滑块前内核**逐字节相同**（键缺失、无 balance、显式 0 三种写法均同）；`+100` 时暗部变化 528 码 / 亮部 91 码（5.8 倍），`-100` 反向 860 / 2443；探针夹具 `balance 0/+100/-100` 在 Vulkan 1.0 与 1.2 上差 `< 1e-4` 且非空转（+100 vs 0 = 26610.8 码）。
 判据：全零混色器必须与关闭状态**逐字节相同**（GPU A/B 49152 B 两次均等，且与改造前内核一致）；真中性灰在 8 段 × hue/sat/lum × ±100 共 48 组推力下逐位不变；绿段 sat=-100 时橙块与蓝块 0/768，橙段 hue=+50 时绿块与蓝块 0/768；命中块按数千码变化。混色器对 chroma ≤ 0.01 的像素直接短路、0.01–0.02 渐入——片基与配方把最暗几级真的染到 0.0109–0.0204 时，它们算彩色，会响应 yellow/green/cyan，这是设计而不是泄漏。
 ### WP-3E 光学加光/减淡（`OpticalDodgeBurnNode`）
 

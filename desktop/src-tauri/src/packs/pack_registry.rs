@@ -112,12 +112,21 @@ pub(super) fn read_index(root: &Path) -> Result<Value, String> {
 }
 
 fn read_installed_manifest(root: &Path, id: &str, version: &str) -> Result<Value, String> {
+    read_manifest(root, id, version, None)
+}
+
+pub(super) fn read_manifest(
+    root: &Path, id: &str, version: &str, expected_sha: Option<&str>,
+) -> Result<Value, String> {
     if !valid_id(id) || !valid_version(version) { return Err("invalid installed pack reference".into()); }
     let path = root.join(id).join(version).join("manifest.json");
     let mut bytes = Vec::new();
     fs::File::open(&path).map_err(|e| format!("{id} {version}: {e}"))?.take(MAX_MANIFEST + 1)
         .read_to_end(&mut bytes).map_err(|e| format!("{id} {version}: {e}"))?;
     if bytes.len() as u64 > MAX_MANIFEST { return Err(format!("{id} {version}: manifest too large")); }
+    if expected_sha.is_some_and(|sha| sha != super::pack_install::sha256_hex(&bytes)) {
+        return Err(format!("{id}@{version}: manifest hash mismatch"));
+    }
     let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| format!("{id} {version}: {e}"))?;
     if text(&manifest, "id") != Some(id) || text(&manifest, "version") != Some(version) {
         return Err(format!("{id} {version}: manifest identity does not match installed pack"));

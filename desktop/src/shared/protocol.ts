@@ -407,7 +407,7 @@ export interface LinearViewPlanResult {
   width: number;
   height: number;
   generation: number;
-  geometry: Array<{ width: number; height: number; turns: number; flips: number; parameters: number[] }>;
+  geometry: Array<{ width: number; height: number; turns: number; flips: number; parameters: number[]; resize_filter?: 'mitchell' }>;
   transform: {
     target_cctf_mode: 0;
     target_color_space: 'sRGB' | 'Display P3';
@@ -428,14 +428,29 @@ export interface LinearViewPlanResult {
   mask_bytes: number;
 }
 
+/**
+ * One small patch of the live-tier PV2 linear print (`sample_linear_print`),
+ * read back before Layer 2 and before the display transform — the values the
+ * grade's white-balance step multiplies first (HOST-PROTOCOL.md §3).
+ */
+export interface SampleLinearPrintResult {
+  /** Linear ProPhoto RGB, signed and unclamped (out-of-gamut samples are valid). */
+  rgb: [number, number, number];
+  /** The print's own dimensions, not the source's. */
+  width: number;
+  height: number;
+  /** The patch radius in print pixels (0 = one pixel, 8 = 17×17). */
+  radius: number;
+}
+
 /** File-resolution processing and selected-depth quantisation precede the
  * GPU proof downsample. The payload contains only display-ready RGBA8. */
 export interface RenderProofResult {
-  encoding?: 'cineon';
+  encoding?: 'cineon' | 'linear';
   image: ImageInfo;
   generation: number;
   file_width: number; file_height: number;
-  color_space: string; bit_depth: 8 | 16;
+  color_space: string; bit_depth: 8 | 12 | 16 | 32;
   compression_simulated: false;
   print_cached: boolean;
   stats: ProofStats;

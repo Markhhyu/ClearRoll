@@ -1,6 +1,7 @@
 # clearroll-host: the engine as a child process (desktop/HOST-PROTOCOL.md).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Codecs.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/InputCodecs.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/JpegXL.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LensCorrection.cmake")
 add_library(spk_host_ai STATIC
     ai/ort_session.cpp
@@ -61,7 +62,7 @@ target_include_directories(clearroll-host PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../src"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
-target_link_libraries(clearroll-host PRIVATE spk_host_ai spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_input_codecs spk_lens)
+target_link_libraries(clearroll-host PRIVATE spk_host_ai spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_codec_webpmux spk_codec_avif spk_codec_jxl spk_input_codecs spk_lens)
 
 set(SPEKTRALAB_LAYER2_SPIKE_COMPILER "" CACHE FILEPATH "Opt-in slangc executable for the WP-2C host probe")
 if(SPEKTRALAB_LAYER2_SPIKE_COMPILER)
@@ -126,7 +127,7 @@ endif()
 if(BUILD_TESTING)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
-        foreach(workflow source proof cineon film_edge pair no_film no_film_upstream exposure_hold cube_delivery retouch_cache vk_cache process_version pv2 linear_print view_tier_cache mask_preview)
+        foreach(workflow source bayer_rcd proof cineon film_edge pair no_film no_film_upstream exposure_hold cube_delivery retouch_cache vk_cache process_version pv2 linear_print view_tier_cache mask_preview view_resample)
             add_test(NAME spk_host_${workflow}_workflow COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../tests/host_${workflow}.py"
                 --host "$<TARGET_FILE:clearroll-host>" --resources "${CMAKE_CURRENT_BINARY_DIR}/../resources")
@@ -316,7 +317,7 @@ if(BUILD_TESTING)
     target_compile_features(spk_host_codecs PRIVATE cxx_std_20)
     target_include_directories(spk_host_codecs PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src" "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
-    target_link_libraries(spk_host_codecs PRIVATE spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_input_codecs spk_lens)
+    target_link_libraries(spk_host_codecs PRIVATE spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_codec_webpmux spk_codec_avif spk_codec_jxl spk_input_codecs spk_lens)
     if(WIN32)
         target_link_libraries(spk_host_codecs PRIVATE shell32)
     endif()

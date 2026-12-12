@@ -34,6 +34,7 @@ import type { ProofStats, TargetColorSpace } from '@shared/protocol';
 import type { CanvasSurround, ThemeId } from '@shared/theme';
 import { hasUnsupportedProcessVersion, legacyProcessVersions, sidecarProcessVersion, type DecodeSettings, type Sidecar } from '@shared/sidecar';
 import { computeHistogram, histogramStats } from '../canvas/histogram-core';
+import { displayDrawSnapshot } from '../image/displayProfile';
 import { getCurrentHistogram, getCurrentOutput } from '../canvas/output';
 import { runBatch } from '../export/batchRunner';
 import { instantCaptionSettings } from '../export/captionSettings';
@@ -55,7 +56,7 @@ import {
 } from '../export/recipes';
 import { host } from '../host/client';
 import { renderRequestCount } from '../host/tauriTransport';
-import { sampleNextLinearCommit } from '../state/session';
+import { measureLinearHighlights, sampleNextLinearCommit } from '../state/session';
 import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
 import { platform, type TestBridgeLogs } from '../platform';
 import { packPort, type InstalledPack } from '../ports/packs';
@@ -174,6 +175,7 @@ export interface ClearRollTestStateSnapshot {
   selection: string | null;
   frameCount: number;
   frameKind: string | null;
+  hdrPreviewActive: boolean;
   nativeSize: { width: number; height: number } | null;
   engineSession: string | null;
   imageVersion: number;
@@ -303,6 +305,7 @@ export interface ClearRollTestStateSnapshot {
   settings: {
     theme: ThemeId;
     canvasSurround: CanvasSurround;
+    hdrPreview: boolean;
   };
   status: string;
   lastError: string | null;
@@ -352,7 +355,9 @@ export interface ClearRollTestBridge {
   };
   getState(): ClearRollTestStateSnapshot;
   getFullSidecar(): Sidecar;
+  displayDraw: typeof displayDrawSnapshot;
   linearViewportState(): Pick<TelemetrySnapshot, 'linearPreview' | 'linearDrawCount' | 'recentLinearDraws' | 'staleDrops'> & { renderRequests: number };
+  measureLinearHighlights: typeof measureLinearHighlights;
   captureLinearViewport(): void;
   compareLinearViewport(): Promise<{ width: number; height: number; maxCodeDelta: number; meanCodeDelta: number; maxByteDelta: number; changedChannels: number }>;
   getTelemetry(): Promise<{
@@ -546,6 +551,7 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     selection: s.selection,
     frameCount: s.frames.length,
     frameKind: s.frameKind,
+    hdrPreviewActive: s.hdrPreviewActive,
     nativeSize: s.nativeSize,
     engineSession: s.engineSession,
     imageVersion: s.imageVersion,
@@ -681,6 +687,7 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     settings: {
       theme: st.theme,
       canvasSurround: st.canvasSurround,
+      hdrPreview: st.hdrPreview,
     },
     status: s.status,
     lastError: s.lastError,
@@ -791,11 +798,13 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       platform: platform().kind,
     },
     getState: buildStateSnapshot,
+    displayDraw: displayDrawSnapshot,
     getFullSidecar: () => structuredClone(sessionStore.getState().sidecar),
     linearViewportState() {
       const { linearPreview, linearDrawCount, recentLinearDraws, staleDrops } = getTelemetrySnapshot();
       return { linearPreview, linearDrawCount, recentLinearDraws, staleDrops, renderRequests: renderRequestCount() };
     },
+    measureLinearHighlights,
     captureLinearViewport() {
       sampleNextLinearCommit((sample) => { linearSample = sample; });
     },
@@ -1034,7 +1043,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       return exportFrame(recipe, item.frame, s.catalog, s.hello?.methods, {
         tiffOptions: s.hello?.tiff_options,
         outputFormats: s.hello?.output_formats,
-        frameOptions: s.hello?.frame_options,
+        frameOptions: s.hello?.frame_options, processVersions: s.hello?.process_versions,
       });
     },
     async exportBatch(opts) {
@@ -1116,7 +1125,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
               targets,
               tiffOptions: s.hello?.tiff_options,
               outputFormats: s.hello?.output_formats,
-              frameOptions: s.hello?.frame_options,
+              frameOptions: s.hello?.frame_options, processVersions: s.hello?.process_versions,
             });
             return {
               path: item.frame.path,
@@ -1176,7 +1185,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       for (const item of prepared) {
         if ('error' in item) continue;
         const proof = await renderProof(recipe, item.frame, s.catalog, s.hello?.methods, 'srgb', 900, 1, {
-          frameOptions: s.hello?.frame_options,
+          frameOptions: s.hello?.frame_options, processVersions: s.hello?.process_versions,
         });
         if (!proof) continue;
         images.push({

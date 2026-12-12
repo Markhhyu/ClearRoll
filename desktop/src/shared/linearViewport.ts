@@ -11,6 +11,7 @@ export interface LinearPreviewInput extends LinearSize {
     readonly parameters: readonly number[];
     readonly turns: number;
     readonly flips: number;
+    readonly resize_filter?: 'mitchell';
   }>;
   readonly local?: {
     readonly count: number;

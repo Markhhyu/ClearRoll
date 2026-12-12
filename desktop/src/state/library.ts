@@ -49,8 +49,9 @@ import { settingsStore } from './settings';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
 import { decodeXmp, encodeXmp } from '@shared/xmp';
-import { applyClip, DEFAULT_CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
-import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar, type Sidecar } from '@shared/sidecar';
+import { DEFAULT_CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
+import { canSyncRecipe, encodeLibrarySync } from '@shared/librarySync';
+import { decodeSidecar, legacyProcessVersions, newSidecar, type Sidecar } from '@shared/sidecar';
 import { t } from '../i18n';
 
 /** Long edge of the preview thumbnails the grid shows. */
@@ -880,7 +881,7 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
     const settings = decodeSidecar(rawSource);
     const hostState = await hostPort().state().catch(() => null);
     const versions = (hostState?.phase === 'ready' ? hostState.hello.process_versions : undefined) ?? legacyProcessVersions;
-    if (!canSaveSidecar(settings, versions)) {
+    if (!canSyncRecipe(settings, versions)) {
       set({ error: t('library.cannotSyncSettingsFromAnUnsupportedSidecar') });
       return;
     }
@@ -889,20 +890,12 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
       try {
         const raw = await platform().sidecarLoad(path);
         const target = raw ? decodeSidecar(raw) : newSidecar();
-        if (!canSaveSidecar(target, versions)) {
+        if (!canSyncRecipe(target, versions)) {
           failed.push(`${baseName(path)} (${t('library.unsupportedSidecarOrProcessVersion')})`);
           set({ busy: progress(index + 1) });
           continue;
         }
-        const next = applyClip(clip, target);
-        const encoded = encodeSidecar({ ...next, state: next.state === 'processed' ? 'stale' : next.state });
-        // Preserve the target's revision and photograph-specific fields as read,
-        // including local data that an older desktop cannot decode or re-encode.
-        const sidecar = { ...(raw ? target.raw : encoded) };
-        for (const key of ['params', 'decode', 'adjustments', 'packs', 'placementNeedsFit', 'state'] as const) {
-          if (Object.hasOwn(encoded, key)) sidecar[key] = encoded[key];
-          else delete sidecar[key];
-        }
+        const sidecar = encodeLibrarySync(clip, target);
         await platform().sidecarSave(path, sidecar);
         saved.set(path, recipeFilm(decodeSidecar(sidecar)));
       } catch (error) {

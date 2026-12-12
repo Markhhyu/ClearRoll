@@ -75,7 +75,7 @@ def exercise(host, directory):
     assert "render_proof" in hello["methods"]
     spaces = ["sRGB", "display-p3", "prophoto", "adobe-rgb", "rec2020"]
     assert hello["export_spaces"] == spaces
-    assert "png16" in hello["output_formats"]
+    assert {"png16", "webp", "avif", "jxl", "exr"} <= set(hello["output_formats"])
     params = {"auto_exposure": False, "grain_active": False, "halation_active": False, "glare_active": False}
     opened, _ = good(host, "open", {"path": str(source), "params": params})
     sid = opened["session"]
@@ -129,6 +129,48 @@ def exercise(host, directory):
         "width": written["width"], "height": written["height"], "source_path": str(source)}, rgba)
     assert not payload and reply["exif_copied"]
     assert png_chunks(written_path)[b"IDAT"] == png[b"IDAT"]
+    webp_path = directory / "srgb-lossless.webp"
+    webp_options = {**base, "color_space": "sRGB", "format": "webp", "path": str(webp_path)}
+    webp_result, payload = good(host, "export_frame", webp_options)
+    assert not payload
+    webp_proof, pixels = good(host, "render_proof", webp_options)
+    reference, rgb8 = good(host, "render_proof", {**webp_options, "format": "tiff8"})
+    assert webp_proof["bit_depth"] == 8 and pixels == rgb8
+    assert (webp_result["width"], webp_result["height"]) == (reference["file_width"], reference["file_height"])
+    webp = webp_path.read_bytes()
+    assert webp[:4] == b"RIFF" and webp[8:12] == b"WEBP"
+    chunks = {}
+    offset = 12
+    while offset < len(webp):
+        label, length = struct.unpack_from("<4sI", webp, offset)
+        chunks[label] = webp[offset + 8:offset + 8 + length]
+        offset += 8 + length + (length & 1)
+    assert offset == len(webp) and all(chunks[label] for label in (b"ICCP", b"EXIF", b"VP8L"))
+    avif_path = directory / "p3-lossless.avif"
+    avif = {**base, "color_space": "display-p3", "format": "avif", "path": str(avif_path)}
+    avif_result, _ = good(host, "export_frame", avif)
+    avif_proof, avif_pixels = good(host, "render_proof", avif)
+    assert avif_proof["bit_depth"] == 12 and not avif_proof["compression_simulated"]
+    assert avif_path.read_bytes()[4:12] == b"ftypavif"
+    assert avif_proof["image"]["width"] == avif_result["width"] and avif_proof["image"]["height"] == avif_result["height"]
+    assert len(avif_pixels) == avif_result["width"] * avif_result["height"] * 4
+    jxl_path = directory / "16bit-lossless.jxl"
+    jxl = {**png_options, "format": "jxl", "path": str(jxl_path)}
+    good(host, "export_frame", jxl)
+    jxl_proof, jxl_pixels = good(host, "render_proof", jxl)
+    assert jxl_proof["bit_depth"] == 16 and jxl_pixels == png_proof
+    assert jxl_path.read_bytes()[:12] == b"\0\0\0\x0cJXL \r\n\x87\n"
+    exr_path = directory / "linear.exr"
+    exr = {**base, "color_space": "sRGB", "format": "exr", "path": str(exr_path)}
+    exr_result, _ = good(host, "export_frame", exr)
+    exr_proof, pixels = good(host, "render_proof", exr)
+    assert exr_result["encoding"] == "linear" and exr_proof["encoding"] == "linear"
+    assert exr_proof["bit_depth"] == 32 and exr_proof["stats"]["clipped_fraction"] == 0
+    assert exr_path.read_bytes()[:4] == bytes.fromhex("762f3101") and len(pixels) == exr_result["width"] * exr_result["height"] * 4
+    legacy = directory / "linear-from-rgba16.exr"
+    receipt, _ = good(host, "write_image", {**exr, "path": str(legacy), "color_space": "display-p3",
+        "width": written["width"], "height": written["height"]}, rgba)
+    assert receipt["encoding"] == "linear" and legacy.read_bytes()[:4] == bytes.fromhex("762f3101")
     _, after = good(host, "render_view", view)
     assert before == after, "proof/export changed editor film result"
     for bad in ({"proof_long_edge": 0}, {"proof_long_edge": 1.5}, {"proof_long_edge": 4097},
@@ -235,6 +277,49 @@ def exercise(host, directory):
           "instant card borders, cancellation, validation and private-session cleanup passed", flush=True)
 
 
+def exercise_look(serial, pipeline, directory):
+    source = directory / "look.png"
+    write_png(str(source), 96, 64)
+    opened, _ = good(serial, "open", {"path": str(source), "process_version": 2})
+    base = {"process_version": 2, "no_film": True, "session": opened["session"],
+            "display": "srgb", "color_space": "srgb"}
+    lut = {"size": 17, "input": "linear", "output": "linear",
+           "domainMin": [0, 0, 0], "domainMax": [1, 1, 1], "strength": 37}
+    rgb = struct.pack("<fff", 0.25, 0.18, 0.1) * 17**3
+    _, before = good(serial, "render_view", base)
+    frames = []
+    for strength in (37, 100):
+        active = {**base, "look_lut": {**lut, "strength": strength}}
+        _, preview = good(serial, "render_view", active, rgb)
+        _, proof = good(serial, "render_proof", {**active, "format": "tiff8", "proof_long_edge": 96}, rgb)
+        assert len(preview) == len(proof) == 96 * 64 * 4
+        assert preview != before and preview not in frames
+        frames.append(preview)
+        assert max(abs(a - b) for a, b in zip(preview, proof)) <= 1
+        shown = bytes(value for index, value in enumerate(proof) if index % 4 != 3)
+        outputs = []
+        for mode, host in (("serial", serial), ("pipeline", pipeline)):
+            target = directory / f"look-{mode}-{strength}.tif"
+            request = {**active, "format": "tiff8", "path": str(target), "source_path": str(source)}
+            del request["session"]
+            good(host, "export_frame", request, rgb)
+            outputs.append(tiff_pixels(target))
+        assert outputs[0] == outputs[1] and len(outputs[0]) == len(shown)
+        assert max(abs(a - b) for a, b in zip(outputs[0], shown)) <= 1
+    for descriptor, payload in ((lut, rgb[:-1]), (lut, rgb + b"0"), ({**lut, "size": 17.5}, rgb),
+                                ({**lut, "domainMax": [1, 0, 1]}, rgb), ({**lut, "strength": 101}, rgb),
+                                ({**lut, "input": "cineon"}, rgb), (lut, struct.pack("<f", float("nan")) + rgb[4:])):
+        header, _ = serial.call("render_view", {**base, "look_lut": descriptor}, payload)
+        assert not header["ok"] and header["error"]["code"] == "bad_request", header
+    for invalid in (base, {**base, "process_version": 1, "look_lut": lut}):
+        header, _ = serial.call("render_view", invalid, rgb)
+        assert not header["ok"] and header["error"]["code"] == "bad_request", header
+    _, restored = good(serial, "render_view", base)
+    assert restored == before, "a look leaked into the next request"
+    good(serial, "close", {"session": opened["session"]})
+    print("proof host: PV2 LUT preview, proof, serial/pipeline TIFF and rejection cases passed", flush=True)
+
+
 def exercise_export_pipeline(serial, pipeline, directory):
     source = directory / "pipeline-source.png"
     write_png(str(source), 97, 63)
@@ -283,6 +368,7 @@ def main():
                     pipeline = Host([args.host, "--resources", args.resources, "--pipeline"])
                     try:
                         exercise_export_pipeline(host, pipeline, Path(directory))
+                        exercise_look(host, pipeline, Path(directory))
                     finally:
                         if pipeline.p.poll() is None:
                             try:

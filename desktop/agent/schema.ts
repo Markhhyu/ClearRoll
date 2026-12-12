@@ -1,6 +1,7 @@
 // User-facing edit schema, pinned to FilmParams, Adjustments (incl. local masks),
 // Geometry, DecodeSettings, and Sidecar display flags (`noFilm`, `border`).
 // Values outside UI/engine ranges are refused, never silently clamped.
+import { HSL_BANDS, HSL_RANGE } from '../src/shared/adjustments';
 import {
   DODGE_BURN_EV_RANGE,
   DODGE_BURN_MAX_LAYERS,
@@ -63,6 +64,7 @@ export interface Field {
   max?: number;
   enum?: readonly string[];
   intEnum?: readonly number[];
+  bands?: readonly string[];
   readOnly?: string;
   doc: string;
 }
@@ -79,11 +81,6 @@ export function document(s: Sidecar): Document {
 }
 
 const READ_ONLY_DOCS: Record<string, string> = {
-  // WP-3D's 8-band HSL mixer: the Darkroom panel owns these until the agent
-  // surface grows an array-of-bands field type.
-  'adjustments.hsl.hue': 'WP-3D mixer: the Darkroom panel owns it until the agent surface follows.',
-  'adjustments.hsl.sat': 'WP-3D mixer: the Darkroom panel owns it until the agent surface follows.',
-  'adjustments.hsl.lum': 'WP-3D mixer: the Darkroom panel owns it until the agent surface follows.',
   'params.filmFormatMM': 'Derived by frame size and crop.',
   'params.decodeCurveText': 'Derived from params.decodeCurve control points.',
   'params.placementIsRight': 'Internal half-frame pair placement side.',
@@ -230,11 +227,31 @@ export function fields(catalog: StockCatalog): Field[] {
 
   bools('adjustments', 'enabled');
   numbers('adjustments', LAYER2_RANGES);
+  for (const [key, label] of Object.entries({ hue: 'Hue', sat: 'Saturation', lum: 'Luminance' })) {
+    const path = `adjustments.hsl.${key}`;
+    out.set(path, {
+      path, type: 'hsl_bands', bands: HSL_BANDS, min: -HSL_RANGE, max: HSL_RANGE,
+      doc: `${label} mixer. Replace all ${HSL_BANDS.length} values in order (${HSL_BANDS.join(', ')}). Zero is neutral.`,
+    });
+  }
   numbers('adjustments.vignette', { amount: [-100, 100], midpoint: [0, 100] });
   for (const c of ['rgb', 'luma', 'red', 'green', 'blue']) add(`adjustments.curves.${c}.points`, 'points');
+  // WP-3D parametric curve: four -100..100 zone sliders. The desktop tone panel
+  // writes them together with the `curves.luma.points` they derive; a patch may
+  // also set a non-zero slider on its own, because decode/agent merge re-derive
+  // the luma points from it. The host never reads `parametric` — it is the
+  // slider record, not a second pixel path.
+  for (const key of ['highlights', 'lights', 'darks', 'shadows']) {
+    const path = `adjustments.curves.parametric.${key}`;
+    add(path, 'number', [-100, 100]);
+    out.get(path)!.doc = 'Parametric tone slider -100..100. A non-zero record re-derives curves.luma.points; all zeros keeps the stored curve.';
+  }
   for (const z of ['master', 'shadows', 'midtones', 'highlights']) {
     numbers(`adjustments.colorBalance.${z}`, { hue: [0, 360], saturation: [0, 1], luminance: [-1, 1] });
   }
+  // WP-3D balance: a sibling of the four zones, so it is added beside that
+  // loop instead of inside it (the loop's entries are zone-shaped).
+  add('adjustments.colorBalance.balance', 'number', [-100, 100]);
   add('adjustments.local', 'local_masks');
   add('adjustments.dodgeBurn', 'dodge_burn_layers');
 
@@ -488,7 +505,11 @@ export function validate(patch: unknown, catalog: StockCatalog): string[] {
       return;
     }
     if (f.readOnly) throw new Refused(`${path} is read-only: ${f.readOnly}`);
-    if (f.type === 'points') {
+    if (f.type === 'hsl_bands') {
+      const count = f.bands!.length;
+      if (!Array.isArray(v) || v.length !== count) throw new Refused(`${path} must contain exactly ${count} numbers.`);
+      for (let i = 0; i < count; i++) validateNumberIn(v[i], `${path}[${i}]`, f.min!, f.max!);
+    } else if (f.type === 'points') {
       validatePoints(v, path);
     } else if (f.type === 'local_masks') {
       validateLocalMasks(v, path);

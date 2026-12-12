@@ -916,6 +916,20 @@ impl HostManager {
             && self.client.app().is_some_and(|app| crate::diagnostics::configuration(app).export_job_log);
         let snapshot = if job { Some(params.clone()) } else { None };
         let started = Instant::now();
+        let (params, payload) = if params.get("look_lut").is_some() {
+            let app = self.client.app().cloned()
+                .ok_or_else(|| HostError::new("bad_request", "look_lut requires the desktop pack registry"))?;
+            let name = method.to_owned();
+            tauri::async_runtime::spawn_blocking(move || {
+                let mut params = params;
+                let root = crate::packs::packs_root(&app)?;
+                let rgb = crate::packs::render_lut(&root, &name, &mut params, &payload)?;
+                Ok::<_, String>((params, rgb))
+            }).await.map_err(|e| HostError::new("internal", e.to_string()))?
+                .map_err(|e| HostError::new("bad_request", e))?
+        } else {
+            (params, payload)
+        };
         let reply = self.request_inner(method, params, payload, timeout, lease.clone()).await;
         if let (Some(snapshot), Ok((header, _))) = (snapshot, &reply) {
             if header["ok"] == json!(true) {

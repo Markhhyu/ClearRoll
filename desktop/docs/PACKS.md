@@ -7,7 +7,7 @@
 > 5. 安装是事务：校验 → 暂存 → 原子切换 → 写索引；失败回滚，旧版本继续可用，索引是唯一的提交点。
 > 6. 安装位置 `%AppData%\app.spektralab.desktop\Packs\<id>\<version>\`，本地索引是同目录的 index.json。
 > 7. 缺包时提示并保留原编辑，绝不静默换成别的 profile；sidecar 记录 pack id + version。
-> 8. 未配置可信仓库的构建仍可从本地 ZIP 安装。LUT 只安装和列出，尚未进入渲染链。
+> 8. 未配置可信仓库的构建仍可从本地 ZIP 安装。来自已验签仓库的 LUT 可按精确版本读取。PV2 可在调色面板选择风格 LUT 和强度。预览、打样、导出与重新打开使用同一版本。
 
 ## 0. Status
 
@@ -70,7 +70,7 @@ and separate test IDs so they do not conflict with the 2.x fixtures.
 | N3 | writing the user's originals | packs touch `%AppData%` only; the app already writes nothing into a photo folder except the export the user chose. |
 | N4 | choosing for the user | a pack never selects a film for a frame and is never applied implicitly. |
 | N5 | per-pack keys or PKI | a configured repository signs the index as a whole; each ZIP is pinned to the size and SHA-256 covered by that signature. An unsigned catalogue is not a trusted repository. |
-| N6 | new rendering stages | a LUT is installed, validated and listed, but not applied (Q4). Raster borders, token expansion and shipping new fonts in a watermark pack are out of scope. |
+| N6 | new rendering stages | PV2 look LUTs are covered by §3.2. Raster borders, token expansion and shipping new fonts in a watermark pack are out of scope. |
 | N7 | composition | one pack never patches another's files. A preset that needs a profile declares `requires`, and the app shows the edge. |
 | N8 | sync or accounts | no cloud, no pack telemetry, no per-user catalogue. |
 
@@ -83,7 +83,7 @@ per artefact instead of per bundle.
 | kind | payload | lands at | consumed by |
 |---|---|---|---|
 | `profile` | one profile JSON in the engine's existing shape | `Packs/<id>/<version>/files/<stock>.json` | the engine's profile loader |
-| `lut` | one `.cube` + `lut.json` descriptor | `files/` | nothing yet, see 3.2 |
+| `lut` | one `.cube` + `lut.json` descriptor | `files/` | PV2 look and strength, see 3.2 |
 | `preset` | `preset.json`, an edit or an export recipe | `files/` | the film panel / the export dialog |
 | `border` | `border.json`, a paper style, plus optional `preview.png` | `files/` | the instant-paper picker |
 | `watermark-template` | `watermark.json` | `files/` | the export dialog's watermark |
@@ -136,20 +136,86 @@ or 65; a 1D table is refused), plus `files/lut.json`:
 `input` and `output` are required and take one of `srgb`, `display-p3`,
 `prophoto`, `linear`, `cineon`, `log3` (decided 2026-12-02). A `.cube` carries
 no encoding and a look LUT applied in the wrong space is a plausible wrong
-picture, so a descriptor outside the enum is refused at install. Where a look
-LUT sits in the render pipeline is deferred until a consumer exists; v1 only
-installs, validates and lists (below).
+picture, so a descriptor outside the enum is refused at install. Samples must fit finite float32,
+including negative and above-white values. Every descriptor interval must
+remain increasing after float32 conversion. Optional CUBE `DOMAIN_MIN` and
+`DOMAIN_MAX` headers may each occur once and must agree with the descriptor.
+A conflict rolls back installation before publishing a version.
 
-**Why a descriptor at all.** A `.cube` carries no colour-space metadata. The
-one LUT the engine ships encodes it in the file name
-(`DI/SpektraLab DI view, Cineon to ProPhoto RGB.cube`), which is not a
-mechanism a third party can rely on.
+**Reading a table.** The desktop port `packPort().lut({ id, version })`
+calls the Tauri command `pack_lut`. Pass an exact version from the installed
+registry, including a retained version if a photo pins one. The reader accepts
+repository installations only. Local ZIPs remain installable and visible.
+A missing version, disabled pack, unavailable dependency or failed integrity
+check rejects the call. No fallback to the active version occurs.
 
-**Consuming surface: none for user LUTs today.** The engine reads exactly that
-one file, from a hard-coded path (`engine/src/pipeline/engine.cpp:1728`), and
-`debug.lut_mode` is the DI view, not a general look stage. v1 therefore
-*installs, validates and lists* LUT packs and does not claim they can be
-applied. Saying otherwise here would make the spec the source of a bug.
+The installer verifies the Ed25519 index and checks the archive against its
+signed size and digest. Offline reads trust the committed local registry,
+check the manifest against its recorded SHA-256, then verify the exact bytes
+of both files before parsing. This detects changed payloads with an intact
+registry. It does not authenticate a replaced registry.
+
+The response uses the standard binary framing from `src/shared/framing.ts`.
+The header contains `id`, `version`, `title`, `input`, `output`, `domainMin`,
+`domainMax` and `size` (the edge length). The payload holds exactly
+`3 * size ** 3` little-endian float32 samples in CUBE order, RGB interleaved,
+red index fastest. The port returns these as `rgb: Float32Array`. Resolve
+on selection or reopen, outside the per-frame path. The reader does not
+convert colour spaces or apply a look. The existing DI view is unchanged.
+
+**PV2 renderer contract.** Pass the resolved table to
+`LinearPreview.create(device, input, table)` and the strength in percent to
+`encode(encoder, adjustments, strength)`. WebGPU uploads the table once per
+preview. Changing strength only updates settings. For native preview, proof and export, pass
+`look_lut: { id, version, strength }` and `process_version: 2` through the
+desktop transport. Rust resolves the pin on a blocking worker at each native
+dispatch and sends the verified samples to the host. The native request owns
+an immutable `spk::view::Lut3DNode` shared with the export stages. The WebGPU
+drag path keeps its table resident. Zero strength bypasses sampling. PV1
+rejects an active look. The editor keeps the pin when switching to PV1 and omits the
+look from PV1 and DI requests.
+
+**Choosing a look.** In Grade → Look LUT, choose an installed repository
+version and set Strength from 0 to 100%. The menu includes retained versions.
+A slider drag uses the WebGPU table when the linear viewport is available.
+Release commits one edit. Choose None to remove the pin. Zero strength keeps
+the version for later use.
+
+The recipe stores `adjustments.lookLut` with `id`, `version` and `strength`.
+The dependency list mirrors the exact ID and version in `packs.lut`. A legacy
+dependency alone has no effect. A missing or disabled version stays visible
+by its original ID and version. Restore that version, select another, clear
+the look or set it to zero before rendering. The display cache is bypassed
+for active looks so it cannot mask a removed pack.
+
+The shared linear shader applies the look after global grading and before
+geometry and local masks. It converts linear ProPhoto into the declared input
+space, clamps coordinates to the CUBE domain, interpolates trilinearly, then
+converts the result from the output space back to linear ProPhoto for mixing.
+Values outside 0–1 survive the mix. Both ends support `linear` (linear ProPhoto),
+`prophoto`, `srgb` and `display-p3`. The renderer rejects `cineon` and `log3`
+because the descriptor does not identify their primaries.
+
+Settings 57–60 hold the normalized mix, edge length, input and output codes
+(0–3 in the order above). Binding 2 keeps the original 1,280 curve floats,
+optionally followed by the two domain triples and the RGB samples. Test the
+native path with `ctest -R spk_vulkan_view` in a Vulkan build. Run
+`node desktop/scripts/layer2-vulkan-check.mjs --help` for the Vulkan 1.0/1.2
+probe options. The live `layer2-spike` suite also compares WebView2.
+
+**Verification.** Run `cargo test --locked --lib lut` from `desktop/src-tauri`
+and `npm exec -- vitest run src/adapters/packs/tauriPacks.test.ts` from
+`desktop`. The signed fixture exercises index verification, installation,
+framing and rejection of modified or missing files. The pin tests cover
+17, 33 and 65, retained versions, disablement and local ZIP rejection.
+Run `npm exec -- vitest run src/shared/lookLut.test.ts src/export/exporter.test.ts`
+from `desktop` to check the recipe, snapshots and frozen proof/export requests.
+
+For a Windows check, install two versions of a repository LUT. Select the
+older one at 37% on a PV2 RAW. Save a TIFF16 and capture the proof. Reopen
+the photo, confirm the original version and strength, and compare the proof
+and decoded TIFF pixels. Drag to 64%, undo and redo once, then switch to PV1
+and back. Clearing the look must survive another reopen.
 
 ### 3.3 `preset`
 
@@ -695,7 +761,7 @@ silently becomes a different one.**
 | what is missing | the frame | the render | the export |
 |---|---|---|---|
 | film or paper profile | opens, all edits intact, the stored stock id stays in the sidecar | the last successful render stays on screen, marked stale; Develop is disabled with the reason | refused, with *install \<name\> \<version\>* in the message |
-| LUT | opens, the LUT slot shows *missing* | unchanged (v1 does not apply LUTs, 3.2) | unaffected |
+| LUT | opens and identifies the unavailable pin | active PV2 look reports an error | active PV2 look blocks delivery until resolved or bypassed |
 | preset | opens; the look it applied is already in the frame's parameters, so the picture is unchanged | unchanged | unaffected |
 | border | opens; the card is absent and a chip names the exact pack version | unchanged | card output (including collage) is refused until the version is restored, explicitly re-linked, or the user explicitly turns the card off for a normal export |
 | watermark template | settings are copied into the recipe when applied | unchanged | the saved recipe remains usable after uninstall |
@@ -981,7 +1047,7 @@ test beside `packs.rs`.
 | Q1 | Signing | a ZIP hash has value only if the index itself is authentic | a configured build pins one Ed25519 public key for a detached index signature; key rotation and production deployment are separate operations |
 | Q2 | How a pack profile reaches the engine | the engine resolves `<resources>/profiles/<stock>.json`; a pack has to arrive some other way | **Decided 2026-12-02:** ordered root list (bundled first, pack second); `film_stock` stays a bare id and the host reports the root. |
 | Q3 | Built-in vs pack id conflict | v1 refuses a pack that shadows a built-in, but an app *update* can add a built-in with an id a pack already uses | the update wins, the pack is displaced to `blocked`, and the pack list says *superseded by the app*, never silent |
-| Q4 | LUT colour space | a `.cube` carries no encodings, so a look LUT cannot be applied safely | **Decided 2026-12-02:** `input`/`output` required from the enum (`srgb`, `display-p3`, `prophoto`, `linear`, `cineon`, `log3`); pipeline placement deferred until a consumer exists. |
+| Q4 | LUT colour space | a `.cube` carries no encodings, so a look LUT cannot be applied safely | **Decided 2026-12-02:** `input`/`output` required from the enum (`srgb`, `display-p3`, `prophoto`, `linear`, `cineon`, `log3`); PV2 placement and supported colour spaces are specified in §3.2. |
 | Q5 | `requires` | v1 shows the edge and refuses to activate; auto-fetching a dependency is a download the user did not ask for | no auto-fetch in v1; revisit together with Q1 |
 | Q6 | raster borders | needs a compositing path in the host and a printable-area rule; v1 borders are styles | defer to v2, after the host takes a border table at all |
 | Q7 | watermark tokens and colour | `{filmStock}` needs a token pass in the exporter, and `WatermarkSettings` has no colour | defer; v1 templates are literal text and placement |

@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <bit>
+#include <cstring>
+
+#include "pipeline/look_lut.hpp"
 
 #include "host_context.hpp"
 #include "rpc_common.hpp"
@@ -14,6 +18,7 @@ spk::view::Request view_request(const HostContext& host, const Json& p, bool exp
     spk::view::Request r;
     r.process_version = host.request_process_version(p, fallback);
     r.tier = exporting ? "full" : optional_string(p, "tier", "live");
+    if (exporting) r.resize_filter = spk::view::ResizeFilter::Lanczos3;
     if (r.tier != "live" && r.tier != "preview" && r.tier != "full")
         throw HostError{"bad_request", "tier must be live, preview or full"};
     if (p.has("adjustments") && !p.at("adjustments").is_object()) throw HostError{"bad_request", "adjustments must be an object"};
@@ -49,6 +54,53 @@ spk::view::Request view_request(const HostContext& host, const Json& p, bool exp
         throw HostError{"bad_request", "unsupported output colour space"};
     r.export_intent = exporting; r.rgba16 = exporting;
     return r;
+}
+
+// The desktop resolves an exact repository pin before dispatch. Only the
+// resolved descriptor and little-endian RGB bytes cross the host boundary.
+void bind_look_lut(spk::view::Request& view, const Json& params,
+                   const std::vector<uint8_t>& payload) {
+    if (!params.has("look_lut")) {
+        if (!payload.empty()) throw HostError{"bad_request", "unexpected image payload"};
+        return;
+    }
+    const auto& meta = params.at("look_lut");
+    const double edge = meta.at("size").as_double();
+    const double strength = meta.at("strength").as_double(-1);
+    if (view.process_version != ProcessVersion::Linear || view.cineon ||
+        !(strength > 0 && strength <= 100) || float(strength) == 0 ||
+        (edge != 17 && edge != 33 && edge != 65))
+        throw HostError{"bad_request", "a resolved LUT requires PV2, a supported size and strength in (0,100]"};
+    const auto n = static_cast<unsigned>(edge);
+    if (payload.size() != 12u * n * n * n)
+        throw HostError{"bad_request", "incorrect LUT payload length"};
+    auto node = std::make_shared<spk::view::Lut3DNode>();
+    node->size = n;
+    node->strength = float(strength);
+    node->input = require_string(meta, "input");
+    node->output = require_string(meta, "output");
+    try {
+        node->encoding(node->input);
+        node->encoding(node->output);
+    } catch (const std::runtime_error& e) {
+        throw HostError{"bad_request", e.what()};
+    }
+    const auto& lo = meta.at("domainMin").items();
+    const auto& hi = meta.at("domainMax").items();
+    if (lo.size() != 3 || hi.size() != 3) throw HostError{"bad_request", "missing LUT domain"};
+    for (size_t i = 0; i < 3; ++i) {
+        node->domain_min[i] = float(lo[i].as_double());
+        node->domain_max[i] = float(hi[i].as_double());
+        const float width = node->domain_max[i] - node->domain_min[i];
+        if (!lo[i].is_number() || !hi[i].is_number() || !std::isfinite(width) || width <= 0)
+            throw HostError{"bad_request", "invalid LUT domain"};
+    }
+    static_assert(sizeof(float) == 4 && std::endian::native == std::endian::little);
+    node->rgb.resize(payload.size() / sizeof(float));
+    std::memcpy(node->rgb.data(), payload.data(), payload.size());
+    if (!std::all_of(node->rgb.begin(), node->rgb.end(), [](float v) { return std::isfinite(v); }))
+        throw HostError{"bad_request", "non-finite LUT sample"};
+    view.look = std::move(node);
 }
 
 Json view_timings(const spk::view::Result& v, double total) {

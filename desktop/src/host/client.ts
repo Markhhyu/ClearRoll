@@ -25,6 +25,7 @@ import type {
   RetouchApplyResult,
   RetouchSyncResult,
   OutputFormat,
+  SampleLinearPrintResult,
   TargetColorSpace,
   Tier,
   WireParams,
@@ -32,7 +33,7 @@ import type {
 import { browserTransport } from './browserShim';
 import { tauriTransport } from './tauriTransport';
 import { HostCallError, inTauri, type Transport } from './transport';
-import { wireAdjustments } from '@shared/adjustments';
+import { gradeRequest } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { LinearPreviewInput } from '@shared/linearViewport';
@@ -162,6 +163,23 @@ export class Host {
   async pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }> {
     return (await this.call<{ temperature_k: number; tint: number }>('pick_neutral', { session, x, y, ...(side ? { side } : {}) }, 30_000)).result;
   }
+  /**
+   * The mean of one small patch of the PV2 linear print, before Layer 2
+   * (`sample_linear_print`). `x`/`y` are normalized whole-source coordinates;
+   * `radius` is a print-pixel radius (0…8, the host defaults to 2 = 5×5).
+   * The host answers `unsupported` for a process version 1 session.
+   */
+  async sampleLinearPrint(session: string, x: number, y: number, radius?: number): Promise<SampleLinearPrintResult> {
+    const r = await this.call<SampleLinearPrintResult>('sample_linear_print',
+      { session, x, y, ...(radius === undefined ? {} : { radius }) }, 30_000);
+    const sample = r.result;
+    if (!sample || !Array.isArray(sample.rgb) || sample.rgb.length !== 3 || !sample.rgb.every(Number.isFinite)
+      || !Number.isSafeInteger(sample.width) || sample.width <= 0
+      || !Number.isSafeInteger(sample.height) || sample.height <= 0
+      || !Number.isInteger(sample.radius) || sample.radius < 0 || sample.radius > 8)
+      throw new HostCallError('sample_linear_print', 'internal', 'invalid linear print sample');
+    return sample;
+  }
   async close(session: string): Promise<void> {
     await this.call('close', { session });
   }
@@ -185,7 +203,7 @@ export class Host {
   }
 
   async prepareLinearPreview(session: string, opts: RenderViewOptions, isCurrent: () => boolean): Promise<LinearPreviewInput> {
-    const params = { ...structuredClone(opts), session, tier: 'live', adjustments: wireAdjustments(opts.adjustments) };
+    const params = { ...structuredClone(opts), session, tier: 'live', ...gradeRequest(opts.adjustments) };
     const print = await this.call<LinearPrintResult>('render_linear_print', params, 180_000);
     const { image } = print.result;
     if (!isCurrent() || print.result.generation !== opts.generation) throw new Error('Superseded linear print');
@@ -243,7 +261,7 @@ export class Host {
       ? 'rgba8'
       : supports16 ? 'rgba16' : 'rgba8';
     const r = await this.call<RenderViewResult>(
-      'render_view', { session, tier, ...snapshot, adjustments: wireAdjustments(snapshot.adjustments), format },
+      'render_view', { session, tier, ...snapshot, ...gradeRequest(snapshot.adjustments, snapshot.process_version), format },
       tier === 'full' ? 900_000 : 180_000,
     );
     if (r.result.generation !== snapshot.generation) throw new HostCallError('render_view', 'internal', 'view generation mismatch');

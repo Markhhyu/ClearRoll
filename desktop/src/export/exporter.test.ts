@@ -54,6 +54,35 @@ beforeEach(() => {
     bytes: 123, timings_ms: { total: 123 } }, payload: new Uint8Array() });
 });
 
+it('delivers the frozen PV2 LUT pin to both proof and export outside the ordinary grade', async () => {
+  const lookLut = { id: 'org.example.look', version: '1.0.0', strength: 37 };
+  const f = frame();
+  f.processVersion = 2;
+  f.adjustments = { ...f.adjustments, lookLut };
+  const control = { processVersions: [1, 2] };
+  await exportFrame(recipe(), f, catalog, ['export_frame'], control);
+  await renderProof(recipe(), f, catalog, ['render_proof'], 'srgb', 512, 1, control);
+  for (const req of [fake.request.mock.calls[0]![1], fake.renderProof.mock.calls[0]![0]]) {
+    expect(req).toMatchObject({ process_version: 2, look_lut: lookLut });
+    expect(req).not.toHaveProperty('adjustments.lookLut');
+  }
+});
+
+it.each([
+  { processVersions: undefined }, { processVersions: [1] }, { processVersions: [] },
+])('rejects PV2 before proof or export on a host reporting $processVersions', async (control) => {
+  const f = { ...frame(), processVersion: 2 };
+  const worker = { request: vi.fn() };
+  expect(await exportFrame(recipe(), f, catalog, ['export_frame'], { ...control, transport: worker }))
+    .toMatchObject({ kind: 'failed', message: expect.stringMatching(/process version/i) });
+  await expect(renderProof(recipe(), f, catalog, ['render_proof'], 'srgb', 512, 1, control))
+    .rejects.toThrow(/process version/i);
+  expect(fake.ensureDir).not.toHaveBeenCalled();
+  expect(fake.pathExists).not.toHaveBeenCalled();
+  expect(worker.request).not.toHaveBeenCalled();
+  expect(fake.renderProof).not.toHaveBeenCalled();
+});
+
 it('refuses an unsupported frozen process version before export touches the destination', async () => {
   const frozen = { ...frame(), processVersion: 99 };
   expect(await exportFrame(recipe(), frozen, catalog, ['export_frame'])).toMatchObject({
@@ -604,6 +633,48 @@ it('requires explicit PNG16 support and keeps export and proof on the same wire 
   fake.renderProof.mockResolvedValue({ proof: { generation: 1 } });
   await renderProof(png, frame(), catalog, ['render_proof'], 'srgb', 512, 1, options);
   expect(fake.renderProof.mock.calls[0]?.[0]).toMatchObject({ format: 'png16' });
+});
+
+it('uses lossless WebP for both export and proof when the host advertises support', async () => {
+  const webp = { ...recipe(), format: 'webp' as const, bitDepth: 8 as const };
+  expect(await exportFrame(webp, frame(), catalog, ['export_frame']))
+    .toMatchObject({ kind: 'failed', message: expect.stringContaining('WebP') });
+  expect(fake.request).not.toHaveBeenCalled();
+  const control = { outputFormats: ['webp'] as const };
+  expect(await exportFrame(webp, frame(), catalog, ['export_frame'], control)).toMatchObject({ kind: 'written' });
+  expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'webp', path: expect.stringMatching(/\.webp$/) });
+  fake.renderProof.mockResolvedValue({ proof: { generation: 1 } });
+  await renderProof(webp, frame(), catalog, ['render_proof'], 'srgb', 512, 1, control);
+  expect(fake.renderProof.mock.calls[0]?.[0]).toMatchObject({ format: 'webp' });
+});
+
+it('requires native AVIF capability and writes the .avif extension', async () => {
+  const avif = { ...recipe(), format: 'avif' as const, bitDepth: 12 as const };
+  const disabled = await exportFrame(avif, frame(), catalog, ['export_frame'], { outputFormats: ['webp'] });
+  expect(disabled).toMatchObject({ kind: 'failed', message: expect.stringContaining('AVIF') });
+  const control = { outputFormats: ['avif'] as const };
+  expect(await exportFrame(avif, frame(), catalog, ['export_frame'], control)).toMatchObject({ kind: 'written' });
+  expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'avif', path: expect.stringMatching(/\.avif$/) });
+});
+
+it('routes lossless 16-bit JPEG XL through the advertised host format', async () => {
+  const jxl = { ...recipe(), format: 'jxl' as const, bitDepth: 16 as const };
+  expect(await exportFrame(jxl, frame(), catalog, ['export_frame']))
+    .toMatchObject({ kind: 'failed', message: expect.stringContaining('JPEG XL') });
+  const control = { outputFormats: ['jxl'] as const };
+  expect(await exportFrame(jxl, frame(), catalog, ['export_frame'], control)).toMatchObject({ kind: 'written' });
+  expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'jxl', path: expect.stringMatching(/\.jxl$/) });
+});
+
+it('exports float OpenEXR with the host capability and a .exr filename', async () => {
+  const exr = { ...recipe(), format: 'exr' as const, bitDepth: 32 as const,
+    watermark: { text: 'Draft', position: 'center' as const, opacity: .5, size: .05 } };
+  expect(await exportFrame(exr, frame(), catalog, ['export_frame']))
+    .toMatchObject({ kind: 'failed', message: expect.stringContaining('OpenEXR') });
+  const control = { outputFormats: ['exr'] as const };
+  expect(await exportFrame(exr, frame(), catalog, ['export_frame'], control)).toMatchObject({ kind: 'written' });
+  expect(fake.request.mock.calls[0]?.[1]).toMatchObject({ format: 'exr', path: expect.stringMatching(/\.exr$/) });
+  expect(fake.request.mock.calls[0]?.[1]?.watermark).toBeUndefined();
 });
 
 it('gates Deflate TIFF independently from LZW and forwards it to export_frame', async () => {

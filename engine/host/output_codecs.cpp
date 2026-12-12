@@ -3,6 +3,7 @@
 #include "output.hpp"
 
 #include <algorithm>
+#include <array>
 #include <csetjmp>
 #include <cstring>
 #include <limits>
@@ -11,6 +12,10 @@
 #include <jpeglib.h>
 #include <jerror.h>
 #include <png.h>
+#include <avif/avif.h>
+#include <jxl/encode.h>
+#include <webp/encode.h>
+#include <webp/mux.h>
 #include "stb_image_write.h"
 
 namespace spkhost {
@@ -147,6 +152,216 @@ bool png_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h, unsigned dept
     return true;
 }
 
+bool jxl_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h,
+            const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+            const uint8_t* alpha) {
+    const size_t stride = alpha ? 8 : 6;
+    if (!rgb || !w || !h || uint64_t(w) * h > std::numeric_limits<size_t>::max() / stride) {
+        error = "invalid JPEG XL image dimensions";
+        return false;
+    }
+    const auto encoder = std::unique_ptr<JxlEncoder, decltype(&JxlEncoderDestroy)>(
+        JxlEncoderCreate(nullptr), JxlEncoderDestroy);
+    if (!encoder) { error = "JPEG XL allocation failed"; return false; }
+    const auto check = [&](JxlEncoderStatus status) {
+        if (status == JXL_ENC_SUCCESS) return true;
+        error = "JPEG XL encoding failed (code " + std::to_string(JxlEncoderGetError(encoder.get())) + ")";
+        return false;
+    };
+    JxlBasicInfo image;
+    JxlEncoderInitBasicInfo(&image);
+    image.xsize = w;
+    image.ysize = h;
+    image.bits_per_sample = 16;
+    image.uses_original_profile = JXL_TRUE;
+    if (alpha) {
+        image.num_extra_channels = 1;
+        image.alpha_bits = 16;
+    }
+    if (!check(JxlEncoderUseContainer(encoder.get(), JXL_TRUE)) ||
+        !check(JxlEncoderSetBasicInfo(encoder.get(), &image))) return false;
+    if (icc.empty()) {
+        JxlColorEncoding color;
+        JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
+        if (!check(JxlEncoderSetColorEncoding(encoder.get(), &color))) return false;
+    } else if (!check(JxlEncoderSetICCProfile(encoder.get(), icc.data(), icc.size()))) return false;
+    const int level = JxlEncoderGetRequiredCodestreamLevel(encoder.get());
+    if (level < 0 || !check(JxlEncoderSetCodestreamLevel(encoder.get(), level))) {
+        if (level < 0) error = "image exceeds JPEG XL codestream limits";
+        return false;
+    }
+    if (exif) {
+        const auto tiff = exif_block(*exif, w, h);
+        if (!tiff.empty()) {
+            // Exif box starts with the relative TIFF header offset (zero).
+            std::vector<uint8_t> box(4, 0);
+            box.insert(box.end(), tiff.begin(), tiff.end());
+            if (!check(JxlEncoderUseBoxes(encoder.get())) ||
+                !check(JxlEncoderAddBox(encoder.get(), "Exif", box.data(), box.size(), JXL_FALSE))) return false;
+        }
+    }
+    auto* frame = JxlEncoderFrameSettingsCreate(encoder.get(), nullptr);
+    if (!frame || !check(JxlEncoderSetFrameLossless(frame, JXL_TRUE)) ||
+        !check(JxlEncoderFrameSettingsSetOption(frame, JXL_ENC_FRAME_SETTING_EFFORT, 3))) {
+        if (!frame) error = "JPEG XL frame allocation failed";
+        return false;
+    }
+    if (alpha && !check(JxlEncoderFrameSettingsSetOption(frame, JXL_ENC_FRAME_SETTING_KEEP_INVISIBLE, 1))) return false;
+    const size_t count = size_t(w) * h;
+    std::vector<uint8_t> rgba;
+    if (alpha) {
+        rgba.resize(count * stride);
+        for (size_t i = 0; i < count; ++i) {
+            std::copy_n(rgb + i * 6, 6, rgba.data() + i * stride);
+            rgba[i * stride + 6] = rgba[i * stride + 7] = alpha[i];
+        }
+    }
+    const JxlPixelFormat format{alpha ? 4u : 3u, JXL_TYPE_UINT16, JXL_LITTLE_ENDIAN, 0};
+    if (!check(JxlEncoderAddImageFrame(frame, &format, alpha ? rgba.data() : rgb, count * stride))) return false;
+    JxlEncoderCloseInput(encoder.get());
+    std::array<uint8_t, 65536> chunk{};
+    JxlEncoderStatus status;
+    do {
+        uint8_t* next = chunk.data();
+        size_t available = chunk.size();
+        status = JxlEncoderProcessOutput(encoder.get(), &next, &available);
+        if (status != JXL_ENC_NEED_MORE_OUTPUT && !check(status)) return false;
+        if (!sink.write(chunk.data(), chunk.size() - available)) { error = "JPEG XL output write failed"; return false; }
+    } while (status == JXL_ENC_NEED_MORE_OUTPUT);
+    return true;
+}
+
+bool avif_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h,
+             const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+             const uint8_t* alpha) {
+    if (!rgb || !w || !h || w > 16384u || h > 16384u) {
+        error = "AVIF requires image dimensions from 1 to 16384 pixels";
+        return false;
+    }
+    const auto image = std::unique_ptr<avifImage, decltype(&avifImageDestroy)>(
+        avifImageCreate(w, h, 12, AVIF_PIXEL_FORMAT_YUV444), avifImageDestroy);
+    const auto encoder = std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)>(
+        avifEncoderCreate(), avifEncoderDestroy);
+    if (!image || !encoder) { error = "AVIF allocation failed"; return false; }
+    auto check = [&](avifResult result) {
+        if (result == AVIF_RESULT_OK) return true;
+        error = std::string("AVIF: ") + avifResultToString(result);
+        if (encoder->diag.error[0]) error += std::string(": ") + encoder->diag.error;
+        return false;
+    };
+
+    // Identity matrix and full range store straight RGB in the AV1 GBR
+    // plane order. ICC owns the target-space primaries and transfer function.
+    image->yuvRange = AVIF_RANGE_FULL;
+    image->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
+    const auto block = exif ? exif_block(*exif, w, h) : std::vector<uint8_t>{};
+    if ((!icc.empty() && !check(avifImageSetProfileICC(image.get(), icc.data(), icc.size()))) ||
+        (!block.empty() && !check(avifImageSetMetadataExif(image.get(), block.data(), block.size()))) ||
+        !check(avifImageAllocatePlanes(image.get(), alpha ? AVIF_PLANES_ALL : AVIF_PLANES_YUV))) return false;
+
+    for (uint32_t y = 0; y < h; ++y) {
+        auto* g = reinterpret_cast<uint16_t*>(image->yuvPlanes[0] + size_t(y) * image->yuvRowBytes[0]);
+        auto* b = reinterpret_cast<uint16_t*>(image->yuvPlanes[1] + size_t(y) * image->yuvRowBytes[1]);
+        auto* r = reinterpret_cast<uint16_t*>(image->yuvPlanes[2] + size_t(y) * image->yuvRowBytes[2]);
+        auto sample = [](const uint8_t* p) {
+            const uint32_t code = uint32_t(p[0]) | (uint32_t(p[1]) << 8);
+            return uint16_t((code * 4095u + 32767u) / 65535u);
+        };
+        for (uint32_t x = 0; x < w; ++x) {
+            const auto* pixel = rgb + (size_t(y) * w + x) * 6;
+            r[x] = sample(pixel);
+            g[x] = sample(pixel + 2);
+            b[x] = sample(pixel + 4);
+        }
+        if (alpha) {
+            auto* a = reinterpret_cast<uint16_t*>(image->alphaPlane + size_t(y) * image->alphaRowBytes);
+            for (uint32_t x = 0; x < w; ++x)
+                a[x] = uint16_t((uint32_t(alpha[size_t(y) * w + x]) * 4095u + 127u) / 255u);
+        }
+    }
+    encoder->codecChoice = AVIF_CODEC_CHOICE_AOM;
+    encoder->quality = AVIF_QUALITY_LOSSLESS;
+    encoder->qualityAlpha = AVIF_QUALITY_LOSSLESS;
+    encoder->speed = 8;
+    encoder->maxThreads = 2;
+    encoder->autoTiling = AVIF_TRUE;
+    avifRWData bytes = AVIF_DATA_EMPTY;
+    const auto release = std::unique_ptr<avifRWData, decltype(&avifRWDataFree)>(&bytes, avifRWDataFree);
+    if (!check(avifEncoderWrite(encoder.get(), image.get(), &bytes))) return false;
+    if (sink.write(bytes.data, bytes.size)) return true;
+    error = "AVIF output write failed";
+    return false;
+}
+
+bool webp_to(Sink sink, const uint8_t* rgb, uint32_t w, uint32_t h,
+             const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+             const uint8_t* alpha) {
+    if (!rgb || !w || !h || w > WEBP_MAX_DIMENSION || h > WEBP_MAX_DIMENSION) {
+        error = "WebP requires image dimensions from 1 to 16383 pixels";
+        return false;
+    }
+    WebPConfig config{};
+    WebPPicture picture{};
+    if (!WebPConfigInit(&config) || !WebPConfigLosslessPreset(&config, 4) ||
+        !WebPPictureInit(&picture)) {
+        error = "WebP codec initialization failed";
+        return false;
+    }
+    config.exact = 1; // Preserve RGB even below fully transparent instant-frame corners.
+    picture.use_argb = 1;
+    picture.width = int(w);
+    picture.height = int(h);
+    const auto release_picture = std::unique_ptr<WebPPicture, decltype(&WebPPictureFree)>(&picture, WebPPictureFree);
+    if (!WebPPictureAlloc(&picture)) {
+        error = "WebP pixel allocation failed";
+        return false;
+    }
+    for (uint32_t y = 0; y < h; ++y) {
+        auto* dst = picture.argb + size_t(y) * picture.argb_stride;
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t p = size_t(y) * w + x;
+            const auto* src = rgb + p * 3;
+            dst[x] = (uint32_t(alpha ? alpha[p] : 255) << 24) |
+                     (uint32_t(src[0]) << 16) | (uint32_t(src[1]) << 8) | uint32_t(src[2]);
+        }
+    }
+    WebPMemoryWriter writer{};
+    WebPMemoryWriterInit(&writer);
+    const auto release_writer = std::unique_ptr<WebPMemoryWriter, decltype(&WebPMemoryWriterClear)>(&writer, WebPMemoryWriterClear);
+    picture.writer = WebPMemoryWrite;
+    picture.custom_ptr = &writer;
+    if (!WebPEncode(&config, &picture)) {
+        error = "WebP compression failed (code " + std::to_string(picture.error_code) + ")";
+        return false;
+    }
+
+    const WebPData image{writer.mem, writer.size};
+    const auto block = exif ? exif_block(*exif, w, h) : std::vector<uint8_t>{};
+    if (icc.empty() && block.empty()) {
+        if (sink.write(image.bytes, image.size)) return true;
+        error = "WebP output write failed";
+        return false;
+    }
+    auto mux = std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)>(WebPMuxNew(), WebPMuxDelete);
+    const WebPData profile{icc.data(), icc.size()};
+    const WebPData metadata{block.data(), block.size()};
+    if (!mux || WebPMuxSetImage(mux.get(), &image, 0) != WEBP_MUX_OK ||
+        (!icc.empty() && WebPMuxSetChunk(mux.get(), "ICCP", &profile, 0) != WEBP_MUX_OK) ||
+        (!block.empty() && WebPMuxSetChunk(mux.get(), "EXIF", &metadata, 0) != WEBP_MUX_OK)) {
+        error = "WebP metadata multiplexing failed";
+        return false;
+    }
+    WebPData file{};
+    const auto release_file = std::unique_ptr<WebPData, decltype(&WebPDataClear)>(&file, WebPDataClear);
+    if (WebPMuxAssemble(mux.get(), &file) != WEBP_MUX_OK) {
+        error = "WebP container assembly failed";
+        return false;
+    }
+    if (sink.write(file.bytes, file.size)) return true;
+    error = "WebP output write failed";
+    return false;
+}
+
 struct JpegError { jpeg_error_mgr base; std::jmp_buf jump; char message[JMSG_LENGTH_MAX]{}; };
 void jpeg_failure(j_common_ptr codec) {
     auto* e = reinterpret_cast<JpegError*>(codec->err);
@@ -227,6 +442,18 @@ bool encode_png16(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<
                   std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
     out.clear(); return png_to({nullptr, &out}, rgb, w, h, 16, icc, error, exif, alpha);
 }
+bool encode_jxl(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<uint8_t>& icc,
+                std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
+    out.clear(); return jxl_to({nullptr, &out}, rgb, w, h, icc, error, exif, alpha);
+}
+bool encode_avif(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<uint8_t>& icc,
+                 std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
+    out.clear(); return avif_to({nullptr, &out}, rgb, w, h, icc, error, exif, alpha);
+}
+bool encode_webp(const uint8_t* rgb, uint32_t w, uint32_t h, const std::vector<uint8_t>& icc,
+                 std::vector<uint8_t>& out, std::string& error, const Exif* exif, const uint8_t* alpha) {
+    out.clear(); return webp_to({nullptr, &out}, rgb, w, h, icc, error, exif, alpha);
+}
 bool encode_jpeg(const uint8_t* rgb, uint32_t w, uint32_t h, int quality, const std::vector<uint8_t>& icc,
                  std::vector<uint8_t>& out, std::string& error, const Exif* exif) {
     out.clear(); return jpeg_to({nullptr, &out}, rgb, w, h, quality, icc, error, exif);
@@ -242,6 +469,24 @@ bool encode_png16_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
                        const uint8_t* alpha) {
     if (!f) { error = "PNG output file is null"; return false; }
     return png_to({f, nullptr}, rgb, w, h, 16, icc, error, exif, alpha);
+}
+bool encode_jxl_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
+                     const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+                     const uint8_t* alpha) {
+    if (!f) { error = "JPEG XL output file is null"; return false; }
+    return jxl_to({f, nullptr}, rgb, w, h, icc, error, exif, alpha);
+}
+bool encode_avif_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
+                      const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+                      const uint8_t* alpha) {
+    if (!f) { error = "AVIF output file is null"; return false; }
+    return avif_to({f, nullptr}, rgb, w, h, icc, error, exif, alpha);
+}
+bool encode_webp_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h,
+                      const std::vector<uint8_t>& icc, std::string& error, const Exif* exif,
+                      const uint8_t* alpha) {
+    if (!f) { error = "WebP output file is null"; return false; }
+    return webp_to({f, nullptr}, rgb, w, h, icc, error, exif, alpha);
 }
 bool encode_jpeg_file(std::FILE* f, const uint8_t* rgb, uint32_t w, uint32_t h, int quality,
                       const std::vector<uint8_t>& icc, std::string& error, const Exif* exif) {

@@ -225,6 +225,22 @@ DecodeOptions decode_options(const Json& decode) {
     return options;
 }
 
+Json decode_options_wire(const DecodeOptions& options) {
+    Json result = Json::object();
+    result.set("raw_mode", str(options.raw_mode));
+    result.set("half_size", Json(options.half_size));
+    result.set("lens_correction", Json(options.lens_correction));
+    result.set("input_color_space_override", str(options.input_color_space_override));
+    if (options.temperature_k) {
+        Json wb = Json::object();
+        wb.set("mode", str("custom"));
+        wb.set("temperature_k", number(*options.temperature_k));
+        wb.set("tint", number(options.tint.value_or(0.0)));
+        result.set("white_balance", std::move(wb));
+    }
+    return result;
+}
+
 bool gpu_demosaic_enabled() {
 #if defined(SPK_VULKAN_BACKEND)
     const char* v = std::getenv("SPEKTRAFILM_GPU_DEMOSAIC");
@@ -731,7 +747,8 @@ spk_session* engine_open(HostContext& host, const FloatImage& frame, const std::
     return handle;
 }
 
-spk_session* engine_open_staged(HostContext& host, StagedDecode& staged, const std::string& delta, Json& opened, double& open_ms) {
+spk_session* engine_open_staged(HostContext& host, StagedDecode& staged, const std::string& delta,
+                                Json& opened, double& open_ms, ProcessVersion process_version) {
     const auto t0 = Clock::now();
     spk_session* handle = nullptr;
     if (staged.bayer) {
@@ -743,11 +760,14 @@ spk_session* engine_open_staged(HostContext& host, StagedDecode& staged, const s
         input.flip = bayer_raw.flip;
         input.cfa = bayer_raw.cfa;
         input.black = bayer_raw.black;
+        input.white = bayer_raw.white;
         input.scale = bayer_raw.scale;
         input.camera_to_output = bayer_raw.camera_to_output;
         input.exposure_restore = float(bayer_raw.exposure_restore);
         input.headroom = bayer_raw.headroom;
         input.half_size = bayer_raw.half_size;
+        input.process_version = process_version;
+        input.chroma_mode = spk::view::BayerChromaMode::DenoiseAndDefringe;
         char* reply = nullptr;
         handle = spk::view::open_bayer(
             host.engine, input,
@@ -884,7 +904,7 @@ Json m_open(HostContext& host, const Request& q) {
             delta_with_hint = dj.dump();
         }
     }
-    spk_session* handle = engine_open_staged(host, staged, delta_with_hint, opened, open_ms);
+    spk_session* handle = engine_open_staged(host, staged, delta_with_hint, opened, open_ms, process_version);
     Decoded& d = staged.decoded;
 
     auto s = std::make_shared<Session>();
@@ -900,6 +920,7 @@ Json m_open(HostContext& host, const Request& q) {
     s->output_space = output_space_of(opened.at("params"));
     remember_preview_long_edge(*s, opened.at("params"));
     if (staged.bayer) {
+        s->bayer_process_version = process_version;
         s->bayer_cfa = staged.bayer->cfa;
         s->bayer_inv_span = staged.bayer->inv_span;
         s->bayer_half_size = staged.bayer->half_size;
@@ -1022,9 +1043,8 @@ Json m_pair(HostContext& host, const Request& q, bool updating, bool parent_runn
 // R2: decode the session's file again with other decode settings, keeping its
 // id and its params. The engine session is replaced (a new source means a new
 // negative); on any failure the old one is untouched.
-Json m_redecode(HostContext& host, const Request& q) {
-    auto s = host.find_session(q.params, false);
-    const DecodeOptions options = decode_options(q.params.at("decode"));
+static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& s,
+                             const DecodeOptions& options, ProcessVersion process_version) {
     // P2-2 + P3-1: Real-time GPU white balance / raw_mode / lens-correction switch
     // directly on the resident Bayer buffer without reopening LibRaw or CPU decode.
     if (spk::view::has_bayer(s->handle) && !spk::view::suspended(s->handle) &&
@@ -1074,7 +1094,7 @@ Json m_redecode(HostContext& host, const Request& q) {
         const auto t1 = Clock::now();
         std::string reb_err;
         if (!spk::view::rebalance_bayer(s->handle, bs.scale, float(bs.exposure_restore),
-                                        headroom, reb_err)) {
+                                        headroom, reb_err, process_version)) {
             throw HostError{"engine_error", reb_err};
         }
         if (lens_plan) {
@@ -1105,6 +1125,7 @@ Json m_redecode(HostContext& host, const Request& q) {
         s->raw_metadata->headroom_enabled = headroom;
         s->raw_metadata->white_balance_exposure_restore = bs.exposure_restore;
         s->decode = options;
+        s->bayer_process_version = process_version;
         ++s->source_revision;
         ++s->subject_source_revision;
         {
@@ -1145,7 +1166,7 @@ Json m_redecode(HostContext& host, const Request& q) {
     Json params = take_json(current);
     Json opened;
     double open_ms = 0;
-    spk_session* handle = engine_open_staged(host, staged, params.dump(), opened, open_ms);
+    spk_session* handle = engine_open_staged(host, staged, params.dump(), opened, open_ms, process_version);
     Decoded& d = staged.decoded;
     spk_session* old = nullptr;
     {
@@ -1157,6 +1178,7 @@ Json m_redecode(HostContext& host, const Request& q) {
     // WP-3E: the replaced engine session holds no optical grids.
     clear_print_exposure_maps(*s);
     const bool same_appearance =
+        (!s->bayer_process_version || *s->bayer_process_version == process_version) &&
         s->decoded_file_revision == staged.file_revision &&
         s->decode.raw_mode == options.raw_mode &&
         s->decode.temperature_k == options.temperature_k &&
@@ -1178,7 +1200,9 @@ Json m_redecode(HostContext& host, const Request& q) {
     s->output_space = output_space_of(opened.at("params"));
     remember_preview_long_edge(*s, opened.at("params"));
     s->decoded_file_revision = std::move(staged.file_revision);
+    s->bayer_process_version.reset();
     if (staged.bayer) {
+        s->bayer_process_version = process_version;
         s->bayer_cfa = staged.bayer->cfa;
         s->bayer_inv_span = staged.bayer->inv_span;
         s->bayer_half_size = staged.bayer->half_size;
@@ -1204,6 +1228,22 @@ Json m_redecode(HostContext& host, const Request& q) {
         }
     }
     return open_reply(*s, d, opened, open_ms, false, !options.half_size);
+}
+
+Json m_redecode(HostContext& host, const Request& q) {
+    auto session = host.find_session(q.params, false);
+    const auto process_version = host.request_process_version(q.params, session->process_version);
+    auto reply = redecode_session(host, session, decode_options(q.params.at("decode")), process_version);
+    reply.set("process_version", number(int(process_version)));
+    return reply;
+}
+
+void ensure_bayer_process_version(HostContext& host, const std::shared_ptr<Session>& session,
+                                  ProcessVersion process_version) {
+    if (session->bayer_process_version && *session->bayer_process_version != process_version) {
+        const auto options = session->decode;
+        redecode_session(host, session, options, process_version);
+    }
 }
 
 Json m_close(HostContext& host, const Request& q) {

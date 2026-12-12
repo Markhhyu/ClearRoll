@@ -65,7 +65,7 @@ $extra = @("-DSPEKTRALAB_CODECS_DIR=$d/export-codecs", "-DSPEKTRALAB_NASM=$d/exp
   -LensPrefix "$d\lens-codecs\install" `
   -ExtraConfigureArguments $extra
 
-# 2. 引擎 CTest（核对通过总数，不能只看退出码；基线约 67 项）
+# 2. 引擎 CTest（核对通过总数，不能只看退出码；基线约 93 项，会随新用例增长）
 ctest --test-dir build\windows --output-on-failure
 
 # 3. 桌面端静态检查 + 前端单测 + Rust 测试

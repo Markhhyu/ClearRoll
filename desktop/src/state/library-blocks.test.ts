@@ -12,6 +12,9 @@ const writes: { area: string; name: string; value: unknown }[] = [];
 const { openCollection } = vi.hoisted(() => ({ openCollection: vi.fn(async () => {}) }));
 
 vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: openCollection }));
+vi.mock('../ports/host', () => ({
+  hostPort: () => ({ state: async () => ({ phase: 'ready', hello: { process_versions: [1, 2] } }) }),
+}));
 vi.mock('../host/client', () => ({ host: () => ({}) }));
 vi.mock('../platform', () => ({
   baseName: (path: string) => path.split(/[\\\\/]/).pop() ?? path,
@@ -138,6 +141,21 @@ describe('library collections', () => {
     expect(libraryStore.getState().busy).toBeNull();
   });
 
+  it('syncs HSL across versions and pins a look only on PV2 targets', async () => {
+    const [pv1, pv2, anchor] = libraryStore.getState().catalog.entries.map((entry) => entry.path) as [string, string, string];
+    const lut = { id: 'org.example.look', version: '2.0.0' };
+    const lookLut = { ...lut, strength: 37 };
+    const hsl = { sat: [1, 2, 3, 4, -5, -6, -7, -8] };
+    sidecars.set(anchor, { processVersion: 2, adjustments: { hsl, lookLut } });
+    sidecars.set(pv1, { processVersion: 1 });
+    sidecars.set(pv2, { processVersion: 2 });
+    await syncDevelopSettings([pv1, pv2, anchor]);
+    expect(sidecars.get(pv2)).toMatchObject({ processVersion: 2, adjustments: { hsl, lookLut }, packs: { lut } });
+    expect(sidecars.get(pv1)).toMatchObject({ processVersion: 1, adjustments: { hsl } });
+    expect(sidecars.get(pv1)).not.toHaveProperty('packs.lut');
+    expect(sidecars.get(pv1)).not.toHaveProperty('adjustments.lookLut', lookLut);
+  });
+
   it('syncs global postGrade adjustments while preserving target local masks and skipping future schemaVersion sidecars', async () => {
     const [target, futureTarget, anchor] = libraryStore.getState().catalog.entries.map((entry) => entry.path) as [string, string, string];
     const targetMask = [{ ...createLocalAdjustment('linear'), id: 'keep-mask', exposure: -0.4 }];
@@ -161,6 +179,91 @@ describe('library collections', () => {
     });
     expect(sidecars.get(futureTarget)).toEqual(futureDoc);
     expect(libraryStore.getState().error).toContain('b.ARW');
+  });
+
+  it('keeps unselected fields verbatim, including unrecognised masks and pack metadata', async () => {
+    const [target, anchor] = libraryStore.getState().selection as [string, string];
+    const local = [{ kind: 'future-mask', weight: 0.4 }, { ...createLocalAdjustment('linear'), custom: 9 }];
+    const own = {
+      adjustments: { local, exposure: -1, privateGrade: { enabled: true } },
+      decode: { lensCorrection: true, privateDecode: 3 },
+      params: { filmEdge: { custom: 'keep' } },
+      packs: { extra: { data: 17 }, border: { id: 'custom', version: '1', extra: true } },
+      geometry: { quarterTurns: 2 }, _spkRevision: { key: 'target', base: 'rev' },
+    };
+    sidecars.set(target, structuredClone(own));
+    sidecars.set(anchor, { adjustments: { exposure: 1, local: [] } });
+    await syncDevelopSettings([target, anchor]);
+    expect(sidecars.get(target)).toMatchObject({ ...own, adjustments: { ...own.adjustments, exposure: 1 } });
+  });
+
+  it('updates only the active variant in place and preserves snapshots, duplicates and unknown rows', async () => {
+    const [target, anchor] = libraryStore.getState().selection as [string, string];
+    const lut = { id: 'org.example.look', version: '2.0.0' };
+    const lookLut = { ...lut, strength: 37 };
+    const adjustments = { exposure: -1, local: [{ kind: 'future-mask' }] };
+    const recipe = { processVersion: 2, adjustments, state: { processed: {} } };
+    const active = { id: 'copy', name: 'Copy', extra: 9, recipe: { ...recipe, onlyHere: 8 } };
+    const other = { id: 'other', name: 'Other', recipe: { ...recipe, other: 1 } };
+    const duplicate = { id: 'copy', recipe: { note: 'keep duplicate' } };
+    const snapshots = [{ id: 'saved', name: 'Saved', variantId: 'copy', createdAt: '2026-12-01T00:00:00Z', recipe }];
+    const variants = [other, null, { id: 'copy', recipe: false }, active, duplicate];
+    const original = { ...recipe, activeVariantId: 'copy', variants, snapshots };
+    sidecars.set(target, structuredClone(original));
+    sidecars.set(anchor, { processVersion: 2, adjustments: { exposure: 1, lookLut } });
+    await syncDevelopSettings([target, anchor]);
+    const result = sidecars.get(target) as typeof original;
+    const synced = { adjustments: { exposure: 1, lookLut }, packs: { lut }, state: { stale: {} } };
+    expect(result).toMatchObject(synced);
+    expect(result.variants[3]).toMatchObject({ ...active, recipe: { ...synced, onlyHere: 8, adjustments: { ...synced.adjustments, local: adjustments.local } } });
+    expect(result.variants.filter((_, i) => i !== 3)).toEqual(variants.filter((_, i) => i !== 3));
+    expect(result.snapshots).toEqual(snapshots);
+    expect(result.activeVariantId).toBe('copy');
+
+    sidecars.set(anchor, { processVersion: 2, adjustments: { exposure: 0 } });
+    await syncDevelopSettings([target, anchor]);
+    const cleared = sidecars.get(target) as typeof original;
+    for (const saved of [cleared, (cleared.variants[3] as typeof active).recipe]) {
+      expect(saved).not.toHaveProperty('packs.lut');
+      expect(saved).not.toHaveProperty('adjustments.lookLut');
+    }
+  });
+
+  it('keeps a PV2 look when syncing a legacy grade and updates the default variant', async () => {
+    const [target, anchor] = libraryStore.getState().selection as [string, string];
+    const lut = { id: 'org.example.look', version: '1.0.0' };
+    const lookLut = { ...lut, strength: 0 };
+    const recipe = { processVersion: 2, adjustments: { lookLut }, packs: { lut }, placementNeedsFit: true };
+    sidecars.set(target, { ...recipe, variants: [{ id: 'first', recipe }] });
+    sidecars.set(anchor, { adjustments: { exposure: 0.4 } });
+    await syncDevelopSettings([target, anchor]);
+    const saved = sidecars.get(target) as { variants: { recipe: unknown }[] };
+    expect(saved).toMatchObject({ activeVariantId: 'first' });
+    for (const row of [saved, saved.variants[0]?.recipe]) {
+      expect(row).toMatchObject({ processVersion: 2, adjustments: { lookLut, exposure: 0.4 }, packs: { lut } });
+      expect(row).not.toHaveProperty('placementNeedsFit');
+    }
+  });
+
+  it('does not redirect a write to another variant when the active recipe is unreadable', async () => {
+    const [target, anchor] = libraryStore.getState().selection as [string, string];
+    const original = { activeVariantId: 'broken', variants: [{ id: 'first', recipe: {} }, { id: 'broken', recipe: false }] };
+    sidecars.set(target, structuredClone(original));
+    sidecars.set(anchor, { adjustments: { exposure: 1 } });
+    await syncDevelopSettings([target, anchor]);
+    expect(sidecars.get(target)).toEqual(original);
+    expect(libraryStore.getState().error).toContain('a.ARW');
+  });
+
+  it('leaves an unsupported active recipe intact and continues to the next target', async () => {
+    const [target, valid, anchor] = libraryStore.getState().catalog.entries.map((entry) => entry.path) as [string, string, string];
+    const future = { activeVariantId: 'v', variants: [{ id: 'v', recipe: { schemaVersion: 99 } }] };
+    sidecars.set(target, structuredClone(future));
+    sidecars.set(anchor, { adjustments: { contrast: 10 } });
+    await syncDevelopSettings([target, valid, anchor]);
+    expect(sidecars.get(target)).toEqual(future);
+    expect(libraryStore.getState().error).toContain('a.ARW');
+    expect(sidecars.get(valid)).toMatchObject({ adjustments: { contrast: 10 } });
   });
 
   it('reports failed writes and only marks the successful targets edited', async () => {

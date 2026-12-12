@@ -34,7 +34,7 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [`desktop/docs/PACKS.md`](../desktop/docs/PACKS.md) | L1 内容包规格（profile / lut / preset / border / watermark-template） |
+| [`desktop/docs/PACKS.md`](../desktop/docs/PACKS.md) | L1 内容包规格，§3.2 说明已验签 LUT 的精确版本读取与回归测试 |
 | [`desktop/docs/PERFORMANCE.md`](../desktop/docs/PERFORMANCE.md) | 性能预算、参考机实测基线与测量方法 |
 | [`desktop/docs/WINDOWS-INSTALLER.md`](../desktop/docs/WINDOWS-INSTALLER.md) | Windows NSIS 安装包构建、依赖收集与 DLL 检查 |
 | [`desktop/AGENTS-CLI.md`](../desktop/AGENTS-CLI.md) | 用户级 Agent CLI / MCP 接口说明 |

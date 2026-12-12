@@ -97,7 +97,11 @@ export const OUTPUT_FORMATS = [
   "png",
   "png16",
   "tiff8",
-  "tiff16"
+  "tiff16",
+  "webp",
+  "avif",
+  "jxl",
+  "exr"
 ] as const;
 export const TARGET_COLOR_SPACES = [
   {
@@ -219,6 +223,8 @@ export const GROUP_PATHS = {
     "adjustments.shadows",
     "adjustments.blackPoint",
     "adjustments.whitePoint",
+    "adjustments.hsl",
+    "adjustments.lookLut",
     "adjustments.curves",
     "adjustments.colorBalance",
     "adjustments.vignette"

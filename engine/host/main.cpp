@@ -249,6 +249,7 @@ Json m_hello(const Request&) {
     if (!g_pipeline_enabled) methods.push(str("prefetch"));
     if (g.linear_view_available) {
         methods.push(str("render_linear_print"));
+        methods.push(str("sample_linear_print"));
         methods.push(str("prepare_linear_view"));
     }
     r.set("methods", std::move(methods));
@@ -329,6 +330,7 @@ Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
     };
     req.pixel_sink_ctx = &prewritten_shm;
     Running running(g, s->id, optional_string(q.params, "progress_id"));
+    ensure_bayer_process_version(g, s, req.process_version);
     apply_snapshot(g, s, q.params, req.no_film);
     // WP-3E: the live print is the PV2 interaction path the WebGPU viewport
     // grades; the optical map still belongs to the print, so inject it here
@@ -365,6 +367,81 @@ Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
     result.set("process_version", number(int(req.process_version)));
     result.set("generation", q.params.at("generation"));
     result.set("optical_dodge_burn", optical_print_exposure_json(optical));
+    return result;
+}
+
+// Layer 2's white-balance eyedropper. Returns the linear print pixel the
+// viewport is already showing -- before Layer 2 and before the display
+// transform -- so the front end can solve temperature/tint against the same
+// image the user clicked. The sample is always the film print of the live
+// tier, never a `no_film` decode, because the white-balance model inverts the
+// print. It reuses the print `render_linear_print` left on the device, so a
+// click after a viewport frame transfers one small patch instead of the frame.
+Json m_sample_linear_print(const Request& q) {
+    if (!g.linear_view_available)
+        throw HostError{"unsupported", "sample_linear_print requires the PV2 linear viewport shaders"};
+    std::shared_ptr<Session> s;
+    try {
+        s = g.find_session(q.params);
+    } catch (const HostError& error) {
+        // This method reports an unknown session as a bad request (its wire
+        // contract); every other handler keeps `not_found` for a stale id.
+        if (error.code == "not_found") throw HostError{"bad_request", error.message};
+        throw;
+    }
+    if (s->pair_source)
+        throw HostError{"unsupported", "sample_linear_print is unavailable for a half-frame pair"};
+    const ProcessVersion version = g.request_process_version(q.params, s->process_version);
+    if (version != ProcessVersion::Linear)
+        throw HostError{"unsupported", "sample_linear_print requires a process_version 2 session"};
+
+    const Json& xs = q.params.at("x");
+    const Json& ys = q.params.at("y");
+    const double x = xs.as_double(), y = ys.as_double();
+    if (!xs.is_number() || !ys.is_number() || !std::isfinite(x) || !std::isfinite(y) ||
+        x < 0 || x > 1 || y < 0 || y > 1)
+        throw HostError{"bad_request",
+                        "sample_linear_print: x and y must be normalized source coordinates between 0 and 1"};
+    // A radius, not a patch size: 2 is the 5x5 mean the eyedropper solves from,
+    // 0 the single nearest pixel, and 8 the 17x17 ceiling.
+    uint32_t radius = 2;
+    const Json& rs = q.params.at("radius");
+    if (!rs.is_null()) {
+        const double r = rs.as_double();
+        if (!rs.is_number() || !std::isfinite(r) || r < 0 || r > 8 || r != std::trunc(r))
+            throw HostError{"bad_request",
+                            "sample_linear_print: radius must be a whole number of pixels between 0 and 8"};
+        radius = uint32_t(r);
+    }
+
+    spk::view::Request req;
+    req.process_version = version;
+    req.tier = "live";      // the tier the linear viewport captures, so the print is shared
+    req.target_space = "sRGB";  // unused by the sample; render() still validates it
+    req.sample_linear_print = true;
+    req.sample_x = x;
+    req.sample_y = y;
+    req.sample_radius = radius;
+    const auto started = Clock::now();
+    Running running(g, s->id, optional_string(q.params, "progress_id"));
+    g.check_cancelled();
+    spk::view::Result view;
+    std::string error;
+    if (!spk::view::render(s->handle, req, view, error)) {
+        g.check_cancelled();
+        throw HostError{"engine_error", error};
+    }
+    g.check_cancelled();
+    log_line(2, "sample_linear_print at " + std::to_string(x) + "," + std::to_string(y) + " radius " +
+                    std::to_string(radius) + " of a " + std::to_string(view.width) + "x" +
+                    std::to_string(view.height) + " print in " + std::to_string(ms_since(started)) + " ms");
+    Json rgb = Json::array();
+    for (const double value : view.sample_rgb) rgb.push(number(value));
+    Json result = Json::object();
+    result.set("rgb", std::move(rgb));
+    result.set("width", number(view.width));
+    result.set("height", number(view.height));
+    result.set("radius", number(view.sample_radius));
     return result;
 }
 
@@ -421,6 +498,7 @@ Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
     }
     const auto local_layers = local_layers_or_throw(q.params);
     Running running(g, s->id, optional_string(q.params, "progress_id"));
+    ensure_bayer_process_version(g, s, req.process_version);
     apply_snapshot(g, s, q.params, req.no_film);
     LocalPassTiming timing;
     prepare_view_local(s, q.params, local_layers, req, timing);
@@ -461,6 +539,7 @@ Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload) {
         obj.set("turns", number(step.turns));
         obj.set("flips", number(step.flips));
         obj.set("parameters", std::move(parameters));
+        if (step.resize) obj.set("resize_filter", str("mitchell"));
         steps.push(std::move(obj));
     }
     Json result = Json::object();
@@ -481,6 +560,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     const auto started = Clock::now();
     auto s = g.find_session(q.params);
     auto req = view_request(g, q.params, false, s->process_version);
+    bind_look_lut(req, q.params, q.payload);
     const std::string requested_format = optional_string(q.params, "format", "rgba8");
     if (requested_format != "rgba8" && requested_format != "rgba16") throw HostError{"bad_request", "view format must be rgba8 or rgba16"};
     // Live soft-proofing runs the 8-bit proof quantisation & display transform,
@@ -497,6 +577,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
         req.pair = pair_view_recipe(*s, &recipe);
     }
     Running running(g, s->id, optional_string(q.params, "progress_id"));
+    ensure_bayer_process_version(g, s, req.process_version);
     apply_snapshot(g, s, q.params, req.no_film);
     LocalPassTiming local;
     const auto [subject_layout, subject_source, gpu_local] = prepare_view_local(s, q.params, local_layers, req, local);
@@ -656,6 +737,7 @@ Json m_render(const Request& q, std::vector<uint8_t>& payload) {
     const bool want_reprint = q.params.at("reprint").as_bool(false);
     const std::string progress_id = optional_string(q.params, "progress_id");
     Running running(g, s->id, progress_id);
+    ensure_bayer_process_version(g, s, s->process_version);
     progress_event(*s, progress_id, 0.0, "render");
     const auto t0 = Clock::now();
     EngineRenderResult result;

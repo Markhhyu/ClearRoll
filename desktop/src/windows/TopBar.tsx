@@ -24,6 +24,8 @@ export function TopBar() {
   const rightCollapsed = useSettings((s) => s.rightCollapsed);
   const recent = useSettings((s) => s.recentFolders);
   const previewGamut = useSettings((s) => s.previewGamut);
+  const hdrRequested = useSettings((s) => s.hdrPreview);
+  const hdrActive = useSession((s) => s.hdrPreviewActive);
   const displaySpace = useSession((s) => s.displaySpace);
   const clippingWarnings = useSession((s) => s.clippingWarnings);
   const softProof = useSession((s) => s.softProof);
@@ -83,6 +85,8 @@ export function TopBar() {
       : t('topBar.softProof', { softProofSpaceLabel });
   const previewLabel = previewGamut === 'auto' ? `${t('edgeGateAuto')} · ${displayLabel}`
     : previewGamut === 'display-p3' && displaySpace !== 'display-p3' ? 'P3 → sRGB' : displayLabel;
+  const hdrStatus = !hdrRequested ? t('topBar.hdrDisabled')
+    : hdrActive ? t('topBar.hdrActive') : t('topBar.hdrWaiting');
   const previewHelp = t('topBar.previewGamutOnlyInternalWorkingSpaceProphoto');
   const saveLabel = savingEdits ? t('topBar.saving')
     : lastSavedAt ? t('diagnosticSettings.saved') : t('topBar.notSavedYet');
@@ -200,7 +204,8 @@ export function TopBar() {
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button className="zoom-pill" title={previewHelp}
-                aria-label={t('topBar.previewGamut')} data-testid="preview-gamut">{previewLabel}</button>
+                aria-label={hdrActive ? t('topBar.previewGamut') + ' · HDR' : t('topBar.previewGamut')}
+                data-testid="preview-gamut">{hdrActive ? 'HDR · ' + displayLabel : previewLabel}</button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content className="menu" sideOffset={4}>
@@ -210,6 +215,16 @@ export function TopBar() {
                     {gamut === 'auto' ? t('topBar.automatic') : gamut === 'srgb' ? 'sRGB' : 'Display P3'}
                   </DropdownMenu.Item>
                 ))}
+                {import.meta.env.VITE_CLEARROLL_HDR_PREVIEW === '1' && <>
+                  <DropdownMenu.Separator className="menu-sep" />
+                  <DropdownMenu.CheckboxItem className="menu-item" data-testid="preview-hdr"
+                    checked={hdrRequested} aria-describedby="preview-hdr-status"
+                    onCheckedChange={(checked) => settingsStore.getState().set('hdrPreview', checked)}>
+                    <DropdownMenu.ItemIndicator className="check">✓</DropdownMenu.ItemIndicator>
+                    {t('topBar.hdrPreview')}
+                  </DropdownMenu.CheckboxItem>
+                  <DropdownMenu.Label id="preview-hdr-status" className="menu-label">{hdrStatus}</DropdownMenu.Label>
+                </>}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>

@@ -34,6 +34,8 @@ export interface ViewSliceState {
   comparing: boolean;
   comparePosition: number;
   displaySpace: 'srgb' | 'display-p3';
+  /** Last submitted edit frame, independent of the display's capabilities. */
+  hdrPreviewActive: boolean;
   reviewLights: ReviewLights;
   clippingWarnings: boolean;
   /** Pure view state for live Develop-canvas soft-proofing; never written to Sidecar. */
@@ -49,6 +51,7 @@ export const VIEW_INITIAL: ViewSliceState = {
   comparing: false,
   comparePosition: 0.5,
   displaySpace: 'srgb',
+  hdrPreviewActive: false,
   reviewLights: 'on',
   clippingWarnings: false,
   softProof: { enabled: false, targetColorSpace: 'sRGB' },

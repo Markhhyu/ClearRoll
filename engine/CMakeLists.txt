@@ -102,6 +102,7 @@ set(SPEKTRALAB_DEPS_DIR "${SPEKTRALAB_REPO_ROOT}/build/deps" CACHE PATH
 # These translation units are platform-neutral, but linking them into a
 # runnable engine still requires an implementation of gpu::Gpu.
 add_library(spektralab_pipeline OBJECT
+    src/pipeline/bayer_highlight_guide.cpp
     src/pipeline/blur.cpp
     src/pipeline/engine.cpp
     src/pipeline/pipeline.cpp
@@ -112,7 +113,7 @@ if(NOT SPEKTRALAB_PORTABLE_BACKEND)
     target_sources(spektralab_pipeline PRIVATE
         src/pipeline/contrast_mask.cpp src/pipeline/overscan.cpp)
 else()
-    target_sources(spektralab_pipeline PRIVATE src/pipeline/contrast_mask.cpp src/pipeline/view_process.cpp
+    target_sources(spektralab_pipeline PRIVATE src/pipeline/contrast_mask.cpp src/pipeline/view_process.cpp src/pipeline/view_resize.cpp
         src/pipeline/overscan.cpp src/pipeline/imprint_raster.cpp)
     include(cmake/ImprintFonts.cmake)
 endif()
@@ -223,7 +224,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_grain_layers spk_grain_layer_one spk_grain_layer_delta spk_grain_boolean_disc spk_grain_simple spk_print_grain
             spk_lognormal_field spk_rng_probe spk_mul spk_glare_add spk_saunderson spk_reciprocity
             spk_reduce_max spk_boost spk_highlight_headroom spk_bw_correct spk_edr spk_cctf_decode
-            spk_zoom_bilinear_mirror spk_geometry_resample_df
+            spk_zoom_bilinear_mirror spk_geometry_resample_df spk_view_resize
             spk_lut3d_trilinear spk_di_normalise spk_di_encode spk_scene_latitude
             spk_overscan_canvas spk_overscan_add_mask spk_overscan_film_present spk_overscan_light
             spk_mask_reduce spk_mask_epilogue
@@ -231,7 +232,10 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_lens_tca spk_lens_loca_share spk_lens_loca_mix spk_lens_down2 spk_lens_line
             spk_lens_vignette spk_lens_warp
             spk_pyr_down_h spk_pyr_down_v spk_pyr_up_acc
-            spk_scene_curve spk_bayer_demosaic
+            spk_scene_curve spk_bayer_demosaic spk_bayer_highlights spk_bayer_highlights_guided
+            spk_bayer_guide_seed spk_bayer_guide_reduce spk_bayer_guide_init spk_bayer_guide_relax
+            spk_bayer_rcd_direction spk_bayer_rcd_green spk_bayer_rcd_opposite
+            spk_bayer_rcd_finish spk_bayer_rcd_rgb_strip spk_bayer_chroma_denoise spk_bayer_chroma_defringe
             spk_upsample_expose spk_log_curves spk_print_expose_develop
             spk_di_fused spk_xyz_to_rgb_cam16 spk_edr_cctf spk_cctf_decode_matmul3
             spk_scanner_backend spk_retouch_blend
@@ -252,6 +256,18 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             if(kernel STREQUAL "spk_view_geometry_linear")
                 set(shader_name "spk_view_geometry")
                 list(APPEND shader_flags -DSPK_LINEAR_GEOMETRY=1)
+            elseif(kernel STREQUAL "spk_bayer_chroma_defringe")
+                set(shader_name "spk_bayer_chroma_denoise")
+                list(APPEND shader_flags -DSPK_DEFRINGE=1)
+            elseif(kernel STREQUAL "spk_bayer_highlights_guided")
+                set(shader_name "spk_bayer_highlights")
+                list(APPEND shader_flags -DSPK_GUIDED_HIGHLIGHTS=1)
+            elseif(kernel MATCHES "^spk_bayer_guide_(seed|reduce|init|relax)$")
+                set(shader_name "spk_bayer_guide")
+                list(APPEND shader_flags -DGUIDE_${CMAKE_MATCH_1})
+            elseif(kernel MATCHES "^spk_bayer_rcd_(direction|green|opposite|finish|rgb_strip)$")
+                set(shader_name "spk_bayer_rcd")
+                list(APPEND shader_flags -DRCD_${CMAKE_MATCH_1})
             elseif(kernel MATCHES "_image(_linear)?$")
                 string(REGEX REPLACE "_image(_linear)?$" "" shader_name "${kernel}")
                 list(APPEND shader_flags -DSPK_LUT_IMAGE=1)
@@ -466,7 +482,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             add_test(NAME spk_vulkan_smoke
                 COMMAND spk_vulkan_smoke "${vulkan_resource_dir}")
 
-            foreach(probe film_response stock_exposure grain pointwise resample transfer device_lost geometry lut_di view no_film bw scene_latitude overscan pair di_encode headroom mask fused_parity bayer_demosaic lens_correct blur_tiled hsl_mixer)
+            foreach(probe film_response stock_exposure grain pointwise resample transfer device_lost geometry lut_di view no_film bw scene_latitude overscan pair di_encode headroom mask fused_parity bayer_demosaic lens_correct blur_tiled hsl_mixer color_balance)
                 add_executable(spk_vulkan_${probe} tests/gpu_vulkan_${probe}.cpp)
                 target_include_directories(spk_vulkan_${probe} PRIVATE
                     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -484,6 +500,13 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                 add_test(NAME spk_vulkan_hsl_mixer_1_0
                     COMMAND spk_vulkan_hsl_mixer "${vulkan_resource_dir}")
                 set_tests_properties(spk_vulkan_hsl_mixer_1_0 PROPERTIES ENVIRONMENT "SPEKTRAFILM_VULKAN_API=1.0")
+                # WP-3D: the colour-balance balance has to move the same pixels
+                # on the 1.0 tier. The probe compares both tiers inside one
+                # process as well, so this entry pins the tier the numbers came
+                # from.
+                add_test(NAME spk_vulkan_color_balance_1_0
+                    COMMAND spk_vulkan_color_balance "${vulkan_resource_dir}")
+                set_tests_properties(spk_vulkan_color_balance_1_0 PROPERTIES ENVIRONMENT "SPEKTRAFILM_VULKAN_API=1.0")
                 # WP-3E: the optical dodge/burn gate. Its source is
                 # `tests/gpu_vulkan_dodge_burn.cpp` (the design's name for it),
                 # and the registered test names carry the `optical_` prefix

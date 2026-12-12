@@ -12,7 +12,78 @@ function gpuMemory() {
   }
 }
 
-export async function runLinearView(page, photo, timeout, { masked = false } = {}) {
+async function verifyHdrSwitch(page, timeout, peak) {
+  const snapshot = () => page.evaluate(() => JSON.stringify(globalThis.__CLEARROLL_TEST__.getFullSidecar()));
+  const recipe = await snapshot();
+  const button = page.getByTestId('preview-gamut');
+  const waitForDisplay = async (active, requested) => {
+    await page.waitForFunction(({ active, requested }) => {
+      const state = globalThis.__CLEARROLL_TEST__.getState();
+      return state.settings.hdrPreview === requested && state.hdrPreviewActive === active
+        && globalThis.document.querySelector('[data-testid="preview-gamut"]')?.textContent.includes('HDR') === active;
+    }, { active, requested }, { timeout });
+  };
+  const toggle = async (checked) => {
+    await button.click();
+    const item = page.getByTestId('preview-hdr');
+    if (await item.getAttribute('aria-checked') !== String(checked)) throw new Error('Wrong HDR preference');
+    await item.click();
+    await waitForDisplay(!checked, !checked);
+  };
+  await waitForDisplay(true, true);
+  await toggle(true);
+  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.linearViewportState().linearPreview?.extended === false,
+    null, { timeout });
+  if (await snapshot() !== recipe) throw new Error('Switching to SDR changed the recipe');
+  await toggle(false);
+  const restored = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.measureLinearHighlights());
+  if (Math.abs(restored.peakLinear - peak) > 0.001) throw new Error('HDR peak changed after toggling');
+  const proof = page.getByTestId('soft-proof-toggle');
+  await proof.click();
+  await waitForDisplay(false, true);
+  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getState().softProof.stats !== null, null, { timeout });
+  await proof.click();
+  await waitForDisplay(true, true);
+  if (await snapshot() !== recipe) throw new Error('Preview or proof switch changed the recipe');
+  return { restoredPeak: restored.peakLinear, proofReturned: true, recipeUnchanged: true };
+}
+
+async function confirmHdrView(page, timeout, before) {
+  await page.mouse.up();
+  const presented = await page.evaluate(async ({ version, timeout }) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const rendered = await bridge.waitForRender(version, timeout);
+    return rendered.imageVersion;
+  }, { version: before.version, timeout });
+  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.linearViewportState().linearPreview?.extended,
+    null, { timeout });
+  const result = await page.evaluate(async () => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    return { exposure: bridge.getFullSidecar().adjustments.exposure, ...await bridge.measureLinearHighlights() };
+  });
+  if (result.exposure === before.exposure || !(result.peakLinear > 1.01 && result.peakLinear < 4.001 && result.allAboveWhite > 0)) {
+    throw new Error(`Missing or invalid HDR highlights: ${JSON.stringify(result)}`);
+  }
+  return { presented, ...result, toggle: await verifyHdrSwitch(page, timeout, result.peakLinear) };
+}
+
+async function confirmStandardView(page, timeout, before) {
+  // Arm capture for pointer-up so the readback starts after the drag commits.
+  await page.evaluate(() => globalThis.__CLEARROLL_TEST__.captureLinearViewport());
+  await page.mouse.up();
+  const confirmation = await page.evaluate(async ({ version, timeout }) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const presented = await bridge.waitForRender(version, timeout);
+    return { presented: presented.imageVersion, exposure: bridge.getFullSidecar().adjustments.exposure, diff: await bridge.compareLinearViewport() };
+  }, { version: before.version, timeout });
+  if (confirmation.exposure === before.exposure || confirmation.diff.maxByteDelta > 1 ||
+      confirmation.diff.maxCodeDelta > 32 || confirmation.diff.meanCodeDelta > 0.25) {
+    throw new Error(`Host confirmation failed: ${JSON.stringify(confirmation)}`);
+  }
+  return confirmation;
+}
+
+export async function runLinearView(page, photo, timeout, { masked = false, hdr = false } = {}) {
   await page.evaluate(async ({ photo, timeout }) => {
     const bridge = globalThis.__CLEARROLL_TEST__;
     await bridge.waitForHostReady(timeout);
@@ -20,10 +91,10 @@ export async function runLinearView(page, photo, timeout, { masked = false } = {
     await bridge.openPaths([photo]);
     await bridge.waitForRender(0, timeout);
   }, { photo, timeout });
-  await page.waitForFunction(() => {
+  await page.waitForFunction((hdr) => {
     const state = globalThis.__CLEARROLL_TEST__.getState();
-    return state.frameKind === 'raw' && state.nativeSize?.width * state.nativeSize?.height >= 44e6;
-  }, null, { timeout });
+    return state.frameKind === 'raw' && (hdr || state.nativeSize?.width * state.nativeSize?.height >= 44e6);
+  }, hdr, { timeout });
   const input = await page.evaluate(async (timeout) => {
     const bridge = globalThis.__CLEARROLL_TEST__;
     const opened = bridge.getState();
@@ -61,7 +132,14 @@ export async function runLinearView(page, photo, timeout, { masked = false } = {
 
   const slider = page.getByTestId('adj-exposure').getByRole('slider');
   await slider.scrollIntoViewIfNeeded({ timeout });
-  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.linearViewportState().linearPreview !== null, null, { timeout });
+  // The initial half-size RAW can already have a draft while the full
+  // decode is pending. Do not start dragging a superseded preview.
+  await page.waitForFunction((hdr) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const state = bridge.getState();
+    return (!hdr || (state.hdrPreviewActive && !state.redecoding && !state.developing && state.print?.tier === 'full'))
+      && bridge.linearViewportState().linearPreview !== null;
+  }, hdr, { timeout });
   const box = await slider.boundingBox();
   if (!box) throw new Error('Exposure slider is not visible');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -85,6 +163,7 @@ export async function runLinearView(page, photo, timeout, { masked = false } = {
     globalThis.__linearViewProbe = probe;
     return { ...bridge.linearViewportState(), version: bridge.getState().imageVersion, exposure: bridge.getFullSidecar().adjustments.exposure };
   });
+  if (before.linearPreview?.extended !== hdr) throw new Error('Linear preview mode does not match the requested suite');
   const vramBefore = gpuMemory();
   const started = performance.now();
   await page.mouse.down();
@@ -94,7 +173,7 @@ export async function runLinearView(page, photo, timeout, { masked = false } = {
     await page.mouse.move(x, box.y + box.height / 2);
     await delay(12);
   }
-  await page.mouse.move(box.x + box.width * 0.625, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width * (hdr ? 5 / 6 : 0.625), box.y + box.height / 2);
   await delay(40);
   const elapsed = performance.now() - started;
   const dragged = await page.evaluate(() => {
@@ -111,18 +190,7 @@ export async function runLinearView(page, photo, timeout, { masked = false } = {
     throw new Error(`Drag gate failed: ${JSON.stringify({ hostRequests, maps: dragged.maps, submitted, completed: dragged.completed, beforeExposure: before.exposure, exposure: dragged.exposure })}`);
   }
 
-  // Arm capture for pointer-up so the readback starts after the drag commits.
-  await page.evaluate(() => globalThis.__CLEARROLL_TEST__.captureLinearViewport());
-  await page.mouse.up();
-  const confirmation = await page.evaluate(async ({ version, timeout }) => {
-    const bridge = globalThis.__CLEARROLL_TEST__;
-    const presented = await bridge.waitForRender(version, timeout);
-    return { presented: presented.imageVersion, exposure: bridge.getFullSidecar().adjustments.exposure, diff: await bridge.compareLinearViewport() };
-  }, { version: before.version, timeout });
-  if (confirmation.exposure === before.exposure || confirmation.diff.maxByteDelta > 1 ||
-      confirmation.diff.maxCodeDelta > 32 || confirmation.diff.meanCodeDelta > 0.25) {
-    throw new Error(`Host confirmation failed: ${JSON.stringify(confirmation)}`);
-  }
+  const confirmation = hdr ? await confirmHdrView(page, timeout, before) : await confirmStandardView(page, timeout, before);
   const latencies = dragged.recentLinearDraws.slice(-submitted).map((draw) => draw.inputMs).sort((a, b) => a - b);
   return {
     source: input, elapsedMs: elapsed, renderRequestsDuringDrag: hostRequests, pixelMapsDuringDrag: dragged.maps,

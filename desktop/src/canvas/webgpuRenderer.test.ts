@@ -3,6 +3,7 @@ import { ADJUSTMENTS_DEFAULT } from '@shared/adjustments';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { computeHistogram, histogramStats } from './histogram-core';
 import { createCanvasRenderer } from './renderer';
+import { draftHighlights } from './linearPreview';
 import {
   P3_TO_SRGB,
   SRGB_TO_P3,
@@ -118,6 +119,8 @@ function makeMockGpu(opts?: {
       },
       submit: () => {},
     },
+    pushErrorScope: () => {},
+    popErrorScope: async () => null,
     createShaderModule: () => ({}),
     createBuffer: (desc) => makeBuf(desc.size),
     createTexture: (desc) => {
@@ -134,7 +137,7 @@ function makeMockGpu(opts?: {
     createPipelineLayout: () => ({}),
     createBindGroup: () => { bindGroupsCreated.value++; return {}; },
     createRenderPipeline: () => ({}),
-    ...(opts?.withCompute ? { createComputePipeline: () => ({}) } : {}),
+    ...(opts?.withCompute ? { createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }) } : {}),
     createCommandEncoder: () => ({
       beginRenderPass: () => ({
         setPipeline: () => {},
@@ -203,6 +206,98 @@ function makeMockGpu(opts?: {
     canvas,
   };
 }
+
+describe('opt-in WebGPU HDR linear preview', () => {
+  const input = {
+    width: 1, height: 1, geometry: [], pixels: new Uint8Array(12),
+    target: {
+      display: 'srgb' as const, lightness: true, constants: Array(22).fill(0) as number[],
+      matrix: [1,0,0,0,1,0,0,0,1], toXyz: [1], toRgb: [1],
+      rows: 2, columns: 2, cmax: new Uint8Array(16),
+    },
+  };
+  const state = {
+    viewport: { width: 100, height: 80 }, offset: { x: 0, y: 0 }, outSize: { width: 100, height: 80 },
+    display: GEOMETRY_DEFAULT, editingCrop: null, sourceSize: { width: 1, height: 1 },
+    adjustments: ADJUSTMENTS_DEFAULT, compare: 0 as const, split: 0.5, surround: 0.09,
+  };
+  it('counts RGB highlights at 1.01 white without treating alpha or a single channel as neutral', () => {
+    const words = new Uint16Array([
+      0, 0, 0, 65535,
+      32768, 32768, 32768, 65535,
+      40000, 0, 0, 65535,
+      40000, 40000, 40000, 65535,
+    ]);
+    const stats = draftHighlights(new Uint8Array(words.buffer, 8));
+    expect(stats.aboveWhite).toBe(2);
+    expect(stats.allAboveWhite).toBe(1);
+    expect(stats.peakLinear).toBeCloseTo(1.575, 2);
+    expect(draftHighlights(new Uint8Array(words.buffer, 0, 8)).peakLinear).toBe(0);
+    expect(() => draftHighlights(new Uint8Array(7))).toThrow();
+  });
+
+  async function setup(rejectToneMapping = false) {
+    const h = makeMockGpu({ withCompute: true, rejectToneMapping });
+    Object.assign(h.canvas.getContext('webgpu')!, { getConfiguration: () => h.configs.at(-1) });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    if (!r) throw new Error('No renderer');
+    r.setHdr(true);
+    return { r, h };
+  }
+
+  it('keeps SDR by default and reuses the same resources during an extended drag', async () => {
+    const { r, h } = await setup();
+    const standard = await r.prepareLinearPreview(input);
+    const draft = await r.prepareLinearPreview(input, undefined, true);
+    expect(standard.extended).toBe(false);
+    expect(draft.extended).toBe(true);
+    expect(draft.allocatedBytes).toBe(standard.allocatedBytes);
+    const count = h.texturesCreated.length;
+    for (const exposure of [0, 1, 2]) {
+      expect(r.drawLinearPreview(state, draft, { ...ADJUSTMENTS_DEFAULT, exposure }, GEOMETRY_DEFAULT)).toBe(true);
+      expect(h.bufferWrites.at(-1)!.data[27]).toBe(1);
+    }
+    expect(h.texturesCreated.length).toBe(count);
+    expect(h.computeDispatches).toHaveLength(9); // grade, gamut and pack per frame
+    expect(h.textureCopyCalls).toHaveLength(0);
+    expect(r.drawLinearPreview(state, standard, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT)).toBe(true);
+    expect(h.bufferWrites.at(-1)!.data[27]).toBe(0);
+    r.draw(state);
+    expect(h.bufferWrites.at(-1)!.data[27]).toBe(0);
+    standard.destroy();
+    draft.destroy();
+    r.destroy();
+  });
+
+  it('refuses stale extended codes after display changes and outside the edit view', async () => {
+    const { r, h } = await setup();
+    const draft = await r.prepareLinearPreview(input, undefined, true);
+    for (const invalid of [{ ...state, compare: 1 as const }, { ...state, editingCrop: GEOMETRY_DEFAULT }]) {
+      expect(r.drawLinearPreview(invalid, draft, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT)).toBe(false);
+    }
+    r.setDisplaySpace('display-p3');
+    expect(r.drawLinearPreview(state, draft, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT)).toBe(false);
+    const mismatch = await r.prepareLinearPreview(input, undefined, true);
+    expect(mismatch.extended).toBe(false);
+    r.setDisplaySpace('srgb');
+    r.setHdr(false);
+    expect(r.drawLinearPreview(state, draft, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT)).toBe(false);
+    expect(h.computeDispatches).toHaveLength(0);
+    mismatch.destroy();
+    draft.destroy();
+    r.destroy();
+  });
+
+  it('uses ordinary UNORM packing when the floating point context rejects extended mode', async () => {
+    const { r, h } = await setup(true);
+    const draft = await r.prepareLinearPreview(input, undefined, true);
+    expect(draft.extended).toBe(false);
+    expect(r.drawLinearPreview(state, draft, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT)).toBe(true);
+    expect(h.bufferWrites.at(-1)!.data[27]).toBe(0);
+    draft.destroy();
+    r.destroy();
+  });
+});
 
 describe('webgpuRenderer uniform packing and color matrices', () => {
   it('inverts D65 P3 <-> sRGB color matrices accurately', () => {
@@ -303,6 +398,7 @@ describe('webgpuRenderer uniform packing and color matrices', () => {
 describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
   it('configures rgba16float + extended toneMapping and handles HDR & P3 toggles', async () => {
     const h = makeMockGpu();
+    Object.assign(h.canvas.getContext('webgpu')!, { getConfiguration: () => h.configs.at(-1) });
     const r = await WebGPURenderer.create(h.canvas, h.nav);
     expect(r).not.toBeNull();
     expect(r!.backend).toBe('webgpu');
@@ -328,6 +424,121 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
 
     r!.destroy();
     expect(h.destroyed).toBe(true);
+  });
+
+  it.each(['standard', 'missing mode', 'null', 'no getter', 'throws'] as const)(
+    'keeps the shader in SDR when extended tone mapping cannot be confirmed (%s)', async (response) => {
+      const h = makeMockGpu();
+      const ctx = h.canvas.getContext('webgpu')!;
+      if (response !== 'no getter') {
+        Object.assign(ctx, {
+          getConfiguration: () => {
+            const current = h.configs.at(-1)!;
+            if (current.toneMapping?.mode !== 'extended') return current;
+            if (response === 'throws') throw new TypeError('configuration unavailable');
+            if (response === 'null') return null;
+            return { ...current, toneMapping: response === 'standard' ? { mode: 'standard' } : undefined };
+          },
+        });
+      }
+      const r = await WebGPURenderer.create(h.canvas, h.nav);
+      r!.setDisplaySpace('display-p3');
+      r!.setHdr(true);
+      expect(r!.hdrMode).toBe('standard');
+      expect(r!.displayPrecision).toBe('float16');
+      expect(r!.displaySpace).toBe('display-p3');
+      expect(h.configs.at(-1)?.toneMapping).toBeUndefined();
+      const size = { width: 100, height: 80 };
+      r!.draw({ viewport: size, offset: { x: 0, y: 0 }, outSize: size, display: GEOMETRY_DEFAULT,
+        editingCrop: null, sourceSize: size, adjustments: ADJUSTMENTS_DEFAULT, compare: 0, split: 0.5, surround: 0 });
+      expect(h.bufferWrites.at(-1)!.data[19]).toBe(0);
+      r!.destroy();
+    },
+  );
+
+  it('rechecks extended mode after a gamut change and keeps the original HDR request', async () => {
+    const h = makeMockGpu();
+    Object.assign(h.canvas.getContext('webgpu')!, {
+      getConfiguration: () => {
+        const actual = h.configs.at(-1)!;
+        return actual.colorSpace === 'display-p3' ? { ...actual, toneMapping: { mode: 'standard' } } : actual;
+      },
+    });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    r!.setHdr(true);
+    expect(r!.hdrMode).toBe('extended');
+    r!.setDisplaySpace('display-p3');
+    expect(r!.hdrMode).toBe('standard');
+    r!.setDisplaySpace('srgb');
+    expect(r!.hdrMode).toBe('extended');
+    r!.setHdr(false);
+    expect(r!.hdrMode).toBe('standard');
+    r!.destroy();
+  });
+
+  it('does not use the float pipeline if HDR configuration silently selects an 8-bit canvas', async () => {
+    const h = makeMockGpu();
+    let force8 = false;
+    Object.assign(h.canvas.getContext('webgpu')!, {
+      getConfiguration: () => {
+        const actual = h.configs.at(-1)!;
+        return force8 ? { ...actual, format: 'bgra8unorm' } : actual;
+      },
+    });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    force8 = true;
+    r!.setHdr(true);
+    expect(r!.displayPrecision).toBe('unorm8');
+    expect(r!.hdrMode).toBe('standard');
+    expect(h.configs.at(-1)?.format).toBe('bgra8unorm');
+    r!.destroy();
+  });
+
+  it('does not advertise P3 when configure silently keeps the canvas in sRGB', async () => {
+    const h = makeMockGpu();
+    const read = vi.fn(() => ({ ...h.configs.at(-1), colorSpace: 'srgb' }));
+    Object.assign(h.canvas.getContext('webgpu')!, { getConfiguration: read });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    expect(r!.supportsP3()).toBe(false);
+    expect(r!.setDisplaySpace('display-p3')).toBe('srgb');
+    expect(r!.displayPrecision).toBe('float16');
+    const probes = read.mock.calls.length;
+    r!.setDisplaySpace('srgb');
+    expect(read).toHaveBeenCalledTimes(probes);
+    r!.destroy();
+  });
+
+  it('tries the preferred format when only the float canvas ignores P3', async () => {
+    const h = makeMockGpu();
+    Object.assign(h.canvas.getContext('webgpu')!, {
+      getConfiguration: () => {
+        const actual = h.configs.at(-1)!;
+        return actual.format === 'rgba16float' ? { ...actual, colorSpace: 'srgb' } : actual;
+      },
+    });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    expect(r!.supportsP3()).toBe(true);
+    expect(r!.setDisplaySpace('display-p3')).toBe('display-p3');
+    expect(r!.displayPrecision).toBe('unorm8');
+    expect(h.configs.at(-1)).toMatchObject({ format: 'bgra8unorm', colorSpace: 'display-p3' });
+    expect(r!.setDisplaySpace('srgb')).toBe('srgb');
+    expect(r!.displayPrecision).toBe('float16');
+    r!.destroy();
+  });
+
+  it('rechecks P3 after a successful probe when the active configuration disappears', async () => {
+    const h = makeMockGpu();
+    let reject = false;
+    Object.assign(h.canvas.getContext('webgpu')!, {
+      getConfiguration: () => reject ? null : h.configs.at(-1),
+    });
+    const r = await WebGPURenderer.create(h.canvas, h.nav);
+    expect(r!.setDisplaySpace('display-p3')).toBe('display-p3');
+    reject = true;
+    r!.setHdr(true);
+    expect(r!.displaySpace).toBe('srgb');
+    expect(h.configs.at(-1)?.colorSpace).toBe('srgb');
+    r!.destroy();
   });
 
   it('degrades toneMapping first, then rgba16float to preferred 8-bit format cleanly', async () => {
@@ -520,6 +731,7 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
       surround: 0.09,
     };
 
+    expect(h.computeDispatches.splice(0)).toEqual([[1, 1, 1], [1, 1, 1]]);
     const histOnly = await r!.renderOutputWithHistogram(state, 32, 16, false);
     expect(histOnly.pixels).toBeNull();
     expect(histOnly.histogram).not.toBeNull();

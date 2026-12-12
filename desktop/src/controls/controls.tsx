@@ -366,6 +366,12 @@ export function PillMenu<T extends string | number>(p: {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="menu" align="start" sideOffset={4}
+          onCloseAutoFocus={(event) => {
+            // Radix defers restoring focus. Blurring an input focused in
+            // the meantime would commit its draft before Escape can cancel.
+            const active = document.activeElement;
+            if (active && active !== document.body) event.preventDefault();
+          }}
           style={p.scrollable ? { maxHeight: 'min(360px, var(--radix-dropdown-menu-content-available-height))', overflowY: 'auto' } : undefined}>
           {p.options.map((o, i) => {
             const prevGroup = i > 0 ? p.options[i - 1]?.group : undefined;

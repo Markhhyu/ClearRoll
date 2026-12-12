@@ -330,11 +330,16 @@ An existing session's render or export inherits its open-time selection when
 the recipe omits the version. Hosts advertise available versions in
 `hello.process_versions` and reject unsupported values before rendering or
 writing outputs. Version 2 uses linear ProPhoto grading and a common target
-colour transform for preview, proof and delivery.
+colour transform for preview, proof and delivery. Full-resolution Bayer RAWs
+decoded by Vulkan use Ratio Corrected Demosaicing in version 2. Version 1 uses
+Malvar, and the fast half-resolution RAW preview uses the existing 2×2 path.
 The live viewport can acquire an RGB32F PV2 print with `render_linear_print`
 before post-develop grading. `prepare_linear_view` supplies the matching
 geometry, local masks and display transform. For an active drag the viewport
 keeps the input resident, then sends the committed grade to the host.
+A downscale requested through the existing `long_edge` size uses
+Mitchell–Netravali for preview and Lanczos3 for file delivery. A file-size
+proof uses the file's Lanczos3 path before optional preview downscaling.
 The additive reply fields and host memory counters are documented in the
 [host protocol](desktop/HOST-PROTOCOL.md#render-timing-trace_id).
 

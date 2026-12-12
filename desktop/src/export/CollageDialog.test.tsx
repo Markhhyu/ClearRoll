@@ -70,6 +70,23 @@ it('renders selected and offline frames with their own paper, not a global choic
   expect(document.querySelector<HTMLButtonElement>('[data-testid=collage-save]')?.disabled).toBe(false);
 });
 
+it('renders a mixed collage when the engine supports both versions', async () => {
+  fake.state = { ...fake.state, hello: { methods: ['render_proof'], process_versions: [1, 2],
+    frame_options: ['instant-card', 'instant-paper'] } };
+  fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...instantSidecar('copper'), processVersion: 2 }));
+  await openCollage();
+  expect(fake.renderProof.mock.calls.map(([request]) => request.process_version)).toEqual([1, 2]);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid=collage-save]')?.disabled).toBe(false);
+});
+
+it('blocks a partial collage if an offline photo needs an unavailable process', async () => {
+  fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...instantSidecar('copper'), processVersion: 2 }));
+  await openCollage();
+  expect(fake.renderProof).toHaveBeenCalledTimes(1);
+  expect(document.body.textContent).toMatch(/process version/i);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid=collage-save]')?.disabled).toBe(true);
+});
+
 it('does not make a saveable collage with a substituted or silently skipped border', async () => {
   const pinned = { id: 'org.example.card', version: '1.0.0' };
   fake.sidecarLoad.mockResolvedValue(encodeSidecar({

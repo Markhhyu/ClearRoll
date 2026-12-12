@@ -217,11 +217,26 @@ bool parse_retouch_op(const spk::Json& obj, RetouchOp& out, std::string& error) 
     if (obj.has("mode")) {
         if (!obj.at("mode").is_string()) { error = "retouch op mode must be a string"; return false; }
         const std::string mode = obj.at("mode").as_string();
-        if (mode != "fast" && mode != "smart") {
-            error = "retouch op mode must be 'fast' or 'smart'";
+        if (mode != "fast" && mode != "smart" && mode != "clone" && mode != "heal") {
+            error = "retouch op mode must be 'fast', 'smart', 'clone', or 'heal'";
             return false;
         }
         out.mode = mode;
+    }
+    if (out.mode == "clone" || out.mode == "heal") {
+        const auto& source = obj.at("source");
+        if (!source.is_array() || source.items().size() != 2 ||
+            !source.items()[0].is_number() || !source.items()[1].is_number()) {
+            error = "sampled retouch requires a normalized source point";
+            return false;
+        }
+        const double x = source.items()[0].as_double();
+        const double y = source.items()[1].as_double();
+        if (!(x >= 0.0 && x <= 1.0 && y >= 0.0 && y <= 1.0)) {
+            error = "retouch source point is outside the frame";
+            return false;
+        }
+        out.source.emplace(x, y);
     }
     if (obj.has("seed") && obj.at("seed").is_number()) {
         out.seed = uint32_t(std::max(0.0, obj.at("seed").as_double(0)));
@@ -296,6 +311,10 @@ std::string retouch_op_cache_key(const std::string& source_key,
     fnv1a_update(h1, &src_h, sizeof(src_h));
     fnv1a_str(h1, prev_chain_hash);
     fnv1a_str(h1, op.mode);
+    if (op.source) {
+        fnv1a_update(h1, &op.source->first, sizeof(op.source->first));
+        fnv1a_update(h1, &op.source->second, sizeof(op.source->second));
+    }
     fnv1a_update(h1, &op.seed, sizeof(op.seed));
     fnv1a_update(h1, &op.feather, sizeof(op.feather));
     const uint8_t prot = op.protect_subject ? 1 : 0;
@@ -373,22 +392,24 @@ bool compute_retouch_roi(const RetouchOp& op,
     const double bw = std::max(1.0, mask_x1 - mask_x0);
     const double bh = std::max(1.0, mask_y1 - mask_y0);
 
-    // Context padding around the stroke bbox (Crop-and-Stitch context window).
-    const double target_side = std::max({512.0, bw * 2.2, bh * 2.2});
-    const double cx = 0.5 * (mask_x0 + mask_x1);
-    const double cy = 0.5 * (mask_y0 + mask_y1);
-    const uint32_t side_w = std::min<uint32_t>(src_w, uint32_t(std::ceil(std::max(target_side, bw + 128.0))));
-    const uint32_t side_h = std::min<uint32_t>(src_h, uint32_t(std::ceil(std::max(target_side, bh + 128.0))));
+    if (op.source) {
+        rx = uint32_t(mask_x0);
+        ry = uint32_t(mask_y0);
+        rw = uint32_t(bw);
+        rh = uint32_t(bh);
+    } else {
+        // Context padding around the stroke bbox (Crop-and-Stitch context window).
+        const double target_side = std::max({512.0, bw * 2.2, bh * 2.2});
+        const double cx = 0.5 * (mask_x0 + mask_x1);
+        const double cy = 0.5 * (mask_y0 + mask_y1);
+        rw = std::min<uint32_t>(src_w, uint32_t(std::ceil(std::max(target_side, bw + 128.0))));
+        rh = std::min<uint32_t>(src_h, uint32_t(std::ceil(std::max(target_side, bh + 128.0))));
 
-    int x0 = int(std::round(cx - 0.5 * double(side_w)));
-    int y0 = int(std::round(cy - 0.5 * double(side_h)));
-    x0 = std::clamp(x0, 0, int(src_w) - int(side_w));
-    y0 = std::clamp(y0, 0, int(src_h) - int(side_h));
-
-    rx = uint32_t(x0);
-    ry = uint32_t(y0);
-    rw = side_w;
-    rh = side_h;
+        const int x0 = int(std::round(cx - 0.5 * double(rw)));
+        const int y0 = int(std::round(cy - 0.5 * double(rh)));
+        rx = uint32_t(std::clamp(x0, 0, int(src_w) - int(rw)));
+        ry = uint32_t(std::clamp(y0, 0, int(src_h) - int(rh)));
+    }
 
     const size_t pixels = size_t(rw) * size_t(rh);
     std::vector<uint8_t> binary(pixels, 0);
@@ -405,6 +426,7 @@ bool compute_retouch_roi(const RetouchOp& op,
             smax_x = std::max(smax_x, px + rpx + 1.0);
             smax_y = std::max(smax_y, py + rpx + 1.0);
         }
+        if (smax_x < 0 || smax_y < 0 || smin_x >= rw || smin_y >= rh) continue;
         const uint32_t ix0 = uint32_t(std::max(0, int(std::floor(smin_x))));
         const uint32_t iy0 = uint32_t(std::max(0, int(std::floor(smin_y))));
         const uint32_t ix1 = uint32_t(std::min(int(rw) - 1, int(std::ceil(smax_x))));
@@ -723,6 +745,191 @@ bool resample_retouch_patch(const spk::view::RetouchPatch& src_patch,
     return true;
 }
 
+namespace {
+
+struct PoissonGrid {
+    uint32_t w, h;
+    std::vector<uint8_t> unknown;
+    std::vector<float> correction;
+};
+
+PoissonGrid coarsen_poisson_grid(const PoissonGrid& fine) {
+    const uint32_t w = (fine.w + 1) / 2, h = (fine.h + 1) / 2;
+    const size_t pixels = size_t(w) * h;
+    PoissonGrid coarse{w, h, std::vector<uint8_t>(pixels), std::vector<float>(pixels * 3u)};
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            int count = 0;
+            for (uint32_t py = 2 * y; py < std::min(2 * y + 2, fine.h); ++py) {
+                for (uint32_t px = 2 * x; px < std::min(2 * x + 2, fine.w); ++px) {
+                    const size_t p = size_t(py) * fine.w + px;
+                    if (fine.unknown[p]) continue;
+                    ++count;
+                    for (size_t c = 0; c < 3; ++c) coarse.correction[i * 3u + c] += fine.correction[p * 3u + c];
+                }
+            }
+            coarse.unknown[i] = count == 0;
+            if (count > 1) {
+                for (size_t c = 0; c < 3; ++c) coarse.correction[i * 3u + c] /= float(count);
+            }
+        }
+    }
+    return coarse;
+}
+
+void seed_poisson_grid(PoissonGrid& fine, const PoissonGrid& coarse) {
+    for (uint32_t y = 1; y + 1 < fine.h; ++y) {
+        const float sy = std::clamp(float(y) * 0.5f - 0.25f, 0.0f, float(coarse.h - 1));
+        const auto y0 = uint32_t(sy), y1 = std::min(y0 + 1, coarse.h - 1);
+        for (uint32_t x = 1; x + 1 < fine.w; ++x) {
+            const size_t i = size_t(y) * fine.w + x;
+            if (!fine.unknown[i]) continue;
+            const float sx = std::clamp(float(x) * 0.5f - 0.25f, 0.0f, float(coarse.w - 1));
+            const auto x0 = uint32_t(sx), x1 = std::min(x0 + 1, coarse.w - 1);
+            for (size_t c = 0; c < 3; ++c) {
+                const auto at = [&](uint32_t px, uint32_t py) {
+                    return coarse.correction[(size_t(py) * coarse.w + px) * 3u + c];
+                };
+                const float top = std::lerp(at(x0, y0), at(x1, y0), sx - float(x0));
+                const float bottom = std::lerp(at(x0, y1), at(x1, y1), sx - float(x0));
+                fine.correction[i * 3u + c] = std::lerp(top, bottom, sy - float(y0));
+            }
+        }
+    }
+}
+
+bool relax_poisson_grid(PoissonGrid& grid, const std::atomic<bool>* cancel_flag) {
+    const size_t stride = size_t(grid.w) * 3u;
+    auto& values = grid.correction;
+    for (int sweep = 0; sweep < 64; ++sweep) {
+        if (cancel_flag && cancel_flag->load(std::memory_order_relaxed)) return false;
+        float max_update = 0.0f;
+        for (uint32_t parity = 0; parity < 2; ++parity) {
+            for (uint32_t y = 1; y + 1 < grid.h; ++y) {
+                for (uint32_t x = 1 + ((y + 1 + parity) & 1u); x + 1 < grid.w; x += 2) {
+                    const size_t i = size_t(y) * grid.w + x;
+                    if (!grid.unknown[i]) continue;
+                    for (size_t c = 0; c < 3; ++c) {
+                        const size_t n = i * 3u + c;
+                        const float mean = 0.25f * (values[n - stride] + values[n + stride] +
+                                                    values[n - 3u] + values[n + 3u]);
+                        const float delta = 1.5f * (mean - values[n]);
+                        values[n] += delta;
+                        max_update = std::max(max_update, std::abs(delta));
+                    }
+                }
+            }
+        }
+        if (max_update <= 1e-6f) break;
+    }
+    return true;
+}
+
+bool poisson_heal(spk::view::RetouchPatch& patch, std::vector<float> target,
+                  const std::atomic<bool>* cancel_flag, std::string& error) {
+    // The unknown is target minus donor. It is harmonic inside the brush, with
+    // the measured target minus donor as its Dirichlet boundary. Adding the
+    // solution to the donor keeps donor gradients and matches destination tone.
+    const uint32_t w = patch.w, h = patch.h;
+    PoissonGrid fine{w, h, std::vector<uint8_t>(size_t(w) * h), std::move(target)};
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            const bool interior = x > 0 && y > 0 && x + 1 < w && y + 1 < h && patch.rgba[i * 4u + 3u] > 0.0f;
+            fine.unknown[i] = interior;
+            if (!interior) patch.rgba[i * 4u + 3u] = 0.0f;
+            for (size_t c = 0; c < 3; ++c) {
+                fine.correction[i * 3u + c] = interior ? 0.0f : fine.correction[i * 3u + c] - patch.rgba[i * 4u + c];
+            }
+        }
+    }
+
+    // Coarse levels seed the long-wavelength correction before fine relaxation.
+    std::vector<PoissonGrid> levels;
+    levels.push_back(std::move(fine));
+    while (std::min(levels.back().w, levels.back().h) > 12) {
+        levels.push_back(coarsen_poisson_grid(levels.back()));
+    }
+    for (size_t level = levels.size(); level-- > 0;) {
+        if (level + 1 < levels.size()) seed_poisson_grid(levels[level], levels[level + 1]);
+        if (!relax_poisson_grid(levels[level], cancel_flag)) {
+            error = "retouch: healing cancelled";
+            return false;
+        }
+    }
+    const auto& solved = levels.front();
+    for (size_t i = 0; i < solved.unknown.size(); ++i) {
+        if (!solved.unknown[i]) continue;
+        for (size_t c = 0; c < 3; ++c) patch.rgba[i * 4u + c] += solved.correction[i * 3u + c];
+    }
+    return true;
+}
+
+bool evaluate_sampled_patch(const RetouchOp& op,
+                            uint32_t src_w, uint32_t src_h,
+                            uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh,
+                            const std::vector<float>& alpha, const RetouchRoiReader& read_roi,
+                            spk::view::RetouchPatch& patch, std::string& error,
+                            const std::atomic<bool>* cancel_flag) {
+    const auto first = std::find_if(op.strokes.begin(), op.strokes.end(),
+                                    [](const auto& stroke) { return !stroke.erase && !stroke.points.empty(); });
+    if (!op.source || first == op.strokes.end()) {
+        error = "sampled retouch requires a source point and a paint stroke";
+        return false;
+    }
+    const auto pixel = [](double normalized, uint32_t length) {
+        return std::min(int(normalized * length), int(length) - 1);
+    };
+    const auto [tx, ty] = first->points.front();
+    const int dx = pixel(op.source->first, src_w) - pixel(tx, src_w);
+    const int dy = pixel(op.source->second, src_h) - pixel(ty, src_h);
+
+    // Clip the destination rather than replicating missing donor pixels at image edges.
+    const int x0 = std::max(int(rx), -dx);
+    const int y0 = std::max(int(ry), -dy);
+    const int x1 = std::min(int(rx + rw), int(src_w) - dx);
+    const int y1 = std::min(int(ry + rh), int(src_h) - dy);
+    if (x0 >= x1 || y0 >= y1) {
+        error = "retouch source and brush do not overlap";
+        return false;
+    }
+    const uint32_t w = uint32_t(x1 - x0), h = uint32_t(y1 - y0);
+    const size_t pixels = size_t(w) * h;
+    std::vector<float> donor;
+    if (!read_roi || !read_roi(uint32_t(x0 + dx), uint32_t(y0 + dy), w, h, donor, error)) return false;
+    if (donor.size() != pixels * 3u) {
+        error = "retouch: donor ROI pixel count mismatch";
+        return false;
+    }
+
+    patch.x = uint32_t(x0);
+    patch.y = uint32_t(y0);
+    patch.w = w;
+    patch.h = h;
+    patch.rgba.resize(pixels * 4u);
+    for (uint32_t y = 0; y < h; ++y) {
+        const size_t mask_row = (size_t(y) + patch.y - ry) * rw + patch.x - rx;
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            std::copy_n(&donor[i * 3u], 3, &patch.rgba[i * 4u]);
+            patch.rgba[i * 4u + 3u] = alpha[mask_row + x];
+        }
+    }
+    if (op.mode == "heal") {
+        std::vector<float> target;
+        if (!read_roi(patch.x, patch.y, w, h, target, error)) return false;
+        if (target.size() != pixels * 3u) {
+            error = "retouch: target ROI pixel count mismatch";
+            return false;
+        }
+        return poisson_heal(patch, std::move(target), cancel_flag, error);
+    }
+    return true;
+}
+
+} // namespace
+
 bool evaluate_retouch_op(const RetouchOp& op,
                          const std::string& source_key,
                          uint64_t source_revision,
@@ -735,7 +942,8 @@ bool evaluate_retouch_op(const RetouchOp& op,
                          const RetouchInpainter& inpainter,
                          const RetouchSubjectReader& subject_reader,
                          RetouchEvalOutcome& out,
-                         std::string& error) {
+                         std::string& error,
+                         const std::atomic<bool>* cancel_flag) {
     const auto t0 = std::chrono::steady_clock::now();
     out = RetouchEvalOutcome{};
     const std::string exact_key = retouch_op_cache_key(
@@ -750,7 +958,7 @@ bool evaluate_retouch_op(const RetouchOp& op,
         out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return true;
     }
-    if (cache && src_w > 0 && src_h > 0) {
+    if (cache && !op.source && src_w > 0 && src_h > 0) {
         spk::view::RetouchPatch hi_patch;
         uint32_t hi_w = 0, hi_h = 0;
         if (cache->load_with_source(canonical_key, hi_patch, hi_w, hi_h) &&
@@ -787,6 +995,17 @@ bool evaluate_retouch_op(const RetouchOp& op,
             // fallback when subject protection was requested but unavailable.
             protect_degraded = true;
         }
+    }
+
+    if (op.mode == "clone" || op.mode == "heal") {
+        if (!evaluate_sampled_patch(op, src_w, src_h, rx, ry, rw, rh, soft_alpha, read_roi,
+                                     out.patch, error, cancel_flag)) {
+            return false;
+        }
+        if (cache && !protect_degraded) cache->store_with_source(exact_key, out.patch, src_w, src_h);
+        out.backend_used = op.mode == "heal" ? "heal-poisson" : "clone";
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        return true;
     }
 
     std::vector<float> orig_linear;

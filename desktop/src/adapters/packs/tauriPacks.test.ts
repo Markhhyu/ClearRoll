@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { encodeFrame } from '../../shared/framing';
+
 const m = vi.hoisted(() => ({ invoke: vi.fn(), native: true }));
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: m.invoke,
@@ -71,11 +73,31 @@ describe('tauri pack port', () => {
     expect(m.invoke).toHaveBeenLastCalledWith('pack_cancel_install', { operationId: options.operationId });
   });
 
+  it('loads the pinned LUT and preserves signed and above-white samples', async () => {
+    const ref = { id: 'org.example.lut', version: '1.0.0' };
+    const meta = { ...ref, title: 'Test', size: 17, input: 'linear', output: 'srgb',
+      domainMin: [-1, 0, 0], domainMax: [1, 1, 1] };
+    const rgb = new Float32Array(17 ** 3 * 3);
+    rgb.set([-0.5, 0.25, 1.5]);
+    const frame = (header: unknown) => encodeFrame(header, new Uint8Array(rgb.buffer)).buffer;
+    const port = createTauriPackPort();
+    m.invoke.mockResolvedValueOnce(frame(meta));
+    const table = await port.lut(ref);
+    expect(m.invoke).toHaveBeenCalledWith('pack_lut', ref);
+    expect(table.input).toBe('linear');
+    expect([...table.rgb.slice(0, 3)]).toEqual([-0.5, 0.25, 1.5]);
+    for (const invalid of [{ version: '2.0.0' }, { size: 33 }, { output: 'unknown' }, { domainMax: [1, 0, 1] }]) {
+      m.invoke.mockResolvedValueOnce(frame({ ...meta, ...invalid }));
+      await expect(port.lut(ref)).rejects.toThrow(/LUT/);
+    }
+  });
+
   it('is inert in the browser', async () => {
     m.native = false;
     expect((await createTauriPackPort().list()).packs).toEqual([]);
     expect(await createTauriPackPort().repositoryList()).toEqual({ configured: false, packs: [] });
     await expect(createTauriPackPort().install('x.zip')).rejects.toThrow();
+    await expect(createTauriPackPort().lut({ id: 'org.example.lut', version: '1.0.0' })).rejects.toThrow();
     expect(m.invoke).not.toHaveBeenCalled();
   });
 });

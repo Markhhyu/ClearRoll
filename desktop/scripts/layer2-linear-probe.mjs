@@ -26,6 +26,11 @@ function makeLayer(kind, mixed) {
   }
   values.set([0.25, 0, 0.75, 0, 0.5, 0.5, 0.4, 0.3, 0.25, 1], 5);
   values[21] = 1;
+  // Match LocalLayer defaults. Zero-filled opacity and luma limits would
+  // turn the full-weight mask fixtures into a no-op on both backends.
+  values[23] = 1;
+  values[25] = -0.25;
+  values[26] = 1.25;
   if (mixed) {
     words[1] = kind % 2;
     values.set([0.2, 10, -15, 20, 15, 10, -10], 14);
@@ -61,11 +66,40 @@ function makeLayer(kind, mixed) {
   return Array.from(words);
 }
 
+// CUBE file order is red-fastest. Unequal domain intervals and channel
+// permutation let the analytic oracle catch axis swaps and clipping.
+function lookCases(neutral) {
+  const table = [-1, 0, -2, 2, 1, 2];
+  for (let b = 0; b < 17; b++) for (let g = 0; g < 17; g++) for (let r = 0; r < 17; r++) {
+    table.push(b / 8 - 0.5, r / 16, g / 8);
+  }
+  return [[0.37, 0, 0], [1, 0, 0], [1, 2, 3], [0.55, 3, 1], [0.7, 1, 2]].map(([strength, input, output]) => {
+    const block = [...neutral];
+    block.splice(57, 4, strength, 17, input, output);
+    return { name: `look ${strength} ${input}->${output}`, settings: block, layers: [], table };
+  });
+}
+
+function checkLooks(cases, results) {
+  const clamp = x => Math.max(0, Math.min(x, 1));
+  for (const [index, fixture] of cases.entries()) {
+    if (!fixture.table || fixture.settings[59] || fixture.settings[60]) continue;
+    const expected = pixels.map((v, i) => {
+      const at = i - i % 3;
+      const mapped = [2 * clamp((pixels[at + 2] + 2) / 4) - 0.5,
+        clamp((pixels[at] + 1) / 3), 2 * clamp(pixels[at + 1])][i % 3];
+      return v + (mapped - v) * fixture.settings[57];
+    });
+    checkPixels(results[index].global, expected, fixture.name + ' analytic RGB');
+  }
+}
+
 function fixtures() {
   // One Layer 2 settings block, the same 64 floats the kernel reads: 0…31 the
   // pre-WP-3D settings, 32…55 the WP-3D hue mixer (`32 + band * 3 + {0,1,2}` =
-  // hue, sat, lum, each / 100) and 56…63 reserved zeros. Must match
-  // `layer2Settings()` in desktop/src/shared/adjustments.ts.
+  // hue, sat, lum, each / 100), 56 the colour-balance balance (`/ 100`) and
+  // 57…60 LUT controls, 61…63 reserved zeros. Must match `layer2Settings()` in
+  // desktop/src/shared/adjustments.ts.
   const settings = values => [...values, ...Array(64 - values.length).fill(0)];
   const neutral = settings([1, 1, 1, 1, 1, 0, 0, 1]);
   const exposure = [...neutral];
@@ -80,6 +114,19 @@ function fixtures() {
   const hsl = [...neutral];
   hsl[32 + 3 * 3 + 1] = -1; // green saturation -100 %
   hsl[32 + 1 * 3 + 0] = 0.5; // orange hue +50 %
+  // WP-3D colour balance: `settings[56]` moves the tonePosition split the
+  // shadow / midtone / highlight wheels grade through. A `neutral` block would
+  // hide it — every wheel is zero there, so the shifted split multiplies zeros
+  // — so the base block carries the shadows wheel's luminance at +100 %
+  // (`settings[29] = 0.25`, `cbLum[1]` in adjustments.ts) and only slot 56
+  // changes: 0 is the pre-slider split, ±1 the two ends of the slider.
+  const balanced = [...neutral];
+  balanced[29] = 0.25;
+  const withBalance = balance => {
+    const block = [...balanced];
+    block[56] = balance;
+    return block;
+  };
   return [
     { name: 'neutral', settings: neutral, layers: [] },
     { name: 'exposure', settings: exposure, layers: [] },
@@ -90,6 +137,13 @@ function fixtures() {
     })),
     { name: 'combined', settings: combined, layers: [0, 1, 2, 3].flatMap(kind => makeLayer(kind, true)) },
     { name: 'hsl', settings: hsl, layers: [] },
+    // The balance fixtures are a triple: without the 0 case the two ends could
+    // both be ignored (or both land on the same wrong split) and still agree
+    // across tiers, which is what `checkBalanceMoved` below rules out.
+    { name: 'balance 0', settings: withBalance(0), layers: [] },
+    { name: 'balance +100', settings: withBalance(1), layers: [] },
+    { name: 'balance -100', settings: withBalance(-1), layers: [] },
+    ...lookCases(neutral),
   ];
 }
 
@@ -103,13 +157,47 @@ function checkPixels(left, right, label) {
   return error;
 }
 
+// A balance fixture is only evidence if slot 56 actually reaches a pixel: the
+// 1.0-vs-1.2 gate below would be equally green for a kernel that ignored the
+// slot. Each end is measured against the *same* block at balance 0, so the
+// shadows wheel lift cancels and only the moved split is left. The floor is
+// 100 of 65535 codes — measured deltas are in the thousands (see the printed
+// lines), so this catches a dead slot without being float-noise sensitive.
+const balanceFloorCodes = 100;
+const balanceCases = ['balance -100', 'balance +100'];
+
+function checkBalanceMoved(cases, results, label) {
+  const indexOf = name => {
+    const index = cases.findIndex(fixture => fixture.name === name);
+    if (index < 0) throw new Error(`${label}: the ${name} fixture is missing`);
+    return index;
+  };
+  const zero = indexOf('balance 0');
+  return balanceCases.map((name) => {
+    const end = indexOf(name);
+    let peak = 0;
+    for (const stage of ['global', 'local']) {
+      const left = results[zero][stage];
+      const right = results[end][stage];
+      if (left.length !== right.length) throw new Error(`${label}: ${name} ${stage} length differs`);
+      for (let i = 0; i < left.length; i++) peak = Math.max(peak, Math.abs(left[i] - right[i]));
+    }
+    const maxCodes = peak * 65535;
+    if (!(maxCodes >= balanceFloorCodes)) {
+      throw new Error(`${label}: ${name} moved ${maxCodes.toFixed(1)} of 65535 codes against balance 0, ` +
+        `expected at least ${balanceFloorCodes} (settings[56] is not reaching the kernel)`);
+    }
+    return { name, maxCodes };
+  });
+}
+
 function runNative(host, shaders, version, cases, timeout) {
-  return cases.map(({ settings, layers }) => {
+  const results = cases.map(({ settings, layers, table }) => {
     const buffers = [
       new Uint32Array([width, height, layers.length / layerStride, masks.length]),
       pixels,
       new Float32Array(settings),
-      curves,
+      table ? new Float32Array([...curves, ...table]) : curves,
       new Uint32Array(layers),
       masks,
     ];
@@ -124,6 +212,8 @@ function runNative(host, shaders, version, cases, timeout) {
     const result = Array.from({ length: pixels.length * 2 }, (_, i) => bytes.readFloatLE(i * 4));
     return { global: result.slice(0, pixels.length), local: result.slice(pixels.length) };
   });
+  checkLooks(cases, results);
+  return results;
 }
 
 /**
@@ -151,7 +241,17 @@ export function runVulkanLayer2Probe(host, shaders, timeout = 120_000) {
       worst = Math.max(worst, error);
     }
   });
-  return { worst, lines };
+  // Both tiers have to show the slider moving pixels, by the same peak: the
+  // per-case peak is the "not a no-op" evidence the fixture exists for.
+  const legacyBalance = checkBalanceMoved(cases, legacy.results, 'Vulkan 1.0');
+  const currentBalance = checkBalanceMoved(cases, current.results, 'Vulkan 1.2');
+  const balance = legacyBalance.map((entry, index) => {
+    const other = currentBalance[index];
+    lines.push(`${entry.name} vs balance 0: ${entry.maxCodes.toFixed(1)} / ${other.maxCodes.toFixed(1)}` +
+      ' of 65535 codes (Vulkan 1.0 / 1.2)');
+    return { name: entry.name, maxCodes: Math.min(entry.maxCodes, other.maxCodes) };
+  });
+  return { worst, lines, balance };
 }
 export async function runLinearLayer2Probe(page, host, shaders, timeout) {
   const cases = fixtures();
@@ -176,7 +276,7 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
         const local = await prepare(input.local);
         const clarity = await prepare(input.clarity);
         const results = [];
-        for (const { settings, layers } of input.cases) {
+        for (const { settings, layers, table } of input.cases) {
           const make = (data) => {
             const buffer = device.createBuffer({ size: data.byteLength, usage: usage.STORAGE | usage.COPY_DST });
             device.queue.writeBuffer(buffer, 0, data);
@@ -198,7 +298,7 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
             pass.dispatchWorkgroups(1, Math.ceil(w * h / 256));
             pass.end();
           };
-          dispatch(grade, [make(values), make(new Float32Array(settings)), make(new Float32Array(input.curves)),
+          dispatch(grade, [make(values), make(new Float32Array(settings)), make(new Float32Array(table ? [...input.curves, ...table] : input.curves)),
             make(new Uint32Array([w * h, w, h])), work]);
           encoder.copyBufferToBuffer(work, 0, output, 0, byteSize);
           if (layers.length) {
@@ -277,6 +377,7 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
     timeout,
   });
 
+  checkLooks(cases, web);
   checkPixels(web[0].local, pixels, 'neutral controls');
   checkPixels(web[1].global, pixels.map(value => 0.5 * value), 'linear one-stop recovery');
   const bottomRight = (pixelCount - 1) * 3;
@@ -298,6 +399,7 @@ export async function runLinearLayer2Probe(page, host, shaders, timeout) {
   return {
     pixelCount,
     tolerance,
+    balance: checkBalanceMoved(cases, web, 'WebGPU'),
     cases: cases.map(({ name }, i) => ({
       name,
       vulkan: vulkan.map(({ version, results }) => ({

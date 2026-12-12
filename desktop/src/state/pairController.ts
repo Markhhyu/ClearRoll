@@ -95,7 +95,7 @@ export function createPairController(deps: PairControllerDeps) {
 
   function setPairLayer(pairLayer: PairLayer) {
     const s = get(); if (!s.pair || s.pairLayer === pairLayer) return;
-    if (s.tool === 'neutral') setTool('select');
+    if (s.tool === 'neutral' || s.tool === 'layer2-neutral') setTool('select');
     set({ pairLayer, pairPlacing: false });
     if (pairLayer !== 'film' && s.sidecar.params.placementIsRight !== (pairLayer === 'right')) {
       const p = s.sidecar.params;

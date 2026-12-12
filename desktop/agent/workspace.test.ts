@@ -5,6 +5,7 @@ import { GEOMETRY_DEFAULT } from '../src/shared/geometry';
 import { StockCatalog } from '../src/shared/stocks';
 import { DEFAULT_RECIPES } from '../src/export/recipes';
 import { newPair } from '../src/shared/pair';
+import { parametricLumaPoints } from '../src/shared/adjustments';
 import type * as PlatformModule from '../src/platform';
 import type * as FsModule from 'node:fs/promises';
 
@@ -172,6 +173,35 @@ describe('agent saved display mode', () => {
     expect(w.sidecar.noFilm).toBe(false);
     expect(fake.call.mock.calls.find(([method]) => method === 'sidecar_save')?.[1].value).not.toHaveProperty('noFilm');
     expect(fake.result.mock.calls.filter(([method]) => method === 'render_view').at(-1)?.[1]).not.toHaveProperty('no_film');
+  });
+
+  it('renders and saves one HSL channel while keeping the other bands and unrelated edits', async () => {
+    saved.adjustments.hsl.hue[1] = -20;
+    saved.adjustments.hsl.lum[7] = 45;
+    const sat = [0, 0, 0, 28.5, -10, 0, 0, 0];
+    await workspace().call('edit_image', { path, patch: { adjustments: { hsl: { sat } } }, preview: false });
+    const expected = { hsl: { ...saved.adjustments.hsl, sat }, exposure: 0.75 };
+    expect(fake.call.mock.calls.find(([method]) => method === 'sidecar_save')?.[1].value.adjustments).toMatchObject(expected);
+    expect(fake.result.mock.calls.find(([method]) => method === 'render_view')?.[1].adjustments).toMatchObject(expected);
+  });
+
+  it('refuses a whole edit before saving when one HSL band is invalid', async () => {
+    const patch = { adjustments: { exposure: 1, hsl: { sat: [0, 0, 0, 101, 0, 0, 0, 0] } } };
+    await expect(workspace().call('edit_image', { path, patch, preview: false })).rejects.toThrow('adjustments.hsl.sat[3]');
+    expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+  });
+
+  it('derives curves.luma.points when an agent patch only moves a parametric slider', async () => {
+    const w = workspace();
+    const record = { highlights: 60, lights: 0, darks: 0, shadows: 0 };
+    await w.call('edit_image', { path, patch: { adjustments: { curves: { parametric: record } } }, preview: false });
+    const value = fake.call.mock.calls.find(([method]) => method === 'sidecar_save')?.[1].value;
+    expect(value.adjustments.curves.parametric).toEqual(record);
+    expect(value.adjustments.curves.luma.points).toEqual(parametricLumaPoints(record));
+    // The host render uses the derived points; `parametric` alone is never a
+    // pixel input (the host ignores it).
+    expect(fake.result.mock.calls.find(([method]) => method === 'render_view')?.[1].adjustments.curves.luma.points)
+      .toEqual(parametricLumaPoints(record));
   });
 
   it('runs read-only analyze_image and non-destructive compare_preview without saving sidecars', async () => {

@@ -1,0 +1,166 @@
+#version 450
+
+// Bayer adaptation of Inpaint Opposed, derived from darktable's opposed.c.
+// Copyright (C) 2022-2026 darktable developers.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// https://github.com/darktable-org/darktable/blob/master/src/iop/hlreconstruct/opposed.c
+// Use local chroma residuals so disconnected highlights do not borrow a tint
+// from elsewhere in the photograph. The result is a linear CFA strip.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Bayer { uint words[]; } bayer;
+layout(set = 0, binding = 1, std430) readonly buffer Params { float values[]; } params;
+layout(set = 0, binding = 2, std430) readonly buffer Meta {
+    uint width, height, cfa, headroom, first_row, end_row;
+} meta;
+layout(set = 0, binding = 3, std430) writeonly buffer Recovered { float values[]; } recovered;
+#ifdef SPK_GUIDED_HIGHLIGHTS
+layout(set = 0, binding = 4, std430) readonly buffer Guide { vec4 values[]; } guide;
+#endif
+
+uint slot_at(ivec2 p) {
+    return (uint(p.x) & 1u) | ((uint(p.y) & 1u) << 1u);
+}
+
+uint color_at(uint slot) {
+    return (meta.cfa >> (8u * slot)) & 255u;
+}
+
+float raw_at(ivec2 p) {
+    uint i = uint(p.y) * meta.width + uint(p.x);
+    return float((bayer.words[i >> 1u] >> (16u * (i & 1u))) & 65535u);
+}
+
+float linear_signal(float raw, uint slot) {
+    return max(raw - params.values[slot], 0.0) * params.values[4u + slot];
+}
+
+// Measure opposing colors in the neighboring CFA samples. Compute the mean
+// for each color separately so the two green sites do not bias the estimate.
+float opposing_signal(ivec2 p, uint target, out int clipped, out int usable) {
+    vec3 sum = vec3(0.0);
+    vec3 count = vec3(0.0);
+    clipped = 0;
+    usable = 0;
+    ivec2 last = ivec2(meta.width, meta.height) - 1;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            ivec2 q = p + ivec2(dx, dy);
+            q = min(abs(q), 2 * last - abs(q));
+            uint slot = slot_at(q);
+            uint channel = color_at(slot);
+            if (channel == target) continue;
+            float raw = raw_at(q);
+            sum[channel] += linear_signal(raw, slot);
+            count[channel] += 1.0;
+            if (raw >= params.values[18u + slot]) ++clipped;
+            else ++usable;
+        }
+    }
+    vec3 mean = sum / max(count, vec3(1.0));
+    vec3 root = pow(mean, vec3(1.0 / 3.0));
+    float opposed = 0.5 * (root[(target + 1u) % 3u] + root[(target + 2u) % 3u]);
+    return opposed * opposed * opposed;
+}
+
+float local_residual(ivec2 p, uint slot, float white) {
+    uint target = color_at(slot);
+    float min_signal = 0.2 * linear_signal(white, slot);
+    ivec2 limit = ivec2(meta.width, meta.height);
+    for (int radius = 2; radius <= 8; radius *= 2) {
+        float sum = 0.0;
+        float weight = 0.0;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dy == 0) continue;
+                ivec2 q = p + radius * ivec2(dx, dy);
+                if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, limit))) continue;
+                float raw = raw_at(q);
+                float signal = linear_signal(raw, slot);
+                if (raw >= white || signal < min_signal) continue;
+                int clipped, usable;
+                float ref = opposing_signal(q, target, clipped, usable);
+                if (clipped != 0) continue;
+                sum += signal - ref;
+                weight += 1.0;
+            }
+        }
+        if (weight > 0.0) return sum / weight;
+    }
+    return 0.0;
+}
+
+#ifdef SPK_GUIDED_HIGHLIGHTS
+bool fully_clipped_cell(ivec2 p) {
+    ivec2 origin = (p / 2) * 2;
+    if (any(greaterThanEqual(origin + 1, ivec2(meta.width, meta.height)))) return false;
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 2; ++x) {
+            ivec2 q = origin + ivec2(x, y);
+            if (raw_at(q) < params.values[18u + slot_at(q)]) return false;
+        }
+    }
+    return true;
+}
+
+vec3 guide_at(ivec2 pos) {
+    ivec2 size = ivec2((meta.width + 3u) / 4u, (meta.height + 3u) / 4u);
+    vec2 cell_pos = (vec2(pos) + 0.5) / 4.0 - 0.5;
+    ivec2 first = ivec2(floor(cell_pos));
+    vec2 t = fract(cell_pos);
+    vec3 rgb = vec3(0.0);
+    float support = 0.0;
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 2; ++x) {
+            ivec2 q = clamp(first + ivec2(x, y), ivec2(0), size - 1);
+            vec4 cell = guide.values[q.y * size.x + q.x];
+            float w = (x == 0 ? 1.0 - t.x : t.x) * (y == 0 ? 1.0 - t.y : t.y) * cell.a;
+            rgb += w * cell.rgb;
+            support += w;
+        }
+    }
+    return rgb / max(support, 1e-8);
+}
+
+bool reconstruct_guided(ivec2 p, uint slot, inout float value) {
+    if (!fully_clipped_cell(p)) return false;
+    vec3 estimated = guide_at(p);
+    float peak = max(estimated.r, max(estimated.g, estimated.b));
+    if (peak <= 1e-6) return false;
+
+    // The camera's saturated readings still constrain the solution. Choose
+    // the lowest luminance consistent with those bounds and the guided hue.
+    // Bound chroma so tiny guide components cannot imply unbounded exposure.
+    vec3 chroma = max(estimated / peak, vec3(0.25));
+    float amplitude = peak;
+    for (uint cfa_slot = 0u; cfa_slot < 4u; ++cfa_slot) {
+        float floor_value = linear_signal(params.values[18u + cfa_slot], cfa_slot);
+        amplitude = max(amplitude, floor_value / chroma[color_at(cfa_slot)]);
+    }
+    value = max(value, amplitude * chroma[color_at(slot)]);
+    return true;
+}
+#endif
+
+void main() {
+    uint i = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) +
+             gl_GlobalInvocationID.x;
+    uint row = meta.first_row + i / meta.width;
+    if (row >= meta.end_row) return;
+    ivec2 p = ivec2(i % meta.width, row);
+    uint slot = slot_at(p);
+    float raw = raw_at(p);
+    float value = linear_signal(raw, slot);
+    float white = params.values[18u + slot];
+    if (raw >= white) {
+        bool restored = false;
+#ifdef SPK_GUIDED_HIGHLIGHTS
+        restored = reconstruct_guided(p, slot, value);
+#endif
+        if (!restored) {
+            int clipped, usable;
+            float estimate = opposing_signal(p, color_at(slot), clipped, usable);
+            if (usable > 0) value = max(value, estimate + local_residual(p, slot, white));
+        }
+    }
+    recovered.values[i] = meta.headroom != 0u ? value : min(value, 1.0);
+}

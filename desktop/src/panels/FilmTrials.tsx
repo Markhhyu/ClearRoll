@@ -165,6 +165,7 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
           const prepared = await prepareSessionForRecipe(hostPort(), trialSession, frame, {
             catalog,
             methods: hello.methods,
+            processVersions: hello.process_versions,
             paramOverrides: { preview_long_edge: SAMPLE_EDGE },
             progressId,
             applyProfileRoots: true,
@@ -180,7 +181,8 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
       }
       const recipe = { ...DEFAULT_RECIPES[0]!, colorSpace: display === 'display-p3' ? 'display-p3' as const : 'sRGB' as const, longEdge: SAMPLE_EDGE };
       const proof = await renderProof(recipe, item.frame, catalog, hello!.methods, display, SAMPLE_EDGE, 1, {
-        frameOptions: hello!.frame_options, cancelled: () => obsolete, active: (value) => { job = value; },
+        frameOptions: hello!.frame_options, processVersions: hello!.process_versions,
+        cancelled: () => obsolete, active: (value) => { job = value; },
       });
       if (!proof) throw Error(t('filmTrials.cancelled'));
       return proof;

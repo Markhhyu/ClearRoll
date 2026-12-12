@@ -1,4 +1,5 @@
 #include "view_process.hpp"
+#include "view_resize.hpp"
 #include "params_schema_generated.hpp"
 #include <algorithm>
 #include <array>
@@ -97,7 +98,7 @@ GeometryPlan prepare_geometry(uint32_t width, uint32_t height, const Request& re
         const float aspect = float(plan.height) / plan.width;
         plan.width = std::max(1u, uint32_t(std::lround(plan.width * scale)));
         plan.height = std::max(1u, uint32_t(std::lround(plan.height * scale)));
-        plan.steps.push_back({plan.width, plan.height, 0, 0, {.5f, .5f, 1, 1, 1, 0, aspect}});
+        plan.steps.push_back({plan.width, plan.height, 0, 0, {.5f, .5f, 1, 1, 1, 0, aspect}, true});
     }
     return plan;
 }
@@ -180,14 +181,15 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(working_linear&&req.proof_local_fallback){error="view: linear proofing requires prepared GPU masks";return false;}
         if(print.c==3&&di_lut){error="view: DI lookup requires packed negative codes";return false;}
         if(req.output_channels!=3&&req.output_channels!=4){error="view: output_channels must be 3 or 4";return false;}
-        if(device_output&&(!req.rgba16||req.output_channels!=4||req.proof_long_edge)){error="view: device output requires RGBA16";return false;}
+        if(device_output&&(!req.rgba16||req.linear_output||req.output_channels!=4||req.proof_long_edge)){error="view: device output requires RGBA16";return false;}
         if(!req.adjustments.is_object()||!req.geometry.is_object()){error="view: adjustments and geometry must be objects";return false;}
         if(req.local_layers.size()>16){error="view: local_layers supports at most 16 layers";return false;}
         // 64 floats: 0..31 are the pre-WP-3D block in its original order, 32..55
-        // the eight-band mixer in band-major order, 56..63 reserved zeros. The
-        // mixer half is what keeps an all-zero mixer bit-exact: the kernel's
-        // early-out reads exactly these 24 values (LAYER2_SETTINGS_FLOATS in
-        // adjustments.ts is the same layout).
+        // the eight-band mixer in band-major order, 56 the colour-balance
+        // balance, 57..60 LUT, 61..63 reserved. The mixer half is what keeps an
+        // all-zero mixer bit-exact: the kernel's early-out reads exactly these
+        // 24 values (LAYER2_SETTINGS_FLOATS in adjustments.ts is the same
+        // layout, LAYER2_BALANCE_OFFSET names slot 56).
         const Json& a=req.adjustments;std::array<float,64> u{};
         using namespace param_schema::layer2;
         u[0]=a.at("enabled").as_bool(enabled)?1.f:0.f;
@@ -205,6 +207,16 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             for(size_t c=0;c<3;++c)u[16+z*3+c]=float(std::cos(hue-2*pi*c/3)*s);
             u[28+z]=float(number(q,"luminance",0,-1,1)*.25);
         }
+        // WP-3D balance: the offset of the tone-zone split, `balance / 100` in
+        // -1..1. Same wire field and range as `COLOR_BALANCE_RANGE` in
+        // adjustments.ts: an absent, short or malformed value reads as zero,
+        // and out of range clamps instead of failing the request, because the
+        // kernel only ever wants the -1..1 the slider produces. Zero is the
+        // identity — the kernel then takes its plain `tonePosition` branch — so
+        // a document written before the slider keeps its pixels.
+        const Json& balance=a.at("colorBalance").at("balance");
+        const double balanceValue=balance.as_double(0.0);
+        u[56]=std::isfinite(balanceValue)?float(std::clamp(balanceValue,-100.0,100.0)/100.0):0.0f;
         // The mixer, clamped to +-HSL_RANGE and split by 100 into -1..1, matching
         // `hslUniformValues` in adjustments.ts. An absent, short or malformed
         // band list reads as zero, so a document written before WP-3D keeps the
@@ -223,12 +235,20 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             if(p.size()!=2||p[0]!=std::array<double,2>{0,0}||p[1]!=std::array<double,2>{1,1})u[15]=1;
             for(size_t x=0;x<256;++x)table[row*256+x]=float(curve(p,double(x)/255));
         }
+        std::vector<float> extended;
+        const auto& look = req.look;
+        if (look && look->strength != 0) {
+            if (!working_linear) { error="view: a look LUT requires PV2"; return false; }
+            extended=look->pack(table,u);
+        }
         const auto geometry = prepare_geometry(print.w, print.h, req);
         uint32_t w = geometry.width, h = geometry.height;
         // All request validation precedes any GPU operation.
         Image current=allocate(gpu,print.w,print.h,error);if(!current.valid())return false;
         {
-            auto curves=gpu->upload(table.data(),sizeof(table),error);if(!curves)return false;
+            auto curves=extended.empty() ? gpu->upload(table.data(),sizeof(table),error)
+                                        : gpu->upload(extended.data(),extended.size()*sizeof(float),error);
+            if(!curves)return false;
             uint32_t gm[]={uint32_t(print.pixels()),print.w,print.h,di_lut_size};
             std::vector<Arg> grade_args={Arg::buf(print.buf),Arg::inline_bytes(u.data(),u.size()),Arg::buf(curves),Arg::inline_bytes(gm,di_lut?4:3),Arg::buf(current.buf)};
             if(di_lut)grade_args.push_back(Arg::buf(di_lut));
@@ -239,8 +259,11 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             // table only after the dispatch that uses them has completed.
         }
         for (const auto& step : geometry.steps) {
-            if (!resample(gpu, current, step.width, step.height, step.parameters.data(),
-                          step.turns, step.flips, working_linear, error)) return false;
+            const bool ok = step.resize
+                ? resize_view(gpu, current, step.width, step.height, req.resize_filter, error)
+                : resample(gpu, current, step.width, step.height, step.parameters.data(),
+                           step.turns, step.flips, working_linear, error);
+            if (!ok) return false;
         }
         auto stats=gpu->alloc_zeroed(12,error);if(!stats)return false;
         uint32_t encode_mode=4;
@@ -297,7 +320,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         return true;
         };
         result.file_width=w;result.file_height=h;
-        uint32_t output_channels=req.output_channels,bits=req.rgba16?16u:8u;
+        uint32_t output_channels=req.output_channels,bits=req.linear_output?32u:(req.rgba16?16u:8u);
         auto linearize_target = [&]() -> bool {
             if(encode_mode!=4)return true;
             const uint32_t cctf_mode=uint32_t(transform.at("target_cctf_mode").as_int());
@@ -310,7 +333,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             return true;
         };
         auto quantize_proof = [&](bool count_clipping) -> bool {
-            uint32_t qm[]={w*h,encode_mode,bits,0,count_clipping?1u:0u};
+            uint32_t qm[]={w*h,encode_mode,req.proof_bit_depth?req.proof_bit_depth:bits,0,count_clipping?1u:0u};
             return gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(qm,5),Arg::buf(current.buf),Arg::buf(stats)},current.pixels(),error)&&gpu->node_barrier(error);
         };
         auto apply_local = [&]() -> bool {
@@ -379,12 +402,15 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(working_linear&&!apply_local())return false;
         if(!convert(transform,req.export_intent||working_linear,working_linear))return false;
         if(!working_linear&&!apply_local())return false;
+        if(req.linear_output&&!linearize_target())return false;
         if(req.proof_long_edge){
             if(!req.export_intent||!transform.at("proof").is_object()){error="view: missing proof display transform";return false;}
             if(req.proof_local_fallback){
-                if(!quantize_proof(false))return false;
-                encode_mode=4;
-                if(!linearize_target())return false;
+                if(!req.linear_output){
+                    if(!quantize_proof(false))return false;
+                    encode_mode=4;
+                    if(!linearize_target())return false;
+                }
                 std::vector<float> pixels(current.elements());
                 if(!gpu->read(current.buf.get(),0,pixels.data(),current.bytes(),error))return false;
                 req.proof_local_fallback(pixels.data(),w,h);
@@ -393,14 +419,14 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             }
             // Measure the actual export clipping in the target color space.
             // Resizing and conversion to the monitor space are display-only.
-            if(!quantize_proof(true))return false;
+            if(!req.linear_output&&!quantize_proof(true))return false;
             if(req.proof_long_edge<std::max(w,h)){
                 double scale=double(req.proof_long_edge)/std::max(w,h);
                 w=std::max(1u,uint32_t(std::lround(w*scale)));h=std::max(1u,uint32_t(std::lround(h*scale)));
                 const float p[]={.5f,.5f,1,1,1,0,float(current.h)/current.w};
-                if(!resample(gpu,current,w,h,p,0,0,false,error))return false;
+                if(!resample(gpu,current,w,h,p,0,0,req.linear_output,error))return false;
             }
-            if(!convert(transform.at("proof"),false))return false;
+            if(!convert(transform.at("proof"),false,req.linear_output))return false;
             uint32_t counts[3]{};
             if(!gpu->read(stats.get(),0,counts,sizeof(counts),error))return false;
             result.moved_pixels=counts[0];result.clipped_pixels=counts[1];result.outside_pixels=counts[2];
@@ -412,10 +438,16 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         // Vulkan storage writes and buffer copies operate on complete words.
         // RGB8/RGB16 can have a partial final word; only its live bytes escape.
         const size_t padded_bytes=(bytes+3)&~size_t(3);
-        auto packed=gpu->alloc(padded_bytes,error);if(!packed)return false;
-        uint32_t pm[]={w*h,encode_mode,bits,output_channels,0};
-        const size_t jobs=output_channels==3?padded_bytes/4:size_t(w)*h;
-        if(!gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(pm,5),Arg::buf(packed),Arg::buf(stats)},jobs,error)||!gpu->flush(error))return false;
+        gpu::BufferRef packed;
+        if(bits==32){
+            packed=current.buf;
+        }else{
+            packed=gpu->alloc(padded_bytes,error);if(!packed)return false;
+            uint32_t pm[]={w*h,encode_mode,bits,output_channels,0};
+            const size_t jobs=output_channels==3?padded_bytes/4:size_t(w)*h;
+            if(!gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(pm,5),Arg::buf(packed),Arg::buf(stats)},jobs,error))return false;
+        }
+        if(!gpu->flush(error))return false;
         // Only the packed result is needed from here. Drop the final float
         // plane before allocating its CPU output; the pool may reuse it, while
         // device_output keeps ownership of packed without a readback.

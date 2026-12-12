@@ -24,6 +24,7 @@ pub(super) fn run(
     };
     let recipe = selected.ok_or_else(|| Failure::refused("No export recipe with that name"))?;
     let di = recipe["format"] == "di";
+    let exr = recipe["format"] == "exr";
     if di && edit["noFilm"] == true {
         return Err(Failure::failed(
             "Enable film simulation before exporting a Digital Intermediate.",
@@ -62,15 +63,19 @@ pub(super) fn run(
         None
     };
     let (dir, stem) = target(task.path, recipe, args, &params, &stock_name, date_taken)?;
-    let instant = export_effects::instant(
-        recipe,
-        raw,
-        &params["filmStock"],
-        stock_name("filmStock"),
-        primary,
-    )?;
+    let instant = if exr {
+        None
+    } else {
+        export_effects::instant(
+            recipe,
+            raw,
+            &params["filmStock"],
+            stock_name("filmStock"),
+            primary,
+        )?
+    };
     let watermark = &recipe["watermark"];
-    if !di
+    if !di && !exr
         && watermark["text"]
             .as_str()
             .is_some_and(|text| !text.is_empty())
@@ -90,6 +95,10 @@ pub(super) fn run(
     }
     let (format, ext) = match recipe["format"].as_str() {
         Some("jpeg") => ("jpeg", "jpg"),
+        Some("webp") => ("webp", "webp"),
+        Some("avif") => ("avif", "avif"),
+        Some("jxl") => ("jxl", "jxl"),
+        Some("exr") => ("exr", "exr"),
         Some("png") => (
             if recipe["bitDepth"] == 16 {
                 "png16"
@@ -144,6 +153,20 @@ pub(super) fn run(
         return Err(Failure::failed(
             "This engine does not support 16-bit PNG. Update the engine or select 8 bit.",
         ));
+    }
+    let label = match format {
+        "webp" => Some("WebP"),
+        "avif" => Some("AVIF"),
+        "jxl" => Some("JPEG XL"),
+        "exr" => Some("OpenEXR"),
+        _ => None,
+    };
+    if let Some(label) = label {
+        if !includes(&hello["output_formats"], format) {
+            return Err(Failure::failed(format!(
+                "This engine does not support {label}. Update the engine or choose another export format.",
+            )));
+        }
     }
     if raw["placementNeedsFit"] == true && request["no_film"] != true {
         let right = params["placementIsRight"] == true;

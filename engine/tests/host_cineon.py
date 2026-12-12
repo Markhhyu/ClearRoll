@@ -51,7 +51,7 @@ def exercise(host, root, resources):
     for name in ['SpektraLab DI view, Cineon to ProPhoto RGB.cube', 'SpektraLab DI view, Cineon to Rec709.cube']:
         assert (root / name).read_bytes() == (resources / 'DI' / name).read_bytes()
     second = root / 'neutral.tif'
-    good(host, 'export_cineon', dict(request, adjustments={}, path=str(second)))
+    good(host, 'export_cineon', dict(request, format='exr', adjustments={}, path=str(second)))
     neutral = second.read_bytes()
     fields, _ = directory(neutral, struct.unpack_from('<I', neutral, 4)[0])
     assert pixels(data, a) == pixels(neutral, fields), 'Post-Dev leaked into Cineon codes'

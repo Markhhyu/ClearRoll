@@ -32,13 +32,13 @@ impl Workspace {
     }
     pub fn load(&self,store:&SidecarStore,image:&Path)->Result<Option<Value>,String>{
         let _versions=self.versions.lock().map_err(|e|e.to_string())?;
-        let mut value=store.load(image);let revision=revision(&value);
+        let mut value=store.load(image)?;let revision=revision(&value);
         if let Some(v)=value.as_mut(){v["_spkRevision"]=json!({"key":store.path_for(image),"base":revision});}
         Ok(value)
     }
     pub fn save(&self,store:&SidecarStore,image:&Path,value:&Value)->Result<PathBuf,String>{
         let mut versions=self.versions.lock().map_err(|e|e.to_string())?;
-        let key=store.path_for(image);let disk=revision(&store.load(image));
+        let key=store.path_for(image);let disk=revision(&store.load(image)?);
         // The token travels with the edit snapshot (Sidecar.raw). Loading a
         // newer version in another UI task must never rebase an older edit.
         if let Some(token)=value.get("_spkRevision"){
@@ -53,7 +53,7 @@ impl Workspace {
             return Err("EXTERNAL_EDIT_CONFLICT: This photo was edited by another process. Your unsaved edits are preserved; reload the photo to use the saved external edits.".into())
         }
         let mut clean=value.clone();if let Some(o)=clean.as_object_mut(){o.remove("_spkRevision");}
-        let path=store.save(image,&clean)?;versions.insert(chain,revision(&store.load(image)));Ok(path)
+        let path=store.save(image,&clean)?;versions.insert(chain,revision(&store.load(image)?));Ok(path)
     }
 }
 fn revision(value:&Option<Value>)->String{
@@ -72,6 +72,56 @@ fn revision(value:&Option<Value>)->String{
         assert!(w.enter().is_err());assert!(w.begin().is_err());drop(cli);drop(w.enter().unwrap());
         let _=std::fs::remove_dir_all(root);
     }
+    #[test]
+    fn unreadable_edits_survive_load_and_save_attempts() {
+        let root = std::env::temp_dir().join(format!("spk-unreadable-{}", std::process::id()));
+        let store = SidecarStore { dir: root.join("Sidecars") };
+        std::fs::create_dir_all(&store.dir).unwrap();
+        let w = Workspace::new(root.clone());
+        let image = root.join("photo.tif");
+        std::fs::write(&image, b"fixture").unwrap();
+        let own = store.path_for(&image);
+        let neighbour = root.join("photo.tif.spektra.json");
+        let fallback = br#"{"params":{"edit":1}}"#;
+        std::fs::write(&neighbour, fallback).unwrap();
+        for broken in ["{", "[]", "null", "42", ""] {
+            std::fs::write(&own, broken).unwrap();
+            assert!(w.load(&store, &image).is_err());
+            let edit = json!({"params":{"edit":2}});
+            assert!(w.save(&store, &image, &edit).is_err());
+            assert!(agent_files::save_agent_sidecar(&root, &store, &image, &edit).is_err());
+            assert_eq!(std::fs::read(&own).unwrap(), broken.as_bytes());
+            assert_eq!(std::fs::read(&neighbour).unwrap(), fallback);
+            assert!(!root.join("Agents/changed.json").exists());
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn absent_and_unreadable_sidecars_are_distinct() {
+        let root = std::env::temp_dir().join(format!("spk-neighbour-error-{}", std::process::id()));
+        let store = SidecarStore { dir: root.join("Sidecars") };
+        std::fs::create_dir_all(&store.dir).unwrap();
+        let w = Workspace::new(root.clone());
+        let image = root.join("photo.tif");
+        std::fs::write(&image, b"fixture").unwrap();
+        // Unrelated broken files must not block the moved-photo lookup.
+        std::fs::write(store.dir.join("other.spektra.json"), b"{").unwrap();
+        assert!(w.load(&store, &image).unwrap().is_none());
+        let neighbour = image.with_extension("spektra.json");
+        std::fs::write(&neighbour, b"[").unwrap();
+        assert!(w.load(&store, &image).is_err());
+        assert!(w.save(&store, &image, &json!({"edit":1})).is_err());
+        assert!(!store.path_for(&image).exists());
+        assert_eq!(std::fs::read(&neighbour).unwrap(), b"[");
+        std::fs::remove_file(&neighbour).unwrap();
+        // Use a directory to reproduce a read error even under an elevated runner.
+        std::fs::create_dir(store.path_for(&image)).unwrap();
+        assert!(w.load(&store, &image).is_err());
+        assert!(store.path_for(&image).is_dir());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test] fn external_sidecar_edits_are_not_overwritten(){
         let root=std::env::temp_dir().join(format!("spk-conflict-{}",std::process::id()));std::fs::create_dir_all(&root).unwrap();
         let image=root.join("source.png");std::fs::write(&image,b"fixture").unwrap();
@@ -83,10 +133,10 @@ fn revision(value:&Option<Value>)->String{
         let mut fresh=w.load(&store,&image).unwrap().unwrap(); // background read cannot rebase the old edit
         snapshot["edit"]=json!(3);
         assert!(w.save(&store,&image,&snapshot).unwrap_err().starts_with("EXTERNAL_EDIT_CONFLICT"));
-        assert_eq!(store.load(&image).unwrap()["edit"],2);
+        assert_eq!(store.load(&image).unwrap().unwrap()["edit"],2);
         fresh["edit"]=json!(4);w.save(&store,&image,&fresh).unwrap();
         fresh["edit"]=json!(5);w.save(&store,&image,&fresh).unwrap();
-        let final_value=store.load(&image).unwrap();assert_eq!(final_value["edit"],5);assert!(final_value.get("_spkRevision").is_none());
+        let final_value=store.load(&image).unwrap().unwrap();assert_eq!(final_value["edit"],5);assert!(final_value.get("_spkRevision").is_none());
         let _=std::fs::remove_dir_all(root);
     }
 }

@@ -291,6 +291,22 @@ describe('export progress and completion', () => {
     expect(div.textContent).toContain('1 exported');
     expect(sessionStore.getState().picked).toHaveLength(2);
   });
+  it('reports an unsupported background PV2 photo and still writes the PV1 photo', async () => {
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+    await mount(); await click(run()); await settle();
+    expect(fake.request).toHaveBeenCalledTimes(1);
+    expect(fake.request.mock.calls[0]![1]).toMatchObject({ source_path: 'D:/photos/a.NEF', process_version: 1 });
+    expect(fake.message.mock.calls[0]![1]).toMatch(/1 written, 0 skipped, 1 failed[\s\S]*process version/i);
+    expect(sessionStore.getState().batchExporting).toBe(false);
+  });
+
+  it('passes the advertised process versions to a mixed export', async () => {
+    sessionStore.setState({ hello: { methods: ['export_frame'], process_versions: [1, 2] } as SessionState['hello'] });
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+    await mount(); await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, req]) => req.process_version)).toEqual([2, 1]);
+  });
+
   it('shows completion totals and the cause on partial or total failure', async () => {
     fake.request.mockRejectedValueOnce(new Error('disk full')).mockResolvedValueOnce(reply());
     await mount(); await click(run()); await settle();
@@ -308,6 +324,36 @@ describe('export recipe proof', () => {
       bit_depth: 8 as const, stats: { pixels: 24_000_000, outside_fraction: .02, moved_fraction: .1, clipped_fraction: .003 },
       compression_simulated: false as const, print_cached: true },
   });
+  it('proofs a PV2 photo when the engine advertises linear processing', async () => {
+    vi.useFakeTimers();
+    sessionStore.setState({ sidecar: { ...newSidecar(), processVersion: 2 },
+      hello: { methods: ['export_frame', 'render_proof'], process_versions: [1, 2] } as SessionState['hello'] });
+    fake.renderProof.mockImplementation(async ({ generation }: { generation: number }) => proofReply(generation));
+    await mount(); await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    expect(fake.renderProof.mock.calls[0]![0]).toMatchObject({ process_version: 2 });
+  });
+
+  it('hides a stale proof after losing PV2 support without blocking a mixed batch', async () => {
+    vi.useFakeTimers();
+    sessionStore.setState({ sidecar: { ...newSidecar(), processVersion: 2 }, picked: ['D:/photos/a.NEF'],
+      hello: { methods: ['export_frame', 'render_proof'], process_versions: [1, 2] } as SessionState['hello'] });
+    fake.renderProof.mockImplementation(async ({ generation }: { generation: number }) => proofReply(generation));
+    await mount(); await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    const button = div.querySelector<HTMLButtonElement>('[data-testid=export-run]')!;
+    expect(div.querySelector('[data-testid=proof-stats]')).not.toBeNull();
+    expect(button.disabled).toBe(false);
+    await act(async () => sessionStore.setState({
+      hello: { methods: ['export_frame', 'render_proof'], process_versions: [1] } as SessionState['hello'],
+    }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    expect(fake.renderProof).toHaveBeenCalledOnce();
+    expect(div.querySelector('[data-testid=proof-stats]')).toBeNull();
+    expect(div.textContent).toMatch(/process version/i);
+    expect(button.disabled).toBe(true);
+    await act(async () => sessionStore.setState({ picked: ['D:/photos/a.NEF', 'D:/photos/b.NEF'] }));
+    expect(button.disabled).toBe(false);
+  });
+
   it('refuses ordinary saved bypass on an old host and also refuses DI until film simulation is restored', async () => {
     vi.useFakeTimers();
     const sidecar = structuredClone(newSidecar()); sidecar.noFilm = true; sidecar.params.filmEdge.active = true;

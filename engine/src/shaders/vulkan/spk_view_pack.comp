@@ -26,7 +26,13 @@ void main(){
    if(i>=m.v[0])return;
    vec3 enc=vec3(encode(src.v[3u*i],m.v[1]),encode(src.v[3u*i+1u],m.v[1]),encode(src.v[3u*i+2u],m.v[1]));
    if(m.v[4]!=0u && (any(lessThanEqual(enc,vec3(0)))||any(greaterThanEqual(enc,vec3(1)))))atomicAdd(stats.v[1],1u);
-   for(uint c=0u;c<3u;++c){uint v=encoded16(3u*i+c);float f=float(v)/65535.0;if(m.v[2]==8u)f=float(to8(v))/255.0;dst.v[3u*i+c]=floatBitsToUint(f);}
+   for(uint c=0u;c<3u;++c){
+     uint value=encoded16(3u*i+c);
+     float unit=float(value)/65535.0;
+     if(m.v[2]==8u)unit=float(to8(value))/255.0;
+     if(m.v[2]==12u)unit=float((value*4095u+32767u)/65535u)/4095.0;
+     dst.v[3u*i+c]=floatBitsToUint(unit);
+   }
    return;
  }
  if(m.v[3]==3u){

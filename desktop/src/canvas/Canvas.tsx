@@ -7,7 +7,7 @@
 // *native* pixels per device pixel, so "100 %" is the frame's own pixels
 // whatever tier is on the canvas (§7.3: zoom selects no tier).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import { importFolderDialog, openFilesDialog } from '../windows/actions';
 import {
@@ -47,7 +47,7 @@ import {
 import { draggedPlacement, pairAspect, pairRects, PAIR_SIDES, PLACEMENT_DEFAULT, zoomedPlacement, type PairPlacement, type PairRect, type PairSide } from '@shared/pair';
 import { createCanvasRenderer, type CanvasRenderer } from './renderer';
 import type { DrawState } from './glRenderer';
-import type { LinearPreview } from './linearPreview';
+import { draftHighlights, type LinearPreview } from './linearPreview';
 import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
 import { dodgeBurnCanvasVisible, patchMaskLayer, resolveCanvasMasks } from '../state/masks';
 import { useFramePaperStyle } from '../state/borders';
@@ -67,12 +67,14 @@ import {
   noteFitZoom,
   noteCanvasPx,
   noteDisplaySpace,
+  noteHdrPreview,
   noteTextureLimit,
   notePreviewDrawn,
   linearGradeActive,
   linearViewportRequest,
   registerLinearViewport,
   pickNeutralAt,
+  pickLayer2NeutralAt,
   rejectAutoLevel,
   resolveAutoLevel,
   sessionStore,
@@ -95,9 +97,10 @@ import { hasOutputSubscribers, publishHistogram, publishOutput } from './output'
 import { useI18n } from '../i18n';
 import { useSettings } from '../state/settings';
 import { resolveDisplaySpace } from '../image/colorSpace';
-import { watchDisplayProfile } from '../image/displayProfile';
+import { recordDisplayDraw, watchDisplayProfile } from '../image/displayProfile';
 import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
+import { packPort } from '../ports/packs';
 import { LinearMaskOverlay } from './LinearMaskOverlay';
 import { MaskCoverageOverlay } from './MaskCoverageOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
@@ -106,7 +109,7 @@ import { clampZoom } from '@shared/zoom';
 import { alignLayoutToTexture, cardStrips, computeLayout, type Layout } from './layout';
 import { recordCanvasDraw, recordHistogramSource, recordLinearPreview, recordRenderer } from '../state/telemetry';
 import { hostPort } from '../ports/host';
-import { platform } from '../platform';
+import { platform, type DisplayProfile } from '../platform';
 import { resolveCanvasSurround, resolveCanvasSurroundCss } from '@shared/theme';
 import type { ReviewLights } from '../state/view';
 
@@ -125,7 +128,9 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<CanvasRenderer | null>(null);
   const [rendererReady, setRendererReady] = useState(0);
-  const [displayRevision, setDisplayRevision] = useState(0);
+  const [hdrDisplay, setHdrDisplay] = useState(false);
+  const redrawHdr = useRef<((state: DrawState) => boolean) | null>(null);
+  const [displayProfile, setDisplayProfile] = useState<DisplayProfile | null>(null);
   const outputSeq = useRef(0);
   const [size, setSize] = useState({ width: 0, height: 0, dpr: 1 });
   const [glError, setGlError] = useState<string | null>(null);
@@ -194,6 +199,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const engineSession = useSession((s) => s.engineSession);
   const redecoding = useSession((s) => s.redecoding);
   const batch = useSession((s) => s.batchExporting);
+  const proofing = useSession((s) => s.softProof.enabled);
   const exportOpen = useSession((s) => s.exportOpen);
   const displaySpace = useSession((s) => s.displaySpace);
   const maxTextureSize = useSession((s) => s.maxTextureSize);
@@ -201,8 +207,13 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const originalFallback = !frameImages.print && !!frameImages.original;
   const cropping = tool === 'crop' && !originalFallback;
   const pair = useSession((s) => s.pair), pairLayer = useSession((s) => s.pairLayer), pairPlacing = useSession((s) => s.pairPlacing), pairInfo = useSession((s) => s.pairInfo);
+  const hdrRequested = useSettings((s) => s.hdrPreview);
+  const hdrPreview = hdrRequested && hdrDisplay && !proofing && !batch && !redecoding && !retouchActive &&
+    !pair && !exportOpen && view.fit;
   const pairGates = showingOriginal && pair ? pairRects(pair) : pairCanvasRects();
   const effectiveNoFilm = !pair && gate.noFilm && (noFilm || retouchActive);
+  const spotPreview = useSession((s) => !!s.retouchDraft.spotPreview);
+  const spotFilterId = 'retouch-spots-' + useId();
   const framing = cropping && geometryInNegative(params, gate, effectiveNoFilm);
   const filmCanvas = !originalFallback && !cropping && !showingOriginal && !!sourceGeometryFor(params, geometry, gate, effectiveNoFilm);
   const canvasGeometry = useMemo(
@@ -273,6 +284,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         onLost: (reason) => {
           if (cancelled) return;
           clearUploaded();
+          noteHdrPreview(false);
           platform().log('warn', `canvas: renderer context lost (${reason})`);
           if (instance?.backend === 'webgpu') {
             const lost = instance;
@@ -327,10 +339,13 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       );
     };
 
-    initRenderer();
+    // StrictMode can remount this canvas before the first adapter resolves.
+    // A stale renderer would then unconfigure the new renderer's context.
+    queueMicrotask(() => { if (!cancelled) initRenderer(); });
     return () => {
       cancelled = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
+      noteHdrPreview(false);
       if (instance) {
         instance.destroy();
         if (rendererRef.current === instance) rendererRef.current = null;
@@ -348,11 +363,13 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     const hdr = window.matchMedia('(dynamic-range: high)');
     const p3 = renderer.supportsP3();
     const readProfile = platform().displayProfile;
-    const profile = readProfile && watchDisplayProfile(readProfile,
-      () => setDisplayRevision((revision) => revision + 1));
+    const profile = readProfile && watchDisplayProfile(readProfile, setDisplayProfile);
     const refresh = () => {
       renderer.setHdr(hdr.matches);
       noteDisplaySpace(renderer.setDisplaySpace(resolveDisplaySpace(previewGamut, p3, gamut.matches)));
+      if (import.meta.env.VITE_CLEARROLL_HDR_PREVIEW === '1') {
+        setHdrDisplay(renderer.hdrMode === 'extended' && renderer.displayPrecision === 'float16');
+      }
       recordRenderer({
         backend: renderer.backend,
         displayPrecision: renderer.displayPrecision,
@@ -491,6 +508,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     if (!layout) {
       drawState.current = null;
       r.clear(vw, vh, surround);
+      noteHdrPreview(false);
       return;
     }
     const state: DrawState = {
@@ -517,10 +535,16 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       }
     }
     draftForFrame.current = null;
+    if (hdrPreview && redrawHdr.current?.(state)) {
+      recordCanvasDraw();
+      return;
+    }
     r.draw(state);
+    noteHdrPreview(false);
+    recordDisplayDraw(displayProfile);
     recordCanvasDraw();
     notePreviewDrawn(state.compare !== 2);
-  }, [rendererReady, imageVersion, displaySpace, displayRevision, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+  }, [rendererReady, hdrPreview, imageVersion, displaySpace, displayProfile, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -537,26 +561,42 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       if (!current()) return;
       void host.prepareLinearPreview!(request.session, request.options, current).then(async (input) => {
         if (!current()) return;
-        const prepared = await renderer.prepareLinearPreview!(input);
+        const pin = request.options.adjustments.lookLut;
+        const table = pin ? await packPort().lut(pin) : undefined;
+        if (!current()) return;
+        const prepared = await renderer.prepareLinearPreview!(input, table, hdrPreview);
         if (!current()) {
           prepared.destroy();
           return;
         }
         draft = prepared;
-        recordLinearPreview({ width: prepared.texture.width, height: prepared.texture.height, bytes: prepared.allocatedBytes });
+        recordLinearPreview({
+          width: prepared.texture.width, height: prepared.texture.height,
+          bytes: prepared.allocatedBytes, extended: prepared.extended,
+        });
+        const drawPreview = (state: DrawState, grade: typeof request.options.adjustments) => {
+          if (!current() || !renderer.drawLinearPreview!(state, prepared, grade, request.options.geometry)) return false;
+          noteHdrPreview(prepared.extended);
+          return true;
+        };
+        if (prepared.extended) {
+          // Only replace the settled fit view while its exact host request is
+          // current. Drag updates below continue to use the same resident GPU data.
+          redrawHdr.current = (state) => drawPreview(state, request.options.adjustments);
+          if (drawState.current && redrawHdr.current(drawState.current)) recordCanvasDraw();
+        }
         unregister = registerLinearViewport(request, (grade, inputAt) => {
           const state = drawState.current;
-          if (!state || state.compare !== 0 || !current()) return false;
-          if (!renderer.drawLinearPreview!(state, prepared, grade, request.options.geometry)) return false;
+          if (!state || state.compare !== 0 || !drawPreview(state, grade)) return false;
           draftForFrame.current = frameImages.print;
-          redrawDraft.current = (next) => current() && renderer.drawLinearPreview!(next, prepared, grade, request.options.geometry);
+          redrawDraft.current = (next) => drawPreview(next, grade);
           recordCanvasDraw();
           recordLinearPreview({ inputAt });
           return true;
         }, async () => ({
           width: prepared.texture.width, height: prepared.texture.height, format: 'rgba16',
           colorSpace: prepared.display, data: await prepared.readPixels(),
-        }));
+        }), prepared.extended ? async () => draftHighlights(await prepared.readPixels()) : undefined);
       }).catch((error: unknown) => {
         if (current()) platform().log('warn', `Linear preview unavailable: ${String(error)}`);
       });
@@ -565,11 +605,16 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       cancelled = true;
       clearTimeout(timer);
       unregister?.();
+      if (draft?.extended) {
+        noteHdrPreview(false);
+        redrawHdr.current = null;
+        draftForFrame.current = null;
+      }
       if (draft) redrawDraft.current = null;
       draft?.destroy();
       if (draft) recordLinearPreview(null);
     };
-  }, [rendererReady, imageVersion, engineSession, displaySpace, comparing, showingOriginal, cropping, exportOpen, view.fit]);
+  }, [rendererReady, hdrPreview, imageVersion, engineSession, displaySpace, comparing, showingOriginal, cropping, exportOpen, view.fit]);
 
   // The output, small: navigator and histogram (the canvas's frame, trap 33).
   useEffect(() => {
@@ -748,6 +793,13 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       if (p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) void pickNeutralAt(p.x, p.y);
       return;
     }
+    // Layer 2's picker samples the print, so its coordinates come from the
+    // same source surrogate as the RAW one — crop and turns included.
+    if (tool === 'layer2-neutral' && e.button === 0) {
+      const p = toSource(e.clientX, e.clientY);
+      if (p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) void pickLayer2NeutralAt(p.x, p.y);
+      return;
+    }
     (e.target as Element).setPointerCapture?.(e.pointerId);
     if (pair && pairGates && e.button === 0 && tool === 'select') {
       const point = toSource(e.clientX, e.clientY);
@@ -915,11 +967,16 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     };
   }, []);
 
-  const cursor = cropping || tool === 'neutral' ? 'crosshair' : tool === 'hand' || pairPlacing ? 'grab' : 'default';
+  const cursor = cropping || tool === 'neutral' || tool === 'layer2-neutral' ? 'crosshair' : tool === 'hand' || pairPlacing ? 'grab' : 'default';
   const css = (v: number) => v / size.dpr;
   const maskViewport = layout ? { left: css(layout.offset.x), top: css(layout.offset.y), width: css(layout.outSize.width), height: css(layout.outSize.height) } : null;
   const textureLimited = maxTextureSize !== null && layout && !view.fit && !cropping && view.zoom >= 1
     && Math.max(layout.out.width, layout.out.height) > maxTextureSize;
+
+  const showSpots = spotPreview && retouchActive && !pair && !originalFallback && !showingOriginal && !comparing
+    && !batch && !exportOpen && tool === 'select';
+  const previewBlur = mtfBlurCss > 0.01 ? 'blur(' + mtfBlurCss.toFixed(3) + 'px)' : '';
+  const previewFilter = [previewBlur, showSpots ? 'url(#' + spotFilterId + ')' : ''].filter(Boolean).join(' ');
 
   const picture = (
     <div
@@ -941,10 +998,27 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       }}
       data-testid="canvas"
     >
+      {showSpots && (
+        <svg aria-hidden="true" width="0" height="0" style={{ position: 'absolute' }}>
+          <defs>
+            <filter id={spotFilterId} colorInterpolationFilters="sRGB">
+              <feColorMatrix type="saturate" values="0" result="gray" />
+              <feGaussianBlur in="gray" stdDeviation="4" edgeMode="duplicate" result="smooth" />
+              <feBlend in="gray" in2="smooth" mode="difference" />
+              <feComponentTransfer>
+                <feFuncR type="linear" slope="6" intercept="0.1" />
+                <feFuncG type="linear" slope="6" intercept="0.1" />
+                <feFuncB type="linear" slope="6" intercept="0.1" />
+              </feComponentTransfer>
+              <feComposite in2="SourceAlpha" operator="in" />
+            </filter>
+          </defs>
+        </svg>
+      )}
       <canvas
         ref={canvas}
         className="canvas-gl"
-        style={mtfBlurCss > 0.01 ? { filter: `blur(${mtfBlurCss.toFixed(3)}px)` } : undefined}
+        style={previewFilter ? { filter: previewFilter } : undefined}
       />
       {layout?.card && (() => {
         const card = layout.card;
