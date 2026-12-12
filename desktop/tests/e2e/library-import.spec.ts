@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import type { settingsStore } from '../../src/state/settings';
 import type { Catalog } from '../../src/shared/catalog';
 
+// A full import waits for every queued thumbnail. Match the Library review
+// and Loupe tests without extending the timeout for unrelated assertions.
+const thumbnailBatch = { timeout: 20_000 };
+
 for (const [format, count] of [['raw', 6], ['all', 8]] as const) {
   test(`folder import with ${format} filter`, async ({ page }) => {
     await page.goto('/');
@@ -9,7 +13,7 @@ for (const [format, count] of [['raw', 6], ['all', 8]] as const) {
     await page.getByTestId('library-import-format').selectOption(format);
     await page.getByTestId('library-import-start').click();
     const cells = page.getByTestId('library-cell');
-    await expect(cells.locator('img')).toHaveCount(count);
+    await expect(cells.locator('img')).toHaveCount(count, thumbnailBatch);
     const rasters = cells.locator('img[alt$=".jpg"], img[alt$=".tif"]');
     await expect(rasters).toHaveCount(format === 'all' ? 2 : 0);
   });
@@ -88,7 +92,7 @@ test('imports shooting metadata and filters by lens and ISO after restart', asyn
   await page.goto('/');
   await page.getByRole('button', { name: 'Import folder…', exact: true }).click();
   await page.getByTestId('library-import-start').click();
-  await expect(page.getByTestId('library-cell').locator('img')).toHaveCount(8);
+  await expect(page.getByTestId('library-cell').locator('img')).toHaveCount(8, thumbnailBatch);
   const readCatalog = () => page.evaluate((): Catalog | null => {
     const text = localStorage.getItem('store:Catalog/catalog.json');
     return text ? JSON.parse(text) as Catalog : null;
