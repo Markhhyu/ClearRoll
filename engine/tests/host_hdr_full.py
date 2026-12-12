@@ -38,7 +38,7 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def export(exe, resources, source, root, *, capture):
+def export(exe, resources, source, root, *, capture, exposure=2, long_edge=0):
     """Launch each binary in its own empty directory with the same copied RAW."""
     folder = root / ("probe" if capture else "stock")
     folder.mkdir()
@@ -56,14 +56,18 @@ def export(exe, resources, source, root, *, capture):
             assert opened["params"][key] == params[key]
         sid = opened["session"]
         opts = dict(session=sid, process_version=2, source_path=str(source), params=params,
-                    format="jpeg", color_space="sRGB", path=str(dest), quality=98, long_edge=0,
-                    adjustments={"exposure": 2})
+                    format="jpeg", color_space="sRGB", path=str(dest), quality=98, long_edge=long_edge,
+                    adjustments={"exposure": exposure})
         start = perf_counter()
         receipt, _ = good(host, "export_frame", opts)
         elapsed = perf_counter() - start
         assert receipt["exif_copied"] and receipt["bytes"] == dest.stat().st_size
         size = [receipt["width"], receipt["height"]]
-        assert size == [opened["width"], opened["height"]]
+        original = [opened["width"], opened["height"]]
+        if long_edge and long_edge < max(original):
+            assert size == [max(1, int(n * long_edge / max(original) + 0.5)) for n in original]
+        else:
+            assert size == original
         memory, _ = good(host, "memory_report")
         good(host, "close", {"session": sid})
         good(host, "shutdown")
@@ -79,11 +83,11 @@ def export(exe, resources, source, root, *, capture):
                     gpu_pool_high_water=memory["pool"]["frame_high_water_bytes"])
 
 
-def capture_pair(args, photo, folder):
+def capture_pair(args, photo, folder, *, exposure=2, long_edge=0):
     source = folder / ("input" + photo.suffix)
     shutil.copyfile(photo, source)
-    stock = export(args.host, args.resources, source, folder, capture=False)
-    probe = export(args.probe, args.resources, source, folder, capture=True)
+    stock = export(args.host, args.resources, source, folder, capture=False, exposure=exposure, long_edge=long_edge)
+    probe = export(args.probe, args.resources, source, folder, capture=True, exposure=exposure, long_edge=long_edge)
     assert stock["size"] == probe["size"] and stock["device"] == probe["device"]
     assert digest(folder / "stock/base.jpg") == digest(folder / "probe/base.jpg"), "SDR changed"
     return dict(stock=stock, probe=probe, identical_jpeg=True)

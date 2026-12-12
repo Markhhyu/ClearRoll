@@ -127,7 +127,27 @@ def search_block(codes, channel, base, info, stored, native, target, *, single=F
     return trial[..., channel] if best_loss < original else None
 
 
-def inspect(folder, target, stats, search_codes=None, *, single=False):
+def retry_step(codes, channel, stored, native, other, span):
+    """Find a uniform reduction that survives Q95 quantization on a stubborn block."""
+    original = codes[..., channel]
+    count = int(original.max())
+    if not count:
+        raise ValueError("gain block already at the code floor")
+    # The JPEG decoder clamps to 255. Reducing a saturated input by one
+    # code repeatedly can leave the stored maximum unchanged for many steps.
+    steps = np.arange(1, count + 1, dtype=np.int16)[:, None, None]
+    trials = np.repeat(codes[None], count, axis=0)
+    trials[..., channel] = np.maximum(original - steps, 0)
+    decoded = jpeg_trials(trials)[..., channel]
+    delta = decoded.astype(float) - stored[..., channel]
+    worst = np.maximum(native[..., channel], other[..., channel]).astype(float)
+    estimate = (worst + 1/64) * np.exp2(span / 255 * delta) - 1/64
+    feasible = np.flatnonzero((estimate <= LIMIT).all(axis=(1, 2)))
+    # The full decode remains authoritative even at the code floor.
+    return int(feasible[0]) + 1 if feasible.size else count
+
+
+def inspect(folder, target, stats, search_codes=None, *, single=False, retry_codes=None):
     """Check actual JPEGs. Use the larger of the two decoded values for feedback."""
     from PIL import Image
     from hdr_readback import linear_base, read_profile, reconstruct
@@ -156,9 +176,14 @@ def inspect(folder, target, stats, search_codes=None, *, single=False):
             for (row, col, channel), amount in partial.items():
                 key = (row + start // 8, col, channel)
                 plan[key] = amount
-                if search_codes is not None:
+                if search_codes is not None or retry_codes is not None:
                     local = np.s_[row*8:row*8+8, col*8:col*8+8]
                     full = np.s_[start+row*8:start+row*8+8, col*8:col*8+8]
+                    if retry_codes is not None:
+                        span = float(info.maximum[channel] - info.minimum[channel])
+                        plan[key] = retry_step(retry_codes[full], channel, stored[local],
+                                               band[local], other[local], span)
+                        continue
                     patch = search_block(search_codes[full], channel, linear[local], info,
                                          stored[local], band[local], target[full], single=single)
                     if patch is not None:
@@ -175,7 +200,7 @@ def feedback(app, folder, target, codes, control, metadata, *, mode="local"):
     rounds = [first]
     touched = set()
     baseline = folder / "baseline.raw"
-    for _ in range(MAX_RETRIES):
+    for attempt in range(MAX_RETRIES):
         if not plan:
             break
         if not touched:
@@ -187,7 +212,8 @@ def feedback(app, folder, target, codes, control, metadata, *, mode="local"):
         stats, current = measure(app, folder, target, codes, 1)
         if current != metadata:
             raise ValueError("gain metadata changed")
-        report, plan, patches = inspect(folder, target, stats)
+        report, plan, patches = inspect(folder, target, stats,
+                                        retry_codes=codes if attempt + 1 < MAX_RETRIES else None)
         rounds.append(report)
     if plan:
         raise ValueError(f"remaining block components above limit after {MAX_RETRIES} retries: {len(plan)}")
