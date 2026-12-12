@@ -13,6 +13,8 @@
 #include <thread>
 
 #include "ai/ai_runtime.hpp"
+#include "camera_profile.hpp"
+#include "decode_wire.hpp"
 #include "host_context.hpp"
 #include "optical_dodge_burn.hpp"
 #include "platform.hpp"
@@ -59,7 +61,93 @@ Json metadata_json(const Metadata& m) {
         info.set("scale",number(lens.scale));
         info.set("focus_distance_m",number(lens.focus_distance_m));
         info.set("focus_distance_assumed",Json(lens.focus_distance_assumed));
+        // WP-3I §6.2: how the profile was chosen and what the caller asked for.
+        info.set("selection",str(lens.selection));
+        if(lens.selection=="manual") {
+            Json requested=Json::object();
+            if(!lens.requested_camera.empty())requested.set("camera",str(lens.requested_camera));
+            requested.set("lens",str(lens.requested_lens));
+            if(lens.requested_focal_mm)requested.set("focal_mm",number(*lens.requested_focal_mm));
+            if(lens.requested_aperture)requested.set("aperture",number(*lens.requested_aperture));
+            info.set("requested",std::move(requested));
+        }
         j.set("lens_correction",std::move(info));
+    }
+    if(m.profile) {
+        const auto& p=*m.profile;Json info=Json::object();
+        info.set("requested",Json(p.requested));info.set("applied",Json(p.applied));
+        info.set("source",str(p.source));info.set("present",Json(p.present));
+        if(!p.path.empty())info.set("path",str(p.path));
+        if(!p.name.empty())info.set("name",str(p.name));
+        if(!p.copyright.empty())info.set("copyright",str(p.copyright));
+        if(!p.calibration_signature.empty())info.set("calibration_signature",str(p.calibration_signature));
+        if(!p.unique_camera_model.empty())info.set("unique_camera_model",str(p.unique_camera_model));
+        auto encoding_name=[](int encoding) {
+            return encoding==1?std::string("sRGB"):(encoding==0?std::string("linear"):std::string("unsupported"));
+        };
+        if(p.has_hue_sat_map) {
+            Json table=Json::object();
+            table.set("hue",number(p.hue_sat_dims[0]));table.set("sat",number(p.hue_sat_dims[1]));table.set("val",number(p.hue_sat_dims[2]));
+            table.set("encoding",str(encoding_name(p.hue_sat_encoding)));
+            table.set("interpolated",Json(p.has_second_hue_sat_map));
+            info.set("hue_sat_map",std::move(table));
+        }
+        if(p.has_look_table) {
+            Json table=Json::object();
+            table.set("hue",number(p.look_dims[0]));table.set("sat",number(p.look_dims[1]));table.set("val",number(p.look_dims[2]));
+            table.set("encoding",str(encoding_name(p.look_encoding)));
+            info.set("look_table",std::move(table));
+        }
+        info.set("encoding_ignored_for_2_5d",Json(p.encoding_ignored_for_2_5d));
+        info.set("weight_g",number(p.weight_g));info.set("white_point_k",number(p.white_point_k));
+        Json ignored=Json::array();for(const auto& item:p.ignored)ignored.push(str(item));
+        info.set("ignored",std::move(ignored));
+        if(!p.reason.empty())info.set("reason",str(p.reason));
+        j.set("profile",std::move(info));
+    }
+    if(m.lens_opcodes) {
+        const auto& o=*m.lens_opcodes;Json info=Json::object();
+        info.set("requested",str(o.requested));info.set("present",Json(o.present));info.set("applied",Json(o.applied));
+        Json lists=Json::object();
+        lists.set("1",number(o.lists[0]));lists.set("2",number(o.lists[1]));lists.set("3",number(o.lists[2]));
+        info.set("lists",std::move(lists));
+        auto id_array=[](const std::vector<uint32_t>& ids) {
+            Json out=Json::array();for(auto id:ids)out.push(number(double(id)));return out;
+        };
+        info.set("applied_ids",id_array(o.applied_ids));
+        info.set("skipped_optional",id_array(o.skipped_optional));
+        info.set("skipped_unsupported",id_array(o.skipped_unsupported));
+        if(!o.unsupported_names.empty()) {
+            Json names=Json::array();for(const auto& name:o.unsupported_names)names.push(str(name));
+            info.set("unsupported_names",std::move(names));
+        }
+        info.set("deferred_full_size",Json(o.deferred_full_size));
+        if(!o.reason.empty())info.set("reason",str(o.reason));
+        j.set("lens_opcodes",std::move(info));
+    }
+    if(m.color_calibration) {
+        const auto& c=*m.color_calibration;Json info=Json::object();
+        info.set("requested",str(c.requested));info.set("available",Json(c.available));
+        info.set("illuminant1_k",number(c.illuminant1_k));info.set("illuminant2_k",number(c.illuminant2_k));
+        info.set("weight_g",number(c.weight_g));
+        Json white=Json::object();
+        white.set("temperature_k",number(c.white_temperature_k));white.set("tint",number(c.white_tint));
+        info.set("white_point",std::move(white));
+        if(!c.reason.empty())info.set("reason",str(c.reason));
+        if(c.has_matrices) {
+            // t25: read-only matrices of the decode that actually ran. Present
+            // only for an applied dng-dual request, so every other metadata
+            // shape is unchanged. Row-major, row i = output channel i.
+            auto matrix_array=[](const std::array<double,9>& values) {
+                Json out=Json::array();
+                for(const double value:values)out.push(number(value));
+                return out;
+            };
+            info.set("camera_to_output",matrix_array(c.camera_to_output));
+            info.set("gain",matrix_array(c.gain));
+            info.set("matrices_from",str("camera_to_output"));
+        }
+        j.set("color_calibration",std::move(info));
     }
     if (m.exposure_program) j.set("exposure_program", number(*m.exposure_program));
     if (m.exposure_bias_ev) j.set("exposure_bias_ev", number(*m.exposure_bias_ev));
@@ -211,6 +299,94 @@ DecodeOptions decode_options(const Json& decode) {
         } else if (kv.first == "lens_correction") {
             if(!kv.second.is_bool())throw HostError{"bad_request","lens_correction must be boolean"};
             options.lens_correction=kv.second.as_bool(false);
+        } else if (kv.first == "lens_effects") {
+            // WP-3I §6.3: each sub-field defaults to true, i.e. HEAD behaviour.
+            const Json& effects = kv.second;
+            if (!effects.is_object()) throw HostError{"bad_request", "lens_effects must be an object"};
+            for (const auto& f : effects.fields()) {
+                bool* target = nullptr;
+                if (f.first == "distortion") target = &options.lens_effects.distortion;
+                else if (f.first == "tca") target = &options.lens_effects.tca;
+                else if (f.first == "vignetting") target = &options.lens_effects.vignetting;
+                else throw HostError{"bad_request", "decode.lens_effects." + f.first + " is not supported"};
+                if (!f.second.is_bool())
+                    throw HostError{"bad_request", "decode.lens_effects." + f.first + " must be boolean"};
+                *target = f.second.as_bool(false);
+            }
+        } else if (kv.first == "lens_selection") {
+            const Json& selection = kv.second;
+            if (!selection.is_object()) throw HostError{"bad_request", "lens_selection must be an object"};
+            LensSelection chosen;
+            for (const auto& f : selection.fields()) {
+                if (f.first == "camera") {
+                    if (!f.second.is_string())
+                        throw HostError{"bad_request", "decode.lens_selection.camera must be a string"};
+                    chosen.camera = f.second.as_string();
+                } else if (f.first == "lens") {
+                    if (!f.second.is_string() || f.second.as_string().empty())
+                        throw HostError{"bad_request", "decode.lens_selection.lens must be a non-empty string"};
+                    chosen.lens = f.second.as_string();
+                } else if (f.first == "focal_mm") {
+                    const double v = f.second.as_double(0);
+                    if (!f.second.is_number() || !std::isfinite(v) || !(v > 0 && v <= 100000))
+                        throw HostError{"bad_request", "decode.lens_selection.focal_mm must be a positive number"};
+                    chosen.focal_mm = v;
+                } else if (f.first == "aperture") {
+                    const double v = f.second.as_double(0);
+                    if (!f.second.is_number() || !std::isfinite(v) || !(v > 0 && v <= 1000))
+                        throw HostError{"bad_request", "decode.lens_selection.aperture must be a positive number"};
+                    chosen.aperture = v;
+                } else {
+                    throw HostError{"bad_request", "decode.lens_selection." + f.first + " is not supported"};
+                }
+            }
+            if (chosen.lens.empty())
+                throw HostError{"bad_request", "decode.lens_selection.lens is required"};
+            options.lens_selection = std::move(chosen);
+        } else if (kv.first == "lens_opcodes") {
+            if (!kv.second.is_string())
+                throw HostError{"bad_request", "lens_opcodes must be a string"};
+            const std::string mode = kv.second.as_string();
+            if (mode != "ignore" && mode != "apply")
+                throw HostError{"bad_request", "decode.lens_opcodes must be ignore or apply"};
+            options.apply_lens_opcodes = (mode == "apply");
+        } else if (kv.first == "color_calibration") {
+            if (!kv.second.is_string())
+                throw HostError{"bad_request", "color_calibration must be a string"};
+            const std::string mode = kv.second.as_string();
+            if (mode != "decoder" && mode != "dng-dual")
+                throw HostError{"bad_request", "decode.color_calibration must be decoder or dng-dual"};
+            options.color_calibration = mode;
+        } else if (kv.first == "camera_profile") {
+            // WP-3I §4: the .dcp / embedded profile tables that follow the
+            // colour matrix. Off when absent; the request itself is validated
+            // before any decode so a missing file is `not_found`, not a decode
+            // failure deep inside LibRaw.
+            const Json& profile = kv.second;
+            if (!profile.is_object()) throw HostError{"bad_request", "camera_profile must be an object"};
+            std::string source;
+            for (const auto& f : profile.fields()) {
+                if (f.first == "source") {
+                    if (!f.second.is_string())
+                        throw HostError{"bad_request", "decode.camera_profile.source must be a string"};
+                    source = f.second.as_string();
+                } else if (f.first == "path") {
+                    if (!f.second.is_string())
+                        throw HostError{"bad_request", "decode.camera_profile.path must be a string"};
+                    options.camera_profile_path = f.second.as_string();
+                } else {
+                    throw HostError{"bad_request", "decode.camera_profile." + f.first + " is not supported"};
+                }
+            }
+            if (source != "embedded" && source != "file")
+                throw HostError{"bad_request", "decode.camera_profile.source must be embedded or file"};
+            options.camera_profile_requested = true;
+            options.camera_profile_embedded = (source == "embedded");
+            if (!options.camera_profile_embedded) {
+                std::string code, message;
+                if (!spkhost::check_profile_file(options.camera_profile_path, code, message))
+                    throw HostError{code, message};
+            }
         } else if (kv.first == "input_color_space_override") {
             if (!kv.second.is_string()) throw HostError{"bad_request", "input_color_space_override must be string"};
             const std::string ov = kv.second.as_string();
@@ -222,7 +398,55 @@ DecodeOptions decode_options(const Json& decode) {
             throw HostError{"unsupported", "decode." + kv.first + " is not supported by this host"};
         }
     }
+    // §2.3-1: both correct distortion and vignetting, so applying both would do
+    // it twice. The panel greys one out; an Agent/CLI writing the sidecar skips
+    // that, so the host refuses instead of guessing.
+    if (options.lens_correction && options.apply_lens_opcodes) {
+        throw HostError{"bad_request",
+                        "decode.lens_correction and decode.lens_opcodes cannot both be enabled: "
+                        "the lens profile and the DNG opcodes would correct distortion and vignetting twice"};
+    }
     return options;
+}
+
+// A canonical key for the WP-3I decode options that can change pixels. The
+// prefetch cache and redecode's "same appearance" test both compare decode
+// options field by field today; a sidecar request must never alias a cached
+// frame that was decoded without it.
+std::string sidecar_decode_key(const DecodeOptions& options) {
+    std::string key;
+    key += options.color_calibration;
+    key += '|';
+    key += options.camera_profile_requested ? 'P' : 'p';
+    key += options.camera_profile_embedded ? 'E' : 'F';
+    key += options.camera_profile_path;
+    key += '|';
+    key += options.apply_lens_opcodes ? 'O' : 'o';
+    key += '|';
+    if (options.lens_selection) {
+        key += 'S';
+        key += options.lens_selection->camera;
+        key += '\x1f';
+        key += options.lens_selection->lens;
+        key += '\x1f';
+        if (options.lens_selection->focal_mm) key += std::to_string(*options.lens_selection->focal_mm);
+        key += '\x1f';
+        if (options.lens_selection->aperture) key += std::to_string(*options.lens_selection->aperture);
+    } else {
+        key += 'A';
+    }
+    key += '|';
+    key += options.lens_effects.distortion ? '1' : '0';
+    key += options.lens_effects.tca ? '1' : '0';
+    key += options.lens_effects.vignetting ? '1' : '0';
+    return key;
+}
+
+// True when the lens request differs from HEAD's "auto match, every component
+// on": only then does the probe-time Lensfun match need recomputing.
+bool lens_request_non_default(const DecodeOptions& options) {
+    return options.lens_selection.has_value() || !options.lens_effects.distortion ||
+           !options.lens_effects.tca || !options.lens_effects.vignetting;
 }
 
 Json decode_options_wire(const DecodeOptions& options) {
@@ -231,6 +455,33 @@ Json decode_options_wire(const DecodeOptions& options) {
     result.set("half_size", Json(options.half_size));
     result.set("lens_correction", Json(options.lens_correction));
     result.set("input_color_space_override", str(options.input_color_space_override));
+    // A private proof/export session must inherit the same calibration as the editor.
+    if (options.color_calibration != "decoder")
+        result.set("color_calibration", str(options.color_calibration));
+    if (options.camera_profile_requested) {
+        Json profile = Json::object();
+        profile.set("source", str(options.camera_profile_embedded ? "embedded" : "file"));
+        if (!options.camera_profile_embedded) profile.set("path", str(options.camera_profile_path));
+        result.set("camera_profile", std::move(profile));
+    }
+    if (options.apply_lens_opcodes) result.set("lens_opcodes", str("apply"));
+    if (options.lens_selection) {
+        const auto& selection = *options.lens_selection;
+        Json lens = Json::object();
+        lens.set("lens", str(selection.lens));
+        if (!selection.camera.empty()) lens.set("camera", str(selection.camera));
+        if (selection.focal_mm) lens.set("focal_mm", number(*selection.focal_mm));
+        if (selection.aperture) lens.set("aperture", number(*selection.aperture));
+        result.set("lens_selection", std::move(lens));
+    }
+    const auto& effects = options.lens_effects;
+    if (!effects.distortion || !effects.tca || !effects.vignetting) {
+        Json fields = Json::object();
+        fields.set("distortion", Json(effects.distortion));
+        fields.set("tca", Json(effects.tca));
+        fields.set("vignetting", Json(effects.vignetting));
+        result.set("lens_effects", std::move(fields));
+    }
     if (options.temperature_k) {
         Json wb = Json::object();
         wb.set("mode", str("custom"));
@@ -310,14 +561,25 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
     if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
 
     StagedDecode staged;
-    const bool want_gpu_lens = options.lens_correction && gpu_lens_enabled();
-    const bool try_gpu_bayer = gpu_demosaic_enabled() && (!options.lens_correction || want_gpu_lens);
+    // §6.3: with every lens sub-switch off there is nothing to apply, so the
+    // GPU-lens fast path would only add a no-op pass (and an `applied` flag).
+    const bool want_gpu_lens = options.lens_correction && gpu_lens_enabled() &&
+                               !options.lens_effects_all_off();
+    // §5.5/§4.7: a camera profile or DNG opcode has to see the float RGB frame,
+    // which the Bayer fast path never builds. Those requests take the CPU path.
+    const bool try_gpu_bayer = gpu_demosaic_enabled() && (!options.lens_correction || want_gpu_lens) &&
+                               !options.needs_sidecar_pixels();
 
     if (try_gpu_bayer) {
         if (trim_engine) spk::view::trim_idle_memory(trim_engine);
         Probe probe;
         std::string probe_err;
         if (probe_file(path, probe, probe_err) && probe.kind == FileKind::Raw) {
+            if (lens_request_non_default(options)) {
+                probe.lens_selection = options.lens_selection;
+                probe.lens_effects = options.lens_effects;
+                probe.metadata.lens_correction = spkhost::inspect_lens(probe);
+            }
             if (want_gpu_lens) {
                 const auto& info = probe.metadata.lens_correction;
                 if (!info || !info->available) {
@@ -377,6 +639,11 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
         Probe probe;
         std::string err;
         if (probe_file(path, probe, err) && probe.kind == FileKind::Raw) {
+            if (lens_request_non_default(options)) {
+                probe.lens_selection = options.lens_selection;
+                probe.lens_effects = options.lens_effects;
+                probe.metadata.lens_correction = spkhost::inspect_lens(probe);
+            }
             const auto& info = probe.metadata.lens_correction;
             if (!info || !info->available) {
                 const std::string reason = info && !info->reason.empty()
@@ -425,6 +692,7 @@ struct PrefetchKey {
     std::optional<double> temperature_k, tint;
     bool lens_correction = false;
     std::string input_color_space_override = "auto";
+    std::string sidecar;   // sidecar_decode_key(): camera profile / opcodes / lens request
     std::string file_revision;
 
     bool operator==(const PrefetchKey& o) const {
@@ -432,6 +700,7 @@ struct PrefetchKey {
                temperature_k == o.temperature_k && tint == o.tint &&
                lens_correction == o.lens_correction &&
                input_color_space_override == o.input_color_space_override &&
+               sidecar == o.sidecar &&
                file_revision == o.file_revision;
     }
 };
@@ -445,6 +714,7 @@ bool make_prefetch_key(const fs::path& path, const DecodeOptions& opts, Prefetch
     out.tint = opts.tint;
     out.lens_correction = opts.lens_correction;
     out.input_color_space_override = opts.input_color_space_override;
+    out.sidecar = sidecar_decode_key(opts);
     return true;
 }
 
@@ -783,7 +1053,7 @@ spk_session* engine_open_staged(HostContext& host, StagedDecode& staged, const s
         double raw_open_ms = 0;
         handle = engine_open(host, staged.decoded.frame, delta, opened, raw_open_ms);
     }
-    if (staged.gpu_lens) {
+    if (staged.gpu_lens && staged.gpu_lens->info.applied) {
         std::string lens_err;
         if (!apply_gpu_lens_if_requested(handle, staged.gpu_lens->params, lens_err)) {
             spk_session_release(handle);
@@ -947,22 +1217,6 @@ Json m_open(HostContext& host, const Request& q) {
 }
 
 
-// Hole settings are the persisted pair schema, not the flat host decode wire.
-// Translate once, then use the same validation and decoder as an ordinary RAW.
-Json pair_decode_wire(const Json& settings) {
-    Json wire = Json::object();
-    if (settings.has("rawMode")) wire.set("raw_mode", settings.at("rawMode"));
-    if (settings.has("lensCorrection")) wire.set("lens_correction", settings.at("lensCorrection"));
-    if (settings.has("inputColorSpaceOverride") && settings.at("inputColorSpaceOverride").is_string()) {
-        wire.set("input_color_space_override", settings.at("inputColorSpaceOverride"));
-    }
-    const std::string mode = optional_string(settings, "whiteBalance", "As Shot");
-    Json wb = Json::object(); wb.set("mode", str(mode == "As Shot" ? "as_shot" : "custom"));
-    if (mode != "As Shot") {
-        wb.set("temperature_k", settings.at("temperature")); wb.set("tint", settings.at("tint"));
-    }
-    wire.set("white_balance", std::move(wb)); return wire;
-}
 Json m_pair(HostContext& host, const Request& q, bool updating, bool parent_running) {
     host.need_engine();
     // P0-3: a new pair builds its own session; keep the resident budget.
@@ -1049,25 +1303,27 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
     // directly on the resident Bayer buffer without reopening LibRaw or CPU decode.
     if (spk::view::has_bayer(s->handle) && !spk::view::suspended(s->handle) &&
         s->raw_metadata && (!options.lens_correction || gpu_lens_enabled()) &&
+        !options.needs_sidecar_pixels() &&
         options.half_size == s->bayer_half_size && gpu_demosaic_enabled()) {
         std::error_code ec;
         if (!fs::exists(utf8_path(s->path), ec))
             throw HostError{"not_found", "not found: " + s->path};
 
         std::optional<spkhost::GpuLensPlan> lens_plan;
-        if (options.lens_correction) {
-            const auto& info = s->metadata.lens_correction;
-            if (!info || !info->available) {
-                const std::string reason = info && !info->reason.empty()
-                                               ? info->reason
-                                               : "lens profile unavailable";
+        Probe lens_probe;
+        lens_probe.kind = FileKind::Raw;
+        lens_probe.width = s->width;
+        lens_probe.height = s->height;
+        lens_probe.metadata = s->metadata;
+        lens_probe.lens_selection = options.lens_selection;
+        lens_probe.lens_effects = options.lens_effects;
+        const bool lens_active = options.lens_correction && !options.lens_effects_all_off();
+        if (lens_active) {
+            const auto info = spkhost::inspect_lens(lens_probe);
+            if (!info.available) {
+                const std::string reason = info.reason.empty() ? "lens profile unavailable" : info.reason;
                 throw HostError{"unsupported", "lens correction: " + reason};
             }
-            Probe lens_probe;
-            lens_probe.kind = FileKind::Raw;
-            lens_probe.width = s->width;
-            lens_probe.height = s->height;
-            lens_probe.metadata = s->metadata;
             spkhost::GpuLensPlan plan;
             std::string lens_err;
             if (!spkhost::prepare_lens_gpu(lens_probe, &*s->raw_metadata, plan, lens_err)) {
@@ -1103,6 +1359,12 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
                 throw HostError{"engine_error", "gpu lens: " + lens_err};
             }
             s->metadata.lens_correction = lens_plan->info;
+        } else if (lens_request_non_default(options)) {
+            // Manual selection / sub-switches still steer the metadata block
+            // even when nothing is applied to this frame.
+            lens_probe.width = s->width;
+            lens_probe.height = s->height;
+            s->metadata.lens_correction = spkhost::inspect_lens(lens_probe);
         } else if (s->metadata.lens_correction) {
             s->metadata.lens_correction->applied = false;
         }
@@ -1184,7 +1446,8 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
         s->decode.temperature_k == options.temperature_k &&
         s->decode.tint == options.tint &&
         s->decode.lens_correction == options.lens_correction &&
-        s->decode.input_color_space_override == options.input_color_space_override;
+        s->decode.input_color_space_override == options.input_color_space_override &&
+        sidecar_decode_key(s->decode) == sidecar_decode_key(options);
     // Upgrading a half-size RAW preview (>= 1024 px long edge) to full
     // resolution feeds the same 1024 px sRGB input into subject segmentation;
     // keep the cached subject matte so opening a RAW with a subject mask does

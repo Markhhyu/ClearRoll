@@ -279,6 +279,34 @@ describe('Agent edit contract', () => {
     }
   });
 
+  it('lets the agent opt into the WP-3I lens group and refuses values the host would reject', () => {
+    expect(validate({ decode: { lensEffects: { tca: false } } }, catalog)).toEqual(['decode.lensEffects.tca']);
+    expect(validate({ decode: { lensOpcodes: 'apply' } }, catalog)).toEqual(['decode.lensOpcodes']);
+    expect(validate({ decode: { lensSelection: {
+      camera: 'ILCE-7M4', lens: 'FE 50mm f/2.5 G', focalMm: 50, aperture: 2.5,
+    } } }, catalog)).toHaveLength(4);
+    // §2.1-1/2: the dual-illuminant switch and the `.dcp` path are agent-writable too.
+    expect(validate({ decode: { colorCalibration: 'dng-dual' } }, catalog)).toEqual(['decode.colorCalibration']);
+    // §2.1-2: the profile is a union, so the agent surface carries both leaves.
+    expect(validate({ decode: { cameraProfile: { source: 'embedded' } } }, catalog)).toEqual(['decode.cameraProfile.source']);
+    expect(validate({ decode: { cameraProfile: { source: 'file', path: 'C:/profiles/a7m4.dcp' } } }, catalog))
+      .toEqual(['decode.cameraProfile.source', 'decode.cameraProfile.path']);
+    // An empty name is how the agent clears the pick: it decodes to no selection at all.
+    expect(validate({ decode: { lensSelection: { lens: '' } } }, catalog)).toEqual(['decode.lensSelection.lens']);
+    for (const bad of [
+      { decode: { lensOpcodes: 'ons' } },
+      { decode: { colorCalibration: 'dual' } },
+      { decode: { cameraProfile: { source: 'dng' } } },
+      { decode: { cameraProfile: { source: 'embedded', serial: 'x' } } },
+      { decode: { lensEffects: { sharpness: false } } },
+      { decode: { lensSelection: { lens: 'L', focalMm: 0 } } },
+      { decode: { lensSelection: { lens: 'L', aperture: 1000 } } },
+      { decode: { lensSelection: 'FE 50mm f/2.5 G' } },
+    ]) {
+      expect(() => validate(bad, catalog)).toThrow(Refused);
+    }
+  });
+
   it('shares pixel-affecting GUI preferences and refuses malformed saved settings', () => {
     expect(renderPreferences(RENDER_PREFERENCES_DEFAULT)).toEqual({
       recalculateEffectsAfterCrop: false,

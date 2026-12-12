@@ -43,7 +43,7 @@ import {
   SCANNER_BLUR_RANGE,
   TRIX_D76_TIMES,
 } from '../src/shared/params';
-import { newSidecar, type Sidecar } from '../src/shared/sidecar';
+import { CAMERA_PROFILE_SOURCES, COLOR_CALIBRATION_MODES, LENS_OPCODE_MODES, newSidecar, type Sidecar } from '../src/shared/sidecar';
 import type { StockCatalog } from '../src/shared/stocks';
 import { WB_MODES } from '../src/shared/whiteBalance';
 import { INPUT_COLOR_SPACE_OVERRIDES } from '../src/shared/protocol';
@@ -280,6 +280,31 @@ export function fields(catalog: StockCatalog): Field[] {
   numbers('decode', { temperature: [2000, 12000], tint: [-150, 150] });
   bools('decode', 'lensCorrection');
   add('decode.inputColorSpaceOverride', 'string', undefined, [...INPUT_COLOR_SPACE_OVERRIDES]);
+  // WP-3I §6.2/§6.3 + §2.1-3: the lens group. Every one of these is an explicit
+  // opt-in, so the agent surface names them; omitting them keeps the host on HEAD.
+  add('decode.lensOpcodes', 'string', undefined, [...LENS_OPCODE_MODES]);
+  out.get('decode.lensOpcodes')!.doc = 'Consume the DNG embedded lens opcodes. Cannot combine with lensCorrection; the host refuses both.';
+  bools('decode.lensEffects', 'distortion tca vignetting');
+  for (const key of ['distortion', 'tca', 'vignetting'] as const) {
+    out.get(`decode.lensEffects.${key}`)!.doc = `Lensfun ${key} correction. Absent and true are the same (on); only false is stored.`;
+  }
+  add('decode.lensSelection.lens', 'string');
+  add('decode.lensSelection.camera', 'string');
+  add('decode.lensSelection.focalMm', 'number', [1, 2000]);
+  add('decode.lensSelection.aperture', 'number', [0.5, 64]);
+  out.get('decode.lensSelection.lens')!.doc = 'Manual Lensfun lens name; takes precedence over the EXIF lens. Required for a manual pick.';
+  out.get('decode.lensSelection.camera')!.doc = 'Manual Lensfun camera name; absent falls back to the EXIF model.';
+  out.get('decode.lensSelection.focalMm')!.doc = 'Focal length for the manual pick; absent uses the EXIF focal length.';
+  out.get('decode.lensSelection.aperture')!.doc = 'F-number for the manual pick; absent uses the EXIF f-number.';
+  // WP-3I §2.1-1/2: the decode-stage colour calibration, also an explicit opt-in.
+  add('decode.colorCalibration', 'string', undefined, [...COLOR_CALIBRATION_MODES]);
+  out.get('decode.colorCalibration')!.doc = 'Interpolate the DNG two ColorMatrix/CalibrationIlluminant pairs; `decoder` (absent) keeps the single matrix.';
+  // The profile is a union (§2.1-2) and this field model has no union type, so the two
+  // members are two leaves: `source` picks the branch, `path` is only read for `file`.
+  add('decode.cameraProfile.source', 'string', undefined, [...CAMERA_PROFILE_SOURCES]);
+  add('decode.cameraProfile.path', 'string');
+  out.get('decode.cameraProfile.source')!.doc = 'Camera profile source: `file` (.dcp at `path`) or `embedded` (the DNG own profile). Required for a profile.';
+  out.get('decode.cameraProfile.path')!.doc = 'Path of the .dcp for `source: file`; ignored for `embedded`.';
 
   function walk(v: unknown, path: string) {
     if (out.has(path)) return;

@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "io/raw_decoder.hpp"
+#include "dng_metadata.hpp"
 #include "exif_fields.hpp"
 
 namespace spkhost {
@@ -37,6 +38,24 @@ struct LensCorrectionInfo {
     double scale = 1;
     double focus_distance_m = 1000;
     bool focus_distance_assumed = true;
+    // WP-3I §6.2: "auto" for the EXIF match, "manual" for decode.lens_selection.
+    std::string selection = "auto";
+    // What the caller asked for, echoed for the panel and for Agent inspection.
+    std::string requested_camera, requested_lens;
+    std::optional<double> requested_focal_mm, requested_aperture;
+};
+
+// WP-3I §6.2: a manual lens choice. `lens` is required; the other fields fall
+// back to EXIF. Matching still goes through the pinned Lensfun database.
+struct LensSelection {
+    std::string camera, lens;
+    std::optional<double> focal_mm, aperture;
+};
+
+// WP-3I §6.3: independent sub-switches for the Lensfun correction. A missing
+// field means true, which is exactly the old "profile has it, so it is on".
+struct LensEffects {
+    bool distortion = true, tca = true, vignetting = true;
 };
 
 struct Metadata {
@@ -45,6 +64,12 @@ struct Metadata {
     std::optional<double> exposure_program, exposure_bias_ev, focal_35mm;
     ExifValues extra_exif;
     std::optional<LensCorrectionInfo> lens_correction;
+    // WP-3I: the camera profile and the DNG opcode inventory. Both are
+    // always reported for a file that could carry them, even when the decode
+    // options did not ask for them (requested/applied say which).
+    std::optional<ProfileInfo> profile;
+    std::optional<LensOpcodeInfo> lens_opcodes;
+    std::optional<ColorCalibrationInfo> color_calibration;
     int orientation = 1;   // EXIF 1..8, of the file as stored
     // RAW only: the as-shot illuminant as Temperature/Tint (white_balance.hpp).
     std::optional<double> as_shot_temperature_k, as_shot_tint;
@@ -58,6 +83,10 @@ struct Probe {
     FileKind kind = FileKind::Unknown;
     uint32_t width = 0, height = 0;   // as displayed (orientation applied)
     Metadata metadata;
+    // WP-3I decode-side requests that also steer lens matching (`open`,
+    // `redecode`, `prefetch` fill them from DecodeOptions before `inspect_lens`).
+    std::optional<LensSelection> lens_selection;
+    LensEffects lens_effects;
 };
 bool probe_file(const std::filesystem::path& path, Probe& out, std::string& error);
 
@@ -106,6 +135,31 @@ struct DecodeOptions {
     bool half_size = false;
     // Non-RAW input colour space override: "auto" | "srgb" | "display-p3" | "adobe-rgb" | "linear-prophoto".
     std::string input_color_space_override = "auto";
+
+    // --- WP-3I: every pixel-changing capability is opt-in (design §2.1) -----
+    // decode.camera_profile: source "embedded" (a DNG's own profile) or "file".
+    bool camera_profile_requested = false;
+    bool camera_profile_embedded = true;
+    std::string camera_profile_path;
+    // decode.lens_opcodes = "apply": consume the DNG's OpcodeList3.
+    bool apply_lens_opcodes = false;
+    // decode.color_calibration: "decoder" (HEAD: LibRaw's single branch) or
+    // "dng-dual" (interpolate ColorMatrix1/2 at the frame's white point).
+    std::string color_calibration = "decoder";
+    // decode.lens_selection / decode.lens_effects: honoured by every lens path.
+    std::optional<LensSelection> lens_selection;
+    LensEffects lens_effects;
+
+    // True when a sidecar capability needs the CPU float frame before upload,
+    // i.e. the GPU demosaic / GPU lens fast paths cannot be used.
+    bool needs_sidecar_pixels() const {
+        return camera_profile_requested || apply_lens_opcodes || color_calibration == "dng-dual";
+    }
+    // §6.3: the three sub-switches all off means "the master switch is on but
+    // there is nothing to do", which must succeed without touching pixels.
+    bool lens_effects_all_off() const {
+        return !lens_effects.distortion && !lens_effects.tca && !lens_effects.vignetting;
+    }
 };
 // Thrown as a plain error string prefixed "unsupported:" when a decode option
 // cannot be honoured for this file.

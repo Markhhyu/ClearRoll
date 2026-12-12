@@ -1331,3 +1331,60 @@ documented for hosts, not offered to external callers.
   ≈59 ms (single radial layer, host CPU), reused for an identical export, and
   `memory_report.persistent.print_exposure_map_bytes` returns to 0 when the
   layer is cleared.
+
+## 21. Host decode stages: DNG dual illuminant, camera profiles, lens opcodes (WP-3I, 2026-12-12)
+
+These are **decode-stage host capabilities**, not new engine calls. The
+callable render service is unchanged: every `spk_open*` still receives a
+scene-linear ProPhoto RGB frame and nothing in `engine/src`'s imaging pipeline
+(PV1 or PV2) knows that a `.dcp`, a DNG opcode or a manual lens choice was
+involved (AGENTS.md Trap 12, design §2.2). The host's `open`/`redecode` decode
+object gains five opt-in keys; absent keys keep the pre-WP-3I decode path, and
+the decoded frame is byte-identical to the previous build. The wire contract,
+field shapes and error codes are in `desktop/HOST-PROTOCOL.md` ("WP-3I decode
+capabilities"); this section records the engine-side boundaries and what a
+caller can verify.
+
+| capability | decode key | where it runs | pixel effect |
+|---|---|---|---|
+| dual-illuminant colour calibration | `color_calibration: "dng-dual"` | host: White-balance multipliers (`multipliers_for_matrix` with the interpolated `ColorMatrix`), then one `G = M_new·M_old⁻¹` over the decoded frame | all pixels; opt-in |
+| Adobe camera profile (`.dcp` / DNG embedded) | `camera_profile: {source}` | host: `ProfileHueSatMapData1/2` + `ProfileLookTableData` over the linear ProPhoto frame, bridged to the DNG's D50 PCS | all pixels; opt-in |
+| DNG lens opcodes | `lens_opcodes: "apply"` | host: `OpcodeList3` `WarpRectilinear` (ID 1) and `FixVignetteRadial` (ID 3) | geometry + gain; opt-in |
+| manual lens selection / sub-switches | `lens_selection`, `lens_effects` | host: the pinned Lensfun profile match and its components | only with `lens_correction: true` |
+
+Invariants a caller can rely on (each has a host CTest):
+
+- **Default is HEAD.** With none of the five keys present, no new matrix,
+  table lookup or resample runs; `metadata` gains only descriptive blocks.
+  `lens_correction`'s `distortion`/`tca`/`vignetting` still default to on, so
+  an old sidecar's pixels do not change.
+- **Failure is explicit.** An unusable file (`dng-dual` without two usable
+  calibration illuminants, `camera_profile` on a non-DNG or a non-TIFF `.dcp`,
+  a required but unsupported opcode, a malformed payload) returns
+  `unsupported` with a fixed message; a missing `.dcp` is `not_found`. No
+  capability falls back to its disabled path silently. `metadata` blocks report
+  `requested` / `available` / `applied` / `reason` for self-inspection.
+- **`half_size` defers geometry.** A half-size first look does not run the DNG
+  opcodes (their normalised radii belong to the full-size raster); it reports
+  `lens_opcodes.deferred_full_size: true` and the full-resolution `redecode`
+  applies them.
+- **One correction, not two.** `lens_correction: true` together with
+  `lens_opcodes: "apply"` is `bad_request`: both correct distortion and
+  vignetting, so combining them would apply the correction twice.
+- **Agent drive.** Everything above is reachable from the photo sidecar
+  (`desktop/src/shared/sidecar.ts`) and from the Agent schema
+  (`desktop/agent/schema.ts`, `native-contract.json`); the readback channel is
+  `metadata` on `open`/`redecode` and `window.__CLEARROLL_TEST__.getState()` for
+  the panel's own switches.
+
+Where the numbers come from: Adobe DNG 1.7.0.0 (§Camera Profiles, chapter 7
+"Opcode List Processing", the Hue/Saturation/Value mapping-table section) and
+Adobe DNG SDK 1.4 (`dng_color_spec.cpp`, `dng_camera_profile.cpp`,
+`dng_hue_sat_map.cpp`, `dng_reference.cpp`, `dng_lens_correction.cpp`). The
+frozen formulae and the deliberate deviations (`decision`) are listed in
+`docs/superpowers/specs/2026-12-12-wp3i-dcp-calibration-design.md` §3–§5; the
+one host-side deviation from the design text is the D50 bridge's neutral
+normalisation, documented at `profile_bridge_matrices()` in
+`engine/host/camera_profile.cpp` (the literal composition would tint a neutral
+patch, which contradicts the frozen "disabled or no data leaves the frame
+untouched" invariant).
