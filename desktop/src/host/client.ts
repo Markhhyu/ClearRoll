@@ -25,6 +25,7 @@ import type {
   RetouchApplyResult,
   RetouchSyncResult,
   OutputFormat,
+  SampleLinearPrintResult,
   TargetColorSpace,
   Tier,
   WireParams,
@@ -161,6 +162,23 @@ export class Host {
   }
   async pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }> {
     return (await this.call<{ temperature_k: number; tint: number }>('pick_neutral', { session, x, y, ...(side ? { side } : {}) }, 30_000)).result;
+  }
+  /**
+   * The mean of one small patch of the PV2 linear print, before Layer 2
+   * (`sample_linear_print`). `x`/`y` are normalized whole-source coordinates;
+   * `radius` is a print-pixel radius (0…8, the host defaults to 2 = 5×5).
+   * The host answers `unsupported` for a process version 1 session.
+   */
+  async sampleLinearPrint(session: string, x: number, y: number, radius?: number): Promise<SampleLinearPrintResult> {
+    const r = await this.call<SampleLinearPrintResult>('sample_linear_print',
+      { session, x, y, ...(radius === undefined ? {} : { radius }) }, 30_000);
+    const sample = r.result;
+    if (!sample || !Array.isArray(sample.rgb) || sample.rgb.length !== 3 || !sample.rgb.every(Number.isFinite)
+      || !Number.isSafeInteger(sample.width) || sample.width <= 0
+      || !Number.isSafeInteger(sample.height) || sample.height <= 0
+      || !Number.isInteger(sample.radius) || sample.radius < 0 || sample.radius > 8)
+      throw new HostCallError('sample_linear_print', 'internal', 'invalid linear print sample');
+    return sample;
   }
   async close(session: string): Promise<void> {
     await this.call('close', { session });

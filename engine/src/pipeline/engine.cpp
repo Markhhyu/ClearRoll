@@ -2346,7 +2346,8 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     }
     std::lock_guard<std::mutex> guard(session->lock);
     const bool working_linear = request.process_version == ProcessVersion::Linear;
-    if (request.capture_linear_print && (!working_linear || request.tier != "live")) {
+    if ((request.capture_linear_print || request.sample_linear_print) &&
+            (!working_linear || request.tier != "live")) {
         error = "view: linear print capture requires PV2 at the live tier";
         return false;
     }
@@ -2465,6 +2466,58 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     }
     view_stamp("print_total");
     result.print_ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+    if (request.sample_linear_print) {
+        // Layer 2's white-balance eyedropper. The viewport already asked for
+        // this print, so the common case is a cache hit and the only transfer
+        // is the patch: reading the 32-bit frame back for one click would cost
+        // 19 MB at the default 1600 px preview edge and 543 MB at 45 MP.
+        // `print` is exactly the image `capture_linear_print` publishes, so the
+        // sample is the pixel the canvas shows before Layer 2 and the display
+        // transform, and a client can reproduce it from that whole-frame reply.
+        if (!print.valid() || print.c != 3) {
+            error = "view: the live linear print is not signed float RGB";
+            return false;
+        }
+        const uint32_t radius = std::min<uint32_t>(request.sample_radius, 8);
+        const auto centre = [](double normalized, uint32_t size) {
+            const double at = std::floor(normalized * double(size));
+            return int(std::min(std::max(at, 0.0), double(size) - 1.0));
+        };
+        const int cx = centre(request.sample_x, print.w), cy = centre(request.sample_y, print.h);
+        const int x0 = std::max(0, cx - int(radius)), x1 = std::min(int(print.w) - 1, cx + int(radius));
+        const int y0 = std::max(0, cy - int(radius)), y1 = std::min(int(print.h) - 1, cy + int(radius));
+        if (!gpu->flush(error)) return false;
+        const auto read_started = std::chrono::steady_clock::now();
+        std::vector<float> row(size_t(x1 - x0 + 1) * 3);
+        std::array<double, 3> mean{};
+        uint32_t samples = 0;
+        for (int y = y0; y <= y1; ++y) {
+            if (!gpu->read(print.buf.get(), (size_t(y) * print.w + size_t(x0)) * 3 * sizeof(float),
+                           row.data(), row.size() * sizeof(float), error)) return false;
+            for (size_t i = 0; i < row.size(); i += 3) {
+                for (size_t channel = 0; channel < 3; ++channel) {
+                    const double value = row[i + channel];
+                    if (!std::isfinite(value)) {
+                        error = "view: the live linear print contains a non-finite value";
+                        return false;
+                    }
+                    mean[channel] += value;
+                }
+            }
+            samples += uint32_t(row.size() / 3);
+        }
+        for (double& value : mean) value /= double(samples);
+        result.sample_rgb = mean;
+        result.sample_radius = radius;
+        result.width = print.w;
+        result.height = print.h;
+        result.source_width = full_w;
+        result.source_height = full_h;
+        result.readback_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - read_started).count();
+        session->progress.done = true;
+        return true;
+    }
     if (request.capture_linear_print) {
         // A live print fits in one storage binding at WebGPU's default limit.
         // Canvas uploads happen before an interaction begins.

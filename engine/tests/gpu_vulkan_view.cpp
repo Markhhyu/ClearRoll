@@ -160,6 +160,36 @@ void cache_tests(const std::string& resources){
  view::Request q;q.rgba16=true;q.target_space="ProPhoto RGB";view::Result first,second;std::string e;
  check(view::render(s.get(),q,first,e),e);check(!first.print_cached,"first view unexpectedly cached");
  check(view::render(s.get(),q,second,e),e);check(second.print_cached&&first.pixels==second.pixels,"repeat did not preserve cached print");
+ // WP-3D: Layer 2's white-balance eyedropper samples this same cached live
+ // print -- one patch, not the frame -- so it has to agree with the capture
+ // it reuses and must never redevelop the film for a click.
+ view::Request eyepiece;eyepiece.process_version=view::ProcessVersion::Linear;eyepiece.tier="live";
+ eyepiece.target_space="ProPhoto RGB";eyepiece.capture_linear_print=true;eyepiece.long_edge=0;
+ view::Result print;check(view::render(s.get(),eyepiece,print,e),e);
+ check(print.width>8&&print.height>8&&print.pixels.size()==size_t(print.width)*print.height*12,
+       "live linear print is not packed RGB32F");
+ check(view::render(s.get(),eyepiece,print,e)&&print.print_cached,"the second capture redeveloped the print");
+ eyepiece.capture_linear_print=false;eyepiece.sample_linear_print=true;
+ eyepiece.sample_x=.5;eyepiece.sample_y=.4;eyepiece.sample_radius=2;
+ view::Result patch;check(view::render(s.get(),eyepiece,patch,e),e);
+ check(patch.print_cached,"the eyedropper redeveloped a cached print");
+ check(patch.width==print.width&&patch.height==print.height&&patch.sample_radius==2,
+       "the eyedropper sampled another print than the viewport holds");
+ {
+  const float* whole=reinterpret_cast<const float*>(print.pixels.data());
+  const int cx=std::min(int(patch.width)-1,int(.5*patch.width)),cy=std::min(int(patch.height)-1,int(.4*patch.height));
+  double sum[3]{},pixels=0;
+  for(int y=std::max(0,cy-2);y<=std::min(int(patch.height)-1,cy+2);++y)
+   for(int x=std::max(0,cx-2);x<=std::min(int(patch.width)-1,cx+2);++x,++pixels)
+    for(size_t c=0;c<3;++c)sum[c]+=whole[(size_t(y)*patch.width+size_t(x))*3+c];
+  for(size_t c=0;c<3;++c)
+   check(std::fabs(patch.sample_rgb[c]-sum[c]/pixels)<1e-6,"eyedropper patch mean differs from the captured print");
+ }
+ {
+  view::Request encoded;encoded.sample_linear_print=true;encoded.target_space="ProPhoto RGB";
+  view::Result refused;check(!view::render(s.get(),encoded,refused,e)&&e.find("live tier")!=std::string::npos,
+        "encoded process-version sampling was not refused at the tier gate");
+ }
  // Cold display switches must not build the export-only CAM16 tables.
  // Check the actual cache count rather than a hardware-dependent time limit.
  auto cam16_count=[&](){return json(spk_capabilities(engine.get())).at("backend").at("session_cache").at("setup_cam16").as_int();};

@@ -71,6 +71,7 @@ import {
   linearViewportRequest,
   registerLinearViewport,
   pickNeutralAt,
+  pickLayer2NeutralAt,
   rejectAutoLevel,
   resolveAutoLevel,
   sessionStore,
@@ -737,6 +738,13 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       if (p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) void pickNeutralAt(p.x, p.y);
       return;
     }
+    // Layer 2's picker samples the print, so its coordinates come from the
+    // same source surrogate as the RAW one — crop and turns included.
+    if (tool === 'layer2-neutral' && e.button === 0) {
+      const p = toSource(e.clientX, e.clientY);
+      if (p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) void pickLayer2NeutralAt(p.x, p.y);
+      return;
+    }
     (e.target as Element).setPointerCapture?.(e.pointerId);
     if (pair && pairGates && e.button === 0 && tool === 'select') {
       const point = toSource(e.clientX, e.clientY);
@@ -904,7 +912,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     };
   }, []);
 
-  const cursor = cropping || tool === 'neutral' ? 'crosshair' : tool === 'hand' || pairPlacing ? 'grab' : 'default';
+  const cursor = cropping || tool === 'neutral' || tool === 'layer2-neutral' ? 'crosshair' : tool === 'hand' || pairPlacing ? 'grab' : 'default';
   const css = (v: number) => v / size.dpr;
   const maskViewport = layout ? { left: css(layout.offset.x), top: css(layout.offset.y), width: css(layout.outSize.width), height: css(layout.outSize.height) } : null;
   const textureLimited = maxTextureSize !== null && layout && !view.fit && !cropping && view.zoom >= 1
