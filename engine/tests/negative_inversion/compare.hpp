@@ -113,6 +113,7 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
     }
     Json report = Json::object();
     if (images) {
+        report.set("patch_uniformity", input.at("patch_uniformity"));
         for (auto key : {"capture_size", "scan_size", "scan_bits", "base", "base_rect", "base_sampling"})
             report.set(key, input.at(key));
     }
