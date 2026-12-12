@@ -2,7 +2,7 @@
 // Workflow: paint multiple strokes across target objects, then click Apply.
 
 import { useEffect } from 'react';
-import type { RetouchOp } from '@shared/retouch';
+import { isSampledRetouch, type RetouchOp } from '@shared/retouch';
 import { ScrubSlider, Section, ToggleRow, useSectionState } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
 import { useI18n } from '../i18n';
@@ -46,6 +46,7 @@ export function RetouchSection() {
   useEffect(() => () => { setRetouchActive(false); }, [collapsed, canRetouch]);
   const smartReady = smartInstalled || Boolean(aiSmartModelPath.trim()) || Boolean(hello?.ai_runtime?.smart_worker_configured);
 
+  const sampled = isSampledRetouch(draft.mode);
   const positiveStrokes = draft.strokes.filter((s) => !s.erase).length;
   const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -53,7 +54,7 @@ export function RetouchSection() {
     <Section
       id="retouch"
       title={t('retouchSection.objectRemovalRetouch')}
-      help={t('retouchSection.nonDestructiveAiObjectRemovalRunsLinearly')}
+      help={t('retouchSection.preFilmRetouchHelp')}
       trailing={ops.length > 0 ? String(ops.filter((o) => o.enabled).length) : undefined}
       onReset={() => { void clearAllRetouchOps(); }}
       resetHelp={t('retouchSection.removeAllRetouchEdits')}
@@ -72,8 +73,8 @@ export function RetouchSection() {
               aria-selected={draft.mode === 'fast'}
               className={draft.mode === 'fast' ? 'on' : ''}
               data-testid="retouch-mode-fast"
-              disabled={busy}
-              onClick={() => updateRetouchDraft({ mode: 'fast' })}
+              disabled={busy || (sampled && draft.strokes.length > 0)}
+              onClick={() => updateRetouchDraft({ mode: 'fast', pickSource: false })}
             >
               {t('retouchOverlay.fastErase')}
             </button>
@@ -83,13 +84,41 @@ export function RetouchSection() {
               aria-selected={draft.mode === 'smart'}
               className={draft.mode === 'smart' ? 'on' : ''}
               data-testid="retouch-mode-smart"
-              disabled={busy}
+              disabled={busy || (sampled && draft.strokes.length > 0)}
               title={t('retouchSection.generativeComplexRemovalCrowdsShadows')}
-              onClick={() => updateRetouchDraft({ mode: 'smart' })}
+              onClick={() => updateRetouchDraft({ mode: 'smart', pickSource: false })}
             >
               {t('retouchOverlay.smartErase')}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={draft.mode === 'clone'}
+              className={draft.mode === 'clone' ? 'on' : ''}
+              data-testid="retouch-mode-clone"
+              disabled={busy || (!sampled && draft.strokes.length > 0)}
+              onClick={() => updateRetouchDraft({ mode: 'clone' })}
+            >
+              {t('retouchOverlay.cloneBrush')}
+            </button>
           </div>
+
+          {sampled && (
+            <button
+              type="button"
+              className="btn"
+              style={{ marginBottom: 6 }}
+              data-testid="retouch-pick-source"
+              aria-pressed={active && (draft.pickSource || !draft.source)}
+              disabled={!canRetouch || busy || draft.strokes.length > 0}
+              onClick={() => {
+                setRetouchActive(true);
+                updateRetouchDraft({ pickSource: true });
+              }}
+            >
+              {t(draft.source ? 'retouchSection.changeSource' : 'retouchSection.pickSource')}
+            </button>
+          )}
 
           {draft.mode === 'fast' && !fastInstalled && (
             <div className="inline-action-tip" style={{ marginBottom: 6 }}>
@@ -138,20 +167,21 @@ export function RetouchSection() {
               disabled={!canRetouch || busy}
               onClick={() => setRetouchActive(!active)}
             >
-              {active ? t('retouchSection.exitBrush') : t('retouchSection.paintToRemove')}
+              {active ? t('retouchSection.exitBrush')
+                : t(sampled ? 'retouchSection.paintTarget' : 'retouchSection.paintToRemove')}
             </button>
             <button
               type="button"
               className="btn primary"
               data-testid="retouch-apply"
-              disabled={!canRetouch || busy || positiveStrokes === 0}
+              disabled={!canRetouch || busy || positiveStrokes === 0 || (sampled && !draft.source)}
               onClick={() => { void applyRetouchDraft(); }}
             >
-              {busy
-                ? (draft.mode === 'smart' ? t('retouchSection.smartRemoving') : t('retouchSection.fastRemoving'))
-                : (draft.mode === 'smart'
-                    ? t('retouchSection.applySmart', { positiveStrokes })
-                    : t('retouchSection.applyFast', { positiveStrokes }))}
+              {sampled
+                ? (busy ? t('retouch.applyingSampledBrush') : t('retouchSection.applySampled', { positiveStrokes }))
+                : busy
+                  ? (draft.mode === 'smart' ? t('retouchSection.smartRemoving') : t('retouchSection.fastRemoving'))
+                  : t(draft.mode === 'smart' ? 'retouchSection.applySmart' : 'retouchSection.applyFast', { positiveStrokes })}
             </button>
           </div>
 
@@ -239,7 +269,7 @@ export function RetouchSection() {
             onChange={(on) => updateRetouchDraft({ protectSubject: on })}
             testId="retouch-protect-subject"
           />
-          {!segInstalled && (
+          {!segInstalled && (!sampled || draft.protectSubject) && (
             <p className="caption">
               {t('retouchSection.installTheSubjectModelPackForSmarter')}
             </p>
@@ -273,7 +303,8 @@ export function RetouchSection() {
                     {op.enabled ? '👁' : '○'}
                   </button>
                   <span className="local-chip-label">
-                    {`#${index + 1} ${op.mode === 'smart' ? t('retouchSection.smart') : t('retouchSection.fast')} (${op.strokes.filter((s) => !s.erase).length})`}
+                    {`#${index + 1} ${t(op.mode === 'clone' ? 'retouchOverlay.cloneBrush'
+                      : op.mode === 'smart' ? 'retouchSection.smart' : 'retouchSection.fast')} (${op.strokes.filter((s) => !s.erase).length})`}
                   </span>
                   {op.mode === 'smart' && (
                     <button

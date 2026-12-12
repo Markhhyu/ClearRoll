@@ -51,6 +51,50 @@ def exercise(host, root):
     print("retouch cache: stable reuse and in-place rewrite with original mtime passed", flush=True)
 
 
+def exercise_clone(host, root):
+    side = 128
+    source = root / "clone.tif"
+    write_tiff16(source, side, side)
+    opened, _ = good(host, "open", {"path": str(source)})
+    session = opened["session"]
+
+    def render(generation):
+        info, data = good(host, "render_view", {
+            "session": session, "no_film": True, "tier": "full",
+            "display": "srgb", "generation": generation,
+        })
+        assert len(data) % (side * side) == 0, info
+        return data
+
+    def pixel(data, x, y):
+        stride = len(data) // (side * side)
+        start = (y * side + x) * stride
+        return data[start:start + stride]
+
+    first = {"id": "clone-a", "mode": "clone", "source": [0.25, 0.25],
+             "strokes": [{"points": [[0.5, 0.5]], "radius": 0.05}]}
+    second = {"id": "clone-b", "mode": "clone", "source": [0.5, 0.5],
+              "strokes": [{"points": [[0.75, 0.75]], "radius": 0.05}]}
+    baseline = render(1)
+    result, _ = good(host, "retouch_apply", {"session": session, "op": first, "ops": []})
+    assert result["backend_used"] == "clone", result
+    cloned = render(2)
+    assert pixel(cloned, 64, 64) == pixel(baseline, 32, 32) != pixel(baseline, 64, 64)
+    assert pixel(cloned, 12, 12) == pixel(baseline, 12, 12)
+    result, _ = good(host, "retouch_apply", {"session": session, "op": second, "ops": [first]})
+    assert result["backend_used"] == "clone", result
+    stacked = render(3)
+    assert pixel(stacked, 96, 96) == pixel(baseline, 32, 32) != pixel(baseline, 96, 96)
+    result, _ = good(host, "retouch_sync", {"session": session, "ops": [first, second]})
+    assert result["cache_hits"] == 2 and render(4) == stacked, result
+    good(host, "retouch_sync", {"session": session, "ops": [
+        dict(first, enabled=False), dict(second, enabled=False),
+    ]})
+    assert render(5) == baseline
+    good(host, "close", {"session": session})
+    print("clone: exact donor, prior patch sampling, cache and baseline restoration passed", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", required=True)
@@ -63,6 +107,7 @@ def main():
         host = Host([args.host, "--resources", args.resources])
         try:
             exercise(host, root)
+            exercise_clone(host, root)
         finally:
             if host.p.poll() is None:
                 good(host, "shutdown")

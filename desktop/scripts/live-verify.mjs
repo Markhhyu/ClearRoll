@@ -120,6 +120,7 @@ function parseArgs(argv) {
   --suite <csv|all>    Comma-separated suites: ${ALL_SUITES.join(',')},all (default: smoke)
   --suite installed   Windows package acceptance; requires --exe and --photo <RAW>
   --suite pv2         Native photo process selection; requires --exe and --photo <RAW>
+  --suite retouch-clone  Native clone brush on a real RAW; requires --exe and --photo <RAW>
   --suite linear-view / linear-view-masked
                       Native WebGPU drag and pixel parity; requires --exe and --photo <45 MP RAW>
   --suite display-profile Native Windows display ICC and proof isolation; requires --exe
@@ -143,6 +144,11 @@ function parseArgs(argv) {
       throw new Error('The pv2 suite requires Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set(['pv2']);
+  } else if (opts.suiteRaw === 'retouch-clone') {
+    if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
+      throw new Error('The retouch-clone suite requires Windows, --exe and --photo <RAW>.');
+    }
+    opts.suites = new Set([opts.suiteRaw]);
   } else if (opts.suiteRaw === 'linear-view' || opts.suiteRaw === 'linear-view-masked') {
     if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
       throw new Error('The linear-view suite requires Windows, --exe and --photo <45 MP RAW>.');
@@ -667,6 +673,84 @@ async function main() {
       }
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
+      return;
+    }
+
+    if (opts.suites.has('retouch-clone')) {
+      const photo = join(profileDir, 'sampled-retouch' + extname(opts.photo));
+      copyFileSync(resolve(opts.photo), photo);
+      await record('Pick a donor, paint, save and disable a native clone brush', opts.suiteRaw, async () => {
+        await page.evaluate(async ({ photo, timeout }) => {
+          const bridge = globalThis.__CLEARROLL_TEST__;
+          await bridge.waitForHostReady(timeout);
+          const version = bridge.getState().imageVersion;
+          await bridge.openPaths([photo]);
+          const state = await bridge.waitForRender(version, timeout);
+          if (state.hello?.api !== 'vulkan' || state.frameKind !== 'raw') {
+            throw new Error('Retouch acceptance requires a native Vulkan RAW frame');
+          }
+        }, { photo, timeout: opts.timeoutMs });
+        await waitForIdleRender(page, opts.timeoutMs);
+        await page.screenshot({ path: join(outDir, 'open.png') });
+        const panel = page.getByTestId('right-rail');
+        await panel.locator('#darkroom-preDev').click();
+        const disclosure = panel.locator('[data-section="retouch"] .disclosure');
+        if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+        await panel.getByTestId('retouch-mode-clone').click();
+        const version = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await panel.getByTestId('retouch-pick-source').click();
+        const overlay = page.getByTestId('retouch-overlay');
+        await overlay.waitFor();
+        // The initial RAW preview can still show the film simulation or a half-size decode.
+        const waitForFull = (version) => page.waitForFunction((previous) => {
+          const state = globalThis.__CLEARROLL_TEST__.getState();
+          return state.imageVersion > previous && !state.redecoding && !state.developing && state.print?.tier === 'full';
+        }, version, { timeout: opts.timeoutMs });
+        await waitForFull(version);
+        const sample = () => page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
+        const before = await sample();
+        if (!before) throw new Error('Expected native pixels before applying the brush');
+        const box = await overlay.boundingBox();
+        if (!box) throw new Error('Expected a visible brush overlay');
+        await overlay.click({ position: { x: box.width * 0.48, y: box.height * 0.25 } });
+        await page.getByTestId('retouch-source-anchor').waitFor();
+        await overlay.click({ position: { x: box.width * 0.60, y: box.height * 0.6 } });
+        const paintedVersion = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await panel.getByTestId('retouch-apply').click();
+        await panel.getByTestId('retouch-op-0').waitFor({ timeout: opts.timeoutMs });
+        const saveDeadline = Date.now() + opts.timeoutMs;
+        let op;
+        for (;;) {
+          op = await page.evaluate(async (image) => {
+            const sidecar = await globalThis.__TAURI_INTERNALS__.invoke('sidecar_load', { image });
+            return sidecar?.retouch?.[0];
+          }, photo);
+          if (op?.mode === 'clone' && op.enabled && op.source?.length === 2 && typeof op.id === 'string') break;
+          if (Date.now() >= saveDeadline) throw new Error('The painted brush did not reach the saved recipe');
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        await waitForFull(paintedVersion);
+        const after = await sample();
+        if (!after || after.checksum === before.checksum) throw new Error('The brush did not change the idle preview');
+        await page.getByTestId('canvas').screenshot({ path: join(outDir, 'retouch-applied.png') });
+        const exported = await page.evaluate(
+          (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'tiff', bitDepth: 16 }), exportDir,
+        );
+        if (exported.kind !== 'written') throw new Error('Cloned TIFF export failed: ' + JSON.stringify(exported));
+        const appliedVersion = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await panel.getByTestId('retouch-op-toggle-' + op.id).click();
+        await waitForFull(appliedVersion);
+        const restored = await sample();
+        if (!restored || restored.width !== before.width || restored.height !== before.height ||
+            restored.checksum !== before.checksum) {
+          throw new Error('Disabling the brush did not restore the full preview ' +
+            JSON.stringify([before, after, restored].map((f) => [f?.width, f?.height, f?.checksum, f?.meanRgb])));
+        }
+        return { source: op.source, before: before.checksum, after: after?.checksum,
+          width: exported.width, height: exported.height, bytes: checkImageMagic(exported.path, 'tiff') };
+      });
+      writeReports();
+      console.log('\nVerification complete: ' + outDir);
       return;
     }
 

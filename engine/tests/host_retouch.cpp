@@ -107,6 +107,52 @@ void test_cache_and_evaluation(const std::filesystem::path& tmp_root) {
     std::filesystem::remove_all(tmp_root);
 }
 
+void test_clone_sampling(const std::filesystem::path& tmp_root) {
+    spkhost::RetouchDiskCache cache((tmp_root / "clone-cache").string());
+    spkhost::RetouchOp op;
+    op.id = "clone-edge";
+    op.mode = "clone";
+    op.source.emplace(0.0, 0.25);
+    op.strokes.push_back({{{0.5, 0.5}, {0.7, 0.5}}, 0.07, false});
+    op.strokes.push_back({{{0.1, 0.1}}, 0.01, true});
+
+    int reads = 0;
+    const spkhost::RetouchRoiReader reader = [&](uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                                                 std::vector<float>& rgb, std::string&) {
+        ++reads;
+        rgb.resize(size_t(w) * h * 3u);
+        for (uint32_t row = 0; row < h; ++row) {
+            for (uint32_t col = 0; col < w; ++col) {
+                const size_t i = (size_t(row) * w + col) * 3u;
+                rgb[i] = float(x + col);
+                rgb[i + 1] = -float(y + row);
+                rgb[i + 2] = 4.0f;
+            }
+        }
+        return true;
+    };
+
+    spkhost::RetouchEvalOutcome result, cached, smaller, moved;
+    std::string error;
+    auto run = [&](uint32_t edge, spkhost::RetouchEvalOutcome& out) {
+        return spkhost::evaluate_retouch_op(op, "art", 1, edge, edge, "", "clone-v1",
+                                          &cache, reader, {}, {}, out, error);
+    };
+    require(run(256, result) && result.backend_used == "clone", "clone works without an inpainter");
+    const auto& patch = result.patch;
+    require(patch.x == 128 && patch.y <= 128, "source boundary clips the destination");
+    const size_t anchor = size_t(128 - patch.y) * patch.w * 4u;
+    require(patch.rgba[anchor] == 0.0f && patch.rgba[anchor + 1] == -64.0f &&
+            patch.rgba[anchor + 2] == 4.0f && patch.rgba[anchor + 3] == 1.0f,
+            "clone keeps signed and HDR donor RGB at the aligned anchor");
+    require(patch.rgba[3] == 0.0f, "mask leaves the feather exterior untouched");
+    require(run(256, cached) && cached.cache_hit && reads == 1, "clone reuses its exact cached patch");
+    require(run(128, smaller) && !smaller.cache_hit && reads == 2, "other resolutions read the real donor");
+    op.source->first = 0.125;
+    require(run(256, moved) && !moved.cache_hit && moved.chain_hash != result.chain_hash && reads == 3,
+            "moving the donor invalidates the cache key");
+}
+
 void test_parse_validation() {
     spk::Json good;
     std::string err;
@@ -119,6 +165,14 @@ void test_parse_validation() {
     spk::Json bad;
     require(spk::Json::parse(R"([{"id":"r1","mode":"magic","strokes":[{"points":[[0.1,0.2]]}]}])", bad, err), "bad json");
     require(!spkhost::parse_retouch_ops(bad, ops, err), "rejects unknown mode");
+    spkhost::RetouchOp clone;
+    require(spk::Json::parse(
+        R"({"id":"c1","mode":"clone","source":[0,0.5],"strokes":[{"points":[[1,0.5]]}]})",
+        good, err) && spkhost::parse_retouch_op(good, clone, err) && clone.source &&
+        clone.source->first == 0.0, "parses a normalized donor anchor");
+    require(spk::Json::parse(
+        R"({"id":"c1","mode":"clone","source":[1.1,0.5],"strokes":[{"points":[[0,0.5]]}]})",
+        bad, err) && !spkhost::parse_retouch_op(bad, clone, err), "rejects an invalid donor anchor");
 }
 
 void test_scaled_disk_cache(const std::filesystem::path& tmp_root) {
@@ -253,6 +307,7 @@ int main(int argc, char** argv) {
         test_roi_rasterization_and_zero_collateral_damage();
         test_cache_and_evaluation(tmp);
         test_parse_validation();
+        test_clone_sampling(tmp);
         test_scaled_disk_cache(tmp);
         test_protect_subject_degraded_skips_cache(tmp);
         std::cout << "host_retouch tests passed\n";

@@ -3,6 +3,7 @@
 
 import {
   createRetouchOp,
+  isSampledRetouch,
   wireRetouchOps,
   type RetouchMode,
   type RetouchOp,
@@ -14,6 +15,8 @@ import { HostCallError, hostPort } from '../ports/host';
 
 export interface RetouchDraft {
   mode: RetouchMode;
+  source?: [number, number] | undefined;
+  pickSource?: boolean | undefined;
   radius: number;
   feather: number;
   erase: boolean;
@@ -98,7 +101,11 @@ export function createRetouchActions(deps: RetouchDeps) {
         deps.requestPrint();
       }
     } else if (s.retouchActive) {
-      deps.set({ retouchActive: false, retouchError: null });
+      deps.set({
+        retouchActive: false,
+        retouchDraft: { ...s.retouchDraft, pickSource: false },
+        retouchError: null,
+      });
       if (!s.sidecar.noFilm) {
         deps.invalidateView();
         deps.requestPrint();
@@ -108,6 +115,7 @@ export function createRetouchActions(deps: RetouchDeps) {
 
   function updateRetouchDraft(patch: Partial<Omit<RetouchDraft, 'strokes'>>): void {
     const s = deps.get();
+    if (s.retouchBusy) return;
     deps.set({
       retouchDraft: { ...s.retouchDraft, ...patch },
       retouchError: null,
@@ -117,6 +125,7 @@ export function createRetouchActions(deps: RetouchDeps) {
   function startRetouchDraftStroke(point: [number, number]): void {
     const s = deps.get();
     if (!s.retouchActive || s.retouchBusy || s.pair) return;
+    if (isSampledRetouch(s.retouchDraft.mode) && !s.retouchDraft.source) return;
     const stroke: RetouchStroke = {
       points: [point],
       radius: s.retouchDraft.radius,
@@ -146,6 +155,7 @@ export function createRetouchActions(deps: RetouchDeps) {
   function commitRetouchDraftStroke(stroke: RetouchStroke): void {
     const s = deps.get();
     if (!s.retouchActive || s.retouchBusy || s.pair || !stroke.points.length) return;
+    if (isSampledRetouch(s.retouchDraft.mode) && !s.retouchDraft.source) return;
     deps.set({
       retouchDraft: {
         ...s.retouchDraft,
@@ -186,9 +196,18 @@ export function createRetouchActions(deps: RetouchDeps) {
       deps.set({ retouchError: t('retouch.paintOverAnObjectBeforeApplyingRemoval') });
       return;
     }
+    const sampled = isSampledRetouch(s.retouchDraft.mode);
+    if (sampled && !s.retouchDraft.source) {
+      deps.set({ retouchError: t('retouchSection.pickSource') });
+      return;
+    }
+    const status = sampled
+      ? t('retouch.applyingSampledBrush')
+      : t('retouch.removingBrushedArea');
     const existing = s.sidecar.retouch ?? [];
     const op = createRetouchOp({
       mode: s.retouchDraft.mode,
+      ...(sampled && s.retouchDraft.source ? { source: s.retouchDraft.source } : {}),
       feather: s.retouchDraft.feather,
       protectSubject: s.retouchDraft.protectSubject,
       strokes: s.retouchDraft.strokes,
@@ -202,11 +221,11 @@ export function createRetouchActions(deps: RetouchDeps) {
         fraction: 0,
         stage: s.retouchDraft.mode === 'smart'
           ? t('retouch.startingSmartRemoval')
-          : t('retouch.removingBrushedArea'),
+          : status,
       },
       retouchActiveProgressId: progressId,
       retouchError: null,
-      status: t('retouch.removingBrushedArea'),
+      status,
     });
     const session = s.engineSession;
     const selection = s.selection;
@@ -243,7 +262,7 @@ export function createRetouchActions(deps: RetouchDeps) {
         retouchProgress: null,
         retouchActiveProgressId: null,
         retouchError: null,
-        status: t('retouch.objectRemovedNonDestructively'),
+        status: sampled ? t('retouch.sampledBrushApplied') : t('retouch.objectRemovedNonDestructively'),
       });
       deps.onRetouchApplied?.();
       deps.scheduleSave();

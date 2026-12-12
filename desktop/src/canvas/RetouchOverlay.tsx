@@ -8,7 +8,7 @@
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { outputSize, type Geometry, type Size } from '@shared/geometry';
-import { canvasNormToSourceNorm, sourceNormToCanvasNorm, type RetouchStroke } from '@shared/retouch';
+import { canvasNormToSourceNorm, isSampledRetouch, sourceNormToCanvasNorm, type RetouchStroke } from '@shared/retouch';
 import { clamp } from '@shared/params';
 import {
   applyRetouchDraft,
@@ -132,11 +132,19 @@ export function RetouchOverlay({
   const cursorRadiusPx = Math.max(2, strokeWidthPx(draft.radius) / 2);
   const highlightedOp = highlightId ? committedOps?.find((o) => o.id === highlightId) : null;
   const isSmart = draft.mode === 'smart';
+  const sampled = isSampledRetouch(draft.mode);
+  const pickingSource = sampled && (draft.pickSource || !draft.source);
+  const anchor = sampled && draft.source
+    ? sourceNormToCanvasNorm({ x: draft.source[0], y: draft.source[1] }, geometry, sourceSize)
+    : null;
   const inkSolidColor = isSmart ? '#a855f7' : '#ef4444';
   const inkOpacity = isSmart ? 0.52 : 0.55;
   const cursorColor = isSmart ? 'rgba(192, 132, 252, 0.95)' : 'rgba(248, 113, 113, 0.95)';
   const positiveStrokes = draft.strokes.filter((s) => !s.erase).length;
-  const modeLabel = isSmart ? t('retouchOverlay.smartErase') : t('retouchOverlay.fastErase');
+  const modeLabel = pickingSource
+    ? t('retouchOverlay.clickToPickSource')
+    : sampled ? t('retouchOverlay.cloneBrush')
+      : isSmart ? t('retouchOverlay.smartErase') : t('retouchOverlay.fastErase');
   const countLabel = positiveStrokes > 0
     ? ` · ${t(positiveStrokes === 1 ? 'retouchOverlay.oneStroke' : 'retouchOverlay.strokes', { strokes: positiveStrokes })}`
     : '';
@@ -308,7 +316,7 @@ export function RetouchOverlay({
         top,
         width,
         height,
-        cursor: 'none',
+        cursor: pickingSource ? 'crosshair' : 'none',
         pointerEvents: busy ? 'none' : 'auto',
         touchAction: 'none',
       }}
@@ -321,12 +329,16 @@ export function RetouchOverlay({
       onPointerDown={(event) => {
         if (event.button !== 0 || busy) return;
         event.stopPropagation();
-        event.currentTarget.setPointerCapture?.(event.pointerId);
         rectRef.current = null;
         const { x, y, rect } = clientToCanvas(event.clientX, event.clientY, event.currentTarget);
         lastPointerRef.current = { x, y };
         positionCursor(x, y, cursorRadiusPx);
         const startPt = canvasToSource(x, y, rect.width, rect.height);
+        if (pickingSource) {
+          updateRetouchDraft({ source: startPt, pickSource: false });
+          return;
+        }
+        event.currentTarget.setPointerCapture?.(event.pointerId);
         const sw = strokeWidthPx(draft.radius);
         const stroke: ActiveStroke = {
           points: [startPt],
@@ -414,6 +426,23 @@ export function RetouchOverlay({
           opacity: inkOpacity,
         }}
       />
+      {anchor && anchor.x >= 0 && anchor.x <= 1 && anchor.y >= 0 && anchor.y <= 1 && (
+        <span
+          data-testid="retouch-source-anchor"
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: anchor.x * width,
+            top: anchor.y * height,
+            transform: 'translate(-50%, -50%)',
+            color: 'white',
+            textShadow: '0 0 3px black, 0 0 3px black',
+            pointerEvents: 'none',
+          }}
+        >
+          ⊕
+        </span>
+      )}
       {highlightedOp && (
         <svg width="100%" height="100%" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} aria-hidden="true">
           {highlightedOp.strokes.map((stroke, i) => {
@@ -448,6 +477,7 @@ export function RetouchOverlay({
           boxSizing: 'border-box',
           pointerEvents: 'none',
           opacity: 0,
+          visibility: pickingSource ? 'hidden' : undefined,
           willChange: 'transform',
         }}
       />
