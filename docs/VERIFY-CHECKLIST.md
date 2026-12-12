@@ -223,6 +223,13 @@ dbus-run-session -- bash scripts/display-webkit/check.sh
 
 以上检查覆盖 WebKitGTK 页面快照。物理屏幕还需要核对实际 ICC 配置、桌面合成器输出和显示效果。真机的屏幕截图可能已做显示转换，应对照同页 CSS 参考块，不能直接套用虚拟屏幕的固定码值。
 
+**Linux 当前桌面实测**。在所测显示器的原生桌面终端进入 `desktop`，按会话执行 `bash scripts/display-webkit/check.sh --session wayland` 或 `bash scripts/display-webkit/check.sh --session x11`。此模式保留当前会话和硬件加速配置，核对实际 GDK 后端，打印 `webkit-snapshot` 结果。窗口保留至关闭或 90 秒，期间不会自动截屏。
+
+1. 核对系统显示设置中该输出的 ICC，记录合成器、配置文件版本和缩放比例。每个显示器单独运行。观察顶行从左到右的 CSS、P3 输入、sRGB 和可选 WebGL2 色块是否一致。没有 WebGL2 时只取前三列。查看 `renderer` 的实际色域记录，P3 回退单列。
+2. 用桌面截图工具截取两行色块，按窗口标题中的列数保留对应黑白定位块，裁掉标题栏、空白且不缩放，保存 PNG。在本机运行 `/usr/bin/python3 -B scripts/display-webkit/swatches.py "$crop"`。用文件中的编码值比较各块与同图 CSS 参考，中心 5×5 中位数的最大通道差应不超过 2。黑白定位或参考色不对时先检查裁剪。
+3. 对照 `webkit-snapshot` 和 `supplied-crop` 两组 `max_delta_vs_css`。截图所在的色彩转换阶段依赖桌面环境，相对一致不能证明物理屏幕色准。不要把虚拟会话、自制色块或截图单独计为真机验收。
+
+
 ### WP-3H Bayer RAW 去马赛克
 
 运行 `ctest --test-dir build/windows -R "bayer_(demosaic|rcd)" --output-on-failure`。
