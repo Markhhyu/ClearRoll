@@ -124,6 +124,7 @@ function parseArgs(argv) {
                       Native retouch brush; requires --exe and --photo <RAW>
   --suite linear-view / linear-view-masked
                       Native WebGPU drag and pixel parity; requires --exe and --photo <45 MP RAW>
+  --suite linear-view-hdr Native experimental WebGPU highlights; requires --exe and --photo <bright RAW>
   --suite display-profile Native Windows display ICC and proof isolation; requires --exe
   --suite full-view-transport Native 100% zoom and desktop RAM; requires --exe and --photo <33 MP RAW>
   --suite layer2-spike   Windows WebView2/Vulkan shader probe; requires --exe,
@@ -150,9 +151,9 @@ function parseArgs(argv) {
       throw new Error('The retouch suites require Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set([opts.suiteRaw]);
-  } else if (opts.suiteRaw === 'linear-view' || opts.suiteRaw === 'linear-view-masked') {
+  } else if (opts.suiteRaw === 'linear-view' || opts.suiteRaw === 'linear-view-masked' || opts.suiteRaw === 'linear-view-hdr') {
     if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
-      throw new Error('The linear-view suite requires Windows, --exe and --photo <45 MP RAW>.');
+      throw new Error('The linear-view suites require Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set([opts.suiteRaw]);
   } else if (opts.suiteRaw === 'display-profile') {
@@ -664,6 +665,16 @@ async function main() {
         verifyDisplayRoundTrip(page, exportDir, opts.timeoutMs));
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
+      return;
+    }
+
+    if (opts.suites.has('linear-view-hdr')) {
+      const photo = join(profileDir, 'hdr-view' + extname(opts.photo));
+      copyFileSync(resolve(opts.photo), photo);
+      const { runLinearView } = await import('./linear-view.mjs');
+      await record('Measure PV2 HDR highlights after exposure settles', opts.suiteRaw, () =>
+        runLinearView(page, photo, opts.timeoutMs, { hdr: true }));
+      writeReports();
       return;
     }
 
