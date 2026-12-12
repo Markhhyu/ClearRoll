@@ -448,6 +448,82 @@ void test_rcd_strips_and_orientation(const std::string& resources) {
     std::puts("RCD Bayer samples, headroom, strip overlap and all eight orientations passed.");
 }
 
+void test_highlight_reconstruction(const std::string& resources) {
+    using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
+    using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
+    Engine engine(spk_engine_create(resources.c_str(), nullptr), spk_engine_destroy);
+    check(bool(engine), spk_last_error(nullptr));
+
+    constexpr uint32_t w = 57, h = 529;
+    spk::view::BayerInput input;
+    input.width = w;
+    input.height = h;
+    input.flip = 6;
+    input.black = {64, 512, 1024, 256};
+    input.scale = {1.f / 40000.f, 1.f / 25000.f, 1.f / 25000.f, 1.f / 40000.f};
+    input.camera_to_output = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    input.headroom = true;
+    input.process_version = spk::view::ProcessVersion::Linear;
+    const std::array<float, 4> white{60064, 20512, 21024, 60256};
+    std::vector<uint16_t> reference(w * h), clipped(w * h);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const auto slot = 2u * (y & 1u) + (x & 1u);
+            const auto channel = input.cfa[slot];
+            const float scene = 0.32f + 0.015f * x + 0.0004f * (y % 16);
+            reference[y * w + x] = uint16_t(input.black[slot] +
+                (scene + 0.04f * (1.0f - float(channel))) / input.scale[slot]);
+            clipped[y * w + x] = std::min(reference[y * w + x], uint16_t(white[slot]));
+        }
+    }
+
+    const auto run = [&](const std::vector<uint16_t>& mosaic, const std::array<float, 4>& levels,
+                         spk::view::ProcessVersion process_version) {
+        auto recipe = input;
+        recipe.bayer = mosaic.data();
+        recipe.white = levels;
+        recipe.process_version = process_version;
+        Session session(spk::view::open_bayer(engine.get(), recipe, nullptr, 0, nullptr, nullptr),
+                        spk_session_release);
+        check(bool(session), spk_last_error(engine.get()));
+        std::vector<float> values;
+        std::string error;
+        check(spk::view::read_source_roi(session.get(), 0, 0, h, w, false, values, error), error);
+        return values;
+    };
+    const auto pv2 = spk::view::ProcessVersion::Linear;
+    const auto pv1 = spk::view::ProcessVersion::Encoded;
+    const auto expected = run(reference, {}, pv2);
+    check(run(reference, {60064, 50512, 51024, 60256}, pv2) == expected,
+          "uncut mosaic changed when sensor whites were supplied");
+    check(run(clipped, white, pv1) == run(clipped, {}, pv1),
+          "sensor highlight reconstruction changed PV1");
+    const auto unrecovered = run(clipped, {}, pv2);
+    const auto recovered = run(clipped, white, pv2);
+
+    double before = 0, after = 0;
+    size_t count = 0;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t index = 3u * (x * h + (h - 1 - y));
+            const auto slot = 2u * (y & 1u) + (x & 1u);
+            const auto channel = input.cfa[slot];
+            check(std::isfinite(recovered[index + channel]), "non-finite reconstructed photosite");
+            if (clipped[y * w + x] < white[slot]) {
+                check(recovered[index + channel] == unrecovered[index + channel],
+                      "reconstruction changed a valid photosite");
+            } else if (x >= 35 && x < w - 2) {
+                before += std::abs(expected[index + channel] - unrecovered[index + channel]);
+                after += std::abs(expected[index + channel] - recovered[index + channel]);
+                ++count;
+            }
+        }
+    }
+    check(count > 0 && after < 0.2 * before, "opposed estimate did not recover the clipped green ramp");
+    std::printf("RAW highlights: %zu recovered photosites, mean linear error %.5f -> %.5f\n",
+                count, before / count, after / count);
+}
+
 void benchmark_24mp_bayer(const std::string& resources) {
     using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
     using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
@@ -509,6 +585,7 @@ int main(int argc, char** argv) {
         test_kernel_parity(resources);
         test_session_live_wb_and_residency(resources);
         test_rcd_strips_and_orientation(resources);
+        test_highlight_reconstruction(resources);
         benchmark_24mp_bayer(resources);
         return 0;
     } catch (const std::exception& ex) {

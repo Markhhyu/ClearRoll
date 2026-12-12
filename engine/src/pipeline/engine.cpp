@@ -286,6 +286,7 @@ struct spk_session {
         int flip = 0;
         uint32_t cfa_packed = 0;
         std::array<float, 4> black{};
+        std::array<float, 4> white{};
         std::array<float, 9> camera_to_output{};
         bool half_size = false;
         view::ProcessVersion process_version = view::ProcessVersion::Encoded;
@@ -996,20 +997,43 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
     if (!green) return false;
     const auto opposite = gpu->alloc(scratch_pixels * sizeof(float), error);
     if (!opposite) return false;
+    // The direction pass samples the original mosaic up to four rows outside
+    // its own output. Keep the recovery strip wide enough for those reads.
+    constexpr uint32_t mosaic_halo = halo + 4;
+    const bool can_recover = std::all_of(bayer.white.begin(), bayer.white.end(),
+                                        [](float white) { return white > 0.0f; });
+    gpu::BufferRef recovered;
+    if (can_recover) {
+        recovered = gpu->alloc(size_t(w) * std::min(h, rows_per_strip + 2 * mosaic_halo) *
+                              sizeof(float), error);
+        if (!recovered) return false;
+    }
 
     for (uint32_t start = 0; start < h; start += rows_per_strip) {
         const uint32_t end = std::min(start + rows_per_strip, h);
         const uint32_t scratch_start = start > halo ? start - halo : 0;
+        uint32_t recovered_start_plus_one = 0;
+        if (recovered) {
+            const uint32_t first = start > mosaic_halo ? start - mosaic_halo : 0;
+            const uint32_t last = std::min(end + mosaic_halo, h);
+            const uint32_t meta[] = {w, h, bayer.cfa_packed, uint32_t(headroom), first, last};
+            if (!gpu->dispatch("spk_bayer_highlights",
+                               {gpu::Arg::buf(bayer.buf), gpu::Arg::buf(params),
+                                gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(recovered)},
+                               size_t(w) * (last - first), error)) return false;
+            recovered_start_plus_one = first + 1;
+        }
         const auto pass = [&](const char* kernel, uint32_t overlap,
                               std::initializer_list<gpu::Arg> planes) {
             const uint32_t first = start > overlap ? start - overlap : 0;
             const uint32_t last = std::min(end + overlap, h);
             const uint32_t meta[] = {
                 w, h, bayer.out_w, uint32_t(bayer.flip), bayer.cfa_packed,
-                uint32_t(headroom), scratch_start, first, last,
+                uint32_t(headroom), scratch_start, first, last, recovered_start_plus_one,
             };
             std::vector<gpu::Arg> args{
-                gpu::Arg::buf(bayer.buf), gpu::Arg::buf(params), gpu::Arg::inline_bytes(meta, 9),
+                gpu::Arg::buf(recovered ? recovered : bayer.buf), gpu::Arg::buf(params),
+                gpu::Arg::inline_bytes(meta, 10),
             };
             args.insert(args.end(), planes.begin(), planes.end());
             return gpu->dispatch(kernel, args, size_t(w) * (last - first), error);
@@ -1042,16 +1066,18 @@ bool dispatch_bayer_demosaic(gpu::Gpu* gpu, const spk_session::BayerState& bayer
         out_rgb.buf = gpu->alloc_file_backed(out_rgb.bytes(), error);
         if (!out_rgb.buf) return false;
     }
-    float p[18];
+    const bool use_rcd = process_version >= view::ProcessVersion::Linear &&
+                         !bayer.half_size && bayer.src_w >= 9 && bayer.src_h >= 9;
+    float p[22];
     for (int i = 0; i < 4; ++i) p[i] = bayer.black[size_t(i)];
     for (int i = 0; i < 4; ++i) p[4 + i] = scale[size_t(i)];
     for (int i = 0; i < 9; ++i) p[8 + i] = bayer.camera_to_output[size_t(i)];
     p[17] = exposure_restore;
-    gpu::BufferRef p_buf = gpu->upload(p, sizeof p, error);
+    for (int i = 0; i < 4; ++i) p[18 + i] = bayer.white[size_t(i)];
+    gpu::BufferRef p_buf = gpu->upload(p, (use_rcd ? 22 : 18) * sizeof(float), error);
     if (!p_buf) return false;
     // Keep the existing fast 2x2 preview and the small-image fallback.
-    if (process_version >= view::ProcessVersion::Linear &&
-        !bayer.half_size && bayer.src_w >= 9 && bayer.src_h >= 9) {
+    if (use_rcd) {
         return dispatch_bayer_rcd(gpu, bayer, p_buf, headroom, out_rgb, error);
     }
     const uint32_t flags = (headroom ? 1u : 0u) | (bayer.half_size ? 2u : 0u);
@@ -1266,6 +1292,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
                 bs.cfa_packed = uint32_t(bi.cfa[0]) | (uint32_t(bi.cfa[1]) << 8u) |
                                 (uint32_t(bi.cfa[2]) << 16u) | (uint32_t(bi.cfa[3]) << 24u);
                 bs.black = bi.black;
+                bs.white = bi.white;
                 bs.camera_to_output = bi.camera_to_output;
                 bs.half_size = bi.half_size;
                 bs.process_version = bi.process_version;

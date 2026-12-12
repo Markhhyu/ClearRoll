@@ -749,6 +749,7 @@ spk_session* engine_open_staged(HostContext& host, StagedDecode& staged, const s
         input.flip = bayer_raw.flip;
         input.cfa = bayer_raw.cfa;
         input.black = bayer_raw.black;
+        input.white = bayer_raw.white;
         input.scale = bayer_raw.scale;
         input.camera_to_output = bayer_raw.camera_to_output;
         input.exposure_restore = float(bayer_raw.exposure_restore);

@@ -1,0 +1,106 @@
+#version 450
+
+// Bayer adaptation of Inpaint Opposed, derived from darktable's opposed.c.
+// Copyright (C) 2022-2026 darktable developers.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// https://github.com/darktable-org/darktable/blob/master/src/iop/hlreconstruct/opposed.c
+// Use local chroma residuals so disconnected highlights do not borrow a tint
+// from elsewhere in the photograph. The result is a linear CFA strip.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Bayer { uint words[]; } bayer;
+layout(set = 0, binding = 1, std430) readonly buffer Params { float values[]; } params;
+layout(set = 0, binding = 2, std430) readonly buffer Meta {
+    uint width, height, cfa, headroom, first_row, end_row;
+} meta;
+layout(set = 0, binding = 3, std430) writeonly buffer Recovered { float values[]; } recovered;
+
+uint slot_at(ivec2 p) {
+    return (uint(p.x) & 1u) | ((uint(p.y) & 1u) << 1u);
+}
+
+uint color_at(uint slot) {
+    return (meta.cfa >> (8u * slot)) & 255u;
+}
+
+float raw_at(ivec2 p) {
+    uint i = uint(p.y) * meta.width + uint(p.x);
+    return float((bayer.words[i >> 1u] >> (16u * (i & 1u))) & 65535u);
+}
+
+float linear_signal(float raw, uint slot) {
+    return max(raw - params.values[slot], 0.0) * params.values[4u + slot];
+}
+
+// Measure opposing colors in the neighboring CFA samples. Compute the mean
+// for each color separately so the two green sites do not bias the estimate.
+float opposing_signal(ivec2 p, uint target, out int clipped, out int usable) {
+    vec3 sum = vec3(0.0);
+    vec3 count = vec3(0.0);
+    clipped = 0;
+    usable = 0;
+    ivec2 last = ivec2(meta.width, meta.height) - 1;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            ivec2 q = p + ivec2(dx, dy);
+            q = min(abs(q), 2 * last - abs(q));
+            uint slot = slot_at(q);
+            uint channel = color_at(slot);
+            if (channel == target) continue;
+            float raw = raw_at(q);
+            sum[channel] += linear_signal(raw, slot);
+            count[channel] += 1.0;
+            if (raw >= params.values[18u + slot]) ++clipped;
+            else ++usable;
+        }
+    }
+    vec3 mean = sum / max(count, vec3(1.0));
+    vec3 root = pow(mean, vec3(1.0 / 3.0));
+    float opposed = 0.5 * (root[(target + 1u) % 3u] + root[(target + 2u) % 3u]);
+    return opposed * opposed * opposed;
+}
+
+float local_residual(ivec2 p, uint slot, float white) {
+    uint target = color_at(slot);
+    float min_signal = 0.2 * linear_signal(white, slot);
+    ivec2 limit = ivec2(meta.width, meta.height);
+    for (int radius = 2; radius <= 8; radius *= 2) {
+        float sum = 0.0;
+        float weight = 0.0;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dy == 0) continue;
+                ivec2 q = p + radius * ivec2(dx, dy);
+                if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, limit))) continue;
+                float raw = raw_at(q);
+                float signal = linear_signal(raw, slot);
+                if (raw >= white || signal < min_signal) continue;
+                int clipped, usable;
+                float ref = opposing_signal(q, target, clipped, usable);
+                if (clipped != 0) continue;
+                sum += signal - ref;
+                weight += 1.0;
+            }
+        }
+        if (weight > 0.0) return sum / weight;
+    }
+    return 0.0;
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) +
+             gl_GlobalInvocationID.x;
+    uint row = meta.first_row + i / meta.width;
+    if (row >= meta.end_row) return;
+    ivec2 p = ivec2(i % meta.width, row);
+    uint slot = slot_at(p);
+    float raw = raw_at(p);
+    float value = linear_signal(raw, slot);
+    float white = params.values[18u + slot];
+    if (raw >= white) {
+        int clipped, usable;
+        float estimate = opposing_signal(p, color_at(slot), clipped, usable);
+        // With no unclipped opponent there is no measured detail to transfer.
+        if (usable > 0) value = max(value, estimate + local_residual(p, slot, white));
+    }
+    recovered.values[i] = meta.headroom != 0u ? value : min(value, 1.0);
+}

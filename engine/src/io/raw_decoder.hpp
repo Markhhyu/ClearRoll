@@ -171,6 +171,7 @@ struct UnpackedBayerRaw {
     int flip = 0;                                      // LibRaw orientation 0..7
     std::array<std::uint8_t, 4> cfa{0, 1, 1, 2};       // 0=R, 1=G, 2=B per 2x2 slot
     std::array<float, 4> black{};                      // per 2x2 slot black level
+    std::array<float, 4> white{};                      // per 2x2 slot saturation before white balance
     float inv_span = 1.0f;                             // 1 / (maximum - black)
     std::array<float, 4> scale{};                      // per 2x2 slot: wb_norm * inv_span
     std::array<float, 4> wb_norm{};                    // normalized R, G, B, G2 multipliers

@@ -274,8 +274,10 @@ its own render or export. Open and rendered-view replies report the version
 as `process_version`.
 
 Version 2 uses GPU Ratio Corrected Demosaicing (RCD) for supported full-size
-Bayer RAWs. Version 1 retains the Malvar demosaic, and both versions keep the
-2×2 half-size RAW preview. A render or redecode can switch a resident Bayer
+Bayer RAWs. With valid sensor white levels it first reconstructs clipped
+photosites using the opposing colors in the Bayer neighborhood. The measured
+photosites below their sensor saturation levels pass through. Version 1 keeps
+the Malvar demosaic, and both versions keep the 2×2 half-size RAW preview. A render or redecode can switch a resident Bayer
 source without reopening LibRaw. A proof or export with a different version
 uses a private decoded source so the editor keeps its current pixels.
 
