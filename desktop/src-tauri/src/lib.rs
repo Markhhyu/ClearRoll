@@ -749,6 +749,7 @@ pub fn run() {
             packs::pack_set_active,
             packs::pack_set_ignored,
             packs::pack_borders,
+            packs::pack_lut,
             frame_cache_key,
             frame_cache_read,
             frame_cache_write,

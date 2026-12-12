@@ -341,6 +341,7 @@ fn install_archive_reader<R: Read + Seek>(
     control.progress(ProgressStage::Staging, Some(1), Some(staged_files))?;
     control.check()?;
 
+    let mut lut = (kind == "lut").then(super::pack_lut::LutFiles::default);
     let mut model_json_bytes: Option<Vec<u8>> = None;
     control.progress(ProgressStage::Verifying, Some(0), Some(total_files))?;
     for (position, file) in files.iter().enumerate() {
@@ -373,7 +374,11 @@ fn install_archive_reader<R: Read + Seek>(
                 return Err(format!("{path}: licenseFile must contain UTF-8 text"));
             }
         } else if let Some(ref data) = streamed.full {
-            validate_payload(&kind, path, data).map_err(|err| format!("{path}: {err}"))?;
+            if let Some(lut) = &mut lut {
+                lut.add(path, data)
+            } else {
+                validate_payload(&kind, path, data)
+            }.map_err(|err| format!("{path}: {err}"))?;
             if kind == "model" && path == "files/model.json" {
                 model_json_bytes = Some(data.clone());
             }
@@ -385,6 +390,7 @@ fn install_archive_reader<R: Read + Seek>(
         control.progress(ProgressStage::Staging, Some(position as u64 + 2), Some(staged_files))?;
         control.check()?;
     }
+    if let Some(lut) = lut { lut.finish()?; }
     if kind == "model" {
         let model_json = model_json_bytes.as_deref()
             .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())

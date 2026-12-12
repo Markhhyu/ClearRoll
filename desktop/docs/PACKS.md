@@ -7,7 +7,7 @@
 > 5. 安装是事务：校验 → 暂存 → 原子切换 → 写索引；失败回滚，旧版本继续可用，索引是唯一的提交点。
 > 6. 安装位置 `%AppData%\app.spektralab.desktop\Packs\<id>\<version>\`，本地索引是同目录的 index.json。
 > 7. 缺包时提示并保留原编辑，绝不静默换成别的 profile；sidecar 记录 pack id + version。
-> 8. 未配置可信仓库的构建仍可从本地 ZIP 安装。LUT 只安装和列出，尚未进入渲染链。
+> 8. 未配置可信仓库的构建仍可从本地 ZIP 安装。来自已验签仓库的 LUT 可按精确版本读取，尚未进入渲染链。
 
 ## 0. Status
 
@@ -83,7 +83,7 @@ per artefact instead of per bundle.
 | kind | payload | lands at | consumed by |
 |---|---|---|---|
 | `profile` | one profile JSON in the engine's existing shape | `Packs/<id>/<version>/files/<stock>.json` | the engine's profile loader |
-| `lut` | one `.cube` + `lut.json` descriptor | `files/` | nothing yet, see 3.2 |
+| `lut` | one `.cube` + `lut.json` descriptor | `files/` | verified table reader, see 3.2 |
 | `preset` | `preset.json`, an edit or an export recipe | `files/` | the film panel / the export dialog |
 | `border` | `border.json`, a paper style, plus optional `preview.png` | `files/` | the instant-paper picker |
 | `watermark-template` | `watermark.json` | `files/` | the export dialog's watermark |
@@ -136,20 +136,38 @@ or 65; a 1D table is refused), plus `files/lut.json`:
 `input` and `output` are required and take one of `srgb`, `display-p3`,
 `prophoto`, `linear`, `cineon`, `log3` (decided 2026-12-02). A `.cube` carries
 no encoding and a look LUT applied in the wrong space is a plausible wrong
-picture, so a descriptor outside the enum is refused at install. Where a look
-LUT sits in the render pipeline is deferred until a consumer exists; v1 only
-installs, validates and lists (below).
+picture, so a descriptor outside the enum is refused at install. Samples must fit finite float32,
+including negative and above-white values. Every descriptor interval must
+remain increasing after float32 conversion. Optional CUBE `DOMAIN_MIN` and
+`DOMAIN_MAX` headers may each occur once and must agree with the descriptor.
+A conflict rolls back installation before publishing a version.
 
-**Why a descriptor at all.** A `.cube` carries no colour-space metadata. The
-one LUT the engine ships encodes it in the file name
-(`DI/SpektraLab DI view, Cineon to ProPhoto RGB.cube`), which is not a
-mechanism a third party can rely on.
+**Reading a table.** The desktop port `packPort().lut({ id, version })`
+calls the Tauri command `pack_lut`. Pass an exact version from the installed
+registry, including a retained version if a photo pins one. The reader accepts
+repository installations only. Local ZIPs remain installable and visible.
+A missing version, disabled pack, unavailable dependency or failed integrity
+check rejects the call. No fallback to the active version occurs.
 
-**Consuming surface: none for user LUTs today.** The engine reads exactly that
-one file, from a hard-coded path (`engine/src/pipeline/engine.cpp:1728`), and
-`debug.lut_mode` is the DI view, not a general look stage. v1 therefore
-*installs, validates and lists* LUT packs and does not claim they can be
-applied. Saying otherwise here would make the spec the source of a bug.
+The installer verifies the Ed25519 index and checks the archive against its
+signed size and digest. Offline reads trust the committed local registry,
+check the manifest against its recorded SHA-256, then verify the exact bytes
+of both files before parsing. This detects changed payloads with an intact
+registry. It does not authenticate a replaced registry.
+
+The response uses the standard binary framing from `src/shared/framing.ts`.
+The header contains `id`, `version`, `title`, `input`, `output`, `domainMin`,
+`domainMax` and `size` (the edge length). The payload holds exactly
+`3 * size ** 3` little-endian float32 samples in CUBE order, RGB interleaved,
+red index fastest. The port returns these as `rgb: Float32Array`. Resolve
+on selection or reopen, outside the per-frame path. The reader does not
+convert colour spaces or apply a look. The existing DI view is unchanged.
+
+**Verification.** Run `cargo test --locked --lib lut` from `desktop/src-tauri`
+and `npm exec -- vitest run src/adapters/packs/tauriPacks.test.ts` from
+`desktop`. The signed fixture exercises index verification, installation,
+framing and rejection of modified or missing files. The pin tests cover
+17, 33 and 65, retained versions, disablement and local ZIP rejection.
 
 ### 3.3 `preset`
 

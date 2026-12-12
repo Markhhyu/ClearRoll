@@ -328,9 +328,13 @@ fn range_grammar_is_strict_and_compares_the_app_numeric_core() {
 }
 
 fn lut_zip(cube: &[u8], descriptor: &[u8]) -> Vec<u8> {
+    versioned_lut("1.0.0", cube, descriptor)
+}
+
+pub(crate) fn versioned_lut(version: &str, cube: &[u8], descriptor: &[u8]) -> Vec<u8> {
     let files: [(&str, &[u8]); 2] = [("files/sample.cube", cube), ("files/lut.json", descriptor)];
     let manifest = json!({
-        "schemaVersion": 1, "id": "org.example.lut", "name": "LUT fixture", "version": "1.0.0",
+        "schemaVersion": 1, "id": "org.example.lut", "name": "LUT fixture", "version": version,
         "kind": "lut", "app": ">=3 <4", "license": "CC0-1.0",
         "author": {"name": "Tests"}, "description": "Format-only LUT fixture.",
         "provenance": {"source": "fixture", "status": "estimated", "method": "fixture"},
@@ -350,6 +354,67 @@ fn lut_zip(cube: &[u8], descriptor: &[u8]) -> Vec<u8> {
 }
 
 const LUT_DESCRIPTOR: &[u8] = br#"{"schemaVersion":1,"kind":"lut","title":"Example","input":"srgb","output":"srgb","domainMin":[0,0,0],"domainMax":[1,1,1]}"#;
+
+#[test]
+fn rejects_lut_values_that_cannot_reach_the_float32_renderer() {
+    let root = temp_root("lut-overflow");
+    let cube = format!("LUT_3D_SIZE 17\n1e100 0 0\n{}", "0 0 0\n".repeat(17usize.pow(3) - 1));
+    let err = install_archive(&root, &lut_zip(cube.as_bytes(), LUT_DESCRIPTOR), "x", &HashSet::new()).unwrap_err();
+    assert!(err.contains("finite"), "{err}");
+    assert!(!root.join("org.example.lut").exists());
+}
+
+fn lut_table(side: usize, first: &str) -> String {
+    format!("LUT_3D_SIZE {side}\n{first}\n{}", "0 0 0\n".repeat(side.pow(3) - 1))
+}
+
+#[test]
+fn rejects_lut_domain_mismatch_before_committing() {
+    let root = temp_root("lut-domain");
+    for prefix in ["DOMAIN_MIN 0 0 -1\n", "DOMAIN_MAX 1 1 1\nDOMAIN_MAX 1 1 1\n"] {
+        let cube = format!("{prefix}{}", lut_table(17, "0 0 0"));
+        assert!(install_archive(&root, &lut_zip(cube.as_bytes(), LUT_DESCRIPTOR), "x", &HashSet::new()).is_err());
+    }
+    let cube = lut_table(17, "0 0 0");
+    for change in [json!({"input": "unknown"}), json!({"output": "unknown"}),
+                   json!({"domainMin": [0.999999999, 0, 0]})] {
+        let mut descriptor: Value = serde_json::from_slice(LUT_DESCRIPTOR).unwrap();
+        descriptor.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        let zip = lut_zip(cube.as_bytes(), &serde_json::to_vec(&descriptor).unwrap());
+        assert!(install_archive(&root, &zip, "x", &HashSet::new()).is_err());
+    }
+    assert!(!root.join("org.example.lut").exists());
+}
+
+#[test]
+fn lut_pin_resolves_only_retained_verified_versions() {
+    let root = temp_root("lut-pins");
+    let id = "org.example.lut";
+    let resolve = |v| super::resolve_lut(&root, id, v);
+    assert!(resolve("1.0.0").unwrap_err().contains("not installed"));
+    for (version, size) in [("1.0.0", 17), ("2.0.0", 33), ("3.0.0", 65)] {
+        let cube = lut_table(size, "-0.25 0 1.5");
+        let zip = versioned_lut(version, cube.as_bytes(), LUT_DESCRIPTOR);
+        install_repository_archive(&root, &zip, "https://example.invalid", &HashSet::new(),
+            (id, version, "lut"), &InstallControl::default()).unwrap();
+    }
+    assert_eq!(read_index(&root).unwrap()["packs"][id]["active"], "3.0.0");
+    for (version, size) in [("1.0.0", 17usize), ("2.0.0", 33), ("3.0.0", 65)] {
+        let bytes = resolve(version).unwrap();
+        let (header, rgb) = crate::framing::decode_one(&bytes).unwrap();
+        assert_eq!(header["size"], size);
+        assert_eq!(header["version"], version);
+        assert_eq!(rgb.len(), 12 * size.pow(3));
+    }
+    set_active(&root, id, None).unwrap();
+    assert!(resolve("1.0.0").unwrap_err().contains("disabled"));
+    set_active(&root, id, Some("3.0.0")).unwrap();
+    uninstall_version(&root, id, "1.0.0").unwrap();
+    assert!(resolve("1.0.0").unwrap_err().contains("not installed"));
+    let local = lut_zip(lut_table(17, "0 0 0").as_bytes(), LUT_DESCRIPTOR);
+    install_archive(&root, &local, "x", &HashSet::new()).unwrap();
+    assert!(resolve("1.0.0").unwrap_err().contains("signed repository"));
+}
 
 #[test]
 fn rejects_lut_with_incomplete_3d_table() {
