@@ -524,6 +524,98 @@ void test_highlight_reconstruction(const std::string& resources) {
                 count, before / count, after / count);
 }
 
+void test_guided_highlight_reconstruction(const std::string& resources) {
+    using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
+    using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
+    Engine engine(spk_engine_create(resources.c_str(), nullptr), spk_engine_destroy);
+    check(bool(engine), spk_last_error(nullptr));
+
+    // The neutral overexposed spot crosses the RCD strip seam at row 256.
+    constexpr uint32_t w = 95, h = 527;
+    spk::view::BayerInput input;
+    input.width = w;
+    input.height = h;
+    input.black = {64, 512, 1024, 256};
+    input.scale.fill(1.0f / 40000.f);
+    input.white = {36064, 30112, 30624, 33056};
+    input.camera_to_output = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    input.headroom = true;
+    std::vector<uint16_t> clipped(w * h), intact(w * h);
+    std::vector<uint32_t> clipping((w * h + 31) / 32);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const auto slot = 2u * (y & 1u) + (x & 1u);
+            const float dx = (float(x) - 47.f) / 20.f;
+            const float dy = (float(y) - 256.f) / 14.f;
+            const float scene = 0.44f + 0.65f * std::exp(-0.5f * (dx * dx + dy * dy));
+            const auto idx = y * w + x;
+            intact[idx] = uint16_t(input.black[slot] + scene / input.scale[slot]);
+            clipped[idx] = std::min(intact[idx], uint16_t(input.white[slot]));
+        }
+    }
+    for (uint32_t y = 0; y + 1 < h; y += 2) {
+        for (uint32_t x = 0; x + 1 < w; x += 2) {
+            const auto i = y * w + x;
+            if (clipped[i] < input.white[0] || clipped[i+1] < input.white[1] ||
+                clipped[i+w] < input.white[2] || clipped[i+w+1] < input.white[3]) continue;
+            for (uint32_t j : {i, i + 1, i + w, i + w + 1})
+                clipping[j / 32] |= 1u << (j % 32);
+        }
+    }
+
+    const auto run = [&](const auto& mosaic, const uint32_t* mask, spk::view::ProcessVersion version,
+                         bool calibrated = true) {
+        auto recipe = input;
+        recipe.process_version = version;
+        recipe.bayer = mosaic.data();
+        if (!calibrated) recipe.white.fill(0.0f);
+        Session session(spk::view::open_bayer(engine.get(), recipe, mask,
+                            mask ? uint32_t(clipping.size()) : 0u, nullptr, nullptr),
+                        spk_session_release);
+        check(bool(session), spk_last_error(nullptr));
+        std::vector<float> values;
+        std::string error;
+        check(spk::view::read_source_roi(session.get(), 0, 0, w, h, false, values, error), error);
+        return values;
+    };
+    const auto pv1 = spk::view::ProcessVersion::Encoded;
+    const auto pv2 = spk::view::ProcessVersion::Linear;
+    check(run(clipped, clipping.data(), pv1) == run(clipped, nullptr, pv1),
+          "full sensor clipping changed PV1");
+    const auto opposed = run(clipped, nullptr, pv2);
+    const auto guided = run(clipped, clipping.data(), pv2);
+    const auto expected = run(intact, nullptr, pv2, false);
+    double before = 0.0, after = 0.0, before_chroma = 0.0, after_chroma = 0.0;
+    size_t count = 0;
+    for (uint32_t i = 0; i < w * h; ++i) {
+        const auto slot = 2u * ((i / w) & 1u) + ((i % w) & 1u);
+        const auto c = input.cfa[slot];
+        check(std::isfinite(guided[3u * i + c]), "non-finite Guided Laplacian photosite");
+        if (clipped[i] < input.white[slot])
+            check(guided[3u * i + c] == opposed[3u * i + c], "guided solver changed a measured photosite");
+        if ((clipping[i / 32] & (1u << (i % 32))) == 0) continue;
+        for (uint32_t k = 0; k < 3; ++k) {
+            before += std::abs(expected[3u * i + k] - opposed[3u * i + k]);
+            after += std::abs(expected[3u * i + k] - guided[3u * i + k]);
+        }
+        before_chroma += std::abs(opposed[3u * i] - opposed[3u * i + 1]);
+        after_chroma += std::abs(guided[3u * i] - guided[3u * i + 1]);
+        ++count;
+    }
+    check(count > 100 && after < 0.85 * before && after_chroma < 0.3 * before_chroma,
+          "guided solver did not reconstruct the neutral all-channel clipping spot");
+    std::vector<uint16_t> saturated(w * h);
+    for (uint32_t i = 0; i < w * h; ++i) {
+        const auto slot = 2u * ((i / w) & 1u) + ((i % w) & 1u);
+        saturated[i] = uint16_t(input.white[slot]);
+    }
+    std::fill(clipping.begin(), clipping.end(), ~uint32_t(0));
+    check(run(saturated, clipping.data(), pv2) == run(saturated, nullptr, pv2),
+          "fully clipped frame without measured support changed");
+    std::printf("Guided Laplacian: %zu fully clipped pixels, mean linear error %.5f -> %.5f, red-green %.5f -> %.5f\n",
+                count, before / (3 * count), after / (3 * count), before_chroma / count, after_chroma / count);
+}
+
 void benchmark_24mp_bayer(const std::string& resources) {
     using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
     using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
@@ -586,6 +678,7 @@ int main(int argc, char** argv) {
         test_session_live_wb_and_residency(resources);
         test_rcd_strips_and_orientation(resources);
         test_highlight_reconstruction(resources);
+        test_guided_highlight_reconstruction(resources);
         benchmark_24mp_bayer(resources);
         return 0;
     } catch (const std::exception& ex) {

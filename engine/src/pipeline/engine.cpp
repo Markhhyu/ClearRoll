@@ -51,6 +51,7 @@
 #include "spektrafilm/spk_engine.h"
 #include "file_path.hpp"
 
+#include "bayer_highlight_guide.hpp"
 #include "blob.hpp"
 #include "blur.hpp"
 #include "colour.hpp"
@@ -1002,6 +1003,11 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
     constexpr uint32_t mosaic_halo = halo + 4;
     const bool can_recover = std::all_of(bayer.white.begin(), bayer.white.end(),
                                         [](float white) { return white > 0.0f; });
+    gpu::BufferRef guide;
+    if (can_recover && !bayer.clipped_pixels.empty()) {
+        guide = view::solve_bayer_highlight_guide(*gpu, bayer.buf, params, w, h, bayer.cfa_packed, error);
+        if (!guide) return false;
+    }
     gpu::BufferRef recovered;
     if (can_recover) {
         recovered = gpu->alloc(size_t(w) * std::min(h, rows_per_strip + 2 * mosaic_halo) *
@@ -1017,10 +1023,11 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
             const uint32_t first = start > mosaic_halo ? start - mosaic_halo : 0;
             const uint32_t last = std::min(end + mosaic_halo, h);
             const uint32_t meta[] = {w, h, bayer.cfa_packed, uint32_t(headroom), first, last};
-            if (!gpu->dispatch("spk_bayer_highlights",
-                               {gpu::Arg::buf(bayer.buf), gpu::Arg::buf(params),
-                                gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(recovered)},
-                               size_t(w) * (last - first), error)) return false;
+            std::vector<gpu::Arg> args{gpu::Arg::buf(bayer.buf), gpu::Arg::buf(params),
+                                       gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(recovered)};
+            if (guide) args.push_back(gpu::Arg::buf(guide));
+            if (!gpu->dispatch(guide ? "spk_bayer_highlights_guided" : "spk_bayer_highlights",
+                               args, size_t(w) * (last - first), error)) return false;
             recovered_start_plus_one = first + 1;
         }
         const auto pass = [&](const char* kernel, uint32_t overlap,

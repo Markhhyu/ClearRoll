@@ -1,0 +1,161 @@
+#version 450
+// Coarse-to-fine Dirichlet solve for fully clipped Bayer neighborhoods.
+// Each cell stores linear camera RGB and the support of its measured samples.
+// Track support separately so unobserved cells never seed a black halo.
+layout(local_size_x = 256) in;
+
+#ifdef GUIDE_seed
+layout(set = 0, binding = 0, std430) readonly buffer Bayer { uint words[]; } mosaic;
+layout(set = 0, binding = 1, std430) readonly buffer Params { float values[]; } params;
+layout(set = 0, binding = 2, std430) readonly buffer Meta { uvec4 value; } meta;
+layout(set = 0, binding = 3, std430) writeonly buffer Output { vec4 values[]; } output_data;
+#elif defined(GUIDE_reduce)
+layout(set = 0, binding = 0, std430) readonly buffer Finer { vec4 values[]; } fine_cells;
+layout(set = 0, binding = 1, std430) readonly buffer Meta { uvec4 value; } meta;
+layout(set = 0, binding = 2, std430) writeonly buffer Output { vec4 values[]; } output_data;
+#else
+layout(set = 0, binding = 0, std430) readonly buffer Measured { vec4 values[]; } measured;
+layout(set = 0, binding = 1, std430) readonly buffer Estimate { vec4 values[]; } estimate;
+layout(set = 0, binding = 2, std430) readonly buffer Meta { uvec4 value; } meta;
+layout(set = 0, binding = 3, std430) writeonly buffer Output { vec4 values[]; } output_data;
+#endif
+
+uint invocation() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) +
+           gl_GlobalInvocationID.x;
+}
+
+#ifdef GUIDE_seed
+void main() {
+    uint i = invocation();
+    uvec2 raw_size = meta.value.xy;
+    uint grid_width = meta.value.w;
+    uvec2 origin = 4u * uvec2(i % grid_width, i / grid_width);
+    if (origin.y >= raw_size.y) return;
+    vec3 rgb = vec3(0.0);
+    vec3 count = vec3(0.0);
+    uvec2 end = min(origin + 4u, raw_size);
+    for (uint y = origin.y; y < end.y; ++y) {
+        for (uint x = origin.x; x < end.x; ++x) {
+            uint p = y * raw_size.x + x;
+            float raw = float((mosaic.words[p >> 1u] >> (16u * (p & 1u))) & 65535u);
+            uint slot = ((y & 1u) << 1u) | (x & 1u);
+            if (raw >= params.values[18u + slot]) continue;
+            uint channel = (meta.value.z >> (slot * 8u)) & 255u;
+            rgb[channel] += max(raw - params.values[slot], 0.0) * params.values[4u + slot];
+            count[channel] += 1.0;
+        }
+    }
+    vec3 channel_means = rgb / max(count, vec3(1.0));
+    vec3 present = sign(count);
+    float guide = dot(channel_means, present) / max(dot(present, vec3(1.0)), 1.0);
+    float support = dot(count, vec3(1.0)) / float((end.x - origin.x) * (end.y - origin.y));
+    output_data.values[i] = vec4(mix(vec3(guide), channel_means, present), support);
+}
+#elif defined(GUIDE_reduce)
+void main() {
+    uint i = invocation();
+    uvec2 fine_size = meta.value.xy;
+    uvec2 size = meta.value.zw;
+    if (i >= size.x * size.y) return;
+    uvec2 origin = 2u * uvec2(i % size.x, i / size.x);
+    uvec2 end = min(origin + 2u, fine_size);
+    vec3 sum = vec3(0.0);
+    float weight = 0.0;
+    for (uint y = origin.y; y < end.y; ++y) {
+        for (uint x = origin.x; x < end.x; ++x) {
+            vec4 child = fine_cells.values[y * fine_size.x + x];
+            sum += child.rgb * child.a;
+            weight += child.a;
+        }
+    }
+    output_data.values[i] = vec4(sum / max(weight, 1e-8),
+                                  weight / float((end.x - origin.x) * (end.y - origin.y)));
+}
+#else
+#ifdef GUIDE_init
+vec4 interpolate_coarse(uvec2 p, ivec2 size) {
+    vec2 q = (vec2(p) + 0.5) * 0.5 - 0.5;
+    ivec2 first = ivec2(floor(q));
+    vec2 t = fract(q);
+    vec3 sum = vec3(0.0);
+    float weight = 0.0;
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 2; ++x) {
+            ivec2 at = clamp(first + ivec2(x, y), ivec2(0), size - 1);
+            vec4 cell = estimate.values[at.y * size.x + at.x];
+            float w = (x == 0 ? 1.0 - t.x : t.x) * (y == 0 ? 1.0 - t.y : t.y) * cell.a;
+            sum += w * cell.rgb;
+            weight += w;
+        }
+    }
+    return vec4(sum / max(weight, 1e-8), min(weight, 1.0));
+}
+
+void main() {
+    uint i = invocation();
+    uvec2 size = meta.value.xy;
+    if (i >= size.x * size.y) return;
+    vec4 known = measured.values[i];
+    if (known.a > 0.0 || meta.value.z == 0u) {
+        output_data.values[i] = known;
+        return;
+    }
+    output_data.values[i] = interpolate_coarse(uvec2(i % size.x, i / size.x), ivec2(meta.value.zw));
+}
+#else
+const ivec2 offsets[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+
+bool inside(ivec2 p, ivec2 size) {
+    return all(greaterThanEqual(p, ivec2(0))) && all(lessThan(p, size));
+}
+
+float luminance(vec3 rgb) {
+    return (rgb.r + rgb.g + rgb.b) / 3.0;
+}
+
+void main() {
+    uint i = invocation();
+    ivec2 size = ivec2(meta.value.xy);
+    if (i >= uint(size.x * size.y)) return;
+    vec4 fixed_value = measured.values[i];
+    if (fixed_value.a > 0.0) {
+        output_data.values[i] = fixed_value;
+        return;
+    }
+
+    ivec2 p = ivec2(i % uint(size.x), i / uint(size.x));
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 near_pos = p + offsets[k];
+        if (!inside(near_pos, size)) continue;
+        int n = near_pos.y * size.x + near_pos.x;
+        vec4 near = estimate.values[n];
+        if (near.a <= 0.0) continue;
+        vec3 guided = near.rgb;
+        float weight = 1.0;
+        ivec2 far_pos = near_pos + offsets[k];
+        if (measured.values[n].a > 0.0 && inside(far_pos, size)) {
+            vec4 far = measured.values[far_pos.y * size.x + far_pos.x];
+            if (far.a > 0.0) {
+                // Extrapolate the observed luminance derivative into the
+                // hole. Attenuate steps across steep measured edges.
+                float luma = luminance(near.rgb);
+                float slope = luma - luminance(far.rgb);
+                guided = max(vec3(0.0), near.rgb + clamp(slope, -luma, luma));
+                weight = 1.0 / (1.0 + abs(slope) / max(luma, 1e-6));
+            }
+        }
+        sum += weight * guided;
+        total += weight;
+    }
+    // One weighted Jacobi step of the guided discrete Laplacian. A cell
+    // without any support keeps its coarse estimate, if one was available.
+    if (total > 0.0)
+        output_data.values[i] = vec4(sum / total, 1.0);
+    else
+        output_data.values[i] = estimate.values[i];
+}
+#endif
+#endif
