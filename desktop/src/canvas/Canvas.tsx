@@ -65,6 +65,7 @@ import {
   noteFitZoom,
   noteCanvasPx,
   noteDisplaySpace,
+  noteHdrPreview,
   noteTextureLimit,
   notePreviewDrawn,
   linearGradeActive,
@@ -195,7 +196,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const originalFallback = !frameImages.print && !!frameImages.original;
   const cropping = tool === 'crop' && !originalFallback;
   const pair = useSession((s) => s.pair), pairLayer = useSession((s) => s.pairLayer), pairPlacing = useSession((s) => s.pairPlacing), pairInfo = useSession((s) => s.pairInfo);
-  const hdrPreview = hdrDisplay && !proofing && !batch && !redecoding && !retouchActive &&
+  const hdrRequested = useSettings((s) => s.hdrPreview);
+  const hdrPreview = hdrRequested && hdrDisplay && !proofing && !batch && !redecoding && !retouchActive &&
     !pair && !exportOpen && view.fit;
   const pairGates = showingOriginal && pair ? pairRects(pair) : pairCanvasRects();
   const effectiveNoFilm = !pair && gate.noFilm && (noFilm || retouchActive);
@@ -271,6 +273,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         onLost: (reason) => {
           if (cancelled) return;
           clearUploaded();
+          noteHdrPreview(false);
           platform().log('warn', `canvas: renderer context lost (${reason})`);
           if (instance?.backend === 'webgpu') {
             const lost = instance;
@@ -331,6 +334,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     return () => {
       cancelled = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
+      noteHdrPreview(false);
       if (instance) {
         instance.destroy();
         if (rendererRef.current === instance) rendererRef.current = null;
@@ -493,6 +497,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     if (!layout) {
       drawState.current = null;
       r.clear(vw, vh, surround);
+      noteHdrPreview(false);
       return;
     }
     const state: DrawState = {
@@ -524,6 +529,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       return;
     }
     r.draw(state);
+    noteHdrPreview(false);
     recordDisplayDraw(displayProfile);
     recordCanvasDraw();
     notePreviewDrawn(state.compare !== 2);
@@ -557,19 +563,22 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
           width: prepared.texture.width, height: prepared.texture.height,
           bytes: prepared.allocatedBytes, extended: prepared.extended,
         });
+        const drawPreview = (state: DrawState, grade: typeof request.options.adjustments) => {
+          if (!current() || !renderer.drawLinearPreview!(state, prepared, grade, request.options.geometry)) return false;
+          noteHdrPreview(prepared.extended);
+          return true;
+        };
         if (prepared.extended) {
           // Only replace the settled fit view while its exact host request is
           // current. Drag updates below continue to use the same resident GPU data.
-          redrawHdr.current = (state) => current() && renderer.drawLinearPreview!(
-            state, prepared, request.options.adjustments, request.options.geometry);
+          redrawHdr.current = (state) => drawPreview(state, request.options.adjustments);
           if (drawState.current && redrawHdr.current(drawState.current)) recordCanvasDraw();
         }
         unregister = registerLinearViewport(request, (grade, inputAt) => {
           const state = drawState.current;
-          if (!state || state.compare !== 0 || !current()) return false;
-          if (!renderer.drawLinearPreview!(state, prepared, grade, request.options.geometry)) return false;
+          if (!state || state.compare !== 0 || !drawPreview(state, grade)) return false;
           draftForFrame.current = frameImages.print;
-          redrawDraft.current = (next) => current() && renderer.drawLinearPreview!(next, prepared, grade, request.options.geometry);
+          redrawDraft.current = (next) => drawPreview(next, grade);
           recordCanvasDraw();
           recordLinearPreview({ inputAt });
           return true;
@@ -586,6 +595,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       clearTimeout(timer);
       unregister?.();
       if (draft?.extended) {
+        noteHdrPreview(false);
         redrawHdr.current = null;
         draftForFrame.current = null;
       }

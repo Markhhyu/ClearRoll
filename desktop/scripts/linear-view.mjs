@@ -12,6 +12,42 @@ function gpuMemory() {
   }
 }
 
+async function verifyHdrSwitch(page, timeout, peak) {
+  const snapshot = () => page.evaluate(() => JSON.stringify(globalThis.__CLEARROLL_TEST__.getFullSidecar()));
+  const recipe = await snapshot();
+  const button = page.getByTestId('preview-gamut');
+  const waitForDisplay = async (active, requested) => {
+    await page.waitForFunction(({ active, requested }) => {
+      const state = globalThis.__CLEARROLL_TEST__.getState();
+      return state.settings.hdrPreview === requested && state.hdrPreviewActive === active
+        && globalThis.document.querySelector('[data-testid="preview-gamut"]')?.textContent.includes('HDR') === active;
+    }, { active, requested }, { timeout });
+  };
+  const toggle = async (checked) => {
+    await button.click();
+    const item = page.getByTestId('preview-hdr');
+    if (await item.getAttribute('aria-checked') !== String(checked)) throw new Error('Wrong HDR preference');
+    await item.click();
+    await waitForDisplay(!checked, !checked);
+  };
+  await waitForDisplay(true, true);
+  await toggle(true);
+  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.linearViewportState().linearPreview?.extended === false,
+    null, { timeout });
+  if (await snapshot() !== recipe) throw new Error('Switching to SDR changed the recipe');
+  await toggle(false);
+  const restored = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.measureLinearHighlights());
+  if (Math.abs(restored.peakLinear - peak) > 0.001) throw new Error('HDR peak changed after toggling');
+  const proof = page.getByTestId('soft-proof-toggle');
+  await proof.click();
+  await waitForDisplay(false, true);
+  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getState().softProof.stats !== null, null, { timeout });
+  await proof.click();
+  await waitForDisplay(true, true);
+  if (await snapshot() !== recipe) throw new Error('Preview or proof switch changed the recipe');
+  return { restoredPeak: restored.peakLinear, proofReturned: true, recipeUnchanged: true };
+}
+
 async function confirmHdrView(page, timeout, before) {
   await page.mouse.up();
   const presented = await page.evaluate(async ({ version, timeout }) => {
@@ -28,7 +64,7 @@ async function confirmHdrView(page, timeout, before) {
   if (result.exposure === before.exposure || !(result.peakLinear > 1.01 && result.peakLinear < 4.001 && result.allAboveWhite > 0)) {
     throw new Error(`Missing or invalid HDR highlights: ${JSON.stringify(result)}`);
   }
-  return { presented, ...result };
+  return { presented, ...result, toggle: await verifyHdrSwitch(page, timeout, result.peakLinear) };
 }
 
 async function confirmStandardView(page, timeout, before) {
@@ -96,7 +132,14 @@ export async function runLinearView(page, photo, timeout, { masked = false, hdr 
 
   const slider = page.getByTestId('adj-exposure').getByRole('slider');
   await slider.scrollIntoViewIfNeeded({ timeout });
-  await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.linearViewportState().linearPreview !== null, null, { timeout });
+  // The initial half-size RAW can already have a draft while the full
+  // decode is pending. Do not start dragging a superseded preview.
+  await page.waitForFunction((hdr) => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const state = bridge.getState();
+    return (!hdr || (state.hdrPreviewActive && !state.redecoding && !state.developing && state.print?.tier === 'full'))
+      && bridge.linearViewportState().linearPreview !== null;
+  }, hdr, { timeout });
   const box = await slider.boundingBox();
   if (!box) throw new Error('Exposure slider is not visible');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

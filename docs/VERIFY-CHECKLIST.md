@@ -190,6 +190,18 @@ node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo
 
 测试桥可通过 `linearViewportState().linearPreview?.extended` 查看准备状态，`await window.__CLEARROLL_TEST__.measureLinearHighlights()` 只对仍有效的静止 HDR 预览执行一次读回。读数来自预览纹理，不能代替窗口合成结果或面板亮度。切回普通构建后使用 45 MP RAW 复跑 `--suite linear-view` 核对 SDR 宿主像素一致性、过期帧和 WebGL2 回退。
 
+### WP-3J② 在同一张照片上切换 HDR 和 SDR
+
+实验构建中，打开显影工具栏的预览色域菜单，勾选或取消「HDR 高光预览（实验）」。初次使用实验版时默认勾选，后续保留本机选择。普通构建隐藏该选项并沿用原预览流程。切换不会改动 Windows 的 HDR 设置、照片配方、预览色域或导出目标。
+
+菜单勾选表示偏好。只有实际提交扩展预览时，工具栏才显示 `HDR · sRGB` 或 `HDR · Display P3`。关闭开关、进入打样、查看原图或等待线性预览时，工具栏显示原来的色域标签。若始终没有出现 HDR 标记，请确认系统开启 HDR、WebGPU 支持扩展模式、使用 PV2 且处于适应窗口视图。
+
+两分钟真机核对。在 HDR 测试版中打开一张有中性高光的 RAW，将曝光拖至约 +2 EV。关掉再打开菜单里的 HDR 选项，检查标记消失、恢复，曝光和色域选择保持不变。进入打样再退出，检查标记再次恢复。关闭 HDR 后重新打开应用，菜单应保留上次选择。
+
+- `node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo` 会依次点击 `preview-gamut`、`preview-hdr` 和 `soft-proof-toggle`，对比切换前后的预览峰值及完整编辑配方。查看报告中的 `toggle.restoredPeak`、`proofReturned` 和 `recipeUnchanged`。
+- 通过测试桥读取 `getState().settings.hdrPreview` 查看本机选择，读取 `getState().hdrPreviewActive` 查看当前实际显示状态。普通构建也可保留偏好，实际显示状态始终为假。
+- 在 `desktop` 中分别以 `VITE_CLEARROLL_HDR_PREVIEW=0` 和 `1` 启动独立的 Playwright 开发服务器，复跑 `tests/e2e/preview-controls.spec.ts` 与 `tests/e2e/toolbar-feedback.spec.ts`。模拟宿主仅验证控件、偏好与布局，实际高光需在真机测量。
+
 ### WP-2C-4 Linux 的 WebKitGTK 画布验证
 
 在 Ubuntu 24.04 安装桌面 CI 的 `TAURI_APT` 依赖以及 `xvfb xauth weston dbus-daemon python3-gi-cairo gir1.2-webkit2-4.1`。在 `desktop` 下执行 `npm ci`，再运行以下命令。

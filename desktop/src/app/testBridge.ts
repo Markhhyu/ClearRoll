@@ -172,6 +172,7 @@ export interface ClearRollTestStateSnapshot {
   selection: string | null;
   frameCount: number;
   frameKind: string | null;
+  hdrPreviewActive: boolean;
   nativeSize: { width: number; height: number } | null;
   engineSession: string | null;
   imageVersion: number;
@@ -292,6 +293,7 @@ export interface ClearRollTestStateSnapshot {
   settings: {
     theme: ThemeId;
     canvasSurround: CanvasSurround;
+    hdrPreview: boolean;
   };
   status: string;
   lastError: string | null;
@@ -533,6 +535,7 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     selection: s.selection,
     frameCount: s.frames.length,
     frameKind: s.frameKind,
+    hdrPreviewActive: s.hdrPreviewActive,
     nativeSize: s.nativeSize,
     engineSession: s.engineSession,
     imageVersion: s.imageVersion,
@@ -657,6 +660,7 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     settings: {
       theme: st.theme,
       canvasSurround: st.canvasSurround,
+      hdrPreview: st.hdrPreview,
     },
     status: s.status,
     lastError: s.lastError,
