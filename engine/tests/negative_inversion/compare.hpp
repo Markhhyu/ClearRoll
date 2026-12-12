@@ -2,6 +2,7 @@
 // The caller supplies the actual light x sensor response, sampled at 380:5:780 nm.
 #pragma once
 #include "inverse.hpp"
+#include "delta_e.hpp"
 
 namespace negative {
 #ifdef NEGATIVE_IMAGE_PAIRS
@@ -73,19 +74,23 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
     require(greys && greys < patches.size(), "both gray and skin patches are required");
     const auto xyz = print_xyz(gpu, p, dyes);
     Json results = Json::array();
+    DeltaEGroup gray_de, skin_de;
     double gray_peak = 0, gray_level = 0, skin_peak = 0;
     for (size_t i = 0; i < patches.size(); ++i) {
         const auto rgb = srgb(colour, p, xyz[i]);
         Triple delta;
         for (int c = 0; c < 3; ++c) delta[c] = 255 * (rgb[c] - reference[i][c]);
         const auto& kind = patches[i].at("kind");
+        const double de = delta_e00(rgb, reference[i]);
         if (kind.as_string() == "gray") {
+            gray_de.add(de, i + 1);
             // A common shift in all three channels vanishes from the two
             // chromatic differences. Track its signed mean magnitude separately.
             gray_level = std::max(gray_level, std::abs((delta[0] + delta[1] + delta[2]) / 3.));
             gray_peak = std::max({gray_peak, std::abs(delta[0] - delta[1]),
                                   std::abs(delta[2] - delta[1])});
         } else {
+            skin_de.add(de, i + 1);
             for (double d : delta) skin_peak = std::max(skin_peak, std::abs(d));
         }
         Json row = Json::object();
@@ -98,6 +103,7 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
         row.set("dyes", array(dyes[i]));
         row.set("print_srgb", array(rgb));
         row.set("delta_rgb_255", array(delta));
+        row.set("delta_e00", Json(de));
         results.push(std::move(row));
     }
     Json report = Json::object();
@@ -125,6 +131,8 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
     report.set("gray_axis_peak_255", Json(gray_peak));
     report.set("gray_level_peak_255", Json(gray_level));
     report.set("skin_channel_peak_255", Json(skin_peak));
+    report.set("gray_delta_e00", gray_de.report());
+    report.set("skin_delta_e00", skin_de.report());
     report.set("patches", std::move(results));
     return report;
 }

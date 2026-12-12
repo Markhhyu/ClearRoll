@@ -65,6 +65,20 @@ def check(run, folder, film):
             assert actual["kind"] == expected["kind"]
             for key, depth in (("raw", bits), ("scan_srgb", 16)):
                 assert max(abs(a-b) for a, b in zip(actual[key], expected[key])) <= .501/(2**depth-1)
+        # Scores are grouped by label, but the reported worst patch uses the
+        # original one-based ordering so it points back to the manifest.
+        for kind, count in (("skin", 10), ("gray", 30)):
+            assert kind + "_delta_e00" in report, "missing perceptual difference summary"
+            summary = report[kind + "_delta_e00"]
+            scores = [(p["delta_e00"], i) for i, p in enumerate(report["patches"], 1)
+                      if p["kind"] == kind]
+            assert summary["count"] == len(scores) == count
+            assert all(score >= 0 for score, _ in scores)
+            assert abs(summary["mean"] - sum(s for s, _ in scores)/count) < 1e-10
+            worst, index = max(scores, key=lambda entry: entry[0])
+            assert 0 < worst == summary["max"] and index == summary["worst_patch"]
+        print(f"{film} {bits} bits DE00 gray={report['gray_delta_e00']['max']:.6f} "
+              f"skin={report['skin_delta_e00']['max']:.6f}")
         metrics = [report[key + "_peak_255"] for key in ("gray_axis", "gray_level", "skin_channel")]
         rows = [peaks(report["patches"][i:i+8]) for i in range(0, 40, 8)]
         worst_ev = []
