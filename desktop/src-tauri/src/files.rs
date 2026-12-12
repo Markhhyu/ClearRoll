@@ -199,8 +199,20 @@ pub(crate) fn source_matches(a: &Value, b: &Value) -> bool {
     keys.iter().all(|k| a.get(*k).is_some_and(|v| !v.is_null()) && a.get(*k) == b.get(*k))
 }
 
-fn read_json(p: &Path) -> Option<Value> {
-    serde_json::from_slice(&fs::read(p).ok()?).ok()
+// Only a missing file permits creating a new edit or looking for a fallback.
+// A corrupt document must not be replaced by a neighbouring copy.
+fn read_sidecar(path: &Path) -> Result<Option<Value>, String> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Cannot read sidecar {}: {e}", path.display())),
+    };
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("Invalid sidecar JSON in {}: {e}", path.display()))?;
+    if !value.is_object() {
+        return Err(format!("Expected a sidecar object in {}", path.display()));
+    }
+    Ok(Some(value))
 }
 
 /// Write whole: a uniquely named temporary beside the target, then a rename.
@@ -263,10 +275,10 @@ impl SidecarStore {
 
     /// The frame's sidecar, or `None` for a frame never edited. Recognises a
     /// moved file by its fingerprint and migrates a neighbour sidecar.
-    pub fn load(&self, image: &Path) -> Option<Value> {
+    pub fn load(&self, image: &Path) -> Result<Option<Value>, String> {
         let own = self.path_for(image);
-        if let Some(v) = read_json(&own) {
-            return Some(v);
+        if let Some(v) = read_sidecar(&own)? {
+            return Ok(Some(v));
         }
         // Moved or renamed: a sidecar whose remembered file is gone and whose
         // fingerprint is this file's.
@@ -278,7 +290,9 @@ impl SidecarStore {
                     if !p.to_string_lossy().ends_with(".spektra.json") {
                         continue;
                     }
-                    let Some(mut v) = read_json(&p) else { continue };
+                    // Candidates may belong to unrelated photos. Only direct
+                    // matches by filename can make this photo unreadable.
+                    let Ok(Some(mut v)) = read_sidecar(&p) else { continue };
                     let Some(src) = v.get("source").cloned() else { continue };
                     // Check fingerprint match BEFORE probing the filesystem so
                     // disconnected SMB/USB paths in unrelated sidecars never stall.
@@ -291,7 +305,7 @@ impl SidecarStore {
                         if self.save(image, &v).is_ok() && p != own {
                             let _ = fs::remove_file(&p);
                         }
-                        return Some(v);
+                        return Ok(Some(v));
                     }
                 }
             }
@@ -305,15 +319,15 @@ impl SidecarStore {
             image.with_extension("spektra.json"),
         ];
         for n in neighbours {
-            if let Some(mut v) = read_json(&n) {
+            if let Some(mut v) = read_sidecar(&n)? {
                 v["source"] = wanted.clone();
                 if self.save(image, &v).is_ok() {
                     let _ = fs::remove_file(&n);
                 }
-                return Some(v);
+                return Ok(Some(v));
             }
         }
-        None
+        Ok(None)
     }
 
     pub fn save(&self, image: &Path, sidecar: &Value) -> Result<PathBuf, String> {
@@ -367,10 +381,10 @@ mod tests {
         let img = photos.join("x.tif");
         fs::write(&img, b"not really a tiff").unwrap();
         let store = SidecarStore { dir: root.join("Sidecars") };
-        assert!(store.load(&img).is_none());
+        assert!(store.load(&img).unwrap().is_none());
         // A neighbour sidecar is migrated into the store.
         fs::write(photos.join("x.tif.spektra.json"), br#"{"schemaVersion":3,"params":{}}"#).unwrap();
-        let v = store.load(&img).unwrap();
+        let v = store.load(&img).unwrap().unwrap();
         assert_eq!(v["schemaVersion"], 3);
         assert!(!photos.join("x.tif.spektra.json").exists());
         assert!(store.path_for(&img).exists());
@@ -379,7 +393,7 @@ mod tests {
         fs::rename(&img, &moved).unwrap();
         #[cfg(any(unix, windows))]
         {
-            let v = store.load(&moved).unwrap();
+            let v = store.load(&moved).unwrap().unwrap();
             assert_eq!(v["schemaVersion"], 3);
             assert!(store.path_for(&moved).exists());
             assert!(!store.path_for(&img).exists());
@@ -402,12 +416,12 @@ mod tests {
         let second = identity(&copy);
         assert!(!source_matches(&first, &second));
         fs::remove_file(&original).unwrap();
-        assert!(store.load(&copy).is_none());
+        assert!(store.load(&copy).unwrap().is_none());
         assert!(store.path_for(&original).exists());
         let moved = root.join("移动后.tif");
         store.save(&copy, &json!({"schemaVersion":3,"params":{"exposure":-1}})).unwrap();
         fs::rename(&copy, &moved).unwrap();
-        assert_eq!(store.load(&moved).unwrap()["params"]["exposure"], -1);
+        assert_eq!(store.load(&moved).unwrap().unwrap()["params"]["exposure"], -1);
         let _ = fs::remove_dir_all(&root);
     }
 

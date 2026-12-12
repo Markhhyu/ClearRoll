@@ -32,6 +32,9 @@ pub(crate) fn saved_recipes(root: &Path) -> Value {
 /// agent. The GUI uses the journal to pick up external sidecar updates.
 pub(crate) fn save_agent_sidecar(root: &Path, store: &SidecarStore, path: &Path, value: &Value) -> Result<PathBuf, String> {
     if !value.is_object() { return Err("Sidecar must be an object".into()); }
+    // A direct agent write can arrive without a prior read. Check the
+    // current document before replacing it or publishing a journal entry.
+    store.load(path)?;
     let dest = store.save(path, value)?;
     let journal = root.join("Agents/changed.json");
     let prior = fs::read(&journal).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
@@ -210,7 +213,7 @@ pub fn serve() -> i32 {
                 "sidecar_load"|"sidecar_save" => {
                     let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
                     if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}
-                    if method=="sidecar_load" {Ok(store.load(&path).unwrap_or(Value::Null))}
+                    if method=="sidecar_load" {Ok(store.load(&path)?.unwrap_or(Value::Null))}
                     else {Ok(json!(save_agent_sidecar(&root, &store, &path, &p["value"])?))}
                 },
                 "recipes" => Ok(saved_recipes(&root)),
