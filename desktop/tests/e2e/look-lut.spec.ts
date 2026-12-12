@@ -9,13 +9,13 @@ async function savedLook(page: Page) {
     const data = Object.entries(localStorage).find(([key]) => key.startsWith('sidecar:'))?.[1];
     if (!data) return null;
     const doc = JSON.parse(data);
-    return [doc.adjustments?.lookLut ?? null, doc.packs?.lut ?? null];
+    return [doc.adjustments?.lookLut ?? null, doc.packs?.lut ?? null, doc.adjustments?.hsl?.sat];
   });
 }
 
 // The browser fixture exercises pin selection and persistence. Actual pixels
 // are covered by the WebView2, Vulkan and host proof checks.
-test('the PV2 picker pins a retained repository LUT and clears both saved fields', async ({ page }) => {
+test('the PV2 picker clears both saved fields and Paste restores the retained look and HSL', async ({ page }) => {
   test.slow();
   await page.goto('/?open=');
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
@@ -55,9 +55,21 @@ test('the PV2 picker pins a retained repository LUT and clears both saved fields
   const field = page.getByTestId('look-lut-strength').locator('input');
   await field.fill('37');
   await field.press('Enter');
+  const saturation = page.getByTestId('hsl-sat').locator('input');
+  await page.getByTestId('hsl-band-select').and(page.locator('[data-band="green"]')).click();
+  await saturation.fill('28');
+  await saturation.press('Enter');
   const pin = { id: 'org.example.look', version: '2.0.0' };
-  await expect.poll(() => savedLook(page), { timeout: 25_000 }).toEqual([{ ...pin, strength: 37 }, pin]);
+  const saved = [{ ...pin, strength: 37 }, pin, [0, 0, 0, 28, 0, 0, 0, 0]];
+  await expect.poll(() => savedLook(page), { timeout: 25_000 }).toEqual(saved);
+
+  const buttons = page.locator('.clipboard-actions button');
+  await buttons.nth(0).click();
+  await saturation.fill('0');
+  await saturation.press('Enter');
   await picker.click();
   await entries.first().click();
-  await expect.poll(() => savedLook(page), { timeout: 25_000 }).toEqual([null, null]);
+  await expect.poll(() => savedLook(page), { timeout: 25_000 }).toEqual([null, null, Array(8).fill(0)]);
+  await buttons.nth(1).click();
+  await expect.poll(() => savedLook(page), { timeout: 25_000 }).toEqual(saved);
 });
