@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkDisplayRoute } from './display-profile.mjs';
+import { checkDisplayRoute, supportsP3OnScratchCanvas } from './display-profile.mjs';
 
 function fixture(monitors = ['A', 'B']) {
   const moves = [];
@@ -72,4 +72,57 @@ test('retain both the verification error and a failed restore', async () => {
   const options = fixture();
   options.move = monitor => { throw new Error(monitor === 'B' ? 'move failed' : 'disconnected'); };
   await assert.rejects(checkDisplayRoute(options), /move failed.*disconnected/);
+});
+
+function scratch(t, context) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, 'document', saved);
+    else delete globalThis.document;
+  });
+  const active = { getConfiguration: () => ({ device: {} }) };
+  globalThis.document = {
+    createElement: () => ({ getContext: () => context }),
+    querySelector: () => ({ getContext: () => active }),
+  };
+}
+
+test('P3 probe distinguishes a missing or read-only WebGL tag from a writable one', (t) => {
+  let released = 0;
+  const gl = { isContextLost: () => false, getExtension: () => ({ loseContext: () => released++ }) };
+  scratch(t, gl);
+  assert.equal(supportsP3OnScratchCanvas('webgl2'), false);
+  Object.defineProperty(gl, 'drawingBufferColorSpace', { value: 'srgb', configurable: true });
+  assert.equal(supportsP3OnScratchCanvas('webgl2'), false);
+  Object.defineProperty(gl, 'drawingBufferColorSpace', { writable: true });
+  assert.equal(supportsP3OnScratchCanvas('webgl2'), true);
+  gl.isContextLost = () => true;
+  assert.throws(() => supportsP3OnScratchCanvas('webgl2'), /Unreadable/);
+  assert.equal(released, 4);
+});
+
+test('WebGPU scratch probe checks both formats and fails on unreadable configurations', (t) => {
+  let format;
+  let released = 0;
+  const gpu = {
+    configure: config => { format = config.format; },
+    getConfiguration: () => ({ colorSpace: format === 'rgba16float' ? 'srgb' : 'display-p3' }),
+    unconfigure: () => released++,
+  };
+  scratch(t, gpu);
+  const saved = Object.getOwnPropertyDescriptor(globalThis.navigator, 'gpu');
+  Object.defineProperty(globalThis.navigator, 'gpu', {
+    value: { getPreferredCanvasFormat: () => 'bgra8unorm' }, configurable: true,
+  });
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis.navigator, 'gpu', saved);
+    else delete globalThis.navigator.gpu;
+  });
+  assert.equal(supportsP3OnScratchCanvas('webgpu'), true);
+  assert.equal(format, 'bgra8unorm');
+  gpu.getConfiguration = () => ({ colorSpace: 'srgb' });
+  assert.equal(supportsP3OnScratchCanvas('webgpu'), false);
+  gpu.getConfiguration = () => null;
+  assert.throws(() => supportsP3OnScratchCanvas('webgpu'), /Unreadable/);
+  assert.equal(released, 3);
 });

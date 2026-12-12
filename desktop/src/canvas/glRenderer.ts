@@ -515,28 +515,25 @@ export class GLRenderer implements CanvasRenderer {
     }
   }
 
-  /** A property can exist yet silently reject P3; probe by writing and reading. */
+  /** A property can exist yet silently reject P3 or be read-only. */
   supportsP3(): boolean {
-    const gl = this.gl as WebGL2RenderingContext & { drawingBufferColorSpace: DisplaySpace };
-    if (!('drawingBufferColorSpace' in gl)) return false;
-    const saved = gl.drawingBufferColorSpace;
-    try {
-      gl.drawingBufferColorSpace = 'display-p3';
-      return gl.drawingBufferColorSpace === 'display-p3';
-    } catch { return false; }
-    finally { gl.drawingBufferColorSpace = saved; }
+    if (this.gl.drawingBufferColorSpace === 'display-p3') return true;
+    if (this.setDisplaySpace('display-p3') !== 'display-p3') return false;
+    // Restoration can also fail. Keep the shader matched to the actual tag.
+    this.setDisplaySpace('srgb');
+    return true;
   }
 
   setDisplaySpace(space: DisplaySpace): DisplaySpace {
-    const gl = this.gl as WebGL2RenderingContext & { drawingBufferColorSpace: DisplaySpace };
-    if (gl.drawingBufferColorSpace === space) return this.displaySpace = space;
-    try {
-      if ('drawingBufferColorSpace' in gl) gl.drawingBufferColorSpace = space;
-      this.displaySpace = gl.drawingBufferColorSpace === 'display-p3' ? 'display-p3' : 'srgb';
-    } catch {
-      if ('drawingBufferColorSpace' in gl) gl.drawingBufferColorSpace = 'srgb';
-      this.displaySpace = 'srgb';
+    const gl = this.gl;
+    if ('drawingBufferColorSpace' in gl && gl.drawingBufferColorSpace !== space) {
+      try {
+        gl.drawingBufferColorSpace = space;
+      } catch {
+        // Retain the buffer's current encoding, including an existing P3 tag.
+      }
     }
+    this.displaySpace = gl.drawingBufferColorSpace === 'display-p3' ? 'display-p3' : 'srgb';
     return this.displaySpace;
   }
 

@@ -180,6 +180,62 @@ function createFakeWebGL2Canvas() {
   return { canvas, gl, loseContext, restoreContext, getDrawCalls: () => drawCalls };
 }
 
+describe('GLRenderer display gamut', () => {
+  it('keeps a read-only sRGB buffer usable during probing and switching', () => {
+    const { canvas, gl } = createFakeWebGL2Canvas();
+    Object.defineProperty(gl, 'drawingBufferColorSpace', { value: 'srgb' });
+    const renderer = new GLRenderer(canvas);
+    expect(renderer.supportsP3()).toBe(false);
+    expect(renderer.setDisplaySpace('display-p3')).toBe('srgb');
+    renderer.destroy();
+  });
+
+  it('keeps shader output matched to P3 if a return to sRGB is rejected', () => {
+    const { canvas, gl } = createFakeWebGL2Canvas();
+    let actual = 'srgb';
+    Object.defineProperty(gl, 'drawingBufferColorSpace', {
+      get: () => actual,
+      set: (value: string) => {
+        if (value === 'srgb') throw new TypeError('immutable after opting into P3');
+        actual = value;
+      },
+    });
+    const renderer = new GLRenderer(canvas);
+    expect(renderer.supportsP3()).toBe(true);
+    expect(renderer.setDisplaySpace('srgb')).toBe('display-p3');
+    expect(renderer.displaySpace).toBe(actual);
+    renderer.destroy();
+  });
+
+  it('restores a writable buffer after probing and observes silent rejection', () => {
+    const { canvas, gl } = createFakeWebGL2Canvas();
+    let actual = 'srgb';
+    let ignore = false;
+    Object.defineProperty(gl, 'drawingBufferColorSpace', {
+      get: () => actual,
+      set: (value: string) => { if (!ignore) actual = value; },
+    });
+    const renderer = new GLRenderer(canvas);
+    expect(renderer.supportsP3()).toBe(true);
+    expect(actual).toBe('srgb');
+    expect(renderer.setDisplaySpace('display-p3')).toBe('display-p3');
+    expect(renderer.setDisplaySpace('srgb')).toBe('srgb');
+    ignore = true;
+    expect(renderer.supportsP3()).toBe(false);
+    expect(renderer.setDisplaySpace('display-p3')).toBe('srgb');
+    renderer.destroy();
+  });
+
+  it('does not create a fake colour space property on a legacy context', () => {
+    const { canvas, gl } = createFakeWebGL2Canvas();
+    const renderer = new GLRenderer(canvas);
+    expect(renderer.supportsP3()).toBe(false);
+    expect(renderer.setDisplaySpace('display-p3')).toBe('srgb');
+    expect('drawingBufferColorSpace' in gl).toBe(false);
+    renderer.destroy();
+  });
+});
+
 describe('GLRenderer context loss recovery', () => {
   it('rebuilds program, VAO, textures, and uniform locations on webglcontextrestored without GL errors', () => {
     const mock = createFakeWebGL2Canvas();
