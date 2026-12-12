@@ -344,4 +344,93 @@ describe('sidecar', () => {
     expect(encoded.snapshots).toContainEqual(opaqueSnapshot);
     expect(activatePhotoVariant(restored, 'branch')?.adjustments.exposure).toBe(1);
   });
+
+  it('leaves frozen recipes intact when saving an unrelated exposure edit', () => {
+    const lut = { id: 'org.example.print', version: '2.0.0' };
+    const frozen = {
+      processVersion: 2, adjustments: {
+        lookLut: { ...lut, strength: 0 }, local: [{ kind: 'future-mask', weights: [1, 3] }],
+      },
+      packs: { lut, custom: { id: 'org.example.grain', version: '1.0.0' } },
+      retouch: [{ kind: 'future-tool', settings: [1, 2] }],
+      geometry: { futureCrop: 0.3 }, state: 'processed',
+    };
+    const inactive = { id: 'dark', name: 'Dark', recipe: frozen, tag: 7 };
+    const snapshot = { id: 'proof', name: 'Proof', variantId: 'edit', createdAt: '2026-12-10T00:00:00Z', recipe: frozen };
+    const photo = decodeSidecar(structuredClone({
+      activeVariantId: 'edit', variants: [{ id: 'edit', recipe: {} }, inactive], snapshots: [snapshot],
+    }));
+    photo.adjustments = { ...photo.adjustments, exposure: 0.75 };
+    const saved = JSON.parse(JSON.stringify(encodeSidecar(photo)));
+    expect(saved.variants[0].recipe.adjustments.exposure).toBe(0.75);
+    expect(saved.variants[1]).toEqual(inactive);
+    expect(saved.snapshots).toEqual([snapshot]);
+  });
+
+  it('keeps file identity, nested documents and LUT payloads out of saved recipes', () => {
+    const lut = { id: 'org.example.print', version: '2.0.0' };
+    const lookLut = { ...lut, strength: 37 };
+    const recipe = {
+      processVersion: 2, source: { path: 'obsolete.ARW' }, _spkRevision: 'other',
+      activeVariantId: 'nested', variants: [], snapshots: [],
+      adjustments: { lookLut: { ...lookLut, rgb: [1, 2, 3] } },
+      packs: { lut: { ...lut, path: 'not-a-pin.cube' } },
+    };
+    const photo = decodeSidecar({
+      variants: [{ id: 'work', recipe: {} }, { id: 'other', recipe }],
+      snapshots: [{ id: 'saved', variantId: 'work', createdAt: '2026-12-10T00:00:00Z', recipe }],
+    });
+    const saved = JSON.parse(JSON.stringify(encodeSidecar(photo)));
+    for (const row of [saved.variants[1], saved.snapshots[0]]) {
+      expect(row.recipe).toEqual({ processVersion: 2, adjustments: { lookLut }, packs: { lut } });
+    }
+    expect(recipe.adjustments.lookLut.rgb).toEqual([1, 2, 3]);
+  });
+
+  it('does not normalize a future or invalid process in an inactive copy or snapshot', () => {
+    for (const processVersion of [99, '2', null]) {
+      const recipe = { processVersion, adjustments: { exposure: 12, local: [{ kind: 'new' }] } };
+      const photo = decodeSidecar({
+        variants: [{ id: 'edit', recipe: {} }, { id: 'other', recipe }],
+        snapshots: [{ id: 'proof', variantId: 'edit', createdAt: '2026-12-10T00:00:00Z', recipe }],
+      });
+      const saved = encodeSidecar(photo);
+      expect(saved.variants).toMatchObject([{ id: 'edit' }, { id: 'other', recipe }]);
+      const reopened = decodeSidecar(saved);
+      expect(canSaveSidecar(activatePhotoVariant(reopened, 'other')!)).toBe(false);
+      expect(canSaveSidecar(restorePhotoSnapshot(reopened, 'proof')!)).toBe(false);
+    }
+  });
+
+  it('preserves opaque and duplicate row positions when appending a snapshot and a copy', () => {
+    const opaque = { id: 'copy', recipe: false };
+    const duplicate = { id: 'copy', recipe: { opaque: 1 } };
+    const snapshot = { id: 'proof', name: 'Proof', variantId: 'copy', createdAt: '2026-12-10T00:00:00Z', recipe: {} };
+    const rows = [null, snapshot, { ...snapshot, note: 'duplicate' }];
+    const photo = decodeSidecar({
+      variants: [opaque, { id: 'copy', recipe: {} }, null, duplicate], snapshots: structuredClone(rows),
+    });
+    const withSnapshot = capturePhotoSnapshot(photo, 'later', 'Later', '2026-12-11T00:00:00Z');
+    const saved = encodeSidecar(copyPhotoVariant(withSnapshot, 'next', 'Next'));
+    expect(saved.variants).toMatchObject([opaque, { id: 'copy' }, null, duplicate, { id: 'next' }]);
+    expect(saved.snapshots).toMatchObject([...rows, { id: 'later' }]);
+    expect(decodeSidecar(saved).document?.snapshots.map((s) => s.id)).toEqual(['proof', 'later']);
+  });
+
+  it('stores new edits when leaving a loaded copy and restoring a frozen snapshot', () => {
+    const snapshot = { id: 'proof', name: 'Proof', variantId: 'b', createdAt: '2026-12-10T00:00:00Z',
+      recipe: { adjustments: { exposure: -0.5 } } };
+    const photo = decodeSidecar({
+      variants: [{ id: 'a', recipe: {} }, { id: 'b', recipe: {} }], snapshots: [snapshot],
+    });
+    photo.adjustments = { ...photo.adjustments, exposure: 1 };
+    const restored = restorePhotoSnapshot(photo, 'proof')!;
+    const next = activatePhotoVariant(restored, 'a')!;
+    const saved = encodeSidecar(next);
+    expect(saved.variants).toMatchObject([
+      { id: 'a', recipe: { adjustments: { exposure: 1 } } },
+      { id: 'b', recipe: { adjustments: { exposure: -0.5 } } },
+    ]);
+    expect(saved.snapshots).toEqual([snapshot]);
+  });
 });
