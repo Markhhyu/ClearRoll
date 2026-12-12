@@ -34,7 +34,14 @@ pub(super) fn run(
     let prepared = task.prepare(raw, edit)?;
     let hello = task.host.hello();
     let params = prepared.params;
-    let development = prepared.request;
+    let mut development = prepared.request;
+    if di {
+        // Cineon exports the film negative, including during the preflight.
+        development
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("look_lut");
+    }
     let mut request = development.clone();
     let pair = request["pair"].clone();
     let pair_paths: Vec<PathBuf> = ["left", "right"]
@@ -75,7 +82,8 @@ pub(super) fn run(
         )?
     };
     let watermark = &recipe["watermark"];
-    if !di && !exr
+    if !di
+        && !exr
         && watermark["text"]
             .as_str()
             .is_some_and(|text| !text.is_empty())
