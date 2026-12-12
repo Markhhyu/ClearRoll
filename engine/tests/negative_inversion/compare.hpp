@@ -42,7 +42,8 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
     const auto& patches = input.at("patches").items();
     require(!patches.empty() && patches.size() <= 4096, "expected 1..4096 paired patches");
     const auto base = triple(input.at("base"), true);
-    const bool calibrated = images && input.at("flat_field").as_bool();
+    const bool flat = images && input.at("flat_field").as_bool();
+    const bool calibrated = flat || (images && input.has("opaque_rect"));
     Vec response;
     size_t rows, cols;
     require(json_to_mat(input.at("response"), response, rows, cols)
@@ -62,7 +63,7 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
             // Relative transmission has already been normalised to the border.
             // Its values are ratios, not raw codes subject to saturation at 1.
             const auto& ratio = patch.at("relative_transmission").items();
-            require(ratio.size() == 3, "missing flat-field measurement");
+            require(ratio.size() == 3, "missing relative transmission");
             Triple signal{ratio[0].as_double(), ratio[1].as_double(), ratio[2].as_double()};
             dyes.push_back(invert(sensor, film, signal, {1., 1., 1.}));
         } else {
@@ -109,7 +110,15 @@ inline Json compare(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
         report.set("check_base_sampling", input.at("check_base_sampling"));
         report.set("check_base_relative", input.at("check_base_relative"));
     }
-    if (calibrated) report.set("flat_field", Json(true));
+    if (flat) report.set("flat_field", Json(true));
+    if (images && input.has("opaque_rect")) {
+        report.set("opaque_rect", input.at("opaque_rect"));
+        report.set("opaque_offset", input.at("opaque_offset"));
+    }
+    if (flat && input.has("flat_opaque_rect")) {
+        report.set("flat_opaque_rect", input.at("flat_opaque_rect"));
+        report.set("flat_opaque_offset", input.at("flat_opaque_offset"));
+    }
     report.set("source", Json(source));
     report.set("film", Json(film.info.stock));
     report.set("paper", Json(p.params.print.info.stock));
