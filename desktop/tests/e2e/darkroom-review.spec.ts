@@ -1,3 +1,4 @@
+/// <reference lib="es2025.float16" />
 import { expect, test } from '@playwright/test';
 import type { GpuCanvasContextLike } from '../../src/canvas/webgpuTypes';
 
@@ -119,9 +120,13 @@ gpuTest('WebGPU J warnings follow the packed HDR ceiling and keep SDR endpoints'
       throw new Error('Missing extended WebGPU canvas');
     }
     const context = canvas.getContext('webgpu') as GpuCanvasContextLike | null;
-    const device = context?.getConfiguration?.()?.device;
-    if (!device) throw new Error('Missing configured WebGPU device');
-    const { GPU_TEXTURE_USAGE } = await load('/src/canvas/webgpuTypes.ts');
+    const config = context?.getConfiguration?.();
+    if (!context || config?.format !== 'rgba16float') throw new Error('Missing HDR float canvas');
+    const { device } = config;
+    const { GPU_TEXTURE_USAGE, GPU_BUFFER_USAGE, GPU_MAP_MODE } = await load('/src/canvas/webgpuTypes.ts');
+    // Read the float swapchain itself. A headless 2D canvas can return black
+    // when importing an extended-range WebGPU frame on Linux.
+    context.configure({ ...config, usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.COPY_SRC });
     const size = { width: 8, height: 1 };
     const texture = device.createTexture({
       size, format: 'rgba16uint', usage: GPU_TEXTURE_USAGE.COPY_DST | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
@@ -136,21 +141,29 @@ gpuTest('WebGPU J warnings follow the packed HDR ceiling and keep SDR endpoints'
       1, 1, 1, 65535, 65535, 65535, 65535, 65535,
     ]);
     device.queue.writeTexture({ texture }, codes, { bytesPerRow: 64 }, { ...size, depthOrArrayLayers: 1 });
-    const ctx = new OffscreenCanvas(8, 1).getContext('2d')!;
-    const sample = (extended: boolean, clippingWarnings: boolean) => {
+    const buffer = device.createBuffer({ size: 256, usage: GPU_BUFFER_USAGE.COPY_DST | GPU_BUFFER_USAGE.MAP_READ });
+    const sample = async (extended: boolean, clippingWarnings: boolean) => {
       const ok = renderer.drawLinearPreview({
         viewport: size, outSize: size, sourceSize: size, offset: { x: 0, y: 0 },
         display: GEOMETRY_DEFAULT, editingCrop: null, compare: 0, split: 0.5,
         surround: 0, adjustments: ADJUSTMENTS_DEFAULT, clippingWarnings,
       }, { texture, display: 'srgb', extended, encode() {} }, ADJUSTMENTS_DEFAULT, GEOMETRY_DEFAULT);
       if (!ok) throw new Error('Draft refused');
-      ctx.drawImage(canvas, 0, 0);
-      const bytes = ctx.getImageData(0, 0, 8, 1).data;
-      return Array.from({ length: 8 }, (_, i) => Array.from(bytes.slice(4 * i, 4 * i + 3)));
+      const encoder = device.createCommandEncoder();
+      encoder.copyTextureToBuffer({ texture: context.getCurrentTexture() }, { buffer, bytesPerRow: 256 },
+        { ...size, depthOrArrayLayers: 1 });
+      device.queue.submit([encoder.finish()]);
+      await buffer.mapAsync(GPU_MAP_MODE.READ);
+      const pixels = new Float16Array(buffer.getMappedRange());
+      const rgb = Array.from({ length: size.width }, (_, i) =>
+        [0, 1, 2].map((channel) => Math.round(Math.min(1, pixels[4 * i + channel]!) * 255)));
+      buffer.unmap();
+      return rgb;
     };
     try {
-      return { plain: sample(true, false), hdr: sample(true, true), sdr: sample(false, true) };
+      return { plain: await sample(true, false), hdr: await sample(true, true), sdr: await sample(false, true) };
     } finally {
+      buffer.destroy();
       texture.destroy();
       renderer.destroy();
     }
