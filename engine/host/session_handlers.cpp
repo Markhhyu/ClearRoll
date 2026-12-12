@@ -16,12 +16,23 @@
 #include "camera_profile.hpp"
 #include "decode_wire.hpp"
 #include "host_context.hpp"
+#include "optical_dodge_burn.hpp"
 #include "platform.hpp"
 #include "retouch_handlers.hpp"
 #include "rpc_common.hpp"
 #include "white_balance.hpp"
 
 namespace spkhost::app {
+
+void remember_preview_long_edge(Session& session, const Json& params) {
+    const uint32_t edge = spkhost::preview_long_edge_of(params);
+    if (edge > 0) session.preview_long_edge = edge;
+}
+
+void clear_print_exposure_maps(Session& session) {
+    session.print_exposure_map_key = {};
+    session.print_exposure_map_active = {};
+}
 
 std::string iso_datetime(const std::string& exif) {
     // "YYYY:MM:DD HH:MM:SS" -> "YYYY-MM-DDTHH:MM:SS"
@@ -444,6 +455,33 @@ Json decode_options_wire(const DecodeOptions& options) {
     result.set("half_size", Json(options.half_size));
     result.set("lens_correction", Json(options.lens_correction));
     result.set("input_color_space_override", str(options.input_color_space_override));
+    // A private proof/export session must inherit the same calibration as the editor.
+    if (options.color_calibration != "decoder")
+        result.set("color_calibration", str(options.color_calibration));
+    if (options.camera_profile_requested) {
+        Json profile = Json::object();
+        profile.set("source", str(options.camera_profile_embedded ? "embedded" : "file"));
+        if (!options.camera_profile_embedded) profile.set("path", str(options.camera_profile_path));
+        result.set("camera_profile", std::move(profile));
+    }
+    if (options.apply_lens_opcodes) result.set("lens_opcodes", str("apply"));
+    if (options.lens_selection) {
+        const auto& selection = *options.lens_selection;
+        Json lens = Json::object();
+        lens.set("lens", str(selection.lens));
+        if (!selection.camera.empty()) lens.set("camera", str(selection.camera));
+        if (selection.focal_mm) lens.set("focal_mm", number(*selection.focal_mm));
+        if (selection.aperture) lens.set("aperture", number(*selection.aperture));
+        result.set("lens_selection", std::move(lens));
+    }
+    const auto& effects = options.lens_effects;
+    if (!effects.distortion || !effects.tca || !effects.vignetting) {
+        Json fields = Json::object();
+        fields.set("distortion", Json(effects.distortion));
+        fields.set("tca", Json(effects.tca));
+        fields.set("vignetting", Json(effects.vignetting));
+        result.set("lens_effects", std::move(fields));
+    }
     if (options.temperature_k) {
         Json wb = Json::object();
         wb.set("mode", str("custom"));
@@ -1150,6 +1188,7 @@ Json m_open(HostContext& host, const Request& q) {
     s->raw_metadata = std::move(d.frame.raw_metadata);
     s->decode = effective_options;
     s->output_space = output_space_of(opened.at("params"));
+    remember_preview_long_edge(*s, opened.at("params"));
     if (staged.bayer) {
         s->bayer_process_version = process_version;
         s->bayer_cfa = staged.bayer->cfa;
@@ -1240,6 +1279,9 @@ Json m_pair(HostContext& host, const Request& q, bool updating, bool parent_runn
         if(!updating){s->id="s"+std::to_string(host.next_session++);host.sessions[s->id]=s;}
     }
     if(old)spk_session_release(old);
+    // WP-3E: a new engine session has no grids; drop the host's cache so the
+    // next print re-injects instead of trusting a key the engine forgot.
+    clear_print_exposure_maps(*s);
     s->path=path;s->width=decoded.frame.width;s->height=decoded.frame.height;s->metadata=decoded.probe.metadata;s->raw_metadata.reset();
     // Canonical source signature includes the actual applied readings now, so
     // receiving these computed fields back from the UI does not redevelop grain.
@@ -1247,7 +1289,7 @@ Json m_pair(HostContext& host, const Request& q, bool updating, bool parent_runn
         const char* side=i?"right":"left";auto hole=recipe.at(side);
         hole.set("meteredEV",number(*metered[i]));hole.set("meteredFor",str(description.meter_keys[i]));recipe.set(side,std::move(hole));
     }
-    s->output_space=output_space_of(opened.at("params"));s->pair=recipe;s->pair_signature=PairSource::signature(recipe,params);s->pair_info=pair_info(description,metered);
+    s->output_space=output_space_of(opened.at("params"));remember_preview_long_edge(*s, opened.at("params"));s->pair=recipe;s->pair_signature=PairSource::signature(recipe,params);s->pair_info=pair_info(description,metered);
     s->pair_raw_metadata=description.raw_metadata;s->pair_gains=description.gains;
     Json r=open_reply(*s,decoded,opened,open_ms);r.set("kind",str("pair"));r.set("pair_info",s->pair_info);return r;
 }
@@ -1332,6 +1374,7 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
         const spk_status st = spk_get_params(s->handle, &current);
         if (st != SPK_OK) host.engine_fail(st, "get_params");
         Json params = take_json(current);
+        remember_preview_long_edge(*s, params);
         Json opened = Json::object();
         opened.set("params", std::move(params));
         Json det = Json::object();
@@ -1394,6 +1437,8 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
         s->handle = handle;
     }
     spk_session_release(old);
+    // WP-3E: the replaced engine session holds no optical grids.
+    clear_print_exposure_maps(*s);
     const bool same_appearance =
         (!s->bayer_process_version || *s->bayer_process_version == process_version) &&
         s->decoded_file_revision == staged.file_revision &&
@@ -1416,6 +1461,7 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
     s->raw_metadata = std::move(d.frame.raw_metadata);
     s->decode = options;
     s->output_space = output_space_of(opened.at("params"));
+    remember_preview_long_edge(*s, opened.at("params"));
     s->decoded_file_revision = std::move(staged.file_revision);
     s->bayer_process_version.reset();
     if (staged.bayer) {
@@ -1487,6 +1533,7 @@ Json m_set_params(HostContext& host, const Request& q) {
     if (st != SPK_OK) { if (reply) spk_string_free(reply); host.engine_fail(st, "set_params"); }
     Json out = take_json(reply);
     s->output_space = output_space_of(out.at("params"));
+    remember_preview_long_edge(*s, out.at("params"));
     Json r = Json::object();
     r.set("params", out.at("params"));
     if (out.has("invalidated")) r.set("invalidated", out.at("invalidated"));
@@ -1540,6 +1587,7 @@ void apply_snapshot(HostContext& host, const std::shared_ptr<Session>& s, const 
     auto st = spk_get_params(s->handle, &reply);
     if (st != SPK_OK) { if (reply) spk_string_free(reply); host.engine_fail(st, "read frame snapshot"); }
     const Json current = take_json(reply);
+    remember_preview_long_edge(*s, current);
     Json delta = Json::object();
     // A frozen full snapshot is common during export. Resending unchanged
     // stock keys would rebuild the film and regenerate stochastic grain.

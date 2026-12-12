@@ -75,7 +75,7 @@ import { applyPagePatch, PAGES_INITIAL, type PagePatch, type PagesState } from '
 import { createGeometryActions, type GeometryActions } from './geometry';
 import { createPairController, type PairController } from './pairController';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
-import { createMaskActions, MASK_INITIAL, type MaskState } from './masks';
+import { createMaskActions, hasDrawableMask, MASK_INITIAL, type MaskState } from './masks';
 import { createSidecarPersistence, sidecarContent } from './sidecarPersistence';
 import { createSessionRuntime, effectiveNoFilm, profileRefKey, profileRefs, type PrintOptions, type RenderSyncState } from './sessionRuntime';
 export { effectiveNoFilm };
@@ -254,7 +254,7 @@ const {
 });
 export { refreshLatitude, placementReady, currentPlacementWindow, resetScenePlacement, placeScene };
 
-const { editShapeMask, editBrushMask, clearMaskEditing } = createMaskActions({
+const { editShapeMask, editBrushMask, clearMaskEditing, setDodgeBrushErase } = createMaskActions({
   get,
   set: (patch) => {
     const leavingRetouch = !!(patch.shapeMaskId || patch.brushMaskId) && get().retouchActive;
@@ -265,7 +265,7 @@ const { editShapeMask, editBrushMask, clearMaskEditing } = createMaskActions({
   },
   selectTool: () => setTool('select'),
 });
-export { editShapeMask, editBrushMask };
+export { editShapeMask, editBrushMask, setDodgeBrushErase };
 
 export function selectLocalMask(id: string | null) {
   set({ selectedMaskId: id });
@@ -273,7 +273,7 @@ export function selectLocalMask(id: string | null) {
 
 export function toggleMaskOverlay() {
   const s = get();
-  if (s.hello?.methods?.includes('mask_preview') && s.sidecar.adjustments.local?.length)
+  if (s.hello?.methods?.includes('mask_preview') && hasDrawableMask(s.sidecar.adjustments))
     set({ maskOverlay: !s.maskOverlay });
 }
 
@@ -286,7 +286,7 @@ export function setMaskOverlayMode(mode: MaskState['maskOverlayMode']) {
 // no local masks.
 export function setMaskOverlay(enabled: boolean) {
   const s = get();
-  if (!s.hello?.methods?.includes('mask_preview') || !s.sidecar.adjustments.local?.length) {
+  if (!s.hello?.methods?.includes('mask_preview') || !hasDrawableMask(s.sidecar.adjustments)) {
     if (enabled) set({ maskOverlay: false });
     return;
   }

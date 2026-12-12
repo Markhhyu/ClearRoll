@@ -389,6 +389,74 @@ prepared, the host reports the mask error. Unsupported or malformed version
 values return `bad_request` before opening a source, changing a session, or
 queueing a file export. `schemaVersion` continues to identify the sidecar format.
 
+#### Optical dodge/burn (`optical_dodge_burn`, 2026-12-12, WP-3E)
+
+`hello.view_options` includes `"optical_dodge_burn"` when the host can modulate
+the paper exposure locally before the paper's H&D curve. A client must check it
+before promising the control; an older host hides it and keeps the sidecar field.
+
+`adjustments.opticalDodgeBurn` is an array of at most 16 layers. Each layer uses
+the WP-3C mask record (`kind: "linear" | "radial" | "subject" | "brush"`,
+`enabled`, `invert`, `x0/y0/x1/y1`, `cx/cy/radius/radiusY/angle`, `feather`,
+`strokes`, `components`) plus one optical-only field:
+
+| field | meaning |
+| --- | --- |
+| `ev` | net paper exposure change over the mask, in stops, `-4..+4`; negative dodges, positive burns; missing/0 contributes nothing. A non-number or non-finite value is a `bad_request`; a finite value outside the range is clamped. |
+
+The grade-only fields (`opacity`, `grayscale`, `contrast`, `saturation`,
+`temperature`, `tint`, `highlights`, `shadows`, the luma/hue windows and
+`clarity`) are **not read** for this array even when present: at this stage the
+pixels are `log10(paper exposure)` and have no displayed luma or hue a window
+could gate on. `mask_preview` does not take this array; the canvas `O` overlay
+sends the same shape as one `localAdjustments` layer instead.
+
+The host rasterises `dEV = clamp(sum(ev_i * w_i), -4, +4)` into one float32 grid
+in the **visible frame** (crop, rotation, pair layout and flips already applied)
+and the engine samples it with the inverse view geometry between the paper
+exposure and the paper curves. `w_i` is the same coverage the local grade and
+the overlay use (linear/radial/brush subject/refinement strokes/components,
+`feather`, `invert`), so one shape never means two weights. `subject` layers
+reuse the session's cached segmentation source and matte; if an active subject
+layer has no matte the render fails with `engine_error` ("subject mask is
+unavailable") instead of silently dropping the dodge or covering the whole frame.
+
+Grid density follows the tier's print, not the requested display size, and is
+capped at 4096 on the long edge: `live` uses `io.preview_long_edge`, `preview`
+3400, `full` the frame's own long edge (and never more samples than the visible
+frame has pixels). `render_view` and `render_linear_print` report what happened
+in an additive `optical_dodge_burn: {active, width, height, bytes, uploaded,
+ms}` object, and `timings_ms.optical_dodge_burn` carries the host rasterisation
+milliseconds (`0` on a cache hit). `export_frame`/`render_proof` return the same
+object. The engine keeps one grid per tier; `memory_report.persistent.print_exposure_map_bytes`
+reports its device bytes.
+
+Process version 1 **does not parse or inject** this field: its pixels stay
+byte-identical to the same recipe without dodge/burn. `no_film` and half-frame
+pair renders do not inject either (a pair is a `bad_request` when a layer set is
+present). Cineon/DI exports reject an active layer set with `bad_request`: a DI
+has no paper curve. Legacy `render`/`reprint`, `preview_stock_lut` and
+`export_di` refuse while a tier's map is active (`bad_request`/`SPK_ERR_USER`):
+they have no view geometry (or no paper curve) to apply it. `render_source`
+returns the decoded negative before the paper curve, so it cannot show the
+effect: while any tier's map is active it is refused (`engine_error`) instead
+of silently returning a source the print cannot reflect. A catalogued minilab
+pair falls back to the physical
+enlarger chain while a map is active: the qualified 3D table is a fixed look
+and cannot represent a pre-curve local exposure. **This is a user-visible
+cost**: the table is replaced for the whole frame, so the unmasked picture
+changes print model too, not only inside the mask. Measured on the default
+`kodak_portra_400` + `kodak_portra_endura` pair (96×64 live, PV2, RTX 4070),
+the 16-bit code difference against the no-map render, three-channel max |Δ|,
+is mean ≈ 2793, p50 ≈ 2044, p99 ≈ 8572, max ≈ 8963; it is the
+table-versus-physical-model difference, not the dodge's EV. Clearing the field
+returns to the table byte for byte. A client that offers this control on a
+catalogued pair should say so, and a two-print A/B must keep both prints on one
+chain (a non-catalogued pair, or `SPK_V2_REFERENCE_OPTICAL=1` for both).
+A tier's grid is content-hashed: re-sending an identical grid keeps the cached
+print (and its grain), while a changed grid invalidates only that tier's print,
+not the negative.
+
 #### Linear print for interactive grading
 
 `render_linear_print` returns the live-tier PV2 print immediately after print

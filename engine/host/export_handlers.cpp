@@ -142,6 +142,8 @@ struct ExportRendered {
     spk::view::Result v;
     bool gpu_local = false;
     LocalPassTiming pre_local;
+    // WP-3E: what this export injected into the print for optical dodge/burn.
+    OpticalPrintExposureReport optical;
     OutputTransform local_transform;
     std::string mask_key;
     std::vector<float> subject_source_rgb;
@@ -443,8 +445,10 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
     auto timings = view_timings(v, ms_since(job.started));
     note_local_timings(timings, export_local);
     timings.set("encode_write", number(ms_since(encode_start)));
+    timings.set("optical_dodge_burn", number(job.optical.ms));
     if (job.private_session) timings.set("source", std::move(job.open_timings));
     r.set("timings_ms", std::move(timings)); r.set("print_cached", Json(v.print_cached));
+    r.set("optical_dodge_burn", optical_print_exposure_json(job.optical));
     if (prep.has_generation) r.set("generation", prep.generation);
     r.set("exif_copied", Json(true));
     if (prep.req.linear_output) r.set("encoding", str("linear"));
@@ -569,6 +573,10 @@ void render_export_view(HostContext& host, const std::shared_ptr<Session>& s, co
             };
         }
     }
+    // WP-3E: inject the print-side optical dodge/burn map before the print.
+    // A Cineon/DI export rejects an active layer set here (no paper curve), and
+    // a PV1 export is a structural no-op, exactly as in render_view.
+    sync_optical_print_exposure(host, *s, req, subject_layout, &rendered.optical);
     host.check_cancelled();
     std::string error;
     if (!spk::view::render(s->handle, req, rendered.v, error)) {
@@ -725,6 +733,7 @@ Json m_export_frame(HostContext& host, const Request& q, std::vector<uint8_t>* p
         r.set("color_space", str(proof_request.target_space)); r.set("bit_depth", number(proof_request.proof_bit_depth
             ? proof_request.proof_bit_depth : (proof_request.rgba16 ? 16 : 8)));
         r.set("compression_simulated", Json(false)); r.set("print_cached", Json(v.print_cached));
+        r.set("optical_dodge_burn", optical_print_exposure_json(rendered.optical));
         if (rendered.prep.cineon) r.set("encoding", str("cineon"));
         if (proof_request.linear_output) r.set("encoding", str("linear"));
         r.set("generation", q.params.at("generation"));
@@ -1036,6 +1045,7 @@ ExportRendered pipeline_gpu_export(HostContext& host, ExportStage2Item& item) {
     s->metadata = decoded_ref.probe.metadata;
     s->raw_metadata = std::move(decoded_ref.frame.raw_metadata);
     s->output_space = output_space_of(opened.at("params"));
+    remember_preview_long_edge(*s, opened.at("params"));
     {
         std::lock_guard<std::mutex> lock(host.sessions_mutex);
         s->id = "s" + std::to_string(host.next_session++);

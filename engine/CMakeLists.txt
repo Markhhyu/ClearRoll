@@ -217,7 +217,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_sep_fir_h_tiled spk_sep_fir_v_tiled spk_iir_h_tiled
             spk_lincomb3 spk_log10_guarded spk_exp10 spk_curves
             spk_couplers_correction spk_couplers_langmuir spk_couplers_receiver_sub spk_spectral_epilogue
-            spk_print_exposure spk_cam16ucs_compress
+            spk_print_exposure spk_optical_dodge_burn spk_cam16ucs_compress
             spk_cctf_encode_matrix spk_to_rgba16
             spk_view_grade spk_view_grade_float spk_view_grade_di spk_view_geometry spk_view_pack spk_view_cam16 spk_view_pair spk_view_local_adjust
             spk_view_grade_linear spk_view_geometry_linear spk_view_local_linear spk_clarity_grid
@@ -590,6 +590,42 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                 add_test(NAME spk_vulkan_color_balance_1_0
                     COMMAND spk_vulkan_color_balance "${vulkan_resource_dir}")
                 set_tests_properties(spk_vulkan_color_balance_1_0 PROPERTIES ENVIRONMENT "SPEKTRAFILM_VULKAN_API=1.0")
+                # WP-3E: the optical dodge/burn gate. Its source is
+                # `tests/gpu_vulkan_dodge_burn.cpp` (the design's name for it),
+                # and the registered test names carry the `optical_` prefix
+                # because the frozen verify command filters on
+                # `ctest -R optical_dodge_burn`. Pointwise kernel, one 1-D grid:
+                # the Vulkan 1.0 tier must behave identically.
+                add_executable(spk_vulkan_optical_dodge_burn tests/gpu_vulkan_dodge_burn.cpp)
+                target_include_directories(spk_vulkan_optical_dodge_burn PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+                target_link_libraries(spk_vulkan_optical_dodge_burn PRIVATE spektralab_engine)
+                add_dependencies(spk_vulkan_optical_dodge_burn spektralab_vulkan_resources)
+                add_test(NAME spk_vulkan_optical_dodge_burn
+                    COMMAND spk_vulkan_optical_dodge_burn "${vulkan_resource_dir}")
+                add_test(NAME spk_vulkan_optical_dodge_burn_1_0
+                    COMMAND spk_vulkan_optical_dodge_burn "${vulkan_resource_dir}")
+                set_tests_properties(spk_vulkan_optical_dodge_burn_1_0 PROPERTIES ENVIRONMENT "SPEKTRAFILM_VULKAN_API=1.0")
+                # WP-3E: the 4096-long-edge hard-edge stress (the harness
+                # `tests/gpu_vulkan_dodge_burn_edgestress.cpp`). It is not in
+                # the probe loop because its executable and test names differ
+                # from the source's; it takes the same resource directory and
+                # links the same archive as the gate above. Both API tiers: the
+                # sampled edge width is a property of the kernel, not of the
+                # loader.
+                add_executable(spk_vulkan_optical_dodge_burn_edgestress
+                    tests/gpu_vulkan_dodge_burn_edgestress.cpp)
+                target_include_directories(spk_vulkan_optical_dodge_burn_edgestress PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+                target_link_libraries(spk_vulkan_optical_dodge_burn_edgestress PRIVATE spektralab_engine)
+                add_dependencies(spk_vulkan_optical_dodge_burn_edgestress spektralab_vulkan_resources)
+                add_test(NAME spk_vulkan_optical_dodge_burn_edgestress
+                    COMMAND spk_vulkan_optical_dodge_burn_edgestress "${vulkan_resource_dir}")
+                add_test(NAME spk_vulkan_optical_dodge_burn_edgestress_1_0
+                    COMMAND spk_vulkan_optical_dodge_burn_edgestress "${vulkan_resource_dir}")
+                set_tests_properties(spk_vulkan_optical_dodge_burn_edgestress_1_0 PROPERTIES ENVIRONMENT "SPEKTRAFILM_VULKAN_API=1.0")
 
 
             add_executable(spk_imprint_raster tests/imprint_raster.cpp)

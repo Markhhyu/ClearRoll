@@ -257,7 +257,11 @@ Json m_hello(const Request&) {
     r.set("methods", std::move(methods));
     Json view_formats = Json::array(); view_formats.push(str("rgba8")); view_formats.push(str("rgba16"));
     r.set("view_formats", std::move(view_formats));
+    // WP-3E: `optical_dodge_burn` advertises the print-side EV map on
+    // render_view / render_linear_print / export_frame / render_proof. Absent
+    // on an older host, the desktop hides the control and keeps the sidecar.
     Json view_options = Json::array(); view_options.push(str("no_film")); view_options.push(str("export_intent"));
+    view_options.push(str("optical_dodge_burn"));
     r.set("view_options", std::move(view_options));
     Json frame_options = Json::array(); frame_options.push(str("no-film"));
     frame_options.push(str("instant-card"));
@@ -330,6 +334,15 @@ Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
     Running running(g, s->id, optional_string(q.params, "progress_id"));
     ensure_bayer_process_version(g, s, req.process_version);
     apply_snapshot(g, s, q.params, req.no_film);
+    // WP-3E: the live print is the PV2 interaction path the WebGPU viewport
+    // grades; the optical map still belongs to the print, so inject it here
+    // before the engine renders.
+    const Json* explicit_source_geometry =
+        q.params.has("source_geometry") ? &q.params.at("source_geometry") : nullptr;
+    const SubjectFrameLayout optical_layout =
+        resolve_subject_frame_layout(*s, req, explicit_source_geometry);
+    OpticalPrintExposureReport optical;
+    sync_optical_print_exposure(g, *s, req, optical_layout, &optical);
     g.check_cancelled();
     spk::view::Result view;
     std::string error;
@@ -355,6 +368,7 @@ Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
     result.set("print_cached", Json(view.print_cached));
     result.set("process_version", number(int(req.process_version)));
     result.set("generation", q.params.at("generation"));
+    result.set("optical_dodge_burn", optical_print_exposure_json(optical));
     return result;
 }
 
@@ -572,6 +586,10 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     // Check cancellation after subject segmentation so a cancel that arrived
     // during BiRefNet/ISNet aborts immediately before starting Vulkan render.
     g.check_cancelled();
+    // WP-3E: rasterise/inject the print-side optical map after the frame's
+    // parameters and subject source are in place, before the print runs.
+    OpticalPrintExposureReport optical;
+    sync_optical_print_exposure(g, *s, req, subject_layout, &optical);
     if (prewritten_shm && (local_layers.empty() || gpu_local)) {
         req.pixel_sink = [](void* ctx, size_t bytes, size_t padded_bytes) -> uint8_t* {
             return static_cast<spkhost::ShmSlotGuard*>(ctx)->reserve(bytes, padded_bytes);
@@ -621,6 +639,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     }
     Json timings = view_timings(v, ms_since(started));
     timings.set("render", number(render_ms));
+    timings.set("optical_dodge_burn", number(optical.ms));
     const auto trace_id = optional_string(q.params, "trace_id", "");
     if (!trace_id.empty() && trace_id.size() <= 64) {
         r.set("trace_id", str(trace_id));
@@ -634,6 +653,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     }
     note_local_timings(timings, local);
     r.set("timings_ms", std::move(timings));
+    r.set("optical_dodge_burn", optical_print_exposure_json(optical));
     return r;
 }
 

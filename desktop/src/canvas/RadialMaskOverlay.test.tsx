@@ -2,7 +2,12 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createLocalAdjustment, type LocalAdjustment } from '@shared/localAdjust';
+import {
+  createDodgeBurnLayer,
+  createLocalAdjustment,
+  type DodgeBurnLayer,
+  type LocalAdjustment,
+} from '@shared/localAdjust';
 
 const setAdjustmentsMock = vi.fn();
 
@@ -95,5 +100,44 @@ describe('RadialMaskOverlay', () => {
     expect(moved.cy).toBeCloseTo(0.6, 5);
     expect(moved.radius).toBe(0.25);
     expect(moved.radiusY).toBe(0.15);
+  });
+
+  it('writes a print-side dodge/burn layer into its own list, never into the local grades', async () => {
+    const layer: DodgeBurnLayer = {
+      ...createDodgeBurnLayer('radial'),
+      id: 'dodge-radial',
+      cx: 0.5,
+      cy: 0.5,
+      radius: 0.25,
+      radiusY: 0.15,
+      ev: 2,
+    };
+
+    await act(async () => {
+      root.render(<RadialMaskOverlay layer={layer} target="dodgeBurn" left={0} top={0} width={400} height={300} />);
+    });
+
+    const svg = div.querySelector('[data-testid=radial-mask-overlay]') as SVGSVGElement;
+    svg.getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}),
+    });
+    const moveEllipse = svg.querySelector('ellipse[data-action="move"]') as SVGEllipseElement;
+    await act(async () => {
+      moveEllipse.dispatchEvent(pointerEvent('pointerdown', 210, 155));
+      svg.dispatchEvent(pointerEvent('pointermove', 250, 185));
+      svg.dispatchEvent(pointerEvent('pointerup', 250, 185));
+    });
+
+    expect(setAdjustmentsMock).toHaveBeenCalledTimes(1);
+    const updater = setAdjustmentsMock.mock.calls[0]![0] as (a: {
+      local: LocalAdjustment[]; dodgeBurn: DodgeBurnLayer[];
+    }) => { local: LocalAdjustment[]; dodgeBurn: DodgeBurnLayer[] };
+    const next = updater({ local: [], dodgeBurn: [layer] });
+    // The dodge/burn layer moved; the local grade list stayed empty.
+    expect(next.local).toEqual([]);
+    expect(next.dodgeBurn[0]).toMatchObject({ id: 'dodge-radial', ev: 2 });
+    expect(next.dodgeBurn[0]!.cx).toBeCloseTo(0.6, 5);
+    expect(next.dodgeBurn[0]!.cy).toBeCloseTo(0.6, 5);
+    expect(next.dodgeBurn[0]!.radius).toBe(0.25);
   });
 });

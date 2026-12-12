@@ -237,6 +237,7 @@ const GROUP_LABEL: Record<ClipboardGroup, () => string> = {
   scenePlacement: () => t('clipScenePlacement'),
   postGrade: () => t('leftRail.postDevGrade'),
   localMasks: () => t('leftRail.localMasks'),
+  printDodgeBurn: () => t('leftRail.printDodgeBurn'),
   geometry: () => t('leftRail.cropGeometry'),
   framing: () => t('leftRail.bordersFraming'),
 };

@@ -4,8 +4,14 @@ import { describe, expect, it } from 'vitest';
 import {
   BRUSH_RADIUS_MIN,
   brushSliderToRadius,
+  clampDodgeBurnLayer,
+  createDodgeBurnLayer,
   createLocalAdjustment,
   createMaskComponent,
+  decodeDodgeBurn,
+  DODGE_BURN_EV_RANGE,
+  DODGE_BURN_MAX_LAYERS,
+  dodgeBurnActive,
   decodeLocalAdjustments,
   formatBrushRadius,
   LOCAL_GRADE_DEFAULT,
@@ -13,6 +19,7 @@ import {
   maskWeight,
   parseBrushRadiusToSlider,
   radiusToBrushSlider,
+  type LocalAdjustment,
 } from '../shared/localAdjust';
 
 describe('local adjustments', () => {
@@ -225,7 +232,8 @@ describe('local adjustments', () => {
     // The mask weight itself stays geometry-only: the overlay and the grade
     // share it, and a restriction is a pixel test the host owns.
     const plain = createLocalAdjustment('linear');
-    expect(maskWeight({ ...plain, x0: 0.5, y0: 0, x1: 0.5, y1: 1, opacity: 0.25, lumaLow: 0.9 }, 0.5, 0.5))
+    const restricted: LocalAdjustment = { ...plain, x0: 0.5, y0: 0, x1: 0.5, y1: 1, opacity: 0.25, lumaLow: 0.9 };
+    expect(maskWeight(restricted, 0.5, 0.5))
       .toBeCloseTo(maskWeight(plain, 0.5, 0.5), 6);
   });
 
@@ -298,5 +306,92 @@ describe('local adjustments', () => {
     // Long names are cut to the panel's budget rather than rejected.
     const long = decodeLocalAdjustments([{ kind: 'linear', id: 'local-d', name: 'x'.repeat(90) }]);
     expect(long[0]!.name).toHaveLength(64);
+  });
+});
+
+describe('print-side optical dodge/burn layers', () => {
+  it('creates a layer with the kind geometry and no exposure change', () => {
+    const radial = createDodgeBurnLayer('radial');
+    const linear = createDodgeBurnLayer('linear');
+    expect(radial.kind).toBe('radial');
+    expect(radial.id).not.toBe(linear.id);
+    expect(radial.ev).toBe(0);
+    expect(radial.invert).toBe(false);
+    expect(radial.feather).toBe(0.35);
+    expect(radial).toMatchObject({ cx: 0.5, cy: 0.5, radius: 0.5 });
+    // The layer carries no grade fields at all: EV is the only strength.
+    expect(radial).not.toHaveProperty('exposure');
+    expect(radial).not.toHaveProperty('opacity');
+  });
+
+  it('clamps the paper exposure change and the geometry to the wire ranges', () => {
+    const layer = { ...createDodgeBurnLayer('linear'), ev: 9, feather: 4, x0: -3 };
+    const clamped = clampDodgeBurnLayer(layer);
+    expect(clamped.ev).toBe(DODGE_BURN_EV_RANGE[1]);
+    expect(clamped.feather).toBe(2);
+    expect(clamped.x0).toBe(-1);
+    expect(clampDodgeBurnLayer({ ...layer, ev: -9 }).ev).toBe(DODGE_BURN_EV_RANGE[0]);
+  });
+
+  it('decodes tolerantly: unknown kinds dropped, junk forgotten, 16 layers kept', () => {
+    const decoded = decodeDodgeBurn([
+      { ...createDodgeBurnLayer('radial'), id: 'dodge-a', ev: 1.5 },
+      { kind: 'nope' },
+      'junk',
+      { id: 'dodge-b', kind: 'linear', ev: -2, feather: 0.5 },
+    ]);
+    expect(decoded.map((layer) => layer.id)).toEqual(['dodge-a', 'dodge-b']);
+    expect(decoded[0]!.ev).toBe(1.5);
+    expect(decoded[1]).toMatchObject({ kind: 'linear', ev: -2, feather: 0.5 });
+    // Missing and junk input is the empty list a pre-WP-3E document has.
+    expect(decodeDodgeBurn(undefined)).toEqual([]);
+    expect(decodeDodgeBurn({ dodgeBurn: [] })).toEqual([]);
+    expect(decodeDodgeBurn('nope')).toEqual([]);
+    // A too-long list is cut, not rejected.
+    const many = decodeDodgeBurn(Array.from({ length: 20 }, (_, i) => ({ id: `dodge-${i}`, kind: 'radial' })));
+    expect(many).toHaveLength(DODGE_BURN_MAX_LAYERS);
+    // A layer with no `ev` is a no-op, not an error.
+    expect(decodeDodgeBurn([{ id: 'dodge-c', kind: 'radial' }])[0]!.ev).toBe(0);
+  });
+
+  it('carries the mask shape and refinement strokes through the decode', () => {
+    const [brush, subject] = decodeDodgeBurn([
+      { id: 'dodge-brush', kind: 'brush', radius: 0.05, strokes: [{ points: [[0.2, 0.3], [0.4, 0.5]], radius: 0.04 }] },
+      { id: 'dodge-subject', kind: 'subject', invert: true, brushErase: true, strokes: [{ points: [[0.1, 0.1]], radius: 0.02 }] },
+    ]);
+    expect(brush!.radius).toBe(0.05);
+    expect(brush!.strokes?.[0]?.points).toEqual([[0.2, 0.3], [0.4, 0.5]]);
+    expect(subject!.invert).toBe(true);
+    expect(subject!.strokes).toHaveLength(1);
+    // Components are shared with the local masks, including their clamp.
+    const [withComponent] = decodeDodgeBurn([{
+      id: 'dodge-hero', kind: 'radial',
+      components: [{ op: 'subtract', kind: 'radial', radius: 9 }],
+    }]);
+    expect(withComponent!.components?.[0]?.radius).toBe(2);
+  });
+
+  it('counts a layer as active only when it can still move the paper exposure', () => {
+    expect(dodgeBurnActive([])).toBe(false);
+    expect(dodgeBurnActive(undefined)).toBe(false);
+    expect(dodgeBurnActive([{ ...createDodgeBurnLayer('radial'), ev: 0 }])).toBe(false);
+    expect(dodgeBurnActive([{ ...createDodgeBurnLayer('radial'), ev: 1, enabled: false }])).toBe(false);
+    expect(dodgeBurnActive([
+      { ...createDodgeBurnLayer('radial'), ev: 0 },
+      { ...createDodgeBurnLayer('linear'), ev: -0.5 },
+    ])).toBe(true);
+  });
+
+  it('shares one mask weight with the local grades, so a shape means one region', () => {
+    const shape = { cx: 0.4, cy: 0.6, radius: 0.25, radiusY: 0.35, angle: 20, feather: 0.4 };
+    const dodge = { ...createDodgeBurnLayer('radial'), ...shape };
+    const local = { ...createLocalAdjustment('radial'), ...shape };
+    const probes: [number, number][] = [[0.4, 0.6], [0.5, 0.6], [0.6, 0.7], [0.9, 0.1]];
+    for (const [x, y] of probes) {
+      expect(maskWeight(dodge, x, y, 1.5)).toBeCloseTo(maskWeight(local, x, y, 1.5), 12);
+    }
+    // And the invert flag means the same thing in both.
+    expect(maskWeight({ ...dodge, invert: true }, 0.4, 0.6, 1.5))
+      .toBeCloseTo(1 - maskWeight(dodge, 0.4, 0.6, 1.5), 12);
   });
 });

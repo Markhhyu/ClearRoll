@@ -65,6 +65,15 @@ pub(super) fn encode(raw: &Value, edit: &Value, state: &str) -> Value {
     for key in ["params", "adjustments", "decode"] {
         edit_patch::merge(&mut saved[key], &edit[key]);
     }
+    if saved["adjustments"]["dodgeBurn"]
+        .as_array()
+        .is_some_and(Vec::is_empty)
+    {
+        saved["adjustments"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("dodgeBurn");
+    }
     if edit["decode"]["inputColorSpaceOverride"].is_null()
         || edit["decode"]["inputColorSpaceOverride"] == "auto"
     {

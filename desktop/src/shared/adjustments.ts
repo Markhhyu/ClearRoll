@@ -13,7 +13,13 @@
 
 import { clamp } from './params.ts';
 import { LAYER2_DEFAULTS } from './params.generated.ts';
-import { decodeLocalAdjustments, type LocalAdjustment } from './localAdjust.ts';
+import {
+  decodeDodgeBurn,
+  decodeLocalAdjustments,
+  dodgeBurnActive,
+  type DodgeBurnLayer,
+  type LocalAdjustment,
+} from './localAdjust.ts';
 
 export interface ColorZone {
   hue: number;
@@ -164,6 +170,14 @@ export interface Adjustments {
   vignette: Vignette;
   /** Masked local grades; applied by the native host after Layer 2. */
   local?: LocalAdjustment[];
+  /**
+   * WP-3E print-side optical dodge/burn. Each layer carries a mask shape and a
+   * paper exposure change in stops; the host applies it *before* the paper's
+   * H&D curve, so the print rolls off on the paper's own shoulder instead of
+   * clipping in the already-rendered pixels like `local[].exposure` does.
+   * Absent means none, and that is what a document written before WP-3E has.
+   */
+  dodgeBurn?: DodgeBurnLayer[];
 }
 
 const ZONE: ColorZone = { hue: 0, saturation: 0, luminance: 0 };
@@ -188,6 +202,7 @@ export const ADJUSTMENTS_DEFAULT: Adjustments = {
   colorBalance: { master: ZONE, shadows: ZONE, midtones: ZONE, highlights: ZONE, balance: 0 },
   vignette: { amount: 0, midpoint: 50 },
   local: [],
+  dodgeBurn: [],
 };
 
 export const curveIsIdentity = (c: Curve) =>
@@ -218,7 +233,8 @@ export function isNeutral(a: Adjustments): boolean {
     zoneNeutral(a.colorBalance.highlights) &&
     a.colorBalance.balance === 0 &&
     a.vignette.amount === 0 &&
-    (a.local?.length ?? 0) === 0
+    (a.local?.length ?? 0) === 0 &&
+    (a.dodgeBurn?.length ?? 0) === 0
   );
 }
 
@@ -229,10 +245,31 @@ export function isNeutral(a: Adjustments): boolean {
  * wrong key is not an error the host can report: an unknown key is simply
  * ignored, so the whole layer silently turns into a no-op. Every payload that
  * crosses to the host must go through this one mapping.
+ *
+ * The print-side dodge/burn list travels as `adjustments.opticalDodgeBurn`, and
+ * only while it can still change a pixel: a document without the feature — or
+ * with every layer hidden at 0 EV — sends byte for byte the payload it sent
+ * before WP-3E, so the host takes its unchanged path and the pixels stay
+ * bit-identical.
  */
 export function wireAdjustments(a: Adjustments): Record<string, unknown> {
-  const { local, ...rest } = a;
-  return { ...rest, localAdjustments: local ?? [] };
+  const { local, dodgeBurn, ...rest } = a;
+  return {
+    ...rest,
+    localAdjustments: local ?? [],
+    ...(dodgeBurnActive(dodgeBurn) ? { opticalDodgeBurn: dodgeBurn } : {}),
+  };
+}
+
+/**
+ * Write the print-side list. An empty list drops the key entirely, so a
+ * document that never used dodge/burn — or one whose last layer was removed —
+ * round-trips through the sidecar byte for byte as it was written.
+ */
+export function withDodgeBurn(a: Adjustments, layers: DodgeBurnLayer[]): Adjustments {
+  if (layers.length > 0) return { ...a, dodgeBurn: layers };
+  const { dodgeBurn: _absent, ...rest } = a;
+  return rest;
 }
 
 /** Only native delivery resolves a pin. The linear viewport prepares its
@@ -847,5 +884,6 @@ export function decodeAdjustments(raw: unknown): Adjustments {
     },
     vignette: { amount: num(v.amount, 0), midpoint: num(v.midpoint, 50) },
     local: decodeLocalAdjustments(o.local),
+    dodgeBurn: decodeDodgeBurn(o.dodgeBurn),
   };
 }

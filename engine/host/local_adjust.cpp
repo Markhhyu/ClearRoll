@@ -634,30 +634,37 @@ bool parse_strokes(const Json& source, std::vector<BrushStroke>& out, std::strin
     return true;
 }
 
-bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, std::string& error) {
+// Both wire arrays -- `localAdjustments` (WP-3C grades) and `opticalDodgeBurn`
+// (WP-3E print-side exposure) -- describe a mask with the same shape record.
+// One parser keeps the geometry clamp, the component fold and the stroke rules
+// identical; `optical` changes only which fields are read (the exposure is the
+// wire `ev`, and the grade-only fields do not exist at this stage) and how the
+// error names the array.
+bool parse_layer_array(const Json& adjustments, const char* field, bool optical,
+                       std::vector<LocalLayer>& out, std::string& error) {
     out.clear();
     if (!adjustments.is_object()) {
         error = "adjustments must be an object";
         return false;
     }
-    const Json& list = adjustments.at("localAdjustments");
+    const Json& list = adjustments.at(field);
     if (list.is_null()) return true;
     if (!list.is_array()) {
-        error = "localAdjustments must be an array";
+        error = std::string(field) + " must be an array";
         return false;
     }
     if (list.items().size() > size_t(kMaxLayers)) {
-        error = "localAdjustments supports at most 16 layers";
+        error = std::string(field) + " supports at most 16 layers";
         return false;
     }
     for (size_t i = 0; i < list.items().size(); ++i) {
         const Json& raw = list.items()[i];
         if (!raw.is_object()) {
-            error = "localAdjustments[" + std::to_string(i) + "] must be an object";
+            error = std::string(field) + "[" + std::to_string(i) + "] must be an object";
             return false;
         }
         LocalLayer layer;
-        const std::string name = "localAdjustments[" + std::to_string(i) + "]";
+        const std::string name = std::string(field) + "[" + std::to_string(i) + "]";
         const Json& kind = raw.at("kind");
         const auto& kinds = spk::param_schema::localMaskKind;
         const auto match = std::find_if(kinds.begin(), kinds.end(), [&](const auto& entry) {
@@ -681,26 +688,45 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
         if (raw.has("angle")) layer.angle = number_field(raw, "angle", 0.0, -360.0, 360.0, error, name.c_str());
         layer.feather = number_field(raw, "feather", 0.35, 0.0, 2.0, error, name.c_str());
         layer.invert = bool_field(raw, "invert", false, error, name.c_str());
-        layer.exposure_ev = number_field(raw, "exposure", 0.0, -4.0, 4.0, error, name.c_str());
-        layer.contrast = number_field(raw, "contrast", 0.0, -100.0, 100.0, error, name.c_str());
-        layer.saturation = number_field(raw, "saturation", 0.0, -100.0, 100.0, error, name.c_str());
-        layer.temperature = number_field(raw, "temperature", 0.0, -100.0, 100.0, error, name.c_str());
-        layer.tint = number_field(raw, "tint", 0.0, -100.0, 100.0, error, name.c_str());
-        layer.highlights = number_field(raw, "highlights", 0.0, -100.0, 100.0, error, name.c_str());
-        layer.shadows = number_field(raw, "shadows", 0.0, -100.0, 100.0, error, name.c_str());
-        layer.opacity = number_field(raw, "opacity", 1.0, 0.0, 1.0, error, name.c_str());
-        layer.grayscale = number_field(raw, "grayscale", 0.0, 0.0, 100.0, error, name.c_str()) / 100.0;
-        // A range restriction narrows the mask to the pixels the user picked.
-        // The sliders are fractions of log2(Y / midGrey) over [-6, +4] stops.
-        // Omitted sliders keep the "select everything" window.
-        layer.luma_low = number_field(raw, "lumaLow", -0.25, -0.5, 1.5, error, name.c_str());
-        layer.luma_high = number_field(raw, "lumaHigh", 1.25, -0.5, 1.5, error, name.c_str());
-        layer.luma_feather = number_field(raw, "lumaFeather", 0.0, 0.0, 0.5, error, name.c_str());
-        if (layer.luma_low > layer.luma_high) std::swap(layer.luma_low, layer.luma_high);
-        layer.color_hue = number_field(raw, "colorHue", 0.0, 0.0, 360.0, error, name.c_str());
-        layer.color_tolerance = number_field(raw, "colorTolerance", 0.0, 0.0, 180.0, error, name.c_str());
-        layer.color_saturation = number_field(raw, "colorSaturation", 0.0, 0.0, 1.0, error, name.c_str());
-        layer.clarity = number_field(raw, "clarity", 0.0, -100.0, 100.0, error, name.c_str()) / 100.0;
+        if (optical) {
+            // The paper's net exposure change, in stops: -4..+4. A non-number
+            // or a non-finite value is a bad request, never a silent zero
+            // (design §5.5); a finite value outside the range is clamped, like
+            // the local grade's exposure slider.
+            const Json& ev = raw.at("ev");
+            if (!ev.is_null()) {
+                if (!ev.is_number()) {
+                    error = name + ".ev must be a number";
+                    return false;
+                }
+                if (!std::isfinite(ev.as_double())) {
+                    error = name + ".ev must be a finite number";
+                    return false;
+                }
+                layer.exposure_ev = std::min(4.0, std::max(-4.0, ev.as_double()));
+            }
+        } else {
+            layer.exposure_ev = number_field(raw, "exposure", 0.0, -4.0, 4.0, error, name.c_str());
+            layer.contrast = number_field(raw, "contrast", 0.0, -100.0, 100.0, error, name.c_str());
+            layer.saturation = number_field(raw, "saturation", 0.0, -100.0, 100.0, error, name.c_str());
+            layer.temperature = number_field(raw, "temperature", 0.0, -100.0, 100.0, error, name.c_str());
+            layer.tint = number_field(raw, "tint", 0.0, -100.0, 100.0, error, name.c_str());
+            layer.highlights = number_field(raw, "highlights", 0.0, -100.0, 100.0, error, name.c_str());
+            layer.shadows = number_field(raw, "shadows", 0.0, -100.0, 100.0, error, name.c_str());
+            layer.opacity = number_field(raw, "opacity", 1.0, 0.0, 1.0, error, name.c_str());
+            layer.grayscale = number_field(raw, "grayscale", 0.0, 0.0, 100.0, error, name.c_str()) / 100.0;
+            // A range restriction narrows the mask to the pixels the user picked.
+            // The sliders are fractions of log2(Y / midGrey) over [-6, +4] stops.
+            // Omitted sliders keep the "select everything" window.
+            layer.luma_low = number_field(raw, "lumaLow", -0.25, -0.5, 1.5, error, name.c_str());
+            layer.luma_high = number_field(raw, "lumaHigh", 1.25, -0.5, 1.5, error, name.c_str());
+            layer.luma_feather = number_field(raw, "lumaFeather", 0.0, 0.0, 0.5, error, name.c_str());
+            if (layer.luma_low > layer.luma_high) std::swap(layer.luma_low, layer.luma_high);
+            layer.color_hue = number_field(raw, "colorHue", 0.0, 0.0, 360.0, error, name.c_str());
+            layer.color_tolerance = number_field(raw, "colorTolerance", 0.0, 0.0, 180.0, error, name.c_str());
+            layer.color_saturation = number_field(raw, "colorSaturation", 0.0, 0.0, 1.0, error, name.c_str());
+            layer.clarity = number_field(raw, "clarity", 0.0, -100.0, 100.0, error, name.c_str()) / 100.0;
+        }
         // Boolean components: `op` folds a second shape into this mask (1
         // union, 2 intersect, 3 subtract). The layer keeps one grade.
         if (raw.has("components") && !raw.at("components").is_null()) {
@@ -763,6 +789,15 @@ bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, s
     return true;
 }
 
+bool parse_local_layers(const Json& adjustments, std::vector<LocalLayer>& out, std::string& error) {
+    return parse_layer_array(adjustments, "localAdjustments", false, out, error);
+}
+
+bool parse_dodge_burn_layers(const Json& adjustments, std::vector<LocalLayer>& out,
+                             std::string& error) {
+    return parse_layer_array(adjustments, "opticalDodgeBurn", true, out, error);
+}
+
 std::vector<uint8_t> mask_coverage(const LocalLayer& layer, uint32_t w, uint32_t h,
                                    const SubjectMask& subject) {
     // A hidden mask draws nothing, and skipping the matte build keeps the eye
@@ -789,6 +824,62 @@ std::vector<uint8_t> mask_coverage(const LocalLayer& layer, uint32_t w, uint32_t
         }
     });
     return coverage;
+}
+
+void rasterize_print_exposure_grid(const std::vector<LocalLayer>& layers,
+                                   const SubjectMask& subject, uint32_t gw, uint32_t gh,
+                                   std::vector<float>& out) {
+    out.clear();
+    if (gw == 0 || gh == 0) return;
+    out.assign(size_t(gw) * size_t(gh), 0.0f);
+    // Bake the per-layer masks once per grid. Brush and refined-subject masks
+    // are weight grids (`build_brush_mask` caps their long edge at 1024 px, as
+    // in the local grade), linear and radial shapes stay analytic; every layer
+    // then reads the same weight record `mask_coverage` uses.
+    std::vector<BrushMask> brush_masks(layers.size());
+    std::vector<std::vector<BrushMask>> component_masks(layers.size());
+    std::vector<bool> contributes(layers.size(), false);
+    bool any = false;
+    for (size_t li = 0; li < layers.size(); ++li) {
+        const LocalLayer& layer = layers[li];
+        if (!layer.enabled || layer.exposure_ev == 0.0) continue;
+        contributes[li] = true;
+        any = true;
+        if (layer.kind == 3) {
+            brush_masks[li] = build_brush_mask(layer, gw, gh);
+        } else if (layer.kind == 2 && !layer.strokes.empty()) {
+            brush_masks[li] = build_refined_subject_mask(layer, subject, gw, gh);
+        }
+        component_masks[li].resize(layer.components.size());
+        for (size_t ci = 0; ci < layer.components.size(); ++ci) {
+            const LocalComponent& component = layer.components[ci];
+            if (component.op == 0) continue;
+            if (component.kind == 3) component_masks[li][ci] = build_brush_mask(component, gw, gh);
+            else if (component.kind == 2 && !component.strokes.empty())
+                component_masks[li][ci] = build_refined_subject_mask(component, subject, gw, gh);
+        }
+    }
+    if (!any) return;
+    // The design fixes the accumulation order and precision: double in array
+    // order, clamp, then one round to float32. Cells are independent, so a
+    // parallel run is byte-identical to `SPEKTRALAB_LOCAL_THREADS=1`.
+    std::vector<double> accumulated(size_t(gw) * size_t(gh), 0.0);
+    parallel_rows(gh, local_thread_count(gh, gw), [&](uint32_t y0, uint32_t y1) {
+        for (uint32_t y = y0; y < y1; ++y) {
+            for (uint32_t x = 0; x < gw; ++x) {
+                double sum = 0.0;
+                for (size_t li = 0; li < layers.size(); ++li) {
+                    if (!contributes[li]) continue;
+                    const LocalLayer& layer = layers[li];
+                    sum += layer.exposure_ev *
+                           prepared_mask_weight(layer, subject, brush_masks[li], component_masks[li],
+                                                x, y, gw, gh);
+                }
+                accumulated[size_t(y) * gw + x] = std::min(4.0, std::max(-4.0, sum));
+            }
+        }
+    });
+    for (size_t i = 0; i < accumulated.size(); ++i) out[i] = float(accumulated[i]);
 }
 
 // Mirrors spk_clarity_grid in the single-source shader: a box downsample of the

@@ -2850,6 +2850,94 @@ bool Pipeline::node_print_exposure(const Image& in, Image& out, std::string& err
                           in.elements(), error);
 }
 
+// --- WP-3E: optical dodge/burn ---------------------------------------------
+//
+// The node applies `dEV = log2(H'/H)` to the print's own exposure: three
+// identical channel offsets in `log10(H)`, immediately before the paper's H&D
+// curve. Everything physical happens downstream -- the curve's toe and
+// shoulder roll the modulated exposure off, and three different curves produce
+// the print's own crossover -- so there is no clamp, no per-channel gain and
+// no second strength control here.
+//
+// The grid arrives in the *visible frame's* coordinates because that is where
+// a mask is drawn (crop, rotation, flip and pair layout all happen between the
+// print plane and the picture). The kernel inverts that mapping per pixel.
+void Pipeline::set_print_exposure_map(const gpu::BufferRef& map, uint32_t gw, uint32_t gh,
+                                      uint32_t turns, uint32_t flips, const float geometry[7],
+                                      uint32_t print_w, uint32_t print_h) {
+    bool valid = map && gw > 0 && gh > 0 && gw <= 8192 && gh <= 8192 &&
+                 print_w > 0 && print_h > 0 && geometry;
+    for (int i = 0; valid && i < 7; ++i) valid = std::isfinite(geometry[i]);
+    if (!valid) {
+        clear_print_exposure_map();
+        return;
+    }
+    dodge_burn_map_ = map;
+    dodge_burn_gw_ = gw;
+    dodge_burn_gh_ = gh;
+    dodge_burn_turns_ = turns & 3u;
+    dodge_burn_flips_ = flips & 3u;
+    for (int i = 0; i < 7; ++i) dodge_burn_geometry_[i] = geometry[i];
+    dodge_burn_print_w_ = print_w;
+    dodge_burn_print_h_ = print_h;
+    // The crop/rotation/flip step is the identity exactly when it moves
+    // nothing: the whole frame, no turn, no mirror. `prepare_geometry` only
+    // pushes a step for the other case, and the view layer passes this very
+    // tuple when it pushes none.
+    dodge_burn_identity_ = std::fabs(dodge_burn_geometry_[0] - 0.5f) < 1e-7f &&
+                           std::fabs(dodge_burn_geometry_[1] - 0.5f) < 1e-7f &&
+                           std::fabs(dodge_burn_geometry_[2] - 1.0f) < 1e-7f &&
+                           std::fabs(dodge_burn_geometry_[3] - 1.0f) < 1e-7f &&
+                           std::fabs(dodge_burn_geometry_[4] - 1.0f) < 1e-7f &&
+                           std::fabs(dodge_burn_geometry_[5]) < 1e-7f &&
+                           dodge_burn_turns_ == 0 && dodge_burn_flips_ == 0;
+    dodge_burn_active_ = true;
+}
+
+void Pipeline::clear_print_exposure_map() {
+    dodge_burn_map_.reset();
+    dodge_burn_gw_ = dodge_burn_gh_ = 0;
+    dodge_burn_turns_ = dodge_burn_flips_ = 0;
+    dodge_burn_print_w_ = dodge_burn_print_h_ = 0;
+    dodge_burn_identity_ = true;
+    dodge_burn_active_ = false;
+}
+
+int Pipeline::active_print_node_delta() const {
+    if (!dodge_burn_active_) return 0;
+    // The map's own node, plus the two extra nodes the physical enlarger chain
+    // runs where a catalogued pair's single table node did.
+    return minilab_active_ ? 3 : 1;
+}
+
+bool Pipeline::node_optical_dodge_burn(const Image& in, Image& out, std::string& error) {
+    if (!dodge_burn_active_) { out = in; return true; }
+    Timer t(this, "printing.expose.optical_dodge_burn");
+    // The block `spk_optical_dodge_burn.comp` declares: u[16] then meta[4], in
+    // one 80-byte inline binding. The byte offsets are the shader's, so the
+    // fields are written in this order and never reordered for convenience.
+    struct Parameters {
+        float u[16];
+        uint32_t meta[4];
+    } parameters{};
+    parameters.u[0] = float(dodge_burn_gw_);
+    parameters.u[1] = float(dodge_burn_gh_);
+    parameters.u[2] = float(dodge_burn_print_w_);
+    parameters.u[3] = float(dodge_burn_print_h_);
+    parameters.u[4] = float(band_row0_);
+    parameters.u[5] = float(strip_plane_h_ ? strip_plane_h_ : in.h);
+    for (int i = 0; i < 7; ++i) parameters.u[6 + i] = dodge_burn_geometry_[i];
+    parameters.u[13] = dodge_burn_identity_ ? 1.0f : 0.0f;
+    parameters.meta[0] = uint32_t(in.pixels());
+    parameters.meta[1] = dodge_burn_turns_;
+    parameters.meta[2] = dodge_burn_flips_;
+    if (!alloc_like(in, out, error)) return false;
+    return gpu_->dispatch("spk_optical_dodge_burn",
+                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(dodge_burn_map_),
+                           gpu::Arg::inline_bytes(&parameters, 1), gpu::Arg::buf(out.buf)},
+                          in.pixels(), error);
+}
+
 bool Pipeline::node_print_curves(const Image& in, Image& out, std::string& error) {
     Timer t(this, "printing.develop.print_curves");
     return curve_interp(in, baked_.print_curve_x, baked_.print_curve_inv, baked_.print_curve_y,
@@ -3934,7 +4022,23 @@ bool Pipeline::print_spectral(Chain in, Chain& out, std::string& error) {
     // print densities instead and turns every saturated hue (measured on the
     // first port: 100-140 degrees of error, and greys no longer bit-identical).
     const Image negative = cur;
-    if (minilab_active_) {
+    // WP-3E: a catalogued pair's qualified 3-D table maps the recovered
+    // log-positive straight to paper CMY. It has no place for an exposure
+    // change *before* the paper's curves, so it cannot express an optical
+    // dodge/burn at all; an active map therefore falls through to the physical
+    // enlarger chain below instead of printing the table and silently dropping
+    // the mask. The chain's tables are checked once per run in `print_prefix`.
+    // With no map the catalogued pair still prints through its table, byte for
+    // byte what it always did.
+    //
+    // The fallback is the enlarger integral, the print exposure and the paper's
+    // curves -- the whole optical stage this node lives in. It is *not*
+    // bit-identical to `SPK_V2_REFERENCE_OPTICAL`'s print of the same frame: a
+    // catalogued pair never bakes the negative-hue refinement (`build` skips it
+    // while the table is active), so that one optional node is absent. What the
+    // table cannot do at all is carry the mask, and that is the failure this
+    // branch fixes.
+    if (minilab_active_ && !dodge_burn_active_) {
         // The pair's qualified table replaces the enlarger, the print exposure
         // and the paper's curves: it maps the recovered log-positive straight
         // to paper CMY, and the ordinary scan follows.
@@ -3950,10 +4054,22 @@ bool Pipeline::print_spectral(Chain in, Chain& out, std::string& error) {
                 SPK_NODE(advance_if_ok(node_enlarger_linear_blur(cur, true, next, error), cur, next));
             }
             SPK_NODE(advance_if_ok(node_print_exposure(cur, next, error), cur, next));
+            // WP-3E: the local exposure multiplier sits exactly here -- after
+            // the global print exposure (so `w = 0` is bit-identical to the
+            // exposure's own output, clamp included) and before the paper's
+            // H&D curve (so the curve, not a clamp, rolls the toe and shoulder
+            // off the modulated exposure).
+            if (dodge_burn_active_) {
+                SPK_NODE(advance_if_ok(node_optical_dodge_burn(cur, next, error), cur, next));
+            }
             SPK_NODE(advance_if_ok(node_print_curves(cur, next, error), cur, next));
         } else {
 #if defined(SPK_VULKAN_BACKEND)
-            if (pointwise_fusion_enabled() && !blur_enlarger) {
+            // The fused exposure+develop kernel has no place to sample a mask,
+            // so an active dodge/burn map gives up that one-dispatch fusion
+            // and takes the explicit three-node chain instead. Deliberately
+            // one implementation of the mask sampling, not a second copy.
+            if (pointwise_fusion_enabled() && !blur_enlarger && !dodge_burn_active_) {
                 SPK_NODE(advance_if_ok(node_print_expose_develop(cur, next, error), cur, next));
             } else
 #endif
@@ -3963,6 +4079,9 @@ bool Pipeline::print_spectral(Chain in, Chain& out, std::string& error) {
                     SPK_NODE(advance_if_ok(node_enlarger_linear_blur(cur, false, next, error), cur, next));
                 }
                 SPK_NODE(advance_if_ok(node_print_exposure(cur, next, error), cur, next));
+                if (dodge_burn_active_) {
+                    SPK_NODE(advance_if_ok(node_optical_dodge_burn(cur, next, error), cur, next));
+                }
                 SPK_NODE(advance_if_ok(node_print_curves(cur, next, error), cur, next));
             }
         }
@@ -4569,6 +4688,20 @@ bool Pipeline::print_prefix(const Image& negative, bool striped, PrintOutput out
     // because `print_exposure` and the two filter shifts are live-mutable: the
     // service writes them straight onto this pipeline between renders.
     if (!params_.io.scan_film && !di_active_ && !refresh_print_constants(error)) return false;
+    // WP-3E: with a map active, a catalogued pair's print takes the physical
+    // enlarger chain (`print_spectral`) instead of its table. That chain needs
+    // the paper's curve tables and the enlarger's spectral constants; if they
+    // are not there this is an error, never a silent print of the table that
+    // ignores the map. `build` bakes the curves for catalogued pairs too and the
+    // constants are refreshed just above, so this is a defensive invariant
+    // rather than a state a working build reaches.
+    if (minilab_active_ && dodge_burn_active_ &&
+        (!baked_.print_curve_x || !baked_.print_curve_inv || !baked_.print_curve_y ||
+         !print_chd_ || !print_base_ || !print_ixs_)) {
+        error = "a catalogued minilab pair cannot express an optical dodge/burn, and the "
+                "physical print chain is unavailable";
+        return false;
+    }
 
     // The print side's one seed for this run, on the same terms as the film
     // side's: `node_glare`'s field is a realisation of the *frame*, so a draw
@@ -4608,6 +4741,14 @@ bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::
     }
     if (!print_prefix(cmy, false, output, error)) { progress_ = nullptr; return false; }
     if (!prepare_contrast_mask(cmy, error)) { progress_ = nullptr; return false; }
+    // WP-3E: the map is attached per print, not at `build`, so the nodes it
+    // adds are runtime facts the static count cannot know about -- and a
+    // catalogued pair gives up its one table node for the three-node optical
+    // chain. Only while the film ran in this render (a non-zero total) -- a
+    // print-only path keeps the count it had, exactly as it did before this
+    // node existed.
+    if (progress_ && progress_->total_nodes > 0)
+        progress_->total_nodes += active_print_node_delta();
     const bool ok = print_segment(cmy, out, output, error);
     release_contrast_mask();
     if (!ok) return false;
@@ -4628,6 +4769,8 @@ bool Pipeline::run_print_striped(const Image& cmy, Image& out, Progress* progres
     }
     if (!print_prefix(cmy, true, output, error)) { progress_ = nullptr; return false; }
     if (!prepare_contrast_mask(cmy, error)) { progress_ = nullptr; return false; }
+    if (progress_ && progress_->total_nodes > 0)
+        progress_->total_nodes += active_print_node_delta();
 
     Chain chain;
     chain.cur = cmy;

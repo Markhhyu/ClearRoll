@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { Point } from '@shared/geometry';
 import type { LocalAdjustment } from '@shared/localAdjust';
 import { clamp } from '@shared/params';
+import type { MaskLayer } from '../state/masks';
 
 type Gradient = Pick<LocalAdjustment, 'x0' | 'y0' | 'x1' | 'y1'>;
 type Grip = 'draw' | 'start' | 'end' | 'move';
@@ -43,7 +44,7 @@ function gripAt(target: EventTarget): Grip {
 }
 
 export function LinearMaskOverlay({ layer, left, top, width, height, onCommit }: {
-  layer: LocalAdjustment;
+  layer: MaskLayer;
   left: number;
   top: number;
   width: number;

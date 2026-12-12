@@ -605,6 +605,36 @@ public:
 
     int node_count() const { return node_count_; }
 
+    // --- WP-3E: optical dodge/burn ---------------------------------------
+    // The paper exposure's local multiplier, between `print_exposure` and
+    // `print_curves`. `map` is the session's per-tier float32 EV grid, in the
+    // **visible frame's** normalised coordinates (the same frame
+    // `localAdjustments` masks are drawn on); this Pipeline only borrows it.
+    // The print run that attaches it is the one that samples it, so a rebuilt
+    // Pipeline re-attaches on its next print.
+    //
+    // With no map the node does not exist and the print chain is the one it
+    // was before WP-3E: `dodge_burn_active() == false` skips the dispatch, so
+    // the topology, the node count and every pixel are unchanged. `ev == 0` in
+    // the grid is the kernel's own bit-copy branch, not this one.
+    bool dodge_burn_active() const { return dodge_burn_active_; }
+    // Whether this film/paper pair prints through a catalogued minilab table.
+    // A qualified 3-D table replaces the enlarger, the print exposure and the
+    // paper's curves with one mapping, so it has no place for a curve-before
+    // exposure change: an active dodge/burn map makes that print take the
+    // physical enlarger chain instead (`print_spectral`), while the table stays
+    // loaded for the next print that has no map.
+    bool minilab_active() const { return minilab_active_; }
+    // `geometry` is `prepare_geometry`'s seven parameters for the print plane
+    // (cx, cy, cw, ch, cos, sin, aspect); `turns`/`flips` are its rotation and
+    // mirror words. Invalid arguments (zero/oversized grid, non-finite
+    // geometry, zero-sized plane) clear the map rather than attach a broken
+    // one: the view layer validates and reports before calling.
+    void set_print_exposure_map(const gpu::BufferRef& map, uint32_t gw, uint32_t gh,
+                                uint32_t turns, uint32_t flips, const float geometry[7],
+                                uint32_t print_w, uint32_t print_h);
+    void clear_print_exposure_map();
+
 private:
     struct Timer;
 
@@ -654,6 +684,11 @@ private:
     Blur::Demand film_couplers_demand() const;
     Blur::Demand print_spectral_demand() const;
     Blur::Demand print_scan_finish_demand() const;
+    /// WP-3E: how many nodes a print runs beyond the static `node_count_`.
+    /// Both facts are runtime and neither is in `build`'s count: the map is
+    /// attached per print, and a catalogued minilab pair's single table node
+    /// gives way to the three-node optical chain when the map is active.
+    int active_print_node_delta() const;
     /// The class as it appears in `spk_progress` -- "pointwise",
     /// "neighbourhood", "whole". One spelling, next to the enum, so a reader
     /// and a harness cannot disagree about which string means which value.
@@ -728,6 +763,8 @@ private:
     bool node_enlarger_spectral(const Image& in, Image& out, std::string& error, bool log_out = true);
     bool node_enlarger_linear_blur(const Image& in, bool input_is_log, Image& out, std::string& error);
     bool node_print_exposure(const Image& in, Image& out, std::string& error);
+    // WP-3E: the mask-driven exposure multiplier, between exposure and curves.
+    bool node_optical_dodge_burn(const Image& in, Image& out, std::string& error);
     bool node_print_curves(const Image& in, Image& out, std::string& error);
     bool node_print_grain(const Image& in, Image& out, std::string& error);
     bool node_saunderson(const Image& in, Image& out, std::string& error);
@@ -948,6 +985,18 @@ private:
     double print_gain_[3] = {1, 1, 1};
     double print_offset_[3] = {0, 0, 0};
     double print_exposure_gain_[3] = {1, 1, 1};
+
+    // WP-3E, per print run: the borrowed EV grid and where it came from. The
+    // grid belongs to the session; `geometry`/`turns`/`flips` are the visible
+    // frame's mapping (the inverse of `spk_view_geometry`) and
+    // `dodge_burn_print_w_/h_` the plane it was rasterised against.
+    gpu::BufferRef dodge_burn_map_;
+    uint32_t dodge_burn_gw_ = 0, dodge_burn_gh_ = 0;
+    uint32_t dodge_burn_turns_ = 0, dodge_burn_flips_ = 0;
+    float dodge_burn_geometry_[7] = {0.5f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+    uint32_t dodge_burn_print_w_ = 0, dodge_burn_print_h_ = 0;
+    bool dodge_burn_identity_ = true;
+    bool dodge_burn_active_ = false;
 
     // RFC-024, per print run: the prepared field and the parameter block both
     // mask kernels read. The coefficients are a frame-arena buffer, dropped at

@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADJUSTMENTS_DEFAULT, type Adjustments } from '@shared/adjustments';
-import { createLocalAdjustment, type LocalAdjustment } from '@shared/localAdjust';
+import { createDodgeBurnLayer, createLocalAdjustment, type DodgeBurnLayer, type LocalAdjustment } from '@shared/localAdjust';
 
 const beginGestureMock = vi.fn();
 const setAdjustmentsMock = vi.fn();
@@ -262,5 +262,56 @@ describe('BrushMaskOverlay', () => {
       HTMLCanvasElement.prototype.getContext = origGetContext;
       Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: prevDpr });
     }
+  });
+
+  it('paints a print-side dodge/burn brush layer into its own list and honours the session erase mode', async () => {
+    const layer: DodgeBurnLayer = {
+      ...createDodgeBurnLayer('brush'),
+      id: 'dodge-brush',
+      radius: 0.04,
+      feather: 0.5,
+      ev: 2,
+      strokes: [],
+    };
+
+    await act(async () => {
+      // A dodge/burn layer stores no `brushErase`; Canvas passes the panel's
+      // Add/Subtract mode instead.
+      root.render(<BrushMaskOverlay layer={layer} target="dodgeBurn" erase left={0} top={0} width={400} height={300} />);
+    });
+
+    const overlay = div.querySelector('[data-testid=brush-overlay]') as HTMLDivElement;
+    const cursor = div.querySelector('[data-testid=brush-cursor]') as HTMLDivElement;
+    expect(cursor.style.borderStyle).toBe('dashed');
+    overlay.getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 400, height: 300,
+      right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}),
+    });
+
+    await act(async () => {
+      overlay.dispatchEvent(pointerEvent('pointerdown', 100, 100));
+      for (let i = 1; i <= 10; i += 1) overlay.dispatchEvent(pointerEvent('pointermove', 100 + i * 4, 100));
+    });
+    expect(setAdjustmentsMock).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      overlay.dispatchEvent(pointerEvent('pointerup', 140, 100));
+    });
+
+    expect(beginGestureMock).toHaveBeenCalledTimes(1);
+    expect(setAdjustmentsMock).toHaveBeenCalledTimes(1);
+    const [updater, opts] = setAdjustmentsMock.mock.calls[0] as [
+      (a: Adjustments) => Adjustments,
+      { full?: boolean },
+    ];
+    expect(opts).toEqual({ full: false });
+    const next = updater({ ...ADJUSTMENTS_DEFAULT, local: [], dodgeBurn: [layer] });
+    // The stroke landed on the print-side layer, the local grades stayed empty,
+    // and the mode came from the session, not from the layer.
+    expect(next.local).toEqual([]);
+    const strokes = next.dodgeBurn?.[0]?.strokes ?? [];
+    expect(strokes).toHaveLength(1);
+    expect(strokes[0]!.erase).toBe(true);
+    expect(next.dodgeBurn?.[0]?.ev).toBe(2);
   });
 });

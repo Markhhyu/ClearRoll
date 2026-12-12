@@ -62,6 +62,21 @@ export interface ProofStats {
   clipped_fraction: number;
 }
 
+/**
+ * WP-3E: the print-side optical dodge/burn map the host injected for this
+ * render. `active` means a contributing layer set reached the print; `width` x
+ * `height` is the float32 EV grid in the visible frame (0 when inactive), and
+ * `uploaded` is false on a cache hit. Additive: an older host omits it.
+ */
+export interface OpticalDodgeBurnStats {
+  active: boolean;
+  width: number;
+  height: number;
+  bytes: number;
+  uploaded: boolean;
+  ms: number;
+}
+
 export interface ImageInfo {
   width: number;
   height: number;
@@ -93,6 +108,20 @@ export interface Capabilities {
   [k: string]: unknown;
 }
 
+/**
+ * A processed-view capability advertised in `hello.view_options`. The type
+ * stays open (`string & Record<never, never>`) because a newer host must keep
+ * working with this desktop; the values the app checks are named so a typo is
+ * a type error. `optical_dodge_burn` (WP-3E) means `adjustments.opticalDodgeBurn`
+ * is applied to the print before the paper curves on `render_view`,
+ * `render_linear_print`, `export_frame` and `render_proof`.
+ */
+export type ViewOption =
+  | 'no_film'
+  | 'export_intent'
+  | 'optical_dodge_burn'
+  | (string & Record<never, never>);
+
 export interface HelloResult {
   protocol: number;
   host_version: string;
@@ -121,7 +150,7 @@ export interface HelloResult {
   /** Processed display pixel transports, independent of output/file encodings. */
   view_formats?: PixelFormat[];
   /** Optional processed-view modes; absent means legacy film-only rendering. */
-  view_options?: string[];
+  view_options?: ViewOption[];
   /** Optional RAW preview modes; embedded-only never falls back to RAW decode. */
   thumbnail_options?: string[];
   tiff_options?: string[];
@@ -435,6 +464,8 @@ export interface RenderViewResult {
   pair_info?: PairInfo;
   proof_stats?: ProofStats;
   proof_color_space?: string;
+  /** WP-3E: what the print-side optical dodge/burn map did this render. */
+  optical_dodge_burn?: OpticalDodgeBurnStats;
   trace_id?: string;
   trace_stages_ms?: RenderTrace['stages'];
   timings_ms: {
@@ -442,6 +473,8 @@ export interface RenderViewResult {
     /** GPU view, before the host local grade. `total` includes the grade. */
     render?: number;
     local?: number;
+    /** Host rasterisation of the optical dodge/burn EV grid (0 on a cache hit). */
+    optical_dodge_burn?: number;
     local_unpack?: number; local_linear?: number; local_mask?: number;
     local_grade?: number; local_encode?: number; local_pack?: number;
   };
@@ -462,6 +495,8 @@ export interface LinearPrintResult {
   generation: number;
   print_cached: boolean;
   process_version: 2;
+  /** WP-3E: what the print-side optical dodge/burn map did this print. */
+  optical_dodge_burn?: OpticalDodgeBurnStats;
 }
 
 export interface LinearViewPlanResult {

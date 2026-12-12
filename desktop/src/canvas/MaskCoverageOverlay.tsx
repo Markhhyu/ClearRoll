@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { canvasGeometryFor, sourceGeometryFor } from '@shared/filmEdge';
-import type { LocalAdjustment } from '@shared/localAdjust';
 import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
 import { useI18n } from '../i18n';
 import { hostPort, type MaskPreviewOptions } from '../ports/host';
+import type { MaskLayer } from '../state/masks';
 import { useSession } from '../state/session';
 
 interface Props {
   session: string;
-  layer: LocalAdjustment;
+  /** A local grade or a print-side dodge/burn layer: coverage is shape-only. */
+  layer: MaskLayer;
   frameWidth: number;
   frameHeight: number;
   left: number;
@@ -37,7 +38,11 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
   const pixelHeight = Math.max(1, Math.round(frameHeight * scale));
   const request = useMemo<MaskPreviewOptions>(() => ({
     width: pixelWidth, height: pixelHeight,
-    layer: { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled, components },
+    // The host parses `mask_preview`'s layer as a local grade and reads shape and
+    // `enabled` only (engine/host/local_adjust.cpp), so a dodge/burn layer needs
+    // no grade fields — but `invert` must be a boolean, and its type is optional
+    // on a print-side layer.
+    layer: { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert: invert === true, strokes, enabled, components },
     geometry: canvasGeometryFor(params, geometry, gate, noFilm),
     source_geometry: sourceGeometryFor(params, geometry, gate, noFilm) ?? GEOMETRY_DEFAULT,
     process_version: version,
