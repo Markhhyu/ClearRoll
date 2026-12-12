@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { clamp } from '@shared/params';
 import type { LocalAdjustment } from '@shared/localAdjust';
+import { patchMaskLayer, type MaskLayer, type MaskTarget } from '../state/masks';
 import { setAdjustments } from '../state/session';
 
 type Shape = Pick<LocalAdjustment, 'cx' | 'cy' | 'radius' | 'radiusY' | 'angle'>;
@@ -11,8 +12,10 @@ function wrapAngleDeg(deg: number): number {
   return wrapped === -180 ? 180 : wrapped === 0 ? 0 : wrapped;
 }
 
-export function RadialMaskOverlay({ layer, left, top, width, height }: {
-  layer: LocalAdjustment; left: number; top: number; width: number; height: number;
+export function RadialMaskOverlay({ layer, left, top, width, height, target = 'local' }: {
+  layer: MaskLayer; left: number; top: number; width: number; height: number;
+  /** Which list the drag commits into: a local grade or a print-side dodge/burn layer. */
+  target?: MaskTarget;
 }) {
   // A drag keeps the rectangle it started in. The overlay is re-laid out when
   // the canvas fits or resizes (a preview arrives, the window changes size);
@@ -132,7 +135,9 @@ export function RadialMaskOverlay({ layer, left, top, width, height }: {
       drag.current = null;
       setDraft(null);
       setActiveAction(null);
-      if (next) setAdjustments((a) => ({ ...a, local: a.local?.map((l) => l.id === layer.id ? { ...l, ...next } : l) }));
+      // One store write per gesture, on release: the drag itself only moves the
+      // local draft, so 60 Hz pointer moves never touch the session store.
+      if (next) setAdjustments((a) => patchMaskLayer(a, target, layer.id, next));
     }}
     onLostPointerCapture={() => { cancelDraftRaf(); drag.current = null; setDraft(null); setActiveAction(null); }}>
     <g transform={`translate(${cx}, ${cy}) rotate(${angle})`}>

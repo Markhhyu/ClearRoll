@@ -105,6 +105,23 @@ describe('ClearRollTestBridge v3 takeover APIs', () => {
     bridge!.copySettings();
     expect(bridge!.getState().clipboard.hasCopied).toBe(true);
 
+    // WP-3E print-side dodge/burn is readable and drivable without the panel:
+    // the snapshot carries the layer count and each layer's visibility and EV,
+    // and the full sidecar carries the records a save would write.
+    expect(state.dodgeBurn).toEqual({ count: 0, layers: [] });
+    const layerId = bridge!.addDodgeBurnLayer('radial', { ev: 1.5, feather: 0.5 });
+    expect(bridge!.getState().dodgeBurn.count).toBe(1);
+    expect(bridge!.getState().dodgeBurn.layers[0]).toMatchObject({
+      id: layerId, kind: 'radial', enabled: true, invert: false, ev: 1.5,
+    });
+    expect(bridge!.getFullSidecar().adjustments.dodgeBurn?.[0]?.ev).toBe(1.5);
+    expect(bridge!.updateDodgeBurnLayer(layerId, { ev: -2, enabled: false })).toBe(true);
+    expect(bridge!.getState().dodgeBurn.layers[0]).toMatchObject({ ev: -2, enabled: false });
+    expect(bridge!.removeDodgeBurnLayer(layerId)).toBe(true);
+    expect(bridge!.getState().dodgeBurn.count).toBe(0);
+    // The last layer leaves no empty key behind for the save path.
+    expect(bridge!.getFullSidecar().adjustments).not.toHaveProperty('dodgeBurn');
+
     const packs = await bridge!.getPacks();
     expect(Array.isArray(packs.packs)).toBe(true);
 

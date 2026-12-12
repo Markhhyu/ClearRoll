@@ -1,0 +1,134 @@
+#version 450
+// WP-3E: optical dodge/burn -- the enlarger's local exposure change, applied
+// to the paper exposure **between** `spk_print_exposure` and `spk_curves`.
+//
+// The input is `L_c = log10(H_c)` after the enlarger's spectral integral, its
+// lens blur, the global print exposure and the B&W correction. The output is
+// the same plane with a per-pixel, three-channel-identical offset:
+//
+//     L'_c = L_c + dEV(x,y) * log10(2),     m(x,y) = H'/H = 2^dEV(x,y)
+//
+// `dEV` is the coverage grid the host rasterised in the **visible frame's**
+// normalised coordinates (`w_i in [0,1]`, `dEV = clamp(sum ev_i * w_i, +-4)`).
+// This kernel therefore only needs the inverse of the view geometry to know
+// which visible-frame point a print-plane pixel came from. Feather and
+// opacity semantics live in the grid, not here: `w = 0.5` already means "this
+// pixel took half the extra time", i.e. the grid cell holds `ev/2`.
+//
+// Three promises this kernel has to keep:
+//  * `dEV == 0` (or an out-of-frame pixel) copies the three input floats
+//    **bit for bit**. `x + 0.0f` would not: -0.0f + 0.0f is +0.0f. The zero
+//    branch is explicit for that reason, and it is what a no-map render, an
+//    all-zero grid and a mask hole all reduce to.
+//  * The offset is identical on R, G and B. That is the physics: a dodging
+//    card is a neutral obstruction, and the colour change a real print shows
+//    comes from the three paper curves afterwards ("crossover"), not from a
+//    per-channel gain. Adding one here would be a second grade, not a burn.
+//  * No clamp of its own. The paper's own H&D curve is what rolls the toe and
+//    the shoulder off; clamping the exposure first would flatten the very
+//    response this node exists to produce.
+//
+// The two parameters ride in one 80-byte block, `u[16]` then `meta[4]`,
+// because the frozen contract is four bindings: in, grid, parameters, out. It
+// is bound through the inline arena rather than as a push constant (the push
+// transform in cmake/VulkanPushBindings.cmake rewrites one scalar-array
+// declaration per binding, and this block is two members); the bytes and the
+// behaviour are identical on Vulkan 1.0 and 1.2.
+//
+//   u[0..1]   grid width, height (cells)
+//   u[2..3]   print plane width, height (pixels) -- the geometry's own frame
+//   u[4]      this band's first plane row
+//   u[5]      the plane's height (== u[3]; a band is `in.w x band_rows`)
+//   u[6..12]  view geometry: cx, cy, cw, ch, cos, sin, aspect
+//   u[13]     1 when that geometry is the identity (no crop/rotation/flip)
+//   u[14..15] reserved
+//   meta[0]   pixels in this dispatch (a band's pixel count)
+//   meta[1]   quarter turns, meta[2] flips -- see spk_view_geometry.comp
+//   meta[3]   reserved
+
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Input { float value[]; } input_data;
+layout(set = 0, binding = 1, std430) readonly buffer Coverage { float value[]; } coverage;
+layout(set = 0, binding = 2, std430) readonly buffer Parameters {
+    float u[16];
+    uint meta[4];
+} parameters;
+layout(set = 0, binding = 3, std430) writeonly buffer Output { float value[]; } output_data;
+
+const float kLog10Two = 0.3010299956639812;
+
+// vulkan_gpu.cpp folds a dispatch past maxComputeWorkGroupCount[0] (65535 on
+// lavapipe and Intel) into rows of workgroups; this is the 1D index it means.
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+// The inverse of `spk_view_geometry.comp`'s mapping: print-plane normalised
+// coordinates -> the visible frame's normalised coordinates. The forward
+// formula there is `s -> flips -> turns -> crop/rotation -> uv`; this undoes
+// it in the opposite order, so a mask drawn on the cropped, rotated picture
+// stays on that picture's content instead of on the sensor.
+vec2 visible_point(vec2 uv) {
+    float aspect = parameters.u[12];
+    bool identity = parameters.u[13] != 0.0;
+    if (identity) return uv;
+    float cosine = parameters.u[10];
+    float sine = parameters.u[11];
+    float qx = uv.x - parameters.u[6];
+    float qy = (uv.y - parameters.u[7]) * aspect;
+    float px = qx * cosine + qy * sine;
+    float py = -qx * sine + qy * cosine;
+    vec2 p = vec2(px / parameters.u[8] + 0.5, py / (parameters.u[9] * aspect) + 0.5);
+    uint turns = parameters.meta[1];
+    if (turns == 1u) p = vec2(1.0 - p.y, p.x);
+    else if (turns == 2u) p = vec2(1.0 - p.x, 1.0 - p.y);
+    else if (turns == 3u) p = vec2(p.y, 1.0 - p.x);
+    uint flips = parameters.meta[2];
+    if ((flips & 1u) != 0u) p.x = 1.0 - p.x;
+    if ((flips & 2u) != 0u) p.y = 1.0 - p.y;
+    return p;
+}
+
+// Bilinear read of the EV grid, with the same clamp-and-blend convention as
+// `sampleMask` in spk_view_local_linear.comp: cell centres sit at
+// (i + 0.5) / size, so a point maps to `uv * size - 0.5` and the edge cells
+// clamp rather than extrapolate.
+float sample_ev(vec2 uv) {
+    uint gw = uint(parameters.u[0]);
+    uint gh = uint(parameters.u[1]);
+    vec2 high = vec2(float(gw - 1u), float(gh - 1u));
+    vec2 coord = clamp(uv * vec2(float(gw), float(gh)) - 0.5, vec2(0.0), high);
+    uvec2 low = uvec2(coord);
+    uvec2 next = min(low + uvec2(1u), uvec2(high));
+    vec2 blend = fract(coord);
+    float top = mix(coverage.value[low.y * gw + low.x], coverage.value[low.y * gw + next.x], blend.x);
+    float bottom = mix(coverage.value[next.y * gw + low.x], coverage.value[next.y * gw + next.x], blend.x);
+    return mix(top, bottom, blend.y);
+}
+
+void main() {
+    uint i = spk_global_index();
+    if (i >= parameters.meta[0]) return;
+    uint width = uint(parameters.u[2]);
+    vec2 uv = (vec2(float(i % width), float(uint(parameters.u[4]) + i / width)) + 0.5)
+              / vec2(float(width), parameters.u[5]);
+    vec2 point = visible_point(uv);
+    // Outside the visible frame there is no mask: the paper either got the
+    // full local exposure or none of it, and "none" is the only choice that
+    // cannot invent light the user did not draw.
+    float ev = 0.0;
+    if (all(greaterThanEqual(point, vec2(0.0))) && all(lessThanEqual(point, vec2(1.0)))) {
+        ev = sample_ev(point);
+    }
+    uint base = 3u * i;
+    if (ev == 0.0) {
+        output_data.value[base] = input_data.value[base];
+        output_data.value[base + 1u] = input_data.value[base + 1u];
+        output_data.value[base + 2u] = input_data.value[base + 2u];
+        return;
+    }
+    float offset = ev * kLog10Two;
+    output_data.value[base] = input_data.value[base] + offset;
+    output_data.value[base + 1u] = input_data.value[base + 1u] + offset;
+    output_data.value[base + 2u] = input_data.value[base + 2u] + offset;
+}

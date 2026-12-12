@@ -89,6 +89,15 @@ pub(super) fn encode(raw: &Value, edit: &Value, state: &str) -> Value {
             .unwrap()
             .shift_remove("inputColorSpaceOverride");
     }
+    if saved["adjustments"]["dodgeBurn"]
+        .as_array()
+        .is_some_and(Vec::is_empty)
+    {
+        saved["adjustments"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("dodgeBurn");
+    }
     let geometry = &edit["geometry"];
     let mut encoded = geometry.as_object().unwrap().clone();
     let intended = encoded.shift_remove("intendedSize").unwrap_or(Value::Null);

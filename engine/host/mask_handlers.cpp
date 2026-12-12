@@ -8,6 +8,7 @@
 
 #include "ai/ai_runtime.hpp"
 #include "host_context.hpp"
+#include "optical_dodge_burn.hpp"
 #include "rpc_common.hpp"
 #include "view_request.hpp"
 
@@ -268,6 +269,120 @@ Json m_mask_preview(HostContext& host, const Request& q, std::vector<uint8_t>& p
     result.set("width", number(w));
     result.set("height", number(h));
     return result;
+}
+
+Json optical_print_exposure_json(const OpticalPrintExposureReport& report) {
+    Json r = Json::object();
+    r.set("active", Json(report.active));
+    r.set("width", number(double(report.width)));
+    r.set("height", number(double(report.height)));
+    r.set("bytes", number(double(report.bytes)));
+    r.set("uploaded", Json(report.uploaded));
+    r.set("ms", number(report.ms));
+    return r;
+}
+
+void sync_optical_print_exposure(HostContext& host, Session& session,
+                                 const spk::view::Request& req,
+                                 const SubjectFrameLayout& layout,
+                                 OpticalPrintExposureReport* report) {
+    if (report) *report = OpticalPrintExposureReport{};
+    // PV1 must not parse this field or touch the engine (design §6.1); a
+    // no_film render has no print to modulate.
+    if (req.process_version != ProcessVersion::Linear) return;
+    if (req.no_film) return;
+
+    std::vector<spkhost::LocalLayer> layers;
+    std::string error;
+    if (!spkhost::parse_dodge_burn_layers(req.adjustments, layers, error))
+        throw HostError{"bad_request", error};
+    const bool active = spkhost::dodge_burn_active(layers);
+    if (active && session.pair_source)
+        throw HostError{"bad_request", "optical dodge/burn is unavailable for a half-frame pair"};
+    if (active && req.cineon)
+        throw HostError{"bad_request",
+                        "optical dodge/burn is a print-side effect; a Digital Intermediate has no paper curve"};
+    const int tier = spkhost::dodge_burn_tier_index(req.tier.c_str());
+    if (tier < 0) return;
+
+    const auto started = Clock::now();
+    spkhost::SubjectSource subject_source;
+    spkhost::SubjectMask subject;
+    std::string subject_tag;
+    if (active && spkhost::dodge_burn_has_subject(layers)) {
+        bool built_new = false;
+        std::string source_error;
+        const bool have_source =
+            ensure_subject_source(session, req, source_error, &built_new, &layout);
+        if (built_new && host.engine) spk::view::trim_idle_memory(host.engine);
+        if (!have_source)
+            throw HostError{"engine_error", source_error.empty()
+                                ? "subject mask is unavailable"
+                                : "subject mask is unavailable: " + source_error};
+        subject_source = subject_source_of(session);
+        if (!subject_source.rgb || subject_source.width == 0 || subject_source.height == 0)
+            throw HostError{"engine_error", "subject mask is unavailable"};
+        const std::string mask_key = subject_mask_cache_key(session, layout);
+        subject = spkhost::build_subject_mask(nullptr, subject_source.width, subject_source.height,
+                                              mask_key, &subject_source, true);
+        if (subject.sdf.empty() || subject.w == 0 || subject.h == 0)
+            throw HostError{"engine_error", "subject mask is unavailable"};
+        subject_tag = mask_key;
+    }
+
+    uint32_t gw = 0, gh = 0;
+    if (active) {
+        // The print cannot resolve more samples than the visible frame has
+        // pixels, and the tier's own long edge bounds it further (§4.3): a
+        // 96 px chart does not upsample to a 1600 px grid.
+        const spkhost::SubjectSource* source = subject_source.rgb ? &subject_source : nullptr;
+        uint32_t visible_w = 0, visible_h = 0;
+        const uint32_t frame_edge = std::max<uint32_t>({session.width, session.height, 1u});
+        approx_view_dimensions(session, layout, source, frame_edge, visible_w, visible_h);
+        // Never oversample the visible frame: the design asks for the print's
+        // own density, so a 96 px chart gets a 96 px grid even on the live
+        // tier whose nominal edge is 1600.
+        const uint32_t visible_edge = std::max<uint32_t>({visible_w, visible_h, 1u});
+        const uint32_t tier_edge = std::min(
+            visible_edge,
+            spkhost::dodge_burn_tier_long_edge(req.tier.c_str(), visible_edge,
+                                               session.preview_long_edge));
+        approx_view_dimensions(session, layout, source, tier_edge, gw, gh);
+    }
+
+    spkhost::PrintExposureMapState state;
+    state.key = session.print_exposure_map_key[size_t(tier)];
+    state.active = session.print_exposure_map_active[size_t(tier)];
+    spkhost::DodgeBurnMapPlan plan;
+    double raster_ms = 0.0;
+    if (!spkhost::prepare_dodge_burn_map(layers, subject, gw, gh,
+                                         req.adjustments.at("opticalDodgeBurn").dump(), subject_tag,
+                                         state, plan, error, &raster_ms))
+        throw HostError{"engine_error", error};
+    if (plan.upload) {
+        std::string set_error;
+        const float* ev = plan.clear ? nullptr : plan.ev.data();
+        const uint32_t map_w = plan.clear ? 0u : plan.gw;
+        const uint32_t map_h = plan.clear ? 0u : plan.gh;
+        if (!spk::view::set_print_exposure_map(session.handle, req.tier.c_str(), ev, map_w, map_h,
+                                               set_error))
+            throw HostError{"engine_error", set_error};
+    }
+    spkhost::commit_dodge_burn_map(plan, state);
+    session.print_exposure_map_key[size_t(tier)] = std::move(state.key);
+    session.print_exposure_map_active[size_t(tier)] = state.active;
+    if (report) {
+        report->active = plan.active;
+        report->uploaded = plan.upload;
+        report->width = plan.active ? gw : 0;
+        report->height = plan.active ? gh : 0;
+        report->bytes = plan.active ? uint64_t(gw) * uint64_t(gh) * sizeof(float) : 0;
+        report->ms = raster_ms;
+        if (plan.upload) {
+            const double total = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+            if (report->ms <= 0.0) report->ms = total;
+        }
+    }
 }
 
 } // namespace spkhost::app

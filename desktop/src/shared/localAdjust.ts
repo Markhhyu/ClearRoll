@@ -128,6 +128,7 @@ const KIND_GEOMETRY: Record<LocalMaskKind, Pick<LocalAdjustment, 'x0' | 'y0' | '
 };
 
 let nextId = 1;
+let nextDodgeId = 1;
 
 export function createLocalAdjustment(kind: LocalMaskKind): LocalAdjustment {
   return {
@@ -146,6 +147,146 @@ export function localAdjustmentLabel(a: LocalAdjustment, index: number): string 
     : a.kind === 'subject' ? (a.invert ? 'Background' : 'Subject')
     : a.kind === 'brush' ? 'Brush' : 'Linear';
   return `${kind} ${index + 1}`;
+}
+
+// ------------------------------------------------------- optical dodge/burn
+//
+// WP-3E: one layer per mask shape, one grade — the paper exposure change in
+// stops. `ev` is the *net* change of the paper exposure inside the mask
+// (`m = 2^ΔEV`), negative dodges and positive burns, and the host applies it
+// between the print exposure multiply and the paper's H&D curve. There is no
+// contrast/saturation/temperature here on purpose: the colour comes from the
+// paper's own three curves, not from a per-channel gain.
+
+/** Paper exposure change per layer, in stops (negative dodges, positive burns). */
+export const DODGE_BURN_EV_RANGE: [number, number] = LOCAL_GRADE_RANGE.exposure;
+/** The host refuses more, so the panel stops adding before it would. */
+export const DODGE_BURN_MAX_LAYERS = 16;
+
+/**
+ * A print-side dodge/burn layer (sidecar `adjustments.dodgeBurn`). The mask
+ * fields are the WP-3C shape contract — same geometry, same feather, same
+ * components — so one shape never means two different weights. `opacity`,
+ * `grayscale`, the luma window and the colour window are deliberately absent:
+ * at this stage the picture is `log10(H)` and has no luma or hue to gate on.
+ */
+export interface DodgeBurnLayer {
+  /** UI selection, rename and undo; never reaches the pixels. */
+  id: string;
+  kind: LocalMaskKind;
+  /** A hidden layer contributes nothing. Absent means visible. */
+  enabled?: boolean;
+  /** User-facing name; absent means the kind's label. */
+  name?: string;
+  /** Inverts the shape, exactly as `LocalAdjustment.invert` does. */
+  invert?: boolean;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  cx: number;
+  cy: number;
+  radius: number;
+  radiusY?: number;
+  angle?: number;
+  feather: number;
+  /** Brush strokes, or a subject mask's add/subtract refinement strokes. */
+  strokes?: BrushStroke[];
+  /** Up to four boolean shapes folded into this mask. */
+  components?: LocalMaskComponent[];
+  /** Paper exposure change over the mask, in stops: `-4…+4`, absent/0 = none. */
+  ev: number;
+}
+
+/** A fresh layer with the kind's neutral geometry and no exposure change. */
+export function createDodgeBurnLayer(kind: LocalMaskKind): DodgeBurnLayer {
+  return {
+    id: `dodge-${nextDodgeId++}`,
+    kind,
+    ...KIND_GEOMETRY[kind],
+    feather: 0.35,
+    invert: false,
+    ev: 0,
+  };
+}
+
+export function clampDodgeBurnLayer(a: DodgeBurnLayer): DodgeBurnLayer {
+  return {
+    ...a,
+    ...(typeof a.name === 'string' && a.name.trim() ? { name: a.name.trim().slice(0, 64) } : {}),
+    ...(typeof a.enabled === 'boolean' ? { enabled: a.enabled } : {}),
+    x0: clamp(a.x0, -1, 2),
+    y0: clamp(a.y0, -1, 2),
+    x1: clamp(a.x1, -1, 2),
+    y1: clamp(a.y1, -1, 2),
+    cx: clamp(a.cx, -1, 2),
+    cy: clamp(a.cy, -1, 2),
+    radius: a.kind === 'brush' ? clamp(a.radius, BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX) : clamp(a.radius, 0.02, 2),
+    ...(a.radiusY !== undefined && { radiusY: clamp(a.radiusY, 0.02, 2) }),
+    ...(a.angle !== undefined && { angle: clamp(a.angle, -180, 180) }),
+    feather: clamp(a.feather, 0, 2),
+    invert: a.invert === true,
+    ev: clamp(a.ev, DODGE_BURN_EV_RANGE[0], DODGE_BURN_EV_RANGE[1]),
+    ...(Array.isArray(a.components) && a.components.length > 0 ? { components: clampComponents(a.components) } : {}),
+    ...(a.kind === 'brush' && { strokes: clampBrush(a.strokes) }),
+    ...(a.kind === 'subject' && Array.isArray(a.strokes) && a.strokes.length > 0 && { strokes: clampBrush(a.strokes) }),
+  };
+}
+
+/**
+ * Tolerant decode for sidecars, the same rules `decodeLocalAdjustments` uses: a
+ * layer with an unknown kind is dropped, geometry and `ev` are clamped, and at
+ * most 16 layers survive. A missing field, a missing array and junk all decode
+ * to `[]`, which is what documents written before WP-3E contain.
+ */
+export function decodeDodgeBurn(raw: unknown): DodgeBurnLayer[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DodgeBurnLayer[] = [];
+  for (const entry of raw) {
+    const o = obj(entry);
+    const kind = LOCAL_MASK_KINDS.find((value) => value === o.kind);
+    if (!kind) continue;
+    const id = typeof o.id === 'string' && o.id ? o.id : `dodge-${nextDodgeId++}`;
+    const base = createDodgeBurnLayer(kind);
+    out.push(
+      clampDodgeBurnLayer({
+        ...base,
+        id,
+        ...(typeof o.name === 'string' && o.name.trim() ? { name: o.name } : {}),
+        ...(typeof o.enabled === 'boolean' && { enabled: o.enabled }),
+        x0: num(o.x0, base.x0),
+        y0: num(o.y0, base.y0),
+        x1: num(o.x1, base.x1),
+        y1: num(o.y1, base.y1),
+        cx: num(o.cx, base.cx),
+        cy: num(o.cy, base.cy),
+        radius: num(o.radius, base.radius),
+        ...(typeof o.radiusY === 'number' && Number.isFinite(o.radiusY) && { radiusY: o.radiusY }),
+        ...(typeof o.angle === 'number' && Number.isFinite(o.angle) && { angle: o.angle }),
+        feather: num(o.feather, base.feather),
+        invert: typeof o.invert === 'boolean' ? o.invert : base.invert,
+        ev: num(o.ev, 0),
+        ...(Array.isArray(o.components) && o.components.length > 0 && { components: clampComponents(o.components) }),
+        ...(kind === 'brush' && { strokes: clampBrush(o.strokes) }),
+        ...(kind === 'subject' && Array.isArray(o.strokes) && o.strokes.length > 0 && { strokes: clampBrush(o.strokes) }),
+      }),
+    );
+    if (out.length >= DODGE_BURN_MAX_LAYERS) break;
+  }
+  // Re-seed ids so freshly created layers never collide with decoded ones.
+  for (const layer of out) {
+    const match = /^dodge-(\d+)$/.exec(layer.id);
+    if (match) nextDodgeId = Math.max(nextDodgeId, Number(match[1]) + 1);
+  }
+  return out;
+}
+
+/**
+ * Does any layer still move the paper exposure? A hidden layer or one at 0 EV
+ * changes no pixel, so the host must never be asked to inject a map for it.
+ */
+export function dodgeBurnActive(layers: readonly DodgeBurnLayer[] | null | undefined): boolean {
+  return !!layers?.some((layer) => layer.enabled !== false && Number.isFinite(layer.ev) && layer.ev !== 0);
 }
 
 function num(v: unknown, fallback: number): number {
@@ -400,9 +541,19 @@ export function createMaskComponent(kind: LocalMaskKind, op: MaskCombine = 'subt
   };
 }
 
+/**
+ * The mask geometry a weight needs. Both a local grade and a print-side
+ * dodge/burn layer satisfy it, so one evaluator serves both — a shape must not
+ * mean two different coverages depending on the panel that drew it.
+ */
+export type MaskShape = Pick<
+  LocalAdjustment,
+  'kind' | 'x0' | 'y0' | 'x1' | 'y1' | 'cx' | 'cy' | 'radius' | 'radiusY' | 'angle' | 'feather' | 'strokes' | 'components'
+> & { invert?: boolean };
+
 // Client-side mask weight, mirroring engine/host/local_adjust.cpp. Used by the
 // tests and by the panel's position readout; the host stays authoritative.
-export function maskWeight(a: LocalAdjustment, x: number, y: number, aspect = 1): number {
+export function maskWeight(a: MaskShape, x: number, y: number, aspect = 1): number {
   let weight = shapeWeight(a, a.kind, x, y, aspect);
   for (const component of a.components ?? []) {
     const other = shapeWeight(component, component.kind, x, y, aspect);

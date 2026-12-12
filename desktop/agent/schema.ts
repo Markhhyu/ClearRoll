@@ -2,7 +2,12 @@
 // Geometry, DecodeSettings, and Sidecar display flags (`noFilm`, `border`).
 // Values outside UI/engine ranges are refused, never silently clamped.
 import { HSL_BANDS, HSL_RANGE } from '../src/shared/adjustments';
-import { LOCAL_GRADE_RANGE, type LocalMaskKind } from '../src/shared/localAdjust';
+import {
+  DODGE_BURN_EV_RANGE,
+  DODGE_BURN_MAX_LAYERS,
+  LOCAL_GRADE_RANGE,
+  type LocalMaskKind,
+} from '../src/shared/localAdjust';
 import {
   CAMERA_FILTERS,
   DENSITY_GAMMA_RANGE,
@@ -248,6 +253,7 @@ export function fields(catalog: StockCatalog): Field[] {
   // loop instead of inside it (the loop's entries are zone-shaped).
   add('adjustments.colorBalance.balance', 'number', [-100, 100]);
   add('adjustments.local', 'local_masks');
+  add('adjustments.dodgeBurn', 'dodge_burn_layers');
 
   numbers('geometry.crop', { x: [0, 1], y: [0, 1], width: [0, 1], height: [0, 1] });
   numbers('geometry', { angle: [-45, 45] });
@@ -398,6 +404,86 @@ function validateLocalMasks(v: unknown, path: string): void {
   }
 }
 
+/**
+ * Print-side optical dodge/burn (WP-3E). One grade per layer — `ev`, the paper
+ * exposure change in stops — plus the WP-3C mask geometry. Refused rather than
+ * clamped, like every other agent field; the app itself clamps a decoded
+ * sidecar, because a stored file is data, not a request.
+ */
+function validateDodgeBurnLayers(v: unknown, path: string): void {
+  if (!Array.isArray(v) || v.length > DODGE_BURN_MAX_LAYERS) {
+    throw new Refused(`${path} must be an array of at most ${DODGE_BURN_MAX_LAYERS} dodge/burn layers.`);
+  }
+  const allowedKeys = new Set([
+    'id',
+    'kind',
+    'enabled',
+    'name',
+    'invert',
+    'x0',
+    'y0',
+    'x1',
+    'y1',
+    'cx',
+    'cy',
+    'radius',
+    'radiusY',
+    'angle',
+    'feather',
+    'ev',
+    'strokes',
+  ]);
+  const [evMin, evMax] = DODGE_BURN_EV_RANGE;
+  for (let i = 0; i < v.length; i++) {
+    const m = v[i];
+    const p = `${path}[${i}]`;
+    if (!m || typeof m !== 'object' || Array.isArray(m)) {
+      throw new Refused(`${p} must be an object.`);
+    }
+    const obj = m as Record<string, unknown>;
+    for (const k of Object.keys(obj)) {
+      if (!allowedKeys.has(k)) throw new Refused(`${p}.${k} is not a valid dodge/burn layer field.`);
+    }
+    if (typeof obj.id !== 'string' || !obj.id) throw new Refused(`${p}.id must be a non-empty string.`);
+    if (typeof obj.kind !== 'string' || !LOCAL_MASK_KINDS.includes(obj.kind as LocalMaskKind)) {
+      throw new Refused(`${p}.kind must be ${LOCAL_MASK_KINDS.join(', ')}.`);
+    }
+    for (const coord of ['x0', 'y0', 'x1', 'y1', 'cx', 'cy']) {
+      validateNumberIn(obj[coord], `${p}.${coord}`, -1, 2);
+    }
+    validateNumberIn(obj.radius, `${p}.radius`, 0.02, 2);
+    if (obj.radiusY !== undefined) validateNumberIn(obj.radiusY, `${p}.radiusY`, 0.02, 2);
+    if (obj.angle !== undefined) validateNumberIn(obj.angle, `${p}.angle`, -180, 180);
+    validateNumberIn(obj.feather, `${p}.feather`, 0, 2);
+    if (typeof obj.invert !== 'boolean') throw new Refused(`${p}.invert must be boolean.`);
+    if (obj.enabled !== undefined && typeof obj.enabled !== 'boolean') {
+      throw new Refused(`${p}.enabled must be boolean.`);
+    }
+    if (obj.name !== undefined && (typeof obj.name !== 'string' || obj.name.length > 64)) {
+      throw new Refused(`${p}.name must be a string of at most 64 characters.`);
+    }
+    // The net paper exposure change: negative dodges, positive burns.
+    validateNumberIn(obj.ev, `${p}.ev`, evMin, evMax);
+    if (obj.strokes !== undefined) {
+      if (!Array.isArray(obj.strokes) || obj.strokes.length > 128) {
+        throw new Refused(`${p}.strokes must be an array of at most 128 strokes.`);
+      }
+      for (let j = 0; j < obj.strokes.length; j++) {
+        const st = obj.strokes[j];
+        if (!st || typeof st !== 'object' || Array.isArray(st)) {
+          throw new Refused(`${p}.strokes[${j}] must be an object.`);
+        }
+        const so = st as Record<string, unknown>;
+        if (!Array.isArray(so.points) || so.points.length === 0 || so.points.length > 4096) {
+          throw new Refused(`${p}.strokes[${j}].points must have 1..4096 points.`);
+        }
+        validateNumberIn(so.radius, `${p}.strokes[${j}].radius`, 0.002, 0.5);
+        validateNumberIn(so.feather, `${p}.strokes[${j}].feather`, 0.01, 1);
+      }
+    }
+  }
+}
+
 export function validate(patch: unknown, catalog: StockCatalog): string[] {
   const map = new Map(fields(catalog).map((f) => [f.path, f]));
   const leaves: string[] = [];
@@ -427,6 +513,8 @@ export function validate(patch: unknown, catalog: StockCatalog): string[] {
       validatePoints(v, path);
     } else if (f.type === 'local_masks') {
       validateLocalMasks(v, path);
+    } else if (f.type === 'dodge_burn_layers') {
+      validateDodgeBurnLayers(v, path);
     } else if (f.type === 'number' || f.type === 'integer') {
       if (
         typeof v !== 'number' ||

@@ -138,7 +138,11 @@ describe('sidecar', () => {
     const out = encodeSidecar(s);
     expect(out.params).toMatchObject({ autoExposure: false, autoExposureMethod: null,
       futureToggle: false, futureCurve: [0, 1] });
-    expect(out.adjustments).toEqual(newSidecar().adjustments);
+    // The saved file reads back as the default grade. An empty print-side
+    // dodge/burn list is not persisted at all (WP-3E), so the comparison goes
+    // through the decode path the application actually uses.
+    expect(out.adjustments).not.toHaveProperty('dodgeBurn');
+    expect(decodeSidecar(out).adjustments).toEqual(newSidecar().adjustments);
     expect(out.geometry).not.toHaveProperty('intendedSize');
     expect(out.geometry).not.toHaveProperty('lockedRatio');
     expect(out).not.toHaveProperty('heldCrop');

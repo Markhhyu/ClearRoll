@@ -27,7 +27,7 @@ fn number(value: &Value, path: &str, lo: f64, hi: f64) -> Result<(), Failure> {
     }
 }
 
-fn masks(value: &Value, path: &str) -> Result<(), Failure> {
+fn masks(value: &Value, path: &str, optical: bool) -> Result<(), Failure> {
     let layers = value
         .as_array()
         .filter(|layers| layers.len() <= 16)
@@ -54,16 +54,14 @@ fn masks(value: &Value, path: &str) -> Result<(), Failure> {
             .ok_or_else(|| Failure::refused(format!("{path} must be an object.")))?;
         for key in object.keys() {
             if !COORD.contains(&key.as_str())
-                && !GRADE.contains(&key.as_str())
+                && !(if optical {
+                    matches!(key.as_str(), "ev" | "angle" | "name" | "enabled")
+                } else {
+                    GRADE.contains(&key.as_str()) || key == "brushErase"
+                })
                 && !matches!(
                     key.as_str(),
-                    "id" | "kind"
-                        | "radius"
-                        | "radiusY"
-                        | "feather"
-                        | "invert"
-                        | "strokes"
-                        | "brushErase"
+                    "id" | "kind" | "radius" | "radiusY" | "feather" | "invert" | "strokes"
                 )
             {
                 return Err(Failure::refused(format!(
@@ -93,7 +91,22 @@ fn masks(value: &Value, path: &str) -> Result<(), Failure> {
         if !layer["invert"].is_boolean() {
             return Err(Failure::refused(format!("{path}.invert must be boolean.")));
         }
-        for key in GRADE {
+        if optical {
+            number(&layer["ev"], &format!("{path}.ev"), -4.0, 4.0)?;
+            if let Some(angle) = layer.get("angle") {
+                number(angle, &format!("{path}.angle"), -180.0, 180.0)?;
+            }
+            if layer.get("enabled").is_some_and(|v| !v.is_boolean())
+                || layer
+                    .get("name")
+                    .is_some_and(|v| !v.as_str().is_some_and(|s| s.encode_utf16().count() <= 64))
+            {
+                return Err(Failure::refused(format!(
+                    "{path} has an invalid name or enabled flag."
+                )));
+            }
+        }
+        for key in GRADE.into_iter().filter(|_| !optical) {
             let limit = if key == "exposure" { 4.0 } else { 100.0 };
             number(&layer[key], &format!("{path}.{key}"), -limit, limit)?;
         }
@@ -180,7 +193,8 @@ fn validate_leaf(
             return Ok(());
         }
         "points" => return points(value, path),
-        "local_masks" => return masks(value, path),
+        "local_masks" => return masks(value, path, false),
+        "dodge_burn_layers" => return masks(value, path, true),
         "number" | "integer" => {
             let lo = n(&field["min"]);
             let hi = n(&field["max"]);
@@ -452,6 +466,34 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optical_layers_validate_and_reach_the_host_only_when_active() {
+        let path = "adjustments.dodgeBurn";
+        let field = recipe::field(path).unwrap();
+        let mut layers = json!([{"kind":"linear","id":"a","x0":0,"x1":1,"y0":0,"y1":1,
+            "cx":0.5,"cy":0.5,"radius":0.4,"feather":0.1,"invert":false,"ev":1.5}]);
+        validate_leaf(field, &layers, path, &[]).unwrap();
+        let raw = json!({"adjustments":{"dodgeBurn":layers}});
+        let edit = recipe::editable(&raw, &mut 0);
+        let mut host = edit["adjustments"].clone();
+        super::super::wire::print_adjustments(&mut host);
+        assert_eq!(host["opticalDodgeBurn"], layers);
+        assert!(host.get("dodgeBurn").is_none());
+        for (key, bad) in [
+            ("ev", json!(5)),
+            ("contrast", json!(1)),
+            ("name", json!(true)),
+        ] {
+            let mut invalid = layers.clone();
+            invalid[0][key] = bad;
+            assert!(validate_leaf(field, &invalid, path, &[]).is_err());
+        }
+        layers[0]["enabled"] = json!(false);
+        let mut host = json!({"dodgeBurn":layers});
+        super::super::wire::print_adjustments(&mut host);
+        assert!(host.get("opticalDodgeBurn").is_none());
+    }
 
     #[test]
     fn hsl_channels_are_fixed_size_and_replace_only_the_patched_channel() {

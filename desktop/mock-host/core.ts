@@ -426,7 +426,19 @@ export class MockHost {
             export_spaces: ['sRGB', 'display-p3', 'prophoto', 'adobe-rgb', 'rec2020'],
             tiff_options: ['lzw', 'preview-page'],
             thumbnail_options: ['embedded-only'],
-            view_options: this.opts.supportsNoFilm ? ['no_film', 'export_intent'] : ['export_intent'],
+            // Print-side optical dodge/burn (WP-3E) is a view option, like
+            // `no_film`: the harness always advertises it so the masks page's
+            // section, the O overlay and the print-side layers can be driven.
+            view_options: [
+              ...(this.opts.supportsNoFilm ? ['no_film'] : []),
+              'export_intent',
+              'optical_dodge_burn',
+            ],
+            // Both process versions, so a frame can be switched between the
+            // encoded (PV1) and the linear (PV2) pipeline in the harness — the
+            // dodge/burn stage only exists in PV2, and `setProcessVersion`
+            // refuses a version the host does not list here.
+            process_versions: [1, 2],
             ai_runtime: this.aiCapabilitiesPayload(),
             frame_options: [
               ...(this.opts.supportsNoFilm ? ['no-film'] : []),

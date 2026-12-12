@@ -36,11 +36,13 @@ import {
   type LocalMaskKind,
 } from '@shared/localAdjust';
 import { edgeEffective } from '@shared/filmEdge';
+import { OpticalDodgeBurnSection } from './OpticalDodgeBurnSection';
 
 export function MasksAndFrameTab() {
   return (
     <>
       <LocalAdjustmentsSection />
+      <OpticalDodgeBurnSection />
       <InstantCardSection />
     </>
   );
