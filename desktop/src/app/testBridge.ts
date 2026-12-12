@@ -31,6 +31,7 @@ import type { ProofStats, TargetColorSpace } from '@shared/protocol';
 import type { CanvasSurround, ThemeId } from '@shared/theme';
 import { hasUnsupportedProcessVersion, legacyProcessVersions, sidecarProcessVersion, type DecodeSettings, type Sidecar } from '@shared/sidecar';
 import { computeHistogram, histogramStats } from '../canvas/histogram-core';
+import { displayDrawSnapshot } from '../image/displayProfile';
 import { getCurrentHistogram, getCurrentOutput } from '../canvas/output';
 import { runBatch } from '../export/batchRunner';
 import { instantCaptionSettings } from '../export/captionSettings';
@@ -340,6 +341,7 @@ export interface ClearRollTestBridge {
   };
   getState(): ClearRollTestStateSnapshot;
   getFullSidecar(): Sidecar;
+  displayDraw: typeof displayDrawSnapshot;
   linearViewportState(): Pick<TelemetrySnapshot, 'linearPreview' | 'linearDrawCount' | 'recentLinearDraws' | 'staleDrops'> & { renderRequests: number };
   captureLinearViewport(): void;
   compareLinearViewport(): Promise<{ width: number; height: number; maxCodeDelta: number; meanCodeDelta: number; maxByteDelta: number; changedChannels: number }>;
@@ -764,6 +766,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       platform: platform().kind,
     },
     getState: buildStateSnapshot,
+    displayDraw: displayDrawSnapshot,
     getFullSidecar: () => structuredClone(sessionStore.getState().sidecar),
     linearViewportState() {
       const { linearPreview, linearDrawCount, recentLinearDraws, staleDrops } = getTelemetrySnapshot();

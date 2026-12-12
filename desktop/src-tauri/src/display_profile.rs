@@ -23,18 +23,51 @@ enum Profile {
     Icc { sha256: String },
 }
 
+fn monitor_key(m: &tauri::Monitor) -> String {
+    format!(
+        "{}:{}:{}x{}@{}",
+        m.position().x,
+        m.position().y,
+        m.size().width,
+        m.size().height,
+        m.scale_factor()
+    )
+}
+
+/// The isolated live verifier may move its own test window only to the
+/// centre of an attached monitor. No arbitrary coordinates or profile edits.
+#[tauri::command]
+pub async fn test_display_monitor(
+    window: tauri::WebviewWindow,
+    target: Option<String>,
+) -> Result<Vec<String>, String> {
+    if crate::test_data_root().is_none() || window.label() != "main" {
+        return Err("display moves require the isolated main test window".into());
+    }
+    let monitors = window.available_monitors().map_err(|e| e.to_string())?;
+    if let Some(key) = target {
+        let monitor = monitors.iter().find(|m| monitor_key(m) == key)
+            .ok_or("target monitor is no longer available")?;
+        let area = monitor.work_area();
+        if window.is_maximized().map_err(|e| e.to_string())? {
+            window.unmaximize().map_err(|e| e.to_string())?;
+        }
+        let size = window.outer_size().map_err(|e| e.to_string())?;
+        let centre = |origin: i32, extent: u32, window: u32| {
+            origin + (extent as i32 - window as i32) / 2
+        };
+        let position = tauri::PhysicalPosition::new(
+            centre(area.position.x, area.size.width, size.width),
+            centre(area.position.y, area.size.height, size.height),
+        );
+        window.set_position(position).map_err(|e| e.to_string())?;
+    }
+    Ok(monitors.iter().map(monitor_key).collect())
+}
+
 #[tauri::command]
 pub async fn display_profile(window: tauri::WebviewWindow) -> DisplayProfile {
-    let monitor = window.current_monitor().ok().flatten().map(|m| {
-        format!(
-            "{}:{}:{}x{}@{}",
-            m.position().x,
-            m.position().y,
-            m.size().width,
-            m.size().height,
-            m.scale_factor()
-        )
-    });
+    let monitor = window.current_monitor().ok().flatten().as_ref().map(monitor_key);
     #[cfg(windows)]
     let profile = {
         let handle = window.hwnd().ok().map(|hwnd| hwnd.0 as usize);

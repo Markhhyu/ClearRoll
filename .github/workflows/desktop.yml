@@ -437,8 +437,8 @@ jobs:
       - name: Typecheck, lint, unit tests
         run: npm run check
 
-      - name: Windows release invariants
-        run: node --test scripts/windows-imports.test.mjs ../.github/scripts/windows-release.test.mjs
+      - name: Windows release and display verification invariants
+        run: node --test scripts/windows-imports.test.mjs scripts/display-profile.test.mjs ../.github/scripts/windows-release.test.mjs
 
       # tauri::generate_context! embeds ../dist, so it must exist for cargo.
       - name: Web build

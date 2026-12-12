@@ -481,6 +481,11 @@ async function main() {
     const t0 = Date.now();
     try {
       const detail = await fn();
+      if (detail?.skipReason) {
+        steps.push({ name, suite, status: 'SKIP', ms: Date.now() - t0, detail });
+        console.log(`[SKIP] [${suite}] ${name}: ${detail.skipReason}`);
+        return;
+      }
       steps.push({ name, suite, status: 'PASS', ms: Date.now() - t0, detail });
       console.log(`[PASS] [${suite}] ${name} (${Date.now() - t0} ms)`);
     } catch (e) {
@@ -652,9 +657,11 @@ async function main() {
       else writeSyntheticTiff(photo, 0);
       const folders = [join(exportDir, 'srgb-view'), join(exportDir, 'p3-view')];
       for (const folder of folders) mkdirSync(folder, { recursive: true });
-      const { verifyDisplayProfile } = await import('./display-profile.mjs');
+      const { verifyDisplayProfile, verifyDisplayRoundTrip } = await import('./display-profile.mjs');
       await record('Read Windows WCS and verify isolated proof and export bytes', 'display-profile', () =>
         verifyDisplayProfile(page, photo, folders, opts.timeoutMs));
+      await record('Verify A → B → A redraws and fixed output across distinct ICCs', 'display-profile', () =>
+        verifyDisplayRoundTrip(page, exportDir, opts.timeoutMs));
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
       return;

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DisplayProfile } from '../platform';
-import { watchDisplayProfile } from './displayProfile';
+import { displayDrawSnapshot, recordDisplayDraw, watchDisplayProfile } from './displayProfile';
 
 afterEach(() => vi.useRealTimers());
 
@@ -22,6 +22,7 @@ it('redraws on monitor, profile or fallback changes and drops superseded replies
   first({ monitor: 'first', profile: { status: 'icc', sha256: 'srgb' } });
   await Promise.resolve();
   expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenLastCalledWith(current);
 
   (await request())(current);
   await Promise.resolve();
@@ -38,4 +39,21 @@ it('redraws on monitor, profile or fallback changes and drops superseded replies
   closing(current);
   await Promise.resolve();
   expect(changed).toHaveBeenCalledTimes(3);
+});
+
+it('distinguishes a new monitor draw from a repaint and clears a failed lookup', async () => {
+  vi.useFakeTimers();
+  const profile: DisplayProfile = { monitor: 'A', profile: { status: 'icc', sha256: 'abc' } };
+  const read = vi.fn().mockResolvedValueOnce(profile).mockRejectedValueOnce(new Error('unavailable'));
+  const observer = watchDisplayProfile(read, recordDisplayDraw);
+  observer.refresh();
+  await vi.advanceTimersByTimeAsync(130);
+  const first = displayDrawSnapshot();
+  expect(first.display).toEqual(profile);
+  recordDisplayDraw(profile);
+  expect(displayDrawSnapshot()).toEqual(first);
+  observer.refresh();
+  await vi.advanceTimersByTimeAsync(130);
+  expect(displayDrawSnapshot()).toEqual({ sequence: first.sequence + 1, display: null });
+  observer.stop();
 });
