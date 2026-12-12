@@ -291,7 +291,7 @@ struct spk_session {
         std::array<float, 9> camera_to_output{};
         bool half_size = false;
         view::ProcessVersion process_version = view::ProcessVersion::Encoded;
-        bool clean_chroma = false;
+        view::BayerChromaMode chroma_mode = view::BayerChromaMode::Off;
         std::vector<uint32_t> clipped_pixels;
     } bayer;
 #endif
@@ -989,9 +989,10 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
     // Finish reads opposite chroma three rows away, which reads green two
     // rows away, which reads directions one row away. Work in sensor order
     // so the same overlap applies to rotated and mirrored outputs.
-    // Chroma denoise needs one additional row from the demosaiced strip.
+    // Denoise reads one row and defringe reads two rows from that strip.
     constexpr uint32_t rows_per_strip = 256;
-    const uint32_t chroma_halo = bayer.clean_chroma ? 1u : 0u;
+    const bool defringe = bayer.chroma_mode == view::BayerChromaMode::DenoiseAndDefringe;
+    const uint32_t chroma_halo = defringe ? 2u : uint32_t(bayer.chroma_mode != view::BayerChromaMode::Off);
     const uint32_t halo = 6 + chroma_halo;
     const auto w = bayer.src_w, h = bayer.src_h;
     gpu::BufferRef color_strip;
@@ -1067,7 +1068,8 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
             const uint32_t meta[] = {
                 w, h, bayer.out_w, uint32_t(bayer.flip), uint32_t(headroom), first, start, end,
             };
-            if (!gpu->dispatch("spk_bayer_chroma_denoise",
+            const char* kernel = defringe ? "spk_bayer_chroma_defringe" : "spk_bayer_chroma_denoise";
+            if (!gpu->dispatch(kernel,
                                {gpu::Arg::buf(color_strip), gpu::Arg::inline_bytes(meta, 8),
                                 gpu::Arg::buf(rgb.buf)}, size_t(w) * (end - start), error)) return false;
         } else if (!pass("spk_bayer_rcd_finish", 0, {dir, g, opp, gpu::Arg::buf(rgb.buf)})) {
@@ -1324,7 +1326,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
                 bs.camera_to_output = bi.camera_to_output;
                 bs.half_size = bi.half_size;
                 bs.process_version = bi.process_version;
-                bs.clean_chroma = bi.clean_chroma;
+                bs.chroma_mode = bi.chroma_mode;
                 bs.clipped_pixels = session->clipped_pixels;
                 if (!dispatch_bayer_demosaic(engine->gpu, bs, bi.scale, bi.exposure_restore,
                                              bi.headroom, bi.process_version,

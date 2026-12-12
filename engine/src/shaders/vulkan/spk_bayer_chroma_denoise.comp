@@ -64,12 +64,46 @@ vec3 denoise(ivec2 p) {
     return with_chroma_delta(center, correction / weight);
 }
 
+#ifdef SPK_DEFRINGE
+float purple_excess(vec3 rgb) {
+    return max(0.0, min(rgb.r, rgb.b) - rgb.g);
+}
+
+vec3 defringe(ivec2 p, vec3 center) {
+    float purple = purple_excess(center);
+    float y = max(0.0, dot(center, luma_weights));
+    float noise_floor = 0.002 + 0.01 * y;
+    if (purple <= noise_floor) return center;
+
+    // Look up to two pixels on each side of four edge normals. A persistent
+    // purple object has purple on its flanks, whereas an optical fringe
+    // spikes where the underlying luminance changes sharply.
+    const ivec2 axes[4] = ivec2[4](ivec2(2, 0), ivec2(0, 2), ivec2(2, 2), ivec2(-2, 2));
+    float correction = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        vec3 a = read_rgb(p - axes[k]);
+        vec3 b = read_rgb(p + axes[k]);
+        float ya = dot(a, luma_weights);
+        float yb = dot(b, luma_weights);
+        float level = max(0.0, max(ya, yb));
+        float edge = smoothstep(0.006 + 0.05 * level, 0.020 + 0.18 * level, abs(ya - yb));
+        float spike = max(0.0, purple - max(purple_excess(a), purple_excess(b)));
+        float isolation = smoothstep(noise_floor, 0.012 + 0.025 * y, spike);
+        correction = max(correction, spike * edge * isolation);
+    }
+    return with_chroma_delta(center, vec2(-correction));
+}
+#endif
+
 void main() {
     uint i = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) +
              gl_GlobalInvocationID.x;
     uvec2 p = uvec2(i % meta.width, meta.first + i / meta.width);
     if (p.y >= meta.last) return;
     vec3 rgb = denoise(ivec2(p));
+#ifdef SPK_DEFRINGE
+    rgb = defringe(ivec2(p), rgb);
+#endif
 
     if ((meta.flip & 1u) != 0u) p.x = meta.width - 1u - p.x;
     if ((meta.flip & 2u) != 0u) p.y = meta.height - 1u - p.y;

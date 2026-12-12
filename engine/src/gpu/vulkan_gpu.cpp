@@ -235,6 +235,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_bayer_rcd_finish", 7, kWorkgroup},
     {"spk_bayer_rcd_rgb_strip", 7, kWorkgroup},
     {"spk_bayer_chroma_denoise", 3, kWorkgroup},
+    {"spk_bayer_chroma_defringe", 3, kWorkgroup},
     // Phase 1 Lab Scanner Backend (modeled Noritsu HS-1800 / Frontier SP-3000).
     {"spk_scanner_backend", 6, kWorkgroup},
     // Phase 1B: non-destructive pre-film retouch patch blend.

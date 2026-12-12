@@ -146,6 +146,8 @@ bool suspend(spk_session* session, std::string& error);
 bool resume(spk_session* session, std::string& error);
 
 // P2-2: packed uint16 Bayer input for Vulkan GPU demosaic + live white balance.
+enum class BayerChromaMode { Off, Denoise, DenoiseAndDefringe };
+
 struct BayerInput {
     const uint16_t* bayer = nullptr;
     uint32_t width = 0, height = 0;
@@ -159,7 +161,7 @@ struct BayerInput {
     bool headroom = false;
     bool half_size = false;
     ProcessVersion process_version = ProcessVersion::Encoded;
-    bool clean_chroma = false;
+    BayerChromaMode chroma_mode = BayerChromaMode::Off;
 };
 spk_session* open_bayer(spk_engine* engine, const BayerInput& input,
                         const uint32_t* clipped, uint32_t clipped_words,
