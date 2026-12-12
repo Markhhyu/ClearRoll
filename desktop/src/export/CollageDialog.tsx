@@ -114,7 +114,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
         if ('error' in item) { skipped += 1; continue; }
         setStatus(t('collageDialog.renderingOf', { value: index + 1, valueNext: prepared.length }));
         const proof = await renderProof(recipe, item.frame, catalog, hello?.methods, 'srgb', 1600, gen,
-          { frameOptions, cancelled: () => cancelled.current || gen !== generation.current });
+          { frameOptions, processVersions: hello?.process_versions, cancelled: () => cancelled.current || gen !== generation.current });
         if (!proof) continue;
         images.push({
           width: proof.width, height: proof.height, source: proofCanvas(proof),

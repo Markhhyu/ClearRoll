@@ -1,4 +1,5 @@
 import { instantFrameFamily } from '@shared/instantFrame';
+import { hasUnsupportedProcessVersion, legacyProcessVersions } from '@shared/sidecar';
 import { useFramePaperStyle } from '../state/borders';
 // ExportPage.tsx — the export page (`Export/ExportPage.swift`, drawn to
 // `reference_layout/Export_Page`): recipes on the left, the frame in the
@@ -181,6 +182,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const supportsWatermarkFont = hello?.frame_options?.includes('watermark-font') ?? false;
   const missingBorder = pinnedBorder && !cardPaper && proofRecipe.instantFrame && proofRecipe.format !== 'di' && proofRecipe.format !== 'exr'
     && !sidecar.noFilm && instantFrameFamily(params.filmStock) ? missingBorderMessage(pinnedBorder) : '';
+  const unsupportedProcess = !!selection && hasUnsupportedProcessVersion(sidecar, hello?.process_versions ?? legacyProcessVersions);
   const proofNoFilm = proofRecipe.format !== 'di' && sidecar.noFilm === true;
   const bypassRefusal = sidecar.noFilm && proofRecipe.format === 'di' ? t('exportPage.enableFilmSimulationBeforeExportingADigital') : !proofNoFilm ? null
     : pair || (selection && isPairPath(selection)) || params.filmEdge.pair
@@ -190,7 +192,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         : null;
   // A pending recipe may keep the same photograph and film mode's last
   // proof. Neither a new photograph nor a bypass toggle inherits old pixels.
-  const proofImage = proofResult?.path === selection && proofResult.noFilm === proofNoFilm ? proofResult.image : null;
+  const proofImage = !unsupportedProcess && proofResult?.path === selection && proofResult.noFilm === proofNoFilm ? proofResult.image : null;
   const importedRecipes = packRecipes.flatMap((entry) => {
     const recipe = packedExportRecipe(entry);
     return recipe ? [{ key: `${entry.pack.id}@${entry.pack.version}`, recipe }] : [];
@@ -235,6 +237,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const generation = ++proofGeneration.current;
     setProofResult((previous) => open && previous?.path === selection && previous.noFilm === proofNoFilm ? previous : null);
     setProofBusy(false);
+    if (unsupportedProcess && open) {
+      setProofResult(null); setProofStatus(t('recipePrep.unsupportedPhotographProcessVersion')); return;
+    }
     if (bypassRefusal || missingBorder) {
       setProofResult(null); setProofStatus(bypassRefusal ?? missingBorder); return;
     }
@@ -265,7 +270,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           if (obsolete || !item) return;
           if ('error' in item) throw new Error(item.error);
           const result = await renderProof(recipe, item.frame, catalog, hello.methods, display ?? 'srgb', proofEdge, generation,
-            { outputFormats: hello.output_formats, frameOptions: hello.frame_options,
+            { processVersions: hello.process_versions, outputFormats: hello.output_formats, frameOptions: hello.frame_options,
               cancelled: () => obsolete, active: (value) => { job = value; } });
           if (!obsolete && generation === proofGeneration.current && result) {
             setProofResult({ path: selection, format: recipe.format, noFilm: proofNoFilm, image: result });
@@ -280,13 +285,16 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       obsolete = true; clearTimeout(timer);
       if (job) void hostPort().cancel(job.session, job.progressId).catch(() => {});
     };
-  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, bypassRefusal, missingBorder, cardPaper, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantCaptionDate, instantCaptionFilm, instantCaptionShutter, instantCaptionAperture, instantCaptionIso, instantCaptionDateStyle, instantDevelopment, instantGloss, paper]);
+  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, unsupportedProcess, bypassRefusal, missingBorder, cardPaper, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantCaptionDate, instantCaptionFilm, instantCaptionShutter, instantCaptionAperture, instantCaptionIso, instantCaptionDateStyle, instantDevelopment, instantGloss, paper]);
 
   const frames = scope === 'selected' && picked.length ? picked : selection ? [selection] : [];
   const writesEdits = hostWrites(hello?.methods as string[] | undefined);
   const spaceSupported = ['sRGB', 'display-p3', 'prophoto'].includes(r.colorSpace) || !!hello?.export_spaces?.includes(r.colorSpace);
   const supported = !bypassRefusal && (r.format === 'di' ? gate.digitalIntermediate && !!hello?.methods?.includes('export_cineon') : writesEdits && spaceSupported);
   const size = native ? outputFor(r, geometry, native) : null;
+  // A mixed batch reports each unsupported photo separately and continues.
+  const canExport = (paths: readonly string[]) => supported &&
+    !(unsupportedProcess && paths.length === 1 && paths[0] === selection);
   const proofMessage = proofBusy
     ? proofImage ? t('exportPage.updatingExportProof') : t('exportPage.preparingExportProof')
     : proofStatus;
@@ -369,6 +377,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           if (stop.current) return null;
           if ('error' in item) return { kind: 'failed', message: item.error } as ExportOutcome;
           return await exportFrame(recipe, item.frame, state.catalog, methods, {
+            processVersions: state.hello?.process_versions,
             tiffOptions: state.hello?.tiff_options,
             frameOptions: state.hello?.frame_options,
             outputFormats: state.hello?.output_formats,
@@ -468,8 +477,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     setPages({ exportOpen: true });
   };
   const quick = (next: typeof scope) => {
-    if (!lastRecipe || !supported || lastRecipe.id !== r.id) { configure(next); return; }
-    void run(next === 'selected' ? [...picked] : selection ? [selection] : []);
+    const paths = next === 'selected' ? [...picked] : selection ? [selection] : [];
+    if (!lastRecipe || !canExport(paths) || lastRecipe.id !== r.id) { configure(next); return; }
+    void run(paths);
   };
   const result = notice && <div className="export-notice" role="status">
     {notice.message}
@@ -516,7 +526,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
             <button className="btn" onClick={() => setPages({ exportOpen: false })} style={{ marginRight: 8 }}>
               {t('collageDialog.close')}
             </button>
-            <button className="btn primary" disabled={!recipesReady || !frames.length || !supported} onClick={() => void run()} data-testid="export-run">
+            <button className="btn primary" disabled={!recipesReady || !frames.length || !canExport(frames)} onClick={() => void run()} data-testid="export-run">
               {frames.length > 1 ? selectedLabel : currentLabel}
             </button>
           </>

@@ -982,7 +982,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       return exportFrame(recipe, item.frame, s.catalog, s.hello?.methods, {
         tiffOptions: s.hello?.tiff_options,
         outputFormats: s.hello?.output_formats,
-        frameOptions: s.hello?.frame_options,
+        frameOptions: s.hello?.frame_options, processVersions: s.hello?.process_versions,
       });
     },
     async exportBatch(opts) {
@@ -1064,7 +1064,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
               targets,
               tiffOptions: s.hello?.tiff_options,
               outputFormats: s.hello?.output_formats,
-              frameOptions: s.hello?.frame_options,
+              frameOptions: s.hello?.frame_options, processVersions: s.hello?.process_versions,
             });
             return {
               path: item.frame.path,
@@ -1124,7 +1124,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       for (const item of prepared) {
         if ('error' in item) continue;
         const proof = await renderProof(recipe, item.frame, s.catalog, s.hello?.methods, 'srgb', 900, 1, {
-          frameOptions: s.hello?.frame_options,
+          frameOptions: s.hello?.frame_options, processVersions: s.hello?.process_versions,
         });
         if (!proof) continue;
         images.push({
