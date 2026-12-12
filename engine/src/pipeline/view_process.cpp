@@ -171,7 +171,7 @@ PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers,
 
 bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& transform,
              const float* cmax,uint32_t cmax_count,Result& result,std::string& error,
-             const gpu::BufferRef& di_lut,uint32_t di_lut_size,Image* device_output,const Lut3DNode* look) {
+             const gpu::BufferRef& di_lut,uint32_t di_lut_size,Image* device_output) {
     const auto started=Clock::now();
     try {
         const bool working_linear = req.process_version == ProcessVersion::Linear;
@@ -236,6 +236,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             for(size_t x=0;x<256;++x)table[row*256+x]=float(curve(p,double(x)/255));
         }
         std::vector<float> extended;
+        const auto& look = req.look;
         if (look && look->strength != 0) {
             if (!working_linear) { error="view: a look LUT requires PV2"; return false; }
             extended=look->pack(table,u);

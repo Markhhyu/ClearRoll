@@ -2,20 +2,20 @@
 
 #include <array>
 #include <cmath>
-#include <span>
+#include <string>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
 
 namespace spk::view {
 
-// Borrowed for a single view::process call. No file paths or pack lookups
-// belong on the GPU thread. The caller supplies a resolved L1 table.
+// Owned by the request, shared across its frame and batch copies.
+// No file paths or pack lookups belong on the GPU thread.
 struct Lut3DNode {
     unsigned size;
-    std::string_view input, output;
+    std::string input, output;
     std::array<float, 3> domain_min, domain_max;
-    std::span<const float> rgb;
+    std::vector<float> rgb;
     float strength; // percent
 
     static float encoding(std::string_view name) {

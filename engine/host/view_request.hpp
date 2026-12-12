@@ -16,6 +16,8 @@ struct EngineRenderResult {
 spk::view::Request view_request(const HostContext& host, const spk::Json& params, bool exporting,
                                spk::view::ProcessVersion fallback = spk::view::ProcessVersion::Encoded);
 
+void bind_look_lut(spk::view::Request& view, const spk::Json& params,
+                   const std::vector<uint8_t>& payload);
 spk::Json view_timings(const spk::view::Result& view, double total);
 void log_node_timings(spk_session* session);
 

@@ -151,7 +151,6 @@ struct ExportRendered {
 
 ExportPrepared parse_export_request(HostContext& host, const Request& q, bool has_proof, bool cineon) {
     ExportPrepared prep;
-    if (!q.payload.empty()) throw HostError{"bad_request", "export_frame accepts no image payload"};
     prep.path = has_proof ? fs::path{} : utf8_path(require_string(q.params, "path"));
     prep.format = optional_string(q.params, "format", "tiff16");
     prep.cineon = cineon || (has_proof && prep.format == "di");
@@ -285,6 +284,7 @@ ExportPrepared parse_export_request(HostContext& host, const Request& q, bool ha
     if (prep.cineon) { view_params.set("color_space", str("prophoto")); view_params.set("long_edge", number(0)); }
     prep.req = view_request(host, view_params, true);
     prep.req.cineon = prep.cineon;
+    bind_look_lut(prep.req, q.params, q.payload);
     if (prep.cineon && prep.req.no_film) throw HostError{"bad_request", "no_film cannot write a Digital Intermediate"};
     if (prep.req.no_film && (q.params.has("pair") || q.params.at("params").at("overscan_pair").as_bool()))
         throw HostError{"bad_request", "no_film is unavailable for a half-frame pair"};

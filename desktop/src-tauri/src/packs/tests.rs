@@ -408,7 +408,34 @@ fn lut_pin_resolves_only_retained_verified_versions() {
     }
     set_active(&root, id, None).unwrap();
     assert!(resolve("1.0.0").unwrap_err().contains("disabled"));
+    let pin = json!({"id":id, "version":"2.0.0", "strength":37});
+    let request = json!({"process_version":2, "look_lut":pin});
+    let bind = |method: &str, params: &mut Value, data: &[u8]| super::render_lut(&root, method, params, data);
+    assert!(bind("render_view", &mut request.clone(), &[]).unwrap_err().contains("disabled"));
+    let mut off = request.clone();
+    off["look_lut"]["strength"] = json!(0);
+    assert!(bind("render_view", &mut off, &[]).unwrap().is_empty());
+    assert!(off.get("look_lut").is_none());
     set_active(&root, id, Some("3.0.0")).unwrap();
+    let expected = resolve("2.0.0").unwrap();
+    let (mut descriptor, rgb) = crate::framing::decode_one(&expected).unwrap();
+    descriptor["strength"] = json!(37.0);
+    for method in ["render_view", "render_proof", "export_frame"] {
+        let mut params = request.clone();
+        assert_eq!(bind(method, &mut params, &[]).unwrap(), rgb);
+        assert_eq!(params["look_lut"], descriptor);
+        assert!(bind(method, &mut request.clone(), &[1]).is_err());
+        for invalid in [
+            json!({"process_version":1, "look_lut":pin}),
+            json!({"process_version":2, "format":"di", "look_lut":pin}),
+            json!({"process_version":2, "look_lut":{"id":id,"version":"9.0.0","strength":50}}),
+            json!({"process_version":2, "look_lut":{"id":id,"version":"2.0.0","strength":101}}),
+            json!({"process_version":2, "look_lut":{"id":id,"version":"2.0.0","strength":50,"size":65}}),
+        ] {
+            assert!(bind(method, &mut invalid.clone(), &[]).is_err());
+        }
+    }
+    assert!(bind("export_cineon", &mut request.clone(), &[]).is_err());
     uninstall_version(&root, id, "1.0.0").unwrap();
     assert!(resolve("1.0.0").unwrap_err().contains("not installed"));
     let local = lut_zip(lut_table(17, "0 0 0").as_bytes(), LUT_DESCRIPTOR);

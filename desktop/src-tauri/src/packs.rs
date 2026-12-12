@@ -8,7 +8,7 @@
 
 mod pack_install;
 mod pack_lut;
-pub(crate) use pack_lut::resolve_lut;
+pub(crate) use pack_lut::{render_lut, resolve_lut};
 mod pack_registry;
 mod pack_validate;
 #[cfg(test)]
