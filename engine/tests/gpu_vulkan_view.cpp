@@ -128,7 +128,8 @@ void look_tests(const std::string& resources) {
     view::Lut3DNode look{n,"linear","linear",{-1,0,-2},{2,1,2},table,0};
     view::Result out;
     auto run=[&](const view::Lut3DNode* lut) {
-        return view::process(gpu.get(),print,q,transform,nullptr,0,out,e,{},0,nullptr,lut);
+        q.look = lut ? std::make_shared<view::Lut3DNode>(*lut) : nullptr;
+        return view::process(gpu.get(),print,q,transform,nullptr,0,out,e);
     };
     check(run(nullptr),e);
     const auto original=out.pixels;

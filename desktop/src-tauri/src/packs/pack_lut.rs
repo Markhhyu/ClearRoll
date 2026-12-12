@@ -117,6 +117,11 @@ impl LutFiles {
 }
 
 pub(crate) fn resolve_lut(root: &Path, id: &str, version: &str) -> Result<Vec<u8>, String> {
+    let (header, rgb) = resolve_table(root, id, version)?;
+    Ok(crate::framing::encode(&header, &rgb))
+}
+
+fn resolve_table(root: &Path, id: &str, version: &str) -> Result<(Value, Vec<u8>), String> {
     let _lock = acquire_lock(root)?;
     let index = read_index(root)?;
     let packs = index["packs"].as_object().ok_or("invalid pack index")?;
@@ -155,5 +160,39 @@ pub(crate) fn resolve_lut(root: &Path, id: &str, version: &str) -> Result<Vec<u8
     let (mut header, rgb) = lut.finish()?;
     header["id"] = json!(id);
     header["version"] = json!(version);
-    Ok(crate::framing::encode(&header, &rgb))
+    Ok((header, rgb))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LookPin {
+    id: String,
+    version: String,
+    strength: f64,
+}
+
+/// Resolve native delivery at dispatch, including pool exports. Only the pin
+/// comes from the webview. A raw upload cannot substitute its own samples.
+pub(crate) fn render_lut(
+    root: &Path, method: &str, params: &mut Value, payload: &[u8],
+) -> Result<Vec<u8>, String> {
+    if !matches!(method, "render_view" | "render_proof" | "export_frame") || !payload.is_empty() {
+        return Err("look_lut requires a view, proof or frame request without upload data".into());
+    }
+    let pin: LookPin = serde_json::from_value(params["look_lut"].take())
+        .map_err(|err| format!("invalid look_lut: {err}"))?;
+    if pin.id.is_empty() || pin.version.is_empty() || !(0.0..=100.0).contains(&pin.strength) {
+        return Err("look_lut requires an exact version and a strength from 0 to 100".into());
+    }
+    if pin.strength == 0.0 {
+        params.as_object_mut().ok_or("invalid view params")?.remove("look_lut");
+        return Ok(Vec::new());
+    }
+    if params["process_version"] != 2 || params["format"] == "di" {
+        return Err("active look_lut requires PV2 and is unavailable for DI".into());
+    }
+    let (mut descriptor, rgb) = resolve_table(root, &pin.id, &pin.version)?;
+    descriptor["strength"] = json!(pin.strength);
+    params["look_lut"] = descriptor;
+    Ok(rgb)
 }

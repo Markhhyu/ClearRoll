@@ -546,6 +546,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     const auto started = Clock::now();
     auto s = g.find_session(q.params);
     auto req = view_request(g, q.params, false, s->process_version);
+    bind_look_lut(req, q.params, q.payload);
     const std::string requested_format = optional_string(q.params, "format", "rgba8");
     if (requested_format != "rgba8" && requested_format != "rgba16") throw HostError{"bad_request", "view format must be rgba8 or rgba16"};
     // Live soft-proofing runs the 8-bit proof quantisation & display transform,

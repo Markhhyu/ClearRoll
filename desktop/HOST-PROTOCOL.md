@@ -248,6 +248,22 @@ occupied destination as `io_error` as before.
 
 `mask_preview` is advertised in `hello.methods`. The caller sizes its coverage grid to the aspect of the rendered frame, with each dimension between 1 and 1024. Subject/background masks use the source geometry and segmentation cache from `render_view`, including refinement strokes. The reply does not include the image's colour grade and is consumed by the Develop overlay only.
 
+**PV2 look LUT.** The desktop accepts an optional
+`look_lut: { id, version, strength }` on `render_view`, `render_proof` and
+`export_frame`. Strength is a percentage from 0 to 100. At zero the desktop
+omits the field and sends no table. A positive value requires explicit
+`process_version: 2` and a retained, enabled repository LUT at that exact
+version. DI output is excluded. The desktop rejects caller-supplied table
+bytes and resolves the installed pack before dispatch, including pool jobs.
+
+On the native wire `look_lut` contains the resolved descriptor from
+[PACKS §3.2](docs/PACKS.md) plus positive `strength`. The required fields
+are `size` (17, 33 or 65), `input`, `output`, `domainMin`, `domainMax` and
+`strength`. The payload is exactly `12 * size ** 3` bytes of little-endian
+float32 RGB samples in red-fastest order. Invalid domains, non-finite samples
+and unsupported spaces fail the request. Each request owns its table.
+Omitting the field and payload leaves the frame ungraded by a LUT.
+
 `render_view` accepts an optional opaque `trace_id` of up to 64 UTF-8 bytes.
 The reply echoes it and includes `trace_stages_ms` with `film`, `print`,
 `view`, `pack` and `readback` wall-clock durations. A skipped cached stage

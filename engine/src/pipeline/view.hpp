@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 #include "json.hpp"
@@ -63,7 +64,9 @@ struct LocalLayer {
 };
 enum class ResizeFilter { Mitchell, Lanczos3 };
 
+struct Lut3DNode;
 struct Request {
+    std::shared_ptr<const Lut3DNode> look;
     ResizeFilter resize_filter = ResizeFilter::Mitchell;
     ProcessVersion process_version = ProcessVersion::Encoded;
     std::string tier = "full";
