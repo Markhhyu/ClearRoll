@@ -434,6 +434,11 @@ jobs:
 
       - run: npm ci
 
+      - name: Check canvas colours in WebKitGTK on X11 and Wayland
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth weston dbus-daemon python3-gi-cairo gir1.2-webkit2-4.1
+          dbus-run-session -- bash scripts/display-webkit/check.sh
+
       - name: Typecheck, lint, unit tests
         run: npm run check
 
