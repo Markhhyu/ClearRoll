@@ -73,6 +73,7 @@
  "clipWhiteBalanceHelp": "Camera white balance and the enlarger's yellow and magenta filters. As Shot stays each frame's own camera value.",
  "clipboard.copiedGroups": "Copied {{groups}} groups from {{sourceName}}.",
  "clipboard.nothingToPasteTheFramesAlreadyHave": "Nothing to paste — the frames already have these settings.",
+ "clipboard.partial": "Applied settings to {{written}} photos. Skipped {{skipped}}, starting with {{name}}.",
  "clipboard.pastedGroupsOntoFrames": "Pasted {{value}} groups onto {{written}} frames.",
  "clipboard.syncedToFrames": "Synced to {{written}} frames.",
  "collage.grid": "Grid",
