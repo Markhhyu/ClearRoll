@@ -154,7 +154,7 @@ interface Session {
 const METHODS = [
   'hello', 'ping', 'shutdown', 'cancel', 'prefetch', 'params_schema', 'print_lut_catalog', 'memory_report', 'probe', 'thumbnail',
   'open', 'open_pair', 'update_pair', 'redecode', 'close', 'set_params', 'get_params', 'solve', 'render', 'render_view', 'scene_latitude', 'overscan_geometry',
-  'render_source', 'mask_preview', 'preview_stock_lut', 'progress', 'export_image', 'export_frame', 'export_cineon', 'render_proof', 'export_cube', 'export_di',
+  'render_source', 'mask_preview', 'sample_linear_print', 'preview_stock_lut', 'progress', 'export_image', 'export_frame', 'export_cineon', 'render_proof', 'export_cube', 'export_di',
   'configure_ai_models', 'configure_ai_runtime', 'ai_runtime_status', 'ai_unload', 'retouch_apply', 'retouch_sync',
 ];
 
@@ -675,6 +675,23 @@ export class MockHost {
           }
         }
         return { result: { width, height }, payload: coverage };
+      }
+      case 'sample_linear_print': {
+        // The Layer 2 eyedropper's sample (HOST-PROTOCOL.md §3). The colour is
+        // fixed on purpose: a cool grey that `solveLayer2Neutral` must answer
+        // with temperature 93 / tint 23 (the hand check in
+        // `src/shared/neutralPicker.ts`), so the e2e can name the numbers
+        // instead of re-deriving the model. The mock has no PV2 pipeline, so
+        // the version gate stays the caller's (hello.methods + process version).
+        const s = this.session(p);
+        const { x, y } = p;
+        if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)
+          || x < 0 || x > 1 || y < 0 || y > 1)
+          throw new HostError('bad_request', 'sample_linear_print: x and y must be normalized source coordinates between 0 and 1');
+        const radius = p.radius === undefined ? 2 : p.radius;
+        if (typeof radius !== 'number' || !Number.isInteger(radius) || radius < 0 || radius > 8)
+          throw new HostError('bad_request', 'sample_linear_print: radius must be a whole number of pixels between 0 and 8');
+        return { result: { rgb: [0.5, 0.6, 0.7], width: s.width, height: s.height, radius } };
       }
       case 'render_source': {
         // The decoded source, before film, grade and crop: the synthetic picture without a print.

@@ -147,6 +147,10 @@ node desktop/scripts/live-verify.mjs --suite layer2-spike --exe $appExe --layer2
 PV2 的桌面入口位于「胶片」的更多菜单。用 `node desktop/scripts/live-verify.mjs --suite pv2 --exe <应用程序> --photo <RAW>` 检查切换后的原生画面、落盘的 `processVersion: 2` 和 TIFF16 文件。用 `python engine/tests/host_pv2.py --host <宿主> --resources <资源目录> --photo <RAW> --vulkan-api 1.0 --long-edge 4096` 校验相同目标和尺寸的预览、打样与导出，再切到 Vulkan 1.2 重跑。`--long-edge 0` 检查原尺寸交付，`--subject-mask` 加测主体蒙版。
 - 2D LUT 通过纹理取样保留原 Mitchell–Netravali 权重。3D Minilab 会按设备采样精度和 LUT 相邻值的变化量评估线性过滤，精度不足时仍从纹理取值并用原三线性权重计算。
 
+Layer 2 的白平衡吸管读的是「调色前」的线性印相。用 `python engine/tests/host_linear_sample.py --host <宿主> --resources <资源目录> --photo <RAW>` 校验 `sample_linear_print`：取样值必须等于整帧 `render_linear_print` 同一窗口的均值（画布与吸管同源）、缓存命中不漂移、改 `print_exposure` 后必须重新显影、越界坐标 / 非法 `radius` / 未知会话为可读 `bad_request`、PV1 会话为 `unsupported`。加 `--timing-edge 8192` 另测 45 MP 帧上单击的冷热耗时。引擎侧同一断言在 `ctest -R spk_vulkan_view` 中复跑。
+
+桌面端入口是「调色精修 › 白平衡 › 吸取中性灰」（`data-testid=layer2-neutral-pick`）：点按钮后画布进入取色模式，点一下画布即写入色温/色调（`temperature`/`tint`）并只记一笔撤销，结果同时出现在状态栏和按钮下方的说明里（越界截断时说明会讲清 ±100）。PV1、宿主缺 `sample_linear_print`、半格拼片或显影中时按钮禁用并在 tooltip 给出原因；反解拒绝（过暗 / 无红蓝平衡 / 过饱和）只提示、绝不写 adjustments。桌面侧验证：`desktop/src/panels/RightRail.layer2Neutral.test.tsx`（按钮门控、93/23 写入与撤销、截断提示、拒绝路径）与 `desktop/tests/e2e/layer2-neutral.spec.ts`（PV2 取色写入、PV1 禁用、中文文案不丢键）；反解数学与模型对齐在 `desktop/src/shared/neutralPicker.test.ts`。
+
 ### WP-3C 蒙版叠加（`O`）
 
 `mask_preview` 是只读视图调用：给定会话与单个蒙版，返回 `width * height` 字节的 UNORM8 覆盖率，不含任何调色。引擎侧用例 `spk_host_local_adjust` 校验覆盖率与调色权重同源（径向中心 255 / 角落 0、线性两端饱和、笔刷笔画内外、主体蒙版中心和四角、invert 为互补、换分辨率后平台区一致），并断言改变 `exposure` 不改变一个字节。
@@ -208,6 +212,17 @@ node desktop/scripts/layer2-vulkan-check.mjs --host build\wp3d-spike\engine\host
 cd desktop && npx playwright test tests/e2e/hsl-mixer.spec.ts
 ```
 
+### WP-3D Layer 2 白平衡吸管（TAT）
+
+点画布取「调色前」的线性印相像素，按 Layer 2 的 WB 模型反解 temperature/tint。宿主走 `sample_linear_print`（读缓存的 live 线性印相，冷路径按需显影一次）。
+
+```powershell
+py -3 engine/tests/host_linear_sample.py --host build\windows\engine\host\clearroll-host.exe --resources build\windows\engine\resources
+cd desktop && npx vitest run src/shared/neutralPicker.test.ts
+cd desktop && npx playwright test tests/e2e/layer2-neutral.spec.ts
+```
+
+判据：暖光灰卡印相 `[0.228979, 0.213214, 0.207080]` 反解得 temperature −28 / tint −17，写入后再渲染，该面极差/均值从 **18.605% 降到 0.177%**（8-bit 码 8.486% → 0.082%）；卡片外 16391 像素亮度最大差 **0.737 码**、>1 码 **0 个**；写入是绝对值（先拨 −40/−12 再点同一张卡，after 帧 sha256 相同）；精确中性样本解出 0/0；46 MP 帧上冷启动 124.9 ms、热 0.6–0.7 ms。
 ### WP-3D 参数化曲线（四区滑块）
 
 四个区域滑块（高光/亮部/暗部/阴影，-100..100）不新增像素路径：它们只按确定性公式生成亮度曲线控制点，写进既有的 `curves.luma.points`，宿主与着色器因此无需改动，导出与预览天然一致。`curves.parametric` 是客户端记录，宿主只读 points；非零 parametric 在 decode 与 agent patch 时重算 points，全零视为手动曲线、绝不重算，手拖 luma 点会清掉 parametric。

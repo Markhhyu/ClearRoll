@@ -24,6 +24,7 @@ Json m_retouch_apply(HostContext& host, const Request& q);
 Json m_retouch_sync(HostContext& host, const Request& q);
 Json m_render_linear_print(const Request& q, std::vector<uint8_t>& payload,
                            ShmSlotGuard& prewritten_shm);
+Json m_sample_linear_print(const Request& q);
 Json m_prepare_linear_view(const Request& q, std::vector<uint8_t>& payload);
 Json m_mask_preview(HostContext& host, const Request& q, std::vector<uint8_t>& payload);
 Json m_render_view(const Request& q, std::vector<uint8_t>& payload,

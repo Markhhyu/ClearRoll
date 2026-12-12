@@ -171,6 +171,7 @@ What a file is decoded *to* (the engine develops linear ProPhoto RGB, top row fi
 | `render_source` | `{session,display:"srgb"\|"display-p3",long_edge?,generation?}` | `{image,generation,source:"decoded"}` + RGBA8 of the current decoded source; film/grade edits do not affect it |
 | `mask_preview` | `{session, width, height, adjustments: {localAdjustments: [layer]}, geometry?, source_geometry?, process_version?, no_film?}` | `{width,height}` + top-first UNORM8 mask coverage with exactly `width * height` bytes |
 | `pick_neutral` | `{session,x,y,side?:"left"\|"right"}` | `{temperature_k,tint}` from calibrated RAW source, normalized whole-source coordinates and 5×5 patch. Pair requires `side`, rejects gap/edge/other-hole samples, removes that hole's exposure gain, and retains calibration on cache hits. Non-RAW is unsupported. |
+| `sample_linear_print` | `{session,x,y,radius?}` | `{rgb:[r,g,b],width,height,radius}` — the mean of one small patch of the **live-tier PV2 linear print**, before Layer 2 and before the display transform (see below). `x`/`y` are normalized whole-source coordinates (0..1, top-left origin), `radius` a print-pixel radius (0..8, default 2 = the 5×5 mean). `rgb` is linear ProPhoto float, signed and unclamped; `width`/`height` are the print's own dimensions. PV2 only (`unsupported`), and out-of-range coordinates, an invalid radius or an unknown session are `bad_request`. |
 | `set_params` | `{session, delta: {...}}` | `{params, coupler_scale?: 0…1}` (the delta is applied transactionally: on error the session is unchanged; `coupler_scale` follows the rebuild) |
 | `get_params` | `{session}` | `{params}` |
 | `solve` | `{session, target}` | `<spk_solve JSON>` |
@@ -295,6 +296,41 @@ the source and capture dimensions, and indicates whether it reused the print.
 The method is listed in `hello.methods` when the PV2 shaders are installed.
 It accepts a single-photo live recipe and bounds the payload to one default
 WebGPU storage binding. [WebGPU resource limits](https://www.w3.org/TR/webgpu/#dom-supported-limits-maxstoragebufferbindingsize)
+
+`sample_linear_print` is Layer 2's white-balance eyedropper: it reads **one
+small patch of that same print** so the client never pays for a whole-frame
+readback on a click. `x` and `y` are normalized coordinates of the source frame
+the client clicked (0..1, top-left origin) — the whole source, not the cropped,
+rotated or graded output — and `radius` is a radius in **print** pixels: 0 is
+the single nearest pixel, 2 (the default) the 5×5 mean, 8 the 17×17 ceiling.
+The patch is clamped to the print edge, so a corner sample is the mean of the
+pixels that exist there instead of a refusal. The reply echoes the effective
+`radius` and the print's own `width`/`height`, which is what `x`/`y` were
+resolved against and what a client needs to map a canvas coordinate back to a
+pixel. The print is the whole source at the live tier's long edge
+(`io.preview_long_edge`, or the source itself when the source is smaller), so a
+normalized source coordinate names the same point on the canvas.
+
+This is the print **before** Layer 2 and **before** any target colour
+transform: never converted to a display space, never quantized to 8/16-bit, and
+never clamped, so signed and above-white values reach the client exactly as the
+engine holds them (`rgb` is linear ProPhoto RGB). Because it is pre-grade, the
+sample does not depend on `adjustments`, and it is always the film print — a
+`no_film` decode is never sampled, so a client showing the bypass view must not
+promise the eyedropper that pixel. The method reuses the print
+`render_linear_print` already cached for the viewport: a click after a viewport
+frame costs one small transfer (measured 0.5–0.7 ms warm on a 45 MP frame,
+RTX 4070 Laptop). When no live print of the current recipe is cached — first
+interaction, or a print-layer edit since the last frame — it is developed once
+(measured 107–125 ms cold on the same frame) and cached, so the next click is
+again the warm cost. It is listed in `hello.methods` when the PV2 shaders are
+installed.
+
+The method serves `process_version` 2 sessions only. A version 1 session, a
+half-frame pair, or an explicit `process_version: 1` returns `unsupported`.
+Coordinates outside 0..1, a `radius` outside 0..8 or one that is not a whole
+number, and an unknown session id are readable `bad_request` refusals — no
+value is clamped silently, and a refusal leaves the session untouched.
 
 `prepare_linear_view` accepts the same live recipe plus `print_width` and
 `print_height` from the snapshot. The reply echoes the generation and supplies

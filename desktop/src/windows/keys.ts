@@ -154,7 +154,7 @@ export function shortcutTable(): Record<string, Action> {
       else if (s.shortcutsOpen) setPages({ shortcutsOpen: false });
       else if (s.historyOpen) setPages({ historyOpen: false });
       else if (s.tool === 'crop') cancelCrop();
-      else if (s.tool === 'neutral' || s.pairPlacing || s.shapeMaskId || s.brushMaskId) setTool('select');
+      else if (s.tool === 'neutral' || s.tool === 'layer2-neutral' || s.pairPlacing || s.shapeMaskId || s.brushMaskId) setTool('select');
       else if (s.retouchActive && !s.retouchBusy) {
         if (s.retouchDraft.strokes.length > 0) clearRetouchDraft();
         else setRetouchActive(false);

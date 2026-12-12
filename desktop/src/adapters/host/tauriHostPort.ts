@@ -49,6 +49,7 @@ export function createTauriHostPort(): HostPort {
     sceneLatitude: (session, request, snapshot) => host().sceneLatitude(session, request, snapshot),
     solve: (session, target) => host().solve(session, target),
     pickNeutral: (session, x, y, side) => host().pickNeutral(session, x, y, side),
+    sampleLinearPrint: (session, x, y, radius) => host().sampleLinearPrint(session, x, y, radius),
     async thumbnail(path, longEdge, embeddedOnly) {
       return image(await host().thumbnail(path, longEdge, embeddedOnly));
     },

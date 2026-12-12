@@ -84,6 +84,15 @@ struct Request {
     std::string proof_display = "sRGB";
     bool cineon = false; // dedicated untagged DI: no Post-Dev or RGB output transform
     bool capture_linear_print = false; // live RGB32F before geometry and Layer 2
+    // Layer 2's white-balance eyedropper (the host's `sample_linear_print`):
+    // read one small patch of that same live print instead of the whole frame.
+    // `sample_x`/`sample_y` index the print's own normalized frame (0..1, top
+    // row first) and `sample_radius` is a radius in print pixels, so 2 asks for
+    // the 5x5 mean the front end solves its temperature/tint from. The print is
+    // the whole source at the live tier, before any crop, rotation or grade.
+    bool sample_linear_print = false;
+    double sample_x = 0, sample_y = 0;
+    uint32_t sample_radius = 2;
     // Per-request source choice, not an engine parameter. Cineon rejects it.
     // The resident decode is graded/cropped normally; film caches stay intact.
     bool no_film = false;
@@ -108,6 +117,12 @@ struct Result {
     bool used_pixel_sink = false;
     size_t pixel_bytes = 0;
     bool print_cached = false;
+    // `sample_linear_print` only: the mean of the requested print patch in
+    // linear ProPhoto RGB (signed values and above 1 pass through), the radius
+    // actually used, and the print dimensions `sample_x`/`sample_y` resolved
+    // against. `width`/`height` carry those print dimensions in this mode.
+    std::array<double, 3> sample_rgb{};
+    uint32_t sample_radius = 0;
     double print_ms = 0, post_ms = 0, readback_ms = 0, local_ms = 0;
     double film_ms = 0, print_stage_ms = 0, view_ms = 0, pack_ms = 0;
     uint32_t file_width = 0, file_height = 0;

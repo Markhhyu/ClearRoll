@@ -42,6 +42,7 @@ import {
   legacyProcessVersions, newSidecar, renderProcessVersion, restorePhotoSnapshot, sidecarProcessVersion,
 } from '@shared/sidecar';
 import { decodeWire, isRawPath, modeOf } from '@shared/whiteBalance';
+import { solveLayer2Neutral, type NeutralRefusal } from '@shared/neutralPicker';
 import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shared/stocks';
 import { activeReplacementBorder, instantPaperStyle } from '@shared/instantFrame';
 import { packLabel } from '@shared/packRefs';
@@ -87,7 +88,7 @@ export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
 import { registerSelectionReader } from '../app/selection';
 
-export type Tool = 'select' | 'hand' | 'crop' | 'neutral';
+export type Tool = 'select' | 'hand' | 'crop' | 'neutral' | 'layer2-neutral';
 
 /** Crop ▸ Auto level. The canvas owns the pixels and only has the uncropped
  * frame while the crop tool's view is up, so the panel files a request and the
@@ -148,6 +149,9 @@ export interface SessionState extends ViewSliceState, ClipboardState, PagesState
   /** True while the host is running first-time AI subject segmentation for the active frame/geometry. */
   subjectDetecting: boolean;
   status: string;
+  /** The last Layer 2 neutral pick's outcome, kept under its button: the
+   * status bar clears on the next view render, this note does not. */
+  layer2NeutralNote: string;
   lastError: string | null;
   /** A sidecar write is in flight (the status bar dot shows it). */
   savingEdits: boolean;
@@ -203,6 +207,7 @@ const INITIAL: SessionState = {
   developing: false,
   subjectDetecting: false,
   status: '',
+  layer2NeutralNote: '',
   lastError: null,
   savingEdits: false,
   lastSavedAt: null,
@@ -1406,6 +1411,9 @@ function restore(e: UndoEntry) {
     if (ref) packs[kind] = ref; else delete packs[kind];
   }
   set({
+    // Undoing (or jumping) the pick removes its result; the note must not keep
+    // claiming a white balance the sliders no longer hold.
+    layer2NeutralNote: '',
     pair: e.pair ?? null,
     sidecar: filmStageSidecar({
       ...s.sidecar,
@@ -1645,6 +1653,7 @@ export async function removeFrames(paths: readonly string[]) {
       frames, picked, selection: null, pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false,
       nativeSize: null, metadata: null, frameKind: null, inputProfile: null, badge: null, developing: false, redecoding: false,
       undo: [], redo: [], showingOriginal: false, tool: 'select', cropSnapshot: null,
+      layer2NeutralNote: '',
       imageVersion: get().imageVersion + 1, thumbVersion: get().thumbVersion + 1,
       status: next ? get().status : t('session.theRollIsEmpty'),
     });
@@ -2091,6 +2100,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     view: { fit: true, zoom: 1, cx: 0.5, cy: 0.5 },
     showingOriginal: false,
     tool: 'select',
+    layer2NeutralNote: '',
     cropSnapshot: null,
     // A measured horizon belongs to the frame that was open, not the next one.
     autoLevelStatus: { phase: 'idle' },
@@ -2268,6 +2278,88 @@ export async function pickNeutralAt(x: number, y: number): Promise<void> {
     setDecode((d) => ({ ...d, whiteBalance: 'Custom', temperature: wb.temperature_k, tint: wb.tint }));
   } catch (e) {
     if (current()) noteError(t('session.neutralWhiteBalance'), e);
+  }
+}
+
+/*
+ * Layer 2's eyeballed white balance. The RAW picker above measures the decoded
+ * sensor and writes the camera's white balance; this one measures the *print*
+ * — the live-tier PV2 linear image the grade multiplies — and writes the two
+ * Layer 2 sliders. `solveLayer2Neutral` is the inverse of the grade's first
+ * step, so the sampled spot lands neutral on the next render.
+ *
+ * The host does the pixel read (`sample_linear_print`), the canvas supplies
+ * normalized source coordinates, and this module owns the write. Nothing here
+ * touches the camera decode or the original view: the picker works on the
+ * developed picture the user is looking at.
+ */
+export function layer2NeutralBlockedReason(): string | null {
+  const s = get();
+  if (!s.engineSession || !s.selection) return t('gradeTab.layer2NeutralNoFrame');
+  if (s.batchExporting || s.developing || s.redecoding) return t('gradeTab.layer2NeutralBusy');
+  // A half-frame pair's live print is the composite sheet; a hole's grade is
+  // not the whole picture, so a point sample could not be attributed to one
+  // hole's sliders. The RAW picker has a side to disambiguate; this one does
+  // not, and pinning a wrong hole's white balance is worse than saying no.
+  if (s.pair) return t('gradeTab.layer2NeutralNoPair');
+  // An older host has no such RPC; a PV1 photograph has no linear print for it
+  // to read. Both are the button's disabled tooltip, not a runtime failure.
+  if (!s.hello?.methods?.includes('sample_linear_print')) return t('gradeTab.layer2NeutralNeedsHost');
+  const available = hostProcessVersions(s);
+  if (hasUnsupportedProcessVersion(s.sidecar, available)
+    || renderProcessVersion(s.sidecar, available) < LINEAR_PROCESS_VERSION) {
+    return t('gradeTab.layer2NeutralNeedsPv2');
+  }
+  return null;
+}
+
+export function startLayer2NeutralPick() {
+  if (layer2NeutralBlockedReason() !== null) return;
+  if (get().tool === 'layer2-neutral') { setTool('select'); return; }
+  set({ pairPlacing: false, layer2NeutralNote: '' });
+  setTool('layer2-neutral');
+  set({ status: t('gradeTab.layer2NeutralPickHint') });
+}
+
+/** The solve's refusal, worded for the status bar (each names the next move). */
+function layer2NeutralRefusal(reason: NeutralRefusal): string {
+  switch (reason) {
+    case 'too-dark': return t('gradeTab.layer2NeutralTooDark');
+    case 'degenerate': return t('gradeTab.layer2NeutralDegenerate');
+    case 'out-of-range': return t('gradeTab.layer2NeutralOutOfRange');
+  }
+}
+
+export async function pickLayer2NeutralAt(x: number, y: number): Promise<void> {
+  if (get().tool !== 'layer2-neutral' || layer2NeutralBlockedReason() !== null
+    || ![x, y].every(Number.isFinite) || x < 0 || x > 1 || y < 0 || y > 1) return;
+  const s = get(), sid = s.engineSession!, frame = s.selection, decode = JSON.stringify(s.sidecar.decode);
+  // A late answer must not land on another frame, another decode or a picker
+  // the user already left (the same guard the RAW picker uses).
+  const current = () => get().tool === 'layer2-neutral' && get().engineSession === sid
+    && get().selection === frame && JSON.stringify(get().sidecar.decode) === decode;
+  set({ status: t('gradeTab.layer2NeutralSampling') });
+  try {
+    const sample = await hostPort().sampleLinearPrint(sid, x, y);
+    if (!current()) return;
+    const solution = solveLayer2Neutral(sample.rgb);
+    if (!solution.ok) {
+      // Not a neutral surface: say why and stay in the tool so the next click
+      // can pick a better spot. Never write a guess into the document.
+      const refusal = layer2NeutralRefusal(solution.reason);
+      set({ status: refusal, layer2NeutralNote: refusal });
+      return;
+    }
+    setTool('select');
+    // One `setAdjustments` call = one undo entry, one save, one repaint.
+    setAdjustments((a) => ({ ...a, temperature: solution.temperature, tint: solution.tint }));
+    const values = { temperature: solution.temperature, tint: solution.tint };
+    const note = solution.clamped ? t('gradeTab.layer2NeutralClamped', values) : t('gradeTab.layer2NeutralApplied', values);
+    // The status bar is the immediate answer; the note stays under the button
+    // because the next view render clears the status line.
+    set({ status: note, layer2NeutralNote: note });
+  } catch (e) {
+    if (current()) noteError(t('gradeTab.layer2NeutralPick'), e);
   }
 }
 

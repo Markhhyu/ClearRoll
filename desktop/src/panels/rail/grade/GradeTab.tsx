@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { ScrubSlider, Section, signed } from '../../../controls/controls';
 import { t } from '../../../i18n';
-import { commitLinearAdjustment, previewLinearAdjustment } from '../../../state/session';
+import {
+  commitLinearAdjustment, layer2NeutralBlockedReason, previewLinearAdjustment, setTool, startLayer2NeutralPick,
+} from '../../../state/session';
 import { shownAdjustments, setAdjustments, useSession } from '../../../state/session';
 import { PresetSection } from '../../PresetSection';
 import {
@@ -48,10 +50,29 @@ function gradeSlider(update: (a: Adjustments, value: number) => Adjustments) {
 
 function WhiteBalanceSection() {
   const a = useSession(shownAdjustments);
+  const tool = useSession((s) => s.tool);
+  const note = useSession((s) => s.layer2NeutralNote);
+  // Read at render time: the host's methods and the photograph's process
+  // version both decide whether the sample RPC exists at all.
+  const pickBlocked = useSession(() => layer2NeutralBlockedReason());
+  const picking = tool === 'layer2-neutral';
   return (
     <Section id="wb2" title={t('sectionWhiteBalance')} help={t('statusRightRailWBScope')} onReset={() => setAdjustments((q) => ({ ...q, temperature: 0, tint: 0 }))} resetHelp={t('helpReset')}>
       <ScrubSlider label={t('gradeTab.temp')} value={a.temperature} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#5d7de8,#bbb,#e8c04e)" {...gradeSlider((q, v) => ({ ...q, temperature: v }))} />
       <ScrubSlider label={t('gradeTab.tint')} value={a.tint} range={[-100, 100]} snap={5} format={signed(0)} gradient="linear-gradient(90deg,#62c462,#bbb,#d05bd0)" {...gradeSlider((q, v) => ({ ...q, tint: v }))} />
+      {/* The cancel action stays live while the tool reports a stale block
+          (a frame switch mid-pick), so the crosshair can never get stuck. */}
+      <button
+        className="pill"
+        disabled={!picking && pickBlocked !== null}
+        title={!picking && pickBlocked !== null ? pickBlocked : undefined}
+        aria-pressed={picking}
+        data-testid="layer2-neutral-pick"
+        onClick={() => { if (picking) setTool('select'); else startLayer2NeutralPick(); }}
+      >
+        {picking ? t('gradeTab.layer2NeutralCancel') : t('gradeTab.layer2NeutralPick')}
+      </button>
+      {note && <p className="caption" data-testid="layer2-neutral-note">{note}</p>}
     </Section>
   );
 }

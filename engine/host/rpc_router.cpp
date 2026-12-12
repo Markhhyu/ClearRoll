@@ -51,6 +51,7 @@ const std::unordered_map<std::string_view, RpcMethod> methods{
     {"render_linear_print", {[](HostContext&, const Request& q, RpcOutput& output) {
         return m_render_linear_print(q, output.payload, output.prewritten);
     }}},
+    {"sample_linear_print", {handle<m_sample_linear_print>}},
     {"prepare_linear_view", {handle_payload<m_prepare_linear_view>}},
     {"mask_preview", {[](HostContext& host, const Request& q, RpcOutput& output) {
         return m_mask_preview(host, q, output.payload);
