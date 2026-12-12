@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.20...3.31)
+project(ClearRollNegativeProbe LANGUAGES C CXX)
+
+# Standalone research build. Reuse the production core and shader targets.
+enable_testing()
+set(SPEKTRALAB_REQUIRE_VULKAN ON)
+add_subdirectory(../.. engine EXCLUDE_FROM_ALL)
+add_executable(negative_probe probe.cpp)
+target_include_directories(negative_probe PRIVATE ../../src ..)
+target_link_libraries(negative_probe PRIVATE spektralab_engine)
+if(MINGW)
+    target_link_options(negative_probe PRIVATE -municode)
+endif()
+
+if(SPEKTRALAB_BUILD_NATIVE_RAW)
+    target_sources(negative_probe PRIVATE images.cpp)
+    target_compile_definitions(negative_probe PRIVATE NEGATIVE_IMAGE_PAIRS)
+    target_link_libraries(negative_probe PRIVATE spk_image_io)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+endif()
+
+foreach(api IN ITEMS 1.0 1.2)
+    add_test(NAME negative_roundtrip_${api}
+        COMMAND negative_probe "${CMAKE_CURRENT_BINARY_DIR}/engine/resources" --synthetic)
+    set_tests_properties(negative_roundtrip_${api} PROPERTIES TIMEOUT 60
+        ENVIRONMENT "SPEKTRAFILM_VULKAN_API=${api};SPEKTRAFILM_VULKAN_PIPELINE_CACHE=off")
+    if(SPEKTRALAB_BUILD_NATIVE_RAW)
+        add_test(NAME negative_images_${api} COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/image_pairs.py"
+            "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources")
+        add_test(NAME negative_flat_field_${api} COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/flat_field.py"
+            "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources")
+        set_tests_properties(negative_images_${api} negative_flat_field_${api} PROPERTIES TIMEOUT 90
+            ENVIRONMENT "SPEKTRAFILM_VULKAN_API=${api};SPEKTRAFILM_VULKAN_PIPELINE_CACHE=off")
+    endif()
+endforeach()
