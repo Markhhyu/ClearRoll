@@ -228,6 +228,7 @@ def write_dng(
     as_shot_neutral=None,
     opcode_lists=(None, None, None),
     profile=None,
+    rggb16=None,
     width=64,
     height=48,
 ) -> None:
@@ -304,6 +305,13 @@ def write_dng(
     # make_tiff appends `extra`; the pixel offset it used is the same `pixel_at`
     # only if no inline/extra layout changed. Verify and append.
     assert len(blob) == pixel_at, (len(blob), pixel_at)
+    if rggb16 is not None:
+        if len(rggb16) != width * height * 2:
+            raise ValueError("expected a packed little-endian RGGB16 plane")
+        with path.open("wb") as output:
+            output.write(blob)
+            output.write(rggb16)
+        return
     pixels = bytearray()
     for y in range(height):
         for x in range(width):

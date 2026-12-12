@@ -375,6 +375,21 @@ npx playwright test tests/e2e/dodge-burn.spec.ts
 
 **契约**：`docs/superpowers/specs/2026-12-12-wp3i-dcp-calibration-design.md`（§3–§6、§15 Errata；round 3 含 §4.8 桥接冻结与 Errata-3）。所有像素改变能力都是 sidecar 显式 opt-in；缺省路径必须与 HEAD 逐字节一致（PV1 与 PV2）。
 
+**S-3 暗角对照**。使用有 NumPy、tifffile 的 Python 环境，读取 RAW 还需 rawpy。在仓库根目录运行以下命令。输入文件只读，临时 DNG、宿主缓存和无胶片 ProPhoto TIFF16 均隔离。
+
+```powershell
+$probe = @('-B', 'engine/tests/wp3i_vignette.py', '--host', 'build/windows/engine/host/clearroll-host.exe', '--resources', 'build/windows/engine/resources')
+python -B engine/tests/test_wp3i_vignette.py
+python @probe
+python @probe --rggb $rawPhoto
+python @probe --flat-dng $nativeUniformField
+```
+
+- 不加输入使用合成平场。`--rggb` 则读取实拍 RGGB 有效区，减黑、按白电平归一化后重封到测试 DNG。两者都使用既有测试矩阵和 `wp3i_fixtures.py` 的暗角多项式，先在感光数据上注入逆增益，再写入单个 FixVignetteRadial。比较开启和关闭时相对于未注入副本的线性 RGB 均方根误差。此过程不反推镜头实际暗角。
+- `--flat-dng` 直接使用用户提供的均匀照明 DNG。要求 IFD0 的 OpcodeList3 仅含 ID 3，其他列表为空，采样区无裁切。没有无暗角参考帧时，各通道除以各自中央约 20% × 20% 区域的均值，再计算偏离 1 的均方根误差。勿用于普通风景照。
+- 三种入口均每 8 像素取一个 RGB 样本，输出参数头十六进制、样本数和校正前后 RMSE。退出码 3 表示误差未下降。工具写入的多项式只验证解码链，真实镜头、几何直线及机内关闭校正的对照需另外记录。
+- 2026-12-13 在 Windows Vulkan 上，受控平场的 12,288 个 RGB 样本误差从 0.019520 降至 0.000020。7028×4688 实拍 RGGB 重封样本的 514,508 个 RGB 读数误差从 0.013175 降至 0.003403。外部平场文件入口使用自制测试图复核，未计入相机原生平场验收。
+
 **自动门禁（本机实测 2026-12-12）**
 
 ```powershell
