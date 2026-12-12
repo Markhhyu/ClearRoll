@@ -12,6 +12,9 @@ const writes: { area: string; name: string; value: unknown }[] = [];
 const { openCollection } = vi.hoisted(() => ({ openCollection: vi.fn(async () => {}) }));
 
 vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: openCollection }));
+vi.mock('../ports/host', () => ({
+  hostPort: () => ({ state: async () => ({ phase: 'ready', hello: { process_versions: [1, 2] } }) }),
+}));
 vi.mock('../host/client', () => ({ host: () => ({}) }));
 vi.mock('../platform', () => ({
   baseName: (path: string) => path.split(/[\\\\/]/).pop() ?? path,
@@ -136,6 +139,21 @@ describe('library collections', () => {
     });
     expect(libraryStore.getState().catalog.entries.find((e) => e.name === 'a.ARW')?.edited).toBe(true);
     expect(libraryStore.getState().busy).toBeNull();
+  });
+
+  it('syncs HSL across versions and pins a look only on PV2 targets', async () => {
+    const [pv1, pv2, anchor] = libraryStore.getState().catalog.entries.map((entry) => entry.path) as [string, string, string];
+    const lut = { id: 'org.example.look', version: '2.0.0' };
+    const lookLut = { ...lut, strength: 37 };
+    const hsl = { sat: [1, 2, 3, 4, -5, -6, -7, -8] };
+    sidecars.set(anchor, { processVersion: 2, adjustments: { hsl, lookLut } });
+    sidecars.set(pv1, { processVersion: 1 });
+    sidecars.set(pv2, { processVersion: 2 });
+    await syncDevelopSettings([pv1, pv2, anchor]);
+    expect(sidecars.get(pv2)).toMatchObject({ processVersion: 2, adjustments: { hsl, lookLut }, packs: { lut } });
+    expect(sidecars.get(pv1)).toMatchObject({ processVersion: 1, adjustments: { hsl } });
+    expect(sidecars.get(pv1)).not.toHaveProperty('packs.lut');
+    expect(sidecars.get(pv1)).not.toHaveProperty('adjustments.lookLut', lookLut);
   });
 
   it('syncs global postGrade adjustments while preserving target local masks and skipping future schemaVersion sidecars', async () => {

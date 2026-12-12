@@ -222,6 +222,8 @@ export const GROUP_PATHS = {
     "adjustments.shadows",
     "adjustments.blackPoint",
     "adjustments.whitePoint",
+    "adjustments.hsl",
+    "adjustments.lookLut",
     "adjustments.curves",
     "adjustments.colorBalance",
     "adjustments.vignette"
