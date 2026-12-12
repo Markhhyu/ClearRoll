@@ -38,6 +38,24 @@ def check_local_grade(image, cli, good):
     assert good('get_edit', {'path': str(image)})['adjustments']['local'][0]['clarity'] == 100
     assert cli('analyze', str(image), '--long-edge', '64')['analytics']['checksum'] == changed
 
+def check_composite_masks(image, cli, good):
+    args = {'path': str(image), 'long_edge': 64}
+    shape = dict(kind='radial', cx=.5, cy=.5, x0=.5, y0=0, x1=.5, y1=1,
+                 radius=1, feather=.1, invert=False)
+    cutout = {**shape, 'op': 'subtract', 'radius': .25}
+    local = dict(exposure=1, contrast=0, saturation=0, temperature=0, tint=0,
+                 highlights=0, shadows=0, opacity=.8, lumaLow=-.5, lumaHigh=1.5)
+    for key, grade in [('local', local), ('dodgeBurn', {'ev': 1})]:
+        layer = {**shape, **grade, 'id': 'composite'}
+        full = {'local': [], 'dodgeBurn': [], key: [layer]}
+        cli('edit', str(image), '--patch', json.dumps({'adjustments': full}))
+        base = good('analyze_image', args)['analytics']['checksum']
+        layer['components'] = [cutout]
+        good('edit_image', {'path': str(image), 'patch': {'adjustments': full}, 'preview': False})
+        reopened = cli('get', str(image))['adjustments'][key][0]
+        assert reopened['components'][0]['op'] == 'subtract'
+        assert good('analyze_image', args)['analytics']['checksum'] != base, key
+
 def check_pinned_profiles(data, resources, sidecar, root, image, cli, tool, good):
     pack_id, stock = 'org.example.agent-profile', 'agent_pinned_fixture'
     paper = 'agent_paper_fixture'
@@ -236,6 +254,7 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                     recipes.unlink()
                 assert sidecar.read_bytes() == linear_bytes
                 check_local_grade(image, cli, good)
+                check_composite_masks(image, cli, good)
                 sidecar.write_bytes(linear_bytes)
                 check_pinned_profiles(data, resources, sidecar, root, image, cli, tool, good)
                 sidecar.write_bytes(saved)

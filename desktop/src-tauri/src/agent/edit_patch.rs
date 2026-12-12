@@ -27,7 +27,129 @@ fn number(value: &Value, path: &str, lo: f64, hi: f64) -> Result<(), Failure> {
     }
 }
 
+const COORD: [&str; 6] = ["x0", "y0", "x1", "y1", "cx", "cy"];
+const GRADE: [&str; 7] = [
+    "exposure",
+    "contrast",
+    "saturation",
+    "temperature",
+    "tint",
+    "highlights",
+    "shadows",
+];
+
+fn mask_keys(value: &Value, path: &str, allowed: impl Fn(&str) -> bool) -> Result<(), Failure> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| Failure::refused(format!("{path} must be an object.")))?;
+    for key in object.keys() {
+        if !allowed(key) {
+            return Err(Failure::refused(format!(
+                "{path}.{key} is not a valid mask field."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn flag(value: &Value, path: &str, key: &str) -> Result<(), Failure> {
+    if value.get(key).is_some_and(|v| !v.is_boolean()) {
+        return Err(Failure::refused(format!("{path}.{key} must be boolean.")));
+    }
+    Ok(())
+}
+
+fn strokes(value: &Value, path: &str) -> Result<(), Failure> {
+    let strokes = value.as_array().filter(|s| s.len() <= 128).ok_or_else(|| {
+        Failure::refused(format!("{path} must be an array of at most 128 strokes."))
+    })?;
+    for (index, stroke) in strokes.iter().enumerate() {
+        let p = format!("{path}[{index}]");
+        mask_keys(stroke, &p, |key| {
+            matches!(key, "radius" | "feather" | "points" | "erase")
+        })?;
+        number(&stroke["radius"], &format!("{p}.radius"), 0.0005, 0.5)?;
+        number(&stroke["feather"], &format!("{p}.feather"), 0.01, 1.0)?;
+        flag(stroke, &p, "erase")?;
+        let points = stroke["points"]
+            .as_array()
+            .filter(|a| (1..=4096).contains(&a.len()))
+            .ok_or_else(|| Failure::refused(format!("{p}.points must have 1..4096 points.")))?;
+        for (i, point) in points.iter().enumerate() {
+            if !point
+                .as_array()
+                .is_some_and(|pair| pair.len() == 2 && pair.iter().all(|v| in_range(v, 0.0, 1.0)))
+            {
+                return Err(Failure::refused(format!(
+                    "{p}.points[{i}] must be an [x,y] pair in 0..1."
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn shape_key(key: &str) -> bool {
+    COORD.contains(&key)
+        || matches!(
+            key,
+            "kind" | "radius" | "radiusY" | "angle" | "feather" | "invert" | "strokes"
+        )
+}
+
+fn shape(layer: &Value, path: &str, component: bool) -> Result<(), Failure> {
+    let kinds = CONTRACT["maskKinds"].as_array().unwrap();
+    if !kinds.contains(&layer["kind"]) {
+        return Err(Failure::refused(format!(
+            "{path}.kind must be {}.",
+            joined(kinds)
+        )));
+    }
+    for key in COORD {
+        number(&layer[key], &format!("{path}.{key}"), -1.0, 2.0)?;
+    }
+    let (min, max) = if !component && layer["kind"] == "brush" {
+        (0.0005, 0.3)
+    } else {
+        (0.02, 2.0)
+    };
+    number(&layer["radius"], &format!("{path}.radius"), min, max)?;
+    number(&layer["feather"], &format!("{path}.feather"), 0.0, 2.0)?;
+    for (key, lo, hi) in [("radiusY", 0.02, 2.0), ("angle", -180.0, 180.0)] {
+        if let Some(value) = layer.get(key) {
+            number(value, &format!("{path}.{key}"), lo, hi)?;
+        }
+    }
+    flag(layer, path, "invert")?;
+    if let Some(value) = layer.get("strokes") {
+        strokes(value, &format!("{path}.strokes"))?;
+    }
+    Ok(())
+}
+
+fn components(value: &Value, path: &str) -> Result<(), Failure> {
+    let list = value
+        .as_array()
+        .filter(|a| a.len() <= 4)
+        .ok_or_else(|| Failure::refused(format!("{path} must have at most four shapes.")))?;
+    for (i, item) in list.iter().enumerate() {
+        let p = format!("{path}[{i}]");
+        mask_keys(item, &p, |key| shape_key(key) || key == "op")?;
+        if !matches!(
+            item["op"].as_str(),
+            Some("union" | "intersect" | "subtract")
+        ) {
+            return Err(Failure::refused(format!(
+                "{p}.op must be union, intersect or subtract."
+            )));
+        }
+        shape(item, &p, true)?;
+    }
+    Ok(())
+}
+
 fn masks(value: &Value, path: &str, optical: bool) -> Result<(), Failure> {
+    use super::local_recipe::LOCAL_OPTIONS;
     let layers = value
         .as_array()
         .filter(|layers| layers.len() <= 16)
@@ -36,113 +158,52 @@ fn masks(value: &Value, path: &str, optical: bool) -> Result<(), Failure> {
                 "{path} must be an array of at most 16 mask objects."
             ))
         })?;
-    const COORD: [&str; 6] = ["x0", "y0", "x1", "y1", "cx", "cy"];
-    const GRADE: [&str; 7] = [
-        "exposure",
-        "contrast",
-        "saturation",
-        "temperature",
-        "tint",
-        "highlights",
-        "shadows",
-    ];
-    let kinds = CONTRACT["maskKinds"].as_array().unwrap();
     for (index, layer) in layers.iter().enumerate() {
         let path = format!("{path}[{index}]");
-        let object = layer
-            .as_object()
-            .ok_or_else(|| Failure::refused(format!("{path} must be an object.")))?;
-        for key in object.keys() {
-            if !COORD.contains(&key.as_str())
-                && !(if optical {
-                    matches!(key.as_str(), "ev" | "angle" | "name" | "enabled")
+        mask_keys(layer, &path, |key| {
+            shape_key(key)
+                || matches!(key, "id" | "name" | "enabled" | "components")
+                || if optical {
+                    key == "ev"
                 } else {
-                    GRADE.contains(&key.as_str())
-                        || matches!(key.as_str(), "brushErase" | "clarity")
-                })
-                && !matches!(
-                    key.as_str(),
-                    "id" | "kind" | "radius" | "radiusY" | "feather" | "invert" | "strokes"
-                )
-            {
-                return Err(Failure::refused(format!(
-                    "{path}.{key} is not a valid local mask field."
-                )));
-            }
-        }
+                    GRADE.contains(&key)
+                        || key == "brushErase"
+                        || LOCAL_OPTIONS.iter().any(|&(k, _, _)| k == key)
+                }
+        })?;
         if !layer["id"].as_str().is_some_and(|s| !s.is_empty()) {
             return Err(Failure::refused(format!(
                 "{path}.id must be a non-empty string."
             )));
         }
-        if !kinds.contains(&layer["kind"]) {
+        if layer
+            .get("name")
+            .is_some_and(|v| !v.as_str().is_some_and(|s| s.encode_utf16().count() <= 64))
+        {
             return Err(Failure::refused(format!(
-                "{path}.kind must be {}.",
-                joined(kinds)
+                "{path}.name must be a string of at most 64 characters."
             )));
         }
-        for key in COORD {
-            number(&layer[key], &format!("{path}.{key}"), -1.0, 2.0)?;
-        }
-        number(&layer["radius"], &format!("{path}.radius"), 0.02, 2.0)?;
-        if let Some(value) = layer.get("radiusY") {
-            number(value, &format!("{path}.radiusY"), 0.02, 2.0)?;
-        }
-        number(&layer["feather"], &format!("{path}.feather"), 0.0, 2.0)?;
-        if !layer["invert"].is_boolean() {
-            return Err(Failure::refused(format!("{path}.invert must be boolean.")));
+        flag(layer, &path, "enabled")?;
+        shape(layer, &path, false)?;
+        if let Some(value) = layer.get("components") {
+            components(value, &format!("{path}.components"))?;
         }
         if optical {
             number(&layer["ev"], &format!("{path}.ev"), -4.0, 4.0)?;
-            if let Some(angle) = layer.get("angle") {
-                number(angle, &format!("{path}.angle"), -180.0, 180.0)?;
-            }
-            if layer.get("enabled").is_some_and(|v| !v.is_boolean())
-                || layer
-                    .get("name")
-                    .is_some_and(|v| !v.as_str().is_some_and(|s| s.encode_utf16().count() <= 64))
-            {
-                return Err(Failure::refused(format!(
-                    "{path} has an invalid name or enabled flag."
-                )));
-            }
+            continue;
         }
-        for key in GRADE.into_iter().filter(|_| !optical) {
+        if !layer["invert"].is_boolean() {
+            return Err(Failure::refused(format!("{path}.invert must be boolean.")));
+        }
+        flag(layer, &path, "brushErase")?;
+        for key in GRADE {
             let limit = if key == "exposure" { 4.0 } else { 100.0 };
             number(&layer[key], &format!("{path}.{key}"), -limit, limit)?;
         }
-        if let Some(value) = layer.get("clarity") {
-            number(value, &format!("{path}.clarity"), -100.0, 100.0)?;
-        }
-        if layer.get("brushErase").is_some_and(|v| !v.is_boolean()) {
-            return Err(Failure::refused(format!(
-                "{path}.brushErase must be boolean."
-            )));
-        }
-        if let Some(strokes) = layer.get("strokes") {
-            let strokes = strokes
-                .as_array()
-                .filter(|s| s.len() <= 128)
-                .ok_or_else(|| {
-                    Failure::refused(format!(
-                        "{path}.strokes must be an array of at most 128 strokes."
-                    ))
-                })?;
-            for (index, stroke) in strokes.iter().enumerate() {
-                let p = format!("{path}.strokes[{index}]");
-                if !stroke.is_object() {
-                    return Err(Failure::refused(format!("{p} must be an object.")));
-                }
-                if !stroke["points"]
-                    .as_array()
-                    .is_some_and(|points| (1..=4096).contains(&points.len()))
-                {
-                    return Err(Failure::refused(format!(
-                        "{p}.points must have 1..4096 points."
-                    )));
-                }
-                number(&stroke["radius"], &format!("{p}.radius"), 0.002, 0.5)?;
-                number(&stroke["feather"], &format!("{p}.feather"), 0.01, 1.0)?;
+        for &(key, lo, hi) in LOCAL_OPTIONS {
+            if let Some(v) = layer.get(key) {
+                number(v, &format!("{path}.{key}"), lo, hi)?;
             }
         }
     }
@@ -494,6 +555,48 @@ mod tests {
             );
             assert!(host.get("local").is_none());
             assert!(edit["adjustments"].get("local").is_some());
+        }
+    }
+
+    #[test]
+    fn both_layer_types_accept_composite_masks_and_reject_malformed_shapes() {
+        let stroke = json!({"points":[[0.0,1.0]], "radius":0.0005, "feather":0.01, "erase":true});
+        let component = json!({"op":"subtract","kind":"brush","x0":0,"x1":1,"y0":0,"y1":1,
+            "cx":0.5,"cy":0.5,"radius":0.3,"feather":0.2,"strokes":[stroke]});
+        for (key, optical) in [("local", false), ("dodgeBurn", true)] {
+            let mut layer = json!({"kind":"radial","id":"a","x0":0,"x1":1,"y0":0,"y1":1,
+                "cx":0.5,"cy":0.5,"radius":0.4,"feather":0.1,"angle":-180,"name":"Sky",
+                "enabled":true,"components":[component]});
+            if optical {
+                layer["ev"] = json!(1.0);
+            } else {
+                merge(
+                    &mut layer,
+                    &json!({"invert":false,"exposure":0,"contrast":0,"saturation":0,
+                    "temperature":0,"tint":0,"highlights":0,"shadows":0,"opacity":0.8,
+                    "grayscale":5,"lumaLow":-0.5,"lumaHigh":1.5,"lumaFeather":0.1,
+                    "colorHue":350,"colorTolerance":15,"colorSaturation":0.2}),
+                );
+            }
+            masks(&json!([layer]), key, optical).unwrap();
+            let raw = json!({"adjustments":{(key):[layer]}});
+            let edit = recipe::editable(&raw, &mut 0);
+            let saved = &edit["adjustments"][key];
+            masks(saved, key, optical).unwrap();
+            assert_eq!(saved[0]["components"][0]["strokes"][0]["radius"], 0.0005);
+            for (pointer, bad) in [
+                ("/components/0/op", json!("xor")),
+                ("/components/0/strokes/0/points", json!([[1.1, 0]])),
+                ("/components/0/strokes/0/erase", json!(1)),
+                ("/components", json!(vec![component.clone(); 5])),
+                ("/angle", json!(181)),
+            ] {
+                let mut malformed = layer.clone();
+                *malformed.pointer_mut(pointer).unwrap() = bad;
+                assert!(masks(&json!([malformed]), key, optical).is_err());
+            }
+            layer["opacity"] = json!(if optical { 0.3 } else { 1.1 });
+            assert!(masks(&json!([layer]), key, optical).is_err());
         }
     }
 

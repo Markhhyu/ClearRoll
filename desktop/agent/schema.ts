@@ -3,7 +3,7 @@
 // Values outside UI/engine ranges are refused, never silently clamped.
 import { HSL_BANDS, HSL_RANGE } from '../src/shared/adjustments';
 import {
-  DODGE_BURN_EV_RANGE,
+  BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX, DODGE_BURN_EV_RANGE,
   DODGE_BURN_MAX_LAYERS,
   LOCAL_GRADE_RANGE,
   type LocalMaskKind,
@@ -355,160 +355,112 @@ function validatePoints(v: unknown, path: string): void {
   }
 }
 
-function validateLocalMasks(v: unknown, path: string): void {
-  if (!Array.isArray(v) || v.length > 16) {
-    throw new Refused(`${path} must be an array of at most 16 mask objects.`);
+type MaskObject = Record<string, unknown>;
+
+const COORDS = ['x0', 'y0', 'x1', 'y1', 'cx', 'cy'];
+const SHAPE_KEYS = ['kind', ...COORDS, 'radius', 'radiusY', 'angle', 'feather', 'invert', 'strokes'];
+const LAYER_KEYS = [...SHAPE_KEYS, 'id', 'enabled', 'name', 'components'];
+const LOCAL_OPTIONS = {
+  clarity: [-100, 100], opacity: [0, 1], grayscale: [0, 100],
+  lumaLow: [-0.5, 1.5], lumaHigh: [-0.5, 1.5], lumaFeather: [0, 0.5],
+  colorHue: [0, 360], colorTolerance: [0, 180], colorSaturation: [0, 1],
+  brushRadius: [BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX], brushFeather: [0.05, 1],
+};
+
+function maskObject(value: unknown, path: string, keys: string[]): MaskObject {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Refused(`${path} must be an object.`);
   }
-  const allowedKeys = new Set([
-    'id',
-    'kind',
-    'x0',
-    'y0',
-    'x1',
-    'y1',
-    'cx',
-    'cy',
-    'radius',
-    'radiusY',
-    'feather',
-    'invert',
-    'exposure',
-    'contrast',
-    'saturation',
-    'temperature',
-    'tint',
-    'highlights',
-    'shadows',
-    'strokes',
-    'brushErase',
-    'clarity',
-  ]);
-  for (let i = 0; i < v.length; i++) {
-    const m = v[i];
-    const p = `${path}[${i}]`;
-    if (!m || typeof m !== 'object' || Array.isArray(m)) {
-      throw new Refused(`${p} must be an object.`);
-    }
-    const obj = m as Record<string, unknown>;
-    for (const k of Object.keys(obj)) {
-      if (!allowedKeys.has(k)) throw new Refused(`${p}.${k} is not a valid local mask field.`);
-    }
-    if (typeof obj.id !== 'string' || !obj.id) throw new Refused(`${p}.id must be a non-empty string.`);
-    if (typeof obj.kind !== 'string' || !LOCAL_MASK_KINDS.includes(obj.kind as LocalMaskKind)) {
-      throw new Refused(`${p}.kind must be ${LOCAL_MASK_KINDS.join(', ')}.`);
-    }
-    for (const coord of ['x0', 'y0', 'x1', 'y1', 'cx', 'cy']) {
-      validateNumberIn(obj[coord], `${p}.${coord}`, -1, 2);
-    }
-    validateNumberIn(obj.radius, `${p}.radius`, 0.02, 2);
-    if (obj.radiusY !== undefined) validateNumberIn(obj.radiusY, `${p}.radiusY`, 0.02, 2);
-    validateNumberIn(obj.feather, `${p}.feather`, 0, 2);
-    if (typeof obj.invert !== 'boolean') throw new Refused(`${p}.invert must be boolean.`);
-    for (const [gk, [lo, hi]] of Object.entries(LOCAL_GRADE_RANGE)) {
-      validateNumberIn(obj[gk], `${p}.${gk}`, lo, hi);
-    }
-    if (obj.clarity !== undefined) validateNumberIn(obj.clarity, `${p}.clarity`, -100, 100);
-    if (obj.brushErase !== undefined && typeof obj.brushErase !== 'boolean') {
-      throw new Refused(`${p}.brushErase must be boolean.`);
-    }
-    if (obj.strokes !== undefined) {
-      if (!Array.isArray(obj.strokes) || obj.strokes.length > 128) {
-        throw new Refused(`${p}.strokes must be an array of at most 128 strokes.`);
-      }
-      for (let j = 0; j < obj.strokes.length; j++) {
-        const st = obj.strokes[j];
-        if (!st || typeof st !== 'object' || Array.isArray(st)) {
-          throw new Refused(`${p}.strokes[${j}] must be an object.`);
-        }
-        const so = st as Record<string, unknown>;
-        if (!Array.isArray(so.points) || so.points.length === 0 || so.points.length > 4096) {
-          throw new Refused(`${p}.strokes[${j}].points must have 1..4096 points.`);
-        }
-        validateNumberIn(so.radius, `${p}.strokes[${j}].radius`, 0.002, 0.5);
-        validateNumberIn(so.feather, `${p}.strokes[${j}].feather`, 0.01, 1);
-      }
-    }
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key)) throw new Refused(`${path}.${key} is not a valid mask field.`);
   }
+  return value as MaskObject;
 }
 
-/**
- * Print-side optical dodge/burn (WP-3E). One grade per layer — `ev`, the paper
- * exposure change in stops — plus the WP-3C mask geometry. Refused rather than
- * clamped, like every other agent field; the app itself clamps a decoded
- * sidecar, because a stored file is data, not a request.
- */
-function validateDodgeBurnLayers(v: unknown, path: string): void {
-  if (!Array.isArray(v) || v.length > DODGE_BURN_MAX_LAYERS) {
-    throw new Refused(`${path} must be an array of at most ${DODGE_BURN_MAX_LAYERS} dodge/burn layers.`);
+function optionalFlag(value: unknown, path: string): void {
+  if (value !== undefined && typeof value !== 'boolean') throw new Refused(`${path} must be boolean.`);
+}
+
+function validateStrokes(value: unknown, path: string): void {
+  if (!Array.isArray(value) || value.length > 128) {
+    throw new Refused(`${path} must be an array of at most 128 strokes.`);
   }
-  const allowedKeys = new Set([
-    'id',
-    'kind',
-    'enabled',
-    'name',
-    'invert',
-    'x0',
-    'y0',
-    'x1',
-    'y1',
-    'cx',
-    'cy',
-    'radius',
-    'radiusY',
-    'angle',
-    'feather',
-    'ev',
-    'strokes',
-  ]);
-  const [evMin, evMax] = DODGE_BURN_EV_RANGE;
-  for (let i = 0; i < v.length; i++) {
-    const m = v[i];
-    const p = `${path}[${i}]`;
-    if (!m || typeof m !== 'object' || Array.isArray(m)) {
-      throw new Refused(`${p} must be an object.`);
+  value.forEach((item, index) => {
+    const p = `${path}[${index}]`;
+    const stroke = maskObject(item, p, ['points', 'radius', 'feather', 'erase']);
+    validateNumberIn(stroke.radius, `${p}.radius`, BRUSH_RADIUS_MIN, 0.5);
+    validateNumberIn(stroke.feather, `${p}.feather`, 0.01, 1);
+    optionalFlag(stroke.erase, `${p}.erase`);
+    if (!Array.isArray(stroke.points) || !stroke.points.length || stroke.points.length > 4096) {
+      throw new Refused(`${p}.points must have 1..4096 points.`);
     }
-    const obj = m as Record<string, unknown>;
-    for (const k of Object.keys(obj)) {
-      if (!allowedKeys.has(k)) throw new Refused(`${p}.${k} is not a valid dodge/burn layer field.`);
-    }
-    if (typeof obj.id !== 'string' || !obj.id) throw new Refused(`${p}.id must be a non-empty string.`);
-    if (typeof obj.kind !== 'string' || !LOCAL_MASK_KINDS.includes(obj.kind as LocalMaskKind)) {
-      throw new Refused(`${p}.kind must be ${LOCAL_MASK_KINDS.join(', ')}.`);
-    }
-    for (const coord of ['x0', 'y0', 'x1', 'y1', 'cx', 'cy']) {
-      validateNumberIn(obj[coord], `${p}.${coord}`, -1, 2);
-    }
+    stroke.points.forEach((point, i) => {
+      const where = `${p}.points[${i}]`;
+      if (!Array.isArray(point) || point.length !== 2) throw new Refused(`${where} must be an [x,y] pair.`);
+      validateNumberIn(point[0], `${where}[0]`, 0, 1);
+      validateNumberIn(point[1], `${where}[1]`, 0, 1);
+    });
+  });
+}
+
+function validateShape(obj: MaskObject, p: string, component: boolean): void {
+  if (typeof obj.kind !== 'string' || !LOCAL_MASK_KINDS.includes(obj.kind as LocalMaskKind)) {
+    throw new Refused(`${p}.kind must be ${LOCAL_MASK_KINDS.join(', ')}.`);
+  }
+  for (const key of COORDS) validateNumberIn(obj[key], `${p}.${key}`, -1, 2);
+  if (obj.kind === 'brush' && !component) {
+    validateNumberIn(obj.radius, `${p}.radius`, BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX);
+  } else {
     validateNumberIn(obj.radius, `${p}.radius`, 0.02, 2);
-    if (obj.radiusY !== undefined) validateNumberIn(obj.radiusY, `${p}.radiusY`, 0.02, 2);
-    if (obj.angle !== undefined) validateNumberIn(obj.angle, `${p}.angle`, -180, 180);
-    validateNumberIn(obj.feather, `${p}.feather`, 0, 2);
-    if (typeof obj.invert !== 'boolean') throw new Refused(`${p}.invert must be boolean.`);
-    if (obj.enabled !== undefined && typeof obj.enabled !== 'boolean') {
-      throw new Refused(`${p}.enabled must be boolean.`);
+  }
+  if (obj.radiusY !== undefined) validateNumberIn(obj.radiusY, `${p}.radiusY`, 0.02, 2);
+  if (obj.angle !== undefined) validateNumberIn(obj.angle, `${p}.angle`, -180, 180);
+  validateNumberIn(obj.feather, `${p}.feather`, 0, 2);
+  optionalFlag(obj.invert, `${p}.invert`);
+  if (obj.strokes !== undefined) validateStrokes(obj.strokes, `${p}.strokes`);
+}
+
+function validateComponents(value: unknown, path: string): void {
+  if (!Array.isArray(value) || value.length > 4) throw new Refused(`${path} must have at most four shapes.`);
+  value.forEach((item, index) => {
+    const p = `${path}[${index}]`;
+    const shape = maskObject(item, p, [...SHAPE_KEYS, 'op']);
+    if (shape.op !== 'union' && shape.op !== 'intersect' && shape.op !== 'subtract') {
+      throw new Refused(`${p}.op must be union, intersect or subtract.`);
     }
+    validateShape(shape, p, true);
+  });
+}
+
+// Shared geometry, distinct grades. A print-side mask only changes paper EV.
+function validateMasks(value: unknown, path: string, optical: boolean): void {
+  const max = optical ? DODGE_BURN_MAX_LAYERS : 16;
+  if (!Array.isArray(value) || value.length > max) throw new Refused(`${path} must have at most ${max} layers.`);
+  const keys = optical ? [...LAYER_KEYS, 'ev']
+    : [...LAYER_KEYS, ...Object.keys(LOCAL_GRADE_RANGE), ...Object.keys(LOCAL_OPTIONS), 'brushErase'];
+  value.forEach((item, index) => {
+    const p = `${path}[${index}]`;
+    const obj = maskObject(item, p, keys);
+    if (typeof obj.id !== 'string' || !obj.id) throw new Refused(`${p}.id must be a non-empty string.`);
     if (obj.name !== undefined && (typeof obj.name !== 'string' || obj.name.length > 64)) {
       throw new Refused(`${p}.name must be a string of at most 64 characters.`);
     }
-    // The net paper exposure change: negative dodges, positive burns.
-    validateNumberIn(obj.ev, `${p}.ev`, evMin, evMax);
-    if (obj.strokes !== undefined) {
-      if (!Array.isArray(obj.strokes) || obj.strokes.length > 128) {
-        throw new Refused(`${p}.strokes must be an array of at most 128 strokes.`);
-      }
-      for (let j = 0; j < obj.strokes.length; j++) {
-        const st = obj.strokes[j];
-        if (!st || typeof st !== 'object' || Array.isArray(st)) {
-          throw new Refused(`${p}.strokes[${j}] must be an object.`);
-        }
-        const so = st as Record<string, unknown>;
-        if (!Array.isArray(so.points) || so.points.length === 0 || so.points.length > 4096) {
-          throw new Refused(`${p}.strokes[${j}].points must have 1..4096 points.`);
-        }
-        validateNumberIn(so.radius, `${p}.strokes[${j}].radius`, 0.002, 0.5);
-        validateNumberIn(so.feather, `${p}.strokes[${j}].feather`, 0.01, 1);
-      }
+    optionalFlag(obj.enabled, `${p}.enabled`);
+    validateShape(obj, p, false);
+    if (obj.components !== undefined) validateComponents(obj.components, `${p}.components`);
+    if (optical) {
+      validateNumberIn(obj.ev, `${p}.ev`, ...DODGE_BURN_EV_RANGE);
+      return;
     }
-  }
+    if (typeof obj.invert !== 'boolean') throw new Refused(`${p}.invert must be boolean.`);
+    optionalFlag(obj.brushErase, `${p}.brushErase`);
+    for (const [key, [lo, hi]] of Object.entries(LOCAL_GRADE_RANGE)) {
+      validateNumberIn(obj[key], `${p}.${key}`, lo, hi);
+    }
+    for (const [key, [lo, hi]] of Object.entries(LOCAL_OPTIONS)) {
+      if (obj[key] !== undefined) validateNumberIn(obj[key], `${p}.${key}`, lo!, hi!);
+    }
+  });
 }
 
 export function validate(patch: unknown, catalog: StockCatalog): string[] {
@@ -539,9 +491,9 @@ export function validate(patch: unknown, catalog: StockCatalog): string[] {
     } else if (f.type === 'points') {
       validatePoints(v, path);
     } else if (f.type === 'local_masks') {
-      validateLocalMasks(v, path);
+      validateMasks(v, path, false);
     } else if (f.type === 'dodge_burn_layers') {
-      validateDodgeBurnLayers(v, path);
+      validateMasks(v, path, true);
     } else if (f.type === 'number' || f.type === 'integer') {
       if (
         typeof v !== 'number' ||
