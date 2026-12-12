@@ -42,6 +42,9 @@ foreach(api IN ITEMS 1.0 1.2)
         add_test(NAME negative_images_${api} COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/image_pairs.py"
             "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources" ${scan_args})
+        add_test(NAME negative_scan_tags_${api} COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/scan_tags.py"
+            "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources" ${scan_args})
         add_test(NAME negative_flat_field_${api} COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/flat_field.py"
             "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources")
@@ -63,7 +66,7 @@ foreach(api IN ITEMS 1.0 1.2)
         add_test(NAME negative_dual_light_${api} COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/dual_light.py"
             "$<TARGET_FILE:negative_probe>" "${CMAKE_CURRENT_BINARY_DIR}/engine/resources")
-        set_tests_properties(negative_images_${api} negative_flat_field_${api}
+        set_tests_properties(negative_images_${api} negative_scan_tags_${api} negative_flat_field_${api}
             negative_chart_${api} negative_sampling_${api} negative_offset_${api}
             negative_spatial_offset_${api} negative_dark_frame_${api} negative_dual_light_${api}
             PROPERTIES TIMEOUT 90
