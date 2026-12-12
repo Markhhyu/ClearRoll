@@ -86,15 +86,9 @@ struct Sampling {
     }
 };
 
-struct Sample {
-    Triple raw{}, divided{};
-    Sampling sampling;
-};
-
-Sample capture_mean(const Bayer& raw, const Bayer* flat, const Json& area) {
-    const Rect r = rectangle(area, raw.output_width, raw.output_height);
+template<class Visitor>
+void for_sites(const Bayer& raw, Rect r, Visitor visit) {
     require(r.w % 2 == 0 && r.h % 2 == 0, "use even RAW width and height for complete Bayer cells");
-    Sample sample;
     for (uint32_t y = r.y; y < r.y + r.h; ++y) {
         for (uint32_t x = r.x; x < r.x + r.w; ++x) {
             // Same inverse orientation as raw_decoder.cpp::rgb16_source_index.
@@ -106,26 +100,85 @@ Sample capture_mean(const Bayer& raw, const Bayer* flat, const Json& area) {
             const auto c = raw.cfa[slot];
             const size_t index = size_t(row) * raw.width + col;
             require(c < 3, "invalid Bayer metadata");
-            const double signal = linear(raw, index, slot, "black or clipped sensor sample");
-            sample.raw[c] += signal;
-            // Divide before averaging so unequal sensitivities across the
-            // two green slots or within a patch don't weight the mean.
-            double value = signal;
-            if (flat) {
-                value /= linear(*flat, index, slot, "black or clipped flat-field sample");
-                sample.divided[c] += value;
-            }
-            sample.sampling.add(c, value);
+            visit(index, slot, c);
         }
     }
-    for (int c = 0; c < 3; ++c) {
-        const auto n = sample.sampling.count[c];
-        require(n > 0, "missing Bayer channel");
-        sample.raw[c] /= double(n);
-        sample.divided[c] /= double(n);
-    }
-    return sample;
 }
+
+bool separate(Rect a, Rect b) {
+    return a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+}
+
+struct Offset {
+    std::array<double, 4> level{};
+
+    void measure(const Bayer& raw, Json& manifest, const std::string& prefix) {
+        const auto key = prefix + "opaque_rect";
+        if (!manifest.has(key)) return;
+        const auto area = rectangle(manifest.at(key), raw.output_width, raw.output_height);
+        // Reject a misplaced reference before its offset can spoil a different region.
+        auto check = [&](const Json& region) {
+            require(separate(area, rectangle(region, raw.output_width, raw.output_height)),
+                    key + " must not overlap sampled regions");
+        };
+        check(manifest.at("base_rect"));
+        if (manifest.has("check_base_rect")) check(manifest.at("check_base_rect"));
+        for (const auto& patch : manifest.at("patches").items()) check(patch.at("raw_rect"));
+        // Average in sensor codes before normalising to keep an exact tie
+        // with a sample at the cutoff, even for nonzero metadata black.
+        std::array<uint64_t, 4> sum{};
+        for_sites(raw, area, [&](size_t index, unsigned slot, unsigned) {
+            linear(raw, index, slot, "black or clipped opaque reference");
+            sum[slot] += raw.bayer[index];
+        });
+        const double n = double(area.w / 2) * (area.h / 2);
+        Json values = Json::array();
+        for (int i = 0; i < 4; ++i) {
+            const double black = raw.black[i];
+            level[i] = (double(sum[i]) / n - black) / (raw.white[i] - black);
+            values.push(Json(level[i]));
+        }
+        manifest.set(prefix + "opaque_offset", std::move(values));
+    }
+};
+
+struct Sample {
+    Triple raw{}, corrected{};
+    Sampling sampling;
+};
+
+struct Calibration {
+    Offset capture, light;
+    const Bayer* flat;
+
+    Sample sample(const Bayer& raw, const Json& area) const {
+        const Rect r = rectangle(area, raw.output_width, raw.output_height);
+        Sample result;
+        for_sites(raw, r, [&](size_t index, unsigned slot, unsigned c) {
+            const double signal = linear(raw, index, slot, "black or clipped sensor sample");
+            result.raw[c] += signal;
+            // Remove each residual pedestal before dividing. The two green
+            // slots can have different offsets and flat-field intensities.
+            double value = signal - capture.level[slot];
+            require(value > 0, "non-positive capture after offset subtraction");
+            if (flat) {
+                const double reference = linear(*flat, index, slot, "black or clipped flat-field sample")
+                                       - light.level[slot];
+                require(reference > 0, "non-positive flat after offset subtraction");
+                value /= reference;
+            }
+            result.corrected[c] += value;
+            result.sampling.add(c, value);
+        });
+        for (int c = 0; c < 3; ++c) {
+            const auto n = result.sampling.count[c];
+            require(n > 0, "missing Bayer channel");
+            result.raw[c] /= double(n);
+            result.corrected[c] /= double(n);
+        }
+        return result;
+    }
+};
 
 Triple relative(const Triple& signal, const Triple& base) {
     return {signal[0] / base[0], signal[1] / base[1], signal[2] / base[2]};
@@ -189,34 +242,37 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
             unpack(flat_path, *flat);
             check_layout(raw, *flat);
         }
+        require(flat || !manifest.has("flat_opaque_rect"), "flat_opaque_rect requires --flat-field");
+        Calibration calibration{{}, {}, flat.get()};
+        calibration.capture.measure(raw, manifest, "");
+        if (flat) calibration.light.measure(*flat, manifest, "flat_");
         manifest.set("flat_field", Json(bool(flat)));
         manifest.set("capture_size", dimensions(raw.output_width, raw.output_height));
-        const auto base = capture_mean(raw, flat.get(), manifest.at("base_rect"));
+        const auto base = calibration.sample(raw, manifest.at("base_rect"));
         manifest.set("base", array(base.raw));
         manifest.set("base_sampling", base.sampling.report());
         if (manifest.has("check_base_rect")) {
             const auto& check = manifest.at("check_base_rect");
             const auto a = rectangle(manifest.at("base_rect"), raw.output_width, raw.output_height);
             const auto b = rectangle(check, raw.output_width, raw.output_height);
-            require(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y,
+            require(separate(a, b),
                     "check_base_rect must not overlap base_rect");
-            const auto edge = capture_mean(raw, flat.get(), check);
+            const auto edge = calibration.sample(raw, check);
             manifest.set("check_base_sampling", edge.sampling.report());
             // Use the second edge only as a diagnostic, never to fit the data.
-            manifest.set("check_base_relative", array(flat ? relative(edge.divided, base.divided)
-                                                           : relative(edge.raw, base.raw)));
+            manifest.set("check_base_relative", array(relative(edge.corrected, base.corrected)));
         }
         size_t i = 0;
         for (auto& patch : patches.items()) {
             ++i;
             try {
-                const auto sample = capture_mean(raw, flat.get(), patch.at("raw_rect"));
+                const auto sample = calibration.sample(raw, patch.at("raw_rect"));
                 patch.set("raw", array(sample.raw));
                 patch.set("sampling", sample.sampling.report());
-                if (flat) {
+                if (flat || manifest.has("opaque_rect")) {
                     // An unknown per-channel exposure scale on the reference
                     // cancels against the unexposed border of this same frame.
-                    patch.set("relative_transmission", array(relative(sample.divided, base.divided)));
+                    patch.set("relative_transmission", array(relative(sample.corrected, base.corrected)));
                 }
             } catch (const std::runtime_error& e) {
                 throw std::runtime_error("RAW patch " + std::to_string(i) + ": " + e.what());
