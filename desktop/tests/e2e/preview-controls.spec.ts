@@ -38,3 +38,29 @@ test('preview gamut switches independently of edits and persists its preference'
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
   expect((await viewState(page)).preference).toBe('srgb');
 });
+
+test('HDR switch is build-gated and its preference survives reopening the editor', async ({ page }) => {
+  await page.goto('/?open=');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  const before = await viewState(page);
+  await page.getByTestId('preview-gamut').click();
+  const hdr = page.getByTestId('preview-hdr');
+  if (process.env.VITE_CLEARROLL_HDR_PREVIEW === '1') {
+    await expect(hdr).toHaveAttribute('aria-checked', 'true');
+    await hdr.click();
+    await expect(page.getByTestId('preview-gamut')).not.toContainText('HDR');
+    expect((await viewState(page)).sidecar).toEqual(before.sidecar);
+    await page.reload();
+    await page.getByTestId('module-develop').click();
+    await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+    await page.getByTestId('preview-gamut').click();
+    const afterReload = await viewState(page);
+    await expect(hdr).toHaveAttribute('aria-checked', 'false');
+    await hdr.click();
+    expect((await viewState(page)).sidecar).toEqual(afterReload.sidecar);
+    await page.getByTestId('preview-gamut').click();
+    await expect(hdr).toHaveAttribute('aria-checked', 'true');
+  } else {
+    await expect(hdr).toHaveCount(0);
+  }
+});

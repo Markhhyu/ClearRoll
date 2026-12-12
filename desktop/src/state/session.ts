@@ -713,6 +713,10 @@ export function noteTextureLimit(maxTextureSize: number) {
   if (originalVisible(get())) void refreshOriginal();
 }
 
+export function noteHdrPreview(active: boolean) {
+  if (get().hdrPreviewActive !== active) set({ hdrPreviewActive: active });
+}
+
 export function noteDisplaySpace(displaySpace: 'srgb' | 'display-p3') {
   if (get().displaySpace === displaySpace) return;
   setDisplaySpaceState(set, get, displaySpace);
