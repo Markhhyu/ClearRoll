@@ -36,6 +36,39 @@ export interface InstantOverrides {
   gloss?: number;
 }
 
+/**
+ * WP-3I §6.3: which of the Lensfun profile's corrections the decode applies.
+ * A missing key means on, because that is HEAD's behaviour ("the profile has it,
+ * it is on"); only an explicit `false` is stored, so an older sidecar and an
+ * untouched one write nothing here.
+ */
+export interface LensEffects {
+  distortion?: boolean;
+  tca?: boolean;
+  vignetting?: boolean;
+}
+
+export const LENS_EFFECT_KEYS = ['distortion', 'tca', 'vignetting'] as const;
+export type LensEffectKey = (typeof LENS_EFFECT_KEYS)[number];
+
+/**
+ * WP-3I §6.2: a manual Lensfun pick that takes precedence over the EXIF names.
+ * `lens` is required; the rest fall back to the file's own metadata.
+ */
+export interface LensSelection {
+  /** Absent: match the EXIF camera model. */
+  camera?: string;
+  lens: string;
+  /** Absent: the EXIF focal length. */
+  focalMm?: number;
+  /** Absent: the EXIF f-number. */
+  aperture?: number;
+}
+
+/** WP-3I §2.1-3: the DNG's own embedded lens opcodes; absent means `ignore`. */
+export type LensOpcodesMode = 'ignore' | 'apply';
+export const LENS_OPCODE_MODES: readonly LensOpcodesMode[] = ['ignore', 'apply'];
+
 export interface DecodeSettings {
   whiteBalance: string;
   temperature: number;
@@ -43,11 +76,85 @@ export interface DecodeSettings {
   lensCorrection: boolean;
   /** Optional non-RAW input colour space override (`auto` / omitted = detect ICC or format). */
   inputColorSpaceOverride?: InputColorSpaceOverride;
+  /** WP-3I §6.3: per-correction switches for `lensCorrection`; absent = every one on. */
+  lensEffects?: LensEffects;
+  /** WP-3I §6.2: manual lens pick; absent = automatic EXIF matching (HEAD). */
+  lensSelection?: LensSelection;
+  /** WP-3I §2.1-3: consume the DNG's opcode lists; absent = ignore them (HEAD). */
+  lensOpcodes?: LensOpcodesMode;
+  /** WP-3I §2.1-1: dual-illuminant colour matrices; absent = the decoder's matrix (HEAD). */
+  colorCalibration?: ColorCalibrationMode;
+  /** WP-3I §2.1-2: a `.dcp` or the DNG's embedded profile; absent = no tables (HEAD). */
+  cameraProfile?: CameraProfileSetting;
 }
 
 export function isInputColorSpaceOverride(value: unknown): value is InputColorSpaceOverride {
   return typeof value === 'string' && (INPUT_COLOR_SPACE_OVERRIDES as readonly string[]).includes(value);
 }
+
+/**
+ * Only switched-off corrections are modelled: "all on" is the default, so a value
+ * that only repeats defaults decodes to `undefined` and writes nothing back.
+ */
+export function decodeLensEffects(value: unknown): LensEffects | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const o = value as Record<string, unknown>;
+  const out: LensEffects = {};
+  for (const key of LENS_EFFECT_KEYS) if (o[key] === false) out[key] = false;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** A manual pick needs a lens name; blank strings are not a selection. */
+export function decodeLensSelection(value: unknown): LensSelection | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const o = value as Record<string, unknown>;
+  const lens = typeof o.lens === 'string' ? o.lens.trim() : '';
+  if (!lens) return undefined;
+  const out: LensSelection = { lens };
+  if (typeof o.camera === 'string' && o.camera.trim()) out.camera = o.camera.trim();
+  if (typeof o.focalMm === 'number' && Number.isFinite(o.focalMm) && o.focalMm > 0) out.focalMm = o.focalMm;
+  if (typeof o.aperture === 'number' && Number.isFinite(o.aperture) && o.aperture > 0) out.aperture = o.aperture;
+  return out;
+}
+
+export function isLensOpcodesMode(value: unknown): value is LensOpcodesMode {
+  return value === 'ignore' || value === 'apply';
+}
+
+/**
+ * WP-3I §2.1-1: interpolate the DNG's two `ColorMatrix`/`CalibrationIlluminant`
+ * pairs instead of LibRaw's single matrix. Absent means `decoder`, i.e. HEAD.
+ */
+export type ColorCalibrationMode = 'decoder' | 'dng-dual';
+export const COLOR_CALIBRATION_MODES: readonly ColorCalibrationMode[] = ['decoder', 'dng-dual'];
+
+export function isColorCalibrationMode(value: unknown): value is ColorCalibrationMode {
+  return value === 'decoder' || value === 'dng-dual';
+}
+
+/**
+ * WP-3I §2.1-2: where the HueSatMap/LookTable tables that follow the colour matrix come
+ * from — a `.dcp` on disk, or the DNG's own embedded profile. Absent means no camera
+ * profile, i.e. the HEAD decode.
+ */
+export type CameraProfileSetting = { source: 'file'; path: string } | { source: 'embedded' };
+export const CAMERA_PROFILE_SOURCES = ['file', 'embedded'] as const;
+
+/** Whitelisted parse: an unknown source, or a `file` source without a path, is no profile. */
+export function decodeCameraProfile(value: unknown): CameraProfileSetting | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const o = value as Record<string, unknown>;
+  if (o.source === 'embedded') return { source: 'embedded' };
+  if (o.source !== 'file') return undefined;
+  const path = typeof o.path === 'string' ? o.path.trim() : '';
+  return path ? { source: 'file', path } : undefined;
+}
+
+/** The `.dcp` path of a `file` profile; `undefined` for the embedded source or none. */
+export function cameraProfilePath(setting: CameraProfileSetting | undefined): string | undefined {
+  return setting?.source === 'file' ? setting.path : undefined;
+}
+
 export const DECODE_DEFAULT: DecodeSettings = {
   whiteBalance: 'As Shot',
   temperature: 5500,
@@ -260,6 +367,11 @@ function decodePhotoRecipe(raw: unknown): PhotoRecipe {
   const processVersion = typeof o.processVersion === 'number' && Number.isInteger(o.processVersion) && o.processVersion >= 1
     ? o.processVersion
     : undefined;
+  // WP-3I: the lens group is an explicit opt-in. Parsing is whitelisted so a bad or
+  // older value never becomes a request the host would refuse.
+  const lensEffects = decodeLensEffects(d.lensEffects);
+  const lensSelection = decodeLensSelection(d.lensSelection);
+  const cameraProfile = decodeCameraProfile(d.cameraProfile);
   return {
     schemaVersion: futureSchemaVersion ?? CURRENT_SCHEMA_VERSION,
     ...(processVersion != null ? { processVersion } : {}),
@@ -273,6 +385,11 @@ function decodePhotoRecipe(raw: unknown): PhotoRecipe {
       ...(isInputColorSpaceOverride(d.inputColorSpaceOverride) && d.inputColorSpaceOverride !== 'auto'
         ? { inputColorSpaceOverride: d.inputColorSpaceOverride }
         : {}),
+      ...(lensEffects ? { lensEffects } : {}),
+      ...(lensSelection ? { lensSelection } : {}),
+      ...(d.lensOpcodes === 'apply' ? { lensOpcodes: 'apply' as const } : {}),
+      ...(d.colorCalibration === 'dng-dual' ? { colorCalibration: 'dng-dual' as const } : {}),
+      ...(cameraProfile ? { cameraProfile } : {}),
     },
     params: o.params ? decodeFilmParams(o.params) : FILM_PARAMS_DEFAULT,
     adjustments: o.adjustments ? decodeAdjustments(o.adjustments) : ADJUSTMENTS_DEFAULT,
@@ -355,6 +472,33 @@ function encodePhotoRecipe(s: PhotoRecipe, options?: { allowFutureOverwrite?: bo
   if (!s.decode.inputColorSpaceOverride || s.decode.inputColorSpaceOverride === 'auto') {
     delete encodedDecode.inputColorSpaceOverride;
   }
+  // WP-3I: the lens group has explicit deletion semantics. An absent value is HEAD
+  // (auto match, every correction on, opcodes ignored), so it writes no key — that is
+  // what keeps a sidecar this build never touched byte-identical.
+  const effects = decodeLensEffects(s.decode.lensEffects);
+  const storedEffects = encodedDecode.lensEffects;
+  if (effects) {
+    // Unknown future sub-keys inside `lensEffects` ride along, like every other nested object.
+    encodedDecode.lensEffects = { ...(storedEffects && typeof storedEffects === 'object' && !Array.isArray(storedEffects)
+      ? storedEffects as Record<string, unknown> : {}), ...effects };
+  } else if (storedEffects && typeof storedEffects === 'object' && !Array.isArray(storedEffects)) {
+    const kept = storedEffects as Record<string, unknown>;
+    for (const key of LENS_EFFECT_KEYS) delete kept[key];
+    if (!Object.keys(kept).length) delete encodedDecode.lensEffects;
+  } else {
+    delete encodedDecode.lensEffects;
+  }
+  const selection = decodeLensSelection(s.decode.lensSelection);
+  if (selection) encodedDecode.lensSelection = selection;
+  else delete encodedDecode.lensSelection;
+  if (s.decode.lensOpcodes === 'apply') encodedDecode.lensOpcodes = 'apply';
+  else delete encodedDecode.lensOpcodes;
+  // §2.1-1/2: `decoder` and "no file" are the defaults, so they write no key either.
+  if (s.decode.colorCalibration === 'dng-dual') encodedDecode.colorCalibration = 'dng-dual';
+  else delete encodedDecode.colorCalibration;
+  const profile = decodeCameraProfile(s.decode.cameraProfile);
+  if (profile) encodedDecode.cameraProfile = profile;
+  else delete encodedDecode.cameraProfile;
   out.decode = encodedDecode;
   out.params = preserveUnknownNested(s.raw.params, s.params);
   const encodedAdjustments = preserveUnknownNested(s.raw.adjustments, s.adjustments) as Record<string, unknown>;

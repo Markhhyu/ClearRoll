@@ -150,7 +150,7 @@ return `unsupported`, and a non-boolean option returns `bad_request`.
 Omitting the option or passing `false` preserves the existing fallback. A
 camera preview carries its own sRGB appearance, not the current film edits.
 
-`metadata`: `{make?, model?, lens?, iso?, shutter_s?, aperture?, focal_mm?, exposure_program?, exposure_bias_ev?, focal_35mm?, datetime_original?, orientation, as_shot?: {temperature_k, tint}}` — feeds the date back and the info readouts. `datetime_original` is ISO-8601 local time without a zone (`2026-09-14T17:03:22`), from EXIF `DateTimeOriginal`. `orientation` is the EXIF value (1–8) of the file as stored; `probe`'s `width`/`height` are **as displayed** (orientation applied), and so is every frame the host hands the engine.
+`metadata`: `{make?, model?, lens?, iso?, shutter_s?, aperture?, focal_mm?, exposure_program?, exposure_bias_ev?, focal_35mm?, datetime_original?, orientation, as_shot?: {temperature_k, tint}, lens_correction?, profile?, lens_opcodes?, color_calibration?}` — feeds the date back and the info readouts. `datetime_original` is ISO-8601 local time without a zone (`2026-09-14T17:03:22`), from EXIF `DateTimeOriginal`. `orientation` is the EXIF value (1–8) of the file as stored; `probe`'s `width`/`height` are **as displayed** (orientation applied), and so is every frame the host hands the engine. `lens_correction` (WP-3I adds `selection`/`requested`), `profile`, `lens_opcodes` and `color_calibration` are described in “WP-3I decode capabilities” below; a host that predates them simply omits the blocks, which clients must read as “not enabled”.
 
 White balance at decode (R2): `temperature_k` 2000–50000 and `tint` −150…150
 in the Adobe DNG SDK's definition (Robertson isotherms; tint = −3000 × the
@@ -162,10 +162,86 @@ difference 0.01/255). Both `compatible16` and `headroom` accept custom RAW white
 
 What a file is decoded *to* (the engine develops linear ProPhoto RGB, top row first; AGENTS.md traps 11–12): RAW through LibRaw; TIFF/JPEG/PNG through their embedded matrix/TRC ICC profile (D50 colorants to XYZ to ProPhoto, as ColorSync does); without a profile, 8-bit files are sRGB and 16-bit/float TIFFs are linear ProPhoto (the macOS decoder's rule for an untagged deep TIFF). TIFF: 8/16-bit integer and 32-bit float, RGB or grey, uncompressed/LZW/deflate/PackBits, strips or tiles; not BigTIFF or CMYK. RGB LUT ICC profiles use LittleCMS; malformed profiles are rejected explicitly. HEIC/HEIF/HIF supports SDR HEVC through libheif/libde265 with ICC or NCLX; PQ/HLG is explicitly unsupported. EXR supports flat first-part RGB/Y float32 data with embedded primaries or default Rec.709; deep EXR is unsupported.
 
+#### WP-3I decode capabilities: camera profile, DNG opcodes, manual lens selection
+
+All four capabilities below are decode-stage (host) options in the `decode`
+object of `open`/`redecode`/`prefetch`. Every one is **opt-in**: when its key is
+absent the decode path is the pre-WP-3I one and the decoded frame is
+byte-identical to the previous build. Each is validated before any decode, and
+an unknown sub-key is `bad_request` (never “spell it wrong and get the
+default”).
+
+```jsonc
+"decode": {
+  "camera_profile": { "source": "embedded" } | { "source": "file", "path": "<utf8>" },
+  "lens_opcodes": "ignore" | "apply",
+  "lens_selection": { "camera"?: string, "lens": string, "focal_mm"?: number, "aperture"?: number },
+  "lens_effects": { "distortion"?: boolean, "tca"?: boolean, "vignetting"?: boolean },
+  "color_calibration": "decoder" | "dng-dual"   // when the host advertises it
+}
+```
+
+* `camera_profile` applies an Adobe camera profile’s `ProfileHueSatMapData1/2`
+  and `ProfileLookTableData` after LibRaw’s camera→ProPhoto matrix, on the
+  scene-linear ProPhoto frame (DNG 1.7 §Camera Profiles; the same maths as the
+  Adobe DNG SDK’s `dng_reference.cpp::RefBaselineHueSatMap`). `source:
+  "embedded"` reads the input DNG’s own IFD0 and requires a DNG (`unsupported`
+  otherwise); `source: "file"` reads a standalone `.dcp`, which must be a
+  classic TIFF (`unsupported: camera profile is not a TIFF`) and must exist
+  (`not_found`). `ProfileToneCurve`, `BaselineExposureOffset` and
+  `DefaultBlackRender` are not applied and are listed in
+  `metadata.profile.ignored`. Tables that are all-identity are skipped
+  structurally, so “enabled but no data” never changes a pixel.
+* `lens_opcodes: "apply"` consumes the DNG’s **OpcodeList3** (the post-demosaic
+  list). ID 1 `WarpRectilinear` and ID 3 `FixVignetteRadial` are implemented;
+  the gains are applied at the uncorrected source coordinate first, then the
+  bicubic resample runs. `OpcodeList1/2` are reported, never applied (this host
+  has no pre-demosaic buffer). An opcode this host does not implement is
+  skipped only when its header’s optional bit is set (it is listed in
+  `metadata.lens_opcodes.skipped_optional`); a required one fails the decode
+  with `unsupported: opcode <id> is required but not supported`. A malformed
+  payload or a truncated list fails with `unsupported`. A `half_size` decode
+  defers the opcodes and says so (`deferred_full_size: true`); the
+  full-resolution `redecode` applies them.
+* `lens_selection` replaces EXIF’s camera/lens/focal/aperture for the Lensfun
+  match (a manual match still uses the pinned database; nothing is
+  fuzzy-matched). `lens` is required; `camera` defaults to EXIF `Model`,
+  `focal_mm` to `FocalLength`, `aperture` to `FNumber`. A selection that does
+  not match is not an error: `metadata.lens_correction` reports
+  `available: false`, `applied: false` and one of the reasons
+  `"manually selected camera is not in the lens database"` /
+  `"manually selected lens is not in the lens database"`, and the pixels are
+  untouched. The selection is honoured for metadata reporting even when
+  `lens_correction` is `false`.
+* `lens_effects` subtracts individual Lensfun components; a missing sub-field
+  means `true` (the old “profile has it, so it is on”). `lens_correction: true`
+  with all three `false` succeeds with `available: true, applied: false` and
+  leaves every pixel alone.
+* `lens_correction: true` and `lens_opcodes: "apply"` together are
+  `bad_request`: the profile and the file’s own opcodes would correct the same
+  distortion/vignetting twice.
+
+`metadata.profile`: `{requested, applied, source: "embedded"|"file", path?, present, name?, copyright?, calibration_signature?, unique_camera_model?, hue_sat_map?: {hue, sat, val, encoding: "linear"|"sRGB"|"unsupported", interpolated}, look_table?: {hue, sat, val, encoding}, encoding_ignored_for_2_5d, weight_g, white_point_k, ignored: [<tag name>], reason?}`. `requested` is whether `decode.camera_profile` was present; `applied` is whether the tables changed pixels. When the profile carries nothing this host applies, `applied` is `false` with a human-readable `reason` such as `"no hue/sat or look table"` or `"DNG has no profile tables"` (success, pixels unchanged).
+
+`metadata.lens_opcodes`: `{requested: "ignore"|"apply", present, applied, lists: {"1": n, "2": n, "3": n}, applied_ids: [id…] (execution order), skipped_optional: [id…], skipped_unsupported: [id…], unsupported_names?: [name…], deferred_full_size, reason?}`. `present: false` with a reason (`"this file is not a DNG; no embedded opcode lists"`, `"the DNG carries no opcode lists"`) is how a file without opcodes is reported — never silently as “corrected”.
+
+`metadata.color_calibration` (reported by hosts that implement it): `{requested: "decoder"|"dng-dual", available, illuminant1_k, illuminant2_k, weight_g, white_point: {temperature_k, tint}, reason?}`. `color_calibration: "dng-dual"` requires a DNG whose two calibration illuminants are known and different; otherwise it is `unsupported` (never a silent fallback to the single matrix).
+
+When — and only when — `color_calibration: "dng-dual"` was **applied** to the frame, that block additionally carries three read-only keys: `camera_to_output` (`number[9]`), `gain` (`number[9]`) and `matrices_from: "camera_to_output"`. Both arrays are **row-major 3×3** (`[r0c0, r0c1, r0c2, r1c0, …]`, row *i* = output ProPhoto channel *i*, column *j* = input channel *j*): `camera_to_output` is the decoder matrix that produced the pixels (M_old, `RawMetadata::camera_to_output`), `gain` is the matrix this decode actually applied, `G = M_new · M_old⁻¹`. Values are full-precision finite doubles, not the 8/16-bit display or export encodings, so a client can verify the colour re-derivation against its own M_unnorm without inverting a transfer function. Every other request (`decoder`, single-illuminant files, `.dcp`-only requests, `probe`) keeps the shorter shape above unchanged.
+
+`metadata.lens_correction` additionally carries `selection: "auto"|"manual"` and, for a manual request, `requested: {camera?, lens, focal_mm?, aperture?}`. Its `applied` stays `false` until the correction actually runs.
+
+Half-frame pair sessions honour the same decode keys: `pair`/`update_pair` translate each
+hole's persisted camelCase settings (`lensSelection` with `focalMm`, `lensEffects`,
+`lensOpcodes`, `cameraProfile`, `colorCalibration`) into the wire names above, so a hole
+with a manual lens or a disabled component behaves exactly like a single frame. Unknown
+sub-keys are forwarded and rejected by the same validation (`bad_request`), never dropped;
+a pair whose settings omit the keys keeps the pre-WP-3I wire and pixels.
+
 ### Sessions (one per open frame)
 | method | params | result |
 |---|---|---|
-| `open` | `{path, decode?: {raw_mode?: "compatible16"\|"headroom", white_balance?: {mode: "as_shot"\|"custom", temperature_k?, tint?}, lens_correction?: boolean, half_size?: boolean, input_color_space_override?: "auto"\|"srgb"\|"display-p3"\|"adobe-rgb"\|"linear-prophoto"}, params?: <full or partial params JSON>}` | `{session: "<sid>", width, height, kind, metadata, params, detected_input, input_profile?: {source: "embedded-icc"\|"assumed-linear-prophoto"\|"assumed-srgb"\|"user-override", profile_name?}, output_color_space, timings_ms: {decode, open}, coupler_scale?: 0…1}` — any other `decode` key is `unsupported`; `input_color_space_override` applies to non-RAW TIFF/PNG/JPEG inputs (default `"auto"` preserves legacy untagged 16-bit TIFF -> linear ProPhoto); `coupler_scale` is the DIR amount the build applied (1 = untrimmed, <1 = the monotone guard trimmed it; see the DIR note below) |
+| `open` | `{path, decode?: {raw_mode?: "compatible16"\|"headroom", white_balance?: {mode: "as_shot"\|"custom", temperature_k?, tint?}, lens_correction?: boolean, lens_effects?: {distortion?, tca?, vignetting?}, lens_selection?: {camera?, lens, focal_mm?, aperture?}, lens_opcodes?: "ignore"\|"apply", camera_profile?: {source: "embedded"}\|{source: "file", path}, color_calibration?: "decoder"\|"dng-dual", half_size?: boolean, input_color_space_override?: "auto"\|"srgb"\|"display-p3"\|"adobe-rgb"\|"linear-prophoto"}, params?: <full or partial params JSON>}` | `{session: "<sid>", width, height, kind, metadata, params, detected_input, input_profile?: {source: "embedded-icc"\|"assumed-linear-prophoto"\|"assumed-srgb"\|"user-override", profile_name?}, output_color_space, timings_ms: {decode, open}, coupler_scale?: 0…1}` — any other `decode` key is `unsupported`; `input_color_space_override` applies to non-RAW TIFF/PNG/JPEG inputs (default `"auto"` preserves legacy untagged 16-bit TIFF -> linear ProPhoto); `coupler_scale` is the DIR amount the build applied (1 = untrimmed, <1 = the monotone guard trimmed it; see the DIR note below) |
 | `redecode` | `{session, decode}` | as `open` (same `session` id, params kept): decode the session's file again with other decode settings. The engine session is replaced; on failure the old one is untouched (R2) |
 | `close` | `{session}` | `{}` |
 | `render_source` | `{session,display:"srgb"\|"display-p3",long_edge?,generation?}` | `{image,generation,source:"decoded"}` + RGBA8 of the current decoded source; film/grade edits do not affect it |

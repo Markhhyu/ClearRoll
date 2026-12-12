@@ -15,7 +15,16 @@
 // unticked and do nothing.
 
 import type { InputColorSpaceOverride } from './protocol.ts';
-import type { DecodeSettings } from './sidecar.ts';
+import {
+  decodeCameraProfile,
+  decodeLensEffects,
+  decodeLensSelection,
+  type CameraProfileSetting,
+  type ColorCalibrationMode,
+  type DecodeSettings,
+  type LensEffects,
+  type LensOpcodesMode,
+} from './sidecar.ts';
 import { matchesImportFormat } from './fileTypes.ts';
 
 export type WhiteBalanceMode = 'As Shot' | 'Daylight' | 'Cloudy' | 'Shade' | 'Tungsten' | 'Fluorescent' | 'Custom';
@@ -94,17 +103,60 @@ export interface WireDecode {
   white_balance?: { mode: 'as_shot' } | { mode: 'custom'; temperature_k: number; tint: number };
   lens_correction?: boolean;
   input_color_space_override?: InputColorSpaceOverride;
+  /** WP-3I §6.3: only the corrections switched off; a missing key is on. */
+  lens_effects?: LensEffects;
+  /**
+   * WP-3I §6.2: a manual Lensfun pick. Sent even while `lens_correction` is off:
+   * the host matches it for `metadata.lens_correction` either way, which is how the
+   * panel learns whether the manual pick is usable before the toggle is turned on.
+   */
+  lens_selection?: { camera?: string; lens: string; focal_mm?: number; aperture?: number };
+  /** WP-3I §2.1-3: consume the DNG's own opcode lists. */
+  lens_opcodes?: LensOpcodesMode;
+  /** WP-3I §2.1-1: interpolate the DNG's two ColorMatrix/CalibrationIlluminant pairs. */
+  color_calibration?: ColorCalibrationMode;
+  /** WP-3I §2.1-2: where the profile tables that follow the colour matrix come from. */
+  camera_profile?: CameraProfileSetting;
 }
 
 /** `open.decode` / `redecode.decode` for RAW or explicit non-RAW input overrides; null otherwise. */
 export function decodeWire(d: DecodeSettings, isRaw: boolean): WireDecode | null {
+  // §2.1-2: the host applies a `.dcp` to raster inputs as well (the tables follow the
+  // matrix, which both paths have), so the profile is sent on either branch.
+  const profile = decodeCameraProfile(d.cameraProfile);
+  const cameraProfile = profile ? { camera_profile: profile } : {};
   if (!isRaw) {
-    if (d.inputColorSpaceOverride && d.inputColorSpaceOverride !== 'auto') {
-      return { input_color_space_override: d.inputColorSpaceOverride };
-    }
-    return null;
+    const wire = {
+      ...(d.inputColorSpaceOverride && d.inputColorSpaceOverride !== 'auto'
+        ? { input_color_space_override: d.inputColorSpaceOverride }
+        : {}),
+      ...cameraProfile,
+    };
+    return Object.keys(wire).length ? wire : null;
   }
-  const lens = d.lensCorrection ? { lens_correction: true } : {};
+  // WP-3I: every key below is absent at HEAD, so an untouched sidecar sends the same
+  // bytes as before and the host keeps its current decode path.
+  const lens: WireDecode = {};
+  if (d.lensCorrection) {
+    lens.lens_correction = true;
+    const effects = decodeLensEffects(d.lensEffects);
+    if (effects) lens.lens_effects = effects;
+  }
+  const selection = decodeLensSelection(d.lensSelection);
+  if (selection) {
+    lens.lens_selection = {
+      lens: selection.lens,
+      ...(selection.camera ? { camera: selection.camera } : {}),
+      ...(selection.focalMm != null ? { focal_mm: selection.focalMm } : {}),
+      ...(selection.aperture != null ? { aperture: selection.aperture } : {}),
+    };
+  }
+  if (d.lensOpcodes === 'apply') lens.lens_opcodes = 'apply';
+  // §2.1-1/2: a dual-illuminant matrix and a `.dcp` file are decode-stage requests like
+  // the lens group above, so HEAD's wire carries none of them either. A DNG's dual
+  // matrices are a RAW/DNG request; the host refuses them on a raster source.
+  if (d.colorCalibration === 'dng-dual') lens.color_calibration = 'dng-dual';
+  Object.assign(lens, cameraProfile);
   if (modeOf(d) === 'As Shot') return { white_balance: { mode: 'as_shot' }, ...lens };
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
   return { white_balance: { mode: 'custom', temperature_k: clamp(d.temperature, 2000, 50000), tint: clamp(d.tint, -150, 150) }, ...lens };

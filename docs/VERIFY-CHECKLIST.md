@@ -371,6 +371,65 @@ npx playwright test tests/e2e/dodge-burn.spec.ts
 
 实测（2026-12-12，本工作树，RTX 4070 Laptop / Vulkan 1.2）：CTest 96/96（WP-3E 子集 3/3）；硬边压力轴向 ESF 2.01 px（一个单元 1.716 px）、37° 斜边 50% 等值线 0.895 px、圆边 1.008 px、无振铃；`npm run check` 151 文件 / 1003 用例（2 realhost 跳过）；Playwright 2 passed；`cargo test --locked` 117 passed / 1 ignored；check-versions / check-hygiene / guardrails 全绿；33 MP A/B 门 44/44（非 minilab 对掩膜外 P99 0 / max 3 codes；默认 minilab 对掩膜外 mean 721.8 / P99 2,503 / max 5,203 codes 的换链代价；`optical(p)==base(4p)` 25 组最大 0 codes；相纸双图哈希互异）。完整数字与未决项见 `build/wp3e/t5-verify/report.md`。
 
+### WP-3I DNG 双光源 / Adobe `.dcp` / 镜头 Opcode / 手动选镜
+
+**契约**：`docs/superpowers/specs/2026-12-12-wp3i-dcp-calibration-design.md`（§3–§6、§15 Errata；round 3 含 §4.8 桥接冻结与 Errata-3）。所有像素改变能力都是 sidecar 显式 opt-in；缺省路径必须与 HEAD 逐字节一致（PV1 与 PV2）。
+
+**自动门禁（本机实测 2026-12-12）**
+
+```powershell
+Set-Location (git rev-parse --show-toplevel)
+
+# 1. 合成夹具 + 独立数学/宿主 suite（t5）
+py -3 engine/tests/wp3i_fixtures.py --out build/wp3i/t5-verify/fixtures
+py -3 engine/tests/wp3i_verify.py `
+  --host build/windows/engine/host/clearroll-host.exe `
+  --resources build/windows/engine/resources `
+  --head-host build/wp3i/head-build/engine/host/clearroll-host.exe `
+  --head-resources build/wp3i/head-build/engine/resources `
+  --fixtures build/wp3i/t5-verify/fixtures --out build/wp3i/t5-verify
+#   期望：93/93 host checks + 4 组 A/B；C++ suite 另见 build/wp3i/t5-verify/
+
+# 2. C++ 独立重算（WP3I 数学 + .dcp + opcode + pair 转发；编译命令见完成报告）
+.\build\wp3i\t5-verify\wp3i_math_verify.exe build\wp3i\t5-verify\fixtures
+#   期望：OK: 4178/4178 independent checks
+
+# 3. 全量门禁
+ctest --test-dir build\windows --output-on-failure     # 期望 100% tests passed out of 101
+ctest --test-dir build\windows -R wp3i                  # 期望 3/3（fixtures + math + host，t16 已注册）
+cd desktop; npm run check                              # 期望 vitest 1112+ passed / 2 skipped
+cd src-tauri; cargo test --locked
+cd ..\..; node scripts/check-versions.mjs; node scripts/check-hygiene.mjs
+```
+
+> t16 已注册 `spk_wp3i_host_verify`（`wp3i_verify.py` 无 `--head-*` 档，CTest 内 52 checks）；HEAD A/B 那半仍只能用 `build/wp3i/head-build` 的隔离 host 手动跑（88 checks）。t20 已修 R-3：`export_tiff16` 先删目标并传 `overwrite:true`，最终检查逐 side 断言 `export_ok && tiff_fresh`；旧“只比 tiff_equal”会让陈旧文件混过门禁（Trap 26）。
+
+> **t24 / R-11（已闭合）**：`wp3i_verify.py` 的 `g_host` 已改为镜像 host 的 `M_old=camera_to_output` + `M_unnorm=帧白点`；t25 在 `metadata.color_calibration` 里公开全精度 `camera_to_output`/`gain`/`matrices_from`（仅 dng-dual 成功时出现）。t24 实测：控制 `same_matrix_d65` gain 与单位阵差 **8.14e-05**；暖光 `dual_warm` `max|G_host−G_ref|=1.13e-05`、ΔE00 median **0.00608**、`max|M_old−重建|=7.8e-08`——报告必须把“t19 参考（模拟）”与“host 实测（metadata）”分行写，不能拿前者冒充后者。 真实 S-1/S-2/S-3 仍 not run。
+
+**E2E（`dev:mock` 内嵌 mock host；镜头组）**
+
+```powershell
+cd desktop
+$env:PW_BASE_URL = 'http://127.0.0.1:5199'
+$env:PW_DEV_SERVER = 'npx vite --host 127.0.0.1 --port 5199 --strictPort'
+npx playwright test tests/e2e/lens-wp3i.spec.ts --reporter=list
+# 期望 1 passed：默认 sidecar 无 WP-3I 键；三子开关/手选/内嵌 opcode 均回写 sidecar 与
+# metadata.lens_correction / lens_opcodes；非 DNG 报 present:false + reason。
+```
+
+> 注意：`playwright.config.ts` 的 `reuseExistingServer: true` 会复用 5173 上任意 Vite 服务（本机曾复用到另一个 worktree 的服务，导致页面是旧代码）。跑 WP-3I E2E 必须像上面那样指定独立端口，或先确认 5173 属于本工作树。
+
+**真机 live-verify（需打包应用 + 真相机 RAW/DNG；本轮 not run）**
+
+```powershell
+# 维护者：用打包后的 clearroll.exe + 一张 DNG（带 ColorMatrix1/2；有 opcode 更好）
+node desktop/scripts/live-verify.mjs --exe <clearroll.exe> --photo <sample.dng> `
+  --suite lens --out <out-dir>
+# 本轮仓库无打包应用，未运行；`--mock-web` 会被 lens suite 明确拒绝（无 Lensfun DB）。
+```
+
+**未做 / 维护者补拍**：仓库内没有 A7 IV 日光/暖光色卡实拍，ΔE00 只给了合成代理（`build/wp3i/t5-verify/host_verify.json` 的 `delta_e00`，标 `proxy`）；真实收敛验收需按设计 §8.3 补 **S-1 日光色卡、S-2 暖光色卡、S-3 带 OpcodeList3 的 DNG**；`camera_profile.source='embedded'` 的 UI 端到端待 t14。
+
 ### 3. 改动安装包（打包脚本、依赖 DLL、NSIS 配置）
 按 `docs/RELEASE-RUNBOOK.md` 第四节完整执行：`npm run package:windows` → `/S` 静默安装 → `objdump -p` 查宿主 DLL 导入表（无 MinGW 运行库）→ `host_hello.py` 探针 → 双击启动 → `/S` 静默卸载。
 

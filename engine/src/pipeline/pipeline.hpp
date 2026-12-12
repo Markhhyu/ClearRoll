@@ -248,13 +248,10 @@ struct ExposureEvs {
     double of(const std::string& method) const;
 };
 
-// The two matrix conventions the transferred kernels use, named so they cannot
-// be confused again (AGENTS.md trap 20). Defined in `pipeline.cpp` beside the
-// comment that says why there are two; declared here because
-// `spk_output_transform` marshals the same CAM16 block out over the ABI and
-// must call the same helper rather than re-spell the orientation.
-void row_major(const Mat3& m, double out[9]);
-void transposed(const Mat3& m, double out[9]);
+// The two matrix conventions the transferred kernels use live in
+// `core/numeric.hpp` (`row_major` / `transposed`, with the comment that says why
+// there are two): `spk_output_transform` marshals the same CAM16 block out over
+// the ABI and must call the same helper rather than re-spell the orientation.
 
 // The transfer-function modes, as `shaders/nodes.metal` numbers them: 0 sRGB
 // (and Display P3), 1 ProPhoto RGB, 2 Adobe RGB (1998), 3 BT.709/BT.2020,

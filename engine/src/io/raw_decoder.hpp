@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -51,6 +52,28 @@ struct RawSourceSizes {
     double pixel_aspect = 1.0;
 };
 
+// One DNG calibration set (ColorMatrix1/2 and the optional companions) exactly
+// as LibRaw parsed it from IFD0. Values are float because that is the precision
+// LibRaw stores (`libraw_dng_color_t`); every consumer converts to double once
+// (AGENTS.md Trap 6 keeps the render path float32, the setup maths is float64).
+struct RawDngCalibration {
+    bool has_color_matrix = false;
+    bool has_forward_matrix = false;
+    bool has_camera_calibration = false;
+    // CalibrationIlluminant1/2: an EXIF light-source code (DNG's
+    // `dng_illuminant`), 0 = unknown/absent. LibRaw inits the field to 0xffff
+    // when the tag is missing; that is normalised to 0 here.
+    std::uint16_t illuminant = 0;
+    // ColorMatrix: XYZ (D50 PCS) -> camera, row-major (DNG 1.7 tag 50721/50722).
+    std::array<float, 9> camera_from_xyz{};
+    // ForwardMatrix: camera -> XYZ (D50 PCS), row-major, first three columns of
+    // LibRaw's 3 x 4 storage (tag 50964/50965). Only meaningful when
+    // `has_forward_matrix`.
+    std::array<float, 9> xyz_from_camera{};
+    // CameraCalibration (tag 50723/50724), row-major; identity when absent.
+    std::array<float, 9> camera_calibration{1, 0, 0, 0, 1, 0, 0, 0, 1};
+};
+
 struct RawMetadata {
     std::string libraw_version;
     std::uint32_t libraw_capabilities = 0;
@@ -78,6 +101,24 @@ struct RawMetadata {
     int colour_channels = 0;
     // XYZ -> camera, the same D65 calibration used for host Kelvin/tint.
     std::array<float, 9> camera_from_xyz{};
+    // DNG dual-illuminant calibration (tags 50721/50722/50723/50724/50778/
+    // 50779/50964/50965). LibRaw never interpolates these: `identify()` picks
+    // one branch (D65 first) for `cam_xyz` and `rgb_cam`, so the only consumer
+    // is `io/dng_color_calibration.hpp`. `dng_has_dual_calibration` is the
+    // structural "both ColorMatrix1 and ColorMatrix2 were parsed" flag; it does
+    // NOT mean the illuminants are usable for interpolation (see
+    // `DualIlluminant::validate()`).
+    std::array<RawDngCalibration, 2> dng_calibration{};
+    bool dng_has_dual_calibration = false;
+    // AnalogBalance tag 50727 (DNG default is all ones). Non-identity values are
+    // not supported by the dual-illuminant path and must be reported, never
+    // silently folded in.
+    std::array<float, 4> dng_analog_balance{1, 1, 1, 1};
+    // OpcodeList1/2/3 (tags 51008/51009/51022) raw payload bytes, indexed by
+    // stage. Empty when the tag is absent. Copied out of LibRaw because its
+    // pointers are freed with the LibRaw instance; LibRaw caps one list at
+    // 4 MiB, so a larger tag is not visible here (report zero bytes).
+    std::array<std::vector<std::uint8_t>, 3> dng_opcode_lists{};
     // The matrix is LibRaw's actual camera-to-
     // ProPhoto matrix, captured at its float conversion boundary. The scale
     // restores the min-WB exposure convention after max-WB normalisation
@@ -104,6 +145,19 @@ struct DecodedRaw {
 };
 
 namespace detail {
+
+// DNG tag-presence rule, shared with the host's mirror
+// (`engine/host/color_calibration.cpp::floats_present`) and exposed here so the
+// tests can pin it and the host has one definition to copy.
+//
+// LibRaw leaves an absent numeric DNG tag (ColorMatrix1/2, ForwardMatrix1/2,
+// CameraCalibration1/2) as all zeros and marks a missing CalibrationIlluminant
+// with 0xffff, so "present" has to be inferred from the values: any non-zero
+// entry means the tag was parsed. NaN (and +/-Inf) counts as present -- a
+// broken calibration must reach `DualIlluminant::validate()` as
+// `non_finite_matrix`, never be mistaken for an absent tag and silently
+// degrade a dual-illuminant DNG to `single_illuminant` (review finding R-6).
+bool dng_floats_present(const float* values, std::size_t count) noexcept;
 
 // Fused compatible16 pack: read LibRaw's four-channel uint16 camera-RGB
 // plane at the oriented coordinates of sizes.flip (0..7, the same mapping

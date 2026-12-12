@@ -66,11 +66,13 @@ describe('computeFramePixelStats', () => {
 });
 
 describe('ClearRollTestBridge v3 takeover APIs', () => {
+  // One window for the whole suite: `initTestBridge` installs `window.__CLEARROLL_TEST__`
+  // once per module, so a fresh object per test would hide it from the next test.
+  const win = {
+    location: { search: '?testBridge=1' },
+    addEventListener: vi.fn(),
+  } as unknown as Record<string, unknown>;
   beforeEach(() => {
-    const win = {
-      location: { search: '?testBridge=1' },
-      addEventListener: vi.fn(),
-    } as unknown as Record<string, unknown>;
     (globalThis as Record<string, unknown>).window = win;
     (globalThis as Record<string, unknown>).location = win.location;
     sessionStore.setState({
@@ -129,5 +131,62 @@ describe('ClearRollTestBridge v3 takeover APIs', () => {
     expect(entries.total).toBe(0);
 
     await expect(bridge!.getAgentAccess()).rejects.toThrow(/desktop app/i);
+  });
+
+  // AGENTS §1.3: WP-3I's lens group must be readable and drivable from the bridge,
+  // and the defaults must read as "not opted in" rather than as a written value.
+  it('exposes and drives the WP-3I lens group', async () => {
+    const bridge = await initTestBridge();
+    vi.useFakeTimers();
+    try {
+      expect(bridge!.getState().decode.lensEffects).toEqual({ distortion: true, tca: true, vignetting: true });
+      expect(bridge!.getState().decode.lensSelection).toBeNull();
+      expect(bridge!.getState().decode.lensOpcodes).toBe('ignore');
+
+      bridge!.setLensEffects({ tca: false });
+      expect(bridge!.getState().decode.lensEffects).toEqual({ distortion: true, tca: false, vignetting: true });
+      expect(bridge!.getFullSidecar().decode.lensEffects).toEqual({ tca: false });
+
+      bridge!.setLensSelection({ camera: 'ILCE-7M4', lens: 'FE 50mm f/2.5 G' });
+      expect(bridge!.getFullSidecar().decode.lensSelection).toEqual({ camera: 'ILCE-7M4', lens: 'FE 50mm f/2.5 G' });
+      bridge!.setLensSelection(null);
+      expect('lensSelection' in bridge!.getFullSidecar().decode).toBe(false);
+
+      bridge!.setLensOpcodes('apply');
+      expect(bridge!.getState().decode.lensOpcodes).toBe('apply');
+      expect(bridge!.getFullSidecar().decode.lensOpcodes).toBe('apply');
+      bridge!.setLensOpcodes('ignore');
+      expect('lensOpcodes' in bridge!.getFullSidecar().decode).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // WP-3I §2.1-1/2: the dual-illuminant switch and the `.dcp` path must be readable and
+  // drivable from the bridge too, and their defaults read as "not opted in".
+  it('exposes and drives the WP-3I colour calibration', async () => {
+    const bridge = await initTestBridge();
+    vi.useFakeTimers();
+    try {
+      expect(bridge!.getState().decode.colorCalibration).toBe('decoder');
+      expect(bridge!.getState().decode.cameraProfile).toBeNull();
+
+      bridge!.setColorCalibration('dng-dual');
+      expect(bridge!.getState().decode.colorCalibration).toBe('dng-dual');
+      expect(bridge!.getFullSidecar().decode.colorCalibration).toBe('dng-dual');
+      bridge!.setColorCalibration('decoder');
+      expect('colorCalibration' in bridge!.getFullSidecar().decode).toBe(false);
+
+      bridge!.setCameraProfile({ source: 'file', path: '/profiles/a7m4.dcp' });
+      expect(bridge!.getState().decode.cameraProfile).toEqual({ source: 'file', path: '/profiles/a7m4.dcp' });
+      expect(bridge!.getFullSidecar().decode.cameraProfile).toEqual({ source: 'file', path: '/profiles/a7m4.dcp' });
+      // §2.1-2: the other member of the union is the DNG's own profile.
+      bridge!.setCameraProfile({ source: 'embedded' });
+      expect(bridge!.getState().decode.cameraProfile).toEqual({ source: 'embedded' });
+      bridge!.setCameraProfile(null);
+      expect('cameraProfile' in bridge!.getFullSidecar().decode).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

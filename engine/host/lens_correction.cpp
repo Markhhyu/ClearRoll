@@ -38,33 +38,63 @@ Matrix inverse(const Matrix& m) {
         (m[3]*m[7]-m[4]*m[6])/d,(m[1]*m[6]-m[0]*m[7])/d,(m[0]*m[4]-m[1]*m[3])/d};
 }
 struct Match {const lensdb::Camera* camera=nullptr;const lensdb::Lens* lens=nullptr;std::string reason;};
+// WP-3I §6.2: a manual selection (decode.lens_selection) wins over EXIF, while
+// the match itself still goes through the same Database lookups.
 Match match(const Probe& probe) {
     if(!database)return {nullptr,nullptr,database_error};
     const auto& m=probe.metadata;
-    if(m.model.empty()||m.lens.empty()||!m.focal_mm)return {nullptr,nullptr,"camera, lens or focal-length metadata is missing"};
-    const auto cameras=database->find_cameras(nullptr,m.model.c_str());
+    const auto& sel=probe.lens_selection;
+    const bool manual=sel.has_value();
+    const std::string model=manual&&!sel->camera.empty()?sel->camera:m.model;
+    const std::string lens_name=manual?sel->lens:m.lens;
+    const std::optional<double> focal=manual&&sel->focal_mm?sel->focal_mm:m.focal_mm;
+    if(model.empty()||lens_name.empty()||!focal)return {nullptr,nullptr,"camera, lens or focal-length metadata is missing"};
+    const auto cameras=database->find_cameras(nullptr,model.c_str());
     const lensdb::Camera* camera=cameras.size()==1?cameras[0]:nullptr;
-    if(!camera)return {nullptr,nullptr,"camera profile was not matched uniquely"};
-    const auto lenses=database->find_lenses(camera,nullptr,m.lens.c_str());
+    if(!camera)return {nullptr,nullptr,manual&&!sel->camera.empty()
+        ?"manually selected camera is not in the lens database"
+        :"camera profile was not matched uniquely"};
+    const auto lenses=database->find_lenses(camera,nullptr,lens_name.c_str());
     const lensdb::Lens* lens=nullptr;
     if(!lenses.empty()&&(lenses.size()==1||lenses[0].score>lenses[1].score))lens=lenses[0].lens;
-    if(!lens)return {camera,nullptr,"lens profile was not matched uniquely"};
+    if(!lens)return {camera,nullptr,manual
+        ?"manually selected lens is not in the lens database"
+        :"lens profile was not matched uniquely"};
     return {camera,lens,{}};
 }
 struct Correction {
     LensCorrectionInfo info;
     std::unique_ptr<lensdb::Modifier> modifier;
+    bool effects_off = false;   // every lens_effects sub-switch is false
 };
 Correction prepare(const Probe& probe) {
     Correction out;const auto selected=match(probe);
+    // §6.3: the sub-switches only ever subtract; defaults reproduce HEAD.
+    const bool want_distortion=probe.lens_effects.distortion;
+    const bool want_tca=probe.lens_effects.tca;
+    const bool want_vignetting=probe.lens_effects.vignetting;
+    out.effects_off=!want_distortion&&!want_tca&&!want_vignetting;
+    out.info.selection=probe.lens_selection?"manual":"auto";
+    if(probe.lens_selection) {
+        out.info.requested_camera=probe.lens_selection->camera;
+        out.info.requested_lens=probe.lens_selection->lens;
+        out.info.requested_focal_mm=probe.lens_selection->focal_mm;
+        out.info.requested_aperture=probe.lens_selection->aperture;
+    }
     if(!selected.lens){out.info.reason=selected.reason;return out;}
     int w=int(probe.width),h=int(probe.height);
     if(probe.metadata.orientation>=5)std::swap(w,h);
     if(w<2||h<2){out.info.reason="image is too small for lens correction";return out;}
-    out.modifier=std::make_unique<lensdb::Modifier>(*selected.lens,float(*probe.metadata.focal_mm),selected.camera->crop_factor,w,h);
+    const double focal=probe.lens_selection&&probe.lens_selection->focal_mm
+        ?*probe.lens_selection->focal_mm
+        :probe.metadata.focal_mm.value_or(0.0);
+    const std::optional<double> aperture=probe.lens_selection&&probe.lens_selection->aperture
+        ?probe.lens_selection->aperture
+        :probe.metadata.aperture;
+    out.modifier=std::make_unique<lensdb::Modifier>(*selected.lens,float(focal),selected.camera->crop_factor,w,h);
     auto& mod=*out.modifier;
-    out.info.distortion=mod.enable_distortion();
-    out.info.tca=mod.enable_tca();
+    out.info.distortion=want_distortion&&mod.enable_distortion();
+    out.info.tca=want_tca&&mod.enable_tca();
     if(const auto it=probe.metadata.extra_exif.find(0x9206);it!=probe.metadata.extra_exif.end()) {
         const auto& v=it->second;
         if(v.type==5&&v.count==1&&v.bytes.size()==8) {
@@ -78,10 +108,14 @@ Correction prepare(const Probe& probe) {
             }
         }
     }
-    if(probe.metadata.aperture)out.info.vignetting=mod.enable_vignetting(float(*probe.metadata.aperture),float(out.info.focus_distance_m));
-    out.info.available=out.info.distortion||out.info.tca||out.info.vignetting;
+    if(want_vignetting&&aperture)out.info.vignetting=mod.enable_vignetting(float(*aperture),float(out.info.focus_distance_m));
+    // §6.3: with all three switches off the profile is still available (the
+    // caller asked for it), but nothing may change: available stays true so
+    // "all switches off" reads as a successful no-op, not as a failure.
+    out.info.available=out.info.distortion||out.info.tca||out.info.vignetting||out.effects_off;
     out.info.profile=selected.lens->model.get();
-    if(!out.info.available)out.info.reason="profile has no calibration at this focal length and aperture";
+    if(!out.info.distortion&&!out.info.tca&&!out.info.vignetting&&!out.effects_off)
+        out.info.reason="profile has no calibration at this focal length and aperture";
     if(out.info.distortion||out.info.tca) {
         const float scale=mod.auto_scale();
         if(!std::isfinite(scale)||scale<=0||scale>8)throw std::runtime_error("lens profile returned an invalid automatic crop");
@@ -159,6 +193,12 @@ bool correct_lens(FloatImage& image,Probe& probe,std::string& error) {
             throw std::runtime_error("invalid lens input dimensions");
         auto pt=setup_correction(probe,image.raw_metadata?&*image.raw_metadata:nullptr);
         auto& correction=pt.correction;
+        if(correction.effects_off) {
+            // §6.3: all three sub-switches off is a successful no-op.
+            correction.info.applied=false;
+            probe.metadata.lens_correction=correction.info;
+            return true;
+        }
         const Matrix& to_camera=pt.to_camera;
         const Matrix& to_working=pt.to_working;
         const auto orientation=probe.metadata.orientation;
@@ -216,6 +256,14 @@ bool prepare_lens_gpu(const Probe& probe, const spk::io::RawMetadata* raw_meta,
         std::lock_guard lock(database_mutex);
         auto pt = setup_correction(probe, raw_meta);
         auto& mod = *pt.correction.modifier;
+        if (pt.correction.effects_off) {
+            // §6.3: no sub-switch is on, so the plan is a no-op the caller can
+            // skip; the metadata still reports the matched profile.
+            pt.correction.info.applied = false;
+            out.params = GpuLensParams{};
+            out.info = pt.correction.info;
+            return true;
+        }
         GpuLensParams p;
         p.orientation = probe.metadata.orientation;
         p.dist_model = mod.distortion_model();

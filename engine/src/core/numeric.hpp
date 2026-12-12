@@ -62,6 +62,25 @@ struct Mat3 {
     Mat3 inverse() const;   // exact cofactor inverse; 3x3 is small enough to be closed form
 };
 
+// --- the two matrix conventions the GPU kernels use, named so they cannot be
+// confused again (AGENTS.md Trap 20).
+//
+//   `spk_tc_b`, `spk_cam16ucs_compress`   out[i] = sum_j m[3i + j] * x[j]
+//        -- plain row-major M.
+//
+//   `spk_matmul3`, `spk_cctf_encode_matrix`   out[i] = sum_j m[3j + i] * x[j]
+//        -- M **transposed**.
+//
+// Getting this wrong is not a crash and not obviously wrong on screen: it
+// shifted the red channel's mean by +0.14 and the blue's by -0.08, which looks
+// like a grading decision. Hence two named helpers instead of a comment.
+//
+// They live here rather than in `pipeline.cpp` so that host-side setup maths
+// (`engine/src/io/`) and the render graph marshal matrices with one definition
+// of the orientation.
+inline void row_major(const Mat3& m, double out[9]) { m.to_row_major(out); }
+inline void transposed(const Mat3& m, double out[9]) { m.transposed().to_row_major(out); }
+
 inline bool is_nan(double v) { return v != v; }
 
 double nanmin(const double* p, size_t n, size_t stride = 1);
