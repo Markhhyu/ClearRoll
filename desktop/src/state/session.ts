@@ -630,6 +630,8 @@ async function syncRetouchWithCancel(session: string, ops: Record<string, unknow
  * of the key; they can warm the display but can never satisfy engine work. */
 function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, tier: 'full' | 'live' = 'full'): DisplayCacheDescriptor | null {
   if (!s.selection || s.batchExporting || !s.view.fit || s.tool === 'crop' || s.pairPlacing || s.sidecar.placementNeedsFit) return null;
+  // A cached frame cannot establish that the pinned pack is still usable.
+  if (kind === 'print' && s.sidecar.adjustments.lookLut?.strength) return null;
   if (kind === 'print' && s.sidecar.noFilm && !s.gate.noFilm) return null;
   const canonicalDecode = (d: DecodeSettings) => modeOf(d) === 'As Shot' ? { ...d, temperature: 0, tint: 0 } : d;
   const pair = s.pair ? { ...pairSnapshotFor(s.pair, s.sidecar.params),

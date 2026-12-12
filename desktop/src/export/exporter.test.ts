@@ -54,6 +54,19 @@ beforeEach(() => {
     bytes: 123, timings_ms: { total: 123 } }, payload: new Uint8Array() });
 });
 
+it('delivers the frozen PV2 LUT pin to both proof and export outside the ordinary grade', async () => {
+  const lookLut = { id: 'org.example.look', version: '1.0.0', strength: 37 };
+  const f = frame();
+  f.processVersion = 2;
+  f.adjustments = { ...f.adjustments, lookLut };
+  await exportFrame(recipe(), f, catalog, ['export_frame']);
+  await renderProof(recipe(), f, catalog, ['render_proof'], 'srgb', 512, 1);
+  for (const req of [fake.request.mock.calls[0]![1], fake.renderProof.mock.calls[0]![0]]) {
+    expect(req).toMatchObject({ process_version: 2, look_lut: lookLut });
+    expect(req).not.toHaveProperty('adjustments.lookLut');
+  }
+});
+
 it('refuses an unsupported frozen process version before export touches the destination', async () => {
   const frozen = { ...frame(), processVersion: 99 };
   expect(await exportFrame(recipe(), frozen, catalog, ['export_frame'])).toMatchObject({

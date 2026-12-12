@@ -33,7 +33,7 @@ import type {
 import { browserTransport } from './browserShim';
 import { tauriTransport } from './tauriTransport';
 import { HostCallError, inTauri, type Transport } from './transport';
-import { wireAdjustments } from '@shared/adjustments';
+import { gradeRequest } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { LinearPreviewInput } from '@shared/linearViewport';
@@ -203,7 +203,7 @@ export class Host {
   }
 
   async prepareLinearPreview(session: string, opts: RenderViewOptions, isCurrent: () => boolean): Promise<LinearPreviewInput> {
-    const params = { ...structuredClone(opts), session, tier: 'live', adjustments: wireAdjustments(opts.adjustments) };
+    const params = { ...structuredClone(opts), session, tier: 'live', ...gradeRequest(opts.adjustments) };
     const print = await this.call<LinearPrintResult>('render_linear_print', params, 180_000);
     const { image } = print.result;
     if (!isCurrent() || print.result.generation !== opts.generation) throw new Error('Superseded linear print');
@@ -261,7 +261,7 @@ export class Host {
       ? 'rgba8'
       : supports16 ? 'rgba16' : 'rgba8';
     const r = await this.call<RenderViewResult>(
-      'render_view', { session, tier, ...snapshot, adjustments: wireAdjustments(snapshot.adjustments), format },
+      'render_view', { session, tier, ...snapshot, ...gradeRequest(snapshot.adjustments, snapshot.process_version), format },
       tier === 'full' ? 900_000 : 180_000,
     );
     if (r.result.generation !== snapshot.generation) throw new HostCallError('render_view', 'internal', 'view generation mismatch');
