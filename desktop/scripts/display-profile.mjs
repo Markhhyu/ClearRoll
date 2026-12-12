@@ -50,22 +50,65 @@ const take = (page, dir) => page.evaluate(async (dir) => {
 }, dir);
 
 // Read the active drawing surface independently of the host's preview tag.
-async function canvasConfiguration(page, expected) {
-  return page.evaluate(async (expected) => {
+async function canvasConfiguration(page) {
+  return page.evaluate(async () => {
     const { renderer } = (await globalThis.__CLEARROLL_TEST__.getTelemetry()).telemetry;
     const canvas = globalThis.document.querySelector('[data-testid="canvas"] canvas.canvas-gl');
     if (!canvas || !renderer) throw new Error('Develop canvas unavailable');
     const { backend, displayPrecision } = renderer;
     const context = canvas.getContext(backend);
-    if (!context) throw new Error(`Missing active ${backend} context`);
+    if (!context || context.isContextLost?.()) throw new Error(`Missing active ${backend} context`);
     const colorSpace = backend === 'webgpu'
       ? context.getConfiguration?.()?.colorSpace
       : context.drawingBufferColorSpace;
-    if (colorSpace !== expected) {
-      throw new Error(`Expected ${expected} on the ${backend} canvas, read ${colorSpace ?? 'unknown'}`);
+    if (backend === 'webgl2' && !('drawingBufferColorSpace' in context)) {
+      return { backend, displayPrecision, colorSpace: 'srgb', legacy: true };
+    }
+    if (colorSpace !== 'srgb' && colorSpace !== 'display-p3') {
+      throw new Error(`Unreadable ${backend} canvas colour space`);
     }
     return { backend, displayPrecision, colorSpace };
-  }, expected);
+  });
+}
+
+// Only classify an unchanged sRGB canvas as a fallback after an independent
+// probe. Never reconfigure the photo's own drawing buffer to run this check.
+export function supportsP3OnScratchCanvas(backend) {
+  const canvas = globalThis.document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext(backend);
+  if (!context) throw new Error(`Cannot probe ${backend} display support`);
+  if (backend === 'webgl2') {
+    try {
+      if (!('drawingBufferColorSpace' in context)) return false;
+      try { context.drawingBufferColorSpace = 'display-p3'; } catch { /* Read back below. */ }
+      if (context.isContextLost() || !['srgb', 'display-p3'].includes(context.drawingBufferColorSpace)) {
+        throw new Error('Unreadable WebGL2 probe configuration');
+      }
+      return context.drawingBufferColorSpace === 'display-p3';
+    } finally {
+      context.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  }
+
+  const active = globalThis.document.querySelector('[data-testid="canvas"] canvas.canvas-gl');
+  const { device } = active.getContext('webgpu').getConfiguration();
+  try {
+    for (const format of ['rgba16float', globalThis.navigator.gpu.getPreferredCanvasFormat()]) {
+      try {
+        context.configure({ device, format, colorSpace: 'display-p3', alphaMode: 'opaque' });
+      } catch (error) {
+        if (error instanceof TypeError) continue;
+        throw error;
+      }
+      const actual = context.getConfiguration()?.colorSpace;
+      if (actual === 'display-p3') return true;
+      if (actual !== 'srgb') throw new Error('Unreadable WebGPU probe configuration');
+    }
+    return false;
+  } finally {
+    context.unconfigure();
+  }
 }
 
 /** Observe the native WCS result and check that a viewport gamut change
@@ -92,17 +135,30 @@ export async function verifyDisplayProfile(page, photo, folders, timeout) {
 
   await page.waitForFunction(() =>
     globalThis.__CLEARROLL_TEST__.getState().print?.colorSpace?.toLowerCase() === 'srgb', null, { timeout });
-  const srgbCanvas = await canvasConfiguration(page, 'srgb');
+  const srgbCanvas = await canvasConfiguration(page);
+  if (srgbCanvas.colorSpace !== 'srgb') throw new Error('Expected an sRGB canvas before the P3 request');
   const srgb = await take(page, folders[0]);
-  await page.evaluate(() => {
-    globalThis.__CLEARROLL_TEST__.setSettings({ previewGamut: 'display-p3' });
-    globalThis.dispatchEvent(new Event('focus'));
+  const previous = await page.evaluate(async () => {
+    const bridge = globalThis.__CLEARROLL_TEST__;
+    const { renderer } = (await bridge.getTelemetry()).telemetry;
+    bridge.setSettings({ previewGamut: 'display-p3' });
+    return renderer.updatedAt;
   });
-  await page.waitForFunction(() => {
-    const display = globalThis.__CLEARROLL_TEST__.getState().print?.colorSpace?.toLowerCase();
-    return display === 'display-p3' || display === 'display p3';
-  }, null, { timeout });
-  const p3Canvas = await canvasConfiguration(page, 'display-p3');
+  // The renderer refreshes even on an sRGB-only device, but in that case
+  // the host does not need another frame and its tag never changes to P3.
+  await page.waitForFunction(async (previous) => {
+    const { renderer } = (await globalThis.__CLEARROLL_TEST__.getTelemetry()).telemetry;
+    return renderer?.updatedAt > previous;
+  }, previous, { timeout, polling: 100 });
+  const p3Canvas = await canvasConfiguration(page);
+  const fallback = p3Canvas.colorSpace === 'srgb';
+  if (fallback && await page.evaluate(supportsP3OnScratchCanvas, p3Canvas.backend)) {
+    throw new Error(`${p3Canvas.backend} supports Display P3 but the Develop canvas stayed in sRGB`);
+  }
+  await page.waitForFunction((expected) => {
+    const display = globalThis.__CLEARROLL_TEST__.getState().print?.colorSpace;
+    return display?.toLowerCase().replace(' ', '-') === expected;
+  }, p3Canvas.colorSpace, { timeout });
   const p3 = await take(page, folders[1]);
   const a = tiffPixelsAndProfile(srgb.path), b = tiffPixelsAndProfile(p3.path);
   if (p3.width !== srgb.width || p3.height !== srgb.height ||
@@ -111,7 +167,8 @@ export async function verifyDisplayProfile(page, photo, folders, timeout) {
       size: [srgb.width, srgb.height, p3.width, p3.height], proof: p3.proof === srgb.proof, pixels: a.pixels === b.pixels, icc: a.icc === b.icc,
     })}`);
   }
-  return { ...before, canvases: [srgbCanvas, p3Canvas], sizes: [p3.width, p3.height], display: [srgb.display, p3.display],
+  const skipReason = fallback ? `${p3Canvas.backend} only supports sRGB here. Fixed outputs match, P3 untested` : undefined;
+  return { ...before, skipReason, canvases: [srgbCanvas, p3Canvas], sizes: [p3.width, p3.height], display: [srgb.display, p3.display],
     proofSha256: p3.proof, tiffPixelsSha256: a.pixels, tiffIccSha256: a.icc };
 }
 
