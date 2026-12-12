@@ -271,6 +271,29 @@ def run(exe, reference, host, resources, node, raw=None):
                 equal_fields(cli(native, "get", str(image)), cli(baseline, "get", str(image)))
                 assert saved_path.read_bytes() == raw_sidecar
 
+                # A slider-only patch must change pixels before saving. Reopening
+                # the recipe must reproduce every TypeScript sample, even if
+                # an older writer left a stale identity curve in the file.
+                fixture = json.loads(raw_sidecar)
+                fixture["processVersion"] = 2
+                fixture["params"].update(grainActive=False, halationActive=False, glareActive=False)
+                fixture["adjustments"] = {}
+                save_json(saved_path, fixture)
+                sliders = {"shadows": 30, "darks": 80, "lights": -12.5, "highlights": -15}
+                patch = json.dumps({"adjustments": {"curves": {"parametric": sliders}}})
+                report = cli(native, "compare", str(image), "--patch", patch, "--long-edge", "64")
+                assert report["diff"]["changedPixelFraction"] > 0
+                cli(native, "edit", str(image), "--patch", patch)
+                persisted = json.loads(saved_path.read_bytes())["adjustments"]["curves"]["luma"]["points"]
+                assert len(persisted) == 256
+                compare_preview(image, "parametric")
+                fixture["adjustments"] = {"curves": {"parametric": sliders, "luma": {"points": [[0, 0], [1, 1]]}}}
+                save_json(saved_path, fixture)
+                for runtime in (baseline, native):
+                    curves = cli(runtime, "get", str(image))["adjustments"]["curves"]
+                    equal_fields(curves["luma"]["points"], persisted, "parametric")
+                saved_path.write_bytes(raw_sidecar)
+
                 # Keep the paired MCP clients' request IDs aligned for subsequent comparisons.
                 lut_server = Lines(native + ["mcp"], env, log)
                 try:
