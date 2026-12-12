@@ -482,6 +482,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                 # directory.
                 set(spk_wp3i_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/wp3i-fixtures")
                 if(Python3_Interpreter_FOUND)
+                    add_test(NAME spk_wp3i_chart COMMAND "${Python3_EXECUTABLE}" -B
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_wp3i_chart.py")
                     add_test(NAME spk_wp3i_fixtures COMMAND "${Python3_EXECUTABLE}"
                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/wp3i_fixtures.py"
                         --out "${spk_wp3i_fixture_dir}")

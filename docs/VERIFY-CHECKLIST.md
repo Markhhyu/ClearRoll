@@ -373,6 +373,25 @@ npx playwright test tests/e2e/dodge-burn.spec.ts
 
 ### WP-3I DNG 双光源 / Adobe `.dcp` / 镜头 Opcode / 手动选镜
 
+**S-1 / S-2 实拍测色**。按设计 §8.3 拍摄日光和暖光色卡，保留 ARW 和带双光源标定的 DNG。每张图单独准备 UTF-8 JSON，四个字段如下。
+
+| 字段 | 内容 |
+| --- | --- |
+| `light` | S-1 用 `"daylight"`，S-2 用 `"warm"` |
+| `reference` | 色卡批次、D50 参考值的出处或测量记录 |
+| `centers` | 依次给出 24 块中心的 `[x,y]`，按无胶片全尺寸导出图确定，左上为 [0,0]，向右向下为正，整数像素 |
+| `lab_d50` | 与坐标顺序相同的 24 组 `[L,a,b]`，取自该实物色卡的参考值 |
+
+在仓库根目录执行。将示例中的文件名换成私有样张与采样记录的实际位置，输出保存在版本库外。
+
+```powershell
+py -3 -B engine/tests/wp3i_chart.py --host build/windows/engine/host/clearroll-host.exe --resources build/windows/engine/resources --dng $photo --plan $plan
+```
+
+脚本复制样张，隔离缓存，分别用默认解码和 `dng-dual` 导出 PV2 无胶片 ProPhoto TIFF16。根据宿主实际返回的矩阵检查是否生效，在原尺寸每块中心的 9×9 范围逐像素线性化后平均，转至 D50 Lab，输出逐块 ΔE00、中位数、P95 与降幅。保留所有曝光的结果，复查 `clipped_channels` 非零的色块。不要拿输出裁切统计代替拍摄时对原始感光数据的曝光检查。
+
+退出码 0 表示两项指标均下降，3 表示至少一项没有下降。20% 降幅和日光 2/4、暖光 2.5/5 的绝对目标是设计 §9.2 的估计值，仍须结合真实拍摄条件判断。合成夹具只用于代码回归。
+
 **契约**：`docs/superpowers/specs/2026-12-12-wp3i-dcp-calibration-design.md`（§3–§6、§15 Errata；round 3 含 §4.8 桥接冻结与 Errata-3）。所有像素改变能力都是 sidecar 显式 opt-in；缺省路径必须与 HEAD 逐字节一致（PV1 与 PV2）。
 
 **自动门禁（本机实测 2026-12-12）**

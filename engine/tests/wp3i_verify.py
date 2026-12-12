@@ -693,8 +693,8 @@ def export_prophoto16(host, session, path: Path, pv=2):
     })
 
 
-def read_tiff16_rgb(path: Path):
-    data = path.read_bytes()
+def tiff16_layout(data):
+    """Uncompressed strips from export_prophoto16. Also accepts a read-only mmap."""
     if data[:4] not in (b"II*\x00", b"MM\x00*"):
         raise ValueError("not a classic TIFF")
     little = data[:2] == b"II"
@@ -732,6 +732,22 @@ def read_tiff16_rgb(path: Path):
         raise ValueError(f"expected 16-bit RGB TIFF, got spp={spp} bits={bits}")
     offsets = numbers(273)
     counts = numbers(279)
+    rows = numbers(278)[0] if 278 in tags else height
+    if (not width or not height or not rows or
+            any(bit != 16 for bit in numbers(258)) or
+            any(tag in tags and numbers(tag)[0] != expected
+                for tag, expected in ((259, 1), (262, 2), (274, 1), (284, 1), (317, 1))) or
+            len(counts) != len(offsets) or len(offsets) != (height + rows - 1) // rows):
+        raise ValueError("expected uncompressed contiguous RGB16 TIFF strips")
+    for index, (offset, size) in enumerate(zip(offsets, counts)):
+        if size != min(rows, height - index * rows) * width * 6 or offset + size > len(data):
+            raise ValueError("invalid RGB16 strip length")
+    return width, height, order, rows, offsets, counts
+
+
+def read_tiff16_rgb(path: Path):
+    data = path.read_bytes()
+    width, height, order, _, offsets, counts = tiff16_layout(data)
     raw = b"".join(data[o:o + c] for o, c in zip(offsets, counts))
     values = struct.unpack_from(order + "H" * (len(raw) // 2), raw, 0)
     pixels = [tuple(values[p * 3 + c] / 65535.0 for c in range(3))
