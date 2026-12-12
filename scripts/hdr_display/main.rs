@@ -161,17 +161,10 @@ fn capture(hwnd: HWND, width: i32, height: i32) -> Result<()> {
     Ok(())
 }
 
-fn main() -> Result<()> {
-    let mut args = std::env::args().skip(1);
-    let w: i32 = args.next().ok_or("width")?.parse()?;
-    let h: i32 = args.next().ok_or("height")?.parse()?;
-    if !(96..=512).contains(&w) || !(64..=512).contains(&h) {
-        return Err("fixture size".into());
-    }
-    let (width, height) = (2 * w, h + 32);
+fn jpeg_page(w: i32, h: i32) -> Result<String> {
     let left = BASE64_STANDARD.encode(fs::read("base.jpg")?);
     let right = BASE64_STANDARD.encode(fs::read("pair.jpg")?);
-    let html = format!(
+    Ok(format!(
         r#"<!doctype html><style>
     body{{margin:0;background:black}}header{{display:flex;height:32px}}
     i{{flex:1}}i:first-child{{background:white}}i:nth-child(2){{background:#808080}}
@@ -188,7 +181,57 @@ fn main() -> Result<()> {
       }}
     }});
     </script>"#
-    );
+    ))
+}
+
+// WebGPU requires a secure context. Use a local page generated from a fixed
+// template and bounded binary inputs in the disposable working directory.
+fn linear_page(w: i32, h: i32) -> Result<String> {
+    let mut page = include_str!("linear.html")
+        .replace("__WIDTH__", &w.to_string())
+        .replace("__HEIGHT__", &h.to_string());
+    let pixels = (w * h) as usize;
+    for (token, name, size) in [
+        ("__PREVIEW__", "preview.bin", pixels * 8),
+        ("__PRINT__", "print.bin", pixels * 12),
+        ("__PARAMS__", "params.bin", 11 * 4),
+    ] {
+        if fs::metadata(name)?.len() != size as u64 {
+            return Err("unexpected linear input length".into());
+        }
+        page = page.replace(token, &BASE64_STANDARD.encode(fs::read(name)?));
+    }
+    let path = std::env::current_dir()?.join("linear.html");
+    fs::File::create_new(&path)?.write_all(page.as_bytes())?;
+    let local = path
+        .to_str()
+        .ok_or("invalid window directory")?
+        .replace('\\', "/");
+    if local.as_bytes().get(1) != Some(&b':') {
+        return Err("expected a local drive".into());
+    }
+    Ok(format!(
+        "file:///{}",
+        local
+            .replace('%', "%25")
+            .replace('#', "%23")
+            .replace(' ', "%20")
+    ))
+}
+
+fn main() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let w: i32 = args.next().ok_or("width")?.parse()?;
+    let h: i32 = args.next().ok_or("height")?.parse()?;
+    if !(96..=512).contains(&w) || !(64..=512).contains(&h) {
+        return Err("fixture size".into());
+    }
+    let (width, height) = (2 * w, h + 32);
+    let linear = match args.next().as_deref() {
+        None => false,
+        Some("--linear") => true,
+        _ => return Err("unexpected mode".into()),
+    };
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
         RoInitialize(RO_INIT_SINGLETHREADED)?;
@@ -224,12 +267,16 @@ fn main() -> Result<()> {
             })),
             &mut token,
         )?;
-        view.NavigateToString(&HSTRING::from(html))?;
+        if linear {
+            view.Navigate(&HSTRING::from(linear_page(w, h)?))?;
+        } else {
+            view.NavigateToString(&HSTRING::from(jpeg_page(w, h)?))?;
+        }
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let end = Instant::now() + Duration::from_secs(8);
         while rx.try_recv().is_err() {
             if Instant::now() > end {
-                return Err("image decode timeout".into());
+                return Err("display probe timeout".into());
             }
             pump(15)?;
         }

@@ -64,20 +64,24 @@ def window(exe, folder, w, h, second):
         root = Path(name)
         shutil.copyfile(folder / "base.jpg", root / "base.jpg")
         shutil.copyfile(folder / second, root / "pair.jpg")
-        env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(root / "webview"))
-        raw = subprocess.run([exe, str(w), str(h)], cwd=root, env=env, check=True,
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        # Allow the WebView2 helper processes to release the disposable profile.
-        for attempt in range(30):
-            try:
-                shutil.rmtree(root / "webview")
-                break
-            except FileNotFoundError:
-                break
-            except OSError:
-                if attempt == 29:
-                    raise
-                time.sleep(.1)
+        return capture_window(exe, root, w, h)
+
+
+def capture_window(exe, root, w, h, *options):
+    env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(root / "webview"))
+    raw = subprocess.run([exe, str(w), str(h), *options], cwd=root, env=env, check=True,
+                         stdout=subprocess.PIPE, timeout=30).stdout
+    # Allow the WebView2 helper processes to release the disposable profile.
+    for attempt in range(30):
+        try:
+            shutil.rmtree(root / "webview")
+            break
+        except FileNotFoundError:
+            break
+        except OSError:
+            if attempt == 29:
+                raise
+            time.sleep(.1)
     return unpack(raw, w, h)
 
 
