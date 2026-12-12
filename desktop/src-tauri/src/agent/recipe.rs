@@ -197,8 +197,23 @@ fn point_number(value: &Value) -> f64 {
     value.as_f64().unwrap_or_default()
 }
 
+// Match decodeLookPin in shared/adjustments.ts. Only the installed pack
+// supplies samples, even if a sidecar also contains inline RGB data.
+fn look_pin(raw: &Value) -> Option<Value> {
+    let id = raw["id"].as_str()?;
+    let version = raw["version"].as_str()?;
+    let strength = raw["strength"].as_f64()?;
+    if id.trim().is_empty() || version.trim().is_empty() || !(0.0..=100.0).contains(&strength) {
+        return None;
+    }
+    Some(json!({"id": id, "version": version, "strength": raw["strength"]}))
+}
+
 fn adjustments(raw: &Value, defaults: &Value, next_local_id: &mut u64) -> Value {
     let mut current = compatible_shape(raw, defaults);
+    if let Some(pin) = look_pin(&raw["lookLut"]) {
+        current["lookLut"] = pin;
+    }
     for channel in CHANNELS {
         let points: Vec<_> = raw["curves"][channel]["points"]
             .as_array()
@@ -291,6 +306,37 @@ pub(super) fn editable(raw: &Value, next_local_id: &mut u64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lut_uses_only_a_complete_pin_and_never_inline_samples() {
+        let pin = json!({"id":"example.look", "version":"1.0.0", "strength":37.5});
+        let mut raw = json!({"adjustments":{"lookLut":pin}});
+        raw["adjustments"]["lookLut"]["rgb"] = json!([1, 0, 0]);
+        let edit = editable(&raw, &mut 0);
+        assert_eq!(edit["adjustments"]["lookLut"], pin);
+        let saved = super::super::save::encode(&raw, &edit, "stale");
+        assert_eq!(saved["adjustments"]["lookLut"], pin);
+        assert_eq!(
+            saved["packs"]["lut"],
+            json!({"id":"example.look","version":"1.0.0"})
+        );
+        for bad in [json!(-1), json!(101), json!("1"), Value::Null] {
+            raw["adjustments"]["lookLut"]["strength"] = bad;
+            assert!(
+                editable(&raw, &mut 0)["adjustments"]
+                    .get("lookLut")
+                    .is_none()
+            );
+        }
+        assert!(look_pin(&json!({"id":" ", "version":"1.0.0", "strength":100})).is_none());
+        assert!(look_pin(&json!({"id":"example.look", "strength":100})).is_none());
+        let legacy = json!({"packs":saved["packs"]});
+        assert!(
+            editable(&legacy, &mut 0)["adjustments"]
+                .get("lookLut")
+                .is_none()
+        );
+    }
 
     #[test]
     fn saved_mixer_keeps_band_positions_and_fills_missing_values() {

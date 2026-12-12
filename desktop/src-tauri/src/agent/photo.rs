@@ -18,10 +18,10 @@ impl PhotoHost {
         self.manager.state()["phase"] == "failed"
     }
 
-    pub(super) fn start() -> Result<Self, Failure> {
+    pub(super) fn start(root: &Path) -> Result<Self, Failure> {
         let launch = host::resolve_agent_launch().map_err(Failure::failed)?;
         let runtime = Runtime::new().map_err(|err| Failure::failed(err.to_string()))?;
-        let manager = host::HostManager::new_agent(launch);
+        let manager = host::HostManager::new_agent(launch, root.join("Packs"));
         runtime.block_on(manager.start());
         let state = manager.state();
         if state["phase"] != "ready" {
@@ -78,6 +78,9 @@ impl PhotoHost {
                     ..Failure::failed(error["message"].as_str().unwrap_or("Service failed"))
                 })
             }
+            // A rejected LUT was never dispatched. Keep the MCP session alive
+            // so the caller can reset the look or retry after installing it.
+            Err(error) if error.code == "bad_request" => Err(Failure::refused(error.message)),
             Err(error) => {
                 // Hold the caller's workspace lease until the child is reaped.
                 self.runtime.block_on(self.manager.shutdown());

@@ -68,6 +68,93 @@ def stock_pack(data, resources):
     return stock, {"id": pack_id, "version": version}
 
 
+def lut_pack(data):
+    # Simulate two already-installed repository records in the disposable registry.
+    packs = data / "Packs"
+    index = json.loads((packs / "index.json").read_bytes())
+    pack_id = "org.example.agent-lut"
+    records = []
+    for version, sample in (("1.0.0", b"1 0 0\n"), ("2.0.0", b"0 0 1\n")):
+        target = packs / pack_id / version
+        save_json(target / "files/lut.json", {
+            "schemaVersion": 1, "kind": "lut", "title": "Test", "input": "srgb", "output": "srgb",
+            "domainMin": [0, 0, 0], "domainMax": [1, 1, 1],
+        })
+        (target / "files/test.cube").write_bytes(b"LUT_3D_SIZE 17\n" + sample * 17**3)
+        files = [{"path": f"files/{path.name}", "size": path.stat().st_size,
+                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in (target / "files").iterdir()]
+        manifest = target / "manifest.json"
+        save_json(manifest, {
+            "schemaVersion": 1, "kind": "lut", "name": "Test LUT", "id": pack_id, "version": version,
+            "app": ">=3 <4", "license": "CC0-1.0", "author": {"name": "Tests"}, "files": files,
+            "description": "Synthetic LUT fixture.",
+            "provenance": {"source": "fixture", "status": "estimated", "method": "fixture"},
+        })
+        records.append({"version": version, "kind": "lut", "source": {"kind": "repository"},
+                        "manifestSha256": hashlib.sha256(manifest.read_bytes()).hexdigest()})
+    index["packs"][pack_id] = {"active": "2.0.0", "installed": records}
+    save_json(packs / "index.json", index)
+    return pack_id
+
+
+def check_native_lut(data, image, saved_path, cli, native, server):
+    pack_id = lut_pack(data)
+    raw = json.loads(saved_path.read_bytes())
+    raw["processVersion"] = 2
+    raw["adjustments"] = {"enabled": True}
+    settings = raw["adjustments"]
+
+    def analyze():
+        save_json(saved_path, raw)
+        reply = server.send("tools/call", {"name": "analyze_image", "arguments": {"path": str(image)}}, True)
+        assert not reply["result"]["isError"], reply
+        return json.loads(reply["result"]["content"][0]["text"])["analytics"]["checksum"]
+
+    checksums = [analyze()]
+    previews, exports = [], []
+    for version, strength in (("9.0.0", 0), ("1.0.0", 100), ("2.0.0", 100), ("1.0.0", 37)):
+        pin = {"id": pack_id, "version": version, "strength": strength}
+        settings["lookLut"] = pin
+        checksum = analyze()
+        if strength == 0:
+            assert checksum == checksums[0]
+        else:
+            assert checksum not in checksums, (pin, checksum, checksums)
+            checksums.append(checksum)
+        dest = image.parent / f"look-{version}-{strength}"
+        jpeg = Path(f"{dest}.jpg")
+        cli(native, "preview", str(image), "-o", str(jpeg))
+        previews.append(export_digest(jpeg.read_bytes()))
+        result = cli(native, "export", str(image), "--to", str(dest))
+        exports.append(export_digest(Path(result["files"][0]).read_bytes()))
+    assert len(set(previews)) == len(set(exports)) == 4, (previews, exports)
+    print("Native LUT checksums (off, retained, active, retained 37%):", checksums)
+    patch = json.dumps({"adjustments": {"exposure": 0.5}})
+    cli(native, "edit", str(image), "--patch", patch)
+    assert cli(native, "get", str(image))["adjustments"]["lookLut"] == pin
+    assert json.loads(saved_path.read_bytes())["packs"]["lut"] == {"id": pack_id, "version": "1.0.0"}
+    pin["version"] = "9.0.0"
+    save_json(saved_path, raw)
+    before = saved_path.read_bytes()
+    error = cli(native, "edit", str(image), "--patch", patch, code=2)
+    assert "not installed" in str(error) and saved_path.read_bytes() == before, error
+    missing = image.parent / "missing.jpg"
+    cli(native, "preview", str(image), "-o", str(missing), code=2)
+    assert not missing.exists()
+    blocked = image.parent / "blocked"
+    cli(native, "export", str(image), "--to", str(blocked), code=2)
+    assert not blocked.exists() or not list(blocked.iterdir())
+    args = {"name": "analyze_image", "arguments": {"path": str(image)}}
+    rejected = server.send("tools/call", args, True)
+    assert rejected["result"]["isError"] and "not installed" in str(rejected)
+    assert saved_path.read_bytes() == before
+    pin["version"] = "1.0.0"
+    assert analyze() == checksums[-1]
+    cli(native, "reset", str(image))
+    reset = json.loads(saved_path.read_bytes())
+    assert "lookLut" not in reset["adjustments"] and "lut" not in reset.get("packs", {})
+
+
 def run(exe, reference, host, resources, node, raw=None):
     with tempfile.TemporaryDirectory(prefix="clearroll-agent-ab-") as directory:
         root = Path(directory)
@@ -184,6 +271,13 @@ def run(exe, reference, host, resources, node, raw=None):
                 equal_fields(cli(native, "get", str(image)), cli(baseline, "get", str(image)))
                 assert saved_path.read_bytes() == raw_sidecar
 
+                # Keep the paired MCP clients' request IDs aligned for subsequent comparisons.
+                lut_server = Lines(native + ["mcp"], env, log)
+                try:
+                    check_native_lut(data, image, saved_path, cli, native, lut_server)
+                finally:
+                    lut_server.stop()
+                saved_path.write_bytes(raw_sidecar)
                 complete_pair = root / "双孔.spektrapair"
                 save_json(complete_pair, {"schemaVersion": 1, "folder": str(root),
                                          "left": {"path": str(image)}, "right": {"path": str(image)}})
@@ -411,6 +505,21 @@ def run(exe, reference, host, resources, node, raw=None):
                     equal_fields(*[item[0] for item in results], at=f"export/{name}")
                     assert results[0][1] == results[1][1], (name, results)
                     assert saved_path.read_bytes() == export_bytes
+                    if name == "DI":
+                        # An unavailable print look must neither affect the PV1 negative
+                        # nor mask the engine's existing PV2 Cineon refusal.
+                        clean["adjustments"] = {"enabled": True, "lookLut": {
+                            "id": "org.example.agent-lut", "version": "9.0.0", "strength": 100,
+                        }}
+                        save_json(saved_path, clean)
+                        flags = ("--recipe", name, "--to", str(root / "di-look"))
+                        negative = cli(native, "export", str(image), *flags)
+                        assert export_digest(Path(negative["files"][0]).read_bytes()) == results[1][1]
+                        clean["processVersion"] = 2
+                        save_json(saved_path, clean)
+                        unsupported = cli(native, "export", str(image), *flags, code=1)
+                        assert "encoded Digital Intermediate" in unsupported["error"], unsupported
+                        saved_path.write_bytes(export_bytes)
                 failure = cli(native, "export", str(image), "--recipe", "Missing", code=2)
                 assert failure == cli(baseline, "export", str(image), "--recipe", "Missing", code=2)
                 protected = dict(configs[1], name="Protect source", bitDepth=8, existing="overwrite")

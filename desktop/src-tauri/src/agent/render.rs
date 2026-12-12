@@ -202,6 +202,21 @@ pub(super) struct Prepared {
     pub(super) params: Value,
 }
 
+// Keep the sidecar pin out of the adjustment payload. The host manager
+// resolves the top-level pin against the workspace's verified pack registry.
+fn attach_grade(request: &mut Value, mut grade: Value) {
+    if let Some(pin) = grade.as_object_mut().unwrap().shift_remove("lookLut")
+        && request["process_version"] == 2
+        && enabled(&grade["enabled"])
+        && pin["strength"]
+            .as_f64()
+            .is_some_and(|strength| strength > 0.0)
+    {
+        request["look_lut"] = pin;
+    }
+    request["adjustments"] = grade;
+}
+
 pub(super) fn prepare(
     root: &Path,
     path: &Path,
@@ -254,9 +269,10 @@ pub(super) fn prepare(
     let (geometry, source_geometry) = frame::geometry_for(edit, &p, hello);
     let mut request = json!({
         "source_path": path, "params": super::wire::encode(&p, hello, film, paper, preferences.di_blue_compensation),
-        "adjustments": edit["adjustments"], "process_version": version, "profile_roots": roots,
+        "process_version": version, "profile_roots": roots,
         "no_film": no_film, "geometry": geometry, "source_geometry": source_geometry,
     });
+    attach_grade(&mut request, edit["adjustments"].clone());
     if !pair.is_null() {
         request["pair"] = pair;
     } else {
@@ -387,4 +403,28 @@ pub(super) fn compare(
         body,
         preview: Some(preview),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lut_is_dispatched_only_for_enabled_positive_pv2_looks() {
+        for (version, on, strength, active) in [
+            (1, true, 100, false),
+            (2, false, 100, false),
+            (2, true, 0, false),
+            (2, true, 37, true),
+        ] {
+            let pin = json!({"id":"example.look", "version":"1.0.0", "strength":strength});
+            let mut request = json!({"process_version":version});
+            attach_grade(
+                &mut request,
+                json!({"enabled":on,"lookLut":pin,"contrast":10}),
+            );
+            assert_eq!(request.get("look_lut"), active.then_some(&pin));
+            assert_eq!(request["adjustments"], json!({"enabled":on,"contrast":10}));
+        }
+    }
 }
