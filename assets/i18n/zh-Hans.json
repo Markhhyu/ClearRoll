@@ -73,6 +73,7 @@
  "clipWhiteBalanceHelp": "相机白平衡与放大机的黄、品滤色。“拍摄时设置”保持每张照片自己的相机值。",
  "clipboard.copiedGroups": "已从 {{sourceName}} 拷贝 {{groups}} 组设置。",
  "clipboard.nothingToPasteTheFramesAlreadyHave": "无需粘贴——这些照片已经是这些设置。",
+ "clipboard.partial": "已应用到 {{written}} 张照片，跳过 {{skipped}} 张，首张为 {{name}}。",
  "clipboard.pastedGroupsOntoFrames": "已将 {{value}} 组设置粘贴到 {{written}} 张照片。",
  "clipboard.syncedToFrames": "已同步到 {{written}} 张照片。",
  "collage.grid": "网格",
