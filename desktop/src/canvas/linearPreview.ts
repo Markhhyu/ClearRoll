@@ -1,6 +1,8 @@
 import { type Adjustments, LAYER2_SETTINGS_FLOATS, curveTables, layer2Settings } from '@shared/adjustments';
 import type { DisplaySpace } from '@shared/protocol';
 import type { LinearPreviewInput, LinearSize as Size } from '@shared/linearViewport';
+import type { PackLut } from '../ports/packs';
+import { Lut3DNode } from './lookLut';
 import gamutShader from './shaders/spk_view_gamut_linear.wgsl?raw';
 import clarityShader from './shaders/spk_clarity_grid.wgsl?raw';
 import geometryShader from './shaders/spk_view_geometry_linear.wgsl?raw';
@@ -15,17 +17,21 @@ import {
   type GpuComputePipelineLike, type GpuDeviceLike, type GpuTextureLike, type GpuTextureViewLike,
 } from './webgpuTypes';
 
-const packShader = /* wgsl */ `
+// Extended drafts reserve half of each integer channel for values above
+// reference white. Keep transfer-encoded mip filtering and the same 8 B/px.
+// Specialize once, without another dispatch or per-frame settings upload.
+const packShader = (extended: boolean) => /* wgsl */ `
 @group(0) @binding(0) var<storage, read> source: array<f32>;
 @group(0) @binding(1) var<storage, read> shape: array<u32>;
 @group(0) @binding(2) var outputImage: texture_storage_2d<rgba16uint, write>;
 
-fn encode(value: f32) -> u32 {
+fn encode(linear: f32) -> u32 {
+  let value = ${extended ? 'min(linear, 4.0)' : 'linear'};
   var encoded = value * 12.92;
   if value > 0.0031308 {
     encoded = 1.055 * pow(value, 1.0 / 2.4) - 0.055;
   }
-  return u32(floor(clamp(encoded, 0.0, 1.0) * 65535.0 + 0.5));
+  return u32(floor(clamp(${extended ? 'encoded * 0.5' : 'encoded'}, 0.0, 1.0) * 65535.0 + 0.5));
 }
 
 @compute @workgroup_size(256)
@@ -37,6 +43,24 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     vec4<u32>(encode(source[base]), encode(source[base + 1]), encode(source[base + 2]), 65535u));
 }
 `;
+
+/** Raw extended draft codes, before mip filtering and window composition. */
+export function draftHighlights(data: Uint8Array) {
+  if (!data.length || data.length % 8) throw new Error('Invalid extended draft');
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const threshold = (1.055 * 1.01 ** (1 / 2.4) - 0.055) * 65535 / 2;
+  let peak = 0, aboveWhite = 0, allAboveWhite = 0;
+  for (let i = 0; i < data.length; i += 8) {
+    const r = view.getUint16(i, true), g = view.getUint16(i + 2, true), b = view.getUint16(i + 4, true);
+    const high = Math.max(r, g, b);
+    peak = Math.max(peak, high);
+    if (high > threshold) aboveWhite++;
+    if (Math.min(r, g, b) > threshold) allAboveWhite++;
+  }
+  const encoded = peak * 2 / 65535;
+  const peakLinear = encoded <= 0.04045 ? encoded / 12.92 : ((encoded + 0.055) / 1.055) ** 2.4;
+  return { peakLinear, aboveWhite, allAboveWhite };
+}
 
 interface Dispatch {
   pipeline: GpuComputePipelineLike;
@@ -51,12 +75,13 @@ export class LinearPreview {
   readonly allocatedBytes: number;
   private readonly settings: GpuBufferLike;
   private readonly curves: GpuBufferLike;
+  private readonly look?: Lut3DNode;
   private readonly mipmaps?: WebGPUMipmaps;
   private readonly passes: Dispatch[] = [];
   private readonly buffers: GpuBufferLike[] = [];
   private curveSource: Adjustments['curves'] | undefined;
 
-  private constructor(private readonly device: GpuDeviceLike, input: LinearPreviewInput) {
+  private constructor(private readonly device: GpuDeviceLike, input: LinearPreviewInput, table: PackLut | undefined, readonly extended: boolean) {
     const largest = 12 * Math.max(input.width * input.height, ...input.geometry.map((s) => s.width * s.height));
     const final = input.geometry.at(-1) ?? input;
     const bindingLimit = device.limits.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
@@ -106,7 +131,10 @@ export class LinearPreview {
       // The block is `layer2Settings`' to size: never allocate a byte count
       // here, or a kernel that grows the layout would silently overrun it.
       this.settings = buffer(LAYER2_SETTINGS_FLOATS * 4);
-      this.curves = buffer(5 * 256 * 4);
+      const curveBytes = 5 * 256 * 4;
+      if (table) this.look = new Lut3DNode(table);
+      this.curves = buffer(curveBytes + (this.look?.suffix.byteLength ?? 0));
+      if (this.look) device.queue.writeBuffer(this.curves, curveBytes, this.look.suffix);
       const { width, height } = input;
       dispatch(gradeShader, input, {
         0: source, 1: this.settings, 2: this.curves, 3: uints([width * height, width, height]), 4: scratch[0]!,
@@ -183,12 +211,14 @@ export class LinearPreview {
       const t = input.target;
       const matrix = t.matrix;
       const transpose = [matrix[0]!, matrix[3]!, matrix[6]!, matrix[1]!, matrix[4]!, matrix[7]!, matrix[2]!, matrix[5]!, matrix[8]!];
+      // The SDR lightness shoulder would compress the highlights before
+      // packing. Keep CAM16 chroma mapping and the host target primaries.
       dispatch(gamutShader, final, {
         0: scratch[index]!, 1: floats(t.toXyz), 2: floats(t.toRgb), 3: buffer(t.cmax),
-        4: floats(t.constants), 5: uints([final.width * final.height, t.rows, t.columns, +t.lightness]),
+        4: floats(t.constants), 5: uints([final.width * final.height, t.rows, t.columns, +(!extended && t.lightness)]),
         6: scratch[1 - index]!, 7: floats(transpose),
       });
-      dispatch(packShader, final, { 0: scratch[1 - index]!, 1: uints([final.width, final.height]) }, this.texture.createView({ baseMipLevel: 0, mipLevelCount: 1 }));
+      dispatch(packShader(extended), final, { 0: scratch[1 - index]!, 1: uints([final.width, final.height]) }, this.texture.createView({ baseMipLevel: 0, mipLevelCount: 1 }));
       if (levels > 1) this.mipmaps = new WebGPUMipmaps(device, this.texture, 'rgba16uint', levels);
       this.allocatedBytes = bytes;
     } catch (error) {
@@ -197,7 +227,7 @@ export class LinearPreview {
     }
   }
 
-  static async create(device: GpuDeviceLike, input: LinearPreviewInput): Promise<LinearPreview> {
+  static async create(device: GpuDeviceLike, input: LinearPreviewInput, table?: PackLut, extended = false): Promise<LinearPreview> {
     if (!device.createComputePipeline || !device.pushErrorScope || !device.popErrorScope) {
       throw new Error('WebGPU compute is unavailable');
     }
@@ -206,7 +236,7 @@ export class LinearPreview {
     let result: LinearPreview | undefined;
     let failure: unknown;
     try {
-      result = new LinearPreview(device, input);
+      result = new LinearPreview(device, input, table, extended);
     } catch (error) {
       failure = error;
     }
@@ -220,9 +250,12 @@ export class LinearPreview {
     return result;
   }
 
-  encode(encoder: GpuCommandEncoderLike, adjustments: Adjustments): void {
+  encode(encoder: GpuCommandEncoderLike, adjustments: Adjustments, strength = 0): void {
     if (!encoder.beginComputePass) throw new Error('WebGPU compute pass is unavailable');
-    this.device.queue.writeBuffer(this.settings, 0, layer2Settings(adjustments, 0.18));
+    const settings = layer2Settings(adjustments, 0.18);
+    if (strength !== 0 && !this.look) throw new Error('Missing LUT for linear preview');
+    this.look?.bind(settings, strength);
+    this.device.queue.writeBuffer(this.settings, 0, settings);
     if (this.curveSource !== adjustments.curves) {
       this.device.queue.writeBuffer(this.curves, 0, curveTables(adjustments.curves));
       this.curveSource = adjustments.curves;

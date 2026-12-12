@@ -28,12 +28,29 @@ export interface InstalledPack {
   readonly modelTask?: string | null;
   readonly modelBackend?: string | null;
   readonly active?: string | null;
-  readonly installed?: readonly { readonly version: string }[];
+  readonly installed?: readonly { readonly version: string; readonly source?: { readonly kind?: string } }[];
   readonly ignoredVersions?: readonly string[];
   readonly disabled?: boolean;
   readonly blocked?: boolean;
   readonly outOfRange?: boolean;
   readonly activationError?: string | null;
+}
+
+export const LUT_ENCODINGS = ['srgb', 'display-p3', 'prophoto', 'linear', 'cineon', 'log3'] as const;
+type LutEncoding = typeof LUT_ENCODINGS[number];
+type LutDomain = readonly [number, number, number];
+
+export interface PackLut {
+  readonly id: string;
+  readonly version: string;
+  readonly title: string;
+  readonly size: 17 | 33 | 65;
+  readonly input: LutEncoding;
+  readonly output: LutEncoding;
+  readonly domainMin: LutDomain;
+  readonly domainMax: LutDomain;
+  /** Interleaved RGB in CUBE file order, red index changing fastest. */
+  readonly rgb: Float32Array;
 }
 
 export interface PackBorder {
@@ -94,6 +111,8 @@ export interface PackPort {
   repositoryInstall(id: string, version: string, options?: PackInstallOptions): Promise<PackInstallResult>;
   /** The `files` directories for these exact pack versions, if on disk. */
   profileRoots(refs: readonly { id: string; version: string }[]): Promise<string[]>;
+  /** Resolve a retained, signed LUT by exact pin. Never fall back to another version. */
+  lut(ref: { id: string; version: string }): Promise<PackLut>;
   /** Edit and export presets from the active versions of installed packs. */
   presets(): Promise<PackPreset[]>;
   watermarks(): Promise<PackPreset[]>;
@@ -110,6 +129,7 @@ const disabled: PackPort = {
   repositoryList: async () => ({ configured: false, packs: [] }),
   repositoryInstall: async () => { throw new Error('content packs require the desktop app'); },
   profileRoots: async () => [],
+  lut: async () => { throw new Error('content packs require the desktop app'); },
   presets: async () => [],
   watermarks: async () => [],
   borders: async () => [],

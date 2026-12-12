@@ -51,6 +51,87 @@ def exercise(host, root):
     print("retouch cache: stable reuse and in-place rewrite with original mtime passed", flush=True)
 
 
+def exercise_clone(host, root):
+    side = 128
+    source = root / "clone.tif"
+    write_tiff16(source, side, side)
+    opened, _ = good(host, "open", {"path": str(source)})
+    session = opened["session"]
+
+    def render(generation):
+        info, data = good(host, "render_view", {
+            "session": session, "no_film": True, "tier": "full",
+            "display": "srgb", "generation": generation,
+        })
+        assert len(data) % (side * side) == 0, info
+        return data
+
+    def pixel(data, x, y):
+        stride = len(data) // (side * side)
+        start = (y * side + x) * stride
+        return data[start:start + stride]
+
+    first = {"id": "clone-a", "mode": "clone", "source": [0.25, 0.25],
+             "strokes": [{"points": [[0.5, 0.5]], "radius": 0.05}]}
+    second = {"id": "clone-b", "mode": "clone", "source": [0.5, 0.5],
+              "strokes": [{"points": [[0.75, 0.75]], "radius": 0.05}]}
+    baseline = render(1)
+    result, _ = good(host, "retouch_apply", {"session": session, "op": first, "ops": []})
+    assert result["backend_used"] == "clone", result
+    cloned = render(2)
+    assert pixel(cloned, 64, 64) == pixel(baseline, 32, 32) != pixel(baseline, 64, 64)
+    assert pixel(cloned, 12, 12) == pixel(baseline, 12, 12)
+    result, _ = good(host, "retouch_apply", {"session": session, "op": second, "ops": [first]})
+    assert result["backend_used"] == "clone", result
+    stacked = render(3)
+    assert pixel(stacked, 96, 96) == pixel(baseline, 32, 32) != pixel(baseline, 96, 96)
+    result, _ = good(host, "retouch_sync", {"session": session, "ops": [first, second]})
+    assert result["cache_hits"] == 2 and render(4) == stacked, result
+    good(host, "retouch_sync", {"session": session, "ops": [
+        dict(first, enabled=False), dict(second, enabled=False),
+    ]})
+    assert render(5) == baseline
+    good(host, "close", {"session": session})
+    print("clone: exact donor, prior patch sampling, cache and baseline restoration passed", flush=True)
+
+
+def exercise_heal(host, root):
+    side = 128
+    source = root / "heal.tif"
+    write_tiff16(source, side, side)
+    # Two different flat tones and a bright defect at the destination.
+    rgb = bytearray()
+    for y in range(side):
+        for x in range(side):
+            level = 8192 if x < 64 else 16384
+            if abs(x - 96) <= 2 and abs(y - 64) <= 2:
+                level = 60000
+            rgb.extend(struct.pack("<HHH", level, level, level))
+    source.write_bytes(source.read_bytes()[:-len(rgb)] + rgb)
+    opened, _ = good(host, "open", {"path": str(source)})
+    session = opened["session"]
+    view = {"session": session, "no_film": True, "tier": "full", "display": "srgb"}
+    op = {"id": "heal-a", "mode": "heal", "source": [0.25, 0.5],
+          "strokes": [{"points": [[0.75, 0.5]], "radius": 0.07}]}
+    _, before = good(host, "render_view", {**view, "generation": 1})
+    result, _ = good(host, "retouch_apply", {"session": session, "op": op, "ops": []})
+    assert result["backend_used"] == "heal-poisson", result
+    _, healed = good(host, "render_view", {**view, "generation": 2})
+    stride = len(before) // (side * side)
+    assert stride in (4, 8)
+    center = (64 * side + 96) * stride
+    neighbor = center + 20 * stride
+    assert healed[center:center + stride] != before[center:center + stride]
+    assert healed[center:center + stride] == before[neighbor:neighbor + stride]
+    assert healed[:32 * side * stride] == before[:32 * side * stride]
+    result, _ = good(host, "retouch_sync", {"session": session, "ops": [op]})
+    assert result["cache_hits"] == 1
+    good(host, "retouch_sync", {"session": session, "ops": []})
+    _, restored = good(host, "render_view", {**view, "generation": 3})
+    assert restored == before
+    good(host, "close", {"session": session})
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", required=True)
@@ -63,6 +144,8 @@ def main():
         host = Host([args.host, "--resources", args.resources])
         try:
             exercise(host, root)
+            exercise_clone(host, root)
+            exercise_heal(host, root)
         finally:
             if host.p.poll() is None:
                 good(host, "shutdown")

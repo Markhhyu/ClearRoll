@@ -50,8 +50,20 @@ describe('recipePrep', () => {
 
   it('keeps the process version on a prepared PV2 recipe', async () => {
     const host: RecipePrepHost = { retouchSync: vi.fn() };
-    const result = await prepareSessionForRecipe(host, 'pv2', makeSnapshot({ processVersion: 2 }), { catalog });
+    const result = await prepareSessionForRecipe(host, 'pv2', makeSnapshot({ processVersion: 2 }), { catalog, processVersions: [1, 2] });
     expect(result.processVersion).toBe(2);
+  });
+
+  it('checks the host before resolving packs or mutating the trial session', async () => {
+    const host = { setProfileRoots: vi.fn(), retouchSync: vi.fn() };
+    const snap = makeSnapshot({ processVersion: 2, retouch: [makeOp('one')],
+      packs: { film: { id: 'org.example.film', version: '1.0.0' } } });
+    packFake.profileRoots.mockResolvedValue(['C:/packs/film']);
+    const options = { catalog, processVersions: [1], applyProfileRoots: true };
+    await expect(prepareSessionForRecipe(host, 'trial', snap, options)).rejects.toThrow(/process version/i);
+    expect(packFake.profileRoots).not.toHaveBeenCalled();
+    expect(host.setProfileRoots).not.toHaveBeenCalled();
+    expect(host.retouchSync).not.toHaveBeenCalled();
   });
 
   it('resolves profile roots, syncs retouch once per session digest, and re-syncs only when ops change', async () => {

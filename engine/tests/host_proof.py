@@ -277,6 +277,49 @@ def exercise(host, directory):
           "instant card borders, cancellation, validation and private-session cleanup passed", flush=True)
 
 
+def exercise_look(serial, pipeline, directory):
+    source = directory / "look.png"
+    write_png(str(source), 96, 64)
+    opened, _ = good(serial, "open", {"path": str(source), "process_version": 2})
+    base = {"process_version": 2, "no_film": True, "session": opened["session"],
+            "display": "srgb", "color_space": "srgb"}
+    lut = {"size": 17, "input": "linear", "output": "linear",
+           "domainMin": [0, 0, 0], "domainMax": [1, 1, 1], "strength": 37}
+    rgb = struct.pack("<fff", 0.25, 0.18, 0.1) * 17**3
+    _, before = good(serial, "render_view", base)
+    frames = []
+    for strength in (37, 100):
+        active = {**base, "look_lut": {**lut, "strength": strength}}
+        _, preview = good(serial, "render_view", active, rgb)
+        _, proof = good(serial, "render_proof", {**active, "format": "tiff8", "proof_long_edge": 96}, rgb)
+        assert len(preview) == len(proof) == 96 * 64 * 4
+        assert preview != before and preview not in frames
+        frames.append(preview)
+        assert max(abs(a - b) for a, b in zip(preview, proof)) <= 1
+        shown = bytes(value for index, value in enumerate(proof) if index % 4 != 3)
+        outputs = []
+        for mode, host in (("serial", serial), ("pipeline", pipeline)):
+            target = directory / f"look-{mode}-{strength}.tif"
+            request = {**active, "format": "tiff8", "path": str(target), "source_path": str(source)}
+            del request["session"]
+            good(host, "export_frame", request, rgb)
+            outputs.append(tiff_pixels(target))
+        assert outputs[0] == outputs[1] and len(outputs[0]) == len(shown)
+        assert max(abs(a - b) for a, b in zip(outputs[0], shown)) <= 1
+    for descriptor, payload in ((lut, rgb[:-1]), (lut, rgb + b"0"), ({**lut, "size": 17.5}, rgb),
+                                ({**lut, "domainMax": [1, 0, 1]}, rgb), ({**lut, "strength": 101}, rgb),
+                                ({**lut, "input": "cineon"}, rgb), (lut, struct.pack("<f", float("nan")) + rgb[4:])):
+        header, _ = serial.call("render_view", {**base, "look_lut": descriptor}, payload)
+        assert not header["ok"] and header["error"]["code"] == "bad_request", header
+    for invalid in (base, {**base, "process_version": 1, "look_lut": lut}):
+        header, _ = serial.call("render_view", invalid, rgb)
+        assert not header["ok"] and header["error"]["code"] == "bad_request", header
+    _, restored = good(serial, "render_view", base)
+    assert restored == before, "a look leaked into the next request"
+    good(serial, "close", {"session": opened["session"]})
+    print("proof host: PV2 LUT preview, proof, serial/pipeline TIFF and rejection cases passed", flush=True)
+
+
 def exercise_export_pipeline(serial, pipeline, directory):
     source = directory / "pipeline-source.png"
     write_png(str(source), 97, 63)
@@ -325,6 +368,7 @@ def main():
                     pipeline = Host([args.host, "--resources", args.resources, "--pipeline"])
                     try:
                         exercise_export_pipeline(host, pipeline, Path(directory))
+                        exercise_look(host, pipeline, Path(directory))
                     finally:
                         if pipeline.p.poll() is None:
                             try:

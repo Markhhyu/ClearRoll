@@ -7,10 +7,14 @@
 //! before the index names it.
 
 mod pack_install;
+mod pack_lut;
+pub(crate) use pack_lut::{render_lut, resolve_lut};
 mod pack_registry;
 mod pack_validate;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::versioned_lut;
 
 #[cfg(test)]
 pub(crate) fn profile_fixture(id: &str, stock: &str) -> Vec<u8> {
@@ -146,6 +150,13 @@ pub fn pack_presets(app: AppHandle) -> Result<Vec<Value>, String> {
 #[tauri::command]
 pub fn pack_watermarks(app: AppHandle) -> Result<Vec<Value>, String> {
     active_json_payloads(&packs_root(&app)?, "watermark-template", "files/watermark.json")
+}
+
+#[tauri::command]
+pub async fn pack_lut(app: AppHandle, id: String, version: String) -> Result<tauri::ipc::Response, String> {
+    let root = packs_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || resolve_lut(&root, &id, &version))
+        .await.map_err(|err| err.to_string())?.map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]

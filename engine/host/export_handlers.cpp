@@ -151,7 +151,6 @@ struct ExportRendered {
 
 ExportPrepared parse_export_request(HostContext& host, const Request& q, bool has_proof, bool cineon) {
     ExportPrepared prep;
-    if (!q.payload.empty()) throw HostError{"bad_request", "export_frame accepts no image payload"};
     prep.path = has_proof ? fs::path{} : utf8_path(require_string(q.params, "path"));
     prep.format = optional_string(q.params, "format", "tiff16");
     prep.cineon = cineon || (has_proof && prep.format == "di");
@@ -285,6 +284,7 @@ ExportPrepared parse_export_request(HostContext& host, const Request& q, bool ha
     if (prep.cineon) { view_params.set("color_space", str("prophoto")); view_params.set("long_edge", number(0)); }
     prep.req = view_request(host, view_params, true);
     prep.req.cineon = prep.cineon;
+    bind_look_lut(prep.req, q.params, q.payload);
     if (prep.cineon && prep.req.no_film) throw HostError{"bad_request", "no_film cannot write a Digital Intermediate"};
     if (prep.req.no_film && (q.params.has("pair") || q.params.at("params").at("overscan_pair").as_bool()))
         throw HostError{"bad_request", "no_film is unavailable for a half-frame pair"};
@@ -602,6 +602,8 @@ Json m_export_frame(HostContext& host, const Request& q, std::vector<uint8_t>* p
     std::shared_ptr<Session> s;
     bool private_session = false;
     std::string source_path;
+    Json private_decode, current_params, current_geometry;
+    std::vector<spkhost::RetouchOp> current_retouch;
     if (!optional_string(q.params, "session").empty()) {
         // A different decode snapshot needs a private source. Inspect only
         // metadata first, so an already suspended editor stays on disk.
@@ -620,6 +622,18 @@ Json m_export_frame(HostContext& host, const Request& q, std::vector<uint8_t>* p
                 s.reset();
             }
         }
+        if (s && s->bayer_process_version && *s->bayer_process_version != req.process_version) {
+            // The frozen proof/export must not change the editor's demosaic.
+            source_path = s->path;
+            private_decode = decode_options_wire(s->decode);
+            char* params = nullptr;
+            const auto status = spk_get_params(s->handle, &params);
+            if (status != SPK_OK) host.engine_fail(status, "get export session params");
+            current_params = take_json(params);
+            current_geometry = s->source_geometry;
+            if (!q.params.has("retouch")) current_retouch = s->retouch_ops;
+            s.reset();
+        }
         if (s && (s->pair_source || q.params.has("pair"))) {
             if (!q.params.at("pair").is_object()) throw HostError{"bad_request", "pair export requires an immutable pair snapshot"};
             if (!s->pair_source || PairSource::signature(q.params.at("pair"), q.params.at("params"),s->pair) != s->pair_signature) {
@@ -637,6 +651,9 @@ Json m_export_frame(HostContext& host, const Request& q, std::vector<uint8_t>* p
         Request open = q;
         open.params.set("path", str(source_path));
         open.params.set("process_version", number(int(req.process_version)));
+        if (!open.params.has("decode") && private_decode.is_object())
+            open.params.set("decode", std::move(private_decode));
+        if (current_params.is_object()) open.params.set("params", std::move(current_params));
         const auto opened = q.params.has("pair") ? m_pair(host, open, false, true) : m_open(host, open);
         open_timings = opened.at("timings_ms");
         Json identity = Json::object(); identity.set("session", opened.at("session"));
@@ -645,6 +662,8 @@ Json m_export_frame(HostContext& host, const Request& q, std::vector<uint8_t>* p
     ScopedExportSession close{host, s, private_session};
     running.bind(s->id);
     host.check_cancelled();
+    if (current_geometry.is_object()) s->source_geometry = std::move(current_geometry);
+    if (!current_retouch.empty()) sync_session_retouch_ops(host, *s, current_retouch);
     std::string error;
     if (!spk::view::resume(s->handle, error))
         throw HostError{"io_error", "cannot restore editor cache: " + error};
@@ -947,6 +966,7 @@ Json m_export_di(HostContext& host, const Request& q) {
     auto s = host.find_session(q.params);
     const fs::path path = utf8_path(require_string(q.params, "path"));
     const std::string stock = optional_string(q.params, "print_stock");
+    ensure_bayer_process_version(host, s, ProcessVersion::Encoded);
     EngineRenderResult result;
     char* reply = nullptr;
     const spk_status st = spk_export_di(s->handle, stock.empty() ? nullptr : stock.c_str(), &result.r, &reply);
@@ -999,7 +1019,8 @@ ExportRendered pipeline_gpu_export(HostContext& host, ExportStage2Item& item) {
     const std::string delta = params.is_object() ? params.dump() : std::string{};
     Json opened;
     double open_ms = 0;
-    spk_session* handle = engine_open_staged(host, item.staged, delta, opened, open_ms);
+    spk_session* handle = engine_open_staged(host, item.staged, delta, opened, open_ms,
+                                              item.prep.req.process_version);
     Decoded& decoded_ref = item.staged.decoded;
     std::vector<float>().swap(decoded_ref.frame.rgb);
     item.staged.bayer.reset();

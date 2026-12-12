@@ -11,7 +11,7 @@ import type { Geometry } from '@shared/geometry';
 import type { LinearPreviewInput } from '@shared/linearViewport';
 import type { HalfFramePair } from '@shared/pair';
 import type { LocalAdjustment } from '@shared/localAdjust';
-import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RenderTrace, RetouchApplyResult, RetouchSyncResult, TargetColorSpace, Tier, WireParams } from '@shared/protocol';
+import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RenderTrace, RetouchApplyResult, RetouchSyncResult, SampleLinearPrintResult, TargetColorSpace, Tier, WireParams } from '@shared/protocol';
 
 /** The one error a port call throws: the host's code, for callers to branch on. */
 export class HostCallError extends Error {
@@ -107,6 +107,8 @@ export interface HostPort {
   sceneLatitude(session: string, request: Record<string, unknown>, snapshot?: { params?: WireParams; source_geometry?: Geometry }): Promise<Record<string, unknown>>;
   solve(session: string, target?: string): Promise<Record<string, unknown>>;
   pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }>;
+  /** The PV2 linear print's pre-grade colour at one normalized source point. */
+  sampleLinearPrint(session: string, x: number, y: number, radius?: number): Promise<SampleLinearPrintResult>;
   thumbnail(path: string, longEdge: number, embeddedOnly?: boolean): Promise<HostImage>;
   probe(path: string): Promise<ProbeResult>;
   prefetch?(items: PrefetchItem[]): Promise<void>;
@@ -141,6 +143,7 @@ const uninstalled: HostPort = {
   sceneLatitude: async () => missing(),
   solve: async () => missing(),
   pickNeutral: async () => missing(),
+  sampleLinearPrint: async () => missing(),
   thumbnail: async () => missing(),
   probe: async () => missing(),
   cancel: async () => missing(),

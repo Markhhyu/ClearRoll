@@ -1,15 +1,19 @@
 // presets-state.test.ts — save/apply/delete presets without a host.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ADJUSTMENTS_DEFAULT } from '@shared/adjustments';
+import { ADJUSTMENTS_DEFAULT, type Adjustments } from '@shared/adjustments';
 import { FILM_PARAMS_DEFAULT } from '@shared/params';
 
 const writes: { area: string; name: string; value: unknown }[] = [];
 
-const sidecar = {
+const original = {
   params: { ...FILM_PARAMS_DEFAULT, filmStock: 'kodak_portra_800' },
   adjustments: { ...ADJUSTMENTS_DEFAULT, contrast: 12 },
 };
+
+const look = { id: 'org.example.look', version: '2.0.0', strength: 37 };
+const other = { ...look, version: '3.0.0', strength: 85 };
+let sidecar: { params: typeof original.params; processVersion?: number; adjustments: Adjustments } = original;
 
 const setParams = vi.fn();
 const setAdjustments = vi.fn();
@@ -43,6 +47,7 @@ import { applyBuiltinPreset, applyPreset, bootPresets, deletePreset, presetsStor
 
 describe('presets state', () => {
   beforeEach(() => {
+    sidecar = original;
     writes.length = 0;
     setParams.mockClear();
     setAdjustments.mockClear();
@@ -75,6 +80,61 @@ describe('presets state', () => {
     expect(setParams).toHaveBeenCalledWith(expect.objectContaining({ filmStock: 'kodak_portra_800' }));
     expect(setAdjustments).toHaveBeenCalledWith(expect.objectContaining({ contrast: 12 }));
     expect(applyPreset('missing')).toBe(false);
+  });
+
+  it('saves a PV1 preset without a dormant LUT and leaves the PV2 target look alone after reload', async () => {
+    sidecar = { ...original, adjustments: { ...original.adjustments, lookLut: look } };
+    const id = (await saveCurrentPreset('Legacy'))!;
+    const saved = (writes[0]!.value as { presets: typeof sidecar[] }).presets[0]!;
+    expect(saved.adjustments).not.toHaveProperty('lookLut');
+    expect(saved.processVersion).toBe(1);
+    expect(sidecar.adjustments.lookLut).toEqual(look);
+    await bootPresets();
+    sidecar = { ...original, processVersion: 2, adjustments: { ...ADJUSTMENTS_DEFAULT, lookLut: other } };
+    expect(applyPreset(id)).toBe(true);
+    expect(setAdjustments).toHaveBeenCalledWith(expect.objectContaining({ contrast: 12, lookLut: other }));
+  });
+
+  it('keeps a PV1 target look dormant when applying saved and built-in presets', async () => {
+    sidecar = { ...original, processVersion: 2, adjustments: { ...original.adjustments, lookLut: look } };
+    const id = (await saveCurrentPreset('Linear'))!;
+    await bootPresets();
+    sidecar = { ...original, processVersion: 1, adjustments: { ...ADJUSTMENTS_DEFAULT, lookLut: other } };
+    expect(applyPreset(id)).toBe(true);
+    expect(setAdjustments).toHaveBeenLastCalledWith(expect.objectContaining({ contrast: 12, lookLut: other }));
+    expect(applyBuiltinPreset('builtin:portra-minilab-soft')).toBe(true);
+    expect(setAdjustments).toHaveBeenLastCalledWith(expect.objectContaining({ contrast: 0, lookLut: other }));
+  });
+
+  it('restores an exact PV2 look at zero strength and allows an explicit PV2 clear', async () => {
+    const off = { ...look, strength: 0 };
+    sidecar = { ...original, processVersion: 2, adjustments: { ...original.adjustments, lookLut: off } };
+    const id = (await saveCurrentPreset('Off'))!;
+    await bootPresets();
+    sidecar = { ...original, processVersion: 2 };
+    expect(applyPreset(id)).toBe(true);
+    expect(setAdjustments.mock.lastCall?.[0].lookLut).toEqual(off);
+    const clear = (await saveCurrentPreset('Clear'))!;
+    sidecar = { ...original, processVersion: 2, adjustments: { ...original.adjustments, lookLut: other } };
+    expect(applyPreset(clear)).toBe(true);
+    expect(setAdjustments.mock.lastCall?.[0].lookLut).toBeUndefined();
+  });
+
+  it('applies legacy pack looks only to PV2 and ignores incompatible source versions', async () => {
+    const entry = {
+      pack: { id: 'org.example.presets', version: '1.0.0' },
+      payload: { kind: 'edit', params: {}, adjustments: { lookLut: look, contrast: 7 } },
+    };
+    packFake.presets.mockResolvedValue([entry, { ...entry, payload: { ...entry.payload, processVersion: 99 } }]);
+    await bootPresets();
+    const [legacy, future] = presetsStore.getState().presets;
+    expect(applyPreset(legacy!.id)).toBe(true);
+    expect(setAdjustments.mock.lastCall?.[0].lookLut).toBeUndefined();
+    sidecar = { ...original, processVersion: 2, adjustments: { ...original.adjustments, lookLut: other } };
+    expect(applyPreset(legacy!.id)).toBe(true);
+    expect(setAdjustments.mock.lastCall?.[0].lookLut).toEqual(look);
+    expect(applyPreset(future!.id)).toBe(true);
+    expect(setAdjustments).toHaveBeenLastCalledWith(expect.objectContaining({ contrast: 7, lookLut: other }));
   });
 
   it('lists a pack preset and records its ref when applied', async () => {

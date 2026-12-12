@@ -33,7 +33,7 @@ vi.mock('../platform', () => ({
 }));
 
 import { installHostPort } from '../ports/host';
-import { sessionStore, setRetouchActive, startRetouchDraftStroke } from '../state/session';
+import { sessionStore, setRetouchActive, startRetouchDraftStroke, updateRetouchDraft } from '../state/session';
 import { settingsStore } from '../state/settings';
 import { RETOUCH_DRAFT_DEFAULT } from '../state/retouch';
 import { setLanguage } from '../i18n';
@@ -101,6 +101,33 @@ afterEach(async () => {
 });
 
 describe('RetouchSection', () => {
+  it('requires a donor and sends a clone without an AI model', async () => {
+    const clone = div.querySelector('[data-testid=retouch-mode-clone]') as HTMLButtonElement;
+    const apply = div.querySelector('[data-testid=retouch-apply]') as HTMLButtonElement;
+    await act(async () => {
+      sessionStore.setState({ inpaintFastModelInstalled: false, inpaintSmartModelInstalled: false });
+      clone.click();
+    });
+    expect(div.querySelector('[data-testid=retouch-install-fast-pack]')).toBeNull();
+    const pick = div.querySelector('[data-testid=retouch-pick-source]') as HTMLButtonElement;
+    await act(async () => {
+      pick.click();
+      startRetouchDraftStroke([0.5, 0.5]);
+    });
+    expect(sessionStore.getState().retouchDraft.pickSource).toBe(true);
+    expect(apply.disabled).toBe(true);
+    await act(async () => {
+      updateRetouchDraft({ source: [0.25, 0.35], pickSource: false });
+      startRetouchDraftStroke([0.5, 0.5]);
+    });
+    expect(apply.disabled).toBe(false);
+    await act(async () => { apply.click(); });
+    expect(sessionStore.getState().sidecar.retouch?.[0]).toMatchObject({
+      mode: 'clone', source: [0.25, 0.35],
+      strokes: [{ points: [[0.5, 0.5]] }],
+    });
+  });
+
   it('supports painting multiple strokes and clicking Apply removal', async () => {
     const fastTab = div.querySelector('[data-testid=retouch-mode-fast]') as HTMLButtonElement;
     const smartTab = div.querySelector('[data-testid=retouch-mode-smart]') as HTMLButtonElement;

@@ -93,6 +93,88 @@ void main(uint3 thread : SV_DispatchThreadID)
 [[vk::binding(3, 0)]] StructuredBuffer<uint> frame;
 [[vk::binding(4, 0)]] RWStructuredBuffer<float> outputImage;
 
+// WP-3J: a fused Lut3DNode after global grading and before geometry.
+// settings[57..60] = mix, edge, input, output. The optional curves suffix
+// starts with DOMAIN_MIN/MAX then red-fastest interleaved CUBE entries.
+// Codes: 0 linear ProPhoto, 1 ProPhoto, 2 sRGB, 3 Display P3.
+// These matrices come from Colour::matrix_RGB_to_RGB(..., "CAT02") on
+// spektrafilm_constants.bin. Transfer functions match core/colour.cpp.
+float lookEncode(float x, uint space)
+{
+    if (space == 1)
+        return x < 1.0 / 512.0 ? 16.0 * x : pow(max(0.0, x), 1.0 / 1.8);
+    return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(max(0.0, x), 1.0 / 2.4) - 0.055;
+}
+
+float lookDecode(float x, uint space)
+{
+    if (space == 1)
+        return x < 16.0 / 512.0 ? x / 16.0 : pow(max(0.0, x), 1.8);
+    return x <= 0.0031308 * 12.92 ? x / 12.92 : pow(max(0.0, (x + 0.055) / 1.055), 2.4);
+}
+
+float3 lookInput(float3 v, uint space)
+{
+    if (space == 0) return v;
+    if (space == 2)
+        v = mul(float3x3(
+            2.03649172421, -0.73759065251, -0.29925986889,
+           -0.22571797908,  1.22317653128,  0.00272522477,
+           -0.01054512863, -0.13487984973,  1.14521015247), v);
+    if (space == 3)
+        v = mul(float3x3(
+            1.63501492978, -0.38953906159, -0.24562707196,
+           -0.15082569024,  1.15816616844, -0.00726534825,
+            0.00879148485, -0.04684372384,  1.03779154804), v);
+    return float3(lookEncode(v.r, space), lookEncode(v.g, space), lookEncode(v.b, space));
+}
+
+float3 lookOutput(float3 v, uint space)
+{
+    if (space == 0) return v;
+    v = float3(lookDecode(v.r, space), lookDecode(v.g, space), lookDecode(v.b, space));
+    if (space == 2)
+        return mul(float3x3(
+            0.52882410036, 0.33406098664, 0.13736169093,
+            0.09752941485, 0.87900740940, 0.02339811752,
+            0.01635990180, 0.10661249325, 0.87724851853), v);
+    if (space == 3)
+        return mul(float3x3(
+            0.63100208510, 0.21834770782, 0.15082934236,
+            0.08211936277, 0.89214321240, 0.02569664381,
+           -0.00163661783, 0.03841936279, 0.96349156466), v);
+    return v;
+}
+
+float3 lookTriple(uint at)
+{
+    return float3(curves[at], curves[at + 1], curves[at + 2]);
+}
+
+float3 lookPlane(uint at, uint row, float2 f)
+{
+    return lerp(lerp(lookTriple(at), lookTriple(at + 3), f.x),
+                lerp(lookTriple(at + row), lookTriple(at + row + 3), f.x), f.y);
+}
+
+float3 applyLook(float3 rgb)
+{
+    const uint n = uint(settings[58]);
+    const float3 v = lookInput(rgb, uint(settings[59]));
+    const float3 lo = lookTriple(1280);
+    const float3 hi = lookTriple(1283);
+    // Clamp the input coordinates only. At the upper boundary use the
+    // final cell with fraction 1 so all eight reads stay inside the table.
+    const float3 pos = saturate((v - lo) / (hi - lo)) * float(n - 1);
+    const uint3 cell = min(uint3(pos), n - 2);
+    const float3 f = pos - float3(cell);
+    const uint at = 1286 + 3 * (cell.x + n * (cell.y + n * cell.z));
+    const float3 mapped = lerp(lookPlane(at, 3 * n, f.xy),
+                               lookPlane(at + 3 * n * n, 3 * n, f.xy), f.z);
+    const float3 linear = lookOutput(mapped, uint(settings[60]));
+    return settings[57] == 1.0 ? linear : lerp(rgb, linear, settings[57]);
+}
+
 float3 settingRGB(uint first)
 {
     return float3(settings[first], settings[first + 1], settings[first + 2]);
@@ -331,6 +413,8 @@ void main(uint3 thread : SV_DispatchThreadID)
         const uint height = frame[2];
         const float2 uv = (float2(i % width, i / width) + 0.5) / float2(width, height);
         rgb = grade(rgb, uv);
+        if (settings[57] > 0)
+            rgb = applyLook(rgb);
     }
     outputImage[base] = rgb.r;
     outputImage[base + 1] = rgb.g;

@@ -120,6 +120,31 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
         }
         return spk::view::read_source_roi(s.handle, x, y, w, h, !patches.empty(), out_rgb, err);
     };
+    // Sample prior operations in the donor ROI without changing the active GPU patch list.
+    RetouchRoiReader read_sample = [&](uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                                       std::vector<float>& rgb, std::string& err) {
+        if (!spk::view::read_source_roi(s.handle, x, y, w, h, false, rgb, err)) return false;
+        if (rgb.size() != size_t(w) * h * 3u) {
+            err = "retouch: ROI pixel count mismatch";
+            return false;
+        }
+        for (const auto& patch : patches) {
+            const uint32_t x0 = std::max(x, patch.x), y0 = std::max(y, patch.y);
+            const uint32_t x1 = std::min(x + w, patch.x + patch.w), y1 = std::min(y + h, patch.y + patch.h);
+            for (uint32_t py = y0; py < y1; ++py) {
+                for (uint32_t px = x0; px < x1; ++px) {
+                    const size_t p = (size_t(py - patch.y) * patch.w + px - patch.x) * 4u;
+                    const float alpha = std::clamp(patch.rgba[p + 3u], 0.0f, 1.0f);
+                    if (alpha <= 0.0f) continue;
+                    const size_t d = (size_t(py - y) * w + px - x) * 3u;
+                    for (size_t c = 0; c < 3; ++c) {
+                        rgb[d + c] = rgb[d + c] * (1.0f - alpha) + patch.rgba[p + c] * alpha;
+                    }
+                }
+            }
+        }
+        return true;
+    };
     auto subject_reader = [&](uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh,
                               std::vector<float>& prob_out) -> bool {
         ensure_retouch_subject_prob(host, s);
@@ -149,8 +174,11 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
     for (const auto& op : ops) {
         if (!op.enabled) continue;
         host.check_cancelled();
-        const std::string task = op.mode == "smart" ? std::string("inpaint-smart") : std::string("inpaint-fast");
-        std::string model_id = rt.task_model_path(task);
+        const bool sampled = op.source.has_value();
+        const auto version = s.bayer_process_version.value_or(s.process_version);
+        std::string model_id = sampled
+            ? op.mode + "-v1|pv:" + std::to_string(static_cast<int>(version))
+            : rt.task_model_path(op.mode == "smart" ? "inpaint-smart" : "inpaint-fast");
         if (op.protect_subject) {
             model_id += "|seg:" + rt.task_model_path("subject-segmentation");
         }
@@ -169,18 +197,20 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
         spkhost::RetouchEvalOutcome outcome;
         if (!spkhost::evaluate_retouch_op(op, cache_source, decode_fp, s.width, s.height,
                                           chain_hash, model_id, disk_cache,
-                                          read_roi, inpainter, subject_reader, outcome, error)) {
+                                          sampled ? read_sample : RetouchRoiReader(read_roi),
+                                          inpainter, subject_reader, outcome, error, &host.running_cancelled)) {
             host.check_cancelled();
             throw HostError{"engine_error", error};
         }
         chain_hash = outcome.chain_hash;
         if (outcome.cache_hit) ++cache_hits;
-        else gpu_dirty = true;
+        gpu_dirty = true;
         last_backend = outcome.backend_used;
         last_patch = outcome.patch;
         patches.push_back(std::move(outcome.patch));
     }
 
+    host.check_cancelled();
     if (!spk::view::set_retouch_patches(s.handle, patches, error)) {
         throw HostError{"engine_error", error};
     }

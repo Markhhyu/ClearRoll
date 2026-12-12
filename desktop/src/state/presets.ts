@@ -19,7 +19,10 @@ import {
   encodePresets,
   patchFromBuiltinPreset,
   patchFromPreset,
+  presetProcessVersion,
+  type PresetPatch,
 } from '@shared/presets';
+import { LINEAR_PROCESS_VERSION } from '@shared/sidecar';
 import { decodeFilmParams } from '@shared/params';
 import { decodeAdjustments } from '@shared/adjustments';
 import { platform } from '../platform';
@@ -62,6 +65,7 @@ function packPresets(entries: readonly PackPreset[]): Preset[] {
       id: `pack:${entry.pack.id}@${entry.pack.version}:${index}`,
       name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : entry.pack.name ?? entry.pack.id,
       createdAt: 0,
+      processVersion: presetProcessVersion(payload.processVersion),
       params: decodeFilmParams(payload.params),
       adjustments: decodeAdjustments(payload.adjustments),
       pack: { id: entry.pack.id, version: entry.pack.version },
@@ -97,10 +101,21 @@ export async function saveCurrentPreset(name: string): Promise<string | null> {
     set({ error: 'Open a photograph before saving a preset.' });
     return null;
   }
-  const preset = createPreset(name, sidecar.params, sidecar.adjustments);
+  const preset = createPreset(name, sidecar);
   set({ presets: [preset, ...get().presets], error: null });
   await persist();
   return preset.id;
+}
+
+function applyPatch(patch: PresetPatch, sourceVersion?: number): void {
+  const { sidecar, pair, pairLayer } = sessionStore.getState();
+  // Older presets have no version. Keep their original full-grade behaviour
+  // on PV2. Other processes and individual half-frame layers cannot use LUTs.
+  const includeLook = sidecar.processVersion === LINEAR_PROCESS_VERSION &&
+    (!pair || pairLayer === 'film') &&
+    (sourceVersion === undefined || sourceVersion === LINEAR_PROCESS_VERSION);
+  setParams(() => patch.params);
+  setAdjustments((current) => includeLook ? patch.adjustments : { ...patch.adjustments, lookLut: current.lookLut });
 }
 
 /** Apply a preset to the open photograph (undoable, saved in its sidecar). */
@@ -112,9 +127,7 @@ export function applyPreset(id: string): boolean {
     set({ error: 'Open a photograph before applying a preset.' });
     return false;
   }
-  const patch = patchFromPreset(preset);
-  setParams(() => patch.params);
-  setAdjustments(() => patch.adjustments);
+  applyPatch(patchFromPreset(preset), preset.processVersion);
   if (preset.pack) setPresetPackRef(preset.pack);
   return true;
 }
@@ -128,9 +141,7 @@ export function applyBuiltinPreset(id: string): boolean {
     set({ error: 'Open a photograph before applying a preset.' });
     return false;
   }
-  const patch = patchFromBuiltinPreset(preset);
-  setParams(() => patch.params);
-  setAdjustments(() => patch.adjustments);
+  applyPatch(patchFromBuiltinPreset(preset));
   return true;
 }
 

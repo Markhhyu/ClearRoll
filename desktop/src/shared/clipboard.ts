@@ -5,7 +5,8 @@
 // A paste writes *settings, not solved numbers*: the target meters its own
 // exposure and fits its own Scene Placement (`placementNeedsFit`).
 
-import type { Sidecar } from './sidecar.ts';
+import { LINEAR_PROCESS_VERSION, type Sidecar } from './sidecar.ts';
+import { normalizeHsl } from './adjustments.ts';
 import { jsonEqual } from './params.ts';
 import { placementIntent } from './latitude.ts';
 
@@ -31,6 +32,20 @@ function setPath(o: Obj, path: string, value: unknown): Obj {
   return { ...o, [head!]: setPath(((o[head!] as Obj) ?? {}) as Obj, rest.join('.'), value) };
 }
 
+function pasteLook(out: Obj, source: Sidecar, target: Sidecar): Obj {
+  // A PV1 photo cannot render a look. Don't silently arm one, or clear
+  // a PV2 target's choice when pasting adjustments from a PV1 source.
+  if (source.processVersion !== LINEAR_PROCESS_VERSION || target.processVersion !== LINEAR_PROCESS_VERSION) return out;
+  const pin = source.adjustments.lookLut;
+  // Legacy packs.lut metadata alone is not an editable look.
+  if (!pin && !target.adjustments.lookLut) return out;
+  const packs = { ...(out.packs as Sidecar['packs']) };
+  if (pin) packs.lut = { id: pin.id, version: pin.version };
+  else delete packs.lut;
+  const look = pin && { id: pin.id, version: pin.version, strength: pin.strength };
+  return { ...setPath(out, 'adjustments.lookLut', look), packs: Object.keys(packs).length ? packs : undefined };
+}
+
 /** The clip applied to a target sidecar. */
 export function applyClip(clip: SettingsClip, target: Sidecar): Sidecar {
   let out = target as unknown as Obj;
@@ -38,12 +53,18 @@ export function applyClip(clip: SettingsClip, target: Sidecar): Sidecar {
   for (const g of clip.groups) {
     for (const path of GROUP_PATHS[g]) {
       if (path === 'placementNeedsFit') continue;
-      out = setPath(out, path, structuredClone(getPath(src, path)));
+      if (path === 'adjustments.lookLut') {
+        out = pasteLook(out, clip.settings, target);
+        continue;
+      }
+      const value = getPath(src, path);
+      // Older presets omit the mixer. Treat that as neutral on paste too.
+      out = setPath(out, path, path === 'adjustments.hsl' ? normalizeHsl(value) : structuredClone(value));
     }
     if (g === 'filmAndPaper') {
       // Stock IDs and their exact pack versions are one setting. A missing
       // source pin means built-in, not that the target's older pin wins.
-      const packs = { ...((out.packs as Sidecar['packs']) ?? target.packs) };
+      const packs = { ...(out.packs as Sidecar['packs']) };
       for (const kind of ['film', 'print'] as const) {
         const ref = clip.settings.packs?.[kind];
         if (ref) packs[kind] = structuredClone(ref); else delete packs[kind];
@@ -51,7 +72,7 @@ export function applyClip(clip: SettingsClip, target: Sidecar): Sidecar {
       out = setPath(out, 'packs', Object.keys(packs).length ? packs : undefined);
     }
     if (g === 'framing') {
-      const packs = { ...((out.packs as Sidecar['packs']) ?? target.packs) };
+      const packs = { ...(out.packs as Sidecar['packs']) };
       const ref = clip.settings.packs?.border;
       if (ref) packs.border = structuredClone(ref); else delete packs.border;
       out = setPath(out, 'packs', Object.keys(packs).length ? packs : undefined);

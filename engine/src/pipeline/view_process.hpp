@@ -1,5 +1,6 @@
 #pragma once
 #include "view.hpp"
+#include "look_lut.hpp"
 #include "image.hpp"
 
 namespace spk::view {

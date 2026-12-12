@@ -50,6 +50,8 @@ export interface Settings extends NewPhotoDefaults {
   interfaceScale: InterfaceScale;
   previewLongEdge: number;
   previewGamut: PreviewGamut;
+  /** Preferred only in builds with the experimental HDR path. */
+  hdrPreview: boolean;
   sideUnit: SideUnit;
   decoupleEffects: boolean;
   recalculateEffectsAfterCrop: boolean;
@@ -116,6 +118,7 @@ export const SETTINGS_DEFAULT: Settings = {
   interfaceScale: 115,
   previewLongEdge: 2560,
   previewGamut: 'auto',
+  hdrPreview: true,
   sideUnit: 'mm',
   decoupleEffects: false,
   ...RENDER_PREFERENCES_DEFAULT,

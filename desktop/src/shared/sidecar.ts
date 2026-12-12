@@ -203,15 +203,22 @@ export interface PhotoVariant {
   id: string;
   name: string;
   recipe: PhotoRecipe;
+  /** The nested recipe still matches the saved JSON until edited or replaced. */
+  fromDisk?: boolean;
   raw?: Record<string, unknown>;
+}
+
+interface OpaqueRow {
+  index: number;
+  value: unknown;
 }
 
 export interface PhotoDocument {
   activeVariantId: string;
   variants: PhotoVariant[];
   snapshots: PhotoSnapshot[];
-  unknownVariants?: unknown[];
-  unknownSnapshots?: unknown[];
+  unknownVariants?: OpaqueRow[];
+  unknownSnapshots?: OpaqueRow[];
 }
 
 export interface PhotoSnapshot extends PhotoVariant {
@@ -409,14 +416,14 @@ function decodeNamedRecipe(row: unknown): PhotoVariant | null {
 
 function decodeEntries<T extends PhotoVariant>(rows: unknown, decode: (row: unknown) => T | null) {
   const entries: T[] = [];
-  const unknown: unknown[] = [];
+  const unknown: OpaqueRow[] = [];
   const seen = new Set<string>();
-  if (Array.isArray(rows)) for (const row of rows) {
+  if (Array.isArray(rows)) for (const [index, row] of rows.entries()) {
     const item = decode(row);
     if (item && !seen.has(item.id)) {
       seen.add(item.id);
-      entries.push(item);
-    } else unknown.push(row);
+      entries.push({ ...item, fromDisk: true });
+    } else unknown.push({ index, value: row });
   }
   return { entries, unknown, seen };
 }
@@ -504,7 +511,19 @@ function encodePhotoRecipe(s: PhotoRecipe, options?: { allowFutureOverwrite?: bo
   else delete out.solvedEV;
   if (s.placementNeedsFit) out.placementNeedsFit = true;
   else delete out.placementNeedsFit;
-  if (s.packs && Object.keys(s.packs).length) out.packs = s.packs;
+  // Pin the selected version in the dependency list as well. A legacy
+  // packs.lut pin alone has no strength and must never activate a look.
+  const packs = { ...s.packs };
+  const pin = s.adjustments.lookLut;
+  if (pin) {
+    packs.lut = { id: pin.id, version: pin.version };
+    // Never copy a raw descriptor or sample payload into a saved look.
+    (out.adjustments as Record<string, unknown>).lookLut = { ...packs.lut, strength: pin.strength };
+  } else if (s.raw.adjustments && typeof s.raw.adjustments === 'object' && 'lookLut' in s.raw.adjustments) {
+    delete packs.lut;
+    delete (out.adjustments as Record<string, unknown>).lookLut;
+  }
+  if (Object.keys(packs).length) out.packs = packs;
   else delete out.packs;
   if (s.border) out.border = s.border;
   else delete out.border;
@@ -519,26 +538,63 @@ function encodePhotoRecipe(s: PhotoRecipe, options?: { allowFutureOverwrite?: bo
   return out;
 }
 
+// Opaque and duplicate rows stay in place. A new copy or snapshot is appended
+// after all existing rows, so the first decodable occurrence of an id stays first.
+function restoreRowOrder(rows: unknown[], opaque: OpaqueRow[] = []): unknown[] {
+  if (!opaque.length) return rows;
+  const result: unknown[] = [];
+  let next = 0;
+  for (const { index, value } of opaque) {
+    while (result.length < index && next < rows.length) result.push(rows[next++]);
+    result.push(value);
+  }
+  return result.concat(rows.slice(next));
+}
+
+function storedRecipe(entry: PhotoVariant): Record<string, unknown> {
+  const { recipe } = entry;
+  if (!entry.fromDisk) return variantPayload(encodePhotoRecipe(recipe));
+  // Decoding is lossy for unsupported masks, custom pack fields and invalid
+  // process versions. Use the original, envelope-free JSON for untouched rows.
+  const raw = recipe.raw;
+  if (!canSaveSidecar(recipe)) return raw;
+  const out = { ...raw };
+  // Preserve the pin-only contract even if a saved look contained sample data.
+  for (const [section, key, pin] of [
+    ['adjustments', 'lookLut', recipe.adjustments.lookLut],
+    ['packs', 'lut', recipe.packs?.lut],
+  ] as const) {
+    const fields = raw[section];
+    if (fields && typeof fields === 'object' && !Array.isArray(fields) && Object.hasOwn(fields, key)) {
+      const copy: Record<string, unknown> = { ...fields };
+      if (pin) copy[key] = pin;
+      else delete copy[key];
+      out[section] = copy;
+    }
+  }
+  return out;
+}
+
 export function encodeSidecar(s: Sidecar, options?: { allowFutureOverwrite?: boolean }): Record<string, unknown> {
   const out = encodePhotoRecipe(s, options);
   if (!s.document || (isFutureSchemaSidecar(s) && !options?.allowFutureOverwrite)) return out;
   const { activeVariantId, variants, snapshots, unknownVariants, unknownSnapshots } = s.document;
   const active = variantPayload(out);
   out.activeVariantId = activeVariantId;
-  out.variants = [...variants.map((variant) => ({
+  out.variants = restoreRowOrder(variants.map((variant) => ({
     ...variant.raw,
     id: variant.id,
     name: variant.name,
-    recipe: variant.id === activeVariantId ? active : variantPayload(encodePhotoRecipe(variant.recipe)),
-  })), ...(unknownVariants ?? [])];
-  if (snapshots.length || unknownSnapshots?.length) out.snapshots = [...snapshots.map((snapshot) => ({
+    recipe: variant.id === activeVariantId ? active : storedRecipe(variant),
+  })), unknownVariants);
+  if (snapshots.length || unknownSnapshots?.length) out.snapshots = restoreRowOrder(snapshots.map((snapshot) => ({
     ...snapshot.raw,
     id: snapshot.id,
     name: snapshot.name,
     variantId: snapshot.variantId,
     createdAt: snapshot.createdAt,
-    recipe: variantPayload(encodePhotoRecipe(snapshot.recipe)),
-  })), ...(unknownSnapshots ?? [])];
+    recipe: storedRecipe(snapshot),
+  })), unknownSnapshots);
   return out;
 }
 
@@ -551,13 +607,13 @@ function currentDocument(sidecar: Sidecar, recipe: PhotoRecipe): PhotoDocument {
     activeVariantId: ORIGINAL_VARIANT_ID,
     variants: [{ id: ORIGINAL_VARIANT_ID, name: '', recipe }],
     snapshots: [],
-    unknownVariants: Array.isArray(sidecar.raw.variants) ? sidecar.raw.variants : undefined,
-    unknownSnapshots: Array.isArray(sidecar.raw.snapshots) ? sidecar.raw.snapshots : undefined,
+    unknownVariants: Array.isArray(sidecar.raw.variants) ? sidecar.raw.variants.map((value, index) => ({ index, value })) : undefined,
+    unknownSnapshots: Array.isArray(sidecar.raw.snapshots) ? sidecar.raw.snapshots.map((value, index) => ({ index, value })) : undefined,
   };
 }
 
 function storeActiveRecipe(document: PhotoDocument, recipe: PhotoRecipe): PhotoVariant[] {
-  return document.variants.map((variant) => variant.id === document.activeVariantId ? { ...variant, recipe } : variant);
+  return document.variants.map((variant) => variant.id === document.activeVariantId ? { ...variant, recipe, fromDisk: false } : variant);
 }
 
 export function copyPhotoVariant(sidecar: Sidecar, id: string, name: string): Sidecar {

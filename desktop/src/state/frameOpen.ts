@@ -24,7 +24,7 @@ type FrameDraft =
     };
 
 export async function readFrameDraft(path: string, deps: DraftDeps): Promise<FrameDraft> {
-  const raw = await deps.readSidecar(path).catch(() => null);
+  const raw = await deps.readSidecar(path);
   if (!deps.current()) return { kind: 'obsolete' };
   const loaded = raw ? decodeSidecar(raw) : deps.newEditorSidecar(path);
   let sidecar = deps.filmStageSidecar(loaded);
@@ -43,7 +43,7 @@ export async function readFrameDraft(path: string, deps: DraftDeps): Promise<Fra
     for (const side of PAIR_SIDES) {
       const hole: PairHole | null = pair[side];
       if (!hole) continue;
-      const ownRaw: unknown = await deps.readSidecar(hole.path).catch(() => null);
+      const ownRaw: unknown = await deps.readSidecar(hole.path);
       if (!deps.current()) return { kind: 'obsolete' };
       const own: Sidecar = ownRaw ? decodeSidecar(ownRaw) : deps.newEditorSidecar(hole.path);
       sources.set(hole.path, own);

@@ -120,8 +120,11 @@ function parseArgs(argv) {
   --suite <csv|all>    Comma-separated suites: ${ALL_SUITES.join(',')},all (default: smoke)
   --suite installed   Windows package acceptance; requires --exe and --photo <RAW>
   --suite pv2         Native photo process selection; requires --exe and --photo <RAW>
+  --suite retouch-clone / retouch-heal
+                      Native retouch brush; requires --exe and --photo <RAW>
   --suite linear-view / linear-view-masked
                       Native WebGPU drag and pixel parity; requires --exe and --photo <45 MP RAW>
+  --suite linear-view-hdr Native experimental WebGPU highlights; requires --exe and --photo <bright RAW>
   --suite display-profile Native Windows display ICC and proof isolation; requires --exe
   --suite full-view-transport Native 100% zoom and desktop RAM; requires --exe and --photo <33 MP RAW>
   --suite lens           Manual lens pick / independent sub-switches / DNG opcodes on the native host
@@ -145,9 +148,14 @@ function parseArgs(argv) {
       throw new Error('The pv2 suite requires Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set(['pv2']);
-  } else if (opts.suiteRaw === 'linear-view' || opts.suiteRaw === 'linear-view-masked') {
+  } else if (opts.suiteRaw === 'retouch-clone' || opts.suiteRaw === 'retouch-heal') {
     if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
-      throw new Error('The linear-view suite requires Windows, --exe and --photo <45 MP RAW>.');
+      throw new Error('The retouch suites require Windows, --exe and --photo <RAW>.');
+    }
+    opts.suites = new Set([opts.suiteRaw]);
+  } else if (opts.suiteRaw === 'linear-view' || opts.suiteRaw === 'linear-view-masked' || opts.suiteRaw === 'linear-view-hdr') {
+    if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
+      throw new Error('The linear-view suites require Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set([opts.suiteRaw]);
   } else if (opts.suiteRaw === 'display-profile') {
@@ -476,6 +484,11 @@ async function main() {
     const t0 = Date.now();
     try {
       const detail = await fn();
+      if (detail?.skipReason) {
+        steps.push({ name, suite, status: 'SKIP', ms: Date.now() - t0, detail });
+        console.log(`[SKIP] [${suite}] ${name}: ${detail.skipReason}`);
+        return;
+      }
       steps.push({ name, suite, status: 'PASS', ms: Date.now() - t0, detail });
       console.log(`[PASS] [${suite}] ${name} (${Date.now() - t0} ms)`);
     } catch (e) {
@@ -647,11 +660,23 @@ async function main() {
       else writeSyntheticTiff(photo, 0);
       const folders = [join(exportDir, 'srgb-view'), join(exportDir, 'p3-view')];
       for (const folder of folders) mkdirSync(folder, { recursive: true });
-      const { verifyDisplayProfile } = await import('./display-profile.mjs');
+      const { verifyDisplayProfile, verifyDisplayRoundTrip } = await import('./display-profile.mjs');
       await record('Read Windows WCS and verify isolated proof and export bytes', 'display-profile', () =>
         verifyDisplayProfile(page, photo, folders, opts.timeoutMs));
+      await record('Verify A → B → A redraws and fixed output across distinct ICCs', 'display-profile', () =>
+        verifyDisplayRoundTrip(page, exportDir, opts.timeoutMs));
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
+      return;
+    }
+
+    if (opts.suites.has('linear-view-hdr')) {
+      const photo = join(profileDir, 'hdr-view' + extname(opts.photo));
+      copyFileSync(resolve(opts.photo), photo);
+      const { runLinearView } = await import('./linear-view.mjs');
+      await record('Measure PV2 HDR highlights after exposure settles', opts.suiteRaw, () =>
+        runLinearView(page, photo, opts.timeoutMs, { hdr: true }));
+      writeReports();
       return;
     }
 
@@ -672,6 +697,101 @@ async function main() {
       return;
     }
 
+    if (opts.suites.has('retouch-clone') || opts.suites.has('retouch-heal')) {
+      const mode = opts.suites.has('retouch-heal') ? 'heal' : 'clone';
+      const photo = join(profileDir, 'sampled-retouch' + extname(opts.photo));
+      copyFileSync(resolve(opts.photo), photo);
+      await record('Pick a donor, paint, save and disable a native ' + mode + ' brush', opts.suiteRaw, async () => {
+        await page.evaluate(async ({ photo, timeout }) => {
+          const bridge = globalThis.__CLEARROLL_TEST__;
+          await bridge.waitForHostReady(timeout);
+          const version = bridge.getState().imageVersion;
+          await bridge.openPaths([photo]);
+          const state = await bridge.waitForRender(version, timeout);
+          if (state.hello?.api !== 'vulkan' || state.frameKind !== 'raw') {
+            throw new Error('Retouch acceptance requires a native Vulkan RAW frame');
+          }
+        }, { photo, timeout: opts.timeoutMs });
+        await waitForIdleRender(page, opts.timeoutMs);
+        await page.screenshot({ path: join(outDir, 'open.png') });
+        const panel = page.getByTestId('right-rail');
+        await panel.locator('#darkroom-preDev').click();
+        const disclosure = panel.locator('[data-section="retouch"] .disclosure');
+        if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+        await panel.getByTestId('retouch-mode-' + mode).click();
+        const version = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await panel.getByTestId('retouch-pick-source').click();
+        const overlay = page.getByTestId('retouch-overlay');
+        await overlay.waitFor();
+        // The initial RAW preview can still show the film simulation or a half-size decode.
+        const waitForFull = (version) => page.waitForFunction((previous) => {
+          const state = globalThis.__CLEARROLL_TEST__.getState();
+          return state.imageVersion > previous && !state.redecoding && !state.developing && state.print?.tier === 'full';
+        }, version, { timeout: opts.timeoutMs });
+        await waitForFull(version);
+        const sample = () => page.evaluate(() => globalThis.__CLEARROLL_TEST__.sampleFrameStats());
+        const before = await sample();
+        if (!before) throw new Error('Expected native pixels before applying the brush');
+        if (mode === 'heal') {
+          const spots = panel.getByTestId('retouch-spot-preview');
+          const picture = page.locator('.canvas-gl');
+          const normal = await picture.screenshot({ path: join(outDir, 'retouch-normal.png') });
+          await spots.click();
+          await page.waitForFunction(() =>
+            globalThis.getComputedStyle(globalThis.document.querySelector('.canvas-gl')).filter.includes('retouch-spots-'));
+          const enhanced = await picture.screenshot({ path: join(outDir, 'retouch-spots.png') });
+          if (normal.equals(enhanced)) throw new Error('Spot visualization did not change the canvas display');
+          if ((await sample())?.checksum !== before.checksum) {
+            throw new Error('Spot visualization altered native preview pixels');
+          }
+          await spots.click();
+          await page.waitForFunction(() =>
+            !globalThis.getComputedStyle(globalThis.document.querySelector('.canvas-gl')).filter.includes('retouch-spots-'));
+        }
+        const box = await overlay.boundingBox();
+        if (!box) throw new Error('Expected a visible brush overlay');
+        await overlay.click({ position: { x: box.width * 0.48, y: box.height * 0.25 } });
+        await page.getByTestId('retouch-source-anchor').waitFor();
+        await overlay.click({ position: { x: box.width * 0.60, y: box.height * 0.6 } });
+        const paintedVersion = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await panel.getByTestId('retouch-apply').click();
+        await panel.getByTestId('retouch-op-0').waitFor({ timeout: opts.timeoutMs });
+        const saveDeadline = Date.now() + opts.timeoutMs;
+        let op;
+        for (;;) {
+          op = await page.evaluate(async (image) => {
+            const sidecar = await globalThis.__TAURI_INTERNALS__.invoke('sidecar_load', { image });
+            return sidecar?.retouch?.[0];
+          }, photo);
+          if (op?.mode === mode && op.enabled && op.source?.length === 2 && typeof op.id === 'string') break;
+          if (Date.now() >= saveDeadline) throw new Error('The painted brush did not reach the saved recipe');
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        await waitForFull(paintedVersion);
+        const after = await sample();
+        if (!after || after.checksum === before.checksum) throw new Error('The brush did not change the idle preview');
+        await page.getByTestId('canvas').screenshot({ path: join(outDir, 'retouch-applied.png') });
+        const exported = await page.evaluate(
+          (dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({ dir, format: 'tiff', bitDepth: 16 }), exportDir,
+        );
+        if (exported.kind !== 'written') throw new Error('Retouched TIFF export failed: ' + JSON.stringify(exported));
+        const appliedVersion = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().imageVersion);
+        await panel.getByTestId('retouch-op-toggle-' + op.id).click();
+        await waitForFull(appliedVersion);
+        const restored = await sample();
+        if (!restored || restored.width !== before.width || restored.height !== before.height ||
+            restored.checksum !== before.checksum) {
+          throw new Error('Disabling the brush did not restore the full preview ' +
+            JSON.stringify([before, after, restored].map((f) => [f?.width, f?.height, f?.checksum, f?.meanRgb])));
+        }
+        return { source: op.source, before: before.checksum, after: after?.checksum,
+          width: exported.width, height: exported.height, bytes: checkImageMagic(exported.path, 'tiff') };
+      });
+      writeReports();
+      console.log('\nVerification complete: ' + outDir);
+      return;
+    }
+
     if (opts.suites.has('pv2')) {
       const photo = join(profileDir, `pv2-selection${extname(opts.photo)}`);
       copyFileSync(resolve(opts.photo), photo);
@@ -689,14 +809,23 @@ async function main() {
           const before = bridge.getState();
           if (before.frameKind !== 'raw' || before.sidecarVersion.processVersion !== 1) throw new Error('Expected an unedited RAW');
           const pixelsBefore = bridge.sampleFrameStats();
+          if (!pixelsBefore) throw new Error('Expected native pixels before selecting PV2');
           bridge.setProcessVersion(2);
-          const after = await bridge.waitForRender(before.imageVersion, timeout);
-          const pixelsAfter = bridge.sampleFrameStats();
-          if (after.sidecarVersion.processVersion !== 2 || !after.sidecarVersion.processVersionSupported || !pixelsBefore || !pixelsAfter ||
-              pixelsAfter.meanLuma === pixelsBefore.meanLuma) {
-            throw new Error('Selecting PV2 did not present different native pixels');
+          const deadline = Date.now() + timeout;
+          let imageVersion = before.imageVersion;
+
+          // Selecting the process version can advance imageVersion with the
+          // old print before the native RAW source has finished updating.
+          while (Date.now() < deadline) {
+            const after = await bridge.waitForRender(imageVersion, Math.max(1, deadline - Date.now()));
+            imageVersion = after.imageVersion;
+            const pixelsAfter = bridge.sampleFrameStats();
+            const changed = pixelsAfter && pixelsAfter.meanRgb.some((value, i) => value !== pixelsBefore.meanRgb[i]);
+            if (after.sidecarVersion.processVersion === 2 && after.sidecarVersion.processVersionSupported && changed) {
+              return { before: pixelsBefore.meanLuma, after: pixelsAfter.meanLuma };
+            }
           }
-          return { before: pixelsBefore.meanLuma, after: pixelsAfter.meanLuma };
+          throw new Error('Selecting PV2 did not present different native pixels');
         }, opts.timeoutMs);
         await page.waitForFunction(async (image) => {
           const sidecar = await globalThis.__TAURI_INTERNALS__.invoke('sidecar_load', { image });

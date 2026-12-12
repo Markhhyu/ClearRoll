@@ -251,6 +251,35 @@ def run(exe, reference, host, resources, node, raw=None):
                     a, b = both("tools/call", {"name": "compare_preview", "arguments": {**arguments, "patch": invalid}})
                     assert a == b and b["result"]["isError"], (a, b)
                 assert saved_path.read_bytes() == before
+                # Isolate the mixer from all other edits and exercise the PV2 pixel path.
+                mixer = json.loads(raw_sidecar)
+                mixer["processVersion"] = 2
+                mixer["adjustments"]["hsl"] = {"hue": [0, 12.5], "lum": [0] * 7 + [-15]}
+                save_json(saved_path, mixer)
+                mixer_bytes = saved_path.read_bytes()
+                sat = [-100, -70, -40, 28.5, 0, 30, 75, 100]
+                hsl_patch = {"adjustments": {"hsl": {"sat": sat}}}
+                comparison = {"path": str(image), "long_edge": 128, "preview": False, "patch": hsl_patch}
+                checksums = []
+                for reply in both("tools/call", {"name": "compare_preview", "arguments": comparison}):
+                    assert not reply["result"]["isError"], reply
+                    report = json.loads(reply["result"]["content"][0]["text"])
+                    assert report["candidateLeaves"] == ["adjustments.hsl.sat"]
+                    checksums.append([report[k]["analytics"]["checksum"] for k in ("baseline", "candidate")])
+                assert checksums[0] == checksums[1] and checksums[0][0] != checksums[0][1], checksums
+                for bad in (sat[:7], sat + [0], sat[:7] + [101], sat[:7] + ["5"]):
+                    rejected = {"path": str(image), "preview": False,
+                                "patch": {"adjustments": {"exposure": 1, "hsl": {"sat": bad}}}}
+                    a, b = both("tools/call", {"name": "edit_image", "arguments": rejected})
+                    assert a == b and b["result"]["isError"], (a, b)
+                    assert saved_path.read_bytes() == mixer_bytes
+                for runtime in (baseline, native):
+                    saved_path.write_bytes(mixer_bytes)
+                    cli(runtime, "edit", str(image), "--patch", json.dumps(hsl_patch))
+                    restored = cli(runtime, "get", str(image))["adjustments"]["hsl"]
+                    assert restored == {"sat": sat, "hue": [0, 12.5] + [0] * 6, "lum": [0] * 7 + [-15]}, restored
+                print("HSL-only PV2 checksums (baseline, edited):", checksums[0])
+                saved_path.write_bytes(before)
                 patch_file = root / "edit.json"
                 save_json(patch_file, {"adjustments": {"exposure": 0.75}, "params": {"filmStock": stock}})
                 for operation, arguments in (("edit", ("--patch", f"@{patch_file}")), ("reset", ())):

@@ -130,7 +130,7 @@ endif()
 if(BUILD_TESTING)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
-        foreach(workflow source proof cineon film_edge pair no_film no_film_upstream exposure_hold cube_delivery retouch_cache vk_cache process_version pv2 linear_print view_tier_cache mask_preview view_resample)
+        foreach(workflow source bayer_rcd proof cineon film_edge pair no_film no_film_upstream exposure_hold cube_delivery retouch_cache vk_cache process_version pv2 linear_print view_tier_cache mask_preview view_resample)
             add_test(NAME spk_host_${workflow}_workflow COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../tests/host_${workflow}.py"
                 --host "$<TARGET_FILE:clearroll-host>" --resources "${CMAKE_CURRENT_BINARY_DIR}/../resources")

@@ -252,6 +252,37 @@ test('Escape cancels a unit draft without adding history; Enter and blur commit'
   await expect.poll(() => state(page, 's.sidecar.params.sideLengthMM')).toBe(40);
 });
 
+test('closing the format menu leaves an immediately edited custom length focused', async ({ page }) => {
+  await openRoll(page);
+  await page.getByTestId('right-rail').getByRole('tab', { name: 'Film & Print', exact: true }).click();
+  const format = page.getByTestId('film-format-size');
+  const field = page.locator('[data-section="filmFormat"] .unit-field');
+  await format.click();
+  const before = await state(page, 's.sidecar.params.sideLengthMM');
+  // Start editing in the first microtask after the field becomes available,
+  // before the menu's deferred focus restoration can run.
+  await field.evaluate((element: HTMLInputElement) => {
+    const observer = new MutationObserver(() => {
+      if (element.disabled) return;
+      observer.disconnect();
+      element.focus();
+      // Use the native setter so React receives the same input event as a keystroke.
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setValue.call(element, '50');
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    observer.observe(element, { attributes: true, attributeFilter: ['disabled'] });
+  });
+  await page.getByRole('menuitem', { name: 'Custom', exact: true }).click();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('50');
+  await page.keyboard.press('Escape');
+  expect(await state(page, 's.sidecar.params.sideLengthMM')).toBe(before);
+  await format.click();
+  await page.keyboard.press('Escape');
+  await expect(format).toBeFocused();
+});
+
 test('a quarter turn swaps the output size readout', async ({ page }) => {
   await openRoll(page);
   const before = await page.getByTestId('crop-size').textContent();

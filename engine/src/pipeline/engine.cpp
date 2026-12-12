@@ -51,6 +51,7 @@
 #include "spektrafilm/spk_engine.h"
 #include "file_path.hpp"
 
+#include "bayer_highlight_guide.hpp"
 #include "blob.hpp"
 #include "blur.hpp"
 #include "colour.hpp"
@@ -286,8 +287,11 @@ struct spk_session {
         int flip = 0;
         uint32_t cfa_packed = 0;
         std::array<float, 4> black{};
+        std::array<float, 4> white{};
         std::array<float, 9> camera_to_output{};
         bool half_size = false;
+        view::ProcessVersion process_version = view::ProcessVersion::Encoded;
+        view::BayerChromaMode chroma_mode = view::BayerChromaMode::Off;
         std::vector<uint32_t> clipped_pixels;
     } bayer;
 #endif
@@ -979,9 +983,107 @@ struct FrameIn {
 };
 
 #if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
+                        const gpu::BufferRef& params, bool headroom, Image& rgb,
+                        std::string& error) {
+    // Finish reads opposite chroma three rows away, which reads green two
+    // rows away, which reads directions one row away. Work in sensor order
+    // so the same overlap applies to rotated and mirrored outputs.
+    // Denoise reads one row and defringe reads two rows from that strip.
+    constexpr uint32_t rows_per_strip = 256;
+    const bool defringe = bayer.chroma_mode == view::BayerChromaMode::DenoiseAndDefringe;
+    const uint32_t chroma_halo = defringe ? 2u : uint32_t(bayer.chroma_mode != view::BayerChromaMode::Off);
+    const uint32_t halo = 6 + chroma_halo;
+    const auto w = bayer.src_w, h = bayer.src_h;
+    gpu::BufferRef color_strip;
+    if (chroma_halo != 0) {
+        color_strip = gpu->alloc(size_t(w) * std::min(h, rows_per_strip + 2 * chroma_halo) *
+                                 3 * sizeof(float), error);
+        if (!color_strip) return false;
+    }
+    const size_t scratch_pixels = size_t(w) * std::min(h, rows_per_strip + 2 * halo);
+    const auto directions = gpu->alloc(scratch_pixels * 2 * sizeof(float), error);
+    if (!directions) return false;
+    const auto green = gpu->alloc(scratch_pixels * sizeof(float), error);
+    if (!green) return false;
+    const auto opposite = gpu->alloc(scratch_pixels * sizeof(float), error);
+    if (!opposite) return false;
+    // The direction pass samples the original mosaic up to four rows outside
+    // its own output. Keep the recovery strip wide enough for those reads.
+    const uint32_t mosaic_halo = halo + 4;
+    const bool can_recover = std::all_of(bayer.white.begin(), bayer.white.end(),
+                                        [](float white) { return white > 0.0f; });
+    gpu::BufferRef guide;
+    if (can_recover && !bayer.clipped_pixels.empty()) {
+        guide = view::solve_bayer_highlight_guide(*gpu, bayer.buf, params, w, h, bayer.cfa_packed, error);
+        if (!guide) return false;
+    }
+    gpu::BufferRef recovered;
+    if (can_recover) {
+        recovered = gpu->alloc(size_t(w) * std::min(h, rows_per_strip + 2 * mosaic_halo) *
+                              sizeof(float), error);
+        if (!recovered) return false;
+    }
+
+    for (uint32_t start = 0; start < h; start += rows_per_strip) {
+        const uint32_t end = std::min(start + rows_per_strip, h);
+        const uint32_t scratch_start = start > halo ? start - halo : 0;
+        uint32_t recovered_start_plus_one = 0;
+        if (recovered) {
+            const uint32_t first = start > mosaic_halo ? start - mosaic_halo : 0;
+            const uint32_t last = std::min(end + mosaic_halo, h);
+            const uint32_t meta[] = {w, h, bayer.cfa_packed, uint32_t(headroom), first, last};
+            std::vector<gpu::Arg> args{gpu::Arg::buf(bayer.buf), gpu::Arg::buf(params),
+                                       gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(recovered)};
+            if (guide) args.push_back(gpu::Arg::buf(guide));
+            if (!gpu->dispatch(guide ? "spk_bayer_highlights_guided" : "spk_bayer_highlights",
+                               args, size_t(w) * (last - first), error)) return false;
+            recovered_start_plus_one = first + 1;
+        }
+        const auto pass = [&](const char* kernel, uint32_t overlap,
+                              std::initializer_list<gpu::Arg> planes) {
+            const uint32_t first = start > overlap ? start - overlap : 0;
+            const uint32_t last = std::min(end + overlap, h);
+            const uint32_t meta[] = {
+                w, h, bayer.out_w, uint32_t(bayer.flip), bayer.cfa_packed,
+                uint32_t(headroom), scratch_start, first, last, recovered_start_plus_one,
+            };
+            std::vector<gpu::Arg> args{
+                gpu::Arg::buf(recovered ? recovered : bayer.buf), gpu::Arg::buf(params),
+                gpu::Arg::inline_bytes(meta, 10),
+            };
+            args.insert(args.end(), planes.begin(), planes.end());
+            return gpu->dispatch(kernel, args, size_t(w) * (last - first), error);
+        };
+        const auto dir = gpu::Arg::buf(directions);
+        const auto g = gpu::Arg::buf(green);
+        const auto opp = gpu::Arg::buf(opposite);
+        if (!pass("spk_bayer_rcd_direction", halo, {dir}) ||
+            !pass("spk_bayer_rcd_green", 5 + chroma_halo, {dir, g}) ||
+            !pass("spk_bayer_rcd_opposite", 3 + chroma_halo, {dir, g, opp})) return false;
+        if (color_strip) {
+            if (!pass("spk_bayer_rcd_rgb_strip", chroma_halo,
+                      {dir, g, opp, gpu::Arg::buf(color_strip)})) return false;
+            const uint32_t first = start > chroma_halo ? start - chroma_halo : 0;
+            const uint32_t meta[] = {
+                w, h, bayer.out_w, uint32_t(bayer.flip), uint32_t(headroom), first, start, end,
+            };
+            const char* kernel = defringe ? "spk_bayer_chroma_defringe" : "spk_bayer_chroma_denoise";
+            if (!gpu->dispatch(kernel,
+                               {gpu::Arg::buf(color_strip), gpu::Arg::inline_bytes(meta, 8),
+                                gpu::Arg::buf(rgb.buf)}, size_t(w) * (end - start), error)) return false;
+        } else if (!pass("spk_bayer_rcd_finish", 0, {dir, g, opp, gpu::Arg::buf(rgb.buf)})) {
+            return false;
+        }
+        if (!gpu->flush(error)) return false;
+    }
+    return true;
+}
+
 bool dispatch_bayer_demosaic(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
                              const std::array<float, 4>& scale, float exposure_restore,
-                             bool headroom, Image& out_rgb, std::string& error) {
+                             bool headroom, view::ProcessVersion process_version,
+                             Image& out_rgb, std::string& error) {
     if (!bayer.valid || !bayer.buf || bayer.out_w == 0 || bayer.out_h == 0) {
         error = "GPU Bayer demosaic state is unavailable";
         return false;
@@ -994,13 +1096,20 @@ bool dispatch_bayer_demosaic(gpu::Gpu* gpu, const spk_session::BayerState& bayer
         out_rgb.buf = gpu->alloc_file_backed(out_rgb.bytes(), error);
         if (!out_rgb.buf) return false;
     }
-    float p[18];
+    const bool use_rcd = process_version >= view::ProcessVersion::Linear &&
+                         !bayer.half_size && bayer.src_w >= 9 && bayer.src_h >= 9;
+    float p[22];
     for (int i = 0; i < 4; ++i) p[i] = bayer.black[size_t(i)];
     for (int i = 0; i < 4; ++i) p[4 + i] = scale[size_t(i)];
     for (int i = 0; i < 9; ++i) p[8 + i] = bayer.camera_to_output[size_t(i)];
     p[17] = exposure_restore;
-    gpu::BufferRef p_buf = gpu->upload(p, sizeof p, error);
+    for (int i = 0; i < 4; ++i) p[18 + i] = bayer.white[size_t(i)];
+    gpu::BufferRef p_buf = gpu->upload(p, (use_rcd ? 22 : 18) * sizeof(float), error);
     if (!p_buf) return false;
+    // Keep the existing fast 2x2 preview and the small-image fallback.
+    if (use_rcd) {
+        return dispatch_bayer_rcd(gpu, bayer, p_buf, headroom, out_rgb, error);
+    }
     const uint32_t flags = (headroom ? 1u : 0u) | (bayer.half_size ? 2u : 0u);
     const uint32_t meta[8] = {
         bayer.src_w, bayer.src_h, bayer.out_w, bayer.out_h,
@@ -1213,11 +1322,15 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
                 bs.cfa_packed = uint32_t(bi.cfa[0]) | (uint32_t(bi.cfa[1]) << 8u) |
                                 (uint32_t(bi.cfa[2]) << 16u) | (uint32_t(bi.cfa[3]) << 24u);
                 bs.black = bi.black;
+                bs.white = bi.white;
                 bs.camera_to_output = bi.camera_to_output;
                 bs.half_size = bi.half_size;
+                bs.process_version = bi.process_version;
+                bs.chroma_mode = bi.chroma_mode;
                 bs.clipped_pixels = session->clipped_pixels;
                 if (!dispatch_bayer_demosaic(engine->gpu, bs, bi.scale, bi.exposure_restore,
-                                             bi.headroom, session->source, upload_error)) {
+                                             bi.headroom, bi.process_version,
+                                             session->source, upload_error)) {
                     session->source = Image{};
                     bs.buf.reset();
                     bs.clipped_pixels.clear();
@@ -2233,7 +2346,8 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     }
     std::lock_guard<std::mutex> guard(session->lock);
     const bool working_linear = request.process_version == ProcessVersion::Linear;
-    if (request.capture_linear_print && (!working_linear || request.tier != "live")) {
+    if ((request.capture_linear_print || request.sample_linear_print) &&
+            (!working_linear || request.tier != "live")) {
         error = "view: linear print capture requires PV2 at the live tier";
         return false;
     }
@@ -2352,6 +2466,58 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     }
     view_stamp("print_total");
     result.print_ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+    if (request.sample_linear_print) {
+        // Layer 2's white-balance eyedropper. The viewport already asked for
+        // this print, so the common case is a cache hit and the only transfer
+        // is the patch: reading the 32-bit frame back for one click would cost
+        // 19 MB at the default 1600 px preview edge and 543 MB at 45 MP.
+        // `print` is exactly the image `capture_linear_print` publishes, so the
+        // sample is the pixel the canvas shows before Layer 2 and the display
+        // transform, and a client can reproduce it from that whole-frame reply.
+        if (!print.valid() || print.c != 3) {
+            error = "view: the live linear print is not signed float RGB";
+            return false;
+        }
+        const uint32_t radius = std::min<uint32_t>(request.sample_radius, 8);
+        const auto centre = [](double normalized, uint32_t size) {
+            const double at = std::floor(normalized * double(size));
+            return int(std::min(std::max(at, 0.0), double(size) - 1.0));
+        };
+        const int cx = centre(request.sample_x, print.w), cy = centre(request.sample_y, print.h);
+        const int x0 = std::max(0, cx - int(radius)), x1 = std::min(int(print.w) - 1, cx + int(radius));
+        const int y0 = std::max(0, cy - int(radius)), y1 = std::min(int(print.h) - 1, cy + int(radius));
+        if (!gpu->flush(error)) return false;
+        const auto read_started = std::chrono::steady_clock::now();
+        std::vector<float> row(size_t(x1 - x0 + 1) * 3);
+        std::array<double, 3> mean{};
+        uint32_t samples = 0;
+        for (int y = y0; y <= y1; ++y) {
+            if (!gpu->read(print.buf.get(), (size_t(y) * print.w + size_t(x0)) * 3 * sizeof(float),
+                           row.data(), row.size() * sizeof(float), error)) return false;
+            for (size_t i = 0; i < row.size(); i += 3) {
+                for (size_t channel = 0; channel < 3; ++channel) {
+                    const double value = row[i + channel];
+                    if (!std::isfinite(value)) {
+                        error = "view: the live linear print contains a non-finite value";
+                        return false;
+                    }
+                    mean[channel] += value;
+                }
+            }
+            samples += uint32_t(row.size() / 3);
+        }
+        for (double& value : mean) value /= double(samples);
+        result.sample_rgb = mean;
+        result.sample_radius = radius;
+        result.width = print.w;
+        result.height = print.h;
+        result.source_width = full_w;
+        result.source_height = full_h;
+        result.readback_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - read_started).count();
+        session->progress.done = true;
+        return true;
+    }
     if (request.capture_linear_print) {
         // A live print fits in one storage binding at WebGPU's default limit.
         // Canvas uploads happen before an interaction begins.
@@ -3739,7 +3905,8 @@ bool spk::view::has_bayer(spk_session* session) {
 }
 
 bool spk::view::rebalance_bayer(spk_session* session, const std::array<float, 4>& scale,
-                                float exposure_restore, bool headroom, std::string& error) {
+                                float exposure_restore, bool headroom, std::string& error,
+                                ProcessVersion process_version) {
 #if defined(SPK_VULKAN_BACKEND)
     if (!session) { error = "rebalance: session is null"; return false; }
     std::lock_guard<std::mutex> guard(session->lock);
@@ -3749,10 +3916,18 @@ bool spk::view::rebalance_bayer(spk_session* session, const std::array<float, 4>
     }
     auto* gpu = session->engine->gpu;
     gpu->begin_frame();
+    // A strip can fail after earlier strips have completed. Keep the
+    // previous source alive until a PV2 demosaic or version switch succeeds.
+    Image replacement;
+    const bool replace_source = process_version >= ProcessVersion::Linear ||
+                                process_version != session->bayer.process_version;
+    Image& dest = replace_source ? replacement : session->source;
     const bool ok = dispatch_bayer_demosaic(gpu, session->bayer, scale, exposure_restore,
-                                            headroom, session->source, error);
+                                            headroom, process_version, dest, error);
     gpu->end_frame();
     if (!ok) return false;
+    if (replace_source) session->source = std::move(replacement);
+    session->bayer.process_version = process_version;
     session->clipped_pixels = session->bayer.clipped_pixels;
     session->tiers.clear();
     session->meter.valid = false;
@@ -3763,7 +3938,7 @@ bool spk::view::rebalance_bayer(spk_session* session, const std::array<float, 4>
     }
     return true;
 #else
-    (void)session; (void)scale; (void)exposure_restore; (void)headroom;
+    (void)session; (void)scale; (void)exposure_restore; (void)headroom; (void)process_version;
     error = "GPU Bayer rebalance is only supported on Vulkan";
     return false;
 #endif

@@ -13,9 +13,6 @@ const catalog = new StockCatalog([
 ]);
 
 const EXPECTED_READ_ONLY = new Set([
-  'adjustments.hsl.hue',
-  'adjustments.hsl.sat',
-  'adjustments.hsl.lum',
   'params.filmFormatMM',
   'params.decodeCurveText',
   'params.placementIsRight',
@@ -199,6 +196,29 @@ describe('Agent edit contract', () => {
     // It is a sibling of the zones, not a fourth zone-shaped object.
     expect(validate({ adjustments: { colorBalance: { shadows: { hue: 210, saturation: 0.2, luminance: -0.1 } } } }, catalog))
       .toHaveLength(3);
+  });
+
+  it('describes three independent eight-band HSL arrays in mixer order', () => {
+    const byPath = new Map(fields(catalog).map((f) => [f.path, f]));
+    const bands = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'magenta'];
+    for (const channel of ['hue', 'sat', 'lum']) {
+      const path = 'adjustments.hsl.' + channel;
+      expect(byPath.get(path)).toMatchObject({ type: 'hsl_bands', min: -100, max: 100, bands });
+      const values = [-100, -70, -40, 0, 2.5, 30, 75, 100];
+      expect(validate({ adjustments: { hsl: { [channel]: values } } }, catalog)).toEqual([path]);
+    }
+  });
+
+  it('refuses malformed bands without rounding, padding or clamping a patch', () => {
+    const valid = Array(8).fill(0);
+    for (const bad of [null, 1, { green: 20 }, valid.slice(1), [...valid, 0], new Array(8)]) {
+      expect(() => validate({ adjustments: { hsl: { sat: bad } } }, catalog)).toThrow('adjustments.hsl.sat');
+    }
+    for (const value of [-100.01, 101, '1', null, false, NaN, Infinity]) {
+      expect(() => validate({ adjustments: { hsl: { lum: [...valid.slice(1), value] } } }, catalog))
+        .toThrow('adjustments.hsl.lum[7]');
+    }
+    expect(() => validate({ adjustments: { hsl: { lightness: valid } } }, catalog)).toThrow(Refused);
   });
 
   it('lets the agent write the four parametric tone sliders and refuses values outside -100..100', () => {

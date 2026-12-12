@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { applyClip, clipChanges, CLIPBOARD_GROUPS, DEFAULT_CLIPBOARD_GROUPS } from './clipboard';
+import { applyClip, clipChanges, GROUP_PATHS, type SettingsClip, CLIPBOARD_GROUPS, DEFAULT_CLIPBOARD_GROUPS } from './clipboard';
 import { createLocalAdjustment } from './localAdjust';
-import { newSidecar } from './sidecar';
+import { decodeSidecar, encodeSidecar, newSidecar, type Sidecar } from './sidecar';
 
 describe('settings clipboard', () => {
   it('keeps film bypass per photograph even when every settings group is copied', () => {
@@ -102,6 +102,73 @@ describe('settings clipboard', () => {
     expect(out.adjustments.colorBalance.highlights).toEqual({ hue: 40, saturation: 0.2, luminance: 0.1 });
     expect(out.adjustments.local).toEqual(targetLocal);
     expect(clipChanges(typed, out)).toBe(false);
+  });
+
+  const lut = { id: 'org.example.look', version: '2.0.0' };
+  const pv2 = () => ({ ...newSidecar(), processVersion: 2 as const });
+  const grade = (settings: Sidecar): SettingsClip => ({ groups: ['postGrade'], settings, sourceName: 'grade' });
+
+  it('includes every global adjustment in postGrade, including optional look pins', () => {
+    const keys = Object.keys({ ...newSidecar().adjustments, lookLut: undefined }).filter((k) => k !== 'local');
+    expect([...GROUP_PATHS.postGrade].sort()).toEqual(keys.map((k) => 'adjustments.' + k).sort());
+  });
+
+  it('detects and copies all 24 HSL values independently of local masks', () => {
+    const source = newSidecar();
+    const band = (n: number) => Array.from({ length: 8 }, (_, i) => i + n);
+    const hsl = { hue: band(-15), sat: band(12), lum: band(64) };
+    source.adjustments = { ...source.adjustments, hsl };
+    const target = newSidecar();
+    const clip = grade(source);
+    expect(clipChanges(clip, target)).toBe(true);
+    const out = applyClip(clip, target);
+    expect(out.adjustments.hsl).toEqual(hsl);
+    expect(out.adjustments.hsl.hue).not.toBe(hsl.hue);
+    expect(clipChanges(clip, out)).toBe(false);
+    expect(applyClip(grade(target), out).adjustments.hsl).toEqual(target.adjustments.hsl);
+  });
+
+  it.each([0, 37])('pastes a PV2 look at %i percent with its exact dependency and clears it on reset', (strength) => {
+    const source = pv2();
+    const lookLut = { ...lut, strength };
+    source.adjustments = { ...source.adjustments, lookLut };
+    const target = { ...pv2(), packs: { border, preset } };
+    const clip = grade(source);
+    expect(clipChanges(clip, target)).toBe(true);
+    const out = applyClip(clip, target);
+    expect(out.adjustments.lookLut).toEqual(lookLut);
+    expect(out.adjustments.lookLut).not.toBe(lookLut);
+    expect(out.packs).toEqual({ border, preset, lut });
+    expect(target.packs).toEqual({ border, preset });
+    const reopened = decodeSidecar(encodeSidecar(out));
+    expect(reopened.adjustments.lookLut).toEqual(lookLut);
+    expect(clipChanges(clip, reopened)).toBe(false);
+    expect(clipChanges(grade(pv2()), reopened)).toBe(true);
+    const cleared = applyClip(grade(pv2()), reopened);
+    expect(cleared.packs).toEqual({ border, preset });
+    expect(decodeSidecar(encodeSidecar(cleared)).adjustments.lookLut).toBeUndefined();
+    expect(clipChanges(grade(pv2()), cleared)).toBe(false);
+  });
+
+  it('keeps LUTs out of cross-version and local-only pastes and leaves legacy metadata inert', () => {
+    const source = pv2();
+    source.adjustments = { ...source.adjustments, lookLut: { ...lut, strength: 76 } };
+    const legacy = { ...newSidecar(), packs: { lut } };
+    expect(clipChanges(grade(source), legacy)).toBe(false);
+    expect(clipChanges(grade(legacy), source)).toBe(false);
+    expect(clipChanges({ ...grade(source), groups: ['localMasks'] }, pv2())).toBe(false);
+    const metadata = { ...pv2(), packs: { lut } };
+    expect(applyClip(grade(metadata), pv2()).adjustments.lookLut).toBeUndefined();
+    expect(applyClip(grade(pv2()), metadata).packs).toEqual({ lut });
+    expect(clipChanges(grade(pv2()), pv2())).toBe(false);
+  });
+
+  it('does not revive a cleared LUT when later groups update pack references', () => {
+    const target = { ...pv2(), packs: { lut } };
+    target.adjustments = { ...target.adjustments, lookLut: { ...lut, strength: 80 } };
+    const out = applyClip({ ...grade(pv2()), groups: ['postGrade', 'filmAndPaper', 'framing'] }, target);
+    expect(out.packs).toBeUndefined();
+    expect(encodeSidecar(out).packs).toBeUndefined();
   });
 
   it('copies localMasks, scannerAndMask, geometry, and framing only when ticked', () => {

@@ -285,6 +285,12 @@ bool supported_headroom_source(LibRaw& raw, std::string& error) {
 // Work in unpacked sensor codes before white balance, demosaicing or RGB
 // conversion can clip independently. Single-channel clipping retains colour
 // information, so it does not justify extrapolating every channel.
+uint32_t sensor_white_level(const RawMetadata& metadata, int channel) {
+    uint32_t level = metadata.camera_white_level_per_channel[channel];
+    if (!level && channel == 3) level = metadata.camera_white_level_per_channel[1];
+    return level ? level : metadata.white_level;
+}
+
 void collect_clipped_pixels(LibRaw& raw, DecodedRaw& decoded, bool half_size) {
     const auto& data = raw.imgdata;
     const auto& s = data.sizes;
@@ -302,9 +308,7 @@ void collect_clipped_pixels(LibRaw& raw, DecodedRaw& decoded, bool half_size) {
     uint32_t white[4];
     for (int dy = 0; dy < 2; ++dy) for (int dx = 0; dx < 2; ++dx) {
         const int c = raw.FC(dy, dx);
-        uint32_t level = meta.camera_white_level_per_channel[c];
-        if (!level && c == 3) level = meta.camera_white_level_per_channel[1];
-        if (!level) level = meta.white_level;
+        const uint32_t level = sensor_white_level(meta, c);
         if (level <= meta.black_level_per_channel[c] || level > 65535) return;
         white[2*dy+dx] = level;
     }
@@ -980,6 +984,8 @@ bool unpack_bayer_raw(const std::filesystem::path& source,
                 if (pat_r > 0 && pat_c > 0)
                     pat_off = double(color.cblack[6 + (size_t(dy) % pat_r) * pat_c + (size_t(dx) % pat_c)]);
                 result.black[slot] = float(double(color.black) + double(color.cblack[fc]) + pat_off);
+                const float white = float(sensor_white_level(result.metadata, fc));
+                if (white > result.black[slot] && white <= 65535.0f) result.white[slot] = white;
                 result.scale[slot] = float(double(result.wb_norm[size_t(fc)]) / max_span);
             }
         }

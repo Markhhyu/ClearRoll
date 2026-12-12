@@ -368,6 +368,34 @@ describe('positive film uses direct scanning at every session door', () => {
     expect(fake.save).toHaveBeenCalledWith('/owned/b.ARW', expect.objectContaining({ params: expect.objectContaining({ scanFilm: true }) }));
   });
 
+  it('pastes a PV2 look to the open and offline photos and restores the prior look on undo', async () => {
+    const hello = { process_versions: [1, 2] } as HelloResult;
+    const lut = { id: 'org.example.look', version: '2.0.0' };
+    const lookLut = { ...lut, strength: 37 };
+    const source = { ...newSidecar(), processVersion: 2 as const };
+    source.adjustments = { ...source.adjustments, lookLut };
+    const old = { ...lut, version: '1.0.0' };
+    const target = { ...newSidecar(), processVersion: 2 as const, packs: { lut: old } };
+    target.adjustments = { ...target.adjustments, lookLut: { ...old, strength: 37 } };
+    session.sessionStore.setState({
+      hello, hostState: { phase: 'ready', hello }, sidecar: source, clipboardGroups: ['postGrade'],
+    });
+    session.copySettings();
+    const picked = ['/owned/a.ARW', '/owned/b.ARW'];
+    session.sessionStore.setState({ sidecar: target, picked });
+    fake.load.mockResolvedValue(encodeSidecar(target));
+    await session.pasteSettings();
+    await session.flushSave();
+    for (const path of picked) {
+      const saved = fake.save.mock.calls.find(([name]) => name === path)?.[1];
+      expect(saved).toMatchObject({ processVersion: 2, adjustments: { lookLut }, packs: { lut } });
+    }
+    session.undo();
+    expect(session.sessionStore.getState().sidecar.adjustments.lookLut).toEqual(target.adjustments.lookLut);
+    session.redo();
+    expect(session.sessionStore.getState().sidecar.adjustments.lookLut).toEqual(lookLut);
+  });
+
   it('keeps the exact pinned film and paper with Copy/Paste and Sync, including an offline frame', async () => {
     const film = { id: 'org.example.film', version: '1.0.0' };
     const print = { id: 'org.example.print', version: '1.0.0' };

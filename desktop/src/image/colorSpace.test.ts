@@ -77,6 +77,17 @@ describe('preview gamut', () => {
     expect(Array.from(putImageData.mock.calls[0]![0].data as Uint8ClampedArray)).toEqual([190, 117, 72, 192]);
   });
 
+  it('remembers the HDR experiment preference without changing gamut or accepting string flags', async () => {
+    let stored = '{"previewGamut":"srgb"}';
+    const storage = { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } };
+    const settings = createSettingsStore(storage);
+    expect(settings.getState().hdrPreview).toBe(true);
+    settings.getState().set('hdrPreview', false);
+    await Promise.resolve();
+    expect(loadSettings(storage)).toMatchObject({ hdrPreview: false, previewGamut: 'srgb' });
+    expect(loadSettings({ getItem: () => '{"hdrPreview":"false"}' }).hdrPreview).toBe(true);
+  });
+
   it('upgrades existing preferences to auto and persists explicit choices', async () => {
     let stored = '{"language":"en","previewLongEdge":1920}';
     const storage = { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } };

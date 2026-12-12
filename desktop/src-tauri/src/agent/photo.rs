@@ -119,12 +119,13 @@ pub(super) fn absolute(raw: &str) -> Result<PathBuf, Failure> {
     std::path::absolute(path).map_err(|err| Failure::refused(err.to_string()))
 }
 
-pub(super) fn load_sidecar(root: &Path, path: &Path) -> Value {
+pub(super) fn load_sidecar(root: &Path, path: &Path) -> Result<Value, Failure> {
     files::SidecarStore {
         dir: root.join("Sidecars"),
     }
     .load(path)
-    .unwrap_or(Value::Null)
+    .map(|value| value.unwrap_or(Value::Null))
+    .map_err(Failure::refused)
 }
 
 pub(super) fn state(raw: &Value) -> &str {

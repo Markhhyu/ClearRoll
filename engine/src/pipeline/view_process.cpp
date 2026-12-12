@@ -186,7 +186,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(req.local_layers.size()>16){error="view: local_layers supports at most 16 layers";return false;}
         // 64 floats: 0..31 are the pre-WP-3D block in its original order, 32..55
         // the eight-band mixer in band-major order, 56 the colour-balance
-        // balance, 57..63 reserved zeros. The mixer half is what keeps an
+        // balance, 57..60 LUT, 61..63 reserved. The mixer half is what keeps an
         // all-zero mixer bit-exact: the kernel's early-out reads exactly these
         // 24 values (LAYER2_SETTINGS_FLOATS in adjustments.ts is the same
         // layout, LAYER2_BALANCE_OFFSET names slot 56).
@@ -235,12 +235,20 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             if(p.size()!=2||p[0]!=std::array<double,2>{0,0}||p[1]!=std::array<double,2>{1,1})u[15]=1;
             for(size_t x=0;x<256;++x)table[row*256+x]=float(curve(p,double(x)/255));
         }
+        std::vector<float> extended;
+        const auto& look = req.look;
+        if (look && look->strength != 0) {
+            if (!working_linear) { error="view: a look LUT requires PV2"; return false; }
+            extended=look->pack(table,u);
+        }
         const auto geometry = prepare_geometry(print.w, print.h, req);
         uint32_t w = geometry.width, h = geometry.height;
         // All request validation precedes any GPU operation.
         Image current=allocate(gpu,print.w,print.h,error);if(!current.valid())return false;
         {
-            auto curves=gpu->upload(table.data(),sizeof(table),error);if(!curves)return false;
+            auto curves=extended.empty() ? gpu->upload(table.data(),sizeof(table),error)
+                                        : gpu->upload(extended.data(),extended.size()*sizeof(float),error);
+            if(!curves)return false;
             uint32_t gm[]={uint32_t(print.pixels()),print.w,print.h,di_lut_size};
             std::vector<Arg> grade_args={Arg::buf(print.buf),Arg::inline_bytes(u.data(),u.size()),Arg::buf(curves),Arg::inline_bytes(gm,di_lut?4:3),Arg::buf(current.buf)};
             if(di_lut)grade_args.push_back(Arg::buf(di_lut));

@@ -30,6 +30,39 @@ beforeEach(async () => {
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
 describe('saving before leaving a frame', () => {
+  it('keeps the current editor intact when the next photo has unreadable edits', async () => {
+    const before = state().sidecar;
+    fake.load.mockRejectedValueOnce(new Error('invalid sidecar JSON'));
+    await session.select(other);
+    expect(state().selection).toBe(path);
+    expect(state().sidecar).toBe(before);
+    expect(state().engineSession).toBe('old');
+    expect(state().lastError).toContain('invalid sidecar JSON');
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(fake.close).not.toHaveBeenCalled();
+    expect(fake.save).not.toHaveBeenCalled();
+    await session.select(other);
+    expect(state().selection).toBe(other);
+  });
+
+  it('ignores a delayed read error once another open has succeeded', async () => {
+    let reject!: (error: Error) => void;
+    fake.load.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    const pending = session.select(other);
+    await vi.advanceTimersByTimeAsync(1);
+    const newest = '/owned/c.NEF';
+    await session.select(newest);
+    await vi.advanceTimersByTimeAsync(1000); // Let the new frame finish rendering first.
+    expect(state().selection).toBe(newest);
+    const status = state().status;
+    reject(new Error('stale read error'));
+    await pending;
+    expect(state().selection).toBe(newest);
+    expect(state().lastError).toBeNull();
+    expect(state().status).toBe(status);
+    expect(fake.open).toHaveBeenCalledOnce();
+  });
+
   it('keeps the current frame and its changes when a write fails, then retries on navigation', async () => {
     session.setAdjustments((a) => ({ ...a, exposure: 0.75 }));
     fake.save.mockRejectedValueOnce(new Error('disk write failed'));

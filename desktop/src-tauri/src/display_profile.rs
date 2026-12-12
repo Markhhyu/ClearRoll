@@ -23,38 +23,73 @@ enum Profile {
     Icc { sha256: String },
 }
 
+fn monitor_key(m: &tauri::Monitor) -> String {
+    format!(
+        "{}:{}:{}x{}@{}",
+        m.position().x,
+        m.position().y,
+        m.size().width,
+        m.size().height,
+        m.scale_factor()
+    )
+}
+
+/// The isolated live verifier may move its own test window only to the
+/// centre of an attached monitor. No arbitrary coordinates or profile edits.
+#[tauri::command]
+pub async fn test_display_monitor(
+    window: tauri::WebviewWindow,
+    target: Option<String>,
+) -> Result<Vec<String>, String> {
+    if crate::test_data_root().is_none() || window.label() != "main" {
+        return Err("display moves require the isolated main test window".into());
+    }
+    let monitors = window.available_monitors().map_err(|e| e.to_string())?;
+    if let Some(key) = target {
+        let monitor = monitors.iter().find(|m| monitor_key(m) == key)
+            .ok_or("target monitor is no longer available")?;
+        let area = monitor.work_area();
+        if window.is_maximized().map_err(|e| e.to_string())? {
+            window.unmaximize().map_err(|e| e.to_string())?;
+        }
+        let size = window.outer_size().map_err(|e| e.to_string())?;
+        let centre = |origin: i32, extent: u32, window: u32| {
+            origin + (extent as i32 - window as i32) / 2
+        };
+        let position = tauri::PhysicalPosition::new(
+            centre(area.position.x, area.size.width, size.width),
+            centre(area.position.y, area.size.height, size.height),
+        );
+        window.set_position(position).map_err(|e| e.to_string())?;
+    }
+    Ok(monitors.iter().map(monitor_key).collect())
+}
+
 #[tauri::command]
 pub async fn display_profile(window: tauri::WebviewWindow) -> DisplayProfile {
-    let monitor = window.current_monitor().ok().flatten().map(|m| {
-        format!(
-            "{}:{}:{}x{}@{}",
-            m.position().x,
-            m.position().y,
-            m.size().width,
-            m.size().height,
-            m.scale_factor()
-        )
-    });
     #[cfg(windows)]
-    let profile = {
-        let handle = window.hwnd().ok().map(|hwnd| hwnd.0 as usize);
-        match handle {
-            Some(handle) => {
-                tauri::async_runtime::spawn_blocking(move || windows::profile_for_window(handle))
-                    .await
-                    .unwrap_or(Profile::Missing)
-            }
-            None => Profile::Missing,
-        }
-    };
+    {
+        tauri::async_runtime::spawn_blocking(move || windows::for_window(window))
+            .await
+            .unwrap_or_else(|_| windows::missing())
+    }
     #[cfg(not(windows))]
-    let profile = Profile::Compositor;
-    DisplayProfile { monitor, profile }
+    {
+        DisplayProfile {
+            monitor: window
+                .current_monitor()
+                .ok()
+                .flatten()
+                .as_ref()
+                .map(monitor_key),
+            profile: Profile::Compositor,
+        }
+    }
 }
 
 #[cfg(windows)]
 mod windows {
-    use super::Profile;
+    use super::{DisplayProfile, Profile};
     use sha2::{Digest, Sha256};
     use std::ffi::{OsString, c_void};
     use std::fs::File;
@@ -63,23 +98,7 @@ mod windows {
     use std::path::Path;
     use std::ptr::{null, null_mut};
 
-    const MONITOR_DEFAULT_TO_NEAREST: u32 = 2;
     const MAX_ICC_BYTES: usize = 16 * 1024 * 1024;
-
-    #[repr(C)]
-    struct MonitorInfo {
-        size: u32,
-        monitor_rect: [i32; 4],
-        work_rect: [i32; 4],
-        flags: u32,
-        device: [u16; 32],
-    }
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn MonitorFromWindow(window: *mut c_void, flags: u32) -> *mut c_void;
-        fn GetMonitorInfoW(monitor: *mut c_void, info: *mut MonitorInfo) -> i32;
-    }
 
     #[link(name = "gdi32")]
     unsafe extern "system" {
@@ -102,22 +121,68 @@ mod windows {
         }
     }
 
-    pub(super) fn profile_for_window(window: usize) -> Profile {
-        let mut info = MonitorInfo {
-            size: size_of::<MonitorInfo>() as u32,
-            monitor_rect: [0; 4],
-            work_rect: [0; 4],
-            flags: 0,
-            device: [0; 32],
-        };
-        // MONITORINFOEXW expects the extended struct size and writes the
-        // nul-terminated GDI device name of the selected display.
-        let monitor =
-            unsafe { MonitorFromWindow(window as *mut c_void, MONITOR_DEFAULT_TO_NEAREST) };
-        if monitor.is_null() || unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
-            return Profile::Missing;
+    // Tauri's Windows monitor name is MONITORINFOEXW.szDevice. Only the
+    // geometry key may leave this module, never the native display name.
+    #[derive(PartialEq)]
+    struct Target {
+        key: String,
+        device: Option<String>,
+    }
+
+    pub(super) fn for_window(window: tauri::WebviewWindow) -> DisplayProfile {
+        sample(
+            || {
+                let monitor = window.current_monitor().ok().flatten()?;
+                Some(Target {
+                    key: super::monitor_key(&monitor),
+                    device: monitor.name().cloned(),
+                })
+            },
+            profile_for_device,
+        )
+    }
+
+    fn sample(
+        mut current: impl FnMut() -> Option<Target>,
+        mut read: impl FnMut(&str) -> Profile,
+    ) -> DisplayProfile {
+        let mut target = current();
+        // The window can move while WCS reads the ICC. Retry once on the
+        // new screen, then defer to the next debounced move notification.
+        for _ in 0..2 {
+            let Some(selected) = target else {
+                return missing();
+            };
+            let Some(device) = selected.device.as_deref().filter(|name| !name.is_empty()) else {
+                return DisplayProfile {
+                    monitor: Some(selected.key),
+                    profile: Profile::Missing,
+                };
+            };
+            let profile = read(device);
+            target = current();
+            if target.as_ref() == Some(&selected) {
+                return DisplayProfile {
+                    monitor: Some(selected.key),
+                    profile,
+                };
+            }
         }
-        let handle = unsafe { CreateDCW(info.device.as_ptr(), null(), null(), null()) };
+        missing()
+    }
+
+    pub(super) fn missing() -> DisplayProfile {
+        DisplayProfile {
+            monitor: None,
+            profile: Profile::Missing,
+        }
+    }
+
+    fn profile_for_device(device: &str) -> Profile {
+        let name: Vec<u16> = device.encode_utf16().chain([0]).collect();
+        // The nul-terminated buffer lives through CreateDCW; the returned DC
+        // is used and released on this same worker.
+        let handle = unsafe { CreateDCW(name.as_ptr(), null(), null(), null()) };
         if handle.is_null() {
             return Profile::Missing;
         }
@@ -189,6 +254,100 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        fn target(key: &str, device: &str) -> Target {
+            Target {
+                key: key.into(),
+                device: Some(device.into()),
+            }
+        }
+
+        fn lookup(device: &str) -> Profile {
+            Profile::Icc {
+                sha256: format!("hash-{device}"),
+            }
+        }
+
+        #[test]
+        fn retries_on_a_move_and_never_pairs_two_displays() {
+            let mut monitors = [
+                target("left", "A"),
+                target("right", "B"),
+                target("right", "B"),
+            ]
+            .into_iter();
+            let mut reads = Vec::new();
+            let result = sample(
+                || monitors.next(),
+                |name| {
+                    reads.push(name.to_owned());
+                    lookup(name)
+                },
+            );
+            assert_eq!(reads, ["A", "B"]);
+            assert_eq!(result.monitor.as_deref(), Some("right"));
+            assert_eq!(
+                serde_json::to_value(result).unwrap(),
+                serde_json::json!({
+                    "monitor": "right",
+                    "profile": { "status": "icc", "sha256": "hash-B" },
+                })
+            );
+        }
+
+        #[test]
+        fn rechecks_device_even_when_geometry_is_reused() {
+            let mut monitors = [
+                target("same", "A"),
+                target("same", "B"),
+                target("same", "B"),
+            ]
+            .into_iter();
+            let result = sample(|| monitors.next(), lookup);
+            assert!(matches!(result.profile, Profile::Icc { sha256 } if sha256 == "hash-B"));
+        }
+
+        #[test]
+        fn discards_a_disconnected_display_and_bounds_retries() {
+            for devices in [vec!["A"], vec!["A", "B", "C", "C"]] {
+                let mut monitors = devices.into_iter().map(|name| target(name, name));
+                let result = sample(|| monitors.next(), lookup);
+                assert!(result.monitor.is_none());
+                assert!(matches!(result.profile, Profile::Missing));
+            }
+        }
+
+        #[test]
+        fn never_substitutes_a_default_device_for_an_unnamed_monitor() {
+            for device in [None, Some(String::new())] {
+                let result = sample(
+                    || {
+                        Some(Target {
+                            key: "left".into(),
+                            device: device.clone(),
+                        })
+                    },
+                    |_| panic!("no display device to query"),
+                );
+                assert_eq!(result.monitor.as_deref(), Some("left"));
+                assert!(matches!(result.profile, Profile::Missing));
+            }
+        }
+
+        #[test]
+        fn stable_monitor_keeps_its_identity_and_status_with_one_read() {
+            let mut reads = 0;
+            let result = sample(
+                || Some(target("left", "A")),
+                |_| {
+                    reads += 1;
+                    Profile::Invalid
+                },
+            );
+            assert_eq!(reads, 1);
+            assert_eq!(result.monitor.as_deref(), Some("left"));
+            assert!(matches!(result.profile, Profile::Invalid));
+        }
 
         #[test]
         fn rejects_missing_corrupt_and_truncated_icc_headers() {
