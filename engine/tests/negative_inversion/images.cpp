@@ -1,8 +1,10 @@
 // Offline patch sampling only. The scan is an explicitly prepared sRGB
 // reference. Never use display RGB or demosaiced ProPhoto for the capture.
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include "compare.hpp"
 #include "io/raw_decoder.hpp"
 
@@ -64,11 +66,36 @@ double linear(const Bayer& raw, size_t index, unsigned slot, const char* problem
 struct Sampling {
     std::array<size_t, 3> count{};
     Triple mean{}, m2{};
+    std::array<Triple, 4> sums{};
+    std::array<std::array<size_t, 3>, 4> quadrant_count{};
+    std::optional<Triple> relative_range;
+    Triple between{};
 
-    void add(unsigned c, double value) {
+    void add(unsigned c, double value, unsigned quadrant) {
+        sums[quadrant][c] += value;
+        ++quadrant_count[quadrant][c];
         const double delta = value - mean[c];
         mean[c] += delta / double(++count[c]);
         m2[c] += delta * (value - mean[c]);
+    }
+
+    void finish(Rect r) {
+        if (r.w < 4 || r.h < 4) return;
+        Triple spread{};
+        for (int c = 0; c < 3; ++c) {
+            std::array<double, 4> averages{};
+            for (int q = 0; q < 4; ++q) {
+                const double n = double(quadrant_count[q][c]);
+                require(n > 0, "missing quadrant channel");
+                averages[q] = sums[q][c] / n;
+                const double delta = averages[q] - mean[c];
+                between[c] += n * delta * delta;
+            }
+            const auto [lo, hi] = std::minmax_element(averages.begin(), averages.end());
+            // Use the full channel mean: the quadrants can have unequal areas.
+            spread[c] = (*hi - *lo) / mean[c];
+        }
+        relative_range = spread;
     }
 
     Json report() const {
@@ -82,6 +109,16 @@ struct Sampling {
         }
         result.set("sites", std::move(sites));
         result.set("relative_sem", std::move(sem));
+        result.set("quadrant_relative_range", relative_range ? array(*relative_range) : Json());
+        // Between-quadrant sum of squares / total sum of squares. A constant
+        // channel has no variance to explain. Clamp only for roundoff.
+        Json fraction;
+        if (relative_range) {
+            fraction = Json::array();
+            for (int c = 0; c < 3; ++c)
+                fraction.push(m2[c] > 0 ? Json(std::clamp(between[c] / m2[c], 0., 1.)) : Json());
+        }
+        result.set("quadrant_variance_fraction", std::move(fraction));
         return result;
     }
 };
@@ -222,6 +259,8 @@ struct Calibration {
     Sample sample(const Bayer& raw, const Json& area) const {
         const Rect r = rectangle(area, raw.output_width, raw.output_height);
         Sample result;
+        // Split only at complete 2x2 cell boundaries in the oriented rectangle.
+        const auto mid_x = r.x + 2 * (r.w / 4), mid_y = r.y + 2 * (r.h / 4);
         for_sites(raw, r, [&](size_t index, unsigned slot, unsigned c, uint32_t x, uint32_t y) {
             const double signal = linear(raw, index, slot, "black or clipped sensor sample");
             result.raw[c] += signal;
@@ -236,7 +275,7 @@ struct Calibration {
                 value /= reference;
             }
             result.corrected[c] += value;
-            result.sampling.add(c, value);
+            result.sampling.add(c, value, 2 * (y >= mid_y) + (x >= mid_x));
         });
         for (int c = 0; c < 3; ++c) {
             const auto n = result.sampling.count[c];
@@ -244,6 +283,7 @@ struct Calibration {
             result.raw[c] /= double(n);
             result.corrected[c] /= double(n);
         }
+        result.sampling.finish(r);
         return result;
     }
 };
@@ -348,13 +388,22 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
             // Use the second edge only as a diagnostic, never to fit the data.
             manifest.set("check_base_relative", array(relative(edge.corrected, base.corrected)));
         }
-        size_t i = 0;
+        size_t i = 0, eligible = 0, worst = 0;
+        double peak = 0;
         for (auto& patch : patches.items()) {
             ++i;
             try {
                 const auto sample = calibration.sample(raw, patch.at("raw_rect"));
                 patch.set("raw", array(sample.raw));
                 patch.set("sampling", sample.sampling.report());
+                if (const auto& range = sample.sampling.relative_range) {
+                    const double score = *std::max_element(range->begin(), range->end());
+                    if (!eligible || score > peak) {
+                        peak = score;
+                        worst = i;
+                    }
+                    ++eligible;
+                }
                 if (flat || dark || manifest.has("opaque_rect") || calibration.capture.spatial) {
                     // An unknown per-channel exposure scale on the reference
                     // cancels against the unexposed border of this same frame.
@@ -364,6 +413,11 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
                 throw std::runtime_error("RAW patch " + std::to_string(i) + ": " + e.what());
             }
         }
+        Json uniformity = Json::object();
+        uniformity.set("eligible", Json(double(eligible)));
+        uniformity.set("max_relative_range", eligible ? Json(peak) : Json());
+        uniformity.set("worst_patch", eligible ? Json(double(worst)) : Json());
+        manifest.set("patch_uniformity", std::move(uniformity));
     }
     const Scan scan(scan_path);
     manifest.set("scan_size", dimensions(scan.w, scan.h));

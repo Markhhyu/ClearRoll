@@ -1,6 +1,8 @@
 """Synthetic matched and displaced additive reference frames in Bayer coordinates."""
 import hashlib
 import json
+import math
+import random
 import struct
 import sys
 import tempfile
@@ -9,6 +11,7 @@ from pathlib import Path
 from image_pairs import runner, write_dng_without_preview, write_scan
 from offset import peak
 from spatial_offset import oriented
+from sampling import spatial_step
 
 
 def check(run, folder, film):
@@ -23,7 +26,8 @@ def check(run, folder, film):
                                   scan_rect=[20*(i%8)+2, 24*(i//8)+2, 16, 20])
                              for i, p in enumerate(patches)])
 
-    def write(path, *, gradient=False, shift=0, orientation=6, bad=None):
+    def write(path, *, gradient=False, noisy=False, shift=0, orientation=6, bad=None):
+        rng = random.Random(314159)
         light = path in (flat, flat_dark)
         blocked = path in (dark, flat_dark)
         # Deliberately different metadata. Residual offsets may straddle
@@ -36,7 +40,7 @@ def check(run, folder, film):
             slot = 2*(y % 2) + x % 2
             offset = (32, -65, 125, 0)[slot]
             if light:
-                offset += 2600 if 48 <= x < 96 and 80 <= y < 128 else 0
+                offset += 2600 if 48+shift <= x < 96+shift and 80 <= y < 128 else 0
             elif 80+shift <= x < 112+shift and 64 <= y < 96:
                 offset += 400
             signal = 0
@@ -49,6 +53,8 @@ def check(run, folder, film):
                     signal = .85
                 if gradient:
                     signal *= (.98 - .25*x/191 - .1*y/159) * (1, .74, 1, .87)[slot]
+                if noisy:
+                    signal += rng.gauss(0, math.sqrt(signal) / 256) + rng.gauss(0, 3 / 65535)
             return black + round((signal + offset/65535) * (white - black))
 
         write_dng_without_preview(path, 192, 160, sample=pixel, orientation=orientation)
@@ -82,6 +88,18 @@ def check(run, folder, film):
             assert max(abs(a-b) for a, b in zip(row["relative_transmission"], target)) < .00006
         assert peak(result) < .15, peak(result)
 
+    def inspect(result, expected):
+        assert "patch_uniformity" in result, "missing spatial sampling diagnostic"
+        summary = result["patch_uniformity"]
+        scores = [max(row["sampling"]["quadrant_relative_range"]) for row in result["patches"]]
+        assert summary["eligible"] == 40
+        assert summary["worst_patch"] == scores.index(max(scores)) + 1
+        assert summary["max_relative_range"] == max(scores)
+        # Synthetic control only: no threshold imposed on a real photograph.
+        found = {i for i, row in enumerate(result["patches"], 1) if spatial_step(row)}
+        assert found == expected, (film, found, expected)
+        return max(scores)
+
     capture_ref = ("--dark-frame", dark.name)
     field = ("--flat-field", flat.name)
     light_ref = ("--flat-dark-frame", flat_dark.name)
@@ -91,6 +109,22 @@ def check(run, folder, film):
     assert not baseline.get("dark_frame") and not baseline.get("flat_dark_frame")
     direct = measure(*capture_ref)
     verify(direct, baseline, False)
+    # The wrong residual can be constant across whole 16x16 patches. A
+    # uniform-looking patch alone cannot validate the dark reference.
+    write(dark, shift=16)
+    whole = measure(*capture_ref)
+    assert inspect(whole, set()) < 1e-10 and peak(whole) > 1
+    for patch in whole["patches"]:
+        stats = patch["sampling"]
+        red, green, blue = stats["quadrant_variance_fraction"]
+        assert red is None and blue is None
+        # The two green sites can retain different quantization residuals,
+        # repeated identically in every quadrant.
+        if stats["relative_sem"][1] == 0:
+            assert green is None
+        else:
+            assert 0 <= green < 1e-12
+    write(dark)
     write(raw, gradient=True)
     write(flat, gradient=True)
     write(flat_dark)
@@ -102,6 +136,25 @@ def check(run, folder, film):
     write(dark, shift=8)
     shifted = measure(*field, *capture_ref, *light_ref)
     assert shifted["check_base_relative"] == corrected["check_base_relative"]
+    matched_range = inspect(corrected, set())
+    shifted_range = inspect(shifted, {12, 14, 20, 22})
+    write(dark)
+    write(flat_dark, shift=8)
+    shifted_flat = measure(*field, *capture_ref, *light_ref)
+    flat_range = inspect(shifted_flat, {18, 21, 26, 29, 34, 37})
+    assert peak(shifted_flat) > 1
+    write(flat_dark)
+    write(raw, gradient=True, noisy=True)
+    inspect(measure(*field, *capture_ref, *light_ref), set())
+    write(dark, shift=8)
+    inspect(measure(*field, *capture_ref, *light_ref), {12, 14, 20, 22})
+    write(dark)
+    write(flat_dark, shift=8)
+    inspect(measure(*field, *capture_ref, *light_ref), {18, 21, 26, 29, 34, 37})
+    write(flat_dark)
+    write(raw, gradient=True)
+    print(f"{film} matched_range={matched_range:.6%} shifted_range={shifted_range:.6%} "
+          f"flat_range={flat_range:.6%} whole_error={peak(whole):.6f}")
     assert min(peak(baseline), peak(partial), peak(shifted)) > 1
     print(f"{film} baseline={peak(baseline):.6f} direct={peak(direct):.6f} "
           f"partial={peak(partial):.6f} corrected={peak(corrected):.6f} shifted={peak(shifted):.6f}")
