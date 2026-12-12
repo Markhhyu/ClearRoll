@@ -5,6 +5,7 @@
     "agent/main.ts",
     "mock-host/main.ts",
     "scripts/*.mjs",
+    "scripts/display-webkit/*.mjs",
     "tests/e2e/**/*.ts"
   ],
   "project": [
