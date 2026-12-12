@@ -616,6 +616,82 @@ void test_guided_highlight_reconstruction(const std::string& resources) {
                 count, before / (3 * count), after / (3 * count), before_chroma / count, after_chroma / count);
 }
 
+void test_bayer_chroma_denoise(const std::string& resources) {
+    using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
+    using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
+    Engine engine(spk_engine_create(resources.c_str(), nullptr), spk_engine_destroy);
+    check(bool(engine), spk_last_error(nullptr));
+
+    // A noisy two-tone color chart exercises flat color, the hard vertical
+    // edge and RCD seams at rows 256 and 512 (also after rotation).
+    constexpr uint32_t w = 63, h = 533;
+    const std::array<float, 3> left{0.191f, 0.160f, 0.214f}, right{0.631f, 0.466f, 0.442f};
+    spk::view::BayerInput input;
+    input.width = w;
+    input.height = h;
+    input.scale.fill(1.f / 32768.f);
+    input.camera_to_output = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    input.headroom = true;
+    std::vector<uint16_t> clean(w * h), noisy(w * h);
+    uint32_t rng = 37;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint32_t color = input.cfa[2u * (y & 1u) + (x & 1u)];
+            const auto level = (x < w / 2 ? left : right)[color];
+            rng = 1664525u * rng + 1013904223u;
+            const float perturb = color == 1 ? 0.f : (float(rng >> 16u) / 65535.f - 0.5f) * 0.020f;
+            clean[y * w + x] = uint16_t(level / input.scale[color]);
+            noisy[y * w + x] = uint16_t((level + perturb) / input.scale[color]);
+        }
+    }
+
+    const auto run = [&](const auto& mosaic, bool enable, int flip, spk::view::ProcessVersion version) {
+        auto recipe = input;
+        recipe.bayer = mosaic.data();
+        recipe.clean_chroma = enable;
+        recipe.flip = flip;
+        recipe.process_version = version;
+        Session session(spk::view::open_bayer(engine.get(), recipe, nullptr, 0, nullptr, nullptr),
+                        spk_session_release);
+        check(bool(session), spk_last_error(nullptr));
+        std::vector<float> pixels;
+        std::string error;
+        check(spk::view::read_source_roi(session.get(), 0, 0, flip & 4 ? h : w, flip & 4 ? w : h,
+                                         false, pixels, error), error);
+        return pixels;
+    };
+    const auto pv1 = spk::view::ProcessVersion::Encoded;
+    const auto pv2 = spk::view::ProcessVersion::Linear;
+    check(run(noisy, false, 0, pv1) == run(noisy, true, 0, pv1), "chroma filter changed PV1");
+    const auto expected = run(clean, false, 0, pv2);
+    const auto raw = run(noisy, false, 0, pv2);
+    const auto filtered = run(noisy, true, 0, pv2);
+    const auto rotated = run(noisy, true, 6, pv2);
+    const auto luma = [](const float* p) { return 0.2880f * p[0] + 0.7119f * p[1] + 0.0001f * p[2]; };
+    double before = 0.0, after = 0.0, max_luma_error = 0.0;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = 3u * (y * w + x);
+            const size_t j = 3u * (x * h + (h - 1 - y));
+            for (uint32_t k = 0; k < 3; ++k)
+                check(std::abs(filtered[i+k] - rotated[j+k]) <= 1e-6f, "color strip orientation changed pixels");
+            max_luma_error = std::max(max_luma_error, double(std::abs(luma(&raw[i]) - luma(&filtered[i]))));
+            if (std::abs(int(x) - int(w / 2)) < 6 || x < 4 || x + 4 >= w) continue;
+            for (uint32_t k : {0u, 2u}) {
+                const double ideal = expected[i+k] - expected[i+1];
+                const double a = (raw[i+k] - raw[i+1]) - ideal;
+                const double b = (filtered[i+k] - filtered[i+1]) - ideal;
+                before += a * a;
+                after += b * b;
+            }
+        }
+    }
+    check(max_luma_error < 2e-6, "chroma filter changed scene luminance");
+    check(after < 0.8 * before, "chroma filter did not reduce opponent variance against clean Bayer");
+    std::printf("RAW chroma: opponent squared error ratio %.5f, maximum linear Y difference %.3e\n",
+                after / before, max_luma_error);
+}
+
 void benchmark_24mp_bayer(const std::string& resources) {
     using Engine = std::unique_ptr<spk_engine, decltype(&spk_engine_destroy)>;
     using Session = std::unique_ptr<spk_session, decltype(&spk_session_release)>;
@@ -679,6 +755,7 @@ int main(int argc, char** argv) {
         test_rcd_strips_and_orientation(resources);
         test_highlight_reconstruction(resources);
         test_guided_highlight_reconstruction(resources);
+        test_bayer_chroma_denoise(resources);
         benchmark_24mp_bayer(resources);
         return 0;
     } catch (const std::exception& ex) {

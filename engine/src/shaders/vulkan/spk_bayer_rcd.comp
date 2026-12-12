@@ -206,11 +206,15 @@ void process(ivec2 p) {
     vec3 output_rgb = vec3(output_primary(rgb, 0u), output_primary(rgb, 1u), output_primary(rgb, 2u));
     if (meta.headroom == 0u) output_rgb = clamp(output_rgb, vec3(0.0), vec3(1.0));
 
+#ifdef RCD_rgb_strip
+    uint target = 3u * ((uint(p.y) - meta.first_row) * meta.width + uint(p.x));
+#else
     uvec2 pixel = uvec2(p);
     if ((meta.flip & 1u) != 0u) pixel.x = meta.width - 1u - pixel.x;
     if ((meta.flip & 2u) != 0u) pixel.y = meta.height - 1u - pixel.y;
     if ((meta.flip & 4u) != 0u) pixel = pixel.yx;
     uint target = 3u * (pixel.y * meta.output_width + pixel.x);
+#endif
     output_data.values[target] = output_rgb.r;
     output_data.values[target + 1u] = output_rgb.g;
     output_data.values[target + 2u] = output_rgb.b;

@@ -1,0 +1,81 @@
+#version 450
+
+// One-pixel joint bilateral filter over linear ProPhoto opponents.
+// Luminance and chroma gates keep samples across real edges out of the filter.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Input { float pixels[]; } color_strip;
+layout(set = 0, binding = 1, std430) readonly buffer Meta {
+    uint width, height, output_width, flip, headroom, input_first, first, last;
+} meta;
+layout(set = 0, binding = 2, std430) writeonly buffer Output { float pixels[]; } output_data;
+
+// Match the linear Layer 2 ProPhoto Y used by the desktop color pipeline.
+const vec3 luma_weights = vec3(0.2880, 0.7119, 0.0001);
+
+vec3 read_rgb(ivec2 p) {
+    p = clamp(p, ivec2(0), ivec2(meta.width, meta.height) - 1);
+    uint i = 3u * ((uint(p.y) - meta.input_first) * meta.width + uint(p.x));
+    return vec3(color_strip.pixels[i], color_strip.pixels[i + 1u], color_strip.pixels[i + 2u]);
+}
+
+vec2 opponents(vec3 rgb) {
+    return rgb.rb - rgb.gg;
+}
+
+vec3 with_chroma_delta(vec3 center, vec2 chroma_delta) {
+    vec3 delta = vec3(chroma_delta.x, 0.0, chroma_delta.y);
+    delta -= dot(delta, luma_weights);
+    if (meta.headroom == 0u) {
+        // Scale the entire correction before hitting the RGB cube so the
+        // compatibility clamp does not undo the luminance conservation.
+        vec3 room = mix(center, 1.0 - center, greaterThan(delta, vec3(0.0)));
+        vec3 limit = mix(vec3(1.0), room / max(abs(delta), 1e-8),
+                         greaterThan(abs(delta), vec3(1e-8)));
+        delta *= min(1.0, min(limit.r, min(limit.g, limit.b)));
+    }
+    return center + delta;
+}
+
+vec3 denoise(ivec2 p) {
+    vec3 center = read_rgb(p);
+    vec2 center_chroma = opponents(center);
+    float center_y = dot(center, luma_weights);
+    // A small absolute floor is needed in deep shadows. Allow slightly
+    // larger opponent variation as the shot-noise floor rises with signal.
+    float level = clamp(center_y, 0.0, 1.0);
+    float y_range = 0.004 + 0.035 * level;
+    float chroma_range = 0.006 + 0.045 * sqrt(level);
+    float weight = 4.0;
+    vec2 correction = vec2(0.0);
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            vec3 neighbor = read_rgb(p + ivec2(dx, dy));
+            vec2 chroma_delta = opponents(neighbor) - center_chroma;
+            float y_diff = abs(dot(neighbor, luma_weights) - center_y);
+            float chroma_diff = max(abs(chroma_delta.x), abs(chroma_delta.y));
+            float luma_gate = 1.0 - smoothstep(0.25 * y_range, y_range, y_diff);
+            float chroma_gate = 1.0 - smoothstep(0.5 * chroma_range, chroma_range, chroma_diff);
+            float w = (dx == 0 || dy == 0 ? 2.0 : 1.0) * luma_gate * chroma_gate;
+            correction += w * chroma_delta;
+            weight += w;
+        }
+    }
+    return with_chroma_delta(center, correction / weight);
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) +
+             gl_GlobalInvocationID.x;
+    uvec2 p = uvec2(i % meta.width, meta.first + i / meta.width);
+    if (p.y >= meta.last) return;
+    vec3 rgb = denoise(ivec2(p));
+
+    if ((meta.flip & 1u) != 0u) p.x = meta.width - 1u - p.x;
+    if ((meta.flip & 2u) != 0u) p.y = meta.height - 1u - p.y;
+    if ((meta.flip & 4u) != 0u) p = p.yx;
+    uint target = 3u * (p.y * meta.output_width + p.x);
+    output_data.pixels[target] = rgb.r;
+    output_data.pixels[target + 1u] = rgb.g;
+    output_data.pixels[target + 2u] = rgb.b;
+}

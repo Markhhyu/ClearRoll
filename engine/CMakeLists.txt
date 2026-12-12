@@ -234,7 +234,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             spk_pyr_down_h spk_pyr_down_v spk_pyr_up_acc
             spk_scene_curve spk_bayer_demosaic spk_bayer_highlights spk_bayer_highlights_guided
             spk_bayer_guide_seed spk_bayer_guide_reduce spk_bayer_guide_init spk_bayer_guide_relax
-            spk_bayer_rcd_direction spk_bayer_rcd_green spk_bayer_rcd_opposite spk_bayer_rcd_finish
+            spk_bayer_rcd_direction spk_bayer_rcd_green spk_bayer_rcd_opposite
+            spk_bayer_rcd_finish spk_bayer_rcd_rgb_strip spk_bayer_chroma_denoise
             spk_upsample_expose spk_log_curves spk_print_expose_develop
             spk_di_fused spk_xyz_to_rgb_cam16 spk_edr_cctf spk_cctf_decode_matmul3
             spk_scanner_backend spk_retouch_blend
@@ -261,7 +262,7 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
             elseif(kernel MATCHES "^spk_bayer_guide_(seed|reduce|init|relax)$")
                 set(shader_name "spk_bayer_guide")
                 list(APPEND shader_flags -DGUIDE_${CMAKE_MATCH_1})
-            elseif(kernel MATCHES "^spk_bayer_rcd_(direction|green|opposite|finish)$")
+            elseif(kernel MATCHES "^spk_bayer_rcd_(direction|green|opposite|finish|rgb_strip)$")
                 set(shader_name "spk_bayer_rcd")
                 list(APPEND shader_flags -DRCD_${CMAKE_MATCH_1})
             elseif(kernel MATCHES "_image(_linear)?$")

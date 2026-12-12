@@ -159,6 +159,7 @@ struct BayerInput {
     bool headroom = false;
     bool half_size = false;
     ProcessVersion process_version = ProcessVersion::Encoded;
+    bool clean_chroma = false;
 };
 spk_session* open_bayer(spk_engine* engine, const BayerInput& input,
                         const uint32_t* clipped, uint32_t clipped_words,
