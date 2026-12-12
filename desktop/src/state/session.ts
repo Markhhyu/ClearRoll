@@ -860,7 +860,7 @@ interface LinearViewportRequest {
 }
 
 type DrawLinearGrade = (adjustments: Adjustments, inputAt: number) => boolean;
-type ReadHighlights = () => Promise<{ peakLinear: number; aboveWhite: number; allAboveWhite: number }>;
+type ReadHighlights = () => Promise<{ peakLinear: number; aboveWhite: number; allAboveWhite: number; pixels: number }>;
 let linearViewport: {
   request: LinearViewportRequest;
   draw: DrawLinearGrade;
@@ -940,12 +940,12 @@ export function registerLinearViewport(request: LinearViewportRequest, draw: Dra
   return () => { if (linearViewport === entry) linearViewport = undefined; };
 }
 
-/** Explicit verification only. Never read pixels during a slider gesture. */
+/** Explicit menu or verification request only. Never sample during a slider gesture. */
 export async function measureLinearHighlights() {
   const entry = linearViewport;
-  if (!entry?.highlights || !entry.request.current() || linearGesture) throw new Error('No settled HDR preview');
+  if (!entry?.highlights || !get().hdrPreviewActive || !entry.request.current() || linearGesture) throw new Error('No settled HDR preview');
   const result = await entry.highlights();
-  if (entry !== linearViewport || !entry.request.current() || linearGesture) throw new Error('HDR preview changed');
+  if (entry !== linearViewport || !get().hdrPreviewActive || !entry.request.current() || linearGesture) throw new Error('HDR preview changed');
   return result;
 }
 

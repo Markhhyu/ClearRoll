@@ -3,10 +3,11 @@
 // before/after · [zoom %] · zoom out · zoom in · ◨
 // Selection is orange, not grey (Capture One's convention).
 
+import { useState } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { BeforeAfter, Crop, Cursor, Export, Import, SidebarLeft, SidebarRight, ZoomIn, ZoomOut } from '../controls/icons';
 import { t } from '../i18n';
-import { canMakePair, makePair, currentFitZoom, hdrPreviewStatus, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setSoftProof, setTool, solveNow, toggleClippingWarnings, toggleCompare, toggleSoftProof, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
+import { canMakePair, makePair, currentFitZoom, hdrPreviewStatus, measureLinearHighlights, openFolder, pairComplete, relinkPacks, reloadExternalEdits, setOriginal, setPages, setSoftProof, setTool, solveNow, toggleClippingWarnings, toggleCompare, toggleSoftProof, useSession, zoomStep, zoomTo, zoomToFit } from '../state/session';
 import { forgetRecentFolders, settingsStore, useSettings } from '../state/settings';
 import { openDialog } from './actions';
 import { baseName } from '../platform';
@@ -19,11 +20,49 @@ import { EXPORT_SPACES } from '../export/recipes';
 import { useHistogram } from '../canvas/output';
 import { histogramStats } from '../canvas/histogram-core';
 
+type MeterReading = Awaited<ReturnType<typeof measureLinearHighlights>>;
+
+function HdrMeter() {
+  const [reading, setReading] = useState<MeterReading | 'busy' | 'failed' | null>(null);
+  const measure = () => {
+    setReading('busy');
+    void measureLinearHighlights().then(setReading, () => setReading('failed'));
+  };
+  return <>
+    <DropdownMenu.Item className="menu-item" data-testid="hdr-measure" disabled={reading === 'busy'}
+      onSelect={(event) => { event.preventDefault(); measure(); }}>
+      {t('topBar.hdrMeasure')}
+    </DropdownMenu.Item>
+    <div role="status" aria-live="polite" aria-atomic="true">
+      {reading === 'busy' && <div className="menu-label">{t('topBar.hdrMeasuring')}</div>}
+      {reading === 'failed' && <div className="menu-label">{t('topBar.hdrMeasureFailed')}</div>}
+      {reading && typeof reading === 'object' && (
+        <div className="menu-label hdr-reading" data-testid="hdr-reading">
+          <div>{t('topBar.hdrPeak')} <strong>{reading.peakLinear.toFixed(2)}×</strong></div>
+          <div>{t('topBar.hdrAboveWhite')} <strong>{highlightShare(reading)}</strong></div>
+          <div>{t('topBar.hdrThreshold')}</div>
+        </div>
+      )}
+    </div>
+  </>;
+}
+
+function highlightShare({ aboveWhite, pixels }: MeterReading) {
+  const percent = 100 * aboveWhite / pixels;
+  if (percent > 0 && percent < 0.01) return '<0.01%';
+  if (percent < 100 && percent > 99.99) return '>99.99%';
+  return percent.toFixed(2) + '%';
+}
+
 function HdrStatus({ requested }: { requested: boolean }) {
   const status = useSession(hdrPreviewStatus);
-  return <DropdownMenu.Label id="preview-hdr-status" className="menu-label">
-    {requested ? t(`topBar.hdr${status}`) : t('topBar.hdrDisabled')}
-  </DropdownMenu.Label>;
+  const frame = useSession((s) => s.imageVersion);
+  return <>
+    <DropdownMenu.Label id="preview-hdr-status" className="menu-label">
+      {requested ? t(`topBar.hdr${status}`) : t('topBar.hdrDisabled')}
+    </DropdownMenu.Label>
+    {requested && status === 'Active' && <HdrMeter key={frame} />}
+  </>;
 }
 
 export function TopBar() {

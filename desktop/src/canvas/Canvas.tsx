@@ -47,7 +47,7 @@ import {
 import { draggedPlacement, pairAspect, pairRects, PAIR_SIDES, PLACEMENT_DEFAULT, zoomedPlacement, type PairPlacement, type PairRect, type PairSide } from '@shared/pair';
 import { createCanvasRenderer, type CanvasRenderer } from './renderer';
 import type { DrawState } from './glRenderer';
-import { draftHighlights, type LinearPreview } from './linearPreview';
+import type { LinearPreview } from './linearPreview';
 import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
 import { dodgeBurnCanvasVisible, patchMaskLayer, resolveCanvasMasks } from '../state/masks';
 import { useFramePaperStyle } from '../state/borders';
@@ -600,7 +600,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         }, async () => ({
           width: prepared.texture.width, height: prepared.texture.height, format: 'rgba16',
           colorSpace: prepared.display, data: await prepared.readPixels(),
-        }), prepared.extended ? async () => draftHighlights(await prepared.readPixels()) : undefined);
+        }), prepared.extended ? () => prepared.measureHighlights() : undefined);
       }).catch((error: unknown) => {
         if (current()) platform().log('warn', `Linear preview unavailable: ${String(error)}`);
       });

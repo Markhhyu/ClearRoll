@@ -1,6 +1,6 @@
 /// <reference lib="es2025.float16" />
 import { expect, test } from '@playwright/test';
-import type { GpuCanvasContextLike } from '../../src/canvas/webgpuTypes';
+import type { GpuCanvasContextLike, GpuNavigatorLike } from '../../src/canvas/webgpuTypes';
 
 test('Lights Out cycles without moving zoom focus or changing the frame', async ({ page }) => {
   await page.goto('/?open=');
@@ -175,4 +175,44 @@ gpuTest('WebGPU J warnings follow the packed HDR ceiling and keep SDR endpoints'
   expect(sdr[7]).toEqual(red);
   expect(sdr[4]).toEqual(blue);
   expect(sdr[3]).not.toEqual(red);
+});
+
+gpuTest('HDR meter matches the CPU reference across partial workgroups', async ({ page }) => {
+  await page.goto('/');
+  const results = await page.evaluate(async () => {
+    const load = (path: string) => import(path);
+    const { readHdrHighlights } = await load('/src/canvas/hdrHighlights.ts');
+    const { draftHighlights } = await load('/src/canvas/linearPreview.ts');
+    const { GPU_TEXTURE_USAGE } = await load('/src/canvas/webgpuTypes.ts');
+    const adapter = await (navigator.gpu as GpuNavigatorLike).requestAdapter();
+    if (!adapter) throw new Error('Missing software adapter');
+    const device = await adapter.requestDevice();
+    const size = { width: 35, height: 17, depthOrArrayLayers: 1 };
+    const texture = device.createTexture({
+      size, format: 'rgba16uint', usage: GPU_TEXTURE_USAGE.COPY_DST | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
+    });
+    const codes = new Uint16Array(size.width * size.height * 4);
+    for (let i = 3; i < codes.length; i += 4) codes[i] = 65535;
+    const sample = async () => {
+      device.queue.writeTexture({ texture }, codes, { bytesPerRow: size.width * 8 }, size);
+      const expected = draftHighlights(new Uint8Array(codes.buffer));
+      return { expected, measured: await readHdrHighlights(device, texture) };
+    };
+    try {
+      const black = await sample();
+      const edge = Math.floor((1.055 * 1.01 ** (1 / 2.4) - 0.055) * 65535 / 2);
+      codes.set([edge, edge, edge, 65535, edge + 1, 0, 0, 65535]);
+      codes.set([edge + 1, 59794, edge + 1, 65535], codes.length - 4);
+      const mixed = await sample();
+      codes.fill(40000);
+      return [black, mixed, await sample()];
+    } finally {
+      texture.destroy();
+      device.destroy();
+    }
+  });
+  for (const { expected, measured } of results) {
+    expect(measured).toEqual({ ...expected, pixels: 595 });
+  }
+  expect(results[1]!.measured).toMatchObject({ aboveWhite: 2, allAboveWhite: 1 });
 });

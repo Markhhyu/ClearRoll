@@ -1224,6 +1224,20 @@ input {
   font-size: var(--fs-small);
 }
 
+.hdr-reading {
+  border-top: 1px solid var(--rule);
+  margin-top: 4px;
+  padding-top: 6px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.hdr-reading > div:not(:last-child) {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--text);
+}
+
 /* stock lists */
 .stock-picker {
   display: flex;
