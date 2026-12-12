@@ -55,6 +55,31 @@ Json fixture(const Printer& p, const Colour& colour, const SpectralConstants& se
     return input;
 }
 
+void verify_color_difference() {
+    // Reference values from parity_metal_vulkan.py, feeding floating sRGB
+    // scaled by 65535 to srgb_u16_to_lab without integer rounding.
+    struct Pair { Triple a, b; double expected; };
+    constexpr Pair pairs[] = {
+        {{0, 0, 0}, {0, 0, 0}, 0},
+        {{0, 0, 0}, {1, 1, 1}, 100.000003866669},
+        {{1, 0, 0}, {0, 1, 0}, 86.608237453537},
+        {{0, 0, 1}, {.3, .05, .7}, 8.785280620443},
+        {{1, .2, .3}, {1, .15, .24}, 3.056210368216},
+        {{.04, .03, .01}, {.02, .05, .03}, 3.932900970049},
+        {{.8, .8, .8}, {.9, .9, .9}, 5.872657467970},
+        {{.45, .32, .27}, {.47, .32, .27}, 1.787377879566},
+        {{.123456, .23456, .34567}, {.123457, .23456, .34567}, .000065726879}
+    };
+    for (const auto& [a, b, expected] : pairs)
+        require(std::abs(delta_e00(a, b) - expected) < 1e-9 &&
+                std::abs(delta_e00(b, a) - expected) < 1e-9, "CIEDE2000 reference mismatch");
+    DeltaEGroup identical;
+    identical.add(0, 3);
+    identical.add(0, 5);
+    require(identical.report().at("worst_patch").as_double() == 3,
+            "tied differences must identify the first matching patch");
+}
+
 void verify_pairs(gpu::Gpu& gpu, const Printer& p, const Colour& colour, Json input) {
     auto check = [&](double gray, double skin) {
         const auto report = compare(gpu, p, colour, input);
@@ -248,6 +273,7 @@ int main(int argc, char** argv) try {
     const std::string mode = argv[2];
     const std::array<std::string, 3> stocks{"kodak_portra_400", "kodak_gold_200", "fujifilm_c200"};
     const std::string paper = "kodak_portra_endura";
+    if (mode == "--synthetic") verify_color_difference();
     if (mode == "--synthetic" || mode == "--example") {
         for (const auto& stock : stocks) {
             Printer p(res, colour, blob, stock, paper);
