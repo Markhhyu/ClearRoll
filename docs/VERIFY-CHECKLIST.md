@@ -194,11 +194,11 @@ node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo
 
 实验构建中，打开显影工具栏的预览色域菜单，勾选或取消「HDR 高光预览（实验）」。初次使用实验版时默认勾选，后续保留本机选择。普通构建隐藏该选项并沿用原预览流程。切换不会改动 Windows 的 HDR 设置、照片配方、预览色域或导出目标。
 
-菜单勾选表示偏好。只有实际提交扩展预览时，工具栏才显示 `HDR · sRGB` 或 `HDR · Display P3`。关闭开关、进入打样、查看原图或等待线性预览时，工具栏显示原来的色域标签。若始终没有出现 HDR 标记，请确认系统开启 HDR、WebGPU 支持扩展模式、使用 PV2 且处于适应窗口视图。
+菜单勾选表示偏好。只有实际提交扩展预览时，工具栏才显示 `HDR · sRGB` 或 `HDR · Display P3`。关闭开关、进入打样、查看原图或等待线性预览时，工具栏显示原来的色域标签。此时重新打开色域菜单，勾选项下方会提示当前原因。先退出软打样、原图对比、裁剪或修复等互斥视图，再检查是否处于 PV2 和适合窗口模式。屏幕未报告 HDR 输出和 WebGPU 画布无法使用扩展模式时，菜单会分别提示检查系统显示设置或画布输出。
 
-两分钟真机核对。在 HDR 测试版中打开一张有中性高光的 RAW，将曝光拖至约 +2 EV。关掉再打开菜单里的 HDR 选项，检查标记消失、恢复，曝光和色域选择保持不变。进入打样再退出，检查标记再次恢复。关闭 HDR 后重新打开应用，菜单应保留上次选择。
+两分钟真机核对。在 HDR 测试版中打开一张有中性高光的 RAW，将曝光拖至约 +2 EV。关掉再打开菜单里的 HDR 选项，检查标记消失、恢复，曝光和色域选择保持不变。进入软打样，确认菜单提示「请关闭软打样」。退出后放大到 100%，确认提示变为「请切换到适合窗口」。回到适合窗口后应恢复 HDR 标记，期间偏好始终保持勾选。关闭 HDR 后重新打开应用，菜单应保留上次选择。
 
-- `node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo` 会依次点击 `preview-gamut`、`preview-hdr` 和 `soft-proof-toggle`，对比切换前后的预览峰值及完整编辑配方。查看报告中的 `toggle.restoredPeak`、`proofReturned` 和 `recipeUnchanged`。
+- `node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo` 会依次点击 `preview-gamut`、`preview-hdr` 和 `soft-proof-toggle`，对比切换前后的预览峰值及完整编辑配方。随后切换到 100% 再回到适合窗口。检查报告中 `toggle` 下的 `restoredPeak`、`proofStatus`、`restoredStatus`、`zoomStatus` 和 `recipeUnchanged`。
 - 通过测试桥读取 `getState().settings.hdrPreview` 查看本机选择，读取 `getState().hdrPreviewActive` 查看当前实际显示状态。普通构建也可保留偏好，实际显示状态始终为假。
 - 在 `desktop` 中分别以 `VITE_CLEARROLL_HDR_PREVIEW=0` 和 `1` 启动独立的 Playwright 开发服务器，复跑 `tests/e2e/preview-controls.spec.ts` 与 `tests/e2e/toolbar-feedback.spec.ts`。模拟宿主仅验证控件、偏好与布局，实际高光需在真机测量。
 

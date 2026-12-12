@@ -23,10 +23,16 @@ async function verifyHdrSwitch(page, timeout, peak) {
         && globalThis.document.querySelector('[data-testid="preview-gamut"]')?.textContent.includes('HDR') === active;
     }, { active, requested }, { timeout });
   };
+  const readStatus = async (pattern) => {
+    const status = await page.locator('#preview-hdr-status').innerText({ timeout });
+    if (!pattern.test(status)) throw new Error(`Unexpected HDR status: ${status}`);
+    return status;
+  };
   const toggle = async (checked) => {
     await button.click();
     const item = page.getByTestId('preview-hdr');
     if (await item.getAttribute('aria-checked') !== String(checked)) throw new Error('Wrong HDR preference');
+    await readStatus(checked ? /HDR active|HDR 已生效/i : /HDR is off|HDR 已关闭/i);
     await item.click();
     await waitForDisplay(!checked, !checked);
   };
@@ -42,10 +48,26 @@ async function verifyHdrSwitch(page, timeout, peak) {
   await proof.click();
   await waitForDisplay(false, true);
   await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getState().softProof.stats !== null, null, { timeout });
+  await button.click();
+  const proofStatus = await readStatus(/soft proof|软打样/i);
+  await page.keyboard.press('Escape');
   await proof.click();
   await waitForDisplay(true, true);
-  if (await snapshot() !== recipe) throw new Error('Preview or proof switch changed the recipe');
-  return { restoredPeak: restored.peakLinear, proofReturned: true, recipeUnchanged: true };
+  await button.click();
+  const restoredStatus = await readStatus(/HDR active|HDR 已生效/i);
+  await page.keyboard.press('Escape');
+  const zoom = page.getByTestId('zoom-pill');
+  await zoom.click();
+  await page.getByRole('menuitem', { name: '100 %', exact: true }).click();
+  await waitForDisplay(false, true);
+  await button.click();
+  const zoomStatus = await readStatus(/choose fit|适合窗口/i);
+  await page.keyboard.press('Escape');
+  await zoom.click();
+  await page.getByRole('menuitem', { name: /fit|适合窗口/i }).click();
+  await waitForDisplay(true, true);
+  if (await snapshot() !== recipe) throw new Error('Preview, proof or zoom switch changed the recipe');
+  return { restoredPeak: restored.peakLinear, proofReturned: true, proofStatus, restoredStatus, zoomStatus, recipeUnchanged: true };
 }
 
 async function confirmHdrView(page, timeout, before) {

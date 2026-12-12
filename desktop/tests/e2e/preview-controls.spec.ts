@@ -47,6 +47,15 @@ test('HDR switch is build-gated and its preference survives reopening the editor
   const hdr = page.getByTestId('preview-hdr');
   if (process.env.VITE_CLEARROLL_HDR_PREVIEW === '1') {
     await expect(hdr).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+    await page.getByTestId('soft-proof-toggle').click();
+    await page.getByTestId('preview-gamut').click();
+    await expect(hdr).toHaveAccessibleDescription(/soft proof|软打样/i);
+    await expect(hdr).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+    await page.getByTestId('soft-proof-toggle').click();
+    await page.getByTestId('preview-gamut').click();
+    await expect(hdr).not.toHaveAccessibleDescription(/soft proof|软打样/i);
     await hdr.click();
     await expect(page.getByTestId('preview-gamut')).not.toContainText('HDR');
     expect((await viewState(page)).sidecar).toEqual(before.sidecar);
@@ -56,6 +65,7 @@ test('HDR switch is build-gated and its preference survives reopening the editor
     await page.getByTestId('preview-gamut').click();
     const afterReload = await viewState(page);
     await expect(hdr).toHaveAttribute('aria-checked', 'false');
+    await expect(hdr).toHaveAccessibleDescription(/HDR is off|HDR 已关闭/);
     await hdr.click();
     expect((await viewState(page)).sidecar).toEqual(afterReload.sidecar);
     await page.getByTestId('preview-gamut').click();

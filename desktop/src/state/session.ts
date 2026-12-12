@@ -713,6 +713,10 @@ export function noteTextureLimit(maxTextureSize: number) {
   if (originalVisible(get())) void refreshOriginal();
 }
 
+export function noteHdrOutput(hdrOutput: ViewSliceState['hdrOutput']) {
+  if (get().hdrOutput !== hdrOutput) set({ hdrOutput });
+}
+
 export function noteHdrPreview(active: boolean) {
   if (get().hdrPreviewActive !== active) set({ hdrPreviewActive: active });
 }
@@ -867,12 +871,36 @@ let linearGesture: typeof linearViewport;
 type LinearDraftSample = { session: string; options: RenderViewOptions; image: Promise<HostImage> };
 let sampleOnLinearCommit: ((sample: LinearDraftSample) => void) | undefined;
 
+// Use the same eligibility checks for the preview and its menu explanation.
+function linearViewportBlocker(s: SessionState) {
+  if (s.softProof.enabled) return 'Proof';
+  if (s.showingOriginal || s.comparing) return 'Original';
+  if (s.tool === 'crop') return 'Crop';
+  if (s.retouchActive) return 'Retouch';
+  if (s.pair) return 'Pair';
+  if (s.batchExporting || s.exportOpen) return 'Export';
+  if (!s.view.fit) return 'Fit';
+  if (s.redecoding || !s.engineSession) return 'Waiting';
+  const versions = hostProcessVersions(s);
+  if (hasUnsupportedProcessVersion(s.sidecar, versions)) return 'Unsupported';
+  if (renderProcessVersion(s.sidecar, versions) !== LINEAR_PROCESS_VERSION) return 'Process';
+  const methods = s.hello?.methods;
+  if (!methods?.includes('render_linear_print') || !methods.includes('prepare_linear_view')) return 'Unsupported';
+  return null;
+}
+
 function linearViewportEligible(s: SessionState): boolean {
-  return !!s.engineSession && !!frameImages.print && !s.pair && !s.redecoding && !s.batchExporting &&
-    !s.exportOpen && !s.softProof.enabled && !s.showingOriginal && !s.comparing &&
-    s.view.fit && s.tool !== 'crop' && !s.retouchActive &&
-    renderProcessVersion(s.sidecar, hostProcessVersions(s)) === 2 &&
-    !!s.hello?.methods?.includes('render_linear_print') && !!s.hello.methods.includes('prepare_linear_view');
+  return !!frameImages.print && !linearViewportBlocker(s);
+}
+
+export function hdrPreviewStatus(s: SessionState) {
+  if (s.hdrPreviewActive) return 'Active';
+  if (!s.selection) return 'NoPhoto';
+  const blocker = linearViewportBlocker(s);
+  if (blocker) return blocker;
+  if (s.hdrOutput === 'sdr') return 'Display';
+  if (s.hdrOutput === 'standardCanvas') return 'Canvas';
+  return 'Waiting';
 }
 
 export function linearViewportRequest(): LinearViewportRequest | null {
