@@ -223,6 +223,10 @@ constexpr KernelSpec kKernels[] = {
     {"spk_cctf_decode_matmul3", 4, kWorkgroup},
     // P2-2: GPU Bayer demosaic + white balance + matrix.
     {"spk_bayer_demosaic", 4, kWorkgroup},
+    {"spk_bayer_rcd_direction", 4, kWorkgroup},
+    {"spk_bayer_rcd_green", 5, kWorkgroup},
+    {"spk_bayer_rcd_opposite", 6, kWorkgroup},
+    {"spk_bayer_rcd_finish", 7, kWorkgroup},
     // Phase 1 Lab Scanner Backend (modeled Noritsu HS-1800 / Frontier SP-3000).
     {"spk_scanner_backend", 6, kWorkgroup},
     // Phase 1B: non-destructive pre-film retouch patch blend.

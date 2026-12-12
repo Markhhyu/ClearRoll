@@ -147,6 +147,18 @@ node desktop/scripts/live-verify.mjs --suite layer2-spike --exe $appExe --layer2
 PV2 的桌面入口位于「胶片」的更多菜单。用 `node desktop/scripts/live-verify.mjs --suite pv2 --exe <应用程序> --photo <RAW>` 检查切换后的原生画面、落盘的 `processVersion: 2` 和 TIFF16 文件。用 `python engine/tests/host_pv2.py --host <宿主> --resources <资源目录> --photo <RAW> --vulkan-api 1.0 --long-edge 4096` 校验相同目标和尺寸的预览、打样与导出，再切到 Vulkan 1.2 重跑。`--long-edge 0` 检查原尺寸交付，`--subject-mask` 加测主体蒙版。
 - 2D LUT 通过纹理取样保留原 Mitchell–Netravali 权重。3D Minilab 会按设备采样精度和 LUT 相邻值的变化量评估线性过滤，精度不足时仍从纹理取值并用原三线性权重计算。
 
+### WP-3H Bayer RAW 去马赛克
+
+运行 `ctest --test-dir build/windows -R "bayer_(demosaic|rcd)" --output-on-failure`。
+合成 Bayer 用例核对已采样通道、超白值、分条接缝与八种方向。宿主用例覆盖同一会话切换
+处理版本、TIFF16 导出和独立软打样，并验证切回版本 1 时源图与预览逐字节一致。
+
+在改动前的宿主上用 `engine/tests/host_bayer_rcd.py --host <旧宿主> --resources <旧资源> --photo <RAW> --record-baseline <路径>` 记录
+像素摘要。候选宿主用 `--compare-baseline <路径>` 替换最后一个参数。
+分别设置 `SPEKTRAFILM_VULKAN_API=1.0` 和 `SPEKTRAFILM_VULKAN_API=1.2` 运行。
+自定义白平衡的用例需要 LibRaw 支持该相机的转换矩阵。桌面验收沿用上面的 `--suite pv2`，
+打开同一张 RAW，切换处理版本后检查画布并导出 16 位 PNG。
+
 ### WP-3C 蒙版叠加（`O`）
 
 `mask_preview` 是只读视图调用：给定会话与单个蒙版，返回 `width * height` 字节的 UNORM8 覆盖率，不含任何调色。引擎侧用例 `spk_host_local_adjust` 校验覆盖率与调色权重同源（径向中心 255 / 角落 0、线性两端饱和、笔刷笔画内外、主体蒙版中心和四角、invert 为互补、换分辨率后平台区一致），并断言改变 `exposure` 不改变一个字节。

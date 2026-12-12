@@ -131,7 +131,7 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 | `WP-3E` | P3 | `[ ] 待开工` | 放大机物理级局部加光/减淡（`OpticalDodgeBurnNode`） | — | — | — |
 | `WP-3F` | P3 | `[x] 开发与自动化验收完成` | 图库 EXIF 索引 + 秒开 Loupe + 对比/参考视图 + 可选 XMP + 按需大库懒加载 | [#147](https://github.com/Markhhyu/ClearRoll/pull/147)–[#153](https://github.com/Markhhyu/ClearRoll/pull/153) | 2026-12-11 | 镜头＋ISO 查询最慢 3.7 ms，33 MP RAW 通过全套原生图库与原片保护；1 万条冷库回归只处理 4 项视区请求，Windows 5 万条缓存首屏 2.05–2.08 s |
 | `WP-3G` | P3 | `[x] 已完成` | Mitchell/Lanczos3 缩图 + Mipmap + 16-bit PNG / AVIF / WebP / JXL / EXR | `feat/png16-export`、`feat/wp-3g-resampling`、`feat/wp-3g-canvas-mipmaps`、`feat/wp-3g-webp-export`、`feat/wp-3g-avif-export`、`feat/wp-3g-jxl-export`、`feat/wp-3g-exr-export` | 2026-12-11 | 缩放和画布 Mipmap 已验收，4× 缩小相位差 127→0，五种新格式的魔数、位深、ICC、EXIF 与像素回读通过，Windows CTest 94/94、前端 975 项、真实 Rust CLI/MCP 冒烟和 JPEG Q96–100 回归通过 |
-| `WP-3H` | P3 | `[ ] 待开工` | GPU RCD 去马赛克 + Guided-Laplacian 高光恢复 + 轻量色度降噪 + 传统修复画笔 | — | — | — |
+| `WP-3H` | P3 | `[~] 进行中` | GPU RCD 去马赛克 + Guided-Laplacian 高光恢复 + 轻量色度降噪 + 传统修复画笔 | `feat/wp-3h-rcd-demosaic` | 2026-12-12 | GPU RCD 子项通过本机验收。33 MP RAW 在 Vulkan 1.0 和 1.2 的 PV1 源图与预览摘要和改动前一致。高光恢复、色度降噪与去紫边、传统仿制与修复待开发 |
 | `WP-3I` | P3 | `[ ] 待开工` | DNG 双光源 / Adobe `.dcp` 输入 + 无反内嵌镜头 Opcode + 手动选镜 | — | — | — |
 | `WP-3J` | P3 | `[ ] 待开工` | 消费 L1 LUT 包 + 真 HDR 评估 + 物理级真底片翻拍反转 Spike | — | — | — |
 
@@ -481,6 +481,8 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 `WP-3G` 的 JPEG XL 已验收。ProPhoto RGB 的 4688×7028 RAW 文件独立回读 197,683,584 字节 RGB16，与 TIFF16 逐字节一致，打样一致并保留 Sony A7 IV EXIF。原生测试覆盖五种 ICC、EXIF 盒和透明像素。MinGW GCC 沿用 SSE4.2，解决 AVX2 栈对齐崩溃。Windows CTest 94/94、前端 974 项和真实 Rust CLI/MCP 冒烟通过。
 
 `WP-3G` 的 OpenEXR 已验收。原生导出将调色和目标色域转换后的线性 RGB32F 直接写入 ZIP 压缩的浮点通道，保留色度坐标、线性 ICC 和 EXIF。自动测试对负值和超白浮点像素逐样本核对，覆盖五种目标色域以及桌面打样和旧版写入入口。旋转后的 33 MP RAW 经独立解码，抽查 978,632 个通道与 TIFF16 的最大显示色码偏差为 1，缩小打样最大偏差为 1 个 8 位码值。EXR 导出关闭即时相框和水印。
+
+`WP-3H` 的 GPU RCD 已通过本机验收。全尺寸 Bayer RAW 在处理版本 2 下使用 RCD，版本 1 保留 Malvar，两版的半幅预览沿用 2×2 阶段。合成 Bayer 用例覆盖八种方向、超白值及分条边界。7028×4688 的 Sony A7 IV RAW 在 Vulkan 1.0、1.2 上通过 1400 像素长边解码图和 1024 像素长边 RGBA16 预览的改动前 SHA-256 对照，也通过切换版本、白平衡、打样及 TIFF16 像素比对。Windows 真机通过版本选择、TIFF16 与 PNG16 导出。RTX 4070 Laptop GPU 在同一已预热会话交错重解码四轮，Malvar 与 RCD 的宿主阶段中位数分别为 13.3 ms 和 30.7 ms，采样前 GPU 利用率为 0%。本次实片为一张逆光 RAW，其余难片覆盖随后续子项扩展。
 
 ---
 

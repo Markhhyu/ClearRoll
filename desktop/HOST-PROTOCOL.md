@@ -273,6 +273,12 @@ to the version selected on open. An explicit recipe selects a version for
 its own render or export. Open and rendered-view replies report the version
 as `process_version`.
 
+Version 2 uses GPU Ratio Corrected Demosaicing (RCD) for supported full-size
+Bayer RAWs. Version 1 retains the Malvar demosaic, and both versions keep the
+2×2 half-size RAW preview. A render or redecode can switch a resident Bayer
+source without reopening LibRaw. A proof or export with a different version
+uses a private decoded source so the editor keeps its current pixels.
+
 Version 2 uses a floating-point linear ProPhoto print with local and global
 grading before the target colour transform. Its host workflow supports
 single-image film and No Film recipes. Paired half-frames and Digital
