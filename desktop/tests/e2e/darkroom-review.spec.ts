@@ -90,11 +90,13 @@ test('clipping warnings change the presented canvas and stay out of typing', asy
   await expect(page.getByTestId('editor')).toHaveAttribute('data-review-lights', 'on');
 });
 
-// The layout suite normally runs with WebGPU disabled by Chromium's
-// software adapter policy. Opt in only for this local shader fixture.
+// ANGLE's SwiftShader setting covers WebGL only. Request Dawn's software
+// adapter explicitly for this fixture on headless runners without a GPU.
 const gpuTest = test.extend({
   launchOptions: async ({ launchOptions }, provide) => {
-    await provide({ ...launchOptions, args: [...(launchOptions.args ?? []), '--enable-unsafe-webgpu'] });
+    const args = [...(launchOptions.args ?? []), '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'];
+    if (process.platform === 'linux') args.push('--enable-features=Vulkan', '--use-vulkan=swiftshader', '--disable-vulkan-surface');
+    await provide({ ...launchOptions, args });
   },
 });
 
