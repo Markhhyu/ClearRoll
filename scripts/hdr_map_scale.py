@@ -146,7 +146,7 @@ def verify_pair(folder, path, size):
         assert bytes(layer[0] for layer in pair.layer) == b"RGB"
 
 
-def measure(app, folder, plane, codes, divisor):
+def measure(app, folder, plane, codes, divisor, *, quality=95):
     from PIL import Image
 
     def run(*args):
@@ -154,7 +154,7 @@ def measure(app, folder, plane, codes, divisor):
 
     with Image.fromarray(shrink(codes, divisor)) as image:
         size = image.size
-        image.save(folder / "gain.jpg", quality=95, keep_rgb=True, subsampling=0)
+        image.save(folder / "gain.jpg", quality=quality, keep_rgb=True, subsampling=0)
     pair = folder / "pair.jpg"
     run("-m", "0", "-i", "base.jpg", "-g", "gain.jpg", "-f", "map.cfg", "-c", "0", "-z", pair.name)
     verify_pair(folder, pair, size)
