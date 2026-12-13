@@ -30,6 +30,13 @@ through the engine Fit. Decode changes use the same LibRaw/Lensfun path, and
 exports use the same immutable snapshot, ProPhoto/GPU processing and native
 encoders as the window. JPEG previews are sRGB; actual export follows its recipe.
 
+For single photographs, preview, analysis, comparison and export apply the
+saved pre-film retouch stack in order. Clone and heal keep their sampled source
+coordinates. As in the desktop, a sampled stroke with an invalid donor is
+skipped. The native agent resolves active inpainting packs for the current
+operation. If required inpainting is unavailable the render fails before
+writing an output. Half-frame pairs do not use single-photo retouch stacks.
+
 The native CLI and MCP use the Look LUT selected in the desktop for PV2
 previews, pixel analysis, comparisons and ordinary exports. Inspect
 `adjustments.lookLut` with `get` or `get_edit`. Select the look and strength
@@ -112,6 +119,14 @@ contracts, sidecars, and rendered files in isolated app data. The LUT checks
 use two synthetic packs with the native client and a LUT-capable host. Regenerate
 `agent/native-contract.json` with `node scripts/gen-native-agent-contract.mjs`
 after changing tool descriptors, edit fields or built-in export choices.
+
+Vitest and Cargo both check the saved and wire forms in
+`agent/fixtures/retouch-wire.json`. The parity test compares clone and heal on a synthetic ramp, clears the stack
+on a live MCP session and checks for missing inpainting models. To test native
+pack activation, set `CLEARROLL_ORT_DIR` to the ONNX Runtime directory and run
+`python agent/retouch-model.py --exe <desktop-exe> --host <host-exe> --resources <engine-dir>`
+from `desktop/`. Its synthetic ONNX graph subtracts the brush mask to verify
+dispatch, checksum changes and pack removal. It does not measure image quality.
 
 For acceptance, use `agent/smoke.py --launcher <installed/clearroll-cli.exe>`
 with the installed app, host and resources directories. The launcher discovers

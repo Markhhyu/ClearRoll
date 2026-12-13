@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workspace } from './workspace';
+import retouchFixture from './fixtures/retouch-wire.json';
+import { decodeRetouchOps, wireRetouchOps } from '../src/shared/retouch';
 import { newSidecar, encodeSidecar } from '../src/shared/sidecar';
 import { GEOMETRY_DEFAULT } from '../src/shared/geometry';
 import { StockCatalog } from '../src/shared/stocks';
@@ -53,6 +55,27 @@ beforeEach(() => {
 });
 
 describe('agent saved display mode', () => {
+  it('matches the native agent retouch fixture', () => {
+    expect(wireRetouchOps(decodeRetouchOps(retouchFixture.saved))).toEqual(retouchFixture.wire);
+  });
+
+  it('syncs the sampled brush before rendering, then clears it on the same session', async () => {
+    const w = workspace();
+    saved.retouch = [{
+      id: 'sample', mode: 'clone', source: [0.2, 0.3], seed: 7, enabled: true, feather: 0.1,
+      strokes: [{ points: [[0.6, 0.5]], radius: 0.05 }],
+    }];
+    const ops = saved.retouch;
+    await w.call('preview_image', { path, output: 'D:/out/with.jpg' });
+    delete saved.retouch;
+    await w.call('preview_image', { path, output: 'D:/out/without.jpg' });
+    expect(fake.result.mock.calls.filter(([name]) => ['open', 'retouch_sync', 'render_view', 'export_frame'].includes(name))
+      .map(([name, params]) => name === 'retouch_sync' ? params : name)).toEqual([
+      'open', { session: 'agent', ops }, 'render_view', 'export_frame',
+      { session: 'agent', ops: [] }, 'render_view', 'export_frame',
+    ]);
+  });
+
   it('discovers active pack stocks and saves the selected profile version', async () => {
     const pin = { id: 'org.example.stock', version: '2.0.0' };
     const packed = { id: 'pack_film', name: 'Pack film', stage: 'filming', pack: pin };

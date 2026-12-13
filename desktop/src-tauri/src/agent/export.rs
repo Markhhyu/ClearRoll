@@ -192,12 +192,6 @@ pub(super) fn run(
         }
         request["scene_placement"] = placement;
     }
-    if pair_paths.is_empty() {
-        let retouch = export_effects::retouch(&raw["retouch"]);
-        if !retouch.is_empty() {
-            request["retouch"] = json!(retouch);
-        }
-    }
     request["format"] = json!(format);
     request["color_space"] = recipe["colorSpace"].clone();
     request["long_edge"] = if di {

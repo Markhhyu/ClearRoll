@@ -276,6 +276,11 @@ pub(super) fn prepare(
     if !pair.is_null() {
         request["pair"] = pair;
     } else {
+        // Private export_frame sessions consume the frozen stack directly.
+        let ops = super::retouch::wire(&raw["retouch"]);
+        if !ops.is_empty() {
+            request["retouch"] = Value::Array(ops);
+        }
         let decode = super::wire::decode(&edit["decode"], info["kind"] == "raw");
         if !decode.is_null() {
             request["decode"] = decode;
@@ -318,6 +323,7 @@ pub(super) fn preview(
     request["color_space"] = json!("srgb");
     request["long_edge"] = json!(args["long_edge"].as_u64().unwrap_or(1024));
     request["overwrite"] = json!(false);
+    host.configure_retouch(&request)?;
     host.request("export_frame", request)?;
     Ok(output)
 }
@@ -345,8 +351,16 @@ pub(super) fn with_session<T>(
     request: &Value,
     call: impl FnOnce(&str) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
+    host.configure_retouch(request)?;
     let session = open(host, request)?;
-    let result = call(&session);
+    // Live sessions only apply pre-film brushes via retouch_sync. Keep the
+    // sync inside the cleanup boundary so a failed stroke still closes them.
+    let result = (|| {
+        if let Some(ops) = request.get("retouch") {
+            host.request("retouch_sync", json!({"session":session, "ops":ops}))?;
+        }
+        call(&session)
+    })();
     // Dispose of the session even if the operation fails.
     let closed = host.request("close", json!({"session": session}));
     let result = result?;
@@ -355,6 +369,7 @@ pub(super) fn with_session<T>(
 }
 
 pub(super) fn view(mut request: Value, session: &str, long_edge: u64) -> Value {
+    request.as_object_mut().unwrap().shift_remove("retouch");
     request["session"] = json!(session);
     request["display"] = json!("srgb");
     request["tier"] = json!("preview");
