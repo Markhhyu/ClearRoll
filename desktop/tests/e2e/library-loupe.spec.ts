@@ -42,4 +42,19 @@ test('Loupe reviews the selected original preview and returns to the same librar
   await expect(loupe).toHaveCount(0);
   await expect(cards.nth(1)).toHaveClass(/is-selected/);
   await expect(page.getByTestId('library')).toBeVisible();
+
+  await search.fill(second);
+  await expect(cards).toHaveCount(1);
+  const open = page.getByTestId('library-open-loupe');
+  await open.click();
+  await expect(loupe.getByRole('heading')).toHaveText(second);
+  const close = loupe.getByRole('button', { name: 'Close', exact: true });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  // Radix disables background pointer events. Make the bar hit-testable so a
+  // click cannot pass through it to a visually obscured Close button.
+  await page.addStyleTag({ content: '.module-bar { pointer-events: auto; }' });
+  await close.click({ timeout: 5000 });
+  await expect(loupe).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await expect(cards.first()).toHaveClass(/is-selected/);
 });

@@ -13,7 +13,8 @@ test('compares, surveys and pins a reference without moving originals out of the
   await page.keyboard.press('c');
   const compare = page.getByTestId('library-compare');
   await expect(compare.getByTestId('library-review-caption')).toHaveText(names.slice(0, 2));
-  await page.keyboard.press('Escape');
+  await compare.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(compare).toHaveCount(0);
   await expect(cards.and(page.locator('.is-selected'))).toHaveCount(3);
 
   await page.keyboard.press('n');
