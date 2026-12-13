@@ -92,6 +92,12 @@ The release download above is for Windows x64. Linux users can [build from sourc
 Live editing and export run on the GPU; a 45 MP frame is too large for a CPU path, which is why
 there is none.
 
+### Display cache on disk
+
+On Windows, ClearRoll stores rebuildable previews in `%LOCALAPPDATA%\app.clearroll.desktop\Frames-v1` by default.
+In **Settings → Display cache on disk**, you can see the active folder, move future writes, clear previews or change the 16 GiB default limit. Set it to 0 to disable disk caching.
+ClearRoll checks the active folder against the saved limit at startup, including after migration. Clearing previews leaves originals and edits intact.
+
 ## Your first frame
 
 1. **Open** a RAW or TIFF from the Library. A quick preview can appear while full RAW decoding and rendering finish.

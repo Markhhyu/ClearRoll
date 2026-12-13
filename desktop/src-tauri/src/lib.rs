@@ -660,15 +660,22 @@ pub fn run() {
             let host = HostManager::new(handle.clone());
             let argv: Vec<String> = std::env::args().collect();
             app.manage(Arc::new(catalog_db::CatalogDbPool::default()));
+            let frames = Arc::new(frame_cache::FrameCache::new(
+                cache_dir.join("Frames-v1"),
+                data_dir.join("display-cache.json"),
+            ));
+            let startup_cache = Arc::clone(&frames);
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(err) = startup_cache.trim_to_limit() {
+                    log::warn!("Could not enforce display cache limit at startup: {err}");
+                }
+            });
             app.manage(AppState {
                 host: Arc::clone(&host),
                 pool: pool::HostPool::new(),
                 sidecars: files::SidecarStore { dir: sidecar_dir },
                 launch_paths: Mutex::new(file_args(&argv)),
-                frames: Arc::new(frame_cache::FrameCache::new(
-                    cache_dir.join("Frames-v1"),
-                    data_dir.join("display-cache.json"),
-                )),
+                frames,
                 frame_transport: Arc::new(frame_transport::FrameTransport::new()),
                 cache_fingerprint: Arc::new(Mutex::new(None)),
                 workspace: workspace::Workspace::new(data_dir),
