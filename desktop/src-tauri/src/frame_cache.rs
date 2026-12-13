@@ -120,6 +120,17 @@ impl FrameCache {
         self.directory(&preferences).trim(0)
     }
 
+    /// Apply the saved limit to pre-existing frames after migration. Take the
+    /// same lock as writes so a concurrent folder change cannot trim the old path.
+    pub fn trim_to_limit(&self) -> Result<(), String> {
+        let preferences = self.preferences.lock().map_err(|e| e.to_string())?;
+        let directory = self.directory(&preferences);
+        if !directory.dir.try_exists().map_err(|e| e.to_string())? {
+            return Ok(());
+        }
+        directory.trim(preferences.cap_bytes)
+    }
+
     pub fn store(&self, key: &str, metadata: &Value, payload: &[u8], category: &str) -> Result<bool, String> {
         if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("Invalid cache key".into());
@@ -261,9 +272,10 @@ impl CacheDirectory {
         }Ok(items)
     }
     fn trim(&self,cap:u64)->Result<(),String>{
-        let mut items=self.entries()?;items.sort_by_key(|i|i.2);
+        let mut items=self.entries()?;
         let mut bytes: u64=items.iter().map(|i|i.1).sum();
         if bytes<=cap {return Ok(());}
+        items.sort_by_key(|i|i.2);
         // Camera previews are cheap to keep and expensive to rebuild after a
         // library open; evict rendered print frames first. Only if the camera
         // entries alone exceed the cap do they become eviction candidates.
@@ -381,6 +393,57 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
     }
 
     #[test]
+    fn startup_enforces_migrated_limit_before_any_new_write() {
+        let root = std::env::temp_dir().join(format!(
+            "spk-cache-startup-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)
+        ));
+        let dir = root.join("Frames-v1");
+        let settings = root.join("display-cache.json");
+        let cache = FrameCache::new(dir.clone(), settings.clone());
+        let metadata = json!({"image":{"width":2,"height":2,"format":"rgba8","colorSpace":"sRGB"}});
+        let camera = digest(b"camera");
+        let print = digest(b"print");
+        cache.store(&camera, &metadata, &[1; 16], "camera").unwrap();
+        let limit = cache.status().unwrap()["bytes"].as_u64().unwrap();
+        cache.store(&print, &metadata, &[2; 16], "print").unwrap();
+        fs::write(dir.join("settings.json"), json!({"cap_bytes":limit}).to_string()).unwrap();
+        fs::write(dir.join("original.spfc"), b"keep").unwrap();
+        let reopened = FrameCache::new(dir.clone(), settings.clone());
+        reopened.trim_to_limit().unwrap();
+        assert_eq!(reopened.status().unwrap()["bytes"], limit);
+        assert!(reopened.load(&camera).unwrap().is_some());
+        assert!(reopened.load(&print).unwrap().is_none());
+        assert!(!settings.exists());
+        assert_eq!(fs::read(dir.join("original.spfc")).unwrap(), b"keep");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn startup_respects_disabled_custom_cache_and_leaves_default_alone() {
+        let root = std::env::temp_dir().join(format!(
+            "spk-cache-disabled-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)
+        ));
+        let dir = root.join("Frames-v1");
+        let settings = root.join("display-cache.json");
+        let custom = root.join("external");
+        let managed = custom.join(CUSTOM_SUBDIR);
+        let name = format!("{}.spfc", digest(b"old"));
+        fs::create_dir_all(&managed).unwrap();
+        fs::create_dir(&dir).unwrap();
+        for folder in [&managed, &custom, &dir] {
+            fs::write(folder.join(&name), b"old").unwrap();
+        }
+        fs::write(&settings, json!({"folder":custom,"cap_bytes":0}).to_string()).unwrap();
+        let reopened = FrameCache::new(dir.clone(), settings);
+        reopened.trim_to_limit().unwrap();
+        assert_eq!(reopened.status().unwrap()["entries"], 0);
+        assert!(!managed.join(&name).exists());
+        assert!(custom.join(&name).exists());
+        assert!(dir.join(&name).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn directory_choice_preserves_the_limit_and_can_recover_from_a_missing_drive() {
         let root = std::env::temp_dir().join(format!(
             "spk-cache-location-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)
@@ -416,6 +479,7 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
 
         fs::rename(&custom_folder, root.join("disconnected")).unwrap();
         let reopened = FrameCache::new(default_dir.clone(), settings.clone());
+        reopened.trim_to_limit().unwrap();
         let status = reopened.status().unwrap();
         assert_eq!(status["path"], json!(custom_folder.join(CUSTOM_SUBDIR)));
         assert!(status["error"].is_string());
