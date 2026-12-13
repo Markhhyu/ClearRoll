@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """WP-3J Windows HDR study. Capture only our own dual-image WebView2 popup."""
 import argparse
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,12 @@ from hdr_peak import read_rgb
 from hdr_peak_stress import write_base
 
 LEVELS = (.18, .5, 1., 1.25, 1.5, 2., 3., 4.)
+RGB_LEVELS = ((.5, .5, .5), *permutations((.5, 1., 2.)), (2., 2., 2.))
+
+
+def rgb_chart():
+    patches = np.repeat(np.array(RGB_LEVELS, np.float32), 64, axis=0)
+    return np.broadcast_to(patches, (128, 512, 3))
 
 
 def chart():
@@ -72,14 +79,15 @@ def capture_window(exe, root, w, h, *options):
     raw = subprocess.run([exe, str(w), str(h), *options], cwd=root, env=env, check=True,
                          stdout=subprocess.PIPE, timeout=30).stdout
     # Allow the WebView2 helper processes to release the disposable profile.
-    for attempt in range(30):
+    deadline = time.monotonic() + 10
+    while True:
         try:
             shutil.rmtree(root / "webview")
             break
         except FileNotFoundError:
             break
         except OSError:
-            if attempt == 29:
+            if time.monotonic() >= deadline:
                 raise
             time.sleep(.1)
     return unpack(raw, w, h)
@@ -97,6 +105,24 @@ def validate_chart(left, right):
     return dict(sdr_steps=sdr, hdr_steps=hdr)
 
 
+def validate_rgb(left, right, reference):
+    """Check the three channels separately, including the independent decoder."""
+    def centers(rgb):
+        return np.array([np.median(rgb[48:80, x-8:x+8], axis=(0, 1))
+                         for x in range(32, 512, 64)])
+
+    sdr, hdr, decoded = map(centers, (left, right, reference))
+    if not np.allclose(sdr, .5, rtol=0, atol=.02):
+        raise ValueError(f"expected a neutral SDR base: {sdr}")
+    for name, actual, expected in (("decoded", decoded, RGB_LEVELS),
+                                   ("displayed", hdr, RGB_LEVELS),
+                                   ("display vs decoder", hdr, decoded)):
+        if not np.allclose(actual, expected, rtol=.02, atol=.01):
+            raise ValueError(f"{name} RGB chart mismatch: {actual} vs {expected}")
+    return dict(sdr_rgb=sdr.tolist(), hdr_rgb=hdr.tolist(), decoded_rgb=decoded.tolist(),
+                center_max_abs_rgb=np.abs(hdr - decoded).max(axis=0).tolist())
+
+
 def study(args, folder, plane, synthetic):
     h, w, _ = plane.shape
     measure(args.uhdr, folder, plane, gain_codes(folder, plane), 1)
@@ -107,10 +133,12 @@ def study(args, folder, plane, synthetic):
         if info["control_max"] > .01 or max(a.max(), b.max()) > 1.01:
             raise ValueError("dual SDR control failed")
     left, right, white = window(args.display, folder, w, h, "pair.jpg")
-    if synthetic:
-        info.update(validate_chart(left, right))
-    ref = read_rgb(folder / "decoded.raw", plane.shape)
+    # Detach the small reference before validation. A traceback holding the
+    # memory map would prevent Windows from deleting the temporary directory.
+    ref = np.array(read_rgb(folder / "decoded.raw", plane.shape), copy=True)
     stats = score(left, right, ref)
+    if synthetic:
+        info.update(validate_rgb(left, right, ref) if args.rgb else validate_chart(left, right))
     return dict(size=[w, h], white=white, **info, **stats)
 
 
@@ -132,13 +160,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("display", "uhdr", "host", "probe", "resources", "raw"):
         parser.add_argument("--" + key, type=Path, required=key in ("display", "uhdr"))
+    parser.add_argument("--rgb", action="store_true",
+                        help="test per-channel gains over a neutral base instead of gray steps")
     args = parser.parse_args()
     if sys.platform != "win32" or not __debug__ or "CLEARROLL_TEST_HDR_CAPTURE" in os.environ:
         parser.error("requires Windows, assertions and no inherited HDR capture")
     for key, path in vars(args).items():
-        if path is not None:
+        if isinstance(path, Path):
             setattr(args, key, path.resolve(strict=True))
     inputs = (args.host, args.probe, args.resources, args.raw)
+    if args.rgb and any(inputs):
+        parser.error("--rgb cannot be combined with RAW mode")
     if any(inputs) and (not all(inputs) or args.host.samefile(args.probe)):
         parser.error("RAW mode needs --raw, --resources and distinct --host and --probe")
     sys.path.append(str(Path(__file__).resolve().parents[1] / "engine" / "tests"))
@@ -147,8 +179,9 @@ def main():
         if args.raw:
             result = raw_study(args, folder)
         else:
-            plane = chart()
-            write_base(folder / "base.jpg", plane)
+            plane = rgb_chart() if args.rgb else chart()
+            # write_base maps 1 to linear 0.5. Only the gain map carries color.
+            write_base(folder / "base.jpg", np.ones_like(plane) if args.rgb else plane)
             result = study(args, folder, plane, True)
     print(json.dumps(result, allow_nan=False))
 
