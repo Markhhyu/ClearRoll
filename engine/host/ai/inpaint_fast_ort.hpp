@@ -24,6 +24,19 @@ struct FastInpaintOutput {
     double infer_ms = 0.0;
 };
 
+/// Scope GPU reuse to a single ordered replay. No session is acquired on cache hits.
+class FastInpaintBatch {
+public:
+    FastInpaintBatch() = default;
+    FastInpaintBatch(const FastInpaintBatch&) = delete;
+    FastInpaintBatch& operator=(const FastInpaintBatch&) = delete;
+    ~FastInpaintBatch() { release(); }
+    void release();
+    void mark_gpu_used() { pending_ = true; }
+private:
+    bool pending_ = false;
+};
+
 /// Runs feed-forward ONNX inpainting via `AiRuntime` for `task` (`"inpaint-fast"` or `"inpaint-smart"`).
 bool run_onnx_inpaint(const std::string& task,
                       const FastInpaintInput& input,
@@ -32,7 +45,8 @@ bool run_onnx_inpaint(const std::string& task,
 
 /// Runs Tier-1 fast inpainting via `AiRuntime` task `"inpaint-fast"`.
 /// Returns false (with a clear user-facing error) when no model pack is installed.
-bool run_fast_inpaint(const FastInpaintInput& input, FastInpaintOutput& out, std::string& error);
+bool run_fast_inpaint(const FastInpaintInput& input, FastInpaintOutput& out, std::string& error,
+                      FastInpaintBatch* batch = nullptr);
 
 /// Runs fast inpainting against a caller-supplied ONNX model path (used by tests/tools).
 bool run_fast_inpaint_with_model(const std::string& model_path,

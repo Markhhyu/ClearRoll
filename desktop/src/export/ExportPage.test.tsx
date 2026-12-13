@@ -6,6 +6,7 @@ import type { SessionState } from '../state/session';
 import type * as PlatformModule from '../platform';
 import { ALL_FEATURES } from '@shared/params';
 import { encodeSidecar, newSidecar } from '@shared/sidecar';
+import { createLocalAdjustment } from '@shared/localAdjust';
 import { EMPTY_CATALOG } from '@shared/stocks';
 
 const libState = vi.hoisted(() => ({ entries: [] as unknown[], open: false }));
@@ -388,6 +389,25 @@ describe('export recipe proof', () => {
     expect(button.disabled).toBe(true);
     await act(async () => sessionStore.setState({ picked: ['D:/photos/a.NEF', 'D:/photos/b.NEF'] }));
     expect(button.disabled).toBe(false);
+  });
+
+  it('explains masked DI before requesting a proof and leaves a mixed batch runnable', async () => {
+    vi.useFakeTimers();
+    const sidecar = structuredClone(newSidecar());
+    sidecar.adjustments.local = [createLocalAdjustment('linear')];
+    sessionStore.setState({ sidecar, picked: ['D:/photos/a.NEF'],
+      hello: { methods: ['export_frame', 'render_proof', 'export_cineon'] } as SessionState['hello'] });
+    fake.renderProof.mockImplementation(async ({ generation }: { generation: number }) => proofReply(generation));
+    await mount();
+    await act(async () => div.querySelectorAll('.recipe-list .stock-row')[3]!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    expect(fake.renderProof).not.toHaveBeenCalled();
+    expect(div.textContent).toContain('local masks');
+    const run = div.querySelector<HTMLButtonElement>('[data-testid=export-run]')!;
+    expect(run.disabled).toBe(true);
+    await act(async () => sessionStore.setState({ picked: ['D:/photos/a.NEF', 'D:/photos/b.NEF'] }));
+    expect(run.disabled).toBe(false);
   });
 
   it('refuses ordinary saved bypass on an old host and also refuses DI until film simulation is restored', async () => {

@@ -43,6 +43,23 @@ function mockTransport() {
 }
 
 describe('Host cached ready state & prefetch', () => {
+  it('keeps local mask and grade timings alongside the traced GPU stages', async () => {
+    const { transport, requestSpy } = mockTransport();
+    requestSpy.mockImplementationOnce(async () => ({
+      result: {
+        image: { width: 2, height: 2, format: 'rgba8', color_space: 'sRGB', row_bytes: 8 },
+        generation: 1, tier: 'live', print_cached: true, trace_id: 'first-edit',
+        trace_stages_ms: { view: 17 }, timings_ms: { total: 8123, local_mask: 8030, local_grade: 6 },
+      },
+      payload: new Uint8Array(16),
+    }));
+    const image = await new Host(transport).renderView('s1', 'live', {
+      adjustments: ADJUSTMENTS_DEFAULT, geometry: GEOMETRY_DEFAULT,
+      display: 'srgb', generation: 1, trace_id: 'first-edit', format: 'rgba8',
+    });
+    expect(image.trace?.stages).toEqual({ view: 17, local_mask: 8030, local_grade: 6 });
+  });
+
   it('reuses cached ready state across renderView calls and invalidates on state change or restart', async () => {
     const { transport, stateSpy, requestSpy, emitState } = mockTransport();
     const client = new Host(transport);

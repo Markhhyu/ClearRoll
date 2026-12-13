@@ -530,6 +530,7 @@ let neutralPreviousOriginal: boolean | null = null;
 interface OpenTrace {
   generation: number; path: string; origin: 'select' | 'develop'; started: number;
   developStarted?: number; openCallMs?: number; originalMs?: number;
+  saveMs?: number; draftMs?: number; prepareMs?: number;
   session?: string; committedAt?: number; drawn?: boolean;
   visibleAt?: number; visibleSource?: string; visibleDrawn?: boolean;
 }
@@ -2026,6 +2027,8 @@ export async function select(path: string, options: { externalReload?: boolean; 
   openTrace = { generation: gen, path, origin: 'select', started: performance.now() };
   try {
   if (!options.externalReload && (!await flushSave() || gen !== frameOpen.current)) return;
+  openTrace.saveMs = elapsed(openTrace.started);
+  const draftStarted = performance.now();
   const draft = await readFrameDraft(path, {
     readSidecar: (file) => platform().sidecarLoad(file),
     readPair: (file) => platform().pairLoad(file),
@@ -2043,6 +2046,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     return null;
   });
   if (!draft || gen !== frameOpen.current || draft.kind === 'obsolete') return;
+  openTrace.draftMs = elapsed(draftStarted);
   if (draft.kind === 'invalid-pair') {
     noteError(t('session.openingPair'), new Error(t('session.thePairRecipeIsMissingOrInvalid')));
     return;
@@ -2116,6 +2120,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
   if (sidecar !== loaded) scheduleSave();
   await seedFilmEdge(path, gen);
   if (gen !== frameOpen.current) return;
+  openTrace.prepareMs = elapsed(openTrace.started);
   void paintCameraPreview(path, gen);
   const warming = warmDisplayFromCache(path, gen).catch(() => {});
   // Display cache I/O is independent of the old host job. Engine opens remain
@@ -2436,6 +2441,7 @@ async function develop(path: string, gen: number) {
       await hostPort().close(r.session).catch(() => {});
       return;
     }
+    const openCallMs = elapsed(openStarted);
     recordDecode(r.timings_ms?.decode);
     renderSync.sentParams = params;
     renderSync.sentPair = openingPair ? JSON.stringify(pairWithMeterReadings(openingPair, openingPair, r.pair_info, params.autoExposureMethod)) : null;
@@ -2454,22 +2460,31 @@ async function develop(path: string, gen: number) {
     if (openingPair) notePairExposure(get());
     if (openTrace?.generation === gen) {
       openTrace.session = r.session;
-      openTrace.openCallMs = elapsed(openStarted);
+      openTrace.openCallMs = openCallMs;
     }
     noteAsShot();
+    let retouchSyncMs: number | undefined;
+    let retouch: Awaited<ReturnType<typeof syncRetouchWithCancel>>;
     if (!openingPair && sidecar.retouch?.length && get().hello?.methods?.includes('retouch_sync')) {
-      await syncRetouchWithCancel(r.session, wireRetouchOps(sidecar.retouch)).catch((err) => {
+      const syncStarted = performance.now();
+      retouch = await syncRetouchWithCancel(r.session, wireRetouchOps(sidecar.retouch)).catch((err) => {
         platform().log('warn', `session: retouch_sync on open failed: ${err instanceof Error ? err.message : String(err)}`);
+        return undefined;
       });
       if (gen !== frameOpen.current) return;
+      retouchSyncMs = elapsed(syncStarted);
     }
     resolveCurrentFilmEdge();
     platform().log(
       'info',
-      `session: open ${JSON.stringify({ call_ms: elapsed(openStarted), develop_ms: elapsed(t0),
+      `session: open ${JSON.stringify({ call_ms: openCallMs, develop_ms: elapsed(t0),
+        save_ms: openTrace?.saveMs, draft_ms: openTrace?.draftMs, selection_ready_ms: openTrace?.prepareMs,
+        before_develop_ms: Math.round((t0 - openTrace.started) * 10) / 10,
+        retouch_sync_ms: retouchSyncMs, retouch_engine_ms: retouch?.elapsed_ms,
+        retouch_applied: retouch?.applied_count, retouch_cache_hits: retouch?.cache_hits,
         host_decode_ms: r.timings_ms?.decode, host_upload_ms: r.timings_ms?.open, raw: r.timings_ms?.raw,
         queue_transport_ms: r.timings_ms?.decode !== undefined && r.timings_ms?.open !== undefined
-          ? Math.max(0, Math.round((elapsed(openStarted) - r.timings_ms.decode - r.timings_ms.open) * 10) / 10) : null,
+          ? Math.max(0, Math.round((openCallMs - r.timings_ms.decode - r.timings_ms.open) * 10) / 10) : null,
         original_thumbnail_ms: openTrace?.originalMs ?? null,
         core: get().hello?.capabilities?.backend?.render_core })}`,
     );

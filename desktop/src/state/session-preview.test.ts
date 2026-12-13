@@ -91,6 +91,21 @@ describe('processed preview scheduling', () => {
     expect(snapshot.recentRenders.map((event) => event.status)).toEqual(['stale', 'ready']);
   });
 
+  it('logs the engine mask and transport split for a slow first view', async () => {
+    fake.renderView.mockImplementationOnce(async (_sid, _tier, opts) => {
+      await new Promise((resolve) => setTimeout(resolve, 8200));
+      return { ...frame(200), trace: { id: opts.trace_id, engineMs: 8110, transportMs: 90,
+        stages: { local_mask: 7900, local_grade: 12 } } };
+    });
+    const rendering = session.requestPrint();
+    await vi.advanceTimersByTimeAsync(8200);
+    await rendering;
+    const line = fake.logs.find((v) => v.startsWith('session: slow render_view live'))!;
+    expect(JSON.parse(line.slice(line.indexOf('{')))).toMatchObject({
+      engine_ms: 8110, transport_ms: 90, stages_ms: { local_mask: 7900, local_grade: 12 },
+    });
+  });
+
   it('correlates host timing with the first canvas submission of that frame', async () => {
     fake.renderView.mockImplementation(async (_sid, _tier, opts) => ({
       ...frame(200), ms: 12, format: 'rgba8',
@@ -347,6 +362,29 @@ describe('processed preview scheduling', () => {
     await vi.advanceTimersByTimeAsync(160);
     expect(fake.renderView).toHaveBeenCalledTimes(1);
     expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ long_edge: 5974 }));
+  });
+
+  it('attributes slow retouch replay to retouch, not open transport', async () => {
+    const sc = newSidecar();
+    sc.params.filmEdge.seeded = true;
+    sc.retouch = [{
+      id: 'r1', enabled: true, mode: 'fast', seed: 1, feather: 0.25, protectSubject: false,
+      strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }],
+    }];
+    fake.sidecarLoad.mockResolvedValueOnce(sc);
+    fake.open.mockResolvedValueOnce({ session: 's-retouch', width: 2000, height: 1500, kind: 'raw', metadata: {},
+      params: {}, timings_ms: { decode: 12, open: 5 } });
+    fake.retouchSync.mockImplementationOnce(() => new Promise((resolve) =>
+      setTimeout(() => resolve({ applied_count: 1, cache_hits: 1, elapsed_ms: 4890 }), 5000)));
+    const hello = { methods: ['render_view', 'retouch_sync'] } as HelloResult;
+    session.sessionStore.setState({ selection: null, engineSession: null, hello, hostState: { phase: 'ready', hello } });
+    const selecting = session.select('/owned/retouched.ARW');
+    await vi.advanceTimersByTimeAsync(5000);
+    await selecting;
+    const line = fake.logs.find((v) => v.startsWith('session: open '))!;
+    expect(JSON.parse(line.slice('session: open '.length))).toMatchObject({
+      queue_transport_ms: 0, retouch_sync_ms: 5000, retouch_engine_ms: 4890, retouch_cache_hits: 1, retouch_applied: 1,
+    });
   });
 
   it('cancels an in-flight retouch_sync when switching to another photograph', async () => {

@@ -26,7 +26,7 @@ import {
   type ExportRecipe, type NameToken, type WatermarkFont, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES,
   decodeRecipes, editRecipe, extensionOf, recipeList, recipeSummary, workingCopySource,
 } from './recipes';
-import { captureExportFrames, exportCube, exportFrame, ExportTargets, renderProof, hostWrites, missingBorderMessage, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
+import { captureExportFrames, diMaskRefusal, exportCube, exportFrame, ExportTargets, renderProof, hostWrites, missingBorderMessage, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
 import { runBatch } from './batchRunner';
 import { packPort, type PackPreset } from '../ports/packs';
 import { packedExportRecipe, packedWatermark } from './packRecipes';
@@ -190,6 +190,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     && !sidecar.noFilm && instantFrameFamily(params.filmStock) ? missingBorderMessage(pinnedBorder) : '';
   const unsupportedProcess = !!selection && hasUnsupportedProcessVersion(sidecar, hello?.process_versions ?? legacyProcessVersions);
   const proofNoFilm = proofRecipe.format !== 'di' && sidecar.noFilm === true;
+  const maskRefusal = diMaskRefusal(proofRecipe.format, sidecar.adjustments);
   const bypassRefusal = sidecar.noFilm && proofRecipe.format === 'di' ? t('exportPage.enableFilmSimulationBeforeExportingADigital') : !proofNoFilm ? null
     : pair || (selection && isPairPath(selection)) || params.filmEdge.pair
       ? t('exportPage.exportWithoutFilmSimulationIsUnavailableFor')
@@ -256,8 +257,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     if (unsupportedProcess && open) {
       setProofResult(null); setProofStatus(t('recipePrep.unsupportedPhotographProcessVersion')); return;
     }
-    if (bypassRefusal || missingBorder) {
-      setProofResult(null); setProofStatus(bypassRefusal ?? missingBorder); return;
+    if (bypassRefusal || maskRefusal || missingBorder) {
+      setProofResult(null); setProofStatus(bypassRefusal ?? maskRefusal ?? missingBorder); return;
     }
     if (!open || !selection || batch || developing || !engineSession) {
       setProofStatus(open && selection ? t('exportPage.waitingForTheImage') : '');
@@ -301,7 +302,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       obsolete = true; clearTimeout(timer);
       if (job) void hostPort().cancel(job.session, job.progressId).catch(() => {});
     };
-  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, unsupportedProcess, bypassRefusal, missingBorder, cardPaper, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantCaptionDate, instantCaptionFilm, instantCaptionShutter, instantCaptionAperture, instantCaptionIso, instantCaptionDateStyle, instantDevelopment, instantGloss, paper]);
+  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, unsupportedProcess, bypassRefusal, maskRefusal, missingBorder, cardPaper, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantCaptionDate, instantCaptionFilm, instantCaptionShutter, instantCaptionAperture, instantCaptionIso, instantCaptionDateStyle, instantDevelopment, instantGloss, paper]);
 
   const frames = scope === 'selected' && picked.length ? picked : selection ? [selection] : [];
   const writesEdits = hostWrites(hello?.methods as string[] | undefined);
@@ -310,7 +311,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const size = native ? outputFor(r, geometry, native) : null;
   // A mixed batch reports each unsupported photo separately and continues.
   const canExport = (paths: readonly string[]) => supported &&
-    !(unsupportedProcess && paths.length === 1 && paths[0] === selection);
+    !((unsupportedProcess || maskRefusal) && paths.length === 1 && paths[0] === selection);
   const proofMessage = proofBusy
     ? proofImage ? t('exportPage.updatingExportProof') : t('exportPage.preparingExportProof')
     : proofStatus;

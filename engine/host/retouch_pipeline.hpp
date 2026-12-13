@@ -18,6 +18,8 @@
 
 namespace spkhost {
 
+namespace ai { class FastInpaintBatch; }
+
 struct RetouchStroke {
     std::vector<std::pair<double, double>> points;  // normalized source [0, 1] coords
     double radius = 0.03;                           // fraction of source short/width side
@@ -58,7 +60,8 @@ bool compute_retouch_roi(const RetouchOp& op,
                          uint32_t& rh,
                          std::vector<uint8_t>& hard_mask,
                          std::vector<float>& soft_alpha,
-                         std::string& error);
+                         std::string& error,
+                         const std::atomic<bool>* cancel_flag = nullptr);
 
 /// Reversible ProPhoto Linear <-> sRGB OETF [0, 1] with smooth highlight knee.
 void prophoto_linear_to_srgb(const float* linear_rgb, size_t pixel_count, float* srgb_out);
@@ -147,6 +150,7 @@ bool default_retouch_inpainter(const RetouchOp& op,
                                std::string& backend_used,
                                std::string& error,
                                const std::function<void(float, const std::string&)>& on_progress = {},
-                               std::atomic<bool>* cancel_flag = nullptr);
+                               std::atomic<bool>* cancel_flag = nullptr,
+                               ai::FastInpaintBatch* batch = nullptr);
 
 }  // namespace spkhost

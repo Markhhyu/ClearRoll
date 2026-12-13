@@ -112,10 +112,12 @@ export function createSessionRuntime({
       schedule_ms: renderStarted - scheduledAt,
       ...(trace ? { engine_ms: trace.engineMs, transport_ms: trace.transportMs, engine_stages_ms: trace.stages } : {}),
     }, image, received);
-    if (tier === 'full') {
-      platform().log('info', `session: render_view full ${image.width}x${image.height} request ${requestMs} ms`);
-    } else if (requestMs >= 1000) {
-      platform().log('warn', `session: slow render_view ${tier} ${image.width}x${image.height} request ${requestMs} ms`);
+    if (tier === 'full' || requestMs >= 1000) {
+      const slow = tier !== 'full';
+      const details = trace ? ' ' + JSON.stringify({ engine_ms: trace.engineMs,
+        transport_ms: trace.transportMs, stages_ms: trace.stages }) : '';
+      platform().log(slow ? 'warn' : 'info',
+        `session: ${slow ? 'slow ' : ''}render_view ${tier} ${image.width}x${image.height} request ${requestMs} ms${details}`);
     }
     if (gen === renderScheduler.current && get().engineSession === sid) {
       const updates: Partial<SessionState> = {};

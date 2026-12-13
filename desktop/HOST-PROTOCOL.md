@@ -421,6 +421,15 @@ reuse the session's cached segmentation source and matte; if an active subject
 layer has no matte the render fails with `engine_error` ("subject mask is
 unavailable") instead of silently dropping the dodge or covering the whole frame.
 
+When the desktop supplies `CLEARROLL_RETOUCH_CACHE_DIR`, the host can reuse
+successful ONNX subject probabilities between sessions in its `subjects-v1`
+subdirectory. The separate limit is 128 MiB and 32 entries. The key covers
+the normalized input tensor, model file contents, preprocessing, activation
+and runtime preferences. Brush refinements and grading remain editable.
+Unreadable or corrupt entries trigger inference. The cache stores neither
+the original pixels nor the fallback colour matte. Removing this subdirectory
+with the application closed only discards predictions.
+
 Grid density follows the tier's print, not the requested display size, and is
 capped at 4096 on the long edge: `live` uses `io.preview_long_edge`, `preview`
 3400, `full` the frame's own long edge (and never more samples than the visible

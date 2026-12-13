@@ -216,36 +216,43 @@ bool validate_input(const FastInpaintInput& input, std::string& error) {
 
 }  // namespace
 
-bool run_onnx_inpaint(const std::string& task,
-                      const FastInpaintInput& input,
-                      FastInpaintOutput& out,
-                      std::string& error) {
+void FastInpaintBatch::release() {
+    if (pending_) AiRuntime::instance().unload_task("inpaint-fast");
+    pending_ = false;
+}
+
+static bool run_inpaint(const std::string& task, const FastInpaintInput& input,
+                        FastInpaintOutput& out, std::string& error, FastInpaintBatch* batch) {
     if (!validate_input(input, error)) return false;
     auto& rt = AiRuntime::instance();
     if (!rt.has_task_model(task)) {
         error = task + " model pack is not installed";
         return false;
     }
-    std::string used_provider;
+    bool gpu = false;
     const bool ok = rt.with_ort_session(
         task,
         {},
         [&](OrtSessionWrapper& session, std::string& run_error) {
-            const bool ran = execute_lama_session(session, input, out, run_error);
-            if (ran) used_provider = session.provider();
-            return ran;
+            gpu = !session.provider().empty() && session.provider() != "CPU";
+            if (gpu && batch) batch->mark_gpu_used();
+            return execute_lama_session(session, input, out, run_error);
         },
         error);
-    // Release DirectML/GPU inpaint VRAM immediately once the patch is baked
-    // so Vulkan full-res renders do not contend for VRAM on 8 GB GPUs.
-    if (ok && !used_provider.empty() && used_provider != "CPU") {
-        rt.unload_task(task);
-    }
+    // Unload outside the session mutex. A replay releases its GPU arena
+    // before Vulkan renders the frame, including on error or cancellation.
+    if (gpu && !batch) rt.unload_task(task);
     return ok;
 }
 
-bool run_fast_inpaint(const FastInpaintInput& input, FastInpaintOutput& out, std::string& error) {
-    return run_onnx_inpaint("inpaint-fast", input, out, error);
+bool run_onnx_inpaint(const std::string& task, const FastInpaintInput& input,
+                      FastInpaintOutput& out, std::string& error) {
+    return run_inpaint(task, input, out, error, nullptr);
+}
+
+bool run_fast_inpaint(const FastInpaintInput& input, FastInpaintOutput& out, std::string& error,
+                      FastInpaintBatch* batch) {
+    return run_inpaint("inpaint-fast", input, out, error, batch);
 }
 
 bool run_fast_inpaint_with_model(const std::string& model_path,

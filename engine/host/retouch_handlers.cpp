@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "ai/ai_runtime.hpp"
+#include "ai/inpaint_fast_ort.hpp"
 #include "host_context.hpp"
 #include "mask_handlers.hpp"
 #include "rpc_common.hpp"
@@ -87,7 +88,6 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
     std::string chain_hash;
     size_t cache_hits = 0;
     std::string last_backend;
-    spk::view::RetouchPatch last_patch;
     bool gpu_dirty = !s.retouch_ops.empty();
 
     auto invalidate_subject_caches = [&]() {
@@ -171,10 +171,13 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
     const uint64_t decode_fp = decode_fingerprint(s.decode);
     const std::string cache_source = s.decoded_file_revision + "|" + s.path;
     const auto* disk_cache = s.decoded_file_revision.empty() ? nullptr : &host.retouch_cache;
+    ai::FastInpaintBatch fast_batch;
     for (const auto& op : ops) {
         if (!op.enabled) continue;
         host.check_cancelled();
         const bool sampled = op.source.has_value();
+        // Never overlap the fast model with segmentation or smart inpainting.
+        if (sampled || op.protect_subject || op.mode != "fast") fast_batch.release();
         const auto version = s.bayer_process_version.value_or(s.process_version);
         std::string model_id = sampled
             ? op.mode + "-v1|pv:" + std::to_string(static_cast<int>(version))
@@ -192,7 +195,7 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
                 [&](float frac, const std::string& stage) {
                     if (!progress_id.empty()) progress_event(s, progress_id, frac, stage.c_str());
                 },
-                &host.running_cancelled);
+                &host.running_cancelled, &fast_batch);
         };
         spkhost::RetouchEvalOutcome outcome;
         if (!spkhost::evaluate_retouch_op(op, cache_source, decode_fp, s.width, s.height,
@@ -206,10 +209,10 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
         if (outcome.cache_hit) ++cache_hits;
         gpu_dirty = true;
         last_backend = outcome.backend_used;
-        last_patch = outcome.patch;
         patches.push_back(std::move(outcome.patch));
     }
 
+    fast_batch.release();
     host.check_cancelled();
     if (!spk::view::set_retouch_patches(s.handle, patches, error)) {
         throw HostError{"engine_error", error};
@@ -221,7 +224,12 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
         summary->cache_hits = cache_hits;
         summary->elapsed_ms = ms_since(t0);
         summary->last_backend = std::move(last_backend);
-        summary->last_patch = std::move(last_patch);
+        // retouch_apply only needs the bounds. Never copy a full RGBA patch
+        // (potentially tens of MiB) for each operation in a replay.
+        if (!patches.empty()) {
+            const auto& last = patches.back();
+            summary->last_patch = {last.x, last.y, last.w, last.h, {}};
+        }
     }
 }
 

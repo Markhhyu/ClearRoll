@@ -376,6 +376,7 @@
  "exportPage.workingCopyHelp": "再次从同一内置配方调整时，会替换这份工作副本。改名或点「＋」可单独保留。",
  "exportPage.writtenSkippedFailed": "已写入 {{value}} 张，跳过 {{skipped}} 张，失败 {{valueNext}} 张。",
  "exporter.aHalfFramePhotographCannotBeRead": "无法读取半格中的照片。",
+ "exporter.diLocalMasks": "Cineon 数字中间片不支持局部蒙版。要保留局部调整，请选择 TIFF 导出。",
  "exporter.cineonDigitalIntermediateProofingIsNotAvailable": "此引擎不支持 Cineon 数字中间片软打样。",
  "exporter.exportFrameUnexpectedlyReturnedImageData": "export_frame 意外返回了图像数据。",
  "exporter.fillBothHalfFrameHolesBeforeExporting": "导出半格拼接前，请先填满两格。",
