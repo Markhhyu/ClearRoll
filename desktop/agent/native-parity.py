@@ -468,18 +468,24 @@ def run(exe, reference, host, resources, node, raw=None):
                 saved_path.write_bytes(before)
                 patch_file = root / "edit.json"
                 save_json(patch_file, {"adjustments": {"exposure": 0.75}, "params": {"filmStock": stock}})
+                style_pins = {kind: {"id": f"org.example.{kind}", "version": "1.2.0"}
+                              for kind in ("preset", "border", "watermark", "lut")}
+                styled = {**json.loads(raw_sidecar), "border": "custom", "packs": style_pins}
                 for operation, arguments in (("edit", ("--patch", f"@{patch_file}")), ("reset", ())):
                     answers, recipes = [], []
                     for runtime in (baseline, native):
-                        saved_path.write_bytes(raw_sidecar)
+                        save_json(saved_path, styled)
                         answers.append(cli(runtime, operation, str(image), *arguments))
                         recipes.append(json.loads(saved_path.read_bytes()))
                     equal_fields(*answers)
                     equal_fields(*recipes, at=f"persisted/{operation}")
                     assert recipes[1]["futureOption"] == {"keep": True}
                     if operation == "edit":
-                        assert recipes[1]["packs"]["film"] == stock_pin
+                        assert recipes[1]["packs"] == {**style_pins, "film": stock_pin}
+                        assert "lookLut" not in recipes[1]["adjustments"]
                         assert recipes[1]["adjustments"]["exposure"] == 0.75
+                    else:
+                        assert "packs" not in recipes[1]
                 future = json.loads(raw_sidecar)
                 future["schemaVersion"] = 999
                 save_json(saved_path, future)

@@ -104,6 +104,9 @@ in an edit patch to pin the active version to the photograph. Use the desktop
 stock picker to re-link a photo to a newer version of the same stock ID.
 If film and paper come from the same pack, re-link both to the same version
 so the host can resolve each stock without ambiguity.
+Edits preserve unrelated pack versions, including preset, watermark and
+border references. Changing or clearing the border drops its previous pack
+reference. A LUT reference alone does not enable a look. Reset clears the pins.
 
 ## Build and validation
 

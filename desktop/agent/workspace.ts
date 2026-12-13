@@ -344,6 +344,12 @@ export class Workspace {
     const film = filmPin ?? (has('params.filmStock') ? chosen?.film : undefined);
     const printChanged = want.params.printStock !== baseSidecar.params.printStock;
     const print = printChanged ? chosen?.print : printPin ?? (has('params.printStock') ? chosen?.print : undefined);
+    const packs = { ...baseSidecar.packs };
+    if (film) packs.film = film;
+    else delete packs.film;
+    if (print) packs.print = print;
+    else delete packs.print;
+    if (want.border !== (baseSidecar.border ?? '')) delete packs.border;
     const next: Sidecar = {
       ...baseSidecar,
       params: want.params,
@@ -351,7 +357,7 @@ export class Workspace {
       geometry: want.geometry,
       decode: want.decode,
       noFilm: nextNoFilm,
-      packs: film || print ? { film, print } : undefined,
+      packs: Object.keys(packs).length ? packs : undefined,
       border: want.border ? want.border : undefined,
       state: 'stale',
     };
