@@ -103,7 +103,12 @@ def exercise(host, directory):
             path = directory / f"{space}-{fmt}.tif"
             written, payload = good(host, "export_frame", {**request, "path": str(path)})
             assert not payload and written["width"] == w and written["height"] == h
-            if space == "sRGB":
+            if space == "display-p3":
+                # The monitor encoding can change without changing the file target.
+                wide, rgba = good(host, "render_proof", {**request, "display": "display-p3"})
+                assert wide["image"]["color_space"] == "Display P3"
+                assert wide["stats"] == proof["stats"]
+            if space in ("sRGB", "display-p3"):
                 raw = tiff_pixels(path)
                 codes = raw if fmt == "tiff8" else bytes((v * 255 + 32767) // 65535 for (v,) in struct.iter_unpack("<H", raw))
                 assert codes == bytes(v for i, v in enumerate(rgba) if i % 4 != 3), "proof differs from saved file codes"

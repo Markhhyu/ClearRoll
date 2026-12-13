@@ -164,6 +164,8 @@ node --test desktop/scripts/display-profile.test.mjs
 node desktop/scripts/live-verify.mjs --suite display-profile --exe $appExe --photo $raw --out build/display-profile
 ```
 
+- 单屏也可运行。第一步在导出页保持打开时切换预览色域，`detail.proofCanvas.spaces` 应依次为 `display-p3`、`srgb`、`display-p3`，固定目标的打样、TIFF 像素与 ICC（忽略生成时间）必须保持一致。若当前运行时不支持 P3，查看 `skipReason`。只有一台显示器时，第二步跨屏验证会跳过。
+- Windows 开启高级颜色（含 HDR）时，传统 ICC 查询可能返回通用 sRGB。不要据此替换显示器配置或额外套一层 ICC 转换。参见[微软的高级颜色与 ICC 说明](https://learn.microsoft.com/windows/win32/wcs/advanced-color-icc-profiles)。
 - 第一步的 `detail.canvases` 应分别读到 `srgb` 和 `display-p3`，同时核对 `detail.display` 的宿主标签。WebGPU 读取 `getConfiguration().colorSpace`，WebGL2 读取 `drawingBufferColorSpace`。运行时无法读回时，脚本不会将其记为 P3 通过。画布标签不代表物理屏幕已覆盖 P3。
 - WebGPU 的 `detail.canvases` 同时记录上下文回读的 `format`、`toneMapping`，并核对同一时刻的渲染器精度与 `hdrMode`。只有 `rgba16float` 和 `extended` 同时生效才可记为扩展模式。仅有浮点画布或 Windows HDR 已开启均不足以确认。无法读回扩展模式时，渲染器会回退至标准模式，优先保留浮点精度与已验证的色域。完全缺少配置读取接口的旧运行时不能完成本项真机核验。
 - 单屏快速复测可在 `desktop` 下运行 `npm test -- src/canvas/webgpuRenderer.test.ts` 和 `node --test scripts/display-profile.test.mjs`。真机用开启测试桥的当前版本打开 RAW，在预览色域中切换 sRGB → Display P3 → sRGB，检查上述两项与 `getTelemetry()` 一致。若平台忽略扩展模式，预期 `hdrMode` 为 `standard`。数值大于参考白的色域转换分量与真实场景高光不同，普通 `render_view` 的 RGBA16 帧仍是归一化预览。增益图成品显示另见 [WebView2 窗口验证](superpowers/specs/2026-12-12-wp-3j-hdr-display.md)。
