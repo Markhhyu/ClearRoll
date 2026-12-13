@@ -1494,7 +1494,6 @@
  "session.editsCouldNotBeSaved": "编辑未能保存",
  "session.exposureMeter": "曝光测光",
  "session.failed": "{{op}} 失败：{{msg}}",
- "session.filmstripPhotosFromTheLibrary": "胶片条：图库中的 {{value}} 张照片。",
  "session.fullRender": "全尺寸渲染",
  "session.importedAnEditableCopyOfThePair": "已导入可编辑的半格副本，原拼接文件已保留。",
  "session.isNoLongerThereItLeftOpen": "{{value}} 已不存在，已从最近打开中移除。",

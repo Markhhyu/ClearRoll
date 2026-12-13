@@ -17,5 +17,7 @@ for (const folder of [true, false]) {
     await expect(page.locator('.thumb')).toHaveCount(folder ? 8 : 3);
     await expect(empty).toHaveCount(0);
     await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+    const filename = await page.locator('.thumb.open .thumb-name').innerText();
+    await expect(page.getByTestId('status')).toContainText(`${filename} ·`);
   });
 }
