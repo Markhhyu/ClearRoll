@@ -212,6 +212,35 @@ def run(exe, reference, host, resources, node, raw=None):
             assert rendered[0] == rendered[1], (name, rendered)
             return rendered[0]
 
+        def check_raw_compare(path, both):
+            args = {"path": str(path), "long_edge": 512}
+
+            def analyze():
+                replies = both("tools/call", {"name": "analyze_image", "arguments": args})
+                assert all(not r["result"]["isError"] for r in replies), replies
+                stats = [json.loads(r["result"]["content"][0]["text"])["analytics"] for r in replies]
+                equal_fields(*stats, at="raw/analysis")
+                return stats[0]
+
+            original = analyze()
+            candidate = {**args, "patch": {"decode": {"temperature": 4700}}, "preview": True}
+            replies = both("tools/call", {"name": "compare_preview", "arguments": candidate})
+            equal_fields(analyze(), original, at="raw/restored")
+            if any(r["result"]["isError"] for r in replies):
+                # The generated Bayer DNG has no camera matrix for a custom white balance.
+                assert replies[0] == replies[1], replies
+                assert "no three-colour XYZ matrix in LibRaw" in replies[0]["result"]["content"][0]["text"], replies
+                print("RAW compare refused missing camera matrix and restored original", flush=True)
+                return
+            contents = [r["result"]["content"] for r in replies]
+            reports = [json.loads(c[0]["text"]) for c in contents]
+            for report in reports:
+                equal_fields(report["baseline"]["analytics"], original, at="raw/baseline")
+            equal_fields(*[r["candidate"]["analytics"] for r in reports], at="raw/candidate")
+            assert contents[0][1]["data"] == contents[1][1]["data"]
+            print("RAW compare checksums:", [reports[0][s]["analytics"]["checksum"]
+                                             for s in ("baseline", "candidate")], flush=True)
+
         def check_masks(saved_path, both):
             original = saved_path.read_bytes()
             fixture = json.loads(original)
@@ -378,10 +407,12 @@ def run(exe, reference, host, resources, node, raw=None):
                 try:
                     assert fixture_service.send("begin")["ok"]
                     for path in [complete_pair] + ([source] if raw else []):
+                        params = {"filmSeed": 17}
+                        if path != complete_pair:
+                            params.update(grainActive=False, glareActive=False)
                         reply = fixture_service.send("sidecar_save", {
                             "path": str(path),
-                            "value": {"processVersion": 1 if path == complete_pair else 2,
-                                      "params": {"filmSeed": 17}},
+                            "value": {"processVersion": 1 if path == complete_pair else 2, "params": params},
                         })
                         assert reply["ok"], reply
                 finally:
@@ -390,6 +421,7 @@ def run(exe, reference, host, resources, node, raw=None):
                 compare_preview(complete_pair, "pair")
                 if raw:
                     compare_preview(source, "raw")
+                    check_raw_compare(source, both)
                 pinned = json.loads(raw_sidecar)
                 pinned["params"]["filmStock"] = stock
                 pinned["packs"] = {"film": stock_pin}

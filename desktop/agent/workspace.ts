@@ -8,7 +8,7 @@ import { installPackPort, packPort, type PackStock } from '../src/ports/packs';
 import { curveTables, syncParametric, wireAdjustments } from '../src/shared/adjustments';
 import { gateFramed, edgeEffective } from '../src/shared/filmEdge';
 import { fitted } from '../src/shared/geometry';
-import { analyzePixels, diffPixels, type ImageAnalytics, type PixelBufferLike } from '../src/shared/imageStats';
+import { analyzePixels, diffPixels, type PixelBufferLike } from '../src/shared/imageStats';
 import { applyLatitudeFit, latitudeRequest, type LatitudeReply } from '../src/shared/latitude';
 import { packRefsFor } from '../src/shared/packRefs';
 import { decodePair, isPairPath, pairFitRegion, type HalfFramePair } from '../src/shared/pair';
@@ -36,6 +36,12 @@ export interface Result {
   temporary?: string;
 }
 
+type PreparedRender = Awaited<ReturnType<Workspace['prepareRender']>>;
+
+function viewRequest({ request }: PreparedRender, longEdge: number) {
+  return { ...request, tier: 'preview', display: 'srgb', long_edge: longEdge, generation: 1 };
+}
+
 export class Workspace {
   files = new FileService();
   engine: NativeHost | null = null;
@@ -50,8 +56,7 @@ export class Workspace {
   info!: ProbeResult;
   opened!: OpenResult;
   frame!: FrameToExport;
-  decodeKey = '';
-  profileKey = '';
+  private sessionKey = '';
   private retouchKey: string | undefined = '';
   sourceStamp = '';
   rendering: RenderPreferences = { ...RENDER_PREFERENCES_DEFAULT };
@@ -165,14 +170,14 @@ export class Workspace {
       await prepareSessionForRecipe(null, undefined, frame, {
         catalog: this.catalog!, processVersions: this.hello.process_versions, syncSession: false,
       });
-    const profileKey = JSON.stringify(profile_roots);
-    // A newer version can reuse the same stock ID. Reopen so a warm session
-    // cannot keep the emulsion loaded from the previous root.
-    if (this.sid && profileKey !== this.profileKey) {
+    // Match the native agent's file-open path. Reusing resident Bayer data
+    // for a new white balance can round differently from a fresh decode.
+    // Profile roots matter even when two pack versions share a stock ID.
+    const key = JSON.stringify([process_version, profile_roots, decode]);
+    if (this.sid && key !== this.sessionKey) {
       await this.engine!.result('close', { session: this.sid });
       this.sid = '';
     }
-    const key = JSON.stringify(decode);
     if (!this.sid) {
       this.opened = await this.engine!.result<OpenResult>(this.pair ? 'open_pair' : 'open', {
         path: this.path,
@@ -192,16 +197,8 @@ export class Workspace {
         profile_roots,
         pair: frame.pair,
       });
-    } else if (key !== this.decodeKey) {
-      this.opened = await this.engine!.result<OpenResult>('redecode', {
-        session: this.sid,
-        process_version,
-        profile_roots,
-        decode: decode ?? undefined,
-      });
     }
-    this.decodeKey = key;
-    this.profileKey = profileKey;
+    this.sessionKey = key;
     // A reused MCP session must also forget strokes removed from the sidecar.
     if (!this.pair && retouchDigest !== this.retouchKey) {
       // The host may have applied part of the stack before reporting an error.
@@ -213,48 +210,32 @@ export class Workspace {
     return { params, noFilm, process_version, profile_roots };
   }
 
-  async develop(filmOnly = false) {
-    await this.prepare();
-    const { params, noFilm, process_version, profile_roots } = await this.ensureSession(this.sidecar, this.frame, filmOnly);
-    // DI prepares the film negative even when ordinary output bypasses it.
-    await this.engine!.result('render_view', {
-      session: this.sid,
-      process_version,
-      params,
-      profile_roots,
-      adjustments: wireAdjustments(this.frame.adjustments),
-      ...(noFilm ? { no_film: true } : {}),
-      geometry: filmOnly ? this.frame.filmGeometry : this.frame.geometry,
-      source_geometry: filmOnly ? this.frame.filmSourceGeometry : this.frame.sourceGeometry,
-      tier: 'preview',
-      display: 'srgb',
-      long_edge: 64,
-      generation: 1,
-    });
-    return profile_roots;
-  }
-
-  async renderPixelsFor(sidecar: Sidecar, longEdge = 512): Promise<{
-    result: RenderViewResult;
-    analytics: ImageAnalytics;
-    buffer: PixelBufferLike;
-  }> {
-    const frame = await this.prepareFor(sidecar);
-    const { params, noFilm, process_version, profile_roots } = await this.ensureSession(sidecar, frame, false);
-    const reply = await this.engine!.request('render_view', {
+  async prepareRender(sidecar: Sidecar, frame: FrameToExport, filmOnly = false) {
+    const { params, noFilm, process_version, profile_roots } = await this.ensureSession(sidecar, frame, filmOnly);
+    const request = {
       session: this.sid,
       process_version,
       params,
       profile_roots,
       adjustments: wireAdjustments(frame.adjustments),
       ...(noFilm ? { no_film: true } : {}),
-      geometry: frame.geometry,
-      source_geometry: frame.sourceGeometry,
-      tier: 'preview',
-      display: 'srgb',
-      long_edge: longEdge,
-      generation: 1,
-    });
+      geometry: filmOnly ? frame.filmGeometry : frame.geometry,
+      source_geometry: filmOnly ? frame.filmSourceGeometry : frame.sourceGeometry,
+    };
+    return { frame, request };
+  }
+
+  async develop(filmOnly = false) {
+    await this.prepare();
+    // DI prepares the film negative even when ordinary output bypasses it.
+    const prepared = await this.prepareRender(this.sidecar, this.frame, filmOnly);
+    await this.engine!.result('render_view', viewRequest(prepared, 64));
+    return prepared;
+  }
+
+  async renderPixelsFor(sidecar: Sidecar, longEdge = 512) {
+    const prepared = await this.prepareRender(sidecar, await this.prepareFor(sidecar));
+    const reply = await this.engine!.request('render_view', viewRequest(prepared, longEdge));
     const result = reply.result as unknown as RenderViewResult;
     const width = result.image?.width ?? 0;
     const height = result.image?.height ?? 0;
@@ -268,7 +249,7 @@ export class Workspace {
       data: new Uint8Array(reply.payload),
     };
     const analytics = analyzePixels(buffer, { maxSamples: 8192 });
-    return { result, analytics, buffer };
+    return { result, analytics, buffer, prepared };
   }
 
   applyValidatedPatch(baseSidecar: Sidecar, patch: unknown): { leaves: string[]; next: Sidecar } {
@@ -380,24 +361,16 @@ export class Workspace {
     return { written: leaves, edit: document(this.sidecar) };
   }
 
-  async previewFor(sidecar: Sidecar, frame: FrameToExport, output?: string, longEdge = 1024): Promise<Result> {
-    const { params, noFilm, process_version, profile_roots } = await this.ensureSession(sidecar, frame, false);
+  private async previewFor({ frame, request }: PreparedRender, output?: string, longEdge = 1024): Promise<Result> {
     const temporary = output ? undefined : await mkdtemp(join(tmpdir(), 'clearroll-agent-'));
     const path = output ? absolute(output) : join(temporary!, 'preview.jpg');
     if (resolve(path).toLowerCase() === resolve(this.path).toLowerCase()) {
       throw new Refused('The source photograph cannot be overwritten.');
     }
     await this.engine!.result('export_frame', {
-      session: this.sid,
-      process_version,
+      ...request,
       source_path: this.path,
       pair: frame.pair,
-      params,
-      profile_roots,
-      adjustments: wireAdjustments(frame.adjustments),
-      ...(noFilm ? { no_film: true } : {}),
-      geometry: frame.geometry,
-      source_geometry: frame.sourceGeometry,
       path,
       format: 'jpeg',
       quality: 92,
@@ -409,8 +382,29 @@ export class Workspace {
   }
 
   async preview(output?: string, longEdge = 1024): Promise<Result> {
-    await this.develop();
-    return this.previewFor(this.sidecar, this.frame, output, longEdge);
+    return this.previewFor(await this.develop(), output, longEdge);
+  }
+
+  private async compare(args: ToolArgs): Promise<Result> {
+    const edge = args.long_edge ?? 512;
+    const { leaves, next } = this.applyValidatedPatch(this.sidecar, args.patch);
+    const baseline = await this.renderPixelsFor(this.sidecar, edge);
+    try {
+      const candidate = await this.renderPixelsFor(next, edge);
+      const body = {
+        path: this.path,
+        candidateLeaves: leaves,
+        baseline: { timings_ms: baseline.result.timings_ms, analytics: baseline.analytics },
+        candidate: { timings_ms: candidate.result.timings_ms, analytics: candidate.analytics },
+        diff: diffPixels(baseline.buffer, candidate.buffer, { maxSamples: 8192 }),
+      };
+      if (args.preview === false && !args.output) return { body };
+      const p = await this.previewFor(candidate.prepared, args.output, args.long_edge);
+      return { ...p, body: { ...body, preview: p.preview } };
+    } finally {
+      // Keep the candidate session until its last render, even when decode or profile roots differ.
+      await this.ensureSession(this.sidecar, baseline.prepared.frame);
+    }
   }
 
   async call(name: string, args: ToolArgs): Promise<Result> {
@@ -466,28 +460,7 @@ export class Workspace {
           },
         };
       }
-      if (name === 'compare_preview') {
-        const edge = args.long_edge ?? 512;
-        const { leaves, next } = this.applyValidatedPatch(this.sidecar, args.patch);
-        const baseline = await this.renderPixelsFor(this.sidecar, edge);
-        const candidate = await this.renderPixelsFor(next, edge);
-        const diff = diffPixels(baseline.buffer, candidate.buffer, { maxSamples: 8192 });
-        const candidateFrame = await this.prepareFor(next);
-        // Restore baseline decode/pair session state if non-destructive compare changed decode/pair.
-        await this.ensureSession(this.sidecar, await this.prepareFor(this.sidecar), false);
-        const resBody = {
-          path: this.path,
-          candidateLeaves: leaves,
-          baseline: { timings_ms: baseline.result.timings_ms, analytics: baseline.analytics },
-          candidate: { timings_ms: candidate.result.timings_ms, analytics: candidate.analytics },
-          diff,
-        };
-        if (args.preview !== false || args.output) {
-          const p = await this.previewFor(next, candidateFrame, args.output, args.long_edge ?? 1024);
-          return { ...p, body: { ...resBody, preview: p.preview } };
-        }
-        return { body: resBody };
-      }
+      if (name === 'compare_preview') return await this.compare(args);
       if (name === 'edit_image') body = await this.edit(args.patch);
       else if (name === 'reset_edit') {
         const defaults = structuredClone(newSidecar());
@@ -506,7 +479,7 @@ export class Workspace {
         await this.save();
         body = { edit: document(this.sidecar) };
       } else if (name === 'process_image') {
-        const profile_roots = await this.develop();
+        const { request: { profile_roots } } = await this.develop();
         const solved = await this.engine!.result<{ solved_params?: { exposure_compensation_ev?: number } }>('solve', {
           session: this.sid,
           profile_roots,
@@ -522,7 +495,7 @@ export class Workspace {
         await this.save();
         body = { info: this.info, state: this.sidecar.state };
       } else if (name === 'measure_latitude' || name === 'place_scene') {
-        const profile_roots = await this.develop();
+        const { request: { profile_roots } } = await this.develop();
         const settings = structuredClone(this.sidecar.params.sceneLatitude);
         if (name === 'place_scene') {
           settings.highlightPullBack = args.highlight!;
