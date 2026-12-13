@@ -74,6 +74,15 @@ export function createSessionRuntime({
   // A single native render is in flight. New edits replace the pending view
   // request, and a compatible full-resolution render follows the live frame.
   let liveDisplayKey: { session: string; key: string } | null = null;
+  let pendingLive: { traceId: string; image: HostImage; size: SessionState['nativeSize'] } | null = null;
+  let activeFull: { sid: string; id: string } | null = null;
+  function discardPendingPreview(): void {
+    pendingLive = null;
+    const token = activeFull;
+    if (!token) return;
+    activeFull = null;
+    void Promise.resolve(hostPort().cancel?.(token.sid, token.id)).catch(() => {});
+  }
 
   async function renderForView(sid: string, tier: 'live' | 'full', gen: number, scheduledAt: number, reprint = false,
                                longEdgeOverride?: number) {
@@ -85,24 +94,39 @@ export function createSessionRuntime({
     const descriptor = cachedDisplayDescriptor('print', s, tier);
     const keyTask = descriptor ? displayCacheKey(descriptor) : Promise.resolve(null);
     const fullDescriptor = tier === 'live' ? cachedDisplayDescriptor('print', s) : null;
-    const [cacheKey, fullKey, cameraKey] = await Promise.all([keyTask,
+    // Only full frames need a key before dispatch (native retention). Let
+    // the first live render overlap the potentially cold engine fingerprint.
+    const keysReady = Promise.all([keyTask,
       fullDescriptor ? displayCacheKey(fullDescriptor) : keyTask,
       tier === 'full' && !s.pair && s.selection ? displayCacheKey(cameraDescriptor(s.selection)) : null]);
+    const [cacheKey, , cameraKey] = tier === 'full' ? await keysReady : [null, null, null];
     if (gen !== renderScheduler.current || get().engineSession !== sid) throw new Error('Superseded display request');
     const traceId = nextRenderTraceId();
     const bypassFilm = effectiveNoFilm(s);
     const edge = longEdgeOverride ?? viewLongEdge(s);
     const softProofActive = s.softProof.enabled && !!s.hello?.view_options?.includes('export_intent');
     const renderStarted = performance.now();
-    const image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments, trace_id: traceId,
-      process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
-      cache_display_frame: tier === 'full' && cacheKey !== null,
-      ...(bypassFilm ? { no_film: true } : {}),
-      ...(softProofActive ? { export_intent: true, color_space: s.softProof.targetColorSpace } : {}),
-      geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
-      source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT,
-      display: s.displaySpace, generation: gen, long_edge: edge,
-      format: softProofActive ? 'rgba8' : viewFormatFor(s, tier, edge) });
+    const token = tier === 'full' ? { sid, id: `preview-${traceId}` } : null;
+    let image;
+    try {
+      activeFull = token;
+      image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments, trace_id: traceId,
+        ...(token ? { progress_id: token.id } : {}),
+        process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
+        cache_display_frame: tier === 'full' && cacheKey !== null,
+        ...(bypassFilm ? { no_film: true } : {}),
+        ...(softProofActive ? { export_intent: true, color_space: s.softProof.targetColorSpace } : {}),
+        geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
+        source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT,
+        display: s.displaySpace, generation: gen, long_edge: edge,
+        format: softProofActive ? 'rgba8' : viewFormatFor(s, tier, edge) });
+    } catch (error) {
+      if (token && activeFull !== token)
+        platform().log('info', `session: full render superseded after ${Math.round(performance.now() - renderStarted)} ms`);
+      throw error;
+    } finally {
+      if (activeFull === token) activeFull = null;
+    }
     const received = performance.now();
     const requestMs = Math.round(received - renderStarted);
     const trace = image.trace;
@@ -114,8 +138,9 @@ export function createSessionRuntime({
     }, image, received);
     if (tier === 'full' || requestMs >= 1000) {
       const slow = tier !== 'full';
-      const details = trace ? ' ' + JSON.stringify({ engine_ms: trace.engineMs,
-        transport_ms: trace.transportMs, stages_ms: trace.stages }) : '';
+      const details = ' ' + JSON.stringify({ schedule_ms: Math.round(renderStarted - scheduledAt),
+        superseded: gen !== renderScheduler.current || get().engineSession !== sid,
+        engine_ms: trace?.engineMs, transport_ms: trace?.transportMs, stages_ms: trace?.stages });
       platform().log(slow ? 'warn' : 'info',
         `session: ${slow ? 'slow ' : ''}render_view ${tier} ${image.width}x${image.height} request ${requestMs} ms${details}`);
     }
@@ -127,12 +152,24 @@ export function createSessionRuntime({
       if (Object.keys(updates).length) set(updates);
     }
     if (gen === renderScheduler.current && get().engineSession === sid) {
-      if (tier === 'full' && liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
-      if (tier === 'full') forgetDisplayMemoryCache(cameraKey);
-      if (tier === 'live' && cacheKey) liveDisplayKey = { session: sid, key: cacheKey };
-      // A resident full image with this exact edit/source/display key already
-      // covers a revisit. A different edited snapshot still needs its live view.
-      cacheDisplay(cacheKey, image, s.nativeSize, tier === 'full' || !peekDisplayCache(fullKey));
+      if (tier === 'full') {
+        pendingLive = null;
+        if (liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
+        forgetDisplayMemoryCache(cameraKey);
+        cacheDisplay(cacheKey, image, s.nativeSize, true);
+      } else {
+        // Hold at most one live image during slow I/O. Never repopulate RAM
+        // after a full frame replaced it, or after switching photos.
+        pendingLive = { traceId, image, size: s.nativeSize };
+        void keysReady.then(([key, fullKey]) => {
+          if (pendingLive?.traceId !== traceId) return;
+          const live = pendingLive;
+          pendingLive = null;
+          if (!key || gen !== renderScheduler.current || get().engineSession !== sid) return;
+          liveDisplayKey = { session: sid, key };
+          cacheDisplay(key, live.image, live.size, !peekDisplayCache(fullKey));
+        });
+      }
     }
     return image;
   }
@@ -155,6 +192,7 @@ export function createSessionRuntime({
     printScheduledAt = scheduledAt;
     if (opts.full === false) commitFullPending = false;
     renderScheduler.invalidate();
+    discardPendingPreview();
     renderScheduler.clearFull();
     if (get().tool === 'crop' && geometryInNegative(get().sidecar.params, get().gate, get().sidecar.noFilm)) return;
     if (renderScheduler.inFlight) return;
@@ -259,7 +297,7 @@ export function createSessionRuntime({
           if (sync.pendingFullDecode === sid) {
             sync.pendingFullDecode = null;
             triggeredFullDecode = true;
-            setTimeout(upgradeDecode, 0);
+            setTimeout(() => { if (get().engineSession === sid) upgradeDecode(); }, 0);
           }
           if (s.pair) notePairExposure(get());
           else await refreshExposureReading(gen);
@@ -367,7 +405,7 @@ export function createSessionRuntime({
   }
 
   return {
-    requestPrint, commitAdjustments, scheduleLocalFull, renderFull,
+    requestPrint, commitAdjustments, scheduleLocalFull, renderFull, discardPendingPreview,
     clearSubjectCache: () => detectedSubjectKeys.clear(),
   };
 }

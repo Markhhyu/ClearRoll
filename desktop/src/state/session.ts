@@ -531,6 +531,7 @@ interface OpenTrace {
   generation: number; path: string; origin: 'select' | 'develop'; started: number;
   developStarted?: number; openCallMs?: number; originalMs?: number;
   saveMs?: number; draftMs?: number; prepareMs?: number;
+  closeMs?: number; queuedMs?: number;
   session?: string; committedAt?: number; drawn?: boolean;
   visibleAt?: number; visibleSource?: string; visibleDrawn?: boolean;
 }
@@ -617,7 +618,7 @@ function cacheDisplay(key: string | null, image: Parameters<typeof writeDisplayC
   const cachedImage = { ...image, cachedSourceSize: sourceSize };
   void writeDisplayCache(key, cachedImage, { retain, category: 'print' }).catch(() => {});
 }
-async function warmDisplayFromCache(path: string, generation: number) {
+async function warmDisplayFromCache(path: string, generation: number, cameraPending: boolean) {
   const s = get();
   await Promise.all((['print', 'original'] as const).map(async (kind) => {
     const descriptor = cachedDisplayDescriptor(kind, s); if (!descriptor) return;
@@ -629,7 +630,7 @@ async function warmDisplayFromCache(path: string, generation: number) {
       if (live) image = await readDisplayCache(await displayCacheKey(live));
       tier = 'live';
     }
-    if (!image && kind === 'original' && !s.pair)
+    if (!image && kind === 'original' && !s.pair && !cameraPending)
       image = await readDisplayCache(await displayCacheKey(cameraDescriptor(path)), { retain: false });
     if (!image || generation !== frameOpen.current || get().selection !== path || JSON.stringify(cachedDisplayDescriptor(kind, get())) !== stamp) return;
     if (kind === 'print') {
@@ -1330,7 +1331,10 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   });
   clearLatitude();
   try {
+    const started = performance.now();
     const r = await hostPort().redecode(sid, wire, renderProcessVersion(get().sidecar, hostProcessVersions()));
+    platform().log('info', `session: redecode ${JSON.stringify({ reason, call_ms: elapsed(started),
+      decode_ms: r.timings_ms?.decode, superseded: gen !== redecodeGen || get().engineSession !== sid })}`);
     if (gen !== redecodeGen || get().engineSession !== sid) return;
     recordDecode(r.timings_ms?.decode);
     sentDecode = key;
@@ -1899,6 +1903,8 @@ export function saveFrameOrder() {
 
 async function closeEngineSession() {
   const sid = get().engineSession;
+  void cancelRetouch();
+  sessionRuntime.discardPendingPreview();
   cancelAdjacentPrefetch();
   redecodeGen++;
   pendingRedecodeReason = null;
@@ -2026,6 +2032,10 @@ export async function select(path: string, options: { externalReload?: boolean; 
   thumbs.setPaused?.(true);
   openTrace = { generation: gen, path, origin: 'select', started: performance.now() };
   try {
+  // Read the embedded preview in parallel with the document, but keep the
+  // previous photo visible until the new selection is safe to commit.
+  const camera = isRawPath(path) && get().hello?.thumbnail_options?.includes('embedded-only')
+    ? readCameraPreview(path, gen).catch(() => null) : null;
   if (!options.externalReload && (!await flushSave() || gen !== frameOpen.current)) return;
   openTrace.saveMs = elapsed(openTrace.started);
   const draftStarted = performance.now();
@@ -2071,7 +2081,10 @@ export async function select(path: string, options: { externalReload?: boolean; 
     sidecar = filmStageSidecar(restored);
     resetUndoCoalescing(-Infinity);
   }
-  const closing = closeEngineSession();
+  const closeStarted = performance.now();
+  const closing = closeEngineSession().then(() => {
+    if (openTrace?.generation === gen) openTrace.closeMs = elapsed(closeStarted);
+  });
   frameImages.print = null;
   frameImages.original = null;
   sidecarPersistence.adoptSavedSelection(path, raw, pairDocument);
@@ -2118,22 +2131,30 @@ export async function select(path: string, options: { externalReload?: boolean; 
     status: t('session.opening2', { value: baseName(path) }),
   });
   if (sidecar !== loaded) scheduleSave();
+  if (camera) void camera.then((img) => {
+    if (gen !== frameOpen.current || frameImages.original || frameImages.print) return;
+    if (!img) { void loadOriginal(path, gen); return; }
+    frameImages.original = img;
+    noteVisible('camera-preview');
+    set({ imageVersion: get().imageVersion + 1 });
+  });
   await seedFilmEdge(path, gen);
   if (gen !== frameOpen.current) return;
   openTrace.prepareMs = elapsed(openTrace.started);
-  void paintCameraPreview(path, gen);
-  const warming = warmDisplayFromCache(path, gen).catch(() => {});
+  const warming = warmDisplayFromCache(path, gen, !!camera).catch(() => {});
   // Display cache I/O is independent of the old host job. Engine opens remain
   // serialized so a stale decode is closed before another RAW allocates.
   const dwell = options.deferDecode && !get().batchExporting
     ? new Promise<void>((r) => setTimeout(r, 120)) : Promise.resolve();
+  const queued = performance.now();
   await frameOpen.enqueue(async () => {
     await closing; await dwell;
     if (gen !== frameOpen.current) return;
+    if (openTrace?.generation === gen) openTrace.queuedMs = elapsed(queued);
     // Do not hold engine work hostage to a slow disk cache. Cache warmup may
     // finish later; its generation/descriptor guards still protect the view.
     void warming;
-    if (!frameImages.original && !frameImages.print) void loadOriginal(path, gen);
+    if (!camera && !frameImages.original && !frameImages.print) void loadOriginal(path, gen);
     if (gen !== frameOpen.current) return;
     await develop(path, gen);
   });
@@ -2155,33 +2176,11 @@ export async function select(path: string, options: { externalReload?: boolean; 
  * This runs before `develop()` on purpose: the host serializes requests, and the
  * thumbnail has to reach the queue before the open job does.
  */
-async function paintCameraPreview(path: string, gen: number) {
-  if (!isRawPath(path) || !get().hello?.thumbnail_options?.includes('embedded-only')) return;
-  if (frameImages.original || frameImages.print) return;
-  // A warmed display-cache camera preview is already the camera's own frame:
-  // paint it and skip the host request entirely (a cold cache still asks the
-  // host before the engine open is queued).
-  try {
-    const cached = await readDisplayCache(await displayCacheKey(cameraDescriptor(path)), { retain: false });
-    if (gen === frameOpen.current && cached && !frameImages.original && !frameImages.print) {
-      frameImages.original = cached;
-      noteVisible('camera-preview');
-      set({ imageVersion: get().imageVersion + 1 });
-      return;
-    }
-    if (gen !== frameOpen.current) return;
-  } catch {
-    /* fall through to the host thumbnail */
-  }
-  try {
-    const img = await hostPort().thumbnail(path, 512, true);
-    if (gen !== frameOpen.current || frameImages.original || frameImages.print) return;
-    frameImages.original = img;
-    noteVisible('camera-preview');
-    set({ imageVersion: get().imageVersion + 1 });
-  } catch {
-    /* The 2048 / decoded preview path still runs; a failed placeholder is not an error. */
-  }
+async function readCameraPreview(path: string, gen: number) {
+  const cached = await displayCacheKey(cameraDescriptor(path))
+    .then((key) => readDisplayCache(key, { retain: false })).catch(() => null);
+  if (gen !== frameOpen.current || cached) return cached;
+  return hostPort().thumbnail(path, 512, true);
 }
 
 async function loadOriginal(path: string, gen: number) {
@@ -2412,9 +2411,11 @@ async function develop(path: string, gen: number) {
     const params = get().sidecar.params;
     const openingPair = get().pair ? pairSnapshotFor(get().pair!, params) : null;
     const decode = decodeWire(get().sidecar.decode, isRawPath(path));
-    // A first, half-resolution look keeps time-to-first-frame short; the
-    // full-resolution re-decode follows once that frame is on screen.
-    const halfDecode = !openingPair && decode && isRawPath(path) && hostRedecodes(get().hello?.methods)
+    // A half-size AI erase would be replayed on the full RAW and can
+    // invalidate a subject prediction. Keep staged opening for other edits.
+    const replay = !openingPair && get().hello?.methods?.includes('retouch_sync') && sidecar.retouch?.some(op => op.enabled);
+    const erase = replay && sidecar.retouch?.some(op => op.enabled && (op.mode === 'fast' || op.mode === 'smart'));
+    const halfDecode = !openingPair && !erase && decode && isRawPath(path) && hostRedecodes(get().hello?.methods)
       ? { ...decode, half_size: true }
       : null;
     let staged = !!halfDecode;
@@ -2443,6 +2444,24 @@ async function develop(path: string, gen: number) {
     }
     const openCallMs = elapsed(openStarted);
     recordDecode(r.timings_ms?.decode);
+    // Publish a session only after its patches are ready. A viewport resize
+    // must not enqueue a render of the unretouched source during replay.
+    let retouchSyncMs: number | undefined;
+    let retouch: Awaited<ReturnType<typeof syncRetouchWithCancel>>;
+    let replayError: Error | undefined;
+    if (replay) {
+      const syncStarted = performance.now();
+      try {
+        retouch = await syncRetouchWithCancel(r.session, wireRetouchOps(sidecar.retouch));
+      } catch (err) {
+        replayError = err instanceof Error ? err : new Error(String(err));
+      }
+      if (gen !== frameOpen.current) {
+        await hostPort().close(r.session).catch(() => {});
+        return;
+      }
+      retouchSyncMs = elapsed(syncStarted);
+    }
     renderSync.sentParams = params;
     renderSync.sentPair = openingPair ? JSON.stringify(pairWithMeterReadings(openingPair, openingPair, r.pair_info, params.autoExposureMethod)) : null;
     if (openingPair) adoptPairMeterReadings(openingPair, r.pair_info, params.autoExposureMethod);
@@ -2463,22 +2482,19 @@ async function develop(path: string, gen: number) {
       openTrace.openCallMs = openCallMs;
     }
     noteAsShot();
-    let retouchSyncMs: number | undefined;
-    let retouch: Awaited<ReturnType<typeof syncRetouchWithCancel>>;
-    if (!openingPair && sidecar.retouch?.length && get().hello?.methods?.includes('retouch_sync')) {
-      const syncStarted = performance.now();
-      retouch = await syncRetouchWithCancel(r.session, wireRetouchOps(sidecar.retouch)).catch((err) => {
-        platform().log('warn', `session: retouch_sync on open failed: ${err instanceof Error ? err.message : String(err)}`);
-        return undefined;
-      });
-      if (gen !== frameOpen.current) return;
-      retouchSyncMs = elapsed(syncStarted);
+    if (replayError) {
+      // Keep the source session for disabling an unavailable operation,
+      // without presenting the unpatched render as the completed edit.
+      set({ retouchError: replayError.message });
+      noteError(t('session.retouchSync'), replayError);
+      return;
     }
     resolveCurrentFilmEdge();
     platform().log(
       'info',
       `session: open ${JSON.stringify({ call_ms: openCallMs, develop_ms: elapsed(t0),
         save_ms: openTrace?.saveMs, draft_ms: openTrace?.draftMs, selection_ready_ms: openTrace?.prepareMs,
+        close_ms: openTrace?.closeMs, queued_ms: openTrace?.queuedMs, staged,
         before_develop_ms: Math.round((t0 - openTrace.started) * 10) / 10,
         retouch_sync_ms: retouchSyncMs, retouch_engine_ms: retouch?.elapsed_ms,
         retouch_applied: retouch?.applied_count, retouch_cache_hits: retouch?.cache_hits,
