@@ -22,7 +22,10 @@ import { Thumb } from '../windows/Filmstrip';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { isPairPath } from '@shared/pair';
 import { paintOutput } from '../image/colorSpace';
-import { type ExportRecipe, editRecipe, recipeSummary, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES, type NameToken, decodeRecipes, extensionOf, type WatermarkFont } from './recipes';
+import {
+  type ExportRecipe, type NameToken, type WatermarkFont, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES,
+  decodeRecipes, editRecipe, extensionOf, recipeList, recipeSummary, workingCopySource,
+} from './recipes';
 import { captureExportFrames, exportCube, exportFrame, ExportTargets, renderProof, hostWrites, missingBorderMessage, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
 import { runBatch } from './batchRunner';
 import { packPort, type PackPreset } from '../ports/packs';
@@ -78,6 +81,7 @@ async function loadRecipes(): Promise<ExportRecipe[]> {
 
 export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }) {
   const [lastRecipe, setLastRecipe] = useState<ExportRecipe | null>(null);
+  const savedLastId = useRef<unknown>(null);
   const [scope, setScope] = useState<'current' | 'selected'>('selected');
   const [notice, setNotice] = useState<{ message: string; path?: string } | null>(null);
   const fromEditor = useRef(false);
@@ -143,8 +147,10 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     setRecipesReady(false);
     void Promise.all([
       loadRecipes(), platform().storeRead('Export', 'last-used.json').catch(() => null),
-    ]).then(([available, last]) => {
+    ]).then(([loaded, lastUsed]) => {
       if (!live) return;
+      const { recipes: available, last } = recipeList(loaded, lastUsed);
+      savedLastId.current = lastUsed;
       setRecipes(available);
       const index = available.findIndex((recipe) => recipe.id === last);
       setLastRecipe(available[index] ?? null);
@@ -201,13 +207,23 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const settings = packedWatermark(entry);
     return settings ? [{ key: `${entry.pack.id}@${entry.pack.version}`, name: entry.pack.name || entry.pack.id, settings }] : [];
   });
-  const save = (next: ExportRecipe[]) => {
+  const remember = async (recipe: ExportRecipe) => {
+    setLastRecipe(recipe);
+    savedLastId.current = recipe.id;
+    await platform().storeWrite('Export', 'last-used.json', recipe.id).catch(() => {});
+  };
+  const save = (next: ExportRecipe[], replacement?: ExportRecipe) => {
+    if (next === recipes) return;
     setRecipes(next);
     void platform().storeWrite('Export', 'recipes.json', next).catch(() => {});
+    // When the next explicit edit saves the compacted list, keep Quick Export
+    // pointing at the surviving equivalent instead of a removed ID.
+    const last = lastRecipe && (next.find((item) => item.id === lastRecipe.id) ?? replacement);
+    if (last && savedLastId.current !== last.id) void remember(last);
   };
   const edit = (patch: Partial<ExportRecipe>) => {
     const next = editRecipe(recipes, current, patch);
-    save(next.recipes);
+    save(next.recipes, r.id === lastRecipe?.id ? next.recipes[next.current] : undefined);
     setCurrent(next.current);
   };
 
@@ -447,8 +463,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       await platform().message(t('exportPage.exportFinished'), summary + '\n' + failures[0]!.message, 'warning');
     } else if (written.length || skipped) {
       if (written.length) {
-        setLastRecipe(recipe);
-        await platform().storeWrite('Export', 'last-used.json', recipe.id).catch(() => {});
+        await remember(recipe);
       }
       setNotice({ message: t('exportPage.exported', { value: written.length }) +
         (skipped ? t('exportPage.skipped', { skipped }) : ''), path: written[0]?.path });
@@ -558,7 +573,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                   onChange={(key) => {
                     const choice = importedRecipes.find((entry) => entry.key === key);
                     if (!choice) return;
-                    save([...recipes, { ...choice.recipe, id: `custom-${crypto.randomUUID()}` }]);
+                    save([...recipes, { ...choice.recipe, id: `pack-${crypto.randomUUID()}` }]);
                     setCurrent(recipes.length);
                   }} />
               )}
@@ -566,11 +581,15 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                 {recipes.map((x, i) => (
                   <div key={x.id} className={'stock-row' + (i === current ? ' selected' : '')} onClick={() => setCurrent(i)}>
                     <span className="name" title={recipeSummary(x)}>{x.name}</span>
+                    {workingCopySource(x) && <span title={t('exportPage.workingCopyHelp')}>{t('exportPage.workingCopy')}</span>}
                   </div>
                 ))}
               </div>
               <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                <button className="icon-btn" title={t('exportPage.addARecipe')} onClick={() => save([...recipes, { ...r, id: 'r' + Date.now(), name: r.name + ' ' + t('exportPage.copy') }])}>
+                <button className="icon-btn" title={t('exportPage.addARecipe')} onClick={() => {
+                  save([...recipes, { ...r, id: 'r' + Date.now(), name: r.name + ' ' + t('exportPage.copy') }]);
+                  setCurrent(recipes.length);
+                }}>
                   +
                 </button>
                 <button className="icon-btn" title={t('exportPage.removeThisRecipe')} disabled={recipes.length <= 1} onClick={() => { save(recipes.filter((_, i) => i !== current)); setCurrent(0); }}>

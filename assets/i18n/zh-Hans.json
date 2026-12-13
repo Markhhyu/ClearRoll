@@ -372,6 +372,8 @@
  "exportPage.updatingExportProof": "正在更新导出软打样…",
  "exportPage.waitingForTheImage": "正在等待照片…",
  "exportPage.watermark": "水印",
+ "exportPage.workingCopy": "工作副本",
+ "exportPage.workingCopyHelp": "再次从同一内置配方调整时，会替换这份工作副本。改名或点「＋」可单独保留。",
  "exportPage.writtenSkippedFailed": "已写入 {{value}} 张，跳过 {{skipped}} 张，失败 {{valueNext}} 张。",
  "exporter.aHalfFramePhotographCannotBeRead": "无法读取半格中的照片。",
  "exporter.cineonDigitalIntermediateProofingIsNotAvailable": "此引擎不支持 Cineon 数字中间片软打样。",

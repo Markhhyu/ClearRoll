@@ -48,6 +48,7 @@ vi.mock('../controls/controls', () => ({
   Checkbox: () => null, NumberField: () => null, PillMenu: () => null, ScrubSlider: () => null,
 }));
 import { ExportPage } from './ExportPage';
+import { DEFAULT_RECIPES } from './recipes';
 import { sessionStore } from '../state/session';
 
 let root: Root;
@@ -113,6 +114,41 @@ afterEach(async () => {
 });
 
 describe('export page batch integration', () => {
+  it('folds old automatic duplicates, keeps distinct destinations and remembers the equivalent quick export', async () => {
+    const base = DEFAULT_RECIPES[0]!;
+    const duplicate = { ...base, id: 'custom-' + crypto.randomUUID(), name: base.name + ' (custom)' };
+    const other = { ...duplicate, id: 'custom-recovered-0', subfolder: 'SpektraLab' };
+    const saved = [...DEFAULT_RECIPES, other, { ...other, id: 'custom-' + crypto.randomUUID() },
+      { ...DEFAULT_RECIPES[3], id: 'custom-recovered-3', name: 'Digital Intermediate (custom)' },
+      { ...duplicate, id: 'custom-' + crypto.randomUUID(), name: 'Delivery' }, duplicate];
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? duplicate.id : saved);
+    sessionStore.setState({ exportOpen: false });
+    await mount();
+    expect(fake.storeWrite).not.toHaveBeenCalled();
+    await click(div.querySelector('[data-testid=quick-current]')!); await settle();
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.storeWrite).toHaveBeenCalledExactlyOnceWith('Export', 'last-used.json', base.id);
+    await act(async () => { sessionStore.setState({ exportOpen: true }); });
+    const rows = div.querySelectorAll<HTMLElement>('.recipe-list .stock-row');
+    expect([...rows].map((row) => row.textContent)).toEqual([...DEFAULT_RECIPES.map((r) => r.name), other.name, 'Delivery']);
+    expect(rows[0]!.classList.contains('selected')).toBe(true);
+    await act(async () => { rows[4]!.click(); });
+    expect(div.querySelectorAll<HTMLInputElement>('input.unit-field')[1]!.value).toBe('SpektraLab');
+    expect(fake.storeWrite).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks the working copy, then restores the previous quick export when reverting it', async () => {
+    const base = DEFAULT_RECIPES[0]!;
+    const draft = { ...base, id: 'draft-' + crypto.randomUUID(), name: base.name + ' (custom)', subfolder: 'Prints' };
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? draft.id : [...DEFAULT_RECIPES, draft]);
+    await mount();
+    expect(div.querySelector('.recipe-list .selected')?.textContent).toContain('Working copy');
+    await type(div.querySelectorAll<HTMLInputElement>('input.unit-field')[1]!, base.subfolder);
+    expect(div.querySelector('.recipe-list .selected')?.textContent).toBe(base.name);
+    expect(fake.storeWrite).toHaveBeenCalledWith('Export', 'recipes.json', DEFAULT_RECIPES);
+    expect(fake.storeWrite).toHaveBeenCalledWith('Export', 'last-used.json', base.id);
+  });
+
   it('freezes bypass for selected unsaved and background photos throughout a batch', async () => {
     const selected = structuredClone(newSidecar()), background = structuredClone(newSidecar());
     selected.noFilm = true; background.noFilm = true;
