@@ -830,7 +830,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           </div>
         </aside>
         <main className="export-proof" style={{ flexDirection: 'column' }}>
-          <canvas ref={proof} data-testid="export-proof" style={{ display: proofImage ? undefined : 'none' }} />
+          {/* A 2D context keeps its initial gamut. Replace it when the new proof arrives. */}
+          <canvas key={proofImage?.colorSpace ?? 'srgb'} ref={proof} data-testid="export-proof"
+            style={{ display: proofImage ? undefined : 'none' }} />
           {proofMessage && <div className="caption" role="status">{proofMessage}</div>}
           {proofImage && <div className="caption" data-testid="proof-stats">
             {t('exportPage.exportProof')} · {proofImage.proof.file_width} × {proofImage.proof.file_height}

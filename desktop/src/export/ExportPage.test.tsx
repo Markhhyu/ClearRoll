@@ -356,6 +356,7 @@ describe('export progress and completion', () => {
 });
 
 describe('export recipe proof', () => {
+  const proofCanvas = () => div.querySelector<HTMLCanvasElement>('[data-testid=export-proof]')!;
   const proofReply = (generation: number, colorSpace = 'Display P3') => ({
     ...fake.output, proof: { generation, file_width: 6000, file_height: 4000, color_space: colorSpace,
       bit_depth: 8 as const, stats: { pixels: 24_000_000, outside_fraction: .02, moved_fraction: .1, clipped_fraction: .003 },
@@ -434,16 +435,15 @@ describe('export recipe proof', () => {
     const bypass = deferred<ReturnType<typeof proofReply>>(), film = deferred<ReturnType<typeof proofReply>>();
     fake.renderProof.mockResolvedValueOnce(proofReply(1)).mockReturnValueOnce(bypass.promise).mockReturnValueOnce(film.promise);
     await mount(); await act(async () => { await vi.advanceTimersByTimeAsync(210); });
-    const canvas = div.querySelector('[data-testid=export-proof]') as HTMLCanvasElement;
     await act(async () => sessionStore.setState({ sidecar: { ...sessionStore.getState().sidecar, noFilm: true } }));
-    expect(canvas.style.display).toBe('none');
+    expect(proofCanvas().style.display).toBe('none');
     await act(async () => { await vi.advanceTimersByTimeAsync(210); });
     expect(fake.renderProof.mock.calls[1]![0].no_film).toBe(true);
     await act(async () => sessionStore.setState({ sidecar: { ...sessionStore.getState().sidecar, noFilm: false } }));
     await act(async () => { await vi.advanceTimersByTimeAsync(210); });
     const latest = fake.renderProof.mock.calls[2]![0];
     await act(async () => { film.resolve(proofReply(latest.generation)); });
-    expect(canvas.style.display).not.toBe('none');
+    expect(proofCanvas().style.display).not.toBe('none');
     await act(async () => { bypass.resolve(proofReply(2, 'stale bypass')); });
     expect(fake.paint).toHaveBeenCalledTimes(2);
     expect(div.querySelector('[data-testid=proof-stats]')?.textContent).not.toContain('stale bypass');
@@ -474,20 +474,19 @@ describe('export recipe proof', () => {
     await mount(); await act(async () => { await vi.advanceTimersByTimeAsync(210); });
     await act(async () => div.querySelectorAll('.recipe-list .stock-row')[1]!
       .dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    const canvas = div.querySelector('[data-testid=export-proof]') as HTMLCanvasElement;
-    expect(canvas.style.display).not.toBe('none');
+    expect(proofCanvas().style.display).not.toBe('none');
     expect(div.querySelector('[role=status]')?.textContent).toContain('Updating export proof');
     expect(div.querySelector('[data-testid=proof-stats]')?.textContent).toContain('Before JPEG compression');
     await act(async () => { await vi.advanceTimersByTimeAsync(210); });
     await act(async () => sessionStore.setState({ selection: 'D:/photos/b.NEF', engineSession: 'next-editor' }));
-    expect(canvas.style.display).toBe('none');
+    expect(proofCanvas().style.display).toBe('none');
     expect(div.querySelector('[data-testid=proof-stats]')).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(210); });
     const latest = fake.renderProof.mock.calls[2]![0];
     const current = proofReply(latest.generation, 'ProPhoto RGB');
     await act(async () => { nextPhoto.resolve(current); });
-    expect(canvas.style.display).not.toBe('none');
-    expect(fake.paint).toHaveBeenLastCalledWith(canvas, current);
+    expect(proofCanvas().style.display).not.toBe('none');
+    expect(fake.paint).toHaveBeenLastCalledWith(proofCanvas(), current);
     await act(async () => { update.resolve(proofReply(2, 'stale recipe')); });
     expect(fake.paint).toHaveBeenCalledTimes(2);
     expect(div.querySelector('[data-testid=proof-stats]')?.textContent).toContain('ProPhoto RGB');

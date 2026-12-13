@@ -118,6 +118,40 @@ export function supportsP3OnScratchCanvas(backend) {
   }
 }
 
+// A change to the Develop buffer must also reach the open export page.
+// Only read the 2D context after the proof is painted: getting it sooner
+// would allocate a default sRGB buffer in the verifier itself.
+async function verifyProofCanvas(page, timeout) {
+  const supported = await page.evaluate(() => {
+    try {
+      const ctx = globalThis.document.createElement('canvas').getContext('2d', { colorSpace: 'display-p3' });
+      return ctx?.getContextAttributes?.().colorSpace === 'display-p3'
+        && new globalThis.ImageData(1, 1, { colorSpace: 'display-p3' }).colorSpace === 'display-p3';
+    } catch { return false; }
+  });
+  if (!supported) return { skipReason: '2D Display P3 unavailable' };
+  const spaces = [];
+  try {
+    await page.evaluate(() => globalThis.__CLEARROLL_TEST__.setPages({ exportOpen: true }));
+    for (const expected of ['display-p3', 'srgb', 'display-p3']) {
+      if (spaces.length) {
+        await page.evaluate((previewGamut) => globalThis.__CLEARROLL_TEST__.setSettings({ previewGamut }), expected);
+      }
+      const buffer = await page.waitForFunction((space) => {
+        const canvas = globalThis.document.querySelector('[data-testid="export-proof"]');
+        if (!canvas || !globalThis.document.querySelector('[data-testid="proof-stats"]')) return false;
+        const actual = canvas.getContext('2d')?.getContextAttributes()?.colorSpace;
+        return actual === space && actual;
+      }, expected, { timeout, polling: 100 });
+      spaces.push(await buffer.jsonValue());
+      await buffer.dispose();
+    }
+    return { spaces };
+  } finally {
+    await page.evaluate(() => globalThis.__CLEARROLL_TEST__.setPages({ exportOpen: false }));
+  }
+}
+
 /** Observe the native WCS result and check that a viewport gamut change
  * stays separate from the explicitly requested proof/export transform. */
 export async function verifyDisplayProfile(page, photo, folders, timeout) {
@@ -175,7 +209,8 @@ export async function verifyDisplayProfile(page, photo, folders, timeout) {
     })}`);
   }
   const skipReason = fallback ? `${p3Canvas.backend} only supports sRGB here. Fixed outputs match, P3 untested` : undefined;
-  return { ...before, skipReason, canvases: [srgbCanvas, p3Canvas], sizes: [p3.width, p3.height], display: [srgb.display, p3.display],
+  const proofCanvas = fallback ? { skipReason } : await verifyProofCanvas(page, timeout);
+  return { ...before, skipReason: proofCanvas.skipReason, proofCanvas, canvases: [srgbCanvas, p3Canvas], sizes: [p3.width, p3.height], display: [srgb.display, p3.display],
     proofSha256: p3.proof, tiffPixelsSha256: a.pixels, tiffIccSha256: a.icc };
 }
 
