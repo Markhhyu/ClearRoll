@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <utility>
 
 #include "platform.hpp"
 
@@ -700,12 +701,12 @@ void profile_bridge_matrices(std::array<double, 9>& to_d50, std::array<double, 9
     to_d65 = bridge().to_d65;
 }
 
-bool apply_camera_profile(FloatImage& image, CameraProfile& profile, double white_cct) {
-    ProfileInfo& info = profile.info;
+static PreparedCameraProfile prepare_tables(CameraProfile profile, double white_cct) {
+    PreparedCameraProfile prepared;
+    ProfileInfo& info = prepared.info;
+    info = std::move(profile.info);
     info.applied = false;
     info.encoding_ignored_for_2_5d = false;
-    if (image.width == 0 || image.height == 0 ||
-        image.rgb.size() != std::size_t(image.width) * image.height * 3) return false;
 
     const bool hue_enabled = profile.hue_sat1.valid() && info.hue_sat_encoding >= 0;
     const bool look_enabled = profile.look.valid() && info.look_encoding >= 0;
@@ -729,50 +730,66 @@ bool apply_camera_profile(FloatImage& image, CameraProfile& profile, double whit
     info.weight_g = weight;
     info.white_point_k = white_cct > 0.0 ? white_cct : 0.0;
 
-    std::vector<float> combined;
-    const float* hue_data = nullptr;
-    TableView hue_view;
     if (hue_enabled) {
-        const ProfileTable& source = profile.hue_sat1;
-        combined.assign(source.data.begin(), source.data.end());
-        if (profile.has_second && profile.hue_sat2.data.size() == source.data.size()) {
+        auto& combined = profile.hue_sat1.data;
+        if (profile.has_second && profile.hue_sat2.data.size() == combined.size()) {
             for (std::size_t i = 0; i < combined.size(); ++i)
-                combined[i] = float(weight * double(source.data[i]) +
+                combined[i] = float(weight * double(combined[i]) +
                                     (1.0 - weight) * double(profile.hue_sat2.data[i]));
             info.has_second_hue_sat_map = true;
         }
-        hue_data = combined.data();
-        hue_view = TableView{hue_data, source.hue, source.sat, source.val, info.hue_sat_encoding};
-        if (table_is_identity(combined)) {
-            hue_data = nullptr;
-            hue_view = TableView{};
-        }
+        if (!table_is_identity(combined)) prepared.hue_sat = std::move(profile.hue_sat1);
     }
-    TableView look_view;
-    if (look_enabled) {
-        look_view = TableView{profile.look.data.data(), profile.look.hue, profile.look.sat,
-                              profile.look.val, info.look_encoding};
-        if (table_is_identity(profile.look.data)) look_view = TableView{};
+    if (look_enabled && !table_is_identity(profile.look.data))
+        prepared.look = std::move(profile.look);
+    if (!prepared.changes_pixels() && info.reason.empty()) {
+        if ((profile.hue_sat1.valid() && info.hue_sat_encoding < 0) ||
+            (profile.look.valid() && info.look_encoding < 0))
+            info.reason = "camera profile table encoding is not supported";
+        else if (hue_enabled || look_enabled)
+            info.reason = "camera profile tables leave colors unchanged";
+        else
+            info.reason = "no hue/sat or look table";
     }
-    if (!hue_view.data && !look_view.data) {
-        if (info.reason.empty()) {
-            // R-9: distinguish "tables exist but this host cannot use them"
-            // (a bad/unknown ProfileHueSatMapEncoding or LookTableEncoding,
-            // already listed in `ignored`) from "the file has no tables".
-            const bool encoding_unsupported =
-                (profile.hue_sat1.valid() && info.hue_sat_encoding < 0) ||
-                (profile.look.valid() && info.look_encoding < 0);
-            info.reason = encoding_unsupported
-                              ? "camera profile table encoding is not supported"
-                              : "no hue/sat or look table";
-        }
-        return true;
-    }
+    return prepared;
+}
+
+bool prepare_decode_profile(const fs::path& path, const DecodeOptions& options, const Probe& probe,
+                            PreparedCameraProfile& prepared, std::string& error) {
+    CameraProfile profile;
+    const bool embedded = options.camera_profile_embedded;
+    const fs::path source = embedded ? path : utf8_path(options.camera_profile_path);
+    if (!load_camera_profile(source, embedded, /*metadata_only=*/false, profile, error)) return false;
+    profile.info.requested = true;
+    profile.info.source = embedded ? "embedded" : "file";
+    if (!embedded) profile.info.path = options.camera_profile_path;
+    const double cct = options.temperature_k.value_or(probe.metadata.as_shot_temperature_k.value_or(0.0));
+    prepared = prepare_tables(std::move(profile), cct);
+    return true;
+}
+
+bool apply_camera_profile(FloatImage& image, CameraProfile& profile, double white_cct) {
+    auto prepared = prepare_tables(profile, white_cct);
+    const bool ok = apply_camera_profile(image, prepared);
+    profile.info = std::move(prepared.info);
+    return ok;
+}
+
+bool apply_camera_profile(FloatImage& image, PreparedCameraProfile& prepared) {
+    if (image.width == 0 || image.height == 0 ||
+        image.rgb.size() != std::size_t(image.width) * image.height * 3) return false;
+    if (!prepared.changes_pixels()) return true;
+
+    auto& info = prepared.info;
+    auto view = [](const ProfileTable& table, int encoding) {
+        return table.valid() ? TableView{table.data.data(), table.hue, table.sat, table.val, encoding}
+                             : TableView{};
+    };
+    const auto hue_view = view(prepared.hue_sat, info.hue_sat_encoding);
+    const auto look_view = view(prepared.look, info.look_encoding);
     if ((hue_view.data && hue_view.val < 2 && hue_view.encoding == 1) ||
-        (look_view.data && look_view.val < 2 && look_view.encoding == 1)) {
-        // metadata.profile.encoding_ignored_for_2_5d (design §4.6 decision).
+        (look_view.data && look_view.val < 2 && look_view.encoding == 1))
         info.encoding_ignored_for_2_5d = true;
-    }
 
     const auto& matrices = bridge();
     const size_t pixels = std::size_t(image.width) * image.height;

@@ -416,9 +416,11 @@ npx playwright test tests/e2e/dodge-burn.spec.ts
 py -3 -B engine/tests/wp3i_chart.py --host build/windows/engine/host/clearroll-host.exe --resources build/windows/engine/resources --dng $photo --plan $plan
 ```
 
-脚本复制样张，隔离缓存，分别用默认解码和 `dng-dual` 导出 PV2 无胶片 ProPhoto TIFF16。根据宿主实际返回的矩阵检查是否生效，在原尺寸每块中心的 9×9 范围逐像素线性化后平均，转至 D50 Lab，输出逐块 ΔE00、中位数、P95 与降幅。保留所有曝光的结果，复查 `clipped_channels` 非零的色块。不要拿输出裁切统计代替拍摄时对原始感光数据的曝光检查。
+脚本复制样张，隔离缓存，将两组去马赛克都固定在 CPU 路径，分别用 `decoder` 和 `dng-dual` 导出 PV2 无胶片 ProPhoto TIFF16。这样可避免把去马赛克算法的差异计入矩阵校色效果。根据宿主实际返回的矩阵检查是否生效，在原尺寸每块中心的 9×9 范围逐像素线性化后平均，转至 D50 Lab，输出逐块 ΔE00、中位数、P95 与降幅。保留所有曝光的结果，复查 `clipped_channels` 非零的色块。不要拿输出裁切统计代替拍摄时对原始感光数据的曝光检查。
 
 退出码 0 表示两项指标均下降，3 表示至少一项没有下降。20% 降幅和日光 2/4、暖光 2.5/5 的绝对目标是设计 §9.2 的估计值，仍须结合真实拍摄条件判断。合成夹具只用于代码回归。
+
+`host_bayer_rcd.py` 在 Vulkan 默认路径比较未加载、加载中性 DCP 和移除 DCP 的 PV1、PV2 源像素，并逐条带核对 PV2 原尺寸 TIFF16 导出。中性表不应改变去马赛克路径。有效表仍需进入 CPU 浮点处理。可用 `--photo` 传入支持的 Bayer RAW 复测白平衡。
 
 **契约**：`docs/superpowers/specs/2026-12-12-wp3i-dcp-calibration-design.md`（§3–§6、§15 Errata；round 3 含 §4.8 桥接冻结与 Errata-3）。所有像素改变能力都是 sidecar 显式 opt-in；缺省路径必须与 HEAD 逐字节一致（PV1 与 PV2）。
 
