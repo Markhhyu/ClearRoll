@@ -1,0 +1,21 @@
+{
+  "saved": [
+    { "id": "bad", "mode": "clone", "source": [-0.1, 0.5], "strokes": [{ "points": [[0.5, 0.5]] }] },
+    { "id": "copy", "mode": "clone", "source": [0, 1], "strokes": [{ "points": [[0.3, 0.5]], "radius": 0.1 }] },
+    { "id": "blend", "mode": "heal", "source": [0.3, 0.5], "protectSubject": true,
+      "strokes": [{ "points": [[0.6, 0.5]] }, { "erase": true, "points": [[0.6, 0.4]] }] },
+    { "id": "hidden", "mode": "smart", "source": [0, 1], "enabled": false, "strokes": [{ "points": [[0.1, 0.6]] }] },
+    { "id": "legacy", "mode": "fast", "source": [1, 0], "seed": 7, "strokes": [{ "points": [[0.4, 0.2]] }] }
+  ],
+  "wire": [
+    { "id": "copy", "mode": "clone", "source": [0, 1], "enabled": true, "seed": 0.0, "feather": 0.25,
+      "strokes": [{ "points": [[0.3, 0.5]], "radius": 0.1 }] },
+    { "id": "blend", "mode": "heal", "source": [0.3, 0.5], "enabled": true, "seed": 0.0, "feather": 0.25,
+      "protectSubject": true, "strokes": [{ "points": [[0.6, 0.5]], "radius": 0.03 },
+        { "erase": true, "points": [[0.6, 0.4]], "radius": 0.03 }] },
+    { "id": "hidden", "mode": "smart", "enabled": false, "seed": 0.0, "feather": 0.25,
+      "strokes": [{ "points": [[0.1, 0.6]], "radius": 0.03 }] },
+    { "id": "legacy", "mode": "fast", "enabled": true, "seed": 7.0, "feather": 0.25,
+      "strokes": [{ "points": [[0.4, 0.2]], "radius": 0.03 }] }
+  ]
+}

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { captureExportFrames, exportFrame, type FrameToExport } from '../src/export/exporter';
 import { decodeRecipes, type ExportRecipe } from '../src/export/recipes';
-import { catalogForRecipe, resolveRecipeProfileRoots } from '../src/export/recipePrep';
+import { catalogForRecipe, prepareSessionForRecipe } from '../src/export/recipePrep';
 import { installPackPort, packPort, type PackStock } from '../src/ports/packs';
 import { curveTables, syncParametric } from '../src/shared/adjustments';
 import { gateFramed, edgeEffective } from '../src/shared/filmEdge';
@@ -16,7 +16,6 @@ import {
   encodeSceneCurve,
   featureGate,
   filmFrameNamed,
-  fullDelta,
   normalizeStockPair,
   type FeatureGate,
 } from '../src/shared/params';
@@ -24,7 +23,7 @@ import type { HelloResult, OpenResult, ProbeResult, RenderViewResult } from '../
 import { RENDER_PREFERENCES_DEFAULT, renderPreferences, type RenderPreferences } from '../src/shared/renderPreferences';
 import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar, renderProcessVersion, type PackRef, type Sidecar } from '../src/shared/sidecar';
 import { StockCatalog } from '../src/shared/stocks';
-import { decodeWire, isRawPath, WB_KELVIN } from '../src/shared/whiteBalance';
+import { isRawPath, WB_KELVIN } from '../src/shared/whiteBalance';
 import { setHost } from './host';
 import { FileService, NativeHost, absolute, here } from './io';
 import { setFiles } from './platform';
@@ -53,6 +52,7 @@ export class Workspace {
   frame!: FrameToExport;
   decodeKey = '';
   profileKey = '';
+  private retouchKey: string | undefined = '';
   sourceStamp = '';
   rendering: RenderPreferences = { ...RENDER_PREFERENCES_DEFAULT };
 
@@ -161,7 +161,10 @@ export class Workspace {
     if (film && print && film.id === print.id && film.version !== print.version) {
       throw new Refused('Film and paper pin different versions of the same profile pack. Re-link both in the desktop stock picker.');
     }
-    const profile_roots = await resolveRecipeProfileRoots(frame.packs);
+    const { profileRoots: profile_roots, params, decode, retouch, retouchDigest } =
+      await prepareSessionForRecipe(null, undefined, frame, {
+        catalog: this.catalog!, processVersions: this.hello.process_versions, syncSession: false,
+      });
     const profileKey = JSON.stringify(profile_roots);
     // A newer version can reuse the same stock ID. Reopen so a warm session
     // cannot keep the emulsion loaded from the previous root.
@@ -169,8 +172,6 @@ export class Workspace {
       await this.engine!.result('close', { session: this.sid });
       this.sid = '';
     }
-    const params = fullDelta(frame.params, this.gate, catalogForRecipe(this.catalog!, frame.params, frame.packs));
-    const decode = decodeWire(sidecar.decode, isRawPath(this.path));
     const key = JSON.stringify(decode);
     if (!this.sid) {
       this.opened = await this.engine!.result<OpenResult>(this.pair ? 'open_pair' : 'open', {
@@ -182,6 +183,7 @@ export class Workspace {
         decode: decode ?? undefined,
       });
       this.sid = this.opened.session;
+      this.retouchKey = '';
     } else if (this.pair) {
       this.opened = await this.engine!.result<OpenResult>('update_pair', {
         session: this.sid,
@@ -200,6 +202,13 @@ export class Workspace {
     }
     this.decodeKey = key;
     this.profileKey = profileKey;
+    // A reused MCP session must also forget strokes removed from the sidecar.
+    if (!this.pair && retouchDigest !== this.retouchKey) {
+      // The host may have applied part of the stack before reporting an error.
+      this.retouchKey = undefined;
+      await this.engine!.result('retouch_sync', { session: this.sid, ops: retouch });
+      this.retouchKey = retouchDigest;
+    }
     frame.session = this.sid;
     return { params, noFilm, process_version, profile_roots };
   }

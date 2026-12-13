@@ -13,6 +13,7 @@ mod pixels;
 mod protocol;
 mod recipe;
 mod render;
+mod retouch;
 mod save;
 mod wire;
 

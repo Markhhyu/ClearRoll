@@ -1,58 +1,5 @@
-use super::{CONTRACT, Failure, recipe};
+use super::{CONTRACT, Failure};
 use serde_json::{Value, json};
-
-pub(super) fn retouch(raw: &Value) -> Vec<Value> {
-    let mut out = Vec::new();
-    for op in array(raw).iter().take(64) {
-        let mut strokes = Vec::new();
-        for saved in array(&op["strokes"]).iter().take(128) {
-            let points: Vec<_> = array(&saved["points"])
-                .iter()
-                .take(4096)
-                .filter_map(|point| {
-                    let entries = point.as_array()?.get(..2)?;
-                    Some([
-                        recipe::javascript_number(&entries[0])?.clamp(0.0, 1.0),
-                        recipe::javascript_number(&entries[1])?.clamp(0.0, 1.0),
-                    ])
-                })
-                .collect();
-            if !points.is_empty() {
-                let mut stroke = json!({
-                    "points": points,
-                    "radius": saved["radius"].as_f64().unwrap_or(0.03).clamp(0.002, 0.35),
-                });
-                if saved["erase"] == true {
-                    stroke["erase"] = json!(true);
-                }
-                strokes.push(stroke);
-            }
-        }
-        if !strokes.iter().any(|stroke| stroke["erase"] != true) {
-            continue;
-        }
-        let id = op["id"]
-            .as_str()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map_or_else(|| format!("retouch-{}", out.len() + 1), str::to_owned);
-        let mut wired = json!({
-            "id": id, "enabled": op["enabled"] != false, "strokes": strokes,
-            "mode": if op["mode"] == "smart" { "smart" } else { "fast" },
-            "seed": (op["seed"].as_f64().unwrap_or(0.0) + 0.5).floor().max(0.0),
-            "feather": op["feather"].as_f64().unwrap_or(0.25).clamp(0.0, 1.0),
-        });
-        if op["protectSubject"] == true {
-            wired["protectSubject"] = json!(true);
-        }
-        out.push(wired);
-    }
-    out
-}
-
-fn array(value: &Value) -> &[Value] {
-    value.as_array().map_or(&[], Vec::as_slice)
-}
 
 pub(super) fn instant(
     recipe: &Value,
@@ -76,7 +23,10 @@ pub(super) fn instant(
         )));
     }
     let mut request = json!({"family": family});
-    if array(&CONTRACT["instantPapers"]).contains(&raw["border"]) {
+    if CONTRACT["instantPapers"]
+        .as_array()
+        .is_some_and(|papers| papers.contains(&raw["border"]))
+    {
         request["paper"] = raw["border"].clone();
     }
     let saved = &raw["instant"];

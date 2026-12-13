@@ -210,6 +210,42 @@ def run(exe, reference, host, resources, node, raw=None):
                 assert jpeg[:2] == b"\xff\xd8"
                 rendered.append(hashlib.sha256(jpeg).hexdigest())
             assert rendered[0] == rendered[1], (name, rendered)
+            return rendered[0]
+
+        def check_retouch(saved_path, both):
+            # The donor crosses the blue discontinuity in the synthetic ramp,
+            # so even a gradient-domain heal has a measurable effect.
+            original = saved_path.read_bytes()
+            fixture = json.loads(original)
+            fixture.update(processVersion=2, adjustments={"enabled": True})
+            fixture["params"].update(grainActive=False, halationActive=False, glareActive=False)
+            checksums, previews = [], []
+            for mode in ("off", "clone", "heal", "clear"):
+                fixture["retouch"] = [] if mode in ("off", "clear") else [{
+                    "id": "sample", "mode": mode, "source": [0.6, 0.45], "seed": 17,
+                    "strokes": [{"points": [[0.32, 0.46]], "radius": 0.13}],
+                }]
+                save_json(saved_path, fixture)
+                before = saved_path.read_bytes()
+                args = {"path": str(image), "long_edge": 64}
+                replies = both("tools/call", {"name": "analyze_image", "arguments": args})
+                assert all(not r["result"]["isError"] for r in replies), replies
+                stats = [json.loads(r["result"]["content"][0]["text"])["analytics"] for r in replies]
+                equal_fields(*stats, at=f"retouch/{mode}")
+                checksums.append(stats[0]["checksum"])
+                if mode != "clear":
+                    previews.append(compare_preview(image, f"retouch-{mode}"))
+                if mode in ("clone", "heal"):
+                    patch = json.dumps({"adjustments": {"exposure": 0.5}})
+                    report = cli(native, "compare", str(image), "--patch", patch, "--long-edge", "64")
+                    assert report["baseline"]["analytics"]["checksum"] == checksums[-1]
+                    assert report["diff"]["changedPixelFraction"] > 0
+                assert saved_path.read_bytes() == before
+            assert len(set(checksums[:3])) == len(set(previews)) == 3, (checksums, previews)
+            assert checksums[-1] == checksums[0], checksums
+            saved_path.write_bytes(original)
+            print("Retouch checksums (off, clone, heal, clear):", checksums, flush=True)
+
         with (root / "agent.log").open("w", encoding="utf-8") as log:
             left, right = (Lines(command + ["mcp"], env, log) for command in (baseline, native))
             try:
@@ -263,6 +299,7 @@ def run(exe, reference, host, resources, node, raw=None):
                 finally:
                     sidecar_service.stop()
                 raw_sidecar = saved_path.read_bytes()
+                check_retouch(saved_path, both)
                 a, b = both("tools/call", {"name": "get_edit", "arguments": {"path": str(image)}})
                 assert not a["result"]["isError"] and not b["result"]["isError"], (a, b)
                 a, b = (json.loads(reply["result"]["content"][0]["text"]) for reply in (a, b))
@@ -487,6 +524,23 @@ def run(exe, reference, host, resources, node, raw=None):
                     "id": "dust", "mode": "fast", "seed": 149, "feather": 0.25,
                     "strokes": [{"points": [[0.45, 0.37]], "radius": 0.06}],
                 }]
+                # No inpainting models in this profile. Silently rendering the
+                # unmodified source used to make both clients appear to agree.
+                save_json(saved_path, export_fixture)
+                untouched = saved_path.read_bytes()
+                for runtime in (baseline, native):
+                    dest = root / "missing-model"
+                    failure = cli(runtime, "export", str(image), "--to", str(dest), code=1)
+                    assert "inpaint-fast" in failure["error"], failure
+                    assert not list(dest.glob("*")) and saved_path.read_bytes() == untouched
+                export_fixture["retouch"][0]["enabled"] = False
+                export_fixture["retouch"].extend([{
+                    "id": "sample", "mode": "clone", "source": [0.6, 0.45],
+                    "strokes": [{"points": [[0.32, 0.46]], "radius": 0.13}],
+                }, {
+                    "id": "repair", "mode": "heal", "source": [0.32, 0.46],
+                    "strokes": [{"points": [[0.68, 0.55]], "radius": 0.1}],
+                }])
                 save_json(saved_path, export_fixture)
                 export_bytes = saved_path.read_bytes()
                 configs = [
@@ -528,6 +582,14 @@ def run(exe, reference, host, resources, node, raw=None):
                     equal_fields(*[item[0] for item in results], at=f"export/{name}")
                     assert results[0][1] == results[1][1], (name, results)
                     assert saved_path.read_bytes() == export_bytes
+                    if name == "PNG 16":
+                        # Two identical exports could both have ignored the stack.
+                        save_json(saved_path, {**export_fixture, "retouch": []})
+                        dest = root / "without-retouch"
+                        control = cli(native, "export", str(image), "--recipe", name, "--to", str(dest))
+                        unedited = Path(control["files"][0]).read_bytes()
+                        assert export_digest(unedited) != results[1][1]
+                        saved_path.write_bytes(export_bytes)
                     if name == "DI":
                         # An unavailable print look must neither affect the PV1 negative
                         # nor mask the engine's existing PV2 Cineon refusal.

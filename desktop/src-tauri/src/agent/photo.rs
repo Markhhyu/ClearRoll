@@ -11,6 +11,7 @@ use tokio::runtime::Runtime;
 pub(super) struct PhotoHost {
     runtime: Runtime,
     manager: Arc<host::HostManager>,
+    packs_root: PathBuf,
 }
 
 impl PhotoHost {
@@ -21,7 +22,8 @@ impl PhotoHost {
     pub(super) fn start(root: &Path) -> Result<Self, Failure> {
         let launch = host::resolve_agent_launch().map_err(Failure::failed)?;
         let runtime = Runtime::new().map_err(|err| Failure::failed(err.to_string()))?;
-        let manager = host::HostManager::new_agent(launch, root.join("Packs"));
+        let packs_root = root.join("Packs");
+        let manager = host::HostManager::new_agent(launch, packs_root.clone());
         runtime.block_on(manager.start());
         let state = manager.state();
         if state["phase"] != "ready" {
@@ -32,7 +34,29 @@ impl PhotoHost {
                     .unwrap_or("ClearRoll service exited."),
             ));
         }
-        Ok(Self { runtime, manager })
+        Ok(Self {
+            runtime,
+            manager,
+            packs_root,
+        })
+    }
+
+    pub(super) fn configure_retouch(&self, request: &Value) -> Result<(), Failure> {
+        let tasks = super::retouch::model_tasks(&request["retouch"]);
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        // The headless host has no desktop pack-change listener. Re-read
+        // activation under the workspace lease, including removals on warm MCP.
+        let mut models = crate::packs::active_ai_models(&self.packs_root);
+        models.retain(|model| tasks.contains(&model.task.as_str()));
+        self.manager.set_ai_models(models);
+        self.request_with_timeout(
+            "configure_ai_models",
+            self.manager.ai_models_payload(),
+            Duration::from_secs(10),
+        )?;
+        Ok(())
     }
 
     pub(super) fn probe(&self, path: &Path) -> Result<Value, Failure> {
