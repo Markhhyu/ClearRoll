@@ -8,6 +8,7 @@ const fake = vi.hoisted(() => ({ invoke: vi.fn(), native: true }));
 vi.mock('../ports/frameCache', () => ({
   frameCache: () => ({
     available: () => fake.native,
+    probeCamera: (descriptors: unknown[]) => fake.invoke('frame_cache_probe_camera', { descriptors }),
     key: (descriptor: unknown) => fake.invoke('frame_cache_key', { descriptor }),
     read: (key: string) => fake.invoke('frame_cache_read', { key }),
     write: (frame: Uint8Array) => fake.invoke('frame_cache_write', frame),
@@ -44,6 +45,21 @@ beforeEach(async () => {
 });
 
 describe('bounded recent display pictures', () => {
+  it('checks disk headers without loading pixels and rejects stale probes across a clear', async () => {
+    const descriptors = [{ kind: 'original' as const, sources: ['a.ARW'], configuration: { embeddedCameraPreview: true } }];
+    fake.invoke.mockResolvedValueOnce([true]);
+    expect(await cache.probeCameraPreviews(descriptors)).toEqual([true]);
+    expect(fake.invoke).toHaveBeenCalledExactlyOnceWith('frame_cache_probe_camera', { descriptors });
+    const late = deferred<boolean[]>();
+    fake.invoke.mockReturnValueOnce(late.promise);
+    const pending = cache.probeCameraPreviews(descriptors);
+    await cache.clearDisplayCache();
+    late.resolve([true]);
+    expect(await pending).toBeNull();
+    fake.native = false;
+    expect(await cache.probeCameraPreviews(descriptors)).toBeNull();
+  });
+
   it('makes a completed render available synchronously before disk writing finishes', async () => {
     const disk = deferred<void>(); fake.invoke.mockReturnValue(disk.promise);
     const picture = image();

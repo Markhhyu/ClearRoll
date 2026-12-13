@@ -58,7 +58,7 @@ import { frameImages } from './frames';
 import { makeThumbFromPrint, THUMB_EDGE } from '../image/thumbnail';
 import { thumbs } from './thumbs';
 import { frameOrder } from './frameOrder';
-import { displayCacheKey, forgetDisplayMemoryCache, readDisplayCache, writeDisplayCache, type DisplayCacheDescriptor } from './displayCache';
+import { displayCacheKey, forgetDisplayMemoryCache, probeCameraPreviews, readDisplayCache, writeDisplayCache, type DisplayCacheDescriptor } from './displayCache';
 import { t } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
 import { clampZoom, steppedZoom } from '@shared/zoom';
@@ -462,7 +462,13 @@ let previewLibraryVisible = false;
 export function setPreviewLibraryVisible(visible: boolean) {
   if (visible === previewLibraryVisible) return;
   previewLibraryVisible = visible;
-  if (!visible) foregroundWork();
+  if (!visible) {
+    foregroundWork();
+    // Don't replay an old success banner on the next visit. Leave incomplete
+    // or paused work intact so it can resume with the same progress.
+    const { total, completed } = importPreviews.getSnapshot();
+    if (total > 0 && completed === total) importPreviews.cancel();
+  }
   resumePreviewsWhenIdle();
 }
 
@@ -515,8 +521,26 @@ function resumePreviewsWhenIdle() {
 }
 function queueImportPreviews() {
   const s = get();
-  importPreviews.replace(s.hello?.thumbnail_options?.includes('embedded-only')
-    ? s.frames.filter((f) => isRawPath(f.path)).map((f) => ({ path: f.path, key: JSON.stringify([f.path, f.size, f.mtime_ms]) })) : [], s.selection ?? undefined);
+  if (!s.hello?.thumbnail_options?.includes('embedded-only') || !s.frames.length) {
+    importPreviews.cancel();
+    return;
+  }
+  const frames = s.frames;
+  importPreviews.planWhenIdle(async (signal) => {
+    const raw = frames.filter((f) => isRawPath(f.path));
+    const missing = [];
+    // Bounded native calls keep foreground opens responsive. A probe only
+    // excludes hits; each miss is re-keyed by the runner before extraction.
+    for (let i = 0; i < raw.length; i += 64) {
+      const batch = raw.slice(i, i + 64);
+      const hits = await probeCameraPreviews(batch.map((f) => cameraDescriptor(f.path)));
+      if (signal.aborted || !hits) return [];
+      for (const [j, f] of batch.entries()) {
+        if (!hits[j]) missing.push({ path: f.path, key: JSON.stringify([f.path, f.size, f.mtime_ms]) });
+      }
+    }
+    return missing;
+  }, s.selection);
 }
 let agentRevision: string | undefined;
 let agentPolling = false;
@@ -1789,7 +1813,6 @@ async function setLibrary(
 ) {
   foregroundWork();
   cancelAdjacentPrefetch();
-  importPreviews.cancel();
   files = frameOrder.apply(folder, files);
   if (!await flushSave()) throw new Error(get().lastError ??
     t('session.theCurrentPhotoHasUnsavedSettings'));
@@ -1797,10 +1820,11 @@ async function setLibrary(
   // already decoded: that made the strip visibly rebuild itself every time.
   const sameSet = get().folder === folder &&
     get().frames.length === files.length &&
-    get().frames.every((f, i) => f.path === files[i]!.path);
+    get().frames.every((f, i) => f.path === files[i]!.path && f.size === files[i]!.size && f.mtime_ms === files[i]!.mtime_ms);
   if (options.preserveActive) {
     if (sameSet) {
       if (options.picked) set({ picked: options.picked });
+      resumePreviewsWhenIdle();
       return;
     }
     const cur = get();
@@ -2198,7 +2222,11 @@ async function loadOriginal(path: string, gen: number) {
     if (gen !== frameOpen.current || lastOriginalKey !== null || frameImages.original || frameImages.print) return;
     if (img) publish(img);
     else void hostPort().thumbnail(path, 2048, isRawPath(path) && !!get().hello?.thumbnail_options?.includes('embedded-only'))
-      .then((image) => { if (gen === frameOpen.current) { void writeDisplayCache(key, image, { retain: false }); publish(image); } }).catch(() => {});
+      .then((image) => {
+        if (gen !== frameOpen.current) return;
+        void writeDisplayCache(key, image, { retain: false, category: isRawPath(path) ? 'camera' : 'print' });
+        publish(image);
+      }).catch(() => {});
   } catch {
     if (openTrace?.generation === gen) openTrace.originalMs = elapsed(started);
     /* no original to compare against; the print still shows */

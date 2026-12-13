@@ -261,6 +261,13 @@ async fn frame_cache_key(app: AppHandle, state: State<'_, AppState>, descriptor:
 }
 
 #[tauri::command]
+async fn frame_cache_probe_camera(app: AppHandle, state: State<'_, AppState>, descriptors: Vec<Value>) -> Result<Option<Vec<bool>>, String> {
+    if host::resolve_launch(&app)?.mock { return Ok(None); }
+    let cache = Arc::clone(&state.frames);
+    tauri::async_runtime::spawn_blocking(move || cache.probe_camera(&descriptors)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn frame_cache_read(state: State<'_, AppState>, key: String) -> Result<Response,String> {
     let cache=Arc::clone(&state.frames);
     tauri::async_runtime::spawn_blocking(move || {
@@ -786,6 +793,7 @@ pub fn run() {
             packs::pack_borders,
             packs::pack_lut,
             frame_cache_key,
+            frame_cache_probe_camera,
             frame_cache_read,
             frame_cache_write,
             frame_cache_write_ref,
