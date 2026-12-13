@@ -310,10 +310,13 @@ int exact_encoded_code(float v, uint32_t mode, int levels) {
 
 const EncodeLut& encode_lut(uint32_t mode, int levels) {
     static std::mutex mu;
-    static EncodeLut cache[8];
-    const int slot = int(mode > 4 ? 4 : mode) + (levels > 256 ? 4 : 0);
+    // Four transfer curves plus the linear identity used by ACES. Readers
+    // retain references after unlocking, so bit depths must never share a slot.
+    constexpr uint32_t identity = 4;
+    static EncodeLut cache[2][identity + 1];
+    mode = std::min(mode, identity);
     std::lock_guard<std::mutex> lock(mu);
-    EncodeLut& lut = cache[slot];
+    EncodeLut& lut = cache[levels > 256 ? 1 : 0][mode];
     if (lut.levels == levels && lut.mode == mode && !lut.code.empty()) return lut;
     lut.mode = mode;
     lut.levels = levels;
@@ -340,7 +343,11 @@ uint16_t encoded_code(float v, const EncodeLut& lut) {
 }
 
 bool output_encode_lut_self_check() {
-    for (uint32_t mode : {0u, 1u, 2u, 3u}) {
+    // The old 8-bit identity slot collided with the first 16-bit table.
+    const EncodeLut& srgb16 = encode_lut(0, 65536);
+    const uint16_t midtone = encoded_code(0.5f, srgb16);
+    if (&srgb16 == &encode_lut(4, 256) || encoded_code(0.5f, srgb16) != midtone) return false;
+    for (uint32_t mode : {0u, 1u, 2u, 3u, 4u}) {
         for (int levels : {256, 65536}) {
             const EncodeLut& lut = encode_lut(mode, levels);
             for (int i = 0; i <= 4096; ++i) {
