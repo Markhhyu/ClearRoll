@@ -59,6 +59,16 @@ python3.12 -c "import subprocess, sys; from pathlib import Path; Path('notes.md'
 
 ---
 
+## 集中打测试包
+
+普通 PR 和分支推送按改动范围跑检查，不生成安装包。一批修复合并后，经维护者同意再打测试包。
+
+1. 打开 [Actions → Desktop (Linux, Windows)](https://github.com/Markhhyu/ClearRoll/actions/workflows/desktop.yml)，点击 **Run workflow**，选 `main`。
+2. 在 `package_target` 中选择平台。默认 `none` 只做检查，`windows` 生成 Windows x64 安装包及 SHA-256，`linux` 生成 .deb 和 AppImage，`both` 同时生成两端安装包。
+3. 保持 `publish_windows` **未勾选**，点击 **Run workflow**。核对运行记录中的提交号，在 **Artifacts** 下载 `clearroll-windows-x64` 或 `clearroll-linux-x64`。安装包产物保留 14 天。
+
+Windows 打包作业包含静默安装验收。Linux 打包作业用发布模式程序跑 CLI/MCP 对照。推送 `v*` 标签仍构建两端安装包，不自动发布。
+
 ## 三、稳定版发布 vs 预发布通道
 
 ### 1. 稳定版（正式发布）
@@ -69,8 +79,8 @@ python3.12 -c "import subprocess, sys; from pathlib import Path; Path('notes.md'
 ### 2. Windows 预发布（非稳定版）
 `.github/workflows/desktop.yml` 中的 `release-windows`（界面名 *Publish the Windows pre-release*）**仅当以下全部满足时运行**：
 - 手动 `workflow_dispatch`
-- 分支为 `Windows_Linux`（`refs/heads/Windows_Linux`）
-- 输入 `publish_windows = true`
+- 分支为 `main`（`refs/heads/main`）
+- 输入 `publish_windows = true`，此时强制构建两个平台的安装包
 - 全部上游作业成功：`engine-linux`、`engine-windows-cross`、`engine-windows-msvc`、`desktop-checks`、`desktop-windows-msvc`、`package-linux`、`package-windows`
 
 额外约束（`.github/scripts/windows-release.mjs`）：

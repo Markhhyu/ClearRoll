@@ -5,11 +5,9 @@
 #   ci-changed-paths.sh                     GitHub Actions step
 #
 # --classify prints two lines, frontend= and safety_net=, each true or false.
-# The Actions step resolves the push or pull request and appends the same
-# keys to $GITHUB_OUTPUT. A v* tag, a workflow_dispatch, a compare that
-# cannot be read, or a diff of 300 or more files runs every job: skipping
-# the host import check because the file list was incomplete would hide the
-# failure mode this workflow exists to catch.
+# The Actions step also reports package_windows and package_linux. Tags,
+# dispatches and incomplete diffs force all tests. Only explicit packaging
+# requests and version tag pushes produce installers.
 set -euo pipefail
 
 classify() {
@@ -47,7 +45,7 @@ classify() {
     esac
     case "$f" in
       desktop/agent/*|desktop/src/shared/*|desktop/src/export/*)
-        # The native parity suite in package-linux exercises both clients.
+        # The native parity suite exercises both clients.
         safety=true
         ;;
       engine/*|CMakeLists.txt|license/*|desktop/src-tauri/*|desktop/scripts/*|desktop/package.json|desktop/package-lock.json|.github/workflows/desktop.yml|.github/scripts/*)
@@ -65,11 +63,32 @@ fi
 
 emit() {
   local frontend="$1" safety="$2" reason="$3"
-  echo "CI path filter: frontend=$frontend safety_net=$safety ($reason)"
+  local windows=false linux=false
+  # Never infer a packaging request from changed files or an API failure.
+  if [[ "${EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+    windows=true
+    linux=true
+  elif [[ "${EVENT_NAME:-}" == workflow_dispatch ]]; then
+    case "${PACKAGE_TARGET:-none}" in
+      windows) windows=true ;;
+      linux) linux=true ;;
+      both) windows=true; linux=true ;;
+      none) ;;
+      *) echo "Unknown package target" >&2; return 1 ;;
+    esac
+    # The existing pre-release gate requires both packages to pass.
+    if [[ "${GITHUB_REF:-}" == refs/heads/main && "${PUBLISH_WINDOWS:-}" == true ]]; then
+      windows=true
+      linux=true
+    fi
+  fi
+  echo "CI path filter: frontend=$frontend safety_net=$safety package_windows=$windows package_linux=$linux ($reason)"
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     {
       echo "frontend=$frontend"
       echo "safety_net=$safety"
+      echo "package_windows=$windows"
+      echo "package_linux=$linux"
       echo "reason=$reason"
     } >> "$GITHUB_OUTPUT"
   fi
@@ -106,7 +125,7 @@ fi
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 if ! gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${head}" > "$tmp"; then
-  force_all "compare API failed; running every job"
+  force_all "compare API failed; running all checks"
 fi
 
 parsed="$(python3 - "$tmp" << 'PY'
@@ -129,9 +148,9 @@ PY
 )" || {
   status=$?
   if [[ "$status" -eq 3 ]]; then
-    force_all "diff has 300 or more files; running every job"
+    force_all "diff has 300 or more files; running all checks"
   fi
-  force_all "compare response had no file list; running every job"
+  force_all "compare response had no file list; running all checks"
 }
 
 echo "Changed files:"

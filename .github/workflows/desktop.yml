@@ -17,15 +17,11 @@
 #   release-windows       explicit workflow_dispatch only, all jobs green:
 #                         a frozen Windows-only pre-release, never a macOS tag.
 #
-# What runs when. A selector looks at the changed files. The engine builds,
-# the installers, the host DLL import check (inside the cross build) and the
-# silent install plus host hello run when the host or the package can change:
-# engine/**, the root CMakeLists.txt, desktop/src-tauri/**, desktop/scripts/**,
-# desktop/agent/**, desktop/src/shared/**, desktop/src/export/**,
-# desktop/package.json and its lockfile, license/**, .github/scripts/**, or
-# this workflow. They also run on a v* tag and on workflow_dispatch. Frontend
-# checks run when desktop/** changes, apart from markdown and desktop/docs/**.
-# A docs-only push runs the selector and nothing else here.
+# PRs and branch pushes run path-selected checks without installers. Build
+# test packages by selecting a target on workflow_dispatch. Version tag
+# pushes and an explicit main-branch pre-release require both platforms.
+# The Windows silent install runs only when building an installer. Native
+# CLI/MCP parity also runs on unpackaged changes that exercise the engine.
 #
 # What a hosted runner cannot tell us: anything about a real GPU (no Vulkan
 # driver on the Windows runner, lavapipe on Linux), whole-image parity with
@@ -39,8 +35,7 @@ name: Desktop (Linux, Windows)
 # 3.0.0 consolidates the desktop port on main; continue checking its legacy
 # branch and run the release feature branch gates before merging. The separate
 # Windows pre-release publish job keeps its existing explicit dispatch guard.
-# v* tags run the full safety net; path filters are not applied to tag pushes,
-# and the selector forces every job anyway.
+# v* tag pushes run the full safety net and both packages without publishing.
 on:
   push:
     branches: [main, Windows_Linux]
@@ -49,8 +44,18 @@ on:
     branches: [main, Windows_Linux]
   workflow_dispatch:
     inputs:
+      package_target:
+        description: 'Test installers (none runs checks only)'
+        type: choice
+        required: false
+        default: none
+        options:
+          - none
+          - windows
+          - linux
+          - both
       publish_windows:
-        description: Publish a new frozen Windows pre-release after all checks
+        description: Publish a Windows pre-release from main (forces both installers)
         type: boolean
         required: false
         default: false
@@ -80,6 +85,8 @@ jobs:
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
       safety_net: ${{ steps.filter.outputs.safety_net }}
+      package_windows: ${{ steps.filter.outputs.package_windows }}
+      package_linux: ${{ steps.filter.outputs.package_linux }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -94,6 +101,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
+          PACKAGE_TARGET: ${{ inputs.package_target }}
+          PUBLISH_WINDOWS: ${{ inputs.publish_windows }}
           BEFORE_SHA: ${{ github.event.before }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -175,11 +184,34 @@ jobs:
           npm ci
           npm exec -- vitest run src/export/realhost.test.ts
 
+      # Reuse this job's host and npm install for parity on ordinary changes.
+      # When packaging Linux, check the actual release binary in package-linux.
+      - uses: dtolnay/rust-toolchain@stable
+        if: needs.changes.outputs.package_linux != 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: needs.changes.outputs.package_linux != 'true'
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Check native CLI and MCP without building installers
+        if: needs.changes.outputs.package_linux != 'true'
+        working-directory: desktop
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends $TAURI_APT
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --bin clearroll
+          bash ../.github/scripts/ci-native-parity.sh src-tauri/target/debug/clearroll
+
       # Artifacts drop the executable bit; carry the staged host as a tarball.
       - name: Pack the staged host
+        if: needs.changes.outputs.package_linux == 'true'
         run: tar -C build -czf host-linux-x64.tgz host-linux-x64
 
       - uses: actions/upload-artifact@v7
+        if: needs.changes.outputs.package_linux == 'true'
         with:
           name: host-linux-x64
           path: host-linux-x64.tgz
@@ -261,9 +293,11 @@ jobs:
             --resources build/host-win-x64/engine
 
       - name: Pack the staged host
+        if: needs.changes.outputs.package_windows == 'true'
         run: tar -C build -czf host-win-x64.tgz host-win-x64
 
       - uses: actions/upload-artifact@v7
+        if: needs.changes.outputs.package_windows == 'true'
         with:
           name: host-win-x64
           path: host-win-x64.tgz
@@ -496,13 +530,10 @@ jobs:
   package-linux:
     name: Package (Linux .deb + AppImage)
     needs: [changes, engine-linux, desktop-checks]
-    # An engine-only change skips the frontend job. Packaging still runs:
-    # the installer is the safety net around the new host. A frontend
-    # failure still stops the package.
     if: >-
-      needs.changes.outputs.safety_net == 'true' &&
+      needs.changes.outputs.package_linux == 'true' &&
       needs.engine-linux.result == 'success' &&
-      (needs.desktop-checks.result == 'success' || needs.desktop-checks.result == 'skipped')
+      needs.desktop-checks.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -548,17 +579,7 @@ jobs:
       - name: Compare the native CLI and MCP with the Node reference on lavapipe
         working-directory: desktop
         timeout-minutes: 15
-        env:
-          OMP_NUM_THREADS: '2'
-        run: |
-          npm run build:agent
-          python3 scripts/make-realhost-raw.py "$RUNNER_TEMP/agent.dng"
-          python3 agent/native-parity.py \
-            --exe src-tauri/target/release/clearroll \
-            --host ../build/host-linux-x64/clearroll-host \
-            --resources ../build/host-linux-x64/engine \
-            --reference agent-dist/agents/agent.mjs \
-            --node "$(command -v node)" --raw "$RUNNER_TEMP/agent.dng"
+        run: bash ../.github/scripts/ci-native-parity.sh src-tauri/target/release/clearroll
 
       - uses: actions/upload-artifact@v7
         with:
@@ -613,11 +634,9 @@ jobs:
   package-windows:
     name: Package (Windows NSIS installer)
     needs: [changes, engine-windows-cross]
-    # Reuses the cross-built host artifact. The silent install and the
-    # installed host's hello stay in this job; they run whenever the
-    # safety net does.
+    # Only an explicit package build needs the staged host and silent install.
     if: >-
-      needs.changes.outputs.safety_net == 'true' &&
+      needs.changes.outputs.package_windows == 'true' &&
       needs.engine-windows-cross.result == 'success'
     runs-on: windows-latest
     timeout-minutes: 60
@@ -717,7 +736,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Pushes and PRs only build. A person explicitly requests a release from the
+  # Pushes and PRs never publish. A person explicitly requests a release from the
   # main branch. Include MSVC in the gate, keep every version immutable and
   # never overwrite an asset under an old Mac release.
   release-windows:
