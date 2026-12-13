@@ -34,8 +34,10 @@
 
 1. **Desktop (Linux, Windows)**（`.github/workflows/desktop.yml`）：目标分支为 `main` 或 `Windows_Linux` 时必跑 `Select jobs`。
    - **仅改 `.md` 文档**：`frontend` 和 `safety_net` 均为 `false`，仅跑 `Select jobs`（1 通过、8 跳过），**未测试应用**。
-   - **改动 `engine/**`、`CMakeLists.txt`、`license/**`、`desktop/src-tauri/**`、`desktop/scripts/**`、`desktop/package.json` 或 lockfile**：`safety_net = true`，会跑 Linux/lavapipe 引擎、Windows MinGW 交叉构建、Windows MSVC CTest（注册测试少于 30 会失败）、Linux/Windows 安装包。
-   - **改动 `desktop/**`（不含 `desktop/docs/**` 与纯 markdown）**：`frontend = true`，跑 `Frontend checks` 和 `Rust library tests (Windows x64, MSVC)`；只改 UI 不动上述 safety 路径时不会打安装包。
+   - **日常 PR 和分支推送**均跳过 Windows、Linux 安装包和仅供打包的宿主归档。即使无法读取变更列表，也只扩大测试范围。
+   - **引擎和原生检查**由 `.github/scripts/ci-changed-paths.sh` 的 `safety_net` 控制。涉及引擎、Tauri、导出等路径时，继续跑 Linux/lavapipe 引擎、Windows MinGW 交叉构建和 MSVC CTest。没有 Linux 安装包时，Linux 引擎作业用调试程序跑 CLI/MCP 对照。
+   - **前端检查**由 `frontend` 控制。改动桌面代码时，跑 `Frontend checks` 和 `Rust library tests (Windows x64, MSVC)`。
+   - **集中实测**时按[打包操作手册](RELEASE-RUNBOOK.md#集中打测试包)手动选择平台。检查对应的 `Package` 作业和产物。推送 `v*` 标签仍自动构建两端安装包。
 2. **Windows build**：仅改动 `engine/**`、`CMakeLists.txt` 或该工作流时跑（MSYS2 MinGW 干净编译，`-SkipTests`，无 Vulkan 设备）。
 3. **Build**（`.github/workflows/build.yml`）：旧 macOS 构建，不作为 Windows 改动判定依据。
 4. **Engine parity (public Python reference)**：在目标分支为 `main`（以及遗留的 `Windows_Linux`）且改动 `engine/**` 的 PR 上跑（Linux lavapipe，`--size 256`），另有每日 UTC 03:17 的 schedule 整图回归。

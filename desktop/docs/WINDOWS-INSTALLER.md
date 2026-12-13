@@ -78,8 +78,10 @@ test-log pass/fail counts, exported files, and the observed result for each
 row. Hosted Windows CI only runs the MSVC Rust suite and packaging/host
 startup checks; it does not replace the real-window steps above. There is no
 new result until those checks run. When remote CI is authorized, the
-existing `Desktop (Linux, Windows)` workflow can build a
-`clearroll-windows-x64` Actions artifact with `publish_windows` left off.
+maintainer can run `Desktop (Linux, Windows)` manually with `package_target`
+set to `windows` and `publish_windows` left off. Download the
+`clearroll-windows-x64` artifact from that run. Ordinary PRs and branch
+pushes skip installer builds.
 
 ### Recorded v4 installed-app run (2026-12-03)
 

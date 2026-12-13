@@ -44,6 +44,39 @@ check "shared translations" "assets/i18n/zh-Hans.json" $'frontend=true\nsafety_n
 check "shared icon art" "assets/icons/Assets/1.background.svg" $'frontend=false\nsafety_net=true'
 check "empty" "" $'frontend=false\nsafety_net=false'
 
+# An incomplete diff deliberately enables every test. It must never opt a
+# PR or branch push into building installers, even with stray input values.
+outputs="$(mktemp)"
+trap 'rm -f "$outputs"' EXIT
+check_packages() {
+  local event="$1" ref="$2" target="$3" publish="$4" windows="$5" linux="$6"
+  : > "$outputs"
+  GITHUB_OUTPUT="$outputs" EVENT_NAME="$event" GITHUB_REF="$ref" REF_TYPE="${7:-branch}" \
+    BASE_SHA="" BEFORE_SHA="" PACKAGE_TARGET="$target" PUBLISH_WINDOWS="$publish" \
+    bash "$script" > /dev/null
+  if ! grep -qx 'safety_net=true' "$outputs" || ! grep -qx 'frontend=true' "$outputs" ||
+     ! grep -qx "package_windows=$windows" "$outputs" || ! grep -qx "package_linux=$linux" "$outputs"; then
+    echo "FAIL $event $ref $target publish=$publish"
+    cat "$outputs"
+    fail=1
+  else
+    echo "ok $event $ref $target publish=$publish"
+  fi
+}
+
+check_packages pull_request refs/pull/1/merge both true false false
+check_packages push refs/heads/main both true false false
+check_packages push refs/heads/Windows_Linux "" "" false false
+check_packages push refs/tags/v4.0.0 "" "" true true tag
+check_packages workflow_dispatch refs/heads/main "" false false false
+check_packages workflow_dispatch refs/heads/main none false false false
+check_packages workflow_dispatch refs/heads/main windows false true false
+check_packages workflow_dispatch refs/heads/main linux false false true
+check_packages workflow_dispatch refs/heads/main both false true true
+check_packages workflow_dispatch refs/heads/main windows true true true
+check_packages workflow_dispatch refs/heads/feature none true false false
+check_packages workflow_dispatch refs/tags/v4.0.0 windows false true false tag
+
 if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
