@@ -114,10 +114,14 @@ def main():
     args = ap.parse_args()
 
     cmd = ([args.wrapper] if args.wrapper else []) + [args.host, "--resources", args.resources]
+    with tempfile.TemporaryDirectory(prefix="clearroll-mask-preview-") as workdir:
+        photo = os.path.join(workdir, "mask-preview.tiff")
+        write_tiff(photo, 96, 64)
+        return run_checks(cmd, photo)
+
+
+def run_checks(cmd, photo):
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    workdir = tempfile.mkdtemp(prefix="clearroll-mask-preview-")
-    photo = os.path.join(workdir, "mask-preview.tiff")
-    write_tiff(photo, 96, 64)
     try:
         send(proc, 1, "hello")
         hello, _ = receive(proc, 1)
