@@ -108,14 +108,20 @@ struct Sampling {
         relative_range = spread;
     }
 
+    std::optional<double> relative_sem(int c) const {
+        const double n = double(count[c]);
+        if (n < 2) return std::nullopt;
+        return std::sqrt(m2[c] / (n - 1) / n) / mean[c];
+    }
+
     Json report() const {
         Json result = Json::object(), sites = Json::array(), sem = Json::array();
         for (int c = 0; c < 3; ++c) {
             const double n = double(count[c]);
             sites.push(Json(n));
             // A single Bayer cell contains only one red and one blue site.
-            if (n < 2) sem.push(Json());
-            else sem.push(Json(std::sqrt(m2[c] / (n - 1) / n) / mean[c]));
+            const auto error = relative_sem(c);
+            sem.push(error ? Json(*error) : Json());
         }
         result.set("sites", std::move(sites));
         result.set("relative_sem", std::move(sem));
@@ -271,8 +277,35 @@ struct Offset {
 };
 
 struct Sample {
+    Rect area;
     Triple raw{}, corrected{};
     Sampling sampling;
+
+    Json report_against(const Sample& base) const {
+        auto result = sampling.report();
+        Json errors = Json::array(), shares = Json::array();
+        const bool disjoint = separate(area, base.area);
+        for (int c = 0; c < 3; ++c) {
+            const auto patch = sampling.relative_sem(c), border = base.sampling.relative_sem(c);
+            if (!disjoint || !patch || !border) {
+                errors.push(Json());
+                shares.push(Json());
+                continue;
+            }
+            // For T = P/B, dT/T ≈ dP/P - dB/B. Under independent sampling,
+            // the border term is common to every ratio using this same B.
+            const double error = std::hypot(*patch, *border);
+            errors.push(Json(error));
+            if (error == 0) shares.push(Json());
+            else {
+                const double fraction = *border / error;
+                shares.push(Json(fraction * fraction));
+            }
+        }
+        result.set("transmission_relative_sem", std::move(errors));
+        result.set("base_variance_fraction", std::move(shares));
+        return result;
+    }
 };
 
 struct Calibration {
@@ -281,7 +314,8 @@ struct Calibration {
 
     Sample sample(const Bayer& raw, const Json& area) const {
         const Rect r = rectangle(area, raw.output_width, raw.output_height);
-        Sample result;
+        Sample result{};
+        result.area = r;
         // Split only at complete 2x2 cell boundaries in the oriented rectangle.
         const auto mid_x = r.x + 2 * (r.w / 4), mid_y = r.y + 2 * (r.h / 4);
         for_sites(raw, r, [&](size_t index, unsigned slot, unsigned c, uint32_t x, uint32_t y) {
@@ -410,7 +444,7 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
             require(separate(a, b),
                     "check_base_rect must not overlap base_rect");
             const auto edge = calibration.sample(raw, check);
-            manifest.set("check_base_sampling", edge.sampling.report());
+            manifest.set("check_base_sampling", edge.report_against(base));
             // Use the second edge only as a diagnostic, never to fit the data.
             manifest.set("check_base_relative", array(relative(edge.corrected, base.corrected)));
         }
@@ -421,7 +455,7 @@ Json sample_images(Json manifest, const std::string& capture, const std::string&
             try {
                 const auto sample = calibration.sample(raw, patch.at("raw_rect"));
                 patch.set("raw", array(sample.raw));
-                patch.set("sampling", sample.sampling.report());
+                patch.set("sampling", sample.report_against(base));
                 if (const auto& range = sample.sampling.relative_range) {
                     const double score = *std::max_element(range->begin(), range->end());
                     if (!eligible || score > peak) {
