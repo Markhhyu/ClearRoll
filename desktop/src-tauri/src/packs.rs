@@ -207,12 +207,21 @@ pub fn pack_uninstall(app: AppHandle, id: String, version: Option<String>) -> Re
         Ok(()) => log::info!(target: "packs", "pack uninstalled: {id} ({:?})", version),
         Err(e) => log::error!(target: "packs", "pack uninstall failed for {id} ({:?}): {e}", version),
     }
-    res?;
+    // Also reconcile after a failed registry rollback.
     crate::sync_segmentation_model(&app);
-    Ok(())
+    res
 }
 
 #[tauri::command]
 pub fn pack_uninstall_impact(app: AppHandle, id: String, version: Option<String>) -> Result<Vec<String>, String> {
     uninstall_impact(&packs_root(&app)?, &id, version.as_deref())
+}
+
+pub(crate) fn retry_deferred_cleanup(root: &Path) {
+    if root.join(".staging").exists() {
+        // Only the lock holder may sweep leftovers. Never touch live installs.
+        if let Err(error) = pack_registry::acquire_lock(root) {
+            log::info!(target: "packs", "deferred cleanup postponed: {error}");
+        }
+    }
 }

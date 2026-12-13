@@ -736,6 +736,42 @@ fn reinstall_recovers_an_unindexed_directory_left_by_uninstall_cleanup() {
 }
 
 #[test]
+fn uninstall_keeps_the_index_when_the_directory_cannot_be_detached() {
+    let root = temp_root("remove-blocked");
+    let id = "org.example.test-pack";
+    install_archive(&root, &pack_zip(VALID_PRESET, None), "x", &HashSet::new()).unwrap();
+    let before = read_index(&root).unwrap();
+    fs::rename(root.join(id), root.join("held")).unwrap();
+    fs::write(root.join(id), b"unexpected file").unwrap();
+    assert!(uninstall(&root, id).is_err());
+    assert_eq!(read_index(&root).unwrap(), before);
+    fs::remove_file(root.join(id)).unwrap();
+    fs::rename(root.join("held"), root.join(id)).unwrap();
+    uninstall(&root, id).unwrap();
+    assert!(!root.join(id).exists());
+}
+
+#[test]
+#[cfg(windows)]
+fn uninstall_rolls_back_a_sharing_violation_and_retries_after_unlock() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = temp_root("remove-locked");
+    let id = "org.example.test-pack";
+    install_archive(&root, &pack_zip(VALID_PRESET, None), "x", &HashSet::new()).unwrap();
+    let before = read_index(&root).unwrap();
+    // Open the directory without FILE_SHARE_DELETE, as a real Windows lock.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let held = fs::OpenOptions::new().read(true).share_mode(3)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(root.join(id)).unwrap();
+    assert!(uninstall(&root, id).unwrap_err().contains("retry"));
+    assert_eq!(read_index(&root).unwrap(), before);
+    assert!(root.join(id).join("1.0.0/manifest.json").is_file());
+    drop(held);
+    uninstall(&root, id).unwrap();
+    assert!(!root.join(id).exists());
+}
+
+#[test]
 fn uninstall_removes_the_pack_and_the_index_entry() {
     let root = temp_root("remove");
     let zip = pack_zip(VALID_PRESET, None);
