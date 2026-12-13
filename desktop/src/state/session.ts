@@ -22,7 +22,6 @@ import {
   FILM_FRAME_CUSTOM,
   filmFormatMM,
   filmFrameNamed,
-  fullDelta,
   normalizeStockPair,
 
   jsonEqual,
@@ -32,6 +31,8 @@ import { type Adjustments } from '@shared/adjustments';
 import { type Geometry, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@shared/geometry';
 import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
 import { wireRetouchOps } from '@shared/retouch';
+import { cachedDisplayDescriptor, previewEdge, previewParams, viewFormatFor, viewLongEdge } from './displayRecipe';
+export { viewLongEdge } from './displayRecipe';
 import { createRetouchActions, RETOUCH_DRAFT_DEFAULT, RETOUCH_INITIAL, type RetouchState } from './retouch';
 import { canvasGeometryFor, edgeEffective, gateFramed, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
@@ -578,29 +579,11 @@ function noteError(op: string, e: unknown) {
   set({ lastError: `${op}: ${msg}`, status: t('session.failed', { op, msg }) });
 }
 
-function previewEdge() {
-  return settingsStore.getState().previewLongEdge;
-}
-
 function wireParams(p: FilmParams) {
-  return { ...fullDelta(p, get().gate, get().catalog), preview_long_edge: previewEdge() };
+  return previewParams(get(), p);
 }
 
 export function hostViews(): boolean { return !!get().hello?.methods?.includes('render_view'); }
-
-function viewFormatFor(
-  s: Pick<SessionState, 'hello' | 'view'>,
-  tier: 'live' | 'full',
-  longEdge?: number,
-): 'rgba8' | 'rgba16' {
-  if (tier !== 'full' || !s.hello?.view_formats?.includes('rgba16')) return 'rgba8';
-  // Keep rgba16 on Fit views; switch zoomed high-resolution detail views to rgba8 so
-  // frames stay within zero-copy SHM instead of falling back to pipe copies.
-  if (!s.view.fit && (longEdge === 0 || (longEdge !== undefined && longEdge > previewEdge()))) {
-    return 'rgba8';
-  }
-  return 'rgba16';
-}
 
 function originalVisible(s: Pick<SessionState, 'showingOriginal' | 'comparing' | 'tool'>): boolean {
   return s.showingOriginal || s.comparing || s.tool === 'crop' || s.tool === 'neutral';
@@ -626,34 +609,6 @@ async function syncRetouchWithCancel(session: string, ops: Record<string, unknow
   }
 }
 
-/** Only bounded fit pictures go to disk. Their exact render snapshot is part
- * of the key; they can warm the display but can never satisfy engine work. */
-function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, tier: 'full' | 'live' = 'full'): DisplayCacheDescriptor | null {
-  if (!s.selection || s.batchExporting || !s.view.fit || s.tool === 'crop' || s.pairPlacing || s.sidecar.placementNeedsFit) return null;
-  // A cached frame cannot establish that the pinned pack is still usable.
-  if (kind === 'print' && s.sidecar.adjustments.lookLut?.strength) return null;
-  if (kind === 'print' && s.sidecar.noFilm && !s.gate.noFilm) return null;
-  const canonicalDecode = (d: DecodeSettings) => modeOf(d) === 'As Shot' ? { ...d, temperature: 0, tint: 0 } : d;
-  const pair = s.pair ? { ...pairSnapshotFor(s.pair, s.sidecar.params),
-    left: s.pair.left ? { ...s.pair.left, decode: canonicalDecode(s.pair.left.decode) } : null,
-    right: s.pair.right ? { ...s.pair.right, decode: canonicalDecode(s.pair.right.decode) } : null } : null;
-  const longEdge = Math.min(Math.max(previewEdge(), s.canvasPx.width, s.canvasPx.height), s.maxTextureSize ?? 16384);
-  const bypassFilm = kind === 'print' && effectiveNoFilm(s);
-  const profilePacks = kind === 'print' && !bypassFilm ? profileRefs(s.sidecar) : [];
-  const processVersion = renderProcessVersion(s.sidecar, hostProcessVersions(s));
-  return { kind, sources: [s.selection, ...(s.pair ? PAIR_SIDES.flatMap((side) => s.pair![side] ? [s.pair![side]!.path] : []) : [])],
-    configuration: { version: kind === 'print' ? 4 : 3, decode: canonicalDecode(s.sidecar.decode), pair, display: s.displaySpace,
-      ...(kind === 'print' && s.softProof.enabled ? { softProof: s.softProof.targetColorSpace } : {}),
-      format: kind === 'print' ? (s.softProof.enabled ? 'rgba8' : viewFormatFor(s, tier, longEdge)) : 'rgba8', longEdge,
-      ...(kind === 'print' || pair ? { params: wireParams(s.sidecar.params) } : {}),
-      ...(profilePacks.length ? { profilePacks } : {}),
-      ...(kind === 'print' ? { tier, noFilm: bypassFilm, adjustments: s.sidecar.adjustments,
-        ...(processVersion !== 1 ? { processVersion } : {}),
-        ...(s.sidecar.retouch?.length ? { retouch: wireRetouchOps(s.sidecar.retouch) } : {}),
-        geometry: canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
-        sourceGeometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT } : {}),
-    } };
-}
 function cacheDisplay(key: string | null, image: Parameters<typeof writeDisplayCache>[1], sourceSize: SessionState['nativeSize'], retain = true) {
   if (!key) return;
   // The film canvas may include an edge or an upstream source cut. Retain the
@@ -688,21 +643,6 @@ async function warmDisplayFromCache(path: string, generation: number) {
       frameImages.original = image; set({ imageVersion: get().imageVersion + 1 });
     }
   }));
-}
-
-/** Bound readback by the displayed detail, independently of the film tier.
- * Full-source film/grain still runs at native resolution after the idle delay.
- * 0 requests native output; nonzero is a GPU resize before CPU readback.
- */
-export function viewLongEdge(s: Pick<SessionState, 'nativeSize' | 'sidecar' | 'tool' | 'view' | 'canvasPx' | 'maxTextureSize'>, preview = previewEdge()): number {
-  const geometry = s.tool === 'crop' ? GEOMETRY_DEFAULT : s.sidecar.geometry;
-  const out = s.nativeSize ? outputSize(geometry, s.nativeSize) : null;
-  const nativeEdge = out ? Math.max(out.width, out.height) : Infinity;
-  const fit = s.view.fit || s.tool === 'crop';
-  const wanted = fit ? Math.max(preview, s.canvasPx.width, s.canvasPx.height)
-    : Math.max(preview, Math.ceil(nativeEdge * Math.min(s.view.zoom, 1)));
-  const edge = Math.max(1, Math.min(Math.ceil(wanted), s.maxTextureSize ?? 16384));
-  return nativeEdge <= edge ? 0 : edge;
 }
 
 export function noteTextureLimit(maxTextureSize: number) {

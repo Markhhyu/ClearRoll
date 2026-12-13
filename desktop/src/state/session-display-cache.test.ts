@@ -41,6 +41,22 @@ beforeEach(async () => {
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
 describe('persistent display warmup', () => {
+  it('pins the cache size and film settings to the supplied frame snapshot', async () => {
+    const { cachedDisplayDescriptor, viewLongEdge } = await import('./displayRecipe');
+    const s = state();
+    const snapshot = { ...s, selection: '/owned/cache.ARW', nativeSize: { width: 6000, height: 4000 },
+      view: { ...s.view, fit: true }, canvasPx: { width: 800, height: 600 }, maxTextureSize: 2048,
+      gate: { ...s.gate, dateImprint: true }, sidecar: newSidecar() };
+    snapshot.sidecar.params.dateBack.active = false;
+    session.sessionStore.setState({ gate: { ...s.gate, dateImprint: false } });
+    const edge = viewLongEdge(snapshot, 3000);
+    expect(edge).toBe(2048);
+    const key = cachedDisplayDescriptor('print', snapshot, 'full', 3000);
+    expect(key).toMatchObject({ configuration: { longEdge: edge, format: 'rgba16',
+      params: { preview_long_edge: 3000, date_imprint_active: false } } });
+    expect(cachedDisplayDescriptor('print', { ...snapshot, tool: 'crop' })).toBeNull();
+  });
+
   it('shows the new cached photo before the old engine close completes', async () => {
     await session.select('/owned/a.ARW');
     let release!: () => void;
