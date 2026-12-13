@@ -37,6 +37,7 @@ export interface Result {
 }
 
 type PreparedRender = Awaited<ReturnType<Workspace['prepareRender']>>;
+type PreviewWriter = (prepared: PreparedRender, output?: string, longEdge?: number) => Promise<Result>;
 
 function viewRequest({ request }: PreparedRender, longEdge: number) {
   return { ...request, tier: 'preview', display: 'srgb', long_edge: longEdge, generation: 1 };
@@ -361,9 +362,7 @@ export class Workspace {
     return { written: leaves, edit: document(this.sidecar) };
   }
 
-  private async previewFor({ frame, request }: PreparedRender, output?: string, longEdge = 1024): Promise<Result> {
-    const temporary = output ? undefined : await mkdtemp(join(tmpdir(), 'clearroll-agent-'));
-    const path = output ? absolute(output) : join(temporary!, 'preview.jpg');
+  private async writePreview({ frame, request }: PreparedRender, path: string, longEdge = 1024): Promise<Result> {
     if (resolve(path).toLowerCase() === resolve(this.path).toLowerCase()) {
       throw new Refused('The source photograph cannot be overwritten.');
     }
@@ -378,14 +377,10 @@ export class Workspace {
       long_edge: longEdge,
       overwrite: false,
     });
-    return { body: { preview: path }, preview: path, temporary };
+    return { body: { preview: path }, preview: path };
   }
 
-  async preview(output?: string, longEdge = 1024): Promise<Result> {
-    return this.previewFor(await this.develop(), output, longEdge);
-  }
-
-  private async compare(args: ToolArgs): Promise<Result> {
+  private async compare(args: ToolArgs, preview: PreviewWriter): Promise<Result> {
     const edge = args.long_edge ?? 512;
     const { leaves, next } = this.applyValidatedPatch(this.sidecar, args.patch);
     const baseline = await this.renderPixelsFor(this.sidecar, edge);
@@ -399,7 +394,7 @@ export class Workspace {
         diff: diffPixels(baseline.buffer, candidate.buffer, { maxSamples: 8192 }),
       };
       if (args.preview === false && !args.output) return { body };
-      const p = await this.previewFor(candidate.prepared, args.output, args.long_edge);
+      const p = await preview(candidate.prepared, args.output, args.long_edge);
       return { ...p, body: { ...body, preview: p.preview } };
     } finally {
       // Keep the candidate session until its last render, even when decode or profile roots differ.
@@ -408,6 +403,24 @@ export class Workspace {
   }
 
   async call(name: string, args: ToolArgs): Promise<Result> {
+    // A preview belongs to this call until both session restoration and
+    // lease release succeed. Only then can the CLI/MCP consumer clean it up.
+    let temporary: string | undefined;
+    const preview: PreviewWriter = async (prepared, output, edge) => {
+      if (output) return this.writePreview(prepared, absolute(output), edge);
+      temporary = await mkdtemp(join(tmpdir(), 'clearroll-agent-'));
+      return this.writePreview(prepared, join(temporary, 'preview.jpg'), edge);
+    };
+    try {
+      const result = await this.callWithLease(name, args, preview);
+      return temporary ? { ...result, temporary } : result;
+    } catch (error) {
+      if (temporary) await rm(temporary, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  private async callWithLease(name: string, args: ToolArgs, preview: PreviewWriter): Promise<Result> {
     await this.files.call('begin');
     try {
       this.rendering = renderPreferences(await this.files.call('rendering'));
@@ -460,7 +473,7 @@ export class Workspace {
           },
         };
       }
-      if (name === 'compare_preview') return await this.compare(args);
+      if (name === 'compare_preview') return await this.compare(args, preview);
       if (name === 'edit_image') body = await this.edit(args.patch);
       else if (name === 'reset_edit') {
         const defaults = structuredClone(newSidecar());
@@ -519,7 +532,7 @@ export class Workspace {
         await this.save();
         body = result;
       } else if (name === 'preview_image') {
-        return await this.preview(args.output, args.long_edge ?? 1024);
+        return await preview(await this.develop(), args.output, args.long_edge);
       } else if (name === 'export_image') {
         const recipes = decodeRecipes(await this.files.call('recipes'));
         const selected = args.recipe ? recipes.find((r) => r.name === args.recipe) : recipes[0];
@@ -541,7 +554,7 @@ export class Workspace {
         throw new Refused('Unknown tool: ' + name);
       }
       if (args.preview !== false) {
-        const p = await this.preview();
+        const p = await preview(await this.develop());
         return { ...p, body };
       }
       return { body };

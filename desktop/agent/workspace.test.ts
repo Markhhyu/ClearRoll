@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
+import { rmdir } from 'node:fs/promises';
 import { Workspace } from './workspace';
 import retouchFixture from './fixtures/retouch-wire.json';
 import { decodeRetouchOps, wireRetouchOps } from '../src/shared/retouch';
@@ -56,6 +59,39 @@ beforeEach(() => {
 });
 
 describe('agent saved display mode', () => {
+  it.each(['export', 'restore', 'end'])('removes the temporary preview on %s failure', async (failure) => {
+    const result = fake.result.getMockImplementation()!;
+    const fileCall = fake.call.getMockImplementation()!;
+    let folder: string | undefined;
+    fake.result.mockImplementation(async (method, request) => {
+      if (method === 'export_frame') {
+        folder = dirname(request.path);
+        expect(existsSync(folder)).toBe(true);
+        if (failure === 'export') throw new Error('export failed');
+      }
+      if (failure === 'restore' && method === 'open' && folder) throw new Error('restore failed');
+      return result(method, request);
+    });
+    fake.call.mockImplementation(async (method, request) => {
+      if (failure === 'end' && method === 'end') throw new Error('end failed');
+      return fileCall(method, request);
+    });
+    fake.request.mockResolvedValue({
+      result: { image: { width: 1, height: 1, format: 'rgba8', row_bytes: 4 }, tier: 'preview' },
+      payload: Buffer.from([10, 20, 30, 255]),
+    });
+    try {
+      const task = failure === 'restore'
+        ? workspace().call('compare_preview', { path, patch: { decode: { temperature: 4700 } } })
+        : workspace().call('preview_image', { path });
+      await expect(task).rejects.toThrow(failure + ' failed');
+      expect(folder).toBeDefined();
+      expect(existsSync(folder!)).toBe(false);
+    } finally {
+      if (folder && basename(folder).startsWith('clearroll-agent-') && existsSync(folder)) await rmdir(folder);
+    }
+  });
+
   it('uses host mask keys for development, preview, analysis and comparison', async () => {
     saved.noFilm = false;
     const local = [{ ...createLocalAdjustment('radial'), exposure: 1 }];
