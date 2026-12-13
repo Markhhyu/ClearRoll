@@ -515,7 +515,7 @@ node desktop/scripts/live-verify.mjs --suite embedded-profile --exe $exe --photo
 
 ### 4. 改动 GPU、ONNX Runtime 或主体分割模型
 1. **应用内 DirectML 与 CPU 回退双路径实测**（主体模型在首次使用主体图层时懒加载）：
-   - 默认（`SPEKTRALAB_ORT_EP=auto`）添加一次主体蒙版，检查应用日志（默认 `%APPDATA%\app.spektralab.desktop\logs\spektralab-*.log`），确认出现：
+   - 默认（`CLEARROLL_ORT_EP=auto`）添加一次主体蒙版，检查应用日志（Windows 默认 `%LOCALAPPDATA%\app.clearroll.desktop\logs\clearroll-*.log`，自定义目录以设置中显示的实际目录为准），确认出现：
      ```text
      subject segmenter: isnet-general-use ready (DirectML, <N> intra-op threads)
      ```

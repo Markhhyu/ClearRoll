@@ -9,6 +9,14 @@ it('omits local paths, arguments, frame metadata and logs unless explicitly incl
   expect(JSON.stringify(diagnosticReport(null, h, d, true))).toContain('D:/secret/photo.ARW');
 });
 
+it('keeps free-form pack activation errors out of private reports', () => {
+  const packs = { packs: [{ id: 'film', blocked: true, activationError: 'missing D:/private folder/manifest.json' }] };
+  const report = (paths: boolean) => diagnosticReport(null, null, null, paths, null, { packs });
+  expect(JSON.stringify(report(false))).not.toContain('private folder');
+  expect(report(false).packs?.items[0]?.blocked).toBe(true);
+  expect(report(true).packs?.items[0]?.activationError).toBe('missing D:/private folder/manifest.json');
+});
+
 it('includes sanitized render pool, packs, and frontend telemetry in privacy-safe bundles', () => {
   const telemetry: TelemetrySnapshot = {
     linearPreview: null, linearDrawCount: 0, recentLinearDraws: [],
