@@ -108,7 +108,7 @@ ctest --test-dir build/negative --no-tests=error -V
 
 - 每个矩形为 `[左, 上, 宽, 高]`，从图像左上角 (0,0) 起算，单位为整数像素。两幅图可有不同尺寸、裁切与方向，需要分别指定对应位置，工具不会自动配准。
 - RAW 坐标使用有效成像区按文件方向旋转、翻转后的全尺寸图。片边和每块的宽高必须为正偶数，保证每种 CFA 槽位等量采样。调用 `unpack_bayer_raw` 后按各槽位黑白电平归一，两个绿色槽位合并求均值。跳过白平衡、去马赛克和输出矩阵。单个感光点达到黑电平或饱和即拒绝该块，不接受已去马赛克 DNG 或 X-Trans。
-- 扫描图需将方向应用到像素，保存成无透明通道的 RGB PNG（8 或 16 位，最大 120 MP、文件不超过 512 MiB）。默认构建接受已转到 sRGB 的无 ICC 文件。保留嵌入的 RGB ICC 时按下节启用转换。工具不执行 EXIF 旋转。
+- 扫描图需将方向应用到像素，保存成无透明通道的 RGB PNG（8 或 16 位，最大 120 MP、文件不超过 512 MiB）。默认构建支持已转到 sRGB 的无 ICC 文件，以及下节列明的线性 sRGB 标记。保留嵌入的 RGB ICC 时按下节启用转换。工具不执行 EXIF 旋转。
 - 输入按只读方式打开。标准输出为 JSON，包含两图尺寸、扫描位深、片边和每块坐标、采样均值及反算对照。诊断信息写到标准错误流。
 
 ```powershell
@@ -124,18 +124,23 @@ cmake -S engine/tests/negative_inversion -B build/negative -DNEGATIVE_SCAN_ICC=O
   "-DSPEKTRALAB_INPUT_CODEC_PREFIX=<deps>/input-codecs/install" `
   "-DZLIB_ROOT=<desktop-build>/engine/host/codec-install"
 cmake --build build/negative --target negative_probe --parallel 3
-ctest --test-dir build/negative -R negative_images --no-tests=error -V
+ctest --test-dir build/negative -R "negative_(images|scan_tags)" --no-tests=error -V
 ```
 
-检查 `--images` 报告中的 `scan_color`。
+检查 `--images` 报告中的 `scan_color`。颜色信息按 [PNG 第三版的优先级](https://www.w3.org/TR/png-3/) 处理，依次为 cICP、iCCP、sRGB、gAMA 与 cHRM 组合。两种构建都能识别下表的 cICP 和线性输入。
 
 | 值 | 参考色块的处理 |
 | --- | --- |
 | `icc-to-srgb` | 解压 PNG 的 iCCP，按相对色度将每个像素转换到 sRGB，再求编码值均值。使用 RGB16 中间值，超出 sRGB 的颜色会受输出范围限制。 |
-| `srgb` | 有 sRGB 标记，直接采样。 |
-| `assumed-srgb` | 未读到 iCCP 或 sRGB，沿用原来的 sRGB 假设。请先核对来源，本实验不解析其他颜色元数据。 |
+| `srgb` | 全范围 sRGB 的 cICP（十进制 1/13/0/1）或 sRGB 标记，直接采样。 |
+| `linear-srgb-to-srgb` | 全范围线性 sRGB 的 cICP（1/8/0/1），或 gAMA=100000 且 cHRM 匹配 sRGB 的白点和三原色。逐像素套用引擎的 sRGB 曲线，量化为 RGB16 后求均值。 |
+| `assumed-srgb` | 没有颜色声明，或只有兼容 sRGB 的近似标记（gAMA=45455、标准 sRGB cHRM，二者可单独存在）。仍需核对扫描来源。 |
 
-未启用转换时，遇到 iCCP 会报错。此时可先用外部工具转到 sRGB 再保存无 ICC 的副本，不要直接删除原配置。启用后，解压的 ICC 上限为 16 MiB，拒绝校验和错误、冲突标记、被截断的测试配置和非 RGB 配置。没有改动 RAW 采样、染料反算或应用的正常导入流程。
+为避免把宽色域或 HDR 参考误当成普通 sRGB，本实验拒绝其他 cICP 值，即使另有备用 ICC。仅靠 gAMA 与 cHRM 判断时，拒绝非标准原色、未指定原色的线性输入和其他伽马值。请用支持源色彩空间的工具转换副本。重复、位置晚于调色板或图像数据的标记，以及同时声明 sRGB 和 iCCP 的输入均报错。
+
+[颜色标记回归](../../../engine/tests/negative_inversion/scan_tags.py) 用合成色块检查两条线性路径，其中一个选区各取相邻两块的一半。先按 PNG 文件位深量化，再用独立分段公式编码并求均值。按 0–255 码值计算，修复前 PNG8、PNG16 的最大偏差分别为 73.206602、73.210163 码，修复后为 0.001756、0.001868 码。该对照只验证参考图读取，不衡量真实负片反转质量。
+
+未启用 ICC 转换时，需要使用 iCCP 的文件会报错。此时可先用外部工具转到 sRGB 再保存无 ICC 的副本，不要直接删除原配置。启用后，解压的 ICC 上限为 16 MiB，拒绝校验和错误、冲突标记、被截断的测试配置和非 RGB 配置。没有改动 RAW 采样、染料反算或应用的正常导入流程。
 
 使用仓库 sRGB 矩阵和单位传递曲线构造线性 RGB 测试图。忽略配置时，PNG8 采样与原始 sRGB 色块相差最多 73.128273 码。转换后，Vulkan 1.0 和 1.2 的结果如下，单位为 0–255 码值。
 

@@ -94,7 +94,9 @@ WP-2C-4 显示 ICC 可独立验证。WP-3A 右栏、WP-3B 试片锁与试条、W
 
 ### 1.4 全局完成台账与防重复读取/验证协议（WP Completion Ledger）
 
-**WP-3J 负片实验进度（2026-12-12，`fix/wp-3j-negative-scan-icc`）** [扫描参考图](2026-12-12-wp-3j-negative-inversion.md#带-icc-的扫描参考图) 支持嵌入 RGB ICC 的 PNG。Vulkan 1.0/1.2 下合成 PNG8、PNG16 对量化后解析参考的最大偏差为 0.003412、0.002233 码。同卷实片灰轴与肤色待验收。
+**WP-3J 负片实验进度（2026-12-12，[扫描 ICC #251](https://github.com/Markhhyu/ClearRoll/pull/251)）** [扫描参考图](2026-12-12-wp-3j-negative-inversion.md#带-icc-的扫描参考图) 支持嵌入 RGB ICC 的 PNG。Vulkan 1.0/1.2 下合成 PNG8、PNG16 对量化后解析参考的最大偏差为 0.003412、0.002233 码。同卷实片灰轴与肤色待验收。
+
+**WP-3J 扫描参考图（2026-12-13，`fix/wp-3j-negative-scan-color-tags`）** [PNG 颜色标记](2026-12-12-wp-3j-negative-inversion.md#带-icc-的扫描参考图) 按优先级区分 sRGB 与线性 sRGB，拒绝未支持的 HDR 和色域。Vulkan 1.0/1.2 下 ICC 开启 20/20、关闭复跑后 20/20，合成线性 PNG8、PNG16 对量化后解析参考的最大偏差分别为 0.001756、0.001868 码。同卷实片灰轴与肤色仍待验收。
 
 > **所有 Agent 必须严格遵守以下 4 条完成标记与跳过规则：**
 > 1. **启动先查台账，跳过已完成项**：新 Agent 接入时先读下表。凡标为 **`[x] 已完成`** 的工作包，**不要重复通读其正文细节、不要重复跑该 WP 专属的旧验收项**（仅当当前新任务直接改动了该 WP 的契约/接口时，才按需回查其输出结论或受影响单测）。
