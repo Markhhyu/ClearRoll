@@ -4514,6 +4514,13 @@ bool Pipeline::run_stages_striped(const Stage* stages, size_t count, Chain& chai
             const uint32_t frame_h = chain.cur.h;
             Chain plane_out;
             plane_out.print_output = chain.print_output;
+            // A cancelled band returns before assembly. The same pipeline can
+            // be reused for a whole frame, including its grain row offsets.
+            struct ResetBand {
+                uint32_t& row;
+                uint32_t& height;
+                ~ResetBand() { row = 0; height = 0; }
+            } reset_band{band_row0_, strip_plane_h_};
             for (const StripSpan& span : plan) {
                 BandRead read;
                 Chain band_in;
@@ -4565,8 +4572,6 @@ bool Pipeline::run_stages_striped(const Stage* stages, size_t count, Chain& chai
                     if (!band_into(cur.log_e_film, read, plane_out.log_e_film, error)) return false;
                 }
             }
-            band_row0_ = 0;
-            strip_plane_h_ = 0;
             chain = plane_out;
             i = j;
         } else {
@@ -4577,10 +4582,15 @@ bool Pipeline::run_stages_striped(const Stage* stages, size_t count, Chain& chai
             // it.
             Blur::SweepReport sweep;
             const bool report_sweep = report.stages[i].resolution == "swept";
+            // Detach the borrowed report before it dies, even if a
+            // stage throws while building the list of launches.
+            struct DetachReport {
+                Blur& blur;
+                ~DetachReport() { blur.set_sweep_report(nullptr); }
+            } detach_report{blur_};
             if (report_sweep) blur_.set_sweep_report(&sweep);
             Chain next;
             const bool ok = (this->*stages[i].run)(std::move(chain), next, error);
-            if (report_sweep) blur_.set_sweep_report(nullptr);
             if (!ok) return false;
             chain = next;
             if (report_sweep) {
