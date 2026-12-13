@@ -232,17 +232,20 @@ fn valid_image(header: &Value, bytes: usize) -> bool {
         &&matches!(image["colorSpace"].as_str(),Some("sRGB"|"Display P3"))
 }
 
-fn category(path: &Path) -> String {
-    let Ok(mut file) = File::open(path) else { return "print".into() };
+fn category(path: &Path) -> &'static str {
+    let Ok(mut file) = File::open(path) else { return "print" };
     let mut head = [0u8; 12];
-    if file.read_exact(&mut head).is_err() || &head[..4] != b"SPFC" { return "print".into(); }
+    if file.read_exact(&mut head).is_err() || &head[..4] != b"SPFC" { return "print"; }
     let len = u32::from_le_bytes(head[4..8].try_into().unwrap_or([0; 4])) as usize;
-    if len == 0 || len > MAX_HEADER { return "print".into(); }
+    if len == 0 || len > MAX_HEADER { return "print"; }
     let mut header = vec![0u8; len];
-    if file.read_exact(&mut header).is_err() { return "print".into(); }
-    serde_json::from_slice::<Value>(&header).ok()
-        .and_then(|v| v["category"].as_str().map(str::to_string))
-        .unwrap_or_else(|| "print".into())
+    if file.read_exact(&mut header).is_err() { return "print"; }
+    // Only camera previews get priority. A legacy or damaged category must
+    // still be evictable by both the size limit and an explicit clear.
+    match serde_json::from_slice::<Value>(&header) {
+        Ok(v) if v["category"] == "camera" => "camera",
+        _ => "print",
+    }
 }
 
 impl CacheDirectory {
@@ -297,7 +300,8 @@ impl CacheDirectory {
         }
         atomic_write(&path, head, payload, false)?;
         self.trim(cap)?;
-        Ok(true)
+        // Older camera previews can take priority over this new print.
+        path.try_exists().map_err(|e| e.to_string())
     }
     fn load(&self,key:&str,cap:u64)->Result<Option<(Value,Vec<u8>)>,String>{
         if key.len()!=64||!key.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid cache key".into());}
@@ -390,6 +394,36 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
         cache.configure(0).unwrap();assert!(!cache.store(&a,&metadata,&[1;32],"print").unwrap());
         assert!(cache.load("../escape").is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn writing_a_frame_evicted_by_the_same_trim_is_not_a_disk_hit() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = FrameCache::new(root.path().join("frames"), root.path().join("settings.json"));
+        let metadata = json!({"image":{"width":2,"height":2,"format":"rgba8","colorSpace":"sRGB"}});
+        let camera = digest(b"camera");
+        let print = digest(b"print");
+        assert!(cache.store(&camera, &metadata, &[1; 16], "camera").unwrap());
+        cache.configure(cache.status().unwrap()["bytes"].as_u64().unwrap()).unwrap();
+        let stored = cache.store(&print, &metadata, &[2; 16], "print").unwrap();
+        assert!(cache.load(&camera).unwrap().is_some());
+        assert!(cache.load(&print).unwrap().is_none());
+        assert!(!stored);
+    }
+
+    #[test]
+    fn unknown_categories_are_evictable_and_clearable() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = FrameCache::new(root.path().join("frames"), root.path().join("settings.json"));
+        let metadata = json!({"image":{"width":2,"height":2,"format":"rgba8","colorSpace":"sRGB"}});
+        let key = digest(b"legacy");
+        assert!(cache.store(&key, &metadata, &[1; 16], "legacy").unwrap());
+        cache.configure(1).unwrap();
+        assert_eq!(cache.status().unwrap()["bytes"], 0);
+        cache.configure(4096).unwrap();
+        assert!(cache.store(&key, &metadata, &[1; 16], "legacy").unwrap());
+        cache.clear().unwrap();
+        assert_eq!(cache.status().unwrap()["entries"], 0);
     }
 
     #[test]
