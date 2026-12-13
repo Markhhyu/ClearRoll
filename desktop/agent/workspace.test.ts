@@ -139,6 +139,7 @@ describe('agent saved display mode', () => {
     fake.call.mockImplementation((method, params) => method === 'profile_roots' ? Promise.resolve(roots) : previous(method, params));
 
     await workspace().call('preview_image', { path, output: 'D:/out/preview.jpg' });
+    expect(fake.call.mock.calls.filter(([method]) => method === 'profile_roots')).toHaveLength(1);
     await workspace().call('export_image', { path });
 
     expect(fake.call).toHaveBeenCalledWith('profile_roots', { refs: [pin] });
@@ -261,6 +262,29 @@ describe('agent saved display mode', () => {
     // pixel input (the host ignores it).
     expect(fake.result.mock.calls.find(([method]) => method === 'render_view')?.[1].adjustments.curves.luma.points)
       .toEqual(parametricLumaPoints(record));
+  });
+
+  it.each([false, true])('restores RAW decode after the candidate preview (render failure %s)', async (fail) => {
+    const pixels = {
+      result: { image: { width: 1, height: 1, format: 'rgba8', row_bytes: 4 }, tier: 'preview' },
+      payload: Buffer.from([10, 20, 30, 255]),
+    };
+    fake.request.mockResolvedValueOnce(pixels);
+    if (fail) fake.request.mockRejectedValueOnce(new Error('candidate failed'));
+    else fake.request.mockResolvedValueOnce(pixels);
+    const result = workspace().call('compare_preview', {
+      path, patch: { decode: { temperature: 4700 } }, output: 'D:/out/candidate.jpg',
+    });
+    if (fail) await expect(result).rejects.toThrow('candidate failed');
+    else await result;
+    const calls = fake.result.mock.calls.filter(([method]) => ['open', 'close', 'redecode', 'export_frame'].includes(method));
+    expect(calls.map(([method]) => method)).toEqual(fail
+      ? ['open', 'close', 'open', 'close', 'open']
+      : ['open', 'close', 'open', 'export_frame', 'close', 'open']);
+    const decodes = calls.filter(([method]) => method === 'open').map(([, request]) => request.decode);
+    expect(decodes[1]).not.toEqual(decodes[0]);
+    expect(decodes.at(-1)).toEqual(decodes[0]);
+    expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
   });
 
   it('runs read-only analyze_image and non-destructive compare_preview without saving sidecars', async () => {
