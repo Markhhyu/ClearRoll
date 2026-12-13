@@ -337,6 +337,8 @@ cd desktop && npx playwright test tests/e2e/layer2-neutral.spec.ts
 判据：暖光灰卡印相 `[0.228979, 0.213214, 0.207080]` 反解得 temperature −28 / tint −17，写入后再渲染，该面极差/均值从 **18.605% 降到 0.177%**（8-bit 码 8.486% → 0.082%）；卡片外 16391 像素亮度最大差 **0.737 码**、>1 码 **0 个**；写入是绝对值（先拨 −40/−12 再点同一张卡，after 帧 sha256 相同）；精确中性样本解出 0/0；46 MP 帧上冷启动 124.9 ms、热 0.6–0.7 ms。
 ### WP-3D 参数化曲线（四区滑块）
 
+原生 CLI / MCP 也在读取配方和合并补丁后执行同一计算。用 `desktop/agent/native-parity.py` 对比 TypeScript 与 Rust 生成的全部 256 个亮度点，并检查只改滑块时的预览与保存重开。全零记录保留手动曲线。
+
 四个区域滑块（高光/亮部/暗部/阴影，-100..100）不新增像素路径：它们只按确定性公式生成亮度曲线控制点，写进既有的 `curves.luma.points`，宿主与着色器因此无需改动，导出与预览天然一致。`curves.parametric` 是客户端记录，宿主只读 points；非零 parametric 在 decode 与 agent patch 时重算 points，全零视为手动曲线、绝不重算，手拖 luma 点会清掉 parametric。
 
 ```powershell

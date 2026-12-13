@@ -315,6 +315,9 @@ pub(super) fn apply(
     };
     let mut next = edit.clone();
     merge(&mut next, patch);
+    if has("adjustments.curves") {
+        super::curve::sync_parametric(&mut next["adjustments"]["curves"]);
+    }
     let p = &mut next["params"];
     let film_pin = if p["filmStock"] == edit["params"]["filmStock"] {
         &raw["packs"]["film"]

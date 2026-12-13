@@ -236,6 +236,7 @@ fn adjustments(raw: &Value, defaults: &Value, next_local_id: &mut u64) -> Value 
             defaults["curves"][channel].clone()
         };
     }
+    super::curve::sync_parametric(&mut current["curves"]);
     // Match the desktop's tolerant read of older sidecars. New patches are
     // validated strictly before merge, including the exact band count.
     for (key, bands) in current["hsl"].as_object_mut().unwrap() {
