@@ -471,18 +471,20 @@ pub(super) fn apply(
     } else {
         &Value::Null
     };
-    candidate_raw["packs"] = if film_pack.is_null() && print_pack.is_null() {
-        Value::Null
-    } else {
-        let mut pins = json!({});
-        if !film_pack.is_null() {
-            pins["film"] = film_pack.clone();
+    if !candidate_raw["packs"].is_object() {
+        candidate_raw["packs"] = json!({});
+    }
+    let pins = candidate_raw["packs"].as_object_mut().unwrap();
+    for (key, pin) in [("film", film_pack), ("print", print_pack)] {
+        if pin.is_null() {
+            pins.shift_remove(key);
+        } else {
+            pins.insert(key.into(), pin.clone());
         }
-        if !print_pack.is_null() {
-            pins["print"] = print_pack.clone();
-        }
-        pins
-    };
+    }
+    if next["border"] != edit["border"] {
+        pins.shift_remove("border");
+    }
 
     if (has("decode.temperature") || has("decode.tint")) && !has("decode.whiteBalance") {
         next["decode"]["whiteBalance"] = json!("Custom");
@@ -534,6 +536,30 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_keep_unrelated_pack_pins() {
+        let pin = json!({"id":"org.example.styles", "version":"1.2.0"});
+        let other = json!({"preset":pin, "watermark":pin, "lut":pin, "future":pin});
+        let mut raw = json!({"border":"custom", "packs":other});
+        raw["packs"]["border"] = pin;
+        let edit = recipe::editable(&raw, &mut 0);
+        let root = std::env::temp_dir().join(format!("clearroll-pins-{}", std::process::id()));
+        for border in [None, Some("custom"), Some("white"), Some("")] {
+            let mut patch = json!({"adjustments":{"exposure":1}});
+            if let Some(name) = border {
+                patch["border"] = json!(name);
+            }
+            let candidate = apply(&root, &raw, &edit, &patch, &json!({}), &json!({}))
+                .unwrap_or_else(|e| panic!("{}", e.message));
+            let expected = if matches!(border, None | Some("custom")) {
+                &raw["packs"]
+            } else {
+                &other
+            };
+            assert_eq!(&candidate.raw["packs"], expected);
+        }
+    }
 
     #[test]
     fn local_clarity_survives_reopening_and_uses_the_host_mask_key() {

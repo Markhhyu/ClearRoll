@@ -100,6 +100,18 @@ describe('agent saved display mode', () => {
     ]);
   });
 
+  it.each([undefined, 'custom', 'white', ''])('keeps unrelated pack pins when editing exposure and border %s', async (border) => {
+    const pin = { id: 'org.example.styles', version: '1.2.0' };
+    saved.border = 'custom';
+    saved.packs = { preset: pin, border: pin, watermark: pin, lut: pin };
+    const patch = { adjustments: { exposure: 1 }, ...(border === undefined ? {} : { border }) };
+    await workspace().call('edit_image', { path, patch, preview: false });
+    const next = fake.call.mock.calls.find(([method]) => method === 'sidecar_save')?.[1].value;
+    expect(next.packs).toStrictEqual(border === undefined || border === 'custom'
+      ? saved.packs : { preset: pin, watermark: pin, lut: pin });
+    expect(next.adjustments.lookLut).toBeUndefined();
+  });
+
   it('discovers active pack stocks and saves the selected profile version', async () => {
     const pin = { id: 'org.example.stock', version: '2.0.0' };
     const packed = { id: 'pack_film', name: 'Pack film', stage: 'filming', pack: pin };
