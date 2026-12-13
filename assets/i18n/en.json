@@ -1494,7 +1494,6 @@
  "session.editsCouldNotBeSaved": "Edits could not be saved",
  "session.exposureMeter": "Exposure meter",
  "session.failed": "{{op}} failed: {{msg}}",
- "session.filmstripPhotosFromTheLibrary": "Filmstrip: {{value}} photos from the library.",
  "session.fullRender": "Full render",
  "session.importedAnEditableCopyOfThePair": "Imported an editable copy of the pair; the shared recipe was kept.",
  "session.isNoLongerThereItLeftOpen": "{{value}} is no longer there; it left Open Recent.",

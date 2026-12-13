@@ -1900,9 +1900,6 @@ export async function openCollection(folder: string, files: FileEntry[], focusPa
       if (picked.includes(target)) set({ picked });
       await select(target);
     }
-    if (files.length > 1) {
-      set({ status: t('session.filmstripPhotosFromTheLibrary', { value: files.length }) });
-    }
   } catch (e) {
     noteError(t('session.openingFromTheLibrary'), e);
   }

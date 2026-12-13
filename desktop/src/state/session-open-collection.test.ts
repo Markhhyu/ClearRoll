@@ -94,6 +94,12 @@ afterEach(() => {
 });
 
 describe('openCollection session preservation', () => {
+  it('keeps the focused photo’s open error visible in a multi-photo collection', async () => {
+    fake.open.mockRejectedValueOnce(new Error('Unreadable RAW'));
+    await session.openCollection('/photos/roll', makeEntries(['a', 'b']), '/photos/roll/b.ARW');
+    expect(session.sessionStore.getState().status).toContain('Unreadable RAW');
+  });
+
   it('preserves engineSession and updates picked when re-entering the same collection focused on the active photo', async () => {
     const entries = makeEntries(['a', 'b']);
     await session.openCollection('/photos/roll', entries, '/photos/roll/a.ARW', ['/photos/roll/a.ARW']);
@@ -114,7 +120,9 @@ describe('openCollection session preservation', () => {
     expect(fake.open).toHaveBeenCalledTimes(1);
 
     const expanded = makeEntries(['a', 'b', 'c']);
+    const status = session.sessionStore.getState().status;
     await session.openCollection('/photos/roll', expanded, '/photos/roll/a.ARW', ['/photos/roll/a.ARW', '/photos/roll/c.ARW']);
+    expect(session.sessionStore.getState().status).toBe(status);
     expect(fake.open).toHaveBeenCalledTimes(1);
     expect(fake.close).not.toHaveBeenCalled();
     expect(session.sessionStore.getState().engineSession).toBe('s1');
