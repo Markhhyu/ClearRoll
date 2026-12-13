@@ -3,7 +3,7 @@ import { PillMenu, ScrubSlider, Section, ToggleRow, signed, useSectionState } fr
 import { HelpTip } from '../../../controls/HelpTip';
 import { INSTANT_PAPER_GROUPS, instantFrameFamily } from '@shared/instantFrame';
 import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
-import { createMaskComponent, type LocalMaskComponent, type MaskCombine } from '@shared/localAdjust';
+import { createMaskComponent, LOCAL_MAX_LAYERS, type LocalMaskComponent, type MaskCombine } from '@shared/localAdjust';
 import { usePaperStyles } from '../../../state/borders';
 import { localizedName, t as translate } from '../../../i18n';
 import {
@@ -150,7 +150,7 @@ function LocalAdjustmentsSection() {
   // frame: they carry no client-side geometry and never drive the canvas
   // radial handle (`shapeMaskId`).
   const add = (kind: LocalMaskKind, invert = false) => {
-    if (layers.length >= 16) return;
+    if (layers.length >= LOCAL_MAX_LAYERS) return;
     const layer = createLocalAdjustment(kind);
     if (kind === 'radial') Object.assign(layer, { radius: 0.13, radiusY: 0.2, feather: 0.9 });
     // The host's subject edge is a short-side distance, so the radial default
@@ -185,13 +185,13 @@ function LocalAdjustmentsSection() {
       resetEnabled={layers.length > 0}
     >
       <div className="local-add-row">
-        <button className="btn" disabled={layers.length >= 16} data-testid="local-add-linear" onClick={() => add('linear')}>{translate('masksAndFrameTab.linearGradient')}</button>
-        <button className="btn" disabled={layers.length >= 16} data-testid="local-add-radial" onClick={() => add('radial')}>{translate('masksAndFrameTab.radialMask')}</button>
-        <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-brush" onClick={() => add('brush')}>{translate('masksAndFrameTab.brush2')}</button>
+        <button className="btn" disabled={layers.length >= LOCAL_MAX_LAYERS} data-testid="local-add-linear" onClick={() => add('linear')}>{translate('masksAndFrameTab.linearGradient')}</button>
+        <button className="btn" disabled={layers.length >= LOCAL_MAX_LAYERS} data-testid="local-add-radial" onClick={() => add('radial')}>{translate('masksAndFrameTab.radialMask')}</button>
+        <button className="btn" disabled={layers.length >= LOCAL_MAX_LAYERS || pair} data-testid="local-add-brush" onClick={() => add('brush')}>{translate('masksAndFrameTab.brush2')}</button>
       </div>
       <div className="local-add-row">
-        <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-subject" title={pair ? translate('masksAndFrameTab.unavailableForAHalfFramePair') : undefined} onClick={() => add('subject')}>{translate('masksAndFrameTab.subjectMask')}</button>
-        <button className="btn" disabled={layers.length >= 16 || pair} data-testid="local-add-background" title={pair ? translate('masksAndFrameTab.unavailableForAHalfFramePair') : undefined} onClick={() => add('subject', true)}>{translate('masksAndFrameTab.backgroundMask')}</button>
+        <button className="btn" disabled={layers.length >= LOCAL_MAX_LAYERS || pair} data-testid="local-add-subject" title={pair ? translate('masksAndFrameTab.unavailableForAHalfFramePair') : undefined} onClick={() => add('subject')}>{translate('masksAndFrameTab.subjectMask')}</button>
+        <button className="btn" disabled={layers.length >= LOCAL_MAX_LAYERS || pair} data-testid="local-add-background" title={pair ? translate('masksAndFrameTab.unavailableForAHalfFramePair') : undefined} onClick={() => add('subject', true)}>{translate('masksAndFrameTab.backgroundMask')}</button>
       </div>
       {!pair && !modelInstalled && (
         <div className="inline-action-tip" style={{ marginBottom: 6 }}>

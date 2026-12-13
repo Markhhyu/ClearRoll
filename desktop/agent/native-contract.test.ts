@@ -8,6 +8,7 @@ import { WB_KELVIN } from '../src/shared/whiteBalance';
 import { EMPTY_CATALOG, type Stock } from '../src/shared/stocks';
 import { newSidecar } from '../src/shared/sidecar';
 import { LOCAL_MASK_KINDS } from '../src/shared/params.generated';
+import { DODGE_BURN_EV_RANGE, DODGE_BURN_MAX_LAYERS, LOCAL_GRADE_RANGE, LOCAL_MAX_LAYERS, LOCAL_OPTION_RANGE } from '../src/shared/localAdjust';
 import { document, fields } from './schema';
 import { editPrompt, instructions, tools } from './tools';
 
@@ -23,6 +24,13 @@ describe('native agent contract', () => {
       fields: fields(EMPTY_CATALOG),
       photoDefaults: document(newSidecar()),
       maskKinds: LOCAL_MASK_KINDS,
+      maskLimits: {
+        grade: Object.entries(LOCAL_GRADE_RANGE),
+        optional: Object.entries(LOCAL_OPTION_RANGE),
+        localLayers: LOCAL_MAX_LAYERS,
+        opticalLayers: DODGE_BURN_MAX_LAYERS,
+        opticalEv: DODGE_BURN_EV_RANGE,
+      },
       edgeFormats: EDGE_FORMATS,
       edgeLabels: Object.fromEntries(stocks.map((stock) => [stock.id, ['135', '120_645']
         .map((format) => edgeText({ ...stock, name: 'FALLBACK' }, format))] as const)

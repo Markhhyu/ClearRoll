@@ -28,15 +28,6 @@ fn number(value: &Value, path: &str, lo: f64, hi: f64) -> Result<(), Failure> {
 }
 
 const COORD: [&str; 6] = ["x0", "y0", "x1", "y1", "cx", "cy"];
-const GRADE: [&str; 7] = [
-    "exposure",
-    "contrast",
-    "saturation",
-    "temperature",
-    "tint",
-    "highlights",
-    "shadows",
-];
 
 fn mask_keys(value: &Value, path: &str, allowed: impl Fn(&str) -> bool) -> Result<(), Failure> {
     let object = value
@@ -149,13 +140,14 @@ fn components(value: &Value, path: &str) -> Result<(), Failure> {
 }
 
 fn masks(value: &Value, path: &str, optical: bool) -> Result<(), Failure> {
-    use super::local_recipe::LOCAL_OPTIONS;
+    use super::local_recipe::LIMITS;
+    let max = LIMITS.layers(optical);
     let layers = value
         .as_array()
-        .filter(|layers| layers.len() <= 16)
+        .filter(|layers| layers.len() <= max)
         .ok_or_else(|| {
             Failure::refused(format!(
-                "{path} must be an array of at most 16 mask objects."
+                "{path} must be an array of at most {max} mask objects."
             ))
         })?;
     for (index, layer) in layers.iter().enumerate() {
@@ -166,9 +158,12 @@ fn masks(value: &Value, path: &str, optical: bool) -> Result<(), Failure> {
                 || if optical {
                     key == "ev"
                 } else {
-                    GRADE.contains(&key)
-                        || key == "brushErase"
-                        || LOCAL_OPTIONS.iter().any(|&(k, _, _)| k == key)
+                    key == "brushErase"
+                        || LIMITS
+                            .grade
+                            .iter()
+                            .chain(&LIMITS.optional)
+                            .any(|(k, _)| k == key)
                 }
         })?;
         if !layer["id"].as_str().is_some_and(|s| !s.is_empty()) {
@@ -190,20 +185,20 @@ fn masks(value: &Value, path: &str, optical: bool) -> Result<(), Failure> {
             components(value, &format!("{path}.components"))?;
         }
         if optical {
-            number(&layer["ev"], &format!("{path}.ev"), -4.0, 4.0)?;
+            let [lo, hi] = LIMITS.optical_ev;
+            number(&layer["ev"], &format!("{path}.ev"), lo, hi)?;
             continue;
         }
         if !layer["invert"].is_boolean() {
             return Err(Failure::refused(format!("{path}.invert must be boolean.")));
         }
         flag(layer, &path, "brushErase")?;
-        for key in GRADE {
-            let limit = if key == "exposure" { 4.0 } else { 100.0 };
-            number(&layer[key], &format!("{path}.{key}"), -limit, limit)?;
+        for (key, [lo, hi]) in &LIMITS.grade {
+            number(&layer[key], &format!("{path}.{key}"), *lo, *hi)?;
         }
-        for &(key, lo, hi) in LOCAL_OPTIONS {
+        for (key, [lo, hi]) in &LIMITS.optional {
             if let Some(v) = layer.get(key) {
-                number(v, &format!("{path}.{key}"), lo, hi)?;
+                number(v, &format!("{path}.{key}"), *lo, *hi)?;
             }
         }
     }
@@ -558,6 +553,32 @@ mod tests {
                 &other
             };
             assert_eq!(&candidate.raw["packs"], expected);
+        }
+    }
+
+    #[test]
+    fn generated_mask_ranges_constrain_patches_and_saved_layers() {
+        use super::super::local_recipe::decode;
+        let limits = &CONTRACT["maskLimits"];
+        let mut layers = decode(&json!([{"kind":"subject","id":"a"}]), &mut 1);
+        for group in ["grade", "optional"] {
+            let fields = limits[group].as_array().expect("generated mask ranges");
+            assert!(!fields.is_empty());
+            for field in fields {
+                let key = field[0].as_str().unwrap();
+                for (index, step) in [(0, -1.0), (1, 1.0)] {
+                    let bound = field[1][index].as_f64().unwrap();
+                    layers[0][key] = json!(bound);
+                    assert!(masks(&layers, "local", false).is_ok(), "{key} at {bound}");
+                    layers[0][key] = json!(bound + step);
+                    assert!(
+                        masks(&layers, "local", false).is_err(),
+                        "{key} outside {bound}"
+                    );
+                    layers = decode(&layers, &mut 1);
+                    assert_eq!(layers[0][key], bound, "{key}");
+                }
+            }
         }
     }
 
