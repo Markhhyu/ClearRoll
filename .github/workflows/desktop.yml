@@ -10,7 +10,7 @@
 #                         (Chromium against the in-page mock host).
 #   desktop-windows-msvc  Rust library tests actually executed on Windows
 #                         (including the catalog and pack installer).
-#   package-linux         .deb + AppImage with the Linux host inside.
+#   package-linux         .deb + AppImage and native CLI/MCP parity on lavapipe.
 #   package-windows       the NSIS installer, built natively on Windows around
 #                         the cross-built host; then installed silently and
 #                         the installed host asked `hello` on a real Windows.
@@ -21,6 +21,7 @@
 # the installers, the host DLL import check (inside the cross build) and the
 # silent install plus host hello run when the host or the package can change:
 # engine/**, the root CMakeLists.txt, desktop/src-tauri/**, desktop/scripts/**,
+# desktop/agent/**, desktop/src/shared/**, desktop/src/export/**,
 # desktop/package.json and its lockfile, license/**, .github/scripts/**, or
 # this workflow. They also run on a v* tag and on workflow_dispatch. Frontend
 # checks run when desktop/** changes, apart from markdown and desktop/docs/**.
@@ -449,8 +450,10 @@ jobs:
       - name: Web build
         run: npm run build:web
 
-      - name: Build the bundled CLI
-        run: npm run build:agent
+      - name: Check the native agent contract and build the reference
+        run: |
+          node scripts/gen-native-agent-contract.mjs --check
+          npm run build:agent
 
       - name: Rust clippy (correctness, suspicious, perf)
         working-directory: desktop/src-tauri
@@ -509,7 +512,7 @@ jobs:
         run: |
           sudo apt-get update
           # shellcheck disable=SC2086 # the list is meant to split into words
-          sudo apt-get install -y --no-install-recommends $TAURI_APT
+          sudo apt-get install -y --no-install-recommends $TAURI_APT libvulkan1 mesa-vulkan-drivers python3
 
       - uses: actions/setup-node@v7
         with:
@@ -541,6 +544,21 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: node scripts/package.mjs linux
+
+      - name: Compare the native CLI and MCP with the Node reference on lavapipe
+        working-directory: desktop
+        timeout-minutes: 15
+        env:
+          OMP_NUM_THREADS: '2'
+        run: |
+          npm run build:agent
+          python3 scripts/make-realhost-raw.py "$RUNNER_TEMP/agent.dng"
+          python3 agent/native-parity.py \
+            --exe src-tauri/target/release/clearroll \
+            --host ../build/host-linux-x64/clearroll-host \
+            --resources ../build/host-linux-x64/engine \
+            --reference agent-dist/agents/agent.mjs \
+            --node "$(command -v node)" --raw "$RUNNER_TEMP/agent.dng"
 
       - uses: actions/upload-artifact@v7
         with:

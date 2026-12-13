@@ -46,6 +46,10 @@ classify() {
         ;;
     esac
     case "$f" in
+      desktop/agent/*|desktop/src/shared/*|desktop/src/export/*)
+        # The native parity suite in package-linux exercises both clients.
+        safety=true
+        ;;
       engine/*|CMakeLists.txt|license/*|desktop/src-tauri/*|desktop/scripts/*|desktop/package.json|desktop/package-lock.json|.github/workflows/desktop.yml|.github/scripts/*)
         safety=true
         ;;

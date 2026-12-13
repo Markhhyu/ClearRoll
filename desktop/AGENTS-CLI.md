@@ -122,6 +122,12 @@ contracts, sidecars, and rendered files in isolated app data. The LUT checks
 use two synthetic packs with the native client and a LUT-capable host. Regenerate
 `agent/native-contract.json` with `node scripts/gen-native-agent-contract.mjs`
 after changing tool descriptors, edit fields or built-in export choices.
+Run the same command with `--check` to verify the snapshot without rewriting it.
+Desktop CI checks the snapshot and runs the 14-tool parity suite against
+the Linux release binary on lavapipe with a generated Bayer DNG. For local
+camera validation, pass a RAW to `--raw`. The suite works on a temporary copy
+and compares white balance edits, JPEG output and the restored baseline.
+The generated DNG covers the missing camera matrix refusal instead.
 
 The mask parity test checks four snapshots of the same image with local
 grading and optical dodge/burn independently on and off. It compares JPEG
