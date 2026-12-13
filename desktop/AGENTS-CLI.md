@@ -120,6 +120,9 @@ use two synthetic packs with the native client and a LUT-capable host. Regenerat
 `agent/native-contract.json` with `node scripts/gen-native-agent-contract.mjs`
 after changing tool descriptors, edit fields or built-in export choices.
 
+The mask parity test checks four snapshots of the same image with local
+grading and optical dodge/burn independently on and off. It compares JPEG
+bytes and pixel statistics, including older recipes with missing geometry.
 Vitest and Cargo both check the saved and wire forms in
 `agent/fixtures/retouch-wire.json`. The parity test compares clone and heal on a synthetic ramp, clears the stack
 on a live MCP session and checks for missing inpainting models. To test native

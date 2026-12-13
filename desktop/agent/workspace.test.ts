@@ -8,6 +8,7 @@ import { StockCatalog } from '../src/shared/stocks';
 import { DEFAULT_RECIPES } from '../src/export/recipes';
 import { newPair } from '../src/shared/pair';
 import { parametricLumaPoints } from '../src/shared/adjustments';
+import { createDodgeBurnLayer, createLocalAdjustment } from '../src/shared/localAdjust';
 import type * as PlatformModule from '../src/platform';
 import type * as FsModule from 'node:fs/promises';
 
@@ -55,6 +56,29 @@ beforeEach(() => {
 });
 
 describe('agent saved display mode', () => {
+  it('uses host mask keys for development, preview, analysis and comparison', async () => {
+    saved.noFilm = false;
+    const local = [{ ...createLocalAdjustment('radial'), exposure: 1 }];
+    const dodgeBurn = [{ ...createDodgeBurnLayer('linear'), ev: 0.5 }];
+    Object.assign(saved.adjustments, { local, dodgeBurn });
+    fake.request.mockResolvedValue({
+      result: { image: { width: 1, height: 1, format: 'rgba8', row_bytes: 4 }, tier: 'preview' },
+      payload: Buffer.from([10, 20, 30, 255]),
+    });
+    const w = workspace();
+    await w.call('preview_image', { path, output: 'D:/out/preview.jpg' });
+    await w.call('analyze_image', { path });
+    await w.call('compare_preview', { path, patch: { adjustments: { exposure: 0.1 } }, preview: false });
+    const requests = [...fake.result.mock.calls, ...fake.request.mock.calls]
+      .filter(([method]) => method === 'render_view' || method === 'export_frame');
+    expect(requests).toHaveLength(5);
+    for (const [, params] of requests) {
+      expect(params.adjustments).toMatchObject({ localAdjustments: local, opticalDodgeBurn: dodgeBurn });
+      expect(params.adjustments).not.toHaveProperty('local');
+      expect(params.adjustments).not.toHaveProperty('dodgeBurn');
+    }
+  });
+
   it('matches the native agent retouch fixture', () => {
     expect(wireRetouchOps(decodeRetouchOps(retouchFixture.saved))).toEqual(retouchFixture.wire);
   });
