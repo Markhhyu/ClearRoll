@@ -52,6 +52,20 @@ fn reject_link_directory(path:&Path)->Result<(),String> {
     }
     Ok(())
 }
+fn digits(s: &str) -> bool { !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) }
+
+// tauri-plugin-log appends YYYY-MM-DD_HH-MM-SS, plus a counter when
+// multiple rotations happen in one second. Never take an arbitrary suffix.
+fn rotation_stamp(s: &str) -> bool {
+    let Some(date) = s.get(..19) else { return false };
+    let suffix = &s[19..];
+    date.bytes().enumerate().all(|(i, b)| match i {
+        4 | 7 | 13 | 16 => b == b'-',
+        10 => b == b'_',
+        _ => b.is_ascii_digit(),
+    }) && (suffix.is_empty() || suffix.strip_prefix('_').is_some_and(digits))
+}
+
 fn log_files(dir: &Path) -> Vec<(PathBuf, fs::Metadata)> {
     let mut files = Vec::new();
     if let Ok(rd) = fs::read_dir(dir) { for e in rd.flatten() {
@@ -60,10 +74,11 @@ fn log_files(dir: &Path) -> Vec<(PathBuf, fs::Metadata)> {
         let stem = normalized.strip_suffix(".log").unwrap_or("");
         let is_app_log = ["clearroll", "spektralab"].into_iter().any(|app_name| {
             let generated = stem.strip_prefix(&format!("{app_name}-")).is_some_and(|s| {
-                let base=s.split('_').next().unwrap_or(""); let parts:Vec<_>=base.split('-').collect();
-                parts.len()==2 && parts.iter().all(|v|!v.is_empty() && v.bytes().all(|c|c.is_ascii_digit()))
+                let (base, rotation) = s.split_once('_').map_or((s, None), |(b, r)| (b, Some(r)));
+                base.split_once('-').is_some_and(|(time, pid)| digits(time) && digits(pid))
+                    && rotation.is_none_or(rotation_stamp)
             });
-            let legacy = stem==app_name || stem.strip_prefix(&format!("{app_name}_")).is_some_and(|s|!s.is_empty() && s.bytes().all(|c|c.is_ascii_digit()||b"-_:T".contains(&c)));
+            let legacy = stem == app_name || stem.strip_prefix(&format!("{app_name}_")).is_some_and(rotation_stamp);
             generated || legacy
         });
         if is_app_log {
@@ -167,7 +182,7 @@ fn redact_line(line: &str) -> String {
         ".arw", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".dng", ".rw2", ".orf", ".pef",
         ".iiq", ".3fr", ".srw", ".x3f", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".exr",
         ".heic", ".heif", ".avif", ".webp", ".spektrapair", ".spektra", ".cube", ".icc",
-        ".onnx", ".gguf", ".safetensors",
+        ".onnx", ".gguf", ".safetensors", ".xmp",
     ];
     let bytes = line.as_bytes();
     let len = bytes.len();
@@ -238,8 +253,18 @@ fn redact_line(line: &str) -> String {
         }
 
         if line[i..].starts_with("file://") || is_drive_path(i) || is_unc_path(i) || is_posix_path(i) {
+            // Host paths may be unquoted and contain spaces, parentheses or
+            // apostrophes. Keep the error after ": " and fields after a filename.
             let mut end = i;
-            while end < len && !bytes[end].is_ascii_whitespace() && !matches!(bytes[end], b'"' | b'\'' | b',' | b';' | b')' | b']' | b'}') {
+            while end < len {
+                if matches!(bytes[end], b'"' | b'\t' | b'\r' | b'\n')
+                    || (matches!(bytes[end], b':' | b',' | b';') && bytes.get(end + 1) == Some(&b' ')) {
+                    break;
+                }
+                if bytes[end] == b' ' && EXT.iter().any(|ext| {
+                    end - i >= ext.len()
+                        && bytes[end - ext.len()..end].eq_ignore_ascii_case(ext.as_bytes())
+                }) { break; }
                 end += 1;
             }
             out.push_str("<path>");
@@ -315,6 +340,15 @@ fn redact_line(line: &str) -> String {
 fn redact_logs(text: &str) -> String {
     text.lines().map(|line| format!("{}\n", redact_line(line))).collect()
 }
+
+fn redact_summary(value: &mut Value) {
+    match value {
+        Value::String(s) => *s = redact_line(s),
+        Value::Array(items) => items.iter_mut().for_each(redact_summary),
+        Value::Object(fields) => fields.values_mut().for_each(redact_summary),
+        _ => {}
+    }
+}
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &b in bytes { crc ^= u32::from(b); for _ in 0..8 { crc = (crc >> 1) ^ (0xedb88320u32 & 0u32.wrapping_sub(crc & 1)); } }
@@ -357,6 +391,8 @@ fn create_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[tauri::command]
 pub async fn diagnostics_save_bundle(app: AppHandle, path: PathBuf, summary: Value, include_paths: bool) -> Result<String,String> {
     if !path.is_absolute() || path.extension().and_then(|x|x.to_str()).map(|x|x.eq_ignore_ascii_case("zip"))!=Some(true) {return Err("Choose an absolute ZIP destination.".into())}
+    let mut summary = summary;
+    if !include_paths { redact_summary(&mut summary); }
     let summary_bytes=serde_json::to_vec_pretty(&summary).map_err(|e|e.to_string())?;
     if summary_bytes.len()>2*1024*1024 {return Err("Diagnostic summary is too large".into())}
     let d=app.state::<Diagnostics>(); let dir=d.directory.clone(); let mut settings=serde_json::to_value(d.config.lock().unwrap().clone()).unwrap();
@@ -452,6 +488,40 @@ pub fn read_recent_logs(dir: &Path, max_lines: usize) -> Result<Value, String> {
         assert!(redacted.contains("open failed (decode_error): <path>"));
         assert!(redacted.contains("https://github.com/Markhhyu/ClearRoll/releases/latest failed (503)"));
         assert!(redacted.contains("render 250 ms"));
+    }
+    #[test]
+    fn unrelated_log_suffixes_are_neither_bundled_nor_cleaned() {
+        let root = tempfile::tempdir().unwrap();
+        let names = [
+            "clearroll-123-456_family.log", "spektralab-1-2_2026-12-11_10-00-00_notes.log",
+            "clearroll-123-456_2026-12-11_10-00-00_2.log", "spektralab-1-2.log.bak",
+        ];
+        for name in names { fs::write(root.path().join(name), b"test").unwrap(); }
+        assert_eq!(log_files(root.path()).len(), 2);
+        assert_eq!(clean(root.path(), &Config::default(), "", true).unwrap(), 2);
+        for name in &names[..2] { assert!(root.path().join(name).is_file()); }
+    }
+
+    #[test]
+    fn redaction_handles_unquoted_folders_and_sidecars() {
+        for line in [
+            r"open D:\Users\Lab Guest\PRIVATE_FOLDER\output folder: io_error",
+            r"open \\server\Lab Guest\PRIVATE_FOLDER\edit: io_error",
+            "open /home/Lab Guest/PRIVATE_FOLDER/output: io_error",
+            "sidecar: PRIVATE_FOLDER.xmp: io_error",
+        ] {
+            let safe = redact_line(line);
+            assert!(!safe.contains("PRIVATE_FOLDER") && !safe.contains("Guest"), "{safe}");
+            assert!(safe.contains("io_error"), "{safe}");
+        }
+    }
+    #[test]
+    fn private_summary_redacts_nested_strings_without_losing_metrics() {
+        let mut summary = json!({"events":[{"detail":"failed: E:/Lab Guest/private.ARW 80 ms","ms":80}],"gpu":"RTX 4070"});
+        redact_summary(&mut summary);
+        assert_eq!(summary["events"][0]["detail"], "failed: <path> 80 ms");
+        assert_eq!(summary["events"][0]["ms"], 80);
+        assert_eq!(summary["gpu"], "RTX 4070");
     }
     #[test] fn invalid_settings_rejected() {let mut c=Config::default();assert!(c.validate().is_ok());c.files=0;assert!(c.validate().is_err());}
     #[test] fn old_rotations_and_bak_are_evicted_but_active_file_survives() {

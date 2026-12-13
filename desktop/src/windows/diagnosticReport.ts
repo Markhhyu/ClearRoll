@@ -40,7 +40,7 @@ function summarizePacks(packs: unknown, includePaths: boolean) {
       outOfRange: pack.outOfRange || undefined,
       modelTask: pack.modelTask ?? undefined,
       modelBackend: pack.modelBackend ?? undefined,
-      activationError: pack.activationError ?? undefined,
+      activationError: includePaths ? pack.activationError ?? undefined : undefined,
     })),
   };
 }
