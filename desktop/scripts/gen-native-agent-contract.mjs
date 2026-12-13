@@ -13,6 +13,7 @@ const { outputFiles: [bundle] } = await build({
       "import { EMPTY_CATALOG } from './src/shared/stocks';",
       "import { newSidecar } from './src/shared/sidecar';",
       "export { LOCAL_MASK_KINDS as maskKinds } from './src/shared/params.generated';",
+      "export { LOCAL_GRADE_RANGE, LOCAL_OPTION_RANGE, LOCAL_MAX_LAYERS, DODGE_BURN_EV_RANGE, DODGE_BURN_MAX_LAYERS } from './src/shared/localAdjust';",
       "export { EDGE_FORMATS as edgeFormats, edgeText } from './src/shared/filmEdge';",
       "export { EFFECT_RANGES as effectRanges, edrCalibrationFilm, ownGrain } from './src/shared/params';",
       "export { FILM_FRAMES as filmFrames } from './src/shared/params';",
@@ -31,6 +32,7 @@ const { outputFiles: [bundle] } = await build({
   tsconfig: join(desktop, 'tsconfig.base.json'),
 });
 const { tools, editPrompt, instructions, editFields, photoDefaults, maskKinds, edgeFormats, edgeText,
+  LOCAL_GRADE_RANGE, LOCAL_OPTION_RANGE, LOCAL_MAX_LAYERS, DODGE_BURN_EV_RANGE, DODGE_BURN_MAX_LAYERS,
   effectRanges, edrCalibrationFilm, ownGrain, filmFrames, whiteBalanceKelvin, DEFAULT_RECIPES, NAME_TOKENS,
   instantFrameFamily, INSTANT_PAPER_STYLES } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.contents).toString('base64')
@@ -54,6 +56,10 @@ const contract = ['{',
   '  "fields": ' + rows(editFields) + ',',
   '  "photoDefaults": ' + JSON.stringify(photoDefaults) + ',',
   '  "maskKinds": ' + JSON.stringify(maskKinds) + ',',
+  '  "maskLimits": ' + JSON.stringify({
+    grade: Object.entries(LOCAL_GRADE_RANGE), optional: Object.entries(LOCAL_OPTION_RANGE),
+    localLayers: LOCAL_MAX_LAYERS, opticalLayers: DODGE_BURN_MAX_LAYERS, opticalEv: DODGE_BURN_EV_RANGE,
+  }) + ',',
   '  "edgeFormats": ' + rows(edgeFormats) + ',',
   '  "edgeLabels": ' + JSON.stringify(edgeLabels) + ',',
   '  "effectRanges": ' + JSON.stringify(effectRanges) + ',',

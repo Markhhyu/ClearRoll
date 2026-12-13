@@ -1,20 +1,32 @@
 use super::{CONTRACT, recipe::javascript_number};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 
-// Strict patch validation and tolerant recipe decoding share these limits.
-pub(super) const LOCAL_OPTIONS: &[(&str, f64, f64)] = &[
-    ("opacity", 0.0, 1.0),
-    ("grayscale", 0.0, 100.0),
-    ("clarity", -100.0, 100.0),
-    ("lumaLow", -0.5, 1.5),
-    ("lumaHigh", -0.5, 1.5),
-    ("lumaFeather", 0.0, 0.5),
-    ("colorHue", 0.0, 360.0),
-    ("colorTolerance", 0.0, 180.0),
-    ("colorSaturation", 0.0, 1.0),
-    ("brushRadius", 0.0005, 0.3),
-    ("brushFeather", 0.05, 1.0),
-];
+// Ordered fields keep the same validation order as the desktop contract.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MaskLimits {
+    pub grade: Vec<(String, [f64; 2])>,
+    pub optional: Vec<(String, [f64; 2])>,
+    local_layers: usize,
+    optical_layers: usize,
+    pub optical_ev: [f64; 2],
+}
+
+impl MaskLimits {
+    pub fn layers(&self, optical: bool) -> usize {
+        if optical {
+            self.optical_layers
+        } else {
+            self.local_layers
+        }
+    }
+}
+
+pub(super) static LIMITS: LazyLock<MaskLimits> = LazyLock::new(|| {
+    serde_json::from_value(CONTRACT["maskLimits"].clone()).expect("generated mask limits")
+});
 
 fn number(value: &Value, fallback: f64) -> f64 {
     value.as_f64().unwrap_or(fallback)
@@ -187,12 +199,13 @@ fn decode_layers(raw: &Value, next: &mut u64, optical: bool) -> Value {
             layer["strokes"] = json!(brush(&sidecar["strokes"]));
         }
         if optical {
-            layer["ev"] = json!(number(&sidecar["ev"], 0.0).clamp(-4.0, 4.0));
+            let [min, max] = LIMITS.optical_ev;
+            layer["ev"] = json!(number(&sidecar["ev"], 0.0).clamp(min, max));
         } else {
             set_local_grade(&mut layer, sidecar, kind);
         }
         layers.push(layer);
-        if layers.len() == 16 {
+        if layers.len() == LIMITS.layers(optical) {
             break;
         }
     }
@@ -208,22 +221,14 @@ fn decode_layers(raw: &Value, next: &mut u64, optical: bool) -> Value {
 }
 
 fn set_local_grade(layer: &mut Value, sidecar: &Value, kind: &str) {
-    layer["exposure"] = json!(number(&sidecar["exposure"], 0.0).clamp(-4.0, 4.0));
-    for key in [
-        "contrast",
-        "saturation",
-        "temperature",
-        "tint",
-        "highlights",
-        "shadows",
-    ] {
-        layer[key] = json!(number(&sidecar[key], 0.0).clamp(-100.0, 100.0));
+    for (key, [min, max]) in &LIMITS.grade {
+        layer[key] = json!(number(&sidecar[key], 0.0).clamp(*min, *max));
     }
-    for &(key, min, max) in LOCAL_OPTIONS {
-        if kind != "subject" && matches!(key, "brushRadius" | "brushFeather") {
+    for (key, [min, max]) in &LIMITS.optional {
+        if kind != "subject" && matches!(key.as_str(), "brushRadius" | "brushFeather") {
             continue;
         }
-        set_optional_range(layer, sidecar, key, min, max);
+        set_optional_range(layer, sidecar, key, *min, *max);
     }
     if matches!(kind, "brush" | "subject") && sidecar["brushErase"] == true {
         layer["brushErase"] = json!(true);

@@ -6,6 +6,8 @@ import {
   BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX, DODGE_BURN_EV_RANGE,
   DODGE_BURN_MAX_LAYERS,
   LOCAL_GRADE_RANGE,
+  LOCAL_MAX_LAYERS,
+  LOCAL_OPTION_RANGE,
   type LocalMaskKind,
 } from '../src/shared/localAdjust';
 import {
@@ -360,12 +362,6 @@ type MaskObject = Record<string, unknown>;
 const COORDS = ['x0', 'y0', 'x1', 'y1', 'cx', 'cy'];
 const SHAPE_KEYS = ['kind', ...COORDS, 'radius', 'radiusY', 'angle', 'feather', 'invert', 'strokes'];
 const LAYER_KEYS = [...SHAPE_KEYS, 'id', 'enabled', 'name', 'components'];
-const LOCAL_OPTIONS = {
-  clarity: [-100, 100], opacity: [0, 1], grayscale: [0, 100],
-  lumaLow: [-0.5, 1.5], lumaHigh: [-0.5, 1.5], lumaFeather: [0, 0.5],
-  colorHue: [0, 360], colorTolerance: [0, 180], colorSaturation: [0, 1],
-  brushRadius: [BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX], brushFeather: [0.05, 1],
-};
 
 function maskObject(value: unknown, path: string, keys: string[]): MaskObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -434,10 +430,10 @@ function validateComponents(value: unknown, path: string): void {
 
 // Shared geometry, distinct grades. A print-side mask only changes paper EV.
 function validateMasks(value: unknown, path: string, optical: boolean): void {
-  const max = optical ? DODGE_BURN_MAX_LAYERS : 16;
+  const max = optical ? DODGE_BURN_MAX_LAYERS : LOCAL_MAX_LAYERS;
   if (!Array.isArray(value) || value.length > max) throw new Refused(`${path} must have at most ${max} layers.`);
   const keys = optical ? [...LAYER_KEYS, 'ev']
-    : [...LAYER_KEYS, ...Object.keys(LOCAL_GRADE_RANGE), ...Object.keys(LOCAL_OPTIONS), 'brushErase'];
+    : [...LAYER_KEYS, ...Object.keys(LOCAL_GRADE_RANGE), ...Object.keys(LOCAL_OPTION_RANGE), 'brushErase'];
   value.forEach((item, index) => {
     const p = `${path}[${index}]`;
     const obj = maskObject(item, p, keys);
@@ -457,7 +453,7 @@ function validateMasks(value: unknown, path: string, optical: boolean): void {
     for (const [key, [lo, hi]] of Object.entries(LOCAL_GRADE_RANGE)) {
       validateNumberIn(obj[key], `${p}.${key}`, lo, hi);
     }
-    for (const [key, [lo, hi]] of Object.entries(LOCAL_OPTIONS)) {
+    for (const [key, [lo, hi]] of Object.entries(LOCAL_OPTION_RANGE)) {
       if (obj[key] !== undefined) validateNumberIn(obj[key], `${p}.${key}`, lo!, hi!);
     }
   });

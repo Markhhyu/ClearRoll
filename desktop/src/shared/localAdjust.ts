@@ -162,6 +162,7 @@ export function localAdjustmentLabel(a: LocalAdjustment, index: number): string 
 export const DODGE_BURN_EV_RANGE: [number, number] = LOCAL_GRADE_RANGE.exposure;
 /** The host refuses more, so the panel stops adding before it would. */
 export const DODGE_BURN_MAX_LAYERS = 16;
+export const LOCAL_MAX_LAYERS = 16;
 
 /**
  * A print-side dodge/burn layer (sidecar `adjustments.dodgeBurn`). The mask
@@ -301,6 +302,14 @@ export const BRUSH_RADIUS_MIN = 0.0005;
 export const BRUSH_RADIUS_MAX = 0.3;
 export const BRUSH_SLIDER_MAX = 0.2;
 
+/** Shared by saved recipes, strict agent edits and the native contract generator. */
+export const LOCAL_OPTION_RANGE = {
+  clarity: [-100, 100], opacity: [0, 1], grayscale: [0, 100],
+  lumaLow: [-0.5, 1.5], lumaHigh: [-0.5, 1.5], lumaFeather: [0, 0.5],
+  colorHue: [0, 360], colorTolerance: [0, 180], colorSaturation: [0, 1],
+  brushRadius: [BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX], brushFeather: [0.05, 1],
+} as const;
+
 /** Quadratic slider curve: half the track covers 0.05%..5.0% for fine edge work. */
 export function brushSliderToRadius(t: number): number {
   const u = clamp(t, 0, 1);
@@ -366,33 +375,33 @@ export function clampLocalAdjustment(a: LocalAdjustment): LocalAdjustment {
     ...(a.radiusY !== undefined && { radiusY: clamp(a.radiusY, 0.02, 2) }),
     ...(a.angle !== undefined && { angle: clamp(a.angle, -180, 180) }),
     feather: clamp(a.feather, 0, 2),
-    exposure: clamp(a.exposure, LOCAL_GRADE_RANGE.exposure[0], LOCAL_GRADE_RANGE.exposure[1]),
-    contrast: clamp(a.contrast, -100, 100),
-    saturation: clamp(a.saturation, -100, 100),
-    temperature: clamp(a.temperature, -100, 100),
-    tint: clamp(a.tint, -100, 100),
-    highlights: clamp(a.highlights, -100, 100),
-    shadows: clamp(a.shadows, -100, 100),
-    ...(typeof a.opacity === 'number' && Number.isFinite(a.opacity) ? { opacity: clamp(a.opacity, 0, 1) } : {}),
-    ...(typeof a.grayscale === 'number' && Number.isFinite(a.grayscale) ? { grayscale: clamp(a.grayscale, 0, 100) } : {}),
-    ...(typeof a.lumaLow === 'number' && Number.isFinite(a.lumaLow) ? { lumaLow: clamp(a.lumaLow, -0.5, 1.5) } : {}),
-    ...(typeof a.lumaHigh === 'number' && Number.isFinite(a.lumaHigh) ? { lumaHigh: clamp(a.lumaHigh, -0.5, 1.5) } : {}),
+    exposure: clamp(a.exposure, ...LOCAL_GRADE_RANGE.exposure),
+    contrast: clamp(a.contrast, ...LOCAL_GRADE_RANGE.contrast),
+    saturation: clamp(a.saturation, ...LOCAL_GRADE_RANGE.saturation),
+    temperature: clamp(a.temperature, ...LOCAL_GRADE_RANGE.temperature),
+    tint: clamp(a.tint, ...LOCAL_GRADE_RANGE.tint),
+    highlights: clamp(a.highlights, ...LOCAL_GRADE_RANGE.highlights),
+    shadows: clamp(a.shadows, ...LOCAL_GRADE_RANGE.shadows),
+    ...(typeof a.opacity === 'number' && Number.isFinite(a.opacity) ? { opacity: clamp(a.opacity, ...LOCAL_OPTION_RANGE.opacity) } : {}),
+    ...(typeof a.grayscale === 'number' && Number.isFinite(a.grayscale) ? { grayscale: clamp(a.grayscale, ...LOCAL_OPTION_RANGE.grayscale) } : {}),
+    ...(typeof a.lumaLow === 'number' && Number.isFinite(a.lumaLow) ? { lumaLow: clamp(a.lumaLow, ...LOCAL_OPTION_RANGE.lumaLow) } : {}),
+    ...(typeof a.lumaHigh === 'number' && Number.isFinite(a.lumaHigh) ? { lumaHigh: clamp(a.lumaHigh, ...LOCAL_OPTION_RANGE.lumaHigh) } : {}),
     ...(typeof a.lumaFeather === 'number' && Number.isFinite(a.lumaFeather)
-      ? { lumaFeather: clamp(a.lumaFeather, 0, 0.5) } : {}),
-    ...(typeof a.colorHue === 'number' && Number.isFinite(a.colorHue) ? { colorHue: clamp(a.colorHue, 0, 360) } : {}),
+      ? { lumaFeather: clamp(a.lumaFeather, ...LOCAL_OPTION_RANGE.lumaFeather) } : {}),
+    ...(typeof a.colorHue === 'number' && Number.isFinite(a.colorHue) ? { colorHue: clamp(a.colorHue, ...LOCAL_OPTION_RANGE.colorHue) } : {}),
     ...(typeof a.colorTolerance === 'number' && Number.isFinite(a.colorTolerance)
-      ? { colorTolerance: clamp(a.colorTolerance, 0, 180) } : {}),
+      ? { colorTolerance: clamp(a.colorTolerance, ...LOCAL_OPTION_RANGE.colorTolerance) } : {}),
     ...(typeof a.colorSaturation === 'number' && Number.isFinite(a.colorSaturation)
-      ? { colorSaturation: clamp(a.colorSaturation, 0, 1) } : {}),
-    ...(typeof a.clarity === 'number' && Number.isFinite(a.clarity) ? { clarity: clamp(a.clarity, -100, 100) } : {}),
+      ? { colorSaturation: clamp(a.colorSaturation, ...LOCAL_OPTION_RANGE.colorSaturation) } : {}),
+    ...(typeof a.clarity === 'number' && Number.isFinite(a.clarity) ? { clarity: clamp(a.clarity, ...LOCAL_OPTION_RANGE.clarity) } : {}),
     ...(Array.isArray(a.components) && a.components.length > 0 ? { components: clampComponents(a.components) } : {}),
     ...(a.kind === 'brush' && { strokes: clampBrush(a.strokes) }),
     ...(a.kind === 'subject' && Array.isArray(a.strokes) && a.strokes.length > 0 && { strokes: clampBrush(a.strokes) }),
     ...((a.kind === 'brush' || a.kind === 'subject') && a.brushErase === true ? { brushErase: true } : {}),
     ...(a.kind === 'subject' && typeof a.brushRadius === 'number' && Number.isFinite(a.brushRadius)
-      ? { brushRadius: clamp(a.brushRadius, BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX) } : {}),
+      ? { brushRadius: clamp(a.brushRadius, ...LOCAL_OPTION_RANGE.brushRadius) } : {}),
     ...(a.kind === 'subject' && typeof a.brushFeather === 'number' && Number.isFinite(a.brushFeather)
-      ? { brushFeather: clamp(a.brushFeather, 0.05, 1) } : {}),
+      ? { brushFeather: clamp(a.brushFeather, ...LOCAL_OPTION_RANGE.brushFeather) } : {}),
   };
 }
 
@@ -450,7 +459,7 @@ export function decodeLocalAdjustments(raw: unknown): LocalAdjustment[] {
           ? { brushFeather: o.brushFeather } : {}),
       }),
     );
-    if (out.length >= 16) break;
+    if (out.length >= LOCAL_MAX_LAYERS) break;
   }
   // Re-seed ids so freshly created layers never collide with decoded ones.
   for (const layer of out) {
