@@ -70,16 +70,17 @@
 
 .library-count { margin-left: auto; color: var(--dim); }
 
+/* Full-window review must cover the module bar (60) and quick export (61). */
 .library-review-scrim {
   position: fixed;
   inset: 0;
-  z-index: 51;
+  z-index: 62;
   background: var(--ground);
 }
 
 .library-review {
   position: fixed;
-  z-index: 52;
+  z-index: 63;
   inset: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
