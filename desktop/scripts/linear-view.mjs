@@ -12,7 +12,8 @@ function gpuMemory() {
   }
 }
 
-async function verifyHdrSwitch(page, timeout, peak) {
+async function verifyHdrSwitch(page, timeout, highlights) {
+  const { peakLinear: peak, aboveWhite, pixels } = highlights;
   const snapshot = () => page.evaluate(() => JSON.stringify(globalThis.__CLEARROLL_TEST__.getFullSidecar()));
   const recipe = await snapshot();
   const button = page.getByTestId('preview-gamut');
@@ -32,11 +33,23 @@ async function verifyHdrSwitch(page, timeout, peak) {
     await button.click();
     const item = page.getByTestId('preview-hdr');
     if (await item.getAttribute('aria-checked') !== String(checked)) throw new Error('Wrong HDR preference');
+    if (await reading.count() || (!checked && await page.getByTestId('hdr-measure').count())) {
+      throw new Error('HDR reading survived closing the menu or was offered in SDR');
+    }
     await readStatus(checked ? /HDR active|HDR 已生效/i : /HDR is off|HDR 已关闭/i);
     await item.click();
     await waitForDisplay(!checked, !checked);
   };
   await waitForDisplay(true, true);
+  await button.click();
+  const reading = page.getByTestId('hdr-reading');
+  if (await reading.count()) throw new Error('HDR meter ran without a request');
+  await page.getByTestId('hdr-measure').click();
+  const meter = await reading.innerText({ timeout });
+  const percent = 100 * aboveWhite / pixels;
+  const share = percent < 0.01 ? '<0.01%' : percent > 99.99 && percent < 100 ? '>99.99%' : percent.toFixed(2) + '%';
+  if (!meter.includes(peak.toFixed(2) + '×') || !meter.includes(share)) throw new Error(`Wrong HDR reading: ${meter}`);
+  await page.keyboard.press('Escape');
   await toggle(true);
   await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.linearViewportState().linearPreview?.extended === false,
     null, { timeout });
@@ -49,6 +62,7 @@ async function verifyHdrSwitch(page, timeout, peak) {
   await waitForDisplay(false, true);
   await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getState().softProof.stats !== null, null, { timeout });
   await button.click();
+  if (await page.getByTestId('hdr-measure').count()) throw new Error('HDR meter available during proofing');
   const proofStatus = await readStatus(/soft proof|软打样/i);
   await page.keyboard.press('Escape');
   await proof.click();
@@ -67,7 +81,7 @@ async function verifyHdrSwitch(page, timeout, peak) {
   await page.getByRole('menuitem', { name: /fit|适合窗口/i }).click();
   await waitForDisplay(true, true);
   if (await snapshot() !== recipe) throw new Error('Preview, proof or zoom switch changed the recipe');
-  return { restoredPeak: restored.peakLinear, proofReturned: true, proofStatus, restoredStatus, zoomStatus, recipeUnchanged: true };
+  return { meter, restoredPeak: restored.peakLinear, proofReturned: true, proofStatus, restoredStatus, zoomStatus, recipeUnchanged: true };
 }
 
 async function confirmHdrView(page, timeout, before) {
@@ -86,7 +100,7 @@ async function confirmHdrView(page, timeout, before) {
   if (result.exposure === before.exposure || !(result.peakLinear > 1.01 && result.peakLinear < 4.001 && result.allAboveWhite > 0)) {
     throw new Error(`Missing or invalid HDR highlights: ${JSON.stringify(result)}`);
   }
-  return { presented, ...result, toggle: await verifyHdrSwitch(page, timeout, result.peakLinear) };
+  return { presented, ...result, toggle: await verifyHdrSwitch(page, timeout, result) };
 }
 
 async function confirmStandardView(page, timeout, before) {
@@ -292,6 +306,7 @@ export async function verifyHdrRestart(page, photo, timeout, restart) {
   after.gamut = await selectedGamut(reopened);
   const checked = await reopened.getByTestId('preview-hdr').getAttribute('aria-checked');
   const status = await reopened.locator('#preview-hdr-status').innerText({ timeout });
+  if (await reopened.getByTestId('hdr-measure').count()) throw new Error('HDR meter available after SDR restart');
   if (!before.output || after.output !== before.output || !before.gamut || after.active || after.requested
       || checked !== 'false' || label.includes('HDR')
       || !/HDR is off|HDR 已关闭/i.test(status) || after.exposure !== before.exposure

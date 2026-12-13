@@ -2,6 +2,7 @@ import { type Adjustments, LAYER2_SETTINGS_FLOATS, curveTables, layer2Settings }
 import type { DisplaySpace } from '@shared/protocol';
 import type { LinearPreviewInput, LinearSize as Size } from '@shared/linearViewport';
 import type { PackLut } from '../ports/packs';
+import { readHdrHighlights } from './hdrHighlights';
 import { Lut3DNode } from './lookLut';
 import gamutShader from './shaders/spk_view_gamut_linear.wgsl?raw';
 import clarityShader from './shaders/spk_clarity_grid.wgsl?raw';
@@ -273,6 +274,11 @@ export class LinearPreview {
     }
     pass.end();
     this.mipmaps?.encode(encoder);
+  }
+
+  measureHighlights() {
+    if (!this.extended) throw new Error('HDR preview required');
+    return readHdrHighlights(this.device, this.texture);
   }
 
   /** Called by the native verification bridge after the drag measurement. */

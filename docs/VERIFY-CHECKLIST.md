@@ -207,6 +207,17 @@ node scripts/live-verify.mjs --suite linear-view-hdr --exe $exe --photo $photo
 - 通过测试桥读取 `getState().settings.hdrPreview` 查看本机选择，读取 `getState().hdrPreviewActive` 查看当前实际显示状态。普通构建也可保留偏好，实际显示状态始终为假。
 - 在 `desktop` 中分别以 `VITE_CLEARROLL_HDR_PREVIEW=0` 和 `1` 启动独立的 Playwright 开发服务器，复跑 `tests/e2e/preview-controls.spec.ts` 与 `tests/e2e/toolbar-feedback.spec.ts`。模拟宿主仅验证控件、偏好与布局，实际高光需在真机测量。
 
+### WP-3J② 按需测量 HDR 高光
+
+在实验版打开 PV2 照片并选择「适合窗口」。等工具栏显示 HDR，打开预览色域菜单，点击「测量高光」。结果仅描述当前预览纹理，不能据此推算原始传感器裁切、面板亮度或导出文件的动态范围。
+
+- 「峰值 / 参考白」取预览中最高的 RGB 通道值，按扩展 sRGB 传递函数解码后显示相对于参考白的倍数。
+- 「超白像素占比」按任一 RGB 通道超过 1.01 倍参考白的像素计数，每个像素只计一次。1% 容差与测试桥一致。超过参考白仍可能保留层次，按 `J` 仅在触及预览上限时标红。
+- 关闭菜单再打开，结果应清空。进入软打样、放大到 100% 或关闭 HDR 后不提供测量。恢复 HDR 后需要重新点击。测量不写入照片配方。
+- WebGPU 仅读取预览纹理第 0 级，在 GPU 上统计最大码值、任一通道超白数、全部通道超白数和像素总数。每次测量只回读 16 字节。切换预览期间返回的过期结果应被丢弃。
+
+复跑 `tests/e2e/darkroom-review.spec.ts`，核对 35×17 色块在黑场、阈值两侧、右下角和全亮情况下与 CPU 逐像素参考一致。用上节的 `linear-view-hdr` 真机验证，检查第一步的 `toggle.meter`、`peakLinear`、`aboveWhite`、`pixels` 及拖动期间的读回次数。
+
 ### WP-3J② HDR 预览裁切警示
 
 1. 在 `desktop` 下运行 `npx playwright test tests/e2e/darkroom-review.spec.ts`。其中 WebGPU 用例向画布传入固定的 16 位纹理，直接检查警示颜色，无需 HDR 显示器。
