@@ -1,5 +1,6 @@
 // retouch_pipeline.cpp -- non-destructive pre-film object removal pipeline.
 #include "retouch_pipeline.hpp"
+#include "cache_hash.hpp"
 
 #include "ai/ai_runtime.hpp"
 #include "ai/inpaint_fast_ort.hpp"
@@ -24,25 +25,9 @@ constexpr char kCacheMagic[4] = {'C', 'R', 'R', 'P'};
 constexpr uint32_t kCacheVersion = 1;
 constexpr uint32_t kCacheVersionWithSource = 2;
 
-inline void fnv1a_update(uint64_t& h, const void* data, size_t n) {
-    const auto* bytes = static_cast<const uint8_t*>(data);
-    for (size_t i = 0; i < n; ++i) {
-        h ^= bytes[i];
-        h *= 1099511628211ull;
-    }
-}
-
-inline void fnv1a_str(uint64_t& h, const std::string& s) {
-    const uint32_t len = uint32_t(s.size());
-    fnv1a_update(h, &len, sizeof(len));
-    if (len) fnv1a_update(h, s.data(), len);
-}
-
-std::string hex_u64(uint64_t v) {
-    char buf[17]{};
-    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(v));
-    return std::string(buf);
-}
+using cache_hash::fnv1a_str;
+using cache_hash::fnv1a_update;
+using cache_hash::hex_u64;
 
 inline float soft_compress(float x) {
     if (x <= 0.0f) return 0.0f;
@@ -133,30 +118,22 @@ void dilate_binary_mask(const std::vector<uint8_t>& src, uint32_t w, uint32_t h,
         dst = src;
         return;
     }
+    // A window contains a painted pixel iff the last hit up to its right
+    // edge has not left its left edge. Scan rows in memory order in both passes.
     std::vector<uint8_t> tmp(src.size(), 0);
-    for (uint32_t y = 0; y < h; ++y) {
-        const uint8_t* row = src.data() + size_t(y) * w;
-        uint8_t* out = tmp.data() + size_t(y) * w;
-        for (uint32_t x = 0; x < w; ++x) {
-            const uint32_t x0 = uint32_t(std::max<int>(0, int(x) - radius));
-            const uint32_t x1 = uint32_t(std::min<int>(int(w) - 1, int(x) + radius));
-            uint8_t hit = 0;
-            for (uint32_t xx = x0; xx <= x1; ++xx) {
-                if (row[xx]) { hit = 255; break; }
-            }
-            out[x] = hit;
+    for (int y = 0; y < int(h); ++y) {
+        int last = -radius - 1;
+        for (int x = 0; x < int(w) + radius; ++x) {
+            if (x < int(w) && src[size_t(y) * w + x]) last = x;
+            if (x >= radius && last >= x - 2 * radius) tmp[size_t(y) * w + (x - radius)] = 255;
         }
     }
     dst.assign(src.size(), 0);
-    for (uint32_t y = 0; y < h; ++y) {
-        const uint32_t y0 = uint32_t(std::max<int>(0, int(y) - radius));
-        const uint32_t y1 = uint32_t(std::min<int>(int(h) - 1, int(y) + radius));
+    std::vector<int> last(w, -radius - 1);
+    for (int y = 0; y < int(h) + radius; ++y) {
         for (uint32_t x = 0; x < w; ++x) {
-            uint8_t hit = 0;
-            for (uint32_t yy = y0; yy <= y1; ++yy) {
-                if (tmp[size_t(yy) * w + x]) { hit = 255; break; }
-            }
-            dst[size_t(y) * w + x] = hit;
+            if (y < int(h) && tmp[size_t(y) * w + x]) last[x] = y;
+            if (y >= radius && last[x] >= y - 2 * radius) dst[size_t(y - radius) * w + x] = 255;
         }
     }
 }
@@ -346,7 +323,8 @@ bool compute_retouch_roi(const RetouchOp& op,
                          uint32_t& rh,
                          std::vector<uint8_t>& hard_mask,
                          std::vector<float>& soft_alpha,
-                         std::string& error) {
+                         std::string& error,
+                         const std::atomic<bool>* cancel_flag) {
     if (src_w == 0 || src_h == 0) {
         error = "retouch: empty source frame";
         return false;
@@ -417,46 +395,32 @@ bool compute_retouch_roi(const RetouchOp& op,
         if (s.points.empty()) continue;
         const double rpx = std::max(2.0, s.radius * base_dim);
         const double r2 = rpx * rpx;
-        double smin_x = double(src_w), smin_y = double(src_h), smax_x = 0.0, smax_y = 0.0;
-        for (const auto& pt : s.points) {
-            const double px = pt.first * double(src_w) - double(rx);
-            const double py = pt.second * double(src_h) - double(ry);
-            smin_x = std::min(smin_x, px - rpx - 1.0);
-            smin_y = std::min(smin_y, py - rpx - 1.0);
-            smax_x = std::max(smax_x, px + rpx + 1.0);
-            smax_y = std::max(smax_y, py + rpx + 1.0);
-        }
-        if (smax_x < 0 || smax_y < 0 || smin_x >= rw || smin_y >= rh) continue;
-        const uint32_t ix0 = uint32_t(std::max(0, int(std::floor(smin_x))));
-        const uint32_t iy0 = uint32_t(std::max(0, int(std::floor(smin_y))));
-        const uint32_t ix1 = uint32_t(std::min(int(rw) - 1, int(std::ceil(smax_x))));
-        const uint32_t iy1 = uint32_t(std::min(int(rh) - 1, int(std::ceil(smax_y))));
         const uint8_t fill = s.erase ? 0 : 255;
-
-        for (uint32_t py = iy0; py <= iy1; ++py) {
-            for (uint32_t px = ix0; px <= ix1; ++px) {
-                const double fx = double(px) + 0.5 + double(rx);
-                const double fy = double(py) + 0.5 + double(ry);
-                bool hit = false;
-                if (s.points.size() == 1) {
-                    const double ax = s.points[0].first * double(src_w);
-                    const double ay = s.points[0].second * double(src_h);
-                    const double dx = fx - ax, dy = fy - ay;
-                    hit = (dx * dx + dy * dy) <= r2;
-                } else {
-                    for (size_t k = 1; k < s.points.size(); ++k) {
-                        const double ax = s.points[k - 1].first * double(src_w);
-                        const double ay = s.points[k - 1].second * double(src_h);
-                        const double bx = s.points[k].first * double(src_w);
-                        const double by = s.points[k].second * double(src_h);
-                        if (dist_sq_point_to_segment(fx, fy, ax, ay, bx, by) <= r2) {
-                            hit = true;
-                            break;
-                        }
-                    }
-                }
-                if (hit) binary[size_t(py) * rw + px] = fill;
+        // A stroke is the union of its round-ended segments. Visit only
+        // each segment's footprint and preserve the order of paint/erase.
+        double ax = s.points.front().first * double(src_w);
+        double ay = s.points.front().second * double(src_h);
+        for (size_t i = s.points.size() == 1 ? 0 : 1; i < s.points.size(); ++i) {
+            if (cancel_flag && cancel_flag->load(std::memory_order_relaxed)) {
+                error = "retouch: mask replay cancelled";
+                return false;
             }
+            const double bx = s.points[i].first * double(src_w);
+            const double by = s.points[i].second * double(src_h);
+            const int left = std::max(0, int(std::floor(std::min(ax, bx) - rx - rpx)));
+            const int top = std::max(0, int(std::floor(std::min(ay, by) - ry - rpx)));
+            const int right = std::min(int(rw), int(std::ceil(std::max(ax, bx) - rx + rpx)));
+            const int bottom = std::min(int(rh), int(std::ceil(std::max(ay, by) - ry + rpx)));
+            for (int y = top; y < bottom; ++y) {
+                auto* row = binary.data() + size_t(y) * rw;
+                for (int x = left; x < right; ++x) {
+                    if (row[x] != fill &&
+                        dist_sq_point_to_segment(x + 0.5 + rx, y + 0.5 + ry, ax, ay, bx, by) <= r2)
+                        row[x] = fill;
+                }
+            }
+            ax = bx;
+            ay = by;
         }
     }
 
@@ -946,6 +910,12 @@ bool evaluate_retouch_op(const RetouchOp& op,
                          const std::atomic<bool>* cancel_flag) {
     const auto t0 = std::chrono::steady_clock::now();
     out = RetouchEvalOutcome{};
+    const auto cancelled = [&] {
+        if (!cancel_flag || !cancel_flag->load(std::memory_order_relaxed)) return false;
+        error = "retouch: replay cancelled";
+        return true;
+    };
+    if (cancelled()) return false;
     const std::string exact_key = retouch_op_cache_key(
         source_key, source_revision, src_w, src_h, prev_chain_hash, op, model_identity);
     const std::string canonical_key = retouch_op_cache_key(
@@ -961,7 +931,11 @@ bool evaluate_retouch_op(const RetouchOp& op,
     if (cache && !op.source && src_w > 0 && src_h > 0) {
         spk::view::RetouchPatch hi_patch;
         uint32_t hi_w = 0, hi_h = 0;
-        if (cache->load_with_source(canonical_key, hi_patch, hi_w, hi_h) &&
+        // On a half-to-full upgrade the canonical patch is usually the
+        // smaller one just rendered. Inspect its header before reading it.
+        if (cache->peek_source_dims(canonical_key, hi_w, hi_h) &&
+            hi_w >= src_w && hi_h >= src_h &&
+            cache->load_with_source(canonical_key, hi_patch, hi_w, hi_h) &&
             hi_w >= src_w && hi_h >= src_h &&
             resample_retouch_patch(hi_patch, hi_w, hi_h, src_w, src_h, out.patch)) {
             cache->store_with_source(exact_key, out.patch, src_w, src_h);
@@ -973,12 +947,20 @@ bool evaluate_retouch_op(const RetouchOp& op,
     }
 
     uint32_t rx = 0, ry = 0, rw = 0, rh = 0;
+    auto phase = std::chrono::steady_clock::now();
+    auto lap = [&]() {
+        const auto now = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - phase).count();
+        phase = now;
+        return ms;
+    };
     std::vector<uint8_t> hard_mask;
     std::vector<float> soft_alpha;
-    if (!compute_retouch_roi(op, src_w, src_h, rx, ry, rw, rh, hard_mask, soft_alpha, error)) {
+    if (!compute_retouch_roi(op, src_w, src_h, rx, ry, rw, rh, hard_mask, soft_alpha, error, cancel_flag)) {
         return false;
     }
 
+    if (cancelled()) return false;
     bool protect_degraded = false;
     if (op.protect_subject) {
         std::vector<float> prob;
@@ -997,11 +979,13 @@ bool evaluate_retouch_op(const RetouchOp& op,
         }
     }
 
+    out.mask_ms = lap();
     if (op.mode == "clone" || op.mode == "heal") {
         if (!evaluate_sampled_patch(op, src_w, src_h, rx, ry, rw, rh, soft_alpha, read_roi,
                                      out.patch, error, cancel_flag)) {
             return false;
         }
+        out.composite_ms = lap();
         if (cache && !protect_degraded) cache->store_with_source(exact_key, out.patch, src_w, src_h);
         out.backend_used = op.mode == "heal" ? "heal-poisson" : "clone";
         out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -1018,18 +1002,27 @@ bool evaluate_retouch_op(const RetouchOp& op,
 
     std::vector<float> srgb_in(pixels * 3u);
     prophoto_linear_to_srgb(orig_linear.data(), pixels, srgb_in.data());
+    out.source_ms = lap();
 
     std::vector<float> srgb_out;
+    if (cancelled()) return false;
     if (!inpainter || !inpainter(op, rw, rh, srgb_in, hard_mask, srgb_out, out.backend_used, error)) {
         return false;
     }
+    if (cancelled()) return false;
     if (srgb_out.size() != pixels * 3u) {
         error = "retouch: inpainter output size mismatch";
         return false;
     }
 
-    std::vector<float> patch_linear(pixels * 3u);
+    out.inpaint_ms = lap();
+    // The input is dead after inference. Reuse its allocation and drop the
+    // other large temporaries before allocating the four-channel patch.
+    auto patch_linear = std::move(srgb_in);
+    std::vector<uint8_t>().swap(hard_mask);
     srgb_to_prophoto_linear(srgb_out.data(), pixels, patch_linear.data());
+    std::vector<float>().swap(srgb_out);
+    if (cancelled()) return false;
 
     // Seamless boundary color alignment over the feather transition / near-unmasked ring.
     double delta_sum[3] = {0.0, 0.0, 0.0};
@@ -1072,6 +1065,8 @@ bool evaluate_retouch_op(const RetouchOp& op,
         }
     }
 
+    out.composite_ms = lap();
+    if (cancelled()) return false;
     if (cache && !protect_degraded) {
         cache->store_with_source(exact_key, out.patch, src_w, src_h);
         if (src_w > 0 && src_h > 0) {
@@ -1095,7 +1090,8 @@ bool default_retouch_inpainter(const RetouchOp& op,
                                std::string& backend_used,
                                std::string& error,
                                const std::function<void(float, const std::string&)>& on_progress,
-                               std::atomic<bool>* cancel_flag) {
+                               std::atomic<bool>* cancel_flag,
+                               ai::FastInpaintBatch* batch) {
     if (op.mode == "smart") {
         auto& rt = ai::AiRuntime::instance();
         if (rt.has_task_model("inpaint-smart") && rt.task_backend("inpaint-smart") == "onnx") {
@@ -1134,7 +1130,7 @@ bool default_retouch_inpainter(const RetouchOp& op,
     in.rgb_srgb = srgb_in;
     in.mask = hard_mask;
     ai::FastInpaintOutput fast_out;
-    if (!ai::run_fast_inpaint(in, fast_out, error)) return false;
+    if (!ai::run_fast_inpaint(in, fast_out, error, batch)) return false;
     srgb_out = std::move(fast_out.rgb_srgb);
     backend_used = "onnx:" + fast_out.provider;
     return true;

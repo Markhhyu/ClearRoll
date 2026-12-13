@@ -45,6 +45,19 @@ beforeEach(async () => {
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('processed preview scheduling', () => {
+  it('does not delay the live frame for a cold display-cache fingerprint', async () => {
+    let finishKey!: (value: string | null) => void;
+    const key = new Promise<string | null>((resolve) => { finishKey = resolve; });
+    fake.cacheKey.mockReturnValue(key);
+    const pending = session.requestPrint();
+    await vi.advanceTimersByTimeAsync(0);
+    const painted = fake.frames.print?.data[0];
+    finishKey(null);
+    await pending;
+    expect(fake.cacheKey).toHaveBeenCalled();
+    expect(painted).toBe(200);
+  });
+
   it('a grade edit requests a cached view without resending film parameters', async () => {
     await session.requestPrint();
     fake.setParams.mockClear();
@@ -89,6 +102,21 @@ describe('processed preview scheduling', () => {
     const snapshot = getTelemetrySnapshot();
     expect(snapshot.staleDrops).toBe(1);
     expect(snapshot.recentRenders.map((event) => event.status)).toEqual(['stale', 'ready']);
+  });
+
+  it('logs the engine mask and transport split for a slow first view', async () => {
+    fake.renderView.mockImplementationOnce(async (_sid, _tier, opts) => {
+      await new Promise((resolve) => setTimeout(resolve, 8200));
+      return { ...frame(200), trace: { id: opts.trace_id, engineMs: 8110, transportMs: 90,
+        stages: { local_mask: 7900, local_grade: 12 } } };
+    });
+    const rendering = session.requestPrint();
+    await vi.advanceTimersByTimeAsync(8200);
+    await rendering;
+    const line = fake.logs.find((v) => v.startsWith('session: slow render_view live'))!;
+    expect(JSON.parse(line.slice(line.indexOf('{')))).toMatchObject({
+      engine_ms: 8110, transport_ms: 90, stages_ms: { local_mask: 7900, local_grade: 12 },
+    });
   });
 
   it('correlates host timing with the first canvas submission of that frame', async () => {
@@ -284,13 +312,19 @@ describe('processed preview scheduling', () => {
     // A saved film-edge seed keeps real WebCrypto off this fake-timer path.
     const saved = newSidecar();
     saved.params.filmEdge.seeded = true;
-    fake.sidecarLoad.mockResolvedValue(saved);
+    let finishRead!: (value: unknown) => void;
+    fake.sidecarLoad.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
     fake.open.mockImplementation(() => new Promise((resolve) => { resolveOpen = resolve; }));
     const hello = { methods: ['render_view'], thumbnail_options: ['embedded-only'] } as HelloResult;
     session.sessionStore.setState({ selection: null, engineSession: null, hello, hostState: { phase: 'ready', hello } });
     const opening = session.select('/owned/new.ARW');
     await vi.advanceTimersByTimeAsync(0);
     expect(fake.thumbnail).toHaveBeenCalledWith('/owned/new.ARW', 512, true);
+    expect(fake.frames.original).toBeNull();
+    expect(fake.open).not.toHaveBeenCalled();
+    finishRead(saved);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.thumbnail).toHaveBeenCalledTimes(1);
     const thumbnailOrder = fake.thumbnail.mock.invocationCallOrder[0]!;
     const openOrder = fake.open.mock.invocationCallOrder[0]!;
     expect(thumbnailOrder).toBeLessThan(openOrder);
@@ -349,6 +383,68 @@ describe('processed preview scheduling', () => {
     expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ long_edge: 5974 }));
   });
 
+  it('attributes slow retouch replay to retouch, not open transport', async () => {
+    const sc = newSidecar();
+    sc.params.filmEdge.seeded = true;
+    sc.retouch = [{
+      id: 'r1', enabled: true, mode: 'fast', seed: 1, feather: 0.25, protectSubject: false,
+      strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }],
+    }];
+    fake.sidecarLoad.mockResolvedValueOnce(sc);
+    fake.open.mockResolvedValueOnce({ session: 's-retouch', width: 2000, height: 1500, kind: 'raw', metadata: {},
+      params: {}, timings_ms: { decode: 12, open: 5 } });
+    fake.retouchSync.mockImplementationOnce(() => new Promise((resolve) =>
+      setTimeout(() => resolve({ applied_count: 1, cache_hits: 1, elapsed_ms: 4890 }), 5000)));
+    const hello = { methods: ['render_view', 'retouch_sync', 'redecode'] } as HelloResult;
+    session.sessionStore.setState({ selection: null, engineSession: null, hello, hostState: { phase: 'ready', hello } });
+    const selecting = session.select('/owned/retouched.ARW');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.open.mock.calls.at(-1)?.[2]).not.toMatchObject({ half_size: true });
+    expect(session.sessionStore.getState().engineSession).toBeNull();
+    await vi.advanceTimersByTimeAsync(5000);
+    await selecting;
+    const line = fake.logs.find((v) => v.startsWith('session: open '))!;
+    expect(JSON.parse(line.slice('session: open '.length))).toMatchObject({
+      queue_transport_ms: 0, retouch_sync_ms: 5000, retouch_engine_ms: 4890, retouch_cache_hits: 1, retouch_applied: 1,
+    });
+  });
+
+  it('cancels manual removal on a switch and keeps staged opening for disabled erases', async () => {
+    const sc = newSidecar();
+    sc.params.filmEdge.seeded = true;
+    sc.retouch = [{
+      id: 'disabled', enabled: false, mode: 'fast', seed: 1, feather: 0.25, protectSubject: false,
+      strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }],
+    }];
+    fake.sidecarLoad.mockResolvedValueOnce(sc);
+    fake.open.mockResolvedValueOnce({ session: 's-raw', width: 2000, height: 1500, kind: 'raw', metadata: {},
+      params: {}, full_resolution: true, timings_ms: {} });
+    const hello = { methods: ['render_view', 'retouch_sync', 'redecode'] } as HelloResult;
+    session.sessionStore.setState({ retouchBusy: true, retouchActiveProgressId: 'manual-erase', hello, hostState: { phase: 'ready', hello } });
+    await session.select('/owned/disabled.ARW');
+    expect(fake.cancel).toHaveBeenCalledWith('s1', 'manual-erase');
+    expect(fake.open.mock.calls.at(-1)?.[2]).toMatchObject({ half_size: true });
+    expect(fake.retouchSync).not.toHaveBeenCalled();
+  });
+
+  it('keeps the session available to disable edits if a removal model is missing', async () => {
+    const sc = newSidecar();
+    sc.params.filmEdge.seeded = true;
+    sc.retouch = [{
+      id: 'unavailable', enabled: true, mode: 'smart', seed: 1, feather: 0.25, protectSubject: false,
+      strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }],
+    }];
+    fake.sidecarLoad.mockResolvedValueOnce(sc);
+    fake.open.mockResolvedValueOnce({ session: 'unsupported', width: 2000, height: 1500, kind: 'raw', metadata: {},
+      params: {}, timings_ms: {} });
+    fake.retouchSync.mockRejectedValueOnce(new Error('model unavailable'));
+    const hello = { methods: ['render_view', 'retouch_sync', 'redecode'] } as HelloResult;
+    session.sessionStore.setState({ hello, hostState: { phase: 'ready', hello } });
+    await session.select('/owned/missing.ARW');
+    expect(session.sessionStore.getState()).toMatchObject({ engineSession: 'unsupported', retouchError: 'model unavailable' });
+    expect(fake.renderView).not.toHaveBeenCalled();
+  });
+
   it('cancels an in-flight retouch_sync when switching to another photograph', async () => {
     let resolveSync!: (value: { applied_count: number; cache_hits: number; elapsed_ms: number }) => void;
     fake.retouchSync.mockImplementationOnce(() => new Promise((r) => { resolveSync = r; }))
@@ -378,6 +474,8 @@ describe('processed preview scheduling', () => {
     expect(fake.cancel).toHaveBeenCalledWith('s-retouch', progressId);
     resolveSync({ applied_count: 1, cache_hits: 0, elapsed_ms: 500 });
     await Promise.all([firstOpen, secondOpen]);
+    expect(fake.close).toHaveBeenCalledWith('s-retouch');
+    expect(session.sessionStore.getState().engineSession).toBe('s-next');
   });
 
   it('preserves pending live-tier drag options when a background full render finishes mid-drag', async () => {
@@ -400,6 +498,9 @@ describe('processed preview scheduling', () => {
 
     // While that full render is in flight, the user drags a slider ({ full: false }).
     session.setAdjustments((a) => ({ ...a, exposure: 0.75 }), { full: false });
+    const [sid, , { progress_id }] = fake.renderView.mock.calls[0]!;
+    expect(progress_id).toMatch(/^preview-/);
+    expect(fake.cancel).toHaveBeenCalledWith(sid, progress_id);
     releaseFull({ ...frame(150), tier: 'full' });
     await vi.advanceTimersByTimeAsync(0);
 

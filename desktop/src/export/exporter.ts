@@ -338,9 +338,15 @@ function destinationExists(error: unknown): boolean {
 
 /** Ordinary output follows the saved display mode. DI requires film simulation
  * and uses the negative's film-side geometry and placement. */
+export function diMaskRefusal(format: ExportRecipe['format'], adjustments: Adjustments) {
+  return format === 'di' && adjustments.local?.length ? t('exporter.diLocalMasks') : null;
+}
+
 function recipeView(r: ExportRecipe, f: FrameToExport, control: ExportControl) {
   const di = r.format === 'di', noFilm = !di && f.noFilm;
   if (di && f.noFilm) throw new Error('Enable film simulation before exporting a Digital Intermediate.');
+  const refusal = diMaskRefusal(r.format, f.adjustments);
+  if (refusal) throw new Error(refusal);
   if (noFilm) {
     if (f.pair || isPairPath(f.path) || f.params.filmEdge.pair)
       throw new Error('Export without film simulation is unavailable for half-frame pairs. Enable film simulation.');

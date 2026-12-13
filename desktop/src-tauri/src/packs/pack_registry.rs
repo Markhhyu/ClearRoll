@@ -543,17 +543,47 @@ pub(super) fn uninstall_impact(root: &Path, id: &str, version: Option<&str>) -> 
     Ok(blocked)
 }
 
+fn pack_directory_exists(dir: &Path) -> Result<bool, String> {
+    let md = match fs::symlink_metadata(dir) {
+        Ok(md) => md,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if md.file_attributes() & 0x400 != 0 { return Err("cannot uninstall through a reparse point".into()); }
+    }
+    if !md.is_dir() { return Err(format!("{} is not a pack directory", dir.display())); }
+    Ok(true)
+}
+
 fn uninstall_target(root: &Path, id: &str, version: Option<&str>) -> Result<(), String> {
     let _lock = acquire_lock(root)?;
-    let mut index = read_index(root)?;
+    let before = read_index(root)?;
+    let mut index = before.clone();
     let whole_pack = remove_from_index(&mut index, id, version)?;
-    write_index(root, &index)?;
-    let dir = if whole_pack { root.join(id) } else { root.join(id).join(version.unwrap()) };
-    match fs::remove_dir_all(&dir) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("Removed from the pack index, but could not clean up {}: {e}", dir.display())),
+    let mut dir = root.join(id);
+    if !pack_directory_exists(&dir)? { return write_index(root, &index); }
+    if let Some(v) = version.filter(|_| !whole_pack) {
+        dir.push(v);
+        if !pack_directory_exists(&dir)? { return write_index(root, &index); }
     }
+    // Don't partially delete an installed pack when a mapped Windows DLL
+    // cannot be removed. Detach the complete directory under the registry lock.
+    let staging = root.join(".staging");
+    if !pack_directory_exists(&staging)? { fs::create_dir(&staging).map_err(|e| e.to_string())?; }
+    let detached = staging.join(format!("removed-{}-{}", std::process::id(), id));
+    write_index(root, &index)?;
+    if let Err(e) = fs::rename(&dir, &detached) {
+        write_index(root, &before).map_err(|rollback| format!("cannot detach {id}: {e}; restoring index failed: {rollback}"))?;
+        return Err(format!("Cannot remove {id}: {e}. Close programs using this pack and retry."));
+    }
+    if let Err(e) = fs::remove_dir_all(&detached) {
+        // acquire_lock sweeps .staging at startup and on the next pack operation.
+        log::warn!(target: "packs", "{id} uninstalled, cleanup deferred until next lock: {e}");
+    }
+    Ok(())
 }
 
 pub(super) fn uninstall(root: &Path, id: &str) -> Result<(), String> {

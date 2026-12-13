@@ -190,6 +190,7 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
     }
 
     if (running_ && running_model_path_ != effective_model) stop_process_locked(false);
+    const auto prepare = std::chrono::steady_clock::now();
     if (!ensure_started_locked(error)) {
         std::fprintf(stderr, "clearroll-host error: smart inpaint worker start failed: %s\n", error.c_str());
         std::fflush(stderr);
@@ -198,6 +199,8 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
 
     running_model_path_ = effective_model;
     const auto started = std::chrono::steady_clock::now();
+    std::fprintf(stderr, "clearroll-host info: smart worker handshake_ms=%.1f\n",
+                 std::chrono::duration<double, std::milli>(started - prepare).count());
     const uint32_t timeout_ms = req.timeout_ms > 0
         ? req.timeout_ms
         : read_timeout_env_ms("CLEARROLL_INPAINT_TIMEOUT_MS", kDefaultInpaintTimeoutMs, 100u, 600000u);

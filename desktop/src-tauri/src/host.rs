@@ -884,10 +884,9 @@ impl HostManager {
         self.stop_child().await;
         // Publish a terminal phase so any concurrent readiness waiter unblocks
         // immediately instead of hanging for the full 60 s startup timeout.
-        self.set_state(json!({
-            "phase": "failed",
-            "reason": "the engine host was shut down",
-        }));
+        // The desktop UI has no error to display on an intentional exit.
+        self.state_tx.send_replace(json!({"phase": "stopped"}));
+        log::info!(target: "host", "{} state -> stopped (shutdown)", self.label);
     }
 
     /// A request from the webview: waits for the host to be ready first, so a
@@ -901,7 +900,7 @@ impl HostManager {
                 let phase = rx.borrow().get("phase").and_then(Value::as_str).unwrap_or("").to_string();
                 match phase.as_str() {
                     "ready" => return Ok(()),
-                    "failed" => return Err(HostError::new("not_running", "the engine host is not running")),
+                    "failed" | "stopped" => return Err(HostError::new("not_running", "the engine host is not running")),
                     _ => {}
                 }
                 if rx.changed().await.is_err() {
@@ -1201,6 +1200,17 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn intentional_shutdown_is_terminal_without_reporting_failure() {
+        let launch = Launch { program: PathBuf::new(), args: vec![], mock: false, origin: "test".into() };
+        let host = HostManager::new_agent(launch, PathBuf::new());
+        host.shutdown().await;
+        assert_eq!(host.state()["phase"], "stopped");
+        let request = host.request("hello", json!({}), vec![], Duration::from_secs(1), None);
+        let result = tokio::time::timeout(Duration::from_secs(1), request).await.unwrap();
+        assert!(matches!(result, Err(e) if e.code == "not_running"));
+    }
 
     #[test]
     fn debug_checkout_uses_complete_cmake_build_before_staged_host() {

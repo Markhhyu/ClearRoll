@@ -177,23 +177,25 @@ fn expand_paths(paths: Vec<String>) -> Vec<files::Entry> {
 }
 
 #[tauri::command]
-fn sidecar_load(state: State<'_, AppState>, image: String) -> Result<Option<Value>,String> {
-    let _lease=state.workspace.enter()?;
-    state.workspace.load(&state.sidecars,&PathBuf::from(&image)).map_err(|e| {
-        log::warn!(target: "sidecar", "sidecar_load failed for {image}: {e}");
-        e
-    })
+async fn sidecar_load(app: AppHandle, image: String) -> Result<Option<Value>,String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _lease = state.workspace.enter()?;
+        state.workspace.load(&state.sidecars, std::path::Path::new(&image)).inspect_err(|e| {
+            log::warn!(target: "sidecar", "sidecar_load failed for {image}: {e}");
+        })
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn sidecar_save(state: State<'_, AppState>, image: String, sidecar: Value) -> Result<String, String> {
-    let _lease=state.workspace.enter()?;
-    state.workspace.save(&state.sidecars,&PathBuf::from(&image), &sidecar)
-        .map(|p| p.display().to_string())
-        .map_err(|e| {
-            log::error!(target: "sidecar", "sidecar_save failed for {image}: {e}");
-            e
-        })
+async fn sidecar_save(app: AppHandle, image: String, sidecar: Value) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _lease = state.workspace.enter()?;
+        state.workspace.save(&state.sidecars, std::path::Path::new(&image), &sidecar)
+            .map(|p| p.display().to_string())
+            .inspect_err(|e| log::error!(target: "sidecar", "sidecar_save failed for {image}: {e}"))
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -249,7 +251,11 @@ async fn frame_cache_key(app: AppHandle, state: State<'_, AppState>, descriptor:
     let fingerprint=Arc::clone(&state.cache_fingerprint);
     tauri::async_runtime::spawn_blocking(move || {
         let mut saved=fingerprint.lock().map_err(|e|e.to_string())?;
-        if saved.is_none(){*saved=Some(frame_cache::engine_fingerprint(&launch.program,&resources)?);}
+        if saved.is_none(){
+            let hash = frame_cache::engine_fingerprint(&launch.program,&resources)?;
+            log::info!(target: "host", "render build fingerprint={:.16}", hash);
+            *saved=Some(hash);
+        }
         frame_cache::key(&descriptor,saved.as_ref().unwrap())
     }).await.map_err(|e|e.to_string())?
 }
@@ -418,6 +424,20 @@ pub fn resolve_app_data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<Pat
         return Ok(dir);
     }
     app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
+fn desktop_build_hash() -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(std::env::current_exe()?)?;
+    let mut hash = Sha256::new();
+    let mut buf = [0; 65536];
+    loop {
+        let len = file.read(&mut buf)?;
+        if len == 0 { break; }
+        hash.update(&buf[..len]);
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 pub fn resolve_app_cache_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
@@ -681,6 +701,13 @@ pub fn run() {
                 workspace: workspace::Workspace::new(data_dir),
             });
             log::info!("ClearRoll {} starting on {}", app.package_info().version, std::env::consts::OS);
+            let packs_dir = packs::packs_root(&handle);
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Ok(root) = packs_dir { packs::retry_deferred_cleanup(&root); }
+                if let Ok(hash) = desktop_build_hash() {
+                    log::info!("desktop build sha256={hash:.16}");
+                }
+            });
             host.set_retouch_cache_dir(cache_dir.join("Retouch-v1"));
             sync_ai_models(&handle);
             tauri::async_runtime::spawn(async move { host.start().await });

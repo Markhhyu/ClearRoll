@@ -2,6 +2,7 @@
 // round-trip, zero-collateral-damage mask boundary, and disk patch cache.
 
 #include "retouch_pipeline.hpp"
+#include "subject_prediction_cache.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -65,6 +66,68 @@ void test_roi_rasterization_and_zero_collateral_damage() {
     require(alpha[size_t(cy) * rw + cx] == 1.0f, "paint core alpha is 1.0");
 }
 
+void test_dense_strokes_match_sparse() {
+    spkhost::RetouchOp op;
+    op.strokes = {
+        {{{0.0, 0.25}, {0.5, 0.75}, {1.0, 0.25}}, 0.04, false},
+        {{{0.5, 0.5}, {0.5, 1.0}}, 0.08, true},
+        {{{0.5, 0.75}}, 0.025, false},
+    };
+    uint32_t x, y, w, h;
+    std::vector<uint8_t> hard, dense_hard;
+    std::vector<float> soft, dense_soft;
+    std::string err;
+    require(spkhost::compute_retouch_roi(op, 512, 256, x, y, w, h, hard, soft, err), "sparse stroke");
+    auto& points = op.strokes.front().points;
+    points.clear();
+    for (int i = 0; i <= 1024; ++i) {
+        const double t = i / 1024.0;
+        points.emplace_back(t, 0.75 - std::abs(t - 0.5));
+    }
+    points.push_back(points.back());
+    require(spkhost::compute_retouch_roi(op, 512, 256, x, y, w, h, dense_hard, dense_soft, err), "dense stroke");
+    require(hard == dense_hard && soft == dense_soft, "sampling density preserves hard and feathered masks");
+}
+
+void test_prediction_cache(const std::filesystem::path& root) {
+    namespace cache = spkhost::prediction_cache;
+    namespace fs = std::filesystem;
+    const auto dir = root / "subjects-v1";
+    fs::create_directories(dir);
+    const auto model = root / "test.onnx";
+    std::ofstream(model, std::ios::binary) << "weights-a";
+    const std::vector<float> grid{0, 0.2f, 0.6f, 1};
+    const auto id = cache::key(model, 42, grid);
+    require(!id.empty() && id != cache::key(model, 43, grid) && id != cache::key(model, 42, {0, 0, 0.6f, 1}),
+            "prediction key includes configuration and exact model input");
+    std::ofstream(model, std::ios::binary) << "weights-b";
+    const auto next = cache::key(model, 42, grid);
+    require(id != next, "replacement at same path and size invalidates prediction");
+    std::vector<float> result;
+    require(!cache::load(dir, id, 4, result), "cold prediction");
+    require(!cache::store(dir, id, {0, NAN, 1, 1}), "reject invalid probabilities");
+    require(cache::store(dir, id, grid) && cache::load(dir, id, 4, result) && result == grid,
+            "prediction roundtrip is lossless");
+    require(!cache::load(dir, id, 3, result), "reject wrong dimensions");
+    const auto path = dir / (id + ".crsp");
+    std::fstream(path, std::ios::in | std::ios::out | std::ios::binary).write("damaged!", 8);
+    require(!cache::load(dir, id, 4, result), "reject same-length corruption");
+    fs::resize_file(path, 3);
+    require(!cache::load(dir, id, 4, result), "reject truncated prediction");
+    require(cache::store(dir, id, grid), "replace corrupt prediction");
+    std::ofstream(dir / "keep.crsp") << "unrelated";
+    require(cache::store(dir, next, grid, 24) && !fs::exists(path) && fs::exists(dir / "keep.crsp"),
+            "evict only owned entries within the byte budget");
+    require(cache::load(dir, next, 4, result) && result == grid, "newest prediction retained");
+    for (size_t i = 0; i <= cache::max_entries; ++i)
+        require(cache::store(dir, cache::key(model, i, grid), grid), "populate bounded cache");
+    size_t entries = 0;
+    for (const auto& file : fs::directory_iterator(dir)) {
+        if (file.path().extension() == ".crsp" && file.path().stem().string().size() == 32) ++entries;
+    }
+    require(entries == cache::max_entries, "small prediction grids obey the entry cap");
+}
+
 void test_cache_and_evaluation(const std::filesystem::path& tmp_root) {
     std::filesystem::remove_all(tmp_root);
     spkhost::RetouchDiskCache cache(tmp_root.string());
@@ -92,6 +155,12 @@ void test_cache_and_evaluation(const std::filesystem::path& tmp_root) {
 
     spkhost::RetouchEvalOutcome o1, o2;
     std::string err;
+    const std::atomic<bool> cancelled{true};
+    require(!spkhost::evaluate_retouch_op(
+        op, "photo.dng", 1, 800, 600, "", "lama-v1", &cache, reader, inpainter, {}, o1, err, &cancelled)
+        && !reader_calls && err.find("cancelled") != std::string::npos,
+        "cancelled replay must stop before reading pixels, inpainting or caching a patch");
+    err.clear();
     require(spkhost::evaluate_retouch_op(
         op, "photo.dng", 1, 800, 600, "", "lama-v1", &cache, reader, inpainter, {}, o1, err),
         "first eval succeeds");
@@ -355,6 +424,8 @@ int main(int argc, char** argv) {
             : (std::filesystem::temp_directory_path() / "clearroll-host-retouch-test");
         test_prophoto_hdr_round_trip();
         test_roi_rasterization_and_zero_collateral_damage();
+        test_dense_strokes_match_sparse();
+        test_prediction_cache(tmp / "predictions");
         test_cache_and_evaluation(tmp);
         test_parse_validation();
         test_clone_sampling(tmp);

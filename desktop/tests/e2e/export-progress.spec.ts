@@ -20,3 +20,26 @@ test('export shows the host’s progress and announces the finished batch', asyn
   // The page is usable again: the Export button is back.
   await expect(page.getByTestId('export-run')).toBeVisible();
 });
+
+test('reselecting JPEG and exporting repeatedly leaves the recipe list unchanged', async ({ page }) => {
+  await page.goto('/?open=');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 20_000 });
+  const panel = page.getByTestId('export-page');
+  const rows = panel.locator('.recipe-list .stock-row');
+  for (let pass = 0; pass < 2; pass++) {
+    await page.getByTestId('export-button').click();
+    await expect(panel.getByTestId('export-run')).toBeEnabled();
+    await panel.getByRole('button', { name: 'JPEG', exact: true }).click();
+    await page.getByRole('menuitem', { name: /JPEG$/ }).click();
+    await panel.getByTestId('export-run').click();
+    await expect(panel.getByTestId('export-status')).toContainText('1 of 1 processed');
+    await expect(rows).toHaveCount(4);
+    await expect(panel.locator('.recipe-list .selected')).toHaveText('JPEG — Display P3');
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+  }
+  expect(await page.evaluate(() => localStorage.getItem('store:Export/recipes.json'))).toBeNull();
+  await page.getByTestId('export-button').click();
+  await panel.getByTitle('Add a recipe').click();
+  await expect(rows).toHaveCount(5);
+  await expect(rows.last()).toHaveClass(/selected/);
+});

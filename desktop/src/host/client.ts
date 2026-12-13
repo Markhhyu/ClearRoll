@@ -270,7 +270,10 @@ export class Host {
     const engineMs = r.result.timings_ms?.total;
     const trace: RenderTrace | undefined = snapshot.trace_id && snapshot.trace_id === r.result.trace_id
       && typeof engineMs === 'number' && Number.isFinite(engineMs) && engineMs >= 0
-      ? { id: snapshot.trace_id, engineMs, transportMs: Math.max(0, ms - engineMs), stages: r.result.trace_stages_ms ?? {} }
+      ? { id: snapshot.trace_id, engineMs, transportMs: Math.max(0, ms - engineMs), stages: {
+        ...r.result.trace_stages_ms,
+        local_mask: r.result.timings_ms.local_mask, local_grade: r.result.timings_ms.local_grade,
+      } }
       : undefined;
     return {
       ...displayImage(image, r.payload),

@@ -124,6 +124,7 @@ public:
 
     static std::string normalize_ep(std::string text);
     static std::string default_ep_request();
+    static bool skip_constant_folding(const std::string& provider, const std::string& path, const char* override_level);
     static int default_intra_threads();
     static int default_device_id();
 

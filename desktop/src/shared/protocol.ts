@@ -450,7 +450,7 @@ export interface RenderTrace {
   id: string;
   engineMs: number;
   transportMs: number;
-  stages: Partial<Record<'film' | 'print' | 'view' | 'pack' | 'readback', number>>;
+  stages: Partial<Record<'film' | 'print' | 'view' | 'pack' | 'readback' | 'local_mask' | 'local_grade', number>>;
 }
 
 /** Display pixels from the cached print, recipe adjustments and geometry. */

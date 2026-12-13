@@ -2,6 +2,7 @@
 #include "platform.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -249,6 +250,8 @@ SdInpaintResult sd_inpaint_vulkan(const SdInpaintRequest& request,
     }
 
     if (progress) progress(0.15f, "smart_worker: starting Vulkan inference");
+    using Clock = std::chrono::steady_clock;
+    const auto preparing = Clock::now();
     Context* raw_context = nullptr;
     const int context_status = api.sd_ctx_create(setup.get(), &raw_context);
     std::unique_ptr<Context, decltype(api.sd_ctx_free)> context(raw_context, api.sd_ctx_free);
@@ -258,7 +261,12 @@ SdInpaintResult sd_inpaint_vulkan(const SdInpaintRequest& request,
         return failure("could not configure progress");
 
     Result* raw_result = nullptr;
+    const auto ready = Clock::now();
     const int result_status = api.sd_generate_image(context.get(), options.get(), &raw_result);
+    std::fprintf(stderr, "clearroll-host info: smart Vulkan input=%ux%u steps=%d prepare_ms=%.1f inference_ms=%.1f status=%d\n",
+                 request.width, request.height, int(request.steps),
+                 std::chrono::duration<double, std::milli>(ready - preparing).count(),
+                 std::chrono::duration<double, std::milli>(Clock::now() - ready).count(), result_status);
     std::unique_ptr<Result, decltype(api.sd_result_free)> result(raw_result, api.sd_result_free);
     if (result_status || !result) return failure("inference failed");
     const auto* image = api.sd_result_get_image(result.get(), 0);

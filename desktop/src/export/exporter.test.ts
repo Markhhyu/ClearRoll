@@ -330,6 +330,18 @@ describe('export without film simulation', () => {
     expect(fake.ensureDir).not.toHaveBeenCalled(); expect(fake.request).not.toHaveBeenCalled(); expect(fake.renderProof).not.toHaveBeenCalled();
   });
 
+  it('refuses masked DI proof and export before starting any host or file work', async () => {
+    const f = frame();
+    f.adjustments.local = [createLocalAdjustment('linear')];
+    const di = { ...recipe(), format: 'di' as const };
+    const methods = ['render_proof', 'export_cineon'];
+    await expect(renderProof(di, f, catalog, methods, 'srgb', 512, 1)).rejects.toThrow('local masks');
+    expect(await exportFrame(di, f, catalog, methods)).toMatchObject({ kind: 'failed', message: expect.stringContaining('local masks') });
+    expect(fake.ensureDir).not.toHaveBeenCalled();
+    expect(fake.request).not.toHaveBeenCalled();
+    expect(fake.renderProof).not.toHaveBeenCalled();
+  });
+
   it('rejects bypass for pairs even with both host capabilities, and dedicated DI refuses bypass', async () => {
     const f = { ...frame(), noFilm: true, pair: newPair('D:/photos'), path: 'D:/photos/pair.spektrapair' };
     expect(await exportFrame(recipe(), f, catalog, ['export_frame', 'open_pair'])).toMatchObject({ kind: 'failed', message: expect.stringContaining('half-frame') });

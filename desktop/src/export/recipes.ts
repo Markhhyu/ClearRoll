@@ -3,6 +3,7 @@
 // Pure; `recipes.test.ts` pins the naming.
 
 import { TARGET_COLOR_SPACES } from '@shared/params.generated';
+import { jsonEqual } from '@shared/params';
 import type { OutputFormat, TargetColorSpace } from '@shared/protocol';
 
 export type ExportFormat = 'jpeg' | 'png' | 'tiff' | 'di' | 'webp' | 'avif' | 'jxl' | 'exr';
@@ -152,7 +153,7 @@ export function decodeRecipes(raw: unknown): ExportRecipe[] {
   for (let i = 0; i < out.length; i++) {
     const r = out[i]!;
     const builtin = DEFAULT_RECIPES.find((d) => d.id === r.id);
-    if (builtin && JSON.stringify(r) !== JSON.stringify(builtin)) {
+    if (builtin && !jsonEqual(r, builtin)) {
       recovered.push({ ...r, id: `custom-recovered-${i}`, name: `${r.name} (custom)` });
       out[i] = structuredClone(builtin);
     }
@@ -160,16 +161,68 @@ export function decodeRecipes(raw: unknown): ExportRecipe[] {
   return out.length ? [...out, ...recovered] : DEFAULT_RECIPES;
 }
 
+function settings({ id: _id, name: _name, tiffCompression = 'none', embedsPreview = false, ...rest }: ExportRecipe) {
+  return { ...rest, tiffCompression, embedsPreview };
+}
+
+// Match both the generated ID and the unchanged automatic name. Explicit
+// copies and renamed recipes can intentionally have the same settings.
+function automaticSource(r: ExportRecipe) {
+  if (!/^(?:custom-recovered-\d+|(?:custom|draft)-[a-f\d-]{36})$/i.test(r.id)) return;
+  if (r.id.startsWith('custom-recovered-') && r.name === 'Digital Intermediate (custom)') return 'di';
+  return DEFAULT_RECIPES.find((d) => r.name === `${d.name} (custom)`)?.id;
+}
+
+export function workingCopySource(r: ExportRecipe) {
+  return r.id.startsWith('draft-') ? automaticSource(r) : undefined;
+}
+
+function equivalentCopy(r: ExportRecipe, recipes: ExportRecipe[]) {
+  const source = automaticSource(r);
+  if (!source) return;
+  const value = settings(r);
+  return recipes.find((other) => other.id !== r.id && (other.id === source || automaticSource(other) === source)
+    && jsonEqual(value, settings(other)));
+}
+
+/** Fold legacy copies in the picker only. Opening Export never rewrites the file. */
+export function recipeList(recipes: ExportRecipe[], lastUsed: unknown) {
+  const builtins = recipes.filter((r) => DEFAULT_RECIPES.some((d) => d.id === r.id));
+  const visible: ExportRecipe[] = [];
+  let last = lastUsed;
+  for (const recipe of recipes) {
+    const match = equivalentCopy(recipe, builtins) ?? equivalentCopy(recipe, visible);
+    if (!match) visible.push(recipe);
+    else if (last === recipe.id) last = match.id;
+  }
+  return { recipes: visible, last };
+}
 
 export function editRecipe(recipes: ExportRecipe[], current: number, patch: Partial<ExportRecipe>) {
   const index = Math.min(current, recipes.length - 1);
   const r = recipes[index]!;
-  if (DEFAULT_RECIPES.some((d) => d.id === r.id)) {
-    const id = `custom-${crypto.randomUUID()}`;
-    const custom = { ...structuredClone(r), ...patch, id, name: patch.name ?? `${r.name} (custom)` };
-    return { recipes: [...recipes, custom], current: recipes.length };
+  const next = { ...r, ...patch };
+  if (next.name === r.name && jsonEqual(settings(next), settings(r))) return { recipes, current: index };
+
+  const builtin = DEFAULT_RECIPES.some((d) => d.id === r.id);
+  if (builtin) {
+    next.name = patch.name ?? `${r.name} (custom)`;
+    next.id = `draft-${crypto.randomUUID()}`;
   }
-  return { recipes: recipes.map((r, i) => i === index ? { ...r, ...patch } : r), current: index };
+  const match = equivalentCopy(next, recipes);
+  if (match) {
+    const kept = builtin ? recipes : recipes.filter((_, i) => i !== index);
+    return { recipes: kept, current: kept.indexOf(match) };
+  }
+  // Only reuse our own working copy. Renaming it or making an explicit copy
+  // preserves a separate preset, as do older copies with distinct settings.
+  const target = builtin
+    ? recipes.findIndex((item) => workingCopySource(item) === r.id)
+    : index;
+  if (target < 0 || (builtin && patch.name !== undefined)) {
+    return { recipes: [...recipes, next], current: recipes.length };
+  }
+  return { recipes: recipes.map((item, i) => i === target ? { ...next, id: item.id } : item), current: target };
 }
 
 export function recipeSummary(r: ExportRecipe): string {

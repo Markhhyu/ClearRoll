@@ -1,5 +1,6 @@
 // segmentation_model.cpp -- optional ISNet subject segmentation built on AiRuntime.
 #include "segmentation_model.hpp"
+#include "subject_prediction_cache.hpp"
 #include "local_adjust.hpp"
 #include "ai/ai_runtime.hpp"
 #include "ai/ort_compat.hpp"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -109,6 +111,33 @@ SegmentPreprocess resolve_preprocess(const ai::AiModelSpec* spec, const std::str
         else if (spec->activation == "minmax") cfg.use_sigmoid = false;
     }
     return cfg;
+}
+
+std::filesystem::path prediction_dir() {
+#ifdef _WIN32
+    const auto* root = _wgetenv(L"CLEARROLL_RETOUCH_CACHE_DIR");
+#else
+    const auto* root = std::getenv("CLEARROLL_RETOUCH_CACHE_DIR");
+#endif
+    if (!root || !*root) return {};
+    return std::filesystem::path(root) / "subjects-v1";
+}
+
+std::string prediction_key(const ai::AiModelSpec& spec, const SegmentPreprocess& prep,
+                           const std::vector<float>& prepared) {
+    auto& runtime = ai::AiRuntime::instance();
+    uint64_t config = prediction_cache::basis;
+    const char* level = std::getenv("CLEARROLL_ORT_OPT_LEVEL");
+    cache_hash::fnv1a_str(config, level && *level ? level : "default-v2");
+    for (const auto& field : {spec.model_path, spec.pack_id, spec.backend, spec.precision, spec.runtime_dir,
+                              spec.activation, runtime.effective_ep_preference(),
+                              std::to_string(runtime.effective_device_id()), std::to_string(runtime.effective_intra_threads())})
+        cache_hash::fnv1a_str(config, field);
+    cache_hash::fnv1a_update(config, &prep.edge, sizeof(prep.edge));
+    cache_hash::fnv1a_update(config, &prep.use_sigmoid, sizeof(prep.use_sigmoid));
+    cache_hash::fnv1a_update(config, prep.mean.data(), sizeof(prep.mean));
+    cache_hash::fnv1a_update(config, prep.inv_std.data(), sizeof(prep.inv_std));
+    return prediction_cache::key(ai::detail::utf8_fs(spec.model_path), config, prepared);
 }
 
 bool keep_segmenter_resident() {
@@ -295,13 +324,35 @@ bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32
         error = "invalid frame for subject segmentation";
         return false;
     }
+    // Key the exact normalized input before loading ONNX. Geometry, source
+    // edits and retouch affect this tensor. The editable mask is still rebuilt.
+    std::filesystem::path dir;
+    std::string id;
+    try {
+        if (has_spec && spec.backend == "onnx") dir = prediction_dir();
+        if (!dir.empty() && !std::filesystem::is_symlink(dir)) {
+            id = prediction_key(spec, prep, prepared);
+            if (prediction_cache::load(dir, id, size_t(prep.edge) * prep.edge, probability)) {
+                pw = ph = uint32_t(prep.edge);
+                std::fprintf(stderr, "clearroll-host info: subject prediction cache hit\n");
+                return true;
+            }
+        }
+    } catch (const std::exception&) {
+        id.clear();  // Cache I/O is optional. Infer normally.
+    }
     std::string used_provider;
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
+    auto ready = started, inferred = started;
     const bool ok = ai::AiRuntime::instance().with_ort_session(
         kSubjectTask,
         resolve_fallback_model,
         [&](ai::OrtSessionWrapper& session, std::string& run_error) {
             log_segmenter_ready_once(session.model_path(), session.status());
+            ready = Clock::now();
             const bool ran = execute_segmenter(session, prepared, prep, probability, run_error);
+            inferred = Clock::now();
             if (ran) {
                 used_provider = session.provider();
                 log_segmenter_ready_once(session.model_path(), session.status());
@@ -317,6 +368,17 @@ bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32
     // Release GPU VRAM immediately before Vulkan renders the frame.
     if (!used_provider.empty() && used_provider != "CPU" && !keep_segmenter_resident()) {
         ai::AiRuntime::instance().unload_task(kSubjectTask);
+    }
+    const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
+    std::fprintf(stderr, "clearroll-host info: subject provider=%s prepare_ms=%.1f inference_ms=%.1f release_ms=%.1f\n",
+                 used_provider.c_str(), ms(ready - started), ms(inferred - ready), ms(Clock::now() - inferred));
+    if (!id.empty()) {
+        try {
+            if (prediction_cache::store(dir, id, probability))
+                std::fprintf(stderr, "clearroll-host info: subject prediction cache stored\n");
+        } catch (const std::exception&) {
+            // Read-only directories and eviction races cannot invalidate a good prediction.
+        }
     }
     pw = uint32_t(prep.edge);
     ph = uint32_t(prep.edge);

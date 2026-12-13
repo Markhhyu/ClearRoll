@@ -337,6 +337,12 @@ OrtSessionWrapper::~OrtSessionWrapper() {
     release();
 }
 
+bool OrtSessionWrapper::skip_constant_folding(const std::string& provider, const std::string& path,
+                                             const char* override_level) {
+    if (provider != "DirectML" || (override_level && *override_level)) return false;
+    return path.substr(path.find_last_of("/\\") + 1) == "birefnet-lite-fp16.onnx";
+}
+
 std::string OrtSessionWrapper::normalize_ep(std::string text) {
     for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
     if (text == "directml") return "dml";
@@ -586,6 +592,14 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
                 return false;
             }
             continue;
+        }
+        // Folding this FP16 graph on DirectML adds ~3.5 GiB to the first
+        // inference peak. Keep the rest of BASIC, and leave CPU fallback alone.
+        if (skip_constant_folding(got, model_utf8_, std::getenv("CLEARROLL_ORT_OPT_LEVEL"))) {
+            if (auto* opt = api_->AddSessionConfigEntry(options, "optimization.disable_specified_optimizers",
+                                                       "ConstantFolding")) {
+                api_->ReleaseStatus(opt); // Older runtimes can still run the original graph.
+            }
         }
         st = api_->CreateSession(env_, model_fs.c_str(), options, &session_);
         if (!st) {

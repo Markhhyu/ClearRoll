@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RECIPES, editRecipe, decodeRecipes, hostFormat, recipeSummary, resolveTarget, stem, stockToken } from './recipes';
+import { DEFAULT_RECIPES, editRecipe, decodeRecipes, hostFormat, recipeList, recipeSummary, resolveTarget, stem, stockToken } from './recipes';
 
 const ctx = { originalName: 'image_1', filmStock: 'Portra_400', printStock: 'Vision_2383', date: new Date(2026, 9, 6) };
 
@@ -71,4 +71,59 @@ it('restores a previously changed built-in without losing its custom settings', 
   const restored = decodeRecipes([{ ...DEFAULT_RECIPES[0], format: 'png', colorSpace: 'sRGB' }]);
   expect(restored.find((r) => r.id === 'jpeg-p3')).toEqual(DEFAULT_RECIPES[0]);
   expect(restored.some((r) => r.id !== 'jpeg-p3' && r.format === 'png' && r.colorSpace === 'sRGB')).toBe(true);
+});
+
+it('does not fork a built-in when the chosen settings are unchanged', () => {
+  const same = editRecipe(DEFAULT_RECIPES, 0, { format: 'jpeg', bitDepth: 8, folder: { kind: 'besideOriginal' } });
+  expect(same.recipes).toBe(DEFAULT_RECIPES);
+  expect(same.current).toBe(0);
+  expect(editRecipe(DEFAULT_RECIPES, 1, { tiffCompression: 'none', embedsPreview: false }).recipes).toBe(DEFAULT_RECIPES);
+});
+
+it('reuses the same automatic copy and returns to the built-in when the edit is undone', () => {
+  const first = editRecipe(DEFAULT_RECIPES, 0, { quality: 85 });
+  const repeated = editRecipe(first.recipes, 0, { quality: 85 });
+  expect(repeated.current).toBe(first.current);
+  expect(repeated.recipes).toBe(first.recipes);
+  const original = editRecipe(repeated.recipes, repeated.current, { quality: 92 });
+  expect(original.recipes).toEqual(DEFAULT_RECIPES);
+  expect(original.current).toBe(0);
+});
+
+it('keeps named recipes and explicit copies even if their settings match a built-in', () => {
+  const base = DEFAULT_RECIPES[0]!;
+  const mine = { ...base, id: 'custom-' + crypto.randomUUID(), name: 'Delivery', quality: 80 };
+  const copy = { ...mine, id: 'r1234', name: base.name + ' (custom)' };
+  const originals = [...DEFAULT_RECIPES, mine, copy];
+  for (const index of [4, 5]) {
+    const edit = editRecipe(originals, index, { quality: base.quality });
+    expect(edit.recipes).toHaveLength(originals.length);
+    expect(edit.recipes[edit.current]?.id).toBe(originals[index]!.id);
+  }
+});
+
+it('keeps one working copy per built-in without overwriting older destinations or renamed recipes', () => {
+  const jpeg = DEFAULT_RECIPES[0]!;
+  const legacy = { ...jpeg, id: 'custom-' + crypto.randomUUID(), name: jpeg.name + ' (custom)', subfolder: 'SpektraLab' };
+  const initial = editRecipe([...DEFAULT_RECIPES, legacy], 0, { quality: 80 });
+  const edited = editRecipe(decodeRecipes(initial.recipes), 0, { quality: 77 });
+  expect(edited.recipes).toHaveLength(6);
+  expect(edited.recipes[4]).toEqual(legacy);
+  expect(edited.recipes[edited.current]).toMatchObject({ id: initial.recipes[initial.current]!.id, quality: 77 });
+  const named = editRecipe(edited.recipes, edited.current, { name: 'Small files' });
+  const next = editRecipe(named.recipes, 0, { quality: 70 });
+  expect(next.recipes[named.current]).toMatchObject({ name: 'Small files', quality: 77 });
+  expect(next.recipes[next.current]!.id).not.toBe(named.recipes[named.current]!.id);
+});
+
+it('prefers a built-in even if a duplicate precedes it and preserves watermarks and explicit pack copies', () => {
+  const base = DEFAULT_RECIPES[0]!;
+  const copy = { ...base, id: 'custom-' + crypto.randomUUID(), name: base.name + ' (custom)' };
+  const pack = { ...copy, id: 'pack-' + crypto.randomUUID() };
+  const marked = { ...copy, id: 'custom-recovered-0', watermark: {
+    text: 'Credit', position: 'center' as const, opacity: 0.5, size: 0.04,
+  } };
+  const list = recipeList([copy, base, marked, pack], copy.id);
+  expect(list).toEqual({ recipes: [base, marked, pack], last: base.id });
+  expect(recipeList(list.recipes, list.last)).toEqual(list);
 });
