@@ -66,7 +66,7 @@ $res = 'build/negative/engine/resources'
 
 ### 逐块感知色差
 
-预采样 JSON 与 `--images` 两条路径都保留原有 RGB 差值，另按 [仓库的 NumPy 对照实现](../../../engine/tests/parity_metal_vulkan.py) 将印相与扫描参考的编码 sRGB 转为 D65 下的 CIELAB，再计算 CIEDE2000（ΔE₀₀）。使用浮点通道值，不额外量化为整数。对图像选区，先计算该块的代表色，再比较两种颜色。结果不描述块内纹理或逐像素差异。
+预采样 JSON 与 `--images` 两条路径都保留原有 RGB 差值，另按 [仓库的 NumPy 对照实现](../../../engine/tests/colour_reference.py) 将印相与扫描参考的编码 sRGB 转为 D65 下的 CIELAB，再计算 CIEDE2000（ΔE₀₀）。使用浮点通道值，不额外量化为整数。对图像选区，先计算该块的代表色，再比较两种颜色。结果不描述块内纹理或逐像素差异。
 
 - `patches[].delta_e00` 表示该块的无符号色差。查看同一行的 `delta_rgb_255` 可判断偏差方向。
 - `gray_delta_e00` 和 `skin_delta_e00` 分别报告 `count`、等权算术平均值 `mean`、最大值 `max` 和 `worst_patch`。编号从 1 起，按原始 `patches` 排列，最大值并列时取最早的一块。比如肤色组的 `worst_patch` 为 9，就查原始清单第 9 块。
@@ -191,7 +191,7 @@ ctest --test-dir build/negative -R negative_flat_field --no-tests=error -V
 
 ## 色卡曝光包围与翻拍量化
 
-[chart.py](../../../engine/tests/negative_inversion/chart.py) 使用仓库 [CHECKER](../../../engine/tests/parity_metal_vulkan.py) 中 ColorChecker Classic 的两块肤色和六级灰阶。输入是 D65 下的 sRGB 近似值，未使用色块的实测反射光谱。将色值解码到线性域，乘以 `2^EV`，从 −2 到 +2 EV 每档间隔 1 EV。这里改变的是拍摄负片时的场景曝光，翻拍的片边读数固定为 [0.8, 0.7, 0.6]，量化前以满量程为 1。
+[chart.py](../../../engine/tests/negative_inversion/chart.py) 使用仓库 [CHECKER](../../../engine/tests/wp3i_verify.py) 中 ColorChecker Classic 的两块肤色和六级灰阶。输入是 D65 下的 sRGB 近似值，未使用色块的实测反射光谱。将色值解码到线性域，乘以 `2^EV`，从 −2 到 +2 EV 每档间隔 1 EV。这里改变的是拍摄负片时的场景曝光，翻拍的片边读数固定为 [0.8, 0.7, 0.6]，量化前以满量程为 1。
 
 用引擎的 `film_host_develop` 生成每款胶片的 40 组密度。直接印相得到参考 PNG16。另一条路径用相同密度模拟 D65 与标准观察者下的透射读数，按 N 位量化后写入 16 位容器的 RGGB DNG，白电平为 `2^N - 1`。经 `--images` 采样并反算印相，与参考 PNG16 比较。这样能检查翻拍及反转链路，无法独立验证胶片或印相模型本身。
 

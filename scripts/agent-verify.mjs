@@ -157,9 +157,7 @@ function npmBin() {
 function engineDllIn(buildDir) {
   const candidates = process.platform === 'win32'
     ? [join(buildDir, 'engine', 'spektrafilm_engine.dll'), join(buildDir, 'spektrafilm_engine.dll')]
-    : process.platform === 'darwin'
-      ? [join(buildDir, 'engine', 'libspektrafilm_engine.dylib')]
-      : [join(buildDir, 'engine', 'libspektrafilm_engine.so')];
+    : [join(buildDir, 'engine', 'spektrafilm_engine.so'), join(buildDir, 'engine', 'libspektrafilm_engine.so')];
   return candidates.find((p) => existsSync(p)) ?? null;
 }
 

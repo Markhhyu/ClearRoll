@@ -2,13 +2,12 @@
 // (`assets/icons/Assets/*.svg` + icon.json): a white rounded square with
 // the C, M, Y pills and the dark K pill (资源 1, translated 252 pt down).
 // Rendered with rsvg-convert (librsvg2-bin) and composited with ImageMagick,
-// then handed to `tauri icon`, which writes every size Tauri bundles
-// (PNG, .ico for NSIS/Windows, .icns).
+// then handed to `tauri icon`. Keep only desktop PNG and Windows ICO files.
 //
 //   node scripts/gen-icons.mjs        (writes src-tauri/icons/*)
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -20,8 +19,7 @@ mkdirSync(work, { recursive: true });
 const S = 1024;
 const svg = (name, out, w = S) => execFileSync('rsvg-convert', ['-w', String(w), resolve(A, name), '-o', resolve(work, out)]);
 
-// The shape's own art is a mask; draw the plate ourselves at the same radius
-// as macOS's squircle-ish 22.4 % corner, inset 10 % as Big Sur icons are.
+// Match the source artwork's 22.4 % corner radius and 10 % inset.
 const inset = Math.round(S * 0.1);
 const radius = Math.round((S - 2 * inset) * 0.224);
 execFileSync('convert', [
@@ -42,5 +40,13 @@ execFileSync('convert', [
   resolve(work, 'c.png'), '-composite',
   resolve(work, 'icon-1024.png'),
 ]);
-execFileSync('npx', ['tauri', 'icon', resolve(work, 'icon-1024.png'), '-o', resolve(here, '../src-tauri/icons')], { stdio: 'inherit' });
+const generated = resolve(work, 'icons');
+execFileSync('npx', ['tauri', 'icon', resolve(work, 'icon-1024.png'), '-o', generated], { stdio: 'inherit' });
+const icons = resolve(here, '../src-tauri/icons');
+mkdirSync(icons, { recursive: true });
+for (const name of readdirSync(generated)) {
+  if (name.endsWith('.png') || name.endsWith('.ico')) {
+    copyFileSync(resolve(generated, name), resolve(icons, name));
+  }
+}
 rmSync(work, { recursive: true, force: true });

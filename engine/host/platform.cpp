@@ -185,13 +185,8 @@ std::string source_file_revision(const std::filesystem::path& path) {
 #else
     struct stat info{};
     if (::stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || !info.st_ino) return {};
-#ifdef __APPLE__
-    const auto& modified = info.st_mtimespec;
-    const auto& changed = info.st_ctimespec;
-#else
     const auto& modified = info.st_mtim;
     const auto& changed = info.st_ctim;
-#endif
     return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino) + ":" +
         std::to_string(info.st_size) + ":" + std::to_string(modified.tv_sec) + ":" +
         std::to_string(modified.tv_nsec) + ":" + std::to_string(changed.tv_sec) + ":" +

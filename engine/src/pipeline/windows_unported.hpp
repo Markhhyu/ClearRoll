@@ -1,5 +1,4 @@
 // Explicit boundaries for effects added upstream after the first Windows port.
-// Included only by Windows call sites; macOS retains its upstream behavior.
 #pragma once
 #include "params.hpp"
 

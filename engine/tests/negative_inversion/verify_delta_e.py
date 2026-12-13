@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from image_pairs import runner
-from parity_metal_vulkan import ciede2000, srgb_u16_to_lab
+from colour_reference import ciede2000, srgb_u16_to_lab
 
 
 def lab(rgb):

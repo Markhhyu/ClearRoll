@@ -30,9 +30,7 @@ points, because that is what changed:
     fused multiply-add must land in the same pass it landed in before, and on
     the vertical/horizontal split that is an argument until it is a hash.
 
-Usage: `python3 iir_bitexact.py --old <a dylib built from the commit being
-replaced>` -- `git worktree add /tmp/x HEAD && (cd /tmp/x/engine && ./build.sh dylib)`
-produces one, and the resources beside it are picked up automatically.
+Usage: python3 iir_bitexact.py --old OLD_LIBRARY [--new NEW_LIBRARY]
 """
 from __future__ import annotations
 
@@ -80,7 +78,7 @@ def renders(engine, img, delta: dict):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--old", type=Path, required=True,
-                    help="the dylib built from the commit this change replaces")
+                    help="the shared library built from the commit this change replaces")
     ap.add_argument("--new", type=Path, default=None, help="defaults to build/")
     ap.add_argument("--size", type=int, default=None)
     ap.add_argument("--case", action="append")
@@ -89,21 +87,12 @@ def main() -> int:
     img = load_frame(args.size)
     print(f"frame {img.shape[1]}x{img.shape[0]} ({img.shape[0] * img.shape[1] / 1e6:.2f} MP)")
     print(f"old: {args.old}")
-    print(f"new: {args.new or spk_ctypes.ENGINE / 'build' / 'libspektrafilm_engine.dylib'}\n")
+    new_path = spk_ctypes.resolve_library(args.new)
+    print(f"new: {new_path}\n")
 
-    # **A dylib and a metallib are a pair.** The kernels live in
-    # `resources/spektrafilm.metallib` and the dylib dispatches them by name, so
-    # an old dylib against a new metallib is not a comparison, it is a crash:
-    # the first run of this file died on `no kernel 'spk_transpose3'`, which is
-    # the *right* error and a more honest one than a mismatched picture would
-    # have been. Each engine is therefore given the resources beside its own
-    # build directory.
-    new_path = args.new or spk_ctypes.ENGINE / "build" / "libspektrafilm_engine.dylib"
+    # Match each binary with its own shader resources.
     failures = 0
-    with spk_ctypes.Engine(dylib=args.old,
-                           resources=args.old.parent.parent / "resources") as old, \
-            spk_ctypes.Engine(dylib=new_path,
-                              resources=new_path.parent.parent / "resources") as new:
+    with spk_ctypes.Engine(library=args.old) as old, spk_ctypes.Engine(library=new_path) as new:
         if old.build_info == new.build_info:
             print("FAIL  the two engines report the same build info; this is comparing a "
                   "build with itself and would pass whatever it did")

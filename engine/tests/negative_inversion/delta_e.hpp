@@ -1,5 +1,5 @@
 // Scalar counterpart of srgb_u16_to_lab and ciede2000 in
-// ../parity_metal_vulkan.py. Keep the probe's fractional sRGB values.
+// ../colour_reference.py. Keep the probe's fractional sRGB values.
 #pragma once
 #include <cmath>
 #include <numbers>

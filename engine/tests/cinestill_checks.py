@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """CineStill 800T: the alias profile, the back-reflection halo and its headroom.
-Needs only `build.sh dylib`.
+Requires the CMake shared engine library.
 
     python3 engine/tests/cinestill_checks.py [--dylib path]
 

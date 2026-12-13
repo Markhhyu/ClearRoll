@@ -1,8 +1,7 @@
 """Resolve binaries and resources for the native engine's test harnesses.
 
 Explicit paths take precedence over environment overrides. A selected library
-uses its checkout's sibling ``resources`` directory when one exists, keeping
-the macOS dylib/metallib pair together across worktree comparisons.
+uses its adjacent CMake resources first, then its checkout resources.
 """
 from __future__ import annotations
 
@@ -17,13 +16,14 @@ RESOURCES_ENV = "SPEKTRAFILM_ENGINE_RESOURCES"
 
 
 def default_library() -> Path:
+    build = ENGINE / "build"
     if sys.platform == "win32":
-        name = "spektrafilm_engine.dll"
-    elif sys.platform == "darwin":
-        name = "libspektrafilm_engine.dylib"
-    else:
-        name = "libspektrafilm_engine.so"
-    return ENGINE / "build" / name
+        return build / "spektrafilm_engine.dll"
+    # CMake explicitly drops the usual lib prefix. Prefer its output over
+    # libraries retained from older checkouts.
+    current = build / "spektrafilm_engine.so"
+    legacy = build / "libspektrafilm_engine.so"
+    return legacy if not current.is_file() and legacy.is_file() else current
 
 
 def resolve_library(library: Path | str | None = None) -> Path:
@@ -39,20 +39,16 @@ def resolve_resources(resources: Path | str | None = None,
     selected = library or os.environ.get(LIBRARY_ENV)
     if selected:
         binary = resolve_library(selected)
-        # CMake's Windows output is <build>/engine/*.dll with resources in
-        # <build>/engine/resources. build.sh's macOS layout remains
-        # <checkout>/engine/build/*.dylib with ../resources beside build/.
-        candidates = ([binary.parent / "resources", binary.parent.parent / "resources"]
-                      if binary.suffix.lower() == ".dll"
-                      else [binary.parent.parent / "resources"])
-        for beside in candidates:
+        for beside in (binary.parent / "resources", binary.parent.parent / "resources"):
             if beside.is_dir():
                 return beside.resolve()
     return (ENGINE / "resources").resolve()
 
 
 def default_binary(name: str) -> Path:
-    return ENGINE / "build" / (f"{name}.exe" if sys.platform == "win32" else name)
+    binary = ENGINE / "build" / (f"{name}.exe" if sys.platform == "win32" else name)
+    current = binary.with_name("spk_" + binary.name)
+    return binary if not current.is_file() and binary.is_file() else current
 
 
 def add_resource_argument(parser: argparse.ArgumentParser) -> None:

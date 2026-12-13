@@ -566,7 +566,7 @@ opcode 条目头（DNG 1.7 第 7 章）：`uint32 opcodeID; uint32 dngVersion(4�
 | --- | --- |
 | `*.ARW/*.DNG/*.CR3/*.NEF/*.RAF/*.ORF/*.CR2/*.rw2` 全仓 | **0 个文件** |
 | `ΔE00` / CIE Lab 实现（可执行代码） | **无**：全仓没有 Lab 转换或 `ΔE00` 计算模块；`ΔE00` 只出现在 roadmap / f2.1-spec / refactor-audit 的文字里 |
-| ColorChecker 24 色参考值 | **有（仅 sRGB 8-bit, D65）**：`engine/tests/parity_metal_vulkan.py:95-103` 的 `CHECKER`（X-Rite published values, D65-adapted），已经用于合成色卡输入图（`make_input()` 拼 6×4 块 + 灰阶楔 + 色相扫）。**没有** Lab/分光参考，也**没有**实拍 |
+| ColorChecker 24 色参考值 | **有（仅 sRGB 8-bit, D65）**：`engine/tests/wp3i_verify.py` 的 `CHECKER`（X-Rite published values, D65-adapted），已经用于合成色卡输入图（`make_input()` 拼 6×4 块 + 灰阶楔 + 色相扫）。**没有** Lab/分光参考，也**没有**实拍 |
 | 镜头数据库里的 A7 IV | **有**：`mil-sony.xml` 的 `<camera><maker>Sony</maker><model>ILCE-7M4</model><model lang="en">Alpha 7 IV</model><mount>Sony E</mount><cropfactor>1</cropfactor>` |
 | A7 IV 常用镜头在库里的状态 | 以 roadmap 用的 `FE 50mm f/2.5 G` 为例：`<distortion model="ptlens" focal="50" a="0" b="0.00001" c="0"/>` + `<tca model="poly3" focal="50" vr="1.0000128" vb="1.0000018"/>`，**没有 vignetting 标定** |
 | A7 IV 日光/暖光色卡样张 | **没有**（这就是缺口） |
@@ -611,7 +611,7 @@ opcode 条目头（DNG 1.7 第 7 章）：`uint32 opcodeID; uint32 dngVersion(4�
 | 合成 `.dcp`（测试自己写 TIFF：`ProfileHueSatMapDims/Data`、`LookTable`） | 表格式、插值、sRGB 编码、跳过/报错 | Adobe 官方 profile 的真实观感 |
 | 合成 opcode 夹具（`DataSize`/payload 由测试构造） | payload 布局、公式、钳位、optional 语义、错误退化 | 真实机型写出来的 opcode 是否合法 |
 | 仓库既有 lens DB（`ILCE-7M4` + `FE 50mm f/2.5 G`） | 手动选镜、子开关、`unsupported` 退化 | 暗角（该镜头在库里无 vignetting 标定） |
-| 仓库既有 24 色 sRGB 参考（`parity_metal_vulkan.py:95-103` 的 `CHECKER`） | 合成色卡图的管线一致性、`noFilm` 链路不变性、"开启后 24 个块朝参考方向移动"的方向性检查（用 sRGB→Lab 的近似参考） | 真机 `ΔE00`（缺 Lab/分光参考、缺实拍）、相机矩阵正确性 |
+| 仓库既有 24 色 sRGB 参考（`wp3i_verify.py` 的 `CHECKER`） | 合成色卡图的管线一致性、`noFilm` 链路不变性、"开启后 24 个块朝参考方向移动"的方向性检查（用 sRGB→Lab 的近似参考） | 真机 `ΔE00`（缺 Lab/分光参考、缺实拍）、相机矩阵正确性 |
 
 ---
 

@@ -7,8 +7,6 @@
 # where the engine can be built natively: Linux with Mesa's lavapipe as the
 # Vulkan device.
 #
-# What this does not do: grade Metal. `engine/tests/parity_metal_vulkan.py` is
-# the Metal-vs-Vulkan grader and needs a Mac (`engine/LINUX_WINDOWS.md` §7).
 # This job grades the portable pipeline against the reference the port claims
 # to implement, which is what the parity bars in `engine/tests/` were measured
 # against on a real GPU.

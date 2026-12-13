@@ -153,14 +153,13 @@ def resource_snapshot(directory: Path) -> dict:
     required = ["spektrafilm_constants.bin", "neutral_print_filters.json", "print_luts.json",
                 "profiles/kodak_portra_400.json", "profiles/kodak_portra_endura.json"]
     require(all(name in files for name in required), "required baked resource files are missing")
-    # Metal/Vulkan kernels are different artifacts; only the shared baked data
-    # identify the resource contract an external backend must use.
+    # Compare baked data independently of compiled Vulkan kernels.
     baked = {name: value for name, value in files.items()
-             if name.split("/")[0] != "vulkan" and Path(name).suffix not in (".spv", ".metallib")}
+             if name.split("/")[0] != "vulkan" and Path(name).suffix != ".spv"}
     return {"directory": str(directory.resolve()), "files": files,
             "tree_sha256": hashlib.sha256(json_bytes(files)).hexdigest(),
             "baked_sha256": hashlib.sha256(json_bytes(baked)).hexdigest(),
-            "baked_scope": "all files except vulkan/ and .spv/.metallib kernels"}
+            "baked_scope": "all files except vulkan/ and .spv kernels"}
 
 
 def read_rgba16(path: Path, width: int, height: int) -> np.ndarray:

@@ -9,11 +9,6 @@
 #   SPEKTRALAB_LIBRAW_SOURCE    LibRaw 0.22.3 source tree (RAW decode)
 # The Vulkan loader is never linked: engine/third_party/volk opens it at run
 # time. glslangValidator compiles the kernels to SPIR-V at build time.
-# The Metal reference engine builds with build.sh. For parity
-# work only, SPEKTRALAB_VULKAN_ON_APPLE=ON builds the Vulkan backend on macOS
-# through MoltenVK: every source then takes the portable (non-Apple) path,
-# selected by SPK_VULKAN_BACKEND, so the Mac can grade Vulkan against Metal on
-# identical input. Off Apple nothing changes.
 # State the language standard instead of inheriting each compiler's default
 # (MSVC defaults to C++14 and rejects C++17+ constructs such as nested
 # namespace definitions in src/io/raw_camera.hpp). Extensions stay on so
@@ -57,13 +52,7 @@ if(SPEKTRALAB_ENABLE_LTO AND CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)
     endif()
 endif()
 
-option(SPEKTRALAB_VULKAN_ON_APPLE "Build the Vulkan backend on macOS (MoltenVK), for parity tests" OFF)
-if(NOT APPLE OR SPEKTRALAB_VULKAN_ON_APPLE)
-    set(SPEKTRALAB_PORTABLE_BACKEND ON)
-    add_compile_definitions(SPK_VULKAN_BACKEND=1)
-else()
-    set(SPEKTRALAB_PORTABLE_BACKEND OFF)
-endif()
+add_compile_definitions(SPK_VULKAN_BACKEND=1)
 
 add_library(spektralab_core STATIC
     src/core/blob.cpp
@@ -109,14 +98,10 @@ add_library(spektralab_pipeline OBJECT
     src/pipeline/scene_latitude.cpp
 )
 set_target_properties(spektralab_pipeline PROPERTIES POSITION_INDEPENDENT_CODE ON)
-if(NOT SPEKTRALAB_PORTABLE_BACKEND)
-    target_sources(spektralab_pipeline PRIVATE
-        src/pipeline/contrast_mask.cpp src/pipeline/overscan.cpp)
-else()
-    target_sources(spektralab_pipeline PRIVATE src/pipeline/contrast_mask.cpp src/pipeline/view_process.cpp src/pipeline/view_resize.cpp
-        src/pipeline/overscan.cpp src/pipeline/imprint_raster.cpp)
-    include(cmake/ImprintFonts.cmake)
-endif()
+target_sources(spektralab_pipeline PRIVATE
+    src/pipeline/contrast_mask.cpp src/pipeline/view_process.cpp src/pipeline/view_resize.cpp
+    src/pipeline/overscan.cpp src/pipeline/imprint_raster.cpp)
+include(cmake/ImprintFonts.cmake)
 target_link_libraries(spektralab_pipeline PRIVATE spektralab_core)
 target_include_directories(spektralab_pipeline PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -165,7 +150,7 @@ endif()
 add_executable(spk_bake_minilab tools/bake_minilab_lut.cpp)
 target_link_libraries(spk_bake_minilab PRIVATE spektralab_core)
 
-if(SPEKTRALAB_PORTABLE_BACKEND)
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     option(SPEKTRALAB_BUILD_NATIVE_RAW "Build LibRaw decode, the image writer and the RAW tools" OFF)
     option(SPEKTRALAB_BUILD_HOST "Build engine/host: spektralab-host (needs SPEKTRALAB_BUILD_NATIVE_RAW)" OFF)
     option(SPEKTRALAB_BUILD_DESKTOP "Build the minimal native Windows RAW viewer (Windows only)" ON)

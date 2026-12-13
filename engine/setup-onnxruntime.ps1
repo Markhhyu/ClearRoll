@@ -14,8 +14,8 @@
 # depends on, and it has to sit in the same directory as onnxruntime.dll.
 # Both files are checked by SHA-256.
 #
-# engine/build-windows-cross.sh runs the .sh twin of this script. Linux and
-# macOS do not load this runtime. SPEKTRALAB_ORT_EP=dml|cuda|cpu|auto selects
+# engine/build-windows-cross.sh runs the .sh twin of this script. Linux
+# does not load this runtime. SPEKTRALAB_ORT_EP=dml|cuda|cpu|auto selects
 # the attempt (auto is the default). A failed DirectML session or first run
 # falls back to CPU.
 [CmdletBinding()]

@@ -1,7 +1,7 @@
 # Building and verifying the Windows installer
 
-The NSIS installer (`ClearRoll-<version>-x64-setup.exe`) cross-builds on macOS.
-CI builds it natively on `windows-latest` (MSVC) and installs it there. The
+The NSIS installer (`ClearRoll-<version>-x64-setup.exe`) builds natively on
+Windows with MSVC in CI. Linux can cross-build it with MinGW-w64. The
 hosted runner does not verify rendering on a real Windows GPU.
 
 New Windows installers do not assign default applications for RAW or TIFF.
@@ -131,19 +131,16 @@ If esbuild stops with
 `remove ...\Temp\esbuild-...: Access is denied` on Windows, point `TEMP` at a workspace
 directory before running; the temporary esbuild binary can still be locked by a scanner.
 
-## One-time setup
+## Linux cross-build setup
 
 ```bash
-brew install rustup makensis mingw-w64 sevenzip     # sevenzip only for checking the result
+# Install rustup, NSIS (makensis) and MinGW-w64 with POSIX threads first.
 rustup default stable                               # if rustup has no toolchain yet
 rustup target add x86_64-pc-windows-gnu
 cd desktop && npm ci
 ```
 
-Homebrew's `rust` formula can be installed alongside, but it has no Windows
-target. `scripts/package.mjs` puts rustup's proxies (`~/.cargo/bin`,
-`/opt/homebrew/opt/rustup/bin`) first on `PATH` and stops if the `rustc` it
-finds is not rustup's.
+The packaging script looks for rustup in `~/.cargo/bin` and checks the Windows target.
 
 ## Build
 
@@ -192,19 +189,18 @@ The first run downloads three things:
 - Tauri's NSIS plugin `nsis_tauri_utils.dll` (hash-checked by Tauri);
 - Node v24.23.0's `win-x64/node.exe` for the bundled CLI, cached in
   `desktop/.cache/` and checked against the SHA-256 that nodejs.org publishes.
-  A cross build cannot ship the Mac's own `node`, which the script used to do
-  implicitly (`build-agent.mjs --target=win32`).
+  Cross builds must stage the Windows Node binary.
 
 ## Toolchain choice: `x86_64-pc-windows-gnu` (MinGW-w64)
 
 This build uses MinGW-w64 rather than cargo-xwin/MSVC, for four reasons:
 
 - **One toolchain.** The engine host (`engine/build-windows-cross.sh`) is
-  already MinGW-built, and Homebrew's `mingw-w64` provides the linker and
+  already MinGW-built, and `mingw-w64` provides the linker and
   `windres` that `tauri-build` needs for the icon and manifest resource.
 - **No Microsoft SDK download or licence step.** cargo-xwin fetches the MSVC
   CRT and the Windows SDK (about 1 GB) and accepts Microsoft's licence on your
-  behalf at build time. The GNU path needs nothing beyond Homebrew and rustup.
+  behalf at build time. The GNU path uses MinGW-w64 and rustup.
 - **No CRT redistributable for the shell or the host.** `spektralab.exe` on
   the GNU toolchain, and `spektralab-host.exe` from either build, import only
   Windows system DLLs: the Universal CRT `api-ms-win-crt-*` sets,
@@ -221,7 +217,7 @@ This build uses MinGW-w64 rather than cargo-xwin/MSVC, for four reasons:
 
 `SPEKTRALAB_WIN_TOOLCHAIN=msvc` selects Tauri's documented cargo-xwin path
 (`--runner cargo-xwin`, needs `cargo install --locked cargo-xwin` and
-`brew install llvm`). It is wired up but was not run for this build.
+`LLVM tools on PATH`). It is wired up but was not run for this build.
 
 ## WebView2
 

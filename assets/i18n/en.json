@@ -1597,7 +1597,7 @@
  "settingsPages.mcpConfiguration": "MCP configuration",
  "settingsPages.negativeCache": "Negative cache",
  "settingsPages.noNewerMatchingWindowsRelease": "No newer matching Windows release",
- "settingsPages.noWindowsX64PackageWasFoundIn": "No Windows x64 package was found in the latest 30 releases. A macOS release is not a Windows update.",
+ "settingsPages.noWindowsX64PackageWasFoundIn": "No Windows x64 package was found in the latest 30 releases.",
  "settingsPages.notConfigured": "Not configured",
  "settingsPages.offByDefaultWhenEnabledLocalTools": "Off by default. When enabled, local tools can read/edit/export through the same engine with an exclusive workspace lock; no network listener is opened.\nThe command wrapper points to this copy of the app without modifying PATH; reinstall it after moving the app.",
  "settingsPages.openReleasePage": "Open release page",

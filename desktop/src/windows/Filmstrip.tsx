@@ -180,7 +180,7 @@ export function Filmstrip() {
             cannot shrink, which would make the strip as wide as the whole roll. */}
         {range.start > 0 && <div style={{ flex: 'none', width: Math.max(0, (offsets[range.start] ?? 0) - CELL_GAP) }} />}
 
-        {frames.length === 0 && <span className="caption">{t('statusEmptyFilmstrip').replace('⌘O', 'Ctrl+O')}</span>}
+        {frames.length === 0 && <span className="caption">{t('statusEmptyFilmstrip')}</span>}
         {frames.length > 0 && shown.length === 0 && <span className="caption">{t('filmstrip.noFramesMatchTheFilmstripFilter')}</span>}
         {visible.map((f) => {
           const active = f.path === selection;

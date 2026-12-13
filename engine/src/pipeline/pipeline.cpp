@@ -4,9 +4,7 @@
 #include "halation_psf.hpp"
 #include "reciprocity.hpp"
 #include "silver_spectra.hpp"
-#if !defined(__APPLE__) || defined(SPK_VULKAN_BACKEND)
 #include "windows_unported.hpp"
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -189,15 +187,11 @@ bool Pipeline::build(const Params& params, std::string& error) {
     const Profile& film = params_.film;
     const Profile& print = params_.print;
 
-#if !defined(__APPLE__) || defined(SPK_VULKAN_BACKEND)
-    // Keep upstream's default path intact while its new effects await a
-    // Windows implementation. Refuse before allocating buffers or rendering
-    // a partial result; never silently drop a requested effect.
+    // Refuse unsupported effects before allocating buffers or rendering a partial result.
     if (const char* unported = windows_unported_error(params_)) {
         error = unported;
         return false;
     }
-#endif
 
     // Configurations this build does not implement. The Python core could
     // return None from a node body and let the dispatcher run the numba
@@ -2702,8 +2696,6 @@ bool Pipeline::grain_spatial_scale(const Image& in, const Image& dens, Image& ou
 // ---------------------------------------------------------------------------
 
 namespace {
-
-
 
 
 

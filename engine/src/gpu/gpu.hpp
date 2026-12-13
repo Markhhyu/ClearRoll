@@ -1,10 +1,6 @@
 // gpu.hpp -- the GPU layer, behind an interface narrow enough to swap.
 //
-// This is the abstraction the MSL-only decision (RFC-014 §6 step 1) was taken
-// *with*: the kernels stay MSL and are not cross-compiled, but nothing above
-// this header names Metal. A Vulkan backend would implement `Gpu` and supply
-// its own SPIR-V for the same kernel names; the pipeline, the node bodies and
-// the C ABI would not change.
+// The pipeline addresses Vulkan kernels by name through this interface.
 //
 // It is deliberately not a general compute abstraction. Five verbs cover every
 // dispatch in the engine, because the render graph is a chain of full-frame
@@ -222,12 +218,7 @@ class Gpu {
 public:
     virtual ~Gpu() = default;
 
-    // `device` is the caller's `MTLDevice` (an `id<MTLDevice>`) or null to
-    // create one. The engine retains what it is given for its lifetime, and
-    // renders into textures that device can draw -- RFC-014 §2.2's whole
-    // point, and the deletion of a 364 MB round trip in each direction.
-    static Gpu* create_metal(void* device, const std::string& metallib_path, std::string& error);
-    // Headless Windows path. The shader directory contains per-kernel SPIR-V.
+    // The shader directory contains the Vulkan kernels compiled to SPIR-V.
     static Gpu* create_vulkan(const std::string& shader_dir, std::string& error);
 
     virtual std::string device_name() const = 0;
@@ -291,39 +282,14 @@ public:
     // Require exclusive ownership and an exact logical/capacity size so a cache
     // cannot retain writable aliases or an oversized scratch allocation.
     // False leaves the buffer unchanged; callers keep their existing copy path.
-    // Metal deliberately uses that default to preserve its file-backed caches.
     virtual bool try_promote_persistent(Buffer*, size_t) { return false; }
 
-    // A persistent allocation whose pages live in a **file** rather than in
-    // the process's ledger (RFC-020 §4.7). Same lifetime as the pair below --
-    // it is one of them, with different memory behind it -- and never pooled,
-    // because a full-frame plane is not a size any node should be handed.
-    //
-    // The point is `phys_footprint`, the number jetsam reads. Measured at the
-    // 102 MP plane size, the same 1.22 GB plane costs **1.362 GB** as an
-    // ordinary shared buffer and **0.137 GB** this way -- ten times less --
-    // while the pages are genuinely resident and the GPU reads them at the
-    // same speed (rfc/probes/, and `files_are_light` in `metal_gpu.cpp` for
-    // where the file goes and what happens to it).
-    //
-    // Falls back to an ordinary persistent allocation if the file cannot be
-    // made, because this is an optimisation and an open that fails for it
-    // would be the optimisation breaking the product. The fallback is visible
-    // rather than silent: `pool_stats().file_backed_bytes` does not grow.
+    // Vulkan uses persistent allocations for these cache planes.
     virtual BufferRef alloc_file_backed(size_t bytes, std::string& error) = 0;
     virtual BufferRef upload_file_backed(const void* data, size_t bytes, std::string& error) = 0;
 
-    // A caller's `id<MTLBuffer>`, wrapped without a copy. Retained while a
-    // handle exists and released -- never pooled -- when the last one drops,
-    // which is the persistent lifetime above with somebody else's memory in
-    // it. Refused if the buffer belongs to another device or holds fewer
-    // than `bytes`.
-    //
-    // For `spk_open_device` only, and only for the length of that call: the
-    // frame goes through `spk_take_rgb` into the engine's own buffer and the
-    // borrow ends when the call returns. Nothing may keep the handle, because
-    // the caller reuses or frees the memory the moment it gets control back.
-    virtual BufferRef borrow(void* mtl_buffer, size_t bytes, std::string& error) = 0;
+    // Reserved for an external buffer. Vulkan rejects this input.
+    virtual BufferRef borrow(void* external_buffer, size_t bytes, std::string& error) = 0;
 
     virtual void* contents(Buffer* b) = 0;
     virtual size_t size_bytes(Buffer* b) const = 0;
@@ -365,8 +331,7 @@ public:
         return true;
     }
 
-    // On shared-memory Metal these remain the existing flush + host copy.
-    // Discrete backends override them with device copies and staged readback.
+    // Discrete devices can use device copies and staged readback.
     // Success means the transfer is complete; callers may immediately release
     // either buffer or use the host destination. Exact same-range copy is a
     // no-op, while partially overlapping ranges in one buffer are refused.
@@ -417,15 +382,8 @@ public:
     // tearing down the device. Idempotent and safe when clean or device-lost.
     virtual void persist_caches() {}
 
-    // A texture over `b`'s memory, RGBA16Unorm, `width` x `height`, rows
-    // `row_stride_px` pixels apart. Zero copy, and returned **+1: the caller
-    // owns it**.
-    //
-    // It is not arena-owned, and that is deliberate rather than an oversight
-    // corrected: a render's result outlives the render, because the frontend
-    // caches it. A Metal texture over a buffer retains that buffer, so
-    // handing over the only reference is also what keeps the pixels alive
-    // exactly as long as someone is looking at them.
+    // The returned RGBA16 handle owns its copy of the pixels. It must
+    // remain valid after the session and the engine have been freed.
     virtual void* texture(Buffer* b, uint32_t width, uint32_t height,
                           uint32_t row_stride_px, std::string& error) = 0;
     virtual void release_texture(void* texture) = 0;
@@ -434,10 +392,7 @@ public:
     static void release_texture_static(void* texture);
     // The row alignment `texture` requires, in pixels of RGBA16.
     virtual uint32_t texture_row_alignment_px() const = 0;
-    // The largest 2D texture side this device will make. 16384 on Apple
-    // silicon today, but it is the device's answer rather than a constant:
-    // the app draws the print and the original on `MTLTexture`s, so a frame
-    // wider than this renders and then cannot be shown.
+    // The preview must fit within the device texture limit.
     virtual uint32_t max_texture_dimension_2d() const = 0;
 
     // --- RFC-020: what the engine holds, and giving it back ---------------
@@ -446,8 +401,7 @@ public:
     //
     // Cheap by construction, because a UI timer reads it: one pass over a
     // couple of dozen handles under `pool_lock_`, summing sizes that were
-    // fixed when each buffer was made. No Metal object is walked, retained or
-    // asked anything, and nothing here can fail.
+    // fixed when each buffer was made. No driver calls are needed.
     virtual PoolStats pool_stats() const = 0;
     // Independent diagnostic windows; zero token means unsupported. Does not
     // reset the frame counter or alter pool eviction. Peaks exclude staging.
@@ -463,7 +417,7 @@ public:
     // Give memory back. Frees every pooled buffer with `refs == 0` -- in
     // descending size order, until the pool's total is at or below
     // `keep_bytes` (`0` means all of them) -- and removes it from the pool,
-    // releasing the Metal buffer with it.
+    // releasing the underlying allocation.
     //
     // **Never** a buffer with `refs > 0`: a live handle is a node mid-render
     // or a buffer `dispatch` is holding for a just-encoded kernel. Callers

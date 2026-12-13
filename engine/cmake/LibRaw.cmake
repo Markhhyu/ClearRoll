@@ -43,7 +43,7 @@ target_compile_definitions(spk_libraw PUBLIC LIBRAW_NODLL)
 # this ON: their compilers ship OpenMP (vcomp / libgomp) and the compiler's
 # bin directory is on PATH, so FindOpenMP's try-run can load the runtime.
 # build-windows-cross.sh turns it OFF only when the cross compiler has no
-# static libgomp.a (Homebrew's MinGW). SPEKTRALAB_CI_NO_OPENMP=1 is the
+# static libgomp.a. SPEKTRALAB_CI_NO_OPENMP=1 is the
 # escape hatch in engine/build-windows.ps1 for a toolchain that cannot see
 # OpenMP at all.
 option(SPEKTRALAB_LIBRAW_OPENMP "Enable bounded parallel LibRaw processing" ON)

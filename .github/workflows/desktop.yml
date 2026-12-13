@@ -15,7 +15,7 @@
 #                         the cross-built host; then installed silently and
 #                         the installed host asked `hello` on a real Windows.
 #   release-windows       explicit workflow_dispatch only, all jobs green:
-#                         a frozen Windows-only pre-release, never a macOS tag.
+#                         a frozen Windows-only pre-release.
 #
 # PRs and branch pushes run path-selected checks without installers. Build
 # test packages by selecting a target on workflow_dispatch. Version tag
@@ -24,8 +24,7 @@
 # CLI/MCP parity also runs on unpackaged changes that exercise the engine.
 #
 # What a hosted runner cannot tell us: anything about a real GPU (no Vulkan
-# driver on the Windows runner, lavapipe on Linux), whole-image parity with
-# Metal (needs a Mac and the Python oracle), or named camera RAWs (the tests
+# driver on the Windows runner, lavapipe on Linux), or named camera RAWs (the tests
 # synthesise Bayer DNG, PNG and TIFF inputs instead).
 # engine/LINUX_WINDOWS.md and engine/PORT_COVERAGE.md say what was verified
 # by hand beyond this.

@@ -4,20 +4,16 @@
 // uploads and readbacks in bounded chunks. `dispatch` records into one
 // command buffer. `flush`, a host readback, a synchronous copy or upload, and
 // pool trim submit that buffer and wait on a fence. A buffer named by the
-// open buffer stays out of the reuse set until that wait, which is the same
-// rule the Metal backend keeps with `pending_`. The default submits every
+// open buffer stays out of the reuse set until that wait. The default submits every
 // dispatch on its own. SPEKTRAFILM_VULKAN_SYNC_DISPATCH=0 opts into batching.
 // On an RTX the film graph already flushes at every node, and holding the
 // submits made the first 2048 px preview bimodal (about 270 ms or about
 // 850 ms) and never faster than the sync path.
 // Native texture export is still a later step.
 //
-// Built everywhere but Apple (Windows and Linux), and on macOS only for parity
-// tests (SPEKTRALAB_VULKAN_ON_APPLE, MoltenVK). The Vulkan loader is not
-// linked: volk (engine/third_party/volk) opens libvulkan.so.1 / vulkan-1.dll
+// The Vulkan loader is not linked: volk (engine/third_party/volk) opens libvulkan.so.1 / vulkan-1.dll
 // at run time, so the binary needs no SDK import library and a machine with
 // no Vulkan driver gets an error message rather than a loader failure.
-#if !defined(__APPLE__) || defined(SPK_VULKAN_BACKEND)
 #include "gpu.hpp"
 #include "file_path.hpp"
 
@@ -190,16 +186,16 @@ constexpr KernelSpec kKernels[] = {
     {"spk_view_pair", 6, kWorkgroup},
     {"spk_view_local_adjust", 4, kWorkgroup},
     {"spk_view_local_linear", 5, kWorkgroup},
-    // RFC-024's contrast mask (ported from the Metal core).
+    // RFC-024's contrast mask.
     {"spk_mask_reduce", 7, kWorkgroup},
     {"spk_mask_epilogue", 8, kWorkgroup},
-    // The print's hue, from the negative (ported from the macOS 2.x line).
+    // The print's hue, from the negative.
     {"spk_negative_hue", 8, kWorkgroup},
-    // The pair-specific minilab print (ported from the macOS 2.x line).
+    // The pair-specific minilab print.
     {"spk_minilab", 13, kWorkgroup},
     {"spk_minilab_image", 13, kWorkgroup, 9},
     {"spk_minilab_image_linear", 13, kWorkgroup, 9},
-    // The taking lens's aberrations (ported from the macOS 2.x line).
+    // The taking lens's aberrations.
     {"spk_lens_tca", 4, kWorkgroup},
     {"spk_lens_loca_share", 4, kWorkgroup},
     {"spk_lens_loca_mix", 5, kWorkgroup},
@@ -211,7 +207,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_pyr_down_h", 3, kWorkgroup},
     {"spk_pyr_down_v", 3, kWorkgroup},
     {"spk_pyr_up_acc", 5, kWorkgroup},
-    // The Decode curve (ported from the macOS 2.x line).
+    // The Decode curve.
     {"spk_scene_curve", 5, kWorkgroup},
     // P2-1: fused pointwise kernels.
     {"spk_upsample_expose", 6, kWorkgroup},
@@ -427,13 +423,6 @@ public:
                     "with Vulkan support, or Mesa's lavapipe for a CPU fallback";
             return false;
         }
-#if defined(__APPLE__)
-        // MoltenVK (macOS parity builds only, SPEKTRALAB_VULKAN_ON_APPLE):
-        // it compiles MSL with fast math unless told otherwise, and fast math
-        // is what RFC-014 trap 1 forbids -- the Metal engine refuses it too.
-        // Set before the instance exists; a caller's explicit value wins.
-        setenv("MVK_CONFIG_FAST_MATH_ENABLED", "0", 0);
-#endif
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.pApplicationName = "ClearRoll headless";
@@ -452,7 +441,7 @@ public:
         VkInstanceCreateInfo create{};
         create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         create.pApplicationInfo = &app;
-        // A portability driver (MoltenVK) is enumerated only when the instance
+        // A portability driver is enumerated only when the instance
         // asks for it. Requested only when the loader offers the extension,
         // so Windows and Linux drivers see the same instance as before.
         std::vector<const char*> instance_extensions;
@@ -608,7 +597,7 @@ public:
         device_create.queueCreateInfoCount = queue_count;
         device_create.pQueueCreateInfos = queues.data();
         // The Vulkan spec requires a device that exposes
-        // VK_KHR_portability_subset (MoltenVK) to have it enabled.
+        // VK_KHR_portability_subset to have it enabled.
         const char* portability_subset = "VK_KHR_portability_subset";
         {
             uint32_t n_ext = 0;
@@ -952,8 +941,7 @@ public:
         b->persistent = true;
         return true;
     }
-    // File-backed host pages are a Metal-specific optimisation. This first
-    // Vulkan path preserves ownership with ordinary persistent buffers.
+    // Use persistent buffers for cache planes on Vulkan.
     BufferRef alloc_file_backed(size_t bytes, std::string& error) override {
         return alloc_persistent(bytes, error);
     }
@@ -1249,8 +1237,7 @@ public:
             return nullptr;
         }
         // A headless result is a separate CPU-owned RGBA16 copy. It remains
-        // valid after the engine and VkDevice are destroyed, just as a Metal
-        // texture keeps its own result alive after the render's buffers go.
+        // valid after the engine and VkDevice are destroyed.
         void* pixels = std::malloc(buffer->bytes);
         if (!pixels) { error = "cannot allocate Vulkan result pixels"; return nullptr; }
         if (!read(buffer, 0, pixels, buffer->bytes, error)) {
@@ -2804,4 +2791,3 @@ Gpu* Gpu::create_vulkan(const std::string& shader_dir, std::string& error) {
 void Gpu::release_texture_static(void* pixels) { std::free(pixels); }
 
 }  // namespace spk::gpu
-#endif  // !__APPLE__

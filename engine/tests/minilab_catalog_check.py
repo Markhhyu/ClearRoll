@@ -3,11 +3,8 @@
 
     python3 engine/tests/minilab_catalog_check.py [RESOURCES_DIR]
 
-Default is `engine/resources` beside this file. Point it at a built app's
-`EngineResources` (or `Resources/engine`) to prove what shipped:
-
-    python3 engine/tests/minilab_catalog_check.py \
-        app/SpektraLab/build/engine-macosx/EngineResources
+Default is the source resource directory. To check the CMake output, pass
+build/linux/engine/resources or the corresponding Windows directory.
 
 It re-derives, from the files themselves, exactly what
 `engine/src/core/minilab.cpp` checks at run time: the catalog shape, the table

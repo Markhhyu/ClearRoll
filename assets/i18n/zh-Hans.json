@@ -1597,7 +1597,7 @@
  "settingsPages.mcpConfiguration": "MCP 配置",
  "settingsPages.negativeCache": "负片缓存",
  "settingsPages.noNewerMatchingWindowsRelease": "没有更新的匹配 Windows 版本",
- "settingsPages.noWindowsX64PackageWasFoundIn": "最近 30 个发布中未找到 Windows x64 包。macOS 的发布不代表 Windows 有更新。",
+ "settingsPages.noWindowsX64PackageWasFoundIn": "最近 30 个发布中未找到 Windows x64 包。",
  "settingsPages.notConfigured": "未配置",
  "settingsPages.offByDefaultWhenEnabledLocalTools": "默认关闭。开启后，本地工具可通过同一引擎读取/编辑/导出（共用独占工作区锁），不会打开网络监听。\n安装命令不修改 PATH，移动应用位置后请重新安装命令。",
  "settingsPages.openReleasePage": "打开发布页面",
