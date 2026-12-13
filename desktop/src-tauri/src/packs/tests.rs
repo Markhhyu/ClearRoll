@@ -268,6 +268,26 @@ fn lists_export_presets_with_the_same_envelope_as_edit_presets() {
 }
 
 #[test]
+fn invalid_dimensions_report_readable_matrix_and_preview_sizes() {
+    use super::pack_validate::validate_payload;
+
+    for (field, shape) in [
+        ("log_sensitivity", "81 × 3"),
+        ("channel_density", "81 × 3"),
+        ("density_curves", "log_exposure × 3"),
+        ("density_curves_layers", "log_exposure × 3 × 3"),
+    ] {
+        let mut profile: Value = serde_json::from_slice(&valid_profile("test_stock")).unwrap();
+        profile["data"][field] = json!([]);
+        let bytes = serde_json::to_vec(&profile).unwrap();
+        let error = validate_payload("profile", "files/test_stock.json", &bytes).unwrap_err();
+        assert!(error.contains(field) && error.contains(shape), "{error}");
+    }
+    let error = validate_payload("border", "files/preview.png", &[]).unwrap_err();
+    assert!(error.contains("1024 × 1024"), "{error}");
+}
+
+#[test]
 fn rejects_malformed_optional_profile_data() {
     let root = temp_root("invalid-model");
     let mut profile: Value = serde_json::from_slice(&valid_profile("test_stock")).unwrap();

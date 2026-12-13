@@ -274,7 +274,7 @@ fn validate_profile(value: &Value, stem: &str) -> Result<(), String> {
         return Err("data.wavelengths must be 380 through 780 nm at 5 nm intervals".into());
     }
     for field in ["log_sensitivity", "channel_density"] {
-        if !matrix(&data[field], 81, 3) { return Err(format!("data.{field} must be 81 脳 3")); }
+        if !matrix(&data[field], 81, 3) { return Err(format!("data.{field} must be 81 × 3")); }
     }
     if !numeric_array(&data["base_density"], 81) { return Err("data.base_density must have 81 values".into()); }
     if data.get("midscale_neutral_density").is_some_and(|v| !numeric_array(v, 81)) {
@@ -283,11 +283,11 @@ fn validate_profile(value: &Value, stem: &str) -> Result<(), String> {
     let axis = data["log_exposure"].as_array().filter(|a| a.len() >= 2 && a.iter().all(Value::is_number)
         && a.windows(2).all(|p| p[0].as_f64() < p[1].as_f64()))
         .ok_or("data.log_exposure must be an increasing numeric array")?;
-    if !matrix(&data["density_curves"], axis.len(), 3) { return Err("data.density_curves must match log_exposure 脳 3".into()); }
+    if !matrix(&data["density_curves"], axis.len(), 3) { return Err("data.density_curves must match log_exposure × 3".into()); }
     if data.get("density_curves_layers").is_some_and(|v| {
         !v.as_array().is_some_and(|layers| layers.len() == axis.len() && layers.iter().all(|layer| matrix(layer, 3, 3)))
     }) {
-        return Err("data.density_curves_layers must match log_exposure 脳 3 脳 3".into());
+        return Err("data.density_curves_layers must match log_exposure × 3 × 3".into());
     }
     if let Some(grain) = info.get("grain_structure") {
         if !grain.is_object() { return Err("info.grain_structure must be an object".into()); }
@@ -539,7 +539,7 @@ pub(super) fn validate_payload(kind: &str, path: &str, bytes: &[u8]) -> Result<(
                 (1..=1024).contains(&u32::from_be_bytes(dim.try_into().unwrap()))
             }))
         {
-            return Err("preview.png must have PNG dimensions at most 1024 脳 1024".into());
+            return Err("preview.png must have PNG dimensions at most 1024 × 1024".into());
         }
         return Ok(());
     }
