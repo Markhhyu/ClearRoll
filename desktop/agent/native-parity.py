@@ -212,6 +212,37 @@ def run(exe, reference, host, resources, node, raw=None):
             assert rendered[0] == rendered[1], (name, rendered)
             return rendered[0]
 
+        def check_masks(saved_path, both):
+            original = saved_path.read_bytes()
+            fixture = json.loads(original)
+            fixture["processVersion"] = 2
+            fixture["params"].update(grainActive=False, halationActive=False, glareActive=False)
+            # Old documents can omit coordinates. Unknown optical shapes must
+            # not replace a valid shape, send unbounded EV or affect a save.
+            shape = {"kind": "radial", "id": "center", "radius": 0.4,
+                     "components": [{"kind": "radial", "op": "subtract", "radius": 0.1}]}
+            local = {"local": [{**shape, "exposure": 1}]}
+            optical = {"dodgeBurn": [{"kind": "future", "ev": 1}, {**shape, "ev": 8}]}
+            checksums, previews = [], []
+            for label, fields in (("off", {}), ("local", local), ("optical", optical),
+                                  ("both", {**local, **optical})):
+                fixture["adjustments"] = {"enabled": True, **fields}
+                save_json(saved_path, fixture)
+                before = saved_path.read_bytes()
+                args = {"path": str(image), "long_edge": 64}
+                replies = both("tools/call", {"name": "analyze_image", "arguments": args})
+                assert all(not r["result"]["isError"] for r in replies), replies
+                stats = [json.loads(r["result"]["content"][0]["text"])["analytics"] for r in replies]
+                equal_fields(*stats, at=f"masks/{label}")
+                checksums.append(stats[0]["checksum"])
+                previews.append(compare_preview(image, f"masks-{label}"))
+                assert saved_path.read_bytes() == before
+            assert len(set(checksums)) == len(set(previews)) == 4, (checksums, previews)
+            cli(native, "edit", str(image), "--patch", json.dumps({"adjustments": {"exposure": 0.25}}))
+            assert json.loads(saved_path.read_bytes())["adjustments"]["dodgeBurn"] == optical["dodgeBurn"]
+            saved_path.write_bytes(original)
+            print("Mask checksums (off, local, optical, both):", checksums, flush=True)
+
         def check_retouch(saved_path, both):
             # The donor crosses the blue discontinuity in the synthetic ramp,
             # so even a gradient-domain heal has a measurable effect.
@@ -299,6 +330,7 @@ def run(exe, reference, host, resources, node, raw=None):
                 finally:
                     sidecar_service.stop()
                 raw_sidecar = saved_path.read_bytes()
+                check_masks(saved_path, both)
                 check_retouch(saved_path, both)
                 a, b = both("tools/call", {"name": "get_edit", "arguments": {"path": str(image)}})
                 assert not a["result"]["isError"] and not b["result"]["isError"], (a, b)

@@ -100,6 +100,7 @@ pub(super) fn host_adjustments(out: &mut Value) {
     if let Some(layers) = out
         .as_object_mut()
         .and_then(|a| a.shift_remove("dodgeBurn"))
+        .map(|raw| super::local_recipe::optical_for_host(&raw))
         && layers.as_array().is_some_and(|items| {
             items
                 .iter()
@@ -341,8 +342,30 @@ pub(super) fn encode(p: &Value, hello: &Value, film: &Value, paper: &Value, blue
 }
 
 #[cfg(test)]
-mod calibration_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn optical_wire_uses_desktop_geometry_defaults_limits_and_visibility() {
+        let mut layers = vec![json!({"kind":"future","ev":1})];
+        layers.push(json!({"kind":"brush","id":"paint","ev":6,"opacity":0.25,
+            "strokes":[{"points":[[-1,2]]}],"components":[{"op":"subtract","kind":"radial"}]}));
+        layers.extend((0..18).map(|i| json!({"kind":"radial","id":format!("r-{i}"),"ev":-2})));
+        let mut grade = json!({"dodgeBurn":layers});
+        host_adjustments(&mut grade);
+        let optical = grade["opticalDodgeBurn"].as_array().unwrap();
+        assert_eq!(optical.len(), 16);
+        let first = &optical[0];
+        assert_eq!(first["id"], "paint");
+        assert_eq!(first["ev"], 4.0);
+        assert_eq!(first["radius"], 0.3);
+        assert_eq!(first["strokes"][0]["points"], json!([[0.0, 1.0]]));
+        assert_eq!(first["components"][0]["radius"], 0.3);
+        assert!(first.get("opacity").is_none() && first.get("exposure").is_none());
+        let mut inactive = json!({"dodgeBurn":[{"kind":"future","ev":1},{"kind":"radial","ev":-2,"enabled":false}]});
+        host_adjustments(&mut inactive);
+        assert!(inactive.get("opticalDodgeBurn").is_none());
+    }
 
     #[test]
     fn optional_decode_settings_survive_native_recipe_and_use_host_keys() {

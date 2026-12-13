@@ -5,7 +5,7 @@ import { captureExportFrames, exportFrame, type FrameToExport } from '../src/exp
 import { decodeRecipes, type ExportRecipe } from '../src/export/recipes';
 import { catalogForRecipe, prepareSessionForRecipe } from '../src/export/recipePrep';
 import { installPackPort, packPort, type PackStock } from '../src/ports/packs';
-import { curveTables, syncParametric } from '../src/shared/adjustments';
+import { curveTables, syncParametric, wireAdjustments } from '../src/shared/adjustments';
 import { gateFramed, edgeEffective } from '../src/shared/filmEdge';
 import { fitted } from '../src/shared/geometry';
 import { analyzePixels, diffPixels, type ImageAnalytics, type PixelBufferLike } from '../src/shared/imageStats';
@@ -222,7 +222,7 @@ export class Workspace {
       process_version,
       params,
       profile_roots,
-      adjustments: this.frame.adjustments,
+      adjustments: wireAdjustments(this.frame.adjustments),
       ...(noFilm ? { no_film: true } : {}),
       geometry: filmOnly ? this.frame.filmGeometry : this.frame.geometry,
       source_geometry: filmOnly ? this.frame.filmSourceGeometry : this.frame.sourceGeometry,
@@ -246,7 +246,7 @@ export class Workspace {
       process_version,
       params,
       profile_roots,
-      adjustments: frame.adjustments,
+      adjustments: wireAdjustments(frame.adjustments),
       ...(noFilm ? { no_film: true } : {}),
       geometry: frame.geometry,
       source_geometry: frame.sourceGeometry,
@@ -388,7 +388,7 @@ export class Workspace {
       pair: frame.pair,
       params,
       profile_roots,
-      adjustments: frame.adjustments,
+      adjustments: wireAdjustments(frame.adjustments),
       ...(noFilm ? { no_film: true } : {}),
       geometry: frame.geometry,
       source_geometry: frame.sourceGeometry,

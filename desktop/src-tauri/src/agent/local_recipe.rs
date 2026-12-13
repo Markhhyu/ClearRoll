@@ -73,7 +73,12 @@ fn set_shape_coordinates(out: &mut Value, raw: &Value) {
         ("cx", 0.5),
         ("cy", 0.5),
     ] {
-        out[key] = json!(number(&raw[key], default).clamp(-1.0, 2.0));
+        // Preserve exact integer endpoints on already valid recipes.
+        out[key] = match raw[key].as_f64() {
+            Some(n) if (-1.0..=2.0).contains(&n) => raw[key].clone(),
+            Some(n) => json!(n.clamp(-1.0, 2.0)),
+            None => json!(default),
+        };
     }
 }
 
@@ -115,6 +120,17 @@ fn components(raw: &[Value]) -> Vec<Value> {
 }
 
 pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
+    decode_layers(raw, next, false)
+}
+
+// Normalize only the render copy. The stored optical list may include
+// fields or mask kinds from a newer writer that an unrelated edit must keep.
+pub(super) fn optical_for_host(raw: &Value) -> Value {
+    decode_layers(raw, &mut 1, true)
+}
+
+fn decode_layers(raw: &Value, next: &mut u64, optical: bool) -> Value {
+    let prefix = if optical { "dodge-" } else { "local-" };
     let mut layers = Vec::new();
     for sidecar in raw.as_array().into_iter().flatten() {
         let Some(kind) = kind(&sidecar["kind"]) else {
@@ -125,11 +141,11 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| {
-                let id = format!("local-{next}");
+                let id = format!("{prefix}{next}");
                 *next = next.saturating_add(1);
                 id
             });
-        *next = next.saturating_add(1); // createLocalAdjustment also advances the identifier.
+        *next = next.saturating_add(1); // The desktop layer constructors also advance the identifier.
         let mut layer = json!({"id": id, "kind": kind, "invert": sidecar["invert"] == true});
         if let Some(name) = sidecar["name"]
             .as_str()
@@ -162,24 +178,7 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
         };
         layer["radius"] = json!(number(&sidecar["radius"], 0.5).clamp(min, max));
         layer["feather"] = json!(number(&sidecar["feather"], 0.35).clamp(0.0, 2.0));
-        layer["exposure"] = json!(number(&sidecar["exposure"], 0.0).clamp(-4.0, 4.0));
-        for key in [
-            "contrast",
-            "saturation",
-            "temperature",
-            "tint",
-            "highlights",
-            "shadows",
-        ] {
-            layer[key] = json!(number(&sidecar[key], 0.0).clamp(-100.0, 100.0));
-        }
         for (key, min, max) in [("radiusY", 0.02, 2.0), ("angle", -180.0, 180.0)] {
-            set_optional_range(&mut layer, sidecar, key, min, max);
-        }
-        for &(key, min, max) in LOCAL_OPTIONS {
-            if kind != "subject" && matches!(key, "brushRadius" | "brushFeather") {
-                continue;
-            }
             set_optional_range(&mut layer, sidecar, key, min, max);
         }
         if kind == "brush"
@@ -187,8 +186,10 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
         {
             layer["strokes"] = json!(brush(&sidecar["strokes"]));
         }
-        if matches!(kind, "brush" | "subject") && sidecar["brushErase"] == true {
-            layer["brushErase"] = json!(true);
+        if optical {
+            layer["ev"] = json!(number(&sidecar["ev"], 0.0).clamp(-4.0, 4.0));
+        } else {
+            set_local_grade(&mut layer, sidecar, kind);
         }
         layers.push(layer);
         if layers.len() == 16 {
@@ -196,9 +197,7 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
         }
     }
     for layer in &layers {
-        if let Some(suffix) = layer["id"]
-            .as_str()
-            .and_then(|id| id.strip_prefix("local-"))
+        if let Some(suffix) = layer["id"].as_str().and_then(|id| id.strip_prefix(prefix))
             && suffix.bytes().all(|b| b.is_ascii_digit())
             && let Ok(id) = suffix.parse::<u64>()
         {
@@ -206,6 +205,29 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
         }
     }
     json!(layers)
+}
+
+fn set_local_grade(layer: &mut Value, sidecar: &Value, kind: &str) {
+    layer["exposure"] = json!(number(&sidecar["exposure"], 0.0).clamp(-4.0, 4.0));
+    for key in [
+        "contrast",
+        "saturation",
+        "temperature",
+        "tint",
+        "highlights",
+        "shadows",
+    ] {
+        layer[key] = json!(number(&sidecar[key], 0.0).clamp(-100.0, 100.0));
+    }
+    for &(key, min, max) in LOCAL_OPTIONS {
+        if kind != "subject" && matches!(key, "brushRadius" | "brushFeather") {
+            continue;
+        }
+        set_optional_range(layer, sidecar, key, min, max);
+    }
+    if matches!(kind, "brush" | "subject") && sidecar["brushErase"] == true {
+        layer["brushErase"] = json!(true);
+    }
 }
 
 #[cfg(test)]
