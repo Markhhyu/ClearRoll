@@ -31,6 +31,25 @@
 | 4 | 512×342 | 166 / 165 | 2.269 / 2.264 | 0.000645 | 0.005014 |
 | 5 | 512×342 | 6286 / 6278 | 3.500 / 3.506 | 0.000707 | 0.007445 |
 
+## 逐通道增益验证（2026-12-13）
+
+灰阶的三个通道相等，交换红蓝后仍能通过原有检查。`--rgb` 把 512×128 的 SDR 底图固定在线性 0.5 灰，所有颜色变化都来自增益图。两端各放一块中性灰，中间六块遍历 0.5、1、2 的所有 RGB 排列。六块的峰值和超白像素数相同，能单独检验增益落在哪个通道。
+
+每块取中央 16×32 区域，按通道分别取中位数。SDR 三通道与 0.5 的绝对差均须在 0.02 以内。窗口和 libultrahdr 解码值各自与目标比较，窗口再与解码值比较。三组比较都使用 2% 相对容差加 0.01 绝对容差，以同帧 CSS 白为 1。
+
+| 目标 RGB | 窗口 RGB | libultrahdr RGB |
+|---|---|---|
+| 0.5 / 0.5 / 0.5 | 0.5000 / 0.5007 / 0.5005 | 0.4998 / 0.4998 / 0.4998 |
+| 0.5 / 1 / 2 | 0.4995 / 1.0024 / 1.9990 | 0.4998 / 1.0000 / 1.9990 |
+| 0.5 / 2 / 1 | 0.5000 / 2.0000 / 1.0005 | 0.4998 / 1.9990 / 1.0000 |
+| 1 / 0.5 / 2 | 1.0015 / 0.5005 / 2.0010 | 1.0000 / 0.4998 / 1.9990 |
+| 1 / 2 / 0.5 | 1.0000 / 2.0000 / 0.5002 | 1.0000 / 1.9990 / 0.4998 |
+| 2 / 0.5 / 1 | 1.9990 / 0.5005 / 1.0010 | 1.9990 / 0.4998 / 1.0000 |
+| 2 / 1 / 0.5 | 2.0000 / 1.0015 / 0.5000 | 1.9990 / 1.0000 / 0.4998 |
+| 2 / 2 / 2 | 1.9971 / 2.0000 / 1.9990 | 1.9990 / 1.9990 / 1.9990 |
+
+两轮读回一致。双 SDR 对照最大差为 0，底图八块均为 0.5032 / 0.5027 / 0.5024。窗口与解码器各有 57,344 个超白像素，八块中心的逐通道最大绝对差为 0.001955 / 0.002445 / 0.001954。把窗口读回的红蓝通道对调后，峰值和计数都不变，逐通道检查会失败。结果仅覆盖这台机器的独立 WebView2 窗口和这组色块。
+
 ## 在 Windows x64 复跑
 
 打开 Windows HDR，在要验证的主屏上留出至少 1024×544 物理像素的空间。实测使用单屏。准备 Rust、WebView2、Python 3.12、NumPy、Pillow，以及[实验宿主与编解码器](2026-12-12-wp-3j-hdr-map-scale.md#复跑)。从仓库根目录执行。探针在独立目录构建，不随应用打包。GNU 工具链下将本次构建的 x64 加载器放到探针旁边。
@@ -44,7 +63,8 @@ $loader = Get-ChildItem "$target/debug/build" -Recurse -File -Filter WebView2Loa
     Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
 if ($loader) { Copy-Item -LiteralPath $loader.FullName -Destination "$target/debug/" }
 python -B scripts/hdr_display.py --display $exe --uhdr $uhdr
+python -B scripts/hdr_display.py --display $exe --uhdr $uhdr --rgb
 python -B scripts/hdr_display.py --display $exe --uhdr $uhdr --host $hostExe --probe $probeExe --resources $resources --raw $photo
 ```
 
-灰阶命令会短暂显示两个测试窗口，检查 `control_max` 及 `sdr_steps`、`hdr_steps`。实拍每次显示一个窗口，原片复制到临时目录并校验哈希。只打印数字，不保存窗口截图。对含明显高光的样本，检查 `sdr.above_white` 为零、`displayed.above_white` 大于零，并将 `displayed.peak` 与 `decoded.peak` 对照。若灰阶未通过，先检查当前屏幕的 HDR 状态、参考白设置、WebView2 和可用显示余量。面板亮度需用仪器单独测量。
+单独使用 `--rgb` 检查 `sdr_rgb`、`hdr_rgb`、`decoded_rgb` 和 `center_max_abs_rgb`。该选项与 RAW 模式互斥。两种合成图命令都会短暂显示两个测试窗口。灰阶模式检查 `control_max` 及 `sdr_steps`、`hdr_steps`。实拍每次显示一个窗口，原片复制到临时目录并校验哈希。只打印数字，不保存窗口截图。对含明显高光的样本，检查 `sdr.above_white` 为零、`displayed.above_white` 大于零，并将 `displayed.peak` 与 `decoded.peak` 对照。若灰阶未通过，先检查当前屏幕的 HDR 状态、参考白设置、WebView2 和可用显示余量。面板亮度需用仪器单独测量。
