@@ -80,6 +80,17 @@ void verify_color_difference() {
             "tied differences must identify the first matching patch");
 }
 
+void expect_rejection(gpu::Gpu& gpu, const Printer& p, const Colour& colour,
+                      const Json& bad, const std::string& expected) {
+    try {
+        compare(gpu, p, colour, bad);
+    } catch (const std::runtime_error& e) {
+        if (e.what() == expected) return;
+        throw;
+    }
+    throw std::runtime_error("accepted invalid input: " + expected);
+}
+
 void verify_pairs(gpu::Gpu& gpu, const Printer& p, const Colour& colour, Json input) {
     auto check = [&](double gray, double skin) {
         const auto report = compare(gpu, p, colour, input);
@@ -99,13 +110,7 @@ void verify_pairs(gpu::Gpu& gpu, const Printer& p, const Colour& colour, Json in
     check(7, 13);
 
     auto reject = [&](const Json& bad, const std::string& expected) {
-        try {
-            compare(gpu, p, colour, bad);
-        } catch (const std::runtime_error& e) {
-            if (e.what() == expected) return;
-            throw;
-        }
-        throw std::runtime_error("accepted invalid input: " + expected);
+        expect_rejection(gpu, p, colour, bad, expected);
     };
     Json bad = input;
     bad.set("base", array({.8, 0, .6}));
@@ -148,7 +153,7 @@ SpectralConstants observer(const Profile& film, const Vec& light, const Colour& 
     return sensor;
 }
 
-Json exposure_chart(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const Blob& blob) {
+Batch chart_dyes(const Printer& p, const Colour& colour, const Blob& blob) {
     // ColorChecker Classic sRGB codes from CHECKER in ../parity_metal_vulkan.py.
     // Two skin patches followed by six neutrals. Scale light, not encoded RGB.
     constexpr Triple codes[] = {
@@ -170,12 +175,72 @@ Json exposure_chart(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const
     Batch truth{{0, 0, 0}}; // Unexposed border, separate from the darkest patch.
     for (size_t i = 0; i < cmy.size(); i += 3)
         truth.push_back({cmy[i], cmy[i+1], cmy[i+2]});
+    return truth;
+}
 
+Json exposure_chart(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const Blob& blob) {
+    const auto truth = chart_dyes(p, colour, blob);
+    std::string err;
     Vec light;
     require(standard_illuminant(colour, blob, "D65", light, err), err);
-    const auto sensor = observer(film, light, colour);
+    const auto sensor = observer(p.params.film, light, colour);
     const auto raw = expose(gpu, sensor, truth);
     return fixture(p, colour, sensor, raw, print_xyz(gpu, p, truth), true);
+}
+
+void verify_spectral_drift(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const Blob& blob,
+                           const Vec& bright_light, const SpectralConstants& bright_sensor) {
+    const auto& film = p.params.film;
+    const auto truth = chart_dyes(p, colour, blob);
+    const auto reference = print_xyz(gpu, p, truth);
+    Vec dim_light;
+    std::string err;
+    require(standard_illuminant(colour, blob, "D50", dim_light, err), err);
+    Vec residual = bright_light, close = bright_light;
+    for (size_t w = 0; w < kNumWavelengths; ++w) {
+        close[w] -= .875 * dim_light[w];
+        dim_light[w] *= .5;
+        residual[w] -= dim_light[w];
+        require(residual[w] >= 0, "negative difference spectrum");
+    }
+
+    // Subtract two independent exposures before normalising by the border.
+    const auto bright = expose(gpu, bright_sensor, truth);
+    const auto dim = expose(gpu, observer(film, dim_light, colour), truth);
+    Batch difference(truth.size()), control(truth.size());
+    for (int c = 0; c < 3; ++c) {
+        // Gain-only dimming gives exactly the same three dim border readings.
+        const double gain = dim.front()[c] / bright.front()[c];
+        require(gain > 0 && gain < 1, "invalid dim border");
+        for (size_t i = 0; i < truth.size(); ++i) {
+            difference[i][c] = bright[i][c] - dim[i][c];
+            control[i][c] = bright[i][c] * (1 - gain);
+            require(difference[i][c] > 0, "non-positive difference signal");
+        }
+    }
+
+    auto print_error = [&](const SpectralConstants& sensor, const Batch& raw) {
+        const auto report = compare(gpu, p, colour, fixture(p, colour, sensor, raw, reference, true));
+        double worst = 0;
+        for (auto key : {"gray_axis_peak_255", "gray_level_peak_255", "skin_channel_peak_255"}) {
+            const double error = report.at(key).as_double(-1);
+            require(std::isfinite(error) && error >= 0, "invalid print error");
+            worst = std::max(worst, error);
+        }
+        return worst;
+    };
+    const double gain_only = print_error(bright_sensor, control);
+    const double ignored = print_error(bright_sensor, difference);
+    const double calibrated = print_error(observer(film, residual, colour), difference);
+    std::cout << "  spectral_drift gain_only_255=" << gain_only << " ignored_255=" << ignored
+              << " calibrated_255=" << calibrated << '\n';
+    require(gain_only < .01 && ignored > 1 && calibrated < .01, "spectral drift regression");
+
+    // At 87.5% D50 some bands exceed D65. Keep valid patches to isolate
+    // the signed response table, which the non-negative model must reject.
+    const auto invalid = observer(film, close, colour);
+    expect_rejection(gpu, p, colour, fixture(p, colour, invalid, difference, reference, true),
+                     "invalid response");
 }
 
 void stress(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const Blob& blob,
@@ -241,6 +306,7 @@ void synthetic(gpu::Gpu& gpu, const Printer& p, const Colour& colour, const Blob
     require(naive_xyz > 1e-2 && dye < 1e-4 && xyz < 1e-4, "round trip failed");
     verify_pairs(gpu, p, colour, pairs);
     stress(gpu, p, colour, blob, sensor, raw, reference);
+    verify_spectral_drift(gpu, p, colour, blob, light, sensor);
 }
 } // namespace
 
