@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import pkg from '../package.json';
 import { newSidecar } from '../src/shared/sidecar';
 import { StockCatalog } from '../src/shared/stocks';
-import { createDodgeBurnLayer, createLocalAdjustment, DODGE_BURN_MAX_LAYERS } from '../src/shared/localAdjust';
+import { createDodgeBurnLayer, createLocalAdjustment, createMaskComponent, DODGE_BURN_MAX_LAYERS } from '../src/shared/localAdjust';
 import { parse } from './cli';
 import { Refused, document, fields, merge, validate } from './schema';
 import { checkTool, mcp, tools } from './tools';
@@ -188,6 +188,29 @@ describe('Agent edit contract', () => {
     const patch = (clarity: unknown) => ({ adjustments: { local: [{ ...layer, clarity }] } });
     for (const amount of [-100, 0, 100]) expect(validate(patch(amount), catalog)).toContain('adjustments.local');
     for (const bad of [-101, 101, null]) expect(() => validate(patch(bad), catalog)).toThrow(Refused);
+  });
+
+  it('validates local ranges, refined subjects and fine brush strokes on both mask arrays', () => {
+    const stroke = { points: [[0, 1]], radius: 0.0005, feather: 0.01, erase: true };
+    const shape = { ...createMaskComponent('brush', 'subtract'), strokes: [stroke] };
+    const local = {
+      ...createLocalAdjustment('subject'), opacity: 0.5, grayscale: 20, colorHue: 345, colorTolerance: 20,
+      colorSaturation: 0.7, lumaLow: -0.5, lumaHigh: 1.5, lumaFeather: 0.1, brushRadius: 0.0005,
+      brushFeather: 0.05, brushErase: true, strokes: [stroke], angle: 45, enabled: false, name: 'Sky',
+    };
+    const print = { ...createDodgeBurnLayer('brush'), radius: 0.0005, strokes: [stroke], ev: 1 };
+    for (const [key, layer] of Object.entries({ local, dodgeBurn: print })) {
+      const patch = (components: unknown) => ({ adjustments: { [key]: [{ ...layer, components }] } });
+      expect(validate(patch([shape, createMaskComponent('linear', 'union')]), catalog)).toHaveLength(1);
+      for (const bad of [
+        [shape, shape, shape, shape, shape], [{ ...shape, op: 'xor' }], [{ ...shape, components: [] }],
+        [{ ...shape, strokes: [{ ...stroke, points: [[0, 2]] }] }], [{ ...shape, ev: 1 }],
+        [{ ...shape, strokes: [{ ...stroke, points: [[1]] }] }], [{ ...shape, strokes: [{ ...stroke, erase: 1 }] }],
+      ]) expect(() => validate(patch(bad), catalog)).toThrow(Refused);
+    }
+    for (const bad of [{ opacity: 2 }, { colorHue: 361 }, { lumaFeather: 1 }, { brushRadius: 0 }, { ev: 1 }]) {
+      expect(() => validate({ adjustments: { local: [{ ...local, ...bad }] } }, catalog)).toThrow(Refused);
+    }
   });
 
   it('validates print-side dodge/burn layers instead of clamping them', () => {

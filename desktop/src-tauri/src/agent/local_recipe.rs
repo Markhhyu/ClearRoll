@@ -1,6 +1,21 @@
 use super::{CONTRACT, recipe::javascript_number};
 use serde_json::{Value, json};
 
+// Strict patch validation and tolerant recipe decoding share these limits.
+pub(super) const LOCAL_OPTIONS: &[(&str, f64, f64)] = &[
+    ("opacity", 0.0, 1.0),
+    ("grayscale", 0.0, 100.0),
+    ("clarity", -100.0, 100.0),
+    ("lumaLow", -0.5, 1.5),
+    ("lumaHigh", -0.5, 1.5),
+    ("lumaFeather", 0.0, 0.5),
+    ("colorHue", 0.0, 360.0),
+    ("colorTolerance", 0.0, 180.0),
+    ("colorSaturation", 0.0, 1.0),
+    ("brushRadius", 0.0005, 0.3),
+    ("brushFeather", 0.05, 1.0),
+];
+
 fn number(value: &Value, fallback: f64) -> f64 {
     value.as_f64().unwrap_or(fallback)
 }
@@ -158,19 +173,13 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
         ] {
             layer[key] = json!(number(&sidecar[key], 0.0).clamp(-100.0, 100.0));
         }
-        for (key, min, max) in [
-            ("radiusY", 0.02, 2.0),
-            ("angle", -180.0, 180.0),
-            ("opacity", 0.0, 1.0),
-            ("grayscale", 0.0, 100.0),
-            ("clarity", -100.0, 100.0),
-            ("lumaLow", -0.5, 1.5),
-            ("lumaHigh", -0.5, 1.5),
-            ("lumaFeather", 0.0, 0.5),
-            ("colorHue", 0.0, 360.0),
-            ("colorTolerance", 0.0, 180.0),
-            ("colorSaturation", 0.0, 1.0),
-        ] {
+        for (key, min, max) in [("radiusY", 0.02, 2.0), ("angle", -180.0, 180.0)] {
+            set_optional_range(&mut layer, sidecar, key, min, max);
+        }
+        for &(key, min, max) in LOCAL_OPTIONS {
+            if kind != "subject" && matches!(key, "brushRadius" | "brushFeather") {
+                continue;
+            }
             set_optional_range(&mut layer, sidecar, key, min, max);
         }
         if kind == "brush"
@@ -180,13 +189,6 @@ pub(super) fn decode(raw: &Value, next: &mut u64) -> Value {
         }
         if matches!(kind, "brush" | "subject") && sidecar["brushErase"] == true {
             layer["brushErase"] = json!(true);
-        }
-        if kind == "subject" {
-            for (key, min, max) in [("brushRadius", 0.0005, 0.3), ("brushFeather", 0.05, 1.0)] {
-                if let Some(value) = sidecar[key].as_f64() {
-                    layer[key] = json!(value.clamp(min, max));
-                }
-            }
         }
         layers.push(layer);
         if layers.len() == 16 {
