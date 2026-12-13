@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{Cursor, Write};
-use std::path::PathBuf;
+use std::path::Path;
 use super::pack_install::{
     archived_entry_kind,
     hash_local_archive,
@@ -131,11 +131,30 @@ fn preset_zip(id: &str, payload: &[u8]) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
-fn temp_root(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("spk-packs-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    root
+struct PackFixture(tempfile::TempDir);
+
+impl std::ops::Deref for PackFixture {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+fn temp_root(name: &str) -> PackFixture {
+    PackFixture(tempfile::Builder::new().prefix(&format!("spk-packs-{name}-")).tempdir().unwrap())
+}
+
+#[test]
+fn fixtures_are_independent_and_removed_on_drop() {
+    let first = temp_root("cleanup");
+    let path = first.to_path_buf();
+    fs::write(path.join("marker"), b"present").unwrap();
+    let second = temp_root("cleanup");
+    assert_ne!(path, second.to_path_buf());
+    assert!(path.join("marker").exists());
+    drop(first);
+    assert!(!path.exists());
+    assert!(second.is_dir());
 }
 
 #[test]
