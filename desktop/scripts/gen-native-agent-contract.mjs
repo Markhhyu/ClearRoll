@@ -68,4 +68,12 @@ const contract = ['{',
   '}',
   '',
 ].join('\n');
-await writeFile(join(desktop, 'agent/native-contract.json'), contract);
+const target = join(desktop, 'agent/native-contract.json');
+if (process.argv.includes('--check')) {
+  const committed = await readFile(target, 'utf8');
+  if (committed.replaceAll('\r\n', '\n') !== contract) {
+    throw new Error('Stale agent/native-contract.json. Run node scripts/gen-native-agent-contract.mjs from desktop.');
+  }
+} else {
+  await writeFile(target, contract);
+}
