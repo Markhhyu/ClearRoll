@@ -947,6 +947,13 @@ bool evaluate_retouch_op(const RetouchOp& op,
     }
 
     uint32_t rx = 0, ry = 0, rw = 0, rh = 0;
+    auto phase = std::chrono::steady_clock::now();
+    auto lap = [&]() {
+        const auto now = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - phase).count();
+        phase = now;
+        return ms;
+    };
     std::vector<uint8_t> hard_mask;
     std::vector<float> soft_alpha;
     if (!compute_retouch_roi(op, src_w, src_h, rx, ry, rw, rh, hard_mask, soft_alpha, error, cancel_flag)) {
@@ -972,11 +979,13 @@ bool evaluate_retouch_op(const RetouchOp& op,
         }
     }
 
+    out.mask_ms = lap();
     if (op.mode == "clone" || op.mode == "heal") {
         if (!evaluate_sampled_patch(op, src_w, src_h, rx, ry, rw, rh, soft_alpha, read_roi,
                                      out.patch, error, cancel_flag)) {
             return false;
         }
+        out.composite_ms = lap();
         if (cache && !protect_degraded) cache->store_with_source(exact_key, out.patch, src_w, src_h);
         out.backend_used = op.mode == "heal" ? "heal-poisson" : "clone";
         out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -993,6 +1002,7 @@ bool evaluate_retouch_op(const RetouchOp& op,
 
     std::vector<float> srgb_in(pixels * 3u);
     prophoto_linear_to_srgb(orig_linear.data(), pixels, srgb_in.data());
+    out.source_ms = lap();
 
     std::vector<float> srgb_out;
     if (cancelled()) return false;
@@ -1005,8 +1015,14 @@ bool evaluate_retouch_op(const RetouchOp& op,
         return false;
     }
 
-    std::vector<float> patch_linear(pixels * 3u);
+    out.inpaint_ms = lap();
+    // The input is dead after inference. Reuse its allocation and drop the
+    // other large temporaries before allocating the four-channel patch.
+    auto patch_linear = std::move(srgb_in);
+    std::vector<uint8_t>().swap(hard_mask);
     srgb_to_prophoto_linear(srgb_out.data(), pixels, patch_linear.data());
+    std::vector<float>().swap(srgb_out);
+    if (cancelled()) return false;
 
     // Seamless boundary color alignment over the feather transition / near-unmasked ring.
     double delta_sum[3] = {0.0, 0.0, 0.0};
@@ -1049,6 +1065,8 @@ bool evaluate_retouch_op(const RetouchOp& op,
         }
     }
 
+    out.composite_ms = lap();
+    if (cancelled()) return false;
     if (cache && !protect_degraded) {
         cache->store_with_source(exact_key, out.patch, src_w, src_h);
         if (src_w > 0 && src_h > 0) {

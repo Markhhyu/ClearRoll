@@ -29,6 +29,12 @@ void test_normalize_ep() {
     require(OrtSessionWrapper::normalize_ep("ov") == "openvino", "ov alias");
     require(OrtSessionWrapper::normalize_ep("auto") == "auto", "auto ep");
     require(OrtSessionWrapper::normalize_ep("unknown") == "auto", "unknown ep fallback");
+    const auto low_memory = OrtSessionWrapper::skip_constant_folding;
+    const char* model = "C:/models/birefnet-lite-fp16.onnx";
+    require(low_memory("DirectML", model, nullptr), "avoid large DirectML constants for BiRefNet lite");
+    require(!low_memory("CPU", model, nullptr), "keep CPU optimizations");
+    require(!low_memory("DirectML", model, "basic"), "honor explicit ORT tuning");
+    require(!low_memory("DirectML", "birefnet-lite-fp16/other.onnx", nullptr), "match the model filename only");
 }
 
 void test_runtime_config_updates() {

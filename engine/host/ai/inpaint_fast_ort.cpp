@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <cctype>
 #include <string>
@@ -230,10 +231,14 @@ static bool run_inpaint(const std::string& task, const FastInpaintInput& input,
         return false;
     }
     bool gpu = false;
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
+    auto ready = started;
     const bool ok = rt.with_ort_session(
         task,
         {},
         [&](OrtSessionWrapper& session, std::string& run_error) {
+            ready = Clock::now();
             gpu = !session.provider().empty() && session.provider() != "CPU";
             if (gpu && batch) batch->mark_gpu_used();
             return execute_lama_session(session, input, out, run_error);
@@ -242,6 +247,11 @@ static bool run_inpaint(const std::string& task, const FastInpaintInput& input,
     // Unload outside the session mutex. A replay releases its GPU arena
     // before Vulkan renders the frame, including on error or cancellation.
     if (gpu && !batch) rt.unload_task(task);
+    if (ok && Clock::now() - started >= std::chrono::milliseconds(250)) {
+        std::fprintf(stderr, "clearroll-host info: %s provider=%s prepare_ms=%.1f inference_ms=%.1f\n",
+                     task.c_str(), out.provider.c_str(),
+                     std::chrono::duration<double, std::milli>(ready - started).count(), out.infer_ms);
+    }
     return ok;
 }
 

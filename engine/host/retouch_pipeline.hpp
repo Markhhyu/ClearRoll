@@ -116,6 +116,7 @@ using RetouchSubjectReader = std::function<bool(uint32_t x, uint32_t y, uint32_t
                                                 std::vector<float>& prob_out)>;
 
 struct RetouchEvalOutcome {
+    double mask_ms = 0, source_ms = 0, inpaint_ms = 0, composite_ms = 0;
     spk::view::RetouchPatch patch;
     std::string chain_hash;
     std::string backend_used;
