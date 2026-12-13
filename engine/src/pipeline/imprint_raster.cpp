@@ -1,7 +1,5 @@
-// Apple retains CoreText/CoreGraphics/vImage in overscan.cpp. The portable
-// adapter uses only the three pinned font blobs compiled by CMake; stb must
+// Use only the three pinned font blobs compiled by CMake; stb must
 // never parse externally supplied fonts (see its upstream security notice).
-#if !defined(__APPLE__) || defined(SPK_VULKAN_BACKEND)
 #include "imprint_raster.hpp"
 #include "spk_imprint_fonts.hpp"
 #define STBTT_STATIC
@@ -28,7 +26,7 @@ struct Fonts {
             throw std::runtime_error("cannot initialize bundled imprint fonts");
     }
 };
-// The CoreText face names overscan.cpp asks for, mapped to the pinned blobs:
+// The legacy face names overscan.cpp asks for, mapped to the pinned blobs:
 //   "Menlo-Bold" (CineStill 800T's 135 numbers)  -> DejaVu Sans Mono Bold,
 //       the face Menlo was derived from; same 0.602 em advance and cap height;
 //   any other "...Bold"                          -> Liberation Sans Bold;
@@ -218,4 +216,3 @@ void gaussian(std::vector<float>& cov,int width,int height,const std::vector<flo
         cov[size_t(y)*width+x]=sum;}});
 }
 } // namespace spk::imprint
-#endif

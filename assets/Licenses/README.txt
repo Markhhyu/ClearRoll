@@ -21,10 +21,6 @@ accompanied by the licences and credits below.
       are unmodified; the LUTs are derivatives, and this says how they were
       made.
 
-  metal-cpp-Apache-2.0.txt
-      metal-cpp, Apple's C++ bindings for Metal, Apache-2.0. The retained
-      Metal reference engine uses these bindings.
-
 ClearRoll is derived from Hanze Qiu's SpektraLab, the upstream application and
 C++ render engine: https://github.com/JamesQiu2005/SpektraLab
 The film simulation, measured profiles and print+scan model are from

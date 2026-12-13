@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Black and white: the product's films (Tri-X 400, T-Max 100, Neopan 100 Acros II,
 HP5 Plus) on Multigrade IV RC, and the lens's colour filter.
-Needs only `build.sh dylib`.
+Requires the CMake shared engine library.
 
     python3 engine/tests/bw_checks.py [--dylib path]
 

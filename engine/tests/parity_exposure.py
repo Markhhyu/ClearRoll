@@ -569,11 +569,7 @@ def python_meter(frame: np.ndarray, delta: dict) -> dict:
     schema.validate_delta(carry)
     schema.apply_delta(params, carry)
     params.settings.working_precision = "float32"
-    try:
-        from spektrafilm.backends.metal import device as mdev
-        params.settings.gpu_backend = "metal" if mdev.available() else ""
-    except Exception:
-        params.settings.gpu_backend = ""
+    params.settings.gpu_backend = ""
     return RenderSession("parity", None, frame, digest_params(params), {}).meter_evs()
 
 

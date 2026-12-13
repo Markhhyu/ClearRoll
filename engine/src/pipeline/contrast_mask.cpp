@@ -34,12 +34,8 @@
 #include <cstdlib>
 #include <cstring>
 
-#if defined(__APPLE__)
-#include <dispatch/dispatch.h>
-#else
 #include <atomic>
 #include <thread>
-#endif
 
 #include "pipeline.hpp"
 
@@ -116,11 +112,6 @@ void box(const std::vector<double>& in, std::vector<double>& out, uint32_t w, ui
 // 0.03 and ~600 of 631 at 0.093.
 template <class F>
 void for_each_line(uint32_t lines, F&& fn) {
-#if defined(__APPLE__)
-    struct Ctx { F* fn; } ctx{&fn};
-    dispatch_apply_f(lines, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &ctx,
-                     [](void* c, size_t line) { (*static_cast<Ctx*>(c)->fn)(uint32_t(line)); });
-#else
     // The Windows port has no libdispatch; a small thread pool over the same
     // line partition keeps the per-line accumulation order (and therefore the
     // bits) identical to the serial loop -- only the wall time changes.
@@ -139,7 +130,6 @@ void for_each_line(uint32_t lines, F&& fn) {
     for (unsigned t = 1; t < threads; ++t) pool.emplace_back(worker);
     worker();
     for (std::thread& th : pool) th.join();
-#endif
 }
 
 void gaussian(const std::vector<double>& in, std::vector<double>& out, uint32_t w, uint32_t h,

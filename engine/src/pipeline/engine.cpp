@@ -62,20 +62,14 @@
 #include "pipeline.hpp"
 #include "print_lut.hpp"
 #include "setup_cache.hpp"
-#ifndef __APPLE__
 #include "windows_unported.hpp"
 #include "view_process.hpp"
-#endif
 
 using namespace spk;
 
 namespace {
 
-#ifndef __APPLE__
 constexpr const char* kRenderCore = "native-vulkan";
-#else
-constexpr const char* kRenderCore = "native-metal";
-#endif
 
 void append_host_memory_observations(Json& report) {
 #if defined(_WIN32)
@@ -255,7 +249,6 @@ struct spk_session {
     // hold a GPU allocation. Upload only while actually exposing a negative.
     std::vector<uint32_t> clipped_pixels;
 
-#ifndef __APPLE__
     // No image buffer is retained here. The file owns the exact byte copy,
     // and the indices preserve source/full-tier aliases on restoration.
     struct ResidencySnapshot {
@@ -276,9 +269,8 @@ struct spk_session {
         std::unordered_map<std::string, TierSlots> tiers;
     };
     std::unique_ptr<ResidencySnapshot> residency;
-#endif
 
-#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+#if defined(SPK_VULKAN_BACKEND)
     struct BayerState {
         bool valid = false;
         gpu::BufferRef buf;
@@ -325,12 +317,10 @@ struct spk_session {
         uint32_t image_long_edge = 0;
         Image negative;   // Tap.CMY_FILM
         bool has_negative = false;
-#ifndef __APPLE__
         // The version determines the cached sample domain and representation.
         // View edits reuse the finished print without redrawing film grain.
         Image view_print;
         view::ProcessVersion view_print_version = view::ProcessVersion::Encoded;
-#endif
         // WP-3E: this tier's optical dodge/burn EV grid -- float32, one value
         // per visible-frame cell, owned per tier because a grid is rasterised
         // at the tier's print density. `map_hash` is the content hash of the
@@ -446,17 +436,11 @@ struct spk_engine {
             backend.set("vulkan_api_version", Json(std::string(gpu->vulkan_api_version())));
         backend.set("working_precision", Json(std::string("float32")));
         // Contract §6 / RFC-014 §5.1 trap 6: what the engine *loaded*, not
-        // what the process could reach. `render_core` was a probe of
-        // availability, and that hid a session silently demoted to the CPU
-        // while capabilities still said metal.
+        // what the process could reach.
         backend.set("render_core", Json(std::string(kRenderCore)));
         backend.set("host", Json(std::string("native")));
         backend.set("math_mode", Json(math_mode));
-        // The contrast mask (RFC-024) now has a Vulkan path, so the Windows
-        // backend no longer reports hidden features in `unsupported_features`.
-        // The key stays out of the reply entirely rather than being an empty
-        // array: clients treat absent and empty alike, and an absent key is
-        // what the macOS build has always sent.
+        // Clients treat an absent unsupported_features field as an empty list.
         // Concurrent entry is safe: there is no numba here, and renders on
         // different tiers hold different locks.
         backend.set("concurrent", Json(true));
@@ -521,9 +505,7 @@ struct spk_engine {
         pool_json.set("frame_high_water_bytes", Json(double(pool.frame_high_water_bytes)));
 
         // RFC-020 §3's audit, for `engine/tests/pool_invariants.py`: what the
-        // pool handed out, and the three counters that must stay zero. They
-        // are properties argued in comments in `metal_gpu.cpp`; a comment
-        // cannot fail and these can, which is the whole reason they exist.
+        // pool handed out and the three counters that must stay zero.
         Json audit = Json::object();
         audit.set("allocations", Json(double(pool.audit.allocations)));
         audit.set("reuses", Json(double(pool.audit.reuses)));
@@ -557,9 +539,7 @@ struct spk_engine {
             size_t maps = 0;
             int count = 0;
             for (const auto& kv : s->tiers) {
-#ifndef __APPLE__
                 if (gpu && kv.second.view_print.buf) views += gpu->size_bytes(kv.second.view_print.buf.get());
-#endif
                 if (gpu && kv.second.print_exposure_map)
                     maps += gpu->size_bytes(kv.second.print_exposure_map.get());
                 if (!kv.second.has_negative || !kv.second.negative.buf || !gpu) continue;
@@ -577,13 +557,11 @@ struct spk_engine {
             row.set("cached_negative_bytes", Json(double(negatives)));
             row.set("cached_view_bytes", Json(double(views)));
             row.set("print_exposure_map_bytes", Json(double(maps)));
-#ifndef __APPLE__
             size_t on_disk = 0;
             if (s->residency) for (const auto& plane : s->residency->planes) on_disk += plane.bytes;
             row.set("residency_suspended", Json(bool(s->residency)));
             row.set("suspended_bytes", Json(double(on_disk)));
             suspended_bytes += on_disk;
-#endif
             // A session caches a negative per tier it has rendered, so this
             // is 0, 1 or 3 -- and 3 is three full planes, which is worth
             // seeing next to the byte count rather than dividing by it.
@@ -751,13 +729,8 @@ const char* spk_build_info(void) {
     // The build stamp is what a bug report quotes, so it names the three
     // things that decide whether two builds render the same picture: the
     // engine's own version, the compiler date, and the backend math probe.
-#ifndef __APPLE__
     static const std::string info =
         std::string("spektrafilm-native 0.1.0 (") + __DATE__ " " __TIME__ ", math=probed)";
-#else
-    static const std::string info =
-        std::string("spektrafilm-native 0.1.0 (") + __DATE__ " " __TIME__ ", math=safe)";
-#endif
     return info.c_str();
 }
 
@@ -801,12 +774,8 @@ spk_engine* spk_engine_create(const char* resources_dir, void* device) {
         return nullptr;
     }
 
-#ifndef __APPLE__
     if (device) { g_error = "Windows device-buffer input is not implemented yet; pass null"; return nullptr; }
     engine->gpu = gpu::Gpu::create_vulkan(engine->resources_dir + "/vulkan", error);
-#else
-    engine->gpu = gpu::Gpu::create_metal(device, engine->resources_dir + "/spektrafilm.metallib", error);
-#endif
     if (!engine->gpu) { g_error = error; return nullptr; }
 
     // RFC-014 §5.1 trap 1, checked rather than trusted. A build flag is the
@@ -994,13 +963,11 @@ struct FrameIn {
     uint32_t clip_words = 0;
     const float* host = nullptr;
     void* device = nullptr;
-#ifndef __APPLE__
     const spk::view::BayerInput* bayer = nullptr;
-#endif
     uint32_t width = 0, height = 0, channels = 0;
 };
 
-#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+#if defined(SPK_VULKAN_BACKEND)
 bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
                         const gpu::BufferRef& params, bool headroom, Image& rgb,
                         std::string& error) {
@@ -1314,7 +1281,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
         uploaded.c = frame.channels;
         const size_t bytes = uploaded.elements() * sizeof(float);
         std::string upload_error;
-#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+#if defined(SPK_VULKAN_BACKEND)
         if (frame.bayer) {
             const spk::view::BayerInput& bi = *frame.bayer;
             const size_t raw_samples = size_t(bi.width) * bi.height;
@@ -1816,15 +1783,9 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
         out->row_stride_px = stride;
         out->texture = gpu->texture(buffer.get(), rgb.w, rgb.h, stride, error);
         ok = out->texture != nullptr;
-#ifndef __APPLE__
         // The headless Vulkan result owns a separate CPU copy. The dispatch
         // buffer is released when this function returns.
         if (ok) out->rgba16 = static_cast<const uint16_t*>(out->texture);
-#else
-        // Metal textures retain shared storage; this view stays valid for
-        // exactly the texture's lifetime without a host readback.
-        if (ok) out->rgba16 = static_cast<const uint16_t*>(gpu->contents(buffer.get()));
-#endif
     }
     // Drop the engine's reference either way. On success the texture still
     // holds one, so the buffer lives; on failure it dies here.
@@ -1869,11 +1830,9 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
     reset_session_progress(session, "p" + std::to_string(next_id()),
                            std::getenv("SPEKTRAFILM_NODE_TIMINGS") != nullptr);
 
-#ifndef __APPLE__
     // A legacy explicit render requests a new print, so no later desktop
     // view may reuse the result from before that request.
     session->tiers[tier->name].view_print = Image{};
-#endif
 
     gpu->begin_frame();
     // RFC-020 §3.2, after the frame marker so that an event arriving as this
@@ -1945,7 +1904,6 @@ namespace spk::gpu {
 Gpu* test_gpu(spk_engine* engine) { return engine ? engine->gpu : nullptr; }
 }  // namespace spk::gpu
 
-#ifndef __APPLE__
 namespace {
 constexpr size_t kResidencyChunkBytes = 8u * 1024u * 1024u;
 
@@ -2065,7 +2023,7 @@ bool spk::view::suspend(spk_session* session, std::string& error) {
         session->source.buf.reset();
         session->retouched_source = Image{};
         for (auto& patch : session->retouch_patches) patch.rgba.reset();
-#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+#if defined(SPK_VULKAN_BACKEND)
         session->bayer.buf.reset();
         session->bayer.clipped_pixels.clear();
         session->bayer.valid = false;
@@ -2827,7 +2785,6 @@ bool spk::view::transform_rgba16(spk_engine* engine, const uint16_t* rgba16,
     out_pixels = std::move(result.pixels);
     return true;
 }
-#endif
 
 // The LUT methods' helpers, outside the C block: they take and return C++
 // types, and a C-linkage function that returns a `Json` is a warning today
@@ -3296,14 +3253,12 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
     std::lock_guard<std::mutex> guard(session->lock);
     spk_engine* engine = session->engine;
     const bool shoot = delta_touches_shoot(delta);
-#ifndef __APPLE__
     // Reject before applying the delta, so a failed request cannot leave the
     // session's params ahead of its still-valid, previously built pipeline.
     if (const char* unported = windows_unported_delta_error(delta)) {
         g_error = unported;
         return SPK_ERR_USER;
     }
-#endif
     const bool stock_change = delta.has("film_stock") || delta.has("print_stock");
     const bool process_change = delta.has("trix_d76_minutes") &&
         delta.at("trix_d76_minutes").as_int() != session->params.film_render.development.trix_d76_minutes;
@@ -3410,13 +3365,11 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
 
     Json out = Json::object();
     out.set("invalidated", Json(std::string(shoot ? "shoot" : "print")));
-#ifndef __APPLE__
     // The live tier was reset above when its source dimensions changed.
     // The preview edge has no dependency on the full tier's print.
     const bool preview_only = delta.fields().size() == 1 && delta.has("preview_long_edge");
     if (!preview_only && !delta.fields().empty())
         for (auto& kv : session->tiers) kv.second.view_print = Image{};
-#endif
     out.set("params", read_params(session->params));
     // Same additive diagnostic as `open`: a print-layer delta keeps the last
     // build's scale, a shoot-layer delta rebuilds and reports the new one.
@@ -3974,7 +3927,6 @@ void spk_session_release(spk_session* session) {
     // Every buffer the session held is a counted handle, so destroying it is
     // all the releasing there is.
     delete session;
-#ifndef __APPLE__
     // The discrete backend must not retain a multi-GB scratch arena after the
     // last photograph closes. Keep the check and trim under the same engine
     // lock as registration; retained C results own independent CPU memory.
@@ -3983,12 +3935,10 @@ void spk_session_release(spk_session* session) {
         engine->gpu->trim_pool(0);
         engine->pool_frame_valid = false;
     }
-#endif
 }
 
 }  // extern "C"
 
-#ifndef __APPLE__
 size_t spk::view::trim_idle_memory(spk_engine* engine) {
     if (!engine || !engine->gpu) return 0;
     return engine->gpu->trim_pool(0);
@@ -4407,4 +4357,3 @@ bool spk::view::read_source_roi(spk_session* session,
     return false;
 #endif
 }
-#endif

@@ -14,7 +14,7 @@
 # Microsoft.AI.DirectML 1.15.4, and has to sit in the same directory: the
 # DirectML build imports it. Both extracted files are checked by SHA-256.
 #
-# Linux and macOS do not load this runtime. SPEKTRALAB_ORT_EP=dml|cuda|cpu|auto
+# Linux does not load this runtime. SPEKTRALAB_ORT_EP=dml|cuda|cpu|auto
 # selects the attempt (auto is the default). A failed DirectML session or first
 # run falls back to the CPU provider in the same DLL.
 #

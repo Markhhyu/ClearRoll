@@ -1,24 +1,14 @@
 /*  spk_engine.h -- the whole surface of the Spektrafilm render engine.
  *
- *  RFC-014 §2.1. A hand-written C ABI, not Swift's C++ interop, for three
- *  reasons that all still hold on Xcode 26.6 / Swift 6.3:
- *
- *    - It is ABI-stable. C++ name mangling, std:: layouts and Swift's
- *      interop rules all move between toolchains; this does not.
- *    - It is drivable from three languages. Swift links it, the C++ tests
- *      call it, and `ctypes` loads the *shipping* dylib -- which is what
- *      keeps the numba parity oracle pointed at the code that ships rather
- *      than at a copy of it (RFC-014 §3).
- *    - It forces the boundary to stay narrow. Direct interop makes it easy
- *      to leak a std::vector<Node> across the line and rebuild the transport
- *      problem in a new form.
+ *  RFC-014 §2.1. The stable C ABI keeps C++ types private and lets the host,
+ *  C++ tests and ctypes harnesses use the same engine.
  *
  *  Three rules hold everywhere below:
  *
  *  1. **Nothing throws.** Every entry point is noexcept. Failure is a
  *     negative `spk_status` plus a message from `spk_last_error`. A C++
- *     exception unwinding into Swift is undefined behaviour.
- *  2. **Ownership never crosses.** The caller owns the device, the input
+ *     exception unwinding across the ABI is undefined behaviour.
+ *  2. **Ownership never crosses.** The caller owns the input
  *     pixels and the strings it passes in. The engine owns everything it
  *     allocates and frees it in the matching `_release`/`_free`. No buffer
  *     is freed by the side that did not allocate it.
@@ -72,18 +62,7 @@ typedef struct {
     uint32_t     channels;   /* 3 or 4; a 4th channel is dropped at the door */
 } spk_image;
 
-/* Metal path only. The same image, already in GPU-visible memory: `buffer` is an
- * `id<MTLBuffer>` **on the engine's own device**, holding tightly packed
- * float32 pixels, top row first. Borrowed exactly as `spk_image.data` is --
- * valid for the duration of the call, not retained after it -- so the
- * caller may reuse or free it the moment the call returns.
- *
- * It exists so a caller that renders its frame into shared memory does not
- * pay a host copy the engine would immediately repeat: `spk_open` copies the
- * pixels into a Metal buffer before its first kernel, which at 45 MP is
- * 727 MB and ~235 ms. Refused, with a message, when the buffer belongs to
- * another device or is shorter than `width * height * channels * 4` bytes.
- * The first Vulkan backend refuses this entry point; use `spk_open` there. */
+/* Reserved for ABI compatibility. Use spk_open for Vulkan input. */
 typedef struct {
     void*    buffer;
     uint32_t width;
@@ -93,20 +72,9 @@ typedef struct {
 
 /* One rendered tier.
  *
- * **This struct is the one exception to rule 2 above**, and it is worth
- * reading before using it. On macOS, `texture` is an `id<MTLTexture>` over
- * the rendered pixels, returned **+1: the caller owns it**. In Swift that means
- * `takeRetainedValue()` and ARC; in C it means `spk_result_free` when done.
- *
- * The exception exists because the caller caches these. The frontend keeps the
- * last eight frames' live textures resident so switching frames is instant, so
- * a texture whose pixels the engine reuses on the next render of the same tier
- * would silently become a different photograph. Each render therefore gets its
- * own buffer, and handing over the only reference is what ties that buffer's
- * lifetime to the caller's use of it rather than to the engine's next frame.
- * The Windows headless path makes a separate CPU copy for the same lifetime.
- *
- * On the Windows headless Vulkan path, `texture` is an opaque handle owning a
+ * The caller owns the result until spk_result_free. Each render gets a
+ * separate buffer so cached frames survive subsequent renders.
+ * On the headless Vulkan path, `texture` is an opaque handle owning a
  * CPU copy of the RGBA16 pixels. It is not a drawable VkImage. Release it with
  * `spk_result_free`, even if the session and engine have already been freed.
  *
@@ -135,9 +103,7 @@ typedef struct {
 /* --- engine ----------------------------------------------------------- */
 
 /* `resources_dir` holds the baked engine resources and backend shaders.
- * On macOS, `device` is the caller's `MTLDevice` (retained by the engine);
- * pass NULL to create one. The first Windows Vulkan backend currently accepts
- * only NULL and loads SPIR-V from `resources_dir/vulkan`. */
+ * Pass NULL for device. Vulkan loads SPIR-V from resources_dir/vulkan. */
 spk_engine* spk_engine_create(const char* resources_dir, void* device);
 void        spk_engine_destroy(spk_engine* engine);
 void        spk_engine_persist_caches(spk_engine* engine);
@@ -186,7 +152,7 @@ const char* spk_params_schema(spk_engine* engine);
  * (RFC-019 `DecodeResidency`).
  *
  * Cheap enough for a UI timer: a sum over a few dozen handles under one lock,
- * with no Metal object walked or queried. Cannot fail.
+ * without querying the driver. Cannot fail.
  */
 const char* spk_memory_report(spk_engine* engine);
 
@@ -340,8 +306,8 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
  * A session renders into the **working space** (`params.io.output_color_space`,
  * ProPhoto RGB by default). Leaving that space is the caller's job, one
  * conversion per destination, and this is the data it does it with: the
- * chromatically adapted linear matrix, the two transfer-function modes as
- * `shaders/nodes.metal` numbers them, and the CAM16-UCS setup for `dst_cs` --
+ * chromatically adapted linear matrix, the two transfer-function modes,
+ * and the CAM16-UCS setup for `dst_cs` --
  * the same one `Pipeline::build` bakes, from the same setup cache.
  *
  * It is a *fetch*, not a render. Nothing here touches pixels; the transform
@@ -383,9 +349,7 @@ spk_status spk_output_transform(spk_engine* engine,
                                 char** out_json,
                                 const float** out_cmax, uint32_t* out_cmax_count);
 
-/* Release a result's texture (and with it the pixels `rgba16` points at).
- * Do **not** call it after taking ownership of `texture` in a language with
- * its own reference counting -- Swift's `takeRetainedValue()` already did. */
+/* Release the handle and its pixels exactly once. */
 void spk_result_free(spk_result* result);
 void spk_session_release(spk_session* session);
 
@@ -416,8 +380,7 @@ const char* spk_last_error(spk_engine* engine);
 int spk_device_lost(spk_engine* engine);
 
 /* Build identity, for `capabilities.backend` and for a human reading a bug
- * report: version, git-ish build stamp, the Metal math mode the kernels were
- * compiled with, and whether the fast-math probe agreed with it. */
+ * report: version, build stamp and backend math probe mode. */
 const char* spk_build_info(void);
 
 #ifdef __cplusplus

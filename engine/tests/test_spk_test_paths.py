@@ -31,13 +31,24 @@ class EngineSelectionTests(unittest.TestCase):
         library.touch()
         return library, checkout / "resources"
 
-    def test_platform_defaults_preserve_macos_and_name_windows_outputs(self):
-        with mock.patch("sys.platform", "darwin"):
-            self.assertEqual(default_library(), ENGINE / "build" / "libspektrafilm_engine.dylib")
-            self.assertEqual(default_binary("dump_setup"), ENGINE / "build" / "dump_setup")
-        with mock.patch("sys.platform", "win32"):
-            self.assertEqual(default_library(), ENGINE / "build" / "spektrafilm_engine.dll")
-            self.assertEqual(default_binary("dump_setup"), ENGINE / "build" / "dump_setup.exe")
+    def test_platform_defaults_for_linux_and_windows(self):
+        with mock.patch("spk_test_paths.ENGINE", self.root):
+            with mock.patch("sys.platform", "linux"):
+                self.assertEqual(default_library(), self.root / "build" / "spektrafilm_engine.so")
+                self.assertEqual(default_binary("dump_setup"), self.root / "build" / "spk_dump_setup")
+            with mock.patch("sys.platform", "win32"):
+                self.assertEqual(default_library(), self.root / "build" / "spektrafilm_engine.dll")
+                self.assertEqual(default_binary("dump_setup"), self.root / "build" / "spk_dump_setup.exe")
+
+    def test_linux_legacy_library_is_still_discoverable(self):
+        with mock.patch("sys.platform", "linux"), mock.patch("spk_test_paths.ENGINE", self.root):
+            legacy = self.root / "build" / "libspektrafilm_engine.so"
+            legacy.parent.mkdir()
+            legacy.touch()
+            self.assertEqual(default_library(), legacy)
+            current = legacy.with_name("spektrafilm_engine.so")
+            current.touch()
+            self.assertEqual(default_library(), current)
 
     def test_environment_selects_a_library_and_its_worktree_resources(self):
         library, resources = self.make_checkout("environment worktree")
@@ -71,12 +82,14 @@ class EngineSelectionTests(unittest.TestCase):
         self.assertEqual(resolve_resources(), (engine / "resources").resolve())
         self.assertEqual(resolve_resources(library=library), (engine / "resources").resolve())
 
-    def test_macos_keeps_build_sh_resource_layout_even_with_neighbor_directory(self):
-        library, resources = self.make_checkout("macOS worktree")
-        library = library.with_name("libspektrafilm_engine.dylib")
+    def test_linux_cmake_resources_beside_library_take_precedence(self):
+        library, fallback = self.make_checkout("Linux worktree")
+        library = library.with_name("spektrafilm_engine.so")
         library.touch()
-        (library.parent / "resources").mkdir()
-        self.assertEqual(resolve_resources(library=library), resources.resolve())
+        self.assertEqual(resolve_resources(library=library), fallback.resolve())
+        adjacent = library.parent / "resources"
+        adjacent.mkdir()
+        self.assertEqual(resolve_resources(library=library), adjacent.resolve())
 
     def test_ctypes_loads_the_selected_paths_and_accepts_legacy_dylib(self):
         library, resources = self.make_checkout("selected worktree")
@@ -96,7 +109,7 @@ class EngineSelectionTests(unittest.TestCase):
 
     def test_conflicting_names_and_missing_library_fail_before_loading(self):
         with self.assertRaisesRegex(ValueError, "not both"):
-            Engine(dylib="legacy.dylib", library="new.dll")
+            Engine(dylib="legacy.dll", library="new.dll")
         with mock.patch("spk_ctypes.ctypes.CDLL") as loader:
             with self.assertRaisesRegex(FileNotFoundError, LIBRARY_ENV):
                 Engine(library=self.root / "missing.dll")

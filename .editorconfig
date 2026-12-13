@@ -10,7 +10,7 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
-[*.{c,cc,cpp,h,hpp,comp,glsl,metal,rs,py,sh,cmake}]
+[*.{c,cc,cpp,h,hpp,comp,glsl,rs,py,sh,cmake}]
 indent_style = space
 indent_size = 4
 

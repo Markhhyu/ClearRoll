@@ -32,7 +32,7 @@ the headroom is there so a reordering in a future refactor does not read as a
 regression, and it is far below any error a wrong constant would produce.
 
 Usage:
-    engine/tests/parity_setup.py [--build] [--verbose]
+    engine/tests/parity_setup.py [--binary PATH] [--verbose]
 """
 from __future__ import annotations
 
@@ -397,17 +397,13 @@ def compare(got: dict[str, np.ndarray], ref: dict[str, np.ndarray], verbose: boo
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--build", action="store_true", help="rebuild dump_setup first")
     ap.add_argument("--verbose", "-v", action="store_true")
     ap.add_argument("--binary", type=Path, default=default_binary("dump_setup"))
     add_resource_argument(ap)
     args = ap.parse_args()
 
-    if args.build or not args.binary.exists():
-        if sys.platform == "win32":
-            ap.error("build dump_setup with CMake first, then pass --binary path/to/dump_setup.exe; "
-                     "--build invokes the macOS engine/build.sh and is unavailable on Windows")
-        subprocess.run([str(ENGINE / "build.sh"), "tests"], check=True)
+    if not args.binary.is_file():
+        ap.error("Build spk_dump_setup with CMake first, then pass --binary PATH")
 
     with tempfile.TemporaryDirectory() as tmp:
         dat, idx = Path(tmp) / "setup.dat", Path(tmp) / "setup.idx"

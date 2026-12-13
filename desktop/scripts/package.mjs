@@ -21,15 +21,13 @@
 //
 // Windows toolchains (docs: desktop/docs/WINDOWS-INSTALLER.md):
 //   - on Windows (CI): native MSVC, x86_64-pc-windows-msvc.
-//   - on macOS / Linux: cross-built, x86_64-pc-windows-gnu with MinGW-w64
+//   - on Linux: cross-built, x86_64-pc-windows-gnu with MinGW-w64
 //     (rustup's target, the system `x86_64-w64-mingw32-gcc`/`-windres`) and
 //     NSIS from the system (`makensis`). The engine host is MinGW-built too.
 //     SPEKTRALAB_WIN_TOOLCHAIN=msvc selects Tauri's cargo-xwin/MSVC path instead.
 //   A GNU build links WebView2Loader.dll dynamically (webview2-com-sys); Tauri's
 //   NSIS bundler installs it beside the app for -gnu targets. WebView2 itself is
 //   bootstrapped by the installer (tauri.conf.json `webviewInstallMode`).
-// Homebrew installs `rust` as well as `rustup`; only rustup's toolchain has the
-// Windows target, so on macOS rustup's proxies are put first on PATH.
 
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -64,7 +62,7 @@ const onWindows = process.platform === 'win32';
 // A native Windows build is MSVC in CI, but this checkout has no MSVC tools.
 // CLEARROLL_WIN_TOOLCHAIN=gnu (or SPEKTRALAB_WIN_TOOLCHAIN=gnu) selects the
 // WinLibs GCC/MinGW path instead, with the same -gnu triple and staging a
-// Linux/macOS cross build uses.
+// Linux cross build uses.
 const winToolchainPref = envFirst('CLEARROLL_WIN_TOOLCHAIN', 'SPEKTRALAB_WIN_TOOLCHAIN');
 const winToolchain = winToolchainPref === 'gnu'
   ? 'gnu'
@@ -111,13 +109,11 @@ function probe(cmd, cmdArgs) {
 /** Cross-building Windows: put the right Rust first and check every tool before Tauri starts. */
 function prepareWindowsCross() {
   const home = process.env.HOME ?? '';
-  // rustup's proxies: ~/.cargo/bin (rustup-init), Homebrew's keg-only rustup.
-  const rustupBins = [join(home, '.cargo', 'bin'), '/opt/homebrew/opt/rustup/bin', '/usr/local/opt/rustup/bin']
-    .filter((d) => existsSync(join(d, 'rustup')));
-  const extra = [...rustupBins];
-  if (winToolchain === 'msvc') extra.push('/opt/homebrew/opt/llvm/bin', '/usr/local/opt/llvm/bin', '/usr/lib/llvm-18/bin');
+  const cargoBin = join(home, '.cargo', 'bin');
+  const extra = existsSync(join(cargoBin, 'rustup')) ? [cargoBin] : [];
+  if (winToolchain === 'msvc') extra.push('/usr/lib/llvm-18/bin');
   env.PATH = [...extra, env.PATH].join(delimiter);
-  if (!probe('rustup', ['--version'])) die('rustup is not on PATH. Install it (brew install rustup, then rustup-init or `rustup default stable`).');
+  if (!probe('rustup', ['--version'])) die('rustup is not on PATH. Install rustup and select the stable toolchain.');
   const installed = (probe('rustup', ['target', 'list', '--installed']) ?? '').split(/\s+/);
   if (!installed.includes(t.triple)) die(`the Rust target ${t.triple} is not installed. Run: rustup target add ${t.triple}`);
   const rustc = probe('rustc', ['--print', 'sysroot']) ?? '';
@@ -127,11 +123,11 @@ function prepareWindowsCross() {
   else tools.push('cargo-xwin', 'clang-cl', 'lld-link', 'llvm-rc');
   for (const tool of tools) {
     if (!probe(tool, tool === 'makensis' ? ['-VERSION'] : ['--version'])) {
-      die(`${tool} is not on PATH (macOS: brew install ${tool === 'makensis' ? 'makensis' : tool.startsWith('x86_64') ? 'mingw-w64' : tool === 'cargo-xwin' ? 'cargo-xwin via `cargo install --locked cargo-xwin`' : 'llvm'}).`);
+      die(`${tool} is not on PATH. Install the Windows cross-build tools for Linux.`);
     }
   }
   if (winToolchain === 'gnu') {
-    // Pin the linker and archiver so a Homebrew gcc/ld cannot be picked by accident.
+    // Pin the linker and archiver so the host gcc/ld cannot be picked by accident.
     env.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = env.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER ?? 'x86_64-w64-mingw32-gcc';
     env.CC_x86_64_pc_windows_gnu = env.CC_x86_64_pc_windows_gnu ?? 'x86_64-w64-mingw32-gcc';
     env.AR_x86_64_pc_windows_gnu = env.AR_x86_64_pc_windows_gnu ?? 'x86_64-w64-mingw32-ar';

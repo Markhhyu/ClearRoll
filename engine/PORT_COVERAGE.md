@@ -39,7 +39,7 @@ commits.
 | `spk_params_schema` | tested | tested (`spk_core_schema`) | portable core |
 | `spk_warm_up` | untested | tested (host: `m_warm_up`, warmed in a loop during decode) | portable; RFC-013 setup paid before the first render |
 | `spk_open` | tested (Windows) | tested (`spk_vulkan_smoke`, `spk_windows_c_abi`) | |
-| `spk_open_device` | refused | refused | device-buffer input is Metal-only; pass `null` |
+| `spk_open_device` | refused | refused | use `spk_open` for Vulkan input |
 | `spk_set_params` / `spk_get_params` | tested (Windows) | tested (`spk_windows_feature_boundaries`) | unported deltas rejected before mutation |
 | `spk_solve` | untested | tested (host smoke `solve`) | portable (setup only) |
 | `spk_render` (live/preview/full) | tested (Windows) | tested (`spk_windows_c_abi`) | |
@@ -70,7 +70,7 @@ commits.
 | `io.digital_intermediate` (Cineon DI file) | | tested (host `export_di`, declared pairing, LUT size 33) | tested |
 | anti-halation switch, highlight boost (9fa3b0d) | `halation`/`boost` fields | implemented via `spk_boost` | implemented, untested here |
 
-## 3. Kernels: Metal vs Vulkan
+## 3. Historical upstream kernel mapping
 
 | Metal kernel (`src/shaders/*.metal`) | Vulkan (`src/shaders/vulkan/*.comp`) | Windows_Port | Now |
 |---|---|---|---|
@@ -91,11 +91,9 @@ commits.
 | `spk_highlight_headroom` (1.3.4, CineStill 800T) | `spk_highlight_headroom.comp` (2026-10-29) | — | tested (`spk_vulkan_pointwise`, source clipping mask and fixed lamp gain) |
 | `spk_overscan_canvas`, `spk_overscan_add_mask`, `spk_overscan_film_present`, `spk_overscan_light` | same | tested (Windows) | tested (`spk_windows_feature_boundaries` canvas; host probe 135 frame) |
 
-Host-side (C++) dependencies of the remaining unported features: `overscan.cpp`
-uses CoreText/CoreGraphics for the edge print and date back, and vImage for a
-convolution. `contrast_mask.cpp` is portable now: GCD `dispatch_apply` is kept
-under `__APPLE__`, and other platforms use a `std::thread` line pool that
-reproduces the serial result (ported 2026-11-16).
+On both platforms, `overscan.cpp` uses the portable imprint rasterizer for
+edge markings and the date back. The line pool in `contrast_mask.cpp` uses
+`std::thread` and reproduces the serial result.
 
 ## 4. What main added after 61bfc49 that Vulkan lacks
 
@@ -170,12 +168,11 @@ port's fork (`afd2bae6`) and 1.3.4, checked against the Vulkan side:
 Found and fixed by grading against Metal: the BT.709 decode breakpoint
 (Metal breaks at `0x3da66557`, two ulps above a CPU float; pinned), and the
 portable mark rasterizer (eight sample rows -> exact-area coverage, as
-CoreGraphics). Results and the reproduction recipe: `LINUX_WINDOWS.md` §7,
-`engine/tests/parity_metal_vulkan.py`.
+CoreGraphics). See the historical results in [LINUX_WINDOWS.md](LINUX_WINDOWS.md#7-historical-renderer-comparison).
 
 All five formerly refused features are ported off Apple (2026-11-16/18):
 contrast mask, scene latitude mapping, Cineon DI, overscan/film edge and the
-date back. The remaining platform split is `spk_open_device` (Metal-only).
+date back. Vulkan still rejects external device buffers.
 Not verified: any GPU but an Apple M6 through MoltenVK in this round (no NVIDIA,
 AMD, Intel or lavapipe run of these commits), the cross-built `.exe` on real
 Windows (no wine on the Mac; it was checked statically -- PE32+ x86-64

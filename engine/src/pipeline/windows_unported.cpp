@@ -1,6 +1,4 @@
-// Off-path adapters for upstream effects that still depend on Apple services.
-// Mac build.sh globs pipeline/*.cpp, so the whole translation unit is guarded.
-#if !defined(__APPLE__) || defined(SPK_VULKAN_BACKEND)
+// Legacy contrast-mask stubs. CMake builds contrast_mask.cpp instead.
 #include "pipeline.hpp"
 #include "windows_unported.hpp"
 
@@ -34,4 +32,3 @@ bool Pipeline::node_contrast_mask_epilogue(const Image&, Image&, std::string& er
 }
 
 }  // namespace spk
-#endif  // !__APPLE__

@@ -18,15 +18,8 @@
 //                 error, weave, scan rotation/offset, fog and leak realisation,
 //                 and (on 120, which is not sprocket-locked) where the edge
 //                 numbers land.
-// Apple keeps its native rasterizer; the portable adapter embeds pinned open
-// font outlines and rasterizes the same film-space drawing operations.
-#if defined(__APPLE__) && !defined(SPK_VULKAN_BACKEND)
-#include <Accelerate/Accelerate.h>
-#include <CoreGraphics/CoreGraphics.h>
-#include <CoreText/CoreText.h>
-#else
+// Use the same embedded font outlines on both desktop platforms.
 #include "imprint_raster.hpp"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -43,7 +36,7 @@ namespace {
 
 constexpr double kPi = 3.141592653589793238462643383279502884;
 
-// Indices into the kernel parameter block; `overscan.metal` mirrors them.
+// Indices into the overscan kernel parameter block.
 enum OsP : int {
     P_CW = 0, P_CH, P_PX, P_FW, P_FH,
     P_A00, P_A01, P_A10, P_A11, P_CS, P_CT, P_CU, P_CV,
@@ -64,7 +57,7 @@ enum OsP : int {
     P_CARRIER = 199,
     P_LEAKS = 200,          // up to kMaxLeaks x (s, side, amp, sigma_s, sigma_t)
     P_PAIR_ADV = 260,       // > 0: the same gate exposed again this far along (a half-frame pair)
-    // API-SPEC §21.4, macOS 2.x: the picture's own cos^n falloff (amount, the
+    // API-SPEC §21.4: the picture's own cos^n falloff (amount, the
     // format's natural lens in mm, n). Appended, so every existing index holds.
     P_FALLOFF = 261, P_FALLOFF_F, P_FALLOFF_N,
     P_COUNT = 264
@@ -268,7 +261,7 @@ struct Op {
     double tracking_mm = 0;
     double skew = 0;            // horizontal shear (seven-segment slant)
     double hscale = 1.0;        // Text: glyphs widened along the baseline (Kodak's wide numerals)
-    // Text: `hscale` widens the glyphs' shapes only -- CoreText places them at
+    // Text: `hscale` widens the glyphs' shapes only -- place them at
     // their own advances, so widened letters close up on each other. With this
     // set the whole line is scaled, advances and tracking with it, and the
     // string is `hscale` times as long (Kodak 120's extended face).
@@ -682,7 +675,7 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
         // at any length or tilt, and no sliver of the holes' light shows past
         // the edge. With none (the default) the canvas is the film's width and
         // nothing else: where the scan's tilt carries a corner of it past the
-        // film's edge the film is drawn on (overscan.metal), so there is no
+        // film's edge the film is drawn on, so there is no
         // band and no wedge of anything that is not film. Fixed either way, so
         // every frame's canvas is the same size.
         const double reach = L.carrier_none ? 0.0 : kCarrierMM;
@@ -910,24 +903,6 @@ void film_to_canvas_px(const OverscanLayout& L, double s, double t, double& x, d
     y = v / L.px;
 }
 
-#if defined(__APPLE__) && !defined(SPK_VULKAN_BACKEND)
-CFAttributedStringRef make_text(const Op& op, CTFontRef font, double gain) {
-    CFStringRef str = CFStringCreateWithCString(nullptr, op.text.c_str(), kCFStringEncodingUTF8);
-    CGFloat white[] = {CGFloat(std::clamp(gain, 0.0, 1.0)), 1.0};
-    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
-    CGColorRef col = CGColorCreate(gray, white);
-    CFNumberRef kern = CFNumberCreate(nullptr, kCFNumberCGFloatType, &op.tracking_mm);
-    const void* keys[] = {kCTFontAttributeName, kCTForegroundColorAttributeName, kCTKernAttributeName};
-    const void* vals[] = {font, col, kern};
-    CFDictionaryRef attrs = CFDictionaryCreate(nullptr, keys, vals, 3, &kCFTypeDictionaryKeyCallBacks,
-                                               &kCFTypeDictionaryValueCallBacks);
-    CFAttributedStringRef as = CFAttributedStringCreate(nullptr, str, attrs);
-    CFRelease(attrs); CFRelease(kern); CFRelease(col); CFRelease(gray); CFRelease(str);
-    return as;
-}
-
-#endif
-
 // Rasterise one group into a canvas-aligned coverage bitmap (its bounding box).
 bool rasterise(const OverscanLayout& L, const Group& g, std::vector<float>& cov, int& x0, int& y0,
                int& w, int& h) {
@@ -963,61 +938,6 @@ bool rasterise(const OverscanLayout& L, const Group& g, std::vector<float>& cov,
     if (w <= 0 || h <= 0) return false;
 
     std::vector<uint8_t> px(size_t(w) * size_t(h), 0);
-#if defined(__APPLE__) && !defined(SPK_VULKAN_BACKEND)
-    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
-    CGContextRef ctx = CGBitmapContextCreate(px.data(), size_t(w), size_t(h), 8, size_t(w), gray,
-                                             kCGImageAlphaNone);
-    CGColorSpaceRelease(gray);
-    if (!ctx) return false;
-    CGContextSetGrayFillColor(ctx, 1.0, 1.0);
-    CGContextSetShouldAntialias(ctx, true);
-    CGContextSetShouldSmoothFonts(ctx, false);
-    // User space = film millimetres, t downward: flip to y-down bitmap pixels,
-    // shift to this box, scale to mm, then canvas <- film.
-    CGContextTranslateCTM(ctx, 0, h);
-    CGContextScaleCTM(ctx, 1, -1);
-    CGContextTranslateCTM(ctx, -x0, -y0);
-    CGContextScaleCTM(ctx, 1.0 / L.px, 1.0 / L.px);
-    CGContextTranslateCTM(ctx, L.cu, L.cv);
-    {
-        const double a = L.A[0], b = L.A[1], c = L.A[2], d = L.A[3], det = a * d - b * c;
-        // (u, v) = Ainv (s, t): CG's (a, b, c, d) maps x' = a x + c y, y' = b x + d y.
-        CGContextConcatCTM(ctx, CGAffineTransformMake(d / det, -c / det, -b / det, a / det, 0, 0));
-    }
-    CGContextTranslateCTM(ctx, -L.cs, -L.ct);
-
-    for (const Op& op : g.ops) {
-        CGContextSetGrayFillColor(ctx, std::clamp(op.gain, 0.0, 1.0), 1.0);
-        if (op.kind == Op::Poly) {
-            CGContextBeginPath(ctx);
-            CGContextMoveToPoint(ctx, op.pts[0], op.pts[1]);
-            for (size_t k = 2; k + 1 < op.pts.size(); k += 2) CGContextAddLineToPoint(ctx, op.pts[k], op.pts[k + 1]);
-            CGContextClosePath(ctx);
-            CGContextFillPath(ctx);
-            continue;
-        }
-        if (op.kind == Op::Circle) {
-            const double r = op.size_mm;
-            CGContextFillEllipseInRect(ctx, CGRectMake(op.pts[0] - r, op.pts[1] - r, 2 * r, 2 * r));
-            continue;
-        }
-        CFStringRef fname = CFStringCreateWithCString(nullptr, op.font, kCFStringEncodingUTF8);
-        CTFontRef font = CTFontCreateWithName(fname, op.size_mm, nullptr);
-        CFRelease(fname);
-        CFAttributedStringRef as = make_text(op, font, op.gain);
-        CTLineRef line = CTLineCreateWithAttributedString(as);
-        CGContextSaveGState(ctx);
-        CGContextTranslateCTM(ctx, op.s, op.t);
-        CGContextRotateCTM(ctx, op.rot_deg * kPi / 180.0);
-        if (op.scale_advances) CGContextScaleCTM(ctx, op.hscale, 1.0);
-        CGContextSetTextMatrix(ctx, CGAffineTransformMakeScale(op.scale_advances ? 1.0 : op.hscale, -1.0));   // t is down; glyphs are up
-        CGContextSetTextPosition(ctx, 0, 0);
-        CTLineDraw(line, ctx);
-        CGContextRestoreGState(ctx);
-        CFRelease(line); CFRelease(as); CFRelease(font);
-    }
-    CGContextRelease(ctx);
-#else
     for (const Op& op : g.ops) {
         imprint::Contours paths;
         if (op.kind == Op::Poly) {
@@ -1046,7 +966,6 @@ bool rasterise(const OverscanLayout& L, const Group& g, std::vector<float>& cov,
         }
         imprint::fill(px,w,h,paths,op.gain);
     }
-#endif
 
     cov.resize(px.size());
     for (size_t i = 0; i < px.size(); ++i) cov[i] = float(px[i]) * (1.0f / 255.0f);
@@ -1063,19 +982,7 @@ bool rasterise(const OverscanLayout& L, const Group& g, std::vector<float>& cov,
         double sum = 0.0;
         for (int i = -r; i <= r; ++i) { k[size_t(i + r)] = float(std::exp(-0.5 * i * i / (sigma * sigma))); sum += k[size_t(i + r)]; }
         for (float& v : k) v = float(v / sum);
-#if defined(__APPLE__) && !defined(SPK_VULKAN_BACKEND)
-        std::vector<float> tmp(cov.size(), 0.0f);
-        vImage_Buffer src{cov.data(), vImagePixelCount(h), vImagePixelCount(w), size_t(w) * sizeof(float)};
-        vImage_Buffer dst{tmp.data(), vImagePixelCount(h), vImagePixelCount(w), size_t(w) * sizeof(float)};
-        const uint32_t taps = uint32_t(2 * r + 1);
-        if (vImageConvolve_PlanarF(&src, &dst, nullptr, 0, 0, k.data(), 1, taps, 0.0f, kvImageEdgeExtend)
-                != kvImageNoError ||
-            vImageConvolve_PlanarF(&dst, &src, nullptr, 0, 0, k.data(), taps, 1, 0.0f, kvImageEdgeExtend)
-                != kvImageNoError)
-            return false;
-#else
         imprint::gaussian(cov,w,h,k);
-#endif
     }
     return true;
 }
@@ -1463,22 +1370,9 @@ double dot_text(const std::string& text, const DotFace& f, double ps, double pt,
     return std::max(0.0, x - (f.advance - f.ncol + 1) * ps + d);
 }
 
-// A Helvetica-family string's advance in film mm, as CoreText lays it out.
+// A string's advance in film mm using the embedded font.
 double text_width(const char* font, double size_mm, const std::string& text, double tracking_mm, double hscale) {
-#if defined(__APPLE__) && !defined(SPK_VULKAN_BACKEND)
-    Op op;
-    op.font = font; op.size_mm = size_mm; op.text = text; op.tracking_mm = tracking_mm;
-    CFStringRef fname = CFStringCreateWithCString(nullptr, font, kCFStringEncodingUTF8);
-    CTFontRef f = CTFontCreateWithName(fname, size_mm, nullptr);
-    CFRelease(fname);
-    CFAttributedStringRef as = make_text(op, f, 1.0);
-    CTLineRef line = CTLineCreateWithAttributedString(as);
-    const double w = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
-    CFRelease(line); CFRelease(as); CFRelease(f);
-    return w * hscale;
-#else
     return imprint::text_width(font,size_mm,text,tracking_mm,hscale);
-#endif
 }
 
 // The film edge -- the stock's own (`edge_look_for`), measured on the owner's

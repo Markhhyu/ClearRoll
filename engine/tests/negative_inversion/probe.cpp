@@ -56,7 +56,7 @@ Json fixture(const Printer& p, const Colour& colour, const SpectralConstants& se
 }
 
 void verify_color_difference() {
-    // Reference values from parity_metal_vulkan.py, feeding floating sRGB
+    // Reference values from colour_reference.py, feeding floating sRGB
     // scaled by 65535 to srgb_u16_to_lab without integer rounding.
     struct Pair { Triple a, b; double expected; };
     constexpr Pair pairs[] = {
@@ -154,7 +154,7 @@ SpectralConstants observer(const Profile& film, const Vec& light, const Colour& 
 }
 
 Batch chart_dyes(const Printer& p, const Colour& colour, const Blob& blob) {
-    // ColorChecker Classic sRGB codes from CHECKER in ../parity_metal_vulkan.py.
+    // ColorChecker Classic sRGB codes from CHECKER in ../wp3i_verify.py.
     // Two skin patches followed by six neutrals. Scale light, not encoded RGB.
     constexpr Triple codes[] = {
         {115, 82, 68}, {194, 150, 130}, {243, 243, 242}, {200, 200, 200},

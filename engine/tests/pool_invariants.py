@@ -14,8 +14,7 @@ both checkable at every API boundary:
      buffer still held is a handle that outlived its frame: a leak, or worse, a
      session holding a buffer the next render will hand to someone else.
   b. **Three counters that must stay zero**, each the mechanism by which two
-     holders could exist (they are argued in comments in `metal_gpu.cpp`, and a
-     comment cannot fail):
+     holders could exist:
 
        `pending_held`            a buffer queued for reuse while a handle
                                  exists -- §3.4's defect two, the state that
@@ -233,7 +232,7 @@ def main() -> int:
     args = parser.parse_args()
 
     h, w = (int(v) for v in args.size.split("x"))
-    print(f"engine: {args.dylib or spk_ctypes.ENGINE / 'build' / 'libspektrafilm_engine.dylib'}")
+    print(f"engine: {spk_ctypes.resolve_library(args.dylib)}")
     print(f"frame {w}x{h}, one plane {h * w * 3 * 4 / MB:,.1f} MB\n")
 
     with spk_ctypes.Engine(dylib=args.dylib) as engine:

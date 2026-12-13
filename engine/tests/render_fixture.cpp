@@ -237,8 +237,6 @@ std::string report_json(const Report& r) {
         << ",\n\"environment\":{\"platform\":"
 #ifdef _WIN32
         << "\"windows\""
-#elif defined(__APPLE__)
-        << "\"macos\""
 #else
         << "\"other\""
 #endif

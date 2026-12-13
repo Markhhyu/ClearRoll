@@ -191,10 +191,7 @@ uv.lock
 
 # claude
 .claude
-# macOS
-.DS_Store
-
-# metal-backend fork: generated test artifacts (large binaries)
+# Generated test artifacts (large binaries)
 /tmp/
 /tests/baseline/out/
 /tests/baseline/*.tif
@@ -208,9 +205,6 @@ tests/di_test/
 tests/baseline/out/
 
 ################################################################################
-# Generated Metal reference library.
-*.metallib
-
 # ---------------------------------------------------------------------------
 # Local test material and design sources
 #
@@ -223,7 +217,7 @@ tests/Test_image/
 sample_frontend.ai
 sample_frontend.png
 
-# Profiling output and Finder noise.
+# Profiling output and desktop metadata.
 *.profraw
 .DS_Store
 
@@ -243,13 +237,6 @@ engine/build/
 # self-contained. Re-bake only when a profile, LUT or colour constant changes,
 # from a checkout that has the Python reference tree — then commit the result.
 # See README "Rebaking the engine resources".
-#
-# `engine/resources/spektrafilm.metallib` is the one file in there that stays
-# ignored: `*.metallib` above catches it, and that is the right answer. It is
-# compiled from `engine/src/shaders/*.metal` by `engine/build.sh` on every
-# build, with the two math flags (RFC-014 §5.1 trap 1) kept next to the reason
-# for them. Committing it would add a way for the kernels to go stale against
-# their own source.
 
 # The camera fixtures live in the spektrafilm fork, not here (see the
 # `tests/Test_image/` rule above). Each checkout and each worktree links to

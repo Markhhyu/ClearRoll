@@ -548,7 +548,7 @@ Decoded decode_frame(spk_engine* engine, const fs::path& path, const DecodeOptio
 }
 
 bool gpu_lens_enabled() {
-#if defined(SPK_VULKAN_BACKEND) && !defined(__APPLE__)
+#if defined(SPK_VULKAN_BACKEND)
     const char* v = std::getenv("SPEKTRAFILM_GPU_LENS");
     return !v || (std::strcmp(v, "0") != 0 && std::strcmp(v, "false") != 0);
 #else

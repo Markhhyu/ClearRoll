@@ -40,7 +40,7 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
 - **没有第二条 CPU 胶片渲染器**：胶片管线只有 Vulkan Compute（`engine/src/pipeline/pipeline.cpp`）。CI Linux 无显卡时用 Mesa `lavapipe` 跑同一条 Vulkan 管线。主体分割是独立模块：ONNX Runtime 默认 `auto`（Windows 优先 DirectML，失败退 CPU；`CLEARROLL_ORT_EP=cpu` 强制 CPU，兼容 `SPEKTRALAB_ORT_EP`），日志行为 `subject segmenter: isnet-general-use ready (DirectML|CPU, N intra-op threads)`。
 - **共享资产**：`assets/FilmStocks/` 是桌面和 CLI/MCP 的胶片目录与封面单源，由 `scripts/gen-stock-catalog.py` 从引擎 profiles 和入库封面生成。`scripts/bundle-licenses.sh` 更新 `assets/Licenses/`，供桌面和宿主打包。
 - **Cineon、图标和翻译**：CMake 从 `assets/DI/` 打包 Cineon LUT；`desktop/scripts/gen-icons.mjs` 从 `assets/icons/` 读取图标图层；双语 keyed 文案维护在 `assets/i18n/`。
-- **桌面目标**：Windows 和 Linux。macOS 应用、Xcode 工程和专用 CI 已退役，共享引擎中的 Metal 代码用于历史参考和可选引擎对比。
+- **桌面目标**：Windows 和 Linux。两个平台共用 Vulkan 引擎，原生测试对照公开 Python 参考与已记录的成像基准。
 - **资源与宿主查找顺序**：
   - `engine/resources/` 已入库（15 MB 预烘焙数据），编译无需 Python；CMake 自动叠加 `engine/resources_product/profiles`（含黑白胶片与 Ilford Multigrade IV RC，`camera_filter` 见 `API-SPEC-callable-render-service.md` §15）。
   - `desktop/src-tauri/src/host.rs` 按顺序查找宿主：`CLEARROLL_HOST_DIR`（兼容 `SPEKTRALAB_HOST_DIR`）→ 打包内嵌 sidecar（`clearroll-host[.exe]`）→ `build/host-win-x64/`。Windows Debug 桌面还会回退到当前检出的 `build/windows/engine/host/`。

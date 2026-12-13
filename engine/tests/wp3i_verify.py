@@ -320,6 +320,7 @@ def prophoto_gain_with_mold(cm_new, white_xy, m_old):
 # ---------------------------------------------------------------------------
 # ΔE00 proxy
 
+# ColorChecker Classic, sRGB 8-bit (X-Rite's published values, D65-adapted).
 CHECKER = [
     (115, 82, 68), (194, 150, 130), (98, 122, 157), (87, 108, 67), (133, 128, 177), (103, 189, 170),
     (214, 126, 44), (80, 91, 166), (193, 90, 99), (94, 60, 108), (157, 188, 64), (224, 163, 46),
@@ -396,7 +397,7 @@ def de_proxy():
     return {
         "kind": "proxy",
         "chart": "X-Rite ColorChecker Classic 24 patches, sRGB 8-bit values from "
-                 "engine/tests/parity_metal_vulkan.py:96-101 (X-Rite published, D65-adapted)",
+                 "engine/tests/wp3i_verify.py CHECKER (X-Rite published, D65-adapted)",
         "reference": "sRGB D65 -> linear -> XYZ D65 -> Bradford D65->D50 -> Lab(D50 2 degree)",
         "camera_matrix": "LibRaw 0.22.3 adobe_coeff ILCE-7M4 (estimated, public table); "
                          "CM1=Standard Light A, CM2=D65; CM2 is a synthetic warm variant "

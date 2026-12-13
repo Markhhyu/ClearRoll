@@ -13,6 +13,14 @@ describe('Windows copy', () => {
     }
   });
 
+  it('describes missing Windows updates without referring to other platforms', () => {
+    for (const table of [en, zhHans]) {
+      const message = table['settingsPages.noWindowsX64PackageWasFoundIn'];
+      expect(message).toContain('Windows x64');
+      expect(message).not.toMatch(/macOS|Darwin/i);
+    }
+  });
+
   it('never shows Command or Shift glyphs', () => {
     for (const [name, table] of Object.entries({ 'en.json': en, 'zh-Hans.json': zhHans })) {
       const text = JSON.stringify(table);

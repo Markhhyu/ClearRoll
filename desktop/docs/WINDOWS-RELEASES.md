@@ -10,7 +10,7 @@ Windows has an independent prerelease line. For example:
 
 Keep the title short. Put changes, validation and limitations in
 `desktop/docs/releases/beta.3.md`, not in the title. Never attach a new
-Windows build to a macOS release just because the numeric version matches.
+Windows build to an unrelated release just because the numeric version matches.
 
 ## Prepare and check
 
@@ -31,7 +31,7 @@ On the **Desktop (Linux, Windows)** workflow, select **Windows_Linux** and
 explicitly enable **publish_windows**. The default is false. The release job
 waits for Linux, Windows cross-build, native MSVC, frontend and both package
 jobs. It publishes an independent Windows prerelease without changing
-GitHub's Latest macOS release.
+the release marked Latest on GitHub.
 
 The Windows package job stages a portable from the same installed app that
 passed the install check, checks its host and packages the whole directory.

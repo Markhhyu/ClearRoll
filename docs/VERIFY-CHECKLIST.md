@@ -39,8 +39,7 @@
    - **前端检查**由 `frontend` 控制。改动桌面代码时，跑 `Frontend checks` 和 `Rust library tests (Windows x64, MSVC)`。
    - **集中实测**时按[打包操作手册](RELEASE-RUNBOOK.md#集中打测试包)手动选择平台。检查对应的 `Package` 作业和产物。推送 `v*` 标签仍自动构建两端安装包。
 2. **Windows build**：仅改动 `engine/**`、`CMakeLists.txt` 或该工作流时跑（MSYS2 MinGW 干净编译，`-SkipTests`，无 Vulkan 设备）。
-3. **Build**（`.github/workflows/build.yml`）：旧 macOS 构建，不作为 Windows 改动判定依据。
-4. **Engine parity (public Python reference)**：在目标分支为 `main`（以及遗留的 `Windows_Linux`）且改动 `engine/**` 的 PR 上跑（Linux lavapipe，`--size 256`），另有每日 UTC 03:17 的 schedule 整图回归。
+3. **Engine parity (public Python reference)**：在目标分支为 `main`（以及遗留的 `Windows_Linux`）且改动 `engine/**` 的 PR 上跑（Linux lavapipe，`--size 256`），另有每日 UTC 03:17 的 schedule 整图回归。
 
 ---
 
@@ -49,9 +48,9 @@
 ### 1. 改动引擎或渲染（`engine/`）
 1. **本机编译与 CTest**：用 `AGENTS.md` 中的 `engine/build-windows.ps1` 编译并在 `build\windows` 跑 `ctest`，**汇报具体通过数**（如 `67/67`）。
 2. **Parity（胶片成像未偏移）**：
-   - **公开可跑**（无需私有上游 fork）：`engine/tests/parity_upstream.py`、`engine/tests/parity_product_stocks.py`、`engine/tests/calibration_sweep.py`（以及仅需 dylib 的 `engine/tests/bw_checks.py`）。
+   - **公开可跑**（无需私有上游 fork）：`engine/tests/parity_upstream.py`、`engine/tests/parity_product_stocks.py`、`engine/tests/calibration_sweep.py`（以及仅需引擎动态库 的 `engine/tests/bw_checks.py`）。
    - **需私有上游 Python 参考（`PYTHONPATH=<fork>/src`）**：`parity_render.py`、`parity_schema.py`、`parity_session.py`、`parity_grain.py`、`parity_lut.py`、`parity_setup.py`、`parity_exposure.py`。
-   - **需 Mac**：`parity_metal_vulkan.py`。本机没跑的项必须如实写进“没做什么”，不可把公开几项说成“全部 parity”。
+   - **覆盖范围**：本机没跑的项必须如实写进“没做什么”，不可把公开几项说成“全部 parity”。
    - **硬门槛**（`parity_upstream.py`，关颗粒和光晕；本机建议 `--size 512`，CI 用 `--size 256`）：最大绝对差 `<= 3e-5`（`FLOAT_TOLERANCE`），超过 1 个 16-bit 码值的像素占比 `<= 1e-5`（`COUNT_OUTLIER_FRACTION`）。汇报中写出实测最大值与占比。
 3. **默认实验固定参数**：默认对比片种 `kodak_portra_400` + `kodak_portra_endura`，工作精度 `float32`，颗粒采样 `exact`。
 4. **性能测量（Trap 17）**：同一机器、同一会话内**改前改后交替跑**，注明 GPU 型号和后台占用。使用环境变量：

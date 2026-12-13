@@ -50,11 +50,9 @@ profile that is not an alias is an error rather than an ignored field.
 The engine loads this directory from its resources root at setup
 (`engine/src/core/setup_cache.hpp` → `MinilabCatalog::init`). A missing or
 invalid `minilab/index.json` makes **engine creation fail** with an error — it
-does not silently fall back to the optical path. Both bundle steps copy the
-whole `engine/resources/` tree, so the catalog ships with it:
-
-- CMake's `spektralab_vulkan_resources` target stages `engine/resources/` for the desktop host.
-- `app/SpektraLab/tools/build_engine_mac.sh` — `rsync -a --exclude '*.metallib' --exclude '*.metalar' engine/resources/ $res/` (`$res` is `build/engine-macosx/EngineResources`)
+does not silently fall back to the optical path. The CMake target
+`spektralab_vulkan_resources` stages the whole `engine/resources/` tree for
+the Windows and Linux desktop host.
 
 The app's engine identity also hashes `engine/resources`, so a catalog change
 changes the engine identity and cannot reuse a stale cache.
@@ -62,9 +60,9 @@ changes the engine identity and cannot reuse a stale cache.
 Check what actually shipped, from the files themselves (stdlib only, no venv):
 
 ```sh
-python3 engine/tests/minilab_catalog_check.py <app>/Contents/Resources/Resources/engine
-# or, for the Mac app's build tree (tools/build_engine_mac.sh):
-python3 engine/tests/minilab_catalog_check.py app/SpektraLab/build/engine-macosx/EngineResources
+python3 engine/tests/minilab_catalog_check.py build/linux/engine/resources
+# Windows
+python engine/tests/minilab_catalog_check.py build/win/engine/resources
 ```
 
 It re-derives the table length and FNV-1a 64-bit payload hash, the named
