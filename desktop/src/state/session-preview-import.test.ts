@@ -9,10 +9,10 @@ const fake = vi.hoisted(() => ({
   key: vi.fn(), read: vi.fn(), write: vi.fn(async (_key: string, _image: RgbaImage) => true), thumbnail: vi.fn(),
   open: vi.fn(), close: vi.fn(async () => {}), renderView: vi.fn(), renderSource: vi.fn(), load: vi.fn(), files: vi.fn(),
   frames: { print: null as RenderReply | null, original: null as RgbaImage | null },
-  pauseThumbs: vi.fn(), forget: vi.fn(),
+  pauseThumbs: vi.fn(), forget: vi.fn(), probe: vi.fn(),
 }));
 vi.mock('./displayCache', () => ({ displayCacheKey: fake.key, readDisplayCache: fake.read, writeDisplayCache: fake.write,
-  forgetDisplayMemoryCache: fake.forget, peekDisplayCache: vi.fn(() => null) }));
+  forgetDisplayMemoryCache: fake.forget, peekDisplayCache: vi.fn(() => null), probeCameraPreviews: fake.probe }));
 vi.mock('./frames', () => ({ frameImages: fake.frames }));
 vi.mock('../image/thumbnail', () => ({ makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
 vi.mock('./thumbs', () => ({ thumbs: { reset: vi.fn(), setPaused: fake.pauseThumbs, setPrint: vi.fn() } }));
@@ -40,6 +40,7 @@ beforeEach(async () => {
   fake.frames.print = null; fake.frames.original = null;
   fake.key.mockImplementation(async (descriptor: DisplayCacheDescriptor) => JSON.stringify(descriptor));
   fake.read.mockResolvedValue(null);
+  fake.probe.mockImplementation(async (descriptors: DisplayCacheDescriptor[]) => descriptors.map(() => false));
   fake.write.mockResolvedValue(true);
   fake.thumbnail.mockResolvedValue(image());
   fake.open.mockImplementation(async (path: string) => ({ session: `sid:${path}`, width: 6000, height: 4000, kind: 'raw', metadata: {} }));
@@ -76,6 +77,10 @@ describe('background import preview integration', () => {
 
     session.setPreviewLibraryVisible(false);
     expect(session.importPreviews.getSnapshot().foregroundBusy).toBe(true);
+    session.setPreviewLibraryVisible(true);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(session.importPreviews.getSnapshot().total).toBe(0);
+    expect(fake.probe).toHaveBeenCalledTimes(1);
   });
 
   it('does not count an extracted camera preview whose cache write was rejected as prepared', async () => {
@@ -116,7 +121,48 @@ describe('background import preview integration', () => {
     expect(fake.open.mock.calls.map(([path]) => path)).toEqual(['/owned/first.jpg']);
   });
 
-  it('reuses camera previews already on disk without extracting them again', async () => {
+  it('checks 295 cached cameras in bounded batches without reading pixels or publishing a progress bar', async () => {
+    fake.files.mockResolvedValue([file('first.jpg'), ...Array.from({ length: 295 }, (_, i) => file(i + '.ARW'))]);
+    fake.probe.mockImplementation(async (ds: DisplayCacheDescriptor[]) => ds.map(() => true));
+    const totals: number[] = [];
+    const off = session.importPreviews.subscribe(() => totals.push(session.importPreviews.getSnapshot().total));
+    await session.openFolder('/owned');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fake.probe).not.toHaveBeenCalled();
+    fake.read.mockClear();
+    fake.thumbnail.mockClear();
+    session.setPreviewLibraryVisible(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    off();
+    expect(fake.probe.mock.calls.map(([ds]) => ds.length)).toEqual([64, 64, 64, 64, 39]);
+    expect(totals.length).toBeGreaterThan(0);
+    expect(totals.every((n) => !n)).toBe(true);
+    expect(fake.read).not.toHaveBeenCalled();
+    expect(fake.thumbnail).not.toHaveBeenCalled();
+  });
+
+  it('only lists missing cameras and silently skips a fully warm re-entry', async () => {
+    fake.probe.mockResolvedValueOnce([true, false]).mockResolvedValueOnce([true, true]);
+    await openLibrary();
+    await vi.advanceTimersByTimeAsync(2500);
+    const embedded = () => fake.thumbnail.mock.calls.filter(([, , camera]) => camera);
+    expect(embedded()).toEqual([['/owned/last.NEF', 2048, true]]);
+    expect(session.importPreviews.getSnapshot()).toMatchObject({ total: 1, completed: 1 });
+    await session.openFolder('/owned');
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(session.importPreviews.getSnapshot().total).toBe(0);
+    expect(embedded()).toHaveLength(1);
+  });
+
+  it('does not start extracting previews when disk caching is disabled', async () => {
+    fake.probe.mockResolvedValue(null);
+    await openLibrary();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(fake.thumbnail.mock.calls.some(([, , camera]) => camera)).toBe(false);
+    expect(session.importPreviews.getSnapshot().total).toBe(0);
+  });
+
+  it('rechecks misses before extracting if another writer filled the cache after the probe', async () => {
     fake.read.mockImplementation(async (key: string) => cameraKey(key).embeddedCameraPreview ? image('cached-camera') : null);
     await openLibrary();
     fake.thumbnail.mockClear();

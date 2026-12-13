@@ -101,6 +101,16 @@ export async function displayCacheKey(descriptor: DisplayCacheDescriptor): Promi
   if (!port.available()) return null;
   try { return await port.key(descriptor); } catch { return null; }
 }
+/** Presence hints only. Never decode or retain image bytes for an idle scan. */
+export async function probeCameraPreviews(descriptors: DisplayCacheDescriptor[]): Promise<boolean[] | null> {
+  const port = frameCache();
+  if (!port.available() || clearing) return null;
+  const generation = memoryGeneration;
+  const hits = await port.probeCamera(descriptors);
+  if (generation !== memoryGeneration || clearing || hits?.length !== descriptors.length) return null;
+  return hits;
+}
+
 export async function readDisplayCache(key: string | null, options: DisplayCacheOptions = {}): Promise<DisplayImage | null> {
   if (!validKey(key) || clearing) return null;
   const cached = peekDisplayCache(key);

@@ -22,6 +22,7 @@ export interface PreviewQueueSnapshot {
 export type PreviewJobResult = void | 'skipped';
 /** Check signal after each host await and before publishing/writing a result. */
 export type PreviewRunner = (job: PreviewJob, signal: AbortSignal) => Promise<PreviewJobResult>;
+type PreviewPlan = (signal: AbortSignal) => Promise<readonly PreviewJob[]>;
 type State = 'pending' | 'completed' | 'skipped' | 'failed';
 interface Entry { job: PreviewJob; state: State }
 interface Active { job: PreviewJob; controller: AbortController }
@@ -29,6 +30,8 @@ interface Active { job: PreviewJob; controller: AbortController }
 export class PreviewQueue {
   private entries = new Map<string, Entry>();
   private active: Active | null = null;
+  private plan: PreviewPlan | null = null;
+  private scanning: AbortController | null = null;
   private currentPath: string | null = null;
   private paused = false;
   private foregroundBusy = false;
@@ -50,9 +53,20 @@ export class PreviewQueue {
     return () => { this.listeners.delete(listener); };
   };
 
+  /** Do not publish candidates as work until we know which previews are missing. */
+  planWhenIdle(plan: PreviewPlan, currentPath: string | null): void {
+    if (this.disposed) return;
+    this.cancel();
+    this.currentPath = currentPath;
+    this.plan = plan;
+    this.schedule();
+  }
+
   /** A new import retries failures. Only completed, identical versions survive. */
   replace(jobs: readonly PreviewJob[], currentPath: string | null = this.currentPath): void {
     if (this.disposed) return;
+    this.plan = null;
+    this.scanning?.abort();
     const next = new Map<string, Entry>();
     for (const job of jobs) {
       const old = this.entries.get(job.path);
@@ -85,7 +99,10 @@ export class PreviewQueue {
   setForegroundBusy(busy: boolean): void {
     if (this.disposed || this.foregroundBusy === busy) return;
     this.foregroundBusy = busy;
-    if (busy) this.active?.controller.abort();
+    if (busy) {
+      this.active?.controller.abort();
+      this.scanning?.abort();
+    }
     this.changed();
   }
 
@@ -100,6 +117,8 @@ export class PreviewQueue {
   }
 
   cancel(): void {
+    this.plan = null;
+    this.scanning?.abort();
     this.entries.clear();
     this.active?.controller.abort();
     this.changed();
@@ -107,7 +126,7 @@ export class PreviewQueue {
 
   /** Set foreground busy first, then wait for the active task to release resources. */
   whenIdle(): Promise<void> {
-    if (!this.active) return Promise.resolve();
+    if (!this.active && !this.scanning) return Promise.resolve();
     return new Promise((resolve) => { this.idleWaiters.add(resolve); });
   }
 
@@ -138,11 +157,16 @@ export class PreviewQueue {
   }
 
   private schedule(): void {
-    if (this.scheduled || this.disposed || this.active || this.paused || this.foregroundBusy) return;
+    if (this.scheduled || this.disposed || this.active || this.scanning || this.foregroundBusy) return;
+    if (!this.plan && (this.paused || !this.snapshot.pending)) return;
     this.scheduled = true;
     queueMicrotask(() => {
       this.scheduled = false;
-      if (this.disposed || this.active || this.paused || this.foregroundBusy) return;
+      if (this.disposed || this.active || this.scanning || this.foregroundBusy) return;
+      // A paused queue still needs to discover its missing entries so that
+      // Resume remains accessible. Only the runner can generate previews.
+      if (this.plan) { void this.scan(this.plan); return; }
+      if (this.paused) return;
       const entries = [...this.entries.values()];
       const index = entries.findIndex((entry) => entry.job.path === this.currentPath);
       const preferred = index < 0 ? [] : [entries[index], entries[index + 1], entries[index - 1]];
@@ -153,6 +177,27 @@ export class PreviewQueue {
       this.changed();
       void this.execute(active);
     });
+  }
+
+  private async scan(plan: PreviewPlan): Promise<void> {
+    const controller = new AbortController();
+    this.scanning = controller;
+    let jobs: readonly PreviewJob[] = [];
+    try {
+      jobs = await plan(controller.signal);
+    } catch {
+      // A failed background check must not block the editor or retry in a loop.
+    } finally {
+      this.scanning = null;
+      if (!controller.signal.aborted) this.replace(jobs);
+      this.releaseSlot();
+    }
+  }
+
+  private releaseSlot(): void {
+    for (const resolve of this.idleWaiters) resolve();
+    this.idleWaiters.clear();
+    this.schedule();
   }
 
   private async execute(active: Active): Promise<void> {
@@ -167,9 +212,8 @@ export class PreviewQueue {
       // after abort is still obsolete and must not complete the replacement job.
       if (!active.controller.signal.aborted && entry?.job.key === active.job.key) entry.state = state;
       this.active = null;
-      for (const resolve of this.idleWaiters) resolve();
-      this.idleWaiters.clear();
       this.changed();
+      this.releaseSlot();
     }
   }
 }

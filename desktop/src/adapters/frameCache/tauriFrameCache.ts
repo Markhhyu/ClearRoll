@@ -8,6 +8,7 @@ export function createTauriFrameCachePort(): FrameCachePort {
   return {
     available: () => inTauri(),
     key: (descriptor) => invoke<string>('frame_cache_key', { descriptor }),
+    probeCamera: (descriptors) => invoke<boolean[] | null>('frame_cache_probe_camera', { descriptors }),
     read: (key) => invoke<ArrayBuffer>('frame_cache_read', { key }),
     write: (frame) => invoke<boolean>('frame_cache_write', frame),
     writeFromTransport: (frameId, key, category, metadata) =>

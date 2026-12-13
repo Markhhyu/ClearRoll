@@ -10,6 +10,53 @@ function deferred() {
 }
 
 describe('background preview scheduling', () => {
+  it('never publishes stale probe results after changing collections or cancelling', async () => {
+    const first = deferred();
+    const run = vi.fn(async (_job: PreviewJob) => {});
+    const queue = new PreviewQueue(run);
+    queue.planWhenIdle(async () => { await first.promise; return jobs('old'); }, 'old');
+    await turn();
+    expect(queue.getSnapshot().total).toBe(0);
+    const second = vi.fn(async () => jobs('fresh'));
+    queue.planWhenIdle(second, 'fresh');
+    await turn();
+    expect(second).not.toHaveBeenCalled();
+    first.resolve();
+    await turn();
+    expect(run.mock.calls.map(([j]) => j.path)).toEqual(['fresh']);
+    const late = deferred();
+    queue.planWhenIdle(async () => { await late.promise; return jobs('cancelled'); }, null);
+    await turn();
+    queue.cancel();
+    late.resolve();
+    await queue.whenIdle();
+    expect(queue.getSnapshot().total).toBe(0);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('interrupts probes for editing and keeps paused missing jobs resumable', async () => {
+    const first = deferred();
+    const run = vi.fn(async (_job: PreviewJob) => {});
+    const queue = new PreviewQueue(run);
+    const plan = vi.fn(async (_signal: AbortSignal) => { await first.promise; return jobs('a'); });
+    queue.planWhenIdle(plan, null);
+    await turn();
+    queue.setForegroundBusy(true);
+    expect(plan.mock.calls[0]![0].aborted).toBe(true);
+    first.resolve();
+    await queue.whenIdle();
+    expect(queue.getSnapshot().total).toBe(0);
+    queue.setPaused(true);
+    queue.setForegroundBusy(false);
+    await turn();
+    expect(plan).toHaveBeenCalledTimes(2);
+    expect(queue.getSnapshot()).toMatchObject({ paused: true, pending: 1, total: 1 });
+    expect(run).not.toHaveBeenCalled();
+    queue.setPaused(false);
+    await turn();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('prioritises the current photo and its neighbours before the import order', async () => {
     const paths: string[] = [];
     const queue = new PreviewQueue(async (job) => { paths.push(job.path); });

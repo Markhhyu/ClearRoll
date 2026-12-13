@@ -9,6 +9,8 @@ export interface FrameCachePort {
   /** False in a browser/mock run: memory only, no disk. */
   available(): boolean;
   key(descriptor: unknown): Promise<string | null>;
+  /** Check embedded-preview headers without transferring pixels. Null means caching is off. */
+  probeCamera(descriptors: unknown[]): Promise<boolean[] | null>;
   /** The framed header+payload bytes the state layer decodes. */
   read(key: string): Promise<ArrayBuffer>;
   /** One framed image; true when it was stored. */
@@ -27,6 +29,7 @@ let installed: FrameCachePort | null = null;
 const disabled: FrameCachePort = {
   available: () => false,
   key: async () => null,
+  probeCamera: async () => null,
   read: async () => { throw new Error('frame cache is not installed'); },
   write: async () => false,
   status: async () => null,

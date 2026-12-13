@@ -86,6 +86,17 @@ test('library thumbnail progress never occupies the edit canvas', async ({ page 
   await expect(page.getByTestId('preview-build-status')).toHaveCount(0);
   await page.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Library' }).click();
   await expect(page.getByTestId('preview-build-status')).toContainText('Library thumbnails paused');
+  // The mock host has no disk cache. Supply a fully cached plan and verify
+  // the mounted Library removes the old progress even when paused.
+  await page.evaluate(async () => {
+    const path = '/src/state/session.ts';
+    const { importPreviews } = await import(path);
+    await new Promise<void>((resolve) => {
+      importPreviews.planWhenIdle(async () => { resolve(); return []; }, null);
+    });
+    await importPreviews.whenIdle();
+  });
+  await expect(page.getByTestId('preview-build-status')).toHaveCount(0);
 });
 
 test('imports shooting metadata and filters by lens and ISO after restart', async ({ page }) => {

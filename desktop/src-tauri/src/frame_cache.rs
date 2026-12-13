@@ -162,6 +162,32 @@ impl FrameCache {
         self.directory(&preferences).store_encoded(key, &head, payload, cap)
     }
 
+    /// A hint for the idle library queue only. Never serves pixels or touches
+    /// the LRU clock. The real read still checks the entire image digest.
+    pub fn probe_camera(&self, descriptors: &[Value]) -> Result<Option<Vec<bool>>, String> {
+        if descriptors.len() > 64 { return Err("Too many camera preview descriptors".into()); }
+        let dir = {
+            let preferences = self.preferences.lock().map_err(|e| e.to_string())?;
+            if preferences.cap_bytes == 0 { return Ok(None); }
+            self.directory(&preferences)
+        };
+        dir.prepare()?;
+        let hits = descriptors.iter().map(|d| {
+            if d["kind"] != "original" || d["configuration"]["embeddedCameraPreview"] != true {
+                return false;
+            }
+            // Use exactly the foreground identity, including the live source
+            // revision. Older camera entries may have the "print" eviction tag.
+            let Ok(key) = key(d, "embedded-camera-preview-v1") else { return false };
+            let path = dir.dir.join(format!("{key}.spfc"));
+            let Ok(md) = fs::symlink_metadata(&path) else { return false };
+            if !md.is_file() || !plain(&md) { return false; }
+            let Ok(mut file) = File::open(path) else { return false };
+            read_header(&mut file, md.len(), &key).is_ok()
+        }).collect();
+        Ok(Some(hits))
+    }
+
     pub fn load(&self, key: &str) -> Result<Option<(Value, Vec<u8>)>, String> {
         let preferences = self.preferences.lock().map_err(|e| e.to_string())?;
         self.directory(&preferences).load(key, preferences.cap_bytes)
@@ -230,6 +256,28 @@ fn valid_image(header: &Value, bytes: usize) -> bool {
     let bpp=match image["format"].as_str(){Some("rgba8")=>4,Some("rgba16")=>8,_=>return false};
     w>0&&h>0&&w<=16384&&h<=16384&&w*h*bpp==bytes as u64&&bytes<=MAX_IMAGE
         &&matches!(image["colorSpace"].as_str(),Some("sRGB"|"Display P3"))
+}
+
+// Shared by background presence checks and full reads. Stop before the first
+// pixel, including for entries with an untrusted payload length.
+fn read_header(file: &mut impl Read, len: u64, key: &str) -> Result<(Value, usize), String> {
+    let mut head = [0u8; 12];
+    file.read_exact(&mut head).map_err(|e| e.to_string())?;
+    if &head[..4] != b"SPFC" { return Err("Cache magic".into()); }
+    let h = u32::from_le_bytes(head[4..8].try_into().unwrap()) as usize;
+    let p = u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize;
+    if h > MAX_HEADER || p > MAX_IMAGE || len != (12 + h + p) as u64 {
+        return Err("Cache bounds".into());
+    }
+    let mut bytes = vec![0; h];
+    file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+    let header: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if header["version"] != 1 || header["key"] != key || !valid_image(&header["metadata"], p)
+        || !header["checksum"].as_str().is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err("Cache schema".into());
+    }
+    Ok((header, p))
 }
 
 fn category(path: &Path) -> &'static str {
@@ -311,16 +359,10 @@ impl CacheDirectory {
         let Ok(md)=fs::symlink_metadata(&path)else{return Ok(None)};
         if !md.is_file()||!plain(&md){return Ok(None);}
         let result=(||{
-            if md.len()>MAX_IMAGE as u64+MAX_HEADER as u64+12{return Err("Oversize cache".to_string());}
-            let mut f=OpenOptions::new().read(true).write(true).open(&path).map_err(|e|e.to_string())?;let mut head=[0u8;12];f.read_exact(&mut head).map_err(|e|e.to_string())?;
-            if &head[..4]!=b"SPFC"{return Err("Cache magic".into());}
-            let h=u32::from_le_bytes(head[4..8].try_into().unwrap())as usize;let p=u32::from_le_bytes(head[8..12].try_into().unwrap())as usize;
-            if h>MAX_HEADER||p>MAX_IMAGE||md.len()!=(12+h+p)as u64{return Err("Cache bounds".into());}
-            let mut header=vec![0;h];f.read_exact(&mut header).map_err(|e|e.to_string())?;
-            let header:Value=serde_json::from_slice(&header).map_err(|e|e.to_string())?;
-            if header["version"]!=1||header["key"]!=key||!valid_image(&header["metadata"],p){return Err("Cache schema".into());}
+            let mut f=OpenOptions::new().read(true).write(true).open(&path).map_err(|e|e.to_string())?;
+            let (header, p) = read_header(&mut f, md.len(), key)?;
             let mut payload=vec![0;p];f.read_exact(&mut payload).map_err(|e|e.to_string())?;
-            if header["checksum"].as_str()!=Some(digest(&payload).as_str()){return Err("Cache checksum".into());}
+            if header["checksum"].as_str()!=Some(digest(&payload).as_str()){return Err("Cache checksum".to_string());}
             let _=f.set_times(FileTimes::new().set_modified(SystemTime::now()));
             Ok((header["metadata"].clone(),payload))
         })();
@@ -358,6 +400,63 @@ pub fn engine_fingerprint(program:&Path,resources:&Path)->Result<String,String>{
 
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]
+    fn camera_probe_reads_only_headers_and_preserves_the_foreground_checksum() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("frames");
+        let settings = root.path().join("settings.json");
+        let cache = FrameCache::new(dir.clone(), settings.clone());
+        let raw = root.path().join("source.arw");
+        fs::write(&raw, b"raw").unwrap();
+        let d = json!({"kind":"original","sources":[raw],"configuration":{"embeddedCameraPreview":true,"longEdge":2048}});
+        let key = key(&d, "engine-build").unwrap();
+        let metadata = json!({"image":{"width":2,"height":2,"format":"rgba8","colorSpace":"sRGB"}});
+        assert!(cache.store(&key, &metadata, &[1; 16], "print").unwrap());
+        let path = dir.join(format!("{key}.spfc"));
+        let mut bytes = fs::read(&path).unwrap();
+        let mut cursor = std::io::Cursor::new(&bytes);
+        let (_, len) = read_header(&mut cursor, bytes.len() as u64, &key).unwrap();
+        assert_eq!(cursor.position() as usize, bytes.len() - len);
+        let reopened = FrameCache::new(dir.clone(), settings);
+        let old = UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        File::options().write(true).open(&path).unwrap().set_times(FileTimes::new().set_modified(old)).unwrap();
+        let mut other = d.clone();
+        other["configuration"]["longEdge"] = json!(512);
+        assert_eq!(reopened.probe_camera(&[d.clone(), other]).unwrap(), Some(vec![true, false]));
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), old);
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(&path, &bytes).unwrap();
+        let probe = || reopened.probe_camera(std::slice::from_ref(&d)).unwrap();
+        assert_eq!(probe(), Some(vec![true]));
+        assert!(reopened.load(&key).unwrap().is_none());
+        assert_eq!(probe(), Some(vec![false]));
+        fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+        assert_eq!(probe(), Some(vec![false]));
+        assert!(path.exists()); // Only a real read can discard corrupt pixels.
+        assert!(reopened.probe_camera(&vec![d.clone(); 65]).is_err());
+        reopened.configure(0).unwrap();
+        assert_eq!(probe(), None);
+    }
+
+    #[test]
+    fn camera_probe_rechecks_source_identity_and_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = FrameCache::new(root.path().join("frames"), root.path().join("settings.json"));
+        let raw = root.path().join("source.arw");
+        fs::write(&raw, b"raw").unwrap();
+        let d = json!({"kind":"original","sources":[raw],"configuration":{"embeddedCameraPreview":true}});
+        let id = key(&d, "build").unwrap();
+        let metadata = json!({"image":{"width":2,"height":2,"format":"rgba8","colorSpace":"sRGB"}});
+        assert!(cache.store(&id, &metadata, &[1; 16], "camera").unwrap());
+        let probe = || cache.probe_camera(std::slice::from_ref(&d)).unwrap().unwrap()[0];
+        assert!(probe());
+        cache.set_directory(Some(root.path().to_owned())).unwrap();
+        assert!(!probe());
+        cache.set_directory(None).unwrap();
+        assert!(probe());
+        fs::write(&raw, b"new source").unwrap();
+        assert!(!probe());
+    }
     #[test]fn persistence_eviction_corruption_and_source_identity(){
         let root=std::env::temp_dir().join(format!("spk-cache-test-{}-{}",std::process::id(),SERIAL.fetch_add(1,Ordering::Relaxed)));
         fs::create_dir_all(&root).unwrap();
