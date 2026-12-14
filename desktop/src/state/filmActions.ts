@@ -1,13 +1,15 @@
 // filmActions.ts — the Layer 1 editing door, out of the session store.
 //
-// `setParams` is the only way a film parameter changes: it asks the session for
+// `commit` is the only way a film parameter changes: it asks the session for
 // the film-stage normalisation, pushes undo, runs the film-edge transition,
 // saves and requests a render. The stock picks, the bypass toggle and the
 // camera/enlarger controls are the same door with their own guards. Everything
 // they need is injected, so undo and the pair update stay the session's.
 
 import { sourceGeometryFor } from '@shared/filmEdge';
-import { jsonEqual, pickedFilmParams, applyAEMethod, clamp, type AEMethod, type FeatureGate, type FilmParams } from '@shared/params';
+import { cleanFilmRecipe, stockRecipe } from '@shared/filmLook';
+import type { BuiltinPreset } from '@shared/presets';
+import { jsonEqual, applyAEMethod, clamp, type AEMethod, type FeatureGate, type FilmParams } from '@shared/params';
 import { PAIR_SIDES, printTrim, type HalfFramePair } from '@shared/pair';
 import { packRefsFor } from '@shared/packRefs';
 import type { StockCatalog } from '@shared/stocks';
@@ -31,6 +33,7 @@ export interface FilmActionDeps<S extends FilmActionState> {
   requestPrint(): void;
   /** The session's Layer 1 normalisation (placement → intent, stage rules). */
   filmStageParams(p: FilmParams): FilmParams;
+  derivedFilmFormat(side: FilmParams['filmSide'], mm: number): number;
   /** Geometry/held-crop changes when the film edge turns on or off. */
   edgeTransition(sidecar: Sidecar, next: FilmParams): Sidecar;
   resolveCurrentFilmEdge(): void;
@@ -44,7 +47,8 @@ export interface FilmActionDeps<S extends FilmActionState> {
 }
 
 export interface FilmActions {
-  setParams(fn: (p: FilmParams) => FilmParams): void;
+  setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset'): void;
+  selectFilmLook(preset: BuiltinPreset): void;
   selectFilmStock(filmStock: string, keepPaper?: boolean): void;
   toggleNoFilm(): void;
   selectPrintStock(printStock: string): void;
@@ -65,13 +69,27 @@ function randomSeed(max = 2147483647) {
 export function createFilmActions<S extends FilmActionState>(deps: FilmActionDeps<S>): FilmActions {
   const { get, set } = deps;
 
-  function setParams(fn: (p: FilmParams) => FilmParams) {
+  function setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset') {
+    const { sidecar, batchExporting } = get();
+    if (batchExporting) return;
+    const recipe = source === 'preset' && sidecar.curatedLookId ? { ...sidecar, curatedLookId: undefined } : sidecar;
+    commit(recipe, fn(sidecar.params));
+  }
+
+  // A look replaces both layers in one undo/save/render. Edge transitions
+  // still compare against the old gate, even when the new recipe is a preset.
+  function commit(recipe: Sidecar, params = recipe.params) {
     const s = get();
-    if (s.batchExporting) return;
-    const next = deps.filmStageParams(fn(s.sidecar.params));
-    if (jsonEqual(next, s.sidecar.params)) return;
+    const resetGrade = recipe.adjustments !== s.sidecar.adjustments;
+    // Stock format is an effect setting. Derive the reset size from the
+    // current photo and crop, just as on first open. Pairs resolve it below.
+    const next = deps.filmStageParams(resetGrade && !s.pair
+      ? { ...params, filmFormatMM: deps.derivedFilmFormat(params.filmSide, params.sideLengthMM) }
+      : params);
+    if (jsonEqual(next, s.sidecar.params) &&
+        (recipe === s.sidecar || jsonEqual({ ...recipe, params: next }, s.sidecar))) return;
     deps.pushUndo();
-    const edge = deps.edgeTransition(get().sidecar, next);
+    const edge = deps.edgeTransition({ ...recipe, params: s.sidecar.params }, next);
     const derived = packRefsFor(edge.params, get().catalog);
     const packs = { ...edge.packs };
     if (derived?.film) packs.film = derived.film; else delete packs.film;
@@ -80,7 +98,11 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
     // an unchanged stock forward to the active version.
     if (edge.params.filmStock === s.sidecar.params.filmStock && edge.packs?.film) packs.film = edge.packs.film;
     if (edge.params.printStock === s.sidecar.params.printStock && edge.packs?.print) packs.print = edge.packs.print;
-    set({ sidecar: { ...edge, packs: Object.values(packs).some(Boolean) ? packs : undefined } } as Partial<S>);
+    set({
+      sidecar: { ...edge, packs: Object.values(packs).some(Boolean) ? packs : undefined },
+      ...(resetGrade ? { layer2NeutralNote: '' } : {}),
+    } as Partial<S>);
+    if (s.sidecar.noFilm && !edge.noFilm) deps.discardModePreview();
     deps.resolveCurrentFilmEdge();
     if (sourceGeometryFor(get().sidecar.params, get().sidecar.geometry, s.gate, get().sidecar.noFilm))
       set({ showingOriginal: false, comparing: false } as Partial<S>);
@@ -130,19 +152,17 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
 
   return {
     setParams,
+    selectFilmLook(preset) {
+      const s = get();
+      if (s.batchExporting || !s.selection) return;
+      deps.resetUndoCoalescing();
+      commit(cleanFilmRecipe(s.sidecar, preset));
+    },
     selectFilmStock(filmStock, keepPaper = false) {
       const s = get();
       if (s.batchExporting) return;
-      // Stock picks are discrete edits, not a slider gesture to coalesce.
       deps.resetUndoCoalescing();
-      if (s.sidecar.noFilm) {
-        deps.pushUndo();
-        set({ sidecar: { ...s.sidecar, noFilm: false } } as Partial<S>);
-        deps.discardModePreview();
-      }
-      setParams((p) => pickedFilmParams(p, filmStock, get().catalog, keepPaper));
-      // Re-picking the same film still exits bypass, even if its params match.
-      if (s.sidecar.noFilm) { deps.scheduleSave(); deps.requestPrint(); }
+      commit(stockRecipe(s.sidecar, filmStock, s.catalog, keepPaper));
     },
     toggleNoFilm() {
       const s = get();

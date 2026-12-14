@@ -6,6 +6,8 @@ import type * as StocksModule from '@shared/stocks';
 import type * as SessionModule from './session';
 import { StockCatalog } from '@shared/stocks';
 import { decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
+import { createLocalAdjustment, createDodgeBurnLayer } from '@shared/localAdjust';
+import { createRetouchOp } from '@shared/retouch';
 import type { FileEntry } from '../platform';
 import stockData from '../../../assets/FilmStocks/StockCatalog.json';
 
@@ -711,5 +713,140 @@ describe('content-pack refs in editor edits', () => {
     expect(fake.profileRoots).toHaveBeenCalledWith([film]);
     expect(fake.setProfileRoots).toHaveBeenCalledWith(['C:/Packs/org.example.film/1.0.0/files']);
     expect(fake.setProfileRoots.mock.invocationCallOrder[0]).toBeLessThan(fake.setParams.mock.invocationCallOrder[0]!);
+  });
+});
+
+describe('curated film look transitions', () => {
+  const slide = 'fujifilm_provia_100f', negative = 'kodak_ektar_100';
+  const airy = 'builtin:fuji-sp3000-airy';
+  const released = new StockCatalog(stockData.stocks);
+  const current = () => session.sessionStore.getState().sidecar;
+  beforeEach(() => { session.sessionStore.setState({ catalog: released }); });
+
+  it.each([slide, negative, 'fujifilm_pro_400h'])('restores the direct pick for %s, even after re-opening', async stock => {
+    const { applyBuiltinPreset } = await import('./presets');
+    session.selectFilmStock(stock);
+    const direct = current().params;
+    expect(applyBuiltinPreset(airy)).toBe(true);
+    expect(current().params.scannerModel).toBe('frontier_sp3000');
+    session.setParams(p => ({ ...p, yFilterShift: 0.4, effects: { ...p.effects, glare: 1.6 } }));
+    session.setAdjustments(a => ({ ...a, exposure: 0.75 }));
+    await session.flushSave();
+    const saved = fake.save.mock.calls.at(-1)![1];
+    expect(saved).toMatchObject({ curatedLookId: airy });
+    session.sessionStore.setState({ sidecar: decodeSidecar(JSON.parse(JSON.stringify(saved))) });
+    session.selectFilmStock(stock);
+    expect(current().params).toEqual(direct);
+    expect(encodeSidecar(current())).not.toHaveProperty('curatedLookId');
+    expect(current().adjustments.exposure).toBe(0);
+    session.undo();
+    expect(current().adjustments.exposure).toBe(0.75);
+    expect(current().params.scannerModel).toBe('frontier_sp3000');
+    session.redo();
+    expect(current().params).toEqual(direct);
+    session.undo();
+    session.selectFilmStock(negative);
+    expect(current().params.scannerModel).toBe('off');
+  });
+
+  it('resets the global recipe in one step while keeping the photograph and local work', async () => {
+    const { applyBuiltinPreset } = await import('./presets');
+    const sc = current();
+    const local = [createLocalAdjustment('linear')], dodgeBurn = [createDodgeBurnLayer('brush')];
+    const photo = {
+      geometry: { ...sc.geometry, crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } },
+      decode: { ...sc.decode, whiteBalance: 'custom', temperature: 5100 },
+      retouch: [createRetouchOp({ strokes: [{ points: [[0.3, 0.5]], radius: 0.02 }] })],
+    };
+    session.sessionStore.setState({ sidecar: { ...sc, ...photo,
+      params: { ...sc.params, filmFrame: 'custom', sideLengthMM: 40, filmFormatMM: 60,
+        scannerLensBlur: 1, printBrightnessStops: -0.5, effects: { ...sc.params.effects, grain: 0.6 } },
+      adjustments: { ...sc.adjustments, contrast: 12, local, dodgeBurn },
+    } });
+    const before = current();
+    applyBuiltinPreset(airy);
+    expect(current()).toMatchObject({ ...photo, adjustments: { contrast: 0, local, dodgeBurn },
+      params: { filmFrame: sc.params.filmFrame, sideLengthMM: 24, printBrightnessStops: 0.45, scannerLensBlur: 0.4, effects: { grain: sc.params.effects.grain } } });
+    session.undo();
+    expect(current().params).toEqual(before.params);
+    expect(current().adjustments).toEqual(before.adjustments);
+    session.redo();
+    session.selectFilmStock(negative);
+    expect(current()).toMatchObject({ ...photo, adjustments: { contrast: 0, local, dodgeBurn },
+      params: { printBrightnessStops: 0, scannerModel: 'off', diffusionFilter: { active: false } } });
+  });
+
+  it('starts clean even when switching looks or applying the same one again', async () => {
+    const { applyBuiltinPreset } = await import('./presets');
+    applyBuiltinPreset(airy);
+    const clean = current();
+    for (const id of ['builtin:gold-200-vintage', airy]) {
+      applyBuiltinPreset(id);
+      session.setParams(p => ({ ...p, mFilterShift: 0.4 }));
+      session.setAdjustments(a => ({ ...a, contrast: 17 }));
+      applyBuiltinPreset(airy);
+      expect(current().params).toEqual(clean.params);
+      expect(current().adjustments).toEqual(clean.adjustments);
+    }
+  });
+
+  it('resets every built-in on a trial pick, including its paper and development settings', async () => {
+    const { applyBuiltinPreset } = await import('./presets');
+    const { BUILTIN_FILM_PRESETS } = await import('@shared/presets');
+    session.selectFilmStock(negative);
+    const direct = current().params;
+    for (const preset of BUILTIN_FILM_PRESETS) {
+      expect(applyBuiltinPreset(preset.id)).toBe(true);
+      expect(current().curatedLookId).toBe(preset.id);
+      session.selectFilmStock(negative, true);
+      expect(current().params).toEqual(direct);
+    }
+  });
+
+  it('clears a PV2 global LUT and its pins together and restores them on undo', async () => {
+    const { applyBuiltinPreset } = await import('./presets');
+    const lut = { id: 'org.example.look', version: '2.0.0' };
+    const lookLut = { ...lut, strength: 37 };
+    const sc = { ...current(), processVersion: 2, packs: { lut }, adjustments: { ...current().adjustments, lookLut } };
+    session.sessionStore.setState({ sidecar: decodeSidecar(encodeSidecar(sc)) });
+    applyBuiltinPreset(airy);
+    expect(encodeSidecar(current())).not.toHaveProperty('adjustments.lookLut');
+    expect(encodeSidecar(current())).not.toHaveProperty('packs.lut');
+    session.undo();
+    expect(current()).toMatchObject({ packs: { lut }, adjustments: { lookLut } });
+  });
+
+  it('clears the curated selection on a stock paste but keeps it for exposure-only edits', async () => {
+    const { applyBuiltinPreset } = await import('./presets');
+    const { applyClip, clipChanges } = await import('@shared/clipboard');
+    applyBuiltinPreset(airy);
+    const target = current();
+    const source = { ...target, curatedLookId: undefined };
+    const clip = { groups: ['filmAndPaper' as const], settings: source, sourceName: 'plain' };
+    expect(clipChanges({ ...clip, settings: target }, target)).toBe(false);
+    expect(clipChanges(clip, target)).toBe(true);
+    expect(applyClip(clip, target).curatedLookId).toBeUndefined();
+    expect(applyClip({ ...clip, groups: ['exposure'] }, target).curatedLookId).toBe(airy);
+  });
+
+  it('does not carry a curated reset into a personal preset on the same stock', async () => {
+    const { applyBuiltinPreset, applyPreset, presetsStore } = await import('./presets');
+    applyBuiltinPreset(airy);
+    presetsStore.setState({ presets: [{ id: 'mine', createdAt: 0, name: 'Mine', params: current().params,
+      adjustments: { ...current().adjustments, contrast: 17 } }] });
+    expect(applyPreset('mine')).toBe(true);
+    session.selectFilmStock(negative);
+    expect(current().adjustments.contrast).toBe(17);
+  });
+
+  it('keeps ordinary stock edits, even on an unmarked photo with a similar scanner setup', () => {
+    session.selectFilmStock('fujifilm_pro_400h');
+    session.setParams(p => ({ ...p, scannerModel: 'frontier_sp3000', printBrightnessStops: 0.45 }));
+    session.setAdjustments(a => ({ ...a, contrast: 17 }));
+    for (const stock of [slide, negative]) {
+      session.selectFilmStock(stock);
+      expect(current().params).toMatchObject({ scannerModel: 'frontier_sp3000', printBrightnessStops: 0.45 });
+      expect(current().adjustments.contrast).toBe(17);
+    }
   });
 });

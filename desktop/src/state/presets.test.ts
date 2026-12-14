@@ -2,6 +2,9 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADJUSTMENTS_DEFAULT, type Adjustments } from '@shared/adjustments';
+import { cleanFilmRecipe } from '@shared/filmLook';
+import type { BuiltinPreset } from '@shared/presets';
+import { newSidecar } from '@shared/sidecar';
 import { FILM_PARAMS_DEFAULT } from '@shared/params';
 
 const writes: { area: string; name: string; value: unknown }[] = [];
@@ -33,6 +36,11 @@ vi.mock('../platform', () => ({
 vi.mock('./session', () => ({
   sessionStore: { getState: () => ({ sidecar }) },
   setPresetPackRef: sessionFake.setPresetPackRef,
+  selectFilmLook: (preset: BuiltinPreset) => {
+    const next = cleanFilmRecipe({ ...newSidecar(), ...sidecar }, preset);
+    setParams(next.params);
+    setAdjustments(next.adjustments);
+  },
   setParams: (fn: (p: typeof sidecar.params) => typeof sidecar.params) => {
     const next = fn(sidecar.params);
     setParams(next);

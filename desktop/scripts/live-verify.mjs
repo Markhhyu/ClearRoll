@@ -1864,9 +1864,13 @@ async function main() {
         const builtinId = await page.evaluate(() => {
           const list = globalThis.__CLEARROLL_TEST__.listPresets();
           if (!list.builtin.length) throw new Error('No built-in presets available');
-          const id = list.builtin[0].id;
+          const id = 'builtin:fuji-sp3000-airy';
           if (!globalThis.__CLEARROLL_TEST__.applyBuiltinPreset(id)) {
             throw new Error(`applyBuiltinPreset(${id}) returned false`);
+          }
+          const look = globalThis.__CLEARROLL_TEST__.getFullSidecar();
+          if (look.adjustments.exposure !== 0 || look.params.scannerModel !== 'frontier_sp3000') {
+            throw new Error('Curated look did not replace the previous grade');
           }
           return id;
         });
@@ -1881,7 +1885,13 @@ async function main() {
         // Clipboard copy -> paste physical groups onto second frame
         const verPrepClip = await page.evaluate(() => {
           const v = globalThis.__CLEARROLL_TEST__.getState().imageVersion;
+          globalThis.__CLEARROLL_TEST__.setExposure(0.6);
           globalThis.__CLEARROLL_TEST__.selectFilmStock('ilford_hp5_plus_400');
+          const plain = globalThis.__CLEARROLL_TEST__.getFullSidecar();
+          if (plain.adjustments.exposure !== 0 || plain.params.scannerModel !== 'off' ||
+              plain.params.printBrightnessStops !== 0 || plain.params.diffusionFilter.active) {
+            throw new Error('Leaving a curated look retained its settings or manual edits');
+          }
           globalThis.__CLEARROLL_TEST__.setFilmExposure(0.75);
           globalThis.__CLEARROLL_TEST__.copySettings();
           return v;

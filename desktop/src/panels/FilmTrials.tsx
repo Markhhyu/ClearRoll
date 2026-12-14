@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEven
 import type { Point } from '@shared/geometry';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import { pairSnapshotFor } from '@shared/pair';
-import { clamp, fullDelta, jsonEqual, pickedFilmParams } from '@shared/params';
+import { stockRecipe } from '@shared/filmLook';
+import { clamp, fullDelta, jsonEqual } from '@shared/params';
 import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
 import { paintOutput } from '../image/colorSpace';
 import { captureExportFrames, renderProof, type ExportJob } from '../export/exporter';
@@ -134,7 +135,7 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
     let job: ExportJob | null = null;
     const recalculate = settingsStore.getState().recalculateEffectsAfterCrop;
     async function fill(id: string): Promise<Sample> {
-      const trial = structuredClone(sidecar);
+      let trial = structuredClone(sidecar);
       if (mode === 'strip') trial.params.printBrightnessStops = Number(id);
       else if (mode === 'paper') {
         trial.params.printStock = id;
@@ -146,8 +147,7 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
           trial.packs = packs;
         }
       } else {
-        trial.noFilm = false;
-        trial.params = pickedFilmParams(trial.params, id, catalog, true);
+        trial = stockRecipe(trial, id, catalog, true);
       }
       const [item] = await captureExportFrames([selection!], {
         path: selection!, session: trialSession, sidecar: trial,
@@ -212,7 +212,7 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
     }
     if (mode === 'paper') return (catalog.stock(sidecar.params.filmStock)?.name ?? sidecar.params.filmStock)
       + ' · ' + (catalog.stock(id)?.name ?? id);
-    const params = pickedFilmParams(sidecar.params, id, catalog, true);
+    const params = stockRecipe(sidecar, id, catalog, true).params;
     const paper = params.scanFilm ? t('filmTrials.directScan') : catalog.stock(params.printStock)?.name ?? params.printStock;
     return (catalog.stock(id)?.name ?? id) + ' · ' + paper;
   }

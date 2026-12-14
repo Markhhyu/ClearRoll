@@ -62,6 +62,9 @@ export function applyClip(clip: SettingsClip, target: Sidecar): Sidecar {
       out = setPath(out, path, path === 'adjustments.hsl' ? normalizeHsl(value) : structuredClone(value));
     }
     if (g === 'filmAndPaper') {
+      // A partial stock paste replaces the selection, not a complete curated look.
+      if (target.curatedLookId && target.curatedLookId !== clip.settings.curatedLookId)
+        out = setPath(out, 'curatedLookId', undefined);
       // Stock IDs and their exact pack versions are one setting. A missing
       // source pin means built-in, not that the target's older pin wins.
       const packs = { ...(out.packs as Sidecar['packs']) };
@@ -94,6 +97,7 @@ export function clipChanges(clip: SettingsClip, target: Sidecar): boolean {
   return !jsonEqual(
     {
       p: next.params,
+      curatedLookId: next.curatedLookId,
       d: next.decode,
       a: next.adjustments,
       g: next.geometry,
@@ -106,6 +110,7 @@ export function clipChanges(clip: SettingsClip, target: Sidecar): boolean {
     },
     {
       p: target.params,
+      curatedLookId: target.curatedLookId,
       d: target.decode,
       a: target.adjustments,
       g: target.geometry,

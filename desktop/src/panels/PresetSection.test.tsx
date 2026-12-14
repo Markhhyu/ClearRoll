@@ -6,6 +6,7 @@ import { newSidecar } from '@shared/sidecar';
 import { PresetSection } from './PresetSection';
 import { bootPresets, presetsStore } from '../state/presets';
 
+const selectFilmLook = vi.hoisted(() => vi.fn());
 const writes = vi.hoisted(() => vi.fn());
 vi.mock('../platform', () => ({ platform: () => ({ storeRead: async () => null, storeWrite: writes }) }));
 vi.mock('../ports/packs', () => ({ packPort: () => ({ presets: async () => [{
@@ -16,7 +17,7 @@ vi.mock('../state/session', () => ({
   useSession: (select: (state: { selection: string; batchExporting: boolean }) => unknown) =>
     select({ selection: 'photo.tif', batchExporting: false }),
   sessionStore: { getState: () => ({ selection: 'photo.tif', sidecar: newSidecar() }) },
-  setParams: vi.fn(), setAdjustments: vi.fn(), setPresetPackRef: vi.fn(),
+  selectFilmLook, setParams: vi.fn(), setAdjustments: vi.fn(), setPresetPackRef: vi.fn(),
 }));
 
 it('manages a saved personal edit without exposing rename or delete for an installed pack', async () => {
@@ -52,6 +53,7 @@ it('manages a saved personal edit without exposing rename or delete for an insta
     const firstBuiltinRow = builtinButtons[0]!.closest('li')!;
     expect(firstBuiltinRow.querySelector('[aria-label="Rename"], [aria-label="Delete"]')).toBeNull();
     await act(async () => builtinButtons[0]!.click());
+    expect(selectFilmLook).toHaveBeenCalledWith(expect.objectContaining({ id: 'builtin:portra-minilab-soft' }));
   } finally {
     await act(async () => root.unmount());
     container.remove();
