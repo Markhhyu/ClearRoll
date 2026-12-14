@@ -255,8 +255,9 @@ SdInpaintResult sd_inpaint_vulkan(const SdInpaintRequest& request,
         !set_path("t5xxl_path", request.t5))
         return failure("could not configure the model");
 
+    bool direct = false;
     if (prefer_direct_inpaint_conv(device.device_local_gpu, request)) {
-        const bool direct = api.sd_opt_set_string(setup.get(), "conv_direct_mode", "on") == 0;
+        direct = api.sd_opt_set_string(setup.get(), "conv_direct_mode", "on") == 0;
         std::fprintf(stderr, "clearroll-host info: smart Vulkan convolution=%s\n", direct ? "direct" : "auto");
     }
 
@@ -314,7 +315,10 @@ SdInpaintResult sd_inpaint_vulkan(const SdInpaintRequest& request,
     const auto* data = static_cast<const uint8_t*>(api.sd_tensor_data(image));
     if (!data) return failure("returned empty image data");
     output.assign(data, data + request.rgb.size());
-    return SdInpaintResult::complete;
+    // On Windows GeForce RTX, consecutive full-size SD 1.5 Q8 requests
+    // stall mid-sampling even with fresh contexts in the same GGML process.
+    // Ask the host to retire this worker only after it has received the pixels.
+    return direct ? SdInpaintResult::complete_release_worker : SdInpaintResult::complete;
 }
 
 } // namespace spkhost

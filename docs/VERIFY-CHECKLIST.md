@@ -520,6 +520,8 @@ node desktop/scripts/live-verify.mjs --suite embedded-profile --exe $exe --photo
 
 大面积消除复测时去掉 `--compare-cli <sd-cli.exe>`，加上 `--large`，在同一进程连续两次跑 1024×1024、20 步。Windows 选中 NVIDIA Vulkan 设备且未指定 GGML 显存偏好时，首次初始化应看到 `smart Vulkan requested device-local buffers`。使用默认 SD 1.5 Q8 消除包（`stable-diffusion-v1-5-inpainting-Q8_0.gguf`）且没有独立 VAE 或 LoRA 时，GeForce RTX 在此尺寸应同时记录 `smart Vulkan convolution=direct`。记录显存峰值及两次的 `elapsed_ms`、`inference_ms`，分开看首步前、采样和采样结束后的耗时。显卡繁忙时不要用单次耗时作硬性门禁。
 
+连续消除回归在 Windows GeForce RTX 上用两到三张不同的大 RAW 副本。每张画一块新选区，使用上述默认包，批量按原尺寸导出。核对每张均有 `convolution=direct`、`step=20/20` 和 `smart worker released after large inpaint`。比较前后各张的采样耗时及含进程开销的 `retouch` 行 `total_ms`，用相同笔画与种子逐张比对修改前后的 TIFF 像素。再导出应命中缓存且无新进程握手。较小输入和旧 CLI 保留进程复用。上面的 Python 测试直接向同一进程发两次请求，检查 `release_worker` 提示和完整输出。桌面端由宿主收齐像素后回收进程。
+
 两分钟实机核对用一张大 RAW 副本。在编辑页画一块新的大面积智能消除，按原尺寸导出。检查笔画边缘与未选区、采样进度和日志中的 `step=20/20`。再次导出应命中缓存。再画一笔，采样中点停止，确认后续导出能正常开始。保留默认的 180 秒超时保护，超时前的采样检查点可用于定位卡顿阶段。
 
 ### WP-2F-3 Debug Vulkan Shader 热重载

@@ -125,6 +125,18 @@ int main(int argc, char** argv) {
         require(client.run_inpaint(req1, res2, err), "second seed inpaint failed");
         require(res2.rgb_srgb[center + 0] != res1.rgb_srgb[center + 0], "seed changes synthesis output");
 
+        // A successful one-shot reply must survive worker shutdown. Only a
+        // subsequent request starts a new process, with no sticky release flag.
+        const auto expected = res2.rgb_srgb;
+        req1.prompt = "__test_release_worker";
+        require(client.run_inpaint(req1, res2, err), "one-shot inpaint failed");
+        require(res2.rgb_srgb == expected, "one-shot reply pixels changed");
+        require(!client.is_running() && !client.status_json().at("running").as_bool(true),
+                "worker still resident after release request");
+        req1.prompt.clear();
+        require(client.run_inpaint(req1, res2, err), "lazy restart after one-shot request failed");
+        require(client.is_running() && res2.rgb_srgb == expected, "ordinary worker not reusable after restart");
+
         // Idle unload stops the subprocess cleanly.
         client.unload_if_idle(std::chrono::seconds::zero());
         require(!client.is_running(), "idle unload shuts down worker");

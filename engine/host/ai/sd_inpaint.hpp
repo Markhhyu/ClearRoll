@@ -17,7 +17,7 @@ struct SdInpaintRequest {
     std::span<const uint8_t> rgb, mask;
 };
 
-enum class SdInpaintResult { unavailable, failed, complete };
+enum class SdInpaintResult { unavailable, failed, complete, complete_release_worker };
 using SdInpaintProgress = void (*)(float, const std::string&);
 
 SdInpaintResult sd_inpaint_vulkan(const SdInpaintRequest& request,

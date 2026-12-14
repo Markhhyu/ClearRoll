@@ -304,9 +304,17 @@ bool InpaintWorkerClient::run_inpaint(const InpaintRoiRequest& req, InpaintRoiRe
         std::memcpy(out.rgb_srgb.data(), resp_payload.data(), rgb_bytes);
         out.backend_used = resp.at("result").at("backend_used").as_string();
         if (out.backend_used.empty()) out.backend_used = "sd-worker";
-        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        // The worker waits for shutdown like any other request. Only retire
+        // it after validating and copying the full reply, under the same lock.
+        if (resp.at("result").at("release_worker").as_bool(false)) {
+            stop_process_locked(false);
+            status_ = "stopped (after large inpaint)";
+            std::fprintf(stderr, "clearroll-host info: smart worker released after large inpaint\n");
+        } else {
+            status_ = "ready (" + out.backend_used + ")";
+        }
         last_used_ = std::chrono::steady_clock::now();
-        status_ = "ready (" + out.backend_used + ")";
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(last_used_ - started).count();
         std::fprintf(stderr, "clearroll-host info: smart inpaint %ux%u via %s in %.0f ms\n",
                      req.width, req.height, out.backend_used.c_str(), out.elapsed_ms);
         std::fflush(stderr);
