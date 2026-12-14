@@ -53,6 +53,18 @@ bool check_profile_file(const std::string& path_utf8, std::string& error_code, s
 bool load_camera_profile(const std::filesystem::path& file, bool embedded, bool metadata_only,
                          CameraProfile& out, std::string& error);
 
+// Resolve the white-dependent tables once, before choosing the Bayer
+// demosaicer. Empty tables must not switch a RAW from Vulkan to LibRaw.
+struct PreparedCameraProfile {
+    ProfileInfo info;
+    ProfileTable hue_sat, look;
+    bool changes_pixels() const { return hue_sat.valid() || look.valid(); }
+};
+
+bool prepare_decode_profile(const std::filesystem::path& path, const DecodeOptions& options,
+                            const Probe& probe, PreparedCameraProfile& prepared, std::string& error);
+bool apply_camera_profile(FloatImage& image, PreparedCameraProfile& prepared);
+
 // Applies HueSatMap then LookTable to a linear ProPhoto frame (design §4.7),
 // bridging the decoder's white-normalised "ProPhoto D65" values to the DNG
 // PCS ProPhoto (D50) values the tables are defined on (design §4.8).

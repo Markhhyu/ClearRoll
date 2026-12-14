@@ -32,6 +32,11 @@ const EMBEDDED_REASON_KEYS: Record<string, StringKey> = {
   'this file is not a DNG; no embedded camera profile': 'negativeTab.thisFileIsNotADngNoEmbeddedProfile',
   'DNG has no profile tables': 'negativeTab.thisDngHasNoProfileTables',
 };
+const PROFILE_REASON_KEYS: Record<string, StringKey> = {
+  'camera profile tables leave colors unchanged': 'negativeTab.cameraProfileNeutral',
+  'no hue/sat or look table': 'negativeTab.cameraProfileNoTables',
+  'camera profile table encoding is not supported': 'negativeTab.cameraProfileUnsupportedEncoding',
+};
 const DUAL_REASON_KEYS: Record<string, StringKey> = {
   'decode.color_calibration=dng-dual requires a DNG with two calibration illuminants':
     'negativeTab.dualNeedsTwoCalibrationIlluminants',
@@ -93,7 +98,9 @@ export function cameraProfileStatus(
   if (!setting) return '';
   const profile = metadata?.profile;
   if (profile?.applied) return t('negativeTab.cameraProfileApplied');
-  return profile?.reason ? hostMessage(profile.reason) : '';
+  if (!profile?.reason) return '';
+  const key = PROFILE_REASON_KEYS[profile.reason];
+  return key ? t(key) : hostMessage(profile.reason);
 }
 
 /** Whether this file can be interpolated at all (design §3.1: two sets of matrices). */

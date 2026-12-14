@@ -108,7 +108,9 @@ def run(args, plan):
         photo = directory / "chart.dng"
         shutil.copyfile(args.dng, photo)
         host = verify.Host([str(args.host), "--resources", str(args.resources)],
-                           env={**os.environ, "LOCALAPPDATA": tmp, "APPDATA": tmp, "XDG_CACHE_HOME": tmp})
+                           # Both samples must use the same demosaicer to isolate the color matrix.
+                           env={**os.environ, "LOCALAPPDATA": tmp, "APPDATA": tmp, "XDG_CACHE_HOME": tmp,
+                                "SPEKTRAFILM_GPU_DEMOSAIC": "0"})
         deadline = threading.Timer(300, host.p.kill)
         deadline.start()
         try:

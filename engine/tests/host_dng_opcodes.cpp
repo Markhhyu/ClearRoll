@@ -683,7 +683,7 @@ void test_profile_loading(const fs::path& dir) {
         const auto original = image;
         require(apply_camera_profile(image, zero_profile, 5000.0), "zero profile applies");
         require(!zero_profile.info.applied, "zero table is structurally skipped");
-        require(zero_profile.info.reason == "no hue/sat or look table", "zero table reason");
+        require(zero_profile.info.reason == "camera profile tables leave colors unchanged", "zero table reason");
         require(bit_equal(image.rgb, original.rgb), "zero table leaves pixels byte-identical");
     }
     // skipSat0: the same table written both ways must load and apply identically.

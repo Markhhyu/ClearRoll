@@ -861,7 +861,7 @@ static void dng_sidecar_metadata(const fs::path& path, LibRaw* raw, Metadata& me
 // opt-in; with the decode options absent this function only mirrors the
 // probe-time metadata it already computed.
 static bool apply_decode_sidecars(const fs::path& path, const DecodeOptions& options, FloatImage& out,
-                                  Probe& probe, std::string& error) {
+                                  Probe& probe, std::string& error, PreparedCameraProfile* prepared = nullptr) {
     probe.lens_selection = options.lens_selection;
     probe.lens_effects = options.lens_effects;
     const bool default_effects = options.lens_effects.distortion && options.lens_effects.tca &&
@@ -930,25 +930,20 @@ static bool apply_decode_sidecars(const fs::path& path, const DecodeOptions& opt
     }
 
     if (options.camera_profile_requested) {
-        CameraProfile profile;
-        std::string why;
-        const bool embedded = options.camera_profile_embedded;
-        const fs::path source = embedded ? path : utf8_path(options.camera_profile_path);
-        if (!load_camera_profile(source, embedded, /*metadata_only=*/false, profile, why)) {
-            error = std::string(kUnsupportedPrefix) + why;
-            return false;
+        PreparedCameraProfile loaded;
+        if (!prepared) {
+            std::string why;
+            if (!prepare_decode_profile(path, options, probe, loaded, why)) {
+                error = std::string(kUnsupportedPrefix) + why;
+                return false;
+            }
+            prepared = &loaded;
         }
-        profile.info.requested = true;
-        profile.info.source = embedded ? "embedded" : "file";
-        if (!embedded) profile.info.path = options.camera_profile_path;
-        double white_cct = 0.0;
-        if (options.temperature_k) white_cct = *options.temperature_k;
-        else if (probe.metadata.as_shot_temperature_k) white_cct = *probe.metadata.as_shot_temperature_k;
-        if (!apply_camera_profile(out, profile, white_cct)) {
+        if (!apply_camera_profile(out, *prepared)) {
             error = std::string(kUnsupportedPrefix) + "camera profile cannot be applied to this frame";
             return false;
         }
-        probe.metadata.profile = std::move(profile.info);
+        probe.metadata.profile = std::move(prepared->info);
     }
     return true;
 }
@@ -991,7 +986,7 @@ bool probe_file(const fs::path& path, Probe& out, std::string& error) {
 }
 
 bool decode_linear_prophoto(const fs::path& path, const DecodeOptions& options, FloatImage& out,
-                            Probe& probe, std::string& error) {
+                            Probe& probe, std::string& error, PreparedCameraProfile* prepared) {
     if (!probe_file(path, probe, error)) return false;
     if (probe.kind != FileKind::Raw) out.clipped_pixels.clear();
     const bool custom_wb = options.temperature_k.has_value();
@@ -1074,7 +1069,7 @@ bool decode_linear_prophoto(const fs::path& path, const DecodeOptions& options, 
             }
             probe.metadata.color_calibration = info;
         }
-        if (!apply_decode_sidecars(path, options, out, probe, error)) return false;
+        if (!apply_decode_sidecars(path, options, out, probe, error, prepared)) return false;
         if (options.lens_correction && !options.lens_effects_all_off() &&
             !correct_lens(out, probe, error)) return false;
         return true;

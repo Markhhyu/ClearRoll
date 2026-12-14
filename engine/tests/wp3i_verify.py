@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import struct
 import sys
 import time
@@ -842,21 +843,19 @@ def _fit_gain_with_stats(base_pixels, dual_pixels):
 def measure_host_gain(host, fixtures: Path, out: Path):
     """Real host-IPC measurement, not a simulation.
 
-    Both sessions are forced onto the CPU float path with an all-identity
-    `.dcp` (the GPU fast path and the CPU path are different demosaicers and
+    Start this host with SPEKTRAFILM_GPU_DEMOSAIC=0 for both samples
+    (the GPU fast path and the CPU path are different demosaicers and
     are not related by a 3x3).  `render_source` uses the host's simple sRGB
     conversion; its 8-bit codes are decoded with the exact sRGB EOTF and
     4x4 block-averaged to reduce quantisation before fitting G by least
     squares.  `same_matrix_d65.dng` is the control: its frame white equals the
     branch calibration white, so G must be the identity.  `dual_warm.dng`
     is the warm case (as-shot A != D65)."""
-    common = {"camera_profile": {"source": "file",
-                                 "path": str(fixtures / "zero.dcp")}}
 
     def measure(fixture):
-        base = open_session(host, fixtures / fixture, common)
+        base = open_session(host, fixtures / fixture)
         dual = open_session(host, fixtures / fixture,
-                            {**common, "color_calibration": "dng-dual"})
+                            {"color_calibration": "dng-dual"})
         if not base.ok or not dual.ok:
             return None, {"error": (base.code if not base.ok else dual.code) + ": " +
                                   (base.message if not base.ok else dual.message)}
@@ -946,8 +945,6 @@ def measure_host_gain_metadata(host, fixtures: Path, out: Path):
     `camera_to_output` (M_old) and the final `gain` (G) as full-precision
     doubles. Compare them with an independent M_unnorm reference; no display
     conversion, so this is a scale check (<=1e-3), not an anti-noise one."""
-    common = {"camera_profile": {"source": "file",
-                                 "path": str(fixtures / "zero.dcp")}}
 
     control_path = out / "same_matrix_d65.dng"
     if not control_path.exists():
@@ -963,7 +960,7 @@ def measure_host_gain_metadata(host, fixtures: Path, out: Path):
 
     def read(path):
         opened = open_session(host, path,
-                              {**common, "color_calibration": "dng-dual"})
+                              {"color_calibration": "dng-dual"})
         if not opened.ok:
             return None, {"error": opened.code + ": " + opened.message}
         info = opened.result.get("metadata", {}).get("color_calibration", {})
@@ -1128,7 +1125,10 @@ def main() -> int:
     png_frame = args.out / "frame.png"
     write_png(str(png_frame), 16, 16)
 
-    host = Host([str(args.host), "--resources", str(args.resources)])
+    # Isolate calibration from the choice of Bayer demosaicer. The two
+    # separate default-path hosts below retain their production defaults.
+    host = Host([str(args.host), "--resources", str(args.resources)],
+                env={**os.environ, "SPEKTRAFILM_GPU_DEMOSAIC": "0"})
     try:
         hello = call(host, "hello")
         check(hello.ok and hello.result.get("process_versions") == [1, 2],

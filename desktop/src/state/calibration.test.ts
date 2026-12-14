@@ -91,6 +91,14 @@ describe('the camera profile', () => {
     expect(embeddedProfileReason(null)).toContain('embedded');
   });
 
+  it('distinguishes neutral tables from missing or unsupported ones', () => {
+    const status = (reason: string) =>
+      cameraProfileStatus(embeddedProfile(true, false, reason), { source: 'embedded' });
+    expect(status('camera profile tables leave colors unchanged')).toBe('Profile leaves colors unchanged');
+    expect(status('no hue/sat or look table')).toBe('No color tables in this profile');
+    expect(status('camera profile table encoding is not supported')).toBe('Unsupported color table encoding');
+  });
+
   it('describes what the host did with the chosen source', () => {
     expect(cameraProfileStatus(null, undefined)).toBe('');
     expect(cameraProfileStatus(null, { source: 'file', path: 'C:/a.dcp' })).toBe('');

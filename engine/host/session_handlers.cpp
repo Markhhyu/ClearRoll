@@ -525,26 +525,20 @@ BayerScaleResult compute_bayer_scale(const std::array<float, 4>& mul,
     return r;
 }
 
-Decoded decode_frame_cpu(const fs::path& path, const DecodeOptions& options) {
-    std::error_code ec;
-    if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
+static Decoded decode_frame_cpu(const fs::path& path, const DecodeOptions& options,
+                                spk_engine* trim_engine, PreparedCameraProfile* prepared) {
+    // Release unused GPU scratch before LibRaw allocates the full float frame.
+    if (trim_engine) spk::view::trim_idle_memory(trim_engine);
     const auto t0 = Clock::now();
     Decoded d;
     std::string error;
-    if (!decode_linear_prophoto(path, options, d.frame, d.probe, error)) {
+    if (!decode_linear_prophoto(path, options, d.frame, d.probe, error, prepared)) {
         const std::string prefix = kUnsupportedPrefix;
         if (error.rfind(prefix, 0) == 0) throw HostError{"unsupported", error.substr(prefix.size())};
         throw HostError{"decode_failed", error};
     }
     d.decode_ms = ms_since(t0);
     return d;
-}
-
-Decoded decode_frame(spk_engine* engine, const fs::path& path, const DecodeOptions& options) {
-    // Do this before LibRaw allocates, not only later in engine_open. Cached
-    // session planes remain alive; only unused GPU scratch/staging is reclaimed.
-    spk::view::trim_idle_memory(engine);
-    return decode_frame_cpu(path, options);
 }
 
 bool gpu_lens_enabled() {
@@ -565,16 +559,23 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
     // GPU-lens fast path would only add a no-op pass (and an `applied` flag).
     const bool want_gpu_lens = options.lens_correction && gpu_lens_enabled() &&
                                !options.lens_effects_all_off();
-    // §5.5/§4.7: a camera profile or DNG opcode has to see the float RGB frame,
-    // which the Bayer fast path never builds. Those requests take the CPU path.
+    std::optional<PreparedCameraProfile> prepared;
     const bool try_gpu_bayer = gpu_demosaic_enabled() && (!options.lens_correction || want_gpu_lens) &&
-                               !options.needs_sidecar_pixels();
+                               !options.requires_cpu_decode();
 
     if (try_gpu_bayer) {
         if (trim_engine) spk::view::trim_idle_memory(trim_engine);
         Probe probe;
         std::string probe_err;
-        if (probe_file(path, probe, probe_err) && probe.kind == FileKind::Raw) {
+        const bool raw = probe_file(path, probe, probe_err) && probe.kind == FileKind::Raw;
+        if (raw && options.camera_profile_requested) {
+            // Decide with the actual white point. A no-op profile must preserve
+            // the default demosaicer. Reuse this exact snapshot on CPU fallback.
+            if (!prepare_decode_profile(path, options, probe, prepared.emplace(), probe_err))
+                throw HostError{"unsupported", probe_err};
+        }
+        if (raw && (!prepared || !prepared->changes_pixels())) {
+            if (prepared) probe.metadata.profile = prepared->info;
             if (lens_request_non_default(options)) {
                 probe.lens_selection = options.lens_selection;
                 probe.lens_effects = options.lens_effects;
@@ -653,7 +654,7 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
             }
             DecodeOptions cpu_opts = options;
             cpu_opts.lens_correction = false;
-            staged.decoded = trim_engine ? decode_frame(trim_engine, path, cpu_opts) : decode_frame_cpu(path, cpu_opts);
+            staged.decoded = decode_frame_cpu(path, cpu_opts, trim_engine, prepared ? &*prepared : nullptr);
             Probe lens_probe = staged.decoded.probe;
             lens_probe.width = staged.decoded.frame.width;
             lens_probe.height = staged.decoded.frame.height;
@@ -670,7 +671,7 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
             return staged;
         }
     }
-    staged.decoded = trim_engine ? decode_frame(trim_engine, path, options) : decode_frame_cpu(path, options);
+    staged.decoded = decode_frame_cpu(path, options, trim_engine, prepared ? &*prepared : nullptr);
     return staged;
 }
 
@@ -1303,7 +1304,10 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
     // directly on the resident Bayer buffer without reopening LibRaw or CPU decode.
     if (spk::view::has_bayer(s->handle) && !spk::view::suspended(s->handle) &&
         s->raw_metadata && (!options.lens_correction || gpu_lens_enabled()) &&
-        !options.needs_sidecar_pixels() &&
+        // Re-evaluate profile tables at the new white point and clear the
+        // prior profile metadata when returning to the default decoder.
+        !options.requires_cpu_decode() && !options.camera_profile_requested &&
+        !s->decode.camera_profile_requested &&
         options.half_size == s->bayer_half_size && gpu_demosaic_enabled()) {
         std::error_code ec;
         if (!fs::exists(utf8_path(s->path), ec))

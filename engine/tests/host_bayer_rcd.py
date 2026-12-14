@@ -4,11 +4,25 @@
 import argparse
 import hashlib
 import json
+import mmap
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from host_proof import good, tiff_pixels
+from host_proof import good
 from host_smoke import Host, write_dng_without_preview
+from wp3i_fixtures import profile_table, write_dcp
+from wp3i_verify import tiff16_layout
+
+
+def tiff16_digest(path):
+    # Full-size camera exports span multiple strips. Hash every sample and
+    # exclude metadata without keeping two 33 MP TIFFs resident in Python.
+    digest = hashlib.sha256()
+    with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        width, height, order, _, offsets, counts = tiff16_layout(data)
+        for offset, count in zip(offsets, counts):
+            digest.update(data[offset:offset + count])
+    return width, height, order, digest.digest()
 
 
 def exercise(host, photo, baseline, directory, check_wb):
@@ -56,14 +70,15 @@ def exercise(host, photo, baseline, directory, check_wb):
 
     # Exporting through the editor and opening a source-only export agree.
     # The latter uses the host's staged export pipeline.
-    export = {**proof, "process_version": 2}
+    export = {**proof, "process_version": 2, "long_edge": 0}
     del export["proof_long_edge"]
     live_path = directory / "live-pv2.tif"
     source_path = directory / "source-pv2.tif"
     good(host, "export_frame", {**export, "path": str(live_path)})
     del export["session"]
     good(host, "export_frame", {**export, "path": str(source_path), "source_path": str(photo)})
-    assert tiff_pixels(live_path) == tiff_pixels(source_path)
+    reference = tiff16_digest(source_path)
+    assert tiff16_digest(live_path) == reference
 
     # The synthetic DNG has no camera matrix in LibRaw's camera table.
     if check_wb:
@@ -82,6 +97,43 @@ def exercise(host, photo, baseline, directory, check_wb):
     new_id = {"session": loaded["session"]}
     assert decoded(new_id) == rcd
     good(host, "close", new_id)
+
+    # A profile can be well-formed yet leave every pixel unchanged. Merely
+    # requesting one must not replace the camera's Bayer demosaicer.
+    noop = directory / "unchanged.dcp"
+    active = directory / "active.dcp"
+    write_dcp(noop, dims=(6, 3, 1), data=profile_table(6, 3, 1, "zero"))
+    write_dcp(active, look_dims=(2, 2, 1), look=[0.0, 1.0, 0.85] * 4)
+
+    def profile_decode(path):
+        return {**decode, "camera_profile": {"source": "file", "path": str(path)}}
+
+    inactive = profile_decode(noop)
+    # An inactive profile must not let RAW bypass raster-only input validation.
+    for options in (decode, inactive):
+        override = {**options, "input_color_space_override": "srgb"}
+        rejected, _ = host.call("redecode", {**sid, "decode": override})
+        assert not rejected["ok"] and rejected["error"]["code"] == "unsupported", "RAW accepted a raster ICC override"
+        assert decoded(sid) == original
+
+    for version, expected in ((1, original), (2, rcd)):
+        request = {**sid, "process_version": version}
+        updated, _ = good(host, "redecode", {**request, "decode": inactive})
+        profile = updated["metadata"]["profile"]
+        assert profile["requested"] and profile["present"] and not profile["applied"]
+        assert decoded(sid) == expected, f"inactive DCP changed PV{version} Bayer pixels"
+        cleared, _ = good(host, "redecode", {**request, "decode": decode})
+        assert not cleared["metadata"]["profile"]["requested"]
+        assert decoded(sid) == expected
+
+    inactive_path = directory / "inactive-pv2.tif"
+    good(host, "export_frame", {**export, "decode": inactive, "path": str(inactive_path),
+                                 "source_path": str(photo)})
+    assert tiff16_digest(inactive_path) == reference
+    changed, _ = good(host, "redecode", {**sid, "process_version": 2, "decode": profile_decode(active)})
+    assert changed["metadata"]["profile"]["applied"] and decoded(sid) != rcd
+    good(host, "redecode", {**sid, "process_version": 2, "decode": inactive})
+    assert decoded(sid) == rcd, "clearing an active profile failed to restore the Bayer source"
     good(host, "close", sid)
     print(f"RCD changed {sum(a != b for a, b in zip(original[1], rcd[1])):,} source bytes "
           f"at {original[0]['width']}x{original[0]['height']}. PV1 round-trip was byte-identical.")

@@ -150,10 +150,11 @@ struct DecodeOptions {
     std::optional<LensSelection> lens_selection;
     LensEffects lens_effects;
 
-    // True when a sidecar capability needs the CPU float frame before upload,
-    // i.e. the GPU demosaic / GPU lens fast paths cannot be used.
-    bool needs_sidecar_pixels() const {
-        return camera_profile_requested || apply_lens_opcodes || color_calibration == "dng-dual";
+    // CPU-only calibration and validation must run before upload. Camera
+    // profiles are checked separately at the actual frame white point.
+    bool requires_cpu_decode() const {
+        return apply_lens_opcodes || color_calibration == "dng-dual" ||
+               (!input_color_space_override.empty() && input_color_space_override != "auto");
     }
     // §6.3: the three sub-switches all off means "the master switch is on but
     // there is nothing to do", which must succeed without touching pixels.
@@ -164,8 +165,10 @@ struct DecodeOptions {
 // Thrown as a plain error string prefixed "unsupported:" when a decode option
 // cannot be honoured for this file.
 constexpr const char* kUnsupportedPrefix = "unsupported: ";
+struct PreparedCameraProfile;
 bool decode_linear_prophoto(const std::filesystem::path& path, const DecodeOptions& options,
-                            FloatImage& out, Probe& probe, std::string& error);
+                            FloatImage& out, Probe& probe, std::string& error,
+                            PreparedCameraProfile* prepared = nullptr);
 
 // A display thumbnail, sRGB 8-bit, orientation applied, long edge <= long_edge.
 // RAW: the embedded preview when there is one, else a half-size decode.
