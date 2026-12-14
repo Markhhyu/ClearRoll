@@ -42,6 +42,23 @@ def exercise(host, root):
     good(host, "export_frame", {**export, "progress_id": "repeat-removal", "path": str(second)})
     assert tiff_pixels(second) == tiff_pixels(Path(export["path"])), "repeat export must preserve pixels"
     assert len(list((root / "patches").glob("*.crrp"))) == 1, "one patch per smart removal"
+    # A cold export includes worker progress in addition to the stage start.
+    assert stages.count("retouch_smart") > 1, stages
+    # Apply in the editor and then close it. The very first private export of
+    # that file must use the disk patch, without any worker progress events.
+    edited = root / "edited.tif"
+    write_tiff16(edited, side, side)
+    opened, _ = good(host, "open", {"path": str(edited)})
+    sid = opened["session"]
+    applied, _ = good(host, "retouch_apply", {"session": sid, "op": op, "ops": []})
+    assert applied["applied_count"] == 1 and not applied["cache_hit"], applied
+    good(host, "close", {"session": sid})
+    first = root / "edited-first.tif"
+    good(host, "export_frame", {**export, "source_path": str(edited), "path": str(first),
+                                "progress_id": "edited-first"})
+    stages = [e["stage"] for e in host.events if e.get("progress_id") == "edited-first"]
+    assert stages.count("retouch_smart") == 1, stages
+    assert tiff_pixels(first) == tiff_pixels(second), "editor patch changed the exported pixels"
     original = retouch(source, 1)
     logs = [line for line in host.stderr if "retouch mode=smart" in line]
     assert any("cache=0 lookup=no_match store=written" in line for line in logs), logs

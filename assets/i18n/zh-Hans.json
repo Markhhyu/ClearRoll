@@ -1421,6 +1421,7 @@
  "retouch.objectRemovedNonDestructively": "已完成非破坏性消除。",
  "retouch.paintOverAnObjectBeforeApplyingRemoval": "请先在需要消除的物体上涂抹至少一笔。",
  "retouch.removingBrushedArea": "正在移除涂抹区域…",
+ "retouch.fullResolutionRequired": "原片全尺寸解码失败，请重试消除。",
  "retouch.retouchFailed": "消除失败。",
  "retouch.sampledBrushApplied": "画笔已应用。",
  "retouch.startingSmartRemoval": "正在启动智能移除…",

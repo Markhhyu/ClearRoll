@@ -149,7 +149,7 @@ node desktop/scripts/live-verify.mjs --suite layer2-spike --exe $appExe --layer2
 
 批量导出进度用 `desktop/tests/e2e/export-progress.spec.ts` 验证。Windows 实机选多张 RAW 副本，给其中一张加入智能消除，从编辑页快速导出。确认每完成一张就更新计数，消除期间能看到文件名、阶段与用时，停止后只统计已处理的照片。`engine/tests/host_retouch_cache.py` 检查私有导出请求的消除、渲染、编码与完成事件顺序。
 
-智能消除缓存可用同一张 RAW 副本验证。在全尺寸应用一次智能消除，导出后重启，再按相同设置导出。检查日志中首次写入的 `cache=0 lookup=no_match store=written` 和后续的 `cache=1 lookup=canonical`（旧版缓存可为 `exact`），确认没有重复推理。仅有低分辨率预览时，首次全尺寸导出应记录 `lookup=smaller` 并重算。完整结果可向下采样为预览（`scaled`）。`read_failed` 表示有匹配的缓存头但未能复用内容，`unavailable` 表示缓存不可用。
+智能消除首次导出（约两分钟）。打开大 RAW 副本，首屏出现后立即画一笔并点应用，确认等待全尺寸解码，日志中 `source` 为原片像素尺寸，首次计算显示 `cache=0 lookup=no_match store=written`。切到另一张，待保存后重启，选这两张按原尺寸批量导出一次。检查消除边缘、未选区和日志，原笔画应有 `cache=1 lookup=canonical`（旧版可为 `exact`）且无新采样。保持原片、RAW 解码、模型和笔画一致，确保缓存未被淘汰。另可改动笔画后重新应用，确认会重新计算。若历史缓存只有低分辨率预览，首次全尺寸导出应记录 `lookup=smaller` 并重算。完整结果可向下采样为预览（`scaled`）。`read_failed` 表示有匹配的缓存头但未能复用内容，`unavailable` 表示缓存不可用。
 
 用 `node desktop/scripts/live-verify.mjs --suite presets --exe <应用程序> --photo <隔离目录中的 RAW 副本>` 验证精选胶片风格。套用精选时先清除全局手调，切回普通胶片时检查扫描、冲印、柔光和全局曝光归零。普通胶片互切保留手调。`session-film-stage.test.ts` 另检查裁剪、蒙版、局部加减光、消除和 RAW 解码设置，覆盖撤销及重新打开。旧照片没有 `curatedLookId` 时按普通胶片处理，避免从相似参数误判。
 
