@@ -351,6 +351,21 @@ void test_scaled_disk_cache(const std::filesystem::path& tmp_root) {
     const auto exact = spkhost::retouch_op_cache_key(
         "DSC06313.arw", 0x1234ull, 1600, 1200, "", op, "sd15-q8");
     const auto full_path = cache_dir / (full_res.chain_hash + ".crrp");
+    // The worker sees a large context, but only a small brush contributes to
+    // the output. Its transparent margin must not evict other edits.
+    require(std::filesystem::file_size(full_path) < 192u * 192u * 4u * sizeof(float),
+            "smart cache still stores the full inference context");
+    const auto& patch = full_res.patch;
+    require(patch.x + patch.w / 2 == 800 && patch.y + patch.h / 2 == 600,
+            "trimming preserves the brush position");
+    const auto alpha = [&](uint32_t x, uint32_t y) {
+        return patch.rgba[(size_t(y) * patch.w + x) * 4u + 3u];
+    };
+    require(alpha(800 - patch.x, 600 - patch.y) == 1.0f, "brush center retained");
+    for (uint32_t x = 0; x < patch.w; ++x)
+        require(alpha(x, 0) == 0 && alpha(x, patch.h - 1) == 0, "vertical interpolation margin");
+    for (uint32_t y = 0; y < patch.h; ++y)
+        require(alpha(0, y) == 0 && alpha(patch.w - 1, y) == 0, "horizontal interpolation margin");
     const auto exact_path = cache_dir / (exact + ".crrp");
     require(std::filesystem::exists(full_path) && !std::filesystem::exists(exact_path),
         "one full-resolution result occupies one cache file");

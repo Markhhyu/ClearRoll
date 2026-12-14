@@ -1421,6 +1421,7 @@
  "retouch.objectRemovedNonDestructively": "Object removed non-destructively.",
  "retouch.paintOverAnObjectBeforeApplyingRemoval": "Paint over an object before applying removal.",
  "retouch.removingBrushedArea": "Removing brushed area…",
+ "retouch.fullResolutionRequired": "Could not decode the full-resolution RAW. Retry removal.",
  "retouch.retouchFailed": "Retouch failed.",
  "retouch.sampledBrushApplied": "Brush applied.",
  "retouch.startingSmartRemoval": "Starting smart removal…",

@@ -1062,24 +1062,47 @@ bool evaluate_retouch_op(const RetouchOp& op,
         }
     }
 
-    out.patch.x = rx;
-    out.patch.y = ry;
-    out.patch.w = rw;
-    out.patch.h = rh;
-    out.patch.rgba.resize(pixels * 4u);
-    for (size_t i = 0; i < pixels; ++i) {
-        const float a = std::clamp(soft_alpha[i], 0.0f, 1.0f);
-        if (a <= 0.0f) {
-            // Unmasked pixels carry zero alpha and zero delta.
-            out.patch.rgba[i * 4u + 0] = orig_linear[i * 3u + 0];
-            out.patch.rgba[i * 4u + 1] = orig_linear[i * 3u + 1];
-            out.patch.rgba[i * 4u + 2] = orig_linear[i * 3u + 2];
-            out.patch.rgba[i * 4u + 3] = 0.0f;
-        } else {
-            out.patch.rgba[i * 4u + 0] = std::max(0.0f, patch_linear[i * 3u + 0] + bias[0]);
-            out.patch.rgba[i * 4u + 1] = std::max(0.0f, patch_linear[i * 3u + 1] + bias[1]);
-            out.patch.rgba[i * 4u + 2] = std::max(0.0f, patch_linear[i * 3u + 2] + bias[2]);
-            out.patch.rgba[i * 4u + 3] = a;
+    // The model needs context outside the stroke, but the edit and its disk
+    // cache only need nonzero coverage. Keep transparent neighbors for bilinear
+    // preview sampling, without discarding even the faintest feather values.
+    uint32_t left = rw, top = rh, right = 0, bottom = 0;
+    for (uint32_t y = 0; y < rh; ++y) {
+        for (uint32_t x = 0; x < rw; ++x) {
+            if (soft_alpha[size_t(y) * rw + x] <= 0.0f) continue;
+            left = std::min(left, x);
+            right = std::max(right, x + 1);
+            top = std::min(top, y);
+            bottom = std::max(bottom, y + 1);
+        }
+    }
+    if (!right) {
+        // Fully protected stroke. Keep a valid, transparent patch for replay.
+        left = top = 0;
+        right = bottom = 1;
+    } else {
+        constexpr uint32_t border = 2;
+        left -= std::min(left, border);
+        top -= std::min(top, border);
+        right += std::min(rw - right, border);
+        bottom += std::min(rh - bottom, border);
+    }
+
+    auto& patch = out.patch;
+    patch.x = rx + left;
+    patch.y = ry + top;
+    patch.w = right - left;
+    patch.h = bottom - top;
+    patch.rgba.resize(size_t(patch.w) * patch.h * 4u);
+    for (uint32_t y = top; y < bottom; ++y) {
+        for (uint32_t x = left; x < right; ++x) {
+            const size_t i = size_t(y) * rw + x;
+            const size_t dst = (size_t(y - top) * patch.w + x - left) * 4u;
+            const float a = std::clamp(soft_alpha[i], 0.0f, 1.0f);
+            for (size_t c = 0; c < 3; ++c) {
+                patch.rgba[dst + c] = a <= 0.0f ? orig_linear[i * 3u + c]
+                    : std::max(0.0f, patch_linear[i * 3u + c] + bias[c]);
+            }
+            patch.rgba[dst + 3] = a;
         }
     }
 

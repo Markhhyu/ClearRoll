@@ -7,7 +7,7 @@ import { newSidecar } from '@shared/sidecar';
 const fake = vi.hoisted(() => ({
   setParams: vi.fn(async () => ({})), renderView: vi.fn(), render: vi.fn(),
   open: vi.fn(), close: vi.fn(async () => {}), thumbnail: vi.fn(), sidecarLoad: vi.fn<() => Promise<unknown>>(), logs: [] as string[],
-  retouchSync: vi.fn(), cancel: vi.fn(async () => true),
+  redecode: vi.fn(), retouchApply: vi.fn(), retouchSync: vi.fn(), cancel: vi.fn(async () => true),
   cacheKey: vi.fn<(_descriptor: { configuration: Record<string, unknown> }) => Promise<string | null>>(),
   frames: { print: null as RenderReply | null, original: null as RenderReply | null },
 }));
@@ -35,6 +35,8 @@ beforeEach(async () => {
   fake.frames.original = null;
   fake.sidecarLoad.mockReset().mockResolvedValue(null);
   fake.cacheKey.mockReset().mockResolvedValue(null);
+  fake.redecode.mockReset().mockResolvedValue({ width: 7028, height: 4688 });
+  fake.retouchApply.mockReset().mockResolvedValue({});
   fake.logs.length = 0;
   fake.renderView.mockReset().mockResolvedValue(frame(200));
   session = await import('./session');
@@ -383,6 +385,61 @@ describe('processed preview scheduling', () => {
     expect(fake.renderView).toHaveBeenCalledWith('s1', 'full', expect.objectContaining({ long_edge: 5974 }));
   });
 
+  async function stagedErase() {
+    const hello = { methods: ['render_view', 'redecode', 'retouch_apply', 'retouch_sync'] } as HelloResult;
+    fake.open.mockResolvedValueOnce({ session: 'half', width: 3514, height: 2344, kind: 'raw', metadata: {}, params: {} });
+    session.sessionStore.setState({ hello, hostState: { phase: 'ready', hello } });
+    await session.select('/owned/staged.ARW');
+    expect(fake.open.mock.calls.at(-1)?.[2]).toMatchObject({ half_size: true });
+    session.sessionStore.setState({ retouchActive: true, retouchDraft: {
+      ...session.sessionStore.getState().retouchDraft, mode: 'smart', strokes: [{ points: [[0.5, 0.5]], radius: 0.03 }],
+    } });
+  }
+
+  it.each([false, true])('waits for the full RAW before removal (decode already running: %s)', async (started) => {
+    let finish!: () => void;
+    fake.redecode.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ width: 7028, height: 4688 });
+    }));
+    await stagedErase();
+    if (started) await vi.advanceTimersByTimeAsync(1);
+    expect(fake.redecode).toHaveBeenCalledTimes(started ? 1 : 0);
+    const applying = session.applyRetouchDraft();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.retouchApply).not.toHaveBeenCalled();
+    expect(fake.redecode).toHaveBeenCalledTimes(1);
+    expect(fake.redecode.mock.calls[0]![1]).not.toHaveProperty('half_size');
+    finish();
+    await applying;
+    expect(fake.retouchApply).toHaveBeenCalledTimes(1);
+    expect(session.sessionStore.getState().nativeSize).toEqual({ width: 7028, height: 4688 });
+    await session.regenerateRetouchOp(session.sessionStore.getState().sidecar.retouch![0]!.id);
+    expect(fake.retouchSync).toHaveBeenCalledTimes(1);
+    expect(fake.redecode).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the draft on a failed full decode and allows retry', async () => {
+    await stagedErase();
+    fake.redecode.mockRejectedValueOnce(new Error('failed decode'));
+    await session.applyRetouchDraft();
+    expect(fake.retouchApply).not.toHaveBeenCalled();
+    expect(session.sessionStore.getState()).toMatchObject({ retouchBusy: false, retouchError: expect.any(String) });
+    expect(session.sessionStore.getState().retouchDraft.strokes).toHaveLength(1);
+    await session.applyRetouchDraft();
+    expect(fake.retouchApply).toHaveBeenCalledTimes(1);
+  });
+
+  it('can cancel while waiting for a full RAW without consuming the draft', async () => {
+    await stagedErase();
+    const applying = session.applyRetouchDraft();
+    await session.cancelRetouch();
+    await applying;
+    expect(fake.retouchApply).not.toHaveBeenCalled();
+    expect(fake.cancel).not.toHaveBeenCalled();
+    expect(session.sessionStore.getState()).toMatchObject({ retouchBusy: false, retouchActiveProgressId: null });
+    expect(session.sessionStore.getState().retouchDraft.strokes).toHaveLength(1);
+  });
+
   it('attributes slow retouch replay to retouch, not open transport', async () => {
     const sc = newSidecar();
     sc.params.filmEdge.seeded = true;
@@ -425,6 +482,29 @@ describe('processed preview scheduling', () => {
     expect(fake.cancel).toHaveBeenCalledWith('s1', 'manual-erase');
     expect(fake.open.mock.calls.at(-1)?.[2]).toMatchObject({ half_size: true });
     expect(fake.retouchSync).not.toHaveBeenCalled();
+  });
+
+  it('waits for full resolution when re-enabling a disabled fast removal', async () => {
+    await stagedErase();
+    const { sidecar, retouchDraft } = session.sessionStore.getState();
+    session.sessionStore.setState({ sidecar: { ...sidecar, retouch: [{
+      id: 'disabled', enabled: false, mode: 'fast', seed: 1, feather: 0.25, protectSubject: false,
+      strokes: retouchDraft.strokes,
+    }] } });
+    const toggling = session.toggleRetouchOp('disabled');
+    expect(fake.retouchSync).not.toHaveBeenCalled();
+    await toggling;
+    expect(fake.redecode).toHaveBeenCalledTimes(1);
+    expect(fake.retouchSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not submit a pending removal after switching to another session', async () => {
+    await stagedErase();
+    const applying = session.applyRetouchDraft();
+    session.sessionStore.setState({ selection: '/owned/next.ARW', engineSession: 'next' });
+    await applying;
+    expect(fake.retouchApply).not.toHaveBeenCalled();
+    expect(session.sessionStore.getState().retouchBusy).toBe(false);
   });
 
   it('keeps the session available to disable edits if a removal model is missing', async () => {

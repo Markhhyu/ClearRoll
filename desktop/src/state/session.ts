@@ -323,6 +323,7 @@ const {
   invalidateView: () => renderScheduler.invalidate(),
   clearMaskEditing,
   selectTool: () => setTool('select'),
+  ensureFullEraseSource,
   onRetouchApplied: () => sessionRuntime.clearSubjectCache(),
   translateMessage: hostMessage,
 });
@@ -1305,10 +1306,6 @@ export function hostRedecodes(methods: readonly string[] | undefined): boolean {
 
 /** The wire decode the engine session was last decoded with. */
 let sentDecode: string | null = null;
-/**
- * When the open used a half-resolution first look, this holds the session that
- * still needs its full-resolution re-decode once the first live frame lands.
- */
 
 function scheduleRedecode() {
   foregroundWork();
@@ -1322,7 +1319,7 @@ function scheduleRedecode() {
 }
 
 let redecodeGen = 0;
-let redecodeInFlight = false;
+let redecodeInFlight: Promise<void> | null = null;
 let pendingRedecodeReason: 'white-balance' | 'full-resolution' | null = null;
 
 async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-balance') {
@@ -1348,7 +1345,8 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
     return;
   }
   const gen = ++redecodeGen;
-  redecodeInFlight = true;
+  let finishDecode!: () => void;
+  redecodeInFlight = new Promise<void>((resolve) => { finishDecode = resolve; });
   const fullResolution = reason === 'full-resolution';
   const preGen = renderScheduler.current;
   let upgradeToFullGen: number | null = null;
@@ -1393,7 +1391,8 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   } catch (e) {
     if (gen === redecodeGen && get().engineSession === sid) noteError(t('session.whiteBalance'), e);
   } finally {
-    redecodeInFlight = false;
+    redecodeInFlight = null;
+    finishDecode();
     const isCurrent = gen === redecodeGen && get().engineSession === sid;
     if (isCurrent) set({ redecoding: false });
     const queued = pendingRedecodeReason;
@@ -1409,6 +1408,20 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
       resumePreviewsWhenIdle();
     }
   }
+}
+
+// A patch made from the staged half-size RAW cannot be reused by a full export.
+// Join the preview upgrade (including queued decode changes), or start it now.
+async function ensureFullEraseSource(sid: string): Promise<void> {
+  if (!isRawFrame() || !hostRedecodes(get().hello?.methods)) return;
+  const ready = () => sentDecode === JSON.stringify(decodeWire(get().sidecar.decode, true));
+  if (!get().redecoding && !ready()) {
+    renderScheduler.clearDecode();
+    if (renderSync.pendingFullDecode === sid) renderSync.pendingFullDecode = null;
+    await redecodeNow('full-resolution');
+  }
+  while (redecodeInFlight && get().engineSession === sid) await redecodeInFlight;
+  if (get().engineSession === sid && !ready()) throw new Error(t('retouch.fullResolutionRequired'));
 }
 
 function isRawFrame(): boolean {
