@@ -156,6 +156,8 @@ export function browserPlatform(): Platform {
     },
     reveal: async (p) => console.info('reveal', p),
     openUrl: async (u) => void window.open(u, '_blank'),
+    downloadUpdate: async () => false,
+    installUpdate: async () => { throw new Error('Windows only'); },
     message: async (title, text) => window.alert(`${title}\n\n${text}`),
     confirm: async (title, text) => window.confirm(`${title}\n\n${text}`),
     onOpenPaths(cb) {

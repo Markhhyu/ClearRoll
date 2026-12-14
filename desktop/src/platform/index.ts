@@ -83,6 +83,8 @@ export interface Platform {
   saveImage(path: string, data: Uint8Array): Promise<void>;
   reveal(path: string): Promise<void>;
   openUrl(url: string): Promise<void>;
+  downloadUpdate(version: string, cachedOnly: boolean, progress: (percent: number) => void): Promise<boolean>;
+  installUpdate(version: string): Promise<void>;
   message(title: string, text: string, kind?: 'info' | 'warning' | 'error'): Promise<void>;
   confirm(title: string, text: string, kind?: 'info' | 'warning'): Promise<boolean>;
   onOpenPaths(cb: (paths: string[]) => void): () => void;

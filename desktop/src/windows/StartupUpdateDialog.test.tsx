@@ -5,8 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createSettingsStore, settingsStore } from '../state/settings';
 import { StartupUpdateDialog } from './StartupUpdateDialog';
 import { RELEASE_API } from './updateCheck';
-
-const native = vi.hoisted(() => ({ kind: 'tauri', appPaths: vi.fn(), openUrl: vi.fn() }));
+import { downloadUpdate, useUpdate } from './updateFlow';
+const native = vi.hoisted(() => ({ kind: 'tauri', appPaths: vi.fn(), openUrl: vi.fn(), downloadUpdate: vi.fn(),
+  installUpdate: vi.fn(), closeWindow: vi.fn(), save: vi.fn(), exporting: false }));
+vi.mock('../state/session', () => ({
+  prepareWindowClose: native.save, sessionStore: { getState: () => ({ batchExporting: native.exporting }) },
+}));
 vi.mock('../platform', () => ({ platform: () => native }));
 const request = vi.fn();
 const releases = 'https://github.com/Markhhyu/ClearRoll/releases';
@@ -18,20 +22,27 @@ function response(version = '4.0.0') {
   }]));
 }
 
-let root: Root;
+let root: Root, container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal('React', React);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', request);
   native.kind = 'tauri';
+  native.exporting = false;
+  native.save.mockResolvedValue(true);
+  native.downloadUpdate.mockResolvedValue(false);
+  useUpdate.setState(useUpdate.getInitialState(), true);
   native.appPaths.mockResolvedValue({ os: 'windows', version: '3.5.0' });
   native.openUrl.mockResolvedValue(undefined);
   request.mockImplementation(async () => response());
   settingsStore.setState({ checkUpdatesOnStartup: true, skippedUpdateVersion: '' });
-  root = createRoot(document.createElement('div'));
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  container.remove();
   vi.resetAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -44,22 +55,86 @@ const click = (label: string) => act(async () => {
   [...dialog()!.querySelectorAll('button')].find(b => b.textContent === label)!.click();
 });
 
-it('checks once under StrictMode, defers behind other dialogs and opens only on request', async () => {
+it('downloads once in the background, waits for confirmation, and saves before launching', async () => {
+  let finish!: (ready: boolean) => void;
+  native.downloadUpdate.mockImplementation((_version, cached, progress) => {
+    if (cached) return Promise.resolve(false);
+    progress(37);
+    return new Promise(resolve => { finish = resolve; });
+  });
   await launch(true);
   expect(request).toHaveBeenCalledExactlyOnceWith(RELEASE_API, expect.objectContaining({ credentials: 'omit' }));
   expect(dialog()).toBeNull();
   await launch();
   expect(dialog()?.textContent).toContain('3.5.0');
-  expect(dialog()?.textContent).toContain('4.0.0');
-  expect(native.openUrl).not.toHaveBeenCalled();
-  await click('Go to download');
-  expect(native.openUrl).toHaveBeenCalledExactlyOnceWith(releases + '/tag/v4.0.0');
+  expect(native.downloadUpdate).toHaveBeenCalledExactlyOnceWith('4.0.0', true, expect.any(Function));
+  await click('Download now');
   expect(dialog()).toBeNull();
+  expect(document.body.textContent).toContain('37%');
+  await act(async () => { void downloadUpdate('4.0.0'); });
+  expect(native.downloadUpdate).toHaveBeenCalledTimes(2);
+  await act(async () => finish(true));
+  expect(dialog()?.textContent).toContain('4.0.0');
+  expect(native.installUpdate).not.toHaveBeenCalled();
+  await click('Update now');
+  expect(native.save).toHaveBeenCalledOnce();
+  expect(native.installUpdate).toHaveBeenCalledExactlyOnceWith('4.0.0');
+  expect(native.closeWindow).toHaveBeenCalledOnce();
+  expect(native.openUrl).not.toHaveBeenCalled();
+});
+
+it('offers a verified cache again and protects exports and unsaved edits', async () => {
+  native.downloadUpdate.mockResolvedValue(true);
   await launch();
-  expect(request).toHaveBeenCalledOnce();
+  expect(document.activeElement?.textContent).toBe('Install later');
+  await click('Install later');
+  expect(dialog()).toBeNull();
+  expect(useUpdate.getState().phase).toBe('ready');
+  await act(async () => useUpdate.setState({ prompt: true }));
+  native.exporting = true;
+  await click('Update now');
+  expect(native.save).not.toHaveBeenCalled();
+  native.exporting = false;
+  native.save.mockResolvedValueOnce(false);
+  await click('Update now');
+  expect(native.installUpdate).not.toHaveBeenCalled();
+  expect(native.closeWindow).not.toHaveBeenCalled();
+  native.installUpdate.mockRejectedValueOnce('launch');
+  await click('Update now');
+  expect(native.closeWindow).not.toHaveBeenCalled();
+  expect(dialog()?.querySelector('[role="alert"]')).not.toBeNull();
+  await click('Update now');
+  expect(native.closeWindow).toHaveBeenCalledOnce();
+  expect(native.downloadUpdate).toHaveBeenCalledOnce();
+});
+
+it('keeps the app open when an export starts while saving or handing off', async () => {
+  native.downloadUpdate.mockResolvedValue(true);
+  await launch();
+  native.save.mockImplementationOnce(async () => { native.exporting = true; return true; });
+  await click('Update now');
+  expect(native.installUpdate).not.toHaveBeenCalled();
+  native.exporting = false;
+  native.installUpdate.mockImplementationOnce(async () => { native.exporting = true; });
+  await click('Update now');
+  expect(native.closeWindow).not.toHaveBeenCalled();
   expect(dialog()).toBeNull();
 });
 
+it('never offers to install a corrupt download, including a changed file at confirmation', async () => {
+  await launch();
+  native.downloadUpdate.mockRejectedValueOnce('integrity');
+  await click('Download now');
+  expect(dialog()?.querySelector('[role="alert"]')).not.toBeNull();
+  expect(native.installUpdate).not.toHaveBeenCalled();
+  native.downloadUpdate.mockResolvedValueOnce(true);
+  await click('Retry download');
+  native.installUpdate.mockRejectedValueOnce('integrity');
+  await click('Update now');
+  expect(native.closeWindow).not.toHaveBeenCalled();
+  expect(useUpdate.getState().phase).toBe('failed');
+  expect(dialog()?.textContent).toContain('Retry download');
+});
 it('reminds on the next launch and persists a skip only for that version', async () => {
   await launch();
   await click('Remind me later');
@@ -117,13 +192,12 @@ it('keeps the official release opener scoped to ClearRoll tag pages', async () =
   });
 });
 
-it('keeps the dialog dismissible when the browser fails and lets Escape close it', async () => {
-  native.openUrl.mockRejectedValueOnce(new Error('no browser'));
+it('allows Escape without downloading, skipping or installing', async () => {
   await launch();
   expect(document.activeElement?.textContent).toBe('Remind me later');
-  await click('Go to download');
-  expect(dialog()?.querySelector('[role="alert"]')).not.toBeNull();
   await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
   expect(dialog()).toBeNull();
   expect(settingsStore.getState().skippedUpdateVersion).toBe('');
+  expect(native.downloadUpdate).toHaveBeenCalledExactlyOnceWith('4.0.0', true, expect.any(Function));
+  expect(native.installUpdate).not.toHaveBeenCalled();
 });

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -108,6 +108,12 @@ export function tauriPlatform(): Platform {
     saveImage: (path, data) => invoke<void>('save_image', { path, data: base64(data) }),
     reveal: (path) => revealItemInDir(path),
     openUrl: (url) => openUrl(url),
+    downloadUpdate(version, cachedOnly, onProgress) {
+      const progress = new Channel<number>();
+      progress.onmessage = onProgress;
+      return invoke<boolean>('download_update', { version, cachedOnly, progress });
+    },
+    installUpdate: version => invoke<void>('install_update', { version }),
     async message(title, text, kind = 'info') {
       await message(text, { title, kind });
     },
