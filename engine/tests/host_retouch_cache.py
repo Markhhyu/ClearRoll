@@ -7,7 +7,7 @@ import struct
 import tempfile
 
 from host_smoke import Host, write_tiff16
-from host_proof import good
+from host_proof import good, tiff_pixels
 
 
 def exercise(host, root):
@@ -38,7 +38,14 @@ def exercise(host, root):
     good(host, "export_frame", export)
     stages = [e["stage"] for e in host.events if e.get("progress_id") == "private-removal"]
     assert stages[0] == "retouch_smart" and stages[-3:] == ["render", "encode", "done"], stages
+    second = root / "second.tif"
+    good(host, "export_frame", {**export, "progress_id": "repeat-removal", "path": str(second)})
+    assert tiff_pixels(second) == tiff_pixels(Path(export["path"])), "repeat export must preserve pixels"
+    assert len(list((root / "patches").glob("*.crrp"))) == 1, "one patch per smart removal"
     original = retouch(source, 1)
+    logs = [line for line in host.stderr if "retouch mode=smart" in line]
+    assert any("cache=0 lookup=no_match store=written" in line for line in logs), logs
+    assert any("cache=1 lookup=canonical" in line for line in logs), logs
     assert retouch(source, 1) == original, "a stable file should reuse its existing patch"
 
     identity = source.stat()

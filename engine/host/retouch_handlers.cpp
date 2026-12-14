@@ -212,11 +212,13 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
             throw HostError{"engine_error", error};
         }
         chain_hash = outcome.chain_hash;
-        if (outcome.elapsed_ms >= 250) {
+        if (op.mode == "smart" || outcome.elapsed_ms >= 250) {
             std::fprintf(stderr, "clearroll-host info: retouch mode=%s backend=%s roi=%ux%u cache=%d "
+                         "lookup=%s store=%s source=%ux%u "
                          "mask_ms=%.1f source_ms=%.1f inpaint_ms=%.1f composite_ms=%.1f total_ms=%.1f\n",
                          op.mode.c_str(), outcome.backend_used.c_str(), outcome.patch.w, outcome.patch.h,
-                         int(outcome.cache_hit), outcome.mask_ms, outcome.source_ms, outcome.inpaint_ms,
+                         int(outcome.cache_hit), outcome.cache_lookup, outcome.cache_store, s.width, s.height,
+                         outcome.mask_ms, outcome.source_ms, outcome.inpaint_ms,
                          outcome.composite_ms, outcome.elapsed_ms);
         }
         if (outcome.cache_hit) ++cache_hits;
