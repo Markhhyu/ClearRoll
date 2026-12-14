@@ -102,13 +102,59 @@ fn sweep_stale_downloads(dir: &Path) {
     }
 }
 
-pub(super) fn read_index(root: &Path) -> Result<Value, String> {
+const BIREFNET: &str = "app.clearroll.model.birefnet-lite";
+const ISNET: &str = "app.spektralab.model.isnet-general-use";
+
+// Change both records in the same locked index commit. Never remove a
+// downloaded version or re-enable a model on disable/uninstall.
+pub(super) fn disable_other_subject(packs: &mut Map<String, Value>, selected: &str) {
+    let other = match selected {
+        BIREFNET => ISNET,
+        ISNET => BIREFNET,
+        _ => return,
+    };
+    if let Some(entry) = packs.get_mut(other).filter(|e| text(e, "active").is_some()) {
+        entry["active"] = Value::Null;
+        entry["disabled"] = json!(true);
+    }
+}
+
+fn read_saved_index(root: &Path) -> Result<Value, String> {
     let path = root.join("index.json");
     match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("index.json: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({ "schemaVersion": 1, "packs": {} })),
         Err(e) => Err(format!("index.json: {e}")),
     }
+}
+
+// Older releases could leave both packs enabled. Give every reader (including
+// the native CLI) the same selection before the startup write has completed.
+fn reconcile_subjects(root: &Path, index: &mut Value) -> bool {
+    let Some(packs) = index.get_mut("packs").and_then(Value::as_object_mut) else { return false; };
+    let enabled = |id: &str| packs.get(id).filter(|e| !is_disabled(e)).and_then(|e| text(e, "active"));
+    let (Some(version), Some(_)) = (enabled(BIREFNET), enabled(ISNET)) else { return false; };
+    let selected = if installed_manifest_if_usable(root, packs, BIREFNET, version).is_ok() {
+        BIREFNET
+    } else {
+        ISNET
+    };
+    disable_other_subject(packs, selected);
+    true
+}
+
+pub(super) fn read_index(root: &Path) -> Result<Value, String> {
+    let mut index = read_saved_index(root)?;
+    reconcile_subjects(root, &mut index);
+    Ok(index)
+}
+
+pub(super) fn migrate_subject_selection(root: &Path) -> Result<(), String> {
+    if !root.join(BIREFNET).is_dir() || !root.join(ISNET).is_dir() { return Ok(()); }
+    let _lock = acquire_lock(root)?;
+    let mut index = read_saved_index(root)?;
+    if reconcile_subjects(root, &mut index) { write_index(root, &index)?; }
+    Ok(())
 }
 
 fn read_installed_manifest(root: &Path, id: &str, version: &str) -> Result<Value, String> {
@@ -473,7 +519,7 @@ pub(super) fn set_active(root: &Path, id: &str, version: Option<&str>) -> Result
     if !valid_id(id) { return Err("invalid pack id".into()); }
     let _lock = acquire_lock(root)?;
     let mut index = read_index(root)?;
-    let packs = index["packs"].as_object().ok_or("index.json: packs is not an object")?;
+    let packs = index["packs"].as_object_mut().ok_or("index.json: packs is not an object")?;
     let entry = packs.get(id).ok_or_else(|| format!("{id} is not installed"))?;
     if let Some(version) = version {
         if !valid_version(version) || !known_version(entry, version) {
@@ -481,6 +527,7 @@ pub(super) fn set_active(root: &Path, id: &str, version: Option<&str>) -> Result
         }
         let manifest = read_installed_manifest(root, id, version)?;
         check_activation(root, packs, id, &manifest, &mut HashSet::new(), &mut HashSet::new())?;
+        disable_other_subject(packs, id);
     }
     index["packs"][id]["active"] = json!(version);
     index["packs"][id]["disabled"] = json!(version.is_none());

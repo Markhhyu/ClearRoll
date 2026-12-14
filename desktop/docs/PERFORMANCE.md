@@ -22,7 +22,7 @@ are useful context, not the budget.
 | TIFF16 export, 32.95 MP | 217 ms | unified export path, `DIFFERENCES.md` |
 | batch: three 32.95 MP TIFFs | 18.1 s → 5.8 s (3.1×, render-pool measurement) | render-pool measurement |
 
-### Latest main measurements (post-PR #6 / #7, 2026-12-03/04, unbundled host)
+### Historical host measurements (post-PR #6 / #7, 2026-12-03/04, unbundled host)
 
 Measured on the reference RTX 4070 Laptop before packaging the next release (host/dev timings; full installed-UI budgets still require re-measurement on the packaged build):
 
@@ -33,6 +33,10 @@ Measured on the reference RTX 4070 Laptop before packaging the next release (hos
 | full-frame local adjustments | ~5.2 s → ~0.62 s | `544ea9a` float grade + LUT encode + multithreaded; now included in `timings_ms.total` (max 1 8-bit code diff vs double) |
 | first ISNet subject mask | ~10.6 s → ~1.1 s | `7557346` DirectML ONNX Runtime 1.20.1 + DirectML 1.15.2 (CPU fallback retained) |
 
+In 4.0, BiRefNet Lite FP16 is the recommended optional subject model.
+Record the model name, pack version, execution provider and whether the
+prediction was cached. The ISNet result above is specific to that older setup.
+
 ## Budgets
 
 | budget | target | why |
@@ -42,7 +46,7 @@ Measured on the reference RTX 4070 Laptop before packaging the next release (hos
 | full frame at view resolution | ≤ 400 ms | the quiet-window render after an edit |
 | TIFF16 export, 33 MP | ≤ 1.5 s | includes encode and write |
 | three-frame batch, 3 lanes | ≤ 8 s | end-to-end wall clock |
-| installer | ≤ 220 MB | the ISNet model is the bulk; it is the product decision, not a leak |
+| installer | ≤ 220 MB | measure only the setup executable. Report optional model downloads separately |
 | peak VRAM | ≤ 4 GB | leaves room for the desktop on an 8 GB card |
 | idle | no render queued | the scheduler cancels and coalesces; an idle app must not re-render |
 

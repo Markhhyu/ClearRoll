@@ -314,7 +314,7 @@ def build_pack(
         "name": "Big-LaMa Fast Object Removal (FP16)" if precision == "fp16" else "Big-LaMa Fast Object Removal",
         "version": version,
         "kind": "model",
-        "app": ">=3 <4",
+        "app": ">=3 <5",
         "license": "LicenseRef-BigLaMa-Apache2-Places2",
         "licenseFile": "files/LICENSE.txt",
         "author": {"name": "ClearRoll contributors"},

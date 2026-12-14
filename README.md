@@ -46,13 +46,16 @@ science is theirs and stays credited; the Vulkan port, the desktop application a
 under [what this build adds](#what-this-build-adds) are this repository's.
 [Sourcing and credits](#credits-and-origins) names every contribution.
 
-## What's new in 3.5 & recent updates
+## What’s new in ClearRoll 4.0
 
-- **Upgraded AI Subject Masks (BiRefNet + multi-subject retention + fine brush refinement):** Subject segmentation auto-detects both **ISNet** and **BiRefNet** models, preserves small distant subjects and multi-person scenes, and adds **on-canvas add/erase brush edge refinement** down to ultra-fine tips using a zero-jank viewport-clipped 2D canvas path with responsive zoomed local sliders.
-- **Lightroom-style docked RGB histogram & redesigned latitude plot:** The output RGB histogram now docks cleanly above the *Parameters* rail so it never obscures the photo, using soft solid additive channel overlap, 5 tonal zone dividers, and clipping indicators; the scene latitude EV plot has also been redesigned for quick readability.
-- **Task-oriented Content Packs UI & signed one-click AI packs:** *Settings → Content packs* organizes packs by clear photography tasks (*Subject Segmentation*, *Fast Removal*, *Smart Removal*) with streaming 2 GiB Ed25519 + SHA-256 verification (ISNet FP16, Big-LaMa FP16, SD 1.5 Inpaint Q8) or local `sd-cli` / `.gguf` / `.safetensors` weights, selectable execution backends (`Auto`, `DirectML`, `CUDA`, `TensorRT`, `OpenVINO`, `CPU`), and one-click *Release AI VRAM*.
-- **Large-library responsiveness, Windows GPU TDR protection & reliability hardening:** Paged startup catalog loading, remembered last library group, and windowed filmstrip virtualization; adaptive Vulkan submission batching keeps renders inside Windows' 2 s TDR window on slower or low-VRAM GPUs; every child process is bound to a Windows Job Object / Linux `PR_SET_PDEATHSIG` to prevent orphans; rAF-coalesced hot paths for curves/wheels/panels and bounded disk LRU caches (1 GiB retouch, 512 MiB thumbnails).
-- **Physical darkroom core & workflows:** Non-destructive pre-film Object Removal (Big-LaMa Fast & isolated SD 1.5 Smart with automatic film bypass while painting), dual-radius DIR couplers, B&W Callier Q & warm/cool/selenium silver spectra, **11-pair** 65³ Minilab LUTs, AMPAS camera SSF adaptation, Fujifilm 4th cyan layer, Saunderson surfaces, CTA/PET halation, Boolean random-disc grain (`boolean_disc`), modeled **Noritsu HS-1800 / Frontier SP-3000** lab scanners (`0%–100%`), fixed-ratio crop & rotatable radial masks, and an opt-in local **Agent CLI / MCP** interface. See the [content pack guide](desktop/docs/PACKS.md), [documentation index](docs/README.md), and [release history](RELEASES.md).
+- **Cull a shoot in the library.** Filter by lens, ISO or film stock. Open a large preview, compare frames, then return to the grid. Virtual copies and snapshots let you try different prints from one original.
+- **Develop in four tabs.** Use the histogram and clipping warnings, compare papers under the same film, or test several print exposures side by side. PV2 adds a linear grading path for curves, colour wheels, HSL, masks and verified look LUTs.
+- **Apply removal once.** Fast and Smart Removal wait for full-resolution RAW data. When you export, ClearRoll can reuse those results after changing photos or restarting. Input changes and cache eviction can require another pass.
+- **Check before exporting.** Soft-proof the selected recipe and follow each photo’s progress in a batch. The host reports which output formats are available.
+
+**Changing looks.** Applying a curated look, including switching between looks, resets film, print, scan and global colour settings before applying the new recipe. Returning to a regular stock clears those settings too. Crop, masks, object removal and RAW decode settings stay with the photo. Switching directly between regular stocks keeps your manual adjustments.
+
+See the [release history](RELEASES.md), [pack guide](desktop/docs/PACKS.md) and [documentation index](docs/README.md).
 
 ## About
 
@@ -64,7 +67,7 @@ It is a personal project, free and open source. If you shoot film too, I would l
 you: what works, what looks wrong, which stock you want next. A frame with its settings says more
 than a verdict, so [Issues](../../issues) is the place to start.
 
-RAW processing and the photo library stay on your machine. On Windows, ClearRoll checks GitHub once at startup for stable updates. You can turn off **Check for updates on startup** under **Settings → General → ClearRoll updates**. Downloads and installation are manual. Content-pack requests are made only when you choose to use a configured signed repository.
+Photos and edits stay on your machine. On Windows, ClearRoll checks GitHub for stable releases once at startup. Turn this off under **Settings → General → ClearRoll updates**. Choose **Download now** to download in the background. After size and SHA-256 verification, you can start the installer or install later. Downloads from a configured signed pack repository require a separate action.
 
 ## Install (Windows)
 
@@ -78,7 +81,7 @@ RAW processing and the photo library stay on your machine. On Windows, ClearRoll
    ```
 
 3. Run the installer after checking its source and checksum. It is **unsigned**, so Windows may show a SmartScreen warning. Setup installs Microsoft Edge WebView2 if needed.
-4. Launch ClearRoll from the Start menu. For an existing ClearRoll installation, close the app and use the same install location. Older SpektraLab-branded builds may appear as separate installations. Your library and edits live in app data, not in the program folder. The 3.0 installer does not make ClearRoll the default app for RAW or TIFF.
+4. Launch ClearRoll from the Start menu. For an existing ClearRoll installation, close the app and use the same install location. Older SpektraLab-branded builds may appear as separate installations. Your library and edits live in app data, not in the program folder. The Windows installer does not make ClearRoll the default app for RAW or TIFF.
 
 The release download above is for Windows x64. Linux users can [build from source](#build-from-source); CI can build a `.deb` and an AppImage.
 
@@ -98,6 +101,10 @@ On Windows, ClearRoll stores rebuildable previews in `%LOCALAPPDATA%\app.clearro
 In **Settings → Display cache on disk**, you can see the active folder, move future writes, clear previews or change the 16 GiB default limit. Set it to 0 to disable disk caching.
 ClearRoll checks the active folder against the saved limit at startup, including after migration. Clearing previews leaves originals and edits intact.
 
+### Subject and background masks
+
+In **Settings → Packs → Check signed repository**, choose **BiRefNet Lite** (Recommended) and click **Install**. The optional Windows x64 download is about 93 MiB. You can also install the [model ZIP](https://github.com/Markhhyu/ClearRoll/releases/download/v4.0.0/ClearRoll-model-birefnet-lite-fp16-1.0.1-win-x64.zip) from disk. Keep the ZIP intact. BiRefNet Lite and ISNet can both stay installed. Enabling one disables the other. To switch back, open **Manage** on the ISNet card and choose **Enable this version**.
+
 ## Your first frame
 
 1. **Open** a RAW or TIFF from the Library. A quick preview can appear while full RAW decoding and rendering finish.
@@ -116,11 +123,11 @@ file's path and reopened with it.
 | --- | --- |
 | **Develop** | 35 films on 9 papers: colour negative, colour reversal, four black-and-white films printed on Ilford Multigrade IV RC, and the Polaroid / Instax family. Push and pull in ⅓ stops, developer temperature, scan and viewing light. |
 | **Print** | Kodak, Fujifilm and Ilford papers with print exposure, balance and tone controls, pre-flash, tone masking, an 11-pair 65³ Minilab LUT catalog, modeled Noritsu HS-1800 / Frontier SP-3000 scanners (`0%–100%`), and a 3D LUT of the finished print |
-| **Retouch** | Non-destructive pre-film Object Removal: **Fast Removal** (Big-LaMa) and **Smart Removal** (isolated SD 1.5 Inpaint worker) with eraser, stroke undo, `↻` seed regeneration, optional subject-edge protection, and automatic film bypass while painting |
-| **Local work** | Subject and background masks from **ISNet / BiRefNet** segmentation (preserving small and multi-person subjects with **on-canvas add/erase brush refinement**), plus linear-gradient, **rotatable radial**, and brush masks — up to 16 layers of exposure, contrast, highlights, shadows, saturation, temperature, tint, feather and invert |
+| **Retouch** | Non-destructive pre-film Object Removal: clone and healing brushes, **Fast Removal** (Big-LaMa) and **Smart Removal** (isolated SD 1.5 Inpaint worker) with eraser, stroke undo, `↻` seed regeneration, optional subject-edge protection, and automatic film bypass while painting |
+| **Local work** | Subject and background masks from **BiRefNet Lite / ISNet** segmentation (preserving small and multi-person subjects with **on-canvas add/erase brush refinement**), plus linear-gradient, **rotatable radial**, luminance and colour range, brush and composite masks — up to 16 layers of exposure, contrast, highlights, shadows, saturation, temperature, tint, feather and invert |
 | **Compose** | Fixed-ratio crop (`Original`, `1:1`, `3:2`, `4:3`, `16:9`, `5:4`, `7:5` + Portrait toggle right on the canvas toolbar; Enter commits, Esc cancels), auto level, before-and-after, half-frame pairs, instant print cards cropped to their real image window and rounded like the paper, 31 paper borders, a customisable handwritten foot, and a collage of the picked prints |
-| **Library** | Paged indexed virtual library, remembered last group, windowed filmstrip, import, rate, flag, label, sort by capture time, rename, and pipelined batch export |
-| **Export & automation** | JPEG and PNG at 8 bits, TIFF at 8 or 16 bits with optional deflate, Cineon DI, a `.cube` LUT of the print stock with a manifest and an OCIO NamedTransform, plus an opt-in local **CLI / MCP Agent** interface |
+| **Library** | Folder tree, filters, loupe, review modes, ratings, flags, colour labels, virtual copies, snapshots, manual XMP metadata import/export and batch export |
+| **Export & automation** | JPEG, 8/16-bit PNG and TIFF, WebP, AVIF, JPEG XL, OpenEXR and Cineon where supported, print-stock `.cube` export, and a local [native CLI and MCP server](desktop/AGENTS-CLI.md) |
 
 ## Films and papers
 
@@ -149,7 +156,7 @@ built from. [RAW formats and cameras](RAW-SUPPORT-20261029.md).
 | Placing exposure on 50D or E100 | The auto-exposure guard uses the selected stock's characteristic curve; E100 layer exposure is checked against daylight grey-wedge densities |
 | Rendering lamps and signs on CineStill 800T | On supported Bayer RAWs, the renderer checks which sensor channels clipped before white balance when deciding where to reconstruct a light core |
 | Inspecting texture at 100 % | VISION3 stocks carry individual grain calibrations; on 50D the spread of fine detail also follows Kodak's published red, green and blue MTF curves |
-| Cutting a subject out | The mask comes from an **ISNet / BiRefNet** segmentation model run on the cropped, rotated frame (keeping small/distant and multi-person subjects) with fine add/erase brush refinement, so trunks, rocks and sky are no longer caught by a colour test |
+| Cutting a subject out | The mask comes from an **BiRefNet Lite / ISNet** segmentation model run on the cropped, rotated frame (keeping small/distant and multi-person subjects) with fine add/erase brush refinement, so trunks, rocks and sky are no longer caught by a colour test |
 | Editing a shoot | Rate and flag photos, stack mask layers, and batch-export a selection; edits are stored separately from the RAW |
 | Printing an instant photo | Real image windows, rounded paper, 31 borders and a handwritten foot, with the print band limited to its physical 7–10 lp/mm resolution |
 | Removing objects without breaking film grain | Pre-film Fast (Big-LaMa) and Smart (isolated SD 1.5 Inpaint) brush removal runs before emulsion exposure so healed spots inherit real film color and grain; film effects bypass automatically while painting, and optional AI packs install in one click with Ed25519 + SHA-256 checks |
@@ -184,7 +191,7 @@ Every stage is a Vulkan compute pass on the GPU, and the whole image is held to 
 reference at a 3 × 10⁻⁵ bar by 22 whole-image parity cases. [ARCHITECTURE.md](ARCHITECTURE.md) is
 the map; [WINDOWS-PORT.md](WINDOWS-PORT.md) records what the port had to change.
 
-Earlier measurements on the development machine (RTX 5070 Ti, 32.95 MP RAW); these are not 3.0 performance guarantees:
+Earlier measurements on the development machine (RTX 5070 Ti, 32.95 MP RAW); performance varies with hardware and settings:
 
 | | |
 | --- | --- |
@@ -195,22 +202,7 @@ Earlier measurements on the development machine (RTX 5070 Ti, 32.95 MP RAW); the
 
 ## Roadmap
 
-ClearRoll keeps its core **Tauri 2 + React / Rust shell / C++20 Vulkan 81-band spectral engine** stack and evolves across three structured phases without throwing away validated film physics (full multi-agent technical specification and completion ledger: [Evolution Roadmap & Spec](docs/superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md)):
-
-### Phase 1 — Trusted colour baseline & zero-risk fixes
-- **Live target soft-proofing & lockable neutral surround:** Toggle delivery-gamut soft-proofing right on the Develop canvas (sharing export's CAM16-UCS gamut compression) and lock a neutral grey canvas surround independent of light/dark UI themes.
-- **Transparent readouts & untagged TIFF handling:** Lightroom-style per-channel RGB clipping indicators on the histogram, plus explicit input-profile badges and per-photo override for untagged 16-bit TIFFs.
-- **Recipe integrity & hot-path fixes:** Unify recipe session preparation (fixing Film Trials dropping pre-film retouch ops), complete Copy/Sync Settings with post-dev grading & per-photo instant-print overrides, separate `processVersion` from `schemaVersion` with read-only protection for future sidecars, persist `VkPipelineCache` cleanly on host exit, remove redundant frame clones, reuse WebGPU textures & SQLite connections, and complete canvas GPU context-loss recovery.
-
-### Phase 2 — Foundation upgrade (strangler-fig steps, holding all 22 upstream parity cases green)
-- **Vulkan 1.2 + declarative `RenderGraph` with viewport ROI:** Adopt Push Constants, `VkImage` hardware LUT sampling, and double-buffered async staging; refactor the imperative pipeline into a node-cached declarative graph with absolute-coordinate deterministic grain and a 1600 px global proxy so **100%–400% zoomed work computes only the visible viewport + halo**.
-- **Single-source shaders (`Slang`, fallback `WGSL + naga`) + real-time WebGPU Layer 2 + OS ICC LUT:** Author Layer 2 grading and masks once (compiling to both Vulkan SPIR-V and WebGPU WGSL with `< 1e-4` pixel parity), move `processVersion: 2` local masks to unified linear ProPhoto without highlight clipping, and load the active OS monitor ICC via LittleCMS 2 as a 33³ WebGPU display 3D LUT.
-- **Runtime & cross-platform consolidation:** Move the local CLI / MCP server into the native Rust binary to drop the ~91 MB bundled `node.exe` (converging to WebView2 + Rust + C++), generate shared schema/enums from a single source, tokenize CSS, maintain shared runtime assets under `assets/`, add Linux ONNX Runtime loading, and move smart inpainting to in-memory `ggml-vulkan`.
-
-### Phase 3 — Professional darkroom workflow & RAW image quality
-- **Darkroom UX & colour tools:** Reorganize the right rail into 4 clear darkroom tabs (*Prepare → Film & Print → Colour & Tone → Masks & Framing*) with Solo Mode, Lights Out (`L`), and Clipping overlay (`J`); add **Lock-Film / Compare-Paper** & print exposure test strips in Film Trials, **Virtual Copies**, persistent **Snapshots**, and **Optical Enlarger Dodge & Burn**; add on-canvas linear-gradient handles, `O` mask overlay, **Luminance & Colour Range masks**, **8-channel HSL mixer**, simultaneous 3-way colour wheels, and parametric curve / TAT controls.
-- **RAW front-end & modern output:** GPU **RCD demosaic**, GPU **Guided-Laplacian / Inpaint-Opposed highlight recovery**, lightweight GPU chroma denoise & defringe, classic spot heal/clone brush with Visualize Spots; **DNG dual-illuminant & Adobe `.dcp`** camera profiles, embedded mirrorless lens opcodes & manual lens picker; Mitchell/Lanczos3 downscaling and **16-bit PNG / WebP / AVIF / JPEG XL / OpenEXR** export.
-- **Library DAM & spectral research:** Full SQLite EXIF indexing (camera, lens, focal length, aperture, ISO, stock), instant embedded-preview **Loupe (`E`)**, Compare (`C`), Survey (`N`), Reference View, opt-in standard `.xmp` metadata sync, consumer support for signed L1 3D LUT packs, and a physics-based **camera-scanned film negative inversion** spike built on ClearRoll's 81-band dye spectra.
+The [engineering roadmap](docs/superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md) records completed work alongside experiments. Use the [verification checklist](docs/VERIFY-CHECKLIST.md) to reproduce a specific result. A successful HDR readback test does not establish the brightness or colour accuracy of a physical monitor. The [negative inversion study](docs/superpowers/specs/2026-12-12-wp-3j-negative-inversion.md) is an offline experiment.
 
 ## Build from source
 
@@ -317,10 +309,10 @@ crystal grain. Two camera matrices follow the data in
 | LittleCMS 2.20 | MIT |
 | Lensfun XML calibration database (parsed natively in C++20; no Lensfun or GLib runtime linked) | CC BY-SA 3.0 |
 | ONNX Runtime 1.24.4 / DirectML 1.15.4 (CPU provider built in; Windows DirectML runtime & GPU delegates delivered on demand via signed L1 model packs) | MIT / Microsoft DirectML redistribution terms |
-| On-demand signed L1 model packs: ISNet FP16 (subject segmentation), Big-LaMa FP16 (fast object removal), Smart Object Removal (SD 1.5 Inpaint Q8 + Vulkan runner) | Apache-2.0 / upstream model & runtime licences (installed on demand from Settings) |
+| On-demand signed L1 model packs: BiRefNet Lite FP16 (recommended) and ISNet FP16 (legacy) for subject masks, Big-LaMa FP16 (fast object removal), Smart Object Removal (SD 1.5 Inpaint Q8 + Vulkan runner) | MIT / Apache-2.0 / upstream model & runtime licences (installed on demand from Settings) |
 | stb_image, stb_image_write, stb_truetype | public domain or MIT |
 | Patrick Hand, Ma Shan Zheng, Liberation Sans, DejaVu Sans Mono | SIL OFL 1.1; SIL OFL 1.1; SIL OFL 1.1; Bitstream Vera |
-| Node.js 24.23.0 (the bundled agent runtime), WebView2 loader | MIT; Microsoft's WebView2 terms |
+| WebView2 loader | Microsoft WebView2 terms |
 
 `license/` holds the GPL text, the CC BY-SA text for the profiles and LUTs, and the runtime notice
 bundle audited for the Windows installer. The codec and lens-correction licences bundled with the host

@@ -74,17 +74,13 @@ checks — and exits non-zero on the first missing or mismatched entry.
 The research handoff is `research/HANDOFF-v2-engine-2026-10-24.md`; the offline
 baker and calibration study remain in `research/Metamerism/v2/`. Those ignored
 research inputs are prerequisites for a new calibration, not product build
-inputs. The parameterized baker and the complete procedure are
-[`engine/tools/minilab_bake/`](../../tools/minilab_bake/README.md) and
-[`engine/minilab-coverage/PROCEDURE.md`](../../minilab-coverage/PROCEDURE.md):
-it re-bakes the committed pair byte-for-byte before it is trusted with a new
-one. Do not relabel an r=0 table as r=1. Ordinary app builds only copy these
-tracked files and do not need Python or research files.
+inputs. Use [the catalog check](../../tests/minilab_catalog_check.py) to
+check the tracked tables. [The hash tool](../../tools/rebake_minilab_hashes.py)
+updates hashes only. It cannot generate a new calibration. A new bake needs
+the original calibration inputs and a reproducible match against a committed
+pair. Never relabel an r=0 table as r=1. Ordinary app builds copy the tracked
+files and do not need the research inputs.
 
 Material provenance and licensing remain those of the source film/paper data
 in `engine/resources/profiles` and `LICENSE-PROFILES.txt`; this directory adds
 print-transform calibration, not new measured material claims.
-
-For the complete all-pair procedure and a single-agent assignment, see
-[`engine/minilab-coverage/SOP.md`](../../minilab-coverage/SOP.md) and
-[`DEEPSEEK-HANDOFF.md`](../../minilab-coverage/DEEPSEEK-HANDOFF.md).

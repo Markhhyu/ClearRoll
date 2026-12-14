@@ -42,7 +42,7 @@ def install(packs):
               "sha256": hashlib.sha256(f.read_bytes()).hexdigest()} for f in (pack / "files").iterdir()]
     manifest = pack / "manifest.json"
     save(manifest, {"schemaVersion": 1, "kind": "model", "id": key, "version": version,
-                    "app": ">=3 <4", "name": "Test brush", "license": "CC0-1.0",
+                    "app": ">=3 <5", "name": "Test brush", "license": "CC0-1.0",
                     "author": {"name": "Tests"}, "description": "Synthetic retouch model.",
                     "provenance": {"source": "fixture", "status": "estimated", "method": "fixture"},
                     "files": files})

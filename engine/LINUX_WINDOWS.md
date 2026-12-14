@@ -2,7 +2,7 @@
 
 Windows and Linux share the same C++ (`src/core`,
 `src/pipeline`) with a Vulkan backend (`src/gpu/vulkan_gpu.cpp`, kernels in
-`src/shaders/vulkan/*.comp`), LibRaw for RAW decode, and **`spektralab-host`**
+`src/shaders/vulkan/*.comp`), LibRaw for RAW decode, and **`clearroll-host`**
 (`engine/host/`), the process the Tauri desktop app (`desktop/`) talks to over
 `desktop/HOST-PROTOCOL.md`.
 
@@ -107,7 +107,8 @@ The staged directory (`HOST-PROTOCOL.md` §4):
 
 ```
 build/host-linux-x64/
-  spektralab-host        # needs glibc and a Vulkan loader; libstdc++/libgcc are static
+  clearroll-inpaint-worker
+  clearroll-host        # needs glibc and a Vulkan loader; libstdc++/libgcc are static
   engine/                # baked resources + vulkan/*.spv + io/sRGB.icc
   licenses/              # GPL-3.0, CC BY-SA profiles, LibRaw, stb, volk, Vulkan-Headers
 ```
@@ -115,7 +116,7 @@ build/host-linux-x64/
 ## 3. Windows x64, cross-compiled from Linux
 
 ```bash
-engine/build-windows-cross.sh          # stages build/host-win-x64/spektralab-host.exe
+engine/build-windows-cross.sh          # stages build/host-win-x64/clearroll-host.exe
 engine/build-windows-cross.sh --test   # + the host smoke under wine (xvfb-run when headless)
 ```
 
@@ -168,7 +169,7 @@ buffers work on this CPU device before the engine uses them;
 ## 5. Running the host
 
 ```
-spektralab-host [--resources <engine-dir>] [--device <index>] [--log-level error|info|debug]
+clearroll-host [--resources <engine-dir>] [--device <index>] [--log-level error|info|debug]
 ```
 
 - `--resources` defaults to `engine/` beside the executable.

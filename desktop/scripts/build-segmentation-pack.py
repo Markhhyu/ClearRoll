@@ -109,6 +109,7 @@ def build_pack(
     onnx_filename: str,
     arch: str = "isnet",
     runtime_dir: pathlib.Path | None = None,
+    license_file: pathlib.Path | None = None,
 ) -> pathlib.Path:
     model_sha, model_size = sha256_file(model_path)
     desc_obj: dict[str, object] = {
@@ -125,6 +126,9 @@ def build_pack(
     desc_sha = hashlib.sha256(descriptor).hexdigest()
 
     extra_files: list[tuple[str, pathlib.Path, str, int]] = []
+    if license_file is not None:
+        notice_sha, notice_size = sha256_file(license_file)
+        extra_files.append(("files/LICENSE.txt", license_file, notice_sha, notice_size))
     if runtime_dir is not None:
         if not runtime_dir.is_dir():
             raise SystemExit(f"runtime directory does not exist: {runtime_dir}")
@@ -186,7 +190,7 @@ def build_pack(
         "name": pack_name,
         "version": version,
         "kind": "model",
-        "app": ">=3 <4",
+        "app": ">=4 <5" if arch == "birefnet" else ">=3 <5",
         "license": pack_license,
         "author": {"name": "ClearRoll contributors"},
         "homepage": "https://github.com/Markhhyu/ClearRoll",
@@ -209,6 +213,8 @@ def build_pack(
             ],
         ],
     }
+    if license_file is not None:
+        manifest["licenseFile"] = "files/LICENSE.txt"
     manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -227,7 +233,8 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--input", type=pathlib.Path, help="Source FP32 ONNX model to convert to FP16")
     src.add_argument("--prebuilt-fp16", type=pathlib.Path, help="Already-converted FP16 ONNX model")
     parser.add_argument("--output", type=pathlib.Path, required=True, help="Output .zip pack path")
-    parser.add_argument("--id", default="app.spektralab.model.isnet-general-use", help="Pack id")
+    parser.add_argument("--id", help="Override the default pack id for this architecture")
+    parser.add_argument("--license-file", type=pathlib.Path, help="UTF-8 license and runtime notices")
     parser.add_argument("--version", default="1.0.0", help="Pack semver version")
     parser.add_argument(
         "--arch",
@@ -267,7 +274,11 @@ def main(argv: list[str] | None = None) -> int:
         build_pack(
             model_path=model_file,
             output_path=args.output,
-            pack_id=args.id,
+            pack_id=args.id or (
+                "app.clearroll.model.birefnet-lite" if args.arch == "birefnet"
+                else "app.spektralab.model.isnet-general-use"
+            ),
+            license_file=args.license_file,
             version=args.version,
             precision="fp16",
             onnx_filename=onnx_name,

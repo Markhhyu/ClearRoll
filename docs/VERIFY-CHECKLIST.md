@@ -20,9 +20,9 @@
 | 项目 | 典型本地 Windows 开发环境 | GitHub Actions CI |
 | --- | --- | --- |
 | **CMake** | 可能为 4.x（如 WinLibs 4.4.4） | 使用 runner 预装 CMake（含 4.x，根与子目录已声明 `VERSION ...3.31` 策略范围） |
-| **引擎与宿主** | MinGW Makefiles + GCC（带静态 `libgomp.a` 与 `-DSPEKTRALAB_STATIC_RUNTIME=ON`），同时编宿主 | MSVC 作业用 Ninja + MSVC 且 `-DSPEKTRALAB_BUILD_HOST=OFF`；安装包里的 `spektralab-host.exe` 由 Linux MinGW-w64 posix 交叉编译（`engine-windows-cross`） |
+| **引擎与宿主** | MinGW Makefiles + GCC（带静态 `libgomp.a` 与 `-DSPEKTRALAB_STATIC_RUNTIME=ON`），同时编宿主 | MSVC 作业用 Ninja + MSVC 且 `-DSPEKTRALAB_BUILD_HOST=OFF`；安装包里的 `clearroll-host.exe` 由 Linux MinGW-w64 posix 交叉编译（`engine-windows-cross`） |
 | **Rust 工具链** | 可能默认 `stable-x86_64-pc-windows-gnu` | `desktop-windows-msvc` 显式 `--target x86_64-pc-windows-msvc`；`package-windows` 默认 msvc |
-| **Node.js** | 常见 24.x | CI 全作业统一为 **24.23.0** LTS（含打包内置运行时、`desktop-checks` 与 `hygiene`） |
+| **Node.js** | 常见 24.x | CI 全作业统一为 **24.23.0** LTS（用于前端构建与工具，安装包内的 CLI 为 Rust 原生程序。参见 `desktop-checks` 与 `hygiene`） |
 | **Vulkan 头文件** | `vulkan-sdk-1.4.363.0` + `glslang 16.7.0` | 完全一致；不链接 Vulkan 加载器，由 `volk` 运行时加载 `vulkan-1.dll` |
 | **Python** | 建议用 `py -3`（避开 WindowsApps 占位 `python`） | `.github/workflows/parity.yml` 固定 **3.13** |
 
@@ -531,17 +531,20 @@ node desktop/scripts/live-verify.mjs --suite embedded-profile --exe $exe --photo
 3. 构建 `spk_vulkan_smoke` 后运行 `py -3 engine/tests/shader_reload_checks.py --build-dir <Debug 构建目录>`。可分别设 `SPEKTRAFILM_VULKAN_API=1.2` 和 `1.0` 复测，覆盖同进程像素变化、无效 SPIR-V 和恢复原管线。
 
 ### 4. 改动 GPU、ONNX Runtime 或主体分割模型
+
+在隔离的 Windows 用户目录中打开「设置 → 内容包 → 查看可用内容包」。核对 BiRefNet Lite 排在 ISNet 前，标记为「推荐」。分别测试从签名索引安装和从本地 ZIP 安装。先安装 ISNet，再安装 BiRefNet Lite，确认只有新模型启用。点击 ISNet 的「启用此版本」后，BiRefNet Lite 应自动停用。重启后核对选择未变，添加主体蒙版并确认日志显示 ISNet。切回 BiRefNet Lite 复测。主动停用当前模型后，两者均应停用。旧版若两者均已启用，升级应只保留可用的 BiRefNet Lite。测试时使用未缓存的输入。
+
 1. **应用内 DirectML 与 CPU 回退双路径实测**（主体模型在首次使用主体图层时懒加载）：
-   - 默认（`CLEARROLL_ORT_EP=auto`）添加一次主体蒙版，检查应用日志（Windows 默认 `%LOCALAPPDATA%\app.clearroll.desktop\logs\clearroll-*.log`，自定义目录以设置中显示的实际目录为准），确认出现：
+   - 在「设置 → 渲染 → 本地 AI 推理 → 加速后端」选择「自动选择（推荐）」，在支持 DirectML 的 Windows 上添加一次主体蒙版，检查应用日志（Windows 默认 `%LOCALAPPDATA%\app.clearroll.desktop\logs\clearroll-*.log`，自定义目录以设置中显示的实际目录为准），确认出现：
      ```text
-     subject segmenter: isnet-general-use ready (DirectML, <N> intra-op threads)
+     subject segmenter: birefnet-lite-fp16.onnx ready (DirectML, <N> intra-op threads)
      ```
-   - 再设置 `$env:SPEKTRALAB_ORT_EP = 'cpu'` 添加一次主体蒙版，确认日志打印 `CPU`（不要只测 `auto` 成功就当回退路径没问题）。
-2. **运行独立基准与防静默回退探针**（模型若为 Git LFS 指针先 `git lfs pull`）：
+   - 在同一处选择「CPU」，重新添加主体蒙版，确认日志含 `birefnet-lite-fp16.onnx ready (CPU,`。桌面端会把设置传给宿主，只设 `CLEARROLL_ORT_EP` 可能仍使用 DirectML。测完恢复原设置。
+2. **旧版 ISNet 独立探针**。此工具需要单独准备 `<资源目录>\segmentation\isnet-general-use.onnx`。它只验证旧版 ISNet，BiRefNet Lite 以应用内测试为准。：
    ```powershell
    build\windows\engine\host\spk_segment_bench.exe `
      --synthetic `
-     --resources engine\resources_product `
+     --resources "<资源目录>" `
      --runtime <deps>\onnxruntime\win-x64
    ```
    - **通过标准**：退出码为 `0`，输出包含 `dml provider=DirectML` 且**不包含** `dml_fallback=1`（退出码 `2` 表示 DirectML 静默失败）。

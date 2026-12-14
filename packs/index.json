@@ -16,6 +16,20 @@
       "url": "/Markhhyu/ClearRoll/releases/download/v3.3.0/ClearRoll-model-big-lama-fp16-1.0.0-win-x64.zip"
     },
     {
+      "id": "app.clearroll.model.birefnet-lite",
+      "name": "BiRefNet Lite Subject Segmentation (FP16)",
+      "version": "1.0.1",
+      "kind": "model",
+      "app": ">=4 <5",
+      "license": "MIT",
+      "author": "ClearRoll contributors",
+      "provenance": "measured",
+      "status": "active",
+      "sha256": "466112591f42785a89b566936bdcc82e112862fd683280832ecea9fdea39d9a5",
+      "size": 97825363,
+      "url": "/Markhhyu/ClearRoll/releases/download/v4.0.0/ClearRoll-model-birefnet-lite-fp16-1.0.1-win-x64.zip"
+    },
+    {
       "id": "app.clearroll.model.sd15-inpaint-q8",
       "name": "Smart Object Removal (SD 1.5 Inpaint Q8)",
       "version": "1.0.0",

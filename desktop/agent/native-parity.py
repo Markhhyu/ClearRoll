@@ -86,7 +86,7 @@ def lut_pack(data):
         manifest = target / "manifest.json"
         save_json(manifest, {
             "schemaVersion": 1, "kind": "lut", "name": "Test LUT", "id": pack_id, "version": version,
-            "app": ">=3 <4", "license": "CC0-1.0", "author": {"name": "Tests"}, "files": files,
+            "app": ">=3 <5", "license": "CC0-1.0", "author": {"name": "Tests"}, "files": files,
             "description": "Synthetic LUT fixture.",
             "provenance": {"source": "fixture", "status": "estimated", "method": "fixture"},
         })

@@ -116,7 +116,7 @@ CMake finds the installations through their default paths
 `SPEKTRALAB_INPUT_CODEC_PREFIX` and `SPEKTRALAB_LENS_PREFIX`.
 
 `build-windows.ps1` passes `-DSPEKTRALAB_STATIC_RUNTIME=ON`. That links
-libstdc++, libgcc and winpthread into `spektralab-host.exe`, and it makes
+libstdc++, libgcc and winpthread into `clearroll-host.exe`, and it makes
 LibRaw use this compiler's `libgomp.a` instead of `libgomp.dll.a`. WinLibs
 GCC 16.2's static `libgomp.a` references `dlopen`/`dlsym`;
 `engine/cmake/LibRaw.cmake` links `libdl.a` after libgomp when the compiler
@@ -146,7 +146,7 @@ either: CMake emits it before the archives, where it resolves nothing.
 To inspect the host after a build:
 
 ```powershell
-objdump -p build\windows\engine\host\spektralab-host.exe | findstr "DLL Name"
+objdump -p build\windows\engine\host\clearroll-host.exe | findstr "DLL Name"
 ```
 
 Every name there is a Windows system DLL (`kernel32`, `user32`, the
@@ -156,24 +156,18 @@ if one imports a DLL that is neither a system DLL nor a file in the payload.
 
 ### Packaging the desktop installer
 
-`desktop/scripts/build-agent.mjs` stages the agent CLI and requires the pinned
-Node **v24.23.0** runtime. Point packaging at one before running it:
+The app ships a native Rust CLI. Node 24.23.0 runs the build tools. Stage the host, smart worker, resources and licences from the same commit in `build/host-win-x64`. See the [installer guide](../desktop/docs/WINDOWS-INSTALLER.md) for toolchains and the [release runbook](../docs/RELEASE-RUNBOOK.md) for verification.
 
 ```powershell
-$env:SPEKTRALAB_NODE_RUNTIME = 'D:\path\to\node-v24.23.0-win-x64\node.exe'
-npm run package:win   # from desktop/
+Set-Location desktop
+npm ci
+npm run package:windows -- --host-dir ..\build\host-win-x64
 ```
-
-Without it packaging stops at `Packaging needs the verified Node v24.23.0
-runtime (SPEKTRALAB_NODE_RUNTIME)`. The installer is built from the staged host
-in `build/host-win-x64`, so rebuild and restage that host after engine changes
-(`engine/stage-host.sh` needs Git Bash on Windows and
-`SPEKTRALAB_DEPS_DIR` pointing at the LibRaw and Vulkan-Headers trees).
 
 ### TypeScript desktop shell
 
 The current Windows/Linux editor is the Tauri application under `desktop/`;
-follow [its build instructions](../desktop/README.md) and build its web assets
+follow [its build instructions](../README.md#build-from-source) and build its web assets
 before compiling with `tauri/custom-protocol`. Its Rust library is an `rlib`
 used by the desktop executable and unit tests. It has no public Rust C ABI or
 mobile library target, so the template's unused `staticlib`/`cdylib` outputs
@@ -196,7 +190,7 @@ Build outputs are in `build/windows/engine`. The native CLI is
 `spk_raw_render.exe`, the minimal viewer is `SpektraLab.exe`, and regression
 tools use `spektrafilm_engine.dll`. Keep each of those tools' adjacent MinGW
 runtime DLLs, complete `resources` directory and licence notices when moving
-it. `spektralab-host.exe` does not need them: it is linked with the static
+it. `clearroll-host.exe` does not need them: it is linked with the static
 runtime. The shared engine DLL is still needed by tools that explicitly load
 it. Vulkan comes from the GPU driver.
 

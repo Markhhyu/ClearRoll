@@ -30,7 +30,7 @@ def make_pack(target, kind, filename, payload, provenance, author="ClearRoll con
         "id": f"org.clearroll.l1-smoke-v3-{suffix}",
         "name": f"L1 smoke {suffix}",
         "version": version,
-        "app": ">=3 <4",
+        "app": ">=3 <5",
         "kind": kind,
         "license": "CC-BY-SA-4.0",
         "author": {"name": author},
