@@ -8,6 +8,7 @@ export interface PostDraft {
   tags: string;
   activity: string;
   detail: string;
+  music?: string;
   mood: Mood;
   media: { path: string; exportedAt: number }[];
 }
@@ -42,6 +43,7 @@ export function readDrafts(raw: unknown, outputs: FileRef[]): PostDrafts {
       media.push({ path: file.path, exportedAt: file.exportedAt });
     }
     result[channel] = { media, title: field(d.title), body: field(d.body), tags: field(d.tags),
+      ...(field(d.music) && { music: field(d.music) }),
       detail: field(d.detail), activity: field(d.activity), mood: MOODS.find((m) => m === d.mood) ?? 'light' };
   }
   return result;

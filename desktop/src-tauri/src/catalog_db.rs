@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, State};
 
 const SCHEMA_VERSION: &str = "3";
+pub(crate) mod projects;
 
 struct CachedConn {
     path: PathBuf,
@@ -308,6 +309,7 @@ fn catalog_document(conn: &Connection, entries: Vec<Value>) -> Result<Value, Str
         "lastView": last_view,
         "lastSelection": last_selection,
         "updatedAt": updated,
+        "agentRevision": projects::revision(conn)?,
     }))
 }
 
@@ -426,6 +428,7 @@ fn put_meta(conn: &Connection, key: &str, value: Value) -> Result<(), String> {
 fn save_into(conn: &mut Connection, catalog: &Value) -> Result<(), String> {
     create_schema(conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    projects::check_revision(&tx, catalog["agentRevision"].as_u64().unwrap_or_default())?;
     let keep = upsert_rows(&tx, "entries", "path", array(catalog, "entries"))?;
     delete_missing(&tx, "entries", "path", &keep)?;
     let keep = upsert_rows(&tx, "folders", "path", array(catalog, "folders"))?;
@@ -441,23 +444,25 @@ fn save_into(conn: &mut Connection, catalog: &Value) -> Result<(), String> {
     tx.commit().map_err(|e| e.to_string())
 }
 
-fn upsert_entries_into(conn: &mut Connection, entries: &[Value], updated_at: i64) -> Result<(), String> {
+fn upsert_entries_into(conn: &mut Connection, entries: &[Value], updated_at: i64, revision: u64) -> Result<(), String> {
     if !schema_ready(conn)? {
         return Err("catalog database is not initialized".into());
     }
     create_schema(conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    projects::check_revision(&tx, revision)?;
     upsert_rows(&tx, "entries", "path", entries)?;
     put_meta(&tx, "updatedAt", json!(updated_at))?;
     tx.commit().map_err(|e| e.to_string())
 }
 
-fn delete_entries_from(conn: &mut Connection, paths: &[String], updated_at: i64) -> Result<(), String> {
+fn delete_entries_from(conn: &mut Connection, paths: &[String], updated_at: i64, revision: u64) -> Result<(), String> {
     if !schema_ready(conn)? {
         return Err("catalog database is not initialized".into());
     }
     create_schema(conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    projects::check_revision(&tx, revision)?;
     {
         let mut stmt = tx.prepare("DELETE FROM entries WHERE path = ?1").map_err(|e| e.to_string())?;
         for path in paths {
@@ -600,12 +605,19 @@ pub async fn catalog_db_load(
     let pool = Arc::clone(&pool);
     tauri::async_runtime::spawn_blocking(move || {
         let path = db_path(&app)?;
-        pool.with_conn(&path, |conn| match limit {
-            None => load_from(conn),
-            Some(limit) if (1..=1000).contains(&limit) && after_row.unwrap_or(0) >= 0 => {
-                load_page(conn, limit, after_row.unwrap_or(0))
-            }
-            Some(_) => Err("catalog snapshot limit must be 1–1000 with a nonnegative cursor".into()),
+        pool.with_conn(&path, |conn| {
+            if !ensure_read_schema(conn)? { return Ok(None); }
+            // Read the revision and rows from the same WAL snapshot.
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            let mut page = match limit {
+                None => load_from(&tx),
+                Some(limit) if (1..=1000).contains(&limit) && after_row.unwrap_or(0) >= 0 => {
+                    load_page(&tx, limit, after_row.unwrap_or(0))
+                }
+                Some(_) => Err("catalog snapshot limit must be 1–1000 with a nonnegative cursor".into()),
+            }?;
+            if let Some(row) = &mut page { row["agentRevision"] = json!(projects::revision(&tx)?); }
+            Ok(page)
         })
     }).await.map_err(|e| e.to_string())?
 }
@@ -629,11 +641,12 @@ pub async fn catalog_db_upsert_entries(
     pool: State<'_, Arc<CatalogDbPool>>,
     entries: Vec<Value>,
     updated_at: i64,
+    agent_revision: Option<u64>,
 ) -> Result<(), String> {
     let pool = Arc::clone(&pool);
     tauri::async_runtime::spawn_blocking(move || {
         let path = db_path(&app)?;
-        pool.with_conn(&path, |conn| upsert_entries_into(conn, &entries, updated_at))
+        pool.with_conn(&path, |conn| upsert_entries_into(conn, &entries, updated_at, agent_revision.unwrap_or_default()))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -643,11 +656,12 @@ pub async fn catalog_db_delete_entries(
     pool: State<'_, Arc<CatalogDbPool>>,
     paths: Vec<String>,
     updated_at: i64,
+    agent_revision: Option<u64>,
 ) -> Result<(), String> {
     let pool = Arc::clone(&pool);
     tauri::async_runtime::spawn_blocking(move || {
         let path = db_path(&app)?;
-        pool.with_conn(&path, |conn| delete_entries_from(conn, &paths, updated_at))
+        pool.with_conn(&path, |conn| delete_entries_from(conn, &paths, updated_at, agent_revision.unwrap_or_default()))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -687,6 +701,23 @@ mod tests {
             "entries": entries, "collections": [], "smartCollections": [],
             "lastView": "library", "lastSelection": null, "updatedAt": 1,
         })
+    }
+
+    #[test]
+    fn stale_gui_saves_cannot_replace_project_or_review_writes() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let catalog = sample(2);
+        save_into(&mut conn, &catalog).unwrap();
+        put_meta(&conn, "agentRevision", json!(1)).unwrap();
+        assert!(save_into(&mut conn, &catalog).is_err());
+        assert!(delete_entries_from(&mut conn, &["/photos/0.ARW".into()], 2, 0).is_err());
+        let mut entry = catalog["entries"][0].clone();
+        entry["rating"] = json!(5);
+        assert!(upsert_entries_into(&mut conn, &[entry], 2, 0).is_err());
+        let current = load_from(&conn).unwrap().unwrap();
+        assert_eq!(current["agentRevision"], 1);
+        assert_eq!(current["entries"], catalog["entries"]);
+        save_into(&mut conn, &current).unwrap();
     }
 
     #[test]
@@ -895,7 +926,7 @@ mod tests {
         let query = CatalogQuery { film_stock: Some("kodak_gold_200".into()), ..Default::default() };
         assert_eq!(query_entries(&conn, &query).unwrap().entries, vec![catalog["entries"][0].clone()]);
         catalog["entries"][0]["filmStock"] = Value::Null;
-        upsert_entries_into(&mut conn, &catalog["entries"].as_array().unwrap()[..1], 2).unwrap();
+        upsert_entries_into(&mut conn, &catalog["entries"].as_array().unwrap()[..1], 2, 0).unwrap();
         assert!(query_entries(&conn, &query).unwrap().entries.is_empty());
     }
 
@@ -936,7 +967,7 @@ mod tests {
     #[test]
     fn upserts_and_deletes_entries_incrementally_and_filters_by_indexed_columns() {
         let mut conn = Connection::open_in_memory().unwrap();
-        assert!(upsert_entries_into(&mut conn, &[], 10).is_err());
+        assert!(upsert_entries_into(&mut conn, &[], 10, 0).is_err());
 
         save_into(&mut conn, &sample(1000)).unwrap();
         let updated = json!({
@@ -956,7 +987,7 @@ mod tests {
             "title": "",
             "caption": ""
         });
-        upsert_entries_into(&mut conn, &[updated], 9999).unwrap();
+        upsert_entries_into(&mut conn, &[updated], 9999, 0).unwrap();
 
         let page = query_entries(
             &conn,
@@ -974,7 +1005,7 @@ mod tests {
         assert!(query_entries(&conn, &CatalogQuery { flag: Some("bogus".into()), ..Default::default() }).is_err());
         assert!(query_entries(&conn, &CatalogQuery { label: Some("bogus".into()), ..Default::default() }).is_err());
 
-        delete_entries_from(&mut conn, &["/photos/42.ARW".into()], 10000).unwrap();
+        delete_entries_from(&mut conn, &["/photos/42.ARW".into()], 10000, 0).unwrap();
         let back = load_from(&conn).unwrap().unwrap();
         assert_eq!(back["entries"].as_array().unwrap().len(), 999);
         assert_eq!(back["updatedAt"], 10000);
@@ -1020,7 +1051,7 @@ mod tests {
                             "edited": true,
                             "thumb": false,
                         });
-                        p.with_conn(&path, |conn| upsert_entries_into(conn, &[entry], 2000 + t as i64))
+                        p.with_conn(&path, |conn| upsert_entries_into(conn, &[entry], 2000 + t as i64, 0))
                             .unwrap();
                     }
                 }

@@ -13,6 +13,7 @@ import { createPlatformCatalogPort, type CatalogPage, type CatalogPort } from '.
 interface CatalogSnapshotPage {
   entries: unknown[];
   nextRow?: number | null;
+  agentRevision?: number;
 }
 
 const CATALOG_PAGE_SIZE = 1000;
@@ -22,6 +23,7 @@ export function createSqliteCatalogPort(): CatalogPort {
   let sqliteReady = false;
   return {
     supportsNativeQuery: () => inTauri() && sqliteReady,
+    agentRevision: () => inTauri() ? invoke<number>('catalog_agent_revision') : Promise.resolve(0),
     async query(query) {
       if (!inTauri()) return legacy.query(query);
       const page = await invoke<CatalogPage>('catalog_db_query', { query });
@@ -45,6 +47,7 @@ export function createSqliteCatalogPort(): CatalogPort {
           afterRow = nextRow;
           const page = await invoke<CatalogSnapshotPage | null>('catalog_db_load', { limit: CATALOG_PAGE_SIZE, afterRow });
           if (!page) throw new Error('The catalogue snapshot disappeared during loading');
+          if (page.agentRevision !== document.agentRevision) throw new Error('Agent changed catalogue during loading');
           entries.push(...page.entries);
           nextRow = page.nextRow;
         }
@@ -62,13 +65,13 @@ export function createSqliteCatalogPort(): CatalogPort {
       await invoke('catalog_db_save', { catalog: encodeCatalog(catalog) });
       sqliteReady = true;
     },
-    async upsertEntries(entries, updatedAt) {
+    async upsertEntries(entries, updatedAt, agentRevision) {
       if (!inTauri() || !sqliteReady) throw new Error('SQLite catalog is not initialized');
-      await invoke('catalog_db_upsert_entries', { entries, updatedAt: Math.trunc(updatedAt) });
+      await invoke('catalog_db_upsert_entries', { entries, updatedAt: Math.trunc(updatedAt), ...(agentRevision && { agentRevision }) });
     },
-    async deleteEntries(paths, updatedAt) {
+    async deleteEntries(paths, updatedAt, agentRevision) {
       if (!inTauri() || !sqliteReady) throw new Error('SQLite catalog is not initialized');
-      await invoke('catalog_db_delete_entries', { paths, updatedAt: Math.trunc(updatedAt) });
+      await invoke('catalog_db_delete_entries', { paths, updatedAt: Math.trunc(updatedAt), ...(agentRevision && { agentRevision }) });
     },
     thumbSave: legacy.thumbSave,
     thumbRead: legacy.thumbRead,

@@ -6,7 +6,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-fn without_document_keys(raw: &Value) -> Value {
+pub(super) fn without_document_keys(raw: &Value) -> Value {
     let mut value = raw.as_object().unwrap().clone();
     for key in [
         "source",
@@ -20,7 +20,7 @@ fn without_document_keys(raw: &Value) -> Value {
     Value::Object(value)
 }
 
-fn update_variant(saved: &mut Value) {
+pub(super) fn update_variant(saved: &mut Value) {
     let Some(variants) = saved["variants"].as_array() else {
         return;
     };

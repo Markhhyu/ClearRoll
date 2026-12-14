@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { captureExportFrames, exportFrame, type FrameToExport } from '../src/export/exporter';
+import projectTools from './project-tools.json';
 import { decodeRecipes, type ExportRecipe } from '../src/export/recipes';
 import { catalogForRecipe, prepareSessionForRecipe } from '../src/export/recipePrep';
 import { installPackPort, packPort, type PackStock } from '../src/ports/packs';
@@ -423,6 +424,9 @@ export class Workspace {
   private async callWithLease(name: string, args: ToolArgs, preview: PreviewWriter): Promise<Result> {
     await this.files.call('begin');
     try {
+      if (projectTools.some((tool) => tool.name === name)) {
+        return { body: await this.files.call('creative', { name, args }) };
+      }
       this.rendering = renderPreferences(await this.files.call('rendering'));
       await this.start();
       this.catalog = this.builtinCatalog ??= this.catalog!;
@@ -439,6 +443,7 @@ export class Workspace {
             version: 2,
             sections: ['params', 'adjustments', 'geometry', 'decode', 'noFilm', 'border'],
             fields: fields(this.catalog!),
+            creativeTools: projectTools,
           },
         };
       }
@@ -549,7 +554,11 @@ export class Workspace {
           outputFormats: this.hello.output_formats,
         });
         if (written.kind === 'failed') throw new Error(written.message);
-        return { body: { files: written.kind === 'written' ? [written.path] : [], outcome: written } };
+        const tracking = written.kind === 'written'
+          ? await this.files.call('track_export', { path: this.path, outcome: written, raw: encodeSidecar(this.sidecar) })
+            .catch((error: Error) => ({ projectWarning: error.message }))
+          : {};
+        return { body: { files: written.kind === 'written' ? [written.path] : [], outcome: written, ...tracking as object } };
       } else {
         throw new Refused('Unknown tool: ' + name);
       }

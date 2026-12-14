@@ -36,10 +36,11 @@ export interface CatalogPort {
   /** A saved catalogue, or the empty one when nothing was stored yet. */
   load(): Promise<Catalog>;
   save(catalog: Catalog): Promise<void>;
+  agentRevision?(): Promise<number>;
   /** Persist only modified/inserted entries when native SQLite storage is active. */
-  upsertEntries?(entries: readonly CatalogEntry[], updatedAt: number): Promise<void>;
+  upsertEntries?(entries: readonly CatalogEntry[], updatedAt: number, revision?: number): Promise<void>;
   /** Delete only removed entry paths when native SQLite storage is active. */
-  deleteEntries?(paths: readonly string[], updatedAt: number): Promise<void>;
+  deleteEntries?(paths: readonly string[], updatedAt: number, revision?: number): Promise<void>;
   thumbSave(image: string, data: Uint8Array): Promise<string>;
   thumbRead(image: string): Promise<string | null>;
   thumbRemove(image: string): Promise<void>;

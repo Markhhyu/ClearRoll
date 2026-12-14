@@ -1126,6 +1126,29 @@ async function main() {
           || drafts.rednote.media[0]?.path !== outputs[1].path || drafts.rednote.media[1]?.path !== outputs[0].path) {
           throw new Error('Drafts or cover order did not survive restart');
         }
+        // Exercise a separate native process while the GUI still owns a loaded catalogue.
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.setAgentAccess(true));
+        const command = (name, args) => JSON.parse(execFileSync(targetExe,
+          ['--agent-native', name, '--json', '-'], {
+            input: JSON.stringify(args), encoding: 'utf8', windowsHide: true, timeout: 30000,
+            env: { ...process.env, CLEARROLL_TEST_BRIDGE: '1', CLEARROLL_TEST_DATA_DIR: join(profileDir, 'app'),
+              APPDATA: profileDir, LOCALAPPDATA: profileDir, XDG_DATA_HOME: profileDir },
+          }));
+        try {
+          const projectId = project.id;
+          const { revision } = command('project', { projectId });
+          const { items } = command('project-media', { projectId, kind: 'outputs' });
+          if (items.length !== 2 || items.find((o) => o.path === first.path)?.grade.id !== grade)
+            throw new Error('CLI did not read the desktop export grade');
+          const music = '106 BPM · 4 beats';
+          command('post-save', { projectId, revision, channel: 'douyin', draft: { music } });
+          await page.waitForFunction((value) => globalThis.__CLEARROLL_TEST__.getProjects()[0]?.project.drafts?.douyin?.music === value, music);
+          const updated = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getProjects()[0].project.drafts);
+          if (updated.douyin.body !== 'Off script' || updated.rednote.media[0]?.path !== outputs[1].path)
+            throw new Error('Agent draft patch lost desktop copy or cover');
+        } finally {
+          await page.evaluate(() => globalThis.__CLEARROLL_TEST__.setAgentAccess(false));
+        }
         if (pageErrors.length) throw new Error(pageErrors.join(', '));
         return { sources: project.paths.length, outputs: outputs.length, variant: output.grade.name };
       });

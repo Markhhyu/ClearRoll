@@ -1108,13 +1108,12 @@ camera and compression variant still depends on the bundled decoder. Unsupported
 variants return a decode error rather than being treated as a supported format.
 
 The bundled agent layer is a distinct user protocol, documented in
-`AGENTS-CLI.md`. It exposes fourteen strict tools (including `analyze_image`
-and `compare_preview`) and the edit schema,
-reuses TypeScript snapshot/wire/export helpers, and uses this native host for
-all image operations. A persistent MCP workspace retains one host/session.
+`AGENTS-CLI.md`. It exposes 14 photo tools and 10 creative project tools.
+The native agent uses the existing host for image processing and the desktop
+catalogue for plans, reviews, output links and draft sequences. A persistent MCP workspace retains one host/session.
 The app's `--agent-files` mode reuses the native SidecarStore and serves only
 status, access-checked begin/end, sidecar load/save, saved recipe reads,
-profile discovery and root resolution, and the two pixel-affecting app rendering preferences.
+profile discovery and root resolution, creative operations, successful export tracking and the two pixel-affecting app rendering preferences.
 Each tool freezes the preferences once. Only a missing preference file permits
 the shared defaults. `profile_roots` takes `refs` with up to two `{id, version}`
 entries under an active workspace lease. It resolves usable installed profile
@@ -1132,7 +1131,7 @@ The GUI receives `{revision,paths,all}` change journals
 protects unsaved snapshots from overwriting external sidecar edits.
 
 Full exported images never pass through the agent's JSON transport. MCP image
-content is limited to requested small JPEG previews, whose temporary files are
-removed after reading. Source photographs and occupied explicit preview paths
+content is limited to small JPEG previews and PNG contact sheets of up to nine
+project thumbnails. Temporary JPEGs are removed after reading. Source photographs and occupied explicit preview paths
 are protected. Access is off initially, rechecked on every tool, and revoking
 it affects the next call without restarting MCP.

@@ -72,9 +72,12 @@ function ExportPreview({ path }: { path: string }) {
   </div>;
 }
 
-export function PostDesk({ collection, onDirty }: { collection: ProjectCollection; onDirty: (dirty: boolean) => void }) {
+export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCollection; dirty: boolean; onDirty: (dirty: boolean) => void }) {
   const [channel, choose] = useState<Channel>('rednote');
   const [drafts, setDrafts] = useState<PostDrafts>(collection.project.drafts ?? {});
+  useEffect(() => {
+    if (!dirty) setDrafts(collection.project.drafts ?? {});
+  }, [collection.project.drafts, dirty]);
   const [notice, notify] = useState('');
   const [saving, setSaving] = useState(false);
   const [focus, setFocus] = useState('');
@@ -162,7 +165,10 @@ export function PostDesk({ collection, onDirty }: { collection: ProjectCollectio
           </select>
           <button className="library-btn" data-testid="post-generate" onClick={generate}>{t('post.generate')}</button>
         </div>
-        {channel === 'douyin' && <p data-testid="post-music">{t(`post.music.${draft.mood}`)}</p>}
+        {(channel === 'douyin' || draft.music !== undefined) && <label>{t('post.soundtrack')}
+          <textarea rows={2} data-testid="post-music" value={draft.music ?? ''}
+            placeholder={t(`post.music.${draft.mood}`)} onChange={(e) => patch({ music: e.target.value })} />
+        </label>}
         <label>{t('post.title')}<input data-testid="post-title" value={draft.title} onChange={(e) => patch({ title: e.target.value })} /></label>
         <label>{t('post.body')}<textarea data-testid="post-body" rows={6} value={draft.body} onChange={(e) => patch({ body: e.target.value })} /></label>
         <label>{t('post.tags')}<input value={draft.tags} onChange={(e) => patch({ tags: e.target.value })} /></label>

@@ -377,8 +377,8 @@ describe('User CLI/MCP shared tools', () => {
   });
 
   it('has a one-to-one command/tool table and rejects extra/missing/invalid arguments', () => {
-    expect(tools).toHaveLength(14);
-    expect(new Set(tools.map((t) => t.command)).size).toBe(14);
+    expect(tools).toHaveLength(24);
+    expect(new Set(tools.map((t) => t.command)).size).toBe(tools.length);
     expect(() => checkTool('place_scene', { path: 'a', highlight: 7, shadow: 0 })).toThrow();
     expect(() => checkTool('preview_image', { path: 'a', long_edge: 64.5 })).toThrow();
     expect(() => checkTool('analyze_image', { path: 'a', long_edge: 32 })).toThrow();

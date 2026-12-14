@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import { baseName, platform } from '../platform';
 import { catalogPort } from '../ports/catalog';
 import { assignProjectPhotos, deleteCollectionById, openSelection, removeSelectionFromCollection,
-  saveProject, setFilters, useLibrary } from '../state/library';
+  holdProjectForm, saveProject, setFilters, useLibrary } from '../state/library';
 import { selectPhotoVariant, sessionStore, useSession } from '../state/session';
 import { PostDesk } from './PostDesk';
 import './projectDesk.css';
@@ -198,6 +198,10 @@ export function ProjectDesk({ initial, onClose }: { initial: string; onClose: ()
     if (close) onClose();
   };
   const c = projects.find((item) => item.id === id);
+  useEffect(() => {
+    holdProjectForm(editing || !c || dirty);
+    return () => holdProjectForm(false);
+  }, [editing, c, dirty]);
   const choose = (next?: string) => { setId(next); edit(false); };
   return <Dialog.Root open onOpenChange={(value) => { if (!value) void leavePosts(true); }}>
     <Dialog.Portal>
@@ -223,7 +227,7 @@ export function ProjectDesk({ initial, onClose }: { initial: string; onClose: ()
           <Dialog.Close className="library-btn" data-testid="project-close">{t('project.close')}</Dialog.Close>
         </header>
         {error && <span role="alert">{error}</span>}
-        {c && posting ? <PostDesk collection={c} onDirty={setDirty} />
+        {c && posting ? <PostDesk key={c.id} collection={c} dirty={dirty} onDirty={setDirty} />
           : c && !editing ? <Board key={c.id} collection={c} onClose={onClose} />
           : <Plan key={id ?? ''} existing={c} onSaved={choose} />}
       </Dialog.Content>

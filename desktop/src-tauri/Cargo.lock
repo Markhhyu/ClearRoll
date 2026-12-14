@@ -492,6 +492,7 @@ dependencies = [
  "chrono",
  "ed25519-dalek",
  "log",
+ "png",
  "reqwest",
  "rusqlite",
  "semver",

@@ -1,4 +1,5 @@
 import pkg from '../package.json';
+import projectTools from './project-tools.json';
 import { Refused } from './schema';
 
 export interface ToolArgs {
@@ -23,7 +24,7 @@ interface Property {
 const path = { type: 'string', description: 'Absolute path of an existing photograph or half-frame pair.' };
 const preview = { type: 'boolean', description: 'Return a small preview (default true).' };
 
-export const tools = [
+export const photoTools = [
   ['get_schema', 'schema', 'Every editable field, range and read-only rule.', {}, []],
   ['list_stocks', 'stocks', 'Film and paper stock IDs.', {}, []],
   ['list_recipes', 'recipes', 'Saved export recipes.', {}, []],
@@ -103,6 +104,10 @@ export const tools = [
   },
 }));
 
+export const tools = [...photoTools, ...projectTools.map((tool) => ({
+  ...tool, inputSchema: { ...tool.inputSchema, properties: Object.fromEntries<Property>(Object.entries(tool.inputSchema.properties)) },
+}))];
+
 export function checkTool(name: string, args: unknown): ToolArgs {
   const tool = tools.find((t) => t.name === name);
   if (!tool) throw new Refused('Unknown tool: ' + name);
@@ -115,7 +120,7 @@ export function checkTool(name: string, args: unknown): ToolArgs {
     const p = tool.inputSchema.properties[key];
     if (!p) throw new Refused(`Unknown argument: ${key}`);
     const badType =
-      p.type === 'object'
+      p.type === 'array' ? !Array.isArray(value) : p.type === 'object'
         ? !value || typeof value !== 'object' || Array.isArray(value)
         : p.type === 'integer'
           ? !Number.isInteger(value)

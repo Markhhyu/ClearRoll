@@ -103,8 +103,12 @@ fn route(workspace: &mut Workspace<'_>, request: Value) -> Option<Value> {
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
 
-fn content(output: ToolOutput) -> Result<Vec<Value>, Failure> {
+fn content(mut output: ToolOutput) -> Result<Vec<Value>, Failure> {
+    let sheet = output.body.as_object_mut().and_then(|o| o.shift_remove("contactSheet"));
     let mut content = vec![json!({"type": "text", "text": output.body.to_string()})];
+    if let Some(data) = sheet {
+        content.push(json!({"type":"image","mimeType":"image/png","data":data}));
+    }
     if let Some(preview) = output.preview {
         const MAX_PREVIEW: u64 = 32 * 1024 * 1024;
         let file =

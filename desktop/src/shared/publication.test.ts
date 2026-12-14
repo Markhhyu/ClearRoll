@@ -4,7 +4,7 @@ import { availableMedia, moveMedia, postText, readDrafts, type PostDraft } from 
 const a = { path: 'd:/a.jpg', exportedAt: 100 };
 const b = { path: 'd:/b.jpg', exportedAt: 200 };
 const draft: PostDraft = { title: 'Afternoon', body: 'Window light', tags: '#test', detail: 'Private note',
-  activity: '#event', mood: 'quiet', media: [a, b] };
+  activity: '#event', music: '106 BPM', mood: 'quiet', media: [a, b] };
 
 it('only copies public fields, leaving out local paths and prompt text', () => {
   expect(postText(draft)).toBe('Afternoon\n\nWindow light\n\n#test #event');

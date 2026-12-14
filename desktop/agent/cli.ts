@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { absolute } from './io';
 import { Refused } from './schema';
 import { checkTool, tools } from './tools';
+import projectTools from './project-tools.json';
 
 export async function parse(
   argv: string[],
@@ -28,11 +29,16 @@ export async function parse(
     const flag = rest.shift()!;
     const v = rest.shift();
     if (v === undefined) throw new Refused(flag + ' requires a value');
-    if (flag === '--patch' && (tool.name === 'edit_image' || tool.name === 'compare_preview')) {
+    const project = flag === '--json' && projectTools.some((t) => t.name === tool.name);
+    if (project || (flag === '--patch' && (tool.name === 'edit_image' || tool.name === 'compare_preview'))) {
       const text = v === '-' ? await stdin() : v.startsWith('@') ? await readFile(absolute(v.slice(1)), 'utf8') : v;
       if (text.length > 1024 * 1024) throw new Refused('Patch exceeds1MiB');
       try {
-        args.patch = JSON.parse(text);
+        const data: unknown = JSON.parse(text);
+        if (project) {
+          if (!data || typeof data !== 'object' || Array.isArray(data) || rest.length) throw new Error();
+          Object.assign(args, data);
+        } else args.patch = data;
       } catch {
         throw new Refused('Patch is not valid JSON');
       }
