@@ -21,6 +21,21 @@ test('plan before import, select a shot and review its original in the project',
   await expect(page.getByTestId('project-grade')).toHaveCount(1);
   await page.getByTestId('project-desk').getByRole('searchbox').fill('not-found');
   await expect(page.getByTestId('project-source')).toHaveCount(0);
+  await page.getByTestId('post-open').click();
+  await page.getByTestId('post-detail').fill('A glance over a book.');
+  await page.getByTestId('post-generate').click();
+  const channel = page.getByTestId('post-channel');
+  for (const name of ['douyin', 'instagram', 'wechat', 'zhihu']) {
+    await channel.selectOption(name);
+    await expect(page.getByTestId('post-body')).toHaveValue('');
+    await page.getByTestId('post-generate').click();
+    await expect(page.getByTestId('post-body')).not.toHaveValue('');
+    if (name === 'douyin') await expect(page.getByTestId('post-music')).toContainText('BPM');
+  }
+  await channel.selectOption('rednote');
+  await expect(page.getByTestId('post-body')).toHaveValue(/A glance over a book/);
+  await page.getByTestId('post-save').click();
+  await expect(page.getByTestId('post-desk').getByRole('status')).toHaveText('Saved in this project');
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('project-desk')).toHaveCount(0);
   await expect(page.getByTestId('library-cell')).toHaveCount(1);

@@ -1,0 +1,176 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { HostImage } from '../ports/host';
+import type { ProjectCollection } from '@shared/creativeProject';
+import { availableMedia, CHANNELS, MOODS, moveMedia, postText, type Channel, type Mood, type PostDraft, type PostDrafts } from '@shared/publication';
+import { t } from '../i18n';
+import { baseName, platform } from '../platform';
+import { previewOutput, savePostDrafts } from '../state/library';
+import { useSession } from '../state/session';
+import { suggestPost } from './postCopy';
+
+const blank: PostDraft = { title: '', body: '', detail: '', tags: '', activity: '', media: [], mood: 'light' };
+
+// The file picker only selects a catalog record. Paint decoded host pixels directly,
+// without interpreting any DOM text as a URL or re-encoding the export as JPEG.
+function OutputCanvas({ image, label }: { image: HostImage; label?: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const pixels = new Uint8ClampedArray(image.data);
+    ref.current?.getContext('2d')?.putImageData(new ImageData(pixels, image.width, image.height), 0, 0);
+  }, [image]);
+  return <canvas ref={ref} width={image.width} height={image.height}
+    aria-label={label} aria-hidden={!label} data-testid={label ? 'post-preview' : 'post-tile'} />;
+}
+
+// Keep work bounded even for large batches. Render in order on the existing host.
+function LayoutPreview({ media, channel, onSelect }: {
+  media: PostDraft['media']; channel: Channel; onSelect: (path: string) => void;
+}) {
+  const [images, setImages] = useState(() => new Map<string, HostImage>());
+  const [page, go] = useState(0);
+  const start = Math.min(page, Math.floor((media.length - 1) / 9)) * 9;
+  useEffect(() => {
+    let disposed = false;
+    setImages(new Map());
+    const load = async () => {
+      for (const file of media.slice(start, start + 9)) {
+        if (disposed) return;
+        const image = await previewOutput(file.path, 224).catch(() => null);
+        if (!disposed && image) setImages((prev) => new Map(prev).set(file.path, image));
+      }
+    };
+    void load();
+    return () => { disposed = true; };
+  }, [start, media]);
+  return <>
+    <div className={'post-grid post-grid-' + channel} data-testid="post-layout">
+      {media.slice(start, start + 9).map((file, index) => <button key={file.path} onClick={() => onSelect(file.path)}
+        aria-label={baseName(file.path)} title={baseName(file.path)}>
+        {images.has(file.path) && <OutputCanvas image={images.get(file.path)!} />}
+        <span>{start + index + 1}</span>
+      </button>)}
+    </div>
+    {media.length > 9 && <div className="project-line">
+      <button className="library-btn" disabled={start === 0} onClick={() => go(start / 9 - 1)}>←</button>
+      {start + 1}–{Math.min(media.length, start + 9)} / {media.length}
+      <button className="library-btn" disabled={start + 9 >= media.length} onClick={() => go(start / 9 + 1)}>→</button>
+    </div>}
+  </>;
+}
+
+function ExportPreview({ path }: { path: string }) {
+  const [image, setImage] = useState<HostImage | null>();
+  useEffect(() => {
+    let disposed = false;
+    void previewOutput(path).then((frame) => { if (!disposed) setImage(frame); })
+      .catch(() => { if (!disposed) setImage(null); });
+    return () => { disposed = true; };
+  }, [path]);
+  return <div className="post-preview">
+    {image ? <OutputCanvas image={image} label={baseName(path)} />
+      : image === null ? t('post.missing') : '…'}
+  </div>;
+}
+
+export function PostDesk({ collection, onDirty }: { collection: ProjectCollection; onDirty: (dirty: boolean) => void }) {
+  const [channel, choose] = useState<Channel>('rednote');
+  const [drafts, setDrafts] = useState<PostDrafts>(collection.project.drafts ?? {});
+  const [notice, notify] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [focus, setFocus] = useState('');
+  const stocks = useSession((s) => s.catalog);
+  const files = availableMedia(collection.project.outputs);
+  const draft = drafts[channel] ?? blank;
+  const selected = new Set(draft.media.map((f) => f.path));
+  const preview = files.find((o) => o.path === focus) ?? files.find((o) => o.path === draft.media[0]?.path) ?? files[0];
+  const patch = (change: Partial<PostDraft>) => {
+    notify('');
+    onDirty(true);
+    setDrafts({ ...drafts, [channel]: { ...draft, ...change } });
+  };
+  const generate = async () => {
+    if ((draft.title || draft.body || draft.tags)
+      && !await platform().confirm(t('post.generate'), t('post.replace'))) return;
+    const cover = draft.media[0]?.path;
+    const grades = collection.project.outputs.filter((o) => o.path === cover);
+    const film = grades.length === 1 && grades[0]!.grade.film;
+    patch(suggestPost(channel, collection.name, draft.mood, draft.detail, film ? stocks.stock(film)?.name : undefined));
+  };
+  const save = async () => {
+    setSaving(true);
+    try {
+      const ok = await savePostDrafts(collection.id, drafts);
+      notify(t(ok ? 'post.saved' : 'post.fail'));
+      if (ok) onDirty(false);
+    } finally { setSaving(false); }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(postText(draft));
+      notify(t('post.copied'));
+    } catch { notify(t('post.manual')); }
+  };
+  return <fieldset className="post-desk" disabled={saving} data-testid="post-desk">
+    <div className="project-line">
+      <select value={channel} aria-label={t('post.channel')} data-testid="post-channel" onChange={(e) => {
+        choose(e.target.value as Channel); notify(''); setFocus('');
+      }}>
+        {CHANNELS.map((value) => <option key={value} value={value}>{t(`post.${value}`)}</option>)}
+      </select>
+      <button className="library-btn" data-testid="post-save" onClick={save}>{t('post.save')}</button>
+      <button className="library-btn is-primary" disabled={!postText(draft)} data-testid="post-copy" onClick={copy}>{t('post.copy')}</button>
+    </div>
+    <div role="status">{notice || t('post.local')}</div>
+    <div className="project-board">
+      <section className="post-column">
+        <h3>{t('post.order')} · {draft.media.length}</h3>
+        <p>{t(`post.layout.${channel}`)}</p>
+        {preview ? <>
+          <ExportPreview key={preview.path + preview.exportedAt} path={preview.path} />
+          <div className="project-line">
+            <select value={preview.path} aria-label={t('project.outputs')} data-testid="post-file"
+              onChange={(e) => setFocus(e.target.value)}>
+              {files.map((o) => <option key={o.path} value={o.path} title={o.path}>
+                {baseName(o.path)} · {o.grade.name || t('photoVersions.original')}
+              </option>)}
+            </select>
+            <button className="library-btn" data-testid="post-add" disabled={selected.has(preview.path)} onClick={() => {
+              patch({ media: [...draft.media, { path: preview.path, exportedAt: preview.exportedAt }] });
+              setFocus(files.find((o) => o.path !== preview.path && !selected.has(o.path))?.path ?? preview.path);
+            }}>{t('post.add')}</button>
+          </div>
+          {draft.media.length ? <LayoutPreview media={draft.media} channel={channel} onSelect={setFocus} />
+            : <small>{t('post.pick')}</small>}
+          {draft.media.map((file, i) => <div key={file.path} className="post-item" data-testid="post-item">
+            <button className="project-row" title={file.path} aria-pressed={preview.path === file.path}
+              onClick={() => setFocus(file.path)}>{i === 0 ? t('post.cover') : i + 1} · {baseName(file.path)}</button>
+            <button className="library-btn" aria-label={t('post.forward')} disabled={!i}
+              onClick={() => patch({ media: moveMedia(draft.media, i, i - 1) })}>↑</button>
+            <button className="library-btn" aria-label={t('post.later')} disabled={i === draft.media.length - 1}
+              onClick={() => patch({ media: moveMedia(draft.media, i, i + 1) })}>↓</button>
+            <button className="library-btn" aria-label={t('post.drop')}
+              onClick={() => patch({ media: draft.media.filter((f) => f !== file) })}>×</button>
+          </div>)}
+        </> : <p>{t('post.noPhotos')}</p>}
+      </section>
+      <section className="post-column">
+        <label>{t('post.detail')}<input value={draft.detail} data-testid="post-detail"
+          placeholder={t('post.example')} onChange={(e) => patch({ detail: e.target.value })} /></label>
+        <div className="project-line">
+          <select aria-label={t('post.mood')} data-testid="post-mood" value={draft.mood} onChange={(e) => patch({ mood: e.target.value as Mood })}>
+            {MOODS.map((value) => <option key={value} value={value}>{t(`post.${value}`)}</option>)}
+          </select>
+          <button className="library-btn" data-testid="post-generate" onClick={generate}>{t('post.generate')}</button>
+        </div>
+        {channel === 'douyin' && <p data-testid="post-music">{t(`post.music.${draft.mood}`)}</p>}
+        <label>{t('post.title')}<input data-testid="post-title" value={draft.title} onChange={(e) => patch({ title: e.target.value })} /></label>
+        <label>{t('post.body')}<textarea data-testid="post-body" rows={6} value={draft.body} onChange={(e) => patch({ body: e.target.value })} /></label>
+        <label>{t('post.tags')}<input value={draft.tags} onChange={(e) => patch({ tags: e.target.value })} /></label>
+        {(channel === 'rednote' || channel === 'douyin') && <>
+          <label>{t('post.activity')}<input value={draft.activity} onChange={(e) => patch({ activity: e.target.value })} /></label>
+          <small>{t('post.activityTip')}</small>
+        </>}
+      </section>
+    </div>
+  </fieldset>;
+}

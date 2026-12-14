@@ -9,6 +9,7 @@ import { catalogPort } from '../ports/catalog';
 import { assignProjectPhotos, deleteCollectionById, openSelection, removeSelectionFromCollection,
   saveProject, setFilters, useLibrary } from '../state/library';
 import { selectPhotoVariant, sessionStore, useSession } from '../state/session';
+import { PostDesk } from './PostDesk';
 import './projectDesk.css';
 
 export function ProjectPicker({ target, onChange, disabled }: {
@@ -188,21 +189,31 @@ export function ProjectDesk({ initial, onClose }: { initial: string; onClose: ()
   const [id, setId] = useState(() => (projects.find((c) => c.id === initial)
     ?? projects.find((c) => selected && c.paths.includes(selected)) ?? projects.at(-1))?.id);
   const [editing, edit] = useState(false);
+  const [posting, showPosts] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const leavePosts = async (close: boolean) => {
+    if (dirty && !await platform().confirm(t('post.desk'), t('post.unsaved'), 'warning')) return;
+    setDirty(false);
+    showPosts(false);
+    if (close) onClose();
+  };
   const c = projects.find((item) => item.id === id);
   const choose = (next?: string) => { setId(next); edit(false); };
-  return <Dialog.Root open onOpenChange={(value) => { if (!value) onClose(); }}>
+  return <Dialog.Root open onOpenChange={(value) => { if (!value) void leavePosts(true); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="library-modal-backdrop" />
       <Dialog.Content className="library-modal project-desk" aria-describedby={undefined}
         data-testid="project-desk" onKeyDown={(e) => e.stopPropagation()} onPointerDownOutside={(e) => e.preventDefault()}>
         <header className="project-line">
           <Dialog.Title>{t('project.title')}</Dialog.Title>
-          {projects.length > 0 && <select aria-label={t('project.title')} value={id ?? ''} onChange={(e) => choose(e.target.value)}>
+          {projects.length > 0 && <select disabled={posting} aria-label={t('project.title')} value={id ?? ''} onChange={(e) => choose(e.target.value)}>
             {!c && <option value="">{t('project.new')}</option>}
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>}
-          {c && <button className="library-btn" onClick={() => choose()}>{t('project.new')}</button>}
-          {c && <button className="library-btn" onClick={() => edit(!editing)}>{editing ? t('canvas.cancel') : t('project.change')}</button>}
+          {c && !editing && <button className="library-btn" data-testid="post-open"
+            onClick={() => posting ? void leavePosts(false) : showPosts(true)}>{t(posting ? 'post.back' : 'post.desk')}</button>}
+          {c && !posting && <button className="library-btn" onClick={() => choose()}>{t('project.new')}</button>}
+          {c && !posting && <button className="library-btn" onClick={() => edit(!editing)}>{editing ? t('canvas.cancel') : t('project.change')}</button>}
           {c && editing && <button className="library-btn" onClick={async () => {
             if (await platform().confirm(t('project.delete'), t('project.confirm'), 'warning')) {
               await deleteCollectionById(c.id);
@@ -212,7 +223,8 @@ export function ProjectDesk({ initial, onClose }: { initial: string; onClose: ()
           <Dialog.Close className="library-btn" data-testid="project-close">{t('project.close')}</Dialog.Close>
         </header>
         {error && <span role="alert">{error}</span>}
-        {c && !editing ? <Board key={c.id} collection={c} onClose={onClose} />
+        {c && posting ? <PostDesk collection={c} onDirty={setDirty} />
+          : c && !editing ? <Board key={c.id} collection={c} onClose={onClose} />
           : <Plan key={id ?? ''} existing={c} onSaved={choose} />}
       </Dialog.Content>
     </Dialog.Portal>

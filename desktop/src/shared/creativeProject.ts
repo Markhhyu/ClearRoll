@@ -1,3 +1,4 @@
+import { readDrafts, type PostDrafts } from './publication';
 import type { Catalog, CatalogCollection } from './catalog';
 
 export interface Shot { id: string; title: string; paths: string[] }
@@ -14,6 +15,7 @@ export interface FinishedPhoto {
 
 export interface CreativeProject {
   brief: string;
+  drafts?: PostDrafts;
   shots: Shot[];
   outputs: FinishedPhoto[];
 }
@@ -65,7 +67,7 @@ export function decodeProject(raw: unknown, paths: string[]): CreativeProject | 
     outputs.push({ source, path, exportedAt: o.exportedAt, width: o.width, height: o.height,
       grade: { id, name: text(o.grade.name), film: text(o.grade.film) || null, paper: text(o.grade.paper) || null } });
   }
-  return { brief: text(raw.brief), shots, outputs };
+  return { brief: text(raw.brief), shots, outputs, drafts: readDrafts(raw.drafts, outputs) };
 }
 
 export function changeMembers(c: CatalogCollection, paths: string[], rename?: [string, string]): CatalogCollection {
@@ -76,7 +78,7 @@ export function changeMembers(c: CatalogCollection, paths: string[], rename?: [s
   shots[0]!.paths.push(...keep);
   const members = new Set(paths);
   const outputs = c.project.outputs.map((o) => ({ ...o, source: remap(o.source) })).filter((o) => members.has(o.source));
-  return { ...c, paths, project: { ...c.project, shots, outputs } };
+  return { ...c, paths, project: { ...c.project, shots, outputs, drafts: readDrafts(c.project.drafts, outputs) } };
 }
 
 /** A deliberate target applies only to this import / selection. Keep other projects independent. */
@@ -104,7 +106,9 @@ export function recordOutputs(catalog: Catalog, writes: readonly FinishedPhoto[]
     const kept = c.project.outputs.filter((o) => !replaced.has(o.path.toLowerCase()));
     if (!fresh.length && kept.length === c.project.outputs.length) return c;
     changed = true;
-    return { ...c, project: { ...c.project, outputs: [...fresh, ...kept] } };
+    const outputs = [...fresh, ...kept];
+    // A re-export to the same filename must not silently replace an already chosen picture.
+    return { ...c, project: { ...c.project, outputs, drafts: readDrafts(c.project.drafts, outputs) } };
   });
   return changed ? { ...catalog, collections } : catalog;
 }
