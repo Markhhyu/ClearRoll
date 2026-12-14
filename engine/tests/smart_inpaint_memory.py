@@ -25,17 +25,19 @@ def unpack_frames(data):
         data = data[8 + h + p:]
 
 
-def run(worker, model, cli=None):
-    width, height = 96, 88
+def run(worker, model, cli=None, *, large=False):
+    width, height, steps = (1024, 1024, 20) if large else (96, 88, 4)
+    left, right, top, bottom = (256, 768, 256, 768) if large else (30, 66, 25, 59)
     pixels = width * height
-    mask = bytes(255 if 30 <= i % width < 66 and 25 <= i // width < 59 else 0
+    mask = bytes(255 if left <= i % width < right and top <= i // width < bottom else 0
                  for i in range(pixels))
+    scale = 2 * width if large else 200
     rgb = array("f", (value for i in range(pixels)
-                     for value in (0.25 + (i % width) / 200, 0.4, 0.55)))
+                     for value in (0.25 + (i % width) / scale, 0.4, 0.55)))
     source = rgb.tobytes()
     request = {"id": 2, "method": "inpaint_roi",
                "params": {"model_path": str(model), "width": width, "height": height,
-                          "steps": 4, "seed": 1729, "prompt": "a smooth studio backdrop"}}
+                          "steps": steps, "seed": 1729, "prompt": "a smooth studio backdrop"}}
     requests = frame({"id": 1, "method": "hello"}) + frame(request, source + mask)
     if not cli:
         requests += frame({**request, "id": 3}, source + mask)
@@ -90,6 +92,14 @@ def run(worker, model, cli=None):
             repeat, repeated = next((h, p) for h, p in replies if h.get("id") == 3)
             assert repeat["ok"] and repeat["result"]["backend_used"] == expected, (repeat, stderr[-6000:])
             check_pixels(repeated)
+            if large:
+                for step in (0, 1, steps // 2, steps):
+                    checkpoint = f"smart Vulkan sampling step={step}/{steps} elapsed_ms="
+                    assert stderr.count(checkpoint) == 2, (checkpoint, stderr[-6000:])
+                assert stderr.count(f"smart Vulkan input=1024x1024 steps={steps} ") == 2, stderr[-6000:]
+                for line in stderr.splitlines():
+                    if "smart Vulkan" in line:
+                        print(line)
             assert not saw_temp_file.is_set(), "Vulkan path created a temporary ROI"
         assert not list(temp.iterdir()), "worker left temporary files behind"
         return result
@@ -100,13 +110,15 @@ def main():
     parser.add_argument("--worker", required=True, type=Path)
     parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--compare-cli", type=Path)
+    parser.add_argument("--large", action="store_true",
+                        help="exercise two full 1024x1024, 20-step requests and check timing milestones")
     args = parser.parse_args()
     worker = args.worker.resolve(strict=True)
     model = args.model.resolve(strict=True)
-    result = run(worker, model)
+    result = run(worker, model, large=args.large)
     print("Vulkan in-memory ROI, progress, unchanged unmasked bytes, and zero temporary files passed.")
     if args.compare_cli:
-        legacy = run(worker, model, args.compare_cli.resolve(strict=True))
+        legacy = run(worker, model, args.compare_cli.resolve(strict=True), large=args.large)
         delta = max(abs(a - b) for a, b in zip(
             struct.unpack(f"<{len(result) // 4}f", result),
             struct.unpack(f"<{len(legacy) // 4}f", legacy)))

@@ -518,6 +518,10 @@ node desktop/scripts/live-verify.mjs --suite embedded-profile --exe $exe --photo
 
 在 Windows 运行 `py -3 engine/tests/smart_inpaint_memory.py --worker <clearroll-inpaint-worker.exe> --model <model.gguf> --compare-cli <sd-cli.exe>`。测试使用合成区域、隔离临时目录和固定种子，检查同一工作进程的重复请求、未选区域逐字节、临时文件以及 CLI 对照。
 
+大面积消除复测时去掉 `--compare-cli <sd-cli.exe>`，加上 `--large`，在同一进程连续两次跑 1024×1024、20 步。Windows 选中 NVIDIA Vulkan 设备且未指定 GGML 显存偏好时，首次初始化应看到 `smart Vulkan requested device-local buffers`。使用默认 SD 1.5 Q8 消除包（`stable-diffusion-v1-5-inpainting-Q8_0.gguf`）且没有独立 VAE 或 LoRA 时，GeForce RTX 在此尺寸应同时记录 `smart Vulkan convolution=direct`。记录显存峰值及两次的 `elapsed_ms`、`inference_ms`，分开看首步前、采样和采样结束后的耗时。显卡繁忙时不要用单次耗时作硬性门禁。
+
+两分钟实机核对用一张大 RAW 副本。在编辑页画一块新的大面积智能消除，按原尺寸导出。检查笔画边缘与未选区、采样进度和日志中的 `step=20/20`。再次导出应命中缓存。再画一笔，采样中点停止，确认后续导出能正常开始。保留默认的 180 秒超时保护，超时前的采样检查点可用于定位卡顿阶段。
+
 ### WP-2F-3 Debug Vulkan Shader 热重载
 
 1. 先完成 CMake Debug 宿主构建。运行 `py -3 engine/tools/watch_vulkan_shaders.py --build-dir <Debug 构建目录> --slangc <slangc>`。使用仓库固定版本的 Slang。仅修改 `.comp` 和 `.glsl` 时可沿用现有生成文件。

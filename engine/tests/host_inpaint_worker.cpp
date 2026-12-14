@@ -3,6 +3,7 @@
 
 #include "ai/ai_runtime.hpp"
 #include "ai/inpaint_worker_client.hpp"
+#include "ai/sd_vulkan_buffers.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -198,6 +199,46 @@ int main(int argc, char** argv) {
         }
 
         fs::remove_all(tmp_dir, ec);
+        // Run last, after all subprocess tests. These variables are process-local.
+        constexpr auto option = "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM";
+        constexpr auto host_memory = "GGML_VK_PREFER_HOST_MEMORY";
+        constexpr auto gpu = "NVIDIA GeForce RTX 4070 Laptop GPU";
+        set_test_env(option, nullptr);
+        set_test_env(host_memory, nullptr);
+        require(!spkhost::configure_inpaint_vram("") &&
+                !spkhost::configure_inpaint_vram("AMD Radeon") && !std::getenv(option),
+                "unrecognized and non-NVIDIA devices must keep GGML defaults");
+        set_test_env(host_memory, "1");
+        require(!spkhost::configure_inpaint_vram(gpu) && !std::getenv(option),
+                "explicit host memory preference must win");
+        set_test_env(host_memory, nullptr);
+        set_test_env(option, "custom");
+        require(!spkhost::configure_inpaint_vram(gpu) && std::getenv(option) &&
+                std::string(std::getenv(option)) == "custom",
+                "explicit Vulkan buffer option must be preserved");
+        set_test_env(option, nullptr);
+#ifdef _WIN32
+        require(spkhost::configure_inpaint_vram(gpu) && std::getenv(option) &&
+                std::string(std::getenv(option)) == "1", "Windows NVIDIA buffer preference missing");
+#else
+        require(!spkhost::configure_inpaint_vram(gpu) && !std::getenv(option),
+                "non-Windows workers must keep GGML defaults");
+#endif
+        spkhost::SdInpaintRequest large{};
+        large.width = large.height = 1024;
+        large.model = "pack/stable-diffusion-v1-5-inpainting-Q8_0.gguf";
+        require(spkhost::prefer_direct_inpaint_conv(gpu, large), "large SD 1.5 RTX convolution");
+        require(!spkhost::prefer_direct_inpaint_conv("", large) &&
+                !spkhost::prefer_direct_inpaint_conv("NVIDIA GeForce GTX 1080", large),
+                "other device policies must retain convolution auto probing");
+        large.height = 512;
+        require(!spkhost::prefer_direct_inpaint_conv(gpu, large), "preserve smaller request defaults");
+        large.height = 1024;
+        large.lora = "custom.safetensors";
+        require(!spkhost::prefer_direct_inpaint_conv(gpu, large), "preserve LoRA defaults");
+        large.lora.clear();
+        large.model = "custom.gguf";
+        require(!spkhost::prefer_direct_inpaint_conv(gpu, large), "preserve other model defaults");
         std::cout << "host_inpaint_worker tests passed\n";
         return 0;
     } catch (const std::exception& ex) {

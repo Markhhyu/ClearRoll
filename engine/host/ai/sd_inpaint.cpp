@@ -1,4 +1,5 @@
 #include "sd_inpaint.hpp"
+#include "sd_vulkan_buffers.hpp"
 #include "platform.hpp"
 
 #include <algorithm>
@@ -137,15 +138,34 @@ void log_to_stderr(int level, const char* message, void*) {
     if (level >= 2 && message) std::fprintf(stderr, "%s", message);
 }
 
+using Clock = std::chrono::steady_clock;
+
+struct InferenceProgress {
+    SdInpaintProgress report;
+    Clock::time_point started;
+};
+
 void report_progress(const Progress* event, void* data) {
     if (!event || !event->stage || std::string_view(event->stage) != "sampling" || event->total <= 0)
         return;
-    const auto report = *static_cast<const SdInpaintProgress*>(data);
+    const auto& state = *static_cast<const InferenceProgress*>(data);
+    // Record milestones even if the parent has to kill a stalled worker.
+    if (event->completed == 0 || event->completed == 1 ||
+        event->completed == event->total / 2 || event->completed == event->total) {
+        std::fprintf(stderr, "clearroll-host info: smart Vulkan sampling step=%lld/%lld elapsed_ms=%.1f\n",
+                     static_cast<long long>(event->completed), static_cast<long long>(event->total),
+                     std::chrono::duration<double, std::milli>(Clock::now() - state.started).count());
+    }
     const auto fraction = std::clamp(float(event->completed) / float(event->total), 0.0f, 1.0f);
-    if (report) report(0.2f + 0.75f * fraction, "smart_worker: Vulkan sampling");
+    if (state.report) state.report(0.2f + 0.75f * fraction, "smart_worker: Vulkan sampling");
 }
 
-std::string vulkan_device(const Api& api, const std::filesystem::path& directory) {
+struct VulkanDevice {
+    std::string name;
+    std::string device_local_gpu;
+};
+
+VulkanDevice vulkan_device(const Api& api, const std::filesystem::path& directory) {
 #ifdef _WIN32
     const Library ggml(directory / "ggml.dll");
 #else
@@ -163,7 +183,17 @@ std::string vulkan_device(const Api& api, const std::filesystem::path& directory
     std::istringstream lines(devices);
     std::string line;
     while (std::getline(lines, line)) {
-        if (line.starts_with("Vulkan")) return line.substr(0, line.find('\t'));
+        if (!line.starts_with("Vulkan")) continue;
+        const auto tab = line.find('\t');
+        VulkanDevice device{line.substr(0, tab), {}};
+        if (tab != std::string::npos) {
+            const auto description = std::string_view(line).substr(tab + 1);
+            if (configure_inpaint_vram(description)) {
+                device.device_local_gpu = description;
+                std::fprintf(stderr, "clearroll-host info: smart Vulkan requested device-local buffers\n");
+            }
+        }
+        return device;
     }
     return {};
 }
@@ -188,7 +218,7 @@ struct Runtime {
     std::filesystem::path directory;
     Library library;
     Api api{};
-    std::string device;
+    VulkanDevice device;
 };
 
 } // namespace
@@ -202,7 +232,7 @@ SdInpaintResult sd_inpaint_vulkan(const SdInpaintRequest& request,
     if (directory_error) return SdInpaintResult::unavailable;
     static std::unique_ptr<Runtime> runtime;
     if (!runtime) runtime = std::make_unique<Runtime>(directory);
-    if (runtime->directory != directory || runtime->device.empty()) return SdInpaintResult::unavailable;
+    if (runtime->directory != directory || runtime->device.name.empty()) return SdInpaintResult::unavailable;
     const auto& api = runtime->api;
     const auto& device = runtime->device;
 
@@ -219,11 +249,16 @@ SdInpaintResult sd_inpaint_vulkan(const SdInpaintRequest& request,
     const auto set_path = [&](const char* key, const std::filesystem::path& path) {
         return path.empty() || api.sd_opt_set_string(setup.get(), key, path_utf8(path).c_str()) == 0;
     };
-    if (api.sd_opt_set_string(setup.get(), "backend", device.c_str()) != 0 ||
+    if (api.sd_opt_set_string(setup.get(), "backend", device.name.c_str()) != 0 ||
         !set_path(request.vae.empty() ? "model_path" : "diffusion_model_path", request.model) ||
         !set_path("vae_path", request.vae) || !set_path("clip_l_path", request.clip) ||
         !set_path("t5xxl_path", request.t5))
         return failure("could not configure the model");
+
+    if (prefer_direct_inpaint_conv(device.device_local_gpu, request)) {
+        const bool direct = api.sd_opt_set_string(setup.get(), "conv_direct_mode", "on") == 0;
+        std::fprintf(stderr, "clearroll-host info: smart Vulkan convolution=%s\n", direct ? "direct" : "auto");
+    }
 
     constexpr int32_t tensor_u8 = 1;
     const auto set_image = [&](const char* key, int64_t channels, std::span<const uint8_t> bytes) {
@@ -250,14 +285,16 @@ SdInpaintResult sd_inpaint_vulkan(const SdInpaintRequest& request,
     }
 
     if (progress) progress(0.15f, "smart_worker: starting Vulkan inference");
-    using Clock = std::chrono::steady_clock;
+    std::fprintf(stderr, "clearroll-host info: smart Vulkan start input=%ux%u steps=%d\n",
+                 request.width, request.height, request.steps);
     const auto preparing = Clock::now();
+    InferenceProgress trace{progress, preparing};
     Context* raw_context = nullptr;
     const int context_status = api.sd_ctx_create(setup.get(), &raw_context);
     std::unique_ptr<Context, decltype(api.sd_ctx_free)> context(raw_context, api.sd_ctx_free);
     if (context_status || !context) return failure("could not create the context");
     const ProgressOptions progress_options{};
-    if (api.sd_ctx_set_progress_callback(context.get(), report_progress, &progress, &progress_options) != 0)
+    if (api.sd_ctx_set_progress_callback(context.get(), report_progress, &trace, &progress_options) != 0)
         return failure("could not configure progress");
 
     Result* raw_result = nullptr;
