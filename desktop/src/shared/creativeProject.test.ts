@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { addImportedFiles, decodeCatalog, emptyCatalog, encodeCatalog, removeEntries, renameEntry, setCollectionMembership } from './catalog';
+import { linkShot, recordOutputs, type FinishedPhoto } from './creativeProject';
+
+const source = 'd:/a.arw';
+const output: FinishedPhoto = { path: 'D:/A-2.jpg', source, exportedAt: 10, width: 1200, height: 800,
+  grade: { id: 'v1', name: '50D', film: 'vision', paper: null } };
+function fixture() {
+  const { catalog } = addImportedFiles(emptyCatalog(), 'D:/', ['A.ARW', 'B.ARW'].map((name) => ({
+    path: 'D:/' + name, name, size: 10, mtime_ms: 123,
+  })));
+  catalog.collections = ['one', 'two'].map((id) => ({ name: id, id, paths: [], createdAt: 1,
+    project: { brief: 'Story', shots: [{ id: 'a', title: 'Portrait', paths: [] }], outputs: [] } }));
+  const one = linkShot(catalog, { projectId: 'one', shotId: 'a' }, ['D:/A.ARW', source, 'D:/b.arw', 'missing']);
+  return linkShot(one, { projectId: 'two', shotId: 'a' }, [source]);
+}
+
+describe('creative project catalog links', () => {
+  it('keeps suffixes and many-to-many collage links across a restart', () => {
+    const collage = { ...output, path: 'D:/collage.jpg' };
+    const written = recordOutputs(fixture(), [output, collage, { ...collage, source: 'd:/b.arw' }]);
+    const restored = decodeCatalog(encodeCatalog(written));
+    expect(restored.collections.map((c) => c.project!.outputs.length)).toEqual([3, 2]);
+    expect(restored.collections[0]!.project!.outputs[2]).toEqual(output);
+    const replaced = recordOutputs(restored, [{ ...output, path: 'd:/A-2.jpg', source: 'd:/b.arw' }]);
+    expect(replaced.collections.map((c) => c.project!.outputs.length)).toEqual([3, 1]);
+    expect(recordOutputs(replaced, [{ ...output, source: 'd:/other.arw' }]).collections[0]!.project!.outputs).toHaveLength(2);
+  });
+
+  it('follows file renames and unlinks only the selected membership', () => {
+    const catalog = renameEntry(recordOutputs(fixture(), [output]), 'D:/A.ARW', 'D:/Moved.ARW');
+    expect(catalog.collections[0]!.project!.outputs[0]?.source).toBe('d:/moved.arw');
+    const removed = setCollectionMembership(catalog, 'one', ['D:/Moved.ARW'], false);
+    expect(removed.collections.map((c) => c.project!.outputs.length)).toEqual([0, 1]);
+    const deleted = removeEntries(removed, ['d:/moved.arw']);
+    expect(deleted.collections[1]!.project!.shots[0]!.paths).toEqual([]);
+    expect(deleted.collections[1]!.project!.outputs).toEqual([]);
+  });
+
+  it('ignores corrupt metadata, repeated links, and dangling files', () => {
+    const catalog = fixture();
+    const c = catalog.collections[0]!;
+    c.paths.push('missing');
+    c.project!.shots.push({ id: 'a', title: 'Repeated', paths: [source] });
+    c.project!.outputs = [output, output, { ...output, source: 'missing', path: 'old.jpg' }];
+    const restored = decodeCatalog(encodeCatalog(catalog));
+    expect(restored.collections[0]!.paths).toHaveLength(2);
+    expect(restored.collections[0]!.project!.shots).toHaveLength(1);
+    expect(restored.collections[0]!.project!.outputs).toEqual([output]);
+    expect(recordOutputs(catalog, [])).toBe(catalog);
+  });
+});

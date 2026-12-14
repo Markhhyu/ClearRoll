@@ -14,6 +14,8 @@ import { settingsStore } from '../state/settings';
 import { instantFrameFamily } from '@shared/instantFrame';
 import { ScrubSlider } from '../controls/controls';
 import { DEFAULT_RECIPES, type ExportRecipe } from './recipes';
+import { projectSource } from './projectExports';
+import { saveProjectOutputs } from '../state/library';
 import { captureExportFrames, renderProof } from './exporter';
 import { instantCaptionSettings } from './captionSettings';
 import {
@@ -59,6 +61,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
   const [transforms, setTransforms] = useState<CollageTransform[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const sources = useRef<ReturnType<typeof projectSource>[]>([]);
   const proofs = useRef<CollageImage[] | null>(null);
   const drag = useRef<{ id: number; index: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
   const cancelled = useRef(false);
@@ -107,6 +110,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
         settings.recalculateEffectsAfterCrop, () => cancelled.current || gen !== generation.current, settings, caption, finish);
       if (cancelled.current || gen !== generation.current) return;
       const recipe: ExportRecipe = { ...DEFAULT_RECIPES[0]!, format: 'jpeg', longEdge: 1600, instantFrame: true };
+      const rendered: typeof sources.current = [];
       const images: CollageImage[] = [];
       let skipped = 0;
       for (const [index, item] of prepared.entries()) {
@@ -116,6 +120,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
         const proof = await renderProof(recipe, item.frame, catalog, hello?.methods, 'srgb', 1600, gen,
           { frameOptions, processVersions: hello?.process_versions, cancelled: () => cancelled.current || gen !== generation.current });
         if (!proof) continue;
+        rendered.push(projectSource(item.frame));
         images.push({
           width: proof.width, height: proof.height, source: proofCanvas(proof),
           instant: !item.frame.noFilm && !!instantFrameFamily(item.frame.params.filmStock),
@@ -123,6 +128,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
       }
       if (cancelled.current || gen !== generation.current) return;
       if (!images.length) throw new Error(t('collageDialog.noFrameCouldBeRenderedForThe'));
+      sources.current = rendered;
       proofs.current = images;
       compose(nextStyle);
       setStatus(skipped
@@ -223,6 +229,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
 
   const save = async () => {
     if (!proofs.current || !ready) return;
+    const rendered = sources.current;
     const out = document.createElement('canvas');
     out.width = COLLAGE_WIDTH;
     out.height = COLLAGE_HEIGHT;
@@ -233,6 +240,10 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
     if (!blob) { setStatus(t('collageDialog.theJpegCouldNotBeEncoded')); return; }
     try {
       await platform().saveImage(path, new Uint8Array(await blob.arrayBuffer()));
+      const exportedAt = Date.now();
+      await saveProjectOutputs(rendered.map((source) => ({
+        ...source, path, exportedAt, width: out.width, height: out.height,
+      })));
       setStatus(t('collageDialog.saved', { path }));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));

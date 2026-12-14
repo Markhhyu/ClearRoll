@@ -39,7 +39,7 @@ vi.mock('../platform', () => ({
   }),
 }));
 
-import { importPaths, libraryStore } from './library';
+import { importPaths, libraryStore, saveProject, assignProjectPhotos } from './library';
 
 function filesFor(n: number, folder = 'D:\\Photos') {
   return Array.from({ length: n }, (_, i) => ({
@@ -53,6 +53,24 @@ describe('importPaths previews', () => {
     m.poolThumb.mockClear();
     m.poolEnsure.mockClear();
     m.poolShutdown.mockClear();
+  });
+
+  it('links expanded files and existing originals to an explicit shot only, with no sticky target', async () => {
+    expanded = filesFor(2, 'D:/Project');
+    await importPaths([expanded[0]!.path]);
+    const id = await saveProject('Afternoon', 'Blue desks', [{ title: 'Wide' }, { title: 'Portrait' }]);
+    const current = () => libraryStore.getState().catalog.collections.find((c) => c.id === id)!;
+    const [wide, portrait] = current().project!.shots;
+    await importPaths(['D:/Project'], 'all', { projectId: id!, shotId: wide!.id });
+    expect(current().paths).toHaveLength(2);
+    await assignProjectPhotos({ projectId: id!, shotId: portrait!.id }, [expanded[1]!.path]);
+    expect(current().project!.shots.map((s) => s.paths.length)).toEqual([1, 1]);
+    expect(await saveProject('Afternoon', 'Updated', [wide!], id!)).toBeNull();
+    await saveProject('Afternoon', 'Updated', [wide!, { ...portrait!, title: 'Close' }], id!);
+    expect(current().project!.shots[1]?.paths).toEqual([expanded[1]!.path.toLowerCase()]);
+    expanded = filesFor(2, 'D:/Unrelated');
+    await importPaths(['D:/Unrelated']);
+    expect(current().paths).toHaveLength(2);
   });
 
   it('keeps small imports on the interactive host', async () => {

@@ -1,0 +1,70 @@
+/* A single library dialog, with independent scrolling for the plan and its selected photo. */
+.library-modal.project-desk {
+  position: fixed;
+  z-index: 61;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(94vw, calc(930px * var(--ui-scale)));
+  max-height: 88vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.project-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.project-line > strong, .project-line > select, .project-line > input { flex: 1 1 130px; min-width: 0; }
+.project-desk :is(input, textarea, select) {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--text);
+  padding: 8px;
+  font: inherit;
+  min-width: 0;
+}
+.project-desk h2, .project-desk h3 { margin: 0; font-size: 1.1em; }
+.project-desk h3 { color: var(--accent-text); margin-top: 12px; }
+.project-plan, .project-plan > label:not(.project-line), .project-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.project-plan { overflow: auto; padding: 4px; }
+.project-board {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 14px;
+  min-height: 0;
+  height: 62vh;
+}
+.project-board section { overflow: auto; min-width: 0; padding: 4px 8px; }
+.project-board section:only-child { grid-column: 1 / -1; }
+.project-board article { margin-top: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.project-versions { background: var(--ground); border-radius: 8px; }
+.project-versions > * { flex-shrink: 0; }
+.project-versions img { max-height: 23vh; object-fit: contain; }
+.project-row {
+  display: block;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  padding: 8px;
+  width: 100%;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.project-row:hover, .project-row[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.project-desk p { white-space: pre-wrap; line-height: 1.6; margin: 0 0 10px; }
+.project-desk small { display: block; opacity: .8; line-height: 1.5; }
+@media (max-width: 700px) {
+  .project-board { display: block; overflow: auto; }
+  .project-board section { overflow: visible; }
+}
