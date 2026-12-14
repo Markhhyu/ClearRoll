@@ -68,3 +68,41 @@
   .project-board { display: block; overflow: auto; }
   .project-board section { overflow: visible; }
 }
+
+.post-desk {
+  display: grid;
+  gap: 10px;
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+.post-desk [role=status] { color: var(--text); line-height: 1.5; }
+.post-desk .project-board { grid-template-columns: repeat(2, minmax(0, 1fr)); height: 55vh; }
+.post-column { display: flex; flex-direction: column; gap: 10px; }
+.post-column > * { flex: none; }
+.post-column label { display: grid; gap: 5px; }
+.post-preview {
+  background: var(--ground);
+  color: var(--text);
+  height: 19vh;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+}
+.post-preview img { width: 100%; height: 19vh; object-fit: contain; }
+.post-item { display: flex; gap: 4px; }
+.post-item .project-row { min-width: 0; overflow-wrap: anywhere; }
+.post-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.post-grid button { position: relative; cursor: pointer; background: var(--ground); aspect-ratio: 1; padding: 0; }
+.post-grid img { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
+.post-grid span { position: absolute; left: 4px; bottom: 4px; background: #000b; color: white; padding: 2px 5px; border-radius: 4px; }
+.post-grid-rednote button { aspect-ratio: 3 / 4; }
+.post-grid-douyin { display: flex; overflow-x: auto; }
+.post-grid-douyin button { flex: 0 0 24%; aspect-ratio: 9 / 16; }
+.post-grid-wechat, .post-grid-zhihu { grid-template-columns: 1fr 1fr; }
+.post-grid-wechat button:first-child, .post-grid-zhihu button:first-child { grid-column: span 2; aspect-ratio: 2; }

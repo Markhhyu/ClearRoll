@@ -1095,6 +1095,32 @@ async function main() {
         await page.getByTestId('project-grade').filter({ hasText: 'Warm light' }).waitFor();
         await page.getByTestId('project-output').filter({ hasText: basename(first.path) }).waitFor();
         await page.screenshot({ path: join(outDir, 'project.png') });
+        await page.getByTestId('post-open').click();
+        await page.getByTestId('post-preview').waitFor();
+        await page.getByTestId('post-add').click();
+        await page.getByTestId('post-add').click();
+        await page.getByTestId('post-item').nth(1).getByText('↑', { exact: true }).click();
+        await page.getByTestId('post-layout').locator('img').nth(1).waitFor();
+        await page.getByTestId('post-detail').fill('A glance over a book.');
+        await page.getByTestId('post-generate').click();
+        await page.getByTestId('post-channel').selectOption('douyin');
+        await page.getByTestId('post-mood').selectOption('fun');
+        await page.getByTestId('post-music').waitFor();
+        await page.getByTestId('post-body').fill('Off script');
+        await page.getByTestId('post-channel').selectOption('rednote');
+        await page.getByTestId('post-save').click();
+        await page.locator('[data-testid=post-desk]:enabled').waitFor();
+        await page.waitForFunction(() => !!globalThis.__CLEARROLL_TEST__.getProjects()[0].project.drafts?.douyin);
+        await page.screenshot({ path: join(outDir, 'post.png') });
+        await closeDesktop();
+        await launchDesktop();
+        await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getProjects().length === 1);
+        const drafts = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getProjects()[0].project.drafts);
+        if (drafts?.douyin?.body !== 'Off script' || drafts.douyin.mood !== 'fun'
+          || !drafts.rednote?.body.includes('A glance over a book.')
+          || drafts.rednote.media[0]?.path !== outputs[1].path || drafts.rednote.media[1]?.path !== outputs[0].path) {
+          throw new Error('Drafts or cover order did not survive restart');
+        }
         if (pageErrors.length) throw new Error(pageErrors.join(', '));
         return { sources: project.paths.length, outputs: outputs.length, variant: output.grade.name };
       });

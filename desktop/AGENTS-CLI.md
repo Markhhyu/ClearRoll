@@ -158,4 +158,6 @@ Check `getFullSidecar()` for versions and `getProjects()` for written paths.
 
 Run `node desktop/scripts/live-verify.mjs --suite projects --exe <desktop-exe> --photo <RAW>`
 against the matching desktop build. The suite uses a temporary copy, exports
-a virtual copy, skips an existing file, restarts, and checks the saved links.
+a virtual copy, skips an existing file, restarts, and checks the saved links. It also previews both finished files, changes their
+order and verifies two platform drafts after a second restart. Read saved drafts
+with `getProjects()[i].project.drafts`. Drafting and copying are local actions.

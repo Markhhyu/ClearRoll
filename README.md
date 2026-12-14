@@ -49,7 +49,7 @@ I like the colors of Kodak Vision3 50D. Try it on a daylight portrait and compar
 
 Photos and edits stay on your computer. ClearRoll saves edits separately, so you can make virtual copies without duplicating the original.
 
-In **Library → Creative projects**, plan a shoot, then choose a shot during import or link a selection. Open a project to see virtual copies, snapshots and exports. Search by an exported filename to find the original, or click an export to reveal it in its folder.
+In **Library → Creative projects**, plan a shoot, then choose a shot during import or link a selection. Open a project to see virtual copies, snapshots and exports. Search by an exported filename to find the original, or click an export to reveal it in its folder. **Post drafts** lets you sequence exports and draft captions for Xiaohongshu, Douyin, WeChat Official Accounts, Instagram and Zhihu. Drafts stay local. Check campaigns and music in the destination app.
 
 ## Common questions
 

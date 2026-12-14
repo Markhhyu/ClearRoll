@@ -35,6 +35,7 @@ import {
   sourceEntries,
   updateEntries,
 } from '@shared/catalog';
+import { readDrafts, type PostDrafts } from '@shared/publication';
 import { linkShot, recordOutputs, type CreativeProject, type FinishedPhoto, type ProjectTarget } from '@shared/creativeProject';
 import { type FileEntry, baseName, joinPath, platform } from '../platform';
 import { hostPort } from '../ports/host';
@@ -417,7 +418,7 @@ export async function saveProject(name: string, brief: string, plan: { id?: stri
   if (!shots.length || existing?.project?.shots.some((s) => s.paths.length && !shots.some((v) => v.id === s.id))) return null;
   const { catalog, collection } = existing ? { catalog: current, collection: existing } : createCollection(current, name, []);
   if (!collection) return null;
-  const project = { brief: brief.trim(), shots, outputs: existing?.project?.outputs ?? [] };
+  const project = { ...existing?.project, brief: brief.trim(), shots, outputs: existing?.project?.outputs ?? [] };
   await saveProjects({ ...catalog, collections: catalog.collections.map((c) => c.id === collection.id
     ? { ...c, name: name.trim(), project } : c) });
   return collection.id;
@@ -425,6 +426,22 @@ export async function saveProject(name: string, brief: string, plan: { id?: stri
 
 export function assignProjectPhotos(target: ProjectTarget, paths = store().selection) {
   return saveProjects(linkShot(store().catalog, target, paths));
+}
+
+export async function savePostDrafts(id: string, drafts: PostDrafts) {
+  const catalog = store().catalog;
+  const current = catalog.collections.find((c) => c.id === id);
+  if (!current?.project) return false;
+  const project = { ...current.project, drafts: readDrafts(drafts, current.project.outputs) };
+  await saveProjects({ ...catalog, collections: catalog.collections.map((c) => c.id === id ? { ...c, project } : c) });
+  return store().persistedCatalog?.collections.find((c) => c.id === id)?.project === project;
+}
+
+/** Load only the selected export for layout review. Never substitute the RAW thumbnail. */
+export async function previewOutput(path: string, edge = 640) {
+  if (!await platform().pathExists(path)) return null;
+  const jpeg = await toJpeg(await hostPort().thumbnail(path, edge, false));
+  return jpeg ? bytesToDataUrl(jpeg) : null;
 }
 
 export function saveProjectOutputs(outputs: readonly FinishedPhoto[]) {
