@@ -122,6 +122,8 @@ struct RetouchEvalOutcome {
     std::string backend_used;
     double elapsed_ms = 0.0;
     bool cache_hit = false;
+    const char* cache_lookup = "unavailable";
+    const char* cache_store = "skipped";
 };
 
 /// Evaluates one RetouchOp (checking `cache` first, falling back to `read_roi` + `inpainter` +

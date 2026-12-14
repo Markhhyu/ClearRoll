@@ -508,9 +508,12 @@ bool RetouchDiskCache::load_with_source(const std::string& key, spk::view::Retou
         src_w = dims[0];
         src_h = dims[1];
     }
-    if (hdr.w == 0 || hdr.h == 0) return false;
+    if (hdr.w == 0 || hdr.h == 0 || uint64_t(hdr.w) * hdr.h > 256u * 1024u * 1024u / (4u * sizeof(float))) {
+        return false;
+    }
+    if (hdr.version == kCacheVersionWithSource &&
+        (uint64_t(hdr.x) + hdr.w > src_w || uint64_t(hdr.y) + hdr.h > src_h)) return false;
     const size_t count = size_t(hdr.w) * size_t(hdr.h) * 4u;
-    if (count > 256u * 1024u * 1024u / sizeof(float)) return false;
     out.x = hdr.x;
     out.y = hdr.y;
     out.w = hdr.w;
@@ -521,6 +524,10 @@ bool RetouchDiskCache::load_with_source(const std::string& key, spk::view::Retou
         src_w = src_h = 0;
         return false;
     }
+    // Eviction uses mtime. Only successful payload reads count as use, not header probes.
+    in.close();
+    std::error_code ec;
+    fs::last_write_time(file, fs::file_time_type::clock::now(), ec);
     return true;
 }
 
@@ -922,27 +929,38 @@ bool evaluate_retouch_op(const RetouchOp& op,
         source_key, source_revision, 0, 0, prev_chain_hash, op, model_identity);
     out.chain_hash = canonical_key;
 
-    if (cache && cache->load(exact_key, out.patch)) {
-        out.cache_hit = true;
-        out.backend_used = "cache";
-        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        return true;
-    }
-    if (cache && !op.source && src_w > 0 && src_h > 0) {
-        spk::view::RetouchPatch hi_patch;
-        uint32_t hi_w = 0, hi_h = 0;
-        // On a half-to-full upgrade the canonical patch is usually the
-        // smaller one just rendered. Inspect its header before reading it.
-        if (cache->peek_source_dims(canonical_key, hi_w, hi_h) &&
-            hi_w >= src_w && hi_h >= src_h &&
-            cache->load_with_source(canonical_key, hi_patch, hi_w, hi_h) &&
-            hi_w >= src_w && hi_h >= src_h &&
-            resample_retouch_patch(hi_patch, hi_w, hi_h, src_w, src_h, out.patch)) {
-            cache->store_with_source(exact_key, out.patch, src_w, src_h);
+    const bool scalable = !op.source && src_w > 0 && src_h > 0;
+    if (cache && !cache->root_dir().empty()) {
+        out.cache_lookup = "no_match";
+        const auto hit = [&](const char* kind, const char* backend) {
+            out.cache_lookup = kind;
             out.cache_hit = true;
-            out.backend_used = "cache-scaled";
+            out.backend_used = backend;
             out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             return true;
+        };
+        // Keep reading the exact key for clone/heal and older caches.
+        if (cache->load(exact_key, out.patch)) return hit("exact", "cache");
+
+        uint32_t hi_w = 0, hi_h = 0;
+        if (scalable && cache->peek_source_dims(canonical_key, hi_w, hi_h)) {
+            // Do not read a preview for a larger export. Recheck dimensions after loading
+            // because another session may have replaced the file since the header probe.
+            out.cache_lookup = "smaller";
+            if (hi_w >= src_w && hi_h >= src_h) {
+                spk::view::RetouchPatch hi_patch;
+                out.cache_lookup = "read_failed";
+                if (cache->load_with_source(canonical_key, hi_patch, hi_w, hi_h)) {
+                    if (hi_w == src_w && hi_h == src_h) {
+                        out.patch = std::move(hi_patch);
+                        return hit("canonical", "cache");
+                    }
+                    if (hi_w >= src_w && hi_h >= src_h &&
+                        resample_retouch_patch(hi_patch, hi_w, hi_h, src_w, src_h, out.patch)) {
+                        return hit("scaled", "cache-scaled");
+                    }
+                }
+            }
         }
     }
 
@@ -1067,14 +1085,16 @@ bool evaluate_retouch_op(const RetouchOp& op,
 
     out.composite_ms = lap();
     if (cancelled()) return false;
-    if (cache && !protect_degraded) {
-        cache->store_with_source(exact_key, out.patch, src_w, src_h);
-        if (src_w > 0 && src_h > 0) {
-            uint32_t prev_w = 0, prev_h = 0;
-            const bool has_canonical = cache->peek_source_dims(canonical_key, prev_w, prev_h);
-            if (!has_canonical || prev_w <= src_w || prev_h <= src_h) {
-                cache->store_with_source(canonical_key, out.patch, src_w, src_h);
-            }
+    if (cache && !cache->root_dir().empty() && !protect_degraded) {
+        // Store one payload. A smaller render must not displace a full-size result
+        // that finished in another session while inference was running.
+        uint32_t prev_w = 0, prev_h = 0;
+        if (scalable && cache->peek_source_dims(canonical_key, prev_w, prev_h) &&
+            (prev_w > src_w || prev_h > src_h)) {
+            out.cache_store = "kept_larger";
+        } else {
+            const auto& key = scalable ? canonical_key : exact_key;
+            out.cache_store = cache->store_with_source(key, out.patch, src_w, src_h) ? "written" : "failed";
         }
     }
     out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -294,6 +295,24 @@ void test_parse_validation() {
         bad, err) && !spkhost::parse_retouch_op(bad, clone, err), "rejects an invalid donor anchor");
 }
 
+void test_recent_retouch_survives_pruning(const std::filesystem::path& root) {
+    namespace fs = std::filesystem;
+    const auto dir = root / "recent";
+    spkhost::RetouchDiskCache cache(dir.string());
+    spk::view::RetouchPatch patch{0, 0, 8, 8, std::vector<float>(8 * 8 * 4, 0.5f)};
+    require(cache.store("hot", patch) && cache.store("cold", patch), "prime recent cache");
+    const auto hot = dir / "hot.crrp", cold = dir / "cold.crrp";
+    const auto now = fs::file_time_type::clock::now();
+    fs::last_write_time(hot, now - std::chrono::hours(2));
+    fs::last_write_time(cold, now - std::chrono::hours(1));
+    cache.set_max_bytes(2 * fs::file_size(hot));
+    spk::view::RetouchPatch hit;
+    require(cache.load("hot", hit) && hit.rgba == patch.rgba, "load recently used patch");
+    require(cache.store("incoming", patch), "write third patch");
+    require(fs::exists(hot) && !fs::exists(cold) && fs::exists(dir / "incoming.crrp"),
+        "prune the least recently used patch, not the oldest creation");
+}
+
 void test_scaled_disk_cache(const std::filesystem::path& tmp_root) {
     const std::filesystem::path cache_dir = tmp_root / "scaled-cache";
     std::filesystem::remove_all(cache_dir);
@@ -326,7 +345,20 @@ void test_scaled_disk_cache(const std::filesystem::path& tmp_root) {
     require(spkhost::evaluate_retouch_op(
         op, "DSC06313.arw", 0x1234ull, 1600, 1200, "", "sd15-q8", &cache, reader, inpainter, {}, full_res, err),
         "full-res eval succeeds");
-    require(!full_res.cache_hit && reader_calls == 1, "full-res ran inpainter once");
+    require(!full_res.cache_hit && reader_calls == 1 && std::string(full_res.cache_lookup) == "no_match" &&
+        std::string(full_res.cache_store) == "written", "full-res ran inpainter once");
+
+    const auto exact = spkhost::retouch_op_cache_key(
+        "DSC06313.arw", 0x1234ull, 1600, 1200, "", op, "sd15-q8");
+    const auto full_path = cache_dir / (full_res.chain_hash + ".crrp");
+    const auto exact_path = cache_dir / (exact + ".crrp");
+    require(std::filesystem::exists(full_path) && !std::filesystem::exists(exact_path),
+        "one full-resolution result occupies one cache file");
+    spkhost::RetouchEvalOutcome reopened;
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC06313.arw", 0x1234ull, 1600, 1200, "", "sd15-q8", &cache, reader, inpainter, {}, reopened, err) &&
+        reopened.cache_hit && reopened.backend_used == "cache" && reopened.patch.rgba == full_res.patch.rgba &&
+        reader_calls == 1, "same-size canonical hit is byte-exact and skips inference");
 
     // Half-res decode of same file & decode fingerprint must reuse and downsample cached full-res patch.
     require(spkhost::evaluate_retouch_op(
@@ -340,17 +372,41 @@ void test_scaled_disk_cache(const std::filesystem::path& tmp_root) {
         "downsampled patch size valid");
     require(half_res.patch.rgba[3] == 0.0f, "downsampled corner preserves zero alpha");
 
+    // Even an old exact-only cache (its second copy got pruned) is usable.
+    std::filesystem::rename(full_path, exact_path);
+    spkhost::RetouchEvalOutcome legacy;
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC06313.arw", 0x1234ull, 1600, 1200, "", "sd15-q8", &cache, reader, inpainter, {}, legacy, err) &&
+        legacy.cache_hit && legacy.patch.rgba == full_res.patch.rgba && reader_calls == 1, "legacy exact hit");
+    std::filesystem::rename(exact_path, full_path);
+
     // Larger source resolution must NOT upscale smaller cached patches.
     require(spkhost::evaluate_retouch_op(
         op, "DSC06313.arw", 0x1234ull, 3200, 2400, "", "sd15-q8", &cache, reader, inpainter, {}, up_res, err),
         "higher-res eval runs cleanly");
-    require(!up_res.cache_hit && reader_calls == 2, "does not upscale cached smaller patch");
+    require(!up_res.cache_hit && reader_calls == 2 && std::string(up_res.cache_lookup) == "smaller",
+        "does not upscale cached smaller patch");
+    const auto half_key = spkhost::retouch_op_cache_key(
+        "DSC06313.arw", 0x1234ull, 800, 600, "", op, "sd15-q8");
+    require(!std::filesystem::exists(cache_dir / (half_key + ".crrp")),
+        "preview downsampling does not consume a second cache entry");
 
     // Changing decode fingerprint invalidates the cache as required.
     require(spkhost::evaluate_retouch_op(
         op, "DSC06313.arw", 0x5678ull, 1600, 1200, "", "sd15-q8", &cache, reader, inpainter, {}, other_wb, err),
         "different decode fingerprint eval succeeds");
     require(!other_wb.cache_hit && reader_calls == 3, "different decode fingerprint misses cache");
+
+    // Keep the source header intact but truncate the actual payload.
+    std::filesystem::resize_file(full_path, 32);
+    spkhost::RetouchEvalOutcome repaired, warm;
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC06313.arw", 0x1234ull, 3200, 2400, "", "sd15-q8", &cache, reader, inpainter, {}, repaired, err) &&
+        !repaired.cache_hit && std::string(repaired.cache_lookup) == "read_failed" &&
+        std::string(repaired.cache_store) == "written" && reader_calls == 4, "repair truncated patch");
+    require(spkhost::evaluate_retouch_op(
+        op, "DSC06313.arw", 0x1234ull, 3200, 2400, "", "sd15-q8", &cache, reader, inpainter, {}, warm, err) &&
+        warm.cache_hit && warm.patch.rgba == repaired.patch.rgba && reader_calls == 4, "reuse repaired patch");
 
     std::filesystem::remove_all(cache_dir);
 }
@@ -430,6 +486,7 @@ int main(int argc, char** argv) {
         test_parse_validation();
         test_clone_sampling(tmp);
         test_poisson_healing();
+        test_recent_retouch_survives_pruning(tmp);
         test_scaled_disk_cache(tmp);
         test_protect_subject_degraded_skips_cache(tmp);
         std::cout << "host_retouch tests passed\n";
