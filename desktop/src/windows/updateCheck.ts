@@ -1,6 +1,5 @@
-// A user-initiated release check, never an installer. The Windows build follows
-// its own semantic version line, so the check reads this repository's releases
-// rather than the upstream macOS ones.
+// Both automatic and manual checks read public release metadata only.
+type Channel = 'matching' | 'stable';
 const REPO = 'https://github.com/Markhhyu/ClearRoll';
 export const RELEASE_API = 'https://api.github.com/repos/Markhhyu/ClearRoll/releases?per_page=30';
 export type UpdateStatus = { kind: 'available' | 'current'; version: string; url: string; asset: string }
@@ -38,7 +37,7 @@ function officialUrl(value: unknown, prefix: string) {
   try { const u = new URL(value); return !u.username && !u.password && !u.search && !u.hash && u.origin === 'https://github.com'; }
   catch { return false; }
 }
-export function selectWindowsRelease(body: unknown, currentVersion: string): UpdateStatus {
+export function selectWindowsRelease(body: unknown, currentVersion: string, channel: Channel = 'matching'): UpdateStatus {
   const installed = version(currentVersion);
   if (!installed) return { kind: 'failed', reason: 'This build has no comparable release version.' };
   if (!Array.isArray(body)) return { kind: 'failed', reason: 'GitHub returned an invalid release list.' };
@@ -46,10 +45,9 @@ export function selectWindowsRelease(body: unknown, currentVersion: string): Upd
   for (const r of body) {
     if (!r || r.draft !== false || typeof r.prerelease !== 'boolean' || !Array.isArray(r.assets)) continue;
     const v = version(r.tag_name);
-    if (!v || !officialUrl(r.html_url, REPO + '/releases/tag/')) continue;
+    if (!v || r.html_url !== `${REPO}/releases/tag/${r.tag_name}`) continue;
     if (r.prerelease !== Boolean(v.pre)) continue;
-    // Stable clients ignore prereleases of this line.
-    if (!installed.pre && v.pre) continue;
+    if (v.pre && (channel === 'stable' || !installed.pre)) continue;
     const asset = r.assets.find((a: { name?: unknown; browser_download_url?: unknown; size?: unknown; state?: unknown }) => {
       if (typeof a?.name !== 'string' || typeof a.size !== 'number' || a.size <= 0 || a.state !== 'uploaded') return false;
       const n = a.name.toLowerCase();
@@ -57,7 +55,7 @@ export function selectWindowsRelease(body: unknown, currentVersion: string): Upd
         && /(?:^|[-_. ])(?:x64|amd64|win64)(?:[-_. ]|$)/.test(n)
         && !/(?:darwin|macos|arm64|aarch64|source|symbols|debug)/.test(n)
         && /\.(?:exe|msi)$/.test(n)
-        && officialUrl(a.browser_download_url, REPO + '/releases/download/');
+        && officialUrl(a.browser_download_url, `${REPO}/releases/download/${r.tag_name}/`);
     });
     if (asset) matches.push({ version: v, url: r.html_url, asset: asset.name });
   }
@@ -68,7 +66,7 @@ export function selectWindowsRelease(body: unknown, currentVersion: string): Upd
     version: displayVersion(latest.version), url: latest.url, asset: latest.asset };
 }
 
-export async function checkWindowsUpdate(currentVersion: string, transport: typeof fetch = fetch): Promise<UpdateStatus> {
+export async function checkWindowsUpdate(currentVersion: string, transport: typeof fetch = fetch, channel: Channel = 'matching'): Promise<UpdateStatus> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
@@ -76,7 +74,7 @@ export async function checkWindowsUpdate(currentVersion: string, transport: type
       referrerPolicy: 'no-referrer', headers: { Accept: 'application/vnd.github+json' } });
     if (!r.ok) return { kind: 'failed', reason: r.status === 403 && r.headers.get('x-ratelimit-remaining') === '0'
       ? 'GitHub rate limit reached. Please try again later.' : `GitHub returned HTTP ${r.status}.` };
-    return selectWindowsRelease(await r.json(), currentVersion);
+    return selectWindowsRelease(await r.json(), currentVersion, channel);
   } catch (e) {
     return { kind: 'failed', reason: controller.signal.aborted ? 'GitHub did not answer within five seconds.' : String(e) };
   } finally { clearTimeout(timer); }

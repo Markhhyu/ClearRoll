@@ -9,7 +9,7 @@ test('settings distinguish browser-only capability gaps and never check updates 
   await page.keyboard.press('Control+,');
   const dialog = page.getByTestId('settings');
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Check for Windows updates' })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Check for ClearRoll updates' })).toBeDisabled();
   expect(updateRequests).toBe(0);
   await dialog.getByRole('button', { name: 'Memory', exact: true }).click();
   await expect(dialog.getByTestId('memory-ledger')).toBeVisible();

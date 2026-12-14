@@ -10,6 +10,7 @@ import { useSession } from '../state/session';
 import { Filmstrip } from './Filmstrip';
 import { TopBar } from './TopBar';
 import { HostFailure } from './HostFailureDialog';
+import { StartupUpdateDialog } from './StartupUpdateDialog';
 import { LibraryView } from './LibraryView';
 import { ExportPage } from '../export/ExportPage';
 import { PanelResize } from '../controls/PanelResize';
@@ -26,6 +27,7 @@ export function EditorWindow() {
   const right = useSettings((s) => s.rightCollapsed);
   const strip = useSettings((s) => s.filmstripCollapsed);
   const batch = useSession((s) => s.batchExporting);
+  const ready = useSession((s) => s.hostState.phase === 'ready');
   const exportOpen = useSession((s) => s.exportOpen);
   const reviewLights = useSession((s) => s.reviewLights);
   const settingsOpen = useSession((s) => s.settingsOpen);
@@ -63,6 +65,7 @@ export function EditorWindow() {
       </Suspense>
       <ExportPage editorVisible={!libraryOpen && !dialogOpen} />
       {libraryOpen && <LibraryView />}
+      <StartupUpdateDialog blocked={!ready || dialogOpen || exportOpen || batch} />
     </>
   );
 }

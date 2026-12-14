@@ -64,7 +64,7 @@ It is a personal project, free and open source. If you shoot film too, I would l
 you: what works, what looks wrong, which stock you want next. A frame with its settings says more
 than a verdict, so [Issues](../../issues) is the place to start.
 
-RAW processing and the photo library stay on your machine. The app checks GitHub for updates; content-pack requests are made only when you choose to use a configured signed repository.
+RAW processing and the photo library stay on your machine. On Windows, ClearRoll checks GitHub once at startup for stable updates. You can turn off **Check for updates on startup** under **Settings → General → ClearRoll updates**. Downloads and installation are manual. Content-pack requests are made only when you choose to use a configured signed repository.
 
 ## Install (Windows)
 

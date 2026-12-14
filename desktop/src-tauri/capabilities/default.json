@@ -19,7 +19,10 @@
     "dialog:allow-ask",
     "dialog:allow-confirm",
     "opener:allow-reveal-item-in-dir",
-    "opener:allow-open-url",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://github.com/Markhhyu/ClearRoll/releases/tag/*" }]
+    },
     "log:default",
     "window-state:default"
   ]

@@ -17,6 +17,7 @@ vi.mock('../platform', () => ({ platform: () => ({
 vi.mock('../controls/controls', () => ({ ToggleRow: (p: { label: string; disabled: boolean; on: boolean; onChange: (v: boolean) => void }) =>
   <button disabled={p.disabled} aria-pressed={p.on} onClick={() => p.onChange(!p.on)}>{p.label}</button> }));
 import { AgentsSettings, MemorySettings, UpdateSettings, formatBytes } from './SettingsPages';
+import { settingsStore } from '../state/settings';
 let root: Root, div: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal('React', React); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.clearAllMocks();
@@ -51,7 +52,16 @@ it('explains why the update check is temporarily disabled while app information 
   await act(async () => root.render(<UpdateSettings />));
   expect(button('Loading app version…').disabled).toBe(true);
   await act(async () => root.render(<UpdateSettings version="1.3.1" os="windows" />));
-  expect(button('Check for Windows updates').disabled).toBe(false);
+  expect(button('Check for ClearRoll updates').disabled).toBe(false);
+});
+it('lets Windows users disable startup checks without disabling manual checks', async () => {
+  await act(async () => root.render(<UpdateSettings version="3.5.0" os="windows" />));
+  const toggle = button('Check for updates on startup');
+  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => toggle.click());
+  expect(settingsStore.getState().checkUpdatesOnStartup).toBe(false);
+  expect(button('Check for ClearRoll updates').disabled).toBe(false);
+  await act(async () => toggle.click());
 });
 it('shows real ledger values and only clears the preview disk cache', async () => {
   mocks.report.mockResolvedValue({ total_bytes: 2 * 1024 ** 3, suspended_bytes: 1024 ** 3, persistent: { source_bytes: 256 * 1024 ** 2 } });
