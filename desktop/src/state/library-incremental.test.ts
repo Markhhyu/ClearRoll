@@ -5,6 +5,7 @@ import { newSidecar } from '@shared/sidecar';
 
 const fake = vi.hoisted(() => ({
   load: vi.fn(),
+  agentRevision: vi.fn(),
   save: vi.fn(),
   query: vi.fn(),
   upsertEntries: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock('../ports/catalog', () => ({
   catalogPort: () => ({
     supportsNativeQuery: () => fake.native,
     load: fake.load,
+    agentRevision: fake.agentRevision,
     save: fake.save,
     query: fake.query,
     upsertEntries: fake.upsertEntries,
@@ -28,6 +30,8 @@ vi.mock('../ports/catalog', () => ({
 
 import {
   bootLibrary,
+  holdProjectForm,
+  refreshAgentProjects,
   saveProject,
   assignProjectPhotos,
   libraryStore,
@@ -64,6 +68,30 @@ beforeEach(async () => {
 });
 
 describe('incremental library persistence', () => {
+  it('recovers from a stale full save without claiming that the plan was saved', async () => {
+    fake.save.mockRejectedValueOnce(new Error('Agent changed the library. Reload before saving.'));
+    expect(await saveProject('Conflict', '', [{ title: 'A' }])).toBeNull();
+    expect(libraryStore.getState().catalog).toBe(catalog);
+    const next = { ...catalog, agentRevision: 2 };
+    fake.agentRevision.mockResolvedValue(2);
+    fake.load.mockResolvedValue(next);
+    await refreshAgentProjects();
+    expect(libraryStore.getState().catalog).toBe(next);
+  });
+  it('refreshes clean snapshots but leaves unsaved project forms alone', async () => {
+    const next = { ...catalog, agentRevision: 3 };
+    fake.agentRevision.mockResolvedValue(3);
+    fake.load.mockResolvedValue(next);
+    holdProjectForm(true);
+    try {
+      await refreshAgentProjects();
+      expect(libraryStore.getState().catalog).toBe(catalog);
+    } finally { holdProjectForm(false); }
+    await refreshAgentProjects();
+    expect(libraryStore.getState().catalog).toBe(next);
+    await setRating(4, [entryPath('a')]);
+    expect(fake.upsertEntries).toHaveBeenCalledWith(expect.any(Array), expect.any(Number), 3);
+  });
   it('writes single-entry mutations through upsertEntries without a full catalog save', async () => {
     await setRating(4, [entryPath('a')]);
     await setFlag('pick', [entryPath('a')]);
@@ -81,7 +109,7 @@ describe('incremental library persistence', () => {
   it('deletes removed entries incrementally via deleteEntries', async () => {
     await removeFromCatalog([entryPath('b')]);
     expect(fake.save).not.toHaveBeenCalled();
-    expect(fake.deleteEntries).toHaveBeenCalledWith([entryPath('b')], expect.any(Number));
+    expect(fake.deleteEntries).toHaveBeenCalledWith([entryPath('b')], expect.any(Number), 0);
   });
 
   it('falls back to full save when incremental upsert rejects', async () => {
@@ -111,13 +139,13 @@ describe('incremental library persistence', () => {
     await notifyLibraryRecipeSaved(photo, sidecar);
     expect(fake.upsertEntries).toHaveBeenLastCalledWith([
       expect.objectContaining({ path: photo, filmStock: 'kodak_gold_200', edited: true }),
-    ], expect.any(Number));
+    ], expect.any(Number), 0);
     setFilters({ filmStock: 'kodak_gold_200' });
     expect(visibleEntries().map((entry) => entry.path)).toEqual([photo]);
     await notifyLibraryRecipeSaved(photo, { ...sidecar, noFilm: true });
     expect(fake.upsertEntries).toHaveBeenLastCalledWith([
       expect.objectContaining({ path: photo, filmStock: null, edited: true }),
-    ], expect.any(Number));
+    ], expect.any(Number), 0);
     expect(visibleEntries()).toEqual([]);
   });
 });

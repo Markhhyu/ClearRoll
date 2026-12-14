@@ -1,0 +1,406 @@
+[
+  {
+    "name": "list_projects",
+    "command": "projects",
+    "description": "List project IDs, names and counts, without exposing photo paths.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_project",
+    "command": "project",
+    "description": "Read plan, stable shot IDs, revision and local drafts, including ordered media. Use project_media for files.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {"type": "string", "minLength": 1}
+      },
+      "required": [
+        "projectId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_project",
+    "command": "project-save",
+    "description": "Create with name and shots or replace the plan with projectId and revision. Keep existing shot IDs for assigned photographs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {"type": "string", "minLength": 1},
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Current token from get_project or the last successful write. Refresh after exports."
+        },
+        "name": {"type": "string", "minLength": 1},
+        "brief": {
+          "type": "string"
+        },
+        "shots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "string", "minLength": 1},
+              "title": {"type": "string", "minLength": 1}
+            },
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "name",
+        "shots"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "link_project",
+    "command": "project-link",
+    "description": "Import explicit absolute photos or move existing members to one shot. No directory scan or file copy.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {"type": "string", "minLength": 1},
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Current token from get_project or the last successful write. Refresh after exports."
+        },
+        "shotId": {"type": "string", "minLength": 1},
+        "paths": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "minItems": 1,
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "projectId",
+        "revision",
+        "shotId",
+        "paths"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "project_media",
+    "command": "project-media",
+    "description": "Page original entries or finished exports with source, grade and export timestamp. Optionally filter by shot. Each output includes publishedOn (channel IDs, empty if unpublished).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {"type": "string", "minLength": 1},
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "sources",
+            "outputs"
+          ]
+        },
+        "shotId": {"type": "string", "minLength": 1},
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "projectId",
+        "kind"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "preview_project",
+    "command": "project-preview",
+    "description": "View 1–9 project originals or actual exports as an ordered PNG contact sheet. Use current paths from project_media.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {"type": "string", "minLength": 1},
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Current token from get_project or the last successful write. Refresh after exports."
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "sources",
+            "outputs"
+          ]
+        },
+        "paths": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "minItems": 1,
+          "maxItems": 9
+        },
+        "edge": {
+          "type": "integer",
+          "minimum": 128,
+          "maximum": 640
+        }
+      },
+      "required": [
+        "projectId",
+        "revision",
+        "kind",
+        "paths"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "review_project",
+    "command": "project-review",
+    "description": "Set library ratings or flags for project members. Changes also appear in other projects containing the same photo.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {"type": "string", "minLength": 1},
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Current token from get_project or the last successful write. Refresh after exports."
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "rating": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "flag": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "none",
+                  "pick",
+                  "reject"
+                ]
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "projectId",
+        "revision",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_post_draft",
+    "command": "post-save",
+    "description": "Patch a local draft. First media item is the cover. Use music for BGM and timing, detail for a scene to write about. No publishing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {"type": "string", "minLength": 1},
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Current token from get_project or the last successful write. Refresh after exports."
+        },
+        "channel": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "rednote",
+            "douyin",
+            "wechat",
+            "instagram",
+            "zhihu"
+          ]
+        },
+        "draft": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "string"
+            },
+            "activity": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "music": {
+              "type": "string"
+            },
+            "mood": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "light",
+                "fun",
+                "quiet"
+              ]
+            },
+            "media": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {"type": "string", "minLength": 1},
+                  "exportedAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "path",
+                  "exportedAt"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 500
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "projectId",
+        "revision",
+        "channel",
+        "draft"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "set_publication_status",
+    "command": "post-status",
+    "description": "Record or undo confirmed external publication for these exact exports on one channel in this project. Never posts online. Do not infer publication from a draft, export or clipboard copy.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "minLength": 1},
+        "channel": {"type": "string", "minLength": 1, "enum": ["rednote", "douyin", "wechat", "instagram", "zhihu"]},
+        "status": {"type": "string", "enum": ["published", "unpublished"]},
+        "media": {
+          "type": "array",
+          "items": {"type": "object", "properties": {"path": {"type": "string", "minLength": 1}, "exportedAt": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}}, "required": ["path", "exportedAt"], "additionalProperties": false},
+          "minItems": 1,
+          "maxItems": 500
+        }
+      },
+      "required": ["projectId", "revision", "channel", "status", "media"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "photo_versions",
+    "command": "versions",
+    "description": "Read active grade, variants, snapshots and version token.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "photo": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute photograph path."
+        }
+      },
+      "required": [
+        "photo"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_photo_version",
+    "command": "version-save",
+    "description": "Copy the current grade or save a snapshot with name. Select a variant or restore a snapshot by id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "photo": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute photograph path."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Current token from photo_versions. Refresh after editing."
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "copy",
+            "snapshot",
+            "select",
+            "restore"
+          ]
+        },
+        "name": {"type": "string", "minLength": 1},
+        "id": {"type": "string", "minLength": 1}
+      },
+      "required": [
+        "photo",
+        "revision",
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

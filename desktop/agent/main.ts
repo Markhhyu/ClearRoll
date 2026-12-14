@@ -5,6 +5,7 @@ import { Workspace, removeTemporary, type Result } from './workspace';
 import { mcp } from './tools';
 import { parse } from './cli';
 import { Refused } from './schema';
+import projectTools from './project-tools.json';
 const usage=`ClearRoll CLI: status | schema | stocks | recipes | info|get|reset|process|latitude FILE
 edit FILE --patch JSON|@FILE|- [--preview OUT.jpg]
 place FILE --highlight STOPS --shadow STOPS [--preview OUT.jpg]
@@ -12,6 +13,7 @@ analyze FILE [--long-edge N]
 compare FILE --patch JSON|@FILE|- [-o OUT.jpg] [--long-edge N] [--preview OUT.jpg]
 preview FILE -o OUT.jpg [--long-edge N]
 export FILE [--recipe NAME] [--to DIRECTORY]
+${projectTools.map(t=>t.command).join(' | ')} [--json JSON|@FILE|-]
 mcp  (newline JSON-RPC over stdio)
 Enable Settings > Agents first. Source photographs are never overwritten.\n`;
 async function main(){
@@ -24,7 +26,13 @@ async function main(){
       for await(const line of lines){if(!line.trim())continue;let response;
         if(line.length>2*1024*1024){response={jsonrpc:'2.0',id:null,error:{code:-32600,message:'Request exceeds2MiB'}}}
         else try{const message=JSON.parse(line);response=await mcp(message,(name,args)=>ws!.call(name,args),async(r:Result)=>{
-          try{const content:unknown[]=[{type:'text',text:JSON.stringify(r.body)}];if(r.preview){const b=await readFile(r.preview);if(b.length>32*1024*1024)throw new Error('Preview exceeds32MiB');content.push({type:'image',mimeType:'image/jpeg',data:b.toString('base64')})}return content}finally{await removeTemporary(r)}})}catch{response={jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}}}
+          try{
+            const { contactSheet, ...body } = r.body as Record<string, unknown>;
+            const content:unknown[]=[{type:'text',text:JSON.stringify(body)}];
+            if(contactSheet) content.push({type:'image',mimeType:'image/png',data:contactSheet});
+            if(r.preview){const b=await readFile(r.preview);if(b.length>32*1024*1024)throw new Error('Preview exceeds32MiB');content.push({type:'image',mimeType:'image/jpeg',data:b.toString('base64')})}
+            return content;
+          }finally{await removeTemporary(r)}})}catch{response={jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}}}
         if(response)process.stdout.write(JSON.stringify(response)+'\n');
       }
       return;

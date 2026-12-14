@@ -4,9 +4,15 @@ import type { ProjectCollection } from '@shared/creativeProject';
 import { availableMedia, CHANNELS, MOODS, moveMedia, postText, type Channel, type Mood, type PostDraft, type PostDrafts } from '@shared/publication';
 import { t } from '../i18n';
 import { baseName, platform } from '../platform';
-import { previewOutput, savePostDrafts } from '../state/library';
+import { previewOutput, savePostDrafts, savePublication } from '../state/library';
 import { useSession } from '../state/session';
 import { suggestPost } from './postCopy';
+
+export function publicationLabel(channels?: Channel[]) {
+  return channels?.length
+    ? [t('post.published'), ...channels.map((ch) => t(`post.${ch}`))].join(' · ')
+    : t('post.unpublished');
+}
 
 const blank: PostDraft = { title: '', body: '', detail: '', tags: '', activity: '', media: [], mood: 'light' };
 
@@ -72,9 +78,12 @@ function ExportPreview({ path }: { path: string }) {
   </div>;
 }
 
-export function PostDesk({ collection, onDirty }: { collection: ProjectCollection; onDirty: (dirty: boolean) => void }) {
+export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCollection; dirty: boolean; onDirty: (dirty: boolean) => void }) {
   const [channel, choose] = useState<Channel>('rednote');
   const [drafts, setDrafts] = useState<PostDrafts>(collection.project.drafts ?? {});
+  useEffect(() => {
+    if (!dirty) setDrafts(collection.project.drafts ?? {});
+  }, [collection.project.drafts, dirty]);
   const [notice, notify] = useState('');
   const [saving, setSaving] = useState(false);
   const [focus, setFocus] = useState('');
@@ -83,6 +92,16 @@ export function PostDesk({ collection, onDirty }: { collection: ProjectCollectio
   const draft = drafts[channel] ?? blank;
   const selected = new Set(draft.media.map((f) => f.path));
   const preview = files.find((o) => o.path === focus) ?? files.find((o) => o.path === draft.media[0]?.path) ?? files[0];
+  const byPath = new Map(files.map((file) => [file.path, file]));
+  const marked = preview?.publishedOn?.includes(channel);
+  const platformName = t(`post.${channel}`);
+  const record = async (media: PostDraft['media'], published: boolean) => {
+    setSaving(true);
+    try {
+      const ok = await savePublication(collection.id, media, channel, published);
+      notify(t(ok ? 'post.recorded' : 'post.fail'));
+    } finally { setSaving(false); }
+  };
   const patch = (change: Partial<PostDraft>) => {
     notify('');
     onDirty(true);
@@ -131,7 +150,7 @@ export function PostDesk({ collection, onDirty }: { collection: ProjectCollectio
             <select value={preview.path} aria-label={t('project.outputs')} data-testid="post-file"
               onChange={(e) => setFocus(e.target.value)}>
               {files.map((o) => <option key={o.path} value={o.path} title={o.path}>
-                {baseName(o.path)} · {o.grade.name || t('photoVersions.original')}
+                {baseName(o.path)} · {o.grade.name || t('photoVersions.original')} · {publicationLabel(o.publishedOn)}
               </option>)}
             </select>
             <button className="library-btn" data-testid="post-add" disabled={selected.has(preview.path)} onClick={() => {
@@ -139,11 +158,25 @@ export function PostDesk({ collection, onDirty }: { collection: ProjectCollectio
               setFocus(files.find((o) => o.path !== preview.path && !selected.has(o.path))?.path ?? preview.path);
             }}>{t('post.add')}</button>
           </div>
+          <div className="project-line">
+            <strong data-testid="post-publication">{publicationLabel(preview.publishedOn)}</strong>
+            <button className="library-btn" data-testid="post-mark" onClick={() => record([preview], !marked)}>
+              {t(marked ? 'post.undo' : 'post.mark', { channel: platformName })}
+            </button>
+          </div>
+          <small>{t('post.reminder')}</small>
+          {draft.media.length > 1 && <button className="library-btn" data-testid="post-mark-all"
+            disabled={draft.media.every((file) => byPath.get(file.path)?.publishedOn?.includes(channel))}
+            onClick={() => record(draft.media, true)}>
+            {t('post.batch', { count: draft.media.length, channel: platformName })}
+          </button>}
           {draft.media.length ? <LayoutPreview media={draft.media} channel={channel} onSelect={setFocus} />
             : <small>{t('post.pick')}</small>}
           {draft.media.map((file, i) => <div key={file.path} className="post-item" data-testid="post-item">
             <button className="project-row" title={file.path} aria-pressed={preview.path === file.path}
-              onClick={() => setFocus(file.path)}>{i === 0 ? t('post.cover') : i + 1} · {baseName(file.path)}</button>
+              onClick={() => setFocus(file.path)}>{i === 0 ? t('post.cover') : i + 1} · {baseName(file.path)}
+              <small>{publicationLabel(byPath.get(file.path)?.publishedOn)}</small>
+            </button>
             <button className="library-btn" aria-label={t('post.forward')} disabled={!i}
               onClick={() => patch({ media: moveMedia(draft.media, i, i - 1) })}>↑</button>
             <button className="library-btn" aria-label={t('post.later')} disabled={i === draft.media.length - 1}
@@ -162,7 +195,11 @@ export function PostDesk({ collection, onDirty }: { collection: ProjectCollectio
           </select>
           <button className="library-btn" data-testid="post-generate" onClick={generate}>{t('post.generate')}</button>
         </div>
-        {channel === 'douyin' && <p data-testid="post-music">{t(`post.music.${draft.mood}`)}</p>}
+        {(channel === 'douyin' || draft.music !== undefined) && <label>{t('post.soundtrack')}
+          <textarea rows={2} data-testid="post-music-notes" value={draft.music ?? ''}
+            onChange={(e) => patch({ music: e.target.value })} />
+          <small data-testid="post-music">{t(`post.music.${draft.mood}`)}</small>
+        </label>}
         <label>{t('post.title')}<input data-testid="post-title" value={draft.title} onChange={(e) => patch({ title: e.target.value })} /></label>
         <label>{t('post.body')}<textarea data-testid="post-body" rows={6} value={draft.body} onChange={(e) => patch({ body: e.target.value })} /></label>
         <label>{t('post.tags')}<input value={draft.tags} onChange={(e) => patch({ tags: e.target.value })} /></label>

@@ -1,4 +1,4 @@
-import { readDrafts, type PostDrafts } from './publication';
+import { CHANNELS, readDrafts, type Channel, type PostDraft, type PostDrafts } from './publication';
 import type { Catalog, CatalogCollection } from './catalog';
 
 export interface Shot { id: string; title: string; paths: string[] }
@@ -8,6 +8,7 @@ export interface FinishedPhoto {
   source: string;
   path: string;
   grade: Grade;
+  publishedOn?: Channel[];
   exportedAt: number;
   width: number;
   height: number;
@@ -64,7 +65,9 @@ export function decodeProject(raw: unknown, paths: string[]): CreativeProject | 
     if (!members.has(source) || !path || !id || seen.has(key)
       || typeof o.exportedAt !== 'number' || typeof o.width !== 'number' || typeof o.height !== 'number') continue;
     seen.add(key);
-    outputs.push({ source, path, exportedAt: o.exportedAt, width: o.width, height: o.height,
+    const channels = o.publishedOn;
+    const publishedOn = Array.isArray(channels) ? CHANNELS.filter((ch) => channels.includes(ch)) : [];
+    outputs.push({ source, path, ...(publishedOn.length && { publishedOn }), exportedAt: o.exportedAt, width: o.width, height: o.height,
       grade: { id, name: text(o.grade.name), film: text(o.grade.film) || null, paper: text(o.grade.paper) || null } });
   }
   return { brief: text(raw.brief), shots, outputs, drafts: readDrafts(raw.drafts, outputs) };
@@ -111,4 +114,23 @@ export function recordOutputs(catalog: Catalog, writes: readonly FinishedPhoto[]
     return { ...c, project: { ...c.project, outputs, drafts: readDrafts(c.project.drafts, outputs) } };
   });
   return changed ? { ...catalog, collections } : catalog;
+}
+
+/** Mark exact exports only. Collage rows for the same file always move together. */
+export function markPublication(project: CreativeProject, files: PostDraft['media'], channel: Channel, published: boolean) {
+  const requested = new Map(files.map((f) => [f.path, f.exportedAt]));
+  if (!requested.size || requested.size !== files.length) return null;
+  const matched = new Set<string>();
+  const outputs = project.outputs.map((output) => {
+    if (requested.get(output.path) !== output.exportedAt) return output;
+    matched.add(output.path);
+    const updated = { ...output };
+    const channels = new Set(output.publishedOn);
+    if (published) channels.add(channel);
+    else channels.delete(channel);
+    if (channels.size) updated.publishedOn = [...channels];
+    else delete updated.publishedOn;
+    return updated;
+  });
+  return matched.size === requested.size ? { ...project, outputs } : null;
 }

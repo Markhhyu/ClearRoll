@@ -8,7 +8,7 @@ const desktop = dirname(dirname(fileURLToPath(import.meta.url)));
 const { outputFiles: [bundle] } = await build({
   stdin: {
     contents: [
-      "export { tools, editPrompt, instructions } from './agent/tools';",
+      "export { photoTools as tools, editPrompt, instructions } from './agent/tools';",
       "import { document, fields } from './agent/schema';",
       "import { EMPTY_CATALOG } from './src/shared/stocks';",
       "import { newSidecar } from './src/shared/sidecar';",

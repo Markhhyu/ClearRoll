@@ -30,7 +30,10 @@ test('plan before import, select a shot and review its original in the project',
     await expect(page.getByTestId('post-body')).toHaveValue('');
     await page.getByTestId('post-generate').click();
     await expect(page.getByTestId('post-body')).not.toHaveValue('');
-    if (name === 'douyin') await expect(page.getByTestId('post-music')).toContainText('BPM');
+    if (name === 'douyin') {
+      await page.getByTestId('post-music-notes').fill('Guitar');
+      await expect(page.getByTestId('post-music')).toContainText('BPM');
+    }
   }
   await channel.selectOption('rednote');
   await expect(page.getByTestId('post-body')).toHaveValue(/A glance over a book/);

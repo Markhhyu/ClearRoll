@@ -1,5 +1,6 @@
 //! Headless Rust CLI and MCP over stdio.
 
+mod creative;
 mod curve;
 mod develop;
 mod edit_patch;
@@ -78,11 +79,16 @@ impl Failure {
 }
 
 fn tool_descriptors() -> impl Iterator<Item = &'static Value> {
-    CONTRACT["tools"].as_array().unwrap().iter().filter(|tool| {
-        tool["name"]
-            .as_str()
-            .is_some_and(|name| TOOLS.contains(&name))
-    })
+    CONTRACT["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| {
+            tool["name"]
+                .as_str()
+                .is_some_and(|name| TOOLS.contains(&name))
+        })
+        .chain(creative::TOOLS.iter())
 }
 
 fn validate_args(tool: &Value, args: &Value) -> Result<(), Failure> {
@@ -165,13 +171,18 @@ impl<'a> Workspace<'a> {
         let tool = tool_descriptors()
             .find(|tool| tool["name"] == name)
             .ok_or_else(|| Failure::refused(format!("Unknown tool: {name}")))?;
-        validate_args(tool, args)?;
+        if !creative::known(name) {
+            validate_args(tool, args)?;
+        }
         if !agent_files::enabled(self.root) {
             return Err(Failure::refused(
                 "Command line and agent access is off. Enable Settings > Agents.",
             ));
         }
         let _lease = agent_files::acquire(self.root).map_err(Failure::refused)?;
+        if creative::known(name) {
+            return creative::call(self, name, args).map(ToolOutput::from);
+        }
         let preferences =
             agent_files::rendering_preferences(self.root).map_err(Failure::refused)?;
         if tool["inputSchema"]["properties"].get("path").is_some() {
@@ -203,7 +214,22 @@ impl<'a> Workspace<'a> {
                     let result = match name {
                         "edit_image" | "reset_edit" => save::apply(&task, &raw, &edit, name, args),
                         "process_image" => develop::process(&task, raw, edit, args),
-                        "export_image" => export::run(&task, &raw, &edit, args),
+                        "export_image" => {
+                            export::run(&task, &raw, &edit, args).map(|mut result| {
+                                if result.body["outcome"]["kind"] == "written"
+                                    && let Err(err) = creative::track(
+                                        task.root,
+                                        task.path,
+                                        &raw,
+                                        &edit,
+                                        &result.body["outcome"],
+                                    )
+                                {
+                                    result.body["projectWarning"] = json!(err);
+                                }
+                                result
+                            })
+                        }
                         _ => develop::latitude(&task, raw, edit, name, args),
                     };
                     if host.stopped() {
@@ -267,11 +293,39 @@ impl<'a> Workspace<'a> {
     }
 }
 
+// The reference TypeScript CLI already owns the file service lease.
+pub(crate) fn creative_call(root: &Path, p: &Value) -> Result<Value, String> {
+    let name = p["name"].as_str().ok_or("Missing tool")?;
+    creative::call(&mut Workspace::new(root), name, &p["args"]).map_err(|e| e.message)
+}
+
+pub(crate) fn track_export(root: &Path, p: &Value) -> Result<Value, String> {
+    let path = photo::absolute_photo(p["path"].as_str().ok_or("Missing source")?)
+        .map_err(|e| e.message)?;
+    let raw = &p["raw"];
+    creative::track(
+        root,
+        &path,
+        raw,
+        &recipe::editable(raw, &mut 1),
+        &p["outcome"],
+    )?;
+    Ok(json!({}))
+}
+
 pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
         println!(
             "ClearRoll agent: status | schema | stocks | recipes | info|get|analyze|reset|process|latitude FILE | place FILE --highlight EV --shadow EV | preview FILE -o OUT.jpg | compare|edit FILE --patch JSON|@FILE|- | export FILE [--recipe NAME] [--to FOLDER] | mcp"
+        );
+        println!(
+            "Projects: {} [--json JSON|@FILE|-]",
+            creative::TOOLS
+                .iter()
+                .filter_map(|t| t["command"].as_str())
+                .collect::<Vec<_>>()
+                .join(" | ")
         );
         return 0;
     }
@@ -294,6 +348,13 @@ pub fn run(args: Vec<String>) -> i32 {
                 .ok_or_else(|| Failure::refused("Unknown command. Use help."))?;
             let mut rest = &args[1..];
             let mut arguments = json!({});
+            if creative::known(tool["name"].as_str().unwrap()) && !rest.is_empty() {
+                if rest.len() != 2 || rest[0] != "--json" {
+                    return Err(Failure::refused("Use --json JSON|@FILE|-"));
+                }
+                arguments = cli_patch(&rest[1])?;
+                rest = &[];
+            }
             let mut preview_out = None;
             if tool["inputSchema"]["properties"].get("path").is_some() {
                 let path = rest

@@ -9,7 +9,7 @@ import { themeColorScheme, type ThemeId } from '@shared/theme';
 import { boot, prepareWindowClose, setPreviewLibraryVisible, sessionStore } from './state/session';
 import { frameImages } from './state/frames';
 import { platform } from './platform';
-import { bootLibrary, libraryStore } from './state/library';
+import { bootLibrary, libraryStore, refreshAgentProjects } from './state/library';
 import { bootPresets } from './state/presets';
 import { bootPackBorders } from './state/borders';
 import { EditorWindow } from './windows/EditorWindow';
@@ -140,6 +140,11 @@ async function bootEditor() {
 }
 void bootEditor().catch((error) => platform().log('error', String(error)));
 void bootLibrary();
+const refreshProjects = () => {
+  if (!sessionStore.getState().batchExporting) void refreshAgentProjects().catch(() => { /* retry on next poll */ });
+};
+window.addEventListener('focus', refreshProjects);
+window.setInterval(refreshProjects, 2500);
   void bootPresets();
   void bootPackBorders();
 

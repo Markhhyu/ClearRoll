@@ -35,8 +35,8 @@ import {
   sourceEntries,
   updateEntries,
 } from '@shared/catalog';
-import { readDrafts, type PostDrafts } from '@shared/publication';
-import { linkShot, recordOutputs, type CreativeProject, type FinishedPhoto, type ProjectTarget } from '@shared/creativeProject';
+import { readDrafts, type Channel, type PostDraft, type PostDrafts } from '@shared/publication';
+import { linkShot, markPublication, recordOutputs, type CreativeProject, type FinishedPhoto, type ProjectTarget } from '@shared/creativeProject';
 import { type FileEntry, baseName, joinPath, platform } from '../platform';
 import { hostPort } from '../ports/host';
 import { poolPort } from '../ports/pool';
@@ -130,6 +130,18 @@ function store() {
 
 /** Persist the catalog; failures are surfaced but never fatal. */
 let saveQueue: Promise<void> = Promise.resolve();
+
+function saveError(catalog: Catalog, error: unknown) {
+  const message = String(error);
+  const { persistedCatalog } = store();
+  // A rejected optimistic write never reached disk. Allow the clean baseline
+  // to reload after the form closes. The form itself retains unsaved text.
+  if (message.includes('Agent changed the library') && store().catalog === catalog && persistedCatalog) {
+    set({ catalog: persistedCatalog, browseResult: null });
+  }
+  set({ error: `Could not save the catalog: ${message}` });
+}
+
 function persist() {
   const catalog = store().catalog;
   saveQueue = saveQueue
@@ -137,7 +149,7 @@ function persist() {
       await catalogPort().save(catalog);
       set({ persistedCatalog: catalog });
     })
-    .catch((e: unknown) => set({ error: `Could not save the catalog: ${String(e)}` }));
+    .catch((e: unknown) => saveError(catalog, e));
   return saveQueue;
 }
 
@@ -152,7 +164,7 @@ function persistEntries(paths: readonly string[]) {
       const port = catalogPort();
       if (port.supportsNativeQuery?.() && port.upsertEntries) {
         try {
-          await port.upsertEntries(entries, catalog.updatedAt || Date.now());
+          await port.upsertEntries(entries, catalog.updatedAt || Date.now(), catalog.agentRevision ?? 0);
           set({ persistedCatalog: catalog });
           return;
         } catch {
@@ -162,7 +174,7 @@ function persistEntries(paths: readonly string[]) {
       await port.save(catalog);
       set({ persistedCatalog: catalog });
     })
-    .catch((e: unknown) => set({ error: `Could not save the catalog: ${String(e)}` }));
+    .catch((e: unknown) => saveError(catalog, e));
   return saveQueue;
 }
 
@@ -174,7 +186,7 @@ function persistDeletedEntries(paths: readonly string[]) {
       const port = catalogPort();
       if (port.supportsNativeQuery?.() && port.deleteEntries) {
         try {
-          await port.deleteEntries(paths, catalog.updatedAt || Date.now());
+          await port.deleteEntries(paths, catalog.updatedAt || Date.now(), catalog.agentRevision ?? 0);
           set({ persistedCatalog: catalog });
           return;
         } catch {
@@ -184,7 +196,7 @@ function persistDeletedEntries(paths: readonly string[]) {
       await port.save(catalog);
       set({ persistedCatalog: catalog });
     })
-    .catch((e: unknown) => set({ error: `Could not save the catalog: ${String(e)}` }));
+    .catch((e: unknown) => saveError(catalog, e));
   return saveQueue;
 }
 
@@ -382,6 +394,27 @@ function bootLibraryFilters(catalog: Catalog): LibraryFilters {
 
 let bootTask: Promise<void> | null = null;
 
+let refreshing = false;
+let editingProject = false;
+export function holdProjectForm(open: boolean) { editingProject = open; }
+
+/** Never replace an in-flight import, unsaved form or queued local change. */
+export async function refreshAgentProjects() {
+  const { catalog } = store();
+  const clean = () => store().ready && !store().busy && !editingProject &&
+    store().catalog === catalog && store().persistedCatalog === catalog;
+  const port = catalogPort();
+  if (refreshing || !port.agentRevision || !clean()) return;
+  refreshing = true;
+  try {
+    const revision = await port.agentRevision();
+    if (revision > (catalog.agentRevision ?? 0) && clean()) {
+      const next = await port.load();
+      if (next.agentRevision === revision && clean()) set({ catalog: next, persistedCatalog: next, browseResult: null });
+    }
+  } finally { refreshing = false; }
+}
+
 /** The grid loads cached thumbnails once their cards enter its virtual window. */
 export function bootLibrary(): Promise<void> {
   bootTask ??= catalogPort().load().then((catalog) => {
@@ -421,18 +454,27 @@ export async function saveProject(name: string, brief: string, plan: { id?: stri
   const project = { ...existing?.project, brief: brief.trim(), shots, outputs: existing?.project?.outputs ?? [] };
   await saveProjects({ ...catalog, collections: catalog.collections.map((c) => c.id === collection.id
     ? { ...c, name: name.trim(), project } : c) });
-  return collection.id;
+  return store().persistedCatalog?.collections.find((c) => c.id === collection.id)?.project === project ? collection.id : null;
 }
 
 export function assignProjectPhotos(target: ProjectTarget, paths = store().selection) {
   return saveProjects(linkShot(store().catalog, target, paths));
 }
 
-export async function savePostDrafts(id: string, drafts: PostDrafts) {
+export function savePostDrafts(id: string, drafts: PostDrafts) {
+  return updatePost(id, (project) => ({ ...project, drafts: readDrafts(drafts, project.outputs) }));
+}
+
+export function savePublication(id: string, files: PostDraft['media'], channel: Channel, published: boolean) {
+  return updatePost(id, (project) => markPublication(project, files, channel, published));
+}
+
+async function updatePost(id: string, change: (current: CreativeProject) => CreativeProject | null) {
   const catalog = store().catalog;
   const current = catalog.collections.find((c) => c.id === id);
   if (!current?.project) return false;
-  const project = { ...current.project, drafts: readDrafts(drafts, current.project.outputs) };
+  const project = change(current.project);
+  if (!project) return false;
   await saveProjects({ ...catalog, collections: catalog.collections.map((c) => c.id === id ? { ...c, project } : c) });
   return store().persistedCatalog?.collections.find((c) => c.id === id)?.project === project;
 }

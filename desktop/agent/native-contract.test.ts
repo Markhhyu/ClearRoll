@@ -10,7 +10,7 @@ import { newSidecar } from '../src/shared/sidecar';
 import { LOCAL_MASK_KINDS } from '../src/shared/params.generated';
 import { DODGE_BURN_EV_RANGE, DODGE_BURN_MAX_LAYERS, LOCAL_GRADE_RANGE, LOCAL_MAX_LAYERS, LOCAL_OPTION_RANGE } from '../src/shared/localAdjust';
 import { document, fields } from './schema';
-import { editPrompt, instructions, tools } from './tools';
+import { editPrompt, instructions, photoTools } from './tools';
 
 describe('native agent contract', () => {
   it('matches the existing CLI and MCP contract', () => {
@@ -18,7 +18,7 @@ describe('native agent contract', () => {
     const catalog = new URL('../../assets/FilmStocks/StockCatalog.json', import.meta.url);
     const { stocks } = JSON.parse(readFileSync(catalog, 'utf8')) as { stocks: Stock[] };
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
-      tools,
+      tools: photoTools,
       prompt: editPrompt,
       instructions,
       fields: fields(EMPTY_CATALOG),

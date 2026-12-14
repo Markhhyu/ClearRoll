@@ -14,7 +14,8 @@ from smoke import Lines, png
 
 TOOLS = {"schema": "get_schema", "stocks": "list_stocks", "recipes": "list_recipes"}
 MIGRATED = {*TOOLS.values(), "describe_image", "get_edit", "preview_image", "analyze_image", "compare_preview",
-            "edit_image", "reset_edit", "process_image", "measure_latitude", "place_scene", "export_image"}
+            "edit_image", "reset_edit", "process_image", "measure_latitude", "place_scene", "export_image",
+            *(t["name"] for t in json.loads(Path(__file__).with_name("project-tools.json").read_text(encoding="utf8")))}
 
 
 def save_json(path, value):

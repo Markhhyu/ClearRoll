@@ -67,6 +67,7 @@ pub(super) fn call(root: &Path, name: &str) -> Result<Value, Failure> {
         "version": 2,
         "sections": ["params", "adjustments", "geometry", "decode", "noFilm", "border"],
         "fields": fields,
+        "creativeTools": *super::creative::TOOLS,
     }))
 }
 

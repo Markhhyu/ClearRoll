@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addImportedFiles, decodeCatalog, emptyCatalog, encodeCatalog, removeEntries, renameEntry, setCollectionMembership } from './catalog';
-import { linkShot, recordOutputs, type FinishedPhoto } from './creativeProject';
+import { linkShot, markPublication, recordOutputs, type FinishedPhoto } from './creativeProject';
 
 const source = 'd:/a.arw';
 const output: FinishedPhoto = { path: 'D:/A-2.jpg', source, exportedAt: 10, width: 1200, height: 800,
@@ -49,4 +49,22 @@ describe('creative project catalog links', () => {
     expect(restored.collections[0]!.project!.outputs).toEqual([output]);
     expect(recordOutputs(catalog, [])).toBe(catalog);
   });
+});
+
+it('keeps publication by platform and version across reloads, independently of editable drafts', () => {
+  const catalog = recordOutputs(fixture(), [output, { ...output, source: 'd:/b.arw' }]);
+  const first = catalog.collections[0]!;
+  const red = markPublication(first.project!, [output], 'rednote', true)!;
+  const both = markPublication(red, [output], 'douyin', true)!;
+  expect(markPublication(red, [output, { ...output, path: 'other' }], 'douyin', true)).toBeNull();
+  expect(markPublication(red, [{ ...output, exportedAt: 9 }], 'douyin', true)).toBeNull();
+  expect(markPublication(both, [output], 'douyin', true)).toEqual(both);
+  first.project = both;
+  const restored = decodeCatalog(encodeCatalog(catalog)).collections[0]!.project!;
+  expect(restored.outputs.map((o) => o.publishedOn)).toEqual([['rednote', 'douyin'], ['rednote', 'douyin']]);
+  const single = markPublication(restored, [output], 'rednote', false)!;
+  expect(single.outputs[0]!.publishedOn).toEqual(['douyin']);
+  expect(markPublication(single, [output], 'douyin', false)!.outputs[0]!.publishedOn).toBeUndefined();
+  const replaced = recordOutputs(catalog, [{ ...output, exportedAt: 11 }]);
+  expect(replaced.collections[0]!.project!.outputs[0]!.publishedOn).toBeUndefined();
 });

@@ -138,6 +138,83 @@ def check_pinned_profiles(data, resources, sidecar, root, image, cli, tool, good
     finally:
         sidecar.write_bytes(original)
 
+def check_projects(root, cli, good, tool):
+    import base64
+    source = root/'创作项目.png'
+    png(source)
+    path = str(source)
+    digest = hashlib.sha256(source.read_bytes()).digest()
+    plan = {'name': 'After class', 'brief': 'Window light', 'shots': [{'title': 'Last row'}, {'title': 'Steps'}]}
+    created = cli('project-save', '--json', json.dumps(plan))
+    project = {'projectId': created['projectId']}
+    assert cli('projects')['items'][0]['projectId'] == project['projectId']
+    def token(result):
+        return {**project, 'revision': result['revision']}
+    link = {**token(created), 'shotId': created['shots'][0]['id'], 'paths': [source.as_posix()]}
+    assert tool('link_project', {**link, 'paths': [path, str(root/'absent.ARW')]})['isError']
+    assert good('get_project', project)['sources'] == 0
+    linked = good('link_project', link)
+    assert linked['sources'] == 1 and tool('link_project', link)['isError']
+    assert tool('save_project', {**plan, **token(linked)})['isError']
+    rated = good('review_project', {**token(linked), 'items': [{'path': path, 'rating': 4, 'flag': 'pick'}]})
+    row = cli('project-media', '--json', json.dumps({**project, 'kind': 'sources'}))['items'][0]
+    assert row['path'] == path and row['rating'] == 4 and row['flag'] == 'pick'
+    preview = {**token(rated), 'kind': 'sources', 'paths': [path], 'edge': 128}
+    sheet = cli('project-preview', '--json', json.dumps(preview))
+    assert base64.b64decode(sheet['contactSheet']).startswith(b'\x89PNG')
+    assert tool('preview_project', {**preview, 'kind': 'outputs'})['isError']
+    versions = cli('versions', '--json', json.dumps({'photo': path}))
+    def version(action, previous, **opts):
+        return good('save_photo_version', {'photo': path, 'revision': previous['revision'], 'action': action, **opts})
+    copy = version('copy', versions, name='B')
+    assert tool('save_photo_version', {'photo': path, 'action': 'copy', 'name': 'stale', 'revision': versions['revision']})['isError']
+    saved = version('snapshot', copy, name='before')
+    assert copy['activeVariantId'] != 'original' and len(saved['variants']) == 2
+    good('edit_image', {'path': path, 'patch': {'adjustments': {'exposure': .3}}, 'preview': False})
+    assert good('get_edit', {'path': path})['adjustments']['exposure'] == .3
+    exported = good('export_image', {'path': path, 'folder': str(root/'project export')})
+    assert 'projectWarning' not in exported, exported
+    listing = good('project_media', {**project, 'kind': 'outputs'})
+    output = listing['items'][0]
+    assert output['path'] == exported['files'][0] and output['grade']['id'] == copy['activeVariantId'], output
+    selected = version('select', good('photo_versions', {'photo': path}), id='original')
+    assert good('get_edit', {'path': path})['adjustments']['exposure'] == 0
+    version('restore', selected, id=saved['snapshots'][0]['id'])
+    assert good('get_edit', {'path': path})['adjustments']['exposure'] == 0
+    second = cli('export', path, '--to', str(root/'project second'))['files'][0]
+    listing = good('project_media', {**project, 'kind': 'outputs'})
+    assert listing['items'][0]['path'] == second and listing['total'] == 2
+    refs = [{'path': o['path'], 'exportedAt': o['exportedAt']} for o in reversed(listing['items'])]
+    sheet = tool('preview_project', {**token(listing), 'kind': 'outputs', 'paths': [f['path'] for f in refs], 'edge': 128})
+    assert not sheet['isError'] and sheet['content'][1]['mimeType'] == 'image/png', sheet
+    assert struct.unpack('>II', base64.b64decode(sheet['content'][1]['data'])[16:24]) == (256, 128)
+    draft = {'title': 'Window', 'body': 'hello', 'media': refs, 'music': 'BGM 106 bpm'}
+    current = token(listing)
+    for channel in ['rednote', 'douyin', 'instagram', 'zhihu', 'wechat']:
+        args = {**current, 'channel': channel, 'draft': draft}
+        current = token(good('save_post_draft', args))
+        assert tool('save_post_draft', args)['isError']
+    for invalid in [{'publish': True}, {'media': [refs[0], refs[0]]}, {'media': [dict(refs[0], exportedAt=0)]}]:
+        assert tool('save_post_draft', {**args, **current, 'draft': invalid})['isError']
+    result = cli('project', '--json', json.dumps(project))
+    def statuses():
+        return {f['path']: set(f['publishedOn']) for f in good('project_media', {**project, 'kind': 'outputs'})['items']}
+    assert not any(statuses().values())
+    mark = {**current, 'channel': 'rednote', 'status': 'published', 'media': refs}
+    for bad in [[], [refs[0], refs[0]], [refs[0], dict(refs[1], exportedAt=0)]]:
+        assert tool('set_publication_status', {**mark, 'media': bad})['isError']
+    current = token(good('set_publication_status', mark))
+    assert tool('set_publication_status', mark)['isError']
+    current = token(cli('post-status', '--json', json.dumps({**mark, **current, 'channel': 'douyin', 'media': refs[:1]})))
+    assert statuses() == {refs[0]['path']: {'douyin', 'rednote'}, second: {'rednote'}}
+    good('set_publication_status', {**mark, **current, 'status': 'unpublished'})
+    assert statuses() == {refs[0]['path']: {'douyin'}, second: set()}
+    assert cli('project', '--json', json.dumps(project))['drafts'] == result['drafts']
+    assert len(result['drafts']) == 5 and result['drafts']['douyin']['media'] == refs
+    assert result['drafts']['douyin']['music'] == 'BGM 106 bpm'
+    assert hashlib.sha256(source.read_bytes()).digest() == digest
+    print('Creative project: CLI/MCP, versions, two real exports, previews and five local channels PASS')
+
 def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,launcher=None):
     with tempfile.TemporaryDirectory(prefix='clearroll-agent-smoke-') as temp:
         root=Path(temp);image=root/'源图.png';png(image);digest=hashlib.sha256(image.read_bytes()).hexdigest()
@@ -168,7 +245,7 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
             m=Lines(cmd+(['--mcp'] if launcher else ['mcp']),env,log)
             try:
                 assert m.send('initialize',{'protocolVersion':'2025-06-18'},True)['result']['capabilities']['tools']=={}
-                assert len(m.send('tools/list',rpc=True)['result']['tools'])==14
+                assert len(m.send('tools/list',rpc=True)['result']['tools'])==25
                 def tool(name,args=None):return m.send('tools/call',{'name':name,'arguments':args or {}},True)['result']
                 def good(name,args=None):
                     r=tool(name,args);assert not r['isError'],r;return json.loads(r['content'][0]['text'])
@@ -287,7 +364,9 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                 good('reset_edit',{'path':str(image),'preview':False})
                 reset=good('get_edit',{'path':str(image)})
                 assert reset['adjustments']['exposure']==0 and reset['decode']==old['decode']
+                check_projects(root, cli, good, tool)
                 access.write_text('{"enabled":false}');assert tool('get_edit',{'path':str(image)})['isError']
+                assert tool('list_projects')['isError']
             finally:
                 m.stop()
         assert hashlib.sha256(image.read_bytes()).hexdigest()==digest

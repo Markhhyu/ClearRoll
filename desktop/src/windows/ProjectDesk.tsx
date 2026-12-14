@@ -7,9 +7,10 @@ import { t } from '../i18n';
 import { baseName, platform } from '../platform';
 import { catalogPort } from '../ports/catalog';
 import { assignProjectPhotos, deleteCollectionById, openSelection, removeSelectionFromCollection,
-  saveProject, setFilters, useLibrary } from '../state/library';
+  holdProjectForm, saveProject, setFilters, useLibrary } from '../state/library';
 import { selectPhotoVariant, sessionStore, useSession } from '../state/session';
-import { PostDesk } from './PostDesk';
+import { CHANNELS, availableMedia } from '@shared/publication';
+import { PostDesk, publicationLabel } from './PostDesk';
 import './projectDesk.css';
 
 export function ProjectPicker({ target, onChange, disabled }: {
@@ -64,7 +65,8 @@ function Plan({ existing, onSaved }: { existing?: ProjectCollection; onSaved: (i
   </form>;
 }
 
-function Versions({ path, collection, open }: { path: string; collection: ProjectCollection; open: (id?: string) => void }) {
+function Versions({ path, outputs, collection, open }: {
+  path: string; outputs: ProjectCollection['project']['outputs']; collection: ProjectCollection; open: (id?: string) => void }) {
   const active = useSession((s) => s.selection === path ? s.sidecar : null);
   const stocks = useSession((s) => s.catalog);
   const thumb = useLibrary((s) => s.thumbs[path]);
@@ -85,7 +87,6 @@ function Versions({ path, collection, open }: { path: string; collection: Projec
   const doc = sidecar?.document;
   const current = doc?.activeVariantId ?? ORIGINAL_VARIANT_ID;
   const variants = doc?.variants ?? (sidecar ? [{ id: current, name: '', recipe: sidecar }] : []);
-  const outputs = collection.project.outputs.filter((o) => o.source === path.toLowerCase());
   const stock = (key?: string | null) => key ? stocks.stock(key)?.name ?? key : '';
   return <section className="project-versions">
     {(thumb || preview) && <img src={thumb || preview} alt="" />}
@@ -112,6 +113,7 @@ function Versions({ path, collection, open }: { path: string; collection: Projec
         } catch { setMissing(true); }
       }}>
       {baseName(o.path)} ↗
+      <small data-testid="project-publication">{publicationLabel(o.publishedOn)}</small>
       <small>{[o.grade.name || t('photoVersions.original'), stock(o.grade.film), stock(o.grade.paper)].filter(Boolean).join(' · ')}</small>
       <small>{o.width} × {o.height} · {new Date(o.exportedAt).toLocaleString()}</small>
     </button>)}
@@ -131,11 +133,22 @@ function Board({ collection, onClose }: { collection: ProjectCollection; onClose
   const lookup = useMemo(() => new Map(entries.map((e) => [e.path.toLowerCase(), e])), [entries]);
   const [selected, pick] = useState(selection.at(-1)?.toLowerCase());
   const [search, find] = useState('');
+  const [filter, setFilter] = useState('');
+  const files = availableMedia(project.outputs);
+  useEffect(() => { if (!files.length) setFilter(''); }, [files.length]);
+  const published = files.filter((o) => o.publishedOn?.length).length;
+  const shown = project.outputs.filter((o) => {
+    if (!filter) return true;
+    if (filter === 'published') return o.publishedOn?.length;
+    if (filter === 'unpublished') return !o.publishedOn?.length;
+    return o.publishedOn?.some((ch) => ch === filter);
+  });
+  const filtered = new Set(shown.map((o) => o.source));
   const q = search.trim().toLowerCase();
   const counts = new Map<string, number>();
-  for (const output of project.outputs) counts.set(output.source, (counts.get(output.source) ?? 0) + 1);
-  const match = new Set(project.outputs.filter((o) => q && o.path.toLowerCase().includes(q)).map((o) => o.source));
-  const shots = project.shots.map((s) => ({ ...s, paths: s.paths.filter((p) => lookup.has(p) && (!q || p.includes(q) || match.has(p))) }));
+  for (const output of shown) counts.set(output.source, (counts.get(output.source) ?? 0) + 1);
+  const match = new Set(shown.filter((o) => q && o.path.toLowerCase().includes(q)).map((o) => o.source));
+  const shots = project.shots.map((s) => ({ ...s, paths: s.paths.filter((p) => lookup.has(p) && (!filter || filtered.has(p)) && (!q || p.includes(q) || match.has(p))) }));
   const visible = shots.flatMap((s) => s.paths);
   const key = selected && visible.includes(selected) ? selected : visible[0];
   const path = key && lookup.get(key)?.path;
@@ -151,15 +164,25 @@ function Board({ collection, onClose }: { collection: ProjectCollection; onClose
   };
   return <div className="project-board">
     <section>
-      <h3>{t('project.originals')} · {collection.paths.length} · {t('project.outputs')} · {new Set(project.outputs.map((o) => o.path)).size}</h3>
+      <h3>{t('project.originals')} · {collection.paths.length} · {t('project.outputs')} · {files.length}</h3>
+      {!!files.length && <div className="project-line">
+        <strong>{t('post.published')} {published} · {t('post.unpublished')} {files.length - published}</strong>
+        <select data-testid="project-publication-filter" aria-label={t('post.status')} value={filter}
+          onChange={(e) => setFilter(e.target.value)}>
+          <option value="">{t('post.all')}</option>
+          <option value="published">{t('post.published')}</option>
+          <option value="unpublished">{t('post.unpublished')}</option>
+          {CHANNELS.map((ch) => <option key={ch} value={ch}>{t(`post.${ch}`)}</option>)}
+        </select>
+      </div>}
       {project.brief && <p>{project.brief}</p>}
       <div className="project-line">
         <input type="search" placeholder={t('project.find')} aria-label={t('project.find')} value={search} onChange={(e) => find(e.target.value)} />
         <button className="library-btn" disabled={!collection.paths.length} onClick={browse}>{t('project.browse')}</button>
       </div>
       {!collection.paths.length && <p>{t('project.hint')}</p>}
-      {q && !visible.length && <p>{t('project.noMatch')}</p>}
-      {shots.map((shot, index) => q && !shot.paths.length ? null : <article key={shot.id}>
+      {(q || filter) && !visible.length && <p>{t('project.noMatch')}</p>}
+      {shots.map((shot, index) => (q || filter) && !shot.paths.length ? null : <article key={shot.id}>
         <div className="project-line">
           <strong>{index + 1} · {shot.title}</strong>
           <button className="library-btn" disabled={!selection.length} data-testid="project-link" onClick={async () => {
@@ -168,6 +191,7 @@ function Board({ collection, onClose }: { collection: ProjectCollection; onClose
               && !await platform().confirm(t('project.shot'), t('project.move'))) return;
             await assignProjectPhotos({ projectId: id, shotId: shot.id }, selection);
             find('');
+            setFilter('');
             pick(selection.at(-1)?.toLowerCase());
           }}>{t('project.link', { count: selection.length })}</button>
         </div>
@@ -178,7 +202,7 @@ function Board({ collection, onClose }: { collection: ProjectCollection; onClose
         </button>)}
       </article>)}
     </section>
-    {path && <Versions key={path} path={path} collection={collection} open={open} />}
+    {path && <Versions key={path} path={path} collection={collection} outputs={shown.filter((o) => o.source === key)} open={open} />}
   </div>;
 }
 
@@ -198,6 +222,10 @@ export function ProjectDesk({ initial, onClose }: { initial: string; onClose: ()
     if (close) onClose();
   };
   const c = projects.find((item) => item.id === id);
+  useEffect(() => {
+    holdProjectForm(editing || !c || dirty);
+    return () => holdProjectForm(false);
+  }, [editing, c, dirty]);
   const choose = (next?: string) => { setId(next); edit(false); };
   return <Dialog.Root open onOpenChange={(value) => { if (!value) void leavePosts(true); }}>
     <Dialog.Portal>
@@ -223,7 +251,7 @@ export function ProjectDesk({ initial, onClose }: { initial: string; onClose: ()
           <Dialog.Close className="library-btn" data-testid="project-close">{t('project.close')}</Dialog.Close>
         </header>
         {error && <span role="alert">{error}</span>}
-        {c && posting ? <PostDesk collection={c} onDirty={setDirty} />
+        {c && posting ? <PostDesk key={c.id} collection={c} dirty={dirty} onDirty={setDirty} />
           : c && !editing ? <Board key={c.id} collection={c} onClose={onClose} />
           : <Plan key={id ?? ''} existing={c} onSaved={choose} />}
       </Dialog.Content>

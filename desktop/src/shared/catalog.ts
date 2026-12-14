@@ -86,6 +86,7 @@ export interface Catalog {
   lastView: LibraryView;
   lastSelection: string | null;
   updatedAt: number;
+  agentRevision?: number;
 }
 
 export function emptyCatalog(): Catalog {
@@ -243,6 +244,7 @@ export function decodeCatalog(value: unknown, now = Date.now()): Catalog {
     lastView: o.lastView === 'editor' ? 'editor' : 'library',
     lastSelection: typeof o.lastSelection === 'string' ? o.lastSelection : null,
     updatedAt: num(o.updatedAt, now),
+    ...(o.agentRevision ? { agentRevision: num(o.agentRevision, 0) } : {}),
   };
 }
 
@@ -257,6 +259,7 @@ export function encodeCatalog(catalog: Catalog): unknown {
     lastView: catalog.lastView,
     lastSelection: catalog.lastSelection,
     updatedAt: Date.now(),
+    ...(catalog.agentRevision && { agentRevision: catalog.agentRevision }),
   };
 }
 

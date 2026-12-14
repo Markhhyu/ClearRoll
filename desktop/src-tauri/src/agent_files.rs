@@ -57,6 +57,7 @@ pub fn agent_rendering_set(app: AppHandle, preferences: RenderPreferences) -> Re
 }
 
 pub fn data_dir() -> Result<PathBuf, String> {
+    if let Some(root) = crate::test_data_root() { return Ok(root.join("data")); }
     #[cfg(windows)] let root = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(not(windows))] let root = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
     root.map(|p| p.join("app.clearroll.desktop")).ok_or_else(|| "Application data directory is unavailable".into())
@@ -201,6 +202,8 @@ pub fn serve() -> i32 {
             if method=="begin" {if lease.is_some(){return Err("A workspace lease is already held".into())} lease=Some(acquire(&root)?);return Ok(json!({}))}
             if lease.is_none(){return Err("A workspace operation lease is required".into())}
             match method {
+                "creative" => crate::agent::creative_call(&root,p),
+                "track_export" => crate::agent::track_export(&root,p),
                 "rendering" => serde_json::to_value(rendering_preferences(&root)?).map_err(|e|e.to_string()),
                 "profile_stocks" => Ok(json!(packs::active_profile_stocks(&root.join("Packs"))?)),
                 "profile_roots" => {

@@ -70,10 +70,10 @@ from stdin; `get`, `reset`, `preview -o` and `recipes` are also available.
 Explicit preview destinations are never overwritten. Export collision handling
 follows the saved recipe, and the original photograph is always protected.
 
-`mcp` serves newline JSON-RPC 2.0 over stdio with the pinned Mac tool names,
+`mcp` serves newline JSON-RPC 2.0 over stdio with
 `tools/list`, `tools/call`, `prompts/list` and the `edit_photo` prompt. It handles
 one call at a time and retains only one engine session. Returned previews are
-small JPEGs; full exports stay in the backend. A tool error is `isError: true`.
+small JPEGs or project PNG contact sheets. Full exports stay in the backend. A tool error is `isError: true`.
 Temporary MCP previews are removed after their image payload is read.
 
 Sidecar reads and writes run through the app executable's narrow file service,
@@ -110,7 +110,7 @@ reference. A LUT reference alone does not enable a look. Reset clears the pins.
 
 ## Build and validation
 
-The Rust binaries expose all 14 tools. Run `clearroll-cli --mcp` for MCP over
+The Rust binaries expose all 25 tools. Run `clearroll-cli --mcp` for MCP over
 stdio (`mcp` still works). The desktop binary also accepts `--mcp` when launched
 by an MCP client with stdio pipes. On upgrade, opening ClearRoll refreshes a
 managed shell wrapper that points into the same installation. Replace any
@@ -121,9 +121,10 @@ Build the Node reference with `npm run build:agent` and run
 contracts, sidecars, and rendered files in isolated app data. The LUT checks
 use two synthetic packs with the native client and a LUT-capable host. Regenerate
 `agent/native-contract.json` with `node scripts/gen-native-agent-contract.mjs`
-after changing tool descriptors, edit fields or built-in export choices.
+after changing photo tool descriptors, edit fields or built-in export choices.
+Both runtimes read the project descriptors directly from `agent/project-tools.json`.
 Run the same command with `--check` to verify the snapshot without rewriting it.
-Desktop CI checks the snapshot and runs the 14-tool parity suite against
+Desktop CI checks the snapshot and runs the CLI/MCP parity suite against
 the Linux release binary on lavapipe with a generated Bayer DNG. For local
 camera validation, pass a RAW to `--raw`. The suite works on a temporary copy
 and compares white balance edits, JPEG output and the restored baseline.
@@ -148,8 +149,67 @@ protection, output formats, and process-death lock recovery.
 
 ## Desktop creative projects
 
-The desktop library owns the project catalog. The standalone engine CLI and
-MCP do not open the desktop SQLite database. In the desktop test bridge,
+Enable Settings → Agents. The CLI and MCP share the desktop catalogue, sidecars
+and workspace lock. They work with ClearRoll open or closed. Open the desktop
+once first if upgrading a legacy JSON library. Use a matching build of the GUI
+and CLI. Do not run an older editor against the same catalogue during writes.
+
+The commands below accept the MCP arguments as `--json @file.json`, inline JSON,
+or `--json -` on stdin. Run `schema` for `creativeTools` and all argument types.
+
+| Command | MCP tool | Result |
+| --- | --- | --- |
+| `projects` | `list_projects` | IDs, names and counts |
+| `project` | `get_project` | Brief, ordered shots, revision and channel drafts |
+| `project-save` | `save_project` | Create or revise a plan. Keep IDs of populated shots |
+| `project-link` | `link_project` | Import explicit photo paths or move members to a shot |
+| `project-media` | `project_media` | Page through `sources` or `outputs`, optionally by shot |
+| `project-preview` | `preview_project` | Ordered PNG contact sheet for 1–9 paths from that project |
+| `project-review` | `review_project` | Batch library rating (0–5) and flag (pick, reject, none) |
+| `versions` | `photo_versions` | Current photo revision, active variant and snapshots |
+| `version-save` | `save_photo_version` | `copy` or `snapshot` with a name, `select` or `restore` by ID |
+| `post-save` | `save_post_draft` | Patch a local channel draft. The first media item is the cover |
+| `post-status` | `set_publication_status` | Mark or undo a confirmed publication on one platform for exact project exports |
+
+### Example session
+
+Send the following arguments in order, substituting returned IDs and revisions.
+
+1. Call `save_project` with `{"name":"After class","brief":"Window light","shots":[{"title":"Back row"}]}`.
+2. Call `link_project` with `{"projectId":"P","revision":"R","shotId":"S","paths":["D:\\Photos\\A.ARW"]}`.
+   Supply absolute paths. Ratings and flags belong to the library and are visible in every project using the source.
+3. Read `project_media` with `{"projectId":"P","kind":"sources"}`. Use `nextOffset` as `offset` until null.
+   Pass selected paths in the desired order to `preview_project` with the same project ID, kind and current revision.
+   Cells run left to right, then down. MCP returns an image block, CLI returns base64 `contactSheet`.
+   Source thumbnails show camera previews. Use `preview_image` for the active edit and `outputs` for actual finished files.
+4. Read `photo_versions` with `{"photo":"D:\\Photos\\A.ARW"}`. To experiment independently, call
+   `save_photo_version` with `{"photo":"D:\\Photos\\A.ARW","revision":"V","action":"copy","name":"Warm"}`.
+   Edit the now active copy via `edit_image`. Check it with `compare_preview` or `preview_image`.
+   Restoring a snapshot replaces its variant's current settings. Save a snapshot first to keep the previous edit.
+5. On request, use `export_image` as usual. A successful write records the active grade and dimensions
+   in all linked projects. A skipped export adds nothing. If `projectWarning` is returned, the file was written
+   but tracking failed. Check the destination before retrying. Read `project_media` with `kind:"outputs"` again.
+6. Use exact path and timestamp pairs from that result. For example, pass
+   `{"projectId":"P","revision":"R2","channel":"douyin","draft":{"title":"After class","body":"One more take","music":"106 BPM, cut every four beats","media":[{"path":"D:\\Out\\A.jpg","exportedAt":1797200000000}]}}`.
+   Omitted fields and other channels are preserved. Supported channels are `rednote`, `douyin`, `wechat`, `instagram`, `zhihu`.
+   Music and timing are private notes, excluded from copied text. No social account access, music licensing check, upload or publication is performed.
+
+7. After the user confirms an external post, record it with `set_publication_status` and
+   `{"projectId":"P","revision":"R3","channel":"douyin","status":"published","media":[{"path":"D:\\Out\\A.jpg","exportedAt":1797200000000}]}`.
+   Read `project_media` for outputs. Each `publishedOn` lists recorded channels in this project.
+   An empty array means no publication recorded. Use `unpublished` to undo only that channel.
+   Changing drafts leaves these marks alone. Replacing an export starts a new, unmarked version.
+   These local records never create or delete posts on any platform.
+
+Read the latest revision before changing an existing project or photo. Project and photo tokens are separate.
+Re-read after conflicts or exports. Replacing a file at the same path removes its old draft references.
+The desktop refreshes clean library snapshots in the background. Finish or close open forms before agent edits.
+The agent tools return local paths and requested previews to the calling client. Only use a remote client
+when the user permits sharing those photos.
+
+### Verification
+
+In the desktop test bridge,
 use `createProject(name, brief, shots)` and `getProjects()` to get the stable
 project and shot IDs. Pass `{projectId, shotId}` as the third argument of
 `libraryImport`, or call `linkProject(target, paths)` for existing entries.
