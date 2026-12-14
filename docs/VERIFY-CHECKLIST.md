@@ -1,6 +1,6 @@
 # ClearRoll 验证清单与 CI / 环境对照（Verify Checklist）
 
-每次改动按涉及范围勾选对应验证项，并按 `AGENTS.md` 中的三段式（**做了什么 / 没做什么 / 维护者怎么自己核对**）汇报结果。
+按改动范围选择检查，交付时遵循 [AGENTS.md 第六节](../AGENTS.md)。简短任务说明结论和必要验证。高风险或未完成验收的任务列出实测结果、未覆盖项和复核方法。统一验证脚本保留三段式详细报告。
 
 ---
 
@@ -33,20 +33,36 @@
 检查 PR 状态时，必须核对**这次改动实际触发了哪些作业**，不要只看总状态是绿的：
 
 1. **Desktop (Linux, Windows)**（`.github/workflows/desktop.yml`）：目标分支为 `main` 或 `Windows_Linux` 时必跑 `Select jobs`。
-   - **仅改 `.md` 文档**：`frontend` 和 `safety_net` 均为 `false`，仅跑 `Select jobs`（1 通过、8 跳过），**未测试应用**。
+   - **仅改 `.md` 文档**：`frontend` 和 `safety_net` 均为 `false`，仅跑 `Select jobs`，**未测试应用**。生成测试清单也不等于执行用例。
    - **日常 PR 和分支推送**均跳过 Windows、Linux 安装包和仅供打包的宿主归档。即使无法读取变更列表，也只扩大测试范围。
    - **引擎和原生检查**由 `.github/scripts/ci-changed-paths.sh` 的 `safety_net` 控制。涉及引擎、Tauri、导出等路径时，继续跑 Linux/lavapipe 引擎、Windows MinGW 交叉构建和 MSVC CTest。没有 Linux 安装包时，Linux 引擎作业用调试程序跑 CLI/MCP 对照。
    - **前端检查**由 `frontend` 控制。改动桌面代码时，跑 `Frontend checks` 和 `Rust library tests (Windows x64, MSVC)`。
    - **集中实测**时按[打包操作手册](RELEASE-RUNBOOK.md#集中打测试包)手动选择平台。检查对应的 `Package` 作业和产物。推送 `v*` 标签仍自动构建两端安装包。
-2. **Windows build**：仅改动 `engine/**`、`CMakeLists.txt` 或该工作流时跑（MSYS2 MinGW 干净编译，`-SkipTests`，无 Vulkan 设备）。
-3. **Engine parity (public Python reference)**：在目标分支为 `main`（以及遗留的 `Windows_Linux`）且改动 `engine/**` 的 PR 上跑（Linux lavapipe，`--size 256`），另有每日 UTC 03:17 的 schedule 整图回归。
+2. **Repo Hygiene & Guardrails 和 CodeQL** 在以 main 为目标的普通 PR 上独立执行，包括文档 PR。
+3. **Windows build**：仅改动 `engine/**`、`CMakeLists.txt` 或该工作流时跑（MSYS2 MinGW 干净编译，`-SkipTests`，无 Vulkan 设备）。
+4. **C++ Sanitizers (ASan + UBSan)** 在目标为 main 且改动 `engine/**`、根 CMake 文件或该工作流的 PR 上执行。
+5. **Engine parity (public Python reference)**：在目标分支为 `main`（以及遗留的 `Windows_Linux`）且改动 `engine/**` 的 PR 上跑（Linux lavapipe，`--size 256`），另有每日 UTC 03:17 的 schedule 整图回归。
 
 ---
 
 ## 三、分模块验证步骤
 
 ### 1. 改动引擎或渲染（`engine/`）
-1. **本机编译与 CTest**：用 `AGENTS.md` 中的 `engine/build-windows.ps1` 编译并在 `build\windows` 跑 `ctest`，**汇报具体通过数**（如 `67/67`）。
+1. **本机编译与 CTest**。从仓库根目录启动 PowerShell，替换依赖根目录。当前会话直接调用脚本，避免跨 `pwsh -File` 传数组。并行测试使用当前工作树的独立构建目录。
+
+   ```powershell
+   $d = '<本机依赖根目录>'
+   $extra = @("-DSPEKTRALAB_CODECS_DIR=$d/export-codecs", "-DSPEKTRALAB_NASM=$d/export-codecs/nasm-2.16.03/nasm.exe")
+   & .\engine\build-windows.ps1 -HostBuild -Jobs 8 `
+     -VulkanIncludeDirectory "$d\Vulkan-Headers\include" `
+     -GlslangExecutable "$d\glslang-16.7.0\bin\glslang.exe" `
+     -LibRawSourceDirectory "$d\LibRaw-0.22.3" `
+     -InputCodecPrefix "$d\input-codecs\install" `
+     -LensPrefix "$d\lens-codecs\install" `
+     -ExtraConfigureArguments $extra
+   ```
+
+   脚本默认在 `build/windows` 构建并执行 CTest。检查 `build/windows/ctest.log`，汇报实际通过、失败和跳过数。需要单独复跑时使用 `ctest --test-dir build/windows --output-on-failure --no-tests=error`。零用例不能通过验收。
 2. **Parity（胶片成像未偏移）**：
    - **公开可跑**（无需私有上游 fork）：`engine/tests/parity_upstream.py`、`engine/tests/parity_product_stocks.py`、`engine/tests/calibration_sweep.py`（以及仅需引擎动态库 的 `engine/tests/bw_checks.py`）。
    - **需私有上游 Python 参考（`PYTHONPATH=<fork>/src`）**：`parity_render.py`、`parity_schema.py`、`parity_session.py`、`parity_grain.py`、`parity_lut.py`、`parity_setup.py`、`parity_exposure.py`。
@@ -65,35 +81,47 @@
    - 手工诊断：`SPEKTRAFILM_VULKAN_BATCH_BUDGET_PX`（固定批量，测试/A-B 用）、`SPEKTRAFILM_VULKAN_BATCH_START_PX`（非固定起始值）、`SPEKTRAFILM_VULKAN_SUBMIT_BUDGET_MS`（目标提交耗时，默认 1000 ms）。
 
 ### 2. 改动界面或桌面壳（`desktop/`）
-1. **静态检查与单元测试**：
+各段命令均从仓库根目录执行。先按 [AGENTS.md 第三节](../AGENTS.md)选择受影响的层。
+
+1. **静态检查与单元测试**。Rust 的 Clippy 和测试命令见手册第三节。浏览器测试清单随代码变化，`--list` 仅收集用例。
+
    ```powershell
-   cd desktop
-   npm run check
-   npm run build:agent
-   cd src-tauri
-   cargo test --locked
+   npm --prefix desktop run check
+   npm --prefix desktop run build:agent
+   npm --prefix desktop run test:e2e -- --list
+   npm --prefix desktop run test:e2e
    ```
-2. **自动化分套件端到端走查与 Agent 一键验证（`testBridge` v3 / `desktop/agent`）**：
+
+2. **自动化走查与统一验证**。以下示例按需设置变量。每次运行用独立的输出目录。
+
+   ```powershell
+   $outDir = Join-Path $env:TEMP ('clearroll-verify-' + [guid]::NewGuid())
+   $buildDir = Join-Path $PWD 'build/windows'
+   $hostDir = '<含 clearroll-host.exe 与 engine 子目录的隔离宿主目录>'
+   $appExe = '<启用测试桥的 ClearRoll.exe 完整路径>'
+   $engineDll = '<spektrafilm_engine.dll 完整路径>'
+   $resources = '<引擎资源目录>'
+   ```
+
    - 前端交互与参数套件（Mock Web 仅验证 UI / 状态流，不可替代真机渲染）：
      ```powershell
-     node desktop/scripts/live-verify.mjs --mock-web --suite smoke,film,geometry,masks,library,presets,creative,system,perf --out <out-dir>
-     python engine/tools/desktop_acceptance_audit.py <out-dir>\acceptance-measurements.json <out-dir>\acceptance-audit.json
+     node desktop/scripts/live-verify.mjs --mock-web --suite smoke,film,geometry,masks,library,presets,creative,system,perf --out $outDir
+     py -3 engine/tools/desktop_acceptance_audit.py "$outDir\acceptance-measurements.json" "$outDir\acceptance-audit.json"
      ```
-   - 统一 12 门禁验收入口与 1:1 胶片 A/B 对比审片包（`--mode full` 串起守卫、CTest、物理检查、桌面端检查、Agent 打包、Rust 测试、`realhost` 导出、`smoke.py`、旧目录迁移、Playwright 75 项 E2E、Mock CDP 与真机全套）：
+   - 统一编排和 1:1 胶片 A/B 审片。快速模式选择部分物理脚本。完整模式请求全部检查，缺依赖仍可能跳过。以 `verify-report.json` 的逐项结果为准。原生 `--suite all` 运行 `ALL_SUITES` 列出的套件，其他专项另选。
      ```powershell
-     node scripts/agent-verify.mjs --mode full --build-dir <engine-build-dir> --host-dir <host-dir> --live-exe <clearroll.exe> --out <out-dir>
-     python engine/tools/film_ab_review.py --library <spektrafilm_engine.dll> --resources <resources> --out <out-dir>
+     node scripts/agent-verify.mjs --mode full --build-dir $buildDir --host-dir $hostDir --live-exe $appExe --out $outDir
+     py -3 engine/tools/film_ab_review.py --library $engineDll --resources $resources --out $outDir
      ```
    - WP-3C 局部清晰度验证见 `desktop/agent/smoke.py` 的 `check_local_grade`。PV2 仅改蒙版清晰度时，对比图的像素校验值应变化，CLI 保存后 MCP 重读数值一致，重新分析应与对比图一致。预览、分析和导出统一发送 `localAdjustments`。
    - `adjustments.local` 和 `adjustments.dodgeBurn` 都支持最多 4 个并集、交集或差集子形状。用 `agent/schema.test.ts` 和 Rust 的 `both_layer_types_accept_composite_masks_and_reject_malformed_shapes` 检查精细画笔、主体修补、局部亮度和颜色范围，以及错误笔画、嵌套组件和串用两类调色字段的拒绝行为。
    - Headless Agent CLI / MCP 现已与 `FilmParams`（含 `noFilm`、`border`、`adjustments.local` 等）同步，并提供只读 `analyze` / `analyze_image` 与非破坏 `compare` / `compare_preview` 工具用于前后对比。
 3. **真机端到端走查（不可只用 `CLEARROLL_MOCK_HOST=1` / `SPEKTRALAB_MOCK_HOST=1`）**：
    ```powershell
-   $env:CLEARROLL_HOST_DIR = '<含 clearroll-host.exe 与 engine 子目录的目录>'
-   cd desktop
-   npm run dev
+   $env:CLEARROLL_HOST_DIR = $hostDir
+   npm --prefix desktop run dev
    ```
-   窗口标题应为 `ClearRoll`。完整走通并截图放进汇报：**图库导入 RAW（出现缩略图）→ 进编辑改片种/曝光（画面随滑块实时变化）→ 导出得到文件 → 回到图库仍能正常选中该照片**（真机也可配合 `live-verify.mjs --suite all --audit-commit` 收集真实主机渲染的 `acceptance-measurements.json`）。
+   窗口标题应为 `ClearRoll`。在隔离环境用授权样片的副本走通以下流程，记录验证结果。需要提供截图时应保护样片隐私。**图库导入 RAW（出现缩略图）→ 进编辑改片种/曝光（画面随滑块实时变化）→ 导出得到文件 → 回到图库仍能正常选中该照片**（真机也可配合 `live-verify.mjs --suite all --audit-commit` 收集真实主机渲染的 `acceptance-measurements.json`）。
 
 #### 图库 EXIF 索引
 

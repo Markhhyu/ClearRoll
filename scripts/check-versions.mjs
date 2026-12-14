@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Verifies that all six ClearRoll version declarations stay in lockstep.
+// Verifies that all ClearRoll version declarations stay in lockstep.
 // Usage: node scripts/check-versions.mjs [--root <dir>]
 
 import { readFileSync } from 'node:fs';
