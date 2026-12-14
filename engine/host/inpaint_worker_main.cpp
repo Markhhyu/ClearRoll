@@ -547,7 +547,7 @@ bool run_smart_inpaint(const fs::path& worker_dir,
                        const float* rgb_in,
                        const uint8_t* mask,
                        std::vector<float>& out,
-                       std::string& backend,
+                       spk::Json& reply,
                        std::string& error) {
     spkhost::SdInpaintRequest request{};
     const std::string model_utf8 = params.at("model_path").as_string();
@@ -599,14 +599,17 @@ bool run_smart_inpaint(const fs::path& worker_dir,
     switch (result) {
         case spkhost::SdInpaintResult::failed:
             return false;
+        case spkhost::SdInpaintResult::complete_release_worker:
+            reply.set("release_worker", spk::Json(true));
+            [[fallthrough]];
         case spkhost::SdInpaintResult::complete:
             out = resize_u8_to_float(generated.data(), request.width, request.height, w, h);
-            backend = "sd-worker:ggml-vulkan";
+            reply.set("backend_used", spk::Json(std::string("sd-worker:ggml-vulkan")));
             break;
         case spkhost::SdInpaintResult::unavailable:
             if (!run_sd_cli_driver(worker_dir, params.at("cli_path").as_string(), request, w, h, out, error))
                 return false;
-            backend = "sd-worker:sd-cli";
+            reply.set("backend_used", spk::Json(std::string("sd-worker:sd-cli")));
             break;
     }
 
@@ -700,7 +703,7 @@ int main(int argc, char** argv) {
 
             std::vector<float> out_rgb;
             std::string error;
-            std::string backend_used;
+            spk::Json res = spk::Json::object();
             bool ok = false;
             if (test_driver) {
                 const std::string prompt = params.at("prompt").as_string();
@@ -711,16 +714,15 @@ int main(int argc, char** argv) {
                 }
                 const uint32_t seed = uint32_t(std::max(0.0, params.at("seed").as_double(1)));
                 ok = run_test_driver(w, h, seed, rgb_in.data(), mask, out_rgb);
-                backend_used = "sd-worker:test";
+                res.set("backend_used", spk::Json(std::string("sd-worker:test")));
+                if (prompt == "__test_release_worker") res.set("release_worker", spk::Json(true));
             } else {
-                ok = run_smart_inpaint(worker_dir, params, w, h, rgb_in.data(), mask, out_rgb, backend_used, error);
+                ok = run_smart_inpaint(worker_dir, params, w, h, rgb_in.data(), mask, out_rgb, res, error);
             }
             if (!ok) {
                 respond_error(id, "worker_error", error.empty() ? "smart inpaint failed" : error);
                 continue;
             }
-            spk::Json res = spk::Json::object();
-            res.set("backend_used", spk::Json(backend_used));
             respond_ok(id, std::move(res), out_rgb.data(), rgb_bytes);
         } else {
             respond_error(id, "unsupported", "unknown worker method: " + method);

@@ -78,6 +78,11 @@ def run(worker, model, cli=None, *, large=False):
         expected = "sd-worker:sd-cli" if cli else "sd-worker:ggml-vulkan"
         assert header["result"]["backend_used"] == expected, (header, stderr[-6000:])
         assert any(h.get("event") == "progress" for h, _ in replies)
+        # Bypass the host on purpose. The worker must send complete frames and
+        # await shutdown, even when it recommends retiring the Vulkan process.
+        direct = "smart Vulkan convolution=direct" in stderr
+        assert not direct or (large and not cli), stderr[-6000:]
+        assert header["result"].get("release_worker", False) is direct, header
 
         def check_pixels(output):
             assert len(output) == len(source), "incorrect output dimensions"
@@ -91,6 +96,7 @@ def run(worker, model, cli=None, *, large=False):
         if not cli:
             repeat, repeated = next((h, p) for h, p in replies if h.get("id") == 3)
             assert repeat["ok"] and repeat["result"]["backend_used"] == expected, (repeat, stderr[-6000:])
+            assert repeat["result"].get("release_worker", False) is direct, repeat
             check_pixels(repeated)
             if large:
                 for step in (0, 1, steps // 2, steps):
