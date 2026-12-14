@@ -83,6 +83,8 @@ export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
 import { createFrameOpenLifecycle, readFrameDraft } from './frameOpen';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
+import type { BuiltinPreset } from '@shared/presets';
+import { hasCuratedLook } from '@shared/filmLook';
 import { createHistoryActions, markUndoBoundary, resetUndoCoalescing, type HistoryActions, type UndoEntry } from './history';
 import { finishRender, recordDecode } from './telemetry';
 export { cameraParams, shownAdjustments, shownDecode };
@@ -346,7 +348,7 @@ function filmActions(): FilmActions {
   filmActionsCache ??= createFilmActions({
     get, set, pushUndo, scheduleSave,
     requestPrint: () => { void requestPrint(); },
-    filmStageParams, edgeTransition, resolveCurrentFilmEdge, discardModePreview,
+    filmStageParams, derivedFilmFormat: derived, edgeTransition, resolveCurrentFilmEdge, discardModePreview,
     resetUndoCoalescing: () => resetUndoCoalescing(-Infinity),
     updatePair, cameraExposureBaseline,
   });
@@ -1168,8 +1170,12 @@ function filmStageSidecar(sc: Sidecar): Sidecar {
 }
 
 /** The single door for a Layer 1 edit. */
-export function setParams(fn: (p: FilmParams) => FilmParams) {
-  filmActions().setParams(fn);
+export function setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset') {
+  filmActions().setParams(fn, source);
+}
+
+export function selectFilmLook(preset: BuiltinPreset) {
+  filmActions().selectFilmLook(preset);
 }
 
 /** A stock pick starts its normal viewing stage: slides scan, negatives print.
@@ -1425,7 +1431,7 @@ function restore(e: UndoEntry) {
   const retouchMoved = !jsonEqual(wireRetouchOps(e.retouch), wireRetouchOps(s.sidecar.retouch));
   const noFilm = e.noFilm ?? false;
   const packs = { ...s.sidecar.packs };
-  for (const kind of ['film', 'print', 'preset'] as const) {
+  for (const kind of ['film', 'print', 'preset', 'lut'] as const) {
     const ref = e.packPins?.[kind];
     if (ref) packs[kind] = ref; else delete packs[kind];
   }
@@ -1440,6 +1446,7 @@ function restore(e: UndoEntry) {
       noFilm,
       processVersion: e.processVersion,
       params: e.params,
+      curatedLookId: e.curatedLookId,
       adjustments: e.adjustments,
       geometry: e.geometry,
       heldCrop: e.heldCrop ?? null,
@@ -1470,7 +1477,8 @@ function historySnapshot(): UndoEntry {
   return { noFilm: s.sidecar.noFilm, processVersion: s.sidecar.processVersion, params: s.sidecar.params, adjustments: s.sidecar.adjustments,
     geometry: s.sidecar.geometry, heldCrop: s.sidecar.heldCrop, pair: s.pair, decode: s.sidecar.decode,
     placementNeedsFit: s.sidecar.placementNeedsFit,
-    packPins: { film: s.sidecar.packs?.film, print: s.sidecar.packs?.print, preset: s.sidecar.packs?.preset },
+    curatedLookId: s.sidecar.curatedLookId,
+    packPins: { film: s.sidecar.packs?.film, print: s.sidecar.packs?.print, preset: s.sidecar.packs?.preset, lut: s.sidecar.packs?.lut },
     ...(s.sidecar.retouch?.length ? { retouch: s.sidecar.retouch } : {}) };
 }
 
@@ -2578,7 +2586,7 @@ export function resetParams() {
   resetUndoCoalescing(0);
   pushUndo();
   // One undo entry for the full capture setup; crop and Post-Dev stay put.
-  restore({ ...s.sidecar, pair: s.pair, params: defaults.params, decode: defaults.decode, placementNeedsFit: false });
+  restore({ ...s.sidecar, pair: s.pair, curatedLookId: undefined, params: defaults.params, decode: defaults.decode, placementNeedsFit: false });
   recomputeFilmFormat();
 }
 export function resetAdjustments() {
@@ -2859,6 +2867,7 @@ export function setNoFilm(on: boolean) { if (get().sidecar.noFilm !== on) toggle
 export function resetFilmStock() {
   if (get().batchExporting) return;
   resetUndoCoalescing(0);
+  if (hasCuratedLook(get().sidecar)) return selectFilmStock('kodak_portra_400');
   setParams((p) => ({ ...p, filmStock: 'kodak_portra_400' }));
 }
 

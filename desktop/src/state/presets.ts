@@ -17,7 +17,6 @@ import {
   createPreset,
   decodePresets,
   encodePresets,
-  patchFromBuiltinPreset,
   patchFromPreset,
   presetProcessVersion,
   type PresetPatch,
@@ -27,7 +26,7 @@ import { decodeFilmParams } from '@shared/params';
 import { decodeAdjustments } from '@shared/adjustments';
 import { platform } from '../platform';
 import { packPort, type PackPreset } from '../ports/packs';
-import { sessionStore, setAdjustments, setParams, setPresetPackRef } from './session';
+import { selectFilmLook, sessionStore, setAdjustments, setParams, setPresetPackRef } from './session';
 
 interface PresetsState {
   presets: Preset[];
@@ -114,7 +113,7 @@ function applyPatch(patch: PresetPatch, sourceVersion?: number): void {
   const includeLook = sidecar.processVersion === LINEAR_PROCESS_VERSION &&
     (!pair || pairLayer === 'film') &&
     (sourceVersion === undefined || sourceVersion === LINEAR_PROCESS_VERSION);
-  setParams(() => patch.params);
+  setParams(() => patch.params, 'preset');
   setAdjustments((current) => includeLook ? patch.adjustments : { ...patch.adjustments, lookLut: current.lookLut });
 }
 
@@ -141,7 +140,7 @@ export function applyBuiltinPreset(id: string): boolean {
     set({ error: 'Open a photograph before applying a preset.' });
     return false;
   }
-  applyPatch(patchFromBuiltinPreset(preset));
+  selectFilmLook(preset);
   return true;
 }
 

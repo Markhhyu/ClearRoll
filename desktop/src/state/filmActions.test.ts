@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BUILTIN_FILM_PRESETS } from '@shared/presets';
 import { ALL_FEATURES } from '@shared/params';
 import type { HalfFramePair } from '@shared/pair';
 import { newSidecar } from '@shared/sidecar';
@@ -22,6 +23,7 @@ function harness(over: Partial<FilmActionState> = {}) {
     scheduleSave: () => { calls.save++; },
     requestPrint: () => { calls.print++; },
     filmStageParams: (p) => p,
+    derivedFilmFormat: () => 36,
     edgeTransition: (sidecar, params) => ({ ...sidecar, params }),
     resolveCurrentFilmEdge: () => {},
     discardModePreview: () => { calls.discard++; },
@@ -44,8 +46,16 @@ describe('film actions', () => {
     expect(h.calls).toMatchObject({ undo: 1, save: 1, print: 1 });
   });
 
+  it('commits a curated look and exits bypass with one undo, save and render', () => {
+    const h = harness({ sidecar: { ...newSidecar(), noFilm: true } });
+    h.actions.selectFilmLook(BUILTIN_FILM_PRESETS[0]!);
+    expect(h.state().sidecar).toMatchObject({ noFilm: false, curatedLookId: BUILTIN_FILM_PRESETS[0]!.id });
+    expect(h.calls).toMatchObject({ undo: 1, save: 1, print: 1, discard: 1 });
+  });
+
   it('is a no-op while a batch owns the frame', () => {
     const h = harness({ batchExporting: true });
+    h.actions.selectFilmLook(BUILTIN_FILM_PRESETS[0]!);
     h.actions.setParams((p) => ({ ...p, exposureCompensationEV: 1 }));
     expect(h.state().sidecar.params.exposureCompensationEV).toBe(0);
     expect(h.calls.undo).toBe(0);

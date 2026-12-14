@@ -16,6 +16,7 @@ export interface UndoEntry {
   noFilm?: boolean;
   processVersion?: number;
   params: FilmParams;
+  curatedLookId?: string;
   adjustments: Adjustments;
   geometry: Geometry;
   heldCrop?: Geometry | null;
@@ -23,7 +24,7 @@ export interface UndoEntry {
   decode: DecodeSettings;
   placementNeedsFit?: boolean;
   /** Film/paper/preset history travels with the corresponding values. */
-  packPins?: Pick<PackRefs, 'film' | 'print' | 'preset'>;
+  packPins?: Pick<PackRefs, 'film' | 'print' | 'preset' | 'lut'>;
   retouch?: RetouchOp[];
 }
 

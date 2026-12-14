@@ -179,6 +179,8 @@ export interface PhotoRecipe {
   decoder: string;
   decode: DecodeSettings;
   params: FilmParams;
+  /** Explicit provenance for a curated look, including after manual edits. */
+  curatedLookId?: string;
   adjustments: Adjustments;
   geometry: Geometry;
   /** Per photograph viewing choice; never a film parameter or clipboard group. */
@@ -392,6 +394,7 @@ function decodePhotoRecipe(raw: unknown): PhotoRecipe {
       ...(cameraProfile ? { cameraProfile } : {}),
     },
     params: o.params ? decodeFilmParams(o.params) : FILM_PARAMS_DEFAULT,
+    ...(typeof o.curatedLookId === 'string' && o.curatedLookId.startsWith('builtin:') ? { curatedLookId: o.curatedLookId } : {}),
     adjustments: o.adjustments ? decodeAdjustments(o.adjustments) : ADJUSTMENTS_DEFAULT,
     geometry,
     noFilm: o.noFilm === true,
@@ -501,6 +504,8 @@ function encodePhotoRecipe(s: PhotoRecipe, options?: { allowFutureOverwrite?: bo
   else delete encodedDecode.cameraProfile;
   out.decode = encodedDecode;
   out.params = preserveUnknownNested(s.raw.params, s.params);
+  if (s.curatedLookId) out.curatedLookId = s.curatedLookId;
+  else delete out.curatedLookId;
   const encodedAdjustments = preserveUnknownNested(s.raw.adjustments, s.adjustments) as Record<string, unknown>;
   // An empty print-side dodge/burn list is the sidecar's "absent" state: a file
   // written before WP-3E (or one whose last layer was deleted) must keep its
