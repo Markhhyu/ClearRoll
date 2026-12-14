@@ -93,8 +93,6 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ### 中文
 
-中文 · [English](#english)
-
 ClearRoll 4.0 让你在同一张原片上试用不同的胶片和相纸，再挑出喜欢的版本批量导出。这次还改进了主体分割和智能消除，减少了返回图库和导出时的重复等待。升级后，之前修好的照片继续沿用原来的成像方式。
 
 <h4 id="v400-0-0">新增功能</h4>
@@ -194,8 +192,6 @@ ClearRoll 4.0 让你在同一张原片上试用不同的胶片和相纸，再挑
 [查看完整变更记录与对应的 PR](https://github.com/Markhhyu/ClearRoll/blob/v4.0.0/docs/releases/4.0.0.md)
 
 ### English
-
-[中文](#中文) · English
 
 With ClearRoll 4.0 you can try different films and papers on one original, then export your favourite versions together. Subject masks and object removal have improved, and returning to the library or exporting a batch takes less repeated work. Existing edits keep their original processing version.
 
