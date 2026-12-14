@@ -12,7 +12,8 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [`README.zh-CN.md`](../README.zh-CN.md) / [`README.md`](../README.md) | 项目简介、Windows 安装、快速上手、胶片/相纸清单与许可致谢 |
+| [中文首页](../README.zh-CN.md) / [English README](../README.md) | 安装、用 Kodak Vision3 50D 比较两种印片、常见问题与交流 |
+| [胶片、相纸与致谢](CREDITS.md) | 内置胶片和冲印材料清单、数据来源、上游项目和第三方许可 |
 | [`RAW-SUPPORT-20261029.md`](../RAW-SUPPORT-20261029.md) | RAW 支持范围、兼容模式 vs 高光扩展模式与已知限制 |
 | [`DIFFERENCES.md`](../DIFFERENCES.md) | Windows / Linux 版与上游 macOS 版的差异说明 |
 | [4.0.0 逐项更新记录](releases/4.0.0.md) | 215 个 PR 的中英文明细，按功能分类 |
@@ -67,7 +68,7 @@
 ## 五、历史阶段归档（`docs/archive/`）
 
 > [!NOTE]
-> 以下文档为历史移植、阶段验收与里程碑快照，**仅供参考历史背景，不代表当前 3.x 主线状态**。
+> 以下文档为历史移植、阶段验收与里程碑快照，**仅供参考历史背景，不代表当前主线状态**。
 
 | 归档文档 | 历史内容 |
 | --- | --- |
