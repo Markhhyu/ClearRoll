@@ -26,6 +26,7 @@ import {
   type ExportRecipe, type NameToken, type WatermarkFont, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES,
   decodeRecipes, editRecipe, extensionOf, recipeList, recipeSummary, workingCopySource,
 } from './recipes';
+import { projectExports } from './projectExports';
 import { captureExportFrames, diMaskRefusal, exportCube, exportFrame, ExportTargets, renderProof, hostWrites, missingBorderMessage, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
 import { trackBatch, progressPercent, type ExportProgress } from './batchProgress';
 import { runBatch } from './batchRunner';
@@ -334,6 +335,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     setLog([]);
     const tracker = trackBatch(paths.length, setProgress);
     sessionStore.setState({ batchExporting: true });
+    const outputs = projectExports();
     const outcomes: ExportOutcome[] = [];
     const unsubscribe = hostPort().onEvent?.(tracker.event);
     try {
@@ -398,6 +400,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               transport: laneTransport,
               targets,
             });
+          if ('frame' in item) outputs.add(item.frame, outcome);
           tracker.settle(lane, outcome.kind === 'cancelled');
           setLog((l) => [...l, { name, outcome }]);
           return outcome;
@@ -434,6 +437,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       outcomes.push({ kind: 'failed', message });
     } finally {
       unsubscribe?.();
+      await outputs.flush();
       active.current = null;
       batchAbort.current = null;
       laneJobs.current.clear();

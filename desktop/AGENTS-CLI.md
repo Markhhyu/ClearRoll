@@ -145,3 +145,17 @@ with the installed app, host and resources directories. The launcher discovers
 the bundled host without environment overrides. The smoke needs a real Vulkan
 device and verifies opt-in, revocation, Unicode paths, L1 pins, source
 protection, output formats, and process-death lock recovery.
+
+## Desktop creative projects
+
+The desktop library owns the project catalog. The standalone engine CLI and
+MCP do not open the desktop SQLite database. In the desktop test bridge,
+use `createProject(name, brief, shots)` and `getProjects()` to get the stable
+project and shot IDs. Pass `{projectId, shotId}` as the third argument of
+`libraryImport`, or call `linkProject(target, paths)` for existing entries.
+`createPhotoVariant` and `savePhotoSnapshot` operate on the active photo.
+Check `getFullSidecar()` for versions and `getProjects()` for written paths.
+
+Run `node desktop/scripts/live-verify.mjs --suite projects --exe <desktop-exe> --photo <RAW>`
+against the matching desktop build. The suite uses a temporary copy, exports
+a virtual copy, skips an existing file, restarts, and checks the saved links.

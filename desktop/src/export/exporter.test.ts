@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALL_FEATURES, featureGate, fullDelta } from '@shared/params';
 import { wireAdjustments } from '@shared/adjustments';
 import { createLocalAdjustment } from '@shared/localAdjust';
-import { encodeSidecar, newSidecar } from '@shared/sidecar';
+import { copyPhotoVariant, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { StockCatalog, type Stock } from '@shared/stocks';
 import { captureExportFrames, ExportTargets, exportFrame, renderProof, hostWrites, type FrameToExport } from './exporter';
 import { DEFAULT_RECIPES } from './recipes';
@@ -789,4 +789,17 @@ it('reports export failures in Simplified Chinese when the interface is (1.3.4 E
       .toMatchObject({ kind: 'failed', message: '此引擎不支持完整画面导出（export_frame），请更新引擎后再导出。' });
     await expect(renderProof(recipe(), frame(), catalog, ['export_frame'], 'srgb', 512, 1)).rejects.toThrow('此引擎不支持导出软打样');
   } finally { setLanguage('english'); vi.unstubAllGlobals(); }
+});
+
+it('freezes the grade identity for both the active editor and the other saved batch frames', async () => {
+  const active = copyPhotoVariant(newSidecar(), 'v1', 'Day');
+  const disk = copyPhotoVariant(newSidecar(), 'v2', 'Night');
+  fake.sidecarLoad.mockResolvedValue(encodeSidecar(disk));
+  const frames = await captureExportFrames(['current.ARW', 'other.ARW'], {
+    path: 'current.ARW', sidecar: active, native: { width: 200, height: 100 },
+  }, catalog, ALL_FEATURES, false);
+  active.document!.variants[1]!.name = 'Later change';
+  expect(frames.map((item) => 'frame' in item && item.frame.variant)).toEqual([
+    { id: 'v1', name: 'Day' }, { id: 'v2', name: 'Night' },
+  ]);
 });

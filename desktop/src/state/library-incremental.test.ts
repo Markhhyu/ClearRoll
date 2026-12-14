@@ -28,6 +28,8 @@ vi.mock('../ports/catalog', () => ({
 
 import {
   bootLibrary,
+  saveProject,
+  assignProjectPhotos,
   libraryStore,
   markEdited,
   refreshCatalogBrowse,
@@ -118,4 +120,18 @@ describe('incremental library persistence', () => {
     ], expect.any(Number));
     expect(visibleEntries()).toEqual([]);
   });
+});
+
+it('persists removal of project membership together with deleted entries', async () => {
+  const id = await saveProject('A', '', [{ title: 'B' }]);
+  const shotId = libraryStore.getState().catalog.collections[0]!.project!.shots[0]!.id;
+  await assignProjectPhotos({ projectId: id!, shotId }, [entryPath('a')]);
+  fake.save.mockClear();
+  await removeFromCatalog([entryPath('a')]);
+  expect(fake.deleteEntries).not.toHaveBeenCalled();
+  expect(fake.save).toHaveBeenCalledWith(expect.objectContaining({
+    collections: [expect.objectContaining({ paths: [], project: expect.objectContaining({
+      shots: [expect.objectContaining({ paths: [] })],
+    }) })],
+  }));
 });

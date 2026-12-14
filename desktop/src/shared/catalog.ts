@@ -5,6 +5,8 @@
 // user's library metadata (rating, flag, keywords). Edits themselves still
 // live in the per-image sidecar; `edited` here is only a badge for the grid.
 
+import { changeMembers, decodeProject, type CreativeProject } from './creativeProject';
+
 export const CATALOG_VERSION = 1 as const;
 export const CATALOG_STORE_AREA = 'Catalog';
 export const CATALOG_STORE_NAME = 'catalog.json';
@@ -54,6 +56,7 @@ export interface CatalogEntry {
 }
 
 export interface CatalogCollection {
+  project?: CreativeProject;
   id: string;
   name: string;
   /** Lower-case entry paths; the collection is a subset of the catalog. */
@@ -217,7 +220,8 @@ export function decodeCatalog(value: unknown, now = Date.now()): Catalog {
     const paths = Array.isArray(c.paths)
       ? [...new Set(c.paths.filter((p): p is string => typeof p === 'string').map((p) => p.toLowerCase()))]
       : [];
-    collections.push({ id, name, paths, createdAt: num(c.createdAt, now) });
+    const project = c.project ? decodeProject(c.project, paths.filter((p) => seen.has(p))) : undefined;
+    collections.push({ id, name, paths: project ? project.shots.flatMap((s) => s.paths) : paths, createdAt: num(c.createdAt, now), ...(project && { project }) });
   }
   const smartCollections: SmartCollection[] = [];
   const smartSeen = new Set<string>();
@@ -522,7 +526,7 @@ export function renameEntry(catalog: Catalog, fromPath: string, toPath: string):
       ? { ...e, path: toPath, name: baseNameOf(toPath) }
       : e)),
     collections: catalog.collections.map((c) => (c.paths.includes(from)
-      ? { ...c, paths: [...new Set(c.paths.map((p) => (p === from ? toPath.toLowerCase() : p)))] }
+      ? changeMembers(c, [...new Set(c.paths.map((p) => (p === from ? toPath.toLowerCase() : p)))], [from, toPath.toLowerCase()])
       : c)),
   };
 }
@@ -532,7 +536,7 @@ export function removeEntries(catalog: Catalog, paths: readonly string[]): Catal
   const targets = new Set(paths.map((p) => p.toLowerCase()));
   const entries = catalog.entries.filter((e) => !targets.has(e.path.toLowerCase()));
   const remaining = new Set(entries.map((e) => e.folder.toLowerCase()));
-  const collections = catalog.collections.map((c) => ({ ...c, paths: c.paths.filter((p) => !targets.has(p)) }));
+  const collections = catalog.collections.map((c) => changeMembers(c, c.paths.filter((p) => !targets.has(p))));
   return {
     ...catalog,
     entries,
@@ -600,10 +604,10 @@ export function setCollectionMembership(
       const current = new Set(c.paths);
       if (add) {
         for (const p of wanted) current.add(p);
-        return { ...c, paths: [...current] };
+        return changeMembers(c, [...current]);
       }
       for (const p of wanted) current.delete(p);
-      return { ...c, paths: [...current] };
+      return changeMembers(c, [...current]);
     }),
   };
 }

@@ -127,6 +127,7 @@ function parseArgs(argv) {
   --suite linear-view-hdr Native experimental WebGPU highlights; requires --exe and --photo <bright RAW>
   --suite embedded-profile Native DNG camera profile, requires --exe and --photo <embedded.dng>
   --suite display-profile Native Windows display ICC and proof isolation; requires --exe
+  --suite projects     Project, grade, export and restart using an isolated photo copy (--exe and --photo)
   --suite full-view-transport Native 100% zoom and desktop RAM; requires --exe and --photo <33 MP RAW>
   --suite lens           Manual lens pick / independent sub-switches / DNG opcodes on the native host
                          (requires --exe and a real RAW/DNG; not available with --mock-web)
@@ -144,6 +145,9 @@ function parseArgs(argv) {
       throw new Error('The installed suite requires Windows, --exe and --photo <RAW>.');
     }
     opts.suites = new Set(['installed']);
+  } else if (opts.suiteRaw === 'projects') {
+    if (opts.mockWeb || !opts.exe || !opts.photo) throw new Error('The projects suite needs --exe and --photo.');
+    opts.suites = new Set(['projects']);
   } else if (opts.suiteRaw === 'pv2') {
     if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
       throw new Error('The pv2 suite requires Windows, --exe and --photo <RAW>.');
@@ -968,6 +972,10 @@ async function main() {
     let batchPaths = ['/mock/Roll 01/L1000001.DNG', '/mock/Roll 01/DSC_0002.NEF', '/mock/Roll 01/DSC_0004.ARW'];
     if (!opts.mockWeb) {
       photoPath = opts.photo ? resolve(opts.photo) : join(profileDir, 'synthetic-chart-0.tif');
+      if (opts.suites.has('projects')) {
+        photoPath = join(profileDir, 'project-source' + extname(opts.photo));
+        copyFileSync(opts.photo, photoPath);
+      }
       if (!opts.photo) writeSyntheticTiff(photoPath, 0);
       const sameSizeBatch = opts.photo && (opts.suites.has('perf-scenes') || opts.suites.has('batch') && opts.suites.has('perf'));
       const suffix = sameSizeBatch ? extname(photoPath) : '.tif';
@@ -1026,6 +1034,73 @@ async function main() {
         stats: initialStats,
       };
     });
+
+    if (opts.suites.has('projects')) {
+      await record('Project shot, virtual copy, batch export and restart', 'projects', async () => {
+        await waitForIdleRender(page, opts.timeoutMs);
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.showModule('library'));
+        await page.getByTestId('project-open').click();
+        await page.getByTestId('project-name').fill('After class');
+        await page.getByTestId('project-brief').fill('Window light');
+        await page.getByTestId('project-shot').fill('Last row');
+        await page.getByTestId('project-save').click();
+        await page.getByTestId('project-link').waitFor();
+        await page.getByTestId('project-close').click();
+        await page.evaluate(async (paths) => {
+          const api = globalThis.__CLEARROLL_TEST__;
+          const [c] = api.getProjects();
+          await api.libraryImport(paths, 'all', { projectId: c.id, shotId: c.project.shots[0].id });
+          if (api.getProjects()[0].paths.length !== 2) throw new Error('Import failed to associate both sources');
+        }, batchPaths.slice(0, 2));
+        await page.getByTestId('project-open').click();
+        await page.getByTestId('project-source').filter({ hasText: basename(photoPath) }).click();
+        await page.getByTestId('project-edit').click();
+        await page.waitForFunction((p) => {
+          const s = globalThis.__CLEARROLL_TEST__.getState();
+          return s.selection === p && s.module === 'develop';
+        }, photoPath);
+        await waitForIdleRender(page, opts.timeoutMs);
+        const grade = await page.evaluate(() => {
+          const api = globalThis.__CLEARROLL_TEST__;
+          api.createPhotoVariant('Warm light');
+          api.setExposure(0.6);
+          api.savePhotoSnapshot('First pass');
+          return api.getFullSidecar().document?.activeVariantId;
+        });
+        if (!grade || grade === 'original') throw new Error('No active virtual copy');
+        await waitForIdleRender(page, opts.timeoutMs);
+        const first = await page.evaluate((dir) => globalThis.__CLEARROLL_TEST__.exportCurrent({
+          dir, format: 'jpeg', longEdge: 900,
+        }), exportDir);
+        if (first.kind !== 'written' || !existsSync(first.path)) throw new Error(JSON.stringify(first));
+        const batch = await page.evaluate(([dir, paths]) => globalThis.__CLEARROLL_TEST__.exportBatch({
+          dir, paths, format: 'jpeg', longEdge: 800, existing: 'skip',
+        }), [exportDir, batchPaths.slice(0, 2)]);
+        if (batch.items[0]?.outcome.kind !== 'skipped' || batch.items[1]?.outcome.kind !== 'written') {
+          throw new Error(JSON.stringify(batch));
+        }
+        await closeDesktop();
+        await launchDesktop();
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.waitForHostReady(60000));
+        await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getProjects().length === 1);
+        const [project] = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getProjects());
+        const outputs = project.project.outputs;
+        const output = outputs.find((o) => o.path === first.path);
+        if (project.project.brief !== 'Window light' || project.project.shots[0].paths.length !== 2 ||
+            outputs.length !== 2 || output?.grade.id !== grade || output.source !== photoPath.toLowerCase() ||
+            outputs.some((o) => !existsSync(o.path))) throw new Error('Broken links after restart');
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.showModule('library'));
+        await page.getByTestId('project-open').click();
+        await page.getByTestId('project-desk').getByRole('searchbox').fill(basename(first.path));
+        await page.getByTestId('project-grade').filter({ hasText: 'Warm light' }).waitFor();
+        await page.getByTestId('project-output').filter({ hasText: basename(first.path) }).waitFor();
+        await page.screenshot({ path: join(outDir, 'project.png') });
+        if (pageErrors.length) throw new Error(pageErrors.join(', '));
+        return { sources: project.paths.length, outputs: outputs.length, variant: output.grade.name };
+      });
+      writeReports();
+      return;
+    }
 
     if (opts.suites.has('smoke')) {
       await record('Switch Film Stock', 'smoke', async () => {

@@ -8,7 +8,7 @@ import type { FileMetadata, OutputFormat, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
 import { type FilmParams, type FeatureGate, filmFormatMM, normalizeStockPair } from '@shared/params';
 import type { RetouchOp } from '@shared/retouch';
-import { type DecodeSettings, type PackRef, type PackRefs, type Sidecar, decodeSidecar, newSidecar, renderProcessVersion } from '@shared/sidecar';
+import { type DecodeSettings, type PackRef, type PackRefs, type Sidecar, ORIGINAL_VARIANT_ID, decodeSidecar, newSidecar, renderProcessVersion } from '@shared/sidecar';
 import { packLabel } from '@shared/packRefs';
 import type { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
@@ -28,6 +28,7 @@ function normalizeFrameStocks(sidecar: Sidecar, catalog: StockCatalog): FilmPara
 }
 
 export interface FrameToExport {
+  variant?: { id: string; name: string };
   path: string;
   session?: string;
   processVersion?: number;
@@ -150,6 +151,9 @@ export async function captureExportFrames(
       const sidecar = active?.sidecar ?? structuredClone(saved == null
         ? isPairPath(path) ? newSidecar() : newPhotoSidecar(catalog, defaults)
         : decodeSidecar(saved));
+      const doc = sidecar.document;
+      const variant = { id: doc?.activeVariantId ?? ORIGINAL_VARIANT_ID,
+        name: doc?.variants.find((v) => v.id === doc.activeVariantId)?.name ?? '' };
       const processVersion = renderProcessVersion(sidecar);
       const frameCatalog = catalogForRecipe(catalog, sidecar.params, sidecar.packs);
       if (isPairPath(path)) {
@@ -167,7 +171,7 @@ export async function captureExportFrames(
         const params = resolvePairParams(normalizeFrameStocks(sidecar, frameCatalog), pair,
           shots.left?.metadata ?? null, shots.right?.metadata ?? null, frameCatalog);
         const captionMeta = shots.left?.metadata ?? shots.right?.metadata ?? null;
-        result.push({ path, frame: structuredClone({ path, session: active?.session, params, processVersion,
+        result.push({ path, frame: structuredClone({ path, variant, session: active?.session, params, processVersion,
           adjustments: sidecar.adjustments, ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
           decode: sidecar.decode, gate: frozenGate, native, pair: pairSnapshotFor(pair, params),
           dateTaken: shots.left?.metadata?.datetime_original ?? shots.right?.metadata?.datetime_original,
@@ -189,7 +193,7 @@ export async function captureExportFrames(
       params = resolveFilmEdgeParams(params, sidecar.geometry, active?.metadata ?? info?.metadata ?? null, frameCatalog, native);
       const captionMeta = active?.metadata ?? info?.metadata ?? null;
       result.push({ path, frame: structuredClone({
-        path, session: active?.session, params, processVersion, adjustments: sidecar.adjustments,
+        path, variant, session: active?.session, params, processVersion, adjustments: sidecar.adjustments,
         ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
         decode: sidecar.decode, gate: frozenGate, native,
         dateTaken: active?.dateTaken ?? info?.metadata.datetime_original,

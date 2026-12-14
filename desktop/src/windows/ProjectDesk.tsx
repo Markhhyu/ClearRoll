@@ -1,0 +1,220 @@
+import { useEffect, useMemo, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { FILTERS_DEFAULT } from '@shared/catalog';
+import { isProject, type ProjectCollection, type ProjectTarget } from '@shared/creativeProject';
+import { decodeSidecar, newSidecar, ORIGINAL_VARIANT_ID, type Sidecar } from '@shared/sidecar';
+import { t } from '../i18n';
+import { baseName, platform } from '../platform';
+import { catalogPort } from '../ports/catalog';
+import { assignProjectPhotos, deleteCollectionById, openSelection, removeSelectionFromCollection,
+  saveProject, setFilters, useLibrary } from '../state/library';
+import { selectPhotoVariant, sessionStore, useSession } from '../state/session';
+import './projectDesk.css';
+
+export function ProjectPicker({ target, onChange, disabled }: {
+  target?: ProjectTarget; onChange: (value?: ProjectTarget) => void; disabled: boolean;
+}) {
+  const projects = useLibrary((s) => s.catalog.collections).filter(isProject);
+  if (!projects.length) return null;
+  return <label className="library-import-format">
+    {t('project.title')}
+    <select disabled={disabled} data-testid="project-import" value={target?.shotId ?? ''}
+      onChange={(e) => {
+        const shotId = e.target.value;
+        const project = projects.find((c) => c.project.shots.some((s) => s.id === shotId));
+        onChange(project ? { projectId: project.id, shotId } : undefined);
+      }}>
+      <option value="">{t('project.none')}</option>
+      {projects.map((c) => <optgroup label={c.name} key={c.id}>
+        {c.project.shots.map((s) => <option key={s.id} value={s.id}>{c.name} · {s.title}</option>)}
+      </optgroup>)}
+    </select>
+  </label>;
+}
+
+function Plan({ existing, onSaved }: { existing?: ProjectCollection; onSaved: (id: string) => void }) {
+  const [name, setName] = useState(existing?.name ?? '');
+  const [brief, setBrief] = useState(existing?.project.brief ?? '');
+  const [shots, setShots] = useState<{ id?: string; title: string }[]>(existing?.project.shots ?? [{ title: '' }]);
+  const [invalid, setInvalid] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return <form className="project-plan" onSubmit={async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    const id = await saveProject(name, brief, shots, existing?.id);
+    if (id) onSaved(id);
+    else { setInvalid(true); setBusy(false); }
+  }}>
+    <label>{t('project.name')}<input autoFocus required data-testid="project-name" value={name} onChange={(e) => setName(e.target.value)} /></label>
+    <label>{t('project.brief')}<textarea rows={3} data-testid="project-brief" value={brief} onChange={(e) => setBrief(e.target.value)} /></label>
+    <strong>{t('project.shot')}</strong>
+    {shots.map((shot, i) => <label key={shot.id ?? i} className="project-line">
+      {i + 1}
+      <input placeholder={t('project.example')} value={shot.title} data-testid="project-shot"
+        onChange={(e) => setShots(shots.map((s, j) => i === j ? { ...s, title: e.target.value } : s))} />
+    </label>)}
+    {invalid && <div role="alert">{t('project.untitled')}</div>}
+    <div className="project-line">
+      <button type="button" className="library-btn" onClick={() => setShots([...shots, { title: '' }])}>＋ {t('project.addShot')}</button>
+      <button className="library-btn is-primary" data-testid="project-save" disabled={busy}>{t('project.save')}</button>
+    </div>
+    <p>{t('project.hint')}</p>
+  </form>;
+}
+
+function Versions({ path, collection, open }: { path: string; collection: ProjectCollection; open: (id?: string) => void }) {
+  const active = useSession((s) => s.selection === path ? s.sidecar : null);
+  const stocks = useSession((s) => s.catalog);
+  const thumb = useLibrary((s) => s.thumbs[path]);
+  const [preview, setPreview] = useState('');
+  const [disk, setDisk] = useState<Sidecar | null>();
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    let disposed = false;
+    if (!thumb) void catalogPort().thumbRead(path).then((v) => {
+      if (v && !disposed) setPreview('data:image/jpeg;base64,' + v);
+    }).catch(() => undefined);
+    if (!active) void platform().sidecarLoad(path).then((raw) => {
+      if (!disposed) setDisk(raw ? decodeSidecar(raw) : newSidecar());
+    }).catch(() => { if (!disposed) setDisk(null); });
+    return () => { disposed = true; };
+  }, [path, active, thumb]);
+  const sidecar = active ?? disk;
+  const doc = sidecar?.document;
+  const current = doc?.activeVariantId ?? ORIGINAL_VARIANT_ID;
+  const variants = doc?.variants ?? (sidecar ? [{ id: current, name: '', recipe: sidecar }] : []);
+  const outputs = collection.project.outputs.filter((o) => o.source === path.toLowerCase());
+  const stock = (key?: string | null) => key ? stocks.stock(key)?.name ?? key : '';
+  return <section className="project-versions">
+    {(thumb || preview) && <img src={thumb || preview} alt="" />}
+    <strong title={path}>{baseName(path)}</strong>
+    <button className="library-btn is-primary" onClick={() => open()} data-testid="project-edit">{t('project.edit')}</button>
+    <h3>{t('project.grades')} · {variants.length}</h3>
+    {sidecar === null && <span role="alert">{t('project.error')}</span>}
+    {variants.map((v) => {
+      const recipe = v.id === current ? sidecar : v.recipe;
+      return <button key={v.id} className="project-row" data-testid="project-grade" title={t('project.currentVersion')} onClick={() => open(v.id)}>
+        {v.name || t('photoVersions.original')}{v.id === current && ' · ' + t('project.active')}
+        <small>{recipe?.noFilm ? '' : stock(recipe?.params.filmStock)}</small>
+      </button>;
+    })}
+    {doc?.snapshots.map((s) => <small key={s.id}>{s.name} · {doc.variants.find((v) => v.id === s.variantId)?.name || t('photoVersions.original')}</small>)}
+    <h3>{t('project.outputs')} · {outputs.length}</h3>
+    {!outputs.length && <small>{t('project.empty')}</small>}
+    {outputs.map((o) => <button key={o.path} title={o.path} className="project-row" data-testid="project-output"
+      onClick={async () => {
+        try {
+          if (!await platform().pathExists(o.path)) { setMissing(true); return; }
+          await platform().reveal(o.path);
+          setMissing(false);
+        } catch { setMissing(true); }
+      }}>
+      {baseName(o.path)} ↗
+      <small>{[o.grade.name || t('photoVersions.original'), stock(o.grade.film), stock(o.grade.paper)].filter(Boolean).join(' · ')}</small>
+      <small>{o.width} × {o.height} · {new Date(o.exportedAt).toLocaleString()}</small>
+    </button>)}
+    {missing && <span role="alert">{t('project.pathError')}</span>}
+    <button className="library-btn" onClick={async () => {
+      if (await platform().confirm(t('project.remove'), t('project.detachHint'), 'warning')) {
+        await removeSelectionFromCollection(collection.id, [path]);
+      }
+    }}>{t('project.remove')}</button>
+  </section>;
+}
+
+function Board({ collection, onClose }: { collection: ProjectCollection; onClose: () => void }) {
+  const { project, id } = collection;
+  const entries = useLibrary((s) => s.catalog.entries);
+  const selection = useLibrary((s) => s.selection);
+  const lookup = useMemo(() => new Map(entries.map((e) => [e.path.toLowerCase(), e])), [entries]);
+  const [selected, pick] = useState(selection.at(-1)?.toLowerCase());
+  const [search, find] = useState('');
+  const q = search.trim().toLowerCase();
+  const counts = new Map<string, number>();
+  for (const output of project.outputs) counts.set(output.source, (counts.get(output.source) ?? 0) + 1);
+  const match = new Set(project.outputs.filter((o) => q && o.path.toLowerCase().includes(q)).map((o) => o.source));
+  const shots = project.shots.map((s) => ({ ...s, paths: s.paths.filter((p) => lookup.has(p) && (!q || p.includes(q) || match.has(p))) }));
+  const visible = shots.flatMap((s) => s.paths);
+  const key = selected && visible.includes(selected) ? selected : visible[0];
+  const path = key && lookup.get(key)?.path;
+  const browse = () => { setFilters({ ...FILTERS_DEFAULT, collectionId: id }); onClose(); };
+  const open = async (version?: string) => {
+    if (!path) return;
+    browse();
+    await openSelection([path], path);
+    const s = sessionStore.getState();
+    if (version && s.selection === path && version !== (s.sidecar.document?.activeVariantId ?? ORIGINAL_VARIANT_ID)) {
+      await selectPhotoVariant(version);
+    }
+  };
+  return <div className="project-board">
+    <section>
+      <h3>{t('project.originals')} · {collection.paths.length} · {t('project.outputs')} · {new Set(project.outputs.map((o) => o.path)).size}</h3>
+      {project.brief && <p>{project.brief}</p>}
+      <div className="project-line">
+        <input type="search" placeholder={t('project.find')} aria-label={t('project.find')} value={search} onChange={(e) => find(e.target.value)} />
+        <button className="library-btn" disabled={!collection.paths.length} onClick={browse}>{t('project.browse')}</button>
+      </div>
+      {!collection.paths.length && <p>{t('project.hint')}</p>}
+      {q && !visible.length && <p>{t('project.noMatch')}</p>}
+      {shots.map((shot, index) => q && !shot.paths.length ? null : <article key={shot.id}>
+        <div className="project-line">
+          <strong>{index + 1} · {shot.title}</strong>
+          <button className="library-btn" disabled={!selection.length} data-testid="project-link" onClick={async () => {
+            const keys = new Set(selection.map((p) => p.toLowerCase()));
+            if (project.shots.some((s) => s.id !== shot.id && s.paths.some((p) => keys.has(p)))
+              && !await platform().confirm(t('project.shot'), t('project.move'))) return;
+            await assignProjectPhotos({ projectId: id, shotId: shot.id }, selection);
+            find('');
+            pick(selection.at(-1)?.toLowerCase());
+          }}>{t('project.link', { count: selection.length })}</button>
+        </div>
+        {shot.paths.map((p) => <button key={p} className="project-row" aria-pressed={p === key}
+          data-testid="project-source" onClick={() => pick(p)} title={lookup.get(p)?.path}>
+          {lookup.get(p)?.name}
+          {!!counts.get(p) && <small>{t('project.outputs')} · {counts.get(p)}</small>}
+        </button>)}
+      </article>)}
+    </section>
+    {path && <Versions key={path} path={path} collection={collection} open={open} />}
+  </div>;
+}
+
+export function ProjectDesk({ initial, onClose }: { initial: string; onClose: () => void }) {
+  const projects = useLibrary((s) => s.catalog.collections).filter(isProject);
+  const selected = useLibrary((s) => s.selection.at(-1)?.toLowerCase());
+  const error = useLibrary((s) => s.error);
+  const [id, setId] = useState(() => (projects.find((c) => c.id === initial)
+    ?? projects.find((c) => selected && c.paths.includes(selected)) ?? projects.at(-1))?.id);
+  const [editing, edit] = useState(false);
+  const c = projects.find((item) => item.id === id);
+  const choose = (next?: string) => { setId(next); edit(false); };
+  return <Dialog.Root open onOpenChange={(value) => { if (!value) onClose(); }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="library-modal-backdrop" />
+      <Dialog.Content className="library-modal project-desk" aria-describedby={undefined}
+        data-testid="project-desk" onKeyDown={(e) => e.stopPropagation()} onPointerDownOutside={(e) => e.preventDefault()}>
+        <header className="project-line">
+          <Dialog.Title>{t('project.title')}</Dialog.Title>
+          {projects.length > 0 && <select aria-label={t('project.title')} value={id ?? ''} onChange={(e) => choose(e.target.value)}>
+            {!c && <option value="">{t('project.new')}</option>}
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>}
+          {c && <button className="library-btn" onClick={() => choose()}>{t('project.new')}</button>}
+          {c && <button className="library-btn" onClick={() => edit(!editing)}>{editing ? t('canvas.cancel') : t('project.change')}</button>}
+          {c && editing && <button className="library-btn" onClick={async () => {
+            if (await platform().confirm(t('project.delete'), t('project.confirm'), 'warning')) {
+              await deleteCollectionById(c.id);
+              choose(projects.find((p) => p.id !== id)?.id);
+            }
+          }}>{t('project.delete')}</button>}
+          <Dialog.Close className="library-btn" data-testid="project-close">{t('project.close')}</Dialog.Close>
+        </header>
+        {error && <span role="alert">{error}</span>}
+        {c && !editing ? <Board key={c.id} collection={c} onClose={onClose} />
+          : <Plan key={id ?? ''} existing={c} onSaved={choose} />}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}

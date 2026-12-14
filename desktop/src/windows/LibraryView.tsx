@@ -18,6 +18,8 @@ import { importPreviews, useSession } from '../state/session';
 import { PreviewBuildStatus } from './PreviewBuildStatus';
 import { LibraryReviewPreview } from './LibraryReviewPreview';
 import { LibraryCompareDialog, type LibraryReviewMode } from './LibraryCompareDialog';
+import { ProjectDesk, ProjectPicker } from './ProjectDesk';
+import { isProject, type ProjectTarget } from '@shared/creativeProject';
 import { LibraryFolderTree } from './LibraryFolderTree';
 import { settingsStore, useSettings } from '../state/settings';
 import {
@@ -382,6 +384,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
   const progress = useLibrary((s) => s.progress);
   const failures = useLibrary((s) => s.failures);
   const error = useLibrary((s) => s.error);
+  const [target, setTarget] = useState<ProjectTarget>();
   const [format, setFormat] = useState<ImportFormat>('all');
   const [kind, setKind] = useState<'folder' | 'files'>('folder');
 
@@ -395,7 +398,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
       const folder = kind === 'folder' ? await platform().pickFolder(title) : null;
       const paths = kind === 'files' ? await platform().pickFiles(title, format) : folder ? [folder] : [];
       if (paths.length === 0) return;
-      await importPaths(paths, format);
+      await importPaths(paths, format, target);
       const result = libraryStore.getState();
       if (!result.error && !result.failures.length) onClose();
     } catch (e) {
@@ -427,6 +430,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
               <option value="jpeg">{t('libraryView.jpegOnlyJpgJpeg')}</option>
             </select>
           </label>
+          <ProjectPicker target={target} onChange={setTarget} disabled={locked} />
           {error && <div role="alert">{error}</div>}
           <div className="library-meta-hint">
             {t('libraryView.photosAreReferencedInPlaceOriginalsAre')}
@@ -492,6 +496,7 @@ export function LibraryView() {
   const editorHasPhoto = useSession((s) => !!s.selection);
   const thumbSize = useSettings((s) => s.libraryThumbSize);
   const gridRef = useRef<HTMLDivElement>(null);
+  const [desk, setDesk] = useState<string | null>(null);
   const importOpen = useLibrary((s) => s.importOpen);
   const [collectionDraft, setCollectionDraft] = useState<string | null>(null);
   const [smartDraft, setSmartDraft] = useState<string | null>(null);
@@ -862,6 +867,13 @@ export function LibraryView() {
             {t('libraryView.allPhotographs')} <span>{total}</span>
           </button>
 
+          <button className="library-side-row" data-testid="project-open" onClick={() => setDesk(currentCollection ?? '')}>
+            {t('project.title')} <span>{collections.filter(isProject).length}</span>
+          </button>
+          {catalog.collections.filter(isProject).map((c) => (
+            <button key={c.id} className={'library-side-row' + (c.id === currentCollection ? ' is-active' : '')}
+              onClick={() => setDesk(c.id)}>{c.name}<span>{c.paths.length}</span></button>
+          ))}
           <div className="library-side-title">{t('libraryFolderTree.folders')}</div>
           <LibraryFolderTree nodes={folders} current={currentFolder} onSelect={showFolder} />
 
@@ -882,7 +894,7 @@ export function LibraryView() {
               <button className="library-btn" onClick={submitCollection}>OK</button>
             </div>
           )}
-          {collections.map((collection) => (
+          {collections.filter((c) => !c.project).map((collection) => (
             <div key={collection.id} className={`library-side-item${currentCollection === collection.id ? ' is-active' : ''}`}>
               {renameDraft?.kind === 'collection' && renameDraft.id === collection.id ? (
                 <input
@@ -975,7 +987,7 @@ export function LibraryView() {
             gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
           }}
         >
-          {inCollection && selection.length > 0 && (
+          {inCollection && !inCollection.project && selection.length > 0 && (
             <div className="library-collection-bar">
               {t('libraryView.collection')}: {inCollection.name}
               <button className="library-btn" onClick={() => void addSelectionToCollection(inCollection.id)} data-testid="library-add-to-collection">
@@ -1047,6 +1059,7 @@ export function LibraryView() {
         <span className="library-hint">{t('libraryView.doubleClickToDevelop15Rate')}</span>
         {error && <button className="library-error" onClick={clearError}>{error} ✕</button>}
       </div>
+      {desk !== null && <ProjectDesk initial={desk} onClose={() => setDesk(null)} />}
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
       <Dialog.Root open={!!loupeEntry} onOpenChange={setLoupeOpen}>
         {loupeEntry && <Dialog.Portal>

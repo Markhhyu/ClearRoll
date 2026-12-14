@@ -35,6 +35,7 @@ import {
   sourceEntries,
   updateEntries,
 } from '@shared/catalog';
+import { linkShot, recordOutputs, type CreativeProject, type FinishedPhoto, type ProjectTarget } from '@shared/creativeProject';
 import { type FileEntry, baseName, joinPath, platform } from '../platform';
 import { hostPort } from '../ports/host';
 import { poolPort } from '../ports/pool';
@@ -384,7 +385,7 @@ let bootTask: Promise<void> | null = null;
 export function bootLibrary(): Promise<void> {
   bootTask ??= catalogPort().load().then((catalog) => {
     set({ catalog, persistedCatalog: catalog, browseResult: null, thumbs: {}, ready: true,
-      open: catalog.entries.length > 0, filters: bootLibraryFilters(catalog) });
+      open: catalog.entries.length > 0 || catalog.collections.some((c) => c.project), filters: bootLibraryFilters(catalog) });
   }).finally(() => { bootTask = null; });
   return bootTask;
 }
@@ -394,8 +395,44 @@ export function cancelImport(): void {
   importCancelled = true;
 }
 
+async function saveProjects(catalog: Catalog): Promise<void> {
+  if (catalog === store().catalog) return;
+  set({ catalog });
+  await persist();
+}
+
+export async function saveProject(name: string, brief: string, plan: { id?: string; title: string }[], id?: string) {
+  const current = store().catalog;
+  const existing = current.collections.find((c) => c.id === id);
+  if (!name.trim() || (id && !existing?.project)) return null;
+  const shots: CreativeProject['shots'] = [];
+  for (const item of plan) {
+    const previous = existing?.project?.shots.find((s) => s.id === item.id);
+    if (!item.title.trim()) {
+      if (previous?.paths.length) return null;
+      continue;
+    }
+    shots.push({ id: previous?.id ?? crypto.randomUUID(), title: item.title.trim(), paths: previous?.paths ?? [] });
+  }
+  if (!shots.length || existing?.project?.shots.some((s) => s.paths.length && !shots.some((v) => v.id === s.id))) return null;
+  const { catalog, collection } = existing ? { catalog: current, collection: existing } : createCollection(current, name, []);
+  if (!collection) return null;
+  const project = { brief: brief.trim(), shots, outputs: existing?.project?.outputs ?? [] };
+  await saveProjects({ ...catalog, collections: catalog.collections.map((c) => c.id === collection.id
+    ? { ...c, name: name.trim(), project } : c) });
+  return collection.id;
+}
+
+export function assignProjectPhotos(target: ProjectTarget, paths = store().selection) {
+  return saveProjects(linkShot(store().catalog, target, paths));
+}
+
+export function saveProjectOutputs(outputs: readonly FinishedPhoto[]) {
+  return saveProjects(recordOutputs(store().catalog, outputs));
+}
+
 /** Import the given files or folders (folders are expanded by the platform). */
-export async function importPaths(paths: string[], format: ImportFormat = 'all'): Promise<void> {
+export async function importPaths(paths: string[], format: ImportFormat = 'all', target?: ProjectTarget): Promise<void> {
   if (paths.length === 0 || importing) return;
   importing = true;
   importCancelled = false;
@@ -413,7 +450,8 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
     if (!first) return;
     const folder = first.path.replace(/[\\/][^\\/]+$/, '');
     const before = store().catalog;
-    const { catalog, added } = addImportedFiles(before, folder, files);
+    const { catalog: imported, added } = addImportedFiles(before, folder, files);
+    const catalog = target ? linkShot(imported, target, files.map((file) => file.path)) : imported;
     const requested = new Set(files.map((file) => file.path.toLowerCase()));
     const pending = catalog.entries.filter((entry) => requested.has(entry.path.toLowerCase())
       && (!entry.shooting || (!entry.thumb && !store().thumbs[entry.path])));
@@ -469,7 +507,8 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all')
       ...(importCancelled ? { error: 'Import stopped; the remaining previews load when the folder is opened.' } : {}),
     });
     await persist();
-    if (added.length > 0) showFolder(folder);
+    if (target && catalog !== imported) setFilters({ ...FILTERS_DEFAULT, collectionId: target.projectId });
+    else if (added.length > 0) showFolder(folder);
     if (store().open) void refreshEditedBadges();
   } catch (e) {
     set({ error: `Import failed: ${String(e)}` });
@@ -492,8 +531,12 @@ export async function removeFromCatalog(paths: string[] = store().selection): Pr
   }
   const thumbs = { ...store().thumbs };
   for (const path of paths) delete thumbs[path];
+  const removed = new Set(paths.map((p) => p.toLowerCase()));
+  const membershipChanged = store().catalog.collections.some((c) => c.paths.some((p) => removed.has(p)));
   set({ catalog: removeEntries(store().catalog, paths), thumbs, selection: [], anchor: null });
-  await persistDeletedEntries(paths);
+  // The incremental entry delete does not rewrite collection JSON.
+  if (membershipChanged) await persist();
+  else await persistDeletedEntries(paths);
 }
 
 

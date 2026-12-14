@@ -56,6 +56,9 @@ import {
   type CollageImage,
   type CollageStyle,
 } from '../export/collage';
+import type { ProjectTarget, ProjectCollection } from '@shared/creativeProject';
+import { isProject } from '@shared/creativeProject';
+import { projectExports } from '../export/projectExports';
 import { captureExportFrames, exportFrame, ExportTargets, renderProof, type ExportOutcome } from '../export/exporter';
 import {
   DEFAULT_RECIPES,
@@ -75,6 +78,8 @@ import { cameraProfileOf, colorCalibrationOf, withCameraProfile, withColorCalibr
 import { effectiveLensEffects, lensOpcodesOf, lensSelectionOf, withLensEffects, withLensOpcodes, withLensSelection } from '../state/lens';
 import {
   importPaths,
+  saveProject,
+  assignProjectPhotos,
   importCatalogXmp,
   exportCatalogXmp,
   libraryStore,
@@ -108,6 +113,8 @@ import {
   applyCrop,
   beginGesture,
   copySettings,
+  createPhotoVariant,
+  savePhotoSnapshot,
   makePair,
   openFolder,
   openPaths,
@@ -378,6 +385,8 @@ export interface ClearRollTestBridge {
   };
   getState(): ClearRollTestStateSnapshot;
   getFullSidecar(): Sidecar;
+  createPhotoVariant(name: string): void;
+  savePhotoSnapshot(name: string): void;
   displayDraw: typeof displayDrawSnapshot;
   linearViewportState(): Pick<TelemetrySnapshot, 'linearPreview' | 'linearDrawCount' | 'recentLinearDraws' | 'staleDrops'> & { renderRequests: number };
   measureLinearHighlights: typeof measureLinearHighlights;
@@ -459,7 +468,10 @@ export interface ClearRollTestBridge {
     title?: string;
     outputPath?: string;
   }): Promise<{ width: number; height: number; nonZeroPixels: number; outputPath?: string }>;
-  libraryImport(paths: string[], format?: ImportFormat): Promise<void>;
+  libraryImport(paths: string[], format?: ImportFormat, target?: ProjectTarget): Promise<void>;
+  createProject(name: string, brief: string, shots: string[]): Promise<string | null>;
+  linkProject(target: ProjectTarget, paths: string[]): Promise<void>;
+  getProjects(): ProjectCollection[];
   librarySelect(paths: string[]): void;
   libraryGetEntries(): ClearRollTestLibrarySnapshot;
   libraryImportXmp(path: string, source: string): Promise<boolean>;
@@ -839,6 +851,8 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     getState: buildStateSnapshot,
     displayDraw: displayDrawSnapshot,
     getFullSidecar: () => structuredClone(sessionStore.getState().sidecar),
+    createPhotoVariant,
+    savePhotoSnapshot,
     linearViewportState() {
       const { linearPreview, linearDrawCount, recentLinearDraws, staleDrops } = getTelemetrySnapshot();
       return { linearPreview, linearDrawCount, recentLinearDraws, staleDrops, renderRequests: renderRequestCount() };
@@ -1094,11 +1108,15 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
       if (!item || 'error' in item) {
         return { kind: 'failed', message: item && 'error' in item ? item.error : 'Failed to capture export frame.' };
       }
-      return exportFrame(recipe, item.frame, s.catalog, s.hello?.methods, {
+      const outputs = projectExports();
+      const outcome = await exportFrame(recipe, item.frame, s.catalog, s.hello?.methods, {
         tiffOptions: s.hello?.tiff_options,
         outputFormats: s.hello?.output_formats,
         frameOptions: s.hello?.frame_options, processVersions: s.hello?.process_versions,
       });
+      outputs.add(item.frame, outcome);
+      await outputs.flush();
+      return outcome;
     },
     async exportBatch(opts) {
       const s = sessionStore.getState();
@@ -1131,6 +1149,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
             pairInfo: s.pairInfo,
           }
         : null;
+      const outputs = projectExports();
       const started = performance.now();
       sessionStore.setState({ batchExporting: true });
       try {
@@ -1181,6 +1200,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
               outputFormats: s.hello?.output_formats,
               frameOptions: s.hello?.frame_options, processVersions: s.hello?.process_versions,
             });
+            outputs.add(item.frame, outcome);
             return {
               path: item.frame.path,
               ms: Math.round(performance.now() - t0),
@@ -1194,6 +1214,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
           items: results,
         };
       } finally {
+        await outputs.flush();
         sessionStore.setState({ batchExporting: false });
       }
     },
@@ -1281,7 +1302,10 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
         ...(opts.outputPath ? { outputPath: opts.outputPath } : {}),
       };
     },
-    libraryImport: (paths, format = 'all') => importPaths(paths, format),
+    libraryImport: importPaths,
+    createProject: (name, brief, shots) => saveProject(name, brief, shots.map((title) => ({ title }))),
+    linkProject: assignProjectPhotos,
+    getProjects: () => structuredClone(libraryStore.getState().catalog.collections.filter(isProject)),
     librarySelect(paths) {
       if (!paths.length) {
         libraryStore.setState({ selection: [] });

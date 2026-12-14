@@ -40,6 +40,7 @@ vi.mock('../state/library', () => {
   const lib = libState;
   return {
     libraryStore: { getState: () => ({ catalog: { entries: lib.entries } }) },
+    saveProjectOutputs: vi.fn(),
     setLibraryOpen: (v: boolean) => { lib.open = v; },
   };
 });
