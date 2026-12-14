@@ -1100,7 +1100,12 @@ async function main() {
         await page.getByTestId('post-add').click();
         await page.getByTestId('post-add').click();
         await page.getByTestId('post-item').nth(1).getByText('↑', { exact: true }).click();
-        await page.getByTestId('post-layout').locator('img').nth(1).waitFor();
+        await page.getByTestId('post-tile').nth(1).waitFor();
+        const painted = await page.getByTestId('post-tile').evaluateAll((tiles) => tiles.every((tile) => {
+          const pixels = tile.getContext('2d').getImageData(0, 0, tile.width, tile.height).data;
+          return pixels.some((value, i) => i % 4 !== 3 && value > 0);
+        }));
+        if (!painted) throw new Error('Blank export preview in the draft grid');
         await page.getByTestId('post-detail').fill('A glance over a book.');
         await page.getByTestId('post-generate').click();
         await page.getByTestId('post-channel').selectOption('douyin');

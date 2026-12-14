@@ -90,7 +90,7 @@
   place-items: center;
   border-radius: 8px;
 }
-.post-preview img { width: 100%; height: 19vh; object-fit: contain; }
+.post-preview canvas { width: 100%; height: 19vh; object-fit: contain; }
 .post-item { display: flex; gap: 4px; }
 .post-item .project-row { min-width: 0; overflow-wrap: anywhere; }
 .post-grid {
@@ -99,7 +99,7 @@
   gap: 4px;
 }
 .post-grid button { position: relative; cursor: pointer; background: var(--ground); aspect-ratio: 1; padding: 0; }
-.post-grid img { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
+.post-grid canvas { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
 .post-grid span { position: absolute; left: 4px; bottom: 4px; background: #000b; color: white; padding: 2px 5px; border-radius: 4px; }
 .post-grid-rednote button { aspect-ratio: 3 / 4; }
 .post-grid-douyin { display: flex; overflow-x: auto; }

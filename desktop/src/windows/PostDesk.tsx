@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { HostImage } from '../ports/host';
 import type { ProjectCollection } from '@shared/creativeProject';
 import { availableMedia, CHANNELS, MOODS, moveMedia, postText, type Channel, type Mood, type PostDraft, type PostDrafts } from '@shared/publication';
 import { t } from '../i18n';
@@ -9,21 +10,33 @@ import { suggestPost } from './postCopy';
 
 const blank: PostDraft = { title: '', body: '', detail: '', tags: '', activity: '', media: [], mood: 'light' };
 
+// The file picker only selects a catalog record. Paint decoded host pixels directly,
+// without interpreting any DOM text as a URL or re-encoding the export as JPEG.
+function OutputCanvas({ image, label }: { image: HostImage; label?: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const pixels = new Uint8ClampedArray(image.data);
+    ref.current?.getContext('2d')?.putImageData(new ImageData(pixels, image.width, image.height), 0, 0);
+  }, [image]);
+  return <canvas ref={ref} width={image.width} height={image.height}
+    aria-label={label} aria-hidden={!label} data-testid={label ? 'post-preview' : 'post-tile'} />;
+}
+
 // Keep work bounded even for large batches. Render in order on the existing host.
 function LayoutPreview({ media, channel, onSelect }: {
   media: PostDraft['media']; channel: Channel; onSelect: (path: string) => void;
 }) {
-  const [images, setImages] = useState<Record<string, string>>({});
+  const [images, setImages] = useState(() => new Map<string, HostImage>());
   const [page, go] = useState(0);
   const start = Math.min(page, Math.floor((media.length - 1) / 9)) * 9;
   useEffect(() => {
     let disposed = false;
-    setImages({});
+    setImages(new Map());
     const load = async () => {
       for (const file of media.slice(start, start + 9)) {
         if (disposed) return;
         const image = await previewOutput(file.path, 224).catch(() => null);
-        if (!disposed && image) setImages((prev) => ({ ...prev, [file.path]: image }));
+        if (!disposed && image) setImages((prev) => new Map(prev).set(file.path, image));
       }
     };
     void load();
@@ -33,7 +46,7 @@ function LayoutPreview({ media, channel, onSelect }: {
     <div className={'post-grid post-grid-' + channel} data-testid="post-layout">
       {media.slice(start, start + 9).map((file, index) => <button key={file.path} onClick={() => onSelect(file.path)}
         aria-label={baseName(file.path)} title={baseName(file.path)}>
-        {images[file.path] && <img src={images[file.path]} alt="" />}
+        {images.has(file.path) && <OutputCanvas image={images.get(file.path)!} />}
         <span>{start + index + 1}</span>
       </button>)}
     </div>
@@ -46,15 +59,15 @@ function LayoutPreview({ media, channel, onSelect }: {
 }
 
 function ExportPreview({ path }: { path: string }) {
-  const [image, setImage] = useState<string | null>();
+  const [image, setImage] = useState<HostImage | null>();
   useEffect(() => {
     let disposed = false;
-    void previewOutput(path).then((url) => { if (!disposed) setImage(url); })
+    void previewOutput(path).then((frame) => { if (!disposed) setImage(frame); })
       .catch(() => { if (!disposed) setImage(null); });
     return () => { disposed = true; };
   }, [path]);
   return <div className="post-preview">
-    {image ? <img data-testid="post-preview" src={image} alt={baseName(path)} />
+    {image ? <OutputCanvas image={image} label={baseName(path)} />
       : image === null ? t('post.missing') : '…'}
   </div>;
 }

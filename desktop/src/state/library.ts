@@ -440,8 +440,9 @@ export async function savePostDrafts(id: string, drafts: PostDrafts) {
 /** Load only the selected export for layout review. Never substitute the RAW thumbnail. */
 export async function previewOutput(path: string, edge = 640) {
   if (!await platform().pathExists(path)) return null;
-  const jpeg = await toJpeg(await hostPort().thumbnail(path, edge, false));
-  return jpeg ? bytesToDataUrl(jpeg) : null;
+  const image = await hostPort().thumbnail(path, edge, false);
+  return image.format === 'rgba8' && image.width > 0 && image.height > 0
+    && image.data.length === image.width * image.height * 4 ? image : null;
 }
 
 export function saveProjectOutputs(outputs: readonly FinishedPhoto[]) {
