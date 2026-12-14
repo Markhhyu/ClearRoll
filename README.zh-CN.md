@@ -310,8 +310,11 @@ Imath、Little CMS、zlib-ng，以及原生 C++20 移植的 Lensfun 算法与 XM
 
 ## 交流
 
-微信扫码加入摄影交流群「独爱小清新」。
+用微信扫码加入摄影交流群，或用抖音扫码关注我的作品。点击图片可查看大图。
 
-<p align="center">
-  <img src="screenshots/wechat-group-qr.jpg" width="240" alt="独爱小清新 微信群二维码">
-</p>
+| 微信群 · 独爱小清新 | 抖音 · 小新呀我是 |
+| :---: | :---: |
+| [<img src="screenshots/wechat-group-qr.png" width="240" alt="微信扫码加入独爱小清新摄影交流群">](screenshots/wechat-group-qr.png) | [<img src="screenshots/douyin-qr.jpg" width="240" alt="抖音扫码关注小新呀我是，抖音号 2122801514">](screenshots/douyin-qr.jpg) |
+| 群码在 2026 年 12 月 21 日前有效 | 抖音号 `2122801514` |
+
+如果群码已过期，请在 [Issue #2](https://github.com/Markhhyu/ClearRoll/issues/2) 留言，我会更新。
