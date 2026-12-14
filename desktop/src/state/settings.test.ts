@@ -10,6 +10,12 @@ describe('new photo defaults', () => {
     expect(configured).toMatchObject({ renderGpuBudgetGiB: 8, renderHostBudgetGiB: 12 });
   });
 
+  it('keeps enlarged library thumbnails on restart and rejects invalid sizes', () => {
+    const load = (size: number) => loadSettings({ getItem: () => JSON.stringify({ libraryThumbSize: size }) }).libraryThumbSize;
+    for (const size of [96, 156, 240, 380, 512]) expect(load(size)).toBe(size);
+    for (const size of [95, 220.5, 513]) expect(load(size)).toBe(SETTINGS_DEFAULT.libraryThumbSize);
+  });
+
   it('migrates a missing or malformed library scope to unset', () => {
     expect(loadSettings({ getItem: () => '{}' }).libraryScope).toBe('');
     expect(loadSettings({ getItem: () => JSON.stringify({ libraryScope: 42 }) }).libraryScope).toBe('');

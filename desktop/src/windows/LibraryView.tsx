@@ -21,7 +21,7 @@ import { LibraryCompareDialog, type LibraryReviewMode } from './LibraryCompareDi
 import { ProjectDesk, ProjectPicker } from './ProjectDesk';
 import { isProject, type ProjectTarget } from '@shared/creativeProject';
 import { LibraryFolderTree } from './LibraryFolderTree';
-import { settingsStore, useSettings } from '../state/settings';
+import { LIBRARY_THUMB_SIZE, settingsStore, useSettings } from '../state/settings';
 import {
   addSelectionToCollection,
   clearError,
@@ -519,6 +519,7 @@ export function LibraryView() {
   });
   const [measuredRowHeight, setMeasuredRowHeight] = useState<number | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
+  const zoomAnchor = useRef<{ index: number; offset: number; fraction: number } | null>(null);
   const scrollRafRef = useRef<number | null>(null);
 
   useLayoutEffect(() => {
@@ -548,6 +549,59 @@ export function LibraryView() {
   }, []);
 
   const innerWidth = Math.max(120, gridMetrics.width - gridMetrics.paddingX);
+
+  // Record a point in the photograph's row, not a percentage of the entire
+  // scroll range. The number of rows changes whenever the grid reflows.
+  const resizeGrid = useCallback((size: number, wheel?: WheelEvent) => {
+    const grid = gridRef.current;
+    if (!grid || size === settingsStore.getState().libraryThumbSize) return;
+    const rect = grid.getBoundingClientRect();
+    const x = wheel?.clientX ?? rect.left + rect.width / 2;
+    const y = wheel?.clientY ?? rect.top + rect.height / 2;
+    const cell = document.elementFromPoint(x, y)?.closest<HTMLElement>('.library-cell');
+    const target = cell && grid.contains(cell) ? cell : [...grid.querySelectorAll<HTMLElement>('.library-cell')].find((el) => {
+      const box = el.getBoundingClientRect();
+      return box.bottom >= y && box.top < rect.bottom;
+    });
+    if (target) {
+      const box = target.getBoundingClientRect();
+      zoomAnchor.current = { index: Number(target.dataset.index), offset: y - rect.top,
+        fraction: Math.max(0, Math.min(1, (y - box.top) / box.height)) };
+    }
+    settingsStore.getState().set('libraryThumbSize', size);
+  }, []);
+
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    let delta = 0;
+    let last = 0;
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || !event.deltaY) return;
+      event.preventDefault();
+      // Accumulate fine touchpad motion. One mouse notch moves to the next
+      // visible column count, skipping slider values that look identical.
+      if (event.timeStamp - last > 180 || delta * event.deltaY < 0) delta = 0;
+      last = event.timeStamp;
+      delta += event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : Math.sign(event.deltaY) * 32;
+      if (Math.abs(delta) < 32) return;
+      const { min, max, step } = LIBRARY_THUMB_SIZE;
+      const direction = delta < 0 ? step : -step;
+      delta = 0;
+      const count = (size: number) => computeGridColumns(innerWidth, size * gridMetrics.uiScale, gridMetrics.gap);
+      let next = settingsStore.getState().libraryThumbSize;
+      const current = count(next);
+      do {
+        const size = Math.min(max, Math.max(min, next + direction));
+        if (next === size) break;
+        next = size;
+      } while (count(next) === current);
+      resizeGrid(next, event);
+    };
+    grid.addEventListener('wheel', wheel, { passive: false });
+    return () => grid.removeEventListener('wheel', wheel);
+  }, [innerWidth, gridMetrics.uiScale, gridMetrics.gap, resizeGrid]);
+
   const minCardWidth = thumbSize * gridMetrics.uiScale;
   const columns = computeGridColumns(innerWidth, minCardWidth, gridMetrics.gap);
   const rowHeight = measuredRowHeight ?? estimateRowHeight(innerWidth, columns, gridMetrics.gap, gridMetrics.uiScale);
@@ -577,9 +631,24 @@ export function LibraryView() {
     if (!el || visibleSlice.length === 0) return;
     const cell = el.querySelector<HTMLElement>('.library-cell');
     if (!cell) return;
-    const h = Math.round(cell.getBoundingClientRect().height);
-    if (h > 0 && Math.abs(h - (measuredRowHeight ?? 0)) > 1) setMeasuredRowHeight(h);
-  }, [visibleSlice.length, columns, thumbSize, innerWidth, measuredRowHeight]);
+    const h = cell.getBoundingClientRect().height;
+    if (h > 0 && h !== measuredRowHeight) {
+      setMeasuredRowHeight(h);
+      return;
+    }
+    const anchor = zoomAnchor.current;
+    zoomAnchor.current = null;
+    if (!anchor || !h) return;
+    const bar = el.querySelector('.library-collection-bar');
+    const top = gridMetrics.paddingTop + (bar ? bar.getBoundingClientRect().height + gridMetrics.gap : 0);
+    const rowTop = top + Math.floor(anchor.index / columns) * (h + gridMetrics.gap);
+    // Keep the whole card visible even near the upper and lower edges.
+    const desired = anchor.offset - anchor.fraction * h;
+    const margin = Math.min(gridMetrics.paddingTop, Math.max(0, (el.clientHeight - h) / 2));
+    const offset = Math.max(margin, Math.min(desired, el.clientHeight - h - margin));
+    el.scrollTop = rowTop - offset;
+    setScrollTop(el.scrollTop);
+  }, [visibleSlice.length, columns, thumbSize, innerWidth, measuredRowHeight, gridMetrics]);
 
   useEffect(() => {
     if (gridRef.current) gridRef.current.scrollTop = 0;
@@ -837,8 +906,8 @@ export function LibraryView() {
         </label>
         <label className="library-filter">
           {t('dateSize')}
-          <input type="range" min={96} max={240} step={8} value={thumbSize} title={`${thumbSize}px`}
-            onChange={(e) => settingsStore.getState().set('libraryThumbSize', Number(e.target.value))}
+          <input type="range" {...LIBRARY_THUMB_SIZE} value={thumbSize} title={`${thumbSize}px · ${t('libraryView.zoomHint')}`}
+            onChange={(e) => resizeGrid(Number(e.target.value))}
             data-testid="library-thumb-size" />
         </label>
         <label className="library-filter">
@@ -983,6 +1052,8 @@ export function LibraryView() {
           onScroll={onGridScroll}
           data-testid="library-grid"
           style={{
+            // Reserve room for the card footer and grid padding at large zoom.
+            ['--library-grid-height' as string]: `${gridMetrics.height - 2 * gridMetrics.paddingTop}px`,
             ['--library-thumb' as string]: `${thumbSize}px`,
             gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
           }}
@@ -1001,11 +1072,12 @@ export function LibraryView() {
           {virtualWindow.topSpacerPx > 0 && (
             <div className="library-virtual-spacer" aria-hidden="true" style={{ height: `${virtualWindow.topSpacerPx}px` }} />
           )}
-          {visibleSlice.map((entry) => (
+          {visibleSlice.map((entry, index) => (
             <div
               key={entry.path}
               className={`library-cell${selected.has(entry.path) ? ' is-selected' : ''}`}
               data-path={entry.path}
+              data-index={virtualWindow.startIndex + index}
               data-testid="library-cell"
               onClick={(e) => onCellClick(e, entry.path)}
               onDoubleClick={() => void openSelection(doubleClickSet.current.includes(entry.path) ? doubleClickSet.current : [entry.path], entry.path)}

@@ -37,6 +37,7 @@ export const PREVIEW_EDGES = [3840, 2560, 1920, 1080] as const;
 // reference to a const not yet initialised throws, and loadSettings's catch
 // would then hand every setting back at its default.
 export const RECENT_FOLDERS_MAX = 8;
+export const LIBRARY_THUMB_SIZE = { min: 96, max: 512, step: 4 } as const;
 export const PANEL_WIDTHS = { leftWidth: [232, 254, 380], rightWidth: [280, 288, 364] } as const;
 export function boundedPanelWidth(key: keyof typeof PANEL_WIDTHS, width: number): number {
   const [lo, normal, hi] = PANEL_WIDTHS[key];
@@ -217,7 +218,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null): Settings
     if (typeof s.instantCaptionText !== 'string') s.instantCaptionText = '';
     else s.instantCaptionText = s.instantCaptionText.slice(0, 200);
     if (!Number.isInteger(s.instantDevelopmentRun) || s.instantDevelopmentRun < 0) s.instantDevelopmentRun = 0;
-    if (!Number.isInteger(s.libraryThumbSize) || s.libraryThumbSize < 96 || s.libraryThumbSize > 240) s.libraryThumbSize = SETTINGS_DEFAULT.libraryThumbSize;
+    if (!Number.isInteger(s.libraryThumbSize) || s.libraryThumbSize < LIBRARY_THUMB_SIZE.min || s.libraryThumbSize > LIBRARY_THUMB_SIZE.max) s.libraryThumbSize = SETTINGS_DEFAULT.libraryThumbSize;
   if (!['general', 'rendering', 'memory', 'diagnostics', 'agents', 'packs'].includes(s.settingsPage)) s.settingsPage = 'general';
     if (!AI_EP_PREFERENCES.includes(s.aiEpPreference)) s.aiEpPreference = SETTINGS_DEFAULT.aiEpPreference;
     if (!Number.isInteger(s.aiIdleTimeoutSecs) || s.aiIdleTimeoutSecs < 0 || s.aiIdleTimeoutSecs > 86400) {
