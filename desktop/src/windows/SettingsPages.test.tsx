@@ -2,12 +2,12 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), cache: vi.fn(), clear: vi.fn(), configure: vi.fn(), report: vi.fn(), aiStatus: vi.fn(), aiUnload: vi.fn(), pickFolder: vi.fn(), directory: vi.fn() }));
+const mocks = vi.hoisted(() => ({ downloadUpdate: vi.fn(), invoke: vi.fn(), cache: vi.fn(), clear: vi.fn(), configure: vi.fn(), report: vi.fn(), aiStatus: vi.fn(), aiUnload: vi.fn(), pickFolder: vi.fn(), directory: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('../ports/host', () => ({ hostPort: () => ({ memoryReport: mocks.report, aiRuntimeStatus: mocks.aiStatus, aiUnload: mocks.aiUnload }) }));
 vi.mock('../state/displayCache', () => ({ displayCacheStatus: mocks.cache, clearDisplayCache: mocks.clear, configureDisplayCache: mocks.configure, setDisplayCacheDirectory: mocks.directory }));
 vi.mock('../platform', () => ({ platform: () => ({
-  kind: 'tauri',
+  kind: 'tauri', downloadUpdate: mocks.downloadUpdate,
   reveal: vi.fn(), openUrl: vi.fn(), pickFolder: mocks.pickFolder,
   agentAccessGet: () => mocks.invoke('agent_access_get'),
   agentAccessSet: (enabled: boolean) => mocks.invoke('agent_access_set', { enabled }),
@@ -18,6 +18,7 @@ vi.mock('../controls/controls', () => ({ ToggleRow: (p: { label: string; disable
   <button disabled={p.disabled} aria-pressed={p.on} onClick={() => p.onChange(!p.on)}>{p.label}</button> }));
 import { AgentsSettings, MemorySettings, UpdateSettings, formatBytes } from './SettingsPages';
 import { settingsStore } from '../state/settings';
+import { useUpdate } from './updateFlow';
 let root: Root, div: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal('React', React); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.clearAllMocks();
@@ -62,6 +63,24 @@ it('lets Windows users disable startup checks without disabling manual checks', 
   expect(settingsStore.getState().checkUpdatesOnStartup).toBe(false);
   expect(button('Check for ClearRoll updates').disabled).toBe(false);
   await act(async () => toggle.click());
+});
+it('finds an already verified installer on a manual check without starting installation', async () => {
+  const rootUrl = 'https://github.com/Markhhyu/ClearRoll/releases';
+  const name = 'ClearRoll-4.0.0-x64-setup.exe';
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify([{
+    tag_name: 'v4.0.0', html_url: rootUrl + '/tag/v4.0.0', draft: false, prerelease: false,
+    assets: [{ name, state: 'uploaded', size: 123, browser_download_url: rootUrl + '/download/v4.0.0/' + name }],
+  }])));
+  mocks.downloadUpdate.mockResolvedValue(true);
+  const resume = vi.fn();
+  await act(async () => root.render(<UpdateSettings version="3.5.0" os="windows" onTransfer={resume} />));
+  await act(async () => button('Check for ClearRoll updates').click());
+  expect(mocks.downloadUpdate).toHaveBeenCalledExactlyOnceWith('4.0.0', true, expect.any(Function));
+  expect(useUpdate.getState().prompt).toBe(false);
+  await act(async () => button('Install ClearRoll 4.0.0…').click());
+  expect(resume).toHaveBeenCalledOnce();
+  expect(useUpdate.getState()).toMatchObject({ phase: 'ready', prompt: true });
+  await act(async () => useUpdate.setState(useUpdate.getInitialState(), true));
 });
 it('shows real ledger values and only clears the preview disk cache', async () => {
   mocks.report.mockResolvedValue({ total_bytes: 2 * 1024 ** 3, suspended_bytes: 1024 ** 3, persistent: { source_bytes: 256 * 1024 ** 2 } });

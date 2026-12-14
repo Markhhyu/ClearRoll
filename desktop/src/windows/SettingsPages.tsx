@@ -8,6 +8,7 @@ import { ToggleRow } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
 import { clearDisplayCache, configureDisplayCache, displayCacheStatus, setDisplayCacheDirectory, type DisplayCacheStatus } from '../state/displayCache';
 import { checkWindowsUpdate, type UpdateStatus } from './updateCheck';
+import { downloadUpdate, useUpdate } from './updateFlow';
 
 const GiB = 1024 ** 3;
 export function formatBytes(value: unknown): string {
@@ -169,13 +170,31 @@ export function MemorySettings() {
   </>;
 }
 
-export function UpdateSettings({ version, os }: { version?: string; os?: string }) {
+function downloadable(status: UpdateStatus) {
+  return status.kind === 'available' && !status.version.includes('-')
+    && status.asset === `ClearRoll-${status.version}-x64-setup.exe`;
+}
+
+export function UpdateSettings({ version, os, onTransfer }: { version?: string; os?: string; onTransfer?: () => void }) {
+  const transfer = useUpdate();
+  const busy = transfer.phase === 'downloading' || transfer.phase === 'installing';
+  const start = (target: string) => {
+    onTransfer?.();
+    void downloadUpdate(target);
+  };
   const autoCheck = useSettings(s => s.checkUpdatesOnStartup);
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const check = async () => {
     setChecking(true);
-    setStatus(await checkWindowsUpdate(version ?? ''));
+    const result = await checkWindowsUpdate(version ?? '');
+    if (result.kind === 'available' && downloadable(result) && useUpdate.getState().phase === 'idle') {
+      const cached = await platform().downloadUpdate(result.version, true, () => {}).catch(() => false);
+      if (cached && useUpdate.getState().phase === 'idle') {
+        useUpdate.setState({ phase: 'ready', version: result.version, prompt: false });
+      }
+    }
+    setStatus(result);
     setChecking(false);
   };
   return <div className="settings-group">
@@ -185,13 +204,21 @@ export function UpdateSettings({ version, os }: { version?: string; os?: string 
     </div>
     {os === 'windows' && <ToggleRow label={t('settingsPages.checkOnStartup')} on={autoCheck}
       onChange={on => settingsStore.getState().set('checkUpdatesOnStartup', on)} />}
-    <button className="btn" disabled={checking || !version || (!!os && !/windows/i.test(os))} onClick={() => void check()}>
+    {transfer.phase === 'ready' && <button className="btn primary" onClick={() => {
+      onTransfer?.();
+      useUpdate.setState({ prompt: true });
+    }}>{t('startupUpdate.resume', { version: transfer.version })}</button>}
+    {transfer.phase === 'failed' && <button className="btn" onClick={() => start(transfer.version)}>{t('startupUpdate.retry')}</button>}
+    <button className="btn" disabled={busy || checking || !version || (!!os && !/windows/i.test(os))} onClick={() => void check()}>
       {checking ? t('settingsPages.checking') : !version ? t('settingsPages.loadingAppVersion') : t('settingsPages.checkForWindowsUpdates')}
     </button>
     {status && <div className="caption" role="status">
       {status.kind === 'available' || status.kind === 'current' ? <>
         {status.kind === 'available' ? t('settingsPages.windowsUpdateAvailable') : t('settingsPages.noNewerMatchingWindowsRelease')}: {status.version}<br />{status.asset}
-        <div><button className="btn" onClick={() => void platform().openUrl(status.url)}>{t('settingsPages.openReleasePage')}</button></div>
+        <div>
+          {downloadable(status) && status.version !== transfer.version &&
+            <button className="btn primary" disabled={busy} onClick={() => start(status.version)}>{t('startupUpdate.download')}</button>}
+          <button className="btn" onClick={() => void platform().openUrl(status.url)}>{t('settingsPages.openReleasePage')}</button></div>
       </> : status.kind === 'unavailable' ? t('settingsPages.noWindowsX64PackageWasFoundIn') : `${t('settingsPages.checkFailed')}: ${'reason' in status ? status.reason : ''}`}
     </div>}
   </div>;

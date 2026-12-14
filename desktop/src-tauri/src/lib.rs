@@ -22,6 +22,7 @@ pub mod diagnostics;
 mod display_profile;
 pub mod legacy_migration;
 mod source_revision;
+mod updates;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -686,6 +687,7 @@ pub fn run() {
             let sidecar_dir = data_dir.join("Sidecars");
             let host = HostManager::new(handle.clone());
             let argv: Vec<String> = std::env::args().collect();
+            app.manage(updates::Updates::default());
             app.manage(Arc::new(catalog_db::CatalogDbPool::default()));
             let frames = Arc::new(frame_cache::FrameCache::new(
                 cache_dir.join("Frames-v1"),
@@ -735,6 +737,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            updates::download_update,
+            updates::install_update,
             display_profile::display_profile,
             display_profile::test_display_monitor,
             host_request,

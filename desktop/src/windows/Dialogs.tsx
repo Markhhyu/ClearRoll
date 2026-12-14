@@ -134,7 +134,7 @@ function SettingsDialogContent() {
               </div>
             </div>
             <NewPhotoDefaultsSettings />
-            <UpdateSettings version={paths?.version} os={paths?.os} />
+            <UpdateSettings version={paths?.version} os={paths?.os} onTransfer={() => setPages({ settingsOpen: false, packsAutoCheck: false })} />
           </>
         )}
         {page === 'rendering' && (

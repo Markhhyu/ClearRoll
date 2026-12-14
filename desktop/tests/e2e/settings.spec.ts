@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type * as PlatformModule from '../../src/platform';
 import type * as PackModule from '../../src/ports/packs';
 
 test('settings distinguish browser-only capability gaps and never check updates on opening', async ({ page }) => {
@@ -57,4 +58,49 @@ test('content packs show their purpose first and keep management inside each car
   await expect(dialog.getByRole('button', { name: '卸载…' })).toHaveCount(1);
   await expect(cards.first().getByText('实测', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('button', { name: '完成' })).toBeInViewport();
+});
+
+test('Windows update waits for confirmation after a background download and a deferral', async ({ page }) => {
+  const url = 'https://github.com/Markhhyu/ClearRoll/releases';
+  const name = 'ClearRoll-4.0.0-x64-setup.exe';
+  await page.route('https://api.github.com/**', route => route.fulfill({ json: [{
+    tag_name: 'v4.0.0', html_url: url + '/tag/v4.0.0', draft: false, prerelease: false,
+    assets: [{ name, size: 123, state: 'uploaded', browser_download_url: url + '/download/v4.0.0/' + name }],
+  }] }));
+  await page.goto('/?open=');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  const transfer = await page.evaluateHandle(async () => {
+    const path = '/src/platform/index.ts';
+    const loaded = performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === path)?.name ?? path;
+    const { platform } = await import(loaded) as typeof PlatformModule;
+    const app = platform();
+    if (app.kind !== 'browser') throw new Error('Requires browser stubs');
+    const paths = await app.appPaths();
+    app.appPaths = async () => ({ ...paths, version: '3.5.0', os: 'windows' });
+    const calls: string[] = [];
+    let finish!: () => void;
+    app.downloadUpdate = async (version, cachedOnly, progress) => {
+      if (cachedOnly) return false;
+      calls.push('download ' + version);
+      progress(43);
+      return new Promise<boolean>(resolve => { finish = () => resolve(true); });
+    };
+    app.installUpdate = async version => { calls.push('install ' + version); };
+    app.closeWindow = async () => { calls.push('close'); };
+    return { calls, complete: () => finish() };
+  });
+  await page.keyboard.press('Control+,');
+  const settings = page.getByTestId('settings');
+  await settings.getByRole('button', { name: 'Check for ClearRoll updates' }).click();
+  await settings.getByRole('button', { name: 'Download now' }).click();
+  await expect(settings).toBeHidden();
+  await expect(page.getByText(/Downloading ClearRoll 4.*43%/)).toBeVisible();
+  await transfer.evaluate(t => t.complete());
+  const prompt = page.getByTestId('startup-update');
+  await prompt.getByRole('button', { name: 'Install later' }).click();
+  await page.keyboard.press('Control+,');
+  await settings.getByRole('button', { name: /Install ClearRoll 4/ }).click();
+  expect(await transfer.evaluate(t => t.calls)).toEqual(['download 4.0.0']);
+  await prompt.getByRole('button', { name: 'Update now' }).click();
+  await expect.poll(() => transfer.evaluate(t => t.calls)).toEqual(['download 4.0.0', 'install 4.0.0', 'close']);
 });

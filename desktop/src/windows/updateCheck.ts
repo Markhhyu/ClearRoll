@@ -50,6 +50,13 @@ export function selectWindowsRelease(body: unknown, currentVersion: string, chan
     if (v.pre && (channel === 'stable' || !installed.pre)) continue;
     const asset = r.assets.find((a: { name?: unknown; browser_download_url?: unknown; size?: unknown; state?: unknown }) => {
       if (typeof a?.name !== 'string' || typeof a.size !== 'number' || a.size <= 0 || a.state !== 'uploaded') return false;
+      // The startup prompt offers direct download. Legacy filenames and MSI
+      // links remain available through the manual release page check.
+      if (channel === 'stable') {
+        const name = `ClearRoll-${displayVersion(v)}-x64-setup.exe`;
+        return r.tag_name === `v${displayVersion(v)}` && a.name === name
+          && a.browser_download_url === `${REPO}/releases/download/${r.tag_name}/${name}`;
+      }
       const n = a.name.toLowerCase();
       return (n.includes('clearroll') || n.includes('spektralab'))
         && /(?:^|[-_. ])(?:x64|amd64|win64)(?:[-_. ]|$)/.test(n)

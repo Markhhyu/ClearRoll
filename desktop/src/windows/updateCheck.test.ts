@@ -49,9 +49,17 @@ describe('Windows release identification', () => {
     expect(selectWindowsRelease([release('v1.2.0')], '1.2.0').kind).toBe('current');
   });
   it('uses only stable releases at startup even from a prerelease build', () => {
-    const candidates = [windows('4.1.0-beta.1'), windows('4.0.0'), windows('4.2.0', true)];
+    const stable = release('v4.0.0', 'ClearRoll-4.0.0-x64-setup.exe');
+    const beta = { ...release('v4.1.0-beta.1', 'ClearRoll-4.1.0-beta.1-x64-setup.exe'), prerelease: true };
+    const candidates = [beta, stable, { ...release('v4.2.0', 'ClearRoll-4.2.0-x64-setup.exe'), draft: true }];
     expect(selectWindowsRelease(candidates, '4.0.0-beta.1', 'stable')).toMatchObject({ kind: 'available', version: '4.0.0' });
     expect(selectWindowsRelease([candidates[0]], '4.0.0-beta.1', 'stable').kind).toBe('unavailable');
+  });
+  it('only offers the exact native x64 setup executable at startup', () => {
+    const legacy = release('v4.0.0', 'ClearRoll-4.0.0-x64.msi');
+    const mismatch = release('v4.0.0', 'ClearRoll-3.5.0-x64-setup.exe');
+    expect(selectWindowsRelease([legacy, mismatch], '3.5.0', 'stable').kind).toBe('unavailable');
+    expect(selectWindowsRelease([legacy], '3.5.0').kind).toBe('available');
   });
   it('requires the release page and installer to belong to the reported tag', () => {
     const candidate = windows('4.0.0');

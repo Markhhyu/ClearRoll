@@ -1,16 +1,43 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
-import { t } from '../i18n';
+import { t, type StringKey } from '../i18n';
 import { platform } from '../platform';
+import { prepareWindowClose, sessionStore } from '../state/session';
 import { settingsStore } from '../state/settings';
 import { checkWindowsUpdate } from './updateCheck';
+import { downloadFailure, downloadUpdate, useUpdate } from './updateFlow';
 
-interface Offer { current: string; version: string; url: string }
+interface Offer { current: string; version: string }
+
+async function install() {
+  const { phase, version } = useUpdate.getState();
+  if (phase !== 'ready') return;
+  const retry = (error: StringKey) => useUpdate.setState({ phase: 'ready', error });
+  useUpdate.setState({ phase: 'installing', error: null });
+  try {
+    if (sessionStore.getState().batchExporting) return retry('startupUpdate.busy');
+    if (!await prepareWindowClose()) return retry('startupUpdate.save');
+    if (sessionStore.getState().batchExporting) return retry('startupUpdate.busy');
+    await platform().installUpdate(version);
+  } catch (error) {
+    if (error === 'integrity') return downloadFailure(error);
+    return retry('startupUpdate.launch');
+  }
+  // The normal close handler may still veto the request. Never relaunch the
+  // wizard because a window could not close or an export started meanwhile.
+  try {
+    if (!sessionStore.getState().batchExporting) await platform().closeWindow();
+  } catch (error) {
+    platform().log('warn', 'Update window close failed: ' + String(error));
+  } finally {
+    useUpdate.setState(useUpdate.getInitialState(), true);
+  }
+}
 
 export function StartupUpdateDialog({ blocked }: { blocked: boolean }) {
   const [offer, setOffer] = useState<Offer | null>(null);
-  const [failed, setFailed] = useState(false);
   const later = useRef<HTMLButtonElement>(null);
+  const transfer = useUpdate();
 
   useEffect(() => {
     const desktop = platform();
@@ -18,11 +45,14 @@ export function StartupUpdateDialog({ blocked }: { blocked: boolean }) {
     let cancelled = false;
     async function check() {
       const { os, version } = await desktop.appPaths();
-      // A StrictMode cleanup or an opt-out can happen before app info arrives.
       if (cancelled || os !== 'windows' || !version) return;
       const result = await checkWindowsUpdate(version, fetch, 'stable');
       if (cancelled || result.kind !== 'available' || result.version === settingsStore.getState().skippedUpdateVersion) return;
-      setOffer({ current: version, version: result.version, url: result.url });
+      // Reuse a prior download only after native verification. This probe never downloads an installer.
+      const cached = await desktop.downloadUpdate(result.version, true, () => {}).catch(() => false);
+      if (cancelled || useUpdate.getState().phase !== 'idle') return;
+      if (cached) useUpdate.setState({ phase: 'ready', version: result.version, prompt: true });
+      else setOffer({ current: version, version: result.version });
     }
     const unsubscribe = settingsStore.subscribe((state, previous) => {
       if (previous.checkUpdatesOnStartup && !state.checkUpdatesOnStartup) {
@@ -30,45 +60,57 @@ export function StartupUpdateDialog({ blocked }: { blocked: boolean }) {
         setOffer(null);
       }
     });
-    // A failed startup check is silent. Settings retains the manual diagnostics.
-    queueMicrotask(() => {
-      if (!cancelled) void check().catch(() => {});
-    });
+    queueMicrotask(() => { if (!cancelled) void check().catch(() => {}); });
     return () => { cancelled = true; unsubscribe(); };
   }, []);
 
-  if (!offer || blocked) return null;
-  const dismiss = () => setOffer(null);
+  const { phase, percent, error } = transfer;
+  if (phase === 'downloading') return (
+    <div className="update-progress" role="status">
+      {t('startupUpdate.progress', { version: transfer.version, percent })}
+      <progress max={100} value={percent} />
+    </div>
+  );
+  if (blocked || (phase === 'idle' ? !offer : !transfer.prompt)) return null;
+  const version = phase === 'idle' ? offer!.version : transfer.version;
+  const installing = phase === 'installing';
+  const ready = phase === 'ready' || installing;
+  const dismiss = () => {
+    if (installing) return;
+    setOffer(null);
+    useUpdate.setState({ prompt: false, error: null });
+  };
   const skip = () => {
-    settingsStore.getState().set('skippedUpdateVersion', offer.version);
+    settingsStore.getState().set('skippedUpdateVersion', version);
     dismiss();
   };
-  const download = async () => {
-    try {
-      await platform().openUrl(offer.url);
-      dismiss();
-    } catch {
-      setFailed(true);
-    }
+  const submit = () => {
+    setOffer(null);
+    if (ready) void install();
+    else void downloadUpdate(version);
   };
+  const title = ready ? 'startupUpdate.complete' : phase === 'failed' ? 'startupUpdate.interrupted' : 'startupUpdate.title';
+  const action = installing ? 'startupUpdate.starting' : ready ? 'startupUpdate.install'
+    : phase === 'failed' ? 'startupUpdate.retry' : 'startupUpdate.download';
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open) dismiss(); }}>
+    <Dialog.Root key={title} open onOpenChange={open => { if (!open) dismiss(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog update-prompt" data-testid="startup-update"
           onKeyDown={event => event.stopPropagation()}
           onOpenAutoFocus={event => { event.preventDefault(); later.current?.focus(); }}>
-          <Dialog.Title asChild>
-            <h2>{t('startupUpdate.title', { version: offer.version })}</h2>
-          </Dialog.Title>
+          <Dialog.Title asChild><h2>{t(title, { version })}</h2></Dialog.Title>
           <Dialog.Description className="dialog-body">
-            {t('startupUpdate.description', { version: offer.current })}
+            {ready ? t('startupUpdate.confirm') : phase === 'failed' ? t('startupUpdate.notInstalled')
+              : t('startupUpdate.description', { version: offer!.current })}
           </Dialog.Description>
-          {failed && <div className="dialog-body" role="alert">{t('startupUpdate.failed')}</div>}
+          {error && <div className="dialog-body" role="alert">{t(error)}</div>}
           <div className="dialog-actions">
-            <button className="btn skip-version" onClick={skip}>{t('startupUpdate.skip')}</button>
-            <button className="btn" ref={later} onClick={dismiss}>{t('startupUpdate.later')}</button>
-            <button className="btn primary" onClick={() => void download()}>{t('startupUpdate.download')}</button>
+            {phase === 'idle' && <button className="btn skip-version" onClick={skip}>{t('startupUpdate.skip')}</button>}
+            <button className="btn" ref={later} disabled={installing} onClick={dismiss}>
+              {t(ready ? 'startupUpdate.defer' : 'startupUpdate.later')}
+            </button>
+            <button className="btn primary" disabled={installing} onClick={submit}>{t(action)}</button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>
