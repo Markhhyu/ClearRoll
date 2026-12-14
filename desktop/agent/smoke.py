@@ -197,6 +197,19 @@ def check_projects(root, cli, good, tool):
     for invalid in [{'publish': True}, {'media': [refs[0], refs[0]]}, {'media': [dict(refs[0], exportedAt=0)]}]:
         assert tool('save_post_draft', {**args, **current, 'draft': invalid})['isError']
     result = cli('project', '--json', json.dumps(project))
+    def statuses():
+        return {f['path']: set(f['publishedOn']) for f in good('project_media', {**project, 'kind': 'outputs'})['items']}
+    assert not any(statuses().values())
+    mark = {**current, 'channel': 'rednote', 'status': 'published', 'media': refs}
+    for bad in [[], [refs[0], refs[0]], [refs[0], dict(refs[1], exportedAt=0)]]:
+        assert tool('set_publication_status', {**mark, 'media': bad})['isError']
+    current = token(good('set_publication_status', mark))
+    assert tool('set_publication_status', mark)['isError']
+    current = token(cli('post-status', '--json', json.dumps({**mark, **current, 'channel': 'douyin', 'media': refs[:1]})))
+    assert statuses() == {refs[0]['path']: {'douyin', 'rednote'}, second: {'rednote'}}
+    good('set_publication_status', {**mark, **current, 'status': 'unpublished'})
+    assert statuses() == {refs[0]['path']: {'douyin'}, second: set()}
+    assert cli('project', '--json', json.dumps(project))['drafts'] == result['drafts']
     assert len(result['drafts']) == 5 and result['drafts']['douyin']['media'] == refs
     assert result['drafts']['douyin']['music'] == 'BGM 106 bpm'
     assert hashlib.sha256(source.read_bytes()).digest() == digest
@@ -232,7 +245,7 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
             m=Lines(cmd+(['--mcp'] if launcher else ['mcp']),env,log)
             try:
                 assert m.send('initialize',{'protocolVersion':'2025-06-18'},True)['result']['capabilities']['tools']=={}
-                assert len(m.send('tools/list',rpc=True)['result']['tools'])==24
+                assert len(m.send('tools/list',rpc=True)['result']['tools'])==25
                 def tool(name,args=None):return m.send('tools/call',{'name':name,'arguments':args or {}},True)['result']
                 def good(name,args=None):
                     r=tool(name,args);assert not r['isError'],r;return json.loads(r['content'][0]['text'])

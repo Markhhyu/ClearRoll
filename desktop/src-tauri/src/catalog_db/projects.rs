@@ -190,6 +190,9 @@ fn media(c: &Value, entries: &Entries, a: &Value) -> Result<Vec<Value>> {
         let key = string(&item["source"])?;
         if let Some(shot) = shots.get(key) {
             let mut output = item.clone();
+            if !output["publishedOn"].is_array() {
+                output["publishedOn"] = json!([]);
+            }
             output["shotId"] = (*shot).clone();
             output["source"] = entries[key]["path"].clone();
             outputs.push(output);
@@ -202,7 +205,11 @@ pub(crate) fn call(root: &Path, name: &str, a: &Value) -> Result<Value> {
     let mut conn = connect(root)?;
     let writing = matches!(
         name,
-        "save_project" | "save_post_draft" | "link_project" | "review_project"
+        "save_project"
+            | "save_post_draft"
+            | "set_publication_status"
+            | "link_project"
+            | "review_project"
     );
     let tx = conn
         .transaction_with_behavior(if writing {
@@ -253,6 +260,7 @@ pub(crate) fn call(root: &Path, name: &str, a: &Value) -> Result<Value> {
         "save_project" => write::plan(&mut c, a)?,
         "link_project" => write::link(&tx, &mut c, &mut entries, a)?,
         "review_project" => write::review(&tx, &c, &mut entries, a)?,
+        "set_publication_status" => write::publication(&mut c, a)?,
         "save_post_draft" => write::draft(&mut c, a)?,
         _ => return Err("Unknown project operation".into()),
     }

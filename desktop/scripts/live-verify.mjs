@@ -1116,10 +1116,34 @@ async function main() {
         await page.getByTestId('post-save').click();
         await page.locator('[data-testid=post-desk]:enabled').waitFor();
         await page.waitForFunction(() => !!globalThis.__CLEARROLL_TEST__.getProjects()[0].project.drafts?.douyin);
+        const readPosts = () => page.evaluate(() => globalThis.__CLEARROLL_TEST__.getProjects()[0].project.outputs.map((o) => o.publishedOn ?? []));
+        if ((await readPosts()).flat().length) throw new Error('Draft marked an output published');
+        const mark = async (testId) => {
+          await page.getByTestId(testId).click();
+          await page.locator('[data-testid=post-desk]:enabled').waitFor();
+        };
+        await mark('post-mark-all');
+        await page.getByTestId('post-channel').selectOption('douyin');
+        await mark('post-mark');
+        const marked = await readPosts();
+        if (!marked.every((channels) => channels.includes('rednote')) || marked.flat().filter((ch) => ch === 'douyin').length !== 1)
+          throw new Error('Single and batch publication records incorrect');
+        await mark('post-mark');
+        if ((await readPosts()).flat().join() !== 'rednote,rednote') throw new Error('Undo affected the wrong channel');
+        await page.getByTestId('post-channel').selectOption('rednote');
+        await page.getByTestId('post-preview').waitFor();
+        await page.getByTestId('post-tile').nth(1).waitFor();
         await page.screenshot({ path: join(outDir, 'post.png') });
+        await page.getByTestId('post-open').click();
+        await page.getByTestId('project-publication-filter').selectOption('unpublished');
+        if (await page.getByTestId('project-output').count()) throw new Error('Published item appeared in unpublished list');
+        await page.getByTestId('project-publication-filter').selectOption('rednote');
+        await page.getByTestId('project-publication').first().waitFor();
+        await page.screenshot({ path: join(outDir, 'published.png') });
         await closeDesktop();
         await launchDesktop();
         await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getProjects().length === 1);
+        if ((await readPosts()).flat().join() !== 'rednote,rednote') throw new Error('Publication flags lost after restart');
         const drafts = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getProjects()[0].project.drafts);
         if (drafts?.douyin?.body !== 'Off script' || drafts.douyin.mood !== 'fun'
           || !drafts.rednote?.body.includes('A glance over a book.')
@@ -1141,7 +1165,11 @@ async function main() {
           if (items.length !== 2 || items.find((o) => o.path === first.path)?.grade.id !== grade)
             throw new Error('CLI did not read the desktop export grade');
           const music = '106 BPM · 4 beats';
-          command('post-save', { projectId, revision, channel: 'douyin', draft: { music } });
+          if (!items.every((o) => o.publishedOn.join() === 'rednote')) throw new Error('CLI did not read desktop publication flags');
+          const result = command('post-status', { projectId, revision, channel: 'douyin', status: 'published',
+            media: [{ path: items[0].path, exportedAt: items[0].exportedAt }] });
+          command('post-save', { projectId, revision: result.revision, channel: 'douyin', draft: { music } });
+          await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getProjects()[0].project.outputs[0].publishedOn.includes('douyin'));
           await page.waitForFunction((value) => globalThis.__CLEARROLL_TEST__.getProjects()[0]?.project.drafts?.douyin?.music === value, music);
           const updated = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getProjects()[0].project.drafts);
           if (updated.douyin.body !== 'Off script' || updated.rednote.media[0]?.path !== outputs[1].path)

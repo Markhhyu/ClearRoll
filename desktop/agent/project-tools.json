@@ -110,7 +110,7 @@
   {
     "name": "project_media",
     "command": "project-media",
-    "description": "Page original entries or finished exports with source, grade and export timestamp. Optionally filter by shot.",
+    "description": "Page original entries or finished exports with source, grade and export timestamp. Optionally filter by shot. Each output includes publishedOn (channel IDs, empty if unpublished).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -321,6 +321,28 @@
         "channel",
         "draft"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "set_publication_status",
+    "command": "post-status",
+    "description": "Record or undo confirmed external publication for these exact exports on one channel in this project. Never posts online. Do not infer publication from a draft, export or clipboard copy.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "minLength": 1},
+        "channel": {"type": "string", "minLength": 1, "enum": ["rednote", "douyin", "wechat", "instagram", "zhihu"]},
+        "status": {"type": "string", "enum": ["published", "unpublished"]},
+        "media": {
+          "type": "array",
+          "items": {"type": "object", "properties": {"path": {"type": "string", "minLength": 1}, "exportedAt": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}}, "required": ["path", "exportedAt"], "additionalProperties": false},
+          "minItems": 1,
+          "maxItems": 500
+        }
+      },
+      "required": ["projectId", "revision", "channel", "status", "media"],
       "additionalProperties": false
     }
   },

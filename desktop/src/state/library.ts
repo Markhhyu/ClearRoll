@@ -35,8 +35,8 @@ import {
   sourceEntries,
   updateEntries,
 } from '@shared/catalog';
-import { readDrafts, type PostDrafts } from '@shared/publication';
-import { linkShot, recordOutputs, type CreativeProject, type FinishedPhoto, type ProjectTarget } from '@shared/creativeProject';
+import { readDrafts, type Channel, type PostDraft, type PostDrafts } from '@shared/publication';
+import { linkShot, markPublication, recordOutputs, type CreativeProject, type FinishedPhoto, type ProjectTarget } from '@shared/creativeProject';
 import { type FileEntry, baseName, joinPath, platform } from '../platform';
 import { hostPort } from '../ports/host';
 import { poolPort } from '../ports/pool';
@@ -461,11 +461,20 @@ export function assignProjectPhotos(target: ProjectTarget, paths = store().selec
   return saveProjects(linkShot(store().catalog, target, paths));
 }
 
-export async function savePostDrafts(id: string, drafts: PostDrafts) {
+export function savePostDrafts(id: string, drafts: PostDrafts) {
+  return updatePost(id, (project) => ({ ...project, drafts: readDrafts(drafts, project.outputs) }));
+}
+
+export function savePublication(id: string, files: PostDraft['media'], channel: Channel, published: boolean) {
+  return updatePost(id, (project) => markPublication(project, files, channel, published));
+}
+
+async function updatePost(id: string, change: (current: CreativeProject) => CreativeProject | null) {
   const catalog = store().catalog;
   const current = catalog.collections.find((c) => c.id === id);
   if (!current?.project) return false;
-  const project = { ...current.project, drafts: readDrafts(drafts, current.project.outputs) };
+  const project = change(current.project);
+  if (!project) return false;
   await saveProjects({ ...catalog, collections: catalog.collections.map((c) => c.id === id ? { ...c, project } : c) });
   return store().persistedCatalog?.collections.find((c) => c.id === id)?.project === project;
 }

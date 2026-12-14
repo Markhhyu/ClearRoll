@@ -110,7 +110,7 @@ reference. A LUT reference alone does not enable a look. Reset clears the pins.
 
 ## Build and validation
 
-The Rust binaries expose all 24 tools. Run `clearroll-cli --mcp` for MCP over
+The Rust binaries expose all 25 tools. Run `clearroll-cli --mcp` for MCP over
 stdio (`mcp` still works). The desktop binary also accepts `--mcp` when launched
 by an MCP client with stdio pipes. On upgrade, opening ClearRoll refreshes a
 managed shell wrapper that points into the same installation. Replace any
@@ -169,6 +169,7 @@ or `--json -` on stdin. Run `schema` for `creativeTools` and all argument types.
 | `versions` | `photo_versions` | Current photo revision, active variant and snapshots |
 | `version-save` | `save_photo_version` | `copy` or `snapshot` with a name, `select` or `restore` by ID |
 | `post-save` | `save_post_draft` | Patch a local channel draft. The first media item is the cover |
+| `post-status` | `set_publication_status` | Mark or undo a confirmed publication on one platform for exact project exports |
 
 ### Example session
 
@@ -192,6 +193,13 @@ Send the following arguments in order, substituting returned IDs and revisions.
    `{"projectId":"P","revision":"R2","channel":"douyin","draft":{"title":"After class","body":"One more take","music":"106 BPM, cut every four beats","media":[{"path":"D:\\Out\\A.jpg","exportedAt":1797200000000}]}}`.
    Omitted fields and other channels are preserved. Supported channels are `rednote`, `douyin`, `wechat`, `instagram`, `zhihu`.
    Music and timing are private notes, excluded from copied text. No social account access, music licensing check, upload or publication is performed.
+
+7. After the user confirms an external post, record it with `set_publication_status` and
+   `{"projectId":"P","revision":"R3","channel":"douyin","status":"published","media":[{"path":"D:\\Out\\A.jpg","exportedAt":1797200000000}]}`.
+   Read `project_media` for outputs. Each `publishedOn` lists recorded channels in this project.
+   An empty array means no publication recorded. Use `unpublished` to undo only that channel.
+   Changing drafts leaves these marks alone. Replacing an export starts a new, unmarked version.
+   These local records never create or delete posts on any platform.
 
 Read the latest revision before changing an existing project or photo. Project and photo tokens are separate.
 Re-read after conflicts or exports. Replacing a file at the same path removes its old draft references.

@@ -53,7 +53,7 @@ def main():
                                                    lambda rows: len(rows) == 1 and rows[0]["result"]["enabled"] is False),
             "node_mcp_initialize_and_list_p95_ms": sample(mcp, intro + list_tools, env, args.runs,
                                                          lambda rows: len(rows) == 2 and
-                                                         len(rows[1]["result"]["tools"]) == 24),
+                                                         len(rows[1]["result"]["tools"]) == 25),
         }))
 
 
