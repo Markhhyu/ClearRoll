@@ -240,6 +240,7 @@ button.library-folder-disclosure { cursor: pointer; }
   align-content: start;
   padding: 12px;
   overflow-y: auto;
+  overflow-anchor: none; /* Zoom restores the hovered row after reflow. */
 }
 
 .library-virtual-spacer { grid-column: 1 / -1; pointer-events: none; }
@@ -261,18 +262,20 @@ button.library-folder-disclosure { cursor: pointer; }
 .library-thumb {
   position: relative;
   aspect-ratio: 4 / 3;
+  width: 100%;
+  max-height: max(80px, calc(var(--library-grid-height) - 20px - 24px * var(--ui-scale)));
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
-  border-radius: 3px;
   background: var(--navigator-well);
 }
 
 .library-thumb img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -762,8 +765,6 @@ button.library-folder-disclosure { cursor: pointer; }
   border: 1px solid var(--border-subtle);
   background: var(--plot);
 }
-.library-thumb img { transition: transform 220ms var(--ease); }
-.library-cell:hover .library-thumb img { transform: scale(1.025); }
 .library-thumb-missing {
   border: 1px dashed var(--border-subtle);
   border-radius: var(--radius-md);

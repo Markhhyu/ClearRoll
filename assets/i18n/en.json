@@ -956,6 +956,7 @@
  "libraryView.setAsReference": "Set as reference",
  "libraryView.smartCollectionName": "Smart collection name",
  "libraryView.smartCollections": "Smart Collections",
+ "libraryView.zoomHint": "Ctrl + mouse wheel over the grid to resize thumbnails",
  "libraryView.sort": "Sort",
  "libraryView.star": "{{value}} star",
  "libraryView.stars": "Stars",

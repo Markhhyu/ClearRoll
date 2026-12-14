@@ -956,6 +956,7 @@
  "libraryView.setAsReference": "设为参考图",
  "libraryView.smartCollectionName": "智能集合名称",
  "libraryView.smartCollections": "智能集合",
+ "libraryView.zoomHint": "在图库中按住 Ctrl 滚动滚轮，调整缩略图大小",
  "libraryView.sort": "排序",
  "libraryView.star": "{{value}} 星",
  "libraryView.stars": "星级",

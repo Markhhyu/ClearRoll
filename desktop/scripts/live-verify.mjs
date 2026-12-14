@@ -1766,6 +1766,34 @@ async function main() {
           api.librarySelect([path]);
           return previous;
         }, p0);
+        const libraryPhoto = page.getByTestId('library-cell').filter({ hasText: basename(p0) }).first();
+        await libraryPhoto.hover();
+        const thumbnail = libraryPhoto.locator('img');
+        await thumbnail.waitFor({ timeout: opts.timeoutMs });
+        const complete = await thumbnail.evaluate(async (img) => {
+          await img.decode();
+          const style = globalThis.getComputedStyle(img);
+          return style.objectFit === 'contain' && style.transform === 'none';
+        });
+        if (!complete) throw new Error('Library thumbnail crops the photograph');
+        const size = page.getByTestId('library-thumb-size');
+        const initialWidth = (await libraryPhoto.boundingBox()).width;
+        const initialSize = Number(await size.inputValue());
+        await page.keyboard.down('Control');
+        try {
+          await page.mouse.wheel(0, -100);
+          await page.waitForFunction((s) => Number(globalThis.document.querySelector('[data-testid=library-thumb-size]').value) > s, initialSize);
+          if ((await libraryPhoto.boundingBox()).width <= initialWidth) throw new Error('Wheel did not enlarge the card');
+          await page.screenshot({ path: join(outDir, 'library-zoom.png') });
+          await libraryPhoto.hover();
+          const enlargedSize = Number(await size.inputValue());
+          await page.mouse.wheel(0, 100);
+          await page.waitForFunction((s) => Number(globalThis.document.querySelector('[data-testid=library-thumb-size]').value) < s, enlargedSize);
+          const restoredWidth = (await libraryPhoto.boundingBox()).width;
+          if (Math.abs(restoredWidth - initialWidth) > 0.01) {
+            throw new Error(`Ctrl+wheel failed to restore the original card width: ${initialWidth} -> ${restoredWidth}`);
+          }
+        } finally { await page.keyboard.up('Control'); }
         const previewStarted = performance.now();
         await page.getByTestId('library-open-loupe').click();
         const loupe = page.getByTestId('library-loupe');

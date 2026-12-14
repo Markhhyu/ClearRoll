@@ -33,7 +33,7 @@ export function computeGridColumns(innerWidth: number, minCardWidth: number, gap
 }
 
 /** Match `.library-cell` geometry before first DOM measurement:
- *  padding 6px*2 + border 1px*2 = 14px box inset, 4:3 thumb, 6px gap, ~24px footer. */
+ *  padding 6px*2 + border 1px*2 = 14px box inset, 4:3 preview area, 6px gap, ~24px footer. */
 export function estimateRowHeight(innerWidth: number, columns: number, gap: number, uiScale = 1): number {
   const cols = Math.max(1, columns);
   const cellWidth = Math.max(40, (Math.max(0, innerWidth) - Math.max(0, gap) * (cols - 1)) / cols);
