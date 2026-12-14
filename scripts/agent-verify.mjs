@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // agent-verify.mjs — unified multi-layer verification runner for ClearRoll agents.
 // Runs available C++ CTest, Python physics suites, Desktop checks, Agent bundle,
-// Rust unit tests, and Live WebView2/mock-web E2E checks, enforcing AGENTS.md §6
+// Rust unit tests, and Live WebView2/mock-web E2E checks, following AGENTS.md §6
 // (做了什么 / 没做什么 / 维护者怎么自己核对) and Trap 26 (no silent skip greens).
 
 import { spawnSync } from 'node:child_process';
@@ -116,14 +116,14 @@ function parseArgs(argv) {
     else if (a === '--out') opts.out = argv[++i] ? resolve(argv[i]) : null;
     else if (a === '--help' || a === '-h') {
       console.log(`Usage: node scripts/agent-verify.mjs [options]
-  --mode fast|full     'fast' runs guardrails + core suites; 'full' runs all 12 gates
+  --mode fast|full     'fast' runs core checks. 'full' requests all gates. Check the report for skips.
   --build-dir <dir>    CMake build dir (e.g. build/windows)
   --host-dir <dir>     Staged host dir containing clearroll-host[.exe] & engine/
   --python <exe>       Python executable with numpy/scipy for engine physics checks
   --live-exe <exe>     Installed ClearRoll binary for real WebView2/Vulkan & migration checks
   --photo <path>       Optional RAW/TIFF test photo passed to live-verify
   --mock-web           Run live-verify in Vite --mock-web headless Chromium mode
-  --e2e                Include Playwright 28-spec UI E2E suite (also enabled by --mode full)
+  --e2e                Include the Playwright UI E2E suite (also enabled by --mode full)
   --out <dir>          Output directory for verify-report.json & verify-report.md`);
       process.exit(0);
     }
@@ -291,7 +291,7 @@ function main() {
     });
   }
 
-  // 2. Engine Python physics suites
+  // 3. Engine Python physics suites
   const dll = buildDir ? engineDllIn(buildDir) : null;
   const resDir = buildDir ? resourcesIn(buildDir) : null;
   const physicsList = opts.mode === 'full' ? PHYSICS_SCRIPTS : [
@@ -344,7 +344,7 @@ function main() {
     });
   }
 
-  // 3. Desktop npm run check
+  // 4. Desktop npm run check
   {
     const r = runCmd(npmBin(), ['run', 'check'], desktopDir);
     const filesMatch = r.stdout.match(/Test Files\s+([^\n]+)/);
@@ -354,7 +354,7 @@ function main() {
       status: r.status === 0 ? 'PASS' : 'FAIL',
       ms: r.ms,
       summary: r.status === 0
-        ? `typecheck + eslint + arch(--strict) + vitest 通过 (${testsMatch?.[1]?.trim() ?? 'ok'})`
+        ? `typecheck + eslint + arch(--strict) + knip + vitest 通过 (${testsMatch?.[1]?.trim() ?? 'ok'})`
         : `npm run check failed (exit ${r.status}): ${(r.stderr || r.stdout).slice(-400)}`,
       command: 'npm run check',
       metrics: { files: filesMatch?.[1]?.trim(), tests: testsMatch?.[1]?.trim() },
@@ -362,7 +362,7 @@ function main() {
     });
   }
 
-  // 4. Desktop agent bundle
+  // 5. Desktop agent bundle
   {
     const r = runCmd(npmBin(), ['run', 'build:agent'], desktopDir);
     pushResult({
@@ -375,7 +375,7 @@ function main() {
     });
   }
 
-  // 5. Rust cargo test --locked
+  // 6. Rust cargo test --locked
   if (hasCargo()) {
     const tauriDir = join(desktopDir, 'src-tauri');
     const r = runCmd('cargo', ['test', '--locked'], tauriDir);
@@ -497,7 +497,7 @@ function main() {
     });
   }
 
-  // 10. Playwright mock-host UI E2E (28 specs)
+  // 10. Playwright mock-host UI E2E
   if (opts.e2e || opts.mode === 'full') {
     const r = runCmd(npmBin(), ['run', 'test:e2e', '--', '--workers=2', '--reporter=line'], desktopDir);
     const passMatch = (r.stdout + '\n' + r.stderr).match(/(\d+)\s+passed/);
@@ -518,7 +518,7 @@ function main() {
       id: 'playwright_e2e',
       status: 'SKIP',
       ms: 0,
-      summary: 'fast 模式未传 --e2e（跳过 75 项 Playwright 浏览器 UI 套件）',
+      summary: 'fast 模式未传 --e2e（跳过 Playwright 浏览器 UI 套件）',
       command: null,
       howToVerify: 'cd desktop && npm run test:e2e -- --workers=2 --reporter=line',
     });
@@ -571,7 +571,7 @@ function main() {
     });
   }
 
-  // 12. Live native binary verification (all 10 suites)
+  // 12. Live native binary verification (--suite all)
   if (opts.liveExe) {
     const liveOut = join(outDir, 'live-native');
     const args = [join(desktopDir, 'scripts', 'live-verify.mjs'), '--exe', resolve(opts.liveExe), '--suite', 'all', '--out', liveOut];
@@ -581,7 +581,7 @@ function main() {
       id: 'live_verify_native',
       status: r.status === 0 ? 'PASS' : 'FAIL',
       ms: r.ms,
-      summary: r.status === 0 ? '真实安装包 WebView2 + Vulkan 全 10 套件通过' : `live-verify native failed: ${(r.stderr || r.stdout).slice(-400)}`,
+      summary: r.status === 0 ? '原生桌面应用 WebView2 + Vulkan 验证通过（--suite all）' : `live-verify native failed: ${(r.stderr || r.stdout).slice(-400)}`,
       command: `node desktop/scripts/live-verify.mjs --exe "${resolve(opts.liveExe)}" --suite all --out "${liveOut}"`,
       howToVerify: `node desktop/scripts/live-verify.mjs --exe "${resolve(opts.liveExe)}" --suite all`,
     });

@@ -56,9 +56,9 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [`AGENTS.md`](../AGENTS.md) | AI 协作主手册：核心成像红线、Agent 可测试性准则、关键 Traps 索引、构建速查与汇报规范 |
-| [`scripts/agent-verify.mjs`](../scripts/agent-verify.mjs) / [`live-verify.mjs`](../desktop/scripts/live-verify.mjs) / [`testBridge.ts`](../desktop/src/app/testBridge.ts) | Agent 接管与全栈自测入口：7 门禁编排、`CLEARROLL_TEST_BRIDGE=1` 状态/像素自省与真机 WebView2 CDP 套件 |
-| [`docs/RELEASE-RUNBOOK.md`](RELEASE-RUNBOOK.md) | 发版步骤、6 处版本号联动脚本（`bump-version.mjs` / `check-versions.mjs`）与安装包验收 |
+| [`AGENTS.md`](../AGENTS.md) | 多会话与 Git 协作、成像红线、自动化接管、按范围验证、交付与发布权限 |
+| [`scripts/agent-verify.mjs`](../scripts/agent-verify.mjs) / [`live-verify.mjs`](../desktop/scripts/live-verify.mjs) / [`testBridge.ts`](../desktop/src/app/testBridge.ts) | Agent 接管与全栈自测入口：按模式编排检查并报告通过、失败与跳过项、`CLEARROLL_TEST_BRIDGE=1` 状态/像素自省与真机 WebView2 CDP 套件 |
+| [`docs/RELEASE-RUNBOOK.md`](RELEASE-RUNBOOK.md) | 发版步骤、6 个文件共 7 处版本值的同步脚本（`bump-version.mjs` / `check-versions.mjs`）与安装包验收 |
 | [`docs/VERIFY-CHECKLIST.md`](VERIFY-CHECKLIST.md) | 本机 vs CI 差异、PR 作业触发矩阵、Parity 门槛与 DirectML 验收清单 |
 | [`CONTRIBUTING.md`](../CONTRIBUTING.md) | 贡献指南、许可规范与提交前本地验证命令 |
 | [`SECURITY.md`](../SECURITY.md) | 离线隐私边界与安全漏洞私有披露途径 |
