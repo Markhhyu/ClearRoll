@@ -14,6 +14,24 @@ SPEC.loader.exec_module(MOD)
 
 
 class BuildSegmentationPackTests(unittest.TestCase):
+    def test_birefnet_has_separate_identity_preprocessing_and_notices(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            model, notices, output = root / "model.onnx", root / "notice.txt", root / "pack.zip"
+            model.write_bytes(b"ONNX" + bytes(range(256)) * 8)
+            notices.write_bytes(b"MIT License")
+            MOD.main(["--arch", "birefnet", "--prebuilt-fp16", str(model), "--version", "1.0.1",
+                      "--output", str(output), "--license-file", str(notices)])
+            with zipfile.ZipFile(output) as zf:
+                manifest = json.loads(zf.read("manifest.json"))
+                self.assertEqual(manifest["id"], "app.clearroll.model.birefnet-lite")
+                self.assertEqual(manifest["app"], ">=4 <5")
+                self.assertEqual(zf.read(manifest["licenseFile"]), notices.read_bytes())
+                descriptor = json.loads(zf.read("files/model.json"))
+                self.assertEqual(descriptor["activation"], "sigmoid")
+                self.assertEqual(descriptor["inputSize"], 1024)
+                self.assertEqual(zf.read("files/" + descriptor["file"]), model.read_bytes())
+
     def test_builds_valid_l1_model_pack_from_prebuilt_fp16(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

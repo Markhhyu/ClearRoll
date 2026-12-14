@@ -23,7 +23,9 @@ function packPurpose(pack: PackInfo) {
     };
     case 'subject-segmentation': return {
       title: t('packCards.aiSubjectMasks'),
-      description: t('packCards.createsASubjectMaskToSeparateA'),
+      description: pack.id === 'app.clearroll.model.birefnet-lite' || pack.id === 'app.spektralab.model.isnet-general-use'
+        ? t('packCards.exclusiveSubjectModels')
+        : t('packCards.createsASubjectMaskToSeparateA'),
     };
     case 'inpaint-smart': return {
       title: t('packCards.smartRemoval'),
@@ -95,6 +97,16 @@ function PackCard({ pack, version, extra, state, action, management, children }:
   );
 }
 
+export function isRecommendedSubjectModel(pack: RepositoryPack) {
+  return pack.kind === 'model' && pack.id === 'app.clearroll.model.birefnet-lite';
+}
+
+function subjectModelLabel(pack: RepositoryPack) {
+  if (isRecommendedSubjectModel(pack)) return t('packCards.recommended');
+  if (pack.kind === 'model' && pack.id === 'app.spektralab.model.isnet-general-use') return t('packCards.legacy');
+  return undefined;
+}
+
 export function RepositoryPackCard({ pack, size, busy, onInstall, onIgnore }: {
   pack: RepositoryPack;
   size: string;
@@ -103,7 +115,7 @@ export function RepositoryPackCard({ pack, size, busy, onInstall, onIgnore }: {
   onIgnore?: () => void;
 }) {
   return (
-    <PackCard pack={pack} version={pack.version} extra={[size, pack.author].filter(Boolean).join(' · ')}
+    <PackCard pack={pack} version={pack.version} state={subjectModelLabel(pack)} extra={[size, pack.author].filter(Boolean).join(' · ')}
       action={<button className="btn" type="button" disabled={busy} onClick={onInstall}>{t('packCards.install')}</button>}>
       {onIgnore && <div className="pack-actions"><button className="btn" type="button" disabled={busy} onClick={onIgnore}>
         {t('packCards.ignoreThisVersion')}

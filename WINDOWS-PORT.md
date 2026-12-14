@@ -166,11 +166,11 @@ described below.
 
     labelled toolbar button and **File → Library…** (`Ctrl+Shift+L`). The catalog
 
-    lives at `%AppData%\app.spektralab.desktop\Catalog\catalog.json` with
+    lives at `%AppData%\app.clearroll.desktop\Catalog\catalog.sqlite` with
 
     thumbnails in `Catalog\thumbs\` (Rust commands in
 
-    `desktop/src-tauri/src/catalog.rs`; logic in
+    `desktop/src-tauri/src/catalog_db.rs` and `catalog.rs`, with UI logic in
 
     `desktop/src/shared/catalog.ts` and `desktop/src/state/library.ts`); missing
 
@@ -327,7 +327,7 @@ CI notes.
 
   the interactive one (`desktop/src-tauri/src/pool.rs`, `HostPool`). Each worker
 
-  is a normal `spektralab-host` started with `HostManager::new_named(..., quiet)`
+  is a normal `clearroll-host` started with `HostManager::new_named(..., quiet)`
 
   so its state changes never reach the editor; the pool starts on demand and is
 

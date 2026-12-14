@@ -19,9 +19,8 @@ identify the tested build. This procedure does not need a push, tag or release.
 1. Stage the Windows host and resources from this checkout (not a release
    download). Follow [the Windows build instructions](../../engine/WINDOWS.md)
    or run `engine/build-windows-cross.sh` in the existing Linux/MinGW setup.
-   Pull the LFS model in the build checkout and use the project's ONNX
-   Runtime setup before staging. An already-staged host is suitable only if
-   it was built from the same source being checked.
+   Stage `clearroll-host.exe` and `clearroll-inpaint-worker.exe` from the same source. The default installer gets its optional AI models from content packs. A staged host must match the release commit.
+
 2. In an x64 MSVC Developer PowerShell with Rust stable and Node 24.23.0,
    run the following from the repository root. The GNU-only workstation
    can build the installer using the MinGW instructions below, but must not
@@ -35,7 +34,7 @@ identify the tested build. This procedure does not need a push, tag or release.
    Push-Location src-tauri
    cargo test --locked --lib --target x86_64-pc-windows-msvc
    Pop-Location
-   node scripts/package.mjs win --host-dir ..\build\host-win-x64
+   node scripts/package.mjs windows --host-dir ..\build\host-win-x64
    Pop-Location
    ```
 
@@ -83,7 +82,7 @@ set to `windows` and `publish_windows` left off. Download the
 `clearroll-windows-x64` artifact from that run. Ordinary PRs and branch
 pushes skip installer builds.
 
-### Recorded v4 installed-app run (2026-12-03)
+### Historical installed-app run (2026-12-03, before ClearRoll 4.0)
 
 The installed v4 candidate opened synthetic TIFFs. Profile install, selection,
 render/export, missing-profile refusal, reinstall recovery, edit-preset
@@ -112,24 +111,9 @@ $env:CLEARROLL_WIN_TOOLCHAIN = 'gnu'                                    # otherw
 npm run package:win -- --host-dir ..\build\host-win-x64
 ```
 
-`--host-dir` must hold `clearroll-host.exe`, `engine/`, `licenses/`,
-`onnxruntime.dll` and `DirectML.dll` in the same directory. The Windows runtime
-is Microsoft.ML.OnnxRuntime.DirectML 1.24.4 plus DirectML.dll from
-Microsoft.AI.DirectML 1.15.4 (`engine/setup-onnxruntime.ps1` fetches both).
-`onnxruntime.dll` imports `DirectML.dll` from its own directory, plus
-`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`.
-Put the VC++ DLLs next to the host as well, or package on Windows where Visual
-Studio's x64 CRT redist is installed: the packager copies the missing names
-from there. `d3d12.dll`, `dxgi.dll` and `dxcore.dll` are Windows system DLLs.
-It does not copy a MinGW runtime. `clearroll-host.exe` is linked with
-`-DSPEKTRALAB_STATIC_RUNTIME=ON` and imports only Windows system DLLs; v3.0.0's
-host imported `libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`,
-`libgomp-1.dll` and `libdl.dll`, and the installer did not contain them.
-Packaging reads every staged exe and dll and stops if one of them imports a
-DLL that is neither a Windows system DLL nor a file already in the payload.
-If esbuild stops with
-`remove ...\Temp\esbuild-...: Access is denied` on Windows, point `TEMP` at a workspace
-directory before running; the temporary esbuild binary can still be locked by a scanner.
+The staging directory contains `clearroll-host.exe`, `clearroll-inpaint-worker.exe`, `engine/` and `licenses/`. Keep host builds static (`SPEKTRALAB_STATIC_RUNTIME=ON`). The packaging script checks DLL imports against system libraries and files in the payload.
+
+The default build excludes ONNX weights. To bundle the optional Windows runtime, set `CLEARROLL_BUNDLE_ONNXRUNTIME=1` and supply `onnxruntime.dll`, `DirectML.dll` and the matching VC++ runtime dependencies. The default content-pack workflow is documented in [PACKS.md](PACKS.md).
 
 ## Linux cross-build setup
 
@@ -158,38 +142,7 @@ binary is `clearroll.exe`, and the application identifier is `app.clearroll.desk
 Because NSIS keys the install directory and the uninstall entry on the product name
 while changing `mainBinaryName` (`spektralab.exe` → `clearroll.exe`), uninstall an older
 SpektraLab/`spektralab.exe` build first before installing this unified ClearRoll build.
-The script refuses to run without `clearroll-host.exe` and its `engine/`
-resources. It also refuses if any tool is missing (`makensis`,
-`x86_64-w64-mingw32-gcc`, `x86_64-w64-mingw32-windres`, or the rustup target)
-and names the command that installs it.
-
-It refuses, too, when the subject-mask payload is incomplete, because both
-halves of it used to go missing without failing anything:
-
-- `engine/segmentation/isnet-general-use.onnx` is tracked through **Git LFS**.
-  A checkout that never ran `git lfs pull` carries a 134-byte pointer, and the
-  installer then ships without AI masks. `actions/checkout` needs `lfs: true`.
-- `onnxruntime.dll` and `DirectML.dll` are not tracked (they are under the
-  `*.dll` rule). Run `engine/setup-onnxruntime.ps1` (or the `.sh` twin CI
-  uses) before `build-windows-cross.sh`; `stage-host.sh` copies the pair
-  beside the host and refuses to stage a Windows host without both. The
-  packaged pair replaces the previous CPU-only `onnxruntime.dll` (11,569,696
-  bytes, and a second copy under `engine/`). On disk the install gains the
-  14,682,160-byte DirectML `onnxruntime.dll` and the 18,527,264-byte
-  `DirectML.dll`, and loses the extra `engine/` copy: about +10.1 MB
-  uncompressed. An LZMA stream of the new pair versus the old duplicated DLL
-  (the compressor NSIS uses) is about +9.4 MB. That is an estimate of the
-  setup exe; the installer was not rebuilt when it was measured.
-
-v2.1.0 shipped with both missing: 44.7 MB against v2.0.0's 210.9 MB, every job
-green, and the mask control silently falling back to its colour matte.
-
-The first run downloads three things:
-- crates;
-- Tauri's NSIS plugin `nsis_tauri_utils.dll` (hash-checked by Tauri);
-- Node v24.23.0's `win-x64/node.exe` for the bundled CLI, cached in
-  `desktop/.cache/` and checked against the SHA-256 that nodejs.org publishes.
-  Cross builds must stage the Windows Node binary.
+The installer includes the native Rust CLI and MCP server. Node is a build dependency. Check that `clearroll-cli.exe` and `clearroll-cli.cmd` are installed next to `clearroll.exe`. The host executable is at the app root, with `host/clearroll-inpaint-worker.exe` and `host/engine/vulkan/` under it. Run `clearroll-cli.exe status` and the installed-app smoke test in the [release runbook](../../docs/RELEASE-RUNBOOK.md).
 
 ## Toolchain choice: `x86_64-pc-windows-gnu` (MinGW-w64)
 
@@ -201,17 +154,16 @@ This build uses MinGW-w64 rather than cargo-xwin/MSVC, for four reasons:
 - **No Microsoft SDK download or licence step.** cargo-xwin fetches the MSVC
   CRT and the Windows SDK (about 1 GB) and accepts Microsoft's licence on your
   behalf at build time. The GNU path uses MinGW-w64 and rustup.
-- **No CRT redistributable for the shell or the host.** `spektralab.exe` on
-  the GNU toolchain, and `spektralab-host.exe` from either build, import only
+- **No CRT redistributable for the shell or the host.** `clearroll.exe` on
+  the GNU toolchain, and `clearroll-host.exe` from either build, import only
   Windows system DLLs: the Universal CRT `api-ms-win-crt-*` sets,
-  kernel32/user32 and friends. `onnxruntime.dll` is the exception. It is the
-  official MSVC build and imports the VC++ 2015–2022 runtime, which the
-  installer ships beside the app. Nothing else needs installing besides
-  WebView2. Packaging refuses a payload that would leave one of those imports
-  unresolved.
+  kernel32/user32 and friends. The default installer does not bundle the ONNX
+  runtime. Check the runtime and its dependencies separately when using an
+  optional model pack or the opt-in runtime bundle.
+
 - **Cost.** WebView2's static loader is MSVC-only, so on GNU
   `webview2-com-sys` links `WebView2Loader.dll` dynamically. Tauri's NSIS
-  bundler installs that DLL beside `spektralab.exe` for `-gnu` targets
+  bundler installs that DLL beside `clearroll.exe` for `-gnu` targets
   (`installer.nsi`: `File /oname=WebView2Loader.dll`), and uninstall removes
   it.
 
@@ -232,26 +184,14 @@ larger).
 ## Checking the result without Windows
 
 ```bash
-I=release/windows/ClearRoll-2.3.0-x64-setup.exe  # replace 2.3.0 with the tested version
-file "$I"                                # PE32 ... Nullsoft Installer self-extracting archive
-7zz l "$I"                               # Type = Nsis; spektralab.exe, spektralab-host.exe,
-                                         # WebView2Loader.dll, host/engine/**, clearroll-cli.exe
-7zz x -oout "$I" && file out/spektralab.exe          # PE32+ executable (GUI) x86-64
-x86_64-w64-mingw32-objdump -p out/spektralab.exe | grep 'DLL Name'   # system DLLs + WebView2Loader.dll
-x86_64-w64-mingw32-objdump -p out/spektralab-host.exe | grep 'DLL Name'  # system DLLs only
+I=$(find release/windows -maxdepth 1 -name 'ClearRoll-*-x64-setup.exe' -print -quit)
+7zz x -oout "$I"
+test -f out/clearroll-cli.exe && test -f out/host/clearroll-inpaint-worker.exe
+test -d out/host/engine/vulkan
+x86_64-w64-mingw32-objdump -p out/clearroll-host.exe | grep 'DLL Name'
 ```
 
-`scripts/package.mjs` already refused to build if `spektralab-host.exe`, or
-any other staged exe or dll, imported a DLL that was neither a Windows system
-DLL nor present in the payload. The objdump lines are the same check on the
-installer that was produced. A host that lists `libstdc++-6.dll`,
-`libgcc_s_seh-1.dll`, `libwinpthread-1.dll`, `libgomp-1.dll` or `libdl.dll`
-is the v3.0.0 failure.
-
-This only checks the installer's contents. Neither the installer nor the app
-has been run here: there is no Windows machine and no wine. CI's
-`package-windows` job is what installs it silently on Windows. The installer
-is unsigned (`bundle.windows.signCommand` is unset).
+The host must not import `libstdc++-6.dll`, `libgcc_s_seh-1.dll`, `libwinpthread-1.dll`, `libgomp-1.dll` or `libdl.dll`. The Windows packaging job additionally installs the candidate silently, checks the native CLI and MCP tools, and calls the installed host’s `hello`. A real GPU is needed for the RAW and restart checks.
 
 ## Record an evidence-only performance report
 

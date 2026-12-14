@@ -37,7 +37,7 @@ def build_smart_pack(
     name: str,
     version: str,
     precision: str,
-    app_range: str = ">=3.4.1 <4",
+    app_range: str = ">=3.4.1 <5",
     cli_path: pathlib.Path | None = None,
     extra_files: list[pathlib.Path] | None = None,
 ) -> pathlib.Path:
@@ -126,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--id", default="app.clearroll.model.smart-inpaint-q4", help="Pack id")
     parser.add_argument("--name", default="Smart Object Removal (GGUF Q4)", help="Display name")
     parser.add_argument("--version", default="1.0.0", help="Pack SemVer")
-    parser.add_argument("--app", default=">=3.4.1 <4", help="Compatible ClearRoll SemVer range")
+    parser.add_argument("--app", default=">=3.4.1 <5", help="Compatible ClearRoll SemVer range")
     parser.add_argument("--precision", default="q4", choices=["q4", "q5", "q8", "fp8", "fp16", "fp32"])
     parser.add_argument("--cli", type=pathlib.Path, default=None, help="Optional sd-cli executable to bundle")
     parser.add_argument("--extra", type=pathlib.Path, action="append", default=[], help="Optional ggml DLLs / split weights")

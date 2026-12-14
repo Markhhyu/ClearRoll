@@ -1,6 +1,6 @@
 # AGENTS.md — ClearRoll AI 协作工作手册
 
-ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱物理模型源自 **spektrafilm**）。前端为 **Tauri 2 + React 19 + Rust**（`desktop/`），渲染在独立子进程 **`clearroll-host`**（C++20 + Vulkan Compute，`engine/`）中执行；RAW 由 LibRaw 解码；主体蒙版通过 ONNX Runtime 跑 ISNet，Windows 优先 DirectML。日常开发在 Windows 上，版本号以 `desktop/package.json` 为准。
+ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱物理模型源自 **spektrafilm**）。前端为 **Tauri 2 + React 19 + Rust**（`desktop/`），渲染在独立子进程 **`clearroll-host`**（C++20 + Vulkan Compute，`engine/`）中执行；RAW 由 LibRaw 解码；主体蒙版通过 ONNX Runtime 运行 BiRefNet Lite 或旧版 ISNet，两个包互斥启用，Windows 优先 DirectML。日常开发在 Windows 上，版本号以 `desktop/package.json` 为准。
 
 **先读文档：**
 - **Windows / Linux 真实架构**：`desktop/HOST-PROTOCOL.md`（宿主协议）、`desktop/docs/ARCHITECTURE-RULES.md`（前端分层规则）、`WINDOWS-PORT.md`。
@@ -37,7 +37,7 @@ ClearRoll 是 Windows / Linux 桌面胶片暗房应用（胶片与相纸光谱�
 ## 二、仓库结构与关键边界
 
 - **双进程隔离**：`desktop/`（Tauri 2）不直接渲染胶片，而是通过管道驱动 `clearroll-host`（C++20 Vulkan）。运行时**没有 Python**。引擎只返回像素与查找表，JPEG / PNG / TIFF / Cineon 文件写入全部归 `engine/host/`。
-- **没有第二条 CPU 胶片渲染器**：胶片管线只有 Vulkan Compute（`engine/src/pipeline/pipeline.cpp`）。CI Linux 无显卡时用 Mesa `lavapipe` 跑同一条 Vulkan 管线。主体分割是独立模块：ONNX Runtime 默认 `auto`（Windows 优先 DirectML，失败退 CPU；`CLEARROLL_ORT_EP=cpu` 强制 CPU，兼容 `SPEKTRALAB_ORT_EP`），日志行为 `subject segmenter: isnet-general-use ready (DirectML|CPU, N intra-op threads)`。
+- **没有第二条 CPU 胶片渲染器**：胶片管线只有 Vulkan Compute（`engine/src/pipeline/pipeline.cpp`）。CI Linux 无显卡时用 Mesa `lavapipe` 跑同一条 Vulkan 管线。主体分割是独立模块：ONNX Runtime 默认 `auto`（Windows 优先 DirectML，失败退 CPU；桌面端在「设置 → 渲染 → 本地 AI 推理 → 加速后端」选 CPU，未显式配置后端的独立宿主可用 `CLEARROLL_ORT_EP=cpu`，兼容 `SPEKTRALAB_ORT_EP`），日志行为 `subject segmenter: <模型文件名> ready (DirectML|CPU, N intra-op threads)`。
 - **共享资产**：`assets/FilmStocks/` 是桌面和 CLI/MCP 的胶片目录与封面单源，由 `scripts/gen-stock-catalog.py` 从引擎 profiles 和入库封面生成。`scripts/bundle-licenses.sh` 更新 `assets/Licenses/`，供桌面和宿主打包。
 - **Cineon、图标和翻译**：CMake 从 `assets/DI/` 打包 Cineon LUT；`desktop/scripts/gen-icons.mjs` 从 `assets/icons/` 读取图标图层；双语 keyed 文案维护在 `assets/i18n/`。
 - **桌面目标**：Windows 和 Linux。两个平台共用 Vulkan 引擎，原生测试对照公开 Python 参考与已记录的成像基准。

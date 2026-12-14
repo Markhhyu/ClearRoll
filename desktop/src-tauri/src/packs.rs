@@ -39,7 +39,7 @@ use pack_registry::{
 pub use pack_registry::{ActiveAiModel, active_ai_models, list};
 pub(crate) use pack_registry::active_profile_stocks;
 use pack_validate::text;
-pub(crate) use pack_validate::{valid_id, version_matches};
+pub(crate) use pack_validate::{legacy_model, valid_id, version_matches};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
@@ -218,6 +218,9 @@ pub fn pack_uninstall_impact(app: AppHandle, id: String, version: Option<String>
 }
 
 pub(crate) fn retry_deferred_cleanup(root: &Path) {
+    if let Err(error) = pack_registry::migrate_subject_selection(root) {
+        log::warn!(target: "packs", "subject model selection migration postponed: {error}");
+    }
     if root.join(".staging").exists() {
         // Only the lock holder may sweep leftovers. Never touch live installs.
         if let Err(error) = pack_registry::acquire_lock(root) {

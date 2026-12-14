@@ -4,7 +4,7 @@
   "name": "Example: warm negative preset",
   "version": "1.0.0",
   "kind": "preset",
-  "app": ">=2.4 <3",
+  "app": ">=4 <5",
   "license": "CC-BY-SA-4.0",
   "author": {
     "name": "SpektraLab documentation",

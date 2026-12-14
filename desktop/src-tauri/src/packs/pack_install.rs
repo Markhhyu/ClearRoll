@@ -14,6 +14,7 @@ use zip::ZipArchive;
 use super::pack_registry::{
     acquire_lock,
     check_activation,
+    disable_other_subject,
     installed_profile_stocks,
     is_disabled,
     iso_now,
@@ -425,6 +426,7 @@ fn install_archive_reader<R: Read + Seek>(
     let installed = entry["installed"].as_array_mut().ok_or("index.json: installed is not an array")?;
     installed.push(record.clone());
     newest_first(installed);
+    if activate { disable_other_subject(packs, &id); }
     let id_dir = root.join(&id);
     let destination = id_dir.join(&version);
     control.begin_commit()?;

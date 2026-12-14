@@ -115,11 +115,56 @@ pub(crate) fn version_matches(version: &Version, range: &str) -> Result<bool, St
     Ok(any)
 }
 
+// These immutable 1.0.0 model archives predate the 4.0 version bump. Pin
+// both the signed index entries and the complete manifests (including file
+// hashes) so unrelated packs and repacks keep their declared version limits.
+pub(crate) struct ModelPin {
+    pub(crate) archive: Option<&'static str>,
+    manifest: &'static str,
+}
+
+pub(crate) fn legacy_model(app: &Version, id: &str, kind: &str, version: &str, range: &str) -> Option<ModelPin> {
+    if app.major != 4 || kind != "model" || version != "1.0.0" {
+        return None;
+    }
+    match (id, range) {
+        ("app.clearroll.model.big-lama-fp16", ">=3 <4") => Some(ModelPin {
+            archive: Some("84b54126979dae4a9630b11dd90a06fc8ff6e701f4a315c9d6194757cf33dc7d"),
+            manifest: "33b1ecd69b6ecad6133ef88e95bd98401d667fc075a6e4801027fdda973ba100",
+        }),
+        ("app.clearroll.model.sd15-inpaint-q8", ">=3.4.1 <4") => Some(ModelPin {
+            archive: Some("473a3d6b26bf1ebfa878218fbdd646db1ce8916b14e32ddc0738cbbc54c6ad17"),
+            manifest: "ca839c853679ff9758b02647653b1ad8d108d0ee24bef38bd52a890aa54600a4",
+        }),
+        ("app.spektralab.model.isnet-general-use", ">=3 <4") => Some(ModelPin {
+            archive: Some("4dd657125033855ae99a2587674f581489a6d330d7d9c5c55afa04eb45bfccbf"),
+            manifest: "b0346325e1b9c611532baa42a62a27054921454d8d1bdd8bbe701602ea4ec29e",
+        }),
+        ("app.clearroll.model.birefnet-lite", ">=3 <4") => Some(ModelPin {
+            archive: None,
+            manifest: "0bba5ea0b9760e19d74ec686a7c8e44bd8ffa45c060ca61a9c9b35d726457f86",
+        }),
+        _ => None,
+    }
+}
+
+fn matches_legacy_manifest(app: &Version, manifest: &Value, range: &str) -> bool {
+    let field = |name| text(manifest, name).unwrap_or_default();
+    let Some(pin) = legacy_model(app, field("id"), field("kind"), field("version"), range) else {
+        return false;
+    };
+    // Hash sorted, compact UTF-8 JSON. This also works for already installed
+    // packs, without rewriting the manifest or requiring the original ZIP.
+    let mut canonical = manifest.clone();
+    canonical.sort_all_objects();
+    serde_json::to_vec(&canonical).is_ok_and(|bytes| super::pack_install::sha256_hex(&bytes) == pin.manifest)
+}
+
 pub(super) fn app_compatible(manifest: &Value) -> Result<(), String> {
     let app = Version::parse(env!("CARGO_PKG_VERSION")).expect("application version is SemVer");
     let range = required_text(manifest, "app", "manifest")?;
     // The range evaluator compares the numeric core, allowing app betas.
-    if !version_matches(&app, range)? {
+    if !version_matches(&app, range)? && !matches_legacy_manifest(&app, manifest, range) {
         return Err(format!("pack requires app {range}; running app is {app}"));
     }
     Ok(())

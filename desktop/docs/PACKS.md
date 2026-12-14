@@ -1,11 +1,11 @@
 # L1 content packs (v1)
 
-> 1. 给项目所有者的八行摘要：本规格定义 L1 内容包 v1 —— 纯数据，安装时不执行任何代码、不联网、不写原图。
+> 1. L1 内容包按类型验证。照片处理在本地进行，模型包可能包含推理运行库。只从可信来源安装。
 > 2. 六种包：profile、lut、preset、border、watermark-template、model；一个包只有一种类型。
 > 3. zip 布局固定：manifest.json 在根，payload 全在 files/ 下；拒绝绝对路径、..、符号链接和超限体积。
 > 4. 每个包必须写 provenance（source / status / method）；measured、estimated、community、unsourced 四档决定 UI 徽章。
 > 5. 安装是事务：校验 → 暂存 → 原子切换 → 写索引；失败回滚，旧版本继续可用，索引是唯一的提交点。
-> 6. 安装位置 `%AppData%\app.spektralab.desktop\Packs\<id>\<version>\`，本地索引是同目录的 index.json。
+> 6. 安装位置 `%AppData%\app.clearroll.desktop\Packs\<id>\<version>\`，本地索引是同目录的 index.json。
 > 7. 缺包时提示并保留原编辑，绝不静默换成别的 profile；sidecar 记录 pack id + version。
 > 8. 未配置可信仓库的构建仍可从本地 ZIP 安装。来自已验签仓库的 LUT 可按精确版本读取。PV2 可在调色面板选择风格 LUT 和强度。预览、打样、导出与重新打开使用同一版本。
 
@@ -20,17 +20,26 @@ shipped behavior.
 
 Two properties decide most of what follows.
 
-- **A pack is data.** v1 has no field that names an executable, no script, no
-  embedded font and no unsolicited network access. The local ZIP installer
-  checks hashes and writes files under `%AppData%`; a repository download
-  happens only after the user requests it.
+- **Check the source.** Profile and preset data are distinct from model packs, which can contain native inference libraries. Installing a local ZIP checks its manifest and hashes. For the default repository ClearRoll also verifies the signed index and the archive digest before installation.
+
 - **The app's own data stays authoritative.** A pack is appended beside the
   built-in profiles, never over them, and a missing pack never turns into a
   different one.
 
-ClearRoll 3.0.0 rejects packs declaring an app range that excludes 3.0.0,
-for example ">=2.4 <3". The offline acceptance fixtures use ">=3 <4"
-and separate test IDs so they do not conflict with the 2.x fixtures.
+### Upgrading from 3.x to 4.0
+
+ClearRoll checks the manifest’s `app` range on installation and activation. The signed [default index](../../packs/index.json) now recommends **BiRefNet Lite FP16 1.0.1** (`app.clearroll.model.birefnet-lite`, `>=4 <5`). Select **Settings → Packs → Check signed repository → Install** or use the [Windows x64 model ZIP](https://github.com/Markhhyu/ClearRoll/releases/download/v4.0.0/ClearRoll-model-birefnet-lite-fp16-1.0.1-win-x64.zip) unchanged. The pack includes [upstream FP16 weights](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/blob/main/onnx/model_fp16.onnx), preprocessing metadata, pinned ONNX Runtime and DirectML libraries, and license notices. Both models can stay installed. Activating either model disables the other in the same registry write. A newly installed pack that becomes active follows this rule too. Updating a disabled pack leaves it disabled. Turning off or removing the selected pack leaves both off until you choose another. On upgrade, if both were active, ClearRoll keeps BiRefNet Lite when its manifest passes activation checks, otherwise it keeps ISNet. No model downloads automatically.
+
+The older ZIP files remain unchanged. Four version 1.0.0 model packages have a narrowly scoped 4.x compatibility rule.
+
+| Model | Source | Operation |
+| --- | --- | --- |
+| ISNet | signed index, v3.3.0 | subject mask |
+| Big-LaMa | signed index, v3.3.0 | fast removal |
+| SD 1.5 Inpaint Q8 | signed index, v3.4.1 | smart removal |
+| BiRefNet Lite | matching local package | subject mask |
+
+For those older packages, the manifest must match a reviewed SHA-256 over sorted compact UTF-8 JSON, including the file hashes. Signed repository entries must also match the pinned archive hash. Repacking a different model under the same name does not grant compatibility. A different pack declaring `<4` needs an updated version from its author. The current offline smoke fixtures use `>=3 <5`.
 
 ## 1. Terms
 
@@ -39,7 +48,7 @@ and separate test IDs so they do not conflict with the 2.x fixtures.
 | pack | one `.zip`: one `manifest.json`, one kind, one id + version |
 | payload | the files under `files/` inside the pack |
 | local index | `Packs/index.json`, this machine's installed state (`9`) |
-| repository index | `index.json` in the `spektralab-packs` repository (`12`) |
+| repository index | `index.json` in the configured repository (`12`) |
 | built-in | data shipped in the app: `engine/resources/**`, `engine/resources_product/**`, `StockCatalog.json` |
 | provenance | where a pack's numbers came from and how far to trust them (`11`) |
 | stock | a film or paper id such as `kodak_portra_400`, the id the engine resolves |
@@ -374,7 +383,7 @@ document nobody can check:
   "name": "Example: warm negative preset",
   "version": "1.0.0",
   "kind": "preset",
-  "app": ">=2.4 <3",
+  "app": ">=4 <5",
   "license": "CC-BY-SA-4.0",
   "author": {
     "name": "SpektraLab documentation",
@@ -617,7 +626,7 @@ never a half-written one.
 ### 9.1 Layout
 
 ```
-%AppData%\app.spektralab.desktop\
+%AppData%\app.clearroll.desktop\
 +-- Packs\
     +-- index.json              the local index: the only commit record
     +-- .lock                   one install at a time
@@ -860,67 +869,28 @@ may say `unsourced` and be shown as such.
 
 ## 12. Repository and index
 
-### 12.1 The repository
+### 12.1 Default repository
 
-```
-spektralab-packs/
-+-- index.json                  generated by CI; never hand-edited
-+-- schema/manifest.schema.json a vendored copy of this directory
-+-- packs/
-|   +-- <id>/
-|       +-- <version>/
-|           +-- manifest.json
-|           +-- files/...
-|           +-- NOTICE.md       attribution; required for measured/community
-+-- .github/workflows/
-    +-- validate.yml
-    +-- publish.yml
-```
+The Windows build reads [packs/index.json](../../packs/index.json) and its detached [signature](../../packs/index.json.sig) from the ClearRoll repository. Model ZIPs live on the releases referenced by the index. Downloading a new application installer does not replace these ZIPs. Do not edit an index without its matching signature.
 
-The reviewed unit is the **unpacked directory**, and the zip is a build
-artefact. A zip is opaque in review; a directory diffs.
+### 12.2 Publishing checks
 
-### 12.2 CI
+Use the index builder and signature checks below. Verify the claimed file sizes and hashes and test both new installation and upgrade with an isolated pack directory. Keep signing keys outside the checkout.
 
-| job | what it does |
-|---|---|
-| `validate` | every `packs/*/*/` against the schema; layout, limits, name rules; hashes recomputed from the files and compared with the manifest; no executable extension anywhere; licence present and, for `LicenseRef-*`, the `licenseFile` present; `NOTICE.md` present for `measured`/`community`; `id` + `version` unique |
-| `publish` | on merge, zip each new version, upload it to a release, compute `sha256` and `size`, regenerate `index.json` deterministically (sorted by id then version, two-space JSON, trailing newline) |
-| `immutable` | recomputes the hash of every already-published version and fails if it moved; a fix is a new version, never an edited old one |
+### 12.3 Review
 
-The index is checked in rather than generated at request time, because a
-client fetches one file and that file has to be the same one a reviewer
-approved. Regeneration is deterministic, so a re-run produces no diff; that
-property is itself testable (A21).
-
-### 12.3 The pull request
-
-1. Add `packs/<id>/<version>/` — manifest, payload, `NOTICE.md`.
-2. CI validates what a program can check.
-3. A reviewer checks what it cannot: the four provenance questions (11.2), the
-   licence against the source, the naming (nominative use, Q8), and that the
-   pack is not another id's version under a new name.
-4. Merge. `publish` runs, `index.json` changes, the version becomes immutable.
+Document the pack id, exact version, supported app range, provenance, licence and payloads. Publish changed bytes as a new pack version.
 
 ### 12.4 Withdrawal
 
-| field on the index entry | meaning |
-|---|---|
-| `status: withdrawn` | no new installs; installed copies are shown as withdrawn with the reason and can be removed; the update checker never proposes it |
-| `withdrawn.reason`, `withdrawn.date`, `withdrawn.replacement` | what the user is told |
-| `yanked: true` | a security problem: the app refuses to *use* the pack (frames degrade per 10.3) but keeps the bytes until the user removes them |
-
-Nothing is deleted remotely. A pack under a sidecar is a reference a user can
-see; deleting it turns a degraded frame into an unexplained one. A legal
-takedown removes the files and leaves a tombstone entry (`status: withdrawn`,
-`url: null`) so a client holding a cached index learns why rather than a 404.
+The client filters withdrawn or yanked entries from the catalogue. Withdrawing an entry does not remotely delete or disable an installed copy.
 
 ### 12.5 Where a pack can come from
 
 | source | rules | what is trusted |
 |---|---|---|
 | local file | file picker; validated like any other zip | the user's choice; the hash comes from the zip itself |
-| URL | `https` only; the host is shown before the download; redirects only within the same host; no credentials in the URL; 64 MiB cap | the bytes at that URL; the index is not consulted |
+| release asset | HTTPS from the signed entry, subject to the origin and permitted GitHub redirect rules | signed size and SHA-256, up to 2 GiB |
 | repository id | the signed index lists compatible stable versions; a chosen archive must match its signed size, SHA-256 and manifest identity | an independently pinned Ed25519 public key (Q1) |
 
 A build may set `CLEARROLL_PACK_INDEX_URL` (HTTPS) and
@@ -1053,7 +1023,7 @@ test beside `packs.rs`.
 | Q7 | watermark tokens and colour | `{filmStock}` needs a token pass in the exporter, and `WatermarkSettings` has no colour | defer; v1 templates are literal text and placement |
 | Q8 | pack naming and trademarks | a pack named *Kodak Portra 160* is nominative use; a name that implies endorsement is not, and the repository's review is the only gate | a reviewer checklist item, not a schema rule |
 | Q9 | GPL boundary for data packs | whether a proprietary data pack next to a GPL app is aggregated or combined | **Decided 2026-12-02:** v1 packs are data and are aggregated, not linked; keep the whitelist and show each pack's licence. Code packs (L2+) run out of process under GPL-compatible licences. No legal opinion is claimed. |
-| Q10 | Where the index lives | a hard-coded URL is the one network dependency a no-unsolicited-network v1 still has, and mirrors/offline need a story | serve index, signature and archives on one HTTPS origin; ship no default URL or signing key in this branch |
+| Q10 | Where the index lives | Offline installs must remain available | The default GitHub index is signed. Check it on request or install a local ZIP. See section 0. |
 | Q11 | Windows long paths | `%AppData%` can be redirected deep enough to pass 260 characters even with the 180-character cap | handle `\\?\` prefixes in the installer, and keep the cap as the first defence |
 
 ## Appendix A — a worked install

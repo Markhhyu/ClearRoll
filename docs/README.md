@@ -1,6 +1,10 @@
 # ClearRoll 文档导航 / Documentation Index
 
-本目录集中索引 ClearRoll 的活跃规格文档、开发/发布手册与历史阶段归档，方便维护者、贡献者与 AI 代理快速定位**当前唯一事实来源（SSOT）**。
+查找当前功能请先看 [4.0 使用说明](../README.zh-CN.md)和[版本记录](../RELEASES.md)。安装包验证与正式发布按[发布手册](RELEASE-RUNBOOK.md)执行。带日期的设计稿、测量值和归档记录对应当时的代码，可能与当前版本不同。
+
+- **升级与联网**。Windows 默认检查正式版，下载与安装分两次确认。关闭方法见[隐私说明](../SECURITY.md)。
+- **升级后模型包**。旧模型的兼容范围和验证方式见[内容包指南](../desktop/docs/PACKS.md#0-status)。
+- **导出性能**。首次导出复用、进度和停止操作见[验证清单](VERIFY-CHECKLIST.md)。
 
 ---
 

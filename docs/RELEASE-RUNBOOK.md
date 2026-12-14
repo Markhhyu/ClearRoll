@@ -55,7 +55,7 @@ node scripts/check-versions.mjs                   # 校验一致性（CI 也会�
 python3.12 -c "import subprocess, sys; from pathlib import Path; Path('notes.md').write_bytes(subprocess.check_output([sys.executable, 'scripts/release_notes.py', '<version>']))"
 ```
 脚本从 `RELEASES.md` 的 History 抽取该版本条目：若包含 `### 中文` 与 `### English` 则仅输出这两节；更早版本无此标题时保留原全文。
-发布完成后，必须立即执行 `gh release view v<version> --json tagName,name,isDraft,isPrerelease,url,body,assets`，核对标题、标签、两个附件、`body` 多行排版及全部 PR 链接完整无误后才算完成。
+发布完成后，必须立即执行 `gh release view v<version> --json tagName,name,isDraft,isPrerelease,url,body,assets`，核对标题、标签、安装包及其校验文件、当次获准发布的其他附件、`body` 多行排版及全部 PR 链接完整无误后才算完成。
 
 ---
 
@@ -75,6 +75,9 @@ Windows 打包作业包含静默安装验收。Linux 打包作业用发布模式
 按 `RELEASES.md` 中的完整步骤执行 `gh release create`：
 - `--title "ClearRoll $version"`，标签 `v$version`
 - 上传 `ClearRoll-<version>-x64-setup.exe` 与同名 `.sha256` 校验文件。
+- 在合入并核对主线提交后推送对应的版本标签。等待同一提交的 Desktop 标签构建通过，下载 `clearroll-windows-x64`，核对文件哈希。只需要测试包时使用上面的手动流程。
+- 批准同时发布模型时，另附模型 ZIP 与同名 `.sha256`。逐项核对模型来源、授权、运行库、文件清单及签名索引里的 URL、大小、SHA-256。保留旧版条目。模型不需要放进安装程序。4.0.0 同步发布 `ClearRoll-model-birefnet-lite-fp16-1.0.1-win-x64.zip`。
+- 先建草稿核对附件与正文。转正式版后再次读取线上记录，用干净的应用数据目录检查版本更新、内容包列表及实际下载。
 
 ### 2. Windows 预发布（非稳定版）
 `.github/workflows/desktop.yml` 中的 `release-windows`（界面名 *Publish the Windows pre-release*）**仅当以下全部满足时运行**：
@@ -92,36 +95,34 @@ Windows 打包作业包含静默安装验收。Linux 打包作业用发布模式
 
 ## 四、Windows 安装包本地打包与验收步骤
 
-打包前确保宿主目录齐备：`clearroll-host.exe`、`engine\`、`onnxruntime.dll`、`DirectML.dll`（详见 `desktop/docs/WINDOWS-INSTALLER.md`）。本机若使用 GNU Rust 工具链，先设置 `$env:CLEARROLL_WIN_TOOLCHAIN = 'gnu'`（兼容 `SPEKTRALAB_WIN_TOOLCHAIN`）。
+从仓库根目录操作。宿主目录应包含 `clearroll-host.exe`、`clearroll-inpaint-worker.exe`、`engine\` 和 `licenses\`，参见[打包指南](../desktop/docs/WINDOWS-INSTALLER.md)。默认通过按需内容包提供模型和推理运行库。仅在显式设置 `CLEARROLL_BUNDLE_ONNXRUNTIME=1` 时准备随包的 ONNX Runtime、DirectML 及许可。使用 GNU Rust 工具链时先设置 `$env:CLEARROLL_WIN_TOOLCHAIN = 'gnu'`。
 
 ```powershell
-# 1. 构建安装包 -> desktop/release/windows/ClearRoll-<version>-x64-setup.exe + .sha256
-cd desktop
-npm run package:windows
-
-# 2. 静默安装（与 CI 一致，$p.ExitCode 须为 0）
-$setup = Get-Item .\desktop\release\windows\ClearRoll-<version>-x64-setup.exe
-$p = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
-$p.ExitCode
+# 已有同一提交的 CI 安装包时，直接在隔离测试机上验证该文件
+npm --prefix desktop run package:windows
+if ($LASTEXITCODE) { throw '打包失败' }
+$version = (Get-Content -Raw desktop/package.json | ConvertFrom-Json).version
+$setup = Get-Item -LiteralPath "desktop/release/windows/ClearRoll-$version-x64-setup.exe"
+$hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+if ((Get-Content -LiteralPath ($setup.FullName + '.sha256') -Raw).TrimEnd() -cne "$hash  $($setup.Name)") { throw '安装包校验失败' }
+$p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+if ($p.ExitCode) { throw '安装失败' }
 ```
 
-安装目录位于 `%LOCALAPPDATA%\ClearRoll` 或 `%ProgramFiles%\ClearRoll`（由 `tauri.conf.json` 的 `productName` 与 `installMode: "both"` 决定），须包含：
-- `clearroll.exe`、`clearroll-host.exe`
-- `engine\`（含 `vulkan\` 子目录）
-- `onnxruntime.dll` 与 `DirectML.dll`（与宿主同目录）
+在 `%LOCALAPPDATA%\ClearRoll` 或 `%ProgramFiles%\ClearRoll` 核对 `clearroll.exe`、`clearroll-host.exe`、`clearroll-cli.exe`、`clearroll-cli.cmd`、`host\clearroll-inpaint-worker.exe` 和 `host\engine\vulkan\`。
 
 ### 关键交付门禁（必跑）
 ```powershell
 # 3. 检查宿主 DLL 导入表（严防 v3.0.0 缺少 MinGW 运行库启动闪退）
-objdump -p <安装目录>\clearroll-host.exe
+objdump -p "<安装目录>\clearroll-host.exe"
 ```
 - **通过标准**：`DLL Name` 只允许出现 Windows 系统 DLL，**绝对不能出现** `libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll`、`libgomp-1.dll`、`libdl.dll`。
 
 ```powershell
 # 4. 用 CI 同一条探针验证已安装宿主
 py -3 .github/scripts/host_hello.py `
-  --host <安装目录>\clearroll-host.exe `
-  --resources <安装目录>\engine
+  --host "<安装目录>\clearroll-host.exe" `
+  --resources "<安装目录>\host\engine"
 ```
 - **通过标准**：退出码 `0` 且正常返回 `hello`。
 
@@ -134,4 +135,4 @@ node desktop/scripts/live-verify.mjs --suite installed `
 
 核对 `report.json` 中三项均通过：打包 WebView 用 Vulkan 打开 RAW，曝光改变实际预览像素并导出 TIFF，应用正常退出和重启后从磁盘恢复曝光。普通 CI 的安装和 `hello` 检查仍可在没有 Vulkan 的环境运行。
 
-5. **实机启停与卸载**：从开始菜单或双击打开 ClearRoll，窗口正常显示；运行 `<安装目录>\uninstall.exe /S`，确认安装目录与开始菜单快捷方式均已彻底移除。
+5. **隔离测试机上的实机启停与卸载**：从开始菜单或双击打开 ClearRoll，窗口正常显示；运行 `<安装目录>\uninstall.exe /S`，确认安装目录与开始菜单快捷方式均已彻底移除。

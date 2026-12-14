@@ -10,7 +10,7 @@ import { bootPackBorders } from '../state/borders';
 import { refreshPackPresets } from '../state/presets';
 import { refreshPackCatalog } from '../state/session';
 import { t } from '../i18n';
-import { InstalledPackCard, RepositoryPackCard } from './PackCards';
+import { InstalledPackCard, isRecommendedSubjectModel, RepositoryPackCard } from './PackCards';
 
 type ActiveInstall = {
   operationId: string;
@@ -217,7 +217,9 @@ export function PacksSettings({
         <section className="pack-section" aria-labelledby="pack-available-heading">
           <h3 id="pack-available-heading">{t('packsSettings.availableDownloads')}</h3>
           <div className="pack-list">
-            {repository.packs.map((item) => (
+            {[...repository.packs]
+              .sort((a, b) => Number(isRecommendedSubjectModel(b)) - Number(isRecommendedSubjectModel(a)))
+              .map((item) => (
               <RepositoryPackCard key={`${item.id}@${item.version}`} pack={item} busy={busy} size={formatPackSize(item.size)}
                 onInstall={() => installFromRepository(item)}
                 onIgnore={packs?.some((pack) => pack.id === item.id) ? () => ignore(item.id, item.version, true) : undefined} />

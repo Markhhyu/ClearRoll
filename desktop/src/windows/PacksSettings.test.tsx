@@ -54,6 +54,20 @@ it('introduces each installed model by its purpose and keeps management collapse
   expect(button('Ignore this version')).toBeUndefined();
 });
 
+it('distinguishes the recommended subject model from the legacy download', async () => {
+  const packs = [
+    { id: 'app.spektralab.model.isnet-general-use', name: 'ISNet' },
+    { id: 'app.clearroll.model.birefnet-lite', name: 'BiRefNet Lite' },
+  ].map((item) => ({ ...item, kind: 'model', version: '1.0.1', author: 'ClearRoll', size: 1024 }));
+  mocks.repositoryList.mockResolvedValue({ configured: true, packs });
+  await act(async () => button('Check signed repository')!.click());
+  const cards = Array.from(div.querySelectorAll('[data-testid="pack-card"]'));
+  expect(cards[0]?.getAttribute('aria-label')).toBe('BiRefNet Lite');
+  expect(cards[0]?.textContent).toContain('Recommended');
+  expect(cards[1]?.textContent).toContain('Legacy');
+  for (const card of cards) expect(card.textContent).toContain('Only one of BiRefNet Lite and ISNet');
+});
+
 it('offers an ignore action for an available update and can clear the saved choice', async () => {
   const pack = { id: 'org.example.library', name: 'Library', kind: 'profile', version: '1.0.0', active: '1.0.0' };
   const update = { ...pack, version: '2.0.0', author: 'Tests' };

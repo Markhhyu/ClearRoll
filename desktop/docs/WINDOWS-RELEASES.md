@@ -1,11 +1,11 @@
-# Upstream Windows prerelease workflow
+# Windows prerelease workflow
 
 For stable releases of Markhhyu’s Windows edition, use the [repository release guide](../../RELEASES.md).
 
 Windows has an independent prerelease line. For example:
 
 - App / npm / Tauri / Cargo version: `1.3.4-beta.3`
-- GitHub tag: `spektralab-windows-v1.3.4-beta.3`
+- GitHub tag: `clearroll-windows-v1.3.4-beta.3`
 - Release title: `beta.3`
 
 Keep the title short. Put changes, validation and limitations in
@@ -14,20 +14,19 @@ Windows build to an unrelated release just because the numeric version matches.
 
 ## Prepare and check
 
-1. Start from reviewed `Windows_Linux` sources. Update the version in
+1. Start from reviewed `main` sources. Update the version in
    `desktop/package.json`, both root entries in `package-lock.json`,
    `src-tauri/tauri.conf.json`, `Cargo.toml` and the app entry in `Cargo.lock`.
    Do not alter dependencies merely to bump the app version.
 2. Add the notes named for the short prerelease title.
-3. Run the relevant local checks. Pushes and pull requests run the CI checks
-   and produce artifacts without publishing a public release.
+3. Run the relevant local checks. Ordinary pushes and pull requests run selected checks. Request packages with `package_target` in the manual workflow.
 4. Verify the installed app and portable on a real Windows GPU as well.
    Hosted Windows runners have no Vulkan device. Record what was actually
    tested separately from older camera/performance measurements.
 
 ## Publish
 
-On the **Desktop (Linux, Windows)** workflow, select **Windows_Linux** and
+On the **Desktop (Linux, Windows)** workflow, select **main** and
 explicitly enable **publish_windows**. The default is false. The release job
 waits for Linux, Windows cross-build, native MSVC, frontend and both package
 jobs. It publishes an independent Windows prerelease without changing

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "app.spektralab.model.isnet-general-use",
+  "name": "ISNet Subject Segmentation (FP16)",
+  "version": "1.0.0",
+  "kind": "model",
+  "app": ">=3 <4",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "ClearRoll contributors"
+  },
+  "homepage": "https://github.com/Markhhyu/ClearRoll",
+  "description": "Optional IS-Net general-use ONNX model for AI subject/background masks (1024x1024, FP16 weights with FP32 I/O).",
+  "provenance": {
+    "source": "IS-Net / DIS (rembg isnet-general-use)",
+    "status": "measured",
+    "method": "Converted to FP16 with onnxconverter_common.float16.convert_float_to_float16(keep_io_types=True)."
+  },
+  "files": [
+    {
+      "path": "files/model.json",
+      "sha256": "3cff737ef37216a24f549b6eaada0855cbce8ff41840a2687c0d9f9447239e4b",
+      "size": 121
+    },
+    {
+      "path": "files/isnet-general-use-fp16.onnx",
+      "sha256": "356e33d8daef16ddd1667bd9b242913dee1dc9ecba8e9cbdca14187b58ba2ff0",
+      "size": 90613069
+    },
+    {
+      "path": "files/onnxruntime.dll",
+      "sha256": "e7eedec6a6f26dc39dc948276a75ef6d2bee3fff944d874ceed0bbd3b97bff40",
+      "size": 17328152
+    },
+    {
+      "path": "files/DirectML.dll",
+      "sha256": "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1",
+      "size": 18527776
+    }
+  ]
+}

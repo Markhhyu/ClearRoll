@@ -278,7 +278,10 @@ fn eligible_packs(index: RepositoryIndex, origin: &Url, local: &Value) -> Result
         if !identities.insert((pack.id.clone(), version.clone())) {
             return Err("signed pack repository has duplicate pack versions".into());
         }
-        if pack.status != "active" || pack.yanked || !version_matches(&app, &pack.app).unwrap_or(false)
+        let compatible = version_matches(&app, &pack.app).unwrap_or(false)
+            || packs::legacy_model(&app, &pack.id, &pack.kind, &pack.version, &pack.app)
+                .and_then(|pin| pin.archive) == Some(pack.sha256.as_str());
+        if pack.status != "active" || pack.yanked || !compatible
             || pack.size == 0 || pack.size > MAX_PACK || hex32(&pack.sha256).is_none()
             || !matches!(pack.kind.as_str(), "profile" | "preset" | "border" | "watermark-template" | "lut" | "model")
             || !pack.url.as_ref().and_then(|url| origin.join(url).ok()).is_some_and(|url| allowed_url(origin, &url))
@@ -425,7 +428,7 @@ mod tests {
         let bytes = serde_json::to_vec(&json!({
             "schemaVersion": 1, "packs": [{
                 "id": id, "name": "Fixture pack", "version": "1.0.0", "kind": kind,
-                "app": ">=3 <4", "license": "CC0-1.0", "author": "Tests",
+                "app": ">=3 <5", "license": "CC0-1.0", "author": "Tests",
                 "provenance": "estimated", "status": "active",
                 "url": "fixture.zip", "sha256": archive_sha, "size": archive.len(),
             }]
@@ -531,7 +534,7 @@ mod tests {
     #[test]
     fn index_never_offers_unsafe_or_unavailable_versions() {
         let pack = |version: &str| serde_json::json!({
-            "id":"org.clearroll.smoke","name":"Test","version":version,"kind":"preset","app":">=3 <4",
+            "id":"org.clearroll.smoke","name":"Test","version":version,"kind":"preset","app":">=3 <5",
             "license":"MIT","author":"Test","provenance":"community","status":"active",
             "sha256":"00".repeat(32),"size":100,"url":"packs/preset.zip"
         });
@@ -576,5 +579,13 @@ mod tests {
             .expect("model pack in signed index");
         assert_eq!(model.kind, "model");
         assert!(model.size > 0);
+        for id in ["app.clearroll.model.birefnet-lite", "app.clearroll.model.big-lama-fp16", "app.clearroll.model.sd15-inpaint-q8"] {
+            assert!(eligible.iter().any(|p| p.id == id), "missing signed model {id}");
+        }
+        let mut changed = verified_index(&index_bytes, &sig_bytes, &repo.key).unwrap();
+        changed.packs.retain(|p| p.id == model.id && p.version == "1.0.0");
+        assert_eq!(changed.packs.len(), 1);
+        changed.packs[0].sha256 = "a".repeat(64);
+        assert!(eligible_packs(changed, &repo.index_url, &local).unwrap().is_empty());
     }
 }

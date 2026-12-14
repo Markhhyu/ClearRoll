@@ -957,24 +957,9 @@ advertised 128 MiB range; both are stated in `backend.math_mode`.
 
 ## 4. Packaging layout
 
-The host build stages a self-contained directory per platform:
+The staging directories `build/host-linux-x64/` and `build/host-win-x64/` contain `clearroll-host` and `clearroll-inpaint-worker` (with `.exe` on Windows), `engine/` with resources and Vulkan shaders, and `licenses/`. Use `CLEARROLL_HOST_DIR` to select a staged development host. The legacy `SPEKTRALAB_HOST_DIR` remains a fallback.
 
-```
-build/host-linux-x64/            build/host-win-x64/
-  spektralab-host                  spektralab-host.exe   (static libstdc++/winpthread)
-  engine/                          engine/
-    <baked resources>                <baked resources>
-    vulkan/*.spv                     vulkan/*.spv
-    io/sRGB.icc                      io/sRGB.icc
-  licenses/                        licenses/
-```
-
-`desktop/` packaging copies the matching directory into the app's
-`resources/host/` (renamed to Tauri's sidecar names by the frontend's
-packaging). The Tauri core (Rust) launches
-`resources/host/spektralab-host[.exe] --resources resources/host/engine`.
-In development, `SPEKTRALAB_HOST_DIR` overrides the directory.
-
+For Windows the packaged application launches `clearroll-host.exe` next to the desktop executable. Resources are in `host/engine/` and the smart removal worker is `host/clearroll-inpaint-worker.exe`. See [Windows installation](docs/WINDOWS-INSTALLER.md).
 
 ### TIFF lossless compression and embedded preview (F16)
 

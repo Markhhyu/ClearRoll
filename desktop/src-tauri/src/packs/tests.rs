@@ -47,6 +47,21 @@ pub(super) fn valid_profile(stock: &str) -> Vec<u8> {
 }
 
 #[test]
+fn legacy_models_require_the_complete_known_manifest() {
+    // From the signed v3.3.0 ISNet archive, with different JSON whitespace.
+    let mut model: Value = serde_json::from_str(include_str!("isnet-v1.fixture.json")).unwrap();
+    super::pack_validate::validate_manifest(&model).unwrap();
+    assert!(super::pack_validate::legacy_model(&semver::Version::new(5, 0, 0),
+        "app.spektralab.model.isnet-general-use", "model", "1.0.0", ">=3 <4").is_none());
+    model["files"][0]["sha256"] = json!("a".repeat(64));
+    assert!(super::pack_validate::app_compatible(&model).is_err());
+    model["kind"] = json!("profile");
+    assert!(super::pack_validate::app_compatible(&model).is_err());
+    model["app"] = json!(">=3 <5");
+    super::pack_validate::app_compatible(&model).unwrap();
+}
+
+#[test]
 fn accepts_only_regular_zip_entry_kinds() {
     assert!(archived_entry_kind(None, false));
     assert!(archived_entry_kind(Some(0o100644), false));
@@ -64,7 +79,7 @@ fn pack_zip(payload: &[u8], declared_hash: Option<String>) -> Vec<u8> {
         "name": "Test pack",
         "version": "1.0.0",
         "kind": "preset",
-        "app": ">=3 <4",
+        "app": ">=3 <5",
         "license": "CC0-1.0",
         "author": { "name": "Tests" },
         "description": "A fixture.",
@@ -83,7 +98,7 @@ fn pack_zip(payload: &[u8], declared_hash: Option<String>) -> Vec<u8> {
 pub(super) fn profile_zip(id: &str, rel: &str, payload: &[u8]) -> Vec<u8> {
     let manifest = json!({
         "schemaVersion": 1, "id": id, "name": "Profile pack", "version": "1.0.0",
-        "kind": "profile", "app": ">=3 <4", "license": "CC0-1.0",
+        "kind": "profile", "app": ">=3 <5", "license": "CC0-1.0",
         "author": { "name": "Tests" }, "description": "A profile fixture.",
         "provenance": { "source": "fixture", "status": "estimated", "method": "fixture" },
         "files": [{ "path": rel, "sha256": sha256_hex(payload), "size": payload.len() }],
@@ -100,7 +115,7 @@ pub(super) fn profile_zip(id: &str, rel: &str, payload: &[u8]) -> Vec<u8> {
 fn border_zip(id: &str, payload: &[u8]) -> Vec<u8> {
     let manifest = json!({
         "schemaVersion": 1, "id": id, "name": "Border pack", "version": "1.0.0",
-        "kind": "border", "app": ">=3 <4", "license": "CC0-1.0",
+        "kind": "border", "app": ">=3 <5", "license": "CC0-1.0",
         "author": { "name": "Tests" }, "description": "A border fixture.",
         "provenance": { "source": "none", "status": "unsourced", "method": "fixture" },
         "files": [{ "path": "files/border.json", "sha256": sha256_hex(payload), "size": payload.len() }],
@@ -117,7 +132,7 @@ fn border_zip(id: &str, payload: &[u8]) -> Vec<u8> {
 fn preset_zip(id: &str, payload: &[u8]) -> Vec<u8> {
     let manifest = json!({
         "schemaVersion": 1, "id": id, "name": "Preset pack", "version": "1.0.0",
-        "kind": "preset", "app": ">=3 <4", "license": "CC0-1.0",
+        "kind": "preset", "app": ">=3 <5", "license": "CC0-1.0",
         "author": { "name": "Tests" }, "description": "A preset fixture.",
         "provenance": { "source": "none", "status": "unsourced", "method": "fixture" },
         "files": [{ "path": "files/preset.json", "sha256": sha256_hex(payload), "size": payload.len() }],
@@ -374,7 +389,7 @@ pub(crate) fn versioned_lut(version: &str, cube: &[u8], descriptor: &[u8]) -> Ve
     let files: [(&str, &[u8]); 2] = [("files/sample.cube", cube), ("files/lut.json", descriptor)];
     let manifest = json!({
         "schemaVersion": 1, "id": "org.example.lut", "name": "LUT fixture", "version": version,
-        "kind": "lut", "app": ">=3 <4", "license": "CC0-1.0",
+        "kind": "lut", "app": ">=3 <5", "license": "CC0-1.0",
         "author": {"name": "Tests"}, "description": "Format-only LUT fixture.",
         "provenance": {"source": "fixture", "status": "estimated", "method": "fixture"},
         "files": files.iter().map(|(path, bytes)| json!({
@@ -791,7 +806,7 @@ fn model_zip(id: &str, onnx_name: &str, onnx_bytes: &[u8], descriptor: &[u8]) ->
 fn model_zip_with_files(id: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
     let manifest = json!({
         "schemaVersion": 1, "id": id, "name": "ISNet FP16", "version": "1.0.0",
-        "kind": "model", "app": ">=3 <4", "license": "Apache-2.0",
+        "kind": "model", "app": ">=3 <5", "license": "Apache-2.0",
         "author": {"name": "Tests"}, "description": "Subject segmentation model pack.",
         "provenance": {"source": "fixture", "status": "measured", "method": "fp16"},
         "files": files.iter().map(|(path, bytes)| json!({
@@ -807,6 +822,73 @@ fn model_zip_with_files(id: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
         writer.write_all(data).unwrap();
     }
     writer.finish().unwrap().into_inner()
+}
+
+#[test]
+fn subject_packs_switch_exclusively_and_upgrade_without_reenabling_a_disabled_model() {
+    let root = temp_root("subject-preference");
+    let current = "app.clearroll.model.birefnet-lite";
+    let legacy = "app.spektralab.model.isnet-general-use";
+    let install = |id, name| {
+        let desc = serde_json::json!({"task":"subject-segmentation","file":name,"precision":"fp16"});
+        let zip = model_zip(id, name, &[0x42; 2048], desc.to_string().as_bytes());
+        install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+    };
+    let check = |selected: Option<&str>| {
+        let result = list(&root).unwrap();
+        let models = result["packs"].as_array().unwrap();
+        assert_eq!(models.len(), 2);
+        for model in models {
+            let enabled = model["id"].as_str() == selected;
+            assert_eq!(model["active"].is_string(), enabled);
+            assert_eq!(model["disabled"], !enabled);
+        }
+        let active = active_segmentation_model_path(&root);
+        assert_eq!(active.is_some(), selected.is_some());
+        if let Some(id) = selected { assert!(active.unwrap().starts_with(root.join(id))); }
+    };
+    install(legacy, "isnet.onnx");
+    install(current, "birefnet.onnx");
+    check(Some(current));
+    assert!(set_active(&root, legacy, Some("9.0.0")).is_err());
+    check(Some(current));
+    let blocked = root.join(".index.json.tmp");
+    fs::create_dir(&blocked).unwrap();
+    assert!(set_active(&root, legacy, Some("1.0.0")).is_err());
+    fs::remove_dir(&blocked).unwrap();
+    check(Some(current));
+    set_active(&root, legacy, Some("1.0.0")).unwrap();
+    check(Some(legacy));
+    set_active(&root, current, Some("1.0.0")).unwrap();
+    check(Some(current));
+    set_active(&root, current, None).unwrap();
+    check(None);
+
+    // Older registries could mark both active. Read consistently even while
+    // the startup migration is waiting for the registry lock.
+    let mut old = read_index(&root).unwrap();
+    for id in [current, legacy] {
+        old["packs"][id]["active"] = json!("1.0.0");
+        old["packs"][id]["disabled"] = json!(false);
+    }
+    write_index(&root, &old).unwrap();
+    {
+        let _lock = acquire_lock(&root).unwrap();
+        super::retry_deferred_cleanup(&root);
+        let saved: Value = serde_json::from_slice(&fs::read(root.join("index.json")).unwrap()).unwrap();
+        assert_eq!(saved, old);
+        check(Some(current));
+    }
+    super::retry_deferred_cleanup(&root);
+    let saved: Value = serde_json::from_slice(&fs::read(root.join("index.json")).unwrap()).unwrap();
+    assert_eq!(saved["packs"][legacy]["disabled"], true);
+    assert!(saved["packs"][legacy]["active"].is_null());
+    assert_eq!(saved["packs"][current]["active"], "1.0.0");
+    set_active(&root, legacy, Some("1.0.0")).unwrap();
+    super::retry_deferred_cleanup(&root);
+    check(Some(legacy));
+    uninstall(&root, legacy).unwrap();
+    assert!(active_segmentation_model_path(&root).is_none());
 }
 
 #[test]
