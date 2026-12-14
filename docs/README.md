@@ -15,6 +15,7 @@
 | [`README.zh-CN.md`](../README.zh-CN.md) / [`README.md`](../README.md) | 项目简介、Windows 安装、快速上手、胶片/相纸清单与许可致谢 |
 | [`RAW-SUPPORT-20261029.md`](../RAW-SUPPORT-20261029.md) | RAW 支持范围、兼容模式 vs 高光扩展模式与已知限制 |
 | [`DIFFERENCES.md`](../DIFFERENCES.md) | Windows / Linux 版与上游 macOS 版的差异说明 |
+| [4.0.0 逐项更新记录](releases/4.0.0.md) | 215 个 PR 的中英文明细，按功能分类 |
 | [`RELEASES.md`](../RELEASES.md) | 历史版本变更记录与正式发布流程 |
 
 ---

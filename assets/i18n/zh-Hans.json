@@ -1210,7 +1210,7 @@
  "packCards.addsFilmOrPaperProfilesToThe": "为编辑器添加胶片或相纸配置。",
  "packCards.recommended": "推荐",
  "packCards.legacy": "旧版备选",
- "packCards.exclusiveSubjectModels": "BiRefNet Lite 和 ISNet 只能启用一个。启用其中一个会自动停用另一个，已下载的文件会保留。",
+ "packCards.exclusiveSubjectModels": "创建主体蒙版，分离人物或物体与背景。BiRefNet Lite 和 ISNet 只能启用一个。切换时保留已下载的文件。",
  "packCards.aiSubjectMasks": "AI 主体分割",
  "packCards.community": "社区",
  "packCards.createsASubjectMaskToSeparateA": "创建主体蒙版，自动分离人物或物体与背景。",

@@ -50,6 +50,7 @@ test('content packs show their purpose first and keep management inside each car
   const cards = dialog.getByTestId('pack-card');
   await expect(cards.getByRole('heading')).toHaveText(['快速移除', 'AI 主体分割', '智能移除']);
   await expect(cards.nth(1)).toContainText('创建主体蒙版');
+  await expect(cards.nth(1)).toContainText('BiRefNet Lite 和 ISNet 只能启用一个');
   await expect(dialog.getByRole('button', { name: '卸载…' })).toHaveCount(0);
   expect(await cards.evaluateAll((items) => items.every((card) => card.scrollWidth <= card.clientWidth))).toBe(true);
 

@@ -1210,7 +1210,7 @@
  "packCards.addsFilmOrPaperProfilesToThe": "Adds film or paper profiles to the editor.",
  "packCards.recommended": "Recommended",
  "packCards.legacy": "Legacy",
- "packCards.exclusiveSubjectModels": "Only one of BiRefNet Lite and ISNet can be enabled at a time. Switching keeps both downloads.",
+ "packCards.exclusiveSubjectModels": "Create a subject mask to separate people or objects from the background. Only one of BiRefNet Lite and ISNet can be enabled at a time. Switching keeps both downloads.",
  "packCards.aiSubjectMasks": "AI subject masks",
  "packCards.community": "Community",
  "packCards.createsASubjectMaskToSeparateA": "Creates a subject mask to separate a person or object from the background.",

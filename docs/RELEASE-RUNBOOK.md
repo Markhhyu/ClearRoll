@@ -31,7 +31,7 @@ node scripts/check-versions.mjs                   # 校验一致性（CI 也会�
 - **Git 标签**：`vX.Y.Z`
 - **GitHub 发布页标题**：`ClearRoll X.Y.Z`（**不是** `vX.Y.Z`）
 - **发布页正文要求**：
-  - 必须包含 `### 中文` 与 `### English` 双语分节，使用标准多行 Markdown 列表，写用户能看懂的变化（每边 3–6 条短句）。
+  - 必须包含 `### 中文` 与 `### English` 双语分节，使用标准多行 Markdown 列表，先用一小段说明主要变化，再按场景列出用户能感受到的改动。小版本通常每种语言 3–6 条即可。4.0.0 采用 8 个主题、45 条变化及[逐项 PR 记录](releases/4.0.0.md)。
   - **中英文每一条说明末尾都必须关联对应 PR 链接**，统一格式为 `([#N](https://github.com/Markhhyu/ClearRoll/pull/N))`（多 PR 用英文逗号分隔）；发版前核对上一版本提交到 `HEAD` 的记录确认所有合入 PR 均已关联，严禁发布未关联 PR 的发版说明。
   - **不要写**编译器、DLL 或冗长提交哈希；技术细节写在 `RELEASES.md` 的 History 里这两节之后，或留在 PR 描述里。
 
