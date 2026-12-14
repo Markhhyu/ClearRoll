@@ -504,7 +504,7 @@ void render_export_view(HostContext& host, const std::shared_ptr<Session>& s, co
         std::string rerr;
         if (!spkhost::parse_retouch_ops(params.at("retouch"), retouch_ops, rerr))
             throw HostError{"bad_request", rerr};
-        if (!retouch_ops.empty()) sync_session_retouch_ops(host, *s, retouch_ops);
+        if (!retouch_ops.empty()) sync_session_retouch_ops(host, *s, retouch_ops, progress);
     }
     const Json* explicit_src_geom = params.has("source_geometry") ? &params.at("source_geometry") : nullptr;
     const SubjectFrameLayout subject_layout = resolve_subject_frame_layout(*s, req, explicit_src_geom);
@@ -671,7 +671,7 @@ Json m_export_frame(HostContext& host, const Request& q, std::vector<uint8_t>* p
     running.bind(s->id);
     host.check_cancelled();
     if (current_geometry.is_object()) s->source_geometry = std::move(current_geometry);
-    if (!current_retouch.empty()) sync_session_retouch_ops(host, *s, current_retouch);
+    if (!current_retouch.empty()) sync_session_retouch_ops(host, *s, current_retouch, progress);
     std::string error;
     if (!spk::view::resume(s->handle, error))
         throw HostError{"io_error", "cannot restore editor cache: " + error};

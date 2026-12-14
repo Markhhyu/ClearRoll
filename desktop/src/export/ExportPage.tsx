@@ -27,6 +27,7 @@ import {
   decodeRecipes, editRecipe, extensionOf, recipeList, recipeSummary, workingCopySource,
 } from './recipes';
 import { captureExportFrames, diMaskRefusal, exportCube, exportFrame, ExportTargets, renderProof, hostWrites, missingBorderMessage, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
+import { trackBatch, progressPercent, type ExportProgress } from './batchProgress';
 import { runBatch } from './batchRunner';
 import { packPort, type PackPreset } from '../ports/packs';
 import { packedExportRecipe, packedWatermark } from './packRecipes';
@@ -41,34 +42,31 @@ const TOKEN_LABEL: Record<NameToken, () => string> = {
   date: () => t('dateDate'),
 };
 
-export interface ExportProgress {
-  done: number;
-  total: number;
-  /** The active job's fraction and stage, from the host's progress events. */
-  fraction: number;
-  stage: string | null;
-  /** Stopped by the person: the bar is at rest and no stage is under way. */
-  stopped?: boolean;
-}
-
 const STAGE_LABEL: Record<string, () => string> = {
   render: () => t('exportPage.rendering'),
   transform: () => t('exportPage.encoding'),
   encode: () => t('exportPage.encoding'),
-  done: () => t('exportPage.done'),
+  retouch: () => t('exportPage.retouch'),
+  retouch_smart: () => t('exportPage.smartRemoval'),
 };
 
-/** Whole-batch completion in percent: finished frames plus the active one. */
-export function progressPercent(p: ExportProgress): number {
-  const frames = Math.min(p.total, p.done + (p.stage === 'done' ? 1 : p.fraction));
-  return Math.round((100 * frames) / Math.max(1, p.total));
-}
-
-export function progressText(p: ExportProgress): string {
+function ProgressText({ progress: p }: { progress: ExportProgress }) {
+  const [now, tick] = useState(() => performance.now());
+  const frame = p.current;
+  const job = frame?.id;
+  useEffect(() => {
+    if (!job) return;
+    const timer = setInterval(() => tick(performance.now()), 1000);
+    return () => clearInterval(timer);
+  }, [job]);
   const base = t('exportPage.ofProcessed', { done: p.done, total: p.total });
-  if (p.stopped) return `${base} · ${t('exportPage.stopped')}`;
-  if (p.done >= p.total || !p.stage) return base;
-  return `${base} · ${(STAGE_LABEL[p.stage] ?? (() => p.stage!))()} ${Math.round(p.fraction * 100)}%`;
+  if (p.stopped) return <>{base} · {t('exportPage.stopped')}</>;
+  if (!frame) return <>{base}</>;
+  const { name, stage, fraction, started } = frame;
+  const label = (stage && STAGE_LABEL[stage]?.()) || t('exportPage.exporting');
+  const percent = fraction > 0 && fraction < 1 ? ' ' + Math.min(99, Math.round(fraction * 100)) + '%' : '';
+  const seconds = Math.floor((now - started) / 1000);
+  return <>{base} · {label}{percent}{seconds > 0 && ' · ' + t('exportPage.elapsed', { seconds })} · {name}</>;
 }
 
 async function loadRecipes(): Promise<ExportRecipe[]> {
@@ -334,22 +332,10 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const controller = new AbortController();
     batchAbort.current = controller;
     setLog([]);
-    setProgress({ done: 0, total: paths.length, fraction: 0, stage: null });
+    const tracker = trackBatch(paths.length, setProgress);
     sessionStore.setState({ batchExporting: true });
-    let done = 0;
     const outcomes: ExportOutcome[] = [];
-    // The host reports a private job's progress under its progress id
-    // (HOST-PROTOCOL.md, Events). Only the active job moves the bar.
-    const unsubscribe = hostPort().onEvent?.((e) => {
-      const job = active.current;
-      if (!job || e.event !== 'progress' || e.progress_id !== job.progressId) return;
-      const fraction = Number(e.fraction);
-      setProgress((p) => p && {
-        ...p,
-        fraction: Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : p.fraction,
-        stage: typeof e.stage === 'string' ? e.stage : p.stage,
-      });
-    });
+    const unsubscribe = hostPort().onEvent?.(tracker.event);
     try {
       const prepared = await captureExportFrames(paths, selected, state.catalog, state.gate,
         settingsStore.getState().recalculateEffectsAfterCrop, () => stop.current, settingsStore.getState(),
@@ -392,24 +378,29 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         onLeaseError: (e) => platform().log('error', `export lease: ${String(e)}`),
         runOne: async (item, lane, laneTransport) => {
           if (stop.current) return null;
-          if ('error' in item) return { kind: 'failed', message: item.error } as ExportOutcome;
-          return await exportFrame(recipe, item.frame, state.catalog, methods, {
-            processVersions: state.hello?.process_versions,
-            tiffOptions: state.hello?.tiff_options,
-            frameOptions: state.hello?.frame_options,
-            outputFormats: state.hello?.output_formats,
-            cancelled: () => stop.current,
-            active: (job) => {
-              if (laneTransport) {
-                if (job) laneJobs.current.set(lane, job);
-                else laneJobs.current.delete(lane);
-              } else {
-                active.current = job;
-              }
-            },
-            transport: laneTransport,
-            targets,
-          });
+          const name = baseName(item.path);
+          const outcome: ExportOutcome = 'error' in item ? { kind: 'failed', message: item.error }
+            : await exportFrame(recipe, item.frame, state.catalog, methods, {
+              processVersions: state.hello?.process_versions,
+              tiffOptions: state.hello?.tiff_options,
+              frameOptions: state.hello?.frame_options,
+              outputFormats: state.hello?.output_formats,
+              cancelled: () => stop.current,
+              active: (job) => {
+                if (job) tracker.start(lane, name, job.progressId);
+                if (laneTransport) {
+                  if (job) laneJobs.current.set(lane, job);
+                  else laneJobs.current.delete(lane);
+                } else {
+                  active.current = job;
+                }
+              },
+              transport: laneTransport,
+              targets,
+            });
+          tracker.settle(lane, outcome.kind === 'cancelled');
+          setLog((l) => [...l, { name, outcome }]);
+          return outcome;
         },
       });
       let writtenCount = 0;
@@ -430,10 +421,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         } else if (outcome.kind === 'cancelled') {
           cancelledCount += 1;
         }
-        setLog((l) => [...l, { name: baseName(item.path), outcome }]);
         outcomes.push(outcome);
-        if (outcome.kind === 'cancelled') break;
-        setProgress({ done: ++done, total: paths.length, fraction: 0, stage: null });
       }
       platform().log(
         failedCount > 0 ? 'warn' : 'info',
@@ -453,7 +441,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       sessionStore.setState({ batchExporting: false });
       // No stage outlives the batch, whether it finished, failed or was
       // stopped: the bar rests on the frames that were processed.
-      setProgress((p) => p && { ...p, fraction: 0, stage: null, ...(stop.current ? { stopped: true } : {}) });
+      tracker.finish(stop.current);
     }
     if (stop.current) return;
     const written = outcomes.filter((item) => item.kind === 'written');
@@ -508,7 +496,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const destination = r.folder.kind === 'fixed' ? r.folder.path : t('exportPage.besideOriginal');
     const summary = [r.format.toUpperCase(), r.colorSpace, [destination, r.subfolder].filter(Boolean).join('/')].join(' · ');
     return <><div className="quick-export">
-      {batch ? <><span role="status">{progress ? progressText(progress) : t('exportPage.exporting')}</span><button className="btn" onClick={cancel}>{t('exportPage.stop')}</button></> : <>
+      {batch ? <><span role="status">{progress ? <ProgressText progress={progress} /> : t('exportPage.exporting')}</span><button className="btn" onClick={cancel}>{t('exportPage.stop')}</button></> : <>
         {lastRecipe && <span className="quick-summary" title={summary}>{summary}</span>}
         <button className="btn" disabled={disabled} onClick={() => quick('current')} data-testid="quick-current">{currentLabel}</button>
         <DropdownMenu.Root><DropdownMenu.Trigger asChild>
@@ -526,7 +514,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       <div className="topbar">
         <span style={{ fontWeight: 700, fontSize: 'var(--fs-rail-title)' }}>{t('helpExport')}</span>
         <span className="bar-status" data-testid="export-status">
-          {progress ? progressText(progress) : ''}
+          {progress && <ProgressText progress={progress} />}
         </span>
         <span className="pill-menu" style={{ marginRight: 12 }}>
           {picked.length > 1 ? <select aria-label={t('exportPage.exportScope')} value={scope} disabled={batch} onChange={(e) => setScope(e.target.value as typeof scope)}>

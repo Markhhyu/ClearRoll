@@ -274,6 +274,33 @@ describe('export progress and completion', () => {
     expect(fake.onEvent).toHaveBeenCalledOnce();
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
+  it('advances before the batch settles and replaces the previous completion during a slow removal', async () => {
+    const first = deferred<ReturnType<typeof reply>>(), second = deferred<ReturnType<typeof reply>>();
+    fake.request.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await mount(); await click(run());
+    const event = (i: number, stage: string, fraction: number) =>
+      progress({ progress_id: fake.request.mock.calls[i]![1].progress_id, stage, fraction });
+    await event(0, 'done', 1);
+    expect(div.textContent).not.toContain('done 100%');
+    await act(async () => first.resolve(reply()));
+    await settle();
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(div.textContent).toContain('1 of 2 processed');
+    expect(bar().getAttribute('aria-valuenow')).toBe('50');
+    await event(1, 'retouch_smart', 0.5);
+    await event(0, 'done', 1);
+    expect(div.textContent).toContain('1 of 2 processed · smart removal 50%');
+    expect(div.textContent).toContain('a.NEF');
+    const during = Number(bar().getAttribute('aria-valuenow'));
+    expect(during).toBeGreaterThan(50);
+    await event(1, 'render', 0);
+    expect(Number(bar().getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(during);
+    expect(div.textContent).not.toContain('smart removal');
+    await act(async () => second.resolve(reply()));
+    await settle();
+    expect(bar().getAttribute('aria-valuenow')).toBe('100');
+  });
+
   it('a frame that fails mid-stage leaves no stage behind either', async () => {
     const pending = deferred<ReturnType<typeof reply>>();
     fake.request.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reply());

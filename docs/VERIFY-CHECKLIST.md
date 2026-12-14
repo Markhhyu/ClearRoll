@@ -147,6 +147,8 @@ node desktop/scripts/live-verify.mjs --suite layer2-spike --exe $appExe --layer2
 
 正式宿主通过 `glslang` 编译仓库内生成的线性调色和蒙版 GLSL。修改 `layer2_linear.slang` 后运行 `python engine/tools/bake_layer2.py --slangc <slangc 路径>` 重新生成文件，同一命令加 `--check` 检查产物。
 
+批量导出进度用 `desktop/tests/e2e/export-progress.spec.ts` 验证。Windows 实机选多张 RAW 副本，给其中一张加入智能消除，从编辑页快速导出。确认每完成一张就更新计数，消除期间能看到文件名、阶段与用时，停止后只统计已处理的照片。`engine/tests/host_retouch_cache.py` 检查私有导出请求的消除、渲染、编码与完成事件顺序。
+
 用 `node desktop/scripts/live-verify.mjs --suite presets --exe <应用程序> --photo <隔离目录中的 RAW 副本>` 验证精选胶片风格。套用精选时先清除全局手调，切回普通胶片时检查扫描、冲印、柔光和全局曝光归零。普通胶片互切保留手调。`session-film-stage.test.ts` 另检查裁剪、蒙版、局部加减光、消除和 RAW 解码设置，覆盖撤销及重新打开。旧照片没有 `curatedLookId` 时按普通胶片处理，避免从相似参数误判。
 
 PV2 的桌面入口位于「胶片」的更多菜单。用 `node desktop/scripts/live-verify.mjs --suite pv2 --exe <应用程序> --photo <RAW>` 检查切换后的原生画面、落盘的 `processVersion: 2` 和 TIFF16 文件。用 `python engine/tests/host_pv2.py --host <宿主> --resources <资源目录> --photo <RAW> --vulkan-api 1.0 --long-edge 4096` 校验相同目标和尺寸的预览、打样与导出，再切到 Vulkan 1.2 重跑。`--long-edge 0` 检查原尺寸交付，`--subject-mask` 加测主体蒙版。

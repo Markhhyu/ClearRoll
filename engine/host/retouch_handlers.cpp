@@ -173,10 +173,15 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
     const std::string cache_source = s.decoded_file_revision + "|" + s.path;
     const auto* disk_cache = s.decoded_file_revision.empty() ? nullptr : &host.retouch_cache;
     ai::FastInpaintBatch fast_batch;
+    // Export replays the stack before its first render event, including on
+    // private sessions. Keep interactive smart-worker events unchanged.
+    const bool exporting = !summary && !progress_id.empty();
     for (const auto& op : ops) {
         if (!op.enabled) continue;
         host.check_cancelled();
         const bool sampled = op.source.has_value();
+        const char* export_stage = op.mode == "smart" ? "retouch_smart" : "retouch";
+        if (exporting) progress_event(s, progress_id, 0.0, export_stage);
         // Never overlap the fast model with segmentation or smart inpainting.
         if (sampled || op.protect_subject || op.mode != "fast") fast_batch.release();
         const auto version = s.bayer_process_version.value_or(s.process_version);
@@ -194,7 +199,7 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
             return spkhost::default_retouch_inpainter(
                 cur, w, h, srgb_in, hard_mask, srgb_out, backend_used, err,
                 [&](float frac, const std::string& stage) {
-                    if (!progress_id.empty()) progress_event(s, progress_id, frac, stage.c_str());
+                    if (!progress_id.empty()) progress_event(s, progress_id, frac, exporting ? export_stage : stage.c_str());
                 },
                 &host.running_cancelled, &fast_batch);
         };
@@ -243,8 +248,9 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
 
 } // namespace
 
-void sync_session_retouch_ops(HostContext& host, Session& session, const std::vector<RetouchOp>& ops) {
-    sync_session_retouch_ops(host, session, ops, nullptr, {});
+void sync_session_retouch_ops(HostContext& host, Session& session, const std::vector<RetouchOp>& ops,
+                              const std::string& export_progress_id) {
+    sync_session_retouch_ops(host, session, ops, nullptr, export_progress_id);
 }
 
 Json m_retouch_apply(HostContext& host, const Request& q) {

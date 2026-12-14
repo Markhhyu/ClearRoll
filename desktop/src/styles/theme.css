@@ -3001,6 +3001,7 @@ body,
 }
 .empty-actions { justify-content: center; }
 .film-actions { flex-wrap: wrap; margin-top: 5px; }
+.quick-export [role="status"] { max-width: 45vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .quick-export { position: fixed; top: 0; right: 10px; height: var(--module-bar-h); z-index: 61; }
 .quick-summary { max-width: 24vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
 @media (max-width: 760px) { .quick-summary { display: none; } }
