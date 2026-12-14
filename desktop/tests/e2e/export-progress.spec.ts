@@ -21,6 +21,29 @@ test('export shows the host’s progress and announces the finished batch', asyn
   await expect(page.getByTestId('export-run')).toBeVisible();
 });
 
+test('a selected batch shows the intermediate frame count during export', async ({ page }) => {
+  await page.goto('/?open=&renderDelay=350');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  await page.getByTestId('module-library').click();
+  const cells = page.getByTestId('library-cell');
+  await cells.nth(1).click();
+  await cells.nth(3).click({ modifiers: ['Control'] });
+  await page.getByTestId('module-develop').click();
+  await page.getByTestId('module-export').click();
+  await expect(page.getByTestId('export-run')).toHaveText('Export 2 selected');
+  const status = page.getByTestId('export-status');
+  await status.evaluate(el => {
+    const observer = new MutationObserver(() => {
+      if (el.textContent?.includes('1 of 2 processed')) el.setAttribute('data-intermediate', el.textContent);
+    });
+    observer.observe(el, { subtree: true, childList: true, characterData: true });
+  });
+  await page.getByTestId('export-run').click();
+  await expect(status).toHaveText('2 of 2 processed', { timeout: 25_000 });
+  await expect(status).toHaveAttribute('data-intermediate', /1 of 2 processed/);
+  await expect(status).not.toHaveAttribute('data-intermediate', /done 100%/);
+});
+
 test('reselecting JPEG and exporting repeatedly leaves the recipe list unchanged', async ({ page }) => {
   await page.goto('/?open=');
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 20_000 });

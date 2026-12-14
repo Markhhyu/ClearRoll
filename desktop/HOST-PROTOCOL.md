@@ -935,8 +935,11 @@ residency at the cost of disk I/O and one restoration when returning to editing;
 it does not add concurrent RAW decoding, GPU rendering or CPU encoding.
 
 Events: `{"event": "progress", "session", "progress_id", "fraction", "stage"}`
-(stages `render`, `transform`/`encode`, `done`; emitted only for requests that
-carry a `progress_id`).
+are emitted only for requests with a `progress_id`. A private export can send
+`retouch` or `retouch_smart` before `render`, `transform`/`encode` and `done`.
+Retouch fractions refer to the current operation and can restart for another
+stroke. A `done` event belongs to one request. Count a processed frame once
+its final outcome is known, including a skip or failure, excluding cancellations.
 
 Errors: `decode_failed` (unreadable/unsupported file), `not_found` (no such
 file or session), `bad_request` (a malformed parameter, or the engine's

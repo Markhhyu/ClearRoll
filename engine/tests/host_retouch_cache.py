@@ -32,7 +32,13 @@ def exercise(host, root):
     source = root / "source.tif"
     side = 128
     write_tiff16(source, side, side)
-    original = retouch(source, 0)
+    export = {"source_path": str(source), "path": str(root / "private.tif"),
+              "retouch": [op], "format": "tiff16", "color_space": "prophoto",
+              "params": {}, "generation": 1, "progress_id": "private-removal"}
+    good(host, "export_frame", export)
+    stages = [e["stage"] for e in host.events if e.get("progress_id") == "private-removal"]
+    assert stages[0] == "retouch_smart" and stages[-3:] == ["render", "encode", "done"], stages
+    original = retouch(source, 1)
     assert retouch(source, 1) == original, "a stable file should reuse its existing patch"
 
     identity = source.stat()
