@@ -1778,6 +1778,16 @@ input {
   overflow-y: auto;
   user-select: text;
 }
+.dialog.update-prompt {
+  width: min(calc(426px * var(--ui-scale)), 92vw);
+}
+.dialog.update-prompt .dialog-body {
+  margin: 0;
+  padding: 14px 18px;
+  line-height: 1.6;
+}
+.dialog.update-prompt .dialog-actions { flex-wrap: wrap; }
+.update-prompt .skip-version { margin-right: auto; }
 .dialog .dialog-actions {
   display: flex;
   justify-content: flex-end;

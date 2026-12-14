@@ -48,12 +48,36 @@ describe('Windows release identification', () => {
     expect(result).toMatchObject({ kind: 'available', version: '1.2.0' });
     expect(selectWindowsRelease([release('v1.2.0')], '1.2.0').kind).toBe('current');
   });
+  it('uses only stable releases at startup even from a prerelease build', () => {
+    const candidates = [windows('4.1.0-beta.1'), windows('4.0.0'), windows('4.2.0', true)];
+    expect(selectWindowsRelease(candidates, '4.0.0-beta.1', 'stable')).toMatchObject({ kind: 'available', version: '4.0.0' });
+    expect(selectWindowsRelease([candidates[0]], '4.0.0-beta.1', 'stable').kind).toBe('unavailable');
+  });
+  it('requires the release page and installer to belong to the reported tag', () => {
+    const candidate = windows('4.0.0');
+    expect(selectWindowsRelease([{ ...candidate, html_url: root + '/tag/v2.0.0' }], '3.5.0').kind).toBe('unavailable');
+    expect(selectWindowsRelease([{ ...candidate, assets: windows('3.0.0').assets }], '3.5.0').kind).toBe('unavailable');
+  });
   it('rejects untrusted release/asset links', () => {
     const bad = release(); bad.assets[0]!.browser_download_url = 'https://example.org/update.exe';
     expect(selectWindowsRelease([bad], '1.0.0').kind).toBe('unavailable');
     expect(selectWindowsRelease([{ ...release(), html_url: 'https://github.com.evil.org/releases/tag/v2.0.0' }], '1.0.0').kind).toBe('unavailable');
   });
-  it('uses a bounded, cookie-free explicit request and never reports a transport failure as current', async () => {
+  it('aborts an unanswered request after five seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      const request = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      }));
+      const result = checkWindowsUpdate('3.5.0', request, 'stable');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(request.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+      expect((await result).kind).toBe('failed');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('uses a bounded, cookie-free request and never reports a transport failure as current', async () => {
     const request = vi.fn().mockResolvedValue(new Response(JSON.stringify([release('v1.1.0')]), { status: 200 }));
     expect((await checkWindowsUpdate('1.0.0', request)).kind).toBe('available');
     expect(request).toHaveBeenCalledWith(RELEASE_API, expect.objectContaining({ credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' }));

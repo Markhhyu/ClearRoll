@@ -45,6 +45,8 @@ export function boundedPanelWidth(key: keyof typeof PANEL_WIDTHS, width: number)
 
 export interface Settings extends NewPhotoDefaults {
   language: LanguageSetting;
+  checkUpdatesOnStartup: boolean;
+  skippedUpdateVersion: string;
   theme: ThemeId;
   canvasSurround: CanvasSurround;
   interfaceScale: InterfaceScale;
@@ -113,6 +115,8 @@ export interface Settings extends NewPhotoDefaults {
 export const SETTINGS_DEFAULT: Settings = {
   ...NEW_PHOTO_DEFAULTS,
   language: 'system',
+  checkUpdatesOnStartup: true,
+  skippedUpdateVersion: '',
   theme: DEFAULT_THEME,
   canvasSurround: DEFAULT_CANVAS_SURROUND,
   interfaceScale: 115,

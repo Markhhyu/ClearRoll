@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AiRuntimeStatus } from '@shared/protocol';
 import { hostPort } from '../ports/host';
 import { platform } from '../platform';
+import { settingsStore, useSettings } from '../state/settings';
 import { t } from '../i18n';
 import { ToggleRow } from '../controls/controls';
 import { HelpTip } from '../controls/HelpTip';
@@ -169,6 +170,7 @@ export function MemorySettings() {
 }
 
 export function UpdateSettings({ version, os }: { version?: string; os?: string }) {
+  const autoCheck = useSettings(s => s.checkUpdatesOnStartup);
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const check = async () => {
@@ -179,10 +181,10 @@ export function UpdateSettings({ version, os }: { version?: string; os?: string 
   return <div className="settings-group">
     <div className="settings-heading">
       <h3>{t('settingsPages.windowsUpdates')}</h3>
-      <HelpTip
-        text={t('settingsPages.checksPublicReleasesOnlyWhenPressedOnly')}
-      />
+      <HelpTip text={t('settingsPages.updatePrivacy')} />
     </div>
+    {os === 'windows' && <ToggleRow label={t('settingsPages.checkOnStartup')} on={autoCheck}
+      onChange={on => settingsStore.getState().set('checkUpdatesOnStartup', on)} />}
     <button className="btn" disabled={checking || !version || (!!os && !/windows/i.test(os))} onClick={() => void check()}>
       {checking ? t('settingsPages.checking') : !version ? t('settingsPages.loadingAppVersion') : t('settingsPages.checkForWindowsUpdates')}
     </button>
