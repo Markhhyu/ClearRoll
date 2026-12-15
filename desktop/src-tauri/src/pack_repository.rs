@@ -579,7 +579,7 @@ mod tests {
             .expect("model pack in signed index");
         assert_eq!(model.kind, "model");
         assert!(model.size > 0);
-        for id in ["app.clearroll.model.birefnet-lite", "app.clearroll.model.big-lama-fp16", "app.clearroll.model.sd15-inpaint-q8"] {
+        for id in ["app.clearroll.model.portrait", "app.clearroll.model.birefnet-lite", "app.clearroll.model.big-lama-fp16", "app.clearroll.model.sd15-inpaint-q8"] {
             assert!(eligible.iter().any(|p| p.id == id), "missing signed model {id}");
         }
         let mut changed = verified_index(&index_bytes, &sig_bytes, &repo.key).unwrap();

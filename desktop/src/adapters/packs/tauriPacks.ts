@@ -44,6 +44,7 @@ export function createTauriPackPort(): PackPort {
       if (!inTauri()) return 'not_found';
       return invoke<PackInstallCancel>('pack_cancel_install', { operationId });
     },
+    portrait: (part) => invoke<ArrayBuffer>('pack_portrait', { part }),
     async list() {
       if (!inTauri()) return { root: '', packs: [] as InstalledPack[] };
       return invoke<{ root: string; packs: InstalledPack[] }>('pack_list');

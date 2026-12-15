@@ -89,6 +89,52 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v4.0.1 — 从选片到发布 / From selection to sharing
+
+### 中文
+
+拍完一组照片，可以在同一个创作项目里找到拍摄计划、原片、调色版本和成片。选片时能看全画面，修人像时可以先预览补光，发完图还能记下每张照片发过哪些平台。
+
+**选片和修图**
+
+- 图库缩略图按原片比例显示，竖图也能看到完整构图。按住 Ctrl 滚动鼠标滚轮，就能放大看表情、缩小看整组。 ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
+- 启用 Agent 访问后，可以让 Agent 查看当前打开的图库，按相似照片分组、给出选片建议。确认后再写入旗标或星级，也可以撤销。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- 可以参考样片试调颜色，也可以手动定位人脸、调整补光范围和强度。批量补光时能逐张对比前后效果，只应用选中的照片。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- 使用「自动找脸配光」前，打开「设置 → 内容包 → 查看可用内容包」，安装 **YuNet + MediaPipe Face Landmarker**（约 4 MB）。安装后可离线使用，照片留在本机。手动配光无需下载。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309), [#310](https://github.com/Markhhyu/ClearRoll/pull/310))
+
+**整理和发布作品**
+
+- 把拍摄计划、原片、调色版本和导出成片关联到同一个项目。样片可以打标签、按项目查找，策划可以用 Markdown 导入和导出。 ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- 为小红书、抖音、微信公众号、Instagram 和知乎分别准备本地草稿，安排图片顺序、写文案、整理话题和配乐建议。草稿不会自动发布。 ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
+- 每张成片可以分别记录已发布的平台，方便找出还没发的图。Agent 也能通过 CLI 或 MCP 查询项目、准备草稿和记录发布状态。 ([#307](https://github.com/Markhhyu/ClearRoll/pull/307))
+
+**文档与社区**
+
+- 中英文首页精简了上手步骤，加入 Kodak Vision3 50D 的两种冲印示例、微信群和抖音入口，并移除了上版说明里重复的语言导航。 ([#301](https://github.com/Markhhyu/ClearRoll/pull/301), [#302](https://github.com/Markhhyu/ClearRoll/pull/302), [#303](https://github.com/Markhhyu/ClearRoll/pull/303))
+- 更新协作手册，说明多个会话如何独立开发、何时运行测试和集中打包。 ([#304](https://github.com/Markhhyu/ClearRoll/pull/304))
+
+### English
+
+Keep the shoot plan, originals, grades and finished exports together. Review full compositions, preview portrait lighting and see where each finished photo has already been shared.
+
+**Review and edit**
+
+- Library thumbnails show the entire frame, including vertical compositions. Hold Ctrl and scroll to inspect expressions or see more photos at once. ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
+- Enable Agent access to review the open library, group similar shots and suggest picks. Confirm flags or ratings before applying them and undo the last change if needed. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- Try a grade from a reference image or position portrait lighting by hand. Compare before and after crops for a batch and apply lighting only to the photos you choose. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- For automatic portrait lighting, open Settings → Content Packs, check for available packs and install **YuNet + MediaPipe Face Landmarker** (about 4 MB). Detection runs offline on your computer. Manual lighting needs no download. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309), [#310](https://github.com/Markhhyu/ClearRoll/pull/310))
+
+**Organize and share**
+
+- Link shoot plans, originals, grades and exports in a project. Tag references, find them by project and exchange plans as Markdown. ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- Prepare separate local drafts for Xiaohongshu, Douyin, WeChat Official Accounts, Instagram and Zhihu. Arrange photos, captions, topics and music ideas without posting automatically. ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
+- Record where each export has been published and find photos still waiting to be shared. Agents can also query projects, prepare drafts and record publication status through the CLI or MCP. ([#307](https://github.com/Markhhyu/ClearRoll/pull/307))
+
+**Documentation and community**
+
+- Both homepages now include a shorter introduction, two print examples using Kodak Vision3 50D and WeChat and Douyin links. Removed duplicate language navigation from the previous release notes. ([#301](https://github.com/Markhhyu/ClearRoll/pull/301), [#302](https://github.com/Markhhyu/ClearRoll/pull/302), [#303](https://github.com/Markhhyu/ClearRoll/pull/303))
+- The contributor guide explains how to keep parallel work separate, choose relevant tests and build installers in batches. ([#304](https://github.com/Markhhyu/ClearRoll/pull/304))
+
 ### v4.0.0 — 主体蒙版、线性冲印与批量导出 / Subject masks, linear printing and batch export
 
 ### 中文

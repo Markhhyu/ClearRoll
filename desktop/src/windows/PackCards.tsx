@@ -7,6 +7,7 @@ type PackInfo = Pick<InstalledPack, 'id' | 'name' | 'kind' | 'license' | 'proven
 
 // The signed repository index has no model task field. Installed descriptors take precedence.
 const repositoryModelTasks = new Map([
+  ['app.clearroll.model.portrait', 'portrait'],
   ['app.clearroll.model.big-lama-fp16', 'inpaint-fast'],
   ['app.clearroll.model.birefnet-lite', 'subject-segmentation'],
   ['app.spektralab.model.isnet-general-use', 'subject-segmentation'],
@@ -17,6 +18,10 @@ const repositoryModelTasks = new Map([
 function packPurpose(pack: PackInfo) {
   const task = pack.kind === 'model' ? pack.modelTask ?? repositoryModelTasks.get(pack.id) : undefined;
   switch (task) {
+    case 'portrait': return {
+      title: t('packCards.portrait'),
+      description: t('packCards.portraitPurpose'),
+    };
     case 'inpaint-fast': return {
       title: t('packCards.fastRemoval'),
       description: t('packCards.fillsBrushedAreasAfterRemovingSmallDistractions'),

@@ -380,6 +380,7 @@ pub fn active_ai_models(root: &Path) -> Vec<ActiveAiModel> {
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         else { continue; };
         if validate_model_descriptor(&desc).is_err() { continue; }
+        if super::portrait::descriptor(&desc) { continue; } // WebView only
         let Some(task) = text(&desc, "task") else { continue; };
         let Some(file) = text(&desc, "file") else { continue; };
         let candidate = dir.join("files").join(file);

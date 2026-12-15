@@ -7,6 +7,7 @@
 //! before the index names it.
 
 mod pack_install;
+pub(crate) mod portrait;
 mod pack_lut;
 pub(crate) use pack_lut::{render_lut, resolve_lut};
 mod pack_registry;
