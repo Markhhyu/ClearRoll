@@ -214,6 +214,8 @@ def compare(old_dir, new_dir, report):
     old = json.loads((old_dir / "report.json").read_text(encoding="utf8"))
     verify_coverage(old)
     check(old["status"] == "captured", "baseline must be a standalone capture")
+    for key in ("library_sha256", "probe_sha256"):
+        check(old[key] == report[key], f"wrong binary for repeat: {key}")
     check(old["input_assets_sha256"] == report["input_assets_sha256"], "changed assets or shaders")
     differences = {}
     for mode in MODES:
@@ -221,6 +223,8 @@ def compare(old_dir, new_dir, report):
         check(left["backend"] == right["backend"], "different GPU/API. Use a separate baseline")
         check(left["cases"] == right["cases"], f"{mode}: parameter or node coverage drift")
         check(left["files"] == summarize(old_dir / mode), f"{mode}: corrupt baseline evidence")
+        check(digest(old_dir / mode / "packed.u16") == left["files"]["50d_2383.u16"]["sha256"],
+              f"{mode}: corrupt saved probe output")
         for name in FILES:
             if left["files"][name] == right["files"][name]:
                 continue

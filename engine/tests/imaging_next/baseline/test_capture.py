@@ -19,7 +19,8 @@ class CaptureTests(unittest.TestCase):
 
     @staticmethod
     def fixture(folder):
-        report = {"version": 1, "status": "captured", "input_assets_sha256": "fake", "modes": {}}
+        report = {"version": 1, "status": "captured", "library_sha256": "dll", "probe_sha256": "probe",
+                  "input_assets_sha256": "fake", "modes": {}}
         for mode in c.MODES:
             path = folder / mode
             path.mkdir(parents=True)
@@ -29,6 +30,7 @@ class CaptureTests(unittest.TestCase):
                 if mode == "optical" and name in ("print_spectral.f32", "50d_2383.u16"):
                     array[0, 0, 0] = 1
                 array.tofile(path / name)
+            (path / "packed.u16").write_bytes((path / "50d_2383.u16").read_bytes())
             cases = {}
             for key, (_, _, route) in c.CASES.items():
                 nodes = ["filming.expose.upsample", "filming.develop.curves", "scanning.scan_spectral"]
@@ -95,6 +97,16 @@ class CaptureTests(unittest.TestCase):
         drift = c.compare(self.base, self.run, report)
         self.assertEqual(drift["default"]["first_changed"], "film_couplers.f32")
         self.assertEqual(drift["optical"]["index"], [2, 7, 1])
+
+    def test_wrong_binaries_and_saved_probe(self):
+        self.fixture(self.base)
+        report = self.fixture(self.run)
+        for key in ("library_sha256", "probe_sha256"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "wrong binary"):
+                c.compare(self.base, self.run, {**report, key: "other"})
+        (self.base / "default" / "packed.u16").write_bytes(b"stale")
+        with self.assertRaisesRegex(ValueError, "corrupt saved probe"):
+            c.compare(self.base, self.run, report)
 
     def test_corrupt_saved_reference(self):
         self.fixture(self.base)
