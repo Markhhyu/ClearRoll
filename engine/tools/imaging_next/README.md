@@ -2,7 +2,7 @@
 
 [研发台账](../../../docs/imaging-next/WORK.md) · [画质判据](../../../docs/imaging-next/VALIDATION.md) · [B1 分阶段取样](../../tests/imaging_next/baseline/README.md) · [B2 失败复现](../../tests/imaging_next/controls/README.md) · [B3 样本规则](../../../docs/imaging-next/data/README.md)
 
-从研究工作树根目录执行。以下仅适用于本轮完整 Windows Ninja + MinGW 原生宿主配置。先确认测试机器可独占，准备 Python 3.11+ 及验证依赖，确保 CMake、CTest、Ninja、GCC 和 MinGW 运行库同源。使用获准的本地依赖，详见[验证清单](../../../docs/VERIFY-CHECKLIST.md)。运行时不要把个人素材或密钥放入测试目录。
+从研究工作树根目录执行。以下仅适用于本轮完整 Windows Ninja + MinGW 原生宿主配置。先确认测试机器可独占，准备 Python 3.11+ 及验证依赖，确保 CMake、CTest、Ninja、GCC 和 MinGW 运行库同源。使用获准的本地依赖，详见[验证清单](../../../docs/VERIFY-CHECKLIST.md)。合成测试与实拍副本分目录保管，任何测试都不应写入私人密钥。
 
 ## B0 · 构建和核验
 
@@ -71,3 +71,46 @@ foreach ($i in 1..3) {
 每批新建一个真实宿主进程。输入是合成的 960×640 PNG，在 PV2 中固定 2383，交替切换 50D 和 250D。A、B 都使用同一实现。每个标签内按相同顺序各切一次，偶数对先 A 后 B，奇数对相反。第 −1 对预热不参加统计。每个片种每批 24 对，合计 96 次有效切换，另有 4 次预热切换。计时从发送参数到完整 RGBA16 帧返回，另量立即重取同帧。逐次验证有效片种、参数、帧摘要和印相缓存。
 
 `report.json` 保留样本、进程峰值工作集和引擎缓冲池帧高水位。高水位不能代表整机显存峰值。`setup_before/after` 的命中与未命中合计了 CAM16 和曝光表。现有实现没有独立坐标缓存，不能推导其命中率。热表测量也不能替代冷建表、完整画布提交、全尺寸 RAW、取消、导出和不同显卡的结果。只有三批时保留分批报告，用于判断测量噪声和设计后续样本量，不能据此宣称候选提速。
+
+## B5 · 跨构建复核
+
+先在两个独立工作树各自执行一次 B0 和 [B1](../../tests/imaging_next/baseline/README.md)。核对两份编译日志，确保没有复制构建目录。分别在所属工作树用 `freeze.py --check` 对照当前产物。两边复核时使用相同版本的工具。以下 `$a`、`$b2` 表示各自的实验目录，假设 B1 的 `$work` 在各自的 `replay` 下，使用独立取样目录而非同构建比较报告。
+
+```powershell
+$left  = @("$a/build","$a/manifest.json","$a/controlled","$a/replay/stages.exe","$a/replay/base-1.2","$a/replay/base-1.0")
+$right = @("$b2/build","$b2/manifest.json","$b2/controlled","$b2/replay/stages.exe","$b2/replay/base-1.2","$b2/replay/base-1.0")
+& $py -B engine/tools/imaging_next/cross_build.py --left @left --right @right
+if ($LASTEXITCODE) { throw 'cross-build mismatch' }
+```
+
+要求两份回执分别绑定自己的清单、原始日志与 JUnit，生产树、工具链、资源、用例名、实际调用及二进制清单一致。逐个二进制按各自清单验证。逐模式重读实际数组、探针打包值及报告，核对设备、API、配方、阶段与文件摘要。预期两档各 44 份。互换右侧两个 API 的路径、或给两边传入同一回执目录应当失败。独立编译的事实仍需结合构建记录复核。B1 同构建重复试验继续严格要求相同 DLL 和探针摘要。
+
+## B1 · 本地实拍回放
+
+先完成上述无私人素材的检查。只用获准的本地 RAW 副本，按同一顺序把副本绝对路径放到 PowerShell 数组 `$copies`。让 `$private` 位于仓库、原片、输入副本和构建目录之外，禁止同步或上传。脚本为每份输入创建一次性副本及独立宿主，验证后清理临时照片与 TIFF，留下含样本摘要、时间和尺寸的本地报告。报告也须按私人资料管理。不要在共享日志打印命令行参数。
+
+```powershell
+& $py -B engine/tools/imaging_next/test_raw_replay.py -v
+if ($LASTEXITCODE) { throw 'RAW checks failed' }
+# 在第一棵工作树，沿用 B0 的隔离环境。
+& $py -B engine/tools/imaging_next/raw_replay.py --build "$a/build" --manifest "$a/manifest.json" --out "$private/first" --copies @copies
+if ($LASTEXITCODE) { throw 'first RAW run failed' }
+# 在第二棵工作树，切换到对应的隔离环境。
+& $py -B engine/tools/imaging_next/raw_replay.py --build "$b2/build" --manifest "$b2/manifest.json" --out "$private/second" --compare "$private/first/report.json" --copies @copies
+if ($LASTEXITCODE) { throw 'second RAW run failed' }
+```
+
+手工核对两份报告的 `manifest_sha256` 与各自 B0 文件一致，第二份 `compared_sha256` 指向第一份报告。这里只比较同脚本、同显式配方、同顺序输入的输出，允许跨构建。每次核实 PV2 全尺寸解码、长边 1200 的 full 层 RGBA16 预览、重复取帧命中、换片失效、恢复、关闭重开和导出后预览。全尺寸 sRGB TIFF 单独核对位深、方向、布局、条带、ICC 与 RGB 数据。报告的实际尺寸用于判断覆盖，脚本不要求所有输入都达到 33 MP。关闭自动曝光、颗粒、光晕和眩光，禁止用本项替代默认效果、老项目迁移或盲评。
+
+### 桌面复核
+
+按[桌面验证说明](../../../docs/VERIFY-CHECKLIST.md)准备本地外壳副本和测试桥，在上述私有环境另设临时档案。将 `CLEARROLL_HOST_DIR` 指向只含本轮锁定宿主和 `engine/` 资源的暂存目录，先核对文件摘要，运行时核实子进程路径。使用装好依赖的配套验证脚本，分别为每次运行创建新输出目录。脚本会将截图、导出文件或路径留在本地输出，不能入库。
+
+```powershell
+node desktop/scripts/live-verify.mjs --suite perf-scenes --exe $shellCopy --photo $rawCopy --out "$private/perf"
+if ($LASTEXITCODE) { throw 'desktop scenarios failed' }
+node desktop/scripts/live-verify.mjs --suite pv2 --exe $shellCopy --photo $rawCopy --out "$private/pv2"
+if ($LASTEXITCODE) { throw 'PV2 desktop check failed' }
+```
+
+只在新测试进程内执行。核对两个报告中实际运行项、`render_scenarios` 的画布提交次数、丢弃帧及有效样本数。外壳与宿主分开记录，不能将测试桥结果当成安装包验收。
