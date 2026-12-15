@@ -56,7 +56,8 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [`AGENTS.md`](../AGENTS.md) | 多会话与 Git 协作、成像红线、自动化接管、按范围验证、交付与发布权限 |
+| [`AGENTS.md`](../AGENTS.md) | 项目约束、验证入口、直推与 PR、分支清理和发布权限 |
+| [`docs/ENGINEERING-TRAPS.md`](ENGINEERING-TRAPS.md) | 按主题查找源码引用的 Trap 编号、实测条件及回归要求 |
 | [`scripts/agent-verify.mjs`](../scripts/agent-verify.mjs) / [`live-verify.mjs`](../desktop/scripts/live-verify.mjs) / [`testBridge.ts`](../desktop/src/app/testBridge.ts) | Agent 接管与全栈自测入口：按模式编排检查并报告通过、失败与跳过项、`CLEARROLL_TEST_BRIDGE=1` 状态/像素自省与真机 WebView2 CDP 套件 |
 | [`docs/RELEASE-RUNBOOK.md`](RELEASE-RUNBOOK.md) | 发版步骤、6 个文件共 7 处版本值的同步脚本（`bump-version.mjs` / `check-versions.mjs`）与安装包验收 |
 | [`docs/VERIFY-CHECKLIST.md`](VERIFY-CHECKLIST.md) | 本机 vs CI 差异、PR 作业触发矩阵、Parity 门槛与 DirectML 验收清单 |

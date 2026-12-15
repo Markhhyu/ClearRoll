@@ -34,7 +34,7 @@ node scripts/check-versions.mjs                   # 校验一致性（CI 也会�
   - 以 [4.0.1](../RELEASES.md) 为例。先中文后英文，每种语言的三级标题下先写一小段摘要，直接说明本版最重要的变化。省略重复的语言导航。
   - 四级标题依次用「新增功能 / New features」「体验优化 / Improvements」「问题修复 / Bug fixes」「其他变更 / Other changes」。没有对应内容的分类可以跳过。四级标题顶格。每类下再用五级标题标明功能大类，例如「选片和修图」「整理和发布作品」「文档与社区」。实验和测量归到其他变更，并明确实验状态。
   - GitHub 默认将不同级别的标题左对齐。中英文五级标题都在 `##### ` 后加一个 `&emsp;`，让标题右移一个字宽。预览时核对变更类型、功能大类和列表正文逐级缩进。
-  - 按用户能理解的操作、入口或效果写条目。相似改动合并，每条末尾关联全部相关 PR，多个链接用英文逗号分隔。每种语言独立覆盖上版以来的所有合入 PR，逐项核对两种语言的顺序和链接。大版本可另附[按功能分类的索引](releases/4.0.0.md)。
+  - 按用户能理解的操作、入口或效果写条目。相似改动合并，每条末尾关联全部相关 PR。没有 PR 的直推改动用短 SHA 链接到 GitHub 提交页，多个链接用英文逗号分隔。每种语言独立覆盖上版以来的所有合入 PR 和直推改动，逐项核对顺序和链接。大版本可另附[按功能分类的索引](releases/4.0.0.md)。
   - 编译器、DLL 和完整提交哈希等技术细节可写在英文正文后独立的 `### 技术说明` 中，或写入 PR 描述。
 
 以下节选演示同一种变更下的两个功能大类。
@@ -76,13 +76,13 @@ This release adds creative projects and selection suggestions in the library.
 python3.12 -c "import subprocess, sys; from pathlib import Path; Path('notes.md').write_bytes(subprocess.check_output([sys.executable, 'scripts/release_notes.py', '<version>']))"
 ```
 脚本从 `RELEASES.md` 的 History 抽取该版本条目：若包含 `### 中文` 与 `### English` 则仅输出这两节；更早版本无此标题时保留原全文。
-发布完成后，必须立即执行 `gh release view v<version> --json tagName,name,isDraft,isPrerelease,url,body,assets`，核对标题、标签、安装包及其校验文件、当次获准发布的其他附件、`body` 多行排版及全部 PR 链接完整无误后才算完成。
+发布完成后，必须立即执行 `gh release view v<version> --json tagName,name,isDraft,isPrerelease,url,body,assets`，核对标题、标签、安装包及其校验文件、当次获准发布的其他附件、`body` 多行排版及全部 PR 和直推提交链接完整无误后才算完成。
 
 ---
 
 ## 集中打测试包
 
-普通 PR 和分支推送按改动范围跑检查，不生成安装包。一批修复合并后，经维护者同意再打测试包。
+普通 PR 和分支推送按改动范围跑检查，不生成安装包。一批修复进入主线后，经维护者同意再打测试包。优先复用同一提交已验证的产物。
 
 1. 打开 [Actions → Desktop (Linux, Windows)](https://github.com/Markhhyu/ClearRoll/actions/workflows/desktop.yml)，点击 **Run workflow**，选 `main`。
 2. 在 `package_target` 中选择平台。默认 `none` 只做检查，`windows` 生成 Windows x64 安装包及 SHA-256，`linux` 生成 .deb 和 AppImage，`both` 同时生成两端安装包。
@@ -93,12 +93,14 @@ Windows 打包作业包含静默安装验收。Linux 打包作业用发布模式
 ## 三、稳定版发布 vs 预发布通道
 
 ### 1. 稳定版（正式发布）
+先按第一节同步版本，执行版本、卫生、桌面和 Rust 检查。引擎变更须重编宿主及着色器并跑 CTest。
+
 按 `RELEASES.md` 中的完整步骤执行 `gh release create`：
 - `--title "ClearRoll $version"`，标签 `v$version`
 - 上传 `ClearRoll-<version>-x64-setup.exe` 与同名 `.sha256` 校验文件。
 - 在合入并核对主线提交后推送对应的版本标签。等待同一提交的 Desktop 标签构建通过，下载 `clearroll-windows-x64`，核对文件哈希。只需要测试包时使用上面的手动流程。
 - 批准同时发布模型时，另附模型 ZIP 与同名 `.sha256`。逐项核对模型来源、授权、运行库、文件清单及签名索引里的 URL、大小、SHA-256。保留旧版条目。模型不需要放进安装程序。4.0.0 同步发布 `ClearRoll-model-birefnet-lite-fp16-1.0.1-win-x64.zip`。
-- 先建草稿核对附件与正文。转正式版后再次读取线上记录，用干净的应用数据目录检查版本更新、内容包列表及实际下载。
+- 先建草稿核对附件、SHA-256、宿主、智能消除工作进程与正文。转正式版后再次读取线上记录，用干净的应用数据目录检查版本更新、内容包列表及实际下载。
 
 ### 2. Windows 预发布（非稳定版）
 `.github/workflows/desktop.yml` 中的 `release-windows`（界面名 *Publish the Windows pre-release*）**仅当以下全部满足时运行**：

@@ -1,6 +1,6 @@
 # ClearRoll 验证清单与 CI / 环境对照（Verify Checklist）
 
-按改动范围选择检查，交付时遵循 [AGENTS.md 第六节](../AGENTS.md)。简短任务说明结论和必要验证。高风险或未完成验收的任务列出实测结果、未覆盖项和复核方法。统一验证脚本保留三段式详细报告。
+按 [AGENTS.md](../AGENTS.md) 第三节选择检查，按该手册第六节记录验证结果和复核方法。
 
 ---
 
@@ -47,6 +47,18 @@
 
 ## 三、分模块验证步骤
 
+### 宿主与资源定位
+
+Windows 上运行 Python 工具时使用 `py -3` 或已确认的虚拟环境解释器，避开 WindowsApps 占位程序。
+
+- [宿主查找](../desktop/src-tauri/src/host.rs)依次检查显式模拟模式 `CLEARROLL_MOCK_HOST=1`、指定目录 `CLEARROLL_HOST_DIR`（两者兼容旧 `SPEKTRALAB_` 前缀）、随包宿主、检出目录。指定目录无效会报错。逐层查找检出目录时，Windows 调试版先查 `build/windows/engine/host/`，再查本平台 `build/host-<os>-x64/`。
+- CMake 将 `engine/resources/` 的预烘焙数据与 `engine/resources_product/profiles/` 合用。调试着色器可用 `engine/tools/watch_vulkan_shaders.py` 和 `CLEARROLL_SHADER_RELOAD_DIR`，写入独立构建目录。
+- **共享资产**：`assets/FilmStocks/` 是桌面和 CLI/MCP 的胶片目录与封面单源，由 `scripts/gen-stock-catalog.py` 从引擎 profiles 和入库封面生成。`scripts/bundle-licenses.sh` 更新 `assets/Licenses/`，供桌面和宿主打包。
+- **Cineon、图标和翻译**：CMake 从 `assets/DI/` 打包 Cineon LUT；`desktop/scripts/gen-icons.mjs` 从 `assets/icons/` 读取图标图层；双语 keyed 文案维护在 `assets/i18n/`。
+- 主体分割可在「设置 → 渲染 → 本地 AI 推理 → 加速后端」选择后端。未显式配置的独立宿主可用 `CLEARROLL_ORT_EP=cpu`（兼容 `SPEKTRALAB_ORT_EP`），检查 `subject segmenter` 日志。
+- 桌面测试桥用 `CLEARROLL_TEST_BRIDGE=1` 启用。需要时补非模态操作，用 `window.__CLEARROLL_TEST__.getState()` 或 `getFullSidecar()` 读回状态。断言应覆盖像素、直方图、文件内容或明确状态。
+- 宿主协议测试入口为 `.github/scripts/host_hello.py`、`desktop/src/export/realhost.test.ts` 和 `desktop/agent/smoke.py`。关键流程接入 `desktop/scripts/live-verify.mjs` 或 `scripts/agent-verify.mjs`。使用 `ctest --test-dir build/windows -N` 核实用例清单，成像对照可用 `engine/tools/film_ab_review.py`。
+
 ### 1. 改动引擎或渲染（`engine/`）
 1. **本机编译与 CTest**。从仓库根目录启动 PowerShell，替换依赖根目录。当前会话直接调用脚本，避免跨 `pwsh -File` 传数组。并行测试使用当前工作树的独立构建目录。
 
@@ -81,15 +93,27 @@
    - 手工诊断：`SPEKTRAFILM_VULKAN_BATCH_BUDGET_PX`（固定批量，测试/A-B 用）、`SPEKTRAFILM_VULKAN_BATCH_START_PX`（非固定起始值）、`SPEKTRAFILM_VULKAN_SUBMIT_BUDGET_MS`（目标提交耗时，默认 1000 ms）。
 
 ### 2. 改动界面或桌面壳（`desktop/`）
-各段命令均从仓库根目录执行。先按 [AGENTS.md 第三节](../AGENTS.md)选择受影响的层。
+各段命令均从仓库根目录执行。
 
-1. **静态检查与单元测试**。Rust 的 Clippy 和测试命令见手册第三节。浏览器测试清单随代码变化，`--list` 仅收集用例。
+1. **静态检查与单元测试**。按改动范围选择前端、Agent 或 Rust 命令。浏览器测试清单随代码变化，`--list` 仅收集用例。
 
    ```powershell
    npm --prefix desktop run check
    npm --prefix desktop run build:agent
    npm --prefix desktop run test:e2e -- --list
    npm --prefix desktop run test:e2e
+   ```
+
+   修改 Rust 或桌面壳时执行以下检查。
+
+   ```powershell
+   Push-Location desktop/src-tauri
+   try {
+       cargo clippy --locked --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf
+       if ($LASTEXITCODE) { throw 'Clippy 失败' }
+       cargo test --locked
+       if ($LASTEXITCODE) { throw 'Rust 测试失败' }
+   } finally { Pop-Location }
    ```
 
 2. **自动化走查与统一验证**。以下示例按需设置变量。每次运行用独立的输出目录。
