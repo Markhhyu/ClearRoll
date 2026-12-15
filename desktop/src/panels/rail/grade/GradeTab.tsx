@@ -23,10 +23,12 @@ import { CHANNEL_LABEL } from '../curveChannels';
 import { ColorBalanceSection } from './ColorBalanceSection';
 import { LookLutSection } from './LookLutSection';
 import { HslMixerSection } from './HslMixerSection';
+import { PortraitLightSection } from './PortraitLightSection';
 
 export function GradeTab() {
   return (
     <>
+      <PortraitLightSection />
       <ExposureSection />
       <WhiteBalanceSection />
       <GradePresets />

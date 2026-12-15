@@ -34,6 +34,7 @@ export function tauriPlatform(): Platform {
     renameImage: (from, to) => invoke<void>('rename_image', { from, to }),
     sidecarLoad: (image) => invoke<unknown | null>('sidecar_load', { image }),
     sidecarSave: (image, sidecar) => invoke<string>('sidecar_save', { image, sidecar }),
+    portraitSwap: (image, expected, next) => invoke<string>('portrait_swap', { image, expected, next }),
     sidecarPath: (image) => invoke<string>('sidecar_path', { image }),
     workspaceBegin: () => invoke<number>('workspace_begin'),
     workspaceEnd: (token) => invoke<void>('workspace_end', { token }),
@@ -95,6 +96,7 @@ export function tauriPlatform(): Platform {
       const path = await open({ multiple: false, title, filters: [{ name: 'ZIP', extensions: ['zip', 'ZIP'] }] });
       return typeof path === 'string' ? path : null;
     },
+    writePlan: (path, text) => invoke<void>('save_plan_markdown', { path, text }),
     async pickXmp(title) {
       const path = await open({ multiple: false, title, filters: [{ name: 'XMP', extensions: ['xmp', 'XMP'] }] });
       return typeof path === 'string' ? invoke<string>('catalog_xmp_read', { path }) : null;

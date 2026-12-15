@@ -39,9 +39,10 @@ pub(super) fn validate(s: &Value, v: &Value, key: &str) -> Result<(), Failure> {
                 validate(&s["items"], item, &format!("{key}[{i}]"))?;
             }
         }
+        Some("boolean") if v.is_boolean() => {}
         Some("integer") => {
-            if !(s["minimum"].as_u64().unwrap()..=s["maximum"].as_u64().unwrap())
-                .contains(&v.as_u64().ok_or_else(bad)?)
+            if !(s["minimum"].as_i64().unwrap()..=s["maximum"].as_i64().unwrap())
+                .contains(&v.as_i64().ok_or_else(bad)?)
             {
                 return Err(bad());
             }

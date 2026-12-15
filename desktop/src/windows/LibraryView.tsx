@@ -936,6 +936,9 @@ export function LibraryView() {
             {t('libraryView.allPhotographs')} <span>{total}</span>
           </button>
 
+          <button className="library-side-row" data-testid="sample-open" onClick={() => setDesk('@samples')}>
+            {t('samples.title')} <span>{catalog.entries.filter(e => e.sample).length}</span>
+          </button>
           <button className="library-side-row" data-testid="project-open" onClick={() => setDesk(currentCollection ?? '')}>
             {t('project.title')} <span>{collections.filter(isProject).length}</span>
           </button>

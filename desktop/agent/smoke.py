@@ -245,7 +245,7 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
             m=Lines(cmd+(['--mcp'] if launcher else ['mcp']),env,log)
             try:
                 assert m.send('initialize',{'protocolVersion':'2025-06-18'},True)['result']['capabilities']['tools']=={}
-                assert len(m.send('tools/list',rpc=True)['result']['tools'])==25
+                assert len(m.send('tools/list',rpc=True)['result']['tools'])==35
                 def tool(name,args=None):return m.send('tools/call',{'name':name,'arguments':args or {}},True)['result']
                 def good(name,args=None):
                     r=tool(name,args);assert not r['isError'],r;return json.loads(r['content'][0]['text'])

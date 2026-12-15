@@ -140,6 +140,7 @@ async function bootEditor() {
 }
 void bootEditor().catch((error) => platform().log('error', String(error)));
 void bootLibrary();
+if (inTauri()) void import('./app/desktopControl').then(m => m.startDesktopControl());
 const refreshProjects = () => {
   if (!sessionStore.getState().batchExporting) void refreshAgentProjects().catch(() => { /* retry on next poll */ });
 };

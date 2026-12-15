@@ -454,7 +454,7 @@ function main() {
       status: r.status === 0 ? 'PASS' : 'FAIL',
       ms: r.ms,
       summary: r.status === 0
-        ? 'desktop/agent/smoke.py 25 MCP 工具与真机宿主链路通过'
+        ? 'desktop/agent/smoke.py 35 项 MCP 工具发现与真机宿主链路通过'
         : `smoke.py failed (exit ${r.status}): ${(r.stderr || r.stdout).slice(-400)}`,
       command: `${pythonBin} desktop/agent/smoke.py --exe "${resolve(opts.liveExe)}"`,
       howToVerify: `${pythonBin} desktop/agent/smoke.py --app "${dirname(resolve(opts.liveExe))}" --exe "${resolve(opts.liveExe)}" --host "${join(hostDir, hostExeName)}" --resources "${join(hostDir, 'engine')}" --agents "${agentsDir}"`,

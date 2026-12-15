@@ -30,6 +30,35 @@ impl Workspace {
         if a.batch!=Some(token){return Err("Workspace batch token does not match".into())}
         a.batch=None;if a.users==0{a.file=None;}Ok(())
     }
+    // A batch preview owns an exact disk revision. Do not follow the editor's
+    // autosave chain across a new user edit. Null only restores a newly created
+    // portrait document, and only while that exact saved revision is current.
+    pub fn portrait_swap(&self, store: &SidecarStore, image: &Path, expected: &str, next: Option<Value>) -> Result<String, String> {
+        let mut versions = self.versions.lock().map_err(|e| e.to_string())?;
+        let disk = store.load(image)?;
+        let key = store.path_for(image);
+        if revision(&disk) != expected || !image.is_file() {
+            return Err("EXTERNAL_EDIT_CONFLICT".into());
+        }
+        if let Some(mut value) = next {
+            value.as_object_mut().ok_or("Invalid edit")?.remove("_spkRevision");
+            store.save(image, &value)?;
+        } else {
+            let created = disk.as_ref().and_then(|v| v.pointer("/adjustments/local")).and_then(Value::as_array)
+                .is_some_and(|layers| layers.iter().any(|layer| layer["id"] == "clearroll-portrait-fill"));
+            if !created || versions.get(&(key.clone(), "portrait-created".into())).map(String::as_str) != Some(expected) {
+                return Err("Not a new portrait sidecar".into());
+            }
+            store.remove(image)?;
+        }
+        let applied = revision(&store.load(image)?);
+        if disk.is_none() {
+            versions.insert((key, "portrait-created".into()), applied.clone());
+        } else {
+            versions.remove(&(key, "portrait-created".into()));
+        }
+        Ok(applied)
+    }
     pub fn load(&self,store:&SidecarStore,image:&Path)->Result<Option<Value>,String>{
         let _versions=self.versions.lock().map_err(|e|e.to_string())?;
         let mut value=store.load(image)?;let revision=revision(&value);
@@ -71,6 +100,24 @@ fn revision(value:&Option<Value>)->String{
         assert!(w.end(token+1).is_err());w.end(token).unwrap();let cli=agent_files::acquire(&root).unwrap();
         assert!(w.enter().is_err());assert!(w.begin().is_err());drop(cli);drop(w.enter().unwrap());
         let _=std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn portrait_undo_only_restores_the_revision_it_wrote() {
+        let root = std::env::temp_dir().join(format!("spk-portrait-{}", std::process::id()));
+        let store = SidecarStore { dir: root.join("Sidecars") };
+        std::fs::create_dir_all(&store.dir).unwrap();
+        let w = Workspace::new(root.clone());
+        let photo = root.join("face.jpg");
+        std::fs::write(&photo, b"fixture").unwrap();
+        let fill = json!({"adjustments":{"local":[{"id":"clearroll-portrait-fill"}]}});
+        let revision = w.portrait_swap(&store, &photo, "missing", Some(fill.clone())).unwrap();
+        assert!(w.portrait_swap(&store, &photo, "missing", Some(fill.clone())).is_err());
+        assert_eq!(w.portrait_swap(&store, &photo, &revision, None).unwrap(), "missing");
+        let applied = w.portrait_swap(&store, &photo, "missing", Some(fill)).unwrap();
+        store.save(&photo, &json!({"other":true})).unwrap();
+        assert!(w.portrait_swap(&store, &photo, &applied, None).is_err());
+        assert_eq!(store.load(&photo).unwrap().unwrap()["other"], true);
+        let _ = std::fs::remove_dir_all(root);
     }
     #[test]
     fn unreadable_edits_survive_load_and_save_attempts() {

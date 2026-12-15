@@ -377,7 +377,19 @@ describe('User CLI/MCP shared tools', () => {
   });
 
   it('has a one-to-one command/tool table and rejects extra/missing/invalid arguments', () => {
-    expect(tools).toHaveLength(25);
+    expect(tools).toHaveLength(35);
+    expect(tools.filter(t => t.name.startsWith('live_')).map(t => t.command)).toEqual([
+      'live-samples', 'live-plan',
+      'live-state', 'live-focus', 'live-sheet', 'live-cull', 'live-mark', 'live-grade', 'live-apply', 'live-undo',
+    ]);
+    expect(() => checkTool('live_grade', { personalWeight: 101 })).toThrow();
+    expect(() => checkTool('live_apply', {})).toThrow();
+    expect(() => checkTool('live_sheet', { paths: ['  '] })).toThrow();
+    expect(() => checkTool('live_plan', { action: 'import', markdown: '  ' })).toThrow();
+    expect(() => checkTool('live_grade', { exposure: -25 })).not.toThrow();
+    expect(() => checkTool('live_grade', { autoPortrait: {}, paths: ['a.jpg'] })).not.toThrow();
+    expect(() => checkTool('live_grade', { autoPortrait: { amount: 101 } })).toThrow();
+    expect(() => checkTool('live_grade', { autoPortrait: {}, paths: Array(25).fill('a') })).toThrow();
     expect(new Set(tools.map((t) => t.command)).size).toBe(tools.length);
     expect(() => checkTool('place_scene', { path: 'a', highlight: 7, shadow: 0 })).toThrow();
     expect(() => checkTool('preview_image', { path: 'a', long_edge: 64.5 })).toThrow();

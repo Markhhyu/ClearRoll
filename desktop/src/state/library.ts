@@ -47,6 +47,7 @@ import { openCollectionFromLibrary } from '../app/openCollection';
 import { registerLibraryActions } from '../app/libraryActions';
 import { currentSelection } from '../app/selection';
 import { thumbs } from './thumbs';
+import { updateSamples, type SampleChange } from '@shared/samples';
 import { settingsStore } from './settings';
 import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
@@ -284,6 +285,8 @@ let importing = false;
 let importCancelled = false;
 
 let visibleThumbnails = new Map<string, CatalogEntry>();
+let gridDemand: readonly CatalogEntry[] = [];
+let sampleDemand: readonly CatalogEntry[] = [];
 const readingThumbnails = new Set<string>();
 const unavailableThumbnails = new Set<string>();
 
@@ -303,8 +306,10 @@ function retainThumbnail(previews: Record<string, string>, path: string, url: st
 }
 
 /** Replace the viewport's demand without dropping work that already started. */
-export function loadVisibleThumbnails(entries: readonly CatalogEntry[]): void {
-  visibleThumbnails = new Map(entries.map((entry) => [entry.path, entry]));
+export function loadVisibleThumbnails(entries: readonly CatalogEntry[], scope: 'grid' | 'samples' = 'grid'): void {
+  if (scope === 'samples') sampleDemand = entries;
+  else gridDemand = entries;
+  visibleThumbnails = new Map([...sampleDemand, ...gridDemand].map((entry) => [entry.path, entry]));
   for (const path of unavailableThumbnails) if (!visibleThumbnails.has(path)) unavailableThumbnails.delete(path);
   pumpVisibleThumbnails();
 }
@@ -429,13 +434,25 @@ export function cancelImport(): void {
   importCancelled = true;
 }
 
+export async function changeSamples(paths: readonly string[], change: SampleChange) {
+  const previous = store().catalog;
+  if (store().busy) throw new Error(t('samples.busy'));
+  const catalog = updateSamples(previous, paths, change);
+  set({ catalog, error: null });
+  await persistEntries(paths);
+  if (store().persistedCatalog !== catalog) {
+    if (store().catalog === catalog) set({ catalog: previous });
+    throw new Error(store().error || t('samples.failed'));
+  }
+}
+
 async function saveProjects(catalog: Catalog): Promise<void> {
   if (catalog === store().catalog) return;
   set({ catalog });
   await persist();
 }
 
-export async function saveProject(name: string, brief: string, plan: { id?: string; title: string }[], id?: string) {
+export async function saveProject(name: string, brief: string, plan: { id?: string; title: string }[], id?: string, references: string[] = []) {
   const current = store().catalog;
   const existing = current.collections.find((c) => c.id === id);
   if (!name.trim() || (id && !existing?.project)) return null;
@@ -452,8 +469,9 @@ export async function saveProject(name: string, brief: string, plan: { id?: stri
   const { catalog, collection } = existing ? { catalog: current, collection: existing } : createCollection(current, name, []);
   if (!collection) return null;
   const project = { ...existing?.project, brief: brief.trim(), shots, outputs: existing?.project?.outputs ?? [] };
-  await saveProjects({ ...catalog, collections: catalog.collections.map((c) => c.id === collection.id
-    ? { ...c, name: name.trim(), project } : c) });
+  const updated = { ...catalog, collections: catalog.collections.map((c) => c.id === collection.id
+    ? { ...c, name: name.trim(), project } : c) };
+  await saveProjects(references.length ? updateSamples(updated, references, { action: 'link', projectId: collection.id }) : updated);
   return store().persistedCatalog?.collections.find((c) => c.id === collection.id)?.project === project ? collection.id : null;
 }
 
@@ -652,6 +670,20 @@ export async function renameEntryFile(path: string, newName: string): Promise<vo
   await persist();
 }
 
+/** One atomic catalog write, including mixed original flags during undo. */
+export async function applyReviewMarks(marks: Map<string, { rating: Rating; flag: Flag }>) {
+  const { catalog, persistedCatalog, busy } = store();
+  if (busy || catalog !== persistedCatalog) throw new Error('Library changes are pending');
+  const entries = catalog.entries.map(e => marks.has(e.path) ? { ...e, ...marks.get(e.path)! } : e);
+  const next = { ...catalog, entries };
+  set({ catalog: next });
+  await persistEntries([...marks.keys()]);
+  if (store().persistedCatalog !== next) {
+    if (store().catalog === next) set({ catalog });
+    throw new Error(store().error ?? 'Library changed during save. Check live-state.');
+  }
+}
+
 export async function setRating(rating: Rating, paths: string[] = store().selection): Promise<void> {
   if (paths.length === 0) return;
   set({ catalog: updateEntries(store().catalog, paths, { rating }) });
@@ -682,6 +714,17 @@ export async function markEdited(paths: string[] = store().selection): Promise<v
   if (paths.length === 0) return;
   set({ catalog: updateEntries(store().catalog, paths, { edited: true }) });
   await persistEntries(paths);
+}
+
+export async function indexPortraitEdits(saved: Map<string, Sidecar | null>) {
+  const { catalog } = store();
+  const entries = catalog.entries.map(entry => {
+    const value = saved.get(entry.path);
+    if (value === undefined) return entry;
+    return { ...entry, edited: !!value, filmStock: value ? recipeFilm(value) : null };
+  });
+  set({ catalog: { ...catalog, entries } });
+  await persistEntries([...saved.keys()]);
 }
 
 let refreshingEditedBadges = false;
@@ -722,6 +765,12 @@ export async function refreshEditedBadges(): Promise<void> {
   } finally {
     refreshingEditedBadges = false;
   }
+}
+
+export function selectVisiblePaths(paths: string[]) {
+  const allowed = new Set(visibleEntries().map(e => e.path));
+  if (paths.some(p => !allowed.has(p))) throw new Error('Photo is outside current view');
+  set({ selection: [...paths], anchor: paths.at(-1) ?? null });
 }
 
 export function selectOnly(path: string) {

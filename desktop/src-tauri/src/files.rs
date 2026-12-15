@@ -248,6 +248,18 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// A plan is text, never an image export or a general purpose file writer.
+#[tauri::command]
+pub fn save_plan_markdown(path: String, text: String) -> Result<(), String> {
+    let file = PathBuf::from(path);
+    let ext = file.extension().and_then(|v| v.to_str()).unwrap_or_default();
+    if !file.is_absolute() || !(ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+        || text.trim().is_empty() || text.len() > 1024 * 1024 || text.contains('\0') {
+        return Err("Expected a Markdown file up to 1 MiB".into());
+    }
+    write_atomic(&file, text.as_bytes())
+}
+
 /// The collage is composed in the webview, so the chosen save path needs one
 /// narrow writer. Only the image extensions the composer emits are accepted.
 #[tauri::command]
@@ -459,6 +471,20 @@ mod tests {
         assert!(is_image(Path::new("a/b.tiff")));
         assert!(!is_image(Path::new("a/b.xmp")));
         assert!(!is_image(Path::new("a/b.spektra.json")));
+    }
+
+    #[test]
+    fn markdown_is_utf8_and_only_writes_plan_files() {
+        let root = std::env::temp_dir().join(format!("cr-md-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("计划.md").to_string_lossy().into_owned();
+        save_plan_markdown(path.clone(), "# 窗边".into()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# 窗边");
+        assert!(save_plan_markdown(path.replace(".md", ".jpg"), "text".into()).is_err());
+        assert!(save_plan_markdown("relative.md".into(), "text".into()).is_err());
+        assert!(save_plan_markdown(path.clone(), "x".repeat(1024 * 1024 + 1)).is_err());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]

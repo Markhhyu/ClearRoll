@@ -179,6 +179,11 @@ impl<'a> Workspace<'a> {
                 "Command line and agent access is off. Enable Settings > Agents.",
             ));
         }
+        if name.starts_with("live_") {
+            return live_call(self.root, name, args)
+                .map(ToolOutput::from)
+                .map_err(Failure::refused);
+        }
         let _lease = agent_files::acquire(self.root).map_err(Failure::refused)?;
         if creative::known(name) {
             return creative::call(self, name, args).map(ToolOutput::from);
@@ -293,7 +298,30 @@ impl<'a> Workspace<'a> {
     }
 }
 
-// The reference TypeScript CLI already owns the file service lease.
+// Live requests are validated again by the desktop before dispatch.
+pub(crate) fn validate_live(name: &str, args: &Value) -> Result<(), String> {
+    let tool = creative::TOOLS
+        .iter()
+        .find(|t| name.starts_with("live_") && t["name"] == name)
+        .ok_or("Unknown desktop command")?;
+    creative::validate(&tool["inputSchema"], args, "arguments").map_err(|e| e.message)?;
+    for field in ["personal", "references"] {
+        for path in args[field].as_array().into_iter().flatten() {
+            let raw = path.as_str().ok_or("Invalid reference")?;
+            if !Path::new(raw).is_absolute() {
+                return Err("Absolute reference path required".into());
+            }
+            photo::absolute_photo(raw).map_err(|e| e.message)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn live_call(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
+    validate_live(name, args)?;
+    crate::live::send(root, name, args)
+}
+
 pub(crate) fn creative_call(root: &Path, p: &Value) -> Result<Value, String> {
     let name = p["name"].as_str().ok_or("Missing tool")?;
     creative::call(&mut Workspace::new(root), name, &p["args"]).map_err(|e| e.message)

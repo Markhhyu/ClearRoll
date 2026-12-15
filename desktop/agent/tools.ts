@@ -15,6 +15,12 @@ export interface ToolArgs {
 }
 
 interface Property {
+  properties?: Record<string, Property>;
+  required?: string[];
+  enum?: string[];
+  minItems?: number;
+  maxItems?: number;
+  items?: Property;
   type: string;
   minimum?: number;
   maximum?: number;
@@ -108,6 +114,28 @@ export const tools = [...photoTools, ...projectTools.map((tool) => ({
   ...tool, inputSchema: { ...tool.inputSchema, properties: Object.fromEntries<Property>(Object.entries(tool.inputSchema.properties)) },
 }))];
 
+function checkLiveValue(p: Property, value: unknown, key: string) {
+  if (p.type === 'array') {
+    if (!Array.isArray(value) || value.length < (p.minItems ?? 0) || value.length > (p.maxItems ?? Infinity)) {
+      throw new Refused('Invalid list: ' + key);
+    }
+    if (p.items) for (const v of value) checkLiveValue(p.items, v, key);
+  } else if (p.type === 'object') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Refused('Invalid object: ' + key);
+    for (const field of p.required ?? []) if (!Object.hasOwn(value, field)) throw new Refused('Missing ' + field);
+    for (const [field, v] of Object.entries(value)) {
+      if (!p.properties || !Object.hasOwn(p.properties, field)) throw new Refused('Unknown argument: ' + field);
+      checkLiveValue(p.properties[field]!, v, key + '.' + field);
+    }
+  } else if (p.type === 'integer') {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < (p.minimum ?? -Infinity) || value > (p.maximum ?? Infinity)) {
+      throw new Refused('Invalid range for ' + key);
+    }
+  } else if (p.type === 'string' && (typeof value !== 'string' || !value.trim() || value.includes('\0') || (p.enum && !p.enum.includes(value)))) {
+    throw new Refused('Invalid value for ' + key);
+  }
+}
+
 export function checkTool(name: string, args: unknown): ToolArgs {
   const tool = tools.find((t) => t.name === name);
   if (!tool) throw new Refused('Unknown tool: ' + name);
@@ -117,8 +145,9 @@ export function checkTool(name: string, args: unknown): ToolArgs {
     if (!(key in a)) throw new Refused(`${name} needs ${key}.`);
   }
   for (const [key, value] of Object.entries(a)) {
-    const p = tool.inputSchema.properties[key];
+    const p = Object.hasOwn(tool.inputSchema.properties, key) ? tool.inputSchema.properties[key] : undefined;
     if (!p) throw new Refused(`Unknown argument: ${key}`);
+    if (name.startsWith('live_')) checkLiveValue(p, value, key);
     const badType =
       p.type === 'array' ? !Array.isArray(value) : p.type === 'object'
         ? !value || typeof value !== 'object' || Array.isArray(value)

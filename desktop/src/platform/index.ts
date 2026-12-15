@@ -49,6 +49,7 @@ export interface Platform {
   renameImage(from: string, to: string): Promise<void>;
   sidecarLoad(image: string): Promise<unknown | null>;
   sidecarSave(image: string, sidecar: unknown): Promise<string>;
+  portraitSwap?(image: string, expected: string, next: unknown): Promise<string>;
   sidecarPath(image: string): Promise<string>;
   workspaceBegin(): Promise<number>;
   workspaceEnd(token: number): Promise<void>;
@@ -75,6 +76,7 @@ export interface Platform {
   pickFolder(title: string): Promise<string | null>;
   pickFiles(title: string, format?: ImportFormat): Promise<string[]>;
   pickPackArchive(title: string): Promise<string | null>;
+  writePlan(path: string, text: string): Promise<void>;
   pickXmp(title: string): Promise<string | null>;
   readXmp(path: string): Promise<string>;
   writeXmp(path: string, text: string): Promise<void>;

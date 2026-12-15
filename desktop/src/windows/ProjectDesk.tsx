@@ -11,6 +11,8 @@ import { assignProjectPhotos, deleteCollectionById, openSelection, removeSelecti
 import { selectPhotoVariant, sessionStore, useSession } from '../state/session';
 import { CHANNELS, availableMedia } from '@shared/publication';
 import { PostDesk, publicationLabel } from './PostDesk';
+import { LinkedReferences, SampleDesk } from './SampleDesk';
+import { type ImportedPlan, PlanFiles, PlanPreview } from './PlanFiles';
 import './projectDesk.css';
 
 export function ProjectPicker({ target, onChange, disabled }: {
@@ -34,22 +36,31 @@ export function ProjectPicker({ target, onChange, disabled }: {
   </label>;
 }
 
-function Plan({ existing, onSaved }: { existing?: ProjectCollection; onSaved: (id: string) => void }) {
-  const [name, setName] = useState(existing?.name ?? '');
-  const [brief, setBrief] = useState(existing?.project.brief ?? '');
-  const [shots, setShots] = useState<{ id?: string; title: string }[]>(existing?.project.shots ?? [{ title: '' }]);
+function Plan({ existing, draft, onSaved }: { existing?: ProjectCollection; draft?: ImportedPlan; onSaved: (id: string) => void }) {
+  const [preview, toggle] = useState(false);
+  const [restore, setRestore] = useState(true);
+  const [name, setName] = useState(draft?.name ?? existing?.name ?? '');
+  const [brief, setBrief] = useState(draft?.brief ?? existing?.project.brief ?? '');
+  const [shots, setShots] = useState<{ id?: string; title: string }[]>(draft ? (draft.shots.length ? draft.shots.map(title => ({ title })) : [{ title: t('samples.general') }]) : existing?.project.shots ?? [{ title: '' }]);
   const [invalid, setInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
   return <form className="project-plan" onSubmit={async (event) => {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    const id = await saveProject(name, brief, shots, existing?.id);
+    const id = await saveProject(name, brief, shots, existing?.id, restore ? draft?.references : []).catch(() => null);
     if (id) onSaved(id);
     else { setInvalid(true); setBusy(false); }
   }}>
     <label>{t('project.name')}<input autoFocus required data-testid="project-name" value={name} onChange={(e) => setName(e.target.value)} /></label>
-    <label>{t('project.brief')}<textarea rows={3} data-testid="project-brief" value={brief} onChange={(e) => setBrief(e.target.value)} /></label>
+    <div className="project-line"><strong>{t('samples.summary')}</strong>
+      <button type="button" className="library-btn" onClick={() => toggle(!preview)}>{t(preview ? 'samples.edit' : 'samples.preview')}</button>
+    </div>
+    {preview ? <PlanPreview text={brief} /> : <textarea rows={6} placeholder={t('project.brief')} aria-label={t('samples.summary')}
+      data-testid="project-brief" value={brief} onChange={e => setBrief(e.target.value)} />}
+    <small>{t('samples.newHint')}</small>
+    {!!draft?.references.length && <div><label><input type="checkbox" checked={restore} onChange={e => setRestore(e.target.checked)} />
+      {t('samples.restore', { count: draft.references.length })}</label></div>}
     <strong>{t('project.shot')}</strong>
     {shots.map((shot, i) => <label key={shot.id ?? i} className="project-line">
       {i + 1}
@@ -126,7 +137,7 @@ function Versions({ path, outputs, collection, open }: {
   </section>;
 }
 
-function Board({ collection, onClose }: { collection: ProjectCollection; onClose: () => void }) {
+function Board({ collection, onClose, onReferences }: { collection: ProjectCollection; onClose: () => void; onReferences: () => void }) {
   const { project, id } = collection;
   const entries = useLibrary((s) => s.catalog.entries);
   const selection = useLibrary((s) => s.selection);
@@ -175,7 +186,8 @@ function Board({ collection, onClose }: { collection: ProjectCollection; onClose
           {CHANNELS.map((ch) => <option key={ch} value={ch}>{t(`post.${ch}`)}</option>)}
         </select>
       </div>}
-      {project.brief && <p>{project.brief}</p>}
+      {project.brief && <PlanPreview text={project.brief} />}
+      <LinkedReferences id={id} open={onReferences} />
       <div className="project-line">
         <input type="search" placeholder={t('project.find')} aria-label={t('project.find')} value={search} onChange={(e) => find(e.target.value)} />
         <button className="library-btn" disabled={!collection.paths.length} onClick={browse}>{t('project.browse')}</button>
@@ -213,6 +225,9 @@ export function ProjectDesk({ initial, onClose }: { initial: string; onClose: ()
   const [id, setId] = useState(() => (projects.find((c) => c.id === initial)
     ?? projects.find((c) => selected && c.paths.includes(selected)) ?? projects.at(-1))?.id);
   const [editing, edit] = useState(false);
+  const [samples, sampleMode] = useState(initial === '@samples' ? 'all' : '');
+  const [draft, setDraft] = useState<ImportedPlan>();
+  const [typed, setTyped] = useState(false);
   const [posting, showPosts] = useState(false);
   const [dirty, setDirty] = useState(false);
   const leavePosts = async (close: boolean) => {
@@ -226,14 +241,24 @@ export function ProjectDesk({ initial, onClose }: { initial: string; onClose: ()
     holdProjectForm(editing || !c || dirty);
     return () => holdProjectForm(false);
   }, [editing, c, dirty]);
-  const choose = (next?: string) => { setId(next); edit(false); };
+  const choose = (next?: string) => { setId(next); edit(false); setDraft(undefined); setTyped(false); };
   return <Dialog.Root open onOpenChange={(value) => { if (!value) void leavePosts(true); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="library-modal-backdrop" />
       <Dialog.Content className="library-modal project-desk" aria-describedby={undefined}
+        onInput={event => { if ((event.target as HTMLInputElement).type !== 'file' && !samples && !c && !draft) setTyped(true); }}
         data-testid="project-desk" onKeyDown={(e) => e.stopPropagation()} onPointerDownOutside={(e) => e.preventDefault()}>
         <header className="project-line">
-          <Dialog.Title>{t('project.title')}</Dialog.Title>
+          <Dialog.Title>{t(samples ? 'samples.title' : 'project.title')}</Dialog.Title>
+          {samples ? <>
+            {samples !== 'all' && <strong>{c?.name}</strong>}
+            <button className="library-btn" data-testid="sample-back" onClick={() => sampleMode('')}>{t('samples.back')}</button>
+          </> : <>
+          {!posting && !editing && !draft && <PlanFiles key={id} current={c} onImport={async value => {
+            if (typed && !await platform().confirm(t('samples.importMd'), t('samples.discard'), 'warning')) return;
+            setId(undefined); setDraft(value); edit(false);
+          }} />}
+          {draft && <button className="library-btn" onClick={() => choose(projects.at(-1)?.id)}>{t('canvas.cancel')}</button>}
           {projects.length > 0 && <select disabled={posting} aria-label={t('project.title')} value={id ?? ''} onChange={(e) => choose(e.target.value)}>
             {!c && <option value="">{t('project.new')}</option>}
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -248,12 +273,14 @@ export function ProjectDesk({ initial, onClose }: { initial: string; onClose: ()
               choose(projects.find((p) => p.id !== id)?.id);
             }
           }}>{t('project.delete')}</button>}
+          </>}
           <Dialog.Close className="library-btn" data-testid="project-close">{t('project.close')}</Dialog.Close>
         </header>
         {error && <span role="alert">{error}</span>}
-        {c && posting ? <PostDesk key={c.id} collection={c} dirty={dirty} onDirty={setDirty} />
-          : c && !editing ? <Board key={c.id} collection={c} onClose={onClose} />
-          : <Plan key={id ?? ''} existing={c} onSaved={choose} />}
+        {samples ? <SampleDesk initial={samples === 'all' ? undefined : samples} />
+          : c && posting ? <PostDesk key={c.id} collection={c} dirty={dirty} onDirty={setDirty} />
+          : c && !editing ? <Board key={c.id} collection={c} onClose={onClose} onReferences={() => sampleMode(c.id)} />
+          : <Plan key={draft ? 'md-import' : (id ?? '')} existing={c} draft={draft} onSaved={choose} />}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;

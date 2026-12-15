@@ -136,6 +136,13 @@ export function browserPlatform(): Platform {
       input.click();
     }),
     readXmp: async () => { throw new Error('Use the file picker in the browser'); },
+    async writePlan(path, text) {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+      link.download = path;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    },
     async writeXmp(path, text) {
       const url = URL.createObjectURL(new Blob([text], { type: 'application/rdf+xml' }));
       const a = document.createElement('a');

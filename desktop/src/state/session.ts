@@ -965,6 +965,20 @@ export function commitLinearAdjustment(update: (a: Adjustments) => Adjustments):
   resumePreviewsWhenIdle();
 }
 
+/** Compare a proposed grade on the active GPU print without committing a slider. */
+export async function previewLiveGrade(adjustments: Adjustments) {
+  const s = get();
+  if (!s.engineSession || !canEditPhotoVariants(s) || !hostViews()) throw new Error('Editor not ready');
+  const bypass = effectiveNoFilm(s);
+  return hostPort().renderView(s.engineSession, frameImages.print?.tier ?? 'preview', {
+    process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
+    no_film: bypass, cache_display_frame: false, adjustments,
+    geometry: canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypass),
+    source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypass) ?? GEOMETRY_DEFAULT,
+    display: 'srgb', generation: renderScheduler.current, long_edge: 640, format: 'rgba8',
+  });
+}
+
 async function refreshThumb() {
   const s = get();
   if (!s.selection || !frameImages.print) return;

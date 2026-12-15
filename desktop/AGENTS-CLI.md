@@ -1,5 +1,13 @@
 # User command line and local agents
 
+With desktop access enabled and the library open, use `live-plan` / `live_plan`
+with action `list`, `export` (projectId), or `import` (Markdown text, optional
+fallback name and restoreLinks). Import creates a new project. Only known
+sample IDs can be linked. No files are opened from the Markdown.
+Use `live-samples` / `live_samples` to list by projectId, tag or query, or
+add, tag, untag, link, unlink and remove explicit catalog paths. Removing
+sample metadata leaves the original, rating and source assignments intact.
+
 Windows installers and portable builds include the native `clearroll-cli.exe`
 console launcher and `clearroll-cli.cmd` alias. Linux packages install
 `clearroll-cli` beside the application. Both launch the bundled engine and use
@@ -108,9 +116,109 @@ Edits preserve unrelated pack versions, including preset, watermark and
 border references. Changing or clearing the border drops its previous pack
 reference. A LUT reference alone does not enable a look. Reset clears the pins.
 
+## Control the running desktop
+
+Use the matching desktop and CLI with Settings → Agents enabled. The ten
+`live_*` MCP tools run in the active desktop over the local app-data directory.
+They require no test bridge, remote debugging port, network service or new
+project. The existing headless tools remain available when the GUI is closed.
+For CLI calls use the hyphenated command and `--json @file.json` or `--json -`.
+MCP returns images directly. The CLI returns a base64 PNG in `contactSheet`.
+
+1. Read `live_state` for filters, selection, current editor photo, grade and
+   visible paths. Use `findFolder` to look up imported folders by substring.
+   `live_focus` accepts `{"view":"library","folder":"…","flag":"all"}` or
+   `{"view":"library","paths":["…"]}`. Other active filters stay in effect.
+2. Run `live_cull` with `{"scope":"visible","seconds":15,"mode":"balanced"}`
+   or use `selection`. Up to 2000 entries per pass. Strict, balanced and loose
+   compare 32×32 RGB blocks with extra weight on the center. Each candidate
+   must match both the seed and the keeper within the capture window and
+   folder. Detail and clipping break ties. Ratings, labels, prior flags and
+   edits are protected. Check skipped files and missing capture times. These
+   heuristics cannot judge blinks, emotion or intentional motion blur.
+3. Inspect source photos with `live_sheet` using up to 36 visible paths in
+   reading order. A detail crop uses `size` as a percent of the short side
+   and optional `centerX` and `centerY` percentages. For explicit overrides,
+   `live_mark` creates a new plan for listed paths, flag and/or rating.
+4. `live_apply` takes the latest plan's token. A cull may specify a subset
+   of suggested paths. Use `live_focus` with `{"view":"library","flag":"none"}`
+   to see unflagged photos. Previously picked photos use their own filter.
+5. Open a visible photo with `live_focus` and `{"view":"edit","target":"…"}`.
+   Wait for `live_state.ready`. Call `live_grade` with absolute paths, for example
+   `{"references":["/looks/one.jpg","/looks/two.jpg"],"personal":["/my/print.jpg"],"personalWeight":30,"strength":75}`.
+   Use finished sRGB prints for references. The two sets each have equal
+   weight per photo within the set. The personal set contributes 30% in this
+   example. The match estimates tone percentiles, chroma and color cast.
+   Check the before/after render and the reported distance to the target.
+   Distance describes global statistics only. No identity or persistent
+   style model is learned. Manual slider offsets are also supported, e.g.
+   `{"exposure":-20,"temperature":6}` means −0.20 EV and +6 warmth.
+   Applying updates the open editor's Layer 2 settings and saves through
+   the standard sidecar flow. It preserves other controls and masks.
+6. Read back with `live_state`. `live_undo` accepts the last successful
+   apply's `undoToken` in the `token` field while the desktop is running.
+   Keep the same photo open for grade undo. A later user change invalidates
+   conflicting actions. After a timeout inspect state before retrying.
+
+### Reference samples and plans
+
+Use `live_samples` with action `list` to find references by tag, project ID or
+search text. In the open library, supply exact catalog paths to add, remove,
+tag, untag, link or unlink samples. These changes are saved immediately.
+Removing a reference clears its sample metadata and leaves the original in
+the library. Use `live_plan` to list projects or export a project as Markdown.
+Import creates a new project. Set `restoreLinks` to true only to reconnect
+known local sample IDs. Review the returned project and linked sample count.
+
+### Portrait fill
+
+In Grade → Portrait lighting, click the face center in the small
+preview and fit the oval to one face. Preview, compare, then apply. The mask
+panel exposes the individual layers. A new application replaces the previous
+portrait layers, including manual changes to those layers.
+
+The same `live_grade` request can combine a reference look and face lighting.
+For lighting alone, use for example
+`{"portrait":{"x":50,"y":35,"width":24,"style":"fresh","amount":70,"window":"protect"}}`.
+Measure x/y from the top left of the final cropped print in percent and width
+as a percentage of its shorter side. Styles are `fresh`, `natural`, `backlight`.
+Use `window:"keep"` to skip the background highlight layer. The preview reports
+before/after sRGB measurements, effective strength and editable layers. It
+reduces strength on excessive brightening and refuses unsafe previews. PV1
+scales the local sliders directly. PV2 uses opacity and luminance ranges.
+
+### Automatic face lighting
+
+The build copies only the local inference runtimes. Automatic detection
+requires the separate YuNet and Face Landmarker weights. The desktop runs the
+[OpenCV YuNet detector](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+(MIT, included notice) with ONNX Runtime Web, then checks one cropped face
+using [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker).
+No face recognition database, image upload or JavaScript eval is needed.
+The desktop WebView permits WebAssembly compilation for local inference.
+
+Choose multiple photos in the library and open them in the editor, or select
+multiple filmstrip frames. Under Portrait lighting choose a look and strength,
+preview the batch, compare the face crops (left before, right after), uncheck
+unwanted results and apply. The latest batch can be undone in that panel while
+the app is open. A disk revision check prevents overwriting subsequent edits.
+Detection may miss small, occluded or profile faces. Multiple detections,
+failed checks, existing portrait lighting, active retouch, pinned profiles,
+unfinished placement and pairs are skipped. The automatic face and shadow
+fills are editable brush masks with eye, brow and lip exclusions. Background
+protection uses an inverted radial mask. No skin smoothing is applied.
+
+For the current photo use `live_grade` with `{"autoPortrait":{"style":"fresh","amount":75}}`.
+This also works with reference/personal grades. For batch preview add
+`paths` (1–24 visible photo paths per request) and omit the global grade.
+The result contains per-photo measurements, skipped reasons and a contact
+sheet of the first six pairs. Apply the token with `live_apply`, optionally
+narrowing to previewed paths. Pass its undo token to `live_undo`. Check
+changed/restored counts and skipped reasons on both calls.
+
 ## Build and validation
 
-The Rust binaries expose all 25 tools. Run `clearroll-cli --mcp` for MCP over
+The Rust binaries expose all 35 tools. Run `clearroll-cli --mcp` for MCP over
 stdio (`mcp` still works). The desktop binary also accepts `--mcp` when launched
 by an MCP client with stdio pipes. On upgrade, opening ClearRoll refreshes a
 managed shell wrapper that points into the same installation. Replace any

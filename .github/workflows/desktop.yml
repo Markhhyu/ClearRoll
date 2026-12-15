@@ -708,7 +708,13 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $status.runtime_available -or $status.mcp_config.mcpServers.clearroll.args[0] -cne '--mcp') { throw "installed native CLI status failed" }
           $request = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
           $tools = $request | & $cli --mcp | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $tools.result.tools.Count -ne 25) { throw "installed native MCP tool discovery failed" }
+          if ($LASTEXITCODE -ne 0 -or !$tools.result.tools) { throw "installed native MCP tool discovery failed" }
+          $photoTools = (Get-Content -Raw desktop/agent/native-contract.json | ConvertFrom-Json).tools
+          $projectTools = Get-Content -Raw desktop/agent/project-tools.json | ConvertFrom-Json
+          $expectedTools = @($photoTools.name) + @($projectTools.name)
+          if (Compare-Object $expectedTools $tools.result.tools.name -CaseSensitive) {
+            throw "installed MCP tools differ from the checked-in photo and project contracts"
+          }
           "app:    $($app.FullName)"
           "host:   $($hostExe.FullName)"
           "engine: $($engine.FullName)"

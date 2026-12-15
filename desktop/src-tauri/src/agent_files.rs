@@ -200,6 +200,9 @@ pub fn serve() -> i32 {
             if method=="end" {lease=None;return Ok(json!({}))}
             if !enabled(&root) {return Err("Command line and agent access is off. Enable Settings > Agents.".into())}
             if method=="begin" {if lease.is_some(){return Err("A workspace lease is already held".into())} lease=Some(acquire(&root)?);return Ok(json!({}))}
+            if method=="live" && lease.is_none() {
+                return crate::agent::live_call(&root,p["name"].as_str().ok_or("Missing tool")?,&p["args"]);
+            }
             if lease.is_none(){return Err("A workspace operation lease is required".into())}
             match method {
                 "creative" => crate::agent::creative_call(&root,p),

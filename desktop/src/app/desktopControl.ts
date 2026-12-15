@@ -1,0 +1,297 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { DisplayImage } from '@shared/displayImage';
+import { folderGroups, type CatalogEntry, type Flag, type Rating } from '@shared/catalog';
+import { bursts } from '@shared/liveReview';
+import { type AutoPortrait, type Portrait, portraitLayers } from '@shared/portraitLight';
+import { previewPortrait } from '../state/portraitLight';
+import { scanPortraits, applyPortraits } from '../state/portraitBatch';
+import { blend, controls, loss, propose, signature, sliders, type Sliders } from '@shared/referenceGrade';
+import { hostPort } from '../ports/host';
+import { applyReviewMarks, libraryStore, openSelection, selectVisiblePaths, showFolder, setFilters, setLibraryOpen, visibleEntries } from '../state/library';
+import { canEditPhotoVariants, flushSave, previewLiveGrade, sessionStore, setAdjustments, undoBoundary } from '../state/session';
+import { inspect, sheet, source } from './liveImages';
+import { sampleControl, type SampleArgs } from './sampleControl';
+
+// All requests have already passed the shared native schema validator.
+type Args = Sliders & SampleArgs & {
+  portrait?: Portrait;
+  autoPortrait?: AutoPortrait;
+  paths?: string[]; token?: string; offset?: number; limit?: number;
+  folder?: string; findFolder?: string;
+  scope?: 'visible' | 'selection'; mode?: 'strict' | 'balanced' | 'loose'; seconds?: number;
+  flag?: Flag | 'all'; rating?: Rating; target?: string; view?: 'library' | 'edit';
+  size?: number; centerX?: number; centerY?: number;
+  personalWeight?: number; strength?: number; references?: string[]; personal?: string[];
+};
+type Request = { name: string; args: Args; id: string };
+type Marks = Map<string, Pick<CatalogEntry, 'flag' | 'rating'>>;
+type Undo = { token: string; run: () => Promise<unknown> };
+type Plan = { token: string; apply: (paths?: string[]) => Promise<{ result: object; revert: Undo['run'] }> };
+let plan: Plan | undefined;
+let last: Undo | undefined;
+const library = libraryStore.getState;
+const editor = sessionStore.getState;
+const uid = () => crypto.randomUUID();
+
+function ensure(ok: unknown, reason = 'Desktop changed. Request a fresh preview.'): asserts ok {
+  if (!ok) throw new Error(reason);
+}
+function ready() {
+  ensure(library().ready && !library().busy && !library().importOpen && !editor().batchExporting, 'Desktop is busy');
+}
+function resolveRows(paths: string[], rows = visibleEntries()) {
+  const lookup = new Map(rows.map(e => [e.path, e]));
+  ensure(paths.length && new Set(paths).size === paths.length, 'Empty or duplicate selection');
+  return paths.map(p => {
+    const entry = lookup.get(p);
+    ensure(entry, 'Photo is outside current view');
+    return entry;
+  });
+}
+
+function snapshot(a: Args) {
+  const l = library(), s = editor(), rows = visibleEntries();
+  const offset = a.offset ?? 0;
+  return {
+    view: l.open ? 'library' : 'edit', filters: l.filters, sort: l.sort, selection: l.selection,
+    folders: a.findFolder ? folderGroups(l.catalog.entries)
+      .filter(f => f.path.toLowerCase().includes(a.findFolder!.toLowerCase())).slice(0, 200) : undefined,
+    anchor: l.anchor, total: rows.length, offset, busy: l.busy, exporting: s.batchExporting,
+    current: s.selection, ready: !l.open && canEditPhotoVariants(s), saving: s.savingEdits,
+    conflict: s.externalEditConflict, status: s.status, lastError: s.lastError,
+    grade: s.selection ? sliders(s.sidecar.adjustments) : null, film: s.sidecar.params.filmStock,
+    portrait: s.selection ? portraitLayers(s.sidecar.adjustments) : [],
+    undoToken: last?.token, planToken: plan?.token,
+    items: rows.slice(offset, offset + (a.limit ?? 200)).map(({ path, flag, rating, edited, label, capturedAt }) =>
+      ({ path, flag, rating, edited, label, capturedAt })),
+  };
+}
+
+async function focus(a: Args) {
+  if (a.view === 'library') {
+    ensure(!a.target, 'Use view edit to open a target');
+    if (a.folder) ensure(library().catalog.entries.some(e => e.folder === a.folder), 'Unknown library folder');
+    if (a.paths) {
+      ensure(!a.folder && !a.flag, 'Switch folders or filters before selecting paths');
+      resolveRows(a.paths);
+    }
+    setLibraryOpen(true);
+    if (a.folder) showFolder(a.folder);
+    if (a.flag) setFilters({ flag: a.flag });
+    if (a.paths) selectVisiblePaths(a.paths);
+  } else {
+    ensure(a.target && !a.flag && !a.folder && !a.paths, 'Choose one visible target');
+    const [entry] = resolveRows([a.target]);
+    ensure(!editor().externalEditConflict && !editor().retouchBusy && !editor().redecoding
+      && !editor().developing && !editor().cropSnapshot, 'Finish current edit first');
+    const prev = editor().selection;
+    ensure(await flushSave(), 'Could not save current edit');
+    ready();
+    ensure(editor().selection === prev && resolveRows([a.target])[0] === entry);
+    await openSelection([a.target], a.target);
+    ensure(editor().selection === a.target, 'Could not open photo');
+  }
+  return snapshot({ limit: 1 });
+}
+
+function markPlan(rows: CatalogEntry[], patch: { flag?: Flag; rating?: Rating }, cull: boolean) {
+  const { filters, selection, catalog } = library();
+  const token = uid();
+  plan = undefined;
+  if (!rows.length) return null;
+  plan = { token, async apply(paths) {
+    ensure(library().open && filters === library().filters && library().catalog === catalog
+      && (!cull || library().selection === selection));
+    ensure(!paths || cull, 'Only a cull plan can be narrowed');
+    const chosen = paths ? resolveRows(paths, rows) : rows;
+    ensure(resolveRows(chosen.map(e => e.path)).every((e, i) => e === chosen[i]));
+    const before: Marks = new Map(), after: Marks = new Map();
+    for (const e of chosen) {
+      before.set(e.path, { flag: e.flag, rating: e.rating });
+      after.set(e.path, { flag: patch.flag ?? e.flag, rating: patch.rating ?? e.rating });
+    }
+    await applyReviewMarks(after);
+    const saved = library().catalog.entries.filter(e => after.has(e.path));
+    return { result: { changed: after.size, visible: visibleEntries().length }, async revert() {
+      const current = new Map(library().catalog.entries.map(e => [e.path, e]));
+      ensure(saved.every(e => current.get(e.path) === e), 'A reviewed photo changed after application');
+      await applyReviewMarks(before);
+      return { restored: before.size };
+    } };
+  } };
+  return token;
+}
+
+async function review(a: Args, cull: boolean) {
+  ensure(library().open, 'Open library first');
+  const scope = library();
+  const rows = visibleEntries();
+  if (!cull) {
+    ensure(a.flag !== 'all' && (a.flag || a.rating !== undefined) && a.paths, 'Supply flag or rating');
+    return { count: a.paths.length, token: markPlan(resolveRows(a.paths), { flag: a.flag, rating: a.rating }, false) };
+  }
+  const entries = a.scope === 'selection' ? resolveRows(scope.selection) : rows;
+  ensure(entries.length && entries.length <= 2000, 'Select 1–2000 photos');
+  const start = performance.now();
+  const { items, skipped } = await inspect(entries);
+  ready();
+  ensure(library().open && library().catalog === scope.catalog && library().filters === scope.filters
+    && library().selection === scope.selection);
+  const groups = bursts(items, a.seconds ?? 15, a.mode ?? 'balanced');
+  const paths = groups.flatMap(g => g.reject);
+  return { groups, skipped, total: entries.length, suggested: paths.length,
+    token: markPlan(paths.length ? resolveRows(paths, entries) : [], { flag: 'reject' }, true),
+    elapsedMs: Math.round(performance.now() - start) };
+}
+
+async function styles(paths: string[]) {
+  const values = [];
+  for (const path of paths) values.push(signature(await hostPort().thumbnail(path, 512)));
+  return values;
+}
+
+function gradeReady() {
+  ready();
+  const s = editor();
+  ensure(!library().open && canEditPhotoVariants(s) && !s.cropSnapshot && !s.comparing && !s.showingOriginal,
+    'Open a single editable photo and wait for the print');
+  return s;
+}
+
+async function grade(a: Args) {
+  plan = undefined;
+  ensure(!a.portrait || !a.autoPortrait, 'Choose manual or automatic portrait lighting');
+  if (a.paths) {
+    ensure(a.autoPortrait && !a.personal && !a.references && !controls.some(k => a[k] !== undefined)
+      && a.strength === undefined && a.personalWeight === undefined, 'Batch accepts autoPortrait and paths only');
+    const rows = resolveRows(a.paths);
+    const batch = await scanPortraits(rows.map(row => row.path), a.autoPortrait);
+    const token = uid();
+    if (batch.rows.length) plan = { token, async apply(paths) {
+      const chosen = paths ? batch.rows.filter(r => paths.includes(r.path)) : batch.rows;
+      ensure(chosen.length && (!paths || chosen.length === paths.length));
+      resolveRows(chosen.map(r => r.path));
+      const { undo, ...result } = await applyPortraits(chosen);
+      return { result, revert: undo };
+    } };
+    const images = [];
+    for (const r of batch.rows.slice(0, 6)) {
+      for (const url of [r.before, r.after]) {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        canvas.getContext('2d')!.drawImage(img, 0, 0);
+        images.push(canvas);
+      }
+    }
+    return { token: plan?.token ?? null, skipped: batch.skipped,
+      previews: batch.rows.map(({ path, report }) => ({ path, ...report })),
+      ...(images.length && sheet(images, undefined, true)) };
+  }
+  const s = gradeReady();
+  const base = s.sidecar.adjustments;
+  const validate = () => {
+    const current = gradeReady();
+    ensure(current.selection === s.selection && current.engineSession === s.engineSession && current.sidecar === s.sidecar);
+  };
+  const hasNudges = controls.some(k => a[k] !== undefined);
+  const goal = blend(await styles(a.references ?? []), await styles(a.personal ?? []), (a.personalWeight ?? 50) / 100);
+  const lighting = a.autoPortrait ?? a.portrait;
+  ensure(goal || hasNudges || lighting, 'Supply references, personal prints, portrait or slider changes');
+  validate();
+  const before = await previewLiveGrade(base);
+  const from = signature(before);
+  validate();
+  const candidate = async (weight: number) => {
+    const next = propose(base, from, goal, weight, a);
+    const image = await previewLiveGrade(next);
+    validate();
+    const look = signature(image);
+    return { next, image, error: goal ? loss(look, goal) : null };
+  };
+  const strength = (a.strength ?? 75) / 100;
+  let best: { next: typeof base; image: DisplayImage; error: number | null } =
+    goal || hasNudges ? await candidate(strength) : { next: base, image: before, error: null };
+  const baseline = goal ? loss(from, goal) : null;
+  if (goal && !hasNudges && best.error! >= baseline!) {
+    const softer = await candidate(strength / 2);
+    if (softer.error! < best.error!) best = softer;
+  }
+  const portrait = lighting ? await previewPortrait(best.next, best.image, lighting, validate) : undefined;
+  if (portrait) best = { next: portrait.next, image: portrait.image, error: goal ? loss(signature(portrait.image), goal) : null };
+  const next = best.next;
+  const token = uid();
+  const unchanged = JSON.stringify(base) === JSON.stringify(next);
+  if (!unchanged) plan = { token, async apply(paths) {
+    ensure(!paths, 'Grade applies to the previewed photo only');
+    validate();
+    undoBoundary();
+    setAdjustments(() => next);
+    ensure(editor().sidecar.adjustments === next && await flushSave(), 'Grade not saved. Check the editor.');
+    const saved = editor();
+    ensure(saved.selection === s.selection && saved.sidecar.adjustments === next);
+    return { result: { current: s.selection, grade: sliders(next), portrait: portraitLayers(next) }, async revert() {
+      const now = gradeReady();
+      ensure(now.selection === saved.selection && now.sidecar === saved.sidecar, 'Photo changed after grading');
+      undoBoundary();
+      setAdjustments(() => base);
+      ensure(await flushSave(), 'Restore not saved');
+      return { current: s.selection, grade: sliders(base), portrait: portraitLayers(base) };
+    } };
+  } };
+  return { token: plan?.token ?? null, current: s.selection, original: sliders(base), proposed: sliders(next),
+    target: goal, errorBefore: baseline, errorAfter: best.error, improved: goal ? best.error! < baseline! : null,
+    portrait: portrait?.report, ...sheet([source(before), source(best.image)]) };
+}
+
+async function commit(a: Args) {
+  const active = plan;
+  ensure(active && active.token === a.token, 'Expired plan');
+  plan = undefined;
+  const { result, revert } = await active.apply(a.paths);
+  last = { token: uid(), run: revert };
+  return { ...result, undoToken: last.token };
+}
+
+export async function desktopAction(name: string, a: Args) {
+  if (name === 'live_state') return snapshot(a);
+  ready();
+  switch (name) {
+    case 'live_samples': case 'live_plan': return sampleControl(name, a);
+    case 'live_focus': return focus(a);
+    case 'live_mark': return review(a, false);
+    case 'live_cull': return review(a, true);
+    case 'live_grade': return grade(a);
+    case 'live_apply': return commit(a);
+    case 'live_undo': {
+      ensure(last && a.token === last.token, 'Expired undo');
+      const result = await last.run();
+      last = undefined;
+      plan = undefined;
+      return result;
+    }
+    case 'live_sheet': {
+      const images = [];
+      for (const row of resolveRows(a.paths!)) {
+        images.push(source(await hostPort().thumbnail(row.path, a.size ? 1600 : 480)));
+      }
+      return { paths: a.paths, ...sheet(images, a) };
+    }
+    default: throw new Error('Unknown desktop command');
+  }
+}
+
+export function startDesktopControl() {
+  async function poll() {
+    const request = await invoke<Request | null>('desktop_take');
+    if (!request) return;
+    const response = await desktopAction(request.name, request.args)
+      .then(result => ({ id: request.id, result }), e => ({ id: request.id, error: String(e) }));
+    await invoke('desktop_reply', { response });
+  }
+  const tick = () => { void poll().catch(() => undefined).finally(() => window.setTimeout(tick, 250)); };
+  tick();
+}
