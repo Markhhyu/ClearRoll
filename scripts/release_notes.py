@@ -3,19 +3,10 @@
 
 RELEASES.md is the single source of truth for what changed in each release.
 The GitHub release title is "ClearRoll X.Y.Z"; the tag stays vX.Y.Z. The page
-body is the short bilingual block, Chinese first:
-
-    ### 中文
-    - ...
-
-    ### English
-    - ...
-
-Three to six bullets a user would notice. Technical detail stays in History
-after that block, or in the pull request; this script does not print it.
-Entries that predate the block have neither heading, and the whole History
-entry is still printed, with heading levels lowered by one so the page is not
-nested under "## History".
+body is the bilingual block, Chinese first. Each language starts with a short
+overview, then level-four change types, level-five feature areas and bullets
+linking the related PRs. A separate level-three heading ends the public block.
+Older entries with no language headings are printed in full.
 
 Usage:
     python scripts/release_notes.py 3.0.0 > notes.md
@@ -55,11 +46,11 @@ def notes_for(version: str) -> str:
     if not body:
         raise SystemExit(f"RELEASES.md has no entry for {wanted}")
 
-    # The release page is a top-level document, so its sections render one
-    # level higher than the same sections inside the changelog.
+    # Keep the original heading promotion for legacy entries only.
     out = "\n".join(body).strip("\n")
     out = out.replace('<h4 id="', '<h3 id="').replace("</h4>", "</h3>")
-    out = re.sub(r"^#### ", "### ", out, flags=re.M)
+    if _heading_at(out, "### 中文") is None:
+        out = re.sub(r"^#### ", "### ", out, flags=re.M)
     out = release_page(out)
     return out + "\n"
 
@@ -82,9 +73,9 @@ def release_page(text: str) -> str:
     english_at = _heading_at(text, english, start)
     if english_at is None:
         raise SystemExit("release notes have ### 中文 but no ### English after it")
-    # Drop the next heading after the English bullets. Bullets are not headings.
+    # Levels four and five belong to English. Only a peer or parent ends it.
     end = len(text)
-    for match in re.finditer(r"(?m)^#{1,6} ", text[english_at + len(english):]):
+    for match in re.finditer(r"(?m)^#{1,3} ", text[english_at + len(english):]):
         end = english_at + len(english) + match.start()
         break
     return text[start:end].strip("\n")
