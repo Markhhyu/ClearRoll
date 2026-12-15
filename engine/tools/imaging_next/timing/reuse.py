@@ -2,7 +2,6 @@
 
 import argparse
 from collections import Counter
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -14,6 +13,7 @@ import churn
 R2_STOCKS = {"A": "kodak_vision3_50d", "B": "kodak_vision3_250d", "C": "kodak_portra_400",
              "D": "kodak_ektar_100", "E": "kodak_gold_200"}
 R2_ROUTES = {"resident": "ABCDBA", "evicted": "ACDEBA"}
+R2_SAMPLE_FIELDS = {"pair", "arm", "stock", "pixel_sha256", "setup_before", "setup_after", *churn.TIMINGS}
 R2_MANIFEST = "9faa0704e34204563e5b399023164282848b9ae8203ff0e2539b5f523f282f3f"
 R2_FIXTURE = "31fcef5e6b43accaab58aeaa2ccd7378e0bc2b2ee90a792e4592da83e106adb1"
 # The three independent R2 runs agreed. Catch relabelled mixed-light reports too.
@@ -85,6 +85,7 @@ def r2_rows(report):
     require(type(pairs) is int and 2 <= pairs <= 100 and isinstance(rows, list)
             and len(rows) == 10 * (pairs + 1), "wrong sample count")
     for row in rows:
+        require(isinstance(row, dict) and set(row) == R2_SAMPLE_FIELDS, "unexpected churn sample fields")
         require(type(row["pair"]) is int and row.get("stock") in R2_PIXELS
                 and row["pixel_sha256"] == R2_PIXELS[row["stock"]], "invalid pair, stock or pixels")
         require(all(type(row[k]) in (int, float) and math.isfinite(row[k]) and row[k] > 0
@@ -180,7 +181,9 @@ def analyze_churn(reports):
     totals = {"all": Counter(), "measured": Counter(), "target": Counter()}
     for report in reports:
         rows = r2_rows(report)
-        fingerprint = hashlib.sha256(json.dumps(rows, sort_keys=True, allow_nan=False).encode()).digest()
+        # The schedule and expected counters/pixels are fixed by length. Compare the
+        # independent timings numerically (1 == 1.0), ignoring the derived switch_ms.
+        fingerprint = tuple((r["set_params_ms"], r["render_ms"], r["repeat_ms"]) for r in rows)
         require(fingerprint not in fingerprints, "duplicate host evidence")
         fingerprints.add(fingerprint)
         previous = dict(hits=2, misses=3, setup_cam16=2, setup_tc_luts=1)

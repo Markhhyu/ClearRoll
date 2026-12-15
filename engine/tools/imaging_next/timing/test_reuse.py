@@ -98,6 +98,25 @@ class ReplayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reuse.analyze_churn([bad])
 
+    def test_only_independent_timing_batches_count_as_new_runs(self):
+        original = fixture()
+        extra = copy.deepcopy(original)
+        extra["samples"][0]["junk"] = "duplicate"
+        with self.assertRaises(ValueError):
+            reuse.analyze_churn([extra])
+        for update in (dict(set_params_ms=10.0, render_ms=2.0, repeat_ms=1.0),
+                       dict(switch_ms=12.00000001)):
+            duplicate = copy.deepcopy(original)
+            duplicate["samples"][0].update(update)
+            reuse.analyze_churn([duplicate])  # Still a valid batch on its own.
+            with self.assertRaisesRegex(ValueError, "duplicate host evidence"):
+                reuse.analyze_churn([original, duplicate])
+        other = copy.deepcopy(original)
+        other["samples"][0].update(set_params_ms=11, switch_ms=13)
+        result = reuse.analyze_churn([original, other])
+        self.assertEqual(result["runs"], 2)
+        self.assertEqual(result["all"]["table_queries"], 60)
+
     def test_reject_missing_labels_relabelled_pixels_and_wrong_renderer(self):
         for field in ("stocks", "device"):
             bad = fixture()
