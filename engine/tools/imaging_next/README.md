@@ -72,6 +72,8 @@ foreach ($i in 1..3) {
 
 `report.json` 保留样本、进程峰值工作集和引擎缓冲池帧高水位。高水位不能代表整机显存峰值。`setup_before/after` 的命中与未命中合计了 CAM16 和曝光表。现有实现没有独立坐标缓存，不能推导其命中率。热表测量也不能替代冷建表、完整画布提交、全尺寸 RAW、取消、导出和不同显卡的结果。只有三批时保留分批报告，用于判断测量噪声和设计后续样本量，不能据此宣称候选提速。
 
+[第二轮复跑](timing/README.md)补测整表淘汰、同白点坐标和六场景逐帧统计。另见 [B2 镜头逐段回放](../../tests/imaging_next/controls/LENS-STAGES.md) 和 [B2 完整材料夹具](../../tests/imaging_next/controls/pins/README.md)。
+
 ## B5 · 跨构建复核
 
 先在两个独立工作树各自执行一次 B0 和 [B1](../../tests/imaging_next/baseline/README.md)。核对两份编译日志，确保没有复制构建目录。分别在所属工作树用 `freeze.py --check` 对照当前产物。两边复核时使用相同版本的工具。以下 `$a`、`$b2` 表示各自的实验目录，假设 B1 的 `$work` 在各自的 `replay` 下，使用独立取样目录而非同构建比较报告。
