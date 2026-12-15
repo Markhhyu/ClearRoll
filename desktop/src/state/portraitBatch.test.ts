@@ -1,0 +1,43 @@
+import { expect, it, vi, beforeEach } from 'vitest';
+import { distinctFaces } from './locateFaces';
+import { scanPortraits, applyPortraits, type PortraitRow } from './portraitBatch';
+import { newSidecar } from '@shared/sidecar';
+
+const f = vi.hoisted(() => ({
+  begin: vi.fn(async () => 61), end: vi.fn(), swap: vi.fn(), load: vi.fn(),
+  set: vi.fn(), index: vi.fn(), save: vi.fn(async () => true),
+}));
+vi.mock('../platform', () => ({
+  platform: () => ({ workspaceBegin: f.begin, workspaceEnd: f.end, portraitSwap: f.swap, sidecarLoad: f.load }),
+}));
+vi.mock('./session', () => ({
+  sessionStore: { getState: () => ({ selection: 'unrelated' }), setState: f.set }, flushSave: f.save,
+}));
+vi.mock('./library', () => ({ indexPortraitEdits: f.index }));
+beforeEach(() => { vi.clearAllMocks(); });
+
+it('keeps a second person distinct while merging adjacent YuNet detections', () => {
+  const a = { x: 15, y: 20, w: 75, h: 95, score: .96 };
+  const b = { ...a, x: 132 };
+  expect(distinctFaces([{ ...a, x: 16, score: .81 }, a, b])).toEqual([a, b]);
+});
+it('cancels without writing and always releases the workspace and editing locks', async () => {
+  const ctrl = new AbortController();
+  ctrl.abort();
+  await expect(scanPortraits(['a'], {}, undefined, ctrl.signal)).rejects.toThrow();
+  expect(f.swap).not.toHaveBeenCalled();
+  expect(f.end).toHaveBeenCalledWith(61);
+  expect(f.set).toHaveBeenLastCalledWith({ batchExporting: false });
+});
+it('only undoes successfully changed rows and skips later conflicts', async () => {
+  const item = { path: 'a', revision: 'missing', previous: null, next: newSidecar() } as PortraitRow;
+  f.swap.mockResolvedValueOnce('written-a').mockRejectedValueOnce(new Error('conflict')).mockRejectedValueOnce(new Error('new edit'));
+  const action = await applyPortraits([item, { ...item, path: 'b' }]);
+  expect(action.changed).toBe(1);
+  expect(action.skipped).toEqual([{ path: 'b', reason: 'conflict' }]);
+  const restored = await action.undo();
+  expect(f.swap).toHaveBeenLastCalledWith('a', 'written-a', null);
+  expect(f.swap).toHaveBeenCalledTimes(3);
+  expect(restored.restored).toBe(0);
+  expect(restored.skipped).toEqual([{ path: 'a', reason: 'new edit' }]);
+});

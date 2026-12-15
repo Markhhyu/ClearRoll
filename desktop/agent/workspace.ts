@@ -422,6 +422,7 @@ export class Workspace {
   }
 
   private async callWithLease(name: string, args: ToolArgs, preview: PreviewWriter): Promise<Result> {
+    if (name.startsWith('live_')) return { body: await this.files.call('live', { name, args }) };
     await this.files.call('begin');
     try {
       if (projectTools.some((tool) => tool.name === name)) {

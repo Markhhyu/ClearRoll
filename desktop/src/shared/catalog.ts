@@ -6,6 +6,7 @@
 // live in the per-image sidecar; `edited` here is only a badge for the grid.
 
 import { changeMembers, decodeProject, type CreativeProject } from './creativeProject';
+import { readSample, type Sample } from './samples';
 
 export const CATALOG_VERSION = 1 as const;
 export const CATALOG_STORE_AREA = 'Catalog';
@@ -38,6 +39,7 @@ export interface CatalogEntry {
   rating: Rating;
   flag: Flag;
   keywords: string[];
+  sample?: Sample;
   /** A sidecar exists for this photograph. */
   edited: boolean;
   /** A cached JPEG preview exists in the catalog thumbs store. */
@@ -162,6 +164,7 @@ function entryOf(value: unknown, now: number): CatalogEntry | null {
   const path = str(o.path).trim();
   if (!path) return null;
   const shooting = decodeShooting(o.shooting);
+  const sample = readSample(o.sample);
   return {
     path,
     name: str(o.name) || baseNameOf(path),
@@ -177,6 +180,7 @@ function entryOf(value: unknown, now: number): CatalogEntry | null {
     label: labelOf(o.label),
     ...(str(o.capturedAt) ? { capturedAt: str(o.capturedAt) } : {}),
     ...(shooting && { shooting }),
+    ...(sample && { sample }),
     ...(o.filmStock === null ? { filmStock: null } : str(o.filmStock).trim() ? { filmStock: str(o.filmStock).trim() } : {}),
     title: str(o.title),
     caption: str(o.caption),
@@ -589,7 +593,9 @@ export function renameCollection(catalog: Catalog, id: string, name: string): Ca
 }
 
 export function deleteCollection(catalog: Catalog, id: string): Catalog {
-  return { ...catalog, collections: catalog.collections.filter((c) => c.id !== id) };
+  const entries = catalog.entries.map(e => e.sample?.projects.includes(id)
+    ? { ...e, sample: { ...e.sample, projects: e.sample.projects.filter(p => p !== id) } } : e);
+  return { ...catalog, entries, collections: catalog.collections.filter((c) => c.id !== id) };
 }
 
 /** Add/remove entry paths from a user collection; `add=false` removes them. */

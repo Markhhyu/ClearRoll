@@ -32,7 +32,7 @@
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:",
         "worker-src": "'self' blob:",
-        "script-src": "'self'"
+        "script-src": "'self' 'wasm-unsafe-eval'"
       },
       "freezePrototype": false
     }

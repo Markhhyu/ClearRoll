@@ -16,6 +16,7 @@ pub mod pool;
 pub mod shm_ring;
 pub mod frame_cache;
 pub mod agent_files;
+mod live;
 pub mod agent;
 pub mod workspace;
 pub mod diagnostics;
@@ -197,6 +198,12 @@ async fn sidecar_save(app: AppHandle, image: String, sidecar: Value) -> Result<S
             .map(|p| p.display().to_string())
             .inspect_err(|e| log::error!(target: "sidecar", "sidecar_save failed for {image}: {e}"))
     }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn portrait_swap(state: State<'_, AppState>, image: String, expected: String, next: Option<Value>) -> Result<String, String> {
+    let _lease = state.workspace.enter()?;
+    state.workspace.portrait_swap(&state.sidecars, std::path::Path::new(&image), &expected, next)
 }
 
 #[tauri::command]
@@ -761,6 +768,7 @@ pub fn run() {
             rename_image,
             sidecar_load,
             sidecar_save,
+            portrait_swap,
             sidecar_path,
             sidecar_remove,
             pair_create,
@@ -769,6 +777,7 @@ pub fn run() {
             pair_list,
             pair_delete,
             files::save_image,
+            files::save_plan_markdown,
             catalog::catalog_xmp_read,
             catalog::catalog_xmp_write,
             catalog::catalog_thumb_save,
@@ -809,6 +818,8 @@ pub fn run() {
             workspace_begin,
             workspace_end,
             agent_changes,
+            live::desktop_take,
+            live::desktop_reply,
             agent_files::agent_access_get,
             agent_files::agent_access_set,
             agent_files::agent_rendering_set,

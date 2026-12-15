@@ -3,7 +3,8 @@
 
 import { filePixels } from '../export/exporter';
 import { ADJUSTMENTS_DEFAULT, SRGB_MID_GREY } from './adjustments';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { HelloResult } from './protocol';
 import { GEOMETRY_DEFAULT, type Geometry, outputSize, shaderMap, sourcePoint, uniform } from './geometry';
 import { resampleOutput, thumbnailGeometryPlan } from './surfaces';
 
@@ -38,6 +39,29 @@ describe('every surface shows the canvas frame', () => {
       const i = (y * out.width + x) * 4;
       expect(px[i]! / 4).toBeCloseTo(s.x * image.width - 0.5, 0);
       expect(px[i + 1]! / 6).toBeCloseTo(s.y * image.height - 0.5, 0);
+    }
+  });
+
+  it('the live grade A/B preview keeps the canvas crop and quarter turn', async () => {
+    const { hostPort } = await import('../ports/host');
+    const { sessionStore, previewLiveGrade } = await import('../state/session');
+    const initial = sessionStore.getState();
+    const preview = vi.spyOn(hostPort(), 'renderView').mockRejectedValue(new Error('captured'));
+    try {
+      sessionStore.setState({
+        selection: '/photo.jpg', engineSession: 'test',
+        hello: { methods: ['render_view'], process_versions: [1, 2] } as HelloResult,
+        sidecar: { ...initial.sidecar, noFilm: true, geometry: g },
+      });
+      await expect(previewLiveGrade(ADJUSTMENTS_DEFAULT)).rejects.toThrow('captured');
+      const options = preview.mock.calls[0]![2];
+      expect(options.geometry).toEqual(g);
+      expect(options.source_geometry).toEqual(GEOMETRY_DEFAULT);
+      expect(options.cache_display_frame).toBe(false);
+      expect(outputSize(options.geometry, image)).toEqual(outputSize(g, image));
+    } finally {
+      preview.mockRestore();
+      sessionStore.setState(initial, true);
     }
   });
 
