@@ -1,7 +1,7 @@
 // EditorWindow.tsx — three regions and a filmstrip (ARCHITECTURE §7.1):
 // Film and Print (left) | top bar + canvas + filmstrip | Parameters (right).
 
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useRef } from 'react';
 import { Canvas } from '../canvas/Canvas';
 import { LeftRail } from '../panels/LeftRail';
 import { RightRail } from '../panels/RightRail';
@@ -11,7 +11,7 @@ import { Filmstrip } from './Filmstrip';
 import { TopBar } from './TopBar';
 import { HostFailure } from './HostFailureDialog';
 import { StartupUpdateDialog } from './StartupUpdateDialog';
-import { LibraryView } from './LibraryView';
+import { LibraryView, type LibraryPosition } from './LibraryView';
 import { ExportPage } from '../export/ExportPage';
 import { PanelResize } from '../controls/PanelResize';
 import { ModuleBar } from './ModuleBar';
@@ -35,6 +35,7 @@ export function EditorWindow() {
   const shortcutsOpen = useSession((s) => s.shortcutsOpen);
   const historyOpen = useSession((s) => s.historyOpen);
   const dialogOpen = settingsOpen || aboutOpen || shortcutsOpen || historyOpen;
+  const libraryPositionRef = useRef<LibraryPosition | null>(null);
   const libraryOpen = useLibrary((s) => s.open);
   const lights = libraryOpen || exportOpen || dialogOpen ? 'on' : reviewLights;
   return (
@@ -64,7 +65,7 @@ export function EditorWindow() {
         {historyOpen && <HistoryDialog />}
       </Suspense>
       <ExportPage editorVisible={!libraryOpen && !dialogOpen} />
-      {libraryOpen && <LibraryView />}
+      {libraryOpen && <LibraryView positionRef={libraryPositionRef} />}
       <StartupUpdateDialog blocked={!ready || dialogOpen || exportOpen || batch} />
     </>
   );

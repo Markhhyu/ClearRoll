@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import * as Dialog from '@radix-ui/react-dialog';
 import type { ImportFormat } from '@shared/fileTypes';
-import type { MouseEvent as ReactMouseEvent } from 'react';
+import type { MouseEvent as ReactMouseEvent, RefObject } from 'react';
 import { t, type StringKey } from '../i18n';
 import { importFolderDialog, openFilesDialog } from './actions';
 import { Import } from '../controls/icons';
@@ -52,6 +52,7 @@ import {
   setLibraryOpen,
   setLibraryReference,
   libraryStore,
+  type LibraryState,
   loadVisibleThumbnails,
   setImportOpen,
   setRating,
@@ -465,7 +466,15 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function LibraryView() {
+export interface LibraryPosition {
+  filters: LibraryFilters;
+  sort: LibraryState['sort'];
+  scrollTop: number;
+  path: string | null;
+  offset: number | null;
+}
+
+export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPosition | null> }) {
   const catalog = useLibrary((s) => s.catalog);
   const thumbs = useLibrary((s) => s.thumbs);
   const filters = useLibrary((s) => s.filters);
@@ -626,6 +635,27 @@ export function LibraryView() {
     return () => loadVisibleThumbnails([]);
   }, [visibleSlice]);
 
+  // The grid unmounts in Develop. Capture its live position before the DOM
+  // disappears, even when the last scroll event is still waiting for a frame.
+  useLayoutEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const saved = positionRef.current;
+    if (saved?.filters !== filters || saved.sort !== sort) {
+      positionRef.current = null;
+      el.scrollTop = 0;
+      setScrollTop(0);
+    }
+    return () => {
+      const { open, anchor } = libraryStore.getState();
+      if (open) return; // Filter changes and StrictMode's mount probe.
+      const cell = Array.from(el.querySelectorAll<HTMLElement>('.library-cell'))
+        .find((item) => item.dataset.path === anchor);
+      const offset = cell ? cell.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
+      positionRef.current = { filters, sort, scrollTop: el.scrollTop, path: anchor, offset };
+    };
+  }, [filters, sort, positionRef]);
+
   useLayoutEffect(() => {
     const el = gridRef.current;
     if (!el || visibleSlice.length === 0) return;
@@ -636,9 +666,25 @@ export function LibraryView() {
       setMeasuredRowHeight(h);
       return;
     }
-    const anchor = zoomAnchor.current;
+    // Only restore after measuring the real columns and row height. A resize
+    // or a filmstrip selection change can move the photo to a different row.
+    if (!h) return;
+    const saved = positionRef.current;
+    positionRef.current = null;
+    let anchor = zoomAnchor.current;
     zoomAnchor.current = null;
-    if (!anchor || !h) return;
+    if (saved) {
+      const path = libraryStore.getState().anchor;
+      const index = entries.findIndex((entry) => entry.path === path);
+      if (index < 0) {
+        el.scrollTop = saved.scrollTop;
+        setScrollTop(el.scrollTop);
+        return;
+      }
+      const offset = path === saved.path ? saved.offset : null;
+      anchor = { index, offset: offset ?? (el.clientHeight - h) / 2, fraction: 0 };
+    }
+    if (!anchor) return;
     const bar = el.querySelector('.library-collection-bar');
     const top = gridMetrics.paddingTop + (bar ? bar.getBoundingClientRect().height + gridMetrics.gap : 0);
     const rowTop = top + Math.floor(anchor.index / columns) * (h + gridMetrics.gap);
@@ -648,12 +694,7 @@ export function LibraryView() {
     const offset = Math.max(margin, Math.min(desired, el.clientHeight - h - margin));
     el.scrollTop = rowTop - offset;
     setScrollTop(el.scrollTop);
-  }, [visibleSlice.length, columns, thumbSize, innerWidth, measuredRowHeight, gridMetrics]);
-
-  useEffect(() => {
-    if (gridRef.current) gridRef.current.scrollTop = 0;
-    setScrollTop(0);
-  }, [filters, sort]);
+  }, [visibleSlice.length, columns, thumbSize, innerWidth, measuredRowHeight, gridMetrics, positionRef, entries]);
 
   useEffect(() => () => {
     if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
