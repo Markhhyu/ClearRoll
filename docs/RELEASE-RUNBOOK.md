@@ -31,21 +31,41 @@ node scripts/check-versions.mjs                   # 校验一致性（CI 也会�
 - **Git 标签**：`vX.Y.Z`
 - **GitHub 发布页标题**：`ClearRoll X.Y.Z`（**不是** `vX.Y.Z`）
 - **发布页正文要求**：
-  - 必须包含 `### 中文` 与 `### English` 双语分节，使用标准多行 Markdown 列表，先用一小段说明主要变化，再按新增功能、体验优化、问题修复和其他变更列出具体改动。相近的改动合并说明，写明使用场景、操作入口或修复后的表现。4.0.0 正文按主题归纳 215 个 PR，每种语言完整覆盖，另附[按功能分类的索引](releases/4.0.0.md)。
-  - **中英文每一条说明末尾都必须关联对应 PR 链接**，统一格式为 `([#N](https://github.com/Markhhyu/ClearRoll/pull/N))`（多 PR 用英文逗号分隔）；发版前核对上一版本到 `HEAD` 的合入记录，中英文分别检查每个 PR 都已在正文对应条目末尾出现。测试、实验和内部整理可按用途集中说明。
-  - **不要写**编译器、DLL 或冗长提交哈希；技术细节写在 `RELEASES.md` 的 History 里这两节之后，或留在 PR 描述里。
+  - 以 [4.0.1](../RELEASES.md) 为例。先中文后英文，每种语言的三级标题下先写一小段摘要，直接说明本版最重要的变化。省略重复的语言导航。
+  - 四级标题依次用「新增功能 / New features」「体验优化 / Improvements」「问题修复 / Bug fixes」「其他变更 / Other changes」。没有对应内容的分类可以跳过。每类下再用五级标题标明功能大类，例如「选片和修图」「整理和发布作品」「文档与社区」。实验和测量归到其他变更，并明确实验状态。
+  - 按用户能理解的操作、入口或效果写条目。相似改动合并，每条末尾关联全部相关 PR，多个链接用英文逗号分隔。每种语言独立覆盖上版以来的所有合入 PR，逐项核对两种语言的顺序和链接。大版本可另附[按功能分类的索引](releases/4.0.0.md)。
+  - 编译器、DLL 和完整提交哈希等技术细节可写在英文正文后独立的 `### 技术说明` 中，或写入 PR 描述。
 
-标准示例（带 PR 关联）：
+以下节选演示同一种变更下的两个功能大类。
+
 ```markdown
 ### 中文
 
-- **裁剪默认固定比例并在画布工具栏提供快捷切换**：裁剪现默认锁定为原始比例并移除易导致画面变形的自由裁切选项 ([#69](https://github.com/Markhhyu/ClearRoll/pull/69))
-- **径向蒙版支持旋转**：画布上的径向蒙版新增顶部旋转手柄并支持外环拖拽旋转，右侧蒙版面板同步提供「旋转」滑块 ([#67](https://github.com/Markhhyu/ClearRoll/pull/67))
+本版新增创作项目和图库选片建议。
+
+#### 新增功能
+
+##### 选片和修图
+
+- 授权后，Agent 可以将相似照片分组，供你比较和挑选。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+
+##### 整理和发布作品
+
+- 创作项目可以关联拍摄计划、原片和成片，拍摄计划支持导入和导出 Markdown。 ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 
 ### English
 
-- **Fixed-ratio cropping with canvas toolbar controls**: Cropping now defaults to the photo's original aspect ratio and removes unconstrained free-form cropping ([#69](https://github.com/Markhhyu/ClearRoll/pull/69))
-- **Rotatable radial masks**: Radial masks now support rotation directly on the canvas via a top rotate handle or outer-ring drag, paired with a Rotation slider in the right panel ([#67](https://github.com/Markhhyu/ClearRoll/pull/67))
+This release adds creative projects and selection suggestions in the library.
+
+#### New features
+
+##### Photo selection and editing
+
+- Once authorized, an Agent can group similar photos for you to compare and select. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+
+##### Organizing and sharing photos
+
+- Link shoot plans, originals and exports in a project. Import and export plans as Markdown. ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 ```
 
 提取发布页正文（Windows 上用已安装的 Python，不要用 `PATH` 上的 WindowsApps 占位 `python`）：
