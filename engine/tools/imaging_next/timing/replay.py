@@ -111,8 +111,8 @@ def pilot(host, photo, resources, api, pairs):
             "summary": summary(rows, pairs), "samples": rows}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def run_pilot(run, description, scope):
+    parser = argparse.ArgumentParser(description=description)
     for flag in ("build", "manifest", "out"):
         parser.add_argument("--" + flag, type=Path, required=True)
     parser.add_argument("--pairs", type=int, default=12)
@@ -138,7 +138,7 @@ def main():
     timer = Timer(300, host.p.kill)
     timer.start()
     try:
-        report = pilot(host, photo, resources, args.api, args.pairs)
+        report = run(host, photo, resources, args.api, args.pairs)
     finally:
         timer.cancel()
         if host.p.poll() is None:
@@ -146,9 +146,13 @@ def main():
             host.p.wait(timeout=15)
     check_lock(identity, build_manifest(build))
     report.update(manifest_sha256=sha(args.manifest), fixture_sha256=sha(photo),
-                  scope="synthetic host A/A; setup counters combine CAM16 and tc_lut")
+                  scope=f"{scope}; setup counters combine CAM16 and tc_lut")
     (out / "report.json").write_text(json.dumps(report, allow_nan=False, indent=2), encoding="utf8")
     print(json.dumps(report["summary"]))
+
+
+def main():
+    run_pilot(pilot, __doc__, 'synthetic host A/A')
 
 
 if __name__ == "__main__":
