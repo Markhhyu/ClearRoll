@@ -11,7 +11,7 @@ from unittest import mock
 import numpy as np
 
 import run
-from worker import scan_metrics
+from worker import scan_backend, scan_metrics
 
 
 class ControlTests(unittest.TestCase):
@@ -79,6 +79,18 @@ class ControlTests(unittest.TestCase):
             for key in ("SPK_V2_REFERENCE_OPTICAL", "SPK_REFERENCE_COUPLERS", "PYTHONOPTIMIZE"):
                 self.assertNotIn(key, env)
             self.assertEqual(os.environ["SPK_REFERENCE_COUPLERS"], "1")
+
+    def test_scan_reads_api_from_hello_and_version_from_capabilities(self):
+        backend = {"api": "vulkan", "available": True, "render_core": "native-vulkan"}
+        caps = {"backend": {"vulkan_api_version": "1.2", "render_core": "native-vulkan"}}
+        native, actual = scan_backend({"backend": backend, "capabilities": caps})
+        self.assertTrue(native)
+        self.assertEqual(actual["api"], "vulkan")
+        self.assertEqual(actual["vulkan_api_version"], "1.2")
+        self.assertFalse(scan_backend({"backend": dict(backend, api="mock"), "capabilities": caps})[0])
+        self.assertFalse(scan_backend({"backend": dict(backend, available=False), "capabilities": None})[0])
+        caps["backend"]["render_core"] = "mock"
+        self.assertFalse(scan_backend({"backend": backend, "capabilities": caps})[0])
 
     def test_scan_counts_samples_not_channels_and_checks_double_adaptation(self):
         base = np.zeros((24, 3))

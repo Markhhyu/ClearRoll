@@ -86,6 +86,15 @@ def lens_spot(engine):
     }
 
 
+def scan_backend(hello):
+    # The host owns API selection. The engine capabilities report the negotiated version.
+    backend = hello["backend"]
+    caps = (hello.get("capabilities") or {}).get("backend", {})
+    native = (backend.get("available") is True and backend.get("api") == "vulkan"
+              and backend.get("render_core") == caps.get("render_core") == "native-vulkan")
+    return native, {**backend, "vulkan_api_version": caps.get("vulkan_api_version")}
+
+
 def scan_metrics(frames):
     import numpy as np
     base, scan, both, viewing = frames
@@ -115,10 +124,10 @@ def scan(host_path, resources, chart):
     host = Host([str(host_path), "--resources", str(resources)])
     try:
         hello, _ = good(host, "hello")
-        backend = hello["capabilities"]["backend"]
+        native, backend = scan_backend(hello)
         schema, _ = good(host, "params_schema")
         defaults = {f["name"]: f["default"] for f in schema["fields"] if "default" in f}
-        checks = {"native": backend["api"] == "vulkan" and backend["render_core"] == "native-vulkan",
+        checks = {"native": native,
                   "default_pair": (defaults["film_stock"], defaults["print_stock"])
                   == ("kodak_portra_400", "kodak_portra_endura")}
         results = {}
