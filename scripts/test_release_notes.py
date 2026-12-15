@@ -21,7 +21,7 @@ class ReleaseNotesTests(unittest.TestCase):
 
 #### 新增功能
 
-##### 选片和修图
+##### &emsp;选片和修图
 
 - 选片
 
@@ -31,13 +31,13 @@ Summary
 
 #### New features
 
-##### Photo selection
+##### &emsp;Photo selection
 
 - Pick
 
 #### Bug fixes
 
-##### Export
+##### &emsp;Export
 
 - Last fix
 
@@ -59,6 +59,8 @@ Private details
                 groups = []
                 for section in (chinese, english):
                     self.assertEqual(len(re.findall(r"^#### ", section, re.M)), 4)
+                    for title in re.findall(r"^##### (.*)$", section, re.M):
+                        self.assertRegex(title, r"^&emsp;(?!&emsp;)\S")
                     ordered = []
                     for category in re.split(r"^#### .+$", section, flags=re.M)[1:]:
                         intro, *areas = re.split(r"^##### .+$", category, flags=re.M)

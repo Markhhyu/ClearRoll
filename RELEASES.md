@@ -21,7 +21,8 @@ Markhhyu maintains the stable Windows line in this repository. Stable tags use
    History entry with `### 中文` followed by `### English`. Start each language
    with a short summary. Group changes under `#### New features`, `#### Improvements`,
    `#### Bug fixes` and `#### Other changes`, omitting empty groups. Within each
-   group use level-five headings for feature areas, such as `##### Photo selection and editing`.
+   group indent each level-five feature heading with one `&emsp;` after the marker,
+   as in `##### &emsp;Photo selection and editing`.
    Combine related work and link every relevant PR at the end of each item.
    Match the order and PR links across languages. For large releases, include
    a [PR index](docs/releases/4.0.0.md). Start any internal notes after the English
@@ -99,13 +100,13 @@ ClearRoll 4.0.1 新增创作项目、发布草稿和人像配光。图库支持�
 
 #### 新增功能
 
-##### 选片和修图
+##### &emsp;选片和修图
 
 - 新增 Agent 选片功能。授权后，Agent 可在当前图库中对相似照片分组、提出选片建议。确认后可批量设置旗标和星级，也能撤销。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 - 新增样片管理，可按标签或项目查找参考图，让 Agent 参照样片调色并预览效果。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 - 新增人像配光，支持手动定位人脸或自动检测。批量处理时可逐张对比补光前后的效果，只应用到选中的照片。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309), [#310](https://github.com/Markhhyu/ClearRoll/pull/310))
 
-##### 整理和发布作品
+##### &emsp;整理和发布作品
 
 - 新增「创作项目」，把拍摄计划、原片、调色版本和导出成片关联起来。拍摄计划支持用 Markdown 导入和导出。 ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 - 新增「发布草稿」，支持为小红书、抖音、微信公众号、Instagram 和知乎分别排图、选封面、写文案，并提供话题和配乐建议。草稿保存在本机，不会自动发布。 ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
@@ -113,27 +114,27 @@ ClearRoll 4.0.1 新增创作项目、发布草稿和人像配光。图库支持�
 
 #### 体验优化
 
-##### 图库缩放
+##### &emsp;图库缩放
 
 - 图库支持按住 **Ctrl** 滚动鼠标滚轮调整缩略图大小。缩放时选中的照片保持可见，重新打开后沿用上次的缩略图大小。 ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
 
-##### 人像配光
+##### &emsp;人像配光
 
 - 人脸检测模型可按需下载。在「设置 → 内容包 → 查看可用内容包」安装 **YuNet + MediaPipe Face Landmarker**（约 4 MB）后，即可离线使用「自动找脸配光」。手动配光无需下载。 ([#310](https://github.com/Markhhyu/ClearRoll/pull/310))
 
 #### 问题修复
 
-##### 图库缩略图
+##### &emsp;图库缩略图
 
 - 修复图库缩略图裁掉画面边缘的问题，横图和竖图均按原片比例完整显示。 ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
 
-##### 发布草稿
+##### &emsp;发布草稿
 
 - 修复 Windows 上发布草稿中的成片预览可能显示为空白的问题。 ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
 
 #### 其他变更
 
-##### 文档与社区
+##### &emsp;文档与社区
 
 - 精简中英文首页，加入 Kodak Vision3 50D 的两种冲印效果示例，更新微信群二维码并添加抖音码。移除 4.0.0 发布说明中重复的语言导航。 ([#301](https://github.com/Markhhyu/ClearRoll/pull/301), [#302](https://github.com/Markhhyu/ClearRoll/pull/302), [#303](https://github.com/Markhhyu/ClearRoll/pull/303))
 - 更新协作手册，明确多会话并行开发、分支清理、测试和集中打包规则。 ([#304](https://github.com/Markhhyu/ClearRoll/pull/304))
@@ -144,13 +145,13 @@ ClearRoll 4.0.1 adds creative projects, post drafts and portrait lighting. Libra
 
 #### New features
 
-##### Photo selection and editing
+##### &emsp;Photo selection and editing
 
 - Give an Agent access to the open library to group similar shots and suggest picks. Review the suggestions, apply flags and ratings in bulk, or undo the last change. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 - Organize reference photos by tag or project. Ask an Agent to match a reference and preview the grade. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 - Position portrait lighting manually or detect a face automatically. Compare before and after previews for each photo in a batch and apply lighting only to selected shots. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309), [#310](https://github.com/Markhhyu/ClearRoll/pull/310))
 
-##### Organizing and sharing photos
+##### &emsp;Organizing and sharing photos
 
 - Link a shoot plan, originals, grades and finished exports in a creative project. Import and export plans as Markdown. ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 - Prepare separate drafts for Xiaohongshu, Douyin, WeChat Official Accounts, Instagram and Zhihu. Arrange photos, choose covers, write captions and get topic and music suggestions. Drafts stay local until you post them yourself. ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
@@ -158,27 +159,27 @@ ClearRoll 4.0.1 adds creative projects, post drafts and portrait lighting. Libra
 
 #### Improvements
 
-##### Library zoom
+##### &emsp;Library zoom
 
 - Hold **Ctrl** and scroll to resize library thumbnails. The selected photo stays in view as you zoom. ClearRoll remembers the thumbnail size the next time you open the library. ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
 
-##### Portrait lighting
+##### &emsp;Portrait lighting
 
 - Download face detection models on demand. In Settings → Content Packs, check for available packs and install **YuNet + MediaPipe Face Landmarker** (about 4 MB) for offline automatic portrait lighting. Manual lighting needs no download. ([#310](https://github.com/Markhhyu/ClearRoll/pull/310))
 
 #### Bug fixes
 
-##### Library thumbnails
+##### &emsp;Library thumbnails
 
 - Fixed library thumbnails cropping the edges of photos. Landscape and portrait shots now fit the frame at their original aspect ratio. ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
 
-##### Post drafts
+##### &emsp;Post drafts
 
 - Fixed an issue on Windows where previews of exported photos could appear blank in post drafts. ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
 
 #### Other changes
 
-##### Documentation and community
+##### &emsp;Documentation and community
 
 - Simplified both READMEs, added two Kodak Vision3 50D print examples, refreshed the WeChat group QR code and added a Douyin code. Removed duplicate language links from the 4.0.0 release notes. ([#301](https://github.com/Markhhyu/ClearRoll/pull/301), [#302](https://github.com/Markhhyu/ClearRoll/pull/302), [#303](https://github.com/Markhhyu/ClearRoll/pull/303))
 - Updated the contributor guide to cover parallel work, branch cleanup, testing and when to build installers. ([#304](https://github.com/Markhhyu/ClearRoll/pull/304))
@@ -191,43 +192,43 @@ ClearRoll 4.0 让你在同一张原片上试用不同的胶片和相纸，再挑
 
 #### 新增功能
 
-##### 图库选片与版本管理
+##### &emsp;图库选片与版本管理
 
 - 选片时可以放大看细节，也可以固定一张参考图，逐张比较同一组照片的构图、表情和清晰度。 ([#148](https://github.com/Markhhyu/ClearRoll/pull/148), [#149](https://github.com/Markhhyu/ClearRoll/pull/149))
 - 图库可以按文件夹逐层浏览，还能按镜头、ISO 和用过的胶片筛选照片。 ([#147](https://github.com/Markhhyu/ClearRoll/pull/147), [#150](https://github.com/Markhhyu/ClearRoll/pull/150), [#151](https://github.com/Markhhyu/ClearRoll/pull/151))
 - 同一张原片可以试几种修法，不用复制文件。用「虚拟副本」分别调整，满意时存成快照，以后随时可以恢复。 ([#142](https://github.com/Markhhyu/ClearRoll/pull/142), [#143](https://github.com/Markhhyu/ClearRoll/pull/143))
 - 可以手动导入和导出 XMP 文件，在图库与其他软件之间交换照片的元数据。 ([#152](https://github.com/Markhhyu/ClearRoll/pull/152))
 
-##### 胶片、相纸与冲印
+##### &emsp;胶片、相纸与冲印
 
 - 选好胶片后，可以保持其他设置不变，只换相纸看效果。拿不准曝光时，用试曝光条并排比较同一区域的明暗。 ([#140](https://github.com/Markhhyu/ClearRoll/pull/140), [#141](https://github.com/Markhhyu/ClearRoll/pull/141))
 - 可以按照片选择成像版本，旧照片继续沿用原来的效果。复制编辑或换用命令行处理时，成像版本会跟着配方一起保存。 ([#100](https://github.com/Markhhyu/ClearRoll/pull/100), [#111](https://github.com/Markhhyu/ClearRoll/pull/111), [#118](https://github.com/Markhhyu/ClearRoll/pull/118), [#119](https://github.com/Markhhyu/ClearRoll/pull/119), [#129](https://github.com/Markhhyu/ClearRoll/pull/129))
 - 新的线性冲印流程保留更多调色前的亮暗信息。预览和全尺寸输出使用同一份冲印结果，减少两者之间的差异。 ([#114](https://github.com/Markhhyu/ClearRoll/pull/114), [#115](https://github.com/Markhhyu/ClearRoll/pull/115), [#116](https://github.com/Markhhyu/ClearRoll/pull/116), [#117](https://github.com/Markhhyu/ClearRoll/pull/117))
 - 拍立得边框等样式可以按照片保存，切换照片后再回来，仍能看到当时选好的样式。 ([#139](https://github.com/Markhhyu/ClearRoll/pull/139))
 
-##### 相机校正与调色
+##### &emsp;相机校正与调色
 
 - 可用相机配置校正不同光线下的颜色，读取 DNG 内嵌配置，也能手动选择镜头来校正暗角等问题。 ([#255](https://github.com/Markhhyu/ClearRoll/pull/255), [#256](https://github.com/Markhhyu/ClearRoll/pull/256), [#257](https://github.com/Markhhyu/ClearRoll/pull/257), [#260](https://github.com/Markhhyu/ClearRoll/pull/260))
 - 在第二版成像流程中，可以用四区曲线调整明暗，单独调整八组颜色，给阴影、中间调和高光分别上色，也可以用吸管取中性灰来校正白平衡。 ([#189](https://github.com/Markhhyu/ClearRoll/pull/189), [#196](https://github.com/Markhhyu/ClearRoll/pull/196), [#197](https://github.com/Markhhyu/ClearRoll/pull/197), [#203](https://github.com/Markhhyu/ClearRoll/pull/203))
 - 可以在调色面板选择三维 LUT，给照片套用一组颜色映射。软件会记住具体版本，预览、软打样和导出都使用同一份。 ([#207](https://github.com/Markhhyu/ClearRoll/pull/207), [#208](https://github.com/Markhhyu/ClearRoll/pull/208), [#209](https://github.com/Markhhyu/ClearRoll/pull/209), [#210](https://github.com/Markhhyu/ClearRoll/pull/210))
 
-##### 蒙版与局部修图
+##### &emsp;蒙版与局部修图
 
 - 新增 BiRefNet Lite，帮助把人物或物体从背景中分离出来。打开「设置 → 内容包 → 查看可用内容包」即可安装推荐模型。它和 ISNet 可以同时保留，启用一个会自动停用另一个。 ([#91](https://github.com/Markhhyu/ClearRoll/pull/91), [#97](https://github.com/Markhhyu/ClearRoll/pull/97), [#300](https://github.com/Markhhyu/ClearRoll/pull/300))
 - 可以按亮度或颜色选中画面的一部分，再配合渐变或画笔限定范围。按 O 查看蒙版覆盖区域，方便检查有没有漏选。 ([#144](https://github.com/Markhhyu/ClearRoll/pull/144), [#146](https://github.com/Markhhyu/ClearRoll/pull/146), [#156](https://github.com/Markhhyu/ClearRoll/pull/156), [#165](https://github.com/Markhhyu/ClearRoll/pull/165))
 - 可以单独为每层蒙版改名或暂时隐藏。除了调整局部清晰度，还能模拟暗房加光和减淡，只压暗或提亮选中的区域。 ([#157](https://github.com/Markhhyu/ClearRoll/pull/157), [#171](https://github.com/Markhhyu/ClearRoll/pull/171), [#254](https://github.com/Markhhyu/ClearRoll/pull/254))
 - 去掉小污点时，可以自己指定从哪里取样。仿制画笔直接复制纹理，修复画笔会把边缘与周围画面融合。 ([#204](https://github.com/Markhhyu/ClearRoll/pull/204), [#205](https://github.com/Markhhyu/ClearRoll/pull/205))
 
-##### 看图与导出
+##### &emsp;看图与导出
 
 - 通过编辑区右键菜单更快找到常用操作。查看照片时可压暗周围界面，并打开警示检查高光和阴影是否丢失细节。 ([#136](https://github.com/Markhhyu/ClearRoll/pull/136), [#138](https://github.com/Markhhyu/ClearRoll/pull/138))
 - 导出时新增 16 位 PNG、WebP、AVIF、JPEG XL 和线性 OpenEXR。需要继续精修时，可以用 16 位 PNG 保留更多色阶。 ([#134](https://github.com/Markhhyu/ClearRoll/pull/134), [#192](https://github.com/Markhhyu/ClearRoll/pull/192), [#193](https://github.com/Markhhyu/ClearRoll/pull/193), [#194](https://github.com/Markhhyu/ClearRoll/pull/194), [#195](https://github.com/Markhhyu/ClearRoll/pull/195))
 
-##### 自动更新
+##### &emsp;自动更新
 
 - Windows 版启动时会检查正式版更新，可在「设置 → 常规」关闭。点击「立即下载」后可以继续修图，校验通过后再由你决定是否安装。 ([#292](https://github.com/Markhhyu/ClearRoll/pull/292), [#293](https://github.com/Markhhyu/ClearRoll/pull/293))
 
-##### 命令行与 Agent
+##### &emsp;命令行与 Agent
 
 - 软件随附原生命令行和 MCP 服务。第三方工具可以直接读取照片信息和已有编辑设置，不需要先打开编辑窗口。 ([#126](https://github.com/Markhhyu/ClearRoll/pull/126), [#158](https://github.com/Markhhyu/ClearRoll/pull/158), [#159](https://github.com/Markhhyu/ClearRoll/pull/159), [#160](https://github.com/Markhhyu/ClearRoll/pull/160), [#168](https://github.com/Markhhyu/ClearRoll/pull/168))
 - 自动化工具可以列出本机已启用的胶片和相纸。修改其他参数时，照片原来选定的内容包版本会保留。 ([#154](https://github.com/Markhhyu/ClearRoll/pull/154), [#155](https://github.com/Markhhyu/ClearRoll/pull/155), [#271](https://github.com/Markhhyu/ClearRoll/pull/271))
@@ -238,64 +239,64 @@ ClearRoll 4.0 让你在同一张原片上试用不同的胶片和相纸，再挑
 
 #### 体验优化
 
-##### 图库与编辑界面
+##### &emsp;图库与编辑界面
 
 - 返回图库时，已有的缩略图可以直接使用，只准备缺失或失效的部分，减少反复等待。 ([#153](https://github.com/Markhhyu/ClearRoll/pull/153), [#286](https://github.com/Markhhyu/ClearRoll/pull/286))
 - RGB 直方图固定在参数面板上方，能看出哪个颜色通道过亮或过暗。开启「独显」后，只展开正在调整的面板。 ([#92](https://github.com/Markhhyu/ClearRoll/pull/92), [#98](https://github.com/Markhhyu/ClearRoll/pull/98), [#105](https://github.com/Markhhyu/ClearRoll/pull/105), [#137](https://github.com/Markhhyu/ClearRoll/pull/137))
 - 统一按钮、选中状态和键盘焦点的配色。编辑页保留当前照片信息和打开错误，不再重复显示胶片条总张数。 ([#178](https://github.com/Markhhyu/ClearRoll/pull/178), [#180](https://github.com/Markhhyu/ClearRoll/pull/180), [#183](https://github.com/Markhhyu/ClearRoll/pull/183), [#288](https://github.com/Markhhyu/ClearRoll/pull/288))
 
-##### 主体蒙版与智能消除
+##### &emsp;主体蒙版与智能消除
 
 - 拍合影或远景时，主体蒙版能更好地保留多人和较小的人物。用画笔修边或涂抹消除区域时，笔迹也更跟手。 ([#86](https://github.com/Markhhyu/ClearRoll/pull/86), [#87](https://github.com/Markhhyu/ClearRoll/pull/87), [#89](https://github.com/Markhhyu/ClearRoll/pull/89), [#94](https://github.com/Markhhyu/ClearRoll/pull/94))
 - 在编辑时已经算好的全尺寸消除结果，第一次导出就能直接复用。原片、解码设置、模型或笔画有变化，或者缓存已清理时，才需要重新计算。 ([#296](https://github.com/Markhhyu/ClearRoll/pull/296), [#299](https://github.com/Markhhyu/ClearRoll/pull/299))
 - 降低了 Windows 上大面积智能消除首次计算超时的概率，也改善了连续处理时从第二张开始明显变慢的问题。 ([#176](https://github.com/Markhhyu/ClearRoll/pull/176), [#297](https://github.com/Markhhyu/ClearRoll/pull/297), [#298](https://github.com/Markhhyu/ClearRoll/pull/298))
 
-##### RAW 画质与 HDR 预览
+##### &emsp;RAW 画质与 HDR 预览
 
 - 使用第二版成像流程处理常见的 Bayer RAW 照片时，改善了过亮区域的细节恢复，减少暗部彩色噪点和高反差边缘的紫边。 ([#198](https://github.com/Markhhyu/ClearRoll/pull/198), [#199](https://github.com/Markhhyu/ClearRoll/pull/199), [#200](https://github.com/Markhhyu/ClearRoll/pull/200), [#201](https://github.com/Markhhyu/ClearRoll/pull/201), [#202](https://github.com/Markhhyu/ClearRoll/pull/202))
 - 使用支持 HDR 的 Windows 屏幕时，可以在预览菜单打开 HDR 高光预览，查看亮部峰值。如果没有生效，菜单会说明原因。 ([#244](https://github.com/Markhhyu/ClearRoll/pull/244), [#247](https://github.com/Markhhyu/ClearRoll/pull/247), [#252](https://github.com/Markhhyu/ClearRoll/pull/252), [#266](https://github.com/Markhhyu/ClearRoll/pull/266))
 
-##### 缩放与渲染速度
+##### &emsp;缩放与渲染速度
 
 - 拖动调色滑块时，软件会利用显卡预览刚才的修改，减少重复传输整张照片的开销。 ([#101](https://github.com/Markhhyu/ClearRoll/pull/101), [#120](https://github.com/Markhhyu/ClearRoll/pull/120), [#121](https://github.com/Markhhyu/ClearRoll/pull/121), [#122](https://github.com/Markhhyu/ClearRoll/pull/122))
 - 放大平移时复用已经算好的画面。缩小照片时改进细节采样，减少细密纹理上的锯齿。 ([#124](https://github.com/Markhhyu/ClearRoll/pull/124), [#125](https://github.com/Markhhyu/ClearRoll/pull/125), [#190](https://github.com/Markhhyu/ClearRoll/pull/190), [#191](https://github.com/Markhhyu/ClearRoll/pull/191))
 - 支持 Vulkan 1.2 的显卡可以使用新的加速路径。旧显卡仍可使用 Vulkan 1.0，空闲或退出时会保存下次渲染可复用的准备结果。 ([#104](https://github.com/Markhhyu/ClearRoll/pull/104), [#108](https://github.com/Markhhyu/ClearRoll/pull/108))
 
-##### 日志与隐私
+##### &emsp;日志与隐私
 
 - 排查问题时可以从应用日志看到渲染进程的报错。导出诊断包时会更完整地隐藏个人文件路径，包括带空格的目录名。 ([#85](https://github.com/Markhhyu/ClearRoll/pull/85), [#93](https://github.com/Markhhyu/ClearRoll/pull/93), [#283](https://github.com/Markhhyu/ClearRoll/pull/283))
 
 #### 问题修复
 
-##### 图库与批量编辑
+##### &emsp;图库与批量编辑
 
 - 修复放大预览的关闭按钮被顶部导航栏挡住，无法用鼠标返回图库的问题。 ([#284](https://github.com/Markhhyu/ClearRoll/pull/284))
 - 修复批量粘贴时切图可能改错照片的问题。同步编辑时，也会保留局部蒙版、混色器和调色查找表（LUT）的设置。 ([#234](https://github.com/Markhhyu/ClearRoll/pull/234), [#235](https://github.com/Markhhyu/ClearRoll/pull/235), [#238](https://github.com/Markhhyu/ClearRoll/pull/238))
 - 修复编辑当前照片时改写其他虚拟副本或快照的问题。下一张照片打不开时，当前照片和编辑记录会保留。 ([#237](https://github.com/Markhhyu/ClearRoll/pull/237), [#242](https://github.com/Markhhyu/ClearRoll/pull/242))
 
-##### 胶片风格与调色
+##### &emsp;胶片风格与调色
 
 - 修复从精选风格切回正片或负片后，仍带着上一种风格色调的问题。套用或离开精选风格时，会重置胶片、冲印、扫描和全局调色，包括手动调整。裁剪、蒙版、消除和 RAW 解码设置保留，普通胶片之间切换不受影响。 ([#294](https://github.com/Markhhyu/ClearRoll/pull/294))
 - 试胶片时会保留照片上已有的消除效果。导出和软打样前会检查能否按照片保存的成像版本处理。 ([#106](https://github.com/Markhhyu/ClearRoll/pull/106), [#131](https://github.com/Markhhyu/ClearRoll/pull/131), [#243](https://github.com/Markhhyu/ClearRoll/pull/243))
 - 修复跨成像版本套用预设时误改 LUT 的问题。选择中性相机配置时，也不会再意外改变 RAW 的颜色。 ([#241](https://github.com/Markhhyu/ClearRoll/pull/241), [#291](https://github.com/Markhhyu/ClearRoll/pull/291))
 
-##### 画幅、裁剪与画布
+##### &emsp;画幅、裁剪与画布
 
 - 修复输入自定义画幅尺寸时光标提前跳出的问题，并校正片边和日期背印的位置。 ([#95](https://github.com/Markhhyu/ClearRoll/pull/95), [#248](https://github.com/Markhhyu/ClearRoll/pull/248))
 - 显卡绘图中断后可以恢复画布。调整裁剪或快速拖动滑块时，减少辅助线与画面更新不同步的问题。 ([#96](https://github.com/Markhhyu/ClearRoll/pull/96), [#102](https://github.com/Markhhyu/ClearRoll/pull/102), [#276](https://github.com/Markhhyu/ClearRoll/pull/276))
 
-##### 显示器色彩与软打样
+##### &emsp;显示器色彩与软打样
 
 - 修复窗口移到另一台显示器后仍使用旧屏幕色彩配置的问题。导出时切换 sRGB 和 Display P3，软打样也会跟着更新。 ([#123](https://github.com/Markhhyu/ClearRoll/pull/123), [#232](https://github.com/Markhhyu/ClearRoll/pull/232), [#240](https://github.com/Markhhyu/ClearRoll/pull/240), [#290](https://github.com/Markhhyu/ClearRoll/pull/290))
 - 修复屏幕实际按 sRGB 显示却标成 P3、HDR 未生效却显示已开启，以及普通白色被误报为高光裁切的问题。重启后会保留关闭 HDR 的选择。 ([#222](https://github.com/Markhhyu/ClearRoll/pull/222), [#227](https://github.com/Markhhyu/ClearRoll/pull/227), [#236](https://github.com/Markhhyu/ClearRoll/pull/236), [#249](https://github.com/Markhhyu/ClearRoll/pull/249), [#259](https://github.com/Markhhyu/ClearRoll/pull/259))
 
-##### 批量导出与配方
+##### &emsp;批量导出与配方
 
 - 修复批量导出时同时显示「已处理 0 张」和「完成 100%」的问题。现在可以分别看到已经导出了几张，以及当前这张处理到了哪一步。 ([#295](https://github.com/Markhhyu/ClearRoll/pull/295))
 - 修复每次导出都多出一份重复配方的问题，并加快重新打开带有蒙版和消除记录的照片。 ([#285](https://github.com/Markhhyu/ClearRoll/pull/285))
 - 修复切换 8 位和 16 位输出时可能混用颜色转换数据的问题。中途停止大图渲染后，再次处理时会从正确的位置开始。 ([#279](https://github.com/Markhhyu/ClearRoll/pull/279), [#282](https://github.com/Markhhyu/ClearRoll/pull/282))
 
-##### 智能消除、缓存与内容包
+##### &emsp;智能消除、缓存与内容包
 
 - 智能消除超时后会停止对应的后台进程，避免它继续占用电脑资源。 ([#90](https://github.com/Markhhyu/ClearRoll/pull/90))
 - 旧版升级后也会执行预览缓存容量限制，修复部分旧缓存一直占用磁盘空间的问题。 ([#273](https://github.com/Markhhyu/ClearRoll/pull/273), [#278](https://github.com/Markhhyu/ClearRoll/pull/278))
@@ -303,33 +304,33 @@ ClearRoll 4.0 让你在同一张原片上试用不同的胶片和相纸，再挑
 
 #### 其他变更
 
-##### 平台支持与内置资源
+##### &emsp;平台支持与内置资源
 
 - 集中管理胶片名称、封面、内置翻译和运行库许可，减少不同界面或安装包之间的差异。 ([#169](https://github.com/Markhhyu/ClearRoll/pull/169), [#170](https://github.com/Markhhyu/ClearRoll/pull/170), [#174](https://github.com/Markhhyu/ClearRoll/pull/174))
 - 移除旧版 macOS 应用、Metal 渲染后端和旧 Qt 编辑器。当前桌面版继续使用 Vulkan 处理照片。 ([#172](https://github.com/Markhhyu/ClearRoll/pull/172), [#173](https://github.com/Markhhyu/ClearRoll/pull/173), [#289](https://github.com/Markhhyu/ClearRoll/pull/289))
 - Linux 原生渲染进程现在可以载入 ONNX 模型运行环境，在本机执行支持的 AI 任务。 ([#135](https://github.com/Markhhyu/ClearRoll/pull/135))
 
-##### 文档、自动化与打包
+##### &emsp;文档、自动化与打包
 
 - 更新中英文使用说明、开发计划和快捷键文档，校对撤销历史中的操作名称和自动化接口版本。 ([#99](https://github.com/Markhhyu/ClearRoll/pull/99), [#103](https://github.com/Markhhyu/ClearRoll/pull/103), [#110](https://github.com/Markhhyu/ClearRoll/pull/110))
 - 在对比两份 RAW 处理结果后恢复先前的解码设置，预览失败时清理临时图片。Linux 打包检查也会对比自动化工具生成的配方和画面。 ([#272](https://github.com/Markhhyu/ClearRoll/pull/272), [#274](https://github.com/Markhhyu/ClearRoll/pull/274), [#280](https://github.com/Markhhyu/ClearRoll/pull/280))
 - 增加代码质量检查，改进重启恢复、并发导出和大批量缩略图的自动化测试，测试结束后清理临时文件。 ([#88](https://github.com/Markhhyu/ClearRoll/pull/88), [#145](https://github.com/Markhhyu/ClearRoll/pull/145), [#179](https://github.com/Markhhyu/ClearRoll/pull/179), [#206](https://github.com/Markhhyu/ClearRoll/pull/206), [#277](https://github.com/Markhhyu/ClearRoll/pull/277))
 - 日常提交和合并只运行检查。需要集中测试时，可以手动选择平台生成安装包，正式版本按标签构建。 ([#287](https://github.com/Markhhyu/ClearRoll/pull/287))
 
-##### 编辑与渲染代码维护
+##### &emsp;编辑与渲染代码维护
 
 - 分开记录 RAW 解码、预览等环节的耗时，方便判断打开照片慢在哪一步，并统一各端使用的调节参数定义。 ([#107](https://github.com/Markhhyu/ClearRoll/pull/107), [#112](https://github.com/Markhhyu/ClearRoll/pull/112))
 - 将照片编辑、半画幅拼接、渲染通信和编辑记录保存拆开维护，让每项操作都可以单独测试。 ([#127](https://github.com/Markhhyu/ClearRoll/pull/127), [#130](https://github.com/Markhhyu/ClearRoll/pull/130), [#132](https://github.com/Markhhyu/ClearRoll/pull/132), [#181](https://github.com/Markhhyu/ClearRoll/pull/181), [#185](https://github.com/Markhhyu/ClearRoll/pull/185))
 - 将打开原片、处理蒙版和消除、导出照片的代码按操作分开，方便单独排查某一步失败的原因。 ([#182](https://github.com/Markhhyu/ClearRoll/pull/182), [#184](https://github.com/Markhhyu/ClearRoll/pull/184), [#186](https://github.com/Markhhyu/ClearRoll/pull/186), [#187](https://github.com/Markhhyu/ClearRoll/pull/187))
 - 开发调试时可自动找到本机编译的 Windows 渲染程序，修改着色器后可直接查看效果，无需每次重启。 ([#133](https://github.com/Markhhyu/ClearRoll/pull/133), [#177](https://github.com/Markhhyu/ClearRoll/pull/177))
 
-##### 画质与多屏验证
+##### &emsp;画质与多屏验证
 
 - 增加对照测试，检查网页预览和不同版本的 Vulkan 渲染程序应用相同调色参数时，画面是否一致。 ([#109](https://github.com/Markhhyu/ClearRoll/pull/109), [#113](https://github.com/Markhhyu/ClearRoll/pull/113), [#175](https://github.com/Markhhyu/ClearRoll/pull/175))
 - Windows 多屏测试会检查窗口移到另一块屏幕后再移回来，画面是否正确刷新，以及软打样和导出的 TIFF 是否保持一致。 ([#212](https://github.com/Markhhyu/ClearRoll/pull/212), [#245](https://github.com/Markhhyu/ClearRoll/pull/245))
 - 在 Linux 的两种桌面显示环境中，用相同色块对照画布颜色，检查广色域不可用时能否正确切回 sRGB。 ([#216](https://github.com/Markhhyu/ClearRoll/pull/216), [#258](https://github.com/Markhhyu/ClearRoll/pull/258))
 
-##### 实验研究 · Ultra HDR
+##### &emsp;实验研究 · Ultra HDR
 
 4.0 已支持 HDR 高光预览。以下 Ultra HDR 文件导出和负片反转仍处于实验阶段。
 
@@ -338,7 +339,7 @@ ClearRoll 4.0 让你在同一张原片上试用不同的胶片和相纸，再挑
 - 对照不同压缩质量，排查 HDR 高光边缘过亮的原因，并修复亮度数据超出范围后重试无效的问题。 ([#225](https://github.com/Markhhyu/ClearRoll/pull/225), [#228](https://github.com/Markhhyu/ClearRoll/pull/228), [#231](https://github.com/Markhhyu/ClearRoll/pull/231))
 - 在 Windows HDR 测试窗口测量亮部信号，检查照片里超过普通白色亮度的细节，以及红、绿、蓝三个通道能否分别还原。 ([#233](https://github.com/Markhhyu/ClearRoll/pull/233), [#239](https://github.com/Markhhyu/ClearRoll/pull/239), [#268](https://github.com/Markhhyu/ClearRoll/pull/268))
 
-##### 实验研究 · 负片翻拍与反转
+##### &emsp;实验研究 · 负片翻拍与反转
 
 - 研究翻拍负片时，不同曝光和位深会怎样影响反转后的颜色，用色卡分别测量灰阶与肤色的偏差。 ([#213](https://github.com/Markhhyu/ClearRoll/pull/213), [#214](https://github.com/Markhhyu/ClearRoll/pull/214), [#220](https://github.com/Markhhyu/ClearRoll/pull/220))
 - 对照遮光拍摄和均匀照明的参考图，检查底噪、四角亮度不均或取样位置偏移对翻拍负片的影响。 ([#217](https://github.com/Markhhyu/ClearRoll/pull/217), [#219](https://github.com/Markhhyu/ClearRoll/pull/219), [#223](https://github.com/Markhhyu/ClearRoll/pull/223), [#226](https://github.com/Markhhyu/ClearRoll/pull/226), [#229](https://github.com/Markhhyu/ClearRoll/pull/229))
@@ -353,43 +354,43 @@ With ClearRoll 4.0 you can try different films and papers on one original, then 
 
 #### New features
 
-##### Photo selection and versions
+##### &emsp;Photo selection and versions
 
 - Zoom in to check fine detail or pin a reference photo while comparing framing, expressions and sharpness across a series. ([#148](https://github.com/Markhhyu/ClearRoll/pull/148), [#149](https://github.com/Markhhyu/ClearRoll/pull/149))
 - Browse nested folders and filter the library by lens, ISO or the film stock applied to a photo. ([#147](https://github.com/Markhhyu/ClearRoll/pull/147), [#150](https://github.com/Markhhyu/ClearRoll/pull/150), [#151](https://github.com/Markhhyu/ClearRoll/pull/151))
 - Try several edits without copying the original file. Use virtual copies to work on each version independently and save a snapshot to return to later. ([#142](https://github.com/Markhhyu/ClearRoll/pull/142), [#143](https://github.com/Markhhyu/ClearRoll/pull/143))
 - Import and export XMP files to exchange photo metadata with other applications. ([#152](https://github.com/Markhhyu/ClearRoll/pull/152))
 
-##### Film, paper and printing
+##### &emsp;Film, paper and printing
 
 - Keep your film and settings fixed while comparing papers. Use an exposure test strip to compare brightness in the same part of the photo. ([#140](https://github.com/Markhhyu/ClearRoll/pull/140), [#141](https://github.com/Markhhyu/ClearRoll/pull/141))
 - Choose how each photo is processed while keeping the original look of older edits. The processing version travels with the recipe when you copy edits or use the CLI. ([#100](https://github.com/Markhhyu/ClearRoll/pull/100), [#111](https://github.com/Markhhyu/ClearRoll/pull/111), [#118](https://github.com/Markhhyu/ClearRoll/pull/118), [#119](https://github.com/Markhhyu/ClearRoll/pull/119), [#129](https://github.com/Markhhyu/ClearRoll/pull/129))
 - The new linear print workflow retains more tonal information for grading and uses the same print for previews and full-size output. ([#114](https://github.com/Markhhyu/ClearRoll/pull/114), [#115](https://github.com/Markhhyu/ClearRoll/pull/115), [#116](https://github.com/Markhhyu/ClearRoll/pull/116), [#117](https://github.com/Markhhyu/ClearRoll/pull/117))
 - Save instant print styling per photo so the same choices are there when you return. ([#139](https://github.com/Markhhyu/ClearRoll/pull/139))
 
-##### Camera corrections and grading
+##### &emsp;Camera corrections and grading
 
 - Use camera profiles calibrated for different lighting, read profiles embedded in DNG files and choose a lens manually for corrections such as vignetting. ([#255](https://github.com/Markhhyu/ClearRoll/pull/255), [#256](https://github.com/Markhhyu/ClearRoll/pull/256), [#257](https://github.com/Markhhyu/ClearRoll/pull/257), [#260](https://github.com/Markhhyu/ClearRoll/pull/260))
 - Shape contrast with a four-zone curve, adjust eight colour ranges independently, tint shadows, midtones and highlights separately, or sample a neutral grey to set white balance. ([#189](https://github.com/Markhhyu/ClearRoll/pull/189), [#196](https://github.com/Markhhyu/ClearRoll/pull/196), [#197](https://github.com/Markhhyu/ClearRoll/pull/197), [#203](https://github.com/Markhhyu/ClearRoll/pull/203))
 - Choose a 3D lookup table (LUT) to transform colours. ClearRoll remembers its exact version and uses it for preview, soft proofing and export. ([#207](https://github.com/Markhhyu/ClearRoll/pull/207), [#208](https://github.com/Markhhyu/ClearRoll/pull/208), [#209](https://github.com/Markhhyu/ClearRoll/pull/209), [#210](https://github.com/Markhhyu/ClearRoll/pull/210))
 
-##### Masks and retouching
+##### &emsp;Masks and retouching
 
 - Separate people or objects from the background with BiRefNet Lite. Install the recommended BiRefNet Lite model from Settings → Packs → Check signed repository. You can keep ISNet installed. Enabling either model turns the other one off. ([#91](https://github.com/Markhhyu/ClearRoll/pull/91), [#97](https://github.com/Markhhyu/ClearRoll/pull/97), [#300](https://github.com/Markhhyu/ClearRoll/pull/300))
 - Select part of a photo by brightness or colour, then narrow the selection with a gradient or brush. Press O to check the mask for missed areas. ([#144](https://github.com/Markhhyu/ClearRoll/pull/144), [#146](https://github.com/Markhhyu/ClearRoll/pull/146), [#156](https://github.com/Markhhyu/ClearRoll/pull/156), [#165](https://github.com/Markhhyu/ClearRoll/pull/165))
 - Rename or temporarily hide individual masks. Adjust clarity locally or use darkroom-style burning and dodging to darken or lighten selected areas. ([#157](https://github.com/Markhhyu/ClearRoll/pull/157), [#171](https://github.com/Markhhyu/ClearRoll/pull/171), [#254](https://github.com/Markhhyu/ClearRoll/pull/254))
 - Choose a source area when removing small distractions. Clone copies the texture directly, while Heal blends the repair into its surroundings. ([#204](https://github.com/Markhhyu/ClearRoll/pull/204), [#205](https://github.com/Markhhyu/ClearRoll/pull/205))
 
-##### Viewing and export
+##### &emsp;Viewing and export
 
 - Find common actions in the revised context menus. Dim the workspace and turn on clipping warnings to spot lost detail in highlights and shadows. ([#136](https://github.com/Markhhyu/ClearRoll/pull/136), [#138](https://github.com/Markhhyu/ClearRoll/pull/138))
 - Export to 16-bit PNG, WebP, AVIF, JPEG XL or linear OpenEXR. Choose 16-bit PNG to retain more tonal detail for further editing. ([#134](https://github.com/Markhhyu/ClearRoll/pull/134), [#192](https://github.com/Markhhyu/ClearRoll/pull/192), [#193](https://github.com/Markhhyu/ClearRoll/pull/193), [#194](https://github.com/Markhhyu/ClearRoll/pull/194), [#195](https://github.com/Markhhyu/ClearRoll/pull/195))
 
-##### App updates
+##### &emsp;App updates
 
 - Windows checks for new releases at launch. Turn this off in Settings → General. Choose Download now and keep editing, then decide whether to install after verification. ([#292](https://github.com/Markhhyu/ClearRoll/pull/292), [#293](https://github.com/Markhhyu/ClearRoll/pull/293))
 
-##### CLI and Agent tools
+##### &emsp;CLI and Agent tools
 
 - The bundled CLI and MCP server let other tools read photo information and existing edits without opening the editor. ([#126](https://github.com/Markhhyu/ClearRoll/pull/126), [#158](https://github.com/Markhhyu/ClearRoll/pull/158), [#159](https://github.com/Markhhyu/ClearRoll/pull/159), [#160](https://github.com/Markhhyu/ClearRoll/pull/160), [#168](https://github.com/Markhhyu/ClearRoll/pull/168))
 - Automation can list active films and papers. Changing unrelated settings leaves each photo’s pack versions intact. ([#154](https://github.com/Markhhyu/ClearRoll/pull/154), [#155](https://github.com/Markhhyu/ClearRoll/pull/155), [#271](https://github.com/Markhhyu/ClearRoll/pull/271))
@@ -400,64 +401,64 @@ With ClearRoll 4.0 you can try different films and papers on one original, then 
 
 #### Improvements
 
-##### Library and editing controls
+##### &emsp;Library and editing controls
 
 - Returning to the library reuses valid thumbnails and prepares only the ones that are missing or out of date. ([#153](https://github.com/Markhhyu/ClearRoll/pull/153), [#286](https://github.com/Markhhyu/ClearRoll/pull/286))
 - The RGB histogram stays above the controls and shows which colour channels are clipping. In Solo Mode, only the panel you are adjusting stays open. ([#92](https://github.com/Markhhyu/ClearRoll/pull/92), [#98](https://github.com/Markhhyu/ClearRoll/pull/98), [#105](https://github.com/Markhhyu/ClearRoll/pull/105), [#137](https://github.com/Markhhyu/ClearRoll/pull/137))
 - See consistent button, selection and keyboard focus colours. The editor keeps photo information and opening errors visible without repeating the filmstrip total. ([#178](https://github.com/Markhhyu/ClearRoll/pull/178), [#180](https://github.com/Markhhyu/ClearRoll/pull/180), [#183](https://github.com/Markhhyu/ClearRoll/pull/183), [#288](https://github.com/Markhhyu/ClearRoll/pull/288))
 
-##### Subject masks and object removal
+##### &emsp;Subject masks and object removal
 
 - Subject masks keep more people in group shots and pick up smaller subjects in the distance. Mask and removal brushes follow the pointer more closely. ([#86](https://github.com/Markhhyu/ClearRoll/pull/86), [#87](https://github.com/Markhhyu/ClearRoll/pull/87), [#89](https://github.com/Markhhyu/ClearRoll/pull/89), [#94](https://github.com/Markhhyu/ClearRoll/pull/94))
 - Reuse completed full-resolution removal results on the first export. ClearRoll recalculates when the source, decoding settings, model or strokes change, or when the cache is unavailable. ([#296](https://github.com/Markhhyu/ClearRoll/pull/296), [#299](https://github.com/Markhhyu/ClearRoll/pull/299))
 - Large smart removals on Windows are less likely to time out on the first photo or slow down on the second and subsequent photos. ([#176](https://github.com/Markhhyu/ClearRoll/pull/176), [#297](https://github.com/Markhhyu/ClearRoll/pull/297), [#298](https://github.com/Markhhyu/ClearRoll/pull/298))
 
-##### RAW image quality and HDR previews
+##### &emsp;RAW image quality and HDR previews
 
 - Recover more highlight detail and reduce coloured noise and purple fringing in high-contrast areas when using the new processing workflow for Bayer RAW photos. ([#198](https://github.com/Markhhyu/ClearRoll/pull/198), [#199](https://github.com/Markhhyu/ClearRoll/pull/199), [#200](https://github.com/Markhhyu/ClearRoll/pull/200), [#201](https://github.com/Markhhyu/ClearRoll/pull/201), [#202](https://github.com/Markhhyu/ClearRoll/pull/202))
 - On supported Windows displays, enable HDR highlight preview in the preview menu and check peak brightness. If HDR is inactive, the menu explains why. ([#244](https://github.com/Markhhyu/ClearRoll/pull/244), [#247](https://github.com/Markhhyu/ClearRoll/pull/247), [#252](https://github.com/Markhhyu/ClearRoll/pull/252), [#266](https://github.com/Markhhyu/ClearRoll/pull/266))
 
-##### Zoom and rendering performance
+##### &emsp;Zoom and rendering performance
 
 - See adjustments on the GPU while dragging sliders, with fewer copies of the full image between the editor and renderer. ([#101](https://github.com/Markhhyu/ClearRoll/pull/101), [#120](https://github.com/Markhhyu/ClearRoll/pull/120), [#121](https://github.com/Markhhyu/ClearRoll/pull/121), [#122](https://github.com/Markhhyu/ClearRoll/pull/122))
 - Reuse rendered images while zooming and panning. Better downsampling reduces jagged edges in fine textures when zoomed out. ([#124](https://github.com/Markhhyu/ClearRoll/pull/124), [#125](https://github.com/Markhhyu/ClearRoll/pull/125), [#190](https://github.com/Markhhyu/ClearRoll/pull/190), [#191](https://github.com/Markhhyu/ClearRoll/pull/191))
 - Use Vulkan 1.2 acceleration on supported GPUs while keeping Vulkan 1.0 available. The renderer saves prepared pipelines between sessions. ([#104](https://github.com/Markhhyu/ClearRoll/pull/104), [#108](https://github.com/Markhhyu/ClearRoll/pull/108))
 
-##### Diagnostics and privacy
+##### &emsp;Diagnostics and privacy
 
 - Find renderer errors in the application log. Diagnostic bundles now redact personal file paths more reliably, including folder names with spaces. ([#85](https://github.com/Markhhyu/ClearRoll/pull/85), [#93](https://github.com/Markhhyu/ClearRoll/pull/93), [#283](https://github.com/Markhhyu/ClearRoll/pull/283))
 
 #### Bug fixes
 
-##### Library and batch editing
+##### &emsp;Library and batch editing
 
 - Fixed the navigation bar covering the close button in Loupe, so you can return to the library with the mouse. ([#284](https://github.com/Markhhyu/ClearRoll/pull/284))
 - Fixed batch paste targeting the wrong photo if you switched images. Syncing edits now retains local masks, colour mixer settings and lookup tables (LUTs). ([#234](https://github.com/Markhhyu/ClearRoll/pull/234), [#235](https://github.com/Markhhyu/ClearRoll/pull/235), [#238](https://github.com/Markhhyu/ClearRoll/pull/238))
 - Fixed edits overwriting other virtual copies or snapshots. If the next photo fails to open, the current photo and edits stay in place. ([#237](https://github.com/Markhhyu/ClearRoll/pull/237), [#242](https://github.com/Markhhyu/ClearRoll/pull/242))
 
-##### Film styles and grading
+##### &emsp;Film styles and grading
 
 - Fixed colour changes that lingered after leaving a curated look. Applying or leaving one resets film, printing, scanning and global colour adjustments, including manual edits. Crop, masks, retouching and RAW decoding are preserved. Switching between regular films is unchanged. ([#294](https://github.com/Markhhyu/ClearRoll/pull/294))
 - Keep existing removals visible during film trials. Check support for the saved processing version before proofing or exporting. ([#106](https://github.com/Markhhyu/ClearRoll/pull/106), [#131](https://github.com/Markhhyu/ClearRoll/pull/131), [#243](https://github.com/Markhhyu/ClearRoll/pull/243))
 - Applying a preset from another processing version no longer changes the LUT unexpectedly. A neutral camera profile leaves RAW colours intact. ([#241](https://github.com/Markhhyu/ClearRoll/pull/241), [#291](https://github.com/Markhhyu/ClearRoll/pull/291))
 
-##### Framing, cropping and canvas
+##### &emsp;Framing, cropping and canvas
 
 - Keep the custom format field focused until you finish typing and correct the masks for film borders and date imprints. ([#95](https://github.com/Markhhyu/ClearRoll/pull/95), [#248](https://github.com/Markhhyu/ClearRoll/pull/248))
 - Restore the canvas after graphics interruptions and keep crop guides aligned with the current frame during rapid edits. ([#96](https://github.com/Markhhyu/ClearRoll/pull/96), [#102](https://github.com/Markhhyu/ClearRoll/pull/102), [#276](https://github.com/Markhhyu/ClearRoll/pull/276))
 
-##### Display color and soft proofing
+##### &emsp;Display color and soft proofing
 
 - Fixed the app keeping the previous monitor’s colour profile after moving a window. Export soft proofing also refreshes when switching between sRGB and Display P3. ([#123](https://github.com/Markhhyu/ClearRoll/pull/123), [#232](https://github.com/Markhhyu/ClearRoll/pull/232), [#240](https://github.com/Markhhyu/ClearRoll/pull/240), [#290](https://github.com/Markhhyu/ClearRoll/pull/290))
 - Correct misleading P3 and HDR status when the canvas falls back to a narrower range. Reference white no longer triggers false clipping warnings, and the SDR preference survives restarts. ([#222](https://github.com/Markhhyu/ClearRoll/pull/222), [#227](https://github.com/Markhhyu/ClearRoll/pull/227), [#236](https://github.com/Markhhyu/ClearRoll/pull/236), [#249](https://github.com/Markhhyu/ClearRoll/pull/249), [#259](https://github.com/Markhhyu/ClearRoll/pull/259))
 
-##### Batch export and recipes
+##### &emsp;Batch export and recipes
 
 - Fixed batch exports showing zero photos processed and 100% complete at the same time. The display now separates completed files from progress on the current photo. ([#295](https://github.com/Markhhyu/ClearRoll/pull/295))
 - Fixed duplicate recipes appearing after each export and sped up reopening photos with masks and retouching. ([#285](https://github.com/Markhhyu/ClearRoll/pull/285))
 - Keep colour conversion data separate for 8-bit and 16-bit output and restore the correct row position after interrupting a large render. ([#279](https://github.com/Markhhyu/ClearRoll/pull/279), [#282](https://github.com/Markhhyu/ClearRoll/pull/282))
 
-##### Object removal, cache and content packs
+##### &emsp;Object removal, cache and content packs
 
 - A timed-out smart removal now stops its background process so it can release system resources. ([#90](https://github.com/Markhhyu/ClearRoll/pull/90))
 - Apply preview cache limits after an upgrade and reclaim space that older entries could occupy indefinitely. ([#273](https://github.com/Markhhyu/ClearRoll/pull/273), [#278](https://github.com/Markhhyu/ClearRoll/pull/278))
@@ -465,33 +466,33 @@ With ClearRoll 4.0 you can try different films and papers on one original, then 
 
 #### Other changes
 
-##### Platform support and bundled resources
+##### &emsp;Platform support and bundled resources
 
 - Keep film names, covers, translations and runtime licenses in shared locations so screens and packages stay consistent. ([#169](https://github.com/Markhhyu/ClearRoll/pull/169), [#170](https://github.com/Markhhyu/ClearRoll/pull/170), [#174](https://github.com/Markhhyu/ClearRoll/pull/174))
 - Retire the old macOS application, Metal renderer and Qt editor. The current desktop app continues to process photos with Vulkan. ([#172](https://github.com/Markhhyu/ClearRoll/pull/172), [#173](https://github.com/Markhhyu/ClearRoll/pull/173), [#289](https://github.com/Markhhyu/ClearRoll/pull/289))
 - The Linux renderer can load ONNX Runtime to run supported AI tasks locally. ([#135](https://github.com/Markhhyu/ClearRoll/pull/135))
 
-##### Documentation, automation and packaging
+##### &emsp;Documentation, automation and packaging
 
 - Update bilingual guides, plans and shortcut references, and align undo history labels and automation protocol versions. ([#99](https://github.com/Markhhyu/ClearRoll/pull/99), [#103](https://github.com/Markhhyu/ClearRoll/pull/103), [#110](https://github.com/Markhhyu/ClearRoll/pull/110))
 - Restore decoding settings after RAW comparisons and clean temporary images after preview failures. Linux packaging now checks recipes and pixels produced by automation. ([#272](https://github.com/Markhhyu/ClearRoll/pull/272), [#274](https://github.com/Markhhyu/ClearRoll/pull/274), [#280](https://github.com/Markhhyu/ClearRoll/pull/280))
 - Add quality checks and improve tests for restart recovery, concurrent exports and large thumbnail batches. Clean up temporary files after testing. ([#88](https://github.com/Markhhyu/ClearRoll/pull/88), [#145](https://github.com/Markhhyu/ClearRoll/pull/145), [#179](https://github.com/Markhhyu/ClearRoll/pull/179), [#206](https://github.com/Markhhyu/ClearRoll/pull/206), [#277](https://github.com/Markhhyu/ClearRoll/pull/277))
 - Routine commits and merges run checks only. Maintainers can build selected test installers on demand and package releases by version tag. ([#287](https://github.com/Markhhyu/ClearRoll/pull/287))
 
-##### Editor and rendering maintenance
+##### &emsp;Editor and rendering maintenance
 
 - Measure RAW decoding and preview stages separately to identify slow parts of opening a photo. Share adjustment definitions across clients. ([#107](https://github.com/Markhhyu/ClearRoll/pull/107), [#112](https://github.com/Markhhyu/ClearRoll/pull/112))
 - Separate photo editing, half-frame composition, rendering communication and saving edits so each operation can be tested independently. ([#127](https://github.com/Markhhyu/ClearRoll/pull/127), [#130](https://github.com/Markhhyu/ClearRoll/pull/130), [#132](https://github.com/Markhhyu/ClearRoll/pull/132), [#181](https://github.com/Markhhyu/ClearRoll/pull/181), [#185](https://github.com/Markhhyu/ClearRoll/pull/185))
 - Separate opening and decoding photos, processing masks and removals, and exporting files so a failed operation can be investigated on its own. ([#182](https://github.com/Markhhyu/ClearRoll/pull/182), [#184](https://github.com/Markhhyu/ClearRoll/pull/184), [#186](https://github.com/Markhhyu/ClearRoll/pull/186), [#187](https://github.com/Markhhyu/ClearRoll/pull/187))
 - Debug builds can locate a local Windows renderer and reload shader changes without restarting the app. ([#133](https://github.com/Markhhyu/ClearRoll/pull/133), [#177](https://github.com/Markhhyu/ClearRoll/pull/177))
 
-##### Image quality and multi-display tests
+##### &emsp;Image quality and multi-display tests
 
 - Compare the web preview with multiple Vulkan versions to check whether the same grading controls produce matching results. ([#109](https://github.com/Markhhyu/ClearRoll/pull/109), [#113](https://github.com/Markhhyu/ClearRoll/pull/113), [#175](https://github.com/Markhhyu/ClearRoll/pull/175))
 - Windows tests move a window between displays and back, checking redraws, proofs and exported TIFF files. ([#212](https://github.com/Markhhyu/ClearRoll/pull/212), [#245](https://github.com/Markhhyu/ClearRoll/pull/245))
 - Compare canvas colours against the same swatches on X11 and Wayland and check the fallback to sRGB. ([#216](https://github.com/Markhhyu/ClearRoll/pull/216), [#258](https://github.com/Markhhyu/ClearRoll/pull/258))
 
-##### Research · Ultra HDR
+##### &emsp;Research · Ultra HDR
 
 HDR highlight preview is available in 4.0. Ultra HDR export and negative conversion remain experimental.
 
@@ -500,7 +501,7 @@ HDR highlight preview is available in 4.0. Ultra HDR export and negative convers
 - Compare compression settings to locate overly bright HDR edges and fix retries when gain values reach their limit. ([#225](https://github.com/Markhhyu/ClearRoll/pull/225), [#228](https://github.com/Markhhyu/ClearRoll/pull/228), [#231](https://github.com/Markhhyu/ClearRoll/pull/231))
 - Measure highlights above standard white in Windows HDR test windows and check reconstruction of the red, green and blue channels separately. ([#233](https://github.com/Markhhyu/ClearRoll/pull/233), [#239](https://github.com/Markhhyu/ClearRoll/pull/239), [#268](https://github.com/Markhhyu/ClearRoll/pull/268))
 
-##### Research · Negative capture and inversion
+##### &emsp;Research · Negative capture and inversion
 
 - Use colour charts to measure how exposure and bit depth affect grayscale and skin tones when converting photographed negatives. ([#213](https://github.com/Markhhyu/ClearRoll/pull/213), [#214](https://github.com/Markhhyu/ClearRoll/pull/214), [#220](https://github.com/Markhhyu/ClearRoll/pull/220))
 - Use dark and evenly lit reference frames to measure noise, uneven corners and sampling errors in negative captures. ([#217](https://github.com/Markhhyu/ClearRoll/pull/217), [#219](https://github.com/Markhhyu/ClearRoll/pull/219), [#223](https://github.com/Markhhyu/ClearRoll/pull/223), [#226](https://github.com/Markhhyu/ClearRoll/pull/226), [#229](https://github.com/Markhhyu/ClearRoll/pull/229))

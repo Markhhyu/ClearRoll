@@ -32,7 +32,8 @@ node scripts/check-versions.mjs                   # 校验一致性（CI 也会�
 - **GitHub 发布页标题**：`ClearRoll X.Y.Z`（**不是** `vX.Y.Z`）
 - **发布页正文要求**：
   - 以 [4.0.1](../RELEASES.md) 为例。先中文后英文，每种语言的三级标题下先写一小段摘要，直接说明本版最重要的变化。省略重复的语言导航。
-  - 四级标题依次用「新增功能 / New features」「体验优化 / Improvements」「问题修复 / Bug fixes」「其他变更 / Other changes」。没有对应内容的分类可以跳过。每类下再用五级标题标明功能大类，例如「选片和修图」「整理和发布作品」「文档与社区」。实验和测量归到其他变更，并明确实验状态。
+  - 四级标题依次用「新增功能 / New features」「体验优化 / Improvements」「问题修复 / Bug fixes」「其他变更 / Other changes」。没有对应内容的分类可以跳过。四级标题顶格。每类下再用五级标题标明功能大类，例如「选片和修图」「整理和发布作品」「文档与社区」。实验和测量归到其他变更，并明确实验状态。
+  - GitHub 默认将不同级别的标题左对齐。中英文五级标题都在 `##### ` 后加一个 `&emsp;`，让标题右移一个字宽。预览时核对变更类型、功能大类和列表正文逐级缩进。
   - 按用户能理解的操作、入口或效果写条目。相似改动合并，每条末尾关联全部相关 PR，多个链接用英文逗号分隔。每种语言独立覆盖上版以来的所有合入 PR，逐项核对两种语言的顺序和链接。大版本可另附[按功能分类的索引](releases/4.0.0.md)。
   - 编译器、DLL 和完整提交哈希等技术细节可写在英文正文后独立的 `### 技术说明` 中，或写入 PR 描述。
 
@@ -45,11 +46,11 @@ node scripts/check-versions.mjs                   # 校验一致性（CI 也会�
 
 #### 新增功能
 
-##### 选片和修图
+##### &emsp;选片和修图
 
 - 授权后，Agent 可以将相似照片分组，供你比较和挑选。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 
-##### 整理和发布作品
+##### &emsp;整理和发布作品
 
 - 创作项目可以关联拍摄计划、原片和成片，拍摄计划支持导入和导出 Markdown。 ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 
@@ -59,11 +60,11 @@ This release adds creative projects and selection suggestions in the library.
 
 #### New features
 
-##### Photo selection and editing
+##### &emsp;Photo selection and editing
 
 - Once authorized, an Agent can group similar photos for you to compare and select. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 
-##### Organizing and sharing photos
+##### &emsp;Organizing and sharing photos
 
 - Link shoot plans, originals and exports in a project. Import and export plans as Markdown. ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
 ```
