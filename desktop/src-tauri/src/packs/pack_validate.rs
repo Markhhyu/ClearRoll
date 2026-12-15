@@ -489,6 +489,7 @@ pub(super) fn validate_border(value: &Value) -> Result<(), String> {
 
 pub(super) fn validate_model_descriptor(value: &Value) -> Result<(), String> {
     let task = required_text(value, "task", "model descriptor")?;
+    if super::portrait::descriptor(value) { return Ok(()); }
     if !matches!(task, "subject-segmentation" | "inpaint-fast" | "inpaint-smart") {
         return Err("model descriptor 'task' must be 'subject-segmentation', 'inpaint-fast', or 'inpaint-smart'".into());
     }
@@ -608,6 +609,9 @@ pub(super) fn validate_payload_names(kind: &str, files: &[Value], license: Optio
         "watermark-template" => payload == ["files/watermark.json"],
         "lut" => payload.len() == 2 && payload.contains(&"files/lut.json")
             && payload.iter().any(|p| p.to_ascii_lowercase().ends_with(".cube")),
+        "model" if payload.contains(&"files/face_landmarker.task") => {
+            payload.len() == 3 && payload.contains(&"files/model.json") && payload.contains(&"files/yunet.onnx")
+        }
         "model" => {
             let weight_count = payload.iter().filter(|p| is_model_weight_path(p)).count();
             payload.contains(&"files/model.json")

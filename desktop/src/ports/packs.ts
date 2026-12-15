@@ -99,6 +99,8 @@ export type PackInstallCancel = 'accepted' | 'too_late' | 'not_found';
 export const PACK_INSTALL_CANCELLED = 'pack_install_cancelled';
 
 export interface PackPort {
+  /** No caller-provided paths. The desktop verifies both model weights against its pins. */
+  portrait?(part: 'active' | 'detector' | 'landmarker'): Promise<ArrayBuffer>;
   install(path: string, options?: PackInstallOptions): Promise<PackInstallResult>;
   cancelInstall?(operationId: string): Promise<PackInstallCancel>;
   list(): Promise<{ root: string; packs: InstalledPack[] }>;

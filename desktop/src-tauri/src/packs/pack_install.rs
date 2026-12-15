@@ -396,6 +396,7 @@ fn install_archive_reader<R: Read + Seek>(
         let model_json = model_json_bytes.as_deref()
             .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
             .ok_or_else(|| "missing files/model.json".to_string())?;
+        super::portrait::validate(&id, files, license, &model_json)?;
         let expected_rel = format!("files/{}", text(&model_json, "file").unwrap_or_default());
         if !staging.join(&expected_rel).is_file() {
             return Err(format!("files/model.json references missing file '{expected_rel}'"));

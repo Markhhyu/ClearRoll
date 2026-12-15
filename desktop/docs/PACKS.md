@@ -286,7 +286,23 @@ host uses a bundled font; this path does not accept font files or paths.
 
 ### 3.6 `model`
 
-**Payload.** `files/model.json` plus exactly one model weight file (`.onnx` for
+**Portrait lighting (4.0.1 and newer).** The optional
+`app.clearroll.model.portrait` 1.0.0 pack contains only `files/model.json`
+(task `portrait`, backend `web`), `files/yunet.onnx`, `files/face_landmarker.task`
+and `files/LICENSE.txt`. Install it in Settings → Content Packs, or import
+the release ZIP locally. Both weights are pinned and used together. Their
+JavaScript and WebAssembly runtimes ship with the app. Disabling the pack
+blocks the next automatic detection even if the session is still warm.
+Manual lighting works without the pack. No C++ host model is selected.
+
+Use the four pinned input files in [build-portrait-pack.py](../scripts/build-portrait-pack.py)
+and run `python desktop/scripts/build-portrait-pack.py WEIGHTS OUTPUT`.
+The script runs offline and generates a reproducible ZIP and SHA-256 file.
+[YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+and [Face Landmarker](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)
+are distributed unchanged with MIT and Apache-2.0 notices respectively.
+
+**Host model payload.** `files/model.json` plus exactly one model weight file (`.onnx` for
 `backend: "onnx"`, or `.gguf` / `.safetensors` for `backend: "sd-worker"`),
 with optional companion runtime DLLs or worker binary for `sd-worker` packs.
 `model.json` specifies `task` (`subject-segmentation`, `inpaint-fast`, or

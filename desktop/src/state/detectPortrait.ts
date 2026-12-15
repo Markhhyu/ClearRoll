@@ -1,3 +1,4 @@
+import { portraitWeights } from './portraitWeights';
 import type { DisplayImage } from '@shared/displayImage';
 import { faceRegion } from '@shared/faceRegion';
 import { locateFaces } from './locateFaces';
@@ -6,13 +7,11 @@ import { t } from '../i18n';
 async function loadDetector() {
   const { FaceLandmarker } = await import('@mediapipe/tasks-vision');
   const root = new URL('/assets/portrait/', window.location.href).href;
-  const response = await fetch(root + 'face_landmarker.task');
-  if (!response.ok) throw new Error(t('portrait.model'));
   return FaceLandmarker.createFromOptions({
     wasmLoaderPath: root + 'vision_wasm_internal.js',
     wasmBinaryPath: root + 'vision_wasm_internal.wasm',
   }, {
-    baseOptions: { modelAssetBuffer: new Uint8Array(await response.arrayBuffer()), delegate: 'CPU' },
+    baseOptions: { modelAssetBuffer: await portraitWeights('landmarker'), delegate: 'CPU' },
     runningMode: 'IMAGE', numFaces: 3, minFaceDetectionConfidence: .6, minFacePresenceConfidence: .65,
   });
 }
@@ -20,6 +19,7 @@ async function loadDetector() {
 let detector: ReturnType<typeof loadDetector> | undefined;
 export async function detectPortrait(print: DisplayImage) {
   const { width, height, data } = print;
+  await portraitWeights('active');
   const hits = await locateFaces(print);
   if (hits.length > 1) throw new Error(t('portrait.multiple'));
   const hit = hits[0];
@@ -39,7 +39,7 @@ export async function detectPortrait(print: DisplayImage) {
     faces = model.detect(ctx.getImageData(0, 0, size, size)).faceLandmarks;
   } catch (e) {
     detector = undefined;
-    throw new Error(t('portrait.model') + ' ' + String(e), { cause: e });
+    throw new Error(t('portrait.model'), { cause: e });
   }
   if (faces.length !== 1) throw new Error(t(faces.length ? 'portrait.multiple' : 'portrait.missing'));
   const points = faces[0]!.map(p => ({ x: (x + p.x * size) / width, y: (y + p.y * size) / height }));

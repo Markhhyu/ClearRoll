@@ -1116,3 +1116,41 @@ fn orphan_lock_staging_and_index_tmp_recover_automatically_and_missing_cli_is_re
     let bad_zip = model_zip("app.clearroll.model.missingcli", "model.gguf", &payload, missing_cli);
     assert!(install_archive(&root, &bad_zip, "x", &HashSet::new()).unwrap_err().contains("missing cli"));
 }
+
+#[test]
+fn portrait_only_accepts_the_pinned_pair_and_never_routes_to_the_host() {
+    use super::portrait::{ID, read};
+    let root = temp_root("portrait");
+    let desc = br#"{"task":"portrait","file":"yunet.onnx","landmarker":"face_landmarker.task","backend":"web"}"#;
+    let fake = &[0x42; 2048];
+    for id in [ID, "org.example.other"] {
+        for files in [
+            vec![("files/model.json", desc.as_slice()), ("files/yunet.onnx", fake.as_slice())],
+            vec![("files/model.json", desc.as_slice()), ("files/yunet.onnx", fake), ("files/face_landmarker.task", fake)],
+        ] {
+            assert!(install_archive(&root, &model_zip_with_files(id, &files), "x", &HashSet::new()).is_err());
+        }
+    }
+    assert!(read(&root, "active").is_err());
+    assert!(active_ai_models(&root).is_empty());
+}
+
+#[test]
+#[ignore = "requires the release portrait ZIP in CLEARROLL_TEST_PORTRAIT_ZIP"]
+fn portrait_release_archive_roundtrip() {
+    use super::portrait::{ID, read};
+    let root = temp_root("portrait-zip");
+    let zip = fs::read(std::env::var_os("CLEARROLL_TEST_PORTRAIT_ZIP").unwrap()).unwrap();
+    install_archive(&root, &zip, "portrait.zip", &HashSet::new()).unwrap();
+    assert!(read(&root, "active").is_ok());
+    assert_eq!(read(&root, "detector").unwrap().len(), 232589);
+    assert_eq!(read(&root, "landmarker").unwrap().len(), 3758596);
+    assert!(read(&root, "../model.json").is_err());
+    assert!(active_ai_models(&root).is_empty());
+    set_active(&root, ID, None).unwrap();
+    assert!(read(&root, "active").is_err());
+    assert!(read(&root, "landmarker").is_err());
+    set_active(&root, ID, Some("1.0.0")).unwrap();
+    fs::write(root.join(ID).join("1.0.0/files/yunet.onnx"), vec![0u8; 232589]).unwrap();
+    assert!(read(&root, "detector").is_err());
+}

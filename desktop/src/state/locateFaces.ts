@@ -1,5 +1,6 @@
 // Decode the three YuNet heads as in OpenCV FaceDetectorYN. The model
 // consumes unscaled planar BGR. Keep aspect ratio and pad the short side.
+import { portraitWeights } from './portraitWeights';
 import type { DisplayImage } from '@shared/displayImage';
 type Box = { x: number; y: number; w: number; h: number; score: number };
 const size = 640;
@@ -9,9 +10,7 @@ async function load() {
   const base = new URL('/assets/portrait/', window.location.href).href;
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.wasmPaths = { wasm: base + 'ort-wasm-simd-threaded.wasm', mjs: base + 'ort-loader.js' };
-  const data = await fetch(base + 'yunet.onnx');
-  if (!data.ok) throw new Error('YuNet unavailable');
-  const session = await ort.InferenceSession.create(new Uint8Array(await data.arrayBuffer()), { executionProviders: ['wasm'] });
+  const session = await ort.InferenceSession.create(await portraitWeights('detector'), { executionProviders: ['wasm'] });
   return { ort, session };
 }
 let runtime: ReturnType<typeof load> | undefined;

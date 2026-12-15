@@ -190,7 +190,9 @@ scales the local sliders directly. PV2 uses opacity and luminance ranges.
 ### Automatic face lighting
 
 The build copies only the local inference runtimes. Automatic detection
-requires the separate YuNet and Face Landmarker weights. The desktop runs the
+requires the optional YuNet + MediaPipe Face Landmarker pack. In Settings →
+Content Packs, check for available packs and install it once. Re-enable it
+there if disabled. Manual placement needs no pack. The desktop runs the
 [OpenCV YuNet detector](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
 (MIT, included notice) with ONNX Runtime Web, then checks one cropped face
 using [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker).

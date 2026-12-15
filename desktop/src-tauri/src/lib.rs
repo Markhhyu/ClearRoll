@@ -794,6 +794,7 @@ pub fn run() {
             packs::pack_install_tracked,
             packs::pack_cancel_install,
             packs::pack_list,
+            packs::portrait::pack_portrait,
             pack_repository::pack_repository_list,
             pack_repository::pack_repository_install,
             pack_repository::pack_repository_install_tracked,

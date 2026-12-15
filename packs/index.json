@@ -30,6 +30,20 @@
       "url": "/Markhhyu/ClearRoll/releases/download/v4.0.0/ClearRoll-model-birefnet-lite-fp16-1.0.1-win-x64.zip"
     },
     {
+      "id": "app.clearroll.model.portrait",
+      "name": "YuNet + MediaPipe Face Landmarker",
+      "version": "1.0.0",
+      "kind": "model",
+      "app": ">=4.0.1 <5",
+      "license": "LicenseRef-YuNet-MIT-MediaPipe-Apache-2.0",
+      "author": "ClearRoll contributors",
+      "provenance": "community",
+      "status": "active",
+      "sha256": "f09f52743d13ec99e2603e80b2700bf73bcacaeac4d3dfc5aa8f1d405cca7d67",
+      "size": 4005952,
+      "url": "https://github.com/Markhhyu/ClearRoll/releases/download/v4.0.1/ClearRoll-model-portrait-1.0.0.zip"
+    },
+    {
       "id": "app.clearroll.model.sd15-inpaint-q8",
       "name": "Smart Object Removal (SD 1.5 Inpaint Q8)",
       "version": "1.0.0",
