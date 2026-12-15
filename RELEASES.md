@@ -93,47 +93,59 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ### 中文
 
-拍完一组照片，可以在同一个创作项目里找到拍摄计划、原片、调色版本和成片。选片时能看全画面，修人像时可以先预览补光，发完图还能记下每张照片发过哪些平台。
+ClearRoll 4.0.1 新增创作项目、发布草稿和人像配光。图库支持用 Ctrl + 滚轮缩放缩略图，横图和竖图都能看全构图。
 
-**选片和修图**
+<h4 id="v401-0-0">新增功能</h4>
 
-- 图库缩略图按原片比例显示，竖图也能看到完整构图。按住 Ctrl 滚动鼠标滚轮，就能放大看表情、缩小看整组。 ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
-- 启用 Agent 访问后，可以让 Agent 查看当前打开的图库，按相似照片分组、给出选片建议。确认后再写入旗标或星级，也可以撤销。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
-- 可以参考样片试调颜色，也可以手动定位人脸、调整补光范围和强度。批量补光时能逐张对比前后效果，只应用选中的照片。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
-- 使用「自动找脸配光」前，打开「设置 → 内容包 → 查看可用内容包」，安装 **YuNet + MediaPipe Face Landmarker**（约 4 MB）。安装后可离线使用，照片留在本机。手动配光无需下载。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309), [#310](https://github.com/Markhhyu/ClearRoll/pull/310))
+- 新增「创作项目」，把拍摄计划、原片、调色版本和导出成片关联起来。拍摄计划支持用 Markdown 导入和导出。 ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- 新增样片管理，可按标签或项目查找参考图，让 Agent 参照样片调色并预览效果。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- 新增 Agent 选片功能。授权后，Agent 可在当前图库中对相似照片分组、提出选片建议。确认后可批量设置旗标和星级，也能撤销。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- 新增人像配光，支持手动定位人脸或自动检测。批量处理时可逐张对比补光前后的效果，只应用到选中的照片。 ([#309](https://github.com/Markhhyu/ClearRoll/pull/309), [#310](https://github.com/Markhhyu/ClearRoll/pull/310))
+- 新增「发布草稿」，支持为小红书、抖音、微信公众号、Instagram 和知乎分别排图、选封面、写文案，并提供话题和配乐建议。草稿保存在本机，不会自动发布。 ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
+- 新增成片发布记录，可按平台查看哪些照片已发布、哪些还没发。Agent 也能通过 CLI 和 MCP 管理项目、准备草稿和记录发布状态。 ([#307](https://github.com/Markhhyu/ClearRoll/pull/307))
 
-**整理和发布作品**
+<h4 id="v401-0-1">体验优化</h4>
 
-- 把拍摄计划、原片、调色版本和导出成片关联到同一个项目。样片可以打标签、按项目查找，策划可以用 Markdown 导入和导出。 ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
-- 为小红书、抖音、微信公众号、Instagram 和知乎分别准备本地草稿，安排图片顺序、写文案、整理话题和配乐建议。草稿不会自动发布。 ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
-- 每张成片可以分别记录已发布的平台，方便找出还没发的图。Agent 也能通过 CLI 或 MCP 查询项目、准备草稿和记录发布状态。 ([#307](https://github.com/Markhhyu/ClearRoll/pull/307))
+- 图库支持按住 **Ctrl** 滚动鼠标滚轮调整缩略图大小。缩放时选中的照片保持可见，重新打开后沿用上次的缩略图大小。 ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
+- 人脸检测模型可按需下载。在「设置 → 内容包 → 查看可用内容包」安装 **YuNet + MediaPipe Face Landmarker**（约 4 MB）后，即可离线使用「自动找脸配光」。手动配光无需下载。 ([#310](https://github.com/Markhhyu/ClearRoll/pull/310))
 
-**文档与社区**
+<h4 id="v401-0-2">问题修复</h4>
 
-- 中英文首页精简了上手步骤，加入 Kodak Vision3 50D 的两种冲印示例、微信群和抖音入口，并移除了上版说明里重复的语言导航。 ([#301](https://github.com/Markhhyu/ClearRoll/pull/301), [#302](https://github.com/Markhhyu/ClearRoll/pull/302), [#303](https://github.com/Markhhyu/ClearRoll/pull/303))
-- 更新协作手册，说明多个会话如何独立开发、何时运行测试和集中打包。 ([#304](https://github.com/Markhhyu/ClearRoll/pull/304))
+- 修复图库缩略图裁掉画面边缘的问题，横图和竖图均按原片比例完整显示。 ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
+- 修复 Windows 上发布草稿中的成片预览可能显示为空白的问题。 ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
+
+<h4 id="v401-0-3">其他变更</h4>
+
+- 精简中英文首页，加入 Kodak Vision3 50D 的两种冲印效果示例，更新微信群二维码并添加抖音码。移除 4.0.0 发布说明中重复的语言导航。 ([#301](https://github.com/Markhhyu/ClearRoll/pull/301), [#302](https://github.com/Markhhyu/ClearRoll/pull/302), [#303](https://github.com/Markhhyu/ClearRoll/pull/303))
+- 更新协作手册，明确多会话并行开发、分支清理、测试和集中打包规则。 ([#304](https://github.com/Markhhyu/ClearRoll/pull/304))
 
 ### English
 
-Keep the shoot plan, originals, grades and finished exports together. Review full compositions, preview portrait lighting and see where each finished photo has already been shared.
+ClearRoll 4.0.1 adds creative projects, post drafts and portrait lighting. Library thumbnails now show the full frame in both orientations. Hold Ctrl and scroll to resize them.
 
-**Review and edit**
+<h4 id="v401-1-0">New features</h4>
 
-- Library thumbnails show the entire frame, including vertical compositions. Hold Ctrl and scroll to inspect expressions or see more photos at once. ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
-- Enable Agent access to review the open library, group similar shots and suggest picks. Confirm flags or ratings before applying them and undo the last change if needed. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
-- Try a grade from a reference image or position portrait lighting by hand. Compare before and after crops for a batch and apply lighting only to the photos you choose. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
-- For automatic portrait lighting, open Settings → Content Packs, check for available packs and install **YuNet + MediaPipe Face Landmarker** (about 4 MB). Detection runs offline on your computer. Manual lighting needs no download. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309), [#310](https://github.com/Markhhyu/ClearRoll/pull/310))
+- Link a shoot plan, originals, grades and finished exports in a creative project. Import and export plans as Markdown. ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- Organize reference photos by tag or project. Ask an Agent to match a reference and preview the grade. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- Give an Agent access to the open library to group similar shots and suggest picks. Review the suggestions, apply flags and ratings in bulk, or undo the last change. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309))
+- Position portrait lighting manually or detect a face automatically. Compare before and after previews for each photo in a batch and apply lighting only to selected shots. ([#309](https://github.com/Markhhyu/ClearRoll/pull/309), [#310](https://github.com/Markhhyu/ClearRoll/pull/310))
+- Prepare separate drafts for Xiaohongshu, Douyin, WeChat Official Accounts, Instagram and Zhihu. Arrange photos, choose covers, write captions and get topic and music suggestions. Drafts stay local until you post them yourself. ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
+- Track which exports you’ve published on each platform and which are still waiting. Agents can also manage projects, prepare drafts and record publication status through the CLI and MCP. ([#307](https://github.com/Markhhyu/ClearRoll/pull/307))
 
-**Organize and share**
+<h4 id="v401-1-1">Improvements</h4>
 
-- Link shoot plans, originals, grades and exports in a project. Tag references, find them by project and exchange plans as Markdown. ([#305](https://github.com/Markhhyu/ClearRoll/pull/305), [#309](https://github.com/Markhhyu/ClearRoll/pull/309))
-- Prepare separate local drafts for Xiaohongshu, Douyin, WeChat Official Accounts, Instagram and Zhihu. Arrange photos, captions, topics and music ideas without posting automatically. ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
-- Record where each export has been published and find photos still waiting to be shared. Agents can also query projects, prepare drafts and record publication status through the CLI or MCP. ([#307](https://github.com/Markhhyu/ClearRoll/pull/307))
+- Hold **Ctrl** and scroll to resize library thumbnails. The selected photo stays in view as you zoom. ClearRoll remembers the thumbnail size the next time you open the library. ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
+- Download face detection models on demand. In Settings → Content Packs, check for available packs and install **YuNet + MediaPipe Face Landmarker** (about 4 MB) for offline automatic portrait lighting. Manual lighting needs no download. ([#310](https://github.com/Markhhyu/ClearRoll/pull/310))
 
-**Documentation and community**
+<h4 id="v401-1-2">Bug fixes</h4>
 
-- Both homepages now include a shorter introduction, two print examples using Kodak Vision3 50D and WeChat and Douyin links. Removed duplicate language navigation from the previous release notes. ([#301](https://github.com/Markhhyu/ClearRoll/pull/301), [#302](https://github.com/Markhhyu/ClearRoll/pull/302), [#303](https://github.com/Markhhyu/ClearRoll/pull/303))
-- The contributor guide explains how to keep parallel work separate, choose relevant tests and build installers in batches. ([#304](https://github.com/Markhhyu/ClearRoll/pull/304))
+- Fixed library thumbnails cropping the edges of photos. Landscape and portrait shots now fit the frame at their original aspect ratio. ([#308](https://github.com/Markhhyu/ClearRoll/pull/308))
+- Fixed an issue on Windows where previews of exported photos could appear blank in post drafts. ([#306](https://github.com/Markhhyu/ClearRoll/pull/306))
+
+<h4 id="v401-1-3">Other changes</h4>
+
+- Simplified both READMEs, added two Kodak Vision3 50D print examples, refreshed the WeChat group QR code and added a Douyin code. Removed duplicate language links from the 4.0.0 release notes. ([#301](https://github.com/Markhhyu/ClearRoll/pull/301), [#302](https://github.com/Markhhyu/ClearRoll/pull/302), [#303](https://github.com/Markhhyu/ClearRoll/pull/303))
+- Updated the contributor guide to cover parallel work, branch cleanup, testing and when to build installers. ([#304](https://github.com/Markhhyu/ClearRoll/pull/304))
 
 ### v4.0.0 — 主体蒙版、线性冲印与批量导出 / Subject masks, linear printing and batch export
 
