@@ -33,6 +33,7 @@ check "export prep" "desktop/src/export/recipePrep.ts" $'frontend=true\nsafety_n
 check "agent docs" "desktop/agent/README.md" $'frontend=false\nsafety_net=false'
 check "package script" "desktop/scripts/package.mjs" $'frontend=true\nsafety_net=true'
 check "package json" "desktop/package.json" $'frontend=true\nsafety_net=true'
+check "Node toolchain" ".node-version" $'frontend=true\nsafety_net=true'
 check "workflow" ".github/workflows/desktop.yml" $'frontend=true\nsafety_net=true'
 check "hello script" ".github/scripts/host_hello.py" $'frontend=true\nsafety_net=true'
 check "shipped licence markdown" "license/third-party/openexr-3.5.5-LICENSE.md" $'frontend=false\nsafety_net=true'

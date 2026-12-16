@@ -156,7 +156,7 @@ if one imports a DLL that is neither a system DLL nor a file in the payload.
 
 ### Packaging the desktop installer
 
-The app ships a native Rust CLI. Node 24.23.0 runs the build tools. Stage the host, smart worker, resources and licences from the same commit in `build/host-win-x64`. See the [installer guide](../desktop/docs/WINDOWS-INSTALLER.md) for toolchains and the [release runbook](../docs/RELEASE-RUNBOOK.md) for verification.
+The app ships a native Rust CLI. Use the [pinned Node.js version](../.node-version) for the build tools. Stage the host, smart worker, resources and licences from the same commit in `build/host-win-x64`. See the [installer guide](../desktop/docs/WINDOWS-INSTALLER.md) for toolchains and the [release runbook](../docs/RELEASE-RUNBOOK.md) for verification.
 
 ```powershell
 Set-Location desktop

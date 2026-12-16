@@ -171,7 +171,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
@@ -453,7 +453,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0          # matches the bundled runtime and Node type stripping (>= 22.18)
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
@@ -546,7 +546,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
@@ -608,7 +608,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
@@ -644,7 +644,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
@@ -775,7 +775,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version-file: .node-version
 
       - uses: actions/download-artifact@v8
         with:
