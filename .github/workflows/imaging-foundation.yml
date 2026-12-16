@@ -1,0 +1,72 @@
+name: Imaging research desktop
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'desktop/src-tauri/**'
+      - 'desktop/package*.json'
+      - '.node-version'
+      - '.github/workflows/imaging-foundation.yml'
+      - '.github/scripts/research-window-state.py'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Research desktop (${{ matrix.os }}, Rust ${{ matrix.rust }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        rust: ['1.94.0', '1.100.1']
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    env:
+      RUST_VERSION: ${{ matrix.rust }}
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Install Tauri build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
+            librsvg2-dev libayatana-appindicator3-dev libxdo-dev libssl-dev patchelf file build-essential \
+            xvfb xauth dbus-daemon openbox wmctrl
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Prepare compiler and actual web assets
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --no-self-update
+          rustc "+$RUST_VERSION" -Vv
+          npm ci --no-audit --no-fund
+          npm run build:web
+          node scripts/gen-native-agent-contract.mjs --check
+          npm run build:agent
+      - name: Check the locked desktop crate
+        working-directory: desktop/src-tauri
+        run: |
+          cargo "+$RUST_VERSION" clippy --locked --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf
+          cargo "+$RUST_VERSION" test --locked
+      - name: Exercise the window state plugin on X11
+        if: runner.os == 'Linux' && matrix.rust == '1.100.1'
+        run: |
+          cargo "+$RUST_VERSION" build --locked --manifest-path src-tauri/Cargo.toml --bin clearroll --features tauri/custom-protocol
+          timeout 120s xvfb-run -a -s '-screen 0 1920x1200x24' dbus-run-session -- \
+            python3 ../.github/scripts/research-window-state.py src-tauri/target/debug/clearroll

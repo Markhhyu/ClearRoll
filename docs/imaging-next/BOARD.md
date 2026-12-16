@@ -67,12 +67,12 @@
 
 ### 技术栈现代化 · 独立研究线（2026-12-16）
 
-分支 `research/toolchain-next` 从 [7c93b26](https://github.com/Markhhyu/ClearRoll/commit/7c93b26a2ba3a29715628aa6022a7441174cecae) 开始，目标为 `research/imaging-next`。范围、复跑命令和停止条件见[技术栈计划](TOOLCHAIN.md)。阶段编号独立于成像工作包与实验轮次。
+阶段 1 分支 `research/toolchain-next` 从 [7c93b26](https://github.com/Markhhyu/ClearRoll/commit/7c93b26a2ba3a29715628aa6022a7441174cecae) 开始，目标为 `research/imaging-next`。范围、复跑命令和停止条件见[技术栈计划](TOOLCHAIN.md)。阶段编号独立于成像工作包与实验轮次。
 
 | 阶段 | 状态 | 交付及下一步 |
 | --- | --- | --- |
-| 1 · 研究环境 | 本地验证通过，待独立复核 | Codex 负责 `engine/tools/imaging_next/toolchain/`、研究文档及单独的研究测试工作流。默认用 Python 3.15，保留 3.13 对照和 3.14 兼容测试。用 CPU 核对锁文件、原 161 项清单及 B0/B1 历史证据，输出留在任务临时目录 |
-| 2 · 基础依赖 | 待评估 | 分开核实 Rust 最低版本、Tauri 补丁、Vulkan 头文件和数据库兼容性 |
+| 1 · 研究环境 | [#321](https://github.com/Markhhyu/ClearRoll/pull/321) 已合入研究线，7 项检查通过 | Codex 负责 `engine/tools/imaging_next/toolchain/`、研究文档及单独的研究测试工作流。默认用 Python 3.15，保留 3.13 对照和 3.14 兼容测试。用 CPU 核对锁文件、原 161 项清单及 B0/B1 历史证据，输出留在任务临时目录 |
+| 2 · 基础依赖 | Windows 本地验证通过，待跨平台复核 | `research/toolchain-foundation` 从 `014f14c` 开始。Rust 最低版本 1.94，稳定版对照 1.100.1。更新 Tauri、窗口插件、Tokio、Chrono 和 Serde。Vulkan 头文件仅试编译，数据库单独验证 |
 | 3 · 编译与诊断 | 待评估 | TypeScript 7 保留旧 API 对照，C++23 与 Clang 单独验证，量化追踪工具开销 |
 | 4 · GPU | 待评估 | Vulkan 1.3/1.4 单列能力试验，保留 1.0/1.2、float32 与真实设备复跑 |
 | 5 · 推理 | 待评估 | Windows ML 与 Web 推理分开研究，先核准离线加载、执行器和回退验证范围 |
@@ -82,6 +82,8 @@
 **跨平台复核。** [#321](https://github.com/Markhhyu/ClearRoll/pull/321) 首轮 Ubuntu 三组通过，Windows 三组在合成目录写入测试的 `lf`、`mixed`、`digit` 子用例失败。使用大小写不同的临时目录路径可复现。研究运行器改用解析后的目录，并验证退出后恢复环境。整合 `dd6cd0f` 后用相同复现条件重测，原断言保持不变。
 
 本地未重新编译或采集 GPU、实拍证据。B0 格式与历史清单、B1 数组、B2 四项失败、B3 用途和 B4 测量边界保留。B5 仍缺独立设备和分路线复核。
+
+**阶段 2 本地记录。** Windows MSVC 在原锁、仅更新 Tauri 相关包、追加基础库补丁三种环境各通过 170 项，3 项忽略。Clippy 规定的三类检查通过，仍有提示。原 B0 宿主与合成样本的 35 个 CLI/MCP 工具对照三次输出一致。前端首次缺宿主跳过两项，补齐后 1375 项全部通过。Python 3.15.3 通过 179 项，复核两套历史回执及数组。未重跑引擎 CTest 或独立设备验收。详见[阶段 2 记录](TOOLCHAIN.md#阶段-2-桌面基础依赖)。
 
 ### B5 · 跨设备取样预检（2026-12-16）
 
