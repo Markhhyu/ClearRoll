@@ -22,7 +22,7 @@
 | **CMake** | 可能为 4.x（如 WinLibs 4.4.4） | 使用 runner 预装 CMake（含 4.x，根与子目录已声明 `VERSION ...3.31` 策略范围） |
 | **引擎与宿主** | MinGW Makefiles + GCC（带静态 `libgomp.a` 与 `-DSPEKTRALAB_STATIC_RUNTIME=ON`），同时编宿主 | MSVC 作业用 Ninja + MSVC 且 `-DSPEKTRALAB_BUILD_HOST=OFF`；安装包里的 `clearroll-host.exe` 由 Linux MinGW-w64 posix 交叉编译（`engine-windows-cross`） |
 | **Rust 工具链** | 可能默认 `stable-x86_64-pc-windows-gnu` | `desktop-windows-msvc` 显式 `--target x86_64-pc-windows-msvc`；`package-windows` 默认 msvc |
-| **Node.js** | 常见 24.x | CI 全作业统一为 **24.23.0** LTS（用于前端构建与工具，安装包内的 CLI 为 Rust 原生程序。参见 `desktop-checks` 与 `hygiene`） |
+| **Node.js** | 建议与仓库根目录的 [.node-version](../.node-version) 一致 | 桌面与仓库检查工作流共用该文件固定的 Node 26 LTS。Node 用于构建与测试，安装包内的 CLI 为 Rust 原生程序。 |
 | **Vulkan 头文件** | `vulkan-sdk-1.4.363.0` + `glslang 16.7.0` | 完全一致；不链接 Vulkan 加载器，由 `volk` 运行时加载 `vulkan-1.dll` |
 | **Python** | 建议用 `py -3`（避开 WindowsApps 占位 `python`） | `.github/workflows/parity.yml` 固定 **3.13** |
 
