@@ -1,6 +1,6 @@
 # ClearRoll 下一代成像引擎研发规划
 
-**第二版 · 2026-12-16 · 研究分支 `research/imaging-next` · 待确认，未排入实施**
+**第二版（终版）· 2026-12-16 · 研究分支 `research/imaging-next` · 已确认为后续研发基线，尚未启动实施**
 
 [原版全文（61776a8）](https://github.com/Markhhyu/ClearRoll/blob/61776a8c2049288d97e30441e7193a42d06b73d8/docs/imaging-next/README.md) · [29 项修订对照与依据](REVISION-2.md) · [拟议的两轮安排](WORK.md#next-two) · [实际进度](BOARD.md)
 
