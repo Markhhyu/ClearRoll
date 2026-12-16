@@ -5,7 +5,7 @@ description = "ClearRoll — film and print emulation (Linux / Windows)"
 authors = ["ClearRoll contributors"]
 license = "GPL-3.0-or-later"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.94"
 default-run = "clearroll"
 
 [lib]
@@ -16,17 +16,17 @@ name = "clearroll_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dev-dependencies]
 tempfile = "3"
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2.13.1", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-log = "2"
-tauri-plugin-window-state = "2"
+tauri-plugin-window-state = "2.5.1"
 base64 = "0.23"
 png = "0.18"
 chrono = "0.4"
@@ -38,7 +38,7 @@ tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macr
 sha2 = "0.11"
 semver = "1"
 log = "0.4"
-rusqlite = { version = "0.43", features = ["bundled", "functions"] }
+rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
