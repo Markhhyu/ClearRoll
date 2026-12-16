@@ -244,5 +244,6 @@ Get-Content "$w/browser/report.json" -Raw | ConvertFrom-Json | Select-Object sta
 if ($webExit -eq 2) { Write-Warning 'Offline gate rejected. Inspect rows[].blocked.' }
 ```
 
+- Windows CI 使用 [UCRT64](https://www.msys2.org/docs/environments/)，在 `inference-cpu` 中保留报告及第一组 CPU 合成输出 `0.f32`（含两次重复），保留期 7 天。解压后运行 `node scripts/inference-study/compare.mjs <本机原生结果目录> <归档解压目录>`。先核对模型、合成输入、锁、运行库与两次输出摘要，再统计位变化、最大绝对误差和 0.5 处的翻转数。退出 0 表示逐位一致，2 表示存在实测差异，1 表示证据不完整或不匹配。跨机差异不能直接归因于运行库升级。
 - [研究 CI](../../.github/workflows/imaging-inference.yml)检查依赖文件、WASM 校验、拒绝用例和 Windows 的 `--cpu-only` 对照。无 GPU 的 CPU 模式只跑四个进程，不能推定 DirectML 或目录可用。完整复跑检查两份 `report.json` 的检出提交、输入身份、`status=measured` 和逐行证据。退出 1 或未完成均需调查。Web 退出 2 表示采集完整但离线门禁拒绝。观察期包括关闭检测器后的 300 毫秒，未观察到请求不保证长期无外连。
 - 沿用阶段 4 的原构建复跑 9 项 CTest 及 1 项丢失注入。两档 API、两种冲印路径的历史 B1 对照共 88 个数组逐位一致。B0 只复核历史回执。无真实人像或整幅 RAW 授权样本，本轮不评判画质。还须在实际 WebView2 和目标硬件核对单人、多人、小主体、逆光、误检漏检、脸部区域、长时内存、设备丢失及离线恢复。B5 与跨设备签收仍开放。

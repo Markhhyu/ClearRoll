@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inventory } from './assets.mjs';
+import { cpuControl, match } from './compare.mjs';
 import {
+  sha,
   threshold,
   checkHeads,
   checkSession,
@@ -125,4 +127,49 @@ test('negative control requires zero faces on both calls', () => {
   checkWeb(row, 'vision', false, []);
   row.runs[1].faces = 1;
   assert.throws(() => checkWeb(row, 'vision', false, []));
+});
+
+test('cross-run comparisons reject changed inputs, locks and runtime identities', () => {
+  const ref = { model: 'one', input: 'a', lock: 'b', runtimes: { ort: 'c' } };
+  match(ref, { ...ref });
+  for (const key of Object.keys(ref)) assert.throws(() => match(ref, { ...ref, [key]: 'different' }));
+});
+
+test('CPU control verifies both halves and the four ordered sessions', () => {
+  const values = new Float32Array(1024 ** 2);
+  values[1] = 1;
+  const data = Buffer.concat([Buffer.from(values.buffer), Buffer.from(values.buffer)]);
+  const hash = sha(values);
+  const run = { provider: 'CPU', ms: 1 };
+  const rows = ['ort', 'winml', 'ort', 'winml'].map((name) => ({
+    name,
+    hash,
+    mode: 'cpu',
+    version: name === 'ort' ? '1.24.4' : '1.30.1',
+    initial: 'CPU',
+    rejectedShape: false,
+    peakWorkingSet: 1,
+    initMs: 1,
+    runs: [run, run],
+    vsOriginalCPU: delta(values, values),
+    threshold: threshold(values, values),
+  }));
+  const report = {
+    schema: 1,
+    study: 'isnet',
+    scope: 'cpu-only',
+    status: 'measured',
+    rows,
+    model: hash,
+    input: hash,
+    lock: hash,
+  };
+  assert.equal(cpuControl(report, data)[1], 1);
+  assert.throws(() => cpuControl({ ...report, status: 'incomplete' }, data));
+  assert.throws(() => cpuControl({ ...report, rows: rows.slice(1) }, data));
+  assert.throws(() => cpuControl(report, data.subarray(4)), /two CPU masks/);
+  data[0] = 1;
+  assert.throws(() => cpuControl(report, data), /unequal repeat/);
+  data[data.length / 2] = 1;
+  assert.throws(() => cpuControl(report, data), /digest mismatch/);
 });
