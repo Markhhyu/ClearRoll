@@ -11,7 +11,7 @@ import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 from collections import Counter
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import patch
@@ -142,14 +142,12 @@ class Coverage:
         }
 
 
-def run():
-    required = baseline()
-    coverage = Coverage()
-    with (
-        tempfile.TemporaryDirectory(prefix="imaging-next-") as tmp,
-        patch.dict(os.environ),
-        patch.object(tempfile, "tempdir", str(Path(tmp) / "TEMP")),
-    ):
+@contextmanager
+def isolated_environment(directory):
+    # Windows may spell TEMP using a short name or different case. The catalog
+    # tool prints resolved paths, and its tests compare the whole line verbatim.
+    root = directory.resolve(strict=True)
+    with patch.dict(os.environ), patch.object(tempfile, "tempdir", str(root / "TEMP")):
         for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH"):
             os.environ.pop(key, None)
         os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -165,24 +163,34 @@ def run():
             "MPLCONFIGDIR",
             "SPEKTRA_ASSESS_TMP",
         ):
-            folder = Path(tmp) / key
+            folder = root / key
             folder.mkdir()
             os.environ[key] = str(folder)
-        with redirect_stdout(sys.stderr):
-            code = pytest.main(
-                [
-                    "-c",
-                    str(HERE / "pyproject.toml"),
-                    "--rootdir",
-                    str(ROOT),
-                    "--disable-plugin-autoload",
-                    "--tb=short",
-                    "-q",
-                    "-rs",
-                    *(str(ROOT / suite) for suite in SUITES),
-                ],
-                plugins=[coverage],
-            )
+        yield
+
+
+def run():
+    required = baseline()
+    coverage = Coverage()
+    with (
+        tempfile.TemporaryDirectory(prefix="imaging-next-") as tmp,
+        isolated_environment(Path(tmp)),
+        redirect_stdout(sys.stderr),
+    ):
+        code = pytest.main(
+            [
+                "-c",
+                str(HERE / "pyproject.toml"),
+                "--rootdir",
+                str(ROOT),
+                "--disable-plugin-autoload",
+                "--tb=short",
+                "-q",
+                "-rs",
+                *(str(ROOT / suite) for suite in SUITES),
+            ],
+            plugins=[coverage],
+        )
     return coverage.summarize(required, code)
 
 

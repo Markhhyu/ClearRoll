@@ -1,6 +1,7 @@
 """Failures here must not turn a partial run into a successful B0 supplement."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,6 +91,18 @@ class CoverageTests(unittest.TestCase):
 
 
 class EnvironmentTests(unittest.TestCase):
+    def test_temp_paths_are_canonical_and_restored(self):
+        previous = tempfile.gettempdir(), os.environ.get("TEMP")
+        with tempfile.TemporaryDirectory() as tmp:
+            child = Path(tmp) / "child"
+            child.mkdir()
+            with verify.isolated_environment(child / ".."):
+                expected = str(Path(tmp).resolve() / "TEMP")
+                self.assertEqual(tempfile.gettempdir(), expected)
+                self.assertEqual(os.environ["TEMP"], expected)
+                self.assertTrue(Path(expected).is_dir())
+        self.assertEqual((tempfile.gettempdir(), os.environ.get("TEMP")), previous)
+
     def test_installed_package_drift(self):
         lock = {"package": [{"name": "numpy", "version": "0.0.1", "source": {"registry": "example"}}]}
         with self.assertRaisesRegex(ValueError, "numpy version mismatch"):
