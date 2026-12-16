@@ -1,0 +1,12 @@
+{
+  "format": "paired-latency-v1",
+  "scene": "synthetic-switches",
+  "device": "sim",
+  "baseline": "base",
+  "candidate": "trial",
+  "batches": 8,
+  "switches": 3,
+  "baseline_floor_us": 100,
+  "delta_bp": 500,
+  "seed": 503
+}
