@@ -1,0 +1,4 @@
+# Published uv wheels for Linux x86_64 and Windows AMD64.
+uv==0.13.16 \
+    --hash=sha256:b2d4c03b032f94ccf6bce685225c963b0843ca66593e1644342ff7d66cab6dfb \
+    --hash=sha256:d0215260a0df8454a670ecd50b3b39296fcf1afbc798f313914bd131f4f23cff
