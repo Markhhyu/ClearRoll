@@ -96,8 +96,9 @@ class GroupingTests(unittest.TestCase):
             with self.subTest(left=left, right=right):
                 first = row(0, split=left, purpose=left)
                 second = row(1, split=right, purpose=right)
-                if "validation" in (left, right):
-                    first["route"] = second["route"] = "S3"
+                for item in (first, second):
+                    if item["split"] == "validation":
+                        item["route"] = "S3"
                 second["source"] = first["source"]
                 self.assertEqual(build_groups([first, second]), ([(0, 1)], {0: ("split_overlap",)}))
 
