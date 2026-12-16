@@ -40,6 +40,17 @@ def manager_ready():
         return False
 
 
+def window_list():
+    # Openbox can identify itself before it publishes _NET_CLIENT_LIST.
+    # Let wait_for retry the read, never resize or close commands.
+    try:
+        return wm("-lpG")
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1:
+            raise
+        return ""
+
+
 def wait_for(process, probe, label):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -48,11 +59,11 @@ def wait_for(process, probe, label):
         if result := probe():
             return result
         time.sleep(0.2)
-    raise TimeoutError(f"{label}: {wm('-lpG')}")
+    raise TimeoutError(f"{label}: {window_list() or 'no X11 clients listed'}")
 
 
 def window(pid, size=None):
-    for line in wm("-lpG").splitlines():
+    for line in window_list().splitlines():
         fields = line.split()
         if len(fields) < 7 or fields[2] != str(pid):
             continue
