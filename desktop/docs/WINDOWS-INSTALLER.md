@@ -21,7 +21,7 @@ identify the tested build. This procedure does not need a push, tag or release.
    or run `engine/build-windows-cross.sh` in the existing Linux/MinGW setup.
    Stage `clearroll-host.exe` and `clearroll-inpaint-worker.exe` from the same source. The default installer gets its optional AI models from content packs. A staged host must match the release commit.
 
-2. In an x64 MSVC Developer PowerShell with Rust stable and Node 24.23.0,
+2. In an x64 MSVC Developer PowerShell with Rust stable and the [pinned Node.js version](../../.node-version),
    run the following from the repository root. The GNU-only workstation
    can build the installer using the MinGW instructions below, but must not
    substitute a compile-only check for the MSVC test result.

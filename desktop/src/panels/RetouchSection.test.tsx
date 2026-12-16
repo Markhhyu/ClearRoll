@@ -295,13 +295,14 @@ describe('RetouchSection', () => {
     const overlay = div.querySelector('[data-testid=retouch-overlay]') as HTMLDivElement;
     overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) });
 
+    const pointer = { bubbles: true, pointerId: 1, pointerType: 'mouse' };
     let storeUpdatesDuringMove = 0;
     const unsub = sessionStore.subscribe(() => { storeUpdatesDuringMove += 1; });
 
     await act(async () => {
-      overlay.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 40, clientY: 50 }));
+      overlay.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, button: 0, buttons: 1, clientX: 40, clientY: 50 }));
       for (let i = 1; i <= 40; i++) {
-        overlay.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 40 + i, clientY: 50 + i * 0.5 }));
+        overlay.dispatchEvent(new PointerEvent('pointermove', { ...pointer, buttons: 1, clientX: 40 + i, clientY: 50 + i * 0.5 }));
       }
     });
     expect(storeUpdatesDuringMove).toBe(0);
@@ -310,7 +311,7 @@ describe('RetouchSection', () => {
     expect(cursor.style.transform).toContain('translate3d(');
 
     await act(async () => {
-      overlay.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 80, clientY: 70 }));
+      overlay.dispatchEvent(new PointerEvent('pointerup', { ...pointer, button: 0, buttons: 0, clientX: 80, clientY: 70 }));
     });
     unsub();
 

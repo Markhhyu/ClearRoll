@@ -37,19 +37,20 @@ it('coalesces high-frequency pointermove drags via requestAnimationFrame and flu
   vi.stubGlobal('cancelAnimationFrame', () => {});
   await act(async () => root.render(<PanelResize side="left" />));
   const sep = div.querySelector('[role=separator]') as HTMLDivElement;
+  const pointer = { bubbles: true, pointerId: 1, pointerType: 'mouse' };
   let updates = 0;
   const unsub = settingsStore.subscribe(() => { updates += 1; });
   await act(async () => {
-    sep.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 254 }));
+    sep.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, button: 0, buttons: 1, clientX: 254 }));
     for (let i = 1; i <= 20; i += 1) {
-      sep.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 254 + i }));
+      sep.dispatchEvent(new PointerEvent('pointermove', { ...pointer, buttons: 1, clientX: 254 + i }));
     }
   });
   // Zero synchronous store writes before the animation frame fires.
   expect(updates).toBe(0);
   expect(rafQueue).toHaveLength(1);
   await act(async () => {
-    sep.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 274 }));
+    sep.dispatchEvent(new PointerEvent('pointerup', { ...pointer, button: 0, buttons: 0, clientX: 274 }));
   });
   unsub();
   expect(updates).toBe(1);
