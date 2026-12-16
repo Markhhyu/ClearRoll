@@ -25,7 +25,6 @@ jobs:
         rust: ['1.94.0', '1.100.1']
     defaults:
       run:
-        shell: bash
         working-directory: desktop
     env:
       RUST_VERSION: ${{ matrix.rust }}
@@ -52,6 +51,7 @@ jobs:
         with:
           arch: x64
       - name: Prepare compiler and actual web assets
+        shell: bash
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --no-self-update
           rustc "+$RUST_VERSION" -Vv
@@ -59,11 +59,14 @@ jobs:
           npm run build:web
           node scripts/gen-native-agent-contract.mjs --check
           npm run build:agent
+      # Use the runner's native shell for Cargo. Git Bash prepends a different
+      # link.exe to PATH on Windows, shadowing the MSVC linker.
       - name: Check the locked desktop crate
         working-directory: desktop/src-tauri
-        run: |
-          cargo "+$RUST_VERSION" clippy --locked --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf
-          cargo "+$RUST_VERSION" test --locked
+        run: cargo "+${{ matrix.rust }}" clippy --locked --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf
+      - name: Run native tests
+        working-directory: desktop/src-tauri
+        run: cargo "+${{ matrix.rust }}" test --locked
       - name: Exercise the window state plugin on X11
         if: runner.os == 'Linux' && matrix.rust == '1.100.1'
         run: |
